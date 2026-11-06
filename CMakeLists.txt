@@ -20,9 +20,125 @@ project(meq
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
-set(CMAKE_CXX_STANDARD 17)
+# ---------------------------------------------------------------------------
+# The ABI options: building MEQ to share a process with MaNTA
+# ---------------------------------------------------------------------------
+#
+# Every one of these is OFF, or 17, by default, and the default build is the
+# one the rest of this file and every MEASUREMENTS.md table describes. They
+# exist so that a build whose objects end up in the same process as MaNTA's --
+# a physics plugin MaNTA dlopens (MaNTA's MEQ-INTERFACE-BRIEF, section 7.2) --
+# can be compiled the way MaNTA's own objects are. MANTA-PLUGIN-ABI-PLAN.md is the record of
+# what each one does to MEQ's answers, measured, and of the alternative that
+# makes most of them unnecessary.
+#
+#   MEQ_CXX_STANDARD   17 (default), 20 or 23, for host AND device sources.
+#   MEQ_MARCH          a concrete -march= for the host compiler; empty is
+#                      baseline x86-64, which is the default.
+#   MEQ_FP_CONTRACT_OFF  -ffp-contract=off beside MEQ_MARCH, ON by default when
+#                      MEQ_MARCH is set. -march=znver2 brings FMA, and both g++
+#                      and clang then contract a*b+c at -O3, which breaks the
+#                      host's bit-identity with meq::DeviceRows (compiled
+#                      -fmad=false against a no-FMA host, see below) and moves
+#                      every printed digit that rounds twice today.
+#   MEQ_EIGEN_USE_BLAS defines EIGEN_USE_BLAS on every translation unit of this
+#                      build, so the four that include Eigen send their dense
+#                      products to the BLAS MFEM already links (MKL, lp64).
+#   MEQ_MANTA_PC       a manta.pc. When given, its Cflags decide the three
+#                      above: -std=c++NN, -march=, -DEIGEN_USE_BLAS.
+set(MEQ_MANTA_PC "" CACHE FILEPATH
+	"A MaNTA manta.pc whose ABI flags (-std, -march, -DEIGEN_USE_BLAS) this build adopts")
+set(_meq_abi_std_default 17)
+set(_meq_abi_march_default "")
+set(_meq_abi_blas_default OFF)
+if(MEQ_MANTA_PC)
+	if(NOT EXISTS "${MEQ_MANTA_PC}")
+		message(FATAL_ERROR "meq: MEQ_MANTA_PC=${MEQ_MANTA_PC} does not exist")
+	endif()
+	file(STRINGS "${MEQ_MANTA_PC}" _meq_manta_cflags REGEX "^Cflags:")
+	if(_meq_manta_cflags MATCHES "-std=c\\+\\+([0-9][0-9])")
+		set(_meq_abi_std_default "${CMAKE_MATCH_1}")
+	endif()
+	if(_meq_manta_cflags MATCHES "-march=([^ \t]+)")
+		set(_meq_abi_march_default "${CMAKE_MATCH_1}")
+	else()
+		# MaNTA's build records an EMPTY architecture when MANTA_NATIVE_ARCH is
+		# off or -march=native is not accepted (its clang19 tree here). That
+		# is then baseline, and baseline is what MEQ does anyway.
+		message(STATUS "meq: ${MEQ_MANTA_PC} carries no -march=; MEQ stays baseline")
+	endif()
+	if(_meq_manta_cflags MATCHES "-DEIGEN_USE_BLAS")
+		set(_meq_abi_blas_default ON)
+	endif()
+	if(NOT _meq_manta_cflags MATCHES "-DEIGEN_DONT_PARALLELIZE")
+		message(WARNING "meq: ${MEQ_MANTA_PC} does not define EIGEN_DONT_PARALLELIZE "
+			"and meq_core does; the two Eigen configurations then differ in "
+			"parallelize_gemm, which is one ODR violation this option cannot remove")
+	endif()
+	# The pc file decides, every configure: a value cached by an earlier run
+	# of this block must not outvote the file it was read from.
+	set(MEQ_CXX_STANDARD "${_meq_abi_std_default}" CACHE STRING "" FORCE)
+	set(MEQ_MARCH "${_meq_abi_march_default}" CACHE STRING "" FORCE)
+	set(MEQ_EIGEN_USE_BLAS "${_meq_abi_blas_default}" CACHE BOOL "" FORCE)
+	if(_meq_abi_march_default)
+		set(MEQ_FP_CONTRACT_OFF ON CACHE BOOL "" FORCE)
+	else()
+		set(MEQ_FP_CONTRACT_OFF OFF CACHE BOOL "" FORCE)
+	endif()
+	unset(_meq_manta_cflags)
+endif()
+set(MEQ_CXX_STANDARD "${_meq_abi_std_default}" CACHE STRING
+	"C++ standard for every MEQ source, host and device: 17 (default), 20 or 23")
+set_property(CACHE MEQ_CXX_STANDARD PROPERTY STRINGS 17 20 23)
+set(MEQ_MARCH "${_meq_abi_march_default}" CACHE STRING
+	"A concrete -march for the host compiler, e.g. znver2; empty is baseline x86-64")
+option(MEQ_EIGEN_USE_BLAS "Define EIGEN_USE_BLAS on every MEQ translation unit"
+	${_meq_abi_blas_default})
+unset(_meq_abi_std_default)
+unset(_meq_abi_march_default)
+unset(_meq_abi_blas_default)
+if(NOT MEQ_CXX_STANDARD MATCHES "^(17|20|23)$")
+	message(FATAL_ERROR "meq: MEQ_CXX_STANDARD must be 17, 20 or 23, not ${MEQ_CXX_STANDARD}")
+endif()
+if(MEQ_MARCH STREQUAL "native")
+	# The point of a concrete name is that a mismatch is a compile error on
+	# the wrong machine rather than an illegal instruction at run time.
+	message(FATAL_ERROR "meq: MEQ_MARCH must name an architecture (g++ -march=native "
+		"-Q --help=target | grep -- -march= prints this machine's), not native")
+endif()
+if(MEQ_MARCH)
+	set(_meq_fp_contract_default ON)
+else()
+	set(_meq_fp_contract_default OFF)
+endif()
+option(MEQ_FP_CONTRACT_OFF
+	"-ffp-contract=off, so a -march with FMA rounds as the baseline build does"
+	${_meq_fp_contract_default})
+unset(_meq_fp_contract_default)
+
+set(CMAKE_CXX_STANDARD ${MEQ_CXX_STANDARD})
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(MEQ_MARCH)
+	add_compile_options(
+		"$<$<COMPILE_LANGUAGE:CXX>:-march=${MEQ_MARCH}>"
+		"$<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-march=${MEQ_MARCH}>")
+endif()
+if(MEQ_FP_CONTRACT_OFF)
+	add_compile_options(
+		"$<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>"
+		"$<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-ffp-contract=off>")
+endif()
+if(MEQ_EIGEN_USE_BLAS)
+	# Directory-wide rather than on meq_core: a test or an app that includes
+	# Eigen beside meq_core must instantiate the same products, or the linker
+	# keeps one of two different bodies under one name.
+	add_compile_definitions(EIGEN_USE_BLAS)
+endif()
+if(NOT MEQ_CXX_STANDARD STREQUAL "17" OR MEQ_MARCH OR MEQ_EIGEN_USE_BLAS)
+	message(STATUS "meq: ABI options: C++${MEQ_CXX_STANDARD}, -march=${MEQ_MARCH}, "
+		"fp-contract-off=${MEQ_FP_CONTRACT_OFF}, EIGEN_USE_BLAS=${MEQ_EIGEN_USE_BLAS}")
+endif()
 
 # For clangd and everything else that wants to know how a file is compiled.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -612,6 +728,27 @@ if(MEQ_CORE_SOURCES_PRESENT)
 
 	if(MFEM_FOUND AND MFEM_USE_CUDA)
 		enable_language(CUDA)
+		if(NOT MEQ_CXX_STANDARD STREQUAL "17")
+			# The device sources follow the host (MANTA-PLUGIN-ABI-PLAN.md). Left alone,
+			# nvcc takes 17 from MFEM's cxx_std_17 feature while the host
+			# moves. nvcc 13.4 accepts -std=c++23, but CMake 4.2's
+			# Compiler/NVIDIA.cmake stops at 20 and refuses CUDA_STANDARD 23
+			# ("does not support this"), so the flag is supplied here, after
+			# enable_language() and so not seen by its ABI probe.
+			if(NOT DEFINED CMAKE_CUDA${MEQ_CXX_STANDARD}_STANDARD_COMPILE_OPTION)
+				set(CMAKE_CUDA${MEQ_CXX_STANDARD}_STANDARD_COMPILE_OPTION
+					"-std=c++${MEQ_CXX_STANDARD}")
+				set(CMAKE_CUDA${MEQ_CXX_STANDARD}_EXTENSION_COMPILE_OPTION
+					"-std=c++${MEQ_CXX_STANDARD}")
+				list(APPEND CMAKE_CUDA_COMPILE_FEATURES cuda_std_${MEQ_CXX_STANDARD})
+				set(CMAKE_CUDA${MEQ_CXX_STANDARD}_COMPILE_FEATURES cuda_std_${MEQ_CXX_STANDARD})
+				set(CMAKE_CUDA_STANDARD_LATEST ${MEQ_CXX_STANDARD})
+			endif()
+			set_target_properties(meq_core PROPERTIES
+				CUDA_STANDARD ${MEQ_CXX_STANDARD}
+				CUDA_STANDARD_REQUIRED ON
+				CUDA_EXTENSIONS OFF)
+		endif()
 
 		# THE ARCHITECTURE IS READ OUT OF MFEM AND NOT GUESSED. CLAUDE.md
 		# records MFEM's own cache defaulting to sm_60 on a card that is
@@ -879,6 +1016,44 @@ if(MEQ_BUILD_APP)
 				"git submodule update --init populates it")
 		endif()
 	endif()
+endif()
+
+# ---------------------------------------------------------------------------
+# libmeq.so: MEQ as one shared object that exports meq:: and nothing else
+# ---------------------------------------------------------------------------
+#
+# OFF by default. The route MANTA-PLUGIN-ABI-PLAN.md recommends for a C++
+# plugin: MaNTA's adapter (compiled with `pkg-config --cflags manta`) links this,
+# and every Eigen, toml11, Boost and MFEM instantiation MEQ makes stays bound
+# inside it -- cmake/meq-exports.map makes them local -- so MaNTA's exported
+# copies (it links -rdynamic) cannot interpose them and the adapter's
+# differently-flagged copies cannot merge with them. MEQ's own flags, standard
+# and answers are then the default build's, and only the adapter needs
+# MaNTA's. Needs MFEM built position independent (CLAUDE_MFEM.md), as the
+# Python module does.
+option(MEQ_SHARED_LIBRARY "Build libmeq.so, exporting only meq:: symbols" OFF)
+if(MEQ_SHARED_LIBRARY)
+	if(NOT TARGET meq_core)
+		message(FATAL_ERROR "MEQ_SHARED_LIBRARY is ON but meq_core has no sources")
+	endif()
+	if(CMAKE_VERSION VERSION_LESS 3.24)
+		message(FATAL_ERROR "MEQ_SHARED_LIBRARY needs CMake 3.24 (WHOLE_ARCHIVE)")
+	endif()
+	set_target_properties(meq_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/meq_shared.cpp"
+		"// libmeq.so is meq_core, whole; see CMakeLists.txt, MEQ_SHARED_LIBRARY.\n")
+	add_library(meq_shared SHARED "${CMAKE_CURRENT_BINARY_DIR}/meq_shared.cpp")
+	target_link_libraries(meq_shared PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,meq_core>")
+	target_link_options(meq_shared PRIVATE
+		"LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/meq-exports.map"
+		"LINKER:--no-undefined")
+	set_target_properties(meq_shared PROPERTIES
+		OUTPUT_NAME meq
+		LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/meq-exports.map")
+	if(MFEM_USE_CUDA)
+		set_target_properties(meq_shared PROPERTIES CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+	endif()
+	message(STATUS "meq: libmeq.so (MEQ_SHARED_LIBRARY), exporting meq:: only")
 endif()
 
 if(MEQ_BUILD_TESTS)

@@ -1,0 +1,19 @@
+/* libmeq.so's dynamic symbol table: MEQ's API and nothing else.
+ *
+ * Everything else -- Eigen, toml11, Boost, MFEM, and the template
+ * instantiations of each that meq_core makes -- is local, so it is bound inside
+ * libmeq.so at link time. A host that exports its own copies (MaNTA links
+ * -rdynamic and exports toml11's and Eigen's function-local statics) cannot
+ * interpose them, and an adapter compiled with different Eigen defines cannot
+ * have its instantiations merged with MEQ's. MANTA-PLUGIN-ABI-PLAN.md.
+ */
+{
+	global:
+		extern "C++" {
+			meq::*;
+			"typeinfo for meq::*";
+			"typeinfo name for meq::*";
+			"vtable for meq::*";
+		};
+	local: *;
+};
