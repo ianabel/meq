@@ -179,7 +179,7 @@ Each factor is one piece of work:
 |---|---|---|---|
 | `Π`, `Π'` | MaNTA rows → `T_s` knots and content right-hand sides, and its derivative | node-local; `Π_T'` a 2×2 per species per node (§4.7) | `manta/adapter` |
 | content rows, knot columns | MEQ's `V'⟨n_s⟩`, `V'Jω`, `V'⟨R⁻²⟩I` against MaNTA's, with `N_s`, `ω`, `I` knots as border unknowns | **no**; the q-driven solve does `I` by an outer loop, the midplane gauge has knot columns | `manta/content-solve` (§4.8) |
-| `∂R/∂T` | the residual's derivative in the table entries (values, slopes) — for `T_s`, and as the knot columns of §4.8 | **no**; gauge columns are the precedent | `manta/table-derivative` |
+| `∂R/∂T` | the residual's derivative in the table entries (values, slopes) — for `T_s`, and as the knot columns of §4.8 | **yes**, on `manta/table-derivative` (§4.2) | `manta/table-derivative` |
 | `J^{-1}` | the bordered solve, caller RHS, at a **retained** linearisation | pieces only | `manta/linearised-solve` |
 | `E'` | directional derivative of the extraction, decisions frozen | **no** | `manta/shape-derivative` |
 | `I'` | interpolation in the label, linear given the family | trivial | `manta/shape-derivative` |
@@ -224,28 +224,75 @@ cost per warm small-change `resolve` measured against PY-3's.
 
 ### 4.2 `manta/table-derivative` — `∂R/∂T`
 
-A source method `tableDerivatives(R, ψ, slot) → (∂F/∂g, ∂F/∂g′, ∂F/∂g″)` at a
-point, from which the residual's column for each knot entry is the Hermite
-basis contracted against it and scattered with `SourceIntegrator`'s own
-quadrature — `assembleGaugeColumns`'s pattern. `g″` is in because `dFdPsi`
-reads `doublePrime()`, and the Jacobian's consistency needs it once `J` is
-differentiated again; for `∂R/∂T` itself `F` reads value and slope.
+**Built.** Three layers, each linear map tested on its own and the
+composition against the assembled residual (→ **M-TABLEDERIV-1**).
 
-Applied, not assembled: `(∂R/∂T) δT` is one element loop for a direction, and
-`(∂R/∂T)^T v` one loop accumulating into the knots. The abscissa maps
-(`psi_n` reversal, `sqrt_psi_n`'s axis fit and continuation, `FluxTableProfile`'s
-label dependence) are linear in the knots and differentiate with them; the
-`psi` abscissa's dependence on ψ_ax, ψ_bnd is a border-column term and goes
-into the label columns the solver already has.
+* **Profiles** (MFEM-free). A table is a `SplineProfile`, told apart by
+  identity, its entries laid out `2i` = knot `i`'s value, `2i + 1` its slope
+  (`entries()`, `withEntries()`, `entryCount()`).
+  `Profile::tableWeights(x, table, valueScale, slopeScale, out)` gives
+  `d(value)/d(entry)` and `d(prime)/d(entry)` at `x`, clamps included, and
+  every wrapper carries it on: `ScaledProfile`, `FluxTableProfile` (a table in
+  `psi`, span factors), `CompositeProfile` (outer only), the neutralising
+  density's combination. `Profile::tables()` lists what a profile reads.
+  `tableEntryMap(ProfileTable)` is `profileFromTable()`'s re-knotting as a
+  sparse linear map from the table's entries to the `SplineProfile`'s, with
+  `apply`/`applyTranspose`: identity for `Psi`, `psi`, `R_midplane`;
+  reversal and slope sign for `psi_n`; for `sqrt_psi_n` the slope over
+  `−2x`, the axis slope a combination of the first interval, the
+  continuation knot of the axis knot. The axis slope of a table reaching
+  `x = 0` maps to nothing (the table must hold it at zero).
+* **Sources** (MFEM-free). `Source::tableDerivatives(R, z, ψ, tables, out)`
+  — `dF/d(entry)` for every entry of every table in the list `F` reads at the
+  point, zero outside the support; `Source::profileTables()` lists them.
+  `F` reads each profile's value and slope only, so a source supplies
+  `dF/d(value)`, `dF/d(slope)` per profile and `appendTableDerivatives()`
+  contracts them with the weights. **No `g″` slot**: `doublePrime()` enters
+  `dFdPsi()` only, so it is not in `∂R/∂T`; it would be in `∂J/∂T`, which
+  nothing here needs. Implemented for `MHDSource`, `NormalisedMHDSource` (so
+  the q-driven solve's `gg′` table, which `setGGPrime()` replaces),
+  `RotatingSource`, `NormalisedRotatingSource` and the coil wrapper.
+  **`RotatingSource::profileDerivatives(R, ψ)` is forward-mode automatic
+  differentiation (Eigen's `AutoDiffScalar`, 34 tangents) of the same code
+  `f()` runs**: the closures and `pressureFrom()` are templates on the
+  scalar, instantiated on `double` for `f()`/`dFdPsi()`; the root find stays
+  in `double` and its root's tangent is implicit through (97), the root
+  itself untouched. No hand-derived second expression of `F`.
+* **The solver.** `applyTableDerivative(state, tables, directions, out)` —
+  blocked: one state-sized `(∂R/∂T) d` per direction, the directions over
+  the tables' entries end to end (`tableEntryOffsets()`), in one element
+  loop; `applyTableDerivativeTranspose(state, tables, w, out)` — the same
+  integrand gathered, reduced over elements in element order so the bits do
+  not depend on the thread count; `evaluateResidual(state, out)` — the NPC
+  residual at the source as it stands, the control. The domain loop is
+  `addSourceColumns()`, which the bordered gauge's knot columns now share.
+  Only the potential block is non-zero.
 
-Scope, first: `RotatingSource` (the slots MaNTA would feed: species
-densities, temperatures, `Omega`, `GGPrime`), two species and more, and the
-normalised wrapper's current scale. `R_midplane` tables are host-only and
-iterated across solves; they are refused under a session.
+**At fixed labels.** `∂R/∂T` is at the source's labels and scale as they
+stand (the converged ones after `solve()`). For a `psi` table read by a
+normalised source the labels' own columns are the solver's; nothing new is
+needed there.
 
-Acceptance: every column against a central difference of the assembled
-residual in that knot entry, as `theAnalyticColumnAgreesWithTheDifferencedOne`
-does; the transpose by `⟨(∂R/∂T)δT, v⟩ = ⟨δT, (∂R/∂T)^T v⟩` to round-off.
+**Refused**: `setTauFollowsReaction()` (the face term would need
+`∂(dF/dψ)/∂T`, which nothing assembles — `addReactionFaceColumns()` takes the
+same integrand for the forward action, but the transpose has no gather yet),
+and an `Anisotropy` beside the source (a law held apart from it that may read
+the same species). `R_midplane` tables are host-only and held across solves;
+`CompositeProfile` refuses a derivative in its inner map.
+
+**The support and the clamp** (→ **M-TABLEDERIV-2**). At a fixed state
+neither moves with a table, so `∂R/∂T` is exact with either. In the state it
+steps by ~0.6% of an edge column per quadrature point crossing `Psi = 0`:
+the gate on every entry `F` reads at the edge, the clamp on every edge
+slope. On a fixed boundary at `n = 8` the least positive `Psi` is above
+1e-4, so MaNTA's 1e-8 steps cross nothing; a cut support always has a point
+close. Tables in `ρ` with zero edge slopes, or a continuation past `ρ = 1`
+instead of a clamp, remove the clamp's share.
+
+Acceptance, met: every column against a central (Richardson) difference of
+the assembled residual in that entry — 1.5e-08 worst over a fixed-boundary
+solve with no border and three bordered ones; the transpose by
+`⟨(∂R/∂T)δT, v⟩ = ⟨δT, (∂R/∂T)^T v⟩` to 2e-16.
 
 ### 4.3 `manta/linearised-solve` — `J^{-1}` at a retained linearisation
 

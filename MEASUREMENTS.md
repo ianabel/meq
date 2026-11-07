@@ -23328,3 +23328,107 @@ Dropped on these numbers.**
 `MEQ_TAU_ELEMENT_SAMPLE=1` and `install/tau-elem`), `compare2.py`; `direct/`
 for the profile, the check and L0 `k = 1`'s element runs;
 `runs/tau-proto/three2/`, `three3/` (`run.sh`) for the mirror.
+
+### M-TABLEDERIV-1
+
+**dR/dT, THE FIELD RESIDUAL'S DERIVATIVE IN THE SOURCE'S TABLE ENTRIES, IS
+EXACT: EVERY COLUMN AGREES WITH A RICHARDSON DIFFERENCE OF THE ASSEMBLED
+RESIDUAL TO 1.5e-08 OR BETTER, AND THE TRANSPOSE WITH THE FORWARD TO 2e-16,
+WITHOUT A BORDER AND UNDER THE BORDERED NEWTON.** MANTA-EQUILIBRIUM-PLAN.md
+§4.2; `tests/convergence/TableDerivative.cpp`.
+
+**The cases.** The standard box, `k = 2`, `ψ = 0` on `Γ`, normalised units,
+each solved to `‖R‖ ≤ 1.1e-15`; every column of every table at the converged
+state, one entry at a time, against `(4 D(h/2) − D(h))/3` of
+`evaluateResidual()` at `h = 1e-4 (1 + |entry|)`; the transpose by
+`⟨w, A v⟩ = ⟨Aᵀw, v⟩` on three random pairs, relative to `Σ|wᵢ (Av)ᵢ|`.
+
+| case | tables | entries | largest column | worst column error | transpose |
+|---|---|---|---|---|---|
+| fixed boundary, no border: `RotatingSource`, tables in `psi`, `n = 8` | 5 | 70 | 7.05 | 1.7e-09 | 1.8e-16 |
+| bordered: rotating, 2 species (closed form), `sqrt_psi_n`, `n = 8` | 5 | 78 | 2.69 | 1.3e-08 | 1.6e-16 |
+| bordered: rotating, 3 species (root find), `sqrt_psi_n`, `n = 6` | 7 | 110 | 4.02 | 1.5e-08 | 1.4e-16 |
+| bordered: MHD, `p′` and `gg′` tables in `Psi`, `n = 8` | 2 | 28 | 0.088 | 2.8e-10 | 9.6e-17 |
+
+The worst entries are the `sqrt_psi_n` continuation knot's (`Psi = 1.5`),
+read only by the few quadrature points with `Psi ∈ (1, 1.000055]`: a column
+of 1e-6 of the largest, where the error is round-off over that floor. The
+ion density in `sqrt_psi_n` through `tableEntryMap()`, against the table
+moved and re-knotted by `profileFromTable()`: 5.5e-12.
+
+**The control is a derivative.** Plain central differences of two entries
+against their columns, two species bordered:
+
+| entry | `h` = 1e-2 | 1e-3 | 1e-4 | 1e-5 | 1e-6 |
+|---|---|---|---|---|---|
+| ion density, knot 2 | 1.37e-15 | 8.91e-15 | 1.38e-13 | 1.28e-12 | 8.40e-12 |
+| ion density slope, knot 2 | 1.56e-14 | 1.57e-13 | 1.50e-12 | 1.52e-11 | 1.47e-10 |
+| ion temperature, knot 2 | 8.62e-06 | 8.62e-08 | 8.62e-10 | 1.52e-11 | 9.56e-11 |
+| ion temperature, knot 5 | 1.73e-06 | 1.73e-08 | 1.73e-10 | 6.47e-12 | 3.05e-11 |
+
+`F` is linear in a density table at two species, so its difference is exact
+at every step and only round-off (`ε/h`) grows; in a temperature the error
+falls as `h²` to the round-off floor — the V of a smooth function, with no
+plateau.
+
+**Pointwise** (`RotatingSourceTests`, `table_derivative`): every profile's
+`dF/d(value)` and `dF/d(slope)` against a difference of `f()` with that
+profile moved, 2.7e-08 worst over the closed form and the root find at two
+and three species; every table entry, unnormalised and normalised, 8.1e-08,
+the root find's control Richardson's at `1e-4` (a plain difference at 1e-6
+reads the root find's 1e-14 stopping noise back as 3.5e-07, and one at 1e-4
+the truncation as 2.1e-06). **Mutations**: `dF/dω′` zeroed fails 171 pointwise
+checks and 8 assembled columns; the transpose's per-element merge made to
+overwrite rather than add reads 9.0e-02 in the dot test.
+
+**Reproduce.** `cd builds/<tree>/tests && OMP_NUM_THREADS=2 MKL_NUM_THREADS=1
+./TableDerivative` and `./RotatingSourceTests --run_test=table_derivative`.
+
+### M-TABLEDERIV-2
+
+**THE SUPPORT'S GATE AND A TABLE'S CLAMP LEAVE dR/dT EXACT AT A FIXED STATE
+AND MAKE IT DISCONTINUOUS IN THE STATE, ONE QUADRATURE POINT AT A TIME: A
+POINT CROSSING `Psi = 0` MOVES THE EDGE COLUMNS IT FEEDS BY ~0.6% EACH, WHERE
+A SMOOTH MOVE OF THE SAME SIZE MOVES THEM BY 1e-04. ON A FIXED BOUNDARY AT
+`n = 8, k = 2`, 22 QUADRATURE POINTS ALREADY SIT AT `Psi < 0` (TO −0.059)
+BESIDE THE OUTBOARD WALL, SO THE CLAMP IS VISITED WITHOUT ANY SUPPORT.**
+`TableDerivative`'s `theSupportsGateLeavesTheColumnsExactAtAFixedState`.
+
+At a fixed state neither decision moves with a table — the gate (`F = 0`
+where `Psi ≤ 0`, `setPlasmaSupport()`) reads `ψ` and the labels, the clamp (a
+`SplineProfile` holds its end value with zero slope past its knots) reads
+the argument — so with the gate switched on at the converged two-species
+state every column agrees with its control exactly as it does without it
+(1.3e-08, [M-TABLEDERIV-1](#m-tablederiv-1)).
+
+In the state they are steps. The columns of three edge entries — the ion
+density's value and slope at `Psi = 0` (`ρ = 1`) and `gg′`'s value there —
+at `ψ_h` lowered by `ε (ψ_ax − ψ_bnd)`, as `‖A(ε) − A(0)‖/‖A(0)‖`, with the
+quadrature points that cross `Psi = 0`:
+
+| `ε` | crossing | `n` edge value | `n` edge slope | `gg′` edge value, clamp | `gg′` edge value, gate |
+|---|---|---|---|---|---|
+| 1e-2 | 72 | 7.07e-02 | 2.53e-01 | 9.28e-02 | 2.64e-01 |
+| 1e-3 | 10 | 7.17e-03 | **6.16e-02** | 9.44e-03 | **5.47e-02** |
+| 1e-4 | 0 | 7.26e-04 | 2.31e-03 | 9.46e-04 | 9.54e-04 |
+| 1e-6 | 0 | 7.26e-06 | 2.31e-05 | 9.46e-06 | 9.54e-06 |
+| 1e-8 | 0 | 7.26e-08 | 2.31e-07 | 9.46e-08 | 9.54e-08 |
+
+(The `n` columns are the same under the gate and the clamp: past `Psi = 0`
+the clamped slopes zero `p′`, so `dF/dn` vanishes there either way.) With no
+crossing every column moves linearly, 7.3, 23 and 9.5 per unit `ε`. A
+crossing adds a step: **the clamp's** on every slope entry at the edge knot
+(`prime()` drops from the interval's to zero), ~6e-03 of the column per
+point; **the gate's** on every entry `F` reads at the edge, `gg′`'s value
+included, ~5e-03 per point. The margin — the least positive `Psi` a
+quadrature point reads — is above 1e-4 here, so MaNTA's 1e-8 relative steps
+cross nothing on this state; the 22 points below zero are `ψ_h`'s undershoot
+next to `Γ` and fall with the mesh.
+
+**What follows.** `G` stays smooth at MaNTA's steps only where no point sits
+within a step of `Psi = 0`; a limited or diverted support cuts elements, so
+some point always does, and the edge entries' columns jump there. The jump
+vanishes for the gate exactly when `F` vanishes at the edge (the support's
+precondition), and for the clamp when the edge slopes do — so a table
+MaNTA hands MEQ in `ρ` should carry `n′ = T′ = ω′ = 0` at `ρ = 1` or MEQ
+should continue it past the edge rather than clamp it.
