@@ -289,6 +289,21 @@ slope. On a fixed boundary at `n = 8` the least positive `Psi` is above
 close. Tables in `ρ` with zero edge slopes, or a continuation past `ρ = 1`
 instead of a clamp, remove the clamp's share.
 
+**The tangent, and how it converges** (→ **M-TABLEDERIV-3** to **-5**).
+`assembleSourceDerivative(state, dFdp, out)` is `∂R/∂p` for any parameter `F`
+reads. `solveTangent(state, dRdp, boundaryDerivative, out)` is
+`δx = −J⁻¹ ∂R/∂p` at a converged state **without a border**. It builds a fresh
+NPC operator and factorisation per call, lifts the datum's derivative onto
+the Dirichlet trace dofs (Newton's step is zero there), and refuses a
+normalised source. The bordered, retained version is §4.3's.
+`reconstructPotential(state, into)` is `ψ*` of any state. Discretise then
+differentiate converges as Brezzi–Rappaz–Raviart predicts on a smooth
+nonlinear closed form: `k + 1` in `ψ` and `q` and `k + 2` in `ψ*`, in L2 and
+L∞, `k = 1…4`, at 0.9–1.6× `ψ`'s own error. Where `∂F/∂ψ` jumps (a table
+clamped inside the domain) the solution keeps its rate and the tangent drops
+to ~1.5. Near a fold the error grows as `1/σ`. So a table that ends inside
+the plasma is the one thing in this list that costs the response its order.
+
 Acceptance, met: every column against a central (Richardson) difference of
 the assembled residual in that entry — 1.5e-08 worst over a fixed-boundary
 solve with no border and three bordered ones; the transpose by

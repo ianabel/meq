@@ -2409,6 +2409,49 @@ namespace meq
 			static std::vector<std::size_t> tableEntryOffsets(
 				std::vector<SplineProfile const *> const &tables );
 
+			/**
+			 * dR/dp FOR ANY PARAMETER p THE SOURCE READS AT FIXED psi, given
+			 * dF/dp at a point: -w ( dF/dp )/R against the potential shape
+			 * functions by meq::SourceIntegrator's rule, into a state-sized
+			 * @a out. applyTableDerivative() is this with p a table entry.
+			 * @a dFdp is called from the element loop's threads, with the
+			 * total flux, and must be reentrant. Refuses what
+			 * applyTableDerivative() refuses.
+			 */
+			void assembleSourceDerivative( mfem::Vector const &state,
+			                               std::function<double( double, double, double )> const &dFdp,
+			                               mfem::Vector &out );
+
+			/**
+			 * THE DISCRETE TANGENT, delta x = -J^{-1} ( dR/dp ), AT @a state,
+			 * WITHOUT A BORDER: J the NPC Jacobian of the field residual at
+			 * @a state -- the Newton matrix the solve's next step would use --
+			 * factorised by the solve's own trace solver, and @a dRdp a
+			 * state-sized derivative of the residual in a parameter
+			 * (assembleSourceDerivative(), applyTableDerivative()).
+			 *
+			 * The Dirichlet rows: the trace's essential dofs take the
+			 * projection of @a boundaryDerivative -- d( datum )/dp -- the way
+			 * setBoundaryData()'s datum is projected, or zero when it is null.
+			 *
+			 * THE SMALLEST HONEST ROUTE AND NOT §4.3's: a fresh operator and
+			 * factorisation per call, and no border, so it refuses a
+			 * normalised source (psi_ax an unknown), an exterior coupling, the
+			 * free currents and a reaction-following tau. A retained,
+			 * bordered linearisation is manta/linearised-solve's.
+			 */
+			void solveTangent( mfem::Vector const &state, mfem::Vector const &dRdp,
+			                   mfem::Coefficient *boundaryDerivative, mfem::Vector &out );
+
+			/**
+			 * psi* OF @a state -- DarcyForm::Reconstruct() of an arbitrary
+			 * ( q, psi, psihat ), into @a into on the post-processed space,
+			 * as postProcess() makes it of the solution. After a
+			 * postProcess(), which builds that space. Refuses what
+			 * solveTangent() refuses, and a field anisotropy.
+			 */
+			void reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into );
+
 			/// Elements the fill reached: the plasma. Zero when no fill is live.
 			int plasmaComponentElements() const;
 

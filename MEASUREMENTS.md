@@ -23445,3 +23445,129 @@ vanishes for the gate exactly when `F` vanishes at the edge (the support's
 precondition), and for the clamp when the edge slopes do — so a table
 MaNTA hands MEQ in `ρ` should carry `n′ = T′ = ω′ = 0` at `ρ = 1` or MEQ
 should continue it past the edge rather than clamp it.
+
+### M-TABLEDERIV-3
+
+**THE DISCRETE TANGENT `δψ_h = ∂ψ_h/∂λ` CONVERGES TO THE EXACT `∂ψ/∂λ` AT
+`ψ`'S OWN RATES — `k + 1` IN `ψ` AND `q`, `k + 2` IN THE POST-PROCESSED `ψ*`,
+IN L2 AND IN L∞ — OVER `k = 1…4`, WITH ERRORS 0.9–1.6× `ψ`'S.** Kaltsas &
+Throumoulopoulos's exponential similarity solution, `F = f₀e^{nψ}(1 + εR²)`,
+differentiated in the exponent `n`, which `F` reads inside its
+nonlinearity. `tests/convergence/TangentConvergence.cpp`.
+
+`δx = −J⁻¹ (∂R/∂λ)` at the converged state (`solveTangent()`, `J` the NPC
+Newton matrix, the datum's derivative lifted onto the Dirichlet trace dofs),
+`∂R/∂λ` from `assembleSourceDerivative()` with `∂F/∂n = ψF`. The exact tangent
+is `(−ψ + 1/n − 2s tanh s/n)/n`, its gradient
+`−(√c/2) sech²(s)(s/n)∇ζ`. That closed form agrees with central differences of
+the fixture in `n` to 1.3e-11, and it satisfies the linearised equation
+`−Δ*δψ − nFδψ = ψF` to 1.9e-08 by differences of `Δ*`. The tangent agrees
+with a Richardson difference of two solves converged to round-off at `n ± h`
+(`k = 2`, 8 cells a side), over the whole state, to **3.7e-11**.
+
+Errors and observed rates, `ψ_h` above `δψ_h`, standard box, `ψ` its exact
+value on `Γ`; L∞ is the maximum over a `2k + 6` rule's points, componentwise
+for `q`:
+
+| `k` | `h` | `ψ` L2 | `ψ` max | `q` L2 | `q` max | `ψ*` L2 | `ψ*` max |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.025 | 1.10e-04 (2.01) | 5.77e-04 (1.99) | 2.31e-04 (2.00) | 1.35e-03 (1.95) | 9.26e-07 (2.98) | 5.56e-06 (2.97) |
+| 1, δ | 0.025 | 4.87e-05 (2.03) | 2.56e-04 (2.01) | 1.13e-04 (2.01) | 7.68e-04 (1.96) | 4.87e-07 (3.01) | 3.82e-06 (2.97) |
+| 2 | 0.025 | 8.63e-07 (3.01) | 6.57e-06 (3.00) | 2.00e-06 (3.00) | 1.46e-05 (2.99) | 6.37e-09 (4.00) | 4.80e-08 (3.96) |
+| 2, δ | 0.025 | 7.91e-07 (3.01) | 6.27e-06 (3.00) | 1.89e-06 (3.00) | 1.70e-05 (3.00) | 5.49e-09 (4.00) | 4.44e-08 (3.96) |
+| 3 | 0.025 | 1.00e-08 (4.00) | 1.19e-07 (3.97) | 2.45e-08 (4.00) | 2.49e-07 (3.96) | 6.11e-11 (5.00) | 6.16e-10 (4.96) |
+| 3, δ | 0.025 | 1.25e-08 (4.01) | 1.51e-07 (3.99) | 3.10e-08 (4.00) | 3.25e-07 (3.96) | 7.56e-11 (4.99) | 8.12e-10 (4.95) |
+| 4 | 0.025 | 1.20e-10 (5.00) | 1.70e-09 (4.97) | 3.10e-10 (5.00) | 3.89e-09 (4.97) | 6.29e-13 (6.00) | 7.31e-12 (5.95) |
+| 4, δ | 0.025 | 1.92e-10 (5.00) | 2.78e-09 (4.98) | 4.92e-10 (5.00) | 6.34e-09 (4.94) | 1.00e-12 (5.99) | 1.13e-11 (5.94) |
+
+(Rate on the finest pair, 16 → 32 cells; the test prints all four meshes.)
+Every pair from 4 cells on is at `k + 1 ± 0.15` in L2 for both. The coarsest
+pair is pre-asymptotic in the maximum **for `ψ` as much as for `δψ`**: 3.81
+and 3.56 at `k = 3`, 4.66 and 4.62 at `k = 4`. So L∞ is asserted from the
+second pair on, at `k + 1 − 0.2` (`k + 2 − 0.2` for `ψ*`).
+
+**The sanity rung.** `∂ψ/∂f₀ = −1/(nf₀)` is a constant, and the discrete
+tangent reproduces it to 1.4e-14–2.6e-13, at `k = 1, 3` and 4 and 16 cells.
+The diffusion of a constant vanishes, and `−nF_h c = F_h/f₀` pointwise at
+any `ψ_h`.
+
+**Mutations.** A 5% error in `∂F/∂ψ` reaches only the Jacobian. Newton
+still reaches the same `ψ_h`, linearly. The tangent then misses the
+two-solve difference by 1.5e-02 and plateaus at 5.7e-04 from 8 cells on
+(rate 0.00): 16 failures. A tangent solve that hands the datum's derivative
+to the Dirichlet rows rather than lifting it misses by 1.7 relative. Newton's
+step is zero on those dofs, so a right-hand side there is discarded.
+
+**Reproduce.** `cd builds/<tree>/tests && OMP_NUM_THREADS=2 MKL_NUM_THREADS=1
+./TangentConvergence` (76 s here).
+
+### M-TABLEDERIV-4
+
+**WHERE `∂F/∂ψ` JUMPS — A `p′` TABLE CLAMPED INSIDE THE DOMAIN — `ψ_h` KEEPS
+ITS RATE AND ITS TANGENT LOSES IT. AT `k = 3` THE TANGENT'S L2 ERROR IS 75×
+THE CONTROL'S ON 32 CELLS, CONVERGING AT 1.7 AND 1.25 WHERE THE CONTROL'S DOES
+AT 3.24.** `TangentConvergence`'s `aClampInsideTheDomainCostsTheTangentItsRate`.
+
+An `MHDSource` (`μ₀ = 1`), `p′ = 0.5 + 2ψ`, `gg′ = 0.1`, `ψ = 0` on the box,
+with `∂F/∂ψ = 2R² ≤ 3.9`, clear of the operator's least eigenvalue (23.1,
+[M-TABLEDERIV-5](#m-tablederiv-5)). In the clamped arm the table ends at
+`ψ_c` = half the peak, so `F` is continuous and `∂F/∂ψ` jumps from `2R²` to 0
+across `ψ = ψ_c`. The control continues the same knots past the peak. The
+derivative is along the table itself (every entry in proportion). There is
+no closed form, so this is self-convergence against 64 cells on 4000 Halton
+points. On a rectangle with `ψ = 0` the control's own rate is capped by the
+corners (CLAUDE_HDGGS.md).
+
+| `k` | arm | `ψ` L2, 16 → 32 cells | rate | `δψ` L2 | rate | `δψ` max | rate |
+|---|---|---|---|---|---|---|---|
+| 1 | control | 2.01e-05 | 2.08 | 2.00e-05 | 2.09 | 1.51e-04 | 2.05 |
+| 1 | clamped | 1.97e-05 | 2.08 | 1.95e-05 | 2.03 | 1.65e-04 | 1.87 |
+| 2 | control | 3.41e-07 | 2.91 | 3.32e-07 | 2.93 | 9.54e-06 | 2.26 |
+| 2 | clamped | 3.62e-07 | 2.85 | **2.66e-06** | **1.55** | 4.96e-05 | 1.74 |
+| 3 | control | 2.23e-08 | 3.21 | 1.95e-08 | 3.24 | 7.76e-07 | 2.85 |
+| 3 | clamped | 3.67e-08 | 2.91 | **1.45e-06** | **1.25** | 3.48e-05 | 0.80 |
+
+The control's tangent tracks its solution's rate at every `k`, and that is
+asserted. The clamped tangent's error stops falling with `k`, at about 1.5
+in L2: a coefficient jump the discrete tangent places at `ψ_h = ψ_c` and not
+at `ψ = ψ_c`, inside elements. It is invisible at `k = 1`, where `h²` is the
+larger error. **A single knot's entry is a resolution question and not a
+clamp one.** The value at knot 2 has a Hermite basis on a band of `ψ` a
+fraction of a cell wide beside the wall. In either arm its tangent converges
+at ~1 (0.3–1.5 per pair) until the cells are narrower than the band. That is
+why the case differentiates along the table.
+
+### M-TABLEDERIV-5
+
+**NEAR SINGULARITY THE TANGENT'S ERROR GROWS AS `1/σ`: `L2 × δ` HOLDS AT
+6.3e-06 FROM `δ = 1e-3` TO `1e-5` OF THE LINEARISED OPERATOR'S LEAST
+EIGENVALUE, AND THE SOLVE ITSELF FAILS FROM `δ = 1e-6`.** `TangentConvergence`'s
+`theTangentsErrorConstantGrowsAsTheOperatorNearsSingularity`.
+
+`F = μψ + λg`, `g = −Δ*φ − μφ` for `φ = sin(a(R − R₀)) sin(b(z − z₀))`
+(zero on `Γ`), so `ψ = λφ` exactly and the exact tangent in `λ` is `φ` for
+every `μ`. The discrete one solves `(A_h − μ)δψ_h = g_h`. `μ_1,h`, the least
+eigenvalue on 8 cells at `k = 2`, is the pole of the error's projection on
+`φ`. That projection's sign flips at its zero as well as at its pole, so the
+pole is fitted from three points: 23.074977827 (the flip is at 23.074862588).
+`σ_min ∝ δ = 1 − μ/μ_1,h`.
+
+| `δ` | `μ` | `δψ` L2 error | `δψ` max error | L2 × `δ` |
+|---|---|---|---|---|
+| 1 | 0 | 6.96e-04 | 5.14e-03 | 6.96e-04 |
+| 1e-1 | 20.767 | 8.04e-04 | 6.10e-03 | 8.04e-05 |
+| 1e-2 | 22.844 | 1.03e-03 | 6.21e-03 | 1.03e-05 |
+| 1e-3 | 23.0519 | 6.37e-03 | 1.39e-02 | 6.37e-06 |
+| 1e-4 | 23.07267 | 6.32e-02 | 1.30e-01 | 6.32e-06 |
+| 1e-5 | 23.074747 | 6.32e-01 | 1.30 | 6.32e-06 |
+| 1e-6 | 23.074955 | — Newton fails | | |
+
+The error is `E₀ + C/δ`: the consistency error `E₀` far away, then the
+residue `C = 6.3e-06` of the least mode amplified by `1/σ`. The residue is
+small because the eigenvalue is superconvergent. It is visible only within
+1% of the eigenvalue. From `δ = 1e-6` the equilibrium solve, which is as
+singular, does not converge.
+
+**What follows for MaNTA.** A response through an equilibrium within ~1e-3
+of a fold carries a derivative error amplified past its discretisation
+error. `σ` is measurable cheaply from the same tangent solve.

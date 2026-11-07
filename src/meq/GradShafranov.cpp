@@ -11436,6 +11436,118 @@ namespace
 			                        "refused its table derivatives at a quadrature point" );
 	}
 
+	void GradShafranovSolver::assembleSourceDerivative(
+		mfem::Vector const &state, std::function<double( double, double, double )> const &dFdp,
+		mfem::Vector &out )
+	{
+		if ( !prepared || !darcy || !nonlinearSource )
+			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: there is no "
+			                        "solve to differentiate at yet" );
+		if ( reactionStabilization || anisotropyValue != nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: refused "
+			                        "beside a reaction-following tau or an anisotropy, as "
+			                        "applyTableDerivative() is" );
+		out.SetSize( state.Size() );
+		zeroOnHost( out );
+		std::vector<mfem::Vector *> columns{ &out };
+		addSourceColumns( state, 1,
+			[ & ]( double radius, double z, double psi, double *g )
+			{
+				g[ 0 ] = dFdp( radius, z, psi );
+				return true;
+			}, columns );
+	}
+
+	void GradShafranovSolver::solveTangent( mfem::Vector const &state, mfem::Vector const &dRdp,
+	                                        mfem::Coefficient *boundaryDerivative, mfem::Vector &out )
+	{
+		if ( !prepared || !darcy || !nonlinearSource )
+			throw std::logic_error( "meq::GradShafranovSolver::solveTangent: there is no solve to "
+			                        "linearise at yet" );
+		if ( normalisedSource || exteriorCoupling || reactionStabilization || inverseIsPosed() )
+			throw std::logic_error( "meq::GradShafranovSolver::solveTangent: the unbordered tangent "
+			                        "only -- a normalised source, an exterior coupling, an inverse "
+			                        "solve or a reaction-following tau takes the bordered "
+			                        "linearisation (MANTA-EQUILIBRIUM-PLAN.md section 4.3)" );
+		if ( dRdp.Size() != state.Size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::solveTangent: dR/dp is not state-sized" );
+
+		/*
+		 * Newton's own operator and elimination, as solveByPicard() builds
+		 * them: the residual first, at the state, so the gradient is taken
+		 * where the residual was -- the order every Newton step keeps.
+		 */
+		mfem::DarcyNPCOperator npc( *darcy->GetHybridization(), blockOffsets, darcyRhs );
+		mfem::Vector residual( npc.Height() );
+		npc.Mult( state, residual );
+		std::unique_ptr<mfem::Solver> const traceOwned =
+			makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
+			                 traceRefinementCapValue );
+		mfem::DarcyNPCSolver linear( *traceOwned );
+		linear.SetOperator( npc.GetGradient( state ) );
+
+		/*
+		 * THE DATUM IS LIFTED, NOT HANDED TO THE SOLVE. Newton's step is zero
+		 * on the essential trace dofs -- the data ride in the iterate -- so a
+		 * right-hand side there is discarded, measured: the datum's share came
+		 * back as nothing. So delta x = v_b - y, v_b the datum's derivative on
+		 * those dofs and zero elsewhere, and J y = dR/dp + J v_b with y = 0
+		 * there. R is AFFINE in the trace -- psihat enters through the face
+		 * terms tau ( psi - psihat ) and < psihat, q.n >, linear, and F reads
+		 * psi alone -- so J v_b = R( x + v_b ) - R( x ) exactly.
+		 */
+		mfem::Vector rhs( dRdp );
+		mfem::Array<int> const &essential = essentialTraceDofs();
+		int const traceStart = blockOffsets[ 2 ];
+		mfem::Vector lifted( state.Size() );
+		lifted = 0.0;
+		if ( boundaryDerivative )
+		{
+			mfem::GridFunction datum( traceFes.get() );
+			datum = 0.0;
+			datum.ProjectBdrCoefficient( *boundaryDerivative, fittedMarker );
+			for ( int i = 0; i < essential.Size(); ++i )
+				lifted( traceStart + essential[ i ] ) = datum( essential[ i ] );
+			mfem::Vector moved( state ), atMoved( npc.Height() );
+			moved += lifted;
+			npc.Mult( moved, atMoved );
+			atMoved -= residual;
+			rhs += atMoved;
+			// And the gradient back at the state: the residual just taken was
+			// elsewhere (CLAUDE.md, no residual between a gradient and its
+			// solves).
+			npc.Mult( state, residual );
+			linear.SetOperator( npc.GetGradient( state ) );
+		}
+		for ( int i = 0; i < essential.Size(); ++i )
+			rhs( traceStart + essential[ i ] ) = 0.0;
+
+		out.SetSize( state.Size() );
+		out = 0.0;
+		linear.Mult( rhs, out );
+		out.Neg();
+		out += lifted;
+	}
+
+	void GradShafranovSolver::reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into )
+	{
+		if ( !postProcessed )
+			throw std::logic_error( "meq::GradShafranovSolver::reconstructPotential: postProcess() "
+			                        "has not run, so the post-processed space is not built" );
+		if ( reactionStabilization || fieldAnisotropyValue != nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::reconstructPotential: refused beside a "
+			                        "reaction-following tau or a field anisotropy, whose "
+			                        "reconstruction reads the solution's own field" );
+		mfem::Vector copy( state );
+		mfem::BlockVector sol;
+		sol.Update( copy, darcy->GetOffsets() );
+		mfem::Vector trace( copy, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
+		mfem::GridFunction totalFlux( totalFluxGf ), enrichedFlux( enrichedFluxGf ),
+			enrichedTrace( enrichedTraceGf );
+		into = postProcessedGf;
+		darcy->Reconstruct( sol, trace, totalFlux, enrichedFlux, into, enrichedTrace );
+	}
+
 	void GradShafranovSolver::applyTableDerivativeTranspose(
 		mfem::Vector const &state, std::vector<SplineProfile const *> const &tables,
 		mfem::Vector const &weights, std::vector<double> &out )
