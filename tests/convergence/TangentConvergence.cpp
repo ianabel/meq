@@ -343,6 +343,8 @@ namespace
 	{
 		double h;
 		Errors psi, q, star, dpsi, dq, dstar;
+		/// max | d psi/d n | on the same points: what 1e-6 is of.
+		double scale = 0.0;
 	};
 
 	Row measureRow( ExponentialFamily const &family, int order, int cells )
@@ -381,14 +383,29 @@ namespace
 		row.dpsi = scalarErrors( tangentFields.psi, dDatum, order );
 		row.dq = vectorErrors( tangentFields.q, dqExact, order );
 		row.dstar = scalarErrors( tangentFields.psiStar, dDatum, order + 1 );
+		mfem::GridFunction zero( tangentFields.psi );
+		zero = 0.0;
+		row.scale = scalarErrors( zero, dDatum, order ).max;
 		return row;
 	}
 
-	void rateTable( int order )
+	/*
+	 * SIZED TO 1e-6, NOT TO ROUND-OFF. MEQ is accurate to about 1e-6
+	 * globally and a suite that hyper-resolves slows everyone, so each
+	 * degree's ladder stops near 1e-6 of max | d psi/d n | in L-infinity, or
+	 * at 32 cells where the degree is too low to get there: k = 4 stops at 16
+	 * cells (8.7e-08 absolute, 1.1e-07 relative), the rest at 32.
+	 */
+	std::vector<int> ladder( int order )
+	{
+		return order == 4 ? std::vector<int>{ 4, 8, 16 } : std::vector<int>{ 4, 8, 16, 32 };
+	}
+
+	std::vector<Row> rateTable( int order, std::vector<int> const &meshes, bool assert )
 	{
 		ExponentialFamily const family;
 		std::vector<Row> rows;
-		for ( int cells : meq::tests::dyadicMeshes() )
+		for ( int cells : meshes )
 			rows.push_back( measureRow( family, order, cells ) );
 
 		std::printf( "\n  k = %d: the solution and its tangent in n, errors (rates)\n", order );
@@ -421,7 +438,13 @@ namespace
 				std::printf( "\n" );
 			}
 		}
+		std::printf( "    the tangent's max error relative to max | d psi/d n | = %.4f:", rows.front().scale );
+		for ( Row const &row : rows )
+			std::printf( " %.2e", row.dpsi.max/row.scale );
+		std::printf( "\n" );
 		std::fflush( stdout );
+		if ( !assert )
+			return rows;
 
 		double const wanted = order + 1.0 - meq::tests::rateSlack;
 		for ( std::size_t i = 1; i < rows.size(); ++i )
@@ -457,13 +480,25 @@ namespace
 				            << check.name << " converged at " << r << ", wanted " << check.wanted );
 			}
 		}
+		return rows;
 	}
 }
 
-BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeOne ) { rateTable( 1 ); }
-BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeTwo ) { rateTable( 2 ); }
-BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeThree ) { rateTable( 3 ); }
-BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeFour ) { rateTable( 4 ); }
+BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeOne ) { rateTable( 1, ladder( 1 ), true ); }
+BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeTwo ) { rateTable( 2, ladder( 2 ), true ); }
+BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeThree ) { rateTable( 3, ladder( 3 ), true ); }
+BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeFour ) { rateTable( 4, ladder( 4 ), true ); }
+
+/*
+ * MEASUREMENT ONLY, NOT IN THE SUITE (disabled; run it by name): where the
+ * low degrees reach 1e-6 in L-infinity, k = 1 and 2 to 128 cells.
+ * M-TABLEDERIV-3.
+ */
+BOOST_AUTO_TEST_CASE( whereTheTangentReachesOneInAMillion, * boost::unit_test::disabled() )
+{
+	rateTable( 1, { 32, 64, 128 }, false );
+	rateTable( 2, { 32, 64, 128 }, false );
+}
 
 /*
  * WHERE dF/dpsi IS NOT LIPSCHITZ: A TABLE CLAMPED INSIDE THE DOMAIN.
@@ -565,7 +600,9 @@ namespace
 	}
 }
 
-BOOST_AUTO_TEST_CASE( aClampInsideTheDomainCostsTheTangentItsRate )
+// MEASUREMENT ONLY, NOT IN THE SUITE (disabled; run it by name): its
+// 64-cell references are the most expensive thing in this file.
+BOOST_AUTO_TEST_CASE( aClampInsideTheDomainCostsTheTangentItsRate, * boost::unit_test::disabled() )
 {
 	meq::tests::SampleCloud const cloud( standardBox(), 4000 );
 	// The peak, once, from the unclamped problem on a fine mesh.
@@ -737,108 +774,126 @@ namespace
 	}
 }
 
-BOOST_AUTO_TEST_CASE( theTangentsErrorConstantGrowsAsTheOperatorNearsSingularity )
+namespace
 {
-	int const order = 2, cells = 8;
-	/*
-	 * mu_1,h, A_h's least eigenvalue on this mesh, is where the projection's
-	 * sign flips with its size growing on both sides: bracketed by a scan
-	 * and bisected. Then the tangent at mu_1,h ( 1 - delta ), delta the
-	 * relative distance -- sigma_min of the linearised operator is
-	 * proportional to it.
-	 */
-	double lower = 0.0, upper = 0.0;
-	double previous = 0.0, previousMu = 0.0;
-	for ( double mu = 20.0; mu <= 30.0; mu += 0.05 )
+	void nearSingularity( int order, int cells )
 	{
-		AffinePoint const p = affineTangent( mu, order, cells );
-		if ( !p.solved )
-			continue;
-		if ( previousMu > 0.0 && previous*p.projection < 0.0
-		     && std::abs( p.projection ) > 1.0e-6 && std::abs( previous ) > 1.0e-6 )
+		/*
+		 * mu_1,h, A_h's least eigenvalue on this mesh, is where the projection's
+		 * sign flips with its size growing on both sides: bracketed by a scan
+		 * and bisected. Then the tangent at mu_1,h ( 1 - delta ), delta the
+		 * relative distance -- sigma_min of the linearised operator is
+		 * proportional to it.
+		 */
+		double lower = 0.0, upper = 0.0;
+		double previous = 0.0, previousMu = 0.0;
+		for ( double mu = 20.0; mu <= 30.0; mu += 0.05 )
 		{
-			lower = previousMu;
-			upper = mu;
-			break;
+			AffinePoint const p = affineTangent( mu, order, cells );
+			if ( !p.solved )
+				continue;
+			if ( previousMu > 0.0 && previous*p.projection < 0.0
+			     && std::abs( p.projection ) > 1.0e-6 && std::abs( previous ) > 1.0e-6 )
+			{
+				lower = previousMu;
+				upper = mu;
+				break;
+			}
+			previous = p.projection;
+			previousMu = mu;
 		}
-		previous = p.projection;
-		previousMu = mu;
-	}
-	BOOST_REQUIRE_MESSAGE( upper > lower, "no sign change of the tangent's error along the least mode "
-	                       "between mu = 20 and 30" );
-	double const lowSign = affineTangent( lower, order, cells ).projection;
-	for ( int i = 0; i < 50; ++i )
-	{
-		double const mid = 0.5*( lower + upper );
-		AffinePoint const p = affineTangent( mid, order, cells );
-		if ( p.solved && p.projection*lowSign > 0.0 )
-			lower = mid;
-		else
-			upper = mid;
-	}
-	/*
-	 * THE SIGN FLIP IS NOT THE POLE. The projection is A/( mu_1,h - mu ) + B,
-	 * which changes sign at the pole AND at the zero A/B away from it; the
-	 * bisection finds one of the two. So the pole is fitted: three points
-	 * 1e-2 to 1e-4 below the flip give P_i mu_1 - C + B mu_i = P_i mu_i,
-	 * linear in ( mu_1, C, B ).
-	 */
-	double const flip = 0.5*( lower + upper );
-	double m[ 3 ][ 4 ];
-	int row = 0;
-	for ( double delta : { 1.0e-2, 1.0e-3, 1.0e-4 } )
-	{
-		double const mu = flip*( 1.0 - delta );
-		double const p = affineTangent( mu, order, cells ).projection;
-		m[ row ][ 0 ] = p;
-		m[ row ][ 1 ] = -1.0;
-		m[ row ][ 2 ] = mu;
-		m[ row ][ 3 ] = p*mu;
-		++row;
-	}
-	for ( int col = 0; col < 3; ++col )
-		for ( int r = col + 1; r < 3; ++r )
+		BOOST_REQUIRE_MESSAGE( upper > lower, "no sign change of the tangent's error along the least mode "
+		                       "between mu = 20 and 30" );
+		double const lowSign = affineTangent( lower, order, cells ).projection;
+		for ( int i = 0; i < 50; ++i )
 		{
-			double const factor = m[ r ][ col ]/m[ col ][ col ];
-			for ( int c = col; c < 4; ++c )
-				m[ r ][ c ] -= factor*m[ col ][ c ];
+			double const mid = 0.5*( lower + upper );
+			AffinePoint const p = affineTangent( mid, order, cells );
+			if ( p.solved && p.projection*lowSign > 0.0 )
+				lower = mid;
+			else
+				upper = mid;
 		}
-	double x[ 3 ];
-	for ( int r = 2; r >= 0; --r )
-	{
-		double sum = m[ r ][ 3 ];
-		for ( int c = r + 1; c < 3; ++c )
-			sum -= m[ r ][ c ]*x[ c ];
-		x[ r ] = sum/m[ r ][ r ];
-	}
-	double const eigen = x[ 0 ];
-	std::printf( "\n  the sign flip at mu = %.12f; the fitted pole at %.12f\n", flip, eigen );
+		/*
+		 * THE SIGN FLIP IS NOT THE POLE. The projection is A/( mu_1,h - mu ) + B,
+		 * which changes sign at the pole AND at the zero A/B away from it; the
+		 * bisection finds one of the two. So the pole is fitted: three points
+		 * 1e-2 to 1e-4 below the flip give P_i mu_1 - C + B mu_i = P_i mu_i,
+		 * linear in ( mu_1, C, B ).
+		 */
+		double const flip = 0.5*( lower + upper );
+		double m[ 3 ][ 4 ];
+		int row = 0;
+		for ( double delta : { 1.0e-2, 1.0e-3, 1.0e-4 } )
+		{
+			double const mu = flip*( 1.0 - delta );
+			double const p = affineTangent( mu, order, cells ).projection;
+			m[ row ][ 0 ] = p;
+			m[ row ][ 1 ] = -1.0;
+			m[ row ][ 2 ] = mu;
+			m[ row ][ 3 ] = p*mu;
+			++row;
+		}
+		for ( int col = 0; col < 3; ++col )
+			for ( int r = col + 1; r < 3; ++r )
+			{
+				double const factor = m[ r ][ col ]/m[ col ][ col ];
+				for ( int c = col; c < 4; ++c )
+					m[ r ][ c ] -= factor*m[ col ][ c ];
+			}
+		double x[ 3 ];
+		for ( int r = 2; r >= 0; --r )
+		{
+			double sum = m[ r ][ 3 ];
+			for ( int c = r + 1; c < 3; ++c )
+				sum -= m[ r ][ c ]*x[ c ];
+			x[ r ] = sum/m[ r ][ r ];
+		}
+		double const eigen = x[ 0 ];
+		std::printf( "\n  the sign flip at mu = %.12f; the fitted pole at %.12f\n", flip, eigen );
 
-	std::printf( "\n  NEAR-SINGULARITY: k = %d, n = %d, F = mu psi + g, exact tangent phi for every mu\n",
-	             order, cells );
-	std::printf( "    the linearised operator's least eigenvalue mu_1,h = %.12f\n", eigen );
-	std::printf( "    %10s %14s %14s %14s %14s\n", "delta", "mu", "dpsi L2 error", "dpsi max error",
-	             "L2 x delta" );
-	std::vector<double> errors, deltas;
-	for ( double delta : { 1.0, 1.0e-1, 1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6, 1.0e-7 } )
-	{
-		double const mu = eigen*( 1.0 - delta );
-		AffinePoint const p = affineTangent( mu, order, cells );
-		if ( !p.solved )
+		std::printf( "\n  NEAR-SINGULARITY: k = %d, n = %d, F = mu psi + g, exact tangent phi for every mu\n",
+		             order, cells );
+		std::printf( "    the linearised operator's least eigenvalue mu_1,h = %.12f\n", eigen );
+		std::printf( "    %10s %14s %14s %14s %14s %14s\n", "delta", "mu", "dpsi L2 error", "dpsi max error",
+		             "L2 x delta", "amplification" );
+		double far = 0.0;
+		std::vector<double> errors, deltas;
+		for ( double delta : { 1.0, 1.0e-1, 1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6, 1.0e-7 } )
 		{
-			std::printf( "    %10.1e %14.8f did not solve\n", delta, mu );
-			continue;
+			double const mu = eigen*( 1.0 - delta );
+			AffinePoint const p = affineTangent( mu, order, cells );
+			if ( !p.solved )
+			{
+				std::printf( "    %10.1e %14.8f did not solve\n", delta, mu );
+				continue;
+			}
+			errors.push_back( p.l2 );
+			deltas.push_back( delta );
+			if ( far == 0.0 )
+				far = p.max;
+			std::printf( "    %10.1e %14.8f %14.4e %14.4e %14.4e %14.2f\n", delta, mu, p.l2, p.max, p.l2*delta,
+			             p.max/far );
 		}
-		errors.push_back( p.l2 );
-		deltas.push_back( delta );
-		std::printf( "    %10.1e %14.8f %14.4e %14.4e %14.4e\n", delta, mu, p.l2, p.max, p.l2*delta );
+		std::fflush( stdout );
+		// What follows from 1/sigma, and is asserted: close in, the error grows as
+		// 1/delta -- the last three decades within a factor of three of it.
+		BOOST_REQUIRE( errors.size() >= 6u );
+		std::size_t const n = errors.size();
+		double const growth = std::log10( errors[ n - 1 ]/errors[ n - 4 ] )/std::log10( deltas[ n - 4 ]/deltas[ n - 1 ] );
+		std::printf( "    the error's growth over the last three decades of delta: delta^-%.3f\n", growth );
+		BOOST_TEST( growth > 0.8 );
 	}
-	std::fflush( stdout );
-	// What follows from 1/sigma, and is asserted: close in, the error grows as
-	// 1/delta -- the last three decades within a factor of three of it.
-	BOOST_REQUIRE( errors.size() >= 6u );
-	std::size_t const n = errors.size();
-	double const growth = std::log10( errors[ n - 1 ]/errors[ n - 4 ] )/std::log10( deltas[ n - 4 ]/deltas[ n - 1 ] );
-	std::printf( "    the error's growth over the last three decades of delta: delta^-%.3f\n", growth );
-	BOOST_TEST( growth > 0.8 );
+}
+
+/*
+ * MEASUREMENT ONLY, NOT IN THE SUITE (disabled; run it by name): a scan of
+ * two hundred solves and a bisection per mesh. Two meshes, so the residue's
+ * fall with h is measured as well as the amplification.
+ */
+BOOST_AUTO_TEST_CASE( theTangentsErrorConstantGrowsAsTheOperatorNearsSingularity,
+                      * boost::unit_test::disabled() )
+{
+	nearSingularity( 2, 8 );
+	nearSingularity( 2, 16 );
 }

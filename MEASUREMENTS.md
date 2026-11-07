@@ -23486,6 +23486,23 @@ pair is pre-asymptotic in the maximum **for `ψ` as much as for `δψ`**: 3.81
 and 3.56 at `k = 3`, 4.66 and 4.62 at `k = 4`. So L∞ is asserted from the
 second pair on, at `k + 1 − 0.2` (`k + 2 − 0.2` for `ψ*`).
 
+**Does it reach 1e-6 in L∞, and where.** These are maximum errors relative to
+`max|∂ψ/∂n|` = 0.154. The 64- and 128-cell rows come from the measurement-only
+case `whereTheTangentReachesOneInAMillion`, run once:
+
+| `k` | 4 cells | 8 | 16 | 32 | 64 | 128 |
+|---|---|---|---|---|---|---|
+| 1 | 1.1e-01 | 2.7e-02 | 6.7e-03 | 1.7e-03 | 4.1e-04 | 1.0e-04 |
+| 2 | 2.0e-02 | 2.6e-03 | 3.3e-04 | 4.1e-05 | 5.1e-06 | **6.3e-07** |
+| 3 | 2.8e-03 | 2.4e-04 | 1.6e-05 | **9.8e-07** | | |
+| 4 | 4.3e-04 | 1.7e-05 | **5.7e-07** | | | |
+
+**1e-6 is reached at `k = 4` on 16 cells, `k = 3` on 32 and `k = 2` on
+about 100.** `k = 1` would need about 1,300 cells a side at its measured rate
+of 2.00. The rate holds at `k + 1` all the way down. The suite's ladder stops
+there: `k = 4` at 16 cells and the others at 32. Under a load of 30 the case
+runs in 43 s; the finer rows are measurement only.
+
 **The sanity rung.** `∂ψ/∂f₀ = −1/(nf₀)` is a constant, and the discrete
 tangent reproduces it to 1.4e-14–2.6e-13, at `k = 1, 3` and 4 and 16 cells.
 The diffusion of a constant vanishes, and `−nF_h c = F_h/f₀` pointwise at
@@ -23499,14 +23516,20 @@ to the Dirichlet rows rather than lifting it misses by 1.7 relative. Newton's
 step is zero on those dofs, so a right-hand side there is discarded.
 
 **Reproduce.** `cd builds/<tree>/tests && OMP_NUM_THREADS=2 MKL_NUM_THREADS=1
-./TangentConvergence` (76 s here).
+./TangentConvergence` (the suite's cases). The three measurement-only cases
+are disabled in the suite and run by name with `--run_test=`:
+`whereTheTangentReachesOneInAMillion`,
+`aClampInsideTheDomainCostsTheTangentItsRate` (M-TABLEDERIV-4) and
+`theTangentsErrorConstantGrowsAsTheOperatorNearsSingularity`
+(M-TABLEDERIV-5).
 
 ### M-TABLEDERIV-4
 
 **WHERE `∂F/∂ψ` JUMPS — A `p′` TABLE CLAMPED INSIDE THE DOMAIN — `ψ_h` KEEPS
 ITS RATE AND ITS TANGENT LOSES IT. AT `k = 3` THE TANGENT'S L2 ERROR IS 75×
 THE CONTROL'S ON 32 CELLS, CONVERGING AT 1.7 AND 1.25 WHERE THE CONTROL'S DOES
-AT 3.24.** `TangentConvergence`'s `aClampInsideTheDomainCostsTheTangentItsRate`.
+AT 3.24.** `TangentConvergence`'s `aClampInsideTheDomainCostsTheTangentItsRate`
+(measurement only, run once by name).
 
 An `MHDSource` (`μ₀ = 1`), `p′ = 0.5 + 2ψ`, `gg′ = 0.1`, `ψ = 0` on the box,
 with `∂F/∂ψ = 2R² ≤ 3.9`, clear of the operator's least eigenvalue (23.1,
@@ -23539,35 +23562,50 @@ why the case differentiates along the table.
 
 ### M-TABLEDERIV-5
 
-**NEAR SINGULARITY THE TANGENT'S ERROR GROWS AS `1/σ`: `L2 × δ` HOLDS AT
-6.3e-06 FROM `δ = 1e-3` TO `1e-5` OF THE LINEARISED OPERATOR'S LEAST
-EIGENVALUE, AND THE SOLVE ITSELF FAILS FROM `δ = 1e-6`.** `TangentConvergence`'s
-`theTangentsErrorConstantGrowsAsTheOperatorNearsSingularity`.
+**NEAR SINGULARITY THE TANGENT'S ERROR GROWS AS `1/σ`, `E₀ + C/δ` WITH `δ`
+THE RELATIVE DISTANCE TO THE LINEARISED OPERATOR'S LEAST EIGENVALUE. THE
+AMPLIFICATION OF THE MAXIMUM ERROR IS 25× AT `δ = 1e-4` ON 8 CELLS AND 5.7×
+ON 16, BECAUSE THE RESIDUE `C` FALLS AS ABOUT `h⁵` WHILE `E₀` FALLS AS `h³`.** `TangentConvergence`'s
+`theTangentsErrorConstantGrowsAsTheOperatorNearsSingularity` (measurement
+only, run once by name).
 
 `F = μψ + λg`, `g = −Δ*φ − μφ` for `φ = sin(a(R − R₀)) sin(b(z − z₀))`
 (zero on `Γ`), so `ψ = λφ` exactly and the exact tangent in `λ` is `φ` for
 every `μ`. The discrete one solves `(A_h − μ)δψ_h = g_h`. `μ_1,h`, the least
 eigenvalue on 8 cells at `k = 2`, is the pole of the error's projection on
 `φ`. That projection's sign flips at its zero as well as at its pole, so the
-pole is fitted from three points: 23.074977827 (the flip is at 23.074862588).
-`σ_min ∝ δ = 1 − μ/μ_1,h`.
+pole is fitted from three points (on 8 cells the flip is at 23.074862588 and
+the pole at 23.074977827). `σ_min ∝ δ = 1 − μ/μ_1,h`.
 
-| `δ` | `μ` | `δψ` L2 error | `δψ` max error | L2 × `δ` |
-|---|---|---|---|---|
-| 1 | 0 | 6.96e-04 | 5.14e-03 | 6.96e-04 |
-| 1e-1 | 20.767 | 8.04e-04 | 6.10e-03 | 8.04e-05 |
-| 1e-2 | 22.844 | 1.03e-03 | 6.21e-03 | 1.03e-05 |
-| 1e-3 | 23.0519 | 6.37e-03 | 1.39e-02 | 6.37e-06 |
-| 1e-4 | 23.07267 | 6.32e-02 | 1.30e-01 | 6.32e-06 |
-| 1e-5 | 23.074747 | 6.32e-01 | 1.30 | 6.32e-06 |
-| 1e-6 | 23.074955 | — Newton fails | | |
+On 8 cells and on 16 cells, `k = 2`. The poles are at 23.074977827 and
+23.075295774. The amplification is the maximum error over its value at
+`μ = 0`:
+
+| `δ` | 8 cells: L2 | max | L2 × `δ` | amplification | 16 cells: L2 | max | L2 × `δ` | amplification |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 6.96e-04 | 5.14e-03 | 6.96e-04 | 1.00 | 8.79e-05 | 6.76e-04 | 8.79e-05 | 1.00 |
+| 1e-1 | 8.04e-04 | 6.10e-03 | 8.04e-05 | 1.19 | 9.39e-05 | 7.34e-04 | 9.39e-06 | 1.09 |
+| 1e-2 | 1.03e-03 | 6.21e-03 | 1.03e-05 | 1.21 | 9.63e-05 | 7.40e-04 | 9.63e-07 | 1.09 |
+| 1e-3 | 6.37e-03 | 1.39e-02 | 6.37e-06 | 2.70 | 2.05e-04 | 7.38e-04 | 2.05e-07 | 1.09 |
+| 1e-4 | 6.32e-02 | 1.30e-01 | 6.32e-06 | 25.4 | 1.82e-03 | 3.85e-03 | 1.82e-07 | 5.69 |
+| 1e-5 | 6.32e-01 | 1.30 | 6.32e-06 | 253 | 1.82e-02 | 3.75e-02 | 1.82e-07 | 55.5 |
+| 1e-6 | Newton fails | | | | 1.82e-01 | 3.74e-01 | 1.82e-07 | 554 |
+| 1e-7 | | | | | Newton fails | | | |
 
 The error is `E₀ + C/δ`: the consistency error `E₀` far away, then the
-residue `C = 6.3e-06` of the least mode amplified by `1/σ`. The residue is
-small because the eigenvalue is superconvergent. It is visible only within
-1% of the eigenvalue. From `δ = 1e-6` the equilibrium solve, which is as
-singular, does not converge.
+residue `C` of the least mode amplified by `1/σ`. **`C` falls 35× from 8
+cells to 16 (about `h⁵`) where `E₀` falls 8× (`h³`).** The eigenvalue is
+superconvergent, so the amplified share shrinks faster than the error it is
+added to. The amplification doubles at `δ ≈ 2.5e-3` on 8 cells and
+`δ ≈ 2e-4` on 16. **Against the 1e-6 target** (the maximum relative to
+`max|φ| = 1`): the amplified share in the maximum is `3.7e-7/δ` on 16 cells,
+so it alone exceeds 1e-6 inside `δ ≈ 0.4`, beneath an `E₀` of 6.8e-4 that is
+already far above the target. On a mesh that reaches 1e-6 far from the fold,
+`C/E₀` falling as `h²` would put the doubling near `δ ≈ 1e-5`. That is an
+extrapolation from two meshes, not a measurement. The equilibrium solve,
+which is as singular, fails at `δ = 1e-6` on 8 cells and `1e-7` on 16.
 
-**What follows for MaNTA.** A response through an equilibrium within ~1e-3
-of a fold carries a derivative error amplified past its discretisation
-error. `σ` is measurable cheaply from the same tangent solve.
+**What follows for MaNTA.** Near a fold the derivative's error is amplified
+past its discretisation error by `1 + (C/E₀)/δ`. The onset moves toward the
+fold as the mesh refines, because the eigenvalue converges faster than the
+solution does.
