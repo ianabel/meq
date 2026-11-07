@@ -213,13 +213,23 @@ sweeps), warm from `warm` or from its own state: the `.nc` restart's fields,
 seeded in `makeSolverBody` ahead of every other start. Mesh, spaces, `ψ_c`
 (adopted from the last solver) and the configuration survive.
 
-**A fresh solver per resolve, not one surviving solver object** — a change
-from the design, and deliberate: the answer is then a function of
-`( tables, warm )` and of nothing the run holds, which is MaNTA's determinism
-contract (a reused model pinned bit-for-bit to a fresh one), and the old
-solver is what a failed resolve is restored to. The cost is the solver's
-construction; a 0.1% `Omega` step on `rotating-normalised` resolves in
-0.30 s against PY-3's 0.48 s (→ M-SESSION-3). **Transactional** by swapping
+**The answer is a function of `( tables, warm )` and of nothing the run
+holds** — MaNTA's determinism contract (a reused model pinned bit-for-bit to a
+fresh one) — **and as much as that allows persists.** Measured (M-SESSION-5):
+a solver's construction costs nothing; what a fresh one pays is `buildForms()`
+and the trace analysis, 10–20% of a solve. What a solve leaves for the next —
+the located axis (which seeds the next axis search and moves the answer by
+4.7e-14 when kept), the plasma fill's seed and mask, the current scale, the
+X-point — is history, and is reset (`resetSolveHistory()`). So from the second
+resolve on the first solver is the **spare**, the previous state's solver,
+re-bound to the new sources by `replaceSource()`, reset, re-seeded, with
+PARDISO's analysis kept: a fresh solver to the bit (`SolverReuse`,
+`RunSession`). Two solvers, because the current one is what a failed resolve
+is restored to. **Not persisted, as choices for the user**: UMFPACK's analysis
+(its symbolic step reads the values, so keeping it would tie an answer to an
+earlier Jacobian), and a run with an X-point unknown (no reseed for it yet).
+A 0.1% `Omega` step on `rotating-normalised` resolves in 0.25–0.30 s against
+PY-3's 0.44–0.48 s (→ M-SESSION-3). **Transactional** by swapping
 every member the solve phase assigns aside (`SolvedState`) and back on failure.
 Refused with the run untouched: `[adaptivity]`, a box support (`R_midplane`
 tables are iterated across solves), `[inverse]` (shared coil set), a Device

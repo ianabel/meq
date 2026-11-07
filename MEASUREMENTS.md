@@ -23577,3 +23577,73 @@ M-308b's face crossing would give. `SessionSmoothness` asserts the noise below
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./SessionSmoothness`
 (round-off tolerance only, ~10 min); the shipped-tolerance columns are the
 first sweep's, `runs/manta-session/smooth.log`, `smooth3.log`.
+
+### M-SESSION-5
+
+**What a reused solver carries, what it costs to rebuild, and what reusing it
+keeps.** `manta/session` after the merge of `f3d10b2`, double, PARDISO,
+`OMP_NUM_THREADS=2 MKL_NUM_THREADS=1`, load ~20: read ratios.
+
+**(a) What a `GradShafranovSolver` carries from one solve to the next** (read
+from the code; `setSource()` refuses once the forms are built). History-free,
+built once by `buildForms()` from the first `prepare()` and kept: the spaces,
+the `DarcyForm`, the potential-mass `NonlinearForm` and its `SourceIntegrator`
+with its `ψ_c` cache, the hybridization and MFEM's state-independent caches
+in it, offsets, markers, the plasma adjacency, the exterior column cache, the
+axis device basis. Re-done by every `prepare()`: the solution and right-hand
+side, the seeding, `FormLinearSystem()`; the NPC operator and the trace solver
+are rebuilt per solve. **Read by the next solve and set by none of the
+seeds** — what `resetSolveHistory()` clears:
+
+| member | what reads it next | without the reset |
+|---|---|---|
+| `axisLocatedValue` and the located axis | the seeded axis search and `pickAxis()`'s nearest-previous choice | the answer moves 4.68e-14 (below) |
+| `plasmaSeedElement` | the plasma fill's seed | a stale seed where a fresh solver has none |
+| `plasmaComponentMask` (and `setPlasmaSupportFrozen`) | every residual when frozen, or when the refresh has no seed | the last solve's support |
+| `xPointRValue`, `xPointZValue` | the X-point unknowns' starting values | no public reseed: a run with an X-point is not reused |
+| `currentScaleValue` | the profile scale's start when no seed is given | the last scale |
+
+Set by the seeds a resolve gives every solver, fresh or reused:
+`setInitialGuess()`, `setInitialState()` (state and exterior coefficients),
+`psi_ax` through `replaceSource()`, `setBoundaryFluxInitial()` where `ψ_bnd`
+is an unknown, `setPlasmaAxisSeed()`, `setPlasmaCurrentScaleInitial()`.
+Diagnostics only: the counts, histories, residuals and `runProfile` (reset by
+`replaceSource()` so a profile reads one problem).
+
+**(b) The legs**, `tests/performance/SessionCost --solver n`:
+SafetyFactorSolver's box, `k = 2`, equilibrium A cold, then B (`gg′` 1%
+stronger) warm from A's state; seconds:
+
+| n (trace dofs) | construction | B fresh: solve, prepare, factor | B on A's solver, reset: solve, prepare, factor | the same, analysis kept |
+|---|---|---|---|---|
+| 24 (5,328) | 0.001 | 0.537, 0.084, 0.063 | 0.462, 0.035, 0.069; again 0.469, 0.017, 0.062 | 0.590, 0.014, 0.057; again 0.382, 0.018, 0.044 |
+| 48 (21,024) | 0.007 | 4.07, 0.744, 0.855 | 2.65, 0.089, 0.747; again 2.42, 0.171, 0.343 | 2.15, 0.065, 0.255; again 2.61, 0.152, 0.300 |
+
+The constructor and setters cost nothing; what a fresh solver pays is
+`buildForms()` inside its first `prepare()` — 0.05 to 0.65 s here, 10–20% of
+a solve — and the trace analysis inside its first factorisation. Through the
+driver, `SessionCost ../smooth/tcv-rot.toml 4` (fixed-d-tcv's boundary,
+rotating source, 3993 elements): the first resolve (a fresh solver)
+re-assembly 0.77 s and trace factorisation 0.32 s, the next three (the spare)
+0.09–0.13 s and 0.18–0.22 s; whole resolves 3.0 s then 2.0–2.1 s, against
+2.3–3.1 s for the file restart.
+
+**(c) Kept, and the bits.** Every variant against the fresh solver's B:
+
+| | n = 24 | n = 48 |
+|---|---|---|
+| B on A's solver, nothing reset | same bits, both solves | **4.68e-14**, both solves |
+| B on A's solver, `resetSolveHistory()` | same bits | same bits |
+| the same with the trace analysis kept (`setTraceAnalysisRetained()`) | same bits, one analysis over three solves | same bits, one analysis |
+
+The PARDISO analysis is reused while the pattern is unchanged and changes no
+bit (it is structure-symmetric, `mtype 1`). UMFPACK's symbolic step reads the
+values, so keeping it would make an answer depend on the Jacobian it was
+analysed at; it is not kept. `SolverReuse` asserts the n = 48 row through
+`replaceSource()`, and fails, solve by solve, with the reset removed;
+`RunSession`'s determinism, file-restart and failed-resolve cases pass with the
+session reusing its spare solver.
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./SolverReuse`;
+`SessionCost --solver 24`, `--solver 48`, and `SessionCost <config> 4` from a
+directory under `runs/` (`runs/manta-session/cost/`).

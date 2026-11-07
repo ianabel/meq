@@ -291,6 +291,10 @@ set(MEQ_CONVERGENCE_TESTS
 	# meq::EquilibriumSnapshot -- the session a transport code re-solves in
 	# memory, transactional and deterministic given its warm start.
 	RunSession
+	# A reused GradShafranovSolver -- replaceSource(), resetSolveHistory(), the
+	# trace analysis kept -- is a fresh one to the bit: what lets the session
+	# keep its spare solver's forms (M-SESSION-5).
+	SolverReuse
 	# MANTA-EQUILIBRIUM-PLAN.md section 4.6: the geometry MaNTA reads, differenced
 	# in one table entry from 1e-2 to 1e-10 through the session, against the
 	# map's own noise -- whether G is smooth where MaNTA differences it.
@@ -525,6 +529,12 @@ endif()
 # unresolvable against a 5% end-to-end scatter.
 if(TARGET meq_core AND NOT _solver_index EQUAL -1
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/NewtonStepProfile.cpp")
+	# Where a session's resolve spends its time, leg by leg, against the file
+	# restart: MANTA-EQUILIBRIUM-PLAN.md section 4.1.
+	add_executable(SessionCost "performance/SessionCost.cpp")
+	target_include_directories(SessionCost PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(SessionCost PRIVATE meq_core)
+
 	add_executable(NewtonStepProfile "performance/NewtonStepProfile.cpp")
 	target_include_directories(NewtonStepProfile PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(NewtonStepProfile PRIVATE meq_core)

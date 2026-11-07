@@ -754,6 +754,11 @@ namespace meq
 			 */
 			void setPlasmaComponent( PlasmaComponent const *component );
 
+			/// The source this integrator evaluates, replaced: what
+			/// GradShafranovSolver::replaceSource() rebinds. Borrowed, as at
+			/// construction.
+			void rebind( Source const &sourceIn );
+
 			/**
 			 * `psi_c` for the conductor split, or null.
 			 *
@@ -3760,6 +3765,45 @@ namespace meq
 
 			/// setTraceSolverStatistics().
 			bool traceSolverStatistics() const;
+
+			/**
+			 * KEEP THE BORDERED PATH'S TRACE SOLVER ACROSS SOLVES, so its
+			 * symbolic analysis is reused while the trace sparsity is unchanged
+			 * (the package compares the pattern entry by entry and re-analyses
+			 * when it differs). Off by default: every solve builds its own.
+			 * Under PARDISO (structure-symmetric) it changes no bit
+			 * (MEASUREMENTS.md M-SESSION-5); UMFPACK's symbolic step reads the
+			 * values, so there it would tie an answer to the Jacobian the
+			 * analysis was made at, and meq::Run keeps it only under PARDISO.
+			 */
+			void setTraceAnalysisRetained( bool retained );
+
+			/**
+			 * FORGET WHAT THE LAST SOLVE LEFT THAT THE NEXT ONE WOULD READ: the
+			 * located axis (a seeded search and pickAxis()'s nearest-previous
+			 * choice follow it), the plasma fill's seed element and component
+			 * mask, and the X-point unknowns (back to setXPointBoundary()'s
+			 * seed). What a fresh solver starts from; the seeds a caller sets
+			 * -- setInitialState(), setAxisFluxInitial(), setPlasmaAxisSeed()
+			 * and the rest -- are applied on top, as on a fresh solver.
+			 */
+			void resetSolveHistory();
+
+			/**
+			 * A NEW SOURCE OF THE SAME KIND ON A SOLVER WHOSE FORMS ARE BUILT,
+			 * which setSource() refuses: the session's re-solve with new tables
+			 * (meq::Run::resolve()), which keeps the mesh, the spaces, the
+			 * assembled forms, psi_c and the trace solver's analysis. Rebinds
+			 * the source integrator, sets psi_ax's starting value as setSource()
+			 * does, and calls resetSolveHistory() -- a new source is a new
+			 * problem. Before any solve it is setSource().
+			 *
+			 * @throws std::logic_error for a source of the other kind (normalised
+			 *         for plain or plain for normalised), or a linear one.
+			 */
+			void replaceSource( NormalisedSource &fIn, double psiAxisGuessIn );
+			void replaceSource( Source const &fIn );
+			bool traceAnalysisRetained() const;
 
 			/**
 			 * PARDISO'S ITERATIVE REFINEMENT CAP, `iparm[7]`: 0 BY DEFAULT,
@@ -6963,6 +7007,8 @@ namespace meq
 			int longestCrawlValue = 0;
 			/// setTraceSolverStatistics().
 			bool traceSolverStatisticsValue = false;
+			bool traceAnalysisRetainedValue = false;
+			std::unique_ptr<mfem::Solver> retainedTraceSolver;
 			/// setTraceRefinementCap().
 			int traceRefinementCapValue = 0;
 

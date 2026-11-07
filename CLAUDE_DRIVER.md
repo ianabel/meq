@@ -119,12 +119,20 @@ re-solves with new profile tables — by slot, through `buildSources()`, the
 factories and refusals `configure()` uses — warm from a snapshot: the same
 fields the `.nc` carries, so a resolve **is** the file restart of the same
 tables, to the bit (`RunSession::aResolveIsTheFileRestartToTheBit`), without
-the file or a second `prepare()`. **Each resolve builds a fresh solver** on the
-run's mesh, seeded in `makeSolverBody` ahead of every other start, with `ψ_c`
-adopted from the last solver: the answer is then a function of the tables and
-the warm snapshot and of nothing else the run holds, which is the determinism
-a memoised transport Newton is pinned to
-(`theAnswerDependsOnTheTablesAndTheWarmStartAlone`). **It is transactional**:
+the file or a second `prepare()`. **The answer is a function of the tables
+and the warm snapshot and of nothing else the run holds**, which is the
+determinism a memoised transport Newton is pinned to
+(`theAnswerDependsOnTheTablesAndTheWarmStartAlone`). The first resolve builds
+a fresh solver, `ψ_c` adopted from the last; **from the second on, the first
+solver is the spare** — the solver of the state before, kept with its sources —
+re-bound by `GradShafranovSolver::replaceSource()`, which resets what a solve
+leaves for the next (`resetSolveHistory()`: the located axis, the plasma
+fill's seed and mask, the current scale), with PARDISO's trace analysis kept.
+That keeps `buildForms()` and the analysis, 10–20% of a solve, and is a fresh
+solver to the bit (`SolverReuse`, `aResolveOnAReusedSolverIsTheFileRestartToTheBit`,
+→ **[M-SESSION-5](MEASUREMENTS.md#m-session-5)**); a run with an X-point
+unknown is not reused, having no reseed for it. Two solvers rather than one,
+because the current one is what a failed resolve is restored to. **It is transactional**:
 every member a solve phase assigns is swapped aside by `SolvedState` and
 swapped back unless the solve succeeds, so a failed resolve leaves the restart
 file byte for byte as it was — a member added to `Impl` that `solve()`

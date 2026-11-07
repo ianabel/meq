@@ -234,12 +234,14 @@ namespace meq
 			 * PYTHON-PLAN.md's PY-3, field for field, held in memory: no file,
 			 * no second setup.
 			 *
-			 * A FRESH SOLVER EACH TIME, ON PURPOSE. The answer is then a
-			 * function of ( tables, warm ) and nothing else -- not of which
-			 * state this run held when it was called -- which is the
-			 * determinism a transport code's memoised Newton is pinned to.
-			 * Its cost is the solver's construction; MEASUREMENTS.md
-			 * M-SESSION-3 prices it against PY-3's whole setup.
+			 * THE ANSWER IS A FUNCTION OF ( tables, warm ) AND NOTHING ELSE --
+			 * not of which state this run held when it was called -- which is
+			 * the determinism a transport code's memoised Newton is pinned to.
+			 * From the second resolve on, the first solver is the SPARE, the
+			 * solver of the state before, its forms, psi_c and PARDISO's trace
+			 * analysis kept and everything a solve leaves for the next reset
+			 * (GradShafranovSolver::replaceSource(), resetSolveHistory()), so
+			 * it is a fresh solver to the bit (MEASUREMENTS.md M-SESSION-5).
 			 *
 			 * TRANSACTIONAL. On any failure the run is left exactly as it
 			 * was -- its solver, sources, tables, snapshot and what write()
