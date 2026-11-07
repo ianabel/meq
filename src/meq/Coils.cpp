@@ -1838,6 +1838,18 @@ namespace meq
 		return plasmaSource->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime );
 	}
 
+	bool CoilAugmentedNormalisedSource::tableDerivatives( double radius, double z, double psi,
+	                                                      std::vector<SplineProfile const *> const &tables,
+	                                                      std::vector<TableDerivative> &out ) const
+	{
+		return plasmaSource->tableDerivatives( radius, z, psi, tables, out );
+	}
+
+	void CoilAugmentedNormalisedSource::profileTables( std::vector<SplineProfile const *> &out ) const
+	{
+		plasmaSource->profileTables( out );
+	}
+
 	NormalisedSource & CoilAugmentedNormalisedSource::plasma() const { return *plasmaSource; }
 	CoilSet const & CoilAugmentedNormalisedSource::coils() const { return *coilSet; }
 

@@ -1364,6 +1364,13 @@ namespace meq
 			bool crossingDerivatives( double radius, double z, double psi,
 			                          double &dFdW, double &dFdWPrime ) const override;
 
+			/// The wrapped source's: a coil's current is amperes and reads
+			/// no table.
+			bool tableDerivatives( double radius, double z, double psi,
+			                       std::vector<SplineProfile const *> const &tables,
+			                       std::vector<TableDerivative> &out ) const override;
+			void profileTables( std::vector<SplineProfile const *> &out ) const override;
+
 			/// FORWARDED, for the third time and for the same reason: the scale
 			/// belongs to the plasma term and a COIL IS NOT SCALED. Its current
 			/// is amperes and is prescribed input, so scaling it would make the

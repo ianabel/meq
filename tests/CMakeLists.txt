@@ -167,6 +167,10 @@ set(MEQ_CONVERGENCE_TESTS
 	RotatingSolovievConvergence
 	RotatingSourceConvergence
 	RotatingNewtonConvergence
+	# MANTA-EQUILIBRIUM-PLAN.md section 4.2: dR/dT, the residual's derivative
+	# in the source's table entries, applied and transposed, every column
+	# against a difference of the assembled residual.
+	TableDerivative
 	# Maschke & Perrin's section 4, the second exact rotating equilibrium. It
 	# solves the SAME equation as the rotating Solov'ev case above, so nothing
 	# about the discretisation is new; what is new is that its (4.7) constrains

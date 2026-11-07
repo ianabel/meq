@@ -2338,6 +2338,77 @@ namespace meq
 			/// setInitialState() on another solver over the same mesh.
 			mfem::Vector const &state() const;
 
+			/**
+			 * THE ASSEMBLED FIELD RESIDUAL R( @a state ) INTO @a out, AT THE
+			 * SOURCE AS IT STANDS -- its tables, its labels, its scale -- and
+			 * the support and conductor shift the last solve left: the
+			 * residual the bordered Newton evaluates (mfem::DarcyNPCOperator
+			 * on ( q, psi, psihat ), the border rows not included), and what
+			 * a derivative of it is checked against. After a solve().
+			 *
+			 * @throws std::logic_error before a solve, or on the linear path,
+			 *         which has no residual to evaluate.
+			 */
+			void evaluateResidual( mfem::Vector const &state, mfem::Vector &out );
+
+			/**
+			 * dR/dT, THE FIELD RESIDUAL'S DERIVATIVE IN THE SOURCE'S TABLE
+			 * ENTRIES, APPLIED: MANTA-EQUILIBRIUM-PLAN.md section 4.2.
+			 *
+			 * @a tables are tables the source reads (Source::profileTables()),
+			 * told apart by identity; their entries are laid end to end in
+			 * that order, each as meq::SplineProfile::entries() numbers them,
+			 * 2i a knot's value and 2i + 1 its slope -- tableEntryOffsets().
+			 * Each of @a directions is a perturbation of all of them, and
+			 * out[ d ] = ( dR/dT ) directions[ d ], a state-sized vector, all
+			 * in one element loop: the blocked form a bordered solve takes its
+			 * right-hand sides in.
+			 *
+			 * EXACT, AT FIXED @a state AND FIXED LABELS: the source's
+			 * Source::tableDerivatives() through meq::SourceIntegrator's own
+			 * rule, -w ( dF/dT )/R against the potential shape functions --
+			 * assembleNormalisationColumn()'s shape, by addSourceColumns(),
+			 * which the bordered gauge's knot columns share. dR/dT has no
+			 * flux or trace block: the tables reach R through F alone.
+			 *
+			 * The labels psi_ax, psi_bnd and the current scale are the
+			 * source's as they stand -- the converged ones after a solve();
+			 * a table's dependence through them is the bordered solve's own
+			 * label columns, and not here.
+			 *
+			 * @throws std::logic_error before a solve, for a source that
+			 *         cannot answer (Source::tableDerivatives() false), under
+			 *         setTauFollowsReaction() -- whose tau reads dF/dpsi, so
+			 *         the face term would need d( dF/dpsi )/dT, which nothing
+			 *         assembles yet -- and beside an anisotropy, a law the
+			 *         solver holds apart from the source and that may read the
+			 *         same species.
+			 * @throws std::invalid_argument for a direction of the wrong size.
+			 */
+			void applyTableDerivative( mfem::Vector const &state,
+			                           std::vector<SplineProfile const *> const &tables,
+			                           std::vector<std::vector<double>> const &directions,
+			                           std::vector<mfem::Vector> &out );
+
+			/**
+			 * ( dR/dT )^T @a weights: for a state-sized @a weights, one entry
+			 * per table entry, laid out as applyTableDerivative()'s
+			 * directions. The same integrand gathered rather than scattered,
+			 * so <weights, ( dR/dT ) d> = <( dR/dT )^T weights, d> to
+			 * round-off; reduced over elements in element order, so the bits
+			 * do not depend on the thread count. Refuses what
+			 * applyTableDerivative() refuses.
+			 */
+			void applyTableDerivativeTranspose( mfem::Vector const &state,
+			                                    std::vector<SplineProfile const *> const &tables,
+			                                    mfem::Vector const &weights,
+			                                    std::vector<double> &out );
+
+			/// Where each table's entries start in applyTableDerivative()'s
+			/// layout, with the total last: tables.size() + 1 numbers.
+			static std::vector<std::size_t> tableEntryOffsets(
+				std::vector<SplineProfile const *> const &tables );
+
 			/// Elements the fill reached: the plasma. Zero when no fill is live.
 			int plasmaComponentElements() const;
 
@@ -7122,6 +7193,32 @@ namespace meq
 			                           CardinalSpline const &basis,
 			                           std::vector<double> const &crossings,
 			                           std::vector<mfem::Vector> &out ) const;
+
+			/**
+			 * THE DOMAIN TERM's share of the columns of quantities p_j that F
+			 * reads at fixed psi, added to @a out: -w ( dF/dp_j )/R against
+			 * the potential shape functions, by meq::SourceIntegrator's rule
+			 * and conductor shift, on the elements the plasma reaches --
+			 * the loop the bordered gauge's knot columns and the table
+			 * derivative share. The scatter is into each element's own
+			 * potential dofs, disjoint across elements, so threaded it is
+			 * bit-identical to serial.
+			 *
+			 * @param derivative  dF/dp_j at fixed ( R, z, psi ), psi the total
+			 *                    flux, into its last argument's @a count
+			 *                    entries. CALLED FROM THE THREADS of the
+			 *                    element loop, so it must be reentrant. False
+			 *                    refuses.
+			 *
+			 * @return false if @a derivative refused.
+			 */
+			bool addSourceColumns( mfem::Vector const &state, std::size_t count,
+			                       std::function<bool( double, double, double, double * )> const &derivative,
+			                       std::vector<mfem::Vector *> const &out ) const;
+
+			/// What applyTableDerivative() and its transpose refuse, in one
+			/// place.
+			void requireTableDerivative( char const *caller ) const;
 
 			/**
 			 * UNDER setTauFollowsReaction(), THE FACE TERM's share of the

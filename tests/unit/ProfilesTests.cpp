@@ -1034,3 +1034,201 @@ BOOST_AUTO_TEST_CASE( aCompositeProfileIsTheChainRule )
 	BOOST_CHECK_THROW( meq::CompositeProfile( nullptr, inner ), std::invalid_argument );
 	BOOST_CHECK_THROW( meq::CompositeProfile( outer, nullptr ), std::invalid_argument );
 }
+
+/*
+ * THE TABLE DERIVATIVE, MANTA-EQUILIBRIUM-PLAN.md section 4.2, AT THE PROFILE
+ * LEVEL: every profile is linear in its table's entries, so the weights
+ * Profile::tableWeights() reports are not an approximation of anything --
+ * f( entries + delta ) - f( entries ) is sum_e w_e delta_e EXACTLY, for any
+ * delta, and the same for prime(). That is the check, at interior points, on
+ * the knots themselves, and in both clamped extensions, for the table and for
+ * every wrapper that carries a table on.
+ */
+namespace
+{
+	std::vector<meq::Knot> wavyKnots()
+	{
+		std::vector<meq::Knot> knots;
+		for ( double x : { 0.0, 0.13, 0.31, 0.5, 0.72, 1.0 } )
+			knots.push_back( meq::Knot{ x, std::cos( 3.0*x ) + 0.2*x, -3.0*std::sin( 3.0*x ) + 0.2 } );
+		return knots;
+	}
+
+	std::vector<double> deltaFor( std::size_t count, double seed )
+	{
+		std::vector<double> delta( count );
+		for ( std::size_t e = 0; e < count; ++e )
+			delta[ e ] = 0.1*std::sin( 1.7*static_cast<double>( e ) + seed );
+		return delta;
+	}
+
+	/// sum_e w_e delta_e for the weights @a profile reports at x against
+	/// @a table: the predicted change in value and in slope.
+	std::pair<double, double> predicted( meq::Profile const &profile, double x,
+	                                     meq::SplineProfile const &table,
+	                                     std::vector<double> const &delta )
+	{
+		meq::TableWeights weights;
+		profile.tableWeights( x, table, 1.0, 1.0, weights );
+		double value = 0.0, slope = 0.0;
+		for ( std::size_t i = 0; i < weights.size(); ++i )
+		{
+			value += weights[ i ].value*delta[ weights[ i ].entry ];
+			slope += weights[ i ].slope*delta[ weights[ i ].entry ];
+		}
+		return { value, slope };
+	}
+
+	std::vector<double> plus( std::vector<double> a, std::vector<double> const &b )
+	{
+		for ( std::size_t i = 0; i < a.size(); ++i )
+			a[ i ] += b[ i ];
+		return a;
+	}
+}
+
+BOOST_AUTO_TEST_SUITE( table_derivative )
+
+BOOST_AUTO_TEST_CASE( aSplineProfileIsLinearInItsEntriesExactly )
+{
+	auto const table = std::make_shared<meq::SplineProfile const>( wavyKnots() );
+	std::vector<double> const delta = deltaFor( table->entryCount(), 0.3 );
+	meq::SplineProfile const moved = table->withEntries( plus( table->entries(), delta ) );
+
+	double worst = 0.0;
+	for ( double x : { -0.2, 0.0, 0.05, 0.13, 0.2, 0.31, 0.4999, 0.5, 0.66, 0.72, 0.9, 1.0, 1.3 } )
+	{
+		auto const [ value, slope ] = predicted( *table, x, *table, delta );
+		double const dv = moved( x ) - ( *table )( x );
+		double const ds = moved.prime( x ) - table->prime( x );
+		worst = std::max( { worst, std::abs( dv - value ), std::abs( ds - slope ) } );
+		BOOST_TEST( std::abs( dv - value ) < 1.0e-14, "value at x = " << x << ": " << dv << " against " << value );
+		BOOST_TEST( std::abs( ds - slope ) < 1.0e-13, "slope at x = " << x << ": " << ds << " against " << slope );
+	}
+	std::printf( "  SplineProfile weights against a moved table: worst %.2e\n", worst );
+
+	// A table it is not is not read: identity, not equality of contents.
+	meq::SplineProfile const twin( wavyKnots() );
+	meq::TableWeights none;
+	table->tableWeights( 0.4, twin, 1.0, 1.0, none );
+	BOOST_TEST( none.size() == 0u );
+
+	std::vector<meq::SplineProfile const *> listed;
+	table->tables( listed );
+	BOOST_TEST( listed.size() == 1u );
+	BOOST_TEST( listed.front() == table.get() );
+	BOOST_CHECK_THROW( table->withEntries( std::vector<double>( 3, 0.0 ) ), std::invalid_argument );
+}
+
+BOOST_AUTO_TEST_CASE( theWrappersCarryTheirTableOn )
+{
+	auto const table = std::make_shared<meq::SplineProfile const>( wavyKnots() );
+	std::vector<double> const delta = deltaFor( table->entryCount(), 1.1 );
+	auto const moved = std::make_shared<meq::SplineProfile const>(
+		table->withEntries( plus( table->entries(), delta ) ) );
+
+	auto labels = std::make_shared<meq::FluxLabels>();
+	labels->axis = 0.8;
+	labels->boundary = 0.1;
+	auto const inner = std::make_shared<meq::SplineProfile const>( std::vector<meq::Knot>{
+		{ 0.0, 0.2, 0.5 }, { 1.0, 0.9, 0.6 } } );
+
+	struct Pair
+	{
+		char const *name;
+		std::shared_ptr<meq::Profile const> base, shifted;
+	};
+	std::vector<Pair> const pairs = {
+		{ "scaled", std::make_shared<meq::ScaledProfile const>( table, -2.5 ),
+		  std::make_shared<meq::ScaledProfile const>( moved, -2.5 ) },
+		{ "in psi, k = 0", std::make_shared<meq::FluxTableProfile const>( table, labels, 0 ),
+		  std::make_shared<meq::FluxTableProfile const>( moved, labels, 0 ) },
+		{ "in psi, k = 1", std::make_shared<meq::FluxTableProfile const>( table, labels, 1 ),
+		  std::make_shared<meq::FluxTableProfile const>( moved, labels, 1 ) },
+		{ "composite", std::make_shared<meq::CompositeProfile const>( table, inner ),
+		  std::make_shared<meq::CompositeProfile const>( moved, inner ) } };
+
+	for ( Pair const &pair : pairs )
+		for ( double x : { -0.1, 0.0, 0.2, 0.55, 0.9, 1.0, 1.4 } )
+		{
+			auto const [ value, slope ] = predicted( *pair.base, x, *table, delta );
+			double const dv = ( *pair.shifted )( x ) - ( *pair.base )( x );
+			double const ds = pair.shifted->prime( x ) - pair.base->prime( x );
+			BOOST_TEST( std::abs( dv - value ) < 1.0e-13, pair.name << " value at " << x << ": " << dv << " against " << value );
+			BOOST_TEST( std::abs( ds - slope ) < 1.0e-13, pair.name << " slope at " << x << ": " << ds << " against " << slope );
+		}
+
+	// The composite's inner map is not a table it is linear in.
+	meq::CompositeProfile const composite( table, inner );
+	meq::TableWeights weights;
+	BOOST_CHECK_THROW( composite.tableWeights( 0.5, *inner, 1.0, 1.0, weights ), std::logic_error );
+}
+
+/*
+ * profileFromTable() AS A LINEAR MAP: the entries of the profile it makes from
+ * a moved table are the map applied to the move, for every abscissa, and the
+ * transpose is the transpose. The sqrt_psi_n table reaching the axis is the
+ * one MaNTA's label makes (D1), and its axis slope and continuation knot are
+ * the two places the map is not a permutation.
+ */
+BOOST_AUTO_TEST_CASE( profileFromTableIsTheLinearMapItsEntryMapSays )
+{
+	auto evenTable = []( meq::ProfileAbscissa abscissa, double first )
+	{
+		meq::ProfileTable table;
+		table.abscissa = abscissa;
+		for ( int k = 0; k <= 6; ++k )
+		{
+			double const x = first + ( 1.0 - first )*k/6.0;
+			double const u = 1.0 - x*x;
+			table.knots.push_back( meq::Knot{ x, 0.3 + 0.7*u + 0.2*u*u, -2.0*x*( 0.7 + 0.4*u ) } );
+		}
+		return table;
+	};
+
+	for ( auto const &[ name, table ] : std::vector<std::pair<char const *, meq::ProfileTable>>{
+		      { "Psi", evenTable( meq::ProfileAbscissa::Psi, 0.0 ) },
+		      { "psi", evenTable( meq::ProfileAbscissa::PoloidalFlux, 0.0 ) },
+		      { "psi_n", evenTable( meq::ProfileAbscissa::PsiN, 0.0 ) },
+		      { "sqrt_psi_n to the axis", evenTable( meq::ProfileAbscissa::SqrtPsiN, 0.0 ) },
+		      { "sqrt_psi_n off it", evenTable( meq::ProfileAbscissa::SqrtPsiN, 0.2 ) } } )
+	{
+		meq::TableEntryMap const map = meq::tableEntryMap( table );
+		auto const base = std::dynamic_pointer_cast<meq::SplineProfile const>( meq::profileFromTable( table ) );
+		BOOST_REQUIRE( base );
+		BOOST_TEST( map.profileEntries == base->entryCount() );
+		BOOST_TEST( map.tableEntries == 2*table.knots.size() );
+
+		std::vector<double> delta = deltaFor( map.tableEntries, 0.7 );
+		// The axis slope of a table reaching x = 0 is held at zero by the table's
+		// own rule; a move there is refused, not mapped.
+		if ( table.abscissa == meq::ProfileAbscissa::SqrtPsiN && table.knots.front().psi == 0.0 )
+			delta[ 1 ] = 0.0;
+
+		meq::ProfileTable moved = table;
+		for ( std::size_t k = 0; k < moved.knots.size(); ++k )
+		{
+			moved.knots[ k ].value += delta[ 2*k ];
+			moved.knots[ k ].derivative += delta[ 2*k + 1 ];
+		}
+		auto const shifted = std::dynamic_pointer_cast<meq::SplineProfile const>( meq::profileFromTable( moved ) );
+		std::vector<double> const mapped = map.apply( delta );
+		std::vector<double> const a = base->entries(), b = shifted->entries();
+		double worst = 0.0;
+		for ( std::size_t e = 0; e < a.size(); ++e )
+			worst = std::max( worst, std::abs( ( b[ e ] - a[ e ] ) - mapped[ e ] ) );
+		std::printf( "  tableEntryMap, %s: worst %.2e\n", name, worst );
+		BOOST_TEST( worst < 1.0e-12, name << ": the map misses profileFromTable() by " << worst );
+
+		std::vector<double> const w = deltaFor( map.profileEntries, 2.9 );
+		std::vector<double> const back = map.applyTranspose( w );
+		double left = 0.0, right = 0.0;
+		for ( std::size_t e = 0; e < w.size(); ++e )
+			left += w[ e ]*mapped[ e ];
+		for ( std::size_t e = 0; e < delta.size(); ++e )
+			right += back[ e ]*delta[ e ];
+		BOOST_TEST( std::abs( left - right ) < 1.0e-14*( std::abs( left ) + 1.0 ), name );
+	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()

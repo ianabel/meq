@@ -103,6 +103,16 @@ namespace
 namespace meq
 {
 
+	void TableWeights::add( std::size_t entry, double value, double slope )
+	{
+		if ( count == capacity )
+			throw std::length_error( "meq::TableWeights: more table entries at one point than "
+			                         "the capacity; a profile reading one table this many "
+			                         "times over is not one this tree builds" );
+		data[ count ] = TableWeight{ entry, value, slope };
+		++count;
+	}
+
 	ConstantProfile::ConstantProfile( double value )
 		: constantValue( value )
 	{
@@ -150,6 +160,19 @@ namespace meq
 	double ScaledProfile::doublePrime( double psi ) const
 	{
 		return scaleFactor*innerProfile->doublePrime( psi );
+	}
+
+	void ScaledProfile::tableWeights( double psi, SplineProfile const &table,
+	                                  double valueScale, double slopeScale,
+	                                  TableWeights &out ) const
+	{
+		innerProfile->tableWeights( psi, table, scaleFactor*valueScale,
+		                            scaleFactor*slopeScale, out );
+	}
+
+	void ScaledProfile::tables( std::vector<SplineProfile const *> &out ) const
+	{
+		innerProfile->tables( out );
 	}
 
 	Profile const & ScaledProfile::unscaled() const
@@ -348,6 +371,85 @@ namespace meq
 			return 0.0;
 
 		return intervalAt( findInterval( psi ) ).doublePrime( psi );
+	}
+
+	void SplineProfile::tableWeights( double psi, SplineProfile const &table,
+	                                  double valueScale, double slopeScale,
+	                                  TableWeights &out ) const
+	{
+		if ( &table != this )
+			return;
+
+		/*
+		 * operator()'s and prime()'s own branches, so the weights are the
+		 * derivative of what is evaluated. Past an end the value is that
+		 * knot's and the slope is zero, at the end itself the interval's --
+		 * whose cubic there IS that knot's value, so the two branches agree.
+		 */
+		std::size_t const last = knotData.size() - 1;
+		if ( psi < knotData.front().psi )
+		{
+			out.add( 0, valueScale, 0.0 );
+			return;
+		}
+		if ( psi > knotData.back().psi )
+		{
+			out.add( 2*last, valueScale, 0.0 );
+			return;
+		}
+
+		/*
+		 * HermiteCubicSpline's f = f_l h00 + f_l' delta h10 + f_u h01
+		 * + f_u' delta h11, and f' = ( the same with h' )/delta, read off by
+		 * entry. Inside the range operator() takes the same interval
+		 * findInterval() gives prime().
+		 */
+		std::size_t const i = findInterval( psi );
+		double const lower = knotData[ i ].psi;
+		double const delta = knotData[ i + 1 ].psi - lower;
+		double const t = ( psi - lower )/delta;
+
+		out.add( 2*i, valueScale*h00( t ), slopeScale*h00Prime( t )/delta );
+		out.add( 2*i + 1, valueScale*delta*h10( t ), slopeScale*h10Prime( t ) );
+		out.add( 2*i + 2, valueScale*h01( t ), slopeScale*h01Prime( t )/delta );
+		out.add( 2*i + 3, valueScale*delta*h11( t ), slopeScale*h11Prime( t ) );
+	}
+
+	void SplineProfile::tables( std::vector<SplineProfile const *> &out ) const
+	{
+		out.push_back( this );
+	}
+
+	std::size_t SplineProfile::entryCount() const
+	{
+		return 2*knotData.size();
+	}
+
+	std::vector<double> SplineProfile::entries() const
+	{
+		std::vector<double> out;
+		out.reserve( entryCount() );
+		for ( Knot const &knot : knotData )
+		{
+			out.push_back( knot.value );
+			out.push_back( knot.derivative );
+		}
+		return out;
+	}
+
+	SplineProfile SplineProfile::withEntries( std::vector<double> const &entries ) const
+	{
+		if ( entries.size() != entryCount() )
+			throw std::invalid_argument( "meq::SplineProfile::withEntries: "
+			                             + std::to_string( entries.size() ) + " entries for a table of "
+			                             + std::to_string( entryCount() ) );
+		std::vector<Knot> data( knotData );
+		for ( std::size_t i = 0; i < data.size(); ++i )
+		{
+			data[ i ].value = entries[ 2*i ];
+			data[ i ].derivative = entries[ 2*i + 1 ];
+		}
+		return SplineProfile( std::move( data ) );
 	}
 
 	bool SplineProfile::uniformKnots() const
@@ -700,6 +802,23 @@ namespace meq
 		return scale*span*span*inPsi->doublePrime( labels->boundary + span*psi );
 	}
 
+	void FluxTableProfile::tableWeights( double psi, SplineProfile const &table,
+	                                     double valueScale, double slopeScale,
+	                                     TableWeights &out ) const
+	{
+		// operator()'s scale and prime()'s scale*span, with the table read at
+		// the same argument.
+		double const span = labels->axis - labels->boundary;
+		double const scale = power == 1 ? span : 1.0;
+		inPsi->tableWeights( labels->boundary + span*psi, table, scale*valueScale,
+		                     scale*span*slopeScale, out );
+	}
+
+	void FluxTableProfile::tables( std::vector<SplineProfile const *> &out ) const
+	{
+		inPsi->tables( out );
+	}
+
 	CompositeProfile::CompositeProfile( std::shared_ptr<Profile const> outerIn,
 	                                    std::shared_ptr<Profile const> innerIn )
 		: outer( std::move( outerIn ) ), inner( std::move( innerIn ) )
@@ -723,6 +842,137 @@ namespace meq
 		double const x = ( *inner )( psi );
 		double const slope = inner->prime( psi );
 		return outer->doublePrime( x )*slope*slope + outer->prime( x )*inner->doublePrime( psi );
+	}
+
+	void CompositeProfile::tableWeights( double psi, SplineProfile const &table,
+	                                     double valueScale, double slopeScale,
+	                                     TableWeights &out ) const
+	{
+		std::vector<SplineProfile const *> held;
+		inner->tables( held );
+		for ( SplineProfile const *one : held )
+			if ( one == &table )
+				throw std::logic_error( "meq::CompositeProfile::tableWeights: the table is the "
+				                        "inner map's, and outer( inner( x ) ) is not linear in it" );
+		outer->tableWeights( ( *inner )( psi ), table, valueScale,
+		                     slopeScale*inner->prime( psi ), out );
+	}
+
+	void CompositeProfile::tables( std::vector<SplineProfile const *> &out ) const
+	{
+		outer->tables( out );
+	}
+
+	std::vector<double> TableEntryMap::apply( std::vector<double> const &tableDelta ) const
+	{
+		if ( tableDelta.size() != tableEntries )
+			throw std::invalid_argument( "meq::TableEntryMap::apply: "
+			                             + std::to_string( tableDelta.size() ) + " entries for a table of "
+			                             + std::to_string( tableEntries ) );
+		std::vector<double> out( profileEntries, 0.0 );
+		for ( Term const &term : terms )
+			out[ term.profileEntry ] += term.coefficient*tableDelta[ term.tableEntry ];
+		return out;
+	}
+
+	std::vector<double> TableEntryMap::applyTranspose( std::vector<double> const &profileWeights ) const
+	{
+		if ( profileWeights.size() != profileEntries )
+			throw std::invalid_argument( "meq::TableEntryMap::applyTranspose: "
+			                             + std::to_string( profileWeights.size() ) + " entries for a profile of "
+			                             + std::to_string( profileEntries ) );
+		std::vector<double> out( tableEntries, 0.0 );
+		for ( Term const &term : terms )
+			out[ term.tableEntry ] += term.coefficient*profileWeights[ term.profileEntry ];
+		return out;
+	}
+
+	TableEntryMap tableEntryMap( ProfileTable const &table )
+	{
+		/*
+		 * profileFromTable()'s refusals first, by calling it: the map is of
+		 * the tables it accepts, and a second copy of its checks here would be
+		 * a second policy. Then each case below is that function's own
+		 * arithmetic read as coefficients.
+		 */
+		auto const made = profileFromTable( table );
+		auto const *spline = dynamic_cast<SplineProfile const *>( made.get() );
+		if ( !spline )
+			throw std::logic_error( "meq::tableEntryMap: profileFromTable() made no SplineProfile" );
+
+		std::size_t const n = table.knots.size();
+		TableEntryMap map;
+		map.tableEntries = 2*n;
+		map.profileEntries = spline->entryCount();
+		auto term = [ &map ]( std::size_t row, std::size_t column, double coefficient )
+		{
+			map.terms.push_back( TableEntryMap::Term{ row, column, coefficient } );
+		};
+
+		switch ( table.abscissa )
+		{
+			case ProfileAbscissa::Psi:
+			case ProfileAbscissa::PoloidalFlux:
+			case ProfileAbscissa::RMidplane:
+				for ( std::size_t e = 0; e < 2*n; ++e )
+					term( e, e, 1.0 );
+				return map;
+
+			case ProfileAbscissa::PsiN:
+				// Knot k of the table is knot n - 1 - k of the profile, the
+				// slope negated.
+				for ( std::size_t k = 0; k < n; ++k )
+				{
+					std::size_t const i = n - 1 - k;
+					term( 2*i, 2*k, 1.0 );
+					term( 2*i + 1, 2*k + 1, -1.0 );
+				}
+				return map;
+
+			case ProfileAbscissa::SqrtPsiN:
+			{
+				std::vector<Knot> const &knots = table.knots;
+				for ( std::size_t k = 0; k < n; ++k )
+				{
+					std::size_t const i = n - 1 - k;
+					term( 2*i, 2*k, 1.0 );
+					double const x = knots[ k ].psi;
+					if ( x > 0.0 )
+						term( 2*i + 1, 2*k + 1, 1.0/( -2.0*x ) );
+					else
+					{
+						// slope = -a, a = 2( f1 - f0 )/h^2 - f1'/( 2h ).
+						double const h = knots[ 1 ].psi;
+						term( 2*i + 1, 2, -2.0/( h*h ) );
+						term( 2*i + 1, 0, 2.0/( h*h ) );
+						term( 2*i + 1, 3, 1.0/( 2.0*h ) );
+					}
+				}
+				if ( knots.front().psi == 0.0 )
+				{
+					// The continuation knot past the axis: value = axis value
+					// + reach * axis slope, slope = axis slope, the axis being
+					// profile knot n - 1, whose two entries are the terms
+					// above with i = n - 1.
+					std::size_t const continuation = n;
+					double const reach = sqrtPsiNBeyondAxis - 1.0;
+					std::vector<TableEntryMap::Term> axis;
+					for ( TableEntryMap::Term const &t : map.terms )
+						if ( t.profileEntry == 2*( n - 1 ) || t.profileEntry == 2*( n - 1 ) + 1 )
+							axis.push_back( t );
+					for ( TableEntryMap::Term const &t : axis )
+					{
+						bool const isValue = t.profileEntry == 2*( n - 1 );
+						term( 2*continuation, t.tableEntry,
+						      isValue ? t.coefficient : reach*t.coefficient );
+						if ( !isValue )
+							term( 2*continuation + 1, t.tableEntry, t.coefficient );
+					}
+				}
+				return map;
+			}
+		}
+		throw std::logic_error( "meq::tableEntryMap: no case for this abscissa" );
 	}
 
 	std::shared_ptr<Profile const> profileFromTable( ProfileTable const & table )
