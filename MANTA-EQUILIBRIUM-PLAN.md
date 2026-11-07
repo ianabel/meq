@@ -149,7 +149,7 @@ exactly tiers 0 and 1; nothing needs MaNTA's tier 2.
 builds its trace solver (`makeTraceSolver()` inside `solve()`) and resets the
 count, and `NewtonConvergence::theSymbolicAnalysisIsReusedAcrossNewtonSteps`
 asserts one analysis per solve; the q-driven loop pays one reordering per map
-evaluation, 37 for `q-driven.toml`'s 37 solves (→ M-SESSION-1). A resolve pays
+evaluation, 37 for `q-driven.toml`'s 37 solves (→ M-FIX-1). A resolve pays
 the same, plus the solver's construction (§4.1).
 
 ## 3. The map, and its derivative
@@ -230,9 +230,8 @@ id and sequence, the tables it was solved at, `( q, ψ, ψ̂ )`, the exterior
 coefficients, `ψ_ax`, `ψ_bnd` and whether it is an unknown, the located axis,
 the X-point, the `I_p` scale, the free currents, the q-driven `g²`
 coefficients, the Newton count, and the family at `[output]`'s options
-(`snapshot()` extracts it once per state). The axis element and §4.5's frozen
-decisions are not in it yet: `manta/shape-derivative` adds them. §4.3 needs
-from it the state, the border values and the tables, all of which are there.
+(`snapshot()` extracts it once per state). §4.3 needs from it the state, the
+border values and the tables, all of which are there.
 
 **Acceptance, met** (`RunSession`, M-SESSION-3): an unchanged resolve is the
 answer in zero Newton steps and the same bits; a changed table resolves warm to
@@ -347,9 +346,9 @@ free extraction identical where no decision changes; the smoothness test
 Before building `∂R/∂T`, `J^{-1}` and `E'`, measure `G` as it is: perturb a
 table entry at relative steps `10^{-4} … 10^{-10}`, difference the geometry, and
 plot the error of the difference against the step. A smooth `G` gives the
-`h` / `h²` and round-off V; a piecewise one plateaus. That decides how much of
-§4.5's freezing tier 0 needs, and it is the test every later branch keeps. It
-belongs on `manta/session`, as a convergence test over the session.
+`h` / `h²` and round-off V; a piecewise one plateaus. It is the test every
+later branch keeps, and it belongs on `manta/session`, as a convergence test
+over the session.
 
 **Measured on `manta/session`** (`SessionSmoothness`, → M-SESSION-4): `Omega`
 scaled, and one density knot moved, by `±h` through `resolve()` warm from one
@@ -378,8 +377,11 @@ outermost surfaces, and `ψ_ax`. Three findings, each deciding something:
    Their size follows the mesh — consistent with M-308b's mechanism, a ray
    node crossing an element face onto the other element's `ψ*` and `q*` —
    and at MaNTA's 1.5e-8 step a 1e-8 jump is an O(1) error in the column it
-   straddles. **Tier 0 needs §4.5's freezing**; `SessionSmoothness` asserts a
-   jump below the noise and is red until `manta/shape-derivative` delivers it.
+   straddles. **Nothing is frozen to remove them** (decided 2026-11-07:
+   everything is solved self-consistently): the open question is what makes
+   the extraction continuous in the state, which `manta/shape-derivative` is
+   measuring. `SessionSmoothness` asserts a jump below the noise and is red
+   until then.
    Fixed boundary has no support change and no X-point; those decisions are
    not measured here (tables feed only `RotatingSource`, and no free-boundary
    rotating case ships).
@@ -475,6 +477,15 @@ faces — the knot layout MaNTA found necessary for the theta pinch (brief §7.4
 with one slope condition per cell to close a C¹ table. **The knot count and its
 closure are to be measured, not assumed** (first experiment on this branch).
 
+**The `q` rows and the held `ψ_ax` (D1).** With `ψ_ax` held, the axis row is
+one condition more than the `I` knots can carry beside a `q` row per face.
+Decided 2026-11-07: `q`'s overall scale `s` floats (`q = s q_target`) and the
+axis row closes it. Measured on the fitted q-driven map, that square system is
+as near-singular as the free problem (M-FIX-2), where the axis row in place of
+one `q` condition is well conditioned; D1 has the numbers and the question is
+back with the user. Whichever closes it, measure the bordered Jacobian's
+conditioning here before building on it.
+
 **What it needs.** The knot columns are `∂R/∂(knot)` for `N_s`, `ω` and `I`
 inside `RotatingSource` — `manta/table-derivative`'s work, with `ω` entering the
 exponent and `φ₀` through quasineutrality. The rows' derivative in `ψ` and the
@@ -509,7 +520,7 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
   nearly so, and imply `⟨E·B⟩ ∝ α̇/α`, outside RoPP's ordering — so there is
   none. Free boundary, where `ψ_bnd` moves too, comes after.
 
-  **The torus check, done on `manta/session` (→ M-SESSION-2).** The continuum
+  **The torus check (→ M-FIX-2, on `fix/q-driven-band`).** The continuum
   is there in the torus too — it is VMEC's statement that `p(s)`, `ι(s)` and
   the boundary need `PHIEDGE` beside them, and with `q(Ψ_N)` fixed
   `Φ_edge = 2π (ψ_ax − ψ_bnd) ∫q dΨ_N`, so the free scalar is `ψ_ax` — and
@@ -533,24 +544,34 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
     polynomial in `g²`), the loop **fails**: 145 map evaluations, the line
     search stopped at 0.067, outer conditioning 3.4e-8.
 
-  **So the decision to hold `ψ_ax` is right, and it does what it is for**: held,
-  the smallest singular value of the (fit + axis row) system is 0.53 against
-  2.4e-3 free at degree 2 — 220× — and a floating `α` beside it is
-  near-singular as the plan says (`σ_min/σ_max` 4e-4 to 1e-6). **What it
-  leaves open is the row count.** With `ψ_ax` held, the `q` rows alone are
-  near-degenerate in exactly one direction (`σ_min/σ_max` 1e-3 to 3e-5 at
-  degrees 2 to 5: the cylinder's free axis datum) and the axis row is what
-  removes it, so in a square discretisation the axis row must *replace* one `q`
-  condition, not join them: with `g` knots on MaNTA's faces and `q` rows on
-  the same faces, one row too many. §4.8 must decide which — `q` imposed on
-  the traced surfaces and not at the axis limit, with `g`'s axis value closed
-  by the axis row, is the natural reading of the cylinder (where `B_z(0)` is
-  exactly the free datum) — and measure it. The fitted loop sidesteps it in
-  least squares, which is well conditioned at low degree (0.53/8.6 at degree 2)
-  and less so at higher (1.6e-4 relative at degree 5). **And the q-driven
-  driver itself should hold `ψ_ax`** (a `[source]` key, the answer then a
-  well-posed function of it) rather than leave the scale to its degree: an
-  open item for the user.
+  **So holding `ψ_ax` is right, and it does what it is for**: held, the
+  smallest singular value of the (fit + axis row) system is 0.53 against 2.4e-3
+  free at degree 2 — 220× — and a floating `α` beside it is near-singular
+  (`σ_min/σ_max` 4e-4 to 1e-6). With `ψ_ax` held the system has one row more
+  than unknowns: the `q` rows alone are near-degenerate in exactly one
+  direction (`σ_min/σ_max` 1e-3 to 3e-5 at degrees 2 to 5, the cylinder's free
+  axis datum), and the axis row removes it.
+
+  **Decided 2026-11-07: with `ψ_ax` held, `q`'s overall scale floats as one
+  unknown — `q = s q_target`, its shape held — and the axis row closes it, so
+  the system is square** (the stance of `92c0056`, before `e53c118` fixed `q`
+  fully). **Measured, and it does not hold up** (M-FIX-2): `s` beside a held
+  `ψ_ax` is a continuum again — any `q` profile has a member at every `ψ_ax`,
+  so `s` is free exactly as `α` is. The square system's `σ_min` is 9.7e-3 at
+  degree 2 and 1.8e-4 at degree 4 (ratio 5.8e-4 and 6.9e-6), no better than
+  the free problem's 2.4e-3 and 1.2e-4, and its root moves `q` by −3% and
+  +16%. **What does make it square and well conditioned is the axis row in
+  place of one `q` condition**: in place of the fit's highest row, `σ_min` is
+  0.513 and 0.0226 — least squares' own, to three digits, 200× the free
+  problem — and in place of `y₀` it is exactly singular (`c₀` enters no solve).
+  **This contradicts the decision and goes back to the user** before §4.8
+  builds on either: the measured alternative is `q` imposed on all but one
+  condition (for knots on MaNTA's faces, the one at the axis limit, where the
+  cylinder's free datum `B_z(0)` sits), `q` fully fixed.
+
+  **The shipped q-driven driver does not hold `ψ_ax`** (decided 2026-11-07):
+  the pure q-solve, `ψ_ax` free, is to be fixed instead, by one more scalar
+  input; main's `TODO` names the candidates (`fix/q-driven-band`).
 * **D2. Route.** Python adapter first (§4.7); the C++ plugin kept possible by making MEQ's build ABI-compatible with MaNTA's (C++23, a concrete `-march`, `EIGEN_USE_BLAS`), investigated on `manta/plugin-abi`.
 * **D3. The input map — settled by RoPP.** MaNTA evolves the conserved `V'⟨n_s⟩`,
   `(3/2)V'⟨n_s⟩T_s` and `V'Jω` (§1.1), so MEQ takes `T_s` pointwise and the rest

@@ -23,14 +23,15 @@
 #include "convergence/ConvergenceHarness.hpp"
 
 /*
- * D1'S TORUS CHECK -- MANTA-EQUILIBRIUM-PLAN.md section 5, D1.
+ * WHAT FIXES THE SCALE OF A q-DRIVEN EQUILIBRIUM -- MEASUREMENTS.md M-FIX-2,
+ * and MANTA-EQUILIBRIUM-PLAN.md's D1 (on manta/design), which rests on it.
  *
  * In a cylinder, fixed-boundary equilibria with the same p( Psi_N ) and
- * q( Psi_N ) form a one-parameter family: the toroidal field's scale is free
- * (check_cylinder_scale.py). In a torus the same is VMEC's statement that
- * p( s ), iota( s ) and the boundary need PHIEDGE beside them -- and with q
- * and Psi_N fixed, Phi_edge = 2 pi ( psi_ax - psi_bnd ) int_0^1 q dPsi_N, so
- * the free scalar is psi_ax.
+ * q( Psi_N ) form a one-parameter family: the toroidal field's scale is free.
+ * In a torus the same is VMEC's statement that p( s ), iota( s ) and the
+ * boundary need PHIEDGE beside them -- and with q and Psi_N fixed,
+ * Phi_edge = 2 pi ( psi_ax - psi_bnd ) int_0^1 q dPsi_N, so the free scalar
+ * is psi_ax.
  *
  * MEQ's q-driven solve leaves psi_ax free and fits ALL of g^2, its constant
  * included. This file measures what that does, on SafetyFactorSolver's
@@ -42,9 +43,11 @@
  *   2. psi_ax HELD at S = ( 1 + delta ) psi_ax*, the least-squares fixed point
  *      of [ G_S( c ) - c ; w ( psi_ax,located - S )/S ] -- whether a member
  *      of the family exists off the reference, to what residual, and how well
- *      the held problem determines c;
- *   3. the same with a source scale alpha as a square system's last unknown,
- *      which is the plan's rejected alternative.
+ *      the held problem determines c; a source scale alpha as a square
+ *      system's last unknown, which D1 rejects; q's own scale s as that
+ *      unknown, q = s q_target, which is a continuum again; and the axis row
+ *      in place of one fit row, square;
+ *   3. whether the mesh pins the scale.
  */
 namespace
 {
@@ -374,7 +377,7 @@ namespace
 BOOST_AUTO_TEST_CASE( theFreeOuterJacobiansNearNullDirectionIsTheScale )
 {
 	Fixture fixture;
-	std::printf( "\n  D1 TORUS CHECK 1: G' - I at the answer, psi_ax free (M-SESSION-2)\n" );
+	std::printf( "\n  D1 TORUS CHECK 1: G' - I at the answer, psi_ax free (M-FIX-2)\n" );
 	std::printf( "    %6s %11s %11s %11s %13s\n", "degree", "sigma_min", "sigma_max",
 	             "ratio", "dlnpsi/dlnc0" );
 	for ( int degree : { 2, 4 } )
@@ -404,7 +407,7 @@ BOOST_AUTO_TEST_CASE( theFreeOuterJacobiansNearNullDirectionIsTheScale )
 /*
  * 2. psi_ax HELD 10% off the reference: a member of the family exists, to a
  *    residual that falls with the degree of g^2 (8x from 2 to 4, 29x to 5,
- *    M-SESSION-2) -- the representation pins
+ *    M-FIX-2) -- the representation pins
  *    the scale, not the torus -- and holding psi_ax raises the smallest
  *    singular value by two orders. alpha, a source scale, as the square
  *    system's last unknown is printed: the plan rejects it as near-singular.
@@ -416,7 +419,7 @@ BOOST_AUTO_TEST_CASE( holdingPsiAxisSelectsAMemberOfTheFamily )
 	double const delta = 0.10;
 	double const held = ( 1.0 + delta )*fixture.referenceAxis;
 	std::printf( "\n  D1 TORUS CHECK 2: psi_ax held at 1.10 psi_ax*, least squares "
-	             "(M-SESSION-2)\n" );
+	             "(M-FIX-2)\n" );
 	std::printf( "    %6s %11s %11s %11s %11s %11s %11s\n", "degree", "|fit res|",
 	             "axis res", "s_min", "s_max", "alpha ratio", "free s_min" );
 	std::vector<double> residuals;
@@ -445,6 +448,87 @@ BOOST_AUTO_TEST_CASE( holdingPsiAxisSelectsAMemberOfTheFamily )
 		FreeJacobian const free = freeJacobian( fixture, answer( degree ), 1.0e-3 );
 		Eigen::JacobiSVD<Eigen::MatrixXd> freeSvd( free.inY );
 
+		/*
+		 * q's SCALE AS THE LAST UNKNOWN, q = s q_target with its shape held:
+		 * g = 4 pi^2 q/( V' < R^-2 > ), so the fitted g^2 is s^2 times
+		 * s = 1's, exactly, and its column costs no solve. Square, (c, s)
+		 * against ( the fit, the axis row ); solved by Newton from the
+		 * least-squares point.
+		 */
+		Eigen::VectorXd c = at.c;
+		double scale = 1.0;
+		Eigen::MatrixXd square( degree + 2, degree + 2 );
+		Eigen::VectorXd squareResidual( degree + 2 );
+		for ( int iteration = 0; iteration < 4; ++iteration )
+		{
+			Step const here = fixture.evaluate( c, held, 1.0, true );
+			BOOST_TEST_REQUIRE( here.ok );
+			squareResidual.head( degree + 1 ) = r*( scale*scale*here.fitted - c );
+			squareResidual( degree + 1 ) = weight*( here.located - held )/held;
+			for ( int j = 0; j <= degree; ++j )
+			{
+				double const step = 1.0e-3;
+				Eigen::VectorXd plus = c, minus = c;
+				plus( j ) += step;
+				minus( j ) -= step;
+				Step const up = fixture.evaluate( plus, held, 1.0 );
+				Step const down = fixture.evaluate( minus, held, 1.0 );
+				BOOST_TEST_REQUIRE( ( up.ok && down.ok ) );
+				Eigen::VectorXd column( degree + 2 );
+				column.head( degree + 1 ) = r*( scale*scale*( up.fitted - down.fitted )/( 2.0*step ) );
+				column( j ) -= r( j, j );
+				for ( int i = 0; i < j; ++i )
+					column( i ) -= r( i, j );
+				column( degree + 1 ) = weight*( up.located - down.located )/( 2.0*step*held );
+				square.col( j ) = column;
+			}
+			square.col( degree + 1 ).head( degree + 1 ) = r*( 2.0*scale*here.fitted );
+			square( degree + 1, degree + 1 ) = 0.0;
+			Eigen::VectorXd const delta = square.fullPivLu().solve( -squareResidual );
+			c += delta.head( degree + 1 );
+			scale += delta( degree + 1 );
+			if ( delta.norm() < 1.0e-11*c.norm() )
+				break;
+		}
+		Eigen::JacobiSVD<Eigen::MatrixXd> squareSvd( square );
+		std::printf( "    %6d   q's scale s floating, square: s - 1 = %.3e, residual %.3e, "
+		             "s_min %.3e, s_max %.3e, ratio %.3e\n", degree, scale - 1.0,
+		             squareResidual.norm(), squareSvd.singularValues()( degree + 1 ),
+		             squareSvd.singularValues()( 0 ),
+		             squareSvd.singularValues()( degree + 1 )/squareSvd.singularValues()( 0 ) );
+		/*
+		 * q's scale cannot close it, measured above: any q profile has a member
+		 * at every psi_ax, so q = s q_target beside a held psi_ax is a
+		 * continuum again, as alpha is. Printed, not asserted.
+		 *
+		 * WHAT CAN: the axis row in place of one q condition. Each fit row
+		 * dropped in turn from the least-squares Jacobian, the square rest's
+		 * smallest singular value; the best is the one to drop.
+		 */
+		double bestDropped = 0.0;
+		int bestRow = -1;
+		for ( int k = 0; k <= degree; ++k )
+		{
+			Eigen::MatrixXd dropped( degree + 1, degree + 1 );
+			int row = 0;
+			for ( int i = 0; i < degree + 2; ++i )
+				if ( i != k )
+					dropped.row( row++ ) = at.jacobian.row( i );
+			Eigen::JacobiSVD<Eigen::MatrixXd> droppedSvd( dropped );
+			double const smallest = droppedSvd.singularValues()( degree );
+			std::printf( "    %6d   fit row y_%d replaced by the axis row: s_min %.3e, s_max %.3e\n",
+			             degree, k, smallest, droppedSvd.singularValues()( 0 ) );
+			if ( smallest > bestDropped )
+			{
+				bestDropped = smallest;
+				bestRow = k;
+			}
+		}
+		BOOST_TEST( bestDropped > 30.0*freeSvd.singularValues()( degree ),
+			"at degree " << degree << ", the axis row in place of fit row y_" << bestRow
+			<< " leaves the square system's smallest singular value " << bestDropped
+			<< " against " << freeSvd.singularValues()( degree ) << " free" );
+
 		double const residual = at.residual.head( degree + 1 ).norm();
 		residuals.push_back( residual );
 		std::printf( "    %6d %11.3e %11.3e %11.3e %11.3e %11.3e %11.3e\n", degree, residual,
@@ -466,12 +550,12 @@ BOOST_AUTO_TEST_CASE( holdingPsiAxisSelectsAMemberOfTheFamily )
 
 /*
  * 3. AND THE MESH DOES NOT PIN IT: the same residual, 5% along, at n = 12 and
- *    24 (and 48 in M-SESSION-2), each against its own mesh's reference.
+ *    24 (and 48 in M-FIX-2), each against its own mesh's reference.
  */
 BOOST_AUTO_TEST_CASE( theMeshDoesNotPinTheScale )
 {
 	std::printf( "\n  D1 TORUS CHECK 3: the residual 5%% along the continuum, by resolution "
-	             "(M-SESSION-2)\n" );
+	             "(M-FIX-2)\n" );
 	std::vector<double> residuals;
 	for ( int cells : { 12, 24 } )
 	{

@@ -280,10 +280,13 @@ set(MEQ_CONVERGENCE_TESTS
 	# length converges on an open curve while a periodic basis cannot.
 	OpenSurfaces
 	SafetyFactorSolver
-	# MANTA-EQUILIBRIUM-PLAN.md D1's torus check: whether the q-driven solve's
-	# outer Jacobian is near-singular along the continuum of equilibria with the
-	# same p( Psi_N ) and q( Psi_N ), and what holding psi_ax does to it.
+	# What fixes the scale of a q-driven equilibrium: the outer Jacobian along
+	# the continuum of equilibria with the same p( Psi_N ) and q( Psi_N ), and
+	# what holding psi_ax does to it (M-FIX-2).
 	SafetyFactorScale
+	# The q-driven loop on a curved fixed boundary, whose outer surfaces lie in
+	# the band: a round trip on a Miller boundary.
+	QDrivenCurvedBoundary
 	# MANTA-EQUILIBRIUM-PLAN.md section 4.1: meq::Run::resolve() and
 	# meq::EquilibriumSnapshot -- the session a transport code re-solves in
 	# memory, transactional and deterministic given its warm start.

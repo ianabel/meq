@@ -316,8 +316,9 @@ namespace
 				r.name << ": G jumps by " << r.spike << " of " << r.spikeOutput
 				<< " between two tables 1e-4 apart -- a discrete decision in the solve or "
 				"the extraction changing with the input. A step straddling it is wrong by "
-				"the jump over the step. MANTA-EQUILIBRIUM-PLAN.md section 4.5's frozen "
-				"extraction is what removes it (manta/shape-derivative)." );
+				"the jump over the step. Open: the extraction must be continuous in the "
+				"state, and what makes these jumps is being measured on "
+				"manta/shape-derivative (MANTA-EQUILIBRIUM-PLAN.md section 4.6)." );
 		}
 		results.clear();
 	}
