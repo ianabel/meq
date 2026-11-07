@@ -23450,7 +23450,7 @@ should continue it past the edge rather than clamp it.
 
 **THE DISCRETE TANGENT `δψ_h = ∂ψ_h/∂λ` CONVERGES TO THE EXACT `∂ψ/∂λ` AT
 `ψ`'S OWN RATES — `k + 1` IN `ψ` AND `q`, `k + 2` IN THE POST-PROCESSED `ψ*`,
-IN L2 AND IN L∞ — OVER `k = 1…4`, WITH ERRORS 0.9–1.6× `ψ`'S.** Kaltsas &
+IN L2 AND IN L∞ — OVER `k = 1…4`, WITH ERRORS 0.4–1.6× `ψ`'S.** Kaltsas &
 Throumoulopoulos's exponential similarity solution, `F = f₀e^{nψ}(1 + εR²)`,
 differentiated in the exponent `n`, which `F` reads inside its
 nonlinearity. `tests/convergence/TangentConvergence.cpp`.

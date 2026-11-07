@@ -299,7 +299,7 @@ normalised source. The bordered, retained version is §4.3's.
 `reconstructPotential(state, into)` is `ψ*` of any state. Discretise then
 differentiate converges as Brezzi–Rappaz–Raviart predicts on a smooth
 nonlinear closed form: `k + 1` in `ψ` and `q` and `k + 2` in `ψ*`, in L2 and
-L∞, `k = 1…4`, at 0.9–1.6× `ψ`'s own error. Where `∂F/∂ψ` jumps (a table
+L∞, `k = 1…4`, at 0.4–1.6× `ψ`'s own error. Where `∂F/∂ψ` jumps (a table
 clamped inside the domain) the solution keeps its rate and the tangent drops
 to ~1.5. Near a fold the error grows as `1/σ`. So a table that ends inside
 the plasma is the one thing in this list that costs the response its order.
