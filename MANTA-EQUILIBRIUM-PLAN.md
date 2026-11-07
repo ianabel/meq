@@ -149,7 +149,7 @@ exactly tiers 0 and 1; nothing needs MaNTA's tier 2.
 builds its trace solver (`makeTraceSolver()` inside `solve()`) and resets the
 count, and `NewtonConvergence::theSymbolicAnalysisIsReusedAcrossNewtonSteps`
 asserts one analysis per solve; the q-driven loop pays one reordering per map
-evaluation, 37 for `q-driven.toml`'s 37 solves (→ M-FIX-1). A resolve pays
+evaluation, 37 for `q-driven.toml`'s 37 solves (→ M-352). A resolve pays
 the same, plus the solver's construction (§4.1).
 
 ## 3. The map, and its derivative
@@ -491,7 +491,7 @@ closure are to be measured, not assumed** (first experiment on this branch).
 one condition more than the `I` knots can carry beside a `q` row per face.
 Decided 2026-11-07: `q`'s overall scale `s` floats (`q = s q_target`) and the
 axis row closes it. Measured on the fitted q-driven map, that square system is
-as near-singular as the free problem (M-FIX-2), where the axis row in place of
+as near-singular as the free problem (M-353), where the axis row in place of
 one `q` condition is well conditioned; D1 has the numbers and the question is
 back with the user. Whichever closes it, measure the bordered Jacobian's
 conditioning here before building on it.
@@ -530,7 +530,7 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
   nearly so, and imply `⟨E·B⟩ ∝ α̇/α`, outside RoPP's ordering — so there is
   none. Free boundary, where `ψ_bnd` moves too, comes after.
 
-  **The torus check (→ M-FIX-2, on `fix/q-driven-band`).** The continuum
+  **The torus check (→ M-353, on `fix/q-driven-band`).** The continuum
   is there in the torus too — it is VMEC's statement that `p(s)`, `ι(s)` and
   the boundary need `PHIEDGE` beside them, and with `q(Ψ_N)` fixed
   `Φ_edge = 2π (ψ_ax − ψ_bnd) ∫q dΨ_N`, so the free scalar is `ψ_ax` — and
@@ -565,7 +565,7 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
   **Decided 2026-11-07: with `ψ_ax` held, `q`'s overall scale floats as one
   unknown — `q = s q_target`, its shape held — and the axis row closes it, so
   the system is square** (the stance of `92c0056`, before `e53c118` fixed `q`
-  fully). **Measured, and it does not hold up** (M-FIX-2): `s` beside a held
+  fully). **Measured, and it does not hold up** (M-353): `s` beside a held
   `ψ_ax` is a continuum again — any `q` profile has a member at every `ψ_ax`,
   so `s` is free exactly as `α` is. The square system's `σ_min` is 9.7e-3 at
   degree 2 and 1.8e-4 at degree 4 (ratio 5.8e-4 and 6.9e-6), no better than
