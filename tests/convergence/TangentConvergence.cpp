@@ -13,8 +13,8 @@
  * with its coefficients read at psi_h rather than psi, and
  * Brezzi-Rappaz-Raviart would have it converge at psi's own rates -- if the
  * linearised operator is invertible, dF/dpsi is Lipschitz and Newton is
- * solved to round-off. This file MEASURES it, MEASUREMENTS.md M-TABLEDERIV-3
- * to M-TABLEDERIV-5:
+ * solved to round-off. This file MEASURES it, MEASUREMENTS.md M-LIN-1 and
+ * M-LIN-2:
  *
  *   * the tangent against a Richardson difference of two converged solves;
  *   * the closed form: Kaltsas & Throumoulopoulos's exponential similarity
@@ -26,9 +26,9 @@
  *     and d psi/d f0 = -1/( n f0 ), a constant the discrete tangent must
  *     reproduce to round-off, as the sanity rung;
  *   * where the conditions fail: a source whose dF/dpsi JUMPS -- a table
- *     clamped inside the domain -- by self-convergence, there being no closed
- *     form; and a linearised operator near-singular, the error's constant
- *     against 1/sigma.
+ *     ending inside the domain, M-TABLEDERIV-4 and M-360 -- by
+ *     self-convergence, there being no closed form; and a linearised
+ *     operator near-singular, the error's constant against 1/sigma.
  *
  * L-infinity here is the maximum over the points of a 2k + 6 rule on every
  * element, component-wise for q -- GridFunction::ComputeMaxError().
@@ -278,7 +278,9 @@ BOOST_AUTO_TEST_CASE( theTangentIsADifferenceOfTwoConvergedSolves )
 		auto s = solveFamily( moved, order, cells );
 		return mfem::Vector( s->solver->state() );
 	};
-	double const h = 1.0e-3;
+	// The harness's step for a difference: eps^(1/3) in single, the
+	// historical 1e-3 in double.
+	double const h = meq::tests::jacobianDifferenceStep( 1.0e-3 );
 	auto central = [ & ]( double step )
 	{
 		mfem::Vector d = solvedAt( step );
@@ -299,7 +301,15 @@ BOOST_AUTO_TEST_CASE( theTangentIsADifferenceOfTwoConvergedSolves )
 	std::printf( "  the tangent against a Richardson difference of two converged solves: %.3e "
 	             "relative (the datum's share alone misses by %.3e)\n", relative,
 	             datumOnly.Norml2()/exact.Norml2() );
-	BOOST_TEST( relative < 1.0e-8, "the tangent misses the difference of two converged solves by "
+	// In single a difference of two solves resolves the derivative to about
+	// 1e-3 (measured 4.0e-03, M-LIN-5), so the bound there is 1e-2 -- which
+	// the datum's share alone, 0.64, still exceeds sixty-fold.
+#ifdef MFEM_USE_SINGLE
+	double const bound = 1.0e-2;
+#else
+	double const bound = 1.0e-8;
+#endif
+	BOOST_TEST( relative < bound, "the tangent misses the difference of two converged solves by "
 	            << relative << " relative" );
 }
 
@@ -325,7 +335,9 @@ BOOST_AUTO_TEST_CASE( theTangentInTheAmplitudeIsTheConstantItShouldBe )
 			Errors const e = scalarErrors( f.psi, constant, order );
 			std::printf( "  d psi/d f0, k = %d, n = %2d: L2 %.2e, max %.2e against |c| = %.3f\n",
 			             order, cells, e.l2, e.max, std::abs( family.dPsiDf0() ) );
-			BOOST_TEST( e.max < 1.0e-11, "the constant tangent misses by " << e.max );
+			double const bound = std::max( 1.0e-11,
+				meq::tests::tangentRoundOffFloor( std::abs( family.dPsiDf0() ), s->h ) );
+			BOOST_TEST( e.max < bound, "the constant tangent misses by " << e.max );
 		}
 }
 
@@ -335,7 +347,7 @@ BOOST_AUTO_TEST_CASE( theTangentInTheAmplitudeIsTheConstantItShouldBe )
  * Asserted as the solution's are (ConvergenceHarness.hpp's checkOrder()):
  * every pair's rate at least k + 1 - 0.2 in psi and q, and k + 2 - 0.2 in
  * psi*, for the tangent in L2 -- and in L-infinity, which is what the
- * question was, from the second pair on. M-TABLEDERIV-3.
+ * question was, from the second pair on. M-LIN-1.
  */
 namespace
 {
@@ -345,6 +357,8 @@ namespace
 		Errors psi, q, star, dpsi, dq, dstar;
 		/// max | d psi/d n | on the same points: what 1e-6 is of.
 		double scale = 0.0;
+		/// max | d q/d n |, the scale of d q's round-off floor.
+		double qScale = 0.0;
 	};
 
 	Row measureRow( ExponentialFamily const &family, int order, int cells )
@@ -386,6 +400,9 @@ namespace
 		mfem::GridFunction zero( tangentFields.psi );
 		zero = 0.0;
 		row.scale = scalarErrors( zero, dDatum, order ).max;
+		mfem::GridFunction zeroFlux( tangentFields.q );
+		zeroFlux = 0.0;
+		row.qScale = vectorErrors( zeroFlux, dqExact, order ).max;
 		return row;
 	}
 
@@ -456,26 +473,41 @@ namespace
 				Errors Row::*which;
 				double Errors::*norm;
 				double wanted;
+				double scale;
 			};
 			/*
 			 * L-INFINITY FROM THE SECOND PAIR ON. The coarsest pair, 4 to 8
 			 * cells, is pre-asymptotic in the maximum for the SOLUTION as much
 			 * as for its tangent -- psi's own max reads 3.81 at k = 3 and 4.66
-			 * at k = 4 there (M-TABLEDERIV-3) -- so it is skipped for both, by
+			 * at k = 4 there (M-LIN-1) -- so it is skipped for both, by
 			 * name, and every finer pair carries the full bound.
 			 */
 			bool const maxAsserted = i >= 2;
 			for ( Check const &check : {
-				      Check{ "d psi L2", &Row::dpsi, &Errors::l2, wanted },
-				      Check{ "d psi max", &Row::dpsi, &Errors::max, wanted },
-				      Check{ "d q L2", &Row::dq, &Errors::l2, wanted },
-				      Check{ "d q max", &Row::dq, &Errors::max, wanted },
-				      Check{ "d psi* L2", &Row::dstar, &Errors::l2, wanted + 1.0 },
-				      Check{ "d psi* max", &Row::dstar, &Errors::max, wanted + 1.0 } } )
+				      Check{ "d psi L2", &Row::dpsi, &Errors::l2, wanted, rows[ i ].scale },
+				      Check{ "d psi max", &Row::dpsi, &Errors::max, wanted, rows[ i ].scale },
+				      Check{ "d q L2", &Row::dq, &Errors::l2, wanted, rows[ i ].qScale },
+				      Check{ "d q max", &Row::dq, &Errors::max, wanted, rows[ i ].qScale },
+				      Check{ "d psi* L2", &Row::dstar, &Errors::l2, wanted + 1.0, rows[ i ].scale },
+				      Check{ "d psi* max", &Row::dstar, &Errors::max, wanted + 1.0, rows[ i ].scale } } )
 			{
 				if ( check.norm == &Errors::max && !maxAsserted )
 					continue;
-				double const r = rate( rows[ i - 1 ].*check.which.*check.norm, rows[ i ].*check.which.*check.norm, ratio );
+				/*
+				 * UNDER THE TANGENT'S ROUND-OFF FLOOR THE FLOOR IS THE BOUND
+				 * AND THE RATE IS NOT ASSERTED -- in single only; in double
+				 * the floor is zero and every rate is (RoundOffFloor.hpp,
+				 * M-LIN-5). An O( 1 ) error is far above it, so the rate is
+				 * asserted wherever a defect would show.
+				 */
+				double const fine = rows[ i ].*check.which.*check.norm;
+				if ( fine < meq::tests::tangentRoundOffFloor( check.scale, rows[ i ].h ) )
+				{
+					BOOST_TEST_MESSAGE( "  k = " << order << ", h = " << rows[ i ].h << ": the tangent's "
+					                    << check.name << " is under its round-off floor, rate not asserted" );
+					continue;
+				}
+				double const r = rate( rows[ i - 1 ].*check.which.*check.norm, fine, ratio );
 				BOOST_TEST( r >= check.wanted, "k = " << order << ", h = " << rows[ i ].h << ": the tangent's "
 				            << check.name << " converged at " << r << ", wanted " << check.wanted );
 			}
@@ -492,7 +524,7 @@ BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeFour ) { rat
 /*
  * MEASUREMENT ONLY, NOT IN THE SUITE (disabled; run it by name): where the
  * low degrees reach 1e-6 in L-infinity, k = 1 and 2 to 128 cells.
- * M-TABLEDERIV-3.
+ * M-LIN-1.
  */
 BOOST_AUTO_TEST_CASE( whereTheTangentReachesOneInAMillion, * boost::unit_test::disabled() )
 {
@@ -847,7 +879,7 @@ BOOST_AUTO_TEST_CASE( aClampInsideTheDomainCostsTheTangentItsRate, * boost::unit
 
 /*
  * NEAR-SINGULARITY: AN AFFINE SOURCE F = mu psi + lambda g, WITH mu WALKING UP
- * TO THE FIRST EIGENVALUE OF -Delta*. M-TABLEDERIV-5.
+ * TO THE FIRST EIGENVALUE OF -Delta*. M-LIN-2.
  *
  * g is manufactured from phi = sin( a ( R - R_0 ) ) sin( b ( z - z_0 ) ), zero
  * on Gamma, as g = -Delta* phi - mu phi, so the exact psi is lambda phi and the

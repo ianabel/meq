@@ -2419,10 +2419,9 @@ namespace meq
 			 * dR/dp FOR ANY PARAMETER p THE SOURCE READS AT FIXED psi, given
 			 * dF/dp at a point: -w ( dF/dp )/R against the potential shape
 			 * functions by meq::SourceIntegrator's rule, into a state-sized
-			 * @a out. applyTableDerivative() is this with p a table entry.
-			 * @a dFdp is called from the element loop's threads, with the
-			 * total flux, and must be reentrant. Refuses what
-			 * applyTableDerivative() refuses.
+			 * @a out. @a dFdp is called from the element loop's threads, with
+			 * the total flux, and must be reentrant. Refuses a
+			 * reaction-following tau and an anisotropy.
 			 */
 			void assembleSourceDerivative( mfem::Vector const &state,
 			                               std::function<double( double, double, double )> const &dFdp,
@@ -2434,17 +2433,16 @@ namespace meq
 			 * @a state -- the Newton matrix the solve's next step would use --
 			 * factorised by the solve's own trace solver, and @a dRdp a
 			 * state-sized derivative of the residual in a parameter
-			 * (assembleSourceDerivative(), applyTableDerivative()).
+			 * (assembleSourceDerivative()).
 			 *
 			 * The Dirichlet rows: the trace's essential dofs take the
 			 * projection of @a boundaryDerivative -- d( datum )/dp -- the way
 			 * setBoundaryData()'s datum is projected, or zero when it is null.
 			 *
-			 * THE SMALLEST HONEST ROUTE AND NOT §4.3's: a fresh operator and
-			 * factorisation per call, and no border, so it refuses a
-			 * normalised source (psi_ax an unknown), an exterior coupling, the
-			 * free currents and a reaction-following tau. A retained,
-			 * bordered linearisation is manta/linearised-solve's.
+			 * A fresh operator and factorisation per call, and no border, so
+			 * it refuses a normalised source (psi_ax an unknown), an exterior
+			 * coupling, the free currents and a reaction-following tau.
+			 * linearise() is the retained, bordered one.
 			 */
 			void solveTangent( mfem::Vector const &state, mfem::Vector const &dRdp,
 			                   mfem::Coefficient *boundaryDerivative, mfem::Vector &out );
@@ -2459,8 +2457,8 @@ namespace meq
 			void reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into );
 
 			/**
-			 * J AT A RETAINED LINEARISATION, WITH THE BORDER: MANTA-EQUILIBRIUM-
-			 * PLAN.md section 4.3. Assembles and factorises the Newton matrix
+			 * J AT A RETAINED LINEARISATION, WITH THE BORDER. Assembles and
+			 * factorises the Newton matrix
 			 * of the bordered system at @a state and the source's labels as
 			 * they stand -- the field Jacobian J (mfem::DarcyNPCOperator's
 			 * gradient, the solve's own trace solver), and, where psi_ax is an
@@ -2483,8 +2481,9 @@ namespace meq
 			 * solveTangent(), postProcess() -- since those overwrite the
 			 * element-local blocks the factorisation lives in (CLAUDE.md, no
 			 * residual evaluation between NPCGradient() and its solves). A
-			 * session linearises on a solver of its own; solveLinearised()
-			 * refuses a stale one rather than answering from it.
+			 * caller that keeps solving keeps its linearisation on a solver
+			 * of its own; solveLinearised() refuses a stale one rather than
+			 * answering from it.
 			 *
 			 * Supported: no border (a Source), or psi_ax alone (a
 			 * NormalisedSource on a fixed boundary). Refused, with the reason:
@@ -2537,7 +2536,7 @@ namespace meq
 			 * that eigenvector's conditioning -- the same thing on a fold. In
 			 * the residual's own scaling, so read it as a ratio against a
 			 * reference, not against an absolute bound. MEASUREMENTS.md
-			 * M-TABLEDERIV-8.
+			 * M-LIN-4.
 			 */
 			double linearisedInverseNorm( int steps = 20, double *change = nullptr );
 
@@ -4791,6 +4790,40 @@ namespace meq
 			/// `int F_plasma/R` over the domain at the converged state, which is
 			/// `mu0 I_p`. Zero unless setPlasmaCurrent() was called.
 			double plasmaCurrent() const;
+
+			/**
+			 * `int F_plasma/R` over the domain at the CURRENT STATE, `mu0 I_p`,
+			 * whether or not the current is a border unknown -- the same
+			 * quadrature the current row is assembled from, so on a solve with
+			 * setPlasmaCurrent() it is plasmaCurrent() to round-off.
+			 *
+			 * **IT IS WHAT THE q-DRIVEN LOOP'S CURRENT PIN READS.** There the
+			 * current selects one member of the family of equilibria sharing
+			 * `p( Psi_N )` and `q( Psi_N )`, and it does so as a row of the
+			 * OUTER system with the profile scale left at one: a border here
+			 * would rescale `p` and `g g'` together, and the loop would then
+			 * fit a `g^2` the equilibrium does not have
+			 * (MEASUREMENTS.md M-356).
+			 *
+			 * Over `Omega_h`: on a curved boundary the band's sliver of current
+			 * is not counted, as it is not by the current row.
+			 */
+			double deliveredPlasmaCurrent() const;
+
+			/**
+			 * `int f( R, z, psi_h ) dR dz` over `Omega_h` at the current state:
+			 * the potential `psi_h` at each quadrature point, two orders above
+			 * the field's as the source rule takes. Serial and on the host.
+			 *
+			 * **WHAT THE q-DRIVEN LOOP'S TOROIDAL-FLUX PIN READS**: the
+			 * delivered `Phi = int_plasma g( psi )/R dA` of the equilibrium the
+			 * loop solved, with `f` zero outside the plasma (MEASUREMENTS.md
+			 * M-362). Over `Omega_h`, as
+			 * deliveredPlasmaCurrent() is: a curved boundary's band is not
+			 * counted.
+			 */
+			double integrateOverDomain(
+				std::function<double( double radius, double z, double psi )> const &integrand ) const;
 
 			/**
 			 * `d( mu0 I_p )/d lambda` ALONG THE SOLUTION MANIFOLD -- how much
@@ -7382,11 +7415,9 @@ namespace meq
 			 * THE DOMAIN TERM's share of the columns of quantities p_j that F
 			 * reads at fixed psi, added to @a out: -w ( dF/dp_j )/R against
 			 * the potential shape functions, by meq::SourceIntegrator's rule
-			 * and conductor shift, on the elements the plasma reaches --
-			 * the loop the bordered gauge's knot columns and the table
-			 * derivative share. The scatter is into each element's own
-			 * potential dofs, disjoint across elements, so threaded it is
-			 * bit-identical to serial.
+			 * and conductor shift, on the elements the plasma reaches. The
+			 * scatter is into each element's own potential dofs, disjoint
+			 * across elements, so threaded it is bit-identical to serial.
 			 *
 			 * @param derivative  dF/dp_j at fixed ( R, z, psi ), psi the total
 			 *                    flux, into its last argument's @a count

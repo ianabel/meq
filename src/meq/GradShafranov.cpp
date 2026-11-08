@@ -8070,6 +8070,47 @@ namespace
 		return plasmaCurrentValue;
 	}
 
+	double GradShafranovSolver::deliveredPlasmaCurrent() const
+	{
+		return assemblePlasmaCurrent( solution );
+	}
+
+	double GradShafranovSolver::integrateOverDomain(
+		std::function<double( double radius, double z, double psi )> const &integrand ) const
+	{
+		mfem::FiniteElementSpace const &space = *potentialGf.FESpace();
+		mfem::Mesh &mesh = *space.GetMesh();
+		countedHostRead( potentialGf, __LINE__ );
+
+		double total = 0.0;
+		mfem::IsoparametricTransformation map;
+		mfem::DofTransformation doftrans;
+		mfem::Array<int> dofs;
+		mfem::Vector shape, values;
+		mfem::real_t coordinates[ 3 ] = { 0.0, 0.0, 0.0 };
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::FiniteElement const &element = *space.GetFE( e );
+			mfem::IntegrationRule const &rule = mfem::IntRules.Get(
+				element.GetGeomType(), 2*element.GetOrder() + 4 );
+			mesh.GetElementTransformation( e, &map );
+			space.GetElementDofs( e, dofs, doftrans );
+			potentialGf.GetSubVector( dofs, values );
+			shape.SetSize( element.GetDof() );
+			for ( int q = 0; q < rule.GetNPoints(); ++q )
+			{
+				mfem::IntegrationPoint const &point = rule.IntPoint( q );
+				map.SetIntPoint( &point );
+				element.CalcShape( point, shape );
+				mfem::Vector here( coordinates, mesh.SpaceDimension() );
+				map.Transform( point, here );
+				total += point.weight*map.Weight()
+				         *integrand( here( 0 ), here( 1 ), shape*values );
+			}
+		}
+		return total;
+	}
+
 	double GradShafranovSolver::plasmaCurrentSensitivity() const
 	{
 		return currentSensitivityValue;
@@ -11383,6 +11424,355 @@ namespace
 			}, columns );
 	}
 
+	std::vector<std::size_t> GradShafranovSolver::tableEntryOffsets(
+		std::vector<SplineProfile const *> const &tables )
+	{
+		std::vector<std::size_t> offsets( 1, 0 );
+		for ( SplineProfile const *table : tables )
+		{
+			if ( !table )
+				throw std::invalid_argument( "meq::GradShafranovSolver::tableEntryOffsets: a null table" );
+			offsets.push_back( offsets.back() + table->entryCount() );
+		}
+		return offsets;
+	}
+
+	void GradShafranovSolver::requireTableDerivative( char const *caller ) const
+	{
+		std::string const name = std::string( "meq::GradShafranovSolver::" ) + caller;
+		if ( !prepared || !darcy )
+			throw std::logic_error( name + ": there is no solve to differentiate at yet" );
+		if ( !nonlinearSource )
+			throw std::logic_error( name + ": the source is a coefficient, which reads no table" );
+		if ( reactionStabilization )
+			throw std::logic_error( name + ": under setTauFollowsReaction() tau reads dF/dpsi, so "
+			                        "the face term of dR/dT is d( dF/dpsi )/dT, which nothing "
+			                        "assembles yet" );
+		if ( anisotropyValue != nullptr )
+			throw std::logic_error( name + ": beside an anisotropy, a law held apart from the "
+			                        "source that may read the same species, whose dependence on "
+			                        "the tables this does not carry" );
+		std::vector<SplineProfile const *> none;
+		std::vector<TableDerivative> probe;
+		if ( !nonlinearSource->tableDerivatives( 1.0, 0.0, 0.0, none, probe ) )
+			throw std::logic_error( name + ": the source cannot differentiate itself in its "
+			                        "tables (Source::tableDerivatives())" );
+	}
+
+	void GradShafranovSolver::applyTableDerivative( mfem::Vector const &state,
+	                                                std::vector<SplineProfile const *> const &tables,
+	                                                std::vector<std::vector<double>> const &directions,
+	                                                std::vector<mfem::Vector> &out )
+	{
+		requireTableDerivative( "applyTableDerivative" );
+		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
+		                      profile.borderAssemblyCalls );
+		std::vector<std::size_t> const offsets = tableEntryOffsets( tables );
+		for ( std::vector<double> const &direction : directions )
+			if ( direction.size() != offsets.back() )
+				throw std::invalid_argument( "meq::GradShafranovSolver::applyTableDerivative: a "
+				                             "direction of " + std::to_string( direction.size() )
+				                             + " entries for tables of " + std::to_string( offsets.back() ) );
+
+		std::size_t const count = directions.size();
+		out.resize( count );
+		std::vector<mfem::Vector *> columns;
+		for ( mfem::Vector &column : out )
+		{
+			column.SetSize( state.Size() );
+			zeroOnHost( column );
+			columns.push_back( &column );
+		}
+		if ( count == 0 )
+			return;
+
+		Source const &source = *nonlinearSource;
+		bool const answered = addSourceColumns( state, count,
+			[ & ]( double radius, double z, double psi, double *g )
+			{
+				// Per thread, and kept: a quadrature loop allocates nothing
+				// once the first point has sized it.
+				thread_local std::vector<TableDerivative> local;
+				if ( !source.tableDerivatives( radius, z, psi, tables, local ) )
+					return false;
+				for ( std::size_t d = 0; d < count; ++d )
+				{
+					std::vector<double> const &direction = directions[ d ];
+					double sum = 0.0;
+					for ( TableDerivative const &one : local )
+						sum += one.value*direction[ offsets[ one.table ] + one.entry ];
+					g[ d ] = sum;
+				}
+				return true;
+			}, columns );
+		if ( !answered )
+			throw std::logic_error( "meq::GradShafranovSolver::applyTableDerivative: the source "
+			                        "refused its table derivatives at a quadrature point" );
+	}
+
+	void GradShafranovSolver::applyTableDerivativeTranspose(
+		mfem::Vector const &state, std::vector<SplineProfile const *> const &tables,
+		mfem::Vector const &weights, std::vector<double> &out )
+	{
+		requireTableDerivative( "applyTableDerivativeTranspose" );
+		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
+		                      profile.borderAssemblyCalls );
+		if ( weights.Size() != state.Size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::applyTableDerivativeTranspose: "
+			                             "the weights are not state-sized" );
+		std::vector<std::size_t> const offsets = tableEntryOffsets( tables );
+		countedHostRead( state, __LINE__ );
+		countedHostRead( weights, __LINE__ );
+
+		Source const &source = *nonlinearSource;
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const potentialStart = blockOffsets[ 1 ];
+		int const elementTotal = mesh.GetNE();
+		std::exception_ptr failure;
+		int refused = 0;
+
+		/*
+		 * addSourceColumns()'s integrand GATHERED: each quadrature point's
+		 * -w ( dF/dT )/R times the weights' potential there, summed per
+		 * element into that element's few entries -- an element spans a short
+		 * stretch of Psi, so a handful of knot intervals -- and the elements
+		 * then reduced in element order, serially, so the sum's order and its
+		 * bits are the same at every thread count.
+		 */
+		std::vector<std::vector<std::pair<std::size_t, double>>> perElement(
+			static_cast<std::size_t>( elementTotal ) );
+
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
+		{
+			try
+			{
+				if ( !elementInPlasma( e ) )
+					continue;
+
+				mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+				thread_local mfem::IsoparametricTransformation scratch;
+				mesh.GetElementTransformation( e, &scratch );
+				mfem::ElementTransformation &tr = scratch;
+
+				mfem::Array<int> dofs;
+				mfem::DofTransformation doftrans;
+				mfem::Vector shape;
+				mfem::Vector point;
+				std::vector<TableDerivative> local;
+				std::vector<std::pair<std::size_t, double>> &mine =
+					perElement[ static_cast<std::size_t>( e ) ];
+
+				potentialFes->GetElementDofs( e, dofs, doftrans );
+				int const dof = el.GetDof();
+				shape.SetSize( dof );
+				mfem::IntegrationRule const &ir = sourceRule( el, tr, sourceQuadratureExtra );
+
+				for ( int i = 0; i < ir.GetNPoints(); ++i )
+				{
+					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+					tr.SetIntPoint( &ip );
+					el.CalcShape( ip, shape );
+					tr.Transform( ip, point );
+
+					double const radius = point( 0 );
+					double const z = point( 1 );
+
+					double psi = 0.0;
+					double tested = 0.0;
+					for ( int j = 0; j < dof; ++j )
+					{
+						psi += shape( j )*state( potentialStart + dofs[ j ] );
+						tested += shape( j )*weights( potentialStart + dofs[ j ] );
+					}
+					psi += conductorPsiAtQuadrature( e, i );
+
+					if ( !source.tableDerivatives( radius, z, psi, tables, local ) )
+					{
+						MEQ_OMP( atomic write )
+						refused = 1;
+						break;
+					}
+					double const factor = -ip.weight*tr.Weight()*tested/radius;
+					for ( TableDerivative const &one : local )
+						mine.emplace_back( offsets[ one.table ] + one.entry, factor*one.value );
+				}
+
+				// Merged by entry, so what the reduction reads is short.
+				std::stable_sort( mine.begin(), mine.end(),
+					[]( auto const &a, auto const &b ) { return a.first < b.first; } );
+				std::size_t kept = 0;
+				for ( std::size_t k = 0; k < mine.size(); ++k )
+				{
+					if ( kept > 0 && mine[ kept - 1 ].first == mine[ k ].first )
+						mine[ kept - 1 ].second += mine[ k ].second;
+					else
+						mine[ kept++ ] = mine[ k ];
+				}
+				mine.resize( kept );
+				mine.shrink_to_fit();
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqPlasmaElementLoop ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+
+		if ( failure )
+			std::rethrow_exception( failure );
+		if ( refused != 0 )
+			throw std::logic_error( "meq::GradShafranovSolver::applyTableDerivativeTranspose: the "
+			                        "source refused its table derivatives at a quadrature point" );
+
+		out.assign( offsets.back(), 0.0 );
+		for ( auto const &mine : perElement )
+			for ( auto const &one : mine )
+				out[ one.first ] += one.second;
+	}
+
+	bool GradShafranovSolver::addReactionFaceGaugeColumns( mfem::Vector const &state,
+	                                                       CardinalSpline const &basis,
+	                                                       std::vector<double> const &crossings,
+	                                                       std::vector<mfem::Vector> &out ) const
+	{
+		// assembleGaugeColumns()'s own integrand: dF/dR_0k =
+		// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k.
+		double const boundary = normalisedSource->boundaryNormalisation();
+		double const span = normalisedSource->normalisation() - boundary;
+		std::size_t const knots = basis.size();
+		std::vector<double> phi( knots ), phiPrime( knots );
+		std::vector<mfem::Vector *> columns;
+		for ( mfem::Vector &column : out )
+			columns.push_back( &column );
+		return addReactionFaceColumns( state, knots,
+			[ & ]( double radius, double z, double psi, double *g )
+			{
+				double dFdW = 0.0, dFdWPrime = 0.0;
+				if ( !normalisedSource->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime ) )
+					return false;
+				basis.basis( ( psi - boundary )/span, phi.data(), phiPrime.data(), nullptr );
+				for ( std::size_t k = 0; k < knots; ++k )
+					g[ k ] = ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*crossings[ k ];
+				return true;
+			}, columns );
+	}
+
+	bool GradShafranovSolver::addReactionFaceColumns(
+		mfem::Vector const &state, std::size_t count,
+		std::function<bool( double, double, double, double * )> const &derivative,
+		std::vector<mfem::Vector *> const &out ) const
+	{
+		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
+		                      profile.borderAssemblyCalls );
+		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
+		countedHostRead( state, __LINE__ );
+
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const potentialStart = blockOffsets[ 1 ];
+		int const traceStart = blockOffsets[ 2 ];
+
+		/*
+		 * THE FACE TERM OF dR/dp_j, HDGDiffusionIntegrator::
+		 * AssembleHDGFaceVector()'s own sum with tau replaced by d tau/d p_j:
+		 * per side of a face, w = |J_f| w_ip d tau, and the side's element rows
+		 * take w ( u - uhat ) phi_i, the face's trace rows w ( u - uhat ) mu_i.
+		 * Linear in tau, so this IS the derivative. d tau/d p_j =
+		 * followScale() d c/d p_j, and c = ( 1/R ) dF/dpsi, so by the symmetry
+		 * of the mixed derivative
+		 *
+		 *     d c/d p_j = ( 1/R ) d/dpsi[ dF/dp_j ],
+		 *
+		 * the domain column's own integrand differentiated in psi -- by a
+		 * central difference at the point, which costs two calls of it rather
+		 * than two residuals per column. Checked against the differenced
+		 * columns to 1e-9 relative (MEASUREMENTS.md M-348). Serial: the trace
+		 * rows are shared between a face's two sides.
+		 */
+		std::vector<double> gPlus( count ), gMinus( count );
+		mfem::FaceElementTransformations faceTr;
+		mfem::IsoparametricTransformation elem1, elem2;
+		mfem::Array<int> elementDofs, traceDofs;
+		mfem::Vector elementShape, traceShape, normal( mesh.SpaceDimension() ), point;
+		bool refused = false;
+
+		auto side = [ & ]( int face, bool second )
+		{
+			mfem::ElementTransformation &tr = second ? *faceTr.Elem2 : *faceTr.Elem1;
+			int const element = second ? faceTr.Elem2No : faceTr.Elem1No;
+			mfem::FiniteElement const &el = *potentialFes->GetFE( element );
+			mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( face );
+			potentialFes->GetElementDofs( element, elementDofs );
+			traceFes->GetFaceDofs( face, traceDofs );
+			elementShape.SetSize( el.GetDof() );
+			traceShape.SetSize( traceEl.GetDof() );
+			// AssembleHDGFaceVector()'s default rule; the integrators carry none.
+			mfem::IntegrationRule const &ir = mfem::IntRules.Get(
+				faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
+			for ( int p = 0; p < ir.GetNPoints(); ++p )
+			{
+				mfem::IntegrationPoint const &ip = ir.IntPoint( p );
+				faceTr.SetAllIntPoints( &ip );
+				mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
+				                                           : faceTr.GetElement1IntPoint();
+				el.CalcShape( eip, elementShape );
+				traceEl.CalcShape( ip, traceShape );
+				double u = 0.0, uhat = 0.0;
+				for ( int j = 0; j < elementDofs.Size(); ++j )
+					u += elementShape( j )*state( potentialStart + elementDofs[ j ] );
+				for ( int j = 0; j < traceDofs.Size(); ++j )
+					uhat += traceShape( j )*state( traceStart + traceDofs[ j ] );
+				double const scale = following.followScale( tr, u, uhat );
+				if ( scale == 0.0 || u == uhat )
+					continue;
+				tr.Transform( eip, point );
+				double const radius = point( 0 ), z = point( 1 );
+				double const total = u + following.shiftAt( tr );
+				double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
+				if ( !derivative( radius, z, total + h, gPlus.data() )
+				     || !derivative( radius, z, total - h, gMinus.data() ) )
+				{
+					refused = true;
+					return;
+				}
+				mfem::CalcOrtho( faceTr.Jacobian(), normal );
+				double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/( radius*2.0*h );
+				for ( std::size_t k = 0; k < count; ++k )
+				{
+					double const factor = weight*( gPlus[ k ] - gMinus[ k ] );
+					if ( factor == 0.0 )
+						continue;
+					mfem::Vector &column = *out[ k ];
+					for ( int j = 0; j < elementDofs.Size(); ++j )
+						column( potentialStart + elementDofs[ j ] ) += factor*elementShape( j );
+					for ( int j = 0; j < traceDofs.Size(); ++j )
+						column( traceStart + traceDofs[ j ] ) += factor*traceShape( j );
+				}
+			}
+		};
+
+		for ( int f = 0; f < mesh.GetNumFaces() && !refused; ++f )
+		{
+			if ( !mesh.FaceIsInterior( f ) )
+				continue;
+			mesh.GetFaceElementTransformations( f, faceTr, elem1, elem2 );
+			side( f, false );
+			side( f, true );
+		}
+		// The boundary integrator's faces: fittedMarker, as buildForms() adds it.
+		for ( int be = 0; be < mesh.GetNBE() && !refused; ++be )
+		{
+			if ( !fittedMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
+				continue;
+			mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
+			side( mesh.GetBdrElementFaceIndex( be ), false );
+		}
+		return !refused;
+	}
+
 	bool GradShafranovSolver::addSourceColumns(
 		mfem::Vector const &state, std::size_t count,
 		std::function<bool( double, double, double, double * )> const &derivative,
@@ -11475,41 +11865,6 @@ namespace
 		return refused == 0;
 	}
 
-	std::vector<std::size_t> GradShafranovSolver::tableEntryOffsets(
-		std::vector<SplineProfile const *> const &tables )
-	{
-		std::vector<std::size_t> offsets( 1, 0 );
-		for ( SplineProfile const *table : tables )
-		{
-			if ( !table )
-				throw std::invalid_argument( "meq::GradShafranovSolver::tableEntryOffsets: a null table" );
-			offsets.push_back( offsets.back() + table->entryCount() );
-		}
-		return offsets;
-	}
-
-	void GradShafranovSolver::requireTableDerivative( char const *caller ) const
-	{
-		std::string const name = std::string( "meq::GradShafranovSolver::" ) + caller;
-		if ( !prepared || !darcy )
-			throw std::logic_error( name + ": there is no solve to differentiate at yet" );
-		if ( !nonlinearSource )
-			throw std::logic_error( name + ": the source is a coefficient, which reads no table" );
-		if ( reactionStabilization )
-			throw std::logic_error( name + ": under setTauFollowsReaction() tau reads dF/dpsi, so "
-			                        "the face term of dR/dT is d( dF/dpsi )/dT, which nothing "
-			                        "assembles yet" );
-		if ( anisotropyValue != nullptr )
-			throw std::logic_error( name + ": beside an anisotropy, a law held apart from the "
-			                        "source that may read the same species, whose dependence on "
-			                        "the tables this does not carry" );
-		std::vector<SplineProfile const *> none;
-		std::vector<TableDerivative> probe;
-		if ( !nonlinearSource->tableDerivatives( 1.0, 0.0, 0.0, none, probe ) )
-			throw std::logic_error( name + ": the source cannot differentiate itself in its "
-			                        "tables (Source::tableDerivatives())" );
-	}
-
 	void GradShafranovSolver::evaluateResidual( mfem::Vector const &state, mfem::Vector &out )
 	{
 		if ( !prepared || !darcy || !nonlinearSource )
@@ -11518,63 +11873,12 @@ namespace
 		/*
 		 * Newton's own operator over the full state, as solveByPicard()
 		 * builds it: the hybridization and the right-hand side are members,
-		 * so it outlives nothing it holds. Host: dR/dT is a host product.
+		 * so it outlives nothing it holds. Host: a derivative is a host product.
 		 */
 		++hybridizationGeneration;
 		mfem::DarcyNPCOperator npc( *darcy->GetHybridization(), blockOffsets, darcyRhs );
 		out.SetSize( npc.Height() );
 		npc.Mult( state, out );
-	}
-
-	void GradShafranovSolver::applyTableDerivative( mfem::Vector const &state,
-	                                                std::vector<SplineProfile const *> const &tables,
-	                                                std::vector<std::vector<double>> const &directions,
-	                                                std::vector<mfem::Vector> &out )
-	{
-		requireTableDerivative( "applyTableDerivative" );
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
-		                      profile.borderAssemblyCalls );
-		std::vector<std::size_t> const offsets = tableEntryOffsets( tables );
-		for ( std::vector<double> const &direction : directions )
-			if ( direction.size() != offsets.back() )
-				throw std::invalid_argument( "meq::GradShafranovSolver::applyTableDerivative: a "
-				                             "direction of " + std::to_string( direction.size() )
-				                             + " entries for tables of " + std::to_string( offsets.back() ) );
-
-		std::size_t const count = directions.size();
-		out.resize( count );
-		std::vector<mfem::Vector *> columns;
-		for ( mfem::Vector &column : out )
-		{
-			column.SetSize( state.Size() );
-			zeroOnHost( column );
-			columns.push_back( &column );
-		}
-		if ( count == 0 )
-			return;
-
-		Source const &source = *nonlinearSource;
-		bool const answered = addSourceColumns( state, count,
-			[ & ]( double radius, double z, double psi, double *g )
-			{
-				// Per thread, and kept: a quadrature loop allocates nothing
-				// once the first point has sized it.
-				thread_local std::vector<TableDerivative> local;
-				if ( !source.tableDerivatives( radius, z, psi, tables, local ) )
-					return false;
-				for ( std::size_t d = 0; d < count; ++d )
-				{
-					std::vector<double> const &direction = directions[ d ];
-					double sum = 0.0;
-					for ( TableDerivative const &one : local )
-						sum += one.value*direction[ offsets[ one.table ] + one.entry ];
-					g[ d ] = sum;
-				}
-				return true;
-			}, columns );
-		if ( !answered )
-			throw std::logic_error( "meq::GradShafranovSolver::applyTableDerivative: the source "
-			                        "refused its table derivatives at a quadrature point" );
 	}
 
 	void GradShafranovSolver::assembleSourceDerivative(
@@ -11586,8 +11890,8 @@ namespace
 			                        "solve to differentiate at yet" );
 		if ( reactionStabilization || anisotropyValue != nullptr )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: refused "
-			                        "beside a reaction-following tau or an anisotropy, as "
-			                        "applyTableDerivative() is" );
+			                        "beside a reaction-following tau, whose face term reads "
+			                        "dF/dpsi, or an anisotropy, a law held apart from the source" );
 		out.SetSize( state.Size() );
 		zeroOnHost( out );
 		std::vector<mfem::Vector *> columns{ &out };
@@ -11609,7 +11913,7 @@ namespace
 			throw std::logic_error( "meq::GradShafranovSolver::solveTangent: the unbordered tangent "
 			                        "only -- a normalised source, an exterior coupling, an inverse "
 			                        "solve or a reaction-following tau takes the bordered "
-			                        "linearisation (MANTA-EQUILIBRIUM-PLAN.md section 4.3)" );
+			                        "linearisation, linearise()" );
 		if ( dRdp.Size() != state.Size() )
 			throw std::invalid_argument( "meq::GradShafranovSolver::solveTangent: dR/dp is not state-sized" );
 
@@ -11997,273 +12301,18 @@ namespace
 			after = std::sqrt( after );
 			previous = estimate;
 			estimate = after/before;
+			// Normalised every step: the iterate grows by the estimate each
+			// time, and twenty steps of 1e6 overflow single.
+			if ( after > 0.0 )
+			{
+				v *= 1.0/after;
+				for ( double &x : g )
+					x /= after;
+			}
 		}
 		if ( change )
 			*change = previous > 0.0 ? std::abs( estimate - previous )/estimate : 1.0;
 		return estimate;
-	}
-
-	void GradShafranovSolver::applyTableDerivativeTranspose(
-		mfem::Vector const &state, std::vector<SplineProfile const *> const &tables,
-		mfem::Vector const &weights, std::vector<double> &out )
-	{
-		requireTableDerivative( "applyTableDerivativeTranspose" );
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
-		                      profile.borderAssemblyCalls );
-		if ( weights.Size() != state.Size() )
-			throw std::invalid_argument( "meq::GradShafranovSolver::applyTableDerivativeTranspose: "
-			                             "the weights are not state-sized" );
-		std::vector<std::size_t> const offsets = tableEntryOffsets( tables );
-		countedHostRead( state, __LINE__ );
-		countedHostRead( weights, __LINE__ );
-
-		Source const &source = *nonlinearSource;
-		mfem::Mesh &mesh = *potentialFes->GetMesh();
-		int const potentialStart = blockOffsets[ 1 ];
-		int const elementTotal = mesh.GetNE();
-		std::exception_ptr failure;
-		int refused = 0;
-
-		/*
-		 * addSourceColumns()'s integrand GATHERED: each quadrature point's
-		 * -w ( dF/dT )/R times the weights' potential there, summed per
-		 * element into that element's few entries -- an element spans a short
-		 * stretch of Psi, so a handful of knot intervals -- and the elements
-		 * then reduced in element order, serially, so the sum's order and its
-		 * bits are the same at every thread count.
-		 */
-		std::vector<std::vector<std::pair<std::size_t, double>>> perElement(
-			static_cast<std::size_t>( elementTotal ) );
-
-		MEQ_OMP_ELEMENT_LOOP
-		for ( int e = 0; e < elementTotal; ++e )
-		{
-			try
-			{
-				if ( !elementInPlasma( e ) )
-					continue;
-
-				mfem::FiniteElement const &el = *potentialFes->GetFE( e );
-				thread_local mfem::IsoparametricTransformation scratch;
-				mesh.GetElementTransformation( e, &scratch );
-				mfem::ElementTransformation &tr = scratch;
-
-				mfem::Array<int> dofs;
-				mfem::DofTransformation doftrans;
-				mfem::Vector shape;
-				mfem::Vector point;
-				std::vector<TableDerivative> local;
-				std::vector<std::pair<std::size_t, double>> &mine =
-					perElement[ static_cast<std::size_t>( e ) ];
-
-				potentialFes->GetElementDofs( e, dofs, doftrans );
-				int const dof = el.GetDof();
-				shape.SetSize( dof );
-				mfem::IntegrationRule const &ir = sourceRule( el, tr, sourceQuadratureExtra );
-
-				for ( int i = 0; i < ir.GetNPoints(); ++i )
-				{
-					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
-					tr.SetIntPoint( &ip );
-					el.CalcShape( ip, shape );
-					tr.Transform( ip, point );
-
-					double const radius = point( 0 );
-					double const z = point( 1 );
-
-					double psi = 0.0;
-					double tested = 0.0;
-					for ( int j = 0; j < dof; ++j )
-					{
-						psi += shape( j )*state( potentialStart + dofs[ j ] );
-						tested += shape( j )*weights( potentialStart + dofs[ j ] );
-					}
-					psi += conductorPsiAtQuadrature( e, i );
-
-					if ( !source.tableDerivatives( radius, z, psi, tables, local ) )
-					{
-						MEQ_OMP( atomic write )
-						refused = 1;
-						break;
-					}
-					double const factor = -ip.weight*tr.Weight()*tested/radius;
-					for ( TableDerivative const &one : local )
-						mine.emplace_back( offsets[ one.table ] + one.entry, factor*one.value );
-				}
-
-				// Merged by entry, so what the reduction reads is short.
-				std::stable_sort( mine.begin(), mine.end(),
-					[]( auto const &a, auto const &b ) { return a.first < b.first; } );
-				std::size_t kept = 0;
-				for ( std::size_t k = 0; k < mine.size(); ++k )
-				{
-					if ( kept > 0 && mine[ kept - 1 ].first == mine[ k ].first )
-						mine[ kept - 1 ].second += mine[ k ].second;
-					else
-						mine[ kept++ ] = mine[ k ];
-				}
-				mine.resize( kept );
-				mine.shrink_to_fit();
-			}
-			catch ( ... )
-			{
-				MEQ_OMP( critical( meqPlasmaElementLoop ) )
-				{
-					if ( !failure )
-						failure = std::current_exception();
-				}
-			}
-		}
-
-		if ( failure )
-			std::rethrow_exception( failure );
-		if ( refused != 0 )
-			throw std::logic_error( "meq::GradShafranovSolver::applyTableDerivativeTranspose: the "
-			                        "source refused its table derivatives at a quadrature point" );
-
-		out.assign( offsets.back(), 0.0 );
-		for ( auto const &mine : perElement )
-			for ( auto const &one : mine )
-				out[ one.first ] += one.second;
-	}
-
-	bool GradShafranovSolver::addReactionFaceGaugeColumns( mfem::Vector const &state,
-	                                                       CardinalSpline const &basis,
-	                                                       std::vector<double> const &crossings,
-	                                                       std::vector<mfem::Vector> &out ) const
-	{
-		// assembleGaugeColumns()'s own integrand: dF/dR_0k =
-		// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k.
-		double const boundary = normalisedSource->boundaryNormalisation();
-		double const span = normalisedSource->normalisation() - boundary;
-		std::size_t const knots = basis.size();
-		std::vector<double> phi( knots ), phiPrime( knots );
-		std::vector<mfem::Vector *> columns;
-		for ( mfem::Vector &column : out )
-			columns.push_back( &column );
-		return addReactionFaceColumns( state, knots,
-			[ & ]( double radius, double z, double psi, double *g )
-			{
-				double dFdW = 0.0, dFdWPrime = 0.0;
-				if ( !normalisedSource->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime ) )
-					return false;
-				basis.basis( ( psi - boundary )/span, phi.data(), phiPrime.data(), nullptr );
-				for ( std::size_t k = 0; k < knots; ++k )
-					g[ k ] = ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*crossings[ k ];
-				return true;
-			}, columns );
-	}
-
-	bool GradShafranovSolver::addReactionFaceColumns(
-		mfem::Vector const &state, std::size_t count,
-		std::function<bool( double, double, double, double * )> const &derivative,
-		std::vector<mfem::Vector *> const &out ) const
-	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
-		                      profile.borderAssemblyCalls );
-		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
-		countedHostRead( state, __LINE__ );
-
-		mfem::Mesh &mesh = *potentialFes->GetMesh();
-		int const potentialStart = blockOffsets[ 1 ];
-		int const traceStart = blockOffsets[ 2 ];
-
-		/*
-		 * THE FACE TERM OF dR/dp_j, HDGDiffusionIntegrator::
-		 * AssembleHDGFaceVector()'s own sum with tau replaced by d tau/d p_j:
-		 * per side of a face, w = |J_f| w_ip d tau, and the side's element rows
-		 * take w ( u - uhat ) phi_i, the face's trace rows w ( u - uhat ) mu_i.
-		 * Linear in tau, so this IS the derivative. d tau/d p_j =
-		 * followScale() d c/d p_j, and c = ( 1/R ) dF/dpsi, so by the symmetry
-		 * of the mixed derivative
-		 *
-		 *     d c/d p_j = ( 1/R ) d/dpsi[ dF/dp_j ],
-		 *
-		 * the domain column's own integrand differentiated in psi -- by a
-		 * central difference at the point, which costs two calls of it rather
-		 * than two residuals per column. Checked against the differenced
-		 * columns to 1e-9 relative (MEASUREMENTS.md M-348). Serial: the trace
-		 * rows are shared between a face's two sides.
-		 */
-		std::vector<double> gPlus( count ), gMinus( count );
-		mfem::FaceElementTransformations faceTr;
-		mfem::IsoparametricTransformation elem1, elem2;
-		mfem::Array<int> elementDofs, traceDofs;
-		mfem::Vector elementShape, traceShape, normal( mesh.SpaceDimension() ), point;
-		bool refused = false;
-
-		auto side = [ & ]( int face, bool second )
-		{
-			mfem::ElementTransformation &tr = second ? *faceTr.Elem2 : *faceTr.Elem1;
-			int const element = second ? faceTr.Elem2No : faceTr.Elem1No;
-			mfem::FiniteElement const &el = *potentialFes->GetFE( element );
-			mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( face );
-			potentialFes->GetElementDofs( element, elementDofs );
-			traceFes->GetFaceDofs( face, traceDofs );
-			elementShape.SetSize( el.GetDof() );
-			traceShape.SetSize( traceEl.GetDof() );
-			// AssembleHDGFaceVector()'s default rule; the integrators carry none.
-			mfem::IntegrationRule const &ir = mfem::IntRules.Get(
-				faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
-			for ( int p = 0; p < ir.GetNPoints(); ++p )
-			{
-				mfem::IntegrationPoint const &ip = ir.IntPoint( p );
-				faceTr.SetAllIntPoints( &ip );
-				mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
-				                                           : faceTr.GetElement1IntPoint();
-				el.CalcShape( eip, elementShape );
-				traceEl.CalcShape( ip, traceShape );
-				double u = 0.0, uhat = 0.0;
-				for ( int j = 0; j < elementDofs.Size(); ++j )
-					u += elementShape( j )*state( potentialStart + elementDofs[ j ] );
-				for ( int j = 0; j < traceDofs.Size(); ++j )
-					uhat += traceShape( j )*state( traceStart + traceDofs[ j ] );
-				double const scale = following.followScale( tr, u, uhat );
-				if ( scale == 0.0 || u == uhat )
-					continue;
-				tr.Transform( eip, point );
-				double const radius = point( 0 ), z = point( 1 );
-				double const total = u + following.shiftAt( tr );
-				double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
-				if ( !derivative( radius, z, total + h, gPlus.data() )
-				     || !derivative( radius, z, total - h, gMinus.data() ) )
-				{
-					refused = true;
-					return;
-				}
-				mfem::CalcOrtho( faceTr.Jacobian(), normal );
-				double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/( radius*2.0*h );
-				for ( std::size_t k = 0; k < count; ++k )
-				{
-					double const factor = weight*( gPlus[ k ] - gMinus[ k ] );
-					if ( factor == 0.0 )
-						continue;
-					mfem::Vector &column = *out[ k ];
-					for ( int j = 0; j < elementDofs.Size(); ++j )
-						column( potentialStart + elementDofs[ j ] ) += factor*elementShape( j );
-					for ( int j = 0; j < traceDofs.Size(); ++j )
-						column( traceStart + traceDofs[ j ] ) += factor*traceShape( j );
-				}
-			}
-		};
-
-		for ( int f = 0; f < mesh.GetNumFaces() && !refused; ++f )
-		{
-			if ( !mesh.FaceIsInterior( f ) )
-				continue;
-			mesh.GetFaceElementTransformations( f, faceTr, elem1, elem2 );
-			side( f, false );
-			side( f, true );
-		}
-		// The boundary integrator's faces: fittedMarker, as buildForms() adds it.
-		for ( int be = 0; be < mesh.GetNBE() && !refused; ++be )
-		{
-			if ( !fittedMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
-				continue;
-			mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
-			side( mesh.GetBdrElementFaceIndex( be ), false );
-		}
-		return !refused;
 	}
 
 	bool GradShafranovSolver::assembleNormalisationColumn( mfem::Vector const &state,
