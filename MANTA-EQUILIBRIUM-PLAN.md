@@ -422,6 +422,10 @@ What the Python surface fixes, from MaNTA's side:
   `manta.registerEquilibriumModel("MEQ", factory)` with `factory(config, grid)`,
   then `EquilibriumModel = "MEQ"` in a dict or in a config file the `manta`
   command runs (it imports the module first).
+* **The degree is `k = 3`** (D8): the session the adapter opens sets
+  `PolynomialDegree = 3` unless `[MEQEquilibrium]` names one, so a MaNTA
+  run's equilibrium and its response are at the same degree whatever MEQ's
+  global default. It is the adapter's default, not a `meq` one.
 * **Snapshots are kept several at a time**: the last, the Jacobian build's,
   and perturbed ones while MaNTA differences. §4.1's ~1–2 MB snapshot is
   affordable; a snapshot holding the factorisation would not be, which is one
@@ -549,6 +553,16 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
   hand the model `ṗ` (IDA has it) and let a case read time-derivative slots.
   MEQ's side is the response it builds anyway, plus `∂_t G` (zero unless coil
   currents are programmed in time).
+* **D8. The coupling's degree — decided 2026-11-07: `k = 3`.** A session the
+  adapter opens solves at `PolynomialDegree = 3` unless the model's
+  `[MEQEquilibrium]` table names another. The tangent converges at `ψ`'s own
+  rate, `k + 1` (→ **M-TABLEDERIV-3**), and against the 1e-6 accuracy MEQ is
+  held to, `k = 3` reaches it in the response's maximum at `h = 0.025` on the
+  smooth closed form (1.5e-07), where `k = 2` stops at 6e-06 on the same mesh
+  and `k = 4` buys digits nobody asked for at a denser factorisation. **This
+  is the coupling's default and nothing else's**: MEQ's own `PolynomialDegree`
+  default, in `[discretisation]`, is unchanged, and so is every shipped
+  example.
 
 ## 6. The branches
 
