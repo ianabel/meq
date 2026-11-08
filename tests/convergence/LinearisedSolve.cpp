@@ -438,3 +438,37 @@ BOOST_AUTO_TEST_CASE( theInverseNormEstimateGrowsAsTheOperatorNearsItsFold )
 	BOOST_TEST( high/low < 1.5, "the estimate times delta varied by " << high/low
 	            << " over delta = 1e-2 to 1e-5; near the fold it should be a constant" );
 }
+
+/*
+ * WITHOUT A BORDER THE RETAINED PATH IS solveTangent()'s, so TangentConvergence's
+ * closed-form rates (M-TABLEDERIV-3), measured through solveTangent(), are this
+ * path's too: on the affine case away from its fold, the same tangent from
+ * both, with a non-zero Dirichlet datum derivative to exercise the lifting.
+ */
+BOOST_AUTO_TEST_CASE( withoutABorderTheRetainedTangentIsSolveTangents )
+{
+	AffineSource source( 10.0 );
+	Mode const mode;
+	mfem::Mesh mesh = meq::tests::makeMesh( standardBox(), 8 );
+	mfem::ConstantCoefficient zero( 0.0 );
+	meq::GradShafranovSolver solver( mesh, 2 );
+	solver.setSource( source );
+	solver.setBoundaryData( zero );
+	solver.setNewtonControl( 1.0e-14, 1.0e-15, 40 );
+	solver.solve();
+	mfem::Vector dRdp;
+	solver.assembleSourceDerivative( solver.state(),
+		[ mode ]( double radius, double z, double ) { return mode.g0( radius, z ); }, dRdp );
+	mfem::FunctionCoefficient datum( []( mfem::Vector const &x ) { return 0.1*x( 0 )*x( 1 ); } );
+	mfem::Vector fresh, retainedTangent;
+	solver.solveTangent( solver.state(), dRdp, &datum, fresh );
+	solver.linearise( solver.state() );
+	BOOST_TEST( solver.linearisedBorders() == 0 );
+	std::vector<double> ds;
+	solver.linearisedTangent( dRdp, {}, &datum, retainedTangent, ds );
+	mfem::Vector difference( fresh );
+	difference -= retainedTangent;
+	double const relative = difference.Normlinf()/fresh.Normlinf();
+	std::printf( "\n  no border: the retained tangent against solveTangent(), %.3e relative\n", relative );
+	BOOST_TEST( relative < 1.0e-13, "the retained path's tangent differs from solveTangent()'s by " << relative );
+}

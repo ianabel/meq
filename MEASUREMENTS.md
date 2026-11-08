@@ -23771,6 +23771,11 @@ pair and in L∞ from the second. `k = 3`'s finest rung is the 1e-6 target in
 the maximum. The tangent's error is 5× `ψ_h`'s, which is `1/λ`: relative to
 its own size, the same.
 
+**Without a border it is `solveTangent()`**: on the affine case at `μ = 10`
+with a Dirichlet datum's derivative lifted, the two tangents agree to the
+bit (0 relative), so M-TABLEDERIV-3's closed-form rates through
+`solveTangent()` are this path's too.
+
 **Retained.** One direction, another, the first again, then a fresh
 `linearise()` of the same state and the first once more: every `dx` and
 `ds` bit-identical. A residual evaluated on the solver in between makes
