@@ -231,7 +231,8 @@ composition against the assembled residual (→ **M-TABLEDERIV-1**).
   identity, its entries laid out `2i` = knot `i`'s value, `2i + 1` its slope
   (`entries()`, `withEntries()`, `entryCount()`).
   `Profile::tableWeights(x, table, valueScale, slopeScale, out)` gives
-  `d(value)/d(entry)` and `d(prime)/d(entry)` at `x`, clamps included, and
+  `d(value)/d(entry)` and `d(prime)/d(entry)` at `x`, the continuation past
+  an end included, and
   every wrapper carries it on: `ScaledProfile`, `FluxTableProfile` (a table in
   `psi`, span factors), `CompositeProfile` (outer only), the neutralising
   density's combination. `Profile::tables()` lists what a profile reads.
@@ -280,14 +281,16 @@ and an `Anisotropy` beside the source (a law held apart from it that may read
 the same species). `R_midplane` tables are host-only and held across solves;
 `CompositeProfile` refuses a derivative in its inner map.
 
-**The support and the clamp** (→ **M-TABLEDERIV-2**). At a fixed state
-neither moves with a table, so `∂R/∂T` is exact with either. In the state it
-steps by ~0.6% of an edge column per quadrature point crossing `Psi = 0`:
-the gate on every entry `F` reads at the edge, the clamp on every edge
-slope. On a fixed boundary at `n = 8` the least positive `Psi` is above
-1e-4, so MaNTA's 1e-8 steps cross nothing; a cut support always has a point
-close. Tables in `ρ` with zero edge slopes, or a continuation past `ρ = 1`
-instead of a clamp, remove the clamp's share.
+**The support and the table's end** (→ **M-TABLEDERIV-2**). At a fixed
+state neither moves with a table, so `∂R/∂T` is exact with either. In the
+state the gate steps it by ~0.6% of an edge column per quadrature point
+crossing `Psi = 0`, on every entry `F` reads at the edge. On a fixed boundary
+at `n = 8` the least positive `Psi` is above 1e-4, so MaNTA's 1e-8 steps
+cross nothing; a cut support always has a point close. **Past a table's end
+the table now continues** from its end value and slope, tapering flat over a
+tenth of its span (→ **M-TABLEDERIV-6**), so the end slope's weight is
+continuous across the end and the clamp's share of M-TABLEDERIV-2's step is
+gone; the gate's stays.
 
 **The tangent, and how it converges** (→ **M-TABLEDERIV-3** to **-5**).
 `assembleSourceDerivative(state, dFdp, out)` is `∂R/∂p` for any parameter `F`
@@ -301,8 +304,12 @@ differentiate converges as Brezzi–Rappaz–Raviart predicts on a smooth
 nonlinear closed form: `k + 1` in `ψ` and `q` and `k + 2` in `ψ*`, in L2 and
 L∞, `k = 1…4`, at 0.4–1.6× `ψ`'s own error. Where `∂F/∂ψ` jumps (a table
 clamped inside the domain) the solution keeps its rate and the tangent drops
-to ~1.5. Near a fold the error grows as `1/σ`. So a table that ends inside
-the plasma is the one thing in this list that costs the response its order.
+to ~1.5. The taper makes `∂F/∂ψ` continuous and gives back part of that —
+a third of the clamp's error at `k = 3` — and only a linear continuation all
+of it, which a shipped machine case does not survive (M-TABLEDERIV-6). Near a
+fold the error grows as `1/σ`. So a table that ends inside the plasma is the
+one thing in this list that costs the response its order; D1's tables in `ρ`
+over `[0, 1]` on a fixed boundary end at the axis and at `Γ`, not inside.
 
 Acceptance, met: every column against a central (Richardson) difference of
 the assembled residual in that entry — 1.5e-08 worst over a fixed-boundary
