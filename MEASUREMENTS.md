@@ -24010,3 +24010,163 @@ made from its `_surfaces.nc` and `fixed-d-tcv-ggprime.dat`, `tcv-d2-g1.4.toml`),
 and `MKL_NUM_THREADS=1 ./SafetyFactorScale` (the suite's, above) — the
 longer study is `runs/manta-session/scale.log`, `scale3.log`, `scale4.log`, and
 the square systems `runs/manta-session/fix-scale2.log`.
+
+### M-SESSION-3
+
+**`Run::resolve()` against the cold solve and against PY-3's file restart.**
+`RunSession`, `examples/rotating-normalised.toml` (768 elements, `k = 2`,
+`NewtonRelativeTolerance = 1e-10`), `manta/session` at `a8b0097`, double,
+`OMP_NUM_THREADS=2 MKL_NUM_THREADS=1`, on a machine at load ~20 — read the
+ratio, not the seconds:
+
+| case | result |
+|---|---|
+| unchanged tables, warm from the run's own state | 0 Newton steps; state, `ψ_ax` and every surface's `V'` the same bits |
+| `Omega` 10% up, warm, against a cold solve of the same tables | 1.5e-14 of the state's max apart, `ψ_ax` 2.6e-16; 4 Newton steps against 6 |
+| the same resolve against a new run restarted from the `.nc` with the same tables | the same bits, state and `ψ_ax`; the same step count |
+| `Omega` at 3e6, which does not solve | exit 2; `snapshot()` and `dataset()` the same objects; the restart file written after it equal to the one before, every variable byte for byte |
+| tables A, then B, then A warm from the first state | the same bits as the first A |
+| a 0.1% `Omega` step, mean of 4, from the same state | resolve 0.295 s, file restart 0.475 s: **1.61×** |
+
+The file restart pays a whole `prepare()` — configuration, mesh, spaces — and
+a `.nc` each way; the resolve pays one solver construction, the solve, and
+nothing else. Mutation: leaving the solver out of `SolvedState`'s swap makes
+the failed-resolve case fail on `psi`, `B_R`, `B_Z` and the densities.
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./RunSession`; it
+writes `RunSession-files/` in its working directory.
+
+### M-SESSION-4
+
+**Is the geometry MaNTA reads a smooth function of the tables?**
+`SessionSmoothness` and its longer first sweep, `manta/session`, double,
+`OMP_NUM_THREADS=2 MKL_NUM_THREADS=1`. Two cases, both `RotatingSource`
+(rotating-normalised's species, `Omega = 4e5`, `GGPrime` constant, the D
+density as a table): `rotating-normalised`'s box (768 elements, `k = 2`) and
+`fixed-d-tcv`'s MXH boundary at `RefinementLevels = 1` (3993 elements,
+curved, its family traced through the band). Two inputs: `Omega` scaled by
+`1 + h`, and the density knot at `Ψ = 0.5` moved by `h`. Every state a
+`resolve()` warm from the same base snapshot. Outputs: `V′_ρ = dV/dρ`,
+`⟨|∇ρ|²⟩`, `⟨R⁻²⟩`, `⟨|∇ψ|²/R²⟩` at `ρ` = 0.224, 0.615, 0.975, and `ψ_ax`.
+
+**Noise** — the same tables from the base and from a state 1e-4 away, worst
+relative difference over the outputs:
+
+| | `NewtonRelativeTolerance = 1e-10` (shipped) | `1e-16` (round-off floor, M-306) |
+|---|---|---|
+| box, `Omega` | 2.1e-14 | 2.1e-14 |
+| box, density | 1.1e-14 | 1.1e-14 |
+| TCV, `Omega` | **2.8e-11** | 2.6e-14 |
+| TCV, density | 9.6e-15 | 9.6e-15 |
+
+At 1e-10 the steps below ~1e-9 take no Newton step (box `h = 1e-10`: 0
+steps; TCV `h = 1e-9`: 1 step, `ψ_ax` unchanged; `h = 1e-10`: 0) and the
+difference is exactly zero; at 1e-16 they take two and it is not.
+
+**The central difference** — `max |D(h) − D(10h)|/|D|` over the outputs, and
+which, round-off tolerance:
+
+| h | box `Omega` | box density | TCV `Omega` | TCV density |
+|---|---|---|---|---|
+| 1e-3 | 1.3e-1 `V′_ρ`@0.975 | 2.5e-2 `⟨R⁻²⟩`@0.975 | 7.5e-3 `⟨|∇ψ|²/R²⟩`@0.975 | 3.8e-4 `⟨|∇ρ|²⟩`@0.224 |
+| 1e-4 | 1.6e-1 `V′_ρ`@0.975 | 2.7e-2 `⟨R⁻²⟩`@0.975 | 7.5e-4 `⟨|∇ρ|²⟩`@0.224 | 3.4e-4 `⟨|∇ρ|²⟩`@0.224 |
+| 1e-5 | 3.2e-8 | 1.3e-8 | 8.6e-4 `⟨|∇ρ|²⟩`@0.224 | **3.4e-3** `⟨|∇ρ|²⟩`@0.224 |
+| 1e-6 | 6.8e-8 | 1.5e-7 | 1.5e-7 | **3.7e-3** `⟨|∇ρ|²⟩`@0.224 |
+| 1e-7 | 2.0e-6 | 7.9e-7 | 1.0e-6 | 2.8e-7 |
+| 1e-8 | 7.2e-6 | 2.0e-5 | 5.6e-5 | 6.0e-6 |
+| 1e-9 | 1.5e-4 | 6.1e-5 | 5.5e-4 | 8.7e-5 |
+| 1e-10 | 9.6e-4 | 1.9e-3 | 4.0e-3 | 8.4e-4 |
+
+The TCV density column's 1e-5 row is the base sitting within 1e-5 of a jump:
+`D(1e-5)` is 3.4e-3 off both `D(1e-4)` and `D(1e-6)`, which agree to 4e-4. Below
+`1e-6` every column grows as `ε/h`, `ε ≈ 1e-13`.
+
+**The jumps** — `G` at `h = j·1e-4`, `j = −10 … 10`, each second difference's
+largest departure from their median, relative to the value:
+
+| | box | TCV |
+|---|---|---|
+| `Omega` | 1.31e-5, `⟨|∇ρ|²⟩`@0.975, `h = −1e-4` | 1.52e-8, `⟨|∇ψ|²/R²⟩`@0.224, `h = 0` |
+| density | 1.30e-5, `⟨|∇ρ|²⟩`@0.975, `h = +3e-4` | 1.52e-8, `⟨|∇ψ|²/R²⟩`@0.224, `h = 0` |
+
+Smooth, the departure is `h³ G‴` ~ 1e-12 plus the noise. TCV's two are one
+jump, 1.517e-8 and 1.516e-8: the same decision on the innermost surface,
+crossed within 1e-4 of the base by either input. The box's jumps sit
+on its outermost surface and are a thousand times the TCV mesh's, which is
+five times finer and curved — the size of the discretisation's DG jumps, as
+M-308b's face crossing would give. `SessionSmoothness` asserts the noise below
+1e-12 (met at round-off) and the jumps below 1e-11 (not met: four failures).
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./SessionSmoothness`
+(round-off tolerance only, ~10 min); the shipped-tolerance columns are the
+first sweep's, `runs/manta-session/smooth.log`, `smooth3.log`.
+
+### M-SESSION-5
+
+**What a reused solver carries, what it costs to rebuild, and what reusing it
+keeps.** `manta/session` after the merge of `f3d10b2`, double, PARDISO,
+`OMP_NUM_THREADS=2 MKL_NUM_THREADS=1`, load ~20: read ratios.
+
+**(a) What a `GradShafranovSolver` carries from one solve to the next** (read
+from the code; `setSource()` refuses once the forms are built). History-free,
+built once by `buildForms()` from the first `prepare()` and kept: the spaces,
+the `DarcyForm`, the potential-mass `NonlinearForm` and its `SourceIntegrator`
+with its `ψ_c` cache, the hybridization and MFEM's state-independent caches
+in it, offsets, markers, the plasma adjacency, the exterior column cache, the
+axis device basis. Re-done by every `prepare()`: the solution and right-hand
+side, the seeding, `FormLinearSystem()`; the NPC operator and the trace solver
+are rebuilt per solve. **Read by the next solve and set by none of the
+seeds** — what `resetSolveHistory()` clears:
+
+| member | what reads it next | without the reset |
+|---|---|---|
+| `axisLocatedValue` and the located axis | the seeded axis search and `pickAxis()`'s nearest-previous choice | the answer moves 4.68e-14 (below) |
+| `plasmaSeedElement` | the plasma fill's seed | a stale seed where a fresh solver has none |
+| `plasmaComponentMask` (and `setPlasmaSupportFrozen`) | every residual when frozen, or when the refresh has no seed | the last solve's support |
+| `xPointRValue`, `xPointZValue` | the X-point unknowns' starting values | no public reseed: a run with an X-point is not reused |
+| `currentScaleValue` | the profile scale's start when no seed is given | the last scale |
+
+Set by the seeds a resolve gives every solver, fresh or reused:
+`setInitialGuess()`, `setInitialState()` (state and exterior coefficients),
+`psi_ax` through `replaceSource()`, `setBoundaryFluxInitial()` where `ψ_bnd`
+is an unknown, `setPlasmaAxisSeed()`, `setPlasmaCurrentScaleInitial()`.
+Diagnostics only: the counts, histories, residuals and `runProfile` (reset by
+`replaceSource()` so a profile reads one problem).
+
+**(b) The legs**, `tests/performance/SessionCost --solver n`:
+SafetyFactorSolver's box, `k = 2`, equilibrium A cold, then B (`gg′` 1%
+stronger) warm from A's state; seconds:
+
+| n (trace dofs) | construction | B fresh: solve, prepare, factor | B on A's solver, reset: solve, prepare, factor | the same, analysis kept |
+|---|---|---|---|---|
+| 24 (5,328) | 0.001 | 0.537, 0.084, 0.063 | 0.462, 0.035, 0.069; again 0.469, 0.017, 0.062 | 0.590, 0.014, 0.057; again 0.382, 0.018, 0.044 |
+| 48 (21,024) | 0.007 | 4.07, 0.744, 0.855 | 2.65, 0.089, 0.747; again 2.42, 0.171, 0.343 | 2.15, 0.065, 0.255; again 2.61, 0.152, 0.300 |
+
+The constructor and setters cost nothing; what a fresh solver pays is
+`buildForms()` inside its first `prepare()` — 0.05 to 0.65 s here, 10–20% of
+a solve — and the trace analysis inside its first factorisation. Through the
+driver, `SessionCost ../smooth/tcv-rot.toml 4` (fixed-d-tcv's boundary,
+rotating source, 3993 elements): the first resolve (a fresh solver)
+re-assembly 0.77 s and trace factorisation 0.32 s, the next three (the spare)
+0.09–0.13 s and 0.18–0.22 s; whole resolves 3.0 s then 2.0–2.1 s, against
+2.3–3.1 s for the file restart.
+
+**(c) Kept, and the bits.** Every variant against the fresh solver's B:
+
+| | n = 24 | n = 48 |
+|---|---|---|
+| B on A's solver, nothing reset | same bits, both solves | **4.68e-14**, both solves |
+| B on A's solver, `resetSolveHistory()` | same bits | same bits |
+| the same with the trace analysis kept (`setTraceAnalysisRetained()`) | same bits, one analysis over three solves | same bits, one analysis |
+
+The PARDISO analysis is reused while the pattern is unchanged and changes no
+bit (it is structure-symmetric, `mtype 1`). UMFPACK's symbolic step reads the
+values, so keeping it would make an answer depend on the Jacobian it was
+analysed at; it is not kept. `SolverReuse` asserts the n = 48 row through
+`replaceSource()`, and fails, solve by solve, with the reset removed;
+`RunSession`'s determinism, file-restart and failed-resolve cases pass with the
+session reusing its spare solver.
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./SolverReuse`;
+`SessionCost --solver 24`, `--solver 48`, and `SessionCost <config> 4` from a
+directory under `runs/` (`runs/manta-session/cost/`).
