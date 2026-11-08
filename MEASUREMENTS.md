@@ -23632,6 +23632,100 @@ past its discretisation error by `1 + (C/E₀)/δ`. The onset moves toward the
 fold as the mesh refines, because the eigenvalue converges faster than the
 solution does.
 
+### M-TABLEDERIV-7
+
+**THE BORDERED TANGENT AT A RETAINED LINEARISATION — `ψ_ax` AN UNKNOWN, THE
+LOCATED AXIS'S ROW EXACT — IS THE DERIVATIVE OF THE DISCRETE SOLUTION TO
+4.7e-12, AND CONVERGES TO THE CLOSED FORM AT `k + 1` IN `ψ`, `q` AND
+`ψ_ax`. RETAINED, IT ANSWERS TO THE BIT AS A FRESH LINEARISATION DOES.**
+`tests/convergence/LinearisedSolve.cpp`, in the suite (5 s).
+
+**The case.** A manufactured normalised source,
+`F = (λ²/span) g₀ (1 + c(Ψ − φ)) + e (ψ² − λ²φ²) g₀`, `g₀ = −Δ*φ`,
+`φ = sin(a(R − R₀)) sin(b(z − z₀))` on the standard box, `c = 0.3`,
+`e = 0.25`, `λ = 0.2`, `ψ = 0` on `Γ`, `AxisConstraint::LocatedAxis`. Then
+`ψ = λφ`, `ψ_ax = λ` at `φ`'s peak, and the exact tangent in `λ` is `φ` with
+`dψ_ax/dλ = 1`. `F` reads the span, so the border carries weight. **The `e`
+term breaks a symmetry**: without it `F` is homogeneous of degree one in
+`(ψ, ψ_ax, λ)`, the discrete solution is exactly `λφ_h`, and the tangent is
+`ψ_h/λ` to round-off — its rates would be the solution's by construction.
+
+**Against two converged solves** (`k = 2`, 8 cells, Richardson of central
+differences at `λ ± 2e-4` and `± 1e-4`): the state to **4.7e-12** relative,
+`dψ_ax/dλ` 0.9993882517 against 0.9993882517 (**3.8e-13**).
+
+**The closed form** (errors, rate on the pair ending at that row):
+
+| `k` | `h` | `ψ` L2 | `δψ` L2 | `δψ` max | `δq` L2 | `δq` max | `|δψ_ax − 1|` |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.025 | 1.77e-04 (2.01) | 8.89e-04 (2.01) | 3.54e-03 (1.94) | 2.20e-03 (2.08) | 7.54e-03 (2.04) | 2.62e-04 (2.29) |
+| 2 | 0.025 | 2.73e-06 (3.01) | 1.38e-05 (3.01) | 8.64e-05 (2.98) | 4.90e-05 (3.01) | 2.65e-04 (3.01) | 9.25e-06 (3.02) |
+| 3 | 0.05 | 9.04e-07 (4.11) | 4.62e-06 (4.11) | 1.41e-05 (3.97) | 2.25e-05 (4.12) | 6.07e-05 (4.04) | 4.82e-06 (4.13) |
+| 3 | 0.025 | 5.37e-08 (4.07) | 2.74e-07 (4.07) | 8.94e-07 (3.98) | 1.32e-06 (4.09) | 3.67e-06 (4.05) | 2.84e-07 (4.09) |
+
+`k = 1` and `k = 2` run 4 to 32 cells, `k = 3` 8 to 32: from 4 cells its
+**solution** is pre-asymptotic, 2.87 in L2 from 4 to 8, and the tangent
+follows it (2.86). Asserted as `ψ`'s rates are, `k + 1 − 0.2` in L2 on every
+pair and in L∞ from the second. `k = 3`'s finest rung is the 1e-6 target in
+the maximum. The tangent's error is 5× `ψ_h`'s, which is `1/λ`: relative to
+its own size, the same.
+
+**Retained.** One direction, another, the first again, then a fresh
+`linearise()` of the same state and the first once more: every `dx` and
+`ds` bit-identical. A residual evaluated on the solver in between makes
+`isLinearised()` false and `solveLinearised()` throw.
+
+**Mutations**, each in a scratch build by environment variable, none in the
+tree:
+
+| mutation | caught by | by how much |
+|---|---|---|
+| the column's back-solve zeroed (the border ignored) | Richardson, and every rate | state 0.62, `dψ_ax` 2.73 against 0.999 |
+| the row's position term dropped | Richardson | state 2.9e-07, `dψ_ax` 1.7e-07 (the bound is 1e-08) |
+| the generation ignored | the refusal check | answered where it must throw |
+
+**The position term is small here, and that is geometry**: it is
+`(∇G)^{−T}∇ψ_h · δq_h(x_ax)`, and `∇ψ_h` vanishes at the axis to the
+discretisation's accuracy, so it is second order. The rates cannot see it
+and only the Richardson difference can; on an axis where `q_h(x_ax)` is
+resolved worse it is larger.
+
+### M-TABLEDERIV-8
+
+**`1/σ_min` FROM THE FACTORISATION THE TANGENT ALREADY HAS — TWENTY STEPS OF
+INVERSE ITERATION, `linearisedInverseNorm()` — GROWS AS `C/δ` TOWARDS A
+FOLD, CONSTANT `C` TO 0.6% FROM `δ = 1e-2` TO `1e-5`.** On M-TABLEDERIV-5's
+affine case, `F = μψ + g`, `μ = μ_1,h (1 − δ)` with M-TABLEDERIV-5's fitted
+pole 23.074977827 (`k = 2`, 8 cells, no border):
+
+| `δ` | estimate | × `δ` | last relative change |
+|---|---|---|---|
+| 1 | 6.04e+01 | 60.4 | 3.4e-03 |
+| 1e-1 | 3.68e+02 | 36.8 | 4.6e-16 |
+| 1e-2 | 3.48e+03 | 34.8 | 9.1e-16 |
+| 1e-3 | 3.46e+04 | 34.6 | 1.3e-15 |
+| 1e-4 | 3.46e+05 | 34.6 | 1.7e-15 |
+| 1e-5 | 3.46e+06 | 34.6 | 4.0e-16 |
+
+Asserted: `max/min` of estimate × `δ` under 1.5 for `δ ≤ 1e-2` (it is
+1.006). **Far from the fold it has not converged** — at `δ = 1` the last
+step still moves it 3.4e-3, as M-TABLEDERIV-5 found of an inverse-power
+estimate there: the gap between the two least eigenvalues is small, so twenty
+steps are not enough. Near a fold the gap is the whole of it and one step
+nearly is.
+
+**What it estimates.** Inverse iteration on the potential block and the
+border converges to the least eigenvalue's modulus of `J`, not to its least
+singular value; the two agree up to the conditioning of that eigenvector,
+which on a fold, where one mode goes singular, is the regime that matters. It
+is in the residual's own scaling (mass-weighted), so it is read as a ratio —
+against its value away from the fold, or as `C/δ` — and not against an
+absolute bound. With M-TABLEDERIV-5's amplification `1 + (C/E₀)/δ`, a growth
+of this estimate by a factor `A ~ 1/δ` over its reference bounds the growth of
+the tangent's error by about `A` wherever the amplified mode's residue is no
+larger than the consistency error, `C ≤ E₀` — on M-TABLEDERIV-5's 8 cells
+`C/E₀ ≈ 2.4e-3`, so there the bound is loose by that factor.
+
 ### M-350
 
 **`AnisotropicConvergence` AND `AnisotropicMirror` QUALIFIED IN SINGLE

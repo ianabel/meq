@@ -364,6 +364,39 @@ Acceptance: `J dx = b` to round-off by applying the assembled bordered Jacobian
 `b = −(∂R/∂T) δT` against a central difference of two converged solves in `δT`,
 to the solve's convergence error over the step.
 
+**Built, at the solver** (→ **M-TABLEDERIV-7**, **M-TABLEDERIV-8**;
+`tests/convergence/LinearisedSolve.cpp`). `GradShafranovSolver::linearise(state)`
+builds its own `DarcyNPCOperator`, takes the residual and the gradient at
+`state` as a Newton step does, factorises with the solve's trace solver, and
+keeps the lot. With a normalised source it adds `ψ_ax`'s border: the column
+`∂R/∂ψ_ax` (`assembleNormalisationColumn()`, analytic), its back-solve
+`J⁻¹c`, the exact row of `C = ψ_ax − ψ_h(x_ax)` — under `LocatedAxis` the
+shape at the axis **re-located at `state`** plus the position term
+`(∇G)^{−T}∇ψ_h` on the flux dofs at it — and the Schur scalar `1 − r·J⁻¹c`.
+`solveLinearised(b, g) → (dx, ds)` is one back-solve and the corner;
+`linearisedTangent(∂R/∂p, ∂C/∂p, ∂datum/∂p)` is `−J⁻¹` of it with the datum
+lifted as `solveTangent()` lifts it; `linearisedInverseNorm()` is twenty steps
+of inverse iteration through the same factorisation, an estimate of
+`1/σ_min`. A direction solved again, and a fresh `linearise()` of the same
+state, give the same bits.
+
+**What it shares, and so what invalidates it.** MFEM keeps the element-local
+factorisations in the hybridization, which the retained operator shares with
+the solver's own; any residual evaluation on the solver overwrites them. So
+every residual, gradient and solve bumps a generation, and the retained
+linearisation is **refused** once it is stale rather than answering wrongly.
+That makes the plan's **linearisation solver** a requirement of the session:
+the session holds a solver that `linearise()` is called on and that no Newton
+touches. **Not wired yet**: `Run::linearise(snapshot)` and the session's third
+solver; and `solveLinearised` takes one direction per call, so the batched
+`ArrayMult` is open too.
+
+**Refused**: `ψ_bnd` as an unknown, a prescribed current, the X-point, the
+exterior coupling, an inverse solve, the bordered gauge, a reaction-following
+`τ`, an anisotropy — every border but `ψ_ax`'s. Whether D1's held `ψ_ax`
+and the q-driven outer unknowns are a border here or a fixed datum is §4.8's
+question; nothing below assumes either.
+
 ### 4.4 `J^{-T}` — deferred, with a route that needs none
 
 **MaNTA's default transpose assembles `G'` column by column through

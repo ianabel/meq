@@ -11520,6 +11520,7 @@ namespace
 		 * builds it: the hybridization and the right-hand side are members,
 		 * so it outlives nothing it holds. Host: dR/dT is a host product.
 		 */
+		++hybridizationGeneration;
 		mfem::DarcyNPCOperator npc( *darcy->GetHybridization(), blockOffsets, darcyRhs );
 		out.SetSize( npc.Height() );
 		npc.Mult( state, out );
@@ -11617,6 +11618,7 @@ namespace
 		 * them: the residual first, at the state, so the gradient is taken
 		 * where the residual was -- the order every Newton step keeps.
 		 */
+		++hybridizationGeneration;
 		mfem::DarcyNPCOperator npc( *darcy->GetHybridization(), blockOffsets, darcyRhs );
 		mfem::Vector residual( npc.Height() );
 		npc.Mult( state, residual );
@@ -11686,6 +11688,319 @@ namespace
 			enrichedTrace( enrichedTraceGf );
 		into = postProcessedGf;
 		darcy->Reconstruct( sol, trace, totalFlux, enrichedFlux, into, enrichedTrace );
+	}
+
+	struct GradShafranovSolver::RetainedLinearisation
+	{
+		std::unique_ptr<mfem::DarcyNPCOperator> npc;
+		std::unique_ptr<mfem::Solver> trace;
+		std::unique_ptr<mfem::DarcyNPCSolver> linear;
+		mfem::Vector state;
+		std::uint64_t generation = 0;
+		int borders = 0;
+		/// psi_ax's column dR/ds, its back-solve J^{-1} c, its row and corner.
+		mfem::Vector column;
+		mfem::Vector columnSolved;
+		std::vector<int> rowIndex;
+		std::vector<double> rowWeight;
+		double corner = 1.0;
+		double schur = 1.0;
+	};
+
+	bool GradShafranovSolver::isLinearised() const
+	{
+		return retained && retained->generation == hybridizationGeneration;
+	}
+
+	int GradShafranovSolver::linearisedBorders() const
+	{
+		return isLinearised() ? retained->borders : 0;
+	}
+
+	void GradShafranovSolver::retainedBackSolve( mfem::Vector const &b, mfem::Vector &y ) const
+	{
+		mfem::Vector rhs( b );
+		mfem::Array<int> const &essential = essentialTraceDofs();
+		int const traceStart = blockOffsets[ 2 ];
+		for ( int i = 0; i < essential.Size(); ++i )
+			rhs( traceStart + essential[ i ] ) = 0.0;
+		y.SetSize( b.Size() );
+		y = 0.0;
+		retained->linear->Mult( rhs, y );
+	}
+
+	void GradShafranovSolver::linearise( mfem::Vector const &state )
+	{
+		if ( !prepared || !darcy || !nonlinearSource )
+			throw std::logic_error( "meq::GradShafranovSolver::linearise: there is no solve to "
+			                        "linearise at yet" );
+		if ( exteriorCoupling || reactionStabilization || inverseIsPosed() || anisotropyValue != nullptr
+		     || boundaryFluxIsUnknown || currentIsUnknown || xPointIsAnUnknown()
+		     || ( normalisedSource && normalisedSource->readsMidplane() ) )
+			throw std::logic_error( "meq::GradShafranovSolver::linearise: the retained linearisation "
+			                        "carries no border or psi_ax alone; psi_bnd, a prescribed current, "
+			                        "the X-point, the exterior coupling, an inverse solve, the bordered "
+			                        "gauge, a reaction-following tau and an anisotropy are refused" );
+		if ( state.Size() != blockOffsets.Last() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::linearise: the state is not this "
+			                             "solver's" );
+
+		++hybridizationGeneration;
+		auto held = std::make_shared<RetainedLinearisation>();
+		held->state = state;
+
+		/*
+		 * Newton's own operator, the residual first and the gradient where the
+		 * residual was, as every step takes them; then nothing may touch the
+		 * hybridization until the solves below are done -- and nothing after
+		 * them either, which is what the generation enforces.
+		 */
+		held->npc = std::make_unique<mfem::DarcyNPCOperator>( *darcy->GetHybridization(), blockOffsets,
+		                                                       darcyRhs );
+		mfem::Vector residual( held->npc->Height() );
+		held->npc->Mult( state, residual );
+		held->trace = makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
+		                               traceRefinementCapValue );
+		held->linear = std::make_unique<mfem::DarcyNPCSolver>( *held->trace );
+		held->linear->SetOperator( held->npc->GetGradient( state ) );
+		held->generation = hybridizationGeneration;
+		retained = held;
+
+		if ( !normalisedSource )
+			return;
+
+		/*
+		 * psi_ax's COLUMN, dR/ds, analytic -- the same element loop the
+		 * bordered Newton assembles it with (assembleNormalisationColumn()),
+		 * which reads no residual and so leaves the factorisation alone.
+		 */
+		held->borders = 1;
+		if ( !assembleNormalisationColumn( state, true, held->column ) )
+			throw std::logic_error( "meq::GradShafranovSolver::linearise: the source cannot give "
+			                        "dF/dpsi_ax analytically (normalisationDerivatives())" );
+		retainedBackSolve( held->column, held->columnSolved );
+
+		/*
+		 * AND ITS ROW, dC/dx of C = psi_ax - psi_h( x_ax ), exactly.
+		 */
+		int const potentialStart = blockOffsets[ 1 ];
+		mfem::GridFunction potentialField( potentialFes.get(), const_cast<mfem::real_t *>( state.GetData() ) + potentialStart );
+		if ( axisConstraintChoice == AxisConstraint::NodalMaximum )
+		{
+			double const span = normalisedSource->normalisation() - normalisedSource->boundaryNormalisation();
+			int best = 0;
+			for ( int j = 1; j < potentialField.Size(); ++j )
+				if ( span >= 0.0 ? potentialField( j ) > potentialField( best )
+				                 : potentialField( j ) < potentialField( best ) )
+					best = j;
+			held->rowIndex.push_back( potentialStart + best );
+			held->rowWeight.push_back( -1.0 );
+		}
+		else
+		{
+			bool const located = axisConstraintChoice == AxisConstraint::LocatedAxis;
+			double radius = located ? axisRValue : axisFluxR;
+			double z = located ? axisZValue : axisFluxZ;
+			int element = -1;
+			mfem::IntegrationPoint reference;
+			if ( !locateFieldPoint( radius, z, -1, element, reference ) )
+				throw std::runtime_error( "meq::GradShafranovSolver::linearise: the axis point is not "
+				                          "in the mesh" );
+			mfem::GridFunction fluxField( fluxFes.get(), const_cast<mfem::real_t *>( state.GetData() ) );
+			mfem::IsoparametricTransformation tr;
+			mfem::DenseMatrix gradient( 2, 2 );
+			mfem::Vector value( 2 ), point( 2 );
+			if ( located )
+			{
+				/*
+				 * x_ax RE-LOCATED AT THIS STATE, a zero of q_h by Newton on the
+				 * element's polynomial -- the solve's last location belongs to
+				 * its last iterate, not to the state handed here.
+				 */
+				for ( int iteration = 0; iteration < 30; ++iteration )
+				{
+					mesh.GetElementTransformation( element, &tr );
+					tr.SetIntPoint( &reference );
+					fluxField.GetVectorValue( tr, reference, value );
+					fluxField.GetVectorGradient( tr, gradient );
+					double const det = gradient( 0, 0 )*gradient( 1, 1 ) - gradient( 0, 1 )*gradient( 1, 0 );
+					if ( det == 0.0 )
+						break;
+					double const dr = ( gradient( 1, 1 )*value( 0 ) - gradient( 0, 1 )*value( 1 ) )/det;
+					double const dz = ( -gradient( 1, 0 )*value( 0 ) + gradient( 0, 0 )*value( 1 ) )/det;
+					radius -= dr;
+					z -= dz;
+					if ( !locateFieldPoint( radius, z, element, element, reference ) )
+						throw std::runtime_error( "meq::GradShafranovSolver::linearise: the magnetic "
+						                          "axis left the mesh while it was re-located" );
+					if ( std::hypot( dr, dz ) < 1.0e-14*( 1.0 + std::hypot( radius, z ) ) )
+						break;
+				}
+			}
+			mesh.GetElementTransformation( element, &tr );
+			tr.SetIntPoint( &reference );
+
+			mfem::FiniteElement const &el = *potentialFes->GetFE( element );
+			mfem::Vector shape( el.GetDof() );
+			el.CalcShape( reference, shape );
+			mfem::Array<int> dofs;
+			potentialFes->GetElementDofs( element, dofs );
+			for ( int j = 0; j < dofs.Size(); ++j )
+			{
+				held->rowIndex.push_back( potentialStart + dofs[ j ] );
+				held->rowWeight.push_back( -shape( j ) );
+			}
+
+			if ( located )
+			{
+				/*
+				 * THE POSITION TERM: x_ax solves G( x_ax ) = 0, G the flux
+				 * block's field, so d x_ax/du = -( grad G )^{-1} dG/du, and
+				 * -grad psi_h . d x_ax/du is a^T dG/du with
+				 * a = ( grad G )^{-T} grad psi_h. dG_c/du on the flux dof
+				 * ( c, j ) is the scalar shape n_j at x_ax.
+				 */
+				fluxField.GetVectorGradient( tr, gradient );
+				mfem::Vector psiGradient( 2 );
+				potentialField.GetGradient( tr, psiGradient );
+				double const det = gradient( 0, 0 )*gradient( 1, 1 ) - gradient( 0, 1 )*gradient( 1, 0 );
+				if ( det != 0.0 )
+				{
+					// a = G^{-T} g: solve G^T a = g.
+					double const a0 = ( gradient( 1, 1 )*psiGradient( 0 ) - gradient( 1, 0 )*psiGradient( 1 ) )/det;
+					double const a1 = ( -gradient( 0, 1 )*psiGradient( 0 ) + gradient( 0, 0 )*psiGradient( 1 ) )/det;
+					mfem::FiniteElement const &fluxEl = *fluxFes->GetFE( element );
+					mfem::Vector fluxShape( fluxEl.GetDof() );
+					fluxEl.CalcShape( reference, fluxShape );
+					mfem::Array<int> vdofs;
+					fluxFes->GetElementVDofs( element, vdofs );
+					int const n = fluxEl.GetDof();
+					for ( int j = 0; j < n; ++j )
+					{
+						held->rowIndex.push_back( vdofs[ j ] );
+						held->rowWeight.push_back( a0*fluxShape( j ) );
+						held->rowIndex.push_back( vdofs[ n + j ] );
+						held->rowWeight.push_back( a1*fluxShape( j ) );
+					}
+				}
+			}
+		}
+
+		double rowDotColumn = 0.0;
+		for ( std::size_t k = 0; k < held->rowIndex.size(); ++k )
+			rowDotColumn += held->rowWeight[ k ]*held->columnSolved( held->rowIndex[ k ] );
+		held->corner = 1.0;
+		held->schur = held->corner - rowDotColumn;
+	}
+
+	void GradShafranovSolver::solveLinearised( mfem::Vector const &b, std::vector<double> const &g,
+	                                           mfem::Vector &dx, std::vector<double> &ds )
+	{
+		if ( !isLinearised() )
+			throw std::logic_error( "meq::GradShafranovSolver::solveLinearised: no valid "
+			                        "linearisation is held -- linearise() first, and nothing that "
+			                        "evaluates a residual on this solver in between" );
+		if ( b.Size() != retained->state.Size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::solveLinearised: b is not state-sized" );
+		retainedBackSolve( b, dx );
+		ds.assign( static_cast<std::size_t>( retained->borders ), 0.0 );
+		if ( retained->borders == 0 )
+			return;
+		double rowDotY = 0.0;
+		for ( std::size_t k = 0; k < retained->rowIndex.size(); ++k )
+			rowDotY += retained->rowWeight[ k ]*dx( retained->rowIndex[ k ] );
+		double const gValue = g.empty() ? 0.0 : g[ 0 ];
+		ds[ 0 ] = ( gValue - rowDotY )/retained->schur;
+		dx.Add( -ds[ 0 ], retained->columnSolved );
+	}
+
+	void GradShafranovSolver::linearisedTangent( mfem::Vector const &dRdp, std::vector<double> const &dCdp,
+	                                             mfem::Coefficient *boundaryDerivative, mfem::Vector &dx,
+	                                             std::vector<double> &ds )
+	{
+		if ( !isLinearised() )
+			throw std::logic_error( "meq::GradShafranovSolver::linearisedTangent: no valid "
+			                        "linearisation is held" );
+		mfem::Vector b( dRdp );
+		b.Neg();
+		std::vector<double> g( static_cast<std::size_t>( retained->borders ), 0.0 );
+		for ( std::size_t i = 0; i < std::min( g.size(), dCdp.size() ); ++i )
+			g[ i ] = -dCdp[ i ];
+
+		mfem::Vector lifted( b.Size() );
+		lifted = 0.0;
+		if ( boundaryDerivative )
+		{
+			/*
+			 * THE DATUM LIFTED, as solveTangent() lifts it: J v_b =
+			 * R( x + v_b ) - R( x ), R affine in the trace -- a residual
+			 * evaluation, so the linearisation is taken again afterwards.
+			 */
+			mfem::Array<int> const &essential = essentialTraceDofs();
+			int const traceStart = blockOffsets[ 2 ];
+			mfem::GridFunction datum( traceFes.get() );
+			datum = 0.0;
+			datum.ProjectBdrCoefficient( *boundaryDerivative, fittedMarker );
+			for ( int i = 0; i < essential.Size(); ++i )
+				lifted( traceStart + essential[ i ] ) = datum( essential[ i ] );
+			mfem::Vector const state( retained->state );
+			mfem::Vector base( b.Size() ), moved( state ), atMoved( b.Size() );
+			retained->npc->Mult( state, base );
+			moved += lifted;
+			retained->npc->Mult( moved, atMoved );
+			atMoved -= base;
+			b -= atMoved;
+			// The row reads the lifted trace too, but the axis row lives on
+			// element dofs, so g is unchanged.
+			linearise( state );
+		}
+		solveLinearised( b, g, dx, ds );
+		dx += lifted;
+	}
+
+	double GradShafranovSolver::linearisedInverseNorm( int steps, double *change )
+	{
+		if ( !isLinearised() )
+			throw std::logic_error( "meq::GradShafranovSolver::linearisedInverseNorm: no valid "
+			                        "linearisation is held" );
+		int const potentialStart = blockOffsets[ 1 ];
+		int const potentialSize = blockOffsets[ 2 ] - potentialStart;
+		mfem::Vector v( retained->state.Size() ), dx;
+		std::vector<double> g( static_cast<std::size_t>( retained->borders ), 0.0 ), ds;
+		v = 0.0;
+		for ( int i = 0; i < potentialSize; ++i )
+			v( potentialStart + i ) = std::sin( 0.37*i + 0.1 );
+		if ( !g.empty() )
+			g[ 0 ] = 0.5;
+		double estimate = 0.0, previous = 0.0;
+		for ( int step = 0; step < steps; ++step )
+		{
+			double before = 0.0;
+			for ( int i = 0; i < potentialSize; ++i )
+				before += v( potentialStart + i )*v( potentialStart + i );
+			for ( double x : g )
+				before += x*x;
+			before = std::sqrt( before );
+			solveLinearised( v, g, dx, ds );
+			double after = 0.0;
+			v = 0.0;
+			for ( int i = 0; i < potentialSize; ++i )
+			{
+				v( potentialStart + i ) = dx( potentialStart + i );
+				after += dx( potentialStart + i )*dx( potentialStart + i );
+			}
+			for ( std::size_t i = 0; i < ds.size(); ++i )
+			{
+				g[ i ] = ds[ i ];
+				after += ds[ i ]*ds[ i ];
+			}
+			after = std::sqrt( after );
+			previous = estimate;
+			estimate = after/before;
+		}
+		if ( change )
+			*change = previous > 0.0 ? std::abs( estimate - previous )/estimate : 1.0;
+		return estimate;
 	}
 
 	void GradShafranovSolver::applyTableDerivativeTranspose(
@@ -18887,6 +19202,7 @@ namespace
 
 	void GradShafranovSolver::solve()
 	{
+		++hybridizationGeneration;
 		if ( labelReadingChoice == LabelReading::PostProcessed )
 			solveReadingPostProcessedLabels();
 		else
@@ -19824,6 +20140,7 @@ namespace
 
 	void GradShafranovSolver::postProcess()
 	{
+		++hybridizationGeneration;
 		// PHASE E OF DEVICE-PLAN.md section 3.3 -- host, and nothing should
 		// cross. A transfer counted here is a block phase D did not bring over,
 		// which is a finding rather than a cost.
