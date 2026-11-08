@@ -343,7 +343,7 @@ BOOST_AUTO_TEST_CASE( continues_and_then_flattens_outside_the_table_rather_than_
 	// routinely, and an exception out of a quadrature loop would abandon a solve
 	// that was going to converge. Past an end the end knot's value and slope
 	// carry on, tapered flat over w = tableContinuationWidth of the span, so
-	// value and slope are continuous at the end and at w (M-TABLEDERIV-6).
+	// value and slope are continuous at the end and at w (M-360).
 	meq::SplineProfile const profile( wiggle, wigglePrime, 10 );
 	meq::Knot const first = profile.knots().front();
 	meq::Knot const last = profile.knots().back();

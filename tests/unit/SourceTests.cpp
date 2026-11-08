@@ -396,7 +396,7 @@ BOOST_AUTO_TEST_CASE( an_out_of_range_flux_is_continued_rather_than_thrown )
 	// A Newton iterate overshoots; the profiles continue and then flatten, so F
 	// stays finite and bounded, nothing escapes into the quadrature loop, and
 	// dF/dpsi is continuous across each end -- which is what the table
-	// derivative's rate needs (M-TABLEDERIV-6).
+	// derivative's rate needs (M-360).
 	auto const pPrimeSpline = std::make_shared<meq::SplineProfile>( pressureDerivative, pressureSecondDerivative, 8 );
 	auto const ggPrimeSpline = std::make_shared<meq::SplineProfile>( ggPrimeValue, ggPrimeDerivative, 8 );
 	meq::MHDSource const source( pPrimeSpline, ggPrimeSpline, 1.0 );

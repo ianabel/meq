@@ -514,7 +514,7 @@ BOOST_AUTO_TEST_CASE( whereTheTangentReachesOneInAMillion, * boost::unit_test::d
  * reaches -- the same F wherever psi < psi_c -- so the two differ in the
  * clamp alone.
  *
- * Between them, the CONTINUATIONS (M-TABLEDERIV-6): f_e + f_e' g( d ) past
+ * Between them, the CONTINUATIONS (M-360): f_e + f_e' g( d ) past
  * the end, d the distance, with g = d linear, SplineProfile's quadratic
  * taper of width w, and w tanh( d/w ) -- each continuous in dF/dpsi, the
  * last with no curvature at the end and no kink anywhere.
