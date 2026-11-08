@@ -39,7 +39,7 @@ file itself does not: present tense, no "used to", no dated "now fixed".
 | **FB-7** | Conductors outside `Γ`, through the coupling rather than the mesh: `ψ = ψ_coil + ψ̃`, no new unknowns; and `meq::CurrentFilament` | `meq::ExteriorCoilSet`, `GradShafranovSolver::setExteriorConductors()`, `CoilSet::gradPsi`; `FreeBoundaryCoupling.cpp`; *FB-7* below |
 | **FB-R** | Whether the two discrete equilibria the initial `ψ_bnd` selects merge under refinement: they do not | `GradShafranovSolver::setBoundaryFluxInitial()`, `tests/convergence/DivertedMachine.hpp`; → [M-132](MEASUREMENTS.md#m-132); the rest is in `TODO` |
 | **FB-S** | Whether an X-point on the plasma edge costs the approximation order: it does not | `PlasmaEdgeConvergence::anXPointOnThePlasmaEdgeCostsTheApproximationNothing`; *An X-point on that edge* below, → [M-133](MEASUREMENTS.md#m-133) |
-| **FB-T** | What `theTwoBordersConvergeTogether` depends on: a prescribed current moves confinement off zero and does not cure it | `FreeBoundaryCoupling.cpp`; → [M-134](MEASUREMENTS.md#m-134); the rest is in `TODO` |
+| **FB-T** | What `theTwoBordersConvergeTogether` depends on: a prescribed current moves confinement off zero and does not cure it, and which radii close moves by the take | `FreeBoundaryCoupling::confinementWithAPrescribedCurrentIsTheFourthCell`, `disabled()` in the suite and run by name — its one assertion is `theTwoBordersConvergeTogether`'s; → [M-134](MEASUREMENTS.md#m-134), [M-354](MEASUREMENTS.md#m-354); the rest is in `TODO` |
 | **XP-0** | The X-point located as a root of `q_h` against a closed form, unseeded, at the order the flux converges at | `meq::CriticalPointFinder::sweep()`, `Soloviev::nstx()`; `tests/convergence/CriticalPointConvergence.cpp`; *XP-0* below |
 | **XP-1** | The support as the connected component holding the axis: a flood fill with a watershed over the straddling band | `meq::PlasmaComponent`, `GradShafranovSolver::refreshPlasmaComponent()`, `PlasmaConnectivity::Component`; `tests/convergence/PlasmaConnectivity.cpp`, `tests/unit/PlasmaComponentTests.cpp`; *XP-1* below |
 | **XP-2** | `ψ_bnd` from the located X-point as an outer fixed point, with the support frozen within each solve | `NormalisedSource::freezePlasmaEdge`, `GradShafranovSolver::setPlasmaSupportFrozen()`; `tests/convergence/XPointOuter.cpp`, `DivertedMachine.hpp`; → [M-82](MEASUREMENTS.md#m-82) |
@@ -2201,12 +2201,17 @@ plasma fifteen times too weak — which for a while looked like a failure of the
 amplitude-fixed formulation and was not.
 
 **AND A TABULATED NORMALISED PROFILE MUST COVER THE RANGE THE ITERATE VISITS.**
-`meq::SplineProfile` **clamps** outside its knots — deliberately, since a linear
-extrapolation of a steep edge profile turns an overshoot into a NaN — but a table
-that STOPS at `Ψ = 0` does not describe the same source as one that continues:
-it switches `F` off outside the plasma while leaving `∂F/∂ψ` discontinuous there,
-which is a moving support imposed by the *table* rather than by the solver. Three
-spellings of one configuration, all of which parse:
+`meq::SplineProfile` **continues** past its knots from the end value and slope
+and **flattens within a tenth of the span** — not linearly all the way, since a
+linear extrapolation of a steep edge profile turns an overshoot into a runaway,
+measured to cost a shipped machine case its convergence
+(→ **[M-TABLEDERIV-6](MEASUREMENTS.md#m-tablederiv-6)**). But a table that STOPS
+at `Ψ = 0` does not describe the same source as one that continues: past the
+end it reads MEQ's taper, not the profile, and the driver warns when a solution
+does. Under a clamp past the knots, which M-32 was measured with, the table
+switched `F` off outside the plasma while leaving `∂F/∂ψ` discontinuous there, a
+moving support imposed by the *table* rather than by the solver. Three spellings
+of one configuration, all of which parse:
 
 → **[M-32](MEASUREMENTS.md#m-32)** — table over `[0, 1]`
 

@@ -505,13 +505,19 @@ BOOST_AUTO_TEST_CASE( whereTheTangentReachesOneInAMillion, * boost::unit_test::d
  * M-TABLEDERIV-4.
  *
  * An MHDSource whose p' is a table in psi that ENDS at psi_c, half the
- * solution's peak: beyond it SplineProfile holds the end value with zero
- * slope, so F is continuous and dF/dpsi JUMPS across the level set
- * psi = psi_c, inside every mesh. The tangent's operator then has a
- * discontinuous coefficient whose interface the discrete solve places at
- * psi_h = psi_c rather than psi = psi_c. The control arm is the same table
- * continued with the same knots past every psi the solution reaches -- the
- * same F wherever psi < psi_c -- so the two differ in the clamp alone.
+ * solution's peak. Held at its end value with zero slope -- the clamp
+ * SplineProfile had, the CLAMPED arm -- F is continuous and dF/dpsi JUMPS
+ * across the level set psi = psi_c, inside every mesh. The tangent's
+ * operator then has a discontinuous coefficient whose interface the discrete
+ * solve places at psi_h = psi_c rather than psi = psi_c. The control arm is
+ * the same table continued with the same knots past every psi the solution
+ * reaches -- the same F wherever psi < psi_c -- so the two differ in the
+ * clamp alone.
+ *
+ * Between them, the CONTINUATIONS (M-TABLEDERIV-6): f_e + f_e' g( d ) past
+ * the end, d the distance, with g = d linear, SplineProfile's quadratic
+ * taper of width w, and w tanh( d/w ) -- each continuous in dF/dpsi, the
+ * last with no curvature at the end and no kink anywhere.
  *
  * The parameter is a direction in the table both arms read the same way
  * below psi_c: every entry in proportion. There is no closed form, so this is
@@ -524,36 +530,195 @@ BOOST_AUTO_TEST_CASE( whereTheTangentReachesOneInAMillion, * boost::unit_test::d
  */
 namespace
 {
+	/// How the p' table behaves past psi_c.
+	enum class Arm
+	{
+		Continued,   ///< the table itself goes on past the peak: the control
+		Continuing,  ///< it ends at psi_c and SplineProfile continues it
+		Clamped      ///< it ends at psi_c and is held at its end value, slope zero
+	};
+
+	/*
+	 * THE CLAMP SplineProfile DOES NOT DO, for the arm that measures it: the
+	 * end value held, no slope, and the table weights of that -- what the
+	 * profile read past its end before the continuation (M-TABLEDERIV-4).
+	 */
+	class ClampedProfile : public meq::Profile
+	{
+		public:
+			explicit ClampedProfile( std::shared_ptr<meq::SplineProfile const> tableIn )
+				: table( std::move( tableIn ) ) {}
+
+			double operator()( double x ) const override
+			{
+				if ( x <= table->knots().front().psi )
+					return table->knots().front().value;
+				if ( x >= table->knots().back().psi )
+					return table->knots().back().value;
+				return ( *table )( x );
+			}
+			double prime( double x ) const override
+			{
+				return outside( x ) ? 0.0 : table->prime( x );
+			}
+			double doublePrime( double x ) const override
+			{
+				return outside( x ) ? 0.0 : table->doublePrime( x );
+			}
+			void tableWeights( double x, meq::SplineProfile const &which, double valueScale,
+			                   double slopeScale, meq::TableWeights &out ) const override
+			{
+				if ( &which != table.get() )
+					return;
+				if ( x < table->knots().front().psi )
+					out.add( 0, valueScale, 0.0 );
+				else if ( x > table->knots().back().psi )
+					out.add( 2*( table->knots().size() - 1 ), valueScale, 0.0 );
+				else
+					table->tableWeights( x, which, valueScale, slopeScale, out );
+			}
+			void tables( std::vector<meq::SplineProfile const *> &out ) const override
+			{
+				table->tables( out );
+			}
+
+		private:
+			bool outside( double x ) const
+			{
+				return x < table->knots().front().psi || x > table->knots().back().psi;
+			}
+			std::shared_ptr<meq::SplineProfile const> table;
+	};
+
+	/*
+	 * A CONTINUATION OF ANY WIDTH, test-side, so the study can put widths
+	 * side by side without rebuilding SplineProfile: the table inside its
+	 * range, and past an end f_e + f_e' g( d ) with SplineProfile's taper of
+	 * width w ( g = d ( 1 - |d|/2w ) to |d| = w, flat beyond); w infinite is
+	 * the linear continuation. Or, @a smooth, g = w tanh( d/w ): no
+	 * curvature at the end and none anywhere a kink.
+	 */
+	class TaperedProfile : public meq::Profile
+	{
+		public:
+			TaperedProfile( std::shared_ptr<meq::SplineProfile const> tableIn, double widthIn,
+			                bool smoothIn = false )
+				: table( std::move( tableIn ) ), width( widthIn ), smooth( smoothIn ) {}
+
+			double operator()( double x ) const override
+			{
+				meq::Knot const *end = beyond( x );
+				return end ? end->value + end->derivative*g( x - end->psi ) : ( *table )( x );
+			}
+			double prime( double x ) const override
+			{
+				meq::Knot const *end = beyond( x );
+				return end ? end->derivative*gPrime( x - end->psi ) : table->prime( x );
+			}
+			double doublePrime( double x ) const override
+			{
+				meq::Knot const *end = beyond( x );
+				if ( !end )
+					return table->doublePrime( x );
+				double const d = x - end->psi;
+				if ( smooth )
+				{
+					double const t = std::tanh( d/width );
+					return end->derivative*( -2.0*t*( 1.0 - t*t )/width );
+				}
+				return std::abs( d ) < width ? end->derivative*( d < 0.0 ? 1.0 : -1.0 )/width : 0.0;
+			}
+			void tableWeights( double x, meq::SplineProfile const &which, double valueScale,
+			                   double slopeScale, meq::TableWeights &out ) const override
+			{
+				if ( &which != table.get() )
+					return;
+				meq::Knot const *end = beyond( x );
+				if ( !end )
+				{
+					table->tableWeights( x, which, valueScale, slopeScale, out );
+					return;
+				}
+				std::size_t const i = end == &table->knots().front() ? 0 : table->knots().size() - 1;
+				double const d = x - end->psi;
+				out.add( 2*i, valueScale, 0.0 );
+				out.add( 2*i + 1, valueScale*g( d ), slopeScale*gPrime( d ) );
+			}
+			void tables( std::vector<meq::SplineProfile const *> &out ) const override
+			{
+				table->tables( out );
+			}
+
+		private:
+			meq::Knot const *beyond( double x ) const
+			{
+				if ( x < table->knots().front().psi )
+					return &table->knots().front();
+				if ( x > table->knots().back().psi )
+					return &table->knots().back();
+				return nullptr;
+			}
+			double g( double d ) const
+			{
+				if ( smooth )
+					return width*std::tanh( d/width );
+				double const u = std::abs( d )/width;
+				return u >= 1.0 ? ( d < 0.0 ? -0.5 : 0.5 )*width : d*( 1.0 - 0.5*u );
+			}
+			double gPrime( double d ) const
+			{
+				if ( smooth )
+				{
+					double const t = std::tanh( d/width );
+					return 1.0 - t*t;
+				}
+				double const u = std::abs( d )/width;
+				return u >= 1.0 ? 0.0 : 1.0 - u;
+			}
+			std::shared_ptr<meq::SplineProfile const> table;
+			double width;
+			bool smooth;
+	};
+
 	struct ClampCase
 	{
 		std::unique_ptr<mfem::Mesh> mesh;
 		std::shared_ptr<meq::SplineProfile const> pPrime;
+		std::shared_ptr<meq::Profile const> profile;
 		std::unique_ptr<meq::MHDSource> source;
 		std::unique_ptr<mfem::ConstantCoefficient> zero;
 		std::unique_ptr<meq::GradShafranovSolver> solver;
 		mfem::Vector tangent;
 	};
 
-	/// p' = 0.5 + 2 psi on @a intervals knots of spacing @a spacing: dF/dpsi
-	/// = 2 R^2 at most 3.9 here, well clear of -Delta*'s least eigenvalue
-	/// (about 22, the case below), so the operator is not the confound.
+	/// p' = 0.5 + 2 psi + 30 psi^2 on @a intervals knots of spacing
+	/// @a spacing -- a quadratic, which the Hermite table reproduces exactly
+	/// and a linear continuation from psi_c does not: dF/dpsi = R^2( 2 + 60
+	/// psi ), at most about 9 here, well clear of -Delta*'s least eigenvalue
+	/// (23.1, the case below), so the operator is not the confound.
 	std::shared_ptr<meq::SplineProfile const> linearTable( double spacing, int intervals )
 	{
 		std::vector<meq::Knot> knots;
 		for ( int i = 0; i <= intervals; ++i )
 		{
 			double const psi = spacing*i;
-			knots.push_back( meq::Knot{ psi, 0.5 + 2.0*psi, 2.0 } );
+			knots.push_back( meq::Knot{ psi, 0.5 + 2.0*psi + 30.0*psi*psi, 2.0 + 60.0*psi } );
 		}
 		return std::make_shared<meq::SplineProfile const>( std::move( knots ) );
 	}
 
-	std::unique_ptr<ClampCase> solveClamp( double spacing, int intervals, int order, int cells )
+	std::unique_ptr<ClampCase> solveClamp( double spacing, int intervals, int order, int cells,
+	                                       Arm arm = Arm::Continued, double width = 0.0, bool smooth = false )
 	{
 		auto c = std::make_unique<ClampCase>();
 		c->mesh = std::make_unique<mfem::Mesh>( meq::tests::makeMesh( standardBox(), cells ) );
 		c->pPrime = linearTable( spacing, intervals );
-		c->source = std::make_unique<meq::MHDSource>( c->pPrime,
+		c->profile = arm == Arm::Clamped
+			? std::shared_ptr<meq::Profile const>( std::make_shared<ClampedProfile const>( c->pPrime ) )
+			: width > 0.0
+			? std::shared_ptr<meq::Profile const>( std::make_shared<TaperedProfile const>( c->pPrime, width, smooth ) )
+			: std::shared_ptr<meq::Profile const>( c->pPrime );
+		c->source = std::make_unique<meq::MHDSource>( c->profile,
 			std::make_shared<meq::ConstantProfile const>( 0.1 ), 1.0 );
 		c->zero = std::make_unique<mfem::ConstantCoefficient>( 0.0 );
 		c->solver = std::make_unique<meq::GradShafranovSolver>( *c->mesh, order );
@@ -612,22 +777,40 @@ BOOST_AUTO_TEST_CASE( aClampInsideTheDomainCostsTheTangentItsRate, * boost::unit
 	int const continued = static_cast<int>( std::ceil( 2.0*peak/spacing ) );
 	std::printf( "\n  A TABLE CLAMPED AT psi_c = %.4e, half the peak %.4e\n", clampAt, peak );
 
-	for ( int order : { 1, 2, 3 } )
-		for ( bool clamped : { false, true } )
+	struct Variant
+	{
+		char const *name;
+		Arm arm;
+		double width;   ///< of the test-side taper, in psi; zero for SplineProfile's own
+		bool smooth = false;   ///< tanh rather than the quadratic taper
+	};
+	std::vector<Variant> const variants = {
+		{ "the table continued (control)", Arm::Continued, 0.0 },
+		{ "ENDS at psi_c, continued (SplineProfile, w = 0.1 of the span)", Arm::Continuing, 0.0 },
+		{ "ENDS at psi_c, taper w = 0.3 of the span", Arm::Continuing, 0.3*clampAt },
+		{ "ENDS at psi_c, taper w = 1 span", Arm::Continuing, clampAt },
+		{ "ENDS at psi_c, tanh w = 0.05 of the span", Arm::Continuing, 0.05*clampAt, true },
+		{ "ENDS at psi_c, tanh w = 0.1 of the span", Arm::Continuing, 0.1*clampAt, true },
+		{ "ENDS at psi_c, LINEAR continuation", Arm::Continuing, 1.0e30 },
+		{ "ENDS at psi_c, CLAMPED (the old SplineProfile)", Arm::Clamped, 0.0 } };
+	for ( int order : { 2, 3 } )
+		for ( Variant const &variant : variants )
 		{
+			Arm const arm = variant.arm;
+			bool const clamped = arm != Arm::Continued;
 			int const intervals = clamped ? 6 : continued;
-			auto reference = solveClamp( spacing, intervals, order, 64 );
+			auto reference = solveClamp( spacing, intervals, order, 64, arm, variant.width, variant.smooth );
 			std::vector<double> refPsi, refDpsi;
 			sample( *reference, cloud, refPsi, refDpsi );
 
-			std::printf( "  k = %d, %s: against n = 64\n", order, clamped ? "CLAMPED at psi_c" : "continued (control)" );
+			std::printf( "  k = %d, %s: against n = 64\n", order, variant.name );
 			std::printf( "    %4s %12s %6s %12s %6s | %12s %6s %12s %6s\n", "n", "psi L2", "", "psi max", "",
 			             "dpsi L2", "", "dpsi max", "" );
 			double previous[ 4 ] = { 0.0, 0.0, 0.0, 0.0 };
 			double lastRate[ 4 ] = { 0.0, 0.0, 0.0, 0.0 };
 			for ( int cells : { 4, 8, 16, 32 } )
 			{
-				auto c = solveClamp( spacing, intervals, order, cells );
+				auto c = solveClamp( spacing, intervals, order, cells, arm, variant.width, variant.smooth );
 				std::vector<double> psi, dpsi;
 				sample( *c, cloud, psi, dpsi );
 				double const e[ 4 ] = { meq::tests::sampledL2( cloud, psi, refPsi ), sampledMax( psi, refPsi ),
@@ -655,7 +838,7 @@ BOOST_AUTO_TEST_CASE( aClampInsideTheDomainCostsTheTangentItsRate, * boost::unit
 			// whatever caps that rate on this rectangle (the corner). The
 			// clamped arm's rate is the measurement, M-TABLEDERIV-4, and is
 			// not asserted: a jump in dF/dpsi is the problem's, not MEQ's.
-			if ( !clamped )
+			if ( arm == Arm::Continued )
 				BOOST_TEST( lastRate[ 2 ] >= lastRate[ 0 ] - 0.2, "k = " << order << ": the control's "
 				            "tangent converged at " << lastRate[ 2 ] << " where its solution did at "
 				            << lastRate[ 0 ] );
