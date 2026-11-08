@@ -1850,6 +1850,11 @@ namespace meq
 		plasmaSource->profileTables( out );
 	}
 
+	void CoilAugmentedNormalisedSource::tableReach( double psiLow, double psiHigh, TableReach &out ) const
+	{
+		plasmaSource->tableReach( psiLow, psiHigh, out );
+	}
+
 	NormalisedSource & CoilAugmentedNormalisedSource::plasma() const { return *plasmaSource; }
 	CoilSet const & CoilAugmentedNormalisedSource::coils() const { return *coilSet; }
 

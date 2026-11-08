@@ -82,6 +82,30 @@ namespace
 		return 6.0*t - 2.0;
 	}
 
+	/*
+	 * THE CONTINUATION PAST A TABLE'S END, at signed distance d from it and
+	 * width w: value f_e + f_e' g, slope f_e' g', curvature f_e' g''. A
+	 * quadratic taper, g = d ( 1 - |d|/2w ) out to |d| = w and flat at
+	 * +-w/2 beyond, so value and slope are continuous at the end (g' = 1
+	 * there) and at w (g' = 0 there), and the continuation is bounded.
+	 * meq::SourceView's profileContinuation() is this, to the operation.
+	 */
+	void continuation( double d, double width, double &g, double &gPrime, double &gDouble )
+	{
+		double const sign = d < 0.0 ? -1.0 : 1.0;
+		double const u = std::abs( d )/width;
+		if ( u >= 1.0 )
+		{
+			g = 0.5*sign*width;
+			gPrime = 0.0;
+			gDouble = 0.0;
+			return;
+		}
+		g = sign*width*( u - 0.5*u*u );
+		gPrime = 1.0 - u;
+		gDouble = -sign/width;
+	}
+
 	// Reject the values that would turn into a silently wrong interpolant later.
 	void checkTable( std::vector<meq::Knot> const & data )
 	{
@@ -173,6 +197,11 @@ namespace meq
 	void ScaledProfile::tables( std::vector<SplineProfile const *> &out ) const
 	{
 		innerProfile->tables( out );
+	}
+
+	void ScaledProfile::tableReach( double low, double high, TableReach &out ) const
+	{
+		innerProfile->tableReach( low, high, out );
 	}
 
 	Profile const & ScaledProfile::unscaled() const
@@ -349,26 +378,63 @@ namespace meq
 
 	double SplineProfile::operator()( double psi ) const
 	{
-		if ( psi <= knotData.front().psi )
-			return knotData.front().value;
-		if ( psi >= knotData.back().psi )
-			return knotData.back().value;
+		// THE CONTINUATION past either end: the end knot's value and slope
+		// carried on and tapered flat, so value and slope are continuous --
+		// and with them dF/dpsi of a source reading the value. See the class.
+		Knot const &first = knotData.front();
+		Knot const &last = knotData.back();
+		double const width = tableContinuationWidth*( last.psi - first.psi );
+		double g = 0.0, gPrime = 0.0, gDouble = 0.0;
+		if ( psi <= first.psi )
+		{
+			continuation( psi - first.psi, width, g, gPrime, gDouble );
+			return first.value + first.derivative*g;
+		}
+		if ( psi >= last.psi )
+		{
+			continuation( psi - last.psi, width, g, gPrime, gDouble );
+			return last.value + last.derivative*g;
+		}
 
 		return intervalAt( findInterval( psi ) )( psi );
 	}
 
 	double SplineProfile::prime( double psi ) const
 	{
-		if ( psi < knotData.front().psi || psi > knotData.back().psi )
-			return 0.0;
+		Knot const &first = knotData.front();
+		Knot const &last = knotData.back();
+		double const width = tableContinuationWidth*( last.psi - first.psi );
+		double g = 0.0, gPrime = 0.0, gDouble = 0.0;
+		if ( psi < first.psi )
+		{
+			continuation( psi - first.psi, width, g, gPrime, gDouble );
+			return first.derivative*gPrime;
+		}
+		if ( psi > last.psi )
+		{
+			continuation( psi - last.psi, width, g, gPrime, gDouble );
+			return last.derivative*gPrime;
+		}
 
 		return intervalAt( findInterval( psi ) ).prime( psi );
 	}
 
 	double SplineProfile::doublePrime( double psi ) const
 	{
-		if ( psi < knotData.front().psi || psi > knotData.back().psi )
-			return 0.0;
+		Knot const &first = knotData.front();
+		Knot const &last = knotData.back();
+		double const width = tableContinuationWidth*( last.psi - first.psi );
+		double g = 0.0, gPrime = 0.0, gDouble = 0.0;
+		if ( psi < first.psi )
+		{
+			continuation( psi - first.psi, width, g, gPrime, gDouble );
+			return first.derivative*gDouble;
+		}
+		if ( psi > last.psi )
+		{
+			continuation( psi - last.psi, width, g, gPrime, gDouble );
+			return last.derivative*gDouble;
+		}
 
 		return intervalAt( findInterval( psi ) ).doublePrime( psi );
 	}
@@ -382,19 +448,26 @@ namespace meq
 
 		/*
 		 * operator()'s and prime()'s own branches, so the weights are the
-		 * derivative of what is evaluated. Past an end the value is that
-		 * knot's and the slope is zero, at the end itself the interval's --
-		 * whose cubic there IS that knot's value, so the two branches agree.
+		 * derivative of what is evaluated. Past an end the continuation
+		 * f_e + f_e' g, slope f_e' g' (continuation()); at the end itself the
+		 * interval's, whose cubic there IS that knot's value and slope, so the
+		 * branches agree.
 		 */
 		std::size_t const last = knotData.size() - 1;
+		double const width = tableContinuationWidth*( knotData.back().psi - knotData.front().psi );
+		double g = 0.0, gPrime = 0.0, gDouble = 0.0;
 		if ( psi < knotData.front().psi )
 		{
+			continuation( psi - knotData.front().psi, width, g, gPrime, gDouble );
 			out.add( 0, valueScale, 0.0 );
+			out.add( 1, valueScale*g, slopeScale*gPrime );
 			return;
 		}
 		if ( psi > knotData.back().psi )
 		{
+			continuation( psi - knotData.back().psi, width, g, gPrime, gDouble );
 			out.add( 2*last, valueScale, 0.0 );
+			out.add( 2*last + 1, valueScale*g, slopeScale*gPrime );
 			return;
 		}
 
@@ -450,6 +523,17 @@ namespace meq
 			data[ i ].derivative = entries[ 2*i + 1 ];
 		}
 		return SplineProfile( std::move( data ) );
+	}
+
+	void SplineProfile::tableReach( double low, double high, TableReach &out ) const
+	{
+		double const first = knotData.front().psi;
+		double const last = knotData.back().psi;
+		double const below = std::max( 0.0, first - low );
+		double const above = std::max( 0.0, high - last );
+		out.below = std::max( out.below, below );
+		out.above = std::max( out.above, above );
+		out.relative = std::max( out.relative, std::max( below, above )/( last - first ) );
 	}
 
 	bool SplineProfile::uniformKnots() const
@@ -819,6 +903,14 @@ namespace meq
 		inPsi->tables( out );
 	}
 
+	void FluxTableProfile::tableReach( double low, double high, TableReach &out ) const
+	{
+		double const span = labels->axis - labels->boundary;
+		double const a = labels->boundary + span*low;
+		double const b = labels->boundary + span*high;
+		inPsi->tableReach( std::min( a, b ), std::max( a, b ), out );
+	}
+
 	CompositeProfile::CompositeProfile( std::shared_ptr<Profile const> outerIn,
 	                                    std::shared_ptr<Profile const> innerIn )
 		: outer( std::move( outerIn ) ), inner( std::move( innerIn ) )
@@ -973,6 +1065,15 @@ namespace meq
 			}
 		}
 		throw std::logic_error( "meq::tableEntryMap: no case for this abscissa" );
+	}
+
+	void CompositeProfile::tableReach( double low, double high, TableReach &out ) const
+	{
+		// The held crossing is monotone across a support, so its image of the
+		// interval is the interval of its ends' images.
+		double const a = ( *inner )( low );
+		double const b = ( *inner )( high );
+		outer->tableReach( std::min( a, b ), std::max( a, b ), out );
 	}
 
 	std::shared_ptr<Profile const> profileFromTable( ProfileTable const & table )

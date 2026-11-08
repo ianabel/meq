@@ -531,6 +531,9 @@ namespace meq
 			/// Each species' temperature then density, then omega, then g g'.
 			void profileTables( std::vector<SplineProfile const *> &out ) const override;
 
+			/// Every species' temperature and density, omega and g g'.
+			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
+
 			// ---- the closure, exposed because it is what FL-1 asserts on ----
 
 			/// e phi_0( R, psi ) in JOULES -- the potential of (97) times the
@@ -738,6 +741,9 @@ namespace meq
 			                       std::vector<SplineProfile const *> const &tables,
 			                       std::vector<TableDerivative> &out ) const override;
 			void profileTables( std::vector<SplineProfile const *> &out ) const override;
+
+			/// The source underneath's, over the Psi of [ psiLow, psiHigh ].
+			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
 			/// Both honour setPlasmaSupport(): `F` and `dF/dpsi` are zero
 			/// wherever `Psi <= 0`, as meq::NormalisedMHDSource's are -- and,

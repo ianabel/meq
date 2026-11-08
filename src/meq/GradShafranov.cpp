@@ -1243,6 +1243,16 @@ namespace
 				                      mfem::Vector const &x, bool isFinal ) override
 				{
 					stage( "newton.iterate", it, x );
+					// THE LAST ITERATE WHOSE RESIDUAL WAS FINITE. NewtonSolver
+					// refuses a non-finite norm by MFEM_VERIFY at the top of
+					// its loop, BEFORE the monitor sees it, leaving that
+					// iterate in the unknown; the plain Newton path puts this
+					// one back and says what happened (lastFiniteIterate()).
+					if ( !isFinal && std::isfinite( static_cast<double>( norm ) ) )
+					{
+						lastFinite = x;
+						lastFiniteStep = it;
+					}
 					// AFTER MonitorResidual(), which NewtonSolver calls first with
 					// the same iterate, so the history already ends at `norm`.
 					if ( roundOffGate > 0.0 && !isFinal && !converged )
@@ -1296,6 +1306,18 @@ namespace
 
 				bool stoppedAtRoundOff = false;
 
+				/// The last iterate the monitor saw with a finite residual, and
+				/// its step; empty, and -1, before the first.
+				mfem::Vector const &lastFiniteIterate() const
+				{
+					return lastFinite;
+				}
+
+				int lastFiniteIteration() const
+				{
+					return lastFiniteStep;
+				}
+
 			private:
 
 				/// One probe, labelled with its iteration so two transcripts
@@ -1319,6 +1341,8 @@ namespace
 				double gateRelative = 0.0;
 				bool gateOnFirst = false;
 				int maxIterations = 0;
+				mfem::Vector lastFinite;
+				int lastFiniteStep = -1;
 		};
 	}
 
@@ -9669,6 +9693,53 @@ namespace
 		if ( !conductorFieldSet || !sourceIntegrator )
 			return 0.0;
 		return sourceIntegrator->conductorShiftAt( element, point );
+	}
+
+	TableReach GradShafranovSolver::sourceTableReach() const
+	{
+		TableReach out;
+		if ( !prepared || !nonlinearSource )
+			return out;
+		countedHostRead( solution, __LINE__ );
+
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const potentialStart = blockOffsets[ 1 ];
+		double low = std::numeric_limits<double>::infinity();
+		double high = -std::numeric_limits<double>::infinity();
+		mfem::IsoparametricTransformation tr;
+		mfem::Array<int> dofs;
+		mfem::Vector shape, point;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			if ( !elementInPlasma( e ) )
+				continue;
+			mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+			mesh.GetElementTransformation( e, &tr );
+			potentialFes->GetElementDofs( e, dofs );
+			shape.SetSize( el.GetDof() );
+			mfem::IntegrationRule const &ir = sourceRule( el, tr, sourceQuadratureExtra );
+			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			{
+				mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+				tr.SetIntPoint( &ip );
+				el.CalcShape( ip, shape );
+				double psi = 0.0;
+				for ( int j = 0; j < el.GetDof(); ++j )
+					psi += shape( j )*solution( potentialStart + dofs[ j ] );
+				psi += conductorPsiAtQuadrature( e, i );
+				if ( normalisedSource )
+				{
+					tr.Transform( ip, point );
+					if ( !normalisedSource->insidePlasma( point( 0 ), point( 1 ), psi ) )
+						continue;
+				}
+				low = std::min( low, psi );
+				high = std::max( high, psi );
+			}
+		}
+		if ( low <= high )
+			nonlinearSource->tableReach( low, high, out );
+		return out;
 	}
 
 	double GradShafranovSolver::assemblePlasmaCurrent( mfem::Vector const &state ) const
@@ -19495,7 +19566,70 @@ namespace
 			// the KINSOL paths, where ShiftedResidual has already done so. The
 			// unknown is `solution` entire under NPC and the trace alone under
 			// the condensation.
-			nonlinear->Mult( newtonRhs, unknown );
+			/*
+			 * A DIVERGING ITERATION IS MEQ'S FAILURE TO REPORT, NOT MFEM'S.
+			 * NewtonSolver refuses a non-finite residual norm by MFEM_VERIFY,
+			 * an mfem::ErrorException that no caller of solve() expects and
+			 * that leaves the non-finite iterate in the unknown. Single
+			 * precision overflows a diverging Newton within the budget where
+			 * double does not (AnisotropicConvergence's firehose refusal: the
+			 * residual reaches 1.3e+06 at step 17 and then inf), so the same
+			 * divergence reached the anisotropy's named refusal in one format
+			 * and an MFEM verification in the other. Here it is the runtime
+			 * error a budget spent is, with the last iterate whose residual was
+			 * finite put back, so that solveChecked() checks a Delta that reads
+			 * psi on THAT iterate rather than on a NaN. Told apart from any
+			 * other MFEM error by the iterate left behind, or its residual,
+			 * holding a non-finite entry. MEASUREMENTS.md M-350.
+			 */
+			try
+			{
+				nonlinear->Mult( newtonRhs, unknown );
+			}
+			catch ( mfem::ErrorException const & )
+			{
+				// Entry by entry, on the host and on this path out only:
+				// Vector::Norml2() is the scaled l2 norm, which skips a NaN
+				// entry (it compares against the running scale) and so reads
+				// a NaN residual as finite, and Dot() overflows to inf where
+				// every entry is finite. NewtonSolver's norm is the latter.
+				auto allFinite = []( mfem::Vector const &v )
+				{
+					mfem::real_t const *const data = v.HostRead();
+					for ( int i = 0; i < v.Size(); ++i )
+						if ( !std::isfinite( static_cast<double>( data[ i ] ) ) )
+							return false;
+					return true;
+				};
+				bool diverged = !allFinite( unknown );
+				if ( !diverged )
+				{
+					try
+					{
+						mfem::Vector left( residualOperator.Height() );
+						residualOperator.Mult( unknown, left );
+						diverged = !allFinite( left )
+						           || !std::isfinite( static_cast<double>( mfem::InnerProduct( left, left ) ) );
+					}
+					catch ( ... )
+					{
+						diverged = false;
+					}
+				}
+				mfem::Vector const &kept = recorder.lastFiniteIterate();
+				if ( !diverged || kept.Size() != unknown.Size() )
+					throw;
+				unknown = kept;
+				std::ostringstream message;
+				message << "meq::GradShafranovSolver::solve: the non-linear iteration reached a"
+				        << " residual that is not finite after step " << recorder.lastFiniteIteration()
+				        << ", where it was " << ( newtonResidualHistory.empty()
+				                                  ? 0.0 : newtonResidualHistory.back() )
+				        << ". The solution holds that step's iterate, the last with a finite"
+				        << " residual";
+				newtonIterationCount = recorder.lastFiniteIteration() + 1;
+				throw std::runtime_error( message.str() );
+			}
 			newtonIterationCount = nonlinear->GetNumIterations();
 			newtonStoppedAtRoundOffValue = recorder.stoppedAtRoundOff;
 			newtonTargetValue = coldReference >= 0.0
