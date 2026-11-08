@@ -317,7 +317,7 @@ crossing `Psi = 0`, on every entry `F` reads at the edge. On a fixed boundary
 at `n = 8` the least positive `Psi` is above 1e-4, so MaNTA's 1e-8 steps
 cross nothing; a cut support always has a point close. **Past a table's end
 the table now continues** from its end value and slope, tapering flat over a
-tenth of its span (→ **M-TABLEDERIV-6**), so the end slope's weight is
+tenth of its span (→ **[M-360](MEASUREMENTS.md#m-360)**), so the end slope's weight is
 continuous across the end and the clamp's share of M-TABLEDERIV-2's step is
 gone; the gate's stays.
 
@@ -335,7 +335,7 @@ L∞, `k = 1…4`, at 0.4–1.6× `ψ`'s own error. Where `∂F/∂ψ` jumps (a 
 clamped inside the domain) the solution keeps its rate and the tangent drops
 to ~1.5. The taper makes `∂F/∂ψ` continuous and gives back part of that —
 a third of the clamp's error at `k = 3` — and only a linear continuation all
-of it, which a shipped machine case does not survive (M-TABLEDERIV-6). Near a
+of it, which a shipped machine case does not survive (M-360). Near a
 fold the error grows as `1/σ`. So a table that ends inside the plasma is the
 one thing in this list that costs the response its order; D1's tables in `ρ`
 over `[0, 1]` on a fixed boundary end at the axis and at `Γ`, not inside.

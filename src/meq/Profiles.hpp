@@ -107,7 +107,7 @@ namespace meq
 	 * from converging in 3 of 4 perturbed draws to 0 of 4, as did widths of
 	 * 0.2, 0.3, 0.5 and 1; 0.1 converges in 4 of 4 to the clamp's answer. The
 	 * widest that does, and so the most of the derivative's order a shipped
-	 * case allows (M-TABLEDERIV-6).
+	 * case allows (M-360).
 	 */
 	inline constexpr double tableContinuationWidth = 0.1;
 
@@ -397,7 +397,7 @@ namespace meq
 	 * dF/dpsi falls from f_e' to zero over w, a feature the mesh must resolve,
 	 * so the derivative's error past an end shrinks as w grows (and a tanh of
 	 * the same reach, with no curvature at the end, does no better). All of it
-	 * is M-TABLEDERIV-6. A solve
+	 * is M-360. A solve
 	 * that reads past a table is reported: GradShafranovSolver::
 	 * sourceTableReach() says how far, and the driver warns.
 	 *

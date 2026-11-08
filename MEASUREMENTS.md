@@ -23643,7 +23643,7 @@ past its discretisation error by `1 + (C/E₀)/δ`. The onset moves toward the
 fold as the mesh refines, because the eigenvalue converges faster than the
 solution does.
 
-### M-TABLEDERIV-6
+### M-360
 
 **A TABLE NOW CONTINUES PAST ITS ENDS FROM ITS END VALUE AND SLOPE AND TAPERS
 FLAT OVER A TENTH OF ITS SPAN. NO SHIPPED FIXED-BOUNDARY ANSWER MOVES ABOVE

@@ -2205,7 +2205,7 @@ amplitude-fixed formulation and was not.
 and **flattens within a tenth of the span** — not linearly all the way, since a
 linear extrapolation of a steep edge profile turns an overshoot into a runaway,
 measured to cost a shipped machine case its convergence
-(→ **[M-TABLEDERIV-6](MEASUREMENTS.md#m-tablederiv-6)**). But a table that STOPS
+(→ **[M-360](MEASUREMENTS.md#m-360)**). But a table that STOPS
 at `Ψ = 0` does not describe the same source as one that continues: past the
 end it reads MEQ's taper, not the profile, and the driver warns when a solution
 does. Under a clamp past the knots, which M-32 was measured with, the table
