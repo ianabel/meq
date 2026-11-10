@@ -5355,6 +5355,28 @@ namespace meq
 			 */
 			void setAxisFluxInitial( double psiAxis );
 
+			/**
+			 * WHERE THE NEXT SOLVE STARTS ITS TWO LOCATED POINTS: the X-point
+			 * unknown at ( @a xPointR, @a xPointZ ) where setXPointBoundary()
+			 * made it one, and the located axis's warm search at ( @a axisR,
+			 * @a axisZ ) when @a axisLocated -- what axisR(), axisZ(),
+			 * axisWasLocated(), xPointR() and xPointZ() read after a solve.
+			 *
+			 * **A REFUSED SOLVE LEAVES BOTH WHERE IT GAVE UP**, and the next
+			 * solve continues from them, which is right for a re-solve of one
+			 * problem and wrong for a caller restarting from an earlier
+			 * admitted state with setInitialState(): its field is the admitted
+			 * one and its X-point and axis would be the refused trial's. The
+			 * q-driven loop re-evaluates its accepted point that way after every
+			 * refused trial (meq::SafetyFactorEquilibrium::evaluate()); on
+			 * QDrivenFreeEdge's diverted box in single the refused trial's
+			 * X-point started the re-evaluation 0.1 away in its own row and it
+			 * did not converge (MEASUREMENTS.md M-CA-5). The setXPointBoundary()
+			 * seed the relocation cap measures against is not touched.
+			 */
+			void setLocatedPointsInitial( double xPointR, double xPointZ, double axisR, double axisZ,
+			                              bool axisLocated );
+
 			/// The converged `psi_bnd`. Zero unless setBoundaryFluxPoint() was
 			/// called. Valid after solve().
 			///

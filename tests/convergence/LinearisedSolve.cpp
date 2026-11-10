@@ -38,6 +38,7 @@
 #include "meq/Profiles.hpp"
 #include "meq/Source.hpp"
 #include "convergence/ConvergenceHarness.hpp"
+#include "convergence/RoundOffFloor.hpp"
 #include "unit/DeviceKernels.hpp"
 
 /*
@@ -585,6 +586,8 @@ namespace
 			double h, psiL2, psiMax, dL2, dMax, qL2, qMax, axis;
 			/// psi_h's own flux errors, against lambda grad phi/R.
 			double solutionQL2 = 0.0, solutionQMax = 0.0;
+			/// The tangent's exact fields' own sizes, phi's and grad phi/R's.
+			double sizeL2 = 0.0, sizeMax = 0.0, sizeQL2 = 0.0, sizeQMax = 0.0;
 		};
 		std::vector<Row> rows;
 		for ( int cells : meshes )
@@ -610,6 +613,15 @@ namespace
 			row.qL2 = dq.ComputeL2Error( q, irs.data() );
 			row.qMax = dq.ComputeMaxError( q, irs.data() );
 			row.axis = std::abs( dAxis - 1.0 );
+			{
+				mfem::GridFunction zero( &s->solver->potentialSpace() ), zeroFlux( &s->solver->fluxSpace() );
+				zero = 0.0;
+				zeroFlux = 0.0;
+				row.sizeL2 = zero.ComputeL2Error( phi, irs.data() );
+				row.sizeMax = zero.ComputeMaxError( phi, irs.data() );
+				row.sizeQL2 = zeroFlux.ComputeL2Error( q, irs.data() );
+				row.sizeQMax = zeroFlux.ComputeMaxError( q, irs.data() );
+			}
 			mfem::GridFunction qh( &s->solver->fluxSpace() );
 			for ( int i = 0; i < fluxSize; ++i )
 				qh( i ) = -s->solver->state()( i );
@@ -664,7 +676,15 @@ namespace
 			 * tangent, refined against the same residual, can be no better.
 			 * It holds on every pair in double (M-378).
 			 */
-			auto check = [ & ]( char const *name, double Row::*tangentField, double Row::*solutionField )
+			/*
+			 * AND NOT WHERE THE TANGENT ITSELF IS AT THE FORMAT'S FLOOR: an
+			 * error under meq::tests::roundOffFloor() of its exact field's size
+			 * is the format's, and in single the finest pair at k = 2 reads it
+			 * there -- 1.4e-5 or 1.8e-5 in d psi L2 by the MKL and OpenMP
+			 * draw, on main's axis row as on this one (M-CA-5).
+			 */
+			auto check = [ & ]( char const *name, double Row::*tangentField, double Row::*solutionField,
+			                    double Row::*sizeField )
 			{
 				double const solutionRate = rate( rows[ i - 1 ].*solutionField, rows[ i ].*solutionField, ratio );
 				if ( solutionRate < wanted )
@@ -673,15 +693,22 @@ namespace
 					             order, rows[ i ].h, name, solutionRate );
 					return;
 				}
+				double const floor = meq::tests::roundOffFloor( rows[ i ].*sizeField );
+				if ( rows[ i ].*tangentField < floor )
+				{
+					std::printf( "    k = %d, h = %.4f: %s not asserted -- %.2e is under the format's floor %.2e\n",
+					             order, rows[ i ].h, name, rows[ i ].*tangentField, floor );
+					return;
+				}
 				double const r = rate( rows[ i - 1 ].*tangentField, rows[ i ].*tangentField, ratio );
 				BOOST_TEST( r >= wanted, "k = " << order << ": " << name << " at " << r );
 			};
-			check( "d psi L2", &Row::dL2, &Row::psiL2 );
-			check( "d q L2", &Row::qL2, &Row::solutionQL2 );
+			check( "d psi L2", &Row::dL2, &Row::psiL2, &Row::sizeL2 );
+			check( "d q L2", &Row::qL2, &Row::solutionQL2, &Row::sizeQL2 );
 			if ( i >= 2 )
 			{
-				check( "d psi max", &Row::dMax, &Row::psiMax );
-				check( "d q max", &Row::qMax, &Row::solutionQMax );
+				check( "d psi max", &Row::dMax, &Row::psiMax, &Row::sizeMax );
+				check( "d q max", &Row::qMax, &Row::solutionQMax, &Row::sizeQMax );
 			}
 		}
 	}

@@ -296,6 +296,16 @@ namespace meq
 		warmExterior = solver.exteriorCoefficients();
 		warmBoundary = solver.psiBoundary();
 		warmAxis = solver.psiAxis();
+		warmPointsFromSolver();
+	}
+
+	void SafetyFactorEquilibrium::warmPointsFromSolver()
+	{
+		warmXPointR = solver.xPointR();
+		warmXPointZ = solver.xPointZ();
+		warmAxisR = solver.axisR();
+		warmAxisZ = solver.axisZ();
+		warmAxisLocated = solver.axisWasLocated();
 	}
 
 	bool SafetyFactorEquilibrium::evaluate( ToroidalFieldSpline const &spline, SafetyFactorEvaluation &out )
@@ -315,6 +325,10 @@ namespace meq
 				// not the warm state's (M-406).
 				if ( warmAxis != 0.0 )
 					solver.setAxisFluxInitial( warmAxis );
+				// And where its X-point and axis are: a refused trial leaves
+				// both where it gave up (M-CA-5).
+				solver.setLocatedPointsInitial( warmXPointR, warmXPointZ, warmAxisR, warmAxisZ,
+				                                warmAxisLocated );
 			}
 			if ( options.solve )
 				options.solve();
@@ -337,6 +351,7 @@ namespace meq
 		warmExterior = solver.exteriorCoefficients();
 		warmBoundary = solver.psiBoundary();
 		warmAxis = solver.psiAxis();
+		warmPointsFromSolver();
 		admitted = warm;
 		admittedValues = spline.values();
 		return true;

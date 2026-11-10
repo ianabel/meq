@@ -4975,6 +4975,19 @@ namespace
 		psiAxisValue = psiAxis;
 	}
 
+	void GradShafranovSolver::setLocatedPointsInitial( double xPointR, double xPointZ, double axisR,
+	                                                   double axisZ, bool axisLocated )
+	{
+		if ( xPointIsUnknown && std::isfinite( xPointR ) && std::isfinite( xPointZ ) && xPointR > 0.0 )
+		{
+			xPointRValue = xPointR;
+			xPointZValue = xPointZ;
+		}
+		axisLocatedValue = axisLocated && std::isfinite( axisR ) && std::isfinite( axisZ );
+		axisRValue = axisLocatedValue ? axisR : 0.0;
+		axisZValue = axisLocatedValue ? axisZ : 0.0;
+	}
+
 	void GradShafranovSolver::setLimiterSurface( int attribute )
 	{
 		if ( attribute <= 0 )

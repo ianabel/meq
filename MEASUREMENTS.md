@@ -27581,3 +27581,49 @@ box, k = 2, the converged state, single:
 
 psi~_h's value at its root sits 1.2e-3 above both other readings, and its
 gradient there is 40 to 75 times psi~*'s.
+
+### M-CA-5
+
+**TWO SINGLE REDS FROM d695c6f: A REFUSED TRIAL'S X-POINT STARTED THE
+RE-EVALUATION OF THE ACCEPTED POINT, AND A TANGENT RATE READ AT THE FORMAT'S
+FLOOR.** Single builds of `067ccaa`, `d695c6f` and the branch;
+`MKL_NUM_THREADS` and `OMP_NUM_THREADS` as given.
+
+| | 067ccaa | d695c6f |
+|---|---|---|
+| LinearisedSolve `theBorderedTangentConvergesAtDegreeTwo` | pass | d psi L2 rate 2.60 at h = 0.025 |
+| QDrivenFreeEdge `theDivertedLoopRecoversItsField` | pass | the accepted point no longer evaluates |
+
+Each piece of d695c6f switched off alone on the branch (temporary
+environment toggles, not committed), MKL 1, OMP 4:
+
+| switched off | the tangent case | the diverted loop |
+|---|---|---|
+| nothing | red | red |
+| AxisRow::Adaptive (PositionDropped, main's row) | pass | pass |
+| the straight-line continuation past Psi = 1 | red | pass |
+| the envelope's conductor gradients | red | red |
+
+**The tangent case is a coin toss in single on either row.** d psi L2 at
+h = 0.025, the finest pair:
+
+| MKL, OMP | 1, 1 | 2, 4 | 4, 2 |
+|---|---|---|---|
+| the adaptive row | 1.830e-5 | 1.828e-5 | 1.829e-5 |
+| main's row | 1.388e-5 | 1.837e-5 | 1.393e-5 |
+
+Both solves end at the format's floor (field residual 7.5e-8, four steps
+either way) and the tangent's error moves 30% with the draw: 1.8e-5 is
+under `meq::tests::roundOffFloor()` of phi's size, 1.20e-4. The case now
+asserts a pair's rate only where the tangent's error is above that floor;
+in double the floor is 1e-13 and every pair is asserted as before.
+
+**The diverted loop: the re-evaluation started from the refused trial's
+X-point.** After a refused trial the loop re-solves its accepted point from
+the last admitted state; the field, the exterior modes and both labels were
+restored, the X-point unknown and the located axis's seed were not. Each of
+the failing re-solves opened with the X-point row at 3e-2 to 1e-1 and the
+psi_bnd row at 0.17 to 0.33, the field at 3.7e-7. Restored with the warm
+state (`GradShafranovSolver::setLocatedPointsInitial()`), the loop
+converges in 4 Gauss-Newton iterations with 1 refusal and recovers g^2 to
+4.5e-5 at the knots, on MKL, OMP = 1, 4; 2, 4; 4, 2 and 1, 1 alike.

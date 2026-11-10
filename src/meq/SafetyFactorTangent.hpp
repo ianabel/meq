@@ -176,6 +176,12 @@ namespace meq
 			/// now -- a solve made before the loop, at any g.
 			void warmFromSolver();
 
+		private:
+			/// The solver's X-point and located axis, into the warm state.
+			void warmPointsFromSolver();
+
+		public:
+
 			/// Why the last refused evaluate() was refused: the exception the
 			/// solve or the extraction threw. Empty before any refusal.
 			std::string const &refusal() const { return lastRefusal; }
@@ -234,6 +240,10 @@ namespace meq
 			std::vector<double> warmExterior;
 			double warmBoundary = 0.0;
 			double warmAxis = 0.0;
+			/// Where the warm state's X-point and located axis are, restored
+			/// with it (GradShafranovSolver::setLocatedPointsInitial()).
+			double warmXPointR = 0.0, warmXPointZ = 0.0, warmAxisR = 0.0, warmAxisZ = 0.0;
+			bool warmAxisLocated = false;
 			mfem::Vector admitted;
 			std::vector<double> admittedValues;
 			std::vector<double> lastAxisDerivative;
