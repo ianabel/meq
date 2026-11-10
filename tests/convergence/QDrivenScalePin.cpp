@@ -193,9 +193,16 @@ BOOST_AUTO_TEST_CASE( theThreePinsReturnOneEquilibrium )
 			"re-solved under " << pin << " -- the value the base equilibrium reads -- "
 			"psi_h is " << psiApart << " of its peak from the base. The pins pose "
 			"different problems: the misfit reaches the pin row through more than the "
-			"scale's near-null direction (meq::SafetyFactorSystem)" );
+			"scale's near-null direction (meq::SafetyFactorSystem)"
+			<< ( std::numeric_limits<mfem::real_t>::epsilon() > 1.0e-10
+			     ? ". In single psi_h lands 5.7e-7 to 2.8e-6 apart over nine draws of gg' at 1 + s, "
+			       "|s| from 1e-14 to 3e-13 (MEASUREMENTS.md M-IS-4)" : "" ) );
 		BOOST_TEST( gApart < bound, "g^2 at the knots is " << gApart << " apart under "
-			<< pin << ", against " << bound );
+			<< pin << ", against " << bound << ( std::numeric_limits<mfem::real_t>::epsilon() > 1.0e-10
+			? " (in single a deliberate red: over nine draws of gg' scaled by 1 + s, |s| from 1e-14 "
+			  "to 3e-13, g^2 lands 2.3e-8 to 5.4e-6 apart, 45 eps at worst, against the differenced "
+			  "Jacobian's 4e-6 to 1e-4 -- the evaluation's own floor, which 20 eps does not hold; "
+			  "MEASUREMENTS.md M-IS-4)" : "" ) );
 		answers.push_back( again );
 	}
 

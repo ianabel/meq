@@ -14996,6 +14996,8 @@ namespace
 		 */
 		mfem::Array<int> constraintFluxDofs;
 		mfem::Vector constraintFluxRow;
+		// AxisRow::Adaptive's switch: set once this solve takes a full step.
+		bool envelopeEngaged = axisRowChoice == AxisRow::WithEnvelope;
 
 		/*
 		 * THE CONSTRAINT POINT: psi_h THERE, AND WHAT THE BORDER ROW NEEDS.
@@ -15126,17 +15128,6 @@ namespace
 				 * carries several of those.
 				 */
 				if ( conductorFieldSet != nullptr )
-					return false;
-
-				/*
-				 * AND THE ENVELOPE ROW, FOR A SHARPER REASON: it differences
-				 * grad q_h at the root and reads the axis element's FLUX dofs
-				 * on the host to do it, so taking this route under it would
-				 * move one read of the iterate and leave the other. It is off
-				 * by default -- AxisRow::PositionDropped -- and a run that
-				 * asks for it keeps the host route whole.
-				 */
-				if ( axisRowChoice == AxisRow::WithEnvelope )
 					return false;
 
 				// ONE BUILD FOR BOTH CONSTRAINTS. The M-226 argument and the
@@ -15722,7 +15713,7 @@ namespace
 			 * and GradShafranovSolver::axisRowCarriesEnvelopeTerm is what it
 			 * reads to tell a row that carries this from one that does not.
 			 */
-			if ( axisRowChoice == AxisRow::WithEnvelope )
+			if ( axisRowChoice != AxisRow::PositionDropped )
 			{
 				constraintFluxDofs.SetSize( 0 );
 				constraintFluxRow.SetSize( 0 );
@@ -15740,16 +15731,6 @@ namespace
 				mfem::DenseMatrix potentialGrad( fe->GetDof(), dim );
 				fe->CalcPhysDShape( envelopeScratch, potentialGrad );
 
-				mfem::Vector gradPsi( dim );
-				gradPsi = 0.0;
-				for ( int j = 0; j < dofs.Size() && j < fe->GetDof(); ++j )
-				{
-					double const coefficient =
-						state( blockOffsets[ 1 ] + dofs[ j ] );
-					for ( int d = 0; d < dim; ++d )
-						gradPsi( d ) += coefficient*potentialGrad( j, d );
-				}
-
 				mfem::FiniteElement const *fluxFe =
 					fluxFes->GetFE( best.element );
 				mfem::Array<int> fluxScalarDofs;
@@ -15758,23 +15739,105 @@ namespace
 				mfem::DenseMatrix fluxGrad( fluxFe->GetDof(), dim );
 				fluxFe->CalcPhysDShape( envelopeScratch, fluxGrad );
 
-				// grad q, NOT grad( -q ). The minus is DarcyForm's.
-				mfem::DenseMatrix gradQ( dim, dim );
-				gradQ = 0.0;
-				for ( int j = 0; j < fluxScalarDofs.Size(); ++j )
-					for ( int d = 0; d < dim; ++d )
+				/*
+				 * grad psi_h AND grad q_h AT THE ROOT AS ONE GATHER: a single
+				 * meq::LinearBlocks block of six rows over the axis element's
+				 * potential and flux dofs, applied where the iterate is -- on
+				 * the device when it is resident there, so the envelope row
+				 * reads no iterate on the host (M-IS-1). grad q, NOT
+				 * grad( -q ): the minus is DarcyForm's and sits in the
+				 * weights. DofToVDof rather than GetElementVDofs, so the layout
+				 * is asked for rather than assumed: a space's ordering is its
+				 * own and byNODES against byVDIM would silently transpose the
+				 * components.
+				 */
+				int const potentialCount = std::min( dofs.Size(), fe->GetDof() );
+				int const fluxCount = fluxScalarDofs.Size();
+				int const columns = potentialCount + dim*fluxCount;
+				LinearBlocks gradients;
+				gradients.count = 1;
+				gradients.outOffset.SetSize( 2 );
+				gradients.outOffset[ 0 ] = 0;
+				gradients.outOffset[ 1 ] = 6;
+				gradients.inOffset.SetSize( 2 );
+				gradients.inOffset[ 0 ] = 0;
+				gradients.inOffset[ 1 ] = columns;
+				gradients.knownOffset.SetSize( 2 );
+				gradients.knownOffset = 0;
+				gradients.matrixOffset.SetSize( 2 );
+				gradients.matrixOffset[ 0 ] = 0;
+				gradients.matrixOffset[ 1 ] = 6*columns;
+				gradients.outIndex.SetSize( 6 );
+				for ( int r = 0; r < 6; ++r )
+					gradients.outIndex[ r ] = r;
+				gradients.inIndex.SetSize( columns );
+				gradients.matrix.SetSize( 6*columns );
+				gradients.matrix = 0.0;
+				for ( int c = 0; c < potentialCount; ++c )
+				{
+					gradients.inIndex[ c ] = blockOffsets[ 1 ] + dofs[ c ];
+					gradients.matrix( 0*columns + c ) = static_cast<mfem::real_t>( potentialGrad( c, 0 ) );
+					gradients.matrix( 1*columns + c ) = static_cast<mfem::real_t>( potentialGrad( c, 1 ) );
+				}
+				for ( int d = 0; d < dim; ++d )
+					for ( int jj = 0; jj < fluxCount; ++jj )
 					{
-						// DofToVDof rather than GetElementVDofs, so the layout
-						// is asked for rather than assumed: a space's ordering
-						// is its own and byNODES against byVDIM would silently
-						// transpose the components.
-						double const coefficient =
-							-state( blockOffsets[ 0 ]
-							        + fluxFes->DofToVDof( fluxScalarDofs[ j ],
-							                              d ) );
-						for ( int i = 0; i < dim; ++i )
-							gradQ( d, i ) += coefficient*fluxGrad( j, i );
+						int const c = potentialCount + d*fluxCount + jj;
+						gradients.inIndex[ c ] = blockOffsets[ 0 ]
+						                         + fluxFes->DofToVDof( fluxScalarDofs[ jj ], d );
+						// Rows 2 + 2d and 3 + 2d: d q_d/dR and d q_d/dz.
+						gradients.matrix( ( 2 + 2*d )*columns + c ) =
+							static_cast<mfem::real_t>( -fluxGrad( jj, 0 ) );
+						gradients.matrix( ( 3 + 2*d )*columns + c ) =
+							static_cast<mfem::real_t>( -fluxGrad( jj, 1 ) );
 					}
+				mfem::Vector gathered( 6 );
+				gathered.UseDevice( true );
+				bool const onDevice = iterateIsResident( state )
+				                      && applyLinearBlocksOnDevice( gradients, state, nullptr, state.Size(),
+				                                                    gathered, 0 );
+				if ( !onDevice )
+					applyLinearBlocks( gradients, state, nullptr, state.Size(), gathered, 0 );
+				mfem::real_t const *g = gathered.HostRead();
+				mfem::Vector gradPsi( dim );
+				gradPsi( 0 ) = g[ 0 ];
+				gradPsi( 1 ) = g[ 1 ];
+				mfem::DenseMatrix gradQ( dim, dim );
+				gradQ( 0, 0 ) = g[ 2 ];
+				gradQ( 0, 1 ) = g[ 3 ];
+				gradQ( 1, 0 ) = g[ 4 ];
+				gradQ( 1, 1 ) = g[ 5 ];
+
+				/*
+				 * AND THE CONDUCTORS' HALF OF BOTH GRADIENTS. The located axis
+				 * is a zero of the TOTAL q, q_h + q_c, and psi_ax is the total
+				 * flux there, so d( x* )/du is ( grad( q_h + q_c ) )^-1 and the
+				 * envelope term's gradient is grad( psi_h + psi_c ). Neither
+				 * conductor term depends on the unknown -- they enter w, not
+				 * the row's shape. grad q_c centrally differenced, as the
+				 * q-driven tangent's axis root takes it. Without them the row
+				 * describes a different point from the one located: on
+				 * machine-f-diiid-filament the support sweeps took 13, 7 and 5
+				 * steps against 7, 3 and 2 (M-IS-1).
+				 */
+				if ( conductorFieldSet != nullptr )
+				{
+					double const radius = best.radius, z = best.z;
+					double dR = 0.0, dZ = 0.0;
+					conductorFieldSet->gradPsi( radius, z, dR, dZ );
+					gradPsi( 0 ) += dR;
+					gradPsi( 1 ) += dZ;
+					double const step = 1.0e-6*std::max( 1.0, std::abs( radius ) );
+					double aR = 0.0, aZ = 0.0, bR = 0.0, bZ = 0.0;
+					conductorFieldSet->flux( radius + step, z, aR, aZ );
+					conductorFieldSet->flux( radius - step, z, bR, bZ );
+					gradQ( 0, 0 ) += ( aR - bR )/( 2.0*step );
+					gradQ( 1, 0 ) += ( aZ - bZ )/( 2.0*step );
+					conductorFieldSet->flux( radius, z + step, aR, aZ );
+					conductorFieldSet->flux( radius, z - step, bR, bZ );
+					gradQ( 0, 1 ) += ( aR - bR )/( 2.0*step );
+					gradQ( 1, 1 ) += ( aZ - bZ )/( 2.0*step );
+				}
 
 				/*
 				 * THE DEGENERATE AXIS IS SKIPPED RATHER THAN APPROXIMATED. A
@@ -17638,25 +17701,14 @@ namespace
 				 *
 				 *   grad psi_h( x* )^T ( grad q_h )^-1 ( flux shape at x* ).
 				 *
-				 * EVERY FACTOR IS ALREADY ASSEMBLED -- xFluxJacobian is grad q_h
-				 * and xFluxShape is dq_h/du, both built for XP-3's own rows -- so
-				 * writing it is one 2x2 solve and a dot product. **WHOEVER
-				 * WRITES IT MUST ALSO FLIP axisRowCarriesEnvelopeTerm IN THE
-				 * HEADER**, which is what lets
-				 * tests/convergence/BorderJacobian.cpp tell a row that carries
-				 * the term from one that does not, and so what lets the
-				 * correction be verified rather than believed.
-				 *
-				 * IT IS NOT WRITTEN, AND DELIBERATELY SO UNTIL IT IS MEASURED.
-				 * A Jacobian error is invisible to an error norm, which is this
-				 * tree's oldest lesson, so the only thing it can cost is the
-				 * observed order -- and XP-3 reads 1.664 against XP-2's 1.667
-				 * with three candidate causes already listed in CLAUDE_FB.md.
-				 * This is a fourth. Adding a term to the Jacobian also moves
-				 * which branch a marginal case selects, which M-26 measures at
-				 * 9.4% in max psi_h, so it wants the border-Jacobian-against-
-				 * difference case that does not yet exist before it wants a
-				 * patch.
+				 * It is written (locateAxisPoint(), AxisRow), and under the
+				 * default AxisRow::Adaptive it joins the row once a full step
+				 * has cut the merit tenfold. Without it the constraint
+				 * converges linearly, 0.09 to 0.13 a step on a sharp gg'
+				 * near the axis; from the first step it broke machine-c-mast,
+				 * where it is exact but the iterate is far (M-IS-1). The
+				 * psi_ax values the 43 examples report do not move in any
+				 * printed digit, so no branch moved with it.
 				 *
 				 * -e_j is the special case where x* lands on a node.
 				 */
@@ -17680,7 +17732,7 @@ namespace
 				 * cannot be inverted; the row is then exactly what it was before
 				 * the term existed.
 				 */
-				int const extra = constraintFluxDofs.Size();
+				int const extra = envelopeEngaged ? constraintFluxDofs.Size() : 0;
 				borderDofs.SetSize( m + extra );
 				border.SetSize( m + extra );
 				for ( int i = 0; i < m; ++i )
@@ -19814,6 +19866,8 @@ namespace
 					borderStepHistory.back().damping = damping;
 					borderStepHistory.back().trials = trial + 1;
 					borderStepHistory.back().armijo = true;
+					if ( axisRowChoice == AxisRow::Adaptive && damping == 1.0 && trialNorm <= 0.1*norm )
+						envelopeEngaged = true;
 				}
 
 				// WHICH RUNG COMES NEXT, decided by HOW this one failed rather

@@ -8,6 +8,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <limits>
 #include <vector>
 
 /*
@@ -440,12 +441,29 @@ namespace meq
 	 * a limiter (M-409). It is a POD profile -- meq::ProfileKind::EndPieceSpline,
 	 * the same expression in SourceView's evaluateProfile() -- so a source
 	 * holding it keeps the device routes.
+	 *
+	 * PAST @ref rightLimit -- the magnetic axis, Psi = 1, for the source's
+	 * gg' -- it is the end piece's tangent line there: value and slope
+	 * continuous, curvature zero. Psi > 1 is only a located axis's
+	 * overshoot, which the function does not define, and the end piece's
+	 * cubic grows there with the innermost knot's third difference: on
+	 * InnerSolveStall's spline it made the bordered Newton's trials orders
+	 * worse than its model and the solve stalled. A table's taper, flat
+	 * within a tenth of the span, curves as sharply and stalls it too
+	 * (M-IS-1).
 	 */
 	class EndPieceSplineProfile : public SplineProfile
 	{
 		public:
 			/// As SplineProfile's: at least two knots, strictly increasing.
-			explicit EndPieceSplineProfile( std::vector<Knot> data );
+			/// @a rightLimitIn, at or past the last knot, is where the end
+			/// piece gives way to its tangent line; infinity carries it on
+			/// forever.
+			explicit EndPieceSplineProfile( std::vector<Knot> data,
+			                                double rightLimitIn = std::numeric_limits<double>::infinity() );
+
+			/// Where the right end piece gives way to the taper.
+			double rightLimit() const { return rightLimitValue; }
 
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
@@ -453,6 +471,11 @@ namespace meq
 
 			/// Nothing: the end pieces are the function, not a continuation.
 			void tableReach( double low, double high, TableReach &out ) const override;
+
+		private:
+			double rightLimitValue;
+			/// The right end piece's value, slope and curvature at @a psi.
+			void rightPiece( double psi, double &value, double &slope, double &curvature ) const;
 	};
 
 	/**

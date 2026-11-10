@@ -27204,3 +27204,189 @@ the source terms' host loops) and the device route:
   `1 +- 3e-14` reads 4.2e-6 to 1.1e-4 on the scale pin. In single the loop
   sits on its noise floor (M-405), and which ulps the double gg' rounds to
   picks the sample.
+
+### M-IS-1
+
+**INNERSOLVESTALL'S CRAWL HAS TWO MECHANISMS. PAST THE AXIS, gg' FOLLOWED THE
+STEEP END CUBIC; AND THE AXIS ROW DROPPED ITS ENVELOPE TERM. WITH BOTH FIXED IT
+CONVERGES IN 9 STEPS, AND limited-tokamak WITHOUT ITS CURRENT BORDER CONVERGES
+IN 24 PLAIN NEWTON STEPS INSTEAD OF 204 ON THE PICARD RUNG.** Branch
+`inner-stall` off `067ccaa`; `builds/inner-stall` (double) and
+`builds/inner-stall-cuda` (single); `MKL_NUM_THREADS=1`.
+
+**Not a fold.** Walking the innermost knot from 1.0 to 1.0048 in steps down to
+2e-6, the solution's `|dx|/dlambda` stays between 10 and 31, smooth. But on
+main each step took more Newton iterations (4 at 1.00025, 8 at 1.002, 14 at
+1.0048), and a step of 1e-5 from a converged neighbour was refused. The
+stalled iterate at 1.003 is 7.1e-2 from the answer, against 3.3e-2 for the
+start: a point of small residual elsewhere. From a blend of the start and the
+answer, Newton converges for t >= 0.75 and not for t <= 0.5.
+
+**Past the axis.** The located axis's overshoot reads gg' at Psi > 1, where
+`EndPieceSplineProfile` carried the end interval's cubic, steep with the
+innermost knot's spacing. Its trials ran orders above the linear model:
+0.13 at the full step from a residual of 7.6e-5. Continued past Psi = 1 as the
+end piece's tangent line, the warm Newton converges, in 15 steps. Two other
+continuations were tried:
+
+| continuation | InnerSolveStall |
+|---|---|
+| the end cubic (main) | 60, no |
+| a table's taper, flat within 0.1 of the span | 60, no |
+| the tangent line | **15** |
+
+**The axis row.** `AxisRow::PositionDropped` leaves the constraint converging
+linearly. At 1.0045 on the path, from a step of 1e-6, the history read 1.9e-3,
+1.4e-3, 4.2e-4, 3.3e-5, 2.1e-7, 3.3e-8 and on at 0.09 a step, 10 iterations.
+With the envelope row it was quadratic, 5 iterations. With the tangent line,
+the axis component of InnerSolveStall's tail contracts 0.13 a step:
+6.3e-6, 6.2e-7, 8.1e-8, 1.1e-8, 1.4e-9. `AxisRow::Adaptive` carries the
+envelope once a full step has cut the residual tenfold, and gives 9 steps. The
+envelope from the first step gives 9 too, but it breaks machine-c-mast (exit
+2, in both OMP draws, where the dropped and adaptive rows converge).
+
+**The envelope missed the conductors.** The located axis is a zero of the
+total q, so `w = ( grad( q_h + q_c ) )^-T grad( psi_h + psi_c )`. Without the
+conductors' half, machine-f-diiid-filament's support sweeps took 13, 7 and 5
+steps, against 7, 3 and 2. With it: 6, 3, 2. The envelope's gradients are now
+one `LinearBlocks` gather, applied on the device when the iterate is
+resident, so the device axis route no longer refuses it.
+
+**limited-tokamak without `PlasmaCurrent`.** On main the plain bordered Newton
+stalls, and the Picard-then-Newton rung converges in 204 steps, 183 of them
+crawling. The tangent line alone leaves it there. With the adaptive row it is
+24 plain Newton steps, no crawl, and psi_ax 9.481113e-02 as before.
+
+**The 43 shipped examples** through meq and meq-run (OMP 2): main against the
+branch, total Newton steps over every support sweep.
+
+| | main | branch |
+|---|---|---|
+| psi_ax, every printed digit | | identical in every case |
+| exit codes | | identical in every case |
+| machine-a-testtokamak, -shaped | 17, 17 | 14, 15 |
+| machine-c-mast | 31 | 28 |
+| machine-d-tcv-shaped | 244, retry rung, crawl 37 | 214, retry rung, crawl 45 |
+| machine-e-diamagnetic, -shaped | 20, 19 | 17, 17 |
+| machine-f-diiid, -filament, -shaped | 12 | 11 |
+| machine-g-mastu | 20 | 19 |
+| every other case | | the same |
+
+machine-b-ffprime(-shaped), machine-c-mast-shaped, machine-d-tcv and
+machine-g-mastu-shaped exit 2 on both (`TODO`).
+
+### M-IS-2
+
+**THE SHAPE DERIVATIVE'S PER-NODE SUMS RUN AS A KERNEL.** `shapeEntry()`
+(`SafetyFactorShapeKernel.hpp`, MFEM_HOST_DEVICE) is one ( surface, direction )
+entry: that surface's nodes summed in order, in double. The host loop and the
+kernel (`SafetyFactorShapeDevice.cpp`, compiled without FMA contraction) both
+call it. `SafetyFactorShapeDevice_<arm>` differentiates one admitted state on
+the host twice and then on the device route:
+
+| build | arm | max \|J_device - J_host\|/max \|J\| |
+|---|---|---|
+| double, host only | debug | 0 |
+| single, CUDA | debug | 0 |
+| single, CUDA | cuda | 0 |
+
+### M-IS-3
+
+**theShapeDerivativeCarriesTheConductors READ THE REFERENCE'S FLOOR, NOT THE
+DERIVATIVE'S ERROR.** `QDrivenFreeEdge`, limited box, double, the shape
+derivative against central differences of the extraction:
+
+| tracer tolerance | 1e-5 | 3e-6 | 1e-6 | 3e-7 | 1e-7 |
+|---|---|---|---|---|---|
+| 1e-12 (default), limited | 1.4e-7 | 1.3e-8 | 4.4e-9 | 4.5e-9 | 4.9e-8 |
+| 1e-12, with a filament | 1.3e-7 | 1.1e-8 | 8.7e-9 | 4.7e-8 | 1.2e-8 |
+| 1e-15, limited | 1.4e-7 | 1.2e-8 | **1.4e-9** | 3.1e-9 | 8.2e-9 |
+| 1e-15, with a filament | 1.3e-7 | 1.1e-8 | **1.3e-9** | 1.5e-9 | 8.4e-9 |
+
+The difference is `c s^2 + n/s`. At the tracer's default 1e-12 the noise `n`
+puts the best step at 4e-9 to 1.4e-8 (main read 1.43e-8), straddling the
+case's 1e-8. Richardson extrapolation does not lift it: a perturbed root
+crossing an element face, where grad psi~ jumps, puts an O( s ) kink in
+`D( s )`. At 1e-12, Richardson read 1.4e-5, 2.0e-6, 6.2e-10 and 6.6e-9 at
+steps 1e-4 to 1e-6, and on the diverted box no better than the plain
+difference. The reference is now traced at 1e-15
+(`SafetyFactorEquilibrium::Options::tracerTolerance`), and the bound stays
+1e-8.
+
+### M-IS-4
+
+**QDrivenScalePin's THREE PINS IN SINGLE, UNDER THE SHAPE DERIVATIVE, SAMPLE A
+FLOOR UP TO 45 eps.** `theThreePinsReturnOneEquilibrium`, single, gg' scaled
+by `1 + s`, the largest of the three pins' distances from the base:
+
+| s | psi_h apart | g^2 apart |
+|---|---|---|
+| 0 | 1.1e-6 | 8.7e-7 |
+| +1e-14 | 1.0e-6 | 9.8e-7 |
+| -1e-14 | 1.2e-6 | 9.6e-7 |
+| +3e-14 | 1.2e-6 | 2.8e-7 |
+| -3e-14 | 1.0e-6 | 8.5e-7 |
+| +1e-13 | **2.8e-6** | **5.4e-6** |
+| -1e-13 | 1.0e-6 | 9.8e-7 |
+| +3e-13 | 1.0e-6 | 1.1e-6 |
+| -3e-13 | 9.0e-7 | 6.4e-7 |
+
+Over all nine draws and the three pins, psi_h is 5.7e-7 to 2.8e-6 apart and
+g^2 2.3e-8 to 5.4e-6, 45 eps at worst, against the bound's 20 eps (2.4e-6).
+Under the differenced Jacobian the same draws read 4e-6 to 1e-4 (M-409). The
+case stays a deliberate single red at 20 eps.
+
+### M-IS-5
+
+**THE LIMITED BOX'S INNER PROBLEM IS TWO-VALUED: THE AXIS IS LOCATED AS A ROOT
+OF THE DISCONTINUOUS q_h, AND NEAR A FACE TWO ELEMENTS' ROOTS ARE TWO
+EQUILIBRIA. NO GLOBALISATION MAKES IT ROBUST.** `QDrivenConsistency`'s limited
+box, single, on the branch.
+
+**The draws**, gg' scaled by `1 + s` for s = +-1e-14 and +-3e-14:
+
+| inner axis row | passes | level-1 factor |
+|---|---|---|
+| dropped | 3 of 4 | 3.9 to 465 |
+| adaptive | 0 of 4 | exits 2 at level 0 |
+
+**Where the trials fail.** The refused trials are inner solves from far
+outer steps, at a field residual near 0.7. There, when every trial fails
+Armijo, the bordered Newton's least-bad fallback takes a step that raises the
+merit: 0.68, then 7.4, the located axis jumping to another root of q_h. The
+iteration wanders to its cap.
+
+**Refusing a merit-raising fallback, measured and withdrawn.** It breaks
+HighBetaConvergence (the stall test's decoupled control stops crawling),
+LinearisedSolve and its debug arm, FreeBoundaryCoupling, DriverAcceptance
+(machine-d-tcv-shaped's retry rung exits 2) and the double limited box. Those
+solves walk out of their basin through fallback steps.
+
+**Accepting a fallback up to twice the merit**, together with an outer trust
+radius, halved below a refused trial's size and doubled by a full step at the
+cap: those suites pass again, but the double limited box then hits the q
+loop's iteration cap. Its removable residual alternates between 2.3e-4 and
+5.9e-5.
+
+**Retrying a refused solve from the nearest earlier admitted state** did not
+change the single draws.
+
+**The trace that names it.** Single, every evaluation's psi_ax and q at the
+innermost surface. At g^2 values within 1e-5 of one another the inner solve
+lands either on psi_ax = 0.19985, q0 = 0.25314 or on psi_ax = 0.20044,
+q0 = 0.25138. The warm start decides which, and some solves take 9 to 21
+iterations to cross. Re-solving the accepted point from the noise probe's
+start crosses between them, so the loop measures a noise floor of 2.5e-2
+and stalls at a removable 2.3e-2. This is M-391's located-axis ambiguity, in
+the solve rather than the tangent: q_h is discontinuous across faces, so on
+an axis near one each element's root is an axis, and psi_ax's constraint
+closes on either.
+
+### M-IS-6
+
+**MAIN'S LIMITED BOX NO LONGER TURNS ON AN ULP.** `QDrivenConsistency`'s
+`theDeliveredFieldConvergesOnALimitedBox` on `067ccaa`, double, gg' scaled by
+1 +- 1e-14 and 1 +- 3e-14 (a temporary knob, not committed): all four
+converge at level 1 in 13 Gauss-Newton iterations, with histories identical to
+two digits, and the factor is 6.44. q-single's merit (M-406) closed the knife
+edge M-409 recorded.

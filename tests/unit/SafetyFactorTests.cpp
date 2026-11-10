@@ -366,11 +366,24 @@ BOOST_AUTO_TEST_CASE( the_spline_is_a_not_a_knot_cubic_in_the_sources_psi )
 	// Against the closed form, to 1e-9: both the spline's formula and the
 	// end piece's Taylor coefficients cancel a little far out (2e-11 and
 	// 1e-10 at Psi = 2).
-	for ( double psi : { -1.0, -0.3, 1.2, 2.0 } )
+	for ( double psi : { -1.0, -0.3 } )
 		BOOST_TEST( std::abs( ( *ggPrime )( psi ) - 0.5*slope( psi ) ) < 1e-9,
 			"gg' parts from the spline's own end piece at " << psi << ": "
 			<< ( *ggPrime )( psi ) << " against " << 0.5*slope( psi )
 			<< ", the spline's formula " << 0.5*spline( psi, 1 ) );
+	// AND PAST THE AXIS, Psi > 1, the end piece's tangent line there: only an
+	// axis's overshoot reads it, and the cubic's growth stalled the bordered
+	// Newton (M-IS-1). Value and slope continuous at 1, curvature zero past it.
+	auto curvature = []( double psi ) { return 0.605 - 1.2*psi; };
+	for ( double psi : { 1.0 + 1e-9, 1.2, 2.0 } )
+	{
+		double const line = 0.5*slope( 1.0 ) + 0.5*curvature( 1.0 )*( psi - 1.0 );
+		BOOST_TEST( std::abs( ( *ggPrime )( psi ) - line ) < 1e-9,
+			"gg' past the axis is not the end piece's tangent at " << psi << ": "
+			<< ( *ggPrime )( psi ) << " against " << line );
+		BOOST_TEST( std::abs( ggPrime->prime( psi ) - 0.5*curvature( 1.0 ) ) < 1e-9 );
+		BOOST_TEST( ggPrime->doublePrime( psi ) == 0.0 );
+	}
 
 	double sum = 0.0;
 	for ( std::size_t j = 0; j < spline.size(); ++j )

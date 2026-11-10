@@ -183,7 +183,7 @@ cd builds/double && OMP_NUM_THREADS=4 ctest -j4
 
 **`builds/double` is CPU-only**, against `../../mfem/install-nocuda` (the CUDA
 install's options and commit, less `MFEM_USE_CUDA`/`CUDSS`, PIC, SUNDIALS from
-`../../sundials/install`). Its eight `*Device.cpp` files are host stubs, so its
+`../../sundials/install`). Its nine `*Device.cpp` files are host stubs, so its
 `debug` arms run the **host fallbacks under a Device**, and the device unit
 cases that assert a kernel ran skip loudly (`tests/unit/DeviceKernels.hpp`).
 **`builds/single` is the CUDA build**, `-DMFEM_DIR=$PWD/../mfem/install-single
@@ -198,17 +198,22 @@ plain `ctest` exercises threaded assembly as it ships. The reds are
 `AnisotropicMirror`'s
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
-`TODO`, *Anisotropic pressure*), and `InnerSolveStall`, deliberate while the
-bordered inner Newton stalls on a sharp `gg′` near the axis that continuation
-reaches (→ **[M-398](MEASUREMENTS.md#m-398)**, `TODO`, *The bordered inner
-Newton stalls on a sharp g g' near the axis*); a single build adds `DriverAcceptance`, whose
+`TODO`, *Anisotropic pressure*), and `XPointBorder`'s
+`theXPointBorderClosesOnTheSaddle`, whose bootstrap history alternates odd and
+even, read as a tail order of 6.84 once the adaptive axis row lands its last
+step at round-off (→ **[M-IS-1](MEASUREMENTS.md#m-is-1)**, `TODO`, *Bordered
+solves that CRAWL*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
-(→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
+(→ **[M-312](MEASUREMENTS.md#m-312)**), and four q-driven cases.
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
 it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
 the evaluation's own floor: the map's q is 1.5e-6 from double's.
-`QDrivenConsistency`'s limited box exits 2 because the bordered inner Newton
-crawls from a 1% move of the last knot, M-398's. None of them is the
+`QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
+over nine `gg′` draws, 45ε at worst against the bound's 20ε
+(→ **[M-IS-4](MEASUREMENTS.md#m-is-4)**). `QDrivenConsistency`'s limited box
+passes or exits 2 by the draw: its inner problem is two-valued, the axis a
+root of the discontinuous `q_h` and two elements' roots two equilibria
+(→ **[M-IS-5](MEASUREMENTS.md#m-is-5)**). None of them is the
 Jacobian's: the shape derivative closes the free-edge loops and the card
 (→ **[M-407](MEASUREMENTS.md#m-407)**, **[M-408](MEASUREMENTS.md#m-408)**,
 `TODO`, *The q-driven solve in single precision*). Which of its other single cases fail
@@ -614,7 +619,7 @@ docs/        the Sphinx manual for Read the Docs; docs/manual/ is the older
 refs/        Refs.md is tracked; the PDFs are gitignored, fetch by doi.
 ```
 
-**EIGHT FILES IN `src/meq` ARE COMPILED BY A DEVICE COMPILER** —
+**NINE FILES IN `src/meq` ARE COMPILED BY A DEVICE COMPILER** —
 `*Device.cpp`, holding every `mfem::forall` in the tree, because `mfem::forall`
 `static_assert`s under `g++`. Without CUDA they are host stubs and the build is
 host-only and correct, which is what CI builds.
@@ -653,7 +658,7 @@ and is wrong") belongs in both.
 `meq_core`, `meq config.toml`. **External names keep their author's
 capitalisation** (`cuDSS`, with a `NOLINT` saying so). Enforced by
 `.clang-tidy`'s `readability-identifier-naming` through the `naming` ctests over
-every file in `src/meq` — except, on a CUDA build only, the eight device files,
+every file in `src/meq` — except, on a CUDA build only, the nine device files,
 because clang-tidy cannot read nvcc's flags; on a host build they are checked
 like everything else.
 

@@ -131,6 +131,11 @@ namespace meq
 		int uniform;               ///< Spline only: whether the fast index applies
 		mfem::real_t firstKnot;    ///< Spline + uniform: knots[ offset ].psi
 		mfem::real_t inverseSpacing;///< Spline + uniform: 1/h
+		/// EndPieceSpline only: EndPieceSplineProfile::rightLimit(), past which
+		/// the right end piece gives way to its tangent line; whether it is
+		/// finite, so that an infinite one is never formed in real_t.
+		int limited;
+		mfem::real_t rightLimit;
 	};
 
 	/// What kind of source a SourceView describes.
@@ -385,6 +390,16 @@ namespace meq
 				return view.scale*( k[ 0 ].value + d*( k[ 0 ].derivative
 				                    + d*( mfem::real_t( 0.5 )*second + d*third/mfem::real_t( 6 ) ) ) );
 			}
+			if ( view.limited && x > view.rightLimit )
+			{
+				// EndPieceSplineProfile::operator()'s tangent line, to the operation.
+				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+				mfem::real_t const d = view.rightLimit - k[ n - 1 ].psi;
+				mfem::real_t const value = k[ n - 1 ].value + d*( k[ n - 1 ].derivative
+				                           + d*( mfem::real_t( 0.5 )*second + d*third/mfem::real_t( 6 ) ) );
+				mfem::real_t const slope = k[ n - 1 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third );
+				return view.scale*( value + slope*( x - view.rightLimit ) );
+			}
 			if ( x > k[ n - 1 ].psi )
 			{
 				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
@@ -438,6 +453,14 @@ namespace meq
 				endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
 				mfem::real_t const d = x - k[ 0 ].psi;
 				return view.scale*( k[ 0 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third ) );
+			}
+			if ( view.limited && x > view.rightLimit )
+			{
+				// EndPieceSplineProfile::prime()'s tangent line, to the operation.
+				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+				mfem::real_t const d = view.rightLimit - k[ n - 1 ].psi;
+				mfem::real_t const slope = k[ n - 1 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third );
+				return view.scale*slope;
 			}
 			if ( x > k[ n - 1 ].psi )
 			{

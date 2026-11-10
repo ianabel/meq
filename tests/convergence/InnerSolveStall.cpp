@@ -17,24 +17,28 @@
 #include "SourceTree.hpp"
 
 /*
- * RED, DELIBERATELY: THE BORDERED INNER NEWTON STALLS ON A g g' THAT
- * CONTINUATION REACHES (TODO, "The bordered inner Newton stalls on a sharp
- * g g' near the axis"; MEASUREMENTS.md M-398).
+ * THE BORDERED INNER NEWTON REACHES A SHARP g g' NEAR THE AXIS FROM ITS
+ * NEIGHBOUR, AS CONTINUATION DOES (MEASUREMENTS.md M-398, M-IS-1).
  *
  * The q-driven box at level 0, k = 2, g^2 the closed form of
  * QDrivenConsistency at the loop's own knots (meq::toroidalKnotCount()). The
  * innermost knot, Psi_N = 0.0083, alone raised by 0.3%: the end cubic carries
- * that onto the axis as g g' from 1.16 to 1.94. From the closed form's own
- * equilibrium the warm bordered Newton plateaus -- 60 iterations, the residual
- * stuck between 1e-2 and 4e-2 -- and so does a cold one; four quarter steps
- * of continuation reach it, in 28 iterations. An equilibrium exists and Newton
- * from its neighbour does not find it: a crawl, which is a defect.
+ * that onto the axis as g g' from 1.16 to 1.94. Four quarter steps of
+ * continuation reach the equilibrium; the warm Newton from the closed form's
+ * own must too, within 15 iterations.
  *
- * It is not the axis on a face row, which was suspected (M-392) and is
- * falsified: smooth changes of g g' that move the axis across the z = 0 row
- * converge in 5 or 6 iterations on this mesh as on one moved off it
- * (M-398). The q-driven loop meets the case as refused trial steps, which its
- * line search absorbs; the defect is the inner solve's.
+ * Two mechanisms stalled it, each measured (M-IS-1). Past the axis the end
+ * piece's cubic, steep with the innermost knot's spacing, made the trials
+ * orders worse than Newton's model, and the iteration settled on a point of
+ * small residual twice as far from the answer as its start; gg' is the end
+ * piece's tangent line there now (EndPieceSplineProfile's right limit). And
+ * the axis row without its envelope term converges the constraint linearly,
+ * 0.13 a step; AxisRow::Adaptive carries the term once a full step has cut
+ * the residual tenfold. It converges in 9.
+ *
+ * Not the axis on a face row, which was suspected (M-392) and is falsified:
+ * smooth changes of g g' that move the axis across the z = 0 row converge in
+ * 5 or 6 iterations on this mesh as on one moved off it (M-398).
  */
 namespace
 {
@@ -131,6 +135,6 @@ BOOST_AUTO_TEST_CASE( aWarmSolveReachesWhatContinuationReaches )
 	BOOST_TEST( ( solved && iterations <= 15 ),
 		"the warm bordered Newton " << ( solved ? "converged" : "did not converge" ) << " in "
 		<< iterations << " iterations from its neighbour's equilibrium, where four quarter steps "
-		"of continuation reach the answer: a stall on a sharp g g' near the axis. TODO, \"The "
-		"bordered inner Newton stalls on a sharp g g' near the axis\"; MEASUREMENTS.md M-398" );
+		"of continuation reach the answer: a stall on a sharp g g' near the axis -- the end piece "
+		"read past the axis, or the axis row without its envelope term (MEASUREMENTS.md M-IS-1)" );
 }

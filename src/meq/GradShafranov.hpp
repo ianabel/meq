@@ -3341,15 +3341,22 @@ namespace meq
 			 */
 			enum class AxisRow
 			{
-				/// The envelope position term dropped. The default, and what
-				/// every rate in the suite is measured with.
+				/// The envelope position term dropped: the axis constraint then
+				/// converges linearly, 0.09 to 0.13 a step where grad psi_h at
+				/// the root is not small (M-IS-1).
 				PositionDropped,
 				/// The full derivative -- `-shape( x* )` on the axis element's
 				/// potential dofs and `-w_d phi_j( x* )` on its flux dofs, with
 				/// `w = ( grad q_h )^-T grad psi_h`. Empty on the flux dofs at a
 				/// degenerate axis, where `grad q_h` cannot be inverted and
 				/// `d( x* )/du` is genuinely unbounded.
-				WithEnvelope
+				WithEnvelope,
+				/// The default: PositionDropped until the bordered Newton takes
+				/// a full step that cuts the merit tenfold, WithEnvelope from
+				/// then on. From the first step the envelope is exact and
+				/// further from the answer is worse: it broke machine-c-mast,
+				/// where the adaptive row converges in fewer steps (M-IS-1).
+				Adaptive
 			};
 
 			/// @see AxisRow. Reactive and diagnostic, not a performance key.
@@ -7327,7 +7334,7 @@ namespace meq
 			Globalisation globalisationChoice;
 
 			/// setAxisRow(). See AxisRow for why the default drops the term.
-			AxisRow axisRowChoice = AxisRow::PositionDropped;
+			AxisRow axisRowChoice = AxisRow::Adaptive;
 
 			/// setUpDownSymmetry(). Off by default, so every existing solve is
 			/// bit-unchanged.

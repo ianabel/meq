@@ -7,6 +7,7 @@
 
 #include "meq/ConductorField.hpp"
 #include "meq/FluxSurfaces.hpp"
+#include "meq/SafetyFactorShapeKernel.hpp"
 
 /*
  * THE q-DRIVEN JACOBIAN BY SHAPE DERIVATIVE (MEASUREMENTS.md M-408).
@@ -84,17 +85,18 @@ namespace meq
 		};
 
 		bool gather( LinearBlocks const &blocks, mfem::GridFunction const &potential,
-		             mfem::GridFunction const &flux, ContinuousInterpolant::Route route, mfem::Vector &out )
+		             mfem::GridFunction const &flux, ContinuousInterpolant::Route route, mfem::Vector &out,
+		             int shift = 0 )
 		{
 			int const split = potential.Size();
 			bool const deviceAllowed = mfem::Device::Allows( mfem::Backend::DEVICE_MASK );
 			if ( route != ContinuousInterpolant::Route::Host && deviceAllowed
-			     && applyLinearBlocksOnDevice( blocks, potential, &flux, split, out, 0 ) )
+			     && applyLinearBlocksOnDevice( blocks, potential, &flux, split, out, shift ) )
 				return true;
 			if ( route == ContinuousInterpolant::Route::Device )
 				throw std::runtime_error( "meq::SafetyFactorEquilibrium::shapeDerivative: the device "
 				                          "gather was asked for and cannot run" );
-			applyLinearBlocks( blocks, potential, &flux, split, out, 0 );
+			applyLinearBlocks( blocks, potential, &flux, split, out, shift );
 			return false;
 		}
 	}
@@ -378,65 +380,137 @@ namespace meq
 			}
 		}
 
-		// Each node's own terms: f, u . grad psi, u . Q.
-		std::vector<double> f( nodes ), gradAlong( nodes ), fluxAlong( nodes );
-		for ( std::size_t n = 0; n < nodes; ++n )
+		/*
+		 * EACH NODE'S OWN TERMS, in double: f, u . grad psi, u . Q and the
+		 * base values the node formula reads (SafetyFactorShapeKernel.hpp).
+		 */
+		int const m32 = static_cast<int>( m );
+		int const nodeCount = static_cast<int>( nodes );
+		int const bandCount = static_cast<int>( bandNodes.size() );
+		mfem::Array<double> nodeData( ShapeNodeValues*nodeCount );
+		mfem::Array<int> gatheredRow( nodeCount ), bandRow( nodeCount ), surfaceStart( m32 + 1 );
+		mfem::Array<double> surfaceFlux( m32 ), direction( 4*m32 );
 		{
-			NodeValues const &v = values[ n ];
-			gradAlong[ n ] = v.psiR*cosine[ n ] + v.psiZ*sine[ n ];
-			fluxAlong[ n ] = v.qR*cosine[ n ] + v.qZ*sine[ n ];
-			if ( !( std::abs( gradAlong[ n ] ) > 0.0 ) || !( std::abs( fluxAlong[ n ] ) > 0.0 )
-			     || !( nodeA[ n ] > 0.0 ) || !( nodeR[ n ] > 0.0 ) )
-				return false;
-			f[ n ] = nodeA[ n ]/( std::abs( fluxAlong[ n ] )*nodeR[ n ]*nodeR[ n ] );
+			double *b = nodeData.HostWrite();
+			int *g = gatheredRow.HostWrite();
+			int *br = bandRow.HostWrite();
+			int nextBand = 0;
+			for ( std::size_t n = 0; n < nodes; ++n )
+			{
+				NodeValues const &v = values[ n ];
+				double *row = b + ShapeNodeValues*n;
+				double const gradAlong = v.psiR*cosine[ n ] + v.psiZ*sine[ n ];
+				double const fluxAlong = v.qR*cosine[ n ] + v.qZ*sine[ n ];
+				if ( !( std::abs( gradAlong ) > 0.0 ) || !( std::abs( fluxAlong ) > 0.0 )
+				     || !( nodeA[ n ] > 0.0 ) || !( nodeR[ n ] > 0.0 ) )
+					return false;
+				row[ ShapeA ] = nodeA[ n ];
+				row[ ShapeR ] = nodeR[ n ];
+				row[ ShapeCosine ] = cosine[ n ];
+				row[ ShapeSine ] = sine[ n ];
+				row[ ShapeF ] = nodeA[ n ]/( std::abs( fluxAlong )*nodeR[ n ]*nodeR[ n ] );
+				row[ ShapeGradAlong ] = gradAlong;
+				row[ ShapeFluxAlong ] = fluxAlong;
+				row[ ShapePsiR ] = v.psiR;
+				row[ ShapePsiZ ] = v.psiZ;
+				row[ ShapeQRR ] = v.qRR;
+				row[ ShapeQRZ ] = v.qRZ;
+				row[ ShapeQZR ] = v.qZR;
+				row[ ShapeQZZ ] = v.qZZ;
+				g[ n ] = gathered[ n ];
+				br[ n ] = gathered[ n ] < 0 ? nextBand++ : -1;
+			}
+			int *start = surfaceStart.HostWrite();
+			double *flux = surfaceFlux.HostWrite();
+			int at = 0;
+			for ( std::size_t i = 0; i < m; ++i )
+			{
+				start[ i ] = at;
+				at += static_cast<int>( family.surfaces[ i ].radius.size() );
+				flux[ i ] = family.surfaces[ i ].normalisedFlux;
+			}
+			start[ m ] = at;
+			double *d = direction.HostWrite();
+			for ( std::size_t j = 0; j < m; ++j )
+			{
+				d[ 4*j ] = dAxis[ j ];
+				d[ 4*j + 1 ] = dBoundary[ j ];
+				d[ 4*j + 2 ] = originR[ j ];
+				d[ 4*j + 3 ] = originZ[ j ];
+			}
 		}
 
 		/*
-		 * EACH TANGENT: its continuous pair, gathered at the interior nodes and
-		 * sampled at the band's, then each node's df summed per surface.
+		 * EACH TANGENT'S VALUES AT THE NODES: its continuous pair gathered at
+		 * the interior nodes into its own stretch of one vector, and sampled
+		 * at the band's.
 		 */
-		out.assign( m*m, 0.0 );
-		mfem::Vector tangentGathered( interior*tangentRows );
+		mfem::Vector tangentGathered( std::max( 1, m32*interior*tangentRows ) );
+		tangentGathered.UseDevice( true );
+		mfem::Array<double> bandTangent( std::max( 1, 3*m32*bandCount ) );
+		double *bandValues = bandTangent.HostWrite();
+		bool allOnDevice = lastShapeOnDevice;
 		for ( std::size_t j = 0; j < m; ++j )
 		{
-			Fields const direction = along( dx[ j ] );
+			Fields const directionFields = along( dx[ j ] );
 			ContinuousFields const tangent =
-				solver.continuousInterpolant().apply( *direction.psiStar, *direction.qStar, *direction.trace );
-			gather( tangentBlocks, *tangent.potential, *tangent.flux, options.gatherRoute, tangentGathered );
-			mfem::real_t const *g = tangentGathered.HostRead();
-			std::unique_ptr<ContourTracer> tangentTracer;
-			if ( !bandNodes.empty() )
-				tangentTracer = bandTracer( *tangent.potential, *tangent.flux, false );
-
-			std::vector<double> sums( m, 0.0 );
-			std::vector<std::size_t> counts( m, 0 );
-			for ( std::size_t n = 0; n < nodes; ++n )
+				solver.continuousInterpolant().apply( *directionFields.psiStar, *directionFields.qStar,
+				                                      *directionFields.trace );
+			allOnDevice = gather( tangentBlocks, *tangent.potential, *tangent.flux, options.gatherRoute,
+			                      tangentGathered, static_cast<int>( j )*interior*tangentRows ) && allOnDevice;
+			if ( bandNodes.empty() )
+				continue;
+			std::unique_ptr<ContourTracer> const tangentTracer =
+				bandTracer( *tangent.potential, *tangent.flux, false );
+			for ( int b = 0; b < bandCount; ++b )
 			{
-				double dPsi = 0.0, dQR = 0.0, dQZ = 0.0;
-				if ( gathered[ n ] >= 0 )
-				{
-					mfem::real_t const *row = g + gathered[ n ]*tangentRows;
-					dPsi = row[ 0 ];
-					dQR = row[ 1 ];
-					dQZ = row[ 2 ];
-				}
-				else if ( !tangentTracer->sampleAt( nodeR[ n ], nodeZ[ n ], dPsi, dQR, dQZ ) )
+				std::size_t const n = static_cast<std::size_t>( bandNodes[ static_cast<std::size_t>( b ) ] );
+				double *row = bandValues + 3*( static_cast<int>( j )*bandCount + b );
+				if ( !tangentTracer->sampleAt( nodeR[ n ], nodeZ[ n ], row[ 0 ], row[ 1 ], row[ 2 ] ) )
 					return false;
-				std::size_t const i = surfaceOf[ n ];
-				double const normalised = family.surfaces[ i ].normalisedFlux;
-				double const dLevel = ( 1.0 - normalised )*dAxis[ j ] + normalised*dBoundary[ j ];
-				NodeValues const &v = values[ n ];
-				double const dA = ( dLevel - dPsi - v.psiR*originR[ j ] - v.psiZ*originZ[ j ] )/gradAlong[ n ];
-				double const dR = originR[ j ] + dA*cosine[ n ];
-				double const dZ = originZ[ j ] + dA*sine[ n ];
-				double const dFluxAlong = cosine[ n ]*( dQR + v.qRR*dR + v.qRZ*dZ )
-				                          + sine[ n ]*( dQZ + v.qZR*dR + v.qZZ*dZ );
-				sums[ i ] += f[ n ]*( dA/nodeA[ n ] - dFluxAlong/fluxAlong[ n ] - 2.0*dR/nodeR[ n ] );
-				counts[ i ] += 1;
 			}
-			for ( std::size_t i = 0; i < m; ++i )
-				out[ i*m + j ] = sums[ i ]/static_cast<double>( counts[ i ] );
 		}
+
+		/*
+		 * EVERY ( surface, direction ) ENTRY: shapeEntry() on the device where
+		 * the gathers ran there, the same loop on the host otherwise.
+		 */
+		mfem::Array<double> entries( m32*m32 );
+		bool const onDevice = options.gatherRoute != ContinuousInterpolant::Route::Host
+		                      && mfem::Device::Allows( mfem::Backend::DEVICE_MASK );
+		auto viewOn = [ & ]( bool device )
+		{
+			ShapeView v{};
+			v.node = device ? nodeData.Read() : nodeData.HostRead();
+			v.gathered = device ? gatheredRow.Read() : gatheredRow.HostRead();
+			v.band = device ? bandRow.Read() : bandRow.HostRead();
+			v.surfaceStart = device ? surfaceStart.Read() : surfaceStart.HostRead();
+			v.surfaceFlux = device ? surfaceFlux.Read() : surfaceFlux.HostRead();
+			v.direction = device ? direction.Read() : direction.HostRead();
+			v.tangent = device ? tangentGathered.Read() : tangentGathered.HostRead();
+			v.bandTangent = device ? bandTangent.Read() : bandTangent.HostRead();
+			v.m = m32;
+			v.interior = interior;
+			v.bands = bandCount;
+			return v;
+		};
+		bool entriesOnDevice = false;
+		if ( onDevice )
+		{
+			ShapeView const v = viewOn( true );
+			entriesOnDevice = shapeEntriesOnDevice( v, entries.Write() );
+		}
+		if ( !entriesOnDevice )
+		{
+			ShapeView const v = viewOn( false );
+			double *e = entries.HostWrite();
+			for ( int i = 0; i < m32; ++i )
+				for ( int j = 0; j < m32; ++j )
+					e[ i*m32 + j ] = shapeEntry( v, i, j );
+		}
+		lastShapeOnDevice = allOnDevice && entriesOnDevice;
+		double const *e = entries.HostRead();
+		out.assign( e, e + m*m );
 		return true;
 	}
 

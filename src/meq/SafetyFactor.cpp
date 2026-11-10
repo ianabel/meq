@@ -239,14 +239,18 @@ namespace meq
 	 * (QDrivenConsistency's limited box), and a table's flattening
 	 * continuation (M-360) there is a different problem, on which that case's
 	 * loop stalled at a removable 8e-3; end knots at Psi = -4 and 5 were read
-	 * past too, and stalled at 1.6e-6 (M-409). What the POD form buys
+	 * past too, and stalled at 1.6e-6 (M-409). Past the axis, Psi > 1, it is
+	 * the end piece's tangent line (EndPieceSplineProfile's right limit): only
+	 * a located axis's overshoot reads there, and the end piece's cubic, steep
+	 * with the innermost knot's spacing, stalled the bordered Newton (M-IS-1).
+	 * What the POD form buys
 	 * (makeProfileView()): the source's gg' and every cardinal direction
 	 * evaluate in the device integrand and the plasma loops' kernels.
 	 */
 	std::shared_ptr<Profile const> ToroidalFieldSpline::ggPrime() const
 	{
 		SplineGGPrime const exact( [ this ]( double at, int derivative ) { return ( *this )( at, derivative ); } );
-		return std::make_shared<EndPieceSplineProfile const>( hermiteKnots( exact, psi ) );
+		return std::make_shared<EndPieceSplineProfile const>( hermiteKnots( exact, psi ), 1.0 );
 	}
 
 	std::shared_ptr<Profile const> ToroidalFieldSpline::cardinalGGPrime( std::size_t j ) const
@@ -254,7 +258,7 @@ namespace meq
 		if ( j >= size() )
 			throw std::out_of_range( "meq::ToroidalFieldSpline::cardinalGGPrime: no such knot" );
 		SplineGGPrime const exact( [ this, j ]( double at, int derivative ) { return cardinal( j, at, derivative ); } );
-		return std::make_shared<EndPieceSplineProfile const>( hermiteKnots( exact, psi ) );
+		return std::make_shared<EndPieceSplineProfile const>( hermiteKnots( exact, psi ), 1.0 );
 	}
 
 	bool ToroidalFieldSpline::positive( int samples ) const

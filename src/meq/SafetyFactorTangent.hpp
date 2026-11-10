@@ -133,6 +133,12 @@ namespace meq
 				 * extraction's own quadrature.
 				 */
 				bool differenced = false;
+				/// The extraction's corrector and ray tolerance, relative to the
+				/// field's scale (ContourTracer::setTolerance()). Its default is
+				/// the tracer's; a test holding the shape derivative to
+				/// differences of the extraction tightens it, since its noise
+				/// over the step is the differences' floor (M-IS-3).
+				double tracerTolerance = 1.0e-12;
 				/// Where the shape derivative gathers its node values: the
 				/// device under any Device that allows one (Automatic), or the
 				/// host loop -- the same loop, so `debug` is the host to the bit.

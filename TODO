@@ -453,31 +453,6 @@ Cause unknown.
   step.
 
 ================================================================================
-The bordered inner Newton stalls on a sharp g g' near the axis
-Raised 2026-11-09 (MEASUREMENTS.md M-398). InnerSolveStall is red for it.
-================================================================================
-
-  WHAT IS MEASURED. The q-driven box at level 0, k = 2, g^2 the closed form
-  at the loop's 10 knots; the innermost knot alone raised by 0.3%, which the
-  end cubic carries onto the axis as g g' from 1.16 to 1.94. From the closed
-  form's own equilibrium the warm bordered Newton plateaus for 60 iterations
-  with its residual between 1e-2 and 4e-2, and so does a cold one; four
-  quarter steps of continuation reach the answer in 28. At 1% neither
-  reaches it. On the box with every vertex moved off z = 0 the 0.3% case
-  fails by continuation too.
-
-  WHAT IT IS NOT: the axis on a row of faces, which M-392 suspected. Smooth
-  changes of g g' that move the located axis across the z = 0 row converge
-  in 5 or 6 iterations, on the symmetric mesh as on one moved off it.
-
-  THE q-DRIVEN LOOP MEETS IT AS REFUSED TRIAL STEPS, which its line search
-  absorbs (QDrivenCurvedBoundary refuses 10 of 17), so the loop converges;
-  the defect is the inner solve's, which has no globalisation while psi_ax is
-  a border unknown (CLAUDE_HDGGS.md). Not measured: whether it is a fold of
-  the discrete problem near a peaked axis current, and what a bounded border
-  step (CLAUDE.md's anisotropic crawl names one) does to it.
-
-================================================================================
 The q-driven misfit at the innermost knot
 Raised 2026-11-09 (MEASUREMENTS.md M-397).
 ================================================================================
@@ -492,18 +467,25 @@ Raised 2026-11-09 (MEASUREMENTS.md M-397).
 
 ================================================================================
 The q-driven solve in single precision
-Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408).
+Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-IS-4, M-IS-5).
 ================================================================================
 
   THE JACOBIAN IS THE EXTRACTION'S SHAPE DERIVATIVE (M-408), and with it
   QDrivenFreeEdge and QDrivenScalePin are green in single. The card's six
-  runs all converge in 5 iterations. Three reds stand, none of them the
+  runs all converge in 5 iterations. Four reds stand, none of them the
   Jacobian's:
-  * QDrivenConsistency's limited box exits 2 at level 0, on the inner solve.
-    The bordered inner Newton crawls at a field residual of 0.02 to 0.4 from
-    the noise probe's warm start, a move of 1% in the last knot, and the
-    accepted point no longer evaluates (M-407). That is M-398's
-    globalisation, the next thing to fix for this case.
+  * QDrivenConsistency's limited box exits 2, or passes by the draw: its
+    inner problem is two-valued (M-IS-5). The axis is located as a root of
+    the discontinuous q_h, and near a face two elements' roots are two
+    equilibria, psi_ax 0.19985 and 0.20044 at one spline; which one a solve
+    lands on is its warm start's. The fix in hand is to locate the axis on
+    the continuous q~, psi_ax = psi~ there, in solve(), its row, linearise()
+    (whose axis row also misses the conductors' root and gradients) and the
+    device routes. A refusing fallback and an outer trust radius were
+    measured against it first and are withdrawn until the axis is unique.
+  * QDrivenScalePin's three pins, g^2 2.3e-8 to 5.4e-6 apart over nine gg'
+    draws, 45 eps at worst against the bound's 20 eps (M-IS-4); the
+    differenced Jacobian's draws read 4e-6 to 1e-4.
   * SafetyFactorSolver's round trip, 1.0e-6 against 1e-7, and
   * QDrivenCurvedBoundary, which converges with no refusal but recovers g^2
     to 1.5e-5 against 2.4e-6.
@@ -635,35 +617,14 @@ Raised 2026-11-09.
   R0B0 = 2.0, converges in 7 Gauss-Newton iterations to g^2 within 5.5e-7 of
   the closed form; the failure this entry first recorded was an invented q
   no R0B0 = 2.0 equilibrium reaches. Open:
-  * 13 of its 21 trial solves are refused: the plain bordered Newton stalls
-    with the support moving inside it, as the forward run without a current
-    border does (183 of 204 steps crawling, on the Picard rung) -- a crawl,
-    the inner solve's defect.
+  * 13 of its 21 trial solves are refused. The forward run without a
+    current border no longer crawls: 24 plain Newton steps where it took 204
+    on the Picard rung, 183 crawling (M-IS-1). Whether the loop's refusals
+    went with it is not re-measured.
   * With PlasmaSupportSweeps = 4 the loop's first solve finds no maximum and
     the run exits 2: the frozen support decided from the stored guess does
     not hold the opening equilibrium.
   * Not shipped as a test: the forward run alone is minutes.
-
-================================================================================
-QDrivenConsistency's limited box converges or stalls on round-off
-Raised 2026-11-10 (MEASUREMENTS.md M-409).
-================================================================================
-
-  theDeliveredFieldConvergesOnALimitedBox, level 1 (12 knots, k = 2), in
-  double: main's own gg' scaled by 1 + 3e-14 exits 2 (15 Gauss-Newton
-  iterations, 10 trials refused, the removable residual wandering between
-  3e-8 and 3e-7 against 1e-9); scaled by 1, 1 - 1e-14 or 1 - 3e-14 it
-  converges in 13. Level 0's trajectory moves under 1e-14 too (46 to 92
-  inner iterations, 3 to 5 refused) and converges every time.
-  ToroidalFieldSpline's gg' as an EndPieceSplineProfile (M-409), equal to
-  the spline's to 1e-14 inside [ 0, 1 ], lands on the failing side: exits 2
-  at a removable 1.3e-6, the last refusal "the bordered Newton has stopped
-  moving: 8 steps in a row took less than 1/64 of the Newton step". So the
-  case is red on the branch that carries it. It is the moving support's
-  crawl (*The q-driven loop on a confined limited machine*): which trials an
-  inner solve refuses decides the line search, and an ulp decides which
-  refuse. Not a tolerance to loosen -- the loop's outcome should not turn on
-  an ulp.
 
 ================================================================================
 Anisotropic pressure
@@ -1543,6 +1504,16 @@ The giving-up is built; what is left is the crawls it exposed.
   no finite damping.  M-248 had C converging and G shaped refused by the
   axis-source guard, and the stall limit postdates it; whether each used to
   crawl to its answer is not measured.
+
+  AND machine-d-tcv-shaped's FIRST ATTEMPT CRAWLS 45 STEPS, against 37 before
+  the adaptive axis row (M-IS-1). It still takes the retry rung, to the same
+  psi_ax, in 214 steps against 244. The crawl grew, and a crawl is a defect.
+
+  AND XPointBorder's BOOTSTRAP ALTERNATES. Its history halves one step and
+  falls by 40 the next (2.1e-5, 4.9e-7, 2.2e-7, 1.0e-9) under either axis row.
+  Under the adaptive row its last step lands at 6.9e-16, so the tail order
+  is read across the alternation, 6.84, and theXPointBorderClosesOnTheSaddle
+  is red. An odd/even tail is a block of the bordered Jacobian inexact.
 
   AND XPointBorder's MERIT WEIGHT 4.00 CRAWLS, AND THE CASE SKIPS IT RATHER
   THAN FAILING.  theXPointMeritWeightChangesTheWorkAndNotTheAnswer runs XP-3's

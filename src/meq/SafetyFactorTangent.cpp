@@ -267,6 +267,7 @@ namespace meq
 	                                                          CriticalPoint const &axis, double boundary ) const
 	{
 		ContourTracer tracer( potential, flux );
+		tracer.setTolerance( options.tracerTolerance );
 		// The conductors' field, constant along every tangent, on top of the
 		// plasma's -- the surfaces are the total field's.
 		tracer.setConductorField( solver.conductorField() );
