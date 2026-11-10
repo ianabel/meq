@@ -204,13 +204,13 @@ even, read as a tail order of 6.84 once the adaptive axis row lands its last
 step at round-off (→ **[M-IS-1](MEASUREMENTS.md#m-is-1)**, `TODO`, *Bordered
 solves that CRAWL*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
-(→ **[M-312](MEASUREMENTS.md#m-312)**), and four q-driven cases.
+(→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
 it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
 the evaluation's own floor: the map's q is 1.5e-6 from double's.
 `QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
-over nine `gg′` draws, 45ε at worst against the bound's 20ε
-(→ **[M-IS-4](MEASUREMENTS.md#m-is-4)**). `QDrivenConsistency`'s limited box
+over nine `gg′` draws, 45ε at worst, and pass at the user-approved bound of
+`max( 1e-6, 50ε )` (→ **[M-IS-4](MEASUREMENTS.md#m-is-4)**). `QDrivenConsistency`'s limited box
 passes or exits 2 by the draw: its inner problem is two-valued, the axis a
 root of the discontinuous `q_h` and two elements' roots two equilibria
 (→ **[M-IS-5](MEASUREMENTS.md#m-is-5)**). None of them is the

@@ -471,9 +471,11 @@ Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-I
 ================================================================================
 
   THE JACOBIAN IS THE EXTRACTION'S SHAPE DERIVATIVE (M-408), and with it
-  QDrivenFreeEdge and QDrivenScalePin are green in single. The card's six
-  runs all converge in 5 iterations. Four reds stand, none of them the
-  Jacobian's:
+  QDrivenFreeEdge is green in single, and QDrivenScalePin is, at a bound of
+  max( 1e-6, 50 eps ) the user approved on its nine-draw floor: its three
+  pins land g^2 2.3e-8 to 5.4e-6 apart over nine gg' draws, 45 eps at worst
+  (M-IS-4). The card's six runs all converge in 5 iterations. Three reds
+  stand, none of them the Jacobian's:
   * QDrivenConsistency's limited box exits 2, or passes by the draw: its
     inner problem is two-valued (M-IS-5). The axis is located as a root of
     the discontinuous q_h, and near a face two elements' roots are two
@@ -483,9 +485,6 @@ Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-I
     (whose axis row also misses the conductors' root and gradients) and the
     device routes. A refusing fallback and an outer trust radius were
     measured against it first and are withdrawn until the axis is unique.
-  * QDrivenScalePin's three pins, g^2 2.3e-8 to 5.4e-6 apart over nine gg'
-    draws, 45 eps at worst against the bound's 20 eps (M-IS-4); the
-    differenced Jacobian's draws read 4e-6 to 1e-4.
   * SafetyFactorSolver's round trip, 1.0e-6 against 1e-7, and
   * QDrivenCurvedBoundary, which converges with no refusal but recovers g^2
     to 1.5e-5 against 2.4e-6.
