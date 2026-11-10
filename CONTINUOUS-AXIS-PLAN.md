@@ -82,8 +82,13 @@ CLAUDE_HDGGS.md, where the located axis is documented.
 ## Stages
 
 1. **Host, value and root only, behind an `AxisConstraint` value.** Measure
-   whether the limited box's two branches become one, and how far the
-   examples' psi_ax move. Stop here if they do not become one.
+   how far the examples' psi_ax move. Tried as a throwaway: the value and the
+   root moved while the solve's row and linearise() stayed on q_h. The
+   limited box's q loop then stalls at a removable 7e-4 in all five single
+   draws, because the outer tangent no longer linearises the constraint the
+   solve closes. So the limited box cannot judge stage 1 alone. It is judged
+   after stage 3, and the uniqueness itself is measured directly: one spline
+   re-solved from several warm starts, one psi_ax.
 2. **The row's pull-back and the envelope**: Newton quadratic again, measured
    on HighBetaConvergence and InnerSolveStall.
 3. **linearise()** with the conductor terms, held by the tangent tests and
