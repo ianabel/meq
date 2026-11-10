@@ -771,7 +771,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		# route's loop over meq::LinearBlocks, operation for operation, and its
 		# acceptance under `debug` is equality to the bit (M-385). So does
 		# SafetyFactorShapeDevice.cpp, whose one kernel is shapeEntry(), the
-		# host loop's own function (M-IS-2).
+		# host loop's own function (M-411).
 		# ResidentIterateDevice.cpp shares that flag for that reason: its five
 		# plasma loops, its gather and its ordered dot reproduce host loops
 		# operation for operation, against host-computed radii and weights, so

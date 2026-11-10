@@ -199,7 +199,7 @@ plain `ctest` exercises threaded assembly as it ships. The reds are
 `TODO`, *Anisotropic pressure*), and `XPointBorder`'s
 `theXPointBorderClosesOnTheSaddle`, whose bootstrap history alternates odd and
 even, read as a tail order of 6.84 once the adaptive axis row lands its last
-step at round-off (→ **[M-IS-1](MEASUREMENTS.md#m-is-1)**, `TODO`, *Bordered
+step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
 solves that CRAWL*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
@@ -208,13 +208,13 @@ it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
 the evaluation's own floor: the map's q is 1.5e-6 from double's.
 `QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
 over nine `gg′` draws, 45ε at worst, and pass at the user-approved bound of
-`max( 1e-6, 50ε )` (→ **[M-IS-4](MEASUREMENTS.md#m-is-4)**). `QDrivenConsistency`'s limited box
+`max( 1e-6, 50ε )` (→ **[M-413](MEASUREMENTS.md#m-413)**). `QDrivenConsistency`'s limited box
 passes or exits 2 by the draw: its inner problem is two-valued, the axis a
 root of the discontinuous `q_h` and two elements' roots two equilibria
-(→ **[M-IS-5](MEASUREMENTS.md#m-is-5)**). Located on the continuous pair
+(→ **[M-414](MEASUREMENTS.md#m-414)**). Located on the continuous pair
 (`GradShafranovSolver::setContinuousAxis()`) it closes, but that axis is not
 the default: the bordered Newton fails on it where the `q_h` root closes
-(→ **[M-CA-1](MEASUREMENTS.md#m-ca-1)**, **[M-CA-2](MEASUREMENTS.md#m-ca-2)**,
+(→ **[M-416](MEASUREMENTS.md#m-416)**, **[M-417](MEASUREMENTS.md#m-417)**,
 `CLAUDE_HDGGS.md`, *The located axis on the continuous pair*). None of them is the
 Jacobian's: the shape derivative closes the free-edge loops and the card
 (→ **[M-407](MEASUREMENTS.md#m-407)**, **[M-408](MEASUREMENTS.md#m-408)**,

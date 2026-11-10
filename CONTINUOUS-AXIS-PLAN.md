@@ -2,10 +2,10 @@
 
 Built, behind `GradShafranovSolver::setContinuousAxis()`, and NOT the
 default: measured, it makes the located-axis constraint single-valued
-(M-CA-1) and the bordered Newton fail on suites the q_h root closes (M-CA-2).
+(M-416) and the bordered Newton fail on suites the q_h root closes (M-417).
 CLAUDE_HDGGS.md, *The located axis on the continuous pair*, has the account;
 TODO, *The axis on the continuous pair*, what is open. The defect it was to
-remove is MEASUREMENTS.md M-IS-5, and it stands under the default.
+remove is MEASUREMENTS.md M-414, and it stands under the default.
 
 ## The defect
 
@@ -28,7 +28,7 @@ interpolant (ContinuousField.hpp) of the SOLVE's own fields:
 * `q_h = -( the flux block )`, L2 of degree k, vdim 2;
 * `psihat`, the trace.
 
-Not of `psi*` and `q*`, the extraction's own pair, on measurement (M-CA-4):
+Not of `psi*` and `q*`, the extraction's own pair, on measurement (M-419):
 under a Device MEQ reconstructs on upstream's batched route, and still the
 reconstruction costs 80 to 160 times the solve-field pair on the card per
 evaluation (400 to 800 on the host); and the row would need the

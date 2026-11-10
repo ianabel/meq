@@ -1013,7 +1013,7 @@ local lifting of the trace jump, so `∇ψ_h( x* )` is `O(h^k)` and the row
 carries an envelope half on the axis element's flux dofs,
 `w = ( ∇q_h )^{−T} ∇ψ_h`, `0.03` to `0.16%` of the row (M-120).
 `AxisRow::Adaptive` adds it once a full step has cut the merit tenfold; without
-it the constraint converges linearly (→ **[M-IS-1](MEASUREMENTS.md#m-is-1)**).
+it the constraint converges linearly (→ **[M-410](MEASUREMENTS.md#m-410)**).
 The value half is the potential shape functions of `x*`'s element at `x*`:
 `( k+1 )( k+2 )/2` entries, exact, one element; `−e_j` is the special case
 where `x*` lands on a node.
@@ -1072,7 +1072,7 @@ comparable.
 each neighbouring element's polynomial has a root of its own and each is an
 axis: the constraint closes on either, and in single `QDrivenConsistency`'s
 limited box lands on `ψ_ax` 0.19985 or 0.20044 by the warm start
-(→ **[M-IS-5](MEASUREMENTS.md#m-is-5)**).
+(→ **[M-414](MEASUREMENTS.md#m-414)**).
 
 **WHAT `setContinuousAxis()` DOES.** The axis is the root of `q̃_h + q_c` and
 `ψ_ax = ψ̃_h( x* ) + ψ_c( x* )`, `( ψ̃_h, q̃_h )` the moment interpolant of the
@@ -1105,7 +1105,7 @@ on upstream's batched route. Per axis evaluation it still costs 80 to 160 times
 the solve's pair on the card and 400 to 800 on the host, and the row would need
 the reconstruction's transpose, which upstream exposes only as a global
 forward map: one reconstruction per entry of a 132-entry row, 3.4 s on the
-card at 2048 elements (→ **[M-CA-4](MEASUREMENTS.md#m-ca-4)**). The
+card at 2048 elements (→ **[M-419](MEASUREMENTS.md#m-419)**). The
 extraction's pair is the more nearly stationary at its own root, `|∇ψ̃*|` 40 to
 75 times smaller than `|∇ψ̃_h|`, and `ψ̃_h( x* )` sits 1.2e-3 above both `ψ̃*`
 and `ψ_h` at their roots on `InnerSolveStall`'s box: an element-local
@@ -1113,7 +1113,7 @@ reconstruction operator from upstream would make that pair affordable.
 
 **IT IS SINGLE-VALUED.** One `gg′` on the limited box solved from five starts
 reaches one `ψ_ax`, and `QDrivenConsistency`'s limited box closes in single
-where the `q_h` root exits 2 (→ **[M-CA-1](MEASUREMENTS.md#m-ca-1)**).
+where the `q_h` root exits 2 (→ **[M-416](MEASUREMENTS.md#m-416)**).
 
 **THE ENVELOPE HALF IS NOT SMALL THERE, SO IT IS IN THE ROW FROM THE FIRST
 LOCATED STEP.** `∇ψ̃_h` at a root of `q̃_h` reads 7% of the row on
@@ -1121,11 +1121,11 @@ LOCATED STEP.** `∇ψ̃_h` at a root of `q̃_h` reads 7% of the row on
 `ψ̃_h` and `q̃_h` are consistent only weakly, as `ψ_h` and `q_h` are, and the
 interpolant's gradient carries more of it. Under `AxisRow::Adaptive`'s late
 engagement `XPointBorder`'s three converging solves do not converge; with the
-half from the first located step they do (→ **[M-CA-2](MEASUREMENTS.md#m-ca-2)**).
+half from the first located step they do (→ **[M-417](MEASUREMENTS.md#m-417)**).
 
 **AND IT IS NOT THE DEFAULT, BECAUSE THE BORDERED NEWTON FAILS ON IT WHERE
 THE `q_h` ROOT CLOSES.** The suite run on it reads new reds, among them the
-very limited box it was for, in double (→ **[M-CA-2](MEASUREMENTS.md#m-ca-2)**).
+very limited box it was for, in double (→ **[M-417](MEASUREMENTS.md#m-417)**).
 Falsified, each by measurement: a wrong row (the difference above), an
 inaccurate interpolant (its rates), and the envelope's engagement alone (it
 repairs `XPointBorder` and not the rest). What is measured is that the
@@ -1134,7 +1134,7 @@ discrete problem is a different one: on `InnerSolveStall`'s box
 and the warm continuation that reaches the knot at `× 1.003` on `q_h` folds
 before it. `PrescribedAxisPoint`'s premise, that a pin at the located axis is
 the same equation, does not hold of it, since the pin reads `ψ_h`. The 43
-examples' `ψ_ax` under it are **[M-CA-3](MEASUREMENTS.md#m-ca-3)**. `TODO`,
+examples' `ψ_ax` under it are **[M-418](MEASUREMENTS.md#m-418)**. `TODO`,
 *The axis on the continuous pair*, says what is open.
 
 ### The measurement, and the control that makes it mean something

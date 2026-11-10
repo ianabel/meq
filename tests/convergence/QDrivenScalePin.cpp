@@ -44,7 +44,7 @@
  * is the bound. In single what reaches psi and g^2 is the evaluation's own
  * floor: over nine draws of gg' scaled by 1 + s, |s| from 1e-14 to 3e-13,
  * psi_h lands 5.7e-7 to 2.8e-6 apart and g^2 2.3e-8 to 5.4e-6, 45 eps at
- * worst (MEASUREMENTS.md M-IS-4). The bound is 50 eps, 6.0e-6 in single and
+ * worst (MEASUREMENTS.md M-413). The bound is 50 eps, 6.0e-6 in single and
  * 1.1e-14 in double, where 1e-6 is the larger: a floor the user approved on
  * that measurement.
  *
@@ -200,13 +200,13 @@ BOOST_AUTO_TEST_CASE( theThreePinsReturnOneEquilibrium )
 			<< ( std::numeric_limits<mfem::real_t>::epsilon() > 1.0e-10
 			     ? ". In single the bound is 50 eps, the user-approved floor of the nine-draw "
 			       "measurement: psi_h lands 5.7e-7 to 2.8e-6 apart over nine draws of gg' at 1 + s, "
-			       "|s| from 1e-14 to 3e-13, 45 eps at worst over psi and g^2 (MEASUREMENTS.md M-IS-4)" : "" ) );
+			       "|s| from 1e-14 to 3e-13, 45 eps at worst over psi and g^2 (MEASUREMENTS.md M-413)" : "" ) );
 		BOOST_TEST( gApart < bound, "g^2 at the knots is " << gApart << " apart under "
 			<< pin << ", against " << bound << ( std::numeric_limits<mfem::real_t>::epsilon() > 1.0e-10
 			? " (in single the bound is 50 eps, the user-approved floor of the nine-draw "
 			  "measurement: over nine draws of gg' scaled by 1 + s, |s| from 1e-14 to 3e-13, g^2 "
 			  "lands 2.3e-8 to 5.4e-6 apart, 45 eps at worst, against the differenced Jacobian's "
-			  "4e-6 to 1e-4; MEASUREMENTS.md M-IS-4)" : "" ) );
+			  "4e-6 to 1e-4; MEASUREMENTS.md M-413)" : "" ) );
 		answers.push_back( again );
 	}
 

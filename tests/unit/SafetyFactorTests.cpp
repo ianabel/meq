@@ -373,7 +373,7 @@ BOOST_AUTO_TEST_CASE( the_spline_is_a_not_a_knot_cubic_in_the_sources_psi )
 			<< ", the spline's formula " << 0.5*spline( psi, 1 ) );
 	// AND PAST THE AXIS, Psi > 1, the end piece's tangent line there: only an
 	// axis's overshoot reads it, and the cubic's growth stalled the bordered
-	// Newton (M-IS-1). Value and slope continuous at 1, curvature zero past it.
+	// Newton (M-410). Value and slope continuous at 1, curvature zero past it.
 	auto curvature = []( double psi ) { return 0.605 - 1.2*psi; };
 	for ( double psi : { 1.0 + 1e-9, 1.2, 2.0 } )
 	{

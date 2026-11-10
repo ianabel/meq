@@ -242,7 +242,7 @@ namespace meq
 	 * past too, and stalled at 1.6e-6 (M-409). Past the axis, Psi > 1, it is
 	 * the end piece's tangent line (EndPieceSplineProfile's right limit): only
 	 * a located axis's overshoot reads there, and the end piece's cubic, steep
-	 * with the innermost knot's spacing, stalled the bordered Newton (M-IS-1).
+	 * with the innermost knot's spacing, stalled the bordered Newton (M-410).
 	 * What the POD form buys
 	 * (makeProfileView()): the source's gg' and every cardinal direction
 	 * evaluate in the device integrand and the plasma loops' kernels.

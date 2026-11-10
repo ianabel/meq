@@ -467,15 +467,15 @@ Raised 2026-11-09 (MEASUREMENTS.md M-397).
 
 ================================================================================
 The axis on the continuous pair
-Raised 2026-11-10 (MEASUREMENTS.md M-IS-5, M-CA-1, M-CA-2, M-CA-3).
+Raised 2026-11-10 (MEASUREMENTS.md M-414, M-416, M-417, M-418).
 ================================================================================
 
   BUILT AND NOT THE DEFAULT. GradShafranovSolver::setContinuousAxis() locates
   the axis as the root of q~_h + q_c and constrains psi_ax = psi~_h + psi_c
   there, in solve(), its row, linearise(), solvedAxis(), the driver's check
   and the tangent (CLAUDE_HDGGS.md, *The located axis on the continuous
-  pair*). It is single-valued (M-CA-1) and the row is exact. Open:
-  * Why the bordered Newton fails on it where the q_h root closes (M-CA-2):
+  pair*). It is single-valued (M-416) and the row is exact. Open:
+  * Why the bordered Newton fails on it where the q_h root closes (M-417):
     the limited box's q loop, FreeBoundaryCoupling's limiter fixture, the
     inverse driver run, the X-point tangent, InnerSolveStall's
     continuation, which folds before x 1.003. psi~_h( x* ) is not a
@@ -488,21 +488,21 @@ Raised 2026-11-10 (MEASUREMENTS.md M-IS-5, M-CA-1, M-CA-2, M-CA-3).
     and PlasmaConnectivity's confined control reads rho = -29.
   * PrescribedAxisPoint's equivalence holds only if the pin reads psi~_h
     too.
-  * Under the default the limited box stays two-valued in single (M-IS-5).
+  * Under the default the limited box stays two-valued in single (M-414).
 
 ================================================================================
 The q-driven solve in single precision
-Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-IS-4, M-IS-5).
+Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-413, M-414).
 ================================================================================
 
   THE JACOBIAN IS THE EXTRACTION'S SHAPE DERIVATIVE (M-408), and with it
   QDrivenFreeEdge is green in single, and QDrivenScalePin is, at a bound of
   max( 1e-6, 50 eps ) the user approved on its nine-draw floor: its three
   pins land g^2 2.3e-8 to 5.4e-6 apart over nine gg' draws, 45 eps at worst
-  (M-IS-4). The card's six runs all converge in 5 iterations. Three reds
+  (M-413). The card's six runs all converge in 5 iterations. Three reds
   stand, none of them the Jacobian's:
   * QDrivenConsistency's limited box exits 2, or passes by the draw: its
-    inner problem is two-valued (M-IS-5). The axis is located as a root of
+    inner problem is two-valued (M-414). The axis is located as a root of
     the discontinuous q_h, and near a face two elements' roots are two
     equilibria, psi_ax 0.19985 and 0.20044 at one spline; which one a solve
     lands on is its warm start's. The fix in hand is to locate the axis on
@@ -643,7 +643,7 @@ Raised 2026-11-09.
   no R0B0 = 2.0 equilibrium reaches. Open:
   * 13 of its 21 trial solves are refused. The forward run without a
     current border no longer crawls: 24 plain Newton steps where it took 204
-    on the Picard rung, 183 crawling (M-IS-1). Whether the loop's refusals
+    on the Picard rung, 183 crawling (M-410). Whether the loop's refusals
     went with it is not re-measured.
   * With PlasmaSupportSweeps = 4 the loop's first solve finds no maximum and
     the run exits 2: the frozen support decided from the stored guess does
@@ -1530,7 +1530,7 @@ The giving-up is built; what is left is the crawls it exposed.
   crawl to its answer is not measured.
 
   AND machine-d-tcv-shaped's FIRST ATTEMPT CRAWLS 45 STEPS, against 37 before
-  the adaptive axis row (M-IS-1). It still takes the retry rung, to the same
+  the adaptive axis row (M-410). It still takes the retry rung, to the same
   psi_ax, in 214 steps against 244. The crawl grew, and a crawl is a defect.
 
   AND XPointBorder's BOOTSTRAP ALTERNATES. Its history halves one step and

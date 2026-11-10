@@ -1345,7 +1345,7 @@ namespace meq
 			 * setContinuousAxis() the row's potential half spans the axis
 			 * element's vertex neighbours, and PlasmaConnectivity's confined
 			 * control then reads rho = -29 at its last folded step: the fold
-			 * is not established there (MEASUREMENTS.md M-CA-2). Anywhere else
+			 * is not established there (MEASUREMENTS.md M-417). Anywhere else
 			 * the elimination is the plain one. A `psi_bnd` or exterior border
 			 * breaks the homogeneity, so the field block there is not singular
 			 * at the root and has no shelf to remove.
@@ -2016,7 +2016,7 @@ namespace meq
 			 * Under AxisConstraint::LocatedAxis the axis is a root of q_h,
 			 * which jumps across faces: where the axis sits near one each
 			 * neighbouring element's root is an axis and the constraint can
-			 * close on either (MEASUREMENTS.md M-IS-5). With this set it is
+			 * close on either (MEASUREMENTS.md M-414). With this set it is
 			 * the root of q~_h + q_c and psi_ax = psi~_h + psi_c there, ( psi~_h,
 			 * q~_h ) the moment interpolant of the solve's own fields
 			 * (stateInterpolant()), which is one point: in solve(), its row
@@ -2026,7 +2026,7 @@ namespace meq
 			 * tangent's ray origin. Not the default because, measured, it
 			 * makes the bordered Newton fail on suites the q_h root closes:
 			 * CLAUDE_HDGGS.md, *The located axis on the continuous pair*, and
-			 * MEASUREMENTS.md M-CA-1 to M-CA-3. Reactive and diagnostic, not
+			 * MEASUREMENTS.md M-416 to M-418. Reactive and diagnostic, not
 			 * a performance key; set before solve().
 			 */
 			void setContinuousAxis( bool wanted );
@@ -3411,7 +3411,7 @@ namespace meq
 			{
 				/// The envelope position term dropped: the axis constraint then
 				/// converges linearly, 0.09 to 0.13 a step where grad psi_h at
-				/// the root is not small (M-IS-1).
+				/// the root is not small (M-410).
 				PositionDropped,
 				/// The full derivative -- `-shape( x* )` on the axis element's
 				/// potential dofs and `-w_d phi_j( x* )` on its flux dofs, with
@@ -3423,7 +3423,7 @@ namespace meq
 				/// a full step that cuts the merit tenfold, WithEnvelope from
 				/// then on. From the first step the envelope is exact and
 				/// further from the answer is worse: it broke machine-c-mast,
-				/// where the adaptive row converges in fewer steps (M-IS-1).
+				/// where the adaptive row converges in fewer steps (M-410).
 				Adaptive
 			};
 
@@ -5371,7 +5371,7 @@ namespace meq
 			 * refused trial (meq::SafetyFactorEquilibrium::evaluate()); on
 			 * QDrivenFreeEdge's diverted box in single the refused trial's
 			 * X-point started the re-evaluation 0.1 away in its own row and it
-			 * did not converge (MEASUREMENTS.md M-CA-5). The setXPointBoundary()
+			 * did not converge (MEASUREMENTS.md M-420). The setXPointBoundary()
 			 * seed the relocation cap measures against is not touched.
 			 */
 			void setLocatedPointsInitial( double xPointR, double xPointZ, double axisR, double axisZ,

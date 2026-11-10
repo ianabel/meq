@@ -15098,7 +15098,7 @@ namespace
 		 * LOCATED STEP, whatever AxisRow says: grad psi~_h at a root of q~_h is
 		 * not small -- the half reads 7% of the row on InnerSolveStall's box,
 		 * against 0.03 to 0.16% for psi_h at a root of q_h -- and a row without
-		 * it is that far from its constraint's derivative (M-CA-2).
+		 * it is that far from its constraint's derivative (M-417).
 		 */
 		bool envelopeEngaged = axisRowChoice == AxisRow::WithEnvelope || continuousAxisChoice;
 
@@ -15530,7 +15530,7 @@ namespace
 			 * setContinuousAxis(). q_h is discontinuous across faces, so near a
 			 * face each neighbouring element's polynomial has its own root and
 			 * the constraint can close on either -- two equilibria for one
-			 * problem (MEASUREMENTS.md M-IS-5). q~_h is continuous, so its root
+			 * problem (MEASUREMENTS.md M-414). q~_h is continuous, so its root
 			 * is one point. Both search routes below then read `axisSearch`,
 			 * whose flux block is -q~_h copied into the solve's own flux space,
 			 * and the potential block they seed and score with is the iterate's.
@@ -15948,7 +15948,7 @@ namespace
 					 * meq::LinearBlocks block of six rows over the axis element's
 					 * potential and flux dofs, applied where the iterate is -- on
 					 * the device when it is resident there, so the envelope row
-					 * reads no iterate on the host (M-IS-1). grad q, NOT
+					 * reads no iterate on the host (M-410). grad q, NOT
 					 * grad( -q ): the minus is DarcyForm's and sits in the
 					 * weights. DofToVDof rather than GetElementVDofs, so the layout
 					 * is asked for rather than assumed: a space's ordering is its
@@ -16022,7 +16022,7 @@ namespace
 					 * q-driven tangent's axis root takes it. Without them the row
 					 * describes a different point from the one located: on
 					 * machine-f-diiid-filament the support sweeps took 13, 7 and 5
-					 * steps against 7, 3 and 2 (M-IS-1).
+					 * steps against 7, 3 and 2 (M-410).
 					 */
 					if ( conductorFieldSet != nullptr )
 					{
@@ -17886,7 +17886,7 @@ namespace
 				 * the merit tenfold; without it the constraint converges
 				 * linearly, 0.09 to 0.13 a step on a sharp gg' near the axis,
 				 * and from the first step it broke machine-c-mast, where it is
-				 * exact but the iterate is far (M-IS-1).
+				 * exact but the iterate is far (M-410).
 				 */
 				int const m = constraintValueDofs.Size();
 

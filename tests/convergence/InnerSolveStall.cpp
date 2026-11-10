@@ -23,7 +23,7 @@
 
 /*
  * THE BORDERED INNER NEWTON REACHES A SHARP g g' NEAR THE AXIS FROM ITS
- * NEIGHBOUR, AS CONTINUATION DOES (MEASUREMENTS.md M-398, M-IS-1).
+ * NEIGHBOUR, AS CONTINUATION DOES (MEASUREMENTS.md M-398, M-410).
  *
  * The q-driven box at level 0, k = 2, g^2 the closed form of
  * QDrivenConsistency at the loop's own knots (meq::toroidalKnotCount()). The
@@ -32,7 +32,7 @@
  * continuation reach the equilibrium; the warm Newton from the closed form's
  * own must too, within 15 iterations.
  *
- * Two mechanisms stalled it, each measured (M-IS-1). Past the axis the end
+ * Two mechanisms stalled it, each measured (M-410). Past the axis the end
  * piece's cubic, steep with the innermost knot's spacing, made the trials
  * orders worse than Newton's model, and the iteration settled on a point of
  * small residual twice as far from the answer as its start; gg' is the end
@@ -152,12 +152,12 @@ BOOST_AUTO_TEST_CASE( aWarmSolveReachesWhatContinuationReaches )
 		"the warm bordered Newton " << ( solved ? "converged" : "did not converge" ) << " in "
 		<< iterations << " iterations from its neighbour's equilibrium, where four quarter steps "
 		"of continuation reach the answer: a stall on a sharp g g' near the axis -- the end piece "
-		"read past the axis, or the axis row without its envelope term (MEASUREMENTS.md M-IS-1)" );
+		"read past the axis, or the axis row without its envelope term (MEASUREMENTS.md M-410)" );
 }
 
 /*
- * ONE g g', ONE EQUILIBRIUM, WHATEVER THE START (MEASUREMENTS.md M-IS-5,
- * M-CA-1).
+ * ONE g g', ONE EQUILIBRIUM, WHATEVER THE START (MEASUREMENTS.md M-414,
+ * M-416).
  *
  * The limited box of QDrivenConsistency: the box above with psi_bnd pinned at
  * ( 1.3, 0 ). Its magnetic axis sits on the z = 0 row of faces, where q_h is
@@ -168,8 +168,8 @@ BOOST_AUTO_TEST_CASE( aWarmSolveReachesWhatContinuationReaches )
  * the root is one point. One g g' is solved from five starts -- the cold
  * guess and the equilibria of the innermost knot moved by -0.1%, -0.05%,
  * +0.04% and +0.08%, starts the continuous axis reaches; nearer +0.1% the
- * branch folds under either axis (M-CA-2) -- and psi_ax must agree to 1e-5
- * relative, far inside the 3e-3 gap of M-IS-5's two branches. The q_h axis is
+ * branch folds under either axis (M-417) -- and psi_ax must agree to 1e-5
+ * relative, far inside the 3e-3 gap of M-414's two branches. The q_h axis is
  * run as the control and printed.
  */
 BOOST_AUTO_TEST_CASE( oneProfileHasOneAxisFromEveryStart )
@@ -216,13 +216,13 @@ BOOST_AUTO_TEST_CASE( oneProfileHasOneAxisFromEveryStart )
 			BOOST_TEST( spread[ 1 ] < 1.0e-5,
 				"one g g' reaches psi_ax " << low << " to " << high << " ( " << spread[ 1 ] << " relative ) "
 				"by the start: the inner problem is two-valued. On the continuous pair the located axis is a "
-				"root of q~_h, which is one point (MEASUREMENTS.md M-IS-5, M-CA-1)" );
+				"root of q~_h, which is one point (MEASUREMENTS.md M-414, M-416)" );
 		}
 	}
 }
 
 /*
- * THE LOCATED AXIS'S ROW IS THE DERIVATIVE OF ITS CONSTRAINT (M-CA-1).
+ * THE LOCATED AXIS'S ROW IS THE DERIVATIVE OF ITS CONSTRAINT (M-416).
  *
  * G = psi_ax - psi~_h( x* ) - psi_c( x* ), x* a root of q~_h + q_c, the
  * continuous pair of the unknown (meq::StateInterpolant). The row the solve

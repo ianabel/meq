@@ -450,7 +450,7 @@ namespace meq
 	 * InnerSolveStall's spline it made the bordered Newton's trials orders
 	 * worse than its model and the solve stalled. A table's taper, flat
 	 * within a tenth of the span, curves as sharply and stalls it too
-	 * (M-IS-1).
+	 * (M-410).
 	 */
 	class EndPieceSplineProfile : public SplineProfile
 	{

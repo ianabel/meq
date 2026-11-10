@@ -137,7 +137,7 @@ namespace meq
 				/// field's scale (ContourTracer::setTolerance()). Its default is
 				/// the tracer's; a test holding the shape derivative to
 				/// differences of the extraction tightens it, since its noise
-				/// over the step is the differences' floor (M-IS-3).
+				/// over the step is the differences' floor (M-412).
 				double tracerTolerance = 1.0e-12;
 				/// Where the shape derivative gathers its node values: the
 				/// device under any Device that allows one (Automatic), or the

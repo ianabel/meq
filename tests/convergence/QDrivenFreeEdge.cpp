@@ -541,7 +541,7 @@ namespace
 		 * J + c s^2 + n/s, n the extraction's noise. With the tracer at its
 		 * default 1e-12 that noise sets a floor of about 5e-9 to 1e-8 of J at
 		 * the best step, 1e-6, against the bound's 1e-8 -- the reference, not
-		 * the derivative (M-IS-3). Richardson does not lift it: a perturbed
+		 * the derivative (M-412). Richardson does not lift it: a perturbed
 		 * root crossing an element face, where grad psi~ jumps, puts an O( s )
 		 * kink in D( s ). Traced at 1e-15 the noise falls with the tolerance,
 		 * and the default is printed beside it.

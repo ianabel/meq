@@ -326,7 +326,7 @@ namespace meq
 				if ( warmAxis != 0.0 )
 					solver.setAxisFluxInitial( warmAxis );
 				// And where its X-point and axis are: a refused trial leaves
-				// both where it gave up (M-CA-5).
+				// both where it gave up (M-420).
 				solver.setLocatedPointsInitial( warmXPointR, warmXPointZ, warmAxisR, warmAxisZ,
 				                                warmAxisLocated );
 			}

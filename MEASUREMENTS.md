@@ -27205,7 +27205,7 @@ the source terms' host loops) and the device route:
   sits on its noise floor (M-405), and which ulps the double gg' rounds to
   picks the sample.
 
-### M-IS-1
+### M-410
 
 **INNERSOLVESTALL'S CRAWL HAS TWO MECHANISMS. PAST THE AXIS, gg' FOLLOWED THE
 STEEP END CUBIC; AND THE AXIS ROW DROPPED ITS ENVELOPE TERM. WITH BOTH FIXED IT
@@ -27275,7 +27275,7 @@ branch, total Newton steps over every support sweep.
 machine-b-ffprime(-shaped), machine-c-mast-shaped, machine-d-tcv and
 machine-g-mastu-shaped exit 2 on both (`TODO`).
 
-### M-IS-2
+### M-411
 
 **THE SHAPE DERIVATIVE'S PER-NODE SUMS RUN AS A KERNEL.** `shapeEntry()`
 (`SafetyFactorShapeKernel.hpp`, MFEM_HOST_DEVICE) is one ( surface, direction )
@@ -27290,7 +27290,7 @@ the host twice and then on the device route:
 | single, CUDA | debug | 0 |
 | single, CUDA | cuda | 0 |
 
-### M-IS-3
+### M-412
 
 **theShapeDerivativeCarriesTheConductors READ THE REFERENCE'S FLOOR, NOT THE
 DERIVATIVE'S ERROR.** `QDrivenFreeEdge`, limited box, double, the shape
@@ -27313,7 +27313,7 @@ difference. The reference is now traced at 1e-15
 (`SafetyFactorEquilibrium::Options::tracerTolerance`), and the bound stays
 1e-8.
 
-### M-IS-4
+### M-413
 
 **QDrivenScalePin's THREE PINS IN SINGLE, UNDER THE SHAPE DERIVATIVE, SAMPLE A
 FLOOR UP TO 45 eps.** `theThreePinsReturnOneEquilibrium`, single, gg' scaled
@@ -27336,7 +27336,7 @@ g^2 2.3e-8 to 5.4e-6, 45 eps at worst, against the bound's 20 eps (2.4e-6).
 Under the differenced Jacobian the same draws read 4e-6 to 1e-4 (M-409). The
 case stays a deliberate single red at 20 eps.
 
-### M-IS-5
+### M-414
 
 **THE LIMITED BOX'S INNER PROBLEM IS TWO-VALUED: THE AXIS IS LOCATED AS A ROOT
 OF THE DISCONTINUOUS q_h, AND NEAR A FACE TWO ELEMENTS' ROOTS ARE TWO
@@ -27382,7 +27382,7 @@ the solve rather than the tangent: q_h is discontinuous across faces, so on
 an axis near one each element's root is an axis, and psi_ax's constraint
 closes on either.
 
-### M-IS-6
+### M-415
 
 **MAIN'S LIMITED BOX NO LONGER TURNS ON AN ULP.** `QDrivenConsistency`'s
 `theDeliveredFieldConvergesOnALimitedBox` on `067ccaa`, double, gg' scaled by
@@ -27391,7 +27391,7 @@ converge at level 1 in 13 Gauss-Newton iterations, with histories identical to
 two digits, and the factor is 6.44. q-single's merit (M-406) closed the knife
 edge M-409 recorded.
 
-### M-CA-1
+### M-416
 
 **ON THE CONTINUOUS PAIR THE LIMITED BOX'S q LOOP CLOSES IN SINGLE, WHERE ON
 q_h's ROOT IT EXITS 2.** Branch `inner-stall`; `builds/inner-stall` (double)
@@ -27400,7 +27400,7 @@ and `builds/inner-stall-cuda` (single); `MKL_NUM_THREADS=1`.
 temporary environment knob, not committed.
 
 `QDrivenConsistency`'s `theDeliveredFieldConvergesOnALimitedBox`, single, gg'
-scaled by `1 + s` (the M-IS-5 knob, not committed):
+scaled by `1 + s` (the M-414 knob, not committed):
 
 | axis | s | result |
 |---|---|---|
@@ -27409,8 +27409,8 @@ scaled by `1 + s` (the M-IS-5 knob, not committed):
 
 The five q~_h histories are identical to every printed digit: in single a
 relative 1e-14 does not survive the profile's rounding to float, so the
-draws are one run, and what M-IS-5 read as draw-to-draw variation on q_h is
-not the knob. In double the same case on q~_h exits 2 at level 1 (M-CA-2).
+draws are one run, and what M-414 read as draw-to-draw variation on q_h is
+not the knob. In double the same case on q~_h exits 2 at level 1 (M-417).
 
 `InnerSolveStall`'s `oneProfileHasOneAxisFromEveryStart`: the limited box, one
 gg', five starts (cold, and the innermost knot x 0.999, 0.9995, 1.0004,
@@ -27425,7 +27425,7 @@ This box is single-valued under either axis from these starts; it is not
 the q loop's configuration, and the case asserts the continuous axis's
 uniqueness at 1e-5 rather than demonstrating the defect.
 
-### M-CA-2
+### M-417
 
 **ON THE CONTINUOUS PAIR THE ROW IS EXACT AND ITS ENVELOPE HALF IS LARGE; THE
 BORDERED NEWTON FAILS ON IT WHERE THE q_h ROOT CLOSES.** Double unless said;
@@ -27482,7 +27482,7 @@ psi_ax moves 0.33 per unit factor on q_h's root and 0.83 on q~_h's, and
 the four-step continuation to x 1.003 that closes on q_h's root does not
 close on q~_h's.
 
-### M-CA-3
+### M-418
 
 **THE 43 EXAMPLES ON THE CONTINUOUS PAIR.** `meq-base` (before) against the
 branch with `setContinuousAxis()` on (after), through meq and meq-run,
@@ -27540,7 +27540,7 @@ k = 2, its RefinementLevels raised:
 psi_ax moves 4.7e-7 then 8.6e-8 between levels (5.4 a halving), q_h's 5.0e-7
 then 1.8e-7 (2.8).
 
-### M-CA-4
+### M-419
 
 **THE SOLVE'S OWN PAIR AGAINST THE EXTRACTION'S, PER AXIS EVALUATION.**
 `ContinuousFieldConvergence`, a temporary timing case, not committed;
@@ -27582,7 +27582,7 @@ box, k = 2, the converged state, single:
 psi~_h's value at its root sits 1.2e-3 above both other readings, and its
 gradient there is 40 to 75 times psi~*'s.
 
-### M-CA-5
+### M-420
 
 **TWO SINGLE REDS FROM d695c6f: A REFUSED TRIAL'S X-POINT STARTED THE
 RE-EVALUATION OF THE ACCEPTED POINT, AND A TANGENT RATE READ AT THE FORMAT'S

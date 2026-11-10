@@ -230,7 +230,7 @@ invisible to the others. Reach for them in this order.
 `DeviceRowsDevice.cpp`, `AxisSearchDevice.cpp`, `ResidentIterateDevice.cpp`,
 `ContinuousFieldDevice.cpp` and `SafetyFactorShapeDevice.cpp` (the q-driven
 shape derivative's per-node sums, `shapeEntry()` shared with the host loop,
-M-IS-2).
+M-411).
 They hold every `mfem::forall` launch in the tree, because `mfem::forall`
 `static_assert`s under `g++`. CMake reads the architecture out of MFEM's
 `config.mk`. Without CUDA each compiles to a host stub. The non-device halves
