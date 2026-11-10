@@ -399,25 +399,49 @@ namespace meq
 		CriticalPoint const axis = locatedAxis( base );
 
 		/*
-		 * dq_h/dx at the axis, in its own element: the root's derivative is
-		 * -( dq_h/dx )^-1 dq along a tangent. The point by an unrestricted
-		 * Newton inverse -- a root a little outside its element is the
-		 * ordinary case on a face (CriticalPoint::outside), and the default
-		 * solver would clamp it onto the element (CLAUDE.md, MFEM's API).
+		 * dq/dx at the axis, in its own element: the root's derivative along a
+		 * tangent is -( grad( q + q_c ) )^-1 dq. Under
+		 * GradShafranovSolver::setContinuousAxis() q is q~_h, the continuous
+		 * pair of the solve's own fields, and dq~_h the pair of the tangent
+		 * itself -- the same map, being linear -- at the finder's own
+		 * reference point: a root a little outside its element is evaluated
+		 * on that element's polynomial, as the solve's row is. Otherwise q is
+		 * q_h, at the point by an unrestricted Newton inverse -- a root a
+		 * little outside its element is the ordinary case on a face
+		 * (CriticalPoint::outside), and the default solver would clamp it onto
+		 * the element (CLAUDE.md, MFEM's API).
 		 */
+		bool const continuousAxis = solver.continuousAxis();
+		StateInterpolant const *pair = continuousAxis ? &solver.stateInterpolant() : nullptr;
+		bool const pairOnDevice = mfem::Device::Allows( mfem::Backend::DEVICE_MASK );
 		mfem::Mesh &mesh = *base.flux->FESpace()->GetMesh();
 		mfem::IsoparametricTransformation transformation;
 		mesh.GetElementTransformation( axis.element, &transformation );
-		mfem::InverseElementTransformation inverse( &transformation );
-		inverse.SetSolverType( mfem::InverseElementTransformation::Newton );
 		mfem::IntegrationPoint at;
-		mfem::Vector physical( 2 );
-		physical( 0 ) = axis.radius;
-		physical( 1 ) = axis.z;
-		inverse.Transform( physical, at );
-		transformation.SetIntPoint( &at );
-		mfem::DenseMatrix gradient;
-		base.flux->GetVectorGradient( transformation, gradient );
+		mfem::DenseMatrix gradient( 2, 2 );
+		if ( continuousAxis )
+		{
+			at = axis.referencePoint();
+			mfem::Vector continuous;
+			pair->apply( solver.state(), continuous, pairOnDevice );
+			double values[ 9 ];
+			pair->pointValues( continuous, axis.element, at, values, pairOnDevice );
+			gradient( 0, 0 ) = values[ 5 ];
+			gradient( 0, 1 ) = values[ 6 ];
+			gradient( 1, 0 ) = values[ 7 ];
+			gradient( 1, 1 ) = values[ 8 ];
+		}
+		else
+		{
+			mfem::InverseElementTransformation inverse( &transformation );
+			inverse.SetSolverType( mfem::InverseElementTransformation::Newton );
+			mfem::Vector physical( 2 );
+			physical( 0 ) = axis.radius;
+			physical( 1 ) = axis.z;
+			inverse.Transform( physical, at );
+			transformation.SetIntPoint( &at );
+			base.flux->GetVectorGradient( transformation, gradient );
+		}
 		if ( ConductorField const *conductors = solver.conductorField() )
 		{
 			// The root is the total q's: the conductors' gradient, centrally
@@ -451,10 +475,20 @@ namespace meq
 		labelled.psi = psiAxis;
 
 		// The axis root's motion along tangent j, in its own element.
-		auto originMotion = [ & ]( Fields const &direction, double &dR, double &dZ )
+		auto originMotion = [ & ]( mfem::Vector const &direction, double &dR, double &dZ )
 		{
 			mfem::Vector dq( 2 );
-			direction.flux->GetVectorValue( transformation, at, dq );
+			if ( continuousAxis )
+			{
+				mfem::Vector continuous;
+				pair->apply( direction, continuous, pairOnDevice );
+				double values[ 9 ];
+				pair->pointValues( continuous, axis.element, at, values, pairOnDevice );
+				dq( 0 ) = values[ 3 ];
+				dq( 1 ) = values[ 4 ];
+			}
+			else
+				along( direction ).flux->GetVectorValue( transformation, at, dq );
 			dR = -( gradient( 1, 1 )*dq( 0 ) - gradient( 0, 1 )*dq( 1 ) )/det;
 			dZ = -( -gradient( 1, 0 )*dq( 0 ) + gradient( 0, 0 )*dq( 1 ) )/det;
 		};
@@ -464,7 +498,7 @@ namespace meq
 		{
 			std::vector<double> originR( m, 0.0 ), originZ( m, 0.0 );
 			for ( std::size_t j = 0; j < m; ++j )
-				originMotion( along( dx[ j ] ), originR[ j ], originZ[ j ] );
+				originMotion( dx[ j ], originR[ j ], originZ[ j ] );
 			auto const shaping = std::chrono::steady_clock::now();
 			bool const shaped = shapeDerivative( baseContinuous, labelled, psiBoundary, dx, dAxis, dBoundary,
 			                                     originR, originZ, out.qOverG );
@@ -491,7 +525,7 @@ namespace meq
 				if ( !( size > 0.0 ) )
 					continue;
 				double dR = 0.0, dZ = 0.0;
-				originMotion( direction, dR, dZ );
+				originMotion( dx[ j ], dR, dZ );
 				double const s = options.step*scale/size;
 				auto moved = [ & ]( double t )
 				{

@@ -145,6 +145,7 @@ namespace meq
 		Profile const *numerator = nullptr;
 	};
 	class ContinuousInterpolant;
+	class StateInterpolant;
 
 
 	/**
@@ -1335,10 +1336,17 @@ namespace meq
 			 * iterate's `dS` and not with kappa, and at n = 16 it is 6e-03.
 			 *
 			 * ONLY WHERE IT APPLIES: one border unknown (`psi_ax`), coupled,
-			 * Newton in the field, no inverse targets, and a row whose
-			 * potential half lies on one element -- the located axis, the
-			 * nodal maximum and a prescribed point all do. Anywhere else the
-			 * elimination is the plain one. A `psi_bnd` or exterior border
+			 * Newton in the field, no inverse targets, and a row with a
+			 * potential half. `b_p` is the row on the potential dofs of the
+			 * element holding its largest potential entry -- the whole
+			 * potential half for the located axis on q_h, the nodal maximum
+			 * and a prescribed point -- and everything else travels in `eta`,
+			 * the split being exact algebra whatever it is. Under
+			 * setContinuousAxis() the row's potential half spans the axis
+			 * element's vertex neighbours, and PlasmaConnectivity's confined
+			 * control then reads rho = -29 at its last folded step: the fold
+			 * is not established there (MEASUREMENTS.md M-CA-2). Anywhere else
+			 * the elimination is the plain one. A `psi_bnd` or exterior border
 			 * breaks the homogeneity, so the field block there is not singular
 			 * at the root and has no shelf to remove.
 			 *
@@ -2001,6 +2009,66 @@ namespace meq
 			bool axisWasLocated() const;
 			double axisR() const;
 			double axisZ() const;
+
+			/**
+			 * LOCATE THE AXIS ON THE CONTINUOUS PAIR -- off by default.
+			 *
+			 * Under AxisConstraint::LocatedAxis the axis is a root of q_h,
+			 * which jumps across faces: where the axis sits near one each
+			 * neighbouring element's root is an axis and the constraint can
+			 * close on either (MEASUREMENTS.md M-IS-5). With this set it is
+			 * the root of q~_h + q_c and psi_ax = psi~_h + psi_c there, ( psi~_h,
+			 * q~_h ) the moment interpolant of the solve's own fields
+			 * (stateInterpolant()), which is one point: in solve(), its row
+			 * (the pull-back through the interpolant's transpose, envelope
+			 * half from the first located step), linearise(),
+			 * meq::solvedAxis(), the driver's axis check and the q-driven
+			 * tangent's ray origin. Not the default because, measured, it
+			 * makes the bordered Newton fail on suites the q_h root closes:
+			 * CLAUDE_HDGGS.md, *The located axis on the continuous pair*, and
+			 * MEASUREMENTS.md M-CA-1 to M-CA-3. Reactive and diagnostic, not
+			 * a performance key; set before solve().
+			 */
+			void setContinuousAxis( bool wanted );
+			bool continuousAxis() const;
+
+			/**
+			 * THE FIELD THE LOCATED AXIS IS A ROOT OF: q~_h, the moment
+			 * interpolant of the solved state's q_h, continuous across faces,
+			 * copied element-wise into flux()'s space and in MEQ's sign, as
+			 * flux() is. Its root, plus the conductors' q_c, is the point
+			 * AxisConstraint::LocatedAxis constrains psi_ax at, so a
+			 * CriticalPointFinder over this and potential() finds the solve's
+			 * own axis under setContinuousAxis() (meq::solvedAxis(), the
+			 * driver's checkAxis()).
+			 * CLAUDE_HDGGS.md, *The located axis is a root of the continuous
+			 * pair*. Computed from the current state on each call.
+			 */
+			std::unique_ptr<mfem::GridFunction> continuousAxisFlux() const;
+
+			/// The moment interpolant of the solve's own fields, ( psi~_h,
+			/// q~_h ) from the unknown, its quadratures done once per set of
+			/// spaces (meq::StateInterpolant): what a caller differentiating
+			/// the located axis applies to a tangent.
+			StateInterpolant const &stateInterpolant() const;
+
+			/**
+			 * psi_ax's constraint at a root of the continuous pair, x* the
+			 * point @a ip of @a element of @a continuous ( stateInterpolant()'s
+			 * output ): @a value is psi~_h( x* ) + psi_c( x* ), and the row
+			 * dG/du of G = psi_ax - that, pulled back onto the unknown, in two
+			 * halves -- the value's, -dpsi~_h( x* )/du, on potential and trace
+			 * entries, and the envelope's, grad psi . d( x* )/du, on flux entries,
+			 * left empty unless @a envelope is set and grad( q~_h + q_c ) is
+			 * invertible there. @a device gathers the point's values on the
+			 * device.
+			 */
+			void continuousAxisRow( mfem::Vector const &continuous, int element,
+			                        mfem::IntegrationPoint const &ip, double radius, double z,
+			                        bool envelope, bool device, double &value,
+			                        std::vector<int> &valueIndex, std::vector<double> &valueWeight,
+			                        std::vector<int> &envelopeIndex,
+			                        std::vector<double> &envelopeWeight ) const;
 
 			/// How the bordered Newton obtains its column `dR/ds`.
 			enum class BorderColumn
@@ -7796,6 +7864,10 @@ namespace meq
 			/// Shared rather than unique only so that this header need not see
 			/// the class; it is the solver's alone.
 			mutable std::shared_ptr<ContinuousInterpolant const> continuousInterpolantValue;
+			/// stateInterpolant()'s, likewise.
+			mutable std::shared_ptr<StateInterpolant const> stateInterpolantValue;
+			/// setContinuousAxis().
+			bool continuousAxisChoice = false;
 			void buildContinuousFields() const;
 
 			/// The reduced trace system. traceX and traceB alias the trace blocks

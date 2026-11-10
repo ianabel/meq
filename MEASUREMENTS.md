@@ -27390,3 +27390,194 @@ closes on either.
 converge at level 1 in 13 Gauss-Newton iterations, with histories identical to
 two digits, and the factor is 6.44. q-single's merit (M-406) closed the knife
 edge M-409 recorded.
+
+### M-CA-1
+
+**ON THE CONTINUOUS PAIR THE LIMITED BOX'S q LOOP CLOSES IN SINGLE, WHERE ON
+q_h's ROOT IT EXITS 2.** Branch `inner-stall`; `builds/inner-stall` (double)
+and `builds/inner-stall-cuda` (single); `MKL_NUM_THREADS=1`.
+`GradShafranovSolver::setContinuousAxis()`, switched on for these runs by a
+temporary environment knob, not committed.
+
+`QDrivenConsistency`'s `theDeliveredFieldConvergesOnALimitedBox`, single, gg'
+scaled by `1 + s` (the M-IS-5 knob, not committed):
+
+| axis | s | result |
+|---|---|---|
+| q~_h | 0, +-1e-14, +-3e-14 | all five pass: level 0 in 12 Gauss-Newton iterations, level 1 in 5, factor 6.52 |
+| q_h (control) | 0 | exits 2 at level 0, removable 1.4e-1 |
+
+The five q~_h histories are identical to every printed digit: in single a
+relative 1e-14 does not survive the profile's rounding to float, so the
+draws are one run, and what M-IS-5 read as draw-to-draw variation on q_h is
+not the knob. In double the same case on q~_h exits 2 at level 1 (M-CA-2).
+
+`InnerSolveStall`'s `oneProfileHasOneAxisFromEveryStart`: the limited box, one
+gg', five starts (cold, and the innermost knot x 0.999, 0.9995, 1.0004,
+1.0008), the spread of psi_ax:
+
+| axis | double | single |
+|---|---|---|
+| q_h | 1.4e-15 | 5.8e-7 |
+| q~_h | 2.1e-14 | 1.1e-6 |
+
+This box is single-valued under either axis from these starts; it is not
+the q loop's configuration, and the case asserts the continuous axis's
+uniqueness at 1e-5 rather than demonstrating the defect.
+
+### M-CA-2
+
+**ON THE CONTINUOUS PAIR THE ROW IS EXACT AND ITS ENVELOPE HALF IS LARGE; THE
+BORDERED NEWTON FAILS ON IT WHERE THE q_h ROOT CLOSES.** Double unless said;
+`setContinuousAxis()` switched on by a temporary environment knob for the
+suite runs.
+
+**The row against a central difference of its constraint**
+(`InnerSolveStall`'s `theAxisRowIsTheDerivativeOfItsConstraint`, the limited
+box, a random direction):
+
+| step | relative difference |
+|---|---|
+| 1e-3 | 5.4e-4 |
+| 1e-4 | 5.4e-6 |
+| 1e-5 | 5.4e-8 |
+| 1e-6 | 1.0e-10 |
+
+The value half alone reads -0.1644 against the row's -0.1536: the envelope
+half is 7% of the row, where on q_h's root it is 0.03 to 0.16% (M-120).
+
+**Its engagement.** XPointBorder on the continuous pair: under
+AxisRow::Adaptive four cases fail, three of them solves that do not
+converge; with the envelope half from the first located step only
+`theXPointBorderClosesOnTheSaddle` fails, its tail order reading 28.0 (6.84
+on q_h's root). The half is now engaged from the first located step.
+
+**The suites on it** (the 24 that read the axis; on the default every one of
+them reads as main's):
+
+| suite | on the continuous pair |
+|---|---|
+| SolovievConvergence, NewtonConvergence, HighBetaConvergence, TangentConvergence, BorderJacobian | pass |
+| QDrivenFreeEdge, QDrivenScalePin, QDrivenCurvedBoundary, ExtractionContinuity, DeviceParity | pass |
+| QDrivenConsistency | the limited box exits 2 at level 1 |
+| FreeBoundaryCoupling | the physical fixture does not converge at R = 1.18; the limiter readings 0.145 apart at R = 1.22 |
+| LinearisedSolve, its debug arm | the X-point tangent's base solve does not converge |
+| InverseSolve | 4 Newton steps against 3; the driver run exits 4 |
+| SafetyFactorSolver | the differenced extraction loses its innermost surface at step 1e-2 |
+| DriverAcceptance | the q-driven driver run recovers g to 4.6e-6 against 1e-7; an adaptive cycle needs the retry rung |
+| PlasmaConnectivity, its FoldOn arm | the fold reads rho = -29 at its last step |
+| OutputConversion, PythonResolve | a restart at its own answer takes 2 and 3 steps |
+| PrescribedAxisPoint | a pin at the located axis reads psi_h, not psi~_h: 7.8e-2 apart at n = 8, 6.5e-3 at n = 16 on the stiff high-beta case |
+| XPointBorder | as main, the tail case alone |
+
+**InnerSolveStall's box, the innermost knot scaled**, psi_ax solved cold:
+
+| factor | q_h root | q~_h root |
+|---|---|---|
+| 1.00075 | 0.2725610 | 0.2726167 |
+| 1.0015 | 0.2728087 | 0.2732415 |
+| 1.00225 | no convergence | no convergence |
+
+psi_ax moves 0.33 per unit factor on q_h's root and 0.83 on q~_h's, and
+the four-step continuation to x 1.003 that closes on q_h's root does not
+close on q~_h's.
+
+### M-CA-3
+
+**THE 43 EXAMPLES ON THE CONTINUOUS PAIR.** `meq-base` (before) against the
+branch with `setContinuousAxis()` on (after), through meq and meq-run,
+OMP 2, `psi_axis` read from the `.nc`. The change relative to psi_ax and to
+the span psi_ax - psi_bnd; examples without a psi_axis omitted.
+
+| example | exit before | exit after | psi_ax before | change | of the span |
+|---|---|---|---|---|---|
+| diverted-tokamak-generated | 0 | 0 | 8.266114e-02 | -1.11e-04 | -1.82e-04 |
+| diverted-tokamak-xpoint | 0 | 0 | 8.266088e-02 | -1.10e-04 | -1.81e-04 |
+| diverted-tokamak | 0 | 0 | 8.266088e-02 | -1.10e-04 | -1.81e-04 |
+| fixed-a-testtokamak | 0 | 0 | 4.778900e-02 | -2.53e-07 | -2.53e-07 |
+| fixed-d-tcv | 0 | 0 | 1.755694e-02 | 1.24e-08 | 1.24e-08 |
+| fixed-e-diamagnetic | 0 | 0 | 4.354586e-02 | 6.82e-08 | 6.82e-08 |
+| fixed-f-diiid | 0 | 0 | 2.897815e-01 | 4.72e-11 | 4.72e-11 |
+| fixed-g-mastu | 0 | 0 | 8.043321e-02 | -1.01e-08 | -1.01e-08 |
+| fixed-h-circular | 0 | 0 | 6.353706e-02 | 7.43e-05 | 7.43e-05 |
+| free-boundary-halfdisc | 0 | 0 | 1.014901e-01 | -1.45e-07 | -1.45e-07 |
+| limited-tokamak-filament-curve | 0 | 0 | 9.273893e-02 | -2.99e-05 | -4.16e-05 |
+| limited-tokamak-filament | 0 | 0 | 9.309079e-02 | -1.33e-05 | -1.85e-05 |
+| limited-tokamak | 0 | 0 | 9.484404e-02 | 8.42e-04 | 1.19e-03 |
+| limiter-halfdisc | 0 | 0 | 7.459870e-01 | -6.79e-04 | -6.65e-03 |
+| machine-a-testtokamak-shaped | 0 | 0 | 8.073662e-02 | -4.80e-04 | -7.86e-04 |
+| machine-a-testtokamak | 0 | 0 | 8.068135e-02 | -4.89e-04 | -8.01e-04 |
+| machine-c-mast | 0 | **2** | 5.896471e-02 | - | - |
+| machine-d-tcv-shaped | 0 | 0 | 2.250492e-02 | 2.36e-04 | 2.87e-04 |
+| machine-e-diamagnetic-shaped | 0 | 0 | 8.369736e-02 | 7.54e-04 | 1.38e-03 |
+| machine-e-diamagnetic | 0 | 0 | 8.368934e-02 | 7.54e-04 | 1.38e-03 |
+| machine-f-diiid-filament | 0 | 0 | 3.758649e-01 | 3.63e-05 | 4.47e-05 |
+| machine-f-diiid-inverse | 0 | **4** | 3.759850e-01 | 8.47e-05 | 1.04e-04 |
+| machine-f-diiid-shaped | 0 | 0 | 3.758923e-01 | 9.44e-05 | 1.16e-04 |
+| machine-f-diiid | 0 | 0 | 3.759850e-01 | 9.88e-05 | 1.22e-04 |
+| machine-g-mastu | 0 | 0 | 8.804163e-02 | 5.19e-05 | 5.33e-05 |
+| mastu-nke | 0 | 0 | 9.162569e-02 | 6.40e-06 | 9.31e-06 |
+| mirror-rotating | 0 | 0 | 5.547313e-03 | 0.00e+00 | 0.00e+00 |
+| mirror-three-species | 0 | 0 | 5.591601e-03 | 0.00e+00 | 0.00e+00 |
+| q-driven | 0 | 0 | 3.457385e-01 | 1.01e-05 | 1.01e-05 |
+| rotating-normalised | 0 | 0 | 1.039297e-01 | 1.01e-05 | 1.01e-05 |
+| machine-d-tcv | **2** | 0 | - | - | - |
+
+machine-b-ffprime(-shaped), machine-c-mast-shaped and machine-g-mastu-shaped
+exit 2 on both. machine-d-tcv converges on the retry rung after a crawl of
+94 steps; machine-d-tcv-shaped's crawl is 44 steps against 37.
+
+**Refined: the change is O( h^(k+1) ) and shrinks.** rotating-normalised,
+k = 2, its RefinementLevels raised:
+
+| RefinementLevels | psi_ax before | psi_ax after | after - before |
+|---|---|---|---|
+| 1 | 0.103929695883185 | 0.103930745904583 | 1.05e-6 |
+| 2 | 0.103930195813230 | 0.103930280650901 | 8.48e-8 |
+| 3 | 0.103930375065499 | 0.103930366761304 | -8.3e-9 |
+
+12.4 then 10.2 a halving, against the 8 of k + 1. The continuous pair's own
+psi_ax moves 4.7e-7 then 8.6e-8 between levels (5.4 a halving), q_h's 5.0e-7
+then 1.8e-7 (2.8).
+
+### M-CA-4
+
+**THE SOLVE'S OWN PAIR AGAINST THE EXTRACTION'S, PER AXIS EVALUATION.**
+`ContinuousFieldConvergence`, a temporary timing case, not committed;
+Solov'ev, k = 2, single build, on the host (one thread, the machine loaded)
+and on the RTX 2070 SUPER. Each a mean of 20.
+
+| | n = 32, 2048 elements | | n = 64, 8192 elements | |
+|---|---|---|---|---|
+| | host | card | host | card |
+| reconstructFields() (psi*, q*) | 4.0e-1 s | 2.6e-2 s | 1.6 s | 5.2e-2 s |
+| the kept interpolant on them | 1.2e-3 s | 4.9e-4 s | 4.1e-3 s | 8.2e-4 s |
+| meq::StateInterpolant on the unknown | 5.6e-4 s | 2.0e-4 s | 1.9e-3 s | 3.2e-4 s |
+| the search's copy | 4.5e-4 s | 1.7e-4 s | 1.4e-3 s | 3.0e-4 s |
+| one point's row, pulled back | 2.4e-4 s | 1.6e-4 s | 2.1e-4 s | 1.6e-4 s |
+
+The extraction's pair costs 400 to 800 times the solve's on the host and 80
+to 160 times on the card, per evaluation, and a Newton step evaluates the
+axis at every trial. **The row is the larger difference.** Through the
+solve's pair it is 132 entries of the unknown, pulled back through the
+interpolant's transpose. Through the extraction's it needs the transpose of
+the reconstruction as well, and upstream exposes the reconstruction only as
+a global forward map: the row would be one reconstruction per unknown entry
+it reaches, at least those 132, so 3.4 s a row on the card and 53 s on the
+host at n = 32, unless upstream gives the element-local reconstruction
+operators.
+
+**AND THE EXTRACTION'S PAIR IS THE MORE NEARLY STATIONARY.** InnerSolveStall's
+box, k = 2, the converged state, single:
+
+| | the box | the limited box |
+|---|---|---|
+| \|grad psi~_h\| at q~_h's root | 2.4e-2 | 7.9e-2 |
+| \|grad psi~*\| at q~*'s root | 3.2e-4 | 2.1e-3 |
+| \|grad psi_h\| at q_h's root | 1.4e-2 | 6.8e-2 |
+| psi~_h at its root | 0.2718047 | 0.3497329 |
+| psi~* at its root | 0.2714697 | 0.3488984 |
+| psi_h at its root | 0.2714463 | 0.3488398 |
+
+psi~_h's value at its root sits 1.2e-3 above both other readings, and its
+gradient there is 40 to 75 times psi~*'s.

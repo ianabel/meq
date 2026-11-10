@@ -1005,13 +1005,18 @@ rather than a stationary value and the corner block is `∇q` — written in clo
 form and exact, since Newton differentiates the discrete `q_h`; see
 `CLAUDE_FB.md`, *XP-3*.
 
-**AND THE SAME THEOREM IS WHY OPTION 3 COSTS NOTHING IN THE JACOBIAN.** With
-`ψ_ax` constrained at the LOCATED axis, `G = ψ_ax − ψ_h( x* )` and `x*` moves
-with the solution — but `∇̄ψ = R q` and `q_h( x* ) = 0` by definition, so
-`∇ψ_h( x* ) = 0` and the position term vanishes there too. No sensitivity of the
-root find is needed, and under NPC the row is just the potential shape functions
-of `x*`'s element evaluated at `x*`: `( k+1 )( k+2 )/2` entries, exact, one
-element. `−e_j` is the special case where `x*` lands on a node. See *Option 3*.
+**THE SAME THEOREM IS WHY OPTION 3 LOOKED FREE, AND ON THE DISCRETE FIELDS IT
+HOLDS ONLY TO `O(h^k)`.** With `ψ_ax` constrained at the LOCATED axis,
+`G = ψ_ax − ψ_h( x* )` and `x*` moves with the solution. `∇̄ψ = R q` makes the
+position term vanish for the continuous fields, but `R q_h − ∇̄ψ_h` is the
+local lifting of the trace jump, so `∇ψ_h( x* )` is `O(h^k)` and the row
+carries an envelope half on the axis element's flux dofs,
+`w = ( ∇q_h )^{−T} ∇ψ_h`, `0.03` to `0.16%` of the row (M-120).
+`AxisRow::Adaptive` adds it once a full step has cut the merit tenfold; without
+it the constraint converges linearly (→ **[M-IS-1](MEASUREMENTS.md#m-is-1)**).
+The value half is the potential shape functions of `x*`'s element at `x*`:
+`( k+1 )( k+2 )/2` entries, exact, one element; `−e_j` is the special case
+where `x*` lands on a node.
 
 **Both borders are differenced rather than assembled, and there is no choice
 about it.** They are derivatives of the *condensed* residual. Assembling them
@@ -1060,6 +1065,77 @@ like — a `γ` recomputed each step would put the Jacobian's own variation into
 convergence history and manufacture orders out of it. The **control** path gets
 the same `γ`, computed the same way, or the two histories would not be
 comparable.
+
+### The located axis on the continuous pair: built, measured, and not the default
+
+**THE DEFECT.** `q_h` jumps across faces, so where the axis sits near one
+each neighbouring element's polynomial has a root of its own and each is an
+axis: the constraint closes on either, and in single `QDrivenConsistency`'s
+limited box lands on `ψ_ax` 0.19985 or 0.20044 by the warm start
+(→ **[M-IS-5](MEASUREMENTS.md#m-is-5)**).
+
+**WHAT `setContinuousAxis()` DOES.** The axis is the root of `q̃_h + q_c` and
+`ψ_ax = ψ̃_h( x* ) + ψ_c( x* )`, `( ψ̃_h, q̃_h )` the moment interpolant of the
+solve's own fields, `meq::StateInterpolant`: `ψ̃_h` in `H¹` of degree `k+1`
+from `ψ_h`'s vertex means, `ψ̂`'s `P_{k−1}` moments on interior edges, `ψ_h`'s
+own trace on boundary ones and its cell moments; `q̃_h` in `[H¹]²` of degree
+`k` from `q_h = −`(the flux block). Its stages are `ContinuousInterpolant`'s
+with every input an index of the unknown, so they read an iterate where it
+lies. Both converge at `k+1` (`ContinuousFieldConvergence`'s
+`theSolvesOwnPairKeepsItsSourcesOrder`). The search is unchanged and reads an
+element-wise copy of `−q̃_h` into the solve's own flux space, which is exact,
+so the device route, the conductor table and filter, the warm start and the
+score carry over; on the pair a root outside its element is a root of that
+element's extension and not of `q̃_h`, so the score takes clean roots first.
+The row is the derivative of `G` with both halves functionals of the pair at
+`x*`, pulled back onto the unknown through the interpolant's transpose
+(`StateInterpolant::pullBack()`); it spans the axis element's vertex
+neighbours' potential dofs, its edges' trace dofs and their flux dofs, and a
+central difference of the constraint meets it to 1.0e-10
+(`InnerSolveStall`'s `theAxisRowIsTheDerivativeOfItsConstraint`).
+`linearise()` re-roots `q̃_h + q_c` from the solve's axis by Newton across
+faces and takes the same row, conductors included; `meq::solvedAxis()`, the
+driver's check and the q-driven tangent's ray origin read the same root. The
+apply, the copy and the point's gather are `LinearBlocks` on the device; the
+pull-back is host arithmetic over one point's support.
+
+**WHY THE SOLVE'S OWN FIELDS AND NOT `ψ*`, `q*`.** The extraction's pair is
+`ContinuousInterpolant` of `Reconstruct()`'s fields, which under a Device runs
+on upstream's batched route. Per axis evaluation it still costs 80 to 160 times
+the solve's pair on the card and 400 to 800 on the host, and the row would need
+the reconstruction's transpose, which upstream exposes only as a global
+forward map: one reconstruction per entry of a 132-entry row, 3.4 s on the
+card at 2048 elements (→ **[M-CA-4](MEASUREMENTS.md#m-ca-4)**). The
+extraction's pair is the more nearly stationary at its own root, `|∇ψ̃*|` 40 to
+75 times smaller than `|∇ψ̃_h|`, and `ψ̃_h( x* )` sits 1.2e-3 above both `ψ̃*`
+and `ψ_h` at their roots on `InnerSolveStall`'s box: an element-local
+reconstruction operator from upstream would make that pair affordable.
+
+**IT IS SINGLE-VALUED.** One `gg′` on the limited box solved from five starts
+reaches one `ψ_ax`, and `QDrivenConsistency`'s limited box closes in single
+where the `q_h` root exits 2 (→ **[M-CA-1](MEASUREMENTS.md#m-ca-1)**).
+
+**THE ENVELOPE HALF IS NOT SMALL THERE, SO IT IS IN THE ROW FROM THE FIRST
+LOCATED STEP.** `∇ψ̃_h` at a root of `q̃_h` reads 7% of the row on
+`InnerSolveStall`'s box, against `0.03`–`0.16%` for `ψ_h` at a root of `q_h`:
+`ψ̃_h` and `q̃_h` are consistent only weakly, as `ψ_h` and `q_h` are, and the
+interpolant's gradient carries more of it. Under `AxisRow::Adaptive`'s late
+engagement `XPointBorder`'s three converging solves do not converge; with the
+half from the first located step they do (→ **[M-CA-2](MEASUREMENTS.md#m-ca-2)**).
+
+**AND IT IS NOT THE DEFAULT, BECAUSE THE BORDERED NEWTON FAILS ON IT WHERE
+THE `q_h` ROOT CLOSES.** The suite run on it reads new reds, among them the
+very limited box it was for, in double (→ **[M-CA-2](MEASUREMENTS.md#m-ca-2)**).
+Falsified, each by measurement: a wrong row (the difference above), an
+inaccurate interpolant (its rates), and the envelope's engagement alone (it
+repairs `XPointBorder` and not the rest). What is measured is that the
+discrete problem is a different one: on `InnerSolveStall`'s box
+`ψ_ax` moves 2.5 times faster with the innermost knot than on `q_h`'s root,
+and the warm continuation that reaches the knot at `× 1.003` on `q_h` folds
+before it. `PrescribedAxisPoint`'s premise, that a pin at the located axis is
+the same equation, does not hold of it, since the pin reads `ψ_h`. The 43
+examples' `ψ_ax` under it are **[M-CA-3](MEASUREMENTS.md#m-ca-3)**. `TODO`,
+*The axis on the continuous pair*, says what is open.
 
 ### The measurement, and the control that makes it mean something
 

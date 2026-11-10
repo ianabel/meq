@@ -213,7 +213,11 @@ over nine `gg′` draws, 45ε at worst, and pass at the user-approved bound of
 `max( 1e-6, 50ε )` (→ **[M-IS-4](MEASUREMENTS.md#m-is-4)**). `QDrivenConsistency`'s limited box
 passes or exits 2 by the draw: its inner problem is two-valued, the axis a
 root of the discontinuous `q_h` and two elements' roots two equilibria
-(→ **[M-IS-5](MEASUREMENTS.md#m-is-5)**). None of them is the
+(→ **[M-IS-5](MEASUREMENTS.md#m-is-5)**). Located on the continuous pair
+(`GradShafranovSolver::setContinuousAxis()`) it closes, but that axis is not
+the default: the bordered Newton fails on it where the `q_h` root closes
+(→ **[M-CA-1](MEASUREMENTS.md#m-ca-1)**, **[M-CA-2](MEASUREMENTS.md#m-ca-2)**,
+`CLAUDE_HDGGS.md`, *The located axis on the continuous pair*). None of them is the
 Jacobian's: the shape derivative closes the free-edge loops and the card
 (→ **[M-407](MEASUREMENTS.md#m-407)**, **[M-408](MEASUREMENTS.md#m-408)**,
 `TODO`, *The q-driven solve in single precision*). Which of its other single cases fail

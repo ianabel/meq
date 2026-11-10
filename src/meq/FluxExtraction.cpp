@@ -1,6 +1,7 @@
 #include "FluxExtraction.hpp"
 
 #include <cmath>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 
@@ -276,7 +277,13 @@ namespace meq
 
 	CriticalPoint solvedAxis( GradShafranovSolver const &solver )
 	{
-		CriticalPointFinder const finder( solver );
+		// THE SOLVE'S OWN AXIS: under setContinuousAxis() a root of q~_h + q_c,
+		// the field psi_ax is constrained at (CLAUDE_HDGGS.md, *The located axis
+		// on the continuous pair*); otherwise of q_h.
+		std::unique_ptr<mfem::GridFunction> const flux =
+			solver.continuousAxis() ? solver.continuousAxisFlux() : nullptr;
+		CriticalPointFinder const finder = flux ? CriticalPointFinder( solver, *flux )
+		                                        : CriticalPointFinder( solver );
 		AxisSense const sense = solver.psiAxis() > solver.psiBoundary() ? AxisSense::Maximum
 		                                                                : AxisSense::Minimum;
 		CriticalPoint found;

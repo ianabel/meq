@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -848,6 +849,430 @@ namespace meq
 		// solver does (GradShafranovSolver::continuousInterpolant()).
 		ContinuousInterpolant const interpolant( *potential.FESpace(), *flux.FESpace(), *trace.FESpace() );
 		return interpolant.apply( potential, flux, trace );
+	}
+
+
+	/*
+	 * ---------------------------------------------------------------------
+	 * THE SOLVE'S OWN PAIR. ContinuousField.hpp, StateInterpolant, has the
+	 * account; this is the arithmetic.
+	 * ---------------------------------------------------------------------
+	 */
+	struct StateInterpolant::Spaces
+	{
+		mfem::H1_FECollection potentialCollection, fluxCollection;
+		mfem::FiniteElementSpace potential, flux, fluxScalar;
+		Spaces( mfem::Mesh *mesh, int potentialOrder, int fluxOrder )
+			: potentialCollection( potentialOrder, 2 ), fluxCollection( fluxOrder, 2 ),
+			  potential( mesh, &potentialCollection ),
+			  flux( mesh, &fluxCollection, 2, mfem::Ordering::byNODES ),
+			  fluxScalar( mesh, &fluxCollection ) {}
+	};
+
+	StateInterpolant::StateInterpolant( mfem::FiniteElementSpace const &flux,
+	                                    mfem::FiniteElementSpace const &potential,
+	                                    mfem::FiniteElementSpace const &trace )
+		: fluxIn( &flux ), potentialIn( &potential ), traceIn( &trace ),
+		  fluxSequence( flux.GetSequence() ), potentialSequence( potential.GetSequence() ),
+		  traceSequence( trace.GetSequence() ), meshSequence( potential.GetMesh()->GetSequence() ),
+		  fluxSize( flux.GetVSize() ), potentialSize( potential.GetVSize() ),
+		  traceSize( trace.GetVSize() ), elementCount( potential.GetMesh()->GetNE() )
+	{
+		checkSpaces( potential, flux );
+		mfem::Mesh *mesh = potential.GetMesh();
+		int const k = potential.GetElementOrder( 0 );
+		output = std::make_shared<Spaces>( mesh, k + 1, flux.GetElementOrder( 0 ) );
+
+		// The unknown is ( flux | potential | trace ).
+		int const potentialStart = fluxSize;
+		int const traceStart = fluxSize + potentialSize;
+		auto shifted = []( std::vector<std::pair<int, double>> &terms, std::size_t from, int by )
+		{
+			for ( std::size_t t = from; t < terms.size(); ++t )
+				terms[ t ].first += by;
+		};
+
+		// psi~_h: psi_h in the cells and on the boundary edges, psihat's
+		// moments on the interior ones.
+		buildStages( output->potential,
+			[ & ]( int e, mfem::IntegrationPoint const &ip, std::vector<std::pair<int, double>> &terms )
+			{
+				std::size_t const from = terms.size();
+				addElementInput( potential, 0, e, ip, 1.0, terms );
+				shifted( terms, from, potentialStart );
+			},
+			[ & ]( int f, mfem::FaceElementTransformations &transform, mfem::IntegrationPoint const &ip,
+			       std::vector<std::pair<int, double>> &terms )
+			{
+				if ( transform.Elem2No < 0 )
+				{
+					std::size_t const from = terms.size();
+					addElementInput( potential, 0, transform.Elem1No, transform.GetElement1IntPoint(), 1.0, terms );
+					shifted( terms, from, potentialStart );
+					return;
+				}
+				mfem::FiniteElement const *fe = trace.GetFaceElement( f );
+				mfem::Array<int> dofs;
+				trace.GetFaceVDofs( f, dofs );
+				mfem::Vector shape( fe->GetDof() );
+				fe->CalcShape( ip, shape );
+				for ( int j = 0; j < dofs.Size(); ++j )
+					terms.emplace_back( traceStart + dofs[ j ], shape( j ) );
+			},
+			potentialBlocks );
+
+		// q~_h, a component at a time, from q_h = -( the flux block ): the
+		// sign sits in the input columns, the knowns being q~'s own.
+		for ( int component = 0; component < 2; ++component )
+			buildStages( output->fluxScalar,
+				[ & ]( int e, mfem::IntegrationPoint const &ip, std::vector<std::pair<int, double>> &terms )
+				{
+					addElementInput( flux, component, e, ip, -1.0, terms );
+				},
+				[ & ]( int, mfem::FaceElementTransformations &transform, mfem::IntegrationPoint const &,
+				       std::vector<std::pair<int, double>> &terms )
+				{
+					if ( transform.Elem2No < 0 )
+					{
+						addElementInput( flux, component, transform.Elem1No, transform.GetElement1IntPoint(),
+						                 -1.0, terms );
+						return;
+					}
+					addElementInput( flux, component, transform.Elem1No, transform.GetElement1IntPoint(),
+					                 -0.5, terms );
+					addElementInput( flux, component, transform.Elem2No, transform.GetElement2IntPoint(),
+					                 -0.5, terms );
+				},
+				fluxBlocks[ component ] );
+
+		/*
+		 * THE COPY INTO THE SOLVE'S FLUX SPACE, per element and component:
+		 * -q~_h at each node of the nodal L2 element (MEQ's spaces are
+		 * GaussLobatto, so a coefficient IS the value at its node), which is
+		 * exact because both span P_k on the element.
+		 */
+		for ( int component = 0; component < 2; ++component )
+		{
+			std::vector<Block> blocks( static_cast<std::size_t>( elementCount ) );
+			int const scalarDofs = output->fluxScalar.GetNDofs();
+			MEQ_OMP_ELEMENT_LOOP
+			for ( int e = 0; e < elementCount; ++e )
+			{
+				mfem::FiniteElement const *l2 = flux.GetFE( e );
+				mfem::FiniteElement const *h1 = output->fluxScalar.GetFE( e );
+				mfem::Array<int> l2Dofs, h1Dofs;
+				flux.GetElementVDofs( e, l2Dofs );
+				output->fluxScalar.GetElementDofs( e, h1Dofs );
+				mfem::IntegrationRule const &nodes = l2->GetNodes();
+				int const n = l2->GetDof();
+				Block &block = blocks[ static_cast<std::size_t>( e ) ];
+				for ( int i = 0; i < h1Dofs.Size(); ++i )
+					block.in.push_back( fluxOffset() + component*scalarDofs + h1Dofs[ i ] );
+				mfem::Vector shape( h1->GetDof() );
+				for ( int j = 0; j < n; ++j )
+				{
+					block.out.push_back( l2Dofs[ j + component*n ] );
+					h1->CalcShape( nodes.IntPoint( j ), shape );
+					for ( int i = 0; i < h1Dofs.Size(); ++i )
+						block.matrix.push_back( -shape( i ) );
+				}
+			}
+			copyBlocks[ component ] = pack( blocks );
+		}
+
+		// The potential block's copy, unit weights per element: a gather the
+		// device runs as it runs the stages.
+		{
+			std::vector<Block> blocks( static_cast<std::size_t>( elementCount ) );
+			for ( int e = 0; e < elementCount; ++e )
+			{
+				mfem::Array<int> dofs;
+				potential.GetElementDofs( e, dofs );
+				Block &block = blocks[ static_cast<std::size_t>( e ) ];
+				for ( int i = 0; i < dofs.Size(); ++i )
+				{
+					block.out.push_back( fluxSize + dofs[ i ] );
+					block.in.push_back( potentialStart + dofs[ i ] );
+					for ( int j = 0; j < dofs.Size(); ++j )
+						block.matrix.push_back( i == j ? 1.0 : 0.0 );
+				}
+			}
+			potentialCopyBlocks = pack( blocks );
+		}
+
+		// Who wrote each output entry, for the transpose.
+		writer.assign( static_cast<std::size_t>( size() ), { -1, -1, -1, -1 } );
+		for ( int field = 0; field < 3; ++field )
+			for ( int s = 0; s < 3; ++s )
+			{
+				LinearBlocks const &blocks = stage( field, s );
+				int const *outOffset = blocks.outOffset.HostRead();
+				int const *outIndex = blocks.outIndex.HostRead();
+				for ( int b = 0; b < blocks.count; ++b )
+					for ( int r = 0; r < outOffset[ b + 1 ] - outOffset[ b ]; ++r )
+						writer[ static_cast<std::size_t>( shift( field ) + outIndex[ outOffset[ b ] + r ] ) ] =
+							{ field, s, b, r };
+			}
+	}
+
+	LinearBlocks const &StateInterpolant::stage( int field, int s ) const
+	{
+		return field == 0 ? potentialBlocks[ s ] : fluxBlocks[ field - 1 ][ s ];
+	}
+
+	int StateInterpolant::shift( int field ) const
+	{
+		return field == 0 ? 0 : fluxOffset() + ( field - 1 )*output->fluxScalar.GetNDofs();
+	}
+
+	bool StateInterpolant::builtFor( mfem::FiniteElementSpace const &flux,
+	                                 mfem::FiniteElementSpace const &potential,
+	                                 mfem::FiniteElementSpace const &trace ) const
+	{
+		return &flux == fluxIn && &potential == potentialIn && &trace == traceIn
+		       && flux.GetSequence() == fluxSequence && potential.GetSequence() == potentialSequence
+		       && trace.GetSequence() == traceSequence
+		       && potential.GetMesh()->GetSequence() == meshSequence
+		       && flux.GetVSize() == fluxSize && potential.GetVSize() == potentialSize
+		       && trace.GetVSize() == traceSize && potential.GetMesh()->GetNE() == elementCount;
+	}
+
+	int StateInterpolant::size() const
+	{
+		return output->potential.GetVSize() + output->flux.GetVSize();
+	}
+
+	int StateInterpolant::fluxOffset() const
+	{
+		return output->potential.GetVSize();
+	}
+
+	mfem::FiniteElementSpace const &StateInterpolant::potentialSpace() const
+	{
+		return output->potential;
+	}
+
+	mfem::FiniteElementSpace const &StateInterpolant::fluxSpace() const
+	{
+		return output->flux;
+	}
+
+	bool StateInterpolant::apply( mfem::Vector const &state, mfem::Vector &out, bool device ) const
+	{
+		if ( state.Size() != fluxSize + potentialSize + traceSize )
+			throw std::invalid_argument( "meq::StateInterpolant::apply: the state is not the unknown of the "
+			                             "spaces this was built for" );
+		out.SetSize( size() );
+		out.UseDevice( true );
+		if ( device && deviceKernelsBuilt() && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+		{
+			// Every entry is written by some stage, so nothing is uploaded.
+			out.Write();
+			bool ok = true;
+			for ( int field = 0; field < 3 && ok; ++field )
+				for ( int s = 0; s < 3 && ok; ++s )
+					ok = applyLinearBlocksOnDevice( stage( field, s ), state, nullptr, state.Size(), out,
+					                                shift( field ) );
+			if ( ok )
+				return true;
+		}
+		// THE HOST ROUTE, the same loop.
+		out.HostWrite();
+		for ( int field = 0; field < 3; ++field )
+			for ( int s = 0; s < 3; ++s )
+				applyLinearBlocks( stage( field, s ), state, nullptr, state.Size(), out, shift( field ) );
+		return false;
+	}
+
+	bool StateInterpolant::searchCopy( mfem::Vector const &continuous, mfem::Vector const &state,
+	                                   mfem::Vector &search, bool device ) const
+	{
+		search.SetSize( fluxSize + potentialSize );
+		search.UseDevice( true );
+		bool const onDevice = device && deviceKernelsBuilt()
+		                      && mfem::Device::Allows( mfem::Backend::DEVICE_MASK );
+		// Every entry is written: the flux block by the copy blocks, the
+		// potential block by the unit gather.
+		if ( onDevice )
+		{
+			search.Write();
+			bool ok = applyLinearBlocksOnDevice( potentialCopyBlocks, state, nullptr, state.Size(), search, 0 );
+			for ( int component = 0; component < 2 && ok; ++component )
+				ok = applyLinearBlocksOnDevice( copyBlocks[ component ], continuous, nullptr, continuous.Size(),
+				                                search, 0 );
+			if ( ok )
+				return true;
+		}
+		search.HostWrite();
+		applyLinearBlocks( potentialCopyBlocks, state, nullptr, state.Size(), search, 0 );
+		for ( int component = 0; component < 2; ++component )
+			applyLinearBlocks( copyBlocks[ component ], continuous, nullptr, continuous.Size(), search, 0 );
+		return false;
+	}
+
+	namespace
+	{
+		/// The two fields' element dofs and their shape values and physical
+		/// gradients at a point, the potential's first.
+		struct PointShapes
+		{
+			mfem::Array<int> potentialDofs, fluxDofs;
+			mfem::Vector potentialShape, fluxShape;
+			mfem::DenseMatrix potentialGrad, fluxGrad;
+		};
+
+		void pointShapes( mfem::FiniteElementSpace const &potential, mfem::FiniteElementSpace const &fluxScalar,
+		                  int element, mfem::IntegrationPoint const &ip, PointShapes &out )
+		{
+			mfem::IsoparametricTransformation transform;
+			potential.GetMesh()->GetElementTransformation( element, &transform );
+			transform.SetIntPoint( &ip );
+			mfem::FiniteElement const *pe = potential.GetFE( element );
+			mfem::FiniteElement const *fe = fluxScalar.GetFE( element );
+			potential.GetElementDofs( element, out.potentialDofs );
+			fluxScalar.GetElementDofs( element, out.fluxDofs );
+			out.potentialShape.SetSize( pe->GetDof() );
+			out.fluxShape.SetSize( fe->GetDof() );
+			out.potentialGrad.SetSize( pe->GetDof(), 2 );
+			out.fluxGrad.SetSize( fe->GetDof(), 2 );
+			pe->CalcShape( ip, out.potentialShape );
+			fe->CalcShape( ip, out.fluxShape );
+			pe->CalcPhysDShape( transform, out.potentialGrad );
+			fe->CalcPhysDShape( transform, out.fluxGrad );
+		}
+	}
+
+	void StateInterpolant::pointValues( mfem::Vector const &continuous, int element,
+	                                    mfem::IntegrationPoint const &ip, double out[ 9 ], bool device ) const
+	{
+		PointShapes shapes;
+		pointShapes( output->potential, output->fluxScalar, element, ip, shapes );
+		int const np = shapes.potentialDofs.Size();
+		int const nq = shapes.fluxDofs.Size();
+		int const scalarDofs = output->fluxScalar.GetNDofs();
+		int const columns = np + 2*nq;
+
+		// ONE BLOCK OF NINE ROWS over the element's psi~ and q~ dofs.
+		LinearBlocks gather;
+		gather.count = 1;
+		gather.outOffset.SetSize( 2 );
+		gather.outOffset[ 0 ] = 0;
+		gather.outOffset[ 1 ] = 9;
+		gather.inOffset.SetSize( 2 );
+		gather.inOffset[ 0 ] = 0;
+		gather.inOffset[ 1 ] = columns;
+		gather.knownOffset.SetSize( 2 );
+		gather.knownOffset = 0;
+		gather.matrixOffset.SetSize( 2 );
+		gather.matrixOffset[ 0 ] = 0;
+		gather.matrixOffset[ 1 ] = 9*columns;
+		gather.outIndex.SetSize( 9 );
+		for ( int r = 0; r < 9; ++r )
+			gather.outIndex[ r ] = r;
+		gather.inIndex.SetSize( columns );
+		gather.matrix.SetSize( 9*columns );
+		gather.matrix = 0.0;
+		for ( int c = 0; c < np; ++c )
+		{
+			gather.inIndex[ c ] = shapes.potentialDofs[ c ];
+			gather.matrix( 0*columns + c ) = static_cast<mfem::real_t>( shapes.potentialShape( c ) );
+			gather.matrix( 1*columns + c ) = static_cast<mfem::real_t>( shapes.potentialGrad( c, 0 ) );
+			gather.matrix( 2*columns + c ) = static_cast<mfem::real_t>( shapes.potentialGrad( c, 1 ) );
+		}
+		for ( int d = 0; d < 2; ++d )
+			for ( int j = 0; j < nq; ++j )
+			{
+				int const c = np + d*nq + j;
+				gather.inIndex[ c ] = fluxOffset() + d*scalarDofs + shapes.fluxDofs[ j ];
+				gather.matrix( ( 3 + d )*columns + c ) = static_cast<mfem::real_t>( shapes.fluxShape( j ) );
+				gather.matrix( ( 5 + 2*d )*columns + c ) = static_cast<mfem::real_t>( shapes.fluxGrad( j, 0 ) );
+				gather.matrix( ( 6 + 2*d )*columns + c ) = static_cast<mfem::real_t>( shapes.fluxGrad( j, 1 ) );
+			}
+		mfem::Vector values( 9 );
+		values.UseDevice( true );
+		bool const onDevice = device && applyLinearBlocksOnDevice( gather, continuous, nullptr,
+		                                                           continuous.Size(), values, 0 );
+		if ( !onDevice )
+			applyLinearBlocks( gather, continuous, nullptr, continuous.Size(), values, 0 );
+		mfem::real_t const *v = values.HostRead();
+		for ( int r = 0; r < 9; ++r )
+			out[ r ] = v[ r ];
+	}
+
+	void StateInterpolant::pointFunctional( int element, mfem::IntegrationPoint const &ip, double a,
+	                                        double const b[ 2 ],
+	                                        std::vector<std::pair<int, double>> &out ) const
+	{
+		PointShapes shapes;
+		pointShapes( output->potential, output->fluxScalar, element, ip, shapes );
+		int const scalarDofs = output->fluxScalar.GetNDofs();
+		out.clear();
+		if ( a != 0.0 )
+			for ( int c = 0; c < shapes.potentialDofs.Size(); ++c )
+				out.emplace_back( shapes.potentialDofs[ c ], a*shapes.potentialShape( c ) );
+		for ( int d = 0; d < 2; ++d )
+			if ( b[ d ] != 0.0 )
+				for ( int j = 0; j < shapes.fluxDofs.Size(); ++j )
+					out.emplace_back( fluxOffset() + d*scalarDofs + shapes.fluxDofs[ j ],
+					                  b[ d ]*shapes.fluxShape( j ) );
+	}
+
+	void StateInterpolant::pullBack( std::vector<std::pair<int, double>> const &functional,
+	                                 std::vector<int> &index, std::vector<double> &weight ) const
+	{
+		/*
+		 * THE TRANSPOSE, STAGE BY STAGE IN REVERSE. An entry written at stage
+		 * s reads inputs and entries of earlier stages only, so taking every
+		 * stage-2 entry first, then stage 1, then 0, has accumulated all of an
+		 * entry's weight before it is passed on. Ordered maps keep the sums
+		 * in one order, so the row is a function of the functional alone.
+		 */
+		std::map<int, double> adjoint;
+		for ( auto const &[ entry, value ] : functional )
+			adjoint[ entry ] += value;
+		std::map<int, double> result;
+		for ( int s = 2; s >= 0; --s )
+		{
+			std::vector<std::pair<int, double>> here;
+			for ( auto it = adjoint.begin(); it != adjoint.end(); )
+			{
+				std::array<int, 4> const &who = writer[ static_cast<std::size_t>( it->first ) ];
+				if ( who[ 1 ] == s )
+				{
+					here.emplace_back( *it );
+					it = adjoint.erase( it );
+				}
+				else
+					++it;
+			}
+			for ( auto const &[ entry, value ] : here )
+			{
+				std::array<int, 4> const &who = writer[ static_cast<std::size_t>( entry ) ];
+				LinearBlocks const &blocks = stage( who[ 0 ], s );
+				int const b = who[ 2 ];
+				int const r = who[ 3 ];
+				int const inBegin = blocks.inOffset.HostRead()[ b ];
+				int const inputs = blocks.inOffset.HostRead()[ b + 1 ] - inBegin;
+				int const knownBegin = blocks.knownOffset.HostRead()[ b ];
+				int const knowns = blocks.knownOffset.HostRead()[ b + 1 ] - knownBegin;
+				int const columns = inputs + knowns;
+				mfem::real_t const *m = blocks.matrix.HostRead() + blocks.matrixOffset.HostRead()[ b ];
+				int const *inIndex = blocks.inIndex.HostRead();
+				int const *knownIndex = blocks.knownIndex.HostRead();
+				for ( int c = 0; c < inputs; ++c )
+					result[ inIndex[ inBegin + c ] ] += static_cast<double>( m[ r*columns + c ] )*value;
+				for ( int c = 0; c < knowns; ++c )
+					adjoint[ shift( who[ 0 ] ) + knownIndex[ knownBegin + c ] ] +=
+						static_cast<double>( m[ r*columns + inputs + c ] )*value;
+			}
+		}
+		index.clear();
+		weight.clear();
+		for ( auto const &[ entry, value ] : result )
+		{
+			index.push_back( entry );
+			weight.push_back( value );
+		}
 	}
 
 }

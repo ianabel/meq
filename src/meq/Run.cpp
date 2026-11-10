@@ -3903,7 +3903,14 @@ int meq::Run::Impl::solve()
 		     == meq::GradShafranovSolver::AxisConstraint::PrescribedPoint )
 			return std::nullopt;
 
-		meq::CriticalPointFinder finder( solved );
+		// THE FIELD THE SOLVE'S AXIS IS A ROOT OF -- q~_h under
+		// setContinuousAxis() -- so the check and the constraint read one
+		// point. It shares flux()'s space, so the q_c table below is the same
+		// table.
+		std::unique_ptr<mfem::GridFunction> const axisFlux =
+			solved.continuousAxis() ? solved.continuousAxisFlux() : nullptr;
+		meq::CriticalPointFinder finder = axisFlux ? meq::CriticalPointFinder( solved, *axisFlux )
+		                                           : meq::CriticalPointFinder( solved );
 
 		// AND THE SOLVER'S q_c TABLE, which it has already built or
 		// read from a file. Without this the driver's own finder

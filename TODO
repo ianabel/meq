@@ -466,6 +466,31 @@ Raised 2026-11-09 (MEASUREMENTS.md M-397).
   not measured; the case prints it and does not assert it.
 
 ================================================================================
+The axis on the continuous pair
+Raised 2026-11-10 (MEASUREMENTS.md M-IS-5, M-CA-1, M-CA-2, M-CA-3).
+================================================================================
+
+  BUILT AND NOT THE DEFAULT. GradShafranovSolver::setContinuousAxis() locates
+  the axis as the root of q~_h + q_c and constrains psi_ax = psi~_h + psi_c
+  there, in solve(), its row, linearise(), solvedAxis(), the driver's check
+  and the tangent (CLAUDE_HDGGS.md, *The located axis on the continuous
+  pair*). It is single-valued (M-CA-1) and the row is exact. Open:
+  * Why the bordered Newton fails on it where the q_h root closes (M-CA-2):
+    the limited box's q loop, FreeBoundaryCoupling's limiter fixture, the
+    inverse driver run, the X-point tangent, InnerSolveStall's
+    continuation, which folds before x 1.003. psi~_h( x* ) is not a
+    stationary value -- the envelope half is 7% of the row -- and psi_ax
+    moves 2.5 times faster with the innermost knot than on q_h's root. A
+    stationary value of a continuous potential (the extremum of psi~_h,
+    which may sit on a face kink) is the obvious alternative and is not
+    built.
+  * The fold under it: its row's potential half spans several elements,
+    and PlasmaConnectivity's confined control reads rho = -29.
+  * PrescribedAxisPoint's equivalence holds only if the pin reads psi~_h
+    too.
+  * Under the default the limited box stays two-valued in single (M-IS-5).
+
+================================================================================
 The q-driven solve in single precision
 Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-IS-4, M-IS-5).
 ================================================================================
