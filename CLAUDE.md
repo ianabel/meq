@@ -221,10 +221,7 @@ converges in 5 outer iterations in each of six single runs under batched
 assembly (→ **[M-408](MEASUREMENTS.md#m-408)**);
 in double it repeats its outer
 count, cuDSS varying the bits run to run (→ **[M-403](MEASUREMENTS.md#m-403)**). A single
-build reads `FluxSurfaceConvergence`'s
-`thePointErrorDoesNotAccumulateOverManyCircuits` red: its flatness comparison
-is between two closure errors of 1–8ε of the radius, red with the local
-refinement on and green off (→ **[M-390](MEASUREMENTS.md#m-390)**). It adds `ExtractionContinuity`'s
+build adds `ExtractionContinuity`'s
 continuity case too, at `max( 1e-11, 20ε )`: the family moves up to about
 1e-5 between neighbouring states in single, `ψ̃`'s round-off at the located
 axis carried into the family's label and divided by the innermost `Ψ_N`
