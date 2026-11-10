@@ -518,8 +518,9 @@ namespace
 	 * THE SHAPE DERIVATIVE ON A FREE EDGE (M-408): the extraction's
 	 * analytic derivative against central differences of the extraction, the
 	 * labels psi_ax and psi_bnd moving with each tangent, at a ladder of
-	 * steps. In double the best step must come within 1e-8 of the Jacobian's
-	 * size; in single the differences are noise (M-406), printed only.
+	 * steps, the reference traced at 1e-15. In double the best step must come
+	 * within 1e-8 of the Jacobian's size; in single the differences are noise
+	 * (M-406), printed only.
 	 */
 	void shapeAgainstDifferences( Edge edge, bool withConductor = false )
 	{
@@ -535,8 +536,17 @@ namespace
 		std::printf( "\n  %s%s: THE SHAPE DERIVATIVE AGAINST THE DIFFERENCED EXTRACTION, %d nodes, max | J | %.6e\n",
 		             nameOf( edge ), withConductor ? ", a conductor out of the mesh" : "",
 		             machine.equilibrium->shapeNodes(), largest );
-		double best = std::numeric_limits<double>::infinity();
-		for ( double step : { 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6, 1.0e-7 } )
+		/*
+		 * THE REFERENCE, TRACED TIGHTER. A central difference D( s ) is
+		 * J + c s^2 + n/s, n the extraction's noise. With the tracer at its
+		 * default 1e-12 that noise sets a floor of about 5e-9 to 1e-8 of J at
+		 * the best step, 1e-6, against the bound's 1e-8 -- the reference, not
+		 * the derivative (M-IS-3). Richardson does not lift it: a perturbed
+		 * root crossing an element face, where grad psi~ jumps, puts an O( s )
+		 * kink in D( s ). Traced at 1e-15 the noise falls with the tolerance,
+		 * and the default is printed beside it.
+		 */
+		auto differencedAt = [ & ]( double step, double tolerance )
 		{
 			meq::SafetyFactorEquilibrium::Options options;
 			std::size_t const knots = meq::toroidalKnotCount( meq::plasmaCells( *machine.mesh ), 2 );
@@ -546,24 +556,40 @@ namespace
 			options.family.outerCut = cut.outerCut;
 			options.differenced = true;
 			options.step = step;
+			options.tracerTolerance = tolerance;
 			meq::SafetyFactorEquilibrium differenced( *machine.solver, *machine.source, options );
 			differenced.warmFromSolver();
 			meq::SafetyFactorEvaluation again;
 			BOOST_TEST_REQUIRE( differenced.evaluate( exact, again ), differenced.refusal() );
 			meq::SafetyFactorDerivative reference;
 			if ( !differenced.differentiate( exact, reference ) )
-			{
-				std::printf( "    step %.0e: a perturbed family could not be extracted\n", step );
-				continue;
-			}
+				reference.qOverG.clear();
+			return reference.qOverG;
+		};
+		auto apartFrom = [ & ]( std::vector<double> const &reference )
+		{
 			double apart = 0.0;
-			for ( std::size_t k = 0; k < reference.qOverG.size(); ++k )
-				apart = std::max( apart, std::abs( analytic.qOverG[ k ] - reference.qOverG[ k ] ) );
-			apart /= largest;
-			best = std::min( best, apart );
-			std::printf( "    step %.0e: max | J_shape - J_differenced |/max | J | %.3e\n", step, apart );
-		}
-		std::printf( "    at the best step %.3e\n", best );
+			for ( std::size_t k = 0; k < reference.size(); ++k )
+				apart = std::max( apart, std::abs( analytic.qOverG[ k ] - reference[ k ] ) );
+			return apart/largest;
+		};
+		double best = std::numeric_limits<double>::infinity();
+		for ( double tolerance : { 1.0e-12, 1.0e-15 } )
+			for ( double step : { 1.0e-5, 3.0e-6, 1.0e-6, 3.0e-7, 1.0e-7 } )
+			{
+				std::vector<double> const reference = differencedAt( step, tolerance );
+				if ( reference.empty() )
+				{
+					std::printf( "    step %.0e: a perturbed family could not be extracted\n", step );
+					continue;
+				}
+				double const apart = apartFrom( reference );
+				if ( tolerance < 1.0e-12 )
+					best = std::min( best, apart );
+				std::printf( "    tracer tolerance %.0e, step %.0e: max | J_shape - J_differenced |/max | J | %.3e\n",
+				             tolerance, step, apart );
+			}
+		std::printf( "    at the best step, the tracer at 1e-15, %.3e\n", best );
 		if ( std::numeric_limits<mfem::real_t>::epsilon() > 1.0e-10 )
 		{
 			std::printf( "  (single: the differences are noise-dominated, M-406; not asserted)\n" );
@@ -571,7 +597,7 @@ namespace
 		}
 		BOOST_TEST( best < 1.0e-8,
 			nameOf( edge ) << ": the shape derivative is " << best << " of the Jacobian's size from the "
-			"differenced extraction at its best step" );
+			"differences of the extraction, traced at 1e-15, at their best step" );
 	}
 }
 

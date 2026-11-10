@@ -4975,6 +4975,19 @@ namespace
 		psiAxisValue = psiAxis;
 	}
 
+	void GradShafranovSolver::setLocatedPointsInitial( double xPointR, double xPointZ, double axisR,
+	                                                   double axisZ, bool axisLocated )
+	{
+		if ( xPointIsUnknown && std::isfinite( xPointR ) && std::isfinite( xPointZ ) && xPointR > 0.0 )
+		{
+			xPointRValue = xPointR;
+			xPointZValue = xPointZ;
+		}
+		axisLocatedValue = axisLocated && std::isfinite( axisR ) && std::isfinite( axisZ );
+		axisRValue = axisLocatedValue ? axisR : 0.0;
+		axisZValue = axisLocatedValue ? axisZ : 0.0;
+	}
+
 	void GradShafranovSolver::setLimiterSurface( int attribute )
 	{
 		if ( attribute <= 0 )
@@ -12585,6 +12598,72 @@ namespace
 				rowIndex.push_back( potentialStart + best );
 				rowWeight.push_back( -1.0 );
 			}
+			else if ( axisConstraintChoice == AxisConstraint::LocatedAxis && continuousAxisChoice )
+			{
+				/*
+				 * THE SOLVE'S OWN ROW AT THIS STATE: x_ax a root of q~_h + q_c,
+				 * the continuous pair's (continuousAxisRow()), RE-LOCATED here by
+				 * Newton from the solve's last axis -- that one belongs to its
+				 * last iterate, not to the state handed here. The pair is
+				 * continuous, so the Newton may cross faces: each step re-finds
+				 * the element. The envelope half always, as the converged solve
+				 * carries it.
+				 */
+				StateInterpolant const &pair = stateInterpolant();
+				bool const pairOnDevice = mfem::Device::Allows( mfem::Backend::DEVICE_MASK );
+				mfem::Vector continuous;
+				pair.apply( state, continuous, pairOnDevice );
+				double radius = axisRValue;
+				double z = axisZValue;
+				int element = -1;
+				mfem::IntegrationPoint reference;
+				if ( !locateFieldPoint( radius, z, -1, element, reference ) )
+					throw std::runtime_error( "meq::GradShafranovSolver::linearise: the axis point is not "
+					                          "in the mesh" );
+				for ( int iteration = 0; iteration < 30; ++iteration )
+				{
+					double at[ 9 ];
+					pair.pointValues( continuous, element, reference, at, pairOnDevice );
+					double q[ 2 ] = { at[ 3 ], at[ 4 ] };
+					double g[ 2 ][ 2 ] = { { at[ 5 ], at[ 6 ] }, { at[ 7 ], at[ 8 ] } };
+					if ( conductorFieldSet != nullptr )
+					{
+						double qR = 0.0, qZ = 0.0;
+						conductorFieldSet->flux( radius, z, qR, qZ );
+						q[ 0 ] += qR;
+						q[ 1 ] += qZ;
+						double const step = 1.0e-6*std::max( 1.0, std::abs( radius ) );
+						double aR = 0.0, aZ = 0.0, bR = 0.0, bZ = 0.0;
+						conductorFieldSet->flux( radius + step, z, aR, aZ );
+						conductorFieldSet->flux( radius - step, z, bR, bZ );
+						g[ 0 ][ 0 ] += ( aR - bR )/( 2.0*step );
+						g[ 1 ][ 0 ] += ( aZ - bZ )/( 2.0*step );
+						conductorFieldSet->flux( radius, z + step, aR, aZ );
+						conductorFieldSet->flux( radius, z - step, bR, bZ );
+						g[ 0 ][ 1 ] += ( aR - bR )/( 2.0*step );
+						g[ 1 ][ 1 ] += ( aZ - bZ )/( 2.0*step );
+					}
+					double const det = g[ 0 ][ 0 ]*g[ 1 ][ 1 ] - g[ 0 ][ 1 ]*g[ 1 ][ 0 ];
+					if ( det == 0.0 || !std::isfinite( det ) )
+						break;
+					double const dr = ( g[ 1 ][ 1 ]*q[ 0 ] - g[ 0 ][ 1 ]*q[ 1 ] )/det;
+					double const dz = ( -g[ 1 ][ 0 ]*q[ 0 ] + g[ 0 ][ 0 ]*q[ 1 ] )/det;
+					radius -= dr;
+					z -= dz;
+					if ( !locateFieldPoint( radius, z, element, element, reference ) )
+						throw std::runtime_error( "meq::GradShafranovSolver::linearise: the magnetic "
+						                          "axis left the mesh while it was re-located" );
+					if ( std::hypot( dr, dz ) < 1.0e-14*( 1.0 + std::hypot( radius, z ) ) )
+						break;
+				}
+				double value = 0.0;
+				std::vector<int> envelopeIndex;
+				std::vector<double> envelopeWeight;
+				continuousAxisRow( continuous, element, reference, radius, z, true, pairOnDevice, value,
+				                   rowIndex, rowWeight, envelopeIndex, envelopeWeight );
+				rowIndex.insert( rowIndex.end(), envelopeIndex.begin(), envelopeIndex.end() );
+				rowWeight.insert( rowWeight.end(), envelopeWeight.begin(), envelopeWeight.end() );
+			}
 			else
 			{
 				bool const located = axisConstraintChoice == AxisConstraint::LocatedAxis;
@@ -14946,6 +15025,16 @@ namespace
 		mfem::GridFunction axisFlux( fluxFes.get() );
 		mfem::GridFunction axisPotential( potentialFes.get() );
 		/*
+		 * THE CONTINUOUS PAIR THE AXIS IS A ROOT OF, AND THE SEARCH'S COPY OF
+		 * IT. `axisContinuous` is ( psi~_h, q~_h ) of the iterate
+		 * (meq::StateInterpolant); `axisSearch` is the unknown's flux and
+		 * potential blocks with -q~_h copied element-wise into the first, so
+		 * both search routes read it exactly as they read an iterate.
+		 * CLAUDE_HDGGS.md, *The located axis is a root of the continuous pair*.
+		 */
+		mfem::Vector axisContinuous;
+		mfem::Vector axisSearch;
+		/*
 		 * SEEDED FROM THE LAST SOLVE'S AXIS, NOT FROM NOTHING.
 		 *
 		 * These were locals initialised to "no axis yet", so the FIRST axis
@@ -14983,8 +15072,15 @@ namespace
 		// Where the constraint was last evaluated, for the border row: the
 		// element and the shape functions there. Filled by peakAt().
 		int constraintElement = -1;
-		mfem::Vector constraintShape;
 		bool constraintLocated = false;
+		/*
+		 * THE ROW'S VALUE HALF, -dpsi~_h( x* )/du pulled back onto the unknown
+		 * (StateInterpolant::pullBack()): the axis element's and its vertex
+		 * neighbours' potential dofs and the trace dofs of its edges. Indices
+		 * are into the UNKNOWN, already shifted.
+		 */
+		mfem::Array<int> constraintValueDofs;
+		mfem::Vector constraintValueRow;
 
 		/*
 		 * THE ENVELOPE TERM'S HALF OF THE SAME ROW, on the axis element's FLUX
@@ -14996,6 +15092,15 @@ namespace
 		 */
 		mfem::Array<int> constraintFluxDofs;
 		mfem::Vector constraintFluxRow;
+		// AxisRow::Adaptive's switch: set once this solve takes a full step.
+		/*
+		 * ON THE CONTINUOUS PAIR THE ENVELOPE HALF IS ENGAGED FROM THE FIRST
+		 * LOCATED STEP, whatever AxisRow says: grad psi~_h at a root of q~_h is
+		 * not small -- the half reads 7% of the row on InnerSolveStall's box,
+		 * against 0.03 to 0.16% for psi_h at a root of q_h -- and a row without
+		 * it is that far from its constraint's derivative (M-CA-2).
+		 */
+		bool envelopeEngaged = axisRowChoice == AxisRow::WithEnvelope || continuousAxisChoice;
 
 		/*
 		 * THE CONSTRAINT POINT: psi_h THERE, AND WHAT THE BORDER ROW NEEDS.
@@ -15064,14 +15169,27 @@ namespace
 		                          CriticalPoint &best ) -> bool
 		{
 			bool found = false;
-			for ( int pass = 0; !found && pass < 2; ++pass )
+			/*
+			 * ON THE CONTINUOUS PAIR A ROOT OUTSIDE ITS OWN ELEMENT IS A ROOT OF
+			 * THAT ELEMENT'S EXTENSION, NOT OF q~_h: the field's own root has a
+			 * clean candidate in the element holding it. So clean candidates
+			 * are taken first, which keeps a sweep from scoring an extension's
+			 * twin above the root -- measured on rotating-normalised, whose
+			 * axis is 6e-7 off the face z = 0, it cost a restart at its own
+			 * answer two Newton steps. On q_h the overshoot allowance is the
+			 * DG jump's and the rule is unchanged.
+			 */
+			for ( int pass = 0; !found && pass < ( continuousAxisChoice ? 4 : 2 ); ++pass )
 			{
 				bool const dropConductors =
-					( pass == 0 ) && conductorSet != nullptr;
+					( continuousAxisChoice ? pass < 2 : pass == 0 ) && conductorSet != nullptr;
+				bool const cleanOnly = continuousAxisChoice && pass % 2 == 0;
 				double bestScore = 0.0;
 				for ( std::size_t i = 0; i < all.size(); ++i )
 				{
 					if ( all[ i ].type != wanted )
+						continue;
+					if ( cleanOnly && !( all[ i ].overshoot <= 0.0 ) )
 						continue;
 
 					if ( dropConductors
@@ -15126,17 +15244,6 @@ namespace
 				 * carries several of those.
 				 */
 				if ( conductorFieldSet != nullptr )
-					return false;
-
-				/*
-				 * AND THE ENVELOPE ROW, FOR A SHARPER REASON: it differences
-				 * grad q_h at the root and reads the axis element's FLUX dofs
-				 * on the host to do it, so taking this route under it would
-				 * move one read of the iterate and leave the other. It is off
-				 * by default -- AxisRow::PositionDropped -- and a run that
-				 * asks for it keeps the host route whole.
-				 */
-				if ( axisRowChoice == AxisRow::WithEnvelope )
 					return false;
 
 				// ONE BUILD FOR BOTH CONSTRAINTS. The M-226 argument and the
@@ -15373,7 +15480,8 @@ namespace
 		                              int *element, int *dof ) -> bool
 		{
 			constraintElement = -1;
-			constraintShape.SetSize( 0 );
+			constraintValueDofs.SetSize( 0 );
+			constraintValueRow.SetSize( 0 );
 			constraintFluxDofs.SetSize( 0 );
 			constraintFluxRow.SetSize( 0 );
 
@@ -15418,6 +15526,25 @@ namespace
 			bool found = false;
 
 			/*
+			 * THE CONTINUOUS PAIR, WHERE THE ITERATE IS, under
+			 * setContinuousAxis(). q_h is discontinuous across faces, so near a
+			 * face each neighbouring element's polynomial has its own root and
+			 * the constraint can close on either -- two equilibria for one
+			 * problem (MEASUREMENTS.md M-IS-5). q~_h is continuous, so its root
+			 * is one point. Both search routes below then read `axisSearch`,
+			 * whose flux block is -q~_h copied into the solve's own flux space,
+			 * and the potential block they seed and score with is the iterate's.
+			 */
+			bool const pairOnDevice = continuousAxisChoice && iterateIsResident( state );
+			if ( continuousAxisChoice )
+			{
+				StateInterpolant const &pair = stateInterpolant();
+				pair.apply( state, axisContinuous, pairOnDevice );
+				pair.searchCopy( axisContinuous, state, axisSearch, pairOnDevice );
+			}
+			mfem::Vector const &searchState = continuousAxisChoice ? axisSearch : state;
+
+			/*
 			 * THE DEVICE ROUTE, AND IT IS FIRST BECAUSE WHAT IT AVOIDS IS THE
 			 * NEXT STATEMENT.
 			 *
@@ -15435,7 +15562,7 @@ namespace
 			 * half carrying the physics and they do not belong in a kernel.
 			 */
 			bool deviceTaken = false;
-			if ( axisDeviceRoute( state, !havePreviousAxis ) )
+			if ( axisDeviceRoute( searchState, !havePreviousAxis ) )
 			{
 				deviceTaken = true;
 				found = pickAxis( deviceCandidates, wanted, span,
@@ -15454,7 +15581,7 @@ namespace
 				 * the nodal fallback happen.
 				 */
 				if ( !found && havePreviousAxis
-				     && axisDeviceRoute( state, true ) )
+				     && axisDeviceRoute( searchState, true ) )
 					found = pickAxis( deviceCandidates, wanted, span,
 					                  conductors, best );
 			}
@@ -15470,17 +15597,18 @@ namespace
 				// the configurations that have been run; a limited machine with a
 				// frozen plasma support calls neither. See rowDot()'s comment for
 				// the whole argument, and DEVICE-PLAN.md section 1.2 for the sweep.
-				countedHostRead( state, __LINE__ );
+				countedHostRead( searchState, __LINE__ );
 
 				// q, NOT the raw block. DarcyForm holds -q, and in even dimension
 				// index( -v ) = index( v ), so a finder handed the raw block puts
 				// every Maximum where a Minimum is and the classification below
 				// silently picks the wrong extremum. CriticalPoints.hpp records this
-				// as the failure to watch for.
+				// as the failure to watch for. The search copy is in the
+				// unknown's sign, as an iterate is.
 				for ( int i = 0; i < blockOffsets[ 1 ]; ++i )
-					axisFlux( i ) = -state( i );
+					axisFlux( i ) = -searchState( i );
 				for ( int i = blockOffsets[ 1 ]; i < blockOffsets[ 2 ]; ++i )
-					axisPotential( i - blockOffsets[ 1 ] ) = state( i );
+					axisPotential( i - blockOffsets[ 1 ] ) = searchState( i );
 
 				CriticalPointFinder finder( axisFlux, axisPotential );
 				// The axis is a zero of the PHYSICAL flux and a value of the
@@ -15593,232 +15721,372 @@ namespace
 			if ( !found || best.element < 0 )
 				return false;
 
-			/*
-			 * THE SHAPE FUNCTIONS AT THE AXIS, ON ITS ELEMENT, AT THE ROOT
-			 * FINDER'S OWN REFERENCE COORDINATES.
-			 *
-			 * THE FIRST VERSION RE-INVERTED THE MAP WITH TransformBack AND IT
-			 * WAS BOTH WRONG AND UNNECESSARY. Newton on q_h = 0 works in
-			 * reference space, so the coordinates already exist exactly and
-			 * asking for them back is free; re-deriving them met the failure
-			 * CLAUDE.md records for a clamped inverse map. Measured on a shipped
-			 * example: TransformBack came back with a residual of 5.1e-02 on an
-			 * element of size 5e-02 -- the whole element -- because a zero of a
-			 * DISCONTINUOUS q_h can legitimately lie a little outside its own
-			 * element, which is CriticalPoint::overshoot, and the inverse map
-			 * does not converge there. It sent every solve down the
-			 * nodal-maximum fallback while the driver's own sweep found the
-			 * O-point perfectly well two lines later.
-			 */
-			mfem::IntegrationPoint const reference = best.referencePoint();
-
-			mfem::FiniteElement const *fe = potentialFes->GetFE( best.element );
-			constraintShape.SetSize( fe->GetDof() );
-			fe->CalcShape( reference, constraintShape );
-
-			mfem::Array< int > dofs;
-			potentialFes->GetElementDofs( best.element, dofs );
-
-			if ( deviceTaken )
+			if ( continuousAxisChoice )
 			{
 				/*
-				 * THE SAME CONTRACTION, ALREADY DONE WHERE THE DATA IS.
+				 * psi~_h AND ITS ROW AT THE ROOT, ON THE ROOT FINDER'S OWN ELEMENT
+				 * AND REFERENCE COORDINATES. Re-deriving them by TransformBack would
+				 * meet the clamped-inverse-map failure CLAUDE.md records: a root may
+				 * lie a little outside its element (CriticalPoint::overshoot), and
+				 * the element's polynomials are evaluated there, the search's own.
 				 *
-				 * `CriticalPoint::psi` is `totalPotential()` at the root,
-				 * which with no conductor split -- the only configuration the
-				 * device route takes -- is exactly the sum below, against the
-				 * same shape functions at the same reference point. Repeating
-				 * it here would be a raw read of the iterate's potential
-				 * block, and a raw read of the iterate is the whole of what
-				 * this route exists to avoid: doing it would leave the
-				 * transfer exactly where [M-229](../MEASUREMENTS.md) found it
-				 * while making the run slower.
+				 * G = s - psi~_h( x* ) - psi_c( x* ), x* a root of q~_h + q_c, so
 				 *
-				 * It agrees with the host sum to round-off and not to the bit,
-				 * the two evaluating one polynomial through two bases. See
-				 * meq::DeviceBasis on why that is the available contract and
-				 * on the envelope argument that bounds what it costs.
+				 *   dG/du = -[ dpsi~_h( x* )/du + grad psi . d( x* )/du ],
+				 *   d( x* )/du = -( grad( q~_h + q_c ) )^-1 dq~_h( x* )/du,
+				 *
+				 * both halves functionals of the pair's dofs at x*, pulled back onto
+				 * the unknown through the interpolant's transpose
+				 * (continuousAxisRow()). The value half spans the axis element's
+				 * neighbourhood: its own potential dofs, its vertex neighbours'
+				 * through the vertex means, and its edges' trace dofs. The envelope
+				 * half lies on flux dofs; AxisRow decides when it joins the row.
+				 * psi~_h at x* is gathered where the pair is, so the device route
+				 * reads no iterate on the host.
 				 */
-				value = best.psi;
+				mfem::IntegrationPoint const reference = best.referencePoint();
+				{
+					std::vector<int> valueIndex, envelopeIndex;
+					std::vector<double> valueWeight, envelopeWeight;
+					continuousAxisRow( axisContinuous, best.element, reference, best.radius, best.z,
+					                   axisRowChoice != AxisRow::PositionDropped, pairOnDevice, value,
+					                   valueIndex, valueWeight, envelopeIndex, envelopeWeight );
+					int const nv = static_cast<int>( valueIndex.size() );
+					constraintValueDofs.SetSize( nv );
+					constraintValueRow.SetSize( nv );
+					for ( int i = 0; i < nv; ++i )
+					{
+						constraintValueDofs[ i ] = valueIndex[ static_cast<std::size_t>( i ) ];
+						constraintValueRow( i ) = valueWeight[ static_cast<std::size_t>( i ) ];
+					}
+					int const ne = static_cast<int>( envelopeIndex.size() );
+					constraintFluxDofs.SetSize( ne );
+					constraintFluxRow.SetSize( ne );
+					for ( int i = 0; i < ne; ++i )
+					{
+						constraintFluxDofs[ i ] = envelopeIndex[ static_cast<std::size_t>( i ) ];
+						constraintFluxRow( i ) = envelopeWeight[ static_cast<std::size_t>( i ) ];
+					}
+				}
+
+				constraintElement = best.element;
+				previousAxisR = best.radius;
+				previousAxisZ = best.z;
+				havePreviousAxis = true;
 			}
 			else
 			{
-				value = 0.0;
-				for ( int i = 0; i < dofs.Size() && i < constraintShape.Size(); ++i )
-					value += constraintShape( i )
-					         *state( blockOffsets[ 1 ] + dofs[ i ] );
-			}
+				/*
+				 * THE SHAPE FUNCTIONS AT THE AXIS, ON ITS ELEMENT, AT THE ROOT
+				 * FINDER'S OWN REFERENCE COORDINATES.
+				 *
+				 * THE FIRST VERSION RE-INVERTED THE MAP WITH TransformBack AND IT
+				 * WAS BOTH WRONG AND UNNECESSARY. Newton on q_h = 0 works in
+				 * reference space, so the coordinates already exist exactly and
+				 * asking for them back is free; re-deriving them met the failure
+				 * CLAUDE.md records for a clamped inverse map. Measured on a shipped
+				 * example: TransformBack came back with a residual of 5.1e-02 on an
+				 * element of size 5e-02 -- the whole element -- because a zero of a
+				 * DISCONTINUOUS q_h can legitimately lie a little outside its own
+				 * element, which is CriticalPoint::overshoot, and the inverse map
+				 * does not converge there. It sent every solve down the
+				 * nodal-maximum fallback while the driver's own sweep found the
+				 * O-point perfectly well two lines later.
+				 */
+				mfem::IntegrationPoint const reference = best.referencePoint();
 
-			/*
-			 * AND psi_c AT THE AXIS, BECAUSE psi_ax IS THE PHYSICAL FLUX
-			 * THERE. CS-4, and this is the psi_bnd row's exact mirror.
-			 *
-			 * The sum above contracts the shape functions against the STATE,
-			 * which under the split holds psi_p -- so it is the remainder at
-			 * the axis, and the nodal-maximum fallback a few lines below adds
-			 * conductorPsiAtDof() for precisely this reason while this branch
-			 * did not.
-			 *
-			 * **AND IT IS THE VALUE ONLY, NEVER THE ROW.** `constraintShape`
-			 * is dG/d( unknown ) and psi_c does not depend on the unknown, so
-			 * adding it there would be the trap limiterValue() and
-			 * limiterTotal() are split to avoid: a Jacobian row shifted by a
-			 * constant, describing a different function from its own residual.
-			 *
-			 * MEASURED on F_diiid_conventional as a filament machine, which is
-			 * how it was found: the axis is LOCATED correctly at every
-			 * evaluation -- ( 1.8175, +0.0166 ), against the reference's
-			 * ( 1.7684, -0.0002 ) -- while psi_ax converges to 7.42e-01
-			 * against the located point's own total of 4.38e-01. The gap is
-			 * 3.04e-01 and `coil_psi` at the reference axis is -2.93e-01,
-			 * which is what named it: psi_ax was converging to the REMAINDER
-			 * at a correctly located axis.
-			 *
-			 * Exactly zero with no conductor field, so every existing path is
-			 * bit-identical.
-			 */
-			value += conductorPsi( best.radius, best.z );
+				mfem::FiniteElement const *fe = potentialFes->GetFE( best.element );
+				mfem::Vector constraintShape( fe->GetDof() );
+				fe->CalcShape( reference, constraintShape );
 
-			constraintElement = best.element;
-			previousAxisR = best.radius;
-			previousAxisZ = best.z;
-			havePreviousAxis = true;
+				mfem::Array< int > dofs;
+				potentialFes->GetElementDofs( best.element, dofs );
 
-			/*
-			 * AND THE ENVELOPE TERM, WHICH THE ROW USED TO DROP AS ZERO.
-			 *
-			 * G = s - psi_h( x* ) with x* a root of q_h, so
-			 *
-			 *   dG/du = -[ dpsi_h/du |_x*  +  grad psi_h( x* ) . d( x* )/du ]
-			 *
-			 * and the second term is zero only if grad psi_h( x* ) is.
-			 * MEASUREMENTS.md M-120 measures that it is not: at the located axis
-			 * | q_h | is at round-off, being the root, while | grad psi_h | reads
-			 * 8e-04 to 1e-02. The two are different fields whose identity is only
-			 * WEAK -- R q_h - grad_bar psi_h is the local lifting of the trace
-			 * jump -- which is exactly what cornerEntry()'s XP-3 arm says about
-			 * the same relation, and why q_h converges a full order better than
-			 * grad psi_h. That gap IS the mixed method.
-			 *
-			 * THE SIGN TRAP IS DarcyForm'S -q AND IT BITES TWICE. The unknown's
-			 * flux block holds -q, so with q_d = -sum_j u_(j,d) phi_j,
-			 *
-			 *   dq_d/du_(j,d')  = -phi_j delta_(dd')
-			 *   d( x* )/du_(j,d') = -( grad q )^-1 dq/du = +( grad q )^-1 e_d' phi_j
-			 *
-			 * and the row entry is -grad psi_h . that, so with
-			 * w := ( grad q )^-T grad psi_h it is
-			 *
-			 *   b_(j,d') = -w_d' phi_j( x* ).
-			 *
-			 * Read the gradients off `state` and NOT off potentialGf or the flux
-			 * grid function: this runs inside residual evaluations, where the
-			 * grid functions are not the iterate being measured. axisFlux above
-			 * already negates for the same reason.
-			 *
-			 * MEASURED AT 0.03 TO 0.16 PER CENT of the row it sits beside, which
-			 * is a thousand times what a Jacobian entry has to be to be
-			 * negligible. tests/convergence/BorderJacobian.cpp is the acceptance
-			 * and GradShafranovSolver::axisRowCarriesEnvelopeTerm is what it
-			 * reads to tell a row that carries this from one that does not.
-			 */
-			if ( axisRowChoice == AxisRow::WithEnvelope )
-			{
-				constraintFluxDofs.SetSize( 0 );
-				constraintFluxRow.SetSize( 0 );
-
-				mfem::Mesh &axisMesh = *potentialFes->GetMesh();
-				int const dim = axisMesh.Dimension();
-
-				// The caller-allocated overload: the shared one resets what the
-				// previous call returned, which this file records at six sites.
-				thread_local mfem::IsoparametricTransformation envelopeScratch;
-				axisMesh.GetElementTransformation( best.element,
-				                                   &envelopeScratch );
-				envelopeScratch.SetIntPoint( &reference );
-
-				mfem::DenseMatrix potentialGrad( fe->GetDof(), dim );
-				fe->CalcPhysDShape( envelopeScratch, potentialGrad );
-
-				mfem::Vector gradPsi( dim );
-				gradPsi = 0.0;
-				for ( int j = 0; j < dofs.Size() && j < fe->GetDof(); ++j )
+				if ( deviceTaken )
 				{
-					double const coefficient =
-						state( blockOffsets[ 1 ] + dofs[ j ] );
-					for ( int d = 0; d < dim; ++d )
-						gradPsi( d ) += coefficient*potentialGrad( j, d );
+					/*
+					 * THE SAME CONTRACTION, ALREADY DONE WHERE THE DATA IS.
+					 *
+					 * `CriticalPoint::psi` is `totalPotential()` at the root,
+					 * which with no conductor split -- the only configuration the
+					 * device route takes -- is exactly the sum below, against the
+					 * same shape functions at the same reference point. Repeating
+					 * it here would be a raw read of the iterate's potential
+					 * block, and a raw read of the iterate is the whole of what
+					 * this route exists to avoid: doing it would leave the
+					 * transfer exactly where [M-229](../MEASUREMENTS.md) found it
+					 * while making the run slower.
+					 *
+					 * It agrees with the host sum to round-off and not to the bit,
+					 * the two evaluating one polynomial through two bases. See
+					 * meq::DeviceBasis on why that is the available contract and
+					 * on the envelope argument that bounds what it costs.
+					 */
+					value = best.psi;
+				}
+				else
+				{
+					value = 0.0;
+					for ( int i = 0; i < dofs.Size() && i < constraintShape.Size(); ++i )
+						value += constraintShape( i )
+						         *state( blockOffsets[ 1 ] + dofs[ i ] );
 				}
 
-				mfem::FiniteElement const *fluxFe =
-					fluxFes->GetFE( best.element );
-				mfem::Array<int> fluxScalarDofs;
-				fluxFes->GetElementDofs( best.element, fluxScalarDofs );
+				/*
+				 * AND psi_c AT THE AXIS, BECAUSE psi_ax IS THE PHYSICAL FLUX
+				 * THERE. CS-4, and this is the psi_bnd row's exact mirror.
+				 *
+				 * The sum above contracts the shape functions against the STATE,
+				 * which under the split holds psi_p -- so it is the remainder at
+				 * the axis, and the nodal-maximum fallback a few lines below adds
+				 * conductorPsiAtDof() for precisely this reason while this branch
+				 * did not.
+				 *
+				 * **AND IT IS THE VALUE ONLY, NEVER THE ROW.** `constraintShape`
+				 * is dG/d( unknown ) and psi_c does not depend on the unknown, so
+				 * adding it there would be the trap limiterValue() and
+				 * limiterTotal() are split to avoid: a Jacobian row shifted by a
+				 * constant, describing a different function from its own residual.
+				 *
+				 * MEASURED on F_diiid_conventional as a filament machine, which is
+				 * how it was found: the axis is LOCATED correctly at every
+				 * evaluation -- ( 1.8175, +0.0166 ), against the reference's
+				 * ( 1.7684, -0.0002 ) -- while psi_ax converges to 7.42e-01
+				 * against the located point's own total of 4.38e-01. The gap is
+				 * 3.04e-01 and `coil_psi` at the reference axis is -2.93e-01,
+				 * which is what named it: psi_ax was converging to the REMAINDER
+				 * at a correctly located axis.
+				 *
+				 * Exactly zero with no conductor field, so every existing path is
+				 * bit-identical.
+				 */
+				value += conductorPsi( best.radius, best.z );
 
-				mfem::DenseMatrix fluxGrad( fluxFe->GetDof(), dim );
-				fluxFe->CalcPhysDShape( envelopeScratch, fluxGrad );
-
-				// grad q, NOT grad( -q ). The minus is DarcyForm's.
-				mfem::DenseMatrix gradQ( dim, dim );
-				gradQ = 0.0;
-				for ( int j = 0; j < fluxScalarDofs.Size(); ++j )
-					for ( int d = 0; d < dim; ++d )
+				// The value half of the row: -shape( x* ) on the axis element's
+				// potential dofs, shifted into the unknown.
+				{
+					int const m = std::min( dofs.Size(), constraintShape.Size() );
+					constraintValueDofs.SetSize( m );
+					constraintValueRow.SetSize( m );
+					for ( int i = 0; i < m; ++i )
 					{
-						// DofToVDof rather than GetElementVDofs, so the layout
-						// is asked for rather than assumed: a space's ordering
-						// is its own and byNODES against byVDIM would silently
-						// transpose the components.
-						double const coefficient =
-							-state( blockOffsets[ 0 ]
-							        + fluxFes->DofToVDof( fluxScalarDofs[ j ],
-							                              d ) );
-						for ( int i = 0; i < dim; ++i )
-							gradQ( d, i ) += coefficient*fluxGrad( j, i );
+						constraintValueDofs[ i ] = blockOffsets[ 1 ] + dofs[ i ];
+						constraintValueRow( i ) = -constraintShape( i );
 					}
+				}
+				constraintElement = best.element;
+				previousAxisR = best.radius;
+				previousAxisZ = best.z;
+				havePreviousAxis = true;
 
 				/*
-				 * THE DEGENERATE AXIS IS SKIPPED RATHER THAN APPROXIMATED. A
-				 * near-singular grad q is a fold of the critical point itself,
-				 * where d( x* )/du is genuinely unbounded and no finite row
-				 * describes it; dropping the correction there leaves exactly
-				 * the row this code had before, which converges. The threshold
-				 * is relative to the matrix's own size, so it is scale free.
+				 * AND THE ENVELOPE TERM, WHICH THE ROW USED TO DROP AS ZERO.
+				 *
+				 * G = s - psi_h( x* ) with x* a root of q_h, so
+				 *
+				 *   dG/du = -[ dpsi_h/du |_x*  +  grad psi_h( x* ) . d( x* )/du ]
+				 *
+				 * and the second term is zero only if grad psi_h( x* ) is.
+				 * MEASUREMENTS.md M-120 measures that it is not: at the located axis
+				 * | q_h | is at round-off, being the root, while | grad psi_h | reads
+				 * 8e-04 to 1e-02. The two are different fields whose identity is only
+				 * WEAK -- R q_h - grad_bar psi_h is the local lifting of the trace
+				 * jump -- which is exactly what cornerEntry()'s XP-3 arm says about
+				 * the same relation, and why q_h converges a full order better than
+				 * grad psi_h. That gap IS the mixed method.
+				 *
+				 * THE SIGN TRAP IS DarcyForm'S -q AND IT BITES TWICE. The unknown's
+				 * flux block holds -q, so with q_d = -sum_j u_(j,d) phi_j,
+				 *
+				 *   dq_d/du_(j,d')  = -phi_j delta_(dd')
+				 *   d( x* )/du_(j,d') = -( grad q )^-1 dq/du = +( grad q )^-1 e_d' phi_j
+				 *
+				 * and the row entry is -grad psi_h . that, so with
+				 * w := ( grad q )^-T grad psi_h it is
+				 *
+				 *   b_(j,d') = -w_d' phi_j( x* ).
+				 *
+				 * Read the gradients off `state` and NOT off potentialGf or the flux
+				 * grid function: this runs inside residual evaluations, where the
+				 * grid functions are not the iterate being measured. axisFlux above
+				 * already negates for the same reason.
+				 *
+				 * MEASURED AT 0.03 TO 0.16 PER CENT of the row it sits beside, which
+				 * is a thousand times what a Jacobian entry has to be to be
+				 * negligible. tests/convergence/BorderJacobian.cpp is the acceptance
+				 * and GradShafranovSolver::axisRowCarriesEnvelopeTerm is what it
+				 * reads to tell a row that carries this from one that does not.
 				 */
-				double const determinant = gradQ( 0, 0 )*gradQ( 1, 1 )
-				                           - gradQ( 0, 1 )*gradQ( 1, 0 );
-				double const size = gradQ.FNorm();
-				bool const invertible =
-					std::isfinite( determinant ) && std::isfinite( size )
-					&& std::abs( determinant ) > 1.0e-12*size*size;
-
-				if ( invertible )
+				if ( axisRowChoice != AxisRow::PositionDropped )
 				{
-					// w solves grad q^T w = grad psi.
-					mfem::Vector w( dim );
-					w( 0 ) = ( gradQ( 1, 1 )*gradPsi( 0 )
-					           - gradQ( 1, 0 )*gradPsi( 1 ) )/determinant;
-					w( 1 ) = ( -gradQ( 0, 1 )*gradPsi( 0 )
-					           + gradQ( 0, 0 )*gradPsi( 1 ) )/determinant;
+					constraintFluxDofs.SetSize( 0 );
+					constraintFluxRow.SetSize( 0 );
 
-					mfem::Vector fluxShape( fluxFe->GetDof() );
-					fluxFe->CalcShape( reference, fluxShape );
+					mfem::Mesh &axisMesh = *potentialFes->GetMesh();
+					int const dim = axisMesh.Dimension();
 
-					if ( std::isfinite( w( 0 ) ) && std::isfinite( w( 1 ) ) )
+					// The caller-allocated overload: the shared one resets what the
+					// previous call returned, which this file records at six sites.
+					thread_local mfem::IsoparametricTransformation envelopeScratch;
+					axisMesh.GetElementTransformation( best.element,
+					                                   &envelopeScratch );
+					envelopeScratch.SetIntPoint( &reference );
+
+					mfem::DenseMatrix potentialGrad( fe->GetDof(), dim );
+					fe->CalcPhysDShape( envelopeScratch, potentialGrad );
+
+					mfem::FiniteElement const *fluxFe =
+						fluxFes->GetFE( best.element );
+					mfem::Array<int> fluxScalarDofs;
+					fluxFes->GetElementDofs( best.element, fluxScalarDofs );
+
+					mfem::DenseMatrix fluxGrad( fluxFe->GetDof(), dim );
+					fluxFe->CalcPhysDShape( envelopeScratch, fluxGrad );
+
+					/*
+					 * grad psi_h AND grad q_h AT THE ROOT AS ONE GATHER: a single
+					 * meq::LinearBlocks block of six rows over the axis element's
+					 * potential and flux dofs, applied where the iterate is -- on
+					 * the device when it is resident there, so the envelope row
+					 * reads no iterate on the host (M-IS-1). grad q, NOT
+					 * grad( -q ): the minus is DarcyForm's and sits in the
+					 * weights. DofToVDof rather than GetElementVDofs, so the layout
+					 * is asked for rather than assumed: a space's ordering is its
+					 * own and byNODES against byVDIM would silently transpose the
+					 * components.
+					 */
+					int const potentialCount = std::min( dofs.Size(), fe->GetDof() );
+					int const fluxCount = fluxScalarDofs.Size();
+					int const columns = potentialCount + dim*fluxCount;
+					LinearBlocks gradients;
+					gradients.count = 1;
+					gradients.outOffset.SetSize( 2 );
+					gradients.outOffset[ 0 ] = 0;
+					gradients.outOffset[ 1 ] = 6;
+					gradients.inOffset.SetSize( 2 );
+					gradients.inOffset[ 0 ] = 0;
+					gradients.inOffset[ 1 ] = columns;
+					gradients.knownOffset.SetSize( 2 );
+					gradients.knownOffset = 0;
+					gradients.matrixOffset.SetSize( 2 );
+					gradients.matrixOffset[ 0 ] = 0;
+					gradients.matrixOffset[ 1 ] = 6*columns;
+					gradients.outIndex.SetSize( 6 );
+					for ( int r = 0; r < 6; ++r )
+						gradients.outIndex[ r ] = r;
+					gradients.inIndex.SetSize( columns );
+					gradients.matrix.SetSize( 6*columns );
+					gradients.matrix = 0.0;
+					for ( int c = 0; c < potentialCount; ++c )
 					{
-						int const count = fluxScalarDofs.Size()*dim;
-						constraintFluxDofs.SetSize( count );
-						constraintFluxRow.SetSize( count );
-						int at = 0;
-						for ( int d = 0; d < dim; ++d )
-							for ( int j = 0; j < fluxScalarDofs.Size(); ++j )
-							{
-								constraintFluxDofs[ at ] =
-									blockOffsets[ 0 ]
-									+ fluxFes->DofToVDof( fluxScalarDofs[ j ],
-									                      d );
-								constraintFluxRow( at ) = -w( d )*fluxShape( j );
-								++at;
-							}
+						gradients.inIndex[ c ] = blockOffsets[ 1 ] + dofs[ c ];
+						gradients.matrix( 0*columns + c ) = static_cast<mfem::real_t>( potentialGrad( c, 0 ) );
+						gradients.matrix( 1*columns + c ) = static_cast<mfem::real_t>( potentialGrad( c, 1 ) );
+					}
+					for ( int d = 0; d < dim; ++d )
+						for ( int jj = 0; jj < fluxCount; ++jj )
+						{
+							int const c = potentialCount + d*fluxCount + jj;
+							gradients.inIndex[ c ] = blockOffsets[ 0 ]
+							                         + fluxFes->DofToVDof( fluxScalarDofs[ jj ], d );
+							// Rows 2 + 2d and 3 + 2d: d q_d/dR and d q_d/dz.
+							gradients.matrix( ( 2 + 2*d )*columns + c ) =
+								static_cast<mfem::real_t>( -fluxGrad( jj, 0 ) );
+							gradients.matrix( ( 3 + 2*d )*columns + c ) =
+								static_cast<mfem::real_t>( -fluxGrad( jj, 1 ) );
+						}
+					mfem::Vector gathered( 6 );
+					gathered.UseDevice( true );
+					bool const onDevice = iterateIsResident( state )
+					                      && applyLinearBlocksOnDevice( gradients, state, nullptr, state.Size(),
+					                                                    gathered, 0 );
+					if ( !onDevice )
+						applyLinearBlocks( gradients, state, nullptr, state.Size(), gathered, 0 );
+					mfem::real_t const *g = gathered.HostRead();
+					mfem::Vector gradPsi( dim );
+					gradPsi( 0 ) = g[ 0 ];
+					gradPsi( 1 ) = g[ 1 ];
+					mfem::DenseMatrix gradQ( dim, dim );
+					gradQ( 0, 0 ) = g[ 2 ];
+					gradQ( 0, 1 ) = g[ 3 ];
+					gradQ( 1, 0 ) = g[ 4 ];
+					gradQ( 1, 1 ) = g[ 5 ];
+
+					/*
+					 * AND THE CONDUCTORS' HALF OF BOTH GRADIENTS. The located axis
+					 * is a zero of the TOTAL q, q_h + q_c, and psi_ax is the total
+					 * flux there, so d( x* )/du is ( grad( q_h + q_c ) )^-1 and the
+					 * envelope term's gradient is grad( psi_h + psi_c ). Neither
+					 * conductor term depends on the unknown -- they enter w, not
+					 * the row's shape. grad q_c centrally differenced, as the
+					 * q-driven tangent's axis root takes it. Without them the row
+					 * describes a different point from the one located: on
+					 * machine-f-diiid-filament the support sweeps took 13, 7 and 5
+					 * steps against 7, 3 and 2 (M-IS-1).
+					 */
+					if ( conductorFieldSet != nullptr )
+					{
+						double const radius = best.radius, z = best.z;
+						double dR = 0.0, dZ = 0.0;
+						conductorFieldSet->gradPsi( radius, z, dR, dZ );
+						gradPsi( 0 ) += dR;
+						gradPsi( 1 ) += dZ;
+						double const step = 1.0e-6*std::max( 1.0, std::abs( radius ) );
+						double aR = 0.0, aZ = 0.0, bR = 0.0, bZ = 0.0;
+						conductorFieldSet->flux( radius + step, z, aR, aZ );
+						conductorFieldSet->flux( radius - step, z, bR, bZ );
+						gradQ( 0, 0 ) += ( aR - bR )/( 2.0*step );
+						gradQ( 1, 0 ) += ( aZ - bZ )/( 2.0*step );
+						conductorFieldSet->flux( radius, z + step, aR, aZ );
+						conductorFieldSet->flux( radius, z - step, bR, bZ );
+						gradQ( 0, 1 ) += ( aR - bR )/( 2.0*step );
+						gradQ( 1, 1 ) += ( aZ - bZ )/( 2.0*step );
+					}
+
+					/*
+					 * THE DEGENERATE AXIS IS SKIPPED RATHER THAN APPROXIMATED. A
+					 * near-singular grad q is a fold of the critical point itself,
+					 * where d( x* )/du is genuinely unbounded and no finite row
+					 * describes it; dropping the correction there leaves exactly
+					 * the row this code had before, which converges. The threshold
+					 * is relative to the matrix's own size, so it is scale free.
+					 */
+					double const determinant = gradQ( 0, 0 )*gradQ( 1, 1 )
+					                           - gradQ( 0, 1 )*gradQ( 1, 0 );
+					double const size = gradQ.FNorm();
+					bool const invertible =
+						std::isfinite( determinant ) && std::isfinite( size )
+						&& std::abs( determinant ) > 1.0e-12*size*size;
+
+					if ( invertible )
+					{
+						// w solves grad q^T w = grad psi.
+						mfem::Vector w( dim );
+						w( 0 ) = ( gradQ( 1, 1 )*gradPsi( 0 )
+						           - gradQ( 1, 0 )*gradPsi( 1 ) )/determinant;
+						w( 1 ) = ( -gradQ( 0, 1 )*gradPsi( 0 )
+						           + gradQ( 0, 0 )*gradPsi( 1 ) )/determinant;
+
+						mfem::Vector fluxShape( fluxFe->GetDof() );
+						fluxFe->CalcShape( reference, fluxShape );
+
+						if ( std::isfinite( w( 0 ) ) && std::isfinite( w( 1 ) ) )
+						{
+							int const count = fluxScalarDofs.Size()*dim;
+							constraintFluxDofs.SetSize( count );
+							constraintFluxRow.SetSize( count );
+							int at = 0;
+							for ( int d = 0; d < dim; ++d )
+								for ( int j = 0; j < fluxScalarDofs.Size(); ++j )
+								{
+									constraintFluxDofs[ at ] =
+										blockOffsets[ 0 ]
+										+ fluxFes->DofToVDof( fluxScalarDofs[ j ],
+										                      d );
+									constraintFluxRow( at ) = -w( d )*fluxShape( j );
+									++at;
+								}
+						}
 					}
 				}
 			}
@@ -17599,106 +17867,53 @@ namespace
 			else if ( constraintLocated )
 			{
 				/*
-				 * OPTION 3's ROW, AND IT IS EXACT FOR THE SAME REASON -e_j IS.
+				 * OPTION 3's ROW, EXACT AND UNDIFFERENCED.
 				 *
-				 * G = s - psi_h( x* ) with x* a zero of q_h, so
+				 * G = s - psi~_h( x* ) - psi_c( x* ) with x* a zero of
+				 * q~_h + q_c, the continuous pair of the iterate, so
 				 *
-				 *   dG/dlambda = -[ dpsi_h/dlambda |_x*
-				 *                   + grad( psi_h )( x* ) . dx* / dlambda ]
+				 *   dG/du = -[ dpsi~_h/du |_x* + grad psi( x* ) . d( x* )/du ].
 				 *
-				 * and the position term is DROPPED -- the envelope theorem -- so
-				 * no sensitivity of the root find is needed and nothing here is
-				 * differenced. Under NPC psi is part of the unknown, so
-				 * dpsi_h( x* )/d( unknown ) is just the shape functions at x* on
-				 * that element's potential dofs.
-				 *
-				 * **AND THE ENVELOPE ARGUMENT IS AN APPROXIMATION HERE, NOT AN
-				 * IDENTITY. THIS COMMENT SAID OTHERWISE AND WAS WRONG.**
-				 *
-				 * It read "grad_bar( psi ) = R q, so grad( psi_h )( x* ) = 0 at
-				 * a zero of q_h IDENTICALLY". That relation is CONTINUOUS. The
-				 * discrete flux equation gives, per element and for all v in the
-				 * flux space,
-				 *
-				 *   ( R q_h - grad_bar psi_h, v )_K = -< psi_h - psihat_h, v.n >_dK
-				 *
-				 * so R q_h - grad_bar psi_h is the local lifting of the trace
-				 * jump, not zero. Equivalently q_h converges at O( h^(k+1) ) and
-				 * grad psi_h at O( h^k ) -- which is the whole reason the mixed
-				 * method is worth having, and it means grad( psi_h )( x* ) is
-				 * O( h^k ) rather than zero.
-				 *
-				 * cornerEntry()'s XP-3 arm says exactly this about the same
-				 * identity -- "psi_h and q_h are separate solved fields whose
-				 * identity is only weak" -- and the two could not both be right.
-				 *
-				 * WHAT IS THEREFORE MISSING IS A RANK-<=2 TERM on this element's
-				 * FLUX dofs. From q_h( x* ) = 0, d( x* )/du = -( grad q_h )^-1
-				 * dq_h/du, so the dropped piece is
-				 *
-				 *   grad psi_h( x* )^T ( grad q_h )^-1 ( flux shape at x* ).
-				 *
-				 * EVERY FACTOR IS ALREADY ASSEMBLED -- xFluxJacobian is grad q_h
-				 * and xFluxShape is dq_h/du, both built for XP-3's own rows -- so
-				 * writing it is one 2x2 solve and a dot product. **WHOEVER
-				 * WRITES IT MUST ALSO FLIP axisRowCarriesEnvelopeTerm IN THE
-				 * HEADER**, which is what lets
-				 * tests/convergence/BorderJacobian.cpp tell a row that carries
-				 * the term from one that does not, and so what lets the
-				 * correction be verified rather than believed.
-				 *
-				 * IT IS NOT WRITTEN, AND DELIBERATELY SO UNTIL IT IS MEASURED.
-				 * A Jacobian error is invisible to an error norm, which is this
-				 * tree's oldest lesson, so the only thing it can cost is the
-				 * observed order -- and XP-3 reads 1.664 against XP-2's 1.667
-				 * with three candidate causes already listed in CLAUDE_FB.md.
-				 * This is a fourth. Adding a term to the Jacobian also moves
-				 * which branch a marginal case selects, which M-26 measures at
-				 * 9.4% in max psi_h, so it wants the border-Jacobian-against-
-				 * difference case that does not yet exist before it wants a
-				 * patch.
-				 *
-				 * -e_j is the special case where x* lands on a node.
+				 * The pair is linear in the unknown, so each half is a
+				 * functional of it, and locateAxisPoint() pulled both back
+				 * through the interpolant's transpose. The position term does
+				 * NOT vanish by the envelope theorem: grad psi~_h( x* ) is the
+				 * interpolant's O( h^k ) gradient at a root of a different
+				 * field, q~_h, the two being related only weakly through the
+				 * mixed method's lifting of the trace jump -- cornerEntry()'s
+				 * XP-3 arm says the same of q_h and psi_h. Under the default
+				 * AxisRow::Adaptive it joins the row once a full step has cut
+				 * the merit tenfold; without it the constraint converges
+				 * linearly, 0.09 to 0.13 a step on a sharp gg' near the axis,
+				 * and from the first step it broke machine-c-mast, where it is
+				 * exact but the iterate is far (M-IS-1).
 				 */
-				mfem::Array< int > potentialDofs;
-				potentialFes->GetElementDofs( constraintElement, potentialDofs );
-
-				int const m = std::min( potentialDofs.Size(),
-				                        constraintShape.Size() );
+				int const m = constraintValueDofs.Size();
 
 				/*
 				 * TWO HALVES, AND THE SECOND IS THE ENVELOPE TERM. The first is
-				 * dpsi_h/du at a FIXED point and lands on the potential dofs;
-				 * the second is grad psi_h . d( x* )/du and lands on the axis
-				 * element's FLUX dofs, because x* is a root of q_h and so moves
-				 * with the flux and not with the potential. locateAxisPoint()
-				 * built it at the same iterate as constraintShape, which is
-				 * what keeps them consistent -- a row assembled from two states
-				 * is the defect this file guards against elsewhere.
+				 * -dpsi~_h/du at a FIXED point, on the potential and trace dofs
+				 * the interpolant reads there; the second is grad psi . d( x* )/du
+				 * and lands on FLUX dofs, because x* is a root of q~_h and so
+				 * moves with the flux and not with the potential.
+				 * locateAxisPoint() built both at the same iterate, which is what
+				 * keeps them consistent -- a row assembled from two states is the
+				 * defect this file guards against elsewhere.
 				 *
-				 * The flux half is EMPTY at a degenerate axis, where grad q_h
-				 * cannot be inverted; the row is then exactly what it was before
-				 * the term existed.
+				 * The flux half is EMPTY at a degenerate axis, where grad q~_h
+				 * cannot be inverted; the row is then the value half alone.
 				 */
-				int const extra = constraintFluxDofs.Size();
+				int const extra = envelopeEngaged ? constraintFluxDofs.Size() : 0;
 				borderDofs.SetSize( m + extra );
 				border.SetSize( m + extra );
 				for ( int i = 0; i < m; ++i )
 				{
-					// SHIFTED INTO THE FULL VECTOR. GetElementDofs indexes the
-					// potential SPACE and the border indexes the unknown, which
-					// carries the flux block first -- the same shift psi_bnd's
-					// dof needs, and the same one that read the flux block
-					// instead when it was missing there.
-					borderDofs[ i ] = blockOffsets[ 1 ] + potentialDofs[ i ];
-					border( i ) = coupled ? -constraintShape( i ) : 0.0;
+					// ALREADY SHIFTED INTO THE UNKNOWN by the pull-back.
+					borderDofs[ i ] = constraintValueDofs[ i ];
+					border( i ) = coupled ? constraintValueRow( i ) : 0.0;
 				}
 				for ( int i = 0; i < extra; ++i )
 				{
-					// ALREADY SHIFTED: locateAxisPoint() writes indices into the
-					// unknown, because a flux vdof needs the space's own
-					// DofToVDof as well as the block offset and doing both in
-					// one place is what stops the two being applied twice.
 					borderDofs[ m + i ] = constraintFluxDofs[ i ];
 					// GATED ON `coupled` EXACTLY AS THE OTHER HALF IS. The flag
 					// is about psi_ax being an unknown at all; with it false the
@@ -18029,23 +18244,24 @@ namespace
 					return;
 
 				/*
-				 * THE ROW'S POTENTIAL HALF MUST LIE ON ONE ELEMENT, which is
-				 * what makes `kappa e_j b_p^T` element-local. The potential
-				 * space is discontinuous, so a dof has exactly one element;
-				 * everything off the potential block is the flux half and
-				 * travels as eta.
+				 * b_p IS THE ROW ON ONE ELEMENT'S POTENTIAL DOFS, which is what
+				 * makes `kappa e_j b_p^T` element-local: the element holding
+				 * the row's largest potential entry. The potential space is
+				 * discontinuous, so a dof has exactly one element. Everything
+				 * else -- the flux half, the trace dofs and the neighbours'
+				 * potential dofs the located axis's vertex means reach -- is
+				 * b_q and travels as eta: the algebra is exact for any split.
 				 */
 				int element = -1;
+				double largest = 0.0;
 				for ( int i = 0; i < borderDofs.Size(); ++i )
 				{
 					int const at = borderDofs[ i ];
 					if ( at < blockOffsets[ 1 ] || at >= blockOffsets[ 2 ]
-					     || border( i ) == 0.0 )
+					     || !( std::abs( border( i ) ) > largest ) )
 						continue;
-					int const owner = potentialFes->GetElementForDof( at - blockOffsets[ 1 ] );
-					if ( element >= 0 && owner != element )
-						return;
-					element = owner;
+					largest = std::abs( border( i ) );
+					element = potentialFes->GetElementForDof( at - blockOffsets[ 1 ] );
 				}
 				if ( element < 0 )
 					return;
@@ -18057,7 +18273,8 @@ namespace
 				for ( int i = 0; i < borderDofs.Size(); ++i )
 				{
 					int const at = borderDofs[ i ];
-					if ( at < blockOffsets[ 1 ] || at >= blockOffsets[ 2 ] )
+					if ( at < blockOffsets[ 1 ] || at >= blockOffsets[ 2 ]
+					     || potentialFes->GetElementForDof( at - blockOffsets[ 1 ] ) != element )
 						continue;
 					row( potentialFes->GetLocalDofForDof( at - blockOffsets[ 1 ] ) )
 						+= border( i );
@@ -19134,7 +19351,9 @@ namespace
 					by += w*yAt( i );
 					bz += w*zAt( i );
 					be += w*eAt( i );
-					if ( at < blockOffsets[ 1 ] || at >= blockOffsets[ 2 ] )
+					// b_q: everything off the fold element's potential dofs.
+					if ( at < blockOffsets[ 1 ] || at >= blockOffsets[ 2 ]
+					     || potentialFes->GetElementForDof( at - blockOffsets[ 1 ] ) != foldElement )
 					{
 						qy += w*yAt( i );
 						qz += w*zAt( i );
@@ -19814,6 +20033,8 @@ namespace
 					borderStepHistory.back().damping = damping;
 					borderStepHistory.back().trials = trial + 1;
 					borderStepHistory.back().armijo = true;
+					if ( axisRowChoice == AxisRow::Adaptive && damping == 1.0 && trialNorm <= 0.1*norm )
+						envelopeEngaged = true;
 				}
 
 				// WHICH RUNG COMES NEXT, decided by HOW this one failed rather
@@ -21183,6 +21404,121 @@ namespace
 		if ( !continuousInterpolantValue || !continuousInterpolantValue->builtFor( potential, flux, trace ) )
 			continuousInterpolantValue = std::make_shared<ContinuousInterpolant const>( potential, flux, trace );
 		return *continuousInterpolantValue;
+	}
+
+	void GradShafranovSolver::setContinuousAxis( bool wanted )
+	{
+		continuousAxisChoice = wanted;
+	}
+
+	bool GradShafranovSolver::continuousAxis() const
+	{
+		return continuousAxisChoice;
+	}
+
+	StateInterpolant const &GradShafranovSolver::stateInterpolant() const
+	{
+		if ( !fluxFes || !potentialFes || !traceFes )
+			throw std::logic_error( "meq::GradShafranovSolver::stateInterpolant: the solver has no spaces yet" );
+		if ( !stateInterpolantValue || !stateInterpolantValue->builtFor( *fluxFes, *potentialFes, *traceFes ) )
+			stateInterpolantValue = std::make_shared<StateInterpolant const>( *fluxFes, *potentialFes, *traceFes );
+		return *stateInterpolantValue;
+	}
+
+	std::unique_ptr<mfem::GridFunction> GradShafranovSolver::continuousAxisFlux() const
+	{
+		StateInterpolant const &pair = stateInterpolant();
+		bool const device = mfem::Device::Allows( mfem::Backend::DEVICE_MASK );
+		mfem::Vector continuous, search;
+		pair.apply( solution, continuous, device );
+		pair.searchCopy( continuous, solution, search, device );
+		// The search's flux block holds -q~_h, the unknown's sign; flux() is q.
+		// MFEM's device-aware copy, so it runs where the pair is.
+		auto out = std::make_unique<mfem::GridFunction>( fluxFes.get() );
+		out->UseDevice( true );
+		// The flux block leads, so shrinking keeps it where it is.
+		search.SetSize( out->Size() );
+		out->Set( -1.0, search );
+		return out;
+	}
+
+	void GradShafranovSolver::continuousAxisRow( mfem::Vector const &continuous, int element,
+	                                             mfem::IntegrationPoint const &ip, double radius, double z,
+	                                             bool envelope, bool device, double &value,
+	                                             std::vector<int> &valueIndex, std::vector<double> &valueWeight,
+	                                             std::vector<int> &envelopeIndex,
+	                                             std::vector<double> &envelopeWeight ) const
+	{
+		StateInterpolant const &pair = stateInterpolant();
+		double at[ 9 ];
+		pair.pointValues( continuous, element, ip, at, device );
+
+		/*
+		 * psi_ax IS THE PHYSICAL FLUX AT THE AXIS: psi~_h plus psi_c, the
+		 * latter on the value only and never on the row, since it does not
+		 * depend on the unknown (CS-4). Exactly zero with no conductors.
+		 */
+		value = at[ 0 ] + conductorPsi( radius, z );
+
+		// THE VALUE'S HALF: -dpsi~_h( x* )/du, x* held.
+		std::vector<std::pair<int, double>> functional;
+		double const none[ 2 ] = { 0.0, 0.0 };
+		pair.pointFunctional( element, ip, -1.0, none, functional );
+		pair.pullBack( functional, valueIndex, valueWeight );
+		envelopeIndex.clear();
+		envelopeWeight.clear();
+		if ( !envelope )
+			return;
+
+		/*
+		 * THE ENVELOPE'S HALF. x* is a root of q~_h + q_c, so
+		 * d( x* )/du = -( grad( q~_h + q_c ) )^-1 dq~_h( x* )/du and the term
+		 * -grad psi . d( x* )/du is w . dq~_h( x* )/du with
+		 * w = ( grad( q~_h + q_c ) )^-T grad( psi~_h + psi_c ). The conductors
+		 * enter w and not the row's shape; grad q_c is centrally differenced,
+		 * as the q-driven tangent's axis root takes it. q~_h's sign is in the
+		 * pull-back: the interpolant reads q_h = -( the flux block ).
+		 */
+		double gradPsi[ 2 ] = { at[ 1 ], at[ 2 ] };
+		double gradQ[ 2 ][ 2 ] = { { at[ 5 ], at[ 6 ] }, { at[ 7 ], at[ 8 ] } };
+		if ( conductorFieldSet != nullptr )
+		{
+			double dR = 0.0, dZ = 0.0;
+			conductorFieldSet->gradPsi( radius, z, dR, dZ );
+			gradPsi[ 0 ] += dR;
+			gradPsi[ 1 ] += dZ;
+			double const step = 1.0e-6*std::max( 1.0, std::abs( radius ) );
+			double aR = 0.0, aZ = 0.0, bR = 0.0, bZ = 0.0;
+			conductorFieldSet->flux( radius + step, z, aR, aZ );
+			conductorFieldSet->flux( radius - step, z, bR, bZ );
+			gradQ[ 0 ][ 0 ] += ( aR - bR )/( 2.0*step );
+			gradQ[ 1 ][ 0 ] += ( aZ - bZ )/( 2.0*step );
+			conductorFieldSet->flux( radius, z + step, aR, aZ );
+			conductorFieldSet->flux( radius, z - step, bR, bZ );
+			gradQ[ 0 ][ 1 ] += ( aR - bR )/( 2.0*step );
+			gradQ[ 1 ][ 1 ] += ( aZ - bZ )/( 2.0*step );
+		}
+
+		/*
+		 * THE DEGENERATE AXIS IS SKIPPED RATHER THAN APPROXIMATED: a
+		 * near-singular grad q is a fold of the critical point, where d( x* )/du
+		 * is unbounded and no finite row describes it. Relative to the
+		 * matrix's own size, so scale free.
+		 */
+		double const determinant = gradQ[ 0 ][ 0 ]*gradQ[ 1 ][ 1 ] - gradQ[ 0 ][ 1 ]*gradQ[ 1 ][ 0 ];
+		double const size = std::sqrt( gradQ[ 0 ][ 0 ]*gradQ[ 0 ][ 0 ] + gradQ[ 0 ][ 1 ]*gradQ[ 0 ][ 1 ]
+		                               + gradQ[ 1 ][ 0 ]*gradQ[ 1 ][ 0 ] + gradQ[ 1 ][ 1 ]*gradQ[ 1 ][ 1 ] );
+		if ( !( std::isfinite( determinant ) && std::isfinite( size )
+		        && std::abs( determinant ) > 1.0e-12*size*size ) )
+			return;
+		// w solves grad q^T w = grad psi.
+		double const w[ 2 ] = {
+			( gradQ[ 1 ][ 1 ]*gradPsi[ 0 ] - gradQ[ 1 ][ 0 ]*gradPsi[ 1 ] )/determinant,
+			( -gradQ[ 0 ][ 1 ]*gradPsi[ 0 ] + gradQ[ 0 ][ 0 ]*gradPsi[ 1 ] )/determinant };
+		if ( !std::isfinite( w[ 0 ] ) || !std::isfinite( w[ 1 ] ) )
+			return;
+		pair.pointFunctional( element, ip, 0.0, w, functional );
+		pair.pullBack( functional, envelopeIndex, envelopeWeight );
 	}
 
 	mfem::GridFunction const &GradShafranovSolver::continuousPotential() const

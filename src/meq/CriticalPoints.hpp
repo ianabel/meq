@@ -538,6 +538,14 @@ namespace meq
 			/// The ordinary way in. Takes solver.flux() and solver.potential().
 			explicit CriticalPointFinder( GradShafranovSolver const &solverIn );
 
+			/// The same, rooting @a fluxIn in place of solver.flux() -- which
+			/// is how the solve's own axis is found:
+			/// GradShafranovSolver::continuousAxisFlux() is the field its
+			/// located axis is a root of. @a fluxIn must be on flux()'s space
+			/// and must outlive the finder.
+			CriticalPointFinder( GradShafranovSolver const &solverIn,
+			                     mfem::GridFunction const &fluxIn );
+
 			/// The same over bare fields, so that the finder can be pointed at an
 			/// interpolated exact q -- which is how a test separates "the root
 			/// finder is wrong" from "the discretisation is coarse".

@@ -83,7 +83,7 @@ against is `CLAUDE_DECLINED.md`.
   its outputs and its index arrays alike, through `HostRead()`,
   `HostReadWrite()`, `HostWrite()` or `countedHostRead()`, never raw. Every
   device route can refuse: on a documented refusal in a CUDA build, and every
-  time where the eight `*Device.cpp` files are host stubs. The loop it falls
+  time where the nine `*Device.cpp` files are host stubs. The loop it falls
   back to runs under the same Device, so a dof array an MFEM operation read on
   the device is as protected as a vector (`entriesAt()`). **And a column an
   upstream route read on the device through an alias is handed back** with
@@ -225,10 +225,12 @@ invisible to the others. Reach for them in this order.
 
 ## Where the device code lives
 
-**Eight files in `src/meq` are compiled by `nvcc`** — `PointLocatorDevice.cpp`,
+**Nine files in `src/meq` are compiled by `nvcc`** — `PointLocatorDevice.cpp`,
 `SourceViewDevice.cpp`, `DeviceNPCDevice.cpp`, `DeviceQuadratureDevice.cpp`,
-`DeviceRowsDevice.cpp`, `AxisSearchDevice.cpp`, `ResidentIterateDevice.cpp`
-and `ContinuousFieldDevice.cpp`.
+`DeviceRowsDevice.cpp`, `AxisSearchDevice.cpp`, `ResidentIterateDevice.cpp`,
+`ContinuousFieldDevice.cpp` and `SafetyFactorShapeDevice.cpp` (the q-driven
+shape derivative's per-node sums, `shapeEntry()` shared with the host loop,
+M-IS-2).
 They hold every `mfem::forall` launch in the tree, because `mfem::forall`
 `static_assert`s under `g++`. CMake reads the architecture out of MFEM's
 `config.mk`. Without CUDA each compiles to a host stub. The non-device halves

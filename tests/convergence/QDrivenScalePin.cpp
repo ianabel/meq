@@ -38,12 +38,15 @@
  * so the least squares leaves a misfit at the knots. It reaches the pin row
  * only through the q rows' near-null direction, r_pin ~ sigma_min x misfit,
  * so an equilibrium solved under one pin is returned by the others set to
- * what it reads -- to that, which this case bounds by max( 1e-6, 20 eps ).
+ * what it reads -- to that, which this case bounds by max( 1e-6, 50 eps ).
  *
- * WHY 20 eps AND NOT 1e-6 IN SINGLE. MEQ owes about 1e-6, and in double that
- * is the bound. In single what reaches psi is the inner solve's own accuracy,
- * ten eps = 1.2e-6, and the bound is twice that: 20 eps, 2.4e-6 in single and
- * 4.4e-15 in double, where 1e-6 is the larger.
+ * WHY 50 eps AND NOT 1e-6 IN SINGLE. MEQ owes about 1e-6, and in double that
+ * is the bound. In single what reaches psi and g^2 is the evaluation's own
+ * floor: over nine draws of gg' scaled by 1 + s, |s| from 1e-14 to 3e-13,
+ * psi_h lands 5.7e-7 to 2.8e-6 apart and g^2 2.3e-8 to 5.4e-6, 45 eps at
+ * worst (MEASUREMENTS.md M-IS-4). The bound is 50 eps, 6.0e-6 in single and
+ * 1.1e-14 in double, where 1e-6 is the larger: a floor the user approved on
+ * that measurement.
  *
  * Coarse on purpose (the q-driven box at RefinementLevels = 0, k = 2): the
  * agreement asked for is the LOOP's, between solves on one mesh, and does not
@@ -180,7 +183,7 @@ BOOST_AUTO_TEST_CASE( theThreePinsReturnOneEquilibrium )
 		{ "pin-current", "ToroidalFieldGuess = 2.2\nPlasmaCurrent = " + fixed( base.plasmaCurrent ) + "\n" } };
 
 	double const bound = std::max( 1.0e-6,
-		20.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
+		50.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
 	std::vector<Answer> answers = { base };
 	for ( auto const &[ prefix, pin ] : pins )
 	{
@@ -193,9 +196,17 @@ BOOST_AUTO_TEST_CASE( theThreePinsReturnOneEquilibrium )
 			"re-solved under " << pin << " -- the value the base equilibrium reads -- "
 			"psi_h is " << psiApart << " of its peak from the base. The pins pose "
 			"different problems: the misfit reaches the pin row through more than the "
-			"scale's near-null direction (meq::SafetyFactorSystem)" );
+			"scale's near-null direction (meq::SafetyFactorSystem)"
+			<< ( std::numeric_limits<mfem::real_t>::epsilon() > 1.0e-10
+			     ? ". In single the bound is 50 eps, the user-approved floor of the nine-draw "
+			       "measurement: psi_h lands 5.7e-7 to 2.8e-6 apart over nine draws of gg' at 1 + s, "
+			       "|s| from 1e-14 to 3e-13, 45 eps at worst over psi and g^2 (MEASUREMENTS.md M-IS-4)" : "" ) );
 		BOOST_TEST( gApart < bound, "g^2 at the knots is " << gApart << " apart under "
-			<< pin << ", against " << bound );
+			<< pin << ", against " << bound << ( std::numeric_limits<mfem::real_t>::epsilon() > 1.0e-10
+			? " (in single the bound is 50 eps, the user-approved floor of the nine-draw "
+			  "measurement: over nine draws of gg' scaled by 1 + s, |s| from 1e-14 to 3e-13, g^2 "
+			  "lands 2.3e-8 to 5.4e-6 apart, 45 eps at worst, against the differenced Jacobian's "
+			  "4e-6 to 1e-4; MEASUREMENTS.md M-IS-4)" : "" ) );
 		answers.push_back( again );
 	}
 

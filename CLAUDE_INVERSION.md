@@ -138,6 +138,12 @@ digit printed.
 a zero of `q_h`, which is what this class finds. A solve and a search may still
 land on the two sides of a face and differ by the `O(h^{k+1})` jump in `q_h`
 across it, so expect agreement at the field's own order rather than the last bit.
+Under `GradShafranovSolver::setContinuousAxis()` the solve's axis is a root of
+`q̃_h + q_c` instead, and `meq::solvedAxis()` and the driver's `checkAxis()`
+root `continuousAxisFlux()` so that they read the same point; the value the
+check prints stays `ψ_h`'s there, which differs from `ψ_ax = ψ̃_h( x* )` at
+`O(h^{k+1})`. The reasoning and the measurements are `CLAUDE_HDGGS.md`, *The
+located axis on the continuous pair*.
 
 **The family's `ψ_ax` is the same point; its value is the solve's where the
 solve has one, and the rooted field's otherwise** (`meq::labelledAxis()`).

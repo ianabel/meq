@@ -48,8 +48,11 @@
  * (MEASUREMENTS.md M-385).
  */
 
+#include <array>
 #include <functional>
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include "mfem.hpp"
 
@@ -193,6 +196,112 @@ namespace meq
 			/// The output collections and spaces, shared with every result.
 			struct OutputSpaces;
 			std::shared_ptr<OutputSpaces> output;
+	};
+
+	/**
+	 * THE SAME INTERPOLANT OF THE SOLVE'S OWN FIELDS, READ STRAIGHT OFF ITS
+	 * UNKNOWN: WHAT THE LOCATED MAGNETIC AXIS IS A ROOT OF (CLAUDE_HDGGS.md,
+	 * *The located axis is a root of the continuous pair*).
+	 *
+	 * psi~_h in H1 of degree k+1 from psi_h (L2 of degree k): vertex means of
+	 * psi_h, the P_(k-1) moments of psihat on the interior edges and of psi_h's
+	 * own trace on the boundary ones, psi_h's cell moments. q~_h in [H1]^2 of
+	 * degree k from q_h, which is MINUS the unknown's flux block (DarcyForm
+	 * holds -q): vertex means, the two sides' mean trace on the edges, cell
+	 * moments. The stages are ContinuousInterpolant's, with every input index
+	 * an index of the unknown ( flux | potential | trace ) and the flux's sign
+	 * folded into its columns, so apply() reads an iterate where it lies --
+	 * on the device under one.
+	 *
+	 * The map is linear in the unknown, so a functional of the pair at a
+	 * point is a functional of the unknown: pullBack() is the transpose,
+	 * walked over that functional's support only. That is how the located
+	 * axis's border row is made.
+	 */
+	class StateInterpolant
+	{
+		public:
+			/// The solve's three spaces: the flux (L2 of degree k, vdim 2),
+			/// the potential (L2 of degree k) and the trace, laid out in the
+			/// unknown in that order. @throws std::invalid_argument as
+			/// buildContinuousFields() does.
+			StateInterpolant( mfem::FiniteElementSpace const &flux,
+			                  mfem::FiniteElementSpace const &potential,
+			                  mfem::FiniteElementSpace const &trace );
+
+			/// Whether this was built for exactly these spaces, unchanged since.
+			bool builtFor( mfem::FiniteElementSpace const &flux,
+			               mfem::FiniteElementSpace const &potential,
+			               mfem::FiniteElementSpace const &trace ) const;
+
+			/// The length of apply()'s output: psi~_h's dofs, then q~_h's,
+			/// component by component (byNODES).
+			int size() const;
+			/// Where q~_h starts in it.
+			int fluxOffset() const;
+			mfem::FiniteElementSpace const &potentialSpace() const;
+			/// vdim 2, ordered byNODES.
+			mfem::FiniteElementSpace const &fluxSpace() const;
+
+			/// psi~_h and q~_h of @a state (the unknown) into @a out, resized to
+			/// size(). On the device when @a device is set and a kernel can run,
+			/// the same loop either way. @return whether it ran there.
+			bool apply( mfem::Vector const &state, mfem::Vector &out, bool device ) const;
+
+			/**
+			 * THE AXIS SEARCH'S FIELD. @a search, resized to the unknown's flux
+			 * and potential blocks, gets -q~_h copied element-wise into the
+			 * solve's flux space -- exact, the two spanning one polynomial
+			 * space per element, and in the unknown's sign so the search reads
+			 * it as it reads an iterate -- and the state's own potential block,
+			 * which the search uses to seed and score and nothing else.
+			 * @return whether it ran on the device.
+			 */
+			bool searchCopy( mfem::Vector const &continuous, mfem::Vector const &state,
+			                 mfem::Vector &search, bool device ) const;
+
+			/// The pair at a point of an element, in physical derivatives:
+			/// psi~, dpsi~/dR, dpsi~/dz, q~_R, q~_z, dq~_R/dR, dq~_R/dz,
+			/// dq~_z/dR, dq~_z/dz. One gather, on the device when @a device is
+			/// set and @a continuous is there.
+			void pointValues( mfem::Vector const &continuous, int element,
+			                  mfem::IntegrationPoint const &ip, double out[ 9 ],
+			                  bool device ) const;
+
+			/// The functional `a psi~( x ) + b . q~( x )` on apply()'s output,
+			/// x the point @a ip of @a element: ( entry, weight ) pairs.
+			void pointFunctional( int element, mfem::IntegrationPoint const &ip, double a,
+			                      double const b[ 2 ],
+			                      std::vector<std::pair<int, double>> &out ) const;
+
+			/// A functional on apply()'s output pulled back onto the unknown:
+			/// the transpose of apply(), stage by stage in reverse, over the
+			/// functional's support only. Sorted by index; host arithmetic in
+			/// double.
+			void pullBack( std::vector<std::pair<int, double>> const &functional,
+			               std::vector<int> &index, std::vector<double> &weight ) const;
+
+		private:
+			mfem::FiniteElementSpace const *fluxIn;
+			mfem::FiniteElementSpace const *potentialIn;
+			mfem::FiniteElementSpace const *traceIn;
+			long fluxSequence, potentialSequence, traceSequence, meshSequence;
+			int fluxSize, potentialSize, traceSize, elementCount;
+			/// [ stage ] for psi~; [ component ][ stage ] for q~; the copy
+			/// into the flux space by [ component ].
+			LinearBlocks potentialBlocks[ 3 ];
+			LinearBlocks fluxBlocks[ 2 ][ 3 ];
+			LinearBlocks copyBlocks[ 2 ];
+			/// The potential block's copy into the search vector: unit weights,
+			/// one block per element.
+			LinearBlocks potentialCopyBlocks;
+			/// Per output entry: which block row wrote it, as
+			/// ( field, stage, block, row ), field 0 for psi~ and 1 + c for q~_c.
+			std::vector<std::array<int, 4>> writer;
+			struct Spaces;
+			std::shared_ptr<Spaces> output;
+			LinearBlocks const &stage( int field, int s ) const;
+			int shift( int field ) const;
 	};
 
 }

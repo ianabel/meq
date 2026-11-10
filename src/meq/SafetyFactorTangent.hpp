@@ -133,6 +133,12 @@ namespace meq
 				 * extraction's own quadrature.
 				 */
 				bool differenced = false;
+				/// The extraction's corrector and ray tolerance, relative to the
+				/// field's scale (ContourTracer::setTolerance()). Its default is
+				/// the tracer's; a test holding the shape derivative to
+				/// differences of the extraction tightens it, since its noise
+				/// over the step is the differences' floor (M-IS-3).
+				double tracerTolerance = 1.0e-12;
 				/// Where the shape derivative gathers its node values: the
 				/// device under any Device that allows one (Automatic), or the
 				/// host loop -- the same loop, so `debug` is the host to the bit.
@@ -169,6 +175,12 @@ namespace meq
 			/// Warm-start the next evaluate() from the state the solver holds
 			/// now -- a solve made before the loop, at any g.
 			void warmFromSolver();
+
+		private:
+			/// The solver's X-point and located axis, into the warm state.
+			void warmPointsFromSolver();
+
+		public:
 
 			/// Why the last refused evaluate() was refused: the exception the
 			/// solve or the extraction threw. Empty before any refusal.
@@ -228,6 +240,10 @@ namespace meq
 			std::vector<double> warmExterior;
 			double warmBoundary = 0.0;
 			double warmAxis = 0.0;
+			/// Where the warm state's X-point and located axis are, restored
+			/// with it (GradShafranovSolver::setLocatedPointsInitial()).
+			double warmXPointR = 0.0, warmXPointZ = 0.0, warmAxisR = 0.0, warmAxisZ = 0.0;
+			bool warmAxisLocated = false;
 			mfem::Vector admitted;
 			std::vector<double> admittedValues;
 			std::vector<double> lastAxisDerivative;

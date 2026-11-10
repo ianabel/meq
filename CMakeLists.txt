@@ -347,6 +347,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/Run.cpp
 	src/meq/SafetyFactor.cpp
 	src/meq/SafetyFactorShape.cpp
+	src/meq/SafetyFactorShapeDevice.cpp
 	src/meq/SafetyFactorSolve.cpp
 	src/meq/SafetyFactorTangent.cpp
 	src/meq/Sampler.cpp
@@ -395,6 +396,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	# them (SafetyFactor.cpp, SafetyFactorSolve.cpp); what needs a mesh is the
 	# equilibrium solved at a spline and its tangent, here.
 	src/meq/SafetyFactorShape.cpp
+	src/meq/SafetyFactorShapeDevice.cpp
 	src/meq/SafetyFactorTangent.cpp
 	src/meq/Sampler.cpp
 	src/meq/SourceView.cpp
@@ -761,12 +763,15 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp
+			src/meq/SafetyFactorShapeDevice.cpp
 			PROPERTIES
 				LANGUAGE CUDA
 				COMPILE_OPTIONS "--expt-extended-lambda;--expt-relaxed-constexpr;-fmad=false")
 		# ContinuousFieldDevice.cpp takes it too: its one kernel is the host
 		# route's loop over meq::LinearBlocks, operation for operation, and its
-		# acceptance under `debug` is equality to the bit (M-385).
+		# acceptance under `debug` is equality to the bit (M-385). So does
+		# SafetyFactorShapeDevice.cpp, whose one kernel is shapeEntry(), the
+		# host loop's own function (M-IS-2).
 		# ResidentIterateDevice.cpp shares that flag for that reason: its five
 		# plasma loops, its gather and its ordered dot reproduce host loops
 		# operation for operation, against host-computed radii and weights, so
@@ -808,6 +813,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/PointLocatorDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
+			src/meq/SafetyFactorShapeDevice.cpp
 			src/meq/SourceViewDevice.cpp)
 		set_target_properties(meq_core_objects PROPERTIES
 			CUDA_SEPARABLE_COMPILATION ON
@@ -823,7 +829,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			"meq: ${_meq_device_file_count} sources compile as CUDA, arch ${_meq_cuda_arch}")
 	elseif(MFEM_FOUND AND MFEM_USE_HIP)
 		enable_language(HIP)
-		# THE SAME EIGHT, AND THE LIST IS SHARED WITH THE CUDA ARM RATHER THAN
+		# THE SAME NINE, AND THE LIST IS SHARED WITH THE CUDA ARM RATHER THAN
 		# RESTATED. This arm carried two of them for as long as there were two,
 		# and a device file added to the CUDA branch did not reach it -- which
 		# is not a slow path but a COMPILE ERROR, mfem::forall's static_assert
@@ -839,6 +845,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/PointLocatorDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
+			src/meq/SafetyFactorShapeDevice.cpp
 			src/meq/SourceViewDevice.cpp)
 		set_source_files_properties(
 			${MEQ_CORE_SOURCES_DEVICE_LANGUAGE}
@@ -853,6 +860,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp
+			src/meq/SafetyFactorShapeDevice.cpp
 			PROPERTIES
 				LANGUAGE HIP
 				COMPILE_OPTIONS "-ffp-contract=off")

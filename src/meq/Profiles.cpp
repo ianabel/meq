@@ -427,15 +427,30 @@ namespace meq
 		third = 6.0*( a.derivative + b.derivative - 2.0*slope )/( delta*delta );
 	}
 
-	EndPieceSplineProfile::EndPieceSplineProfile( std::vector<Knot> data )
-		: SplineProfile( std::move( data ) )
+	EndPieceSplineProfile::EndPieceSplineProfile( std::vector<Knot> data, double rightLimitIn )
+		: SplineProfile( std::move( data ) ), rightLimitValue( rightLimitIn )
 	{
+		if ( !( rightLimitValue >= knots().back().psi ) )
+			throw std::invalid_argument( "meq::EndPieceSplineProfile: the right limit is inside the table" );
+	}
+
+	void EndPieceSplineProfile::rightPiece( double psi, double &value, double &slope, double &curvature ) const
+	{
+		std::vector<Knot> const &k = knots();
+		std::size_t const n = k.size();
+		double second = 0.0, third = 0.0;
+		endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+		double const d = psi - k[ n - 1 ].psi;
+		value = k[ n - 1 ].value + d*( k[ n - 1 ].derivative + d*( 0.5*second + d*third/6.0 ) );
+		slope = k[ n - 1 ].derivative + d*( second + 0.5*d*third );
+		curvature = second + d*third;
 	}
 
 	/*
 	 * PAST AN END, the end piece's Taylor polynomial about the end knot:
 	 * f_e + d ( f_e' + d ( c/2 + d j/6 ) ), c and j its curvature and third
-	 * derivative there. Inside, SplineProfile's own interpolant.
+	 * derivative there. Inside, SplineProfile's own interpolant. Past the
+	 * right limit, the right end piece's tangent line there.
 	 */
 	double EndPieceSplineProfile::operator()( double psi ) const
 	{
@@ -448,11 +463,17 @@ namespace meq
 			double const d = psi - k[ 0 ].psi;
 			return k[ 0 ].value + d*( k[ 0 ].derivative + d*( 0.5*second + d*third/6.0 ) );
 		}
+		if ( psi > rightLimitValue )
+		{
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( rightLimitValue, value, slope, curvature );
+			return value + slope*( psi - rightLimitValue );
+		}
 		if ( psi > k[ n - 1 ].psi )
 		{
-			endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
-			double const d = psi - k[ n - 1 ].psi;
-			return k[ n - 1 ].value + d*( k[ n - 1 ].derivative + d*( 0.5*second + d*third/6.0 ) );
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( psi, value, slope, curvature );
+			return value;
 		}
 		return SplineProfile::operator()( psi );
 	}
@@ -468,11 +489,17 @@ namespace meq
 			double const d = psi - k[ 0 ].psi;
 			return k[ 0 ].derivative + d*( second + 0.5*d*third );
 		}
+		if ( psi > rightLimitValue )
+		{
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( rightLimitValue, value, slope, curvature );
+			return slope;
+		}
 		if ( psi > k[ n - 1 ].psi )
 		{
-			endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
-			double const d = psi - k[ n - 1 ].psi;
-			return k[ n - 1 ].derivative + d*( second + 0.5*d*third );
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( psi, value, slope, curvature );
+			return slope;
 		}
 		return SplineProfile::prime( psi );
 	}
@@ -487,10 +514,15 @@ namespace meq
 			endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
 			return second + ( psi - k[ 0 ].psi )*third;
 		}
+		if ( psi > rightLimitValue )
+		{
+			return 0.0;
+		}
 		if ( psi > k[ n - 1 ].psi )
 		{
-			endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
-			return second + ( psi - k[ n - 1 ].psi )*third;
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( psi, value, slope, curvature );
+			return curvature;
 		}
 		return SplineProfile::doublePrime( psi );
 	}

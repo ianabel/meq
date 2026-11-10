@@ -186,9 +186,11 @@ namespace meq
 
 	/**
 	 * THE SOLVED STATE'S MAGNETIC AXIS: the extremum of the total field of the
-	 * sense psi_ax - psi_bnd says, seeded at the solve's own located axis
+	 * sense psi_ax - psi_bnd says -- under
+	 * GradShafranovSolver::setContinuousAxis() a root of q~_h + q_c, the point
+	 * the solve constrains psi_ax at -- seeded at the solve's own located axis
 	 * (GradShafranovSolver::axisR(), axisZ()) and swept for where there is
-	 * none. An unqualified CriticalPointFinder::findAxis() refuses a machine
+	 * none. The reported psi is psi_h's there; labelledAxis() sets the label. An unqualified CriticalPointFinder::findAxis() refuses a machine
 	 * whose coils sit in the mesh -- their field has extrema of its own -- so
 	 * every family of a solved state is rooted here.
 	 */

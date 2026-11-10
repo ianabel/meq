@@ -365,6 +365,76 @@ BOOST_AUTO_TEST_CASE( theContinuousFieldsKeepTheirSourcesOrder )
 }
 
 /*
+ * 4a. THE SOLVE'S OWN PAIR KEEPS ITS SOURCES' ORDER. meq::StateInterpolant,
+ * ( psi~_h, q~_h ) from the unknown -- psi_h, psihat, q_h -- which is what
+ * the located axis is a root of: against Solov'ev's closed form, k = 1, 2, 3
+ * on n = 8, 16, psi~_h converges at psi_h's k+1 and q~_h at q_h's k+1, and
+ * psi~_h's error is within 3x of psi_h's own.
+ */
+BOOST_AUTO_TEST_CASE( theSolvesOwnPairKeepsItsSourcesOrder )
+{
+	auto rated = []( int order )
+	{
+#ifdef MFEM_USE_SINGLE
+		return order == 1;
+#else
+		return order >= 1;
+#endif
+	};
+	Rectangle const box = meq::tests::standardBox();
+	Equilibrium const eq = Equilibrium::iterExample2();
+	mfem::VectorFunctionCoefficient exactFlux( 2, [ &eq ]( mfem::Vector const &x, mfem::Vector &q )
+	{
+		double qR = 0.0, qZ = 0.0;
+		eq.flux( x( 0 ), x( 1 ), qR, qZ );
+		q( 0 ) = qR;
+		q( 1 ) = qZ;
+	} );
+	std::printf( "\n  %3s %4s %12s %12s %8s %12s %12s %8s\n", "k", "n", "psi_h L2", "psi~_h L2", "rate",
+	             "q_h L2", "q~_h L2", "rate" );
+	for ( int order : { 1, 2, 3 } )
+	{
+		double previousPsi = 0.0, previousFlux = 0.0;
+		for ( int n : { 8, 16 } )
+		{
+			SolvedEquilibrium solved( eq, box, order, n );
+			meq::GradShafranovSolver const &solver = solved.theSolver();
+			meq::StateInterpolant const &pair = solver.stateInterpolant();
+			mfem::Vector continuous;
+			pair.apply( solver.state(), continuous, false );
+			static_cast<void>( continuous.HostRead() );
+			mfem::GridFunction tildePotential( const_cast<mfem::FiniteElementSpace *>( &pair.potentialSpace() ),
+			                                   continuous.GetData() );
+			mfem::GridFunction tildeFluxField( const_cast<mfem::FiniteElementSpace *>( &pair.fluxSpace() ),
+			                                   continuous.GetData() + pair.fluxOffset() );
+			double const ownPsi = solver.potential().ComputeL2Error( solved.exactPsi() );
+			double const tildePsi = tildePotential.ComputeL2Error( solved.exactPsi() );
+			double const ownFlux = solver.flux().ComputeL2Error( exactFlux );
+			double const tildeFlux = tildeFluxField.ComputeL2Error( exactFlux );
+			if ( previousPsi > 0.0 && rated( order ) )
+			{
+				double const psiRate = rate( previousPsi, tildePsi );
+				double const fluxRate = rate( previousFlux, tildeFlux );
+				std::printf( "  %3d %4d %12.3e %12.3e %8.3f %12.3e %12.3e %8.3f\n", order, n, ownPsi,
+				             tildePsi, psiRate, ownFlux, tildeFlux, fluxRate );
+				BOOST_TEST( psiRate > order + 1 - 0.3, "psi~_h converges at " << psiRate
+				            << " at k = " << order << ", not psi_h's k+1" );
+				BOOST_TEST( fluxRate > order + 1 - 0.3, "q~_h converges at " << fluxRate
+				            << " at k = " << order << ", not q_h's k+1" );
+			}
+			else
+				std::printf( "  %3d %4d %12.3e %12.3e %8s %12.3e %12.3e %8s\n", order, n, ownPsi,
+				             tildePsi, previousPsi > 0.0 ? "(floor)" : "-", ownFlux, tildeFlux,
+				             previousPsi > 0.0 ? "(floor)" : "-" );
+			BOOST_TEST( tildePsi < 3.0*ownPsi, "psi~_h's error " << tildePsi << " is more than 3x psi_h's "
+			            << ownPsi << " at k = " << order << ", n = " << n );
+			previousPsi = tildePsi;
+			previousFlux = tildeFlux;
+		}
+	}
+}
+
+/*
  * 5. THE BLOCKS ARE THE QUADRATURE: ContinuousInterpolant, which does each
  * entity's quadrature and moment solve once and keeps the result as
  * matrices, against momentInterpolant() handed psi*, psihat and q* as
@@ -473,3 +543,68 @@ BOOST_AUTO_TEST_CASE( theDeviceRouteIsTheHostRoute, *meq::tests::requiresDeviceK
 		BOOST_TEST( differ == 0u, "under debug the kernel is the host loop on the host's arithmetic and "
 		            "must agree to the bit; " << differ << " entries differ" );
 }
+
+/*
+ * 6a. AND THE SOLVE'S OWN PAIR'S ROUTES: meq::StateInterpolant's apply, the
+ * axis search's copy into the flux space and one point's gather, on the
+ * device and on the host. The same blocks through the same two loops as
+ * case 6, so the same contract: to the bit under `debug`, within case 6's
+ * rounding on a card. CLAUDE_HDGGS.md, *The located axis on the continuous
+ * pair*.
+ */
+BOOST_AUTO_TEST_CASE( theSolvesOwnPairsDeviceRouteIsTheHostRoute, *meq::tests::requiresDeviceKernels() )
+{
+	if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+	{
+		std::printf( "\n  theSolvesOwnPairsDeviceRouteIsTheHostRoute: SKIPPED -- no Device is configured; "
+		             "MEQ_TEST_DEVICE=debug or cuda runs it\n" );
+		return;
+	}
+	SolvedEquilibrium solved( Equilibrium::iterExample2(), meq::tests::standardBox(), 2, 8 );
+	meq::GradShafranovSolver const &solver = solved.theSolver();
+	meq::StateInterpolant const &pair = solver.stateInterpolant();
+	mfem::Vector const &state = solver.state();
+	mfem::Vector hostPair, devicePair, hostSearch, deviceSearch;
+	BOOST_TEST_REQUIRE( !pair.apply( state, hostPair, false ) );
+	BOOST_TEST_REQUIRE( pair.apply( state, devicePair, true ), "the device route refused under a configured "
+	                    "Device on a build with device kernels" );
+	BOOST_TEST_REQUIRE( !pair.searchCopy( hostPair, state, hostSearch, false ) );
+	BOOST_TEST_REQUIRE( pair.searchCopy( devicePair, state, deviceSearch, true ) );
+	double worst = 0.0, scale = 0.0;
+	std::size_t differ = 0;
+	auto compare = [ & ]( mfem::Vector const &a, mfem::Vector const &b )
+	{
+		mfem::real_t const *x = a.HostRead();
+		mfem::real_t const *y = b.HostRead();
+		for ( int i = 0; i < a.Size(); ++i )
+		{
+			differ += x[ i ] != y[ i ];
+			worst = worse( worst, std::abs( double( x[ i ] - y[ i ] ) ) );
+			scale = std::max( scale, std::abs( double( x[ i ] ) ) );
+		}
+	};
+	compare( hostPair, devicePair );
+	compare( hostSearch, deviceSearch );
+	mfem::IntegrationPoint const centre = mfem::Geometries.GetCenter( mfem::Geometry::TRIANGLE );
+	for ( int element : { 0, 17, 63 } )
+	{
+		double host[ 9 ], device[ 9 ];
+		pair.pointValues( hostPair, element, centre, host, false );
+		pair.pointValues( devicePair, element, centre, device, true );
+		for ( int r = 0; r < 9; ++r )
+		{
+			differ += host[ r ] != device[ r ];
+			worst = worse( worst, std::abs( host[ r ] - device[ r ] ) );
+		}
+	}
+	bool const card = mfem::Device::Allows( mfem::Backend::CUDA_MASK | mfem::Backend::HIP_MASK );
+	std::printf( "\n  the solve's pair on the device against the host, %s: %zu entries differ, by at most "
+	             "%.2e of %.3e\n", card ? "on the card" : "under debug", differ, worst, scale );
+	if ( card )
+		BOOST_TEST( worst <= 64.0*eps*scale, "the kernels differ from the host loops by " << worst/scale
+		            << " of the field, beyond case 6's rounding of the same sums" );
+	else
+		BOOST_TEST( differ == 0u, "under debug the kernels are the host loops on the host's arithmetic and "
+		            "must agree to the bit; " << differ << " entries differ" );
+}
+
