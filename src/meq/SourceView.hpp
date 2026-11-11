@@ -501,21 +501,34 @@ namespace meq
 	/// sign the span has, which is why the one-sided test is a product and not
 	/// a comparison on psi, and the box's upper bound is on Psi for the same
 	/// reason. `SourceViewTests` holds the two to the bit across both shapes.
+	///
+	/// @param held the point's membership as a frozen support decided it --
+	///        meq::NormalisedSource::HeldMembership's value, read from
+	///        meq::SupportMembership's device copy -- or -1 for the value test
+	///        at the frozen labels. Held outside (0) is outside; held inside
+	///        (1) is the same test at the LIVE labels, `psiAxis` and
+	///        `psiBoundary`, so a held point stops where its own `F` reaches
+	///        zero, as the host's insidePlasma() does.
 	MFEM_HOST_DEVICE inline bool insidePlasmaValue( SourceView const &view,
 	                                                mfem::real_t z,
-	                                                mfem::real_t psi )
+	                                                mfem::real_t psi,
+	                                                int held = -1 )
 	{
 		if ( !view.confineToPlasma )
 			return true;
-		mfem::real_t const span = view.supportAxis - view.supportBoundary;
+		if ( held == 0 )
+			return false;
+		mfem::real_t const axis = held > 0 ? view.psiAxis : view.supportAxis;
+		mfem::real_t const boundary = held > 0 ? view.psiBoundary : view.supportBoundary;
+		mfem::real_t const span = axis - boundary;
 		if ( view.supportShape == static_cast<int>( PlasmaSupportShape::OneSided ) )
-			return ( psi - view.supportBoundary )*span > mfem::real_t( 0 );
+			return ( psi - boundary )*span > mfem::real_t( 0 );
 
 		// PlasmaSupportShape::Box.
 		mfem::real_t const height = z < mfem::real_t( 0 ) ? -z : z;
 		if ( !( height <= view.axialEdge ) )
 			return false;
-		mfem::real_t const normalised = ( psi - view.supportBoundary )/span;
+		mfem::real_t const normalised = ( psi - boundary )/span;
 		return normalised > mfem::real_t( 0 ) && normalised <= mfem::real_t( 1 );
 	}
 
@@ -529,13 +542,14 @@ namespace meq
 	                                              KnotView const *knots,
 	                                              mfem::real_t radius,
 	                                              mfem::real_t z,
-	                                              mfem::real_t psi )
+	                                              mfem::real_t psi,
+	                                              int held = -1 )
 	{
 		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
 			return -( ( mfem::real_t( 1 ) - view.solovievA )*radius*radius
 			          + view.solovievA );
 
-		if ( !insidePlasmaValue( view, z, psi ) )
+		if ( !insidePlasmaValue( view, z, psi, held ) )
 			return mfem::real_t( 0 );
 
 		mfem::real_t const span = view.psiAxis - view.psiBoundary;
@@ -562,12 +576,13 @@ namespace meq
 	                                                   KnotView const *knots,
 	                                                   mfem::real_t radius,
 	                                                   mfem::real_t z,
-	                                                   mfem::real_t psi )
+	                                                   mfem::real_t psi,
+	                                                   int held = -1 )
 	{
 		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
 			return mfem::real_t( 0 );
 
-		if ( !insidePlasmaValue( view, z, psi ) )
+		if ( !insidePlasmaValue( view, z, psi, held ) )
 			return mfem::real_t( 0 );
 
 		mfem::real_t const span = view.psiAxis - view.psiBoundary;
@@ -598,13 +613,13 @@ namespace meq
 	MFEM_HOST_DEVICE inline void sourceNormalisationDerivatives(
 		SourceView const &view, KnotView const *knots,
 		mfem::real_t radius, mfem::real_t z, mfem::real_t psi,
-		mfem::real_t &dFdAxis, mfem::real_t &dFdBoundary )
+		mfem::real_t &dFdAxis, mfem::real_t &dFdBoundary, int held = -1 )
 	{
 		dFdAxis = mfem::real_t( 0 );
 		dFdBoundary = mfem::real_t( 0 );
 		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
 			return;
-		if ( !insidePlasmaValue( view, z, psi ) )
+		if ( !insidePlasmaValue( view, z, psi, held ) )
 			return;
 
 		mfem::real_t const span = view.psiAxis - view.psiBoundary;

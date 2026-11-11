@@ -22,6 +22,7 @@
 #include "ExteriorDtN.hpp"
 #include "Materials.hpp"
 #include "PlasmaComponent.hpp"
+#include "SupportMembership.hpp"
 #include "PointLocator.hpp"
 #include "ResidentIterate.hpp"
 #include "Source.hpp"
@@ -775,6 +776,20 @@ namespace meq
 			void setPlasmaComponent( PlasmaComponent const *component );
 
 			/**
+			 * XP-2'S PER-POINT HALF: the membership of each point of this
+			 * integrator's rule, decided when the support was frozen and held
+			 * through meq::NormalisedSource::HeldMembership at every evaluation
+			 * of the point while it is in force (SupportMembership::inForce()
+			 * at the source's frozen labels). Borrowed and may be null, which
+			 * is the pointwise test and this class bit-unchanged.
+			 */
+			void setSupportMembership( SupportMembership const *membership );
+
+			/// The held membership of @a point of @a element's rule: 1 or 0
+			/// while one is in force, -1 otherwise.
+			int heldMembershipAt( int element, int point ) const;
+
+			/**
 			 * `psi_c` for the conductor split, or null.
 			 *
 			 * **THE SOURCE MUST SEE THE TOTAL AND THE SOLVER ONLY HAS THE
@@ -899,7 +914,8 @@ namespace meq
 			/// `F` at a point in @a element: the source's own `f()` where the
 			/// fill reached, and what survives outside the plasma where it did
 			/// not.
-			double sourceValue( double radius, double z, double psi, int element ) const;
+			double sourceValue( double radius, double z, double psi, int element,
+			                    int point ) const;
 
 			Source const *source;
 
@@ -910,6 +926,9 @@ namespace meq
 
 			/// setPlasmaComponent(). Borrowed; null means no connectivity test.
 			PlasmaComponent const *plasmaComponent = nullptr;
+
+			/// setSupportMembership(). Borrowed; null is the pointwise test.
+			SupportMembership const *supportMembership = nullptr;
 
 			/// setConductorField()'s psi_c, borrowed. Null unless the split is
 			/// in use, and null is what makes the shift exactly zero.
@@ -2218,6 +2237,14 @@ namespace meq
 			 * the operator's last rebuild: `examples/diverted-tokamak.toml`
 			 * under `--device cuda` parted from the host at the first Newton
 			 * step and settled with its axis inside a coil (M-239).
+			 *
+			 * **AND UNDER A FROZEN EDGE IT DECIDES EACH POINT'S MEMBERSHIP.**
+			 * With meq::NormalisedSource::freezePlasmaEdge() in force this asks
+			 * the source's own test, at the frozen labels, of @a state at every
+			 * point of the source rule, and holds the answers while
+			 * setPlasmaSupportFrozen() is on -- supportMembership(). Only this
+			 * public call decides; solve()'s own refreshes, which run while the
+			 * support is not frozen, leave the decision where it is.
 			 */
 			void refreshPlasmaComponent( mfem::Vector const &state );
 
@@ -2275,12 +2302,27 @@ namespace meq
 			 * element granular; inside an element the fill reached, the
 			 * pointwise `Psi > 0` test still moves with `psi`. The other half is
 			 * `meq::NormalisedSource::freezePlasmaEdge`, and a caller wanting a
-			 * support that genuinely does not move needs both.
+			 * support that genuinely does not move needs both. With both, the
+			 * public refreshPlasmaComponent() also decides each source
+			 * quadrature point's membership at the frozen labels, and this
+			 * switch is what holds it -- supportMembership().
 			 */
 			void setPlasmaSupportFrozen( bool frozen );
 
 			/// Whether setPlasmaSupportFrozen() is in force.
 			bool plasmaSupportFrozen() const;
+
+			/**
+			 * THE PER-POINT MEMBERSHIP THE LAST PUBLIC refreshPlasmaComponent()
+			 * DECIDED: one flag per point of the source rule, taken from the
+			 * state it was handed at the source's frozen labels, and held at
+			 * every evaluation of that point -- the residual, its Jacobian, the
+			 * border rows and columns, the plasma current, on the host and on
+			 * the device -- while setPlasmaSupportFrozen() is on and the source
+			 * is still frozen at those labels. Empty while the edge is not
+			 * frozen. See meq::SupportMembership.
+			 */
+			SupportMembership const &supportMembership() const;
 
 			/**
 			 * HOW MANY TIMES THE LAST SOLVE TABULATED THE MIDPLANE GAUGE'S
@@ -7776,6 +7818,24 @@ namespace meq
 			PlasmaComponent plasmaComponentMask;
 			std::vector< int > plasmaExclusionAttributeList;
 
+			/// XP-2's per-point half: each source quadrature point's
+			/// membership, decided by refreshPlasmaComponent() under a frozen
+			/// edge and held while setPlasmaSupportFrozen() is on. See
+			/// meq::SupportMembership.
+			SupportMembership supportMembershipValue;
+
+			/// The membership supportMembershipValue holds at @a point of
+			/// @a element's source rule: 1 or 0 while it is in force at the
+			/// source's frozen labels, -1 -- the pointwise test -- otherwise.
+			int heldMembershipAt( int element, int point ) const;
+
+			/// Whether supportMembershipValue is in force at all.
+			bool supportMembershipInForce() const;
+
+			/// Decide supportMembershipValue from @a state at the source's
+			/// frozen labels, or clear it where the edge is not frozen.
+			void decideSupportMembership( mfem::Vector const &state );
+
 			/// Rebuild plasmaComponentMask's exclusion from
 			/// plasmaExclusionAttributeList and the mesh. Idempotent, and a
 			/// no-op when nothing was excluded.
@@ -8046,6 +8106,16 @@ namespace meq
 
 			/// refreshPlasmaComponent()'s mask update alone.
 			void refreshPlasmaComponentMask( mfem::Vector const &state );
+
+			/// solve()'s own refresh, before a residual or a Jacobian while
+			/// the support is not frozen: the fill and the device flags, and
+			/// not the per-point membership, which only the public refresh
+			/// decides.
+			void refreshPlasmaComponentWithinSolve( mfem::Vector const &state );
+
+			/// The reaction-following tau's face points' membership, decided
+			/// beside decideSupportMembership() for the face rule's points.
+			void decideFaceMembership( mfem::Vector const &state );
 
 			/**
 			 * What the device integrand needs besides the live source, built

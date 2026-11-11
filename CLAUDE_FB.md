@@ -42,7 +42,7 @@ file itself does not: present tense, no "used to", no dated "now fixed".
 | **FB-T** | What `theTwoBordersConvergeTogether` depends on: a prescribed current moves confinement off zero and does not cure it, and which radii close moves by the take | `FreeBoundaryCoupling::confinementWithAPrescribedCurrentIsTheFourthCell`, `disabled()` in the suite and run by name — its one assertion is `theTwoBordersConvergeTogether`'s; → [M-134](MEASUREMENTS.md#m-134), [M-354](MEASUREMENTS.md#m-354); the rest is in `TODO` |
 | **XP-0** | The X-point located as a root of `q_h` against a closed form, unseeded, at the order the flux converges at | `meq::CriticalPointFinder::sweep()`, `Soloviev::nstx()`; `tests/convergence/CriticalPointConvergence.cpp`; *XP-0* below |
 | **XP-1** | The support as the connected component holding the axis: a flood fill with a watershed over the straddling band | `meq::PlasmaComponent`, `GradShafranovSolver::refreshPlasmaComponent()`, `PlasmaConnectivity::Component`; `tests/convergence/PlasmaConnectivity.cpp`, `tests/unit/PlasmaComponentTests.cpp`; *XP-1* below |
-| **XP-2** | `ψ_bnd` from the located X-point as an outer fixed point, with the support frozen within each solve | `NormalisedSource::freezePlasmaEdge`, `GradShafranovSolver::setPlasmaSupportFrozen()`; `tests/convergence/XPointOuter.cpp`, `DivertedMachine.hpp`; → [M-82](MEASUREMENTS.md#m-82) |
+| **XP-2** | `ψ_bnd` from the located X-point as an outer fixed point, with the support frozen within each solve | `NormalisedSource::freezePlasmaEdge`, `GradShafranovSolver::setPlasmaSupportFrozen()`, `GradShafranovSolver::supportMembership()`; `tests/convergence/XPointOuter.cpp`, `DivertedMachine.hpp`; → [M-82](MEASUREMENTS.md#m-82), [M-SM-1](MEASUREMENTS.md#m-sm-1) |
 | **XP-3** | The three-row border `(R_X, z_X, ψ_bnd)` inside the same Newton; the corner block exact, no extra backsolve | `GradShafranovSolver::setXPointBoundary()`; `tests/convergence/XPointBorder.cpp`; *XP-3* below, → [M-86](MEASUREMENTS.md#m-86) |
 | **XP-4** | A diverted machine from a file against `freegs4e`, neither code told where the null is | `examples/diverted-tokamak-xpoint.toml`, `[boundary.xpoint]`, `[solver] PlasmaSupportSweeps`, `DriverAcceptance::theDriverSolvesADivertedTokamak`; *XP-4* below, → [M-87](MEASUREMENTS.md#m-87) |
 
@@ -1755,6 +1755,30 @@ elements, an `O( h^{k+1} )` kink, and the element-granular plasma support. The
 acceptance is therefore a **comparison** rather than an absolute bound, which is
 the only honest reading. A clean quadratic run on a bordered free-boundary solve
 is `LimiterCurve`'s, on a fixture with none of that.
+
+**EACH SOURCE POINT'S MEMBERSHIP IS DECIDED ONCE PER FROZEN SUPPORT AND HELD
+WITHIN THE SOLVE, SO THE RESIDUAL IS SMOOTH WITHIN IT.**
+`freezePlasmaEdge()` fixes the labels the pointwise test reads, while `F` is
+normalised by the live ones; at the frozen level the live `Ψ` is not zero once
+`ψ_bnd` has moved, so a pointwise test lets a point whose `ψ` crosses the frozen
+level within a solve switch `F` by `F( Ψ_live )`, and the Newton tail then
+alternates odd and even. The
+public `refreshPlasmaComponent()` decides each point of the source rule
+once, from the state it is handed at the frozen labels
+(`meq::SupportMembership`), and every reader within the solve — the residual
+and its Jacobian, the plasma current, the border rows and columns, the device
+integrand and plasma loops, and the reaction-following `τ` at its own face
+points — holds it through `NormalisedSource::HeldMembership`. A point held
+inside still stops where its own `Ψ` at the live labels reaches zero, where `F`
+does: holding the bare flag reads the profiles below the edge, where the
+freegs4e-derived tables rise again to `Ψ = −0.3`, and that crawls
+`machine-a-testtokamak`'s first sweep into the retry rung. Testing the live
+labels instead, with no held membership, reaches other equilibria — both
+measured. `theXPointBorderClosesOnTheSaddle` closes at tail order 1.53 on a
+monotone tail, every converging shipped example keeps its `ψ_ax` to the printed
+digit, and `machine-c-mast`, whose cold first sweep sits at a fold, exits 2
+(`TODO`). → **[M-SM-1](MEASUREMENTS.md#m-sm-1)**,
+**[M-SM-2](MEASUREMENTS.md#m-sm-2)**, **[M-SM-3](MEASUREMENTS.md#m-sm-3)**
 
 **AND THE FIRST NEWTON STEP OF EVERY BORDERED SOLVE IS TAKEN WITH THE `ψ_ax`
 BORDER DECOUPLED.** Found while looking for the order ceiling and measured with a

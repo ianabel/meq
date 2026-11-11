@@ -641,6 +641,75 @@ BOOST_AUTO_TEST_CASE( the_frozen_plasma_edge_reaches_the_wrapped_source )
 	BOOST_TEST( plasma->f( 2.0, 0.0, 0.5 ) != 0.0 );
 }
 
+/*
+ * A HELD MEMBERSHIP DECIDES insidePlasma() WHATEVER psi IS, THROUGH THE
+ * WRAPPER, AND ONLY WITHIN ITS SCOPE.
+ *
+ * XP-2's per-point half: the solver decides a point's membership once per
+ * frozen support and holds it at every evaluation of the point within the
+ * solve, so a point whose psi crosses the frozen level mid-solve does not
+ * switch F by F( Psi_live ). The held value has to reach the source that
+ * evaluates the profiles -- the wrapped one -- since that is whose test
+ * switches F off; it must not leak past its scope; and a nested scope must
+ * put back what it found.
+ */
+BOOST_AUTO_TEST_CASE( a_held_membership_overrides_the_pointwise_test_through_the_wrapper )
+{
+	auto coils = std::make_shared<CoilSet>();
+	coils->add( standardCoil() );
+	auto plasma = std::make_shared<LinearPlasma>();
+	plasma->setNormalisation( 2.0, 0.0 );
+
+	auto sum = std::make_shared<meq::CoilAugmentedNormalisedSource>( plasma, coils );
+	meq::NormalisedSource &asBase = *sum;
+	asBase.setPlasmaSupport( true );
+	asBase.freezePlasmaEdge( 2.0, 1.0 );
+
+	// psi = 0.5 is outside { psi > 1 } and psi = 1.5 inside it.
+	BOOST_TEST( plasma->f( 2.0, 0.0, 0.5 ) == 0.0 );
+	BOOST_TEST( plasma->f( 2.0, 0.0, 1.5 ) != 0.0 );
+	BOOST_TEST( meq::NormalisedSource::heldMembership() == -1 );
+
+	{
+		meq::NormalisedSource::HeldMembership const inside( 1 );
+		BOOST_TEST( meq::NormalisedSource::heldMembership() == 1 );
+		BOOST_TEST( plasma->insidePlasma( 2.0, 0.0, 0.5 ) );
+		BOOST_TEST( plasma->f( 2.0, 0.0, 0.5 ) != 0.0,
+		            "a point held inside was switched off by the pointwise test" );
+		BOOST_TEST( sum->f( 2.0, 0.0, 0.5 ) == plasma->f( 2.0, 0.0, 0.5 ) + coils->f( 2.0, 0.0 ) );
+		// AND A POINT HELD INSIDE STILL STOPS WHERE ITS OWN Psi, AT THE LIVE
+		// normalisation ( 2, 0 ), is not positive: F is cut where it reaches
+		// zero, rather than read off the profile's continuation below the edge.
+		BOOST_TEST( !plasma->insidePlasma( 2.0, 0.0, -0.5 ),
+		            "a held point with a negative live Psi read the profile below its edge" );
+		BOOST_TEST( plasma->f( 2.0, 0.0, -0.5 ) == 0.0 );
+		{
+			meq::NormalisedSource::HeldMembership const outside( 0 );
+			BOOST_TEST( plasma->f( 2.0, 0.0, 1.5 ) == 0.0,
+			            "a point held outside was switched on by the pointwise test" );
+			BOOST_TEST( plasma->dFdPsi( 2.0, 0.0, 1.5 ) == 0.0 );
+			BOOST_TEST( sum->f( 2.0, 0.0, 1.5 ) == coils->f( 2.0, 0.0 ) );
+		}
+		BOOST_TEST( meq::NormalisedSource::heldMembership() == 1,
+		            "a nested scope did not put back the membership it found" );
+		{
+			meq::NormalisedSource::HeldMembership const none( -1 );
+			BOOST_TEST( plasma->f( 2.0, 0.0, 0.5 ) == 0.0,
+			            "-1 is the pointwise test" );
+		}
+	}
+	BOOST_TEST( meq::NormalisedSource::heldMembership() == -1,
+	            "the held membership leaked past its scope" );
+	BOOST_TEST( plasma->f( 2.0, 0.0, 0.5 ) == 0.0 );
+
+	// An unconfined source is inside everywhere, held or not.
+	asBase.setPlasmaSupport( false );
+	{
+		meq::NormalisedSource::HeldMembership const outside( 0 );
+		BOOST_TEST( plasma->insidePlasma( 2.0, 0.0, 1.5 ) );
+	}
+}
+
 BOOST_AUTO_TEST_CASE( the_adapters_refuse_a_null_half )
 {
 	auto coils = std::make_shared<CoilSet>();

@@ -485,7 +485,84 @@ namespace meq
 				(void)radius;
 				if ( !confinedToPlasma )
 					return true;
+				if ( heldMembershipValue >= 0 )
+					return heldMembershipValue != 0
+					       && supportAdmits( z, psi, normalisation(), boundaryNormalisation() );
 				return supportAdmits( z, psi, supportAxis(), supportBoundary() );
+			}
+
+			/**
+			 * **THE MEMBERSHIP OF ONE POINT, DECIDED BY THE CALLER AND HELD FOR
+			 * THE EVALUATIONS MADE IN THIS SCOPE ON THIS THREAD.** While one is
+			 * alive, on every confined NormalisedSource, a point held outside
+			 * (@a membership 0) is outside whatever `psi` is, and a point held
+			 * inside (1) is inside wherever its `Psi` at the LIVE normalisation
+			 * is in the support -- `Psi > 0` for a tokamak. -1 holds nothing and
+			 * leaves the pointwise test at the frozen labels. Scopes nest, and
+			 * each puts back what it found.
+			 *
+			 * **THE HELD POINT STILL STOPS WHERE ITS OWN Psi DOES, AND THAT IS
+			 * MEASURED.** Holding the bare flag puts a held point whose live
+			 * `Psi` has gone negative on the profiles' continuation below the
+			 * edge: the freegs4e-derived tables run to `Psi = -0.3` and rise
+			 * again there, so the support grows a current band outside the
+			 * plasma. Measured on examples/machine-a-testtokamak.toml, whose
+			 * first sweep freezes at the file's PsiAxis 0.060 against an answer
+			 * of 0.081, about 300 of the 2942 held points sit on the wrong side
+			 * and the sweep crawls into the retry rung (61 steps against 9;
+			 * MEASUREMENTS.md M-SM-2).
+			 * Cut at the live `Psi`, `F` goes to zero continuously there --
+			 * F( 0 ) = 0 is setPlasmaSupport()'s precondition -- so the residual
+			 * is still smooth within a solve: a point never switches ON by
+			 * crossing the frozen level, and switches off only where its own `F`
+			 * has reached zero.
+			 *
+			 * WHY IT EXISTS. Under freezePlasmaEdge() the test is pointwise in
+			 * the live `psi` against frozen labels, while `F` is normalised by
+			 * the live ones. At the frozen edge the live `Psi` is not zero once
+			 * `psi_bnd` has moved, so `F` jumps by `F( Psi_live )` wherever a
+			 * point's `psi` crosses the frozen level within a solve -- and the
+			 * Newton tail alternates odd and even across the jump. The solver
+			 * decides each source quadrature point's membership ONCE, when it
+			 * freezes the support (GradShafranovSolver::refreshPlasmaComponent),
+			 * and holds it through this scope at every evaluation of that point
+			 * within the solve, so the residual is smooth within a solve and the
+			 * support still moves between solves.
+			 *
+			 * **A THREAD-LOCAL SCOPE AND NOT AN ARGUMENT**, because the test is
+			 * reached from inside f(), dFdPsi(), normalisationDerivatives() and
+			 * crossingDerivatives() of every source type, and through every
+			 * wrapper's forwarding -- meq::CoilAugmentedNormalisedSource's f()
+			 * is the held source's f() plus the coils. A held value reaches all
+			 * of them with no signature changed, and the solver's assembly
+			 * threads each set their own.
+			 */
+			class HeldMembership
+			{
+				public:
+					explicit HeldMembership( int membership )
+						: previous( heldMembershipValue )
+					{
+						heldMembershipValue = membership;
+					}
+
+					~HeldMembership()
+					{
+						heldMembershipValue = previous;
+					}
+
+					HeldMembership( HeldMembership const & ) = delete;
+					HeldMembership & operator=( HeldMembership const & ) = delete;
+
+				private:
+					int previous;
+			};
+
+			/// The membership a HeldMembership scope holds on this thread, or
+			/// -1 where none does.
+			static int heldMembership()
+			{
+				return heldMembershipValue;
 			}
 
 			/**
@@ -539,6 +616,21 @@ namespace meq
 			 * so `{ Psi > 0 }` still moves with it. Freezing the region as well
 			 * is the solver's half, since the connected component is the
 			 * solver's -- `meq::GradShafranovSolver::setPlasmaSupportFrozen`.
+			 *
+			 * **AND THE SOLVER HOLDS EACH POINT'S ANSWER, NOT ONLY THE
+			 * THRESHOLD.** Asked of the live `psi` against frozen labels, the
+			 * test switches `F` at a point whenever its `psi` crosses the frozen
+			 * level within a solve -- and there `F` is `F( Psi_live )`, not zero,
+			 * once the live `psi_bnd` has left the frozen one, so the residual
+			 * jumps and the Newton tail alternates odd and even. So the solver's
+			 * public `refreshPlasmaComponent()` decides every source quadrature
+			 * point's membership once, from the state it is handed, at these
+			 * labels (meq::SupportMembership), and every evaluation of that
+			 * point within the solve holds it through HeldMembership: a point
+			 * held outside stays off, and one held inside carries `F` until its
+			 * own `Psi` at the live labels reaches zero, where `F` does. The
+			 * residual is then smooth within a solve and the sweeps move the
+			 * support between solves.
 			 *
 			 * **VIRTUAL, AND FOR THE REASON setPlasmaSupport() IS.** A source
 			 * that WRAPS another evaluates the profiles through the source it
@@ -851,6 +943,9 @@ namespace meq
 
 			/// setCurrentScale(). One unless a current is prescribed.
 			double currentScaleValue = 1.0;
+
+			/// HeldMembership's value on this thread; -1 holds nothing.
+			static inline thread_local int heldMembershipValue = -1;
 
 		public:
 

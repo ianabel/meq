@@ -1532,12 +1532,9 @@ The giving-up is built; what is left is the crawls it exposed.
   AND machine-d-tcv-shaped's FIRST ATTEMPT CRAWLS 45 STEPS, against 37 before
   the adaptive axis row (M-410). It still takes the retry rung, to the same
   psi_ax, in 214 steps against 244. The crawl grew, and a crawl is a defect.
-
-  AND XPointBorder's BOOTSTRAP ALTERNATES. Its history halves one step and
-  falls by 40 the next (2.1e-5, 4.9e-7, 2.2e-7, 1.0e-9) under either axis row.
-  Under the adaptive row its last step lands at 6.9e-16, so the tail order
-  is read across the alternation, 6.84, and theXPointBorderClosesOnTheSaddle
-  is red. An odd/even tail is a block of the bordered Jacobian inexact.
+  Holding each source point's membership within a sweep (M-SM-3) leaves it
+  at 45 and the retry's sweeps at 209, 3, 2: the frozen edge's jump is not
+  what this crawl is made of.
 
   AND XPointBorder's MERIT WEIGHT 4.00 CRAWLS, AND THE CASE SKIPS IT RATHER
   THAN FAILING.  theXPointMeritWeightChangesTheWorkAndNotTheAnswer runs XP-3's
@@ -1587,6 +1584,19 @@ Raised 2026-11-07.
   a check that says so. A one-key confirmation of the hypothesis first:
   promote_double<false> on ExteriorDtN's legendre_p, and the run under
   --tool=none again.
+
+  AND THE HELD SUPPORT MEMBERSHIP TAKES IT TO EXIT 2 NATIVELY (M-SM-3), at
+  OMP_NUM_THREADS 1, 2, 4 and MKL_NUM_THREADS 1, 2, 4 alike, where main's
+  binary converges in all five draws. Sweep 0 stalls at 1.08e-1 of its first
+  residual and the retry ends on the X-point cap, 0.122685 m against
+  0.122500 m -- the valgrind run's signature. Sweep 0 starts from a guess
+  whose psi range is [ -0.19, 0.008 ] against an answer with psi_ax 0.059, so
+  the support the guess implies is far from the answer's, and that support
+  is held for the whole sweep where the pointwise test let it follow the
+  iterate. machine-c-mast-shaped, exit 2 on main, goes the other way and
+  converges to psi_ax 9.019625e-02. Which side of the edge a cold first
+  sweep lands on is the open question; a support decided from the guess is
+  one more input to it.
 
 
 ================================================================================

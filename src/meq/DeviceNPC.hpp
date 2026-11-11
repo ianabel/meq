@@ -81,6 +81,17 @@ namespace meq
 		double const *conductorValues = nullptr;
 		int const *conductorOffsets = nullptr;
 		int conductorValueCount = 0;
+
+		/// XP-2's per-point membership, `inside[ offsets[ e ] + q ]` on the
+		/// source rule (meq::SupportMembership), while it is in force; null
+		/// and zero count otherwise, which is the value test. The labels it
+		/// was decided at go with it, so an integrand built against a source
+		/// frozen at other labels reads the value test rather than these.
+		char const *membershipInside = nullptr;
+		int const *membershipOffsets = nullptr;
+		int membershipCount = 0;
+		double membershipAxis = 0.0;
+		double membershipBoundary = 0.0;
 	};
 
 	/**
@@ -124,9 +135,21 @@ namespace meq
 		mfem::Array<int> offsetsOfShift;
 		mfem::Vector shift;
 
+		/// XP-2's per-point membership and its per-element offsets; moves
+		/// once per support sweep, as `flags` does.
+		mfem::Array<int> membership;
+		mfem::Array<int> membershipOffsets;
+
 		int coilCount = 0;
 		int elementCount = 0;
 		int shiftCount = 0;
+
+		/// Zero while no membership is in force. The labels are kept in the
+		/// precision the integrand's view carries them, which is what they
+		/// are compared against.
+		int membershipCount = 0;
+		mfem::real_t membershipAxis = 0;
+		mfem::real_t membershipBoundary = 0;
 
 		/*
 		 * HOST SHADOWS, KEPT ONLY SO refresh() CAN TELL A CHANGED BUFFER FROM
@@ -143,7 +166,29 @@ namespace meq
 		std::vector<int> flagShadow;
 		std::vector<int> offsetShadow;
 		std::vector<double> shiftShadow;
+		std::vector<int> membershipShadow;
+		std::vector<int> membershipOffsetShadow;
 		bool populated = false;
+
+		/**
+		 * The held membership of point @a point of @a element for an integrand
+		 * whose view carries @a view's frozen labels: 1 or 0, or -1 -- the
+		 * value test -- where none is in force or it was decided at other
+		 * labels. Device arithmetic on device pointers.
+		 */
+		static MFEM_HOST_DEVICE inline int heldAt( int const *inside, int const *offsets,
+		                                           int use, int element, int point )
+		{
+			return use != 0 ? inside[ offsets[ element ] + point ] : -1;
+		}
+
+		/// Whether an integrand built from @a view reads the membership.
+		int membershipUsableFor( SourceView const &view ) const
+		{
+			return membershipCount > 0 && view.confineToPlasma != 0
+			       && view.supportAxis == membershipAxis
+			       && view.supportBoundary == membershipBoundary ? 1 : 0;
+		}
 
 		/**
 		 * Bring every buffer up to date with @a inputs, uploading only what

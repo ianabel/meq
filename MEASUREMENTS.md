@@ -27627,3 +27627,155 @@ psi_bnd row at 0.17 to 0.33, the field at 3.7e-7. Restored with the warm
 state (`GradShafranovSolver::setLocatedPointsInitial()`), the loop
 converges in 4 Gauss-Newton iterations with 1 refusal and recovers g^2 to
 4.5e-5 at the knots, on MKL, OMP = 1, 4; 2, 4; 4, 2 and 1, 1 alike.
+
+### M-SM-1
+
+**THE FROZEN SUPPORT'S PER-POINT MEMBERSHIP, HELD WITHIN A SWEEP, TAKES THE
+ODD/EVEN TAIL OUT OF BOTH X-POINT BOOTSTRAPS.** Branch `support-mask` off
+`8c8bbc6`; main is `builds/double` at `b3879dd` (`8c8bbc6` changes CLAUDE.md
+only), the branch `builds/support-mask`, both double, CPU; `MKL_NUM_THREADS=1`,
+`OMP_NUM_THREADS=4`. XP-2's history is printed by `XPointOuter`, built from
+main's sources with the branch's print.
+
+`XPointBorder` `theXPointBorderClosesOnTheSaddle`, sweep 0 (the bootstrap):
+
+| it | main | support-mask |
+|---|---|---|
+| 0 | 6.891601e-02 | 6.891601e-02 |
+| 1 | 1.662457e-02 | 1.661249e-02 |
+| 2 | 2.959707e-03 | 2.978042e-03 |
+| 3 | 2.939767e-03 | 2.938885e-03 |
+| 4 | 2.924007e-03 | 2.861992e-03 |
+| 5 | 2.564189e-03 | 2.681461e-03 |
+| 6 | 2.321179e-03 | 5.792763e-04 |
+| 7 | 2.259389e-03 | 5.455116e-04 |
+| 8 | 9.200047e-04 | 1.301373e-04 |
+| 9 | 3.651784e-05 | 3.239512e-07 |
+| 10 | 2.108232e-05 | 3.407757e-11 |
+| 11 | 4.933493e-07 | 9.120293e-17 |
+| 12 | 2.240998e-07 | |
+| 13 | 1.014482e-09 | |
+| 14 | 6.886791e-16 | |
+| tail order read | 6.840, red | 1.528, green |
+| sweeps (steps) | 4 (14, 3, 2, 2) | 3 (11, 3, 2) |
+
+Main's tail halves one step and falls by 40 the next; the branch's falls by
+2.5e-3, 1.1e-4 and 2.7e-6 a step. Both close at X-point
+( 1.093108, -0.603531 ), psi_bnd 3.237970e-02, psi_ax 8.266088e-02. In single
+(`builds/support-mask-cuda`) the case passes with the order skipped at the
+format's floor, 10 steps on the bootstrap.
+
+`XPointOuter`, the XP-2 bootstrap (no X-point border):
+
+| it | main | support-mask |
+|---|---|---|
+| 0 | 6.891525e-02 | 6.891525e-02 |
+| 1 | 1.808393e-02 | 1.808435e-02 |
+| 2 | 1.794825e-04 | 1.794124e-04 |
+| 3 | 6.710974e-05 | 6.137458e-05 |
+| 4 | 4.202284e-06 | 6.381385e-06 |
+| 5 | 1.782269e-07 | 6.754289e-09 |
+| 6 | 2.939302e-10 | 9.557699e-16 |
+| 7 | 1.079316e-16 | |
+
+Main's ratios from step 3 are 0.063, 0.042, 1.6e-3, 3.7e-7; the branch's
+0.10, 1.1e-3, 1.4e-7. The outer loop reaches the same X-point, psi_bnd and
+psi_ax to the printed digit; 10404 of 42272 source points are held inside at
+the bootstrap's freeze.
+
+### M-SM-2
+
+**HOLDING THE BARE FLAG READS THE PROFILES BELOW THE EDGE, AND TESTING THE
+LIVE LABELS INSTEAD REACHES OTHER EQUILIBRIA.** Three designs on the same
+branch build, one environment toggle each (temporary, not committed); main's
+binary as the control. Sweeps as Newton steps per sweep; `--` is exit 2.
+
+| example | main | held flag | held flag, cut at live `Psi <= 0` (shipped) | live labels, nothing held |
+|---|---|---|---|---|
+| machine-a-testtokamak | 9,3,2 | 61,3 (retry rung) | 9,4,3,2 | 56,4,3,3, psi_ax 9.156599e-02 |
+| machine-a-testtokamak-shaped | 10,3,2 | 62,3 (retry rung) | 9,4,3,2 | 25,3 |
+| machine-c-mast | 18,5,3,2 | -- | -- | 33,19,2,2 |
+| machine-c-mast-shaped | -- | 20,6,4,3 | 18,6,4,3 | 15,184,2,2, a crawl warning |
+| machine-g-mastu-shaped | -- | 14,4,3,3, psi_ax 9.353481e-02 | -- | 10,4,3,3, psi_ax 9.381333e-02 |
+| machine-e-diamagnetic | 11,3,3 | 8,4,3 | 9,4,3 | -- |
+| diverted-tokamak-xpoint | 14,3,2 | 13,3,2 | 11,3,2 | 20,3,3, psi_ax 9.152871e-02 |
+| machine-f-diiid | 7,2,2 | 7,3,2,2 | 7,3,2,2 | 8,2,2 |
+
+Every held run that converges where main does reaches main's psi_ax to the
+printed digit; machine-g-mastu-shaped, which main does not solve, reaches
+9.353481e-02 under the bare flag and 9.381333e-02 under live labels. With the
+toggle that switches the held membership off, the branch reproduces main's
+column exactly on all ten cases tried (the table's seven, machine-g-mastu,
+machine-g-mastu-shaped and limited-tokamak-filament).
+
+**Why the bare flag crawls.** On machine-a's first sweep the labels are frozen
+at the file's PsiAxis, 0.0602, against an answer of 0.081, and the held set,
+2942 points, differs from the frozen-label pointwise test at the live iterate
+by about +120/-190 points through the sweep. The freegs4e-derived tables run
+to `Psi = -0.3` and rise again below the edge (machine-a's p' is 3.92 at
+`Psi = -0.01` and 3.88 at `+0.01`), so a held point whose live `Psi` has gone
+negative carries current outside the plasma. Cut at the live `Psi`, `F` goes to
+zero there continuously, since `F( 0 ) = 0`.
+
+### M-SM-3
+
+**THE SHIPPED EXAMPLES THROUGH THE DRIVER, MAIN AGAINST THE HELD MEMBERSHIP.**
+`meq --mesh-ready` on each `examples/*.toml`, meshes made once by
+`meq-run --mesh-only` and copied to both runs; main's `meq` (`b3879dd`)
+against the branch's; `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, two cases at
+once. `manufactured.toml` exits 1 on both (its exact boundary lives in the test
+fixtures) and is left out: 43 examples. Steps are the support loop's printed
+`its` per sweep, the retry rung's loop where it ran.
+
+| example | main: exit | ψ_ax | sweeps (Newton steps each) | support-mask: exit | ψ_ax | sweeps (Newton steps each) |
+|---|---|---|---|---|---|---|
+| coils-rectangle | 0 | — | — | 0 | — | — |
+| diverted-tokamak | 0 | 8.266088e-02 | 3 (7,3,2) | 0 | 8.266088e-02 | 3 (7,3,2) |
+| diverted-tokamak-generated | 0 | 8.266114e-02 | 3 (14,3,2) | 0 | 8.266114e-02 | 3 (11,3,2) |
+| diverted-tokamak-xpoint | 0 | 8.266088e-02 | 3 (14,3,2) | 0 | 8.266088e-02 | 3 (11,3,2) |
+| fixed-a-testtokamak | 0 | 4.778900e-02 | — | 0 | 4.778900e-02 | — |
+| fixed-d-tcv | 0 | 1.755694e-02 | — | 0 | 1.755694e-02 | — |
+| fixed-e-diamagnetic | 0 | 4.354586e-02 | — | 0 | 4.354586e-02 | — |
+| fixed-f-diiid | 0 | 2.897815e-01 | — | 0 | 2.897815e-01 | — |
+| fixed-g-mastu | 0 | 8.043321e-02 | — | 0 | 8.043321e-02 | — |
+| fixed-h-circular | 0 | 6.353706e-02 | — | 0 | 6.353706e-02 | — |
+| flux-surfaces | 0 | — | — | 0 | — | — |
+| free-boundary-halfdisc | 0 | 1.014901e-01 | — | 0 | 1.014901e-01 | — |
+| limited-tokamak | 0 | 9.484404e-02 | — | 0 | 9.484404e-02 | — |
+| limited-tokamak-filament | 0 | 9.309079e-02 | 4 (10,3,2,2) | 0 | 9.309079e-02 | 4 (10,4,3,2) |
+| limited-tokamak-filament-curve | 0 | 9.273893e-02 | 3 (10,3,2) | 0 | 9.273893e-02 | 3 (9,3,3) |
+| limiter-halfdisc | 0 | 7.459870e-01 | — | 0 | 7.459870e-01 | — |
+| machine-a-testtokamak | 0 | 8.068135e-02 | 3 (9,3,2) | 0 | 8.068135e-02 | 4 (9,4,3,2) |
+| machine-a-testtokamak-shaped | 0 | 8.073662e-02 | 3 (10,3,2) | 0 | 8.073662e-02 | 4 (9,4,3,2) |
+| machine-b-ffprime | 2 | — | — (11) | 2 | — | — (8) |
+| machine-b-ffprime-shaped | 2 | — | — (11) | 2 | — | — (8) |
+| machine-c-mast | 0 | 5.896471e-02 | 4 (18,5,3,2) | 2 | — | — |
+| machine-c-mast-shaped | 2 | — | — | 0 | 9.019625e-02 | 4 (18,6,4,3) |
+| machine-d-tcv | 2 | — | — | 2 | — | — |
+| machine-d-tcv-shaped | 0 | 2.250492e-02 | 3 (209,3,2) | 0 | 2.250492e-02 | 3 (209,3,2) |
+| machine-e-diamagnetic | 0 | 8.368934e-02 | 3 (11,3,3) | 0 | 8.368934e-02 | 3 (9,4,3) |
+| machine-e-diamagnetic-shaped | 0 | 8.369736e-02 | 3 (11,3,3) | 0 | 8.369736e-02 | 3 (9,4,3) |
+| machine-f-diiid | 0 | 3.759850e-01 | 3 (7,2,2) | 0 | 3.759850e-01 | 4 (7,3,2,2) |
+| machine-f-diiid-filament | 0 | 3.758649e-01 | 3 (6,3,2) | 0 | 3.758649e-01 | 4 (6,3,2,2) |
+| machine-f-diiid-inverse | 0 | 3.759850e-01 | 3 (6,2,2) | 0 | 3.759850e-01 | 4 (9,4,2,2) |
+| machine-f-diiid-shaped | 0 | 3.758923e-01 | 3 (7,2,2) | 0 | 3.758923e-01 | 4 (7,3,2,2) |
+| machine-g-mastu | 0 | 8.804163e-02 | 4 (9,4,3,3) | 0 | 8.804163e-02 | 4 (11,4,3,3) |
+| machine-g-mastu-shaped | 2 | — | — | 2 | — | — (12) |
+| manufactured-driver | 0 | — | — | 0 | — | — |
+| mastu-nke | 0 | 9.162569e-02 | 4 (5,3,2,2) | 0 | 9.162569e-02 | 4 (5,3,2,2) |
+| mhd-rectangle | 0 | — | — | 0 | — | — |
+| miller-adaptive | 0 | — | — | 0 | — | — |
+| miller-curved | 0 | — | — | 0 | — | — |
+| mirror-rotating | 0 | — | — | 0 | — | — |
+| mirror-three-species | 0 | — | — | 0 | — | — |
+| q-driven | 0 | 3.457385e-01 | — | 0 | 3.457385e-01 | — |
+| rotating-normalised | 0 | 1.039297e-01 | — | 0 | 1.039297e-01 | — |
+| rotating-rectangle | 0 | — | — | 0 | — | — |
+| soloviev-nstx | 0 | — | — | 0 | — | — |
+
+psi_ax is unchanged to the printed digit on every example that converges on
+both. One new exit 2, machine-c-mast, and one new exit 0, machine-c-mast-shaped.
+machine-c-mast's is not a draw: OMP_NUM_THREADS 4, 2, 1 at MKL 1 and
+MKL_NUM_THREADS 2, 4 at OMP 4 exit 0 on main and 2 on the branch, every time.
+machine-d-tcv-shaped's first attempt crawls 45 steps on both and its retry
+sweeps are 209, 3, 2 on both.

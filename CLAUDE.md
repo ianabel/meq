@@ -192,15 +192,11 @@ kernels. A change to a device route is checked in both.
 every solver test already threads its assembly → **[M-14](MEASUREMENTS.md#m-14)**.
 **`OMP_NUM_THREADS` is deliberately not pinned in `tests/CMakeLists.txt`**, so a
 plain `ctest` exercises threaded assembly as it ships. The reds are
-`PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands,
+`PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands, and
 `AnisotropicMirror`'s
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
-`TODO`, *Anisotropic pressure*), and `XPointBorder`'s
-`theXPointBorderClosesOnTheSaddle`, whose bootstrap history alternates odd and
-even, read as a tail order of 6.84 once the adaptive axis row lands its last
-step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
-solves that CRAWL*); a single build adds `DriverAcceptance`, whose
+`TODO`, *Anisotropic pressure*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with

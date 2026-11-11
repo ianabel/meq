@@ -232,6 +232,9 @@ namespace meq
 		inputs.shiftOffsets = constants.offsetsOfShift.Read();
 		inputs.shift = constants.shift.Read();
 		inputs.hasShift = constants.shiftCount > 0 ? 1 : 0;
+		inputs.membership = constants.membership.Read();
+		inputs.membershipOffsets = constants.membershipOffsets.Read();
+		inputs.useMembership = constants.membershipUsableFor( source );
 		inputs.shape = shape.Read();
 		inputs.radius = radius.Read();
 		inputs.z = z.Read();

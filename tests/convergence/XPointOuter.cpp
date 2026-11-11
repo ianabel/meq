@@ -186,6 +186,7 @@
 // acceptance is agreement with this case -- so the two must solve the same
 // fixture and not a copy of it.
 #include "convergence/DivertedMachine.hpp"
+#include "convergence/ConvergenceHarness.hpp"
 
 using namespace meqtest;
 
@@ -233,6 +234,14 @@ BOOST_AUTO_TEST_CASE( theBoundaryFluxConvergesToTheLocatedXPoint )
 	             m.solver->plasmaComponentElements(),
 	             m.solver->plasmaCandidateElements(),
 	             m.solver->plasmaComponentCount() );
+	// AND EACH SOURCE POINT'S MEMBERSHIP IS HELD WITHIN THE SOLVE, decided by
+	// the refresh above at the frozen labels.
+	std::printf( "    held membership: %d of %d source quadrature points inside\n",
+	             m.solver->supportMembership().insideCount(),
+	             m.solver->supportMembership().points() );
+	BOOST_TEST( m.solver->supportMembership().decided(),
+	            "freezing the edge and the support decided no per-point membership, "
+	            "so the support test reads the live psi within the solve" );
 	std::fflush( stdout );
 
 	// THE BOOTSTRAP: one solve pinned at the prior, and the saddle of its own
@@ -264,6 +273,23 @@ BOOST_AUTO_TEST_CASE( theBoundaryFluxConvergesToTheLocatedXPoint )
 	             "%8s\n", "boot", m.solver->newtonResiduals().size() - 1, x.radius,
 	             x.z, "-", m.solver->psiAxis(), m.solver->psiBoundary(), "-",
 	             elementDepth( x ), "SWEEP" );
+	// THE BOOTSTRAP'S NEWTON HISTORY, since its tail is what says whether the
+	// residual is smooth within a solve under the frozen support: an odd/even
+	// tail is a residual that jumps where the iterate crosses the support.
+	{
+		std::vector<double> const &history = m.solver->newtonResiduals();
+		std::printf( "      Newton history of the bootstrap\n" );
+		for ( std::size_t i = 0; i < history.size(); ++i )
+		{
+			std::printf( "        %2zu  %14.6e", i, history[ i ] );
+			if ( i >= 2 && history[ i - 1 ] > 0.0 && history[ i - 2 ] > 0.0 )
+				std::printf( "   order %6.3f",
+				             meq::tests::newtonOrder( history[ i - 2 ],
+				                                      history[ i - 1 ],
+				                                      history[ i ] ) );
+			std::printf( "\n" );
+		}
+	}
 	std::fflush( stdout );
 
 	struct Sweep

@@ -714,6 +714,21 @@ namespace
 		plasmaComponent = component;
 	}
 
+	void SourceIntegrator::setSupportMembership( SupportMembership const *membership )
+	{
+		supportMembership = membership;
+	}
+
+	int SourceIntegrator::heldMembershipAt( int element, int point ) const
+	{
+		if ( supportMembership == nullptr || normalised == nullptr
+		     || !supportMembership->inForce( normalised->plasmaEdgeIsFrozen(),
+		                                     normalised->supportAxis(),
+		                                     normalised->supportBoundary() ) )
+			return -1;
+		return supportMembership->at( element, point );
+	}
+
 	bool SourceIntegrator::elementCarriesPlasma( int element ) const
 	{
 		// The constant true when no fill is live, which is every solve that did
@@ -915,7 +930,7 @@ namespace
 	}
 
 	double SourceIntegrator::sourceValue( double radius, double z, double psi,
-	                                      int element ) const
+	                                      int element, int point ) const
 	{
 		/*
 		 * THE SOURCE SEES THE TOTAL, NOT THE REMAINDER, and the caller has
@@ -925,7 +940,12 @@ namespace
 		 * is the solved field unchanged when no conductor field is set.
 		 */
 		if ( elementCarriesPlasma( element ) )
+		{
+			// The point's membership as the frozen support decided it, where
+			// one is in force; the pointwise test otherwise.
+			NormalisedSource::HeldMembership const held( heldMembershipAt( element, point ) );
 			return source->f( radius, z, psi );
+		}
 
 		// Off the plasma's component. `normalised` is null exactly when the
 		// source is not a NormalisedSource, in which case it cannot have been
@@ -1012,7 +1032,7 @@ namespace
 			// coil-augmented one.
 			elvect.Add( -weight*sourceValue( radius, z,
 			                                 psi + conductorShiftAt( tr.ElementNo, i ),
-			                                 tr.ElementNo )/radius, shape );
+			                                 tr.ElementNo, i )/radius, shape );
 		}
 	}
 
@@ -1079,6 +1099,8 @@ namespace
 			// solution of a different problem, or merely slower.
 			double const totalPsi = psi + conductorShiftAt( tr.ElementNo, i );
 
+			// The membership the residual's sourceValue() holds at this point.
+			NormalisedSource::HeldMembership const held( heldMembershipAt( tr.ElementNo, i ) );
 			mfem::AddMult_a_VVt( -weight*source->dFdPsi( radius, z, totalPsi )/radius,
 			                     shape, elmat );
 		}
@@ -1973,6 +1995,101 @@ namespace
 					}
 				}
 
+				/**
+				 * XP-2'S PER-POINT MEMBERSHIP AT THE FACE POINTS, which are not
+				 * the source rule's: c = (1/R) dF/dpsi is read here at
+				 * AssembleHDGFaceVector()'s rule on each side, so the volume
+				 * membership has no entry for them and they are decided by the
+				 * same test on the same state, keyed as faceShift is. Held while
+				 * @a volume is in force at the labels it was decided at.
+				 */
+				void decideFaceMembership( mfem::FiniteElementSpace const &potential,
+				                           mfem::FiniteElementSpace const &trace,
+				                           mfem::Array<int> const &boundaryMarker,
+				                           mfem::Vector const &state, int potentialStart,
+				                           NormalisedSource const &support,
+				                           SupportMembership const &volume )
+				{
+					faceMember.assign( static_cast<std::size_t>( potential.GetNE() ), {} );
+					volumeMembership = &volume;
+					supportSource = &support;
+					faceAxis = volume.axis();
+					faceBoundary = volume.boundary();
+					mfem::Mesh &mesh = *potential.GetMesh();
+					mfem::FaceElementTransformations faceTr;
+					mfem::IsoparametricTransformation elem1, elem2;
+					mfem::Array<int> dofs;
+					mfem::Vector shape, point;
+					auto side = [ & ]( int face, bool second )
+					{
+						mfem::ElementTransformation &tr = second ? *faceTr.Elem2 : *faceTr.Elem1;
+						int const element = second ? faceTr.Elem2No : faceTr.Elem1No;
+						mfem::FiniteElement const &el = *potential.GetFE( element );
+						potential.GetElementDofs( element, dofs );
+						shape.SetSize( el.GetDof() );
+						mfem::IntegrationRule const &ir = mfem::IntRules.Get( faceTr.GetGeometryType(),
+							2*std::max( el.GetOrder(), trace.GetFaceElement( face )->GetOrder() ) );
+						for ( int p = 0; p < ir.GetNPoints(); ++p )
+						{
+							faceTr.SetAllIntPoints( &ir.IntPoint( p ) );
+							mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
+							                                           : faceTr.GetElement1IntPoint();
+							el.CalcShape( eip, shape );
+							double psi = 0.0;
+							for ( int j = 0; j < dofs.Size(); ++j )
+								psi += shape( j )*state( potentialStart + dofs[ j ] );
+							psi += shiftAt( tr );
+							tr.Transform( eip, point );
+							faceMember[ static_cast<std::size_t>( element ) ].push_back(
+								{ eip.x, eip.y,
+								  support.supportAdmits( point( 1 ), psi, faceAxis, faceBoundary ) } );
+						}
+					};
+					for ( int f = 0; f < mesh.GetNumFaces(); ++f )
+					{
+						if ( !mesh.FaceIsInterior( f ) )
+							continue;
+						mesh.GetFaceElementTransformations( f, faceTr, elem1, elem2 );
+						side( f, false );
+						side( f, true );
+					}
+					for ( int be = 0; be < mesh.GetNBE(); ++be )
+					{
+						if ( !boundaryMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
+							continue;
+						mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
+						side( mesh.GetBdrElementFaceIndex( be ), false );
+					}
+				}
+
+				/// Hold nothing at the faces: the pointwise test.
+				void clearFaceMembership()
+				{
+					faceMember.clear();
+					volumeMembership = nullptr;
+					supportSource = nullptr;
+				}
+
+				/// The membership held at @a tr's face point: 1 or 0 while the
+				/// volume membership it was decided beside is in force at the
+				/// same labels, -1 otherwise and for a point not decided.
+				int heldAt( mfem::ElementTransformation &tr ) const
+				{
+					if ( volumeMembership == nullptr || supportSource == nullptr
+					     || !volumeMembership->inForce( supportSource->plasmaEdgeIsFrozen(),
+					                                    supportSource->supportAxis(),
+					                                    supportSource->supportBoundary() )
+					     || volumeMembership->axis() != faceAxis
+					     || volumeMembership->boundary() != faceBoundary )
+						return -1;
+					mfem::IntegrationPoint const &ip = tr.GetIntPoint();
+					if ( static_cast<std::size_t>( tr.ElementNo ) < faceMember.size() )
+						for ( FaceMember const &at : faceMember[ static_cast<std::size_t>( tr.ElementNo ) ] )
+							if ( std::abs( at.x - ip.x ) < 1.0e-13 && std::abs( at.y - ip.y ) < 1.0e-13 )
+								return at.inside ? 1 : 0;
+					return -1;
+				}
+
 				/// psi_c at @a tr's point: the cache's, or the sum where the
 				/// point is not a cached one (none on the face routes).
 				double shiftAt( mfem::ElementTransformation &tr ) const
@@ -2034,6 +2151,7 @@ namespace
 					mfem::real_t coordinates[ 3 ];
 					mfem::Vector x( coordinates, tr.GetSpaceDim() );
 					tr.Transform( tr.GetIntPoint(), x );
+					NormalisedSource::HeldMembership const held( heldAt( tr ) );
 					double const c = source->reactionAtTotal( tr.ElementNo, x( 0 ), x( 1 ), u + shiftAt( tr ), nullptr );
 					double const scale = theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
 					return scale*c > floor ? scale : 0.0;
@@ -2055,6 +2173,7 @@ namespace
 					double const psi = frozen ? frozen->GetValue( tr, tr.GetIntPoint() ) : u;
 					// The derivative costs two more dF/dpsi calls: only for EvalGrad().
 					bool const wantSlope = dTau && !frozen;
+					NormalisedSource::HeldMembership const held( heldAt( tr ) );
 					double const c = source->reactionAtTotal( tr.ElementNo, x( 0 ), x( 1 ), psi + shiftAt( tr ),
 					                                          wantSlope ? &dc : nullptr );
 					double const scale = theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
@@ -2078,6 +2197,18 @@ namespace
 				};
 				std::vector<std::vector<FacePoint>> faceShift;
 				ConductorField const *shiftField = nullptr;
+
+				/// decideFaceMembership()'s points, keyed as faceShift is.
+				struct FaceMember
+				{
+					double x, y;
+					bool inside;
+				};
+				std::vector<std::vector<FaceMember>> faceMember;
+				SupportMembership const *volumeMembership = nullptr;
+				NormalisedSource const *supportSource = nullptr;
+				double faceAxis = 0.0;
+				double faceBoundary = 0.0;
 		};
 	}
 
@@ -6929,6 +7060,9 @@ namespace
 			// Handed unconditionally: an unfilled component is the constant
 			// true, so a solve that never asks for one is bit-unchanged.
 			sourceTerm->setPlasmaComponent( &plasmaComponentMask );
+			// XP-2's per-point half, borrowed the same way: a decision between
+			// sweeps is seen without rebuilding a form.
+			sourceTerm->setSupportMembership( &supportMembershipValue );
 			// CS-2: the source and its Jacobian must
 			// see psi_c + psi_p rather than the solved remainder. Null unless
 			// the split is in use, and null shifts by exactly zero.
@@ -8667,6 +8801,11 @@ namespace
 	void GradShafranovSolver::setPlasmaSupportFrozen( bool frozen )
 	{
 		plasmaSupportFrozenValue = frozen;
+		// The held membership is read exactly while the support is frozen, and
+		// the device integrand carries its own copy of whether it is.
+		supportMembershipValue.hold( frozen );
+		if ( deviceIntegrandInUse )
+			refreshDeviceIntegrandFlags();
 	}
 
 	bool GradShafranovSolver::plasmaSupportFrozen() const
@@ -9275,6 +9414,17 @@ namespace
 	void GradShafranovSolver::refreshPlasmaComponent( mfem::Vector const &state )
 	{
 		refreshPlasmaComponentMask( state );
+		// THE PUBLIC REFRESH IS THE OUTER LOOP MOVING THE SUPPORT, so it is
+		// where each point's membership is decided; solve()'s own refreshes,
+		// which run only while the support is not frozen, leave it.
+		decideSupportMembership( state );
+		if ( deviceIntegrandInUse )
+			refreshDeviceIntegrandFlags();
+	}
+
+	void GradShafranovSolver::refreshPlasmaComponentWithinSolve( mfem::Vector const &state )
+	{
+		refreshPlasmaComponentMask( state );
 		if ( deviceIntegrandInUse )
 			refreshDeviceIntegrandFlags();
 	}
@@ -9302,6 +9452,18 @@ namespace
 				sourceIntegrator->conductorCacheOffsets().data();
 			inputs.conductorValueCount = static_cast<int>(
 				sourceIntegrator->conductorCacheValues().size() );
+		}
+
+		// XP-2's per-point membership, while it is in force -- the host
+		// readers' own condition -- and on the rule the integrand indexes.
+		if ( supportMembershipInForce()
+		     && supportMembershipValue.elements() == elementTotal )
+		{
+			inputs.membershipInside = supportMembershipValue.flags().data();
+			inputs.membershipOffsets = supportMembershipValue.pointOffsets().data();
+			inputs.membershipCount = supportMembershipValue.points();
+			inputs.membershipAxis = supportMembershipValue.axis();
+			inputs.membershipBoundary = supportMembershipValue.boundary();
 		}
 		return inputs;
 	}
@@ -9917,6 +10079,192 @@ namespace
 		}
 	}
 
+	SupportMembership const &GradShafranovSolver::supportMembership() const
+	{
+		return supportMembershipValue;
+	}
+
+	bool GradShafranovSolver::supportMembershipInForce() const
+	{
+		return normalisedSource != nullptr
+		       && supportMembershipValue.inForce( normalisedSource->plasmaEdgeIsFrozen(),
+		                                          normalisedSource->supportAxis(),
+		                                          normalisedSource->supportBoundary() );
+	}
+
+	int GradShafranovSolver::heldMembershipAt( int element, int point ) const
+	{
+		return supportMembershipInForce() ? supportMembershipValue.at( element, point ) : -1;
+	}
+
+	void GradShafranovSolver::decideSupportMembership( mfem::Vector const &state )
+	{
+		/*
+		 * XP-2'S PER-POINT HALF, DECIDED ONCE PER FROZEN SUPPORT.
+		 *
+		 * Under freezePlasmaEdge() insidePlasma() tests the LIVE psi against
+		 * the frozen labels while F is normalised by the live ones, and at the
+		 * frozen level the live Psi is not zero once psi_bnd has moved off its
+		 * frozen value. So a point whose psi crosses the frozen level within a
+		 * solve switches F on or off there by F( Psi_live ) -- a jump in the
+		 * residual, and a Newton tail that alternates odd and even across it.
+		 * The same test asked ONCE, here, of the state the support is frozen
+		 * at, and held at every evaluation of the point until the next sweep
+		 * decides again, leaves the residual smooth within a solve; the sweeps
+		 * move the support as they always did.
+		 *
+		 * EVERY POINT OF THE SOURCE RULE, sourceRule() at sourceQuadratureExtra,
+		 * on every element whether or not the fill reached it: that rule is
+		 * meq::SourceIntegrator's, and every reader of the membership inside a
+		 * solve -- the residual, its Jacobian, the plasma current, the border
+		 * rows and columns, and the device integrand and plasma loops -- walks
+		 * exactly these points in this order. The reaction-following tau
+		 * evaluates at FACE points, a different rule, and decides its own.
+		 */
+		if ( normalisedSource == nullptr || !potentialFes
+		     || !normalisedSource->plasmaSupport()
+		     || !normalisedSource->plasmaEdgeIsFrozen() )
+		{
+			supportMembershipValue.clear();
+			decideFaceMembership( state );
+			return;
+		}
+
+		int const potentialSize = potentialFes->GetVSize();
+		int potentialStart = 0;
+		if ( state.Size() == blockOffsets[ 3 ] )
+			potentialStart = blockOffsets[ 1 ];
+		else if ( state.Size() != potentialSize )
+			throw std::invalid_argument( "meq::GradShafranovSolver::refreshPlasmaComponent: the state must be the full ( flux, potential, trace ) vector or the potential block alone" );
+
+		double const axis = normalisedSource->supportAxis();
+		double const boundary = normalisedSource->supportBoundary();
+		NormalisedSource const &support = *normalisedSource;
+		int const elementTotal = mesh.GetNE();
+
+		// psi_c at a point: the integrator's cache where it exists, which is
+		// what every reader adds, and the field itself before the forms are
+		// built.
+		auto shiftAt = [ & ]( int e, int i, double radius, double z )
+		{
+			if ( !conductorFieldSet )
+				return 0.0;
+			if ( sourceIntegrator )
+				return conductorPsiAtQuadrature( e, i );
+			return conductorFieldSet->psi( radius, z );
+		};
+
+		std::vector< int > offsets( static_cast< std::size_t >( elementTotal ) + 1, 0 );
+
+		/*
+		 * UNDER A DEVICE THE POTENTIAL AT THE POINTS COMES FROM A KERNEL and the
+		 * host classifies, as sourceTableReach()'s point route does: the
+		 * plasma loops hold exactly this rule's points in this order.
+		 */
+		if ( pointRouteOpen() )
+		{
+			mfem::Vector psiAt;
+			mfem::Vector const *radiusAt = nullptr;
+			mfem::Vector const *zAt = nullptr;
+			mfem::Vector const *weightAt = nullptr;
+			int perElement = 0;
+			if ( plasmaLoops.pointValues( state, potentialStart, psiAt, radiusAt, zAt, weightAt,
+			                              perElement ) )
+			{
+				++devicePointRoutesCount;
+				static_cast<void>( state.HostRead() );
+				countedHostRead( psiAt, __LINE__ );
+				mfem::real_t const *const psiHost = psiAt.HostRead();
+				mfem::real_t const *const radiusHost = radiusAt->HostRead();
+				mfem::real_t const *const zHost = zAt->HostRead();
+				std::vector< char > inside( static_cast< std::size_t >( elementTotal )
+				                            * static_cast< std::size_t >( perElement ), 0 );
+				for ( int e = 0; e < elementTotal; ++e )
+				{
+					offsets[ static_cast< std::size_t >( e ) + 1 ] = ( e + 1 )*perElement;
+					for ( int i = 0; i < perElement; ++i )
+					{
+						int const at = e*perElement + i;
+						double const psi = psiHost[ at ]
+						                   + shiftAt( e, i, radiusHost[ at ], zHost[ at ] );
+						inside[ static_cast< std::size_t >( at ) ] =
+							support.supportAdmits( zHost[ at ], psi, axis, boundary ) ? 1 : 0;
+					}
+				}
+				supportMembershipValue.decide( std::move( offsets ), std::move( inside ), axis,
+				                               boundary );
+				decideFaceMembership( state );
+				return;
+			}
+		}
+
+		countedHostRead( state, __LINE__ );
+		for ( int e = 0; e < elementTotal; ++e )
+		{
+			mfem::IsoparametricTransformation shapeOnly;
+			mesh.GetElementTransformation( e, &shapeOnly );
+			offsets[ static_cast< std::size_t >( e ) + 1 ]
+				= offsets[ static_cast< std::size_t >( e ) ]
+				  + sourceRule( *potentialFes->GetFE( e ), shapeOnly,
+				                sourceQuadratureExtra ).GetNPoints();
+		}
+		std::vector< char > inside( static_cast< std::size_t >(
+			offsets[ static_cast< std::size_t >( elementTotal ) ] ), 0 );
+
+		// Disjoint slices per element, so threaded is bit-identical to serial.
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
+		{
+			mfem::Array< int > dofs;
+			mfem::DofTransformation doftrans;
+			mfem::Vector shape;
+			mfem::Vector point;
+
+			mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+			thread_local mfem::IsoparametricTransformation scratch;
+			mesh.GetElementTransformation( e, &scratch );
+			potentialFes->GetElementDofs( e, dofs, doftrans );
+			int const dof = el.GetDof();
+			shape.SetSize( dof );
+
+			mfem::IntegrationRule const &ir = sourceRule( el, scratch, sourceQuadratureExtra );
+			std::size_t const base = static_cast< std::size_t >(
+				offsets[ static_cast< std::size_t >( e ) ] );
+			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			{
+				mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+				scratch.SetIntPoint( &ip );
+				el.CalcShape( ip, shape );
+				scratch.Transform( ip, point );
+
+				double psi = 0.0;
+				for ( int j = 0; j < dof; ++j )
+					psi += shape( j )*state( potentialStart + dofs[ j ] );
+				psi += shiftAt( e, i, point( 0 ), point( 1 ) );
+				inside[ base + static_cast< std::size_t >( i ) ] =
+					support.supportAdmits( point( 1 ), psi, axis, boundary ) ? 1 : 0;
+			}
+		}
+		supportMembershipValue.decide( std::move( offsets ), std::move( inside ), axis, boundary );
+		decideFaceMembership( state );
+	}
+
+	void GradShafranovSolver::decideFaceMembership( mfem::Vector const &state )
+	{
+		if ( !reactionStabilization )
+			return;
+		auto &following = static_cast<ReactionFollowingStabilization &>( *reactionStabilization );
+		if ( !supportMembershipValue.decided() || normalisedSource == nullptr || !traceFes )
+		{
+			following.clearFaceMembership();
+			return;
+		}
+		int const potentialStart = state.Size() == blockOffsets[ 3 ] ? blockOffsets[ 1 ] : 0;
+		countedHostRead( state, __LINE__ );
+		following.decideFaceMembership( *potentialFes, *traceFes, fittedMarker, state,
+		                                potentialStart, *normalisedSource, supportMembershipValue );
+	}
+
 	CoilSet const *GradShafranovSolver::filterConductors() const
 	{
 		/*
@@ -10079,6 +10427,7 @@ namespace
 						int const at = e*perElement + i;
 						double psi = psiHost[ at ];
 						psi += conductorPsiAtQuadrature( e, i );
+						NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 						if ( normalisedSource && !normalisedSource->insidePlasma( radiusHost[ at ], zHost[ at ], psi ) )
 							continue;
 						low = std::min( low, psi );
@@ -10117,6 +10466,7 @@ namespace
 				for ( int j = 0; j < el.GetDof(); ++j )
 					psi += shape( j )*solution( potentialStart + dofs[ j ] );
 				psi += conductorPsiAtQuadrature( e, i );
+				NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 				if ( normalisedSource )
 				{
 					tr.Transform( ip, point );
@@ -10277,6 +10627,7 @@ namespace
 					for ( int j = 0; j < dof; ++j )
 						psi += shape( j )*state( potentialStart + dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
+					NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 
 					// scaledF, not f: with coils present f() is the SUM and the
 					// prescribed current is the plasma's alone.
@@ -10384,6 +10735,7 @@ namespace
 				for ( int j = 0; j < el.GetDof(); ++j )
 					psi += shape( j )*solved( dofs[ j ] );
 				psi += conductorPsiAtQuadrature( e, i );
+				NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 				result.inside += ip.weight*transformation.Weight()
 				                 *std::abs( normalisedSource->scaledF(
 				                     point( 0 ), point( 1 ), psi ) )
@@ -10515,6 +10867,8 @@ namespace
 						double const weight = weightHost[ at ];
 						double const psi = psiHost[ at ];
 
+						// The membership the assembly held at this point, where one is.
+						NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 						bool fault = false;
 						int const material = materialAt( table, e, radius, z, psi, &fault );
 						faulted = faulted || fault;
@@ -10602,6 +10956,8 @@ namespace
 				// THE TOTAL, as the integrator's sourceValue() is handed it.
 				psi += conductorPsiAtQuadrature( e, i );
 
+				// The membership the assembly held at this point, where one is.
+				NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 				bool fault = false;
 				int const material = materialAt( table, e, radius, z, psi, &fault );
 				if ( fault )
@@ -10749,6 +11105,7 @@ namespace
 					for ( int j = 0; j < dof; ++j )
 						psi += shape( j )*state( potentialStart + dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
+					NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 
 					// F carries the scale linearly, so dF/d(scale) is F/scale --
 					// and the residual's source term is -w F/R, so this is that
@@ -10959,6 +11316,7 @@ namespace
 					for ( int j = 0; j < dof; ++j )
 						psi += shape( j )*state( potentialStart + dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
+					NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 
 					double dAxis = 0.0;
 					double dBoundary = 0.0;
@@ -11124,6 +11482,7 @@ namespace
 					for ( int j = 0; j < dof; ++j )
 						psi += shape( j )*state( potentialStart + dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
+					NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 
 					// d/dx of int F/R: the plasma's own dF/dpsi against the shape
 					// functions. NOT negated -- this is the constraint's gradient,
@@ -11422,6 +11781,23 @@ namespace
 			? static_cast<std::size_t>( npcConstants.shiftCount ) : 0;
 		if ( hostShift != deviceShift )
 			return false;
+
+		// AND THE HELD MEMBERSHIP: in force on the host exactly when the
+		// operator's copy is, and the same flags. Compared by contents, as the
+		// element flags are, since a hold() moves without a new decision.
+		bool const hostHeld = supportMembershipInForce()
+		                      && supportMembershipValue.elements() == elementTotal;
+		if ( hostHeld != ( npcConstants.membershipCount > 0 ) )
+			return false;
+		if ( hostHeld )
+		{
+			std::vector<char> const &held = supportMembershipValue.flags();
+			if ( npcConstants.membershipShadow.size() != held.size() )
+				return false;
+			for ( std::size_t k = 0; k < held.size(); ++k )
+				if ( npcConstants.membershipShadow[ k ] != ( held[ k ] != 0 ? 1 : 0 ) )
+					return false;
+		}
 
 		return plasmaLoops.prepare( *potentialFes, sourceQuadratureExtra, coordinates.get() );
 	}
@@ -11772,6 +12148,7 @@ namespace
 					for ( int j = 0; j < dof; ++j )
 						psi += shape( j )*state( potentialStart + dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
+					NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 
 					double dFdW = 0.0, dFdWPrime = 0.0;
 					if ( !normalisedSource->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime ) )
@@ -11911,6 +12288,9 @@ namespace
 				double const radius = point( 0 ), z = point( 1 );
 				double const total = u + following.shiftAt( tr );
 				double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
+				// The point's held membership, as value() holds it: a frozen
+				// support's difference straddles nothing.
+				NormalisedSource::HeldMembership const held( following.heldAt( tr ) );
 				if ( !derivative( radius, z, total + h, gPlus.data() )
 				     || !derivative( radius, z, total - h, gMinus.data() ) )
 				{
@@ -12011,6 +12391,7 @@ namespace
 						double const radius = radiusHost[ at ];
 						double psi = psiHost[ at ];
 						psi += conductorPsiAtQuadrature( e, i );
+						NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 						double const alongPsi = alongHost ? static_cast<double>( alongHost[ at ] ) : 1.0;
 						if ( !derivative( radius, zHost[ at ], psi, g.data() ) )
 							return false;
@@ -12090,6 +12471,7 @@ namespace
 					for ( int j = 0; j < dof; ++j )
 						psi += shape( j )*state( potentialStart + dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
+					NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 					if ( along )
 					{
 						alongPsi = 0.0;
@@ -13359,6 +13741,7 @@ namespace
 					for ( int j = 0; j < dof; ++j )
 						psi += shape( j )*state( potentialStart + dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
+					NormalisedSource::HeldMembership const held( heldMembershipAt( e, i ) );
 
 					double dFdAxis = 0.0;
 					double dFdBoundary = 0.0;
@@ -14967,7 +15350,7 @@ namespace
 				{
 					double const tc = profileNow();
 					double const cc = profileCpuNow();
-					refreshPlasmaComponent( state );
+					refreshPlasmaComponentWithinSolve( state );
 					profile.componentSeconds += profileNow() - tc;
 					profile.componentCpuSeconds += profileCpuNow() - cc;
 					++profile.componentCalls;
@@ -18350,7 +18733,7 @@ namespace
 				// support from its residual is the defect this guards, one
 				// level up from the moving support itself.
 				if ( !plasmaSupportFrozenValue )
-					refreshPlasmaComponent( unknown );
+					refreshPlasmaComponentWithinSolve( unknown );
 				// The support this step is assembled on, read here rather than
 				// where the record was opened: that one is the mask of the last
 				// evaluation, which on the first step is the cold reference's.
@@ -20821,7 +21204,7 @@ namespace
 						// function is also reached from the post-processing.
 						double const t0 = profileNow();
 						double const c0 = profileCpuNow();
-						refreshPlasmaComponent( x );
+						refreshPlasmaComponentWithinSolve( x );
 						profile.componentSeconds += profileNow() - t0;
 						profile.componentCpuSeconds += profileCpuNow() - c0;
 						++profile.componentCalls;
@@ -20833,7 +21216,7 @@ namespace
 			// active, so every solve that never filled is untouched, the
 			// device's flag upload included.
 			if ( !plasmaComponentWanted() && plasmaComponentMask.active() )
-				refreshPlasmaComponent( solution );
+				refreshPlasmaComponentWithinSolve( solution );
 
 			mfem::Operator &residualOperator =
 				refreshed ? static_cast<mfem::Operator &>( *refreshed )

@@ -200,6 +200,11 @@ namespace meq
 		int const *shiftOffsets;
 		mfem::real_t const *shift;
 		int hasShift;
+		/// XP-2's held membership, `membership[ membershipOffsets[ e ] + q ]`,
+		/// read where `useMembership`; the value test otherwise.
+		int const *membership;
+		int const *membershipOffsets;
+		int useMembership;
 		/// `shape[ q*dofs + j ]`: the reference element's shape functions at
 		/// the rule's points, exactly `CalcShape()`'s.
 		mfem::real_t const *shape;

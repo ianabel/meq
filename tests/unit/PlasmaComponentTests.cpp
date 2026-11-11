@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "meq/PlasmaComponent.hpp"
+#include "meq/SupportMembership.hpp"
 
 using meq::PlasmaComponent;
 
@@ -513,4 +514,52 @@ BOOST_AUTO_TEST_CASE( a_wrongly_sized_exclusion_is_refused )
 	BOOST_CHECK_NO_THROW( g.setExcluded( {} ) );
 	BOOST_TEST( g.excludedNodes() == 0 );
 	BOOST_TEST( g.holds( 0 ) );
+}
+
+/*
+ * XP-2'S PER-POINT HALF: meq::SupportMembership holds one flag a point of the
+ * source rule, is read only while held and only at the labels it was decided
+ * at, and answers -1 -- the pointwise test -- for a point its layout does not
+ * have, rather than a neighbour's flag.
+ */
+BOOST_AUTO_TEST_CASE( a_support_membership_is_read_only_where_it_was_decided )
+{
+	meq::SupportMembership m;
+	BOOST_TEST( !m.decided() );
+	BOOST_TEST( m.at( 0, 0 ) == -1 );
+	BOOST_TEST( !m.inForce( true, 1.0, 0.0 ) );
+
+	// Two elements, of three and two points.
+	m.decide( { 0, 3, 5 }, { 1, 0, 1, 0, 1 }, 1.0, 0.25 );
+	BOOST_TEST( m.decided() );
+	BOOST_TEST( m.elements() == 2 );
+	BOOST_TEST( m.points() == 5 );
+	BOOST_TEST( m.insideCount() == 3 );
+	BOOST_TEST( m.at( 0, 0 ) == 1 );
+	BOOST_TEST( m.at( 0, 1 ) == 0 );
+	BOOST_TEST( m.at( 1, 0 ) == 0 );
+	BOOST_TEST( m.at( 1, 1 ) == 1 );
+	BOOST_TEST( m.at( 0, 3 ) == -1, "a point past the element read its neighbour's flag" );
+	BOOST_TEST( m.at( 2, 0 ) == -1 );
+	BOOST_TEST( m.at( -1, 0 ) == -1 );
+
+	// Not held until the support is frozen, then at these labels only.
+	BOOST_TEST( !m.inForce( true, 1.0, 0.25 ) );
+	long const before = m.generation();
+	m.hold( true );
+	BOOST_TEST( m.generation() != before );
+	BOOST_TEST( m.inForce( true, 1.0, 0.25 ) );
+	BOOST_TEST( !m.inForce( false, 1.0, 0.25 ), "an edge that is not frozen reads the value" );
+	BOOST_TEST( !m.inForce( true, 1.0, 0.3 ), "a source frozen at other labels read this decision" );
+
+	// A thaw keeps the decision for the next freeze; a clear drops it.
+	m.hold( false );
+	BOOST_TEST( m.decided() );
+	m.hold( true );
+	m.clear();
+	BOOST_TEST( !m.inForce( true, 1.0, 0.25 ) );
+	BOOST_TEST( m.at( 0, 0 ) == -1 );
+
+	BOOST_CHECK_THROW( m.decide( { 0, 3 }, { 1, 0 }, 1.0, 0.0 ), std::invalid_argument );
+	BOOST_CHECK_THROW( m.decide( { 1, 3 }, { 1, 0 }, 1.0, 0.0 ), std::invalid_argument );
 }

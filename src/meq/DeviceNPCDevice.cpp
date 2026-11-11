@@ -80,8 +80,11 @@ namespace meq
 					int const *flags;
 					int const *shiftOffsets;
 					mfem::real_t const *shift;
+					int const *membership;
+					int const *membershipOffsets;
 					mfem::real_t permeability;
 					int coilCount;
+					int useMembership;
 					bool hasShift;
 
 					MFEM_HOST_DEVICE mfem::real_t operator()(
@@ -90,6 +93,10 @@ namespace meq
 					{
 						mfem::real_t const psi = hasShift
 							? u + shift[ shiftOffsets[ element ] + point ] : u;
+						// The point's membership as the frozen support decided
+						// it, which `point` indexes on the integrator's own rule.
+						int const held = DeviceConstants::heldAt( membership, membershipOffsets,
+						                                          useMembership, element, point );
 
 						// ( plasma, gated by the element flag ) + coil. One
 						// expression for sourceValue()'s two branches; the gate
@@ -97,7 +104,7 @@ namespace meq
 						mfem::real_t total =
 							coilF( coils, coilCount, permeability, radius, z );
 						if ( flags[ element ] != 0 )
-							total += sourceF( view, knots, radius, z, psi );
+							total += sourceF( view, knots, radius, z, psi, held );
 
 						// The weight and the basis contraction are upstream's,
 						// so this returns the integrand and nothing else.
@@ -112,6 +119,9 @@ namespace meq
 					int const *flags;
 					int const *shiftOffsets;
 					mfem::real_t const *shift;
+					int const *membership;
+					int const *membershipOffsets;
+					int useMembership;
 					bool hasShift;
 
 					MFEM_HOST_DEVICE mfem::real_t operator()(
@@ -128,7 +138,9 @@ namespace meq
 
 						mfem::real_t const psi = hasShift
 							? u + shift[ shiftOffsets[ element ] + point ] : u;
-						return -sourceDFdPsi( view, knots, radius, z, psi )
+						int const held = DeviceConstants::heldAt( membership, membershipOffsets,
+						                                          useMembership, element, point );
+						return -sourceDFdPsi( view, knots, radius, z, psi, held )
 						       /radius;
 					}
 				};
@@ -172,7 +184,10 @@ namespace meq
 						countedDeviceRead( constants->flags, __LINE__ ),
 						countedDeviceRead( constants->offsetsOfShift, __LINE__ ),
 						countedDeviceRead( constants->shift, __LINE__ ),
+						countedDeviceRead( constants->membership, __LINE__ ),
+						countedDeviceRead( constants->membershipOffsets, __LINE__ ),
 						permeability, constants->coilCount,
+						constants->membershipUsableFor( cached ),
 						constants->shiftCount > 0 };
 				}
 
@@ -185,6 +200,9 @@ namespace meq
 						countedDeviceRead( constants->flags, __LINE__ ),
 						countedDeviceRead( constants->offsetsOfShift, __LINE__ ),
 						countedDeviceRead( constants->shift, __LINE__ ),
+						countedDeviceRead( constants->membership, __LINE__ ),
+						countedDeviceRead( constants->membershipOffsets, __LINE__ ),
+						constants->membershipUsableFor( cached ),
 						constants->shiftCount > 0 };
 				}
 
@@ -595,6 +613,46 @@ namespace meq
 			if ( elementCount == 0 )
 				offsetsOfShift[ 0 ] = 0;
 			countedDeviceRead( offsetsOfShift, __LINE__ );
+		}
+
+		/*
+		 * XP-2'S PER-POINT MEMBERSHIP, WHICH MOVES WITH THE FLAGS: once per
+		 * support sweep, uploaded only when its contents change. Its labels
+		 * are host scalars the integrand compares against the live view.
+		 */
+		membershipCount = inputs.membershipInside != nullptr ? inputs.membershipCount : 0;
+		membershipAxis = static_cast<mfem::real_t>( inputs.membershipAxis );
+		membershipBoundary = static_cast<mfem::real_t>( inputs.membershipBoundary );
+		std::vector<int> freshMembership( static_cast<std::size_t>( membershipCount ) );
+		for ( int k = 0; k < membershipCount; ++k )
+			freshMembership[ static_cast<std::size_t>( k ) ] = inputs.membershipInside[ k ] != 0 ? 1 : 0;
+		if ( first || changed( membershipShadow, freshMembership.data(), freshMembership.size() ) )
+		{
+			membershipShadow = freshMembership;
+			membership.SetSize( membershipCount > 0 ? membershipCount : 1 );
+			membership.HostWrite();
+			for ( int k = 0; k < membershipCount; ++k )
+				membership[ k ] = freshMembership[ static_cast<std::size_t>( k ) ];
+			if ( membershipCount == 0 )
+				membership[ 0 ] = 0;
+			countedDeviceRead( membership, __LINE__ );
+		}
+		std::vector<int> freshMembershipOffsets(
+			static_cast<std::size_t>( membershipCount > 0 && elementCount > 0 ? elementCount : 0 ) );
+		for ( std::size_t e = 0; e < freshMembershipOffsets.size(); ++e )
+			freshMembershipOffsets[ e ] = inputs.membershipOffsets[ e ];
+		if ( first || changed( membershipOffsetShadow, freshMembershipOffsets.data(),
+		                       freshMembershipOffsets.size() ) )
+		{
+			membershipOffsetShadow = freshMembershipOffsets;
+			int const count = static_cast<int>( freshMembershipOffsets.size() );
+			membershipOffsets.SetSize( count > 0 ? count : 1 );
+			membershipOffsets.HostWrite();
+			for ( int e = 0; e < count; ++e )
+				membershipOffsets[ e ] = freshMembershipOffsets[ static_cast<std::size_t>( e ) ];
+			if ( count == 0 )
+				membershipOffsets[ 0 ] = 0;
+			countedDeviceRead( membershipOffsets, __LINE__ );
 		}
 
 		shiftCount = inputs.conductorValueCount;

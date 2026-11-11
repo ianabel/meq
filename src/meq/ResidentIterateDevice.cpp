@@ -30,6 +30,7 @@ namespace meq
 		                                           mfem::real_t radius,
 		                                           mfem::real_t z,
 		                                           mfem::real_t psi,
+		                                           int held,
 		                                           mfem::real_t &first,
 		                                           mfem::real_t &second,
 		                                           mfem::real_t alongPsi = mfem::real_t( 1 ) )
@@ -40,7 +41,7 @@ namespace meq
 			{
 				case static_cast<int>( PlasmaQuantity::Current ):
 					// ip.weight*Weight()*scaledF( R, z, psi )/R
-					first = pointWeight*sourceF( in.source, in.knots, radius, z, psi )
+					first = pointWeight*sourceF( in.source, in.knots, radius, z, psi, held )
 					        /radius;
 					break;
 				case static_cast<int>( PlasmaQuantity::NormalisationCorner ):
@@ -48,7 +49,7 @@ namespace meq
 					// w = ip.weight*Weight()/R; w*dAxis and w*dBoundary.
 					mfem::real_t dAxis = 0, dBoundary = 0;
 					sourceNormalisationDerivatives( in.source, in.knots, radius, z,
-					                                psi, dAxis, dBoundary );
+					                                psi, dAxis, dBoundary, held );
 					mfem::real_t const w = pointWeight/radius;
 					first = w*dAxis;
 					second = w*dBoundary;
@@ -60,14 +61,14 @@ namespace meq
 					// The unary minus binds to ip.weight on the host, and negating
 					// a product's factor is exact, so -( w W ) is the same double.
 					mfem::real_t const derivative =
-						sourceF( in.source, in.knots, radius, z, psi )/in.scale;
+						sourceF( in.source, in.knots, radius, z, psi, held )/in.scale;
 					first = -pointWeight*derivative/radius;
 					break;
 				}
 				case static_cast<int>( PlasmaQuantity::CurrentRow ):
 					// ip.weight*Weight()*scaledDFdPsi/R, NOT negated.
 					first = pointWeight
-					        *sourceDFdPsi( in.source, in.knots, radius, z, psi )
+					        *sourceDFdPsi( in.source, in.knots, radius, z, psi, held )
 					        /radius;
 					break;
 				case static_cast<int>( PlasmaQuantity::AxisColumn ):
@@ -76,7 +77,7 @@ namespace meq
 					// -weight*derivative/radius, weight = ip.weight*Weight().
 					mfem::real_t dAxis = 0, dBoundary = 0;
 					sourceNormalisationDerivatives( in.source, in.knots, radius, z,
-					                                psi, dAxis, dBoundary );
+					                                psi, dAxis, dBoundary, held );
 					mfem::real_t const derivative =
 						in.quantity == static_cast<int>( PlasmaQuantity::AxisColumn )
 						? dAxis : dBoundary;
@@ -85,11 +86,11 @@ namespace meq
 				}
 				case static_cast<int>( PlasmaQuantity::SourceValue ):
 					// addSourceColumns(): -weight*g*alongPsi/radius, g = F.
-					first = -pointWeight*sourceF( in.source, in.knots, radius, z, psi )*alongPsi/radius;
+					first = -pointWeight*sourceF( in.source, in.knots, radius, z, psi, held )*alongPsi/radius;
 					break;
 				case static_cast<int>( PlasmaQuantity::SourceSlope ):
 					// The same with g = dF/dpsi.
-					first = -pointWeight*sourceDFdPsi( in.source, in.knots, radius, z, psi )*alongPsi/radius;
+					first = -pointWeight*sourceDFdPsi( in.source, in.knots, radius, z, psi, held )*alongPsi/radius;
 					break;
 				case static_cast<int>( PlasmaQuantity::PsiIntegrandColumn ):
 					// addSourceColumns(): -weight*g*1.0/radius, g = f( Psi ).
@@ -141,7 +142,9 @@ namespace meq
 					{
 						int const at = e*in.quadPoints + q;
 						mfem::real_t const psi = psiAt( in, e, q );
-						if ( !insidePlasmaValue( in.source, in.z[ at ], psi ) )
+						if ( !insidePlasmaValue( in.source, in.z[ at ], psi,
+						                         DeviceConstants::heldAt( in.membership, in.membershipOffsets,
+						                                                  in.useMembership, e, q ) ) )
 							continue;
 						low = psi < low ? psi : low;
 						high = psi > high ? psi : high;
@@ -164,6 +167,8 @@ namespace meq
 					mfem::real_t const psi = psiAt( in, e, q );
 					mfem::real_t pa = 0, pb = 0;
 					pointFactors( in, in.weight[ at ], radius, in.z[ at ], psi,
+					              DeviceConstants::heldAt( in.membership, in.membershipOffsets,
+					                                       in.useMembership, e, q ),
 					              pa, pb );
 					a += pa;
 					b += pb;
@@ -212,6 +217,8 @@ namespace meq
 				}
 				mfem::real_t factor = 0, unused = 0;
 				pointFactors( in, in.weight[ at ], radius, in.z[ at ], psi,
+				              DeviceConstants::heldAt( in.membership, in.membershipOffsets,
+				                                       in.useMembership, e, q ),
 				              factor, unused, alongPsi );
 				for ( int j = 0; j < in.dofs; ++j )
 					out[ in.potentialStart + in.elementDofs[ e*in.dofs + j ] ] +=
