@@ -404,7 +404,7 @@ a different object from both, and whether it lands at the order the located
 axis does is a measurement. A max is not the axis the profile's `Ψ = 1` labels
 unless the discrete `ψ_h` peaks where `q_h` vanishes, and they differ by
 `O( h^{k+1} )`. Adopting it changes which `ψ_ax` MEQ reports at that order.
-**That is the user's decision once CE-4 has the numbers** (§9).
+**It becomes the default if CE-4's numbers support it** (§9).
 
 ### 2.5 The safeguard against cycling
 
@@ -524,8 +524,7 @@ solves rest on `freezePlasmaEdge()`, which goes.
 
 **Nothing replaces it on the default path.** Its research role, choosing a
 direction that reaches a basin, is what §3.1's hook is for, inside the loop
-and against the loop's own merit. Deleting it is the recommendation, and
-**the user's decision** (§9).
+and against the loop's own merit. **It is deleted** (§9).
 
 ## 4. The cut rule
 
@@ -796,7 +795,7 @@ Recommended; §9.
 | `PlasmaEdgeConvergence`'s `theInterfaceDatumIsWhatBuysThatOrder`, PE-0's `ψ*` through the transfer | **stays red.** It belongs to `PLASMA-EDGE-PLAN.md`, the later extension |
 | `PlasmaEdgeConvergence`'s `theMovingEdgeCostsTheRateNothingAndCostsNewtonEverythingAtJZero`, green today because it asserts the `j = 0` FAILURE three ways | **inverted at CE-2**, before it would go red: it asserts convergence cold, from the exact solution and under the ladder, and the moving edge's rates at `j = 0` |
 | `XPointBorder`'s `theXPointBorderClosesOnTheSaddle`, its bootstrap alternating odd and even (→ **[M-410](MEASUREMENTS.md#m-410)**) | **expected green at CE-5.** There is no bootstrap sweep, and an exact rule has no points crossing the edge. Asserted on the field block's order, §3 |
-| `QDrivenConsistency`'s two-valued axis (→ **[M-414](MEASUREMENTS.md#m-414)**) | green only if CE-4's axis maximum is adopted, which is the user's decision |
+| `QDrivenConsistency`'s two-valued axis (→ **[M-414](MEASUREMENTS.md#m-414)**) | green only if CE-4's numbers support adopting the axis maximum (§9) |
 | `AnisotropicMirror`'s firehose crawl; the single build's adaptive crawl and q-driven cases | unrelated; they stay. The mirror's box support is outside this plan (§8) |
 
 **Records rewritten as each stage lands**, present tense:
@@ -851,19 +850,19 @@ Each with the measurement that settles it.
 `min( k+1, j+2.5 )`. That is `PLASMA-EDGE-PLAN.md`'s two-subdomain route, and
 it is unchanged by this one.
 
-## 9. Decisions for the user
+## 9. Decisions
 
-| decision | the choices | recommendation |
-|---|---|---|
-| **`j = 0` under `ConfineToPlasma`** | refuse a profile with `F( 0 ) ≠ 0` beyond round-off; or support it and **warn**, naming the edge current `∮ [F]/R` against the total | **Support and warn.** A+B makes `j = 0` solvable, so a refusal is no longer needed. The warning keeps a pedestal table from going unnoticed |
-| **The removed keys** `PlasmaSupportSweeps` (and `PicardSweeps`) in a user's file | refused with a message naming why and what replaces it; or accepted and ignored with a warning | **Refused**: MEQ's refusals are its convention, and a key that silently does nothing is the defect shape this tree records |
-| **`PicardSweeps`** | delete; or keep, rewritten on the live support | **Delete.** It is declined as a repair and used by no example, and §3.1's hook is where basin research goes |
-| **XP-2, `XPointOuter`** | delete with the freeze; or keep, rewritten as the live-support control for XP-3 | **Keep, rewritten.** An independent route to the same equilibrium is the only check on XP-3 that is not XP-3 |
-| **The axis maximum** after CE-4 | adopt as the default; keep as a control; drop | decided on CE-4's numbers. It changes the reported `ψ_ax` at `O( h^{k+1} )`, which is the user's to accept |
-| **Both bounding borders in one file** (§2.3) | accept `[boundary.limiter]` beside `[boundary.xpoint]`; or keep them alternatives and drop the switch | **Accept both**: the switch is what the user asked for, and the configuration is its only route |
-| **CE-5's acceptance where a branch moves** | a moved row blocks the stage until explained; or it is recorded and the stage proceeds | **Blocks** until checked against `freegs4e`, FB-R's standard |
-| **This plan's place in `ROADMAP.md`'s order** | before, beside or after anisotropy (item 13) and Python (item 14) | the user's |
-| **Filing Appendix A upstream** | file it now, at CE-0's close, or at CE-6 | **At CE-0's close**: by then MEQ's rule is measured, and the request can cite its tests |
+| decision | the rule |
+|---|---|
+| **`j = 0` under `ConfineToPlasma`** | supported: the run **warns**, naming the edge current `∮ [F]/R` against the total, and continues |
+| **The removed keys** `PlasmaSupportSweeps` and `PicardSweeps` in a user's file | **refused**, with a message naming why and what replaces them |
+| **`PicardSweeps`** | **deleted**; §3.1's hook is where basin research goes |
+| **XP-2, `XPointOuter`** | **kept, rewritten** on the live support as XP-3's independent control; **low priority**, after CE-7 |
+| **The axis maximum** | becomes the default **if CE-4's numbers support it**; otherwise it stays a control |
+| **Both bounding borders in one file** (§2.3) | **accepted**: `[boundary.limiter]` beside `[boundary.xpoint]`. Moving smoothly between limited and diverted as coil currents change is wanted, and not an acceptance criterion |
+| **CE-5's acceptance where a branch moves** | a moved row **blocks** the stage until it is checked against `freegs4e`, or against NICE where `freegs4e` does not converge |
+| **This plan's place in `ROADMAP.md`'s order** | **first** |
+| **Appendix A upstream** | **filed** (Appendix A) |
 
 ## 10. References
 
@@ -922,10 +921,9 @@ names.
   doi:10.1090/s0025-5718-98-00932-6 — the smoothing route, declined
   (`CLAUDE_DECLINED.md`)
 
-## Appendix A. The upstream request, drafted and not filed
+## Appendix A. The upstream request
 
-To be written to `../../mfem-hdg-dev/doc/CUT-SIMPLEX-RULES-FROM-MEQ.md` at
-CE-0's close (§9). The text:
+Filed as `../../mfem-hdg-dev/doc/CUT-SIMPLEX-RULES-FROM-MEQ.md`. The text:
 
 > # Request: a simplex cut rule on an element's own polynomial, and an additive element-local term in the batched caller-integrand route
 >
@@ -939,11 +937,12 @@ CE-0's close (§9). The text:
 > ## Why MEQ needs it
 >
 > The cut moves every iterate, so the rule is rebuilt on a few per cent of
-> the elements every residual evaluation. MEQ has built and measured it as
-> `meq::CutRule`, Fries & Omerović (doi:10.1002/nme.5121) on triangles. Its
-> acceptance and costs are in MEQ's `MEASUREMENTS.md`, CE-0. We would rather
-> it lived in MFEM beside `AlgoimIntegrationRules` and `MomentFittingIntRules`,
-> which are published for quadrilaterals and hexahedra.
+> the elements every residual evaluation. MEQ is building it as
+> `meq::CutRule`, Fries & Omerović (doi:10.1002/nme.5121) on triangles, and
+> its acceptance tests (CE-0) are listed under *Tests you would own* below;
+> a prototype's measurements are MEQ's M-421. We would rather it lived in
+> MFEM beside `AlgoimIntegrationRules` and `MomentFittingIntRules`, which are
+> published for quadrilaterals and hexahedra.
 >
 > ## What we would ask
 >
