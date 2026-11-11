@@ -2599,8 +2599,7 @@ The case is `anXPointOnThePlasmaEdgeCostsTheApproximationNothing` in
 
 **A PRESCRIBED CURRENT MOVES CONFINEMENT OFF ZERO AND DOES NOT CURE IT, SO THE
 FIXTURE IS NOT REPAIRABLE THE WAY `theTwoBorderSolveReportsATrueMagneticAxis`'s
-WAS.** `CLAUDE_DECLINED.md`, *Confinement, clamping and a prescribed current: the
-M-134 two-by-two*, retracts `theTwoBordersConvergeTogether`'s `ψ_ax` and `ψ_bnd` as physics because
+WAS.** The two-border fixture retracts `theTwoBordersConvergeTogether`'s `ψ_ax` and `ψ_bnd` as physics because
 the case closes only with a source that carries current in the **vacuum**, and
 records two repairs each tried alone and each failing 4 of 4. FB-T is the
 missing fourth cell — confinement **and** a prescribed current — and the

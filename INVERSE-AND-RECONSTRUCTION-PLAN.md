@@ -395,9 +395,8 @@ nothing — which is what forward *is*. So `γ` is a homotopy parameter between 
 inverse and forward problems, and that is a second use for it beyond §4.4's.
 
 **AND THERE IS A MEASURED WARNING AGAINST THE OBVIOUS ALTERNATIVE.**
-`CLAUDE_DECLINED.md`, *The toy fixture's recorded verdicts, re-measured*, records that **continuation in
-the coil current "works and is not needed", reaching the failing currents on a
-degenerate branch**. So a plain current-homotopy is not the same thing as an
+**Continuation in the coil current reaches the failing currents on a
+degenerate branch.** So a plain current-homotopy is not the same thing as an
 inverse solve and has already been tried; what settled that episode was
 **choosing consistent inputs** — Shafranov's `B_v` for the vertical field a given
 `I_p` needs. An inverse solve is the automatic version of that reasoning, which

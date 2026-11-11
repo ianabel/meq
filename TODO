@@ -939,9 +939,6 @@ IS DONE, and so is the run-time switch. Rewritten 2026-09-01 to what is left.
   PARDISO the default wherever the build has it and UMFPack where it does not; SetReuseSymbolic() is on; and the link line no longer straddles two
   MKL installations, because MEQ builds its own SuiteSparse.
 
-  The old timings are withdrawn and the three hypotheses tested against the old
-  failure are dead; do not re-test them.
-  → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *PARDISO's old failure: the sequential timings and three dead hypotheses*
 ================================================================================
 Performance: profile the inside of a solve, then decide which backend applies
 Raised 2026-08-26, rewritten 2026-09-01 against the threading campaign. The goal

@@ -28,7 +28,7 @@ companion, **read when working on that subject and not before**:
 | **`CLAUDE_DEVICE.md`** | running under an `mfem::Device` — every defect found, the instruments, residency, cuDSS, the threaded-assembly promise, the integrator inventory and the batched routes, and **single precision** |
 | **`CLAUDE_MFEM.md`** | which MFEM MEQ links and how it is configured, `meq-integration` and how to refresh it, `../../mfem-hdg-dev` and what is open upstream, the old-to-new HDG API mapping, and MFEM's API traps |
 | **`CLAUDE_TRAPS.md`** | the long form of the *Traps* checklist below — build, provenance, code hygiene, shell tooling, and reading a red test |
-| **`CLAUDE_DECLINED.md`** | what was considered and decided against, with its measurement. **Read it before proposing a route**, since most obvious ones are in it |
+| **`CLAUDE_DECLINED.md`** | every route considered and not taken, one line each with its reason. **Read it before proposing a route**, since most obvious ones are in it |
 
 **THREE RULES APPLY IN EVERY ONE OF THESE FILES.**
 

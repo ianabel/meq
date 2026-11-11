@@ -20,7 +20,6 @@ and *The two-border fixture was the defect* for the repair.
 Neither ingredient alone repairs the fixture, and confinement with a prescribed
 current does not either; it took the full 2 x 2 to say so
 ([M-134](MEASUREMENTS.md#m-134)).
-→ **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Confinement, clamping and a prescribed current: the M-134 two-by-two*
 
 **IT MUST NOT ASSERT `checkAxis().agrees`, WHICH IS A TAUTOLOGY UNDER THE
 LOCATED-AXIS CONSTRAINT**: `Ψ` there reads 1 by construction — measured, that

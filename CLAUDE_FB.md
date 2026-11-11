@@ -308,10 +308,6 @@ off-diagonal corner entries the code assumes vanish difference to an exact
 `0.000000e+00`. The exterior constraints do not depend on `ψ_ax`, `ψ_bnd` or the
 scale; neither normalisation constraint depends on the scale or on `a`.
 
-**THREE OTHER CAUSES WERE KILLED ON THE WAY**: conditioning, units and
-combinatorics.
-→ **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Conditioning, units and combinatorics as the cause of the bordered stall*
-
 **A SECOND, SEPARATE DEFECT WAS FOUND IN THE SAME PLACE AND IS ALSO FIXED.**
 `augmentedNorm` — the merit the line search and the stopping rule both use — was
 never given `constraintL`. The comment three lines above its own call site warns
@@ -405,8 +401,7 @@ at `−0.35` the equilibrium flips past any core onto an axis-hugging branch wit
 `ψ < 0` across the whole midplane. The scale numbers themselves are confirmed
 (`−1.48809e-02` at `R = 0.4` against `−1.14329e-01` at `R = 1.4`), and the
 currents are **per coil**. The limited tokamak at the top of this file is what
-a machine case with CONSISTENT inputs does instead
-(→ **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *The toy fixture's recorded verdicts, re-measured*).
+a machine case with CONSISTENT inputs does instead.
 
 **A vacuum start or a ramp of the profile amplitude is not the answer, and the
 cure is not continuation at all but consistent inputs** — Shafranov's `B_v`

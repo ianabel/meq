@@ -2575,9 +2575,8 @@ MKL threading left on would be unusable and would look like a solver problem.**
 at `OMP=16 MKL=1` is **1.19 s at 99% CPU**, and at `OMP=1 MKL=16` is 183.54 s at
 266%.
 
-The obvious story, UMFPACK calling threaded BLAS on its frontal matrices, fits
-every whole-test fact and is wrong:
-→ **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *UMFPACK's threaded BLAS as the `MKL_NUM_THREADS` culprit*
+The collapse is the element-local dense LU, not UMFPACK: separated out,
+`UMFPackSolver::SetOperator` degrades by about 40% across the thread range.
 
 **A `libmkl_sequential` behind SuiteSparse hides all of this**, since MKL then
 resolves sequential whatever it is asked for — see `CLAUDE_HDGGS.md`,

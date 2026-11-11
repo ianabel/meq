@@ -3452,8 +3452,7 @@ BOOST_AUTO_TEST_CASE( theTwoBordersConvergeTogether )
  * theTwoBordersConvergeTogether above closes at all four limiter radii with a
  * source that carries current in the VACUUM -- the profiles are plain powers of
  * Psi and nothing stops them outside the plasma. That case's psi_ax and
- * psi_bnd are retracted as physics for exactly that reason (CLAUDE_DECLINED.md,
- * Confinement, clamping and a prescribed current: the M-134 two-by-two), and two
+ * psi_bnd are retracted as physics for exactly that reason, and two
  * repairs are recorded, each tried ALONE and each failing 4 of 4:
  *
  *      ConfineToPlasma alone                       0 of 4
