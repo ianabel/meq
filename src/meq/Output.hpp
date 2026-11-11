@@ -127,7 +127,7 @@ namespace meq
 	 * those points are written per element and shared by none, so an order-0
 	 * field takes one value at all of a cell's points and nothing is averaged
 	 * across a face. DriverAcceptance reads the `.vtu` back and asserts both
-	 * halves; M-269.
+	 * halves.
 	 *
 	 * Owns its space and its fields, and must outlive any collection they are
 	 * registered on until that collection has saved.

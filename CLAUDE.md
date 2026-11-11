@@ -108,8 +108,7 @@ kernel. The exceptions are host work on every arm. Meshing is one: the Device is
 its two hot loops, upstream's `MarkLevelSetSubdomain()` and `VertexConePath`, on
 MEQ's promise that the level set is reentrant (→ **[M-321](MEASUREMENTS.md#m-321)**).
 The warm start is the other: it threads under a Device where its loops cannot
-reach MFEM's memory manager (`meq::setupLoopMayThread()`,
-→ **[M-323](MEASUREMENTS.md#m-323)**). **Bit-identity with the host is a test instrument, not a device
+reach MFEM's memory manager (`meq::setupLoopMayThread()`). **Bit-identity with the host is a test instrument, not a device
 requirement**: parity is checked on printed digits. The driver's device defaults
 are deliberate — cuDSS as the trace solver, `AssemblyMode = "batched"` (a test
 that wants the bit-exact host loops names `"serial"`), threaded assembly refused
@@ -138,9 +137,9 @@ the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
 | solution inversion | IN-A to IN-P, **done** | `docs/flux_surfaces.rst`, `docs/surface_geometry.rst`, `CLAUDE_INVERSION.md` |
 | free boundary | FB-A to FB-7 done or answered, FB-6 met, XP-0 to XP-4 done — MEQ reproduces `freegs4e`'s diverted equilibrium | `docs/free_boundary.rst`, `CLAUDE_FB.md` |
 | rotating mirror | MR-0 to MR-5 and both midplane gauges done — every free-boundary mirror run reports the fraction of `∫|F|/R` its answer puts beyond `Γ` and warns above 1e-4, exactly zero on both shipped examples (M-310); MEQ solves geq's rotating mirror and agrees with it to geq's own resolution in either gauge (M-261 to M-263, M-278); `examples/mirror-rotating.toml` runs it through the driver (M-264) with the inner label `ψ_inner` at the limiting electrode, `[boundary.electrode]`, started like `ψ_bnd` at the starting state's flux at its point (so `PsiAxis` and `[source.axis]` are refused beside the box), adaptively under a judged estimator (M-279), on the card (M-280), and with no retry rung beside the box (M-277); `examples/mirror-three-species.toml` solves e, D and C⁶⁺ at `M = 6` in the midplane gauge (M-278), quadratic with `R₀` at 32 knots as border unknowns (M-283, M-284); `Gauge = "vacuum-midplane"` pins the potential on the vacuum's crossing, quadratic with an exact Jacobian (M-281), and the `.nc` carries the true-midplane densities (M-282). A box support defaults to `τ = 3/max(R, 0.1 m)` (`meq::MirrorStabilisation`, M-293): the three-species ceiling at constant `τ = 1` was the stabilisation's fold inside one element (M-291), and under the default 2e19 converges on level 0 in both midplane gauges and 5e19 in the midplane gauge, asserted; only the vacuum-midplane gauge has a fold of its own, near 4.16e19 (M-294). Under `--device` both gauges reproduce the host (M-318). Open: `TODO`, *The free-boundary mirror: what is still open* | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
-| element regions | ER-0 to ER-3 done — each element's material fractions, the material, circuit and permeability curve tables in the `.nc`, VTK cell data and the `node_material` grid mask, classified by the solver's own source predicate (M-266 to M-270) | `docs/output.rst`, `CLAUDE_DRIVER.md` |
-| conductors out of the mesh | CS-0 to CS-C done — `[conductors] Model` takes the coils out of the mesh as `ψ = ψ_c + ψ_p`, `ψ_c` exact, as rectangles or filaments, with the meshed coil the default and the split's cross-check (M-143 to M-151); on a machine the filament model reproduces `freegs4e`'s point-filament DIII-D below M-111's floor (M-154); `ψ_c` and `q_c` cached at the solver's own points (M-170). Open: a shipped MAST-U filament case (`TODO`) | `docs/conductors.rst`, `CLAUDE_FB.md` |
-| inverse solve | IV-0 to IV-6 done — coil currents are border unknowns, `[inverse]` runs through the driver and exits 4 on a best fit (M-250 to M-253) | `INVERSE-AND-RECONSTRUCTION-PLAN.md`, `CLAUDE_FB.md` |
+| element regions | ER-0 to ER-3 done — each element's material fractions, the material, circuit and permeability curve tables in the `.nc`, VTK cell data and the `node_material` grid mask, classified by the solver's own source predicate (M-267, M-270) | `docs/output.rst`, `CLAUDE_DRIVER.md` |
+| conductors out of the mesh | CS-0 to CS-C done — `[conductors] Model` takes the coils out of the mesh as `ψ = ψ_c + ψ_p`, `ψ_c` exact, as rectangles or filaments, with the meshed coil the default and the split's cross-check (M-143 to M-145, M-147 to M-150); on a machine the filament model reproduces `freegs4e`'s point-filament DIII-D below M-111's floor (M-154); `ψ_c` and `q_c` cached at the solver's own points. Open: a shipped MAST-U filament case (`TODO`) | `docs/conductors.rst`, `CLAUDE_FB.md` |
+| inverse solve | IV-0 to IV-6 done — coil currents are border unknowns, `[inverse]` runs through the driver and exits 4 on a best fit (M-250, M-252, M-253) | `INVERSE-AND-RECONSTRUCTION-PLAN.md`, `CLAUDE_FB.md` |
 
 Each stage ends at a **measured convergence rate**, not at "it runs".
 
@@ -290,7 +289,7 @@ suppresses its own threading inside the OpenMP region (`CLAUDE_HDGGS.md`,
 `MFEM_DIR` defaults to `../../mfem/install` (the double CUDA install) from
 `source/` and reads the environment; `builds/double` and `builds/single` each
 take `-DMFEM_DIR=` their own install, as above. **Configure refuses an MFEM
-whose link line names two MKL threading layers** (M-370).
+whose link line names two MKL threading layers**.
 
 ### Coverage and CI
 
@@ -474,7 +473,7 @@ The checklist; the measurement and the story of each is in the file named.
 * **The suite's fixtures and bounds were measured at `τ = 1`**: no constant `τ`
   is best for both `ψ_h` and `q_h`, `τ = 0.3` breaks Newton across the
   non-linear suite, and from `τ = 10` `CriticalPointFinder` finds no zero of
-  `q_h`, so a user's `Tau = 10` loses the axis search (M-286). **A box support
+  `q_h`, so a user's `Tau = 10` loses the axis search. **A box support
   defaults to `τ = 3/max(R, 0.1 m)`, every other run to constant `τ = 1`**;
   beside a box a `Tau` with no `TauScaling` is refused, since it would be
   `τ₀` in m⁻¹ there and a constant in m⁻² elsewhere (M-294).
@@ -501,7 +500,7 @@ The checklist; the measurement and the story of each is in the file named.
   implementation of that constraint.
 * **A term added to an extrapolating evaluation must be defined wherever the
   extrapolation goes, or the evaluation must be able to refuse** — and which,
-  at a seam, is decided by parity (→ **[M-156](MEASUREMENTS.md#m-156)**).
+  at a seam, is decided by parity.
 
 **Shell tooling** (`CLAUDE_TRAPS.md`)
 
@@ -602,8 +601,8 @@ tests/       SourceTree.hpp (how a test names a source file), unit/ (Boost.Test)
 tools/       meqpaths.py (the layout, for every tool), plot_equilibrium.py (both NetCDF files; tools/README.md says which
              format goes with which reader), mesh/halfdisc.py (FB-6's gmsh
              geometry; --symmetric meshes z >= 0 and reflects it for
-             [solver] UpDownSymmetry, --symmetry-check asks it of any mesh,
-             M-127), and three independent-code benchmarks:
+             [solver] UpDownSymmetry, --symmetry-check asks it of any mesh),
+             and three independent-code benchmarks:
              freegs4e-benchmark/ (free boundary); desc-benchmark/ (DESC, fixed
              boundary, races examples/fixed-*.toml; profiles are labelled by
              toroidal flux, so each case is posed self-consistently UNTIMED

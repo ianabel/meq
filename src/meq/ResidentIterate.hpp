@@ -16,8 +16,8 @@
  * THE LAST HOST READERS OF THE BORDERED ITERATE, GIVEN DEVICE ROUTES.
  *
  * **WHAT THIS IS FOR, AND IT IS A COUNT RATHER THAN A LEG.**
- * [M-232](../MEASUREMENTS.md) forced the axis and X-point routes open on
- * `machine-f-diiid` under `--device cuda` and watched the same 12.5 MB move
+ * With the axis and X-point routes forced open on
+ * `machine-f-diiid` under `--device cuda`, the same 12.5 MB move
  * from the axis constraint to `refreshXPoint()` to `limiterValue()`: *a leg
  * ported in isolation does not remove a transfer, it RENAMES one*, and the
  * count falls only when the last host reader of the iterate goes. Watching the

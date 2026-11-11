@@ -25,7 +25,7 @@
  * MEQ's own space, and needs nothing from them. What it needed was the POD --
  * meq::SourceView, and specifically meq::makePlasmaSourceView(), since
  * `scaledF()` is the plasma term alone and every production case is
- * coil-augmented (M-191).
+ * coil-augmented.
  *
  * **IT IS BUILT OUT OF MFEM'S ABSTRACTIONS AND NOT OUT OF A HAND-WRITTEN
  * KERNEL, WHICH IS THE STANDING PREFERENCE AND ALSO THE PORTABLE CHOICE.**

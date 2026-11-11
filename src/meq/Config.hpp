@@ -1566,7 +1566,7 @@ namespace meq
 		 * `G` for any non-singular `M`. That is the line `Globalisation` falls
 		 * the wrong side of and these do not.
 		 *
-		 * MEASUREMENTS.md M-119 is why they exist: `machine-c-mast-shaped`
+		 * They exist because `machine-c-mast-shaped`
 		 * throws *"the bordered Jacobian is singular in ( psi_ax, psi_bnd, a )"*
 		 * once the field block is made non-singular, so what is left degenerate
 		 * is the border itself.
@@ -1582,8 +1582,8 @@ namespace meq
 		 * A constraint that cannot be evaluated at all and a merit that came
 		 * back worse are different failures wanting different responses, and
 		 * MEQ's line search reported them identically -- which is why five of
-		 * M-119's six cold failures print one message that cannot say which
-		 * they are.
+		 * the six cold bordered failures would print one message that cannot say
+		 * which they are.
 		 */
 		int topologyRetry = 0;
 

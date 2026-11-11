@@ -57,7 +57,7 @@ namespace meq
 			return false;
 
 		/*
-		 * PHASE B, AND ATTRIBUTED THERE, which is M-226's point: these are
+		 * PHASE B, AND ATTRIBUTED THERE: these are
 		 * constants of the discretisation, and an upload counted into phase C
 		 * would be read as the iterate crossing.
 		 */

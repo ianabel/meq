@@ -46,7 +46,7 @@ driver and the library agree on `psi_h` exactly. A target set the currents
 cannot meet converges to a best fit, says so, and exits 4. Getting there made
 the corner an equality-constrained least squares.
 
-**IV-4 → [M-251](MEASUREMENTS.md#m-251)**: both X-point rows put the tracked
+**IV-4**: both X-point rows put the tracked
 saddle on a target moved 2.1 cm, agree on the currents to 5.7e-11, and survive
 release. The control with one distant coil free does not converge.
 
@@ -55,8 +55,7 @@ come back to 1.4e-11 in two Newton steps, and all eighteen to 1.2e-07 through a
 corner of condition 3.4e+08. With five targets the shape is met by other
 currents and the nullity says so. The library solves it; the driver refuses
 `Free` until IV-5. **IV-2** is the corner,
-[M-249](MEASUREMENTS.md#m-249); **IV-1** is the circuits, beside
-[M-246](MEASUREMENTS.md#m-246).
+`meq::solveRegularisedLeastSquares`; **IV-1** is the circuits.
 
 ### IV-0 is run and its gate passes → [M-244](MEASUREMENTS.md#m-244)
 
@@ -80,8 +79,7 @@ travel with it:
   whose released forward Picard walks off vertically is the fixed-current
   iteration's own instability; MEQ's Newton does not inherit it.
 
-**AND THE SOLVER-SIDE ALTERNATIVE HAS CLOSED AGAIN** →
-[M-245](MEASUREMENTS.md#m-245): BS-1's per-border merit scale, which §8 asked to
+**AND THE SOLVER-SIDE ALTERNATIVE IS CLOSED**: BS-1's per-border merit scale, which §8 asked to
 land first, closes none of the six and moves three answers, and is reverted. So
 §8's ordering no longer holds — there is no BS-1 machinery for an inverse border
 to slot into, and an inverse border's `1/M_c` scale (§4.4) is now a question the
@@ -723,7 +721,7 @@ scale taken from the first of them"*, and BS-1 replaced that with a per-border
 scale derived from each border's own column and corner. An inverse border makes
 that **eight** kinds of constraint and adds one whose scale has a closed-form
 physical answer: for a coil current it is `1/M_c`, derivable rather than tuned.
-**BS-1 is reverted** ([M-245](MEASUREMENTS.md#m-245)) — a per-border ruler moves
+**BS-1 is reverted** — a per-border ruler moves
 which equilibrium is reported — so `1/M_c` is a candidate to measure rather than
 a datum to slot in. §8.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Border scaling: a per-border ruler for the bordered merit*
@@ -912,7 +910,7 @@ being **`Δ*`-harmonic** — source-free — outside `Γ`.
 | **outside `Γ`** | `conductorNormalFlux()` (`GradShafranov.cpp:1949`), the transmission rows | a constant column through the transmission rows |
 
 Both are linear and constant, and both are buildable. **The mixed case is
-already known to be unreachable on these machines**: M-95 measures that putting
+already known to be unreachable on these machines**: putting
 `Γ` between the plasma and the coils is impossible on all seven, *"the margin is
 negative at every centre on every machine, −0.26 m at best"*, and
 `ROADMAP.md:172-176` records that at a usable clearance the conductors cascade
@@ -1041,8 +1039,8 @@ elimination.
 **And the solver-side campaign that followed came back negative**, which
 sharpens the case for changing the problem rather than the step:
 `Globalisation::BorderedPicardThenNewton` closes **0 of 6** and makes four of
-them worse (**[M-119](MEASUREMENTS.md#m-119)**), and `PicardSweeps` fixes none
-and turns three into silent wrong answers (**[M-116](MEASUREMENTS.md#m-116)**).
+them worse, and `PicardSweeps` fixes none
+and turns three into silent wrong answers.
 What *has* moved cases is not a step rule at all —
 `setBorderRegularisation()` plus an `I_p` spread over an **ellipse**, M-123 and
 M-124, necessary together and neither sufficient — and an inverse solve is the
@@ -1057,7 +1055,7 @@ and it converts one of the forward table's five reds, TCV
 | | | |
 |---|---|---|
 | **The bordered globalisation campaign** → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *The bordered globalisation campaign, BG-0 to BG-7* | **complementary, and its BG-0 gated this document's motivation — run, discharged, [M-117](MEASUREMENTS.md#m-117)** | It changes **how far the step goes**; an inverse solve changes **what problem is being solved**. Its finding that there is no `Jᵀ` is load bearing here (*Methods that need Jᵀ*), and §3.4 above uses it to rule out CEDRES++'s architecture outright. And its **BG-0 experiment decides whether M-103's six exit-2 rows are path failures at all**: if they are non-finite directions rather than genuine excursions, neither a globalisation nor an inverse solve helps them, and both plans need re-aiming. §0.3 |
-| **Border scaling**, BS-0 to BS-5 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Border scaling: a per-border ruler for the bordered merit* | **complementary** | **BS-1, a per-border merit scale, is reverted** ([M-245](MEASUREMENTS.md#m-245) — a per-border ruler moves which equilibrium is reported), so an inverse border's scale, `1/M_c` (§4.4), is a candidate to measure rather than a datum to slot in. **BS-5, the X-point relocation cap, is landed on the retry rung** ([M-247](MEASUREMENTS.md#m-247), [M-248](MEASUREMENTS.md#m-248)). Its BS-0 gate is BG-0 restated |
+| **Border scaling**, BS-0 to BS-5 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Border scaling: a per-border ruler for the bordered merit* | **complementary** | **BS-1, a per-border merit scale, is reverted** (a per-border ruler moves which equilibrium is reported), so an inverse border's scale, `1/M_c` (§4.4), is a candidate to measure rather than a datum to slot in. **BS-5, the X-point relocation cap, is landed on the retry rung** ([M-247](MEASUREMENTS.md#m-247), [M-248](MEASUREMENTS.md#m-248)). Its BS-0 gate is BG-0 restated |
 
 **Is an inverse capability a superset of either? No, and the claim should not be
 made.** Three reasons:
@@ -1117,7 +1115,7 @@ over fixtures `tools/freegs4e-benchmark/circuits.py` writes into
 **THE EQUIVALENCE FOUND A DEFECT ON ITS FIRST RUN**: TCV's solenoid, the one
 solenoid inside a circuit in these machines, was counted twice by
 `conductors.flatten()` and carried 220× its current in the reference table,
-`examples/machine-d-tcv.toml` and its guess → [M-246](MEASUREMENTS.md#m-246).
+`examples/machine-d-tcv.toml` and its guess.
 Six machines agree to the bit; TCV agrees once the table is corrected.
 
 **AND §4.6's EXAMPLE IS WRONG ABOUT TESTTOKAMAK**: `freegs4e`'s
@@ -1136,7 +1134,7 @@ that the seven machines' flattened and circuited descriptions produce **the same
 flattened values. That last assertion is what stops the circuit layer changing
 the forward answer, and it is the `theDriverReproducesTheLibrary` pattern.
 
-### IV-2 — the regularised corner solve, in isolation — **DONE, M-249**
+### IV-2 — the regularised corner solve, in isolation — **DONE**
 
 `meq::solveRegularisedLeastSquares` in `src/meq/RegularisedLeastSquares.{hpp,cpp}`,
 MFEM-free, Eigen's `JacobiSVD` on the augmented system. The measurement chose
@@ -1200,7 +1198,7 @@ on a wrong answer.
 file**: the targets come from the answer, so it cannot detect a target the
 machine cannot reach. IV-6 is the test that can.
 
-### IV-4 — the X-point rows, both kinds — **DONE, M-251**
+### IV-4 — the X-point rows, both kinds — **DONE**
 
 `addXPointTarget()` is row four and `addCriticalPointTarget()` row three. Row
 four's constraint is the displacement `x_X − x_target`, linear in XP-3's

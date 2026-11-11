@@ -38,8 +38,8 @@ becomes a pointer. What neither becomes is an entry that still reads like work.
 | ~~`DRIVER-PLAN.md`~~ | stage 7 — **done**, and now `docs/running.rst`, `docs/output.rst` and `docs/configuration.rst` |
 | ~~`FLOW-PLAN.md`~~ | item 9, FL-0 to FL-8 — **done**, and now `docs/rotation.rst`, which carries the derivation `RotatingSource.hpp` defers to |
 | ~~`INTERPOLATORY-HDG-DECISION.md`~~ | where CCSZ-I's code lives — **closed 2026-09-19**, superseded by `INTERPOLATORY-HDG-PLAN.md`. Its answer was *split, with the element-local algebra upstream*; both asks were filed and **upstream built them**, as `gf-interp-hdg-dev`. Its two surviving open questions — Remark 2.2's `ℓ`, and whether `HDGPotentialPostprocessor` is reentrant under a threaded element loop — are carried into that plan's §7.4. Git has it |
-| ~~`THREADING-PLAN.md`~~ | **closed and retired 2026-10-30.** A, B, C and D built, `1.16×` on the whole run (**[M-137](MEASUREMENTS.md#m-137)**); E and F declined standing. The rules the threaded loops keep are `CLAUDE_HDGGS.md`, *MEQ's own threaded loops*; the routes not taken are `CLAUDE_DECLINED.md`, *MEQ's own threading: the routes not taken* and *Threading the output writers (E) and the Newton loop's remainder (F)*. Git has it |
-| ~~`BORDERED-GLOBALISATION-PLAN.md`~~ | **retired 2026-10-30.** The ladder is built and closes none of the six cold failures (M-116, M-117, M-119); its §12, the line search forming the load in place, is built (M-317). The record is `CLAUDE_DECLINED.md`, *The bordered globalisation campaign, BG-0 to BG-7*, and `CLAUDE_FB.md`, *The cold failures are three different things* and *The bordered path has a globalisation*. Git has it |
+| ~~`THREADING-PLAN.md`~~ | **closed and retired 2026-10-30.** A, B, C and D built, `1.16×` on the whole run; E and F declined standing. The rules the threaded loops keep are `CLAUDE_HDGGS.md`, *MEQ's own threaded loops*; the routes not taken are `CLAUDE_DECLINED.md`, *MEQ's own threading: the routes not taken* and *Threading the output writers (E) and the Newton loop's remainder (F)*. Git has it |
+| ~~`BORDERED-GLOBALISATION-PLAN.md`~~ | **retired 2026-10-30.** The ladder is built and closes none of the six cold failures (M-117); its §12, the line search forming the load in place, is built (M-317). The record is `CLAUDE_DECLINED.md`, *The bordered globalisation campaign, BG-0 to BG-7*, and `CLAUDE_FB.md`, *The cold failures are three different things* and *The bordered path has a globalisation*. Git has it |
 | ~~`FREE-BOUNDARY-PLAN.md`~~ | item 8 — **done, and retired 2026-11-01.** FB-A to FB-7 done or answered, FB-6 met, XP-0 to XP-4 met. The method is `docs/free_boundary.rst`, the keys `docs/configuration.rst`; the stage table and the record are `CLAUDE_FB.md`; the questions it left open are `TODO`, *Free boundary: the questions the campaign left open*. Git has it |
 | ~~`INVERSION-PLAN.md`~~ | item 10's machinery — **done, and retired 2026-11-01.** IN-A to IN-P. The user-facing half is `docs/flux_surfaces.rst`, `docs/surface_geometry.rst` and `docs/normalised_flux.rst`; the stage table and the derivation's maintainer half are `CLAUDE_INVERSION.md`. Giving a prescribed-field run a `q` is still a schema decision, in `TODO`. Git has it |
 | ~~`ELEMENT-REGIONS-PLAN.md`~~ | **done, and retired 2026-11-01.** ER-0 to ER-3. `docs/output.rst` is the user-facing half and `CLAUDE_DRIVER.md`, *Element regions*, the stage table. The passive and ferromagnetic kinds are reserved rows nothing produces, a schema and not work. Git has it |
@@ -49,7 +49,7 @@ becomes a pointer. What neither becomes is an entry that still reads like work.
 | `DEVICE-PLAN.md` | the device-resident solve. **Not a commitment**, and §3.3's refusals stand, the cuDSS one scoped to a run that configured no device. Under a Device the whole NPC traversal, upstream's four element-local groups, its batched `Reconstruct()` and `ConstructC()`, the bordered borders, the axis search, the delivered integrals and the linearisation run on the card (→ **[M-322](MEASUREMENTS.md#m-322)**, **[M-386](MEASUREMENTS.md#m-386)**, **[M-409](MEASUREMENTS.md#m-409)**); `DeviceParity` is the acceptance, on printed digits. The rule is that **nothing runs on one host core under a Device**; §9 lists what is still on the host, and `TODO`, *What is left on the point route under a Device*, the caller lambdas. Open on the hardware: whether FP32 pays on a resident solve |
 | `ANISOTROPY-PLAN.md` | item 13, **first in the order.** Anisotropic pressure on the rotating mirror, against geq's `PrescribedAnisotropy`. The reference is pinned: `refs/AlphaGK.pdf` eq (6.18), which changes the operator (the diffusion coefficient `1/R` becomes `(1 − Δ)/R`) and reduces to (136) at `Δ = 0`. AN-0 to AN-3 done, `Δ` of position, of `ψ` and of `Ψ`, on the box and on the mirror, meshed and subtracted (M-328 to M-334); AN-4, geq's reference at the latest geq, done (M-335); AN-5, MEQ against it, done (M-337); of AN-6, `Δ( B )` done (M-338) and the firehose side measured (M-339), and a race on a mirrorfp closure next |
 | `CLAUDE_DECLINED.md`, *Border scaling: a per-border ruler for the bordered merit* | **BS-1 is built, measured and reverted** — [M-245](MEASUREMENTS.md#m-245). **BS-5 is landed on the retry rung** — [M-247](MEASUREMENTS.md#m-247), [M-248](MEASUREMENTS.md#m-248). The rest is declined and the plan is deleted |
-| `INVERSE-AND-RECONSTRUCTION-PLAN.md` | Part One an inverse solve, Part Two exploratory research on reconstruction. **IV-0 is run and its gate passes** — [M-244](MEASUREMENTS.md#m-244): `freegs4e`'s inverse finds the basin from cold on thirteen of fourteen configurations where its forward finds none, **on the machine with its circuits** and not with every conductor freed, which makes IV-1's circuits a prerequisite. **IV-1 is built** — `[[circuits]]` and `Free`, `Free` now paired with `[inverse]` targets — and its seven-machine equivalence found TCV's solenoid carried at 220× its current in the filament arm, which was one of the six cold failures ([M-246](MEASUREMENTS.md#m-246)). **IV-2 is built** — the regularised corner solve, [M-249](MEASUREMENTS.md#m-249). **IV-3 is built** — free coil currents as border unknowns, isoflux targets, in the library: on DIII-D four perturbed circuits return to 1.4e-11 in two Newton steps and all eighteen to 1.2e-07 through a corner of condition 3.4e+08, while five targets are met by other currents with nullity 13 ([M-250](MEASUREMENTS.md#m-250)). **IV-4 is built** — both X-point rows: on DIII-D a target moved 2.1 cm is met by two coils on either row, the rows agree on the currents to 5.7e-11, and the released forward solve reproduces it, while one distant coil cannot ([M-251](MEASUREMENTS.md#m-251)). **IV-5 is built** — `[inverse]` through the driver: `examples/machine-f-diiid-inverse.toml` solves from its cold guess in three settling support sweeps, the currents return to 3.2e-11, the driver matches the library exactly, and unreachable targets converge to a best fit that exits 4. The corner became an equality-constrained least squares on the way ([M-252](MEASUREMENTS.md#m-252)). **IV-6 is run** — as a basin finder the inverse converts ONE of the forward cold table's five reds, TCV. From a vacuum stage it is 6 of 14 green, and from zero currents none: MEQ freezes its plasma support within a sweep where `freegs4e` re-decides it every step, which floods the first sweep from zero currents and lets a free current empty it ([M-253](MEASUREMENTS.md#m-253)). Part One is done; making the inverse a basin finder for MEQ is a campaign about the free-boundary support. The same entry re-takes MEQ's own cold table: unchanged since M-112, five of fourteen with a located axis |
+| `INVERSE-AND-RECONSTRUCTION-PLAN.md` | Part One an inverse solve, Part Two exploratory research on reconstruction. **IV-0 is run and its gate passes** — [M-244](MEASUREMENTS.md#m-244): `freegs4e`'s inverse finds the basin from cold on thirteen of fourteen configurations where its forward finds none, **on the machine with its circuits** and not with every conductor freed, which makes IV-1's circuits a prerequisite. **IV-1 is built** — `[[circuits]]` and `Free`, `Free` now paired with `[inverse]` targets — and its seven-machine equivalence found TCV's solenoid carried at 220× its current in the filament arm, which was one of the six cold failures. **IV-2 is built** — the regularised corner solve, [M-249](MEASUREMENTS.md#m-249). **IV-3 is built** — free coil currents as border unknowns, isoflux targets, in the library: on DIII-D four perturbed circuits return to 1.4e-11 in two Newton steps and all eighteen to 1.2e-07 through a corner of condition 3.4e+08, while five targets are met by other currents with nullity 13 ([M-250](MEASUREMENTS.md#m-250)). **IV-4 is built** — both X-point rows: on DIII-D a target moved 2.1 cm is met by two coils on either row, the rows agree on the currents to 5.7e-11, and the released forward solve reproduces it, while one distant coil cannot. **IV-5 is built** — `[inverse]` through the driver: `examples/machine-f-diiid-inverse.toml` solves from its cold guess in three settling support sweeps, the currents return to 3.2e-11, the driver matches the library exactly, and unreachable targets converge to a best fit that exits 4. The corner became an equality-constrained least squares on the way ([M-252](MEASUREMENTS.md#m-252)). **IV-6 is run** — as a basin finder the inverse converts ONE of the forward cold table's five reds, TCV. From a vacuum stage it is 6 of 14 green, and from zero currents none: MEQ freezes its plasma support within a sweep where `freegs4e` re-decides it every step, which floods the first sweep from zero currents and lets a free current empty it ([M-253](MEASUREMENTS.md#m-253)). Part One is done; making the inverse a basin finder for MEQ is a campaign about the free-boundary support. The same entry re-takes MEQ's own cold table: unchanged since M-112, five of fourteen with a located axis |
 | `INVERSE-RACE-PLAN.md` | **Built and run on F, C and D shaped; E and G not run.** A time-to-accuracy race of MEQ, NICE, `freegs4e` and freegsnke on the five shaped machines where all four converge to one answer — [M-254](MEASUREMENTS.md#m-254) poses the problem and [M-255](MEASUREMENTS.md#m-255) shows they agree on it to 3e-04 – 4e-03 once the references are fixed. Two starts: cold from the vacuum stage, and warm as a 1 cm shape step. The results are [M-343](MEASUREMENTS.md#m-343) (cold) and [M-344](MEASUREMENTS.md#m-344) (warm): every MEQ run is accepted, and MEQ is the cheapest code to every self-consistent target on C and D bar NICE at 1e-2 on D, while on F `freegs4e` is from 1e-4 and MEQ's exterior keeps it from 1e-5. F's cold rungs still take the retry (`PERFORMANCE_TODO.md`). **Where MEQ's time goes on the race's D and F shaped directories is measured**: on an idle machine the backsolve and the NPC reduce+recover legs run on 2.9 to 4.2 of eight cores, and PARDISO's refinement at a cap of two was 4.5 to 6.0 times the direct solve with no pivot perturbed ([M-300](MEASUREMENTS.md#m-300)); upstream's reduce and recover, timed apart on TCV, reach 4.6 to 4.8× and 3.2 to 3.5× at eight threads, and a cap of zero, now the default, cuts the backsolve 4.0 to 5.2× on the same Newton path ([M-301](MEASUREMENTS.md#m-301)); and upstream's `ArrayMult()` views take the staging from 32 ms a call to 7 and the NPC leg at eight threads 44% shorter, reduce 5.0× and recover 4.6× ([M-304](MEASUREMENTS.md#m-304)) |
 | `PLASMA-EDGE-PLAN.md` | a design out of FB-4, still **not scheduled**. Its own precondition — `j ≥ 1` green, and a machine case at `j ≥ 1` — is now met, so what holds it is the cost-benefit its own numbers make: `j ≥ 1` already gives `k+2` at `k ≤ j` with nothing built |
 | `MANTA-COUPLING.md` | the socket MaNTA presents, written from MaNTA's side. No field model is registered there yet |
@@ -214,7 +214,6 @@ open fixture:
 
      ~~**The conductor model is what is left**~~ — **DONE 2026-09-15**, and
      both halves of that sentence were tested rather than one assumed.
-     → **[M-95](MEASUREMENTS.md#m-95)**, **[M-96](MEASUREMENTS.md#m-96)**.
 
      **No `Γ` works, and now that is measured on all seven diverted machines
      rather than argued on one.** The margin — nearest conductor minus furthest
@@ -364,7 +363,7 @@ open fixture:
    necessary together ([M-123](MEASUREMENTS.md#m-123),
    [M-124](MEASUREMENTS.md#m-124)). **What is open is the cold start**: the
    same machine under `[conductors] Model = "filament"` stalls at 7.0e-04 in
-   200 Newton steps ([M-151](MEASUREMENTS.md#m-151)), and of the fourteen
+   200 Newton steps, and of the fourteen
    `freegs4e` configurations — seven machines, two conductor models — six exit
    2 cold and three exit 0 with no magnetic axis
    ([M-103](MEASUREMENTS.md#m-103), [M-117](MEASUREMENTS.md#m-117)). **One
@@ -666,7 +665,6 @@ right-hand side is not a share.*
 project applies — the code MEQ builds against, not a document. The leg is
 threaded and measured at **2.61× on it and 1.25× on the whole run**
 → **[M-135](MEASUREMENTS.md#m-135)**, and it runs as a kernel under a device
-→ **[M-209](MEASUREMENTS.md#m-209)**, **[M-212](MEASUREMENTS.md#m-212)**.
 
 **A second correction from the same file, and it is a live trap.** `InvertA` and
 `InvertD` are **not** OpenMP loops; what is threaded beside them is the
@@ -686,7 +684,7 @@ default stays `Serial`. See item 6 for what it does and does not buy.
 **AND IT IS UNBLOCKED, MORE CLEANLY THAN WHEN IT WAS FILED.** MEQ's only
 ordering is NPC — `mfem::DarcyNPCOperator` over the full `(q, ψ, ψ̂)` system —
 and `GetNumLocalNLIterations()` reads exactly **0** under it, where the
-condensation read 3644 (M-16), asserted by
+condensation read 3644, asserted by
 `SolverContract::theOrderingNeverIteratesInsideAnElement`. So the batched work
 really is fixed-size **linear** solves, which is what `linalg/batched/` provides
 and what a device wants.
@@ -983,7 +981,7 @@ loop, converges to a pressure nobody gave and a `g²` the equilibrium does not
 have (→ **[M-356](MEASUREMENTS.md#m-356)**).
 
 **AND `q` WAS NEVER REPORTED, SO THE ROUND TRIP COULD NOT BE READ OFF THE
-OUTPUT. FIXED ON THE DRIVEN ROUTE** → **[M-131](MEASUREMENTS.md#m-131)**.
+OUTPUT. FIXED ON THE DRIVEN ROUTE**.
 `FluxSurface::safetyFactor` was computed and `Output.cpp` had the column, gated
 on `FluxFamilyOptions::toroidalField`, which `src/meq/Run.cpp` set at neither
 extraction site. It now sets it from the coefficients the outer Newton solved
@@ -1137,7 +1135,7 @@ paper I's theory and is where the sequel's method (B) would be needed.
 ### 12.2 Locate the plasma edge with `ψ*` — MEASURED AND NOT WORTH BUILDING
 
 Cutting the support at the exact edge buys no order and 0.95× to 1.28× where
-MEQ runs, so this is closed → **[M-94](MEASUREMENTS.md#m-94)**.
+MEQ runs, so this is closed.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Locating the plasma edge with `ψ*` rather than `ψ_h`*
 
 ### 12.3 Reuse the Jacobian across Newton steps — the fallback
@@ -1168,7 +1166,7 @@ rotation in one equation.
 **Done**: AN-0 to AN-3, `Δ` of position, of `ψ` and of `Ψ`, on the box and the
 mirror, meshed and subtracted (M-328 to M-334); AN-4, geq's reference at the
 latest geq (M-335); AN-5, MEQ against it (M-337); AN-6a, `Δ` reading `B`
-(M-338), at its margin on the mirror (M-340); AN-6b, the firehose side,
+(M-338), at its margin on the mirror; AN-6b, the firehose side,
 measured on MEQ alone (M-339); and AN-6c's working point, GF1's, solved by geq
 at its tip and by MEQ, the two agreeing to either's resolution (M-341, M-342).
 

@@ -26,10 +26,10 @@ on `ff3` (2.75 s against 8.03; M-319's 22.53), 2.17x on `ff2`, 1.48x on
 cpu64's. Its card was an A100-80GB, where M-319's was a 40GB, so the device
 legs' own 1.69x on `ff3` is part software and part bandwidth. What is left:
 * **`mf`'s re-assembly was MEQ seeding its iterate from the guess, on one
-  core in every arm. THREADED** → [M-326](MEASUREMENTS.md#m-326): 0.18 s to
+  core in every arm. THREADED**: 0.18 s to
   0.037 s on `cpu` and `cuda` alike, the seed unchanged to the bit.
 * **`ff3`'s re-assembly (0.53 s) was upstream's form build on one host core.
-  Upstream's, DONE at `06d6680729`** → [M-327](MEASUREMENTS.md#m-327): the
+  Upstream's, DONE at `06d6680729`**: the
   local blocks are zeroed and kept on the card (492 MB up and 396 down
   became 96 and 278), the extension's crossing search is Brent's, and its
   boundary faces thread. 1.20 s to 0.7 s under CUDA here; the A100 is the
@@ -53,7 +53,7 @@ legs' own 1.69x on `ff3` is part software and part bandwidth. What is left:
   `psi_ax` (`ff3` 2.897815e-01); 33 of 33 runs exit 0. Anything else (an
   illegal address, an invalid alias, a `psi_ax` past the 7th digit) is the
   headline and outranks every timing.
-* **`mf`'s re-assembly, every arm: 0.19 s → about 0.04 s** ([M-326](MEASUREMENTS.md#m-326)),
+* **`mf`'s re-assembly, every arm: 0.19 s → about 0.04 s**,
   at several cores rather than 1.0. So `mf`'s cuda wall about 1.23 → 1.08 s,
   and the host arms lose about 0.15 s too. Still 0.19 means the seed did not
   thread there (look at the cores column).
@@ -85,12 +85,12 @@ wants the exact host loops names `"serial"`.
   * the fold's whole-vector reads, which moved 337 MB down on `ff3`, now
     gathers of a few entries;
   * the Device configured after setup.
-* **MEQ's, DONE** → [M-323](MEASUREMENTS.md#m-323):
+* **MEQ's, DONE**:
   * the warm start threaded under a Device, `makeSolver` on `mf` from 0.82 s
     on one core to 0.25 s on 7.6;
   * cuDSS's `SetOperator` read: it reuses its analysis, so only the first
     call analyses and the rest wait on the card. Nothing to change.
-* **MEQ's, DONE** → [M-326](MEASUREMENTS.md#m-326): the seed of a FIELD
+* **MEQ's, DONE**: the seed of a FIELD
   guess (trace, potential and flux) threaded on every arm, `mf`'s
   re-assembly 0.18 s to 0.037 s.
 * **MEQ's, OPEN**:
@@ -253,8 +253,8 @@ M-317's four MEQ sites. The join returns a second, chainless row per copy, so
 count only rows with a chain.
 
 **AFTER THAT, PHASE B's MESH AND DOF MAPS**, which MFEM uploads lazily and MEQ
-does not control; `meq::DeviceConstants` covers the rest of phase B already
-→ [M-226](MEASUREMENTS.md#m-226). Item 7 is upstream's and is optional for MEQ.
+does not control; `meq::DeviceConstants` covers the rest of phase B already.
+ Item 7 is upstream's and is optional for MEQ.
 Item 8 is run rather than pending, and the single suite is at parity with the
 double control → [M-222](MEASUREMENTS.md#m-222).
 
@@ -286,13 +286,12 @@ SOLVE, WHICH CHANGES THE ARGUMENT FOR RESIDENCY WITHOUT WEAKENING IT.**
 `--device cuda` runs `machine-f-diiid` correctly, its **solve leg overlapping
 the host-threaded default's** — 4.53/4.75/4.75 s against 4.46/4.85/4.94 — and
 the whole 1.07–1.13x wall loss is the **output** stage
-→ **[M-223](MEASUREMENTS.md#m-223)**. [M-173](MEASUREMENTS.md#m-173)'s 2.14x
+ → **[M-223](MEASUREMENTS.md#m-223)**. [M-173](MEASUREMENTS.md#m-173)'s 2.14x
 was a measurement of a configuration and said so: its device arm ran
 `AssemblyMode::Batched`, whose host cost alone is 1.74x
 ([M-185](MEASUREMENTS.md#m-185)), and since then the driver's device default
-became `Serial` ([M-215](MEASUREMENTS.md#m-215)), the NPC traversal moved to
-kernels ([M-209](MEASUREMENTS.md#m-209)) and MEQ's integrand reached the device
-([M-197](MEASUREMENTS.md#m-197)).
+became `Serial`, the NPC traversal moved to
+kernels and MEQ's integrand reached the device.
 
 **WHAT IS LEFT OF THE LOSS IS ONE HOST LEG AND IT IS ITEM 7.** The output leg is
 `Reconstruct()` running serially because a Device and a host OpenMP region that
@@ -330,7 +329,7 @@ of a device run is that the whole calculation stays on the device and the host
 never blocks it. Measured on `machine-f-diiid` over 12 Newton steps, MEQ's step
 makes **893.2 host reads of a device-written state per step, of which 0.2 are
 actual transfers** — 3 transfers and 0.888 MB over the whole run
-→ [M-212](MEASUREMENTS.md#m-212), [M-223](MEASUREMENTS.md#m-223). **The two
+ → [M-223](MEASUREMENTS.md#m-223). **The two
 columns answer different questions and conflating them is the mistake this plan
 has already made**, and it made a second one on top of it: the *"3.0 transfers a
 step"* this paragraph carried is [M-198](MEASUREMENTS.md#m-198)'s **pre-fix**
@@ -1047,11 +1046,11 @@ turns on the detail.
 |---|---|
 | **Request 1 — a device route** | **DONE, and it was never missing.** Upstream's own audit of MEQ's form configuration puts MEQ at **YES on seven of the ten** `CanBatch*` predicates, with the two NPC-only refusals correct for MEQ and `CanBatchPotMass` correctly `no` because `M_p` is null. §3.6 |
 | **Request 2 — `HDGExtensionIntegrator` on a device** | **ANSWERED: nothing is owed.** It is on a bilinear form, assembled once, and its blocks already reach `Af`/`Ae` through `AssembleFluxMassBdrMatricesBatched()`, which batches the scatter and never dispatches on the integrator. Upstream corrected two of their own doxygen claims that said no such integrator existed |
-| **Request 3 — a batched local residual taking a caller's integrand** | **CLOSED, BUILT ON BOTH SIDES, AND RUNNING** → [M-197](MEASUREMENTS.md#m-197). Upstream asked for the seam rather than the loosening — *"it is blocked on an interface, and the interface is ours … send us the POD and the signature you want to write `F` and `F'` in and we will build the other side"* — MEQ sent `HDG-BATCHED-RESIDUAL-SEAM-FROM-MEQ.md`, and `NPCResidual()` / `NPCGradient()` now take a caller's `f( element, point, x, y, u )`. MEQ's half is `meq::DeviceNPCOperator`, whose integrands are **functor structs** rather than lambdas because nvcc refuses an extended lambda in three of the shapes this wanted. **Two refusals had to fall first and only one was upstream's**: `CanBatchNonlinearResidual()` requires an explicit `IntegrationRule` and `meq::SourceIntegrator` chose its own per element ([M-193](MEASUREMENTS.md#m-193)), and the seam is reached only by a caller that calls `NPCResidual()` itself ([M-194](MEASUREMENTS.md#m-194)) |
-| **The 2.14× of [M-173](MEASUREMENTS.md#m-173)** | **diagnosed as upstream's and half fixed, and the OTHER half went away with the driver's device default.** `AssemblyMode` is one enum, so asking for `Batched` asked for *serial* everywhere a kernel did not reach; `ThreadHostLoops()` now decides that and every host loop gates on it, worth 1.82× to 4.13× on their own fixture. **MEQ gains none of THAT**, because the same function returns false under a Device — §3.7. What MEQ gained instead is `AssemblyMode::Serial` under a device ([M-215](MEASUREMENTS.md#m-215)), removing the 1.74× M-173's arm was carrying: **the solve leg is now at parity and only the output stage loses** → [M-223](MEASUREMENTS.md#m-223) |
+| **Request 3 — a batched local residual taking a caller's integrand** | **CLOSED, BUILT ON BOTH SIDES, AND RUNNING**. Upstream asked for the seam rather than the loosening — *"it is blocked on an interface, and the interface is ours … send us the POD and the signature you want to write `F` and `F'` in and we will build the other side"* — MEQ sent `HDG-BATCHED-RESIDUAL-SEAM-FROM-MEQ.md`, and `NPCResidual()` / `NPCGradient()` now take a caller's `f( element, point, x, y, u )`. MEQ's half is `meq::DeviceNPCOperator`, whose integrands are **functor structs** rather than lambdas because nvcc refuses an extended lambda in three of the shapes this wanted. **Two refusals had to fall first and only one was upstream's**: `CanBatchNonlinearResidual()` requires an explicit `IntegrationRule` and `meq::SourceIntegrator` chose its own per element, and the seam is reached only by a caller that calls `NPCResidual()` itself |
+| **The 2.14× of [M-173](MEASUREMENTS.md#m-173)** | **diagnosed as upstream's and half fixed, and the OTHER half went away with the driver's device default.** `AssemblyMode` is one enum, so asking for `Batched` asked for *serial* everywhere a kernel did not reach; `ThreadHostLoops()` now decides that and every host loop gates on it, worth 1.82× to 4.13× on their own fixture. **MEQ gains none of THAT**, because the same function returns false under a Device — §3.7. What MEQ gained instead is `AssemblyMode::Serial` under a device, removing the 1.74× M-173's arm was carrying: **the solve leg is now at parity and only the output stage loses** → [M-223](MEASUREMENTS.md#m-223) |
 
 **AND ONE ITEM UPSTREAM NAMES AS NOT STARTED IS ONE THIS PAGE USED TO CARE
-MOST ABOUT AND HAS SINCE DOWNGRADED** → [M-216](MEASUREMENTS.md#m-216):
+MOST ABOUT AND HAS SINCE DOWNGRADED**:
 *"`general/mem_manager.cpp`'s thread safety is now the cheapest large
 win on the device path … We have not started it."* MEQ has since shown it is
 reachable from a **consumer's** thread team as well as from MFEM's own loops —
@@ -1072,12 +1071,12 @@ file worth keeping*. What a reader needs first is the state:
 | item | |
 |---|---|
 | 1 · the element-local residual **and gradient** | **DONE**, both halves, through upstream's caller-integrand seam → [M-197](MEASUREMENTS.md#m-197) |
-| 2 · `NPCReduce` / `NPCRecover` | **DONE, MERGED, AND MEQ TAKES IT** → [M-209](MEASUREMENTS.md#m-209), [M-212](MEASUREMENTS.md#m-212). `CanBatchNPCTraversal()` reads **yes** on MEQ's production bordered case under `--device cuda`, so both legs and both overloads run as kernels including the blocked `ArrayMult()` path; upstream measure **4.0× and 4.5×** on the 14-column calls at MEQ's size. The crossing count did not move — those crossings were already free. **And M-199 was wrong that MEQ already took half of it**: `CanBatchLocalSolve()` reads yes about the SINGLE-column overloads |
-| 3 · the constraint functionals | reductions **DONE** → [M-190](MEASUREMENTS.md#m-190); `I_p` **DONE** as an element loop → [M-192](MEASUREMENTS.md#m-192); the limiter is a search and is **measured not worth porting** → [M-201](MEASUREMENTS.md#m-201) |
-| 4 · the bordered border | **DONE AND WIRED** → [M-208](MEASUREMENTS.md#m-208), and wiring it measured the route as an **11× LOSS in transfers** on today's layout. Gated on `Memory::DeviceIsValid()` of the columns, so it turns itself on under residency and is reported by `borderDotsRanOnDevice()`. **ITS GATE IS BLOCKED BY ITEM 6, NOT BY THE DENSE ELIMINATION** → [M-227](MEASUREMENTS.md#m-227): probed at the flush, all 168 columns of a 12-step run read **`H+ D-`** — never on the device rather than brought down — because `NPCReduce` and `NPCRecover` are kernels either side of a **host** trace solve. *A leg's residency is a property of what produces its data, not of what consumes it.* The dense Schur complement is `(N+4)²` scalars and `Add()`/`Norml2()` are device-aware already, so porting it would move nothing |
+| 2 · `NPCReduce` / `NPCRecover` | **DONE, MERGED, AND MEQ TAKES IT**. `CanBatchNPCTraversal()` reads **yes** on MEQ's production bordered case under `--device cuda`, so both legs and both overloads run as kernels including the blocked `ArrayMult()` path; upstream measure **4.0× and 4.5×** on the 14-column calls at MEQ's size. The crossing count did not move — those crossings were already free. **And M-199 was wrong that MEQ already took half of it**: `CanBatchLocalSolve()` reads yes about the SINGLE-column overloads |
+| 3 · the constraint functionals | reductions **DONE** → [M-190](MEASUREMENTS.md#m-190); `I_p` **DONE** as an element loop; the limiter is a search and is **measured not worth porting** → [M-201](MEASUREMENTS.md#m-201) |
+| 4 · the bordered border | **DONE AND WIRED**, and wiring it measured the route as an **11× LOSS in transfers** on today's layout. Gated on `Memory::DeviceIsValid()` of the columns, so it turns itself on under residency and is reported by `borderDotsRanOnDevice()`. **ITS GATE IS BLOCKED BY ITEM 6, NOT BY THE DENSE ELIMINATION**: probed at the flush, all 168 columns of a 12-step run read **`H+ D-`** — never on the device rather than brought down — because `NPCReduce` and `NPCRecover` are kernels either side of a **host** trace solve. *A leg's residency is a property of what produces its data, not of what consumes it.* The dense Schur complement is `(N+4)²` scalars and `Add()`/`Norml2()` are device-aware already, so porting it would move nothing |
 | 5 · the host branches | **needed no kernel** → [M-195](MEASUREMENTS.md#m-195) |
 | 6 · cuDSS as the device default | **DONE** → [M-229](MEASUREMENTS.md#m-229). The driver defaults to cuDSS when `Backend::CUDA_MASK` is allowed and the file named no trace solver — `CUDA_MASK` and not `DEVICE_MASK`, because `--device debug` is a Device with no GPU execution for a CUDA library to run on. **Two things came out the opposite way from this plan's prediction.** The instrument SURVIVES: cuDSS varies the bordered constraint run to run at ~1e-15, and over eight repeats every field `DeviceParity` compares is identical, because the driver prints seven significant figures of a quantity perturbed at the fifteenth. And it bought **no residency at all** — the columns stayed `H+ D-`, because `mfem::Vector v( n )` has `UseDevice()` FALSE and no trace solver can change that |
-| 7 · `mem_manager` thread safety | **NOT REQUESTED: THE WORK GOES TO THE DEVICE** → [M-319](MEASUREMENTS.md#m-319) measured the host steps it would thread at 82% of an A100 run's `ff3` wall, which falsifies the sizing below; the steps are ported or requested as kernels instead (§ What is next). Sized before that → [M-216](MEASUREMENTS.md#m-216), [M-223](MEASUREMENTS.md#m-223). M-216 put it under 2% of a device run and expected it to shrink as the routes wire up; the opposite happened, because the routes wiring up is what removed everything else. With the solve leg at parity, the serial `Reconstruct()` this gate forces is **the whole of the 1.07–1.13× a device run loses**, about 10% of the wall. *A transition cost is a property of which legs have kernels yet, so it grows as a share every time another leg stops being the problem.* MEQ's own half is done → [M-188](MEASUREMENTS.md#m-188) |
+| 7 · `mem_manager` thread safety | **NOT REQUESTED: THE WORK GOES TO THE DEVICE** → [M-319](MEASUREMENTS.md#m-319) measured the host steps it would thread at 82% of an A100 run's `ff3` wall, which falsifies the sizing below; the steps are ported or requested as kernels instead (§ What is next). Sized before that → [M-223](MEASUREMENTS.md#m-223). M-216 put it under 2% of a device run and expected it to shrink as the routes wire up; the opposite happened, because the routes wiring up is what removed everything else. With the solve leg at parity, the serial `Reconstruct()` this gate forces is **the whole of the 1.07–1.13× a device run loses**, about 10% of the wall. *A transition cost is a property of which legs have kernels yet, so it grows as a share every time another leg stops being the problem.* MEQ's own half is done → [M-188](MEASUREMENTS.md#m-188) |
 | 8 · single precision | last — and **the whole of it has now been run, not only the early experiment** → [M-204](MEASUREMENTS.md#m-204), [M-222](MEASUREMENTS.md#m-222). The bordered Newton survives FP32 on both bordered machines; the single suite is at parity with the double control, **83 of 84** in each on MKL 2026.2 ([M-303](MEASUREMENTS.md#m-303); 62 of 63 each when parity was first reached, M-222), the one red in each being the deliberate `PlasmaEdgeConvergence`; and the cost was one solver constant, four laws about where a floor comes from, and a per-case accuracy that ranges over 560× |
 
 **AND THE STATE OF THE PARTIAL PATH ITSELF HAS CHANGED, WHICH THIS TABLE'S ITEMS
@@ -1091,8 +1090,8 @@ is at parity with the host-threaded default, and `DeviceParity` is green. **What
 residency still has to buy is phases A, B, D and E and the border's
 alternation** — not the legs.
 
-**AND PHASES B AND D NOW EXIST, WHICH IS THE FIRST OF THOSE TO BE STARTED**
-→ **[M-226](MEASUREMENTS.md#m-226)**. `meq::DeviceConstants` is phase B's
+**AND PHASES B AND D NOW EXIST, WHICH IS THE FIRST OF THOSE TO BE STARTED**.
+ `meq::DeviceConstants` is phase B's
 payload — the source's knots, the coil table, XP-1's per-element flags and the
 conductor cache — owned by the solver so that it outlives the operator rebuilds
 that were re-uploading it **sixteen times**, and refreshed by comparison so that
@@ -1116,8 +1115,8 @@ INSTRUMENTED.** §3.3's 21.1 host reads a step was a proxy off leg call counts;
 **891.8 reads and 3.0 transfers a step** — the transfer figure being a rate over
 12 steps, and superseded by [M-200](MEASUREMENTS.md#m-200)'s repair to 3 over
 the whole run. It reads **893.2 reads and 0.2 transfers a step** on the
-refreshed library with the NPC traversal on kernels
-→ [M-212](MEASUREMENTS.md#m-212). **Read the transfer column, not the
+refreshed library with the NPC traversal on kernels.
+ **Read the transfer column, not the
 read column**: a read of a host-valid buffer is free, and sorting by reads names
 the sites to leave alone — MEQ's busiest funnel is the bordered `( N + 4 )²` row
 dot at 240 reads a step and it transfers **zero**.
@@ -1125,7 +1124,7 @@ dot at 240 reads a step and it transfers **zero**.
 **AND THE TWO LARGEST THINGS MEQ HAS FIXED ON THIS PATH WERE IN NO SECTION OF
 THIS PLAN.** A device-aware `= 0.0` on host-only scratch — the exterior-column
 load and the X-point fields — was **12× MEQ's transfer count and 17× its
-bytes** → [M-200](MEASUREMENTS.md#m-200), [M-202](MEASUREMENTS.md#m-202).
+bytes** → [M-200](MEASUREMENTS.md#m-200).
 Neither appeared in a leg profile, because both are once per support sweep.
 *The plan was a poor guide to where the cost was; the transfer counter was a
 good one.*
@@ -1168,7 +1167,7 @@ close this section — 3.31x on the step, about 2x on a run, realistically
 1.1–1.3x — are all statements about the partial case and all superseded by the
 measurement: **the partial case was 2.14x SLOWER**, not 1.1–1.3x faster, because
 the arithmetic credited the host-bound legs with keeping their threading and
-they do not. → **[M-173](MEASUREMENTS.md#m-173)**.
+they do not..
 
 **Under residency the ceiling is the card, and this machine cannot measure it
 in double.** An RTX 2070 SUPER at 1/32 FP64 is slower than eight host cores on
@@ -1229,8 +1228,8 @@ item below is ordered against:
 | **D** the answer | **one download** | ψ, `q` and ψ̂, every coefficient, once |
 | **E** output | host | nothing |
 
-**THE MIDDLE THREE ROWS ARE NOW INSTRUMENTED RATHER THAN ASPIRED TO**
-→ **[M-226](MEASUREMENTS.md#m-226)**. `meq::PhaseScope` attributes every
+**THE MIDDLE THREE ROWS ARE NOW INSTRUMENTED RATHER THAN ASPIRED TO**.
+ `meq::PhaseScope` attributes every
 crossing to the phase it happened in and `meq::countedDeviceRead()` counts the
 upload direction, which nothing did before — so *"one upload"* and *"device
 only"* are properties a run can be checked against rather than a drawing. On
@@ -1270,7 +1269,7 @@ valid until the device writes again, so the transfers are bounded below by the
 number of **alternations** rather than by the counts above.
 
 **AND THAT PARAGRAPH IS NOW MEASURED RATHER THAN REASONED, WITH A CONSEQUENCE
-IT DID NOT DRAW** → **[M-232](MEASUREMENTS.md#m-232)**. Porting the axis
+IT DID NOT DRAW**. Porting the axis
 constraint removes its own 12.5 MB and the identical 12.5 MB **reappears at
 `refreshXPoint()`**; port that too and it reappears at `limiterValue()`. The
 iterate was crossing once a step and every host leg after the first rode on it
@@ -1306,18 +1305,18 @@ later disagreement with two candidate causes and no way to separate them.
 | — | ~~**MEQ's aliases and raw-read sites (§1.2)**~~ | — | MEQ | **DONE**, and §1.2's closing note says the sweep asked the wrong question at a fourteenth site — [M-187](MEASUREMENTS.md#m-187) |
 | — | ~~**A device route through `DarcyHybridization`**~~ | — | — | **DONE, AND NEVER MISSING. `AssemblyMode = "batched"` IS THE ROUTE** — §3.6 |
 | — | ~~**`mfem::HDGExtensionIntegrator` on a device**~~ | — | — | **ANSWERED: NOTHING IS OWED** → [M-185](MEASUREMENTS.md#m-185) |
-| **1** | ~~**The element-local nonlinear residual**~~ | **C** | MEQ + upstream | **DONE, BOTH HALVES** → [M-197](MEASUREMENTS.md#m-197). `meq::makeDeviceNPCOperator()` routes MEQ's POD integrand through upstream's batched residual AND gradient; `--device cuda` reports `residual yes, gradient yes, device integrand yes` and reproduces the host to every printed digit. The coil term turned out POD-able — a closed rectangle test and a constant — so the production configuration is covered |
-| **2** | **`NPCReduce` / `NPCRecover` — the FACE loop** | **C** | upstream | **DONE, AND MEQ TAKES IT** → [M-209](MEASUREMENTS.md#m-209), [M-212](MEASUREMENTS.md#m-212). `CanBatchNPCTraversal()` reads **yes** on MEQ's production bordered case under `--device cuda`, so both legs and both overloads run as kernels, the blocked `ArrayMult()` path included — 4.0× and 4.5× per call against the host route at MEQ's size, agreeing to 6.5e-16. `CanBatchLocalSolve()` reading yes covers only the single-column overloads, which is M-209's correction of [M-199](MEASUREMENTS.md#m-199) |
-| **3** | ~~**The constraint functionals, device-side**~~ | **C** | MEQ | **THE REDUCTIONS ARE DONE** → [M-190](MEASUREMENTS.md#m-190), and `I_p` is built as an element loop → [M-192](MEASUREMENTS.md#m-192). The list had **two** real reductions and one kernel serves both. The limiter is a SEARCH and is **measured not worth porting** → [M-201](MEASUREMENTS.md#m-201): one shipped case, 0.7%, zero transfers. **AND THE AXIS SEARCH, WHICH IS §3.4's OWN HARDEST ITEM, IS NOW DONE** → [M-230](MEASUREMENTS.md#m-230), [M-231](MEASUREMENTS.md#m-231) |
-| **4** | ~~**The bordered border** — `rowDot()` and the `(N+4)²` fill~~ | **C** | MEQ | **DONE AND WIRED** → [M-190](MEASUREMENTS.md#m-190), [M-208](MEASUREMENTS.md#m-208). `dotAll()` is called per column for both compressed row sets, the host gathers are skipped when it runs, and `psi_ax`, the constraint and the X-point are bit-identical between `cpu` and `cuda`. **Wiring it MEASURED the route as a loss** — 3.0 transfers a step becomes 17.7 with the dots in front of the gathers and **33.1** with them instead, because `flush()` brings every column to the host and `dotAll()` pushes each 698 KB one back. So the gate is `Memory::DeviceIsValid()` **on the columns**, a predicate about the data rather than a key about the build: false today, true the moment the columns stop coming down |
-| **5** | ~~**The host branches**~~ | **C** | MEQ | **NEEDED NO KERNEL** → [M-195](MEASUREMENTS.md#m-195). `Norml2()` is already an `mfem::reduce`, so the convergence test and the line search are library primitives; the support decision is FROZEN within a solve by XP-2 and reads **0 calls**. What remained was §4 stage 4b's crossing instrument, now built → [M-196](MEASUREMENTS.md#m-196), [M-198](MEASUREMENTS.md#m-198) |
+| **1** | ~~**The element-local nonlinear residual**~~ | **C** | MEQ + upstream | **DONE, BOTH HALVES**. `meq::makeDeviceNPCOperator()` routes MEQ's POD integrand through upstream's batched residual AND gradient; `--device cuda` reports `residual yes, gradient yes, device integrand yes` and reproduces the host to every printed digit. The coil term turned out POD-able — a closed rectangle test and a constant — so the production configuration is covered |
+| **2** | **`NPCReduce` / `NPCRecover` — the FACE loop** | **C** | upstream | **DONE, AND MEQ TAKES IT**. `CanBatchNPCTraversal()` reads **yes** on MEQ's production bordered case under `--device cuda`, so both legs and both overloads run as kernels, the blocked `ArrayMult()` path included — 4.0× and 4.5× per call against the host route at MEQ's size, agreeing to 6.5e-16. `CanBatchLocalSolve()` reading yes covers only the single-column overloads, which is M-209's correction of [M-199](MEASUREMENTS.md#m-199) |
+| **3** | ~~**The constraint functionals, device-side**~~ | **C** | MEQ | **THE REDUCTIONS ARE DONE** → [M-190](MEASUREMENTS.md#m-190), and `I_p` is built as an element loop. The list had **two** real reductions and one kernel serves both. The limiter is a SEARCH and is **measured not worth porting**: one shipped case, 0.7%, zero transfers. **AND THE AXIS SEARCH, WHICH IS §3.4's OWN HARDEST ITEM, IS NOW DONE**, [M-231](MEASUREMENTS.md#m-231) |
+| **4** | ~~**The bordered border** — `rowDot()` and the `(N+4)²` fill~~ | **C** | MEQ | **DONE AND WIRED** → [M-190](MEASUREMENTS.md#m-190). `dotAll()` is called per column for both compressed row sets, the host gathers are skipped when it runs, and `psi_ax`, the constraint and the X-point are bit-identical between `cpu` and `cuda`. **Wiring it MEASURED the route as a loss** — 3.0 transfers a step becomes 17.7 with the dots in front of the gathers and **33.1** with them instead, because `flush()` brings every column to the host and `dotAll()` pushes each 698 KB one back. So the gate is `Memory::DeviceIsValid()` **on the columns**, a predicate about the data rather than a key about the build: false today, true the moment the columns stop coming down |
+| **5** | ~~**The host branches**~~ | **C** | MEQ | **NEEDED NO KERNEL**. `Norml2()` is already an `mfem::reduce`, so the convergence test and the line search are library primitives; the support decision is FROZEN within a solve by XP-2 and reads **0 calls**. What remained was §4 stage 4b's crossing instrument, now built, [M-198](MEASUREMENTS.md#m-198) |
 | **6** | ~~**`TraceSolver = "cudss"` as the DEFAULT under a device**~~ | **C** | MEQ | **DONE** → [M-229](MEASUREMENTS.md#m-229). Taken deliberately, with every exact arm pinned first ([M-228](MEASUREMENTS.md#m-228)). **It did not destroy the instrument and it did not buy residency**, and both halves were predictions of this plan. The printed comparison survives because seven figures sit above a 1e-15 perturbation; residency did not arrive because the bordered columns are `mfem::Vector v( n )`, whose `UseDevice()` is **false** — so no trace solver could ever have made them device-valid. Making them device-capable works and costs **17× the bus traffic**, because the crossing MOVES to the axis constraint's host mesh search. *Residency is a property of a cycle, not of a leg* |
-| **9** | ~~**The axis constraint's mesh SEARCH, and the basis it needs**~~ | **C** | MEQ | **DONE** → [M-230](MEASUREMENTS.md#m-230), [M-231](MEASUREMENTS.md#m-231), [M-232](MEASUREMENTS.md#m-232). §3.4 called this the hardest part of the page and it was right about which, and wrong about why: the obstacle was not the Newton but the EVALUATION — `FiniteElement::CalcShape` is a host virtual, so no kernel could read `q_h` at an arbitrary reference point. `meq::DeviceBasis` is that missing piece, a change of basis to barycentric monomials built once per space in phase B, and it unblocks `meq::PointLocatorDevice`'s stated gap in the same stroke. `meq::axisCandidatesOnDevice()` then ports `rootInElement()` line for line and agrees with `sweep()`'s candidate list to **2.2e-16** in both directions. **The X-point's evaluation goes with it**, being the same mechanism at one located point. Both are **gated on `DeviceIsValid() && !HostIsValid()`** and inert today, for item 4's reason and M-232's: forced open they RENAME a transfer rather than removing one |
-| **7** | **`general/mem_manager.cpp` made thread-safe** | B, C | **upstream** | **NOT REQUESTED** → [M-319](MEASUREMENTS.md#m-319): the host steps it would thread are 82% of an A100 run's `ff3` wall, so the "under 2%" below is falsified, and they go to the device instead. Sized before that → [M-216](MEASUREMENTS.md#m-216). *A host loop worth threading under a device is a loop that should be a KERNEL*, so this is a TRANSITION cost rather than a requirement — worth under 2% of a device run and falling. MEQ's own gate and the threaded-assembly refusal stay either way, because they are what make a device run CORRECT rather than fast. The 1.74× of [M-185](MEASUREMENTS.md#m-185) is a different measurement and is upstream's own |
+| **9** | ~~**The axis constraint's mesh SEARCH, and the basis it needs**~~ | **C** | MEQ | **DONE**. §3.4 called this the hardest part of the page and it was right about which, and wrong about why: the obstacle was not the Newton but the EVALUATION — `FiniteElement::CalcShape` is a host virtual, so no kernel could read `q_h` at an arbitrary reference point. `meq::DeviceBasis` is that missing piece, a change of basis to barycentric monomials built once per space in phase B, and it unblocks `meq::PointLocatorDevice`'s stated gap in the same stroke. `meq::axisCandidatesOnDevice()` then ports `rootInElement()` line for line and agrees with `sweep()`'s candidate list to **2.2e-16** in both directions. **The X-point's evaluation goes with it**, being the same mechanism at one located point. Both are **gated on `DeviceIsValid() && !HostIsValid()`** and inert today, for item 4's reason and M-232's: forced open they RENAME a transfer rather than removing one |
+| **7** | **`general/mem_manager.cpp` made thread-safe** | B, C | **upstream** | **NOT REQUESTED** → [M-319](MEASUREMENTS.md#m-319): the host steps it would thread are 82% of an A100 run's `ff3` wall, so the "under 2%" below is falsified, and they go to the device instead. Sized before that. *A host loop worth threading under a device is a loop that should be a KERNEL*, so this is a TRANSITION cost rather than a requirement — worth under 2% of a device run and falling. MEQ's own gate and the threaded-assembly refusal stay either way, because they are what make a device run CORRECT rather than fast. The 1.74× of [M-185](MEASUREMENTS.md#m-185) is a different measurement and is upstream's own |
 | **8** | **`MFEM_PRECISION = single`, MEQ swept `double` → `real_t`** | all | **MEQ** | **items 1–7, deliberately** — §7. The **second** instrument-destroying step, and it pairs with item 6 |
 | — | **The simplex face-restriction crash** | — | upstream | blocks nothing here; it gates tensor-only device *geometry*, which residency does not route through (§2.4) |
-| **B** | **Configure the device problem, once** | **B** | MEQ | **STARTED** → [M-226](MEASUREMENTS.md#m-226). `meq::DeviceConstants` is the payload and the solver owns it, so the per-mesh constants survive the operator rebuilds that were re-uploading them 16 times: **80 uploads → 6**, 1.22 MB → 0.113 MB, answer unmoved. What is NOT done is the mesh and the dof maps, which MFEM uploads lazily and MEQ does not control |
-| **D** | **The answer returns, once** | **D** | MEQ | **BUILT AND FREE** → [M-226](MEASUREMENTS.md#m-226). `downloadSolution()` funnels the state and its three aliases at the point the answer returns. It moves nothing today **because the host trace solve and `NPCRecover` have already brought it back** — so phase D costs zero for precisely the reason residency has not arrived, and its number becomes meaningful on the day item 6 lands |
+| **B** | **Configure the device problem, once** | **B** | MEQ | **STARTED**. `meq::DeviceConstants` is the payload and the solver owns it, so the per-mesh constants survive the operator rebuilds that were re-uploading them 16 times: **80 uploads → 6**, 1.22 MB → 0.113 MB, answer unmoved. What is NOT done is the mesh and the dof maps, which MFEM uploads lazily and MEQ does not control |
+| **D** | **The answer returns, once** | **D** | MEQ | **BUILT AND FREE**. `downloadSolution()` funnels the state and its three aliases at the point the answer returns. It moves nothing today **because the host trace solve and `NPCRecover` have already brought it back** — so phase D costs zero for precisely the reason residency has not arrived, and its number becomes meaningful on the day item 6 lands |
 
 **ITEM 7 IS NOT ONLY A SPEED ITEM, AND THE SECOND HALF IS MEASURED**
 → **[M-188](MEASUREMENTS.md#m-188)**. **Read that entry's refreshed-install
@@ -1390,7 +1389,7 @@ this hardware collapses with it. Run it long before its turn comes.
 ### 3.4 The hardest part is not an integrator, and the plan used to hide it in a remainder
 
 **AND IT IS NOW DONE, AND THIS SECTION WAS RIGHT ABOUT WHICH ITEM AND WRONG
-ABOUT WHY** → **[M-230](MEASUREMENTS.md#m-230)**, **[M-231](MEASUREMENTS.md#m-231)**.
+ABOUT WHY**.
 Everything below reads the obstacle as *host control flow* — a scalar reduction
 feeding a branch, a synchronisation point per iteration, *"none of it is add a
 kernel"*. The obstacle was one level down and it WAS add a kernel, once the
@@ -1464,7 +1463,7 @@ NAMES SUGGEST.** §1.3's counts per Newton step, sorted:
 | border row assembly + dense solve | 6.5 | **reduction** — `rowDot()` is the same shape; the `(N+4)²` solve is 14×14 and belongs wherever the rows are |
 | plasma current `I_p` | 2.3 | **NOT a reduction — an element-loop quadrature of the nonlinear source.** See the correction below |
 | `CriticalPointFinder` axis + X-point | 2.9 | **search** — an element-local Newton per candidate, then an extremum over candidates |
-| limiter row | 0 here | **NOT a reduction — a golden-section search per face, and MEASURED NOT WORTH PORTING** → [M-201](MEASUREMENTS.md#m-201): it runs on one shipped case, at 0.7%, causing zero transfers |
+| limiter row | 0 here | **NOT a reduction — a golden-section search per face, and MEASURED NOT WORTH PORTING**: it runs on one shipped case, at 0.7%, causing zero transfers |
 
 **So about 25 of the 27.5 crossings a step are contractions of a fixed operand
 against the state, and one item is a search.** Every reduction is the same
@@ -1495,8 +1494,8 @@ transfer rather than remove one. So:
   uses for the POD, and the reason that arrangement is trusted here.
 * **pays only after item 1**: all of them.
 
-**`I_p` IS NOW BUILT TOO, AS AN ELEMENT LOOP RATHER THAN AS A REDUCTION**
-→ **[M-192](MEASUREMENTS.md#m-192)**. `meq::plasmaCurrentPerElementOnDevice()`
+**`I_p` IS NOW BUILT TOO, AS AN ELEMENT LOOP RATHER THAN AS A REDUCTION**.
+ `meq::plasmaCurrentPerElementOnDevice()`
 agrees with the host loop **exactly** on the debug backend and to **one ulp**
 (2.915e-16) on the card, and the pair is the result: the exact zero says the
 indexing is right — four column-major layouts, each independently transposable
@@ -1639,7 +1638,7 @@ is a much weaker constraint than the one this section has been enforcing.
 
 #### Two reproducible configurations exist, and that is measured
 
-→ **[M-200](MEASUREMENTS.md#m-200)**, **[M-209](MEASUREMENTS.md#m-209)**. Two
+ → **[M-200](MEASUREMENTS.md#m-200)**. Two
 consecutive `--device cuda` runs of `machine-f-diiid` give `psi_ax - max psi_h`
 as `-6.465e-12` then `-6.466e-12`. Upstream then swept the three batched keys
 **one at a time**, bitwise over four runs:
@@ -1660,7 +1659,7 @@ exercises batched **arithmetic**. Validate in either; compare the default
 against them to a tolerance.
 
 **AND THE DRIVER'S OWN DEVICE DEFAULT WAS WHAT LEFT THE REPRODUCIBLE SET —
-CHANGED** → **[M-215](MEASUREMENTS.md#m-215)**. `src/meq/Run.cpp` turns on
+CHANGED**. `src/meq/Run.cpp` turns on
 `AssemblyMode::Batched` under a Device where the file said nothing, which is
 the one key of the three that loses bit-reproducibility; it is `Serial` there
 now. Two consecutive `--device cuda` runs agree exactly where they read
@@ -1747,7 +1746,7 @@ tolerance:**
 | **2. Threaded assembly under a Device** | **ANSWERED, AND THE ANSWER IS THAT IT CANNOT BE MADE TO WORK TODAY** → [M-188](MEASUREMENTS.md#m-188). The acceptance stood as *the same digits at `OMP = 1` and `OMP = 8` under `debug`*, and that is now **MET for serial assembly**: `machine-f-diiid` reads 7 / 3 / 2 and `2.992753e-12` at both thread counts once MEQ's own element loops are gated on `meq::hostLoopsAreSafe()`. It is **unmeetable for threaded assembly**, because `mem_manager.cpp`'s maps are unguarded and upstream has not started on them; the driver refuses that pair above one thread instead. **A refusal is the resolution of this row, not a deferral of it** |
 | **3. A device `SourceIntegrator`** | the analytic fixture ladder, unchanged: `k+1` in `ψ` and `q`, `k+2` in `ψ*`, on `ManufacturedNonlinear` and `SimilarityExponential` at `k = 1…3`, with the host and device rows agreeing to round-off. A device path that changes a rate is a wrong integrand, not a faster one |
 | **4. The whole chain** | `psi_ax`, `psi_bnd`, the X-point and the Newton count identical to the host on `machine-f-diiid.toml`, under `debug` AND under `cuda`, at more than one thread count. M-79's own closing row is the template: cpu, cuda and debug agreeing to every printed digit. **MET at `OMP = MKL = 1`** → M-130 — `psi_ax = 3.759851e-01`, X-point `( 1.200929, −0.999491 )`, constraint `−6.466e-12`, 2 steps. The thread-count half is stage 2 and is still open, and **`mhd-rectangle` took 9 Newton steps under a device against 5 on the host** — **walked** → [M-203](MEASUREMENTS.md#m-203). It is a configured `mfem::Device` and nothing else: not GPU arithmetic (`debug` reproduces `cuda`), not `LocalFactorMode`, not `AssemblyMode`, and not the border, since this case has none. Every route predicate is character for character identical between an arm that takes 5 and an arm that takes 9, the answer agrees to **1.05e-14**, and the device run is the host run with a **no-op step interleaved after every contraction** that raises `‖r‖` by a constant **0.47%**. **WALKED, EXPLAINED AND NOW GREEN** → [M-207](MEASUREMENTS.md#m-207), [M-214](MEASUREMENTS.md#m-214). `meq::StageChecksum` is the instrument M-187 prescribed, kept this time, and `meq::ProbedSolver` sits where `mfem::NewtonSolver` keeps the increment to itself: on the same right-hand side the device returns an increment **36× too small**, which is a wrong JACOBIAN. MEQ's own operator had exactly that — `xLoc` written blockwise and never carried up — and with it fixed **M-187's 31 / 16 / 4 is now 7 / 3 / 2, the host's to every digit**. `mhd-rectangle` takes `mfem::DarcyNPCOperator` instead of MEQ's own subclass; **that half is upstream's and is CLOSED at `ce744b84de`**, and it reads **5 steps under `--device debug` against 5 on the host**, every printed line agreeing but the final residual at 5.3e-19 → [M-223](MEASUREMENTS.md#m-223). MEQ's report named `x_loc`, by analogy with its own defect, and the fault was **`b_tr`** — right about the symptom, the idiom and the file, wrong about the member, and what separated them was upstream running the same Newton two ways in one process. *A reproduction is not a diagnosis.* **AND THE ACCEPTANCE IS STATED ON ONE FILE AND IS NOT ENOUGH** → [M-205](MEASUREMENTS.md#m-205), [M-206](MEASUREMENTS.md#m-206): `examples/q-driven.toml` was wrong under any configured Device by a **factor of two** in `psi_ax` — **five** raw seams in MEQ's own outer Newton, each hiding behind the one in front of it, the fourth of which cost convergence RATE rather than correctness — while its inner bordered solve converged in the same 4 steps and satisfied its own constraint to 1e-16 throughout. *A bordered row certifies consistency, not correctness.* **`--device cuda` now reproduces `--device cpu` to every printed digit on it.** This row should name every nonlinear example, not one machine |
-| **4b. The crossing count** | **NEW, and it is the acceptance §3.3's restructure implies.** Correctness alone cannot tell a resident solve from a partial one — M-187 is the proof, an answer right to every digit on a run doing 4× the work. So the acceptance is a **count of TRANSFERS of a device-written state per Newton step**, instrumented rather than inferred. **BUILT** → [M-196](MEASUREMENTS.md#m-196), [M-198](MEASUREMENTS.md#m-198): `meq::countedHostRead()` asks `Memory::DeviceIsValid()` before the funnel, so it separates a read from a data movement, and it names its sites by `__LINE__`. Today's reading is **893.2 reads and 0.2 transfers a step** — 3 transfers and 0.888 MB over a whole 12-step run — and every remaining transfer is a real one. **The `3.0 a step` this row carried was [M-198](MEASUREMENTS.md#m-198)'s pre-fix total read as a rate**, 36 over 12 steps, kept after [M-200](MEASUREMENTS.md#m-200) took the run to 3 and printed beside `0.888 MB`, which is a total. *An acceptance stated in the wrong units is an acceptance nobody can fail.* It needs no GPU and makes no speed claim, which is what makes it the one throughput-shaped acceptance this machine can honour. **Its own coverage is part of the measurement** — the first version covered 17 of 36 funnels and reported a number 18× too low — and it sees MEQ's funnels only, not MFEM's. **AND IT COUNTED ONE DIRECTION OF THE BUS, WHICH IS THE THIRD COVERAGE DEFECT IN THE SAME INSTRUMENT AND THE ONE THAT MATTERED MOST** → [M-226](MEASUREMENTS.md#m-226). Phase B is defined as *one upload* and this row's number is a count of host **reads**; `meq::countedDeviceRead()` is the mirror, and `meq::PhaseScope` splits every crossing by phase. Split that way, the published **0.2 transfers a step is three transfers in phase A**, divided by a Newton step count — a rate for a phase they do not occur in — and **phase C reads zero over 10,710 funnels**. So this row has now been wrong about its units, its coverage, its direction and its phase — four ways of reporting a number that nothing could fail |
+| **4b. The crossing count** | **NEW, and it is the acceptance §3.3's restructure implies.** Correctness alone cannot tell a resident solve from a partial one — M-187 is the proof, an answer right to every digit on a run doing 4× the work. So the acceptance is a **count of TRANSFERS of a device-written state per Newton step**, instrumented rather than inferred. **BUILT** → [M-198](MEASUREMENTS.md#m-198): `meq::countedHostRead()` asks `Memory::DeviceIsValid()` before the funnel, so it separates a read from a data movement, and it names its sites by `__LINE__`. Today's reading is **893.2 reads and 0.2 transfers a step** — 3 transfers and 0.888 MB over a whole 12-step run — and every remaining transfer is a real one. **The `3.0 a step` this row carried was [M-198](MEASUREMENTS.md#m-198)'s pre-fix total read as a rate**, 36 over 12 steps, kept after [M-200](MEASUREMENTS.md#m-200) took the run to 3 and printed beside `0.888 MB`, which is a total. *An acceptance stated in the wrong units is an acceptance nobody can fail.* It needs no GPU and makes no speed claim, which is what makes it the one throughput-shaped acceptance this machine can honour. **Its own coverage is part of the measurement** — the first version covered 17 of 36 funnels and reported a number 18× too low — and it sees MEQ's funnels only, not MFEM's. **AND IT COUNTED ONE DIRECTION OF THE BUS, WHICH IS THE THIRD COVERAGE DEFECT IN THE SAME INSTRUMENT AND THE ONE THAT MATTERED MOST**. Phase B is defined as *one upload* and this row's number is a count of host **reads**; `meq::countedDeviceRead()` is the mirror, and `meq::PhaseScope` splits every crossing by phase. Split that way, the published **0.2 transfers a step is three transfers in phase A**, divided by a Newton step count — a rate for a phase they do not occur in — and **phase C reads zero over 10,710 funnels**. So this row has now been wrong about its units, its coverage, its direction and its phase — four ways of reporting a number that nothing could fail |
 | **4c. The upload count, and the pair** | **NEW, and it is 4b's correction rather than an addition.** Phase C's zero transfers is **not** residency: the counter reads the same `0` for a perfectly resident solve and for one where nothing reaches the device, because 10,710 host reads that move nothing means the state is host-valid throughout. Only the two directions together separate them — **residency arriving is uploads in B, zero in C and one download in D; nothing on the device is zero everywhere.** MEQ today has the phase-B half and none of the phase-D half: 6 uploads and 0.113 MB in B, zero in C, and the 0.888 MB that still comes down arrives in phase **A**. → [M-226](MEASUREMENTS.md#m-226) |
 | **5. Anything about speed** | **not on this machine.** §3.3 |
 
@@ -1906,8 +1905,8 @@ floor with two candidate causes for every disagreement.
 **THE HARDWARE DECIDES THAT IT IS WORTH DOING AT ALL, AND NOTHING ELSE DOES.** `CLAUDE.md` records that
 this machine's RTX 2070 SUPER runs FP64 at **1/32 to 1/64** of its FP32 rate
 where a datacentre part runs it at about 1/2. Under a partial offload that is
-nearly irrelevant, because the loss is host serialisation
-(→ **[M-173](MEASUREMENTS.md#m-173)**). **Under residency it is the entire
+nearly irrelevant, because the loss is host serialisation.
+ **Under residency it is the entire
 economics**: a resident FP64 solve on this card is competing against eight host
 cores on a part deliberately crippled for the format it would be using.
 
@@ -2366,7 +2365,7 @@ device integrand with or without `τ`.**
   * `ψ_c` at face points on the device (the host already caches it);
   * the mixed second derivatives for the border columns;
   * for `RotatingSource`, a host-filled table, threaded on plain host memory
-    as `setupLoopMayThread()` allows ([M-323](MEASUREMENTS.md#m-323)), with
+    as `setupLoopMayThread()` allows, with
     one upload per evaluation, until a device root find exists.
 * **Rejected:** a lagged `τ`, which is linear convergence by construction;
   and a `τ` frozen per sweep, since the fold is inside Newton's own path from

@@ -1288,7 +1288,7 @@ int meq::Run::Impl::configure()
 	 * local solve and the traversal all read NO. Face assembly is serial on
 	 * both by DELIBERATE choice, because its kernels accumulate through
 	 * AtomicAdd and that is what would destroy "cuda reproduces cpu to every
-	 * printed digit"; DEVICE-PLAN.md section 3.5 and MEASUREMENTS.md M-215.
+	 * printed digit".
 	 *
 	 * WHAT IT COSTS IS MEASURED PER CASE AND DOES NOT GENERALISE:
 	 *
@@ -1318,7 +1318,7 @@ int meq::Run::Impl::configure()
 	 * MEASUREMENTS.md M-207 and M-223. And one hypothesis was measured and
 	 * killed on the way and is worth not re-deriving: the count does NOT rise
 	 * "where dF/dpsi is non-zero", because mhd-rectangle has non-zero dF/dpsi
-	 * and pays nothing -- MEASUREMENTS.md M-129.
+	 * and pays nothing.
 	 *
 	 * SO THE STANDING ADVICE IS: A DEVICE ROW THAT LOOKS LIKE A COST IS A
 	 * SUSPECT, NOT A DATUM. Reach for --device debug and walk it before
@@ -1470,8 +1470,8 @@ int meq::Run::Impl::configure()
 	 * `support move` (0.0%) and `axis checks` (1.7%) account for 2.8% of it,
 	 * leaving 3.2% with no name. This project's own record says not to
 	 * act on an unnamed remainder -- M-126 exists because `otherSeconds()` was
-	 * 45% of a step and named nothing, and M-100 because the work was in const
-	 * members the call-site timers could not see -- so the two largest
+	 * 45% of a step and named nothing, and the work was in const members the
+	 * call-site timers could not see -- so the two largest
 	 * candidates get a name before anybody decides whether they are worth
 	 * doing anything about.
 	 *
@@ -2096,7 +2096,7 @@ int meq::Run::Impl::configure()
 	 * **IT IS NOT BIT-REPRODUCIBLE, AND THAT IS NOT A REQUIREMENT OF A DEVICE
 	 * RUN.** The face kernel's `D` accumulation goes through AtomicAdd from
 	 * three or four faces per element, so the arrival order shows in the last
-	 * bit, 3.5e-16 to 4.7e-16 (M-209). No run is converged in the physics to
+	 * bit, 3.5e-16 to 4.7e-16. No run is converged in the physics to
 	 * that, and *"--device cuda reproduces --device cpu"* is checked on
 	 * printed digits, which a reordered sum does not reach. Bit-exactness is
 	 * a TEST instrument: a test, or a caller bisecting a device fault to the
@@ -2168,8 +2168,8 @@ int meq::Run::Impl::configure()
 	 *
 	 * **WHAT IT BUYS IS RESIDENCY AND NOT A TRACE-SOLVE SPEEDUP**, which is
 	 * the half that was not obvious until it was measured.
-	 * [M-227](../MEASUREMENTS.md) probed the bordered columns at the flush
-	 * under PARDISO and found all 168 of a twelve-step run `H+ D-`: host-valid
+	 * Probed at the flush under PARDISO, all 168 bordered columns of a
+	 * twelve-step run are `H+ D-`: host-valid
 	 * and device-invalid, never on the device at all. `NPCReduce` and
 	 * `NPCRecover` are both kernels; the host direct solve BETWEEN them is what
 	 * lands the answer on the host. *A leg's residency is a property of what
@@ -3251,7 +3251,7 @@ int meq::Run::Impl::setUp()
 			return false;
 		// psi_c is exactly zero with nothing subtracted, so it is added
 		// unconditionally. ConductorField::psi is even in R and answers on the
-		// axis, so a point on R = 0 is not a refusal here. M-156.
+		// axis, so a point on R = 0 is not a refusal here.
 		out = field.GetValue( elements[ 0 ], local[ 0 ] )
 		      + ( conductorField ? conductorField->psi( radius, z ) : 0.0 );
 		return true;
@@ -4014,7 +4014,6 @@ int meq::Run::Impl::solve()
 		 * lets them. The trace solver's symbolic analysis does NOT: the trace
 		 * solver is a local of each solve(), reused across that solve's Newton
 		 * steps only -- one reordering per map evaluation, MEASUREMENTS.md
-		 * M-352.
 		 * The warm start comes for free with the solver -- each solve begins
 		 * from the last one's field, which is what makes the later steps of the
 		 * loop cheap.
@@ -4329,7 +4328,7 @@ int meq::Run::Impl::solve()
 		 * then cut at a contour well inside the plasma: 517 elements against
 		 * the 1159 the answer carries, and Newton spends 114 iterations on it
 		 * against the 6, 3 and 2 of the sweeps that follow.
-		 * MEASUREMENTS.md M-159 and M-160.
+		 * MEASUREMENTS.md M-160.
 		 *
 		 * IT IS ONLY EVER APPLIED TO A STATE, which is what makes adding a
 		 * constant right here and wrong in `rowDot()`. M-154a's
@@ -4837,7 +4836,7 @@ int meq::Run::Impl::solve()
 		 * currents from the settled one, at every rung of F shaped, and
 		 * self-consistent across them, so refining does not show it. A retry
 		 * is a different ITERATION and the same problem only if it is swept
-		 * like the first attempt. MEASUREMENTS.md M-257.
+		 * like the first attempt.
 		 */
 		auto runSolveWithSupportLoop = [ & ]( bool retry )
 		{
@@ -5907,7 +5906,7 @@ int meq::Run::Impl::solve()
 			 * MEASURED, on the freegs4e benchmark: machine A's target sits
 			 * 0.065% below the maximum and its two roots differ by 2.5e-02 in
 			 * psi_ax, with which one is reported decided by where [source]
-			 * PsiAxis started. MEASUREMENTS.md M-105 and M-107.
+			 * PsiAxis started.
 			 */
 			double const sensitivity = solver->plasmaCurrentSensitivity();
 			if ( std::isfinite( sensitivity ) && mu0 != 0.0 )
@@ -5930,7 +5929,7 @@ int meq::Run::Impl::solve()
 						"     the same %.4e A at a lower one. Which of the two is\n"
 						"     reported is decided by where [source] PsiAxis started.\n"
 						"     Measured on the freegs4e benchmark's machine A: the two\n"
-						"     differ by 2.5e-02 in psi_ax. MEASUREMENTS.md M-105, M-107.\n",
+						"     differ by 2.5e-02 in psi_ax.\n",
 						elasticity, current );
 				else if ( elasticity < 0.1 )
 					std::printf(
@@ -8580,7 +8579,7 @@ int meq::Run::Impl::write()
 		             solver->sourceRuleIsExplicit() ? "yes" : "NO",
 		             solver->deviceIntegrandTaken() ? "yes" : "NO" );
 		// TWO PREDICATES ABOUT THE SAME PAIR OF LEGS, AND THEY ANSWER
-		// DIFFERENT QUESTIONS -- M-209. CanBatchLocalSolve() is about the
+		// DIFFERENT QUESTIONS. CanBatchLocalSolve() is about the
 		// SINGLE-column overloads' element solves; CanBatchNPCTraversal() is
 		// about the whole traversal, blocked overloads included, which is what
 		// MEQ's bordered step actually calls through ArrayMult().
@@ -8591,7 +8590,7 @@ int meq::Run::Impl::write()
 		// DEVICE-PLAN.md section 3.3 item 4. Printed beside the other route
 		// predicates because it is one: the kernel is built and bit-identical,
 		// and whether it RUNS is decided by where the border's columns happen
-		// to be when the fill reaches them. M-208.
+		// to be when the fill reaches them.
 		/*
 		 * TAKEN AND DECLINED, OVER THE LAST solve(). **IT IS NOT THE SAME
 		 * POPULATION AS THE `of which axis` LEG ABOVE AND THAT IS NOT YET
@@ -8683,9 +8682,8 @@ int meq::Run::Impl::write()
 				continue;
 			// The megabytes beside the counts: a phase of many small transfers
 			// and a phase of one large one read the same in a count, and the
-			// difference is the whole of what porting a host reader buys --
-			// M-237's phase C went from 66 transfers to 150 while its bytes
-			// fell sevenfold.
+			// difference is the whole of what porting a host reader buys: a
+			// port can raise phase C's transfers while its bytes fall sevenfold.
 			std::printf( "MEQ:     %-10s %6ld down (%.1f/step) %.3g MB, "
 			             "%6ld up %.3g MB, of %ld + %ld funnels%s\n",
 			             meq::phaseName( which ), ph.transfers,
@@ -8713,7 +8711,7 @@ int meq::Run::Impl::write()
 		// more than one file before reading a row as naming a site.
 		// SORTED BY TRANSFERS AND NOT BY READS. A read that moves nothing is
 		// free, so the site with the most reads is not the site to attack --
-		// M-196 published a table ordered the wrong way for exactly that
+		// a table ordered by reads is ordered the wrong way for exactly that
 		// reason. Reads are shown beside them because the RATIO is the finding.
 		std::vector<std::pair<long, int>> busiest;
 		for ( auto const &entry : meq::crossingSites() )

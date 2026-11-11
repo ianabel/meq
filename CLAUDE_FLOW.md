@@ -136,8 +136,6 @@ measure a derivative, and the support can move.
 
 ## What is measured
 
-→ **[M-41](MEASUREMENTS.md#m-41)** — `φ₀` against a **brentq root of (97)**, independent Python
-
 **THREE PAPER ERRORS WERE FOUND ON THE WAY AND ALL THREE ARE THE KIND THAT
 CONVERGE BEAUTIFULLY.** Li & Zhu's (12)–(16) write `M₀²` where their prose
 defines `M₀` as the group without a square root — the group is an energy ratio,
@@ -215,7 +213,7 @@ open*.
 |---|---|---|
 | MR-0 | `ρ_Γ` and `N`: with `Γ` outside the machine the exterior is admissible at every Mach number ([M-169](MEASUREMENTS.md#m-169)), and the copper, not the plasma, sets `N` — `ρ_Γ = 3.0`, 32 modes ([M-260](MEASUREMENTS.md#m-260)). The diagnostic: the fraction of `∫\|F\|/R` the answer puts beyond `Γ`, warned above 1e-4, exactly zero on both shipped mirrors ([M-310](MEASUREMENTS.md#m-310)) | `GradShafranovSolver::checkExteriorSource()`, `meq::exteriorSupportIntegral()`, `ExteriorSourceCheck::warningFraction`; `source_outside_gamma_fraction` in the `.nc` |
 | MR-1 | the support as a box in `( Ψ, z )`, `0 < Ψ ≤ 1` and `\|z\| ≤ z_edge`, the source vanishing on all three sides; XP-1's fill off under it as a stated branch; the current density the cutoff cuts through reported ([M-258](MEASUREMENTS.md#m-258)) | `meq::PlasmaSupportShape::Box`, `NormalisedSource::setPlasmaSupportShape()`, `plasmaComponentWanted()`, `checkAxialCutoff()`; `MirrorSupport`, `RotatingSourceTests`, `SourceViewTests`, `CoilsTests` |
-| MR-2 | `ψ_ax` pinned at a prescribed point by `setBoundaryFluxPoint()`'s row; at a tokamak's located axis it is `LocatedAxis`'s equilibrium, quadratic where that is linear ([M-259](MEASUREMENTS.md#m-259)) | `AxisConstraint::PrescribedPoint`, `setAxisFluxPoint()`; `PrescribedAxisPoint`, `SolverContract` |
+| MR-2 | `ψ_ax` pinned at a prescribed point by `setBoundaryFluxPoint()`'s row; at a tokamak's located axis it is `LocatedAxis`'s equilibrium, quadratic where that is linear | `AxisConstraint::PrescribedPoint`, `setAxisFluxPoint()`; `PrescribedAxisPoint`, `SolverContract` |
 | MR-3 | the vacuum mirror through MEQ: geq's packs meshed inside `Γ = 3.0`, `ψ` at `k + 1` against `meq::coilPsi()`, and against geq to geq's own coil model ([M-260](MEASUREMENTS.md#m-260)) | `VacuumMirror`, `MirrorMachine.hpp`, `tools/geq-benchmark/export_vacuum.py` |
 | MR-4 | the free-boundary rotating mirror against geq, in the mode geq solves in. **MR-4a** the reference: direct free boundary, profiles vanishing at the labels at orders 2 and 3, `φ₀` tightened, `N_D` held ([M-261](MEASUREMENTS.md#m-261)); **MR-4b** MEQ converges on it from the vacuum, quadratically, with a negative span; **MR-4c** MEQ against itself in `h` and `k` ([M-262](MEASUREMENTS.md#m-262)); **MR-4d** MEQ against geq at 129², 257² and 513² as a matrix, the difference falling at geq's rate, with shipped geq's bias as the control ([M-263](MEASUREMENTS.md#m-263)) | `RotatingMirror` (`solve`, `resolution`), `tools/geq-benchmark/export_rotating.py` and `reference/rotating/` |
 | MR-5 | the mirror from a file: `[boundary.electrode]` (`ψ_inner`), `SupportShape = "box"`, `AxialEdge`, `AlignPlasma`; the driver reproduces the library to the bit ([M-264](MEASUREMENTS.md#m-264)), adaptively under a judged estimator ([M-279](MEASUREMENTS.md#m-279)), on the card ([M-280](MEASUREMENTS.md#m-280)), and with no retry rung beside the box ([M-277](MEASUREMENTS.md#m-277)) | `examples/mirror-rotating.toml`, `ConfigTests`' `mirror_keys`, `RotatingMirror` (`driver`, `adaptive`, `device`); `CLAUDE_DRIVER.md` |
@@ -382,17 +380,11 @@ the temperatures free. `C` then drifts **2.50×** over the sweep with `C″ = 2.
 exactly, the densities vary **33.8×** across the box, and the two
 implementations agree at **7.13e-16 in `F`** and **5.26e-16 in `dF/dψ`**:
 
-→ **[M-68](MEASUREMENTS.md#m-68)** — both closures · `F` · `dF/dψ` · `p` · `φ₀`
-
 **AND TWO TRANSCRIPTIONS AGREEING ONLY PROVES THE COPYING WAS CONSISTENT**, so
 the fixture carries a second route to its own pressure: `potentialByBisection()`
 solves (97) by bisection with **`C` appearing nowhere**, and differencing it
 reaches the closed form's derivatives. A slip shared between MEQ's `C`-chain and
 the fixture's would pass the pointwise comparison and fail this one.
-
-→ **[M-69](MEASUREMENTS.md#m-69)** — (97)'s residual · `p` · `dp/dψ` · `d²p/dψ²`
-
-→ **[M-70](MEASUREMENTS.md#m-70)** — the mutations, and `p` not moving under them
 
 **THE STANDING CLAIM THAT ONLY THE `dFdPsi` SWEEP TOUCHED `C′` IS WRONG, AND THE
 REAL GAP WAS NARROWER AND SHARPER.** `RotatingSourceTests`'

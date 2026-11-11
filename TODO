@@ -1268,7 +1268,7 @@ only two things in it that were neither built nor recorded anywhere else.
 ================================================================================
 
   BOTH ARE CLOSED, AND THE FIRST ONE'S PROPOSAL -- gslib's SetL2AvgType face
-  averaging -- IS THE THING NOT TO DO (MEASUREMENTS.md M-93).
+  averaging -- IS THE THING NOT TO DO.
   → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Face averaging in the grid sampler: gslib's SetL2AvgType*
 
 
@@ -1280,7 +1280,7 @@ write-up.
 ================================================================================
 
   CLOSED: a second marking pass on the boundary term's own distribution is the
-  cure, and adding eta_6 to eta's marking does nothing (MEASUREMENTS.md M-05).
+  cure, and adding eta_6 to eta's marking does nothing.
   → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *η₆ in the marking*
 
 

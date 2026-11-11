@@ -106,7 +106,7 @@ constant is not identity of the emitted code, and on a plateau that is enough.*
 
 **AND ANYTHING A CMakeLists READS WITH `execute_process()` IS READ ONCE, WHEN
 THE BUILD DIRECTORY IS CONFIGURED — WHICH IS HOW A BINARY STOPS KNOWING WHICH
-TREE IT CAME FROM** → **[M-224](MEASUREMENTS.md#m-224)**. The commit was
+TREE IT CAME FROM**. The commit was
 captured that way and `configure_file`d into `meq_version.hpp`, so a long-lived
 build directory stamped **every** binary it produced, and every `.nc` those
 binaries wrote, with whatever `HEAD` was the day somebody first configured

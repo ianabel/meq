@@ -138,7 +138,7 @@ the same interface and not on this plan.
 
 A box support defaults to `τ = 3/max(R, 0.1 m)`, measured for the coefficient
 `1/R` (M-293). The coefficient becomes `(1 − Δ)/R`, and `τ(1 − Δ)` is the
-obvious candidate. **The `τ` precedents (M-286, M-292, M-293) say to measure it
+obvious candidate. **The `τ` precedents (M-292, M-293) say to measure it
 and not to assume it**, and AN-3 does.
 
 ### 5. Refusals

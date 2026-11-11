@@ -33,7 +33,7 @@ namespace meq
 		 * path keys on that same question. Removing the call would therefore
 		 * change GridSampler's behaviour on every mesh a warm start has
 		 * touched, which is a 159x change in a component this file does not
-		 * own (M-93). It stays until that is deliberate rather than incidental.
+		 * own. It stays until that is deliberate rather than incidental.
 		 */
 		sourceMesh.EnsureNodes();
 

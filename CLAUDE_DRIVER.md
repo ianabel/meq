@@ -206,9 +206,6 @@ band `O(h)` wide that is inside the plasma and outside the mesh.
   parallel**, each element writing a disjoint set of node indices, which a
   node-major loop over a scattered element map cannot offer.
 
-  → **[M-92](MEASUREMENTS.md#m-92)** — the output stage per writer, at two grid
-  sizes · what the two fixes are worth · what does not move
-
   **THE BIGGEST ITEM IN THAT PHASE IS NOT GRID-SHAPED AT ALL**, and anyone timing
   the output will meet it first: `postProcess()` is **0.141 s at 6.31 cores**
   → **[M-172](MEASUREMENTS.md#m-172)**, and it does not move with the grid
@@ -270,10 +267,10 @@ variables, so the two cannot disagree. It is taken before
 `curveBoundaryOnto()` and is indexed as `<stem>.mesh`'s elements. The
 classification rule, the fault and `AlignConductors` are *Element regions*,
 below. The layout is `docs/output.rst`'s, *What each element is made of*. `[[circuits]] Name = "default"` is refused, because the
-output groups the unwired coils under that name
-(→ **[M-268](MEASUREMENTS.md#m-268)**). The same record is the VTK's cell data,
+output groups the unwired coils under that name.
+The same record is the VTK's cell data,
 `meq::ElementCellData`, built after the bending. Each adaptive frame gets its
-own cycle's classification (→ **[M-269](MEASUREMENTS.md#m-269)**). The grid's
+own cycle's classification. The grid's
 `node_material` asks `GradShafranovSolver::materialAt()`, the same decision at
 a point, on the sampled `ψ* + ψ_c`, after `ψ_c` is added back. Judged before
 that, the mirror's mask is empty (→ **[M-270](MEASUREMENTS.md#m-270)**).
@@ -337,7 +334,7 @@ starts where the first did.* **And the rung is the support loop's first sweep,
 not a solve in place of the loop** (`runSolveWithSupportLoop( true )`): a rung
 that solves once reports the support frozen from the cold guess — every row met,
 the `.nc` silent on sweeps, and a different equilibrium, self-consistent across
-refinement so a ladder does not show it → **[M-257](MEASUREMENTS.md#m-257)**.
+refinement so a ladder does not show it.
 
 **A q-DRIVEN RUN'S OUTER-LOOP FAILURE NEVER REACHES THE RUNG**: it is thrown as
 `ToroidalLoopFailed` and exits 2 with nothing written. The rung re-solves one
@@ -357,8 +354,8 @@ bordered-picard-then-newton)"* and wrote `q-driven.nc`, exit 0, the loop never h
 **A throw from the map itself never leaves `solveForToroidalField`**: KINSOL is
 C, so each callback catches, hands KINSOL its unrecoverable flag, and the loop
 comes back not converged with the map's message in its status, which the
-`ToroidalLoopFailed` message then carries
-(→ **[M-308a](MEASUREMENTS.md#m-308a)**). **And
+`ToroidalLoopFailed` message then carries.
+ **And
 "converged" is the residual at the answer against `max( tolerance, floor )`**, the
 floor being the map's own (`meq::toroidalMapFloor()`, from the inner
 `NewtonRelativeTolerance`); a stop above it exits 2 whatever KINSOL's flag says.
@@ -431,9 +428,9 @@ is shaped so.
 
 | stage | what it built | where it lives |
 |---|---|---|
-| **ER-0** | the classification in the library: per element, the non-zero `( material, fraction )` pairs at the source rule's own points, the derived region, and the fault count; the driver's `regions:` line; `[mesh.generate] AlignConductors` (→ **[M-266](MEASUREMENTS.md#m-266)**, **[M-267](MEASUREMENTS.md#m-267)**) | `GradShafranovSolver::elementMaterials()`, `meq::MaterialTable` and `meq::ElementMaterials` in `src/meq/Materials.{hpp,cpp}` (MFEM-free); `ElementRegions`, `MaterialsTests` |
-| **ER-1** | the `.nc` record: the ragged fractions, the material, circuit and permeability curve tables, and the totals as attributes, with `default` reserved in `[[circuits]]` (→ **[M-268](MEASUREMENTS.md#m-268)**) | `NetCDFWriter::materials()`, `meq::buildMaterialTable()`; `OutputTests`, `DriverAcceptance` |
-| **ER-2** | the VTK cell data on the answer and on every adaptive frame, one constant per cell (→ **[M-269](MEASUREMENTS.md#m-269)**) | `meq::ElementCellData`; `tests/convergence/VtuReader.hpp`, `OutputTests`, `DriverAcceptance` |
+| **ER-0** | the classification in the library: per element, the non-zero `( material, fraction )` pairs at the source rule's own points, the derived region, and the fault count; the driver's `regions:` line; `[mesh.generate] AlignConductors` ( → **[M-267](MEASUREMENTS.md#m-267)**) | `GradShafranovSolver::elementMaterials()`, `meq::MaterialTable` and `meq::ElementMaterials` in `src/meq/Materials.{hpp,cpp}` (MFEM-free); `ElementRegions`, `MaterialsTests` |
+| **ER-1** | the `.nc` record: the ragged fractions, the material, circuit and permeability curve tables, and the totals as attributes, with `default` reserved in `[[circuits]]` | `NetCDFWriter::materials()`, `meq::buildMaterialTable()`; `OutputTests`, `DriverAcceptance` |
+| **ER-2** | the VTK cell data on the answer and on every adaptive frame, one constant per cell | `meq::ElementCellData`; `tests/convergence/VtuReader.hpp`, `OutputTests`, `DriverAcceptance` |
 | **ER-3** | the pointwise `node_material( Z, R )` grid mask, which is MR-5's support mask (→ **[M-270](MEASUREMENTS.md#m-270)**) | `GradShafranovSolver::materialAt()`, `NetCDFWriter::nodeMaterial()`; `DriverAcceptance` |
 
 **ONE CLASSIFIER, IN THE SOLVER, ASKED AT THE SOLVER'S OWN POINTS.** Two readers

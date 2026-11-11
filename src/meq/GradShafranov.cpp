@@ -119,7 +119,6 @@ namespace
 	 * bordered Newton converges -- to a different equilibrium. `psi_ax` came
 	 * back 4.148e-01 against the double build's 3.759851e-01. Nothing reported
 	 * a failure: `reached` stays true, because nothing was ever reached.
-	 * → M-182.
 	 *
 	 * So meq::extensionFdStep() is MFEM's `ExtensionFDStep()`, `cbrt( eps )`:
 	 * 6.1e-6 in double and 4.9e-3 in single. A path given its level set's
@@ -6095,7 +6094,7 @@ namespace
 		 * and it is accepted when it is within the SAME tolerance
 		 * `meq::GridSampler` uses -- `mfem::InverseElementTransformation`'s own
 		 * `ip_tol`, through `meq::samplerInsideTolerance()`, which is the one
-		 * expression this tree has for that question. M-165, M-184, M-221.
+		 * expression this tree has for that question. M-165, M-221.
 		 *
 		 * **AND WHEN IT STILL FAILS THE MESSAGE CARRIES THE NUMBER**, because
 		 * "no element contains it" and "every element missed it by 3e-07" send
@@ -6940,7 +6939,6 @@ namespace
 			 * the ONLY condition of its list that MEQ was failing -- measured
 			 * on machine-f-diiid, limiter-halfdisc and fixed-f-diiid, all three
 			 * reporting "explicit source rule NO" and the predicate NO with it.
-			 * M-193.
 			 *
 			 * COMPUTED PER ELEMENT AND COMPARED, NOT ASSUMED. The order is
 			 * `2k + tr.OrderW() + extra`; OrderW() is 0 on a straight-sided
@@ -13073,7 +13071,7 @@ namespace
 		 * through the factors, formed in real_t as it is, and another pass only
 		 * repeats it. In double that is 2e-15 and the stagnation test below
 		 * usually ends the loop first; in single it ends it after the first
-		 * correction, which is all M-384 measured the passes to buy there.
+		 * correction, which is all the passes buy there.
 		 */
 		double const floorFactor = 10.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
 		double previous = std::numeric_limits<double>::infinity();
@@ -13613,7 +13611,7 @@ namespace
 		 * uploaded three times. `npcConstants` is declared on the solver for
 		 * that reason; see its declaration for why comparing against host
 		 * shadows makes a member safe across an adaptive mesh change without an
-		 * invalidation hook. M-226.
+		 * invalidation hook.
 		 */
 
 		auto buildNpc = [ & ]() -> std::unique_ptr<mfem::DarcyNPCOperator>
@@ -13763,9 +13761,8 @@ namespace
 		 * `DarcyNPCSolver::ArrayMult()` like that, they are written on the
 		 * device by `NPCRecover` and then DOWNLOADED inside it, because its
 		 * `SyncFromBlocks()` makes each block match a base that says host:
-		 * fourteen columns a Newton step, 140 MB over `machine-f-diiid`
-		 * ([M-237](../MEASUREMENTS.md)). [M-227](../MEASUREMENTS.md) read them
-		 * `H+ D-` at the flush and took that for *never on the device*; it was
+		 * fourteen columns a Newton step, 140 MB over `machine-f-diiid`.
+		 * Read `H+ D-` at the flush they look *never on the device*; they are
 		 * the download's result.
 		 *
 		 * **SETTING `UseDevice( true )` HERE IS NOT ENOUGH, AND THAT WAS
@@ -13773,7 +13770,7 @@ namespace
 		 * iterate still had ten host readers, and the crossing MOVED -- the
 		 * trial step `unknown.Add( -damping, y )` made the iterate device-valid
 		 * and the next host reader dragged it back. With the readers ported
-		 * (M-237) the gates open, and still every column came down inside
+		 * the gates open, and still every column came down inside
 		 * `ArrayMult()`, plus a second download for being device-capable and
 		 * host-valid at once. What works is flush() making each output
 		 * DEVICE-valid immediately before the solve, and the dense fill reading
@@ -13975,7 +13972,7 @@ namespace
 		/*
 		 * THE ROW'S DEVICE HALF, AND IT IS A HANDFUL OF ENTRIES.
 		 *
-		 * The third rename of [M-232](../MEASUREMENTS.md): with the axis and the
+		 * With the axis and the
 		 * X-point evaluated where the iterate is, the same 12.5 MB reappeared
 		 * HERE, to read six doubles. The row is the containing element's shape
 		 * functions at the contact -- or one unit entry under NearestDof -- so
@@ -14199,8 +14196,7 @@ namespace
 			 * `= 0.0` is device-aware -- Write() then a forall -- so without
 			 * this each field is zeroed on the card once per support sweep and
 			 * the HostReadWrite() below drags it straight back. Measured at 3
-			 * transfers each and 2.0 MB of the run's 2.89 after M-200,
-			 * MEASUREMENTS.md M-202.
+			 * transfers each and 2.0 MB of the run's 2.89 after M-200.
 			 *
 			 * **NOTHING ON THE DEVICE EVER READS THEM.** Every use is a host
 			 * GridFunction method -- GetVectorValue(), GetVectorGradient(),
@@ -14232,7 +14228,7 @@ namespace
 		 * iterate: a change of basis per space and the affine map of every
 		 * element. There is exactly one of each per solve however many callers
 		 * want them -- the axis search and the X-point border both do -- and a
-		 * second copy would be M-226's shape, one upload counted twice and
+		 * second copy would be one upload counted twice and
 		 * attributable to neither.
 		 *
 		 * DECLARED HERE, ABOVE refreshXPoint(), BECAUSE A LAMBDA CAPTURES ONLY
@@ -14240,7 +14236,7 @@ namespace
 		 * lines further down and would otherwise own a constant its first
 		 * consumer cannot see.
 		 *
-		 * **THEY ARE BUILT, NEVER REFRESHED.** [M-226](../MEASUREMENTS.md) is a
+		 * **THEY ARE BUILT, NEVER REFRESHED.** The hazard is a
 		 * buffer filled in place after a SetSize() at an unchanged size, which
 		 * reallocates nothing and leaves the fill writing into a page the
 		 * device copy is still believed to own. None of these is ever filled
@@ -14317,7 +14313,7 @@ namespace
 		 * happened.
 		 *
 		 * **AND WITHOUT IT THESE ROUTES MAKE THE MEASUREMENT WORSE, WHICH WAS
-		 * MEASURED RATHER THAN FEARED** -> [M-230](../MEASUREMENTS.md). Forced
+		 * MEASURED RATHER THAN FEARED**. Forced
 		 * open on `machine-f-diiid` under `--device cuda`, the axis
 		 * constraint's own 12.5 MB duly disappears -- and the **same 12.5 MB
 		 * reappears at `refreshXPoint()`**, which had been reading a copy the
@@ -14357,7 +14353,7 @@ namespace
 
 			/*
 			 * AND THE BUILD IS ATTRIBUTED TO PHASE B RATHER THAN TO THE PHASE
-			 * IT HAPPENS IN, WHICH IS THE WHOLE POINT OF M-226.
+			 * IT HAPPENS IN.
 			 *
 			 * This runs inside solve(), so without the scope its uploads land
 			 * in phase C -- *the one to drive to zero* -- and a reader would
@@ -14370,7 +14366,7 @@ namespace
 			PhaseScope const residency( Phase::Upload );
 			// A previous solve on this mesh built them, or refused to. Built
 			// for another sequence is a mesh changed under the solver, which
-			// is refused rather than refilled in place (M-226): the host route
+			// is refused rather than refilled in place: the host route
 			// takes it.
 			if ( axisDeviceBasis.state != 0
 			     && axisDeviceBasis.sequence != mesh.GetSequence() )
@@ -15051,7 +15047,6 @@ namespace
 		 * about a millimetre between sweeps. Measured on the DIII-D case:
 		 * 100 ms for a sweep against 2.5 ms for a seeded search, a factor of
 		 * 40, and 20.9% of a threaded Newton step went on two sweeps.
-		 * MEASUREMENTS.md M-100.
 		 *
 		 * `axisLocatedValue` and its two coordinates are already members and
 		 * already mean "where the last solve put the axis" -- they are what
@@ -15246,7 +15241,7 @@ namespace
 				if ( conductorFieldSet != nullptr )
 					return false;
 
-				// ONE BUILD FOR BOTH CONSTRAINTS. The M-226 argument and the
+				// ONE BUILD FOR BOTH CONSTRAINTS. The build-once argument and the
 				// PhaseScope live in ensureDeviceBasis(); what stays here are
 				// the refusals that are the AXIS route's alone.
 				if ( !ensureDeviceBasis() )
@@ -15298,7 +15293,7 @@ namespace
 			}
 
 			// HostWrite() before the fill and a Read() after it, which is
-			// M-211 and M-226 in one line: this buffer is refreshed in place
+			// M-211 in one line: this buffer is refreshed in place
 			// every call, so a fill after a SetSize() at an unchanged size
 			// would write into a page the device copy still owns.
 			axisSelection.SetSize(
@@ -15426,8 +15421,8 @@ namespace
 		 * THAN BURIED.** The host walks rings out from the seed element and
 		 * stops at the FIRST ring holding a clean root; this takes the nearest
 		 * clean root GLOBALLY, because the device has rooted every element
-		 * anyway and a ring limit on a card buys nothing -- M-100 measured a
-		 * host sweep at 40x a seeded search and that economy inverts when
+		 * anyway and a ring limit on a card buys nothing -- a host sweep
+		 * costs 40x a seeded search and that economy inverts when
 		 * 4,848 Newtons and 19 Newtons are one launch. The two agree whenever
 		 * the nearest clean root lies in that first productive ring, which is
 		 * the case the ring walk exists for, and can differ where two O-points
@@ -16544,7 +16539,7 @@ namespace
 		 * trial and fallback step re-ran prepare() and rebuilt the operator to
 		 * move ten numbers -- and under a Device the re-made views of the load
 		 * were host-only, so each re-assembly uploaded it whole: 46 uploads and
-		 * 15.8 MB on `machine-f-diiid` (M-243). The combination runs where the
+		 * 15.8 MB on `machine-f-diiid`. The combination runs where the
 		 * columns live, and the residual reads the load by reference through
 		 * the same views. It also makes a trial's residual an exact function
 		 * of `a`, which two re-assemblies at one `a` are not.
@@ -17079,8 +17074,8 @@ namespace
 		 *
 		 * The gather above opens with `v.HostRead()`, so one mode's constraint
 		 * brings the whole state over -- 160 of the run's host reads of the
-		 * iterate were this line ([M-232](../MEASUREMENTS.md)'s count, by
-		 * watching the iterate's buffer). meq::DeviceRows does every row against
+		 * iterate were this line (counted by watching the iterate's
+		 * buffer). meq::DeviceRows does every row against
 		 * the state in one launch, bit-identical to CompressedRows::dot() by its
 		 * own contract, and `nModes` doubles come back.
 		 */
@@ -17164,7 +17159,7 @@ namespace
 		// it CANCELS in any ratio between two of them and the only balance it
 		// changes is border against FIELD. A weight on it was built, measured
 		// and removed -- raising it saturates, since Armijo's test is scale
-		// invariant once the border dominates. MEASUREMENTS.md M-114.
+		// invariant once the border dominates.
 		double gamma = initialColumn.Norml2();
 		if ( !( gamma > 0.0 ) || !std::isfinite( gamma ) )
 			gamma = 1.0;
@@ -17199,7 +17194,6 @@ namespace
 			// ARE 0.07, AND THAT IS NOT THE DEFECT. A weight on `cAx` alone was
 			// built and measured: its default is a LOCAL OPTIMUM, 0.03 costs 210
 			// iterations against 56 and 0.01 and 3.0 do not converge at all.
-			// MEASUREMENTS.md M-114.
 			double total = fieldNorm*fieldNorm
 			             + gamma*gamma*( cAx*cAx + cBnd*cBnd + cCurrent*cCurrent );
 			for ( double v : cModes )
@@ -17247,7 +17241,7 @@ namespace
 			 * trace values zeroed. Two routes to the same doubles.
 			 *
 			 * Under a resident iterate the copy-then-mask below would bring the
-			 * whole state over to zero most of it -- three of [M-232]'s
+			 * whole state over to zero most of it -- three
 			 * transfers, one per solve. The device route starts from zero
 			 * where the iterate is and copies the essential entries across,
 			 * which leaves the same vector without either copy touching the
@@ -18062,8 +18056,7 @@ namespace
 			 * The funnel in `flush()` is the one place the solved columns come
 			 * to the host, and it exists because everything after it was host
 			 * arithmetic. Once `dotAll()` takes the contractions that is no
-			 * longer true, and funnelling then costs exactly what
-			 * [M-208](../MEASUREMENTS.md) measured: 12.5 MB a run on this case,
+			 * longer true, and funnelling then costs 12.5 MB a run on this case,
 			 * paid to put data on the host that the next thing to read it will
 			 * push straight back.
 			 *
@@ -18146,7 +18139,7 @@ namespace
 				 * which a freshly declared `mfem::Vector v( n )` is, therefore
 				 * copies every block down: fourteen columns a Newton step on
 				 * `machine-f-diiid`, 140 MB over its run, invisible to MEQ's own
-				 * counter because it happens inside the library ([M-237]).
+				 * counter because it happens inside the library.
 				 * `Write()` costs nothing -- it allocates the device copy if
 				 * needed and marks it the live one -- and the blocks then have
 				 * nothing to catch up to.
@@ -18178,7 +18171,7 @@ namespace
 				 * `SyncFromBlocks()` has nothing to download, and the dense fill
 				 * below contracts them on the device. Without a Device, or with
 				 * keepColumnsResident false, they are host vectors exactly as
-				 * before and the funnel below moves nothing. M-237, M-238.
+				 * before and the funnel below moves nothing. M-238.
 				 */
 				if ( stageChecksumWanted() )
 					for ( int i = 0; i < borderOut.Size(); ++i )
@@ -18208,7 +18201,7 @@ namespace
 				 * stubs -- and it copies into the protected page. Asked only of
 				 * a column whose host copy is valid, so this moves no data on
 				 * any backend; it is the hand-back this file makes after every
-				 * device read. M-369.
+				 * device read.
 				 */
 				for ( int i = 0; i < borderRhs.Size(); ++i )
 					if ( borderRhs[ i ]->GetMemory().HostIsValid() )
@@ -18954,7 +18947,7 @@ namespace
 			 * costs **11x in transfers and 62x in bytes**. The route is
 			 * not wrong; the operand is in the wrong place, and no amount
 			 * of kernel makes an h2d of the state cheaper than a gather
-			 * from it. [M-208](../MEASUREMENTS.md).
+			 * from it.
 			 *
 			 * **THE UNITS ARE WHOLE-RUN AND NOT PER-STEP, WHICH IS WORTH
 			 * SAYING BECAUSE THE BASELINE HAS BEEN READ AS A RATE.** The
@@ -18966,10 +18959,9 @@ namespace
 			 * [M-223](../MEASUREMENTS.md).
 			 *
 			 * **AND THEY WERE ON THE HOST BECAUSE THE SOLVE DOWNLOADED THEM,
-			 * NOT BECAUSE THEY WERE BORN THERE**, which is what
-			 * [M-227](../MEASUREMENTS.md) concluded from reading them
-			 * `H+ D-` at the flush. `ArrayMult()`'s `SyncFromBlocks()`
-			 * copies every block of a host-valid output down -- M-237,
+			 * NOT BECAUSE THEY WERE BORN THERE**, which reading them
+			 * `H+ D-` at the flush would suggest. `ArrayMult()`'s `SyncFromBlocks()`
+			 * copies every block of a host-valid output down --
 			 * found with a breakpoint on MFEM's own copy, which the
 			 * crossing counter cannot see. flush() now makes the outputs
 			 * device-valid first. *A flag read after a library call
@@ -19601,7 +19593,7 @@ namespace
 					 * SCHUR COMPLEMENT, AND IT HAS TO BE.
 					 *
 					 * d( mu0 I_p )/d lambda is a statement about the
-					 * EQUILIBRIUM MANIFOLD -- M-108 uses it to find the fold --
+					 * EQUILIBRIUM MANIFOLD -- it locates the fold --
 					 * and the regularisation is a device for getting a step out
 					 * of a degenerate matrix, not a change to the physics being
 					 * reported. Reading it off `gram` would report the damping's
@@ -19966,8 +19958,8 @@ namespace
 					//
 					// BUT RECORD THAT IT WAS A THROW AND NOT A BAD NUMBER. Both
 					// arrive at the Armijo test as an infinite trial norm, and
-					// collapsing them is why five of M-119's six cold failures
-					// print one message that cannot say which they are. A step
+					// collapsing them would make five of the six cold bordered
+					// failures print one message that cannot say which they are. A step
 					// that breaks the TOPOLOGY wants a shorter step; a step that
 					// merely made the merit worse may want a different
 					// direction.

@@ -218,7 +218,7 @@ namespace meq
 		// following real_t's epsilon where MFEM's fixed 1e-8 does not. The
 		// expression is meq::samplerInsideTolerance() in the header, because
 		// SamplerConvergence has to hand the SAME number to MFEM's own inverse
-		// before the two can be compared. M-184, M-220.
+		// before the two can be compared. M-220.
 		double const insideTolerance = samplerInsideTolerance();
 
 		// The reentrant overload, into a local. Mesh::GetElementTransformation(

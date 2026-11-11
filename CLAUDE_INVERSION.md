@@ -77,8 +77,6 @@ misread them.
 **Measured against the analytic Solov'ev axis**, `CriticalPointConvergence.cpp`,
 `k = 1, 2, 3` over `n = 4, 8, 16, 32`:
 
-→ **[M-42](MEASUREMENTS.md#m-42)** — `k = 1` · `k = 2` · `k = 3`
-
 against design orders of 2, 3 and 4 — clearing `k+1` itself rather than `k+1`
 less slack. **The per-pair rate is not a rate here** and the test says so: the
 error is *pointwise*, so it oscillates as the axis moves within its element —
@@ -208,8 +206,6 @@ And **the largest `Ψ` among the extrema wins**, so a spurious O-point costs a
 missed detection and never a false alarm — which is the safe direction for a
 warning and is the honest answer to the axis ridge, where the flux mass
 `(R q, v)` degenerates and `sweep()` returns dozens of degenerate criticals.
-
-→ **[M-46](MEASUREMENTS.md#m-46)** — `Ψ` at the located axis
 
 Through the driver, `rotating-normalised.toml` reads **1.0003** at 768 elements
 and **1.0000** at 12,288 — the `O(h²)`-in-value gap of the paragraph above,
@@ -662,8 +658,6 @@ for a location once per iteration.
 The metric trap, made into a measurement. Arc
 length of one contour, three ways, rates in the number of angles:
 
-→ **[M-47](MEASUREMENTS.md#m-47)** — **from `q`, pointwise**
-
 **The rule is identical in the first two rows.** What differs is that `ρ′` comes
 from `q` pointwise in one and from a central difference of neighbouring radii in
 the other — and they converge to the **same limit**, so nothing in the second's
@@ -719,8 +713,6 @@ the fitted path is bit-unchanged; the curved path is an explicit opt-in.
 mesh — `ψ_h` is strictly negative inside `Ω_h`, so every point of `{ψ = 0}` is
 answered by the extension, and the exact answer is the curve `D_h` was cut from.
 Worst distance from the exact `Γ` over `n = 16/32/64`:
-
-→ **[M-48](MEASUREMENTS.md#m-48)** — `k` · flux Taylor · transfer lift · lift closer at `n = 64`
 
 **The flux Taylor step is second order at every `k` and that is structural**: its
 remainder is `O(h²)` over a band of width `O(h)` however good `q` is, so it
@@ -1108,8 +1100,6 @@ Four rings of *face* neighbours reach about four triangles in a straight line an
 fewer diagonally, while consecutive ray nodes are one to two cells apart. Swept
 on the real code path, with the answers **bit-identical at every depth**:
 
-→ **[M-49](MEASUREMENTS.md#m-49)** — `setWalkDepth()` · seconds · fallbacks
-
 Worth **2.0× on `fitByAngle`, 2.1× on `surfaceAverages`, 1.8× on
 `gaugeFreeFit`**, and about **1.57× on the whole chain**, for no change to any
 answer. **The default is 12**, and what made that safe to change on a library is
@@ -1127,8 +1117,6 @@ shared-tracer construction below.
 
 Given a mesh, a solve and a tracer per thread, the parallelism the cost model
 predicted is there and is exact:
-
-→ **[M-50](MEASUREMENTS.md#m-50)** — threads · over surfaces · over rays
 
 **Every count reproduces serial at `0.000e+00`** — contour points, ray radii,
 quadrature weights and `V′` — which is available exactly because independent
@@ -1227,7 +1215,7 @@ factor of ten** and that is expected: it inverts singular values down to exactly
 zero, so its step is dominated by the smallest resolved `σ` and two SVDs report
 that differently. Its verdict is unchanged — still folded, still diverging.
 
-The kernel survey's three measured non-starters, [M-51](MEASUREMENTS.md#m-51), are recorded in
+The kernel survey's three measured non-starters are recorded in
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *A kernel survey: the Kintner recurrence, Vandermonde + GEMM, and batched field evaluation*
 
 ### IN-6: the `(Ψ, θ)` file, the per-`ψ` cache, and a cut that cannot be discovered
@@ -1270,8 +1258,6 @@ stalled, transversality moved 0.730 → 0.684, and `|ψ_h − c|` sat at 2e-13 a
 every level up to `Ψ_N = 0.995`. What changes is what the surface is **made
 of**:
 
-→ **[M-52](MEASUREMENTS.md#m-52)** — `Ψ_N` · 0.50 · 0.80 · 0.90 · **0.95** · 0.98 · 0.99 · 0.995
-
 with the deepest band excursion **halving exactly with `h`** — 3.07e-02 →
 9.84e-03 at 0.95. **The extension answers as confidently as an element does and
 the residual cannot tell them apart** (2.04e-13 at `Ψ_N = 0.50` against 2.23e-13
@@ -1300,8 +1286,6 @@ gives the enclosed volume as `V = ∮ πR² dz`, a contour integral with **no
 gradient in it at all**, against `V' = ∮ 2πR dl/|∇ψ|`, which divides by the flux
 at every node; the coarea formula says `V' = |dV/dψ|`. Nothing in common but the
 node positions, and no reference value anywhere. At `k = 3, n = 48`:
-
-→ **[M-53](MEASUREMENTS.md#m-53)** — best over four steps
 
 **The differenced column is flat to three figures across a fourfold change of
 step** — 4.71, 4.70, 4.70, 4.70e-05 — which is the metric trap's own signature:
@@ -1392,7 +1376,7 @@ MOST**, because the outer Newton solves for the coefficients of `g²` itself.
 surfaces file carries `safety_factor` beside `toroidal_field_driven`,
 `g_squared_coefficients` and `safety_factor_target` — so the round trip is
 readable off the output rather than taken on faith. **The reported `q` is the
-target to 4.5e-07 over 24 surfaces** → **[M-131](MEASUREMENTS.md#m-131)**,
+target to 4.5e-07 over 24 surfaces**,
 which is an order better than the same run's recovered `g` because the target
 was measured on this mesh.
 
@@ -1479,8 +1463,6 @@ count buys a factor rather than a few percent.
   reach the tracer only through `traceFromAxis()`, and the two remaining seeds,
   in `trace()` and `traceOpen()`, are called from tests alone and can carry no
   hint — their signatures take a bare point.
-
-  → **[M-71](MEASUREMENTS.md#m-71)** — `FindPoints` calls before · after
 
   **NO GUARD IS WRITTEN AND THAT IS DELIBERATE.** `locate()` already checks the
   hint twice — `tryElement()` refuses an index outside `[ 0, GetNE() )`, and an

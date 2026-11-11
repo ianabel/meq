@@ -62,8 +62,7 @@ namespace meq
 		 * host's, and the merge is the host's to skip -- see the header on why
 		 * the selection does not need it.
 		 *
-		 * **FRESH ARRAYS AND NOT MEMBERS, WHICH IS M-226 APPLIED RATHER THAN
-		 * RE-LEARNED.** A persistent buffer refilled in place after a
+		 * **FRESH ARRAYS AND NOT MEMBERS.** A persistent buffer refilled in place after a
 		 * `SetSize()` at an unchanged size reallocates nothing, so the fill
 		 * writes into a page the manager still believes the device owns. A
 		 * freshly constructed `mfem::Array` has `UseDevice()` false and cannot
@@ -116,7 +115,7 @@ namespace meq
 			return false;
 
 		/*
-		 * A FRESH ARRAY OF ONE, NOT A MEMBER. M-226 is a persistent buffer
+		 * A FRESH ARRAY OF ONE, NOT A MEMBER. The hazard is a persistent buffer
 		 * refilled in place after a `SetSize()` at an unchanged size, which
 		 * reallocates nothing and leaves the fill writing into a page the
 		 * manager still believes the device owns. A freshly constructed

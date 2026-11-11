@@ -526,7 +526,8 @@ namespace meq
 			/*
 			 * THE DIFFERENCED EXTRACTION (Options::differenced): the perturbed
 			 * pair is the base's plus s times the tangent's, extracted centrally
-			 * by default (Options::step, M-399).
+			 * by default (Options::step): differenced one-sided, the
+			 * extraction stalls on a target with a misfit.
 			 */
 			std::vector<double> const atBase = options.central ? std::vector<double>()
 				: qOverG( *baseContinuous.potential, *baseContinuous.flux, labelled, psiBoundary );

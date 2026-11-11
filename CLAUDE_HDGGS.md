@@ -112,8 +112,6 @@ the datum as a second argument instead — `GradShafranovSolver::transferredDatu
 actually imposed and the faces stay in. Measured on the extension benchmark at
 `k = 2` over `h = 0.213 / 0.106 / 0.053`, all three treatments on one solve:
 
-→ **[M-15](MEASUREMENTS.md#m-15)** — coarsest · finest · rate
-
 So the term is now **two percent of `η₁`** rather than four orders larger than
 it, and it converges at `k+1` rather than at a half.
 `theTransferredDatumRestoresEtaFive` in `ExtensionConvergence.cpp` is that table,
@@ -320,8 +318,7 @@ and MFEM's `h⁻¹` precedent costs an order in `q` (above). **What it costs**:
 larger `τ` buys `ψ` and costs `q` and `ψ*` a constant — on Solov'ev `τ₀ = 3` is
 up to 2.6× in `q` and 2.5× in `ψ*`, `τ₀ = 10` up to 8.4× — while near the axis
 `ψ` improves 10–24× and `q` does not move
-(→ **[M-288](MEASUREMENTS.md#m-288)**,
-**[M-289](MEASUREMENTS.md#m-289)**). **Too small a `τ` folds an
+(→ **[M-289](MEASUREMENTS.md#m-289)**). **Too small a `τ` folds an
 analytic benchmark too**: Example 5's reaction `∂F/∂ψ ≈ 14` fails Newton on the
 4-cell mesh at `k = 1` for constant `τ = 0.3` and for `τ₀ = 0.3` alike, which
 is the same local criterion.
@@ -491,8 +488,6 @@ that this is NPC and not a condensation wearing the name.
 Example 5, beside the L2 against the exact solution. Against the condensation,
 measured while MEQ carried both:
 
-→ **[M-16](MEASUREMENTS.md#m-16)** — `k` · NPC local NL its · condense local NL its · L2 vs exact · relative in `ψ`
-
 Same L2 to seven figures, same 4 Newton iterations, ψ agreeing to round-off:
 the two orderings solved the same problem.
 
@@ -500,8 +495,6 @@ the two orderings solved the same problem.
 ONE**, which is what the iteration-count tables everywhere else in this file do
 *not* show and is where the suite's 872 s → 499 s actually came from. Measured
 Measured on two cases where both orderings converge and agree:
-
-→ **[M-17](MEASUREMENTS.md#m-17)** — NPC · CondenseThenLinearise
 
 **4.3× and 3.7× on wall clock at the same or fewer iterations.** So reading the
 parity table as "NPC needs 17 where the condensation needs 11" understates NPC
@@ -511,8 +504,6 @@ non-linear iteration counts in the third column are what NPC deletes.
 **The bordered Newton got simpler and stronger, and this is the real prize.**
 With `ψ` an unknown rather than a function of the trace, two of the three
 bordered quantities stop being finite differences:
-
-→ **[M-18](MEASUREMENTS.md#m-18)** — condensation · **NPC**
 
 and the whole frozen-seed apparatus goes away — `formSystem()` is no longer
 re-called once per accepted step, because there is no element-local non-linear
@@ -524,8 +515,6 @@ the constraint is now satisfied to machine zero:
 — the point of the table is what the NPC port did to the border,
 and re-measuring it under the located-axis constraint would change the variable
 being studied. `ψ_ax − max ψ_h` is that constraint's own residual.
-
-→ **[M-19](MEASUREMENTS.md#m-19)** — `ν` · `A` · `ψ_ax` · `ψ_ax − max ψ_h`, was · now · Newton, was · now
 
 `HighBetaConvergence` went **17 s → 3.3 s**. The printed residual is a different
 quantity — `‖(R, γG)‖` over the full system rather than the trace — so the
@@ -544,8 +533,6 @@ WRONG.** The seven-case version said NPC was *never* better on any case
 measured. It is better on two, and they are the same two corner: well resolved,
 higher order.
 
-→ **[M-20](MEASUREMENTS.md#m-20)** — case · **NPC** · CondenseThenLinearise
-
 **The pattern is resolution, not stiffness.** NPC loses where the mesh is too
 coarse for the source and wins where it is not — `k = 2, n = 24` and
 `k = 3, n = 16` go to NPC. And since an NPC step carries **no element-local
@@ -562,8 +549,6 @@ confusing the two.)
 
 **AND WHEN NPC FAILS IT FAILS CHEAPLY, WHICH IS NOT A SMALL THING.** Same
 barrier case, `k = 1, n = 16`, both reaching the cap of 60:
-
-→ **[M-21](MEASUREMENTS.md#m-21)** — wall clock · element-local non-linear iterations
 
 A factor of 33 in the cost of finding out that neither works. That is exactly
 the uniformity §6 promises, and it holds on an iteration going nowhere as much
@@ -628,8 +613,6 @@ basin. Not a stall, not divergence to NaN — undamped Newton outside its basin.
 `x = [0, 0, 2.771]` — flux and potential zero, trace carrying the Dirichlet
 datum — one full step gives
 
-→ **[M-22](MEASUREMENTS.md#m-22)** — flux · potential · trace
-
 **The flux and trace rows of the NPC residual are LINEAR in `(q, ψ, ψ̂)`** — the
 flux equation and the flux constraint carry no `F` — so a Newton step annihilates
 them *exactly*, to 1e-16 and 1e-13. **All the non-linearity is in the potential
@@ -660,8 +643,6 @@ and `(0, 0)` is the worst place to start.
 **Both failures are cured by the reactive ladder, which is what the driver
 runs**, so nothing in production is affected:
 
-→ **[M-23](MEASUREMENTS.md#m-23)** — NPC, plain · NPC, `PicardThenNewton`
-
 and both are cured by refinement as well, which is the standing reading of these
 sources: *a difficulty measured at one resolution is not a property of the
 problem*.
@@ -669,36 +650,34 @@ problem*.
 ### There is no cheap discriminator, and the obvious one is ANTI-correlated
 
 **Neither the first step's `‖r₁‖/‖r₀‖` nor `‖r₀‖` predicts failure** — the first
-is ANTI-correlated ([M-24](MEASUREMENTS.md#m-24)) and the second measures the
+is ANTI-correlated and the second measures the
 boundary data — so the ladder stays reactive, and no predictive trigger goes in
 without a measurement that separates those fourteen rows.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Predictive solver selection: the killed detectors*
 
 ### Should `PicardThenNewton` simply be the default? No, and cost is the weakest of the three reasons
 
-**No.** It costs 1.4× to 3.1× on everything that already works
-([M-25](MEASUREMENTS.md#m-25)), it does not cover the barrier, and — decisively —
+**No.** It costs 1.4× to 3.1× on everything that already works,
+it does not cover the barrier, and — decisively —
 it silently changes which discrete solution is reported, three routes reaching
 `max ψ_h` **9.4%** apart on an under-resolved mesh ([M-26](MEASUREMENTS.md#m-26);
 a dated reading: its third route, condense-first, is not in MEQ, and its two NPC
 routes read 1.0% apart; no test prints the comparison on the current Picard map,
 M-303);
-`CondenseThenLinearise` is not a cheaper rung either ([M-27](MEASUREMENTS.md#m-27)).
+`CondenseThenLinearise` is not a cheaper rung either.
 So `Globalisation::None` stays the default and the ladder stays reactive.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *`PicardThenNewton` as the default, and `CondenseThenLinearise` as a cheaper rung*
 
 **A corollary for anyone comparing the two orderings**: do it on a *resolved*
 mesh. A disagreement at `k = 2, n = 16` is this, not a defect.
-M-16's comparison ran on Example 5 at `n = 8`, where both converged in 4 steps
-and agreed to 1e-9 — reachable only because the discretisation there has one
+On Example 5 at `n = 8` both converge in 4 steps
+and agree to 1e-9 — reachable only because the discretisation there has one
 solution.
 
 ### KINSOL: the two orderings are exact opposites
 
 Measured over §4.2 at `k = 1, n = 32` and `n = 40`, `k = 2, n = 24`, `k = 3,
 n = 32`:
-
-→ **[M-28](MEASUREMENTS.md#m-28)** — NPC · CondenseThenLinearise
 
 **The wiring is ruled out, and sharply.** Under NPC `KIN_NONE` goes through the
 same `ShiftedResidual`, the same `DarcyNPCOperator` and the same
@@ -744,8 +723,6 @@ zero by another; and nodal interpolation is not what the residual asks for.
 discontinuous so the solve is element-local — one small dense factorisation each.
 
 **Measured, `‖r₀‖` went from 0.67× the cold value to 83×:**
-
-→ **[M-29](MEASUREMENTS.md#m-29)** — cold · warm
 
 **AND IT DOES NOT CHANGE THE ITERATE, WHICH IS THE FINDING RATHER THAN A
 DISAPPOINTMENT.** The whole residual is **affine in `q`** — the flux row, the
@@ -1039,8 +1016,7 @@ not from `constraintLocated`, which the cold reference clears. It exists for the
 mirror, which has no interior extremum (MR-2, `CLAUDE_FLOW.md`). On a tokamak
 pinned at the located axis it is the same equation with the position term held
 exactly, so it is also the control that isolates the located row's dropped
-envelope term: same root, quadratic where `LocatedAxis` is linear
-(→ **[M-259](MEASUREMENTS.md#m-259)**).
+envelope term: same root, quadratic where `LocatedAxis` is linear.
 
 What follows describes `AxisConstraint::NodalMaximum`, which is what the control
 does and is why it is worth having: the largest nodal value differs from the
@@ -1142,8 +1118,6 @@ examples' `ψ_ax` under it are **[M-418](MEASUREMENTS.md#m-418)**. `TODO`,
 `k = 2`, `n = 8`, converged `ψ_ax` against the dimensional estimate
 `√(νA/λ₁)`:
 
-→ **[M-30](MEASUREMENTS.md#m-30)** — `ν` · `A` · `ψ_ax` · ratio to estimate · `max\|∂F/∂ψ\|/λ₁` · Newton
-
 **AND THE `|dF|/λ₁` COLUMN'S TWO `ν = 4` ENTRIES WERE STALE, CORRECTED
  TO 13.35 AND 14.17 FROM 13.14 AND 14.13.** Caught while checking that
 an unrelated change had not perturbed this table: the run at `HEAD` prints 13.35
@@ -1187,8 +1161,6 @@ stopping rule with exactly three quantities zeroed — `c`, `b` and `d − 1` �
 the step in `ψ_ax` reduces to `ψ_ax ← max ψ_h` and the trace step is a Newton
 step that does not know `ψ_ax` is about to move. That is `ψ_ax` outside the
 residual, done as favourably as possible. Measured at `ν = 2`, `A = 1`:
-
-→ **[M-31](MEASUREMENTS.md#m-31)** — residual · iterations
 
 **It does not converge slowly. It does not move.** That is the test the ROADMAP
 asked for when it said the work "needs a test that can *see* the missing terms",
@@ -1359,7 +1331,7 @@ is normalised, and `solveLinearised()`, `linearisedTangent()` and
   linearisation on a solver of its own.
 * **The tangent is refined, as Newton's iterate is.** One back-solve through
   `J` carries `eps κ(J_h) ~ eps/h²`, which in single is 1.6e-04 at `k = 3`
-  where `ψ_h` is at 4e-08 (→ **[M-377](MEASUREMENTS.md#m-377)**).
+  where `ψ_h` is at 4e-08.
   `solveLinearised()` corrects against `r = b − J dx` with `J` **applied** —
   the residual less its source, differenced, plus the source's `dF/dψ` — and
   one pass brings the tangent to the solution's own accuracy; double does not
@@ -1400,8 +1372,6 @@ UNDER-RESOLVED.** The rest of this section is kept because its falsified
 hypotheses are worth not repeating, but its premise is largely wrong. Raw
 Newton, undamped, cold start, iterations to converge over `n = 16, 24, 32, 48`:
 
-→ **[M-34](MEASUREMENTS.md#m-34)** — `k = 1` · `k = 2` · `k = 3`
-
 **§4.2, §4.3 and §4.5 are ordinary problems on a resolved mesh** — 7 to 17
 iterations — and both refinement paths cure them independently: `h`-refinement
 takes §4.2 at `k = 1` from 42 to 9, and `p`-refinement takes `n = 16` from 42 to
@@ -1424,8 +1394,6 @@ whose derivative carries `c₃c₄ ≈ 566`.
 
 That is why refinement is powerless: there is no discretisation error to remove.
 Ratio against `λ₁`, by amplitude:
-
-→ **[M-35](MEASUREMENTS.md#m-35)** — `c₃` · 0 · −2 · −4 · −9 · **−18**
 
 Note the pedestal itself already sits at 7 and converges, so exceeding `λ₁` is
 not by itself fatal; 26 is. **This supersedes an earlier reading of §4.4 as a
@@ -1635,8 +1603,6 @@ Anderson-accelerated Picard walks the iterate into Newton's basin; plain Newton
 takes it from there and supplies the quadratic endgame Picard structurally cannot.
 Measured, with `setInitialGuess()` seeding the ramp on every row:
 
-→ **[M-36](MEASUREMENTS.md#m-36)** — case · Newton alone · Picard · **Newton from Picard**
-
 Three of the four unreachable cases become reachable. §4.3 at `k = 1, h = 0.05`
 is the one to quote: nothing else in the solver touches it **at that
 resolution** — plain Newton fails at 60, a line search fails at 24 having spent
@@ -1658,7 +1624,7 @@ narrower one than "the route for stiff sources".
 **It does not rescue §4.4.** The current hole fails under Picard, under the
 handoff, and at every order and mesh up to `k = 3, n = 48`. Its problem is the
 continuous one — a reaction term past ~26 eigenvalues and a multi-valued
-problem (M-35) — not the iteration, and continuation in `c₃` is what reaches it.
+problem — not the iteration, and continuation in `c₃` is what reaches it.
 
 **Picard's job is not to solve the problem.** §4.5 converges at both orders from
 a Picard state that never met its own tolerance, so stage 1 stopping short is an
@@ -1767,8 +1733,6 @@ against starting `k = 2, 3` coarser than 16.
 Moving the `k = 1` sequence to `{ 48, 96, 192 }` fixes both at once, and the
 rates improve rather than being relaxed to fit:
 
-→ **[M-37](MEASUREMENTS.md#m-37)** — §4.5, `k = 1` · `ψ` · `q`
-
 Design order for `k = 1` is 2, and the corner control caps `q` at about 2.2, so
 the finer sequence sits at design order in `ψ` and at the cap in `q` — which is
 what the study is for. Plain NPC converges at all three points, 12/13/12.
@@ -1776,8 +1740,6 @@ what the study is for. Plain NPC converges at all three points, 12/13/12.
 **522 s**: the 60 wasted iterations at `n = 24` paid for most of `n = 192`.
 
 **And the failure had two distinct characters, which is worth keeping**:
-
-→ **[M-38](MEASUREMENTS.md#m-38)** — `n` · `h`/0.025 · plain NPC
 
 The `n = 32` row is not divergence: the residual descends 7.99e-02 → 2.69e-03 in
 ten steps and then *orbits*, period 4 to a mean relative mismatch of 0.041
@@ -1795,8 +1757,6 @@ Both failing points are reachable: `PicardThenNewton` takes 11 Newton steps at
 **AND THE BASIN FOLLOWS THE FEATURE, NOT THE DOF COUNT.** Marking on `|∂F/∂ψ|`
 at the datum ramp — an a-priori marker using nothing the solve is not given — and
 refining that band once from `n = 24`:
-
-→ **[M-39](MEASUREMENTS.md#m-39)** — trace dofs · plain NPC
 
 Inside the basin on **54%** of uniform `n = 48`'s dofs, and with 21% more than
 the uniform mesh that fails. The band must be generous, though: marking at half
@@ -1817,8 +1777,6 @@ and Newton wanders between them, failing at the cap of 60 in both formats
 ([M-303](MEASUREMENTS.md#m-303)); nothing is entitled to assert that crawl, in
 either direction, and it is open in `TODO`. The case asserts the two independent
 refinement cures:
-
-→ **[M-40](MEASUREMENTS.md#m-40)** — `k = 1, n = 16`
 
 That two independent paths both cure it is what identifies the cause as
 under-resolution. §4.4 is the control: it fails at every order and mesh tried,
@@ -1884,7 +1842,7 @@ nonlinear. NPC, which is **MEQ's default**, differentiates the full
 element-local operation is a linear solve and `GetNumLocalNLIterations()` stays
 at **zero** — asserted, not assumed, by
 `SolverContract::theOrderingNeverIteratesInsideAnElement`, where the
-condensation read 3644/3560/3412 at `k = 1, 2, 3` (M-16).
+condensation read 3644/3560/3412 at `k = 1, 2, 3`.
 
 So the row above is a solver MEQ's code does not reach: condense-first is not
 in MEQ (`GradShafranov.hpp`, *NPC is the only ordering*), though on stiff
@@ -1920,8 +1878,6 @@ The removed GMRES fallback was justified over CG with "the hybridized trace
 system is small but not symmetric positive definite in this sign convention".
 Measured on the **fitted** benchmark that is true as written and misleading:
 
-→ **[M-54](MEASUREMENTS.md#m-54)** — `k` · `n` · nnz/row · rel `\|A_ij − A_ji\|` · Rayleigh quotients, free subspace
-
 **Symmetric to round-off and negative definite** — so on a fitted mesh `−A` is
 SPD and every symmetric method applies. The only positive diagonals are exactly
 the essential trace dofs (64/96/128 of them, all exactly `1.0`), which is
@@ -1937,8 +1893,6 @@ unsymmetric problem.
 
 **On the extension path none of that holds.** Same measurement, same code, a
 curved `Γ`:
-
-→ **[M-55](MEASUREMENTS.md#m-55)** — fitted · extension
 
 The cause is `HDGExtensionIntegrator`, and it is structural rather than a bug.
 Its element matrix is
@@ -2005,8 +1959,6 @@ rebuilt into a fresh object with the same structure alike", and re-analyses
 whenever the check fails. Reuse is a request, never an assumption.
 
 The measurement that motivated it:
-
-→ **[M-56](MEASUREMENTS.md#m-56)** — `n` · symbolic · numeric · backsolve · symbolic share
 
 ### Threading, measured — and the two axes are not the same axis
 
@@ -2120,8 +2072,6 @@ the default, and `I_p` reads 1.03 against **8.95**.
 that settled it before was taken against the option as it then was, and the
 inversion is the whole justification:
 
-→ **[M-57](MEASUREMENTS.md#m-57)** — Serial · **Threaded**
-
 **The bordered Newton is the case that argues hardest FOR the flag**, and the
 reason is structural rather than lucky: it is dominated by residual evaluations
 rather than by assembly, and residuals are what `MultNL()` threading covers. It
@@ -2211,8 +2161,6 @@ MKL runs it sequentially, and `MKL_NUM_THREADS` costs it nothing — while the
 trace solve, which runs on the master thread **outside** any parallel region,
 still takes all of them. Measured on a whole nonlinear solve, `k = 3, n = 16`,
 `OMP_NUM_THREADS=8`:
-
-→ **[M-58](MEASUREMENTS.md#m-58)** — `MKL=1` · `MKL=8`
 
 **1285x between the two modes at `MKL=8`.** The recipe is therefore
 `AssemblyMode::Threaded` + `TraceSolver::Pardiso` + `OMP_NUM_THREADS` and
@@ -2318,8 +2266,7 @@ is not taken with a tolerance.** Three designs meet it:
 
 **Per-element partials are exact across thread counts and not against a serial
 running total**, whose association crossed element boundaries: against that
-the regrouping is 6.9e-15 relative in `ψ` and moves no physical quantity
-(→ **[M-137](MEASUREMENTS.md#m-137)**).
+the regrouping is 6.9e-15 relative in `ψ` and moves no physical quantity.
 
 **The hazards each of these pays, and a new loop pays them too:**
 
@@ -2344,8 +2291,8 @@ the regrouping is 6.9e-15 relative in `ψ` and moves no physical quantity
 OpenMP is asked for in `CMakeLists.txt` and linked `PUBLIC` onto `meq_core`,
 not inherited from MFEM's flags. **Read a profile under
 `OMP_WAIT_POLICY=passive`**, or a serial leg's `cores` column reads high. The
-three are worth `1.16×` on the whole DIII-D run at eight threads
-(→ **[M-137](MEASUREMENTS.md#m-137)**); size anything new against
+three are worth `1.16×` on the whole DIII-D run at eight threads;
+size anything new against
 **[M-172](MEASUREMENTS.md#m-172)**, then **[M-138](MEASUREMENTS.md#m-138)**, in
 seconds rather than shares.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *MEQ's own threading: the routes not taken*
@@ -2774,22 +2721,16 @@ truncated Fourier series that cannot turn one.
 
 → **[M-147](MEASUREMENTS.md#m-147)** — the six, their cost, their agreement
 with `freegs4e` · the rate table · and the cure for
-[M-61](MEASUREMENTS.md#m-61)'s three roots
+the three roots
 
-**THE COMPARISON IS AGAINST [M-60](MEASUREMENTS.md#m-60) AND NOT AGAINST THE
-FREE-BOUNDARY ONE**, which is worth saying because the machines are the same
-and the two are easy to confuse. M-60 IS this comparison — `CLAUDE_FB.md`'s
-fixed-boundary rehearsal — at `psi_n = 0.90`, a `129²` reference and ten
-harmonics, reading 1.5e-04 to 6.8e-03. Moving to 0.95, `257²` and twenty takes
-it to **5.0e-05 to 1.1e-04**, and [M-62](MEASUREMENTS.md#m-62) is the study that
-said where that order would come from: it swept the grid and the harmonic count
-on one machine and named the limiter at each step, the contour, then the fitter,
-then MEQ.
+**THIS IS THE FIXED-BOUNDARY COMPARISON AND NOT THE FREE-BOUNDARY ONE**, which
+is worth saying because the machines are the same and the two are easy to
+confuse. At `psi_n = 0.95`, a `257²` reference and twenty harmonics it reads
+**5.0e-05 to 1.1e-04**; what limits it, in order as the grid and the harmonic
+count rise, is the contour, then the fitter, then MEQ.
 
-**AND THE ROOT SELECTION IS M-61'S AND NOT NEW.** What is new is that
-`Normalised = true` removes the upper root rather than navigating around it, so
-these need no seed; and one sentence of M-61 is qualified — a ramp at 12× the
-axis height *does* reach the physical root, so the branch is reachable and the
+**`Normalised = true` REMOVES THE UPPER ROOT** rather than navigating around
+it, so these need no seed. A ramp at 12× the axis height *does* reach the physical root, so the branch is reachable and the
 selection is **not monotone in the amplitude**. `CLAUDE_FB.md`, *Root selection
 is the finding, not the agreement*, carries both.
 

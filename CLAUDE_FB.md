@@ -35,7 +35,7 @@ file itself does not: present tense, no "used to", no dated "now fixed".
 | **FB-3** | `ψ_bnd` as an unknown: `setNormalisation( ψ_ax, ψ_bnd )` and the second border row | `NormalisedSource`, `GradShafranovSolver::setBoundaryFluxPoint()`, `[boundary.limiter] R, Z`; `HighBetaConvergence`; *`ψ_bnd`: settable, an unknown* below |
 | **FB-4** | The moving plasma support. Answered rather than built: the order is capped by the profile's edge order `j`, `k+2` exactly when `k ≤ j`, no cut rule, and `j ≥ 1` a precondition | `[source] ConfineToPlasma`; `tests/convergence/PlasmaEdgeConvergence.cpp`, `tests/analytic/PlasmaEdge.hpp`; *The plasma edge caps the order* and *At `j = 0`* below |
 | **FB-5** | The augmented Newton as one bordered solve over the `N` exterior coefficients, `ψ_ax` and `ψ_bnd`, and adaptivity through it with `η₆` | `GradShafranovSolver::setExteriorCoupling()`, `solveWithNormalisation()`, `ResidualEstimator::setExteriorCoupling()`, `[boundary.exterior]`; *FB-5* below |
-| **FB-6** | Agreement with `freegs4e`'s limited tokamak, a different algorithm on the same machine; the limiter constrained at the point asked (`ExactPoint`) and found on a meshed surface (`LocatedContact`) | `examples/limited-tokamak.toml`, `examples/limiter-halfdisc.toml`, `DriverAcceptance::theDriverSolvesALimitedTokamak`, `tests/convergence/LimiterCurve.cpp`, `tools/freegs4e-benchmark/`; *FB-6 is beaten* below, → [M-02](MEASUREMENTS.md#m-02), [M-08](MEASUREMENTS.md#m-08) |
+| **FB-6** | Agreement with `freegs4e`'s limited tokamak, a different algorithm on the same machine; the limiter constrained at the point asked (`ExactPoint`) and found on a meshed surface (`LocatedContact`) | `examples/limited-tokamak.toml`, `examples/limiter-halfdisc.toml`, `DriverAcceptance::theDriverSolvesALimitedTokamak`, `tests/convergence/LimiterCurve.cpp`, `tools/freegs4e-benchmark/`; *FB-6 is beaten* below, → [M-02](MEASUREMENTS.md#m-02) |
 | **FB-7** | Conductors outside `Γ`, through the coupling rather than the mesh: `ψ = ψ_coil + ψ̃`, no new unknowns; and `meq::CurrentFilament` | `meq::ExteriorCoilSet`, `GradShafranovSolver::setExteriorConductors()`, `CoilSet::gradPsi`; `FreeBoundaryCoupling.cpp`; *FB-7* below |
 | **FB-R** | Whether the two discrete equilibria the initial `ψ_bnd` selects merge under refinement: they do not | `GradShafranovSolver::setBoundaryFluxInitial()`, `tests/convergence/DivertedMachine.hpp`; → [M-132](MEASUREMENTS.md#m-132); the rest is in `TODO` |
 | **FB-S** | Whether an X-point on the plasma edge costs the approximation order: it does not | `PlasmaEdgeConvergence::anXPointOnThePlasmaEdgeCostsTheApproximationNothing`; *An X-point on that edge* below, → [M-133](MEASUREMENTS.md#m-133) |
@@ -98,7 +98,7 @@ every filament and solenoid with a `freegs4e.shaped_coil.ShapedCoil` on
 diverted DIII-D comparison it is worth **5.0× in relative `L2` and 7.2× in
 `L∞`**, and **about 2× on the nodes outside the conductors as well**, which is
 the part this section did not predict: the `( w/d )²` correction does not stop
-at the conductor's edge. → **[M-96](MEASUREMENTS.md#m-96)**.
+at the conductor's edge.
 
 **AND THE FIRST DIRECTION IS NOW MEASURED TOO, SO THE 2 × 2 — FILAMENT AND
 SHAPED, ON EACH SIDE — IS COMPLETE.** The conductor split (*Conductors out of
@@ -132,7 +132,6 @@ plasma-support sweep 0** — 114 Newton steps ending at a `psi_ax` 9.8% from the
 answer and an X-point 2.7e-02 m from it, all of it superseded the moment the
 support is re-decided. The eleven Newton steps that produce the answer cost
 **7.69 s** against `freegs4e`'s **3.14 s**, which is 2.4× rather than 19.8×.
-→ **[M-159](MEASUREMENTS.md#m-159)**.
 
 **THE COST IS NOT WHERE A FINITE-ELEMENT CODE IS SUPPOSED TO BE EXPENSIVE.**
 `gradient + trace factorisation + backsolve + NPC` is **15.9%** of the solve.
@@ -208,7 +207,7 @@ F3A, so the MEQ side is regenerated from the shaped `.npz` rather than reused.
 **AND PUTTING `Γ` BETWEEN THE PLASMA AND THE COILS, WHICH WOULD HAVE MADE THE
 CONDUCTOR MODEL MOOT BY MAKING EVERY COIL EXTERIOR, IS IMPOSSIBLE ON ALL SEVEN**
 — measured, not argued: the margin is negative at every centre on every machine,
-−0.26 m at best. → **[M-95](MEASUREMENTS.md#m-95)**.
+−0.26 m at best.
 
 **AND IT IS A REGRESSION, NOT AN ANECDOTE.**
 `DriverAcceptance::theDriverSolvesALimitedTokamak` drives the whole thing from
@@ -298,8 +297,6 @@ source term never reaches the Jacobian at all — the published table is
 **bit-identical** across the repair, which is the proof that nothing else moved.
 
 **WHAT IT COST, MEASURED FOUR WAYS.**
-
-→ **[M-03](MEASUREMENTS.md#m-03)** — the Newton direction against its own linearised system
 
 So the right-hand side told the current row to **reduce** the current when it was
 10% short, and no damping was a descent direction. The line search then sat at
@@ -496,8 +493,6 @@ T_m( x, a ) = ( transmission integral of x )_m + blockEntry( m ) a_m = 0
 
 with `psi_ax` and `psi_bnd` beside it. Measured on FB-1b's half-disc at `k = 2`:
 
-→ **[M-04](MEASUREMENTS.md#m-04)** — `n` · `\|a − exact\|` · `\|a − superposition\|` · Newton
-
 converging at **3.32** against FB-1b's 3.30. **Two entirely different routes to
 the same coefficients** — `N + 1` factorisations and a dense assembly against one
 factorisation and `N + 2` backsolves — agreeing at round-off. And **one Newton
@@ -564,8 +559,6 @@ boundary unresolved.
 
 **MEASURED, THE SAME LOOP RUN BOTH WAYS**, the only difference being one call:
 
-→ **[M-05](MEASUREMENTS.md#m-05)** — cycle · `Γ_h` faces, off · `\|a − exact\|`, off · `Γ_h` faces, **on** · `\|a − exact\|`, **on** · `η₆`
-
 **8.6× on the boundary functional against a control that does not move at all**,
 and `η₆` falls with it.
 `theBoundaryIndicatorRefinesGammaHAndMovesTheCoefficients` is that table, and the
@@ -601,8 +594,6 @@ was a **non-adaptive single solve**, so nothing could see it.
 **IT DID NOT BIAS `η₅`, IT MADE IT DIVERGE.** `η₅²` carries an `h_e⁻¹` weight, so
 an `O(1)` per-face mismatch contributes one copy of its square **per face** and
 the term grows as `√(faces)`. Measured under near-uniform refinement:
-
-→ **[M-06](MEASUREMENTS.md#m-06)** — `Γ_h` faces · 71 · 142 · 282 · 570
 
 and the arc-length RMS of the omitted datum over `Γ` is **3.464e-02** against
 `η₅/√faces` settling at **3.681e-02** — agreeing to **6%**. The accounting closes:
@@ -916,8 +907,6 @@ converges. Making that conversion one line would make the mistake one line.
 
 **WHAT IS MEASURED**, `tests/convergence/FreeBoundaryCoupling.cpp`:
 
-→ **[M-07](MEASUREMENTS.md#m-07)** — the datum given, `ψ` against `ψ_coil`
-
 **AND THE LAST ROW IS THE INTERIOR ROUTE USED AS A CONTROL ON THE EXTERIOR ONE,
 WHICH NOTHING HAD DONE.** A conductor is at a fixed position, so it is inside `Ω`
 or outside `Γ` and never both — the comparison needs a **second geometry**, and
@@ -1014,8 +1003,6 @@ plateau **0.025 m** wide, 7% of the minor radius, same 11 Newton steps, same
 **AND IT IS WHY THE SHIPPED FIXTURE APPEARED TO CONVERGE, WHICH IS THE PART
 WORTH KEEPING.** Uniform refinement of the shipped mesh, `ψ_ax` at
 1601 / 6527 / 26375 elements:
-
-→ **[M-08](MEASUREMENTS.md#m-08)** — order · limit · vs the 129² reference
 
 **The control converges beautifully, at order 2.89, to the wrong number**,
 because this fixture's limiter happens to sit within 1e-4 of a dof, so snapping
@@ -1317,8 +1304,6 @@ there jumps from zero to its edge value, so the element integral jumps by
 sampling the integral at ever finer intervals — the largest step between
 neighbouring samples, as the interval is quartered:
 
-→ **[M-11](MEASUREMENTS.md#m-11)** — 401 samples · 801 · 1601
-
 **The plain rule's step does not shrink**, which is what distinguishes a jump
 from a steep slope; the composite's does. At 3.4% of the integral's own scale
 that is not a small perturbation, and Newton is chasing a root of a
@@ -1428,8 +1413,6 @@ converges is measuring a geometry rather than an instrument"**.
 fixed `h` separates them, because no quadrature recovers coverage that is not
 there. Upstream made that point and MEQ reproduced it on its own circle — at
 `n = 12`, cone on:
-
-→ **[M-12](MEASUREMENTS.md#m-12)** — q8 · q12 · q20 · q40 · q80
 
 and **5.40e-10 is the cone-off floor**. So **coverage is exact with the cone and
 without it**. What the cone costs is the *smoothness* of `ξ ↦ a(x(ξ))`: it drives
@@ -1607,8 +1590,6 @@ Cerfon–Freidberg constraints at `( 0.699700, −1.716000 )`, so it can be meas
 against a closed form with no free boundary, no normalisation and no coupling —
 the same shape as FB-A, which is the argument that made FB-A the best-value
 stage of the campaign.
-
-→ **[M-72](MEASUREMENTS.md#m-72)** — the position sweep · **[M-73](MEASUREMENTS.md#m-73)** — the reference check and the audit
 
 **NOTHING IS SEEDED, AND THAT IS THE PART WORTH KNOWING.** `findAxis()` and
 `tryFindAxisFrom()` cannot reach a saddle by construction — both filter on
@@ -1904,8 +1885,8 @@ border unknown. The targets are rows:
 From a file, `Free` and `[inverse]` reach it through `meq::poseInverse()`, the
 one translation the driver and the tests share.
 `INVERSE-AND-RECONSTRUCTION-PLAN.md` is the design, and
-[M-250](MEASUREMENTS.md#m-250), [M-251](MEASUREMENTS.md#m-251) and
-[M-252](MEASUREMENTS.md#m-252) are the measurements.
+[M-250](MEASUREMENTS.md#m-250) and [M-252](MEASUREMENTS.md#m-252) are the
+measurements.
 
 **THE COLUMN IS CONSTANT AND THE CORNER AGAINST IT IS ZERO, SO A FREE CURRENT
 COSTS ONE BACKSOLVE A STEP.** On the meshed route a coil enters the residual
@@ -2030,8 +2011,6 @@ itself `ψ_h` climbs from the cut mesh's cap of `min( k+1, j+1.5 )` — **1.5 at
 `ψ*`'s spread over the three rungs falls from 1.11 / 2.04 / 2.18 on the cut mesh
 to **0.07 / 0.18 / 0.29** on the uncut one.
 
-→ **[M-74](MEASUREMENTS.md#m-74)** — the rate against `j`, both routes, against the cut mesh · **[M-75](MEASUREMENTS.md#m-75)** — the fitted-rectangle control
-
 **WHAT IS NOT TRUE IS THAT THE PLAN'S OWN MACHINERY CASHES IT, AND THE EXPERIMENT
 THAT SAYS SO IS FREE.** Each row is run twice — with `λ` on `Γ_{p,h}`, where it is
 the exact trace and the problem is consistent, and with `λ` on `Γ_p`, transferred,
@@ -2054,8 +2033,6 @@ the transferred `L2(ψ)` is 3.39e-07 at `n = 16` and **5.89e-07 at `n = 24`**, w
 changing the sixth figure. **The corner sharpens the fragility rather than causing
 it.** A per-pair rate is not assertable on the transferred route, which is why
 PE-0's pairwise tier asserts that the error FALLS.
-
-→ **[M-76](MEASUREMENTS.md#m-76)** — the non-monotone transferred sequence
 
 **AND THE `j = 2, k = 3` ANOMALY IS THE STAIRCASE.**
 `theCutCapsTheOrderBeforeAnyMethodIsChosen`'s uncut column falls, 4.67 then 4.50,
@@ -2208,12 +2185,10 @@ measured to cost a shipped machine case its convergence
 (→ **[M-360](MEASUREMENTS.md#m-360)**). But a table that STOPS
 at `Ψ = 0` does not describe the same source as one that continues: past the
 end it reads MEQ's taper, not the profile, and the driver warns when a solution
-does. Under a clamp past the knots, which M-32 was measured with, the table
+does. Under a clamp past the knots the table
 switched `F` off outside the plasma while leaving `∂F/∂ψ` discontinuous there, a
 moving support imposed by the *table* rather than by the solver. Three spellings
 of one configuration, all of which parse:
-
-→ **[M-32](MEASUREMENTS.md#m-32)** — table over `[0, 1]`
 
 The third is a **different branch** — four times the axis flux on the same
 profiles — not a better answer.
@@ -2373,8 +2348,6 @@ A 2×2 factorial on that fixture, one variable at a time:
 
 `k = 2`, 1333 elements, limiter `R = 1.15`:
 
-→ **[M-43](MEASUREMENTS.md#m-43)** — limiter · `gg′` · `ψ_bnd` · `Ψ_axis` · `F( 0, z )` · verdict
-
 **THE TWO LIMITER ROWS MOVE AND THE RADIUS WITH THEM**, from
 9.21e-03 and 2.13e-02 at `R = 1.20`: `ψ_bnd` stopped being snapped to the
 nearest potential dof, and an `O( h )` change in `ψ_bnd` is enough on this
@@ -2434,8 +2407,6 @@ repair is to give it the physics it is missing rather than to relax anything.
 **THREE THINGS WERE MISSING AND ALL THREE ARE NECESSARY**, measured
 one at a time on the same fixture:
 
-→ **[M-44](MEASUREMENTS.md#m-44)** — removed · what happens
-
 **AND THE COIL CURRENT IS DERIVED RATHER THAN TUNED** — consistent inputs
 rather than continuation, applied: Shafranov's `B_v = μ₀I_p/(4πR)·[ln(8R/a) + β_p + l_i/2 − 3/2]` says what
 field a given `I_p` needs, and the current delivering it is measured **from the
@@ -2450,8 +2421,6 @@ plasma of a different size. Measured, that is not a small inconsistency: half th
 NEGATIVE and the "axis" at `( 0.071, 1.488 )`, which is on `Γ`. Shafranov's
 formula takes `a`, so it is given `a = R_limiter − R₀`. `k = 2`, 1333 elements,
 four exterior modes:
-
-→ **[M-45](MEASUREMENTS.md#m-45)** — limiter · coil `μ₀I` · coils · Newton · `ψ_ax` · `ψ_bnd` · `\|F\|` on `R = 0` · `ψ_ax` attained at · `Ψ` at the O-point
 
 **FIVE HEALTHY RADII WHERE THERE WERE THREE**, `ψ_ax` attained at
 `R = 0.78`–`0.85` where the old fixture attained it at `R = 0.00000`, the
@@ -2594,8 +2563,6 @@ a different verdict — and lands **1.737e-02** from its reference. The level-se
 reading is kept and REPORTED as a warning, because a run where the two disagree
 is one where the fill is the only thing between the load and a `1/R` pole.
 
-→ **[M-109](MEASUREMENTS.md#m-109)**
-
 **AND freegs4e IS NOT USING A WALL ON THAT MACHINE AT ALL**, which is the last
 nail in the version of this paragraph that blamed one: `C_mast_spherical.npz`
 carries **zero** wall points, so `mask_inside_limiter` is `None` and nothing
@@ -2635,9 +2602,6 @@ needs, since the outer region's centroid can land inside a convex vessel.
 `[mesh.generate] Vessel` is the key, and `meq --mesh-command` emits it at full
 precision beside the conductors.
 
-→ **[M-110](MEASUREMENTS.md#m-110)** — the whole path · what it excludes · what
-it leaves alone
-
 **INERT WHERE IT SHOULD BE, AND THAT IS THE PROPERTY THAT WAS MEASURED.** On
 machine A with its real vessel, 1373 of 2105 elements are excluded and `psi_ax`
 comes out **identical to every printed digit** to the same run with the
@@ -2652,7 +2616,7 @@ behind its own wall.
 vessel-fragmented mesh fails in the bordered Newton from the shipped `PsiAxis`
 — **and so does the same mesh with the exclusion removed**, which is what says
 it is the mesh and not the feature; regenerating without the vessel converges.
-From `PsiAxis` = 5.0e-02, the same basin by M-107, the vessel mesh converges at
+From `PsiAxis` = 5.0e-02, in the same basin, the vessel mesh converges at
 1.917e-03 against the committed mesh's 2.762e-03. That machine sits near a fold
 with two roots, and a three per cent change in the mesh is what such a case is
 fragile to.
@@ -2708,7 +2672,7 @@ Psi is far from 1. → **[M-313](MEASUREMENTS.md#m-313)**.
 
 **NOT ONE OF THE SIX COLD `exit 2` CASES HAS A NON-FINITE DIRECTION, AND THEY
 ARE THREE DISTINCT FAILURES** → **[M-117](MEASUREMENTS.md#m-117)**: neither
-`PicardSweeps` ([M-116](MEASUREMENTS.md#m-116)), a merit weight transferred
+`PicardSweeps`, a merit weight transferred
 between machines, nor step-length management repairs them, and E's defect is
 root selection.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Globalisation, and a transferable merit weight, as the repair for the cold failures*; *PicardSweeps and BorderedPicardThenNewton*
@@ -2787,8 +2751,7 @@ every agreement assertion perfectly.
 
 What changes is the iteration matrix, `I - M^-1 J = M^-1 diag( K, 0 )` with `K`
 the reaction, so convergence is linear at a rate set by the reaction against the
-elliptic operator. M-36 already records which side of that trade this is: **a
-robustness route, not a faster one.**
+elliptic operator. That makes it **a robustness route, not a faster one.**
 
 **WHAT IT WAS EXPECTED TO BE WORTH WAS WRITTEN DOWN BEFORE THE MEASUREMENT, AND
 THE MEASUREMENT FALSIFIED IT.** The prediction: the fixed point does not move, so
@@ -2801,7 +2764,7 @@ B's label was itself wrong: its fatal step's every trial carries the null out
 of the mesh, an excursion ([M-253](MEASUREMENTS.md#m-253)).
 
 **IT CLOSES NONE OF THE SIX, AND THE ONE CASE IT HELPS IS NOT ONE OF THE TWO THE
-ARGUMENT LEANED ON.** → **[M-119](MEASUREMENTS.md#m-119)**. B and B-shaped are
+ARGUMENT LEANED ON.** B and B-shaped are
 made *worse*, and both arms there plateau at about half the initial residual and
 wander — which is neither a fatal step nor anything a linearisation reaches.
 Four of six reach a worse minimum than plain Newton, E's residual growing 6.7×
@@ -2874,7 +2837,7 @@ the round-off stop in both formats: the term still costs `FreeBoundaryCoupling`
 its `R = 1.18` limiter radius and reddens `XPointBorder`, and still wins on the
 single-border fixed-boundary located axis — `HighBetaConvergence`'s `nu = 4`
 rows from 10, 9, 8 Newton steps to 6, 7, 7 in double, `PrescribedAxisPoint`'s
-located `n = 8` from 12 to 6 → **[M-311b](MEASUREMENTS.md#m-311b)**.
+located `n = 8` from 12 to 6.
 
 ## The geometry: meshing a half-disc that reaches the axis
 
@@ -3097,8 +3060,8 @@ to read first.*
 **SEVEN OTHER CAUSES WERE ELIMINATED FIRST, ON MACHINE A, AND THE RULE IS WHAT
 SURVIVED.** MEQ's own `h` and `p` refinement (converged, 8.056e-02 across a 4x
 element refinement and a degree change); `freegs4e`'s grid (converged —
-`psi_axis` moves 1.1e-05 relative from 129^2 to 513^2, so M-88's first-order
-reading does not apply to this quantity on this case); the conductor model
+`psi_axis` moves 1.1e-05 relative from 129^2 to 513^2, so the reference's
+first-order floor does not apply to this quantity on this case); the conductor model
 (both arms, above); the exterior mode truncation (converged by `Modes = 20`);
 the `ff'` amplitude (a +-1.7e-02 change moves `psi_ax` by only -+2.9e-03, so
 closing 2.6e-02 would need 15 per cent); **the profile conversion entirely** —
@@ -3116,10 +3079,8 @@ the reference's own converged currents, and difference THAT against MEQ.
 `tools/freegs4e-benchmark/forward.py` is that run, and it reproduces the
 inverse reference on machine A to **6.3e-08**.
 
-**AND THE MODE MISMATCH IS NOT WHAT THE PER-MACHINE DISAGREEMENT IS. MEASURED,
-AND THIS FILE SAID OTHERWISE FOR HALF A DAY.** The sentence that stood here
-told a reader to treat M-87, M-96 and M-103's accuracy columns as "an upper
-bound carrying an unmeasured mode mismatch". It is measured now, on A:
+**AND THE MODE MISMATCH IS NOT WHAT THE PER-MACHINE DISAGREEMENT IS.** Measured
+on A:
 
 | | `psi_axis` |
 |---|---|
@@ -3164,8 +3125,7 @@ the source arithmetic itself, since MEQ's tables, span, scale and `mu0`
 reassembled from the written field reproduce MEQ's own reported `I_p` to
 **2.3e-06**.
 
-**AND THE 2.46e-02 ITSELF IS CONDITIONAL — READ M-107 BEFORE ANY OF WHAT
-FOLLOWS.** That number was taken on a configuration whose `[source] PsiAxis` had
+**AND THE 2.46e-02 ITSELF IS CONDITIONAL.** That number was taken on a configuration whose `[source] PsiAxis` had
 been set to the reference's own `psi_axis` while chasing something else, and
 `PsiAxis` is a STARTING VALUE that selects which of two roots is reported. From
 the SHIPPED value — the cold guess's peak — the same machine, the byte-identical
@@ -3182,9 +3142,6 @@ which is exactly the amplitude the tables were built at — and MEQ lands
 **1.49e-03** from the reference in `psi_ax` at `k = 3`, 3.9e-04 in `psi_bnd` and
 **3.6e-04 m** in the X-point, improving from `k = 2` to `k = 3` where the
 constrained arm does not improve at all.
-
-→ **[M-105](MEASUREMENTS.md#m-105)** — the two arms at two resolutions ·
-`I_p( λ )` and its maximum · what asking for less current does
 
 **THE MECHANISM IS A FOLD AND IT IS PHYSICS.** `I_p( λ )` on this machine PEAKS
 at 2.0013e+05 A near λ = 0.967, because raising the profile amplitude raises the
@@ -3224,9 +3181,6 @@ the amplitude separates the answers with nothing in between: every row with
 and both E rows at 0.4142 are **2.2e-01 to 6.9e-01** out. The axis guard
 independently refuses both B rows, so two screens that share no reasoning agree.
 
-→ **[M-106](MEASUREMENTS.md#m-106)** — the set, both arms, one seed each ·
-→ **[M-107](MEASUREMENTS.md#m-107)** — which root `PsiAxis` selects
-
 **THE COLD START IS THE LARGER HALF OF M-103.** Seven of its rows exit 2 with no
 finite damped step; most of those converge once the seed is the reference's own
 reconstruction, with nothing in the solver changed. **And the seed's RESOLUTION
@@ -3248,9 +3202,6 @@ every twenty: `Zaxis` −1.55e-04 → −0.555 while `Raxis` moves 1.4e-05 m, wi
 it is a rigid vertical displacement. Machine A, run identically, reports a
 `Zaxis` span of **0.000000**.
 
-→ **[M-104](MEASUREMENTS.md#m-104)** — the trace · the gain scan · the whole
-set pinned
-
 **AND ONE SCALAR OF FEEDBACK COSTING LESS THAN A MILLIAMP FIXES IT**, which is
 what gives the standing rule a forward reference to compare against at all. One
 antisymmetric current combination driven by the axis's own height — no flux
@@ -3270,12 +3221,9 @@ determination rather than a constraint — `freegs4e` does the same thing throug
 MAST-U rebuild 24 and 26 conductors against 20 and 14 circuits, because
 solenoids expand into windings in the `.npz` and a per-row rebuild is not
 `freegs4e`'s `Solenoid`. Their flux is wrong before any iteration — 50× the
-field range on TCV — and M-96 already names those as the solenoid-carrying
-machines. **On TCV part of that was the table itself**: `conductors.flatten()`
+field range on TCV — and those are the solenoid-carrying machines. **On TCV part of that was the table itself**: `conductors.flatten()`
 counted the current of a solenoid inside a circuit twice, so the `.npz`, the
-TOML and its guess all carried TCV's solenoid at 220× its current →
-[M-246](MEASUREMENTS.md#m-246).
-
+TOML and its guess all carried TCV's solenoid at 220× its current.
 
 **`tools/freegs4e-benchmark/`.** The first check of MEQ against a
 code that shares the equation and essentially no code — `../../freegs4e`, a FreeGS
@@ -3292,8 +3240,6 @@ self-consistent tree cannot find that class of error at all.
 
 **Seven configurations, each seeded from its own reference:**
 
-→ **[M-60](MEASUREMENTS.md#m-60)** — case · machine · rel `L2` · rel `L∞`
-
 over ~11,000 nodes per case, aspect ratios 1.4–3.4, elongations 1.3–2.1, one
 case with `gg' < 0` throughout.
 
@@ -3305,8 +3251,6 @@ reproduce the field inside.
 **ROOT SELECTION IS THE FINDING, NOT THE AGREEMENT.** The fixed-boundary problem
 with `p'` and `gg'` given as functions of `ψ` has **more than one solution**. On
 case A, three:
-
-→ **[M-61](MEASUREMENTS.md#m-61)** — start · `max ψ` · vs reference
 
 The physical one lies **between** the two a ramp reaches, and no amplitude finds
 it — the sweep steps from the lower root to the upper between 0.1 and 0.2. That
@@ -3336,8 +3280,7 @@ solution. `[source] Normalised = true` confines `Ψ` to `[0, 1]` by the
 constraint `ψ_ax = max ψ`, the profile is never evaluated off its own table, and
 the region that root lived in does not exist. `examples/fixed-*.toml` are six
 machines on exactly this footing — `ψ_n = 0.95`, a `257²` reference, twenty
-harmonics — agreeing with `freegs4e` to **1.1e-04 worst case** against M-60's
-6.8e-03, and each converging from its own ramp with no seed at all.
+harmonics — agreeing with `freegs4e` to **1.1e-04 worst case**, and each converging from its own ramp with no seed at all.
 
 **ONE SENTENCE ABOVE IS QUALIFIED BY THAT SWEEP AND THE QUALIFICATION MATTERS
 MORE THAN THE CURE.** *"no amplitude finds it"* is true of the amplitudes
@@ -3403,8 +3346,6 @@ route, which is a second reason to want pyMFEM.
 the refinement to 513² and then chasing what was left is a sequence in which
 **each step's diagnosis was the previous step's mistake**:
 
-→ **[M-62](MEASUREMENTS.md#m-62)** — changed · MXH fit · MEQ rel `L2` · limited by
-
 The fit stopping at 513² identified **the fitter** rather than the contour — the
 opposite of what this file and `tools/README.md` said, and they were right *at
 129²*, where ten harmonics happen to reach the contour's own limit. Raising the
@@ -3429,8 +3370,6 @@ removes it.**
  This file has said since it was written that MEQ saturates the
 benchmark and that the next work is to refine the reference. Now measured, on
 case A, by refining the reference grid and rerunning MEQ unchanged:
-
-→ **[M-63](MEASUREMENTS.md#m-63)** — reference · MXH shape fit · MEQ rel `L2` · rel `L∞`
 
 **MEQ's error tracks the shape fit.** The LCFS handed to MEQ is a fit to a
 contour extracted from the reference's grid; the contour improves like `h`, and
@@ -3603,8 +3542,6 @@ FREE-boundary equilibrium — coil Green's functions, X-point finding, a control
 system, 23–103 Picard steps — while MEQ solves the FIXED-boundary problem inside
 a surface it is handed, in C++ against Python. Case A, `MKL=1`, `OMP=1`:
 
-→ **[M-64](MEASUREMENTS.md#m-64)** — `k` · refine · elements · dofs · dofs/ref pt · wall · rel L2
-
 against freegs4e's own 84.7 s at 129² = 16,641 grid points.
 
 **High order is worth about 5x in unknowns**: `k = 3` on 397 elements reaches
@@ -3643,8 +3580,6 @@ than guessed, which is what makes them consistent input for both codes.
 
 **IT IS NOT CONVERGED AT 129², AND THE DIVERTED CASES ARE.**
 
-→ **[M-65](MEASUREMENTS.md#m-65)** — grid · `ψ_ax` · `ψ_bnd`
-
 Successive differences fall by **4.98** each time — order ≈ 2.3 — and Richardson
 gives `ψ_ax ≈ 9.3014e-02`, `ψ_bnd ≈ 2.6158e-02`, against which **129² is 2.0%
 and 6.3% out**. A **limited** boundary is a maximum over the limiter ring, a
@@ -3655,8 +3590,6 @@ by interpolation — so it converges more slowly in the grid. Use the 513² run.
 with the exact boundary condition cached — `tools/freegs4e-benchmark/ref-n513/`,
 with `baseline.json` the machine-readable record and `baseline.py` the
 regenerator. The whole nested ladder, each rung seeded from the one below:
-
-→ **[M-66](MEASUREMENTS.md#m-66)** — `n` · points · `ψ_ax` · Picard · wall · peak RSS
 
 **72.75 s, of which 37.4 s is building the 4.02 GB matrix once** — against
 *hours* for the shipped loop and 230 s for von Hagenow, so the cache is **3×
@@ -3785,11 +3718,6 @@ ERROR**, because `buildMirrorMaps()` runs inside the bordered Newton driver and
 not in `prepare()`: the refusal otherwise arrives after the mesh, the spaces,
 the assembly and the guess — measured, past 150 s on MAST-U at `k = 2`. Where
 the file also says how the mesh is made, MEQ knows the answer at parse time.
-
-→ **[M-125](MEASUREMENTS.md#m-125)** — the projection as the identity, in every
-block · the mesh · the two defects the acceptance case found —
-and **[M-127](MEASUREMENTS.md#m-127)** — the symmetric mesher, its exactness
-and its refusals
 
 **AND `MakeCartesian2D`'s TRIANGLES ARE NOT A SYMMETRIC MESH EITHER**: it splits
 every cell along one diagonal, so a box symmetric in `z` has a triangulation
@@ -4016,7 +3944,6 @@ in sign **between the two entries of one vector** — which is why
 `CriticalPointFinder::totalFlux` above keeps its bool and `totalPotential`, the
 scalar sibling, needs no guard at all. **The two seams differ by the parity of
 what they evaluate, not by how carefully each was written.**
-→ **[M-156](MEASUREMENTS.md#m-156)**.
 
 ## Conductors out of the mesh: the split
 
@@ -4037,12 +3964,12 @@ is the maintainer's half: the stages, and what building them found.
 | **CS-1b** | rectangles in the same class, `add( Coil const & )` beside `add( CurrentFilament const & )`, summed through `meq::CoilSet` with its quadrature order forwarded. `coincides()` stays filament-only, a contract: a rectangle is finite everywhere |
 | **CS-2** | `GradShafranovSolver::setConductorField()` on a fixed boundary: the datum becomes `g − psi_c` (`RemainderDatumCoefficient`), the source and its Jacobian take the total through `SourceIntegrator::setConductorField()`, and the mesh-point refusal is walked at setup. Acceptance an identity, `tests/convergence/ConductorSubtraction.cpp` |
 | **CS-3** | the split under the exterior DtN: `prepare()` transfers `g − psi_c`, `transmissionConstraint()` adds the subtracted conductors' moment, the estimator's `η₆` adds `q_c`, and `ConductorField::containment()` refuses a conductor not strictly inside `Γ`. `theSplitReachesTheExteriorCoupling` → **[M-143](MEASUREMENTS.md#m-143)** |
-| **CS-4** | every consumer of `psi` reads the total: `meq::PotentialView`/`FluxVectorView` (`src/meq/FieldViews.hpp`), the critical-point finder, the support fill, `peakAt`, the limiter and X-point borders, the plasma-current border, the `.nc` grid, and `meq::ContourTracer` through its one seam → **[M-146](MEASUREMENTS.md#m-146)**, **[M-154](MEASUREMENTS.md#m-154)** |
+| **CS-4** | every consumer of `psi` reads the total: `meq::PotentialView`/`FluxVectorView` (`src/meq/FieldViews.hpp`), the critical-point finder, the support fill, `peakAt`, the limiter and X-point borders, the plasma-current border, the `.nc` grid, and `meq::ContourTracer` through its one seam, **[M-154](MEASUREMENTS.md#m-154)** |
 | **CS-5** | the conductor quadrature against MEQ's own expensive reference, not `freegs4e`: `theConductorQuadratureIsBoundedByAnExpensiveReference` and `theSolvedSplitIsInsensitiveToTheConductorQuadrature` → **[M-149](MEASUREMENTS.md#m-149)** |
 | **CS-6** | the `.nc` as the self-describing restart: every coefficient, the spaces, `content`, the conductor table and `mu0` beside the rasterization; `<stem>_psi_total.gf` under a split. `theRestartFileSaysWhatItHoldsAndWhatItIsARemainderFrom` → **[M-150](MEASUREMENTS.md#m-150)** |
 | **CS-T** | `[conductors] Model` — `"meshed"` (default), `"subtracted"`, `"filament"` — and `QuadratureOrder`; the driver drops its `meq::CoilSet` under a split. `ConfigTests`' `the_conductor_model_decides_how_the_coils_enter`, and `DriverAcceptance`'s `theDriverTakesTheConductorsOutOfTheMesh` for the double count → **[M-144](MEASUREMENTS.md#m-144)**, **[M-145](MEASUREMENTS.md#m-145)** |
 | **CS-M** | the mesh gets smaller: `meq --mesh-command` emits no `--coil` under a subtracting model, and `[mesh.generate] CoilSize` is refused beside one (`coil_size_is_refused_beside_a_subtracting_conductor_model`) → **[M-148](MEASUREMENTS.md#m-148)** |
-| **CS-C** | `psi_c` and `q_c` on disk, `src/meq/ConductorStore.hpp`, as the `psi_coil` group of the `.nc` and `[conductors] CacheFile`; `[conductors] InterpolatedFlux` for the warm critical-point search. `ConductorStoreTests`, `theConductorCacheSurvivesAFileBitForBit` → **[M-170](MEASUREMENTS.md#m-170)**, **[M-171](MEASUREMENTS.md#m-171)** |
+| **CS-C** | `psi_c` and `q_c` on disk, `src/meq/ConductorStore.hpp`, as the `psi_coil` group of the `.nc` and `[conductors] CacheFile`; `[conductors] InterpolatedFlux` for the warm critical-point search. `ConductorStoreTests`, `theConductorCacheSurvivesAFileBitForBit`, **[M-171](MEASUREMENTS.md#m-171)** |
 
 `[conductors] FilamentSize`, `[[coils]] FilamentsR`/`FilamentsZ` and
 `[initialguess] Content` are later additions to CS-T and carry no label of their
@@ -4070,7 +3997,7 @@ needs it. Concretely:
 because it is the only check that the split changed the representation and not
 the answer: `theMeshedCoilConvergesToTheSubtractedOne` on a fixed boundary, and
 `theSplitAndTheMeshedRouteAgreeUnderAnExteriorCoupling` with a plasma under the
-DtN, converging to each other at 3.78 → **[M-151](MEASUREMENTS.md#m-151)**.
+DtN, converging to each other at 3.78.
 A filament can only be subtracted, so it can never be that cross-check.
 
 ### What the split is for, and what it is not
@@ -4153,7 +4080,7 @@ bare-field constructor cannot know, which is the only reason the tracer's
   below the physical flux and a target scaled to it stalls every point.
 
 The conductor-blind tracer returned closed, plausible curves along which the
-physical flux varied by half the level → **[M-146](MEASUREMENTS.md#m-146)**.
+physical flux varied by half the level.
 
 **POSING ONE MACHINE FOUND THREE MORE CONSUMERS THE ENUMERATION HAD MISSED, ALL
 IN `GradShafranov.cpp`:**
@@ -4320,7 +4247,7 @@ measured 3.51×, reproducibly and with a control, while the warm arm still took
 `CriticalPointFinder` tabulates `q_c` at every flux-space node. **A gradient is a
 different quantity and no `psi_c` cache covers it.** The table is held on the
 solver and handed to every finder built after the first, including the driver's
-post-solve one → **[M-170](MEASUREMENTS.md#m-170)**. *A cache named after a
+post-solve one. *A cache named after a
 quantity gets tested against that quantity; profile the arm that is supposed to
 be fast.*
 
@@ -4344,7 +4271,7 @@ rate. `CacheFile` is refused under `"meshed"`, accepted-and-ignored being the
 failure this schema refuses everywhere.
 
 **The output grid is not cached and cannot be** — the grid is not the mesh — and
-at 129² it is the whole difference between M-170's 8.4× and 5.3× rows.
+at 129² it is the difference between an 8.4× and a 5.3× saving.
 
 ### `FilamentSize`, and why the default is one filament per block
 

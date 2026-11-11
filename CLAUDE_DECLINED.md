@@ -285,7 +285,6 @@ improvement is to notice earlier — and the obvious signal, the first Newton
 step making the residual worse, **is not a signal at all**. NPC, plain Newton,
 cap 60, cold start:
 
-→ **[M-24](MEASUREMENTS.md#m-24)** — case · out · its · `‖r₀‖` · `‖r₁‖/‖r₀‖`
 
 **The largest first-step blow-up in the table converges, and the two cases
 where the residual came DOWN at step one both fail.** 1169× at
@@ -341,7 +340,6 @@ Plain Newton against `PicardThenNewton`, both under
 NPC, Picard capped at the same 60 iterations, wall clock on an otherwise idle
 machine:
 
-→ **[M-25](MEASUREMENTS.md#m-25)** — case · plain · `PicardThenNewton` · slowdown · rel. `max ψ_h`
 
 **Three reasons, in increasing order of how decisive they are.**
 
@@ -384,7 +382,6 @@ failure looks like the obvious cheap rung. It is not: an iteration is not the
 currency, and a condensation iteration carries thousands of element-local
 non-linear solves.
 
-→ **[M-27](MEASUREMENTS.md#m-27)** — case · NPC plain · `CondenseThenLinearise` · NPC `PicardThenNewton`
 
 **`PicardThenNewton` is between 2.0× and 2.6× cheaper than the ordering switch
 on every case either of them cures**, and on the cases neither cures the
@@ -845,7 +842,7 @@ chosen against these, each ruled out for a stated reason.
 * **Threading the border's dense solve, or handing it to a BLAS-3 GEMM.** It was
   a sparsity problem: eleven of fifteen border rows walked a vector of about
   109,000 entries, of which an exterior row has at most 984 nonzeros. Dropping
-  the zeros took the leg 41× ([M-137](MEASUREMENTS.md#m-137)) and is exact,
+  the zeros took the leg 41× and is exact,
   where a blocked GEMM reassociates and widens the `MKL_NUM_THREADS` exposure.
 * **Threading `I_p` and the transmission sweep.** `of which I_p` reads 0.016 s,
   0.5% of the run, already at 5.14 cores; `of which transmission` reads 0.037 s,
@@ -860,8 +857,7 @@ chosen against these, each ruled out for a stated reason.
   with `OMP_NUM_THREADS`.
 * **Taking the payoff against `../mfem/install-before-npcthread`.** It needs no
   patch, and it measures a library MEQ no longer ships; the `before` arm is the
-  pre-threading commit with `SetIntegratorsThreadSafe()` cherry-picked instead
-  ([M-137](MEASUREMENTS.md#m-137)).
+  pre-threading commit with `SetIntegratorsThreadSafe()` cherry-picked instead.
 
 *From `THREADING-PLAN.md`, deleted; its status, §0, *`border dense solve` is a
 sparsity problem*, items A to C and *Cross-cutting*.*
@@ -993,8 +989,8 @@ batched nonlinear residual and gradient, the batched local solve, the whole NPC
 traversal, the condensation cache and the batched trace assembly are all on
 under `--device cuda`. Face assembly is serial **deliberately** — its kernels
 accumulate `D` through `AtomicAdd`, which is what would destroy the
-bit-reproducibility the device programme protects
-([M-215](MEASUREMENTS.md#m-215)). The bordered columns stay on the device and
+bit-reproducibility the device programme protects.
+ The bordered columns stay on the device and
 the dense fill contracts them in one launch ([M-238](MEASUREMENTS.md#m-238)), so
 what is left is the output stage. Three MEQ-specific facts also keep upstream's
 **1.33× at 4096 elements** from being MEQ's crossover: their fixture is quads and
@@ -1066,8 +1062,7 @@ parity with the double ([M-222](MEASUREMENTS.md#m-222)).
 
 *From `DEVICE-PLAN.md` §3.5 (*What this changes about the ordering*). Its "the
 default device configuration already has [taken the check away]" is dropped:
-`AssemblyMode` is `Serial` under a Device, which restores bit-reproducibility
-([M-215](MEASUREMENTS.md#m-215)).*
+`AssemblyMode` is `Serial` under a Device, which restores bit-reproducibility.
 
 ### A missing device route as the gate
 
@@ -1223,7 +1218,7 @@ in SI as the prime suspect. It is wrong, and so are the two obvious alternatives
   flipping **both ways**.
 
 The cause was the one-argument call, measured against the Newton direction's own
-linearised system → [M-03](MEASUREMENTS.md#m-03).
+linearised system.
 
 *From `CLAUDE_FB.md`, *One argument where two were meant*.*
 
@@ -1374,7 +1369,6 @@ TRAP.** It had never been set by anything in the tree. It fixes none of the six
 cold `exit 2` cases and turns **three of them from `exit 2` into `exit 0` with a
 wrong answer and no warning** — C shaped out by a factor of 3.9, both E rows by
 23%. A failure is actionable; a green run reporting a different machine is not.
-→ [M-116](MEASUREMENTS.md#m-116).
 
 *From `CLAUDE_FB.md`, *The cold failures are three different things*.*
 
@@ -1398,13 +1392,13 @@ MACHINES.** The border constraints' share of `augmentedNorm` differs by three
 orders of magnitude across two cases of one benchmark: on MAST `g·axis` alone is
 **0.75** of a merit of 0.843, and on TCV the whole border is **~1e-03** against a
 field residual of 2.953 — **a field residual measured on a TCV whose solenoid
-carried 220 times its current** ([M-246](MEASUREMENTS.md#m-246)), so that end of
+carried 220 times its current**, so that end of
 the range is not established; MAST's is. So MAST is the end where the border
 already dominates — raising it cannot do anything, which is exactly what
 `BorderMeritWeight`'s upward saturation measured — and TCV is the end where
 nothing restrains the X-point at all. M-113's inversion, M-114's local optimum
 and that saturation are one fact seen from opposite ends of a range, not three
-findings ([M-113](MEASUREMENTS.md#m-113), [M-114](MEASUREMENTS.md#m-114)).
+findings ([M-113](MEASUREMENTS.md#m-113)).
 
 **AND E's DEFECT IS ROOT SELECTION, NOT GLOBALISATION.** The Picard pre-stage
 and M-106's exact-seed run reach 1.0308e-01 and 1.0252e-01 — 0.5% apart, both
@@ -1637,7 +1631,7 @@ instrument"*.
 CONVERGE.** The second is a curve the *rule* under-resolves, which straightens as
 `h` falls. Refining the **rule** at fixed `h` separates them, because no
 quadrature recovers coverage that is not there. Measured on MEQ's own circle at
-`n = 12`, cone on ([M-12](MEASUREMENTS.md#m-12)):
+`n = 12`, cone on:
 
 | q8 | q12 | q20 | q40 | q80 |
 |---|---|---|---|---|
@@ -1854,7 +1848,7 @@ is a comparison with no meaning however it is weighted. **What works is a second
 marking pass** on the boundary term's own distribution, unioned with the
 interior one; `η₆` stays in `η` so the **stopping** rule sees it. Measured,
 `Γ_h` then refines 34 → 46 → 57 → 64 and `|a − exact|` falls 1.32e-03 →
-1.53e-04 against a control that does not move → [M-05](MEASUREMENTS.md#m-05).
+1.53e-04 against a control that does not move.
 `theCoupledSolveSurvivesTheAdaptiveLoop` is the control, and `CLAUDE_FB.md`,
 FB-5's section, the write-up.
 
@@ -1908,7 +1902,7 @@ the interior-interface plan.
 
 ### Locating the plasma edge with `ψ*` rather than `ψ_h`
 
-**Closed: measured and not worth building** → **[M-94](MEASUREMENTS.md#m-94)**.
+**Closed: measured and not worth building**.
 It cost no new code because the oracle was already in the tree.
 `tests/analytic/PlasmaEdge.hpp` carries two fixtures over one exact solution:
 `MovingPlasmaEdge` reads its support off `ψ_h`, which is what MEQ does, and
@@ -2167,8 +2161,7 @@ interpolates it back — mesh-free, reusable at any resolution, and approximate.
 The split's identities are asserted at `0.000e+00` and the vacuum remainder at
 `< 1.0e-12*scale`, so a `psi_c` that came back within an interpolation error
 would turn every one of them into a tolerance. The cache holds values at MEQ's
-own points and is bound to one mesh, degree and quadrature rule instead
-([M-170](MEASUREMENTS.md#m-170)).
+own points and is bound to one mesh, degree and quadrature rule instead.
 
 *From `CLAUDE_FB.md`, *Conductors out of the mesh: the split*.*
 
@@ -2250,7 +2243,6 @@ primary route.
 **Closed**, three ways: two not worth it, one worth it only for a consumer that
 does not exist yet.
 
-→ **[M-51](MEASUREMENTS.md#m-51)** — measured: the Zernike basis by Kintner
 recurrence against per-mode evaluation is **6.3×**, agreeing to 4.4e-15, and
 **not worth it**, being 11.5% of a 0.6% stage; a fit at 20,000 points by
 Vandermonde + GEMM against per-point is **34.7×**, agreeing to 4.4e-16 m, worth
@@ -2563,37 +2555,37 @@ they stay where they are; this index makes the catalogue complete.
 - `CLAUDE_DEVICE.md` *Single precision*, single precision's setup loss: `extensionFdStep()` as the suspect (falsified); `meq::pathTolerance()` built, swept and reverted whole, upstream's bisection termination taken instead (M-242).
 - `CLAUDE_DEVICE.md` *Which integrators need device offload, and the batched routes*: `AssemblyMode::Batched` a 15 to 27% host loss (closed, M-99); `LocalFactorMode::Batched` not the host default (declined); `AssemblyMode::Batched` under a Device (declined, M-215, M-209); the ordered list's items 2 and 3 (closed), "`HDGExtensionIntegrator` disqualifies the condensation cache" (falsified), nothing for the linear-form integrators (declined) (M-185).
 - `CLAUDE_MFEM.md` *`../../mfem-hdg-dev` is receive-only*, the `Reconstruct()` row: MEQ's two candidate fixes (falsified, measured); upstream's `own_internal` flag (withdrawn); three explanations of why `cuda` never met it (falsified).
-- `CLAUDE_FB.md` *FB-6 is beaten* (the limiter pinned to a dof): `LimiterConstraint::NearestDof` replaced and kept as a control, and the analogy that excused it falsified (M-08).
+- `CLAUDE_FB.md` *FB-6 is beaten* (the limiter pinned to a dof): `LimiterConstraint::NearestDof` replaced and kept as a control, and the analogy that excused it falsified.
 - `CLAUDE_FB.md` *FB-6 is beaten*: *Painting the limiter by centroid, and a precedence rule* — painting falsified (an `O(h)` staircase), cutting elements for a smooth limiter declined, a `SurfaceAttribute`/`R`-`Z` precedence rule declined (both refused).
-- `CLAUDE_FB.md` *At `j = 0` the question does not arise* (the tiling paragraphs): *Lost coverage as the cause of the red tiling, and relaxing the gate* — withdrawn and declined (M-12).
-- `CLAUDE_FB.md` *At `j = 0` the question does not arise*: `PicardThenNewton` or an exact start for `j = 0` falsified (M-11); a cut rule to make `j = 0` solvable closed; the PLASMA-EDGE route at `j = 0` deferred; the `F·δ(Ψ)` surface term declined.
+- `CLAUDE_FB.md` *At `j = 0` the question does not arise* (the tiling paragraphs): *Lost coverage as the cause of the red tiling, and relaxing the gate* — withdrawn and declined.
+- `CLAUDE_FB.md` *At `j = 0` the question does not arise*: `PicardThenNewton` or an exact start for `j = 0` falsified; a cut rule to make `j = 0` solvable closed; the PLASMA-EDGE route at `j = 0` deferred; the `F·δ(Ψ)` surface term declined.
 - `CLAUDE_FB.md` *XP-1: the plasma support is a connected component*: the face-neighbour leak estimate half falsified (2,275 leak), blocking the saddle element declined, fixed rings reverted, ring depth declined, "latent not broken" falsified, interior-only declined (179 / 360 / 720 dropped) and freezing the fill not needed.
-- `CLAUDE_FB.md` *PE-0*: PE-0's acceptance as written falsified (M-74, M-75), the X-point corner as the cause falsified (M-76), quadrature as the `j = 2, k = 3` anomaly falsified (M-84).
-- `CLAUDE_FB.md` *The two-border fixture was the defect*: "machine C's guard refusal is a true property" withdrawn, a guard on `axisInsidePlasma` reverted (M-109); a point-in-polygon vessel declined (M-110).
-- `CLAUDE_FB.md` *The bordered path has a globalisation*: *PicardSweeps and BorderedPicardThenNewton* — freezing the residual declined, `BorderedPicardThenNewton`'s predicted value falsified (M-119, M-253), the handoff tolerance useless, a re-purposed `PicardOnly` and two `solve()` calls declined.
+- `CLAUDE_FB.md` *PE-0*: PE-0's acceptance as written falsified, the X-point corner as the cause falsified, quadrature as the `j = 2, k = 3` anomaly falsified (M-84).
+- `CLAUDE_FB.md` *The two-border fixture was the defect*: "machine C's guard refusal is a true property" withdrawn, a guard on `axisInsidePlasma` reverted; a point-in-polygon vessel declined.
+- `CLAUDE_FB.md` *The bordered path has a globalisation*: *PicardSweeps and BorderedPicardThenNewton* — freezing the residual declined, `BorderedPicardThenNewton`'s predicted value falsified (M-253), the handoff tolerance useless, a re-purposed `PicardOnly` and two `solve()` calls declined.
 - `CLAUDE_FB.md` *Meshing the half-disc*: linking gmsh's C++ API into `meq_core` declined, re-meshing during a solve not on the plan.
-- `CLAUDE_FB.md` *MEQ against freegs4e*: the causes eliminated on machine A — `h`/`p` refinement, freegs4e's grid, the conductor model, mode truncation, the exterior radius, the `ff′` amplitude, the profile conversion, the support, the source arithmetic, `I_p` — and the forward/inverse mode mismatch as the explanation falsified (M-105, M-107).
-- `CLAUDE_FB.md` *MEQ against freegs4e*: contour against fitter falsified (M-62), caching only `Jtor` columns not pursued, two 4.5e-08 gap hypotheses falsified, `--seed-from` 10× falsified (1.21×), the `n³` sparse-LU explanation falsified and multigrid/VCYCLE closed, `±eps` averaging falsified and a BEM declined, von Hagenow for FB-6 declined, pyMFEM not used.
+- `CLAUDE_FB.md` *MEQ against freegs4e*: the causes eliminated on machine A — `h`/`p` refinement, freegs4e's grid, the conductor model, mode truncation, the exterior radius, the `ff′` amplitude, the profile conversion, the support, the source arithmetic, `I_p` — and the forward/inverse mode mismatch as the explanation falsified.
+- `CLAUDE_FB.md` *MEQ against freegs4e*: contour against fitter falsified, caching only `Jtor` columns not pursued, two 4.5e-08 gap hypotheses falsified, `--seed-from` 10× falsified (1.21×), the `n³` sparse-LU explanation falsified and multigrid/VCYCLE closed, `±eps` averaging falsified and a BEM declined, von Hagenow for FB-6 declined, pyMFEM not used.
 - `CLAUDE_FB.md` *MEQ against freegs4e*, "Deliberately not established": what the fixed-boundary comparison does not establish — free boundary, the flux-surface machinery, a real reconstruction (out of scope for that comparison; its free-boundary reason is corrected in place).
-- `CLAUDE_HDGGS.md` *Why MEQ's Newton struggles where other Newton solvers do not*: the "easier problem" red flag withdrawn (M-34); continuation in the source amplitude kept out of the driver (declined); `max|∂F/∂ψ|/λ₁` as a predictive detector (declined); "Newton is the problem" and "free boundary is the problem" (falsified); NPC, and any ordering, as a fix for a stiff source (falsified); the linear-Picard control reading (falsified); globalising the outer iteration with `KIN_LINESEARCH` (falsified); Anderson depth ≥ 2 (declined).
-- `CLAUDE_HDGGS.md` *The flux is seeded, and it buys a diagnostic and not one iteration*: leaving the flux block at zero, and nodal interpolation of the guess, both wrong; seeding the exterior coefficients, no gain (falsified) (M-29).
+- `CLAUDE_HDGGS.md` *Why MEQ's Newton struggles where other Newton solvers do not*: the "easier problem" red flag withdrawn; continuation in the source amplitude kept out of the driver (declined); `max|∂F/∂ψ|/λ₁` as a predictive detector (declined); "Newton is the problem" and "free boundary is the problem" (falsified); NPC, and any ordering, as a fix for a stiff source (falsified); the linear-Picard control reading (falsified); globalising the outer iteration with `KIN_LINESEARCH` (falsified); Anderson depth ≥ 2 (declined).
+- `CLAUDE_HDGGS.md` *The flux is seeded, and it buys a diagnostic and not one iteration*: leaving the flux block at zero, and nodal interpolation of the guess, both wrong; seeding the exterior coefficients, no gain (falsified).
 - `CLAUDE_HDGGS.md` *The assembled flux is −q, and the papers' τ carries the wrong sign*: `bsymmetrize = false` (falsified); reinstating `τ = 5.0`, MFEM's built-in LDG `τ`, and deriving `τ` from the local coefficient (declined).
-- `CLAUDE_INVERSION.md` *`CriticalPointFinder`'s axis and `GradShafranovSolver::psiAxis()` are THE SAME POINT*: "Three design decisions in it are worth not undoing" — `tryFindAxis()` declined for `sweep()`, a two-sided test declined for the one-sided one, and any rule but "largest `Ψ` wins" declined (M-46)
+- `CLAUDE_INVERSION.md` *`CriticalPointFinder`'s axis and `GradShafranovSolver::psiAxis()` are THE SAME POINT*: "Three design decisions in it are worth not undoing" — `tryFindAxis()` declined for `sweep()`, a two-sided test declined for the one-sided one, and any rule but "largest `Ψ` wins" declined
 - `CLAUDE_INVERSION.md` *Driving by `q( ψ )`*, "Neither obvious repair reaches it": bounding the GMRES iterations (Falsified: back-substitution goes infinite) and a rank-revealing dense solve (does not rescue the line search; kept for another reason)
 - `CLAUDE_INVERSION.md` *The disc basis, and why `ρ = √Ψ_N` rather than `Ψ_N`*: the factorial-sum Zernike (Declined)
-- `CLAUDE_INVERSION.md` *The band, and the extension that was chosen by measuring both*: the flux Taylor step as a control and not a fallback, `PathLiftCoefficient` (cannot), blending toward `ψ = 0` (Falsified) and the band argument for `ψ`-elements (Withdrawn) (M-48)
+- `CLAUDE_INVERSION.md` *The band, and the extension that was chosen by measuring both*: the flux Taylor step as a control and not a fallback, `PathLiftCoefficient` (cannot), blending toward `ψ = 0` (Falsified) and the band argument for `ψ`-elements (Withdrawn)
 - `CLAUDE_INVERSION.md` *IN-2: the averages, and `ψ*` does NOT buy an order here*: `ψ*` buying `k+2` in an average and an average escaping the metric trap (both Falsified)
 - `CLAUDE_INVERSION.md` *IN-3: the fit, and the angle is not free*: the geometric poloidal angle (Falsified, `L^-1.2`; *The geometric poloidal angle*), a parity control (useless, cond 9e16) and "the sample layout is the conditioning lever" (Falsified)
 - `CLAUDE_INVERSION.md` *IN-4: the answer is that the question was the wrong one*: the `ψ`-varying element (Closed, none built) and three of its four constraints struck, an explicit spectral-width penalty (Falsified, loses 44×; kept as the losing column), the gauge as a null subspace (wrong), an undamped pseudo-inverse (fails at `L = 16, 20`) and the prescribed-angle acceptances (not re-asserted)
 - `CLAUDE_INVERSION.md` *IN-P* and *Threading*: the cost model (Falsified, M-49), threaded BLAS for extraction (Declined) and automatic per-surface parallelism (Declined)
 - `CLAUDE_INVERSION.md` *Eigen, and what the swap did and did not move*: Eigen as optional, `CompleteOrthogonalDecomposition` and `EIGEN_USE_BLAS`/`LAPACKE` (all Declined)
 - `CLAUDE_INVERSION.md` *The cache is keyed bitwise, and a hash was rejected on MaNTA's own wording*: *A hash as the cache key* — a hash (Declined: "unlikely" is not "impossible") and `==` (Declined: `memcmp`, for signed zero and NaN)
-- `CLAUDE_INVERSION.md` *What is next*: *Vandermonde + GEMM extraction* (34.7×, not taken: the `(Ψ, θ)` file is written from traced nodes, not a `SurfaceFit`), a guard on the seed hint (Declined), the tolerance ladder in `SurfaceAverageConvergence` (Reverted) and segment-endpoint band marking (Reverted, per-node instead) (M-51, M-71)
+- `CLAUDE_INVERSION.md` *What is next*: *Vandermonde + GEMM extraction* (34.7×, not taken: the `(Ψ, θ)` file is written from traced nodes, not a `SurfaceFit`), a guard on the seed hint (Declined), the tolerance ladder in `SurfaceAverageConvergence` (Reverted) and segment-endpoint band marking (Reverted, per-node instead)
 - `DEVICE-PLAN.md` *What is next* and §0: "porting the last reader opens every gate" (falsified, M-237); phase-C scalars measured and left (closed, M-240); Boost.Math to the device not needed, "interpolatory HDG dodges the device problem" (falsified)
 - `DEVICE-PLAN.md` §1.2: `transmissionConstraint()` as a defect (withdrawn); two attributions of the `postProcess` abort, MEQ's aliases and a stack `Vector` (falsified, M-130)
-- `DEVICE-PLAN.md` §3.0 table and §3.3 order table: M-199 "half taken" (falsified); the limiter not worth porting (M-201); the dense Schur port moves nothing (M-227); both cuDSS predictions wrong (M-229); the `UseDevice( true )` arm at 17× the bus (reverted, M-229); "the plan was a poor guide" (M-200, M-202); leg share as the yardstick (falsified, M-232)
+- `DEVICE-PLAN.md` §3.0 table and §3.3 order table: M-199 "half taken" (falsified); the limiter not worth porting; the dense Schur port moves nothing; both cuDSS predictions wrong (M-229); the `UseDevice( true )` arm at 17× the bus (reverted, M-229); "the plan was a poor guide" (M-200); leg share as the yardstick (falsified, M-232)
 - `DEVICE-PLAN.md` §3.1: the Amdahl prediction of 1.1–1.3× against a measured 2.14× slower (falsified, M-173)
-- `DEVICE-PLAN.md` §3.4 and §3.4a: "none of it is add a kernel" (falsified, M-230, M-231); the limiter not worth porting, and `I_p` and the limiter misclassified as reductions (M-201)
+- `DEVICE-PLAN.md` §3.4 and §3.4a: "none of it is add a kernel" (falsified, M-230, M-231); the limiter not worth porting, and `I_p` and the limiter misclassified as reductions
 - `DEVICE-PLAN.md` §3.5: "the batched LU is innocent" (M-200 falsified by M-209)
 - `DEVICE-PLAN.md` §3.7 and §4: "the first 1.74× is not MEQ's" (M-185, M-188); stage 2 threaded-under-device refused (M-188); stage 4 `x_loc` against `b_tr` (falsified, M-207, M-223); stage 5 no speed on this machine (declined)
 - `DEVICE-PLAN.md` §6: the stack-`Vector` attribution and "an inexact integrand raises the Newton count" (falsified; M-130, M-203, M-207, M-223)
@@ -2601,14 +2593,14 @@ they stay where they are; this index makes the catalogue complete.
 - `CLAUDE_FB.md` *`ψ_bnd`: settable, an unknown*, its last paragraph: `NonlinearOrdering::LineariseThenCondense`, deleted upstream, and `NORMALISED-LINEARISE-FIRST.md` with it.
 - `CLAUDE_FB.md` *FB-6's test problem*: CEDRES++'s ITER case, Serino's ITER case (a proprietary seed), building an ITER coil set, and `γ = 1.395` as the opener, all declined.
 - `CLAUDE_FB.md` *`ψ_ax` was the weak point of the whole free-boundary path*: `F(0, z) = 0` as a freebie of a free boundary, falsified — it is a precondition, which `ConfineToPlasma` meets.
-- `CLAUDE_FB.md` *The two-border fixture was the defect*: a fixed `a = 0.30` for the whole sweep, the textbook on-axis loop formula, and a looser assertion past `R ≈ 1.20`, all declined (M-45).
+- `CLAUDE_FB.md` *The two-border fixture was the defect*: a fixed `a = 0.30` for the whole sweep, the textbook on-axis loop formula, and a looser assertion past `R ≈ 1.20`, all declined.
 - `MEASUREMENTS.md` M-132 and M-134 (FB-R, FB-T): the gap between the two discrete equilibria does not close; a prescribed current does not cure confinement; `setBoundaryFluxInitial` is never a TOML key.
 - `src/meq/ExteriorDtN.hpp`, `truncationRatio()`: reading the truncation off the last amplitude alone, declined for parity; `src/meq/Run.cpp`'s advice threshold: 1e-2, declined as firing on the converged production case, calibrated to 1e-1.
 - `CLAUDE_FB.md` *`ψ_ax` was the weak point of the whole free-boundary path*: the first `checkAxisSource()`, asking the iterate's `ψ_h` on the axis, reverted — a healthy run reads 6.2e-05 of scale there and any tolerance that catches the pole refuses it; at `ψ = 0` the sound case is round-off and the failing one 1.0e-02.
 - `INVERSE-AND-RECONSTRUCTION-PLAN.md` IV-0 and §4.6: a flat coil list, and freeing every conductor, falsified (M-244).
 - `INVERSE-AND-RECONSTRUCTION-PLAN.md` §4.5: targets as hard equations and a square corner, declined — it fails on machine A.
 - `INVERSE-AND-RECONSTRUCTION-PLAN.md` §4.5, §5 and §16 items 7–8: inequality constraints on coil currents and forces, and gap constraints, out of scope for Part One.
-- `INVERSE-AND-RECONSTRUCTION-PLAN.md` §6.3: free exterior-conductor currents and the mixed case, declined (M-95).
+- `INVERSE-AND-RECONSTRUCTION-PLAN.md` §6.3: free exterior-conductor currents and the mixed case, declined.
 - `INVERSE-AND-RECONSTRUCTION-PLAN.md` §8: "the inverse solve is a superset of either globalisation plan", declined for three reasons.
 - `INVERSE-AND-RECONSTRUCTION-PLAN.md` IV-6: a zero-current cold start (0 of 14), the basin-finder claim carried over from `freegs4e` (one conversion), and a support re-decided inside Newton plus topology-holding continuation, named and not built (M-253).
 - `INVERSE-AND-RECONSTRUCTION-PLAN.md` §13.4: modifying the Grad–Shafranov operator for an iron core (falsified) and porting Appel & Lupelli's factor of 2 (declined).
@@ -2617,11 +2609,11 @@ they stay where they are; this index makes the catalogue complete.
 - `PLASMA-EDGE-PLAN.md` §7: the X-point diagnosis half wrong, and the evidence against the premise disposed of.
 - `PLASMA-EDGE-PLAN.md` §9.2 and §9.4: `φ = ψ − ψ_X` as the defining function, falsified; and three causes ruled out — cone widening, a P.1 violation, the mesher / datum / path family.
 - `PLASMA-EDGE-PLAN.md` §9.5 and §9.7: an interface at `ψ_X − ε` as a fallback rather than a design, and an `O(h)` disc exclusion, superseded by the closed-form local solution.
-- `ROADMAP.md` plan-file table: the `PLASMA-EDGE-PLAN.md` row (not scheduled) (M-137, M-138)
-- `ROADMAP.md` *So what is next* item 2: `η₆` in the marking does nothing; coils the wrong instinct, a vertical field makes no core, vacuum start meaningless, continuation not needed; the first adaptive-coupling and two-border attempts (falsified / declined) (M-05)
-- `ROADMAP.md` *So what is next* item 2, *The conductor model is what is left*: no `Γ` excludes the conductors on any of seven machines, and the mixed case cascades (falsified) (M-95, M-96)
+- `ROADMAP.md` plan-file table: the `PLASMA-EDGE-PLAN.md` row (not scheduled) (M-138)
+- `ROADMAP.md` *So what is next* item 2: `η₆` in the marking does nothing; coils the wrong instinct, a vertical field makes no core, vacuum start meaningless, continuation not needed; the first adaptive-coupling and two-border attempts (falsified / declined)
+- `ROADMAP.md` *So what is next* item 2, *The conductor model is what is left*: no `Γ` excludes the conductors on any of seven machines, and the mixed case cascades (falsified)
 - `ROADMAP.md` *Division of labour*: auxiliary globally-coupled unknowns no longer worth asking for (M-98); BEM coupling not wanted, ExteriorDtN instead; the local-solve seed never filed (moot under NPC)
-- `ROADMAP.md` item 1: predictive solver selection killed, and continuation must not go in (falsified / declined) (M-24)
+- `ROADMAP.md` item 1: predictive solver selection killed, and continuation must not go in (falsified / declined)
 - `ROADMAP.md` item 4: upstream's "under 6%" (withdrawn, M-126); host `LocalFactorMode::Batched` (declined); "`ψ_ax` borders need condense-first" (falsified); the `LineariseThenCondense` investigation deleted (falsified / reverted)
 - `ROADMAP.md` item 6: `mkl_set_num_threads_local` and `LocalFactorMode::Batched` neither needed; two configurations to avoid; the PARDISO `n ≈ 3000` ceiling and run-time trace choice no longer worth an item (closed)
 - `ROADMAP.md` item 8: FB-4 has no cut rule (declined); rectangular integrators not needed (closed); cut quadrature closed — MomentFitting −30/−63, Algoim rejected (declined)

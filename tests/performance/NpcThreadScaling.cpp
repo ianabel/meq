@@ -568,8 +568,7 @@ int main( int argc, char **argv )
 	 * against the host's 7.03e-17, rather than reporting 0/0 and an identically
 	 * zero potential.
 	 *
-	 * EVERY ROW OF M-129's TABLE HAS SINCE BEEN WALKED, AND NOT ONE OF THEM WAS
-	 * THE DEVICE ARITHMETIC. examples/machine-f-diiid failed its bordered Newton
+	 * NONE OF THE DEVICE PATH'S COSTS IS THE DEVICE ARITHMETIC. examples/machine-f-diiid failed its bordered Newton
 	 * outright and finished through the driver's ladder; that was two unsynced
 	 * reads of MEQ's own -- prepare()'s alias seeding and GetEssentialTrueDofs()
 	 * -- and with them fixed the case solves on a device in 2 steps to the
@@ -595,10 +594,9 @@ int main( int argc, char **argv )
 	 * survives, and it is about the NO-DEVICE case only -- configuring a Device
 	 * to reach cuDSS and nothing else buys a fifth of a step (M-126) and pays a
 	 * bus crossing on the rest. With a Device the integrators are NOT on the
-	 * host: MEQ's own element integrand is a device kernel (M-197), and the
+	 * host: MEQ's own element integrand is a device kernel, and the
 	 * batched local solve, the whole NPC traversal and the trace assembly are
-	 * reached through LocalFactorMode and TraceAssemblyMode (M-209, M-212,
-	 * M-223).
+	 * reached through LocalFactorMode and TraceAssemblyMode (M-223).
 	 *
 	 * So the number this binary was waiting for exists, and it is not this
 	 * binary's: M-223 is the whole-solve device timing on the production
