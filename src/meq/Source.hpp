@@ -627,11 +627,14 @@ namespace meq
 			 * once the live `psi_bnd` has left the frozen one, so the residual
 			 * jumps and the Newton tail alternates odd and even. So the solver's
 			 * public `refreshPlasmaComponent()` decides every source quadrature
-			 * point's membership once, from the state it is handed, at these
-			 * labels (meq::SupportMembership), and every evaluation of that
-			 * point within the solve holds it through HeldMembership. The
-			 * residual is then as smooth within a solve as the profiles are,
-			 * and the sweeps move the support between solves.
+			 * point's membership once, at these labels (meq::SupportMembership)
+			 * -- from the state it is handed, or for a first sweep from the
+			 * solve's first accepted iterate -- and every evaluation of that
+			 * point within the solve holds it through HeldMembership. Negative
+			 * `Psi` at the live labels is outside whatever is held, and with
+			 * `F( 0 ) = 0` the residual is continuous within a solve, with a
+			 * slope kink at the live edge; the sweeps move the support between
+			 * solves.
 			 *
 			 * **VIRTUAL, AND FOR THE REASON setPlasmaSupport() IS.** A source
 			 * that WRAPS another evaluates the profiles through the source it

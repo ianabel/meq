@@ -9415,17 +9415,13 @@ namespace
 	{
 		refreshPlasmaComponentMask( state );
 		// THE PUBLIC REFRESH IS THE OUTER LOOP MOVING THE SUPPORT, so it is
-		// where each point's membership is decided -- or, deferred, where the
-		// decision is put off to the next solve's first accepted iterate;
-		// solve()'s own refreshes, which run only while the support is not
-		// frozen, leave it.
-		supportMembershipPending = false;
-		if ( supportMembershipDeferredValue && normalisedSource != nullptr
-		     && normalisedSource->plasmaSupport() && normalisedSource->plasmaEdgeIsFrozen() )
+		// where each point's membership is decided -- or, deferred, where
+		// nothing is held for the coming solve; solve()'s own refreshes, which
+		// run only while the support is not frozen, leave it.
+		if ( supportMembershipDeferredValue )
 		{
 			supportMembershipValue.clear();
 			decideFaceMembership( state );
-			supportMembershipPending = true;
 		}
 		else
 			decideSupportMembership( state );
@@ -9441,11 +9437,6 @@ namespace
 	bool GradShafranovSolver::supportMembershipDeferred() const
 	{
 		return supportMembershipDeferredValue;
-	}
-
-	int GradShafranovSolver::supportMembershipDecidedAt() const
-	{
-		return supportMembershipDecidedAtValue;
 	}
 
 	void GradShafranovSolver::refreshPlasmaComponentWithinSolve( mfem::Vector const &state )
@@ -18080,38 +18071,12 @@ namespace
 		};
 
 		bool converged = false;
-		/*
-		 * A DEFERRED MEMBERSHIP IS DECIDED AT THE FIRST ACCEPTED ITERATE AND
-		 * NOWHERE ELSE: setSupportMembershipDeferred(). Iteration 0 runs on the
-		 * pointwise test at the frozen labels; from iteration 1 the membership
-		 * is that test's answer at the iterate the first step accepted -- the
-		 * same test of the same state, so the residual already held for it is
-		 * the residual under the membership, and nothing is re-evaluated. A
-		 * solve that leaves before iteration 1 takes nothing with it.
-		 */
-		supportMembershipDecidedAtValue = -1;
-		struct PendingCleared
-		{
-			bool &pending;
-			~PendingCleared()
-			{
-				pending = false;
-			}
-		} const pendingCleared{ supportMembershipPending };
 		for ( int iteration = 0; iteration <= newtonMaxIterations*phaseCount;
 		      ++iteration, ++phaseIteration )
 		{
 			if ( phase == 0 )
 				borderedPicardIterationCount = phaseIteration;
 
-			if ( supportMembershipPending && iteration >= 1 )
-			{
-				supportMembershipPending = false;
-				decideSupportMembership( unknown );
-				supportMembershipDecidedAtValue = iteration;
-				if ( deviceIntegrandInUse )
-					refreshDeviceIntegrandFlags();
-			}
 
 			double const fieldReference = residual.Norml2();
 			double const norm = augmentedNorm( fieldReference, constraint,
