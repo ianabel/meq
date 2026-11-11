@@ -27630,67 +27630,67 @@ converges in 4 Gauss-Newton iterations with 1 refusal and recovers g^2 to
 
 ### M-SM-1
 
-**THE FROZEN SUPPORT'S PER-POINT MEMBERSHIP, HELD WITHIN A SWEEP, TAKES THE
-ODD/EVEN TAIL OUT OF BOTH X-POINT BOOTSTRAPS.** Branch `support-mask` off
-`8c8bbc6`; main is `builds/double` at `b3879dd` (`8c8bbc6` changes CLAUDE.md
-only), the branch `builds/support-mask`, both double, CPU; `MKL_NUM_THREADS=1`,
-`OMP_NUM_THREADS=4`. XP-2's history is printed by `XPointOuter`, built from
-main's sources with the branch's print.
+**THE FROZEN SUPPORT'S PER-POINT MEMBERSHIP, HELD WITHIN A SWEEP AND CUT AT
+THE LIVE `Psi <= 0`, TAKES THE ODD/EVEN TAIL OUT OF BOTH X-POINT BOOTSTRAPS.**
+Branch `support-mask` off `8c8bbc6`; main is `builds/double` (code unchanged
+since `b3879dd`), the branch `builds/support-mask`, both double, CPU;
+`MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`. XP-2's history is printed by
+`XPointOuter`, built from main's sources with the branch's print. The fixture
+decides the membership at its freeze, from the transferred guess.
 
-`XPointBorder` `theXPointBorderClosesOnTheSaddle`, sweep 0 (the bootstrap):
+`XPointBorder` `theXPointBorderClosesOnTheSaddle`, sweep 0 (the bootstrap),
+the printed merit:
 
 | it | main | support-mask |
 |---|---|---|
 | 0 | 6.891601e-02 | 6.891601e-02 |
 | 1 | 1.662457e-02 | 1.661249e-02 |
-| 2 | 2.959707e-03 | 2.981765e-03 |
-| 3 | 2.939767e-03 | 2.970201e-03 |
-| 4 | 2.924007e-03 | 2.887163e-03 |
-| 5 | 2.564189e-03 | 2.660564e-03 |
-| 6 | 2.321179e-03 | 2.077995e-03 |
-| 7 | 2.259389e-03 | 1.711657e-03 |
-| 8 | 9.200047e-04 | 2.180131e-04 |
-| 9 | 3.651784e-05 | 5.138129e-05 |
-| 10 | 2.108232e-05 | 1.177654e-05 |
-| 11 | 4.933493e-07 | 2.050181e-07 |
-| 12 | 2.240998e-07 | 7.592279e-11 |
-| 13 | 1.014482e-09 | 9.122053e-17 |
+| 2 | 2.959707e-03 | 2.978042e-03 |
+| 3 | 2.939767e-03 | 2.938885e-03 |
+| 4 | 2.924007e-03 | 2.861992e-03 |
+| 5 | 2.564189e-03 | 2.681461e-03 |
+| 6 | 2.321179e-03 | 5.792763e-04 |
+| 7 | 2.259389e-03 | 5.455116e-04 |
+| 8 | 9.200047e-04 | 1.301373e-04 |
+| 9 | 3.651784e-05 | 3.239512e-07 |
+| 10 | 2.108232e-05 | 3.407757e-11 |
+| 11 | 4.933493e-07 | 9.120293e-17 |
+| 12 | 2.240998e-07 | |
+| 13 | 1.014482e-09 | |
 | 14 | 6.886791e-16 | |
-| tail order read | 6.840, red | 1.951, green |
-| sweeps (steps) | 4 (14, 3, 2, 2) | 3 (13, 3, 2) |
+| tail order read | 6.840, red | 1.528, green |
+| sweeps (steps) | 4 (14, 3, 2, 2) | 3 (11, 3, 2) |
 
 Main's tail halves one step and falls by 40 the next; the branch's falls by
-0.24, 0.23, 0.017, 3.7e-4, 1.2e-6 a step, `r_{n+1}/r_n^2` 1.5e3 and 1.8e3 on
-the last two above the floor. Both close at X-point ( 1.093108, -0.603531 ),
-psi_bnd 3.237970e-02, psi_ax 8.266088e-02.
+2.5e-3, 1.1e-4 and 2.7e-6 a step. Both close at X-point
+( 1.093108, -0.603531 ), psi_bnd 3.237970e-02, psi_ax 8.266088e-02.
 
 `XPointOuter`, the XP-2 bootstrap (no X-point border):
 
 | it | main | support-mask |
 |---|---|---|
 | 0 | 6.891525e-02 | 6.891525e-02 |
-| 1 | 1.808393e-02 | 1.806236e-02 |
-| 2 | 1.794825e-04 | 1.937892e-04 |
-| 3 | 6.710974e-05 | 6.795676e-05 |
-| 4 | 4.202284e-06 | 6.285890e-06 |
-| 5 | 1.782269e-07 | 2.651741e-09 |
-| 6 | 2.939302e-10 | 2.741392e-13 |
+| 1 | 1.808393e-02 | 1.808435e-02 |
+| 2 | 1.794825e-04 | 1.794124e-04 |
+| 3 | 6.710974e-05 | 6.137458e-05 |
+| 4 | 4.202284e-06 | 6.381385e-06 |
+| 5 | 1.782269e-07 | 6.754289e-09 |
+| 6 | 2.939302e-10 | 9.557699e-16 |
 | 7 | 1.079316e-16 | |
 
-Main's ratios from step 3 are 0.37, 0.063, 0.042, 1.6e-3, 3.7e-7, slowing at
-step 5; the branch's 0.35, 0.092, 4.2e-4, 1.0e-4, each smaller than the last.
-The outer loop reaches the same X-point, psi_bnd and psi_ax to the printed
-digit; 10404 of 42272 source points are held inside at the bootstrap's freeze.
+Main's ratios from step 3 are 0.063, 0.042, 1.6e-3, 3.7e-7; the branch's
+0.10, 1.1e-3, 1.4e-7, `r_{n+1}/r_n^2` 166 then 21. The outer loop reaches
+the same X-point, psi_bnd and psi_ax to the printed digit; 10404 of 42272
+source points are held inside at the bootstrap's freeze.
 
 ### M-SM-2
 
-**HOLDING THE FLAG READS THE PROFILES BELOW THE EDGE; CUTTING AT THE LIVE `Psi`
-PUTS A KINK THERE; TESTING THE LIVE LABELS REACHES OTHER EQUILIBRIA.** Three
-designs on the same branch build, one environment toggle each (temporary, not
-committed); main's binary as the control. Sweeps as Newton steps per sweep;
-`--` is exit 2.
+**THREE WAYS TO TREAT A HELD POINT BELOW THE EDGE, AND THE ONE THAT SHIPS.**
+One environment toggle each on one branch build (temporary, not committed),
+the membership decided at each sweep's freeze; main as the control. Newton
+steps per sweep; `--` is exit 2.
 
-| example | main | held flag (shipped) | held flag, cut at live `Psi <= 0` | live labels, nothing held |
+| example | main | held flag, `F` read below the edge | held, cut at live `Psi <= 0` | live labels, nothing held |
 |---|---|---|---|---|
 | machine-a-testtokamak | 9,3,2 | 61,3 (retry rung) | 9,4,3,2 | 56,4,3,3, psi_ax 9.156599e-02 |
 | machine-a-testtokamak-shaped | 10,3,2 | 62,3 (retry rung) | 9,4,3,2 | 25,3 |
@@ -27700,122 +27700,112 @@ committed); main's binary as the control. Sweeps as Newton steps per sweep;
 | machine-e-diamagnetic | 11,3,3 | 8,4,3 | 9,4,3 | -- |
 | diverted-tokamak-xpoint | 14,3,2 | 13,3,2 | 11,3,2 | 20,3,3, psi_ax 9.152871e-02 |
 | machine-f-diiid | 7,2,2 | 7,3,2,2 | 7,3,2,2 | 8,2,2 |
-| XPointBorder, both cases | red | green | `theBorderAndTheOuterLoopReachTheSameEquilibrium` red: order 1.528 against XP-2's 3.027 | |
+| XPointBorder | red | green | `theBorderAndTheOuterLoopReachTheSameEquilibrium` red, M-SM-3 | |
 
-Every held run that converges where main does reaches main's psi_ax to the
-printed digit; machine-g-mastu-shaped, which main does not solve, reaches
-9.353481e-02 under the held flag and 9.381333e-02 under live labels. With the
-toggle that switches the held membership off, the branch reproduces main's
-column exactly on all ten cases tried (the table's eight, machine-g-mastu and
-limited-tokamak-filament). The cut's XPointBorder red reads the same at
-OMP_NUM_THREADS 4, 2, 1 with MKL 1 and MKL_NUM_THREADS 2, 4 with OMP 4.
-
-**Why the held flag crawls on machine-a.** Its first sweep freezes at the
-file's PsiAxis, 0.0602, against an answer of 0.081, and the held set, 2942
-points, differs from the frozen-label pointwise test at the live iterate by
-about +120/-190 points through the sweep. The freegs4e-derived tables run to
-`Psi = -0.3` and rise again below the edge (machine-a's p' is 3.92 at
-`Psi = -0.01` and 3.88 at `+0.01`, gg' 1.148e-3 and 1.141e-3), so a held point
-whose live `Psi` has gone negative carries current outside the plasma.
-**Why the cut costs XP-3 its order.** The diverted machine's gg' is odd through
-the edge (-787 at `Psi = -0.01`, +775 at `+0.01`), so the held flag continues
-`F` smoothly there, and the cut makes it a kink.
+Every run that converges where main does reaches main's psi_ax to the printed
+digit. With the toggle that switches the held membership off, the branch
+reproduces main's column exactly on ten cases. The freegs4e-derived tables run
+to `Psi = -0.3` and are even about `Psi = 0` (machine-a's p' is 0 at `Psi = 0`
+and 3.92, 3.88 at -0.01, +0.01), so a held point read below the edge carries
+current outside the plasma; on machine-a's first sweep, frozen at the file's
+PsiAxis 0.0602 against an answer of 0.081, about +120/-190 of the 2942 held
+points sit on the wrong side of the live edge through the sweep.
 
 ### M-SM-3
 
-**THE SHIPPED EXAMPLES THROUGH THE DRIVER, MAIN AGAINST THE HELD MEMBERSHIP.**
-`meq --mesh-ready` on each `examples/*.toml`, meshes made once by
-`meq-run --mesh-only` and copied to both runs; main's `meq` (`b3879dd`)
-against the branch's; `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, two cases at
-once. `manufactured.toml` exits 1 on both (its exact boundary lives in the test
-fixtures) and is left out: 43 examples. Steps are the support loop's printed
-`its` per sweep, the retry rung's loop where it ran.
+**XPointBorder's ORDER COMPARISON UNDER THE CUT: THE TAIL CROSSES NO KINK, THE
+FIELD RESIDUAL IS QUADRATIC, AND THE 1.53 IS THE MERIT READ ACROSS A STEP
+WHERE THE BORDER ROWS LEAD.** A temporary probe (not committed) at the top of
+each bordered iteration of `theBorderAndTheOuterLoopReachTheSameEquilibrium`
+counts the source quadrature points of the fill whose live `Psi` changed sign
+since the previous iterate, among the 5858 held inside; field is `||r||` of
+the field block alone, merit the printed augmented norm.
 
-| example | main: exit | ψ_ax | sweeps (Newton steps each) | support-mask: exit | ψ_ax | sweeps (Newton steps each) |
-|---|---|---|---|---|---|---|
-| coils-rectangle | 0 | — | — | 0 | — | — |
-| diverted-tokamak | 0 | 8.266088e-02 | 3 (7,3,2) | 0 | 8.266088e-02 | 3 (6,3,2) |
-| diverted-tokamak-generated | 0 | 8.266114e-02 | 3 (14,3,2) | 0 | 8.266114e-02 | 3 (13,3,2) |
-| diverted-tokamak-xpoint | 0 | 8.266088e-02 | 3 (14,3,2) | 0 | 8.266088e-02 | 3 (13,3,2) |
-| fixed-a-testtokamak | 0 | 4.778900e-02 | — | 0 | 4.778900e-02 | — |
-| fixed-d-tcv | 0 | 1.755694e-02 | — | 0 | 1.755694e-02 | — |
-| fixed-e-diamagnetic | 0 | 4.354586e-02 | — | 0 | 4.354586e-02 | — |
-| fixed-f-diiid | 0 | 2.897815e-01 | — | 0 | 2.897815e-01 | — |
-| fixed-g-mastu | 0 | 8.043321e-02 | — | 0 | 8.043321e-02 | — |
-| fixed-h-circular | 0 | 6.353706e-02 | — | 0 | 6.353706e-02 | — |
-| flux-surfaces | 0 | — | — | 0 | — | — |
-| free-boundary-halfdisc | 0 | 1.014901e-01 | — | 0 | 1.014901e-01 | — |
-| limited-tokamak | 0 | 9.484404e-02 | — | 0 | 9.484404e-02 | — |
-| limited-tokamak-filament | 0 | 9.309079e-02 | 4 (10,3,2,2) | 0 | 9.309079e-02 | 4 (10,4,3,2) |
-| limited-tokamak-filament-curve | 0 | 9.273893e-02 | 3 (10,3,2) | 0 | 9.273893e-02 | 3 (9,3,3) |
-| limiter-halfdisc | 0 | 7.459870e-01 | — | 0 | 7.459870e-01 | — |
-| machine-a-testtokamak | 0 | 8.068135e-02 | 3 (9,3,2) | 0 | 8.068135e-02 | 2 (61,3) |
-| machine-a-testtokamak-shaped | 0 | 8.073662e-02 | 3 (10,3,2) | 0 | 8.073662e-02 | 2 (62,3) |
-| machine-b-ffprime | 2 | — | — (11) | 2 | — | — (8) |
-| machine-b-ffprime-shaped | 2 | — | — (11) | 2 | — | — (8) |
-| machine-c-mast | 0 | 5.896471e-02 | 4 (18,5,3,2) | 2 | — | — (19) |
-| machine-c-mast-shaped | 2 | — | — | 0 | 9.019625e-02 | 4 (20,6,4,3) |
-| machine-d-tcv | 2 | — | — | 2 | — | — |
-| machine-d-tcv-shaped | 0 | 2.250492e-02 | 3 (209,3,2) | 0 | 2.250492e-02 | 3 (209,3,2) |
-| machine-e-diamagnetic | 0 | 8.368934e-02 | 3 (11,3,3) | 0 | 8.368934e-02 | 3 (8,4,3) |
-| machine-e-diamagnetic-shaped | 0 | 8.369736e-02 | 3 (11,3,3) | 0 | 8.369736e-02 | 3 (8,4,3) |
-| machine-f-diiid | 0 | 3.759850e-01 | 3 (7,2,2) | 0 | 3.759850e-01 | 4 (7,3,2,2) |
-| machine-f-diiid-filament | 0 | 3.758649e-01 | 3 (6,3,2) | 0 | 3.758649e-01 | 4 (7,3,2,2) |
-| machine-f-diiid-inverse | 0 | 3.759850e-01 | 3 (6,2,2) | 0 | 3.759850e-01 | 4 (11,4,2,2) |
-| machine-f-diiid-shaped | 0 | 3.758923e-01 | 3 (7,2,2) | 0 | 3.758923e-01 | 4 (7,3,2,2) |
-| machine-g-mastu | 0 | 8.804163e-02 | 4 (9,4,3,3) | 0 | 8.804163e-02 | 4 (11,4,3,3) |
-| machine-g-mastu-shaped | 2 | — | — | 0 | 9.353481e-02 | 4 (14,4,3,3) |
-| manufactured-driver | 0 | — | — | 0 | — | — |
-| mastu-nke | 0 | 9.162569e-02 | 4 (5,3,2,2) | 0 | 9.162569e-02 | 4 (5,3,2,2) |
-| mhd-rectangle | 0 | — | — | 0 | — | — |
-| miller-adaptive | 0 | — | — | 0 | — | — |
-| miller-curved | 0 | — | — | 0 | — | — |
-| mirror-rotating | 0 | — | — | 0 | — | — |
-| mirror-three-species | 0 | — | — | 0 | — | — |
-| q-driven | 0 | 3.457385e-01 | — | 0 | 3.457385e-01 | — |
-| rotating-normalised | 0 | 1.039297e-01 | — | 0 | 1.039297e-01 | — |
-| rotating-rectangle | 0 | — | — | 0 | — | — |
-| soloviev-nstx | 0 | — | — | 0 | — | — |
+| it | XP-3 field | XP-3 merit | held points crossing live `Psi = 0` | XP-2 field | held points crossing |
+|---|---|---|---|---|---|
+| 1 | 1.774e-03 | 1.661e-02 | 1 | 2.243e-03 | 229 |
+| 2 | 4.134e-04 | 2.978e-03 | 121 | 1.514e-04 | 165 |
+| 3 | 4.005e-04 | 2.939e-03 | 87 | 3.057e-05 | 64 |
+| 4 | 3.658e-04 | 2.862e-03 | 30 | 1.466e-06 | 0 |
+| 5 | 3.518e-04 | 2.681e-03 | 415 | 1.953e-09 | 0 |
+| 6 | 1.255e-04 | 5.793e-04 | 210 | 9.413e-16 | 0 |
+| 7 | 1.023e-04 | 5.455e-04 | 220 | | |
+| 8 | 3.864e-05 | 1.301e-04 | 0 | | |
+| 9 | 3.004e-07 | 3.240e-07 | 0 | | |
+| 10 | 1.865e-11 | 3.408e-11 | 0 | | |
+| 11 | 8.914e-17 | 9.120e-17 | 0 | | |
 
-psi_ax is unchanged to the printed digit on every example that converges on
-both. One new exit 2, machine-c-mast, and two new exit 0, machine-c-mast-shaped
-and machine-g-mastu-shaped -- neither of which settles: they and
-machine-g-mastu end on "took 4 sweeps and DID NOT SETTLE", where main settles
-every loop it runs (13 in 3 sweeps, 4 in 4). The branch settles 2 in 2, 7 in 3
-and 6 in 4: the first sweep answers the guess's support rather than following
-the iterate, so the loop takes one sweep more on the f-diiid family, and at
-the shipped cap of 4 that is all of them. machine-a-testtokamak and its shaped twin crawl on
-the first attempt (the CRAWLED warning prints) and finish on the retry rung
-(M-SM-2). machine-d-tcv-shaped's first attempt crawls 45 steps on both and its
-retry sweeps are 209, 3, 2 on both.
+No held point crosses the edge from iteration 8 on, so the residual is smooth
+along the whole tail and neither the mask nor the edge's unfitted quadrature
+is in it. XP-3's field residual contracts quadratically there,
+`r_{n+1}/r_n^2` 201 then 207, and read off the field the triple at 8, 9, 10 is
+order 1.99. The merit at iteration 8 is the border rows' (1.24e-4 of 1.30e-4, the merit
+less the field in quadrature),
+at 9 and 10 the field's, and the order read across that change of leader is
+1.53. XP-2's tail has no X-point rows and reads 3.03 off the same merit.
 
 ### M-SM-4
 
-**THE SUITES AND THE DEVICE ARMS ON THE HELD MEMBERSHIP.** Branch
-`support-mask` at `80f95f0`'s code; `builds/support-mask` (double, CPU) and
-`builds/support-mask-cuda` (single, CUDA); `OMP_NUM_THREADS=4 ctest -j3`.
+**`F( 0 )`, THE SOURCE AT THE PLASMA EDGE, FOR EVERY SHIPPED EXAMPLE.** Each
+`examples/*.toml` through `meq::Configuration` and `meq::makeSource` /
+`makeNormalisedSource` (a scratch program against the branch's library):
+p' and gg' at `Psi = 0` for an MHD source, `F` at both labels at
+`R = 0.2, 0.5, 1` for a rotating one.
 
-| suite | reds |
-|---|---|
-| double, 167 tests | PlasmaEdgeConvergence; AnisotropicMirror `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`; DriverAcceptance `theColdStartFindsTheAxisWithoutTheRetryRung`, `theDriverSolvesACoilSubtractedMachine` |
-| single, 165 tests | ExtractionContinuity; PlasmaEdgeConvergence; SafetyFactorSolver and SafetyFactorSolverDevice_cuda; QDrivenCurvedBoundary; QDrivenConsistency `theDeliveredFieldConvergesOnALimitedBox`; AnisotropicMirror; DriverAcceptance `aWarmAdaptiveCycleConvergesOnTheNewtonRung`, `theDriverSolvesForTheToroidalField`, `theProfileScaleCrossesEachAdaptiveCycle`, `theRetryRungClosesAStalledFirstAttempt`, and the same two as double |
+| example | confined | p'(0) | gg'(0) | tables, and where they came from |
+|---|---|---|---|---|
+| machine-a, -b, -c, -d, -e, -f, -g, each plain and -shaped; machine-f-diiid-filament, -inverse | yes | 0 | 0 | `machine-*-{p,gg}prime.dat`, from freegs4e's `*_{name}.npz` / `*_shaped.npz`, `Psi` in [-0.3, 1], even about 0 |
+| diverted-tokamak, -generated, -xpoint | yes | 0 | 0 | `diverted-tokamak-*.dat`, A_testtokamak_classic.npz; gg' odd about 0 |
+| mastu-nke | yes | 0 | 0 | `mastu-nke-*.dat`, its generator by the chain rule |
+| limited-tokamak | yes | 4.3e-28 | 5.4e-34 | `limited-tokamak-*.dat` |
+| limited-tokamak-filament, -filament-curve | yes | 4.1e-28 | 5.1e-34 | `limited-tokamak-filament-*.dat`, from H_limited_circular.npz |
+| mirror-rotating | yes, box | `F` = 0 at both labels | | rotating, FixedRadius gauge |
+| mirror-three-species | yes, box | not evaluable alone | | rotating, Midplane gauge: `F` needs the solve's crossing; its densities fall to 1e-6 of peak at the labels |
+| free-boundary-halfdisc | no | 6.7e-17 | 5.6e-18 | `fb-*.dat`, 0.6 Psi and 0.05 Psi |
+| limiter-halfdisc | no | 0.45 | 0 | `limiter-halfdisc-*.dat`, p' constant ("j = 0 at the plasma edge... admissible" for an unconfined source) |
+| q-driven | no | 0.45 | 0 (q-driven) | `q-driven-pprime.dat`, constant |
+| fixed-a-testtokamak | no | 90.35 | 1.951e-04 | `fixed-a-testtokamak-*.dat`, A_testtokamak_classic_shaped.npz, `Psi` in [0, 1] |
+| fixed-d-tcv | no | 44.30 | 8.275e-05 | D_tcv_conventional_shaped.npz |
+| fixed-e-diamagnetic | no | 605.7 | -8.506e-05 | E_testtokamak_diamagnetic_shaped.npz |
+| fixed-f-diiid | no | 759.6 | 4.215e-03 | F_diiid_conventional_shaped.npz |
+| fixed-g-mastu | no | 552.6 | 5.446e-04 | G_mastu_simple_shaped.npz |
+| fixed-h-circular | no | 316.6 | 3.978e-04 | H_limited_circular_shaped.npz |
+| mhd-rectangle, coils-rectangle | no, not normalised | 0 | 1.35 | `mhd-*.dat`, hand-made |
+| rotating-normalised | no | `F` = 0.081, 0.089, 0.152 at `Psi = 0` | | rotating, constant gg' 0.08 |
+| rotating-rectangle | no, not normalised | `F` = 1.52 at `psi = 0`, `R = 1` | | rotating |
+| soloviev-nstx, flux-surfaces, miller-*, manufactured* | no | Solov'ev / manufactured, `F` is not a profile | | |
 
-XPointBorder and XPointOuter are green in both. `theXPointMeritWeightChangesTheWorkAndNotTheAnswer`
-takes 13, 13, 10 and 11 bootstrap iterations at weights 0.25, 0.5, 2 and 4 in
-double and 12, 12, 9, 9 in single, none skipped.
+Every confined tokamak example has `F( 0 ) = 0`, exactly or to 1e-28. The
+nonzero ones are unconfined: the fixed-boundary tables (the freegs4e grids
+sampled to the boundary, where the reference's own current does not vanish),
+limiter-halfdisc and q-driven (constant p'), the rectangles and the rotating
+sources. In the test fixtures (an inventory by file and line, not
+reproduced here), the confined sources with `F( 0 ) != 0` are unit cases that
+probe the support deliberately (SourceTests' constant 3.0/-1.0, SourceViewTests'
+`kinkedSpline`, RotatingSourceTests' analytic profiles) and ElementRegions'
+`SolovievBox` and `MirrorCase` (constant p' = 1), which classify a projected
+field and solve nothing; every confined solve in PlasmaConnectivity,
+FreeBoundaryCoupling and MirrorSupport has `F( 0 ) = 0`.
 
-`DeviceParity`, psi_ax and Newton steps as printed:
+### M-SM-5
 
-| case | double cpu | double debug | single cpu | single debug | single cuda |
-|---|---|---|---|---|---|
-| mhd-rectangle | -, 5 | -, 5 | -, 4 | -, 4 | -, 4 |
-| machine-f-diiid | 3.759850e-01, 2 | 3.759850e-01, 2 | 3.759855e-01, 1 | 3.759853e-01, 1 | 3.759851e-01, 1 |
-| diverted-tokamak (moving support) | 8.486305e-02, 24 | skipped | 8.486277e-02, 23 | skipped | 8.486283e-02, 23 |
-| flux-surfaces | -, 1 | -, 1 | -, 2 | -, 2 | -, 2 |
-| q-driven | 3.457581e-01, 0, 6/7 | 3.457581e-01, 0, 6/7 | 3.457580e-01, 0, 5/6 | 3.457580e-01, 0, 5/6 | 3.457581e-01, 0, 5/6 |
+**THE FIRST SWEEP'S MEMBERSHIP: FROM THE GUESS, FROM AN EARLY ITERATE, OR
+NONE.** The cut of M-SM-2 throughout; a temporary toggle chose when the first
+sweep decided, the later sweeps deciding from the previous answer; Newton
+steps per sweep and whether the loop settled at the shipped cap of 4. With the
+settle test asking the held membership to repeat point for point as well as
+the fill's element count:
 
-Through the driver on the double build, `--device cpu` and `--device debug`
-(`OMP_NUM_THREADS=1`) print the same psi_ax, psi_bnd, X-point and sweeps on
-machine-f-diiid (7, 3, 2, 2) and diverted-tokamak-xpoint (13, 3, 2); their
-`.nc` coefficients differ in the last bits, as main's do on
-diverted-tokamak-xpoint between the same two arms.
+| first sweep decides | machine-a | diverted-tokamak | diverted-tokamak-xpoint | machine-f-diiid | machine-e-diamagnetic | machine-c-mast |
+|---|---|---|---|---|---|---|
+| at the first accepted iterate | 61,3,3, crawl warning | 6,4,3,2, not settled | 17,4,3,2, not settled | 7,3,2,2 | 8,4,3,3, not settled | 25,16,2,2 |
+| once the field residual is 1/10 of its first | 61,3,3, crawl warning | 6,4,3,2, not settled | 17,4,3,2, not settled | 7,3,2,2 | 8,4,3,3, not settled | 33,16,2,2 |
+| once it is 1/100 | 10,3,2,2 | 7,4,2,2 | 13,4,3,2, not settled | 7,3,2,2 | 9,4,3,3, not settled | 33,16,2,2 |
+| never (holds nothing) | 9,3,2,2 | 7,3,2,2 | 14,3,2,2 | 7,2,2 | 12,3,3,3 | 33,16,2,2 |
+
+psi_ax is main's to the printed digit in every cell. A membership taken from
+an early iterate holds that iterate's support for the rest of the sweep, as
+one taken from the guess does. Asked to repeat point for point the loop
+rarely settles inside 4 sweeps -- the points that flip between sweeps sit at
+the live edge, where `F` is zero -- so the shipped settle test is the fill's
+element count, as on main, and the first sweep holds nothing.

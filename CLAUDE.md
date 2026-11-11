@@ -196,14 +196,11 @@ plain `ctest` exercises threaded assembly as it ships. The reds are
 `AnisotropicMirror`'s
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
-`TODO`, *Anisotropic pressure*), and `DriverAcceptance`'s
-`theColdStartFindsTheAxisWithoutTheRetryRung` and
-`theDriverSolvesACoilSubtractedMachine`: the held support membership puts
-`machine-a-testtokamak`'s first sweep on the profiles' continuation below the
-edge, a crawl into the retry rung, and takes the f-diiid family's support loop
-to the shipped cap of 4 sweeps (→ **[M-SM-3](MEASUREMENTS.md#m-sm-3)**,
-`TODO`, *The held support membership reads the profiles below the edge*); a
-single build adds `DriverAcceptance`, whose
+`TODO`, *Anisotropic pressure*), and `XPointBorder`'s
+`theBorderAndTheOuterLoopReachTheSameEquilibrium`, whose border bootstrap
+reads order 1.53 against XP-2's 3.03 off the merit while its field residual is
+quadratic (→ **[M-SM-3](MEASUREMENTS.md#m-sm-3)**, `TODO`, *The held support
+membership is parked*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with

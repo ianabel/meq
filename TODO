@@ -1532,9 +1532,9 @@ The giving-up is built; what is left is the crawls it exposed.
   AND machine-d-tcv-shaped's FIRST ATTEMPT CRAWLS 45 STEPS, against 37 before
   the adaptive axis row (M-410). It still takes the retry rung, to the same
   psi_ax, in 214 steps against 244. The crawl grew, and a crawl is a defect.
-  Holding each source point's membership within a sweep (M-SM-3) leaves it
-  at 45 and the retry's sweeps at 209, 3, 2: the frozen edge's jump is not
-  what this crawl is made of.
+  Holding each source point's membership within a sweep leaves it at 45 and
+  the retry's sweeps at 209, 3, 2: the frozen edge's jump is not what this
+  crawl is made of.
 
 
 ================================================================================
@@ -1570,62 +1570,42 @@ Raised 2026-11-07.
   promote_double<false> on ExteriorDtN's legendre_p, and the run under
   --tool=none again.
 
-  AND THE HELD SUPPORT MEMBERSHIP TAKES IT TO EXIT 2 NATIVELY (M-SM-3), at
-  OMP_NUM_THREADS 1, 2, 4 and MKL_NUM_THREADS 1, 2, 4 alike, where main's
-  binary converges in all five draws. Sweep 0 converges in 19 steps to
-  psi_ax 5.03e-02 (main's sweep 0: 18 steps, 5.42e-02), sweep 1 stalls at
-  6.2e-2 of its first residual, and the retry ends on the X-point cap,
-  0.122685 m against 0.122500 m -- the valgrind run's signature. Sweep 0 starts from a guess
-  whose psi range is [ -0.19, 0.008 ] against an answer with psi_ax 0.059, so
-  the support the guess implies is far from the answer's, and that support
-  is held for the whole sweep where the pointwise test let it follow the
-  iterate. machine-c-mast-shaped and machine-g-mastu-shaped, exit 2 on main,
-  go the other way and converge, to psi_ax 9.019625e-02 and 9.353481e-02.
-  Which side of the edge a cold first sweep lands on is the open question; a
-  support decided from the guess is one more input to it. See *The held
-  support membership reads the profiles below the edge*, next.
+  AND A HELD SUPPORT MEMBERSHIP DECIDED FROM THE GUESS TAKES IT TO EXIT 2 in
+  every OMP/MKL draw tried, where main converges in all of them; holding
+  nothing in the first sweep, it converges (M-SM-5). See *The held support
+  membership is parked*, next.
 
 
 ================================================================================
-The held support membership reads the profiles below the edge
+The held support membership is parked; the plasma edge is being redesigned
 Raised 2026-11-10.
 ================================================================================
 
-  Each source point's membership is decided once per frozen support and held
-  within the solve (GradShafranovSolver::supportMembership(), M-SM-1), so a
-  point held inside is evaluated wherever its live Psi goes. Below the edge
-  that is the profile's continuation, and the freegs4e-derived tables run to
-  Psi = -0.3 and several rise again there (machine-a's p' is 3.92 at
-  Psi = -0.01 and 3.88 at +0.01): a held point whose Psi has gone negative
-  carries current outside the plasma. A first sweep frozen far from its
-  answer then crawls -- machine-a-testtokamak and its shaped twin take 61 and
-  62 steps on the first attempt's sweep 0 and finish on the retry rung, against
-  9 and 10 on main (M-SM-2, M-SM-3); the CRAWLED warning prints, and
-  DriverAcceptance's theColdStartFindsTheAxisWithoutTheRetryRung is red on
-  it. machine-c-mast exits 2 (above).
+  THE BRANCH support-mask HOLDS EACH SOURCE POINT'S MEMBERSHIP WITHIN A SUPPORT
+  SWEEP (GradShafranovSolver::supportMembership(), M-SM-1), with negative
+  live Psi outside the plasma held or not, and the driver's first sweep
+  holding nothing. It is parked unmerged: the plasma edge is to be one
+  bordered Newton loop, with exact cut-cell integration of the source and its
+  edge Jacobian term and semismooth active-set handling of the kinks, and the
+  support sweeps and the mask go away in it.
 
-  AND THE FIRST SWEEP ANSWERS THE GUESS'S SUPPORT, SO THE LOOP TAKES ONE MORE.
-  The f-diiid family settles in 4 sweeps against main's 3, which is the
-  shipped cap, so DriverAcceptance's theDriverSolvesACoilSubtractedMachine
-  ("the support loop used every sweep it was given") is red; machine-g-mastu,
-  machine-c-mast-shaped and machine-g-mastu-shaped end on "DID NOT SETTLE" at
-  4 (M-SM-3). Whether the cap moves, or the first sweep's membership comes
-  from something better than the guess, is part of the same decision.
-
-  MEASURED AND NOT TAKEN (M-SM-2):
-    - Cut F at the live Psi <= 0 for a held point. machine-a converges in
-      9, 4, 3, 2, but where a table runs smoothly through the edge (the
-      diverted machine's gg' is odd) the cut is a kink, and XPointBorder's
-      theBorderAndTheOuterLoopReachTheSameEquilibrium goes red: the border's
-      bootstrap reads order 1.53 against XP-2's 3.03, at every OMP/MKL draw
-      tried. machine-c-mast exits 2 under it too.
-    - The pointwise test at the live labels, nothing held. Other equilibria:
-      machine-a psi_ax 9.156599e-02, the diverted machine 9.152871e-02.
-
-  What closes it is a decision about F below the edge: the tables' own
-  continuation, a continuation chosen for the support (odd, or zero with a
-  smooth join), or tables that end at Psi = 0. Then machine-a's sweep 0 back
-  to its main count, and machine-c-mast's exit read again.
+  WHAT IT MEASURED THAT THE REDESIGN NEEDS:
+    - F( 0 ) = 0 is required (a nonzero edge value is a discontinuous toroidal
+      current at the plasma edge). Every confined shipped tokamak example
+      meets it; the inventory of examples, tables and fixtures is M-SM-4.
+    - The freegs4e-derived machine tables run to Psi = -0.3 and are even
+      about 0, so anything that reads them below the edge reads current
+      outside the plasma (M-SM-2).
+    - With the held membership cut at live Psi <= 0, XPointBorder's
+      theBorderAndTheOuterLoopReachTheSameEquilibrium reads 1.53 against
+      XP-2's 3.03: no held point crosses the edge in the tail and the field
+      residual is quadratic there; the reading is the merit across a step the
+      border rows lead (M-SM-3).
+    - A first sweep's membership taken from the guess or from an early iterate
+      crawls machine-a's first sweep (61 steps); asked to repeat point for
+      point, the loop rarely settles inside 4 sweeps (M-SM-5).
+  The branch's suites and 43-example table were taken on the earlier design
+  (the bare held flag) and are not repeated on this one.
 
 
 ================================================================================

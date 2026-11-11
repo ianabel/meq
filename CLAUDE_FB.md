@@ -1756,32 +1756,16 @@ acceptance is therefore a **comparison** rather than an absolute bound, which is
 the only honest reading. A clean quadratic run on a bordered free-boundary solve
 is `LimiterCurve`'s, on a fixture with none of that.
 
-**EACH SOURCE POINT'S MEMBERSHIP IS DECIDED ONCE PER FROZEN SUPPORT AND HELD
-WITHIN THE SOLVE, SO THE RESIDUAL IS SMOOTH WITHIN IT.**
-`freezePlasmaEdge()` fixes the labels the pointwise test reads, while `F` is
-normalised by the live ones; at the frozen level the live `Ψ` is not zero once
-`ψ_bnd` has moved, so a pointwise test lets a point whose `ψ` crosses the frozen
-level within a solve switch `F` by `F( Ψ_live )`, and the Newton tail then
-alternates odd and even. The
-public `refreshPlasmaComponent()` decides each point of the source rule
-once, from the state it is handed at the frozen labels
-(`meq::SupportMembership`), and every reader within the solve — the residual
-and its Jacobian, the plasma current, the border rows and columns, the device
-integrand and plasma loops, and the reaction-following `τ` at its own face
-points — holds it through `NormalisedSource::HeldMembership`.
-`theXPointBorderClosesOnTheSaddle` closes at tail order 1.95 on a monotone
-tail, and every shipped example that converges on main keeps its `ψ_ax` to the
-printed digit. **A POINT HELD INSIDE IS EVALUATED WHEREVER ITS LIVE `Ψ` GOES,
-AND THAT IS THE OPEN COST.** The freegs4e-derived tables run to `Ψ = −0.3` and
-several rise again below the edge, so a first sweep frozen far from its answer
-carries a current band outside the plasma: `machine-a-testtokamak` and its
-shaped twin crawl 61 and 62 steps into the retry rung, and `machine-c-mast`
-exits 2 (`TODO`). Cutting `F` at the live `Ψ` removes the crawl and puts a kink
-where a table runs smoothly through the edge, taking the border bootstrap to
-order 1.53 against XP-2's 3.03; testing the live labels with nothing held
-reaches other equilibria. All three measured.
-→ **[M-SM-1](MEASUREMENTS.md#m-sm-1)**, **[M-SM-2](MEASUREMENTS.md#m-sm-2)**,
-**[M-SM-3](MEASUREMENTS.md#m-sm-3)**
+**`F( 0 ) = 0` IS REQUIRED OF A CONFINED SOURCE, AND THE HELD MEMBERSHIP OF
+BRANCH `support-mask` IS PARKED.** A nonzero edge value is a discontinuous
+toroidal current at the plasma edge. Every confined shipped tokamak example
+meets it, exactly or to 1e-28; the nonzero values are all unconfined
+(→ **[M-SM-4](MEASUREMENTS.md#m-sm-4)**). The branch holds each source
+point's membership within a sweep and cuts `F` at the live `Ψ ≤ 0`, which takes
+the odd/even tail out of both X-point bootstraps
+(→ **[M-SM-1](MEASUREMENTS.md#m-sm-1)**); the plasma edge is to be one
+bordered Newton loop with exact cut-cell integration instead, and what the
+branch measured for it is in `TODO`, *The held support membership is parked*.
 
 **AND THE FIRST NEWTON STEP OF EVERY BORDERED SOLVE IS TAKEN WITH THE `ψ_ax`
 BORDER DECOUPLED.** Found while looking for the order ceiling and measured with a
