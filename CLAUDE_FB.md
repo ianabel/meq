@@ -1135,8 +1135,20 @@ exactly the surface term `∮ F φ/|∇ψ|`, which the cut
 *surface* rule supplies alongside the volume one. **That is the one thing worth
 building a cut rule for**, and the prize is solvability at about second order
 rather than `k+2`, since the approximation cap of `j + 2.5 = 2.5` stands
-regardless. Set against `j ≥ 1` being one line in a profile, it is not worth
-it — but the reason is the cost-benefit and not that a cut rule is useless.
+regardless. Every confined shipped example has `F( 0 ) = 0`
+(→ **[M-423](MEASUREMENTS.md#m-423)**), so what it buys is a capability — a
+pedestal table — and not a repair.
+
+**THAT ROUTE IS `EDGE-NEWTON-PLAN.md`, DESIGNED AND NOT BUILT.** The source
+integrated exactly over each cut element on Fries & Omerović's simplex rule,
+rebuilt every iterate, with the edge's domain derivative in the Jacobian and
+its border columns, and the support's membership, the limiter contact,
+limited against diverted and the axis value taken as semismooth maxima: one
+bordered Newton, with no support sweep and no freeze. Its second gain is
+at `j ≥ 1`. The freeze manufactures a jump at the frozen edge
+(→ **[M-315](MEASUREMENTS.md#m-315)**). A fixed rule's Jacobian jumps as
+points cross the edge, which is the 1.7–1.8 below. An exact rule removes
+both.
 
 **AND THE ROUTE TO `k+2` AT `j = 0` IS DESIGNED AND NOT BUILT.**
 `PLASMA-EDGE-PLAN.md` is the plasma edge as an interior interface coupled at a

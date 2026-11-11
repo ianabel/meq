@@ -191,10 +191,21 @@ has changed** — a new library, mesh or case can move a cost.
 
 ## Plasma edge
 
-* **Cut quadrature, Algoim and moment fitting** — declined. An exact cut rule
-  buys `q_h` nothing and moves the `k ≤ j` threshold not at all; its one gain
-  is `j = 0`, which Newton cannot solve. `MomentFittingIntRules` works and is
-  fragile on nearly degenerate cuts.
+* **Cut quadrature, Algoim and moment fitting** — declined for the order, and
+  Algoim and moment fitting on triangles. An exact cut rule buys `q_h` nothing
+  and moves the `k ≤ j` threshold not at all. Algoim and
+  `MomentFittingIntRules` are published for quadrilaterals and hexahedra, and
+  the latter is fragile on nearly degenerate cuts. A cut rule's other gains,
+  `j = 0` solvable and one Newton loop, are `EDGE-NEWTON-PLAN.md`'s, on Fries
+  & Omerović's simplex rule.
+* **Lehrenfeld's isoparametric cut rule, and a cut on a continuous surrogate of
+  `ψ_h`** — declined. It wants an `H¹` level set and a global mesh deformation,
+  so on MEQ's discontinuous `ψ_h` it puts the cut off the integrand's own sign
+  change and couples neighbours in the Jacobian.
+* **Smoothing the support's Heaviside (smoothing Newton)** — declined for
+  `j = 0`. With a fixed rule the width cannot go to zero, so the smoothing is
+  part of the discretisation and adds a consistency error an exact cut rule
+  does not have.
 * **Locating the plasma edge with `ψ*` rather than `ψ_h`** — closed. The exact
   edge, an upper bound on what `ψ*` could buy, buys no order.
 * **Fitting the mesh to `Γ_p`, or enriching the space (XFEM/GFEM)** —

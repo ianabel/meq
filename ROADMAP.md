@@ -28,7 +28,8 @@ that reads like work.
 | `INVERSE-AND-RECONSTRUCTION-PLAN.md` | Part One an inverse solve, Part Two exploratory research on reconstruction. **Part One is done**, IV-0 to IV-6: free coil currents are border unknowns of the one Newton, with circuits, isoflux and X-point targets and an equality-constrained least squares in the corner, and `[inverse]` runs through the driver and exits 4 on a best fit (→ **[M-244](MEASUREMENTS.md#m-244)**, **[M-250](MEASUREMENTS.md#m-250)**, **[M-252](MEASUREMENTS.md#m-252)**). As a basin finder it converts one of the forward cold table's reds, TCV; MEQ freezes its plasma support within a sweep, so making the inverse a basin finder is a campaign about the free-boundary support (→ **[M-253](MEASUREMENTS.md#m-253)**). Part Two ends in open questions |
 | `INVERSE-RACE-PLAN.md` | a time-to-accuracy race of MEQ, NICE, `freegs4e` and freegsnke on the shaped machines where all four converge to one answer (→ **[M-254](MEASUREMENTS.md#m-254)**, **[M-255](MEASUREMENTS.md#m-255)**), cold from the vacuum stage and warm as a 1 cm shape step. **Run on F, C and D shaped** (→ **[M-343](MEASUREMENTS.md#m-343)**, **[M-344](MEASUREMENTS.md#m-344)**): every MEQ run is accepted; MEQ is the cheapest code to every self-consistent target on C and D bar NICE at 1e-2 on D; on F `freegs4e` is cheaper from 1e-4 and MEQ's exterior keeps it from 1e-5. Where MEQ's time goes on D and F shaped is measured (→ **[M-300](MEASUREMENTS.md#m-300)**, **[M-301](MEASUREMENTS.md#m-301)**, **[M-304](MEASUREMENTS.md#m-304)**). Open: E and G shaped, and F's cold rungs, which take the retry (`PERFORMANCE_TODO.md`) |
 | `INTERPOLATORY-HDG-PLAN.md` | item 12.1. **Not scheduled.** MFEM has built the method and MEQ links it, so this is a wiring job plus two small asks. **Read its §0 before its stages**: the honest figure is 1.6–2.0× fewer `F` evaluations against an Amdahl ceiling of 23–28%, and IH-0 shows lowering the source rule to `extraOrder = 0` takes most of that with no new code, leaving the port 8–11% threaded beyond it (→ **[M-314](MEASUREMENTS.md#m-314)**), so its §0.3 device argument is the stronger half. Its §7.4 carries two open questions |
-| `PLASMA-EDGE-PLAN.md` | the route out of FB-4's `k ≤ j` cap. **Not scheduled**: its precondition is met, and what holds it is the cost-benefit its own numbers make — `j ≥ 1` already gives `k+2` at `k ≤ j` with nothing built. PE-0 is run: the premise holds for `ψ_h`, and `ψ*` through the transfer is about an order short of `k+2`, so PE-0's acceptance is what has to move and `PlasmaEdgeConvergence` is red on it deliberately (`CLAUDE_FB.md`, *PE-0*) |
+| `EDGE-NEWTON-PLAN.md` | the plasma edge in **one bordered Newton**: the source integrated exactly over each cut element on Fries & Omerović's simplex rule, rebuilt every iterate, with the edge's domain derivative in the Jacobian, and the support's membership, the limiter contact, limited against diverted and the axis value as semismooth maxima. It makes `j = 0` solvable and deletes `[solver] PlasmaSupportSweeps` and the freeze it rests on. **Designed, not built**; its place in the order is the user's. CE-0 to CE-7, and its upstream request is drafted in its Appendix A, not filed. Every confined shipped example has `F( 0 ) = 0` (→ **[M-423](MEASUREMENTS.md#m-423)**), so `j = 0` is a capability and not a repair |
+| `PLASMA-EDGE-PLAN.md` | the route past `EDGE-NEWTON-PLAN.md`'s cap, `min( k+1, j+2.5 )`, and that plan's later extension. **Not scheduled**: its precondition is met, and what holds it is the cost-benefit its own numbers make — `j ≥ 1` already gives `k+2` at `k ≤ j` with nothing built. PE-0 is run: the premise holds for `ψ_h`, and `ψ*` through the transfer is about an order short of `k+2`, so PE-0's acceptance is what has to move and `PlasmaEdgeConvergence` is red on it deliberately (`CLAUDE_FB.md`, *PE-0*) |
 | `CONTINUOUS-AXIS-PLAN.md` | the located axis on the continuous pair. **Built behind `GradShafranovSolver::setContinuousAxis()` and not the default**: it makes the axis constraint single-valued (→ **[M-416](MEASUREMENTS.md#m-416)**) and the bordered Newton fails on it where the `q_h` root closes (→ **[M-417](MEASUREMENTS.md#m-417)**). Open: `TODO`, *The axis on the continuous pair* |
 | `MANTA-COUPLING.md` | the socket MaNTA presents, written from MaNTA's side. No field model is registered there yet; item 14 is the loose coupling it will be validated against |
 
@@ -73,7 +74,8 @@ transport geometry, is next; §14 has the order inside the item.
 
 **Standing work the plan table carries, ordered inside its own file**: the
 device audit, `DEVICE-PLAN.md`, and the inverse race, `INVERSE-RACE-PLAN.md`.
-`INTERPOLATORY-HDG-PLAN.md` and `PLASMA-EDGE-PLAN.md` are not scheduled.
+`INTERPOLATORY-HDG-PLAN.md` and `PLASMA-EDGE-PLAN.md` are not scheduled, and
+`EDGE-NEWTON-PLAN.md` is designed and waits for a place in the order.
 
 Item 0 is standing maintenance. Items 1, 2, 3, 4, 5, 9 and 11 are done and are
 markers; item 4 is upstream's and is in the library MEQ links
@@ -221,6 +223,8 @@ limited circular tokamak, XP-0 to XP-4 met against its diverted one
 adopts no cut-element quadrature, so the assembled Jacobian is the exact
 derivative of the assembled residual whatever the edge does
 (`CLAUDE_DECLINED.md`, *Cut quadrature, Algoim and moment fitting*).
+`EDGE-NEWTON-PLAN.md` is the design that adopts one, with the edge's domain
+derivative, to make `j = 0` solvable and to take the support sweeps out.
 
 **What is open is MEQ's cold start**, not the conductor model:
 
