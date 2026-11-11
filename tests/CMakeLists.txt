@@ -39,6 +39,7 @@ set(MEQ_UNIT_TESTS
 	ConductorFieldTests
 	ConductorStoreTests
 	ConfigTests
+	CutRuleTests
 	ExteriorDtNTests
 	FluxFamilyTests
 	MaterialsTests
