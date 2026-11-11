@@ -27779,7 +27779,12 @@ fixtures) and is left out: 43 examples. Steps are the support loop's printed
 
 psi_ax is unchanged to the printed digit on every example that converges on
 both. One new exit 2, machine-c-mast, and two new exit 0, machine-c-mast-shaped
-and machine-g-mastu-shaped. machine-a-testtokamak and its shaped twin crawl on
+and machine-g-mastu-shaped -- neither of which settles: they and
+machine-g-mastu end on "took 4 sweeps and DID NOT SETTLE", where main settles
+every loop it runs (13 in 3 sweeps, 4 in 4). The branch settles 2 in 2, 7 in 3
+and 6 in 4: the first sweep answers the guess's support rather than following
+the iterate, so the loop takes one sweep more on the f-diiid family, and at
+the shipped cap of 4 that is all of them. machine-a-testtokamak and its shaped twin crawl on
 the first attempt (the CRAWLED warning prints) and finish on the retry rung
 (M-SM-2). machine-d-tcv-shaped's first attempt crawls 45 steps on both and its
 retry sweeps are 209, 3, 2 on both.

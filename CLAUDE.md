@@ -192,11 +192,18 @@ kernels. A change to a device route is checked in both.
 every solver test already threads its assembly → **[M-14](MEASUREMENTS.md#m-14)**.
 **`OMP_NUM_THREADS` is deliberately not pinned in `tests/CMakeLists.txt`**, so a
 plain `ctest` exercises threaded assembly as it ships. The reds are
-`PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands, and
+`PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands,
 `AnisotropicMirror`'s
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
-`TODO`, *Anisotropic pressure*); a single build adds `DriverAcceptance`, whose
+`TODO`, *Anisotropic pressure*), and `DriverAcceptance`'s
+`theColdStartFindsTheAxisWithoutTheRetryRung` and
+`theDriverSolvesACoilSubtractedMachine`: the held support membership puts
+`machine-a-testtokamak`'s first sweep on the profiles' continuation below the
+edge, a crawl into the retry rung, and takes the f-diiid family's support loop
+to the shipped cap of 4 sweeps (→ **[M-SM-3](MEASUREMENTS.md#m-sm-3)**,
+`TODO`, *The held support membership reads the profiles below the edge*); a
+single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with

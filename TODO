@@ -1587,9 +1587,10 @@ Raised 2026-11-07.
 
   AND THE HELD SUPPORT MEMBERSHIP TAKES IT TO EXIT 2 NATIVELY (M-SM-3), at
   OMP_NUM_THREADS 1, 2, 4 and MKL_NUM_THREADS 1, 2, 4 alike, where main's
-  binary converges in all five draws. Sweep 0 stalls at 1.08e-1 of its first
-  residual and the retry ends on the X-point cap, 0.122685 m against
-  0.122500 m -- the valgrind run's signature. Sweep 0 starts from a guess
+  binary converges in all five draws. Sweep 0 converges in 19 steps to
+  psi_ax 5.03e-02 (main's sweep 0: 18 steps, 5.42e-02), sweep 1 stalls at
+  6.2e-2 of its first residual, and the retry ends on the X-point cap,
+  0.122685 m against 0.122500 m -- the valgrind run's signature. Sweep 0 starts from a guess
   whose psi range is [ -0.19, 0.008 ] against an answer with psi_ax 0.059, so
   the support the guess implies is far from the answer's, and that support
   is held for the whole sweep where the pointwise test let it follow the
@@ -1614,8 +1615,17 @@ Raised 2026-11-10.
   carries current outside the plasma. A first sweep frozen far from its
   answer then crawls -- machine-a-testtokamak and its shaped twin take 61 and
   62 steps on the first attempt's sweep 0 and finish on the retry rung, against
-  9 and 10 on main (M-SM-2, M-SM-3); the CRAWLED warning prints. machine-c-mast
-  exits 2 (above).
+  9 and 10 on main (M-SM-2, M-SM-3); the CRAWLED warning prints, and
+  DriverAcceptance's theColdStartFindsTheAxisWithoutTheRetryRung is red on
+  it. machine-c-mast exits 2 (above).
+
+  AND THE FIRST SWEEP ANSWERS THE GUESS'S SUPPORT, SO THE LOOP TAKES ONE MORE.
+  The f-diiid family settles in 4 sweeps against main's 3, which is the
+  shipped cap, so DriverAcceptance's theDriverSolvesACoilSubtractedMachine
+  ("the support loop used every sweep it was given") is red; machine-g-mastu,
+  machine-c-mast-shaped and machine-g-mastu-shaped end on "DID NOT SETTLE" at
+  4 (M-SM-3). Whether the cap moves, or the first sweep's membership comes
+  from something better than the guess, is part of the same decision.
 
   MEASURED AND NOT TAKEN (M-SM-2):
     - Cut F at the live Psi <= 0 for a held point. machine-a converges in
