@@ -4,7 +4,10 @@
 *The plasma edge caps the order* is the record, and `docs/free_boundary.rst`,
 *The plasma support*, the account. This file is the one route out of that cap
 that fits the machinery MEQ has, worked out far enough to be costed and argued
-with.
+with. **It is the later extension of `EDGE-NEWTON-PLAN.md`**, which makes
+`j = 0` solvable in one bordered Newton by exact cut integration and stops at
+unfitted `P_k`'s cap, `min( k+1, j+2.5 )` in `ψ_h`; this plan is what goes
+past that cap, and needs nothing from it.
 
 **ITS PRECONDITION — `j ≥ 1` RIGHT FIRST — IS MET**: the `j ≥ 1` rates
 measured on the ordinary path, FB-5's bordered solve carrying the **moving

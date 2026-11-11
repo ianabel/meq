@@ -76,6 +76,134 @@ ANYTHING.**
 | 3 | **3.00** | **4.00** | **4.99** | ~5, lost |
 
 
+## One bordered Newton at the plasma edge: the design's measurements
+
+`EDGE-NEWTON-PLAN.md` cites these. M-421 and M-422 are Python, run with
+`python3 -I` (numpy 2.3.5, scipy 1.16.3) in a session scratchpad and not
+committed; MEQ is not built for either. CE-0 and CE-3 re-measure both in MEQ
+as their acceptance, and those two tables are deleted when they do. M-423 is
+the inventory the plan's `F( 0 )` decision rests on.
+
+### M-421
+
+**A FRIES & OMEROVIĆ-STYLE CUT RULE ON TRIANGLES REACHES ROUND-OFF AT
+INTERFACE ORDER 6, AND FOUR CONFIGURATIONS BREAK A NAIVE ONE.** One triangle
+at a time: the crossings on the edges by a bracketed secant, the `m − 1`
+interior nodes of an order-`m` interface element by a 1D Newton along the
+chord's normal at Chebyshev–Gauss–Lobatto parameters, and the inside piece
+integrated on sub-triangles with one curved side, each by a collapsed map from
+the square with `p × p` Gauss points. The surface rule is `p` Gauss points on
+the interface element. The level set is the disc `0.36 − |x − c|²`, `c =
+(0.0123, 0.0071)`, which a quadratic represents exactly, so the error is the
+rule's and not the geometry's. Mesh: `MakeCartesian2D`'s pattern on
+`[−1, 1]²`, `n × n` squares split on the diagonal. Absolute errors in the
+disc's area (1.131) and perimeter (3.770), `p = 8`:
+
+| `m` | `n = 8` | 16 | 32 | 64 |
+|---|---|---|---|---|
+| 2, area | 1.497e-05 | 1.141e-06 | 6.426e-08 | 6.761e-09 |
+| 2, perimeter | 2.480e-05 | 1.898e-06 | 1.071e-07 | 1.127e-08 |
+| 4, area | 1.638e-08 | 3.415e-10 | 4.285e-12 | 1.774e-13 |
+| 4, perimeter | 2.731e-08 | 5.692e-10 | 7.146e-12 | 2.882e-13 |
+| 6, area | 1.595e-11 | 8.837e-14 | 4.441e-16 | 4.441e-16 |
+| 6, perimeter | 2.658e-11 | 1.488e-13 | 7.105e-15 | 5.329e-15 |
+| 8, area | 3.864e-14 | 8.882e-16 | 4.441e-16 | 1.110e-15 |
+| cut elements, of `2n²` | 34 | 62 | 130 | 260 |
+
+`p = 4` reads the same to two figures at every `m` and `n`: the interface
+element's order is what limits the rule. Per cut element at `n = 32`:
+`m = 6, p = 8` takes 49.1 level-set evaluations (30 of them the sign samples
+below), 94.5 volume points and 8 surface points; `m = 4, p = 6` takes 42.6,
+53.2 and 6.
+
+**The four configurations, on `n = 8` (`h = 0.25`):**
+
+| configuration | what the naive rule did | what it needs |
+|---|---|---|
+| the level set through a vertex | both crossings at the vertex, a zero chord, NaN | a vertex within `1e-14` of the level set's scale is outside (`insidePlasma()`'s strict `> 0`), and a cut whose crossings coincide within `1e-10 h` is no cut |
+| a closed curve inside one element (`r = 0.04`) | missed outright by vertex and edge tests (relative area error 1.0); 1.35e-03 with fifteen interior samples | a sign certificate, not samples: Bernstein coefficients and subdivision |
+| tangent to an edge | the edge carries a double crossing, subdivision never terminates at exact tangency | a depth cap with the piece below it collapsed |
+| a pocket crossing an edge by 1e-06 | perimeter 1.4e-03 relative wrong after ten subdivisions | the tiny piece integrated, not dropped |
+
+And one that is not a configuration: at `h/r = 2.5` (`r = 0.1`) the order-6
+interface element reads 2.7e-07 relative in area, and a slide of an `r = 0.3`
+disc (`h/r = 0.83`) through 401 positions crossing vertices and edges reads
+3.1e-08. That is curvature the interface element does not resolve, and it
+wants an a-posteriori check on the interface with subdivision, not a higher
+fixed `m`.
+
+### M-422
+
+**THE EDGE TERM'S `1/|∇ψ|` AT AN X-POINT IS LOG-LARGE ENTRY BY ENTRY AND
+BOUNDED IN THE DIRECTION THE BORDERED STEP TAKES.** A model saddle
+`ψ − ψ_b = x²/2 − 0.6 y²/2 + g·x`, `g = |g| (0.6, 0.8)`: the discrete
+saddle sits `O(|g|)` from the located X-point `x_X = 0`, where `ψ_h = ψ_b`
+exactly, as `∇ψ_h( x_X ) = O( h^k )` makes it. Over the disc `|x| < h = 0.05`
+around `x_X`, branches parametrised in closed form and integrated by adaptive
+quadrature:
+
+| `\|g\|` | `I₁ = ∫ ds/\|∇ψ\|` | `I₂ = ∫ ( δψ( x ) − δψ( x_X ) )/\|∇ψ\| ds`, `δψ = 1 + 0.7x − 0.4y` |
+|---|---|---|
+| 1e-02 | 9.99 | −6.9e-02 |
+| 1e-03 | 22.1 | −1.9e-02 |
+| 1e-04 | 34.0 | −3.0e-03 |
+| 1e-06 | 57.8 | −5.3e-05 |
+| 1e-08 | 81.6 | −7.5e-07 |
+| 1e-10 | 105.4 | −9.6e-09 |
+| 1e-12 | 129.2 | −1.2e-10 |
+
+A straight cut of the same length where `|∇ψ| = h` reads 2.0. `I₁` grows by
+11.9 a decade, `( 4/√( ab ) ) ln 10` for the Hessian's eigenvalues `a = 1`,
+`b = 0.6`: the four branches' `∫ ds/r`, cut off at `|g|`. `I₂` stays bounded
+(here it vanishes, by the model's symmetry). So the edge mass and the `ψ_b`
+column are each 5 to 65 times a regular element's in the X-point element, and
+the step combines them to a bounded number, losing one to two digits to the
+cancellation.
+
+### M-423
+
+**`F( 0 )`, THE SOURCE AT THE PLASMA EDGE, FOR EVERY SHIPPED EXAMPLE.** Each
+`examples/*.toml` through `meq::Configuration` and `meq::makeSource` /
+`makeNormalisedSource`, by a scratch program: p′ and gg′ at `Ψ = 0` for an MHD
+source, `F` at both labels at `R = 0.2, 0.5, 1` for a rotating one. Nothing
+here reads the solver, so the branch it was taken on (`support-mask`) does not
+enter it.
+
+| example | confined | p′(0) | gg′(0) | tables, and where they came from |
+|---|---|---|---|---|
+| machine-a, -b, -c, -d, -e, -f, -g, each plain and -shaped; machine-f-diiid-filament, -inverse | yes | 0 | 0 | `machine-*-{p,gg}prime.dat`, from freegs4e's `*_{name}.npz` / `*_shaped.npz`, `Ψ` in [−0.3, 1], even about 0 |
+| diverted-tokamak, -generated, -xpoint | yes | 0 | 0 | `diverted-tokamak-*.dat`, A_testtokamak_classic.npz; gg′ odd about 0 |
+| mastu-nke | yes | 0 | 0 | `mastu-nke-*.dat`, its generator by the chain rule |
+| limited-tokamak | yes | 4.3e-28 | 5.4e-34 | `limited-tokamak-*.dat` |
+| limited-tokamak-filament, -filament-curve | yes | 4.1e-28 | 5.1e-34 | `limited-tokamak-filament-*.dat`, from H_limited_circular.npz |
+| mirror-rotating | yes, box | `F` = 0 at both labels | | rotating, FixedRadius gauge |
+| mirror-three-species | yes, box | not evaluable alone | | rotating, Midplane gauge: `F` needs the solve's crossing; its densities fall to 1e-6 of peak at the labels |
+| free-boundary-halfdisc | no | 6.7e-17 | 5.6e-18 | `fb-*.dat` |
+| limiter-halfdisc | no | 0.45 | 0 | `limiter-halfdisc-*.dat`, p′ constant |
+| q-driven | no | 0.45 | 0 (q-driven) | `q-driven-pprime.dat`, constant |
+| fixed-a-testtokamak | no | 90.35 | 1.951e-04 | A_testtokamak_classic_shaped.npz, `Ψ` in [0, 1] |
+| fixed-d-tcv | no | 44.30 | 8.275e-05 | D_tcv_conventional_shaped.npz |
+| fixed-e-diamagnetic | no | 605.7 | −8.506e-05 | E_testtokamak_diamagnetic_shaped.npz |
+| fixed-f-diiid | no | 759.6 | 4.215e-03 | F_diiid_conventional_shaped.npz |
+| fixed-g-mastu | no | 552.6 | 5.446e-04 | G_mastu_simple_shaped.npz |
+| fixed-h-circular | no | 316.6 | 3.978e-04 | H_limited_circular_shaped.npz |
+| mhd-rectangle, coils-rectangle | no, not normalised | 0 | 1.35 | `mhd-*.dat`, hand-made |
+| rotating-normalised | no | `F` = 0.081, 0.089, 0.152 at `Ψ = 0` | | rotating, constant gg′ 0.08 |
+| rotating-rectangle | no, not normalised | `F` = 1.52 at `ψ = 0`, `R = 1` | | rotating |
+| soloviev-nstx, flux-surfaces, miller-*, manufactured* | no | Solov'ev or manufactured; `F` is not a profile | | |
+
+**Every confined example has `F( 0 ) = 0`, exactly or to 1e-28, and none is
+`j = 0`.** machine-a's p′ is `( 1 − ψ_n^1.5 )²` in freegs4e's flux, which is
+`2.25 Ψ²` at the edge, so `j = 2`; it reads 3.92 and 3.88 at `Ψ = ∓0.01`
+because the table is even about 0. `F( 0 ) ≠ 0` appears only where the edge is
+the fixed `Γ`: the unconfined examples above, and the test fixtures with a free
+`ψ_bnd` and no confinement (LimiterCurve, PrescribedAxisPoint, BorderJacobian,
+UpDownSymmetry, HighBetaConvergence, QDrivenFreeEdge, InnerSolveStall,
+LinearisedSolve), with SourceTests, SourceViewTests, RotatingSourceTests,
+SourceFactoryTests and ElementRegions' SolovievBox and MirrorCase probing the
+edge at unit level.
+
+
 ## At `j = 0` the question does not arise: Newton cannot solve it at all
 
 ### M-13
