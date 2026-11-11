@@ -248,6 +248,11 @@ set(MEQ_CONVERGENCE_TESTS
 	# on potential dofs, so it asserts that the constraint cannot respond to the
 	# FLUX -- and a flux perturbation moves the axis while leaving psi_h alone.
 	BorderJacobian
+	# EDGE-NEWTON-PLAN.md CE-1: the cut source and the edge Jacobian on the
+	# serial route, one element and assembled, at j = 0, 1, 2, against a
+	# central difference, with the edge term switched off as the control;
+	# and the cut rule's refusals, a Device's last.
+	CutSourceJacobian
 	# The compressed border rows and the threaded plasma loops, one case each
 	# sharing a fixture. The first compresses the eleven border rows that walked the whole
 	# 109,200-entry vector onto the indices they are non-zero on; the second threads

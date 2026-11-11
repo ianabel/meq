@@ -31,6 +31,7 @@
 #include "RotatingSource.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <ctime>
 #include <cmath>
@@ -713,6 +714,223 @@ namespace
 		plasmaComponent = component;
 	}
 
+	void SourceIntegrator::setCutPlasmaEdge( CutPlasmaEdge const *settings )
+	{
+		cutEdge = settings;
+	}
+
+	bool SourceIntegrator::cutRuleApplies() const
+	{
+		return cutEdge != nullptr && cutEdge->enabled && normalised != nullptr
+		       && normalised->plasmaSupport()
+		       && normalised->plasmaSupportShape() == PlasmaSupportShape::OneSided;
+	}
+
+	namespace
+	{
+		/// The shapes of @a el at the degree-k Bernstein lattice of @a rule,
+		/// count x dof, row-major.
+		std::vector< mfem::real_t > latticeShapesOf( mfem::FiniteElement const &el,
+		                                             CutRule< mfem::real_t > const &rule )
+		{
+			int const dof = el.GetDof();
+			int const count = rule.coefficientCount();
+			std::vector< mfem::real_t > table( static_cast< std::size_t >( count*dof ) );
+			mfem::Vector shape( dof );
+			mfem::IntegrationPoint ip;
+			for ( int q = 0; q < count; ++q )
+			{
+				mfem::real_t x = 0;
+				mfem::real_t y = 0;
+				rule.latticePoint( q, x, y );
+				ip.Set2( x, y );
+				el.CalcShape( ip, shape );
+				for ( int i = 0; i < dof; ++i )
+					table[ static_cast< std::size_t >( q*dof + i ) ] = shape( i );
+			}
+			return table;
+		}
+	}
+
+	void SourceIntegrator::buildCutTables( mfem::FiniteElementSpace const &space )
+	{
+		/*
+		 * ONCE PER SPACE, SO THAT ASSEMBLY BUILDS NOTHING. An L2 collection
+		 * hands every element of one geometry and order the same
+		 * FiniteElement, so this is one table per degree on a triangle mesh,
+		 * and the lookup during assembly is a comparison or two. Assembly is
+		 * threaded, so these are read-only from there on.
+		 */
+		cutTables.clear();
+		std::vector< std::shared_ptr< CutRule< mfem::real_t > const > > rules;
+		for ( int e = 0; e < space.GetNE(); ++e )
+		{
+			mfem::FiniteElement const *el = space.GetFE( e );
+			bool known = false;
+			for ( CutTable const &table : cutTables )
+				known = known || table.element == el;
+			if ( known )
+				continue;
+			int const degree = el->GetOrder();
+			std::shared_ptr< CutRule< mfem::real_t > const > rule;
+			for ( auto const &candidate : rules )
+				if ( candidate->degree() == degree )
+					rule = candidate;
+			if ( !rule )
+			{
+				rule = std::make_shared< CutRule< mfem::real_t > const >( degree );
+				rules.push_back( rule );
+			}
+			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule } );
+		}
+	}
+
+	CutClass SourceIntegrator::cutElement( mfem::FiniteElement const &el,
+	                                       mfem::Vector const &elfun,
+	                                       CutQuadrature< mfem::real_t > &rule ) const
+	{
+		/*
+		 * THE LEVEL SET IS THE ELEMENT'S OWN psi_h, s( psi_h|_K - psi_b ), in
+		 * Bernstein form: its values at the degree-k lattice, by the element's
+		 * own shapes, through the lattice's inverse Bernstein Vandermonde.
+		 * EDGE-NEWTON-PLAN.md section 1.2 says why this field and no other.
+		 * The edge is the support test's own, supportBoundary(), with
+		 * s the sign of the span the test multiplies by.
+		 */
+		CutTable const *table = nullptr;
+		for ( CutTable const &candidate : cutTables )
+			if ( candidate.element == &el )
+				table = &candidate;
+		CutTable local;
+		if ( table == nullptr )
+		{
+			// Not built for this space: correct, and slow.
+			local.element = &el;
+			local.degree = el.GetOrder();
+			local.rule = std::make_shared< CutRule< mfem::real_t > const >( local.degree );
+			local.latticeShape = latticeShapesOf( el, *local.rule );
+			table = &local;
+		}
+
+		double const boundary = normalised->supportBoundary();
+		double const sign = normalised->supportAxis() - boundary > 0.0 ? 1.0 : -1.0;
+		int const dof = el.GetDof();
+		int const count = table->rule->coefficientCount();
+		std::array< mfem::real_t, 128 > values{};
+		std::array< mfem::real_t, 128 > coefficients{};
+		mfem::real_t const *const u = elfun.GetData();
+		for ( int q = 0; q < count; ++q )
+		{
+			mfem::real_t psi = 0;
+			for ( int i = 0; i < dof; ++i )
+				psi += table->latticeShape[ static_cast< std::size_t >( q*dof + i ) ]*u[ i ];
+			values[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( sign*( psi - boundary ) );
+		}
+		table->rule->bernsteinFromLattice( values.data(), coefficients.data() );
+		// The certificate first: on the elements it calls uncut, which is
+		// almost all of them, no rule is built. build() reads the same
+		// certificate, so the two cannot disagree (CutRuleTests).
+		CutClass const certified = table->rule->classify( coefficients.data() );
+		if ( certified != CutClass::Cut )
+		{
+			rule.inside.clear();
+			rule.outside.clear();
+			rule.surface.clear();
+			rule.classification = certified;
+			return certified;
+		}
+		return table->rule->build( coefficients.data(), rule );
+	}
+
+	void SourceIntegrator::assembleCutElement( mfem::FiniteElement const &el,
+	                                           mfem::ElementTransformation &tr,
+	                                           mfem::Vector const &elfun,
+	                                           CutQuadrature< mfem::real_t > const &rule,
+	                                           mfem::Vector *elvect,
+	                                           mfem::DenseMatrix *elmat ) const
+	{
+		/*
+		 * EDGE-NEWTON-PLAN.md SECTION 1.3 AND 1.4 ON ONE CUT ELEMENT.
+		 *
+		 * The residual: -w F phi/R over the inside rule, F the source's inside
+		 * value with NO GATE -- a point within round-off of the edge would
+		 * otherwise flip, a jump of w F( 0 ) -- and -w F_out phi/R over the
+		 * outside rule.
+		 *
+		 * The Jacobian: the interior term on the inside rule, and the edge's
+		 * domain derivative on the surface rule,
+		 *
+		 *     J^Gamma_ij = - s int [F] phi_i phi_j/( R |grad_x psi_h| ) ds_x
+		 *                = - s int [F] phi_i phi_j |det J|/( R |grad_xi psi_h| ) ds_xi,
+		 *
+		 * the coarea form, so that the reference gradient is all it needs.
+		 * [F] is zero exactly at j >= 1 and the term adds nothing there.
+		 */
+		int const dof = el.GetDof();
+		mfem::Vector shape( dof );
+		mfem::IntegrationPoint ip;
+		mfem::Vector point;
+
+		for ( auto const &p : rule.inside )
+		{
+			ip.Set2( p.x, p.y );
+			tr.SetIntPoint( &ip );
+			el.CalcShape( ip, shape );
+			tr.Transform( ip, point );
+			double const radius = point( 0 );
+			double const z = point( 1 );
+			double const psi = shape*elfun;
+			double const weight = p.weight*tr.Weight();
+			if ( elvect )
+				elvect->Add( -weight*normalised->fInsidePlasma( radius, z, psi )/radius, shape );
+			if ( elmat )
+				mfem::AddMult_a_VVt( -weight*normalised->dFdPsiInsidePlasma( radius, z, psi )/radius,
+				                     shape, *elmat );
+		}
+
+		if ( elvect )
+			for ( auto const &p : rule.outside )
+			{
+				ip.Set2( p.x, p.y );
+				tr.SetIntPoint( &ip );
+				tr.Transform( ip, point );
+				double const outside = normalised->fOutsidePlasma( point( 0 ), point( 1 ) );
+				if ( outside == 0.0 )
+					continue;
+				el.CalcShape( ip, shape );
+				elvect->Add( -p.weight*tr.Weight()*outside/point( 0 ), shape );
+			}
+
+		double const edgeWeight = cutEdge->edgeWeight;
+		if ( elmat && edgeWeight != 0.0 )
+		{
+			double const sign = normalised->supportAxis() - normalised->supportBoundary() > 0.0 ? 1.0 : -1.0;
+			mfem::DenseMatrix dshape( dof, 2 );
+			for ( auto const &p : rule.surface )
+			{
+				ip.Set2( p.x, p.y );
+				tr.SetIntPoint( &ip );
+				tr.Transform( ip, point );
+				double const radius = point( 0 );
+				double const jump = normalised->edgeJump( radius, point( 1 ) );
+				if ( jump == 0.0 )
+					continue;
+				el.CalcShape( ip, shape );
+				el.CalcDShape( ip, dshape );
+				double gx = 0.0;
+				double gy = 0.0;
+				for ( int i = 0; i < dof; ++i )
+				{
+					gx += dshape( i, 0 )*elfun( i );
+					gy += dshape( i, 1 )*elfun( i );
+				}
+				double const gradient = std::sqrt( gx*gx + gy*gy );
+				mfem::AddMult_a_VVt( -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight/( radius*gradient ),
+				                     shape, *elmat );
+			}
+		}
+	}
+
 	bool SourceIntegrator::elementCarriesPlasma( int element ) const
 	{
 		// The constant true when no fill is live, which is every solve that did
@@ -983,6 +1201,22 @@ namespace
 		elvect.SetSize( dof );
 		elvect = 0.0;
 
+		/*
+		 * THE CUT RULE, on an element of the plasma's component the
+		 * certificate calls cut. Off -- the default -- this is one branch on a
+		 * null pointer and nothing below moves. An element certified uncut
+		 * falls through to today's rule and gate, which agree with it.
+		 */
+		if ( cutRuleApplies() && elementCarriesPlasma( tr.ElementNo ) )
+		{
+			thread_local CutQuadrature< mfem::real_t > cut;
+			if ( cutElement( el, elfun, cut ) == CutClass::Cut )
+			{
+				assembleCutElement( el, tr, elfun, cut, &elvect, nullptr );
+				return;
+			}
+		}
+
 		mfem::IntegrationRule const &ir = rule( el, tr );
 		mfem::Vector point;
 
@@ -1046,6 +1280,18 @@ namespace
 		if ( fieldLinearisation
 		     && *fieldLinearisation == FieldLinearisation::Picard )
 			return;
+
+		// The cut rule, as AssembleElementVector() takes it: the same
+		// certificate from the same elfun, so the two cannot disagree.
+		if ( cutRuleApplies() && elementCarriesPlasma( tr.ElementNo ) )
+		{
+			thread_local CutQuadrature< mfem::real_t > cut;
+			if ( cutElement( el, elfun, cut ) == CutClass::Cut )
+			{
+				assembleCutElement( el, tr, elfun, cut, nullptr, &elmat );
+				return;
+			}
+		}
 
 		mfem::IntegrationRule const &ir = rule( el, tr );
 		mfem::Vector point;
@@ -2098,6 +2344,80 @@ namespace
 	double GradShafranovSolver::tauFollowsReaction() const
 	{
 		return reactionTheta;
+	}
+
+	void GradShafranovSolver::setCutPlasmaEdge( bool enabled, double edgeWeight )
+	{
+		if ( !( edgeWeight >= 0.0 && edgeWeight <= 1.0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the edge weight is theta_Gamma, in [ 0, 1 ]" );
+		if ( enabled )
+		{
+			checkCutPlasmaEdge();
+			if ( built && sourceIntegrator )
+				sourceIntegrator->buildCutTables( *potentialFes );
+		}
+		cutPlasmaEdgeChoice.enabled = enabled;
+		cutPlasmaEdgeChoice.edgeWeight = edgeWeight;
+	}
+
+	CutPlasmaEdge const &GradShafranovSolver::cutPlasmaEdge() const
+	{
+		return cutPlasmaEdgeChoice;
+	}
+
+	void GradShafranovSolver::checkCutPlasmaEdge() const
+	{
+		/*
+		 * UNDER A DEVICE THE CUT ELEMENTS WOULD BE A HOST LOOP, and under a
+		 * Device nothing should run on one host core. Refused rather than
+		 * run slowly and silently.
+		 *
+		 * TODO(CE-6): the device route -- EDGE-NEWTON-PLAN.md section 5.3's
+		 * K1 (classification), K2 (the cut list), K3 (rule construction) and
+		 * K4 (the cut source), and section 5.2's additive element-local hook
+		 * upstream -- lands with CE-6, and this refusal goes with it. CE-5
+		 * and CE-6 merge together for that reason.
+		 */
+		if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			throw std::logic_error(
+				"meq::GradShafranovSolver::setCutPlasmaEdge: refused under a Device. The "
+				"cut elements are a host loop until the device route lands "
+				"(EDGE-NEWTON-PLAN.md, CE-6), and a host loop under a Device is a loop "
+				"that should be a kernel" );
+		if ( conductorFieldSet )
+			throw std::logic_error(
+				"meq::GradShafranovSolver::setCutPlasmaEdge: refused beside the conductor "
+				"split. Its level set is psi_p,h + I_r psi_c, whose interpolant is "
+				"EDGE-NEWTON-PLAN.md CE-3's" );
+		if ( normalisedSource )
+			throw std::logic_error(
+				"meq::GradShafranovSolver::setCutPlasmaEdge: refused beside a "
+				"normalisation border. The psi_b column, the current row and the other "
+				"plasma consumers carry no edge part until EDGE-NEWTON-PLAN.md CE-3, so "
+				"the bordered system would integrate two different plasmas" );
+		if ( nonlinearSource )
+		{
+			auto const *source = dynamic_cast< NormalisedSource const * >( nonlinearSource );
+			if ( source == nullptr || !source->admitsCutEdge() )
+				throw std::logic_error(
+					"meq::GradShafranovSolver::setCutPlasmaEdge: this source does not admit "
+					"the cut rule (NormalisedSource::admitsCutEdge())" );
+			if ( source->plasmaSupportShape() != PlasmaSupportShape::OneSided )
+				throw std::logic_error(
+					"meq::GradShafranovSolver::setCutPlasmaEdge: refused beside a box "
+					"support. Two level sets in one element are outside Fries & "
+					"Omerovic's setting (EDGE-NEWTON-PLAN.md section 8)" );
+		}
+		if ( potentialFes )
+			for ( int e = 0; e < potentialFes->GetNE(); ++e )
+			{
+				mfem::FiniteElement const *el = potentialFes->GetFE( e );
+				if ( el->GetGeomType() != mfem::Geometry::TRIANGLE || el->GetOrder() < 1
+				     || el->GetOrder() > 12 )
+					throw std::logic_error(
+						"meq::GradShafranovSolver::setCutPlasmaEdge: the cut rule is "
+						"for triangles of degree 1 to 12" );
+			}
 	}
 
 	double GradShafranovSolver::anisotropyAt( double radius, double z, double psi,
@@ -7024,6 +7344,14 @@ namespace
 			// rebuilding the form that owns it and buildForms() replaces the
 			// DarcyForm the live DarcyNPCOperator is built on.
 			sourceTerm->setFieldLinearisation( &fieldLinearisationChoice );
+			// And the cut rule at the plasma edge, borrowed for the same
+			// reason: setCutPlasmaEdge() may switch it between evaluations.
+			sourceTerm->setCutPlasmaEdge( &cutPlasmaEdgeChoice );
+			if ( cutPlasmaEdgeChoice.enabled )
+			{
+				checkCutPlasmaEdge();
+				sourceTerm->buildCutTables( *potentialFes );
+			}
 			potentialMass->AddDomainIntegrator( sourceTerm );
 			potentialMass->AddInteriorFaceIntegrator( interior );
 			potentialMass->AddBdrFaceIntegrator( boundary, fittedMarker );

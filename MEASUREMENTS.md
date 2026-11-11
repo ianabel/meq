@@ -20120,3 +20120,87 @@ edge at unit level.
 
 
 ## At `j = 0` the question does not arise: Newton cannot solve it at all
+
+### M-CE-0
+
+**`meq::CutRule` — FRIES & OMEROVIĆ AS PUBLISHED, WITH THE PLAN'S
+CERTIFICATE AND GUARDS — REACHES THE FLOOR ON EVERY CONFIGURATION, AND THE
+SLIDE'S STEP FALLS AS THE SAMPLING DOES.** `CutRuleTests`, in double and in
+single in every build. The interface element and sub-elements are equally
+spaced Lagrange elements of order `m`, the search variant 13, in the reference
+element; the shipped construction is `m = 6`, `p = 8`, R5 at
+`max( 1e-12, 64 ε )`, the depth cap 24 in double and 9 in single.
+
+Each configuration is a disc on the reference triangle (the whole element, so
+`h/r` is 1.7 to 4 and R5 refines), against the exact disc-triangle area and
+arc. Absolute errors; the area of the triangle is 0.5. Counts and time per
+build:
+
+| configuration | double: area | arc | evaluations | refinements | depth | capped | points | µs | single: area | arc | depth | capped |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| one-signed, inside | 5.6e-17 | 0 | 0 | 0 | 0 | 0 | 64 | 0.4 | 2.3e-10 | 0 | 0 | 0 |
+| one-signed, outside | 0 | 0 | 0 | 0 | 0 | 0 | 64 | 0.4 | 0 | 0 | 0 | 0 |
+| single cut (`r` 0.6 at a vertex) | 4.1e-14 | 6.7e-14 | 4186 | 25 | 6 | 0 | 7488 | 398 | 2.9e-08 | 1.9e-07 | 1 | 0 |
+| single cut, off-centre (`r` 0.37) | 2.6e-14 | 7.3e-14 | 8300 | 47 | 6 | 0 | 14144 | 854 | 8.0e-08 | 1.2e-07 | 2 | 0 |
+| through two vertices | 1.6e-14 | 1.9e-14 | 3288 | 18 | 5 | 0 | 5504 | 289 | 2.5e-06 | 1.4e-05 | 2 | 0 |
+| tangent to an edge | 2.0e-14 | 4.8e-07 | 26421 | 364 | 24 | 14 | 93632 | 3324 | 4.0e-08 | 1.2e-02 | 9 | 10 |
+| closed curve (`r` 0.04) | 9.2e-16 | 2.3e-14 | 12953 | 84 | 9 | 0 | 23488 | 1081 | 5.7e-09 | 1.3e-07 | 6 | 0 |
+| pocket across an edge (1e-06 deep; 1.2e-03 in single) | 1.4e-18 | 3.7e-14 | 157 | 1 | 1 | 0 | 448 | 19 | 4.0e-10 | 1.9e-07 | 1 | 0 |
+
+Every configuration's two sides tile the triangle: at `p = 12`, which
+integrates degree 2 exactly through the order-6 maps, their sum is the
+triangle's integral of every monomial to degree 2 within `100 ε √leaves`. A
+straight cut and a parabola whose chord is normal to its axis are represented
+exactly, and each side and the surface are exact on their own to `200 ε`.
+The tangency's arc error is what the capped children mislay, their diameter
+each. A closed curve beside a cut — `( 0.1 − x − y ) + 40 x y ( 1 − x − y )
+( x + y )²`, linear on every edge — is valid by corners and edges alone and
+loses its island (area 0.0051 against 0.0734) without the derivative test;
+with it, 100 refinements in double and 15 in single and the area within
+4e-09 of a composite reference.
+
+The disc of M-421 (`0.36 − |x − c|²`, `[−1, 1]²` split on the diagonal),
+relative errors. With R5 off, the interface element's own order:
+
+| `m` | | `n = 8` (`h/r` 0.42) | 16 | 32 | orders |
+|---|---|---|---|---|---|
+| 2 | area | 5.73e-05 | 4.32e-06 | 2.12e-07 | 3.73, 4.35 |
+| 2 | arc | 2.41e-06 | 1.77e-07 | 1.29e-08 | 3.77, 3.78 |
+| 4 | area | 9.05e-07 | 2.06e-08 | 1.82e-10 | 5.46, 6.82 |
+| 4 | arc | 4.18e-07 | 1.00e-08 | 9.07e-11 | 5.38, 6.79 |
+| 6 | area | 3.08e-08 | 2.37e-10 | 3.64e-13 | 7.02 |
+| 6 | arc | 1.53e-08 | 1.18e-10 | 1.81e-13 | 7.01 |
+
+Chord parameters at Chebyshev–Gauss–Lobatto points instead (not the paper's)
+read 2.28e-09 and 1.55e-11 in area at `m = 6`, `n = 8` and 16: 13.5× and
+15.3× smaller.
+
+The shipped rule, R5 on, per cut element:
+
+| `n` | double: area | arc | refinements | points | µs | single: area | arc | points | µs |
+|---|---|---|---|---|---|---|---|---|---|
+| 8 | 1.8e-15 | 1.1e-15 | 3.06 | 1016.5 | 47 | 3.2e-08 | 1.3e-08 | 128 | 5.4 |
+| 16 | 5.9e-16 | 5.9e-16 | 1.63 | 612.1 | 32 | 2.4e-09 | 3.0e-08 | 128 | 6.0 |
+| 32 | 3.9e-16 | 1.2e-16 | 0.62 | 314.6 | 16 | 4.7e-10 | 2.6e-08 | 128 | 9.1 |
+| 64 | 0 | 4.7e-16 | 0.19 | 188.3 | 9.3 | 1.0e-10 | 2.0e-08 | 128 | 5.7 |
+
+34, 62, 130 and 260 elements cut, of `2n²`. An uncut child is 64 volume
+points; a cut one 128 and 8 on the surface.
+
+The slide: a disc of radius 0.3125 slid across the reference triangle,
+centre `( −0.375 + 1.75 t, 0.3125 + 0.25( t − ½ ) )`, tangent to `y = 0` at
+`t = ½` exactly and through vertex events between, at `2^n + 1` positions.
+Largest step in area between neighbours, identical in double and single to
+the printed figures:
+
+| `n` | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|
+| largest step | 6.42e-02 | 3.24e-02 | 1.62e-02 | 8.10e-03 | 4.05e-03 | 2.03e-03 | 1.01e-03 |
+
+Halving with the step: a slope, not a jump. The worst area error over every
+position is 5.0e-14 in double and 1.0e-06 in single, so no switch of
+configuration can be a jump larger than twice that.
+
+The depth cap at an exact tangency (`r = 0.3125` tangent to `y = 0` at
+`x = ½`): 214, 358 and 502 leaves at caps 8, 16 and 24 in double, 18 leaves
+a level; 28, 58 and 76 at 3, 6 and 9 in single.
