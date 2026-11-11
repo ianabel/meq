@@ -2,8 +2,8 @@
 
 A note on the interface a magnetic-field solver has to present in order to be
 coupled to [MaNTA](https://github.com/ianabel/MaNTA) as a `FieldModel`. Written
-from MaNTA's side, at the point where the coupling machinery is complete and no
-field model is registered in that tree: MaNTA supplies the block structure, the
+from MaNTA's side: the coupling machinery is complete and no field model is
+registered in that tree. MaNTA supplies the block structure, the
 coupled Jacobian and adjoint solves, the DOF bookkeeping and the serialisation,
 and something else has to supply the equilibrium. MEQ is the obvious candidate.
 
@@ -18,7 +18,7 @@ note and those disagree, they are right and this is stale.
 
 ## Which coupling is this? — and the one already in `TODO`
 
-MEQ's `TODO` already carries an entry (raised 2026-08-24) for reading `p'(psi)`
+MEQ's `TODO` carries an entry for reading `p'(psi)`
 and `FF'(psi)` from a NetCDF file that MaNTA may have written. That is a
 **different and looser coupling** from the one described here, and both are
 worth having:
@@ -40,12 +40,11 @@ solved both ways should agree, and the loose one is much easier to debug.
 Nothing here supersedes that entry. Treat this as the description of where the
 road goes after it.
 
-### One correction to that `TODO` entry while it is open
+### MaNTA's output groups, for that `TODO` entry
 
-Its question 3 asks "which group is which?", on the premise that MaNTA's output
-groups are generic `Var0`, `Var1`, … with no metadata saying which is pressure.
-**That premise is out of date.** MaNTA physics cases name their own variables
-now, and the netCDF group takes that name:
+**MaNTA's output groups carry the case's variable names**, not generic `Var0`,
+`Var1`, …: a physics case names its own variables, and the netCDF group takes
+that name:
 
 ```cpp
 nc_output.AddGroup(problem->getVariableName(i), problem->getVariableDescription(i));
@@ -57,15 +56,15 @@ So a modern case writes groups called `n`, `p_i`, `T_e` — whatever it declared
 each carrying a `description` attribute, with `units` on every variable inside.
 `Var0`/`Var1` survive only for the three cases whose *width* comes from their
 config and which therefore have no names to give (`MatrixDiffusion`,
-`MatrixDiffusionTest`, `LinearDiffSourceTest`), via `numberedFields`. The
-reference file that entry was established from happens to be one of those.
+`MatrixDiffusionTest`, `LinearDiffSourceTest`), via `numberedFields`, and
+`../MaNTA/algderiv_*.nc` is one of those.
 
 That does not remove the need for a config key naming the mapping — a group
 called `p_i` still has to be *declared* to be the pressure MEQ wants — but it
 does mean the information is there to be matched against rather than absent, and
 the units attribute is a free consistency check.
 
-Questions 1 and 2 of that entry stand unchanged, and question 1 (get the MaNTA
+Of that entry's questions, question 1 (get the MaNTA
 case to output `p'` directly, so `u = p'` and `q = p''` line up with
 `meq::Knot`) is worth settling early: **it is a decision on the MaNTA side that
 costs almost nothing there and saves an order of accuracy here.**
@@ -294,9 +293,9 @@ $\partial F/\partial\psi$ against a finite difference, which is precisely the
 right instinct applied to the right quantity.
 
 The **adjoint** raises the stakes: there, a missing block *does* produce a
-silently wrong gradient beside a perfectly good objective. MaNTA has been bitten
-by exactly this (a `dSigma/dPhi` block absent from the adjoint assembly, costing
-nothing visible until a test was written for it).
+silently wrong gradient beside a perfectly good objective: a `dSigma/dPhi`
+block absent from MaNTA's adjoint assembly shows nothing until a test looks
+for it.
 
 ---
 
@@ -315,8 +314,8 @@ carries, evaluated on the flux label.
 for every field row and every node. In MaNTA's data layout that is written
 through `dR[m].Variable()`, the whole `(nVars, nPoints)` matrix — **not** through
 `dR[m][j].u(0)`, which compiles, modifies a temporary, and silently discards the
-write. (`GlobalState::operator[]` returns a `State` *by value*. This trap is
-documented in MaNTA's test fixtures because it was hit.)
+write. (`GlobalState::operator[]` returns a `State` *by value*. MaNTA's test
+fixtures document the trap.)
 
 Two notes:
 
@@ -383,7 +382,7 @@ never yet run the regime the iterative path was built for. **MEQ is that regime.
 With $N_\text{magnetics} \gg N_\text{HDG}$ the exact route's `nField + 1`
 transport solves and $O(\texttt{nField}^3)$ dense factorisation are hopeless, and
 the iterative path becomes the only viable one. MEQ coupling is the first real
-test of whether the bet was right.
+test of the iterative path.
 
 `iterative` is a cost choice and never an accuracy one: a sweep that exhausts its
 cap escalates to the exact solve rather than returning an under-converged answer,
@@ -404,8 +403,8 @@ other way and the Schur complement onto $\psi$ becomes
 $$\left(B^T - A_1^T A^{-T} A_2^T\right) z_\psi = G_\psi - A_1^T A^{-T} G_y$$
 
 For a hybridized solver the transpose solve is usually cheap to provide — the
-condensed system is what it is — but it is worth confirming early rather than
-discovering late that only the forward direction was ever built.
+condensed system is what it is — but it is worth confirming early that both
+directions are built.
 
 ---
 
@@ -495,8 +494,8 @@ What MEQ must be able to do, reduced to a list:
       enough to serve one node per call (so: cached, keyed on $\psi$) —
       `meq::GeometryCache` in `src/meq/FluxFamily.hpp`: one extraction per
       distinct $\psi$, then `at( psi, label, of )` per node, 3.3× at 40 nodes
-      over 12 surfaces against locating one surface per node (`ROADMAP.md`,
-      item 2)
+      over 12 surfaces against locating one surface per node
+      (`CLAUDE_INVERSION.md`)
 - [ ] Differentiate that geometry with respect to every $\psi$ DOF, **including
       the moving-surface term**, and finite-difference test it
 - [ ] Throw rather than return nonsense when the state is not one it can evaluate

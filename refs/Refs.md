@@ -309,8 +309,8 @@ transcribed list and is **already in this file**, under *Toroidal rotation*, as
 
 ## Free boundary: the direction after the fixed-boundary target
 
-MEQ's first target is fixed boundary, and the free-boundary code it used to have
-is unported and was REMOVED on 2026-09-07 -- `git checkout 635aa3d -- attic/`
+MEQ's own free-boundary solve is its bordered Newton; the original
+free-boundary code is not in the tree, and `git checkout 635aa3d -- attic/`
 brings it back. These two are the seeds for bringing it
 back properly rather than restoring what was there.
 
@@ -358,9 +358,8 @@ plasmas". Lackner is not contradicting it; he is describing the machinery a
 fixed-point scheme needs in order to survive, and MEQ's answer is to not be a
 fixed-point scheme.
 
-**A correction to an earlier version of this section.** It said the original code
-implemented the wasteful branch of Lackner and that its `O(N²)` sweep was
-intrinsic. That was wrong on both counts, and §2.2 is what settles it. Lackner
+**The original code did not implement Lackner's wasteful branch, and its
+`O(N²)` sweep is not intrinsic**; §2.2 settles it. Lackner
 gives *three* ways to handle the unbounded domain, and ranks them:
 
 1. Direct integration of the Green's function over the source region, his

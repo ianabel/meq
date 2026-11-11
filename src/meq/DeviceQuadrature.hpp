@@ -14,8 +14,7 @@
  * `GradShafranovSolver::assemblePlasmaCurrent()` integrates
  * `scaledF( R, z, psi )/R` over the plasma support, once per constraint
  * evaluation and 28 times in a twelve-step DIII-D run. It is the third item of
- * DEVICE-PLAN.md section 3.4a, and that section originally called it a
- * reduction. **It is not**: its output is a scalar but its body is an element
+ * DEVICE-PLAN.md section 3.4a, and it is not a reduction: its output is a scalar but its body is an element
  * loop that builds shape functions, sums `psi = shape . dofs` per quadrature
  * point and evaluates a VIRTUAL on the polymorphic source. *A scalar output
  * does not make a reduction; the body does.*

@@ -310,71 +310,12 @@ Raised 2026-08-24.
 
 
 ================================================================================
-Sonic toroidal rotation
-Raised 2026-08-25. SUPERSEDED 2026-09-01: built, and docs/rotation.rst is the
-derivation.
-================================================================================
-
-  DONE, FL-0 to FL-8, and reachable from a TOML file. src/meq/RotatingSource.*
-  is the source, docs/rotation.rst the derivation, and CLAUDE.md's
-  CLAUDE_FLOW.md every measurement. The equation is refs/RotatingGK.pdf (136)
-  closed by its (96) and (97); the inputs are T_s(psi), omega(psi), n-1 density
-  flux functions and I(psi). Taking q(psi) instead and finding I(psi) from it is
-  ROADMAP.md item 10, not this.
-
-  THIS ENTRY'S TWO FINDINGS ARE KEPT THERE. <phi_0>_psi = 0 is a GAUGE CHOICE
-  and not a closure -- RoPP says so itself at (59), "we can add any function of
-  psi to it" -- so it can be replaced by anything convenient, and the plan takes
-  the local phi_0(r_ref) = 0, which keeps F a pointwise function of (r, z, psi).
-  And (97)'s root is unique and bracketable, its derivative carrying Z_s^2 and
-  so being strictly negative, which is what makes a safeguarded scalar Newton
-  unable to fail.
-
-  THREE THINGS THE PLAN ADDS that this entry did not have. (136) collapses to
-  F = mu0 r^2 dp/dpsi|_r + g g', because the dphi_0/dpsi terms cancel against
-  quasineutrality -- so the residual needs phi_0 but never its derivative, and
-  only the Jacobian does. Two species need no root find at all, (97) being
-  linear in phi_0 after taking logarithms. And the published rotating benchmarks
-  do not all solve the same equation: Li & Zhu's rotating Solov'ev is (136)'s
-  isothermal closure, Maschke-Perrin's is adiabatic and is not, and FLOW solves
-  poloidal flow as well.
-
-  ONE THING IT LEFT OPEN. No published rotating benchmark exercises the C'(psi)
-  term -- Li & Zhu's Solov'ev case holds T and Omega constant and Maschke-Perrin's
-  (4.7) FORCES C constant -- and that is precisely the term Li & Zhu got the sign
-  of wrong. Both halves are now covered: tests/analytic/MaschkePerrin.hpp with
-  MaschkePerrinConvergence.cpp is the second exact rotating benchmark, and
-  tests/analytic/VaryingCentrifugal.hpp with its convergence test is a
-  manufactured case whose C'(psi) is nonzero, which no published one has. See
-  CLAUDE_FLOW.md.
-
-  Nothing else that stood here is worth keeping; git has the working.
-================================================================================
-Report q( Psi ) in the flux-surface output -- (a) DONE, (b) open
+Report q( Psi ) in the flux-surface output: the schema half
 Raised 2026-09-19, by reading the inversion against its design rather than by
 using the code.
-Part (a) closed the same day.
 ================================================================================
 
-  (a) IS DONE. src/meq/Run.cpp sets FluxFamilyOptions::toroidalField from
-  the loop's g^2 on the driven path, examples/q-driven.toml carries
-  [ output ] FluxSurfaces = true, and the surfaces file has a safety_factor
-  column plus toroidal_field_driven, g_squared_knots, g_squared and
-  safety_factor_target so a reader can tell a SOLVED g from a supplied one. DriverAcceptance::theQDrivenRunReportsTheSafetyFactorItReached is
-  the acceptance, and it shares one run with
-  theDriverSolvesForTheToroidalField because the two are halves of one round
-  trip and the run is forty seconds.
-
-  TWO GUARDS CAME WITH IT AND NEITHER IS DECORATION. g^2 is a FITTED
-  polynomial, so a poorly determined degree can dip below zero inside the cut
-  while every coefficient looks ordinary; sqrt() of that is a NaN in a file
-  whose only per-node mask is about the band, so positivity is checked across
-  the family's own range first and a failure leaves the variable ABSENT and
-  says so on stdout. And the test asserts the column is not flat, because a
-  lambda ignoring its argument writes one repeated value that would pass a
-  tolerance against a slowly varying target.
-
-  (b) IS STILL OPEN and is the schema half; see the bottom of this entry.
+  WHAT IS OPEN is the schema half; see the bottom of this entry.
 
   WHAT THE PROBLEM WAS.
 
@@ -920,8 +861,7 @@ Raised 2026-08-25. A survey, not yet a decision.
 
 ================================================================================
 PARDISO: settle reproducibility
-Raised 2026-08-25 as "try PARDISO again against a real oneMKL build". THAT PART
-IS DONE, and so is the run-time switch. Rewritten 2026-09-01 to what is left.
+Raised 2026-08-25.
 ================================================================================
 
   WHAT IS LEFT IS ONE QUESTION. PARDISO's advantage IS the threading, and
@@ -931,13 +871,6 @@ IS DONE, and so is the run-time switch. Rewritten 2026-09-01 to what is left.
   Newton iteration counts. iparm[33], conditional numerical reproducibility,
   exists for exactly this; it costs some of the speed back, and the question is
   how much. Measure it, do not assume it.
-
-  WHAT IS ANSWERED, and recorded in CLAUDE.md rather than here: PARDISO runs at
-  every size against oneAPI MKL 2026.1 and agrees with UMFPACK to round-off, so
-  the n ~ 3000 ceiling was Debian's intel-mkl 2020.4.304 and nothing about the
-  method; setTraceSolver() picks UMFPack, Pardiso or CuDSS at run time, with
-  PARDISO the default wherever the build has it and UMFPack where it does not; SetReuseSymbolic() is on; and the link line no longer straddles two
-  MKL installations, because MEQ builds its own SuiteSparse.
 
 ================================================================================
 Performance: profile the inside of a solve, then decide which backend applies
@@ -1183,103 +1116,6 @@ Raised 2026-11-06.
   win somewhere or the entry folded into CLAUDE_DECLINED.md with its numbers.
   Either way the answer must agree with PARDISO to the printed digits
   (theTraceSolversAgree's contract).
-
-================================================================================
-Stale comments and inert keys, found by writing the LaTeX manual -- ALL CLOSED
-Raised 2026-09-03. Estimator.hpp's two stale paragraphs, the last open item,
-now say what the estimator does: it works through Newton, and eta_5 keeps the
-transferred faces.
-================================================================================
-
-  Found by writing docs/manual/ against the HEADERS rather than against the
-  docs. That is a different reading of the same tree, which is why these
-  surfaced now and not during the Sphinx pass.
-
-  CLOSED 2026-09-04
-  -----------------
-
-  src/meq/meq.hpp covered 5 of 17 headers and its comment claimed Estimator.hpp
-  does not compile against MFEM 4.5.1. It now carries all seventeen and the
-  claim is gone. (Commit 7cc20d6.)
-
-  Config.hpp's header comment said "six tables". There are eight, and it says
-  so, plus [boundary.shape] and [[source.species]]. (7cc20d6.)
-
-  LinearMaxIterations and LinearTolerance were parsed, validated, and consumed
-  by NOTHING. They are the two knobs of an inexact Newton method -- solve each
-  correction loosely while the outer iterate is far away, tighten as it
-  converges -- and MEQ's trace solve is DIRECT, so on the path that actually
-  runs there is nothing for either to control. The only Krylov solver in the
-  tree is the fallback for a build with no direct solver at all, and it sets
-  its own numbers: 5000 iterations against the key's default of 1000, and
-  1e-14 against 1e-12. Passing the config values through would have silently
-  loosened that fallback by a factor of five and two orders on the one path
-  nobody exercises.
-
-  Both are now REFUSED, with a message naming the direct solvers, and the
-  fields are gone from SolverOptions rather than left unread. The two examples
-  that set them were edited in the same commit. (7cc20d6.)
-
-  THEY STOP BEING MEANINGLESS the day the trace solve stops being direct, which
-  is what 3D or a parallel build would force. Refusing a key now and
-  reintroducing it then is cheap; a key that validates and does nothing is a
-  standing invitation to believe it works.
-
-  PPrimeVariable, PPrimeFit, GGPrimeVariable and GGPrimeFit were REFUSED on the
-  rotating path and SILENTLY ACCEPTED AND IGNORED on the mhd path. The same
-  keys, two behaviours, and the quiet one was the wrong one.
-
-  THE CAUSE WAS A MISSING CALL, NOT A DECISION, and the accepted-key lists say
-  so. readEitherProfile() carried the refusal inline; the "mhd" source requires
-  PPrimeFile and GGPrimeFile and offers no constant form, so it reads them
-  directly and never reached it -- while still listing all four keys as
-  accepted. A key is listed as accepted precisely so it can reach a message of
-  its own instead of the generic unknown-key one, which is why ProfileFile sits
-  in the same list with refuseReservedProfileFile() one line below. The pattern
-  was followed for one key and dropped for the four beside it.
-
-  The loop is now refuseReservedVariableKeys(), a free function called from
-  readEitherProfile() and from the mhd path, and it takes a flag for whether a
-  constant form exists so the advice at the end of the message is true on both.
-  the_reserved_profile_keys_are_refused_on_every_source is the test that was
-  missing -- NOTHING covered the reserved keys on either path, which is how the
-  asymmetry survived. It asserts the pairing rather than the refusal, since a
-  single-path test would have passed throughout.
-
-  ConfigError::what() carried its own "MEQ: " banner while src/meq/Run.cpp prefixes
-  every line it prints with the same thing and catches std::exception, so every
-  configuration error read "MEQ: MEQ: configuration error in ...". It predates
-  the rename -- it was "meq: meq:" and went unread for months at that size.
-  The banner is now the caller's alone, which also matches every other exception
-  MEQ throws: they identify themselves by a namespace-qualified function name,
-  meq::SplineProfile::fromFile and its kind, not by a banner.
-
-  The project's own name is settled: MEQ in prose, meq in code. See CLAUDE.md's
-  Layout section for the rule and for what it does not extend to. (7cc20d6.)
-
-
-================================================================================
-Two sampling questions left behind by stage 7 -- BOTH ANSWERED 2026-09-14
-Raised 2026-09-06, when DRIVER-PLAN.md was converted to docs/ and these were the
-only two things in it that were neither built nor recorded anywhere else.
-================================================================================
-
-  BOTH ARE CLOSED, AND THE FIRST ONE'S PROPOSAL -- gslib's SetL2AvgType face
-  averaging -- IS THE THING NOT TO DO.
-  → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Face averaging in the grid sampler: gslib's SetL2AvgType*
-
-
-================================================================================
-A boundary error estimator for the exterior coupling -- DONE 2026-09-06
-Raised 2026-09-06 by FB-5's adaptive loop, which measured the gap rather than
-predicting it. docs/adaptivity.rst, eta_6, the boundary indicator, is the
-write-up.
-================================================================================
-
-  CLOSED: a second marking pass on the boundary term's own distribution is the
-  cure, and adding eta_6 to eta's marking does nothing.
-  → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *η₆ in the marking*
-
 
 ================================================================================
 Half a dozen SERIOUS machine-relevant FIXED-BOUNDARY cases
@@ -1788,7 +1624,7 @@ Raised 2026-10-30, when the free-boundary campaign closed.
      there (CLAUDE_FB.md, FB-6's test problem).  Open it at gamma = 2 or 3,
      then bring 1.395 in as the published case, expecting k >= 2 not to hold
      k+2 on it, which is the profile's property.  freegs4e has no ITER machine;
-     any of its seven serves.  ROADMAP.md item 1 names it as the next harder
+     any of its seven serves.  ROADMAP.md item 8 names it as the next harder
      case.
 
   4. B AT A CONDUCTOR AGAINST THE MODE COUNT.  The exterior truncation N is
@@ -1902,7 +1738,8 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     slot, and every batched route MEQ's device solve rests on refuses that,
     so under --device the whole residual and gradient would fall back to one
     host core; the driver refuses the key there. DEVICE-PLAN.md section 8
-    has the design; the upstream request is sent (CLAUDE_MFEM.md).
+    has the design; upstream's half is built and installed, and MEQ's port
+    is open (CLAUDE_MFEM.md).
 
   WHAT CLOSES IT. A run at a pressure no case was swept for -- GF1 at the box
   default with the formula in place of tau0 = 30 -- solving from the vacuum

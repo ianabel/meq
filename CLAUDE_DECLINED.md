@@ -103,6 +103,12 @@ has changed** — a new library, mesh or case can move a cost.
   cuDSS's deterministic mode supports one right-hand side only, where MEQ's
   bordered step solves `N + 4` at once, and per-column solves give up the
   batching the device route exists for.
+* **A looser `VertexConePath` path tolerance in single precision
+  (`meq::pathTolerance()`)** — reverted. Every value loose enough to help moves
+  an answer.
+* **`mkl_set_num_threads_local()` around the trace solve** — declined. Threaded
+  assembly with `OMP = MKL` already spends the threads, and MKL suppresses its
+  own inside the OpenMP region.
 * **A per-pair rate criterion, or a wider `rateSlack`, in single precision** —
   declined. No per-pair criterion separates round-off contamination from a
   rate, and a wider slack accepts what it should refuse; single skips the

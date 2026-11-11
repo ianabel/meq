@@ -3229,7 +3229,7 @@ met from MEQ's side.
 #### Root selection: the root-selection table's three solutions, re-met, and this time cured
 
 **THE MULTIPLICITY IS NOT NEW AND THE CURE IS.** THE ROOT-SELECTION TABLE and `CLAUDE_FB.md`'s
-*Root selection is the finding, not the agreement* already record that this
+*MEQ against freegs4e, and root selection is the whole difficulty* already record that this
 problem, with `p'` and `gg'` given as functions of `psi`, has **three
 solutions** on machine A — a lower root at −95.7% of the reference, the physical
 one, and an upper at +15.4% — and that the upper is a genuine second solution

@@ -30,17 +30,22 @@ companion, **read when working on that subject and not before**:
 | **`CLAUDE_TRAPS.md`** | the long form of the *Traps* checklist below — build, provenance, code hygiene, shell tooling, and reading a red test |
 | **`CLAUDE_DECLINED.md`** | every route considered and not taken, one line each with its reason. **Read it before proposing a route**, since most obvious ones are in it |
 
-**THREE RULES APPLY IN EVERY ONE OF THESE FILES.**
+**TWO RULES APPLY IN EVERY ONE OF THESE FILES.**
 
 * **`MEASUREMENTS.md` holds the published tables** under stable anchors, and a
   `→ **[M-nn](MEASUREMENTS.md#m-nn)**` line stands wherever one is cited.
   **Do not renumber the anchors.** The argument a table supports stays in the
-  companion; the digits live there. Reference tables — output formats, stages,
-  MFEM options, the branch list, the fixture ladder — stay inline.
-* **A hypothesis that was MEASURED AND FALSIFIED stays**, because recording it
-  is what stops it being re-derived.
-* **The history of the files does not.** Present tense; no "used to", no
-  "an earlier version", no dated "now fixed".
+  companion; the digits live there. A table stays only while something current
+  needs it — a test's bound or floor, a deliberate red, an open item in `TODO`
+  or a plan, a figure quoted as the present state, a tool that computes against
+  it — and a deleted table leaves a gap in the numbering. Reference tables —
+  output formats, stages, MFEM options, the branch list, the fixture ladder —
+  stay inline.
+* **No history.** A file says what is, what is open and what the rule is, in
+  the present tense: no "used to", no "an earlier version", no dated "now
+  fixed", no superseded figure beside the current one, and no section that
+  exists to say a plan was wrong. A declined route gets one line in
+  `CLAUDE_DECLINED.md`; a falsified hypothesis is not recorded.
 
 The split is by subject and not by size, so a claim touching two companions is
 written in the one that owns the subject and cross-referenced from the other.
@@ -90,13 +95,11 @@ run), the bordered retry rung that is MEQ's one branch control
 IS DRAWN ON PURPOSE.** `AssemblyMode` and `TraceSolver` cannot change the answer
 where both converge. **`Globalisation` is not exposed and must not
 be** (and there is no `NonlinearOrdering` to expose: NPC is the only
-ordering): three solve routes reached discrete solutions **9.4% apart** on an
-under-resolved mesh, which is exactly where an adaptive run starts
-(→ **[M-26](MEASUREMENTS.md#m-26)**; `CLAUDE_HDGGS.md`, *Should
-`PicardThenNewton` simply be the default?*). That is a dated measurement: its
-third route, condense-first, is not in MEQ, and its two NPC routes, plain and
-`PicardThenNewton`, read `max ψ_h` 1.0% apart; no test prints the comparison
-on the current Picard map (M-303). A key
+ordering): on an under-resolved mesh, which is exactly where an adaptive run
+starts, MEQ's two NPC routes, plain and `PicardThenNewton`, reach discrete
+solutions `max ψ_h` 1.0% apart (→ **[M-26](MEASUREMENTS.md#m-26)**; `CLAUDE_HDGGS.md`,
+*Should `PicardThenNewton` simply be the default?*). No test prints the
+comparison on the current Picard map (M-303). A key
 that silently changes which equilibrium is reported is not a performance key.
 
 **The device path reproduces the host.** Under `--device cuda` the production
@@ -266,9 +269,8 @@ tests/performance/newton-step-profile.sh build 5   # where a Newton step's time 
 
 **Periodically, and after anything touching threads, caches or pointers: the
 shipped examples under valgrind's memcheck**, through the driver as a user
-runs them — the suite runs harnesses, and the two defects this found first
-(an out-of-bounds read decided by allocation order, `c5a1ecd`; MFEM's
-unwritten inverse-transform point, `845fb36`) passed it for weeks. It wants
+runs them — the suite runs harnesses, and a defect decided by allocation
+order or by an unwritten MFEM output passes the suite and not memcheck. It wants
 an install with debug information, `install/valgrind`:
 
 ```sh
@@ -519,9 +521,8 @@ stands, and **100% green must mean there is no lurking defect.** So a defect
 gets a *failing* test naming it, whose message says what fixes it. The suite is
 expected to be red while a known defect stands.
 `thePostProcessedPotentialIsCorrectWhereTheJacobianVanishes` is the worked
-example: written to assert `ψ*` is a post-processing of `ψ_h` everywhere, red
-until MFEM fixed the reconstruction, then green on its own — which is what put
-the driver back on `ψ*`.
+example: it asserts `ψ*` is a post-processing of `ψ_h` everywhere, including
+where `∂F/∂ψ` vanishes, which is what the driver's use of `ψ*` rests on.
 
 **A wrong sign convention converges, at the right rate, to the wrong
 function.** Only a closed form catches it, which is why stage 3 is pinned to
@@ -545,11 +546,11 @@ on.**
 
 **WHEN A CASE GOES RED** (`CLAUDE_TRAPS.md`, *Reading a red test*):
 
-* **Suspect the fixture before the solver.** Twice a long-red case was a fixture
+* **Suspect the fixture before the solver.** A long-red case is often a fixture
   missing something production has (coils and a prescribed current; calling
   `setPlasmaSupport()` on the wrapper). **A one-key experiment separates two
-  hypotheses only if everything else is where you think it is** — it took a
-  `2 × 2` cross both times (→ **[M-134](MEASUREMENTS.md#m-134)**,
+  hypotheses only if everything else is where you think it is**; a `2 × 2`
+  cross is what separates them (→ **[M-134](MEASUREMENTS.md#m-134)**,
   **[M-82](MEASUREMENTS.md#m-82)**).
 * **Check it is not a coin toss.** `MKL_NUM_THREADS` is a numerically neutral
   perturbation; apply it to **both** binaries before calling a red a regression
