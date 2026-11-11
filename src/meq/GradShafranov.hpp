@@ -2325,6 +2325,31 @@ namespace meq
 			SupportMembership const &supportMembership() const;
 
 			/**
+			 * **DECIDE THE NEXT FREEZE'S MEMBERSHIP AT THE FIRST ACCEPTED
+			 * ITERATE OF THE SOLVE, NOT FROM THE STATE HANDED TO THE REFRESH.**
+			 * For a first sweep, whose state is a guess: the membership the
+			 * guess implies holds the guess's support for the whole sweep, and
+			 * its answer is then an answer to that support, which costs the
+			 * support loop a sweep (MEASUREMENTS.md M-SM-3). Deferred, the
+			 * public refreshPlasmaComponent() records the freeze and holds
+			 * nothing; the bordered Newton takes its first step on the
+			 * pointwise test at the frozen labels and decides the membership
+			 * at the iterate that step accepted, which is the same test asked
+			 * of the same state -- so the residual does not move at the switch
+			 * -- and holds it for the rest of the solve. A solve that ends at
+			 * its first iterate decides nothing, and the next refresh decides
+			 * as usual. Off by default.
+			 */
+			void setSupportMembershipDeferred( bool deferred );
+
+			/// Whether setSupportMembershipDeferred() is on.
+			bool supportMembershipDeferred() const;
+
+			/// The Newton iteration of the last solve at which a deferred
+			/// membership was decided, or -1 where none was.
+			int supportMembershipDecidedAt() const;
+
+			/**
 			 * HOW MANY TIMES THE LAST SOLVE TABULATED THE MIDPLANE GAUGE'S
 			 * CROSSINGS OFF AN ITERATE: once, before the first residual, when
 			 * the knots start on the starting iterate's own crossings -- see
@@ -7823,6 +7848,12 @@ namespace meq
 			/// edge and held while setPlasmaSupportFrozen() is on. See
 			/// meq::SupportMembership.
 			SupportMembership supportMembershipValue;
+
+			/// setSupportMembershipDeferred(), and whether a deferred decision
+			/// is waiting for the next solve's first accepted iterate.
+			bool supportMembershipDeferredValue = false;
+			bool supportMembershipPending = false;
+			int supportMembershipDecidedAtValue = -1;
 
 			/// The membership supportMembershipValue holds at @a point of
 			/// @a element's source rule: 1 or 0 while it is in force at the

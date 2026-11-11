@@ -485,30 +485,40 @@ namespace meq
 				(void)radius;
 				if ( !confinedToPlasma )
 					return true;
+				// NEGATIVE Psi IS OUTSIDE THE PLASMA, at the normalisation F is
+				// evaluated with, whatever else says otherwise: F( 0 ) = 0, so F
+				// reaches zero there continuously, and below the edge it is zero
+				// rather than a table's continuation.
+				bool const live = supportAdmits( z, psi, normalisation(), boundaryNormalisation() );
 				if ( heldMembershipValue >= 0 )
-					return heldMembershipValue != 0;
-				return supportAdmits( z, psi, supportAxis(), supportBoundary() );
+					return heldMembershipValue != 0 && live;
+				if ( !edgeIsFrozen )
+					return live;
+				return live && supportAdmits( z, psi, frozenAxis, frozenBoundary );
 			}
 
 			/**
 			 * **THE MEMBERSHIP OF ONE POINT, DECIDED BY THE CALLER AND HELD FOR
 			 * THE EVALUATIONS MADE IN THIS SCOPE ON THIS THREAD.** While one is
-			 * alive, insidePlasma() returns @a membership -- 0 outside, 1 inside
-			 * -- whatever `psi` is, on every confined NormalisedSource; -1 holds
-			 * nothing and leaves the pointwise test at the frozen labels. Scopes
-			 * nest, and each puts back what it found.
+			 * alive, on every confined NormalisedSource, a point held outside
+			 * (@a membership 0) is outside whatever `psi` is, and a point held
+			 * inside (1) is inside wherever its `Psi` at the live normalisation
+			 * is in the support -- `Psi > 0` for a tokamak. -1 holds nothing and
+			 * leaves the pointwise test. Scopes nest, and each puts back what
+			 * it found.
 			 *
-			 * **A POINT HELD INSIDE IS EVALUATED WHEREVER ITS LIVE Psi GOES**,
-			 * below the edge included, so what `F` is there is the profile's
-			 * continuation. The freegs4e-derived tables run to `Psi = -0.3` and
-			 * several rise again below the edge; on
-			 * examples/machine-a-testtokamak.toml that is a current band outside
-			 * the plasma and a first sweep that crawls into the retry rung, 61
-			 * steps against 9. Cutting `F` at the live `Psi` instead removes
-			 * that crawl and puts a kink where a table runs smoothly through the
-			 * edge, which takes XPointBorder's border bootstrap to order 1.53
-			 * against XP-2's 3.03. Both measured (MEASUREMENTS.md M-SM-2); TODO,
-			 * *The held support membership reads the profiles below the edge*.
+			 * **NEGATIVE Psi IS OUTSIDE, HELD OR NOT.** With `F( 0 ) = 0` --
+			 * setPlasmaSupport()'s precondition, since a nonzero edge value is a
+			 * discontinuous toroidal current at the plasma edge -- a held point
+			 * whose live `Psi` reaches zero has `F` reach zero with it, and from
+			 * there on contributes nothing, with a zero derivative: the residual
+			 * is continuous with a slope kink at the live edge and no jump. A
+			 * held point evaluated below the edge reads a table's continuation
+			 * instead; the freegs4e-derived tables run to `Psi = -0.3` and
+			 * several rise again there, which on
+			 * examples/machine-a-testtokamak.toml is a current band outside the
+			 * plasma and a first sweep that crawls 61 steps into the retry rung
+			 * (MEASUREMENTS.md M-SM-2).
 			 *
 			 * WHY IT EXISTS. Under freezePlasmaEdge() the test is pointwise in
 			 * the live `psi` against frozen labels, while `F` is normalised by

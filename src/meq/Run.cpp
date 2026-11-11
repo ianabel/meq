@@ -4924,6 +4924,11 @@ int meq::Run::Impl::solve()
 					// The PUBLIC refresh, which setPlasmaSupportFrozen()
 					// deliberately does not suppress: this is the outer loop
 					// moving the support, and it is the only thing that may.
+					// THE FIRST SWEEP'S STATE IS A GUESS, so its membership is
+					// decided at the first iterate the solve accepts rather
+					// than from the guess; every later sweep's state is an
+					// answer, and decides it here.
+					solver->setSupportMembershipDeferred( sweep == 0 );
 					solver->setPlasmaSupportFrozen( false );
 					solver->refreshPlasmaComponent( *sweepState );
 					solver->setPlasmaSupportFrozen( true );

@@ -677,8 +677,13 @@ BOOST_AUTO_TEST_CASE( a_held_membership_overrides_the_pointwise_test_through_the
 		BOOST_TEST( plasma->f( 2.0, 0.0, 0.5 ) != 0.0,
 		            "a point held inside was switched off by the pointwise test" );
 		BOOST_TEST( sum->f( 2.0, 0.0, 0.5 ) == plasma->f( 2.0, 0.0, 0.5 ) + coils->f( 2.0, 0.0 ) );
-		// AND WHEREVER ITS psi GOES: held is held, below the edge included.
-		BOOST_TEST( plasma->insidePlasma( 2.0, 0.0, -0.5 ) );
+		// AND A POINT HELD INSIDE STILL STOPS WHERE ITS OWN Psi, AT THE LIVE
+		// normalisation ( 2, 0 ), is not positive: negative Psi is outside the
+		// plasma, and F and its derivative are zero there.
+		BOOST_TEST( !plasma->insidePlasma( 2.0, 0.0, -0.5 ),
+		            "a held point with a negative live Psi read the profile below its edge" );
+		BOOST_TEST( plasma->f( 2.0, 0.0, -0.5 ) == 0.0 );
+		BOOST_TEST( plasma->dFdPsi( 2.0, 0.0, -0.5 ) == 0.0 );
 		{
 			meq::NormalisedSource::HeldMembership const outside( 0 );
 			BOOST_TEST( plasma->f( 2.0, 0.0, 1.5 ) == 0.0,
@@ -696,6 +701,15 @@ BOOST_AUTO_TEST_CASE( a_held_membership_overrides_the_pointwise_test_through_the
 	}
 	BOOST_TEST( meq::NormalisedSource::heldMembership() == -1,
 	            "the held membership leaked past its scope" );
+
+	// AND THE POINTWISE TEST UNDER A FROZEN EDGE IS CUT AT THE LIVE Psi TOO:
+	// frozen at ( 2, 1 ) with the live normalisation moved to ( 4, 2 ), psi = 1.5
+	// is inside the frozen support and below the live edge.
+	asBase.setNormalisation( 4.0, 2.0 );
+	BOOST_TEST( !plasma->insidePlasma( 2.0, 0.0, 1.5 ),
+	            "a frozen edge admitted a point whose live Psi is negative" );
+	BOOST_TEST( plasma->insidePlasma( 2.0, 0.0, 2.5 ) );
+	asBase.setNormalisation( 2.0, 0.0 );
 	BOOST_TEST( plasma->f( 2.0, 0.0, 0.5 ) == 0.0 );
 
 	// An unconfined source is inside everywhere, held or not.

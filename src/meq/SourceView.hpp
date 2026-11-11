@@ -502,10 +502,35 @@ namespace meq
 	/// a comparison on psi, and the box's upper bound is on Psi for the same
 	/// reason. `SourceViewTests` holds the two to the bit across both shapes.
 	///
+	///
+	/// This is the shape's test at the labels named;
+	/// meq::NormalisedSource::supportAdmits().
+	MFEM_HOST_DEVICE inline bool supportAdmitsValue( SourceView const &view,
+	                                                 mfem::real_t z,
+	                                                 mfem::real_t psi,
+	                                                 mfem::real_t axis,
+	                                                 mfem::real_t boundary )
+	{
+		mfem::real_t const span = axis - boundary;
+		if ( view.supportShape == static_cast<int>( PlasmaSupportShape::OneSided ) )
+			return ( psi - boundary )*span > mfem::real_t( 0 );
+
+		// PlasmaSupportShape::Box.
+		mfem::real_t const height = z < mfem::real_t( 0 ) ? -z : z;
+		if ( !( height <= view.axialEdge ) )
+			return false;
+		mfem::real_t const normalised = ( psi - boundary )/span;
+		return normalised > mfem::real_t( 0 ) && normalised <= mfem::real_t( 1 );
+	}
+
+	/// insidePlasma() itself.
+	///
 	/// @param held the point's membership as a frozen support decided it --
 	///        meq::NormalisedSource::HeldMembership's value, 1 or 0, read from
-	///        meq::SupportMembership's device copy -- or -1 for the value test
-	///        at the frozen labels.
+	///        meq::SupportMembership's device copy -- or -1 for the value test.
+	///        Whatever it is, a point whose `Psi` at the live labels,
+	///        `psiAxis` and `psiBoundary`, is outside the support is outside,
+	///        as the host's insidePlasma() has it.
 	MFEM_HOST_DEVICE inline bool insidePlasmaValue( SourceView const &view,
 	                                                mfem::real_t z,
 	                                                mfem::real_t psi,
@@ -513,18 +538,12 @@ namespace meq
 	{
 		if ( !view.confineToPlasma )
 			return true;
-		if ( held >= 0 )
-			return held != 0;
-		mfem::real_t const span = view.supportAxis - view.supportBoundary;
-		if ( view.supportShape == static_cast<int>( PlasmaSupportShape::OneSided ) )
-			return ( psi - view.supportBoundary )*span > mfem::real_t( 0 );
-
-		// PlasmaSupportShape::Box.
-		mfem::real_t const height = z < mfem::real_t( 0 ) ? -z : z;
-		if ( !( height <= view.axialEdge ) )
+		if ( held == 0 )
 			return false;
-		mfem::real_t const normalised = ( psi - view.supportBoundary )/span;
-		return normalised > mfem::real_t( 0 ) && normalised <= mfem::real_t( 1 );
+		bool const live = supportAdmitsValue( view, z, psi, view.psiAxis, view.psiBoundary );
+		if ( held > 0 || !live )
+			return live;
+		return supportAdmitsValue( view, z, psi, view.supportAxis, view.supportBoundary );
 	}
 
 	/**
