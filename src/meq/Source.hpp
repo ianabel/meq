@@ -486,36 +486,29 @@ namespace meq
 				if ( !confinedToPlasma )
 					return true;
 				if ( heldMembershipValue >= 0 )
-					return heldMembershipValue != 0
-					       && supportAdmits( z, psi, normalisation(), boundaryNormalisation() );
+					return heldMembershipValue != 0;
 				return supportAdmits( z, psi, supportAxis(), supportBoundary() );
 			}
 
 			/**
 			 * **THE MEMBERSHIP OF ONE POINT, DECIDED BY THE CALLER AND HELD FOR
 			 * THE EVALUATIONS MADE IN THIS SCOPE ON THIS THREAD.** While one is
-			 * alive, on every confined NormalisedSource, a point held outside
-			 * (@a membership 0) is outside whatever `psi` is, and a point held
-			 * inside (1) is inside wherever its `Psi` at the LIVE normalisation
-			 * is in the support -- `Psi > 0` for a tokamak. -1 holds nothing and
-			 * leaves the pointwise test at the frozen labels. Scopes nest, and
-			 * each puts back what it found.
+			 * alive, insidePlasma() returns @a membership -- 0 outside, 1 inside
+			 * -- whatever `psi` is, on every confined NormalisedSource; -1 holds
+			 * nothing and leaves the pointwise test at the frozen labels. Scopes
+			 * nest, and each puts back what it found.
 			 *
-			 * **THE HELD POINT STILL STOPS WHERE ITS OWN Psi DOES, AND THAT IS
-			 * MEASURED.** Holding the bare flag puts a held point whose live
-			 * `Psi` has gone negative on the profiles' continuation below the
-			 * edge: the freegs4e-derived tables run to `Psi = -0.3` and rise
-			 * again there, so the support grows a current band outside the
-			 * plasma. Measured on examples/machine-a-testtokamak.toml, whose
-			 * first sweep freezes at the file's PsiAxis 0.060 against an answer
-			 * of 0.081, about 300 of the 2942 held points sit on the wrong side
-			 * and the sweep crawls into the retry rung (61 steps against 9;
-			 * MEASUREMENTS.md M-SM-2).
-			 * Cut at the live `Psi`, `F` goes to zero continuously there --
-			 * F( 0 ) = 0 is setPlasmaSupport()'s precondition -- so the residual
-			 * is still smooth within a solve: a point never switches ON by
-			 * crossing the frozen level, and switches off only where its own `F`
-			 * has reached zero.
+			 * **A POINT HELD INSIDE IS EVALUATED WHEREVER ITS LIVE Psi GOES**,
+			 * below the edge included, so what `F` is there is the profile's
+			 * continuation. The freegs4e-derived tables run to `Psi = -0.3` and
+			 * several rise again below the edge; on
+			 * examples/machine-a-testtokamak.toml that is a current band outside
+			 * the plasma and a first sweep that crawls into the retry rung, 61
+			 * steps against 9. Cutting `F` at the live `Psi` instead removes
+			 * that crawl and puts a kink where a table runs smoothly through the
+			 * edge, which takes XPointBorder's border bootstrap to order 1.53
+			 * against XP-2's 3.03. Both measured (MEASUREMENTS.md M-SM-2); TODO,
+			 * *The held support membership reads the profiles below the edge*.
 			 *
 			 * WHY IT EXISTS. Under freezePlasmaEdge() the test is pointwise in
 			 * the live `psi` against frozen labels, while `F` is normalised by
@@ -626,11 +619,9 @@ namespace meq
 			 * public `refreshPlasmaComponent()` decides every source quadrature
 			 * point's membership once, from the state it is handed, at these
 			 * labels (meq::SupportMembership), and every evaluation of that
-			 * point within the solve holds it through HeldMembership: a point
-			 * held outside stays off, and one held inside carries `F` until its
-			 * own `Psi` at the live labels reaches zero, where `F` does. The
-			 * residual is then smooth within a solve and the sweeps move the
-			 * support between solves.
+			 * point within the solve holds it through HeldMembership. The
+			 * residual is then as smooth within a solve as the profiles are,
+			 * and the sweeps move the support between solves.
 			 *
 			 * **VIRTUAL, AND FOR THE REASON setPlasmaSupport() IS.** A source
 			 * that WRAPS another evaluates the profiles through the source it

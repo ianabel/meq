@@ -1768,17 +1768,20 @@ once, from the state it is handed at the frozen labels
 (`meq::SupportMembership`), and every reader within the solve — the residual
 and its Jacobian, the plasma current, the border rows and columns, the device
 integrand and plasma loops, and the reaction-following `τ` at its own face
-points — holds it through `NormalisedSource::HeldMembership`. A point held
-inside still stops where its own `Ψ` at the live labels reaches zero, where `F`
-does: holding the bare flag reads the profiles below the edge, where the
-freegs4e-derived tables rise again to `Ψ = −0.3`, and that crawls
-`machine-a-testtokamak`'s first sweep into the retry rung. Testing the live
-labels instead, with no held membership, reaches other equilibria — both
-measured. `theXPointBorderClosesOnTheSaddle` closes at tail order 1.53 on a
-monotone tail, every converging shipped example keeps its `ψ_ax` to the printed
-digit, and `machine-c-mast`, whose cold first sweep sits at a fold, exits 2
-(`TODO`). → **[M-SM-1](MEASUREMENTS.md#m-sm-1)**,
-**[M-SM-2](MEASUREMENTS.md#m-sm-2)**, **[M-SM-3](MEASUREMENTS.md#m-sm-3)**
+points — holds it through `NormalisedSource::HeldMembership`.
+`theXPointBorderClosesOnTheSaddle` closes at tail order 1.95 on a monotone
+tail, and every shipped example that converges on main keeps its `ψ_ax` to the
+printed digit. **A POINT HELD INSIDE IS EVALUATED WHEREVER ITS LIVE `Ψ` GOES,
+AND THAT IS THE OPEN COST.** The freegs4e-derived tables run to `Ψ = −0.3` and
+several rise again below the edge, so a first sweep frozen far from its answer
+carries a current band outside the plasma: `machine-a-testtokamak` and its
+shaped twin crawl 61 and 62 steps into the retry rung, and `machine-c-mast`
+exits 2 (`TODO`). Cutting `F` at the live `Ψ` removes the crawl and puts a kink
+where a table runs smoothly through the edge, taking the border bootstrap to
+order 1.53 against XP-2's 3.03; testing the live labels with nothing held
+reaches other equilibria. All three measured.
+→ **[M-SM-1](MEASUREMENTS.md#m-sm-1)**, **[M-SM-2](MEASUREMENTS.md#m-sm-2)**,
+**[M-SM-3](MEASUREMENTS.md#m-sm-3)**
 
 **AND THE FIRST NEWTON STEP OF EVERY BORDERED SOLVE IS TAKEN WITH THE `ψ_ax`
 BORDER DECOUPLED.** Found while looking for the order ceiling and measured with a

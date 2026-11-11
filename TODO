@@ -1593,10 +1593,44 @@ Raised 2026-11-07.
   whose psi range is [ -0.19, 0.008 ] against an answer with psi_ax 0.059, so
   the support the guess implies is far from the answer's, and that support
   is held for the whole sweep where the pointwise test let it follow the
-  iterate. machine-c-mast-shaped, exit 2 on main, goes the other way and
-  converges to psi_ax 9.019625e-02. Which side of the edge a cold first
-  sweep lands on is the open question; a support decided from the guess is
-  one more input to it.
+  iterate. machine-c-mast-shaped and machine-g-mastu-shaped, exit 2 on main,
+  go the other way and converge, to psi_ax 9.019625e-02 and 9.353481e-02.
+  Which side of the edge a cold first sweep lands on is the open question; a
+  support decided from the guess is one more input to it. See *The held
+  support membership reads the profiles below the edge*, next.
+
+
+================================================================================
+The held support membership reads the profiles below the edge
+Raised 2026-11-10.
+================================================================================
+
+  Each source point's membership is decided once per frozen support and held
+  within the solve (GradShafranovSolver::supportMembership(), M-SM-1), so a
+  point held inside is evaluated wherever its live Psi goes. Below the edge
+  that is the profile's continuation, and the freegs4e-derived tables run to
+  Psi = -0.3 and several rise again there (machine-a's p' is 3.92 at
+  Psi = -0.01 and 3.88 at +0.01): a held point whose Psi has gone negative
+  carries current outside the plasma. A first sweep frozen far from its
+  answer then crawls -- machine-a-testtokamak and its shaped twin take 61 and
+  62 steps on the first attempt's sweep 0 and finish on the retry rung, against
+  9 and 10 on main (M-SM-2, M-SM-3); the CRAWLED warning prints. machine-c-mast
+  exits 2 (above).
+
+  MEASURED AND NOT TAKEN (M-SM-2):
+    - Cut F at the live Psi <= 0 for a held point. machine-a converges in
+      9, 4, 3, 2, but where a table runs smoothly through the edge (the
+      diverted machine's gg' is odd) the cut is a kink, and XPointBorder's
+      theBorderAndTheOuterLoopReachTheSameEquilibrium goes red: the border's
+      bootstrap reads order 1.53 against XP-2's 3.03, at every OMP/MKL draw
+      tried. machine-c-mast exits 2 under it too.
+    - The pointwise test at the live labels, nothing held. Other equilibria:
+      machine-a psi_ax 9.156599e-02, the diverted machine 9.152871e-02.
+
+  What closes it is a decision about F below the edge: the tables' own
+  continuation, a continuation chosen for the support (odd, or zero with a
+  smooth join), or tables that end at Psi = 0. Then machine-a's sweep 0 back
+  to its main count, and machine-c-mast's exit read again.
 
 
 ================================================================================

@@ -677,12 +677,8 @@ BOOST_AUTO_TEST_CASE( a_held_membership_overrides_the_pointwise_test_through_the
 		BOOST_TEST( plasma->f( 2.0, 0.0, 0.5 ) != 0.0,
 		            "a point held inside was switched off by the pointwise test" );
 		BOOST_TEST( sum->f( 2.0, 0.0, 0.5 ) == plasma->f( 2.0, 0.0, 0.5 ) + coils->f( 2.0, 0.0 ) );
-		// AND A POINT HELD INSIDE STILL STOPS WHERE ITS OWN Psi, AT THE LIVE
-		// normalisation ( 2, 0 ), is not positive: F is cut where it reaches
-		// zero, rather than read off the profile's continuation below the edge.
-		BOOST_TEST( !plasma->insidePlasma( 2.0, 0.0, -0.5 ),
-		            "a held point with a negative live Psi read the profile below its edge" );
-		BOOST_TEST( plasma->f( 2.0, 0.0, -0.5 ) == 0.0 );
+		// AND WHEREVER ITS psi GOES: held is held, below the edge included.
+		BOOST_TEST( plasma->insidePlasma( 2.0, 0.0, -0.5 ) );
 		{
 			meq::NormalisedSource::HeldMembership const outside( 0 );
 			BOOST_TEST( plasma->f( 2.0, 0.0, 1.5 ) == 0.0,
