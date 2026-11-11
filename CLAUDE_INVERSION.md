@@ -1,9 +1,9 @@
 # Solution inversion: `ψ(R, z)` to `R(Ψ, l)`, `z(Ψ, l)`
 
-**`CLAUDE.md`'s flux-surface half.** `CLAUDE.md` is still the maintainer's index;
+**`CLAUDE.md`'s flux-surface half.** `CLAUDE.md` is the maintainer's index;
 `CLAUDE_HDGGS.md` has the discretisation and the solve this work post-processes,
-and `CLAUDE_FB.md` has free boundary, which IN-5 waited on. `CLAUDE_FLOW.md` is
-the third campaign.
+and `CLAUDE_FB.md` has free boundary, which IN-5's open surfaces need.
+`CLAUDE_FLOW.md` is the third campaign.
 
 **The stage names (IN-A, IN-0 … IN-P) are the table below.**
 `docs/flux_surfaces.rst`, `docs/surface_geometry.rst` and
@@ -16,13 +16,13 @@ where it sits.
 **Do not renumber the anchors.**
 
 **Nothing here changes the solve.** This is post-processing, in the same way
-toroidal flow — `CLAUDE_FLOW.md` — was a change to `F` alone: a new consumer of
+toroidal flow — `CLAUDE_FLOW.md` — is a change to `F` alone: a new consumer of
 `ψ_h` and `q_h`.
 
 ## The stages
 
-Every one is done. Each ended at a measured number, and the sections below are
-what each found.
+Every one is done, and each ends at a measured number; the sections below are
+what a maintainer needs about each.
 
 | stage | what it built or answered | where it lives |
 |---|---|---|
@@ -31,23 +31,19 @@ what each found.
 | **IN-1** | a closed contour by poloidal angle, with the metric pointwise from `q` and the differenced metric kept as the live control | `ContourTracer::fitByAngle()`, `meq::AngleParametrisation`; `FluxSurfaceConvergence` |
 | **IN-2** | flux-surface averages as one primitive over a callable integrand — `V′`, `⟨R⁻²⟩`, the safety factor — against a converged reference on the exact field | `meq::surfaceAverages()`, `src/meq/SurfaceAverage.{hpp,cpp}`; `SurfaceAverageConvergence`, `tests/analytic/FluxSurfaceReference.hpp` |
 | **IN-3** | `R` and `z` as Zernike expansions on `ρ = √Ψ_N`, fitted to traced points, with the axis-shape relabelling | `meq::SurfaceFit`, `meq::relabelByAxisShape()`, `src/meq/{SurfaceFit,Zernike}.{hpp,cpp}`; `SurfaceFitConvergence`, `ZernikeTests` |
-| **IN-4** | the `ψ`-element question, answered: no element; the angle is solved for | `meq::gaugeFreeFit()`, `meq::SurfaceGauge`; `SurfaceFitConvergence` |
+| **IN-4** | the gauge-free fit: each disc node lands on its surface and the angle is solved for, with no element in `ψ` | `meq::gaugeFreeFit()`, `meq::SurfaceGauge`; `SurfaceFitConvergence` |
 | **IN-5** | open surfaces: traced both ways from a seed and fitted as Chebyshev series in normalised arc length | `ContourTracer::traceOpen()`, `meq::fitOpenSurface()`; `OpenSurfaces` |
 | **IN-6** | the `(Ψ, θ)` file `<stem>_surfaces.nc` and the per-`ψ` cache | `meq::FluxSurfaceFamily`, `meq::GeometryCache`, `meq::extractFluxSurfaces()`, `meq::FluxGridWriter`, `[output] FluxSurfaces`; `FluxFamilyTests`, `FluxGridConvergence`, `DriverAcceptance::theDriverWritesTheFluxSurfaceGrid` |
-| **IN-P** | the chain timed, and its cost model tested; not a ctest | `tests/performance/InversionScaling.cpp`, `inversion-scan.sh` |
+| **IN-P** | the chain timed, stage by stage; not a ctest | `tests/performance/InversionScaling.cpp`, `inversion-scan.sh` |
 
-## Solution inversion: every stage is done
+## Solution inversion
 
 **The inversion takes `ψ(R, z)` to `R(Ψ, l)`, `z(Ψ, l)`**, which is what
-`MANTA-COUPLING.md` needs, what the driver's `(Ψ, θ)` grid is, and what `ROADMAP.md` item 10 is. **Every stage is done**,
-IN-5 included — it was deferred with free boundary, and free boundary now
-solves. This section is only what a reader of the code needs.
+`MANTA-COUPLING.md` needs, what the driver's `(Ψ, θ)` grid is, and what
+`ROADMAP.md` item 10 is. This section is only what a reader of the code needs.
 
-**Nothing about the solve changes.** This is post-processing, in the same way
-toroidal flow was a change to `F` alone: a new consumer of `ψ_h` and `q_h`.
-
-**AND `q` IS THE ASSET AGAIN, FOR THE THIRD TIME.** The band continuation of `ψ`
-uses it, the band continuation of `B` uses it, and now the inversion does: a
+**`q` IS THE ASSET.** The band continuation of `ψ` uses it, the band
+continuation of `B` uses it, and so does the inversion: a
 critical point is a root of `q_h = 0`, which is a **solved** field converging at
 the potential's own order, not a derivative of one converging an order down.
 Compare CEDRES++, which records as an open problem that in P1 continuous
@@ -55,8 +51,7 @@ Galerkin the axis and the X-point are confined to mesh vertices, and TokaMaker,
 which notes for Lagrange order ≥ 2 that saddles "can exist anywhere within the
 mesh". MEQ resolves both sub-element by root finding.
 
-**Two holes in the literature that this fills, both reached independently by
-two surveys.** No paper treats iso-contouring a field whose gradient is an
+**Two holes in the literature that this fills.** No paper treats iso-contouring a field whose gradient is an
 independently solved unknown at the same order — the nearest is the
 gradient-augmented level set (Nave, Rosales & Seibold,
 `10.1016/j.jcp.2010.01.029`), where the gradient is advected rather than
@@ -67,25 +62,21 @@ finite-element `ψ` and demonstrates that `q(ψ)` and the averages converge at
 quadrature, ECOM is fully spectral and cannot take an X-point, and this is
 between them.
 
-The two pieces that exist are `src/meq/CriticalPoints.{hpp,cpp}` (stage IN-A)
-and `src/meq/Zernike.{hpp,cpp}` (the basis IN-3 will fit in). Both headers carry
-the long-form reasoning; what is below is what a maintainer needs to not
-misread them.
+The headers of `src/meq/CriticalPoints.hpp` (IN-A), `src/meq/Zernike.hpp` (the
+basis IN-3 fits in) and the stages' other files carry the long-form reasoning;
+what is below is what a maintainer needs to not misread them.
 
 ### IN-A: the axis as a root of `q`, and a degree is never a count
 
 **Measured against the analytic Solov'ev axis**, `CriticalPointConvergence.cpp`,
-`k = 1, 2, 3` over `n = 4, 8, 16, 32`:
-
-→ **[M-42](MEASUREMENTS.md#m-42)** — `k = 1` · `k = 2` · `k = 3`
-
-against design orders of 2, 3 and 4 — clearing `k+1` itself rather than `k+1`
+`k = 1, 2, 3` over `n = 4, 8, 16, 32`, the located axis converges against design
+orders of 2, 3 and 4 — clearing `k+1` itself rather than `k+1`
 less slack. **The per-pair rate is not a rate here** and the test says so: the
 error is *pointwise*, so it oscillates as the axis moves within its element —
 4.17 / 1.54 / 1.31 at `k = 1` — and the two-tier assertion pattern
 `ExtensionConvergence` needs for the same reason is what this uses.
 
-**The sharpest assertion in the stage was not in the brief**: the ratio of the
+**The sharpest assertion in the stage**: the ratio of the
 position error to `|q_h − q|` evaluated at the *exact* axis is **0.77 to 3.37**,
 against **0.77 to 3.27** predicted by linearising `q` about its root. That is a
 direct statement that the root finder adds nothing to the error of the field it
@@ -128,7 +119,7 @@ beside the mesh line `z = 0`, the two candidates are 6.6e-4 and 8.9e-2 outside
 their own elements and **with no allowance at all the axis is not found**.
 `setContainment()` is in *reference*-element units on purpose, so the allowance
 shrinks with the mesh exactly as the ambiguity it covers does. **It is not a
-tuning parameter and that was checked**: swept over 0.001, 0.01, 0.05, 0.10 and
+tuning parameter**: swept over 0.001, 0.01, 0.05, 0.10 and
 0.20 across the whole `k × n` benchmark the located axis is identical to every
 digit printed.
 
@@ -162,15 +153,12 @@ there carries the discretisation's error at the axis (`ψ̃ − ψ_h` is 2.2e-5 
 1.4e-6 of the span, `k = 2`, `n` = 12 to 32), which enters every inner
 surface's `Ψ_N` divided by `Ψ_N`; against a fine reference the family on
 `ψ̃`'s label is the closer at every mesh and degree tried, 6× at `n = 8` and
-32. **Single precision** was measured with MFEM's element-local recovery
-unrefined, when `ψ_h` was the noisiest field MEQ held — about 200× the
-trace's own round-off, growing as `1/h` — and the finder's value moved the
-families 18–27× more between neighbouring states than `ψ̃`'s. With the
-recovery refined, MEQ's default (CLAUDE_DEVICE.md, *The element-local
-recovery and `Reconstruct()` are refined*), `ψ_h` is at the trace's level
-and the order reverses: the finder's family moves 4.4e-6 – 9.6e-6 and
-`ψ̃`'s at the axis 8.4e-6 – 4.3e-5, `ψ̃` being the noisier potential at the
-axis (→ **[M-387](MEASUREMENTS.md#m-387)**). The label stays `ψ̃`'s, on
+32. **In single precision**, with the element-local recovery refined, MEQ's
+default (CLAUDE_DEVICE.md, *The element-local recovery and `Reconstruct()` are
+refined*), `ψ_h` is at the trace's round-off level: between neighbouring states
+the finder's family moves 4.4e-6 – 9.6e-6 and `ψ̃`'s at the axis 8.4e-6 –
+4.3e-5, `ψ̃` being the noisier potential at the axis
+(→ **[M-387](MEASUREMENTS.md#m-387)**). The label stays `ψ̃`'s, on
 the accuracy half, which single does not change.
 
 **Under `AxisConstraint::NodalMaximum` — the control — they are different and
@@ -179,16 +167,12 @@ the border row exactly `−e_j`; IN-A's axis is *the point where `q_h` vanishes*
 They differ by `O(h)` in position and `O(h²)` in value, **both independent of
 `k`**, so on a refined high-order mesh the two readings *separate* rather than
 converge: measured on the finest Solov'ev mesh the gap is **202×** `ψ_h`'s own L2
-error at `k = 2` and **4204×** at `k = 3`. That is the reading every bordered
-`ψ_ax` in this tree was published under before that change.
+error at `k = 2` and **4204×** at `k = 3`.
 
-**AND THE NODAL DEFINITION WAS THE WEAK POINT OF THE FREE-BOUNDARY PATH**, which
-is where the consequences are: nothing in *the largest nodal value of `ψ_h`* says
-that value is a magnetic axis, and three configurations were found reporting one
-that was not. `CLAUDE_FB.md`'s *`ψ_ax` was the weak point of the whole
-free-boundary path* is that story, and the guard below is what came out of it.
-
-**So the check exists.** `meq::CriticalPointFinder::checkAxis()` sweeps for
+**NOTHING IN *THE LARGEST NODAL VALUE OF `ψ_h`* SAYS THAT VALUE IS A MAGNETIC
+AXIS**, which matters most on the free-boundary path (`CLAUDE_FB.md`, *`ψ_ax`
+was the weak point of the whole free-boundary path*), so a check exists.
+`meq::CriticalPointFinder::checkAxis()` sweeps for
 zeros of `q_h`, picks the O-point of the sense **the sign of the span dictates**
 — which is `NormalisedSource::insidePlasma()`'s own test, and is how it avoids
 `AxisSense::Either`'s refusal without guessing — and reports the **normalised
@@ -209,14 +193,12 @@ missed detection and never a false alarm — which is the safe direction for a
 warning and is the honest answer to the axis ridge, where the flux mass
 `(R q, v)` degenerates and `sweep()` returns dozens of degenerate criticals.
 
-→ **[M-46](MEASUREMENTS.md#m-46)** — `Ψ` at the located axis
-
 Through the driver, `rotating-normalised.toml` reads **1.0003** at 768 elements
 and **1.0000** at 12,288 — the `O(h²)`-in-value gap of the paragraph above,
 measured. It costs 0.041 s and 0.214 s against solves of 1.0 s and 36 s.
 
-**`findAxis()` seeds from BOTH nodal extremes, and the reason is a sign error
-the design carried.** MEQ's `ψ` is not sign-normalised across sources:
+**`findAxis()` seeds from BOTH nodal extremes, because the axis's sense
+follows the sign of `F`.** MEQ's `ψ` is not sign-normalised across sources:
 the Solov'ev fixtures have `F` single-signed **negative**, so `ψ` is a
 *subsolution*, its maximum is on `Γ`, and **the magnetic axis is an interior
 MINIMUM** (Hessian determinant +0.693, trace +2.121 on `nstx`). With `F` positive
@@ -284,7 +266,7 @@ outermost one knot spacing from the axis and the edge (`meq::toroidalKnotCut()`)
 cubic continued and the request is not imposed, a layer one knot spacing wide
 that shrinks with `h`. Along the diagonal — `h` halved, the knots following —
 the delivered `g²` converges to the closed form its target was measured from at
-`k + 1`; a fixed-degree fit met it only to the fit's floor, flat in `h`
+`k + 1`; a fixed-degree fit meets it only to the fit's floor, flat in `h`
 (→ **[M-393](MEASUREMENTS.md#m-393)**, **[M-361](MEASUREMENTS.md#m-361)**,
 `QDrivenConsistency`). The rule is measured at `k = 2` and 3; above, the cubic's
 `Δ⁴` would cap the rate, so the count grows faster there, unmeasured.
@@ -302,8 +284,8 @@ picks from one curve of answers and the pins compose (`QDrivenScalePin`).
 differently for each** — answers 1.5e-6 of `ψ` apart on an inconsistent
 target — and **a square system with one more value at the edge, held by the
 pin, is ill-conditioned**: the edge layer, which `q` does not see, takes the
-scale family's place, a 1.3e-3 `q` residual moved `g²` 5.5%, and Newton crawled
-(→ **[M-392](MEASUREMENTS.md#m-392)**). Both are measured and falsified.
+scale family's place, a 1.3e-3 `q` residual moves `g²` 5.5%, and Newton crawls
+(→ **[M-392](MEASUREMENTS.md#m-392)**).
 
 **THE JACOBIAN IS THE LINEARISED SOLVE'S EXACT TANGENT, NOT A DIFFERENCE OF
 SOLVES** (`meq::SafetyFactorEquilibrium`, `SafetyFactorTangent.hpp`). Knot
@@ -374,9 +356,9 @@ comes within ten floors, and at a stall above them, the point is evaluated
 again from two other warm starts and four standard deviations of each row's
 spread become its floor if larger.
 
-**EVERY SOLVE IS WARM-STARTED EXPLICITLY, AND THE DRIVER'S DID NOT.**
+**EVERY SOLVE IS WARM-STARTED EXPLICITLY.**
 `GradShafranovSolver::solve()` re-seeds from the stored initial guess, not the
-last answer: on `examples/q-driven.toml` the fit's loop spent 4 inner
+last answer: on `examples/q-driven.toml` re-seeding costs the loop 4 inner
 iterations on every one of its 27 solves, differencing columns 1e-4 away
 included, 110 in all; handed the last state by `setInitialState()`, 88
 (→ **[M-395](MEASUREMENTS.md#m-395)**). `meq::SafetyFactorEquilibrium` does
@@ -450,7 +432,7 @@ differences to 1e-13 and the q columns to 1e-7 where the re-solved reference is
 differentiable — it is not within 2e-5 of an axis-element switch
 (→ **[M-401](MEASUREMENTS.md#m-401)**, `QDrivenFreeEdge`). The flux pin is
 refused there, its integrand `g(0) ≠ 0` jumping at an edge that moves; a
-confined limited machine is not yet driven (`TODO`, *The q-driven loop on a
+confined limited machine is not driven (`TODO`, *The q-driven loop on a
 confined limited machine*).
 
 ### IN-5: an open surface is not a loop, and a periodic basis cannot fit one
@@ -461,14 +443,11 @@ by an angle about the axis, the averages integrate round it. **A level outside
 `ψ_bnd` is none of those.** It runs to the wall and stops, so it has two genuine
 endpoints, no period, and no enclosed area.
 
-**IT WAS DEFERRED WITH FREE BOUNDARY AND IS NOT ANY MORE**, for the reason the
-deferral gave: a fixed-boundary problem has no level outside its own boundary to
-trace, and free boundary now solves.
+A fixed-boundary problem has no level outside its own boundary, so open
+surfaces are a free-boundary output.
 
 **THE TRACE IS BOTH DIRECTIONS FROM THE SEED, JOINED.** `trace()` follows one
-and comes back with HALF the curve wearing the label `LeftMesh` — which is what
-`v0-legacy:FluxSurfaces.cpp` returned as a contour, printing *"Terminating
-because curve left domain"*. The second half is the same march with the tangent
+and comes back with HALF the curve wearing the label `LeftMesh`. The second half is the same march with the tangent
 negated, which is **exact** rather than approximate: the tangent is
 `( −q_z, q_r )/|q|`, so one sign reverses the whole march and leaves the curve
 identical. Not a second tracer over `−q`, which does the same thing at the cost
@@ -519,9 +498,9 @@ aware, both deliberately:
 
 ### The disc basis, and why `ρ = √Ψ_N` rather than `Ψ_N`
 
-`src/meq/Zernike.{hpp,cpp}` is the basis `IN-3` fits in, landed early because it
-is **MFEM-free** — plain doubles, like `Profiles` and `Source`, so CI can build
-and test it without the MFEM branch it cannot obtain.
+`src/meq/Zernike.{hpp,cpp}` is the basis `IN-3` fits in. It is **MFEM-free** —
+plain doubles, like `Profiles` and `Source` — so CI can build and test it
+without the MFEM branch it cannot obtain.
 
 **The index constraint is the entire point.** `l − |m|` even and `l ≥ |m|` is
 exactly what excludes `ρ² cos θ` and friends, which are not smooth at the
@@ -548,7 +527,7 @@ cancellation. Measured at `ρ = 0.83` it disagrees with the Jacobi route by
 **4.5e-8 at `l = 30` and 1.3e-4 at `l = 40`**, and it is kept in the tests as a
 *control* rather than as an implementation. A flux-surface fit wanting twenty or
 thirty modes would be reading noise. `find_package(Boost CONFIG REQUIRED)` and
-`Boost::headers` are new dependencies of `meq_core`; the include is confined to
+`Boost::headers` are dependencies of `meq_core`; the include is confined to
 the `.cpp`, so a consumer of the basis takes on nothing.
 
 **A DERIVATIVE CHECKED AGAINST A CENTRAL DIFFERENCE IS FLOORED BY THE
@@ -567,8 +546,7 @@ poloidal-angle parametrisation; `FluxSurfaceConvergence.cpp` is the acceptance.
 and `sampleField()` is the single seam it will be added at.
 
 **THE DEFAULT IS `Potential::Continuous`, A PAIR BUILT FROM THE POST-PROCESSED
-ONE, AND THE POST-PROCESSED PAIR WON ON A REASON THAT WAS NOT THE ONE
-EXPECTED.** The continuous pair is `ψ̃` ∈ H¹ of degree `k+2` and `q̃` ∈ [H¹]²,
+ONE.** The continuous pair is `ψ̃` ∈ H¹ of degree `k+2` and `q̃` ∈ [H¹]²,
 interpolated by moments from `ψ*`, `ψ̂` and `q*` (`src/meq/ContinuousField.hpp`):
 `ψ*` and `q*` are broken across every face, so a family node crossing one makes
 the geometry jump by the face jump (→ **[M-364](MEASUREMENTS.md#m-364)**),
@@ -585,7 +563,7 @@ MEQ has two solved candidate pairs: `ψ_h` with `q_h`, both `k+1`; and
 **60×, 54× and 83×** closer at `k = 1, 2, 3` on the same mesh, at *fewer*
 corrector iterations per point.
 
-**But the finding that matters is about the Hermite, and it was not predicted.**
+**The pairing matters most for the Hermite.**
 The interpolant is built on tangents from the **flux** and measured against the
 level set of the **potential**, and those are the same curve only so far as the
 two fields agree. `∇ψ_h/R` agrees with `q_h` only to `O(h^k)` — differentiating
@@ -602,15 +580,12 @@ built on `∇ψ_h`, the *exact* tangent of the curve being measured against, whi
 stays fourth order in both pairings — the right tangent for the representation
 error and the wrong one for the field error, which is why all three are printed.
 
-**AND THE USUAL REASON FOR PREFERRING `ψ*` IS WRONG.** It is not that the local
-post-processing is built so `∇ψ*` matches `R q*`. MFEM's own documentation is
-explicit: the constraint equation projects the **total** flux onto the face
+**`∇ψ*` AND `R q*` ARE DIFFERENT OBJECTS.** The local post-processing is not
+built so `∇ψ*` matches `R q*`. MFEM's own documentation is explicit: the constraint equation projects the **total** flux onto the face
 restriction of an `RT_k` space, and *that* field is the source term of
 Stenberg's local problem — so `∇ψ*` and `R q*` are different objects. What is
 true, and measured, is that they agree an order better than the raw pair does.
-**Right answer, wrong mechanism**, and the difference matters because the wrong
-mechanism predicts exactness and would have made the measured tilt look like a
-defect.
+A reader who expects exactness will take the measured tilt for a defect.
 
 **THE FAILURE MODE THAT ENDS A TRACE, AND IT GETS COMMONER AS `Δs` FALLS.**
 `{ψ_h = c}` is a union of per-element arcs offset by the face jump, so a point
@@ -618,8 +593,7 @@ landing within `jump/|∇ψ|` of a face is on **neither**: the Newton step compu
 in element A pushes it into B, B's pushes it back, and the residual alternates
 without ever meeting a tolerance tighter than the jump. The band is about 2e-5
 wide on a contour of length 1.7 — rare, and *more* likely the finer the spacing,
-simply because more points are placed. Left alone it ends the trace, and it
-ended several before it was diagnosed. The corrector keeps its best iterate,
+simply because more points are placed. Left alone it ends the trace. The corrector keeps its best iterate,
 accepts after four non-improving steps, refuses to travel more than one
 predictor step, and reports `stalledCorrections` against `correctorTarget`.
 **One endpoint accepted at the jump level poisons that segment's interpolation
@@ -661,8 +635,6 @@ for a location once per iteration.
 
 The metric trap, made into a measurement. Arc
 length of one contour, three ways, rates in the number of angles:
-
-→ **[M-47](MEASUREMENTS.md#m-47)** — **from `q`, pointwise**
 
 **The rule is identical in the first two rows.** What differs is that `ρ′` comes
 from `q` pointwise in one and from a central difference of neighbouring radii in
@@ -710,7 +682,7 @@ Richardson-extrapolated** — a plain central difference floors the agreement at
 8.1e-07 where `(4D(h/2) − D(h))/3` reaches 2.7e-13, which is `Zernike`'s
 derivative finding for the third time in this file.
 
-### The band, and the extension that was chosen by measuring both
+### The band, and the transfer lift
 
 `ContourTracer::setBandExtension()`. **`BandExtension::None` is the default**, so
 the fitted path is bit-unchanged; the curved path is an explicit opt-in.
@@ -719,8 +691,6 @@ the fitted path is bit-unchanged; the curved path is an explicit opt-in.
 mesh — `ψ_h` is strictly negative inside `Ω_h`, so every point of `{ψ = 0}` is
 answered by the extension, and the exact answer is the curve `D_h` was cut from.
 Worst distance from the exact `Γ` over `n = 16/32/64`:
-
-→ **[M-48](MEASUREMENTS.md#m-48)** — `k` · flux Taylor · transfer lift · lift closer at `n = 64`
 
 **The flux Taylor step is second order at every `k` and that is structural**: its
 remainder is `O(h²)` over a band of width `O(h)` however good `q` is, so it
@@ -739,7 +709,7 @@ arbitrary endpoints**, with `mfem::ElementExtension` supplying `E_h(q_h)`.
 MFEM's own comment is the licence — fed the exact flux it must return
 `p(x) − p(a(x))` *"whatever the path"*.
 
-**THREE TRAPS IN THE MEASURING, AND THE FIRST NEARLY PRODUCED A WRONG HEADLINE.**
+**THREE TRAPS IN MEASURING IT.**
 
 * **A contour at fixed `Ψ_N` cannot measure the extension's order.** As `h`
   falls, `Γ_h` climbs toward `Γ`, so a contour a fixed distance inside has its
@@ -751,8 +721,8 @@ MFEM's own comment is the licence — fed the exact flux it must return
   `D_h` cut from a diagonally split Cartesian mesh **pinches** — two triangles
   meeting at one vertex — so both lobes' faces are equidistant from a point just
   outside and the tie goes to loop order. Half the time that picks the lobe
-  whose outward normal points the other way and a genuine band point is refused:
-  a trace stopped after 85 points of 320. **The outward test must be a filter
+  whose outward normal points the other way and a genuine band point is refused,
+  which stops a trace part-way. **The outward test must be a filter
   applied first**, with the nearest taken among the survivors.
 * **`ψ_h` is not strictly negative inside `Ω_h` to machine precision**, so a
   handful of `{ψ = 0}` points land back inside — one of 322 at `k = 1, n = 64`.
@@ -760,8 +730,7 @@ MFEM's own comment is the licence — fed the exact flux it must return
   and the acceptance asserts ≥ 98% band rather than 100%.
 
 **The flag is per point and every mask is asserted against `FindPoints`**, in
-both directions, because `CLAUDE.md` records that a *count* rather than a mask
-was the other half of a real defect in the `.nc`. `ContourPoint::extended` and
+both directions, because a *count* cannot say which point is extended. `ContourPoint::extended` and
 `bandDepth`, `Contour::extendedPoints` / `deepestBandPoint` / `bandExtension`,
 and `AngleParametrisation::extended` per node, so a consumer can report
 band-crossing surfaces separately.
@@ -769,18 +738,15 @@ band-crossing surfaces separately.
 **The third candidate is an anchor, not a field.** `ψ = 0` exactly on `Γ`, and
 `Γ` is known from `BoundaryShape`, so the outermost contour is known for free —
 and the lift starts its line integral there. **Blending an extrapolated value
-toward that datum does not rescue a bad extension, and it has been tried**:
+toward that datum does not rescue a bad extension**:
 `(1−t)·v` scales a value and never changes its sign (`docs/output.rst`, *The
 band between Γ_h and Γ*). Fix the evaluation; use the boundary as an anchor and never as a
 correction.
 
-**And the lift withdraws one argument for elements in `ψ`.** A global fit's
-accuracy is set by its worst region, so surfaces known only to an extension's
-order would degrade the representation everywhere — an argument for elements,
-which localise that damage. With the lift the band is not the worst region: it
-converges at `k+2` where the interior population of the same contour reads
-`k+1` to `k+2`. That argument was written assuming the extension costs an order,
-and it does not.
+**With the lift the band is not the worst region**, so it is no argument for
+elements in `ψ`: a global fit's accuracy is set by its worst region, and the
+band converges at `k+2` where the interior population of the same contour reads
+`k+1` to `k+2`.
 
 ### IN-2: the averages, and `ψ*` does NOT buy an order here
 
@@ -802,19 +768,17 @@ not, and the average inherits the worse. What `ψ*` buys is a **constant** —
 ×1.29, ×1.46, ×1.73 in `V′`.
 
 **That is the same shape as the band continuation of `B`**: a quantity limited
-by the one factor with no solved variable behind it. Third time in this item
-that the answer turned on *which field the error divides by* rather than on
-which field was rooted.
+by the one factor with no solved variable behind it. Throughout this item the
+answer turns on *which field the error divides by* rather than on which field
+is rooted.
 
-**AN AVERAGE DOES NOT ESCAPE THE METRIC TRAP, AND THE PLAUSIBLE ARGUMENT THAT IT
-DOES IS WRONG.** A ratio looks as though it should cancel a bad metric, the same
+**AN AVERAGE DOES NOT ESCAPE THE METRIC TRAP.** A ratio looks as though it should cancel a bad metric, the same
 weight appearing above and below. It cancels a **constant** — about 40× — and
 **nothing in the order**: from `q` pointwise the sequence rates are 6.77 for `V′`
 and 7.38 for `⟨R^{-2}⟩`; with the metric differenced, 1.92 and 1.80, a separation
 of 1.9e+06 by 128 angles.
 
-**THE IDENTITY'S CONTROL IS FLAT, WHICH IS THE SHARPEST FORM OF THE RICHARDSON
-FINDING YET.** At `k = 2` over a *sixteenfold* refinement the plain central
+**THE IDENTITY'S CONTROL IS FLAT.** At `k = 2` over a *sixteenfold* refinement the plain central
 difference reads 5.8e-05, 7.9e-06, 8.7e-06, 8.9e-06 — **it stops moving at three
 figures** — while Richardson goes 8.9e-05 → 1.5e-08 at rate 4.185. A column that
 does not converge under mesh refinement is measuring the instrument.
@@ -833,7 +797,7 @@ rate**, not on the gap being small. A missing `2πR`, a metric about the wrong
 point, or a gradient on the wrong side of the division would each break the
 rate, and no single-route table could see any of them.
 
-**The fixture needed its own box, and one surface is not measurable at all.**
+**The fixture needs its own box, and one surface is not measurable at all.**
 `standardBox()` cannot hold these surfaces — `Ψ_N = 0.25` on `nstx()` already
 spans `R ∈ [0.99, 1.57]` against a box ending at 1.4 — so the study runs on
 `[0.60, 1.90] × [-1.10, 1.10]`. `Ψ_N = 0.75` leaves under one cell of margin at
@@ -881,8 +845,7 @@ reparametrisation of the circle. `meq::relabelByAxisShape`, worth **45× to
 660×**. On `nstx()` it recovers short/long = 0.4943 from samples against 0.4845
 from the Hessian — two independent routes to the same shape.
 
-**`ρ = √Ψ_N` IS NOW MEASURED RATHER THAN ARGUED**, which is what the control was
-for. Worst fit error **3.44e-05 against 7.01e-03** for the same points
+**`ρ = √Ψ_N` IS MEASURED, AGAINST `Ψ_N` AS THE CONTROL.** Worst fit error **3.44e-05 against 7.01e-03** for the same points
 parametrised by `Ψ_N`, a factor of 204; the envelope over `l = 10 → 20` falls by
 32.6 against the control's 4.5. **Conditioning is untouched by the choice**
 (1.87e3 against 1.44e1), so it is not a conditioning artefact — it is the
@@ -907,7 +870,7 @@ orthogonality argument needs nodes spanning the whole disc. Condition number
 against the inner limit: 7.78 at `Ψ_min = 0.02`, 3.19e+02 at 0.10, **7.30e+04 at
 0.25**. Four orders. The three layouts — equispaced in `Ψ_N`, equispaced in `ρ`,
 Gauss in `Ψ_N` — agree to within **25%** at every hole size, and Gauss is
-sometimes the worst. The test asserts that wrong story dead, at
+sometimes the worst. The test asserts that the layout does not matter, at
 `layout spread < 2×`.
 
 **And rescaling the disc edge is a change of BASIS, not of model.** A Zernike
@@ -919,8 +882,7 @@ default stays `1.0` so that a change of coordinate is never silent, and
 `majorRadiusExpansion()` refuses unless basis, coordinate and edge are all the
 plain ones.
 
-**The Richardson finding needed a step sweep to appear at all, and that is
-itself the lesson.** At the natural step it is worth **1.6×**, not the 10²–10⁴
+**Here the Richardson finding needs a step sweep to appear at all.** At the natural step it is worth **1.6×**, not the 10²–10⁴
 seen elsewhere in this tree, because here the *fit's own* derivative error is the
 binding constraint rather than the instrument. Swept, it separates properly —
 70.5× at a step of 0.16 — and the diagnostic is that **the plain column falls by
@@ -953,23 +915,21 @@ node. **Measure it once the coupling exists; do not design around it now.**
 finite; prefer the second wherever a caller can work in `ρ`. This is written
 here and not into `MANTA-COUPLING.md`, which is a received document.
 
-**`fitByAngle()` now accepts its best iterate** where the tolerance is
+**`fitByAngle()` accepts its best iterate** where the tolerance is
 unattainable, with `AngleParametrisation::stalledRays` beside `worstResidual`,
 and keeps the throw for a ray that never brackets. The acceptance asserts against
 the **measured face jump** rather than a chosen tolerance: 11 of 1536 rays
 accepted at their best, worst residual 6.97e-04 against a DG jump of 1.63e-03 —
 a ratio of 0.43, i.e. as close as the field allows. `AngleParametrisation` also
-keeps the `q` it was computing and discarding, and `sampleAt()` has an overload
+keeps the `q` it computes, and `sampleAt()` has an overload
 reporting `extended`.
 
-### IN-4: the answer is that the question was the wrong one
+### IN-4: the gauge-free fit, and no element in `ψ`
 
-**The `ψ`-element decision is closed and no element was built.** The three
-candidates — one global expansion accepting the tail, elements in `ψ` each with
-its own relabelling, and MXH's per-surface shape expanded in `ρ` — were three
-ways to buy a `ρ`-dependent poloidal angle; **solving for
-the angle directly is cheaper than all of them**, and it is what DESC was
-measured doing.
+**MEQ has no element in `ψ`.** One global expansion accepting the tail,
+elements in `ψ` each with its own relabelling, and MXH's per-surface shape
+expanded in `ρ` are three ways to buy a `ρ`-dependent poloidal angle; **solving
+for the angle directly is cheaper than all of them**, and it is what DESC does.
 
 `meq::gaugeFreeFit()` requires each disc node only to **land on the right
 surface** rather than to sit at a prescribed angle — a geometric Gauss–Newton on
@@ -981,22 +941,20 @@ metres** and the error measure is itself gauge invariant. `SurfaceFit` stays
 a refusal.
 
 **On nested ellipses, where the answer is known exactly**, started from the bad
-fit: **1.718e-01 → 8.31e-16** at `L = 2`, and 1.623e-02 → 1.86e-09 at `L = 16`.
+fit: **1.718e-01 → 6.80e-16** at `L = 2`, and 1.623e-02 → 1.86e-09 at `L = 16`.
 **That is the theoretically right answer and not a lucky one**: for nested
 similar ellipses `x = a u`, `z = b v` in the disc's own Cartesian coordinates, so
 the family **is a degree-1 map** under the correct angle, and the solve finds it
 in four iterations at round-off. The prescribed-angle fit decays at `L^{-1.2}`
 and never converges.
 
-**IN-3's algebraic tail is gone and it holds to `Ψ_N = 0.005`** — linear
+**The gauge-free fit has no algebraic tail, down to `Ψ_N = 0.005`** — linear
 1.67e-02 → 3.78e-04 against gauge-free 1.78e-03 → **4.16e-09** over
 `L = 4 → 16`, the difference concentrated in the last leg (1.69× against 52×).
 **No inner limit tried costs it more than a factor of 1.5.** That is the number
-`MANTA-COUPLING.md` needed, and it removes the constraint that motivated
-elements in the first place.
+`MANTA-COUPLING.md` needs.
 
-**Of the four constraints that made elements look necessary, one is still
-live.** Axis regularity is given free by one global Zernike expansion in `ρ`;
+**Of the four constraints that would want elements, one is live.** Axis regularity is given free by one global Zernike expansion in `ρ`;
 `C¹` in `Ψ`, for `dGeometry_dpsi`, is given free by a global expansion being
 `C^∞`; localising the band's damage is removed by the transfer lift (*The band*,
 above). What is left is **an element boundary at the separatrix**: a global
@@ -1007,7 +965,7 @@ geometry of a surface *outside* the separatrix — and a level *at* the
 separatrix stalls at the saddle, which is the honest answer for a set that is
 not a 1-manifold.
 
-**The DESC papers say the three candidates were one basis.** The regularity
+**The DESC papers make the three candidates one basis.** The regularity
 condition IN-3 derived, `a_m(ρ) = ρ^m (a_{m,0} + a_{m,2}ρ² + …)`, is Lewis &
 Bellan, *J. Math. Phys.* **31**, 2592 (1990), which Dudt §III.B cites for the
 purpose; MXH's per-surface shape does not escape it, it relocates it onto the
@@ -1015,8 +973,7 @@ shape coefficients. With regularity imposed the candidates are the same basis
 and the only real variable is the angle. Dudt records DESC's own version of
 IN-3's finding — more modes needed in the core, more error near the axis — and
 Panici shows the fix: a general computational angle that the solve is free to
-move. That is the difference between fitting and solving, and it pointed at
-IN-4's answer.
+move. That is the difference between fitting and solving.
 
 **Panici's Figure 5 reproduced on a fit, with no penalty at all**: spectral width
 `M(2,2)` falls 1.607 → 1.366 under minimum-norm damping alone, and 1.481 → 1.265
@@ -1038,7 +995,7 @@ project out, and **the floor is a threshold that has to be chosen rather than
 read off a gap**. The no-gauge control fires on both fields — first step
 `8.6e+10 ×` the coefficient norm, Jacobian `−2.2e+13`, i.e. **folded** — but the
 mechanism and the magnitude differ by six orders between them, so a control
-measured on one field would have reported whichever it happened to meet.
+measured on one field reports whichever it happens to meet.
 
 **AND THE TRUST REGION IS ITSELF A GAUGE, WHICH THE CONTROL HAS TO KNOW.** The
 undamped pseudo-inverse reaches round-off at `L ≤ 12` and **fails at `L = 16` and
@@ -1060,7 +1017,7 @@ gauge-free fit. They are replaced by gauge-invariant properties: distance to the
 surface, fitted perimeter against exact (3.5e-07 relative), and the sign of the
 map Jacobian. **This costs the consumer nothing**, and that is the point:
 `MANTA-COUPLING.md` reads flux-surface *averages*, and an average does not know
-how its surface was parametrised. The deliverable was gauge-invariant all along.
+how its surface was parametrised. The deliverable is gauge-invariant.
 
 The conversion product is unmoved at 1.156 against 1.148, the axis spread stays
 an exact `0.000e+00` at every degree on both fields, and on the discrete field
@@ -1068,7 +1025,7 @@ the fit sits **5.71e-07** from the exact surfaces — the post-processed pairing
 own `O(h^{k+2})`, so what remains is the discretisation and not the
 representation.
 
-### IN-P: what the inversion actually costs, and the cost model was wrong
+### IN-P: what the inversion costs
 
 `tests/performance/InversionScaling.cpp` and `inversion-scan.sh`. **Not a
 ctest**, per the standing rule that every number in `tests/performance/` is a
@@ -1077,9 +1034,8 @@ it exits non-zero only for the correctness properties that make its timings mean
 anything. Note that **`naming` does not cover `tests/performance`** — it runs
 over `MEQ_CORE_SOURCES_PRESENT`, which is `src/meq` alone.
 
-**85% OF THE CHAIN IS `gaugeFreeFit`, AND THE COST MODEL THE HARNESS WAS BUILT
-TO TEST DOES NOT MENTION IT** — it predates IN-4 and puts the weight on the
-tracer's per-point corrector instead. Measured at `k = 2`, `n = 48`, 12
+**85% OF THE CHAIN IS `gaugeFreeFit`**, not the tracer's per-point corrector.
+Measured at `k = 2`, `n = 48`, 12
 surfaces × 48 angles, `L = 10`, serial: `trace` 11.2%, `fitByAngle` 1.8%,
 `surfaceAverages` 1.8%, the linear `SurfaceFit` 0.6%, `findAxis` 0.01%, and
 `gaugeFreeFit` **84.6%**. For scale the solve itself is 0.37 s and
@@ -1087,10 +1043,9 @@ surfaces × 48 angles, `L = 10`, serial: `trace` 11.2%, `fitByAngle` 1.8%,
 
 **And inside `gaugeFreeFit`, 82.5% is field evaluation** — 21,888 `sampleAt`
 calls — so **about 70% of the whole chain is `ContourTracer::sampleAt`** and the
-linear algebra is nowhere near the cost. The model predicted the quadrature
-would not be where the time is, and that much is right: it is 1.8%.
+linear algebra is nowhere near the cost. The quadrature is 1.8%.
 
-**The corrector is not the problem either.** 97.3% of accepted points take
+**The corrector is cheap.** 97.3% of accepted points take
 **exactly two** iterations, mean 1.994, worst 3, with `stalledCorrections` and
 `fallbackLocations` both zero on every trace.
 
@@ -1102,46 +1057,36 @@ element walk hit instead of missing.
 
 ### The largest lever is one integer, and it is free
 
-**`sampleAt` decomposes as 26% walk, 0.9% evaluation, and 73%
-`Mesh::FindPoints`** — the last-resort fallback, taken on 184 of 576 points.
-Four rings of *face* neighbours reach about four triangles in a straight line and
-fewer diagonally, while consecutive ray nodes are one to two cells apart. Swept
-on the real code path, with the answers **bit-identical at every depth**:
+**The element walk's depth, `setWalkDepth()`, defaults to 12.** At a depth of
+four rings of *face* neighbours — about four triangles in a straight line and
+fewer diagonally, while consecutive ray nodes are one to two cells apart —
+`sampleAt` is 26% walk, 0.9% evaluation and 73% `Mesh::FindPoints`, the
+last-resort fallback, taken on 184 of 576 points. Twelve is worth **2.0× on
+`fitByAngle`, 2.1× on `surfaceAverages`, 1.8× on `gaugeFreeFit`**, and about
+**1.57× on the whole chain**, with the answers **bit-identical at every depth**:
+the walk decides how a point is *found*, not where it is, so the harness asserts
+`0.000e+00` across the sweep.
 
-→ **[M-49](MEASUREMENTS.md#m-49)** — `setWalkDepth()` · seconds · fallbacks
-
-Worth **2.0× on `fitByAngle`, 2.1× on `surfaceAverages`, 1.8× on
-`gaugeFreeFit`**, and about **1.57× on the whole chain**, for no change to any
-answer. **The default is 12**, and what made that safe to change on a library is
-the bit-identity: the walk decides how a point is *found*, not where it is, so
-the harness asserts `0.000e+00` across the sweep and the change is provably
-free.
-
-**And it is not only a speed question.** With no fallbacks there is no call into
-`FindPoints`, which is what makes threading impossible today. Fixing the depth
-and giving `traceFromAxis()` its axis element as a hint — `findAxis()` already
-knows it — would remove the last unconditional `FindPoints` call and unblock the
-shared-tracer construction below.
+**And it is not only a speed question**: a `FindPoints` call is what keeps a
+tracer from being shared between threads (*What is next*).
 
 ### Threading: available, and blocked by one non-reentrant function
 
-Given a mesh, a solve and a tracer per thread, the parallelism the cost model
-predicted is there and is exact:
-
-→ **[M-50](MEASUREMENTS.md#m-50)** — threads · over surfaces · over rays
+Given a mesh, a solve and a tracer per thread, the parallelism is there and is
+exact:
 
 **Every count reproduces serial at `0.000e+00`** — contour points, ray radii,
 quadrature weights and `V′` — which is available exactly because independent
 surfaces and independent rays reassociate nothing. Surfaces cap at about 3.3×
 because there are only twelve of them and the outer ones are longer; rays scale
-properly, which is the predicted asymmetry confirmed: **the tracer's steps are
-sequential and the rays are not.** The tracer is the robust route for
+properly: **the tracer's steps are sequential and the rays are not.** The tracer is the robust route for
 *establishing* a surface, assuming no star-shapedness; the rays are the
 parallel route for *populating* it once `min|u × t|` is healthy.
 
 **What is not available is sharing one tracer**, for the `FindPoints` reason
-in `CLAUDE_MFEM.md`, *Traps in MFEM's API*. That is the single blocker, and the walk-depth item above is most
-of its cure.
+in `CLAUDE_MFEM.md`, *Traps in MFEM's API*: the seeds do not reach it, and
+the data-dependent walk failures in `fitByAngle()` and `faceJump()` still do
+(*What is next*).
 
 **OpenMP OVER INDEPENDENT WORK, NEVER THREADED BLAS.** 70% of the chain is
 `ContourTracer::sampleAt`, which calls no BLAS at all, and the chain has no
@@ -1163,14 +1108,11 @@ defect being guarded against.
 
 ### Two algorithmic levers, one of which does not exist
 
-**Continuation in the flux label is worth 1.004× — nothing — and corrector
-iterations went UP.** It looked like a genuine trade against parallelism over
-surfaces: Allgower & Georg's ch. 15 makes the whole family one 2-manifold with
-no critical points, so the surface at `Ψ_j` looks like an excellent predictor
-for the one at `Ψ_{j+1}`. **There is no trade to
-resolve**: the predictor for every point after the first already comes from the
-previous point of the *same* surface, so continuation can only save
-`traceFromAxis`'s bracket and one corrector per surface. Take the parallelism.
+**Continuation in the flux label is worth 1.004× — nothing.** The predictor for
+every point after the first already comes from the previous point of the
+*same* surface, so continuation from the surface at `Ψ_j` to the one at
+`Ψ_{j+1}` can only save `traceFromAxis`'s bracket and one corrector per surface,
+and there is no trade against parallelism over surfaces. Take the parallelism.
 
 **The per-`ψ` cache MaNTA needs is worth `nodes/surfaces` and nothing eats it**:
 60 physics nodes over 3 residual evaluations cost 6.55 s naively and 1.29 s
@@ -1193,24 +1135,21 @@ missing surface-motion term costs Newton iterations and not the answer, and the
 remedy is the one MEQ uses on `dFdPsi` — check the closed form against a
 difference, as a unit test.
 
-### Eigen, and what the swap did and did not move
+### Eigen in `SurfaceFit`
 
-`SurfaceFit.cpp`'s hand-rolled Householder QR and one-sided Jacobi SVD are gone,
-replaced by `Eigen::JacobiSVD` at both call sites. `find_package(Eigen3 3.3
+`SurfaceFit.cpp` uses `Eigen::JacobiSVD` at both call sites. `find_package(Eigen3 3.3
 REQUIRED NO_MODULE)`, **REQUIRED rather than optional-with-fallback**, because a
-second numerical path is exactly the maintenance burden the swap exists to
-remove; `PRIVATE` to `meq_core` with the include confined to the `.cpp`, so
+second numerical path is a maintenance burden; `PRIVATE` to `meq_core` with the include confined to the `.cpp`, so
 `SurfaceFit` stays MFEM-free *and* Eigen-free to its consumers.
 
 **`JacobiSVD` and not the faster `CompleteOrthogonalDecomposition`**, for two
 reasons: `gaugeFreeFit` applies `σ/(σ² + μ)` and so needs the singular values and
 `V` explicitly, and the diagnostics report the design matrix's spectrum — a
-rank-revealing QR gives a rank and a solve and no spectrum. It is also the same
-algorithm MEQ had, with the same high *relative* accuracy in the small singular
-values, which IN-4's soft tail needs.
+rank-revealing QR gives a rank and a solve and no spectrum. A one-sided Jacobi
+SVD also has high *relative* accuracy in the small singular values, which IN-4's
+soft tail needs.
 
-**`EIGEN_DONT_PARALLELIZE` is set, and for a better reason than the one it was
-asked about.** Read from the source, `Parallelizer.h` bails to the sequential
+**`EIGEN_DONT_PARALLELIZE` is set.** Read from the source, `Parallelizer.h` bails to the sequential
 path when `omp_get_num_threads() > 1`, so Eigen does **not** nest inside an
 OpenMP region and `setNbThreads(1)` is unnecessary for that. It is pinned because
 *outside* a parallel region Eigen would take `omp_get_max_threads()`, and a
@@ -1218,21 +1157,12 @@ threaded GEMM blocks differently at different thread counts — **MEQ's answers
 would depend on `OMP_NUM_THREADS`.** `EIGEN_USE_BLAS` and `EIGEN_USE_LAPACKE`
 are not set, per the MKL rule.
 
-**IN-4's numbers survive and two moved, reported rather than re-baselined.** The
-nstx tail reads 4.163719e-09 against 4.163718e-09, the axis spread is still an
-exact `0.000e+00`, and the minimum Jacobian is unmoved to five figures. The
-ellipse `L = 2` figure moved 8.31e-16 → 6.80e-16 — both round-off, the headline
-ratio reading 2.53e+14 instead of 2.07e+14. **The no-gauge control moved by a
-factor of ten** and that is expected: it inverts singular values down to exactly
-zero, so its step is dominated by the smallest resolved `σ` and two SVDs report
-that differently. Its verdict is unchanged — still folded, still diverging.
-
-The kernel survey's three measured non-starters, [M-51](MEASUREMENTS.md#m-51), are recorded in
+The kernel survey's three measured non-starters are recorded in
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *A kernel survey: the Kintner recurrence, Vandermonde + GEMM, and batched field evaluation*
 
 ### IN-6: the `(Ψ, θ)` file, the per-`ψ` cache, and a cut that cannot be discovered
 
-**DONE.** `src/meq/FluxFamily.{hpp,cpp}` — **MFEM-free** — holds the
+`src/meq/FluxFamily.{hpp,cpp}` — **MFEM-free** — holds the
 family, the flux label, the interpolation and `meq::GeometryCache`;
 `src/meq/FluxExtraction.{hpp,cpp}` is the trace-fit-average loop that needs a
 mesh; `meq::FluxGridWriter` in `Output.{hpp,cpp}` writes the file;
@@ -1240,7 +1170,7 @@ mesh; `meq::FluxGridWriter` in `Output.{hpp,cpp}` writes the file;
 `tests/convergence/FluxGridConvergence.cpp` and
 `DriverAcceptance::theDriverWritesTheFluxSurfaceGrid` are the acceptance.
 
-**MEQ WRITES ITS EQUILIBRIUM FOUR TIMES NOW, AND THE FOURTH IS NOT THE
+**MEQ WRITES ITS EQUILIBRIUM FOUR WAYS, AND THE FOURTH IS NOT THE
 EQUILIBRIUM.** The other three are one object at three resolutions — a field on
 a domain. `<stem>_surfaces.nc` is a **reduction**: the surfaces themselves and
 the integrals over them, against a flux label, which is what a 1-D transport
@@ -1260,19 +1190,14 @@ written and is unaffected.
 square-root branch point at the axis and not the algebra. `Ψ_N` is carried
 beside it; the interpolation is in `ρ`.
 
-### The separatrix cut: nothing gives out, and that is the finding
+### The separatrix cut: nothing gives out
 
-The design said to decide the cut deliberately *"rather than discovering it as
-a convergence failure"*. **The premise is wrong
-— there is no failure to discover.** Swept on a curved Miller boundary at seven
+**The cut is a decision, because there is no convergence failure to discover
+it by.** Swept on a curved Miller boundary at seven
 levels on two meshes, every trace closed, every fit converged, **zero** rays
 stalled, transversality moved 0.730 → 0.684, and `|ψ_h − c|` sat at 2e-13 at
 every level up to `Ψ_N = 0.995`. What changes is what the surface is **made
-of**:
-
-→ **[M-52](MEASUREMENTS.md#m-52)** — `Ψ_N` · 0.50 · 0.80 · 0.90 · **0.95** · 0.98 · 0.99 · 0.995
-
-with the deepest band excursion **halving exactly with `h`** — 3.07e-02 →
+of**, with the deepest band excursion **halving exactly with `h`** — 3.07e-02 →
 9.84e-03 at 0.95. **The extension answers as confidently as an element does and
 the residual cannot tell them apart** (2.04e-13 at `Ψ_N = 0.50` against 2.23e-13
 at 0.995), so the per-node mask is the only signal there is and the cut is a
@@ -1290,7 +1215,7 @@ brackets a level by walking a ray and near the axis the bracket is a fraction of
 an element wide — `dρ/dψ`'s `1/(2√Ψ_N)` divergence belongs to the **coordinate**
 (IN-3's product settling at 1.148) and is not what fails first.
 
-### The coarea formula is a third cross-check and it was free
+### The coarea formula is a third cross-check, and it is free
 
 Implicit quadrature on the level set, the third extraction IN-2's cross-check
 names, is declined (→ **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Implicit quadrature
@@ -1300,8 +1225,6 @@ gives the enclosed volume as `V = ∮ πR² dz`, a contour integral with **no
 gradient in it at all**, against `V' = ∮ 2πR dl/|∇ψ|`, which divides by the flux
 at every node; the coarea formula says `V' = |dV/dψ|`. Nothing in common but the
 node positions, and no reference value anywhere. At `k = 3, n = 48`:
-
-→ **[M-53](MEASUREMENTS.md#m-53)** — best over four steps
 
 **The differenced column is flat to three figures across a fourfold change of
 step** — 4.71, 4.70, 4.70, 4.70e-05 — which is the metric trap's own signature:
@@ -1313,17 +1236,14 @@ IN-2's average, on an integrand neither of them touched.
 ON.** It says both *"`V' = ∮2πR dl/|∇ψ|`"*, positive by construction, and
 *"dV/dψ with V the volume enclosed"*, which carries a sign. They agree on
 `nstx()`, where the axis is an interior **minimum** of `ψ`; on a fixture whose
-axis is a maximum they differ by a sign. Nothing is wrong and nothing moved —
-recorded so the next reader does not re-derive it.
+axis is a maximum they differ by a sign. `V'` is the positive one, `|dV/dψ|`.
 
-### The cache is keyed bitwise, and a hash was rejected on MaNTA's own wording
+### The cache is keyed bitwise, on MaNTA's own wording
 
 `MANTA-COUPLING.md` §5: `Geometry` is **pointwise** — once per physics node, per
 residual evaluation, handed the whole `ψ` vector each time. Its §8 then asks that a
 stale cache be **impossible** rather than unlikely, and that a served answer
-equal a cold one **bit for bit**, zero tolerance, because the last defect of
-that kind left a second run completing, plausible, and wrong in the eleventh
-digit.
+equal a cold one **bit for bit**, zero tolerance.
 
 **So the key is the `ψ` vector compared entry by entry with `memcmp`.** A hash
 would be cheaper and makes staleness *unlikely*, which is the word §8 rules out.
@@ -1354,8 +1274,8 @@ is refused **before** the extractor, since `MANTA-COUPLING.md` §1 guarantees
 MEQ is called far from equilibrium routinely and a NaN reaching the tracer is
 an unbounded search rather than a message.
 
-**THE PREDICTED `nodes/surfaces` IS CONFIRMED, AND THE BASELINE HAS TO BE NAMED
-OR THE NUMBER MEANS NOTHING.** Against a naive that locates the **one** surface through
+**THE SAVING IS `nodes/surfaces`, AND THE BASELINE HAS TO BE NAMED OR THE
+NUMBER MEANS NOTHING.** Against a naive that locates the **one** surface through
 each node — which is what a consumer without a cache would write, and what IN-P
 measured — the saving is `nodes/surfaces`: **3.3× at 40 nodes over 12 surfaces**,
 against a predicted 3.33. Against a naive that rebuilds the whole family per
@@ -1365,8 +1285,8 @@ node it is **42×**. Quote the first.
 `extractFluxSurfaces()` throws on the first level it cannot reach, naming the
 level and its `Ψ_N`. A missing surface would be bridged **silently** by the
 interpolation, which is a plausible number for a place MEQ could not look at —
-the same failure mode as `v0-legacy:FluxSurfaces.cpp` returning a partial curve
-labelled as a closed contour, which `ContourStatus` exists to refuse.
+for a family, the failure `ContourStatus` refuses for one contour: a partial
+curve labelled as a closed one.
 
 ### What the geometry reads, and what the file does not carry
 
@@ -1387,33 +1307,32 @@ indistinguishable from a machine with no toroidal field, and the file says which
 by not having the variable.
 
 **`[source] SafetyFactorFile` IS THE EXCEPTION AND IT IS THE RUN THAT NEEDS IT
-MOST**, because the outer Newton solves for the coefficients of `g²` itself.
-`src/meq/Run.cpp` sets `FluxFamilyOptions::toroidalField` from them, and the
-surfaces file carries `safety_factor` beside `toroidal_field_driven`,
-`g_squared_coefficients` and `safety_factor_target` — so the round trip is
-readable off the output rather than taken on faith. **The reported `q` is the
-target to 4.5e-07 over 24 surfaces** → **[M-131](MEASUREMENTS.md#m-131)**,
+MOST**, because the outer Newton solves for `g²` itself, at its knots.
+`src/meq/Run.cpp` sets `FluxFamilyOptions::toroidalField` from that spline, and
+the surfaces file carries `safety_factor` beside `toroidal_field_driven`,
+`g_squared_knots`, `g_squared` and `safety_factor_target` — so the round trip
+is readable off the output rather than taken on faith. **The reported `q` is the
+target to 4.5e-07 over 24 surfaces**,
 which is an order better than the same run's recovered `g` because the target
 was measured on this mesh.
 
 **THE CONVENTION PAIR IS THE HAZARD AND IT BITES AT BOTH ENDS OF THE LOOP.**
 `extractFluxSurfaces` calls the callback with the **raw** `ψ`, while the
-coefficients are in the **source's** `Ψ` — `fitToroidalFieldSquared()` fits
-against `1 − normalisedFlux` for exactly this reason, `meq::normalisedFlux`
-being zero on the axis where the source's `Ψ` is one. Reading one as the other
-reverses the profile and reports a `q` that is smooth and plausible;
-`examples/q-driven-q.dat`'s header records the identical trap on the way **in**.
-And because `g²` is *fitted*, positivity is checked across the family's range
-before the callback is installed: a degree the family does not determine can dip
-below zero inside the cut with every coefficient looking ordinary, and `sqrt` of
-that is a NaN in a file whose only per-node mask is about the band. A failure
-leaves the variable absent and says so.
+spline is in the **source's** `Ψ`, so the callback converts with
+`( ψ − ψ_bnd )/( ψ_ax − ψ_bnd )` — `meq::normalisedFlux` being zero on the axis
+where the source's `Ψ` is one. Reading one as the other reverses the profile
+and reports a `q` that is smooth and plausible; `examples/q-driven-q.dat`'s
+header records the identical trap on the way **in**. And positivity is checked
+across the family's cut before the callback is installed: outside the knots the
+spline's end cubics are continued and nothing guarantees `g² > 0` there, and
+`sqrt` of a negative is a NaN in a file whose only per-node mask is about the
+band. A failure leaves the variable absent and says so.
 
 **AND THE EXTRACTION HAPPENS BEFORE THE VTK STEP, WHICH IS LOAD BEARING.**
 `src/meq/Run.cpp` bends the mesh boundary out onto `Γ` for the `.vtu`, which
 changes the map from reference to physical space — and the tracer reads geometry
 at every corrector step. Extracting afterwards would trace contours of a field
-on a mesh that is no longer the mesh it was solved on. The same reason the
+on a mesh that is not the mesh it was solved on. The same reason the
 driver already gives for the sampler, one consumer further along.
 
 ### Standing warnings about using the machinery
@@ -1440,47 +1359,34 @@ points the tracer at a new geometry, and they stand as long as the code does.
 
 ### What is next
 
-**EVERY STAGE IS DONE** — IN-A, IN-0 (both halves), IN-1, IN-2, IN-3, IN-4,
-IN-5, IN-6 and IN-P. What is left is a short list of things the stages left
-behind.
+**Every stage is done.** What is below are the notes and the open items the
+stages leave.
 
-**IN-5 IS DONE** — see its own section above. Its in-surface coordinate is
-**arc length**, normalised to `[ −1, 1 ]` for Chebyshev rather than to `2π`: a
-disc chart has no meaning through a separatrix and an angle about the axis has
-none on an open line. Note that arc length does **not** fix axis regularity —
-for similar surfaces it is a `ρ`-independent relabelling and buys the same one
-order — which is why the two concerns are handled by separate machinery.
+**IN-5's in-surface coordinate is arc length**, normalised to `[ −1, 1 ]` for
+Chebyshev rather than to `2π`: a disc chart has no meaning through a separatrix
+and an angle about the axis has none on an open line. Arc length does **not**
+fix axis regularity — for similar surfaces it is a `ρ`-independent relabelling
+and buys the same one order — which is why the two concerns are handled by
+separate machinery.
 
-**IN-6 is done** — see its own section above. What it did NOT take up is the
-other number IN-P measured: evaluating a fit at many points by
-Vandermonde-plus-GEMM is worth **34.7×**, and the `(Ψ, θ)` file is exactly the
-many-point case. It is not taken because the file is written from the traced
-nodes rather than from a `SurfaceFit`, so there is no Vandermonde in the path
-at all; it becomes worth taking the moment a consumer asks for the geometry on
-its own grid rather than on MEQ's.
+**IN-6 evaluates no fit at many points.** Vandermonde-plus-GEMM evaluation of a
+fit is worth **34.7×**, but the `(Ψ, θ)` file is written from the traced nodes
+rather than from a `SurfaceFit`, so there is no Vandermonde in the path at all;
+it becomes worth taking the moment a consumer asks for the geometry on its own
+grid rather than on MEQ's.
 
-**And the number that decides the coupling's design**: `dGeometry_dpsi` by
-differencing is **about 5.7 hours for one Jacobian, serial**. The shape
-derivative has to beat that, and it is the only part of the chain where a core
-count buys a factor rather than a few percent.
+**The tracer, and what is open in it:**
 
-**Open, small, and each found by the stage after the one that caused it:**
-
-* **`setWalkDepth()` defaults to 12, and four was not enough** — settled, and
-  recorded because the reason is not the timing. Four rings suits `trace()`,
-  which steps a fraction of an element, and not the *rays* of a parametrisation,
-  which are placed by angle and land one to two cells apart: depth 4 takes the
-  `FindPoints` fallback on 183 of 576 rays and depth 12 on none. Worth about
-  **1.57× on a whole extraction** with the answers bit-identical at every depth.
-  **The threading blocker beside it is closed, and the counter that should have
-  caught it could not.** `traceFromAxis()` takes `CriticalPoint::element` as its
-  seed hint — one line — and the library's extraction path is then free of
+* **`setWalkDepth()` defaults to 12, for a reason that is not the timing.** Four
+  rings suits `trace()`, which steps a fraction of an element, and not the
+  *rays* of a parametrisation, which are placed by angle and land one to two
+  cells apart: depth 4 takes the `FindPoints` fallback on 183 of 576 rays and
+  depth 12 on none. **`traceFromAxis()` takes `CriticalPoint::element` as its
+  seed hint**, so the library's extraction path seeds without
   `Mesh::FindPoints` end to end: `SurfaceAverage.cpp` and `FluxExtraction.cpp`
   reach the tracer only through `traceFromAxis()`, and the two remaining seeds,
   in `trace()` and `traceOpen()`, are called from tests alone and can carry no
   hint — their signatures take a bare point.
-
-  → **[M-71](MEASUREMENTS.md#m-71)** — `FindPoints` calls before · after
 
   **NO GUARD IS WRITTEN AND THAT IS DELIBERATE.** `locate()` already checks the
   hint twice — `tryElement()` refuses an index outside `[ 0, GetNE() )`, and an
@@ -1492,19 +1398,16 @@ count buys a factor rather than a few percent.
   `CriticalPoint::overshoot` records that a root beside a face sits slightly
   outside the element that rooted it, and the first ring absorbs it.
 
-  **`Contour::fallbackLocations` CANNOT SEE A SEED, WHICH IS WHY A PER-SURFACE
-  FULL-MESH SCAN SAT UNDER A TEST ASSERTING THAT COUNT IS ZERO.** `sampleAt()`
-  declares a local `int fallbacks = 0`, hands it to `sampleField()` and throws it
-  away, on both the six- and seven-argument overloads — so the public seam reports
-  no fallback however it located the point, and
-  `theTracerClosesAndTheElementWalkDoesNotFallBack` read 0 before the fix and 0
-  after while the real count went 6 → 0. Measuring it needed a breakpoint on
-  `mfem::Mesh::FindPoints`. **An instrument that cannot see the thing it is named
-  for is worse than no instrument**, and it is the same species as the fixed line
-  range that produced a false claim about `ComputeHDGFaceEnergy()`.
+  **`Contour::fallbackLocations` CANNOT SEE A SEED.** `sampleAt()` declares a
+  local `int fallbacks = 0`, hands it to `sampleField()` and throws it away, on
+  both the six- and seven-argument overloads — so the public seam reports no
+  fallback however it located the point, and
+  `theTracerClosesAndTheElementWalkDoesNotFallBack` cannot see a seed's
+  full-mesh scan. Measuring one needs a breakpoint on `mfem::Mesh::FindPoints`.
+  **An instrument that cannot see the thing it is named for is worse than no
+  instrument.**
 
-  **IT DOES NOT BY ITSELF MAKE `ContourTracer` SHAREABLE**, and saying so is the
-  point of measuring rather than asserting. `fitByAngle()` and `faceJump()` still
+  **OPEN: `ContourTracer` IS NOT SHAREABLE.** `fitByAngle()` and `faceJump()` still
   reach the counted last resort on real fixtures — 1 in `SurfaceAverageConvergence`,
   17 in `FluxGridConvergence`, 10 in `OpenSurfaces` — and those are data-dependent
   walk failures, not seeds. A shared tracer needs them provably unreachable or the
@@ -1512,23 +1415,21 @@ count buys a factor rather than a few percent.
 * **`fitByAngle()` does NOT throw where the corrector would accept.** It keeps
   its best iterate, accepts it, and counts it in `stalledRays`; the only throw
   left on that path is a ray on which *every* evaluation left the field, which
-  is a real failure and not a tolerance problem. **What that left behind was the
-  workaround**: `SurfaceAverageConvergence` carried a tolerance ladder whose
-  first rung always succeeded, and which caught `std::runtime_error` — so every
-  *other* reason `fitByAngle()` throws was being swallowed, retried at eight
-  loosening tolerances, and reported as the ladder's own guess. Removed
- the settled fit stalls on **0 of 2048 rays**.
-* **The band mask is per NODE, and making it so was a correctness fix rather
-  than a tidying.** The contour builder marks **each Gauss node for itself** through the
-  seven-argument `sampleAt()`. Marking a whole segment from its endpoints was
-  conservative in one direction and **wrong in the other**: the band does not
-  respect the segment a node sits in, so a segment can have both endpoints
-  inside `Ω_h` and still cross `Γ_h` in between, which **under-reported** — a
-  band quantity presented as a solved one. And the fit builder now samples
-  **nothing at all**: `AngleParametrisation` keeps the potential, the flux and
-  the band flag its own ray Newton found, so the averages read them instead of
-  re-deriving them. `potential` was added beside `fluxR`/`fluxZ` for this, and
-  it is deliberately *not* the surface's level — on a stalled ray the node sits
+  is a real failure and not a tolerance problem. **So no caller wraps it in a
+  tolerance ladder that catches `std::runtime_error`**, which would swallow every
+  *other* reason it throws and report the ladder's own guess;
+  `SurfaceAverageConvergence` calls it once, and the settled fit stalls on
+  **0 of 2048 rays**.
+* **The band mask is per NODE.** The contour builder marks **each Gauss node
+  for itself** through the seven-argument `sampleAt()`. Marking a whole segment
+  from its endpoints is conservative in one direction and **wrong in the
+  other**: the band does not respect the segment a node sits in, so a segment
+  can have both endpoints inside `Ω_h` and still cross `Γ_h` in between, which
+  **under-reports** — a band quantity presented as a solved one. And the fit
+  builder samples **nothing at all**: `AngleParametrisation` keeps the
+  potential, the flux and the band flag its own ray Newton found, so the
+  averages read them instead of re-deriving them. `potential` sits beside
+  `fluxR`/`fluxZ` for this, and it is deliberately *not* the surface's level — on a stalled ray the node sits
   as close to the level as the field's jump allows and no closer, and this
   records where it actually is.
 * **Implicit quadrature on the level set is declined**, not outstanding: two extractions

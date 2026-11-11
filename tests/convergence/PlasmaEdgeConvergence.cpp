@@ -875,9 +875,9 @@ BOOST_AUTO_TEST_CASE( theLossIsTheRulesBlindnessAndNotItsResolution )
  * makes this a measurement of the item rather than a proxy for it.
  *
  * theMovingEdgeCostsTheRateNothing already compares the two as RATES and finds
- * them equal to about a hundredth. That is not the whole question: ROADMAP's
- * own argument against substituting `psi*` into the LOAD is that it "removes a
- * term that limits nothing and buys a constant", so the constant is precisely
+ * them equal to about a hundredth. That is not the whole question: the argument
+ * against substituting `psi*` into the LOAD is that it removes a term that
+ * limits nothing and buys a constant, so the constant is precisely
  * what has to be looked at here, and this case reads the errors themselves.
  *
  * WHAT IT FINDS, AND IT IS NOT "NOTHING".

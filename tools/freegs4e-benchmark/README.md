@@ -181,8 +181,6 @@ whose conductor table resolves solenoid windings into individual turns.
 `--pin-gain` overrides it and `--pin-coils` names a better combination than
 "every approximate mirror pair".
 
-→ **[M-104](../../MEASUREMENTS.md#m-104)**
-
 **TCV AND MAST-U ARE THE HARNESS'S OWN DEFECT HERE AND MUST NOT BE READ.**
 `build_machine()` rebuilds 24 and 26 conductors against 20 and 14 circuits,
 because solenoids expand into windings in the `.npz` and a per-row rebuild is
@@ -269,11 +267,11 @@ extent. `make_all.sh --shaped` regenerates the second set, and wants
 **MOST OF THEM DO NOT YET CONVERGE FROM A COLD START, ON EITHER SET, AND THAT IS
 NOT THE CONDUCTOR MODEL.** Run both ways with the same settings, five of the
 seven behave identically — B and E fail at residuals agreeing to three figures,
-A converges to a `psi_ax` the axis guard rejects — which is M-89's finding that
-DIII-D is the one of the seven MEQ solves genuinely cold. The two that differ go
+A converges to a `psi_ax` the axis guard rejects — DIII-D is the one of the
+seven MEQ solves genuinely cold. The two that differ go
 in OPPOSITE directions, TCV gaining a solve and MAST-U losing one, and both are
 machines with a `Solenoid`, where the conversion stops being a perturbation and
-the inverse solve moves root. `MEASUREMENTS.md` M-96 has the table. A tracked
+the inverse solve moves root. A tracked
 configuration that does not converge is a case waiting for a seeded start, not a
 broken file.
 
@@ -281,7 +279,7 @@ broken file.
 same ones `[[coils]]` and `tools/mesh/halfdisc.py` get. Pass the same `half` to
 both sides or the comparison is about two different machines again. On DIII-D
 the conversion is worth **5.0x in relative `L2` and 7.2x in `L-infinity`**, and
-about 2x on the nodes *outside* the conductors as well; M-96 has the table.
+about 2x on the nodes *outside* the conductors as well.
 
 ## Four traps, each of which produces a plausible wrong answer
 

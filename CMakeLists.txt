@@ -189,7 +189,7 @@ endif()
 # reference cache resolves PARDISO to its default component, `mkl_sequential`,
 # beside BLAS's `mkl_gnu_thread`. Such a line links and runs: `meq` binds
 # whichever layer the loader meets first, the Python module's static MKL binds
-# the other, and the two front ends write different answers (M-370). The
+# the other, and the two front ends write different answers. The
 # layers are alternatives, so two on one line is a configuration error in the
 # MFEM install, and CLAUDE_MFEM.md, *Rebuilding MFEM*, says how to repair it.
 if(MFEM_FOUND)

@@ -31,8 +31,8 @@ else. `apps/meq.cpp` is the command line over it.
 `GradShafranovSolver`) would be a second driver**, and two drivers can each
 converge, to different equilibria, which is exactly what M-264 asserts the
 driver and the library do not do. It would also lose every refusal the driver
-makes on the user's behalf. So the first stage, PY-0, moved the run out of
-`main()`, and the module binds that.
+makes on the user's behalf. So the run lives in `meq::Run`, out of `main()`
+(PY-0), and the module binds that.
 
 **Python must reproduce `meq` to the bit** on the same configuration. That is
 PY-1's acceptance, and it is why the rule exists: a race or a coupling run
@@ -154,22 +154,17 @@ Each stage ends at a measured, asserted result, as every stage here does.
 and `write()` — and the locals they share are its members, declared in
 `main()`'s order so that they are destroyed in it. `main()` keeps `argv`,
 `--help`, `--version`, `--mesh-command` and the exit code, and hands the rest
-to `meq::RunOptions`. The bodies moved as text. Every edit to them is one of:
-a declaration hoisted to a member; the two clocks and three type aliases
-moved to namespace scope; the two lambdas the solve calls (`makeSolver`,
-`totalFluxAt`) made members; one by-name capture made an init-capture of the
-same value; the one `std::exit` made a throw that `execute()` turns into the
-same code; and `MEQ_VERSION` handed in by the front end, whose link stamps the
-commit. **The report still goes to stdout and stderr**, as `meq`'s always has;
-capturing it for Python is PY-1's.
+to `meq::RunOptions`. The two lambdas the solve calls (`makeSolver`,
+`totalFluxAt`) are members; the one exit is a throw that `execute()` turns
+into the exit code; `MEQ_VERSION` is handed in by the front end, whose link
+stamps the commit. **The report goes to stdout and stderr**, as `meq`'s
+does.
 
-**This was the largest stage and it is behaviour-free by construction**, held
-to that by four checks. The hoisted names: `-Wshadow -Winit-self` gives the
-same five warnings, on the same names, as the original, and no member name is
-used before the line `main()` declared it on, so none now resolves to
-something else. The whole suite must pass as before. And the `.nc`, exit code
-and masked report of every shipped example must equal the ones the installed
-binary made before the move.
+**`meq::Run` is behaviour-free against a `main()` that runs the phases
+inline**, and the checks that hold it so are: no member name is used before
+the line it is declared on, so `-Wshadow -Winit-self` names no member; the
+whole suite; and the `.nc`, exit code and masked report of every shipped
+example.
 
 **PY-1: the extension.** Laid out as MaNTA's, and built:
 
@@ -202,11 +197,11 @@ binary made before the move.
   or after a failed one raises `RuntimeError` (`meq::Run`'s `logic_error`).
 * **The report goes to the process's file descriptors 1 and 2**, as `meq`'s
   does, with Python's buffered stdout flushed before each phase so the two
-  interleave in order. A notebook does not capture it; capturing it is still
-  owed, and it is a sink in `meq::Run` beside its 220 `printf`s.
-* **No stub yet**: `pybind11-stubgen` is not in the system Python, so the
-  `stubs-check` target MaNTA has is not built. Owed with the interface's first
-  change after this one.
+  interleave in order. A notebook does not capture it; capturing it is owed,
+  and it is a sink in `meq::Run` beside its 220 `printf`s.
+* **No stub**: `pybind11-stubgen` is not in the system Python, so the
+  `stubs-check` target MaNTA has is not built. Owed with the interface's next
+  change.
 * `meq.build_info()` reports version, precision and backends, as `meq
   --version` and the `.nc` do; `meq/_libraries.py`, written after every link
   by `python/record_libraries.py` from `ldd`, records the files the module
@@ -237,11 +232,11 @@ exit code, and the phase order.
 THE ONE RULE LEFT IS `import meq` BEFORE numpy.** Debian's numpy reaches the
 2020-era system MKL through the BLAS alternative, and `libmkl_rt` loads MKL's
 layers, and Intel's or LLVM's OpenMP with them, into the global scope.
-Measured with `LD_DEBUG=bindings` against a module that linked MKL shared:
-numpy first bound `_meq`'s, UMFPACK's and CHOLMOD's BLAS and PARDISO to the
-system MKL, and numpy after still mixed the two inside MKL's lazily loaded
-kernels, moving answers about 1e-13 -- with neither a warm-up of oneAPI's
-kernels nor `MKL_CBWR` bringing the bits back.
+Against a module linking MKL shared (`LD_DEBUG=bindings`), numpy imported
+first binds `_meq`'s, UMFPACK's and CHOLMOD's BLAS and PARDISO to the system
+MKL, and numpy imported after mixes the two inside MKL's lazily loaded
+kernels, moving answers about 1e-13; neither a warm-up of oneAPI's kernels
+nor `MKL_CBWR` brings the bits back.
 
 **So `_meq` links oneAPI's static MKL and a static, position-independent
 SuiteSparse (`../../suitesparse/install-static`), under `--exclude-libs`**:
@@ -250,7 +245,7 @@ before or after it can bind to its MKL or it to theirs (`python/CMakeLists.txt`
 says how, with a directory of `GROUP` scripts searched first, and leaves the
 `meq` binary's link alone). **OpenMP is the exception, and it cannot be made
 private**: `libgomp.a` holds local-exec TLS a shared object cannot, and
-`RTLD_DEEPBIND`, the other route, made libgomp read a stale environment and
+`RTLD_DEEPBIND`, the other route, makes libgomp read a stale environment and
 run 16 threads under `OMP_NUM_THREADS=3`. libgomp stays shared, its calls
 bound when `meq` is imported, so `import meq` refuses a process already
 holding another OpenMP runtime, as numpy-first does. Imported first, measured:
@@ -287,15 +282,14 @@ table a `SplineProfile` in `Ψ`:
 * **`sqrt_psi_n`** is re-knotted at `Ψ_i = 1 − x_i²` with slope
   `f′( x )/( −2x )`, and at the axis `−a` from `f₀ + a x² + c x⁴` fitted to the
   first interval — the evenness a profile smooth in the flux has, and which a
-  table with a slope at `x = 0` lacks and is refused for. **COMPOSITION,
-  `f( √( 1 − Ψ ) )`, WAS THE PLAN AND IS NOT TAKEN**: the device path cannot
-  read it, and its second derivative grows like `( 1 − Ψ )^( −1/2 )` at the
-  axis. **READING THE AXIS SLOPE OFF THE FIRST HERMITE CUBIC WAS BUILT AND
-  MEASURED WRONG**: that cubic does not know the profile is even, and the
-  re-knotted slope, which `F` carries, converged at second order where its
-  values converge at fourth. With the even fit the answer converges at
-  **third order**, a cubic's order in a slope: 2.45e-6 to 8.4e-11 from 8 to
-  256 intervals, 2.97 a halving on average.
+  table with a slope at `x = 0` lacks and is refused for. **The table is
+  re-knotted, never composed as `f( √( 1 − Ψ ) )`**: the device path cannot
+  read a composition, and its second derivative grows like
+  `( 1 − Ψ )^( −1/2 )` at the axis. **The axis slope is the even fit's, not
+  the first Hermite cubic's**, which does not know the profile is even and
+  carries the slope `F` reads at second order. With the even fit the answer
+  converges at **third order**, a cubic's order in a slope: 2.45e-6 to
+  8.4e-11 from 8 to 256 intervals, 2.97 a halving on average.
 * **AND PAST THE AXIS, WHICH NO TABLE IN ρ CAN REACH**, a `sqrt_psi_n` table
   that reaches it is continued linearly with the axis value and slope to
   `Ψ = 1.5` (`meq::sqrtPsiNBeyondAxis`). An iterate overshoots there, and a
@@ -330,8 +324,7 @@ border unknowns; `R_midplane` on each surface's crossing.
 **`psi` is done, for a source whose every profile is a table in `psi` or a
 value-constant, and that is exact rather than approximate.** For an
 unnormalised source `psi` is the identity, its own argument, and the
-normalised names are refused there (PY-2 had taken `"Psi"` for it, which was
-the wrong name). For a normalised one each table becomes a
+normalised names are refused there. For a normalised one each table becomes a
 `meq::FluxTableProfile`, `g( Ψ ) = span^k f( ψ_bnd + span Ψ )` read through
 labels the source keeps current, `k = 0` for a value and `k = 1` for GGPrime,
 which a normalised source holds as `d( g²/2 )/dΨ`. At fixed `ψ` such a
@@ -410,7 +403,7 @@ in `PythonResolve`, on `rotating-normalised` with `Omega` as the slot:
   from the file and adapt again, and the restart would not be exact. Freezing
   the adapted mesh, by writing it and naming it, is what lifts that.
 
-Without the restart, mutated in, three of the five fail. A re-solve pays a
+With the restart mutated out, three of the five fail. A re-solve pays a
 whole setup -- the mesh, the conductors' `ψ_c` unless `[conductors]
 CacheFile` keeps it -- which on the shipped cases is small beside the solve.
 
@@ -420,9 +413,8 @@ CacheFile` keeps it -- which on the shipped cases is small beside the solve.
 `meq::FluxGridWriter` write through a file that keeps a copy of itself, a
 `meq::Dataset` of every dimension, variable and attribute, made by the same
 calls (`Output.cpp`), so what Python reads is the file's numbers by
-construction, not a second sampling of the answer. The files are unchanged:
-the new binary's `.nc` equals the old one's in every attribute and variable.
-`Run::dataset()` is the last `.nc` written; before any `write()` an
+construction, not a second sampling of the answer; recording it changes no
+attribute or variable of the file. `Run::dataset()` is the last `.nc` written; before any `write()` an
 `Equilibrium` writes its private state file, the one a re-solve restarts from,
 so asking costs the write phase once and the re-solve then reuses it.
 `eq.dataset()` is the whole root group, `eq.attributes()` its global
@@ -434,7 +426,7 @@ reopening the file is the restart's, and is not in it.
 takes a point set as well as a lattice, located by the same loop over
 elements, the first containing element claiming a node. `Run::sampleAt()` then
 runs the band continuation, ψ* with its flux, B with its gradient and `psi_c`
-under `[conductors]`, which `Impl::sampleAnswer()` now does for the grid too.
+under `[conductors]`, as `Impl::sampleAnswer()` does for the grid.
 **At the lattice's own nodes `eq.at( R, Z )` is `grid()` to the bit** on
 `rotating-normalised`, on `miller-curved` with its band, and on
 `limited-tokamak-filament` with `psi_c`; outside the domain the values are
@@ -454,13 +446,12 @@ coefficient vector, stays MaNTA's tight coupling's.
 **ψ* is made once, by whichever reading comes first.** The write phase
 post-processes, and the tracer and the sampler read ψ*, so `at()` or
 `surfaces()` before any write would read a ψ* never made. The tracer refuses
-that and the sampler would not: `Impl::ensurePostProcessed()` is now the
+that and the sampler would not, so `Impl::ensurePostProcessed()` is the
 first step of all three.
 
 **PY-5: a mirror's transport geometry.** This is new physics output, not
 binding work, and a mirror transport case will ask for it first. The quantities
-MaNTA's mirror physics read before field models existed (`MANTA-COUPLING.md`
-§5) were `ψ(V)`, `B(V, z)`, `R(ψ, s)`, `dR/dV`, `V′`, the mirror ratio, `L_∥`,
+MaNTA's mirror physics reads (`MANTA-COUPLING.md` §5) are `ψ(V)`, `B(V, z)`, `R(ψ, s)`, `dR/dV`, `V′`, the mirror ratio, `L_∥`,
 `R_max` and `R_min`. Each is served against any of the four abscissae.
 Open surfaces are traced and fitted already (IN-5:
 `ContourTracer::traceOpen()`, `meq::fitOpenSurface()`). **Built in C++,
@@ -469,8 +460,8 @@ binary and the module cannot disagree. Checked against the vacuum mirror's
 closed-form field where one exists, and against a finite difference of `V( ψ )`
 for `V′`.
 
-**PY-6: two codes in one process, then the loop.** Two hazards, measured on
-2026-11-02 by `ldd`:
+**PY-6: two codes in one process, then the loop.** Two hazards, read off
+`ldd`:
 
 * **SUNDIALS by SONAME.** MaNTA's `_manta` links `libsundials_core.so.7`,
   `kinsol.so.7` and `ida.so.7` from `../../sundials/install`; MEQ links the
@@ -484,9 +475,9 @@ for `V′`.
   shared is OpenMP, bound at `import meq`.
 
 **The fix is in the build systems, not in the module: one SUNDIALS and one MKL
-serve both codes.** The candidate is MEQ's pair, `cuda-install` and oneAPI,
-and whether MaNTA builds against them is being checked on MaNTA's side. What
-MEQ builds, so that a mismatch can never be silent:
+serve both codes**: MEQ's pair, `cuda-install` and oneAPI, which MaNTA's
+`build/mkl-cuda` links. What MEQ builds, so that a mismatch can never be
+silent:
 
 * **At configure**, `-DMEQ_MANTA_PREFIX=` reads that MaNTA's `manta.pc` and
   fails if its SUNDIALS or MKL is not the one MEQ resolved, naming both.
@@ -500,12 +491,12 @@ MEQ builds, so that a mismatch can never be silent:
 The acceptance is that each code's answer in the joint process, imported in
 either order, equals its answer alone, to the bit.
 
-**MET, MEASURED 2026-11-02, against MaNTA's `build/mkl-cuda`**, which links
+**MET, against MaNTA's `build/mkl-cuda`**, which links
 oneAPI MKL 2026.2 and `../../sundials/cuda-install`: the 45 libraries both
 modules link resolve to the same files. In one process with no numpy, MaNTA's
 `LinearDiffusion` and MEQ's `mhd-rectangle` solved in either order and either
 import order: MEQ's `.nc` is the `meq` binary's, and MaNTA's output is MaNTA's
-alone, both bit for bit. **And with the module's MKL static, measured again**: `import meq` first,
+alone, both bit for bit. **With the module's MKL static**: `import meq` first,
 MaNTA's `libmkl_rt` finds libgomp loaded and takes the GNU threading layer, so
 the process holds one OpenMP runtime, and both codes' answers are their own to
 the bit; MaNTA computing before `import meq` brings LLVM's OpenMP with its MKL

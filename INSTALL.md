@@ -59,8 +59,8 @@ each contributes and what breaks without it:
 currently an *ancestor* of two of the others and so arrives without a merge of
 its own. Without it, the post-processed potential `ψ*` is silently wrong on
 every element where `∂F/∂ψ` vanishes — per element, so no global norm can see
-it — which degrades the error estimator, the adaptive loop, and (since
-2026-09-02) the potential written to the `.vtu` and `.nc` outputs.
+it — which degrades the error estimator, the adaptive loop, and the potential
+written to the `.vtu` and `.nc` outputs.
 `thePostProcessedPotentialIsCorrectWhereTheJacobianVanishes` is the regression
 that catches it; if that test is green, your MFEM has the fix.
 
@@ -174,7 +174,7 @@ The rest of the dependencies:
 | toml11 | yes | Vendored as `extern/toml11`. **A clone without `--recursive` fails at configure time**, and the error says so — `git submodule update --init --recursive` fixes it. |
 | netcdf-cxx4 | optional | Found with `pkg-config`; Debian calls it `libnetcdf-c++4-dev`. Without it the gridded `.nc` output is dropped from the library and the driver cannot write it. |
 | Boost | **yes** | **Boost.Math is header-only and is needed to build the LIBRARY**, not merely the tests: `src/meq/Zernike.cpp` gets its Jacobi polynomials from it, the Zernike radial polynomial being a Jacobi polynomial under a coordinate change. No link dependency is added. |
-| Eigen | **yes** | **Header-only, and needed to build the LIBRARY.** `src/meq/SurfaceFit.cpp` takes its least-squares solve from Eigen's `JacobiSVD` — a column-pivoted QR followed by a one-sided Jacobi sweep, which is what that file used to carry by hand. Nothing is linked and no MEQ header mentions it, so a consumer of `meq_core` takes on nothing. Debian calls it `libeigen3-dev`. |
+| Eigen | **yes** | **Header-only, and needed to build the LIBRARY.** `src/meq/SurfaceFit.cpp` takes its least-squares solve from Eigen's `JacobiSVD` — a column-pivoted QR followed by a one-sided Jacobi sweep — a hand-rolled one is not needed. Nothing is linked and no MEQ header mentions it, so a consumer of `meq_core` takes on nothing. Debian calls it `libeigen3-dev`. |
 | Boost.Test | for the tests | `unit_test_framework`, the shared-library build |
 | clang-tidy | optional | Gates the `naming` test only; skipped with a message if absent |
 

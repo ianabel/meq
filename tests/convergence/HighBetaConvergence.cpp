@@ -559,8 +559,7 @@ BOOST_AUTO_TEST_CASE( theSelfConsistentNormalisation )
 /*
  * WHAT THE NON-LOCAL TERMS BUY, MEASURED AGAINST THE SAME SOLVER WITHOUT THEM.
  *
- * This is the test ROADMAP.md asked for when it said the work "needs a test that
- * can SEE the missing terms", and the reason it is needed is CLAUDE.md's
+ * This test can SEE the missing terms, and the reason it is needed is CLAUDE.md's
  * standing result: a wrong Jacobian leaves every error and every convergence
  * rate untouched and shows up only in the PATH. SourceTests' finite-difference
  * check on dFdPsi structurally cannot see this one, because f() and dFdPsi()

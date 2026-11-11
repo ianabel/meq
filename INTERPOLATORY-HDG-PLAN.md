@@ -1,16 +1,14 @@
 # CCSZ interpolatory HDG for MEQ's source term
 
-Written 2026-09-15. `CLAUDE.md` is the maintainer's index and
+`CLAUDE.md` is the maintainer's index and
 `CLAUDE_HDGGS.md` owns the discretisation; this file is the design for one
 change to it and defers to both on anything they already say.
 `refs/Refs.md`, *Interpolatory HDG*, is the bibliography and both papers are
 on disk.
 
-**Line numbers in `src/meq/GradShafranov.cpp` are as read on 2026-09-15 and
-that file is under active edit** — it moved by about twenty lines in the
-`buildForms()` region during the afternoon this was written. Every citation
-below also names the function, which is the durable half; `grep` for the name
-rather than trusting the number.
+**Line numbers in `src/meq/GradShafranov.cpp` drift as the file is edited.**
+Every citation below also names the function, which is the durable half;
+`grep` for the name rather than trusting the number.
 
 **The change in one sentence.** Stop integrating `F( R, z, ψ )` at quadrature
 points inside `meq::SourceIntegrator` and instead **interpolate it into the
@@ -33,74 +31,56 @@ not yet offer (§7).
 
 ---
 
-## 0. WHAT WOULD FALSIFY THIS, AND THE CHEAPEST EXPERIMENT
+## 0. WHAT THE CASE RESTS ON
 
 Put first because it decides whether the rest is worth reading.
 
-### 0.1 The falsifier for the PERFORMANCE case, and it costs about two hours
+### 0.1 The performance case, measured, and the knob takes most of it
 
-**`meq::SourceIntegrator` already has the knob that bounds the prize.**
-`GradShafranovSolver::setSourceQuadratureOrder( int )`
-(`src/meq/GradShafranov.cpp:1469`) sets `sourceQuadratureExtra`, default **4**,
-and the rule is `2k + tr.OrderW() + extraOrder`
-(`src/meq/GradShafranov.cpp:353-364`). On a straight-sided triangle
-`IsoparametricTransformation::OrderW()` is `(1-1)·2 = 0`, so the shipped rule at
-`k = 2` is order 8, which `mfem::IntRules` serves with **16 points**; at
-`extraOrder = 0` it is order 4, served with **6 points**.
+**`meq::SourceIntegrator` has the knob that bounds the prize.**
+`GradShafranovSolver::setSourceQuadratureOrder( int )` sets
+`sourceQuadratureExtra`, default **4**, and the rule is
+`2k + tr.OrderW() + extraOrder` (`SourceIntegrator`). On a straight-sided
+triangle `IsoparametricTransformation::OrderW()` is `(1-1)·2 = 0`, so the
+shipped rule at `k = 2` is order 8, which `mfem::IntRules` serves with **16
+points**; at `extraOrder = 0` it is order 4, served with **6 points**.
 
-**So MEQ can delete 10 of its 16 source quadrature points today, with one
-existing setter and no new discretisation.** Run `tests/performance/NewtonStepProfile`
-— which already splits a step into residual / gradient / factor / backsolve /
-plasma-fill / other, and already reports `ComputeH()` as a sub-split of the
-gradient — over `extraOrder ∈ { 4, 2, 0 }` on all three of its cases
-(`example5`, `pedestal`, `highbeta`), medians of five, `MKL_NUM_THREADS=1`, on
-an idle machine.
-
-**Read it as a derivative.** Let `T( N_q )` be the step time. Going 16 → 6
-points removes 62.5% of the source quadrature work. The interpolatory method
-removes what is left of it *and then charges* 10 nodal `F` evaluations plus two
-GEMMs (§3.3), so
+**Read as a derivative**, with `T( N_q )` the step time: the interpolatory
+method removes what is left of the source quadrature at 6 points *and then
+charges* 10 nodal `F` evaluations plus two GEMMs (§3.3), so
 
 ```
 prize( interpolatory )  <  ( 16 / 10 ) × [ T(16) − T(6) ]
 ```
 
-is a hard upper bound in the same units, measured on MEQ's own cases with MEQ's
-own profiler. **If `T(16) − T(6)` is inside the 1.4%–14% run-to-run scatter
-M-80 records, the performance case is dead and the port must stand on §0.3
-alone.**
-
-The flag is `NewtonStepProfile --source-extra N`. **RUN, AND THE CASE IS NOT
-DEAD — BUT THE KNOB ALONE TAKES MOST OF IT** → **[M-314](MEASUREMENTS.md#m-314)**.
+is a hard upper bound in the same units. `NewtonStepProfile --source-extra N`
+measures it (IH-0) → **[M-314](MEASUREMENTS.md#m-314)**.
 `T(16) − T(6)` is 13–18% of a threaded step and 26–33% of a serial one,
 outside the scatter, all of it in the residual and gradient legs, and the
 threaded bound is about §3.4's ceiling. But at `extraOrder = 0` no smooth
-fixture's rate moves by more than 0.004, so the competitor is the knob at 0
-and not the shipped 4: what an interpolatory port could add beyond it is the
+fixture's rate moves by more than 0.004, so **the competitor is the knob at 0
+and not the shipped 4**: what an interpolatory port could add beyond it is the
 remaining six points, **8–11% threaded**, before its own nodal evaluations and
-GEMMs. **§0.3 now carries more of the argument than this section does.**
+GEMMs. **§0.3 carries more of the argument than this section does.**
 
-**AND THE KNOB DOES NOT REACH THE LINEAR PATH**: `setSource( mfem::Coefficient & )`
+**THE KNOB DOES NOT REACH THE LINEAR PATH**: `setSource( mfem::Coefficient & )`
 integrates on a fixed `2k + 4`, and moving the knob alone breaks the two
 `NewtonConvergence` cases that want the two `setSource()` overloads on one
 rule. A stage that compares the routes moves both.
 
-**A second reading comes free from the same runs**: the rates in
-`SolovievConvergence` and `NewtonConvergence` at `extraOrder = 0` say how much
-of the shipped over-integration is buying accuracy rather than time.
-
-### 0.2 The falsifier for the ACCURACY case, and MEQ already owns the instrument
+### 0.2 The accuracy case, and the instrument MEQ owns
 
 `tests/convergence/PlasmaEdgeConvergence.cpp` with `tests/analytic/PlasmaEdge.hpp`
 produces M-10 — `ψ*`'s rate over `j ∈ { 0, 1, 2, 3 }` and `k ∈ { 1, 2, 3 }`,
-with `k+2` reached exactly on the entries where `k ≤ j`. Re-run that table with
-the interpolatory term in place of the quadrature one. **If the bold entries
+with `k+2` reached exactly on the entries where `k ≤ j`. Re-running that table
+with the interpolatory term in place of the quadrature one decides it (IH-6).
+**If the bold entries
 stop reaching `k+2`, the interpolatory route is refused on the free-boundary
 path and kept on the fixed-boundary one** — which costs nothing, because the two
 integrators coexist by construction (§4.1). §5.2 gives the arithmetic that says
 this is the likely outcome and why it is an estimate rather than a result.
 
-### 0.3 The argument that survives both falsifiers
+### 0.3 The structural argument, which neither measurement decides
 
 **The interpolatory form is the only shape in which MEQ's own integrator can
 ever reach a device.** `CLAUDE_DEVICE.md`, *Which integrators need device offload*,
@@ -280,7 +260,7 @@ still constant, still assembled once, with `F` itself interpolated. That is
 
 ## 2. Verdict
 
-**Decided by the experiment in §0.1, with a strong independent reason to do it
+**Bounded by §0.1's measurement, with a strong independent reason to do it
 anyway.**
 
 * The **accuracy** question is answered for the smooth fixed-boundary ladder and
@@ -288,18 +268,19 @@ anyway.**
   triangles at `1.00, 3.00, 4.01, 5.00` for `k = 0..3` with an `O(1)` `τ`, which
   is `k+2` for `k ≥ 1`. It is **open** at a plasma edge that cuts an element,
   where §5.2's arithmetic estimates a loss of one order and §0.2 is the test.
-* The **performance** question is open and §0.1 bounds it. §3.3's arithmetic
-  says the prize is much smaller than the abstract's "all quadratures performed
-  once" suggests, because MEQ's `Z_h` node count is within a factor of two of
-  its quadrature point count.
+* The **performance** question is bounded by §0.1: beyond the knob at 0, the
+  remaining six points are 8–11% of a threaded step, before the port's own
+  nodal evaluations and GEMMs. §3.3's arithmetic says the prize is much
+  smaller than the abstract's "all quadratures performed once" suggests,
+  because MEQ's `Z_h` node count is within a factor of two of its quadrature
+  point count.
 * The **cost** is low and concentrated: the library half is built, and MEQ's
   half is one adapter class, one branch in `buildForms()`, and — the real work —
   **five** existing quadrature loops that must acquire interpolatory twins
   (§6.2).
 * The **structural** case (§0.3) stands whatever §0.1 says.
 
-**Not worth doing** only if §0.1 shows no measurable time in the source
-quadrature **and** the device path is abandoned.
+**Not worth doing** only if the device path is abandoned.
 
 ---
 
@@ -343,9 +324,9 @@ Same table with the minimal `2k` rule:
 over-integrates by four orders.** `SourceIntegrator`'s own comment gives the
 reason — `F` is not a polynomial in `ψ` at all, Example 5 carries `exp(−ψ)` —
 and `setSourceQuadratureOrder()` exists because `PlasmaEdgeConvergence` measured
-half an order of `ψ*` riding on it. This is recorded because it is the single
-most likely way to be wrong about the prize, and it is the reason §0.1's
-experiment is phrased as a derivative rather than as a yes/no.
+half an order of `ψ*` riding on it. It is the single most likely way to be
+wrong about the prize, and the reason §0.1 reads the prize as a derivative
+rather than as a yes/no.
 
 ### 3.3 Work per element per evaluation, at `k = 2`
 
@@ -385,7 +366,8 @@ experiment is phrased as a derivative rather than as a yes/no.
 **And these are ceilings with a lot of slack in them**, because the residual leg
 is `NPCResidual` in full — the flux mass, the divergence form, the HDG face
 terms, the trace row and the local dense algebra — of which the source is one
-part. No attempt is made here to guess that fraction; §0.1 measures it.
+part. §0.1 measures that fraction: the threaded bound sits near these
+ceilings.
 
 **The bordered row is the one MEQ runs**, and it is the most favourable: M-80
 records the border spending **four residual evaluations per step against one
@@ -422,7 +404,7 @@ interpolation. MEQ should do the same at its own level: keep
 enum class SourceTerm { Quadrature, Interpolatory };
 ```
 
-with `Quadrature` the default until §0.1 and §0.2 have both reported. Every
+with `Quadrature` the default until §0.2 has reported. Every
 stage below is then a controlled comparison against a running control, which is
 the only way any of its acceptance criteria mean anything — and it is what lets
 the free-boundary path keep the quadrature route if §0.2 goes badly while fixed
@@ -726,10 +708,10 @@ keep MFEM out.
 
 Per `CLAUDE.md`, upstream work is requested by **writing a document into
 `../mfem-hdg-dev/doc/` and doing nothing else in that tree** — no branches, no
-commits, no builds. Both items below are small and both are in the interpolatory
-machinery upstream has just built, so per the standing rule *do not file findings
-against unfinished work* they should be raised only when the port reaches them
-and can say what it measured.
+commits, no builds. Both items below are small and both are in upstream's
+interpolatory machinery, so per the standing rule *do not file findings against
+unfinished work* they are raised only when the port reaches them and can say
+what it measured.
 
 ### 7.1 A weight coefficient on `A9`
 
@@ -784,14 +766,10 @@ only**, which is a sensible place to stop anyway and is where §8's stages stop.
 
 ### 7.4 Two questions carried in from the placement decision
 
-**The placement question itself is closed**: it was whether CCSZ-I's machinery
-belongs in MFEM or in MEQ, the answer was *split, with the element-local algebra
-upstream*, the two asks were filed, and **upstream built them** —
+**The placement is settled**: CCSZ-I's element-local algebra is upstream's —
 `HDGInterpolatoryReactionIntegrator`, `HDGPostprocessBlocks` and
-`DarcyHybridization::Bg_data` are the `(1,0)` gradient block and the exposed
-`B11`/`B12` that were asked for. That is why this plan opens by saying MFEM has
-already built this. Two of that decision's open questions are **not** answered
-by its being closed, and they are recorded here rather than lost:
+`DarcyHybridization::Bg_data`, the `(1,0)` gradient block and the exposed
+`B11`/`B12` — and the wiring is MEQ's. Two questions it leaves open:
 
 * **Which `ℓ` in paper I's Remark 2.2?** The postprocessing's multiplier may be
   any `ℓ = 0, …, k−1`. `ℓ = 0` is the paper's choice and is what makes `B12`
@@ -805,7 +783,7 @@ by its being closed, and they are recorded here rather than lost:
   threaded element loop?** `postprocess_hdg.cpp` calls
   `mesh->GetElementTransformation( z )` — the **shared-scratch** overload
   `CLAUDE.md`'s *Traps* records as a silent wrong answer under threading, and
-  which MEQ has already had to fix at six of its own call sites. It is correct
+  which MEQ avoids at six of its own call sites. It is correct
   where it is used today, which is a serial post-processing call once per solve.
   **A residual evaluation is not that**: this method puts the postprocessing
   inside the element loop, under `AssemblyMode::Threaded`, which is the default.
@@ -819,19 +797,14 @@ by its being closed, and they are recorded here rather than lost:
 House format: each ends at a **measured convergence rate or a measured timing**,
 not at "it runs". Every stage runs against the quadrature control of §4.1.
 
-### IH-0 — the falsifier (§0.1), before anything is written — RUN, NOT A STOP
+### IH-0 — the performance bound (§0.1) — RUN
 
-**Five repeats**, and the verdict is not close. → **[M-314](MEASUREMENTS.md#m-314)**.
-
-**Do**: add `--source-extra N` to `tests/performance/NewtonStepProfile.cpp`,
-rebuild `-j6`, run `extraOrder ∈ { 4, 2, 0 }` × three cases, medians of five,
-`MKL_NUM_THREADS=1`, idle machine, load gate as M-80 uses.
-
-**Acceptance**: `T(16) − T(6)` reported per case with its scatter, and
-`( 16/10 ) × [ T(16) − T(6) ]` published as the port's upper bound. **A result
-inside the scatter is a decision to stop** unless §0.3 is taken up on its own.
-Also report the `SolovievConvergence` and `NewtonConvergence` rates at
-`extraOrder = 0`, since the same runs produce them.
+`tests/performance/NewtonStepProfile --source-extra N` over
+`extraOrder ∈ { 4, 2, 0 }` on example5, pedestal and highbeta, medians of five,
+`MKL_NUM_THREADS=1`, gated on an idle machine → **[M-314](MEASUREMENTS.md#m-314)**.
+`T(16) − T(6)` is outside the scatter on every case, so the performance case
+stands, bounded by the knob at 0 (§0.1); the `SolovievConvergence` and
+`NewtonConvergence` rates at `extraOrder = 0` move by no more than 0.004.
 
 ### IH-1 — `u*` alone, no solver change
 
@@ -1015,23 +988,14 @@ Three separate points.
 
 ---
 
-## 11. A build-system trap that will outlive this plan
+## 11. The library half is a branch of the merge
 
-**`gf-interp-hdg-dev` IS A FIFTH BRANCH AND `CLAUDE.md`'S MERGE RECIPE DOES NOT
-LIST IT.** The recipe under *`meq-integration`: the branch MEQ builds from*
-names four: `gf-hdg-subdomains-dev`, `direct-solver-symbolic-reuse`,
-`gf-hdg-linearise-first`, `gf-hdg-dev`. Checked in `../mfem/mfem-src` on
-2026-09-15, `meq-integration` contains **six** — those four plus
-`gf-interp-hdg-dev`, which introduced `fem/darcy/reaction_hdg.*` in
-`db9b64cef9` and `c31d059ff0`, and `gf-hdg-p-adaptivity`. The installed
-`reaction_hdg.hpp` is byte-identical to `meq-integration`'s.
-
-**So re-creating `meq-integration` by following the recipe as written would
-delete the entire library half of this port**, with the symptom being a
-compile failure on a missing header rather than anything naming a branch. If
-this plan is taken up, the recipe and its containment loop must grow those two
-entries. Recorded here rather than acted on, because this file changes no source
-and `CLAUDE.md` is not this document's to edit.
+**`meq-integration` carries `gf-interp-hdg-dev`**, which holds
+`fem/darcy/reaction_hdg.*`, and `gf-hdg-p-adaptivity` beside it;
+`CLAUDE_MFEM.md`'s recipe and containment loop name both. A re-creation of
+`meq-integration` that drops `gf-interp-hdg-dev` deletes the entire library
+half of this port, and the symptom is a compile failure on a missing header
+rather than anything naming a branch.
 
 ---
 
@@ -1039,12 +1003,13 @@ and `CLAUDE.md` is not this document's to edit.
 
 | claim | status |
 |---|---|
-| MFEM implements CCSZ-I; the symbols are in `libmfem.a`; `Bg_data` carries the `(1,0)` block | **verified on disk**, headers + `nm` + `git`, 2026-09-15 |
-| `gf-interp-hdg-dev` is contained in `meq-integration` and absent from the recipe | **verified**, `git merge-base --is-ancestor`, 2026-09-15 |
+| MFEM implements CCSZ-I; the symbols are in `libmfem.a`; `Bg_data` carries the `(1,0)` block | **verified on disk**, headers + `nm` + `git` |
+| `gf-interp-hdg-dev` is contained in `meq-integration` | **verified**, `git merge-base --is-ancestor`; `CLAUDE_MFEM.md`'s recipe names it |
 | Paper I reports no timing of any kind | **verified**, full-text search of `refs/SuperconvergentHDG-I.pdf` |
 | `u*` rates `k+2` for `k ≥ 1`, no superconvergence at `k = 0`; `‖F(u) − I_h F(u)‖` enters linearly at `h^{k+2}` | **cited**, paper I Cor. 3.15, Thm 3.19, Table 1, eq (27) |
 | 1.00 / 3.00 / 4.01 / 5.00 on triangles at `O(1)` `τ`; the Gauss-Legendre box collocation coincidence | **cited**, MFEM `postprocess_hdg.hpp` and `reaction_hdg.hpp` doxygen |
 | `N_q` = 12 / 16 / 25 / 33 at `k = 1..4`; `ns` = 6 / 10 / 15 / 21; `OrderW() = 0` on a straight triangle | **arithmetic**, from MFEM's `fem/intrules.cpp` and `fem/eltrans.cpp:493` and MEQ's rule at `GradShafranov.cpp:353-364` |
 | the flop counts in §3.3 and the Amdahl ceilings in §3.4 | **arithmetic**, the second on M-80's published shares |
 | the plasma-edge consistency estimate `O(h^{j+1/2})` | **arithmetic**, in M-09's style, and known to be an order pessimistic on the one route it can be checked against |
-| anything in §0.1, IH-0 or IH-3 | **not run.** No number is printed for any of it |
+| §0.1's bound, IH-0 | **measured**, [M-314](MEASUREMENTS.md#m-314) |
+| IH-3's timing of the port | **not run** |

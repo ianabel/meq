@@ -235,7 +235,7 @@ namespace meq
 	 * every path one (meq::LevelSet), so its sweeps difference nothing and
 	 * carry no step. The step still matters for a path built without a
 	 * gradient, which differences its endpoints and so reads round-off divided
-	 * by the step. M-182 is why single needs a step that follows its own
+	 * by the step. Single needs a step that follows its own
 	 * epsilon: a double-tuned one puts the sweep's degeneracy floor above
 	 * every measure a real face can have, so every quadrature point is
 	 * skipped and the exterior coupling drops out of the bordered Jacobian.
@@ -258,9 +258,9 @@ namespace meq
 	 * caller's own historical value at ten `eps`.
 	 *
 	 * **A TOLERANCE THAT DOES NOT SCALE WITH `real_t` IS A BUILD-CONFIGURATION
-	 * BUG WEARING A NUMERICAL COSTUME**, which is M-184's sentence: single
+	 * BUG WEARING A NUMERICAL COSTUME**: single
 	 * precision cannot get within seven orders of a `1e-12`, and an iteration
-	 * asked for one is refused rather than answered (M-174, M-217).
+	 * asked for one is refused rather than answered (M-217).
 	 *
 	 * **IT IS NOT HOW GradShafranovSolver's NEWTON STOPS.** The two Newton
 	 * paths -- the plain one and the bordered one -- take the request
@@ -722,8 +722,8 @@ namespace meq
 	 * M moves here. What does change is the iteration matrix,
 	 * I - M^-1 J = M^-1 diag( K, 0 ) with K the reaction, so the convergence is
 	 * linear at a rate set by the reaction against the elliptic operator instead
-	 * of quadratic. That is the Picard trade and MEASUREMENTS.md M-36 already
-	 * records which side of it this is: a robustness route, not a faster one.
+	 * of quadratic. That is the Picard trade, and this is a robustness route,
+	 * not a faster one.
 	 *
 	 * Picard's other property here is structural rather than numerical.
 	 * AssembleElementGrad gates its contribution on the plasma component and
@@ -1011,7 +1011,7 @@ namespace meq
 			///                 Constant tau = 1 is both papers' choice and a
 			///                 measured balance rather than an optimum: smaller
 			///                 buys q a few percent and costs psi, larger the
-			///                 reverse (MEASUREMENTS.md M-288). The
+			///                 reverse. The
 			///                 pre-port code used 5.0 with no recorded reason.
 			GradShafranovSolver( mfem::Mesh &meshIn, int orderIn, double tauIn = 1.0 );
 
@@ -1358,7 +1358,7 @@ namespace meq
 			 * The folded right-hand sides are made on the host and the 2 x 2's
 			 * dots are read there. In single on the card the confined control's
 			 * folded solve meets its target in four steps where the unfolded
-			 * one lands 7.5 times over its bound (MEASUREMENTS.md M-316).
+			 * one lands 7.5 times over its bound.
 			 *
 			 * **ON IN DOUBLE TOO, SO THAT THERE IS ONE ALGORITHM.** The shelf
 			 * is there in double and is the same thing -- an unfolded double
@@ -1740,7 +1740,7 @@ namespace meq
 			 * one-row border contracts on the host. Reported rather than
 			 * inferred for the reason every other route predicate here is:
 			 * *a route that falls back silently is one nobody measures.*
-			 * [M-208](../MEASUREMENTS.md), [M-238](../MEASUREMENTS.md).
+			 * [M-238](../MEASUREMENTS.md).
 			 */
 			bool borderDotsRanOnDevice() const;
 
@@ -1800,8 +1800,7 @@ namespace meq
 			 * on the device: the column gather, `MultInvBatched()` over all K
 			 * columns in one call, the face products and the scatter. **It is
 			 * the half of DEVICE-PLAN item 2 MEQ never had**, and
-			 * [M-209](../MEASUREMENTS.md) records that `CanBatchLocalSolve()`
-			 * reading yes was true only of the SINGLE-column overloads while
+			 * `CanBatchLocalSolve()` reading yes is true only of the SINGLE-column overloads while
 			 * MEQ's bordered step takes the blocked ones.
 			 *
 			 * **Ask it after a solve.** It reads local block storage that does
@@ -2644,7 +2643,7 @@ namespace meq
 			 * against r = b - J dx - c ds with J APPLIED, not through the
 			 * factors, until the correction stops falling. One back-solve
 			 * carries eps kappa( J ); one pass removes it (MEASUREMENTS.md
-			 * M-377, M-378). @a passes = 0 is the bare solve.
+			 * M-378). @a passes = 0 is the bare solve.
 			 * @throws std::logic_error when no valid linearisation is held.
 			 */
 			void solveLinearised( mfem::Vector const &b, std::vector<double> const &g,
@@ -3323,12 +3322,12 @@ namespace meq
 				/// things it is easily confused with, both of which are already
 				/// measured and dead: Normalisation::Decoupled is the OPPOSITE
 				/// split -- Newton on the field, Picard on the border -- and
-				/// MEASUREMENTS.md M-31 has it stalled at 8.239e-02 after 15
-				/// iterations where the coupled one reaches 4.447e-15 in 4; and
+				/// it stalls at 8.239e-02 after 15 iterations where the coupled
+				/// one reaches 4.447e-15 in 4; and
 				/// the driver's own [solver] PicardSweeps freezes the
 				/// normalisation and hands an UNBORDERED solver a different
-				/// problem, which M-116 measures fixing none of six cold
-				/// failures and turning three of them into silent wrong answers.
+				/// problem, which fixes none of the six cold bordered
+				/// failures and turns three of them into silent wrong answers.
 				///
 				/// **What it can and cannot be expected to fix.** The fixed
 				/// point is unchanged, so it helps only by having a different
@@ -3393,7 +3392,7 @@ namespace meq
 			 * derivative of a jumping function is not obviously an improvement,
 			 * and here it is measurably not one.
 			 *
-			 * THE BORDER FOLD DOES NOT MOVE THIS (MEASUREMENTS.md M-311b). It
+			 * THE BORDER FOLD DOES NOT MOVE THIS. It
 			 * carries the row's flux half as its second unknown `eta`, but it
 			 * folds only where `psi_ax` is the one border -- never on the
 			 * free-boundary cases that lose -- and there it is exact algebra:
@@ -3452,9 +3451,8 @@ namespace meq
 			 * an arbitrary tiebreak on an exact symmetry.
 			 *
 			 * **AND IT IS ALSO THE VERTICAL INSTABILITY'S CURE**, which is why
-			 * it is worth more than the convenience. MEASUREMENTS.md M-104
-			 * measures DIII-D's forward Picard growing x10 every 20 passes in
-			 * `Zaxis`, converged by one antisymmetric current combination at
+			 * it is worth more than the convenience. DIII-D's forward Picard grows
+			 * x10 every 20 passes in `Zaxis` and is converged by one antisymmetric current combination at
 			 * under a milliamp -- the unstable mode IS the antisymmetric one,
 			 * and projecting it out removes it rather than damping it.
 			 * freegsnke reaches for the same tool and says so in its own
@@ -3484,8 +3482,8 @@ namespace meq
 			 * bit-identical: at zero the existing exact inverse is taken, not a
 			 * regularised path with a zero parameter.
 			 *
-			 * **WHY, AND IT IS NOT SPECULATIVE.** M-119 caught
-			 * `machine-c-mast-shaped` throwing *"the bordered Jacobian is
+			 * **WHY, AND IT IS NOT SPECULATIVE.** `machine-c-mast-shaped`
+			 * throws *"the bordered Jacobian is
 			 * singular in ( psi_ax, psi_bnd, a )"* under
 			 * Globalisation::BorderedPicardThenNewton -- with the field block
 			 * replaced by something that cannot be singular, what was left
@@ -3527,8 +3525,8 @@ namespace meq
 			 *
 			 * MEQ's line search turns a thrown constraint and an overflowing
 			 * merit into the same infinite trial norm, so both halve and both
-			 * end in the same message -- and five of M-119's six cold failures
-			 * print exactly that message with nothing saying which they are.
+			 * end in the same message -- and five of the six cold bordered failures
+			 * would print exactly that message with nothing saying which they are.
 			 * BorderStep::trialsThrew now says; this decides what to DO about
 			 * it.
 			 *
@@ -4737,8 +4735,8 @@ namespace meq
 			 * outright, *"no damping gave a finite residual -- psi_ax through
 			 * zero"*, which is the other rows being starved in the merit.
 			 * **Measure the case; do not carry a value between them.**
-			 * MEASUREMENTS.md M-113, and M-114 for the two weights that were
-			 * built to explain it and did not: a weight on the whole border,
+			 * MEASUREMENTS.md M-113. Two weights were built to explain it and
+			 * did not: a weight on the whole border,
 			 * which SATURATES upward because `gamma` is then an overall factor
 			 * and Armijo is scale invariant, and a weight on the `psi_ax` row,
 			 * whose default turns out to be a local optimum with both
@@ -5023,8 +5021,8 @@ namespace meq
 			 * derivative through zero between them, and which one is reported
 			 * decided by where `psi_ax` started. MEASURED on the `freegs4e`
 			 * benchmark's machine A, where the target sits 0.065% below the
-			 * maximum and the two roots differ by 2.5e-02 in `psi_ax`:
-			 * MEASUREMENTS.md M-105 and M-107. Nothing else MEQ prints says so,
+			 * maximum and the two roots differ by 2.5e-02 in `psi_ax` on
+			 * the freegs4e benchmark's machine A. Nothing else MEQ prints says so,
 			 * and both roots converge quadratically and report the current they
 			 * were asked for.
 			 *
@@ -6175,8 +6173,8 @@ namespace meq
 				 * THE TWO WAYS A TRIAL FAILS, COUNTED SEPARATELY -- freegsnke
 				 * handles them as different events and MEQ used to collapse
 				 * both into an infinite trial norm, which is why five of
-				 * MEASUREMENTS.md M-119's six cold failures print one message
-				 * and nothing says which of them they are.
+				 * the six cold bordered failures would print one message
+				 * and nothing would say which of them they are.
 				 *
 				 *   threw   a constraint could not be evaluated at all: a
 				 *           normalisation the source refuses, an X-point out of
@@ -6205,7 +6203,7 @@ namespace meq
 				 * the iteration is stuck in one direction rather than
 				 * converging.
 				 *
-				 * RECORDED AND NOT ACTED ON. M-119 has B and B-shaped plateauing
+				 * RECORDED AND NOT ACTED ON. B and B-shaped plateau
 				 * at about half their initial residual and wandering, which is
 				 * what stagnation looks like -- and whether it IS stagnation is
 				 * exactly what this number settles. Measure before remedying;
@@ -7932,7 +7930,7 @@ namespace meq
 			 * constants were re-uploaded three times on the shipped machine
 			 * case even after they stopped being re-uploaded per operator
 			 * rebuild. **A buffer whose lifetime is a solve cannot be uploaded
-			 * once per mesh, however carefully it is refreshed.** M-226.
+			 * once per mesh, however carefully it is refreshed.**
 			 *
 			 * **AND A MEMBER IS SAFE ACROSS A MESH CHANGE BY CONSTRUCTION
 			 * RATHER THAN BY DISCIPLINE**, which is why it needs no
@@ -7968,8 +7966,8 @@ namespace meq
 			 * first device evaluation and kept, because they depend on the mesh
 			 * and nothing else -- as locals of solveWithNormalisation() they
 			 * were rebuilt on every support sweep and the maps re-uploaded,
-			 * 465 KB a sweep on `machine-f-diiid`. Never refilled in place
-			 * (M-226): a mesh changed under the solver is refused, and the host
+			 * 465 KB a sweep on `machine-f-diiid`. Never refilled in place:
+			 * a mesh changed under the solver is refused, and the host
 			 * route takes it.
 			 */
 			struct AxisDeviceBasis
@@ -8012,7 +8010,7 @@ namespace meq
 			 *
 			 * `DeviceIsValid() && !HostIsValid()` -- the axis route's gate, and
 			 * for its reason: `H- D+` is the only state in which a device route
-			 * saves a transfer rather than renaming one ([M-232](../MEASUREMENTS.md)).
+			 * saves a transfer rather than renaming one.
 			 * `MEQ_AXIS_DEVICE=force` overrides it, so the routes can be measured
 			 * before anything keeps the iterate resident. ONE predicate for every
 			 * reader, because a reader gated differently from its neighbours is
@@ -8035,8 +8033,8 @@ namespace meq
 			 * host loop.
 			 *
 			 * **IT BORROWS `npcConstants` RATHER THAN UPLOADING A SECOND COPY**
-			 * of the knots, the element flags and the conductor shift -- M-226's
-			 * one upload -- and so it refuses whenever those could disagree with
+			 * of the knots, the element flags and the conductor shift -- one
+			 * upload -- and so it refuses whenever those could disagree with
 			 * what the host loop reads: no device integrand, a source that is not
 			 * the one the operator was built from, or a plasma mask or conductor
 			 * cache that has moved since. Refusing is the host loop; refreshing

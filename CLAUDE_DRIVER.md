@@ -2,7 +2,7 @@
 
 **`CLAUDE.md`'s driver half** — what `meq` (`src/meq/Run.cpp`, the run, under `apps/meq.cpp`, its command line) and `meq-run` do, the four output formats and the band between `Γ_h` and `Γ`, the element regions (ER-0 to ER-3), the adaptive loop and the reactive ladder through the driver, what the driver refuses, the two performance keys, the interpolating warm start, and the configuration parser's traps. `docs/running.rst` is the user-facing account; the device refusals are `CLAUDE_DEVICE.md`.
 
-**The standing rules are `CLAUDE.md`'s.** Measurement tables live in `MEASUREMENTS.md` under stable `M-nn` anchors, which are not renumbered. A hypothesis that was measured and falsified stays; the history of the file does not — present tense, no "used to", no dated "now fixed". What was decided against is `CLAUDE_DECLINED.md`.
+**The standing rules are `CLAUDE.md`'s.** Measurement tables live in `MEASUREMENTS.md` under stable `M-nn` anchors, which are not renumbered. The file is written in the present tense: what is, what is open and what the rule is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
 
 ## MEQ is runnable
 
@@ -20,7 +20,7 @@ that is not the equilibrium at all but a **reduction** of it:
 |---|---|
 | `.nc` | **always.** ψ* and **B** on a uniform `(R, Z)` grid — lossy, the interchange format — and beside it the `mesh` (MFEM's own text, `meq::meshText()`, the bytes `<stem>.mesh` holds), `psi_`, `flux_` and `psistar_coefficients`, and the `[boundary.shape]` curve. So it is the restart, `meq::StoredEquilibrium` reads it back, and `meq-convert` makes the other two rows from it |
 | `.mesh`, `_psi.gf`, `_grad_psi.gf`, `_psistar.gf` | `--gf` or `[output] GridFunctions`. Exact — every P_k coefficient. GLVis, and the `.gf` restart |
-| `<stem>/<stem>.pvd` + `Cycle000000/` | `--vtk` or `[output] VTK`. VTK, **at the degree of the field it draws**, which is `k+1` since `ψ*` became that field. ParaView, VisIt. `meq::writeEquilibriumVtu()` is the whole stage, bending included, and the driver and `meq-convert` both call it |
+| `<stem>/<stem>.pvd` + `Cycle000000/` | `--vtk` or `[output] VTK`. VTK, **at the degree of the field it draws**, which is `k+1`, the degree of `ψ*`. ParaView, VisIt. `meq::writeEquilibriumVtu()` is the whole stage, bending included, and the driver and `meq-convert` both call it |
 | `_surfaces.nc` | the flux surfaces and the flux-surface averages, against `ρ = √Ψ_N`. **Only with `[output] FluxSurfaces`**, because it costs a trace and a fit per surface and is the one output that can be impossible on a run that solved perfectly well. IN-6, and `CLAUDE_INVERSION.md` |
 
 **AND `meq-run` MAKES THE MESH FIRST, FROM THE SAME FILE.** `[mesh.generate]`
@@ -76,8 +76,8 @@ mesh's answer to **1.6e-06 m in the X-point and 3.1e-06 in `psi_ax`**, on a mesh
 gmsh rebuilt from the TOML at 2854 elements against the committed 2870.
 
 **THE FORMATS BESIDE THE `.nc` ARE OFF BY DEFAULT BECAUSE THEY ARE VIEWS OF
-IT, AND THEY WERE MOST OF THE OUTPUT STAGE.** On `fixed-f-diiid` the bend onto
-`Γ` alone was 5.1 s and the VTU writer 4.1 s of a 28 s run, for files most runs
+IT, AND THEY ARE MOST OF THE OUTPUT STAGE.** On `fixed-f-diiid` the bend onto
+`Γ` alone is 5.1 s and the VTU writer 4.1 s of a 28 s run, for files most runs
 are never opened in (→ **[M-297](MEASUREMENTS.md#m-297)**). `meq-convert` on a
 run's own `.nc` writes byte for byte what `--gf --vtk` writes — the bent VTU
 included — because the mesh text is stored verbatim, the coefficients as
@@ -89,8 +89,7 @@ on the mesh it was solved on it takes the whole iterate `( q, psi, psihat )`
 — the flux block being `DarcyForm`'s `-q`, so the reassembly is bit for bit —
 and the border's unknowns as the run left them, `psi_bnd` among them on this
 route only (`theNetCDFRestartsAtTheAnswer`, `theRestartCarriesTheWholeState`,
-→ **[M-298](MEASUREMENTS.md#m-298)**, whose (c) to (e) are three defects it
-exposed and did not cause). **The profile scale goes to the SOLVER**
+→ **[M-298](MEASUREMENTS.md#m-298)**). **The profile scale goes to the SOLVER**
 (`setPlasmaCurrentScaleInitial()`), not only to the shared source: a fresh
 solver starts the scale at one and tells the source so before its first
 residual, and the answer's iterate at another scale is not the answer —
@@ -122,7 +121,7 @@ count against the vertex count for exactly that reason, and reads **320 points
 against 25 vertices** at `k = 3`.
 
 **THE CURVED PATH LEAVES A BAND BETWEEN `Γ_h` AND `Γ`, AND BOTH OUTPUT FORMATS
-NOW DEAL WITH IT — DIFFERENTLY, BECAUSE THEY HAVE TO.** `Ω_h` is the union of
+DEAL WITH IT — DIFFERENTLY, BECAUSE THEY HAVE TO.** `Ω_h` is the union of
 background elements lying *inside* `Γ`, so `Γ_h` is inscribed and there is a
 band `O(h)` wide that is inside the plasma and outside the mesh.
 
@@ -132,24 +131,20 @@ band `O(h)` wide that is inside the plasma and outside the mesh.
   foot `x₀` on `Γ_h` as `ψ(x₀) + R₀ q(x₀)·(p − x₀)` — **nothing is ever
   evaluated outside an element**.
 
-  **The obvious alternative was implemented first and does NOT work -- polynomial fits outside their domain are unbounded,
-  even if you blend towards the known value at Gamma**
+  Polynomial fits evaluated outside their element are unbounded, even blended
+  towards the known value at `Γ`, which is why the continuation is a Taylor
+  step from the foot and not an extrapolation of the element's polynomial.
 
-  **`B` GETS THE BAND TOO** Only `samplePotentialWithFlux()` applied
-  the Taylor step; `sample()`, `sampleComponent()` and `sampleCoefficient()`
-  never read `offsetR`/`offsetZ` at all, so for a band node they return the
-  value **at the foot on `Γ_h`** — and `src/meq/Run.cpp` sent `ψ` through the first
-  and `B` through `sampleComponent`. Measured on `miller-curved.nc`:
-  `extrapolated_nodes = 1667` of 129×129 = 16,641, so about **one node in ten
-  carried a piecewise-constant `B`**, `O(h)`, in a field `q` itself resolves at
-  `k+1` and that `ψ` receives at `O(h²)` in the same band. `B = (−q_z, +q_r)` is
-  a pure relabelling, so nothing softened it.
-
-  **`sampleComponentWithGradient()` is the fix**, and it takes the same Taylor
-  step from the same foot, using the field's own `∇u` — which is read *inside*
-  the element, so the guarantee that nothing is evaluated outside one survives.
-  `theBandVectorContinuesAtItsGradientsOrder` measures both sides on a quadratic
-  its own space represents exactly, so the band error is the truncation alone:
+  **`B` GETS THE BAND TOO, THROUGH `sampleComponentWithGradient()`.** `sample()`,
+  `sampleComponent()` and `sampleCoefficient()` never read
+  `offsetR`/`offsetZ`, so for a band node they return the value **at the foot
+  on `Γ_h`** — `O(h)`, piecewise constant, on `miller-curved.nc` at
+  `extrapolated_nodes = 1667` of 129×129 = 16,641, about one node in ten.
+  `sampleComponentWithGradient()` takes the same Taylor step from the same
+  foot, using the field's own `∇u` — which is read *inside* the element, so the
+  guarantee that nothing is evaluated outside one holds.
+  `theBandVectorContinuesAtItsGradientsOrder` measures both on a quadratic its
+  own space represents exactly, so the band error is the truncation alone:
   **rate 2.20 with the gradient against 0.92 reading the foot, and 124× smaller
   at `n = 16`**, interior nodes exact to 2.2e-15.
 
@@ -157,57 +152,51 @@ band `O(h)` wide that is inside the plasma and outside the mesh.
   `ψ` is continued with `q`, a **solved** variable carrying the potential's own
   order — that is the mixed method paying off. There is no solved variable for
   `∇q`: differentiating an L2 field of degree `k` leaves `k−1`, so this is
-  `O(h²)` at every `k`. A full order better than what it replaced, and not the
-  same thing. **The route to better is known and was not taken**: `div q = −F/R`
+  `O(h²)` at every `k`: a full order better than reading the foot, and not `ψ`'s
+  order. **The route to better is known and not taken**: `div q = −F/R`
   is the equation being solved and `∂_r q_z − ∂_z q_r = −q_z/R` follows from
   `R q = ∇̄ψ`, which pin two of `∇q`'s four entries exactly — but they leave the
   symmetric traceless part still differentiated, so they buy *structure* rather
   than an order, at the cost of plumbing the source into `GridSampler`.
 
-  **AND THE COST IS MEASURED, NOT ESTIMATED.** Wiring the rotating output gave
-  a free controlled experiment: `n_s` is algebraic in `(R, ψ)`, so the same
-  closed form can be evaluated both ways over the same 356 band nodes. Against
+  **AND THE COST OF READING THE FOOT IS MEASURED, NOT ESTIMATED.** `n_s` is
+  algebraic in `(R, ψ)`, so the same closed form can be evaluated both ways over
+  the same 356 band nodes. Against
   the node's own `R` it is **5.13e-07** wrong; against the foot's `R`, which is
   what `sampleCoefficient` hands you, it is **8.57e-02** — a factor of
   **1.7e5**. `n_s` gets the radius wrong twice over, since the exponent of (96)
   carries `r²`; `B` gets it wrong once, being a relabelling of `q`. The
   experiment is `theRotatingFieldsUseTheNodesOwnRadius` in
-  `OutputConvergence.cpp`, and it exists because the trap was met and dodged for
-  the new fields while `B` was left in it two lines above.
+  `OutputConvergence.cpp`: any field sampled into the band takes the node's own
+  `R`.
 
-  **AND THE FILE NOW SAYS WHICH NODES THOSE ARE**, which was the other half of
-  the defect and is not fixed by making `B` better. `extendOutward()` counts band
+  **AND THE FILE SAYS WHICH NODES THOSE ARE**, which making `B` better does
+  not do. `extendOutward()` counts band
   nodes as found, so `located()` is true and `inside` says 1 there — correctly,
   since the node is in the plasma and carries real data — and
   `theMaskAgreesWithTheData` asserts mask-matches-non-NaN, which is precisely the
-  property that made the band look trustworthy. `extrapolated_nodes` was a
-  **count, not a mask**, so nothing downstream could tell *which*. The `.nc`
-  carries a second `byte extrapolated( Z, R )` beside `inside`, from
+  property that makes the band look trustworthy. `extrapolated_nodes` is a
+  **count, not a mask**, so the `.nc` also carries a second `byte extrapolated( Z, R )` beside `inside`, from
   `GridSampler::wasExtended()`; on `miller-curved` it sums to 1667, agreeing with
   the attribute, and is a strict subset of `inside`. Drop those nodes before
   computing an error norm or differencing two runs. **This is the interchange
-  format, and `B` is what most readers open it for**, which is why it was an item
-  rather than a footnote.
+  format, and `B` is what most readers open it for.**
 
-  **AND WRITING IT COSTS ALMOST NOTHING; LOCATING THE GRID IN THE MESH DID.**
-  The NetCDF write is one `putVar` per variable — a bulk call, 5 ms — and what
-  stood beside it was `meq::GridSampler`'s constructor, inverting the element map
-  through `ElementTransformation::TransformBack()` at **1.45 us a call** for a
-  straight-sided triangle whose map is affine and whose inverse is a 2x2 solve.
-  `Mesh::GetNodes() == nullptr` is exactly that condition and a curved mesh keeps
-  the Newton route. **69x at 129² and 81x at 513²**, with every node landing in
-  the same element and the sampled fields moving by 1e-14 relative, which is
-  round-off in a different order of operations. The sampling passes then group
-  the located nodes **by element** rather than walking them in grid order, so the
-  dof list, the gathered coefficients and the shape vector — three heap
-  allocations per node through `GridFunction::GetValue()` — are fetched once per
-  element instead; that is 1.6x, and what is left is `CalcShape`, which is
-  genuinely per point. **The grouping is also what would make the passes
+  **AND WRITING IT COSTS ALMOST NOTHING; LOCATING THE GRID IN THE MESH IS THE
+  COST.** The NetCDF write is one `putVar` per variable — a bulk call, 5 ms.
+  `meq::GridSampler`'s constructor inverts an affine element map as a 2x2 solve
+  wherever the geometry is affine (an order-1 nodal field counts:
+  `CLAUDE_MFEM.md`, *Traps in MFEM's API*), rather than through
+  `ElementTransformation::TransformBack()` at **1.45 us a call** — **69x at 129²
+  and 81x at 513²**, every node landing in the same element and the sampled
+  fields moving by 1e-14 relative; a curved mesh keeps the Newton route. The
+  sampling passes group the located nodes **by element** rather than walking
+  them in grid order, so the dof list, the gathered coefficients and the shape
+  vector — three heap allocations per node through `GridFunction::GetValue()` —
+  are fetched once per element (1.6x), and what is left is `CalcShape`, which
+  is genuinely per point. **The grouping is also what would make the passes
   parallel**, each element writing a disjoint set of node indices, which a
   node-major loop over a scattered element map cannot offer.
-
-  → **[M-92](MEASUREMENTS.md#m-92)** — the output stage per writer, at two grid
-  sizes · what the two fixes are worth · what does not move
 
   **THE BIGGEST ITEM IN THAT PHASE IS NOT GRID-SHAPED AT ALL**, and anyone timing
   the output will meet it first: `postProcess()` is **0.141 s at 6.31 cores**
@@ -216,30 +205,26 @@ band `O(h)` wide that is inside the plasma and outside the mesh.
   re-assembling four integrators at the enriched order per element, which is the
   price of reporting `ψ*` rather than `ψ_h`.
 
-  **IT IS THREADED UPSTREAM, AND THAT WAS THE LARGEST SINGLE-THREADED ITEM IN A
-  MEQ RUN.** At 0.632 s and 1.00 cores it was 18.5% of the DIII-D run
-  ([M-138](MEASUREMENTS.md#m-138)) — a leg that had read 0.61 s when it was 8%,
-  its share growing while the leg itself sat still, because the NPC traversal and
-  MEQ's own serial legs were threaded around it. **A fixed-cost serial leg gets
-  more expensive every time somebody threads something else**, which is the
-  general form and is why it was worth asking upstream for rather than a footnote
-  to the output stage. It is **4.60× on the leg and `1.177×` on the whole run**,
-  against the `1.19×` an Amdahl sum off M-138's share predicted.
+  **IT IS THREADED UPSTREAM.** Serial, at 0.632 s and 1.00 cores, it is 18.5%
+  of the DIII-D run ([M-138](MEASUREMENTS.md#m-138)); threaded it is **4.60× on
+  the leg and `1.177×` on the whole run**, against the `1.19×` an Amdahl sum off
+  M-138's share predicts. **A fixed-cost serial leg gets more expensive, as a
+  share, every time something else is threaded.**
 
   **AND IT IS HOST THREADING, SO A DEVICE RUN GIVES EVERY BIT OF IT BACK — WHICH
-  IS NOW THE WHOLE OF WHAT A DEVICE RUN COSTS** → **[M-223](MEASUREMENTS.md#m-223)**.
+  IS THE WHOLE OF WHAT A DEVICE RUN COSTS** → **[M-223](MEASUREMENTS.md#m-223)**.
   A configured `mfem::Device` and a host OpenMP region that touches MFEM memory
   are mutually exclusive (M-188), so `ThreadHostLoops()` returns false and this
   leg runs serially there. Measured by a thread count rather than argued: under
   `--device cuda` the output stage reads **0.90 and 0.97 s at
   `OMP_NUM_THREADS=8` and the same at 1** — flat — against a host leg that goes
-  from 0.89 s at one thread to 0.37–0.51 at eight. With the solve leg now at
+  from 0.89 s at one thread to 0.37–0.51 at eight. With the solve leg at
   parity between the two, this one leg **is** the 1.07–1.13× a device run loses
   on the wall. *Nobody should size the device work against a host-threading
   gain, and this is the leg that shows why.*
 * **The `.vtu` bends the mesh onto `Γ`** — a curvature is installed and each
-  boundary face is moved out. Since the VTK is already Lagrange cells this
-  needed **nothing further from the format**; the two features composed.
+  boundary face is moved out. The VTK is already Lagrange cells, so this needs
+  **nothing further from the format**.
   `theBoundaryBendsOntoTheTrueGamma` asserts the nodes land on the target to
   **1.1e-16**.
 
@@ -270,10 +255,10 @@ variables, so the two cannot disagree. It is taken before
 `curveBoundaryOnto()` and is indexed as `<stem>.mesh`'s elements. The
 classification rule, the fault and `AlignConductors` are *Element regions*,
 below. The layout is `docs/output.rst`'s, *What each element is made of*. `[[circuits]] Name = "default"` is refused, because the
-output groups the unwired coils under that name
-(→ **[M-268](MEASUREMENTS.md#m-268)**). The same record is the VTK's cell data,
+output groups the unwired coils under that name.
+The same record is the VTK's cell data,
 `meq::ElementCellData`, built after the bending. Each adaptive frame gets its
-own cycle's classification (→ **[M-269](MEASUREMENTS.md#m-269)**). The grid's
+own cycle's classification. The grid's
 `node_material` asks `GradShafranovSolver::materialAt()`, the same decision at
 a point, on the sampled `ψ* + ψ_c`, after `ψ_c` is added back. Judged before
 that, the mirror's mask is empty (→ **[M-270](MEASUREMENTS.md#m-270)**).
@@ -312,8 +297,7 @@ trace less `ψ_c`. Either one left physical puts η orders wrong on the mirror;
 **The driver's non-linear path is a reactive ladder**: Newton, and on *observed*
 failure `PicardThenNewton`, rebuilding the solver because a caught
 `ErrorException` leaves one unusable. **Never predictive** — nothing may be
-inferred from `F` about which solver to run, and two candidate detectors have
-now been measured and killed. See `CLAUDE_HDGGS.md`, *Why MEQ's Newton struggles* and *There is no
+inferred from `F` about which solver to run. See `CLAUDE_HDGGS.md`, *Why MEQ's Newton struggles* and *There is no
 cheap discriminator*.
 
 **THE BORDERED PATH HAS ITS OWN SECOND RUNG, AND IT IS WHERE MEQ'S ONE BRANCH
@@ -323,42 +307,40 @@ CONTROL LIVES** → **[M-247](MEASUREMENTS.md#m-247)**, **[M-248](MEASUREMENTS.m
 BS-5. **It is reached two ways**: the bordered Newton failing, or converging to
 a flux with no interior extremum, an annulus. In the second the first answer
 stands if the retry finds no axis either, the shared source's state put back
-exactly. **The annulus trigger has no shipped case**: machine A was it, and A
-reached the annulus only from a first sweep seeded at a coil's O-point
+exactly. **The annulus trigger has no shipped case**: machine A reaches the annulus
+only from a first sweep seeded at a coil's O-point
 (→ **[M-313](MEASUREMENTS.md#m-313)**). **The cap is a branch control and is
 legal ONLY here**: from the first solve it loses MAST's and MAST-U's cold
 solves; on the retry rung it closes TCV shaped's stall and every cold rung of
 F shaped in the inverse race, and moves nothing. **And the
 rung starts from the edge the first attempt started from** —
-`freezePlasmaEdge()` on the shared source otherwise carried the failed attempt's
-freeze into the retry, so one configuration closed or not depending on how the
-attempt before it had failed. *A second attempt is only a second attempt if it
+`freezePlasmaEdge()` on the shared source otherwise carries the failed attempt's
+freeze into the retry, so one configuration closes or not depending on how the
+attempt before it failed. *A second attempt is only a second attempt if it
 starts where the first did.* **And the rung is the support loop's first sweep,
 not a solve in place of the loop** (`runSolveWithSupportLoop( true )`): a rung
 that solves once reports the support frozen from the cold guess — every row met,
 the `.nc` silent on sweeps, and a different equilibrium, self-consistent across
-refinement so a ladder does not show it → **[M-257](MEASUREMENTS.md#m-257)**.
+refinement so a ladder does not show it.
 
 **A q-DRIVEN RUN'S OUTER-LOOP FAILURE NEVER REACHES THE RUNG**: it is thrown as
 `ToroidalLoopFailed` and exits 2 with nothing written. The rung re-solves one
-equilibrium at whichever `gg'` KINSOL last installed and converges, so it turned
-a stalled outer loop into an exit 0 — measured on `q-driven.toml` in single
-under `--trace-refinement-cap 2`, `g²` written as the guess's `( 4.84, 0, 0 )`
-against `( 4.84, 2.42, 0.3025 )`, `q` 21% off. The map already absorbs inner
+equilibrium at whichever `gg'` KINSOL last installed and converges, so it would
+turn a stalled outer loop into an exit 0 with `q` wrong (21% on `q-driven.toml`
+in single under `--trace-refinement-cap 2`). The map already absorbs inner
 failures as refusals, so no inner globalisation moves an outer failure. A loop
 that converges and whose answer then fails to re-solve is an ordinary exception
 and is retried, at the converged `g`. `--q-iteration-cap N` (a flag, not a key)
 makes the failure reachable on purpose; `aQDrivenRunWhoseOuterLoopFailsExitsTwo`.
 **An exception out of `solveForToroidalField` is an outer failure too** and is
-rethrown as `ToroidalLoopFailed`: reaching the ladder as anything else gave it
-the rung — measured with an `MFEM_VERIFY` inside the outer Newton's KINSOL setup,
-the run went on to *"converged in 4 Newton iterations (via
-bordered-picard-then-newton)"* and wrote `q-driven.nc`, exit 0, the loop never having run.
+rethrown as `ToroidalLoopFailed`: reaching the ladder as anything else would
+give it the rung, and an `MFEM_VERIFY` inside the outer Newton's KINSOL setup
+would end in an exit 0 with the loop never having run.
 **A throw from the map itself never leaves `solveForToroidalField`**: KINSOL is
 C, so each callback catches, hands KINSOL its unrecoverable flag, and the loop
 comes back not converged with the map's message in its status, which the
-`ToroidalLoopFailed` message then carries
-(→ **[M-308a](MEASUREMENTS.md#m-308a)**). **And
+`ToroidalLoopFailed` message then carries.
+ **And
 "converged" is the residual at the answer against `max( tolerance, floor )`**, the
 floor being the map's own (`meq::toroidalMapFloor()`, from the inner
 `NewtonRelativeTolerance`); a stop above it exits 2 whatever KINSOL's flag says.
@@ -372,8 +354,7 @@ on an MFEM without OpenMP or thread safety, and `[solver] TraceSolver` naming a
 package this build lacks. Both are checked once at startup, before a mesh
 exists, so a run that cannot be honoured costs milliseconds.
 
-**AND THERE ARE TWO MORE, AND THEY ARE THE FIRST THAT COST A
-SOLVE.** Both are about the **answer** rather than the file or the build, and
+**AND THERE ARE TWO MORE THAT COST A SOLVE.** Both are about the **answer** rather than the file or the build, and
 neither can be recognised before the equilibrium exists — `ψ_bnd` is an unknown
 of the bordered Newton, so what the profiles are evaluated at on the axis is not
 known until it closes. **A `ψ_ax` that is not the flux at a magnetic axis**
@@ -385,8 +366,7 @@ does not vanish on the symmetry axis** refuses outright — `F/R` is `μ₀ j_φ
 that is an infinite current density on `R = 0`. The source one is **ordered
 first**, because a bad `ψ_ax` is its consequence and the `ψ_ax` message's advice
 (look at the guess, look at the mesh) is wrong when the pole is the cause. Both
-exit 1 and write nothing; `docs/running.rst`'s gloss on code 1 is amended, since
-it said *"nothing was attempted"*.
+exit 1 and write nothing; `docs/running.rst`'s gloss on code 1 covers them.
 
 **A MIRROR GOES THROUGH THE SAME DRIVER, AND FIVE TOKAMAK ASSUMPTIONS ARE
 BRANCHED OR REFUSED BESIDE IT** (MR-5, `CLAUDE_FLOW.md`,
@@ -415,8 +395,8 @@ points, `ψ_inner` at the electrode and `ψ_bnd` at the limiter:
   as it is → **[M-277](MEASUREMENTS.md#m-277)**. Where both converge the
   rung's answer is the first attempt's to round-off, but from two of the four
   free `ψ_inner` starts that reach it, it converges to a different equilibrium.
-  The file can no longer pose those starts, but an `[initialguess]` far from
-  the answer can. The
+  The file cannot pose those starts, but an `[initialguess]` far from the
+  answer can. The
   annulus trigger cannot fire on a box run at all, since `[boundary.xpoint]` is
   refused beside it.
 
@@ -431,9 +411,9 @@ is shaped so.
 
 | stage | what it built | where it lives |
 |---|---|---|
-| **ER-0** | the classification in the library: per element, the non-zero `( material, fraction )` pairs at the source rule's own points, the derived region, and the fault count; the driver's `regions:` line; `[mesh.generate] AlignConductors` (→ **[M-266](MEASUREMENTS.md#m-266)**, **[M-267](MEASUREMENTS.md#m-267)**) | `GradShafranovSolver::elementMaterials()`, `meq::MaterialTable` and `meq::ElementMaterials` in `src/meq/Materials.{hpp,cpp}` (MFEM-free); `ElementRegions`, `MaterialsTests` |
-| **ER-1** | the `.nc` record: the ragged fractions, the material, circuit and permeability curve tables, and the totals as attributes, with `default` reserved in `[[circuits]]` (→ **[M-268](MEASUREMENTS.md#m-268)**) | `NetCDFWriter::materials()`, `meq::buildMaterialTable()`; `OutputTests`, `DriverAcceptance` |
-| **ER-2** | the VTK cell data on the answer and on every adaptive frame, one constant per cell (→ **[M-269](MEASUREMENTS.md#m-269)**) | `meq::ElementCellData`; `tests/convergence/VtuReader.hpp`, `OutputTests`, `DriverAcceptance` |
+| **ER-0** | the classification in the library: per element, the non-zero `( material, fraction )` pairs at the source rule's own points, the derived region, and the fault count; the driver's `regions:` line; `[mesh.generate] AlignConductors` ( → **[M-267](MEASUREMENTS.md#m-267)**) | `GradShafranovSolver::elementMaterials()`, `meq::MaterialTable` and `meq::ElementMaterials` in `src/meq/Materials.{hpp,cpp}` (MFEM-free); `ElementRegions`, `MaterialsTests` |
+| **ER-1** | the `.nc` record: the ragged fractions, the material, circuit and permeability curve tables, and the totals as attributes, with `default` reserved in `[[circuits]]` | `NetCDFWriter::materials()`, `meq::buildMaterialTable()`; `OutputTests`, `DriverAcceptance` |
+| **ER-2** | the VTK cell data on the answer and on every adaptive frame, one constant per cell | `meq::ElementCellData`; `tests/convergence/VtuReader.hpp`, `OutputTests`, `DriverAcceptance` |
 | **ER-3** | the pointwise `node_material( Z, R )` grid mask, which is MR-5's support mask (→ **[M-270](MEASUREMENTS.md#m-270)**) | `GradShafranovSolver::materialAt()`, `NetCDFWriter::nodeMaterial()`; `DriverAcceptance` |
 
 **ONE CLASSIFIER, IN THE SOLVER, ASKED AT THE SOLVER'S OWN POINTS.** Two readers
@@ -473,9 +453,8 @@ its own input. The vessel's attribute 30 is `excluded`, not a material.
 
 ## The two performance keys, and what the TOML may choose
 
-**THERE IS NO ITERATIVE TRACE SOLVER.** GMRES was exposed as `TraceSolver =
-"gmres"` to be measured, and measured unviable → **[M-179](MEASUREMENTS.md#m-179)**,
-so it is gone: `TraceSolver` is one of umfpack, pardiso and cudss, and MEQ does
+**THERE IS NO ITERATIVE TRACE SOLVER** → **[M-179](MEASUREMENTS.md#m-179)**:
+`TraceSolver` is one of umfpack, pardiso and cudss, and MEQ does
 not configure against an MFEM without UMFPack or PARDISO.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *An iterative trace solve: GMRES, and Ginkgo*
 
@@ -485,73 +464,61 @@ cannot change the answer **where both converge** — the assembly modes are
 asserted bit for bit at `MKL_NUM_THREADS=1` and the trace solvers agree to
 1e-14 — so a file may choose them freely.
 
-**THAT QUALIFICATION IS MEASURED AND IT IS NEW.** Making PARDISO the default
-turned `PedestalConvergence`'s `andersonPicardReachesTheSameSolutionAsNewton`
-**red**, and not by disagreeing: at `k = 1`, `n = 16` — the coarsest and
-stiffest case in the suite, unglobalised, 500 iterations allowed — Newton
-*reaches* a solution under UMFPack and does not under PARDISO, so the case's
-precondition failed before any comparison happened. Isolated by rebuilding with
-that one line changed and nothing else. Several hundred compounded 1e-15
-differences land on different sides of a convergence boundary; the same binary
-prints `Newton alone : FAILED in 60 iterations` for a neighbouring case under
-**both** solvers, so unglobalised non-convergence there is the problem's
-property and not the package's. See **[M-78](MEASUREMENTS.md#m-78)**.
-
-**AND THE RED WAS THE TEST'S, NOT PARDISO'S.** At `k = 1` the pedestal's coarse
-meshes have several discrete roots — 2 at `n = 16`, 5 at `n = 24` — and Newton
-from the cold start wanders between them ([M-303](MEASUREMENTS.md#m-303)), so
-whether `n = 16` converges, and to which root, is not a property of the solver
-package. The comparison case was taking it as a hard precondition. It is now
-posed only on meshes with one root, `{ 32, 48, 64 }`, fails a Newton over 18
-steps, and requires agreement on every mesh: 3.4e-11 to 6.9e-14 in double,
-9.9e-08 in single. **Changing the default
-did not change which problems MEQ can solve; it changed which mesh a test's
-precondition landed on.** This is
-still much weaker than the `Globalisation` hazard below, which reports one of
-two discrete solutions 9.4% apart.
+**THAT QUALIFICATION IS MEASURED.** At `k = 1` the pedestal's coarse meshes
+have several discrete roots — 2 at `n = 16`, 5 at `n = 24` — and unglobalised
+Newton from the cold start wanders between them
+([M-303](MEASUREMENTS.md#m-303)), so whether `n = 16` converges, and to which
+root, lands on different sides of a convergence boundary under UMFPack and
+PARDISO: several hundred compounded 1e-15 differences decide it, and a
+neighbouring case prints `Newton alone : FAILED in 60 iterations` under
+**both** (→ **[M-78](MEASUREMENTS.md#m-78)**). That is the problem's property
+and not the package's. `PedestalConvergence`'s
+`andersonPicardReachesTheSameSolutionAsNewton` is therefore posed only on
+meshes with one root, `{ 32, 48, 64 }`, fails a Newton over 18 steps, and
+requires agreement on every mesh: 3.4e-11 to 6.9e-14 in double, 9.9e-08 in
+single. **The trace solver does not change which problems MEQ can solve; it can
+change which root a coarse unglobalised Newton lands on.** That is much weaker
+than the `Globalisation` hazard below.
 `Globalisation` and `NonlinearOrdering` are **not** exposed and must not be:
-`CLAUDE_HDGGS.md`, *Should `PicardThenNewton` simply be the default?* measures three solve routes
-reaching discrete solutions **9.4% apart** on an under-resolved mesh, which is
-exactly the mesh an adaptive run starts from. A key that silently changes which
+on an under-resolved mesh, which is exactly the mesh an adaptive run starts
+from, MEQ's two NPC routes, plain and `PicardThenNewton`, reach discrete
+solutions `max ψ_h` 1.0% apart (→ **[M-26](MEASUREMENTS.md#m-26)**;
+`CLAUDE_HDGGS.md`, *Should `PicardThenNewton` simply be the default?*). A key that silently changes which
 equilibrium is reported is not a performance key.
 
 Two asymmetries in how the pair is handled, both deliberate. A wrong
 **spelling** fails at parse (`Config` is MFEM-free and can only check the
 string); an unavailable **choice** fails at startup (only the linked library
 knows). And an `AssemblyMode` the file *asked for* is refused, while one merely
-**inherited** from the default is downgraded to `Serial` — without that, the new
+**inherited** from the default is downgraded to `Serial` — without that, the
 `Threaded` default would make every example in the tree fail on a stock MFEM,
-which is most of them and is what CI builds.
+which is what CI builds.
 
 ## The interpolating warm start
 
-**THE INTERPOLATING WARM START IS WIRED, AND IT NO LONGER GOES THROUGH gslib.**
+**THE INTERPOLATING WARM START IS MEQ'S OWN, NOT gslib's.**
 `meq::FieldTransfer` is **`meq::PointLocator`** in `WarmStart.{hpp,cpp}` —
 MEQ's own point locator, about 620 lines, reproducing gslib to every printed
 digit on both cases that exercise it and slightly faster
-→ **[M-176](MEASUREMENTS.md#m-176)**. **`MFEM_USE_GSLIB` is now optional**,
-which is the point: gslib has no floating-point abstraction at all, so it
+→ **[M-176](MEASUREMENTS.md#m-176)**. **`MFEM_USE_GSLIB` is optional**, which
+is the point: gslib has no floating-point abstraction at all, so it
 cannot be built beside `MFEM_PRECISION = single`; its simplex path splits every
 triangle into **three** quads; and MFEM's device findpts is gated on
 `tensor_product_only`, so MEQ's triangles can never reach it
-→ **[M-175](MEASUREMENTS.md#m-175)**. **The device half is MEQ's own and is one
-of the SEVEN files in `src/meq` a device compiler owns** —
-`PointLocatorDevice.cpp`, `SourceViewDevice.cpp`, `DeviceNPCDevice.cpp`,
-`DeviceQuadratureDevice.cpp`, `DeviceRowsDevice.cpp`, `AxisSearchDevice.cpp` and
-`ResidentIterateDevice.cpp` — because `mfem::forall`
+→ **[M-175](MEASUREMENTS.md#m-175)**. **The device half is MEQ's own,
+`PointLocatorDevice.cpp`, one of the nine `*Device.cpp` files in `src/meq` a
+device compiler owns** (`CLAUDE.md`, *Layout*), because `mfem::forall`
 `static_assert`s under `g++`; CMake marks that set and reads the architecture
 out of MFEM's `config.mk` rather than guessing. Each compiles to a **host stub**
 without CUDA, so the build is host-only and correct rather than short of a
 route, and that is what CI builds.
 
-`MFEM_USE_GSLIB` may still be `YES`,
-`meq::FieldTransfer` was `FindPointsGSLIB` in `WarmStart.{hpp,cpp}`,
-`WarmStartConvergence` is a registered ctest, and the driver reaches it in two
-places:
+`WarmStartConvergence` is a registered ctest, and the driver reaches the warm
+start in two places:
 
 * **A stored guess on a DIFFERENT mesh** transfers, so
   restarting from a run at another resolution — the ordinary way to use a stored
-  answer — works. The exact restart is still taken when the meshes match, since
+  answer — works. The exact restart is taken when the meshes match, since
   it is every coefficient rather than an interpolation.
 * **Adaptive cycles after the first start from the previous cycle**
   interpolated onto the refined mesh, rather than cold — which would throw away
@@ -562,7 +529,7 @@ places:
   `psi_ax`, the X-point, the free currents and the I_p profile scale, each
   through a seed `makeSolver()` reads; `psi_bnd` starts afresh.
 
-**WHAT IT BUYS, AND THE MEASUREMENT NEEDED A NONLINEAR SOURCE TO EXIST AT ALL.**
+**WHAT IT BUYS, WHICH ONLY A NONLINEAR SOURCE CAN SHOW.**
 MEQ's adaptive examples run a Solov'ev source, whose `∂F/∂ψ` is zero, so Newton
 takes one step whatever it starts from — `miller-adaptive` shows `1` in every
 cycle warm or cold, and the warm start is unmeasurable there by construction. On
@@ -575,10 +542,10 @@ cycle warm or cold, and the warm start is unmeasurable there by construction. On
 asserted: strictly fewer iterations, and an L2 that does not move — a warm start
 must change the work and not the answer.
 
-**`theDriverRunsTheAdaptiveLoop` now reads 4.4e-14 rather than 1.7e-16** for
+**`theDriverRunsTheAdaptiveLoop` reads 4.4e-14 rather than round-off** for
 exactly this reason, and that is a stronger assertion rather than a weaker one:
 the driver warm-starts each cycle and the library loop it is pinned against
-deliberately does not, so the number is now a statement that the warm start left
+deliberately does not, so the number is a statement that the warm start leaves
 the equilibrium alone.
 
 ## Configuration traps
@@ -595,9 +562,8 @@ nothing. A variant TOML written somewhere else must carry its inputs with it —
 `CLAUDE_TRAPS.md`, *Paths*.
 
 **toml11's `find_or<double>` silently returns the default when the node is an
-integer.** Paid for once. The original bug was that everything was read through
-`.as_floating()`, so `RMin = 0` threw instead of converting — and the obvious fix
-is worse than the bug. In toml11 4.4.0, `toml::find<double>` on an integer node
+integer.** Reading through `.as_floating()` throws on `RMin = 0` instead of
+converting, and the obvious fix is worse. In toml11 4.4.0, `toml::find<double>` on an integer node
 throws just the same, and `toml::find_or<double>(v, "RMin", 1.0)` **returns
 1.0**, because a failed conversion is indistinguishable from a missing key. That
 turns a loud failure into a silent wrong answer in the configuration, which is
@@ -613,39 +579,25 @@ has to be accepted before it can reach a message of its own, and "not
 implemented yet" is a better answer than "is not a key of `[source]`".
 
 That listing is also what turns a missing refusal into an accepted-and-ignored
-key. `readEitherProfile()` carried the refusal inline; `Type = "mhd"` requires
-`PPrimeFile` and `GGPrimeFile` and offers **no constant form**, so it reads them
-directly and never reached it. Measured against the built driver, the same key
-name gave two answers:
+key: `Type = "mhd"` requires `PPrimeFile` and `GGPrimeFile` and offers **no
+constant form**, so it reads them directly, and a refusal carried inline in
+the shared profile reader never reaches it — `PPrimeVariable` is then parsed,
+ignored, and the run goes on to open the text table. The refusal is
+`refuseReservedVariableKeys()`, a free function both paths call, taking a flag
+for whether a constant form exists so the advice at the end of the message is
+true either way; and `the_reserved_profile_keys_are_refused_on_every_source`
+asserts **the pairing** rather than the refusal, since a single-path test
+passes whichever path is missing it. **The same shape recurs wherever one
+source type reads a key directly and another goes through a shared helper** —
+`ConfineToPlasma` on `Type = "rotating"` is the other instance: a key that
+sets a flag no gate of `meq::NormalisedRotatingSource` consults parses and
+leaves the solve unconfined. `CLAUDE_FLOW.md`, *`ConfineToPlasma` reaches the
+rotating source*.
 
-| | `PPrimeVariable = "Var0"` |
-|---|---|
-| `Type = "rotating"` | refused, naming the unwritten facility |
-| `Type = "mhd"` | **parsed, ignored, ran on to open the text table** |
-
-**Nothing tested the reserved keys on either path**, which is how it survived.
-The refusal is now `refuseReservedVariableKeys()`, a free function both paths
-call, taking a flag for whether a constant form exists so the advice at the end
-of the message is true either way; and
-`the_reserved_profile_keys_are_refused_on_every_source` asserts **the pairing**
-rather than the refusal, since a single-path test would have passed throughout.
-**Recorded because the same shape can recur** wherever one source type reads a
-key directly and another goes through a shared helper. **And it recurred**, in
-the same pair of source types: `ConfineToPlasma` was accepted for
-`Type = "rotating"`, set its flag, and was consulted by none of
-`meq::NormalisedRotatingSource`'s gates, so the key parsed and the solve was
-unconfined — with XP-1's element-level fill running anyway, since that reads
-`plasmaSupport()`. `CLAUDE_FLOW.md`, *`ConfineToPlasma` reaches the rotating
-source*.
-
-**And `ConfigError::what()` carried a `MEQ: ` banner while `src/meq/Run.cpp`
-prefixes every line with the same thing**, so every configuration error read
-`MEQ: MEQ: configuration error in …`. It is not new — it was `meq: meq:` for
-months and nobody read it at that size; the rename to `MEQ` is what made it
-visible. The banner is the caller's now. Every other exception MEQ throws
-identifies itself by a namespace-qualified function name —
-`meq::SplineProfile::fromFile` and its kind — so `ConfigError` was the odd one
-out rather than the model.
+**`ConfigError::what()` carries no `MEQ: ` banner**, because `src/meq/Run.cpp`
+prefixes every line with it; the banner is the caller's. Every exception MEQ
+throws identifies itself by a namespace-qualified function name —
+`meq::SplineProfile::fromFile` and its kind.
 
 **A `switch` OVER AN ENUM WITH NO `default`, AFTER A VARIABLE IS ALREADY
 INITIALISED, SILENTLY KEEPS THE INITIALISER — AND `-Wswitch` DID NOT CATCH IT.**
@@ -653,13 +605,11 @@ INITIALISED, SILENTLY KEEPS THE INITIALISER — AND `-Wswitch` DID NOT CATCH IT.
 over `config->getSolver().traceSolver` with one case per choice and no
 `default`. Add a `TraceSolverType` and forget the case, and every run naming it
 **runs UMFPack instead**, converging normally to the right answer with no
-diagnostic anywhere. Measured, with a fourth choice since removed: a run naming
-it before its case existed clocked 5.621 s against UMFPack's 5.547 s and
-PARDISO's 3.006 s, and **the wall time was the only tell**.
+diagnostic anywhere: **the wall time is the only tell**.
 
 `CMakeLists.txt:556` sets `-Wall -Wextra`, the subject is a scoped enum
 (`Config.hpp:1136`), and the switch has no `default` — so `-Wswitch` should
 warn and, tested directly with the case removed and a forced recompile, **it
-does not**. Why is not established. Until it is, **a new enum value needs its
+does not**. Why is not established (open). Until it is, **a new enum value needs its
 switches found by hand**, and the same shape exists wherever a driver maps a
 `Config` enum onto a library one. → **[M-179](MEASUREMENTS.md#m-179)**.

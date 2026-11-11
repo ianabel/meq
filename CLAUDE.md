@@ -28,19 +28,24 @@ companion, **read when working on that subject and not before**:
 | **`CLAUDE_DEVICE.md`** | running under an `mfem::Device` — every defect found, the instruments, residency, cuDSS, the threaded-assembly promise, the integrator inventory and the batched routes, and **single precision** |
 | **`CLAUDE_MFEM.md`** | which MFEM MEQ links and how it is configured, `meq-integration` and how to refresh it, `../../mfem-hdg-dev` and what is open upstream, the old-to-new HDG API mapping, and MFEM's API traps |
 | **`CLAUDE_TRAPS.md`** | the long form of the *Traps* checklist below — build, provenance, code hygiene, shell tooling, and reading a red test |
-| **`CLAUDE_DECLINED.md`** | what was considered and decided against, with its measurement. **Read it before proposing a route**, since most obvious ones are in it |
+| **`CLAUDE_DECLINED.md`** | every route considered and not taken, one line each with its reason. **Read it before proposing a route**, since most obvious ones are in it |
 
-**THREE RULES APPLY IN EVERY ONE OF THESE FILES.**
+**TWO RULES APPLY IN EVERY ONE OF THESE FILES.**
 
 * **`MEASUREMENTS.md` holds the published tables** under stable anchors, and a
   `→ **[M-nn](MEASUREMENTS.md#m-nn)**` line stands wherever one is cited.
   **Do not renumber the anchors.** The argument a table supports stays in the
-  companion; the digits live there. Reference tables — output formats, stages,
-  MFEM options, the branch list, the fixture ladder — stay inline.
-* **A hypothesis that was MEASURED AND FALSIFIED stays**, because recording it
-  is what stops it being re-derived.
-* **The history of the files does not.** Present tense; no "used to", no
-  "an earlier version", no dated "now fixed".
+  companion; the digits live there. A table stays only while something current
+  needs it — a test's bound or floor, a deliberate red, an open item in `TODO`
+  or a plan, a figure quoted as the present state, a tool that computes against
+  it — and a deleted table leaves a gap in the numbering. Reference tables —
+  output formats, stages, MFEM options, the branch list, the fixture ladder —
+  stay inline.
+* **No history.** A file says what is, what is open and what the rule is, in
+  the present tense: no "used to", no "an earlier version", no dated "now
+  fixed", no superseded figure beside the current one, and no section that
+  exists to say a plan was wrong. A declined route gets one line in
+  `CLAUDE_DECLINED.md`; a falsified hypothesis is not recorded.
 
 The split is by subject and not by size, so a claim touching two companions is
 written in the one that owns the subject and cross-referenced from the other.
@@ -90,13 +95,11 @@ run), the bordered retry rung that is MEQ's one branch control
 IS DRAWN ON PURPOSE.** `AssemblyMode` and `TraceSolver` cannot change the answer
 where both converge. **`Globalisation` is not exposed and must not
 be** (and there is no `NonlinearOrdering` to expose: NPC is the only
-ordering): three solve routes reached discrete solutions **9.4% apart** on an
-under-resolved mesh, which is exactly where an adaptive run starts
-(→ **[M-26](MEASUREMENTS.md#m-26)**; `CLAUDE_HDGGS.md`, *Should
-`PicardThenNewton` simply be the default?*). That is a dated measurement: its
-third route, condense-first, is not in MEQ, and its two NPC routes, plain and
-`PicardThenNewton`, read `max ψ_h` 1.0% apart; no test prints the comparison
-on the current Picard map (M-303). A key
+ordering): on an under-resolved mesh, which is exactly where an adaptive run
+starts, MEQ's two NPC routes, plain and `PicardThenNewton`, reach discrete
+solutions `max ψ_h` 1.0% apart (→ **[M-26](MEASUREMENTS.md#m-26)**; `CLAUDE_HDGGS.md`,
+*Should `PicardThenNewton` simply be the default?*). No test prints the
+comparison on the current Picard map (M-303). A key
 that silently changes which equilibrium is reported is not a performance key.
 
 **The device path reproduces the host.** Under `--device cuda` the production
@@ -108,8 +111,7 @@ kernel. The exceptions are host work on every arm. Meshing is one: the Device is
 its two hot loops, upstream's `MarkLevelSetSubdomain()` and `VertexConePath`, on
 MEQ's promise that the level set is reentrant (→ **[M-321](MEASUREMENTS.md#m-321)**).
 The warm start is the other: it threads under a Device where its loops cannot
-reach MFEM's memory manager (`meq::setupLoopMayThread()`,
-→ **[M-323](MEASUREMENTS.md#m-323)**). **Bit-identity with the host is a test instrument, not a device
+reach MFEM's memory manager (`meq::setupLoopMayThread()`). **Bit-identity with the host is a test instrument, not a device
 requirement**: parity is checked on printed digits. The driver's device defaults
 are deliberate — cuDSS as the trace solver, `AssemblyMode = "batched"` (a test
 that wants the bit-exact host loops names `"serial"`), threaded assembly refused
@@ -138,9 +140,9 @@ the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
 | solution inversion | IN-A to IN-P, **done** | `docs/flux_surfaces.rst`, `docs/surface_geometry.rst`, `CLAUDE_INVERSION.md` |
 | free boundary | FB-A to FB-7 done or answered, FB-6 met, XP-0 to XP-4 done — MEQ reproduces `freegs4e`'s diverted equilibrium | `docs/free_boundary.rst`, `CLAUDE_FB.md` |
 | rotating mirror | MR-0 to MR-5 and both midplane gauges done — every free-boundary mirror run reports the fraction of `∫|F|/R` its answer puts beyond `Γ` and warns above 1e-4, exactly zero on both shipped examples (M-310); MEQ solves geq's rotating mirror and agrees with it to geq's own resolution in either gauge (M-261 to M-263, M-278); `examples/mirror-rotating.toml` runs it through the driver (M-264) with the inner label `ψ_inner` at the limiting electrode, `[boundary.electrode]`, started like `ψ_bnd` at the starting state's flux at its point (so `PsiAxis` and `[source.axis]` are refused beside the box), adaptively under a judged estimator (M-279), on the card (M-280), and with no retry rung beside the box (M-277); `examples/mirror-three-species.toml` solves e, D and C⁶⁺ at `M = 6` in the midplane gauge (M-278), quadratic with `R₀` at 32 knots as border unknowns (M-283, M-284); `Gauge = "vacuum-midplane"` pins the potential on the vacuum's crossing, quadratic with an exact Jacobian (M-281), and the `.nc` carries the true-midplane densities (M-282). A box support defaults to `τ = 3/max(R, 0.1 m)` (`meq::MirrorStabilisation`, M-293): the three-species ceiling at constant `τ = 1` was the stabilisation's fold inside one element (M-291), and under the default 2e19 converges on level 0 in both midplane gauges and 5e19 in the midplane gauge, asserted; only the vacuum-midplane gauge has a fold of its own, near 4.16e19 (M-294). Under `--device` both gauges reproduce the host (M-318). Open: `TODO`, *The free-boundary mirror: what is still open* | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
-| element regions | ER-0 to ER-3 done — each element's material fractions, the material, circuit and permeability curve tables in the `.nc`, VTK cell data and the `node_material` grid mask, classified by the solver's own source predicate (M-266 to M-270) | `docs/output.rst`, `CLAUDE_DRIVER.md` |
-| conductors out of the mesh | CS-0 to CS-C done — `[conductors] Model` takes the coils out of the mesh as `ψ = ψ_c + ψ_p`, `ψ_c` exact, as rectangles or filaments, with the meshed coil the default and the split's cross-check (M-143 to M-151); on a machine the filament model reproduces `freegs4e`'s point-filament DIII-D below M-111's floor (M-154); `ψ_c` and `q_c` cached at the solver's own points (M-170). Open: a shipped MAST-U filament case (`TODO`) | `docs/conductors.rst`, `CLAUDE_FB.md` |
-| inverse solve | IV-0 to IV-6 done — coil currents are border unknowns, `[inverse]` runs through the driver and exits 4 on a best fit (M-250 to M-253) | `INVERSE-AND-RECONSTRUCTION-PLAN.md`, `CLAUDE_FB.md` |
+| element regions | ER-0 to ER-3 done — each element's material fractions, the material, circuit and permeability curve tables in the `.nc`, VTK cell data and the `node_material` grid mask, classified by the solver's own source predicate (M-267, M-270) | `docs/output.rst`, `CLAUDE_DRIVER.md` |
+| conductors out of the mesh | CS-0 to CS-C done — `[conductors] Model` takes the coils out of the mesh as `ψ = ψ_c + ψ_p`, `ψ_c` exact, as rectangles or filaments, with the meshed coil the default and the split's cross-check (M-143 to M-145, M-147 to M-150); on a machine the filament model reproduces `freegs4e`'s point-filament DIII-D below M-111's floor (M-154); `ψ_c` and `q_c` cached at the solver's own points. Open: a shipped MAST-U filament case (`TODO`) | `docs/conductors.rst`, `CLAUDE_FB.md` |
+| inverse solve | IV-0 to IV-6 done — coil currents are border unknowns, `[inverse]` runs through the driver and exits 4 on a best fit (M-250, M-252, M-253) | `INVERSE-AND-RECONSTRUCTION-PLAN.md`, `CLAUDE_FB.md` |
 
 Each stage ends at a **measured convergence rate**, not at "it runs".
 
@@ -267,9 +269,8 @@ tests/performance/newton-step-profile.sh build 5   # where a Newton step's time 
 
 **Periodically, and after anything touching threads, caches or pointers: the
 shipped examples under valgrind's memcheck**, through the driver as a user
-runs them — the suite runs harnesses, and the two defects this found first
-(an out-of-bounds read decided by allocation order, `c5a1ecd`; MFEM's
-unwritten inverse-transform point, `845fb36`) passed it for weeks. It wants
+runs them — the suite runs harnesses, and a defect decided by allocation
+order or by an unwritten MFEM output passes the suite and not memcheck. It wants
 an install with debug information, `install/valgrind`:
 
 ```sh
@@ -290,7 +291,7 @@ suppresses its own threading inside the OpenMP region (`CLAUDE_HDGGS.md`,
 `MFEM_DIR` defaults to `../../mfem/install` (the double CUDA install) from
 `source/` and reads the environment; `builds/double` and `builds/single` each
 take `-DMFEM_DIR=` their own install, as above. **Configure refuses an MFEM
-whose link line names two MKL threading layers** (M-370).
+whose link line names two MKL threading layers**.
 
 ### Coverage and CI
 
@@ -474,7 +475,7 @@ The checklist; the measurement and the story of each is in the file named.
 * **The suite's fixtures and bounds were measured at `τ = 1`**: no constant `τ`
   is best for both `ψ_h` and `q_h`, `τ = 0.3` breaks Newton across the
   non-linear suite, and from `τ = 10` `CriticalPointFinder` finds no zero of
-  `q_h`, so a user's `Tau = 10` loses the axis search (M-286). **A box support
+  `q_h`, so a user's `Tau = 10` loses the axis search. **A box support
   defaults to `τ = 3/max(R, 0.1 m)`, every other run to constant `τ = 1`**;
   beside a box a `Tau` with no `TauScaling` is refused, since it would be
   `τ₀` in m⁻¹ there and a constant in m⁻² elsewhere (M-294).
@@ -501,7 +502,7 @@ The checklist; the measurement and the story of each is in the file named.
   implementation of that constraint.
 * **A term added to an extrapolating evaluation must be defined wherever the
   extrapolation goes, or the evaluation must be able to refuse** — and which,
-  at a seam, is decided by parity (→ **[M-156](MEASUREMENTS.md#m-156)**).
+  at a seam, is decided by parity.
 
 **Shell tooling** (`CLAUDE_TRAPS.md`)
 
@@ -520,9 +521,8 @@ stands, and **100% green must mean there is no lurking defect.** So a defect
 gets a *failing* test naming it, whose message says what fixes it. The suite is
 expected to be red while a known defect stands.
 `thePostProcessedPotentialIsCorrectWhereTheJacobianVanishes` is the worked
-example: written to assert `ψ*` is a post-processing of `ψ_h` everywhere, red
-until MFEM fixed the reconstruction, then green on its own — which is what put
-the driver back on `ψ*`.
+example: it asserts `ψ*` is a post-processing of `ψ_h` everywhere, including
+where `∂F/∂ψ` vanishes, which is what the driver's use of `ψ*` rests on.
 
 **A wrong sign convention converges, at the right rate, to the wrong
 function.** Only a closed form catches it, which is why stage 3 is pinned to
@@ -546,11 +546,11 @@ on.**
 
 **WHEN A CASE GOES RED** (`CLAUDE_TRAPS.md`, *Reading a red test*):
 
-* **Suspect the fixture before the solver.** Twice a long-red case was a fixture
+* **Suspect the fixture before the solver.** A long-red case is often a fixture
   missing something production has (coils and a prescribed current; calling
   `setPlasmaSupport()` on the wrapper). **A one-key experiment separates two
-  hypotheses only if everything else is where you think it is** — it took a
-  `2 × 2` cross both times (→ **[M-134](MEASUREMENTS.md#m-134)**,
+  hypotheses only if everything else is where you think it is**; a `2 × 2`
+  cross is what separates them (→ **[M-134](MEASUREMENTS.md#m-134)**,
   **[M-82](MEASUREMENTS.md#m-82)**).
 * **Check it is not a coin toss.** `MKL_NUM_THREADS` is a numerically neutral
   perturbation; apply it to **both** binaries before calling a red a regression
@@ -602,8 +602,8 @@ tests/       SourceTree.hpp (how a test names a source file), unit/ (Boost.Test)
 tools/       meqpaths.py (the layout, for every tool), plot_equilibrium.py (both NetCDF files; tools/README.md says which
              format goes with which reader), mesh/halfdisc.py (FB-6's gmsh
              geometry; --symmetric meshes z >= 0 and reflects it for
-             [solver] UpDownSymmetry, --symmetry-check asks it of any mesh,
-             M-127), and three independent-code benchmarks:
+             [solver] UpDownSymmetry, --symmetry-check asks it of any mesh),
+             and three independent-code benchmarks:
              freegs4e-benchmark/ (free boundary); desc-benchmark/ (DESC, fixed
              boundary, races examples/fixed-*.toml; profiles are labelled by
              toroidal flux, so each case is posed self-consistently UNTIMED

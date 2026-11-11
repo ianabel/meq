@@ -1297,9 +1297,8 @@ namespace meq
 			 *
 			 * `std::max` against the historical value is what keeps double bit-for-bit
 			 * what it was: 100 eps is 2.2e-14 there and eps^(1/3) is 6.1e-6, both
-			 * under the constants they are maxed with. **The fifth constant of this
-			 * kind MEQ has found in one day** -- see M-183 for the list and for why
-			 * the silent ones are worse than the loud ones.
+			 * under the constants they are maxed with. A silent one of these
+			 * is worse than a loud one.
 			 */
 			double tolerance =
 				std::max( 1.0e-13,

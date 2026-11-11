@@ -27,8 +27,7 @@
  * times slower than the same machine as filaments -- both of them reading
  * `psi_c` from the same file. `perf` on the WARM run put the gradient kernels
  * at 61% of what remained. A gradient is a different quantity and no `psi_c`
- * cache covers it; **[M-170](MEASUREMENTS.md#m-170)** has the numbers and the
- * lesson.
+ * cache covers it.
  *
  * **THE COST IS PER MESH, AND A COUPLED RUN PAYS IT PER SOLVE.** Driven from
  * MaNTA the profiles move and the machine does not: `p'` and `g g'` change,
