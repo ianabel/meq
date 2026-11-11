@@ -206,13 +206,12 @@ solves that CRAWL*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
-it), `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) and
-`DriverAcceptance`'s `theDriverSolvesForTheToroidalField` (`g²` 2.6e-6, 21ε,
-against 20ε) are the evaluation's own floor: the map's q is 1.5e-6 from
-double's.
+it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
+the evaluation's own floor: the map's q is 1.5e-6 from double's.
 `QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
-over nine `gg′` draws, 45ε at worst, and pass at the user-approved bound of
-`max( 1e-6, 50ε )` (→ **[M-413](MEASUREMENTS.md#m-413)**). `QDrivenConsistency`'s limited box
+over nine `gg′` draws, 45ε at worst, and `DriverAcceptance`'s
+`theDriverSolvesForTheToroidalField` reads 11ε to 21ε by the take; both pass
+at the user-approved single bound of 50ε (→ **[M-413](MEASUREMENTS.md#m-413)**). `QDrivenConsistency`'s limited box
 passes or exits 2 by the draw: its inner problem is two-valued, the axis a
 root of the discontinuous `q_h` and two elements' roots two equilibria
 (→ **[M-414](MEASUREMENTS.md#m-414)**). Located on the continuous pair

@@ -4938,12 +4938,14 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesForTheToroidalField )
 	 * own knots on its own mesh from g = 2.20 + 0.55 Psi, whose g^2 the knots'
 	 * cubic reproduces, so the closed form meets every row and only the loop's
 	 * convergence stands between it and the answer: 1e-7 in double, a tenth of
-	 * what MEQ owes, and 20 eps in single, twice the inner solve's own accuracy.
-	 * A loop that converged to the WRONG fixed point is what this case is for,
-	 * and it is O( 1 ) out.
+	 * what MEQ owes. In single the evaluation's own floor sets it: the map's q at
+	 * the closed form is 1.5e-6 from double's, and the recovered g^2 reads
+	 * 1.3e-6 to 2.6e-6 (11 to 21 eps) by the take, so the bound is the
+	 * user-approved 50 eps, as QDrivenScalePin's (M-413). A loop that converged
+	 * to the WRONG fixed point is what this case is for, and it is O( 1 ) out.
 	 */
 	double const bound = std::max( 1.0e-7,
-		20.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
+		50.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
 	BOOST_TEST( worst < bound,
 		"the loop did not recover the closed-form g its target was measured "
 		"from: worst relative error " << worst << " against " << bound << ". A loop "
