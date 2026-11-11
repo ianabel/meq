@@ -608,7 +608,11 @@ about 4 and is not enough. R5 on, the shipped rule is at 1.8e-15 or below at
 every `h`. The edge term is integrated on the surface rule of the same
 interface element. That makes it the derivative of the volume rule's
 integral as the interface moves, up to `ε`. CE-1's central difference is the
-check that this holds → **[M-CE-1](MEASUREMENTS.md#m-ce-1)**.
+check that this holds → **[M-CE-1](MEASUREMENTS.md#m-ce-1)**. At R5's
+`1e-12` the difference `∂ε/∂u` is visible on one element: 7e-10 of `‖J‖` at
+`k = 3`, against 3e-11 with R5 at `64 ε`, which costs twice the points. Either
+is far below what Newton's order can see; the shipped tolerance is `1e-12`,
+and `64 ε` is the user's to choose.
 
 ### 4.3 Robustness
 
@@ -639,8 +643,9 @@ CE-1 (→ **[M-CE-1](MEASUREMENTS.md#m-ce-1)**):
   where the interface element does not resolve the cut: 3.1 refinements and
   1016 points per cut element at `h/r = 0.42`, 1.6 and 612 at 0.21, 0.6 and
   315 at 0.10, 0.2 and 188 at 0.05.
-* **So a cut element costs 5 to 40 uncut ones in the source leg**, falling
-  with `h`, and its rule takes 8 to 53 µs to build.
+* **So a cut element costs 8 to 28 uncut ones in the source leg**, falling
+  with `h`, and its rule takes 9 to 47 µs to build. On CE-1's fixture, with
+  6 to 12% of elements cut, the source leg is 1.4× to 4.3× the fixed rule's.
 * **Cut elements are a few per cent of a mesh**: 3% at `n = 64` on the
   disc, falling as `h`. The source leg is 23–48% of a step
   (→ **[M-80](MEASUREMENTS.md#m-80)**).
@@ -853,7 +858,7 @@ per component (§3).
 | | | acceptance |
 |---|---|---|
 | **CE-0** | **The rule.** `meq::CutRule`, MFEM-free, with its unit suite | Exact integration of polynomials up to the rule's order on every configuration R1–R5 builds: a one-signed element, a single cut, a vertex cut, a tangency, a closed curve, a pocket. Area and perimeter of a disc converging at the interface element's order and **reaching the floor at the shipped `m`**. **The slide test**: a disc slid through vertices and tangencies at `2^n` positions; the largest step between neighbouring positions falls as the sampling refines. That is the discriminator between a jump and a slope (`CLAUDE_FB.md`, *At `j = 0`*). The certificate never misclassifies a closed curve. Cost per cut element. The same suite in single, at `eps`-scaled tolerances |
-| **CE-1** | **The cut source and the edge Jacobian**, serial route, one element and assembled, at `j = 0, 1, 2` | The assembled Jacobian, edge term included, against a central difference of the assembled residual. **At `j = 0` this is the test**, and it reaches the existing check's floor, about `4e-11` relative. The edge term **switched off** fails it at `j = 0` by `O( 1 )`: the control that says the check can see it. At `j ≥ 1` the edge term is zero, so the Jacobian with it is the Jacobian without it to the bit, and on every element the certificate calls uncut the residual and Jacobian are today's to the bit. The cut source against the fixed rule's in assembly time. The switch refused under a Device |
+| **CE-1** | **The cut source and the edge Jacobian**, serial route, one element and assembled, at `j = 0, 1, 2` | The element's and the assembled Jacobian, edge term included, against a central difference of the residual. **At `j = 0` this is the test**, and it reaches the floor: on one element, Richardson-extrapolated, the existing check's 4e-11 of `‖J‖` at `k = 1, 2` and `j ≥ 1`, and R5's `∂ε/∂u` at `k = 3` (7e-10, §4.2); assembled, the fixture's own floor, the element-local solves' round-off over the step, read on the fixed rule at `j = 1`. The edge term **switched off** fails it at `j = 0`: by `O( 1 )` on the element, and by 2.5e-04 against a floor of 5e-10 assembled, where the source is a small part of the operator. That is the control that says the check can see it. At `j ≥ 1` the edge term is zero, so the Jacobian with it is the Jacobian without it to the bit, and on every element the certificate calls uncut the residual and Jacobian are today's to the bit. The cut source against the fixed rule's in assembly time. The switch refused under a Device |
 | **CE-2** | **`PlasmaEdgeConvergence` with a live support**, `MovingPlasmaEdge` and `PlasmaEdge` | At `j = 0`: Newton converges from the exact solution and from cold, at `k = 1, 2, 3` and `n = 8 … 64`. The three-way failure case inverted. Newton's observed order 2 on the field block at `j = 0` and **at `j = 1`, where the fixed rule reads 1.7–1.8**. Rates at `j = 0, 1, 2` against M-09's best-approximation row under the two-tier rule: `ψ_h` at `min( k+1, j+2.5 )`, red with a message if it stays at `j+1.5`. `q_h` at `min( k+1, j+1.5 )`; `ψ*` at `min( k+2, j+2.5 )`. Newton counts printed against `n`, which says whether they are flat. Every plasma consumer of §5.1 checked to read the cut rule, by a `j = 0` delivered current against its closed form |
 | **CE-3** | **The bordered columns.** The `ψ_b` column's and the current row's edge parts; the q-driven rows'; the X-point split and its two columns; the graded X-point surface rule; the conductor interpolant `I_r ψ_c` | Each against a central difference of the bordered residual at `j = 0` (`BorderJacobian`'s pattern), with an edge-off control. M-422 re-measured on a solved diverted state: the X-point element's entries, the cancellation's digits, the graded rule's convergence. The X-point columns' share of the step, which decides whether they are assembled. `I_r ψ_c` against the exact `ψ_c` at the rule's points, at the `r` that reaches the floor. `HighBetaConvergence` and the FB-1 cases unchanged to every printed digit, since they have no cut |
 | **CE-4** | **The semismooth maxima.** The limiter contact's tie rule; limited against diverted as a max, with the configuration accepting both keys; the axis maximum as a candidate | A limiter case and a diverted case each solved with both bounding borders present, reaching the single-border answer to the printed digit. A configuration swept across the switch (a coil current ramped) staying one solve, with the branch flip counted. **The axis maximum against the located axis** on `HighBetaConvergence`, `XPointBorder`, `QDrivenConsistency`'s box and the machine fixtures: `ψ_ax` apart, at what order under refinement, Newton counts. Its hazards each a case: a conductor O-point excluded, and the `R = 0` layer on FB-A's half-disc |

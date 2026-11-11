@@ -20204,3 +20204,56 @@ configuration can be a jump larger than twice that.
 The depth cap at an exact tangency (`r = 0.3125` tangent to `y = 0` at
 `x = ½`): 214, 358 and 502 leaves at caps 8, 16 and 24 in double, 18 leaves
 a level; 28, 58 and 76 at 3, 6 and 9 in single.
+
+### M-CE-1
+
+**THE CUT SOURCE'S JACOBIAN IS THE DERIVATIVE OF ITS RESIDUAL AT `j = 0`,
+EDGE TERM INCLUDED, AND THE CHECK SEES THE EDGE TERM.** `CutSourceJacobian`,
+double. `NormalisedMHDSource` with `p′ = 0.8 Ψ^j`, `g g′ = 0.5 Ψ^j`,
+`μ₀ = 1`, `ψ_a = 1`, `ψ_b = 0`, confined; the state a tilted, off-centre bump
+whose level `ψ = 0` is a closed curve of radius about 0.3 in the box
+`[0.5, 1.5] × [−0.5, 0.5]`, `n = 8`.
+
+One element at a time, `SourceIntegrator::AssembleElementGrad()` against a
+Richardson-extrapolated central difference of `AssembleElementVector()`
+(steps 1e-4 and 2e-4), worst over three directions on every cut element,
+relative to `‖J‖_F`; and the same with the edge term off:
+
+| | `k = 1` | 2 | 3 | edge term off, `k = 1, 2, 3` |
+|---|---|---|---|---|
+| cut elements | 30 | 31 | 31 | |
+| `j = 0` | 7.6e-12 | 5.4e-11 | 6.8e-10 | 0.95, 0.81, 0.61 |
+| `j = 0`, R5 at `1e-14` | 7.6e-12 | 2.9e-11 | 3.1e-11 | |
+| `j = 1` | 3.4e-12 | 8.1e-12 | 8.0e-12 | identical to the bit |
+| `j = 2` | 2.0e-12 | 4.7e-12 | 6.6e-12 | identical to the bit |
+
+A plain central difference at 1e-5 reads 4e-09 per direction at `j = 0`, and
+that is its truncation: 3.7e-05 at a step of 1e-3 and 3.7e-07 at 1e-4. On every
+element the certificate calls uncut, at every `j`, the residual and the
+Jacobian are the fixed rule's to the bit.
+
+Assembled, `k = 2`: the reduced operator's Jacobian against a central
+difference of the reduced residual, the first of four directions (at the
+check's step the worst of the four is 6.4e-10, on or off), and the edge term
+off the worst of four:
+
+| | step 1e-3 | 1e-4 | 1e-5 (the check's) | 1e-6 | 1e-7 |
+|---|---|---|---|---|---|
+| `j = 0`, cut rule on | 3.9e-11 | 6.2e-11 | 5.2e-10 | 6.0e-09 | 5.5e-08 |
+| `j = 1`, cut rule on | 5.7e-12 | 6.2e-11 | 5.2e-10 | 6.0e-09 | 5.5e-08 |
+| `j = 1`, cut rule off | 5.6e-12 | 6.2e-11 | 5.2e-10 | 5.9e-09 | |
+| `j = 0`, edge term off | 2.5e-04 | 2.5e-04 | 2.5e-04 | 2.5e-04 | 2.5e-04 |
+
+Below a step of 1e-3 the assembled difference is the element-local solves'
+round-off over the step, with the rule on or off alike. At `j ≥ 1` the
+Jacobian with the edge term is the Jacobian without it, to the bit.
+
+The source's residual and Jacobian over every element, the cut rule on
+against off, `j = 0`, five sweeps averaged, on a loaded machine:
+
+| `k` | `n` | elements | cut | fixed rule (ms) | cut rule (ms) | ratio | a cut element, in uncut ones |
+|---|---|---|---|---|---|---|---|
+| 2 | 16 | 512 | 62 | 6.9 | 29.2 | 4.26 | 27.9 |
+| 2 | 32 | 2048 | 124 | 31.4 | 51.4 | 1.64 | 11.5 |
+| 3 | 16 | 512 | 62 | 17.1 | 49.5 | 2.90 | 16.7 |
+| 3 | 32 | 2048 | 124 | 65.1 | 93.6 | 1.44 | 8.2 |
