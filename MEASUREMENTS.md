@@ -20227,6 +20227,11 @@ relative to `‖J‖_F`; and the same with the edge term off:
 | `j = 1` | 3.4e-12 | 8.1e-12 | 8.0e-12 | identical to the bit |
 | `j = 2` | 2.0e-12 | 4.7e-12 | 6.6e-12 | identical to the bit |
 
+In single the Richardson step is 9.3e-03 (`ε^{1/4}/2`, the measured best
+between 2.5e-03 and 4e-02): `j = 0` reads 6.8e-05, 1.1e-04 and 1.4e-04 at
+`k = 1, 2, 3`, R5's single tolerance (`64 ε`) moving with the interface;
+`j ≥ 1` 1.1e-05 to 1.9e-05; the edge term off as in double.
+
 A plain central difference at 1e-5 reads 4e-09 per direction at `j = 0`, and
 that is its truncation: 3.7e-05 at a step of 1e-3 and 3.7e-07 at 1e-4. On every
 element the certificate calls uncut, at every `j`, the residual and the
@@ -20246,13 +20251,19 @@ and the edge term off the worst of four:
 | `j = 1`, cut rule off | 5.7e-12 | 6.2e-11 | 5.2e-10 | 6.0e-09 | 5.5e-08 |
 | `j = 0`, edge term off | 5.5e-03 | 5.5e-03 | 5.5e-03 | 5.5e-03 | 5.5e-03 |
 
+In single, at the shared step 4.9e-03, this fixture's element-local solves
+stall at round-off and the fixed rule's own floor at `j = 1` is 8.6e-04, above
+a plain difference's tolerance (2.4e-04); the cut rule reads 8.5e-04 at every
+`j`, and the edge term off 5.6e-03.
+
 Below a step of 1e-4 the assembled difference is the element-local solves'
 round-off over the step, with the rule on or off alike; above it, the
 truncation, larger at `j = 0` where the edge moves. At `j ≥ 1` the
 Jacobian with the edge term is the Jacobian without it, to the bit.
 
 The source's residual and Jacobian over every element, the cut rule on
-against off, `j = 0`, five sweeps averaged, on a loaded machine:
+against off, `j = 0`, five sweeps averaged, double, on a loaded machine (single,
+where R5's tolerance is `64 ε` and refines little, reads 1.1× to 1.7×):
 
 | `k` | `n` | elements | cut | fixed rule (ms) | cut rule (ms) | ratio | a cut element, in uncut ones |
 |---|---|---|---|---|---|---|---|
