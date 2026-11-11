@@ -20232,20 +20232,23 @@ that is its truncation: 3.7e-05 at a step of 1e-3 and 3.7e-07 at 1e-4. On every
 element the certificate calls uncut, at every `j`, the residual and the
 Jacobian are the fixed rule's to the bit.
 
-Assembled, `k = 2`: the reduced operator's Jacobian against a central
-difference of the reduced residual, the first of four directions (at the
-check's step the worst of the four is 6.4e-10, on or off), and the edge term
-off the worst of four:
+Assembled, `k = 2`, the source's amplitude 25 times the element check's so
+that `F` is about the bump's own `−Δ*ψ`: the reduced operator's Jacobian
+against a central difference of the reduced residual, the first of four
+directions (at the check's step the worst of the four is 6.5e-10, on or off),
+and the edge term off the worst of four:
 
 | | step 1e-3 | 1e-4 | 1e-5 (the check's) | 1e-6 | 1e-7 |
 |---|---|---|---|---|---|
-| `j = 0`, cut rule on | 3.9e-11 | 6.2e-11 | 5.2e-10 | 6.0e-09 | 5.5e-08 |
-| `j = 1`, cut rule on | 5.7e-12 | 6.2e-11 | 5.2e-10 | 6.0e-09 | 5.5e-08 |
-| `j = 1`, cut rule off | 5.6e-12 | 6.2e-11 | 5.2e-10 | 5.9e-09 | |
-| `j = 0`, edge term off | 2.5e-04 | 2.5e-04 | 2.5e-04 | 2.5e-04 | 2.5e-04 |
+| `j = 0`, cut rule on | 4.1e-09 | 7.4e-11 | 5.2e-10 | 5.9e-09 | 5.5e-08 |
+| `j = 1`, cut rule on | 2.0e-11 | 6.2e-11 | 5.2e-10 | 6.0e-09 | 5.5e-08 |
+| `j = 2`, cut rule on | 6.7e-12 | 6.2e-11 | 5.3e-10 | 6.0e-09 | 5.5e-08 |
+| `j = 1`, cut rule off | 5.7e-12 | 6.2e-11 | 5.2e-10 | 6.0e-09 | 5.5e-08 |
+| `j = 0`, edge term off | 5.5e-03 | 5.5e-03 | 5.5e-03 | 5.5e-03 | 5.5e-03 |
 
-Below a step of 1e-3 the assembled difference is the element-local solves'
-round-off over the step, with the rule on or off alike. At `j ≥ 1` the
+Below a step of 1e-4 the assembled difference is the element-local solves'
+round-off over the step, with the rule on or off alike; above it, the
+truncation, larger at `j = 0` where the edge moves. At `j ≥ 1` the
 Jacobian with the edge term is the Jacobian without it, to the bit.
 
 The source's residual and Jacobian over every element, the cut rule on

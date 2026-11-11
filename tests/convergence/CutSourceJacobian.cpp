@@ -77,12 +77,16 @@ namespace
 			int power;
 	};
 
-	/// A confined normalised source with p' = 0.8 Psi^j and g g' = 0.5 Psi^j,
+	/// A confined normalised source with p' = 0.8 a Psi^j and g g' = 0.5 a Psi^j,
 	/// mu0 = 1 so the pressure term is not negligible, psi_ax = 1, psi_b = 0.
-	std::shared_ptr< meq::NormalisedMHDSource > makeSource( int j )
+	/// The assembled check takes a = 25, which puts F at about the bump's own
+	/// -Delta*, so that the source is as much of the operator as it is in an
+	/// equilibrium.
+	std::shared_ptr< meq::NormalisedMHDSource > makeSource( int j, double amplitude = 1.0 )
 	{
 		auto source = std::make_shared< meq::NormalisedMHDSource >(
-			std::make_shared< PowerProfile >( 0.8, j ), std::make_shared< PowerProfile >( 0.5, j ), 1.0, 1.0 );
+			std::make_shared< PowerProfile >( 0.8*amplitude, j ), std::make_shared< PowerProfile >( 0.5*amplitude, j ),
+			1.0, 1.0 );
 		source->setNormalisation( 1.0, 0.0 );
 		source->setPlasmaSupport( true );
 		return source;
@@ -253,7 +257,7 @@ namespace
 	AssembledCheck checkAssembled( int j, int k, int n, bool cut = true )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
-		auto const source = makeSource( j );
+		auto const source = makeSource( j, 25.0 );
 		mfem::FunctionCoefficient state( []( mfem::Vector const &x ) { return bump( x( 0 ), x( 1 ) ); } );
 
 		meq::GradShafranovSolver solver( mesh, k );
@@ -317,7 +321,7 @@ namespace
 				jacobian.Mult( d[ static_cast< std::size_t >( trial ) ], applied );
 				mfem::Vector error( differences[ static_cast< std::size_t >( trial ) ] );
 				error -= applied;
-				check.worstEdgeOff = std::max( check.worstEdgeOff, error.Norml2()/applied.Norml2() );
+				check.worstEdgeOff = std::max( check.worstEdgeOff, static_cast< double >( error.Norml2()/applied.Norml2() ) );
 			}
 		}
 		solver.setCutPlasmaEdge( cut, 1.0 );
@@ -384,25 +388,25 @@ BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 /// same with the rule on or off: it is read here on the fixed rule at j = 1,
 /// where the residual is C^1 and the fixed rule's Jacobian is its exact
 /// derivative, and the cut rule is held to it at every j. A wrong edge term
-/// is far above it: the source is a small part of this operator, and
-/// leaving the edge term out entirely moves the check by 2.5e-04 against a
-/// floor of 5e-10 (M-CE-1).
+/// is far above it: leaving it out entirely moves the check by 5.5e-03
+/// against a floor of 6e-10 (M-CE-1).
 BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeOfTheAssembledResidual )
 {
 	double const tolerance = meq::tests::jacobianDifferenceTolerance( 1.0e-8 );
 	double const floor = checkAssembled( 1, 2, 8, false ).worst;
 	std::printf( "  the fixture's floor, the fixed rule at j = 1: %.3e\n", floor );
 	BOOST_TEST( floor < tolerance );
+	double const bound = std::min( tolerance, 3.0*floor );
 	for ( int j : { 0, 1, 2 } )
 	{
 		AssembledCheck const check = checkAssembled( j, 2, 8 );
-		BOOST_TEST( check.worst < std::min( tolerance, 3.0*floor ),
+		BOOST_TEST( check.worst < bound,
 		            jName( j ) << ": the assembled Jacobian differs from a central difference of the "
 		            "assembled residual by " << check.worst << " relative, against the fixture's floor "
 		            << floor );
 		if ( j == 0 )
-			BOOST_TEST( check.worstEdgeOff > 1.0e3*floor,
-			            "with the edge term off the assembled check is within a thousand floors, at "
+			BOOST_TEST( check.worstEdgeOff > 100.0*bound,
+			            "with the edge term off the assembled check is within a hundred of its bound, at "
 			            << check.worstEdgeOff );
 		else
 			BOOST_TEST( check.edgeTermNothing,
