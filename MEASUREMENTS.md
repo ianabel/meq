@@ -27788,3 +27788,34 @@ the shipped cap of 4 that is all of them. machine-a-testtokamak and its shaped t
 the first attempt (the CRAWLED warning prints) and finish on the retry rung
 (M-SM-2). machine-d-tcv-shaped's first attempt crawls 45 steps on both and its
 retry sweeps are 209, 3, 2 on both.
+
+### M-SM-4
+
+**THE SUITES AND THE DEVICE ARMS ON THE HELD MEMBERSHIP.** Branch
+`support-mask` at `80f95f0`'s code; `builds/support-mask` (double, CPU) and
+`builds/support-mask-cuda` (single, CUDA); `OMP_NUM_THREADS=4 ctest -j3`.
+
+| suite | reds |
+|---|---|
+| double, 167 tests | PlasmaEdgeConvergence; AnisotropicMirror `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`; DriverAcceptance `theColdStartFindsTheAxisWithoutTheRetryRung`, `theDriverSolvesACoilSubtractedMachine` |
+| single, 165 tests | ExtractionContinuity; PlasmaEdgeConvergence; SafetyFactorSolver and SafetyFactorSolverDevice_cuda; QDrivenCurvedBoundary; QDrivenConsistency `theDeliveredFieldConvergesOnALimitedBox`; AnisotropicMirror; DriverAcceptance `aWarmAdaptiveCycleConvergesOnTheNewtonRung`, `theDriverSolvesForTheToroidalField`, `theProfileScaleCrossesEachAdaptiveCycle`, `theRetryRungClosesAStalledFirstAttempt`, and the same two as double |
+
+XPointBorder and XPointOuter are green in both. `theXPointMeritWeightChangesTheWorkAndNotTheAnswer`
+takes 13, 13, 10 and 11 bootstrap iterations at weights 0.25, 0.5, 2 and 4 in
+double and 12, 12, 9, 9 in single, none skipped.
+
+`DeviceParity`, psi_ax and Newton steps as printed:
+
+| case | double cpu | double debug | single cpu | single debug | single cuda |
+|---|---|---|---|---|---|
+| mhd-rectangle | -, 5 | -, 5 | -, 4 | -, 4 | -, 4 |
+| machine-f-diiid | 3.759850e-01, 2 | 3.759850e-01, 2 | 3.759855e-01, 1 | 3.759853e-01, 1 | 3.759851e-01, 1 |
+| diverted-tokamak (moving support) | 8.486305e-02, 24 | skipped | 8.486277e-02, 23 | skipped | 8.486283e-02, 23 |
+| flux-surfaces | -, 1 | -, 1 | -, 2 | -, 2 | -, 2 |
+| q-driven | 3.457581e-01, 0, 6/7 | 3.457581e-01, 0, 6/7 | 3.457580e-01, 0, 5/6 | 3.457580e-01, 0, 5/6 | 3.457581e-01, 0, 5/6 |
+
+Through the driver on the double build, `--device cpu` and `--device debug`
+(`OMP_NUM_THREADS=1`) print the same psi_ax, psi_bnd, X-point and sweeps on
+machine-f-diiid (7, 3, 2, 2) and diverted-tokamak-xpoint (13, 3, 2); their
+`.nc` coefficients differ in the last bits, as main's do on
+diverted-tokamak-xpoint between the same two arms.
