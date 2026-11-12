@@ -209,13 +209,7 @@ even, read as a tail order of 6.84 once the adaptive axis row lands its last
 step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
 solves that CRAWL*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
-(→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
-`CutSourceJacobian`'s `theCutElementsJacobianIsTheDerivativeOfItsResidual`
-at `j = 0`, 1.3 to 4.9 times the instrument's floor on the uncut elements:
-the Richardson difference's `step⁴` truncation at single's step, which double
-reads alike there, and at half the step the rule's `real_t` geometry
-(→ **[M-429](MEASUREMENTS.md#m-429)**, **[M-CE-3a](MEASUREMENTS.md#m-ce-3a)**,
-EDGE-NEWTON-PLAN.md CE-1).
+(→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
 it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
 the evaluation's own floor: the map's q is 1.5e-6 from double's.

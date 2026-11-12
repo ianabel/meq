@@ -1146,8 +1146,8 @@ the cut source with its edge Jacobian on `SourceIntegrator`
 (`GradShafranovSolver::setCutPlasmaEdge()`, CE-1, off by default), and the
 solve (CE-2) are in the library. The Jacobian is checked against a central
 difference at `j = 0` (→ **[M-425](MEASUREMENTS.md#m-425)**,
-**[M-429](MEASUREMENTS.md#m-429)**), red in single, where the difference's
-truncation at single's step is above the instrument's floor
+**[M-429](MEASUREMENTS.md#m-429)**), in single to a floor that includes the
+difference's own truncation at single's step
 (→ **[M-CE-3a](MEASUREMENTS.md#m-ce-3a)**). A solve on the cut rule runs the
 bordered loop whatever its borders, with its linearisation chosen per step by
 a `meq::LinearisationPolicy`, and **at `j = 0` it converges** on

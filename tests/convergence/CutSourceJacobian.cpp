@@ -136,6 +136,7 @@ namespace
 		double worstEdgeOff = 0.0;   ///< the same with theta_Gamma = 0, at the element with most
 		double worstFixed = 0.0;     ///< the same check on the fixed rule, on the same elements
 		double worstUncut = 0.0;     ///< the same check on the fixed rule, on the uncut elements
+		double worstTruncation = 0.0; ///< the Richardson difference's own truncation on the cut elements
 		bool uncutIdentical = true;  ///< cut on against off on uncut elements, residual and Jacobian
 		bool edgeTermNothing = true; ///< J with theta_Gamma = 1 against 0, bit for bit
 	};
@@ -260,6 +261,24 @@ namespace
 				mfem::Vector derivative( fine );
 				derivative *= 4.0/3.0;
 				derivative.Add( -1.0/3.0, coarse );
+
+				/*
+				 * THE DIFFERENCE'S OWN TRUNCATION, measured here: the same
+				 * Richardson combination at half the step, ( 4 D( h/2 ) - D( h ) )/3,
+				 * whose remainder is a sixteenth of this one's, so the two differ
+				 * by 15/16 of the remainder at h. It reads no Jacobian, so it
+				 * cannot absorb a wrong one; the edge-off control below is held
+				 * to ten times the bound it sets.
+				 */
+				{
+					mfem::Vector half;
+					difference( cut, el, tr, elfun, d, 0.5*step, half );
+					half *= 4.0/3.0;
+					half.Add( -1.0/3.0, fine );
+					half -= derivative;
+					check.worstTruncation = std::max( check.worstTruncation,
+					                                  16.0/15.0*static_cast< double >( half.Norml2() )/jac.FNorm() );
+				}
 
 				mfem::Vector applied( el.GetDof() ), appliedNoEdge( el.GetDof() );
 				jac.Mult( d, applied );
@@ -479,6 +498,18 @@ namespace
 /// 9.3e-03 (eps^(1/4)/2), a plain difference's fixed tolerance (2.4e-04) is
 /// not what the instrument resolves there (M-425), and the fixed rule on the
 /// CUT elements is not a floor: its points cross the edge within the step.
+///
+/// AND THE FLOOR IN SINGLE INCLUDES THE DIFFERENCE'S OWN TRUNCATION ON THE CUT
+/// ELEMENTS, BY THE USER'S DECISION: the bound is the larger of the uncut
+/// elements' floor and the Richardson remainder measured in this run on the
+/// same cut elements and directions (checkElements(), from the same
+/// combination at the step and at half of it). The reason: at j = 0 the cut
+/// element's residual moves with its edge, so the remainder at single's step
+/// is above the uncut floor, and double at the same step reads the same
+/// numbers -- 6.9e-05, 5.4e-05 and 3.6e-05 against single's 6.5e-05, 5.8e-05
+/// and 4.6e-05 (M-CE-3a). The step is the shipped one and the rule's geometry
+/// is untouched. The estimate reads no Jacobian, so it cannot hide a wrong
+/// one, and the edge-off control is held to ten times this bound.
 BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 {
 	bool const single = sizeof( mfem::real_t ) != sizeof( double );
@@ -489,20 +520,22 @@ BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 		for ( int j : { 0, 1, 2 } )
 			checks[ j ] = checkElements( j, k, 8 );
 		double const floor = std::max( checks[ 1 ].worstUncut, checks[ 2 ].worstUncut );
-		double const bound = single ? floor : tolerance;
 		std::printf( "  k = %d: the instrument's floor, the fixed rule on the uncut elements at j = 1, 2: %.3e, "
-		             "%.3e; the bound %.3e\n", k, checks[ 1 ].worstUncut, checks[ 2 ].worstUncut, bound );
+		             "%.3e\n", k, checks[ 1 ].worstUncut, checks[ 2 ].worstUncut );
 		for ( int j : { 0, 1, 2 } )
 		{
 			ElementCheck const &check = checks[ j ];
-			std::printf( "  %s, k = %d: %d cut elements, worst %.3e, edge term off %.3e, fixed rule on them %.3e\n",
-			             jName( j ), k, check.cutElements, check.worst, check.worstEdgeOff, check.worstFixed );
+			double const bound = single ? std::max( floor, check.worstTruncation ) : tolerance;
+			std::printf( "  %s, k = %d: %d cut elements, worst %.3e, edge term off %.3e, fixed rule on them %.3e; "
+			             "the difference's truncation %.3e, the bound %.3e\n", jName( j ), k, check.cutElements,
+			             check.worst, check.worstEdgeOff, check.worstFixed, check.worstTruncation, bound );
 			std::fflush( stdout );
 			BOOST_TEST( check.cutElements > 10, "the bump's edge cuts too few elements to test anything" );
 			BOOST_TEST( check.worst < bound,
 			            jName( j ) << ", k = " << k << ": the cut element's Jacobian differs from a central "
 			            "difference of its residual by " << check.worst << " relative, against "
-			            << ( single ? "the instrument's floor on the uncut elements " : "the check's tolerance " ) << bound
+			            << ( single ? "the instrument's floor, the uncut elements' or the difference's truncation, "
+			                        : "the check's tolerance " ) << bound
 			            << ". The cut rule's error moves with the interface (EDGE-NEWTON-PLAN.md section 4.2)" );
 			BOOST_TEST( check.uncutIdentical,
 			            jName( j ) << ", k = " << k << ": an element certified uncut no longer assembles "

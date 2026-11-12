@@ -20629,6 +20629,21 @@ under the floor there, and is the excess at 4.6e-3. A two-level Richardson
 2.8e-05. No single step passes with the `real_t` geometry; half the step
 with the geometry in double passes at every `k`.
 
+The bound the check holds single to, by the user's decision: the larger of
+the uncut floor and the difference's truncation on the cut elements,
+`(16/15) ‖R( h ) − R( h/2 )‖/‖J‖_F` with `R` the Richardson combination,
+measured in the same run (shipped step, `real_t` geometry):
+
+| `k` | `j = 0` worst | truncation | uncut floor | edge term off |
+|---|---|---|---|---|
+| 1 | 6.5e-05 | 7.0e-05 | 1.3e-05 | 0.95 |
+| 2 | 5.8e-05 | 6.6e-05 | 1.8e-05 | 0.81 |
+| 3 | 4.6e-05 | 1.1e-04 | 3.5e-05 | 0.61 |
+
+At `k = 3` the estimate carries the half step's round-off as well as the
+remainder; at `k = 1` the reading is 0.92 of it. At `j ≥ 1` the truncation
+reads 1.1e-05 to 1.6e-05 and the uncut floor binds but at `k = 1`.
+
 ### M-CE-3b
 
 **MovingPlasmaEdge AT `j = 0` AND ITS DEFAULT AMPLITUDE IS NEAR A FOLD OF ITS
