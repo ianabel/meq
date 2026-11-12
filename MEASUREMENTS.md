@@ -20128,7 +20128,7 @@ CERTIFICATE AND GUARDS — REACHES THE FLOOR ON EVERY CONFIGURATION, AND THE
 SLIDE'S STEP FALLS AS THE SAMPLING DOES.** `CutRuleTests`, in double and in
 single in every build. The interface element and sub-elements are equally
 spaced Lagrange elements of order `m`, the search variant 13, in the reference
-element; the shipped construction is `m = 6`, `p = 8`, R5 at
+element; the construction measured is `CutRuleOptions::defaults()`, `m = 6`, `p = 8`, R5 at
 `max( 1e-12, 64 ε )`, the depth cap 24 in double and 9 in single.
 
 Each configuration is a disc on the reference triangle (the whole element, so
@@ -20175,7 +20175,7 @@ Chord parameters at Chebyshev–Gauss–Lobatto points instead (not the paper's)
 read 2.28e-09 and 1.55e-11 in area at `m = 6`, `n = 8` and 16: 13.5× and
 15.3× smaller.
 
-The shipped rule, R5 on, per cut element:
+`m = 6`, `p = 8`, R5 on, per cut element:
 
 | `n` | double: area | arc | refinements | points | µs | single: area | arc | points | µs |
 |---|---|---|---|---|---|---|---|---|---|
@@ -20209,7 +20209,8 @@ a level; 28, 58 and 76 at 3, 6 and 9 in single.
 
 **THE CUT SOURCE'S JACOBIAN IS THE DERIVATIVE OF ITS RESIDUAL AT `j = 0`,
 EDGE TERM INCLUDED, AND THE CHECK SEES THE EDGE TERM.** `CutSourceJacobian`,
-double. `NormalisedMHDSource` with `p′ = 0.8 Ψ^j`, `g g′ = 0.5 Ψ^j`,
+double, `meq::CutRule` at `m = 6`, `p = 8` (the derived construction is
+M-CE-2c's). `NormalisedMHDSource` with `p′ = 0.8 Ψ^j`, `g g′ = 0.5 Ψ^j`,
 `μ₀ = 1`, `ψ_a = 1`, `ψ_b = 0`, confined; the state a tilted, off-centre bump
 whose level `ψ = 0` is a closed curve of radius about 0.3 in the box
 `[0.5, 1.5] × [−0.5, 0.5]`, `n = 8`.
@@ -20289,3 +20290,186 @@ and `theProfileScaleCrossesEachAdaptiveCycle`
 (`scale-gauge-adaptive-doubled` exits 2), fail in both runs, as does
 `QDrivenConsistency`'s limited box (`l0-k2` exits 2): they are reproducible
 defects, not draws.
+
+### M-CE-2a
+
+**UPSTREAM'S `mfem::SimplexCutIntegrationRules` DOES NOT PASS CE-0: IT LOSES
+AN ISLAND BESIDE A CUT, ACCEPTS AN ARC OF MORE THAN A SEMICIRCLE OVER ITS
+CHORD, AND REACHES THE FLOOR ONLY AT `m = 10` TO 16.** `SimplexCutRule`,
+CE-0's cases through upstream's `Classify()` and `GetRules()` at
+`meq-integration` `c42697513b`, the level set as dofs on MEQ's GaussLobatto
+L2 triangle, at the parameters MEQ derives for a level set of degree `k`:
+`interface_order = k`, `order = 2k + 4`, `max_depth` 24 in double and 9 in
+single. Double against `install-nocuda`, single against `install-single`.
+Each of `CutRuleTests`' cases, and its counterpart:
+
+| `CutRuleTests` | on upstream's rule | double | single |
+|---|---|---|---|
+| `theDefaultsAreTheShippedConstruction` | no options object: `theConstructorRefusesWhatItCannotBuild` | pass | pass |
+| `theBernsteinFormReproducesThePolynomial` | the Bernstein form is internal: `theRuleReadsTheElementsOwnPolynomialAtEveryDegree`, degrees 1 to 6 | pass | pass |
+| `aOneSignedElementIsCertifiedAndKeepsTheWholeTriangle` | the same | pass | pass |
+| `aStraightCutIsIntegratedExactly` | the same, less the normals upstream does not return | pass | pass |
+| `aParabolicCutIsExactWhereTheInterfaceElementRepresentsIt` | the same | pass | pass |
+| `theTwoSidesTileTheTriangleOnEveryConfiguration` | the same, to degree `order`, round-off by the root of the point count | pass | pass |
+| `eachConfigurationReachesTheFloorInAreaAndArc` | the same | **fail** | **fail** |
+| `theCertificateNeverMissesAClosedCurve` | its classification half, radii 0.2 to 1e-9 | pass | pass |
+| | its area half, `aClosedCurveIsIntegratedWhereTheDepthResolvesIt` | **fail** | asserts nothing: no radius exceeds `1e3 × 2⁻⁹`, as in `CutRuleTests` |
+| `aClosedCurveBesideACutIsNotLost` | the same | **fail** | **fail** |
+| `aFoldedSubElementIsRefined` | no refinement count: `aFoldedSubElementKeepsPositiveWeightsAndTiles` | pass | pass |
+| `theDepthCapStopsATangencyAtACostLinearInTheCap` | the same, in points | pass | pass |
+| `aVertexOnTheLevelSetIsOutside` | no snap count: `aVertexOnTheLevelSetIsIntegratedExactly`, the sliver integrated rather than dropped | pass | pass |
+| `theDiscConvergesAtTheInterfaceElementsOrder` | the same | pass | double only, as in `CutRuleTests` |
+| `theShippedRuleReachesTheFloorOnTheDisc` | `theDerivedRuleReachesTheFloorOnTheDisc` | **fail** | **fail** |
+| `theLargestStepFallsAsTheSlideIsRefined` | the same | **fail** | **fail** |
+
+The five failing cases are `disabled()` and run by name.
+
+The island: `( 0.1 − x − y ) + 40 x y ( 1 − x − y )( x + y )²`, degree 5,
+is linear on every edge, so two edges are cut once and the third not at all,
+and `GetRules()` accepts it as one curve. Its inside area is 0.0050620 in
+double and single at `interface_order` 5, 6 and 10 and `max_depth` 6 and the
+derived depth, against 0.0733641. `meq::CutRule`'s derivative test reaches the
+reference within 4e-09 (M-424).
+
+The slide (M-424's): the area at `2^n + 1` positions, the largest step between
+neighbours for `n` = 4 to 10, and the worst area error over every position,
+which is at `t = 0.308594` in every row: the disc centred at
+`( 0.16504, 0.26465 )`, radius 0.3125, with vertex 0 just inside it, cuts the
+edges at about `( 0, 0.53 )` and `( 0.33, 0 )` and its arc between them is more
+than a semicircle over the chord, so the normals near the chord's ends meet it
+twice. Double and single agree to the printed digits:
+
+| `m` | largest step | worst area error |
+|---|---|---|
+| 2 | 7.49e-02, 4.77e-02, 3.49e-02, 2.89e-02, 2.59e-02, 2.40e-02, 2.30e-02 | 2.3e-02 |
+| 6 | 6.44e-02, 3.23e-02, 1.66e-02, 8.88e-03, 5.06e-03, 3.11e-03, 2.12e-03 | 1.1e-03 |
+| 10 | 6.42e-02, 3.23e-02, 1.62e-02, 8.09e-03, 4.18e-03, 2.23e-03, 1.25e-03 | 2.6e-04 |
+| 16 | 6.42e-02, 3.23e-02, 1.62e-02, 8.10e-03, 4.05e-03, 2.03e-03, 1.05e-03 | 6.6e-05 |
+
+At `m = 2` the step holds at 2.3e-02: a jump at the configuration switch.
+`meq::CutRule` halves it every level and is within 5.0e-14 of exact at every
+position (M-424).
+
+Each configuration on the reference triangle (`h/r` 1.7 to 4), absolute
+errors, the derived depth; volume points and µs per `GetRules()`, double:
+
+| configuration | `m = 2`: area | arc | points | µs | `m = 6`: area | arc | `m = 10`: area | arc | `m = 16`: area | arc |
+|---|---|---|---|---|---|---|---|---|---|---|
+| single cut | 3.3e-03 | 5.0e-03 | 100 | 39 | 3.6e-07 | 3.6e-07 | 1.3e-10 | 7.9e-11 | 1.4e-15 | 3.3e-16 |
+| single cut, off-centre | 1.9e-04 | 4.9e-04 | 748 | 431 | 4.1e-10 | 9.1e-10 | 3.6e-15 | 8.0e-15 | 0 | 8.9e-16 |
+| through two vertices | 5.4e-05 | 9.9e-05 | 1420 | 2741 | 3.8e-12 | 6.4e-12 | 2.5e-16 | 2.2e-16 | 1.7e-16 | 2.2e-16 |
+| tangent to an edge | 7.3e-05 | 2.8e-04 | 4408 | 12868 | 1.0e-10 | 3.4e-10 | 3.3e-16 | 3.3e-15 | 3.6e-16 | 8.9e-16 |
+| closed curve | 4.0e-06 | 9.7e-05 | 1576 | 855 | 4.4e-12 | 9.2e-11 | 1.8e-16 | 4.1e-15 | 2.1e-16 | 4.7e-15 |
+| pocket | 2.3e-17 | 1.8e-14 | 316 | 176 | 1.8e-18 | 1.8e-14 | 1.8e-18 | 1.8e-14 | 1.5e-18 | 1.9e-14 |
+
+The floor, `200 ε`, is reached on every configuration at `m = 16` and on none
+of the first five at `m = 2`. In single the same rows at `m = 2` are within
+1e-07 of double's; at `m = 6` and above they sit at 1e-09 to 3e-07 in area and
+5e-09 to 2e-05 in arc, below `200 ε` (2.4e-05). **The tangency loses no arc in
+single**: upstream splits a triangle at a touch, and its arc error there is
+the interface element's (2.8e-04 at `m = 2`, 4.6e-09 at `m = 6`), where
+`meq::CutRule`'s capped children mislay 1.2e-02 (M-424). The depth costs
+1528, 2680 and 3832 volume points at depths 8, 16 and 24 (144 a level) in
+double and 808, 1240 and 1672 at 3, 6 and 9 in single: linear.
+
+The disc on a mesh (M-424's), relative errors, the derived depth:
+
+| `n` | `m = 2`: area | arc | points | µs | `m = 10`: area | arc | points | µs | single, `m = 2`: area | single, `m = 10`: area |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 8 | 5.7e-05 | 2.4e-04 | 100 | 42 | 2.0e-16 | 8.7e-15 | 500 | 128 | 5.7e-05 | 5.3e-08 |
+| 16 | 4.3e-06 | 1.3e-05 | 100 | 39 | 2.0e-16 | 1.8e-15 | 500 | 125 | 4.3e-06 | 4.9e-08 |
+| 32 | 2.1e-07 | 6.3e-07 | 100 | 40 | 3.9e-16 | 9.4e-16 | 500 | 127 | 2.1e-07 | 2.5e-08 |
+| 64 | 2.9e-08 | 9.9e-08 | 100 | 39 | 0 | 2.8e-15 | 500 | 126 | 2.7e-08 | 1.3e-08 |
+
+The orders, R5's absence making them the interface element's own: area 3.73
+and 4.35 at `m = 2`, 7.02 and 9.34 at `m = 4`, 10.0 at `m = 6` (`n` = 8, 16,
+32), against M-424's 3.73, 4.35; 5.46, 6.82; 7.02. Upstream places the
+interface element's inner nodes at Gauss–Lobatto parameters on the chord, not
+the paper's equal spacing (M-424's Chebyshev–Gauss–Lobatto prototype read 14×
+smaller errors at `m = 6`). A cut element
+is 100 volume points in 40 µs at `m = 2` and 500 in 126 µs at `m = 10`,
+against `meq::CutRule`'s 1016 to 188 points in 47 to 9.3 µs at `m = 6`, `p =
+8` (M-424).
+
+### M-CE-2b
+
+**`meq::CutRule` AT THE DERIVED CONSTRUCTION — `m = k`, VOLUME DEGREE
+`2k + 4`, R5 AT `max( 1e-12, 64 ε )` — REACHES THE FLOOR AT 100 TO 300 TIMES
+M-424'S POINTS.** The disc of M-424 on a mesh, level set of degree 2, double,
+R5 on; `p = meq::cutGaussPoints( q, m )`:
+
+| `m` | `p` | `n` | area (relative) | volume points per cut element | subdivisions per cut element | µs |
+|---|---|---|---|---|---|---|
+| 2 | 10 | 8 | 1.1e-12 | 195,338 | 439 | 9802 |
+| 2 | 10 | 32 | 1.6e-12 | 80,125 | 180 | 1675 |
+| 3 | 18 | 8 | 3.0e-13 | 111,437 | 76 | 1525 |
+| 3 | 18 | 32 | 3.4e-13 | 41,896 | 28 | 503 |
+| 4 | 28 | 8 | 1.3e-13 | 55,664 | 15.5 | 652 |
+| 6 | 8 | 8 | 4.1e-15 | 1,016 | 3.1 | 35 |
+| 6 | 8 | 32 | 5.9e-15 | 315 | 0.6 | 10 |
+
+An interface element of order 2 converges at about order 4 (M-424), so R5's
+`1e-12` asks for children some 1e-4 of the element along the whole cut. On
+`CutSourceJacobian`'s bump at `k = 2`, `n = 8`, the derived rule is 9,707,100
+volume and 322,520 surface points over 31 cut elements, 21,594 R5 refinements,
+depth 12; in single, where R5 is at `64 ε`, 47,300 points, 88 refinements,
+depth 4.
+
+### M-CE-2c
+
+**CE-1 AT THE DERIVED CONSTRUCTION: THE ASSEMBLED CHECK HOLDS AT THE FLOOR, THE
+ELEMENT CHECK FAILS AT `k = 1`, `j = 2` IN DOUBLE AND AT `j = 0`, `k = 2, 3` IN
+SINGLE, AND A CUT ELEMENT COSTS 900 TO 7000 UNCUT ONES.** `CutSourceJacobian`
+on M-425's fixture, `meq::CutPlasmaEdge` with every parameter derived. One
+element at a time, worst relative to `‖J‖_F` over three directions on every
+cut element (30, 31, 31 of them), the check's tolerance 1e-08 in double and
+2.4e-04 in single:
+
+| | double `k = 1` | 2 | 3 | single `k = 1` | 2 | 3 |
+|---|---|---|---|---|---|---|
+| `j = 0` | 6.8e-10 | 3.6e-10 | 5.8e-10 | 6.5e-05 | **4.2e-04** | **3.8e-04** |
+| `j = 1` | 4.2e-09 | 9.8e-11 | 6.1e-11 | 1.2e-05 | 4.9e-05 | 3.5e-05 |
+| `j = 2` | **3.4e-08** | 6.4e-11 | 4.6e-11 | 8.5e-06 | 2.7e-05 | 3.8e-05 |
+| edge term off, `j = 0` | 0.95 | 0.81 | 0.61 | 0.95 | 0.81 | 0.61 |
+
+At `j ≥ 1` the edge term moves nothing, and every uncut element is the fixed
+rule's, to the bit, in both. The check reads the rule's own error as it moves
+with the interface. At `k = 1` the volume degree 6 is four Gauss points a
+direction, and the double element check at stated constructions reads:
+
+| `k` | `m` | volume degree (`p`) | `j = 0` | `j = 1` | `j = 2` | seconds per `j` |
+|---|---|---|---|---|---|---|
+| 1 | 1 | 6 (4) | 6.8e-10 | 4.2e-09 | 3.4e-08 | 0.0 |
+| 1 | 1 | 10 (6) | 1.0e-11 | 2.3e-12 | 3.0e-12 | 0.0 |
+| 1 | 6 | 6 (24) | 2.0e-11 | 8.6e-12 | 5.2e-12 | 0.1 |
+| 2 | 2 | 8 (10) | 3.6e-10 | 9.8e-11 | 6.4e-11 | 36 |
+| 2 | 2 | 12 (14) | 4.9e-10 | 1.7e-10 | 8.5e-11 | 74 |
+| 2 | 6 | 8 (30) | 6.8e-11 | 3.0e-11 | 1.8e-11 | 1.9 |
+| 2 | 6 | 12 (42) | 1.1e-10 | 3.2e-11 | 1.9e-11 | 3.7 |
+
+In single at `m = 6`, volume degree `2k + 4` (`p` = 24, 30, 36), `j = 0` reads
+1.5e-04, 3.8e-04 and 7.1e-04 at `k = 1, 2, 3`: more points carry more
+round-off. M-425's `m = 6`, `p = 8` read 6.8e-05 to 1.4e-04 there.
+
+Assembled, `k = 2`, the first direction at the check's step, the fixture's
+floor the fixed rule's at `j = 1`:
+
+| | double | single |
+|---|---|---|
+| the floor | 6.4e-10 | 8.6e-04 |
+| `j = 0`, cut rule on | 5.2e-10 | 8.5e-04 |
+| `j = 1` | 5.2e-10 | 8.5e-04 |
+| `j = 2` | 5.3e-10 | 8.5e-04 |
+| `j = 0`, edge term off | 5.5e-03 | 5.6e-03 |
+
+The source's residual and Jacobian over every element at `j = 0`, cut rule on
+against off, five sweeps averaged, on a loaded machine:
+
+| `k` | `n` | cut | double: fixed (ms) | cut (ms) | a cut element, in uncut ones | single: fixed (ms) | cut (ms) | a cut element, in uncut ones |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 16 | 62 | 6.7 | 5714 | 7069 | 7.6 | 40 | 36 |
+| 2 | 32 | 124 | 28.2 | 7050 | 4118 | 30.1 | 71 | 24 |
+| 3 | 16 | 62 | 14.4 | 2737 | 1563 | 16.4 | 63 | 25 |
+| 3 | 32 | 124 | 57.2 | 3206 | 911 | 66.8 | 138 | 19 |
+
+`CutSourceJacobian` takes 505 s in double and 38 s in single.
