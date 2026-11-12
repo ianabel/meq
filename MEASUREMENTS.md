@@ -20442,10 +20442,10 @@ element costs 900 to 7069 uncut ones in the source leg in double at
 
 **CE-1 AT THE DERIVED CONSTRUCTION, `m` = VOLUME DEGREE = `2k + 4`: IN DOUBLE THE
 ELEMENT CHECK AND THE NPC JACOBIAN HOLD AT THE FLOOR AT `k = 1, 2, 3`; IN SINGLE
-THE ELEMENT CHECK IS ABOVE THE INSTRUMENT'S FLOOR AT EVERY `j` AND `k`.**
-`CutSourceJacobian` on M-425's fixture, every `meq::CutPlasmaEdge` parameter
-derived (`m` 6, 8, 10 and Gauss points 24, 40, 60 a direction at
-`k = 1, 2, 3`).
+THE ELEMENT CHECK HOLDS AT `j ≥ 1` AND IS ABOVE THE INSTRUMENT'S FLOOR AT
+`j = 0`.** `CutSourceJacobian` on M-425's fixture, every `meq::CutPlasmaEdge`
+parameter derived (`m` 6, 8, 10 and Gauss points 24, 40, 60 a direction at
+`k = 1, 2, 3`), each cut element's sums compensated (Neumaier).
 
 One element at a time, worst relative to `‖J‖_F` over three directions on
 every cut element (30, 31, 31); the instrument's floor is the fixed rule's
@@ -20454,22 +20454,42 @@ elements, at `j = 1` and 2, the larger of which bounds single:
 
 | | double `k = 1` | 2 | 3 | single `k = 1` | 2 | 3 |
 |---|---|---|---|---|---|---|
-| `j = 0` | 2.0e-11 | 8.2e-11 | 2.1e-10 | **1.5e-04** | **6.7e-04** | **1.1e-03** |
-| `j = 1` | 8.6e-12 | 2.2e-11 | 2.4e-11 | **4.9e-05** | **7.2e-05** | **1.6e-04** |
-| `j = 2` | 5.2e-12 | 1.7e-11 | 1.6e-11 | **2.4e-05** | **4.5e-05** | **5.0e-05** |
+| `j = 0` | 1.4e-12 | 9.3e-12 | 8.4e-11 | **6.5e-05** | **5.8e-05** | **4.6e-05** |
+| `j = 1` | 9.3e-13 | 7.0e-13 | 6.6e-13 | 5.7e-06 | 3.4e-06 | 4.2e-06 |
+| `j = 2` | 8.5e-13 | 5.8e-13 | 8.9e-13 | 4.4e-06 | 5.1e-06 | 5.0e-06 |
 | edge term off, `j = 0` | 0.95 | 0.81 | 0.61 | 0.95 | 0.81 | 0.61 |
 | the floor: fixed rule, uncut, `j = 1` | 2.6e-12 | 3.6e-12 | 4.8e-12 | 1.3e-05 | 1.8e-05 | 3.5e-05 |
 | the floor: fixed rule, uncut, `j = 2` | 1.8e-12 | 1.7e-12 | 3.4e-12 | 8.1e-06 | 1.0e-05 | 2.1e-05 |
 
-Double is held to 1e-08. In single the cut rule reads 1.4 to 31 times the
-floor, and more with more points: at `k = 2`, `j = 0`, `m = 6`, it is
-9.6e-05, 1.2e-04, 2.1e-04, 3.2e-04, 3.8e-04 and 4.4e-04 at 6, 9, 12, 18, 30
-and 42 Gauss points a direction, and 6.7e-04 at the derived 40 (`m = 8`); at
-`k = 3`, 1.6e-04 at 6 to 7.4e-04 at 30 and 42, and 1.1e-03 at the derived 60.
-In double the same sweep is flat to within a factor 2 (5.1e-11 to 1.1e-10 at
-`k = 2`, 4.0e-10 throughout at `k = 3`). M-425's `m = 6`, `p = 8` read 6.8e-05
-to 1.4e-04 in single. At `j ≥ 1` the edge term moves nothing, and every uncut
-element is the fixed rule's, to the bit, in both.
+Double is held to 1e-08. **A plain running sum over a cut element's points
+gathers round-off as their number**, and in single that is what the check
+read. Single, `j = 0`, by Gauss points a direction and the sum:
+
+| `k` | `m` | points a direction | plain sum | double accumulator | Neumaier | pairwise |
+|---|---|---|---|---|---|---|
+| 2 | 6 | 6 | 9.6e-05 | 6.6e-05 | 6.6e-05 | 8.5e-05 |
+| 2 | 6 | 12 | 2.1e-04 | 6.2e-05 | 6.2e-05 | 6.4e-05 |
+| 2 | 6 | 30 | 3.8e-04 | 6.0e-05 | 6.0e-05 | 6.1e-05 |
+| 2 | 6 | 42 | 4.4e-04 | 5.7e-05 | 5.7e-05 | 6.1e-05 |
+| 2 | 8 (derived) | 40 | 6.7e-04 | 5.8e-05 | 5.8e-05 | 5.6e-05 |
+| 3 | 6 | 6 | 1.6e-04 | 1.2e-04 | 1.2e-04 | 1.2e-04 |
+| 3 | 6 | 30 | 7.4e-04 | 8.1e-05 | 8.1e-05 | 8.1e-05 |
+| 3 | 10 (derived) | 60 | 1.1e-03 | 4.6e-05 | 4.6e-05 | 6.5e-05 |
+
+Neumaier reads as the double accumulator does to the printed digit and
+pairwise within 1.5 times it, at the same cost within the machine's noise (the
+source leg at `k = 3`, `n = 32`: 640, 680, 695 and 667 ms for the four). The
+plain sum at `j = 1` read 4.9e-05 to 1.6e-04, the compensated sum 3.4e-06 to
+5.7e-06, below the floor.
+
+**What remains at `j = 0` in single does not move with the Gauss count**, and
+at `k = 1`, where the level set is linear and the interface element exact,
+not with R5's tolerance either: 6.5e-05 at the derived tolerance, at 1e-4 and
+with R5 off. It is 1.3 to 4.9 times the floor. The interface's position is
+found in single, and at `j = 0` the residual's derivative is the edge term
+alone. An interface element of order 16 at equally spaced nodes is
+ill-conditioned in single: 4.7e-04 at `k = 1` with R5 off, and 11.6 and 14 at
+`k = 1, 2` at the derived tolerance. The derived `m` reaches 16 at `k = 6`.
 
 Assembled, double only: the NPC residual `R( q, ψ, ψ̂ )`
 (`GradShafranovSolver::evaluateResidual()`) differenced along four
@@ -20481,7 +20501,7 @@ cut within the step (the precondition, asserted):
 | | `k = 1` | 2 | 3 |
 |---|---|---|---|
 | the floor | 1.8e-09 | 6.0e-09 | 1.3e-08 |
-| `j = 0`, cut rule on | 1.9e-09 | 6.5e-09 | 1.1e-08 |
+| `j = 0`, cut rule on | 2.6e-09 | 6.0e-09 | 1.3e-08 |
 | `j = 1` | 1.8e-09 | 6.0e-09 | 1.3e-08 |
 | `j = 2` | 1.8e-09 | 6.0e-09 | 1.3e-08 |
 | `j = 0`, edge term off | 0.41 | 0.58 | 0.47 |
