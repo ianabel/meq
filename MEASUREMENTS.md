@@ -20295,13 +20295,15 @@ defects, not draws.
 
 **UPSTREAM'S `mfem::SimplexCutIntegrationRules` DOES NOT PASS CE-0: IT LOSES
 AN ISLAND BESIDE A CUT, ACCEPTS AN ARC OF MORE THAN A SEMICIRCLE OVER ITS
-CHORD, AND REACHES THE FLOOR ONLY AT `m = 10` TO 16.** `SimplexCutRule`,
-CE-0's cases through upstream's `Classify()` and `GetRules()` at
-`meq-integration` `c42697513b`, the level set as dofs on MEQ's GaussLobatto
-L2 triangle, at the parameters MEQ derives for a level set of degree `k`:
-`interface_order = k`, `order = 2k + 4`, `max_depth` 24 in double and 9 in
-single. Double against `install-nocuda`, single against `install-single`.
-Each of `CutRuleTests`' cases, and its counterpart:
+CHORD, AND REACHES THE FLOOR ONLY AT `m = 10` TO 16 IN DOUBLE.**
+`SimplexCutRule`, CE-0's cases through upstream's `Classify()` and
+`GetRules()` at `meq-integration` `c42697513b`, the level set as dofs on
+MEQ's GaussLobatto L2 triangle, at the parameters MEQ derives for a level set
+of degree `k`: `interface_order` and `order` both `2k + 4` (8 at the cases'
+`k = 2`), `max_depth` 24 in double and 9 in single; the tables print `m = 2`,
+the paper's equal orders, beside it. Double against `install-nocuda`, single
+against `install-single`. Each of `CutRuleTests`' cases, and its
+counterpart, at the derived construction:
 
 | `CutRuleTests` | on upstream's rule | double | single |
 |---|---|---|---|
@@ -20311,7 +20313,7 @@ Each of `CutRuleTests`' cases, and its counterpart:
 | `aStraightCutIsIntegratedExactly` | the same, less the normals upstream does not return | pass | pass |
 | `aParabolicCutIsExactWhereTheInterfaceElementRepresentsIt` | the same | pass | pass |
 | `theTwoSidesTileTheTriangleOnEveryConfiguration` | the same, to degree `order`, round-off by the root of the point count | pass | pass |
-| `eachConfigurationReachesTheFloorInAreaAndArc` | the same | **fail** | **fail** |
+| `eachConfigurationReachesTheFloorInAreaAndArc` | the same | **fail** | pass |
 | `theCertificateNeverMissesAClosedCurve` | its classification half, radii 0.2 to 1e-9 | pass | pass |
 | | its area half, `aClosedCurveIsIntegratedWhereTheDepthResolvesIt` | **fail** | asserts nothing: no radius exceeds `1e3 × 2⁻⁹`, as in `CutRuleTests` |
 | `aClosedCurveBesideACutIsNotLost` | the same | **fail** | **fail** |
@@ -20319,10 +20321,15 @@ Each of `CutRuleTests`' cases, and its counterpart:
 | `theDepthCapStopsATangencyAtACostLinearInTheCap` | the same, in points | pass | pass |
 | `aVertexOnTheLevelSetIsOutside` | no snap count: `aVertexOnTheLevelSetIsIntegratedExactly`, the sliver integrated rather than dropped | pass | pass |
 | `theDiscConvergesAtTheInterfaceElementsOrder` | the same | pass | double only, as in `CutRuleTests` |
-| `theShippedRuleReachesTheFloorOnTheDisc` | `theDerivedRuleReachesTheFloorOnTheDisc` | **fail** | **fail** |
+| `theShippedRuleReachesTheFloorOnTheDisc` | `theDerivedRuleReachesTheFloorOnTheDisc` | **fail** | pass |
 | `theLargestStepFallsAsTheSlideIsRefined` | the same | **fail** | **fail** |
 
-The five failing cases are `disabled()` and run by name.
+The five cases that fail in double are `disabled()` and run by name. At
+`m = 2` all five fail in single too. At the derived `m = 8`: the configurations'
+worst errors are 6.4e-09 in area and 5.1e-09 in arc (single cut) in double,
+against `200 ε`, and 7.7e-08 and 5.3e-07 in single; the disc on a mesh reads
+8.9e-14 in area and 6.9e-13 in arc at `n = 8` in double, against `100 ε`, and
+the floor from `n = 16`.
 
 The island: `( 0.1 − x − y ) + 40 x y ( 1 − x − y )( x + y )²`, degree 5,
 is linear on every edge, so two edges are cut once and the third not at all,
@@ -20344,6 +20351,7 @@ twice. Double and single agree to the printed digits:
 | 2 | 7.49e-02, 4.77e-02, 3.49e-02, 2.89e-02, 2.59e-02, 2.40e-02, 2.30e-02 | 2.3e-02 |
 | 6 | 6.44e-02, 3.23e-02, 1.66e-02, 8.88e-03, 5.06e-03, 3.11e-03, 2.12e-03 | 1.1e-03 |
 | 10 | 6.42e-02, 3.23e-02, 1.62e-02, 8.09e-03, 4.18e-03, 2.23e-03, 1.25e-03 | 2.6e-04 |
+| 8 | 6.43e-02, 3.22e-02, 1.62e-02, 8.30e-03, 4.42e-03, 2.47e-03, 1.49e-03 | 5.0e-04 |
 | 16 | 6.42e-02, 3.23e-02, 1.62e-02, 8.10e-03, 4.05e-03, 2.03e-03, 1.05e-03 | 6.6e-05 |
 
 At `m = 2` the step holds at 2.3e-02: a jump at the configuration switch.
@@ -20393,10 +20401,10 @@ against `meq::CutRule`'s 1016 to 188 points in 47 to 9.3 µs at `m = 6`, `p =
 
 ### M-CE-2b
 
-**`meq::CutRule` AT THE DERIVED CONSTRUCTION — `m = k`, VOLUME DEGREE
-`2k + 4`, R5 AT `max( 1e-12, 64 ε )` — REACHES THE FLOOR AT 100 TO 300 TIMES
-M-424'S POINTS.** The disc of M-424 on a mesh, level set of degree 2, double,
-R5 on; `p = meq::cutGaussPoints( q, m )`:
+**`meq::CutRule` AT FRIES & OMEROVIĆ'S EQUAL ORDERS, `m = k`, IS REJECTED: IT
+REACHES THE FLOOR AT 100 TO 300 TIMES M-424'S POINTS, AND CE-1'S ELEMENT CHECK
+FAILS THERE.** The disc of M-424 on a mesh, level set of degree 2, double, R5
+on at `1e-12`; `p = meq::cutGaussPoints( q, m )`:
 
 | `m` | `p` | `n` | area (relative) | volume points per cut element | subdivisions per cut element | µs |
 |---|---|---|---|---|---|---|
@@ -20410,66 +20418,87 @@ R5 on; `p = meq::cutGaussPoints( q, m )`:
 
 An interface element of order 2 converges at about order 4 (M-424), so R5's
 `1e-12` asks for children some 1e-4 of the element along the whole cut. On
-`CutSourceJacobian`'s bump at `k = 2`, `n = 8`, the derived rule is 9,707,100
-volume and 322,520 surface points over 31 cut elements, 21,594 R5 refinements,
-depth 12; in single, where R5 is at `64 ε`, 47,300 points, 88 refinements,
-depth 4.
+`CutSourceJacobian`'s bump at `k = 2`, `n = 8`, `m = 2` is 9,707,100 volume
+and 322,520 surface points over 31 cut elements, 21,594 R5 refinements, depth
+12.
 
-### M-CE-2c
-
-**CE-1 AT THE DERIVED CONSTRUCTION: THE ASSEMBLED CHECK HOLDS AT THE FLOOR, THE
-ELEMENT CHECK FAILS AT `k = 1`, `j = 2` IN DOUBLE AND AT `j = 0`, `k = 2, 3` IN
-SINGLE, AND A CUT ELEMENT COSTS 900 TO 7000 UNCUT ONES.** `CutSourceJacobian`
-on M-425's fixture, `meq::CutPlasmaEdge` with every parameter derived. One
-element at a time, worst relative to `‖J‖_F` over three directions on every
-cut element (30, 31, 31 of them), the check's tolerance 1e-08 in double and
-2.4e-04 in single:
+CE-1's element check at `m = k`, volume degree `2k + 4`, worst relative to
+`‖J‖_F` over three directions on every cut element, against the check's
+tolerance (1e-08 in double, 2.4e-04 in single):
 
 | | double `k = 1` | 2 | 3 | single `k = 1` | 2 | 3 |
 |---|---|---|---|---|---|---|
 | `j = 0` | 6.8e-10 | 3.6e-10 | 5.8e-10 | 6.5e-05 | **4.2e-04** | **3.8e-04** |
 | `j = 1` | 4.2e-09 | 9.8e-11 | 6.1e-11 | 1.2e-05 | 4.9e-05 | 3.5e-05 |
 | `j = 2` | **3.4e-08** | 6.4e-11 | 4.6e-11 | 8.5e-06 | 2.7e-05 | 3.8e-05 |
-| edge term off, `j = 0` | 0.95 | 0.81 | 0.61 | 0.95 | 0.81 | 0.61 |
 
-At `j ≥ 1` the edge term moves nothing, and every uncut element is the fixed
-rule's, to the bit, in both. The check reads the rule's own error as it moves
-with the interface. At `k = 1` the volume degree 6 is four Gauss points a
-direction, and the double element check at stated constructions reads:
+The check reads the rule's own error as it moves with the interface: at
+`k = 1` the volume degree 6 is four Gauss points a direction (a volume degree
+of 10, six points, reads 3.0e-12 at `j = 2`), and in single R5's `64 ε`. A cut
+element costs 900 to 7069 uncut ones in the source leg in double at
+`k = 2, 3`, `n = 16, 32`.
 
-| `k` | `m` | volume degree (`p`) | `j = 0` | `j = 1` | `j = 2` | seconds per `j` |
+### M-CE-2c
+
+**CE-1 AT THE DERIVED CONSTRUCTION, `m` = VOLUME DEGREE = `2k + 4`: THE ELEMENT
+CHECK HOLDS IN BOTH PRECISIONS AND THE ASSEMBLED CHECK AT `k = 2, 3`; AT
+`k = 1` THE ASSEMBLED CHECK FAILS, ON EVERY CONSTRUCTION, WHERE ONE ELEMENT'S
+LOCAL SOLVE DOES NOT CONVERGE.** `CutSourceJacobian` on M-425's fixture, every
+`meq::CutPlasmaEdge` parameter derived (`m` 6, 8, 10 and Gauss points 24, 40,
+60 a direction at `k = 1, 2, 3`).
+
+One element at a time, worst relative to `‖J‖_F` over three directions on
+every cut element (30, 31, 31), and the fixed rule's own check on the same
+elements, directions and step at `j = 1`, which is the bound in single:
+
+| | double `k = 1` | 2 | 3 | single `k = 1` | 2 | 3 |
 |---|---|---|---|---|---|---|
-| 1 | 1 | 6 (4) | 6.8e-10 | 4.2e-09 | 3.4e-08 | 0.0 |
-| 1 | 1 | 10 (6) | 1.0e-11 | 2.3e-12 | 3.0e-12 | 0.0 |
-| 1 | 6 | 6 (24) | 2.0e-11 | 8.6e-12 | 5.2e-12 | 0.1 |
-| 2 | 2 | 8 (10) | 3.6e-10 | 9.8e-11 | 6.4e-11 | 36 |
-| 2 | 2 | 12 (14) | 4.9e-10 | 1.7e-10 | 8.5e-11 | 74 |
-| 2 | 6 | 8 (30) | 6.8e-11 | 3.0e-11 | 1.8e-11 | 1.9 |
-| 2 | 6 | 12 (42) | 1.1e-10 | 3.2e-11 | 1.9e-11 | 3.7 |
+| `j = 0` | 2.0e-11 | 8.2e-11 | 2.1e-10 | 1.5e-04 | 6.7e-04 | 1.1e-03 |
+| `j = 1` | 8.6e-12 | 2.2e-11 | 2.4e-11 | 4.9e-05 | 7.2e-05 | 1.6e-04 |
+| `j = 2` | 5.2e-12 | 1.7e-11 | 1.6e-11 | 2.4e-05 | 4.5e-05 | 5.0e-05 |
+| edge term off, `j = 0` | 0.95 | 0.81 | 0.61 | 0.95 | 0.81 | 0.61 |
+| the fixed rule, `j = 1` | 1.3e-12 | 1.6e-12 | 1.7e-12 | 4.8e-02 | 5.1e-02 | 3.5e-02 |
+| the fixed rule, `j = 2` | 1.3e-12 | 1.2e-12 | 1.2e-12 | 2.9e-04 | 1.3e-03 | 6.9e-04 |
 
-In single at `m = 6`, volume degree `2k + 4` (`p` = 24, 30, 36), `j = 0` reads
-1.5e-04, 3.8e-04 and 7.1e-04 at `k = 1, 2, 3`: more points carry more
-round-off. M-425's `m = 6`, `p = 8` read 6.8e-05 to 1.4e-04 there.
+Double is held to 1e-08, single to the fixed rule's `j = 1` reading. In single
+that reading is the fixed rule's gate: at the Richardson step 9.3e-03 its
+quadrature points cross the edge, which a cut rule's do not, so it is 300 to
+1000 times its `j = 2` reading and above the cut rule's worst by 30 to 300.
+The cut rule's single `j = 0` is above M-425's at `m = 6`, `p = 8` (6.8e-05,
+1.1e-04, 1.4e-04): more points carry more round-off. At `j ≥ 1` the edge term
+moves nothing, and every uncut element is the fixed rule's, to the bit.
 
-Assembled, `k = 2`, the first direction at the check's step, the fixture's
-floor the fixed rule's at `j = 1`:
+Assembled, double only, worst over four directions at the check's step; the
+fixture's floor the fixed rule's at `j = 1`, the bound three times it:
 
-| | double | single |
-|---|---|---|
-| the floor | 6.4e-10 | 8.6e-04 |
-| `j = 0`, cut rule on | 5.2e-10 | 8.5e-04 |
-| `j = 1` | 5.2e-10 | 8.5e-04 |
-| `j = 2` | 5.3e-10 | 8.5e-04 |
-| `j = 0`, edge term off | 5.5e-03 | 5.6e-03 |
+| | `k = 1` | 2 | 3 |
+|---|---|---|---|
+| the floor | 3.2e-10 | 6.4e-10 | 7.2e-10 |
+| `j = 0`, cut rule on | **1.4e-02** | 6.5e-10 | 7.2e-10 |
+| `j = 1` | 3.2e-10 | 6.5e-10 | 7.2e-10 |
+| `j = 2` | **3.5e-09** | 6.5e-10 | 7.2e-10 |
+| `j = 0`, edge term off | 1.5e-02 | 5.5e-03 | 3.3e-03 |
+
+At `k = 1`, `j = 0`, element 84's element-local Newton stops at 100 iterations
+with a relative residual of 3.1e-02, and at `j = 2` element 41's at 2.3e-09.
+The same figures to two digits at `m = 1`, 2 and 6 and volume degrees 6 and
+10: the fixture's local solve at `k = 1`, not the rule. M-425 checked `k = 2`
+only.
 
 The source's residual and Jacobian over every element at `j = 0`, cut rule on
-against off, five sweeps averaged, on a loaded machine:
+against off, five sweeps averaged, on a loaded machine; the volume points and
+the time to build the rule, per cut element:
 
-| `k` | `n` | cut | double: fixed (ms) | cut (ms) | a cut element, in uncut ones | single: fixed (ms) | cut (ms) | a cut element, in uncut ones |
-|---|---|---|---|---|---|---|---|---|
-| 2 | 16 | 62 | 6.7 | 5714 | 7069 | 7.6 | 40 | 36 |
-| 2 | 32 | 124 | 28.2 | 7050 | 4118 | 30.1 | 71 | 24 |
-| 3 | 16 | 62 | 14.4 | 2737 | 1563 | 16.4 | 63 | 25 |
-| 3 | 32 | 124 | 57.2 | 3206 | 911 | 66.8 | 138 | 19 |
+| `k` | `n` | cut | double: points | rule (µs) | fixed (ms) | cut (ms) | a cut element, in uncut ones | single: points | rule (µs) | in uncut ones |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 16 | 62 | 1152 | 22 | 4.6 | 36 | 58 | 1152 | 20 | 58 |
+| 1 | 32 | 124 | 1152 | 22 | 18.0 | 81 | 59 | 1152 | 21 | 57 |
+| 2 | 16 | 62 | 6710 | 128 | 6.6 | 201 | 245 | 3200 | 68 | 130 |
+| 2 | 32 | 124 | 3910 | 85 | 28.6 | 253 | 130 | 3200 | 71 | 124 |
+| 3 | 16 | 62 | 10103 | 245 | 15.1 | 412 | 218 | 7200 | 169 | 165 |
+| 3 | 32 | 124 | 7200 | 185 | 59.6 | 638 | 161 | 7200 | 170 | 166 |
 
-`CutSourceJacobian` takes 505 s in double and 38 s in single.
+An unrefined cut child is two sub-elements of `p²` points: 1152, 3200 and
+7200 at `k = 1, 2, 3`. M-424's `m = 6`, `p = 8` is 128 a child and 188 to
+1016 per cut element; M-425's cut element cost 8 to 28 uncut ones.
+`CutSourceJacobian` takes 59 s in double and 16 s in single.
