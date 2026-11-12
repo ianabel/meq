@@ -195,7 +195,8 @@ every solver test already threads its assembly → **[M-14](MEASUREMENTS.md#m-14
 **`OMP_NUM_THREADS` is deliberately not pinned in `tests/CMakeLists.txt`**, so a
 plain `ctest` exercises threaded assembly as it ships. The reds are
 `PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands
-(PE-0's two cases) and on the exact cut rule's rates, which leave `ψ_h` at
+(PE-0's `theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder`) and on the exact cut
+rule's rates, which leave `ψ_h` at
 `j+1.5` and `ψ*` short of `j+2.5` at `j = 0`
 (`theExactRuleBuysPsiHItsHalfOrder`, `theCutRuleConvergesAtTheBestApproximationsRate`;
 → **[M-CE-3d](MEASUREMENTS.md#m-ce-3d)**, EDGE-NEWTON-PLAN.md §0),
