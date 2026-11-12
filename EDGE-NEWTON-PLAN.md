@@ -235,7 +235,7 @@ integral is bounded. The cancellation costs one to two digits.
 **So the singularity needs no special algebra, but it needs a special
 rule.** The integrand peaks on the scale `|g|/|H| ≪ h`, which no fixed
 interface element resolves. The X-point element's surface rule is graded
-geometrically towards `x_X`, about `k log₂( 1/h )` levels, under M-421's
+geometrically towards `x_X`, about `k log₂( 1/h )` levels, under R5's
 a-posteriori check (§4.3).
 
 **THE PRIVATE FLUX REGION MUST BE CUT OFF INSIDE THE X-POINT ELEMENT, OR THE
@@ -555,14 +555,33 @@ declined (`CLAUDE_DECLINED.md`). Saye's method (2015, 2022) and MFEM's
 hyperrectangles. Carrying any of them to triangles is a generalisation that
 needs its own analysis, and is deferred.
 
-**Two things to confirm on reading Fries & Omerović, before CE-0.** First,
-their treatment of an element whose cut is not one their sub-element
-construction accepts: an edge cut twice, a closed curve inside, a saddle.
-§4.3 subdivides the reference element and treats each child as published, and
-follows the paper where it differs. Second, their recommended node placement
-on the interface element. Fries et al. 2017 (`refs/Refs.md`) reports that
-placement optimised for integration beats equal spacing; M-421 used
-Chebyshev–Gauss–Lobatto.
+**What `meq::CutRule` takes from the paper.** The construction as Fries et
+al. 2017 (`refs/Refs.md`, the same authors) restate it from the 2016 paper,
+on triangles: the edge crossings; an interface element of order `m` whose
+`m − 1` inner nodes start equally spaced on the chord and move to the zero set
+by the Newton iteration of their eq. (3.1) along the chord's normal (their
+variant 13); a sub-triangle at the lone corner and a sub-quadrilateral at the
+other two, with nodes placed by the transfinite map of their appendix 7.1
+(Gordon and Hall's blending on the quadrilateral) and each sub-element
+isoparametric on them; Gauss rules mapped onto both and onto the interface.
+All of it in the reference element, as the paper does it. Two points, each
+settled:
+
+* **An element whose cut the construction does not accept** — an edge cut
+  twice, a closed curve inside, a saddle — is refined, the reference element
+  split four ways and each child treated as published. That is the paper's
+  own recursion. The paper decides validity from the signs at a sample grid;
+  `meq::CutRule` certifies it from the Bernstein form instead (§4.3, R2),
+  and refines a sub-element whose Jacobian is not positive, as the paper
+  does.
+* **Node placement is equal spacing**, the paper's standard Lagrange
+  elements. The 2017 paper's text says nothing on optimised placement.
+  Chebyshev–Gauss–Lobatto parameters on the chord (M-421's prototype) are a
+  departure from the published method: they measure about 14× smaller errors
+  at `m = 6` on CE-0's disc (`h/r` 0.42 and 0.21), and are not adopted
+  without the user's decision. R5 (§4.3) brings the published placement to
+  the floor at every `h` →
+  **[M-424](MEASUREMENTS.md#m-424)**.
 
 ### 4.2 The rule's error must be below the Newton tolerance, not merely high order
 
@@ -582,12 +601,18 @@ digits are amplified: into a jump at every configuration switch and a
 Jacobian error at every step. It costs `m = 6` rather than 2 on a few per
 cent of the elements.
 
-→ **[M-421](MEASUREMENTS.md#m-421)**: on a resolved cut (`h/r ≤ 0.2`) an
-order-6 interface element with `p = 8` reaches round-off; `m = 2` gives order
-about 4 and is not enough. The edge term is integrated on the surface rule of
-the same interface element. That makes it the derivative of the volume rule's
+→ **[M-424](MEASUREMENTS.md#m-424)**: with R5 off, the published
+order-6 interface element reads 3.1e-08, 2.4e-10 and 3.6e-13 relative in a
+disc's area at `h/r` = 0.42, 0.21 and 0.10, order 7; `m = 2` gives order
+about 4 and is not enough. R5 on, the shipped rule is at 1.8e-15 or below at
+every `h`. The edge term is integrated on the surface rule of the same
+interface element. That makes it the derivative of the volume rule's
 integral as the interface moves, up to `ε`. CE-1's central difference is the
-check that this holds.
+check that this holds → **[M-425](MEASUREMENTS.md#m-425)**. At R5's
+`1e-12` the difference `∂ε/∂u` is visible on one element: 7e-10 of `‖J‖` at
+`k = 3`, against 3e-11 with R5 at `64 ε`, which costs twice the points. Either
+is far below what Newton's order can see; the shipped tolerance is `1e-12`,
+and `64 ε` is the user's to choose.
 
 ### 4.3 Robustness
 
@@ -596,32 +621,36 @@ resolution limit:
 
 | hazard | the rule |
 |---|---|
-| **R1. The level set through a vertex.** Both crossings land at the vertex: a zero chord, NaN | a vertex value within `ε₀ = 1e-14` of the element's level-set scale is **outside**, which is `insidePlasma()`'s strict `> 0`. Two crossings within `1e-10 h` are no cut. The integral is continuous in the vertex value, so the snap moves it by `O( ε₀ )`. In single, `ε₀` scales with `eps` |
-| **R2. A closed curve inside one element, or an edge cut twice.** Invisible to vertex and edge tests, and to fifteen interior samples at 1.35e-03 | **a sign certificate, not samples.** The element's polynomial in Bernstein form — a fixed `( k+1 )( k+2 )/2` square transform from MEQ's Gauss–Lobatto potential basis — is one-signed if its coefficients are (the convex hull property). Otherwise it is cut or uncertain, and it is subdivided by barycentric Bernstein subdivision (Reuter et al., `refs/Refs.md`) until each child is certified or holds a configuration the construction accepts |
-| **R3. Tangency.** A double root on an edge; subdivision never terminates at exact tangency | a depth cap `d_max = 24`. Below it a child is classified by its majority sign. The piece mislaid is inside a child of area `4^{−24}|K| ≈ 3.6e-15 |K|`, and the recursion follows the tangency only, so it costs `O( d_max )` |
+| **R1. The level set through a vertex.** Both crossings land at the vertex: a zero chord, NaN | a corner value within `ε₀ = 45 ε` (1e-14 in double) of the element's coefficient scale is **outside**, which is `insidePlasma()`'s strict `> 0`. Two crossings within `√ε/100` (1.5e-10 in double) in reference length are no cut, the sliver at the lone corner dropped. The integral is continuous in the vertex value, so the snap moves it by `O( ε₀ )` |
+| **R2. A closed curve inside one element, or an edge cut twice.** Invisible to vertex and edge tests, and to fifteen interior samples at 1.35e-03 | **a sign certificate, not samples.** The element's polynomial in Bernstein form — its values at the degree-`k` lattice through a fixed `( k+1 )( k+2 )/2` square transform — is one-signed if its coefficients are (the convex hull property). A child the construction accepts is **certified valid**: its corners split one against two, each edge at the lone corner has exactly one sign change in its edge coefficients and the third edge none (Descartes' rule in Bernstein form), and the derivative along the chord's normal is one-signed, so every search line meets the zero set once and the zero set is one curve. Anything else is subdivided by blossoming (Reuter et al., `refs/Refs.md`). The derivative test is what sees a closed curve beside a cut whose corners and edges are clean |
+| **R3. Tangency.** A double root on an edge; subdivision never terminates at exact tangency | a depth cap at the child of area `16 ε |K|`: `d_max = 24` in double, 9 in single, where a tangency's band of round-off would otherwise multiply children that can never be certified. A child at the cap is classified by the sign of its mean. The area mislaid is inside capped children of area `4^{−d_max}|K|`, and the arc mislaid is their diameter each. The recursion follows the tangency only, so it costs `O( d_max )`: six refinements and eighteen leaves a level in double |
 | **R4. Tiny pieces.** A pocket crossing an edge by 1e-06: perimeter 1.4e-03 wrong when dropped | integrated, never dropped: a child holding the pocket is an accepted configuration with a short interface element. **No stability term is owed**: the unknowns are not cut and only the integrand is, so CutFEM's ghost penalties do not arise |
-| **R5. Curvature the interface element does not resolve** (`h/r = 2.5`: 2.7e-07 at `m = 6`; the X-point element) | an a-posteriori check: `|ψ_h − ψ_b|/|∇ψ_h|` at the surface rule's points against `ε h`, and the element subdivided where it fails. A sub-element whose map's Jacobian is not positive at every point is subdivided too, which keeps the weights positive |
+| **R5. Curvature the interface element does not resolve** (`h/r = 2.5`: 2.7e-07 at `m = 6`; the X-point element) | an a-posteriori check: `|ψ_h − ψ_b|/|∇ψ_h|` at the surface rule's points against `max( 1e-12, 64 ε )` in the element's reference length, and the element subdivided where it fails. A sub-element whose map's Jacobian is not positive at a Gauss point is subdivided too, as the paper does, which keeps the weights positive |
 
 The certificate (R2) is also the classification of §2.1, so the fill, the
 rule and the uncut elements' gate read one answer.
 
 ### 4.4 The cost, per cut element per iterate
 
-At `k = 3`, `m = 6`, `p = 8`, from M-421's counts:
+At `m = 6`, `p = 8`, measured on CE-0's disc (→
+**[M-424](MEASUREMENTS.md#m-424)**) and against the assembled source in
+CE-1 (→ **[M-425](MEASUREMENTS.md#m-425)**):
 
-* **About 20 level-set evaluations** for the two crossings and the five
-  interior nodes. The certificate is one 10-coefficient transform; the
-  prototype's 30 samples were its stand-in.
-* **50 to 130 volume points and 6 to 8 surface points**, against 25 for the
-  uncut element's order-10 rule. Each point needs shapes at a non-tabulated
-  point and an `F` evaluation.
-* **So a cut element costs 2 to 5 uncut ones in the source leg.**
-* **Cut elements are a few per cent of a mesh**: 3% at `n = 64` on M-421's
+* **About 60 level-set evaluations** for the crossings and the five interior
+  nodes of an unrefined child, and the certificate's transform.
+* **A child is 128 volume points and 8 surface points** (64 on each
+  sub-element), against 25 for the uncut element's order-10 rule. R5 refines
+  where the interface element does not resolve the cut: 3.1 refinements and
+  1016 points per cut element at `h/r = 0.42`, 1.6 and 612 at 0.21, 0.6 and
+  315 at 0.10, 0.2 and 188 at 0.05.
+* **So a cut element costs 8 to 28 uncut ones in the source leg**, falling
+  with `h`, and its rule takes 9 to 47 µs to build. On CE-1's fixture, with
+  6 to 12% of elements cut, the source leg is 1.4× to 4.3× the fixed rule's.
+* **Cut elements are a few per cent of a mesh**: 3% at `n = 64` on the
   disc, falling as `h`. The source leg is 23–48% of a step
   (→ **[M-80](MEASUREMENTS.md#m-80)**).
-* **The estimate is a few per cent of a step**, with the rule construction
-  (order `10⁴` flops per cut element) below it.
-* CE-0 measures it under `--profile`, against the source leg.
+* **The driver's `--profile` reads it against the source leg at CE-5**, the
+  first stage the driver reaches the rule.
 
 ### 4.5 Where it lives, and the MFEM API
 
@@ -657,10 +686,18 @@ MEQ's CE-0 cases pass on it**, and then deletes `meq::CutRule`.
 ### 5.1 The serial route: `SourceIntegrator`
 
 `AssembleElementVector()` and `AssembleElementGrad()` receive the element's
-own potential dofs, `elfun`. A cut element builds its rule from `elfun` there.
-That keeps it element-local, on a `thread_local` scratch, and consistent with
-the state by construction. The classification is computed once per evaluation
-in `refreshPlasmaComponent()`, from the same state, and read by both.
+own potential dofs, `elfun`. A cut element builds its certificate and rule
+from `elfun` there, so the residual and the Jacobian read one classification
+by construction. That keeps it element-local, on a `thread_local` scratch,
+and consistent with the state. The lattice shapes and the rule's tables are
+built once per space (`SourceIntegrator::buildCutTables()`). The fill of
+§2.1 reads the same certificate from the same state at CE-5.
+
+**The switch is `GradShafranovSolver::setCutPlasmaEdge( enabled, θ_Γ )`**,
+off by default and reached by nothing in the driver. It is refused under a
+Device until CE-6, beside the conductor split and beside a normalisation
+border until CE-3, beside a box support, and for a source that does not
+admit it.
 
 * **`AssembleElementVector()`**: an uncut element as today. A cut element
   sums `−w F φ_i/R` over the inside rule and `−w F_out φ_i/R` over the outside
@@ -668,11 +705,16 @@ in `refreshPlasmaComponent()`, from the same state, and read by both.
 * **`AssembleElementGrad()`**: the interior term on the inside rule, plus
   `J^Γ` on the surface rule. Under `θ_Γ < 1` the edge part is scaled, and under
   Picard both are skipped, as today's early return does.
-* **New source method `NormalisedSource::edgeJump( R, z )`** returns `[F]`.
-  It is MFEM-free and forwarded by `CoilAugmentedNormalisedSource`, the
-  forwarding obligation every other support method carries. `SourceView` and
-  `sourceF()` get its POD counterpart. `SourceViewTests` pins the two to the
-  bit, and `SourceTests` pins it against a one-sided limit.
+* **New source methods**: `NormalisedSource::edgeJump( R, z )` returns
+  `[F]`, and `fInsidePlasma()` and `dFdPsiInsidePlasma()` are `F` and
+  `∂F/∂ψ` with the support's gate not applied, which is what the inside rule
+  reads; `admitsCutEdge()` says a source implements them. MFEM-free, and
+  forwarded by `CoilAugmentedNormalisedSource`, the forwarding obligation
+  every other support method carries. `NormalisedMHDSource` implements them;
+  `NormalisedRotatingSource` does not yet, and the switch refuses it.
+  `SourceTests` pins the jump against a one-sided limit. `SourceView` and
+  `sourceF()` get their POD counterparts with K4 at CE-6, the first reader on
+  a device, and `SourceViewTests` pins them to the bit there.
 
 **Every consumer that integrates over the plasma reads the same rule**, or it
 integrates a different plasma:
@@ -815,8 +857,8 @@ per component (§3).
 
 | | | acceptance |
 |---|---|---|
-| **CE-0** | **The rule.** `meq::CutRule`, MFEM-free, with its unit suite | Exact integration of polynomials up to the rule's order on every configuration R1–R5 builds: a one-signed element, a single cut, a vertex cut, a tangency, a closed curve, a pocket. Area and perimeter of a disc converging at the interface element's order and **reaching the floor at the shipped `m`**, as M-421. **The slide test**: a disc slid through vertices and tangencies at `2^n` positions; the largest step between neighbouring positions falls as the sampling refines. That is the discriminator between a jump and a slope (`CLAUDE_FB.md`, *At `j = 0`*). The certificate never misclassifies a closed curve. Cost under `--profile` against the source leg. The same suite in single, at `eps`-scaled tolerances |
-| **CE-1** | **The cut source and the edge Jacobian**, serial route, one element and assembled, at `j = 0, 1, 2` | The assembled Jacobian, edge term included, against a central difference of the assembled residual. **At `j = 0` this is the test**, and it reaches the existing check's floor, about `4e-11` relative. The edge term **switched off** fails it at `j = 0` by `O( 1 )`: the control that says the check can see it. At `j ≥ 1` the edge term is zero, and the Jacobian is unchanged where the rule is |
+| **CE-0** | **The rule.** `meq::CutRule`, MFEM-free, with its unit suite | Exact integration of polynomials up to the rule's order on every configuration R1–R5 builds: a one-signed element, a single cut, a vertex cut, a tangency, a closed curve, a pocket. Area and perimeter of a disc converging at the interface element's order and **reaching the floor at the shipped `m`**. **The slide test**: a disc slid through vertices and tangencies at `2^n` positions; the largest step between neighbouring positions falls as the sampling refines. That is the discriminator between a jump and a slope (`CLAUDE_FB.md`, *At `j = 0`*). The certificate never misclassifies a closed curve. Cost per cut element. The same suite in single, at `eps`-scaled tolerances |
+| **CE-1** | **The cut source and the edge Jacobian**, serial route, one element and assembled, at `j = 0, 1, 2` | The element's and the assembled Jacobian, edge term included, against a central difference of the residual. **At `j = 0` this is the test**, and it reaches the floor: on one element, Richardson-extrapolated, the existing check's 4e-11 of `‖J‖` at `k = 1, 2` and `j ≥ 1`, and R5's `∂ε/∂u` at `k = 3` (7e-10, §4.2); assembled, the fixture's own floor, the element-local solves' round-off over the step, read on the fixed rule at `j = 1` (5e-10 at the check's step, 7e-11 at its best). The edge term **switched off** fails it at `j = 0`: by `O( 1 )` on the element, and by 5.5e-03 against a floor of 6e-10 assembled, where the source is a part of the operator beside the diffusion. That is the control that says the check can see it. At `j ≥ 1` the edge term is zero, so the Jacobian with it is the Jacobian without it to the bit, and on every element the certificate calls uncut the residual and Jacobian are today's to the bit. The cut source against the fixed rule's in assembly time. The switch refused under a Device |
 | **CE-2** | **`PlasmaEdgeConvergence` with a live support**, `MovingPlasmaEdge` and `PlasmaEdge` | At `j = 0`: Newton converges from the exact solution and from cold, at `k = 1, 2, 3` and `n = 8 … 64`. The three-way failure case inverted. Newton's observed order 2 on the field block at `j = 0` and **at `j = 1`, where the fixed rule reads 1.7–1.8**. Rates at `j = 0, 1, 2` against M-09's best-approximation row under the two-tier rule: `ψ_h` at `min( k+1, j+2.5 )`, red with a message if it stays at `j+1.5`. `q_h` at `min( k+1, j+1.5 )`; `ψ*` at `min( k+2, j+2.5 )`. Newton counts printed against `n`, which says whether they are flat. Every plasma consumer of §5.1 checked to read the cut rule, by a `j = 0` delivered current against its closed form |
 | **CE-3** | **The bordered columns.** The `ψ_b` column's and the current row's edge parts; the q-driven rows'; the X-point split and its two columns; the graded X-point surface rule; the conductor interpolant `I_r ψ_c` | Each against a central difference of the bordered residual at `j = 0` (`BorderJacobian`'s pattern), with an edge-off control. M-422 re-measured on a solved diverted state: the X-point element's entries, the cancellation's digits, the graded rule's convergence. The X-point columns' share of the step, which decides whether they are assembled. `I_r ψ_c` against the exact `ψ_c` at the rule's points, at the `r` that reaches the floor. `HighBetaConvergence` and the FB-1 cases unchanged to every printed digit, since they have no cut |
 | **CE-4** | **The semismooth maxima.** The limiter contact's tie rule; limited against diverted as a max, with the configuration accepting both keys; the axis maximum as a candidate | A limiter case and a diverted case each solved with both bounding borders present, reaching the single-border answer to the printed digit. A configuration swept across the switch (a coil current ramped) staying one solve, with the branch flip counted. **The axis maximum against the located axis** on `HighBetaConvergence`, `XPointBorder`, `QDrivenConsistency`'s box and the machine fixtures: `ψ_ax` apart, at what order under refinement, Newton counts. Its hazards each a case: a conductor O-point excluded, and the `R = 0` layer on FB-A's half-disc |
@@ -843,7 +885,7 @@ Each with the measurement that settles it.
 | **The cost is not a few per cent** | CE-0's `--profile` leg against the source leg, and CE-5's wall-time column |
 | **The axis maximum lands at a lower order than the located axis**, or reads a layer | CE-4. The located axis stays the default until it is settled |
 | **The conductor interpolant's error enters the source** | CE-3's `I_r ψ_c` against exact |
-| **Single precision.** The rule's tolerances, the certificate's snap and the cancellation's lost digits | CE-0 and CE-6 in `builds/single` |
+| **Single precision.** The rule's tolerances, the certificate's snap and the cancellation's lost digits | CE-0 runs its suite in single in every build: the configurations' areas within 2.5e-06 and arcs within 1.4e-05 of exact, except an exact tangency, whose capped children at depth 9 mislay 1.2e-02 of arc (→ **[M-424](MEASUREMENTS.md#m-424)**). CE-6 in `builds/single` |
 | **The mirror's box support**: a second edge at `Ψ = 1` and the throat's plane `\|z\| = z_edge` | **Out of scope.** Two level sets in one element are a multi-component domain, which Fries & Omerović do not publish on triangles. Mirror profiles vanish at both labels (→ **[M-423](MEASUREMENTS.md#m-423)**), and the box has no sweeps. The box keeps today's rule; a box element meeting a cut is refused, not integrated wrongly |
 
 **Open, and not this plan's**: going past the cap

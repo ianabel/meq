@@ -315,6 +315,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/ContinuousField.cpp
 	src/meq/ContinuousFieldDevice.cpp
 	src/meq/CriticalPoints.cpp
+	src/meq/CutRule.cpp
 	src/meq/Estimator.cpp
 	src/meq/Crossings.cpp
 	src/meq/Dataset.cpp
@@ -455,6 +456,13 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 # geometry -- Legendre polynomials and a Gauss-Legendre rule from Boost, plain
 # doubles in and out. That is deliberate, so that FB-0's acceptance is a UNIT
 # test CI can run rather than a convergence study it cannot build.
+
+# src/meq/CutRule.cpp is ABSENT from it too: Fries & Omerovic's cut rule on a
+# reference triangle takes a polynomial's Bernstein coefficients and returns
+# reference points and weights -- plain scalars in and out, a template on the
+# scalar so that one suite runs in double and in single. The element's own
+# polynomial is read off mfem::FiniteElement by SourceIntegrator, which is
+# where MFEM enters. EDGE-NEWTON-PLAN.md section 4.5.
 
 # src/meq/RegularisedLeastSquares.cpp is ABSENT from it too: the inverse solve's
 # dense corner, INVERSE-AND-RECONSTRUCTION-PLAN.md IV-2, is a least squares of

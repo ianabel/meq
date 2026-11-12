@@ -85,6 +85,22 @@ namespace meq
 			"meq::NormalisedSource::setPlasmaSupportShape: unknown support shape" );
 	}
 
+	double NormalisedSource::fInsidePlasma( double radius, double z, double psi ) const
+	{
+		(void)radius; (void)z; (void)psi;
+		throw std::logic_error(
+			"meq::NormalisedSource::fInsidePlasma: this source does not admit the "
+			"cut rule at the plasma edge (admitsCutEdge() is false)" );
+	}
+
+	double NormalisedSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
+	{
+		(void)radius; (void)z; (void)psi;
+		throw std::logic_error(
+			"meq::NormalisedSource::dFdPsiInsidePlasma: this source does not admit "
+			"the cut rule at the plasma edge (admitsCutEdge() is false)" );
+	}
+
 	NormalisedMHDSource::NormalisedMHDSource( std::shared_ptr<Profile const> pPrime,
 	                                          std::shared_ptr<Profile const> ggPrime,
 	                                          double psiAxis, double mu0 )
@@ -142,6 +158,17 @@ namespace meq
 		if ( !insidePlasma( radius, z, psi ) )
 			return 0.0;
 
+		return NormalisedMHDSource::fInsidePlasma( radius, z, psi );
+	}
+
+	bool NormalisedMHDSource::admitsCutEdge() const
+	{
+		return true;
+	}
+
+	double NormalisedMHDSource::fInsidePlasma( double radius, double z, double psi ) const
+	{
+		(void)z;
 		double const span = psiAxisValue - psiBoundaryValue;
 		double const psiN = ( psi - psiBoundaryValue )/span;
 		return currentScale()
@@ -164,6 +191,12 @@ namespace meq
 		if ( !insidePlasma( radius, z, psi ) )
 			return 0.0;
 
+		return NormalisedMHDSource::dFdPsiInsidePlasma( radius, z, psi );
+	}
+
+	double NormalisedMHDSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
+	{
+		(void)z;
 		double const span = psiAxisValue - psiBoundaryValue;
 		double const psiN = ( psi - psiBoundaryValue )/span;
 		return currentScale()

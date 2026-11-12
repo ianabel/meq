@@ -14,6 +14,7 @@
 #include "Anisotropy.hpp"
 #include "Coils.hpp"
 #include "ConductorStore.hpp"
+#include "CutRule.hpp"
 // Phase B's payload is a member, so its definition has to be visible here.
 // It is MFEM types and PODs only -- no device language -- so a host build
 // includes it exactly as a device build does.
@@ -741,6 +742,36 @@ namespace meq
 		Picard
 	};
 
+	/**
+	 * THE EXACT CUT RULE AT THE PLASMA EDGE: EDGE-NEWTON-PLAN.md CE-1, the
+	 * serial route of its section 5.1.
+	 *
+	 * On an element the edge cuts -- the zero set of s( psi_h|_K - psi_b ), the
+	 * element's own potential, certified by meq::CutRule -- the source is
+	 * integrated over the plasma's part exactly, the gate not applied at the
+	 * rule's points, and the Jacobian carries the edge's domain derivative,
+	 *
+	 *     J^Gamma_ij = - s int_{Gamma_p cap K} [F] phi_i phi_j/( R |grad psi_h| ) ds,
+	 *
+	 * on the same interface element's surface rule. An element certified
+	 * uncut keeps today's rule and gate, which agree with the certificate.
+	 *
+	 * **OFF BY DEFAULT, AND LIBRARY ONLY**: nothing in the driver sets it,
+	 * so no answer the driver gives moves. It acts on the field block alone --
+	 * the psi_b column, the current row and the other plasma consumers keep
+	 * their fixed rule until CE-2 and CE-3 -- so the bordered solve refuses
+	 * it.
+	 */
+	struct CutPlasmaEdge
+	{
+		/// The cut rule on cut elements.
+		bool enabled = false;
+		/// theta_Gamma of EDGE-NEWTON-PLAN.md section 3.1, the weight on the
+		/// edge term. 1 is the derivative; 0 is the control that leaves it
+		/// out.
+		double edgeWeight = 1.0;
+	};
+
 	class SourceIntegrator : public mfem::NonlinearFormIntegrator
 	{
 		public:
@@ -858,6 +889,29 @@ namespace meq
 			 */
 			void setFieldLinearisation( FieldLinearisation const *choice );
 
+			/**
+			 * THE CUT RULE AT THE PLASMA EDGE, borrowed like the linearisation
+			 * so the solver can switch it between evaluations. Null, or
+			 * `enabled` false, leaves this class bit-unchanged. It acts only
+			 * where the source is a NormalisedSource with a one-sided support
+			 * switched on; the solver refuses every other case before an
+			 * element is assembled. @see meq::CutPlasmaEdge
+			 */
+			void setCutPlasmaEdge( CutPlasmaEdge const *settings );
+
+			/// The lattice shapes and the cut rule for each element type of
+			/// @a space, once per space, so that assembly reads them without
+			/// building anything. An element type not built here is built
+			/// per call, slowly and correctly.
+			void buildCutTables( mfem::FiniteElementSpace const &space );
+
+			/// What one element's certificate and rule are, at @a elfun: the
+			/// rule in the element's reference coordinates. For the tests and
+			/// the cost table.
+			CutClass cutElement( mfem::FiniteElement const &el,
+			                     mfem::Vector const &elfun,
+			                     CutQuadrature< mfem::real_t > &rule ) const;
+
 			/// MFEM's spelling, from NonlinearFormIntegrator.
 			void AssembleElementVector( mfem::FiniteElement const &el, // NOLINT(readability-identifier-naming)
 			                            mfem::ElementTransformation &tr,
@@ -923,6 +977,34 @@ namespace meq
 			/// setFieldLinearisation(). Borrowed; null is
 			/// FieldLinearisation::Newton.
 			FieldLinearisation const *fieldLinearisation = nullptr;
+
+			/// setCutPlasmaEdge(). Borrowed; null is off.
+			CutPlasmaEdge const *cutEdge = nullptr;
+
+			/// buildCutTables(): per element type, the shapes at the degree-k
+			/// lattice ( count x dof, row-major ), and the rule for that degree.
+			struct CutTable
+			{
+				mfem::FiniteElement const *element;
+				int degree;
+				std::vector< mfem::real_t > latticeShape;
+				std::shared_ptr< CutRule< mfem::real_t > const > rule;
+			};
+			std::vector< CutTable > cutTables;
+
+			/// Whether the cut rule acts at all: switched on, a normalised
+			/// source with a one-sided support switched on.
+			bool cutRuleApplies() const;
+
+			/// The cut source and its Jacobian on one element the certificate
+			/// calls cut; the residual when @a elvect, the gradient when
+			/// @a elmat.
+			void assembleCutElement( mfem::FiniteElement const &el,
+			                         mfem::ElementTransformation &tr,
+			                         mfem::Vector const &elfun,
+			                         CutQuadrature< mfem::real_t > const &rule,
+			                         mfem::Vector *elvect,
+			                         mfem::DenseMatrix *elmat ) const;
 
 			int extraOrder;
 
@@ -3003,6 +3085,28 @@ namespace meq
 
 			/// setTauFollowsReaction()'s theta, 0 when off.
 			double tauFollowsReaction() const;
+
+			/**
+			 * THE EXACT CUT RULE AT THE PLASMA EDGE (meq::CutPlasmaEdge,
+			 * EDGE-NEWTON-PLAN.md CE-1), with @a edgeWeight its theta_Gamma.
+			 * Callable before or after the forms are built, and between
+			 * evaluations.
+			 *
+			 * **REFUSED UNDER A DEVICE**: the cut elements are a host loop, and
+			 * a host loop under a Device is a loop that should be a kernel.
+			 * CE-6 is the device route (K1 to K4 of the plan's section 5.3).
+			 * Refused also beside the conductor split (CE-3's interpolant), and
+			 * at the next assembly for a source that does not admit it
+			 * (NormalisedSource::admitsCutEdge()), a box support, or a
+			 * normalisation border (CE-3 assembles the border's edge parts).
+			 *
+			 * @throws std::logic_error under a Device or beside the split;
+			 *         std::invalid_argument for a weight outside [ 0, 1 ].
+			 */
+			void setCutPlasmaEdge( bool enabled, double edgeWeight = 1.0 );
+
+			/// setCutPlasmaEdge()'s settings.
+			CutPlasmaEdge const &cutPlasmaEdge() const;
 
 			/// The anisotropy setAnisotropy() gave, or null.
 			Anisotropy const *anisotropy() const;
@@ -7481,6 +7585,13 @@ namespace meq
 			 * documentation is about.
 			 */
 			FieldLinearisation fieldLinearisationChoice = FieldLinearisation::Newton;
+
+			/// setCutPlasmaEdge(); borrowed by the source integrator.
+			CutPlasmaEdge cutPlasmaEdgeChoice;
+
+			/// The source integrator's refusals of the cut rule, at assembly:
+			/// what setCutPlasmaEdge() could not know when it was called.
+			void checkCutPlasmaEdge() const;
 
 			/// setBorderedPicardTolerance().
 			double borderedPicardToleranceValue = 1.0e-3;

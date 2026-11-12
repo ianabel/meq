@@ -1139,7 +1139,13 @@ regardless. Every confined shipped example has `F( 0 ) = 0`
 (→ **[M-423](MEASUREMENTS.md#m-423)**), so what it buys is a capability — a
 pedestal table — and not a repair.
 
-**THAT ROUTE IS `EDGE-NEWTON-PLAN.md`, DESIGNED AND NOT BUILT.** The source
+**THAT ROUTE IS `EDGE-NEWTON-PLAN.md`; ITS RULE AND ITS SERIAL SOURCE ARE
+BUILT, AND THE DRIVER DOES NOT REACH THEM.** `meq::CutRule` (CE-0) and the cut
+source with its edge Jacobian on `SourceIntegrator`
+(`GradShafranovSolver::setCutPlasmaEdge()`, CE-1, off by default) are in the
+library, the Jacobian checked against a central difference at `j = 0`
+(→ **[M-425](MEASUREMENTS.md#m-425)**); the borders, the solve and the
+driver are CE-2 to CE-5. The source
 integrated exactly over each cut element on Fries & Omerović's simplex rule,
 rebuilt every iterate, with the edge's domain derivative in the Jacobian and
 its border columns, and the support's membership, the limiter contact,
@@ -1170,10 +1176,12 @@ and `2.71e-01 → 3.20e-06 → 5.20e-13` at `j = 3`. The observed order is
 `C¹`-but-not-`C²` residual gives: `∂F/∂ψ` itself jumps at the edge, so the
 Jacobian is not Lipschitz.
 
-**MEQ HAS NO CUT-RULE DERIVATIVE GAP, BECAUSE IT USES NO CUT RULE.** With a
+**THE DRIVER HAS NO CUT-RULE DERIVATIVE GAP, BECAUSE IT USES NO CUT RULE.** With a
 fixed Gauss rule the quadrature points do not move, so the assembled Jacobian is
 the **exact** derivative of the assembled residual whatever the edge is doing.
-Adopting a cut rule would create the sensitivity-to-the-level-set gap.
+A cut rule creates the sensitivity-to-the-level-set gap, and the edge term of
+`setCutPlasmaEdge()` is what closes it: switched off, the element check misses
+by `O( 1 )` at `j = 0` (→ **[M-425](MEASUREMENTS.md#m-425)**).
 
 **THE MOVING EDGE COSTS THE RATE NOTHING.** `MovingPlasmaEdge` against
 `PlasmaEdge` at the same `j` and `k`, on the same meshes: 2.000/1.995/3.012

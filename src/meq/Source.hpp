@@ -639,6 +639,57 @@ namespace meq
 			}
 
 			/**
+			 * WHETHER fInsidePlasma(), dFdPsiInsidePlasma() AND edgeJump() ARE
+			 * IMPLEMENTED: what an exact cut rule at the plasma edge needs from
+			 * a source (EDGE-NEWTON-PLAN.md section 5.1). False here; true for
+			 * meq::NormalisedMHDSource, and forwarded by
+			 * meq::CoilAugmentedNormalisedSource. A solver asked for the cut
+			 * rule refuses a source that answers false.
+			 */
+			virtual bool admitsCutEdge() const
+			{
+				return false;
+			}
+
+			/**
+			 * `F` AND `dF/dpsi` AS IF THE POINT WERE INSIDE THE PLASMA: the
+			 * support's pointwise gate is not applied.
+			 *
+			 * A cut rule's inside points are inside by construction, and the
+			 * gate at a point within round-off of the edge could flip, which
+			 * is a jump of the size the rule exists to remove. So the cut
+			 * rule's caller asks for the inside value, and nothing reads the
+			 * gate at those points. Anything this source adds that is not
+			 * confined -- a coil term -- is in the sum, as in f().
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual double fInsidePlasma( double radius, double z, double psi ) const;
+
+			/// @see fInsidePlasma
+			virtual double dFdPsiInsidePlasma( double radius, double z, double psi ) const;
+
+			/**
+			 * `[F]`, THE JUMP ACROSS THE PLASMA EDGE: `F` from inside at the
+			 * edge's own flux, less fOutsidePlasma(). EDGE-NEWTON-PLAN.md
+			 * section 1.4's edge term is this, over `|grad psi|`, on the
+			 * surface rule.
+			 *
+			 * The edge is where the support test changes sign, the flux
+			 * supportBoundary(), so this is `lambda P( R, 0 )/sigma` on a live
+			 * support. It is a function of position -- `mu0 R^2 p'( 0 )` varies
+			 * along the edge -- and zero exactly where the profiles vanish
+			 * there, which is every `j >= 1`. A coil term cancels out of it, so
+			 * a wrapper forwards rather than differencing its sum.
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual double edgeJump( double radius, double z ) const
+			{
+				return fInsidePlasma( radius, z, supportBoundary() ) - fOutsidePlasma( radius, z );
+			}
+
+			/**
 			 * dF/d(psi_ax) and dF/d(psi_bnd) AT FIXED psi, analytically.
 			 *
 			 * WHY THIS EXISTS. The bordered Newton's COLUMN is dR/ds, the
@@ -896,6 +947,12 @@ namespace meq
 
 			double f( double radius, double z, double psi ) const override;
 			double dFdPsi( double radius, double z, double psi ) const override;
+
+			/// The cut rule's three: f() and dFdPsi() are these behind the
+			/// support's gate, so the inside values are those, bit for bit.
+			bool admitsCutEdge() const override;
+			double fInsidePlasma( double radius, double z, double psi ) const override;
+			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
 
 			/// Analytic, so the bordered Newton need not difference its columns.
 			bool normalisationDerivatives( double radius, double z, double psi,
