@@ -26,7 +26,7 @@ namespace meq
 		constexpr int maximumDegree = 12;
 		constexpr int maximumCoefficients = ( maximumDegree + 1 )*( maximumDegree + 2 )/2;
 		constexpr int maximumOrder = 16;
-		constexpr int maximumGauss = 64;
+		constexpr int maximumGauss = 160;
 
 		int indexOf( int d, int j, int l )
 		{
@@ -300,7 +300,7 @@ namespace meq
 		if ( m < 1 || m > maximumOrder )
 			throw std::invalid_argument( "meq::CutRule: the interface order must be in [ 1, 16 ]" );
 		if ( p < 1 || p > maximumGauss )
-			throw std::invalid_argument( "meq::CutRule: the Gauss count must be in [ 1, 64 ]" );
+			throw std::invalid_argument( "meq::CutRule: the Gauss count must be in [ 1, 160 ]" );
 		if ( settings.maximumDepth < 0 )
 			throw std::invalid_argument( "meq::CutRule: the depth cap must not be negative" );
 

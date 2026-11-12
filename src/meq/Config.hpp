@@ -430,7 +430,8 @@ namespace meq
 		// derived. The driver hands them to GradShafranovSolver::
 		// setCutPlasmaEdge() and does not switch the cut rule on (that is
 		// CE-5), so they reach the solver's settings and no answer.
-		//   InterfaceOrder     m, >= 1; derived k
+		//   InterfaceOrder     m, >= 1; derived 2k + the source rule's extra
+		//                      order, the volume degree's
 		//   VolumeDegree       the volume rules' exactness degree, >= 0;
 		//                      derived 2k + the source rule's extra order
 		//   MaximumDepth       the subdivision depth, >= 0; derived from the

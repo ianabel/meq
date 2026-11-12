@@ -209,7 +209,8 @@ namespace meq
 		public:
 			/// @throws std::invalid_argument for a degree outside [ 1, 12 ],
 			///         an interface order outside [ 1, 16 ], a Gauss count
-			///         outside [ 1, 64 ] or a negative depth.
+			///         outside [ 1, 160 ] (the derived construction at k = 6) or
+			///         a negative depth.
 			explicit CutRule( int degree,
 			                  CutRuleOptions< Real > const &options = CutRuleOptions< Real >::defaults() );
 

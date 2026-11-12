@@ -394,10 +394,13 @@ is made. Each key is optional, and an absent one is derived as its row says.
      - Default
      - Meaning
    * - ``InterfaceOrder``
-     - :math:`k`
+     - :math:`2k + 4`
      - The order :math:`m` of the interface element that represents the edge
-       inside an element, at least 1 and at most 16. :math:`m = k` is Fries
-       and Omerović's equal orders.
+       inside an element, at least 1 and at most 16. The default resolves the
+       edge to the degree the volume rules integrate, ``VolumeDegree``'s
+       default; a lower order leaves the rule to subdivide the element until
+       the edge is resolved, which costs far more. From :math:`k = 7` the
+       default is above 16, and the key must be given.
    * - ``VolumeDegree``
      - :math:`2k + 4`
      - The polynomial degree the volume rules on either side of the edge

@@ -788,15 +788,16 @@ namespace
 		 * EVERY ORDER, DEPTH AND TOLERANCE FROM settings, OR DERIVED, AND NO
 		 * LITERAL HERE (EDGE-NEWTON-PLAN.md section 4.5). CutRuleOptions::
 		 * defaults() supplies what is derived from the working precision --
-		 * the depth, R5's tolerance and R1's guards -- and the orders are
-		 * derived from the element: m = k, and the volume degree the uncut
-		 * rule's 2k + extraOrder (SourceIntegrator::rule() less the
-		 * transformation's own order, which an affine element does not have).
+		 * the depth, R5's tolerance and R1's guards -- and both orders from
+		 * the uncut rule's degree, 2k + extraOrder (SourceIntegrator::rule()
+		 * less the transformation's own order, which an affine element does
+		 * not have): the volume rules integrate to it, and the interface is
+		 * resolved to it, so the two move together with extraOrder.
 		 */
+		int const uncutDegree = 2*degree + extraOrder;
 		CutRuleOptions< mfem::real_t > options = CutRuleOptions< mfem::real_t >::defaults();
-		options.interfaceOrder = settings.interfaceOrder.value_or( degree );
-		options.gaussPoints = cutGaussPoints( settings.volumeDegree.value_or( 2*degree + extraOrder ),
-		                                      options.interfaceOrder );
+		options.interfaceOrder = settings.interfaceOrder.value_or( uncutDegree );
+		options.gaussPoints = cutGaussPoints( settings.volumeDegree.value_or( uncutDegree ), options.interfaceOrder );
 		if ( settings.maximumDepth )
 			options.maximumDepth = *settings.maximumDepth;
 		if ( settings.interfaceTolerance )

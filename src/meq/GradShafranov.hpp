@@ -778,8 +778,12 @@ namespace meq
 		 * source named. meq::cutRuleOptions() resolves them per element degree.
 		 */
 
-		/// m, the interface element's order. Derived: the element's degree k,
-		/// Fries & Omerovic's equal orders.
+		/// m, the interface element's order. Derived: the uncut source rule's
+		/// degree 2k + extraOrder, the volume degree's own, so the interface
+		/// is resolved to the degree the volume rules integrate (6, 8, 10 at
+		/// k = 1, 2, 3). Fries & Omerovic's equal orders, m = k, leave R5 to
+		/// refine what the interface element does not resolve: 100 to 300
+		/// times the points, and CE-1's element check red (M-CE-2b).
 		std::optional< int > interfaceOrder;
 		/// q, the degree the volume rules integrate exactly where the interface
 		/// element is exact (meq::cutGaussPoints()). Derived: the uncut source

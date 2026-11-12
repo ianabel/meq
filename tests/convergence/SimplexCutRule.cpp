@@ -5,10 +5,12 @@
 // hold on it. This suite runs them through upstream's API in whatever
 // precision the build is (double against install-nocuda, single against
 // install-single), at the parameters MEQ would hand it -- the DERIVED ones of
-// meq::CutPlasmaEdge for a level set of degree k: interface order m = k,
-// volume degree 2k + 4 (SourceIntegrator's extraOrder), and the depth whose
+// meq::CutPlasmaEdge for a level set of degree k: interface order and volume
+// degree both 2k + 4 (SourceIntegrator's extraOrder), and the depth whose
 // children are 16 epsilon of the element -- with the level set as dofs on
-// MEQ's own potential element, the GaussLobatto L2 triangle.
+// MEQ's own potential element, the GaussLobatto L2 triangle. The tables also
+// print m = 2, the paper's equal orders at k = 2, which the request to
+// upstream quotes.
 //
 // The cases follow tests/unit/CutRuleTests.cpp one for one, under the same
 // names where the property is the same. Three of meq::CutRule's cases test
@@ -73,7 +75,7 @@ namespace
 
 	Construction derived( int k )
 	{
-		return { 2*k + 4, k, derivedDepth() };
+		return { 2*k + 4, 2*k + 4, derivedDepth() };
 	}
 
 	char const *nameOf( Region region )
@@ -651,7 +653,7 @@ BOOST_AUTO_TEST_CASE( eachConfigurationReachesTheFloorInAreaAndArc,
 	Construction const shipped = derived( 2 );
 	std::printf( "  %3s %-24s %-8s %11s %11s %7s %6s %9s\n", "m", "configuration", "class", "area err", "arc err",
 	             "volume", "surf", "us" );
-	for ( int m : { shipped.interfaceOrder, 6, 10, 16 } )
+	for ( int m : { 2, 6, shipped.interfaceOrder, 10, 16 } )
 	{
 		mfem::SimplexCutIntegrationRules const rules( shipped.order, m, shipped.depth );
 		for ( Configuration const &configuration : configurations() )
@@ -708,7 +710,7 @@ BOOST_AUTO_TEST_CASE( aClosedCurveIsIntegratedWhereTheDepthResolvesIt,
 	Construction const c = derived( 2 );
 	mfem::L2_TriangleElement fe( 2, mfem::BasisType::GaussLobatto );
 	double const childSize = std::pow( 2.0, -c.depth );
-	for ( int m : { c.interfaceOrder, 10 } )
+	for ( int m : { 2, c.interfaceOrder, 10 } )
 	{
 		mfem::SimplexCutIntegrationRules const rules( c.order, m, c.depth );
 		for ( double radius : { 0.2, 0.04, 1.0e-3, 1.0e-5 } )
@@ -795,7 +797,7 @@ BOOST_AUTO_TEST_CASE( aClosedCurveBesideACutIsNotLost,
 	mfem::Vector const dofs = dofsOf( fe, f );
 	Construction const c = derived( 5 );
 	for ( int depth : { 6, c.depth } )
-		for ( int m : { c.interfaceOrder, 6, 10 } )
+		for ( int m : { 5, 6, 10, c.interfaceOrder } )
 		{
 			mfem::SimplexCutIntegrationRules const rules( c.order, m, depth );
 			Rules const q = rulesOf( rules, fe, dofs );
@@ -818,7 +820,7 @@ BOOST_AUTO_TEST_CASE( aFoldedSubElementKeepsPositiveWeightsAndTiles )
 	Construction const c = derived( 2 );
 	mfem::L2_TriangleElement fe( 2, mfem::BasisType::GaussLobatto );
 	Disc const disc{ -0.0021288289197813892, 0.0054331292667282316, 0.24587768450191744 };
-	for ( int m : { c.interfaceOrder, 6 } )
+	for ( int m : { 2, c.interfaceOrder } )
 	{
 		mfem::SimplexCutIntegrationRules const rules( c.order, m, c.depth );
 		Rules const q = rulesOf( rules, fe, dofsOf( fe, levelSetOf( disc ) ) );
@@ -932,13 +934,13 @@ BOOST_AUTO_TEST_CASE( theDiscConvergesAtTheInterfaceElementsOrder )
 }
 
 /// THE RULE MEQ WOULD SHIP REACHES THE FLOOR ON THE DISC: asserted at the
-/// derived parameters; the table prints m = 10 beside them, and the cost per
-/// cut element.
+/// derived parameters; the table prints m = 2 and 10 beside them, and the
+/// cost per cut element.
 BOOST_AUTO_TEST_CASE( theDerivedRuleReachesTheFloorOnTheDisc,
                       * boost::unit_test::disabled() )
 {
 	Construction const c = derived( 2 );
-	for ( int m : { c.interfaceOrder, 10 } )
+	for ( int m : { 2, c.interfaceOrder, 10 } )
 		for ( int cells : { 8, 16, 32, 64 } )
 		{
 			DiscTotals const row = discOnMesh( { c.order, m, c.depth }, cells );
@@ -964,7 +966,7 @@ BOOST_AUTO_TEST_CASE( theLargestStepFallsAsTheSlideIsRefined,
 	Construction const c = derived( 2 );
 	mfem::L2_TriangleElement fe( 2, mfem::BasisType::GaussLobatto );
 	auto discAt = []( double t ) { return Disc{ -0.375 + 1.75*t, 0.3125 + 0.25*( t - 0.5 ), 0.3125 }; };
-	for ( int m : { c.interfaceOrder, 6, 10, 16 } )
+	for ( int m : { 2, 6, c.interfaceOrder, 10, 16 } )
 	{
 		mfem::SimplexCutIntegrationRules const rules( c.order, m, c.depth );
 		std::vector< double > steps;
