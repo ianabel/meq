@@ -20697,7 +20697,9 @@ On the cut rule the pair orders are 2.00 ± 0.06 from 3e-3 down (1.77 at
 `k = 3` between 1e-2 and 3e-3, and 1.0 to 1.25 between 3e-2 and 1e-2 at
 `j = 0`); on the fixed rule at `j = 1` they range over 0.32 to 3.80. A cold
 history's orders, 1.2 to 1.8 on either rule at `j = 1`, read its first steps
-outside the quadratic regime and its last at round-off.
+outside the quadratic regime and its last at round-off. In single the
+residual's floor, a hundred `ε` of the cold merit (3e-06), is above every
+`e₁` but the largest perturbation's, so the sweep is read in double only.
 
 ### M-CE-3d
 
