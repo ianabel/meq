@@ -20761,3 +20761,36 @@ The retained linearisation (`CutSourceJacobian`'s assembled check, M-429's
 fixture): the tangent refined against `applyRetainedJacobian()` misses the
 direction by 2.6e-09, 6.0e-09 and 1.3e-08 at `k = 1, 2, 3` and `j = 0` (1.8e-09,
 6.0e-09 and 1.3e-08 at `j = 1, 2`), the factorisation's own floor.
+
+### M-CE-3f
+
+**`ψ*` AT `j = 0` ON THE CUT RULE IS SHORT OF `j+2.5` IN THE UNCUT INTERIOR,
+WHERE ITS ERROR IS `ψ_h`'s ELEMENT-MEAN ERROR; THE RECONSTRUCTION, THE RULE
+AND THE GEOMETRY ARE NOT THE CAUSE.** M-CE-3d's `j = 0` solves, cold, double;
+L2 errors on a rule exact for the circle, split into the elements the circle
+cuts, their face neighbours, and the rest. `k = 2`:
+
+| `n` | cut | `ψ*` cut | `ψ*` neighbours | `ψ*` rest | `ψ_h` mean error, rest | `∮ ( ψ_h − ψ ) ds` |
+|---|---|---|---|---|---|---|
+| 8 | 26 | 7.43e-06 | 2.10e-06 | 1.49e-06 | 1.29e-06 | −1.05e-04 |
+| 16 | 54 | 1.12e-06 | 3.26e-07 | 3.70e-07 | 3.56e-07 | −3.40e-05 |
+| 32 | 110 | 2.36e-07 | 1.26e-07 | 1.98e-07 | 1.96e-07 | −8.68e-06 |
+| 48 | 162 | 1.25e-07 | 9.83e-08 | 2.71e-07 | 2.71e-07 | −1.36e-06 |
+| 64 | 214 | 9.42e-08 | 8.55e-08 | 3.13e-07 | 3.13e-07 | −5.78e-06 |
+| 96 | 322 | 4.23e-08 | 3.95e-08 | 1.73e-07 | 1.73e-07 | −2.69e-06 |
+| 128 | 434 | 1.03e-08 | 8.16e-09 | 2.69e-08 | 2.69e-08 | −4.75e-07 |
+
+At `k = 3` the rest reads 1.20e-07, 4.08e-07, 3.08e-08, 2.54e-08 and
+2.46e-08 at `n` = 32, 48, 64, 96, 128, beside an edge integral of −1.79e-06,
+−6.04e-06, −8.33e-07, −5.53e-07 and −4.85e-07; at `k = 1`, 5.25e-06, 6.08e-07,
+3.01e-07, 1.87e-07 and 1.72e-07 beside −1.05e-04, −2.21e-05, −1.32e-05,
+−5.59e-06 and −2.32e-06. Over `n = 8` to 128 `ψ*` reads about 2.1, 2.0 and
+1.8 at `k = 1, 2, 3`.
+
+`ψ*` with the edge term's `θ_Γ = 0`, post-processed at the converged state,
+is `ψ*` with `θ_Γ = 1` to the bit at every `k` and `n`: MFEM's per-element
+reconstruction takes from the non-linear potential form only its convection
+integrators, and its load from the total flux, so it reads no source. The
+mesh vertex nearest the circle lies 1.6e-02, 4.0e-03, 2.6e-03, 1.0e-04,
+3.0e-04, 1.0e-04 and 1.1e-04 from it at `n` = 8 to 128 (0.16 h to 0.006 h, the closest at `n = 48`),
+and the cut-element count follows `3.4 n`.

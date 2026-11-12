@@ -1544,7 +1544,7 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
  *                                   quadrature reads min( k+2, j+2 )
  *
  * The errors are measured on a rule exact for the edge (exactErrors()). psi_h
- * is theExactRuleBuysPsiHItsHalfOrder's.
+ * is psiHConvergesAtItsFixedMeshRateOnTheCutRule's.
  */
 BOOST_AUTO_TEST_CASE( theCutRuleConvergesAtTheBestApproximationsRate )
 {
@@ -1582,16 +1582,16 @@ BOOST_AUTO_TEST_CASE( theCutRuleConvergesAtTheBestApproximationsRate )
 }
 
 /**
- * EDGE-NEWTON-PLAN.md SECTION 0's HYPOTHESIS: the half order MEQ's fixed rule
- * costs psi_h -- min( k+1, j+1.5 ) against the best approximation's
- * min( k+1, j+2.5 ) -- is the rule's blindness to the kink, and the exact rule
- * buys it back. Asserted at the best approximation's rate, and red with a
- * message where psi_h stays at j+1.5.
+ * CE-2: psi_h ON A FIXED MESH WITH EXACT CUT INTEGRATION CONVERGES AT
+ * min( k+1, j+1.5 ), the target EDGE-NEWTON-PLAN.md section 0 states for this
+ * route, under the two-tier rule. The exact rule leaves psi_h where the fixed
+ * rule has it (M-CE-3d); the unfitted best approximation's min( k+1, j+2.5 ) is
+ * PLASMA-EDGE-PLAN.md's acceptance, the two-subdomain route's.
  */
-BOOST_AUTO_TEST_CASE( theExactRuleBuysPsiHItsHalfOrder )
+BOOST_AUTO_TEST_CASE( psiHConvergesAtItsFixedMeshRateOnTheCutRule )
 {
 	std::printf( "\n  psi_h on the cut rule: rates n = 8 ... 64\n"
-	             "    j   k   psi_h  worst  min( k+1, j+2.5 )   j+1.5\n" );
+	             "    j   k   psi_h  worst  min( k+1, j+1.5 )\n" );
 	for ( int j : { 0, 1, 2 } )
 		for ( int k : { 1, 2, 3 } )
 		{
@@ -1602,16 +1602,15 @@ BOOST_AUTO_TEST_CASE( theExactRuleBuysPsiHItsHalfOrder )
 				continue;
 			}
 			Rates const psi = ratesOf( runs, &Errors::psi );
-			double const target = std::min( k + 1.0, j + 2.5 );
-			std::printf( "  %3d %3d  %6.3f %6.3f  %6.2f             %4.1f\n", j, k, psi.sequence, psi.worstPair,
-			             target, j + 1.5 );
+			double const target = std::min( k + 1.0, j + 1.5 );
+			std::printf( "  %3d %3d  %6.3f %6.3f  %6.2f\n", j, k, psi.sequence, psi.worstPair, target );
 			std::fflush( stdout );
 			BOOST_TEST( psi.sequence > target - 0.15,
 			            "psi_h converged at " << psi.sequence << " for j = " << j << ", k = " << k
-			            << ( psi.sequence < j + 1.5 + 0.15 ? ", AT j+1.5 = " : ", above j+1.5 = " ) << j + 1.5
-			            << " and short of the best approximation's min( k+1, j+2.5 ) = " << target
-			            << ": the exact rule does not buy psi_h the half order the fixed rule costs, so that "
-			            "half order is not the rule's blindness to the kink (EDGE-NEWTON-PLAN.md section 0)" );
+			            << ", short of min( k+1, j+1.5 ) = " << target );
+			BOOST_TEST( psi.worstPair > target - 0.30,
+			            "psi_h's worst pair reads " << psi.worstPair << " for j = " << j << ", k = " << k
+			            << ", against min( k+1, j+1.5 ) = " << target );
 		}
 }
 

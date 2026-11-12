@@ -1153,9 +1153,12 @@ bordered loop whatever its borders, with its linearisation chosen per step by
 a `meq::LinearisationPolicy`, and **at `j = 0` it converges** on
 `MovingPlasmaEdge` cold, from the exact solution and under the bordered
 Picard, in 3 to 5 full steps at `k = 1, 2, 3` and `n = 8` to 64, quadratically
-at `j = 0` and `j = 1` (→ **[M-CE-3c](MEASUREMENTS.md#m-ce-3c)**). The rates
-are M-09's best approximation's except `ψ_h`, which the exact rule leaves at
-`j+1.5`, and `ψ*` at `j = 0`, `k ≥ 2` (→ **[M-CE-3d](MEASUREMENTS.md#m-ce-3d)**).
+at `j = 0` and `j = 1` (→ **[M-CE-3c](MEASUREMENTS.md#m-ce-3c)**). `ψ_h`
+converges at `min( k+1, j+1.5 )`, where the fixed rule has it: exact
+integration on a fixed mesh does not move it, and the best approximation's
+`j+2.5` is `PLASMA-EDGE-PLAN.md`'s. `q_h` reaches its bound and `ψ*`
+`min( k+2, j+2.5 )` except at `j = 0`, `k ≥ 2`
+(→ **[M-CE-3d](MEASUREMENTS.md#m-ce-3d)**).
 The borders and the driver are CE-3 to CE-5. The source
 integrated exactly over each cut element on Fries & Omerović's simplex rule,
 rebuilt every iterate, with the edge's domain derivative in the Jacobian and

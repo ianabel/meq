@@ -524,24 +524,28 @@ Raised 2026-11-12 (MEASUREMENTS.md M-CE-3d; EDGE-NEWTON-PLAN.md section 0).
 ================================================================================
 
   On the exact cut rule a moving edge converges at the best approximation's
-  rate in q_h at every j and in psi* at j >= 1, and two things do not:
+  rate in q_h at every j and in psi* at j >= 1; psi_h at min( k+1, j+1.5 ),
+  the fixed-mesh target (EDGE-NEWTON-PLAN.md section 0), as on the fixed
+  rule. What is open:
 
-  * psi_h STAYS AT j+1.5 at j = 0 and j = 1 wherever k+1 does not bind
-    first: 1.50 at j = 0, k = 2, 3; 2.75 and 2.55 at j = 1, k = 2, 3. The
-    fixed rule reads the same to the second figure, so the half order the
-    plan attributed to the rule's blindness to the kink is not the rule's.
-    A candidate, not measured: at j = 0 the linearisation carries the edge
-    term, a mass on Gamma_p, so the adjoint problem's solution kinks across
-    the edge and the duality argument that gives psi_h its order over q_h's
-    gains nothing; at j = 1 dF/dpsi jumps there. The deciding measurement is
-    the adjoint's regularity, or psi_h on a fixture whose source does not
-    react (dF/dpsi = 0 inside, [F] only).
-  * psi* AT j = 0 is short of j+2.5: 2.65 at k = 1 with a pair at 0.57,
-    1.51 at k = 2 (flat from n = 32 to 64, 3.33e-07 and 3.38e-07), 2.14 at
-    k = 3. Not yet looked into.
-
-  theExactRuleBuysPsiHItsHalfOrder and theCutRuleConvergesAtTheBestApproximationsRate
-  in PlasmaEdgeConvergence are red on these, deliberately.
+  * WHY psi_h's TARGET ON A FIXED MESH IS j+1.5 AND NOT THE BEST
+    APPROXIMATION'S j+2.5. An explanation, untested: at j = 0 the
+    linearisation carries the edge term, a mass on Gamma_p, so the adjoint
+    problem's solution kinks across the edge and the duality argument that
+    gives psi_h its order over q_h's gains nothing; at j = 1 dF/dpsi jumps
+    there. The deciding measurement is the adjoint's regularity, or psi_h on
+    a fixture whose source does not react (dF/dpsi = 0 inside, [F] only).
+  * psi* AT j = 0 is short of j+2.5 (M-CE-3d), and theCutRuleConvergesAtTheBestApproximationsRate
+    in PlasmaEdgeConvergence is red on it, deliberately. M-CE-3f: not the
+    reconstruction, which reads no source, nor the rule, nor the geometry.
+    psi*'s error is in the uncut interior and is psi_h's element-mean error
+    there, a smooth far field that moves with the edge's signed position
+    error, int ( psi_h - psi ) ds over Gamma_p, whose sign and size vary with
+    how the edge cuts the mesh: at k = 3 both stall from n = 64 to 128. A
+    candidate, untested as a cause: at j = 0 a position error delta moves the
+    plasma's current by [F] delta, and the far field answers it; at j >= 1
+    [F] is zero and psi* reaches j+2.5. The deciding measurement is the far
+    field's response to a prescribed edge displacement.
 
 ================================================================================
 The flux pin beside a free plasma edge

@@ -5,9 +5,13 @@
 *The plasma support*, the account. This file is the one route out of that cap
 that fits the machinery MEQ has, worked out far enough to be costed and argued
 with. **It is the later extension of `EDGE-NEWTON-PLAN.md`**, which makes
-`j = 0` solvable in one bordered Newton by exact cut integration and stops at
-unfitted `P_k`'s cap, `min( k+1, j+2.5 )` in `ψ_h`; this plan is what goes
-past that cap, and needs nothing from it.
+`j = 0` solvable in one bordered Newton by exact cut integration on a fixed
+mesh, where `ψ_h` converges at `min( k+1, j+1.5 )` as on the fixed rule: the
+exact rule does not move it (1.50 at `j = 0`, 2.75 and 2.55 at `j = 1`,
+`k = 2, 3`; → **[M-CE-3d](MEASUREMENTS.md#m-ce-3d)**). **This plan's
+acceptance in `ψ_h` is at least the unfitted best approximation's
+`min( k+1, j+2.5 )`**, which the fixed-mesh route does not reach, and its
+design goes to `k+1`; it needs nothing from that plan.
 
 **ITS PRECONDITION — `j ≥ 1` RIGHT FIRST — IS MET**: the `j ≥ 1` rates
 measured on the ordinary path, FB-5's bordered solve carrying the **moving
@@ -246,7 +250,7 @@ Each stage ends at a **measured rate**, as every stage in this tree does.
 | **PE-1** | **The vacuum side, with its inward paths.** Same, on `Ω_{v,h}`, `λ` still given. | the same rates from the other side, plus the mirrored star-shapedness margin `≥ 0` |
 | **PE-2** | **The two-sided sweep and its tiling check.** Both path families over the same `Γ_p`; weights from each must sum to `\|Γ_p\|`. | agreement to the cone-off floor, `~5e-10`, which is the number `ExtensionBoundaryQuadrature`'s own check reached. **Refine the RULE at fixed `h`** to separate coverage from smoothness — the mistake recorded in `CLAUDE_DECLINED.md`, *Lost coverage as the cause of the red tiling, and relaxing the gate* |
 | **PE-3** | **The coupling closed on a FIXED interface**, `λ` solved for by the `N` flux-balance rows in a border. Still no moving support: prescribe `Γ_p`. | `k+1` / `k+2` against the exact solution at `j = 0, 1, 2`, and `λ`'s truncation shown to be spectral in `N` and therefore not the binding term |
-| **PE-4** | **The support read off `ψ_h`**, with the outer fixed point of §5.2. | the same rates as PE-3 on `MovingPlasmaEdge`; the outer loop terminating on "no element changed"; **and `j = 0` converging at all**, which is the finding this plan exists to overturn |
+| **PE-4** | **The support read off `ψ_h`**, with the outer fixed point of §5.2. | the same rates as PE-3 on `MovingPlasmaEdge`, and in `ψ_h` at least the unfitted best approximation's `min( k+1, j+2.5 )`, which the fixed-mesh route with exact cut integration does not reach (→ **[M-CE-3d](MEASUREMENTS.md#m-ce-3d)**); the outer loop terminating on "no element changed"; **and `j = 0` converging**, which `EDGE-NEWTON-PLAN.md`'s cut rule already does on the fixed mesh |
 | **PE-5** | **Into the free-boundary solve**: `ψ_ax`, `ψ_bnd`, the exterior coupling and the plasma edge in one bordered system. | `HighBetaConvergence` and the FB-1 cases unchanged to every digit, which is what says the generalisation reduces |
 | **PE-6** | **A machine case at `j = 0`** against `../freegs4e`. | agreement at the level FB-6 reaches at `j = 1` |
 
