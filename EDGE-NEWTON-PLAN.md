@@ -681,6 +681,26 @@ device. What MEQ needs from MFEM is:
 **MEQ adopts upstream's rule when its symbol is in `../../mfem/install` and
 MEQ's CE-0 cases pass on it**, and then deletes `meq::CutRule`.
 
+**EVERY ORDER, DEPTH AND TOLERANCE OF THE RULE IS A PARAMETER, NONE A
+CONSTANT.** The interface order `m`, the volume rules' exactness degree, the
+subdivision depth and R5's tolerance are fields of `CutPlasmaEdge`, set
+through `setCutPlasmaEdge()` and the run file, and handed to
+`SimplexCutIntegrationRules`, whose constructor already takes `order`,
+`interface_order` and `max_depth` independently. A default is derived and
+says from what:
+
+* `m = k`, the paper's equal orders. A disc's area and perimeter converge at
+  about `2m` (upstream's measurement), which is at or above §1's targets for
+  every `k ≥ 1`.
+* the volume degree is the uncut source rule's, `2k + extraOrder`, so a cut
+  element is integrated to the degree its neighbours are.
+* the depth and R5's tolerance from the working precision, each stated with
+  the measurement it comes from.
+
+A setting upstream's rule cannot take is a request to upstream, never a
+constant in MEQ. The tests run each parameter at a value other than its
+default, so a parameter that nothing reads fails.
+
 ## 5. HDG and device integration
 
 ### 5.1 The serial route: `SourceIntegrator`
