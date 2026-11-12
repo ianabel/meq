@@ -898,6 +898,58 @@ namespace
 		return table->rule->build( coefficients.data(), rule );
 	}
 
+	namespace
+	{
+		/*
+		 * A CUT ELEMENT'S SUMS, COMPENSATED. A cut element carries thousands of
+		 * points -- 1152, 3200 and 7200 at the derived construction at
+		 * k = 1, 2, 3 -- and a plain running sum in real_t gathers round-off as
+		 * their number: in single that is what CE-1's element check read,
+		 * growing with the Gauss count (M-CE-2c). Neumaier's compensated
+		 * summation keeps a second real_t per entry and reads as a double
+		 * accumulator does, to the printed digit; it is kept rather than a
+		 * double accumulator because CE-6's kernels sum the same way on a
+		 * consumer GPU, whose FP64 runs at 1/32 rate, and rather than pairwise
+		 * summation, which measured the same cost within 2x the error and
+		 * wants log N partial sums per entry.
+		 */
+		class CompensatedSum
+		{
+			public:
+				explicit CompensatedSum( int sizeIn )
+					: size( sizeIn ), sum( static_cast< std::size_t >( sizeIn ), 0 ),
+					  compensation( static_cast< std::size_t >( sizeIn ), 0 )
+				{
+				}
+
+				/// One point's contribution, @a term[ i ] for i < size.
+				void add( mfem::real_t const *term )
+				{
+					for ( int i = 0; i < size; ++i )
+					{
+						std::size_t const k = static_cast< std::size_t >( i );
+						mfem::real_t const t = sum[ k ] + term[ i ];
+						compensation[ k ] += std::abs( sum[ k ] ) >= std::abs( term[ i ] )
+						                     ? ( sum[ k ] - t ) + term[ i ]
+						                     : ( term[ i ] - t ) + sum[ k ];
+						sum[ k ] = t;
+					}
+				}
+
+				/// The sum, added into @a out.
+				void addInto( mfem::real_t *out ) const
+				{
+					for ( int i = 0; i < size; ++i )
+						out[ i ] += sum[ static_cast< std::size_t >( i ) ] + compensation[ static_cast< std::size_t >( i ) ];
+				}
+
+			private:
+				int size;
+				std::vector< mfem::real_t > sum;
+				std::vector< mfem::real_t > compensation;
+		};
+	}
+
 	void SourceIntegrator::assembleCutElement( mfem::FiniteElement const &el,
 	                                           mfem::ElementTransformation &tr,
 	                                           mfem::Vector const &elfun,
@@ -926,6 +978,25 @@ namespace
 		mfem::Vector shape( dof );
 		mfem::IntegrationPoint ip;
 		mfem::Vector point;
+		CompensatedSum vectorSum( dof );
+		CompensatedSum matrixSum( dof*dof );
+		std::vector< mfem::real_t > term( static_cast< std::size_t >( dof*dof ) );
+		auto addVector = [ & ]( double a )
+		{
+			mfem::real_t const scale = static_cast< mfem::real_t >( a );
+			for ( int i = 0; i < dof; ++i )
+				term[ static_cast< std::size_t >( i ) ] = scale*shape( i );
+			vectorSum.add( term.data() );
+		};
+		// a v v^T column-major, as mfem::AddMult_a_VVt writes it.
+		auto addMatrix = [ & ]( double a )
+		{
+			mfem::real_t const scale = static_cast< mfem::real_t >( a );
+			for ( int j = 0; j < dof; ++j )
+				for ( int i = 0; i < dof; ++i )
+					term[ static_cast< std::size_t >( i + j*dof ) ] = scale*shape( i )*shape( j );
+			matrixSum.add( term.data() );
+		};
 
 		for ( auto const &p : rule.inside )
 		{
@@ -938,10 +1009,9 @@ namespace
 			double const psi = shape*elfun;
 			double const weight = p.weight*tr.Weight();
 			if ( elvect )
-				elvect->Add( -weight*normalised->fInsidePlasma( radius, z, psi )/radius, shape );
+				addVector( -weight*normalised->fInsidePlasma( radius, z, psi )/radius );
 			if ( elmat )
-				mfem::AddMult_a_VVt( -weight*normalised->dFdPsiInsidePlasma( radius, z, psi )/radius,
-				                     shape, *elmat );
+				addMatrix( -weight*normalised->dFdPsiInsidePlasma( radius, z, psi )/radius );
 		}
 
 		if ( elvect )
@@ -954,7 +1024,7 @@ namespace
 				if ( outside == 0.0 )
 					continue;
 				el.CalcShape( ip, shape );
-				elvect->Add( -p.weight*tr.Weight()*outside/point( 0 ), shape );
+				addVector( -p.weight*tr.Weight()*outside/point( 0 ) );
 			}
 
 		double const edgeWeight = cutEdge->edgeWeight;
@@ -981,10 +1051,14 @@ namespace
 					gy += dshape( i, 1 )*elfun( i );
 				}
 				double const gradient = std::sqrt( gx*gx + gy*gy );
-				mfem::AddMult_a_VVt( -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight/( radius*gradient ),
-				                     shape, *elmat );
+				addMatrix( -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight/( radius*gradient ) );
 			}
 		}
+
+		if ( elvect )
+			vectorSum.addInto( elvect->GetData() );
+		if ( elmat )
+			matrixSum.addInto( elmat->GetData() );
 	}
 
 	bool SourceIntegrator::elementCarriesPlasma( int element ) const
