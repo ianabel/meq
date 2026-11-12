@@ -166,7 +166,7 @@ namespace
 		 * rule's error moves with the interface by about its tolerance, and
 		 * the Jacobian is the exact cut integral's derivative, so the two
 		 * differ by d eps/du (EDGE-NEWTON-PLAN.md section 4.2). It reads 7e-10
-		 * at k = 3 at the shipped 1e-12, and 3e-11 at 64 eps (M-CE-1).
+		 * at k = 3 at the shipped 1e-12, and 3e-11 at 64 eps (M-425).
 		 */
 		double const step = std::max( 1.0e-4, 0.5*std::pow( static_cast< double >(
 			std::numeric_limits< mfem::real_t >::epsilon() ), 0.25 ) );
@@ -393,7 +393,7 @@ BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 /// where the residual is C^1 and the fixed rule's Jacobian is its exact
 /// derivative, and the cut rule is held to it at every j. A wrong edge term
 /// is far above it: leaving it out entirely moves the check by 5.5e-03
-/// against a floor of 6e-10 (M-CE-1).
+/// against a floor of 6e-10 (M-425).
 BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeOfTheAssembledResidual )
 {
 	double const tolerance = meq::tests::jacobianDifferenceTolerance( 1.0e-8 );

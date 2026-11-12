@@ -20121,7 +20121,7 @@ edge at unit level.
 
 ## At `j = 0` the question does not arise: Newton cannot solve it at all
 
-### M-CE-0
+### M-424
 
 **`meq::CutRule` — FRIES & OMEROVIĆ AS PUBLISHED, WITH THE PLAN'S
 CERTIFICATE AND GUARDS — REACHES THE FLOOR ON EVERY CONFIGURATION, AND THE
@@ -20205,7 +20205,7 @@ The depth cap at an exact tangency (`r = 0.3125` tangent to `y = 0` at
 `x = ½`): 214, 358 and 502 leaves at caps 8, 16 and 24 in double, 18 leaves
 a level; 28, 58 and 76 at 3, 6 and 9 in single.
 
-### M-CE-1
+### M-425
 
 **THE CUT SOURCE'S JACOBIAN IS THE DERIVATIVE OF ITS RESIDUAL AT `j = 0`,
 EDGE TERM INCLUDED, AND THE CHECK SEES THE EDGE TERM.** `CutSourceJacobian`,

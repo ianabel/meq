@@ -1144,7 +1144,7 @@ BUILT, AND THE DRIVER DOES NOT REACH THEM.** `meq::CutRule` (CE-0) and the cut
 source with its edge Jacobian on `SourceIntegrator`
 (`GradShafranovSolver::setCutPlasmaEdge()`, CE-1, off by default) are in the
 library, the Jacobian checked against a central difference at `j = 0`
-(→ **[M-CE-1](MEASUREMENTS.md#m-ce-1)**); the borders, the solve and the
+(→ **[M-425](MEASUREMENTS.md#m-425)**); the borders, the solve and the
 driver are CE-2 to CE-5. The source
 integrated exactly over each cut element on Fries & Omerović's simplex rule,
 rebuilt every iterate, with the edge's domain derivative in the Jacobian and
@@ -1181,7 +1181,7 @@ fixed Gauss rule the quadrature points do not move, so the assembled Jacobian is
 the **exact** derivative of the assembled residual whatever the edge is doing.
 A cut rule creates the sensitivity-to-the-level-set gap, and the edge term of
 `setCutPlasmaEdge()` is what closes it: switched off, the element check misses
-by `O( 1 )` at `j = 0` (→ **[M-CE-1](MEASUREMENTS.md#m-ce-1)**).
+by `O( 1 )` at `j = 0` (→ **[M-425](MEASUREMENTS.md#m-425)**).
 
 **THE MOVING EDGE COSTS THE RATE NOTHING.** `MovingPlasmaEdge` against
 `PlasmaEdge` at the same `j` and `k`, on the same meshes: 2.000/1.995/3.012

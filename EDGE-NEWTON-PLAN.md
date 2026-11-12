@@ -581,7 +581,7 @@ settled:
   at `m = 6` on CE-0's disc (`h/r` 0.42 and 0.21), and are not adopted
   without the user's decision. R5 (§4.3) brings the published placement to
   the floor at every `h` →
-  **[M-CE-0](MEASUREMENTS.md#m-ce-0)**.
+  **[M-424](MEASUREMENTS.md#m-424)**.
 
 ### 4.2 The rule's error must be below the Newton tolerance, not merely high order
 
@@ -601,14 +601,14 @@ digits are amplified: into a jump at every configuration switch and a
 Jacobian error at every step. It costs `m = 6` rather than 2 on a few per
 cent of the elements.
 
-→ **[M-CE-0](MEASUREMENTS.md#m-ce-0)**: with R5 off, the published
+→ **[M-424](MEASUREMENTS.md#m-424)**: with R5 off, the published
 order-6 interface element reads 3.1e-08, 2.4e-10 and 3.6e-13 relative in a
 disc's area at `h/r` = 0.42, 0.21 and 0.10, order 7; `m = 2` gives order
 about 4 and is not enough. R5 on, the shipped rule is at 1.8e-15 or below at
 every `h`. The edge term is integrated on the surface rule of the same
 interface element. That makes it the derivative of the volume rule's
 integral as the interface moves, up to `ε`. CE-1's central difference is the
-check that this holds → **[M-CE-1](MEASUREMENTS.md#m-ce-1)**. At R5's
+check that this holds → **[M-425](MEASUREMENTS.md#m-425)**. At R5's
 `1e-12` the difference `∂ε/∂u` is visible on one element: 7e-10 of `‖J‖` at
 `k = 3`, against 3e-11 with R5 at `64 ε`, which costs twice the points. Either
 is far below what Newton's order can see; the shipped tolerance is `1e-12`,
@@ -633,8 +633,8 @@ rule and the uncut elements' gate read one answer.
 ### 4.4 The cost, per cut element per iterate
 
 At `m = 6`, `p = 8`, measured on CE-0's disc (→
-**[M-CE-0](MEASUREMENTS.md#m-ce-0)**) and against the assembled source in
-CE-1 (→ **[M-CE-1](MEASUREMENTS.md#m-ce-1)**):
+**[M-424](MEASUREMENTS.md#m-424)**) and against the assembled source in
+CE-1 (→ **[M-425](MEASUREMENTS.md#m-425)**):
 
 * **About 60 level-set evaluations** for the crossings and the five interior
   nodes of an unrefined child, and the certificate's transform.
@@ -885,7 +885,7 @@ Each with the measurement that settles it.
 | **The cost is not a few per cent** | CE-0's `--profile` leg against the source leg, and CE-5's wall-time column |
 | **The axis maximum lands at a lower order than the located axis**, or reads a layer | CE-4. The located axis stays the default until it is settled |
 | **The conductor interpolant's error enters the source** | CE-3's `I_r ψ_c` against exact |
-| **Single precision.** The rule's tolerances, the certificate's snap and the cancellation's lost digits | CE-0 runs its suite in single in every build: the configurations' areas within 2.5e-06 and arcs within 1.4e-05 of exact, except an exact tangency, whose capped children at depth 9 mislay 1.2e-02 of arc (→ **[M-CE-0](MEASUREMENTS.md#m-ce-0)**). CE-6 in `builds/single` |
+| **Single precision.** The rule's tolerances, the certificate's snap and the cancellation's lost digits | CE-0 runs its suite in single in every build: the configurations' areas within 2.5e-06 and arcs within 1.4e-05 of exact, except an exact tangency, whose capped children at depth 9 mislay 1.2e-02 of arc (→ **[M-424](MEASUREMENTS.md#m-424)**). CE-6 in `builds/single` |
 | **The mirror's box support**: a second edge at `Ψ = 1` and the throat's plane `\|z\| = z_edge` | **Out of scope.** Two level sets in one element are a multi-component domain, which Fries & Omerović do not publish on triangles. Mirror profiles vanish at both labels (→ **[M-423](MEASUREMENTS.md#m-423)**), and the box has no sweeps. The box keeps today's rule; a box element meeting a cut is refused, not integrated wrongly |
 
 **Open, and not this plan's**: going past the cap
