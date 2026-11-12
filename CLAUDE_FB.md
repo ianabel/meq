@@ -1146,8 +1146,8 @@ source with its edge Jacobian on `SourceIntegrator`
 (`GradShafranovSolver::setCutPlasmaEdge()`, CE-1, off by default) are in the
 library, the Jacobian checked against a central difference at `j = 0`
 (→ **[M-425](MEASUREMENTS.md#m-425)**, **[M-CE-2c](MEASUREMENTS.md#m-ce-2c)**),
-red in the assembled check at `k = 1`, where one element's local solve does
-not converge; the borders, the solve and the driver are CE-2 to CE-5. The source
+red in single, where the cut rule's round-off is above the instrument's
+floor; the borders, the solve and the driver are CE-2 to CE-5. The source
 integrated exactly over each cut element on Fries & Omerović's simplex rule,
 rebuilt every iterate, with the edge's domain derivative in the Jacobian and
 its border columns, and the support's membership, the limiter contact,

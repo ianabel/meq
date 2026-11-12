@@ -20440,50 +20440,56 @@ element costs 900 to 7069 uncut ones in the source leg in double at
 
 ### M-CE-2c
 
-**CE-1 AT THE DERIVED CONSTRUCTION, `m` = VOLUME DEGREE = `2k + 4`: THE ELEMENT
-CHECK HOLDS IN BOTH PRECISIONS AND THE ASSEMBLED CHECK AT `k = 2, 3`; AT
-`k = 1` THE ASSEMBLED CHECK FAILS, ON EVERY CONSTRUCTION, WHERE ONE ELEMENT'S
-LOCAL SOLVE DOES NOT CONVERGE.** `CutSourceJacobian` on M-425's fixture, every
-`meq::CutPlasmaEdge` parameter derived (`m` 6, 8, 10 and Gauss points 24, 40,
-60 a direction at `k = 1, 2, 3`).
+**CE-1 AT THE DERIVED CONSTRUCTION, `m` = VOLUME DEGREE = `2k + 4`: IN DOUBLE THE
+ELEMENT CHECK AND THE NPC JACOBIAN HOLD AT THE FLOOR AT `k = 1, 2, 3`; IN SINGLE
+THE ELEMENT CHECK IS ABOVE THE INSTRUMENT'S FLOOR AT EVERY `j` AND `k`.**
+`CutSourceJacobian` on M-425's fixture, every `meq::CutPlasmaEdge` parameter
+derived (`m` 6, 8, 10 and Gauss points 24, 40, 60 a direction at
+`k = 1, 2, 3`).
 
 One element at a time, worst relative to `‖J‖_F` over three directions on
-every cut element (30, 31, 31), and the fixed rule's own check on the same
-elements, directions and step at `j = 1`, which is the bound in single:
+every cut element (30, 31, 31); the instrument's floor is the fixed rule's
+reading at the same step and in the same directions on the fixture's uncut
+elements, at `j = 1` and 2, the larger of which bounds single:
 
 | | double `k = 1` | 2 | 3 | single `k = 1` | 2 | 3 |
 |---|---|---|---|---|---|---|
-| `j = 0` | 2.0e-11 | 8.2e-11 | 2.1e-10 | 1.5e-04 | 6.7e-04 | 1.1e-03 |
-| `j = 1` | 8.6e-12 | 2.2e-11 | 2.4e-11 | 4.9e-05 | 7.2e-05 | 1.6e-04 |
-| `j = 2` | 5.2e-12 | 1.7e-11 | 1.6e-11 | 2.4e-05 | 4.5e-05 | 5.0e-05 |
+| `j = 0` | 2.0e-11 | 8.2e-11 | 2.1e-10 | **1.5e-04** | **6.7e-04** | **1.1e-03** |
+| `j = 1` | 8.6e-12 | 2.2e-11 | 2.4e-11 | **4.9e-05** | **7.2e-05** | **1.6e-04** |
+| `j = 2` | 5.2e-12 | 1.7e-11 | 1.6e-11 | **2.4e-05** | **4.5e-05** | **5.0e-05** |
 | edge term off, `j = 0` | 0.95 | 0.81 | 0.61 | 0.95 | 0.81 | 0.61 |
-| the fixed rule, `j = 1` | 1.3e-12 | 1.6e-12 | 1.7e-12 | 4.8e-02 | 5.1e-02 | 3.5e-02 |
-| the fixed rule, `j = 2` | 1.3e-12 | 1.2e-12 | 1.2e-12 | 2.9e-04 | 1.3e-03 | 6.9e-04 |
+| the floor: fixed rule, uncut, `j = 1` | 2.6e-12 | 3.6e-12 | 4.8e-12 | 1.3e-05 | 1.8e-05 | 3.5e-05 |
+| the floor: fixed rule, uncut, `j = 2` | 1.8e-12 | 1.7e-12 | 3.4e-12 | 8.1e-06 | 1.0e-05 | 2.1e-05 |
 
-Double is held to 1e-08, single to the fixed rule's `j = 1` reading. In single
-that reading is the fixed rule's gate: at the Richardson step 9.3e-03 its
-quadrature points cross the edge, which a cut rule's do not, so it is 300 to
-1000 times its `j = 2` reading and above the cut rule's worst by 30 to 300.
-The cut rule's single `j = 0` is above M-425's at `m = 6`, `p = 8` (6.8e-05,
-1.1e-04, 1.4e-04): more points carry more round-off. At `j ≥ 1` the edge term
-moves nothing, and every uncut element is the fixed rule's, to the bit.
+Double is held to 1e-08. In single the cut rule reads 1.4 to 31 times the
+floor, and more with more points: at `k = 2`, `j = 0`, `m = 6`, it is
+9.6e-05, 1.2e-04, 2.1e-04, 3.2e-04, 3.8e-04 and 4.4e-04 at 6, 9, 12, 18, 30
+and 42 Gauss points a direction, and 6.7e-04 at the derived 40 (`m = 8`); at
+`k = 3`, 1.6e-04 at 6 to 7.4e-04 at 30 and 42, and 1.1e-03 at the derived 60.
+In double the same sweep is flat to within a factor 2 (5.1e-11 to 1.1e-10 at
+`k = 2`, 4.0e-10 throughout at `k = 3`). M-425's `m = 6`, `p = 8` read 6.8e-05
+to 1.4e-04 in single. At `j ≥ 1` the edge term moves nothing, and every uncut
+element is the fixed rule's, to the bit, in both.
 
-Assembled, double only, worst over four directions at the check's step; the
-fixture's floor the fixed rule's at `j = 1`, the bound three times it:
+Assembled, double only: the NPC residual `R( q, ψ, ψ̂ )`
+(`GradShafranovSolver::evaluateResidual()`) differenced along four
+directions at a step of 1e-4, and the NPC Jacobian checked through its
+factorisation, `|J⁻¹ FD + d|/|d|` with no refinement pass; the fixture's floor
+the fixed rule's at `j = 1`, the bound three times it; no element changes its
+cut within the step (the precondition, asserted):
 
 | | `k = 1` | 2 | 3 |
 |---|---|---|---|
-| the floor | 3.2e-10 | 6.4e-10 | 7.2e-10 |
-| `j = 0`, cut rule on | **1.4e-02** | 6.5e-10 | 7.2e-10 |
-| `j = 1` | 3.2e-10 | 6.5e-10 | 7.2e-10 |
-| `j = 2` | **3.5e-09** | 6.5e-10 | 7.2e-10 |
-| `j = 0`, edge term off | 1.5e-02 | 5.5e-03 | 3.3e-03 |
+| the floor | 1.8e-09 | 6.0e-09 | 1.3e-08 |
+| `j = 0`, cut rule on | 1.9e-09 | 6.5e-09 | 1.1e-08 |
+| `j = 1` | 1.8e-09 | 6.0e-09 | 1.3e-08 |
+| `j = 2` | 1.8e-09 | 6.0e-09 | 1.3e-08 |
+| `j = 0`, edge term off | 0.41 | 0.58 | 0.47 |
 
-At `k = 1`, `j = 0`, element 84's element-local Newton stops at 100 iterations
-with a relative residual of 3.1e-02, and at `j = 2` element 41's at 2.3e-09.
-The same figures to two digits at `m = 1`, 2 and 6 and volume degrees 6 and
-10: the fixture's local solve at `k = 1`, not the rule. M-425 checked `k = 2`
-only.
+Through `J⁻¹` the residual's round-off over the step is amplified by the
+operator's conditioning: the fixed rule reads 6.0e-08, 6.0e-09 and 6.1e-10 at
+steps 1e-5, 1e-4 and 1e-3 at `k = 2`, the last with one element changing its
+cut within the step.
 
 The source's residual and Jacobian over every element at `j = 0`, cut rule on
 against off, five sweeps averaged, on a loaded machine; the volume points and
@@ -20501,4 +20507,62 @@ the time to build the rule, per cut element:
 An unrefined cut child is two sub-elements of `p²` points: 1152, 3200 and
 7200 at `k = 1, 2, 3`. M-424's `m = 6`, `p = 8` is 128 a child and 188 to
 1016 per cut element; M-425's cut element cost 8 to 28 uncut ones.
-`CutSourceJacobian` takes 59 s in double and 16 s in single.
+`CutSourceJacobian` takes 31 s in double.
+
+### M-CE-2d
+
+**ACROSS A CLASSIFICATION SWITCH AN UNDAMPED NEWTON TWO-CYCLES WITH AN EXACT
+JACOBIAN; THE RULE SWITCH AT A VERTEX JUMPS BY THE FIXED RULE'S QUADRATURE
+ERROR; AND THE RETAINED LINEARISATION'S REFINEMENT READS THE FIXED RULE.**
+Three findings of CE-1 at the derived construction, double.
+
+*The two-cycle.* The condensed residual `R( ψ̂ )` (`reducedOperator()`, the
+one path that runs element-local non-linear solves; NPC runs none) at
+`k = 1`, `j = 0`, amplitude 25: element 84's local Newton (MFEM's
+`NewtonSolver` on the element block, dense LU, no line search) alternates for
+all 100 iterations between two states,
+
+| iterate | the element | `ψ − ψ_b` on it | source volume points | local `|r|` |
+|---|---|---|---|---|
+| even | outside | −0.46 to −0.047 | 0 | 2.67e-02 |
+| odd | cut, inside area 0.0321 | −0.62 to +0.025 | 1152, 24 on the surface | 1.11e-02 |
+
+and stops at a relative residual of 3.1e-02. The element's classification
+changes on every iterate. The source Jacobian is exact on both sides: at the
+cut state it agrees with a Richardson difference of the source vector to
+5e-13 of `‖J‖_F` (`‖J‖_F` 0.37), and at the outside state both are zero. The
+fixed rule at the same trace state converges. With the edge term off (the
+control) the same element converges, in 66 iterations, and element 41's
+local solve converges linearly to 2.3e-09: the control's Jacobian lacks the
+edge term by design.
+
+*The rule switch.* An element the certificate calls inside keeps today's
+rule; cut, it takes the cut rule. On one element with an affine `ψ` and `ψ_b`
+100 ε either side of its lowest vertex, relative to the element's source,
+against the degree-25 rule on the whole element:
+
+| `k` | `j` | jump | the fixed rule's error | the cut rule's error | the integrand's own motion over 2 δ |
+|---|---|---|---|---|---|
+| 1 | 0 | 1.4e-11 | 1.4e-11 | 4.3e-16 | 6.3e-14 |
+| 1 | 1 | 1.8e-10 | 1.8e-10 | 6.0e-16 | 4.5e-13 |
+| 1 | 2 | 2.0e-09 | 2.0e-09 | 5.5e-16 | 7.5e-13 |
+| 2 | 0 | 7.9e-13 | 7.5e-13 | 1.6e-15 | 6.4e-14 |
+| 2 | 1 | 1.0e-11 | 1.0e-11 | 1.7e-15 | 4.5e-13 |
+| 2 | 2 | 1.2e-10 | 1.2e-10 | 4.8e-16 | 7.8e-13 |
+| 3 | 0 | 6.0e-14 | 1.1e-14 | 1.0e-15 | 6.3e-14 |
+| 3 | 1 | 4.2e-13 | 1.5e-13 | 2.2e-15 | 4.4e-13 |
+| 3 | 2 | 1.9e-12 | 1.6e-12 | 2.6e-15 | 7.6e-13 |
+
+The cut rule's limit is the whole element's integral to round-off, and the
+jump is the fixed rule's error on a smooth integrand, at quadrature level. In
+single the integrand's motion over 2 δ (3.4e-05 to 4.2e-04) is what the jump
+reads, the two rules' errors 1.5e-07 to 2.2e-06. On the condensed check at
+`k = 1`, `j = 2`, a step of 1e-5 divides that jump into 3.5e-09 (3.4e-10 at
+1e-4, 3.7e-11 at 1e-3) where an element with a vertex 1.3e-04 from `ψ_b`
+changes its cut within the step.
+
+*The retained linearisation.* `solveTangent()` refines against
+`applyRetainedJacobian()`, whose source slope is `sourceTerm()`'s plasma loop
+on the fixed rule. With the cut rule on, at `k = 2`, `j = 1`, the refined
+tangent misses `−d` by 5.5e-02 at every step (1e-4, 1e-5, 1e-6), where the
+factorisation alone reads the fixed rule's floor.
