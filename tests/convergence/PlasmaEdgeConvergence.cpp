@@ -30,13 +30,17 @@
  * it is a MODELLING choice rather than a numerical one. FreeGS's own
  * ( 1 - Psi_n^alpha )^beta gives j = beta and defaults to beta = 1.
  *
- * WHY NO CUT QUADRATURE IS BUILT. It would move psi* from j+2 to at most
- * j+2.5, and k+2 needs k+2 <= j+2.5, i.e. k <= j for integer k and j -- which
- * is the SAME threshold the plain rule already meets. Step 3 shows a plain
- * Gauss rule reaches the j+2.5 ceiling on its own once the order is raised. So
- * an exact cut rule buys nothing here, and refs/CutElementQuadratureSurvey.pdf
- * records that MFEM's two cut backends are quadrilateral-only besides, where
- * MEQ's meshes are triangles.
+ * WHAT AN EXACT CUT RULE BUYS, AND WHAT IT DOES NOT. For the order, nothing
+ * the threshold can see: it moves psi* from j+2 to at most j+2.5, and k+2
+ * needs k+2 <= j+2.5, i.e. k <= j for integer k and j -- the SAME threshold
+ * the plain rule already meets, which step 3 shows reaching the j+2.5 ceiling
+ * once the order is raised. What it buys is j = 0: the residual becomes a
+ * smooth function of the edge, and its Jacobian carries the edge's domain
+ * derivative. That is meq::CutRule on the serial route
+ * (GradShafranovSolver::setCutPlasmaEdge(), EDGE-NEWTON-PLAN.md), and the
+ * cases from theMovingEdgeCostsTheRateNothingAndTheCutRuleSolvesJZero on are
+ * its CE-2 acceptance: j = 0 solved, Newton quadratic, the rates against the
+ * best approximation, and the plasma's other consumers on the same rule.
  *
  * THE RATES ARE READ ACROSS THE WHOLE SEQUENCE AND NOT PAIR BY PAIR, for the
  * reason ExtensionConvergence.cpp already records: which elements the edge cuts
