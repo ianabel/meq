@@ -106,7 +106,7 @@ the dev tree deliberately when testing a fix; otherwise leave it alone.
 
 ## `meq-integration`: the branch MEQ builds from, and why it is local only
 
-MEQ needs work from **eighteen branches**, all fetched from `hdgdev`. Several
+MEQ needs work from **nineteen branches**, all fetched from `hdgdev`. Several
 are fixes branched off MFEM master rather than the HDG line, and two are merged
 under their local names rather than as `hdgdev/<name>`. See the warning under the
 containment loop for why no check built from this table can find a branch
@@ -132,6 +132,7 @@ missing from it:
 | **`transformback-single-tolerance`** | `d10e8c48e7`: `TransformBack()`'s default `tol_0` is `1e-6` in single, the value `meq::inverseTransformTolerance()` passes at MEQ's own sites, so the default and MEQ's call are the same arithmetic (`CLAUDE_DEVICE.md`, *What is not a tolerance*). MEQ passes its own tolerance, so its absence moves nothing MEQ calls. Merged as `transformback-single-tolerance`, not `hdgdev/…`, so the `hdgdev/`-anchored half of the pattern below cannot see it | merge 15 |
 | **`densematrixsvd-ldvt`** | `cee6a378af`: `DenseMatrixSVD` with `jobvt = 'S'` hands LAPACK an `LDVT` equal to `Vt`'s height, rather than writing past its own buffer for a wide matrix. MEQ calls nothing from it, the inverse corner being Eigen's `JacobiSVD`. Merged under its local name, like merge 15 | merge 16 |
 | **`batched-linalg-persistent-pointers`** | **Off MFEM master**, as merges 9 and 15 are. Three changes to `linalg/batched/`: the GPU BLAS and MAGMA `AddMult` take a correct `lda` on a rectangular block under `Op::T` rather than `op(A)`'s shape; `NativeBatchedLinAlg::LUSolve` solves against `x`'s data rather than a `x.Write()` that, on a device, is whatever device memory held; and the GPU BLAS LU keeps its pointer and info arrays between calls. **MEQ reaches it under a Device**: the batched local factorisation is `BatchedLinAlg::LUFactor()` (`GradShafranov.hpp`, `Config.hpp`'s `LocalFactorisation`). Its absence compiles and runs. The listing below finds it; the loop cannot | merge 17 |
+| **`simplex-cut-rules`** | `SimplexCutIntegrationRules` in `fem/intrules_cut.{hpp,cpp}`: Fries & Omerović on triangles, the level set as element dofs, both volume rules and the surface rule from one `GetRules()`, the Bernstein certificate as `Classify()`, and `order`, `interface_order` and `max_depth` as constructor parameters. **EDGE-NEWTON-PLAN.md §4.5 adopts it** in place of `meq::CutRule` once CE-0's cases pass on it | merge 18 |
 
 **RUN THE CONTAINMENT LOOP AND BELIEVE IT OVER THIS TABLE**, which is a claim
 about someone else's branches and goes stale without MEQ doing anything:
@@ -183,6 +184,7 @@ git merge hdgdev/pardiso-refinement-control       # 14; MEQ's setTraceRefinement
 git merge hdgdev/transformback-single-tolerance   # 15
 git merge hdgdev/densematrixsvd-ldvt              # 16
 git merge hdgdev/batched-linalg-persistent-pointers   # 17; off master
+git merge hdgdev/simplex-cut-rules                # 18; the cut rule
 # ALWAYS finish with this, and believe it over the table above:
 for b in gf-hdg-subdomains-dev direct-solver-symbolic-reuse \
          gf-hdg-linearise-first gf-hdg-dev pardiso-multi-rhs \
@@ -192,13 +194,14 @@ for b in gf-hdg-subdomains-dev direct-solver-symbolic-reuse \
          cmake-find-package-component-cache cudss-solver-configuration \
          intrules-triangle-high-order sundials-real-t \
          pardiso-refinement-control transformback-single-tolerance \
-         densematrixsvd-ldvt batched-linalg-persistent-pointers; do
+         densematrixsvd-ldvt batched-linalg-persistent-pointers \
+         simplex-cut-rules; do
   git merge-base --is-ancestor hdgdev/$b HEAD && echo "$b contained" \
                                               || echo "$b NOT CONTAINED"
 done
 ```
 
-**Run that last loop.** It is eighteen cheap commands and it is the only thing that
+**Run that last loop.** It is nineteen cheap commands and it is the only thing that
 catches a branch having moved out from under the recipe.
 
 **AND IT CANNOT CATCH A BRANCH THE RECIPE NEVER NAMED, WHICH IS THE WORSE
@@ -251,9 +254,24 @@ absolute timing table wants re-taking afterwards —
 [M-138](MEASUREMENTS.md#m-138)'s budget is absolute; a ratio between two MEQ
 binaries on one library survives.
 
-**BOTH INSTALLS ARE CURRENT** at `meq-integration` `880626eb32`:
-`EvaluatedByCaller` in both installs' headers, `darcyhybridization.hpp`
-byte-equal to the branch, the eighteen contained. What MEQ reaches in them,
+**BOTH INSTALLS ARE CURRENT** at `meq-integration` `c42697513b`:
+`SimplexCutIntegrationRules`, `ReconstructElements()`,
+`BuildReconstructionOperator()` and `HDGFaceColours()` in both installs'
+headers, the nineteen contained.
+
+**THE INSTALL'S `MFEM_GIT_STRING` IS THE CONFIGURE'S, NOT THE BUILD'S.** MFEM's
+CMake runs `git describe` at configure time, so `cmake --build --clean-first`
+on an existing tree rebuilds the new source under the OLD commit's string.
+Reconfigure (`cmake -S ../../mfem/mfem-src -B ../../mfem/build-nocuda`) before
+the clean build, and check an install by the headers it carries, not the
+string alone.
+
+**THE UPSTREAM SESSION MERGES INTO `meq-integration` ITSELF**, in
+`../../mfem/mfem-src`, so the source tree can move during an MFEM build and
+leave an install compiled from two states. Record `git rev-parse HEAD` before
+the build and compare it after; if it moved, rebuild.
+
+What MEQ reaches in them,
 beyond the branch table:
 
 * **The batched routes under a Device.** A batched `Reconstruct()` (both
@@ -348,9 +366,11 @@ the `meq::limiterPolygonMaximum()` precedent, M-165.
 **Check the install too, and it is one command:**
 
 ```sh
-diff <( git -C ../../mfem/mfem-src show meq-integration:fem/darcy/darcyhybridization.hpp ) \
-     ../../mfem/install/include/mfem/fem/darcy/darcyhybridization.hpp \
-  && echo "install is current"
+for i in install-nocuda install-single; do
+  diff -q <( git -C ../../mfem/mfem-src show meq-integration:fem/darcy/darcyhybridization.hpp ) \
+       ../../mfem/$i/include/mfem/fem/darcy/darcyhybridization.hpp \
+    && echo "$i is current"
+done
 ```
 
 **AND THAT CHECK IS BLIND TO A `.cpp`-ONLY FIX, WHICH IS MOST OF THEM.** It
@@ -451,6 +471,8 @@ Fetching from the dev tree is reading; everything else is not.
 | | |
 |---|---|
 | **A state-dependent HDG stabilization on the batched non-linear face routes** | **Built upstream at `880626eb32`, both installs carry it; OPEN on MEQ's side.** Built: `HDGNLGradKindOf()` admitting it, the device seam (`HDGStabilization::EvaluatedByCaller()`, `HDGFacePoint`, the `tau` callable to `NPCResidual()`/`NPCGradient()`, `FaceStabilizationPoints()` for the `ψ_c` key), the frozen-data batched `Reconstruct()` (`FreezeFaceStabilization()`), and `NPCFaceStabilizationColumn()` for the border columns. MEQ has not adopted any of it: the driver refuses `TauFollowsReaction` under a Device, and `DEVICE-PLAN.md` §8 is the port. Open upstream: with the face term live, `ComputeH()` downloads E, G and H **once per gradient**, so "no host downloads per Newton step" is not met |
+| **The reconstruction on an element list, and as an element-local operator** | **Built upstream at `577555da02`, both installs carry it; OPEN on MEQ's side.** `DarcyForm::ReconstructElements()`, and `BuildReconstructionOperator()` giving `DarcyReconstructionOperator`: per element `( ψ*, q* ) = R_e x + c_e`, with device `Mult()` and `MultTranspose()`. `R_e` is the frozen-coefficient linearisation, exact where the flux law does not depend on the potential, and an element's reconstruction reads its neighbours. MEQ's use is the continuous axis's derivative, taken up in EDGE-NEWTON-PLAN.md CE-4 |
+| **The simplex cut rule and the caller's element-local term** | **Built upstream, both installs carry them; OPEN on MEQ's side.** `SimplexCutIntegrationRules` (branch `simplex-cut-rules`, merge 18) replaces `meq::CutRule` once CE-0's cases pass on it (EDGE-NEWTON-PLAN.md §4.5); the `NPCResidual()`/`NPCGradient()` overloads taking an element list with its rows and blocks (`71e8d9f0b5`) are CE-6's device route. The batched device form of the rule (the request's item 6) is not asked for yet |
 | **`InverseElementTransformation` leaves the point unwritten when Newton is stuck on the boundary** | **OPEN**, sent as `../../mfem-hdg-dev/doc/INVERSE-TRANSFORM-STUCK-ON-BOUNDARY-FROM-MEQ.md`. `NewtonSolve()` returns Outside at `eltrans.cpp:273` without `ip = xip`; memcheck finds `meq::PointLocator` reading the caller's garbage on the diverted-tokamak warm starts without MEQ's guard. MEQ starts the point at NaN (`845fb36`), which is correct either way; the request is the one line |
 
 **THE BATCHED LOCAL RESIDUAL THAT TAKES A CALLER'S INTEGRAND IS BUILT ON BOTH
@@ -528,7 +550,7 @@ operational facts are worth the space and the rest is not:
   is wrong. What a request established survives in upstream's own plan documents
   and in the doxygen; the correspondence does not.
 * **SO THE ONLY TEST OF "LANDED" IS THE CODE MEQ BUILDS AGAINST.** Look for the
-  symbol in `../../mfem/install/include`, not for the document.
+  symbol in `../../mfem/install-nocuda/include` and `install-single/include`, not for the document.
 * **Which documents exist is a question for `git`, not for `ls`** — a listing
   reports whatever branch that tree is checked out on, which is not MEQ's to
   control. **And a request MEQ
@@ -639,7 +661,7 @@ class-layout change. That links MEQ objects built
 against the old layout to a `libmfem.a` built against the new one — an ODR
 violation with no error anywhere, which is the failure MEQ's own header tracking
 is supposed to make impossible. **Touch the installed headers after every
-install** — `find ../../mfem/install/include -name '*.hpp' -exec touch {} +` — and
+install** — `find ../../mfem/install-{nocuda,single}/include -name '*.hpp' -exec touch {} +` — and
 check the dry run reports work (`make -n` in MEQ's build tree). This is why "MEQ must then be fully rebuilt too" appears wherever
 the install is refreshed; the mechanism is the mtime, not the flags.
 

@@ -212,7 +212,7 @@ the evaluation's own floor: the map's q is 1.5e-6 from double's.
 over nine `gg′` draws, 45ε at worst, and `DriverAcceptance`'s
 `theDriverSolvesForTheToroidalField` reads 11ε to 21ε by the take; both pass
 at the user-approved single bound of 50ε (→ **[M-413](MEASUREMENTS.md#m-413)**). `QDrivenConsistency`'s limited box
-passes or exits 2 by the draw: its inner problem is two-valued, the axis a
+exits 2: its inner problem is two-valued, the axis a
 root of the discontinuous `q_h` and two elements' roots two equilibria
 (→ **[M-414](MEASUREMENTS.md#m-414)**). Located on the continuous pair
 (`GradShafranovSolver::setContinuousAxis()`) it closes, but that axis is not
@@ -221,12 +221,12 @@ the default: the bordered Newton fails on it where the `q_h` root closes
 `CLAUDE_HDGGS.md`, *The located axis on the continuous pair*). None of them is the
 Jacobian's: the shape derivative closes the free-edge loops and the card
 (→ **[M-407](MEASUREMENTS.md#m-407)**, **[M-408](MEASUREMENTS.md#m-408)**,
-`TODO`, *The q-driven solve in single precision*). Which of its other single cases fail
-moves by the take: `theRetryRungClosesAStalledFirstAttempt` (TCV shaped
-reaching another equilibrium at `MKL_NUM_THREADS=1`) in some, and
-`theDriverRefinesOverAnExteriorCoupling` and
-`theProfileScaleCrossesEachAdaptiveCycle` in others
-(`TODO`, the single-precision round). `DeviceParity`'s `q-driven` card arm
+`TODO`, *The q-driven solve in single precision*). **A single run repeats to the digit**: MFEM's batched
+face kernels sum `D` in a fixed order, and two runs print all 223 failure
+messages identically (→ **[M-426](MEASUREMENTS.md#m-426)**). So its other two
+single reds are defects, not draws: `theRetryRungClosesAStalledFirstAttempt`
+(`machine-d-tcv-shaped` exits 2) and `theProfileScaleCrossesEachAdaptiveCycle`
+(`scale-gauge-adaptive-doubled` exits 2) (`TODO`, the single-precision round). `DeviceParity`'s `q-driven` card arm
 converges in 5 outer iterations in each of six single runs under batched
 assembly (→ **[M-408](MEASUREMENTS.md#m-408)**);
 in double it repeats its outer
@@ -361,10 +361,12 @@ the zero axis spread must not move.
 
 ## MFEM → `CLAUDE_MFEM.md`
 
-**MEQ links `../../mfem/install`**: MFEM 4.10.1 built from branch
-**`meq-integration`** in `../../mfem/mfem-src`, a local merge of eighteen branches
-that exists only to be built against — never pushed, re-created rather than
-merged into, tagged before each re-creation. `mfem/master` will not do.
+**MEQ links `../../mfem/install-nocuda` (`builds/double`) and
+`../../mfem/install-single` (`builds/single`)**: MFEM 4.10.1 built from branch
+**`meq-integration`** in `../../mfem/mfem-src`, a local merge of nineteen branches
+that exists only to be built against — never pushed, refreshed by merging the
+upstream tips (the upstream session merges into it too), tagged before a
+re-creation. `mfem/master` will not do.
 `CLAUDE_MFEM.md` has the options, the CUDA obstacles, the branch table, the
 recipe with its conflict resolutions, and the checks.
 
@@ -379,7 +381,7 @@ behind `MFEM_THREAD_SAFE` is otherwise a silent ODR violation.
 its `doc/` and nothing else — no branches, commits, checkouts or builds; another
 agent works there. Upstream does not track `*-FROM-*.md` in git, so a request
 appears as an untracked file by design, and an absent document means nothing.
-**The only test of "landed" is the symbol in `../../mfem/install/include`.** Do not
+**The only test of "landed" is the symbol in `../../mfem/install-nocuda/include` and `../../mfem/install-single/include`.** Do not
 file findings against unfinished work.
 
 ## Traps
@@ -400,7 +402,7 @@ The checklist; the measurement and the story of each is in the file named.
 **Build and provenance** (`CLAUDE_TRAPS.md`, `CLAUDE_MFEM.md`)
 
 * **`cmake --install` keeps source mtimes**, so MEQ looks up to date across an
-  MFEM layout change: `find ../../mfem/install/include -name '*.hpp' -exec touch {} +`.
+  MFEM layout change: `find ../../mfem/install-{nocuda,single}/include -name '*.hpp' -exec touch {} +`.
 * **A fresh configure re-searches cached results** (`BLAS_LIBRARIES`,
   `MKL_PARDISO_*`, MEQ's own copied link line): copy them from the reference
   cache and diff `MFEM_EXT_LIBS` token by token before comparing two installs.

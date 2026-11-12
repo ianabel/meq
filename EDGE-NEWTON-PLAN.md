@@ -678,7 +678,7 @@ device. What MEQ needs from MFEM is:
 5. a batched device form of 2–4 over an element list, writing ragged rules
    with offsets.
 
-**MEQ adopts upstream's rule when its symbol is in `../../mfem/install` and
+**MEQ adopts upstream's rule when its symbol is in both installs and
 MEQ's CE-0 cases pass on it**, and then deletes `meq::CutRule`.
 
 **EVERY ORDER, DEPTH AND TOLERANCE OF THE RULE IS A PARAMETER, NONE A

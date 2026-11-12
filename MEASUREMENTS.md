@@ -20271,3 +20271,21 @@ where R5's tolerance is `64 ε` and refines little, reads 1.1× to 1.7×):
 | 2 | 32 | 2048 | 124 | 31.4 | 51.4 | 1.64 | 11.5 |
 | 3 | 16 | 512 | 62 | 17.1 | 49.5 | 2.90 | 16.7 |
 | 3 | 32 | 2048 | 124 | 65.1 | 93.6 | 1.44 | 8.2 |
+
+### M-426
+
+**A SINGLE-PRECISION SUITE RUN REPEATS TO THE DIGIT ONCE MFEM SUMS `D` IN A
+FIXED ORDER.** `builds/single` against `install-single` at `meq-integration`
+`c42697513b` (the batched face kernels coloured, no `AtomicAdd` into `D`:
+`4cd1ba1e52`), `OMP_NUM_THREADS=4 ctest -j4`, run twice in succession on an
+RTX 2070 SUPER: the same 8 of 168 tests fail, and the 223 failure messages,
+every printed number included, are identical between the runs (`diff` of the
+sorted messages: empty). The double suite at the same commit fails its three
+known reds. Before the colouring, upstream measured 104–149 residual and
+3,209–4,275 gradient entries differing between runs of one state in this
+configuration. The two `DriverAcceptance` cases that used to change between
+runs, `theRetryRungClosesAStalledFirstAttempt` (`machine-d-tcv-shaped` exits 2)
+and `theProfileScaleCrossesEachAdaptiveCycle`
+(`scale-gauge-adaptive-doubled` exits 2), fail in both runs, as does
+`QDrivenConsistency`'s limited box (`l0-k2` exits 2): they are reproducible
+defects, not draws.
