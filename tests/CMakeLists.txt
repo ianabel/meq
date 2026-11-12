@@ -253,6 +253,7 @@ set(MEQ_CONVERGENCE_TESTS
 	# central difference, with the edge term switched off as the control;
 	# and the cut rule's refusals, a Device's last.
 	CutSourceJacobian
+	SimplexCutRule
 	# The compressed border rows and the threaded plasma loops, one case each
 	# sharing a fixture. The first compresses the eleven border rows that walked the whole
 	# 109,200-entry vector onto the indices they are non-zero on; the second threads

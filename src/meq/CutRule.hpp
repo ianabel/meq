@@ -158,7 +158,14 @@ namespace meq
 		CutRuleCounts counts;
 	};
 
-	/// The construction's parameters. defaults() are the shipped ones.
+	/**
+	 * The construction's parameters. defaults() is the construction
+	 * CutRuleTests measures (MEASUREMENTS.md M-424): m = 6, p = 8, and the
+	 * guards' tolerances and the depth from the scalar's epsilon. The solver
+	 * does not ship it: SourceIntegrator derives m and p for each element
+	 * degree from meq::CutPlasmaEdge (meq::cutRuleOptions()), and takes the
+	 * depth and R5's tolerance from there, defaulting to these.
+	 */
 	template< typename Real >
 	struct CutRuleOptions
 	{
@@ -177,6 +184,22 @@ namespace meq
 	};
 
 	/**
+	 * THE GAUSS POINTS PER DIRECTION THAT INTEGRATE A POLYNOMIAL OF DEGREE
+	 * @a volumeDegree EXACTLY on the sub-elements of an interface element of
+	 * order @a interfaceOrder, wherever the interface element is exact.
+	 *
+	 * Each sub-element is an order-m map from the square (the triangle's
+	 * collapsed), so a degree-q integrand pulls back to degree q m in each
+	 * direction and the map's Jacobian adds 2m - 1: p Gauss points are exact
+	 * for q m + 2m - 1 <= 2p - 1. The same reading of "degree" as
+	 * mfem::SimplexCutIntegrationRules' order, which places Order*m + 2m - 1
+	 * along its curve.
+	 *
+	 * @throws std::invalid_argument for a negative degree or an order below 1.
+	 */
+	int cutGaussPoints( int volumeDegree, int interfaceOrder );
+
+	/**
 	 * Fries & Omerovic's rule for one polynomial degree. Construct once per
 	 * degree; build() and classify() are then reentrant.
 	 */
@@ -186,7 +209,8 @@ namespace meq
 		public:
 			/// @throws std::invalid_argument for a degree outside [ 1, 12 ],
 			///         an interface order outside [ 1, 16 ], a Gauss count
-			///         outside [ 1, 32 ] or a negative depth.
+			///         outside [ 1, 160 ] (the derived construction at k = 6) or
+			///         a negative depth.
 			explicit CutRule( int degree,
 			                  CutRuleOptions< Real > const &options = CutRuleOptions< Real >::defaults() );
 

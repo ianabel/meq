@@ -10,20 +10,29 @@
 //     AssembleElementVector(), on every element the certificate calls cut, at
 //     k = 1, 2, 3. At j = 0 this is the test, since the residual is now
 //     continuous in the unknowns and its derivative is the edge term.
-//   * ASSEMBLED: the reduced operator's Jacobian against a central difference
-//     of the reduced residual, NewtonConvergence's check, at its floor.
+//   * ASSEMBLED: the NPC Jacobian -- what production's Newton steps with --
+//     against a central difference of the NPC residual, at its floor, double
+//     only, with no element changing its cut within the step (asserted).
+//   * THE RULE SWITCH: an element crossing inside <-> cut jumps by the fixed
+//     rule's quadrature error and no more, the cut rule's limit being the
+//     whole element's integral.
 //   * THE CONTROL: the edge term switched off (theta_Gamma = 0) fails both at
 //     j = 0 by O( 1 ). A check that cannot see the term would pass it.
 //   * AT j >= 1 the jump [F] is zero, so the edge term is exactly nothing: the
 //     Jacobian with it is the Jacobian without it, to the bit. And on every
 //     element the certificate calls uncut, at every j, the residual and the
 //     Jacobian are today's to the bit.
+//   * THE RULE'S PARAMETERS: each derived as meq::CutPlasmaEdge says when
+//     unset, each read when set, and a value the rule cannot take refused.
+//     Everything above runs at the derived construction (EDGE-NEWTON-PLAN.md
+//     section 4.5), and at it the element check is red in single (M-429).
 //   * THE REFUSALS: a Device (CE-6 is the device route), the conductor split,
 //     a normalisation border, a box support, a source that does not admit it.
 
 #define BOOST_TEST_MODULE CutSourceJacobian
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -125,20 +134,21 @@ namespace
 		int cutElements = 0;
 		double worst = 0.0;          ///< relative, over cut elements and directions
 		double worstEdgeOff = 0.0;   ///< the same with theta_Gamma = 0, at the element with most
+		double worstFixed = 0.0;     ///< the same check on the fixed rule, on the same elements
+		double worstUncut = 0.0;     ///< the same check on the fixed rule, on the uncut elements
 		bool uncutIdentical = true;  ///< cut on against off on uncut elements, residual and Jacobian
 		bool edgeTermNothing = true; ///< J with theta_Gamma = 1 against 0, bit for bit
 	};
 
 	/// AssembleElementGrad() against a central difference of
 	/// AssembleElementVector(), on every element of an n x n mesh at degree k.
-	ElementCheck checkElements( int j, int k, int n )
+	ElementCheck checkElements( int j, int k, int n, meq::CutPlasmaEdge on = {} )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		mfem::L2_FECollection collection( k, 2, mfem::BasisType::GaussLobatto );
 		mfem::FiniteElementSpace space( &mesh, &collection );
 		auto const source = makeSource( j );
 
-		meq::CutPlasmaEdge on;
 		on.enabled = true;
 		meq::CutPlasmaEdge edgeOff = on;
 		edgeOff.edgeWeight = 0.0;
@@ -162,11 +172,12 @@ namespace
 		 * step balances the step^4 truncation against the rule's own noise,
 		 * R5's epsilon-scaled tolerance over the step: measured best at 1e-4
 		 * in double and near 1e-2 in single, which eps^(1/4)/2 floored at
-		 * 1e-4 gives both. What remains at j = 0 is R5's: the
-		 * rule's error moves with the interface by about its tolerance, and
-		 * the Jacobian is the exact cut integral's derivative, so the two
-		 * differ by d eps/du (EDGE-NEWTON-PLAN.md section 4.2). It reads 7e-10
-		 * at k = 3 at the shipped 1e-12, and 3e-11 at 64 eps (M-425).
+		 * 1e-4 gives both. What remains is the rule's: its error moves with
+		 * the interface, and the Jacobian is the exact cut integral's
+		 * derivative, so the two differ by d eps/du (EDGE-NEWTON-PLAN.md
+		 * section 4.2) -- R5's tolerance at j = 0, and at j >= 1, where the
+		 * integrand is smooth across the edge, the volume rules' quadrature
+		 * error as their points move with the cut.
 		 */
 		double const step = std::max( 1.0e-4, 0.5*std::pow( static_cast< double >(
 			std::numeric_limits< mfem::real_t >::epsilon() ), 0.25 ) );
@@ -211,6 +222,26 @@ namespace
 					check.uncutIdentical = check.uncutIdentical && r( i ) == rFixed( i );
 				for ( int i = 0; i < jac.Height()*jac.Width(); ++i )
 					check.uncutIdentical = check.uncutIdentical && jac.GetData()[ i ] == jacFixed.GetData()[ i ];
+				// The instrument's own floor: the same difference, step and
+				// directions on an element whose integrand is smooth, where the
+				// fixed rule's Jacobian is its residual's exact derivative. An
+				// element outside the plasma, or inside it at j = 0, has none.
+				if ( jacFixed.FNorm() > 0.0 )
+					for ( int trial = 0; trial < 3; ++trial )
+					{
+						mfem::Vector d;
+						directionOf( trial + e, el.GetDof(), d );
+						mfem::Vector fine, coarse;
+						difference( fixed, el, tr, elfun, d, step, fine );
+						difference( fixed, el, tr, elfun, d, 2.0*step, coarse );
+						fine *= 4.0/3.0;
+						fine.Add( -1.0/3.0, coarse );
+						mfem::Vector applied( el.GetDof() );
+						jacFixed.Mult( d, applied );
+						fine -= applied;
+						check.worstUncut = std::max( check.worstUncut,
+						                             static_cast< double >( fine.Norml2()/jacFixed.FNorm() ) );
+					}
 				continue;
 			}
 
@@ -243,6 +274,25 @@ namespace
 				error = derivative;
 				error -= appliedNoEdge;
 				check.worstEdgeOff = std::max( check.worstEdgeOff, error.Norml2()/scale );
+
+				// The fixed rule's own check on the same element, direction and
+				// step: the instrument's floor, as the assembled check reads its
+				// own on the fixed rule.
+				mfem::DenseMatrix jacFixedHere;
+				fixed.AssembleElementGrad( el, tr, elfun, jacFixedHere );
+				difference( fixed, el, tr, elfun, d, step, fine );
+				difference( fixed, el, tr, elfun, d, 2.0*step, coarse );
+				derivative = fine;
+				derivative *= 4.0/3.0;
+				derivative.Add( -1.0/3.0, coarse );
+				jacFixedHere.Mult( d, applied );
+				error = derivative;
+				error -= applied;
+				// At j = 0 the fixed rule's Jacobian is zero (F is constant
+				// inside), and so is its difference: there is no floor to read.
+				if ( jacFixedHere.FNorm() > 0.0 )
+					check.worstFixed = std::max( check.worstFixed,
+					                             static_cast< double >( error.Norml2()/jacFixedHere.FNorm() ) );
 			}
 		}
 		return check;
@@ -253,11 +303,47 @@ namespace
 		double worst = 0.0;
 		double worstEdgeOff = 0.0;
 		bool edgeTermNothing = true;
+		int classificationChanges = 0;   ///< elements whose cut changes within the step: the precondition
 	};
 
-	/// NewtonConvergence's check, on the reduced operator of a solver with the
-	/// cut rule on -- or off, for the fixture's own floor -- at a state seeded
-	/// from the bump.
+	/// The perturbation of the seeded state: smooth, deterministic, off the
+	/// bump, and zero on the Dirichlet dofs.
+	double const perturbation = 0.01;
+
+	/*
+	 * WHAT PRODUCTION DIFFERENTIATES: THE NPC RESIDUAL R( q, psi, psihat ) AND
+	 * THE JACOBIAN THE NPC NEWTON STEPS WITH. NPC is the only ordering, and its
+	 * Newton runs no element-local non-linear solve; the condensed residual
+	 * R( psihat ) does, and its undamped local Newton two-cycles across a
+	 * classification switch (M-430), which is a property of that instrument
+	 * and not of the operator. So: GradShafranovSolver::evaluateResidual(),
+	 * mfem::DarcyNPCOperator's Mult on the whole state, differenced along d,
+	 * and the Jacobian checked through its own factorisation:
+	 * solveTangent( FD ) is -J^{-1} FD, which is -d to the check's accuracy
+	 * when J is the derivative. Relative to |d|.
+	 *
+	 * WITH NO REFINEMENT PASS. solveTangent() refines against
+	 * applyRetainedJacobian(), whose source slope is sourceTerm()'s plasma
+	 * loop on the fixed rule -- a plasma consumer the cut rule does not reach
+	 * yet (EDGE-NEWTON-PLAN.md section 5.1, CE-2) -- and with the cut rule on
+	 * it refines towards that Jacobian: 5.5e-02 at j = 1. The factorisation
+	 * alone is the NPC gradient, the cut rule's.
+	 *
+	 * THE STEP IS 1e-4, not the condensed check's 1e-5: through J^{-1} the
+	 * residual's round-off over the step is amplified by the operator's
+	 * conditioning, and the fixed rule reads 6e-08 at 1e-5, 6e-09 at 1e-4 and
+	 * 6e-10 at 1e-3 at k = 2 -- the floor falling as the step -- while the
+	 * step's reach over the vertices (the precondition) grows with it.
+	 *
+	 * THE PRECONDITION: no element changes its cut within the step. An element
+	 * the certificate calls inside on one side of the difference and cut on
+	 * the other switches from the fixed rule to the cut rule, and the
+	 * residual jumps by the fixed rule's quadrature error there -- round-off
+	 * the difference divides by the step (theRuleSwitchJumpsByTheFixedRulesError).
+	 * Checked on every element at x - h d, x and x + h d, with the classes and
+	 * the cut elements' point counts, and a fixture that violates it fails
+	 * loudly rather than reading a jump as a Jacobian error.
+	 */
 	AssembledCheck checkAssembled( int j, int k, int n, bool cut = true )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
@@ -271,82 +357,96 @@ namespace
 		solver.setCutPlasmaEdge( cut );
 		solver.prepare();
 
-		mfem::Operator &residual = solver.reducedOperator();
-		int const size = solver.reducedSolution().Size();
+		mfem::Vector at( solver.state() );
+		int const size = at.Size();
+		int const traceOffset = size - solver.reducedSolution().Size();
 		std::vector< bool > isEssential( static_cast< std::size_t >( size ), false );
 		mfem::Array< int > const &essential = solver.essentialTraceDofs();
 		for ( int i = 0; i < essential.Size(); ++i )
-			isEssential[ static_cast< std::size_t >( essential[ i ] ) ] = true;
-
-		// The seeded trace, moved off the bump a little so nothing lines up.
-		mfem::Vector at( solver.reducedSolution() );
+			isEssential[ static_cast< std::size_t >( traceOffset + essential[ i ] ) ] = true;
 		for ( int i = 0; i < size; ++i )
 			if ( !isEssential[ static_cast< std::size_t >( i ) ] )
-				at( i ) += 0.01*std::sin( 1.7*i + 0.4 );
+				at( i ) += perturbation*std::sin( 1.7*i + 0.4 );
 
-		// The linearisation established before any residual, as
-		// NewtonConvergence says why.
-		residual.GetGradient( at );
-
-		double const step = meq::tests::jacobianDifferenceStep( 1.0e-5 );
+		double const step = 1.0e-4;
 		int const directions = 4;
+
+		// The classification on every element, from the potential block.
+		mfem::FiniteElementSpace &potential = solver.potentialSpace();
+		int const potentialOffset = solver.fluxSpace().GetVSize();
+		meq::CutPlasmaEdge classifier;
+		classifier.enabled = true;
+		meq::SourceIntegrator certificate( *source );
+		certificate.setCutPlasmaEdge( &classifier );
+		certificate.buildCutTables( potential );
+		auto classes = [ & ]( mfem::Vector const &x )
+		{
+			std::vector< std::pair< int, std::size_t > > out;
+			mfem::Array< int > dofs;
+			for ( int e = 0; e < mesh.GetNE(); ++e )
+			{
+				potential.GetElementVDofs( e, dofs );
+				mfem::Vector elfun( dofs.Size() );
+				for ( int i = 0; i < dofs.Size(); ++i )
+					elfun( i ) = x( potentialOffset + dofs[ i ] );
+				meq::CutQuadrature< mfem::real_t > rule;
+				int const c = static_cast< int >( certificate.cutElement( *potential.GetFE( e ), elfun, rule ) );
+				out.emplace_back( c, rule.inside.size() + rule.outside.size() );
+			}
+			return out;
+		};
+
+		AssembledCheck check;
 		std::vector< mfem::Vector > d( directions ), differences( directions );
 		for ( int trial = 0; trial < directions; ++trial )
 		{
 			directionOf( trial, size, d[ static_cast< std::size_t >( trial ) ], &isEssential );
-			mfem::Vector forward( size ), backward( size ), shifted( at );
+			mfem::Vector forward, backward, shifted( at );
 			shifted.Add( step, d[ static_cast< std::size_t >( trial ) ] );
-			residual.Mult( shifted, forward );
+			auto const plus = classes( shifted );
+			solver.evaluateResidual( shifted, forward );
 			shifted = at;
 			shifted.Add( -step, d[ static_cast< std::size_t >( trial ) ] );
-			residual.Mult( shifted, backward );
+			auto const minus = classes( shifted );
+			solver.evaluateResidual( shifted, backward );
+			auto const centre = classes( at );
+			for ( std::size_t e = 0; e < centre.size(); ++e )
+				check.classificationChanges += ( plus[ e ] != centre[ e ] || minus[ e ] != centre[ e ] ) ? 1 : 0;
 			mfem::Vector &difference = differences[ static_cast< std::size_t >( trial ) ];
 			difference = forward;
 			difference -= backward;
 			difference /= 2.0*step;
 		}
 
-		/*
-		 * The control first and the Jacobian second, both at `at` with no
-		 * residual between them: each GetGradient() re-solves the element
-		 * locals from where the last call left them, so two gradients taken
-		 * back to back at one state see the same locals, and the comparison
-		 * between them is of the edge term and nothing else.
-		 */
-		AssembledCheck check;
-		std::vector< mfem::Vector > appliedOff( directions );
+		// The control first, the Jacobian second, each by its own
+		// factorisation at the same state.
+		std::vector< mfem::Vector > tangentsOff( directions );
 		solver.setCutPlasmaEdge( cut, 0.0 );
+		for ( int trial = 0; trial < directions; ++trial )
 		{
-			mfem::Operator &jacobian = residual.GetGradient( at );
-			for ( int trial = 0; trial < directions; ++trial )
-			{
-				mfem::Vector &applied = appliedOff[ static_cast< std::size_t >( trial ) ];
-				applied.SetSize( size );
-				jacobian.Mult( d[ static_cast< std::size_t >( trial ) ], applied );
-				mfem::Vector error( differences[ static_cast< std::size_t >( trial ) ] );
-				error -= applied;
-				check.worstEdgeOff = std::max( check.worstEdgeOff, static_cast< double >( error.Norml2()/applied.Norml2() ) );
-			}
+			mfem::Vector &tangent = tangentsOff[ static_cast< std::size_t >( trial ) ];
+			solver.solveTangent( at, differences[ static_cast< std::size_t >( trial ) ], nullptr, tangent, 0 );
+			mfem::Vector error( tangent );
+			error += d[ static_cast< std::size_t >( trial ) ];
+			check.worstEdgeOff = std::max( check.worstEdgeOff, static_cast< double >( error.Norml2() ) );
 		}
 		solver.setCutPlasmaEdge( cut, 1.0 );
+		for ( int trial = 0; trial < directions; ++trial )
 		{
-			mfem::Operator &jacobian = residual.GetGradient( at );
-			for ( int trial = 0; trial < directions; ++trial )
-			{
-				mfem::Vector applied( size );
-				jacobian.Mult( d[ static_cast< std::size_t >( trial ) ], applied );
-				mfem::Vector error( differences[ static_cast< std::size_t >( trial ) ] );
-				error -= applied;
-				double const relative = error.Norml2()/applied.Norml2();
-				std::printf( "  %s, k = %d, cut rule %s: assembled Jacobian vs central difference, "
-				             "direction %d: %.3e\n", jName( j ), k, cut ? "on" : "off", trial, relative );
-				check.worst = std::max( check.worst, relative );
-				for ( int i = 0; i < size; ++i )
-					check.edgeTermNothing = check.edgeTermNothing
-					                        && applied( i ) == appliedOff[ static_cast< std::size_t >( trial ) ]( i );
-			}
+			mfem::Vector tangent;
+			solver.solveTangent( at, differences[ static_cast< std::size_t >( trial ) ], nullptr, tangent, 0 );
+			mfem::Vector error( tangent );
+			error += d[ static_cast< std::size_t >( trial ) ];
+			double const relative = error.Norml2();
+			std::printf( "  %s, k = %d, cut rule %s: -J^{-1} of the NPC residual's central difference against "
+			             "the direction, direction %d: %.3e\n", jName( j ), k, cut ? "on" : "off", trial, relative );
+			check.worst = std::max( check.worst, relative );
+			for ( int i = 0; i < size; ++i )
+				check.edgeTermNothing = check.edgeTermNothing
+				                        && tangent( i ) == tangentsOff[ static_cast< std::size_t >( trial ) ]( i );
 		}
-		std::printf( "  %s, k = %d: with the edge term off, %.3e\n", jName( j ), k, check.worstEdgeOff );
+		std::printf( "  %s, k = %d: with the edge term off, %.3e; %d classification changes within the step\n",
+		             jName( j ), k, check.worstEdgeOff, check.classificationChanges );
 		std::fflush( stdout );
 		return check;
 	}
@@ -355,76 +455,227 @@ namespace
 /// ONE ELEMENT AT A TIME, at k = 1, 2, 3: the cut element's Jacobian is the
 /// derivative of its residual, the edge term included, and the control
 /// without the edge term fails at j = 0.
+///
+/// IN DOUBLE against the existing check's tolerance. IN SINGLE AGAINST THE
+/// INSTRUMENT'S OWN FLOOR, measured in this run: the same Richardson
+/// difference, at the same step and in the same directions, of the fixed rule
+/// on this fixture's UNCUT elements, where the integrand is smooth and the
+/// fixed rule's Jacobian is its residual's exact derivative -- the larger of
+/// its readings at j = 1 and 2, since inside the plasma at j = 0 there is no
+/// Jacobian to read. That is the user's decision. Single's Richardson step is
+/// 9.3e-03 (eps^(1/4)/2), a plain difference's fixed tolerance (2.4e-04) is
+/// not what the instrument resolves there (M-425), and the fixed rule on the
+/// CUT elements is not a floor: its points cross the edge within the step.
 BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 {
+	bool const single = sizeof( mfem::real_t ) != sizeof( double );
 	double const tolerance = meq::tests::jacobianDifferenceTolerance( 1.0e-8 );
-	for ( int j : { 0, 1, 2 } )
-		for ( int k : { 1, 2, 3 } )
+	for ( int k : { 1, 2, 3 } )
+	{
+		ElementCheck checks[ 3 ];
+		for ( int j : { 0, 1, 2 } )
+			checks[ j ] = checkElements( j, k, 8 );
+		double const floor = std::max( checks[ 1 ].worstUncut, checks[ 2 ].worstUncut );
+		double const bound = single ? floor : tolerance;
+		std::printf( "  k = %d: the instrument's floor, the fixed rule on the uncut elements at j = 1, 2: %.3e, "
+		             "%.3e; the bound %.3e\n", k, checks[ 1 ].worstUncut, checks[ 2 ].worstUncut, bound );
+		for ( int j : { 0, 1, 2 } )
 		{
-			ElementCheck const check = checkElements( j, k, 8 );
-			std::printf( "  %s, k = %d: %d cut elements, worst %.3e, edge term off %.3e\n", jName( j ), k,
-			             check.cutElements, check.worst, check.worstEdgeOff );
+			ElementCheck const &check = checks[ j ];
+			std::printf( "  %s, k = %d: %d cut elements, worst %.3e, edge term off %.3e, fixed rule on them %.3e\n",
+			             jName( j ), k, check.cutElements, check.worst, check.worstEdgeOff, check.worstFixed );
 			std::fflush( stdout );
 			BOOST_TEST( check.cutElements > 10, "the bump's edge cuts too few elements to test anything" );
-			BOOST_TEST( check.worst < tolerance,
+			BOOST_TEST( check.worst < bound,
 			            jName( j ) << ", k = " << k << ": the cut element's Jacobian differs from a central "
-			            "difference of its residual by " << check.worst << " relative" );
+			            "difference of its residual by " << check.worst << " relative, against "
+			            << ( single ? "the instrument's floor on the uncut elements " : "the check's tolerance " ) << bound
+			            << ". The cut rule's error moves with the interface (EDGE-NEWTON-PLAN.md section 4.2)" );
 			BOOST_TEST( check.uncutIdentical,
 			            jName( j ) << ", k = " << k << ": an element certified uncut no longer assembles "
 			            "today's residual and Jacobian to the bit" );
 			if ( j == 0 )
-				BOOST_TEST( check.worstEdgeOff > 1.0e-2,
-				            "k = " << k << ": with the edge term off the check still passes, at "
+				BOOST_TEST( check.worstEdgeOff > 10.0*bound,
+				            "k = " << k << ": with the edge term off the check is within ten times its bound, at "
 				            << check.worstEdgeOff << " -- it cannot see the term" );
 			else
 				BOOST_TEST( check.edgeTermNothing,
 				            jName( j ) << ", k = " << k << ": [F] is zero at the edge and the edge term "
 				            "still moved the Jacobian" );
 		}
+	}
 }
 
-/// ASSEMBLED: the reduced operator's Jacobian against a central difference of
-/// the reduced residual, as NewtonConvergence checks Example 5, with the
-/// control.
+/// ASSEMBLED: the NPC residual's Jacobian -- what production's Newton steps
+/// with -- against a central difference of that residual, with the control,
+/// at k = 1, 2, 3 (checkAssembled() says how).
 ///
-/// AT THE FIXTURE'S OWN FLOOR, WHICH IS MEASURED AND NOT ASSUMED. The floor of
-/// this difference is the element-local solves' round-off over the step, the
-/// same with the rule on or off: it is read here on the fixed rule at j = 1,
-/// where the residual is C^1 and the fixed rule's Jacobian is its exact
-/// derivative, and the cut rule is held to it at every j. A wrong edge term
-/// is far above it: leaving it out entirely moves the check by 5.5e-03
-/// against a floor of 6e-10 (M-425).
+/// AT THE FIXTURE'S OWN FLOOR, WHICH IS MEASURED AND NOT ASSUMED: the same
+/// check on the fixed rule at j = 1, where the residual is C^1 and the fixed
+/// rule's Jacobian is its exact derivative, and the cut rule is held to three
+/// times it at every j. A wrong edge term is far above it. The floor is in
+/// the tangent's norm, the residual's round-off over the step carried through
+/// J^{-1} -- 1.8e-09, 6.0e-09 and 1.3e-08 at k = 1, 2, 3 (M-429) -- and is
+/// not compared with the condensed check's residual-norm tolerance.
+///
+/// THE PRECONDITION, ASSERTED: no element changes its cut within the step,
+/// which would put the fixed rule's quadrature error, divided by the step,
+/// in the difference.
+///
+/// DOUBLE ONLY, by the user's decision: in single the difference's floor is
+/// above what it resolves (M-425); single's cut rule is checked element by
+/// element above.
 BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeOfTheAssembledResidual )
 {
-	double const tolerance = meq::tests::jacobianDifferenceTolerance( 1.0e-8 );
-	double const floor = checkAssembled( 1, 2, 8, false ).worst;
-	std::printf( "  the fixture's floor, the fixed rule at j = 1: %.3e\n", floor );
-	// In double the instrument is the existing check's; in single this
-	// fixture's element-local solves stall at round-off, and the floor is
-	// above a plain difference's tolerance on the fixed rule too. The cut rule
-	// is held to the floor in both.
-	if ( sizeof( mfem::real_t ) == sizeof( double ) )
-		BOOST_TEST( floor < tolerance );
-	else if ( !( floor < tolerance ) )
-		std::printf( "  single: the fixture's floor %.3e is above a plain difference's tolerance %.3e; "
-		             "the cut rule is held to the floor\n", floor, tolerance );
-	double const bound = 3.0*floor;
-	for ( int j : { 0, 1, 2 } )
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
 	{
-		AssembledCheck const check = checkAssembled( j, 2, 8 );
-		BOOST_TEST( check.worst < bound,
-		            jName( j ) << ": the assembled Jacobian differs from a central difference of the "
-		            "assembled residual by " << check.worst << " relative, against the fixture's floor "
-		            << floor );
-		if ( j == 0 )
-			BOOST_TEST( check.worstEdgeOff > 2.0*bound,
-			            "with the edge term off the assembled check is within twice its bound, at "
-			            << check.worstEdgeOff << ": it cannot see the edge term" );
-		else
-			BOOST_TEST( check.edgeTermNothing,
-			            jName( j ) << ": [F] is zero at the edge and the edge term still moved the "
-			            "assembled Jacobian" );
+		std::printf( "  single: the assembled check runs in double only (M-425)\n" );
+		return;
 	}
+	for ( int k : { 1, 2, 3 } )
+	{
+		AssembledCheck const fixedRule = checkAssembled( 1, k, 8, false );
+		double const floor = fixedRule.worst;
+		std::printf( "  k = %d: the fixture's floor, the fixed rule at j = 1: %.3e\n", k, floor );
+		BOOST_TEST_REQUIRE( fixedRule.classificationChanges == 0, "k = " << k << ": the floor's own precondition" );
+		double const bound = 3.0*floor;
+		for ( int j : { 0, 1, 2 } )
+		{
+			AssembledCheck const check = checkAssembled( j, k, 8 );
+			BOOST_TEST_REQUIRE( check.classificationChanges == 0,
+			                    jName( j ) << ", k = " << k << ": " << check.classificationChanges
+			                    << " elements change their cut within the difference's step, so the difference "
+			                    "reads the rule switching and not the Jacobian: move the fixture" );
+			BOOST_TEST( check.worst < bound,
+			            jName( j ) << ", k = " << k << ": the NPC Jacobian differs from a central difference of the "
+			            "NPC residual by " << check.worst << " relative, against the fixture's floor " << floor );
+			if ( j == 0 )
+				BOOST_TEST( check.worstEdgeOff > 2.0*bound,
+				            "k = " << k << ": with the edge term off the assembled check is within twice its bound, "
+				            "at " << check.worstEdgeOff << ": it cannot see the edge term" );
+			else
+				BOOST_TEST( check.edgeTermNothing,
+				            jName( j ) << ", k = " << k << ": [F] is zero at the edge and the edge term still "
+				            "moved the assembled Jacobian" );
+		}
+	}
+}
+
+/// THE RULE SWITCH: AN ELEMENT TAKEN ACROSS INSIDE <-> CUT JUMPS BY THE FIXED
+/// RULE'S OWN QUADRATURE ERROR, AND NO MORE. CE-1 keeps today's rule on every
+/// element the certificate calls uncut, to the bit; the cut rule's limit as
+/// the edge leaves a vertex is the whole element integrated by the cut rule,
+/// so the residual jumps there by the difference of the two rules on a smooth
+/// integrand. It is asserted directly: an affine psi on one element, psi_b
+/// moved by delta either side of its lowest vertex, against the reference
+/// rule of degree 25, the highest MFEM tabulates, on the whole element.
+/// delta is 100 epsilon, above R1's snap and far below the element's scale,
+/// so the sliver the cut rule takes away is negligible; what moving psi_b by
+/// 2 delta does to the integrand itself is a slope, measured on the reference
+/// and allowed for. At j = 0 the fixed rule integrates F on the whole inside
+/// element, and the cut rule's limit must match it.
+BOOST_AUTO_TEST_CASE( theRuleSwitchJumpsByTheFixedRulesError )
+{
+	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+	mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
+	std::printf( "  %2s %s %12s %12s %12s %12s %12s\n", "k", "j", "|source|", "jump", "fixed error", "cut error",
+	             "2 delta slope" );
+	for ( int k : { 1, 2, 3 } )
+	{
+		mfem::L2_FECollection collection( k, 2, mfem::BasisType::GaussLobatto );
+		mfem::FiniteElementSpace space( &mesh, &collection );
+		// An element near R = 1, z = 0.1, and an affine psi on it, which every
+		// degree represents exactly, so its lowest value is at a vertex.
+		mfem::Vector centre( 2 );
+		centre( 0 ) = 1.02;
+		centre( 1 ) = 0.11;
+		mfem::Array< int > found;
+		mfem::Array< mfem::IntegrationPoint > where;
+		mfem::DenseMatrix points( 2, 1 );
+		points( 0, 0 ) = centre( 0 );
+		points( 1, 0 ) = centre( 1 );
+		mesh.FindPoints( points, found, where );
+		int const e = found[ 0 ];
+		BOOST_TEST_REQUIRE( e >= 0 );
+		mfem::FiniteElement const &el = *space.GetFE( e );
+		mfem::IsoparametricTransformation tr;
+		mesh.GetElementTransformation( e, &tr );
+		auto affine = []( mfem::Vector const &x ) { return 0.3 + 0.8*( x( 0 ) - 1.0 ) + 0.5*x( 1 ); };
+		mfem::FunctionCoefficient field( affine );
+		mfem::Vector elfun( el.GetDof() );
+		el.Project( field, tr, elfun );
+		mfem::Array< int > vertices;
+		mesh.GetElementVertices( e, vertices );
+		double lowest = 1e300;
+		for ( int v : vertices )
+		{
+			mfem::Vector x( mesh.GetVertex( v ), 2 );
+			lowest = std::min( lowest, affine( x ) );
+		}
+		double const delta = 100.0*eps;
+		for ( int j : { 0, 1, 2 } )
+		{
+			auto const source = makeSource( j );
+			meq::CutPlasmaEdge on;
+			on.enabled = true;
+			// The rule switch on; a reference without it, the fixed rule and
+			// its gate at degree 25.
+			auto assemble = [ & ]( double boundary, int extraOrder, meq::CutClass *klass )
+			{
+				source->setNormalisation( 1.0, boundary );
+				meq::SourceIntegrator integrator( *source, extraOrder );
+				if ( klass )
+				{
+					integrator.setCutPlasmaEdge( &on );
+					integrator.buildCutTables( space );
+				}
+				if ( klass )
+				{
+					meq::CutQuadrature< mfem::real_t > rule;
+					*klass = integrator.cutElement( el, elfun, rule );
+				}
+				mfem::Vector r;
+				integrator.AssembleElementVector( el, tr, elfun, r );
+				return r;
+			};
+			meq::CutClass inside = meq::CutClass::Outside, cut = meq::CutClass::Outside;
+			mfem::Vector const fixedRule = assemble( lowest - delta, 4, &inside );
+			mfem::Vector const cutRule = assemble( lowest + delta, 4, &cut );
+			// The highest tabulated triangle rule, degree 25: above it MFEM
+			// falls back to Grundmann-Moller, whose negative weights lose
+			// digits in double.
+			int const referenceExtra = 25 - 2*k;
+			mfem::Vector const reference = assemble( lowest - delta, referenceExtra, nullptr );
+			// The reference on the cut side: the same high-degree rule, gated
+			// at psi_b + delta, whose points the sliver holds none of. What
+			// separates the two references is the integrand's own motion with
+			// psi_b over 2 delta, a slope and not a jump.
+			mfem::Vector const referenceCut = assemble( lowest + delta, referenceExtra, nullptr );
+			BOOST_TEST_REQUIRE( ( inside == meq::CutClass::Inside ), "k = " << k << ", " << jName( j ) );
+			BOOST_TEST_REQUIRE( ( cut == meq::CutClass::Cut ), "k = " << k << ", " << jName( j ) );
+			double const size = reference.Norml2();
+			mfem::Vector difference( cutRule );
+			difference -= fixedRule;
+			double const jump = difference.Norml2()/size;
+			difference = fixedRule;
+			difference -= reference;
+			double const fixedError = difference.Norml2()/size;
+			difference = cutRule;
+			difference -= referenceCut;
+			double const cutError = difference.Norml2()/size;
+			difference = referenceCut;
+			difference -= reference;
+			double const slope = difference.Norml2()/size;
+			std::printf( "  %2d %d %12.3e %12.3e %12.3e %12.3e %12.3e\n", k, j, size, jump, fixedError, cutError, slope );
+			BOOST_TEST( jump <= fixedError + cutError + slope + 100.0*eps,
+			            "k = " << k << ", " << jName( j ) << ": the switch jumps by " << jump << " relative, beyond "
+			            "the two rules' errors " << fixedError << " and " << cutError );
+			BOOST_TEST( cutError < 100.0*eps,
+			            "k = " << k << ", " << jName( j ) << ": the cut rule's limit at the switch is " << cutError
+			            << " relative from the whole element's integral" );
+		}
+	}
+	std::fflush( stdout );
 }
 
 /// THE COST, printed and not asserted (a time is a measurement only on an
@@ -432,9 +683,9 @@ BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeOfTheAssembledResidual 
 /// the cut rule on against off, at j = 0, and per cut element.
 BOOST_AUTO_TEST_CASE( theCutSourceCostsThisMuchAgainstTheFixedRule )
 {
-	std::printf( "  %2s %3s %6s %5s %12s %12s %12s %14s\n", "k", "n", "elems", "cut", "fixed (ms)",
-	             "cut (ms)", "ratio", "per cut / uncut" );
-	for ( int k : { 2, 3 } )
+	std::printf( "  %2s %3s %6s %5s %10s %10s %10s %10s %8s %14s\n", "k", "n", "elems", "cut", "points",
+	             "rule (us)", "fixed (ms)", "cut (ms)", "ratio", "per cut / uncut" );
+	for ( int k : { 1, 2, 3 } )
 		for ( int n : { 16, 32 } )
 		{
 			mfem::Mesh mesh = meq::tests::makeMesh( box, n );
@@ -451,6 +702,8 @@ BOOST_AUTO_TEST_CASE( theCutSourceCostsThisMuchAgainstTheFixedRule )
 
 			std::vector< mfem::Vector > elfuns( static_cast< std::size_t >( mesh.GetNE() ) );
 			int cutCount = 0;
+			double points = 0.0;
+			double ruleSeconds = 0.0;
 			for ( int e = 0; e < mesh.GetNE(); ++e )
 			{
 				mfem::IsoparametricTransformation tr;
@@ -458,8 +711,14 @@ BOOST_AUTO_TEST_CASE( theCutSourceCostsThisMuchAgainstTheFixedRule )
 				elfuns[ static_cast< std::size_t >( e ) ].SetSize( space.GetFE( e )->GetDof() );
 				space.GetFE( e )->Project( state, tr, elfuns[ static_cast< std::size_t >( e ) ] );
 				meq::CutQuadrature< mfem::real_t > rule;
-				cutCount += cut.cutElement( *space.GetFE( e ), elfuns[ static_cast< std::size_t >( e ) ], rule )
-				            == meq::CutClass::Cut;
+				auto const start = std::chrono::steady_clock::now();
+				bool const isCut = cut.cutElement( *space.GetFE( e ), elfuns[ static_cast< std::size_t >( e ) ], rule )
+				                   == meq::CutClass::Cut;
+				if ( !isCut )
+					continue;
+				ruleSeconds += std::chrono::duration< double >( std::chrono::steady_clock::now() - start ).count();
+				++cutCount;
+				points += static_cast< double >( rule.inside.size() + rule.outside.size() );
 			}
 			auto sweep = [ & ]( meq::SourceIntegrator &integrator )
 			{
@@ -481,10 +740,150 @@ BOOST_AUTO_TEST_CASE( theCutSourceCostsThisMuchAgainstTheFixedRule )
 			double const cutTime = sweep( cut );
 			double const perUncut = fixedTime/mesh.GetNE();
 			double const perCut = ( cutTime - fixedTime )/cutCount + perUncut;
-			std::printf( "  %2d %3d %6d %5d %12.2f %12.2f %12.2f %14.1f\n", k, n, mesh.GetNE(), cutCount,
-			             fixedTime, cutTime, cutTime/fixedTime, perCut/perUncut );
+			std::printf( "  %2d %3d %6d %5d %10.0f %10.1f %10.2f %10.2f %8.2f %14.1f\n", k, n, mesh.GetNE(), cutCount,
+			             points/cutCount, 1e6*ruleSeconds/cutCount, fixedTime, cutTime, cutTime/fixedTime,
+			             perCut/perUncut );
 		}
 	std::fflush( stdout );
+}
+
+namespace
+{
+	/// What SourceIntegrator's rule is over the bump's cut elements at k = 2,
+	/// n = 8, under @a settings: enough of it that changing any one parameter
+	/// changes some figure.
+	struct RuleTotals
+	{
+		int cutElements = 0;
+		std::size_t volumePoints = 0;
+		std::size_t surfacePoints = 0;
+		double insideArea = 0.0;
+		int deepest = 0;
+		int interfaceRefinements = 0;
+	};
+
+	RuleTotals ruleTotals( meq::CutPlasmaEdge settings, int extraOrder = 4 )
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
+		mfem::L2_FECollection collection( 2, 2, mfem::BasisType::GaussLobatto );
+		mfem::FiniteElementSpace space( &mesh, &collection );
+		auto const source = makeSource( 0 );
+		settings.enabled = true;
+		meq::SourceIntegrator integrator( *source, extraOrder );
+		integrator.setCutPlasmaEdge( &settings );
+		integrator.buildCutTables( space );
+		mfem::FunctionCoefficient state( []( mfem::Vector const &x ) { return bump( x( 0 ), x( 1 ) ); } );
+		RuleTotals totals;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::Vector elfun( space.GetFE( e )->GetDof() );
+			space.GetFE( e )->Project( state, tr, elfun );
+			meq::CutQuadrature< mfem::real_t > rule;
+			if ( integrator.cutElement( *space.GetFE( e ), elfun, rule ) != meq::CutClass::Cut )
+				continue;
+			++totals.cutElements;
+			totals.volumePoints += rule.inside.size() + rule.outside.size();
+			totals.surfacePoints += rule.surface.size();
+			for ( auto const &point : rule.inside )
+				totals.insideArea += static_cast< double >( point.weight );
+			totals.deepest = std::max( totals.deepest, rule.counts.deepest );
+			totals.interfaceRefinements += rule.counts.interfaceRefinements;
+		}
+		return totals;
+	}
+}
+
+/// EVERY ORDER, DEPTH AND TOLERANCE OF THE RULE IS A PARAMETER
+/// (EDGE-NEWTON-PLAN.md section 4.5). Unset, each is derived as
+/// meq::CutPlasmaEdge says -- m and the volume degree both the uncut rule's
+/// 2k + extraOrder, the depth and R5's tolerance from the precision -- and
+/// each set to a value other than its derived one changes the rule
+/// SourceIntegrator builds, so a parameter nothing reads fails here. The
+/// depth and R5 are read at m = 2, where R5 refines and the depth is spent;
+/// at the derived m they have little to do. The
+/// solver records them with the rule off, which is how the driver hands the
+/// run file's over, and refuses a value the rule cannot take.
+BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
+{
+	meq::CutRuleOptions< mfem::real_t > const precision = meq::CutRuleOptions< mfem::real_t >::defaults();
+	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+	BOOST_TEST( precision.maximumDepth == ( sizeof( mfem::real_t ) == sizeof( double ) ? 24 : 9 ) );
+	BOOST_TEST( static_cast< double >( precision.interfaceTolerance ) == std::max( 1e-12, 64.0*eps ),
+	            boost::test_tools::tolerance( 1e-6 ) );
+	for ( int k : { 1, 2, 3 } )
+	{
+		meq::CutRuleOptions< mfem::real_t > const derived = meq::cutRuleOptions( meq::CutPlasmaEdge{}, k, 4 );
+		BOOST_TEST( derived.interfaceOrder == 2*k + 4 );
+		BOOST_TEST( derived.gaussPoints == meq::cutGaussPoints( 2*k + 4, 2*k + 4 ) );
+		BOOST_TEST( meq::cutRuleOptions( meq::CutPlasmaEdge{}, k, 6 ).interfaceOrder == 2*k + 6,
+		            "the derived interface order does not follow the source rule's extra order" );
+		BOOST_TEST( derived.maximumDepth == precision.maximumDepth );
+		BOOST_TEST( derived.interfaceTolerance == precision.interfaceTolerance );
+	}
+
+	RuleTotals const base = ruleTotals( {} );
+	std::printf( "  derived, k = 2: %d cut, %zu volume and %zu surface points, area %.15f, depth %d, %d R5 "
+	             "refinements\n", base.cutElements, base.volumePoints, base.surfacePoints, base.insideArea, base.deepest,
+	             base.interfaceRefinements );
+	BOOST_TEST_REQUIRE( base.cutElements > 10 );
+
+	meq::CutPlasmaEdge low;
+	low.interfaceOrder = 2;
+	RuleTotals const lowOrder = ruleTotals( low );
+	BOOST_TEST( lowOrder.volumePoints != base.volumePoints, "the interface order is read by nothing" );
+	BOOST_TEST( lowOrder.interfaceRefinements > base.interfaceRefinements,
+	            "a lower interface order leaves R5 more to refine" );
+	BOOST_TEST( lowOrder.deepest > 0 );
+
+	meq::CutPlasmaEdge degree;
+	degree.volumeDegree = 3;
+	RuleTotals const byDegree = ruleTotals( degree );
+	BOOST_TEST( byDegree.volumePoints < base.volumePoints, "the volume degree is read by nothing" );
+	BOOST_TEST( ruleTotals( {}, 6 ).volumePoints > base.volumePoints,
+	            "the derived volume degree does not follow the source rule's extra order" );
+
+	meq::CutPlasmaEdge depth = low;
+	depth.maximumDepth = 0;
+	BOOST_TEST( ruleTotals( depth ).deepest == 0, "the depth is read by nothing" );
+
+	meq::CutPlasmaEdge tolerance = low;
+	tolerance.interfaceTolerance = std::numeric_limits< double >::infinity();
+	RuleTotals const byTolerance = ruleTotals( tolerance );
+	BOOST_TEST( lowOrder.interfaceRefinements > 0 );
+	BOOST_TEST( byTolerance.interfaceRefinements == 0, "R5's tolerance is read by nothing" );
+	BOOST_TEST( byTolerance.insideArea != lowOrder.insideArea );
+
+	mfem::Mesh mesh = meq::tests::makeMesh( box, 2 );
+	meq::GradShafranovSolver solver( mesh, 2 );
+	meq::CutPlasmaEdge recorded;
+	recorded.interfaceOrder = 3;
+	recorded.volumeDegree = 5;
+	recorded.maximumDepth = 7;
+	recorded.interfaceTolerance = 1e-9;
+	solver.setCutPlasmaEdge( recorded );
+	BOOST_TEST( !solver.cutPlasmaEdge().enabled );
+	BOOST_TEST( solver.cutPlasmaEdge().interfaceOrder.value_or( 0 ) == 3 );
+	solver.setCutPlasmaEdge( false, 0.5 );
+	BOOST_TEST( solver.cutPlasmaEdge().volumeDegree.value_or( 0 ) == 5,
+	            "switching the rule dropped its parameters" );
+	BOOST_TEST( solver.cutPlasmaEdge().maximumDepth.value_or( 0 ) == 7 );
+	BOOST_TEST( solver.cutPlasmaEdge().interfaceTolerance.value_or( 0.0 ) == 1e-9 );
+	auto refused = [ & ]( auto change )
+	{
+		meq::CutPlasmaEdge bad;
+		change( bad );
+		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( bad ), std::invalid_argument );
+	};
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceOrder = 0; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceOrder = 17; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.volumeDegree = -1; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.volumeDegree = 100; } );   // 408 Gauss points at m = 8
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.maximumDepth = -1; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceTolerance = 0.0; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.edgeWeight = 2.0; } );
+	BOOST_TEST( solver.cutPlasmaEdge().interfaceOrder.value_or( 0 ) == 3, "a refused setting was kept" );
 }
 
 /// OFF BY DEFAULT: a solver nobody asked is unchanged.
@@ -570,3 +969,7 @@ BOOST_AUTO_TEST_CASE( underADeviceTheCutRuleIsRefused )
 	}
 	BOOST_TEST( !solver.cutPlasmaEdge().enabled );
 }
+
+
+
+

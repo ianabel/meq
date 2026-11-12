@@ -310,6 +310,45 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theDefaultsAreTheShippedConstruction, Real, Scala
 	BOOST_CHECK_THROW( CutRule< Real >( 13 ), std::invalid_argument );
 }
 
+/// THE VOLUME DEGREE'S GAUSS COUNT: p points per direction integrate degree q
+/// exactly through order-m maps when q m + 2m - 1 <= 2p - 1. Read on the two
+/// sides' sum, which tiles the triangle, over a curved cut with R5 off, so the
+/// maps are as curved as the interface element makes them.
+BOOST_AUTO_TEST_CASE_TEMPLATE( theGaussCountIntegratesTheVolumeDegreeExactly, Real, Scalars )
+{
+	BOOST_TEST( meq::cutGaussPoints( 0, 1 ) == 1 );
+	BOOST_TEST( meq::cutGaussPoints( 2, 6 ) == 12 );   // CutRuleTests' twelve points: 6q + 11 <= 23
+	BOOST_TEST( meq::cutGaussPoints( 8, 2 ) == 10 );   // k = 2's derived m and degree
+	BOOST_TEST( meq::cutGaussPoints( 10, 3 ) == 18 );
+	BOOST_CHECK_THROW( meq::cutGaussPoints( -1, 2 ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::cutGaussPoints( 2, 0 ), std::invalid_argument );
+
+	double const eps = epsilonOf< Real >();
+	auto f = []( double x, double y )
+	{ return 0.05 - ( x - 0.3 )*( x - 0.3 ) - 0.5*( y - 0.4 )*( y - 0.4 ) + 0.8*x*y*( x - 0.2 ); };
+	for ( int m : { 1, 2, 3, 4 } )
+		for ( int q : { 0, 1, 2, 4 } )
+		{
+			CutRuleOptions< Real > options = CutRuleOptions< Real >::defaults();
+			options.interfaceOrder = m;
+			options.gaussPoints = meq::cutGaussPoints( q, m );
+			options.interfaceTolerance = std::numeric_limits< Real >::infinity();
+			CutRule< Real > const rule( 3, options );
+			CutQuadrature< Real > out;
+			std::vector< Real > const c = coefficientsOf< Real >( rule, f );
+			BOOST_TEST( ( rule.build( c.data(), out ) == CutClass::Cut ) );
+			int const leaves = out.counts.uncutLeaves + out.counts.cutLeaves + out.counts.capped;
+			for ( int a = 0; a <= q; ++a )
+				for ( int b = 0; a + b <= q; ++b )
+				{
+					double const whole = monomialOnTriangle( a, b );
+					double const sum = integrate( out.inside, a, b ) + integrate( out.outside, a, b );
+					BOOST_TEST( std::abs( sum - whole ) < 100.0*eps*std::sqrt( static_cast< double >( leaves ) )*whole,
+					            "m = " << m << ", q = " << q << ", x^" << a << " y^" << b );
+				}
+		}
+}
+
 /// The Bernstein form is what the certificate reads, so it is checked first:
 /// lattice values in, the polynomial back at points off the lattice.
 BOOST_AUTO_TEST_CASE_TEMPLATE( theBernsteinFormReproducesThePolynomial, Real, Scalars )

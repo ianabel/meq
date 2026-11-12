@@ -752,6 +752,59 @@ namespace
 		}
 	}
 
+	namespace
+	{
+		/// meq::CutRule built once at each degree of @a space under
+		/// @a settings, so that a construction it cannot take is refused
+		/// before any assembly; std::invalid_argument naming the degree. A
+		/// degree the rule is not for at all (outside 1 to 12) is
+		/// checkCutPlasmaEdge()'s to refuse, when the rule is switched on.
+		void probeCutRule( mfem::FiniteElementSpace const &space, CutPlasmaEdge const &settings, int extraOrder )
+		{
+			std::vector< int > degrees;
+			for ( int e = 0; e < space.GetNE(); ++e )
+			{
+				int const degree = space.GetFE( e )->GetOrder();
+				if ( degree < 1 || degree > 12
+				     || std::find( degrees.begin(), degrees.end(), degree ) != degrees.end() )
+					continue;
+				degrees.push_back( degree );
+				try
+				{
+					CutRule< mfem::real_t > const probe( degree, cutRuleOptions( settings, degree, extraOrder ) );
+				}
+				catch ( std::invalid_argument const &refusal )
+				{
+					throw std::invalid_argument( std::string( "meq::GradShafranovSolver::setCutPlasmaEdge: at degree " )
+					                             + std::to_string( degree ) + ", " + refusal.what() );
+				}
+			}
+		}
+	}
+
+	CutRuleOptions< mfem::real_t > cutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder )
+	{
+		/*
+		 * EVERY ORDER, DEPTH AND TOLERANCE FROM settings, OR DERIVED, AND NO
+		 * LITERAL HERE (EDGE-NEWTON-PLAN.md section 4.5). CutRuleOptions::
+		 * defaults() supplies what is derived from the working precision --
+		 * the depth, R5's tolerance and R1's guards -- and both orders from
+		 * the uncut rule's degree, 2k + extraOrder (SourceIntegrator::rule()
+		 * less the transformation's own order, which an affine element does
+		 * not have): the volume rules integrate to it, and the interface is
+		 * resolved to it, so the two move together with extraOrder.
+		 */
+		int const uncutDegree = 2*degree + extraOrder;
+		CutRuleOptions< mfem::real_t > options = CutRuleOptions< mfem::real_t >::defaults();
+		options.interfaceOrder = settings.interfaceOrder.value_or( uncutDegree );
+		options.gaussPoints = cutGaussPoints( settings.volumeDegree.value_or( uncutDegree ), options.interfaceOrder );
+		if ( settings.maximumDepth )
+			options.maximumDepth = *settings.maximumDepth;
+		if ( settings.interfaceTolerance )
+			options.interfaceTolerance = static_cast< mfem::real_t >( *settings.interfaceTolerance );
+		return options;
+	}
+
 	void SourceIntegrator::buildCutTables( mfem::FiniteElementSpace const &space )
 	{
 		/*
@@ -762,6 +815,7 @@ namespace
 		 * threaded, so these are read-only from there on.
 		 */
 		cutTables.clear();
+		CutPlasmaEdge const settings = cutEdge ? *cutEdge : CutPlasmaEdge{};
 		std::vector< std::shared_ptr< CutRule< mfem::real_t > const > > rules;
 		for ( int e = 0; e < space.GetNE(); ++e )
 		{
@@ -778,7 +832,8 @@ namespace
 					rule = candidate;
 			if ( !rule )
 			{
-				rule = std::make_shared< CutRule< mfem::real_t > const >( degree );
+				rule = std::make_shared< CutRule< mfem::real_t > const >(
+					degree, cutRuleOptions( settings, degree, extraOrder ) );
 				rules.push_back( rule );
 			}
 			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule } );
@@ -807,7 +862,8 @@ namespace
 			// Not built for this space: correct, and slow.
 			local.element = &el;
 			local.degree = el.GetOrder();
-			local.rule = std::make_shared< CutRule< mfem::real_t > const >( local.degree );
+			local.rule = std::make_shared< CutRule< mfem::real_t > const >(
+				local.degree, cutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, local.degree, extraOrder ) );
 			local.latticeShape = latticeShapesOf( el, *local.rule );
 			table = &local;
 		}
@@ -842,6 +898,58 @@ namespace
 		return table->rule->build( coefficients.data(), rule );
 	}
 
+	namespace
+	{
+		/*
+		 * A CUT ELEMENT'S SUMS, COMPENSATED. A cut element carries thousands of
+		 * points -- 1152, 3200 and 7200 at the derived construction at
+		 * k = 1, 2, 3 -- and a plain running sum in real_t gathers round-off as
+		 * their number: in single that is what CE-1's element check read,
+		 * growing with the Gauss count (M-429). Neumaier's compensated
+		 * summation keeps a second real_t per entry and reads as a double
+		 * accumulator does, to the printed digit; it is kept rather than a
+		 * double accumulator because CE-6's kernels sum the same way on a
+		 * consumer GPU, whose FP64 runs at 1/32 rate, and rather than pairwise
+		 * summation, which measured the same cost within 2x the error and
+		 * wants log N partial sums per entry.
+		 */
+		class CompensatedSum
+		{
+			public:
+				explicit CompensatedSum( int sizeIn )
+					: size( sizeIn ), sum( static_cast< std::size_t >( sizeIn ), 0 ),
+					  compensation( static_cast< std::size_t >( sizeIn ), 0 )
+				{
+				}
+
+				/// One point's contribution, @a term[ i ] for i < size.
+				void add( mfem::real_t const *term )
+				{
+					for ( int i = 0; i < size; ++i )
+					{
+						std::size_t const k = static_cast< std::size_t >( i );
+						mfem::real_t const t = sum[ k ] + term[ i ];
+						compensation[ k ] += std::abs( sum[ k ] ) >= std::abs( term[ i ] )
+						                     ? ( sum[ k ] - t ) + term[ i ]
+						                     : ( term[ i ] - t ) + sum[ k ];
+						sum[ k ] = t;
+					}
+				}
+
+				/// The sum, added into @a out.
+				void addInto( mfem::real_t *out ) const
+				{
+					for ( int i = 0; i < size; ++i )
+						out[ i ] += sum[ static_cast< std::size_t >( i ) ] + compensation[ static_cast< std::size_t >( i ) ];
+				}
+
+			private:
+				int size;
+				std::vector< mfem::real_t > sum;
+				std::vector< mfem::real_t > compensation;
+		};
+	}
+
 	void SourceIntegrator::assembleCutElement( mfem::FiniteElement const &el,
 	                                           mfem::ElementTransformation &tr,
 	                                           mfem::Vector const &elfun,
@@ -870,6 +978,25 @@ namespace
 		mfem::Vector shape( dof );
 		mfem::IntegrationPoint ip;
 		mfem::Vector point;
+		CompensatedSum vectorSum( dof );
+		CompensatedSum matrixSum( dof*dof );
+		std::vector< mfem::real_t > term( static_cast< std::size_t >( dof*dof ) );
+		auto addVector = [ & ]( double a )
+		{
+			mfem::real_t const scale = static_cast< mfem::real_t >( a );
+			for ( int i = 0; i < dof; ++i )
+				term[ static_cast< std::size_t >( i ) ] = scale*shape( i );
+			vectorSum.add( term.data() );
+		};
+		// a v v^T column-major, as mfem::AddMult_a_VVt writes it.
+		auto addMatrix = [ & ]( double a )
+		{
+			mfem::real_t const scale = static_cast< mfem::real_t >( a );
+			for ( int j = 0; j < dof; ++j )
+				for ( int i = 0; i < dof; ++i )
+					term[ static_cast< std::size_t >( i + j*dof ) ] = scale*shape( i )*shape( j );
+			matrixSum.add( term.data() );
+		};
 
 		for ( auto const &p : rule.inside )
 		{
@@ -882,10 +1009,9 @@ namespace
 			double const psi = shape*elfun;
 			double const weight = p.weight*tr.Weight();
 			if ( elvect )
-				elvect->Add( -weight*normalised->fInsidePlasma( radius, z, psi )/radius, shape );
+				addVector( -weight*normalised->fInsidePlasma( radius, z, psi )/radius );
 			if ( elmat )
-				mfem::AddMult_a_VVt( -weight*normalised->dFdPsiInsidePlasma( radius, z, psi )/radius,
-				                     shape, *elmat );
+				addMatrix( -weight*normalised->dFdPsiInsidePlasma( radius, z, psi )/radius );
 		}
 
 		if ( elvect )
@@ -898,7 +1024,7 @@ namespace
 				if ( outside == 0.0 )
 					continue;
 				el.CalcShape( ip, shape );
-				elvect->Add( -p.weight*tr.Weight()*outside/point( 0 ), shape );
+				addVector( -p.weight*tr.Weight()*outside/point( 0 ) );
 			}
 
 		double const edgeWeight = cutEdge->edgeWeight;
@@ -925,10 +1051,14 @@ namespace
 					gy += dshape( i, 1 )*elfun( i );
 				}
 				double const gradient = std::sqrt( gx*gx + gy*gy );
-				mfem::AddMult_a_VVt( -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight/( radius*gradient ),
-				                     shape, *elmat );
+				addMatrix( -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight/( radius*gradient ) );
 			}
 		}
+
+		if ( elvect )
+			vectorSum.addInto( elvect->GetData() );
+		if ( elmat )
+			matrixSum.addInto( elmat->GetData() );
 	}
 
 	bool SourceIntegrator::elementCarriesPlasma( int element ) const
@@ -2360,6 +2490,48 @@ namespace
 		cutPlasmaEdgeChoice.edgeWeight = edgeWeight;
 	}
 
+	void GradShafranovSolver::setCutPlasmaEdge( CutPlasmaEdge const &settings )
+	{
+		if ( !( settings.edgeWeight >= 0.0 && settings.edgeWeight <= 1.0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the edge weight is theta_Gamma, in [ 0, 1 ]" );
+		if ( settings.interfaceOrder && !( *settings.interfaceOrder >= 1 && *settings.interfaceOrder <= 16 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the interface order m must be in "
+			                             "[ 1, 16 ], meq::CutRule's range" );
+		if ( settings.volumeDegree && *settings.volumeDegree < 0 )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the volume degree must not be negative" );
+		if ( settings.maximumDepth && *settings.maximumDepth < 0 )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the depth must not be negative" );
+		if ( settings.interfaceTolerance && !( *settings.interfaceTolerance > 0.0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: R5's tolerance must be positive "
+			                             "(infinity switches R5 off)" );
+		// The construction at every degree of the built space, so a setting the
+		// rule cannot take is refused here and not at the next assembly. With
+		// the rule off and nothing set -- every driver run that does not name
+		// [discretisation.cut] -- there is nothing to refuse: a derived
+		// construction the rule cannot build at this degree is refused when
+		// the rule is switched on.
+		bool const anySet = settings.interfaceOrder || settings.volumeDegree || settings.maximumDepth
+		                    || settings.interfaceTolerance;
+		if ( potentialFes && ( settings.enabled || anySet ) )
+			probeCutRule( *potentialFes, settings, sourceQuadratureExtra );
+		CutPlasmaEdge const previous = cutPlasmaEdgeChoice;
+		cutPlasmaEdgeChoice = settings;
+		if ( settings.enabled )
+		{
+			try
+			{
+				checkCutPlasmaEdge();
+			}
+			catch ( ... )
+			{
+				cutPlasmaEdgeChoice = previous;
+				throw;
+			}
+			if ( built && sourceIntegrator )
+				sourceIntegrator->buildCutTables( *potentialFes );
+		}
+	}
+
 	CutPlasmaEdge const &GradShafranovSolver::cutPlasmaEdge() const
 	{
 		return cutPlasmaEdgeChoice;
@@ -2418,6 +2590,8 @@ namespace
 						"meq::GradShafranovSolver::setCutPlasmaEdge: the cut rule is "
 						"for triangles of degree 1 to 12" );
 			}
+		if ( potentialFes )
+			probeCutRule( *potentialFes, cutPlasmaEdgeChoice, sourceQuadratureExtra );
 	}
 
 	double GradShafranovSolver::anisotropyAt( double radius, double z, double psi,

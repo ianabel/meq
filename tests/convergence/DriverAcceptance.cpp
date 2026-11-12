@@ -2867,6 +2867,39 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAFollowingTauOnADevice )
 }
 
 /*
+ * [discretisation.cut] REACHES THE SOLVER. The driver does not switch the cut
+ * rule on (EDGE-NEWTON-PLAN.md CE-5), so the keys move no answer; what shows
+ * they are read is the PAIRING: an interface order meq::CutRule cannot build
+ * (17, above its 16) is refused by the solver, exit 1, while the same file
+ * with every key at a value the rule takes solves, exit 0. A driver that
+ * dropped the table would solve both.
+ */
+BOOST_AUTO_TEST_CASE( theDriverHandsTheCutRulesParametersToTheSolver )
+{
+	std::string const shipped = shippedConfig( "examples/manufactured-driver.toml" );
+	BOOST_TEST_REQUIRE( !shipped.empty() );
+	std::string const base = replaceAll( shipped, "Prefix = \"manufactured-driver\"",
+	                                     "Prefix = \"driver-acceptance-cut\"" );
+	BOOST_TEST_REQUIRE( base != shipped, "the Prefix substitution matched nothing" );
+	auto runWith = [ & ]( char const *table )
+	{
+		{
+			std::ofstream file( "driver-acceptance-cut.toml" );
+			file << base << "\n[discretisation.cut]\n" << table;
+		}
+		int const status = std::system( ( std::string( driver() ) + " driver-acceptance-cut.toml > /dev/null 2>&1" ).c_str() );
+		return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
+	};
+	BOOST_TEST( runWith( "InterfaceOrder = 17\n" ) == 1,
+	            "an interface order meq::CutRule cannot build must exit 1: accepted, the driver did not hand "
+	            "[discretisation.cut] to the solver" );
+	BOOST_TEST( runWith( "InterfaceOrder = 6\nVolumeDegree = 2\nMaximumDepth = 12\nInterfaceTolerance = 1e-10\n" ) == 0,
+	            "[discretisation.cut] at values the rule takes must solve: the keys are not to move the answer "
+	            "while the driver does not switch the cut rule on" );
+	std::remove( "driver-acceptance-cut.toml" );
+}
+
+/*
  * --help and --version are the two things a user tries first, and a binary that
  * exits non-zero on --help is a binary that looks broken.
  */
