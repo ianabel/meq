@@ -985,7 +985,6 @@ Recommended; §9.
 
 | red | under this plan |
 |---|---|
-| `PlasmaEdgeConvergence`'s `theInterfaceDatumIsWhatBuysThatOrder`, PE-0's `ψ*` through the transfer | **stays red.** It belongs to `PLASMA-EDGE-PLAN.md`, the later extension |
 | `PlasmaEdgeConvergence`'s `theMovingEdgeCostsTheRateNothingAndTheCutRuleSolvesJZero` | **inverted at CE-2**: it asserts the cut rule's convergence at `j = 0` cold, from the exact solution and under the bordered Picard, and the fixed rule's failure the same three ways as the control |
 | `PlasmaEdgeConvergence`'s `theExactRuleBuysPsiHItsHalfOrder` and `theCutRuleConvergesAtTheBestApproximationsRate` | **red, CE-2's measurement**: `ψ_h` stays at `j+1.5` at `j = 0, 1` on the exact rule, and `ψ*` is short of `j+2.5` at `j = 0`, `k ≥ 2` (§0, → **[M-CE-3d](MEASUREMENTS.md#m-ce-3d)**) |
 | `XPointBorder`'s `theXPointBorderClosesOnTheSaddle`, its bootstrap alternating odd and even (→ **[M-410](MEASUREMENTS.md#m-410)**) | **expected green at CE-5.** There is no bootstrap sweep, and an exact rule has no points crossing the edge. Asserted on the field block's order, §3 |
