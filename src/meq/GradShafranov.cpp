@@ -20970,6 +20970,7 @@ namespace
 					                     *std::max( 1.0, static_cast< double >( unknown.Norml2() ) )/yNorm;
 					mfem::Vector shifted( unknown );
 					shifted.Add( -delta, y );
+					directionalChange.SetSize( residual.Size() );
 					fieldResidual( shifted, s, directionalChange );
 					directionalChange -= residualBefore;
 					directionalChange /= delta;

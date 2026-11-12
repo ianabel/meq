@@ -1726,6 +1726,171 @@ BOOST_AUTO_TEST_CASE( everyPlasmaConsumerReadsTheCutRule )
 	}
 }
 
+/**
+ * EDGE-NEWTON-PLAN.md SECTION 3.1's HOOK: A meq::LinearisationPolicy CHANGES
+ * THE DIRECTION AND NOT THE ANSWER. On the cut rule at j = 0 (k = 2,
+ * n = 16), against the default Newton:
+ *
+ *   * BorderedPicardThenNewtonPolicy set by hand is
+ *     Globalisation::BorderedPicardThenNewton, history for history;
+ *   * a per-step switcher -- A_lin with a slack for its first steps, Newton
+ *     after, reading the predicted reduction and the stiffness -- and a
+ *     constant blend reach the same discrete solution;
+ *   * what the policy reads is there: the predicted and actual reductions
+ *     after the first step, a positive reaction and edge share on the cut
+ *     rule, the decision flips counted;
+ *   * a choice the loop cannot honour, and a policy beside a globalisation,
+ *     are refused.
+ */
+namespace
+{
+	/// A_lin with a slack for the first @a picardSteps steps, then Newton;
+	/// it keeps every record it is shown.
+	class SwitchingPolicy : public meq::LinearisationPolicy
+	{
+		public:
+			explicit SwitchingPolicy( int picardStepsIn, double slackIn )
+				: picardSteps( picardStepsIn ), slack( slackIn )
+			{
+			}
+			meq::LinearisationChoice choose( meq::StepRecord const &record ) override
+			{
+				records.push_back( record );
+				if ( record.iteration < picardSteps )
+					return meq::LinearisationChoice{ 0.0, 0.0, slack };
+				return meq::LinearisationChoice{};
+			}
+			int budgetPhases() const override
+			{
+				return 2;
+			}
+			bool wantsPrediction() const override
+			{
+				return true;
+			}
+			bool wantsStiffness() const override
+			{
+				return true;
+			}
+			std::vector< meq::StepRecord > records;
+		private:
+			int picardSteps;
+			double slack;
+	};
+
+	/// The same choice at every step.
+	class FixedPolicy : public meq::LinearisationPolicy
+	{
+		public:
+			explicit FixedPolicy( meq::LinearisationChoice choiceIn ) : choice( choiceIn )
+			{
+			}
+			meq::LinearisationChoice choose( meq::StepRecord const & ) override
+			{
+				return choice;
+			}
+			int budgetPhases() const override
+			{
+				return 4;
+			}
+		private:
+			meq::LinearisationChoice choice;
+	};
+}
+
+BOOST_AUTO_TEST_CASE( aLinearisationPolicyChangesTheDirectionAndNotTheAnswer )
+{
+	MovingPlasmaEdge const eq = cutFixture( 0 );
+	mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+	struct Outcome
+	{
+		bool converged = false;
+		std::vector< double > history;
+		mfem::Vector state;
+		std::string failure;
+	};
+	auto run = [ & ]( meq::LinearisationPolicy *policy, bool globalisation )
+	{
+		mfem::Mesh mesh = makeMesh( 16 );
+		CutEdgeSource source( eq );
+		meq::GradShafranovSolver solver( mesh, 2 );
+		solver.setSource( source );
+		solver.setBoundaryData( psiCoeff );
+		solver.setCutPlasmaEdge( true );
+		if ( globalisation )
+			solver.setGlobalisation( meq::GradShafranovSolver::Globalisation::BorderedPicardThenNewton );
+		solver.setLinearisationPolicy( policy );
+		Outcome out;
+		try
+		{
+			solver.solve();
+			out.converged = true;
+		}
+		catch ( std::exception const &failed )
+		{
+			out.failure = failed.what();
+		}
+		out.history = solver.newtonResiduals();
+		out.state = solver.state();
+		return out;
+	};
+	auto distance = []( Outcome const &a, Outcome const &b )
+	{
+		mfem::Vector difference( a.state );
+		difference -= b.state;
+		return difference.Normlinf()/b.state.Normlinf();
+	};
+
+	Outcome const newton = run( nullptr, false );
+	BOOST_TEST_REQUIRE( newton.converged, "the default Newton failed: " << newton.failure );
+
+	meq::BorderedPicardThenNewtonPolicy byHand( 1.0e-3 );
+	Outcome const policy = run( &byHand, false );
+	Outcome const named = run( nullptr, true );
+	BOOST_TEST( policy.converged );
+	BOOST_TEST( named.converged );
+	BOOST_TEST( policy.history == named.history,
+	            "BorderedPicardThenNewtonPolicy set by hand and Globalisation::BorderedPicardThenNewton took "
+	            "different steps; the globalisation is that policy" );
+	BOOST_TEST( byHand.handedOffAtTolerance() );
+
+	SwitchingPolicy switching( 3, 0.5 );
+	Outcome const switched = run( &switching, false );
+	FixedPolicy blend( meq::LinearisationChoice{ 0.5, 0.5, 0.0 } );
+	Outcome const blended = run( &blend, false );
+	std::printf( "\n  the policy hook at j = 0, k = 2, n = 16: steps Newton %zu, bordered Picard %zu, "
+	             "switching %zu, blend %zu; from Newton's answer %.2e, %.2e, %.2e\n",
+	             newton.history.size() - 1, policy.history.size() - 1, switched.history.size() - 1,
+	             blended.history.size() - 1, distance( policy, newton ), distance( switched, newton ),
+	             distance( blended, newton ) );
+	BOOST_TEST( switched.converged, "the switching policy failed: " << switched.failure );
+	BOOST_TEST( blended.converged, "the blend failed: " << blended.failure );
+	// The same discrete root, to the solve's own target over the answer's
+	// conditioning.
+	double const same = 1.0e-9;
+	BOOST_TEST( distance( policy, newton ) < same );
+	BOOST_TEST( distance( switched, newton ) < same );
+	BOOST_TEST( distance( blended, newton ) < same );
+
+	BOOST_TEST_REQUIRE( switching.records.size() >= 3 );
+	meq::StepRecord const &second = switching.records[ 1 ];
+	BOOST_TEST( std::isfinite( second.actualReduction ), "no actual reduction after the first step" );
+	BOOST_TEST( std::isfinite( second.predictedReduction ), "no predicted reduction after the first step" );
+	BOOST_TEST( second.reactionShare > 0.0, "the reaction's share is " << second.reactionShare );
+	BOOST_TEST( second.edgeShare > 0.0, "the edge term's share on the cut rule is " << second.edgeShare );
+	BOOST_TEST( second.decisionFlips >= 0 );
+	BOOST_TEST( second.previous.isPicard() );
+	BOOST_TEST( std::isnan( switching.records.front().actualReduction ) );
+
+	FixedPolicy refused( meq::LinearisationChoice{ 1.5, 1.0, 0.0 } );
+	Outcome const outOfRange = run( &refused, false );
+	BOOST_TEST( !outOfRange.converged );
+	BOOST_TEST( outOfRange.failure.find( "theta" ) != std::string::npos, outOfRange.failure );
+	Outcome const beside = run( &blend, true );
+	BOOST_TEST( !beside.converged );
+	BOOST_TEST( beside.failure.find( "Globalisation::None" ) != std::string::npos, beside.failure );
+}
+
 /*
  * PE-0: THE PLASMA SIDE ALONE, WITH THE INTERFACE DATUM GIVEN.
  * PLASMA-EDGE-PLAN.md section 6's first stage, and section 7's premise test.
