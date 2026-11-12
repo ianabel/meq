@@ -1379,6 +1379,7 @@ BOOST_AUTO_TEST_CASE( theCutRuleConvergesAtJZeroAtEveryDegreeAndMesh )
 	for ( int n : cutMeshes )
 		std::printf( "  %9d", n );
 	std::printf( "\n" );
+	MovingPlasmaEdge const eq0 = cutFixture( 0 );
 	for ( int k : { 1, 2, 3 } )
 	{
 		std::vector< CutRun > const &cold = cutStudy( 0, k );
@@ -1395,8 +1396,15 @@ BOOST_AUTO_TEST_CASE( theCutRuleConvergesAtJZeroAtEveryDegreeAndMesh )
 			            << ": the cold solve crawled " << cold[ i ].longestCrawl << " steps in a row" );
 			BOOST_TEST( exact.longestCrawl == 0, "j = 0, k = " << k << ", n = " << cutMeshes[ i ]
 			            << ": the solve from the exact solution crawled " << exact.longestCrawl << " steps" );
+			// One discrete solution: the two errors agree to a millionth of
+			// themselves, or to the working precision's round-off on the
+			// solution's own scale, the plasma's flux a^2, where that is the
+			// larger (single, at n = 64).
+			double const flux = eq0.edgeRadius()*eq0.edgeRadius();
+			double const agree = std::max( 1.0e-6*exact.errors.psi,
+			                               1.0e3*std::numeric_limits< mfem::real_t >::epsilon()*flux );
 			if ( cold[ i ].converged && exact.converged )
-				BOOST_TEST( std::fabs( cold[ i ].errors.psi - exact.errors.psi ) <= 1.0e-6*exact.errors.psi,
+				BOOST_TEST( std::fabs( cold[ i ].errors.psi - exact.errors.psi ) <= agree,
 				            "j = 0, k = " << k << ", n = " << cutMeshes[ i ] << ": cold and exact starts reached "
 				            "different discrete solutions, psi_h errors " << cold[ i ].errors.psi << " and "
 				            << exact.errors.psi );
@@ -1436,8 +1444,16 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
 	// is not yet in it (pair orders 1.0 to 1.25 between 3e-2 and 1e-2, and
 	// 1.77 between 1e-2 and 3e-3 at k = 3; M-CE-3c).
 	std::vector< double > const sizes = { 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5 };
-	// e_1 above the floor: a hundred times the residual's round-off at e_0's
-	// scale, so the order read is not the round-off's.
+	// e_1 above the floor: a hundred times the residual's round-off on its own
+	// scale, the cold solve's first merit, so the order read is not the
+	// round-off's. In single that floor is above every e_1 but the largest
+	// perturbation's, and the order cannot be read off it: the sweep runs in
+	// double only, as CutSourceJacobian's assembled check does (M-425).
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the order sweep runs in double only; single's floor is above e_1 (M-CE-3c)\n" );
+		return;
+	}
 	double const floorFactor = 100.0*std::numeric_limits< mfem::real_t >::epsilon();
 	for ( int j : { 0, 1 } )
 		for ( int k : { 1, 2, 3 } )
@@ -1457,6 +1473,7 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
 				solver.setBoundaryData( psiCoeff );
 				solver.setCutPlasmaEdge( onCut );
 				solver.solve();
+				double const scale = solver.newtonResiduals().front();
 				mfem::Vector const converged( solver.state() );
 				int const traceStart = converged.Size() - solver.reducedSolution().Size();
 				for ( double eps : sizes )
@@ -1476,7 +1493,7 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
 						// expected end.
 					}
 					std::vector< double > const &history = solver.newtonResiduals();
-					if ( history.size() >= 2 && history[ 1 ] > floorFactor*history[ 0 ] )
+					if ( history.size() >= 2 && history[ 1 ] > floorFactor*scale )
 						( onCut ? cut : fixed ).emplace_back( history[ 0 ], history[ 1 ] );
 				}
 			}
@@ -1782,16 +1799,19 @@ namespace
 			double slack;
 	};
 
-	/// The same choice at every step.
+	/// @a choice for the first @a stepsIn steps, then Newton: a blend's linear
+	/// rate is not converging to anything below the working precision, and the
+	/// round-off stop is Newton's.
 	class FixedPolicy : public meq::LinearisationPolicy
 	{
 		public:
-			explicit FixedPolicy( meq::LinearisationChoice choiceIn ) : choice( choiceIn )
+			explicit FixedPolicy( meq::LinearisationChoice choiceIn, int stepsIn = 1000 )
+				: choice( choiceIn ), steps( stepsIn )
 			{
 			}
-			meq::LinearisationChoice choose( meq::StepRecord const & ) override
+			meq::LinearisationChoice choose( meq::StepRecord const &record ) override
 			{
-				return choice;
+				return record.iteration < steps ? choice : meq::LinearisationChoice{};
 			}
 			int budgetPhases() const override
 			{
@@ -1799,6 +1819,7 @@ namespace
 			}
 		private:
 			meq::LinearisationChoice choice;
+			int steps;
 	};
 }
 
@@ -1860,7 +1881,7 @@ BOOST_AUTO_TEST_CASE( aLinearisationPolicyChangesTheDirectionAndNotTheAnswer )
 
 	SwitchingPolicy switching( 3, 0.5 );
 	Outcome const switched = run( &switching, false );
-	FixedPolicy blend( meq::LinearisationChoice{ 0.5, 0.5, 0.0 } );
+	FixedPolicy blend( meq::LinearisationChoice{ 0.5, 0.5, 0.0 }, 8 );
 	Outcome const blended = run( &blend, false );
 	std::printf( "\n  the policy hook at j = 0, k = 2, n = 16: steps Newton %zu, bordered Picard %zu, "
 	             "switching %zu, blend %zu; from Newton's answer %.2e, %.2e, %.2e\n",
@@ -1870,8 +1891,8 @@ BOOST_AUTO_TEST_CASE( aLinearisationPolicyChangesTheDirectionAndNotTheAnswer )
 	BOOST_TEST( switched.converged, "the switching policy failed: " << switched.failure );
 	BOOST_TEST( blended.converged, "the blend failed: " << blended.failure );
 	// The same discrete root, to the solve's own target over the answer's
-	// conditioning.
-	double const same = 1.0e-9;
+	// conditioning, or the working precision's round-off on the answer's scale.
+	double const same = std::max( 1.0e-9, 1.0e3*std::numeric_limits< mfem::real_t >::epsilon() );
 	BOOST_TEST( distance( policy, newton ) < same );
 	BOOST_TEST( distance( switched, newton ) < same );
 	BOOST_TEST( distance( blended, newton ) < same );

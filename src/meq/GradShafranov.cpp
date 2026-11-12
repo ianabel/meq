@@ -2785,9 +2785,9 @@ namespace
 		if ( normalisedSource )
 			throw std::logic_error(
 				"meq::GradShafranovSolver::setCutPlasmaEdge: refused beside a "
-				"normalisation border. The psi_b column, the current row and the other "
-				"plasma consumers carry no edge part until EDGE-NEWTON-PLAN.md CE-3, so "
-				"the bordered system would integrate two different plasmas" );
+				"normalisation border. The psi_b column, the current row and the q-driven "
+				"rows carry no edge part until EDGE-NEWTON-PLAN.md CE-3, so the bordered "
+				"system would differentiate a different plasma from the one it integrates" );
 		if ( nonlinearSource )
 		{
 			auto const *source = dynamic_cast< NormalisedSource const * >( nonlinearSource );
@@ -18900,13 +18900,21 @@ namespace
 			 * happened to reach the run's own tolerance as well is a converged
 			 * answer and not a handoff.
 			 */
+			/*
+			 * THE STOPPING TEST READS THE ROUND-OFF STOP TWICE, before the
+			 * policy is asked and after, as the phase ladder always has: the
+			 * stop is Newton's alone (roundOffMet() is false under any other
+			 * linearisation), and read once in single it changed the step a
+			 * run stops at: RotatingMirror's differenced-column vacuum gauge
+			 * stopped one step earlier than with the two reads.
+			 */
+			bool const stopping = norm <= phaseTarget || roundOffMet( norm );
 			if ( ask( StepRecord::Site::Head, norm ) )
 				borderStepHistory.back().handedOff = true;
+			if ( stopping )
 			{
 				bool const requested = norm <= phaseTarget;
-				// The round-off stop, newtonStoppedAtRoundOff()'s, is Newton's:
-				// any other linearisation is not converging to anything.
-				if ( requested || ( linearisationChoiceValue.isNewton() && roundOffMet( norm ) ) )
+				if ( requested || roundOffMet( norm ) )
 				{
 					stoppedAtRoundOff = !requested;
 					// The knots satisfy their rows, but a fold BETWEEN them would

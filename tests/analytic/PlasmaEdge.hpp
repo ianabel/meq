@@ -447,6 +447,7 @@ class MovingPlasmaEdge
 
 		int vanishingOrder() const { return jOrder; }
 		int kinkOrder()      const { return mOrder; }
+		double edgeRadius()  const { return discRadius; }
 		double rateCap()     const { return static_cast<double>( mOrder ) + 0.5; }
 
 	private:

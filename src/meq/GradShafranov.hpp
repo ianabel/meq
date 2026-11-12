@@ -977,10 +977,11 @@ namespace meq
 	 * uncut keeps today's rule and gate, which agree with the certificate.
 	 *
 	 * **OFF BY DEFAULT, AND LIBRARY ONLY**: nothing in the driver sets it,
-	 * so no answer the driver gives moves. It acts on the field block alone --
-	 * the psi_b column, the current row and the other plasma consumers keep
-	 * their fixed rule until CE-2 and CE-3 -- so the bordered solve refuses
-	 * it.
+	 * so no answer the driver gives moves. A solve on it runs the bordered
+	 * loop (solveWithNormalisation()) and every plasma consumer that solve
+	 * reaches reads it (GradShafranovSolver::cutRuleAt(), CE-2); the psi_b
+	 * column, the current row and the q-driven rows carry no edge part until
+	 * CE-3, so a normalisation border is refused beside it.
 	 */
 	struct CutPlasmaEdge
 	{
@@ -3389,10 +3390,12 @@ namespace meq
 
 			/**
 			 * THE EXACT CUT RULE AT THE PLASMA EDGE (meq::CutPlasmaEdge,
-			 * EDGE-NEWTON-PLAN.md CE-1), with @a edgeWeight its theta_Gamma.
-			 * Callable before or after the forms are built, and between
-			 * evaluations. The rule's parameters are left as they are; the
-			 * overload below sets them.
+			 * EDGE-NEWTON-PLAN.md CE-1 and CE-2), with @a edgeWeight its
+			 * theta_Gamma. Callable before or after the forms are built, and
+			 * between evaluations. The rule's parameters are left as they are;
+			 * the overload below sets them. A solve with it on runs the bordered
+			 * loop, its linearisation chosen per step by setLinearisationPolicy()'s
+			 * policy, under Globalisation::None or BorderedPicardThenNewton.
 			 *
 			 * **REFUSED UNDER A DEVICE**: the cut elements are a host loop, and
 			 * a host loop under a Device is a loop that should be a kernel.
