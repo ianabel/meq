@@ -302,6 +302,7 @@ namespace
 	{
 		double worst = 0.0;
 		double worstEdgeOff = 0.0;
+		double worstRefined = 0.0;       ///< the same, the tangent refined against applyRetainedJacobian()
 		bool edgeTermNothing = true;
 		int classificationChanges = 0;   ///< elements whose cut changes within the step: the precondition
 	};
@@ -322,12 +323,13 @@ namespace
 	 * solveTangent( FD ) is -J^{-1} FD, which is -d to the check's accuracy
 	 * when J is the derivative. Relative to |d|.
 	 *
-	 * WITH NO REFINEMENT PASS. solveTangent() refines against
-	 * applyRetainedJacobian(), whose source slope is sourceTerm()'s plasma
-	 * loop on the fixed rule -- a plasma consumer the cut rule does not reach
-	 * yet (EDGE-NEWTON-PLAN.md section 5.1, CE-2) -- and with the cut rule on
-	 * it refines towards that Jacobian: 5.5e-02 at j = 1. The factorisation
-	 * alone is the NPC gradient, the cut rule's.
+	 * WITH NO REFINEMENT PASS, AND THEN WITH IT. The factorisation alone is
+	 * the NPC gradient; solveTangent()'s refinement passes apply the
+	 * Jacobian through applyRetainedJacobian(), whose source slope is
+	 * sourceTerm()'s plasma loop -- a consumer of EDGE-NEWTON-PLAN.md section
+	 * 5.1, which reads the cut rule with the edge term -- so the refined
+	 * tangent must reach the same floor. On the fixed rule's slope it refined
+	 * towards the fixed rule's Jacobian.
 	 *
 	 * THE STEP IS 1e-4, not the condensed check's 1e-5: through J^{-1} the
 	 * residual's round-off over the step is amplified by the operator's
@@ -444,7 +446,18 @@ namespace
 			for ( int i = 0; i < size; ++i )
 				check.edgeTermNothing = check.edgeTermNothing
 				                        && tangent( i ) == tangentsOff[ static_cast< std::size_t >( trial ) ]( i );
+			// The refined tangent in the first direction: its passes apply the
+			// Jacobian on the cut rule's host loop, which is what costs.
+			if ( trial == 0 )
+			{
+				mfem::Vector refined;
+				solver.solveTangent( at, differences[ static_cast< std::size_t >( trial ) ], nullptr, refined );
+				refined += d[ static_cast< std::size_t >( trial ) ];
+				check.worstRefined = static_cast< double >( refined.Norml2() );
+			}
 		}
+		std::printf( "  %s, k = %d, cut rule %s: the refined tangent against the direction, worst %.3e\n",
+		             jName( j ), k, cut ? "on" : "off", check.worstRefined );
 		std::printf( "  %s, k = %d: with the edge term off, %.3e; %d classification changes within the step\n",
 		             jName( j ), k, check.worstEdgeOff, check.classificationChanges );
 		std::fflush( stdout );
@@ -549,6 +562,10 @@ BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeOfTheAssembledResidual 
 			BOOST_TEST( check.worst < bound,
 			            jName( j ) << ", k = " << k << ": the NPC Jacobian differs from a central difference of the "
 			            "NPC residual by " << check.worst << " relative, against the fixture's floor " << floor );
+			BOOST_TEST( check.worstRefined < bound,
+			            jName( j ) << ", k = " << k << ": the tangent refined against applyRetainedJacobian() misses "
+			            "the direction by " << check.worstRefined << ", against the fixture's floor " << floor
+			            << ": the retained linearisation's source slope is not the cut rule's Jacobian" );
 			if ( j == 0 )
 				BOOST_TEST( check.worstEdgeOff > 2.0*bound,
 				            "k = " << k << ": with the edge term off the assembled check is within twice its bound, "

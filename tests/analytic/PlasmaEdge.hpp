@@ -274,18 +274,20 @@ class PlasmaEdge
  * above (whose exterior IS source-free, at the price of a fixed cut) is kept
  * as the other half of the pair.
  *
- * AND THE JACOBIAN IS EXACT WITHOUT A CUT-RULE DERIVATIVE, which is worth
- * saying because a cut rule's derivative is what CEDRES++ names as its gap.
- * meq::SourceIntegrator evaluates dF/dpsi pointwise on a rule whose points do
- * NOT move, so the assembled Jacobian is the exact derivative of the assembled
- * residual whatever the edge is doing.  What the moving edge costs is
- * SMOOTHNESS of that residual in the unknowns, not consistency:
+ * WHAT THE MOVING EDGE COSTS NEWTON DEPENDS ON THE RULE. On MEQ's fixed
+ * Gauss rule the points do not move, so the assembled Jacobian is the exact
+ * derivative of the assembled residual, and what the edge costs is the
+ * residual's smoothness:
  *
- *     j = 0    F jumps in psi     the residual is Lipschitz, not C^1
- *     j >= 1   F is C^0 in psi    the residual is C^1 and Newton is ordinary
+ *     j = 0    F jumps in psi     the residual is discontinuous
+ *     j >= 1   F is C^0 in psi    the residual is C^1, the Jacobian is not
+ *                                 Lipschitz, Newton superlinear
  *
- * so the gap only opens if a cut rule is adopted, and adopting one is what
- * would create the problem it is meant to solve.
+ * On the exact cut rule (GradShafranovSolver::setCutPlasmaEdge(),
+ * EDGE-NEWTON-PLAN.md) the residual is a smooth function of the edge, and
+ * the Jacobian carries the edge's domain derivative, [F] = edgeJump() over
+ * |grad psi_h| on the interface: Newton is quadratic at every j. inside(),
+ * insideSlope(), outside() and edgeJump() are what that rule reads.
  */
 class MovingPlasmaEdge
 {
@@ -358,33 +360,54 @@ class MovingPlasmaEdge
 		/// class knows where the edge is.
 		double f( double radius, double z, double psiValue ) const
 		{
+			if ( psiValue <= 0.0 )
+				return outside( radius );
+			return inside( radius, z, psiValue );
+		}
+
+		double dFdPsi( double radius, double z, double psiValue ) const
+		{
+			if ( psiValue <= 0.0 )
+				return 0.0;
+			return insideSlope( radius, z, psiValue );
+		}
+
+		/// F outside the plasma: the background term -Delta* phi, which does
+		/// not depend on psi.
+		double outside( double radius ) const
+		{
+			double const dr = radius - centreR;
+			return 4.0 - 2.0*dr/radius;
+		}
+
+		/// F AS IF THE POINT WERE INSIDE, with no gate: what an exact cut
+		/// rule reads at its inside points (EDGE-NEWTON-PLAN.md section 1.3).
+		/// The bracket is a polynomial in t = phi, so a point within
+		/// round-off of the edge, where t is a hair below zero, reads the
+		/// polynomial's own continuation rather than a switch.
+		double inside( double radius, double /*z*/, double psiValue ) const
+		{
 			double const dr = radius - centreR;
 			double const deltaStarPhi = -4.0 + 2.0*dr/radius;
-			double value = -deltaStarPhi;              // the background term
-			if ( psiValue <= 0.0 )
-				return value;
-
 			double const t = supportVariable( psiValue );
 			double const m = static_cast<double>( mOrder );
 			double bracket = m*( m - 1.0 )*std::pow( t, mOrder - 2 )
 			                 *4.0*( discRadius*discRadius - t );
 			bracket += m*std::pow( t, mOrder - 1 )*deltaStarPhi;
-			return value - amplitude*bracket;
+			return outside( radius ) - amplitude*bracket;
 		}
 
-		double dFdPsi( double radius, double /*z*/, double psiValue ) const
+		/// @see inside
+		double insideSlope( double radius, double /*z*/, double psiValue ) const
 		{
-			if ( psiValue <= 0.0 )
-				return 0.0;
-
 			double const dr = radius - centreR;
 			double const deltaStarPhi = -4.0 + 2.0*dr/radius;
 			double const t = supportVariable( psiValue );
 			double const m = static_cast<double>( mOrder );
 
-			// d/dt of the bracket in f(). The ( m - 2 ) t^( m - 3 ) term has a
-			// vanishing coefficient at m = 2 and a singular factor beside it,
-			// so it is dropped rather than evaluated.
+			// d/dt of the bracket in inside(). The ( m - 2 ) t^( m - 3 ) term
+			// has a vanishing coefficient at m = 2 and a singular factor beside
+			// it, so it is dropped rather than evaluated.
 			double dBracket = -4.0*m*( m - 1.0 )*std::pow( t, mOrder - 2 );
 			if ( mOrder > 2 )
 				dBracket += 4.0*m*( m - 1.0 )*( m - 2.0 )
@@ -394,6 +417,13 @@ class MovingPlasmaEdge
 			double const dtdPsi = 1.0/( 1.0 + amplitude*mOrder
 			                            *std::pow( t, mOrder - 1 ) );
 			return -amplitude*dBracket*dtdPsi;
+		}
+
+		/// [F], the jump across the edge: inside at psi = 0 less outside,
+		/// -8 c a^2 at j = 0 and zero at every j >= 1.
+		double edgeJump( double radius, double z ) const
+		{
+			return inside( radius, z, 0.0 ) - outside( radius );
 		}
 
 		/// Richardson extrapolated, for the reason PlasmaEdge::deltaStarFD gives.

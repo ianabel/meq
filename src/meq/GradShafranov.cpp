@@ -709,6 +709,11 @@ namespace
 		fieldLinearisation = choice;
 	}
 
+	void SourceIntegrator::setLinearisationChoice( LinearisationChoice const *choice )
+	{
+		linearisationChoice = choice;
+	}
+
 	void SourceIntegrator::setPlasmaComponent( PlasmaComponent const *component )
 	{
 		plasmaComponent = component;
@@ -844,6 +849,21 @@ namespace
 	                                       mfem::Vector const &elfun,
 	                                       CutQuadrature< mfem::real_t > &rule ) const
 	{
+		return certify( el, elfun, &rule );
+	}
+
+	CutClass SourceIntegrator::classifyElement( mfem::FiniteElement const &el,
+	                                            mfem::Vector const &elfun ) const
+	{
+		if ( !cutRuleApplies() )
+			return CutClass::Inside;
+		return certify( el, elfun, nullptr );
+	}
+
+	CutClass SourceIntegrator::certify( mfem::FiniteElement const &el,
+	                                    mfem::Vector const &elfun,
+	                                    CutQuadrature< mfem::real_t > *rule ) const
+	{
 		/*
 		 * THE LEVEL SET IS THE ELEMENT'S OWN psi_h, s( psi_h|_K - psi_b ), in
 		 * Bernstein form: its values at the degree-k lattice, by the element's
@@ -887,15 +907,17 @@ namespace
 		// almost all of them, no rule is built. build() reads the same
 		// certificate, so the two cannot disagree (CutRuleTests).
 		CutClass const certified = table->rule->classify( coefficients.data() );
+		if ( rule == nullptr )
+			return certified;
 		if ( certified != CutClass::Cut )
 		{
-			rule.inside.clear();
-			rule.outside.clear();
-			rule.surface.clear();
-			rule.classification = certified;
+			rule->inside.clear();
+			rule->outside.clear();
+			rule->surface.clear();
+			rule->classification = certified;
 			return certified;
 		}
-		return table->rule->build( coefficients.data(), rule );
+		return table->rule->build( coefficients.data(), *rule );
 	}
 
 	namespace
@@ -978,6 +1000,9 @@ namespace
 		mfem::Vector shape( dof );
 		mfem::IntegrationPoint ip;
 		mfem::Vector point;
+		// theta of a meq::LinearisationPolicy on the interior term; one unless
+		// a policy blends, so the exact derivative is unchanged to the bit.
+		double const reactionWeight = linearisationChoice ? linearisationChoice->reaction : 1.0;
 		CompensatedSum vectorSum( dof );
 		CompensatedSum matrixSum( dof*dof );
 		std::vector< mfem::real_t > term( static_cast< std::size_t >( dof*dof ) );
@@ -1011,7 +1036,7 @@ namespace
 			if ( elvect )
 				addVector( -weight*normalised->fInsidePlasma( radius, z, psi )/radius );
 			if ( elmat )
-				addMatrix( -weight*normalised->dFdPsiInsidePlasma( radius, z, psi )/radius );
+				addMatrix( -reactionWeight*weight*normalised->dFdPsiInsidePlasma( radius, z, psi )/radius );
 		}
 
 		if ( elvect )
@@ -1027,7 +1052,7 @@ namespace
 				addVector( -p.weight*tr.Weight()*outside/point( 0 ) );
 			}
 
-		double const edgeWeight = cutEdge->edgeWeight;
+		double const edgeWeight = cutEdge->edgeWeight*( linearisationChoice ? linearisationChoice->edge : 1.0 );
 		if ( elmat && edgeWeight != 0.0 )
 		{
 			double const sign = normalised->supportAxis() - normalised->supportBoundary() > 0.0 ? 1.0 : -1.0;
@@ -1059,6 +1084,78 @@ namespace
 			vectorSum.addInto( elvect->GetData() );
 		if ( elmat )
 			matrixSum.addInto( elmat->GetData() );
+	}
+
+	void SourceIntegrator::addEdgeProduct( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+	                                       mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+	                                       mfem::Vector const &direction, double weight, mfem::Vector &out ) const
+	{
+		/*
+		 * J^Gamma direction, on assembleCutElement()'s surface rule and with
+		 * its weights, so that the product is the matrix Newton factorises
+		 * applied to a vector: -s theta_Gamma int [F] phi_i v/( R |grad psi_h| ).
+		 */
+		double const edgeWeight = weight*cutEdge->edgeWeight;
+		if ( edgeWeight == 0.0 )
+			return;
+		int const dof = el.GetDof();
+		double const sign = normalised->supportAxis() - normalised->supportBoundary() > 0.0 ? 1.0 : -1.0;
+		mfem::Vector shape( dof );
+		mfem::DenseMatrix dshape( dof, 2 );
+		mfem::IntegrationPoint ip;
+		mfem::Vector point;
+		for ( auto const &p : rule.surface )
+		{
+			ip.Set2( p.x, p.y );
+			tr.SetIntPoint( &ip );
+			tr.Transform( ip, point );
+			double const radius = point( 0 );
+			double const jump = normalised->edgeJump( radius, point( 1 ) );
+			if ( jump == 0.0 )
+				continue;
+			el.CalcShape( ip, shape );
+			el.CalcDShape( ip, dshape );
+			double gx = 0.0;
+			double gy = 0.0;
+			for ( int i = 0; i < dof; ++i )
+			{
+				gx += dshape( i, 0 )*elfun( i );
+				gy += dshape( i, 1 )*elfun( i );
+			}
+			double const factor = -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight
+			                      /( radius*std::sqrt( gx*gx + gy*gy ) )*( shape*direction );
+			out.Add( factor, shape );
+		}
+	}
+
+	double SourceIntegrator::edgeShareOf( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+	                                      mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+	                                      double size ) const
+	{
+		int const dof = el.GetDof();
+		mfem::DenseMatrix dshape( dof, 2 );
+		mfem::DenseMatrix physical( dof, 2 );
+		mfem::IntegrationPoint ip;
+		mfem::Vector point;
+		double largest = 0.0;
+		for ( auto const &p : rule.surface )
+		{
+			ip.Set2( p.x, p.y );
+			tr.SetIntPoint( &ip );
+			tr.Transform( ip, point );
+			el.CalcPhysDShape( tr, physical );
+			double gx = 0.0;
+			double gy = 0.0;
+			for ( int i = 0; i < dof; ++i )
+			{
+				gx += physical( i, 0 )*elfun( i );
+				gy += physical( i, 1 )*elfun( i );
+			}
+			double const gradient = std::sqrt( gx*gx + gy*gy );
+			if ( gradient > 0.0 )
+				largest = std::max( largest, std::abs( normalised->edgeJump( point( 0 ), point( 1 ) ) )*size/gradient );
+		}
+		return largest;
 	}
 
 	bool SourceIntegrator::elementCarriesPlasma( int element ) const
@@ -1425,6 +1522,8 @@ namespace
 
 		mfem::IntegrationRule const &ir = rule( el, tr );
 		mfem::Vector point;
+		// theta of a meq::LinearisationPolicy; one unless a policy blends.
+		double const reactionWeight = linearisationChoice ? linearisationChoice->reaction : 1.0;
 
 		for ( int i = 0; i < ir.GetNPoints(); ++i )
 		{
@@ -1454,7 +1553,7 @@ namespace
 			// solution of a different problem, or merely slower.
 			double const totalPsi = psi + conductorShiftAt( tr.ElementNo, i );
 
-			mfem::AddMult_a_VVt( -weight*source->dFdPsi( radius, z, totalPsi )/radius,
+			mfem::AddMult_a_VVt( -reactionWeight*weight*source->dFdPsi( radius, z, totalPsi )/radius,
 			                     shape, elmat );
 		}
 	}
@@ -2535,6 +2634,128 @@ namespace
 	CutPlasmaEdge const &GradShafranovSolver::cutPlasmaEdge() const
 	{
 		return cutPlasmaEdgeChoice;
+	}
+
+	bool GradShafranovSolver::cutRuleAt( int element, mfem::Vector const &elfun,
+	                                     CutQuadrature< mfem::real_t > &rule ) const
+	{
+		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() || potentialFes == nullptr )
+			return false;
+		return sourceIntegrator->cutElement( *potentialFes->GetFE( element ), elfun, rule ) == CutClass::Cut;
+	}
+
+	NormalisedSource const *GradShafranovSolver::plasmaSource() const
+	{
+		if ( normalisedSource != nullptr )
+			return normalisedSource;
+		if ( cutPlasmaEdgeSolve() )
+			return dynamic_cast< NormalisedSource const * >( nonlinearSource );
+		return nullptr;
+	}
+
+	bool GradShafranovSolver::cutPlasmaEdgeSolve() const
+	{
+		return cutPlasmaEdgeChoice.enabled && nonlinearSource != nullptr;
+	}
+
+	LinearisationChoice NewtonPolicy::choose( StepRecord const &record )
+	{
+		(void)record;
+		return LinearisationChoice{};
+	}
+
+	BorderedPicardThenNewtonPolicy::BorderedPicardThenNewtonPolicy( double toleranceIn )
+		: tolerance( toleranceIn )
+	{
+		if ( !( toleranceIn > 0.0 && toleranceIn <= 1.0 ) )
+			throw std::invalid_argument( "meq::BorderedPicardThenNewtonPolicy: the handoff tolerance is a fraction "
+			                             "of the cold merit, in ( 0, 1 ]" );
+	}
+
+	LinearisationChoice BorderedPicardThenNewtonPolicy::initial() const
+	{
+		return LinearisationChoice{ 0.0, 0.0, 0.0 };
+	}
+
+	LinearisationChoice BorderedPicardThenNewtonPolicy::choose( StepRecord const &record )
+	{
+		/*
+		 * A_lin UNTIL THE HANDOFF, NEWTON AFTER IT, AND THE HANDOFF IS ONE-WAY.
+		 * At the head it is the merit reaching the looser of the run's target
+		 * and the tolerance of the cold merit; at the loop's stopping site and
+		 * its three failure sites it is that site reached under A_lin, since
+		 * Picard's job is not to solve the problem but to hand Newton a state.
+		 */
+		if ( picard )
+		{
+			bool const reached = record.merit <= stoppingTarget( record.target, record.reference );
+			bool const handOff = record.site == StepRecord::Site::Head ? reached : true;
+			if ( handOff )
+			{
+				picard = false;
+				atTolerance = record.site == StepRecord::Site::Head || record.site == StepRecord::Site::Stopping;
+			}
+		}
+		return picard ? initial() : LinearisationChoice{};
+	}
+
+	double BorderedPicardThenNewtonPolicy::stoppingTarget( double target, double reference ) const
+	{
+		// The looser of the two, so a handoff tolerance below the run's own
+		// makes the Newton phase a formality rather than doing anything
+		// surprising.
+		return picard ? std::max( target, tolerance*reference ) : target;
+	}
+
+	int BorderedPicardThenNewtonPolicy::budgetPhases() const
+	{
+		// THE BUDGET IS PER PHASE: setNewtonControl()'s cap applies to each,
+		// so asking for this never leaves the Newton phase with less room
+		// than it would have had alone.
+		return 2;
+	}
+
+	bool BorderedPicardThenNewtonPolicy::handedOffAtTolerance() const
+	{
+		return !picard && atTolerance;
+	}
+
+	void GradShafranovSolver::setLinearisationPolicy( LinearisationPolicy *policy )
+	{
+		linearisationPolicyValue = policy;
+	}
+
+	LinearisationChoice const &GradShafranovSolver::linearisationChoice() const
+	{
+		return linearisationChoiceValue;
+	}
+
+	int GradShafranovSolver::cutCertificates( mfem::Vector const &state, std::vector< signed char > &certificates ) const
+	{
+		// TODO(CE-6): K1, the classification kernel; the cut path is refused
+		// under a Device until it lands, so this host loop is never one.
+		countedHostRead( state, __LINE__ );
+		int const elements = potentialFes->GetNE();
+		int const potentialStart = blockOffsets[ 1 ];
+		bool const fresh = static_cast< int >( certificates.size() ) != elements;
+		certificates.resize( static_cast< std::size_t >( elements ), -1 );
+		int changed = 0;
+		mfem::Array< int > dofs;
+		mfem::Vector elfun;
+		for ( int e = 0; e < elements; ++e )
+		{
+			potentialFes->GetElementVDofs( e, dofs );
+			elfun.SetSize( dofs.Size() );
+			for ( int i = 0; i < dofs.Size(); ++i )
+				elfun( i ) = state( potentialStart + dofs[ i ] );
+			signed char const certificate = static_cast< signed char >(
+				sourceIntegrator->classifyElement( *potentialFes->GetFE( e ), elfun ) );
+			std::size_t const at = static_cast< std::size_t >( e );
+			if ( !fresh && certificates[ at ] != certificate )
+				++changed;
+			certificates[ at ] = certificate;
+		}
+		return changed;
 	}
 
 	void GradShafranovSolver::checkCutPlasmaEdge() const
@@ -7518,6 +7739,7 @@ namespace
 			// rebuilding the form that owns it and buildForms() replaces the
 			// DarcyForm the live DarcyNPCOperator is built on.
 			sourceTerm->setFieldLinearisation( &fieldLinearisationChoice );
+			sourceTerm->setLinearisationChoice( &linearisationChoiceValue );
 			// And the cut rule at the plasma edge, borrowed for the same
 			// reason: setCutPlasmaEdge() may switch it between evaluations.
 			sourceTerm->setCutPlasmaEdge( &cutPlasmaEdgeChoice );
@@ -8659,6 +8881,37 @@ namespace
 			space.GetElementDofs( e, dofs );
 			shape.SetSize( element.GetDof() );
 			double partial = 0.0;
+			/*
+			 * ON THE RESIDUAL'S RULE where it certifies the element cut, the
+			 * integrand at its inside points: the plasma the residual
+			 * integrates (EDGE-NEWTON-PLAN.md section 5.1). The integrand's
+			 * own Psi > 0 holds there but within round-off of the edge.
+			 * TODO(CE-6): K3; the cut path is host-only until then.
+			 */
+			{
+				mfem::Vector elfun( dofs.Size() );
+				for ( int j = 0; j < dofs.Size(); ++j )
+					elfun( j ) = values[ dofs[ j ] ];
+				CutQuadrature< mfem::real_t > cut;
+				if ( cutRuleAt( e, elfun, cut ) )
+				{
+					mfem::IntegrationPoint at;
+					for ( auto const &p : cut.inside )
+					{
+						at.Set2( p.x, p.y );
+						map.SetIntPoint( &at );
+						element.CalcShape( at, shape );
+						map.Transform( at, point );
+						mfem::real_t const r = point( 0 );
+						if ( !( r > mfem::real_t( 0 ) ) )
+							continue;
+						partial += static_cast<double>( p.weight*map.Weight() )
+						           *static_cast<double>( psiIntegrand( view, knots.data(), shape*elfun )/r );
+					}
+					total += partial;
+					continue;
+				}
+			}
 			for ( int q = 0; q < rule.GetNPoints(); ++q )
 			{
 				mfem::IntegrationPoint const &ip = rule.IntPoint( q );
@@ -10636,7 +10889,13 @@ namespace
 	{
 		LegTimer const timer( profile.constraintSeconds, profile.constraintCpuSeconds, profile.constraintCalls );
 		LegTimer const slice( profile.currentSeconds, profile.currentCpuSeconds, profile.currentCalls );
-		if ( !normalisedSource )
+		/*
+		 * THE PLASMA SOURCE: the bordered solve's, or on the cut rule the
+		 * confined source itself, whose current is a delivered quantity there
+		 * as well (EDGE-NEWTON-PLAN.md section 5.1).
+		 */
+		NormalisedSource const *const plasma = plasmaSource();
+		if ( plasma == nullptr )
 			return 0.0;
 
 		/*
@@ -10649,7 +10908,7 @@ namespace
 		 * in element order, for this function's own reason below: the answer
 		 * may not depend on how the work was split.
 		 */
-		if ( iterateIsResident( state ) )
+		if ( normalisedSource != nullptr && iterateIsResident( state ) )
 		{
 			SourceView view{};
 			if ( plasmaLoopsAvailable( view )
@@ -10766,6 +11025,35 @@ namespace
 				mfem::IntegrationRule const &ir =
 					sourceRule( el, scratch, sourceQuadratureExtra );
 				double elementSum = 0.0;
+
+				/*
+				 * ON THE RESIDUAL'S RULE where it certifies the element cut: the
+				 * plasma term at the inside points, ungated -- the inside value
+				 * less what survives outside, which is a coil term or nothing.
+				 * TODO(CE-6): K3 and K4; the cut path is host-only until then.
+				 */
+				mfem::Vector elfun( dof );
+				for ( int j = 0; j < dof; ++j )
+					elfun( j ) = state( potentialStart + dofs[ j ] );
+				CutQuadrature< mfem::real_t > cut;
+				if ( cutRuleAt( e, elfun, cut ) )
+				{
+					mfem::IntegrationPoint at;
+					for ( auto const &p : cut.inside )
+					{
+						at.Set2( p.x, p.y );
+						scratch.SetIntPoint( &at );
+						el.CalcShape( at, shape );
+						scratch.Transform( at, point );
+						double const psi = shape*elfun;
+						elementSum += p.weight*scratch.Weight()
+						               *( plasma->fInsidePlasma( point( 0 ), point( 1 ), psi )
+						                  - plasma->fOutsidePlasma( point( 0 ), point( 1 ) ) )/point( 0 );
+					}
+					perElement[ static_cast<std::size_t>( e ) ] = elementSum;
+					continue;
+				}
+
 				for ( int i = 0; i < ir.GetNPoints(); ++i )
 				{
 					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
@@ -10782,7 +11070,7 @@ namespace
 					// prescribed current is the plasma's alone.
 					elementSum +=
 						ip.weight*scratch.Weight()
-						*normalisedSource->scaledF( point( 0 ), point( 1 ), psi )
+						*plasma->scaledF( point( 0 ), point( 1 ), psi )
 						/point( 0 );
 				}
 				perElement[ static_cast<std::size_t>( e ) ] = elementSum;
@@ -11041,15 +11329,48 @@ namespace
 
 		// Sizes first, serially, as buildConductorCache() does: the point
 		// offsets are a prefix sum and the rule lookup is a table read.
+		/*
+		 * AN ELEMENT THE CUT RULE CERTIFIES CUT IS CLASSIFIED ON ITS RULE: the
+		 * plasma's fraction is then the inside rule's share of the element,
+		 * the plasma the residual integrates (EDGE-NEWTON-PLAN.md section 5.1),
+		 * and its points are the cut rule's. Decided first, serially, since
+		 * the points' offsets follow from it.
+		 * TODO(CE-6): K1 and K3; the cut path is host-only until then.
+		 */
+		std::vector< CutQuadrature< mfem::real_t > > cutRules;
+		if ( sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies() )
+		{
+			cutRules.resize( static_cast< std::size_t >( elementTotal ) );
+			mfem::Array< int > dofs;
+			for ( int e = 0; e < elementTotal; ++e )
+			{
+				potentialFes->GetElementVDofs( e, dofs );
+				mfem::Vector elfun( dofs.Size() );
+				for ( int j = 0; j < dofs.Size(); ++j )
+					elfun( j ) = values[ dofs[ j ] ];
+				if ( !cutRuleAt( e, elfun, cutRules[ static_cast< std::size_t >( e ) ] ) )
+					cutRules[ static_cast< std::size_t >( e ) ] = CutQuadrature< mfem::real_t >{};
+			}
+		}
+		auto cutOf = [ & ]( int e ) -> CutQuadrature< mfem::real_t > const *
+		{
+			if ( cutRules.empty() )
+				return nullptr;
+			CutQuadrature< mfem::real_t > const &rule = cutRules[ static_cast< std::size_t >( e ) ];
+			return rule.inside.empty() && rule.outside.empty() ? nullptr : &rule;
+		};
+
 		std::vector< int > pointOffset( static_cast< std::size_t >( elementTotal ) + 1, 0 );
 		for ( int e = 0; e < elementTotal; ++e )
 		{
 			mfem::IsoparametricTransformation shapeOnly;
 			mesh.GetElementTransformation( e, &shapeOnly );
+			CutQuadrature< mfem::real_t > const *cut = cutOf( e );
 			pointOffset[ static_cast< std::size_t >( e ) + 1 ]
 				= pointOffset[ static_cast< std::size_t >( e ) ]
-				  + sourceRule( *potentialFes->GetFE( e ), shapeOnly,
-				                sourceQuadratureExtra ).GetNPoints();
+				  + ( cut ? static_cast< int >( cut->inside.size() + cut->outside.size() )
+				          : sourceRule( *potentialFes->GetFE( e ), shapeOnly,
+				                        sourceQuadratureExtra ).GetNPoints() );
 		}
 		if ( points != nullptr )
 			points->assign( static_cast< std::size_t >(
@@ -11084,6 +11405,44 @@ namespace
 			own.reserve( static_cast< std::size_t >( ir.GetNPoints() ) );
 			std::size_t const base = static_cast< std::size_t >(
 				pointOffset[ static_cast< std::size_t >( e ) ] );
+
+			if ( CutQuadrature< mfem::real_t > const *cut = cutOf( e ) )
+			{
+				// The cut rule's points: inside the plasma by construction,
+				// outside it likewise, each classified by the table at its own
+				// flux as every other point is.
+				std::size_t at = base;
+				mfem::IntegrationPoint ip;
+				for ( auto const *side : { &cut->inside, &cut->outside } )
+					for ( auto const &p : *side )
+					{
+						ip.Set2( p.x, p.y );
+						scratch.SetIntPoint( &ip );
+						el.CalcShape( ip, shape );
+						scratch.Transform( ip, point );
+						double psi = 0.0;
+						for ( int j = 0; j < dof; ++j )
+							psi += shape( j )*values[ dofs[ j ] ];
+						double const weight = p.weight*scratch.Weight();
+						bool fault = false;
+						int const material = materialAt( table, e, point( 0 ), point( 1 ), psi, &fault );
+						if ( fault )
+							faulted[ static_cast< std::size_t >( e ) ] = 1;
+						own.push_back( ElementMaterials::Weight{ material, weight } );
+						if ( points != nullptr )
+						{
+							ClassifiedPoint &out = ( *points )[ at ];
+							out.element = e;
+							out.radius = point( 0 );
+							out.z = point( 1 );
+							out.weight = weight;
+							out.psi = psi;
+							out.material = material;
+						}
+						++at;
+					}
+				continue;
+			}
 
 			for ( int i = 0; i < ir.GetNPoints(); ++i )
 			{
@@ -11141,9 +11500,10 @@ namespace
 		// The fill and the exclusions, at element granularity, exactly as
 		// SourceIntegrator::elementCarriesPlasma() reads the same mask; then
 		// the support at the total flux, which is the test `f()` applies.
+		NormalisedSource const *const confined = plasmaSource();
 		bool const plasma = elementInPlasma( element )
-		                    && ( normalisedSource == nullptr
-		                         || normalisedSource->insidePlasma( radius, z, totalPsi ) );
+		                    && ( confined == nullptr
+		                         || confined->insidePlasma( radius, z, totalPsi ) );
 		int const conductor = table.conductorContaining( radius, z );
 
 		if ( fault != nullptr )
@@ -12452,11 +12812,120 @@ namespace
 		return !refused;
 	}
 
+	void GradShafranovSolver::stiffnessShares( mfem::Vector const &state, double &reaction, double &edge ) const
+	{
+		/*
+		 * THE REACTION AGAINST THE DIFFUSION ON EACH ELEMENT'S OWN SCALE: the
+		 * field block's diffusion is O( 1/R ) an element and the reaction's
+		 * mass O( |dF/dpsi| h^2/R ), so their ratio is |dF/dpsi| h_K^2; and the
+		 * edge term's interface mass against the same, |[F]| h_K/|grad psi_h|.
+		 * One pass over the source rule's points, the device route taking
+		 * them from the plasma loops' kernel as addSourceColumns() does.
+		 */
+		reaction = 0.0;
+		edge = 0.0;
+		if ( nonlinearSource == nullptr || potentialFes == nullptr )
+			return;
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const elements = mesh.GetNE();
+		int const potentialStart = blockOffsets[ 1 ];
+		Source const &f = *nonlinearSource;
+
+		if ( pointRouteOpen() )
+		{
+			mfem::Vector psiAt;
+			mfem::Vector const *radiusAt = nullptr;
+			mfem::Vector const *zAt = nullptr;
+			mfem::Vector const *weightAt = nullptr;
+			int perElement = 0;
+			if ( plasmaLoops.pointValues( state, potentialStart, psiAt, radiusAt, zAt, weightAt, perElement ) )
+			{
+				countedHostRead( psiAt, __LINE__ );
+				mfem::real_t const *const psiHost = psiAt.HostRead();
+				mfem::real_t const *const radiusHost = radiusAt->HostRead();
+				mfem::real_t const *const zHost = zAt->HostRead();
+				for ( int e = 0; e < elements; ++e )
+				{
+					if ( !elementInPlasma( e ) )
+						continue;
+					double const size = mesh.GetElementSize( e );
+					for ( int i = 0; i < perElement; ++i )
+					{
+						int const at = e*perElement + i;
+						double const psi = psiHost[ at ] + conductorPsiAtQuadrature( e, i );
+						reaction = std::max( reaction, std::abs( f.dFdPsi( radiusHost[ at ], zHost[ at ], psi ) )*size*size );
+					}
+				}
+				return;
+			}
+		}
+
+		countedHostRead( state, __LINE__ );
+		bool const cut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		auto const *normalised = dynamic_cast< NormalisedSource const * >( nonlinearSource );
+		mfem::Array< int > dofs;
+		mfem::Vector elfun, shape, point;
+		mfem::IntegrationPoint ip;
+		for ( int e = 0; e < elements; ++e )
+		{
+			if ( !elementInPlasma( e ) )
+				continue;
+			mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			potentialFes->GetElementVDofs( e, dofs );
+			elfun.SetSize( dofs.Size() );
+			for ( int i = 0; i < dofs.Size(); ++i )
+				elfun( i ) = state( potentialStart + dofs[ i ] );
+			shape.SetSize( el.GetDof() );
+			double const size = mesh.GetElementSize( e );
+			if ( cut )
+			{
+				// TODO(CE-6): K3's rules; the cut path is host-only until then.
+				CutQuadrature< mfem::real_t > rule;
+				if ( sourceIntegrator->cutElement( el, elfun, rule ) == CutClass::Cut )
+				{
+					for ( auto const &p : rule.inside )
+					{
+						ip.Set2( p.x, p.y );
+						tr.SetIntPoint( &ip );
+						el.CalcShape( ip, shape );
+						tr.Transform( ip, point );
+						reaction = std::max( reaction, std::abs( normalised->dFdPsiInsidePlasma(
+							point( 0 ), point( 1 ), shape*elfun ) )*size*size );
+					}
+					edge = std::max( edge, sourceIntegrator->edgeShareOf( el, tr, elfun, rule, size ) );
+					continue;
+				}
+			}
+			mfem::IntegrationRule const &ir = sourceRule( el, tr, sourceQuadratureExtra );
+			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			{
+				mfem::IntegrationPoint const &q = ir.IntPoint( i );
+				tr.SetIntPoint( &q );
+				el.CalcShape( q, shape );
+				tr.Transform( q, point );
+				double const psi = shape*elfun + conductorPsiAtQuadrature( e, i );
+				reaction = std::max( reaction, std::abs( f.dFdPsi( point( 0 ), point( 1 ), psi ) )*size*size );
+			}
+		}
+	}
+
 	bool GradShafranovSolver::addSourceColumns(
 		mfem::Vector const &state, std::size_t count,
 		std::function<bool( double, double, double, double * )> const &derivative,
-		std::vector<mfem::Vector *> const &out, mfem::Vector const *along ) const
+		std::vector<mfem::Vector *> const &out, mfem::Vector const *along,
+		CutReading const *cut ) const
 	{
+		bool const cutRule = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		if ( cutRule && cut == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::addSourceColumns: the cut rule is in force and this "
+			                        "consumer has no reading of a cut element; it would integrate the fixed rule's "
+			                        "plasma beside the residual's (EDGE-NEWTON-PLAN.md section 5.1; its edge parts "
+			                        "of the border columns and rows are CE-3)" );
+		if ( cutRule && cut->edge && ( count != 1 || along == nullptr ) )
+			throw std::logic_error( "meq::GradShafranovSolver::addSourceColumns: the edge term is a "
+			                        "Jacobian-vector product, one column along a direction" );
 		/*
 		 * THE DEVICE ROUTE: the potential, and the direction, at every point
 		 * of the source rule from a kernel; the derivative -- a std::function
@@ -12576,6 +13045,87 @@ namespace
 				// reason: the column of the ASSEMBLED residual.
 				mfem::IntegrationRule const &ir = sourceRule( el, tr, sourceQuadratureExtra );
 
+				/*
+				 * AN ELEMENT THE CUT RULE CERTIFIES CUT IS READ ON ITS RULE, from
+				 * the same element potential as the residual's, with each sum
+				 * compensated as SourceIntegrator's are. The certified-uncut
+				 * elements fall through to the fixed rule and the gate, which
+				 * agree with the certificate.
+				 * TODO(CE-6): K3 and K4; the cut path is host-only until then.
+				 */
+				if ( cutRule )
+				{
+					mfem::Vector elfun( dof );
+					for ( int j = 0; j < dof; ++j )
+						elfun( j ) = state( potentialStart + dofs[ j ] );
+					CutQuadrature< mfem::real_t > rule;
+					if ( sourceIntegrator->cutElement( el, elfun, rule ) == CutClass::Cut )
+					{
+						mfem::Vector alongDofs( dof );
+						alongDofs = 1.0;
+						if ( along )
+							for ( int j = 0; j < dof; ++j )
+								alongDofs( j ) = ( *along )( potentialStart + dofs[ j ] );
+						std::vector< CompensatedSum > sums( count, CompensatedSum( dof ) );
+						std::vector< mfem::real_t > term( static_cast< std::size_t >( dof ) );
+						mfem::IntegrationPoint at;
+						auto add = [ & ]( std::size_t k, double factor )
+						{
+							for ( int j = 0; j < dof; ++j )
+								term[ static_cast< std::size_t >( j ) ] = static_cast< mfem::real_t >( factor*shape( j ) );
+							sums[ k ].add( term.data() );
+						};
+						for ( auto const &p : rule.inside )
+						{
+							at.Set2( p.x, p.y );
+							tr.SetIntPoint( &at );
+							el.CalcShape( at, shape );
+							tr.Transform( at, point );
+							double const psi = shape*elfun;
+							double const alongPsi = shape*alongDofs;
+							if ( !cut->inside( point( 0 ), point( 1 ), psi, g.data() ) )
+							{
+								MEQ_OMP( atomic write )
+								refused = 1;
+								break;
+							}
+							for ( std::size_t k = 0; k < count; ++k )
+								if ( g[ k ] != 0.0 )
+									add( k, -p.weight*tr.Weight()*g[ k ]*alongPsi/point( 0 ) );
+						}
+						if ( cut->outside )
+							for ( auto const &p : rule.outside )
+							{
+								at.Set2( p.x, p.y );
+								tr.SetIntPoint( &at );
+								el.CalcShape( at, shape );
+								tr.Transform( at, point );
+								if ( !cut->outside( point( 0 ), point( 1 ), g.data() ) )
+								{
+									MEQ_OMP( atomic write )
+									refused = 1;
+									break;
+								}
+								double const alongPsi = shape*alongDofs;
+								for ( std::size_t k = 0; k < count; ++k )
+									if ( g[ k ] != 0.0 )
+										add( k, -p.weight*tr.Weight()*g[ k ]*alongPsi/point( 0 ) );
+							}
+						for ( std::size_t k = 0; k < count; ++k )
+						{
+							mfem::Vector local( dof );
+							local = 0.0;
+							sums[ k ].addInto( local.GetData() );
+							if ( cut->edge )
+								sourceIntegrator->addEdgeProduct( el, tr, elfun, rule, alongDofs, 1.0, local );
+							mfem::Vector &column = *out[ k ];
+							for ( int j = 0; j < dof; ++j )
+								column( potentialStart + dofs[ j ] ) += local( j );
+						}
+						continue;
+					}
+				}
+
 				for ( int i = 0; i < ir.GetNPoints(); ++i )
 				{
 					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
@@ -12691,12 +13241,38 @@ namespace
 		std::vector<mfem::Vector *> columns{ &out };
 		Source const &f = *nonlinearSource;
 		bool const slope = quantity == PlasmaQuantity::SourceSlope;
+		/*
+		 * ON THE CUT RULE, THE RESIDUAL'S OWN SOURCE AND ITS OWN JACOBIAN: the
+		 * value inside and outside, ungated, and the slope's interior term with
+		 * the edge term J^Gamma beside it. Without the edge term the retained
+		 * linearisation's refinement converges to the fixed rule's Jacobian,
+		 * 5.5e-02 out at j = 1 (M-430). The exact derivative, whatever a policy
+		 * chose for the last step: this is the Jacobian, not a step's V_k.
+		 */
+		CutReading reading;
+		if ( auto const *normalised = dynamic_cast< NormalisedSource const * >( nonlinearSource );
+		     normalised != nullptr && normalised->admitsCutEdge() )
+		{
+			reading.inside = [ normalised, slope ]( double radius, double z, double psi, double *g )
+			{
+				g[ 0 ] = slope ? normalised->dFdPsiInsidePlasma( radius, z, psi )
+				               : normalised->fInsidePlasma( radius, z, psi );
+				return true;
+			};
+			if ( !slope )
+				reading.outside = [ normalised ]( double radius, double z, double *g )
+				{
+					g[ 0 ] = normalised->fOutsidePlasma( radius, z );
+					return true;
+				};
+			reading.edge = slope;
+		}
 		addSourceColumns( state, 1,
 			[ &f, slope ]( double radius, double z, double psi, double *g )
 			{
 				g[ 0 ] = slope ? f.dFdPsi( radius, z, psi ) : f.f( radius, z, psi );
 				return true;
-			}, columns, along );
+			}, columns, along, reading.inside ? &reading : nullptr );
 	}
 
 	void GradShafranovSolver::assembleGGPrimeDerivative( mfem::Vector const &state, Profile const &direction,
@@ -17984,9 +18560,31 @@ namespace
 		 * in Picard effort, and a budget tuned on one mesh betrays you on the
 		 * next.
 		 */
-		int const phaseCount =
-			globalisationChoice == Globalisation::BorderedPicardThenNewton ? 2 : 1;
-		int phase = phaseCount == 2 ? 0 : 1;
+		/*
+		 * THE LINEARISATION OF EACH STEP, CHOSEN BY A meq::LinearisationPolicy
+		 * (EDGE-NEWTON-PLAN.md section 3.1). setLinearisationPolicy()'s, or
+		 * the one setGlobalisation() names: NewtonPolicy, every step the exact
+		 * derivative, or BorderedPicardThenNewtonPolicy, A_lin until its
+		 * handoff and Newton after, which is the phase ladder this loop has
+		 * always run, to the bit.
+		 */
+		NewtonPolicy newtonDefault;
+		std::optional< BorderedPicardThenNewtonPolicy > picardDefault;
+		LinearisationPolicy *policy = linearisationPolicyValue;
+		if ( policy != nullptr && globalisationChoice != Globalisation::None )
+			throw std::logic_error( "meq::GradShafranovSolver::solve: a meq::LinearisationPolicy is the "
+			                        "globalisation; set it beside Globalisation::None" );
+		if ( policy == nullptr )
+		{
+			if ( globalisationChoice == Globalisation::BorderedPicardThenNewton )
+			{
+				picardDefault.emplace( borderedPicardToleranceValue );
+				policy = &*picardDefault;
+			}
+			else
+				policy = &newtonDefault;
+		}
+		int const phaseCount = policy->budgetPhases();
 		int phaseIteration = 0;
 
 		// RESTORED HOWEVER THIS EXITS, throw included. A solver left assembling
@@ -17999,41 +18597,85 @@ namespace
 			~RestoreLinearisation()
 			{
 				solver->fieldLinearisationChoice = FieldLinearisation::Newton;
+				solver->linearisationChoiceValue = LinearisationChoice{};
 			}
 		} const restoreLinearisation { this };
 
-		fieldLinearisationChoice = phase == 0 ? FieldLinearisation::Picard
-		                                      : FieldLinearisation::Newton;
+		// A choice the loop cannot honour is refused, naming it.
+		auto install = [ & ]( LinearisationChoice const &choice )
+		{
+			if ( !( choice.reaction >= 0.0 && choice.reaction <= 1.0 && choice.edge >= 0.0
+			        && choice.edge <= 1.0 && choice.slack >= 0.0 && std::isfinite( choice.slack ) ) )
+				throw std::invalid_argument( "meq::GradShafranovSolver::solve: the linearisation policy chose "
+				                             "reaction " + std::to_string( choice.reaction ) + ", edge "
+				                             + std::to_string( choice.edge ) + ", slack "
+				                             + std::to_string( choice.slack ) + "; theta and theta_Gamma are "
+				                             "in [ 0, 1 ] and the slack is finite and not negative" );
+			linearisationChoiceValue = choice;
+			fieldLinearisationChoice = choice.isPicard() ? FieldLinearisation::Picard
+			                                             : FieldLinearisation::Newton;
+		};
+		install( policy->initial() );
 		borderedPicardIterationCount = 0;
 		borderedPicardConvergedValue = false;
 
-		// The looser of the two, so a handoff tolerance below the run's own
-		// makes phase 1 a formality rather than doing anything surprising.
-		double phaseTarget =
-			phase == 0 ? std::max( target, borderedPicardToleranceValue*reference )
-			           : target;
+		// The merit the loop stops at under the linearisation in force: the
+		// run's own, or the looser one a policy hands over at.
+		double phaseTarget = policy->stoppingTarget( target, reference );
 
 		/*
-		 * THE HANDOFF. Called from three places -- the target reached, the phase
-		 * budget spent, and a line search that found no finite trial -- and it
-		 * is the same operation in all three, because Picard's job is not to
-		 * solve the problem. It leaves the state exactly as it found it; the
-		 * only thing that moves is which linearisation the next GetGradient()
-		 * will assemble.
-		 *
-		 * @return false when there is no phase to hand off to, which is every
-		 *         ordinary solve and is what leaves the callers' own failure
-		 *         handling reachable.
+		 * WHAT A POLICY READS, kept as the loop runs: the merit and the field
+		 * block's residual per accepted iterate, the damping each step took,
+		 * the last step's actual against predicted reduction, and the cut
+		 * rule's certificate per element, whose changes are the decision
+		 * flips.
 		 */
-		auto handOffToNewton = [ & ]( bool reachedTarget ) -> bool
+		std::vector< double > fieldHistory;
+		std::vector< double > dampingHistory;
+		double actualReduction = std::numeric_limits< double >::quiet_NaN();
+		double predictedReduction = std::numeric_limits< double >::quiet_NaN();
+		std::vector< signed char > certificates;
+		int decisionFlips = 0;
+		if ( sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies() )
+			cutCertificates( unknown, certificates );
+
+		/*
+		 * ASK THE POLICY, AT @a site, AND INSTALL WHAT IT CHOOSES. True when
+		 * the linearisation changed, which at every site but the head is the
+		 * loop continuing where it would have ended; the step budget restarts
+		 * with the new linearisation, and the stopping target is the new
+		 * one's. A change out of the bordered Picard's A_lin at the head or
+		 * at the stopping site is a handoff at its tolerance
+		 * (borderedPicardConverged()).
+		 */
+		auto ask = [ & ]( StepRecord::Site site, double merit ) -> bool
 		{
-			if ( phase != 0 )
+			StepRecord record;
+			record.site = site;
+			record.iteration = newtonIterationCount;
+			record.sameChoiceSteps = phaseIteration;
+			record.budget = newtonMaxIterations;
+			record.merit = merit;
+			record.reference = reference;
+			record.target = target;
+			record.meritHistory = &newtonResidualHistory;
+			record.fieldHistory = &fieldHistory;
+			record.dampingHistory = &dampingHistory;
+			record.previous = linearisationChoiceValue;
+			record.actualReduction = actualReduction;
+			record.predictedReduction = predictedReduction;
+			record.decisionFlips = decisionFlips;
+			if ( policy->wantsStiffness() )
+				stiffnessShares( unknown, record.reactionShare, record.edgeShare );
+			LinearisationChoice const previous = linearisationChoiceValue;
+			LinearisationChoice const choice = policy->choose( record );
+			if ( choice == previous )
 				return false;
-			phase = 1;
-			fieldLinearisationChoice = FieldLinearisation::Newton;
-			phaseTarget = target;
+			install( choice );
+			phaseTarget = policy->stoppingTarget( target, reference );
 			phaseIteration = 0;
-			borderedPicardConvergedValue = reachedTarget;
+			if ( previous.isPicard() && !choice.isPicard() )
+				borderedPicardConvergedValue = site == StepRecord::Site::Head || site == StepRecord::Site::Stopping;
 			return true;
 		};
 
@@ -18115,7 +18757,7 @@ namespace
 		bool stoppedAtRoundOff = false;
 		auto roundOffMet = [ & ]( double current ) -> bool
 		{
-			if ( phase != 1 )
+			if ( !linearisationChoiceValue.isNewton() )
 				return false;
 			// THE PREVIOUS STEP IS THE PREVIOUS STEP OF EITHER PHASE. A Newton
 			// phase handed an iterate under the gate by a Picard phase has NOT
@@ -18170,7 +18812,7 @@ namespace
 		for ( int iteration = 0; iteration <= newtonMaxIterations*phaseCount;
 		      ++iteration, ++phaseIteration )
 		{
-			if ( phase == 0 )
+			if ( linearisationChoiceValue.isPicard() )
 				borderedPicardIterationCount = phaseIteration;
 
 			double const fieldReference = residual.Norml2();
@@ -18179,6 +18821,7 @@ namespace
 			                                   transmission, xFlux[ 0 ],
 			                                   xFlux[ 1 ] );
 			newtonResidualHistory.push_back( norm );
+			fieldHistory.push_back( fieldReference );
 			newtonIterationCount = iteration;
 
 			/*
@@ -18248,19 +18891,22 @@ namespace
 				borderStepHistory.push_back( record );
 			}
 
-			if ( norm <= phaseTarget || roundOffMet( norm ) )
+			/*
+			 * THE POLICY CHOOSES THIS STEP'S LINEARISATION, AT THE HEAD AND IN
+			 * PLACE: the state has not moved, so a change here re-enters
+			 * nothing and pushes no duplicate row. Asked before the stopping
+			 * test, so that the bordered Picard reaching its own tolerance hands
+			 * off and the test that follows is the run's: a Picard phase that
+			 * happened to reach the run's own tolerance as well is a converged
+			 * answer and not a handoff.
+			 */
+			if ( ask( StepRecord::Site::Head, norm ) )
+				borderStepHistory.back().handedOff = true;
 			{
-				// PHASE 0 HANDS OFF IN PLACE and does not re-enter the loop
-				// head: the state has not moved, so re-evaluating the merit
-				// would push a duplicate row into the history and spend an
-				// iteration to learn a number already in hand. Falling through
-				// to the second test is what catches a Picard phase that
-				// happened to reach the run's own tolerance as well, which is
-				// a converged answer and not a handoff.
-				if ( handOffToNewton( true ) )
-					borderStepHistory.back().handedOff = true;
 				bool const requested = norm <= phaseTarget;
-				if ( requested || roundOffMet( norm ) )
+				// The round-off stop, newtonStoppedAtRoundOff()'s, is Newton's:
+				// any other linearisation is not converging to anything.
+				if ( requested || ( linearisationChoiceValue.isNewton() && roundOffMet( norm ) ) )
 				{
 					stoppedAtRoundOff = !requested;
 					// The knots satisfy their rows, but a fold BETWEEN them would
@@ -18294,7 +18940,7 @@ namespace
 				// is an expected outcome -- it is a globalisation, not a solver
 				// -- so it hands off rather than failing, exactly as stage 1 of
 				// Globalisation::PicardThenNewton does.
-				if ( !handOffToNewton( false ) )
+				if ( !ask( StepRecord::Site::BudgetSpent, norm ) )
 					break;
 				borderStepHistory.back().handedOff = true;
 			}
@@ -18309,6 +18955,7 @@ namespace
 			// step really was computed under Picard, and it `continue`s into a
 			// fresh row for the Newton retry.
 			borderStepHistory.back().linearisation = fieldLinearisationChoice;
+			borderStepHistory.back().choice = linearisationChoiceValue;
 
 			bool const coupled = hasNormalisation
 			                     && normalisationChoice == Normalisation::Coupled;
@@ -18734,7 +19381,7 @@ namespace
 			{
 				if ( !borderFoldingWanted || nBorders + nModes + nGauge != 1
 				     || !coupled || inverseSolve || sourceIntegrator == nullptr
-				     || fieldLinearisationChoice != FieldLinearisation::Newton
+				     || linearisationChoiceValue.reaction != 1.0 || linearisationChoiceValue.edge != 1.0
 				     || borderDofs.Size() == 0 )
 					return;
 
@@ -20187,7 +20834,7 @@ namespace
 			{
 				// A Picard phase hands off, as it does on reaching its target;
 				// the Newton phase stops here, on the iterate it was handed.
-				if ( handOffToNewton( true ) )
+				if ( ask( StepRecord::Site::Stopping, newtonResidualHistory.back() ) )
 				{
 					borderStepHistory.back().handedOff = true;
 					continue;
@@ -20304,6 +20951,31 @@ namespace
 			 * exactly as before, which is what keeps an untouched run
 			 * bit-identical.
 			 */
+			/*
+			 * J d ALONG THE STEP'S FIELD DIRECTION, for a policy that reads the
+			 * predicted reduction: one residual difference, at the square root
+			 * of the working precision of the iterate's scale over the
+			 * direction's. Taken before the trials, which re-decide everything
+			 * the difference moved.
+			 */
+			mfem::Vector directionalChange;
+			mfem::Vector residualBefore;
+			if ( policy->wantsPrediction() )
+			{
+				double const yNorm = y.Norml2();
+				if ( yNorm > 0.0 && std::isfinite( yNorm ) )
+				{
+					residualBefore = residual;
+					double const delta = std::sqrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) )
+					                     *std::max( 1.0, static_cast< double >( unknown.Norml2() ) )/yNorm;
+					mfem::Vector shifted( unknown );
+					shifted.Add( -delta, y );
+					fieldResidual( shifted, s, directionalChange );
+					directionalChange -= residualBefore;
+					directionalChange /= delta;
+				}
+			}
+
 			int gentleUsed = 0;
 			int const trialBudget = 12 + topologyRetryValue;
 			for ( int trial = 0; trial < trialBudget && !accepted; ++trial )
@@ -20515,8 +21187,23 @@ namespace
 					lineSearchMeritChoice == LineSearchMerit::Field;
 				double const judged = onField ? trialField : trialNorm;
 				double const against = onField ? fieldReference : norm;
-				accepted = std::isfinite( judged ) && std::isfinite( trialNorm )
-				           && judged < ( 1.0 - 1.0e-4*damping )*against;
+				/*
+				 * UNDER A POLICY'S SLACK, LI & FUKUSHIMA'S DERIVATIVE-FREE
+				 * NONMONOTONE RULE: m( u + alpha d ) <= ( 1 + eta ) m( u )
+				 * - sigma_1 || alpha d ||^2, on the field direction's length. It
+				 * needs no J^T, which MEQ does not have. With no slack, today's
+				 * test to the bit.
+				 */
+				double const slack = linearisationChoiceValue.slack;
+				if ( slack == 0.0 )
+					accepted = std::isfinite( judged ) && std::isfinite( trialNorm )
+					           && judged < ( 1.0 - armijoConstant*damping )*against;
+				else
+				{
+					double const moved = damping*borderStepHistory.back().directionNorm;
+					accepted = std::isfinite( judged ) && std::isfinite( trialNorm )
+					           && judged <= ( 1.0 + slack )*against - armijoConstant*moved*moved;
+				}
 				if ( inverseSolve )
 					accepted = std::isfinite( trialMerit )
 					           && trialMerit <= penaltyMerit
@@ -20562,7 +21249,7 @@ namespace
 					 * so a Picard direction at that step is a direction rather
 					 * than an overflow.
 					 */
-					if ( handOffToNewton( false ) )
+					if ( ask( StepRecord::Site::LineSearchFailed, newtonResidualHistory.back() ) )
 					{
 						borderStepHistory.back().handedOff = true;
 						continue;
@@ -20660,6 +21347,20 @@ namespace
 					gaugeAll( unknown, gaugeConstraint );
 			}
 
+			// What the policy reads of the step just taken: its damping, its
+			// actual against predicted reduction, and the certificates it
+			// changed.
+			dampingHistory.push_back( borderStepHistory.back().damping );
+			if ( directionalChange.Size() == residual.Size() )
+			{
+				mfem::Vector predicted( residualBefore );
+				predicted.Add( borderStepHistory.back().damping, directionalChange );
+				actualReduction = fieldReference - residual.Norml2();
+				predictedReduction = fieldReference - predicted.Norml2();
+			}
+			if ( !certificates.empty() )
+				decisionFlips = cutCertificates( unknown, certificates );
+
 			// The step is taken, by Armijo or by the fallback: re-base the load
 			// at its `a`, and read the residual the next step starts from
 			// against it.
@@ -20685,7 +21386,7 @@ namespace
 				{
 					// A PICARD PHASE THAT CRAWLS HANDS OFF, as one that runs
 					// out of budget does: it is a globalisation, not a solver.
-					if ( handOffToNewton( false ) )
+					if ( ask( StepRecord::Site::Crawled, newtonResidualHistory.back() ) )
 					{
 						borderStepHistory.back().handedOff = true;
 						crawlSteps = 0;
@@ -21097,9 +21798,24 @@ namespace
 		// iterations of zero, which reads like a globalisation that did nothing
 		// rather than like one that was never run. Globalisation::PicardThenNewton
 		// is the unbordered route and the message says so.
-		if ( !normalisedSource
+		if ( !normalisedSource && !cutPlasmaEdgeSolve()
 		     && globalisationChoice == Globalisation::BorderedPicardThenNewton )
 			throw std::logic_error( "meq::GradShafranovSolver::solve: Globalisation::BorderedPicardThenNewton needs a border to keep -- set a meq::NormalisedSource, or use Globalisation::PicardThenNewton, which is the unbordered handoff" );
+
+		/*
+		 * THE CUT RULE'S SOLVE IS EDGE-NEWTON-PLAN.md SECTION 3's LOOP, AND
+		 * NOTHING ELSE. The residual's support is re-decided at every
+		 * evaluation, line-search trials included, and an undamped Newton
+		 * across a classification switch two-cycles with an exact Jacobian
+		 * (M-430): the globalisation is owed. The loop is
+		 * solveWithNormalisation()'s, with its Armijo test on the merit and
+		 * its linearisation chosen per step by a meq::LinearisationPolicy, so
+		 * the KINSOL and Picard routes, which drive iterations of their own,
+		 * are refused rather than run beside it.
+		 */
+		if ( cutPlasmaEdgeSolve() && globalisationChoice != Globalisation::None
+		     && globalisationChoice != Globalisation::BorderedPicardThenNewton )
+			throw std::logic_error( "meq::GradShafranovSolver::solve: the cut rule at the plasma edge solves by EDGE-NEWTON-PLAN.md section 3's loop, under Globalisation::None or Globalisation::BorderedPicardThenNewton (or a meq::LinearisationPolicy); the KINSOL and unbordered Picard routes drive iterations of their own" );
 
 		/*
 		 * XP-1's CONNECTIVITY TEST IS NPC-ONLY, AND IT REFUSES RATHER THAN
@@ -21175,7 +21891,7 @@ namespace
 			initialStateGiven = false;
 		}
 
-		if ( normalisedSource || exteriorCoupling )
+		if ( normalisedSource || exteriorCoupling || cutPlasmaEdgeSolve() )
 		{
 			solveWithNormalisation();
 		}

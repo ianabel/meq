@@ -744,6 +744,225 @@ namespace meq
 	};
 
 	/**
+	 * THE LINEARISATION ONE STEP OF THE BORDERED LOOP TAKES: EDGE-NEWTON-PLAN.md
+	 * section 3.1's V_k, chosen per step by a meq::LinearisationPolicy.
+	 *
+	 * The residual, the merit and every decision of the loop are the same
+	 * whatever is chosen here; only the direction moves. So the loop's fixed
+	 * points are the zeros of the residual for any choice, and a choice that
+	 * is not the exact derivative costs the order and not the answer.
+	 *
+	 * reaction = edge = 1 with slack 0 is Newton, the exact derivative and
+	 * today's Armijo test; reaction = edge = 0 is the bordered Picard's A_lin
+	 * (meq::FieldLinearisation::Picard). Anything between is a blend, which no
+	 * shipped policy takes.
+	 */
+	struct LinearisationChoice
+	{
+		/// theta in [ 0, 1 ], on the source's reaction -( dF/dpsi )/R M.
+		double reaction = 1.0;
+		/// theta_Gamma in [ 0, 1 ], on the cut rule's edge term J^Gamma
+		/// (meq::CutPlasmaEdge), multiplying CutPlasmaEdge::edgeWeight.
+		double edge = 1.0;
+		/// eta >= 0, the nonmonotone allowance of Li & Fukushima's
+		/// derivative-free line search: a trial is accepted where
+		/// m( u + alpha d ) <= ( 1 + eta ) m( u ) - sigma_1 || alpha d ||^2,
+		/// sigma_1 the Armijo constant (meq::armijoConstant). Zero is today's
+		/// Armijo test, to the bit. A Picard or blended direction need not
+		/// descend the merit, which is what the allowance is for; it must be
+		/// summable over the solve, which is the policy's obligation.
+		double slack = 0.0;
+
+		/// Newton: the exact derivative, no slack.
+		bool isNewton() const
+		{
+			return reaction == 1.0 && edge == 1.0 && slack == 0.0;
+		}
+
+		/// The bordered Picard's A_lin: no reaction and no edge term.
+		bool isPicard() const
+		{
+			return reaction == 0.0 && edge == 0.0;
+		}
+
+		bool operator==( LinearisationChoice const & ) const = default;
+	};
+
+	/// The Armijo test's sufficient-decrease constant: the bordered loop's
+	/// m( u + alpha d ) < ( 1 - c alpha ) m( u ), "the mildest useful constant"
+	/// -- what is wanted is a step that does not make things worse, not an
+	/// optimal one -- and Li & Fukushima's sigma_1 under a slack.
+	inline constexpr double armijoConstant = 1.0e-4;
+
+	/**
+	 * WHAT A meq::LinearisationPolicy MAY READ: what the bordered loop has
+	 * already measured when it asks, EDGE-NEWTON-PLAN.md section 3.1.
+	 */
+	struct StepRecord
+	{
+		/// Where in the loop the question is asked. Head is every iteration,
+		/// before its step is computed. Stopping is an inverse solve's best
+		/// fit reached under the linearisation in force, where the loop would
+		/// stop. The other three are the loop's own failure sites: the step
+		/// budget of one linearisation spent, a line search that found no
+		/// finite trial, and a run of crawls reaching setStallLimit(). At
+		/// every site but Head a policy that changes the linearisation keeps
+		/// the solve going where the loop would otherwise end it.
+		enum class Site
+		{
+			Head,
+			Stopping,
+			BudgetSpent,
+			LineSearchFailed,
+			Crawled
+		};
+
+		Site site = Site::Head;
+		/// The loop's iteration, and the iterations taken since the
+		/// linearisation last changed.
+		int iteration = 0;
+		int sameChoiceSteps = 0;
+		/// setNewtonControl()'s cap on one linearisation's steps.
+		int budget = 0;
+		/// The merit -- the augmented norm the Armijo test and the history
+		/// read -- at this iterate, at the cold iterate (the reference), and
+		/// the solve's target.
+		double merit = 0.0;
+		double reference = 0.0;
+		double target = 0.0;
+		/// The merit history and its field block, per accepted iterate and
+		/// this one last; the damping each accepted step took, one shorter.
+		std::vector< double > const *meritHistory = nullptr;
+		std::vector< double > const *fieldHistory = nullptr;
+		std::vector< double > const *dampingHistory = nullptr;
+		/// The linearisation the last step took.
+		LinearisationChoice previous;
+		/**
+		 * THE LAST STEP'S ACTUAL AGAINST PREDICTED REDUCTION of the field
+		 * block's residual: ||R_k|| - ||R_k+1||, and ||R_k|| - ||R_k + alpha J d||
+		 * with J d one residual difference along the step's field direction.
+		 * NaN on the first step and unless wantsPrediction().
+		 */
+		double actualReduction = std::numeric_limits< double >::quiet_NaN();
+		double predictedReduction = std::numeric_limits< double >::quiet_NaN();
+		/// Elements whose cut-rule certificate changed over the last step
+		/// (inside, outside, cut); zero without the cut rule.
+		int decisionFlips = 0;
+		/**
+		 * THE STIFFNESS, unless wantsStiffness() says no (NaN then): the
+		 * source's reaction against the field block's diffusion on each
+		 * element's own scale, max |dF/dpsi| h_K^2 over the plasma, and the
+		 * edge term's, max |[F]| h_K/|grad psi_h| over the cut elements'
+		 * surface points (zero without the cut rule).
+		 */
+		double reactionShare = std::numeric_limits< double >::quiet_NaN();
+		double edgeShare = std::numeric_limits< double >::quiet_NaN();
+	};
+
+	/**
+	 * EDGE-NEWTON-PLAN.md SECTION 3.1's HOOK: THE LINEARISATION OF EACH STEP
+	 * OF THE BORDERED LOOP, CHOSEN BY THE CALLER. A library interface and,
+	 * deliberately, not a TOML key: Globalisation is not exposed
+	 * (CLAUDE.md), and a policy that moved a default would be a new decision
+	 * with its own measurement.
+	 *
+	 * The loop asks choose() at the head of every iteration and at each of
+	 * its failure sites (StepRecord::Site). Whatever it returns, the loop
+	 * guarantees: the step is nonsingular wherever the bordered elimination
+	 * is; the residual, the merit and the decisions do not depend on the
+	 * choice; and acceptance is the Armijo test, or Li & Fukushima's under a
+	 * slack. Convergence is declared on the merit whatever was chosen; the
+	 * round-off stop only under Newton.
+	 */
+	class LinearisationPolicy
+	{
+		public:
+			virtual ~LinearisationPolicy() = default;
+
+			/// The linearisation in force before the first step: what the
+			/// first StepRecord::previous holds.
+			virtual LinearisationChoice initial() const
+			{
+				return LinearisationChoice{};
+			}
+
+			/// The linearisation of the step about to be computed.
+			virtual LinearisationChoice choose( StepRecord const &record ) = 0;
+
+			/// The merit at which the loop stops under the linearisation in
+			/// force, given the solve's @a target and the cold @a reference: the
+			/// target, unless a policy stops earlier to hand over (the loop then
+			/// asks choose() again before stopping).
+			virtual double stoppingTarget( double target, double reference ) const
+			{
+				(void)reference;
+				return target;
+			}
+
+			/// How many times setNewtonControl()'s cap the loop may run in
+			/// all: one per linearisation the policy hands through.
+			virtual int budgetPhases() const
+			{
+				return 1;
+			}
+
+			/// Whether StepRecord's predicted reduction is wanted: it costs
+			/// one residual evaluation a step.
+			virtual bool wantsPrediction() const
+			{
+				return false;
+			}
+
+			/// Whether StepRecord's stiffness is wanted: it costs one pass
+			/// over the plasma's quadrature points a step.
+			virtual bool wantsStiffness() const
+			{
+				return false;
+			}
+
+		protected:
+			LinearisationPolicy() = default;
+			LinearisationPolicy( LinearisationPolicy const & ) = default;
+			LinearisationPolicy & operator=( LinearisationPolicy const & ) = default;
+	};
+
+	/// The default and the semismooth method: the exact derivative at every
+	/// step, no slack. Globalisation::None.
+	class NewtonPolicy final : public LinearisationPolicy
+	{
+		public:
+			LinearisationChoice choose( StepRecord const &record ) override;
+	};
+
+	/**
+	 * Globalisation::BorderedPicardThenNewton AS A POLICY: A_lin -- no
+	 * reaction, no edge term -- until the merit falls to
+	 * max( target, tolerance x reference ), or a failure site is reached
+	 * under it (its step budget spent, no finite trial, a stall); Newton from
+	 * then on. Its budget is two phases of setNewtonControl()'s cap.
+	 */
+	class BorderedPicardThenNewtonPolicy final : public LinearisationPolicy
+	{
+		public:
+			/// @throws std::invalid_argument unless @a tolerance is in ( 0, 1 ].
+			explicit BorderedPicardThenNewtonPolicy( double tolerance );
+
+			LinearisationChoice initial() const override;
+			LinearisationChoice choose( StepRecord const &record ) override;
+			double stoppingTarget( double target, double reference ) const override;
+			int budgetPhases() const override;
+
+			/// Whether the handoff came at the tolerance rather than at a
+			/// failure site.
+			bool handedOffAtTolerance() const;
+
+		private:
+			double tolerance;
+			bool picard = true;
+			bool atTolerance = false;
+	};
+
+	/**
 	 * THE EXACT CUT RULE AT THE PLASMA EDGE: EDGE-NEWTON-PLAN.md CE-1, the
 	 * serial route of its section 5.1.
 	 *
@@ -929,6 +1148,15 @@ namespace meq
 			void setFieldLinearisation( FieldLinearisation const *choice );
 
 			/**
+			 * A meq::LinearisationPolicy's weights, borrowed like the field
+			 * linearisation and read by AssembleElementGrad alone: theta on the
+			 * reaction and theta_Gamma on the cut rule's edge term. Null, or
+			 * both one, is the exact derivative, bit for bit;
+			 * FieldLinearisation::Picard still returns before either is read.
+			 */
+			void setLinearisationChoice( LinearisationChoice const *choice );
+
+			/**
 			 * THE CUT RULE AT THE PLASMA EDGE, borrowed like the linearisation
 			 * so the solver can switch it between evaluations. Null, or
 			 * `enabled` false, leaves this class bit-unchanged. It acts only
@@ -952,6 +1180,34 @@ namespace meq
 			CutClass cutElement( mfem::FiniteElement const &el,
 			                     mfem::Vector const &elfun,
 			                     CutQuadrature< mfem::real_t > &rule ) const;
+
+			/// cutElement()'s certificate alone, with no rule built: inside,
+			/// outside or cut, from the same Bernstein form. Outside the cut
+			/// rule's reach (cutRuleApplies() false) every element is Inside.
+			CutClass classifyElement( mfem::FiniteElement const &el,
+			                          mfem::Vector const &elfun ) const;
+
+			/// Whether the cut rule is in force for this integrator's source:
+			/// switched on, a confined normalised source, a one-sided support.
+			bool cutRuleApplies() const;
+
+			/**
+			 * THE CUT RULE'S EDGE CONTRIBUTION TO A JACOBIAN-VECTOR PRODUCT on
+			 * one cut element: J^Gamma applied to @a direction, added into
+			 * @a out (element dofs), weighted by @a weight. What
+			 * GradShafranovSolver::sourceTerm()'s slope carries beside the
+			 * interior term, so that the retained linearisation applies the
+			 * Jacobian Newton factorises. @a rule is cutElement()'s.
+			 */
+			void addEdgeProduct( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                     mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                     mfem::Vector const &direction, double weight, mfem::Vector &out ) const;
+
+			/// The largest |[F]| h/|grad psi_h| over the surface points of one
+			/// cut element of size @a size: StepRecord::edgeShare's term.
+			double edgeShareOf( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                    mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                    double size ) const;
 
 			/// MFEM's spelling, from NonlinearFormIntegrator.
 			void AssembleElementVector( mfem::FiniteElement const &el, // NOLINT(readability-identifier-naming)
@@ -1019,6 +1275,9 @@ namespace meq
 			/// FieldLinearisation::Newton.
 			FieldLinearisation const *fieldLinearisation = nullptr;
 
+			/// setLinearisationChoice(). Borrowed; null is Newton.
+			LinearisationChoice const *linearisationChoice = nullptr;
+
 			/// setCutPlasmaEdge(). Borrowed; null is off.
 			CutPlasmaEdge const *cutEdge = nullptr;
 
@@ -1033,9 +1292,10 @@ namespace meq
 			};
 			std::vector< CutTable > cutTables;
 
-			/// Whether the cut rule acts at all: switched on, a normalised
-			/// source with a one-sided support switched on.
-			bool cutRuleApplies() const;
+			/// cutElement() and classifyElement(): the certificate, and the
+			/// rule when @a rule is not null.
+			CutClass certify( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+			                  CutQuadrature< mfem::real_t > *rule ) const;
 
 			/// The cut source and its Jacobian on one element the certificate
 			/// calls cut; the residual when @a elvect, the gradient when
@@ -3166,6 +3426,18 @@ namespace meq
 			/// setCutPlasmaEdge()'s settings.
 			CutPlasmaEdge const &cutPlasmaEdge() const;
 
+			/**
+			 * THE RESIDUAL'S OWN RULE ON ONE ELEMENT, for a consumer that
+			 * integrates over the plasma (EDGE-NEWTON-PLAN.md section 5.1): true,
+			 * with @a rule the cut rule's inside, outside and surface points in
+			 * reference coordinates, where the cut rule is in force and certifies
+			 * @a element cut at the element potential @a elfun; false otherwise,
+			 * where the consumer's fixed rule and the source's gate agree with
+			 * the certificate. Reentrant; host only, and the cut rule is refused
+			 * under a Device. Valid once the forms are built.
+			 */
+			bool cutRuleAt( int element, mfem::Vector const &elfun, CutQuadrature< mfem::real_t > &rule ) const;
+
 			/// The anisotropy setAnisotropy() gave, or null.
 			Anisotropy const *anisotropy() const;
 
@@ -3776,6 +4048,28 @@ namespace meq
 
 			/// setBorderedPicardTolerance().
 			double borderedPicardTolerance() const;
+
+			/**
+			 * THE LINEARISATION OF EACH STEP OF THE BORDERED LOOP, CHOSEN BY
+			 * @a policy (EDGE-NEWTON-PLAN.md section 3.1; meq::LinearisationPolicy
+			 * says what it may read and what the loop guarantees). Borrowed; it
+			 * must outlive every solve() that runs while it is set. Null -- the
+			 * default -- is the policy setGlobalisation() names: NewtonPolicy
+			 * under Globalisation::None, BorderedPicardThenNewtonPolicy at
+			 * borderedPicardTolerance() under BorderedPicardThenNewton, which is
+			 * exactly the loop either always ran.
+			 *
+			 * The loop is solveWithNormalisation()'s, which every bordered solve
+			 * and every solve on the cut rule runs; an unbordered solve on the
+			 * fixed rule runs MFEM's Newton and reads no policy.
+			 *
+			 * @throws std::logic_error at solve() if a policy is set beside a
+			 *         globalisation other than None.
+			 */
+			void setLinearisationPolicy( LinearisationPolicy *policy );
+
+			/// The linearisation the last step of the bordered loop took.
+			LinearisationChoice const &linearisationChoice() const;
 
 			/// How many of the last bordered solve's iterations ran under
 			/// FieldLinearisation::Picard. Zero for every solve that was not
@@ -6331,6 +6625,9 @@ namespace meq
 				/// thing that distinguishes the two phases -- everything else
 				/// in this record means the same in both.
 				FieldLinearisation linearisation = FieldLinearisation::Newton;
+				/// The meq::LinearisationPolicy's choice for this step, of
+				/// which `linearisation` is the Picard-or-not reading.
+				LinearisationChoice choice;
 				/*
 				 * THE TWO WAYS A TRIAL FAILS, COUNTED SEPARATELY -- freegsnke
 				 * handles them as different events and MEQ used to collapse
@@ -7647,9 +7944,43 @@ namespace meq
 			/// setCutPlasmaEdge(); borrowed by the source integrator.
 			CutPlasmaEdge cutPlasmaEdgeChoice;
 
+			/// setLinearisationPolicy(); borrowed, null for setGlobalisation()'s.
+			LinearisationPolicy *linearisationPolicyValue = nullptr;
+
+			/// The step's linearisation, borrowed by the source integrator.
+			LinearisationChoice linearisationChoiceValue;
+
 			/// The source integrator's refusals of the cut rule, at assembly:
 			/// what setCutPlasmaEdge() could not know when it was called.
 			void checkCutPlasmaEdge() const;
+
+			/**
+			 * THE CUT RULE'S CERTIFICATE OF EVERY ELEMENT AT @a state, into
+			 * @a certificates (inside, outside, cut, as CutClass), and the
+			 * number that differ from what @a certificates held -- the decision
+			 * flips a meq::LinearisationPolicy reads. A host loop on the cut
+			 * path, which is refused under a Device.
+			 * TODO(CE-6): K1's classification kernel.
+			 */
+			int cutCertificates( mfem::Vector const &state, std::vector< signed char > &certificates ) const;
+
+			/// StepRecord's stiffness at @a state: max |dF/dpsi| h_K^2 over the
+			/// plasma, and max |[F]| h_K/|grad psi_h| over the cut elements'
+			/// surface points.
+			void stiffnessShares( mfem::Vector const &state, double &reaction, double &edge ) const;
+
+			/**
+			 * THE CONFINED SOURCE WHOSE PLASMA THE DELIVERED QUANTITIES READ:
+			 * the bordered solve's normalised source, or, on the cut rule, the
+			 * confined source the residual integrates with its labels fixed.
+			 * Null otherwise, where those quantities have always read nothing.
+			 */
+			NormalisedSource const *plasmaSource() const;
+
+			/// Whether this solve integrates the plasma edge on the cut rule,
+			/// and so runs EDGE-NEWTON-PLAN.md section 3's loop
+			/// (solveWithNormalisation()) whatever its borders.
+			bool cutPlasmaEdgeSolve() const;
 
 			/// setBorderedPicardTolerance().
 			double borderedPicardToleranceValue = 1.0e-3;
@@ -7807,10 +8138,33 @@ namespace meq
 			 *
 			 * @return false if @a derivative refused.
 			 */
+			/**
+			 * HOW A CONSUMER OF addSourceColumns() READS AN ELEMENT THE CUT
+			 * RULE CERTIFIES CUT (EDGE-NEWTON-PLAN.md section 5.1: every
+			 * consumer that integrates over the plasma reads the residual's
+			 * rule, or it integrates a different plasma). @a inside at the
+			 * inside rule's points, ungated, as the derivative's signature;
+			 * @a outside at the outside rule's, with no psi, as
+			 * NormalisedSource::fOutsidePlasma(); and with @a edge the edge
+			 * term J^Gamma applied to the direction (count 1, a direction
+			 * given), which the slope of the source carries.
+			 */
+			struct CutReading
+			{
+				std::function<bool( double, double, double, double * )> inside;
+				std::function<bool( double, double, double * )> outside;
+				bool edge = false;
+			};
+
+			/// @param cut  how an element the cut rule certifies cut is read.
+			///             Null where the cut rule is in force is refused: a
+			///             consumer that reads the fixed rule there integrates a
+			///             different plasma from the residual.
 			bool addSourceColumns( mfem::Vector const &state, std::size_t count,
 			                       std::function<bool( double, double, double, double * )> const &derivative,
 			                       std::vector<mfem::Vector *> const &out,
-			                       mfem::Vector const *along = nullptr ) const;
+			                       mfem::Vector const *along = nullptr,
+			                       CutReading const *cut = nullptr ) const;
 
 			/// linearise()'s held state; defined in the .cpp. Shared so the
 			/// incomplete type can sit in the header.
