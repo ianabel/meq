@@ -25,7 +25,7 @@
 //   * THE RULE'S PARAMETERS: each derived as meq::CutPlasmaEdge says when
 //     unset, each read when set, and a value the rule cannot take refused.
 //     Everything above runs at the derived construction (EDGE-NEWTON-PLAN.md
-//     section 4.5), and at it the element check is red in single (M-CE-2c).
+//     section 4.5), and at it the element check is red in single (M-429).
 //   * THE REFUSALS: a Device (CE-6 is the device route), the conductor split,
 //     a normalisation border, a box support, a source that does not admit it.
 
@@ -315,7 +315,7 @@ namespace
 	 * THE JACOBIAN THE NPC NEWTON STEPS WITH. NPC is the only ordering, and its
 	 * Newton runs no element-local non-linear solve; the condensed residual
 	 * R( psihat ) does, and its undamped local Newton two-cycles across a
-	 * classification switch (M-CE-2d), which is a property of that instrument
+	 * classification switch (M-430), which is a property of that instrument
 	 * and not of the operator. So: GradShafranovSolver::evaluateResidual(),
 	 * mfem::DarcyNPCOperator's Mult on the whole state, differenced along d,
 	 * and the Jacobian checked through its own factorisation:
@@ -515,7 +515,7 @@ BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 /// rule's Jacobian is its exact derivative, and the cut rule is held to three
 /// times it at every j. A wrong edge term is far above it. The floor is in
 /// the tangent's norm, the residual's round-off over the step carried through
-/// J^{-1} -- 1.8e-09, 6.0e-09 and 1.3e-08 at k = 1, 2, 3 (M-CE-2c) -- and is
+/// J^{-1} -- 1.8e-09, 6.0e-09 and 1.3e-08 at k = 1, 2, 3 (M-429) -- and is
 /// not compared with the condensed check's residual-norm tolerance.
 ///
 /// THE PRECONDITION, ASSERTED: no element changes its cut within the step,

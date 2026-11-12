@@ -783,7 +783,7 @@ namespace meq
 		/// is resolved to the degree the volume rules integrate (6, 8, 10 at
 		/// k = 1, 2, 3). Fries & Omerovic's equal orders, m = k, leave R5 to
 		/// refine what the interface element does not resolve: 100 to 300
-		/// times the points, and CE-1's element check red (M-CE-2b).
+		/// times the points, and CE-1's element check red (M-428).
 		std::optional< int > interfaceOrder;
 		/// q, the degree the volume rules integrate exactly where the interface
 		/// element is exact (meq::cutGaussPoints()). Derived: the uncut source

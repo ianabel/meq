@@ -20210,7 +20210,7 @@ a level; 28, 58 and 76 at 3, 6 and 9 in single.
 **THE CUT SOURCE'S JACOBIAN IS THE DERIVATIVE OF ITS RESIDUAL AT `j = 0`,
 EDGE TERM INCLUDED, AND THE CHECK SEES THE EDGE TERM.** `CutSourceJacobian`,
 double, `meq::CutRule` at `m = 6`, `p = 8` (the derived construction is
-M-CE-2c's). `NormalisedMHDSource` with `p′ = 0.8 Ψ^j`, `g g′ = 0.5 Ψ^j`,
+M-429's). `NormalisedMHDSource` with `p′ = 0.8 Ψ^j`, `g g′ = 0.5 Ψ^j`,
 `μ₀ = 1`, `ψ_a = 1`, `ψ_b = 0`, confined; the state a tilted, off-centre bump
 whose level `ψ = 0` is a closed curve of radius about 0.3 in the box
 `[0.5, 1.5] × [−0.5, 0.5]`, `n = 8`.
@@ -20291,7 +20291,7 @@ and `theProfileScaleCrossesEachAdaptiveCycle`
 `QDrivenConsistency`'s limited box (`l0-k2` exits 2): they are reproducible
 defects, not draws.
 
-### M-CE-2a
+### M-427
 
 **UPSTREAM'S `mfem::SimplexCutIntegrationRules` DOES NOT PASS CE-0: IT LOSES
 AN ISLAND BESIDE A CUT, ACCEPTS AN ARC OF MORE THAN A SEMICIRCLE OVER ITS
@@ -20399,7 +20399,7 @@ is 100 volume points in 40 µs at `m = 2` and 500 in 126 µs at `m = 10`,
 against `meq::CutRule`'s 1016 to 188 points in 47 to 9.3 µs at `m = 6`, `p =
 8` (M-424).
 
-### M-CE-2b
+### M-428
 
 **`meq::CutRule` AT FRIES & OMEROVIĆ'S EQUAL ORDERS, `m = k`, IS REJECTED: IT
 REACHES THE FLOOR AT 100 TO 300 TIMES M-424'S POINTS, AND CE-1'S ELEMENT CHECK
@@ -20438,7 +20438,7 @@ of 10, six points, reads 3.0e-12 at `j = 2`), and in single R5's `64 ε`. A cut
 element costs 900 to 7069 uncut ones in the source leg in double at
 `k = 2, 3`, `n = 16, 32`.
 
-### M-CE-2c
+### M-429
 
 **CE-1 AT THE DERIVED CONSTRUCTION, `m` = VOLUME DEGREE = `2k + 4`: IN DOUBLE THE
 ELEMENT CHECK AND THE NPC JACOBIAN HOLD AT THE FLOOR AT `k = 1, 2, 3`; IN SINGLE
@@ -20529,7 +20529,7 @@ An unrefined cut child is two sub-elements of `p²` points: 1152, 3200 and
 1016 per cut element; M-425's cut element cost 8 to 28 uncut ones.
 `CutSourceJacobian` takes 31 s in double.
 
-### M-CE-2d
+### M-430
 
 **ACROSS A CLASSIFICATION SWITCH AN UNDAMPED NEWTON TWO-CYCLES WITH AN EXACT
 JACOBIAN; THE RULE SWITCH AT A VERTEX JUMPS BY THE FIXED RULE'S QUADRATURE

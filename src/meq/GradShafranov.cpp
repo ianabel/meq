@@ -905,7 +905,7 @@ namespace
 		 * points -- 1152, 3200 and 7200 at the derived construction at
 		 * k = 1, 2, 3 -- and a plain running sum in real_t gathers round-off as
 		 * their number: in single that is what CE-1's element check read,
-		 * growing with the Gauss count (M-CE-2c). Neumaier's compensated
+		 * growing with the Gauss count (M-429). Neumaier's compensated
 		 * summation keeps a second real_t per entry and reads as a double
 		 * accumulator does, to the printed digit; it is kept rather than a
 		 * double accumulator because CE-6's kernels sum the same way on a

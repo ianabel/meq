@@ -208,7 +208,7 @@ solves that CRAWL*); a single build adds `DriverAcceptance`, whose
 `CutSourceJacobian`'s `theCutElementsJacobianIsTheDerivativeOfItsResidual`
 at `j = 0`, 1.3 to 4.9 times the instrument's floor on the uncut elements,
 flat in the Gauss count and, where the interface is exact, in R5's tolerance
-(→ **[M-CE-2c](MEASUREMENTS.md#m-ce-2c)**, EDGE-NEWTON-PLAN.md CE-1).
+(→ **[M-429](MEASUREMENTS.md#m-429)**, EDGE-NEWTON-PLAN.md CE-1).
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
 it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
 the evaluation's own floor: the map's q is 1.5e-6 from double's.
