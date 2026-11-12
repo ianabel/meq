@@ -225,7 +225,7 @@ Jacobian's: the shape derivative closes the free-edge loops and the card
 moves by the take: `theRetryRungClosesAStalledFirstAttempt` (TCV shaped
 reaching another equilibrium at `MKL_NUM_THREADS=1`) in some, and
 `theDriverRefinesOverAnExteriorCoupling` and
-`theProfileScaleCrossesEachAdaptiveCycle` in others, on `cb96cf3` as well
+`theProfileScaleCrossesEachAdaptiveCycle` in others
 (`TODO`, the single-precision round). `DeviceParity`'s `q-driven` card arm
 converges in 5 outer iterations in each of six single runs under batched
 assembly (→ **[M-408](MEASUREMENTS.md#m-408)**);

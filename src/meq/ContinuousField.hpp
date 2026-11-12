@@ -201,7 +201,7 @@ namespace meq
 	/**
 	 * THE SAME INTERPOLANT OF THE SOLVE'S OWN FIELDS, READ STRAIGHT OFF ITS
 	 * UNKNOWN: WHAT THE LOCATED MAGNETIC AXIS IS A ROOT OF (CLAUDE_HDGGS.md,
-	 * *The located axis is a root of the continuous pair*).
+	 * *The located axis on the continuous pair*).
 	 *
 	 * psi~_h in H1 of degree k+1 from psi_h (L2 of degree k): vertex means of
 	 * psi_h, the P_(k-1) moments of psihat on the interior edges and of psi_h's

@@ -15354,7 +15354,7 @@ namespace
 		 * (meq::StateInterpolant); `axisSearch` is the unknown's flux and
 		 * potential blocks with -q~_h copied element-wise into the first, so
 		 * both search routes read it exactly as they read an iterate.
-		 * CLAUDE_HDGGS.md, *The located axis is a root of the continuous pair*.
+		 * CLAUDE_HDGGS.md, *The located axis on the continuous pair*.
 		 */
 		mfem::Vector axisContinuous;
 		mfem::Vector axisSearch;

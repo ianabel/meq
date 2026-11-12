@@ -199,8 +199,9 @@ answer whose axis is not a prescribed point, with conductors excluded.
 **What is still open** is everything that decides WHICH equilibrium a
 free-boundary solve reports: a guess that is not already the answer does not
 reach it (a cold bump wanders for 200 iterations), and the toy fixture of *The
-plasma current is a border unknown* finds a wall-hugging annulus at every coil
-current tried.
+plasma current is a border unknown* finds a wall-hugging annulus wherever it
+converges: at all four coil currents tried at limiter 0.80, and at two of the
+four at limiter 0.90, where the other two fail.
 
 The pieces underneath:
 

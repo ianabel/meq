@@ -34,7 +34,7 @@ wrapper's own flag stays false, `plasmaComponentWanted()` reads false, and
 flux region, 44% of the candidates, carrying a current channel nobody asked
 for, and a bootstrap solve that fails for reasons that look like the solver's.
 `src/meq/Run.cpp` does it in the right order. See `CLAUDE_FB.md`,
-*`setPlasmaSupport()` only reaches the fill if it is called on the wrapper*, and
+*XP-1: the plasma support is a connected component*, and
 → **[M-82](MEASUREMENTS.md#m-82)**.
 
 **THE PART WORTH GENERALISING IS HOW IT HIDES.** An experiment that changes one
