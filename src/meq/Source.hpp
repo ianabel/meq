@@ -378,14 +378,17 @@ namespace meq
 			 * ON there. A diverted run would converge and would describe a
 			 * machine with a second current channel under the divertor.
 			 *
-			 * **A PRECONDITION, MEASURED RATHER THAN ASSUMED.** The profiles
-			 * must vanish at the plasma edge -- `p'( 0 ) = 0` -- or Newton does
-			 * not converge at all. With `p'( 0 ) != 0` the source JUMPS across
-			 * the edge, so the assembled residual is discontinuous in the
-			 * unknowns and there is no Jacobian to iterate with: measured, it
-			 * fails at every degree and every mesh, from the exact solution, and
-			 * under PicardThenNewton. See CLAUDE_FB.md's *At j = 0 the question
-			 * does not arise*.
+			 * **A PRECONDITION ON THE FIXED RULE, MEASURED RATHER THAN
+			 * ASSUMED.** The profiles must vanish at the plasma edge --
+			 * `p'( 0 ) = 0` -- or Newton does not converge at all. With
+			 * `p'( 0 ) != 0` the source JUMPS across the edge, so the assembled
+			 * residual is discontinuous in the unknowns and there is no Jacobian
+			 * to iterate with: measured, it fails at every degree and every
+			 * mesh, from the exact solution, and under PicardThenNewton. The
+			 * exact cut rule (GradShafranovSolver::setCutPlasmaEdge(), library
+			 * only until EDGE-NEWTON-PLAN.md CE-5) integrates the jump and
+			 * carries its derivative, and solves it. See CLAUDE_FB.md's *At
+			 * j = 0 the question does not arise*.
 			 */
 			/// **VIRTUAL, AND THAT IS NOT DECORATION.** A source that WRAPS
 			/// another -- meq::CoilAugmentedNormalisedSource is the one in

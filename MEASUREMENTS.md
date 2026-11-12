@@ -20485,9 +20485,9 @@ plain sum at `j = 1` read 4.9e-05 to 1.6e-04, the compensated sum 3.4e-06 to
 **What remains at `j = 0` in single does not move with the Gauss count**, and
 at `k = 1`, where the level set is linear and the interface element exact,
 not with R5's tolerance either: 6.5e-05 at the derived tolerance, at 1e-4 and
-with R5 off. It is 1.3 to 4.9 times the floor. The interface's position is
-found in single, and at `j = 0` the residual's derivative is the edge term
-alone. An interface element of order 16 at equally spaced nodes is
+with R5 off. It is 1.3 to 4.9 times the floor, and it is the difference's
+truncation at single's step, which double reads alike (M-431). An
+interface element of order 16 at equally spaced nodes is
 ill-conditioned in single: 4.7e-04 at `k = 1` with R5 off, and 11.6 and 14 at
 `k = 1, 2` at the derived tolerance. The derived `m` reaches 16 at `k = 6`.
 
@@ -20532,9 +20532,8 @@ An unrefined cut child is two sub-elements of `p²` points: 1152, 3200 and
 ### M-430
 
 **ACROSS A CLASSIFICATION SWITCH AN UNDAMPED NEWTON TWO-CYCLES WITH AN EXACT
-JACOBIAN; THE RULE SWITCH AT A VERTEX JUMPS BY THE FIXED RULE'S QUADRATURE
-ERROR; AND THE RETAINED LINEARISATION'S REFINEMENT READS THE FIXED RULE.**
-Three findings of CE-1 at the derived construction, double.
+JACOBIAN, AND THE RULE SWITCH AT A VERTEX JUMPS BY THE FIXED RULE'S
+QUADRATURE ERROR.** Two findings of CE-1 at the derived construction, double.
 
 *The two-cycle.* The condensed residual `R( ψ̂ )` (`reducedOperator()`, the
 one path that runs element-local non-linear solves; NPC runs none) at
@@ -20581,8 +20580,217 @@ reads, the two rules' errors 1.5e-07 to 2.2e-06. On the condensed check at
 1e-4, 3.7e-11 at 1e-3) where an element with a vertex 1.3e-04 from `ψ_b`
 changes its cut within the step.
 
-*The retained linearisation.* `solveTangent()` refines against
-`applyRetainedJacobian()`, whose source slope is `sourceTerm()`'s plasma loop
-on the fixed rule. With the cut rule on, at `k = 2`, `j = 1`, the refined
-tangent misses `−d` by 5.5e-02 at every step (1e-4, 1e-5, 1e-6), where the
-factorisation alone reads the fixed rule's floor.
+
+### M-431
+
+**CE-1'S SINGLE-PRECISION ELEMENT CHECK AT `j = 0` READS THE RICHARDSON
+DIFFERENCE'S TRUNCATION AT SINGLE'S STEP, NOT THE INTERFACE'S POSITION.**
+`CutSourceJacobian`'s `theCutElementsJacobianIsTheDerivativeOfItsResidual`
+on M-429's fixture, `n = 8`, worst over the cut elements and three
+directions, relative to `‖J‖_F`; the floor the fixed rule's on the uncut
+elements at the same step, `j = 1, 2`. Single's step is 9.3e-03
+(`ε^{1/4}/2`).
+
+Double, at single's steps (`j = 0`):
+
+| step | `k = 1` | 2 | 3 |
+|---|---|---|---|
+| 1e-4 (double's) | 1.4e-12 | 9.3e-12 | 8.4e-11 |
+| 4.6e-3 | 4.0e-06 | 3.2e-06 | 2.0e-06 |
+| 9.3e-3 | 6.9e-05 | 5.4e-05 | 3.6e-05 |
+
+Seventeen times per doubling of the step: `step⁴`, the Richardson
+combination's remainder. The cut element's `j = 0` residual moves with its
+edge, so its higher derivatives along `u` are large; an uncut element's are
+not.
+
+Single, `j = 0`, against the floor, by step, the rule's geometry in `real_t`
+(as shipped) or built in double from the same `real_t` state and rounded
+once (lattice values, Bernstein form, crossings, interface nodes, maps):
+
+| step | geometry | `k = 1` | floor | `k = 2` | floor | `k = 3` | floor |
+|---|---|---|---|---|---|---|---|
+| 2.3e-3 | `real_t` | 3.0e-05 | 6.3e-05 | 1.2e-04 | 8.3e-05 | 1.6e-04 | 1.6e-04 |
+| 2.3e-3 | double | 3.0e-05 | | 6.4e-05 | | 1.4e-04 | |
+| 4.6e-3 | `real_t` | 2.0e-05 | 2.7e-05 | 7.3e-05 | 3.5e-05 | 8.6e-05 | 7.9e-05 |
+| 4.6e-3 | double | 1.2e-05 | | 3.5e-05 | | 6.1e-05 | |
+| 9.3e-3 | `real_t` | 6.5e-05 | 1.3e-05 | 5.8e-05 | 1.8e-05 | 4.6e-05 | 3.5e-05 |
+| 9.3e-3 | double | 6.8e-05 | | 5.5e-05 | | 4.6e-05 | |
+| 1.9e-2 | `real_t` | 1.2e-03 | 7.6e-06 | 9.6e-04 | 1.1e-05 | 7.1e-04 | 1.5e-05 |
+
+The Bernstein coefficients alone in double read as `real_t` does. The
+surface points of the `real_t` rule lie 2.1e-07, 3.8e-07 and 1.4e-06 (3 to
+23 ulps, reference length) from the double construction's at `k = 1, 2, 3`,
+and move the element residual by 1.1e-07, 3.2e-07 and 4.1e-07 of `‖J‖_F`;
+over the step that predicts 1.2e-05, 3.5e-05 and 4.4e-05 at 9.3e-3, at or
+under the floor there, and is the excess at 4.6e-3. A two-level Richardson
+(`step⁶`) at 9.3e-3 reads 6.6e-06 to 1.0e-05 in double, and in single
+9.0e-06, 3.4e-05 and 4.6e-05 against floors of 1.9e-05, 2.1e-05 and
+2.8e-05. No single step passes with the `real_t` geometry; half the step
+with the geometry in double passes at every `k`.
+
+The bound the check holds single to, by the user's decision: the larger of
+the uncut floor and the difference's truncation on the cut elements,
+`(16/15) ‖R( h ) − R( h/2 )‖/‖J‖_F` with `R` the Richardson combination,
+measured in the same run (shipped step, `real_t` geometry):
+
+| `k` | `j = 0` worst | truncation | uncut floor | edge term off |
+|---|---|---|---|---|
+| 1 | 6.5e-05 | 7.0e-05 | 1.3e-05 | 0.95 |
+| 2 | 5.8e-05 | 6.6e-05 | 1.8e-05 | 0.81 |
+| 3 | 4.6e-05 | 1.1e-04 | 3.5e-05 | 0.61 |
+
+At `k = 3` the estimate carries the half step's round-off as well as the
+remainder; at `k = 1` the reading is 0.92 of it. At `j ≥ 1` the truncation
+reads 1.1e-05 to 1.6e-05 and the uncut floor binds but at `k = 1`.
+
+### M-432
+
+**MovingPlasmaEdge AT `j = 0` AND ITS DEFAULT AMPLITUDE IS NEAR A FOLD OF ITS
+OWN LINEARISATION; AT AMPLITUDE 1 IT IS NOT.** The fixture's reaction inside
+the plasma is `∂F/∂ψ = c( 8 − 2Δ*φ )`, 64 at `c = 4`, on a disc whose first
+Dirichlet eigenvalue is about 105. `linearisedInverseNorm()` (60 steps of
+inverse iteration) at the exact solution, `k = 2`, `n = 8`, `j = 0`:
+
+| `c` | fixed rule | cut rule |
+|---|---|---|
+| 4 | 6.1e+01 | 1.3e+03 |
+| 2 | 1.6e+02 | 1.6e+02 |
+| 1 | 8.0e+01 | 8.0e+01 |
+
+At `c = 4` on the cut rule, `k = 1`, `n = 8` to 32 and `k = 2`, `n = 8`
+stall cold and from the exact solution, the Armijo damping falling to 5e-04:
+at a stalled iterate (`k = 1`, `n = 16`) the residual is 6.2e-04 and the
+Newton direction 5 to 20 in norm, smooth and spread over the whole box, and
+`R( x + εd )` departs from `( 1 − ε )R` by 220 `ε²‖R‖`, the curvature of a
+near-singular direction and not a Jacobian error (its linearisation error
+falls as `ε`). At `c = 1` every case converges in 3 to 5 full steps.
+
+### M-433
+
+**ON THE CUT RULE NEWTON SOLVES A MOVING EDGE AT `j = 0`, COLD AND FROM THE
+EXACT SOLUTION, IN COUNTS FLAT IN `n`, AND ITS ORDER IS 2 AT `j = 0` AND
+`j = 1`.** `PlasmaEdgeConvergence`, double, `MovingPlasmaEdge` (amplitude 1
+at `j = 0`, M-432; 4 at `j ≥ 1`) through `CutEdgeSource`, the labels fixed
+at `ψ_ax = 1`, `ψ_b = 0`, so the loop (`solveWithNormalisation()`) carries no
+border; every derived `meq::CutPlasmaEdge` parameter.
+
+Newton steps, cold / from the exact solution, against `n`:
+
+| `j` | `k` | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|
+| 0 | 1 | 5 / 4 | 4 / 3 | 4 / 3 | 4 / 3 |
+| 0 | 2 | 4 / 3 | 4 / 3 | 4 / 3 | 4 / 3 |
+| 0 | 3 | 4 / 3 | 4 / 3 | 4 / 3 | 4 / 3 |
+| 1 | 1 | 4 | 4 | 3 | 3 |
+| 1 | 2, 3 | 4 | 3 | 3 | 3 |
+| 2 | 1, 2, 3 | 3 | 3 | 3 | 3 |
+
+Every step full (no crawl), and the two starts reach one discrete solution.
+At `j = 0`, `k = 1`, `n = 16`: cold, from the exact solution and under
+`Globalisation::BorderedPicardThenNewton`, 4, 3 and 5 steps on the cut rule;
+the fixed rule fails all three in 30 (and at `k = 1, 2`, `n = 8` to 32 except
+`k = 2`, `n = 8`).
+
+The order, from the converged discrete solution perturbed by `ε` along a
+fixed direction (flux and potential blocks) and one step taken, `n = 16`;
+`e₁/e₀²`, `ε` = 1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5:
+
+| rule | `j` | `k` | `e₁/e₀²` |
+|---|---|---|---|
+| cut | 0 | 1 | 0.674, 0.684, 0.718, 0.699, 0.694, 0.693, 0.692 |
+| cut | 0 | 2 | 1.24, 1.27, 1.36, 1.35, 1.35, 1.35, 1.34 |
+| cut | 0 | 3 | 0.847, 1.12, 1.19, 1.15, 1.13, 1.13, 1.13 |
+| cut | 1 | 1 | 0.0728, 0.0740, 0.0736, 0.0736, 0.0736, 0.0736, 0.0736 |
+| cut | 1 | 2 | 0.117, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125 |
+| cut | 1 | 3 | 0.0807, 0.0826, 0.0829, 0.0830, 0.0830, 0.0830, 0.0830 |
+| fixed | 1 | 1 | 0.0749, 0.0761, 0.130, 0.141, 0.234, 0.0741, 0.0741 |
+| fixed | 1 | 2 | 0.120, 0.145, 0.173, 0.161, 1.02, 0.116, 0.116 |
+| fixed | 1 | 3 | 0.0825, 0.0887, 0.123, 0.227, 0.0778, 0.0778, 0.0778 |
+
+On the cut rule the pair orders are 2.00 ± 0.06 from 3e-3 down (1.77 at
+`k = 3` between 1e-2 and 3e-3, and 1.0 to 1.25 between 3e-2 and 1e-2 at
+`j = 0`); on the fixed rule at `j = 1` they range over 0.32 to 3.80. A cold
+history's orders, 1.2 to 1.8 on either rule at `j = 1`, read its first steps
+outside the quadratic regime and its last at round-off. In single the
+residual's floor, a hundred `ε` of the cold merit (3e-06), is above every
+`e₁` but the largest perturbation's, so the sweep is read in double only.
+
+### M-434
+
+**ON THE CUT RULE `q_h` REACHES ITS BOUND AND `ψ*` THE BEST APPROXIMATION'S
+`j+2.5` AT `j ≥ 1`; `ψ_h` STAYS AT `j+1.5`, AND AT `j = 0` `ψ*` FALLS
+SHORT.** `PlasmaEdgeConvergence`, M-433's solves, cold, errors measured on
+`meq::CutRule`'s rule for the exact circle (a fixed Gauss rule reads the same
+to three figures); rates over `n = 8` to 64, the sequence and its worst
+neighbouring pair; the fixed rule's sequence beside it at `j ≥ 1`:
+
+| `j` | `k` | `q_h` | worst | target | `ψ*` | worst | target | `ψ_h` | worst | `min( k+1, j+2.5 )` | fixed rule `ψ_h`, `q_h`, `ψ*` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 1 | 1.850 | 1.766 | 1.5 | 2.652 | 0.572 | 2.5 | 1.949 | 1.910 | 2.0 | does not converge |
+| 0 | 2 | 1.507 | 1.423 | 1.5 | **1.514** | −0.021 | 2.5 | **1.499** | 1.439 | 2.5 | |
+| 0 | 3 | 1.517 | 1.382 | 1.5 | **2.150** | 2.041 | 2.5 | **1.501** | 1.427 | 2.5 | |
+| 1 | 1 | 1.989 | 1.982 | 2.0 | 2.950 | 2.891 | 3.0 | 1.999 | 1.996 | 2.0 | 1.999, 1.989, 2.946 |
+| 1 | 2 | 2.611 | 2.488 | 2.5 | 3.492 | 3.452 | 3.5 | **2.746** | 2.647 | 3.0 | 2.747, 2.606, 2.768 |
+| 1 | 3 | 2.544 | 2.371 | 2.5 | 3.554 | 3.361 | 3.5 | **2.550** | 2.426 | 3.5 | 2.559, 2.537, 2.655 |
+| 2 | 1 | 1.989 | 1.980 | 2.0 | 2.972 | 2.956 | 3.0 | 1.999 | 1.996 | 2.0 | 1.999, 1.989, 2.972 |
+| 2 | 2 | 2.988 | 2.973 | 3.0 | 4.008 | 4.006 | 4.0 | 2.991 | 2.979 | 3.0 | 2.991, 2.988, 4.008 |
+| 2 | 3 | 3.790 | 3.677 | 3.5 | 4.601 | 4.456 | 4.5 | 3.891 | 3.832 | 4.0 | 3.890, 3.790, 3.971 |
+
+The exact rule leaves `ψ_h` where the fixed rule has it, to the second
+figure, and moves `ψ*` from `j+2` to `j+2.5` at `j ≥ 1`. At `j = 0`,
+`k = 2`, `ψ*` reads 7.86e-06, 1.22e-06, 3.33e-07 and 3.38e-07 at
+`n = 8` to 64.
+
+### M-435
+
+**EVERY PLASMA CONSUMER OF EDGE-NEWTON-PLAN.md SECTION 5.1 THAT A CUT-RULE
+SOLVE REACHES READS ITS RULE.** `PlasmaEdgeConvergence`'s
+`everyPlasmaConsumerReadsTheCutRule`, double, `NormalisedMHDSource` with
+constant `p′ = 0.8`, `g g′ = 0.5`, `μ₀ = 1`, `ψ_ax = 1`, `ψ_b = 0`, on the
+circle's own level set `a² − |x − c|²` (`a = 0.23456789`, `c = ( 1, 0 )`) at
+`k = 2`, which `ψ_h` represents exactly; relative errors from the closed
+forms, cut rule (the source's fixed rule and gate):
+
+| `n` | delivered current | plasma area (element regions) | `η₁` (against a rule exact for the circle) |
+|---|---|---|---|
+| 8 | 2.3e-15 (8.3e-03) | 1.1e-15 (8.2e-03) | 7.1e-16 (4.2e-03) |
+| 16 | 7.4e-16 (2.9e-03) | 4.8e-16 (2.9e-03) | 2.1e-15 (1.5e-03) |
+
+The retained linearisation (`CutSourceJacobian`'s assembled check, M-429's
+fixture): the tangent refined against `applyRetainedJacobian()` misses the
+direction by 2.6e-09, 6.0e-09 and 1.3e-08 at `k = 1, 2, 3` and `j = 0` (1.8e-09,
+6.0e-09 and 1.3e-08 at `j = 1, 2`), the factorisation's own floor.
+
+### M-436
+
+**`ψ*` AT `j = 0` ON THE CUT RULE IS SHORT OF `j+2.5` IN THE UNCUT INTERIOR,
+WHERE ITS ERROR IS `ψ_h`'s ELEMENT-MEAN ERROR; THE RECONSTRUCTION, THE RULE
+AND THE GEOMETRY ARE NOT THE CAUSE.** M-434's `j = 0` solves, cold, double;
+L2 errors on a rule exact for the circle, split into the elements the circle
+cuts, their face neighbours, and the rest. `k = 2`:
+
+| `n` | cut | `ψ*` cut | `ψ*` neighbours | `ψ*` rest | `ψ_h` mean error, rest | `∮ ( ψ_h − ψ ) ds` |
+|---|---|---|---|---|---|---|
+| 8 | 26 | 7.43e-06 | 2.10e-06 | 1.49e-06 | 1.29e-06 | −1.05e-04 |
+| 16 | 54 | 1.12e-06 | 3.26e-07 | 3.70e-07 | 3.56e-07 | −3.40e-05 |
+| 32 | 110 | 2.36e-07 | 1.26e-07 | 1.98e-07 | 1.96e-07 | −8.68e-06 |
+| 48 | 162 | 1.25e-07 | 9.83e-08 | 2.71e-07 | 2.71e-07 | −1.36e-06 |
+| 64 | 214 | 9.42e-08 | 8.55e-08 | 3.13e-07 | 3.13e-07 | −5.78e-06 |
+| 96 | 322 | 4.23e-08 | 3.95e-08 | 1.73e-07 | 1.73e-07 | −2.69e-06 |
+| 128 | 434 | 1.03e-08 | 8.16e-09 | 2.69e-08 | 2.69e-08 | −4.75e-07 |
+
+At `k = 3` the rest reads 1.20e-07, 4.08e-07, 3.08e-08, 2.54e-08 and
+2.46e-08 at `n` = 32, 48, 64, 96, 128, beside an edge integral of −1.79e-06,
+−6.04e-06, −8.33e-07, −5.53e-07 and −4.85e-07; at `k = 1`, 5.25e-06, 6.08e-07,
+3.01e-07, 1.87e-07 and 1.72e-07 beside −1.05e-04, −2.21e-05, −1.32e-05,
+−5.59e-06 and −2.32e-06. Over `n = 8` to 128 `ψ*` reads about 2.1, 2.0 and
+1.8 at `k = 1, 2, 3`.
+
+`ψ*` with the edge term's `θ_Γ = 0`, post-processed at the converged state,
+is `ψ*` with `θ_Γ = 1` to the bit at every `k` and `n`: MFEM's per-element
+reconstruction takes from the non-linear potential form only its convection
+integrators, and its load from the total flux, so it reads no source. The
+mesh vertex nearest the circle lies 1.6e-02, 4.0e-03, 2.6e-03, 1.0e-04,
+3.0e-04, 1.0e-04 and 1.1e-04 from it at `n` = 8 to 128 (0.16 h to 0.006 h, the closest at `n = 48`),
+and the cut-element count follows `3.4 n`.

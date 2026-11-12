@@ -194,7 +194,11 @@ kernels. A change to a device route is checked in both.
 every solver test already threads its assembly → **[M-14](MEASUREMENTS.md#m-14)**.
 **`OMP_NUM_THREADS` is deliberately not pinned in `tests/CMakeLists.txt`**, so a
 plain `ctest` exercises threaded assembly as it ships. The reds are
-`PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands,
+`PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands
+(PE-0's `theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder`) and on the exact cut
+rule's `ψ*`, short of `j+2.5` at `j = 0`
+(`theCutRuleConvergesAtTheBestApproximationsRate`;
+→ **[M-434](MEASUREMENTS.md#m-434)**, EDGE-NEWTON-PLAN.md §0),
 `AnisotropicMirror`'s
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
@@ -204,11 +208,7 @@ even, read as a tail order of 6.84 once the adaptive axis row lands its last
 step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
 solves that CRAWL*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
-(→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
-`CutSourceJacobian`'s `theCutElementsJacobianIsTheDerivativeOfItsResidual`
-at `j = 0`, 1.3 to 4.9 times the instrument's floor on the uncut elements,
-flat in the Gauss count and, where the interface is exact, in R5's tolerance
-(→ **[M-429](MEASUREMENTS.md#m-429)**, EDGE-NEWTON-PLAN.md CE-1).
+(→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
 it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
 the evaluation's own floor: the map's q is 1.5e-6 from double's.

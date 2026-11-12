@@ -30,13 +30,17 @@
  * it is a MODELLING choice rather than a numerical one. FreeGS's own
  * ( 1 - Psi_n^alpha )^beta gives j = beta and defaults to beta = 1.
  *
- * WHY NO CUT QUADRATURE IS BUILT. It would move psi* from j+2 to at most
- * j+2.5, and k+2 needs k+2 <= j+2.5, i.e. k <= j for integer k and j -- which
- * is the SAME threshold the plain rule already meets. Step 3 shows a plain
- * Gauss rule reaches the j+2.5 ceiling on its own once the order is raised. So
- * an exact cut rule buys nothing here, and refs/CutElementQuadratureSurvey.pdf
- * records that MFEM's two cut backends are quadrilateral-only besides, where
- * MEQ's meshes are triangles.
+ * WHAT AN EXACT CUT RULE BUYS, AND WHAT IT DOES NOT. For the order, nothing
+ * the threshold can see: it moves psi* from j+2 to at most j+2.5, and k+2
+ * needs k+2 <= j+2.5, i.e. k <= j for integer k and j -- the SAME threshold
+ * the plain rule already meets, which step 3 shows reaching the j+2.5 ceiling
+ * once the order is raised. What it buys is j = 0: the residual becomes a
+ * smooth function of the edge, and its Jacobian carries the edge's domain
+ * derivative. That is meq::CutRule on the serial route
+ * (GradShafranovSolver::setCutPlasmaEdge(), EDGE-NEWTON-PLAN.md), and the
+ * cases from theMovingEdgeCostsTheRateNothingAndTheCutRuleSolvesJZero on are
+ * its CE-2 acceptance: j = 0 solved, Newton quadratic, the rates against the
+ * best approximation, and the plasma's other consumers on the same rule.
  *
  * THE RATES ARE READ ACROSS THE WHOLE SEQUENCE AND NOT PAIR BY PAIR, for the
  * reason ExtensionConvergence.cpp already records: which elements the edge cuts
@@ -52,14 +56,22 @@
 #include <cmath>
 #include <functional>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
+#include <string>
 #include <vector>
+#include <memory>
+#include <utility>
+#include <limits>
 
 #include "mfem.hpp"
 
 #include "meq/Estimator.hpp"
+#include "meq/Materials.hpp"
+#include "meq/Profiles.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Source.hpp"
+#include "meq/CutRule.hpp"
 #include "meq/LevelSet.hpp"
 
 #include "analytic/PlasmaEdge.hpp"
@@ -98,6 +110,279 @@ namespace
 		private:
 			Equilibrium eq;
 	};
+
+	/**
+	 * MovingPlasmaEdge AS A CONFINED meq::NormalisedSource, which is what the
+	 * exact cut rule reads (GradShafranovSolver::setCutPlasmaEdge()). The
+	 * normalisation is fixed at psi_ax = 1, psi_b = 0, so the support is
+	 * { psi > 0 }, the fixture's own; nothing here is a border. f() and
+	 * dFdPsi() are the fixture's, gated by the source's own support test, so
+	 * with the cut rule off this is EdgeSource< MovingPlasmaEdge > to the bit.
+	 */
+	class CutEdgeSource : public meq::NormalisedSource
+	{
+		public:
+			explicit CutEdgeSource( MovingPlasmaEdge const &eqIn ) : eq( eqIn )
+			{
+				setPlasmaSupport( true );
+			}
+			double f( double radius, double z, double psi ) const override
+			{
+				return insidePlasma( radius, z, psi ) ? eq.inside( radius, z, psi ) : eq.outside( radius );
+			}
+			double dFdPsi( double radius, double z, double psi ) const override
+			{
+				return insidePlasma( radius, z, psi ) ? eq.insideSlope( radius, z, psi ) : 0.0;
+			}
+			double fOutsidePlasma( double radius, double ) const override
+			{
+				return eq.outside( radius );
+			}
+			bool admitsCutEdge() const override
+			{
+				return true;
+			}
+			double fInsidePlasma( double radius, double z, double psi ) const override
+			{
+				return eq.inside( radius, z, psi );
+			}
+			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override
+			{
+				return eq.insideSlope( radius, z, psi );
+			}
+			void setNormalisation( double psiAxis, double psiBoundary ) override
+			{
+				axis = psiAxis;
+				boundary = psiBoundary;
+			}
+			using meq::NormalisedSource::setNormalisation;
+			double normalisation() const override
+			{
+				return axis;
+			}
+			double boundaryNormalisation() const override
+			{
+				return boundary;
+			}
+		private:
+			MovingPlasmaEdge eq;
+			double axis = 1.0;
+			double boundary = 0.0;
+	};
+
+	/**
+	 * L2 ERRORS ON A RULE EXACT FOR THE FIXTURE'S OWN EDGE. An error norm
+	 * taken on a fixed Gauss rule integrates ( psi - psi_h )^2 across the
+	 * edge's kink, and at j = 0, where psi carries | d |^2, that quadrature
+	 * error is the size of the error itself from about h^1.5 (the reason
+	 * theCutCapsTheOrderBeforeAnyMethodIsChosen takes a composite rule on its
+	 * cut elements). Here every element is integrated on meq::CutRule's rule
+	 * for the circle phi = 0 -- a quadratic, the rule's own input at degree
+	 * 2 -- so each side's integrand is smooth and the norm is the error's.
+	 */
+	struct Errors
+	{
+		double psi = 0.0, flux = 0.0, star = 0.0;
+	};
+
+	Errors exactErrors( meq::GradShafranovSolver const &solver, MovingPlasmaEdge const &eq )
+	{
+		mfem::GridFunction const &psi = solver.potential();
+		mfem::GridFunction const &flux = solver.flux();
+		mfem::GridFunction const &star = solver.postProcessedPotential();
+		mfem::Mesh &mesh = *psi.FESpace()->GetMesh();
+		meq::CutRule< double > const rule( 2 );
+		std::vector< double > values( static_cast< std::size_t >( rule.coefficientCount() ) );
+		std::vector< double > coefficients( values.size() );
+		Errors squared;
+		mfem::Vector point, q;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::IntegrationPoint ip;
+			for ( int i = 0; i < rule.coefficientCount(); ++i )
+			{
+				double x = 0.0, y = 0.0;
+				rule.latticePoint( i, x, y );
+				ip.Set2( x, y );
+				tr.Transform( ip, point );
+				values[ static_cast< std::size_t >( i ) ] = eq.levelSet( point( 0 ), point( 1 ) );
+			}
+			rule.bernsteinFromLattice( values.data(), coefficients.data() );
+			meq::CutQuadrature< double > cut;
+			rule.build( coefficients.data(), cut );
+			for ( auto const *side : { &cut.inside, &cut.outside } )
+				for ( auto const &p : *side )
+				{
+					ip.Set2( p.x, p.y );
+					tr.SetIntPoint( &ip );
+					tr.Transform( ip, point );
+					double const w = p.weight*tr.Weight();
+					double const exact = eq.psi( point( 0 ), point( 1 ) );
+					double const dPsi = exact - psi.GetValue( tr, ip );
+					double const dStar = exact - star.GetValue( tr, ip );
+					double qR = 0.0, qZ = 0.0;
+					eq.flux( point( 0 ), point( 1 ), qR, qZ );
+					flux.GetVectorValue( tr, ip, q );
+					squared.psi += w*dPsi*dPsi;
+					squared.star += w*dStar*dStar;
+					squared.flux += w*( ( qR - q( 0 ) )*( qR - q( 0 ) ) + ( qZ - q( 1 ) )*( qZ - q( 1 ) ) );
+				}
+		}
+		return Errors{ std::sqrt( squared.psi ), std::sqrt( squared.flux ), std::sqrt( squared.star ) };
+	}
+
+
+	/**
+	 * THE CUT RULE'S STUDY OF MovingPlasmaEdge, EDGE-NEWTON-PLAN.md CE-2.
+	 * cutFixture() is the fixture at each rung: amplitude 4 at j >= 1, as
+	 * every other case here, and 1 at j = 0, where 4 puts the exact
+	 * linearisation near a fold (theMovingEdgeCostsTheRateNothingAndTheCutRuleSolvesJZero).
+	 */
+	MovingPlasmaEdge cutFixture( int j )
+	{
+		double const amplitude = j == 0 ? 1.0 : 4.0;
+		return MovingPlasmaEdge( j, 1.0, 0.0, 0.23456789, amplitude );
+	}
+
+	std::vector< int > const cutMeshes = { 8, 16, 32, 64 };
+
+	struct CutRun
+	{
+		bool converged = false;
+		int newton = 0;
+		int longestCrawl = 0;
+		Errors errors;
+		std::string failure;
+	};
+
+	/// One solve of @a eq at degree @a k on the n x n box, the support read
+	/// off psi_h; on the cut rule unless @a cut is false; from the exact
+	/// solution or cold; under the bordered Picard's policy where @a ladder.
+	CutRun cutSolve( MovingPlasmaEdge const &eq, int k, int n, bool exactStart, bool cut = true,
+	                 bool ladder = false )
+	{
+		mfem::Mesh mesh = makeMesh( n );
+		CutEdgeSource source( eq );
+		mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+		meq::GradShafranovSolver solver( mesh, k );
+		solver.setSource( source );
+		solver.setBoundaryData( psiCoeff );
+		solver.setCutPlasmaEdge( cut );
+		if ( exactStart )
+			solver.setInitialGuess( psiCoeff );
+		if ( ladder )
+			solver.setGlobalisation( cut ? meq::GradShafranovSolver::Globalisation::BorderedPicardThenNewton
+			                             : meq::GradShafranovSolver::Globalisation::PicardThenNewton );
+		CutRun run;
+		try
+		{
+			solver.solve();
+			run.converged = true;
+		}
+		catch ( std::exception const &failed )
+		{
+			run.failure = failed.what();
+		}
+		run.newton = solver.newtonIterations();
+		run.longestCrawl = solver.longestCrawl();
+		if ( run.converged )
+		{
+			solver.postProcess();
+			run.errors = exactErrors( solver, eq );
+		}
+		return run;
+	}
+
+	/// The cold study at ( j, k ) over cutMeshes, solved once per process and
+	/// shared by the cases that read it.
+	std::vector< CutRun > const &cutStudy( int j, int k )
+	{
+		static std::map< std::pair< int, int >, std::vector< CutRun > > studies;
+		auto const key = std::make_pair( j, k );
+		auto found = studies.find( key );
+		if ( found == studies.end() )
+		{
+			std::vector< CutRun > runs;
+			for ( int n : cutMeshes )
+				runs.push_back( cutSolve( cutFixture( j ), k, n, false ) );
+			found = studies.emplace( key, std::move( runs ) ).first;
+		}
+		return found->second;
+	}
+
+	/// A sequence rate and its worst neighbouring pair, cutMeshes being dyadic.
+	struct Rates
+	{
+		double sequence = 0.0;
+		double worstPair = 0.0;
+	};
+
+	Rates ratesOf( std::vector< CutRun > const &runs, double Errors::*field )
+	{
+		Rates rates;
+		rates.sequence = std::log( runs.front().errors.*field/( runs.back().errors.*field ) )
+		                 /std::log( static_cast< double >( cutMeshes.back() )/cutMeshes.front() );
+		rates.worstPair = std::numeric_limits< double >::infinity();
+		for ( std::size_t i = 1; i < runs.size(); ++i )
+			rates.worstPair = std::min( rates.worstPair,
+			                            std::log2( runs[ i - 1 ].errors.*field/( runs[ i ].errors.*field ) ) );
+		return rates;
+	}
+
+	/**
+	 * THE ESTIMATOR'S eta_1, sum over elements of h_K^2 int_K ( F/R + div q_h )^2,
+	 * on a rule exact for the circle of radius @a radius about ( @a centreR, 0 ):
+	 * meq::CutRule on the circle's own level set, as exactErrors() takes it, F
+	 * the source's inside value inside and its outside value outside.
+	 */
+	double exactDivergenceTerm( meq::GradShafranovSolver &solver, meq::NormalisedSource const &source,
+	                            double centreR, double radius )
+	{
+		mfem::GridFunction const &flux = solver.flux();
+		mfem::GridFunction const &psi = solver.potential();
+		mfem::Mesh &mesh = *psi.FESpace()->GetMesh();
+		meq::CutRule< double > const rule( 2 );
+		std::vector< double > values( static_cast< std::size_t >( rule.coefficientCount() ) );
+		std::vector< double > coefficients( values.size() );
+		double total = 0.0;
+		mfem::Vector point;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::IntegrationPoint ip;
+			for ( int i = 0; i < rule.coefficientCount(); ++i )
+			{
+				double x = 0.0, y = 0.0;
+				rule.latticePoint( i, x, y );
+				ip.Set2( x, y );
+				tr.Transform( ip, point );
+				double const dr = point( 0 ) - centreR;
+				values[ static_cast< std::size_t >( i ) ] = radius*radius - dr*dr - point( 1 )*point( 1 );
+			}
+			rule.bernsteinFromLattice( values.data(), coefficients.data() );
+			meq::CutQuadrature< double > cut;
+			rule.build( coefficients.data(), cut );
+			double const h = meq::elementDiameter( mesh, e );
+			double sum = 0.0;
+			for ( auto const *side : { &cut.inside, &cut.outside } )
+				for ( auto const &p : *side )
+				{
+					ip.Set2( p.x, p.y );
+					tr.SetIntPoint( &ip );
+					tr.Transform( ip, point );
+					double const value = psi.GetValue( e, ip );
+					double const f = side == &cut.inside ? source.fInsidePlasma( point( 0 ), point( 1 ), value )
+					                                     : source.fOutsidePlasma( point( 0 ), point( 1 ) );
+					double const residual = f/point( 0 ) + flux.GetDivergence( tr );
+					sum += p.weight*tr.Weight()*residual*residual;
+				}
+			total += h*h*sum;
+		}
+		return std::sqrt( total );
+	}
 
 	struct Point
 	{
@@ -973,25 +1258,32 @@ BOOST_AUTO_TEST_CASE( locatingTheEdgeExactlyBuysNoOrder )
  * same j and k, the rates agree to about a hundredth: the order is set by where
  * the edge CONVERGES TO, not by the fact that it moved to get there.
  *
- * WHAT THE MOVEMENT DOES COST IS NEWTON, and only at j = 0.
+ * WHAT THE MOVEMENT COSTS NEWTON DEPENDS ON THE RULE, and only at j = 0.
  *
- *     j = 0   F JUMPS in psi     the residual is Lipschitz and NOT
- *                                differentiable -- Newton does not converge at
- *                                any degree or any mesh
- *     j >= 1  F is C^0 in psi    3 to 4 iterations, ordinary
+ *     j = 0   F JUMPS in psi     on MEQ's fixed Gauss rule the residual is
+ *                                discontinuous in the unknowns and Newton does
+ *                                not converge cold, from the exact solution, or
+ *                                under the bordered Picard; on the exact cut
+ *                                rule (GradShafranovSolver::setCutPlasmaEdge(),
+ *                                EDGE-NEWTON-PLAN.md CE-2) it converges all
+ *                                three ways
+ *     j >= 1  F is C^0 in psi    3 to 4 iterations on either rule
  *
- * which is the surface term dF/dpsi ~ F delta( Psi ) made concrete: at j = 0
- * it is genuinely there, meq::Source cannot carry a delta, and the Jacobian is
- * not merely inconsistent but absent. A missing surface term is the kind of
- * Jacobian error that has to be decided deliberately; this is the measurement.
+ * which is the surface term dF/dpsi ~ [F] delta( Psi ) made concrete: the cut
+ * rule's Jacobian carries it, as the interface mass J^Gamma, and a fixed rule
+ * cannot.
  *
- * NOTE WHAT IS *NOT* MISSING. The derivative of a cut rule looks like FB-4's
- * one real gap. MEQ has no such gap, because it uses no cut rule: the
- * quadrature points do not move, so the assembled Jacobian is the exact
- * derivative of the assembled residual. Adopting a cut rule is what would
- * create that gap.
+ * THE j = 0 RUNG IS MovingPlasmaEdge AT AMPLITUDE 1, NOT 4, AND THE FIXTURE IS
+ * WHY. Its reaction inside the plasma is dF/dpsi = c( 8 - 2 Delta* phi ), 64
+ * at the default c = 4, on a disc whose first Dirichlet eigenvalue is about
+ * 105, and the exact linearisation sits close to a fold: the inverse norm of
+ * the cut rule's Jacobian at the exact solution, n = 8, k = 2, reads 1.3e+03
+ * at c = 4 against 8.0e+01 at c = 1 (M-432), and the Newton direction is
+ * then twenty times the iterate. That is a property of the manufactured
+ * equilibrium and not of the rule, so the rung is posed where it is well
+ * conditioned; the fixed rule fails there just the same.
  */
-BOOST_AUTO_TEST_CASE( theMovingEdgeCostsTheRateNothingAndCostsNewtonEverythingAtJZero )
+BOOST_AUTO_TEST_CASE( theMovingEdgeCostsTheRateNothingAndTheCutRuleSolvesJZero )
 {
 	std::vector<int> const meshes = { 8, 16, 32 };
 
@@ -1030,66 +1322,597 @@ BOOST_AUTO_TEST_CASE( theMovingEdgeCostsTheRateNothingAndCostsNewtonEverythingAt
 			            "in psi and the residual is C^1" );
 		}
 
-	// j = 0, where dF/dpsi acquires a delta at the edge that meq::Source cannot
-	// carry. This asserts the FAILURE, because the failure is the finding: a
-	// profile with p'( 0 ) != 0 is not merely low order under a moving edge, it
-	// is unreachable.
-	//
-	// AND IT IS ASSERTED THREE WAYS, because two of them are what rule out the
-	// comfortable explanation. A cold Newton failing is consistent with a bad
-	// basin; Newton failing FROM THE EXACT SOLUTION is not, and neither is the
-	// reactive ladder failing, which is what cures every other hard case in this
-	// tree. What is left is that the residual has no derivative at its own root.
+	// j = 0, ASSERTED THREE WAYS ON EACH RULE, because two of them are what
+	// rule out the comfortable explanation. A cold Newton failing is
+	// consistent with a bad basin; Newton failing FROM THE EXACT SOLUTION is
+	// not, and neither is the ladder failing. On the fixed rule all three fail
+	// -- the residual has no derivative at its own root -- and on the cut rule
+	// all three converge, which is what says the rule, and not a basin, was
+	// the obstacle.
 	{
-		MovingPlasmaEdge const jumping( 0 );
-		mfem::FunctionCoefficient exact( [ &jumping ]( mfem::Vector const &x )
+		MovingPlasmaEdge const jumping = cutFixture( 0 );
+		struct Way
 		{
-			return jumping.psi( x( 0 ), x( 1 ) );
-		} );
-
-		auto attempt = [ & ]( int which )
-		{
-			mfem::Mesh mesh = makeMesh( 16 );
-			EdgeSource<MovingPlasmaEdge> source( jumping );
-			meq::GradShafranovSolver solver( mesh, 1 );
-			solver.setSource( source );
-			solver.setBoundaryData( exact );
-			if ( which == 1 )
-				solver.setInitialGuess( exact );
-			if ( which == 2 )
-				solver.setGlobalisation(
-					meq::GradShafranovSolver::Globalisation::PicardThenNewton );
-			try { solver.solve(); }
-			catch ( std::exception const & ) { return false; }
-			return true;
+			char const *name;
+			bool exactStart;
+			bool ladder;
 		};
-
-		bool const cold = attempt( 0 );
-		bool const seeded = attempt( 1 );
-		bool const ladder = attempt( 2 );
-		std::printf( "    j = 0, moving edge:  cold %s   from the exact solution %s"
-		             "   PicardThenNewton %s\n",
-		             cold ? "CONVERGED" : "failed", seeded ? "CONVERGED" : "failed",
-		             ladder ? "CONVERGED" : "failed" );
-
-		BOOST_TEST( !cold,
-		            "Newton converged on a moving edge with j = 0, where F jumps "
-		            "in psi and the residual is Lipschitz but not "
-		            "differentiable. If that is now reachable, something has "
-		            "supplied the surface term dF/dpsi ~ F delta( Psi ), "
-		            "and this "
-		            "file's account of j = 0 needs rewriting" );
-		BOOST_TEST( !seeded,
-		            "Newton converged at j = 0 when STARTED FROM THE EXACT "
-		            "SOLUTION, which would make the failure a basin problem "
-		            "rather than a missing derivative -- and would mean the "
-		            "remedy is a globalisation rather than the profile" );
-		BOOST_TEST( !ladder,
-		            "PicardThenNewton converged at j = 0. The reactive ladder "
-		            "cures every other hard case in this tree; if it cures this "
-		            "one, j = 0 is reachable after all and the advice to make the "
-		            "profiles vanish at the edge is too strong" );
+		Way const ways[] = { { "cold", false, false }, { "from the exact solution", true, false },
+		                     { "under the bordered Picard", false, true } };
+		for ( bool cut : { false, true } )
+			for ( Way const &way : ways )
+			{
+				CutRun const run = cutSolve( jumping, 1, 16, way.exactStart, cut, way.ladder );
+				std::printf( "    j = 0, moving edge, %s rule, %s: %s in %d\n", cut ? "cut" : "fixed",
+				             way.name, run.converged ? "CONVERGED" : "failed", run.newton );
+				if ( cut )
+					BOOST_TEST( run.converged,
+					            "on the cut rule, " << way.name << ", Newton did not converge at j = 0 (" << run.failure
+					            << "). The residual is continuous in the unknowns there and the Jacobian carries "
+					            "the edge term, so nothing but a defect stops it" );
+				else
+					BOOST_TEST( !run.converged,
+					            "on the fixed rule, " << way.name << ", Newton converged at j = 0, where F jumps "
+					            "in psi and the residual is discontinuous; this file's account of the fixed "
+					            "rule at j = 0 needs rewriting" );
+			}
 	}
+}
+
+/**
+ * CE-2: AT j = 0 THE CUT RULE'S NEWTON CONVERGES COLD AND FROM THE EXACT
+ * SOLUTION AT EVERY DEGREE AND MESH, TO ONE ANSWER, WITHOUT CRAWLING
+ * (EDGE-NEWTON-PLAN.md section 7).
+ *
+ * The loop is section 3's (solveWithNormalisation()), its support re-decided at
+ * every residual and every line-search trial. The two starts reach the same
+ * discrete solution: a fold or a second root would show as two. A crawl -- a
+ * step cut below 1/64 -- is a defect report even where the solve then
+ * converges (GradShafranovSolver::longestCrawl()), so none is allowed. The
+ * counts are printed against n, which is what says whether they are flat; at
+ * j = 1 and 2 the cold counts are printed beside them.
+ */
+BOOST_AUTO_TEST_CASE( theCutRuleConvergesAtJZeroAtEveryDegreeAndMesh )
+{
+	std::printf( "\n  the cut rule at j = 0: Newton steps, cold / from the exact solution, against n\n"
+	             "    k " );
+	for ( int n : cutMeshes )
+		std::printf( "  %9d", n );
+	std::printf( "\n" );
+	MovingPlasmaEdge const eq0 = cutFixture( 0 );
+	for ( int k : { 1, 2, 3 } )
+	{
+		std::vector< CutRun > const &cold = cutStudy( 0, k );
+		std::printf( "  %3d ", k );
+		for ( std::size_t i = 0; i < cutMeshes.size(); ++i )
+		{
+			CutRun const exact = cutSolve( cutFixture( 0 ), k, cutMeshes[ i ], true );
+			std::printf( "  %4d / %2d", cold[ i ].newton, exact.newton );
+			BOOST_TEST( cold[ i ].converged, "j = 0, k = " << k << ", n = " << cutMeshes[ i ]
+			            << ": the cold solve failed: " << cold[ i ].failure );
+			BOOST_TEST( exact.converged, "j = 0, k = " << k << ", n = " << cutMeshes[ i ]
+			            << ": the solve from the exact solution failed: " << exact.failure );
+			BOOST_TEST( cold[ i ].longestCrawl == 0, "j = 0, k = " << k << ", n = " << cutMeshes[ i ]
+			            << ": the cold solve crawled " << cold[ i ].longestCrawl << " steps in a row" );
+			BOOST_TEST( exact.longestCrawl == 0, "j = 0, k = " << k << ", n = " << cutMeshes[ i ]
+			            << ": the solve from the exact solution crawled " << exact.longestCrawl << " steps" );
+			// One discrete solution: the two errors agree to a millionth of
+			// themselves, or to the working precision's round-off on the
+			// solution's own scale, the plasma's flux a^2, where that is the
+			// larger (single, at n = 64).
+			double const flux = eq0.edgeRadius()*eq0.edgeRadius();
+			double const agree = std::max( 1.0e-6*exact.errors.psi,
+			                               1.0e3*std::numeric_limits< mfem::real_t >::epsilon()*flux );
+			if ( cold[ i ].converged && exact.converged )
+				BOOST_TEST( std::fabs( cold[ i ].errors.psi - exact.errors.psi ) <= agree,
+				            "j = 0, k = " << k << ", n = " << cutMeshes[ i ] << ": cold and exact starts reached "
+				            "different discrete solutions, psi_h errors " << cold[ i ].errors.psi << " and "
+				            << exact.errors.psi );
+		}
+		std::printf( "\n" );
+		std::fflush( stdout );
+	}
+	for ( int j : { 1, 2 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			std::printf( "    j = %d, k = %d, cold:", j, k );
+			for ( CutRun const &run : cutStudy( j, k ) )
+				std::printf( " %d", run.newton );
+			std::printf( "\n" );
+		}
+	std::fflush( stdout );
+}
+
+/**
+ * CE-2: NEWTON'S ORDER IS 2 ON THE CUT RULE, AT j = 0 AND AT j = 1, read on
+ * the field block -- the whole residual, since the fixed labels make no
+ * border.
+ *
+ * READ FROM A SWEEP, NOT FROM A COLD HISTORY. A cold history's first steps are
+ * outside the quadratic regime and its last at round-off, so its observed
+ * orders say little (1.2 to 1.8 on either rule). Here the converged discrete
+ * solution is perturbed by eps along a fixed direction and ONE step taken:
+ * quadratic convergence is e_1 = C e_0^2 with C constant as eps falls, and the
+ * order is read between each pair of neighbouring eps above the floor.
+ *
+ * THE CONTROL IS THE FIXED RULE AT j = 1, whose Jacobian jumps as quadrature
+ * points cross the edge: its C is not constant, and the sweep must see that.
+ */
+BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
+{
+	// From 3e-3 down, the quadratic regime: above it the first step at j = 0
+	// is not yet in it (pair orders 1.0 to 1.25 between 3e-2 and 1e-2, and
+	// 1.77 between 1e-2 and 3e-3 at k = 3; M-433).
+	std::vector< double > const sizes = { 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5 };
+	// e_1 above the floor: a hundred times the residual's round-off on its own
+	// scale, the cold solve's first merit, so the order read is not the
+	// round-off's. In single that floor is above every e_1 but the largest
+	// perturbation's, and the order cannot be read off it: the sweep runs in
+	// double only, as CutSourceJacobian's assembled check does (M-425).
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the order sweep runs in double only; single's floor is above e_1 (M-433)\n" );
+		return;
+	}
+	double const floorFactor = 100.0*std::numeric_limits< mfem::real_t >::epsilon();
+	for ( int j : { 0, 1 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			std::vector< std::pair< double, double > > cut;
+			std::vector< std::pair< double, double > > fixed;
+			for ( bool onCut : { true, false } )
+			{
+				if ( j == 0 && !onCut )
+					continue;
+				MovingPlasmaEdge const eq = cutFixture( j );
+				mfem::Mesh mesh = makeMesh( 16 );
+				CutEdgeSource source( eq );
+				mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+				meq::GradShafranovSolver solver( mesh, k );
+				solver.setSource( source );
+				solver.setBoundaryData( psiCoeff );
+				solver.setCutPlasmaEdge( onCut );
+				solver.solve();
+				double const scale = solver.newtonResiduals().front();
+				mfem::Vector const converged( solver.state() );
+				int const traceStart = converged.Size() - solver.reducedSolution().Size();
+				for ( double eps : sizes )
+				{
+					mfem::Vector start( converged );
+					for ( int i = 0; i < traceStart; ++i )
+						start( i ) += eps*std::sin( 0.37*i + 0.2 );
+					solver.setInitialState( start, {} );
+					solver.setNewtonControl( 0.0, 0.0, 1 );
+					try
+					{
+						solver.solve();
+					}
+					catch ( std::runtime_error const & )
+					{
+						// One step and no target: "did not converge" is the
+						// expected end.
+					}
+					std::vector< double > const &history = solver.newtonResiduals();
+					if ( history.size() >= 2 && history[ 1 ] > floorFactor*scale )
+						( onCut ? cut : fixed ).emplace_back( history[ 0 ], history[ 1 ] );
+				}
+			}
+			auto worstDeviation = []( std::vector< std::pair< double, double > > const &steps, char const *name,
+			                          int j, int k )
+			{
+				double worst = 0.0;
+				std::printf( "    %s rule, j = %d, k = %d: e_1/e_0^2", name, j, k );
+				for ( auto const &step : steps )
+					std::printf( " %.3e", step.second/( step.first*step.first ) );
+				std::printf( "; orders" );
+				for ( std::size_t i = 1; i < steps.size(); ++i )
+				{
+					double const order = std::log( steps[ i - 1 ].second/steps[ i ].second )
+					                     /std::log( steps[ i - 1 ].first/steps[ i ].first );
+					std::printf( " %.2f", order );
+					worst = std::max( worst, std::fabs( order - 2.0 ) );
+				}
+				std::printf( "\n" );
+				std::fflush( stdout );
+				return worst;
+			};
+			double const cutWorst = worstDeviation( cut, "cut", j, k );
+			BOOST_TEST( cut.size() >= 4, "j = " << j << ", k = " << k << ": too few steps above the floor to read an order" );
+			BOOST_TEST( cutWorst < 0.2,
+			            "j = " << j << ", k = " << k << ": Newton's order on the cut rule strays " << cutWorst
+			            << " from 2 between neighbouring perturbations. The cut rule's residual is C^1 with a "
+			            "Lipschitz Jacobian at every j, and its Jacobian is the residual's derivative (CE-1)" );
+			if ( j == 1 )
+			{
+				double const fixedWorst = worstDeviation( fixed, "fixed", j, k );
+				BOOST_TEST( fixedWorst > cutWorst,
+				            "j = 1, k = " << k << ": the fixed rule's Newton order strays " << fixedWorst
+				            << " from 2, no more than the cut rule's " << cutWorst << ": the sweep cannot see a "
+				            "Jacobian that jumps as points cross the edge, so it cannot see one that does not" );
+			}
+		}
+}
+
+/**
+ * CE-2: THE CUT RULE'S RATES AGAINST M-09's BEST APPROXIMATION, j = 0, 1, 2,
+ * k = 1, 2, 3, n = 8 ... 64, under the two-tier rule (CLAUDE_HDGGS.md, *The
+ * fixture ladder*): every neighbouring pair within 0.30 of the target and the
+ * whole sequence within 0.15.
+ *
+ *     q_h    min( k+1, j+1.5 )      its own regularity bound
+ *     psi*   min( k+2, j+2.5 )      where the fixed rule at the shipped
+ *                                   quadrature reads min( k+2, j+2 )
+ *
+ * The errors are measured on a rule exact for the edge (exactErrors()). psi_h
+ * is psiHConvergesAtItsFixedMeshRateOnTheCutRule's.
+ */
+BOOST_AUTO_TEST_CASE( theCutRuleConvergesAtTheBestApproximationsRate )
+{
+	std::printf( "\n  the cut rule, the edge read off psi_h: rates n = 8 ... 64, the sequence and its worst pair\n"
+	             "    j   k     q_h  worst  target     psi*  worst  target\n" );
+	for ( int j : { 0, 1, 2 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			std::vector< CutRun > const &runs = cutStudy( j, k );
+			bool const all = std::all_of( runs.begin(), runs.end(), []( CutRun const &r ) { return r.converged; } );
+			BOOST_TEST( all, "j = " << j << ", k = " << k << ": a solve of the study failed" );
+			if ( !all )
+				continue;
+			Rates const q = ratesOf( runs, &Errors::flux );
+			Rates const star = ratesOf( runs, &Errors::star );
+			double const qTarget = std::min( k + 1.0, j + 1.5 );
+			double const starTarget = std::min( k + 2.0, j + 2.5 );
+			std::printf( "  %3d %3d  %6.3f %6.3f  %6.2f   %6.3f %6.3f  %6.2f\n", j, k, q.sequence, q.worstPair,
+			             qTarget, star.sequence, star.worstPair, starTarget );
+			std::fflush( stdout );
+			BOOST_TEST( q.sequence > qTarget - 0.15,
+			            "q_h converged at " << q.sequence << " for j = " << j << ", k = " << k
+			            << ", short of min( k+1, j+1.5 ) = " << qTarget );
+			BOOST_TEST( q.worstPair > qTarget - 0.30,
+			            "q_h's worst pair reads " << q.worstPair << " for j = " << j << ", k = " << k
+			            << ", against min( k+1, j+1.5 ) = " << qTarget );
+			BOOST_TEST( star.sequence > starTarget - 0.15,
+			            "psi* converged at " << star.sequence << " for j = " << j << ", k = " << k
+			            << ", short of the best approximation's min( k+2, j+2.5 ) = " << starTarget
+			            << " on the exact rule" );
+			BOOST_TEST( star.worstPair > starTarget - 0.30,
+			            "psi*'s worst pair reads " << star.worstPair << " for j = " << j << ", k = " << k
+			            << ", against min( k+2, j+2.5 ) = " << starTarget );
+		}
+}
+
+/**
+ * CE-2: psi_h ON A FIXED MESH WITH EXACT CUT INTEGRATION CONVERGES AT
+ * min( k+1, j+1.5 ), the target EDGE-NEWTON-PLAN.md section 0 states for this
+ * route, under the two-tier rule. The exact rule leaves psi_h where the fixed
+ * rule has it (M-434); the unfitted best approximation's min( k+1, j+2.5 ) is
+ * PLASMA-EDGE-PLAN.md's acceptance, the two-subdomain route's.
+ */
+BOOST_AUTO_TEST_CASE( psiHConvergesAtItsFixedMeshRateOnTheCutRule )
+{
+	std::printf( "\n  psi_h on the cut rule: rates n = 8 ... 64\n"
+	             "    j   k   psi_h  worst  min( k+1, j+1.5 )\n" );
+	for ( int j : { 0, 1, 2 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			std::vector< CutRun > const &runs = cutStudy( j, k );
+			if ( !std::all_of( runs.begin(), runs.end(), []( CutRun const &r ) { return r.converged; } ) )
+			{
+				BOOST_TEST( false, "j = " << j << ", k = " << k << ": a solve of the study failed" );
+				continue;
+			}
+			Rates const psi = ratesOf( runs, &Errors::psi );
+			double const target = std::min( k + 1.0, j + 1.5 );
+			std::printf( "  %3d %3d  %6.3f %6.3f  %6.2f\n", j, k, psi.sequence, psi.worstPair, target );
+			std::fflush( stdout );
+			BOOST_TEST( psi.sequence > target - 0.15,
+			            "psi_h converged at " << psi.sequence << " for j = " << j << ", k = " << k
+			            << ", short of min( k+1, j+1.5 ) = " << target );
+			BOOST_TEST( psi.worstPair > target - 0.30,
+			            "psi_h's worst pair reads " << psi.worstPair << " for j = " << j << ", k = " << k
+			            << ", against min( k+1, j+1.5 ) = " << target );
+		}
+}
+
+/**
+ * CE-2: EVERY PLASMA CONSUMER OF EDGE-NEWTON-PLAN.md SECTION 5.1 READS THE CUT
+ * RULE, checked at j = 0 against closed forms. The state is the circle's own
+ * level set phi = a^2 - | x - c |^2, which a degree-2 potential represents
+ * exactly, so the cut rule's plasma is the disc and every integral over it has
+ * a closed form; the fixed rule's staircase misses each by orders more than
+ * the rule's floor, which is the control. The source is NormalisedMHDSource
+ * with constant p' and g g', F = mu0 R^2 p' + g g' on the disc (the labels
+ * psi_ax = 1, psi_b = 0, so sigma = 1):
+ *
+ *   the delivered current     int_disc F/R           = mu0 p' pi a^2 R0 + g g' 2 pi ( R0 - sqrt( R0^2 - a^2 ) )
+ *   the plasma's area         sum fraction x area    = pi a^2                   (element regions)
+ *   the estimator's eta_1     against the same sum on a rule exact for the circle
+ *
+ * The retained linearisation's applied Jacobian -- sourceTerm() under
+ * applyRetainedJacobian(), which solveTangent() refines against -- is
+ * CutSourceJacobian's assembled check, with the refinement on. The driver's
+ * own delivered current in Run.cpp reads the solver's cut rule the same way;
+ * the driver does not switch the rule on until CE-5.
+ *
+ * The bordered rows' edge parts -- the psi_b column, the current row, the
+ * q-driven rows -- are CE-3's, beside the borders the cut rule refuses until
+ * then.
+ */
+BOOST_AUTO_TEST_CASE( everyPlasmaConsumerReadsTheCutRule )
+{
+	double const radius = 0.23456789;
+	double const centreR = 1.0;
+	double const pPrime = 0.8;
+	double const ggPrime = 0.5;
+	double const mu0 = 1.0;
+	auto profile = []( double value )
+	{
+		return std::make_shared< meq::ConstantProfile const >( value );
+	};
+	double const current = mu0*pPrime*M_PI*radius*radius*centreR
+	                       + ggPrime*2.0*M_PI*( centreR - std::sqrt( centreR*centreR - radius*radius ) );
+	double const area = M_PI*radius*radius;
+	mfem::FunctionCoefficient phi( [ = ]( mfem::Vector const &x )
+	{
+		double const dr = x( 0 ) - centreR;
+		return radius*radius - dr*dr - x( 1 )*x( 1 );
+	} );
+
+	std::printf( "\n  the consumers at j = 0 on the circle's own level set, k = 2: relative error from the "
+	             "closed form, cut rule (fixed rule)\n" );
+	for ( int n : { 8, 16 } )
+	{
+		double errorOf[ 2 ][ 3 ] = {};
+		for ( int cut : { 0, 1 } )
+		{
+			meq::NormalisedMHDSource source( profile( pPrime ), profile( ggPrime ), 1.0, mu0 );
+			source.setNormalisation( 1.0, 0.0 );
+			source.setPlasmaSupport( true );
+			mfem::Mesh mesh = makeMesh( n );
+			meq::GradShafranovSolver solver( mesh, 2 );
+			solver.setSource( source );
+			solver.setBoundaryData( phi );
+			solver.setCutPlasmaEdge( cut == 1 );
+			solver.setInitialGuess( phi );
+			solver.prepare();
+
+			if ( cut == 1 )
+			{
+				errorOf[ 1 ][ 0 ] = std::fabs( solver.deliveredPlasmaCurrent() - current )/current;
+				meq::ElementMaterials const record = solver.elementMaterials( meq::MaterialTable() );
+				double plasmaArea = 0.0;
+				for ( int e = 0; e < record.elementCount(); ++e )
+					plasmaArea += record.plasmaFraction[ static_cast< std::size_t >( e ) ]
+					              *record.area[ static_cast< std::size_t >( e ) ];
+				errorOf[ 1 ][ 1 ] = std::fabs( plasmaArea - area )/area;
+			}
+			else
+			{
+				// THE CONTROL: the same two integrals on the source's fixed rule
+				// and gate, which is what a consumer that ignored the cut rule
+				// would read. An unbordered solve on the fixed rule delivers no
+				// current at all, so this is computed here.
+				double fixedCurrent = 0.0;
+				double fixedArea = 0.0;
+				mfem::GridFunction const &psi = solver.potential();
+				for ( int e = 0; e < mesh.GetNE(); ++e )
+				{
+					mfem::IsoparametricTransformation tr;
+					mesh.GetElementTransformation( e, &tr );
+					mfem::IntegrationRule const &ir = mfem::IntRules.Get(
+						mfem::Geometry::TRIANGLE, 2*2 + solver.sourceQuadratureOrder() );
+					for ( int i = 0; i < ir.GetNPoints(); ++i )
+					{
+						mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+						tr.SetIntPoint( &ip );
+						mfem::Vector x;
+						tr.Transform( ip, x );
+						double const value = psi.GetValue( e, ip );
+						if ( !source.insidePlasma( x( 0 ), x( 1 ), value ) )
+							continue;
+						fixedCurrent += ip.weight*tr.Weight()*source.f( x( 0 ), x( 1 ), value )/x( 0 );
+						fixedArea += ip.weight*tr.Weight();
+					}
+				}
+				errorOf[ 0 ][ 0 ] = std::fabs( fixedCurrent - current )/current;
+				errorOf[ 0 ][ 1 ] = std::fabs( fixedArea - area )/area;
+			}
+
+			meq::ResidualEstimator estimator( solver, source );
+			estimator.setPotential( meq::ResidualEstimator::Potential::Raw );
+			double const eta = estimator.component( meq::ResidualEstimator::Term::Divergence );
+			double const reference = exactDivergenceTerm( solver, source, centreR, radius );
+			errorOf[ cut ][ 2 ] = std::fabs( eta - reference )/reference;
+		}
+		std::printf( "    n = %2d: delivered current %.2e (%.2e); plasma area %.2e (%.2e); "
+		             "eta_1 %.2e (%.2e)\n", n, errorOf[ 1 ][ 0 ], errorOf[ 0 ][ 0 ], errorOf[ 1 ][ 1 ],
+		             errorOf[ 0 ][ 1 ], errorOf[ 1 ][ 2 ], errorOf[ 0 ][ 2 ] );
+		std::fflush( stdout );
+		char const *names[ 3 ] = { "the delivered current", "the element regions' plasma area",
+		                           "the estimator's eta_1" };
+		// The rule's own floor, R5's tolerance in the element's reference
+		// length, with room for the sums; the fixed rule's staircase is
+		// orders above it, which is what lets the check tell them apart.
+		double const floor = 1.0e3*std::numeric_limits< mfem::real_t >::epsilon();
+		for ( int c = 0; c < 3; ++c )
+		{
+			BOOST_TEST( errorOf[ 1 ][ c ] < floor,
+			            "n = " << n << ": " << names[ c ] << " reads " << errorOf[ 1 ][ c ] << " relative from its "
+			            "closed form on the cut rule: it does not integrate the plasma the residual does" );
+			BOOST_TEST( errorOf[ 0 ][ c ] > 10.0*floor,
+			            "n = " << n << ": " << names[ c ] << " on the fixed rule reads " << errorOf[ 0 ][ c ]
+			            << " from the closed form, so the check cannot tell the two rules apart" );
+		}
+	}
+}
+
+/**
+ * EDGE-NEWTON-PLAN.md SECTION 3.1's HOOK: A meq::LinearisationPolicy CHANGES
+ * THE DIRECTION AND NOT THE ANSWER. On the cut rule at j = 0 (k = 2,
+ * n = 16), against the default Newton:
+ *
+ *   * BorderedPicardThenNewtonPolicy set by hand is
+ *     Globalisation::BorderedPicardThenNewton, history for history;
+ *   * a per-step switcher -- A_lin with a slack for its first steps, Newton
+ *     after, reading the predicted reduction and the stiffness -- and a
+ *     constant blend reach the same discrete solution;
+ *   * what the policy reads is there: the predicted and actual reductions
+ *     after the first step, a positive reaction and edge share on the cut
+ *     rule, the decision flips counted;
+ *   * a choice the loop cannot honour, and a policy beside a globalisation,
+ *     are refused.
+ */
+namespace
+{
+	/// A_lin with a slack for the first @a picardSteps steps, then Newton;
+	/// it keeps every record it is shown.
+	class SwitchingPolicy : public meq::LinearisationPolicy
+	{
+		public:
+			explicit SwitchingPolicy( int picardStepsIn, double slackIn )
+				: picardSteps( picardStepsIn ), slack( slackIn )
+			{
+			}
+			meq::LinearisationChoice choose( meq::StepRecord const &record ) override
+			{
+				records.push_back( record );
+				if ( record.iteration < picardSteps )
+					return meq::LinearisationChoice{ 0.0, 0.0, slack };
+				return meq::LinearisationChoice{};
+			}
+			int budgetPhases() const override
+			{
+				return 2;
+			}
+			bool wantsPrediction() const override
+			{
+				return true;
+			}
+			bool wantsStiffness() const override
+			{
+				return true;
+			}
+			std::vector< meq::StepRecord > records;
+		private:
+			int picardSteps;
+			double slack;
+	};
+
+	/// @a choice for the first @a stepsIn steps, then Newton: a blend's linear
+	/// rate is not converging to anything below the working precision, and the
+	/// round-off stop is Newton's.
+	class FixedPolicy : public meq::LinearisationPolicy
+	{
+		public:
+			explicit FixedPolicy( meq::LinearisationChoice choiceIn, int stepsIn = 1000 )
+				: choice( choiceIn ), steps( stepsIn )
+			{
+			}
+			meq::LinearisationChoice choose( meq::StepRecord const &record ) override
+			{
+				return record.iteration < steps ? choice : meq::LinearisationChoice{};
+			}
+			int budgetPhases() const override
+			{
+				return 4;
+			}
+		private:
+			meq::LinearisationChoice choice;
+			int steps;
+	};
+}
+
+BOOST_AUTO_TEST_CASE( aLinearisationPolicyChangesTheDirectionAndNotTheAnswer )
+{
+	MovingPlasmaEdge const eq = cutFixture( 0 );
+	mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+	struct Outcome
+	{
+		bool converged = false;
+		std::vector< double > history;
+		mfem::Vector state;
+		std::string failure;
+	};
+	auto run = [ & ]( meq::LinearisationPolicy *policy, bool globalisation )
+	{
+		mfem::Mesh mesh = makeMesh( 16 );
+		CutEdgeSource source( eq );
+		meq::GradShafranovSolver solver( mesh, 2 );
+		solver.setSource( source );
+		solver.setBoundaryData( psiCoeff );
+		solver.setCutPlasmaEdge( true );
+		if ( globalisation )
+			solver.setGlobalisation( meq::GradShafranovSolver::Globalisation::BorderedPicardThenNewton );
+		solver.setLinearisationPolicy( policy );
+		Outcome out;
+		try
+		{
+			solver.solve();
+			out.converged = true;
+		}
+		catch ( std::exception const &failed )
+		{
+			out.failure = failed.what();
+		}
+		out.history = solver.newtonResiduals();
+		out.state = solver.state();
+		return out;
+	};
+	auto distance = []( Outcome const &a, Outcome const &b )
+	{
+		mfem::Vector difference( a.state );
+		difference -= b.state;
+		return difference.Normlinf()/b.state.Normlinf();
+	};
+
+	Outcome const newton = run( nullptr, false );
+	BOOST_TEST_REQUIRE( newton.converged, "the default Newton failed: " << newton.failure );
+
+	meq::BorderedPicardThenNewtonPolicy byHand( 1.0e-3 );
+	Outcome const policy = run( &byHand, false );
+	Outcome const named = run( nullptr, true );
+	BOOST_TEST( policy.converged );
+	BOOST_TEST( named.converged );
+	BOOST_TEST( policy.history == named.history,
+	            "BorderedPicardThenNewtonPolicy set by hand and Globalisation::BorderedPicardThenNewton took "
+	            "different steps; the globalisation is that policy" );
+	BOOST_TEST( byHand.handedOffAtTolerance() );
+
+	SwitchingPolicy switching( 3, 0.5 );
+	Outcome const switched = run( &switching, false );
+	FixedPolicy blend( meq::LinearisationChoice{ 0.5, 0.5, 0.0 }, 8 );
+	Outcome const blended = run( &blend, false );
+	std::printf( "\n  the policy hook at j = 0, k = 2, n = 16: steps Newton %zu, bordered Picard %zu, "
+	             "switching %zu, blend %zu; from Newton's answer %.2e, %.2e, %.2e\n",
+	             newton.history.size() - 1, policy.history.size() - 1, switched.history.size() - 1,
+	             blended.history.size() - 1, distance( policy, newton ), distance( switched, newton ),
+	             distance( blended, newton ) );
+	BOOST_TEST( switched.converged, "the switching policy failed: " << switched.failure );
+	BOOST_TEST( blended.converged, "the blend failed: " << blended.failure );
+	// The same discrete root, to the solve's own target over the answer's
+	// conditioning, or the working precision's round-off on the answer's scale.
+	double const same = std::max( 1.0e-9, 1.0e3*std::numeric_limits< mfem::real_t >::epsilon() );
+	BOOST_TEST( distance( policy, newton ) < same );
+	BOOST_TEST( distance( switched, newton ) < same );
+	BOOST_TEST( distance( blended, newton ) < same );
+
+	BOOST_TEST_REQUIRE( switching.records.size() >= 3 );
+	meq::StepRecord const &second = switching.records[ 1 ];
+	BOOST_TEST( std::isfinite( second.actualReduction ), "no actual reduction after the first step" );
+	BOOST_TEST( std::isfinite( second.predictedReduction ), "no predicted reduction after the first step" );
+	BOOST_TEST( second.reactionShare > 0.0, "the reaction's share is " << second.reactionShare );
+	BOOST_TEST( second.edgeShare > 0.0, "the edge term's share on the cut rule is " << second.edgeShare );
+	BOOST_TEST( second.decisionFlips >= 0 );
+	BOOST_TEST( second.previous.isPicard() );
+	BOOST_TEST( std::isnan( switching.records.front().actualReduction ) );
+
+	FixedPolicy refused( meq::LinearisationChoice{ 1.5, 1.0, 0.0 } );
+	Outcome const outOfRange = run( &refused, false );
+	BOOST_TEST( !outOfRange.converged );
+	BOOST_TEST( outOfRange.failure.find( "theta" ) != std::string::npos, outOfRange.failure );
+	Outcome const beside = run( &blend, true );
+	BOOST_TEST( !beside.converged );
+	BOOST_TEST( beside.failure.find( "Globalisation::None" ) != std::string::npos, beside.failure );
 }
 
 /*

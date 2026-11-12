@@ -31,7 +31,7 @@ is, what is open and what the rule is, with no history.
 | **FB-1** | The whole coupling on a vacuum with an exact answer: the columns `P`, the transmission row, the datum on `Γ_h`. **FB-1a** solves the half-disc with the exterior datum given; **FB-1b** recovers the coefficients from the transmission condition | `GradShafranovSolver::exteriorTraceColumns()`, `exteriorTransmissionRows()`, `setExteriorDatum()`; `tests/convergence/FreeBoundaryCoupling.cpp`, `tests/analytic/ExteriorMatched.hpp` |
 | **FB-2** | A prescribed current: the coil source `F = μ₀ R j_φ` and Ampère's law on the solve | `meq::Coil`, `meq::CoilSet`, `meq::CoilAugmentedSource`, `[[coils]]`; `tests/unit/CoilsTests.cpp`, `examples/coils-rectangle.toml`; *FB-2* below |
 | **FB-3** | `ψ_bnd` as an unknown: `setNormalisation( ψ_ax, ψ_bnd )` and the second border row | `NormalisedSource`, `GradShafranovSolver::setBoundaryFluxPoint()`, `[boundary.limiter] R, Z`; `HighBetaConvergence`; *`ψ_bnd`: settable, an unknown* below |
-| **FB-4** | The moving plasma support, with no cut rule: the order is capped by the profile's edge order `j`, `k+2` exactly when `k ≤ j`, no cut rule, and `j ≥ 1` a precondition | `[source] ConfineToPlasma`; `tests/convergence/PlasmaEdgeConvergence.cpp`, `tests/analytic/PlasmaEdge.hpp`; *The plasma edge caps the order* and *At `j = 0`* below |
+| **FB-4** | The moving plasma support, with no cut rule: the order is capped by the profile's edge order `j`, `k+2` exactly when `k ≤ j`, no cut rule, and `j ≥ 1` a precondition on the fixed rule; the library's cut rule (`EDGE-NEWTON-PLAN.md`, CE-2) solves `j = 0` | `[source] ConfineToPlasma`; `tests/convergence/PlasmaEdgeConvergence.cpp`, `tests/analytic/PlasmaEdge.hpp`; *The plasma edge caps the order* and *At `j = 0`* below |
 | **FB-5** | The augmented Newton as one bordered solve over the `N` exterior coefficients, `ψ_ax` and `ψ_bnd`, and adaptivity through it with `η₆` | `GradShafranovSolver::setExteriorCoupling()`, `solveWithNormalisation()`, `ResidualEstimator::setExteriorCoupling()`, `[boundary.exterior]`; *FB-5* below |
 | **FB-6** | Agreement with `freegs4e`'s limited tokamak, a different algorithm on the same machine; the limiter constrained at the point asked (`ExactPoint`) and found on a meshed surface (`LocatedContact`) | `examples/limited-tokamak.toml`, `examples/limiter-halfdisc.toml`, `DriverAcceptance::theDriverSolvesALimitedTokamak`, `tests/convergence/LimiterCurve.cpp`, `tools/freegs4e-benchmark/`; *FB-6 is beaten* below, → [M-02](MEASUREMENTS.md#m-02) |
 | **FB-7** | Conductors outside `Γ`, through the coupling rather than the mesh: `ψ = ψ_coil + ψ̃`, no new unknowns; and `meq::CurrentFilament` | `meq::ExteriorCoilSet`, `GradShafranovSolver::setExteriorConductors()`, `CoilSet::gradPsi`; `FreeBoundaryCoupling.cpp`; *FB-7* below |
@@ -1140,14 +1140,26 @@ regardless. Every confined shipped example has `F( 0 ) = 0`
 (→ **[M-423](MEASUREMENTS.md#m-423)**), so what it buys is a capability — a
 pedestal table — and not a repair.
 
-**THAT ROUTE IS `EDGE-NEWTON-PLAN.md`; ITS RULE AND ITS SERIAL SOURCE ARE
-BUILT, AND THE DRIVER DOES NOT REACH THEM.** `meq::CutRule` (CE-0) and the cut
-source with its edge Jacobian on `SourceIntegrator`
-(`GradShafranovSolver::setCutPlasmaEdge()`, CE-1, off by default) are in the
-library, the Jacobian checked against a central difference at `j = 0`
-(→ **[M-425](MEASUREMENTS.md#m-425)**, **[M-429](MEASUREMENTS.md#m-429)**),
-red in single, where the cut rule's round-off is above the instrument's
-floor; the borders, the solve and the driver are CE-2 to CE-5. The source
+**THAT ROUTE IS `EDGE-NEWTON-PLAN.md`; ITS RULE, ITS SERIAL SOURCE AND ITS
+SOLVE ARE BUILT, AND THE DRIVER DOES NOT REACH THEM.** `meq::CutRule` (CE-0),
+the cut source with its edge Jacobian on `SourceIntegrator`
+(`GradShafranovSolver::setCutPlasmaEdge()`, CE-1, off by default), and the
+solve (CE-2) are in the library. The Jacobian is checked against a central
+difference at `j = 0` (→ **[M-425](MEASUREMENTS.md#m-425)**,
+**[M-429](MEASUREMENTS.md#m-429)**), in single to a floor that includes the
+difference's own truncation at single's step
+(→ **[M-431](MEASUREMENTS.md#m-431)**). A solve on the cut rule runs the
+bordered loop whatever its borders, with its linearisation chosen per step by
+a `meq::LinearisationPolicy`, and **at `j = 0` it converges** on
+`MovingPlasmaEdge` cold, from the exact solution and under the bordered
+Picard, in 3 to 5 full steps at `k = 1, 2, 3` and `n = 8` to 64, quadratically
+at `j = 0` and `j = 1` (→ **[M-433](MEASUREMENTS.md#m-433)**). `ψ_h`
+converges at `min( k+1, j+1.5 )`, where the fixed rule has it: exact
+integration on a fixed mesh does not move it, and the best approximation's
+`j+2.5` is `PLASMA-EDGE-PLAN.md`'s. `q_h` reaches its bound and `ψ*`
+`min( k+2, j+2.5 )` except at `j = 0`, `k ≥ 2`
+(→ **[M-434](MEASUREMENTS.md#m-434)**).
+The borders and the driver are CE-3 to CE-5. The source
 integrated exactly over each cut element on Fries & Omerović's simplex rule,
 rebuilt every iterate, with the edge's domain derivative in the Jacobian and
 its border columns, and the support's membership, the limiter contact,
@@ -1168,8 +1180,9 @@ PE-0 is run (*PE-0* below), and it covers limiter plasmas only — the transfer
 families give out at an X-point.
 
 `∂F/∂ψ` also acquires the surface term `F·δ(Ψ)` that `meq::Source` structurally
-cannot carry, so `j ≥ 1` is a **precondition** of MEQ's free-boundary path
-rather than a convention.
+cannot carry, so on the fixed rule `j ≥ 1` is a **precondition** of MEQ's
+free-boundary path rather than a convention; on the cut rule the surface term
+is the edge term `J^Γ`, and the driver does not reach it until CE-5.
 
 At `j ≥ 1` the residual is `C¹` and Newton is ordinary — 3 to 4 iterations at
 every mesh and degree, `2.71e-01 → 9.22e-04 → 8.88e-07 → 4.20e-12` at `j = 1`,
@@ -1183,7 +1196,10 @@ fixed Gauss rule the quadrature points do not move, so the assembled Jacobian is
 the **exact** derivative of the assembled residual whatever the edge is doing.
 A cut rule creates the sensitivity-to-the-level-set gap, and the edge term of
 `setCutPlasmaEdge()` is what closes it: switched off, the element check misses
-by `O( 1 )` at `j = 0` (→ **[M-425](MEASUREMENTS.md#m-425)**).
+by `O( 1 )` at `j = 0` (→ **[M-425](MEASUREMENTS.md#m-425)**). And on the
+cut rule the Jacobian is Lipschitz at `j = 1` too: one step from a perturbed
+answer reads `e₁/e₀²` constant over three decades, where the fixed rule's
+wanders by up to 13× (→ **[M-433](MEASUREMENTS.md#m-433)**).
 
 **THE MOVING EDGE COSTS THE RATE NOTHING.** `MovingPlasmaEdge` against
 `PlasmaEdge` at the same `j` and `k`, on the same meshes: 2.000/1.995/3.012

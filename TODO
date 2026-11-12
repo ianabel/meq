@@ -519,6 +519,35 @@ Raised 2026-11-07 (MEASUREMENTS.md M-353, M-355 to M-359, M-362).
     beside a free plasma edge*.
 
 ================================================================================
+The cut rule's rates at the plasma edge
+Raised 2026-11-12 (MEASUREMENTS.md M-434; EDGE-NEWTON-PLAN.md section 0).
+================================================================================
+
+  On the exact cut rule a moving edge converges at the best approximation's
+  rate in q_h at every j and in psi* at j >= 1; psi_h at min( k+1, j+1.5 ),
+  the fixed-mesh target (EDGE-NEWTON-PLAN.md section 0), as on the fixed
+  rule. What is open:
+
+  * WHY psi_h's TARGET ON A FIXED MESH IS j+1.5 AND NOT THE BEST
+    APPROXIMATION'S j+2.5. An explanation, untested: at j = 0 the
+    linearisation carries the edge term, a mass on Gamma_p, so the adjoint
+    problem's solution kinks across the edge and the duality argument that
+    gives psi_h its order over q_h's gains nothing; at j = 1 dF/dpsi jumps
+    there. The deciding measurement is the adjoint's regularity, or psi_h on
+    a fixture whose source does not react (dF/dpsi = 0 inside, [F] only).
+  * psi* AT j = 0 is short of j+2.5 (M-434), and theCutRuleConvergesAtTheBestApproximationsRate
+    in PlasmaEdgeConvergence is red on it, deliberately. M-436: not the
+    reconstruction, which reads no source, nor the rule, nor the geometry.
+    psi*'s error is in the uncut interior and is psi_h's element-mean error
+    there, a smooth far field that moves with the edge's signed position
+    error, int ( psi_h - psi ) ds over Gamma_p, whose sign and size vary with
+    how the edge cuts the mesh: at k = 3 both stall from n = 64 to 128. A
+    candidate, untested as a cause: at j = 0 a position error delta moves the
+    plasma's current by [F] delta, and the far field answers it; at j >= 1
+    [F] is zero and psi* reaches j+2.5. The deciding measurement is the far
+    field's response to a prescribed edge displacement.
+
+================================================================================
 The flux pin beside a free plasma edge
 Raised 2026-11-09 (MEASUREMENTS.md M-401).
 ================================================================================

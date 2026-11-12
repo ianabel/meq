@@ -4412,6 +4412,48 @@ int meq::Run::Impl::solve()
 				space.GetElementDofs( e, dofs );
 				shape.SetSize( element.GetDof() );
 
+				/*
+				 * ON THE SOLVER'S CUT RULE WHERE IT CERTIFIES THE ELEMENT CUT,
+				 * the plasma the residual integrates (EDGE-NEWTON-PLAN.md
+				 * section 5.1): the inside points read the source ungated, the
+				 * outside points what survives there. picardHome is the solver
+				 * whose space the field lives on.
+				 * TODO(CE-6): K3; the cut path is host-only until then.
+				 */
+				{
+					mfem::Vector elfun( dofs.Size() );
+					for ( int i = 0; i < dofs.Size(); ++i )
+						elfun( i ) = field( dofs[ i ] );
+					meq::CutQuadrature< mfem::real_t > cut;
+					if ( picardHome && picardHome->cutRuleAt( e, elfun, cut ) )
+					{
+						auto const *confined = dynamic_cast< meq::NormalisedSource const * >( &f );
+						mfem::IntegrationPoint at;
+						for ( auto const *side : { &cut.inside, &cut.outside } )
+							for ( auto const &p : *side )
+							{
+								at.Set2( p.x, p.y );
+								map.SetIntPoint( &at );
+								element.CalcShape( at, shape );
+								mfem::real_t coordinates[ 3 ] = { 0.0, 0.0, 0.0 };
+								mfem::Vector here( coordinates, mesh.Dimension() );
+								map.Transform( at, here );
+								double const radius = here( 0 );
+								if ( !( radius > 0.0 ) )
+									continue;
+								double const psi = shape*elfun;
+								double const value
+									= side == &cut.outside
+									  ? ( confined ? confined->fOutsidePlasma( radius, here( 1 ) ) : f.f( radius, here( 1 ), psi ) )
+									  : ( confined && confined->admitsCutEdge()
+									      ? confined->fInsidePlasma( radius, here( 1 ), psi )
+									      : f.f( radius, here( 1 ), psi ) );
+								total += p.weight*map.Weight()*value/radius;
+							}
+						continue;
+					}
+				}
+
 				for ( int q = 0; q < rule.GetNPoints(); ++q )
 				{
 					mfem::IntegrationPoint const &point = rule.IntPoint( q );
