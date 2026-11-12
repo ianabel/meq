@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <string>
 
@@ -770,7 +771,41 @@ namespace meq
 		/// edge term. 1 is the derivative; 0 is the control that leaves it
 		/// out.
 		double edgeWeight = 1.0;
+
+		/*
+		 * THE RULE'S ORDERS, DEPTH AND TOLERANCE (EDGE-NEWTON-PLAN.md section
+		 * 4.5): every one a parameter, and unset means derived, each from the
+		 * source named. meq::cutRuleOptions() resolves them per element degree.
+		 */
+
+		/// m, the interface element's order. Derived: the element's degree k,
+		/// Fries & Omerovic's equal orders.
+		std::optional< int > interfaceOrder;
+		/// q, the degree the volume rules integrate exactly where the interface
+		/// element is exact (meq::cutGaussPoints()). Derived: the uncut source
+		/// rule's 2k + extraOrder (SourceIntegrator), so a cut element is
+		/// integrated to the degree its neighbours are.
+		std::optional< int > volumeDegree;
+		/// R3's subdivision depth. Derived from the working precision: the
+		/// deepest child whose area is still 16 epsilon of the element's, 24
+		/// in double and 9 in single (M-424, the depth cap at a tangency).
+		std::optional< int > maximumDepth;
+		/// R5's tolerance on |psi_h - psi_b|/|grad psi_h| at the surface
+		/// rule's points, in the element's reference length; infinity
+		/// switches R5 off. Derived from the working precision:
+		/// max( 1e-12, 64 epsilon ), the floor M-424 reaches on every
+		/// configuration and M-425 reads as d eps/du on one element.
+		std::optional< double > interfaceTolerance;
 	};
+
+	/**
+	 * meq::CutRule's construction for an element of degree @a degree under
+	 * @a settings, with @a extraOrder the uncut source rule's (the derived
+	 * volume degree is 2 degree + extraOrder). Every unset parameter of
+	 * @a settings derived as CutPlasmaEdge says, and the guards' R1
+	 * tolerances from CutRuleOptions::defaults().
+	 */
+	CutRuleOptions< mfem::real_t > cutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder );
 
 	class SourceIntegrator : public mfem::NonlinearFormIntegrator
 	{
@@ -902,7 +937,9 @@ namespace meq
 			/// The lattice shapes and the cut rule for each element type of
 			/// @a space, once per space, so that assembly reads them without
 			/// building anything. An element type not built here is built
-			/// per call, slowly and correctly.
+			/// per call, slowly and correctly. The rule is the one
+			/// setCutPlasmaEdge()'s parameters give (meq::cutRuleOptions()),
+			/// read here: rebuild after changing them.
 			void buildCutTables( mfem::FiniteElementSpace const &space );
 
 			/// What one element's certificate and rule are, at @a elfun: the
@@ -3090,7 +3127,8 @@ namespace meq
 			 * THE EXACT CUT RULE AT THE PLASMA EDGE (meq::CutPlasmaEdge,
 			 * EDGE-NEWTON-PLAN.md CE-1), with @a edgeWeight its theta_Gamma.
 			 * Callable before or after the forms are built, and between
-			 * evaluations.
+			 * evaluations. The rule's parameters are left as they are; the
+			 * overload below sets them.
 			 *
 			 * **REFUSED UNDER A DEVICE**: the cut elements are a host loop, and
 			 * a host loop under a Device is a loop that should be a kernel.
@@ -3104,6 +3142,22 @@ namespace meq
 			 *         std::invalid_argument for a weight outside [ 0, 1 ].
 			 */
 			void setCutPlasmaEdge( bool enabled, double edgeWeight = 1.0 );
+
+			/**
+			 * THE CUT RULE WITH ITS PARAMETERS: @a settings entire, the rule's
+			 * orders, depth and tolerance included, each unset one derived
+			 * (meq::CutPlasmaEdge). With `enabled` false it only records them,
+			 * which is how the driver hands the run file's
+			 * `[discretisation.cut]` keys over; refused as the overload above
+			 * when `enabled` is true.
+			 *
+			 * @throws std::invalid_argument for a weight outside [ 0, 1 ], an
+			 *         interface order outside [ 1, 16 ], a negative volume
+			 *         degree or depth, a tolerance that is not positive, or a
+			 *         construction meq::CutRule cannot build at a degree of
+			 *         the built space; std::logic_error as above.
+			 */
+			void setCutPlasmaEdge( CutPlasmaEdge const &settings );
 
 			/// setCutPlasmaEdge()'s settings.
 			CutPlasmaEdge const &cutPlasmaEdge() const;

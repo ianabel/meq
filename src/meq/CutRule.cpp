@@ -26,7 +26,7 @@ namespace meq
 		constexpr int maximumDegree = 12;
 		constexpr int maximumCoefficients = ( maximumDegree + 1 )*( maximumDegree + 2 )/2;
 		constexpr int maximumOrder = 16;
-		constexpr int maximumGauss = 32;
+		constexpr int maximumGauss = 64;
 
 		int indexOf( int d, int j, int l )
 		{
@@ -260,6 +260,15 @@ namespace meq
 		}
 	}
 
+	int cutGaussPoints( int volumeDegree, int interfaceOrder )
+	{
+		if ( volumeDegree < 0 || interfaceOrder < 1 )
+			throw std::invalid_argument( "meq::cutGaussPoints: the volume degree must not be negative and the "
+			                             "interface order must be at least 1" );
+		// q m + 2m - 1 <= 2p - 1.
+		return ( volumeDegree*interfaceOrder + 2*interfaceOrder + 1 )/2;
+	}
+
 	template< typename Real >
 	CutRuleOptions< Real > CutRuleOptions< Real >::defaults()
 	{
@@ -291,7 +300,7 @@ namespace meq
 		if ( m < 1 || m > maximumOrder )
 			throw std::invalid_argument( "meq::CutRule: the interface order must be in [ 1, 16 ]" );
 		if ( p < 1 || p > maximumGauss )
-			throw std::invalid_argument( "meq::CutRule: the Gauss count must be in [ 1, 32 ]" );
+			throw std::invalid_argument( "meq::CutRule: the Gauss count must be in [ 1, 64 ]" );
 		if ( settings.maximumDepth < 0 )
 			throw std::invalid_argument( "meq::CutRule: the depth cap must not be negative" );
 

@@ -1867,7 +1867,7 @@ namespace meq
 		{
 			Table discretisation( document, "discretisation", sourceName, true );
 			discretisation.rejectUnknownKeys( { "PolynomialDegree", "Tau", "TauScaling", "TauFloorRadius",
-			                                     "TauFollowsReaction" } );
+			                                     "TauFollowsReaction", "cut" } );
 
 			discretisationOptions.polynomialDegree = discretisation.getInteger( "PolynomialDegree" );
 			if ( discretisationOptions.polynomialDegree < 0 )
@@ -2191,6 +2191,39 @@ namespace meq
 				if ( sourceOptions.type == SourceType::Soloviev )
 					discretisation.fail( "TauFollowsReaction", "means nothing beside a Solov'ev source, "
 					                     "whose F does not depend on psi: there is no reaction to follow" );
+			}
+
+			// [discretisation.cut]: the exact cut rule's orders, depth and
+			// tolerance, each absent for derived (meq::CutPlasmaEdge). Ranges
+			// that are the rule's own -- m above 16, a Gauss count it cannot
+			// build at this degree -- are the solver's to refuse, with its
+			// message.
+			Table cut( discretisation, "cut", sourceName, false );
+			cut.rejectUnknownKeys( { "InterfaceOrder", "VolumeDegree", "MaximumDepth", "InterfaceTolerance" } );
+			if ( cut.has( "InterfaceOrder" ) )
+			{
+				discretisationOptions.cutInterfaceOrder = cut.getInteger( "InterfaceOrder" );
+				if ( *discretisationOptions.cutInterfaceOrder < 1 )
+					cut.fail( "InterfaceOrder", "is the interface element's order m, at least 1" );
+			}
+			if ( cut.has( "VolumeDegree" ) )
+			{
+				discretisationOptions.cutVolumeDegree = cut.getInteger( "VolumeDegree" );
+				if ( *discretisationOptions.cutVolumeDegree < 0 )
+					cut.fail( "VolumeDegree", "is the degree the volume rules integrate exactly, and must not be negative" );
+			}
+			if ( cut.has( "MaximumDepth" ) )
+			{
+				discretisationOptions.cutMaximumDepth = cut.getInteger( "MaximumDepth" );
+				if ( *discretisationOptions.cutMaximumDepth < 0 )
+					cut.fail( "MaximumDepth", "is the subdivision depth, and must not be negative" );
+			}
+			if ( cut.has( "InterfaceTolerance" ) )
+			{
+				discretisationOptions.cutInterfaceTolerance = cut.getFloat( "InterfaceTolerance" );
+				if ( !( *discretisationOptions.cutInterfaceTolerance > 0.0 ) )
+					cut.fail( "InterfaceTolerance", "is R5's distance in reference length, and must be positive "
+					          "(inf switches R5 off)" );
 			}
 		}
 

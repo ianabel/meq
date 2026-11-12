@@ -18,12 +18,17 @@
 //     Jacobian with it is the Jacobian without it, to the bit. And on every
 //     element the certificate calls uncut, at every j, the residual and the
 //     Jacobian are today's to the bit.
+//   * THE RULE'S PARAMETERS: each derived as meq::CutPlasmaEdge says when
+//     unset, each read when set, and a value the rule cannot take refused.
+//     Everything above runs at the derived construction (EDGE-NEWTON-PLAN.md
+//     section 4.5), and at it the element check is red (M-CE-2c).
 //   * THE REFUSALS: a Device (CE-6 is the device route), the conductor split,
 //     a normalisation border, a box support, a source that does not admit it.
 
 #define BOOST_TEST_MODULE CutSourceJacobian
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -131,14 +136,13 @@ namespace
 
 	/// AssembleElementGrad() against a central difference of
 	/// AssembleElementVector(), on every element of an n x n mesh at degree k.
-	ElementCheck checkElements( int j, int k, int n )
+	ElementCheck checkElements( int j, int k, int n, meq::CutPlasmaEdge on = {} )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		mfem::L2_FECollection collection( k, 2, mfem::BasisType::GaussLobatto );
 		mfem::FiniteElementSpace space( &mesh, &collection );
 		auto const source = makeSource( j );
 
-		meq::CutPlasmaEdge on;
 		on.enabled = true;
 		meq::CutPlasmaEdge edgeOff = on;
 		edgeOff.edgeWeight = 0.0;
@@ -162,11 +166,12 @@ namespace
 		 * step balances the step^4 truncation against the rule's own noise,
 		 * R5's epsilon-scaled tolerance over the step: measured best at 1e-4
 		 * in double and near 1e-2 in single, which eps^(1/4)/2 floored at
-		 * 1e-4 gives both. What remains at j = 0 is R5's: the
-		 * rule's error moves with the interface by about its tolerance, and
-		 * the Jacobian is the exact cut integral's derivative, so the two
-		 * differ by d eps/du (EDGE-NEWTON-PLAN.md section 4.2). It reads 7e-10
-		 * at k = 3 at the shipped 1e-12, and 3e-11 at 64 eps (M-425).
+		 * 1e-4 gives both. What remains is the rule's: its error moves with
+		 * the interface, and the Jacobian is the exact cut integral's
+		 * derivative, so the two differ by d eps/du (EDGE-NEWTON-PLAN.md
+		 * section 4.2) -- R5's tolerance at j = 0, and at j >= 1, where the
+		 * integrand is smooth across the edge, the volume rules' quadrature
+		 * error as their points move with the cut.
 		 */
 		double const step = std::max( 1.0e-4, 0.5*std::pow( static_cast< double >(
 			std::numeric_limits< mfem::real_t >::epsilon() ), 0.25 ) );
@@ -368,7 +373,11 @@ BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 			BOOST_TEST( check.cutElements > 10, "the bump's edge cuts too few elements to test anything" );
 			BOOST_TEST( check.worst < tolerance,
 			            jName( j ) << ", k = " << k << ": the cut element's Jacobian differs from a central "
-			            "difference of its residual by " << check.worst << " relative" );
+			            "difference of its residual by " << check.worst << " relative. The cut rule's error "
+			            "moves with the interface, and at meq::CutPlasmaEdge's derived construction (m = k, "
+			            "volume degree 2k + 4) that is what this reads: in double the volume rules' quadrature "
+			            "error at k = 1 (a volume degree of 2k + 8 reads 3e-12), in single R5's tolerance at "
+			            "j = 0 (EDGE-NEWTON-PLAN.md sections 4.2 and 4.5; the derived defaults are open)" );
 			BOOST_TEST( check.uncutIdentical,
 			            jName( j ) << ", k = " << k << ": an element certified uncut no longer assembles "
 			            "today's residual and Jacobian to the bit" );
@@ -487,6 +496,141 @@ BOOST_AUTO_TEST_CASE( theCutSourceCostsThisMuchAgainstTheFixedRule )
 	std::fflush( stdout );
 }
 
+namespace
+{
+	/// What SourceIntegrator's rule is over the bump's cut elements at k = 2,
+	/// n = 8, under @a settings: enough of it that changing any one parameter
+	/// changes some figure.
+	struct RuleTotals
+	{
+		int cutElements = 0;
+		std::size_t volumePoints = 0;
+		std::size_t surfacePoints = 0;
+		double insideArea = 0.0;
+		int deepest = 0;
+		int interfaceRefinements = 0;
+	};
+
+	RuleTotals ruleTotals( meq::CutPlasmaEdge settings, int extraOrder = 4 )
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
+		mfem::L2_FECollection collection( 2, 2, mfem::BasisType::GaussLobatto );
+		mfem::FiniteElementSpace space( &mesh, &collection );
+		auto const source = makeSource( 0 );
+		settings.enabled = true;
+		meq::SourceIntegrator integrator( *source, extraOrder );
+		integrator.setCutPlasmaEdge( &settings );
+		integrator.buildCutTables( space );
+		mfem::FunctionCoefficient state( []( mfem::Vector const &x ) { return bump( x( 0 ), x( 1 ) ); } );
+		RuleTotals totals;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::Vector elfun( space.GetFE( e )->GetDof() );
+			space.GetFE( e )->Project( state, tr, elfun );
+			meq::CutQuadrature< mfem::real_t > rule;
+			if ( integrator.cutElement( *space.GetFE( e ), elfun, rule ) != meq::CutClass::Cut )
+				continue;
+			++totals.cutElements;
+			totals.volumePoints += rule.inside.size() + rule.outside.size();
+			totals.surfacePoints += rule.surface.size();
+			for ( auto const &point : rule.inside )
+				totals.insideArea += static_cast< double >( point.weight );
+			totals.deepest = std::max( totals.deepest, rule.counts.deepest );
+			totals.interfaceRefinements += rule.counts.interfaceRefinements;
+		}
+		return totals;
+	}
+}
+
+/// EVERY ORDER, DEPTH AND TOLERANCE OF THE RULE IS A PARAMETER
+/// (EDGE-NEWTON-PLAN.md section 4.5). Unset, each is derived as
+/// meq::CutPlasmaEdge says -- m = k, the volume degree the uncut rule's
+/// 2k + extraOrder, the depth and R5's tolerance from the precision -- and
+/// each set to a value other than its derived one changes the rule
+/// SourceIntegrator builds, so a parameter nothing reads fails here. The
+/// solver records them with the rule off, which is how the driver hands the
+/// run file's over, and refuses a value the rule cannot take.
+BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
+{
+	meq::CutRuleOptions< mfem::real_t > const precision = meq::CutRuleOptions< mfem::real_t >::defaults();
+	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+	BOOST_TEST( precision.maximumDepth == ( sizeof( mfem::real_t ) == sizeof( double ) ? 24 : 9 ) );
+	BOOST_TEST( static_cast< double >( precision.interfaceTolerance ) == std::max( 1e-12, 64.0*eps ),
+	            boost::test_tools::tolerance( 1e-6 ) );
+	for ( int k : { 1, 2, 3 } )
+	{
+		meq::CutRuleOptions< mfem::real_t > const derived = meq::cutRuleOptions( meq::CutPlasmaEdge{}, k, 4 );
+		BOOST_TEST( derived.interfaceOrder == k );
+		BOOST_TEST( derived.gaussPoints == meq::cutGaussPoints( 2*k + 4, k ) );
+		BOOST_TEST( derived.maximumDepth == precision.maximumDepth );
+		BOOST_TEST( derived.interfaceTolerance == precision.interfaceTolerance );
+	}
+
+	RuleTotals const base = ruleTotals( {} );
+	std::printf( "  derived, k = 2: %d cut, %zu volume and %zu surface points, area %.15f, depth %d, %d R5 "
+	             "refinements\n", base.cutElements, base.volumePoints, base.surfacePoints, base.insideArea, base.deepest,
+	             base.interfaceRefinements );
+	BOOST_TEST_REQUIRE( base.cutElements > 10 );
+	BOOST_TEST( base.deepest > 0 );
+	BOOST_TEST( base.interfaceRefinements > 0 );
+
+	meq::CutPlasmaEdge order;
+	order.interfaceOrder = 4;
+	RuleTotals const byOrder = ruleTotals( order );
+	BOOST_TEST( byOrder.volumePoints != base.volumePoints, "the interface order is read by nothing" );
+	BOOST_TEST( byOrder.interfaceRefinements < base.interfaceRefinements,
+	            "a higher interface order resolves the cut with fewer R5 refinements" );
+
+	meq::CutPlasmaEdge degree;
+	degree.volumeDegree = 3;
+	RuleTotals const byDegree = ruleTotals( degree );
+	BOOST_TEST( byDegree.volumePoints < base.volumePoints, "the volume degree is read by nothing" );
+	BOOST_TEST( ruleTotals( {}, 6 ).volumePoints > base.volumePoints,
+	            "the derived volume degree does not follow the source rule's extra order" );
+
+	meq::CutPlasmaEdge depth;
+	depth.maximumDepth = 0;
+	BOOST_TEST( ruleTotals( depth ).deepest == 0, "the depth is read by nothing" );
+
+	meq::CutPlasmaEdge tolerance;
+	tolerance.interfaceTolerance = std::numeric_limits< double >::infinity();
+	RuleTotals const byTolerance = ruleTotals( tolerance );
+	BOOST_TEST( byTolerance.interfaceRefinements == 0, "R5's tolerance is read by nothing" );
+	BOOST_TEST( byTolerance.insideArea != base.insideArea );
+
+	mfem::Mesh mesh = meq::tests::makeMesh( box, 2 );
+	meq::GradShafranovSolver solver( mesh, 2 );
+	meq::CutPlasmaEdge recorded;
+	recorded.interfaceOrder = 3;
+	recorded.volumeDegree = 5;
+	recorded.maximumDepth = 7;
+	recorded.interfaceTolerance = 1e-9;
+	solver.setCutPlasmaEdge( recorded );
+	BOOST_TEST( !solver.cutPlasmaEdge().enabled );
+	BOOST_TEST( solver.cutPlasmaEdge().interfaceOrder.value_or( 0 ) == 3 );
+	solver.setCutPlasmaEdge( false, 0.5 );
+	BOOST_TEST( solver.cutPlasmaEdge().volumeDegree.value_or( 0 ) == 5,
+	            "switching the rule dropped its parameters" );
+	BOOST_TEST( solver.cutPlasmaEdge().maximumDepth.value_or( 0 ) == 7 );
+	BOOST_TEST( solver.cutPlasmaEdge().interfaceTolerance.value_or( 0.0 ) == 1e-9 );
+	auto refused = [ & ]( auto change )
+	{
+		meq::CutPlasmaEdge bad;
+		change( bad );
+		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( bad ), std::invalid_argument );
+	};
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceOrder = 0; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceOrder = 17; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.volumeDegree = -1; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.volumeDegree = 100; } );   // 102 Gauss points at m = 2
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.maximumDepth = -1; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceTolerance = 0.0; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.edgeWeight = 2.0; } );
+	BOOST_TEST( solver.cutPlasmaEdge().interfaceOrder.value_or( 0 ) == 3, "a refused setting was kept" );
+}
+
 /// OFF BY DEFAULT: a solver nobody asked is unchanged.
 BOOST_AUTO_TEST_CASE( theCutRuleIsOffByDefault )
 {
@@ -570,3 +714,4 @@ BOOST_AUTO_TEST_CASE( underADeviceTheCutRuleIsRefused )
 	}
 	BOOST_TEST( !solver.cutPlasmaEdge().enabled );
 }
+

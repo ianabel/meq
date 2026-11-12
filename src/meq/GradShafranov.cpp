@@ -752,6 +752,58 @@ namespace
 		}
 	}
 
+	namespace
+	{
+		/// meq::CutRule built once at each degree of @a space under
+		/// @a settings, so that a construction it cannot take is refused
+		/// before any assembly; std::invalid_argument naming the degree. A
+		/// degree the rule is not for at all (outside 1 to 12) is
+		/// checkCutPlasmaEdge()'s to refuse, when the rule is switched on.
+		void probeCutRule( mfem::FiniteElementSpace const &space, CutPlasmaEdge const &settings, int extraOrder )
+		{
+			std::vector< int > degrees;
+			for ( int e = 0; e < space.GetNE(); ++e )
+			{
+				int const degree = space.GetFE( e )->GetOrder();
+				if ( degree < 1 || degree > 12
+				     || std::find( degrees.begin(), degrees.end(), degree ) != degrees.end() )
+					continue;
+				degrees.push_back( degree );
+				try
+				{
+					CutRule< mfem::real_t > const probe( degree, cutRuleOptions( settings, degree, extraOrder ) );
+				}
+				catch ( std::invalid_argument const &refusal )
+				{
+					throw std::invalid_argument( std::string( "meq::GradShafranovSolver::setCutPlasmaEdge: at degree " )
+					                             + std::to_string( degree ) + ", " + refusal.what() );
+				}
+			}
+		}
+	}
+
+	CutRuleOptions< mfem::real_t > cutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder )
+	{
+		/*
+		 * EVERY ORDER, DEPTH AND TOLERANCE FROM settings, OR DERIVED, AND NO
+		 * LITERAL HERE (EDGE-NEWTON-PLAN.md section 4.5). CutRuleOptions::
+		 * defaults() supplies what is derived from the working precision --
+		 * the depth, R5's tolerance and R1's guards -- and the orders are
+		 * derived from the element: m = k, and the volume degree the uncut
+		 * rule's 2k + extraOrder (SourceIntegrator::rule() less the
+		 * transformation's own order, which an affine element does not have).
+		 */
+		CutRuleOptions< mfem::real_t > options = CutRuleOptions< mfem::real_t >::defaults();
+		options.interfaceOrder = settings.interfaceOrder.value_or( degree );
+		options.gaussPoints = cutGaussPoints( settings.volumeDegree.value_or( 2*degree + extraOrder ),
+		                                      options.interfaceOrder );
+		if ( settings.maximumDepth )
+			options.maximumDepth = *settings.maximumDepth;
+		if ( settings.interfaceTolerance )
+			options.interfaceTolerance = static_cast< mfem::real_t >( *settings.interfaceTolerance );
+		return options;
+	}
+
 	void SourceIntegrator::buildCutTables( mfem::FiniteElementSpace const &space )
 	{
 		/*
@@ -762,6 +814,7 @@ namespace
 		 * threaded, so these are read-only from there on.
 		 */
 		cutTables.clear();
+		CutPlasmaEdge const settings = cutEdge ? *cutEdge : CutPlasmaEdge{};
 		std::vector< std::shared_ptr< CutRule< mfem::real_t > const > > rules;
 		for ( int e = 0; e < space.GetNE(); ++e )
 		{
@@ -778,7 +831,8 @@ namespace
 					rule = candidate;
 			if ( !rule )
 			{
-				rule = std::make_shared< CutRule< mfem::real_t > const >( degree );
+				rule = std::make_shared< CutRule< mfem::real_t > const >(
+					degree, cutRuleOptions( settings, degree, extraOrder ) );
 				rules.push_back( rule );
 			}
 			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule } );
@@ -807,7 +861,8 @@ namespace
 			// Not built for this space: correct, and slow.
 			local.element = &el;
 			local.degree = el.GetOrder();
-			local.rule = std::make_shared< CutRule< mfem::real_t > const >( local.degree );
+			local.rule = std::make_shared< CutRule< mfem::real_t > const >(
+				local.degree, cutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, local.degree, extraOrder ) );
 			local.latticeShape = latticeShapesOf( el, *local.rule );
 			table = &local;
 		}
@@ -2360,6 +2415,48 @@ namespace
 		cutPlasmaEdgeChoice.edgeWeight = edgeWeight;
 	}
 
+	void GradShafranovSolver::setCutPlasmaEdge( CutPlasmaEdge const &settings )
+	{
+		if ( !( settings.edgeWeight >= 0.0 && settings.edgeWeight <= 1.0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the edge weight is theta_Gamma, in [ 0, 1 ]" );
+		if ( settings.interfaceOrder && !( *settings.interfaceOrder >= 1 && *settings.interfaceOrder <= 16 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the interface order m must be in "
+			                             "[ 1, 16 ], meq::CutRule's range" );
+		if ( settings.volumeDegree && *settings.volumeDegree < 0 )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the volume degree must not be negative" );
+		if ( settings.maximumDepth && *settings.maximumDepth < 0 )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the depth must not be negative" );
+		if ( settings.interfaceTolerance && !( *settings.interfaceTolerance > 0.0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: R5's tolerance must be positive "
+			                             "(infinity switches R5 off)" );
+		// The construction at every degree of the built space, so a setting the
+		// rule cannot take is refused here and not at the next assembly. With
+		// the rule off and nothing set -- every driver run that does not name
+		// [discretisation.cut] -- there is nothing to refuse: a derived
+		// construction the rule cannot build at this degree is refused when
+		// the rule is switched on.
+		bool const anySet = settings.interfaceOrder || settings.volumeDegree || settings.maximumDepth
+		                    || settings.interfaceTolerance;
+		if ( potentialFes && ( settings.enabled || anySet ) )
+			probeCutRule( *potentialFes, settings, sourceQuadratureExtra );
+		CutPlasmaEdge const previous = cutPlasmaEdgeChoice;
+		cutPlasmaEdgeChoice = settings;
+		if ( settings.enabled )
+		{
+			try
+			{
+				checkCutPlasmaEdge();
+			}
+			catch ( ... )
+			{
+				cutPlasmaEdgeChoice = previous;
+				throw;
+			}
+			if ( built && sourceIntegrator )
+				sourceIntegrator->buildCutTables( *potentialFes );
+		}
+	}
+
 	CutPlasmaEdge const &GradShafranovSolver::cutPlasmaEdge() const
 	{
 		return cutPlasmaEdgeChoice;
@@ -2418,6 +2515,8 @@ namespace
 						"meq::GradShafranovSolver::setCutPlasmaEdge: the cut rule is "
 						"for triangles of degree 1 to 12" );
 			}
+		if ( potentialFes )
+			probeCutRule( *potentialFes, cutPlasmaEdgeChoice, sourceQuadratureExtra );
 	}
 
 	double GradShafranovSolver::anisotropyAt( double radius, double z, double psi,

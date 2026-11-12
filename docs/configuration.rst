@@ -374,6 +374,48 @@ tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
        under ``--device``, where it would take the solve off every device
        route. See :ref:`formulation-tau`.
 
+``[discretisation.cut]``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The parameters of the exact cut rule at the plasma edge, which integrates the
+source over the plasma's part of each element the edge
+:math:`\psi_h = \psi_{\mathrm{bnd}}` cuts, the edge read from the element's own
+:math:`\psi_h`. **The driver does not switch the cut rule on**: it is a
+library capability (``GradShafranovSolver::setCutPlasmaEdge()``) until the
+driver reaches it, and these keys set the rule the solver holds, so they change
+no answer a run gives. A value the rule cannot build is refused when the solver
+is made. Each key is optional, and an absent one is derived as its row says.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 16 60
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``InterfaceOrder``
+     - :math:`k`
+     - The order :math:`m` of the interface element that represents the edge
+       inside an element, at least 1 and at most 16. :math:`m = k` is Fries
+       and Omerović's equal orders.
+   * - ``VolumeDegree``
+     - :math:`2k + 4`
+     - The polynomial degree the volume rules on either side of the edge
+       integrate exactly where the interface element is exact, not negative.
+       The default is the degree of the rule on an uncut element, so a cut
+       element is integrated to the degree its neighbours are.
+   * - ``MaximumDepth``
+     - 24 in double, 9 in single
+     - How many times an element whose cut the construction cannot take — an
+       edge cut twice, a closed curve inside, a tangency — is subdivided, not
+       negative. The default is the depth at which a child is 16 machine
+       epsilons of the element.
+   * - ``InterfaceTolerance``
+     - :math:`\max(10^{-12}, 64\epsilon)`
+     - How far, in the element's reference length, the interface element may
+       lie from the edge before the element is subdivided, positive; ``inf``
+       switches the check off.
+
 ``[source]``
 ------------
 

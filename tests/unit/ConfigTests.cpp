@@ -885,6 +885,62 @@ BOOST_AUTO_TEST_CASE( tau_follows_reaction_is_off_unless_given_and_refused_where
 		[]( ConfigError const & e ) { return e.getKey() == "discretisation.TauFollowsReaction"; } );
 }
 
+/// [discretisation.cut]: the exact cut rule's orders, depth and tolerance
+/// (meq::CutPlasmaEdge). Absent is derived, so every file written before the
+/// table means what it meant; each key is read as given, at a value other
+/// than its derived one, so a key nothing reads fails; a value outside the
+/// key's own range is refused by name, and so is an unknown key.
+BOOST_AUTO_TEST_CASE( the_cut_rules_parameters_are_derived_unless_given )
+{
+	auto withCut = []( std::string const & lines )
+	{
+		return
+			"[mesh]\n"
+			"RMin = 0.2\n"
+			"RMax = 1.8\n"
+			"ZMin = -1.6\n"
+			"ZMax = 1.6\n"
+			"\n"
+			"[discretisation]\n"
+			"PolynomialDegree = 2\n"
+			"\n"
+			"[discretisation.cut]\n"
+			+ lines + "\n"
+			"[source]\nType = \"mhd\"\nPPrimeFile = \"profiles/pprime.dat\"\n"
+			"GGPrimeFile = \"profiles/ggprime.dat\"\n";
+	};
+
+	meq::DiscretisationConfig const absent = parse( minimal() ).getDiscretisation();
+	BOOST_TEST( !absent.cutInterfaceOrder.has_value() );
+	BOOST_TEST( !absent.cutVolumeDegree.has_value() );
+	BOOST_TEST( !absent.cutMaximumDepth.has_value() );
+	BOOST_TEST( !absent.cutInterfaceTolerance.has_value() );
+	BOOST_TEST( !parse( withCut( "" ) ).getDiscretisation().cutInterfaceOrder.has_value() );
+
+	meq::DiscretisationConfig const given = parse( withCut( "InterfaceOrder = 5\nVolumeDegree = 3\nMaximumDepth = 7\n"
+	                                                   "InterfaceTolerance = 1e-9\n" ) ).getDiscretisation();
+	BOOST_TEST( given.cutInterfaceOrder.value_or( 0 ) == 5 );
+	BOOST_TEST( given.cutVolumeDegree.value_or( -1 ) == 3 );
+	BOOST_TEST( given.cutMaximumDepth.value_or( -1 ) == 7 );
+	BOOST_TEST( given.cutInterfaceTolerance.value_or( 0.0 ) == 1e-9 );
+	BOOST_TEST( std::isinf( parse( withCut( "InterfaceTolerance = inf\n" ) )
+	                        .getDiscretisation().cutInterfaceTolerance.value_or( 0.0 ) ) );
+	BOOST_TEST( parse( withCut( "VolumeDegree = 0\nMaximumDepth = 0\n" ) )
+	            .getDiscretisation().cutMaximumDepth.value_or( -1 ) == 0 );
+
+	struct Bad { char const *line; char const *key; };
+	for ( Bad const bad : { Bad{ "InterfaceOrder = 0\n", "discretisation.cut.InterfaceOrder" },
+	                        Bad{ "InterfaceOrder = 2.5\n", "discretisation.cut.InterfaceOrder" },
+	                        Bad{ "VolumeDegree = -1\n", "discretisation.cut.VolumeDegree" },
+	                        Bad{ "MaximumDepth = -3\n", "discretisation.cut.MaximumDepth" },
+	                        Bad{ "InterfaceTolerance = 0\n", "discretisation.cut.InterfaceTolerance" },
+	                        Bad{ "InterfaceTolerance = -1e-12\n", "discretisation.cut.InterfaceTolerance" },
+	                        Bad{ "InterfaceTolerance = nan\n", "discretisation.cut.InterfaceTolerance" } } )
+		BOOST_CHECK_EXCEPTION( parse( withCut( bad.line ) ), ConfigError,
+			[ &bad ]( ConfigError const & e ) { return e.getKey() == bad.key; } );
+	BOOST_CHECK_THROW( parse( withCut( "GaussPoints = 8\n" ) ), ConfigError );
+}
+
 BOOST_AUTO_TEST_CASE( out_of_range_scalars_are_rejected )
 {
 	std::string const zeroTau =

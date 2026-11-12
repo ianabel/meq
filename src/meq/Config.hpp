@@ -70,6 +70,7 @@
 
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <variant>
@@ -423,6 +424,23 @@ namespace meq
 		// TauFollowsReaction: theta in GradShafranovSolver::
 		// setTauFollowsReaction(), > 0, or absent for off. PROTOTYPE.
 		double tauFollowsReaction = 0.0;
+
+		// [discretisation.cut]: the exact cut rule's parameters, meq::
+		// CutPlasmaEdge's (EDGE-NEWTON-PLAN.md section 4.5), each absent for
+		// derived. The driver hands them to GradShafranovSolver::
+		// setCutPlasmaEdge() and does not switch the cut rule on (that is
+		// CE-5), so they reach the solver's settings and no answer.
+		//   InterfaceOrder     m, >= 1; derived k
+		//   VolumeDegree       the volume rules' exactness degree, >= 0;
+		//                      derived 2k + the source rule's extra order
+		//   MaximumDepth       the subdivision depth, >= 0; derived from the
+		//                      precision, 24 in double and 9 in single
+		//   InterfaceTolerance R5's, in reference length, > 0 (inf is R5
+		//                      off); derived max( 1e-12, 64 epsilon )
+		std::optional< int > cutInterfaceOrder;
+		std::optional< int > cutVolumeDegree;
+		std::optional< int > cutMaximumDepth;
+		std::optional< double > cutInterfaceTolerance;
 	};
 
 	// [source] -- which right-hand side F( R, z, psi ), and its parameters.

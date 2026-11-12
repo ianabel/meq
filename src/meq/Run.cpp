@@ -3306,6 +3306,19 @@ int meq::Run::Impl::setUp()
 			                      config->getDiscretisation().tauFloorRadius );
 		if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
 			fresh->setTauFollowsReaction( config->getDiscretisation().tauFollowsReaction );
+		// [discretisation.cut]: the cut rule's parameters, recorded and not
+		// switched on -- the driver reaches the cut rule at EDGE-NEWTON-PLAN.md
+		// CE-5 -- so a value the rule cannot build is refused here, by the
+		// solver, and nothing else moves.
+		{
+			meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
+			meq::CutPlasmaEdge cut = fresh->cutPlasmaEdge();
+			cut.interfaceOrder = discretisation.cutInterfaceOrder;
+			cut.volumeDegree = discretisation.cutVolumeDegree;
+			cut.maximumDepth = discretisation.cutMaximumDepth;
+			cut.interfaceTolerance = discretisation.cutInterfaceTolerance;
+			fresh->setCutPlasmaEdge( cut );
+		}
 
 		if ( gammaHMarker )
 			fresh->setExtension( *path, *gammaHMarker );
