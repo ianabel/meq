@@ -755,9 +755,16 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSp
 	BOOST_TEST_REQUIRE( run.converged, "the diverted machine on the cut rule: " << run.failure );
 
 	// QUADRATIC IN EVERY COMPONENT, read on its best tail order: the orders
-	// of its last three rows above the round-off floor.
+	// of its last three rows above the round-off floor. In double only: in
+	// single the floor is above the quadratic tail of the psi_bnd and
+	// X-point rows, which then read their pre-asymptotic rows.
 	for ( auto const field : { &Step::fieldNorm, &Step::axis, &Step::boundary, &Step::current, &Step::xPoint } )
 	{
+		if ( sizeof( mfem::real_t ) != sizeof( double ) )
+		{
+			std::printf( "    single: the tail orders are read in double only\n" );
+			break;
+		}
 		std::vector< double > const history = component( run, field );
 		double const floor = 1.0e3*std::numeric_limits< mfem::real_t >::epsilon()*history.front();
 		std::vector< double > above;
@@ -775,6 +782,13 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSp
 		BOOST_TEST( best > 1.8, "a component of the diverted machine's bordered Newton reads a best tail order of "
 		            << best << ", not quadratic" );
 	}
+
+	// freegs4e's equilibrium, to the discretisation's distance from it: XP-3
+	// with the freeze, on the fixed rule, reads 8.266088e-02 against its
+	// 8.271751e-02.
+	BOOST_TEST( std::abs( m.solver->psiAxis() - meqtest::referencePsiAxis ) < 1.0e-3*meqtest::referencePsiAxis,
+	            "psi_ax " << m.solver->psiAxis() << " against freegs4e's " << meqtest::referencePsiAxis
+	            << ": the live cut-rule solve reached another equilibrium" );
 
 	meq::XPointSplit const split = m.solver->xPointSplit();
 	BOOST_TEST_REQUIRE( split.element >= 0, "the bordered loop set no split" );
