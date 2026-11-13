@@ -171,6 +171,30 @@ of the coefficients, and disagreed with its own Jacobian by 8%. The weights are
 what makes $\partial(\int u)/\partial u_j = w_j$ exactly, which is what
 `FieldResidualPrime` has to report.
 
+### The distribution function MEQ receives, for an anisotropic mirror
+
+*This subsection is MEQ's request, not MaNTA's description.*
+
+For an anisotropic mirror, MaNTA evolves each species' $n_s$ and
+$U_s = \int \mathrm{d}^3v \, (m_s v^2/2) f_s$. On each flux surface it calls a
+Fokker–Planck solver whose solution carries both, and **it passes MEQ that
+distribution function, in its invariants**: $f_s(\psi, E, \mu)$, or
+$f_s(P_\phi, E, \mu)$ with $P_\phi$ the canonical toroidal angular momentum,
+proportional to $\psi$ when $\rho/a$ is small. MEQ does not take moment
+tables along the line. It maps $f_s$ along each field line by conservation of
+$E$ and $\mu$, and takes its moments at its own iterate's $|B|$ and $\phi$
+(`ANISOTROPY-PLAN.md`, AN-7).
+
+What MEQ needs with it:
+
+* **$\partial f_s/\partial\psi$ at fixed $(E, \mu)$**, or enough surfaces to
+  differentiate across. The equilibrium's source cannot be formed without it.
+* **The $(E, \mu)$ grid and its quadrature weights**, by the rule above: MEQ
+  integrates on MaNTA's weights and not on a rule of its own.
+* **Which species are kinetic** and which stay Boltzmann.
+* **The accessible region's bound**: each surface's throat $B_\max$ and the
+  potential the solve assumed there.
+
 ---
 
 ## 4. What is $\psi$? — choosing the DOF vector
@@ -525,3 +549,12 @@ Things this note could not settle, listed so they are not lost:
    (§7).
 4. **Does `nScalars > 0` need unblocking first?** A current constraint or a
    control loop would need it (§11).
+5. **The distribution function's form** (§3, *The distribution function MEQ
+   receives*): $f_s(\psi, E, \mu)$ or $f_s(P_\phi, E, \mu)$? On what
+   $(E, \mu)$ grid? Does MaNTA pass $\partial f_s/\partial\psi$, or surfaces
+   dense enough to difference? Which species are kinetic?
+6. **Tier 1 with a distribution function.** MEQ's response becomes one to
+   $f_s$, chained through the Fokker–Planck solver's own response to
+   $(n_s, U_s)$. MEQ would owe $\partial R/\partial f_s$ as a linear
+   functional. Whether MaNTA's side owns the chain through the Fokker–Planck
+   solver is open.

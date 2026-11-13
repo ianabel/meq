@@ -121,8 +121,8 @@ The rotation term keeps every species' density. That matches the draft's
 matches freegs4e, which leaves the rotation term unscaled on purpose.
 
 Prescribed means a function of `( Ψ, R, z )`, and of `B` from AN-6a. A kinetic
-closure, geq's `KineticClosure` tables from mirrorfp, is a later consumer of
-the same interface and not on this plan.
+closure is a later consumer of the same interface: geq's `KineticClosure`
+tables from mirrorfp at AN-6e, and MaNTA's distribution function at AN-7.
 
 ### 4. The stabilisation
 
@@ -663,6 +663,67 @@ are not that equation, so the race poses the fixed point they converge to:
 * **One surface or several — open.** A single table carried by `n T` under-states
   `p_⊥` on the flanks by 45 to 55%, by geq's own measurement. That does not
   matter for a benchmark, and it would matter for physics.
+
+### AN-7 — MaNTA's distribution function: `f_s( ψ, E, μ )`, then `f_s( P_φ, E, μ )`
+
+**Where it comes from.** Coupled to MaNTA, each species' `n_s` and
+`U_s = ∫ d³v ( m_s v²/2 ) f_s` are evolved. On each flux surface MaNTA calls a
+Fokker–Planck solver whose solution carries those two conserved quantities,
+and it passes MEQ that solution. The object is `f_s( ψ, E, μ )` or
+`f_s( P_φ, E, μ )`, with `P_φ` the canonical toroidal angular momentum, which
+is proportional to `ψ` when `ρ/a` is small. The contract is
+`MANTA-COUPLING.md` §3, *The distribution function MEQ receives*.
+
+**MEQ takes `f_s` in its invariants, not moment tables along the line** (the
+user's decision, 2026-11-13). MEQ maps `f_s` along each field line by
+conservation of `E` and `μ`, and takes its moments at the iterate's own `|B|`
+and electrostatic potential `φ`. So parallel force balance holds at every
+iterate, and nothing in a solve goes stale. AN-6's tables are made at the
+field the kinetic solve was given, which is why geq has to freeze `B_mid` and
+refresh it in an outer loop. `Δ` then behaves as AN-6a's `Δ( B )`, which
+converges at every pressure tried (→ **[M-338](MEASUREMENTS.md#m-338)**,
+**[M-339](MEASUREMENTS.md#m-339)**), and not as `Δ( Ψ )`, whose crawl near
+the firehose limit is M-351's.
+
+**What MEQ computes from `f_s( ψ, E, μ )`**, at a point on surface `ψ`:
+
+* `n_s`, `p_∥,s` and `p_⊥,s`, as velocity integrals over the accessible
+  `( E, μ )` at that point's `|B|` and `φ`, with rotation entering `E` as
+  (6.18) has it. `Δ = μ₀ Σ_s ( p_∥,s − p_⊥,s )/B²`, as AN-6a forms it.
+* The source integral of section 3, which needs `∂f_s/∂ψ` at fixed `( E, μ )`.
+  That is the input most easily left out: either MaNTA passes it, or its
+  surfaces are dense enough to differentiate across.
+* `∂/∂|B|` and `∂/∂φ` of each moment, for Newton's Jacobian. These are
+  velocity integrals of `f_s` too.
+* Quasineutrality along each line with a kinetic species. MEQ's `φ₀` solve is
+  Boltzmann for every species today. A mirror-trapped species' density
+  depends on `φ` through the accessible region, which the throat's `B_max` and
+  `φ` bound.
+
+**Its shape**: one table per surface per solve, the moments and their
+derivatives in `( |B|, φ )`, read at quadrature points by interpolation, with
+a device route as every quadrature loop has. Between MaNTA's surfaces it is
+interpolated in `ψ`, smoothly enough for the source's `ψ`-derivative. It
+needs AN-6e's source-integral interface, and not AN-6d's or AN-6g's race.
+
+**`f_s( P_φ, E, μ )`, at finite `ρ/a`, is a second step.** There the source is
+the toroidal current moment `Σ_s Z_s e ∫ d³v v_φ f_s` with `P_φ` evaluated
+along each orbit, which is not local in `ψ`, and (6.18) is its small-`ρ/a`
+limit.
+
+**Accepted when**:
+
+* A Maxwellian `f_s( ψ, E, μ )` reproduces MEQ's isotropic source, rotation
+  included (RoPP (136)), to the moment tables' floor, with `Δ = 0` exactly.
+* An `f_s` whose `p_∥` and `p_⊥` have closed forms in `|B|` reproduces
+  AN-6a's `Δ( B )` on the same pressures, to the same digits.
+* The tables' own error, measured by doubling them, sits far under the
+  discretisation error. The Jacobian matches a central difference of the
+  residual, and Newton is quadratic.
+* On GF1, if mirrorfp can emit `f_s` in invariants, MEQ on AN-7 agrees with
+  MEQ on AN-6e's tables to the tables' resolution.
+* At `f_s( P_φ, E, μ )`: the answer converges to `f_s( ψ, E, μ )`'s as `ρ/a`
+  falls.
 
 ## Open
 
