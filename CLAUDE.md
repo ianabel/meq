@@ -196,9 +196,11 @@ every solver test already threads its assembly → **[M-14](MEASUREMENTS.md#m-14
 plain `ctest` exercises threaded assembly as it ships. The reds are
 `PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands
 (PE-0's `theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder`) and on the exact cut
-rule's `ψ*`, short of `j+2.5` at `j = 0`
+rule's `ψ*`, short of `j+2.5` at `j = 0`, with the plasma current
+prescribed as without it
 (`theCutRuleConvergesAtTheBestApproximationsRate`;
-→ **[M-434](MEASUREMENTS.md#m-434)**, EDGE-NEWTON-PLAN.md §0),
+→ **[M-434](MEASUREMENTS.md#m-434)**, **[M-PRE-1](MEASUREMENTS.md#m-pre-1)**,
+EDGE-NEWTON-PLAN.md §0),
 `AnisotropicMirror`'s
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
@@ -206,7 +208,13 @@ rule's `ψ*`, short of `j+2.5` at `j = 0`
 `theXPointBorderClosesOnTheSaddle`, whose bootstrap history alternates odd and
 even, read as a tail order of 6.84 once the adaptive axis row lands its last
 step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
-solves that CRAWL*); a single build adds `DriverAcceptance`, whose
+solves that CRAWL*), and `CutBorderJacobian`'s
+`theDivertedMachineAtJZeroConvergesUnderRefinement` and
+`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`: the diverted machine
+at `j = 0` on the cut rule does not converge with `h`, and its cold `j ≥ 1`
+solve on the cut rule fails once the mesh is refined
+(→ **[M-PRE-3](MEASUREMENTS.md#m-pre-3)**, `TODO`, *The bordered cut
+rule*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
 `CutBorderJacobian`'s `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit`,

@@ -63,13 +63,18 @@ the two-subdomain route. `ψ*` gains its half order at `j ≥ 1` (3.49 and
 3.55 at `j = 1`, `k = 2, 3`, against the fixed rule's 2.77 and 2.66), and at
 `j = 0` reads 2.65, 1.51 and 2.14 against 2.5, a deliberate red in
 `PlasmaEdgeConvergence` (`TODO`, *The cut rule's rates at the plasma edge*).
-That shortfall is the far field's answer to the error in the delivered
-plasma current, whose edge part, `[F]` times the discrete edge's position
-error, falls at about `ψ_h`'s rate at the edge, 1.4 at `k = 2`, and
-dominates it on fine meshes (→ **[M-437](MEASUREMENTS.md#m-437)**). On
-this route `ψ*`'s far field at `j = 0` is therefore held to `ψ_h`'s edge
-accuracy, `j+1.5`, unless the current's error is removed; whether the
-target moves is the user's decision.
+That shortfall is the far field's answer to the discrete edge's position
+error: on the current route it has the shape and size of the delivered
+current's error, whose edge part, `[F]` times that position error, falls at
+about `ψ_h`'s rate at the edge, 1.4 at `k = 2`, and dominates it on fine
+meshes (→ **[M-437](MEASUREMENTS.md#m-437)**). **Prescribing the plasma
+current does not remove it**: with the current border the delivered current
+is the exact one by construction, and `ψ*` reads 2.53, 1.54 and 2.14, its
+errors within 18% of the current route's at every `k` and `n`; the scale
+restores the total by moving the interior's source, and the edge's
+displacement stays (→ **[M-PRE-1](MEASUREMENTS.md#m-pre-1)**). So on this
+route `ψ*`'s far field at `j = 0` is held to `ψ_h`'s edge accuracy,
+`j+1.5`, on either border; whether the target moves is the user's decision.
 
 ## 1. The discrete residual and its Jacobian
 
@@ -123,18 +128,26 @@ Three reasons, each sufficient, for this field and not another:
    *Locating the plasma edge with `ψ*`*).
 
 **Under `[conductors] Model` the level set is `ψ_p,h + I_r ψ_c`**. `I_r ψ_c`
-is the degree-`r` interpolant of the exact conductor flux on `K`, cached once
-per mesh, since the currents do not move in a forward solve. The source's
-per-point cache (`SourceIntegrator::buildConductorCache()`) is at fixed
-points, and a cut rule's points move every iterate; evaluating `ψ_c` there
-would cost 23 cross-section quadratures per point on a 23-rectangle machine.
-`ψ_c` is harmonic and smooth where a plasma edge can be, so the interpolant is
-spectrally accurate there. Free coil currents are refused beside a conductor
+is the degree-`r` nodal interpolant of the exact conductor flux on `K`, at
+`r`'s Gauss–Lobatto nodes and written in `K`'s own degree-`k` basis, cached
+once per mesh, since the currents do not move in a forward solve
+(`SourceIntegrator::buildConductorInterpolant()`). The source's per-point
+cache (`SourceIntegrator::buildConductorCache()`) is at fixed points, and a
+cut rule's points move every iterate; evaluating `ψ_c` there would cost 23
+cross-section quadratures per point on a 23-rectangle machine. Every cut
+consumer reads the sum's point values and gradients: the rule, the residual
+and `J^Γ`, the borders' edge parts, the delivered integrals, the element
+regions, the estimator and the driver's current. An uncut element keeps the
+exact per-point cache. Free coil currents are refused beside a conductor
 model (`solveWithNormalisation()`), so the interpolant never meets a moving
-current. **It is not built**: at degree `r > k` the level set is a degree-`r`
-polynomial beside a degree-`k` test space, so the rule, its tables and every
-cut consumer's point values and gradients read a second polynomial. Until it
-is, the cut rule is refused beside the split.
+current. **`r` is `CutPlasmaEdge::conductorInterpolantDegree`, derived
+`r = k`**, so the level set stays one degree-`k` polynomial; `1 ≤ r ≤ k` is
+taken and `r > k` refused, since the rule, its tables and every cut
+consumer's point values and gradients would then read a second polynomial.
+Measured: the interpolant's largest error at the cut rule's points converges
+at `r+1` (2.15, 3.11, 4.03 at `r = k = 1, 2, 3`; 2.15 and 3.11 at
+`r = k−1`), and the split on the cut rule reaches the unsplit answer's
+errors to 0.4% (→ **[M-PRE-2](MEASUREMENTS.md#m-pre-2)**).
 
 ### 1.3 The residual on one element
 
@@ -222,12 +235,20 @@ entries: Newton goes linear at about 0.8 a step.
 **What this costs the elimination: nothing new except the X-point's two
 columns.** `c^Γ` joins a column that is already assembled. The current row
 already spans every plasma element. The X-point columns are not identically
-zero, and would cost two backsolves where XP-3 pays none (§1.6). Measured on
-the diverted machine at its solved state they are 1e-15 of `ψ_b`'s column,
-since `F` vanishes at the edge there (`j ≥ 1`), and **they are not
-assembled** (→ **[M-440](MEASUREMENTS.md#m-440)**). At `j = 0` they are
-`[F]` over a segment of the dividing line, and no diverted `j = 0` fixture
-measures them.
+zero: `∂r_i/∂x_X = e ∫_seg [F] φ_i/R ds` and `∂I/∂x_X = −e ∫_seg [F_p]/R ds`
+over the dividing line's segment inside `{ Ψ > 0 }`, `e` its unit normal
+towards the core. **They are built** (`SourceIntegrator::xPointColumns()`,
+the segment's ends the exact roots of the level set's restriction) and are
+the residual's and the current's derivatives to 7e-12 to 5e-10 on one element
+at `k = 1, 2, 3`, at two backsolves a step. **They are not assembled by
+default** (`CutPlasmaEdge::xPointColumnWeight = 0`): at the solved state they
+are 1e-16 of `ψ_b`'s column at `j ≥ 1`, where `F` vanishes at the edge
+(→ **[M-440](MEASUREMENTS.md#m-440)**), and 3e-4 of it at `j = 0`. Off the
+root they are not small at any `j`: the line is not the edge, and across it
+the source jumps by `F` at the line's own `Ψ`, up to 0.4 on the cold path's
+first steps. Assembled, they leave the `j = 0` order where it is and throw
+the cold diverted machine's first step, a metre's move of `x_X`, past the
+X-point's relocation cap (→ **[M-PRE-3](MEASUREMENTS.md#m-pre-3)**).
 
 ### 1.6 The X-point
 
@@ -294,8 +315,10 @@ The split is **the plasma in the X-point element is `{ Ψ > 0 } ∩ { ±ξ₁ > 
   They are supported on the segment of the line inside `{ Ψ > 0 }`, which has
   length `O( |∇ψ_h( x_X )| + √|Δ| )` and vanishes at the converged state.
 * The line's rotation is a dependence on the element's dofs. Measured with
-  the translation (§1.5), and at `j ≥ 1` both are nothing; neither is
-  assembled.
+  the translation (§1.5): at `j ≥ 1` both are nothing, at `j = 0` the
+  rotation is 1.7e-07 per radian against the translation's 8.3e-05 per
+  metre and `ψ_b`'s 0.26. The translation is built and off by default
+  (§1.5); the rotation is not built.
 * **Built** (`meq::XPointSplit`, `SourceIntegrator::certifySplit()`): the
   bordered loop sets the split at every X-point it locates, and the rule on
   the X-point element is the core's side clipped, fanned, graded and each
@@ -307,8 +330,13 @@ is therefore continuous and not Lipschitz in `Δ` at `Δ = 0`. Newton keeps
 `Δ` second order through the linear `ψ_b` row, so the term enters as
 `e² ln e`. That is superlinear, and quadratic up to the logarithm. On the
 diverted machine (`j ≥ 1`) every component's tail is quadratic, the field
-block 3.99e-06, 4.25e-08, 4.23e-12 (→ **[M-440](MEASUREMENTS.md#m-440)**);
-no diverted `j = 0` fixture reads the logarithm.
+block 3.99e-06, 4.25e-08, 4.23e-12 (→ **[M-440](MEASUREMENTS.md#m-440)**).
+At `j = 0`, the machine with a pedestal on each profile reached by
+continuation, one step from the root moved by `ε` reads superlinear and not
+cleanly quadratic: across a sweep of `ε` over 1e-3 to 3e-6 the field block's
+order is 1.87, the current row's 1.99 and `ψ_b`'s 2.66, with `e₁/e₀²`
+wandering by a factor of 4.6 in the field block where at `j ≥ 1` it is
+constant to three figures (→ **[M-PRE-3](MEASUREMENTS.md#m-pre-3)**).
 
 **Without XP-3** — a limited plasma, or `ψ_b` from a point — `Γ_p` passes no
 saddle and none of this arises. A saddle near the edge but outside the plasma
@@ -862,11 +890,10 @@ built once per space (`SourceIntegrator::buildCutTables()`). The fill of
 
 **The switch is `GradShafranovSolver::setCutPlasmaEdge( enabled, θ_Γ )`**,
 off by default and reached by nothing in the driver. It is refused under a
-Device until CE-6, beside the conductor split until its interpolant is built
-(§1.2), beside `setTauFollowsReaction()`, whose face term reads `∂F/∂ψ` with
+Device until CE-6, beside `setTauFollowsReaction()`, whose face term reads `∂F/∂ψ` with
 no reading of a cut element, beside a box support, and for a source that
 does not admit it. Beside a normalisation border it runs with every border's
-edge part (§1.5).
+edge part (§1.5), and beside the conductor split on `ψ_p,h + I_r ψ_c` (§1.2).
 
 * **`AssembleElementVector()`**: an uncut element as today. A cut element
   sums `−w F φ_i/R` over the inside rule and `−w F_out φ_i/R` over the outside
@@ -1041,7 +1068,7 @@ per component (§3).
 | **CE-0** | **The rule.** `meq::CutRule`, MFEM-free, with its unit suite | Exact integration of polynomials up to the rule's order on every configuration R1–R5 builds: a one-signed element, a single cut, a vertex cut, a tangency, a closed curve, a pocket. Area and perimeter of a disc converging at the interface element's order and **reaching the floor at the shipped `m`**. **The slide test**: a disc slid through vertices and tangencies at `2^n` positions; the largest step between neighbouring positions falls as the sampling refines. That is the discriminator between a jump and a slope (`CLAUDE_FB.md`, *At `j = 0`*). The certificate never misclassifies a closed curve. Cost per cut element. The same suite in single, at `eps`-scaled tolerances. **The same cases on upstream's `SimplexCutIntegrationRules`**, `SimplexCutRule`, are the gate for adopting it: five fail in double and two in single (§4.5, → **[M-427](MEASUREMENTS.md#m-427)**) |
 | **CE-1** | **The cut source and the edge Jacobian**, serial route, one element and assembled, at `j = 0, 1, 2` | The element's and the assembled Jacobian, edge term included, against a central difference of the residual. **At `j = 0` this is the test**, and it reaches the floor: on one element, Richardson-extrapolated, at `m = 6`, `p = 8` the existing check's 4e-11 of `‖J‖` at `k = 1, 2` and `j ≥ 1`, and R5's `∂ε/∂u` at `k = 3` (7e-10, §4.2); at the derived construction (§4.5), each cut element's sums compensated, 6e-13 to 8e-11 in double; in single it is held to the instrument's own floor, the fixed rule's reading at the same step on the fixture's uncut elements (8e-06 to 3.5e-05), by the user's decision: 3.4e-06 to 5.7e-06 at `j ≥ 1`, and at `j = 0`, 4.6e-05 to 6.5e-05, flat in the Gauss count, the difference's own truncation at single's step, which the bound includes as measured in the same run, by the user's decision (→ **[M-429](MEASUREMENTS.md#m-429)**, **[M-431](MEASUREMENTS.md#m-431)**); assembled, in double only (the user's decision: single's floor is above what a difference resolves, M-425), on **what production's Newton differentiates**: the NPC residual in `( q, ψ, ψ̂ )` and its Jacobian through its own factorisation (`solveTangent()` with no refinement pass, and at CE-2 with it, its refinement reading the cut rule's slope and edge term through `sourceTerm()`, §5.1), at `k = 1, 2, 3`, held to three times the fixture's floor, the fixed rule at `j = 1` (1.8e-09 to 1.3e-08 at a step of 1e-4), **with the precondition asserted** that no element changes its cut within the step. An element that does switches between the fixed rule and the cut rule, and the residual jumps by the fixed rule's quadrature error on a smooth integrand, 6e-14 to 2e-09 of the element's source, asserted directly (→ **[M-430](MEASUREMENTS.md#m-430)**). The edge term **switched off** fails it at `j = 0`: by `O( 1 )` on the element, and by 5.5e-03 against a floor of 6e-10 assembled, where the source is a part of the operator beside the diffusion. That is the control that says the check can see it. At `j ≥ 1` the edge term is zero, so the Jacobian with it is the Jacobian without it to the bit, and on every element the certificate calls uncut the residual and Jacobian are today's to the bit. The cut source against the fixed rule's in assembly time. The switch refused under a Device |
 | **CE-2** | **`PlasmaEdgeConvergence` with a live support**, `MovingPlasmaEdge` and `PlasmaEdge` | **The globalisation is owed**: an undamped Newton across a classification switch two-cycles between an outside and a cut state with an exact Jacobian (→ **[M-430](MEASUREMENTS.md#m-430)**, on one element's local solve), so §3's loop is what makes the next two lines reachable. At `j = 0`: Newton converges from the exact solution and from cold, at `k = 1, 2, 3` and `n = 8 … 64`. The three-way failure case inverted. Newton's observed order 2 on the field block at `j = 0` and **at `j = 1`, where the fixed rule reads 1.7–1.8**. Rates at `j = 0, 1, 2` under the two-tier rule: `ψ_h` at `min( k+1, j+1.5 )`, the fixed-mesh target (§0); `q_h` at `min( k+1, j+1.5 )`; `ψ*` at `min( k+2, j+2.5 )`, M-09's best approximation. Newton counts printed against `n`, which says whether they are flat. Every plasma consumer of §5.1 checked to read the cut rule, by a `j = 0` delivered current against its closed form. **Measured** (→ **[M-433](MEASUREMENTS.md#m-433)** to **[M-435](MEASUREMENTS.md#m-435)**): every solve on the cut rule runs §3's loop; at `j = 0` (`MovingPlasmaEdge` at amplitude 1, its default near a fold of its own linearisation, → **[M-432](MEASUREMENTS.md#m-432)**) Newton converges cold in 4 or 5 steps and from the exact solution in 3 or 4 at every `k` and `n`, flat in `n`, with full steps and one answer, and under the bordered Picard; the fixed rule fails all three ways. `e₁/e₀²` constant over three decades of perturbation on the cut rule at `j = 0` and 1, wandering on the fixed rule. `ψ_h` and `q_h` at their targets everywhere and `ψ*` at `min( k+2, j+2.5 )` at `j ≥ 1`; `ψ*` short at `j = 0`, `k ≥ 2`, red. The consumers within the rule's floor of the closed forms; the `LinearisationPolicy` hook built, `BorderedPicardThenNewton` one policy |
-| **CE-3** | **The bordered columns.** The `ψ_b` column's and the current row's edge parts; the q-driven rows'; the X-point split and its two columns; the graded X-point surface rule; the conductor interpolant `I_r ψ_c` | Each against a central difference of the bordered residual at `j = 0` (`BorderJacobian`'s pattern), with an edge-off control. M-422 re-measured on a solved diverted state: the X-point element's entries, the cancellation's digits, the graded rule's convergence. The X-point columns' share of the step, which decides whether they are assembled. `I_r ψ_c` against the exact `ψ_c` at the rule's points, at the `r` that reaches the floor. `HighBetaConvergence` and the FB-1 cases unchanged to every printed digit, since they have no cut. **Measured** (`CutBorderJacobian`, → **[M-438](MEASUREMENTS.md#m-438)** to **[M-440](MEASUREMENTS.md#m-440)**): every column and row the borders carry — `ψ_ax`'s and `ψ_b`'s columns, the current's column, row and corner, and a delivered `Ω_p` integral's row — is the bordered residual's derivative to 7e-12 to 6e-09 at `j = 0`, `k = 1, 2, 3`, the step's square, and misses by 1.9e-02 to 1.6 without its edge part (`CutPlasmaEdge::borderEdgeWeight = 0`). Newton on a bordered `j = 0` solve (`ψ_ax` located, `ψ_b` at a point, the current prescribed) is quadratic in the field block and the current row, pair orders 1.97 to 2.04, and without the borders' edge parts linear, the current row contracting by 0.64, 1.02 and 0.45 a step at `k = 1, 2, 3`. The X-point split is built and the diverted machine solves on the cut rule with the support live, quadratic in every component, at XP-3's answer to 3e-07 of `ψ_ax` given the driver's relocation cap; its X-point element's edge integral is 97 times a cut element's median, the grading changes it in no digit, and its two columns are 1e-15 of `ψ_b`'s and **are not assembled**. **Not built**: the conductor interpolant (§1.2), so the cut rule stays refused beside the split; no `j = 0` diverted fixture, so the X-point columns at `j = 0` and the `Δ ln Δ` there are unmeasured |
+| **CE-3** | **The bordered columns.** The `ψ_b` column's and the current row's edge parts; the q-driven rows'; the X-point split and its two columns; the graded X-point surface rule; the conductor interpolant `I_r ψ_c` | Each against a central difference of the bordered residual at `j = 0` (`BorderJacobian`'s pattern), with an edge-off control. M-422 re-measured on a solved diverted state: the X-point element's entries, the cancellation's digits, the graded rule's convergence. The X-point columns' share of the step, which decides whether they are assembled. `I_r ψ_c` against the exact `ψ_c` at the rule's points, at the `r` that reaches the floor. `HighBetaConvergence` and the FB-1 cases unchanged to every printed digit, since they have no cut. **Measured** (`CutBorderJacobian`, → **[M-438](MEASUREMENTS.md#m-438)** to **[M-440](MEASUREMENTS.md#m-440)**): every column and row the borders carry — `ψ_ax`'s and `ψ_b`'s columns, the current's column, row and corner, and a delivered `Ω_p` integral's row — is the bordered residual's derivative to 7e-12 to 6e-09 at `j = 0`, `k = 1, 2, 3`, the step's square, and misses by 1.9e-02 to 1.6 without its edge part (`CutPlasmaEdge::borderEdgeWeight = 0`). Newton on a bordered `j = 0` solve (`ψ_ax` located, `ψ_b` at a point, the current prescribed) is quadratic in the field block and the current row, pair orders 1.97 to 2.04, and without the borders' edge parts linear, the current row contracting by 0.64, 1.02 and 0.45 a step at `k = 1, 2, 3`. The X-point split is built and the diverted machine solves on the cut rule with the support live, quadratic in every component, at XP-3's answer to 3e-07 of `ψ_ax` given the driver's relocation cap; its X-point element's edge integral is 97 times a cut element's median, the grading changes it in no digit, and its two columns are 1e-15 of `ψ_b`'s. **The conductor interpolant** `I_r ψ_c` is built at `r = k` (derived; `1 ≤ r ≤ k`, `r > k` refused) and converges at `r+1` at the rule's points; the split solves on the cut rule, quadratically, at the unsplit answer (→ **[M-PRE-2](MEASUREMENTS.md#m-pre-2)**). **The diverted machine at `j = 0`** solves by continuation in a pedestal, superlinearly; its X-point columns, 3e-4 of `ψ_b`'s, are built and exact and **are not assembled by default**; it does not converge under refinement, and the cut rule's cold `j ≥ 1` solve fails once the mesh is refined, on main too: both are red in `CutBorderJacobian` (→ **[M-PRE-3](MEASUREMENTS.md#m-pre-3)**). A prescribed current the plasma term cannot tell from zero is refused (→ **[M-PRE-1](MEASUREMENTS.md#m-pre-1)**) |
 | **CE-4** | **The semismooth maxima.** The limiter contact's tie rule; limited against diverted as a max, with the configuration accepting both keys; the axis maximum as a candidate | A limiter case and a diverted case each solved with both bounding borders present, reaching the single-border answer to the printed digit. A configuration swept across the switch (a coil current ramped) staying one solve, with the branch flip counted. **The axis maximum against the located axis** on `HighBetaConvergence`, `XPointBorder`, `QDrivenConsistency`'s box and the machine fixtures: `ψ_ax` apart, at what order under refinement, Newton counts. Its hazards each a case: a conductor O-point excluded, and the `R = 0` layer on FB-A's half-disc |
 | **CE-5** | **The driver with no sweeps**: the freeze deleted; §2.5's safeguard; §3.1's hook with the `Newton` and `BorderedPicardThenNewton` policies | **Every shipped `examples/*.toml`** through `meq` and `meq-run` against main: `ψ_ax`, `ψ_bnd`, exit code, Newton steps (main's summed over sweeps), decision flips and holds, wall time. A row that converges on both is within main's own discretisation error, read as main against one refinement up. A row that moves further is a **branch change** (FB-R): investigated against `freegs4e` before it is accepted. No row exits worse. `XPointBorder` green on the field block's order. The `BorderedPicardThenNewton` policy reproduces `theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNewton` to every printed digit. The `Newton` policy reproduces the plain loop bit for bit |
 | **CE-6** | **The device route**: K1–K4, §5.2's upstream hook | `DeviceParity` on printed digits for a confined limited case, a diverted case and a `j = 0` case, in `builds/single`'s `cuda` and `debug` arms; a parity unit case per kernel against its host loop; K3's overflow count printed and zero on the shipped meshes. Then `--device` with `ConfineToPlasma` is allowed |
@@ -1062,10 +1089,10 @@ Each with the measurement that settles it.
 | **The active set cycles** on the component or a max | CE-5's flip and hold counts per run. A run that ends on the flip cap names the decision |
 | **The edge term makes the Jacobian near-singular.** A positive edge current is destabilising, and a free-boundary equilibrium's vertical mode lives there | `linearisedInverseNorm()` at `j = 0` against `j = 1` on the same machine, and its growth under refinement (→ **[M-376](MEASUREMENTS.md#m-376)**) |
 | **Newton counts grow with refinement.** Mesh-independent superlinear convergence in function space needs a norm gap (Ulbrich), which is not shown here | CE-2's counts against `n`: flat, 3 to 5 at every `k` and `j` from `n = 8` to 64 on `MovingPlasmaEdge` (→ **[M-433](MEASUREMENTS.md#m-433)**); CE-5's on the machines |
-| **The `Δ ln Δ` at a tracked saddle costs the order** more than the logarithm | CE-3's per-component order on the diverted machine: quadratic in every component at `j ≥ 1` (→ **[M-440](MEASUREMENTS.md#m-440)**); at `j = 0` it wants a diverted fixture whose profiles do not vanish at the edge |
+| **The `Δ ln Δ` at a tracked saddle costs the order** more than the logarithm | CE-3's per-component order on the diverted machine: quadratic in every component at `j ≥ 1` (→ **[M-440](MEASUREMENTS.md#m-440)**); at `j = 0`, with a pedestal, superlinear, 1.87 to 2.66 across a perturbation sweep, `e₁/e₀²` wandering by up to 46×, the X-point's columns not the cause (→ **[M-PRE-3](MEASUREMENTS.md#m-pre-3)**) |
 | **The cost is not a few per cent** | CE-0's `--profile` leg against the source leg, and CE-5's wall-time column |
 | **The axis maximum lands at a lower order than the located axis**, or reads a layer | CE-4. The located axis stays the default until it is settled |
-| **The conductor interpolant's error enters the source** | `I_r ψ_c` against exact at the rule's points, once it is built (§1.2); until then the cut rule is refused beside the split |
+| **The conductor interpolant's error enters the source** | `I_r ψ_c` against exact at the rule's points: its largest error converges at `r+1`, and the split on the cut rule reaches the unsplit answer to 0.4% at every `k` and `j` (→ **[M-PRE-2](MEASUREMENTS.md#m-pre-2)**). An uncut element's gate reads the exact `ψ_c` where its certificate read the interpolant, so the two can disagree within `O( h^{r+1} )` of the edge; unmeasured, and a jump of `w [F]` at `j = 0` where they do |
 | **Single precision.** The rule's tolerances, the certificate's snap and the cancellation's lost digits | CE-0 runs its suite in single in every build: the configurations' areas within 2.5e-06 and arcs within 1.4e-05 of exact, except an exact tangency, whose capped children at depth 9 mislay 1.2e-02 of arc (→ **[M-424](MEASUREMENTS.md#m-424)**). Upstream's rule splits a triangle at an edge touch and loses no arc there (4.6e-09 at `m = 6`), and is not adopted for §4.5's reasons (→ **[M-427](MEASUREMENTS.md#m-427)**). In single CE-1's element check is held to the larger of the instrument's floor on the uncut elements and the difference's own truncation on the cut elements, measured in the same run, by the user's decision: at `j = 0` it reads 4.6e-05 to 6.5e-05, the difference's `step⁴` truncation at single's step, which double reads alike, against 6.6e-05 to 1.1e-04; each cut element's sums are compensated, since a plain sum gathers round-off as the number of points; its assembled check runs in double only (→ **[M-429](MEASUREMENTS.md#m-429)**, **[M-431](MEASUREMENTS.md#m-431)**). At half the step the rule's `real_t` geometry shows, 3 to 23 ulps from a double construction's. CE-6 in `builds/single` |
 | **The mirror's box support**: a second edge at `Ψ = 1` and the throat's plane `\|z\| = z_edge` | **Out of scope.** Two level sets in one element are a multi-component domain, which Fries & Omerović do not publish on triangles. Mirror profiles vanish at both labels (→ **[M-423](MEASUREMENTS.md#m-423)**), and the box has no sweeps. The box keeps today's rule; a box element meeting a cut is refused, not integrated wrongly |
 

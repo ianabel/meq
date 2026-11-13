@@ -520,7 +520,7 @@ Raised 2026-11-07 (MEASUREMENTS.md M-353, M-355 to M-359, M-362).
 
 ================================================================================
 The cut rule's rates at the plasma edge
-Raised 2026-11-12 (MEASUREMENTS.md M-434; EDGE-NEWTON-PLAN.md section 0).
+Raised 2026-11-12 (MEASUREMENTS.md M-434, M-PRE-1; EDGE-NEWTON-PLAN.md section 0).
 ================================================================================
 
   On the exact cut rule a moving edge converges at the best approximation's
@@ -544,36 +544,71 @@ Raised 2026-11-12 (MEASUREMENTS.md M-434; EDGE-NEWTON-PLAN.md section 0).
     shape; the current's error is an interior part (psi_h's error through
     dF/dpsi, falling at about 3) and an edge part ([F] times the discrete
     edge's position error, about 1.4 at k = 2) of one size, which is why
-    psi* is erratic in n, and the edge part dominates on fine meshes. So on
-    this route psi*'s far field at j = 0 is held to psi_h's edge accuracy,
-    j+1.5. WHETHER THE TARGET MOVES IS THE USER'S DECISION; the route the
-    measurement indicates is removing the current's error, which a
-    prescribed current (the current border) does by construction.
+    psi* is erratic in n, and the edge part dominates on fine meshes.
+    M-PRE-1: prescribing the current (the current border, on a fixture whose
+    plasma term carries current) makes the delivered current exact and
+    leaves psi* where it was, 2.53, 1.54, 2.14 against 2.65, 1.51, 2.15,
+    every error within 18%: the scale restores the total by moving the
+    interior's source, and the far field's answer to the edge's displacement
+    stays. So psi*'s far field at j = 0 is held to psi_h's edge accuracy,
+    j+1.5, on either border. WHETHER THE TARGET MOVES IS THE USER'S DECISION;
+    the measurement does not support j+2.5 on this route.
 
 ================================================================================
 The bordered cut rule: what CE-3 leaves open
-Raised 2026-11-12 (MEASUREMENTS.md M-438 to M-440; EDGE-NEWTON-PLAN.md CE-3).
+Raised 2026-11-12 (MEASUREMENTS.md M-438 to M-440, M-PRE-1 to M-PRE-3;
+EDGE-NEWTON-PLAN.md CE-3).
 ================================================================================
 
-  * A CRAWL. On MovingPlasmaEdge at j = 0, k = 1, n = 16, psi_ax located,
-    psi_bnd read on the exact edge and the current the exact solution
-    delivers (psi_bnd = 0) prescribed, the cold bordered solve from the exact
-    solution stalls at a field residual of 8.4e-05 and a current row of
-    1.2e-03, the Armijo damping at 5e-04, with the borders' edge parts on or
-    off; at k = 2, n = 8 it converges in 5 steps, and with the current its
-    own root's every k is quadratic (M-439). Not read yet: whether the
-    prescribed current lies past a fold of the scale at k = 1 or the step is
-    not a descent direction there.
-  * THE CONDUCTOR INTERPOLANT I_r psi_c is not built (EDGE-NEWTON-PLAN.md
-    section 1.2): at r > k the level set is a degree-r polynomial beside the
-    degree-k test space, and the rule's tables and every cut consumer's
-    point values and gradients read it. The cut rule is refused beside the
-    split until it is.
-  * THE X-POINT AT j = 0. Its two columns are 1e-15 of psi_bnd's at j >= 1
-    and are not assembled; at j = 0 they are [F] over the dividing line's
-    segment inside the plasma, and the Delta ln Delta at the saddle enters
-    the order. Both want a diverted fixture whose profiles do not vanish at
-    the edge.
+  * A PRESCRIBED CURRENT PAST A FOLD OF THE SCALE CRAWLS rather than
+    failing by name (M-PRE-1). MovingPlasmaEdge's plasma term carries no
+    net current, so the current its exact solution delivers is zero, and
+    prescribing it is now refused at the start (setPlasmaCurrentDeterminacy(),
+    floor N epsilon). The TODO's own target, the discrete current at the
+    exact solution's interpolant (-1.867e-03 at k = 1, n = 16, psi_bnd on
+    the edge), is above that floor and below the minimum of the delivered
+    current along the branch, I( lambda ) >= -6.7e-04 near lambda = 0.5:
+    no root, and the bordered Newton parks at the fold (lambda = 0.547) for
+    its 30 steps. What is open: telling a fold from a crawl in the solve --
+    the current row's reduced derivative along the branch, the corner's
+    Schur entry, vanishing while the row stays large -- and failing there
+    with a message naming it.
+  * AN UNCUT ELEMENT'S GATE BESIDE THE CONDUCTOR SPLIT reads the exact psi_c
+    at its fixed points where its certificate read psi_p,h + I_r psi_c, so
+    within O( h^( r+1 ) ) of the edge a point may be classified against its
+    certificate, a jump of w [F] at j = 0 (EDGE-NEWTON-PLAN.md section 8).
+    Not measured; the split's solves converge quadratically on M-PRE-2's
+    fixture.
+  * THE DIVERTED MACHINE AT j = 0 (M-PRE-3). With a pedestal of 0.05 of
+    each profile's value at Psi = 1/2 it solves on the cut rule by
+    continuation in the pedestal from the j >= 1 machine, every stage in 6
+    to 9 steps; Newton's order across a perturbation sweep is 1.87 to 2.66,
+    its e_1/e_0^2 wandering by up to a factor of 46 -- superlinear, not the
+    clean quadratic of j >= 1. The X-point's two columns are 3e-4 of
+    psi_bnd's at the solved state; assembled (CutPlasmaEdge::
+    xPointColumnWeight, exact to 5e-10 on one element) they change the
+    sweep's field and current rows in the second figure at most and the
+    psi_bnd row for the worse, and they throw the cold j >= 1 machine's
+    first step past the relocation cap, so they are off by default. They
+    are not zero along a j >= 1 path either: the dividing line is not the
+    edge, and across it the source jumps by F at the line's own Psi, up to
+    0.4 on the cold path's first steps (7e-3 of psi_bnd's column there).
+    Open:
+    - THE j = 0 MACHINE DOES NOT CONVERGE UNDER REFINEMENT, a requested mode
+      that must: each level warm from the one below, psi_ax, psi_bnd and
+      the scale on 2642, 10701 and 43026 elements do not fall (psi_bnd's
+      differences 8.0e-06 then 1.6e-05) where the j >= 1 machine's fall 145
+      to 198 times. theDivertedMachineAtJZeroConvergesUnderRefinement is
+      red on it. The stage's strong sensitivity to the pedestal (the axis
+      6 cm over five stages) is the first suspect.
+    - THE CUT RULE'S COLD SOLVE OF THE j >= 1 MACHINE FAILS ONCE REFINED:
+      one and two uniform refinements, the first step's damped trials all
+      relocating the X-point past the cap, on main at 60de17c too.
+      theDivertedMachineSolvesColdOnTheCutRuleOnceRefined is red on it.
+    - A CRAWL from freegs4e's j >= 1 guess at pedestal 0.05 (a damping of
+      5e-4 for 200 steps, far from the root: scale 0.66 against 1.04);
+      pedestals 0.1 and 0.2 stop at the relocation cap, and nothing reaches
+      them.
   * WITHOUT A RELOCATION CAP the live cut-rule solve of the diverted machine
     walks from freegs4e's lower null to the other, ( 1.49, 0.65 ), the axis
     to R = 2.26 (M-440): CE-5's branch question, where the freeze goes.

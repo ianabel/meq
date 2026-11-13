@@ -1158,7 +1158,8 @@ converges at `min( k+1, j+1.5 )`, where the fixed rule has it: exact
 integration on a fixed mesh does not move it, and the best approximation's
 `j+2.5` is `PLASMA-EDGE-PLAN.md`'s. `q_h` reaches its bound and `ψ*`
 `min( k+2, j+2.5 )` except at `j = 0`, `k ≥ 2`
-(→ **[M-434](MEASUREMENTS.md#m-434)**).
+(→ **[M-434](MEASUREMENTS.md#m-434)**), with the plasma current prescribed
+as without it (→ **[M-PRE-1](MEASUREMENTS.md#m-pre-1)**).
 **The borders read the cut rule too** (CE-3): `ψ_ax`'s and `ψ_b`'s columns,
 the prescribed current's column, row and corner, and a delivered `Ω_p`
 integral's row carry the edge's domain derivative beside their interior
@@ -1168,8 +1169,15 @@ them the bordered Newton is quadratic at `j = 0` where without them it is
 linear (→ **[M-439](MEASUREMENTS.md#m-439)**). The X-point element is
 split along the line through `x_X` that cuts off the private flux region,
 and the diverted machine solves on the cut rule with no freeze, quadratic in
-every component (→ **[M-440](MEASUREMENTS.md#m-440)**). The driver is
-CE-4 and CE-5. The source
+every component (→ **[M-440](MEASUREMENTS.md#m-440)**); at `j = 0`, a
+pedestal on its profiles, it solves by continuation in the pedestal,
+superlinearly (→ **[M-PRE-3](MEASUREMENTS.md#m-pre-3)**). Under the conductor
+split the cut rule's level set is `ψ_p,h + I_r ψ_c`, the conductor flux's
+degree-`k` interpolant, and the split solves on it at the unsplit answer
+(→ **[M-PRE-2](MEASUREMENTS.md#m-pre-2)**). A prescribed current the plasma
+term cannot tell from zero, which leaves the scale undecided, is refused at
+the start (`setPlasmaCurrentDeterminacy()`,
+→ **[M-PRE-1](MEASUREMENTS.md#m-pre-1)**). The driver is CE-4 and CE-5. The source
 integrated exactly over each cut element on Fries & Omerović's simplex rule,
 rebuilt every iterate, with the edge's domain derivative in the Jacobian and
 its border columns, and the support's membership, the limiter contact,
