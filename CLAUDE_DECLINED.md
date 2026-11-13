@@ -208,6 +208,16 @@ has changed** — a new library, mesh or case can move a cost.
   does not have.
 * **Locating the plasma edge with `ψ*` rather than `ψ_h`** — closed. The exact
   edge, an upper bound on what `ψ*` could buy, buys no order.
+* **The source-including post-processing of Sánchez-Vizuet, Solano & Cerfon
+  (2020, §2.7, eq. 19) in place of `Reconstruct()`'s** — declined. It pins
+  `ψ*`'s element means to `ψ_h`'s as `Reconstruct()` does, and `ψ*`'s `j = 0`
+  shortfall away from the edge is `ψ_h`'s mean error (→
+  **[M-436](MEASUREMENTS.md#m-436)**), so it cannot move it. Where `F` is
+  smooth its extra term is `O( h^{k+1} )` and changes no rate. On cut elements
+  it needs a non-linear local solve that switches class, an upstream
+  `Reconstruct()` that takes a source, and a device route. Its one gain is
+  matching the reconstruction that Sánchez, Sánchez-Vizuet & Solano's
+  estimator analysis assumes.
 * **Fitting the mesh to `Γ_p`, or enriching the space (XFEM/GFEM)** —
   declined. Fitting is a remesh per iterate and caps at second order with
   straight sides; enrichment breaks the `k+2` post-processing theorem.
