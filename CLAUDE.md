@@ -208,7 +208,11 @@ even, read as a tail order of 6.84 once the adaptive axis row lands its last
 step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
 solves that CRAWL*); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
-(→ **[M-312](MEASUREMENTS.md#m-312)**), and three q-driven cases.
+(→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
+`CutBorderJacobian`'s `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit`,
+whose live cut-rule solve reaches another equilibrium in single, `ψ_ax`
+2.6% from freegs4e's (→ **[M-CE-4d](MEASUREMENTS.md#m-ce-4d)**, `TODO`, *The
+bordered cut rule*).
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
 it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
 the evaluation's own floor: the map's q is 1.5e-6 from double's.
