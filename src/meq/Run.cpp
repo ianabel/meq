@@ -4427,6 +4427,7 @@ int meq::Run::Impl::solve()
 					meq::CutQuadrature< mfem::real_t > cut;
 					if ( picardHome && picardHome->cutRuleAt( e, elfun, cut ) )
 					{
+						mfem::Vector const levelSet = picardHome->cutRuleField( e, elfun );
 						auto const *confined = dynamic_cast< meq::NormalisedSource const * >( &f );
 						mfem::IntegrationPoint at;
 						for ( auto const *side : { &cut.inside, &cut.outside } )
@@ -4441,7 +4442,7 @@ int meq::Run::Impl::solve()
 								double const radius = here( 0 );
 								if ( !( radius > 0.0 ) )
 									continue;
-								double const psi = shape*elfun;
+								double const psi = shape*levelSet;
 								double const value
 									= side == &cut.outside
 									  ? ( confined ? confined->fOutsidePlasma( radius, here( 1 ) ) : f.f( radius, here( 1 ), psi ) )

@@ -20937,3 +20937,199 @@ points and nothing else. The dividing line's segment inside `{ Ψ > 0 }` is
 are 9.5e-17 per unit displacement and 3.8e-20 per unit rotation, against
 `ψ_b`'s column of 0.22: the profiles vanish at the edge (`j ≥ 1`), so `F` on
 the segment is nothing.
+
+### M-441
+
+**PRESCRIBING THE PLASMA CURRENT DOES NOT LIFT `ψ*` AT `j = 0`; AND THE
+CURRENT `MovingPlasmaEdge`'s EXACT SOLUTION DELIVERS IS ZERO, WHICH IS WHAT
+CRAWLED.** `PlasmaEdgeConvergence`, double, `MovingPlasmaEdge` (`j = 0`,
+amplitude 1) on the cut rule.
+
+*The fixture's plasma term carries no net current.* `F_in − F_out` is
+`−Δ*( c φ^m )`, `m ≥ 2`, whose flux through the edge `φ = 0` vanishes, so
+`∫_{Ω_p}( F_in − F_out )/R` is 5.2e-17 against an absolute current of
+3.86e-02 (`meq::tests::deliveredCurrent()`, polar Gauss–Legendre). Prescribed
+(`ψ_bnd = 0`, from the exact solution), the scale is decided only at second
+order: `λ − 1` = −0.35, −0.029, −0.026, +0.0013 at `k = 1`, `n` = 8 to 64;
+cold, the support is empty and the current row zero. `aPrescribedCurrentThePlasmaCannotCarryIsRefused`
+now asserts the solve refuses it (1.3e-15 of the absolute current against
+the derived floor `N ε`, 1.8e-12 at `k = 2`, `n = 16`).
+
+*The TODO's crawl is a target past a fold of the scale.* `k = 1`,
+`n = 16`, `ψ_bnd` on the exact edge, the target the discrete current at the
+exact solution's interpolant, −1.867e-03: the field residual stalls at
+6.6e-05 and the current row at 9.2e-04, damping 5e-04, the scale parked at
+0.547. The scale fixed and the current delivered (no border), along the
+branch:
+
+| `λ` | 0.2 | 0.4 | 0.55 | 0.7 | 0.85 | 1.0 | 1.15 | 1.3 | 1.6 | 2.0 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `I` | −4.32e-04 | −6.66e-04 | −6.70e-04 | −4.84e-04 | −5.15e-05 | 7.04e-04 | 1.89e-03 | 3.69e-03 | 1.03e-02 | 3.58e-02 |
+
+`I( λ )` has its minimum, about −6.7e-04, near `λ = 0.5`; the target lies
+below it, so there is no root, and Newton parks at the fold. The discrete
+solution at `λ = 1` delivers +7.0e-04, not the target.
+
+*With a current the plasma carries*, the background withdrawn from a disc of
+radius `a/2` (`meq::tests::BorderedEdgeSource`, `b = F_out( 1 − w )`,
+`w = ( 1 − ρ²/r0² )^8`), the same exact solution and edge carry
+`μ0 I_p` = 1.923283e-02, 0.332 of the plasma term's absolute current; the
+TODO's configuration then converges in 3 full steps (`λ − 1` = −0.017).
+`thePrescribedCurrentConvergesAtTheCutRulesRates`, from the exact solution
+(a cold start's support is empty), every solve in 3 or 4 full steps, `ψ*`
+errors beside the current route's (`theCutRuleConvergesAtTheBestApproximationsRate`'s
+solves):
+
+| `k` | `n` | `λ − 1` | `ψ_h` | `q_h` | `ψ*` prescribed | `ψ*` current route |
+|---|---|---|---|---|---|---|
+| 1 | 8 | −3.5e-02 | 2.58e-03 | 3.73e-03 | 7.92e-05 | 8.78e-05 |
+| 1 | 16 | −3.6e-03 | 6.58e-04 | 9.73e-04 | 1.07e-05 | 9.03e-06 |
+| 1 | 32 | −3.1e-03 | 1.69e-04 | 2.73e-04 | 5.56e-06 | 6.07e-06 |
+| 1 | 64 | +1.5e-04 | 4.49e-05 | 7.94e-05 | 4.09e-07 | 3.54e-07 |
+| 2 | 8 | −1.1e-03 | 1.56e-04 | 5.24e-04 | 7.31e-06 | 7.86e-06 |
+| 2 | 16 | +2.1e-04 | 5.77e-05 | 1.75e-04 | 1.23e-06 | 1.23e-06 |
+| 2 | 32 | +2.5e-05 | 1.95e-05 | 6.12e-05 | 3.26e-07 | 3.33e-07 |
+| 2 | 64 | −1.7e-04 | 6.93e-06 | 2.29e-05 | 2.98e-07 | 3.38e-07 |
+| 3 | 8 | −4.0e-04 | 8.31e-05 | 3.23e-04 | 3.54e-06 | 3.57e-06 |
+| 3 | 16 | +7.4e-05 | 2.97e-05 | 1.02e-04 | 6.75e-07 | 7.00e-07 |
+| 3 | 32 | +6.9e-05 | 9.87e-06 | 3.60e-05 | 1.54e-07 | 1.70e-07 |
+| 3 | 64 | +1.6e-06 | 3.67e-06 | 1.38e-05 | 4.12e-08 | 4.08e-08 |
+
+Rates, sequence (worst pair), prescribed against the current route:
+`ψ*` 2.532 (0.944) against 2.652 (0.572) at `k = 1`, 1.538 (0.129) against
+1.514 (−0.021) at `k = 2`, 2.141 (1.897) against 2.150 (2.041) at `k = 3`,
+the target `min( k+2, j+2.5 )` = 2.5; `ψ_h` 1.948, 1.499, 1.500 and `q_h`
+1.851, 1.505, 1.517, as on the current route. The delivered current is the
+exact one by construction, and `ψ*` moves by under 18% at every `k` and `n`:
+the scale restores the total by moving the interior's source, and the
+far field's answer to the edge's displacement stays.
+
+### M-442
+
+**UNDER THE CONDUCTOR SPLIT THE CUT RULE READS `ψ_p,h + I_r ψ_c`; THE
+INTERPOLANT CONVERGES AT `r+1` AT THE RULE'S POINTS AND THE SPLIT SOLVES AS
+THE UNSPLIT PROBLEM DOES.** `PlasmaEdgeConvergence`, double,
+`MovingPlasmaEdge` (amplitude 1 at `j = 0`, 4 at `j = 1`) under three
+filaments outside the box, ( 1.0, 0.85, 4e4 A ), ( 1.05, −0.8, 3e4 A ),
+( 1.65, 0.1, −3e4 A ), so `ψ_c` is harmonic in it and the split's total is the
+fixture's solution exactly.
+
+The largest `| I_r ψ_c − ψ_c |` over every inside, outside and surface point
+of every cut element, at the exact solution, `n` = 8, 16, 32 (26, 54, 110
+cut elements), and at `r = 3` `n` = 4, 8, 16 (14, 26, 54), since its `n = 32`
+reads 3.6e-09 in double and 7.6e-09 in single, single's round-off on
+`ψ_c`'s scale of 3e-03:
+
+| `k` | `r` | errors | rate (worst pair) |
+|---|---|---|---|
+| 1 | 1 (derived) | 2.35e-04, 4.93e-05, 1.20e-05 | 2.149 (2.042) |
+| 2 | 2 (derived) | 1.29e-05, 1.30e-06, 1.72e-07 | 3.113 (2.912) |
+| 2 | 1 | 2.37e-04, 4.96e-05, 1.20e-05 | 2.150 (2.045) |
+| 3 | 3 (derived) | 4.07e-05, 9.58e-07, 5.14e-08 | 4.814 (4.220); single 4.787 (4.165) |
+| 3 | 2 | 1.29e-05, 1.30e-06, 1.72e-07 | 3.113 (2.912) |
+
+The cold solve on the cut rule, `n` = 8 to 64, every solve converged with
+no crawl: `ψ_h`'s errors split against unsplit agree to 0.4% at `k = 1` and
+to the third figure at `k = 2, 3` (`j = 0`, `k = 2`: 1.565e-04, 5.771e-05,
+1.952e-05, 6.932e-06 both ways), rates 1.949, 1.499, 1.501 at `j = 0` and
+1.999, 2.746, 2.550 at `j = 1`, as unsplit. At `j = 1` the fixed rule under
+the split converges too, and the cut rule's answer less the fixed rule's
+falls at 2.454, 2.606 and 2.567 at `k = 1, 2, 3` (2.32e-06 to 1.41e-08 at
+`k = 1`), at or above the target `min( k+1, j+1.5 )`.
+
+Newton on the split, cut rule, `n = 16`, from the converged state perturbed
+by `ε` = 3e-3 to 1e-5 and one step taken (M-433's sweep), `e₁/e₀²`:
+0.684 to 0.719 (`j = 0`, `k = 1`), 1.27 to 1.36 (`k = 2`), 1.12 to 1.19
+(`k = 3`), and 0.0736, 0.125, 0.0830 constant to three figures at `j = 1`;
+pair orders 1.94 to 2.03.
+
+### M-443
+
+**THE DIVERTED MACHINE AT `j = 0` SOLVES ON THE CUT RULE BY CONTINUATION
+IN A PEDESTAL, SUPERLINEARLY; ITS X-POINT COLUMNS ARE 3e-4 OF `ψ_b`'s AND
+DO NOT DECIDE THE ORDER.** `CutBorderJacobian`, double,
+`examples/diverted-tokamak.toml`'s machine (`DivertedMachine.hpp`, `k = 2`,
+the relocation cap 0.1) with each of `p′` and `g g′` raised by a pedestal,
+that fraction of its own value at `Ψ = 1/2` (`completeMachine( m, pedestal )`),
+so the source does not vanish at the edge.
+
+Continuation, each stage from the last's state, labels, scale and X-point,
+the X-point's columns left out (the default):
+
+| pedestal | steps | X | `ψ_ax` | `ψ_b` | scale | dividing line in `{ Ψ > 0 }` | X column / `ψ_b`'s |
+|---|---|---|---|---|---|---|---|
+| 0 | 18 | ( 1.093109, −0.603531 ) | 8.266114e-02 | 3.237982e-02 | 0.998588 | 8.0e-04 m | 4.4e-16 |
+| 0.01 | 6 | ( 1.094897, −0.608395 ) | 8.283459e-02 | 3.291547e-02 | 0.997368 | 4.2e-03 m | 7.0e-05 |
+| 0.02 | 9 | ( 1.096569, −0.613428 ) | 8.303683e-02 | 3.348775e-02 | 0.998098 | 2.6e-04 m | 8.7e-06 |
+| 0.03 | 8 | ( 1.098487, −0.619239 ) | 8.330374e-02 | 3.413457e-02 | 1.001885 | 5.3e-04 m | 2.3e-05 |
+| 0.04 | 7 | ( 1.100642, −0.625785 ) | 8.368312e-02 | 3.490038e-02 | 1.010819 | 9.7e-04 m | 5.6e-05 |
+| 0.05 | 8 | ( 1.104030, −0.635978 ) | 8.451296e-02 | 3.611520e-02 | 1.040069 | 4.1e-03 m | 3.2e-04 |
+
+The axis moves from `z` = 0.0626 to −0.0004 over the five stages, the last
+stage's step the largest. The line's rotation at 0.05 is 1.7e-07 per radian.
+From freegs4e's `j ≥ 1` guess directly, pedestal 0.05 crawls for 200 steps
+(field 1e-4, current row 3e-4, damping down to 5e-4) at a state far from the
+root, scale 0.66, `ψ_ax` 7.87e-02, X ( 1.1185, −0.5638 ); pedestals 0.1 and
+0.2 stop at the relocation cap.
+
+One step from the root at pedestal 0.05 moved by `ε` (the potential by `ε`
+of the span along a fixed field, the scale by `ε` of itself), `e₁/e₀²`, the
+X-point's columns out (in):
+
+| `ε` | 1e-3 | 3e-4 | 1e-4 | 3e-5 | 1e-5 | 3e-6 | across |
+|---|---|---|---|---|---|---|---|
+| field | 16.3 (16.3) | 14.3 (14.3) | 66.0 (66.0) | 36.9 (36.9) | 32.8 (32.6) | 34.6 (34.2) | 1.87 |
+| `ψ_b` row | 1282 (1282) | 317 (317) | 945 (945) | 135 (2965) | 50 (3649) | 28 (6969) | 2.66 |
+| current row | 97 (97) | 39 (39) | 56 (56) | 105 (122) | 96 (118) | 101 (144) | 1.99 |
+
+against `j ≥ 1` (pedestal 0), where the same sweep reads 2.31 to 2.36 in the
+field block and 16.26 to 16.78 in the current row, pair orders 1.99 to 2.02.
+At `j = 0` the pair orders run 0.61 to 3.62: superlinear across the sweep
+(the last column, the order between its ends), not cleanly quadratic. The
+columns in (`CutPlasmaEdge::xPointColumnWeight = 1`) are the residual's and
+the current's derivatives in the line's position to 7e-12 to 5e-10 on one
+element (`theXPointColumnsAreTheDerivativesInTheDividingLine`); they move
+the field and current rows in the second figure at most and the `ψ_b` row
+for the worse, and from freegs4e's guess, `j ≥ 1` or 0.2, they throw the
+first step past the relocation cap.
+
+*Why they are not zero along a `j ≥ 1` path.* The dividing line is not the
+plasma edge: across it the source jumps by `F_in( Ψ ) − F_out` at the
+line's own `Ψ`, which vanishes only where `Ψ → 0`, at the converged saddle.
+Along the cold `j ≥ 1` solve, the columns out, after each step:
+
+| step | 1 | 2 | 3 | 4 | 5 | 6 | 7–9 | 10 | 13 | 16 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| segment in `{ Ψ > 0 }` (m) | 1.9e-02 | 4.2e-02 | 5.5e-02 | 3.0e-02 | 4.4e-02 | 2.8e-02 | 0 | 5.8e-03 | 8.1e-03 | 8.0e-04 |
+| largest `Ψ` on it | 0.40 | 0.27 | 0.20 | 0.14 | 0.038 | 2.2e-03 | — | 9.6e-05 | 4.1e-05 | 3.9e-07 |
+| column / `ψ_b`'s | 7.2e-03 | 7.8e-03 | 6.0e-03 | 1.1e-03 | 2.6e-04 | 6.5e-07 | 0 | 1.9e-10 | 4.6e-11 | 4.4e-16 |
+
+With the cap lifted, the first step moves `x_X` by about a metre, to the
+upper null, with the columns ( 1.313, 0.333 ) or without ( 1.306, 0.386 ).
+Without them the field's step does not depend on `δx_X` and a damped trial
+stays near the seed; with them the field's step carries `−J⁻¹ c_X δx_X`, a
+metre times 7e-3 of `ψ_b`'s column, and every damped trial's X-point is
+relocated past the cap.
+
+Under refinement (uniform, each level started from the one below's answer).
+The cut rule's cold solve of the `j ≥ 1` machine fails its first step at the
+relocation cap on one and two refinements, on this branch and on main's
+build at 60de17c alike, where the shipped mesh converges in 18 steps
+(`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`, red):
+
+| pedestal | elements | X | `ψ_ax` | `ψ_b` | scale |
+|---|---|---|---|---|---|
+| 0 | 2642 | ( 1.093109, −0.603531 ) | 8.266114e-02 | 3.237982e-02 | 0.998588 |
+| 0 | 10701 | ( 1.092611, −0.603542 ) | 8.257519e-02 | 3.234855e-02 | 0.997844 |
+| 0 | 43026 | ( 1.092608, −0.603544 ) | 8.257562e-02 | 3.234833e-02 | 0.997882 |
+| 0.05 | 2642 | ( 1.104030, −0.635978 ) | 8.451296e-02 | 3.611520e-02 | 1.040069 |
+| 0.05 | 10701 | ( 1.103870, −0.636274 ) | 8.450840e-02 | 3.612318e-02 | 1.040931 |
+| 0.05 | 43026 | ( 1.103907, −0.636470 ) | 8.452296e-02 | 3.613923e-02 | 1.041574 |
+
+At `j ≥ 1` the differences fall by 145 to 198 from one refinement to the
+next (`ψ_b` 3.1e-05 to 2.1e-07), the coarse mesh outside the asymptotic
+range. At `j = 0` they do not fall: `ψ_ax` −4.6e-06 then +1.5e-05, `ψ_b`
+8.0e-06 then 1.6e-05, the scale 8.6e-04 then 6.4e-04, `z_X` −3.0e-04 then
+−2.0e-04. No order is read off three meshes here;
+`theDivertedMachineAtJZeroConvergesUnderRefinement` asserts the
+differences fall at the fixed-mesh target and is red on it.
