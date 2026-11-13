@@ -20794,3 +20794,142 @@ integrators, and its load from the total flux, so it reads no source. The
 mesh vertex nearest the circle lies 1.6e-02, 4.0e-03, 2.6e-03, 1.0e-04,
 3.0e-04, 1.0e-04 and 1.1e-04 from it at `n` = 8 to 128 (0.16 h to 0.006 h, the closest at `n = 48`),
 and the cut-element count follows `3.4 n`.
+
+### M-CE-4a
+
+**`ψ*`'s FAR-FIELD ERROR AT `j = 0` ON THE CUT RULE IS THE FAR FIELD'S ANSWER
+TO THE ERROR IN THE DELIVERED PLASMA CURRENT, AND ON FINE MESHES THAT ERROR
+IS THE EDGE'S.** M-436's solves (`MovingPlasmaEdge`, `j = 0`, amplitude 1,
+cold, double), each repeated with the support's label moved to `ψ_b = ±Δ`,
+`Δ = 1e-5`: the edge displaced by `Δ/|∇ψ|` and nothing else changed. `r` is
+the response `( ψ*( Δ ) − ψ*( −Δ ) )/2Δ`, linear to 1e-4 to 3e-4 (forward
+differences at `Δ` and `2Δ`). On the elements neither cut by the circle nor
+their neighbours, `e = ψ* − ψ`'s best multiple of `r` and the share of `|e|²`
+it explains, against the multiple the delivered current's error predicts,
+`δI/( dI/dΔ )`, `δI` the current `∫_{Ω_p,h} ( F_in( ψ_h ) − F_out )/R` on the
+residual's own rule less the exact one, split into its interior part
+`∫_{Ω_p} ( F_in( ψ_h ) − F_in( ψ ) )/R` and the rest, the edge's;
+`dI/dΔ` = 1.68 to 1.73:
+
+| `k` | `n` | `\|e\|` rest | fitted | explained | from `δI` | `δI` | interior | edge | from `∮( ψ_h − ψ )` |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 16 | 7.09e-06 | 3.94e-05 | 0.20 | 6.85e-05 | 1.17e-04 | −1.44e-04 | 2.61e-04 | 2.04e-04 |
+| 1 | 32 | 5.25e-06 | 5.20e-05 | 0.93 | 5.84e-05 | 9.97e-05 | −1.45e-05 | 1.14e-04 | 9.44e-05 |
+| 1 | 48 | 6.08e-07 | −1.06e-06 | 0.03 | −1.05e-06 | −1.76e-06 | −2.14e-05 | 1.96e-05 | 2.00e-05 |
+| 1 | 64 | 3.01e-07 | −1.95e-06 | 0.48 | −2.73e-06 | −4.71e-06 | −1.59e-05 | 1.12e-05 | 1.18e-05 |
+| 2 | 16 | 3.70e-07 | −3.40e-06 | 0.56 | −3.98e-06 | −6.85e-06 | −4.19e-05 | 3.50e-05 | 2.99e-05 |
+| 2 | 32 | 1.98e-07 | −7.80e-07 | 0.15 | −4.69e-07 | −8.05e-07 | −1.02e-05 | 9.43e-06 | 7.75e-06 |
+| 2 | 48 | 2.71e-07 | −2.53e-06 | 0.95 | −2.50e-06 | −4.33e-06 | −5.69e-06 | 1.36e-06 | 1.31e-06 |
+| 2 | 64 | 3.13e-07 | 2.86e-06 | 0.96 | 3.12e-06 | 5.39e-06 | −7.68e-07 | 6.16e-06 | 5.05e-06 |
+| 2 | 96 | 1.73e-07 | 1.54e-06 | 0.95 | 1.56e-06 | 2.68e-06 | −2.09e-07 | 2.89e-06 | 2.47e-06 |
+| 3 | 16 | 2.72e-07 | −1.35e-06 | 0.17 | −1.38e-06 | −2.39e-06 | −1.57e-05 | 1.33e-05 | 1.06e-05 |
+| 3 | 32 | 1.20e-07 | −1.20e-06 | 0.96 | −1.30e-06 | −2.23e-06 | −4.06e-06 | 1.82e-06 | 1.60e-06 |
+| 3 | 48 | 4.08e-07 | 3.88e-06 | 0.99 | 4.08e-06 | 7.06e-06 | 6.60e-07 | 6.40e-06 | 5.26e-06 |
+| 3 | 64 | 3.08e-08 | −5.9e-09 | 0.00 | −3.1e-08 | −5.29e-08 | −9.27e-07 | 8.74e-07 | 7.36e-07 |
+
+Wherever the far error is the response's shape (explained 0.93 to 0.99), the
+multiple the current's error predicts is the fitted one to 1% to 12%, and its
+sign; the edge integral `∮( ψ_h − ψ ) ds` alone, M-436's measure, predicts the
+wrong size and at `k = 2`, `n = 48` and `k = 3`, `n = 32` the wrong sign. The
+current's error is two parts of one size that partly cancel, which is why it
+and `ψ*` are erratic in `n`: the interior's, `ψ_h`'s error weighted by
+`∂F/∂ψ`, falls at about 3 at `k = 2` (4.19e-05 to 2.09e-07 over `n` = 16 to
+96); the edge's, `[F]` times the discrete edge's position error, at about 1.4
+(3.50e-05 to 2.89e-06), and it is the larger from `n = 64` at `k = 2`. At
+`k = 3`, `n = 64` the two cancel to 5e-08 and the far error, 3.1e-08, is
+something else.
+
+### M-CE-4b
+
+**ON THE CUT RULE EVERY BORDER COLUMN AND ROW IS THE BORDERED RESIDUAL'S
+DERIVATIVE AT `j = 0`, AND WITHOUT THEIR EDGE PARTS THE CHECKS FAIL BY
+`O( 1 )`.** `CutBorderJacobian`, double, `n = 8` on the box `[ 0.5, 1.5 ] ×
+[ −0.5, 0.5 ]`, `NormalisedMHDSource` with `p′ = 20`, `g g′ = 12.5` constant
+(`j = 0`), confined, `μ₀ = 1`, at a perturbed state whose edge is a closed
+curve of radius about 0.3 (25, 24 and 25 cut elements); labels `ψ_ax = 1`,
+`ψ_b = 0.3`, scale 1. Central differences of the NPC residual and of the
+delivered current at a step of 1e-5, no element changing its cut within it;
+relative errors, the borders' edge parts on (off):
+
+| `k` | `ψ_ax` column | `ψ_b` column | current column | current row | corner `ψ_ax` | corner `ψ_b` |
+|---|---|---|---|---|---|---|
+| 1 | 2.0e-10 | 8.6e-10 (1.36) | 6.7e-12 | 3.1e-11 (4.7e-02) | 2.0e-10 | 4.3e-10 (1.11) |
+| 2 | 2.0e-10 | 9.0e-10 (1.41) | 8.7e-12 | 4.4e-11 (1.9e-02) | 1.7e-10 | 1.1e-09 (1.01) |
+| 3 | 2.0e-10 | 1.4e-09 (1.58) | 8.7e-12 | 1.4e-10 (2.8e-02) | 1.9e-10 | 5.9e-09 (1.00) |
+
+At a step of 1e-4 the same read 2.0e-08 to 9.5e-07: the differences'
+truncation, the step's square. The current row's edge part is the whole
+of it here, `∂F/∂ψ` being zero inside at constant profiles; its error off is
+relative to the row's norm with it. The delivered toroidal flux's integrand,
+`G = g² = 4 + 3Ψ` (`g( 0 ) = 2`), differentiated along a direction in the
+potential: 1.1e-10, 1.0e-08 and 1.0e-08 of its edge part at `k = 1, 2, 3`,
+and 1.00 without it.
+
+### M-CE-4c
+
+**WITH THE BORDERS' EDGE PARTS THE BORDERED NEWTON IS QUADRATIC AT `j = 0`
+IN THE FIELD BLOCK AND THE CURRENT ROW; WITHOUT THEM IT IS LINEAR.**
+`CutBorderJacobian`, double, `MovingPlasmaEdge` (`j = 0`, amplitude 1) on
+`n = 16`, its plasma term `F_in − F_out` scaled by the current scale and the
+background `F_out` not; `ψ_ax` located, `ψ_b` read on the exact edge at
+angle 0.3, and the current prescribed at what the root at scale one
+delivers. From the root moved by `ε` (its potential by `ε` of the span along
+a fixed field, its scale by `ε` of itself) one step; per component, `e₁/e₀²`
+with the edge parts and `e₁/e₀` without, `ε` = 3e-3, 1e-3, 3e-4, 1e-4,
+3e-5, 1e-5:
+
+| `k` | edge parts | field block | current row |
+|---|---|---|---|
+| 1 | on, `e₁/e₀²` | 0.965, 0.959, 0.957, 0.957, 0.957, 0.957 | 189, 189, 189, 189, 189, 189 |
+| 1 | off, `e₁/e₀` | 7.7e-04, 6.1e-04, 5.8e-04, 5.7e-04, 5.7e-04, 5.7e-04 | 0.673, 0.654, 0.647, 0.645, 0.644, 0.644 |
+| 2 | on | 2.00, 2.01, 2.01, 2.01, 2.01, 2.01 | 577, 595, 602, 603, 603, 600 |
+| 2 | off | 1.2e-03, 9.9e-04, 9.9e-04, 1.0e-03, 1.0e-03, 1.0e-03 | 0.979, 1.01, 1.02, 1.02, 1.02, 1.02 |
+| 3 | on | 3.19, 3.16, 3.14, 3.14, 3.14, 3.14 | 530, 508, 499, 497, 496, 495 |
+| 3 | off | 1.1e-03, 4.4e-04, 3.0e-04, 2.9e-04, 2.9e-04, 2.9e-04 | 0.503, 0.467, 0.454, 0.450, 0.449, 0.449 |
+
+Pair orders with the edge parts 1.97 to 2.04; without, 1.00 ± 0.03 from
+`ε` = 3e-4 down. The current row's contraction without its edge part is
+0.64, 1.02 and 0.45 at `k = 1, 2, 3`: at `k = 2` the step does not contract
+it at all. Prescribing instead the current the exact solution delivers
+with `ψ_b = 0`, the cold bordered solve from the exact solution crawls at
+`k = 1` (`n = 16`): its field residual stalls at 8.4e-05 and its current
+row at 1.2e-03, the Armijo damping at 5e-04, with the borders' edge parts on
+or off (6.4e-05 and 9.2e-04 off); at `k = 2`, `n = 8`, it converges in 5 steps.
+
+### M-CE-4d
+
+**THE DIVERTED MACHINE SOLVES ON THE CUT RULE WITH THE X-POINT ELEMENT SPLIT
+AND NO FREEZE, QUADRATICALLY IN EVERY COMPONENT; THE X-POINT ELEMENT'S EDGE
+INTEGRALS ARE M-422's, AND ITS TWO COLUMNS ARE NOTHING.**
+`CutBorderJacobian`, double, `examples/diverted-tokamak.toml`'s machine
+(`DivertedMachine.hpp`, `k = 2`), XP-3 seeded 0.05 m from freegs4e's lower
+null in each coordinate, the cut rule on, the support live. With
+`setXPointRelocationCap( 0.1 )`, 18 steps; without the cap the X-point
+walks to the other null, ( 1.487, 0.655 ), the axis to `R` = 2.26 and
+`ψ_ax` to 0.158. Per component, the last five rows:
+
+| field | `ψ_ax` row | `ψ_b` row | current row | X-point rows |
+|---|---|---|---|---|
+| 4.00e-05 | 3.07e-05 | 6.87e-07 | 4.30e-05 | 4.02e-07 |
+| 3.99e-06 | 3.14e-06 | 1.47e-07 | 1.18e-05 | 9.48e-08 |
+| 4.25e-08 | 4.94e-08 | 1.62e-09 | 2.47e-07 | 1.21e-09 |
+| 4.23e-12 | 3.05e-12 | 1.63e-13 | 2.36e-11 | 6.37e-14 |
+| 8.69e-17 | 2.83e-17 | 2.36e-18 | 1.89e-17 | 3.91e-19 |
+
+X ( 1.093109, −0.603531 ), `ψ_ax` 8.266114e-02, `ψ_b` 3.237982e-02, against
+XP-3 on the fixed rule with the freeze's 8.266088e-02 and 3.237970e-02 and
+freegs4e's 8.271751e-02 and 3.240413e-02. The fixed rule with the support
+live and the same cap stalls at a field residual of 6e-03; without the cap
+it converges in 31 steps after crawling at 1e-03 for fifteen.
+
+At the solved state, the X-point element's `∫_{Γ_p∩K} ds/( R |∇ψ_h| )` is
+25.89 against the other 201 cut elements' median of 0.266, 97 times; with
+M-422's direction `δψ = 1 + 0.7( R − R_X ) − 0.4( z − z_X )`,
+`∫ ( δψ − δψ( x_X ) ) ds/( R |∇ψ_h| )` is −0.115. The graded rule reads
+25.888653861 at 0 to 20 levels, 3360 to 3600 surface points: the rule's own
+refinement already resolves the saddle, and the derived 13 levels add 240
+points and nothing else. The dividing line's segment inside `{ Ψ > 0 }` is
+8.0e-04 m long (an element is about 5e-02), and the X-point's columns there
+are 9.5e-17 per unit displacement and 3.8e-20 per unit rotation, against
+`ψ_b`'s column of 0.22: the profiles vanish at the edge (`j ≥ 1`), so `F` on
+the segment is nothing.
