@@ -577,6 +577,9 @@ Raised 2026-11-12 (MEASUREMENTS.md M-CE-4b to M-CE-4d; EDGE-NEWTON-PLAN.md CE-3)
   * WITHOUT A RELOCATION CAP the live cut-rule solve of the diverted machine
     walks from freegs4e's lower null to the other, ( 1.49, 0.65 ), the axis
     to R = 2.26 (M-CE-4d): CE-5's branch question, where the freeze goes.
+    With the cap, single reaches another equilibrium again, psi_ax 8.487e-02
+    against double's and freegs4e's 8.27e-02, its history parting from
+    double's at the eighth step; CutBorderJacobian is red on it in single.
 
 ================================================================================
 The flux pin beside a free plasma edge

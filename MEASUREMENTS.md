@@ -20920,7 +20920,11 @@ X ( 1.093109, −0.603531 ), `ψ_ax` 8.266114e-02, `ψ_b` 3.237982e-02, against
 XP-3 on the fixed rule with the freeze's 8.266088e-02 and 3.237970e-02 and
 freegs4e's 8.271751e-02 and 3.240413e-02. The fixed rule with the support
 live and the same cap stalls at a field residual of 6e-03; without the cap
-it converges in 31 steps after crawling at 1e-03 for fifteen.
+it converges in 31 steps after crawling at 1e-03 for fifteen. In single the
+cut-rule solve with the cap converges in 16 steps to another equilibrium:
+X ( 1.110441, −0.596050 ), the axis at ( 1.4198, 0.0705 ), `ψ_ax`
+8.486740e-02, `ψ_b` 3.231017e-02, its histories agreeing with double's to
+two figures for seven steps and parting at the eighth.
 
 At the solved state, the X-point element's `∫_{Γ_p∩K} ds/( R |∇ψ_h| )` is
 25.89 against the other 201 cut elements' median of 0.266, 97 times; with
