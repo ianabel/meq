@@ -970,14 +970,16 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 		solver.setSource( *source );
 		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
 	}
-	// The conductor split: its level set's interpolant is not built.
+	// The conductor split is taken: its level set is psi_p,h + I_r psi_c
+	// (EDGE-NEWTON-PLAN.md section 1.2; PlasmaEdgeConvergence's
+	// theConductorSplitSolvesOnTheCutRule).
 	{
 		meq::GradShafranovSolver solver( mesh, 1 );
 		auto const source = makeSource( 0 );
 		meq::ConductorField const conductors;
 		solver.setSource( *source );
 		solver.setConductorField( conductors );
-		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
+		BOOST_CHECK_NO_THROW( solver.setCutPlasmaEdge( true ) );
 	}
 	// A normalisation border is taken: its columns and rows carry their edge
 	// parts (CE-3, CutBorderJacobian). A reaction-following tau is not: its
