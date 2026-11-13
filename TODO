@@ -7,6 +7,43 @@ is known and the open questions are named.
 
 
 ================================================================================
+FIRST: the diverted machine at j = 0 does not converge under refinement
+Raised 2026-11-13 (MEASUREMENTS.md M-443). Before CE-4, whose limited-against-
+diverted max sits on this case (EDGE-NEWTON-PLAN.md section 7).
+================================================================================
+
+  THE DIVERTED MACHINE AT j = 0 (M-443). With a pedestal of 0.05 of
+  each profile's value at Psi = 1/2 it solves on the cut rule by
+  continuation in the pedestal from the j >= 1 machine, every stage in 6
+  to 9 steps; Newton's order across a perturbation sweep is 1.87 to 2.66,
+  its e_1/e_0^2 wandering by up to a factor of 46 -- superlinear, not the
+  clean quadratic of j >= 1. The X-point's two columns are 3e-4 of
+  psi_bnd's at the solved state; assembled (CutPlasmaEdge::
+  xPointColumnWeight, exact to 5e-10 on one element) they change the
+  sweep's field and current rows in the second figure at most and the
+  psi_bnd row for the worse, and they throw the cold j >= 1 machine's
+  first step past the relocation cap, so they are off by default. They
+  are not zero along a j >= 1 path either: the dividing line is not the
+  edge, and across it the source jumps by F at the line's own Psi, up to
+  0.4 on the cold path's first steps (7e-3 of psi_bnd's column there).
+  Open:
+  - THE j = 0 MACHINE DOES NOT CONVERGE UNDER REFINEMENT, a requested mode
+    that must: each level warm from the one below, psi_ax, psi_bnd and
+    the scale on 2642, 10701 and 43026 elements do not fall (psi_bnd's
+    differences 8.0e-06 then 1.6e-05) where the j >= 1 machine's fall 145
+    to 198 times. theDivertedMachineAtJZeroConvergesUnderRefinement is
+    red on it. The stage's strong sensitivity to the pedestal (the axis
+    6 cm over five stages) is the first suspect.
+  - THE CUT RULE'S COLD SOLVE OF THE j >= 1 MACHINE FAILS ONCE REFINED:
+    one and two uniform refinements, the first step's damped trials all
+    relocating the X-point past the cap, on main at 60de17c too.
+    theDivertedMachineSolvesColdOnTheCutRuleOnceRefined is red on it.
+  - A CRAWL from freegs4e's j >= 1 guess at pedestal 0.05 (a damping of
+    5e-4 for 200 steps, far from the root: scale 0.66 against 1.04);
+    pedestals 0.1 and 0.2 stop at the relocation cap, and nothing reaches
+    them.
+
+================================================================================
 Read p'(psi) and FF'(psi) from NetCDF, including MaNTA output
 Raised 2026-08-24.
 ================================================================================
@@ -579,36 +616,6 @@ EDGE-NEWTON-PLAN.md CE-3).
     certificate, a jump of w [F] at j = 0 (EDGE-NEWTON-PLAN.md section 8).
     Not measured; the split's solves converge quadratically on M-442's
     fixture.
-  * THE DIVERTED MACHINE AT j = 0 (M-443). With a pedestal of 0.05 of
-    each profile's value at Psi = 1/2 it solves on the cut rule by
-    continuation in the pedestal from the j >= 1 machine, every stage in 6
-    to 9 steps; Newton's order across a perturbation sweep is 1.87 to 2.66,
-    its e_1/e_0^2 wandering by up to a factor of 46 -- superlinear, not the
-    clean quadratic of j >= 1. The X-point's two columns are 3e-4 of
-    psi_bnd's at the solved state; assembled (CutPlasmaEdge::
-    xPointColumnWeight, exact to 5e-10 on one element) they change the
-    sweep's field and current rows in the second figure at most and the
-    psi_bnd row for the worse, and they throw the cold j >= 1 machine's
-    first step past the relocation cap, so they are off by default. They
-    are not zero along a j >= 1 path either: the dividing line is not the
-    edge, and across it the source jumps by F at the line's own Psi, up to
-    0.4 on the cold path's first steps (7e-3 of psi_bnd's column there).
-    Open:
-    - THE j = 0 MACHINE DOES NOT CONVERGE UNDER REFINEMENT, a requested mode
-      that must: each level warm from the one below, psi_ax, psi_bnd and
-      the scale on 2642, 10701 and 43026 elements do not fall (psi_bnd's
-      differences 8.0e-06 then 1.6e-05) where the j >= 1 machine's fall 145
-      to 198 times. theDivertedMachineAtJZeroConvergesUnderRefinement is
-      red on it. The stage's strong sensitivity to the pedestal (the axis
-      6 cm over five stages) is the first suspect.
-    - THE CUT RULE'S COLD SOLVE OF THE j >= 1 MACHINE FAILS ONCE REFINED:
-      one and two uniform refinements, the first step's damped trials all
-      relocating the X-point past the cap, on main at 60de17c too.
-      theDivertedMachineSolvesColdOnTheCutRuleOnceRefined is red on it.
-    - A CRAWL from freegs4e's j >= 1 guess at pedestal 0.05 (a damping of
-      5e-4 for 200 steps, far from the root: scale 0.66 against 1.04);
-      pedestals 0.1 and 0.2 stop at the relocation cap, and nothing reaches
-      them.
   * WITHOUT A RELOCATION CAP the live cut-rule solve of the diverted machine
     walks from freegs4e's lower null to the other, ( 1.49, 0.65 ), the axis
     to R = 2.26 (M-440): CE-5's branch question, where the freeze goes.
