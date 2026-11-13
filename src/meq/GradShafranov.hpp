@@ -997,6 +997,15 @@ namespace meq
 		/// block as edgeWeight has it. 1 is the derivative; 0 is the control
 		/// that says what the borders' edge parts buy Newton.
 		double borderEdgeWeight = 1.0;
+		/// A weight on XP-3's two columns, the residual's and the current
+		/// row's dependence on x_X through the X-point element's dividing
+		/// line (SourceIntegrator::xPointColumns()); 1 assembles them,
+		/// exactly, at two backsolves a step. 0, the default, leaves them
+		/// out: at j >= 1 they are 1e-16 of psi_bnd's column, and at j = 0
+		/// 3e-4 of it, with the Newton order the same either way and the
+		/// cold diverted machine's first step thrown past the X-point's
+		/// relocation cap with them in (M-PRE-3).
+		double xPointColumnWeight = 0.0;
 
 		/*
 		 * THE RULE'S ORDERS, DEPTH AND TOLERANCE (EDGE-NEWTON-PLAN.md section
@@ -1034,6 +1043,15 @@ namespace meq
 		/// the scale of the discrete saddle's offset |grad psi_h( x_X )|/|H|.
 		/// Under R5's check on every child, as any cut element is.
 		std::optional< int > xPointLevels;
+		/// r, the degree of I_r psi_c, the conductor flux's interpolant on
+		/// each element under the conductor split, whose sum with psi_p,h is
+		/// the level set (EDGE-NEWTON-PLAN.md section 1.2). Derived: the
+		/// element's own degree k, so the level set stays one degree-k
+		/// polynomial. 1 <= r <= k: above k the level set is a second
+		/// polynomial beside the degree-k test space, and the rule's tables
+		/// and every cut consumer's point values and gradients would read it;
+		/// refused until a measurement needs it.
+		std::optional< int > conductorInterpolantDegree;
 	};
 
 	/**
@@ -1213,6 +1231,39 @@ namespace meq
 			/// read here: rebuild after changing them.
 			void buildCutTables( mfem::FiniteElementSpace const &space );
 
+			/**
+			 * THE CONDUCTOR FLUX's INTERPOLANT I_r psi_c (EDGE-NEWTON-PLAN.md
+			 * section 1.2), built by buildCutTables() under the conductor
+			 * split: on each element of @a space, the degree-r nodal
+			 * interpolant of setConductorField()'s exact psi_c at r's
+			 * Gauss-Lobatto nodes, r CutPlasmaEdge::conductorInterpolantDegree
+			 * (derived k), written in the element's own degree-k basis. Once
+			 * per mesh, since the conductor currents do not move in a forward
+			 * solve; host setup, threaded per element.
+			 *
+			 * On a cut element the level set is psi_p,h + I_r psi_c, and every
+			 * cut consumer reads the source at that sum: the cut rule's points
+			 * move every iterate, and psi_c there would cost a cross-section
+			 * quadrature per conductor per point. An uncut element keeps the
+			 * per-point cache of the exact psi_c (buildConductorCache()).
+			 * Empty, and the shift exactly zero, without the split.
+			 *
+			 * @throws std::invalid_argument for r outside [ 1, k ].
+			 */
+			void buildConductorInterpolant( mfem::FiniteElementSpace const &space );
+
+			/// The element's level-set field: @a elfun, the remainder psi_p,h's
+			/// coefficients on @a element, plus I_r psi_c's there under the
+			/// split, written into @a scratch; @a elfun itself without it, or
+			/// for a negative @a element. What every cut consumer evaluates
+			/// point values and gradients of.
+			mfem::Vector const &levelSetField( int element, mfem::Vector const &elfun,
+			                                   mfem::Vector &scratch ) const;
+
+			/// I_r psi_c's coefficients on @a element in its degree-k basis;
+			/// empty without the split.
+			std::vector< double > conductorInterpolant( int element ) const;
+
 			/// What one element's certificate and rule are, at @a elfun: the
 			/// rule in the element's reference coordinates. For the tests and
 			/// the cost table.
@@ -1277,6 +1328,32 @@ namespace meq
 			/// s, the sign of the span the support's test multiplies by: the
 			/// edge moves outward at s( dpsi_h - dpsi_b )/|grad psi_h|.
 			double edgeSign() const;
+
+			/**
+			 * THE X-POINT'S TWO COLUMNS ON ITS ELEMENT (EDGE-NEWTON-PLAN.md
+			 * section 1.6): the dividing line moves with x_X, so the plasma
+			 * on the X-point element loses the strip n . dx_X wide along the
+			 * line's segment inside { Psi > 0 }, and by Reynolds
+			 *
+			 *     d r_i/d x_X = + e int_seg [F] phi_i/R ds,
+			 *     d I/d x_X   = - e int_seg [F_p]/R ds,
+			 *
+			 * e the line's physical unit normal towards the core, [F] the
+			 * residual's jump fInsidePlasma - fOutsidePlasma and [F_p] the
+			 * plasma term's, scaledFInsidePlasma, each at the segment's own
+			 * flux. Into @a columns ( dof x 2, R then z ) and @a current. The
+			 * segment is the line's crossing of the reference triangle where
+			 * the level set's restriction, a degree-k polynomial, is positive,
+			 * its ends the polynomial's exact roots, integrated on Gauss-
+			 * Legendre of the uncut source rule's degree; @a length is its
+			 * physical length. Not weighted: the solver weights it, and
+			 * leaves it out by default (CutPlasmaEdge::xPointColumnWeight).
+			 * The line's rotation, a dependence on the element's flux dofs
+			 * and on x_X through grad q_h at k >= 2, is not here.
+			 */
+			void xPointColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                    mfem::Vector const &elfun, XPointSplit const &split, mfem::DenseMatrix &columns,
+			                    double current[ 2 ], double &length ) const;
 
 			/// The largest |[F]| h/|grad psi_h| over the surface points of one
 			/// cut element of size @a size: StepRecord::edgeShare's term.
@@ -1345,6 +1422,12 @@ namespace meq
 			/// the start of element e. Empty unless the split is in use.
 			std::vector< double > conductorCache;
 			std::vector< int > cacheOffset;
+
+			/// buildConductorInterpolant()'s coefficients, flattened per
+			/// element in its own dof order, interpolantOffset[ e ] the start
+			/// of element e. Empty unless the split and the cut rule are.
+			std::vector< double > interpolantCoefficients;
+			std::vector< int > interpolantOffset;
 
 			/// setFieldLinearisation(). Borrowed; null is
 			/// FieldLinearisation::Newton.
@@ -3492,15 +3575,16 @@ namespace meq
 			 * **REFUSED UNDER A DEVICE**: the cut elements are a host loop, and
 			 * a host loop under a Device is a loop that should be a kernel.
 			 * CE-6 is the device route (K1 to K4 of the plan's section 5.3).
-			 * Refused also beside the conductor split (its interpolant is not
-			 * built, EDGE-NEWTON-PLAN.md section 1.2), and
+			 * Beside the conductor split the level set is psi_p,h + I_r psi_c,
+			 * the conductor flux's interpolant (EDGE-NEWTON-PLAN.md section
+			 * 1.2, SourceIntegrator::buildConductorInterpolant()). Refused
 			 * at the next assembly for a source that does not admit it
 			 * (NormalisedSource::admitsCutEdge()), a box support, XP-3's
 			 * X-point border (the X-point element's split), or
 			 * setTauFollowsReaction(). Beside a normalisation border the
 			 * borders' columns and rows carry their edge parts (CE-3).
 			 *
-			 * @throws std::logic_error under a Device or beside the split;
+			 * @throws std::logic_error under a Device;
 			 *         std::invalid_argument for a weight outside [ 0, 1 ].
 			 */
 			void setCutPlasmaEdge( bool enabled, double edgeWeight = 1.0 );
@@ -3515,9 +3599,11 @@ namespace meq
 			 *
 			 * @throws std::invalid_argument for a weight outside [ 0, 1 ], an
 			 *         interface order outside [ 1, 16 ], a negative volume
-			 *         degree or depth, a tolerance that is not positive, or a
-			 *         construction meq::CutRule cannot build at a degree of
-			 *         the built space; std::logic_error as above.
+			 *         degree or depth, a tolerance that is not positive, a
+			 *         conductor interpolant's degree below 1 or above a degree
+			 *         of the built space, or a construction meq::CutRule
+			 *         cannot build at a degree of the built space;
+			 *         std::logic_error as above.
 			 */
 			void setCutPlasmaEdge( CutPlasmaEdge const &settings );
 
@@ -3541,6 +3627,14 @@ namespace meq
 			 * under a Device. Valid once the forms are built.
 			 */
 			bool cutRuleAt( int element, mfem::Vector const &elfun, CutQuadrature< mfem::real_t > &rule ) const;
+
+			/// The field a cut element's points read: @a elfun, the element's
+			/// potential, plus the conductor flux's interpolant I_r psi_c there
+			/// under the conductor split (SourceIntegrator::
+			/// buildConductorInterpolant()), so that a consumer of cutRuleAt()'s
+			/// rule evaluates the level set's own polynomial, the total flux,
+			/// at its points. @a elfun itself without the split.
+			mfem::Vector cutRuleField( int element, mfem::Vector const &elfun ) const;
 
 			/// The anisotropy setAnisotropy() gave, or null.
 			Anisotropy const *anisotropy() const;
@@ -5463,6 +5557,33 @@ namespace meq
 			 *         the trivial branch.
 			 */
 			void setPlasmaCurrentScaleInitial( double scale );
+
+			/**
+			 * A PRESCRIBED CURRENT THE PLASMA TERM CANNOT TELL FROM ZERO IS
+			 * REFUSED, and this is the floor it is told against: the solve
+			 * refuses, at its starting iterate, a target with
+			 *
+			 *     | mu0 I_p | <= delta int | F_plasma |/R
+			 *
+			 * (plasmaCurrentMagnitude()). F is linear in the scale, so the
+			 * scale's column is dI/dlambda = I/lambda, and at a root whose
+			 * current is zero it vanishes: the scale is then decided at second
+			 * order or not at all, and the bordered Newton wanders or crawls
+			 * rather than failing (MovingPlasmaEdge, whose plasma term
+			 * -Delta*( c phi^m ) carries no net current, prescribed the
+			 * current its exact solution delivers: M-PRE-1). The start's
+			 * current row identically zero -- an empty support -- is refused
+			 * by name too, where no setBorderRegularisation() is set to damp
+			 * it.
+			 *
+			 * DERIVED, unset: N epsilon, N the number of quadrature points the
+			 * current is summed over and epsilon the working precision's --
+			 * the sum's own round-off bound, below which the target is the
+			 * integral's noise.
+			 *
+			 * @throws std::invalid_argument unless 0 <= @a delta < 1.
+			 */
+			void setPlasmaCurrentDeterminacy( double delta );
 
 			/// `int F_plasma/R` over the domain at the converged state, which is
 			/// `mu0 I_p`. Zero unless setPlasmaCurrent() was called.
@@ -8033,6 +8154,13 @@ namespace meq
 			int stallStepsValue = 0;
 			/// longestCrawl().
 			int longestCrawlValue = 0;
+
+			/// assemblePlasmaCurrent()'s host loop, the signed sum or, where
+			/// @a absolute, the sum of each point's magnitude.
+			double plasmaCurrentOnHost( mfem::Vector const &state, bool absolute ) const;
+
+			/// setPlasmaCurrentDeterminacy(); unset is derived.
+			std::optional< double > currentDeterminacyValue;
 			/// setTraceSolverStatistics().
 			bool traceSolverStatisticsValue = false;
 			/// setTraceRefinementCap().
@@ -8366,6 +8494,11 @@ namespace meq
 
 			/// `int F_plasma/R` over the domain at @a state, i.e. `mu0 I_p`.
 			double assemblePlasmaCurrent( mfem::Vector const &state ) const;
+
+			/// `int |F_plasma|/R` at @a state on the same rule: the plasma term's
+			/// absolute current, the scale against which a delivered current
+			/// is told from zero (setPlasmaCurrentDeterminacy()). Host only.
+			double plasmaCurrentMagnitude( mfem::Vector const &state ) const;
 
 			/// The current constraint's COLUMN, `dR/d(scale)`. `F` is linear in
 			/// the scale, so this is the residual's own source term divided by

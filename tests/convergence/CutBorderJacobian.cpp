@@ -20,6 +20,10 @@
 //     current row's left out, linear, at a contraction the corner's absence
 //     once measured at about 0.8 a step (CLAUDE_FB.md, *The plasma current is
 //     a border unknown*).
+//   * THE X-POINT: the diverted machine on the cut rule with its element
+//     split, at j >= 1 and, with a pedestal on its profiles, at j = 0; and
+//     XP-3's two columns, the dividing line's motion with x_X, against a
+//     difference on one element (EDGE-NEWTON-PLAN.md section 1.6).
 
 #define BOOST_TEST_MODULE CutBorderJacobian
 #include <boost/test/unit_test.hpp>
@@ -38,6 +42,7 @@
 
 #include "ConvergenceHarness.hpp"
 #include "DivertedMachine.hpp"
+#include "BorderedEdgeSource.hpp"
 #include "analytic/PlasmaEdge.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Profiles.hpp"
@@ -379,100 +384,6 @@ namespace
 		std::vector< meq::GradShafranovSolver::BorderStep > steps;
 	};
 
-	/**
-	 * MovingPlasmaEdge AT j = 0 AS A BORDERED SOURCE: the plasma { psi > psi_b }
-	 * of its own solution, the plasma term F_in - F_out scaled by the current
-	 * scale and the background F_out not, as a coil term is
-	 * (meq::CoilAugmentedNormalisedSource). F reads psi and not the labels,
-	 * so its normalisation derivatives are zero and analytic; only the edge
-	 * moves with psi_bnd. The exact solution is the root at scale one with
-	 * psi_bnd = 0, which the bordered solve reaches with psi_bnd read on the
-	 * edge.
-	 */
-	class BorderedEdgeSource : public meq::NormalisedSource
-	{
-		public:
-			explicit BorderedEdgeSource( meq::analytic::MovingPlasmaEdge const &eqIn ) : eq( eqIn )
-			{
-				setPlasmaSupport( true );
-			}
-			double f( double radius, double z, double psi ) const override
-			{
-				return eq.outside( radius ) + ( insidePlasma( radius, z, psi ) ? scaledFInsidePlasma( radius, z, psi ) : 0.0 );
-			}
-			double dFdPsi( double radius, double z, double psi ) const override
-			{
-				return insidePlasma( radius, z, psi ) ? scaledDFdPsiInsidePlasma( radius, z, psi ) : 0.0;
-			}
-			double fOutsidePlasma( double radius, double ) const override
-			{
-				return eq.outside( radius );
-			}
-			bool admitsCutEdge() const override
-			{
-				return true;
-			}
-			double fInsidePlasma( double radius, double z, double psi ) const override
-			{
-				return eq.outside( radius ) + scaledFInsidePlasma( radius, z, psi );
-			}
-			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override
-			{
-				return scaledDFdPsiInsidePlasma( radius, z, psi );
-			}
-			double scaledF( double radius, double z, double psi ) const override
-			{
-				return insidePlasma( radius, z, psi ) ? scaledFInsidePlasma( radius, z, psi ) : 0.0;
-			}
-			double scaledDFdPsi( double radius, double z, double psi ) const override
-			{
-				return dFdPsi( radius, z, psi );
-			}
-			double scaledFInsidePlasma( double radius, double z, double psi ) const override
-			{
-				return currentScale()*( eq.inside( radius, z, psi ) - eq.outside( radius ) );
-			}
-			double scaledDFdPsiInsidePlasma( double radius, double z, double psi ) const override
-			{
-				return currentScale()*eq.insideSlope( radius, z, psi );
-			}
-			double edgeJump( double radius, double z ) const override
-			{
-				return scaledFInsidePlasma( radius, z, supportBoundary() );
-			}
-			bool normalisationDerivatives( double, double, double, double &dFdAxis, double &dFdBoundary ) const override
-			{
-				dFdAxis = 0.0;
-				dFdBoundary = 0.0;
-				return true;
-			}
-			void normalisationDerivativesInsidePlasma( double, double, double, double &dFdAxis,
-			                                           double &dFdBoundary ) const override
-			{
-				dFdAxis = 0.0;
-				dFdBoundary = 0.0;
-			}
-			void setNormalisation( double psiAxis, double psiBoundary ) override
-			{
-				axis = psiAxis;
-				boundary = psiBoundary;
-			}
-			using meq::NormalisedSource::setNormalisation;
-			double normalisation() const override
-			{
-				return axis;
-			}
-			double boundaryNormalisation() const override
-			{
-				return boundary;
-			}
-
-		private:
-			meq::analytic::MovingPlasmaEdge eq;
-			double axis = 1.0;
-			double boundary = 0.0;
-	};
-
 	/// The fixture's box, its edge strictly inside (PlasmaEdgeConvergence's).
 	mfem::Mesh edgeMesh( int n )
 	{
@@ -506,7 +417,7 @@ namespace
 	{
 		meq::analytic::MovingPlasmaEdge const &eq = borderedFixture;
 		mfem::FunctionCoefficient exact( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
-		BorderedEdgeSource source( eq );
+		meq::tests::BorderedEdgeSource source( eq );
 		meq::GradShafranovSolver root( mesh, k );
 		root.setSource( source, eq.psi( 1.0, 0.0 ) );
 		root.setBoundaryFluxPoint( edgeR, edgeZ );
@@ -543,7 +454,7 @@ namespace
 	{
 		meq::analytic::MovingPlasmaEdge const &eq = borderedFixture;
 		mfem::FunctionCoefficient exact( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
-		BorderedEdgeSource source( eq );
+		meq::tests::BorderedEdgeSource source( eq );
 		meq::GradShafranovSolver solver( mesh, k );
 		solver.setSource( source, root.axis );
 		solver.setBoundaryFluxPoint( edgeR, edgeZ );
@@ -716,6 +627,88 @@ namespace
 	}
 }
 
+namespace
+{
+	/// The X-point's two columns at a solved state, and psi_bnd's beside them.
+	struct XPointColumns
+	{
+		double length = 0.0;
+		double translation = 0.0;
+		double rotation = 0.0;
+		double boundary = 0.0;
+	};
+
+	/*
+	 * THE X-POINT'S TWO COLUMNS, AND THE LINE'S ROTATION: the dividing line
+	 * moves with x_X, so the residual gains int_seg ( F_in - F_out ) phi_i
+	 * n . dx_X/R ds over the line's segment inside { Psi > 0 } and the X-point
+	 * element; its rotation by dtheta gains the same with |x - x_X| dtheta.
+	 * Measured against psi_bnd's column, which multiplies a border step of the
+	 * same kind. @a elfun is the X-point element's potential.
+	 */
+	XPointColumns xPointColumns( meqtest::Machine &m, meq::XPointSplit const &split, mfem::GridFunction const &psi,
+	                             mfem::Vector const &elfun )
+	{
+		mfem::FiniteElementSpace const &space = *psi.FESpace();
+		mfem::Mesh &mesh = *space.GetMesh();
+		mfem::IsoparametricTransformation tr;
+		mesh.GetElementTransformation( split.element, &tr );
+		mfem::IntegrationPoint at;
+		at.Set2( split.x, split.y );
+		mfem::Vector x;
+		tr.Transform( at, x );
+		XPointColumns out;
+		mfem::FiniteElement const &el = *space.GetFE( split.element );
+		int const dof = el.GetDof();
+		mfem::Vector shape( dof );
+		double const axisLabel = m.source->supportAxis();
+		double const edgeLabel = m.source->supportBoundary();
+		double const sign = axisLabel - edgeLabel > 0.0 ? 1.0 : -1.0;
+		// The line in the reference: through ( x, y ) along the normal's
+		// perpendicular, clipped to the triangle by sampling.
+		double const tx = -split.normalY, ty = split.normalX;
+		double const tn = std::hypot( tx, ty );
+		int const samples = 20000;
+		double length = 0.0;
+		mfem::Vector translation( dof ), rotation( dof );
+		translation = 0.0;
+		rotation = 0.0;
+		mfem::Vector point;
+		for ( int i = 0; i < samples; ++i )
+		{
+			double const t = -1.5 + 3.0*( i + 0.5 )/samples;
+			double const u = split.x + t*tx/tn, v = split.y + t*ty/tn;
+			if ( u < 0.0 || v < 0.0 || u + v > 1.0 )
+				continue;
+			mfem::IntegrationPoint ip;
+			ip.Set2( u, v );
+			tr.SetIntPoint( &ip );
+			tr.Transform( ip, point );
+			el.CalcShape( ip, shape );
+			double const psiH = shape*elfun;
+			if ( !( sign*( psiH - edgeLabel ) > 0.0 ) )
+				continue;
+			// The physical arc length of the reference step.
+			mfem::DenseMatrix const &jacobian = tr.Jacobian();
+			double const step = 3.0/samples*std::hypot( jacobian( 0, 0 )*tx/tn + jacobian( 0, 1 )*ty/tn,
+			                                            jacobian( 1, 0 )*tx/tn + jacobian( 1, 1 )*ty/tn );
+			double const jump = m.source->fInsidePlasma( point( 0 ), point( 1 ), psiH )
+			                    - m.source->fOutsidePlasma( point( 0 ), point( 1 ) );
+			double const distance = std::hypot( point( 0 ) - x( 0 ), point( 1 ) - x( 1 ) );
+			length += step;
+			translation.Add( jump*step/point( 0 ), shape );
+			rotation.Add( jump*distance*step/point( 0 ), shape );
+		}
+		mfem::Vector boundaryColumn;
+		BOOST_TEST_REQUIRE( m.solver->assembleNormalisationColumn( m.solver->state(), false, boundaryColumn ) );
+		out.length = length;
+		out.translation = translation.Norml2();
+		out.rotation = rotation.Norml2();
+		out.boundary = boundaryColumn.Norml2();
+		return out;
+	}
+}
+
 /// THE DIVERTED MACHINE ON THE CUT RULE, THE X-POINT ELEMENT SPLIT
 /// (EDGE-NEWTON-PLAN.md section 1.6): it solves with the X-point in the
 /// border and no freeze, Newton read per component; and at the solved state
@@ -858,64 +851,149 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSp
 	}
 	integrator.setXPointSplit( nullptr );
 
-	/*
-	 * THE X-POINT'S TWO COLUMNS, AND THE LINE'S ROTATION: the dividing line
-	 * moves with x_X, so the residual gains int_seg ( F_in - F_out ) phi_i
-	 * n . dx_X/R ds over the line's segment inside { Psi > 0 } and the X-point
-	 * element; its rotation by dtheta gains the same with |x - x_X| dtheta.
-	 * Measured here against psi_bnd's column, which multiplies a border step
-	 * of the same kind.
-	 */
-	{
-		mfem::FiniteElement const &el = *space.GetFE( split.element );
-		int const dof = el.GetDof();
-		mfem::Vector shape( dof );
-		mesh.GetElementTransformation( split.element, &tr );
-		double const axisLabel = m.source->supportAxis();
-		double const edgeLabel = m.source->supportBoundary();
-		double const sign = axisLabel - edgeLabel > 0.0 ? 1.0 : -1.0;
-		// The line in the reference: through ( x, y ) along the normal's
-		// perpendicular, clipped to the triangle by sampling.
-		double const tx = -split.normalY, ty = split.normalX;
-		double const tn = std::hypot( tx, ty );
-		int const samples = 20000;
-		double length = 0.0;
-		mfem::Vector translation( dof ), rotation( dof );
-		translation = 0.0;
-		rotation = 0.0;
-		mfem::Vector point;
-		for ( int i = 0; i < samples; ++i )
-		{
-			double const t = -1.5 + 3.0*( i + 0.5 )/samples;
-			double const u = split.x + t*tx/tn, v = split.y + t*ty/tn;
-			if ( u < 0.0 || v < 0.0 || u + v > 1.0 )
-				continue;
-			mfem::IntegrationPoint ip;
-			ip.Set2( u, v );
-			tr.SetIntPoint( &ip );
-			tr.Transform( ip, point );
-			el.CalcShape( ip, shape );
-			double const psiH = shape*elfun;
-			if ( !( sign*( psiH - edgeLabel ) > 0.0 ) )
-				continue;
-			// The physical arc length of the reference step.
-			mfem::DenseMatrix const &jacobian = tr.Jacobian();
-			double const step = 3.0/samples*std::hypot( jacobian( 0, 0 )*tx/tn + jacobian( 0, 1 )*ty/tn,
-			                                            jacobian( 1, 0 )*tx/tn + jacobian( 1, 1 )*ty/tn );
-			double const jump = m.source->fInsidePlasma( point( 0 ), point( 1 ), psiH )
-			                    - m.source->fOutsidePlasma( point( 0 ), point( 1 ) );
-			double const distance = std::hypot( point( 0 ) - x( 0 ), point( 1 ) - x( 1 ) );
-			length += step;
-			translation.Add( jump*step/point( 0 ), shape );
-			rotation.Add( jump*distance*step/point( 0 ), shape );
-		}
-		mfem::Vector boundaryColumn;
-		BOOST_TEST_REQUIRE( m.solver->assembleNormalisationColumn( m.solver->state(), false, boundaryColumn ) );
-		std::printf( "    the dividing line inside { Psi > 0 }: %.3e m of it; per unit dx_X its column %.3e, per unit "
-		             "dtheta %.3e, against psi_bnd's column %.3e\n", length, translation.Norml2(),
-		             rotation.Norml2(), boundaryColumn.Norml2() );
-	}
+	XPointColumns const columns = xPointColumns( m, split, psi, elfun );
+	std::printf( "    the dividing line inside { Psi > 0 }: %.3e m of it; per unit dx_X its column %.3e, per unit "
+	             "dtheta %.3e, against psi_bnd's column %.3e\n", columns.length, columns.translation,
+	             columns.rotation, columns.boundary );
 	std::fflush( stdout );
+}
+
+/// XP-3's TWO COLUMNS ON THE CUT RULE ARE THE RESIDUAL'S AND THE CURRENT'S
+/// DERIVATIVES IN x_X (SourceIntegrator::xPointColumns()): on one element of
+/// the j = 0 bump state, split by a line through a point inside the plasma,
+/// the element's residual and its delivered current differenced in the line's
+/// physical position against the assembled columns, at k = 1, 2, 3. The
+/// segment's rule changes smoothly within the step (its classification
+/// asserted unchanged); the difference is not small (the control: a check
+/// that cannot see the columns would read a zero column as right).
+BOOST_AUTO_TEST_CASE( theXPointColumnsAreTheDerivativesInTheDividingLine )
+{
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the element difference runs in double only, as CE-1's assembled check does (M-425)\n" );
+		return;
+	}
+	for ( int k : { 1, 2, 3 } )
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
+		auto const source = makeSource( 0, 25.0 );
+		source->setNormalisation( 1.0, 0.3 );
+		source->setCurrentScale( 1.0 );
+		mfem::L2_FECollection collection( k, 2, mfem::BasisType::GaussLobatto );
+		mfem::FiniteElementSpace space( &mesh, &collection );
+		mfem::GridFunction state( &space );
+		mfem::FunctionCoefficient bumpState( []( mfem::Vector const &x ) { return bump( x( 0 ), x( 1 ) ); } );
+		state.ProjectCoefficient( bumpState );
+		meq::CutPlasmaEdge classifier;
+		classifier.enabled = true;
+		meq::SourceIntegrator integrator( *source );
+		integrator.setCutPlasmaEdge( &classifier );
+		integrator.buildCutTables( space );
+
+		// A cut element whose centroid is inside the plasma.
+		int chosen = -1;
+		mfem::Vector elfun;
+		mfem::Array< int > dofs;
+		for ( int e = 0; e < mesh.GetNE() && chosen < 0; ++e )
+		{
+			space.GetElementVDofs( e, dofs );
+			state.GetSubVector( dofs, elfun );
+			meq::CutQuadrature< mfem::real_t > rule;
+			if ( integrator.cutElement( *space.GetFE( e ), elfun, rule, e ) != meq::CutClass::Cut )
+				continue;
+			mfem::IntegrationPoint centroid;
+			centroid.Set2( 1.0/3.0, 1.0/3.0 );
+			mfem::Vector shape( space.GetFE( e )->GetDof() );
+			space.GetFE( e )->CalcShape( centroid, shape );
+			if ( ( shape*elfun ) - 0.3 > 0.05 )
+				chosen = e;
+		}
+		BOOST_TEST_REQUIRE( chosen >= 0, "k = " << k << ": no cut element has its centroid inside the plasma" );
+		mfem::FiniteElement const &el = *space.GetFE( chosen );
+		mfem::IsoparametricTransformation tr;
+		mesh.GetElementTransformation( chosen, &tr );
+		meq::XPointSplit split;
+		split.element = chosen;
+		split.x = 1.0/3.0;
+		split.y = 1.0/3.0;
+		split.normalX = std::cos( 0.4 );
+		split.normalY = std::sin( 0.4 );
+		integrator.setXPointSplit( &split );
+
+		// The element's residual and delivered current at a split moved by
+		// the physical displacement ( dR, dz ).
+		mfem::IntegrationPoint at;
+		at.Set2( split.x, split.y );
+		tr.SetIntPoint( &at );
+		mfem::DenseMatrix inverse( 2 );
+		mfem::CalcInverse( tr.Jacobian(), inverse );
+		meq::XPointSplit const base = split;
+		auto evaluate = [ & ]( double dR, double dz, mfem::Vector &residual, double &current, int &points )
+		{
+			split = base;
+			split.x += inverse( 0, 0 )*dR + inverse( 0, 1 )*dz;
+			split.y += inverse( 1, 0 )*dR + inverse( 1, 1 )*dz;
+			mesh.GetElementTransformation( chosen, &tr );
+			integrator.AssembleElementVector( el, tr, elfun, residual );
+			meq::CutQuadrature< mfem::real_t > rule;
+			BOOST_TEST_REQUIRE( ( integrator.cutElement( el, elfun, rule, chosen ) == meq::CutClass::Cut ) );
+			points = static_cast< int >( rule.inside.size() + rule.outside.size() + rule.surface.size() );
+			current = 0.0;
+			mfem::Vector point;
+			for ( auto const &p : rule.inside )
+			{
+				mfem::IntegrationPoint ip;
+				ip.Set2( p.x, p.y );
+				tr.SetIntPoint( &ip );
+				tr.Transform( ip, point );
+				mfem::Vector shape( el.GetDof() );
+				el.CalcShape( ip, shape );
+				current += p.weight*tr.Weight()*source->scaledFInsidePlasma( point( 0 ), point( 1 ), shape*elfun )/point( 0 );
+			}
+			split = base;
+		};
+		double const h = 1.0e-6;
+		mfem::DenseMatrix columns;
+		double assembledCurrent[ 2 ] = { 0.0, 0.0 };
+		double length = 0.0;
+		mesh.GetElementTransformation( chosen, &tr );
+		integrator.xPointColumns( el, tr, elfun, base, columns, assembledCurrent, length );
+		mfem::Vector centre;
+		double centreCurrent = 0.0;
+		int centrePoints = 0;
+		evaluate( 0.0, 0.0, centre, centreCurrent, centrePoints );
+		for ( int c = 0; c < 2; ++c )
+		{
+			mfem::Vector plus, minus;
+			double currentPlus = 0.0, currentMinus = 0.0;
+			int pointsPlus = 0, pointsMinus = 0;
+			evaluate( c == 0 ? h : 0.0, c == 1 ? h : 0.0, plus, currentPlus, pointsPlus );
+			evaluate( c == 0 ? -h : 0.0, c == 1 ? -h : 0.0, minus, currentMinus, pointsMinus );
+			mfem::Vector differenced( plus );
+			differenced -= minus;
+			differenced /= 2.0*h;
+			double const currentDifferenced = ( currentPlus - currentMinus )/( 2.0*h );
+			mfem::Vector column( el.GetDof() );
+			columns.GetColumn( c, column );
+			mfem::Vector error( column );
+			error -= differenced;
+			double const columnError = error.Norml2()/differenced.Norml2();
+			double const currentError = std::abs( assembledCurrent[ c ] - currentDifferenced )/std::abs( currentDifferenced );
+			std::printf( "  k = %d, element %d, d/d%s: the segment %.3e long; column %.3e (|difference| %.3e against "
+			             "the residual's %.3e), current %.3e (%.6e)\n", k, chosen, c == 0 ? "R_X" : "z_X", length,
+			             columnError, differenced.Norml2(), centre.Norml2(), currentError, currentDifferenced );
+			std::fflush( stdout );
+			BOOST_TEST( pointsPlus == centrePoints, "k = " << k << ": the split element's rule changed within the step" );
+			BOOST_TEST( pointsMinus == centrePoints, "k = " << k << ": the split element's rule changed within the step" );
+			BOOST_TEST( differenced.Norml2() > 1.0e-3*centre.Norml2(),
+			            "k = " << k << ": the residual hardly moves with the line, so the check cannot see the column" );
+			BOOST_TEST( columnError < 1.0e-6, "k = " << k << ": XP-3's column in " << ( c == 0 ? "R_X" : "z_X" )
+			            << " misses the residual's derivative by " << columnError );
+			BOOST_TEST( currentError < 1.0e-6, "k = " << k << ": the current row's entry against "
+			            << ( c == 0 ? "R_X" : "z_X" ) << " misses its derivative by " << currentError );
+		}
+		integrator.setXPointSplit( nullptr );
+	}
 }
 
 /// A DELIVERED INTEGRAL'S EDGE PART: d/du of int_{Omega_p} g( Psi )/R, the
@@ -1009,4 +1087,300 @@ BOOST_AUTO_TEST_CASE( theDeliveredIntegralsEdgePartIsItsDerivative )
 		            "k = " << k << ": without its edge part the derivative misses by only "
 		            << std::abs( off - differenced )/scale << ", so the check cannot see it" );
 	}
+}
+
+namespace
+{
+	/// One stage of the j = 0 continuation: how it ended, and the X-point's
+	/// two columns at its root against psi_bnd's.
+	struct JZeroStage
+	{
+		double pedestal = 0.0;
+		bool converged = false;
+		std::string failure;
+		std::size_t steps = 0;
+		int longestCrawl = 0;
+		XPointColumns columns;
+	};
+
+	/// THE DIVERTED MACHINE AT j = 0, reached once per process: continuation
+	/// in the pedestal, 0 to 0.05 in five stages, each stage from the last's
+	/// state, labels, scale and X-point, on the shipped mesh. The last stage's
+	/// machine is kept, solved at its root, for the cases that read it.
+	struct JZeroContinuation
+	{
+		bool done = false;
+		std::vector< JZeroStage > stages;
+		std::unique_ptr< meqtest::Machine > last;
+	};
+
+	double const jZeroPedestal = 0.05;
+	int const jZeroStages = 5;
+
+	JZeroContinuation &jZeroContinuation()
+	{
+		static JZeroContinuation out;
+		if ( out.done )
+			return out;
+		out.done = true;
+		std::unique_ptr< meqtest::Machine > previous;
+		for ( int stage = 0; stage <= jZeroStages; ++stage )
+		{
+			JZeroStage result;
+			result.pedestal = jZeroPedestal*stage/jZeroStages;
+			auto m = std::make_unique< meqtest::Machine >( meqtest::buildMachine() );
+			meqtest::completeMachine( *m, result.pedestal );
+			if ( previous )
+			{
+				m->solver->setXPointBoundary( previous->solver->xPointR(), previous->solver->xPointZ() );
+				m->solver->setInitialState( previous->solver->state(), previous->solver->exteriorCoefficients() );
+				m->solver->setBoundaryFluxInitial( previous->solver->psiBoundary() );
+				m->solver->setPlasmaCurrentScaleInitial( previous->solver->plasmaCurrentScale() );
+			}
+			else
+				m->solver->setXPointBoundary( meqtest::referenceXPointR + 0.05, meqtest::referenceXPointZ + 0.05 );
+			m->solver->setXPointRelocationCap( 0.1 );
+			m->solver->setCutPlasmaEdge( true );
+			try
+			{
+				m->solver->solve();
+				result.converged = true;
+			}
+			catch ( std::exception const &failed )
+			{
+				result.failure = failed.what();
+			}
+			result.steps = m->solver->borderSteps().size();
+			result.longestCrawl = m->solver->longestCrawl();
+			meq::XPointSplit const split = m->solver->xPointSplit();
+			if ( result.converged && split.element >= 0 )
+			{
+				mfem::GridFunction const &psi = m->solver->potential();
+				mfem::Array< int > dofs;
+				psi.FESpace()->GetElementVDofs( split.element, dofs );
+				mfem::Vector elfun;
+				psi.GetSubVector( dofs, elfun );
+				result.columns = xPointColumns( *m, split, psi, elfun );
+			}
+			std::printf( "    pedestal %.3f: %s in %zu, longest crawl %d; X ( %.6f, %.6f ), psi_ax %.9e, psi_bnd %.9e, "
+			             "scale %.6f; the dividing line inside { Psi > 0 } %.3e m, its column %.3e per unit dx_X and "
+			             "%.3e per unit dtheta against psi_bnd's %.3e\n", result.pedestal,
+			             result.converged ? "converged" : result.failure.c_str(), result.steps, result.longestCrawl,
+			             m->solver->xPointR(), m->solver->xPointZ(), m->solver->psiAxis(), m->solver->psiBoundary(),
+			             m->solver->plasmaCurrentScale(), result.columns.length, result.columns.translation,
+			             result.columns.rotation, result.columns.boundary );
+			std::fflush( stdout );
+			out.stages.push_back( result );
+			if ( !result.converged )
+				return out;
+			previous = std::move( m );
+		}
+		out.last = std::move( previous );
+		return out;
+	}
+}
+
+/// THE DIVERTED MACHINE AT j = 0 ON THE CUT RULE (EDGE-NEWTON-PLAN.md section
+/// 1.6): examples/diverted-tokamak.toml's machine with each of p' and g g'
+/// raised by a pedestal, a fraction of its own value at Psi = 1/2, so the
+/// source does not vanish at the edge; reached by continuation in the
+/// pedestal from the j >= 1 machine (jZeroContinuation(); from freegs4e's
+/// j >= 1 guess a pedestal of 0.05 crawls far from the root, M-PRE-3).
+/// Asserted: every stage converges with no crawl, and at the last, Newton
+/// per component from the root moved by eps and one step taken (M-439's
+/// sweep, the X-point's two columns left out as by default) superlinear
+/// across the sweep, the order between its largest and smallest
+/// perturbation above 1.8 in the field block, the psi_bnd row and the
+/// current row -- the Delta ln Delta at the saddle leaves e_1/e_0^2 wandering
+/// by a factor of a few, not growing.
+BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
+{
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the j = 0 diverted machine runs in double only; in single the j >= 1 machine already "
+		             "reaches another equilibrium on the cut rule (M-440)\n" );
+		return;
+	}
+	using Step = meq::GradShafranovSolver::BorderStep;
+	std::printf( "\n  the diverted machine at j = 0, by continuation in the pedestal\n" );
+	JZeroContinuation &continuation = jZeroContinuation();
+	for ( JZeroStage const &stage : continuation.stages )
+	{
+		BOOST_TEST( stage.converged, "pedestal " << stage.pedestal << ": " << stage.failure );
+		BOOST_TEST( stage.longestCrawl == 0, "pedestal " << stage.pedestal << ": the solve crawled "
+		            << stage.longestCrawl << " steps" );
+	}
+	BOOST_TEST_REQUIRE( continuation.last != nullptr, "the continuation did not reach its last stage" );
+	meqtest::Machine &m = *continuation.last;
+
+	// One step from the root moved by eps; back to the root between
+	// perturbations, so every label restarts there.
+	mfem::Vector const root( m.solver->state() );
+	std::vector< double > const exterior = m.solver->exteriorCoefficients();
+	double const rootScale = m.solver->plasmaCurrentScale();
+	double const rootBoundary = m.solver->psiBoundary();
+	double const span = m.solver->psiAxis() - rootBoundary;
+	int const from = m.solver->fluxSpace().GetVSize();
+	int const to = from + m.solver->potentialSpace().GetVSize();
+	double const relative = m.config->getSolver().newtonRelativeTolerance;
+	double const absolute = m.config->getSolver().newtonAbsoluteTolerance;
+	std::vector< double Step::* > const fields = { &Step::fieldNorm, &Step::boundary, &Step::current };
+	char const *names[] = { "field", "psi_bnd", "current" };
+	std::vector< std::vector< std::pair< double, double > > > pairs( fields.size() );
+	for ( double eps : { 1e-3, 3e-4, 1e-4, 3e-5, 1e-5, 3e-6 } )
+	{
+		mfem::Vector start( root );
+		for ( int i = from; i < to; ++i )
+			start( i ) += eps*span*std::cos( 0.37*i + 0.2 );
+		m.solver->setInitialState( start, exterior );
+		m.solver->setBoundaryFluxInitial( rootBoundary );
+		m.solver->setPlasmaCurrentScaleInitial( ( 1.0 + eps )*rootScale );
+		m.solver->setNewtonControl( 0.0, 0.0, 1 );
+		try
+		{
+			m.solver->solve();
+		}
+		catch ( std::exception const & )
+		{
+			// One step and no target: "did not converge" is the expected end.
+		}
+		auto const steps = m.solver->borderSteps();
+		BOOST_TEST_REQUIRE( steps.size() >= 2u );
+		for ( std::size_t c = 0; c < fields.size(); ++c )
+			pairs[ c ].emplace_back( std::abs( steps[ 0 ].*fields[ c ] ), std::abs( steps[ 1 ].*fields[ c ] ) );
+		m.solver->setInitialState( root, exterior );
+		m.solver->setBoundaryFluxInitial( rootBoundary );
+		m.solver->setPlasmaCurrentScaleInitial( rootScale );
+		m.solver->setNewtonControl( relative, absolute, 20 );
+		BOOST_REQUIRE_NO_THROW( m.solver->solve() );
+	}
+	for ( std::size_t c = 0; c < fields.size(); ++c )
+	{
+		std::vector< std::pair< double, double > > const &p = pairs[ c ];
+		std::printf( "    the sweep, %-8s e_1/e_0^2", names[ c ] );
+		for ( auto const &q : p )
+			std::printf( " %.3e", q.second/( q.first*q.first ) );
+		std::printf( "; pair orders" );
+		for ( std::size_t i = 1; i < p.size(); ++i )
+			std::printf( " %.2f", std::log( p[ i - 1 ].second/p[ i ].second )/std::log( p[ i - 1 ].first/p[ i ].first ) );
+		double const overall = std::log( p.front().second/p.back().second )/std::log( p.front().first/p.back().first );
+		std::printf( "; across the sweep %.2f\n", overall );
+		std::fflush( stdout );
+		BOOST_TEST( overall > 1.8, "the diverted machine at j = 0, the " << names[ c ] << " row: Newton's order "
+		            "across the sweep is " << overall << ", not superlinear at the plan's e^2 ln e" );
+	}
+}
+
+/// A REQUESTED MODE MUST CONVERGE: THE DIVERTED MACHINE AT j = 0 ON THE CUT
+/// RULE UNDER REFINEMENT. The continuation's last stage (pedestal 0.05) on the
+/// shipped mesh, then on one and two uniform refinements, each level started
+/// from the one below's answer carried across (meq::FieldTransfer), its
+/// X-point, psi_bnd and scale. Asserted: each level converges, and psi_bnd's
+/// and the scale's differences between neighbouring levels fall by at least
+/// 2^( 1.5 - 0.3 ), the fixed-mesh target min( k+1, j+1.5 ) at j = 0 less the
+/// two-tier rule's pair slack. RED: they do not fall (M-PRE-3), where the
+/// same study at j >= 1 falls by 145 to 198. TODO, *The bordered cut rule*.
+BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
+{
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the j = 0 diverted machine runs in double only (M-440)\n" );
+		return;
+	}
+	JZeroContinuation &continuation = jZeroContinuation();
+	BOOST_TEST_REQUIRE( continuation.last != nullptr, "the continuation did not reach its last stage" );
+	struct Level
+	{
+		int elements = 0;
+		double axis = 0.0, boundary = 0.0, scale = 0.0, xR = 0.0, xZ = 0.0;
+	};
+	auto read = []( meqtest::Machine &m )
+	{
+		return Level{ m.sub->GetNE(), m.solver->psiAxis(), m.solver->psiBoundary(), m.solver->plasmaCurrentScale(),
+		              m.solver->xPointR(), m.solver->xPointZ() };
+	};
+	std::vector< Level > levels = { read( *continuation.last ) };
+	std::unique_ptr< meqtest::Machine > below;
+	meqtest::Machine *coarser = continuation.last.get();
+	for ( int refinements = 1; refinements <= 2; ++refinements )
+	{
+		auto m = std::make_unique< meqtest::Machine >( meqtest::buildMachine( refinements ) );
+		meqtest::completeMachine( *m, jZeroPedestal );
+		meq::FieldTransfer transfer( *coarser->sub );
+		transfer.transfer( coarser->solver->potential(), m->zero, *m->carried );
+		m->solver->setInitialGuess( *m->carried );
+		m->solver->setXPointBoundary( coarser->solver->xPointR(), coarser->solver->xPointZ() );
+		m->solver->setBoundaryFluxInitial( coarser->solver->psiBoundary() );
+		m->solver->setPlasmaCurrentScaleInitial( coarser->solver->plasmaCurrentScale() );
+		m->solver->setXPointRelocationCap( 0.1 );
+		m->solver->setCutPlasmaEdge( true );
+		std::string failure;
+		try
+		{
+			m->solver->solve();
+		}
+		catch ( std::exception const &failed )
+		{
+			failure = failed.what();
+		}
+		BOOST_TEST_REQUIRE( failure.empty(), refinements << " refinements: " << failure );
+		levels.push_back( read( *m ) );
+		below = std::move( m );
+		coarser = below.get();
+	}
+	std::printf( "\n  the diverted machine at j = 0 under refinement\n" );
+	for ( Level const &l : levels )
+		std::printf( "    %6d elements: X ( %.9f, %.9f ), psi_ax %.12e, psi_bnd %.12e, scale %.9f\n", l.elements, l.xR,
+		             l.xZ, l.axis, l.boundary, l.scale );
+	double const target = 1.5 - 0.3;
+	for ( auto const field : { &Level::boundary, &Level::scale, &Level::axis } )
+	{
+		double const coarse = levels[ 1 ].*field - levels[ 0 ].*field;
+		double const fine = levels[ 2 ].*field - levels[ 1 ].*field;
+		double const order = std::log2( std::abs( coarse/fine ) );
+		char const *name = field == &Level::boundary ? "psi_bnd" : field == &Level::scale ? "the scale" : "psi_ax";
+		std::printf( "    %s: differences %.3e, %.3e, the order %.2f\n", name, coarse, fine, order );
+		std::fflush( stdout );
+		BOOST_TEST( order > target, "the diverted machine at j = 0: " << name << " converges at " << order
+		            << " under refinement, its differences " << coarse << " then " << fine << ", short of "
+		            << target << " (min( k+1, j+1.5 ) less the pair slack). A requested mode must converge "
+		            "with h (TODO, *The bordered cut rule*)" );
+	}
+}
+
+/// THE DIVERTED MACHINE SOLVES COLD ON THE CUT RULE ON A REFINED MESH: the
+/// case above's solve (freegs4e's guess, XP-3 seeded 0.05 m from its null in
+/// each coordinate, the relocation cap 0.1) on one uniform refinement of the
+/// shipped mesh, which the shipped mesh's solve reaches in 18 steps. RED: the
+/// first step's damped trials all relocate the X-point past the cap, on this
+/// branch and on main at 60de17c alike (M-PRE-3). TODO, *The bordered cut rule*.
+BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesColdOnTheCutRuleOnceRefined )
+{
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: run in double only; in single the shipped mesh already reaches another "
+		             "equilibrium on the cut rule (M-440)\n" );
+		return;
+	}
+	meqtest::Machine m = meqtest::buildMachine( 1 );
+	meqtest::completeMachine( m );
+	m.solver->setXPointBoundary( meqtest::referenceXPointR + 0.05, meqtest::referenceXPointZ + 0.05 );
+	m.solver->setXPointRelocationCap( 0.1 );
+	m.solver->setCutPlasmaEdge( true );
+	std::string failure;
+	try
+	{
+		m.solver->solve();
+	}
+	catch ( std::exception const &failed )
+	{
+		failure = failed.what();
+	}
+	std::printf( "\n  the diverted machine on the cut rule, one refinement (%d elements), cold: %s in %zu\n",
+	             m.sub->GetNE(), failure.empty() ? "converged" : failure.c_str(), m.solver->borderSteps().size() );
+	BOOST_TEST( failure.empty(), "the diverted machine on one refinement of its mesh does not solve cold on the cut "
+	            "rule: " << failure );
+	if ( failure.empty() )
+		BOOST_TEST( std::abs( m.solver->psiAxis() - meqtest::referencePsiAxis ) < 1.0e-3*meqtest::referencePsiAxis,
+		            "psi_ax " << m.solver->psiAxis() << " against freegs4e's " << meqtest::referencePsiAxis );
 }

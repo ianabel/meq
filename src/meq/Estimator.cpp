@@ -277,6 +277,13 @@ namespace meq
 				CutQuadrature< mfem::real_t > cut;
 				if ( confined != nullptr && confined->admitsCutEdge() && solver->cutRuleAt( e, elfun, cut ) )
 				{
+					// The potential in use plus, under the conductor split, the
+					// cut rule's I_r psi_c at the point (zero without it), as the
+					// fixed rule adds psi_c below.
+					mfem::Vector shift = solver->cutRuleField( e, elfun );
+					shift -= elfun;
+					mfem::FiniteElement const &potentialElement = *solver->potentialSpace().GetFE( e );
+					mfem::Vector levelShape( potentialElement.GetDof() );
 					mfem::IntegrationPoint at;
 					for ( auto const *side : { &cut.inside, &cut.outside } )
 						for ( auto const &p : *side )
@@ -286,7 +293,8 @@ namespace meq
 							tr->Transform( at, point );
 							double const radius = point( 0 );
 							double const z = point( 1 );
-							double const psi = psiGf.GetValue( e, at );
+							potentialElement.CalcShape( at, levelShape );
+							double const psi = psiGf.GetValue( e, at ) + ( levelShape*shift );
 							double const f = side == &cut.inside ? confined->fInsidePlasma( radius, z, psi )
 							                                     : confined->fOutsidePlasma( radius, z );
 							double const residual = f/radius + fluxGf.GetDivergence( *tr );
