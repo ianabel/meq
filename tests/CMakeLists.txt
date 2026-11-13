@@ -253,6 +253,11 @@ set(MEQ_CONVERGENCE_TESTS
 	# central difference, with the edge term switched off as the control;
 	# and the cut rule's refusals, a Device's last.
 	CutSourceJacobian
+	# EDGE-NEWTON-PLAN.md CE-3: the border columns and rows on the cut rule,
+	# their edge parts included, against central differences of the bordered
+	# residual at j = 0 with the borders' edge parts off as the control; and
+	# Newton's order per component on bordered solves.
+	CutBorderJacobian
 	SimplexCutRule
 	# The compressed border rows and the threaded plasma loops, one case each
 	# sharing a fixture. The first compresses the eleven border rows that walked the whole

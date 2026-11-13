@@ -1159,7 +1159,17 @@ integration on a fixed mesh does not move it, and the best approximation's
 `j+2.5` is `PLASMA-EDGE-PLAN.md`'s. `q_h` reaches its bound and `ψ*`
 `min( k+2, j+2.5 )` except at `j = 0`, `k ≥ 2`
 (→ **[M-434](MEASUREMENTS.md#m-434)**).
-The borders and the driver are CE-3 to CE-5. The source
+**The borders read the cut rule too** (CE-3): `ψ_ax`'s and `ψ_b`'s columns,
+the prescribed current's column, row and corner, and a delivered `Ω_p`
+integral's row carry the edge's domain derivative beside their interior
+part, each the bordered residual's derivative at `j = 0` to the
+difference's truncation (→ **[M-438](MEASUREMENTS.md#m-438)**), and with
+them the bordered Newton is quadratic at `j = 0` where without them it is
+linear (→ **[M-439](MEASUREMENTS.md#m-439)**). The X-point element is
+split along the line through `x_X` that cuts off the private flux region,
+and the diverted machine solves on the cut rule with no freeze, quadratic in
+every component (→ **[M-440](MEASUREMENTS.md#m-440)**). The driver is
+CE-4 and CE-5. The source
 integrated exactly over each cut element on Fries & Omerović's simplex rule,
 rebuilt every iterate, with the edge's domain derivative in the Jacobian and
 its border columns, and the support's membership, the limiter contact,

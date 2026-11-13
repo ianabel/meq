@@ -693,6 +693,32 @@ namespace meq
 			}
 
 			/**
+			 * THE BORDERS' INTEGRANDS AS IF THE POINT WERE INSIDE THE PLASMA,
+			 * for the cut rule's inside points as fInsidePlasma() is for the
+			 * residual's (EDGE-NEWTON-PLAN.md section 1.5): scaledF() and
+			 * scaledDFdPsi(), the plasma term alone, and
+			 * normalisationDerivatives(), with the support's gate not applied.
+			 * The edge's jump of the plasma term is edgeJump(), a coil term
+			 * cancelling out of it.
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual double scaledFInsidePlasma( double radius, double z, double psi ) const
+			{
+				return fInsidePlasma( radius, z, psi );
+			}
+
+			/// @see scaledFInsidePlasma
+			virtual double scaledDFdPsiInsidePlasma( double radius, double z, double psi ) const
+			{
+				return dFdPsiInsidePlasma( radius, z, psi );
+			}
+
+			/// @see scaledFInsidePlasma
+			virtual void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+			                                                   double &dFdAxis, double &dFdBoundary ) const;
+
+			/**
 			 * dF/d(psi_ax) and dF/d(psi_bnd) AT FIXED psi, analytically.
 			 *
 			 * WHY THIS EXISTS. The bordered Newton's COLUMN is dR/ds, the
@@ -961,6 +987,9 @@ namespace meq
 			bool normalisationDerivatives( double radius, double z, double psi,
 			                               double &dFdAxis,
 			                               double &dFdBoundary ) const override;
+			/// normalisationDerivatives() behind the gate, so this, bit for bit.
+			void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+			                                           double &dFdAxis, double &dFdBoundary ) const override;
 			/// The profiles', over the Psi of [ psiLow, psiHigh ].
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
@@ -1008,6 +1037,11 @@ namespace meq
 			 */
 			double ggPrimeDerivative( double radius, double z, double psi,
 			                          Profile const &direction ) const;
+
+			/// ggPrimeDerivative() with the support's gate not applied, for
+			/// the cut rule's inside points.
+			double ggPrimeDerivativeInsidePlasma( double radius, double z, double psi,
+			                                      Profile const &direction ) const;
 
 		private:
 			std::shared_ptr<Profile const> pPrimeProfile;

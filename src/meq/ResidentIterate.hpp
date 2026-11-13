@@ -133,15 +133,17 @@ namespace meq
 	};
 
 	/// The integrand at @a psi, without the 1/R the quadrature carries; the
-	/// same arithmetic on the host and the device.
+	/// same arithmetic on the host and the device. With @a gated false, the
+	/// support's Psi > 0 is not tested: a cut rule's inside points are inside
+	/// by construction, as NormalisedSource::fInsidePlasma() reads them.
 	MFEM_HOST_DEVICE inline mfem::real_t psiIntegrand( PsiIntegrandView const &v, KnotView const *knots,
-	                                                   mfem::real_t psi )
+	                                                   mfem::real_t psi, bool gated = true )
 	{
 		mfem::real_t const span = v.psiAxis - v.psiBoundary;
 		if ( span == mfem::real_t( 0 ) )
 			return mfem::real_t( 0 );
 		mfem::real_t const x = ( psi - v.psiBoundary )/span;
-		if ( !( x > mfem::real_t( 0 ) ) )
+		if ( gated && !( x > mfem::real_t( 0 ) ) )
 			return mfem::real_t( 0 );
 		mfem::real_t value = mfem::real_t( 0 );
 		mfem::real_t slope = mfem::real_t( 0 );

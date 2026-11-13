@@ -818,6 +818,34 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theDepthCapStopsATangencyAtACostLinearInTheCap, R
 	BOOST_TEST( perLevelHigh <= 1.5*perLevelLow + 1.0 );
 }
 
+/// R1 ON A WHOLE EDGE: a level set vanishing along an element's edge -- psi_h
+/// = psi_b on a Dirichlet edge, from a projected start -- has that edge's
+/// coefficients zero in every child touching it. The edge has no area, so it
+/// takes the rest's sign: the element is one-signed at once and nothing is
+/// refined. Unsnapped, the refinement followed the edge to the depth cap and
+/// exhausted memory; snapped outside alone, it left a sliver the
+/// construction refused all the way down.
+BOOST_AUTO_TEST_CASE_TEMPLATE( aLevelSetAlongAnEdgeIsOutsideAndNotRefined, Real, Scalars )
+{
+	double const eps = epsilonOf< Real >();
+	for ( int degree : { 1, 2, 3 } )
+	{
+		CutRule< Real > const rule( degree );
+		CutQuadrature< Real > q;
+		// y ( 2 - y ): zero on the edge y = 0, positive elsewhere in the triangle.
+		std::vector< Real > const along = coefficientsOf< Real >( rule, []( double, double y ) { return y*( 2.0 - y ); } );
+		CutClass const c = rule.build( along.data(), q );
+		BOOST_TEST( ( c == CutClass::Inside ), "degree " << degree );
+		BOOST_TEST( std::abs( areaOf( q.inside ) - 0.5 ) < 50.0*eps, "degree " << degree << ": inside area "
+		            << areaOf( q.inside ) );
+		BOOST_TEST( q.counts.subdivisions == 0, "degree " << degree << ": " << q.counts.subdivisions << " subdivisions" );
+		// And with the rest negative, outside.
+		std::vector< Real > const below = coefficientsOf< Real >( rule, []( double, double y ) { return -y*( 2.0 - y ); } );
+		BOOST_TEST( ( rule.build( below.data(), q ) == CutClass::Outside ), "degree " << degree );
+		BOOST_TEST( q.counts.subdivisions == 0, "degree " << degree << ": " << q.counts.subdivisions << " subdivisions" );
+	}
+}
+
 /// R1: a vertex on the level set is outside, and the integral does not notice;
 /// crossings closer than the floor are no cut.
 BOOST_AUTO_TEST_CASE_TEMPLATE( aVertexOnTheLevelSetIsOutside, Real, Scalars )

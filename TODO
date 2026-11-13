@@ -537,15 +537,49 @@ Raised 2026-11-12 (MEASUREMENTS.md M-434; EDGE-NEWTON-PLAN.md section 0).
     a fixture whose source does not react (dF/dpsi = 0 inside, [F] only).
   * psi* AT j = 0 is short of j+2.5 (M-434), and theCutRuleConvergesAtTheBestApproximationsRate
     in PlasmaEdgeConvergence is red on it, deliberately. M-436: not the
-    reconstruction, which reads no source, nor the rule, nor the geometry.
+    reconstruction, which reads no source, nor the rule, nor the geometry;
     psi*'s error is in the uncut interior and is psi_h's element-mean error
-    there, a smooth far field that moves with the edge's signed position
-    error, int ( psi_h - psi ) ds over Gamma_p, whose sign and size vary with
-    how the edge cuts the mesh: at k = 3 both stall from n = 64 to 128. A
-    candidate, untested as a cause: at j = 0 a position error delta moves the
-    plasma's current by [F] delta, and the far field answers it; at j >= 1
-    [F] is zero and psi* reaches j+2.5. The deciding measurement is the far
-    field's response to a prescribed edge displacement.
+    there. M-437: that far field is the answer to the error in the
+    delivered plasma current, to 1% to 12% wherever it has the response's
+    shape; the current's error is an interior part (psi_h's error through
+    dF/dpsi, falling at about 3) and an edge part ([F] times the discrete
+    edge's position error, about 1.4 at k = 2) of one size, which is why
+    psi* is erratic in n, and the edge part dominates on fine meshes. So on
+    this route psi*'s far field at j = 0 is held to psi_h's edge accuracy,
+    j+1.5. WHETHER THE TARGET MOVES IS THE USER'S DECISION; the route the
+    measurement indicates is removing the current's error, which a
+    prescribed current (the current border) does by construction.
+
+================================================================================
+The bordered cut rule: what CE-3 leaves open
+Raised 2026-11-12 (MEASUREMENTS.md M-438 to M-440; EDGE-NEWTON-PLAN.md CE-3).
+================================================================================
+
+  * A CRAWL. On MovingPlasmaEdge at j = 0, k = 1, n = 16, psi_ax located,
+    psi_bnd read on the exact edge and the current the exact solution
+    delivers (psi_bnd = 0) prescribed, the cold bordered solve from the exact
+    solution stalls at a field residual of 8.4e-05 and a current row of
+    1.2e-03, the Armijo damping at 5e-04, with the borders' edge parts on or
+    off; at k = 2, n = 8 it converges in 5 steps, and with the current its
+    own root's every k is quadratic (M-439). Not read yet: whether the
+    prescribed current lies past a fold of the scale at k = 1 or the step is
+    not a descent direction there.
+  * THE CONDUCTOR INTERPOLANT I_r psi_c is not built (EDGE-NEWTON-PLAN.md
+    section 1.2): at r > k the level set is a degree-r polynomial beside the
+    degree-k test space, and the rule's tables and every cut consumer's
+    point values and gradients read it. The cut rule is refused beside the
+    split until it is.
+  * THE X-POINT AT j = 0. Its two columns are 1e-15 of psi_bnd's at j >= 1
+    and are not assembled; at j = 0 they are [F] over the dividing line's
+    segment inside the plasma, and the Delta ln Delta at the saddle enters
+    the order. Both want a diverted fixture whose profiles do not vanish at
+    the edge.
+  * WITHOUT A RELOCATION CAP the live cut-rule solve of the diverted machine
+    walks from freegs4e's lower null to the other, ( 1.49, 0.65 ), the axis
+    to R = 2.26 (M-440): CE-5's branch question, where the freeze goes.
+    With the cap, single reaches another equilibrium again, psi_ax 8.487e-02
+    against double's and freegs4e's 8.27e-02, its history parting from
+    double's at the eighth step; CutBorderJacobian is red on it in single.
 
 ================================================================================
 The flux pin beside a free plasma edge
@@ -563,7 +597,10 @@ Raised 2026-11-09 (MEASUREMENTS.md M-401).
   jump wherever F( 0 ) != 0, which the bordered current solve meets too.
 
   THE REFUSAL STANDS UNTIL THE USER DECIDES whether it is acceptable here or
-  the delivered flux must be made differentiable. What differentiable takes:
+  the delivered flux must be made differentiable. On the cut rule it is:
+  the flux pin's row carries its edge part, g( 0 ) on the edge
+  (GradShafranovSolver::assemblePsiIntegrandEdge(), M-438), and the cut
+  rule is not yet the driver's (CE-5). What differentiable takes:
 
   * A CUT QUADRATURE AT Gamma_p,h. On each element the edge crosses, the
     region Psi > 0 integrated exactly for the element's polynomial psi_h --
