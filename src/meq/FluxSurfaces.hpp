@@ -1016,6 +1016,21 @@ namespace meq
 			void setWalkDepth( int depthIn );
 
 			/**
+			 * THE FIELD ENDS AT |z| = @a halfHeight FOR A TRACE: the first
+			 * accepted point past either plane ends that direction of the march
+			 * as ContourStatus::LeftMesh, the point kept, so traceOpen() returns
+			 * an Open curve whose two end segments each cross a plane and the
+			 * caller clips it there. Zero, the default, is no window.
+			 *
+			 * A MIRROR'S FIELD LINE RUNS BETWEEN ITS THROATS (meq::
+			 * extractMirrorGeometry()), and past them it flares out through the
+			 * coils to Gamma: tracing that far costs as much again and can stall
+			 * on a field the geometry never reads.
+			 * @throws std::invalid_argument for a negative or non-finite value.
+			 */
+			void setAxialWindow( double halfHeight );
+
+			/**
 			 * Answer calls in the band between Gamma_h and Gamma with an
 			 * extension, so that a contour crossing it COMPLETES rather than
 			 * stopping at the edge of the mesh. docs/flux_surfaces.rst, The
@@ -1316,6 +1331,8 @@ namespace meq
 			int maxPoints = 200000;
 			int circuits = 1;
 			int walkDepth = 12;
+			/// setAxialWindow()'s half-height; zero is none.
+			double axialWindow = 0.0;
 			bool measureFaceJumps = true;
 
 			/// The band. Empty and None on the fitted path, which is the default

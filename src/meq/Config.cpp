@@ -2837,7 +2837,9 @@ namespace meq
 			                            "GridFunctions", "VTK",
 			                            "FluxSurfaces", "FluxSurfaceCount",
 			                            "FluxAngleCount", "FluxInnerCut",
-			                            "FluxOuterCut" } );
+			                            "FluxOuterCut", "MirrorLineCount",
+			                            "MirrorNodeCount", "MirrorBandEdge",
+			                            "MirrorStatusTolerance" } );
 
 			outputOptions.directory = output.getStringOr( "Directory", outputOptions.directory );
 			outputOptions.prefix = output.getStringOr( "Prefix", outputOptions.prefix );
@@ -2923,12 +2925,49 @@ namespace meq
 				output.fail( "FluxInnerCut", "must be less than FluxOuterCut; the two are "
 				             "the ends of the range of normalised flux the family covers" );
 
-			// The ( Psi, theta ) file traces CLOSED surfaces about a magnetic
-			// axis, and a mirror's are open field lines through the throat with
-			// no axis among them; refused here rather than discovered after
-			// the solve.
-			if ( outputOptions.fluxSurfaces && sourceOptions.supportIsBox() )
-				output.fail( "FluxSurfaces", "traces closed flux surfaces about a magnetic axis, and a [source] SupportShape = \"box\" plasma -- a mirror -- has neither" );
+			// A MIRROR'S FILE IS ITS OPEN FIELD LINES (PYTHON-PLAN.md, PY-5),
+			// sized by its own four keys; each family's keys beside the other's
+			// support would be accepted and ignored, so both are refused.
+			outputOptions.mirrorLineCount =
+				output.getIntegerOr( "MirrorLineCount", outputOptions.mirrorLineCount );
+			outputOptions.mirrorNodeCount =
+				output.getIntegerOr( "MirrorNodeCount", outputOptions.mirrorNodeCount );
+			outputOptions.mirrorBandEdge =
+				output.getFloatOr( "MirrorBandEdge", outputOptions.mirrorBandEdge );
+			outputOptions.mirrorStatusTolerance =
+				output.getFloatOr( "MirrorStatusTolerance", outputOptions.mirrorStatusTolerance );
+			if ( outputOptions.mirrorLineCount < 0 || outputOptions.mirrorLineCount == 1 )
+				output.fail( "MirrorLineCount", "must be 0, which derives it, or at least 2: a "
+				             "family of one line has nothing to interpolate between" );
+			if ( outputOptions.mirrorNodeCount < 0 || outputOptions.mirrorNodeCount == 1 )
+				output.fail( "MirrorNodeCount", "must be 0, which derives it, or at least 2: the "
+				             "nodes run from one throat to the other" );
+			if ( !( outputOptions.mirrorBandEdge > 0.0 && outputOptions.mirrorBandEdge < 0.5 ) )
+				output.fail( "MirrorBandEdge", "must be in ( 0, 1/2 ): the lines span psi_N in "
+				             "[ MirrorBandEdge, 1 - MirrorBandEdge ]" );
+			if ( !( outputOptions.mirrorStatusTolerance >= 0.0 )
+			     || !std::isfinite( outputOptions.mirrorStatusTolerance ) )
+				output.fail( "MirrorStatusTolerance", "must be finite and not negative; 0 derives "
+				             "each line's from its B fit" );
+			if ( sourceOptions.supportIsBox() )
+			{
+				for ( char const *key : { "FluxSurfaceCount", "FluxAngleCount", "FluxInnerCut",
+				                          "FluxOuterCut" } )
+					if ( output.has( key ) )
+						output.fail( key, "sizes the closed flux surfaces about a magnetic axis, and "
+						             "a [source] SupportShape = \"box\" plasma -- a mirror -- has "
+						             "neither: its FluxSurfaces are open field lines, sized by "
+						             "MirrorLineCount, MirrorNodeCount, MirrorBandEdge and "
+						             "MirrorStatusTolerance" );
+			}
+			else
+			{
+				for ( char const *key : { "MirrorLineCount", "MirrorNodeCount", "MirrorBandEdge",
+				                          "MirrorStatusTolerance" } )
+					if ( output.has( key ) )
+						output.fail( key, "sizes a mirror's open field lines, and only a [source] "
+						             "SupportShape = \"box\" plasma has them" );
+			}
 		}
 
 		// [initialguess]

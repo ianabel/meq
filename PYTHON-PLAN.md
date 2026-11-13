@@ -146,7 +146,7 @@ Each stage ends at a measured, asserted result, as every stage here does.
 | PY-2b | the moving abscissae, `psi` and `R_midplane` | Newton stays quadratic; a moving table equals the fixed table it maps to at the answer — **done: `psi` exactly, `R_midplane` as a held map** |
 | PY-3 | repeated solves: warm, frozen mesh, transactional failure | the three properties below, asserted — **done**, adaptive configurations solving once |
 | PY-4 | results in memory: scalars, `grid()`, `psi`/`B` at points, `surfaces()` | equal to the `.nc` and `_surfaces.nc` the same run writes — **done** |
-| PY-5 | a mirror's transport geometry | closed-form and finite-difference checks, below |
+| PY-5 | a mirror's transport geometry | against a traced coil field, a finite difference, and under `h` and `k` — **done** |
 | PY-6 | MEQ and MaNTA in one process, then the first outer loop | each code's answer in the joint process equals its answer alone |
 
 **PY-0: `meq::Run`.** The four phases are methods of a private
@@ -449,61 +449,88 @@ post-processes, and the tracer and the sampler read ψ*, so `at()` or
 that and the sampler would not, so `Impl::ensurePostProcessed()` is the
 first step of all three.
 
-**PY-5: a mirror's transport geometry.** This is new physics output, not
-binding work, and a mirror transport case will ask for it first: the geometry
-MaNTA's mirror physics reads (`MANTA-COUPLING.md` §5), on a box support's open
-field lines. **Built in C++, written to the `.nc` and served to Python by one
-implementation**, so the binary and the module cannot disagree.
+**PY-5: a mirror's transport geometry — done.** Asserted in `MirrorGeometry`,
+`PythonResults` and `ConfigTests`. The geometry MaNTA's mirror physics reads
+(`MANTA-COUPLING.md` §5), on a box support's open field lines, **built in C++,
+written to `_surfaces.nc` and served to Python by one implementation**, so the
+binary and the module cannot disagree.
 
 **The definitions** (the user's, 2026-11-13, except where marked):
 
 * **A field line runs between the throat planes**, `|z| = AxialEdge`, which
   are mesh-aligned and fixed, so they add no end terms.
-* **Surfaces are served on `ψ_N ∈ [α, 1 − α]` only**, `α` the coupling's
-  parameter (*The edge*, under PY-6). Their count is an `[output]` parameter
-  with a derived default.
-* **Every line is parametrised by its normalised arc length `s`**:
-  `R( ψ, s )`, `Z( ψ, s )` and `B( ψ, s )`. `s` rather than `z` is MEQ's
-  choice: it is single-valued on every line, it is the fit's own variable,
-  and `L_∥` comes with it.
-* **Per field line**: `L_∥`, the arc length between the throats; `R_max` and
-  `R_min` along that line; `B` at the midplane and at each throat.
-* **The mirror ratio is the throat's field over the midplane's**, at each
-  end. Where that is not `B_max/B_min` along the line, a per-line status
-  code says which way. One bit means `B`'s minimum is not at the midplane, as
-  in a diamagnetic well. The other means its maximum is not at the throat. The
-  tolerance on "the same" is a parameter derived from the fit's resolution.
-  Which way up the ratio is written is MEQ's choice and can be flipped.
-* **Across lines**: `V( ψ )`, the volume between the inner label and `ψ`
-  inside the throats; `V′ = 2π ∫ dl/B`, since `g = 0` makes `|∇ψ| = R B`;
-  `ψ( V )`, its inverse; and `dR/dV` at fixed `s`.
-* **The labels**: the five profile abscissae, and **`V`, served as a label
-  as well**, for now, in case MaNTA's mirror case uses it.
+* **Lines are served on `ψ_N ∈ [α, 1 − α]` only**, `ψ_N = 0` at the inner
+  label: `[output] MirrorBandEdge` is `α`, default 0.05, and
+  `MirrorLineCount` the count, derived by default as `k + 1` lines per
+  element the band spans on the midplane, plus one.
+* **Every line is parametrised by its normalised arc length `s ∈ [0, 1]`**,
+  `s = 0` at the lower throat: `R( ψ, s )`, `Z( ψ, s )` and `B( ψ, s )` at
+  Chebyshev–Gauss–Lobatto nodes, `MirrorNodeCount` of them, derived by default
+  as the largest mode count of any line's fit (MEQ's choice).
+* **Per line**: `L_∥`; `R_max` and `R_min`; `B` at the midplane and at each
+  throat; **the mirror ratio, the throat's `B` over the midplane's**, at each
+  end; and a status code. Bit 1: `B`'s minimum is below its midplane value.
+  Bit 2: on a half of the line, `B`'s maximum exceeds that half's throat value
+  — the per-half reading is MEQ's, so that with neither bit set each ratio is
+  `B_max/B_min` on its half. Both are read off a Chebyshev fit of `B( s )` at
+  the line's mode count, at a tolerance relative to `B` at the midplane that
+  is by default that fit's own worst residual (`MirrorStatusTolerance`).
+* **Across lines**: `V( ψ )` is `π ∫ R² dZ` along the line less the same for
+  the inner label's; `V′ = dV/dψ = sign( ψ_bnd − ψ_inner ) 2π ∫ dl/B`; `ψ( V )`
+  is `V` served as a label; `dR/dV` at fixed `s` is
+  `( ∇ψ/|∇ψ|² + c( s ) t )_R / V′`, the normal displacement plus the slide
+  along the line that holds `s`, from the arc length's stretch under it and
+  each end's return to its plane (`MirrorExtraction.hpp`).
+* **The labels**: `Psi`, `psi_n`, `sqrt_psi_n`, `psi`, `R_midplane` and `V`.
 
-**The build**: each label's line is traced from its midplane crossing by
-`ContourTracer::traceOpen()`, clipped at the throats and fitted by
-`meq::fitOpenSurface()` (IN-5, both built). `B` is read from ψ* by the
-sampling `eq.at()` uses. Across lines the family's monotone cubic serves any
-label, as `surfaces( rho )` does, and a label outside `[α, 1 − α]` is refused
-rather than extrapolated. `Run::fluxSurfaces()` builds this family for a box
-support, which it refuses today. It writes a mirror group in `_surfaces.nc`,
-with names defined once in the writer. The work is host post-processing in the
-write phase, as the closed family's is.
+**The build** (`meq::extractMirrorGeometry()`, `src/meq/MirrorExtraction.cpp`):
+each line's crossing of `z = 0` is rooted inside the solve's own midplane
+crossing; `ContourTracer::traceOpen()` traces it under an axial window at the
+throats (`setAxialWindow()`), each end is clipped onto its plane by Newton on
+the level set, and `meq::fitOpenSurface()` fits it twice, against the trace's
+Hermite arc length and then against that fit's own, so that the parameter is
+the curve's normalised arc length to the fit's accuracy. The mode count is the
+doubling ladder's rung after which the fit's worst distance — at the traced
+points and at the trace's Hermite midpoints, which an oscillating fit misses —
+stops halving. Every integral is panelled on the trace's segments, `k + 2`
+Gauss points each, since `B`, read by `eq.at()`'s sampling (`Run::sampleAt()`),
+jumps at element faces. The family's monotone cubic serves any label across
+lines (`meq::monotoneCubicAt()`, `FluxSurfaceFamily::at()`'s), and a label
+outside the lines is refused. `Run::fluxSurfaces()` builds it beside a box and
+`meq::MirrorGeometryWriter` writes it as the group `mirror` of `_surfaces.nc`
+(`meq::Dataset` carries groups), the names defined once
+(`meq::mirrorLineColumns()`, `mirrorNodeColumns()`); `Run::mirrorSurfacesAt()`
+and `eq.surfaces( x, label = … )` serve it. Host post-processing in the write
+phase. A box run with a `GGPrime` or a `SafetyFactorFile` is refused: `B` is
+the poloidal field, the field only at `g = 0`.
 
-**Accepted when**:
+**Measured.**
 
-* On the vacuum mirror, the field from `meq::coilPsi()` (Biot–Savart, no
-  solve) is traced by an accurate ODE integration as the reference. `V′`,
-  `L_∥`, `R_max`, `R_min`, the ratios, `B( ψ, s )` and the status codes agree
-  within the discretisation error.
-* `V′` matches a finite difference of `V( ψ )`.
-* Each quantity converges under `h` and `k` at its expected order, on the
-  vacuum mirror and on `mirror-rotating` solved.
-* A case whose `B` is not least at the midplane, or not largest at the
-  throat, sets the status code it should.
-* The `.nc` and Python agree to the bit, at the family's labels and through
-  `surfaces( rho )`. `α` and the surface count are tested off their defaults.
-* It is green in `builds/double` and `builds/single`, with no new floor.
+* **The vacuum mirror against the coil field's own lines**, traced by
+  dopri5: every quantity at `k + 1` over the ladder at `k = 1, 2, 3` (1.83 to
+  4.0, 3.06 to 5.44, 4.02 to 5.07), every status code the traced field's
+  (→ **[M-PY5-1](MEASUREMENTS.md#m-py5-1)**). On the coil field itself the
+  extraction adds nothing above 6e-10.
+* **`V′` against a central difference of `V( ψ )`**: 5.4e-05, 2.4e-07, 3.0e-08
+  at `k = 2` over levels 0 to 2 (M-PY5-1).
+* **`dR/dV` at `k + 1`**, its error at `k = 1` `B`'s
+  (→ **[M-PY5-2](MEASUREMENTS.md#m-py5-2)**).
+* **mirror-rotating through `meq::Run`**: at `k = 2`, levels 1 to 3, every
+  quantity at or above M-262's design `min( k + 1, 3.5 )` (2.91 to 5.14); at
+  `k = 1` the flux is not asymptotic there and `B` reads 1.45; at `k = 3` the
+  differences are under 1e-6 from level 1 and are printed. Its status bit 2
+  turns on line by line as the levels refine: the throat is the packs' centre
+  plane, `B`'s peak just inside it, and the derived tolerance falls through
+  that margin
+  (→ **[M-PY5-3](MEASUREMENTS.md#m-py5-3)**).
+* **The status bits**, on the coil field interpolated: none with the throat
+  inside the packs' peak, bit 2 on every line with it at 1.8, bit 1 on every
+  line with a third pack at the midplane carrying 0.6 of the packs' current.
+* **The `.nc` and Python agree to the bit**: `eq.surfaces()` is the file its
+  `write()` writes, the group included, and `eq.surfaces( x, label )` at the
+  family's own labels is its columns in each of the six labels. `α`, the line
+  count and the node count, and in `MirrorGeometry` every option including the
+  modes, the quadrature and the tolerance, are tested off their defaults.
 
 **PY-6: two codes in one process, then the loop.** Two hazards, read off
 `ldd`:

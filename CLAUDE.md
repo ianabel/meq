@@ -81,7 +81,7 @@ asks `meq --mesh-command`, so there is one reader of the schema.
 | `.nc` | **always.** `ψ*` and **B** on a uniform `(R, Z)` grid, with `inside` and `extrapolated` masks — **drop `extrapolated` nodes before an error norm or a diff** — and beside it the mesh as MFEM's own text and every coefficient of `ψ_h`, `q` and `ψ*`. The interchange format **and the restart** (`[initialguess] File = "<stem>.nc"`) |
 | `.mesh`, `_psi.gf`, `_grad_psi.gf`, `_psistar.gf` | `--gf` / `[output] GridFunctions`. Exact, every coefficient. GLVis, and the `.gf` restart |
 | `<stem>/<stem>.pvd` | `--vtk` / `[output] VTK`. VTK at the degree of the field it draws (`k+1`, since `ψ*` is that field), boundary bent onto `Γ`. ParaView |
-| `_surfaces.nc` | flux surfaces and averages against `ρ = √Ψ_N`, only with `[output] FluxSurfaces` |
+| `_surfaces.nc` | flux surfaces and averages against `ρ = √Ψ_N`, only with `[output] FluxSurfaces`; beside a box support, a mirror's open field lines between the throats in the group `mirror` (PY-5) |
 
 **`meq-convert <stem>.nc` makes the `--gf` and `--vtk` files from the `.nc`,
 byte for byte what the run would have written** — `OutputConversion` asserts it
@@ -593,7 +593,9 @@ src/meq/     the library: Run (one run of meq, which every front end
              mesh and fields: the restart and meq-convert's input),
              Materials (the element material table and
              its record, MFEM-free); CriticalPoints, FluxSurfaces, SurfaceAverage,
-             SurfaceFit, Zernike (the inversion); ConductorStore (psi_c on
+             SurfaceFit, Zernike (the inversion); MirrorGeometry (MFEM-free)
+             and MirrorExtraction (a box mirror's field lines, PY-5);
+             ConductorStore (psi_c on
              disk, MFEM-free, a CACHE at the solver's own points -- CS-C);
              DeviceBasis, AxisSearch, ResidentIterate (device routes);
              Crossings, StageChecksum (device instruments, not part of the

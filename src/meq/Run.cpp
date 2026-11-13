@@ -28,6 +28,8 @@
 #include "meq/GradShafranov.hpp"
 #include "meq/Inverse.hpp"
 #include "meq/LevelSet.hpp"
+#include "meq/MirrorExtraction.hpp"
+#include "meq/MirrorGeometry.hpp"
 #include "meq/Output.hpp"
 #include "meq/Run.hpp"
 #include "meq/RotatingSource.hpp"
@@ -840,6 +842,11 @@ struct meq::Run::Impl
 	/// The root group of the last _surfaces.nc written, and its family, or null.
 	std::shared_ptr<meq::Dataset const> writtenSurfaces;
 	std::shared_ptr<meq::FluxSurfaceFamily const> writtenFamily;
+	/// A box mirror's _surfaces.nc: its open field lines between the throats
+	/// (PYTHON-PLAN.md, PY-5), the group `mirror` of the file at @a file.
+	/// Held as writtenSurfaces, and the family as writtenMirror.
+	meq::MirrorGeometry writeMirrorSurfaces( std::string const &file );
+	std::shared_ptr<meq::MirrorGeometry const> writtenMirror;
 	meq::Run::Samples samplesAt( std::vector<double> const &radius,
 	                             std::vector<double> const &z );
 	int sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction const &field,
@@ -1154,20 +1161,74 @@ std::shared_ptr<meq::Dataset const> meq::Run::fluxSurfaces( std::string const &f
 {
 	if ( stage != Stage::Solved && stage != Stage::Written )
 		throw std::logic_error( "meq::Run::fluxSurfaces(): there is no solved state" );
-	if ( impl->config->getSource().supportIsBox() )
-		throw std::logic_error( "meq::Run::fluxSurfaces(): a box support's field lines are "
-		                        "open, so there are no closed flux surfaces to average on" );
 	if ( !impl->writtenSurfaces )
 	{
 		impl->ensurePostProcessed();
-		impl->writeFluxSurfaces( file );
+		if ( impl->config->getSource().supportIsBox() )
+			impl->writeMirrorSurfaces( file );
+		else
+			impl->writeFluxSurfaces( file );
 	}
 	return impl->writtenSurfaces;
+}
+
+meq::Run::MirrorSurfaces meq::Run::mirrorSurfacesAt( std::vector<double> const &labels,
+                                                     std::string const &label,
+                                                     std::string const &file )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::mirrorSurfacesAt(): there is no solved state" );
+	if ( !impl->config->getSource().supportIsBox() )
+		throw std::logic_error( "meq::Run::mirrorSurfacesAt(): the open field lines are a box "
+		                        "mirror's, and this support is not a box" );
+	meq::MirrorLabel which = meq::MirrorLabel::SqrtPsiN;
+	try
+	{
+		which = meq::mirrorLabelNamed( label );
+	}
+	catch ( std::invalid_argument const &error )
+	{
+		throw std::domain_error( error.what() );
+	}
+	fluxSurfaces( file );
+	meq::MirrorGeometry const &family = *impl->writtenMirror;
+	for ( double const value : labels )
+		if ( !family.covers( value, which ) )
+			throw std::domain_error(
+				"meq::Run::mirrorSurfacesAt(): " + label + " = " + std::to_string( value )
+				+ " is outside the family's lines, psi_n in [ " + std::to_string( family.bandEdge )
+				+ ", " + std::to_string( 1.0 - family.bandEdge )
+				+ " ]: refused, not extrapolated" );
+
+	MirrorSurfaces out;
+	out.s = family.s;
+	for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
+	{
+		std::vector<double> values;
+		for ( double const value : labels )
+			values.push_back( family.at( value, which, column.of ) );
+		out.lines.emplace_back( column.name, std::move( values ) );
+	}
+	for ( meq::MirrorNodeColumn const &column : meq::mirrorNodeColumns() )
+	{
+		std::vector<double> values;
+		for ( double const value : labels )
+		{
+			std::vector<double> const row = family.nodesAt( value, which, column.member );
+			values.insert( values.end(), row.begin(), row.end() );
+		}
+		out.nodes.emplace_back( column.name, std::move( values ) );
+	}
+	return out;
 }
 
 std::vector<std::pair<std::string, std::vector<double>>>
 meq::Run::fluxSurfacesAt( std::vector<double> const &labels, std::string const &file )
 {
+	if ( impl->config && impl->config->getSource().supportIsBox() )
+		throw std::logic_error( "meq::Run::fluxSurfacesAt(): a box support's field lines are "
+		                        "open, with no closed surface to average on: "
+		                        "mirrorSurfacesAt() serves them" );
 	fluxSurfaces( file );
 	meq::FluxSurfaceFamily const &family = *impl->writtenFamily;
 	using Of = double ( * )( meq::FluxSurface const & );
@@ -7088,6 +7149,91 @@ meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &fil
 	return family;
 }
 
+/*
+ * A BOX MIRROR'S _surfaces.nc, PY-5: its open field lines on psi_N in
+ * [ alpha, 1 - alpha ], traced on the pair the closed family traces
+ * (extractFamily()'s tracer, the band included), with B read by eq.at()'s
+ * own sampling (samplesAt()), from the solve's two labels.
+ */
+meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file )
+{
+	meq::OutputConfig const &output = config->getOutput();
+	meq::SourceConfig const &source = config->getSource();
+
+	// B IS THE POLOIDAL FIELD, AND IT IS THE FIELD ONLY AT g = 0: with a
+	// toroidal field | grad psi | is not R B, V' is not 2 pi int dl/B, and
+	// the mirror ratio would need a g no [source] key gives.
+	bool toroidal = toroidalDriven != nullptr;
+	if ( source.type == meq::SourceType::Rotating )
+		toroidal = toroidal || source.getRotating().ggPrime != 0.0
+		           || !source.getRotating().ggPrimeFile.empty();
+	if ( source.type == meq::SourceType::MHD )
+		toroidal = toroidal || !source.getMHD().ggPrimeFile.empty()
+		           || !source.getMHD().safetyFactorFile.empty();
+	if ( toroidal )
+		throw std::runtime_error( "a mirror's field-line geometry reads B as the poloidal field, "
+		                          "which it is only at g = 0, and this run has a toroidal field "
+		                          "(a GGPrime or a SafetyFactorFile)" );
+
+	meq::ContourTracer tracer( *solver );
+	if ( gammaHMarker && path )
+		tracer.setBandExtension( meq::BandExtension::TransferLift, *gammaHMarker, path.get() );
+
+	// The midplane bracket: the answer's own crossing, R_0( Psi ) on [ 0, 1 ].
+	std::vector<meq::Knot> const crossing = answerCrossing();
+	double low = std::numeric_limits<double>::infinity();
+	double high = -std::numeric_limits<double>::infinity();
+	for ( meq::Knot const &knot : crossing )
+	{
+		low = std::min( low, knot.value );
+		high = std::max( high, knot.value );
+	}
+
+	meq::MirrorGeometryOptions options;
+	options.axialEdge = source.axialEdge;
+	options.bandEdge = output.mirrorBandEdge;
+	options.midplaneLow = low;
+	options.midplaneHigh = high;
+	options.polynomialDegree = config->getDiscretisation().polynomialDegree;
+	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
+	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
+	options.statusTolerance = output.mirrorStatusTolerance;
+
+	meq::MirrorField const field = [ this ]( std::vector<double> const &radius,
+	                                         std::vector<double> const &z,
+	                                         std::vector<double> &bR, std::vector<double> &bZ )
+	{
+		meq::Run::Samples const found = samplesAt( radius, z );
+		bR = found.bR;
+		bZ = found.bZ;
+	};
+	meq::MirrorGeometry const family = meq::extractMirrorGeometry(
+		tracer, field, solver->psiAxis(), solver->psiBoundary(), options );
+
+	meq::MirrorGeometryWriter surfaces( file, family );
+	surfaces.attribute( "title", "MEQ flux-surface geometry" );
+	surfaces.attribute( "meq_version", version );
+	surfaces.attribute( "meq_precision", meq::realPrecision() );
+	surfaces.attribute( "meq_device_backends", meq::deviceBackends() );
+	surfaces.attribute( "config_file", argument );
+	surfaces.attribute( "source_type", sourceTypeName( source.type ) );
+	surfaces.attribute( "polynomial_degree", config->getDiscretisation().polynomialDegree );
+	surfaces.attribute( "potential", "continuous" );
+	surfaces.attribute( "band_extension", gammaHMarker && path ? "transfer lift" : "none (fitted)" );
+	if ( conductorField )
+	{
+		surfaces.attribute( "coils", static_cast<int>( conductorField->size() ) );
+		surfaces.attribute( "coil_current", conductorField->totalCurrent() );
+		surfaces.attribute( "conductor_model",
+		                    config->getConductors().model == meq::ConductorModel::Filament
+		                        ? "filament" : "subtracted" );
+	}
+	surfaces.close();
+	writtenSurfaces = std::make_shared<meq::Dataset const>( surfaces.dataset() );
+	writtenMirror = std::make_shared<meq::MirrorGeometry const>( family );
+	return family;
+}
+
 int meq::Run::Impl::write()
 {
 	// ---- write ---------------------------------------------------------
@@ -8321,17 +8467,34 @@ int meq::Run::Impl::write()
 		{
 			try
 			{
-				meq::FluxSurfaceFamily const family =
-					writeFluxSurfaces( output.getFluxSurfaceFile() );
+				if ( config->getSource().supportIsBox() )
+				{
+					meq::MirrorGeometry const lines =
+						writeMirrorSurfaces( output.getFluxSurfaceFile() );
+					wroteFluxSurfaces = true;
+					int flagged = 0;
+					for ( meq::MirrorFieldLine const &line : lines.lines )
+						flagged += line.status != 0 ? 1 : 0;
+					std::printf( "MEQ: %zu open field lines over psi_N in [ %.3f, %.3f ] "
+					             "between the throats |z| = %g, %zu nodes each; %d with a "
+					             "status bit set\n",
+					             lines.size(), lines.bandEdge, 1.0 - lines.bandEdge,
+					             lines.axialEdge, lines.s.size(), flagged );
+				}
+				else
+				{
+					meq::FluxSurfaceFamily const family =
+						writeFluxSurfaces( output.getFluxSurfaceFile() );
 
-				wroteFluxSurfaces = true;
-				std::printf( "MEQ: %zu flux surfaces over Psi_N in [ %.3f, "
-				             "%.3f ], %zu nodes each; %d of %zu nodes are band "
-				             "data, worst | psi_h - level | %.3e\n",
-				             family.size(), family.innerCut, family.outerCut,
-				             family.angles, family.extendedNodes(),
-				             family.size()*family.angles,
-				             family.worstResidual() );
+					wroteFluxSurfaces = true;
+					std::printf( "MEQ: %zu flux surfaces over Psi_N in [ %.3f, "
+					             "%.3f ], %zu nodes each; %d of %zu nodes are band "
+					             "data, worst | psi_h - level | %.3e\n",
+					             family.size(), family.innerCut, family.outerCut,
+					             family.angles, family.extendedNodes(),
+					             family.size()*family.angles,
+					             family.worstResidual() );
+				}
 			}
 			catch ( std::exception const &error )
 			{
@@ -8339,8 +8502,8 @@ int meq::Run::Impl::write()
 					"MEQ: warning: no flux-surface file was written: %s\n"
 					"MEQ:   the equilibrium itself is unaffected and the other "
 					"outputs are complete.\n"
-					"MEQ:   Narrow [output] FluxInnerCut/FluxOuterCut, or look "
-					"at the mesh where it gave out.\n",
+					"MEQ:   Narrow [output] FluxInnerCut/FluxOuterCut (a mirror's "
+					"MirrorBandEdge), or look at the mesh where it gave out.\n",
 					error.what() );
 			}
 		}
@@ -8420,7 +8583,9 @@ int meq::Run::Impl::write()
 		// because it is the one output that a run may legitimately not have:
 		// see the extraction block for why a failure there is a warning.
 		if ( wroteFluxSurfaces )
-			std::printf( "  (Psi, theta) surfaces, 1-D transport:  %s_surfaces.nc\n",
+			std::printf( config->getSource().supportIsBox()
+			                 ? "  open field lines, 1-D transport:  %s_surfaces.nc\n"
+			                 : "  (Psi, theta) surfaces, 1-D transport:  %s_surfaces.nc\n",
 			             stem.c_str() );
 		/*
 		 * AND UNDER A SPLIT THE LISTING ABOVE IS WRONG WITHOUT THIS, which is

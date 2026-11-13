@@ -843,7 +843,9 @@ sweep settled by the fill's component, which the box does not have — its edge
 stays live within Newton, which is right because :math:`F` vanishes at both
 labels), ``[solver] UpDownSymmetry``, ``TopologyRetry`` and
 ``BorderRegularisation`` (applied only with an X-point), ``[inverse]`` and
-``[output] FluxSurfaces`` (a mirror has no closed surfaces about an axis).
+``[output]``'s ``FluxSurfaceCount``, ``FluxAngleCount``, ``FluxInnerCut`` and
+``FluxOuterCut`` (a mirror has no closed surfaces about an axis: its
+``FluxSurfaces`` are its open field lines, sized by the ``Mirror*`` keys).
 
 **Both labels start at the starting state's flux at their own points** — the
 vacuum's on a cold start — and neither is a key. :math:`\psi_{\mathrm{bnd}}`
@@ -2012,9 +2014,10 @@ limiter; ``examples/limited-tokamak.toml`` and
    * - ``FluxSurfaces``
      - ``false``
      - Write ``<stem>_surfaces.nc``, the flux-surface geometry and the
-       flux-surface averages against a flux label. Off by default: it costs a
-       contour trace and an angle fit per surface, and it is the one output that
-       can be impossible on a run that solved perfectly well.
+       flux-surface averages against a flux label -- beside a box support, a
+       mirror's open field lines between the throats instead. Off by default:
+       it costs a contour trace and a fit per surface, and it is the one output
+       that can be impossible on a run that solved perfectly well.
    * - ``FluxSurfaceCount``
      - ``24``
      - Surfaces in the family. At least 2.
@@ -2028,6 +2031,27 @@ limiter; ``examples/limited-tokamak.toml`` and
        :math:`(0, 1)`. Both ends are cut and for different reasons; see
        :ref:`output-flux-surfaces`. A value at or past either end is **refused**
        rather than clamped, whether or not the file is being written.
+   * - ``MirrorLineCount``
+     - ``0``
+     - Beside ``[source] SupportShape = "box"`` only: the open field lines in
+       a mirror's family, evenly spaced in :math:`\psi_N`. ``0`` derives it,
+       :math:`k + 1` lines per element the band spans on the midplane, plus
+       one. Otherwise at least 2. See :ref:`output-mirror-lines`.
+   * - ``MirrorNodeCount``
+     - ``0``
+     - A box's only: the nodes in normalised arc length :math:`s` on each
+       line, Chebyshev–Gauss–Lobatto points on :math:`[0, 1]`. ``0`` derives
+       it, the largest mode count of any line's fit. Otherwise at least 2.
+   * - ``MirrorBandEdge``
+     - ``0.05``
+     - A box's only: :math:`\alpha`, the lines spanning
+       :math:`\psi_N \in [\alpha, 1 - \alpha]`, strictly inside
+       :math:`(0, 1/2)`.
+   * - ``MirrorStatusTolerance``
+     - ``0``
+     - A box's only: the tolerance, relative to :math:`B` at the midplane, at
+       which each line's status bits are read. ``0`` derives each line's from
+       the worst residual of its fit of :math:`B`.
 
 See :doc:`output` for what gets written.
 

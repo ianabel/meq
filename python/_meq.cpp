@@ -303,6 +303,20 @@ namespace
 				return translated( [ & ]() { return run->fluxSurfacesAt( labels, surfacesFile() ); } );
 			}
 
+			/// A box mirror's lines at labels, in the label named.
+			meq::Run::MirrorSurfaces mirrorAt( std::vector<double> const &labels,
+			                                   std::string const &label )
+			{
+				if ( !solved )
+					throw Failure( "meq: there is no solved state to read: solve() first" );
+				return translated( [ & ]() { return run->mirrorSurfacesAt( labels, label, surfacesFile() ); } );
+			}
+
+			bool isMirror() const
+			{
+				return run->supportIsBox();
+			}
+
 			/// The solved state's fields at points, as the .nc's grid has them.
 			meq::Run::Samples at( std::vector<double> const &radius,
 			                      std::vector<double> const &z )
@@ -487,6 +501,12 @@ namespace
 		out[ "dimensions" ] = dimensions;
 		out[ "variables" ] = variables;
 		out[ "attributes" ] = attributesToPython( data.attributes() );
+		// The groups, each the same shape of dict: a box mirror's
+		// _surfaces.nc carries its lines in `mirror`.
+		py::dict groups;
+		for ( meq::Dataset const &one : data.groups() )
+			groups[ py::str( one.name() ) ] = datasetToPython( one );
+		out[ "groups" ] = groups;
 		return out;
 	}
 
@@ -670,26 +690,47 @@ PYBIND11_MODULE( _meq, m )
 		      "'attributes'}, each variable {'dimensions', 'values', "
 		      "'attributes'}. The numbers the file holds, from the calls that "
 		      "write it." )
-		.def( "surfaces", []( Equilibrium &self, py::object rho ) -> py::object
+		.def( "surfaces", []( Equilibrium &self, py::object rho, py::object label ) -> py::object
 		      {
 		          if ( rho.is_none() )
 		              return datasetToPython( *self.surfaces() );
 		          py::array_t<double, py::array::c_style | py::array::forcecast> labels( rho );
 		          std::vector<py::ssize_t> const shape( labels.shape(), labels.shape() + labels.ndim() );
 		          std::vector<double> const at( labels.data(), labels.data() + labels.size() );
+		          std::string const named = label.is_none() ? "sqrt_psi_n" : label.cast<std::string>();
 		          py::dict out;
+		          if ( self.isMirror() )
+		          {
+		              meq::Run::MirrorSurfaces const found = self.mirrorAt( at, named );
+		              std::vector<py::ssize_t> rows( shape );
+		              rows.push_back( static_cast<py::ssize_t>( found.s.size() ) );
+		              out[ "s" ] = numbers( found.s, { static_cast<py::ssize_t>( found.s.size() ) } );
+		              for ( auto const &quantity : found.lines )
+		                  out[ py::str( quantity.first ) ] = numbers( quantity.second, shape );
+		              for ( auto const &quantity : found.nodes )
+		                  out[ py::str( quantity.first ) ] = numbers( quantity.second, rows );
+		              return std::move( out );
+		          }
+		          if ( named != "sqrt_psi_n" )
+		              throw Failure( "meq: a closed family is served on rho = sqrt_psi_n, not on \""
+		                             + named + "\"" );
 		          for ( auto const &quantity : self.surfacesAt( at ) )
 		              out[ py::str( quantity.first ) ] = numbers( quantity.second, shape );
 		          return std::move( out );
 		      },
-		      py::arg( "rho" ) = py::none(),
+		      py::arg( "rho" ) = py::none(), py::arg( "label" ) = py::none(),
 		      "The flux surfaces of the solved state. With no argument, the "
-		      "_surfaces.nc root group in memory, as dataset() is the .nc's: the "
-		      "family at [output]'s FluxSurfaceCount, angles and cuts. With rho, "
-		      "an array of sqrt(Psi_N), the family's 1-D quantities there under "
-		      "the file's names, by its monotone cubic; a label outside the cut "
-		      "is refused, not extrapolated. A box support has no closed "
-		      "surfaces and raises meq.ConfigError." )
+		      "_surfaces.nc in memory, as dataset() is the .nc's: the family at "
+		      "[output]'s FluxSurfaceCount, angles and cuts -- or, beside a box "
+		      "support, its group 'mirror', a mirror's open field lines between "
+		      "the throats at its Mirror* keys. With rho, an array of labels, the "
+		      "family there under the file's names, by its monotone cubic: for a "
+		      "closed family rho is sqrt(Psi_N) and the 1-D quantities come back; "
+		      "for a mirror `label` names the abscissa -- 'sqrt_psi_n' (the "
+		      "default), 'Psi', 'psi_n', 'psi', 'R_midplane' or 'V' -- and every "
+		      "per-line column comes back shaped as rho, and R, Z, B and dR_dV "
+		      "shaped rho's shape + (s,), at the nodes 's'. A label outside the "
+		      "family is refused, not extrapolated." )
 		.def( "at", []( Equilibrium &self, py::array_t<double, py::array::c_style | py::array::forcecast> radius,
 		                py::array_t<double, py::array::c_style | py::array::forcecast> z )
 		      {

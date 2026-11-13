@@ -3,6 +3,7 @@
 #include "Crossings.hpp"
 #include "Dataset.hpp"
 #include "Materials.hpp"
+#include "MirrorGeometry.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -663,7 +664,6 @@ namespace meq
 	 */
 	namespace
 	{
-		class RecordingFile;
 
 		/// The Dataset's variant for a NetCDF type.
 		DatasetValues valuesOf( netCDF::NcType const &type )
@@ -710,10 +710,12 @@ namespace meq
 			std::size_t getSize() const { return length; }
 		};
 
+		class RecordingGroup;
+
 		class RecordedVar
 		{
 			public:
-				RecordedVar( RecordingFile &fileIn, std::string const &nameIn, netCDF::NcVar ncIn )
+				RecordedVar( RecordingGroup &fileIn, std::string const &nameIn, netCDF::NcVar ncIn )
 					: file( &fileIn ), name( nameIn ), nc( ncIn )
 				{
 				}
@@ -740,34 +742,35 @@ namespace meq
 				void record( DatasetAttribute attribute );
 				DatasetVariable &variable();
 
-				RecordingFile *file;
+				RecordingGroup *file;
 				std::string name;
 				netCDF::NcVar nc;
 		};
 
-		class RecordingFile
+		/// A NetCDF group and the Dataset that records it: the file's root,
+		/// or a group within it (addGroup()).
+		class RecordingGroup
 		{
 			public:
-				void open( std::string const &path, netCDF::NcFile::FileMode mode )
+				RecordingGroup() = default;
+				RecordingGroup( netCDF::NcGroup ncIn, Dataset *targetIn )
+					: nc( ncIn ), target( targetIn )
 				{
-					nc.open( path, mode );
 				}
-
-				void close() { nc.close(); }
 
 				RecordedDim addDim( std::string const &name, std::size_t length )
 				{
 					netCDF::NcDim dim = nc.addDim( name, length );
-					data.addDimension( name, length );
+					target->addDimension( name, length );
 					return RecordedDim{ dim, name, length };
 				}
 
 				/// The dimension of that name, or a null one.
 				RecordedDim getDim( std::string const &name )
 				{
-					if ( !data.hasDimension( name ) )
+					if ( !target->hasDimension( name ) )
 						return RecordedDim{};
-					return RecordedDim{ nc.getDim( name ), name, data.dimension( name ) };
+					return RecordedDim{ nc.getDim( name ), name, target->dimension( name ) };
 				}
 
 				RecordedVar addVar( std::string const &name, netCDF::NcType const &type,
@@ -781,7 +784,7 @@ namespace meq
 						names.push_back( one.name );
 					}
 					netCDF::NcVar var = nc.addVar( name, type, ncDims );
-					data.addVariable( name, names, valuesOf( type ) );
+					target->addVariable( name, names, valuesOf( type ) );
 					return RecordedVar( *this, name, var );
 				}
 
@@ -800,25 +803,58 @@ namespace meq
 				void putAtt( std::string const &key, std::string const &value )
 				{
 					nc.putAtt( key, value );
-					data.setAttribute( DatasetAttribute{ key, value } );
+					target->setAttribute( DatasetAttribute{ key, value } );
 				}
 
 				template <typename T>
 				void putAtt( std::string const &key, netCDF::NcType const &type, T value )
 				{
 					nc.putAtt( key, type, value );
-					data.setAttribute( numericAttribute( key, type, 1, &value ) );
+					target->setAttribute( numericAttribute( key, type, 1, &value ) );
 				}
+
+				/// A group within this one, recorded as a Dataset group. Its
+				/// variables are on its own dimensions.
+				RecordingGroup addGroup( std::string const &name )
+				{
+					netCDF::NcGroup group = nc.addGroup( name );
+					return RecordingGroup( group, &target->addGroup( name ) );
+				}
+
+				Dataset &dataset() { return *target; }
+
+			protected:
+				netCDF::NcGroup nc;
+				Dataset *target = nullptr;
+		};
+
+		/// The file: its root group, recorded in `data`. Held in place once
+		/// opened, since the root records into its own member.
+		class RecordingFile : public RecordingGroup
+		{
+			public:
+				RecordingFile() = default;
+				RecordingFile( RecordingFile const & ) = delete;
+				RecordingFile &operator=( RecordingFile const & ) = delete;
+
+				void open( std::string const &path, netCDF::NcFile::FileMode mode )
+				{
+					file.open( path, mode );
+					nc = file;
+					target = &data;
+				}
+
+				void close() { file.close(); }
 
 				Dataset data;
 
 			private:
-				netCDF::NcFile nc;
+				netCDF::NcFile file;
 		};
 
 		DatasetVariable &RecordedVar::variable()
 		{
-			return *file->data.variable( name );
+			return *file->dataset().variable( name );
 		}
 
 		void RecordedVar::record( DatasetAttribute attribute )
@@ -840,7 +876,7 @@ namespace meq
 			else
 				nc.putVar( values );
 			DatasetVariable &target = variable();
-			std::size_t const count = file->data.size( target.dimensions );
+			std::size_t const count = file->dataset().size( target.dimensions );
 			std::visit( [ & ]( auto &out )
 			{
 				using Element = typename std::decay_t<decltype( out )>::value_type;
@@ -1656,6 +1692,136 @@ namespace meq
 		state->file.putAtt( name, netCDF::ncInt, value );
 	}
 
+	struct MirrorGeometryWriter::State
+	{
+		RecordingFile file;
+		bool closed;
+	};
+
+	MirrorGeometryWriter::MirrorGeometryWriter( std::string const &path,
+	                                            MirrorGeometry const &family )
+		: state( new State{ {}, false } )
+	{
+		std::size_t const count = family.size();
+		std::size_t const nodes = family.s.size();
+		if ( count == 0 )
+			throw std::invalid_argument( "meq::MirrorGeometryWriter: the family has no lines" );
+		for ( MirrorFieldLine const &line : family.lines )
+			for ( MirrorNodeColumn const &column : mirrorNodeColumns() )
+				if ( ( line.*column.member ).size() != nodes )
+					throw std::invalid_argument(
+						std::string( "meq::MirrorGeometryWriter: a line carries " )
+						+ std::to_string( ( line.*column.member ).size() ) + " " + column.name
+						+ " where the family has " + std::to_string( nodes )
+						+ " nodes, so the family is ragged" );
+
+		try
+		{
+			state->file.open( path, netCDF::NcFile::replace );
+		}
+		catch ( netCDF::exceptions::NcException const &error )
+		{
+			throw std::runtime_error( "meq::MirrorGeometryWriter: cannot create " + path
+			                          + ": " + error.what() );
+		}
+		state->file.putAtt( "geometry", "mirror: open field lines between the throats, "
+		                                "in the group mirror" );
+
+		RecordingGroup group = state->file.addGroup( mirrorGroupName );
+		RecordedDim const lineDim = group.addDim( "line", count );
+		RecordedDim const nodeDim = group.addDim( mirrorNodeName, nodes );
+
+		RecordedVar sVar = group.addVar( mirrorNodeName, netCDF::ncDouble, nodeDim );
+		sVar.putAtt( "long_name", "Normalised arc length along the line, 0 at the lower "
+		                          "throat: Chebyshev-Gauss-Lobatto points on [ 0, 1 ]" );
+		sVar.putAtt( "units", "1" );
+		sVar.putVar( family.s.data() );
+
+		std::vector<double> values( count );
+		for ( MirrorLineColumn const &column : mirrorLineColumns() )
+		{
+			for ( std::size_t i = 0; i < count; ++i )
+				values[ i ] = column.of( family.lines[ i ] );
+			RecordedVar var = group.addVar( column.name, netCDF::ncDouble, lineDim );
+			var.putAtt( "long_name", column.longName );
+			var.putAtt( "units", column.units );
+			var.putVar( values.data() );
+		}
+
+		std::vector<int> integers( count );
+		for ( std::size_t i = 0; i < count; ++i )
+			integers[ i ] = family.lines[ i ].status;
+		RecordedVar statusVar = group.addVar( mirrorStatusName, netCDF::ncInt, lineDim );
+		statusVar.putAtt( "long_name", "Status bits: 1 where B's minimum is not at the "
+		                               "midplane, 2 where its maximum on either half is not "
+		                               "at that half's throat" );
+		statusVar.putVar( integers.data() );
+		for ( std::size_t i = 0; i < count; ++i )
+			integers[ i ] = static_cast<int>( family.lines[ i ].modes );
+		RecordedVar modesVar = group.addVar( mirrorModesName, netCDF::ncInt, lineDim );
+		modesVar.putAtt( "long_name", "Chebyshev modes of the line's fit in normalised arc length" );
+		modesVar.putVar( integers.data() );
+
+		std::vector<RecordedDim> const shape{ lineDim, nodeDim };
+		std::vector<double> plane( count*nodes );
+		for ( MirrorNodeColumn const &column : mirrorNodeColumns() )
+		{
+			for ( std::size_t i = 0; i < count; ++i )
+				for ( std::size_t j = 0; j < nodes; ++j )
+					plane[ i*nodes + j ] = ( family.lines[ i ].*column.member )[ j ];
+			RecordedVar var = group.addVar( column.name, netCDF::ncDouble, shape );
+			var.putAtt( "long_name", column.longName );
+			var.putAtt( "units", column.units );
+			var.putVar( plane.data() );
+		}
+
+		group.putAtt( "psi_inner", netCDF::ncDouble, family.psiInner );
+		group.putAtt( "psi_boundary", netCDF::ncDouble, family.psiBoundary );
+		group.putAtt( "axial_edge", netCDF::ncDouble, family.axialEdge );
+		group.putAtt( "band_edge", netCDF::ncDouble, family.bandEdge );
+		group.putAtt( "labels", "Psi psi_n sqrt_psi_n psi R_midplane V" );
+		group.putAtt( "field", "B is the poloidal field, the whole field at g = 0" );
+	}
+
+	MirrorGeometryWriter::~MirrorGeometryWriter()
+	{
+		try
+		{
+			close();
+		}
+		catch ( ... )
+		{
+		}
+	}
+
+	void MirrorGeometryWriter::close()
+	{
+		if ( state->closed )
+			return;
+		state->file.close();
+		state->closed = true;
+	}
+
+	Dataset const &MirrorGeometryWriter::dataset() const
+	{
+		return state->file.data;
+	}
+
+	void MirrorGeometryWriter::attribute( std::string const &name, std::string const &value )
+	{
+		state->file.putAtt( name, value );
+	}
+
+	void MirrorGeometryWriter::attribute( std::string const &name, double value )
+	{
+		state->file.putAtt( name, netCDF::ncDouble, value );
+	}
+
+	void MirrorGeometryWriter::attribute( std::string const &name, int value )
+	{
+		state->file.putAtt( name, netCDF::ncInt, value );
+	}
+
 #else   // MEQ_USE_NETCDF
 
 	struct NetCDFWriter::State { };
@@ -1714,5 +1880,15 @@ namespace meq
 	void FluxGridWriter::attribute( std::string const &, std::string const & ) { fluxGridUnavailable(); }
 	void FluxGridWriter::attribute( std::string const &, double ) { fluxGridUnavailable(); }
 	void FluxGridWriter::attribute( std::string const &, int ) { fluxGridUnavailable(); }
+
+	struct MirrorGeometryWriter::State { };
+	MirrorGeometryWriter::MirrorGeometryWriter( std::string const &,
+	                                            MirrorGeometry const & ) { fluxGridUnavailable(); }
+	Dataset const &MirrorGeometryWriter::dataset() const { fluxGridUnavailable(); }
+	MirrorGeometryWriter::~MirrorGeometryWriter() = default;
+	void MirrorGeometryWriter::close() { }
+	void MirrorGeometryWriter::attribute( std::string const &, std::string const & ) { fluxGridUnavailable(); }
+	void MirrorGeometryWriter::attribute( std::string const &, double ) { fluxGridUnavailable(); }
+	void MirrorGeometryWriter::attribute( std::string const &, int ) { fluxGridUnavailable(); }
 #endif  // MEQ_USE_NETCDF
 }

@@ -336,6 +336,8 @@ set(MEQ_CORE_SOURCES
 	src/meq/GradShafranov.cpp
 	src/meq/Inverse.cpp
 	src/meq/Materials.cpp
+	src/meq/MirrorExtraction.cpp
+	src/meq/MirrorGeometry.cpp
 	src/meq/Output.cpp
 	src/meq/PlasmaComponent.cpp
 	src/meq/PointLocator.cpp
@@ -386,6 +388,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/FluxSurfaces.cpp
 	src/meq/GradShafranov.cpp
 	src/meq/Inverse.cpp
+	src/meq/MirrorExtraction.cpp
 	src/meq/Output.cpp
 	src/meq/PointLocator.cpp
 	src/meq/PointLocatorDevice.cpp

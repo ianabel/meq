@@ -2908,6 +2908,32 @@ BOOST_AUTO_TEST_CASE( the_flux_surface_output_is_off_by_default_and_its_cut_is_v
 	         "output.FluxOuterCut" );
 }
 
+/// [output] MirrorLineCount, MirrorNodeCount, MirrorBandEdge and
+/// MirrorStatusTolerance: a mirror's open field lines (PYTHON-PLAN.md, PY-5).
+/// Their defaults derive (0) or are MaNTA's band (0.05); each is validated
+/// whether or not the file is written, and each is refused off a box.
+BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
+{
+	auto const refuses = []( std::string const & text, std::string const & key )
+	{
+		BOOST_CHECK_EXCEPTION( parse( text ), ConfigError,
+			[&]( ConfigError const & e ) { return e.getKey() == key; } );
+	};
+
+	Configuration const plain = parse( minimal() );
+	BOOST_TEST( plain.getOutput().mirrorLineCount == 0 );
+	BOOST_TEST( plain.getOutput().mirrorNodeCount == 0 );
+	BOOST_TEST( plain.getOutput().mirrorBandEdge == 0.05 );
+	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == 0.0 );
+
+	for ( char const * key : { "MirrorLineCount = 7", "MirrorNodeCount = 9",
+	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4" } )
+	{
+		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
+		refuses( minimal() + "\n[output]\n" + key + "\n", "output." + name );
+	}
+}
+
 /*
  * [ source ] SafetyFactorFile: DRIVING BY q RATHER THAN BY g g'.
  *
@@ -4612,8 +4638,9 @@ BOOST_AUTO_TEST_CASE( the_mirrors_labels_compose_with_the_boundary_blocks )
 }
 
 /// WHAT THE BOX HAS NO STATE FOR: the support loop judges a sweep settled by
-/// the connectivity fill's component, which the box switches off; the flux
-/// surface file traces closed surfaces about an axis; the X-point border's
+/// the connectivity fill's component, which the box switches off; the closed
+/// family's four sizes have no closed surface to size -- FluxSurfaces itself
+/// is the mirror's open lines (PY-5), sized by its own keys; the X-point border's
 /// own controls have no X-point. And PicardSweeps, refused beside any
 /// [source.axis] for a measured reason -- asserted on a tokamak's prescribed
 /// axis too, below, so the refusal is not read as the box's.
@@ -4629,7 +4656,19 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		{ "PlasmaSupportSweeps", "\n[solver]\nPlasmaSupportSweeps = 1\n", "solver.PlasmaSupportSweeps" },
 		{ "PicardSweeps", "\n[solver]\nPicardSweeps = 2\n", "solver.PicardSweeps" },
 		{ "PlasmaSupportSweeps = 0", "\n[solver]\nPlasmaSupportSweeps = 0\n", "" },
-		{ "FluxSurfaces", "\n[output]\nFluxSurfaces = true\n", "output.FluxSurfaces" },
+		{ "FluxSurfaces", "\n[output]\nFluxSurfaces = true\n", "" },
+		{ "FluxSurfaceCount", "\n[output]\nFluxSurfaceCount = 8\n", "output.FluxSurfaceCount" },
+		{ "FluxAngleCount", "\n[output]\nFluxAngleCount = 8\n", "output.FluxAngleCount" },
+		{ "FluxInnerCut", "\n[output]\nFluxInnerCut = 0.1\n", "output.FluxInnerCut" },
+		{ "FluxOuterCut", "\n[output]\nFluxOuterCut = 0.9\n", "output.FluxOuterCut" },
+		{ "the mirror's four", "\n[output]\nFluxSurfaces = true\nMirrorLineCount = 7\n"
+		  "MirrorNodeCount = 9\nMirrorBandEdge = 0.1\nMirrorStatusTolerance = 1.0e-4\n", "" },
+		{ "MirrorLineCount = 1", "\n[output]\nMirrorLineCount = 1\n", "output.MirrorLineCount" },
+		{ "MirrorNodeCount = -1", "\n[output]\nMirrorNodeCount = -1\n", "output.MirrorNodeCount" },
+		{ "MirrorBandEdge = 0.5", "\n[output]\nMirrorBandEdge = 0.5\n", "output.MirrorBandEdge" },
+		{ "MirrorBandEdge = 0", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
+		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",
+		  "output.MirrorStatusTolerance" },
 		{ "UpDownSymmetry", "\n[solver]\nUpDownSymmetry = true\n", "solver.UpDownSymmetry" },
 		{ "TopologyRetry", "\n[solver]\nTopologyRetry = 1\n", "solver.TopologyRetry" },
 		{ "BorderRegularisation", "\n[solver]\nBorderRegularisation = 1.0e-3\n",
