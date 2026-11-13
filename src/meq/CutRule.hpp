@@ -68,8 +68,11 @@
  *
  *   * R1. A corner value within `vertexSnap` of the element's coefficient
  *     scale is OUTSIDE, which is insidePlasma()'s strict > 0. (The paper
- *     perturbs such a value by 1e-13.) Two crossings closer than
- *     `chordFloor` are no cut.
+ *     perturbs such a value by 1e-13.) An edge whose coefficients all are
+ *     within it of the child's own scale is no cut: it takes the sign of
+ *     the rest of the child where that is one sign, and is outside
+ *     otherwise; refined, it would be followed to the depth cap. Two
+ *     crossings closer than `chordFloor` are no cut.
  *   * R3. Refinement stops at `maximumDepth`, and a child there is classified
  *     by the sign of its mean (the sum of its coefficients): what is mislaid
  *     is inside a child of area 4^-depth of the element's, which the
@@ -144,6 +147,7 @@ namespace meq
 		int cutLeaves = 0;            ///< children integrated by the construction
 		int uncutLeaves = 0;          ///< children certified one-signed
 		int snappedCorners = 0;       ///< corner values put outside by R1
+		int snappedEdges = 0;         ///< children with an edge on the level set, R1
 		int interfaceRefinements = 0; ///< children refined by R5 or a Jacobian
 	};
 

@@ -968,8 +968,66 @@ namespace meq
 
 		int const corners[ 3 ] = { indexOf( n, 0, 0 ), indexOf( n, n, 0 ), indexOf( n, 0, n ) };
 		Real const snap = settings.vertexSnap*scale;
+		/*
+		 * R1: A CORNER WITHIN THE SNAP IS OUTSIDE, AND AN EDGE WITHIN IT WHOLE
+		 * IS NOT A CUT. A level set that vanishes along an edge -- psi_h =
+		 * psi_b on a Dirichlet edge, from a projected start whose nodal values
+		 * there are exactly the boundary's -- has every coefficient of that
+		 * edge zero in every child touching it, so no child along it is ever
+		 * one-signed and the refinement follows the edge to the depth cap:
+		 * 2^24 children, which exhausts memory; and snapped outside alone, the
+		 * child is a sliver of width 45 epsilon along it, which the
+		 * construction refuses all the way down. An edge has no area, so it
+		 * takes the sign of the rest of the child where that is one sign,
+		 * and is outside otherwise -- measured against the child's own
+		 * coefficients, since a small closed curve deep in a refinement is
+		 * small against the root's everywhere. An edge with any coefficient
+		 * off zero is left alone: a tangency is R3's.
+		 */
 		auto snapCorners = [ & ]( Real *c )
 		{
+			// Against the child's own scale: deep in a refinement every
+			// coefficient is small against the root's, and a small closed curve
+			// there is R2's, not an edge on the level set.
+			Real local = 0;
+			for ( int k = 0; k < count; ++k )
+				local = std::max( local, std::abs( c[ k ] ) );
+			Real const edgeSnap = settings.vertexSnap*local;
+			auto edgeIndex = [ & ]( int side, int t )
+			{
+				return side == 0 ? indexOf( n, n - t, t ) : ( side == 1 ? indexOf( n, 0, n - t ) : indexOf( n, t, 0 ) );
+			};
+			std::array< bool, 3 > whole{ false, false, false };
+			for ( int side = 0; side < 3; ++side )
+			{
+				whole[ static_cast< std::size_t >( side ) ] = true;
+				for ( int t = 0; t <= n && whole[ static_cast< std::size_t >( side ) ]; ++t )
+					whole[ static_cast< std::size_t >( side ) ] = std::abs( c[ edgeIndex( side, t ) ] ) <= edgeSnap;
+			}
+			if ( whole[ 0 ] || whole[ 1 ] || whole[ 2 ] )
+			{
+				// The edge has no area: it takes the sign the rest of the child
+				// has where that is one sign, so the child is one-signed and not
+				// a sliver; outside where the rest is mixed.
+				std::vector< bool > onEdge( static_cast< std::size_t >( count ), false );
+				for ( int side = 0; side < 3; ++side )
+					if ( whole[ static_cast< std::size_t >( side ) ] )
+						for ( int t = 0; t <= n; ++t )
+							onEdge[ static_cast< std::size_t >( edgeIndex( side, t ) ) ] = true;
+				bool restPositive = true;
+				bool any = false;
+				for ( int k = 0; k < count; ++k )
+					if ( !onEdge[ static_cast< std::size_t >( k ) ] )
+					{
+						any = true;
+						restPositive = restPositive && c[ k ] > Real( 0 );
+					}
+				Real const value = any && restPositive ? Real( 2 )*std::max( snap, edgeSnap ) : -snap;
+				for ( int k = 0; k < count; ++k )
+					if ( onEdge[ static_cast< std::size_t >( k ) ] )
+						c[ k ] = value;
+				++counts.snappedEdges;
+			}
 			for ( int corner : corners )
 				if ( std::abs( c[ corner ] ) <= snap )
 				{
