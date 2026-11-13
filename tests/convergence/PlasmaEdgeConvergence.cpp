@@ -2260,19 +2260,21 @@ namespace
  * psi_p,h + I_r psi_c, AND I_r psi_c CONVERGES AT ITS DEGREE AT THE CUT RULE'S
  * POINTS. The plan's risk row, "the conductor interpolant's error enters the
  * source": the largest | I_r psi_c - psi_c | over every point of every cut
- * element, at the derived r = k and off it at r = k - 1, on n = 8 ... 32,
- * whose rate is r+1 -- the nodal interpolant's in the largest norm -- under
- * the two-tier rule, read above the working precision's round-off on psi_c's
- * own scale.
+ * element, at the derived r = k and off it at r = k - 1, on three dyadic
+ * meshes, whose rate is r+1 -- the nodal interpolant's in the largest norm --
+ * under the two-tier rule, read above the working precision's round-off on
+ * psi_c's own scale: n = 8, 16, 32, and one level coarser, n = 4, 8, 16, at
+ * r = 3, whose n = 32 reads 4e-9 in double, on single's round-off
+ * (M-PRE-2): the ladder stays off the floor rather than reading it.
  */
 BOOST_AUTO_TEST_CASE( theConductorInterpolantConvergesAtItsDegreeAtTheCutRulesPoints )
 {
-	std::vector< int > const meshes = { 8, 16, 32 };
 	MovingPlasmaEdge const eq = cutFixture( 0 );
-	std::printf( "\n  I_r psi_c against psi_c at the cut rule's points: largest error, n = 8, 16, 32\n" );
+	std::printf( "\n  I_r psi_c against psi_c at the cut rule's points: largest error on three dyadic meshes\n" );
 	for ( int k : { 1, 2, 3 } )
 		for ( int r : { k, k - 1 } )
 		{
+			std::vector< int > const meshes = r >= 3 ? std::vector< int >{ 4, 8, 16 } : std::vector< int >{ 8, 16, 32 };
 			if ( r < 1 )
 				continue;
 			std::optional< int > const degree = r == k ? std::nullopt : std::optional< int >( r );
@@ -2281,7 +2283,7 @@ BOOST_AUTO_TEST_CASE( theConductorInterpolantConvergesAtItsDegreeAtTheCutRulesPo
 			for ( int n : meshes )
 			{
 				InterpolantError const e = interpolantError( eq, k, n, degree );
-				std::printf( " %.3e (%d cut, %zu points)", e.worst, e.cutElements, e.points );
+				std::printf( " n = %d %.3e (%d cut, scale %.3e)", n, e.worst, e.cutElements, e.scale );
 				BOOST_TEST( e.cutElements > 0, "k = " << k << ", n = " << n << ": no element is cut" );
 				errors.push_back( e.worst );
 				scales.push_back( e.scale );

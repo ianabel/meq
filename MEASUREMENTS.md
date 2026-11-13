@@ -21016,14 +21016,16 @@ fixture's solution exactly.
 
 The largest `| I_r ψ_c − ψ_c |` over every inside, outside and surface point
 of every cut element, at the exact solution, `n` = 8, 16, 32 (26, 54, 110
-cut elements):
+cut elements), and at `r = 3` `n` = 4, 8, 16 (14, 26, 54), since its `n = 32`
+reads 3.6e-09 in double and 7.6e-09 in single, single's round-off on
+`ψ_c`'s scale of 3e-03:
 
 | `k` | `r` | errors | rate (worst pair) |
 |---|---|---|---|
 | 1 | 1 (derived) | 2.35e-04, 4.93e-05, 1.20e-05 | 2.149 (2.042) |
 | 2 | 2 (derived) | 1.29e-05, 1.30e-06, 1.72e-07 | 3.113 (2.912) |
 | 2 | 1 | 2.37e-04, 4.96e-05, 1.20e-05 | 2.150 (2.045) |
-| 3 | 3 (derived) | 9.58e-07, 5.14e-08, 3.60e-09 | 4.027 (3.835) |
+| 3 | 3 (derived) | 4.07e-05, 9.58e-07, 5.14e-08 | 4.814 (4.220); single 4.787 (4.165) |
 | 3 | 2 | 1.29e-05, 1.30e-06, 1.72e-07 | 3.113 (2.912) |
 
 The cold solve on the cut rule, `n` = 8 to 64, every solve converged with

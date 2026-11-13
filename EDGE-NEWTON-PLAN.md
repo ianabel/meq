@@ -145,7 +145,7 @@ current. **`r` is `CutPlasmaEdge::conductorInterpolantDegree`, derived
 taken and `r > k` refused, since the rule, its tables and every cut
 consumer's point values and gradients would then read a second polynomial.
 Measured: the interpolant's largest error at the cut rule's points converges
-at `r+1` (2.15, 3.11, 4.03 at `r = k = 1, 2, 3`; 2.15 and 3.11 at
+at `r+1` (2.15, 3.11, 4.81 at `r = k = 1, 2, 3`; 2.15 and 3.11 at
 `r = k−1`), and the split on the cut rule reaches the unsplit answer's
 errors to 0.4% (→ **[M-PRE-2](MEASUREMENTS.md#m-pre-2)**).
 
