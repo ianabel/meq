@@ -195,6 +195,23 @@ What MEQ needs with it:
 * **The accessible region's bound**: each surface's throat $B_\max$ and the
   potential the solve assumed there.
 
+### The mirror's domain: $[\alpha, 1 - \alpha]$
+
+*MEQ's request, and the user's decision of 2026-11-13.*
+
+A mirror case in MaNTA solves on $\psi_N \in [\alpha, 1 - \alpha]$, with
+$\alpha$ small and configurable (default 0.05). Its boundary conditions are
+chosen so that $n_s(\alpha)/n_{s,\mathrm{peak}}$ and $F(\alpha)/F_\mathrm{peak}$
+are small at both ends. MEQ extends each profile from the band's edges to the
+labels, matching MaNTA's value and slope there, with each density vanishing at
+its label (`PYTHON-PLAN.md`, *The edge*). MEQ serves geometry and contents on
+$[\alpha, 1 - \alpha]$ only.
+
+**The extension is a linear map of MaNTA's band-edge values and slopes**, so
+the field model's derivative with respect to MaNTA's state is exact through
+it, and its transpose is the map's transpose. Both the loose loop and the tight
+coupling use the same map.
+
 ---
 
 ## 4. What is $\psi$? — choosing the DOF vector

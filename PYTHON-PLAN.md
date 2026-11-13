@@ -511,6 +511,42 @@ reports the outer contraction per iteration and the damping it needed. That
 number is what says whether the loose coupling is a usable workflow, or only
 the validation tool for the tight one.
 
+**The edge: MaNTA on `[α, 1 − α]`, MEQ's extension outside it** (the user's
+decision, 2026-11-13). The box needs the source to vanish at both labels, and
+MaNTA's profiles sit at 1 to 5% of peak there, so MaNTA does not solve to the
+labels.
+
+* **MaNTA solves on `ψ_N ∈ [α, 1 − α]`.** `α` is a parameter of the coupling,
+  default 0.05, and never a constant in the code.
+* **MEQ extends each profile from the band's edge to the label.** The
+  extension matches MaNTA's value and slope at `α` and `1 − α`; MaNTA's `q`
+  rows are its solved slopes. Each density vanishes at its label at an edge
+  order `j`, so the source vanishes there and the box's precondition holds
+  exactly, with no residual jump. Temperatures and `ω` are extended smoothly
+  without vanishing, as `gf1.py`'s taper leaves them. `j`, and the
+  extension's smoothness at the band edge, are parameters with derived
+  defaults, tested off-default.
+* **The extension is a linear map** from MaNTA's band-edge values and slopes
+  to the extension's coefficients. So its derivative is exact, and its
+  transpose is its matrix's transpose. That is what lets the tight coupling
+  carry the linearisation through it in both directions: MEQ's tables
+  respond to MaNTA's nodal state by the identity on `[α, 1 − α]` and by this
+  map outside it (`MANTA-COUPLING.md` §3, *The mirror's domain*).
+* **The extension is an invention, kept controllable.** Every solve reports
+  `n_s( α )/n_s,peak` and `F( α )/F_peak` at both band edges, and warns
+  above a threshold that is a parameter. Small ratios are a requirement on
+  MaNTA's boundary conditions, not something MEQ can supply.
+* **PY-5's geometry, and the content comparison, are on `[α, 1 − α]` only.**
+
+**Accepted when**, beside the loop's contraction:
+
+* The extension's derivative matches a central difference to round-off, and
+  its transpose passes the dot-product test.
+* **The key results are nearly independent of `α`.** On a sweep of `α`, the
+  converged profiles and PY-5's geometry on a fixed interior band, and MEQ's
+  midplane field and delivered contents, move by an amount bounded by a
+  measured multiple of the edge ratios.
+
 ## Deliberately not in it
 
 * **Derivatives of any kind.** That is the point of the loose coupling.
