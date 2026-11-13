@@ -53,6 +53,9 @@ Plans live in `*-PLAN.md`; **`ROADMAP.md` is the priority order** and says which
 items are MEQ's and which are requests on upstream. **`docs/` is the user-facing
 account** (see *Layout* for the rule on what may go there).
 
+**Never read `EDGE-NEWTON-PLAN.md` whole** (1,200 lines). Find the section,
+stage row or anchor you need with `grep -n`, then read only those lines.
+
 ## Status
 
 **The solver works.** MEQ solves the semi-linear Grad–Shafranov equation by
