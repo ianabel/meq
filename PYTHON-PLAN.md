@@ -450,15 +450,60 @@ that and the sampler would not, so `Impl::ensurePostProcessed()` is the
 first step of all three.
 
 **PY-5: a mirror's transport geometry.** This is new physics output, not
-binding work, and a mirror transport case will ask for it first. The quantities
-MaNTA's mirror physics reads (`MANTA-COUPLING.md` §5) are `ψ(V)`, `B(V, z)`, `R(ψ, s)`, `dR/dV`, `V′`, the mirror ratio, `L_∥`,
-`R_max` and `R_min`. Each is served against any of the four abscissae.
-Open surfaces are traced and fitted already (IN-5:
-`ContourTracer::traceOpen()`, `meq::fitOpenSurface()`). **Built in C++,
-written to the `.nc` and served to Python by one implementation**, so the
-binary and the module cannot disagree. Checked against the vacuum mirror's
-closed-form field where one exists, and against a finite difference of `V( ψ )`
-for `V′`.
+binding work, and a mirror transport case will ask for it first: the geometry
+MaNTA's mirror physics reads (`MANTA-COUPLING.md` §5), on a box support's open
+field lines. **Built in C++, written to the `.nc` and served to Python by one
+implementation**, so the binary and the module cannot disagree.
+
+**The definitions** (the user's, 2026-11-13, except where marked):
+
+* **A field line runs between the throat planes**, `|z| = AxialEdge`, which
+  are mesh-aligned and fixed, so they add no end terms.
+* **Surfaces are served on `ψ_N ∈ [α, 1 − α]` only**, `α` the coupling's
+  parameter (*The edge*, under PY-6). Their count is an `[output]` parameter
+  with a derived default.
+* **Every line is parametrised by its normalised arc length `s`**:
+  `R( ψ, s )`, `Z( ψ, s )` and `B( ψ, s )`. `s` rather than `z` is MEQ's
+  choice: it is single-valued on every line, it is the fit's own variable,
+  and `L_∥` comes with it.
+* **Per field line**: `L_∥`, the arc length between the throats; `R_max` and
+  `R_min` along that line; `B` at the midplane and at each throat.
+* **The mirror ratio is the throat's field over the midplane's**, at each
+  end. Where that is not `B_max/B_min` along the line, a per-line status
+  code says which way. One bit means `B`'s minimum is not at the midplane, as
+  in a diamagnetic well. The other means its maximum is not at the throat. The
+  tolerance on "the same" is a parameter derived from the fit's resolution.
+  Which way up the ratio is written is MEQ's choice and can be flipped.
+* **Across lines**: `V( ψ )`, the volume between the inner label and `ψ`
+  inside the throats; `V′ = 2π ∫ dl/B`, since `g = 0` makes `|∇ψ| = R B`;
+  `ψ( V )`, its inverse; and `dR/dV` at fixed `s`.
+* **The labels**: the five profile abscissae, and **`V`, served as a label
+  as well**, for now, in case MaNTA's mirror case uses it.
+
+**The build**: each label's line is traced from its midplane crossing by
+`ContourTracer::traceOpen()`, clipped at the throats and fitted by
+`meq::fitOpenSurface()` (IN-5, both built). `B` is read from ψ* by the
+sampling `eq.at()` uses. Across lines the family's monotone cubic serves any
+label, as `surfaces( rho )` does, and a label outside `[α, 1 − α]` is refused
+rather than extrapolated. `Run::fluxSurfaces()` builds this family for a box
+support, which it refuses today. It writes a mirror group in `_surfaces.nc`,
+with names defined once in the writer. The work is host post-processing in the
+write phase, as the closed family's is.
+
+**Accepted when**:
+
+* On the vacuum mirror, the field from `meq::coilPsi()` (Biot–Savart, no
+  solve) is traced by an accurate ODE integration as the reference. `V′`,
+  `L_∥`, `R_max`, `R_min`, the ratios, `B( ψ, s )` and the status codes agree
+  within the discretisation error.
+* `V′` matches a finite difference of `V( ψ )`.
+* Each quantity converges under `h` and `k` at its expected order, on the
+  vacuum mirror and on `mirror-rotating` solved.
+* A case whose `B` is not least at the midplane, or not largest at the
+  throat, sets the status code it should.
+* The `.nc` and Python agree to the bit, at the family's labels and through
+  `surfaces( rho )`. `α` and the surface count are tested off their defaults.
+* It is green in `builds/double` and `builds/single`, with no new floor.
 
 **PY-6: two codes in one process, then the loop.** Two hazards, read off
 `ldd`:
