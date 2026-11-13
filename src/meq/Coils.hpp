@@ -1339,6 +1339,12 @@ namespace meq
 			double fInsidePlasma( double radius, double z, double psi ) const override;
 			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
 			double edgeJump( double radius, double z ) const override;
+			/// And the borders' three, the plasma term's alone, as scaledF()
+			/// and normalisationDerivatives() are.
+			double scaledFInsidePlasma( double radius, double z, double psi ) const override;
+			double scaledDFdPsiInsidePlasma( double radius, double z, double psi ) const override;
+			void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+			                                           double &dFdAxis, double &dFdBoundary ) const override;
 
 			/// FORWARDED, AND FOR THE SAME REASON setPlasmaSupport() IS. The
 			/// normalisations belong to the profiles, which belong to the

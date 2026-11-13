@@ -979,18 +979,24 @@ namespace meq
 	 * **OFF BY DEFAULT, AND LIBRARY ONLY**: nothing in the driver sets it,
 	 * so no answer the driver gives moves. A solve on it runs the bordered
 	 * loop (solveWithNormalisation()) and every plasma consumer that solve
-	 * reaches reads it (GradShafranovSolver::cutRuleAt(), CE-2); the psi_b
-	 * column, the current row and the q-driven rows carry no edge part until
-	 * CE-3, so a normalisation border is refused beside it.
+	 * reaches reads it (GradShafranovSolver::cutRuleAt(), CE-2); the
+	 * borders' columns and rows carry their edge parts (CE-3,
+	 * SourceIntegrator::integrateCutBorder()).
 	 */
 	struct CutPlasmaEdge
 	{
 		/// The cut rule on cut elements.
 		bool enabled = false;
 		/// theta_Gamma of EDGE-NEWTON-PLAN.md section 3.1, the weight on the
-		/// edge term. 1 is the derivative; 0 is the control that leaves it
-		/// out.
+		/// edge term, J^Gamma and every border's edge part. 1 is the
+		/// derivative; 0 is the control that leaves it out.
 		double edgeWeight = 1.0;
+		/// A further weight on the borders' edge parts alone -- psi_bnd's
+		/// column's c^Gamma, the current row's and its psi_bnd corner's
+		/// (EDGE-NEWTON-PLAN.md section 1.5) -- leaving J^Gamma in the field
+		/// block as edgeWeight has it. 1 is the derivative; 0 is the control
+		/// that says what the borders' edge parts buy Newton.
+		double borderEdgeWeight = 1.0;
 
 		/*
 		 * THE RULE'S ORDERS, DEPTH AND TOLERANCE (EDGE-NEWTON-PLAN.md section
@@ -1020,6 +1026,38 @@ namespace meq
 		/// max( 1e-12, 64 epsilon ), the floor M-424 reaches on every
 		/// configuration and M-425 reads as d eps/du on one element.
 		std::optional< double > interfaceTolerance;
+		/// The X-point element's graded rule: how many times the
+		/// sub-triangles holding x_X are split four ways before the rule is
+		/// built on each (EDGE-NEWTON-PLAN.md section 1.6). Derived:
+		/// k log2( 1/h ), h the X-point element's diameter over the mesh's,
+		/// rounded up -- the levels at which a child's size reaches h^( k+1 ),
+		/// the scale of the discrete saddle's offset |grad psi_h( x_X )|/|H|.
+		/// Under R5's check on every child, as any cut element is.
+		std::optional< int > xPointLevels;
+	};
+
+	/**
+	 * EDGE-NEWTON-PLAN.md SECTION 1.6's SPLIT OF THE X-POINT ELEMENT. Near a
+	 * tracked saddle { Psi > 0 } is two opposite sectors, the core and the
+	 * private flux region, and the element holding x_X holds both; the plasma
+	 * there is { Psi > 0 } on the core's side of the line through x_X along
+	 * the Hessian's negative-curvature eigenvector. Set by the bordered loop
+	 * at every evaluation it locates the X-point at, and read by the cut rule
+	 * on that one element.
+	 */
+	struct XPointSplit
+	{
+		/// The element holding x_X; negative is no split.
+		int element = -1;
+		/// x_X in that element's reference coordinates.
+		double x = 0.0;
+		double y = 0.0;
+		/// The dividing line's normal in the reference coordinates, towards the
+		/// core: the plasma is where normal . ( xi - x_X ) > 0.
+		double normalX = 0.0;
+		double normalY = 0.0;
+		/// The graded rule's levels towards x_X (CutPlasmaEdge::xPointLevels).
+		int levels = 0;
 	};
 
 	/**
@@ -1178,15 +1216,21 @@ namespace meq
 			/// What one element's certificate and rule are, at @a elfun: the
 			/// rule in the element's reference coordinates. For the tests and
 			/// the cost table.
+			/// @a element, where given, is the mesh element: the X-point
+			/// element is split (setXPointSplit()).
 			CutClass cutElement( mfem::FiniteElement const &el,
 			                     mfem::Vector const &elfun,
-			                     CutQuadrature< mfem::real_t > &rule ) const;
+			                     CutQuadrature< mfem::real_t > &rule, int element = -1 ) const;
 
 			/// cutElement()'s certificate alone, with no rule built: inside,
 			/// outside or cut, from the same Bernstein form. Outside the cut
 			/// rule's reach (cutRuleApplies() false) every element is Inside.
 			CutClass classifyElement( mfem::FiniteElement const &el,
-			                          mfem::Vector const &elfun ) const;
+			                          mfem::Vector const &elfun, int element = -1 ) const;
+
+			/// The X-point element's split, borrowed like the cut rule's
+			/// settings; null, or a negative element, is none.
+			void setXPointSplit( XPointSplit const *split );
 
 			/// Whether the cut rule is in force for this integrator's source:
 			/// switched on, a confined normalised source, a one-sided support.
@@ -1203,6 +1247,36 @@ namespace meq
 			void addEdgeProduct( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
 			                     mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
 			                     mfem::Vector const &direction, double weight, mfem::Vector &out ) const;
+
+			/**
+			 * ONE CUT ELEMENT'S SHARE OF A BORDER COLUMN OR ROW
+			 * (EDGE-NEWTON-PLAN.md section 1.5): into @a local (the element's
+			 * dofs, added to) and @a total (added to),
+			 *
+			 *     sum_inside w g( R, z, psi_h ) phi_i/R
+			 *       + s theta_Gamma int_{Gamma_p cap K} e( R, z ) phi_i/( R |grad psi_h| ) ds,
+			 *
+			 * @a total the same without phi_i, g = @a inside at the inside
+			 * rule's points, ungated, and the edge part only where @a edge is
+			 * given -- the integrand's jump across the edge, its value at
+			 * Psi = 0+ for a plasma integral. theta_Gamma is edgeWeight()'s.
+			 * Each sum is compensated, as the residual's are. @a rule is
+			 * cutElement()'s.
+			 */
+			void integrateCutBorder( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                         mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                         std::function< double( double, double, double ) > const &inside,
+			                         std::function< double( double, double ) > const *edge,
+			                         mfem::Vector &local, double &total ) const;
+
+			/// theta_Gamma in force: CutPlasmaEdge::edgeWeight times the
+			/// step's LinearisationChoice::edge, which J^Gamma and every border's
+			/// edge part carry.
+			double edgeWeight() const;
+
+			/// s, the sign of the span the support's test multiplies by: the
+			/// edge moves outward at s( dpsi_h - dpsi_b )/|grad psi_h|.
+			double edgeSign() const;
 
 			/// The largest |[F]| h/|grad psi_h| over the surface points of one
 			/// cut element of size @a size: StepRecord::edgeShare's term.
@@ -1296,7 +1370,17 @@ namespace meq
 			/// cutElement() and classifyElement(): the certificate, and the
 			/// rule when @a rule is not null.
 			CutClass certify( mfem::FiniteElement const &el, mfem::Vector const &elfun,
-			                  CutQuadrature< mfem::real_t > *rule ) const;
+			                  CutQuadrature< mfem::real_t > *rule, int element = -1 ) const;
+
+			/// certify() on the X-point element: the core's side of the
+			/// dividing line, graded towards x_X, each sub-triangle cut as an
+			/// element is; the private side whole to the outside rule.
+			CutClass certifySplit( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+			                       CutRule< mfem::real_t > const &cutRule, double sign, double boundary,
+			                       CutQuadrature< mfem::real_t > &rule ) const;
+
+			/// setXPointSplit(). Borrowed; null is none.
+			XPointSplit const *xPointSplit = nullptr;
 
 			/// The cut source and its Jacobian on one element the certificate
 			/// calls cut; the residual when @a elvect, the gradient when
@@ -2862,10 +2946,18 @@ namespace meq
 			 * @a out. @a dFdp is called from the element loop's threads, with
 			 * the total flux, and must be reentrant. Refuses a
 			 * reaction-following tau and an anisotropy.
+			 *
+			 * @param inside  on the cut rule, dF/dp at a cut element's inside
+			 *                points with the support's gate not applied, as
+			 *                NormalisedSource::fInsidePlasma() is; F outside
+			 *                the plasma is taken not to read p. Without it the
+			 *                cut rule is refused (addSourceColumns()). A
+			 *                parameter moves no edge, so there is no edge part.
 			 */
 			void assembleSourceDerivative( mfem::Vector const &state,
 			                               std::function<double( double, double, double )> const &dFdp,
-			                               mfem::Vector &out );
+			                               mfem::Vector &out,
+			                               std::function<double( double, double, double )> const &inside = {} );
 
 			/**
 			 * dR/du FOR gg' MOVED ALONG @a direction, gg' + u direction, of a
@@ -3400,10 +3492,13 @@ namespace meq
 			 * **REFUSED UNDER A DEVICE**: the cut elements are a host loop, and
 			 * a host loop under a Device is a loop that should be a kernel.
 			 * CE-6 is the device route (K1 to K4 of the plan's section 5.3).
-			 * Refused also beside the conductor split (CE-3's interpolant), and
+			 * Refused also beside the conductor split (its interpolant is not
+			 * built, EDGE-NEWTON-PLAN.md section 1.2), and
 			 * at the next assembly for a source that does not admit it
-			 * (NormalisedSource::admitsCutEdge()), a box support, or a
-			 * normalisation border (CE-3 assembles the border's edge parts).
+			 * (NormalisedSource::admitsCutEdge()), a box support, XP-3's
+			 * X-point border (the X-point element's split), or
+			 * setTauFollowsReaction(). Beside a normalisation border the
+			 * borders' columns and rows carry their edge parts (CE-3).
 			 *
 			 * @throws std::logic_error under a Device or beside the split;
 			 *         std::invalid_argument for a weight outside [ 0, 1 ].
@@ -3428,6 +3523,12 @@ namespace meq
 
 			/// setCutPlasmaEdge()'s settings.
 			CutPlasmaEdge const &cutPlasmaEdge() const;
+
+			/// The X-point element's split the cut rule reads
+			/// (EDGE-NEWTON-PLAN.md section 1.6), as the bordered loop last
+			/// set it: at the X-point of the last state it evaluated, and none
+			/// (a negative element) without XP-3 and the cut rule.
+			XPointSplit const &xPointSplit() const;
 
 			/**
 			 * THE RESIDUAL'S OWN RULE ON ONE ELEMENT, for a consumer that
@@ -5429,6 +5530,19 @@ namespace meq
 			 */
 			void assemblePsiIntegrandColumn( mfem::Vector const &state, PsiIntegrand const &f,
 			                                 mfem::Vector &out );
+
+			/**
+			 * THE EDGE'S PART OF THE DERIVATIVE OF int_{Omega_p} f( Psi )/R, on
+			 * the cut rule (EDGE-NEWTON-PLAN.md section 1.5): into @a out, the
+			 * state-sized covector + s int f( 0+ ) phi_j/( R |grad psi_h| ) on
+			 * the cut elements' potential dofs, and into @a againstBoundary its
+			 * psi_bnd corner, the sum's negative. The interior part is the
+			 * slope integrand's column, assemblePsiIntegrandColumn(). Zero
+			 * where the cut rule is not in force. Host only, and the cut rule
+			 * is refused under a Device.
+			 */
+			void assemblePsiIntegrandEdge( mfem::Vector const &state, PsiIntegrand const &f,
+			                               mfem::Vector &out, double &againstBoundary ) const;
 
 			/// How many times a point route ran on the device.
 			long devicePointRoutesTaken() const;
@@ -7966,6 +8080,21 @@ namespace meq
 			 * TODO(CE-6): K1's classification kernel.
 			 */
 			int cutCertificates( mfem::Vector const &state, std::vector< signed char > &certificates ) const;
+
+			/// The X-point element's split, set by the bordered loop at each
+			/// X-point it locates; borrowed by the source integrator.
+			XPointSplit xPointSplitValue;
+
+			/// CutPlasmaEdge::xPointLevels, or its derived default, on
+			/// @a element.
+			int xPointSplitLevels( int element ) const;
+
+			/// A border assembler's reading of @a element at @a state, @a dofs
+			/// its potential dofs: cutRuleAt() on the element's own potential,
+			/// which it leaves in @a elfun. False where the cut rule is not in
+			/// force or certifies the element uncut. Reentrant.
+			bool borderCutElement( mfem::Vector const &state, int element, mfem::Array< int > const &dofs,
+			                       mfem::Vector &elfun, CutQuadrature< mfem::real_t > &rule ) const;
 
 			/// StepRecord's stiffness at @a state: max |dF/dpsi| h_K^2 over the
 			/// plasma, and max |[F]| h_K/|grad psi_h| over the cut elements'

@@ -1882,9 +1882,8 @@ BOOST_AUTO_TEST_CASE( psiHConvergesAtItsFixedMeshRateOnTheCutRule )
  * own delivered current in Run.cpp reads the solver's cut rule the same way;
  * the driver does not switch the rule on until CE-5.
  *
- * The bordered rows' edge parts -- the psi_b column, the current row, the
- * q-driven rows -- are CE-3's, beside the borders the cut rule refuses until
- * then.
+ * The bordered rows' edge parts -- the psi_b column, the current row, a
+ * delivered integral's row -- are CutBorderJacobian's.
  */
 BOOST_AUTO_TEST_CASE( everyPlasmaConsumerReadsTheCutRule )
 {

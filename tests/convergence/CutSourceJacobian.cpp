@@ -27,7 +27,8 @@
 //     Everything above runs at the derived construction (EDGE-NEWTON-PLAN.md
 //     section 4.5), and at it the element check is red in single (M-429).
 //   * THE REFUSALS: a Device (CE-6 is the device route), the conductor split,
-//     a normalisation border, a box support, a source that does not admit it.
+//     a reaction-following tau, a box support, a source that does not admit
+//     it.
 
 #define BOOST_TEST_MODULE CutSourceJacobian
 #include <boost/test/unit_test.hpp>
@@ -969,7 +970,7 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 		solver.setSource( *source );
 		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
 	}
-	// The conductor split: its level set is CE-3's interpolant.
+	// The conductor split: its level set's interpolant is not built.
 	{
 		meq::GradShafranovSolver solver( mesh, 1 );
 		auto const source = makeSource( 0 );
@@ -978,19 +979,30 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 		solver.setConductorField( conductors );
 		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
 	}
-	// A normalisation border: CE-3 assembles its edge parts.
+	// A normalisation border is taken: its columns and rows carry their edge
+	// parts (CE-3, CutBorderJacobian). A reaction-following tau is not: its
+	// face term reads dF/dpsi with no reading of a cut element.
 	{
 		meq::GradShafranovSolver solver( mesh, 1 );
 		auto const source = makeSource( 0 );
 		solver.setSource( *source, 1.0 );
+		BOOST_CHECK_NO_THROW( solver.setCutPlasmaEdge( true ) );
+	}
+	{
+		meq::GradShafranovSolver solver( mesh, 1 );
+		auto const source = makeSource( 0 );
+		solver.setSource( *source, 1.0 );
+		solver.setTauFollowsReaction( 2.0 );
 		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
 	}
-	// And switched on first, the border refused when the forms are built.
+	// And switched on first, the reaction-following tau refused when the
+	// forms are built.
 	{
 		meq::GradShafranovSolver solver( mesh, 1 );
 		auto const source = makeSource( 0 );
 		solver.setCutPlasmaEdge( true );
 		solver.setSource( *source, 1.0 );
+		solver.setTauFollowsReaction( 2.0 );
 		solver.setBoundaryData( state );
 		BOOST_CHECK_THROW( solver.prepare(), std::logic_error );
 	}

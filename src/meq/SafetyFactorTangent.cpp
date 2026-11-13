@@ -612,6 +612,22 @@ namespace meq
 			double const slopeSum = columnSum( solver, state, slopeIntegrand, slope );
 			double const againstAxis = -columnSum( solver, state, psiSlopeIntegrand, slopeTimesPsi );
 			double const againstBoundary = layout.boundary >= 0 ? -slopeSum - againstAxis : 0.0;
+			/*
+			 * ON THE CUT RULE, THE EDGE'S PART: the edge moves, and g( 0 ) = R0B0
+			 * is not zero there, so Phi gains int_Gamma g( 0 ) V_n/R ds
+			 * (EDGE-NEWTON-PLAN.md section 1.5), a covector on the cut elements'
+			 * dofs and its psi_bnd corner.
+			 */
+			mfem::Vector edgeRow;
+			double edgeAgainstBoundary = 0.0;
+			bool const edge = solver.cutPlasmaEdge().enabled;
+			if ( edge )
+			{
+				PsiIntegrand root;
+				root.kind = PsiIntegrandKind::Root;
+				root.square = square.get();
+				solver.assemblePsiIntegrandEdge( state, root, edgeRow, edgeAgainstBoundary );
+			}
 			for ( std::size_t j = 0; j < m; ++j )
 			{
 				std::shared_ptr<Profile const> const cardinal = hermiteOf( spline,
@@ -626,6 +642,13 @@ namespace meq
 				                                       potentialSize );
 				out.measured[ j ] = options.sign*( valueTerm + fieldTerm - dAxis[ j ]*againstAxis
 				                                   - dBoundary[ j ]*againstBoundary );
+				if ( edge && layout.boundary >= 0 )
+					out.measured[ j ] += options.sign*( sumInDouble( edgeRow, potentialStart, &dx[ j ], potentialStart,
+					                                                 potentialSize )
+					                                    + dBoundary[ j ]*edgeAgainstBoundary );
+				else if ( edge )
+					out.measured[ j ] += options.sign*sumInDouble( edgeRow, potentialStart, &dx[ j ], potentialStart,
+					                                               potentialSize );
 			}
 		}
 		else if ( options.pin == ScalePin::PlasmaCurrent )
