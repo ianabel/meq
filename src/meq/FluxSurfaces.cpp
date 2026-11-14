@@ -378,6 +378,14 @@ namespace meq
 		walkDepth = depthIn;
 	}
 
+	void ContourTracer::setAxialWindow( double halfHeight )
+	{
+		if ( !( halfHeight >= 0.0 ) || !std::isfinite( halfHeight ) )
+			throw std::invalid_argument(
+				"ContourTracer: the axial window must be finite and >= 0" );
+		axialWindow = halfHeight;
+	}
+
 	void ContourTracer::setBandExtension( BandExtension which,
 	                                      mfem::Array<int> const &gammaHMarkerIn,
 	                                      mfem::TransferPath const *pathIn,
@@ -1743,6 +1751,14 @@ namespace meq
 			{
 				if ( contour.status == ContourStatus::TooLong )
 					contour.status = ContourStatus::Stalled;
+				break;
+			}
+
+			// THE AXIAL WINDOW: past it the field ends for this trace, and the
+			// point that crossed is kept for the caller's clip.
+			if ( axialWindow > 0.0 && std::abs( contour.points.back().z ) > axialWindow )
+			{
+				contour.status = ContourStatus::LeftMesh;
 				break;
 			}
 		}

@@ -2001,6 +2001,24 @@ namespace meq
 		double fluxInnerCut = 0.05;
 		double fluxOuterCut = 0.95;
 
+		// BESIDE A BOX SUPPORT -- a mirror -- FluxSurfaces writes the open
+		// field lines between the throats instead, PYTHON-PLAN.md PY-5
+		// (meq::extractMirrorGeometry()), as the group `mirror` of the same
+		// file, and these four size it. The closed family's four sizes are
+		// refused beside a box, and these four beside anything else.
+		//
+		// MirrorLineCount: lines, evenly spaced in psi_N; 0, the default,
+		// derives it: ( k + 1 ) per element the band spans on the midplane,
+		// plus one. MirrorNodeCount: s nodes per line; 0 derives the largest
+		// mode count of any line's fit. MirrorBandEdge: alpha, the lines
+		// spanning psi_N in [ alpha, 1 - alpha ], MaNTA's band (PYTHON-PLAN.md,
+		// The edge). MirrorStatusTolerance: the status bits' tolerance relative
+		// to B at the midplane; 0 derives each line's from its B fit.
+		int mirrorLineCount = 0;
+		int mirrorNodeCount = 0;
+		double mirrorBandEdge = 0.05;
+		double mirrorStatusTolerance = 0.0;
+
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.
 		std::string getFluxSurfaceFile() const;
 	};

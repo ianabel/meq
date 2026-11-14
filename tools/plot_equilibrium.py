@@ -89,6 +89,9 @@ def read(path):
         # renamed copy, or one a pipeline moved, still reads.
         if "flux" in ds.dimensions and "theta" in ds.dimensions:
             return read_surfaces(path, ds)
+        if "mirror" in ds.groups:
+            sys.exit(f"plot_equilibrium: {path} is a mirror's open field lines, the "
+                     "group 'mirror' (docs/output.rst), which this tool does not draw")
         return read_grid(path, ds)
 
 

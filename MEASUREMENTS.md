@@ -21133,3 +21133,116 @@ range. At `j = 0` they do not fall: `ψ_ax` −4.6e-06 then +1.5e-05, `ψ_b`
 −2.0e-04. No order is read off three meshes here;
 `theDivertedMachineAtJZeroConvergesUnderRefinement` asserts the
 differences fall at the fixed-mesh target and is red on it.
+
+### M-444
+
+**PY-5: A VACUUM MIRROR'S FIELD-LINE FAMILY AGREES WITH THE COIL FIELD'S OWN
+LINES AT k + 1 IN EVERY QUANTITY, AND ITS STATUS CODES ARE THE TRACED FIELD'S.**
+`MirrorGeometry`, `vacuum/theFamilyConvergesOnTheTracedCoilField`: MR-3's
+vacuum mirror (`MirrorMachine.hpp`, the packs meshed, `N = 32`), the throat at
+`|z| = 1.4`, labels at `( 0.1, 0 )` and `( 0.35, 0 )`, five lines on
+`ψ_N ∈ [0.05, 0.95]` at seventeen nodes, against `meq::CoilSet`'s field traced
+by dopri5 at 1e-12 and `dR/dV` by a Richardson central difference across lines.
+RMS over the family, relative:
+
+| k, level | `V'` | `L_∥` | `R_max` | `R_min` | ratio | `R, Z` | `B` | `dR/dV` | `V` |
+|---|---|---|---|---|---|---|---|---|---|
+| 1, 0 | 9.08e-04 | 6.09e-06 | 3.78e-04 | 3.40e-04 | 6.21e-03 | 2.75e-04 | 1.55e-02 | 2.86e-03 | 1.06e-04 |
+| 1, 1 | 4.96e-04 | 8.30e-07 | 5.44e-05 | 9.61e-05 | 1.36e-03 | 3.72e-05 | 3.56e-03 | 6.54e-04 | 6.23e-05 |
+| 1, 2 | 7.97e-05 | 2.22e-07 | 4.44e-06 | 1.16e-05 | 3.96e-04 | 6.32e-06 | 8.70e-04 | 1.95e-04 | 1.11e-05 |
+| 1, 3 | 1.82e-05 | 5.47e-08 | 9.07e-08 | 3.38e-06 | 1.27e-04 | 1.80e-06 | 2.07e-04 | 4.81e-05 | 2.35e-06 |
+| rate | 1.88 | 2.27 | 4.01 | 2.22 | 1.87 | 2.42 | 2.08 | 1.96 | 1.83 |
+| 2, 0 | 2.18e-04 | 1.61e-06 | 3.40e-06 | 8.73e-05 | 2.92e-04 | 4.73e-05 | 2.73e-04 | 6.22e-05 | 7.55e-05 |
+| 2, 1 | 1.56e-05 | 4.34e-08 | 2.08e-07 | 1.19e-06 | 5.60e-06 | 1.17e-06 | 4.00e-05 | 3.51e-06 | 2.09e-06 |
+| 2, 2 | 1.58e-06 | 4.45e-09 | 7.79e-09 | 4.62e-08 | 8.11e-07 | 1.34e-07 | 3.93e-06 | 4.09e-07 | 2.19e-07 |
+| rate | 3.55 | 4.25 | 4.39 | 5.44 | 4.25 | 4.23 | 3.06 | 3.63 | 4.21 |
+| 3, 0 | 5.35e-05 | 3.57e-07 | 6.30e-07 | 1.60e-05 | 6.22e-05 | 1.00e-05 | 7.19e-05 | 1.04e-05 | 1.68e-05 |
+| 3, 1 | 2.47e-06 | 1.08e-08 | 1.88e-08 | 5.01e-07 | 1.89e-06 | 3.11e-07 | 4.44e-06 | 3.30e-07 | 5.27e-07 |
+| rate | 4.44 | 5.05 | 5.07 | 5.00 | 5.04 | 5.01 | 4.02 | 4.98 | 5.00 |
+
+Asserted: every rate over the ladder above `k + 1 − 0.3`, and no status code
+differing from the traced field's at any level (none is set: `B` rises to this
+throat on every line). On the coil field itself interpolated at degree 4 on
+`h = 0.02` (`status/aMirrorWhoseThroatIsItsPeakSetsNoBit`) every quantity
+agrees to 1e-13 to 6e-10, so the tracer, the clip and the fits add nothing at
+these errors.
+
+**THERE IS NO FLOOR NEAR 3e-8.** `R_min`'s max-norm error read 3.4e-08 at both
+`k = 2`, level 3 and `k = 3`, level 2. At `k = 3`, level 2, one key at a time,
+RMS: exterior modes 32, 64, 96 give `R_min` 3.450e-08, 3.434e-08, 3.472e-08 and
+every other column within 1%; the coils' quadrature 16 → 32 and the reference's
+ODE tolerance 1e-12 → 1e-14 change nothing at four digits. The solved `ψ̃`
+against `coilPsi()` is still falling: relative, at `k = 3` levels 1 → 2,
+−3.2e-06 → −1.6e-07 on `z = 0`, −1.5e-06 → −1.25e-07 at `z = −1.4`,
+−1.36e-06 → −3.4e-08 at `z = 1.4`; at `k = 2` levels 2 → 3, 1.85e-06 → 1.1e-07
+on `z = 0`. A line's `R` at a throat reads the DIFFERENCE between the field's
+error there and at the label points on `z = 0`, which changes sign between
+levels (5e-08 at `k = 2`, level 2, against a field error of 1.8e-06), so the
+throat nodes and `R_min` pass through a cancellation rather than a floor. The
+ladder stops at the levels above.
+
+**V' IS THE DERIVATIVE OF V.** `vacuum/theVolumeDerivativeIsTheDifferenceOfTheVolume`,
+`k = 2`: three lines at `ψ_N = 1/2` and `1/2 ∓ δ`, `δ = 0.05` and `0.1`,
+Richardson-extrapolated, against `V'` of the middle line, which is computed
+from `B`: relative gaps 5.43e-05, 2.39e-07, 2.97e-08 over levels 0 to 2, rate
+5.42 over the ladder, asserted above `k + 1 − 0.3` and below 1e-5.
+
+### M-445
+
+**PY-5: dR/dV AT FIXED s IS EXPECTED AT k + 1 AND CONVERGES THERE; AT k = 1
+ITS ERROR IS B's.** `dR/dV = ( N_R + c t_R )/V'` with `N = ∇ψ/|∇ψ|²` from `B`;
+`c` carries `E( σ ) = ∫ −N·κ dσ`, a second derivative of the line integrated
+once, which by parts is `N·( t_h − t )` at the node plus `∫ N_σ·( t_h − t )` —
+`k + 1` wherever the tangent is, and the tangent is `B`'s direction. The 2 × 2
+cross at `k = 1` on the vacuum mirror, RMS relative error of `dR/dV`:
+
+| level | geometry and `B` solved | geometry exact, `B` solved | geometry solved, `B` exact |
+|---|---|---|---|
+| 0 | 2.86e-03 | 2.92e-03 | 4.63e-04 |
+| 1 | 6.54e-04 | 6.50e-04 | 9.39e-05 |
+| 2 | 1.95e-04 | 1.95e-04 | 5.13e-05 |
+| 3 | 4.81e-05 | 4.82e-05 | 7.47e-06 |
+
+Rates over the ladder 1.96, 1.96 and 1.98. The worst single node is the
+midplane node, whose `B` is a pointwise reading of `q_h` (2.6e-04 then
+2.1e-04 between levels 2 and 3 in the max norm, 1.37 as a pair), which is why
+the family is compared and asserted in RMS.
+
+### M-446
+
+**PY-5: mirror-rotating's FAMILY THROUGH meq::Run CONVERGES UNDER h; ITS
+STATUS BIT 2 IS A KNIFE EDGE AT THIS THROAT.**
+`MirrorGeometry`, `driver/theShippedMirrorsFamilyConvergesUnderHAndK`:
+`examples/mirror-rotating.toml` on meq-run's mesh at `RefinementLevels`
+`L`, five lines, seventeen nodes, RMS relative difference between levels:
+
+| k, levels | `V'` | `L_∥` | `R_max` | `R_min` | ratio low | ratio up | `V` | `B_mid` | `R` | `Z` | `B` | `dR/dV` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1, 1–2 | 1.35e-04 | 3.71e-07 | 1.35e-05 | 2.26e-05 | 4.33e-04 | 4.37e-04 | 7.77e-06 | 4.25e-04 | 1.17e-05 | 1.79e-07 | 3.99e-05 | 6.99e-05 |
+| 1, 2–3 | 1.18e-05 | 5.00e-08 | 1.63e-06 | 2.59e-06 | 1.15e-04 | 1.14e-04 | 1.22e-06 | 1.15e-04 | 1.46e-06 | 2.65e-08 | 1.46e-05 | 2.04e-05 |
+| rate | 3.52 | 2.89 | 3.05 | 3.12 | 1.92 | 1.94 | 2.67 | 1.89 | 3.00 | 2.75 | 1.45 | 1.78 |
+| 2, 1–2 | 2.26e-05 | 5.99e-08 | 3.61e-06 | 1.33e-06 | 1.53e-04 | 1.55e-04 | 4.37e-06 | 1.48e-04 | 1.51e-06 | 2.44e-08 | 1.56e-05 | 1.87e-05 |
+| 2, 2–3 | 9.13e-07 | 2.75e-09 | 1.38e-07 | 3.78e-08 | 8.04e-06 | 7.75e-06 | 1.63e-07 | 8.12e-06 | 5.33e-08 | 1.05e-09 | 1.94e-06 | 2.48e-06 |
+| rate | 4.63 | 4.45 | 4.71 | 5.14 | 4.25 | 4.32 | 4.75 | 4.19 | 4.82 | 4.54 | 3.01 | 2.91 |
+| 3, 0–1 | 7.19e-05 | 1.39e-07 | 5.91e-06 | 1.28e-06 | 2.44e-04 | 2.55e-04 | 5.53e-06 | 2.47e-04 | 5.92e-06 | 8.97e-08 | 2.87e-05 | 7.51e-05 |
+| 3, 1–2 | 3.25e-06 | 1.21e-08 | 5.84e-07 | 6.84e-07 | 1.16e-05 | 1.25e-05 | 1.33e-06 | 8.62e-06 | 5.14e-07 | 1.31e-08 | 3.31e-06 | 3.01e-06 |
+| rate | 4.47 | 3.52 | 3.34 | 0.91 | 4.40 | 4.35 | 2.05 | 4.84 | 3.53 | 2.78 | 3.12 | 4.70 |
+
+The design rate is M-262's `min( k + 1, 3.5 )`, `F` vanishing at the inner
+label at `j = 2`. Asserted at `k = 2`, every column above 2.7. At `k = 1` the
+flux is not asymptotic on this ladder (M-262 reads `ψ_h` at 1.81 there), and
+`B` reads 1.45. At `k = 3` the level 0–1 differences are the coarse mesh's and
+those at levels 1–2 sit under 1e-6, where `R_min` and `V` pass through
+cancellations: printed, not asserted. On the same five lines at `k = 2`, levels 0
+to 3, `B` at the midplane of the line at `ψ_N = 0.5` reads 1.04834685,
+1.04772691, 1.04740700, 1.04742328: the level 0–2 differences are pre-asymptotic,
+and level 2–3's is twenty times smaller.
+
+**THE STATUS CODES, BY LEVEL** (lines at `ψ_N` 0.05 to 0.95, bit 2 = 2):
+`k = 1` 20000, 20002, 22002; `k = 2` 20000, 22022, 22222; `k = 3` 20000,
+22022, 22222. The throat `|z| = 1.5` is the packs' centre plane, and `B`'s
+maximum along a line sits just inside it, the far pack's field falling there;
+the bit turns on line by line as the fit's residual, the derived tolerance,
+falls below that margin (from 2e-03 to 7e-06 relative across these levels). The
+definition is met — "the same" within the fit's resolution — and the code is
+resolution-dependent at a throat this close to the peak.

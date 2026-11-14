@@ -45,38 +45,55 @@ def same(mine, theirs):
     return numpy.array_equal(a, b, equal_nan=a.dtype.kind == "f")
 
 
-def against_file(memory, path):
-    """Every way the dict `memory` (eq.dataset()) differs from the root group
-    of the file at `path`."""
+RESTART_GROUPS = {"psi_coil"}
+
+
+def against_group(memory, nc, at="/"):
+    """Every way the dict `memory` (a dataset() dict) differs from the netCDF
+    group `nc`, its groups included."""
     out = []
+    dims = {name: len(d) for name, d in nc.dimensions.items()}
+    if dims != memory["dimensions"]:
+        out.append(f"{at}: dimensions {memory['dimensions']} against {dims}")
+    attributes = memory["attributes"]
+    for name in sorted(set(nc.ncattrs()) | set(attributes)):
+        if name in STAMPS:
+            continue
+        if name not in nc.ncattrs() or name not in attributes:
+            out.append(f"{at}:{name} in one only")
+        elif not same(attributes[name], nc.getncattr(name)):
+            out.append(f"{at}:{name} {attributes[name]!r} against {nc.getncattr(name)!r}")
+    variables = memory["variables"]
+    for name in sorted(set(nc.variables) | set(variables)):
+        if name not in nc.variables or name not in variables:
+            out.append(f"{at}{name} in one only")
+            continue
+        v, mine = nc.variables[name], variables[name]
+        if tuple(v.dimensions) != mine["dimensions"]:
+            out.append(f"{at}{name} on {mine['dimensions']} against {v.dimensions}")
+        elif not same(mine["values"], v[...] if v.dimensions else v.getValue()):
+            out.append(f"{at}{name} differs")
+        for attr in sorted(set(v.ncattrs()) | set(mine["attributes"])):
+            if attr not in v.ncattrs() or attr not in mine["attributes"] \
+                    or not same(mine["attributes"][attr], v.getncattr(attr)):
+                out.append(f"{at}{name}:{attr} differs")
+    groups = memory.get("groups", {})
+    # A [conductors] run's psi_coil group is added by reopening the .nc for
+    # the restart, and is not in the recording (PYTHON-PLAN.md, PY-4).
+    for name in sorted((set(nc.groups) - RESTART_GROUPS) | set(groups)):
+        if name not in nc.groups or name not in groups:
+            out.append(f"{at}{name}/ in one only")
+        else:
+            out += against_group(groups[name], nc.groups[name], f"{at}{name}/")
+    return out
+
+
+def against_file(memory, path):
+    """Every way the dict `memory` (eq.dataset()) differs from the file at
+    `path`, its root group and every group in it."""
     with netCDF4.Dataset(path) as nc:
         nc.set_auto_maskandscale(False)
-        dims = {name: len(d) for name, d in nc.dimensions.items()}
-        if dims != memory["dimensions"]:
-            out.append(f"dimensions {memory['dimensions']} against {dims}")
-        attributes = memory["attributes"]
-        for name in sorted(set(nc.ncattrs()) | set(attributes)):
-            if name in STAMPS:
-                continue
-            if name not in nc.ncattrs() or name not in attributes:
-                out.append(f":{name} in one only")
-            elif not same(attributes[name], nc.getncattr(name)):
-                out.append(f":{name} {attributes[name]!r} against {nc.getncattr(name)!r}")
-        variables = memory["variables"]
-        for name in sorted(set(nc.variables) | set(variables)):
-            if name not in nc.variables or name not in variables:
-                out.append(f"{name} in one only")
-                continue
-            v, mine = nc.variables[name], variables[name]
-            if tuple(v.dimensions) != mine["dimensions"]:
-                out.append(f"{name} on {mine['dimensions']} against {v.dimensions}")
-            elif not same(mine["values"], v[...] if v.dimensions else v.getValue()):
-                out.append(f"{name} differs")
-            for attr in sorted(set(v.ncattrs()) | set(mine["attributes"])):
-                if attr not in v.ncattrs() or attr not in mine["attributes"] \
-                        or not same(mine["attributes"][attr], v.getncattr(attr)):
-                    out.append(f"{name}:{attr} differs")
-    return out
+        return against_group(memory, nc)
 
 
 @pytest.fixture
@@ -314,12 +331,84 @@ def test_the_surfaces_at_labels_are_the_familys(where):
         eq.surfaces([0.5 * rho[0]])
 
 
-def test_a_box_has_no_surfaces(where, mirror_mesh):
-    here = where("surfaces/mirror")
+# ---- a mirror's open field lines (PY-5) ------------------------------------------
+
+MIRROR_LABELS = ("Psi", "psi_n", "sqrt_psi_n", "psi", "R_midplane", "V")
+
+
+def mirror_tables(**output):
+    """mirror-rotating's tables, with [output] FluxSurfaces and `output`."""
+    tables = tomllib.loads((EXAMPLES / "mirror-rotating.toml").read_text())
+    tables["output"]["FluxSurfaces"] = True
+    tables["output"].update(output)
+    return tables
+
+
+def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
+    """mirror-rotating with FluxSurfaces, alpha and the line and node counts
+    off their defaults: surfaces() before any write() is the _surfaces.nc
+    write() then writes, its group 'mirror' included, to the bit; the lines
+    span [alpha, 1 - alpha] at the counts asked."""
+    here = where("surfaces/mirror-file")
     with_mesh(mirror_mesh, here)
-    eq = meq.Equilibrium(str(EXAMPLES / "mirror-rotating.toml"), mesh_ready=True)
+    eq = meq.Equilibrium.from_dict(mirror_tables(MirrorLineCount=7, MirrorNodeCount=9,
+                                                 MirrorBandEdge=0.1),
+                                   base_dir=str(EXAMPLES), mesh_ready=True)
     eq.solve()
-    with pytest.raises(meq.ConfigError, match="open"):
-        eq.surfaces()
-    with pytest.raises(meq.ConfigError, match="open"):
-        eq.surfaces([0.5])
+    memory = eq.surfaces()
+    assert eq.write()
+    written = list(here.rglob("*_surfaces.nc"))
+    assert len(written) == 1, written
+    found = against_file(memory, written[0])
+    assert not found, "; ".join(found[:12])
+    mirror = memory["groups"]["mirror"]
+    assert mirror["dimensions"] == {"line": 7, "s": 9}
+    psi_n = mirror["variables"]["psi_n"]["values"]
+    assert psi_n[0] == 0.1 and abs(psi_n[-1] - 0.9) < 1e-15
+    assert mirror["attributes"]["band_edge"] == 0.1
+    assert numpy.all(numpy.diff(mirror["variables"]["V"]["values"]) > 0)
+
+
+def test_the_mirror_defaults_are_derived(where, mirror_mesh):
+    """With no Mirror* key: alpha 0.05, the line count ( k + 1 ) per element
+    the band spans plus one, the node count the largest fit's modes."""
+    here = where("surfaces/mirror-defaults")
+    with_mesh(mirror_mesh, here)
+    eq = meq.Equilibrium.from_dict(mirror_tables(), base_dir=str(EXAMPLES), mesh_ready=True)
+    eq.solve()
+    mirror = eq.surfaces()["groups"]["mirror"]
+    variables = mirror["variables"]
+    assert variables["psi_n"]["values"][0] == 0.05
+    lines = mirror["dimensions"]["line"]
+    assert lines > 2 and (lines - 1) % 3 == 0, f"{lines} lines at k = 2"
+    assert mirror["dimensions"]["s"] == max(variables["modes"]["values"])
+
+
+def test_a_mirrors_lines_at_labels_are_the_familys(where, mirror_mesh):
+    """surfaces(x, label=...) at the family's own labels is its columns to the
+    bit, in each of the six labels; between them its monotone cubic; outside
+    the family refused, and an unknown label refused by name."""
+    here = where("surfaces/mirror-labels")
+    with_mesh(mirror_mesh, here)
+    eq = meq.Equilibrium.from_dict(mirror_tables(MirrorLineCount=6),
+                                   base_dir=str(EXAMPLES), mesh_ready=True)
+    eq.solve()
+    mirror = eq.surfaces()["groups"]["mirror"]["variables"]
+    for label in MIRROR_LABELS:
+        at = eq.surfaces(mirror[label]["values"], label=label)
+        for name, variable in mirror.items():
+            if variable["dimensions"] == ("line",) and variable["values"].dtype.kind == "f":
+                assert numpy.array_equal(at[name], variable["values"]), f"{label}: {name}"
+            elif variable["dimensions"] == ("line", "s"):
+                assert numpy.array_equal(at[name], variable["values"]), f"{label}: {name}"
+        assert numpy.array_equal(at["s"], mirror["s"]["values"])
+    rho = mirror["sqrt_psi_n"]["values"]
+    between = 0.5 * (rho[1:] + rho[:-1])
+    volume = eq.surfaces(between)["V"]
+    assert numpy.all(volume > mirror["V"]["values"][:-1])
+    assert numpy.all(volume < mirror["V"]["values"][1:])
+    assert eq.surfaces(numpy.array([[rho[2], rho[3]]]))["R"].shape == (1, 2, len(mirror["s"]["values"]))
+    with pytest.raises(meq.Error, match="refused"):
+        eq.surfaces([0.5 * rho[0]])
+    with pytest.raises(meq.Error, match="R_midplane"):
+        eq.surfaces([0.5], label="rho")

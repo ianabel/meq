@@ -913,6 +913,32 @@ else()
 	message(STATUS "meq: VacuumMirror not registered")
 endif()
 
+# PY-5: a mirror's transport geometry on its open field lines -- VacuumMirror's
+# machine against meq::coilPsi()'s field traced by an ODE, the status codes on
+# exact fields, and mirror-rotating through meq::Run under h and k. Its own
+# mesh stem; halfdisc.py as VacuumMirror runs it.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/MirrorGeometry.cpp")
+	add_executable(MirrorGeometry "convergence/MirrorGeometry.cpp")
+	target_include_directories(MirrorGeometry PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(MirrorGeometry PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(MirrorGeometry PRIVATE
+		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
+		MEQ_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+	# The driver suite runs examples/mirror-rotating.toml through meq::Run on
+	# meq-run's mesh, so it is compiled in where the wrapper is built.
+	if(TARGET meq)
+		target_compile_definitions(MirrorGeometry PRIVATE
+			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	endif()
+	add_test(NAME MirrorGeometry COMMAND MirrorGeometry)
+	set_tests_properties(MirrorGeometry PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # RotatingMirror is MR-4: VacuumMirror's machine with the
 # rotating plasma in it, both labels pinned at points and the box support, on
 # geq's problem from tools/geq-benchmark/reference/rotating. It shares

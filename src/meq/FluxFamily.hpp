@@ -480,6 +480,16 @@ namespace meq
 			std::size_t hitCount = 0;
 	};
 
+	/**
+	 * THE FAMILY'S MONOTONE CUBIC through ( @a x, @a y ) at @a at: Fritsch-
+	 * Carlson limited slopes, section 3 above, on meq::HermiteCubicSpline.
+	 * What FluxSurfaceFamily::at() interpolates a closed family by, and a
+	 * mirror family (meq::MirrorGeometry) its lines. @a x strictly
+	 * increasing, @a at inside its range: both the caller's to have checked.
+	 */
+	double monotoneCubicAt( std::vector<double> const &x,
+	                        std::vector<double> const &y, double at );
+
 	/// Psi_N from psi, and psi from Psi_N, with the convention stated once:
 	/// Psi_N = ( psi_ax - psi ) / ( psi_ax - psi_bnd ), zero on the axis.
 	///

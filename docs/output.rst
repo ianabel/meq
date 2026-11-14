@@ -41,7 +41,9 @@ surfaces and the integrals over them.
      - ``[output] FluxSurfaces``
      - **The reduction.** The flux surfaces themselves and the flux-surface
        averages over them, against a flux label. See
-       :ref:`output-flux-surfaces`.
+       :ref:`output-flux-surfaces`. Beside a box support, a mirror's open field
+       lines between its throats instead, in the group ``mirror``; see
+       :ref:`output-mirror-lines`.
 
 .. important::
 
@@ -947,6 +949,71 @@ at the next, so the per-surface ``band(flux)`` flag under-reports in the middle
 of a band excursion — which is exactly where a :math:`q(\psi)` profile is being
 read. Drop nodes with ``extrapolated = 1`` before computing an error norm or
 differencing two runs; keep them for a picture.
+
+.. _output-mirror-lines:
+
+A mirror's open field lines
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A box mirror (``[source] SupportShape = "box"``) has no closed surface and no
+magnetic axis: every level of :math:`\psi` between the inner label and
+:math:`\psi_{\mathrm{bnd}}` is a field line running from one throat plane,
+:math:`z = -\text{AxialEdge}`, to the other. There ``FluxSurfaces`` writes those
+lines, on :math:`\psi_N \in [\alpha, 1 - \alpha]`, :math:`\psi_N = 0` at the
+inner label, into the group ``mirror`` of ``<stem>_surfaces.nc``; the root group
+carries the run's provenance. ``MirrorLineCount``, ``MirrorNodeCount``,
+``MirrorBandEdge`` (:math:`\alpha`) and ``MirrorStatusTolerance`` size it (see
+:doc:`configuration`), and a line that cannot be traced from throat to throat is
+refused, with the file not written, as for a closed family.
+
+Each line is parametrised by its **normalised arc length** :math:`s \in [0, 1]`,
+:math:`s = 0` at the lower throat, and sampled at the nodes ``s``,
+Chebyshev–Gauss–Lobatto points on :math:`[0, 1]`:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 38 62
+
+   * - Variable
+     - What it is
+   * - ``Psi``, ``psi_n``, ``sqrt_psi_n``, ``psi``, ``R_midplane``, ``V`` (``line``)
+     - The six labels: the profile abscissae of :doc:`profiles`, and the
+       volume. ``R_midplane`` is where the line crosses :math:`z = 0`.
+   * - ``R``, ``Z``, ``B``, ``dR_dV`` (``line, s``)
+     - The line, :math:`|B|` on it, and :math:`\partial R/\partial V` at fixed
+       :math:`s`.
+   * - ``V(line)``, ``V_prime(line)``
+     - The volume between the inner label's line and this one, inside the
+       throats: :math:`\pi \int R^2 \, \mathrm{d}Z` along each, since the
+       throat planes add nothing. :math:`V' = \mathrm{d}V/\mathrm{d}\psi`,
+       which with :math:`g = 0` is :math:`2\pi\int \mathrm{d}l/B`, signed so
+       that :math:`V` grows towards :math:`\psi_{\mathrm{bnd}}`.
+   * - ``L_parallel``, ``R_max``, ``R_min``, ``s_midplane`` (``line``)
+     - The arc length between the throats, the extremes of :math:`R` along the
+       line, and where it crosses the midplane.
+   * - ``B_midplane``, ``B_throat_lower``, ``B_throat_upper``,
+       ``mirror_ratio_lower``, ``mirror_ratio_upper`` (``line``)
+     - :math:`B` at the midplane and at each throat, and the mirror ratio, the
+       throat's :math:`B` over the midplane's, at each end.
+   * - ``status(line)``
+     - Bit 1: :math:`B`'s minimum along the line is below its value at the
+       midplane, as in a diamagnetic well. Bit 2: on a half of the line,
+       :math:`B`'s maximum exceeds that half's throat value, the throat lying
+       beyond the coils' peak. Read off a Chebyshev fit of :math:`B(s)`, at
+       ``status_tolerance`` relative to ``B_midplane`` -- by default the fit's own
+       worst residual. With neither bit set, each ratio is
+       :math:`B_{\max}/B_{\min}` on its half.
+   * - ``modes``, ``fit_distance``, ``worst_residual``, ``field_fit_residual``
+     - Provenance: each line's Chebyshev modes and its fit's worst distance from
+       the traced points, the trace's worst :math:`|\psi_h - c|`, and the worst
+       residual of the fit of :math:`B`.
+
+:math:`B` is the poloidal field, read with the sampling ``eq.at()`` uses, and
+it is the whole field only at :math:`g = 0`: a box run with a toroidal field is
+refused. From Python, ``eq.surfaces()`` is the file in memory, its group
+included, and ``eq.surfaces(x, label=...)`` the family at labels of the
+caller's in any of the six, by its monotone cubic across lines; a label
+outside :math:`[\alpha, 1 - \alpha]` is refused, not extrapolated.
 
 Looking at one
 ~~~~~~~~~~~~~~
