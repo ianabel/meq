@@ -532,6 +532,31 @@ the poloidal field, the field only at `g = 0`.
   count and the node count, and in `MirrorGeometry` every option including the
   modes, the quadrature and the tolerance, are tested off their defaults.
 
+**PY-5's follow-up, decided (the user, 2026-11-13) and not built:**
+
+* **`s ∈ [−1, 1]`: −1 at the lower throat, 0 at the midplane, +1 at the upper
+  throat.** Each half is normalised by its own arc length, so `s = 0` is the
+  midplane crossing on every line, symmetric or not. On an up–down symmetric
+  line this is exactly `2s − 1` of today's `s`. `s_midplane` is then always 0
+  and leaves the group. The nodes stay Chebyshev–Gauss–Lobatto, now on each
+  half.
+* **Bit 2 reads a threshold, not the fit's residual.** It is set on a half
+  only when `B_throat/B_max < 1 − δ` there, with `δ` a parameter, default
+  1e-3, and the fit's residual a floor under it so that no bit is claimed
+  below the fit's resolution. On `mirror-rotating` as shipped
+  (19 lines, `k = 2`), `B_throat/B_max` is 0.99971 to 0.99997 on every line,
+  the peak 0.3% of the line inside each throat. Today's derived tolerance,
+  1.7e-4 to 1.7e-2 there, falls through that margin under refinement, which
+  is M-446's knife edge; `δ = 1e-3` clears it by three times or more. **To
+  check before adopting it**: the two built cases still set their bits at
+  `δ` (throat at 1.8, bit 2; a third pack at the midplane, bit 1), and the
+  margin there is reported.
+
+**Open, the user's decision**: `MirrorGeometry` is red in single. The tracer
+places positions near 5e-6 relative there even on the exact field, and
+`dR/dV` near 2.7e-5, so the vacuum `k = 1` rates and the `V′` gap miss. A
+floor, scaled as `ε ψ_scale/|∇ψ|`, is proposed and not approved.
+
 **PY-6: two codes in one process, then the loop.** Two hazards, read off
 `ldd`:
 
