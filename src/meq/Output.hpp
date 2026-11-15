@@ -667,19 +667,22 @@ namespace meq
 	 * meq::mirrorNodeColumns() define once:
 	 *
 	 *     dimensions  line = lines, s = nodes
-	 *     double  s( s )                   normalised arc length, 0 at the lower throat
-	 *     double  <label>( line )          Psi, psi_n, sqrt_psi_n, psi, R_midplane, V
-	 *     double  <quantity>( line )       V_prime, L_parallel, R_max, R_min,
-	 *                                      s_midplane, B_midplane, B_throat_lower,
-	 *                                      B_throat_upper, mirror_ratio_lower,
-	 *                                      mirror_ratio_upper, and the provenance
-	 *     int     status( line )           MirrorLineStatus bits
-	 *     int     modes( line )            the line's Chebyshev modes
-	 *     double  R, Z, B, dR_dV( line, s )
-	 *
-	 * and the group's attributes psi_inner, psi_boundary, axial_edge,
-	 * band_edge and the status bits' meaning.
-	 */
+	 *     double  s( s )                   arc length, -1 at the lower throat, 0 at
+ *                                      the midplane, 1 at the upper, each half
+ *                                      normalised by its own
+ *     double  <label>( line )          Psi, psi_n, sqrt_psi_n, psi, R_midplane, V
+ *     double  <quantity>( line )       V_prime, L_parallel, L_parallel_lower,
+ *                                      L_parallel_upper, R_max, R_min,
+ *                                      B_midplane, B_throat_lower,
+ *                                      B_throat_upper, mirror_ratio_lower,
+ *                                      mirror_ratio_upper, and the provenance
+ *     int     status( line )           MirrorLineStatus bits
+ *     int     modes( line )            the line's Chebyshev modes
+ *     double  R, Z, B, dR_dV( line, s )
+ *
+ * and the group's attributes psi_inner, psi_boundary, axial_edge,
+ * band_edge, status_threshold (delta) and the status bits' meaning.
+ */
 	class MirrorGeometryWriter
 	{
 		public:

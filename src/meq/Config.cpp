@@ -2939,16 +2939,20 @@ namespace meq
 			if ( outputOptions.mirrorLineCount < 0 || outputOptions.mirrorLineCount == 1 )
 				output.fail( "MirrorLineCount", "must be 0, which derives it, or at least 2: a "
 				             "family of one line has nothing to interpolate between" );
-			if ( outputOptions.mirrorNodeCount < 0 || outputOptions.mirrorNodeCount == 1 )
-				output.fail( "MirrorNodeCount", "must be 0, which derives it, or at least 2: the "
-				             "nodes run from one throat to the other" );
+			if ( outputOptions.mirrorNodeCount != 0
+			     && ( outputOptions.mirrorNodeCount < 3 || outputOptions.mirrorNodeCount % 2 == 0 ) )
+				output.fail( "MirrorNodeCount", "must be 0, which derives it, or odd and at least "
+				             "3: the nodes are Chebyshev-Gauss-Lobatto points on each half of the "
+				             "line, s in [ -1, 0 ] and [ 0, 1 ], sharing the midplane s = 0" );
 			if ( !( outputOptions.mirrorBandEdge > 0.0 && outputOptions.mirrorBandEdge < 0.5 ) )
 				output.fail( "MirrorBandEdge", "must be in ( 0, 1/2 ): the lines span psi_N in "
 				             "[ MirrorBandEdge, 1 - MirrorBandEdge ]" );
-			if ( !( outputOptions.mirrorStatusTolerance >= 0.0 )
-			     || !std::isfinite( outputOptions.mirrorStatusTolerance ) )
-				output.fail( "MirrorStatusTolerance", "must be finite and not negative; 0 derives "
-				             "each line's from its B fit" );
+			if ( !( outputOptions.mirrorStatusTolerance >= 0.0
+			        && outputOptions.mirrorStatusTolerance < 1.0 ) )
+				output.fail( "MirrorStatusTolerance", "must be in [ 0, 1 ): it is delta, and a status "
+				             "bit is set where a ratio of two field strengths along a line is below "
+				             "1 - delta, so 1 or more sets none; 0 reads the bits at each line's B "
+				             "fit's own residual" );
 			if ( sourceOptions.supportIsBox() )
 			{
 				for ( char const *key : { "FluxSurfaceCount", "FluxAngleCount", "FluxInnerCut",

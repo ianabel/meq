@@ -70,8 +70,8 @@ namespace meq
 			}
 		}
 
-		/// The curve of an OpenSurfaceFit at s in [ 0, 1 ], with its s
-		/// derivatives: t = 2 s - 1.
+		/// The curve of an OpenSurfaceFit at sigma in [ 0, 1 ], with its
+		/// sigma derivatives: t = 2 sigma - 1.
 		struct CurvePoint
 		{
 			double r, z, rS, zS, rSS, zSS;
@@ -90,7 +90,7 @@ namespace meq
 			return p;
 		}
 
-		/// Least-squares Chebyshev coefficients of y( s ), s in [ 0, 1 ].
+		/// Least-squares Chebyshev coefficients of y( sigma ), sigma in [ 0, 1 ].
 		std::vector<double> chebyshevFit( std::vector<double> const &s,
 		                                  std::vector<double> const &y, std::size_t modes )
 		{
@@ -137,9 +137,9 @@ namespace meq
 			double seedR = 0.0;
 			double lowR = 0.0;      ///< the clipped point on z = -a
 			double highR = 0.0;     ///< the clipped point on z = +a
-			OpenSurfaceFit fit;     ///< in normalised arc length
-			std::vector<double> s;  ///< the traced points' s, the panels
-			double sMidplane = 0.0;
+			OpenSurfaceFit fit;     ///< in sigma, the normalised arc length
+			std::vector<double> s;  ///< the traced points' sigma, the panels
+			double sMidplane = 0.0; ///< sigma_0, where the fit's Z vanishes
 			double worstResidual = 0.0;
 			double nominalStep = 0.0;
 		};
@@ -451,7 +451,7 @@ namespace meq
 			out.s.front() = 0.0;
 			out.s.back() = 1.0;
 
-			// THE MIDPLANE: Z( s ) = 0, by Newton from the nearest point.
+			// THE MIDPLANE: Z( sigma ) = 0, by Newton from the nearest point.
 			std::size_t nearest = 0;
 			for ( std::size_t i = 1; i < n; ++i )
 				if ( std::abs( z[ i ] ) < std::abs( z[ nearest ] ) )
@@ -507,10 +507,18 @@ namespace meq
 		if ( options.polynomialDegree < 1 )
 			throw std::invalid_argument( "meq::extractMirrorGeometry: the polynomial degree, which "
 			                             "the defaults are derived from, must be at least 1" );
-		if ( options.lines == 1 || options.nodes == 1 || options.quadraturePoints < 0
-		     || options.statusTolerance < 0.0 )
-			throw std::invalid_argument( "meq::extractMirrorGeometry: at least two lines and two "
-			                             "nodes, and no negative count or tolerance" );
+		if ( options.lines == 1 || options.quadraturePoints < 0 )
+			throw std::invalid_argument( "meq::extractMirrorGeometry: at least two lines, and no "
+			                             "negative count" );
+		if ( options.nodes != 0 && ( options.nodes < 3 || options.nodes % 2 == 0 ) )
+			throw std::invalid_argument( "meq::extractMirrorGeometry: " + std::to_string( options.nodes )
+			                             + " nodes asked, and the count is 0, which derives it, "
+			                             "or odd and at least 3: Chebyshev-Gauss-Lobatto points "
+			                             "on each half of the line, sharing s = 0" );
+		if ( !( options.statusTolerance >= 0.0 && options.statusTolerance < 1.0 ) )
+			throw std::invalid_argument( "meq::extractMirrorGeometry: the status threshold delta "
+			                             "must be in [ 0, 1 ): a bit is set where a ratio of two "
+			                             "field strengths is below 1 - delta" );
 		if ( !( psiBoundary != psiInner ) )
 			throw std::invalid_argument( "meq::extractMirrorGeometry: psi_inner equals psi_bnd, so "
 			                             "there is no span to label lines by" );
@@ -554,6 +562,7 @@ namespace meq
 		family.psiBoundary = psiBoundary;
 		family.axialEdge = options.axialEdge;
 		family.bandEdge = alpha;
+		family.statusThreshold = options.statusTolerance;
 		{
 			Traced const inner = traceLine( tracer, psiInner, 0.0, options, slack, quadrature );
 			family.innerVolumeOffset = lineVolume( inner, quadrature );
@@ -561,14 +570,29 @@ namespace meq
 
 		std::size_t nodes = options.nodes;
 		if ( nodes == 0 )
+		{
+			std::size_t modes = 2;
 			for ( Traced const &line : traced )
-				nodes = std::max( nodes, line.fit.modes() );
-		family.s.resize( nodes );
-		for ( std::size_t j = 0; j < nodes; ++j )
-			family.s[ j ] = 0.5*( 1.0 - std::cos( pi*static_cast<double>( j )
-			                                      /static_cast<double>( nodes - 1 ) ) );
-		family.s.front() = 0.0;
-		family.s.back() = 1.0;
+				modes = std::max( modes, line.fit.modes() );
+			nodes = 2*modes - 1;
+		}
+		family.s = mirrorNodes( nodes );
+		std::size_t const midplaneNode = ( nodes - 1 )/2;
+		// sigma at a node s, on a line whose midplane is sigma_0: each half
+		// mapped linearly onto its own part of [ 0, 1 ], the three pinned
+		// points exactly.
+		auto sigmaAt = [ & ]( Traced const &line, std::size_t j )
+		{
+			if ( j == 0 )
+				return 0.0;
+			if ( j == midplaneNode )
+				return line.sMidplane;
+			if ( j + 1 == nodes )
+				return 1.0;
+			double const s = family.s[ j ];
+			return j < midplaneNode ? line.sMidplane*( 1.0 + s )
+			                        : line.sMidplane + s*( 1.0 - line.sMidplane );
+		};
 
 		// PHASE 2: every point B is wanted at, every line at once.
 		mfem::IntegrationRule const &rule = gauss( quadrature );
@@ -599,23 +623,24 @@ namespace meq
 					add( p.r, p.z );
 				}
 			o.nodes = radius.size();
-			for ( double const s : family.s )
+			for ( std::size_t j = 0; j < nodes; ++j )
 			{
-				CurvePoint const p = curveAt( line.fit, s );
+				CurvePoint const p = curveAt( line.fit, sigmaAt( line, j ) );
 				add( p.r, p.z );
 			}
 			o.partial = radius.size();
 			o.nodePanel.resize( nodes );
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
+				double const sigma = sigmaAt( line, j );
 				std::size_t panel = static_cast<std::size_t>(
-					std::upper_bound( line.s.begin(), line.s.end(), family.s[ j ] ) - line.s.begin() );
+					std::upper_bound( line.s.begin(), line.s.end(), sigma ) - line.s.begin() );
 				panel = std::clamp<std::size_t>( panel, 1, line.s.size() - 1 ) - 1;
 				o.nodePanel[ j ] = panel;
 				for ( int q = 0; q < g; ++q )
 				{
 					CurvePoint const p = curveAt( line.fit, line.s[ panel ]
-					                                        + ( family.s[ j ] - line.s[ panel ] )
+					                                        + ( sigma - line.s[ panel ] )
 					                                          *rule.IntPoint( q ).x );
 					add( p.r, p.z );
 				}
@@ -649,7 +674,8 @@ namespace meq
 			out.normalisedFlux = line.psiN;
 			out.rMidplane = line.seedR;
 			out.length = line.fit.length;
-			out.sMidplane = line.sMidplane;
+			out.lengthLower = line.sMidplane*line.fit.length;
+			out.lengthUpper = line.fit.length - out.lengthLower;
 			out.modes = line.fit.modes();
 			out.fitDistance = line.fit.worstDistance;
 			out.worstResidual = line.worstResidual;
@@ -754,25 +780,15 @@ namespace meq
 			out.ratioLower = out.bThroatLower/out.bMidplane;
 			out.ratioUpper = out.bThroatUpper/out.bMidplane;
 
-			// The nodes: R, Z, B, and dR/dV at fixed s.
-			double nR0 = 0.0, nZ0 = 0.0, nRL = 0.0, nZL = 0.0;
-			normal( o.ends + 1, nR0, nZ0 );
-			normal( o.ends + 2, nRL, nZL );
-			CurvePoint const start = curveAt( line.fit, 0.0 );
-			CurvePoint const end = curveAt( line.fit, 1.0 );
-			double const shift0 = nZ0*std::hypot( start.rS, start.zS )/start.zS;
-			double const shiftL = nZL*std::hypot( end.rS, end.zS )/end.zS;
-			double const total = stretchAt.back();
-			out.radius.resize( nodes );
-			out.z.resize( nodes );
-			out.field.resize( nodes );
-			out.dRdV.resize( nodes );
+			// The nodes: R, Z, B, and dR/dV at fixed s. E at every node first,
+			// since the midplane node's is in both halves' slide.
+			std::vector<double> stretchAtNode( nodes, 0.0 );
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
-				double const s = family.s[ j ];
+				double const sigma = sigmaAt( line, j );
 				std::size_t const panel = o.nodePanel[ j ];
 				double e = stretchAt[ panel ];
-				double const width = s - line.s[ panel ];
+				double const width = sigma - line.s[ panel ];
 				for ( int q = 0; q < g; ++q )
 				{
 					std::size_t const at = o.partial + j*static_cast<std::size_t>( g )
@@ -780,12 +796,39 @@ namespace meq
 					e += rule.IntPoint( q ).weight*width
 					     *stretch( at, line.s[ panel ] + width*rule.IntPoint( q ).x );
 				}
+				stretchAtNode[ j ] = e;
+			}
+			// c_e = - N_z/t_z at each pinned point: the throats from B at the
+			// clipped ends, the midplane from B at the rooted crossing, each
+			// with the fit's tangent there.
+			auto pin = [ & ]( std::size_t at, double sigma )
+			{
+				double nR = 0.0, nZ = 0.0;
+				normal( at, nR, nZ );
+				CurvePoint const p = curveAt( line.fit, sigma );
+				return -nZ*std::hypot( p.rS, p.zS )/p.zS;
+			};
+			double const c0 = pin( o.ends + 1, 0.0 );
+			double const cM = pin( o.ends, line.sMidplane );
+			double const cL = pin( o.ends + 2, 1.0 );
+			double const eM = stretchAtNode[ midplaneNode ];
+			double const eL = stretchAt.back();
+			out.radius.resize( nodes );
+			out.z.resize( nodes );
+			out.field.resize( nodes );
+			out.dRdV.resize( nodes );
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				double const s = family.s[ j ];
+				double const e = stretchAtNode[ j ];
 				std::size_t const at = o.nodes + j;
-				CurvePoint const p = curveAt( line.fit, s );
+				CurvePoint const p = curveAt( line.fit, sigmaAt( line, j ) );
 				double const speed = std::hypot( p.rS, p.zS );
 				double nR = 0.0, nZ = 0.0;
 				normal( at, nR, nZ );
-				double const c = s*( shift0 + total - shiftL ) - shift0 - e;
+				double const c = j <= midplaneNode
+					? c0 - e + ( 1.0 + s )*( eM + cM - c0 )
+					: cM - ( e - eM ) + s*( eL - eM + cL - cM );
 				out.radius[ j ] = p.r;
 				out.z[ j ] = p.z;
 				out.field[ j ] = magnitude( at );
@@ -802,14 +845,15 @@ namespace meq
 				residual = std::max( residual, std::abs( smooth[ i ] - fitB[ i ] ) );
 			}
 			out.fieldFitResidual = residual;
-			out.statusTolerance = options.statusTolerance > 0.0 ? options.statusTolerance
-			                                                    : residual/out.bMidplane;
-			double const tolerance = out.statusTolerance*out.bMidplane;
+			// delta_line: the caller's delta, floored at the fit's resolution.
+			out.statusTolerance = std::max( options.statusTolerance, residual/out.bMidplane );
+			double const below = 1.0 - out.statusTolerance;
 			double const atMidplane = chebyshevValue( coefficients, line.sMidplane );
 			double const atLower = chebyshevValue( coefficients, 0.0 );
 			double const atUpper = chebyshevValue( coefficients, 1.0 );
-			double least = std::min( atLower, atUpper );
-			double mostLower = atLower, mostUpper = atUpper;
+			double least = std::min( { atLower, atUpper, atMidplane } );
+			double mostLower = std::max( atLower, atMidplane );
+			double mostUpper = std::max( atUpper, atMidplane );
 			for ( std::size_t i = 0; i < fitS.size(); ++i )
 			{
 				least = std::min( least, smooth[ i ] );
@@ -819,9 +863,9 @@ namespace meq
 					mostUpper = std::max( mostUpper, smooth[ i ] );
 			}
 			out.status = 0;
-			if ( atMidplane - least > tolerance )
+			if ( least < below*atMidplane )
 				out.status |= MirrorMinimumOffMidplane;
-			if ( mostLower - atLower > tolerance || mostUpper - atUpper > tolerance )
+			if ( atLower < below*mostLower || atUpper < below*mostUpper )
 				out.status |= MirrorMaximumOffThroat;
 		}
 		return family;

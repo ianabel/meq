@@ -77,6 +77,8 @@
 
 #include <toml.hpp>
 
+#include "MirrorGeometry.hpp"
+
 namespace meq
 {
 
@@ -2009,15 +2011,17 @@ namespace meq
 		//
 		// MirrorLineCount: lines, evenly spaced in psi_N; 0, the default,
 		// derives it: ( k + 1 ) per element the band spans on the midplane,
-		// plus one. MirrorNodeCount: s nodes per line; 0 derives the largest
-		// mode count of any line's fit. MirrorBandEdge: alpha, the lines
-		// spanning psi_N in [ alpha, 1 - alpha ], MaNTA's band (PYTHON-PLAN.md,
-		// The edge). MirrorStatusTolerance: the status bits' tolerance relative
-		// to B at the midplane; 0 derives each line's from its B fit.
+		// plus one. MirrorNodeCount: s nodes per line, odd, Chebyshev-Gauss-
+		// Lobatto on each half of s in [ -1, 1 ]; 0 derives 2 M - 1, M the
+		// largest mode count of any line's fit. MirrorBandEdge: alpha, the
+		// lines spanning psi_N in [ alpha, 1 - alpha ], MaNTA's band
+		// (PYTHON-PLAN.md, The edge). MirrorStatusTolerance: delta, in
+		// [ 0, 1 ): a status bit is set where its ratio of field strengths is
+		// below 1 - delta, each line's B fit's residual a floor under it.
 		int mirrorLineCount = 0;
 		int mirrorNodeCount = 0;
 		double mirrorBandEdge = 0.05;
-		double mirrorStatusTolerance = 0.0;
+		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.
 		std::string getFluxSurfaceFile() const;

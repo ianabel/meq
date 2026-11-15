@@ -144,6 +144,29 @@ namespace meq
 		return out;
 	}
 
+	std::vector<double> mirrorNodes( std::size_t count )
+	{
+		if ( count < 3 || count % 2 == 0 )
+			throw std::invalid_argument( "meq::mirrorNodes: " + std::to_string( count )
+			                             + " nodes asked, and the count is odd and at least 3: "
+			                             "Chebyshev-Gauss-Lobatto points on [ -1, 0 ] and on "
+			                             "[ 0, 1 ], sharing s = 0" );
+		std::size_t const half = ( count + 1 )/2;
+		double const pi = 3.14159265358979323846;
+		std::vector<double> s( count, 0.0 );
+		for ( std::size_t j = 0; j < half; ++j )
+		{
+			double const u = 0.5*( 1.0 - std::cos( pi*static_cast<double>( j )
+			                                        /static_cast<double>( half - 1 ) ) );
+			s[ half - 1 + j ] = u;
+			s[ half - 1 - j ] = -u;
+		}
+		s.front() = -1.0;
+		s[ half - 1 ] = 0.0;
+		s.back() = 1.0;
+		return s;
+	}
+
 	std::vector<MirrorLineColumn> const &mirrorLineColumns()
 	{
 		using L = MirrorFieldLine const &;
@@ -164,12 +187,14 @@ namespace meq
 			  []( L l ) { return l.vPrime; } },
 			{ "L_parallel", "Arc length of the line between the throats", "m",
 			  []( L l ) { return l.length; } },
+			{ "L_parallel_lower", "Arc length from the lower throat to the midplane, s in [ -1, 0 ]",
+			  "m", []( L l ) { return l.lengthLower; } },
+			{ "L_parallel_upper", "Arc length from the midplane to the upper throat, s in [ 0, 1 ]",
+			  "m", []( L l ) { return l.lengthUpper; } },
 			{ "R_max", "Largest major radius along the line", "m",
 			  []( L l ) { return l.rMax; } },
 			{ "R_min", "Smallest major radius along the line", "m",
 			  []( L l ) { return l.rMin; } },
-			{ "s_midplane", "Normalised arc length where the line crosses z = 0", "1",
-			  []( L l ) { return l.sMidplane; } },
 			{ "B_midplane", "Field strength where the line crosses z = 0", "T",
 			  []( L l ) { return l.bMidplane; } },
 			{ "B_throat_lower", "Field strength at the throat z = -AxialEdge", "T",
@@ -181,7 +206,8 @@ namespace meq
 			{ "mirror_ratio_upper", "B_throat_upper/B_midplane", "1",
 			  []( L l ) { return l.ratioUpper; } },
 			{ "status_tolerance",
-			  "The tolerance the status bits were read at, relative to B_midplane", "1",
+			  "The threshold the status bits were read at, max( delta, field_fit_residual/"
+			  "B_midplane ): a bit is set where its ratio is below 1 - status_tolerance", "1",
 			  []( L l ) { return l.statusTolerance; } },
 			{ "fit_distance",
 			  "Worst distance of the line's fit from the traced points and their Hermite "

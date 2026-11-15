@@ -21141,31 +21141,33 @@ LINES AT k + 1 IN EVERY QUANTITY, AND ITS STATUS CODES ARE THE TRACED FIELD'S.**
 `MirrorGeometry`, `vacuum/theFamilyConvergesOnTheTracedCoilField`: MR-3's
 vacuum mirror (`MirrorMachine.hpp`, the packs meshed, `N = 32`), the throat at
 `|z| = 1.4`, labels at `( 0.1, 0 )` and `( 0.35, 0 )`, five lines on
-`ψ_N ∈ [0.05, 0.95]` at seventeen nodes, against `meq::CoilSet`'s field traced
-by dopri5 at 1e-12 and `dR/dV` by a Richardson central difference across lines.
-RMS over the family, relative:
+`ψ_N ∈ [0.05, 0.95]` at seventeen nodes of `s ∈ [−1, 1]`, nine on each half,
+against `meq::CoilSet`'s field traced by dopri5 at 1e-12, its nodes placed by
+each half's own arc length from the midplane crossing, and `dR/dV` by a
+Richardson central difference across lines. RMS over the family, relative;
+`L_∥` pools the line's length and each half's:
 
 | k, level | `V'` | `L_∥` | `R_max` | `R_min` | ratio | `R, Z` | `B` | `dR/dV` | `V` |
 |---|---|---|---|---|---|---|---|---|---|
-| 1, 0 | 9.08e-04 | 6.09e-06 | 3.78e-04 | 3.40e-04 | 6.21e-03 | 2.75e-04 | 1.55e-02 | 2.86e-03 | 1.06e-04 |
-| 1, 1 | 4.96e-04 | 8.30e-07 | 5.44e-05 | 9.61e-05 | 1.36e-03 | 3.72e-05 | 3.56e-03 | 6.54e-04 | 6.23e-05 |
-| 1, 2 | 7.97e-05 | 2.22e-07 | 4.44e-06 | 1.16e-05 | 3.96e-04 | 6.32e-06 | 8.70e-04 | 1.95e-04 | 1.11e-05 |
-| 1, 3 | 1.82e-05 | 5.47e-08 | 9.07e-08 | 3.38e-06 | 1.27e-04 | 1.80e-06 | 2.07e-04 | 4.81e-05 | 2.35e-06 |
-| rate | 1.88 | 2.27 | 4.01 | 2.22 | 1.87 | 2.42 | 2.08 | 1.96 | 1.83 |
-| 2, 0 | 2.18e-04 | 1.61e-06 | 3.40e-06 | 8.73e-05 | 2.92e-04 | 4.73e-05 | 2.73e-04 | 6.22e-05 | 7.55e-05 |
-| 2, 1 | 1.56e-05 | 4.34e-08 | 2.08e-07 | 1.19e-06 | 5.60e-06 | 1.17e-06 | 4.00e-05 | 3.51e-06 | 2.09e-06 |
-| 2, 2 | 1.58e-06 | 4.45e-09 | 7.79e-09 | 4.62e-08 | 8.11e-07 | 1.34e-07 | 3.93e-06 | 4.09e-07 | 2.19e-07 |
-| rate | 3.55 | 4.25 | 4.39 | 5.44 | 4.25 | 4.23 | 3.06 | 3.63 | 4.21 |
-| 3, 0 | 5.35e-05 | 3.57e-07 | 6.30e-07 | 1.60e-05 | 6.22e-05 | 1.00e-05 | 7.19e-05 | 1.04e-05 | 1.68e-05 |
-| 3, 1 | 2.47e-06 | 1.08e-08 | 1.88e-08 | 5.01e-07 | 1.89e-06 | 3.11e-07 | 4.44e-06 | 3.30e-07 | 5.27e-07 |
-| rate | 4.44 | 5.05 | 5.07 | 5.00 | 5.04 | 5.01 | 4.02 | 4.98 | 5.00 |
+| 1, 0 | 9.08e-04 | 4.70e-06 | 3.78e-04 | 3.40e-04 | 6.21e-03 | 2.70e-04 | 1.42e-02 | 2.91e-03 | 1.06e-04 |
+| 1, 1 | 4.96e-04 | 6.30e-07 | 5.44e-05 | 9.61e-05 | 1.36e-03 | 3.88e-05 | 3.21e-03 | 6.76e-04 | 6.23e-05 |
+| 1, 2 | 7.97e-05 | 1.60e-07 | 4.44e-06 | 1.16e-05 | 3.96e-04 | 5.90e-06 | 8.09e-04 | 1.77e-04 | 1.11e-05 |
+| 1, 3 | 1.82e-05 | 3.88e-08 | 9.07e-08 | 3.38e-06 | 1.27e-04 | 1.63e-06 | 1.95e-04 | 5.51e-05 | 2.35e-06 |
+| rate | 1.88 | 2.31 | 4.01 | 2.22 | 1.87 | 2.46 | 2.06 | 1.91 | 1.83 |
+| 2, 0 | 2.18e-04 | 1.14e-06 | 3.40e-06 | 8.73e-05 | 2.92e-04 | 4.25e-05 | 2.94e-04 | 7.58e-05 | 7.55e-05 |
+| 2, 1 | 1.56e-05 | 3.07e-08 | 2.08e-07 | 1.19e-06 | 5.60e-06 | 1.04e-06 | 3.42e-05 | 2.90e-06 | 2.09e-06 |
+| 2, 2 | 1.58e-06 | 3.16e-09 | 7.79e-09 | 4.62e-08 | 8.11e-07 | 1.22e-07 | 3.66e-06 | 4.49e-07 | 2.19e-07 |
+| rate | 3.55 | 4.25 | 4.39 | 5.44 | 4.25 | 4.22 | 3.16 | 3.70 | 4.21 |
+| 3, 0 | 5.35e-05 | 2.53e-07 | 6.30e-07 | 1.60e-05 | 6.22e-05 | 8.96e-06 | 7.35e-05 | 1.47e-05 | 1.68e-05 |
+| 3, 1 | 2.47e-06 | 7.65e-09 | 1.88e-08 | 5.01e-07 | 1.89e-06 | 2.77e-07 | 4.26e-06 | 4.67e-07 | 5.27e-07 |
+| rate | 4.44 | 5.05 | 5.07 | 5.00 | 5.04 | 5.02 | 4.11 | 4.98 | 5.00 |
 
 Asserted: every rate over the ladder above `k + 1 − 0.3`, and no status code
-differing from the traced field's at any level (none is set: `B` rises to this
-throat on every line). On the coil field itself interpolated at degree 4 on
-`h = 0.02` (`status/aMirrorWhoseThroatIsItsPeakSetsNoBit`) every quantity
-agrees to 1e-13 to 6e-10, so the tracer, the clip and the fits add nothing at
-these errors.
+differing from the traced field's at any level at `δ = 1e-3` (none is set: `B`
+rises to this throat on every line). On the coil field itself interpolated at
+degree 4 on `h = 0.02` (`status/aMirrorWhoseThroatIsItsPeakSetsNoBit`) every
+quantity agrees to 7.8e-14 to 4.1e-10, so the tracer, the clip and the fits add
+nothing at these errors.
 
 **THERE IS NO FLOOR NEAR 3e-8.** `R_min`'s max-norm error read 3.4e-08 at both
 `k = 2`, level 3 and `k = 3`, level 2. At `k = 3`, level 2, one key at a time,
@@ -21203,7 +21205,10 @@ cross at `k = 1` on the vacuum mirror, RMS relative error of `dR/dV`:
 | 2 | 1.95e-04 | 1.95e-04 | 5.13e-05 |
 | 3 | 4.81e-05 | 4.82e-05 | 7.47e-06 |
 
-Rates over the ladder 1.96, 1.96 and 1.98. The worst single node is the
+Rates over the ladder 1.96, 1.96 and 1.98. The table samples `dR/dV` at
+seventeen Chebyshev–Gauss–Lobatto points of the whole line's normalised arc
+length `σ`; on this up–down symmetric mirror `s = 2σ − 1` and `dR/dV` at fixed
+`s` is the same function of `σ`. The worst single node is the
 midplane node, whose `B` is a pointwise reading of `q_h` (2.6e-04 then
 2.1e-04 between levels 2 and 3 in the max norm, 1.37 as a pair), which is why
 the family is compared and asserted in RMS.
@@ -21211,38 +21216,104 @@ the family is compared and asserted in RMS.
 ### M-446
 
 **PY-5: mirror-rotating's FAMILY THROUGH meq::Run CONVERGES UNDER h; ITS
-STATUS BIT 2 IS A KNIFE EDGE AT THIS THROAT.**
+STATUS CODES ARE CLEAR AT EVERY LEVEL.**
 `MirrorGeometry`, `driver/theShippedMirrorsFamilyConvergesUnderHAndK`:
 `examples/mirror-rotating.toml` on meq-run's mesh at `RefinementLevels`
-`L`, five lines, seventeen nodes, RMS relative difference between levels:
+`L`, five lines, seventeen nodes of `s ∈ [−1, 1]`, RMS relative difference
+between levels (`L_lo`, `L_up` each half's length):
 
-| k, levels | `V'` | `L_∥` | `R_max` | `R_min` | ratio low | ratio up | `V` | `B_mid` | `R` | `Z` | `B` | `dR/dV` |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1, 1–2 | 1.35e-04 | 3.71e-07 | 1.35e-05 | 2.26e-05 | 4.33e-04 | 4.37e-04 | 7.77e-06 | 4.25e-04 | 1.17e-05 | 1.79e-07 | 3.99e-05 | 6.99e-05 |
-| 1, 2–3 | 1.18e-05 | 5.00e-08 | 1.63e-06 | 2.59e-06 | 1.15e-04 | 1.14e-04 | 1.22e-06 | 1.15e-04 | 1.46e-06 | 2.65e-08 | 1.46e-05 | 2.04e-05 |
-| rate | 3.52 | 2.89 | 3.05 | 3.12 | 1.92 | 1.94 | 2.67 | 1.89 | 3.00 | 2.75 | 1.45 | 1.78 |
-| 2, 1–2 | 2.26e-05 | 5.99e-08 | 3.61e-06 | 1.33e-06 | 1.53e-04 | 1.55e-04 | 4.37e-06 | 1.48e-04 | 1.51e-06 | 2.44e-08 | 1.56e-05 | 1.87e-05 |
-| 2, 2–3 | 9.13e-07 | 2.75e-09 | 1.38e-07 | 3.78e-08 | 8.04e-06 | 7.75e-06 | 1.63e-07 | 8.12e-06 | 5.33e-08 | 1.05e-09 | 1.94e-06 | 2.48e-06 |
-| rate | 4.63 | 4.45 | 4.71 | 5.14 | 4.25 | 4.32 | 4.75 | 4.19 | 4.82 | 4.54 | 3.01 | 2.91 |
-| 3, 0–1 | 7.19e-05 | 1.39e-07 | 5.91e-06 | 1.28e-06 | 2.44e-04 | 2.55e-04 | 5.53e-06 | 2.47e-04 | 5.92e-06 | 8.97e-08 | 2.87e-05 | 7.51e-05 |
-| 3, 1–2 | 3.25e-06 | 1.21e-08 | 5.84e-07 | 6.84e-07 | 1.16e-05 | 1.25e-05 | 1.33e-06 | 8.62e-06 | 5.14e-07 | 1.31e-08 | 3.31e-06 | 3.01e-06 |
-| rate | 4.47 | 3.52 | 3.34 | 0.91 | 4.40 | 4.35 | 2.05 | 4.84 | 3.53 | 2.78 | 3.12 | 4.70 |
+| k, levels | `V'` | `L_∥` | `L_lo` | `L_up` | `R_max` | `R_min` | ratio low | ratio up | `V` | `B_mid` | `R` | `Z` | `B` | `dR/dV` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1, 1–2 | 1.35e-04 | 3.71e-07 | 4.37e-07 | 3.17e-07 | 1.35e-05 | 2.26e-05 | 4.33e-04 | 4.37e-04 | 7.77e-06 | 4.25e-04 | 1.20e-05 | 1.89e-07 | 7.66e-05 | 9.97e-05 |
+| 1, 2–3 | 1.18e-05 | 5.00e-08 | 5.54e-08 | 4.47e-08 | 1.63e-06 | 2.59e-06 | 1.15e-04 | 1.14e-04 | 1.22e-06 | 1.15e-04 | 1.44e-06 | 2.25e-08 | 1.84e-05 | 2.91e-05 |
+| rate | 3.52 | 2.89 | 2.98 | 2.83 | 3.05 | 3.12 | 1.92 | 1.94 | 2.67 | 1.89 | 3.05 | 3.07 | 2.06 | 1.78 |
+| 2, 1–2 | 2.26e-05 | 5.99e-08 | 5.28e-08 | 6.93e-08 | 3.61e-06 | 1.33e-06 | 1.53e-04 | 1.55e-04 | 4.37e-06 | 1.48e-04 | 1.96e-06 | 2.06e-08 | 2.73e-05 | 4.76e-05 |
+| 2, 2–3 | 9.13e-07 | 2.75e-09 | 2.56e-09 | 2.97e-09 | 1.38e-07 | 3.78e-08 | 8.04e-06 | 7.75e-06 | 1.63e-07 | 8.12e-06 | 7.77e-08 | 9.21e-10 | 2.36e-06 | 2.81e-06 |
+| rate | 4.63 | 4.45 | 4.37 | 4.55 | 4.71 | 5.14 | 4.25 | 4.32 | 4.75 | 4.19 | 4.66 | 4.48 | 3.53 | 4.08 |
+| 3, 0–1 | 7.19e-05 | 1.39e-07 | 1.35e-07 | 1.45e-07 | 5.91e-06 | 1.28e-06 | 2.44e-04 | 2.55e-04 | 5.53e-06 | 2.47e-04 | 6.96e-06 | 7.50e-08 | 6.49e-05 | 1.07e-04 |
+| 3, 1–2 | 3.25e-06 | 1.21e-08 | 1.32e-08 | 1.16e-08 | 5.84e-07 | 6.84e-07 | 1.16e-05 | 1.25e-05 | 1.33e-06 | 8.62e-06 | 5.24e-07 | 1.38e-08 | 4.41e-06 | 5.35e-06 |
+| rate | 4.47 | 3.52 | 3.35 | 3.64 | 3.34 | 0.91 | 4.40 | 4.35 | 2.06 | 4.84 | 3.73 | 2.44 | 3.88 | 4.32 |
 
 The design rate is M-262's `min( k + 1, 3.5 )`, `F` vanishing at the inner
 label at `j = 2`. Asserted at `k = 2`, every column above 2.7. At `k = 1` the
-flux is not asymptotic on this ladder (M-262 reads `ψ_h` at 1.81 there), and
-`B` reads 1.45. At `k = 3` the level 0–1 differences are the coarse mesh's and
-those at levels 1–2 sit under 1e-6, where `R_min` and `V` pass through
-cancellations: printed, not asserted. On the same five lines at `k = 2`, levels 0
-to 3, `B` at the midplane of the line at `ψ_N = 0.5` reads 1.04834685,
-1.04772691, 1.04740700, 1.04742328: the level 0–2 differences are pre-asymptotic,
-and level 2–3's is twenty times smaller.
+flux is not asymptotic on this ladder (M-262 reads `ψ_h` at 1.81 there). At
+`k = 3` the level 0–1 differences are the coarse mesh's and those at levels
+1–2 sit under 1e-6, where `R_min` and `V` pass through cancellations: printed,
+not asserted. On the same five lines at `k = 2`, levels 0 to 3, `B` at the
+midplane of the line at `ψ_N = 0.5` reads 1.04834685, 1.04772691, 1.04740700,
+1.04742328: the level 0–2 differences are pre-asymptotic, and level 2–3's is
+twenty times smaller.
 
-**THE STATUS CODES, BY LEVEL** (lines at `ψ_N` 0.05 to 0.95, bit 2 = 2):
-`k = 1` 20000, 20002, 22002; `k = 2` 20000, 22022, 22222; `k = 3` 20000,
-22022, 22222. The throat `|z| = 1.5` is the packs' centre plane, and `B`'s
-maximum along a line sits just inside it, the far pack's field falling there;
-the bit turns on line by line as the fit's residual, the derived tolerance,
-falls below that margin (from 2e-03 to 7e-06 relative across these levels). The
-definition is met — "the same" within the fit's resolution — and the code is
-resolution-dependent at a throat this close to the peak.
+**THE STATUS CODES ARE 00000 AT EVERY LEVEL AND DEGREE**, asserted equal
+across levels and clear. The throat `|z| = 1.5` is the packs' centre plane,
+and `B`'s maximum along a line sits just inside it. A sweep of `δ` at `k = 2`,
+level 3, on these five lines brackets the margin `1 − B_throat/B_max`: at
+`δ` = 2.5e-05 and 3.2e-05 the codes read 22022 (each line's `δ_l` the `δ`
+asked, except the middle line's fit floor, 1.10e-04, and the fourth's,
+3.66e-05), and at 2.8e-04 and 3.0e-04 they read 00000. So every margin is
+under 2.8e-04, under `δ = 1e-3` by 3.6 times or more, and bit 2 reads clear
+whatever the fit's residual, which runs from 2e-03 to 7e-06 relative across
+these levels and is only a floor under `δ`.
+
+### M-PY5B-1
+
+**PY-5: ON AN UP–DOWN ASYMMETRIC MIRROR, s = 0 IS THE MIDPLANE AND EACH HALF
+IS NORMALISED BY ITS OWN LENGTH; dR/dV AT THAT s NEEDS THE MIDPLANE'S PIN.**
+`MirrorGeometry`, `asymmetric/…`: MR-3's packs with the upper one carrying
+half the lower's current, the throat at `|z| = 1.4`, five lines, seventeen
+nodes. A mirror's line runs nearly along `z`, so its halves part only at
+second order in its slope: `( L_lower − L_upper )/L_∥` is 2.52e-04, 6.47e-04,
+1.04e-03, 1.43e-03, 1.81e-03 at `ψ_N` 0.05 to 0.95.
+
+On the exact field (degree 4, `h = 0.02`), against the traced field with its
+nodes placed by each half's own arc length, RMS relative:
+
+| reference | `V'` | `L_∥` | `R_max` | `R_min` | ratio | `R, Z` | `B` | `dR/dV` | `V` |
+|---|---|---|---|---|---|---|---|---|---|
+| each half's `s` | 2.1e-13 | 4.9e-14 | 5.0e-08 | 8.4e-12 | 5.7e-13 | 5.9e-12 | 5.9e-13 | 2.1e-10 | 4.4e-13 |
+| the whole line's `( s + 1 )/2` | 2.1e-13 | 4.9e-14 | 5.0e-08 | 8.4e-12 | 5.7e-13 | 2.3e-03 | 1.4e-03 | 1.0e-03 | 4.4e-13 |
+
+The node `s = 0` sits at `|Z| ≤ 1e-16` and at the line's rooted crossing to
+every printed digit. **The slide without the midplane's pin** — `dR/dV` at
+fixed whole-line `σ`, `c = σ( E_L + c_L − c_0 ) + c_0 − E`, evaluated at the
+same nodes — reads `dR/dV` 6.4e-04 from the traced field where the pinned
+slide reads 2.1e-10: the case is red on it. Asserted: every quantity under
+1e-6, and the whole-line reference over 1e-4 from the family in `R, Z`, `B`
+and `dR/dV`. Every line reads status 1 at `δ = 1e-3`, as the traced field
+does: the weaker pack moves `B`'s minimum off the midplane,
+`B_min/B_mid` 0.9450 to 0.9514.
+
+The solved vacuum with the same packs (`k = 2`, the meshed route), against the
+traced field:
+
+| level | `V'` | `L_∥` | `R_max` | `R_min` | ratio | `R, Z` | `B` | `dR/dV` | `V` |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 2.21e-04 | 1.43e-06 | 1.19e-05 | 6.49e-05 | 2.82e-04 | 3.82e-05 | 2.78e-04 | 7.20e-05 | 6.42e-05 |
+| 1 | 1.65e-05 | 3.31e-08 | 8.24e-08 | 1.09e-06 | 3.63e-06 | 1.05e-06 | 3.97e-05 | 3.50e-06 | 2.01e-06 |
+| 2 | 1.87e-06 | 4.02e-09 | 1.16e-07 | 1.25e-07 | 1.21e-06 | 1.83e-07 | 4.74e-06 | 5.36e-07 | 3.52e-07 |
+| rate | 3.44 | 4.24 | 3.34 | 4.51 | 3.93 | 3.85 | 2.94 | 3.54 | 3.76 |
+
+Asserted: every rate over the ladder above `k + 1 − 0.3`, and every status
+code the traced field's. `R_max` rises between levels 1 and 2, 8.2e-08 to
+1.2e-07, under 1e-6.
+
+### M-PY5B-2
+
+**PY-5: THE STATUS BITS AT δ = 1e-3, AND THE MARGINS THEY ARE READ AGAINST.**
+`MirrorGeometry`, `status/…` and `options/everyOptionOffItsDefault`, on the
+exact field (degree 4, `h = 0.02`), five lines; the ratios are the traced
+field's:
+
+| case | bit | ratio, over the lines | margin `1 − ratio` | status |
+|---|---|---|---|---|
+| throat at 1.4, inside the packs' peak | — | all 1 | 0 | 0 on every line |
+| throat at 1.8, beyond the peak | 2 | `B_throat/B_max` 0.89519 to 0.89565 | 0.104 to 0.105 | 2 on every line |
+| a third pack at the midplane, 0.6 of the packs' current | 1 | `B_min/B_mid` 0.90120 to 0.95535 | 0.045 to 0.099 | 1 on every line |
+| unequal packs, the upper at 0.5 (M-PY5B-1) | 1 | `B_min/B_mid` 0.94500 to 0.95143 | 0.049 to 0.055 | 1 on every line |
+
+Each built case clears `δ = 1e-3` by 45 times or more. Off the default, on the
+throat at 1.8 (three lines, margins 1.044e-01 to 1.048e-01): `δ` at half the
+least margin sets bit 2 on every line and at one and a half times the largest
+sets none, each line reading `δ` itself, the fit's floor under it; `δ = 0`
+reads the bits at the fit's residual alone, bit 2 on every line; and `δ = 1/2`
+leaves the midplane bump's well unflagged.

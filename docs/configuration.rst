@@ -2039,19 +2039,23 @@ limiter; ``examples/limited-tokamak.toml`` and
        one. Otherwise at least 2. See :ref:`output-mirror-lines`.
    * - ``MirrorNodeCount``
      - ``0``
-     - A box's only: the nodes in normalised arc length :math:`s` on each
-       line, Chebyshev–Gauss–Lobatto points on :math:`[0, 1]`. ``0`` derives
-       it, the largest mode count of any line's fit. Otherwise at least 2.
+     - A box's only: the nodes in :math:`s \in [-1, 1]` on each line,
+       Chebyshev–Gauss–Lobatto points on each half, :math:`[-1, 0]` and
+       :math:`[0, 1]`, sharing the midplane :math:`s = 0`. ``0`` derives it,
+       :math:`2M - 1` for :math:`M` the largest mode count of any line's fit,
+       so that each half carries :math:`M`. Otherwise odd and at least 3.
    * - ``MirrorBandEdge``
      - ``0.05``
      - A box's only: :math:`\alpha`, the lines spanning
        :math:`\psi_N \in [\alpha, 1 - \alpha]`, strictly inside
        :math:`(0, 1/2)`.
    * - ``MirrorStatusTolerance``
-     - ``0``
-     - A box's only: the tolerance, relative to :math:`B` at the midplane, at
-       which each line's status bits are read. ``0`` derives each line's from
-       the worst residual of its fit of :math:`B`.
+     - ``1e-3``
+     - A box's only: :math:`\delta`, in :math:`[0, 1)`. A line's status bit is
+       set where its ratio of field strengths is below :math:`1 - \delta`,
+       with the worst residual of the line's fit of :math:`B`, relative to
+       :math:`B` at the midplane, as a floor under :math:`\delta`; ``0``
+       reads the bits at that floor alone. See :ref:`output-mirror-lines`.
 
 See :doc:`output` for what gets written.
 

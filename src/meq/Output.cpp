@@ -1732,8 +1732,9 @@ namespace meq
 		RecordedDim const nodeDim = group.addDim( mirrorNodeName, nodes );
 
 		RecordedVar sVar = group.addVar( mirrorNodeName, netCDF::ncDouble, nodeDim );
-		sVar.putAtt( "long_name", "Normalised arc length along the line, 0 at the lower "
-		                          "throat: Chebyshev-Gauss-Lobatto points on [ 0, 1 ]" );
+		sVar.putAtt( "long_name", "Arc length along the line, -1 at the lower throat, 0 at the "
+		                          "midplane and 1 at the upper, each half normalised by its "
+		                          "own: Chebyshev-Gauss-Lobatto points on each half" );
 		sVar.putAtt( "units", "1" );
 		sVar.putVar( family.s.data() );
 
@@ -1752,14 +1753,15 @@ namespace meq
 		for ( std::size_t i = 0; i < count; ++i )
 			integers[ i ] = family.lines[ i ].status;
 		RecordedVar statusVar = group.addVar( mirrorStatusName, netCDF::ncInt, lineDim );
-		statusVar.putAtt( "long_name", "Status bits: 1 where B's minimum is not at the "
-		                               "midplane, 2 where its maximum on either half is not "
-		                               "at that half's throat" );
+		statusVar.putAtt( "long_name", "Status bits: 1 where B_min/B_midplane < 1 - "
+		                               "status_tolerance, 2 where on either half "
+		                               "B_throat/B_max < 1 - status_tolerance" );
 		statusVar.putVar( integers.data() );
 		for ( std::size_t i = 0; i < count; ++i )
 			integers[ i ] = static_cast<int>( family.lines[ i ].modes );
 		RecordedVar modesVar = group.addVar( mirrorModesName, netCDF::ncInt, lineDim );
-		modesVar.putAtt( "long_name", "Chebyshev modes of the line's fit in normalised arc length" );
+		modesVar.putAtt( "long_name", "Chebyshev modes of the line's fit in its whole normalised "
+		                              "arc length" );
 		modesVar.putVar( integers.data() );
 
 		std::vector<RecordedDim> const shape{ lineDim, nodeDim };
@@ -1779,6 +1781,7 @@ namespace meq
 		group.putAtt( "psi_boundary", netCDF::ncDouble, family.psiBoundary );
 		group.putAtt( "axial_edge", netCDF::ncDouble, family.axialEdge );
 		group.putAtt( "band_edge", netCDF::ncDouble, family.bandEdge );
+		group.putAtt( "status_threshold", netCDF::ncDouble, family.statusThreshold );
 		group.putAtt( "labels", "Psi psi_n sqrt_psi_n psi R_midplane V" );
 		group.putAtt( "field", "B is the poloidal field, the whole field at g = 0" );
 	}

@@ -24,11 +24,18 @@
  *     mesh-aligned and fixed, so they add no end terms.
  *   * Lines are served on psi_N in [ alpha, 1 - alpha ] only, psi_N = 0 at
  *     the inner label and 1 at psi_bnd.
- *   * Each line is parametrised by its normalised arc length s in [ 0, 1 ],
- *     s = 0 at the lower throat: R( psi, s ), Z( psi, s ), B( psi, s ).
- *   * Per line: L_par, the arc length between the throats; R_max and R_min
- *     along it; B at the midplane z = 0 and at each throat; the mirror ratio,
- *     the throat's B over the midplane's, at each end; and a status code.
+ *   * Each line is parametrised by s in [ -1, 1 ]: -1 at the lower throat,
+ *     0 where the line crosses the midplane z = 0, +1 at the upper throat,
+ *     each half normalised by its own arc length -- s = ( l - l_0 )/l_0 on
+ *     the lower half and ( l - l_0 )/( L_par - l_0 ) on the upper, l the
+ *     arc length from the lower throat and l_0 the midplane's -- so that
+ *     s = 0 is the midplane on every line, symmetric or not: R( psi, s ),
+ *     Z( psi, s ), B( psi, s ).
+ *   * Per line: L_par, the arc length between the throats, and each half's,
+ *     L_lower = l_0 and L_upper = L_par - l_0, which carry s back to arc
+ *     length; R_max and R_min along it; B at the midplane and at each
+ *     throat; the mirror ratio, the throat's B over the midplane's, at each
+ *     end; and a status code.
  *   * Across lines: V( psi ), the volume between the inner label's line and
  *     this one inside the throats, pi times the integral of R^2 dZ along each
  *     line, since the planes contribute nothing; V' = dV/dpsi, which with
@@ -44,17 +51,30 @@
  * THE STATUS CODE
  * ---------------
  *
- * Bit MirrorMinimumOffMidplane: B's minimum along the line is below its value
- * at the midplane by more than the tolerance -- a diamagnetic well, or a
- * field with a bump at z = 0. Bit MirrorMaximumOffThroat: on either half of the
- * line, between the midplane and a throat, B's maximum exceeds that throat's
- * value by more than the tolerance -- the throat sits beyond the coil's peak.
- * Where neither bit is set the mirror ratio at each end is B_max/B_min on that
- * half. Both are read off a Chebyshev fit of B( s ), at the line's own mode
- * count, rather than off the raw samples, whose element-face jumps would read
- * as extrema; and the tolerance, relative to B at the midplane, is by default
- * that fit's own worst residual at its samples -- the resolution below which
- * "the same" cannot be told apart -- or the caller's.
+ * Each bit claims that a ratio of two field strengths along the line is
+ * below one, and claims it only below 1 - delta, delta a threshold
+ * (MirrorGeometryOptions::statusTolerance, by default
+ * mirrorStatusThresholdDefault) with the fit's resolution as a floor under it:
+ * the line reads its bits at delta_line = max( delta, r/B_midplane ), r the
+ * worst residual of B's fit.
+ *
+ * Bit MirrorMinimumOffMidplane: B_min/B_midplane < 1 - delta_line, B_min the
+ * least B along the line -- a diamagnetic well, or a field with a bump at
+ * z = 0. Bit MirrorMaximumOffThroat: on either half, between the midplane and
+ * a throat, B_throat/B_max < 1 - delta_line, B_max that half's greatest B --
+ * the throat sits beyond the coil's peak. Where neither bit is set the
+ * mirror ratio at each end is B_max/B_min on that half to within delta_line.
+ * Both are read off a Chebyshev fit of B along the line at the line's own
+ * mode count, rather than off the raw samples, whose element-face jumps
+ * would read as extrema.
+ *
+ * WHY A THRESHOLD AND NOT THE FIT'S RESIDUAL ALONE: a throat at a coil's
+ * centre plane has B's peak a short way inside it, B_throat/B_max within a
+ * few 1e-4 of one, and a tolerance that falls with the fit's residual under
+ * refinement falls through that margin, so the code would turn on line by
+ * line as the mesh refines (MEASUREMENTS.md M-446). Bit 1 reads the same way
+ * for the same reason: a minimum displaced a little from the midplane, as an
+ * up-down asymmetric field makes it, is the same knife edge.
  */
 
 #include <cstddef>
@@ -64,6 +84,10 @@
 
 namespace meq
 {
+	/// delta, the status bits' threshold on a ratio's distance from one, by
+	/// default (the user's, PYTHON-PLAN.md PY-5).
+	inline constexpr double mirrorStatusThresholdDefault = 1.0e-3;
+
 	/// The status bits of a mirror field line. See the file comment.
 	enum MirrorLineStatus : int
 	{
@@ -101,18 +125,21 @@ namespace meq
 		double vPrime = 0.0;
 
 		double length = 0.0;       ///< L_par, m
+		double lengthLower = 0.0;  ///< the lower half's, s in [ -1, 0 ], m
+		double lengthUpper = 0.0;  ///< the upper half's, s in [ 0, 1 ], m
 		double rMax = 0.0;
 		double rMin = 0.0;
-		double sMidplane = 0.0;    ///< s where the line crosses z = 0
 
 		double bMidplane = 0.0;
-		double bThroatLower = 0.0; ///< at z = -AxialEdge, s = 0
+		double bThroatLower = 0.0; ///< at z = -AxialEdge, s = -1
 		double bThroatUpper = 0.0; ///< at z = +AxialEdge, s = 1
 		double ratioLower = 0.0;   ///< bThroatLower/bMidplane
 		double ratioUpper = 0.0;   ///< bThroatUpper/bMidplane
 
 		int status = 0;            ///< MirrorLineStatus bits
-		double statusTolerance = 0.0;  ///< the one the bits were read at, relative to bMidplane
+		/// delta_line, the threshold the bits were read at: max( delta,
+		/// fieldFitResidual/bMidplane ).
+		double statusTolerance = 0.0;
 
 		/// Provenance: the Chebyshev modes of the line's fit, its worst
 		/// distance from the traced points (m), the worst | psi - level | of
@@ -160,6 +187,14 @@ namespace meq
 	};
 	std::vector<MirrorNodeColumn> const &mirrorNodeColumns();
 
+	/**
+	 * THE s NODES: @a count of them, odd and at least 3, Chebyshev-Gauss-
+	 * Lobatto points on each half, [ -1, 0 ] and [ 0, 1 ], ( count + 1 )/2 on
+	 * each, sharing s = 0; -1, 0 and 1 exactly.
+	 * @throws std::invalid_argument for an even count or one below 3.
+	 */
+	std::vector<double> mirrorNodes( std::size_t count );
+
 	/// The integer columns' names, and the group's.
 	inline constexpr char const *mirrorGroupName = "mirror";
 	inline constexpr char const *mirrorStatusName = "status";
@@ -176,12 +211,12 @@ namespace meq
 		double psiBoundary = 0.0;
 		double axialEdge = 0.0;
 		double bandEdge = 0.0;     ///< alpha
+		double statusThreshold = 0.0;  ///< delta
 
 		/// The inner label's own line: where V is measured from.
 		double innerVolumeOffset = 0.0;
 
-		/// s at the nodes, ascending in [ 0, 1 ]: Chebyshev-Gauss-Lobatto
-		/// points mapped there.
+		/// s at the nodes, ascending in [ -1, 1 ]: mirrorNodes().
 		std::vector<double> s;
 
 		std::vector<MirrorFieldLine> lines;
