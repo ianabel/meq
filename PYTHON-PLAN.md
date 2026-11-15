@@ -502,7 +502,9 @@ crossing; `ContourTracer::traceOpen()` traces it under an axial window at the
 throats (`setAxialWindow()`), each end is clipped onto its plane by Newton on
 the level set, and `meq::fitOpenSurface()` fits it twice, against the trace's
 Hermite arc length and then against that fit's own, so that the parameter is
-the curve's normalised arc length to the fit's accuracy. The mode count is the
+the curve's normalised arc length `σ` to the fit's accuracy; the midplane is
+`σ_0`, where the fit's `Z` vanishes, and `s` is `σ` mapped linearly on each
+half, so `L_∥,lower = σ_0 L_∥`. The mode count is the
 doubling ladder's rung after which the fit's worst distance — at the traced
 points and at the trace's Hermite midpoints, which an oscillating fit misses —
 stops halving. Every integral is panelled on the trace's segments, `k + 2`
@@ -521,54 +523,49 @@ the poloidal field, the field only at `g = 0`.
 
 * **The vacuum mirror against the coil field's own lines**, traced by
   dopri5: every quantity at `k + 1` over the ladder at `k = 1, 2, 3` (1.83 to
-  4.0, 3.06 to 5.44, 4.02 to 5.07), every status code the traced field's
+  4.01, 3.16 to 5.44, 4.11 to 5.07), every status code the traced field's
   (→ **[M-444](MEASUREMENTS.md#m-444)**). On the coil field itself the
-  extraction adds nothing above 6e-10.
+  extraction adds nothing above 4.1e-10.
 * **`V′` against a central difference of `V( ψ )`**: 5.4e-05, 2.4e-07, 3.0e-08
   at `k = 2` over levels 0 to 2 (M-444).
 * **`dR/dV` at `k + 1`**, its error at `k = 1` `B`'s
   (→ **[M-445](MEASUREMENTS.md#m-445)**).
+* **An up–down asymmetric mirror**, the upper pack at half the lower's
+  current: on the exact field every quantity within 5e-08 of the traced
+  field's at each half's own normalisation, `dR/dV` within 2.1e-10, where the
+  whole line's normalisation is 1e-3 away and the slide without the midplane's
+  pin 6.4e-4; solved, every quantity at `k + 1` at `k = 2` (2.94 to 4.51)
+  (→ **[M-PY5B-1](MEASUREMENTS.md#m-py5b-1)**).
 * **mirror-rotating through `meq::Run`**: at `k = 2`, levels 1 to 3, every
-  quantity at or above M-262's design `min( k + 1, 3.5 )` (2.91 to 5.14); at
-  `k = 1` the flux is not asymptotic there and `B` reads 1.45; at `k = 3` the
-  differences are under 1e-6 from level 1 and are printed. Its status bit 2
-  turns on line by line as the levels refine: the throat is the packs' centre
-  plane, `B`'s peak just inside it, and the derived tolerance falls through
-  that margin
+  quantity at or above M-262's design `min( k + 1, 3.5 )` (3.53 to 5.14); at
+  `k = 1` the flux is not asymptotic there; at `k = 3` the differences are
+  under 1e-6 from level 1 and are printed. Its status codes are clear on every
+  line at every level and degree, asserted equal across levels: `B`'s peak
+  sits 0.3% of the line inside each throat, and a sweep of `δ` puts every
+  margin `1 − B_throat/B_max` under 2.8e-4, under `δ` by 3.6 times or more
   (→ **[M-446](MEASUREMENTS.md#m-446)**).
-* **The status bits**, on the coil field interpolated: none with the throat
-  inside the packs' peak, bit 2 on every line with it at 1.8, bit 1 on every
-  line with a third pack at the midplane carrying 0.6 of the packs' current.
+* **The status bits at `δ = 1e-3`**, on the coil field interpolated: none
+  with the throat inside the packs' peak; bit 2 on every line with it at 1.8,
+  margin `1 − B_throat/B_max` 0.104; bit 1 on every line with a third pack at
+  the midplane carrying 0.6 of the packs' current, margin
+  `1 − B_min/B_mid` 0.045 to 0.099. `δ` at half and one and a half times the
+  throat-at-1.8 margin sets and clears bit 2
+  (→ **[M-PY5B-2](MEASUREMENTS.md#m-py5b-2)**).
 * **The `.nc` and Python agree to the bit**: `eq.surfaces()` is the file its
   `write()` writes, the group included, and `eq.surfaces( x, label )` at the
-  family's own labels is its columns in each of the six labels. `α`, the line
-  count and the node count, and in `MirrorGeometry` every option including the
-  modes, the quadrature and the tolerance, are tested off their defaults.
-
-**PY-5's follow-up, decided (the user, 2026-11-13) and not built:**
-
-* **`s ∈ [−1, 1]`: −1 at the lower throat, 0 at the midplane, +1 at the upper
-  throat.** Each half is normalised by its own arc length, so `s = 0` is the
-  midplane crossing on every line, symmetric or not. On an up–down symmetric
-  line this is exactly `2s − 1` of today's `s`. `s_midplane` is then always 0
-  and leaves the group. The nodes stay Chebyshev–Gauss–Lobatto, now on each
-  half.
-* **Bit 2 reads a threshold, not the fit's residual.** It is set on a half
-  only when `B_throat/B_max < 1 − δ` there, with `δ` a parameter, default
-  1e-3, and the fit's residual a floor under it so that no bit is claimed
-  below the fit's resolution. On `mirror-rotating` as shipped
-  (19 lines, `k = 2`), `B_throat/B_max` is 0.99971 to 0.99997 on every line,
-  the peak 0.3% of the line inside each throat. Today's derived tolerance,
-  1.7e-4 to 1.7e-2 there, falls through that margin under refinement, which
-  is M-446's knife edge; `δ = 1e-3` clears it by three times or more. **To
-  check before adopting it**: the two built cases still set their bits at
-  `δ` (throat at 1.8, bit 2; a third pack at the midplane, bit 1), and the
-  margin there is reported.
+  family's own labels is its columns in each of the six labels. `α`, `δ`, the
+  line count and the node count, and in `MirrorGeometry` every option
+  including the modes and the quadrature, are tested off their defaults.
 
 **Open, the user's decision**: `MirrorGeometry` is red in single. The tracer
-places positions near 5e-6 relative there even on the exact field, and
-`dR/dV` near 2.7e-5, so the vacuum `k = 1` rates and the `V′` gap miss. A
-floor, scaled as `ε ψ_scale/|∇ψ|`, is proposed and not approved.
+places positions near 5.6e-6 relative there even on the exact field, and
+`dR/dV` at 2.0e-5 (2.4e-5 on the asymmetric mirror, `R_min` 1.2e-5 there),
+against the 64ε = 7.6e-6 the exact-field cases allow; the vacuum `k = 1` rates
+for `L_∥`, `R, Z` and `V` read 1.37, 1.62 and 1.66 against 2, and the `V′`
+gap 2.5e-5 at level 2. The asymmetric case's halves, 2.5e-4 and 6.5e-4 of the
+line apart on its first two lines, are also short of a hundred times that
+allowance there. A floor, scaled as `ε ψ_scale/|∇ψ|`, is proposed and not
+approved.
 
 **PY-6: two codes in one process, then the loop.** Two hazards, read off
 `ldd`:

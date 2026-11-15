@@ -225,8 +225,9 @@ whose live cut-rule solve reaches another equilibrium in single, `ψ_ax`
 2.6% from freegs4e's (→ **[M-440](MEASUREMENTS.md#m-440)**, `TODO`, *The
 bordered cut rule*), and `MirrorGeometry`, whose open-line tracer floors
 positions near 5e-6 relative in single even on the exact field, so the vacuum
-`k = 1` rates and the `V′` gap miss with no floor approved
-(→ **[M-444](MEASUREMENTS.md#m-444)**, the user's decision).
+`k = 1` rates, the `V′` gap and both exact-field cases, symmetric and
+asymmetric, miss with no floor approved
+(→ **[M-444](MEASUREMENTS.md#m-444)**, `PYTHON-PLAN.md` PY-5, the user's decision).
 `SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
 it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
 the evaluation's own floor: the map's q is 1.5e-6 from double's.
