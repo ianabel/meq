@@ -21255,7 +21255,7 @@ under 2.8e-04, under `δ = 1e-3` by 3.6 times or more, and bit 2 reads clear
 whatever the fit's residual, which runs from 2e-03 to 7e-06 relative across
 these levels and is only a floor under `δ`.
 
-### M-PY5B-1
+### M-447
 
 **PY-5: ON AN UP–DOWN ASYMMETRIC MIRROR, s = 0 IS THE MIDPLANE AND EACH HALF
 IS NORMALISED BY ITS OWN LENGTH; dR/dV AT THAT s NEEDS THE MIDPLANE'S PIN.**
@@ -21297,7 +21297,7 @@ Asserted: every rate over the ladder above `k + 1 − 0.3`, and every status
 code the traced field's. `R_max` rises between levels 1 and 2, 8.2e-08 to
 1.2e-07, under 1e-6.
 
-### M-PY5B-2
+### M-448
 
 **PY-5: THE STATUS BITS AT δ = 1e-3, AND THE MARGINS THEY ARE READ AGAINST.**
 `MirrorGeometry`, `status/…` and `options/everyOptionOffItsDefault`, on the
@@ -21309,7 +21309,7 @@ field's:
 | throat at 1.4, inside the packs' peak | — | all 1 | 0 | 0 on every line |
 | throat at 1.8, beyond the peak | 2 | `B_throat/B_max` 0.89519 to 0.89565 | 0.104 to 0.105 | 2 on every line |
 | a third pack at the midplane, 0.6 of the packs' current | 1 | `B_min/B_mid` 0.90120 to 0.95535 | 0.045 to 0.099 | 1 on every line |
-| unequal packs, the upper at 0.5 (M-PY5B-1) | 1 | `B_min/B_mid` 0.94500 to 0.95143 | 0.049 to 0.055 | 1 on every line |
+| unequal packs, the upper at 0.5 (M-447) | 1 | `B_min/B_mid` 0.94500 to 0.95143 | 0.049 to 0.055 | 1 on every line |
 
 Each built case clears `δ = 1e-3` by 45 times or more. Off the default, on the
 throat at 1.8 (three lines, margins 1.044e-01 to 1.048e-01): `δ` at half the

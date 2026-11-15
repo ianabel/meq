@@ -535,7 +535,7 @@ the poloidal field, the field only at `g = 0`.
   field's at each half's own normalisation, `dR/dV` within 2.1e-10, where the
   whole line's normalisation is 1e-3 away and the slide without the midplane's
   pin 6.4e-4; solved, every quantity at `k + 1` at `k = 2` (2.94 to 4.51)
-  (→ **[M-PY5B-1](MEASUREMENTS.md#m-py5b-1)**).
+  (→ **[M-447](MEASUREMENTS.md#m-447)**).
 * **mirror-rotating through `meq::Run`**: at `k = 2`, levels 1 to 3, every
   quantity at or above M-262's design `min( k + 1, 3.5 )` (3.53 to 5.14); at
   `k = 1` the flux is not asymptotic there; at `k = 3` the differences are
@@ -550,7 +550,7 @@ the poloidal field, the field only at `g = 0`.
   the midplane carrying 0.6 of the packs' current, margin
   `1 − B_min/B_mid` 0.045 to 0.099. `δ` at half and one and a half times the
   throat-at-1.8 margin sets and clears bit 2
-  (→ **[M-PY5B-2](MEASUREMENTS.md#m-py5b-2)**).
+  (→ **[M-448](MEASUREMENTS.md#m-448)**).
 * **The `.nc` and Python agree to the bit**: `eq.surfaces()` is the file its
   `write()` writes, the group included, and `eq.surfaces( x, label )` at the
   family's own labels is its columns in each of the six labels. `α`, `δ`, the
