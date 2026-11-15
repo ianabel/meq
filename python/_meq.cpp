@@ -729,7 +729,9 @@ PYBIND11_MODULE( _meq, m )
 		      "for a mirror `label` names the abscissa -- 'sqrt_psi_n' (the "
 		      "default), 'Psi', 'psi_n', 'psi', 'R_midplane' or 'V' -- and every "
 		      "per-line column comes back shaped as rho, and R, Z, B and dR_dV "
-		      "shaped rho's shape + (s,), at the nodes 's'. A label outside the "
+		      "shaped rho's shape + (s,), at the nodes 's' -- -1 at the lower "
+		      "throat, 0 at the midplane, 1 at the upper, each half normalised by "
+		      "its own arc length. A label outside the "
 		      "family is refused, not extrapolated." )
 		.def( "at", []( Equilibrium &self, py::array_t<double, py::array::c_style | py::array::forcecast> radius,
 		                py::array_t<double, py::array::c_style | py::array::forcecast> z )

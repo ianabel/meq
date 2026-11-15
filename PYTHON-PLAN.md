@@ -463,24 +463,37 @@ binary and the module cannot disagree.
   label: `[output] MirrorBandEdge` is `α`, default 0.05, and
   `MirrorLineCount` the count, derived by default as `k + 1` lines per
   element the band spans on the midplane, plus one.
-* **Every line is parametrised by its normalised arc length `s ∈ [0, 1]`**,
-  `s = 0` at the lower throat: `R( ψ, s )`, `Z( ψ, s )` and `B( ψ, s )` at
-  Chebyshev–Gauss–Lobatto nodes, `MirrorNodeCount` of them, derived by default
-  as the largest mode count of any line's fit (MEQ's choice).
-* **Per line**: `L_∥`; `R_max` and `R_min`; `B` at the midplane and at each
-  throat; **the mirror ratio, the throat's `B` over the midplane's**, at each
-  end; and a status code. Bit 1: `B`'s minimum is below its midplane value.
-  Bit 2: on a half of the line, `B`'s maximum exceeds that half's throat value
-  — the per-half reading is MEQ's, so that with neither bit set each ratio is
-  `B_max/B_min` on its half. Both are read off a Chebyshev fit of `B( s )` at
-  the line's mode count, at a tolerance relative to `B` at the midplane that
-  is by default that fit's own worst residual (`MirrorStatusTolerance`).
+* **Every line is parametrised by `s ∈ [−1, 1]`**: −1 at the lower throat, 0
+  at the midplane crossing, +1 at the upper throat, **each half normalised by
+  its own arc length**, so that `s = 0` is the midplane on every line,
+  symmetric or not; on an up–down symmetric line `s` is `2l/L_∥ − 1`.
+  `R( ψ, s )`, `Z( ψ, s )` and `B( ψ, s )` at Chebyshev–Gauss–Lobatto nodes
+  on each half, sharing `s = 0`: `MirrorNodeCount` of them, odd, derived by
+  default as `2M − 1` for `M` the largest mode count of any line's fit, so
+  that each half's `M` nodes determine the fit there (MEQ's choice).
+* **Per line**: `L_∥`, and each half's, `L_∥,lower` and `L_∥,upper` — `dl/ds`
+  on that half, which carries `s` back to arc length (MEQ's addition); `R_max`
+  and `R_min`; `B` at the midplane and at each throat; **the mirror ratio, the
+  throat's `B` over the midplane's**, at each end; and a status code. **Each
+  bit reads a threshold `δ`** (`MirrorStatusTolerance`, default 1e-3, in
+  `[0, 1)`), with the residual of the line's Chebyshev fit of `B` relative to
+  `B` at the midplane as a floor under it, so that no bit is claimed below the
+  fit's resolution: `δ_l = max( δ, residual/B_mid )`. Bit 1:
+  `B_min/B_mid < 1 − δ_l`. Bit 2: on a half of the line,
+  `B_throat/B_max < 1 − δ_l` — the per-half reading is MEQ's, so that with
+  neither bit set each ratio is `B_max/B_min` on its half to within `δ_l`.
+  Bit 1 takes the threshold too, MEQ's choice for the same reason as bit 2's:
+  a minimum displaced a little off the midplane is the same knife edge as a
+  peak a little inside the throat.
 * **Across lines**: `V( ψ )` is `π ∫ R² dZ` along the line less the same for
   the inner label's; `V′ = dV/dψ = sign( ψ_bnd − ψ_inner ) 2π ∫ dl/B`; `ψ( V )`
   is `V` served as a label; `dR/dV` at fixed `s` is
   `( ∇ψ/|∇ψ|² + c( s ) t )_R / V′`, the normal displacement plus the slide
   along the line that holds `s`, from the arc length's stretch under it and
-  each end's return to its plane (`MirrorExtraction.hpp`).
+  the pins that hold three points to their planes — each throat to its own,
+  and `s = 0` to `z = 0` — so that each half holds its own normalised length
+  (`MirrorExtraction.hpp`). On an up–down symmetric line the midplane's pin
+  and slide vanish.
 * **The labels**: `Psi`, `psi_n`, `sqrt_psi_n`, `psi`, `R_midplane` and `V`.
 
 **The build** (`meq::extractMirrorGeometry()`, `src/meq/MirrorExtraction.cpp`):

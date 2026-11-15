@@ -345,14 +345,17 @@ def mirror_tables(**output):
 
 
 def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
-    """mirror-rotating with FluxSurfaces, alpha and the line and node counts
-    off their defaults: surfaces() before any write() is the _surfaces.nc
-    write() then writes, its group 'mirror' included, to the bit; the lines
-    span [alpha, 1 - alpha] at the counts asked."""
+    """mirror-rotating with FluxSurfaces, alpha, the line and node counts and
+    the status threshold off their defaults: surfaces() before any write() is
+    the _surfaces.nc write() then writes, its group 'mirror' included, to the
+    bit; the lines span [alpha, 1 - alpha] at the counts asked, s runs -1, 0, 1
+    at the throats and the midplane, and every line's bits are read at delta
+    or above."""
     here = where("surfaces/mirror-file")
     with_mesh(mirror_mesh, here)
     eq = meq.Equilibrium.from_dict(mirror_tables(MirrorLineCount=7, MirrorNodeCount=9,
-                                                 MirrorBandEdge=0.1),
+                                                 MirrorBandEdge=0.1,
+                                                 MirrorStatusTolerance=0.01),
                                    base_dir=str(EXAMPLES), mesh_ready=True)
     eq.solve()
     memory = eq.surfaces()
@@ -366,12 +369,22 @@ def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
     psi_n = mirror["variables"]["psi_n"]["values"]
     assert psi_n[0] == 0.1 and abs(psi_n[-1] - 0.9) < 1e-15
     assert mirror["attributes"]["band_edge"] == 0.1
+    assert mirror["attributes"]["status_threshold"] == 0.01
+    assert numpy.all(mirror["variables"]["status_tolerance"]["values"] >= 0.01)
+    s = mirror["variables"]["s"]["values"]
+    assert s[0] == -1.0 and s[4] == 0.0 and s[-1] == 1.0
+    assert numpy.all(numpy.diff(s) > 0)
+    assert numpy.all(numpy.abs(mirror["variables"]["Z"]["values"][:, 4]) < 1e-12)
+    variables = mirror["variables"]
+    halves = variables["L_parallel_lower"]["values"] + variables["L_parallel_upper"]["values"]
+    assert numpy.allclose(halves, variables["L_parallel"]["values"], rtol=1e-14, atol=0)
     assert numpy.all(numpy.diff(mirror["variables"]["V"]["values"]) > 0)
 
 
 def test_the_mirror_defaults_are_derived(where, mirror_mesh):
     """With no Mirror* key: alpha 0.05, the line count ( k + 1 ) per element
-    the band spans plus one, the node count the largest fit's modes."""
+    the band spans plus one, the node count 2 M - 1 for M the largest fit's
+    modes, and delta 1e-3."""
     here = where("surfaces/mirror-defaults")
     with_mesh(mirror_mesh, here)
     eq = meq.Equilibrium.from_dict(mirror_tables(), base_dir=str(EXAMPLES), mesh_ready=True)
@@ -381,7 +394,9 @@ def test_the_mirror_defaults_are_derived(where, mirror_mesh):
     assert variables["psi_n"]["values"][0] == 0.05
     lines = mirror["dimensions"]["line"]
     assert lines > 2 and (lines - 1) % 3 == 0, f"{lines} lines at k = 2"
-    assert mirror["dimensions"]["s"] == max(variables["modes"]["values"])
+    assert mirror["dimensions"]["s"] == 2 * max(variables["modes"]["values"]) - 1
+    assert mirror["attributes"]["status_threshold"] == 1e-3
+    assert numpy.all(variables["status_tolerance"]["values"] >= 1e-3)
 
 
 def test_a_mirrors_lines_at_labels_are_the_familys(where, mirror_mesh):

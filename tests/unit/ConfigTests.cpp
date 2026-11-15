@@ -2910,8 +2910,9 @@ BOOST_AUTO_TEST_CASE( the_flux_surface_output_is_off_by_default_and_its_cut_is_v
 
 /// [output] MirrorLineCount, MirrorNodeCount, MirrorBandEdge and
 /// MirrorStatusTolerance: a mirror's open field lines (PYTHON-PLAN.md, PY-5).
-/// Their defaults derive (0) or are MaNTA's band (0.05); each is validated
-/// whether or not the file is written, and each is refused off a box.
+/// Their defaults derive (0), are MaNTA's band (0.05) or the user's delta
+/// (1e-3); each is validated whether or not the file is written, and each is
+/// refused off a box.
 BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 {
 	auto const refuses = []( std::string const & text, std::string const & key )
@@ -2924,7 +2925,8 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	BOOST_TEST( plain.getOutput().mirrorLineCount == 0 );
 	BOOST_TEST( plain.getOutput().mirrorNodeCount == 0 );
 	BOOST_TEST( plain.getOutput().mirrorBandEdge == 0.05 );
-	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == 0.0 );
+	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == 1.0e-3 );
+	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == meq::mirrorStatusThresholdDefault );
 
 	for ( char const * key : { "MirrorLineCount = 7", "MirrorNodeCount = 9",
 	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4" } )
@@ -4665,10 +4667,16 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		  "MirrorNodeCount = 9\nMirrorBandEdge = 0.1\nMirrorStatusTolerance = 1.0e-4\n", "" },
 		{ "MirrorLineCount = 1", "\n[output]\nMirrorLineCount = 1\n", "output.MirrorLineCount" },
 		{ "MirrorNodeCount = -1", "\n[output]\nMirrorNodeCount = -1\n", "output.MirrorNodeCount" },
+		{ "MirrorNodeCount = 1", "\n[output]\nMirrorNodeCount = 1\n", "output.MirrorNodeCount" },
+		{ "MirrorNodeCount = 8", "\n[output]\nMirrorNodeCount = 8\n", "output.MirrorNodeCount" },
+		{ "MirrorNodeCount = 3", "\n[output]\nMirrorNodeCount = 3\n", "" },
 		{ "MirrorBandEdge = 0.5", "\n[output]\nMirrorBandEdge = 0.5\n", "output.MirrorBandEdge" },
 		{ "MirrorBandEdge = 0", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
 		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",
 		  "output.MirrorStatusTolerance" },
+		{ "MirrorStatusTolerance = 1", "\n[output]\nMirrorStatusTolerance = 1.0\n",
+		  "output.MirrorStatusTolerance" },
+		{ "MirrorStatusTolerance = 0", "\n[output]\nMirrorStatusTolerance = 0.0\n", "" },
 		{ "UpDownSymmetry", "\n[solver]\nUpDownSymmetry = true\n", "solver.UpDownSymmetry" },
 		{ "TopologyRetry", "\n[solver]\nTopologyRetry = 1\n", "solver.TopologyRetry" },
 		{ "BorderRegularisation", "\n[solver]\nBorderRegularisation = 1.0e-3\n",

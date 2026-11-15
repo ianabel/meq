@@ -23,17 +23,32 @@
  * eq.at() uses, and that field is discontinuous across element faces, so a
  * global rule would integrate its jumps as though they were the function.
  *
+ * THE PARAMETER. The fit's own parameter is sigma, the whole line's
+ * normalised arc length in [ 0, 1 ]; the midplane is sigma_0, where the
+ * fit's Z vanishes; and s is sigma mapped linearly on each half,
+ * sigma = sigma_0 ( 1 + s ) for s <= 0 and sigma_0 + s ( 1 - sigma_0 ) for
+ * s >= 0, so that each half is normalised by its own arc length.
+ *
  * dR/dV AT FIXED s is the line's normal displacement per unit psi,
- * grad psi/| grad psi |^2, plus the slide along it that keeps s fixed: the
- * stretch of arc length under that displacement, - N . kappa integrated along
- * the line, and the shift of each end along its line back onto its plane.
- * With N = grad psi/| grad psi |^2, t the unit tangent and E( sigma ) the
- * integral of - N . kappa,
+ * N = grad psi/| grad psi |^2, plus the slide along it that keeps s fixed.
+ * Under a displacement N + c t, t the unit tangent towards the upper throat
+ * and c an arc length per unit psi, the arc length from the lower throat
+ * moves by E( l ) + c( l ) - c( 0 ), E( l ) the integral of - N . kappa
+ * along the line -- the stretch of arc length under the normal displacement.
+ * THREE POINTS ARE PINNED TO THEIR PLANES, not two: each throat to its
+ * |z| = AxialEdge, and the point s = 0 to z = 0, since s = 0 is the midplane
+ * on every line. Each pin is N_z + c t_z = 0, so with
+ * c_e = - N_z/t_z at the lower throat, the midplane and the upper throat
+ * (e = 0, m, L), and E_m = E( l_0 ), E_L = E( L ),
  *
- *     dx/dpsi |_s = N + c( s ) t,
- *     c( s ) = s [ N_z/t_z |_0 + E( L ) - N_z/t_z |_L ] - N_z/t_z |_0 - E( s L ),
+ *     s <= 0:  c = c_0 - E( l ) + ( 1 + s )( E_m + c_m - c_0 ),
+ *     s >= 0:  c = c_m - ( E( l ) - E_m ) + s ( E_L - E_m + c_L - c_m ),
  *
- * and dR/dV = ( dR/dpsi |_s )/V'.
+ * each half's length then moving by its own end terms and s holding its
+ * ratio on that half. dR/dV = ( N_R + c t_R )/V'. On an up-down symmetric
+ * line c_m and the slide at the midplane vanish and this is the whole-line
+ * normalisation's; on any other line the midplane pin is what keeps s = 0
+ * on z = 0 as psi moves.
  */
 
 #include <cstddef>
@@ -76,9 +91,11 @@ namespace meq
 		/// the discretisation does.
 		std::size_t lines = 0;
 
-		/// s nodes per line, Chebyshev-Gauss-Lobatto points on [ 0, 1 ].
-		/// Derived: the largest mode count of any line's fit, the nodes then
-		/// determining the fit.
+		/// s nodes per line, odd: Chebyshev-Gauss-Lobatto points on each
+		/// half, sharing s = 0 (meq::mirrorNodes()). Derived: 2 M - 1, M the
+		/// largest mode count of any line's fit, so that each half carries M
+		/// nodes and they determine the fit, a polynomial of degree M - 1 in
+		/// s on each half.
 		std::size_t nodes = 0;
 
 		/// Chebyshev modes of each line's fit. Derived per line, as the file
@@ -88,9 +105,11 @@ namespace meq
 		/// Gauss points per panel. Derived: k + 2.
 		int quadraturePoints = 0;
 
-		/// The status tolerance, relative to B at the midplane. Derived per
-		/// line: the worst residual of B's fit.
-		double statusTolerance = 0.0;
+		/// delta: a status bit is set where its ratio is below 1 - delta, in
+		/// [ 0, 1 ), with each line's B fit's worst residual relative to B at
+		/// the midplane as a floor under it (MirrorGeometry.hpp). 0 reads the
+		/// bits at that floor alone.
+		double statusTolerance = mirrorStatusThresholdDefault;
 	};
 
 	/// The derived defaults, exposed so that a caller can say what it ran at.

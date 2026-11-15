@@ -12,7 +12,12 @@
  *     falls at its order under h and k;
  *   * finiteDifference: V' against a central difference of V( psi );
  *   * status: a field whose B is not least at the midplane, and a throat
- *     beyond the coils' peak, each set their bit, on the exact field;
+ *     beyond the coils' peak, each set their bit at the threshold delta, on
+ *     the exact field, and the margin each clears it by is printed;
+ *   * asymmetric: packs carrying unequal currents, so that each line's
+ *     midplane crossing is not its arc length's middle: s = 0 on z = 0, each
+ *     half at its own normalisation, and dR/dV at that s, against the traced
+ *     field;
  *   * options: every derived count and tolerance off its default;
  *   * driver: mirror-rotating solved through meq::Run, whose
  *     Run::fluxSurfaces() writes the family, converging under h and k.
@@ -88,11 +93,15 @@ namespace
 		double psiN = 0.0;
 		double seedR = 0.0;
 		double length = 0.0;
+		double lengthLower = 0.0, lengthUpper = 0.0;  ///< each half's
 		double inverseField = 0.0;   ///< int dl/B
 		double lineVolume = 0.0;     ///< pi int R^2 dZ
 		double rMax = 0.0, rMin = 0.0;
 		double bMidplane = 0.0, bLower = 0.0, bUpper = 0.0;
 		int status = 0;
+		/// The ratios the bits read: B_min/B_midplane, and B_throat/B_max on
+		/// each half.
+		double minimumRatio = 1.0, throatRatioLower = 1.0, throatRatioUpper = 1.0;
 		std::vector<double> radius, z, field;
 	};
 
@@ -101,9 +110,16 @@ namespace
 	class Reference
 	{
 		public:
+			/// @param wholeLine places the nodes by the whole line's normalised
+			///        arc length, ( s + 1 )/2, rather than by each half's own:
+			///        not the definition, and what shows a case can tell the two
+			///        apart.
 			Reference( std::shared_ptr<meq::CoilSet> coilsIn, double throatIn,
-			           std::vector<double> const &nodesIn )
-				: coils( std::move( coilsIn ) ), throat( throatIn ), nodes( nodesIn )
+			           std::vector<double> const &nodesIn,
+			           double thresholdIn = meq::mirrorStatusThresholdDefault,
+			           bool wholeLineIn = false )
+				: coils( std::move( coilsIn ) ), throat( throatIn ), nodes( nodesIn ),
+				  threshold( thresholdIn ), wholeLine( wholeLineIn )
 			{
 				psiInner = coils->psi( innerRadius, 0.0 );
 				psiBoundary = coils->psi( outerRadius, 0.0 );
@@ -150,6 +166,17 @@ namespace
 				odeint::integrate_adaptive( stepper, inZ, up, 0.0, throat, 1.0e-3 );
 				odeint::integrate_adaptive( stepper, inZ, down, 0.0, -throat, -1.0e-3 );
 				out.length = up[ 1 ] - down[ 1 ];
+				out.lengthLower = -down[ 1 ];
+				out.lengthUpper = up[ 1 ];
+				// s at a node, as arc length from the lower throat: each half
+				// at its own normalisation.
+				auto arcAt = [ & ]( double s )
+				{
+					if ( wholeLine )
+						return 0.5*( s + 1.0 )*out.length;
+					return s <= 0.0 ? ( 1.0 + s )*out.lengthLower
+					                : out.lengthLower + s*out.lengthUpper;
+				};
 				out.inverseField = up[ 2 ] - down[ 2 ];
 				out.lineVolume = M_PI*( up[ 3 ] - down[ 3 ] );
 				double bR = 0.0, bZ = 0.0;
@@ -165,7 +192,7 @@ namespace
 				std::size_t const dense = 2000;
 				std::vector<double> times;
 				for ( double const s : nodes )
-					times.push_back( s*out.length );
+					times.push_back( arcAt( s ) );
 				for ( std::size_t i = 0; i <= dense; ++i )
 					times.push_back( out.length*static_cast<double>( i )/static_cast<double>( dense ) );
 				std::sort( times.begin(), times.end() );
@@ -193,8 +220,9 @@ namespace
 				                    "the arc-length pass ends at z = " << along.back()[ 1 ] );
 				out.rMax = std::max( { radius, down[ 0 ], up[ 0 ] } );
 				out.rMin = std::min( { radius, down[ 0 ], up[ 0 ] } );
-				double least = std::min( out.bLower, out.bUpper );
-				double mostLower = out.bLower, mostUpper = out.bUpper;
+				double least = std::min( { out.bLower, out.bUpper, out.bMidplane } );
+				double mostLower = std::max( out.bLower, out.bMidplane );
+				double mostUpper = std::max( out.bUpper, out.bMidplane );
 				for ( std::size_t i = 0; i < along.size(); ++i )
 				{
 					out.rMax = std::max( out.rMax, along[ i ][ 0 ] );
@@ -207,17 +235,19 @@ namespace
 					else
 						mostUpper = std::max( mostUpper, b );
 				}
-				// The exact field's status, at a tolerance far below any
-				// discretisation's.
-				double const exact = 1.0e-9*out.bMidplane;
-				if ( out.bMidplane - least > exact )
+				// The exact field's status, at the threshold and with no fit
+				// under it.
+				out.minimumRatio = least/out.bMidplane;
+				out.throatRatioLower = out.bLower/mostLower;
+				out.throatRatioUpper = out.bUpper/mostUpper;
+				if ( out.minimumRatio < 1.0 - threshold )
 					out.status |= meq::MirrorMinimumOffMidplane;
-				if ( mostLower - out.bLower > exact || mostUpper - out.bUpper > exact )
+				if ( out.throatRatioLower < 1.0 - threshold || out.throatRatioUpper < 1.0 - threshold )
 					out.status |= meq::MirrorMaximumOffThroat;
 				for ( double const s : nodes )
 				{
 					std::size_t const i = static_cast<std::size_t>(
-						std::lower_bound( at.begin(), at.end(), s*out.length ) - at.begin() );
+						std::lower_bound( at.begin(), at.end(), arcAt( s ) ) - at.begin() );
 					out.radius.push_back( along[ i ][ 0 ] );
 					out.z.push_back( along[ i ][ 1 ] );
 					coilField( *coils, along[ i ][ 0 ], along[ i ][ 1 ], bR, bZ );
@@ -229,6 +259,8 @@ namespace
 			std::shared_ptr<meq::CoilSet> coils;
 			double throat;
 			std::vector<double> nodes;
+			double threshold;
+			bool wholeLine;
 			double psiInner = 0.0;
 			double psiBoundary = 0.0;
 			double tolerance = 1.0e-12;
@@ -319,6 +351,8 @@ namespace
 			double const vPrime = exact.sign*2.0*M_PI*r.inverseField;
 			add( VPrime, m.vPrime, vPrime, std::abs( vPrime ) );
 			add( Length, m.length, r.length, r.length );
+			add( Length, m.lengthLower, r.lengthLower, r.length );
+			add( Length, m.lengthUpper, r.lengthUpper, r.length );
 			add( RMax, m.rMax, r.rMax, r.rMax );
 			add( RMin, m.rMin, r.rMin, r.rMax );
 			add( Ratio, m.ratioLower, r.bLower/r.bMidplane, r.bLower/r.bMidplane );
@@ -389,11 +423,12 @@ namespace
 		std::unique_ptr<mfem::GridFunction> field;
 	};
 
-	Solved solveVacuum( int level, int order )
+	Solved solveVacuum( int level, int order,
+	                    std::shared_ptr<meq::CoilSet> coils = machineCoils() )
 	{
 		Solved out;
 		out.domain = buildDomain( level, meshStem );
-		out.solve = solveMeshed( *out.domain, order, defaultModes, machineCoils() );
+		out.solve = solveMeshed( *out.domain, order, defaultModes, std::move( coils ) );
 		out.solve->solver->postProcess();
 		mfem::GridFunction const &q = out.solve->solver->flux();
 		out.field = std::make_unique<mfem::GridFunction>(
@@ -516,22 +551,47 @@ namespace
 		return set;
 	}
 
-	/// The family's lines all carry @a status, and the reference's too.
+	/// geq's packs with the upper one carrying @a fraction of the lower's
+	/// current: an up-down asymmetric mirror, each line's midplane crossing
+	/// off its arc length's middle.
+	std::shared_ptr<meq::CoilSet> unequalPacks( double fraction )
+	{
+		MirrorMachine const &m = machine();
+		auto set = std::make_shared<meq::CoilSet>( m.mu0 );
+		set->add( pack( -1.0 ) );
+		set->add( meq::Coil( 0.5*( m.innerRadius + m.outerRadius ), m.centreZ,
+		                     0.5*( m.outerRadius - m.innerRadius ), 0.5*m.length,
+		                     fraction*m.packCurrent ) );
+		set->setQuadratureOrder( referenceOrder );
+		return set;
+	}
+
+	/// The upper pack's share of the lower's current in the asymmetric cases.
+	double const upperPackFraction = 0.5;
+
+	/// The family's lines all carry @a status, and the reference's too, at
+	/// the family's threshold; each line's ratios printed, the margin by
+	/// which the case sets or clears its bits.
 	void checkStatus( meq::MirrorGeometry const &family, Reference const &reference, int status,
 	                  char const *what )
 	{
+		std::printf( "    %-24s delta %.1e: B_min/B_mid, B_throat/B_max lower and upper\n", what,
+		             family.statusThreshold );
 		for ( meq::MirrorFieldLine const &m : family.lines )
 		{
 			ReferenceLine const r = reference.line( m.normalisedFlux );
-			std::printf( "    %-32s psi_N %.3f: status %d, the traced field's %d, at %.2e\n",
-			             what, m.normalisedFlux, m.status, r.status, m.statusTolerance );
+			std::printf( "      psi_N %.3f: status %d, the traced field's %d, at %.2e; ratios "
+			             "%.6f %.6f %.6f\n", m.normalisedFlux, m.status, r.status,
+			             m.statusTolerance, r.minimumRatio, r.throatRatioLower,
+			             r.throatRatioUpper );
 			BOOST_TEST( r.status == status, what << ": the traced field's own status at psi_N = "
 			            << m.normalisedFlux << " is " << r.status << ", so the case does not pose "
 			            "what it is named for" );
 			BOOST_TEST( m.status == r.status, what << ": psi_N = " << m.normalisedFlux
 			            << " reads status " << m.status << " where the traced field's is "
-			            << r.status << ", at a tolerance of " << m.statusTolerance );
+			            << r.status << ", at a threshold of " << m.statusTolerance );
 		}
+		std::fflush( stdout );
 	}
 }
 
@@ -711,6 +771,143 @@ BOOST_AUTO_TEST_CASE( aBumpAtTheMidplaneSetsTheMinimumBit )
 BOOST_AUTO_TEST_SUITE_END()
 
 // ===========================================================================
+// An up-down asymmetric mirror: s = 0 at the midplane, each half its own.
+// ===========================================================================
+
+BOOST_AUTO_TEST_SUITE( asymmetric )
+
+/*
+ * ON THE EXACT FIELD OF UNEQUAL PACKS, s IS THE DEFINITION'S. The upper pack
+ * carries half the lower's current, so every line crosses the midplane off
+ * its arc length's middle -- by little, since a mirror's line runs nearly
+ * along z and the halves' lengths part only at second order in its slope, so
+ * the case is required to part them, and the two parametrisations below, by
+ * a hundred times the agreement asserted. Against the traced field, whose nodes are placed by
+ * each half's own arc length from the midplane crossing: every quantity --
+ * each half's length, R and Z at the nodes, B there and dR/dV at fixed s,
+ * which holds three points to their planes, the midplane among them -- to the
+ * tracer's and the fit's accuracy, as on the symmetric mirror; the node s = 0
+ * on z = 0 and at the line's own crossing; and the status codes the traced
+ * field's, their margins printed. The same reference with its nodes placed by
+ * the whole line's normalised arc length, ( s + 1 )/2, is printed and must be
+ * far from the family: the case tells the two parametrisations apart.
+ */
+BOOST_AUTO_TEST_CASE( theMidplaneIsSZeroAndEachHalfIsNormalisedByItsOwnLength )
+{
+	std::unique_ptr<ExactField> const f = exactField( unequalPacks( upperPackFraction ),
+	                                                  exactOrder, exactSize );
+	meq::MirrorGeometryOptions options;
+	options.axialEdge = vacuumThroat;
+	options.lines = 5;
+	options.nodes = 17;
+	meq::MirrorGeometry const family = familyOn( *f->tracer, f->field(), exactOrder, options );
+	double const floor = meq::tests::scalarAgreementFloor( 1.0e-6, 1.0 );
+	BOOST_TEST_REQUIRE( family.s.size() == options.nodes );
+	std::size_t const middle = ( family.s.size() - 1 )/2;
+	BOOST_TEST_REQUIRE( family.s[ middle ] == 0.0 );
+
+	Reference const reference( f->coils, vacuumThroat, family.s );
+	ReferenceFamily const exact = referenceFamily( reference, family );
+	std::printf( "\n  PY-5: unequal packs, the upper at %.1f of the lower's current\n",
+	             upperPackFraction );
+	for ( std::size_t l = 0; l < family.size(); ++l )
+	{
+		meq::MirrorFieldLine const &m = family.lines[ l ];
+		ReferenceLine const &r = exact.lines[ l ];
+		double const asymmetry = ( r.lengthLower - r.lengthUpper )/r.length;
+		std::printf( "    psi_N %.3f: L_lower %.10f L_upper %.10f, traced %.10f %.10f; "
+		             "( L_lower - L_upper )/L %.3e; s = 0 at ( %.10f, %.2e ), crossing %.10f\n",
+		             m.normalisedFlux, m.lengthLower, m.lengthUpper, r.lengthLower,
+		             r.lengthUpper, asymmetry, m.radius[ middle ], m.z[ middle ], m.rMidplane );
+		BOOST_TEST( std::abs( asymmetry ) > 1.0e2*floor, "psi_N = " << m.normalisedFlux
+		            << ": the halves are " << asymmetry << " of the line apart, so the case "
+		            "does not pose an asymmetric line" );
+		BOOST_TEST( std::abs( m.lengthLower + m.lengthUpper - m.length )
+		            <= 4.0*std::numeric_limits<double>::epsilon()*m.length );
+		BOOST_TEST( std::abs( m.z[ middle ] ) <= m.fitDistance,
+			"psi_N = " << m.normalisedFlux << ": s = 0 is at z = " << m.z[ middle ] );
+		BOOST_TEST( std::abs( m.radius[ middle ] - m.rMidplane ) <= m.fitDistance,
+			"psi_N = " << m.normalisedFlux << ": s = 0 is at R = " << m.radius[ middle ]
+			<< " and the line crosses z = 0 at " << m.rMidplane );
+	}
+
+	GeometryErrors const e = compare( family, exact );
+	Reference const wholeLine( f->coils, vacuumThroat, family.s,
+	                           meq::mirrorStatusThresholdDefault, true );
+	GeometryErrors const other = compare( family, referenceFamily( wholeLine, family ) );
+	printHeader();
+	printErrors( "each half's s", e );
+	printErrors( "whole line's", other );
+	for ( int q = 0; q < Quantities; ++q )
+		BOOST_TEST( e.rms[ q ] < floor, quantityName[ q ] << " on the exact asymmetric field is "
+		            << e.rms[ q ] << " from the traced one, which is no discretisation error" );
+	for ( Quantity const q : { Position, Field, DRDV } )
+		BOOST_TEST( other.rms[ q ] > 1.0e2*floor,
+			quantityName[ q ] << " at the whole line's normalisation is only " << other.rms[ q ]
+			<< " from the family, so this case cannot tell the two apart" );
+	checkStatus( family, reference, reference.line( family.lines.front().normalisedFlux ).status,
+	             "unequal packs" );
+}
+
+/*
+ * THE SOLVED ASYMMETRIC VACUUM CONVERGES ON THE TRACED FIELD AT k + 1, every
+ * quantity, as the symmetric one does (M-444): the meshed packs carrying
+ * unequal currents, k = 2 over levels 0 to 2, five lines at seventeen nodes.
+ * What the symmetric mirror cannot show is dR/dV's midplane pin, since there
+ * c_m and the midplane's slide vanish; here they do not.
+ */
+BOOST_AUTO_TEST_CASE( theSolvedAsymmetricFamilyConvergesOnTheTracedField )
+{
+	int const order = 2;
+	meq::MirrorGeometryOptions options;
+	options.axialEdge = vacuumThroat;
+	options.lines = 5;
+	options.nodes = 17;
+	std::unique_ptr<Reference> reference;
+	std::unique_ptr<ReferenceFamily> exact;
+	std::printf( "\n  PY-5: the solved asymmetric vacuum against the traced coil field, k = %d\n",
+	             order );
+	printHeader();
+	std::vector<GeometryErrors> ladder;
+	for ( int level = 0; level < 3; ++level )
+	{
+		Solved const solved = solveVacuum( level, order, unequalPacks( upperPackFraction ) );
+		meq::MirrorGeometry const family = vacuumFamily( solved, order, options );
+		BOOST_TEST_REQUIRE( family.size() == options.lines );
+		if ( !exact )
+		{
+			reference = std::make_unique<Reference>( unequalPacks( upperPackFraction ),
+			                                         vacuumThroat, family.s );
+			exact = std::make_unique<ReferenceFamily>( referenceFamily( *reference, family ) );
+		}
+		GeometryErrors const e = compare( family, *exact );
+		char label[ 32 ];
+		std::snprintf( label, sizeof label, "k = %d, level %d", order, level );
+		printErrors( label, e );
+		BOOST_TEST( e.statusMismatches == 0, label << ": " << e.statusMismatches
+		            << " lines' status codes differ from the traced field's" );
+		ladder.push_back( e );
+	}
+	std::printf( "    k = %d rates   ", order );
+	double const halvings = static_cast<double>( ladder.size() - 1 );
+	for ( int q = 0; q < Quantities; ++q )
+	{
+		double const overall = meq::tests::rate( ladder.front().rms[ q ], ladder.back().rms[ q ],
+		                                         std::pow( 2.0, halvings ) );
+		std::printf( " %9.3f", overall );
+		double const wanted = order + 1.0;
+		if ( meq::tests::rateOfOrderIsMeasurable( wanted ) )
+			BOOST_TEST( overall > wanted - 0.3,
+				"k = " << order << ": the asymmetric " << quantityName[ q ] << " converges on the "
+				"traced coil field at " << overall << " over the ladder against " << wanted );
+	}
+	std::printf( "\n" );
+	std::fflush( stdout );
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// ===========================================================================
 // The options: every derived default, and every option off it.
 // ===========================================================================
 
@@ -718,9 +915,11 @@ BOOST_AUTO_TEST_SUITE( options )
 
 /*
  * THE DEFAULTS ARE DERIVED AS THEY SAY. alpha is MaNTA's 0.05; the nodes are
- * the largest mode count of any line's fit, at Chebyshev-Gauss-Lobatto points;
- * each line's status tolerance is its B fit's worst residual relative to B at
- * the midplane; the quadrature is k + 2 points a panel; and the line count is
+ * 2 M - 1, M the largest mode count of any line's fit, at Chebyshev-Gauss-
+ * Lobatto points on each half of [ -1, 1 ]; delta is the user's 1e-3, and each
+ * line's threshold delta or its B fit's worst residual relative to B at the
+ * midplane, whichever is larger; the quadrature is k + 2 points a panel; and
+ * the line count is
  * ( k + 1 ) per element the band spans on the midplane, plus one -- so at two
  * degrees on one field the counts less one stand as their k + 1.
  */
@@ -742,16 +941,26 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 		"the line counts less one, " << two.size() - 1 << " and " << four.size() - 1
 		<< ", do not stand as k + 1 = 3 and 5" );
 
+	BOOST_TEST( two.statusThreshold == 1.0e-3 );
 	std::size_t modes = 0;
 	for ( meq::MirrorFieldLine const &line : two.lines )
 	{
 		modes = std::max( modes, line.modes );
-		BOOST_TEST( line.statusTolerance == line.fieldFitResidual/line.bMidplane );
+		BOOST_TEST( line.statusTolerance
+		            == std::max( 1.0e-3, line.fieldFitResidual/line.bMidplane ) );
 	}
-	BOOST_TEST( two.s.size() == modes );
-	for ( std::size_t j = 0; j < two.s.size(); ++j )
-		BOOST_TEST( std::abs( two.s[ j ] - 0.5*( 1.0 - std::cos( M_PI*static_cast<double>( j )
-		            /static_cast<double>( two.s.size() - 1 ) ) ) ) < 1.0e-15 );
+	BOOST_TEST_REQUIRE( two.s.size() == 2*modes - 1 );
+	std::size_t const half = modes;
+	BOOST_TEST( two.s[ half - 1 ] == 0.0 );
+	BOOST_TEST( two.s.front() == -1.0 );
+	BOOST_TEST( two.s.back() == 1.0 );
+	for ( std::size_t j = 0; j < half; ++j )
+	{
+		double const u = 0.5*( 1.0 - std::cos( M_PI*static_cast<double>( j )
+		                                       /static_cast<double>( half - 1 ) ) );
+		BOOST_TEST( std::abs( two.s[ half - 1 + j ] - u ) < 1.0e-15 );
+		BOOST_TEST( std::abs( two.s[ j ] - ( u - 1.0 ) ) < 1.0e-15 );
+	}
 
 	options.quadraturePoints = meq::mirrorQuadraturePoints( 2 );
 	BOOST_TEST( options.quadraturePoints == 4 );
@@ -764,8 +973,11 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 /*
  * EVERY OPTION OFF ITS DEFAULT, each doing what it says: four lines on
  * [ 0.2, 0.8 ], nine nodes, twelve modes on every line, three Gauss points a
- * panel -- V' within the extraction's accuracy of the default's -- and a status
- * tolerance of 1/2 that the midplane bump does not clear.
+ * panel -- V' within the extraction's accuracy of the default's -- and the
+ * threshold delta: 1/2, which the midplane bump's well does not clear; on the
+ * throat beyond the peak, half and one and a half times that case's own
+ * margin, which set and clear bit 2; and 0, which reads the bits at the fit's
+ * residual alone.
  */
 BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 {
@@ -824,6 +1036,51 @@ BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 		BOOST_TEST( line.statusTolerance == 0.5 );
 		BOOST_TEST( line.status == 0, "a well shallower than half of B was flagged" );
 	}
+
+	// delta about the throat-beyond-the-peak case's own margin, 1 - B_throat/
+	// B_max, the traced field's: below it the bit, above it none.
+	double const throat = 1.8;
+	meq::MirrorGeometryOptions beyond;
+	beyond.axialEdge = throat;
+	beyond.lines = 3;
+	meq::MirrorGeometry const plainBeyond = familyOn( *f->tracer, f->field(), exactOrder, beyond );
+	Reference const traced( f->coils, throat, plainBeyond.s );
+	double leastMargin = 1.0, mostMargin = 0.0;
+	for ( meq::MirrorFieldLine const &line : plainBeyond.lines )
+	{
+		ReferenceLine const r = traced.line( line.normalisedFlux );
+		double const margin = 1.0 - std::min( r.throatRatioLower, r.throatRatioUpper );
+		leastMargin = std::min( leastMargin, margin );
+		mostMargin = std::max( mostMargin, margin );
+	}
+	std::printf( "    throat at %.1f: margins 1 - B_throat/B_max %.3e to %.3e\n", throat,
+	             leastMargin, mostMargin );
+	for ( double const factor : { 0.5, 1.5 } )
+	{
+		meq::MirrorGeometryOptions at = beyond;
+		at.statusTolerance = factor*( factor < 1.0 ? leastMargin : mostMargin );
+		meq::MirrorGeometry const read = familyOn( *f->tracer, f->field(), exactOrder, at );
+		for ( meq::MirrorFieldLine const &line : read.lines )
+		{
+			BOOST_TEST_REQUIRE( line.statusTolerance == at.statusTolerance,
+				"the fit's residual floor " << line.fieldFitResidual/line.bMidplane
+				<< " is above delta = " << at.statusTolerance << ", so delta is not what is read" );
+			BOOST_TEST( line.status == ( factor < 1.0 ? meq::MirrorMaximumOffThroat : 0 ),
+				"psi_N = " << line.normalisedFlux << " at delta = " << at.statusTolerance
+				<< " reads " << line.status );
+		}
+	}
+
+	// delta = 0: the bits at the fit's own residual.
+	meq::MirrorGeometryOptions floor = beyond;
+	floor.statusTolerance = 0.0;
+	meq::MirrorGeometry const floored = familyOn( *f->tracer, f->field(), exactOrder, floor );
+	BOOST_TEST( floored.statusThreshold == 0.0 );
+	for ( meq::MirrorFieldLine const &line : floored.lines )
+	{
+		BOOST_TEST( line.statusTolerance == line.fieldFitResidual/line.bMidplane );
+		BOOST_TEST( line.status == meq::MirrorMaximumOffThroat );
+	}
 }
 
 /// What cannot be built is refused, and says which line and why.
@@ -851,7 +1108,13 @@ BOOST_AUTO_TEST_CASE( whatCannotBeBuiltIsRefused )
 	bad.nodes = 1;
 	refused( bad );
 	bad = good;
+	bad.nodes = 8;
+	refused( bad );
+	bad = good;
 	bad.statusTolerance = -1.0;
+	refused( bad );
+	bad = good;
+	bad.statusTolerance = 1.0;
 	refused( bad );
 	bad = good;
 	bad.modes = 1000000;
@@ -935,10 +1198,12 @@ namespace
  * (M-262), and at k = 3, whose differences are under MEQ's 1e-6 from level 1
  * on and pass through cancellations there, R_min's and V's (M-446).
  *
- * THE STATUS CODES ARE PRINTED AND NOT ASSERTED ACROSS LEVELS: the throat is
- * the packs' centre plane, where B's maximum along a line sits a small
- * distance inside it, and the bit flips on as the fit's resolution falls below
- * that margin (M-446).
+ * THE STATUS CODES ARE THE SAME AT EVERY LEVEL, AND NONE IS SET. The throat
+ * is the packs' centre plane, and B's maximum along a line sits a small
+ * distance inside it, B_throat/B_max within a few 1e-4 of one: under the
+ * threshold delta = 1e-3, so bit 2 is clear, and clear at every resolution
+ * rather than turning on as the fit's residual falls through that margin
+ * (M-446).
  */
 BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 {
@@ -952,7 +1217,8 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		                    << scratch << "/mesh.log" );
 	}
 
-	char const *const lineNames[] = { "V_prime", "L_parallel", "R_max", "R_min",
+	char const *const lineNames[] = { "V_prime", "L_parallel", "L_parallel_lower",
+	                                  "L_parallel_upper", "R_max", "R_min",
 	                                  "mirror_ratio_lower", "mirror_ratio_upper", "V",
 	                                  "B_midplane" };
 	char const *const nodeNames[] = { "R", "Z", "B", "dR_dV" };
@@ -1019,7 +1285,8 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 			differences.push_back( d );
 		}
 		std::printf( "      rate %16s", "" );
-		for ( std::string const name : { "V_prime", "L_parallel", "R_max", "R_min",
+		for ( std::string const name : { "V_prime", "L_parallel", "L_parallel_lower",
+		                                 "L_parallel_upper", "R_max", "R_min",
 		                                 "mirror_ratio_lower", "mirror_ratio_upper", "V",
 		                                 "B_midplane", "R", "Z", "B", "dR_dV" } )
 		{
@@ -1043,6 +1310,13 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		}
 		std::printf( "\n" );
 		std::fflush( stdout );
+		for ( std::size_t l = 1; l < statuses.size(); ++l )
+			BOOST_TEST( statuses[ l ] == statuses.front(), "k = " << order << ": the status codes "
+			            "at level " << firstLevel[ order - 1 ] + static_cast<int>( l )
+			            << " differ from level " << firstLevel[ order - 1 ] << "'s" );
+		for ( double const bits : statuses.front() )
+			BOOST_TEST( bits == 0.0, "k = " << order << ": a line reads status " << bits
+			            << ", where B_throat/B_max is within delta = 1e-3 of one on every line" );
 	}
 }
 
