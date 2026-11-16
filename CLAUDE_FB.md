@@ -1171,7 +1171,12 @@ split along the line through `x_X` that cuts off the private flux region,
 and the diverted machine solves on the cut rule with no freeze, quadratic in
 every component (→ **[M-440](MEASUREMENTS.md#m-440)**); at `j = 0`, a
 pedestal on its profiles, it solves by continuation in the pedestal,
-superlinearly (→ **[M-443](MEASUREMENTS.md#m-443)**). Under the conductor
+superlinearly (→ **[M-443](MEASUREMENTS.md#m-443)**), at a stage 0.002 to
+0.004 below a fold of its branch (→ **[M-450](MEASUREMENTS.md#m-450)**). On
+the cut rule the machine has three discrete equilibria at `j ≥ 1`, within
+3 cm of one another and each converging with `h`; which one a cold solve
+reaches, if any, depends on the mesh, the seed and where `ψ_b` starts
+(→ **[M-449](MEASUREMENTS.md#m-449)**). Under the conductor
 split the cut rule's level set is `ψ_p,h + I_r ψ_c`, the conductor flux's
 degree-`k` interpolant, and the split solves on it at the unsplit answer
 (→ **[M-442](MEASUREMENTS.md#m-442)**). A prescribed current the plasma

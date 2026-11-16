@@ -1191,8 +1191,10 @@ namespace
 /// sweep, the X-point's two columns left out as by default) superlinear
 /// across the sweep, the order between its largest and smallest
 /// perturbation above 1.8 in the field block, the psi_bnd row and the
-/// current row -- the Delta ln Delta at the saddle leaves e_1/e_0^2 wandering
-/// by a factor of a few, not growing.
+/// current row. Its two largest perturbations move a ring element out of the
+/// fill for one step, so their e_1 is that element's jump and not Newton's
+/// order; below them e_1/e_0^2 wanders by 5x at 0.05 and 10x at 0.01, where
+/// this case is red (M-451).
 BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 {
 	if ( sizeof( mfem::real_t ) != sizeof( double ) )
@@ -1279,7 +1281,9 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 /// and the scale's differences between neighbouring levels fall by at least
 /// 2^( 1.5 - 0.3 ), the fixed-mesh target min( k+1, j+1.5 ) at j = 0 less the
 /// two-tier rule's pair slack. RED: they do not fall (M-443), where the
-/// same study at j >= 1 falls by 145 to 198. TODO, *The bordered cut rule*.
+/// same study at j >= 1 falls by 145 to 198; 0.05 is 0.002 to 0.004 below a
+/// fold of this branch, and the other branch at 0.05 falls at order 3
+/// (M-450). TODO, FIRST.
 BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 {
 	if ( sizeof( mfem::real_t ) != sizeof( double ) )
@@ -1344,16 +1348,18 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 		BOOST_TEST( order > target, "the diverted machine at j = 0: " << name << " converges at " << order
 		            << " under refinement, its differences " << coarse << " then " << fine << ", short of "
 		            << target << " (min( k+1, j+1.5 ) less the pair slack). A requested mode must converge "
-		            "with h (TODO, *The bordered cut rule*)" );
+		            "with h (TODO, FIRST)" );
 	}
 }
 
 /// THE DIVERTED MACHINE SOLVES COLD ON THE CUT RULE ON A REFINED MESH: the
 /// case above's solve (freegs4e's guess, XP-3 seeded 0.05 m from its null in
 /// each coordinate, the relocation cap 0.1) on one uniform refinement of the
-/// shipped mesh, which the shipped mesh's solve reaches in 18 steps. RED: the
-/// first step's damped trials all relocate the X-point past the cap, on this
-/// branch and on main at 60de17c alike (M-443). TODO, *The bordered cut rule*.
+/// shipped mesh, which the shipped mesh's solve reaches in 18 steps. RED: it
+/// ends at the relocation cap, on main at 60de17c too (M-443); the machine
+/// has three discrete equilibria within 3 cm, and which one a cold solve
+/// reaches, if any, depends on the mesh, the seed and where psi_bnd starts
+/// (M-449). TODO, FIRST.
 BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesColdOnTheCutRuleOnceRefined )
 {
 	if ( sizeof( mfem::real_t ) != sizeof( double ) )
@@ -1384,3 +1390,211 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesColdOnTheCutRuleOnceRefined )
 		BOOST_TEST( std::abs( m.solver->psiAxis() - meqtest::referencePsiAxis ) < 1.0e-3*meqtest::referencePsiAxis,
 		            "psi_ax " << m.solver->psiAxis() << " against freegs4e's " << meqtest::referencePsiAxis );
 }
+
+namespace
+{
+	/// A cold solve of the diverted machine on the cut rule from freegs4e's
+	/// guess, XP-3 seeded at freegs4e's null plus @a offset in each
+	/// coordinate, the relocation cap 0.1. psi_bnd starts at zero, a fresh
+	/// solver's default, or at the guess's own flux at the seed when
+	/// @a boundaryFromGuess. Empty on success, else what the solve threw.
+	std::string solveDivertedCold( meqtest::Machine &m, double offset, bool boundaryFromGuess )
+	{
+		double const seedR = meqtest::referenceXPointR + offset;
+		double const seedZ = meqtest::referenceXPointZ + offset;
+		if ( boundaryFromGuess )
+		{
+			double flux = 0.0;
+			BOOST_TEST_REQUIRE( meqtest::valueAt( *m.carried, seedR, seedZ, flux ), "the seed is outside the mesh" );
+			m.solver->setBoundaryFluxInitial( flux );
+		}
+		m.solver->setXPointBoundary( seedR, seedZ );
+		m.solver->setXPointRelocationCap( 0.1 );
+		m.solver->setCutPlasmaEdge( true );
+		try
+		{
+			m.solver->solve();
+		}
+		catch ( std::exception const &failed )
+		{
+			return failed.what();
+		}
+		return "";
+	}
+
+	/// Solve @a m on the cut rule from @a from's answer: the whole state when
+	/// the two share a mesh, the potential carried by meq::FieldTransfer when
+	/// they do not; and the X-point, psi_bnd and the scale in both cases.
+	std::string solveDivertedFrom( meqtest::Machine &m, meqtest::Machine &from )
+	{
+		if ( m.sub->GetNE() == from.sub->GetNE() )
+			m.solver->setInitialState( from.solver->state(), from.solver->exteriorCoefficients() );
+		else
+		{
+			meq::FieldTransfer transfer( *from.sub );
+			transfer.transfer( from.solver->potential(), m.zero, *m.carried );
+			m.solver->setInitialGuess( *m.carried );
+		}
+		m.solver->setXPointBoundary( from.solver->xPointR(), from.solver->xPointZ() );
+		m.solver->setBoundaryFluxInitial( from.solver->psiBoundary() );
+		m.solver->setPlasmaCurrentScaleInitial( from.solver->plasmaCurrentScale() );
+		m.solver->setXPointRelocationCap( 0.1 );
+		m.solver->setCutPlasmaEdge( true );
+		try
+		{
+			m.solver->solve();
+		}
+		catch ( std::exception const &failed )
+		{
+			return failed.what();
+		}
+		return "";
+	}
+
+	std::unique_ptr< meqtest::Machine > divertedMachine( int refinements, double pedestal )
+	{
+		auto m = std::make_unique< meqtest::Machine >( meqtest::buildMachine( refinements ) );
+		meqtest::completeMachine( *m, pedestal );
+		return m;
+	}
+
+	void printDivertedState( std::string const &label, meqtest::Machine &m, std::string const &failure )
+	{
+		std::printf( "    %-34s %6d elements: %s in %zu; X ( %.6f, %.6f ), psi_ax %.9e, psi_bnd %.9e, scale %.6f, "
+		             "axis ( %.4f, %.4f )\n", label.c_str(), m.sub->GetNE(),
+		             failure.empty() ? "converged" : failure.substr( 0, 120 ).c_str(), m.solver->borderSteps().size(),
+		             m.solver->xPointR(), m.solver->xPointZ(), m.solver->psiAxis(), m.solver->psiBoundary(),
+		             m.solver->plasmaCurrentScale(), m.solver->axisR(), m.solver->axisZ() );
+		std::fflush( stdout );
+	}
+}
+
+/// THE DIVERTED MACHINE'S BRANCHES ON THE CUT RULE: an instrument, run by
+/// name, for MEASUREMENTS.md M-449 and M-450. Nothing is asserted but that
+/// each branch's root is reached.
+///
+/// At j >= 1 the machine has three discrete equilibria within 3 cm of one
+/// another, A (freegs4e's), B and C, each found by a cold solve and each
+/// reproduced on the mesh below; which one a cold solve reaches, if any,
+/// depends on the mesh, the seed and where psi_bnd starts. Each is then
+/// continued in the pedestal on the shipped mesh -- 0.01 to 0.05, 0.002 to
+/// 0.06, 0.02 to 0.2, stopping at the first stage that does not converge --
+/// and A at 0.01, 0.02 and 0.03 and B at 0.05 are refined twice, each level
+/// from the one below, as theDivertedMachineAtJZeroConvergesUnderRefinement
+/// refines A at 0.05.
+BOOST_AUTO_TEST_CASE( theDivertedMachinesBranchesOnTheCutRule, * boost::unit_test::disabled() )
+{
+	std::printf( "\n  the diverted machine's branches on the cut rule, cold from freegs4e's guess\n" );
+	struct Cold
+	{
+		char const *label;
+		int refinements;
+		double offset;
+		bool boundaryFromGuess;
+	};
+	std::vector< std::unique_ptr< meqtest::Machine > > roots;
+	for ( Cold const &c : { Cold{ "seed +0.05, psi_bnd from 0", 0, 0.05, false },
+	                        Cold{ "seed +0.05, psi_bnd from 0", 1, 0.05, false },
+	                        Cold{ "seed +0.05, psi_bnd from 0", 2, 0.05, false },
+	                        Cold{ "seed +0, psi_bnd from 0", 1, 0.0, false },
+	                        Cold{ "seed +0.02, psi_bnd from 0", 1, 0.02, false },
+	                        Cold{ "seed +0.05, psi_bnd from the guess", 0, 0.05, true },
+	                        Cold{ "seed +0.05, psi_bnd from the guess", 1, 0.05, true },
+	                        Cold{ "seed +0.05, psi_bnd from the guess", 2, 0.05, true } } )
+	{
+		auto m = divertedMachine( c.refinements, 0.0 );
+		std::string const failure = solveDivertedCold( *m, c.offset, c.boundaryFromGuess );
+		printDivertedState( c.label, *m, failure );
+		roots.push_back( failure.empty() ? std::move( m ) : nullptr );
+	}
+	// A from the shipped mesh's cold solve, B and C carried down from one
+	// refinement's.
+	BOOST_TEST_REQUIRE( ( roots[ 0 ] && roots[ 6 ] && roots[ 4 ] ),
+	                    "a branch's cold solve no longer converges; the instrument's starts have moved" );
+	std::printf( "\n  B and C on the shipped mesh\n" );
+	std::unique_ptr< meqtest::Machine > branchB = divertedMachine( 0, 0.0 );
+	std::string failure = solveDivertedFrom( *branchB, *roots[ 6 ] );
+	printDivertedState( "B", *branchB, failure );
+	BOOST_TEST_REQUIRE( failure.empty() );
+	std::unique_ptr< meqtest::Machine > branchC = divertedMachine( 0, 0.0 );
+	failure = solveDivertedFrom( *branchC, *roots[ 4 ] );
+	printDivertedState( "C", *branchC, failure );
+	BOOST_TEST_REQUIRE( failure.empty() );
+
+	std::vector< double > pedestals;
+	for ( int i = 1; i <= 5; ++i )
+		pedestals.push_back( 0.01*i );
+	for ( int i = 1; i <= 5; ++i )
+		pedestals.push_back( 0.05 + 0.002*i );
+	for ( int i = 1; i <= 7; ++i )
+		pedestals.push_back( 0.06 + 0.02*i );
+	// Every converged stage is kept: the refinement studies below start from
+	// two of them.
+	std::vector< std::vector< std::unique_ptr< meqtest::Machine > > > stages( 3 );
+	char const *names[] = { "A", "B", "C" };
+	meqtest::Machine *starts[] = { roots[ 0 ].get(), branchB.get(), branchC.get() };
+	for ( int branch = 0; branch < 3; ++branch )
+	{
+		std::printf( "\n  %s, continued in the pedestal on the shipped mesh\n", names[ branch ] );
+		meqtest::Machine *from = starts[ branch ];
+		for ( double pedestal : pedestals )
+		{
+			auto m = divertedMachine( 0, pedestal );
+			std::string const stage = solveDivertedFrom( *m, *from );
+			char label[ 32 ];
+			std::snprintf( label, sizeof label, "pedestal %.3f", pedestal );
+			printDivertedState( label, *m, stage );
+			if ( !stage.empty() )
+				break;
+			stages[ static_cast< std::size_t >( branch ) ].push_back( std::move( m ) );
+			from = stages[ static_cast< std::size_t >( branch ) ].back().get();
+		}
+	}
+	// Stage i < 5 is pedestal 0.01 ( i + 1 ).
+	auto stageAt = [ & ]( int branch, std::size_t i ) -> meqtest::Machine *
+	{
+		std::size_t const b = static_cast< std::size_t >( branch );
+		return stages[ b ].size() > i ? stages[ b ][ i ].get() : nullptr;
+	};
+
+	struct Study
+	{
+		char const *label;
+		meqtest::Machine *start;
+		double pedestal;
+	};
+	for ( Study const &study : { Study{ "A at pedestal 0.01", stageAt( 0, 0 ), 0.01 },
+	                             Study{ "A at pedestal 0.02", stageAt( 0, 1 ), 0.02 },
+	                             Study{ "A at pedestal 0.03", stageAt( 0, 2 ), 0.03 },
+	                             Study{ "B at pedestal 0.05", stageAt( 1, 4 ), 0.05 } } )
+	{
+		BOOST_TEST_REQUIRE( study.start != nullptr, study.label << " was not reached" );
+		std::printf( "\n  %s under refinement\n", study.label );
+		printDivertedState( "", *study.start, "" );
+		std::vector< std::unique_ptr< meqtest::Machine > > levels;
+		meqtest::Machine *below = study.start;
+		std::vector< std::array< double, 3 > > values = { { below->solver->psiAxis(), below->solver->psiBoundary(),
+		                                                     below->solver->plasmaCurrentScale() } };
+		for ( int refinements = 1; refinements <= 2; ++refinements )
+		{
+			auto m = divertedMachine( refinements, study.pedestal );
+			std::string const level = solveDivertedFrom( *m, *below );
+			printDivertedState( "", *m, level );
+			if ( !level.empty() )
+				break;
+			values.push_back( { m->solver->psiAxis(), m->solver->psiBoundary(), m->solver->plasmaCurrentScale() } );
+			levels.push_back( std::move( m ) );
+			below = levels.back().get();
+		}
+		char const *quantities[] = { "psi_ax", "psi_bnd", "the scale" };
+		for ( int q = 0; q < 3 && values.size() == 3; ++q )
+		{
+			double const coarse = values[ 1 ][ q ] - values[ 0 ][ q ];
+			double const fine = values[ 2 ][ q ] - values[ 1 ][ q ];
+			std::printf( "      %-9s differences %+.3e, %+.3e, the order %.2f\n", quantities[ q ], coarse, fine,
+			             std::log2( std::abs( coarse/fine ) ) );
+		}
+		std::fflush( stdout );
+	}
+}
+
