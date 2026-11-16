@@ -21430,7 +21430,9 @@ history read outside the tree): from 10701's answer the field residual
 falls 6.8e-02, 7.1e-07, 6.8e-09, 5.7e-10 in three full steps and then stays
 at 1.9e-10 to 2.2e-10 for 197 steps, the damping at 4.9e-04 to 0.5, against
 the target of 1e-10 of the reference, 6.8e-12; the support is 6037 elements
-in three components at every one of them.
+in three components at every one of them. With R5's tolerance at 64 ε
+(1.4e-14) instead of the derived 1e-12 on every level, the history is the
+same to the printed digit, plateau included.
 
 A at 0.03 converges on every mesh but `ψ_b`'s difference does not fall. A
 third refinement, 172583 elements, from 43026's answer (outside the tree),
