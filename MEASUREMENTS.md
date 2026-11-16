@@ -21112,10 +21112,11 @@ metre times 7e-3 of `ψ_b`'s column, and every damped trial's X-point is
 relocated past the cap.
 
 Under refinement (uniform, each level started from the one below's answer).
-The cut rule's cold solve of the `j ≥ 1` machine fails its first step at the
-relocation cap on one and two refinements, on this branch and on main's
-build at 60de17c alike, where the shipped mesh converges in 18 steps
-(`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`, red):
+The cut rule's cold solve of the `j ≥ 1` machine ends at the relocation cap
+on one and two refinements, on this branch and on main's build at 60de17c
+alike, where the shipped mesh converges in 18 steps
+(`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`, red; how, and the
+other roots a cold solve reaches, → [M-449](#m-449)):
 
 | pedestal | elements | X | `ψ_ax` | `ψ_b` | scale |
 |---|---|---|---|---|---|
@@ -21132,7 +21133,8 @@ range. At `j = 0` they do not fall: `ψ_ax` −4.6e-06 then +1.5e-05, `ψ_b`
 8.0e-06 then 1.6e-05, the scale 8.6e-04 then 6.4e-04, `z_X` −3.0e-04 then
 −2.0e-04. No order is read off three meshes here;
 `theDivertedMachineAtJZeroConvergesUnderRefinement` asserts the
-differences fall at the fixed-mesh target and is red on it.
+differences fall at the fixed-mesh target and is red on it; 0.05 is 0.002 to
+0.004 below a fold of this branch ([M-450](#m-450)).
 
 ### M-444
 
@@ -21317,3 +21319,166 @@ least margin sets bit 2 on every line and at one and a half times the largest
 sets none, each line reading `δ` itself, the fit's floor under it; `δ = 0`
 reads the bits at the fit's residual alone, bit 2 on every line; and `δ = 1/2`
 leaves the midplane bump's well unflagged.
+
+### M-449
+
+**THE DIVERTED MACHINE HAS THREE EQUILIBRIA ON THE CUT RULE AT `j ≥ 1`,
+WITHIN 3 cm OF ONE ANOTHER, AND WHICH ONE A COLD SOLVE REACHES — OR WHETHER
+IT REACHES THE RELOCATION CAP — DEPENDS ON THE MESH, THE SEED AND WHERE `ψ_b`
+STARTS.** `CutBorderJacobian`, double, `theDivertedMachinesBranchesOnTheCutRule`
+(disabled, run by name): `examples/diverted-tokamak.toml`'s machine
+(`DivertedMachine.hpp`, `k = 2`), the cut rule with the support live, the
+X-point's columns out, the relocation cap 0.1, from freegs4e's guess.
+
+The three roots, each from a cold solve and carried to the next mesh
+(meq::FieldTransfer, with its X-point, `ψ_b` and scale):
+
+| root | elements | X | `ψ_ax` | `ψ_b` | scale | axis |
+|---|---|---|---|---|---|---|
+| A | 2642 | ( 1.093109, −0.603531 ) | 8.266114e-02 | 3.237982e-02 | 0.998588 | ( 1.3504, 0.0626 ) |
+| A | 43026 | ( 1.092608, −0.603544 ) | 8.257562e-02 | 3.234833e-02 | 0.997882 | ( 1.3492, 0.0628 ) |
+| B | 2642 | ( 1.110441, −0.596051 ) | 8.486740e-02 | 3.231016e-02 | 0.958557 | ( 1.4198, 0.0705 ) |
+| B | 10701 | ( 1.110494, −0.595947 ) | 8.487064e-02 | 3.229096e-02 | 0.957881 | ( 1.4205, 0.0706 ) |
+| C | 2642 | ( 1.082218, −0.597256 ) | 8.052104e-02 | 3.131154e-02 | 0.963396 | ( 1.3248, 0.0785 ) |
+| C | 10701 | ( 1.082392, −0.597557 ) | 8.057057e-02 | 3.133671e-02 | 0.964912 | ( 1.3252, 0.0779 ) |
+
+A is freegs4e's, `ψ_ax` 8.271751e-02 and `ψ_b` 3.240413e-02, and M-443's
+refinement table; B is the equilibrium single precision reaches on the
+shipped mesh (M-440). Each root moves between meshes as A does, B by 3.2e-06
+in `ψ_ax` and C by 5.0e-05 against A's 8.6e-05, so B and C are equilibria of
+the discretisation that converge with it, not artefacts of one mesh.
+
+Cold solves (`ψ_b` from 0 is a fresh solver's default; from the guess, the
+guess's own flux at the seed, 3.341e-02):
+
+| seed | `ψ_b` from | 2642 | 10701 | 43026 |
+|---|---|---|---|---|
+| null + 0.05 | 0 | A in 18 | the cap, step 8 | the cap, step 9 |
+| null + 0.05 | the guess | A in 17 | **B** in 24 | A in 30 |
+| null + 0.02 | 0 | | **C** in 19 | |
+| null | 0 | | the cap, step 15 | the cap, step 7 |
+
+Warm from 2642's A, seed + 0.05 and `ψ_b` from 0, 10701 reaches the cap at
+step 8 too.
+
+*How a cold solve reaches the cap.* On 10701 elements, seed + 0.05: the
+first full step would carry `x_X` 28 m, to ( 6.75, 27.4 ), so the cap
+rejects nine halvings and the step is taken at damping 2.0e-03, where the
+field moves by nothing. The field then falls from 1.5e-01
+to 3.1e-03 in two steps while `x_X` climbs, to ( 1.135, −0.454 ) by step 5,
+0.15 m from A's null and 0.0994 from the seed; there every full step points
+`x_X` up and in, towards ( 0.94, −0.14 ), and the cap halves it to 9.8e-04,
+4.9e-04 and then nothing. On 2642 the first step's `x_X` move is 1.9 m, the
+cap takes it at 1/32, and `x_X` reaches 0.086 m from the seed at step 3 and
+comes back.
+
+### M-450
+
+**THE `j = 0` STAGE AT PEDESTAL 0.05 SITS 0.002 TO 0.004 BELOW A FOLD OF
+BRANCH A; B AT THE SAME PEDESTAL, FAR FROM ANY FOLD, CONVERGES UNDER
+REFINEMENT AT ORDER 3.** `CutBorderJacobian`, double,
+`theDivertedMachinesBranchesOnTheCutRule`, M-449's roots continued in M-443's
+pedestal on the shipped mesh, each stage from the last's state, labels, scale
+and X-point.
+
+Branch A: the scale's step from one stage to the next is −1.2e-03, 7.3e-04,
+3.8e-03, 8.9e-03, 2.9e-02 over 0.01 to 0.05 and 1.8e-02 over the next 0.002;
+0.054 does not converge in 201 steps, parked at scale 1.077:
+
+| pedestal | steps | X | `ψ_ax` | `ψ_b` | scale | axis `z` |
+|---|---|---|---|---|---|---|
+| 0.04 | 7 | ( 1.100642, −0.625785 ) | 8.368312e-02 | 3.490038e-02 | 1.010819 | 0.0204 |
+| 0.05 | 8 | ( 1.104030, −0.635978 ) | 8.451296e-02 | 3.611520e-02 | 1.040069 | −0.0004 |
+| 0.052 | 7 | ( 1.105472, −0.640296 ) | 8.494257e-02 | 3.664187e-02 | 1.057907 | −0.0094 |
+| 0.054 | — | | | | 1.077 (parked) | |
+
+Branches B and C, continued with the same stages, change smoothly — B's
+scale 0.958557 to 0.847647 and C's 0.963396 to 0.853800 over 0 to 0.05,
+neither accelerating — and neither reaches the 0.2 of M-443's cold start:
+
+* B from 0.05 to 0.052 does not converge in 201 steps. Its step history,
+  read outside the tree: the first full step moves `x_X` 3.3 cm, to
+  ( 1.108, −0.566 ), and the support from 484 elements in three components
+  to 774 in two; for the remaining 200 steps the support chatters between
+  709 and 820 elements and the field residual sits at 1e-04, the damping at
+  4.9e-04 to 1. Continued in steps of 0.01 past 0.05 instead, B converges at
+  every stage to 0.1, and in steps of 0.025 to 0.125, not converging in 201
+  steps at 0.15 (both outside the tree).
+* C converges at every stage to 0.06; the 0.02 step to 0.08 lands, in 27
+  steps, on **B**'s 0.08 state ( `ψ_ax` 8.317766e-02, X ( 1.119351,
+  −0.598886 ), identical to B's own continuation at 0.08), which continues
+  to 0.12 and fails at 0.14 in 201 steps.
+
+The refinement study `theDivertedMachineAtJZeroConvergesUnderRefinement`
+runs, the shipped mesh then one and two uniform refinements, each level from
+the one below's answer, against M-443's at A, 0.05 (`ψ_b` 8.0e-06 then
+1.6e-05, red):
+
+| branch | pedestal | steps at 2642, 10701, 43026 | `ψ_ax` differences | `ψ_b` differences | scale differences | orders |
+|---|---|---|---|---|---|---|
+| A | 0.01 | 6, 4, 4 | −5.131e-05, −9.952e-07 | −1.519e-05, −5.453e-07 | −2.232e-04, −2.095e-05 | 5.69, 4.80, 3.41 |
+| A | 0.02 | 9, 5, **201** | −3.458e-05, — | −7.382e-06, — | +8.154e-05, — | — |
+| A | 0.03 | 8, 8, 9 | −1.395e-05, −3.527e-06 | −1.873e-06, −2.014e-06 | +7.100e-04, −5.353e-05 | 1.98, **−0.10**, 3.73 |
+| A | 0.05 | (M-443) | −4.6e-06, +1.5e-05 | 8.0e-06, 1.6e-05 | 8.6e-04, 6.4e-04 | red |
+| B | 0.05 | 5, 5, 12 | −2.596e-05, +3.166e-06 | −3.102e-05, +3.605e-06 | −1.221e-03, +1.529e-04 | 3.04, 3.11, 3.00 |
+
+The test's target is 1.2. B at the pedestal where A fails passes it by a
+factor of 2.5 in every quantity; A passes it at 0.01, far from its fold.
+
+**A at 0.02 on 43026 elements stalls rather than converging** (its step
+history read outside the tree): from 10701's answer the field residual
+falls 6.8e-02, 7.1e-07, 6.8e-09, 5.7e-10 in three full steps and then stays
+at 1.9e-10 to 2.2e-10 for 197 steps, the damping at 4.9e-04 to 0.5, against
+the target of 1e-10 of the reference, 6.8e-12; the support is 6037 elements
+in three components at every one of them.
+
+A at 0.03 converges on every mesh but `ψ_b`'s difference does not fall. A
+third refinement, 172583 elements, from 43026's answer (outside the tree),
+does not converge in 201 steps either; at its last iterate the differences
+from 43026's are `ψ_ax` +1.5e-07, `ψ_b` +3.9e-07 and the scale +2.5e-05,
+which would put `ψ_b`'s last pair five times below the one before, but an
+unconverged iterate is no measurement of the discretisation.
+
+### M-451
+
+**ONE STEP FROM THE `j = 0` ROOT, THE PERTURBATIONS OF M-443's SWEEP THAT ARE
+LARGE ENOUGH TO MOVE AN ELEMENT OUT OF THE FILL MEASURE THAT JUMP, NOT
+NEWTON'S ORDER; BELOW THEM THE FIELD BLOCK'S `e₁/e₀²` STILL WANDERS AT
+PEDESTAL 0.01, AND THE X-POINT'S COLUMNS CHANGE NONE OF IT.** `CutBorderJacobian`,
+double, M-443's sweep (the potential moved by `ε` of the span along
+`cos( 0.37 i + 0.2 )`, the scale by `ε` of itself) on A, the shipped mesh,
+taken three steps instead of one and with the support's size at each,
+measured with the case's loop outside the tree.
+
+The field residual after each step, and the support (elements kept by the
+fill), pedestal 0.01:
+
+| `ε` | `e₀` | `e₁` | `e₂` | `e₃` | support at the steps |
+|---|---|---|---|---|---|
+| 1e-03 | 3.101e-04 | 3.464e-06 | 3.439e-06 | 1.309e-08 | 426, **425**, 426, 426 |
+| 3e-04 | 9.302e-05 | 3.503e-06 | 3.444e-06 | 1.510e-08 | 426, **425**, 426, 426 |
+| 1e-04 | 3.101e-05 | 4.110e-08 | 1.095e-09 | 2.577e-12 | 426 throughout |
+| 3e-05 | 9.302e-06 | 4.407e-09 | 8.878e-11 | 3.285e-13 | 426 |
+| 1e-05 | 3.101e-06 | 4.247e-09 | 9.127e-12 | 7.936e-15 | 426 |
+| 3e-06 | 9.302e-07 | 2.127e-10 | 3.184e-12 | 1.529e-14 | 426 |
+| 1e-06 | 3.101e-07 | 2.100e-11 | 1.282e-12 | 6.220e-15 | 426 |
+
+At `ε` ≥ 3e-04 the first step takes one ring element out of the fill and
+the second puts it back; `e₁` is that element's share of the residual,
+3.4e-06 at both `ε`, which no step reduces until the element returns. Below
+it the support holds and `e₁/e₀²` is 43, 51, 442, 246, 218 — wandering by
+10×. At 0.05 the same rows read 14 to 66 (the fill moving 373 to 371 at
+1e-03), and at `j ≥ 1` (pedestal 0) 2.31 to 2.36 at every `ε` with the
+support fixed at 440. With the X-point's two columns assembled
+(`xPointColumnWeight = 1`) at 0.01, `e₁` in the field and the current row is
+unchanged in its printed digits at every `ε`, and the `ψ_b` row's is larger
+(3.2e-10 against 2.4e-12 at 1e-05). Moving the potential uniformly instead,
+by `ε` of the span (the edge displaced everywhere, no element leaving the
+fill at 3e-05 and below), `e₁` reads 3.5e-09, 6.3e-10, 1.1e-10, 2.4e-11 at `e₀`
+1.5e-05, 5.0e-06, 1.5e-06, 5.0e-07: `e₁ ∝ e₀^1.5`, the pair orders 1.57,
+1.42, 1.42.
+
+So the case's order "across the sweep", the end points' ratio, takes its
+largest `ε` from the jump: at 0.05 it reads 1.87, 2.66, 1.99 (M-443) and at
+0.01, on the same machine further from the fold, 1.67, 2.31 and 1.06 —
+`theDivertedMachineAtJZeroSolvesOnTheCutRule` red there.

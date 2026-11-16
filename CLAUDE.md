@@ -213,11 +213,12 @@ even, read as a tail order of 6.84 once the adaptive axis row lands its last
 step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
 solves that CRAWL*), and `CutBorderJacobian`'s
 `theDivertedMachineAtJZeroConvergesUnderRefinement` and
-`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`: the diverted machine
-at `j = 0` on the cut rule does not converge with `h`, and its cold `j ≥ 1`
-solve on the cut rule fails once the mesh is refined
-(→ **[M-443](MEASUREMENTS.md#m-443)**, `TODO`, *The bordered cut
-rule*); a single build adds `DriverAcceptance`, whose
+`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`: the `j = 0` stage
+the first refines sits 0.002 to 0.004 below a fold of its branch, and the
+machine has three discrete equilibria at `j ≥ 1`, so the second's cold solve
+on a refined mesh ends at the relocation cap or on another of them
+(→ **[M-443](MEASUREMENTS.md#m-443)**, **[M-449](MEASUREMENTS.md#m-449)**,
+**[M-450](MEASUREMENTS.md#m-450)**, `TODO`, FIRST); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
 `CutBorderJacobian`'s `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit`,
