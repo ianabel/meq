@@ -19,7 +19,9 @@ refine a run:
         PolynomialDegree, [mesh.generate] PlasmaSize ), the threads and the
         output grid changed, and its input tables named by absolute path, since
         the variant is written under runs/. The mesh is generated once by
-        `meq-run --mesh-only` and is not timed.
+        `meq-run --mesh-only` and is not timed.  `--meq-front` picks the front
+        end: the binary, a Python user's script (below), or both as two
+        interleaved arms on one variant file.
 
 Before anything runs, shapes.py --check ( gf1.py --check ) must find the
 tracked case current, so
@@ -64,10 +66,25 @@ reference stays install/double on the host. CLAUDE.md's caveat stands: this mach
 GPU is consumer silicon, with FP64 at 1/32 to 1/64 of FP32, so a double device
 time here is evidence about this card and not about a device.
 
-MEQ is the INSTALLED binary, install/<name>/bin/meq (tools/meqpaths.py), and
-results go to runs/geq-benchmark/race/<stamp>-<case>/, outside the source tree.
+THE PYTHON FRONT END is `--meq-front python` (`binary,python` races both). A
+Python user writes a few lines, so the harness writes them under the run's
+directory, outside the source tree: a fresh process that imports meq first
+(its OpenMP import order), builds meq.Equilibrium from the very variant file
+the binary arm runs, with mesh_ready=True, solves and writes.  The mesh, the
+output grid, the threads and the variant are the binary arm's; only the front
+end differs, and its .nc is the binary's to the bit.  The headline time is the
+whole process, as for the binary and geq; `script solve s` is a clock inside
+the script around Equilibrium.solve() alone, and the rows' `solve` is that
+clock too.  The module comes from install/<name>/lib/python*/site-packages,
+which exists only for a build configured with -DMEQ_PYTHON=ON; a build without
+it, or `--meq-device cuda`, is refused.  Rows record the front end, and the
+provenance the module's path, version and build_info.
+
+MEQ is the INSTALLED binary, install/<name>/bin/meq (tools/meqpaths.py), or its
+module in the same install, and results go to runs/geq-benchmark/race/<stamp>-<case>/, outside the source tree.
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -165,6 +182,33 @@ def install_binary(build, name):
     return os.path.join(os.path.abspath(prefix), "bin", name)
 
 
+def python_path(build):
+    """The site-packages directory of an install's meq module, or None where the
+    install carries no _meq*.so ( a build configured with -DMEQ_PYTHON=OFF )."""
+    prefix = build if build and os.sep in build else meqpaths.install(build)
+    hits = sorted(glob.glob(os.path.join(os.path.abspath(prefix), "lib", "python*",
+                                         "site-packages", "meq", "_meq*.so")))
+    return os.path.dirname(os.path.dirname(hits[0])) if hits else None
+
+
+#: A Python user's script, which the harness writes beside the variant: meq
+#: first; the constructor, solve and write are the user's three calls, and the
+#: clocks are the only addition.
+MEQ_SCRIPT = """\
+import meq
+import json, sys, time
+t0 = time.perf_counter()
+eq = meq.Equilibrium(sys.argv[1], mesh_ready=True)
+t1 = time.perf_counter()
+eq.solve()
+t2 = time.perf_counter()
+eq.write()
+t3 = time.perf_counter()
+print("MEQPY " + json.dumps(dict(setup=t1 - t0, solve=t2 - t1, output=t3 - t2,
+      newton=int(eq.attributes()["newton_iterations"]))))
+"""
+
+
 #: The example's input tables, relative to examples/ as a configuration's input
 #: paths are; a variant written under runs/ names them absolutely.
 INPUT_TABLE = re.compile(r'^((?:Omega|Temperature|Density)File = ")([^"/][^"]*)"',
@@ -219,25 +263,41 @@ def trace_unknowns(mesh_text, order):
 
 
 def run_meq(case, directory, mesh, level, order, threads, tag, plasma_size=0.1,
-            build=REFERENCE_BUILD, device=None):
+            build=REFERENCE_BUILD, device=None, front="binary"):
     os.makedirs(directory, exist_ok=True)
     config = meq_config(case, directory, mesh, level, order, tag, plasma_size)
-    started = time.perf_counter()
+    env = thread_env(threads)
     # --mesh-ready: the mesh was made once by meq-run --mesh-only from the same
     # [mesh.generate] block, which no variant changes. --device cuda takes the
     # driver's device defaults: cuDSS, serial assembly, one host thread.
-    command = [install_binary(build, "meq"), "--mesh-ready", config]
-    if device:
-        command[1:1] = ["--device", device]
-    done = subprocess.run(command,
-                          capture_output=True, text=True,
-                          env=thread_env(threads), cwd=directory)
+    if front == "python":
+        script = os.path.join(directory, "meq_front.py")
+        with open(script, "w") as handle:
+            handle.write(MEQ_SCRIPT)
+        env["PYTHONPATH"] = python_path(build) + os.pathsep + env.get("PYTHONPATH", "")
+        command = [VENV, script, config]
+    else:
+        command = [install_binary(build, "meq"), "--mesh-ready", config]
+        if device:
+            command[1:1] = ["--device", device]
+    started = time.perf_counter()
+    done = subprocess.run(command, capture_output=True, text=True, env=env,
+                          cwd=directory)
     seconds = time.perf_counter() - started
     if done.returncode != 0:
         return dict(ok=False, seconds=seconds, why=done.stdout[-400:] + done.stderr[-400:])
-    m = re.search(r"MEQ: wall ([0-9.]+) s = setup ([0-9.]+) \+ solve ([0-9.]+) "
-                  r"\+ output ([0-9.]+)", done.stdout)
-    newton = re.search(r"converged in (\d+) Newton", done.stdout)
+    script_solve = None
+    if front == "python":
+        py = re.search(r"^MEQPY (\{.*\})$", done.stdout, re.MULTILINE)
+        if not py:
+            return dict(ok=False, seconds=seconds, why="no MEQPY line: " + done.stdout[-400:])
+        py = json.loads(py.group(1))
+        script_solve = py["solve"]
+        m = newton = None
+    else:
+        m = re.search(r"MEQ: wall ([0-9.]+) s = setup ([0-9.]+) \+ solve ([0-9.]+) "
+                      r"\+ output ([0-9.]+)", done.stdout)
+        newton = re.search(r"converged in (\d+) Newton", done.stdout)
     import netCDF4
     with netCDF4.Dataset(os.path.join(directory, tag + ".nc")) as nc:
         psi = np.asarray(nc.variables["psi"][:], dtype=float).T   # ( R, Z ), as geq
@@ -247,10 +307,15 @@ def run_meq(case, directory, mesh, level, order, threads, tag, plasma_size=0.1,
         mesh_text = nc.variables["mesh"][...]
     elements, unknowns = trace_unknowns(str(mesh_text), order)
     return dict(ok=True, seconds=seconds,
-                solve=float(m.group(3)) if m else float("nan"),
-                setup=float(m.group(2)) if m else float("nan"),
-                output=float(m.group(4)) if m else float("nan"),
-                iterations=int(newton.group(1)) if newton else -1,
+                solve=(script_solve if front == "python"
+                       else float(m.group(3)) if m else float("nan")),
+                setup=(py["setup"] if front == "python"
+                       else float(m.group(2)) if m else float("nan")),
+                output=(py["output"] if front == "python"
+                        else float(m.group(4)) if m else float("nan")),
+                iterations=(py["newton"] if front == "python"
+                            else int(newton.group(1)) if newton else -1),
+                script_solve=script_solve,
                 psi=psi, R=R, Z=Z, inside=inside, elements=elements,
                 unknowns=unknowns)
 
@@ -318,7 +383,7 @@ def wait_for_idle(threshold, timeout):
     return False
 
 
-def provenance(ladder):
+def provenance(ladder, fronts=("binary",)):
     def sha(path):
         out = subprocess.run(["git", "-C", path, "rev-parse", "--short", "HEAD"],
                              capture_output=True, text=True)
@@ -342,8 +407,20 @@ def provenance(ladder):
     def version(build):
         return subprocess.run([install_binary(build, "meq"), "--version"],
                               capture_output=True, text=True).stdout.strip()
+    def python_module(build):
+        # THE MODULE THE PYTHON ARM IMPORTS, as run_meq() puts it on the path.
+        env = {**os.environ,
+               "PYTHONPATH": python_path(build) + os.pathsep + os.environ.get("PYTHONPATH", "")}
+        done = subprocess.run(
+            [VENV, "-c", "import meq, json; print(json.dumps(dict(path=meq.__file__, "
+             "version=meq.__version__, build_info=str(meq.build_info())))) "],
+            capture_output=True, text=True, env=env)
+        return json.loads(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 \
+            else "import failed: " + done.stderr[-300:]
     lib = meqpaths.sibling("mfem", "install", "lib", "libmfem.a")
-    return {"meq": sha(meqpaths.SOURCE),
+    return {**({"meq_python": python_module(ladder)} if "python" in fronts else {}),
+            "meq_fronts": list(fronts),
+            "meq": sha(meqpaths.SOURCE),
             "meq_version": version(REFERENCE_BUILD),
             "meq_ladder": install_binary(ladder, "meq"),
             "meq_ladder_version": version(ladder),
@@ -379,6 +456,10 @@ def main(argv=None):
                          "single, or a prefix; default $MEQ_INSTALL, else "
                          "install/$MEQ_BUILD, else install/double. The reference "
                          "is always install/double on the host")
+    ap.add_argument("--meq-front", default="binary",
+                    help="MEQ's front end: binary ( the installed meq ), python ( a "
+                         "fresh process running a script that imports meq ), or "
+                         "binary,python for both as two interleaved arms")
     ap.add_argument("--plasma-size", type=float, default=0.1,
                     help="[mesh.generate] PlasmaSize for MEQ's ladder, the element "
                          "size inside the plasma box; the shipped 0.1 by default. "
@@ -401,6 +482,19 @@ def main(argv=None):
         raise SystemExit(f"the tracked case is not what {writer} writes: "
                          + " ".join(stale) + f"; run tools/geq-benchmark/{writer}")
     case = args.case
+    fronts = tuple(args.meq_front.split(","))
+    if (not fronts or set(fronts) - {"binary", "python"}
+            or len(set(fronts)) != len(fronts)):
+        raise SystemExit("--meq-front takes binary, python or binary,python")
+    if "python" in fronts:
+        if args.meq_device:
+            raise SystemExit(f"--meq-front python cannot run with --meq-device "
+                             f"{args.meq_device}: the module has no device path")
+        if python_path(args.meq_build) is None:
+            raise SystemExit(f"--meq-front python: the install "
+                             f"{os.path.abspath(meqpaths.install(args.meq_build))} "
+                             "has no meq module (_meq*.so under lib/python*/"
+                             "site-packages); it was built with -DMEQ_PYTHON=OFF")
 
     print(f"waiting for the load average to stay under {args.quiet} for 60 s ...",
           flush=True)
@@ -411,7 +505,7 @@ def main(argv=None):
     os.makedirs(out, exist_ok=True)
     threads = ([int(t) for t in args.threads.split(",")] if args.threads
                else sorted({1, physical_cores()}))
-    record = dict(case=case, provenance=provenance(args.meq_build), threads=threads,
+    record = dict(case=case, provenance=provenance(args.meq_build, fronts), threads=threads,
                   runs=[])
     print(json.dumps(record["provenance"], indent=1), flush=True)
 
@@ -458,21 +552,25 @@ def main(argv=None):
                + ("-single" if os.path.dirname(os.path.dirname(
                    install_binary(args.meq_build, "meq"))).endswith("single") else ""))
     meq_threads = [1] if args.meq_device else threads
+    arms = [(meq_arm if f == "binary" else meq_arm + "-py", f) for f in fronts]
     for level in (int(x) for x in args.levels.split(",")):
         for order in (int(x) for x in args.orders.split(",")):
-            if ( ( level, order ) == ( 2, 4 ) and args.plasma_size == 0.1
-                 and meq_arm == "meq" ):
-                continue
-            for t in meq_threads:
-                entries.append((meq_arm, dict(level=level, order=order, threads=t,
-                                              plasma_size=args.plasma_size)))
-    # INTERLEAVED: alternate the arms, cheap to expensive within each.
+            for name, front in arms:
+                if ( ( level, order ) == ( 2, 4 ) and args.plasma_size == 0.1
+                     and name in ( "meq", "meq-py" ) ):
+                    continue
+                for t in meq_threads:
+                    entries.append((name, dict(level=level, order=order, threads=t,
+                                               plasma_size=args.plasma_size)))
+    # INTERLEAVED: alternate the arms, cheap to expensive within each; two MEQ
+    # fronts on one rung run back to back, then geq's next.
     geq_list = [e for e in entries if e[0] == "geq"]
     meq_list = [e for e in entries if e[0] != "geq"]
     order = []
     while geq_list or meq_list:
-        if meq_list:
-            order.append(meq_list.pop(0))
+        for _ in fronts:
+            if meq_list:
+                order.append(meq_list.pop(0))
         if geq_list:
             order.append(geq_list.pop(0))
 
@@ -494,8 +592,11 @@ def main(argv=None):
                        f"-t{cfg['threads']}-r{repeat}")
                 r = run_meq(case, os.path.join(out, tag), ladder, cfg["level"], cfg["order"],
                             cfg["threads"], tag, cfg["plasma_size"],
-                            args.meq_build, args.meq_device)
+                            args.meq_build, args.meq_device,
+                            "python" if arm.endswith("-py") else "binary")
             row = dict(arm=arm, repeat=repeat, load=load, **cfg)
+            if arm != "geq":
+                row["front"] = "python" if arm.endswith("-py") else "binary"
             if r["ok"] and arm == "geq" and node_gap(r) > 1e-12:
                 raise SystemExit(f"geq's {cfg['n']}^2 nodes are not MEQ's grid:"
                                  f" {node_gap(r):.2e} m")
@@ -505,6 +606,8 @@ def main(argv=None):
                 row["max"], row["rms"] = error(r["psi"], reference)
                 if arm != "geq":
                     row.update(elements=r["elements"], setup=r["setup"], output=r["output"])
+                    if r["script_solve"] is not None:
+                        row["script_solve"] = r["script_solve"]
                 else:
                     row["relchange"] = r["relchange"]
                 if r["seconds"] > 120.0:
@@ -517,7 +620,8 @@ def main(argv=None):
             label = (f"geq {cfg['n']:4d}^2 rtol {cfg['rtol']:.0e}" if arm == "geq"
                      else f"{arm} ps{cfg['plasma_size']:g} L{cfg['level']} k={cfg['order']}")
             print(f"  [{repeat}] {label:24s} t={cfg['threads']:2d}  "
-                  + (f"{row['seconds']:8.2f} s (solve {row['solve']:8.2f})  "
+                  + (f"{row['seconds']:8.2f} s ({'script ' if 'script_solve' in row else ''}"
+                     f"solve {row['solve']:8.2f})  "
                      f"max {row['max']:.3e}  rms {row['rms']:.3e}  busy {load:.2f}"
                      if r["ok"] else "FAILED " + r["why"][-120:]), flush=True)
 
@@ -539,24 +643,28 @@ def summarise(record, out):
         table.append(dict(key=key, arm=key[0], threads=key[3], takes=len(rows),
                           seconds=statistics.median(r["seconds"] for r in rows),
                           solve=statistics.median(r["solve"] for r in rows),
+                          script_solve=(statistics.median(r["script_solve"] for r in rows)
+                                        if "script_solve" in first else None),
                           max=first["max"], rms=first["rms"],
                           unknowns=first["unknowns"],
                           ps=first.get("plasma_size", float("nan"))))
     lines = [f"# MEQ against geq on the rotating mirror, case {record['case']}", "",
              "```", json.dumps(record["provenance"], indent=1), "```", "",
-             "| arm | resolution | threads | takes | wall s | solve s | unknowns | max err | rms err |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "| arm | resolution | threads | takes | wall s | solve s | script solve s | unknowns | max err | rms err |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for t in table:
         k = t["key"]
         res = (f"{k[1]}^2, rtol {k[2]:.0e}" if t["arm"] == "geq"
                else f"ps {t['ps']:g}, L{k[1]}, k = {k[2]}")
         lines.append(f"| {t['arm']} | {res} | {t['threads']} | {t['takes']} | "
-                     f"{t['seconds']:.2f} | {t['solve']:.2f} | {t['unknowns']} | "
+                     f"{t['seconds']:.2f} | {t['solve']:.2f} | "
+                     + ("-" if t["script_solve"] is None else f"{t['script_solve']:.2f}")
+                     + f" | {t['unknowns']} | "
                      f"{t['max']:.2e} | {t['rms']:.2e} |")
     # WHAT THE REFERENCE RESOLVES: its own error is not known on these cases,
     # so its nearest rungs are read against it.
     rungs = {(t["key"][1], t["key"][2]): t["max"] for t in table
-             if t["arm"] == "meq" and t["ps"] == 0.1
+             if t["arm"] in ("meq", "meq-py") and t["ps"] == 0.1
              and (t["key"][1], t["key"][2]) in ((2, 3), (1, 4))}
     if rungs:
         lines += ["", "The reference, L2 k = 4, has no error bound of its own here: its "

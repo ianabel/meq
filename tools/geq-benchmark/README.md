@@ -544,6 +544,21 @@ cd /home/ian/projects/meq/source
 tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_geq.py --case double
 ```
 
+**MEQ from Python**: `--meq-front python` runs MEQ through a Python user's
+front end, and `--meq-front binary,python` races both as two interleaved arms,
+`meq` and `meq-py`, on one variant file. The harness writes a few-line script
+under the run's directory, outside the source tree, and runs it in a fresh
+process: `import meq` first (its OpenMP import order), `meq.Equilibrium(variant,
+mesh_ready=True)`, `.solve()`, `.write()`. The mesh, the output grid, the
+threads and the variant are the binary arm's, and its `.nc` equals the
+binary's to the bit; only the front end differs. The headline time is the whole
+process, as for the binary and geq. `script solve s` in `race.md` is a clock
+inside the script around `solve()` alone, and the rows' `solve` is that clock.
+The module comes from `install/<name>/lib/python*/site-packages`, which exists
+only for a build configured with `-DMEQ_PYTHON=ON`; a build without it, or
+`--meq-device cuda`, is refused. Each row records its `front`, and the
+provenance records the module's path, version and `build_info`.
+
 **MEQ on the GPU**: `--meq-device cuda`, with `--meq-build single` for
 single precision; `--meq-build` takes an install name under `install/` or a
 prefix, and the reference is always `install/double` on the host. geq has no device path, so it stays on the host. This
