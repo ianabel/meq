@@ -22752,8 +22752,10 @@ namespace
 			                      ? step[ static_cast<std::size_t>( boundaryIndex ) ] : 0.0;
 			double const deltaL = currentIsUnknown
 			                      ? step[ static_cast<std::size_t>( currentIndex ) ] : 0.0;
-			// XP-3's two. They move NO field direction -- their columns are zero
-			// -- so they appear in the trial below only as themselves.
+			// XP-3's two. On the fixed rule their columns are zero and they move
+			// no field direction; on the cut rule with x_X's columns live
+			// (xColumnsLive) they move the field along their backsolved columns,
+			// as every other border does.
 			double const deltaXr = xPointIsUnknown
 			                       ? step[ static_cast<std::size_t>( xPointIndex ) ] : 0.0;
 			double const deltaXz = xPointIsUnknown
@@ -22931,14 +22933,19 @@ namespace
 					}
 					applyGauge( damping );
 
-					// XP-3's two move only themselves -- no field direction to
-					// add -- and are damped with everything else, because the
-					// line search has to compare ONE state rather than a field
-					// at one damping and an X-point at another.
+					// XP-3's two, and the field along their columns where those
+					// are live, damped with everything else, because the line
+					// search has to compare ONE state rather than a field at one
+					// damping and an X-point at another.
 					if ( xPointIsUnknown )
 					{
 						xR = savedXr + damping*deltaXr;
 						xZ = savedXz + damping*deltaXz;
+						if ( xColumnsLive )
+						{
+							unknown.Add( -damping*deltaXr, xColumnsZ[ 0 ] );
+							unknown.Add( -damping*deltaXz, xColumnsZ[ 1 ] );
+						}
 
 						/*
 						 * THE RELOCATION CAP, refreshXPoint()'s out-of-the-mesh
@@ -23221,6 +23228,11 @@ namespace
 				{
 					xR = savedXr + bestDamping*deltaXr;
 					xZ = savedXz + bestDamping*deltaXz;
+					if ( xColumnsLive )
+					{
+						unknown.Add( -bestDamping*deltaXr, xColumnsZ[ 0 ] );
+						unknown.Add( -bestDamping*deltaXz, xColumnsZ[ 1 ] );
+					}
 				}
 
 				/*

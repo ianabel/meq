@@ -21645,8 +21645,9 @@ neighbours counting their private side, falls at 1.8 to 1.5.
 **ON BRANCH A AT `j = 0`, PEDESTALS 0.02 AND 0.03, THE NEIGHBOURS CUT FROM
 THE LOCATED X-POINT CONVERGE UNDER REFINEMENT AT ORDER 4 TO 6, AND THE 0.02
 STALL CLOSES: 43026 ELEMENTS IN 5 STEPS, WHERE THE SPLIT ALONE STALLS FOR
-201. AT 0.05, BELOW A's FOLD, THE SHIPPED MESH'S STAGE DOES NOT CONVERGE, AND
-AT 0.03 172583 ELEMENTS STILL DO NOT: THEIR TAIL IS THE X-POINT ELEMENT'S.** `CutBorderJacobian`, double,
+201. AT 0.05, BELOW A's FOLD, THEY DO NOT CONVERGE WITH `h`, AS BUILT NEITHER,
+AND AT 0.03 172583 ELEMENTS DO NOT CONVERGE: THEIR TAIL IS THE X-POINT
+ELEMENT'S (M-458).** `CutBorderJacobian`, double,
 M-450's study run outside the tree: A from the `j ≥ 1` cold solve on the
 shipped mesh as built (M-449; under the patch that solve does not reach A,
 M-455), continued in the pedestal on the shipped mesh in stages of 0.01, then
@@ -21660,7 +21661,7 @@ the one below.
 | 0.02 | the split alone | 9, 5, **201** | −3.458e-05, — | −7.382e-06, — | +8.154e-05, — | — |
 | 0.02 | from `x_X` | 7, 6, 5 | −3.570e-05, −7.312e-07 | −8.119e-06, −2.176e-07 | +5.927e-05, −8.399e-07 | 5.61, 5.22, 6.14 |
 | 0.05 | as built (M-443) | | −4.6e-06, +1.5e-05 | 8.0e-06, 1.6e-05 | 8.6e-04, 6.4e-04 | red |
-| 0.05 | from `x_X` | **201**, —, — | | | | |
+| 0.05 | from `x_X` | 6, 6, 12 | −1.706e-06, +2.315e-05 | +1.173e-05, +2.503e-05 | +1.029e-03, +1.000e-03 | −3.76, −1.09, 0.04 |
 
 The two 0.02 rows differ only in the neighbours' cut. Split alone, 43026's
 field residual reads 6.84e-02, 7.06e-07, 6.79e-09, 5.66e-10 and then sits at
@@ -21670,29 +21671,16 @@ field residual reads 6.84e-02, 7.06e-07, 6.79e-09, 5.66e-10 and then sits at
 1.80e-13, and `x_X` converges with the labels, its differences −1.5e-04 then
 5.9e-06 in `R`, −1.9e-04 then 9.4e-06 in `z`.
 
-At 0.05, 0.002 to 0.004 below A's fold (M-450), the shipped mesh's last
-stage does not converge in 201 steps from 0.04's answer, which it reaches in
-8 as built, so the study stops there; the differences do not fall as built
-either.
+At 0.05, 0.002 to 0.004 below A's fold (M-450, M-457), the differences do
+not fall, as built neither, and 43026's tail reads 7.0e-02, 1.8e-05, 1.2e-06,
+8.4e-07, 6.2e-07, 2.3e-07, 7.9e-08, 1.8e-08, 4.0e-09, 2.3e-10, 4.4e-12,
+2.3e-15, five slow steps before it closes.
 
-A third refinement at 0.03, 172583 elements, from 43026's answer: **not
-converged in 201 steps**, 2 h 11 min for the whole study and 5.65 GB at its
-peak. The field residual reads 1.02e-01, 1.27e-06, 2.19e-07, 1.37e-07, then
-cycles with a period of about nine steps: damped steps lower it to 2.50e-08,
-a full step throws it to 1.39e-07. Its last iterate differs from 43026's
-answer by −5.0e-08 in `ψ_ax`, +2.6e-07 in `ψ_b` and +2.1e-05 in the scale; an
-unconverged iterate is no measurement of the discretisation. **The tail is
-the X-point element's** (52071, as M-452 found it as built), read at steps 4
-to 8 (a scratch probe): its residual 6.8e-08, 3.4e-08, 2.6e-08, 2.5e-08,
-2.4e-08 of the whole field's 7.0e-08 to 2.5e-08, the next element's 1.3e-08
-to 5.1e-09; its plasma area 0.242, 0.284, 0.290, 0.291, 0.291 of its
-reference 0.5 from step to step; `|∇Λ|` on its edge down to 2.0e-06 in
-reference units; the dividing line's segment inside `{ Ψ > 0 }` 0 to 3.1e-08 m,
-its columns 3e-10. Why its cut moves by a tenth of its area while the
-residual moves by 1e-8 is not measured.
-With the dividing line's columns assembled too (`xPointColumnWeight` = 1,
-the only change), 172583 had not converged after 20 minutes of its level,
-where a converging one takes 5 steps and about 3 minutes; stopped there.
+A third refinement at 0.03, 172583 elements, from 43026's answer, does not
+converge: its field residual falls to 2.6e-08 and stays there, every full
+step throwing it to 1.7e-07, all but 1% of it on the X-point element (52071,
+as M-452 found it as built), whose membership in the fill switches between
+the iterate and the full step (M-458).
 
 ### M-455
 
@@ -21786,3 +21774,103 @@ difference against `ψ_b` misses by 4.9e-06 and 5.9e-07 of the column at
 steps 1e-6 and 1e-5 on the worst element, falling as `1/h`, where along the
 dofs, whose truncation dominates, it reads 1.5e-08 and 1.1e-06. The
 derivative case takes 1e-5 against `ψ_b` and `x_X`, 1e-6 along the dofs.
+
+### M-457
+
+**THE BORDERED STEP LEFT x_X's FIELD DIRECTION OUT: WITH x_X's COLUMNS LIVE
+THE FIELD MOVED ALONG EVERY BORDER'S BACKSOLVED COLUMN BUT x_X's. PUT IN, A
+HAS A ROOT AT 0.05 ON THE PATCH, ITS FOLD BETWEEN 0.0525 AND 0.053 AS AS
+BUILT, AND THE STAGE THE PATCH COULD NOT REACH CONVERGES IN 6 STEPS.**
+`GradShafranovSolver::solve()`'s trial and fallback states moved the field by
+`−t ( y + Σ δ_j z_j )` over `ψ_ax`, `ψ_b`, the scale, the exterior modes and
+the free circuits, and set `x_X` alone; on the cut rule with x_X's columns
+live (`xColumnsLive`, every anchored patch) the elimination's corner reads
+x_X's backsolved columns, so the state the line search took was not the
+Newton step. `CutBorderJacobian`, double, run outside the tree: A from the
+cold `j ≥ 1` solve as built (M-455), continued in stages of 0.01 to 0.04,
+then in steps of 0.002 halved on a failure; the scale's slope against the
+pedestal between converged stages:
+
+| pedestal | patch, 2642 | patch, 10701 | as built, 2642 |
+|---|---|---|---|
+| 0.042 | 5 steps, 1.59 | 5, 1.72 | 5, 1.59 |
+| 0.044 | 5, 2.01 | 5, 2.06 | 5, 2.00 |
+| 0.046 | 5, 2.64 | 5, 2.50 | 5, 2.64 |
+| 0.048 | 5, 3.46 | 5, 3.22 | 6, 3.47 |
+| 0.050 | 6, 4.91 | 6, 4.61 | 6, 4.93 |
+| 0.052 | 6, 8.99 | 6, 9.31 | 7, 8.92 |
+| 0.0525 | 6, 21.9 | | 7, 22.6 |
+| 0.053 | 201, not converged | | 201, not converged |
+| 0.054 | 201, not converged | 201, not converged | 201, not converged |
+
+The scale accelerates into the fold on both meshes, as M-450 read it as
+built; the patch moves the fold by less than the bracket. Without the field
+direction the same 0.05 stage on the shipped mesh does not converge in 201
+steps. A at 0.05, refined twice under the
+patch, converges at every level (6, 6 and 12 steps) and does not converge
+with `h`, as built neither: `ψ_ax`, `ψ_b` and the scale's differences
+−1.706e-06 then +2.315e-05, +1.173e-05 then +2.503e-05, +1.029e-03 then
++1.000e-03, orders −3.76, −1.09, 0.04. The 43026 level reads 7.0e-02,
+1.8e-05, 1.2e-06, 8.4e-07, 6.2e-07, 2.3e-07, 7.9e-08, 1.8e-08, 4.0e-09,
+2.3e-10, 4.4e-12, 2.3e-15, superlinear after five slow steps. The shipped
+mesh's cold `j ≥ 1` solve still ends at the relocation cap (step 9).
+
+XP-3's columns for the dividing line (`xPointColumnWeight`) go through the
+same step, so M-443's reading of them assembled was taken without their
+field direction and wants re-taking before it decides that default.
+
+### M-458
+
+**THE 172583 TAIL AT 0.03 IS THE FILL SWITCHING THE X-POINT ELEMENT: ITS
+NODAL VALUES SIT AT `ψ_b`, AND A STEP THAT MOVES THEM BY MORE THAN A
+THRESHOLD, IN ANY OF THE FIELD, `ψ_b`, THE SCALE OR `x_X` (THROUGH ITS
+COLUMNS), JUMPS ITS RESIDUAL BY 1.6e-07. HELD IN THE PLASMA, THE TAIL MOVES TO
+A NEIGHBOUR WITH A TRUE SECOND DERIVATIVE 1e3 TIMES THE RESIDUAL, AND THE
+ORDER OF `ψ_b` AT 0.03 IS LOST.** `CutBorderJacobian`, double, M-454's study
+run outside the tree with a scratch instrument: at each bordered step, once
+solved, the field residual at damping `t` of the whole step and of each part
+alone -- the field with `ψ_ax` (`y`, `z`), `ψ_b` with `z_B`, `x_X` with its
+columns, the scale with `z_L` -- the whole against `( 1 − t ) R₀`, each part
+by its central second difference `R( tδ ) + R( −tδ ) − 2 R₀`, over `t²`, in
+all and on the X-point element's own dofs.
+
+At the committed code (M-457's step), 172583 elements, steps 4 to 7: `‖R₀‖`
+7.0e-08, 3.5e-08, 2.6e-08, 2.6e-08, of which the X-point element's 6.9e-08,
+3.5e-08, 2.6e-08, 2.6e-08. On it the residual meets the linear model to the
+instrument's floor below a threshold `t` (mismatch/`t²` 1e-17 to 1e-13) and
+jumps by a fixed 1.62e-07 above it, the threshold falling from step to step
+(between 1e-2 and 1e-1 at steps 4 and 5, below 1e-3 at step 7): the second
+difference over `t²` reads 1.62e-05, 1.62e-03, 1.62e-01 at `t` = 1e-1, 1e-2,
+1e-3 once the jump is inside the difference, so `d2` itself is the constant
+1.62e-07. Each part alone reaches it -- the field, `ψ_b`, the scale, and `x_X`
+through its columns -- so it is the element's nodal values that decide it. As
+built and on the patch alike, the fill (XP-1) is a test on the nodal values,
+straddling elements shared by a watershed, and the X-point element straddles
+the pinch: on the polar rule's run before M-457's step the support read
+23067 elements at the damped iterates and 23068 at every full step.
+
+Held in the plasma instead -- every element of the anchored patch given to
+the fill after it runs, the change alone, not committed:
+
+| | 2642 at 0.03 | 10701 | 43026 | orders |
+|---|---|---|---|---|
+| `ψ_ax`, the fill deciding | 8.330354645e-02 | 8.328682048e-02 | 8.328595086e-02 | 4.27 |
+| `ψ_ax`, the patch held | 8.330177146e-02 | 8.328502101e-02 | 8.328664233e-02 | 3.37 |
+| `ψ_b`, the fill deciding | 3.413451428e-02 | 3.413067401e-02 | 3.413046995e-02 | 4.23 |
+| `ψ_b`, the patch held | 3.413127344e-02 | 3.412822485e-02 | 3.413107396e-02 | 0.10 |
+| scale, the fill deciding | 1.001885 | 1.002535 | 1.002535 | 12.9 |
+| scale, the patch held | 1.001758 | 1.002435 | 1.002556 | 2.49 |
+
+Holding the X-point element alone gives the same 10701 and 43026 rows to
+every digit, so at both the fill had left the X-point element out, its core
+sector with it. At 0.02 the patch held refines at 5.51, 4.92, 4.38, 43026 in
+5 steps quadratically. On 172583 at 0.03 the X-point element's share falls
+to 1.7e-11 by step 8 and the solve stalls at 4.55e-10 for the remaining
+steps, the mismatch now element 88335's, on the patch and sharing one vertex
+with the X-point element: there the second difference along the field over
+`t²` is 2e-07 to 2e-06 at every `t` from 1e-1 to 1e-3 (a true second
+derivative, 1e3 times `‖R₀‖`), and the steps alternate in sign and grow,
+`x_X` moving (−2.7, +3.8), (+4.9, −7.0), (−17, +25), (+1.1, −1.6) µm. A
+patch held in the plasma also needs the polar rule to read a ray whose `Λ`
+is its own round-off as no level set: at the start of one stage a patch
+element the fill had always left out exhausted 4 GB on round-off signs.
