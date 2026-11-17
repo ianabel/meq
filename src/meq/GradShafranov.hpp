@@ -1069,16 +1069,17 @@ namespace meq
 		/// element sharing a vertex with the ring inside it.
 		int xPointPatchRings = 1;
 		/// The cut on the patch from the located X-point: on each element of
-		/// it but the X-point element, the level set is the element's own
-		/// polynomial less its first-order Taylor part at x_X, plus psi_bnd
-		/// -- a polynomial of the element's own degree whose critical point
-		/// is x_X and whose value there is psi_bnd, the X-point's two
-		/// defining properties. It moves with x_X and with the element's own
-		/// dofs, not with psi_bnd; its columns against x_X are assembled with
-		/// the borders' edge parts. The X-point element keeps its own
-		/// polynomial, graded: there Lambda would cross itself inside the
-		/// element (M-455). Needs k >= 2. false is the control: each element
-		/// of the patch cut on its own psi_h, with the dividing line's split.
+		/// it, the X-point element included, the level set is the element's
+		/// own polynomial less its first-order Taylor part at x_X, plus
+		/// psi_bnd -- a polynomial of the element's own degree whose critical
+		/// point is x_X and whose value there is psi_bnd, the X-point's two
+		/// defining properties -- integrated in polar coordinates about x_X,
+		/// where it crosses itself (SourceIntegrator::certifyPolar()). It
+		/// moves with x_X and with the element's own dofs, not with psi_bnd;
+		/// its columns against x_X are assembled with the borders' edge
+		/// parts. Needs k >= 2. false is the control: each element of the
+		/// patch cut on its own psi_h, graded on the X-point element, with
+		/// the dividing line's split.
 		bool xPointAnchor = true;
 	};
 
@@ -1146,6 +1147,17 @@ namespace meq
 	 * tolerances from CutRuleOptions::defaults().
 	 */
 	CutRuleOptions< mfem::real_t > cutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder );
+
+	/**
+	 * The polar rule's construction for an element of degree @a degree
+	 * (SourceIntegrator::certifyPolar()): its level set P = Lambda/u^2 in
+	 * Duffy's coordinates is degree 2 degree - 2, and the volume rules
+	 * integrate 2 q + 1, q cutRuleOptions()'s volume degree, the Duffy map
+	 * being bilinear and its Jacobian u, so that whatever the element's rule
+	 * integrates exactly this one does on each piece. The interface order and
+	 * every guard as cutRuleOptions() derives them.
+	 */
+	CutRuleOptions< mfem::real_t > polarCutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder );
 
 	class SourceIntegrator : public mfem::NonlinearFormIntegrator
 	{
@@ -1430,8 +1442,8 @@ namespace meq
 
 			/**
 			 * THE X-POINT'S TWO COLUMNS FROM THE PATCH'S CUT
-			 * (CutPlasmaEdge::xPointAnchor): on a neighbour of the X-point
-			 * element in its patch the level set is Lambda = psi_h - psi_h( x_X )
+			 * (CutPlasmaEdge::xPointAnchor): on an element of the X-point's
+			 * patch the level set is Lambda = psi_h - psi_h( x_X )
 			 * - grad psi_h( x_X ) . ( x - x_X ) + psi_bnd, so the edge moves
 			 * with x_X at s dLambda/dx_X/|grad Lambda|,
 			 * dLambda/dx_X = -H( x_X ) ( x - x_X ), H the element polynomial's
@@ -1540,6 +1552,9 @@ namespace meq
 				int degree;
 				std::vector< mfem::real_t > latticeShape;
 				std::shared_ptr< CutRule< mfem::real_t > const > rule;
+				/// The polar rule's (polarCutRuleOptions()), degree 2k - 2;
+				/// null at k = 1, or where CutPlasmaEdge::xPointAnchor is off.
+				std::shared_ptr< CutRule< mfem::real_t > const > polar;
 			};
 			std::vector< CutTable > cutTables;
 
@@ -1555,6 +1570,26 @@ namespace meq
 			/// no element of the patch falls through to the pointwise gate.
 			CutClass certifySplit( mfem::FiniteElement const &el, mfem::Vector const &elfun,
 			                       CutRule< mfem::real_t > const &cutRule, double sign, double boundary,
+			                       XPointSplit::PatchElement const &line,
+			                       CutQuadrature< mfem::real_t > &rule ) const;
+
+			/**
+			 * certify() on an element of an ANCHORED patch: the cut through
+			 * the known saddle x_X, in polar coordinates about it
+			 * (EDGE-NEWTON-PLAN.md section 1.6). @a elfun is Lambda's field
+			 * (anchorPatch()); Lambda - psi_bnd vanishes to second order at
+			 * x_X, so over each triangle fanned from x_X, in Duffy's
+			 * coordinates x = x_X + u ( ( 1 - v )( A - x_X ) + v ( B - x_X ) ),
+			 * it is u^2 P( u, v ), P a polynomial of degree 2k - 2 with no
+			 * crossing; @a polarRule cuts each half of the ( u, v ) square on
+			 * P, and the points come back with Duffy's Jacobian u. The fan's
+			 * edges include the dividing line's, so each piece is on one side
+			 * of it; the private side goes whole to the outside rule. With x_X
+			 * outside the element the fan is signed, its pieces summing to the
+			 * element. Always Cut.
+			 */
+			CutClass certifyPolar( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+			                       CutRule< mfem::real_t > const &polarRule, double sign, double boundary,
 			                       XPointSplit::PatchElement const &line,
 			                       CutQuadrature< mfem::real_t > &rule ) const;
 

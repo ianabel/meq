@@ -833,6 +833,22 @@ namespace
 		return options;
 	}
 
+	CutRuleOptions< mfem::real_t > polarCutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder )
+	{
+		/*
+		 * Duffy's map is bilinear in ( u, v ) and its Jacobian is u, so a
+		 * degree-q integrand in x is degree 2 q + 1 in ( u, v ): the volume
+		 * rules integrate that, q the element rule's own volume degree (the
+		 * parameter, or 2k + extraOrder), and the interface is resolved to
+		 * the element rule's order. Guards and depth as cutRuleOptions().
+		 */
+		CutRuleOptions< mfem::real_t > options = cutRuleOptions( settings, degree, extraOrder );
+		int const uncutDegree = 2*degree + extraOrder;
+		int const volume = 2*settings.volumeDegree.value_or( uncutDegree ) + 1;
+		options.gaussPoints = cutGaussPoints( volume, options.interfaceOrder );
+		return options;
+	}
+
 	void SourceIntegrator::buildCutTables( mfem::FiniteElementSpace const &space )
 	{
 		/*
@@ -864,7 +880,13 @@ namespace
 					degree, cutRuleOptions( settings, degree, extraOrder ) );
 				rules.push_back( rule );
 			}
-			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule } );
+			// The polar rule's level set is degree 2k - 2, so none at k = 1,
+			// and none where no patch is anchored.
+			std::shared_ptr< CutRule< mfem::real_t > const > polar;
+			if ( degree >= 2 && settings.xPointAnchor )
+				polar = std::make_shared< CutRule< mfem::real_t > const >(
+					2*degree - 2, polarCutRuleOptions( settings, degree, extraOrder ) );
+			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule, polar } );
 		}
 		buildConductorInterpolant( space );
 	}
@@ -1022,14 +1044,25 @@ namespace
 			/*
 			 * THE X-POINT'S PATCH (EDGE-NEWTON-PLAN.md section 1.6): the
 			 * dividing line's split on every element of it, and on an anchored
-			 * patch each neighbour of the X-point element cut from the located
-			 * X-point, not on its own polynomial and its own near-saddle.
+			 * patch each element cut from the located X-point, not on its own
+			 * polynomial and its own near-saddle, in polar coordinates about
+			 * x_X.
 			 */
 			thread_local CutQuadrature< mfem::real_t > split;
 			thread_local mfem::Vector anchoredField;
 			bool anchored = false;
 			mfem::Vector const &geometry = geometryField( el, element, field, anchoredField, nullptr, anchored );
 			CutQuadrature< mfem::real_t > &out = rule ? *rule : split;
+			if ( anchored )
+			{
+				std::shared_ptr< CutRule< mfem::real_t > const > polar = table->polar;
+				if ( !polar )
+					// Not built for this space: correct, and slow.
+					polar = std::make_shared< CutRule< mfem::real_t > const >(
+						2*el.GetOrder() - 2,
+						polarCutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, el.GetOrder(), extraOrder ) );
+				return certifyPolar( el, geometry, *polar, sign, boundary, *entry, out );
+			}
 			return certifySplit( el, geometry, *table->rule, sign, boundary, *entry, out );
 		}
 		int const dof = el.GetDof();
@@ -1365,6 +1398,291 @@ namespace
 		return CutClass::Cut;
 	}
 
+	CutClass SourceIntegrator::certifyPolar( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+	                                         CutRule< mfem::real_t > const &polarRule, double sign, double boundary,
+	                                         XPointSplit::PatchElement const &line,
+	                                         CutQuadrature< mfem::real_t > &rule ) const
+	{
+		/*
+		 * THE CUT THROUGH A KNOWN SADDLE, IN POLAR COORDINATES ABOUT IT. On an
+		 * anchored patch s( Lambda - psi_bnd ) = T vanishes to second order at
+		 * x_X: T( x_X + r e ) = r^2 q( e ) + O( r^3 ), its zero set four curves
+		 * meeting there. Fanned from x_X, each triangle ( x_X, A, B ) is the
+		 * image of the ( u, v ) square under Duffy's map
+		 *
+		 *     x = x_X + u ( ( 1 - v )( A - x_X ) + v ( B - x_X ) ),   det = u D_0,
+		 *
+		 * D_0 the triangle's signed doubled area, and T there is u^2 P( u, v ),
+		 * P a polynomial of degree 2k - 2 (the coefficient of u^m in T is a
+		 * degree-m polynomial in v, m >= 2) whose zero set crosses nothing:
+		 * the crossing at x_X is the edge u = 0, where P is q along the ray.
+		 * Each half of the square is cut on P by the rule, exactly as an
+		 * element is, and every point mapped back with Duffy's Jacobian.
+		 *
+		 * The fan runs over the element's corners with the dividing line's
+		 * crossings of its edges inserted, so every triangle is on one side
+		 * of the line, which passes through x_X: the core's side is cut, the
+		 * private side goes whole to the outside rule, an affine triangle.
+		 * With x_X outside the element the triangles are signed by D_0 and
+		 * sum to the element, as the shoelace formula does; on an edge or a
+		 * corner the degenerate ones have no area and are dropped, below the
+		 * depth's own floor, 16 epsilon of the element.
+		 *
+		 * P is read at the rule's lattice points from T along the ray, a
+		 * degree-k polynomial in the distance, fitted exactly from k+1
+		 * Chebyshev values about x_X: its coefficients from u^2 on are P's,
+		 * so no division by a small u and none at u = 0.
+		 */
+		using Vertex = std::array< double, 2 >;
+		rule.inside.clear();
+		rule.outside.clear();
+		rule.surface.clear();
+		Vertex const centre{ line.x, line.y };
+		auto side = [ & ]( Vertex const &p )
+		{
+			return line.normalX*( p[ 0 ] - centre[ 0 ] ) + line.normalY*( p[ 1 ] - centre[ 1 ] );
+		};
+		std::array< Vertex, 3 > const corners{ Vertex{ 0.0, 0.0 }, Vertex{ 1.0, 0.0 }, Vertex{ 0.0, 1.0 } };
+		std::vector< Vertex > ring;
+		for ( int i = 0; i < 3; ++i )
+		{
+			Vertex const &a = corners[ static_cast< std::size_t >( i ) ];
+			Vertex const &b = corners[ static_cast< std::size_t >( ( i + 1 )%3 ) ];
+			ring.push_back( a );
+			double const da = side( a );
+			double const db = side( b );
+			if ( ( da > 0.0 && db < 0.0 ) || ( da < 0.0 && db > 0.0 ) )
+			{
+				double const t = da/( da - db );
+				ring.push_back( Vertex{ a[ 0 ] + t*( b[ 0 ] - a[ 0 ] ), a[ 1 ] + t*( b[ 1 ] - a[ 1 ] ) } );
+			}
+		}
+
+		int const dof = el.GetDof();
+		int const degree = el.GetOrder();
+		mfem::Vector shape( dof );
+		mfem::IntegrationPoint ip;
+		auto level = [ & ]( double x, double y )
+		{
+			ip.Set2( x, y );
+			el.CalcShape( ip, shape );
+			return sign*( ( shape*elfun ) - boundary );
+		};
+		// The ray's power form from k+1 Chebyshev samples t_i on [ -1, 1 ],
+		// x_X between them, the Vandermonde there well conditioned.
+		auto node = [ & ]( int i )
+		{
+			return std::cos( M_PI*( i + 0.5 )/( degree + 1 ) );
+		};
+		Eigen::MatrixXd vandermonde( degree + 1, degree + 1 );
+		for ( int i = 0; i <= degree; ++i )
+		{
+			double const t = node( i );
+			double power = 1.0;
+			for ( int j = 0; j <= degree; ++j )
+			{
+				vandermonde( i, j ) = power;
+				power *= t;
+			}
+		}
+		Eigen::PartialPivLU< Eigen::MatrixXd > const fit( vandermonde );
+		Eigen::VectorXd samples( degree + 1 );
+		auto polar = [ & ]( Vertex const &a, Vertex const &b, double u, double v )
+		{
+			double const dx = ( 1.0 - v )*( a[ 0 ] - centre[ 0 ] ) + v*( b[ 0 ] - centre[ 0 ] );
+			double const dy = ( 1.0 - v )*( a[ 1 ] - centre[ 1 ] ) + v*( b[ 1 ] - centre[ 1 ] );
+			for ( int i = 0; i <= degree; ++i )
+			{
+				double const t = node( i );
+				samples( i ) = level( centre[ 0 ] + t*dx, centre[ 1 ] + t*dy );
+			}
+			Eigen::VectorXd const power = fit.solve( samples );
+			double value = 0.0;
+			for ( int m = degree; m >= 2; --m )
+				value = value*u + power( m );
+			return value;
+		};
+
+		double const floor = 16.0*std::numeric_limits< mfem::real_t >::epsilon();
+		mfem::IntegrationRule const &whole = mfem::IntRules.Get( mfem::Geometry::TRIANGLE, 2*degree + extraOrder );
+		// A one-signed half's rule: the element rule's volume degree q in x
+		// is 2 q + 1 in ( u, v ) (polarCutRuleOptions()).
+		int const volume = cutEdge && cutEdge->volumeDegree ? *cutEdge->volumeDegree : 2*degree + extraOrder;
+		mfem::IntegrationRule const &duffy = mfem::IntRules.Get( mfem::Geometry::TRIANGLE, 2*volume + 1 );
+		int const count = polarRule.coefficientCount();
+		std::array< mfem::real_t, 128 > values{};
+		std::array< mfem::real_t, 128 > coefficients{};
+		// The two halves of the ( u, v ) square, each the image of the rule's
+		// reference triangle under ( a, b ) -> ( u, v ) = H ( a, b ), det H = 1.
+		struct Half
+		{
+			double h00, h01, h10, h11;
+		};
+		std::array< Half, 2 > const halves{ Half{ 1.0, 1.0, 0.0, 1.0 }, Half{ 1.0, 0.0, 1.0, 1.0 } };
+		/*
+		 * EACH FAN TRIANGLE WITH ITS TWO RAYS WITHIN A FACTOR OF TWO. Along v
+		 * Duffy's direction runs from A - x_X to B - x_X, and P carries its
+		 * length squared: where x_X sits near an edge or a corner of the
+		 * element one ray is short against the other, P is small along the
+		 * whole side v = 0 or 1, its zero curve hugs that side, and the rule
+		 * refines the strip along all of it (a thousand cut leaves and 23
+		 * million points at x_X 8e-4 from an edge, measured). So each edge
+		 * A B is split at the foot of x_X on it, and then geometrically, each
+		 * piece's far ray at most twice its near one: log2 of the two rays'
+		 * ratio pieces, and every piece's P scaled as a well-placed one's.
+		 */
+		std::vector< std::array< Vertex, 2 > > rays;
+		auto length = [ & ]( Vertex const &p )
+		{
+			return std::hypot( p[ 0 ] - centre[ 0 ], p[ 1 ] - centre[ 1 ] );
+		};
+		auto balanced = [ & ]( Vertex near, Vertex const &far, bool nearFirst )
+		{
+			// Split from the near end until the far ray is within twice the near.
+			std::vector< std::array< Vertex, 2 > > pieces;
+			double const rFar = length( far );
+			while ( length( near ) > 0.0 && rFar > 2.0*length( near ) )
+			{
+				double const r = length( near );
+				double const dx = far[ 0 ] - near[ 0 ], dy = far[ 1 ] - near[ 1 ];
+				double const dd = dx*dx + dy*dy;
+				double const b = ( near[ 0 ] - centre[ 0 ] )*dx + ( near[ 1 ] - centre[ 1 ] )*dy;
+				double const t = ( -b + std::sqrt( b*b + 3.0*r*r*dd ) )/dd;
+				Vertex const next{ near[ 0 ] + t*dx, near[ 1 ] + t*dy };
+				pieces.push_back( { near, next } );
+				near = next;
+			}
+			pieces.push_back( { near, far } );
+			for ( auto &piece : pieces )
+				if ( !nearFirst )
+					std::swap( piece[ 0 ], piece[ 1 ] );
+			if ( !nearFirst )
+				std::reverse( pieces.begin(), pieces.end() );
+			return pieces;
+		};
+		auto monotone = [ & ]( Vertex const &a, Vertex const &b )
+		{
+			// a to b with the distance from x_X monotone along it.
+			bool const aNear = length( a ) <= length( b );
+			for ( auto const &piece : balanced( aNear ? a : b, aNear ? b : a, aNear ) )
+				rays.push_back( piece );
+		};
+		for ( std::size_t i = 0; i < ring.size(); ++i )
+		{
+			Vertex const &a = ring[ i ];
+			Vertex const &b = ring[ ( i + 1 )%ring.size() ];
+			double const dx = b[ 0 ] - a[ 0 ], dy = b[ 1 ] - a[ 1 ];
+			double const dd = dx*dx + dy*dy;
+			double const t = dd > 0.0 ? -( ( a[ 0 ] - centre[ 0 ] )*dx + ( a[ 1 ] - centre[ 1 ] )*dy )/dd : 0.0;
+			if ( t > 0.0 && t < 1.0 )
+			{
+				Vertex const foot{ a[ 0 ] + t*dx, a[ 1 ] + t*dy };
+				monotone( a, foot );
+				monotone( foot, b );
+			}
+			else
+				monotone( a, b );
+		}
+		for ( auto const &ray : rays )
+		{
+			Vertex const &a = ray[ 0 ];
+			Vertex const &b = ray[ 1 ];
+			double const ax = a[ 0 ] - centre[ 0 ], ay = a[ 1 ] - centre[ 1 ];
+			double const bx = b[ 0 ] - centre[ 0 ], by = b[ 1 ] - centre[ 1 ];
+			double const doubled = ax*by - ay*bx;
+			if ( !( std::abs( doubled ) > floor ) )
+				continue;
+			Vertex const middle{ 0.5*( a[ 0 ] + b[ 0 ] ), 0.5*( a[ 1 ] + b[ 1 ] ) };
+			if ( !( side( middle ) > 0.0 ) )
+			{
+				// The private side: the affine triangle, whole and signed.
+				for ( int q = 0; q < whole.GetNPoints(); ++q )
+				{
+					mfem::IntegrationPoint const &g = whole.IntPoint( q );
+					rule.outside.push_back( { static_cast< mfem::real_t >( centre[ 0 ] + g.x*ax + g.y*bx ),
+					                          static_cast< mfem::real_t >( centre[ 1 ] + g.x*ay + g.y*by ),
+					                          static_cast< mfem::real_t >( g.weight*doubled ) } );
+				}
+				continue;
+			}
+			double const ex = b[ 0 ] - a[ 0 ], ey = b[ 1 ] - a[ 1 ];
+			auto toElement = [ & ]( double u, double v )
+			{
+				return Vertex{ centre[ 0 ] + u*( ax + v*ex ), centre[ 1 ] + u*( ay + v*ey ) };
+			};
+			for ( Half const &half : halves )
+			{
+				for ( int q = 0; q < count; ++q )
+				{
+					mfem::real_t la = 0;
+					mfem::real_t lb = 0;
+					polarRule.latticePoint( q, la, lb );
+					double const u = half.h00*la + half.h01*lb;
+					double const v = half.h10*la + half.h11*lb;
+					values[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( polar( a, b, u, v ) );
+				}
+				polarRule.bernsteinFromLattice( values.data(), coefficients.data() );
+				CutQuadrature< mfem::real_t > leaf;
+				CutClass const certified = polarRule.classify( coefficients.data() );
+				if ( certified != CutClass::Cut )
+				{
+					// One-signed: the plain triangle rule of the Duffy degree,
+					// as an uncut element takes its plain rule.
+					auto &into = certified == CutClass::Inside ? rule.inside : rule.outside;
+					for ( int q = 0; q < duffy.GetNPoints(); ++q )
+					{
+						mfem::IntegrationPoint const &g = duffy.IntPoint( q );
+						double const u = half.h00*g.x + half.h01*g.y;
+						double const v = half.h10*g.x + half.h11*g.y;
+						Vertex const at = toElement( u, v );
+						into.push_back( { static_cast< mfem::real_t >( at[ 0 ] ), static_cast< mfem::real_t >( at[ 1 ] ),
+						                  static_cast< mfem::real_t >( g.weight*u*doubled ) } );
+					}
+					continue;
+				}
+				polarRule.build( coefficients.data(), leaf );
+				for ( auto const *from : { &leaf.inside, &leaf.outside } )
+					for ( auto const &p : *from )
+					{
+						double const u = half.h00*p.x + half.h01*p.y;
+						double const v = half.h10*p.x + half.h11*p.y;
+						Vertex const at = toElement( u, v );
+						( from == &leaf.inside ? rule.inside : rule.outside )
+							.push_back( { static_cast< mfem::real_t >( at[ 0 ] ), static_cast< mfem::real_t >( at[ 1 ] ),
+							              static_cast< mfem::real_t >( p.weight*u*doubled ) } );
+					}
+				for ( auto const &p : leaf.surface )
+				{
+					double const u = half.h00*p.x + half.h01*p.y;
+					double const v = half.h10*p.x + half.h11*p.y;
+					Vertex const at = toElement( u, v );
+					// M = D H, D = [ A - x_X + v ( B - A ), u ( B - A ) ].
+					double const d00 = ax + v*ex, d01 = u*ex;
+					double const d10 = ay + v*ey, d11 = u*ey;
+					double const m00 = d00*half.h00 + d01*half.h10, m01 = d00*half.h01 + d01*half.h11;
+					double const m10 = d10*half.h00 + d11*half.h10, m11 = d10*half.h01 + d11*half.h11;
+					double const tu = -p.normalY;
+					double const tv = p.normalX;
+					double const stretch = std::hypot( m00*tu + m01*tv, m10*tu + m11*tv );
+					// The normal by M^-T, which keeps the positive side.
+					double const det = m00*m11 - m01*m10;
+					double const nx = ( m11*p.normalX - m10*p.normalY )/det;
+					double const ny = ( -m01*p.normalX + m00*p.normalY )/det;
+					double const nn = std::hypot( nx, ny );
+					CutSurfacePoint< mfem::real_t > mapped = p;
+					mapped.x = static_cast< mfem::real_t >( at[ 0 ] );
+					mapped.y = static_cast< mfem::real_t >( at[ 1 ] );
+					mapped.weight = static_cast< mfem::real_t >( p.weight*stretch*( doubled > 0.0 ? 1.0 : -1.0 ) );
+					mapped.normalX = static_cast< mfem::real_t >( nx/nn );
+					mapped.normalY = static_cast< mfem::real_t >( ny/nn );
+					rule.surface.push_back( mapped );
+				}
+			}
+		}
+		rule.classification = CutClass::Cut;
+		return CutClass::Cut;
+	}
+
 	XPointSplit::PatchElement const *SourceIntegrator::patchEntry( int element ) const
 	{
 		if ( xPointSplit == nullptr || element < 0 || xPointSplit->element < 0 )
@@ -1409,18 +1727,6 @@ namespace
 			return false;
 		XPointSplit::PatchElement const *const entry = patchEntry( element );
 		if ( entry == nullptr )
-			return false;
-		/*
-		 * NOT ON THE X-POINT ELEMENT ITSELF, which keeps section 1.6's own
-		 * treatment: there Lambda would cross itself at x_X, a double zero
-		 * inside the element that the rule refines to its depth cap at every
-		 * child touching it, millions of points a piece (M-455); its own
-		 * polynomial's saddle is O( h^k ) off, which the graded rule
-		 * resolves. The decision is the neighbours': every element sharing a
-		 * vertex with it, x_X outside each.
-		 */
-		double const margin = 1.0e3*std::numeric_limits< double >::epsilon();
-		if ( entry->x >= -margin && entry->y >= -margin && entry->x + entry->y <= 1.0 + margin )
 			return false;
 		if ( el.GetOrder() < 2 )
 			throw std::invalid_argument( "meq::SourceIntegrator: the X-point's patch is cut on a level set whose "

@@ -1080,9 +1080,9 @@ namespace
 }
 
 /// EDGE-NEWTON-PLAN.md SECTION 1.6 ON THE X-POINT ELEMENT'S VERTEX PATCH,
-/// THE CUT FROM THE LOCATED X-POINT: ON EVERY NEIGHBOUR OF THE X-POINT
-/// ELEMENT THE JACOBIAN IS THE RESIDUAL'S DERIVATIVE
-/// (CutPlasmaEdge::xPointAnchor). On a
+/// THE CUT FROM THE LOCATED X-POINT: ON EVERY ELEMENT OF THE PATCH, THE
+/// X-POINT ELEMENT'S POLAR RULE INCLUDED, THE JACOBIAN IS THE RESIDUAL'S
+/// DERIVATIVE (CutPlasmaEdge::xPointAnchor, SourceIntegrator::certifyPolar()). On a
 /// saddle state at j = 0, x_X near the saddle and the patch about its
 /// element, each element's residual and delivered current are differenced
 /// against what Newton assembles: along the element's own dofs (J^Gamma, its
@@ -1197,9 +1197,7 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 			meq::CutQuadrature< mfem::real_t > rule;
 			BOOST_TEST_REQUIRE( ( integrator.cutElement( el, elfun, rule, e ) == meq::CutClass::Cut ),
 			                    "element " << e << " of the patch is not integrated on its split rule" );
-			// The X-point element keeps section 1.6's own treatment, its own
-			// polynomial graded towards x_X, which the cases above check.
-			if ( rule.surface.empty() || e == xElement )
+			if ( rule.surface.empty() )
 				continue;
 			++checked;
 			std::size_t const points = rule.inside.size() + rule.outside.size() + rule.surface.size();
@@ -1209,7 +1207,18 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 				integrator.cutElement( el, u, r, e );
 				return r.inside.size() + r.outside.size() + r.surface.size();
 			};
+			/*
+			 * THE STEPS SIT BETWEEN THE TRUNCATION AND THE ROUND-OFF FLOOR.
+			 * Along the dofs the residual's third derivative carries [F]'s edge
+			 * and the step is 1e-6 of the span. Against psi_bnd and x_X the
+			 * residual moves only through the cut's position, which the rule
+			 * reads from Lambda's values with a round-off of about 1e-11 of the
+			 * residual; at 1e-6 that is up to 5e-6 of the column at k = 3, so
+			 * those take 1e-5, where it is under 6e-7 and the truncation 1e-8
+			 * to 1e-7 (M-456).
+			 */
 			double const h = 1.0e-6;
+			double const hLabel = 1.0e-5;
 			mfem::Vector residual( dof ), plus( dof ), minus( dof );
 			integrator.AssembleElementVector( el, tr, elfun, residual );
 
@@ -1253,14 +1262,14 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 			                            /std::abs( currentDifferenced );
 
 			// Against psi_bnd: the interior's normalisation alone.
-			source->setNormalisation( axis, boundary + h );
+			source->setNormalisation( axis, boundary + hLabel );
 			integrator.AssembleElementVector( el, tr, elfun, plus );
-			source->setNormalisation( axis, boundary - h );
+			source->setNormalisation( axis, boundary - hLabel );
 			integrator.AssembleElementVector( el, tr, elfun, minus );
 			source->setNormalisation( axis, boundary );
 			mfem::Vector boundaryDifferenced( plus );
 			boundaryDifferenced -= minus;
-			boundaryDifferenced /= 2.0*h;
+			boundaryDifferenced /= 2.0*hLabel;
 			mfem::Vector boundaryColumn( dof );
 			boundaryColumn = 0.0;
 			double boundaryTotal = 0.0;
@@ -1292,8 +1301,8 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 			double worstX = 0.0, worstXCurrent = 0.0, smallestX = 1.0e300;
 			for ( int column = 0; column < 2; ++column )
 			{
-				double const dR = column == 0 ? h : 0.0;
-				double const dz = column == 1 ? h : 0.0;
+				double const dR = column == 0 ? hLabel : 0.0;
+				double const dz = column == 1 ? hLabel : 0.0;
 				meq::XPointSplit moved = splitAt( mesh, *vertexElements, xElement, xR + dR, xZ + dz, c.rings, true, levels );
 				integrator.setXPointSplit( &moved );
 				// The split's pieces follow the line, and R5's refinement of
@@ -1312,7 +1321,7 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 				integrator.setXPointSplit( &split );
 				mfem::Vector xDifferenced( plus );
 				xDifferenced -= minus;
-				xDifferenced /= 2.0*h;
+				xDifferenced /= 2.0*hLabel;
 				mfem::Vector xAssembled( dof );
 				for ( int i = 0; i < dof; ++i )
 					xAssembled( i ) = anchorColumns( i, column ) + lineColumns( i, column );
@@ -1320,14 +1329,14 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 				xError -= xDifferenced;
 				worstX = std::max( worstX, xError.Norml2()/xDifferenced.Norml2() );
 				smallestX = std::min( smallestX, xDifferenced.Norml2()/residual.Norml2() );
-				double const xCurrentDifferenced = ( currentPlus - currentMinus )/( 2.0*h );
+				double const xCurrentDifferenced = ( currentPlus - currentMinus )/( 2.0*hLabel );
 				worstXCurrent = std::max( worstXCurrent,
 				                          std::abs( anchorCurrent[ column ] + lineCurrent[ column ] - xCurrentDifferenced )
 				                          /std::abs( xCurrentDifferenced ) );
 			}
-			std::printf( "    element %5d: %4zu surface points; along the dofs %.2e, the current row %.2e; against "
+			std::printf( "    element %5d: %4zu surface, %6zu volume points; along the dofs %.2e, the current row %.2e; against "
 			             "psi_bnd %.2e; against x_X %.2e, its current %.2e, the column %.2e of the residual\n", e,
-			             rule.surface.size(), fieldError, currentError, boundaryColumnError, worstX, worstXCurrent,
+			             rule.surface.size(), rule.inside.size() + rule.outside.size(), fieldError, currentError, boundaryColumnError, worstX, worstXCurrent,
 			             smallestX );
 			std::fflush( stdout );
 			BOOST_TEST( fieldError < 1.0e-6, "k = " << c.k << ", element " << e << ": J^Gamma on the patch misses "
@@ -1353,9 +1362,9 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 /// on the saddle state, the plasma's area in each element of the X-point
 /// element's patch, at x_X the saddle, against the exact one (the state is a
 /// quartic, so a P_4 space holds it and its own cut is exact), summed over
-/// the patch, on four dyadic meshes. With the neighbours cut from the
-/// located X-point (CutPlasmaEdge::xPointAnchor; the X-point element on its
-/// own psi_h, graded) the error falls at k+1, the element's own
+/// the patch, on four dyadic meshes. Cut from the located X-point
+/// (CutPlasmaEdge::xPointAnchor), the X-point element on the polar rule about
+/// it, the error falls at k+1, the element's own
 /// error over a |grad psi| that is O( h ) on the patch, times the patch's
 /// O( h ) extent: the same order as each element on its own psi_h with the
 /// split, and under the fixed-mesh target min( k+1, j+1.5 ) at j = 0 by a
@@ -1379,6 +1388,7 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 		state.ProjectCoefficient( field );
 		meq::CutPlasmaEdge classifier;
 		classifier.enabled = true;
+		classifier.xPointAnchor = treatment == Treatment::Anchored;
 		meq::SourceIntegrator integrator( *source );
 		integrator.setCutPlasmaEdge( &classifier );
 		integrator.buildCutTables( space );
