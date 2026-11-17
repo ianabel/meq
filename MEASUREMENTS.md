@@ -21432,14 +21432,19 @@ at 1.9e-10 to 2.2e-10 for 197 steps, the damping at 4.9e-04 to 0.5, against
 the target of 1e-10 of the reference, 6.8e-12; the support is 6037 elements
 in three components at every one of them. With R5's tolerance at 64 ε
 (1.4e-14) instead of the derived 1e-12 on every level, the history is the
-same to the printed digit, plateau included.
+same to the printed digit, plateau included. The plateau is one element's
+residual beside the X-point element, the Jacobian the residual's derivative
+along every step ([M-452](#m-452)).
 
 A at 0.03 converges on every mesh but `ψ_b`'s difference does not fall. A
 third refinement, 172583 elements, from 43026's answer (outside the tree),
 does not converge in 201 steps either; at its last iterate the differences
 from 43026's are `ψ_ax` +1.5e-07, `ψ_b` +3.9e-07 and the scale +2.5e-05,
 which would put `ψ_b`'s last pair five times below the one before, but an
-unconverged iterate is no measurement of the discretisation.
+unconverged iterate is no measurement of the discretisation. At 0.03 the
+43026 tail and the `ψ_b` difference that does not fall are the X-point's
+neighbourhood too: an element there counts private flux as plasma
+([M-452](#m-452)).
 
 ### M-451
 
@@ -21484,3 +21489,97 @@ So the case's order "across the sweep", the end points' ratio, takes its
 largest `ε` from the jump: at 0.05 it reads 1.87, 2.66, 1.99 (M-443) and at
 0.01, on the same machine further from the fold, 1.67, 2.31 and 1.06 —
 `theDivertedMachineAtJZeroSolvesOnTheCutRule` red there.
+
+### M-452
+
+**THE `j = 0` NEWTON'S TAIL IS NOT THE JACOBIAN'S: ALONG EVERY BORDERED STEP
+THE FIELD RESIDUAL MEETS ITS LINEAR MODEL TO `O( t² )`. ON EVERY MESH AND
+PEDESTAL MEASURED THE TAIL'S RESIDUAL SITS IN THE X-POINT ELEMENT OR AN
+ELEMENT TOUCHING IT, WHERE THE CUT PASSES AT SMALL `|∇ψ_h|`; AT PEDESTAL 0.03
+THAT ELEMENT COUNTS PART OF THE PRIVATE FLUX REGION AS PLASMA.**
+`CutBorderJacobian`, double, M-450's branch A, each pedestal reached in
+stages of 0.01 on the shipped mesh and refined uniformly, each level from the
+one below, measured outside the tree. The instrument: at each bordered step,
+once the step is solved and before the line search, the field residual at
+damping `t` of the whole step — the field, `ψ_bnd`, the scale, the X-point
+re-located and its split re-set — against Newton's linear model
+`( 1 − t ) R₀`.
+
+43026 elements, pedestal 0.02, the stall of M-450 (2-norms of the field
+residual; mismatch `‖R( t ) − ( 1 − t ) R₀‖`):
+
+| step | `‖R₀‖` | `‖R( 1 )‖` | mismatch/`t²`, `t` = 1e-1 | 1e-2 | 1e-3 |
+|---|---|---|---|---|---|
+| 3 | 5.659e-10 | 3.136e-10 | 1.395e-10 | 1.330e-10 | 1.544e-10 |
+| 4 | 3.136e-10 | 2.579e-10 | 4.261e-10 | 4.582e-10 | 4.684e-10 |
+| 5 | 2.579e-10 | 5.529e-10 | 2.222e-10 | 2.095e-10 | 2.226e-10 |
+| 6 | 2.044e-10 | 9.490e-10 | 2.461e-09 | 2.919e-09 | 2.977e-09 |
+| 7 | 2.007e-10 | 5.418e-09 | 4.813e-08 | 9.842e-08 | 1.098e-07 |
+| 8 | 2.007e-10 | 2.064e-07 | 1.989e-06 | 1.703e-05 | 2.004e-05 |
+| 12 | 2.003e-10 | 4.048e-07 | 3.816e-06 | 3.531e-05 | 9.035e-05 |
+
+The mismatch falls as `t²` from `t = 1e-2` down at every step, to the
+evaluation's round-off near `t = 1e-4`: the bordered Jacobian is the
+residual's derivative along the step, and no term of it is missing. What
+fails is the model at the step's own length: the quadratic term is 0.2 to
+4.5e5 times `‖R₀‖` over steps 3 to 22. The same instrument on the `j ≥ 1`
+cold solve on the shipped mesh reads the mismatch/`t²` within 25% of constant
+from `t = 1e-1` down and within 6% from `1e-2` down.
+
+**The stall is one element.** At every one of those steps `‖R₀‖` is element
+22039's to three figures, the next element's 1e-12 to 4e-16. 22039 shares one
+vertex with the X-point element (12980); that vertex, 3.5 mm from `x_X` on the
+core's side of the dividing line, sits 3.8e-08 to 3.1e-07 above the edge
+(`s( ψ_h − ψ_bnd )`) at the stalled iterates, and the element's inside region
+is the corner sliver there, 4.4e-05 to 1.7e-03 of the reference area, all of
+it on the core's side. The element polynomial's `|∇ψ_h|` on the sliver's edge
+reads 1.5e-05 to 1.9e-05 in reference units, and its saddle lies 0.21
+reference lengths outside the element. The sliver's area goes as about
+`1e10 v²` (0.8e10 to 3e10 over the iterates) in the vertex's value `v`, and a
+full step moves `v` by up to 2.8e-06, or below zero, where the sliver and its
+edge term are gone and the element is certified outside.
+
+**Freezing that one element's rule** at its first certificate (outside, since
+10701's answer leaves no sliver there), its surface rule removed so that
+residual and Jacobian still agree, 43026 converges in 4 steps: 6.842e-02,
+7.058e-07, 6.788e-09, 1.046e-12, the stalled run's first three and then
+quadratic, at `ψ_ax` 8.300214347e-02 and `ψ_bnd` 3.348055156e-02, against the
+stalled iterate's 8.300214373e-02 and 3.348055172e-02.
+
+Where the tail sits on the other meshes and pedestals (the inside region in
+reference area, of the element's 0.5; `|∇ψ_h|` the element polynomial's on
+its edge, in reference units; the saddle the element polynomial's own,
+`s( ψ − ψ_bnd )` there):
+
+| elements | pedestal | the steps read | element | against the X-point element | inside region | `|∇ψ_h|` on its edge | its polynomial's saddle |
+|---|---|---|---|---|---|---|---|
+| 2642 | 0.02 | the last three | 1213 | shares a vertex | 0.45, core side | 1.0e-04 to 2.2e-04 | outside, −6.5e-07 to 5.2e-06 |
+| 2642 | 0.05 | M-443's sweep, `e₁` at every `ε` below 1e-3 | 1374 | is it | 0.07, core side | 9.3e-05 to 9.7e-05 | inside, −7.9e-07 to −9.9e-07 |
+| 43026 | 0.02 | the stall | 22039 | shares a vertex | a corner sliver, core side | 1.5e-05 to 1.9e-05 | outside, ±1e-07 |
+| 43026 | 0.03 | 4 to 7 | 22273 | shares an edge | 0.12 to 0.15, of it 0.055 to 0.073 on the private side | 3.4e-05 to 6.0e-05 | inside at steps 6 and 7, −4.2e-06 to −4.6e-06 |
+| 172583 | 0.03 | 4 to 7, `‖R₀‖` 1.0e-07 | 52071 | is it | 0.30 to 0.38, core side | 6.0e-07 to 4.7e-06 | just outside at the iterates (−4.3e-07 to −6.2e-07), inside at the full step (−1.6e-08) |
+
+On the shipped mesh a cut element away from `x_X` reads `|∇ψ_h|` 7.5e-03 to
+1.2e-02 on its edge (the `j ≥ 1` cold solve's iterates). In each row the
+element carries `‖R₀‖`, or `e₁`, to three figures.
+
+**THE PRIVATE FLUX REGION, AT 0.03.** 22273 is crossed by the dividing line,
+and the fill gives the whole element to the plasma, so its private side
+counts: 1.45e-05 m² of its 3.24e-05 m² inside region at 43026's last steps;
+on 10701 one element likewise holds 1.5e-04 m² of private side. EDGE-NEWTON-
+PLAN.md section 1.6 cuts the private side off in the X-point element alone.
+The split applied also to every element sharing a vertex with the X-point
+element — the same line, mapped into each element's reference coordinates,
+ungraded — on 10701 and 43026 elements (the shipped mesh's stages as built,
+so the same branch):
+
+| A, pedestal 0.03 | steps at 10701, 43026 | `ψ_ax` differences | `ψ_bnd` differences | scale differences | orders |
+|---|---|---|---|---|---|
+| as built (M-450) | 8, 9 | −1.395e-05, −3.527e-06 | −1.873e-06, −2.014e-06 | +7.100e-04, −5.353e-05 | 1.98, −0.10, 3.73 |
+| the split on the vertex patch | 5, 5 | −1.681e-05, −9.224e-07 | −3.841e-06, −2.154e-07 | +6.512e-04, +3.375e-07 | 4.19, 4.16, 10.9 |
+
+At 0.05 the patch changes no printed digit of M-443's refinement table, A's
+fold standing (M-450). At 0.02 it leaves the stall as it is, 201 steps on a
+plateau of 2.0e-10 to 2.1e-10, since 22039's sliver is on the core's side. Applied from the shipped mesh's cold `j ≥ 1` solve on,
+the patch takes that solve to another root (scale 0.889 at 0.03), so it was
+measured from 10701 up.

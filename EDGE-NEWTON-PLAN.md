@@ -289,6 +289,17 @@ check (§4.3). Measured, the grading changes nothing: the edge integral reads
 the same to ten digits at 0 to 20 levels, R5 and the certificate's
 refinement having resolved the saddle already.
 
+**ITS NEIGHBOURS ARE NOT COVERED.** Each element's `ψ_h` is its own
+polynomial, with its own saddle near `x_X`, and the `ψ_b` row's cancellation
+holds in the X-point element's polynomial only. At `j = 0` the X-point
+element or one touching it carries the Newton tail on every mesh measured,
+where `|∇ψ_h|` on the cut is small: a cut through a neighbour's vertex 3.5 mm
+from `x_X`, whose area goes as `v²/|∇ψ_h|²` in the vertex's value, stalls the
+43026-element solve at a field residual of 2e-10 with the Jacobian the
+residual's derivative along every step; and a neighbour crossed by the
+dividing line counts its private side as plasma
+(→ **[M-452](MEASUREMENTS.md#m-452)**, `TODO`, FIRST).
+
 **THE PRIVATE FLUX REGION MUST BE CUT OFF INSIDE THE X-POINT ELEMENT, OR THE
 RESIDUAL JUMPS AT ANY `j`.** Near the node,
 
@@ -1133,7 +1144,7 @@ Each with the measurement that settles it.
 | **The active set cycles** on the component or a max | CE-5's flip and hold counts per run. A run that ends on the flip cap names the decision |
 | **The edge term makes the Jacobian near-singular.** A positive edge current is destabilising, and a free-boundary equilibrium's vertical mode lives there | `linearisedInverseNorm()` at `j = 0` against `j = 1` on the same machine, and its growth under refinement (→ **[M-376](MEASUREMENTS.md#m-376)**) |
 | **Newton counts grow with refinement.** Mesh-independent superlinear convergence in function space needs a norm gap (Ulbrich), which is not shown here | CE-2's counts against `n`: flat, 3 to 5 at every `k` and `j` from `n = 8` to 64 on `MovingPlasmaEdge` (→ **[M-433](MEASUREMENTS.md#m-433)**); CE-5's on the machines |
-| **The `Δ ln Δ` at a tracked saddle costs the order** more than the logarithm | CE-3's per-component order on the diverted machine: quadratic in every component at `j ≥ 1` (→ **[M-440](MEASUREMENTS.md#m-440)**); at `j = 0`, with a pedestal, superlinear, 1.87 to 2.66 across a perturbation sweep, `e₁/e₀²` wandering by up to 46×, the X-point's columns not the cause (→ **[M-443](MEASUREMENTS.md#m-443)**); the sweep's largest perturbations measure a ring element leaving the fill, and below them `e₁ ∝ e₀^1.5` under a uniform shift (→ **[M-451](MEASUREMENTS.md#m-451)**) |
+| **The `Δ ln Δ` at a tracked saddle costs the order** more than the logarithm | CE-3's per-component order on the diverted machine: quadratic in every component at `j ≥ 1` (→ **[M-440](MEASUREMENTS.md#m-440)**); at `j = 0`, with a pedestal, superlinear, 1.87 to 2.66 across a perturbation sweep, `e₁/e₀²` wandering by up to 46×, the X-point's columns not the cause (→ **[M-443](MEASUREMENTS.md#m-443)**); the sweep's largest perturbations measure a ring element leaving the fill, and below them `e₁ ∝ e₀^1.5` under a uniform shift (→ **[M-451](MEASUREMENTS.md#m-451)**); every `j = 0` tail measured is one element, the X-point element or one touching it, at small `|∇ψ_h|`, with the Jacobian the residual's derivative along the step (→ **[M-452](MEASUREMENTS.md#m-452)**) |
 | **The cost is not a few per cent** | CE-0's `--profile` leg against the source leg, and CE-5's wall-time column |
 | **The axis maximum lands at a lower order than the located axis**, or reads a layer | CE-4. The located axis stays the default until it is settled |
 | **The conductor interpolant's error enters the source** | `I_r ψ_c` against exact at the rule's points: its largest error converges at `r+1`, and the split on the cut rule reaches the unsplit answer to 0.4% at every `k` and `j` (→ **[M-442](MEASUREMENTS.md#m-442)**). An uncut element's gate reads the exact `ψ_c` where its certificate read the interpolant, so the two can disagree within `O( h^{r+1} )` of the edge; unmeasured, and a jump of `w [F]` at `j = 0` where they do |

@@ -8,9 +8,9 @@ is known and the open questions are named.
 
 ================================================================================
 FIRST: the diverted machine at j = 0 does not converge under refinement
-Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-451). Before CE-4,
+Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-452). Before CE-4,
 whose limited-against-diverted max sits on this case (EDGE-NEWTON-PLAN.md
-section 7). THE THREE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
+section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
 ================================================================================
 
   THE MACHINE HAS THREE EQUILIBRIA ON THE CUT RULE AT j >= 1 (M-449): A
@@ -28,8 +28,8 @@ section 7). THE THREE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     at 0.03 converges but psi_bnd's differences do not fall (-1.873e-06,
     -2.014e-06), and A at 0.02 on 43026 elements stalls at a field residual
     of 2e-10 for 197 steps, the support fixed, against the target 6.8e-12
-    -- a crawl. DECISION: which state the requested mode is asserted on,
-    and whether the stall is fixed first.
+    -- a crawl. Both are the X-point's neighbourhood, below. DECISION:
+    which state the requested mode is asserted on.
   - THE COLD REFINED SOLVE IS A BRANCH QUESTION (M-449).
     theDivertedMachineSolvesColdOnTheCutRuleOnceRefined asserts a cold solve
     reaches A on 10701 elements. From freegs4e's guess, psi_bnd from zero,
@@ -47,7 +47,52 @@ section 7). THE THREE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     a uniform shift gives e_1 ~ e_0^1.5. The X-point's columns change none of
     it. At 0.01 theDivertedMachineAtJZeroSolvesOnTheCutRule is red (1.67,
     2.31, 1.06), so moving the j = 0 stage off the fold moves this red onto
-    that case.
+    that case. At 0.05 every e_1 below eps = 1e-3 is the X-point element's
+    own, its polynomial's saddle inside it 9.8e-07 from the edge (M-452).
+  - THE j = 0 TAIL IS THE X-POINT'S NEIGHBOURHOOD, NOT THE JACOBIAN (M-452).
+    Along every bordered step the field residual meets (1 - t) R_0 to
+    O( t^2 ), so no term of the bordered Jacobian is missing. On every mesh
+    and pedestal measured the tail's residual is one element's, the X-point
+    element or one touching it, where the element polynomial's |grad psi_h|
+    on the cut reads 1e-04 (2642 elements) down to 6e-07 (172583) in
+    reference units, against 7.5e-03 to 1.2e-02 for a cut element away from
+    x_X on the shipped mesh. Two things, separately:
+    (a) THE PRIVATE FLUX REGION BESIDE THE X-POINT ELEMENT. At 0.03 an
+        element sharing an edge with the X-point element is crossed by the
+        dividing line and the fill gives all of it to the plasma, private
+        side included (1.45e-05 of its 3.24e-05 m^2 inside on 43026; one
+        element with 1.5e-04 m^2 on 10701). EDGE-NEWTON-PLAN.md section 1.6
+        cuts the private side off in the X-point element alone. The split
+        on the X-point element's vertex patch (the same line in each
+        element's reference coordinates, ungraded) solves 10701 and 43026 in
+        5 steps each and takes A at 0.03 under refinement to orders 4.19,
+        4.16 and 10.9 in psi_ax, psi_bnd and the scale, from 1.98, -0.10 and
+        3.73; at 0.05 it moves no digit. Measured as a prototype outside the
+        tree, from 10701 up: on the shipped mesh's cold j >= 1 solve it
+        reaches another root. DECISION: the region the split applies to --
+        the vertex patch as measured, or a rule that follows the dividing
+        line -- since it changes which plasma the residual integrates.
+    (b) THE CURVATURE AT A SMALL |grad psi_h|. At 0.02 on 43026 the stall is
+        element 22039, sharing one vertex with the X-point element: its cut
+        is a corner sliver at that vertex, 3.5 mm from x_X on the core side,
+        1e-07 from the edge, the polynomial's |grad psi_h| there 1.5e-05 in
+        reference units, the sliver's area about 1e10 v^2 in the vertex's
+        value v. The step's quadratic term is 0.2 to 4.5e5 times ||R_0||, and
+        a full step moves v by up to 2.8e-06. Freezing that element's rule
+        (outside, as 10701's answer leaves it) converges in 4 steps,
+        quadratically, psi_ax moving 2.6e-10. On 172583 at 0.03 the tail is
+        the X-point element's own polynomial saddle, 1.6e-08 from the edge
+        at the full step, |grad psi_h| down to 6e-07. Nothing here is
+        missing from the Jacobian: where the cut meets a vertex beside x_X
+        at a small |grad psi_h| (the sliver's area ~ v^2/|grad psi_h|^2) or
+        passes the element polynomial's saddle (section 1.6's Delta ln Delta)
+        the residual's second derivative is large, carrying [F], and the
+        discrete root sits within Newton's step of it. DECISION: the
+        remedy. Candidates, none measured: Newton on the X-point patch's
+        element-local unknowns with the trace held (nonlinear elimination),
+        which leaves the discrete answer where it is; or a change to the
+        residual there, which CLAUDE_DECLINED.md declines in its smoothing
+        form at j = 0.
   - CRAWLS BEYOND A's FOLD (M-443, M-450). From freegs4e's guess pedestal
     0.05 crawls far from every root, and 0.1 and 0.2 stop at the cap: A has
     no root past 0.053. B and C continue (B to 0.125, C to 0.12), but B from
