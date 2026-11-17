@@ -300,6 +300,25 @@ residual's derivative along every step; and a neighbour crossed by the
 dividing line counts its private side as plasma
 (→ **[M-452](MEASUREMENTS.md#m-452)**, `TODO`, FIRST).
 
+**The remedy, built on branch `xpatch` and not landed: the patch cut from the
+located X-point.** On every element sharing a vertex with the X-point element
+the dividing line's split, and the level set
+`Λ = ψ_h − ψ_h( x_X ) − ∇ψ_h( x_X )·( x − x_X ) + ψ_b`, the element's own
+polynomial with its critical point moved to `x_X` and its value there to
+`ψ_b` (`CutPlasmaEdge::xPointPatchRings`, `xPointAnchor`). The edge then moves
+with `x_X`, `∂Λ/∂x_X = −H( x_X )( x − x_X )`, in XP-3's two columns, and with
+each dof less its Taylor part at `x_X`, not with `ψ_b`. The Jacobian is the
+residual's derivative on every neighbour, the patch's consistency error falls
+at `k+1` (→ **[M-453](MEASUREMENTS.md#m-453)**), branch A refines at order 4
+to 6 at pedestals 0.02 and 0.03 and the 0.02 stall closes in 5 steps, while
+172583 elements at 0.03 still stall near 1e-8
+(→ **[M-454](MEASUREMENTS.md#m-454)**). The X-point element keeps the
+treatment below: cut from `x_X`, `Λ` crosses itself inside it and the rule
+refines that double zero to its depth cap. It does not land while the
+shipped mesh's cold `j ≥ 1` solve, which the patch takes to the relocation
+cap, has no decided start (→ **[M-455](MEASUREMENTS.md#m-455)**, `TODO`,
+FIRST).
+
 **THE PRIVATE FLUX REGION MUST BE CUT OFF INSIDE THE X-POINT ELEMENT, OR THE
 RESIDUAL JUMPS AT ANY `j`.** Near the node,
 
@@ -1144,7 +1163,7 @@ Each with the measurement that settles it.
 | **The active set cycles** on the component or a max | CE-5's flip and hold counts per run. A run that ends on the flip cap names the decision |
 | **The edge term makes the Jacobian near-singular.** A positive edge current is destabilising, and a free-boundary equilibrium's vertical mode lives there | `linearisedInverseNorm()` at `j = 0` against `j = 1` on the same machine, and its growth under refinement (→ **[M-376](MEASUREMENTS.md#m-376)**) |
 | **Newton counts grow with refinement.** Mesh-independent superlinear convergence in function space needs a norm gap (Ulbrich), which is not shown here | CE-2's counts against `n`: flat, 3 to 5 at every `k` and `j` from `n = 8` to 64 on `MovingPlasmaEdge` (→ **[M-433](MEASUREMENTS.md#m-433)**); CE-5's on the machines |
-| **The `Δ ln Δ` at a tracked saddle costs the order** more than the logarithm | CE-3's per-component order on the diverted machine: quadratic in every component at `j ≥ 1` (→ **[M-440](MEASUREMENTS.md#m-440)**); at `j = 0`, with a pedestal, superlinear, 1.87 to 2.66 across a perturbation sweep, `e₁/e₀²` wandering by up to 46×, the X-point's columns not the cause (→ **[M-443](MEASUREMENTS.md#m-443)**); the sweep's largest perturbations measure a ring element leaving the fill, and below them `e₁ ∝ e₀^1.5` under a uniform shift (→ **[M-451](MEASUREMENTS.md#m-451)**); every `j = 0` tail measured is one element, the X-point element or one touching it, at small `|∇ψ_h|`, with the Jacobian the residual's derivative along the step (→ **[M-452](MEASUREMENTS.md#m-452)**) |
+| **The `Δ ln Δ` at a tracked saddle costs the order** more than the logarithm | CE-3's per-component order on the diverted machine: quadratic in every component at `j ≥ 1` (→ **[M-440](MEASUREMENTS.md#m-440)**); at `j = 0`, with a pedestal, superlinear, 1.87 to 2.66 across a perturbation sweep, `e₁/e₀²` wandering by up to 46×, the X-point's columns not the cause (→ **[M-443](MEASUREMENTS.md#m-443)**); the sweep's largest perturbations measure a ring element leaving the fill, and below them `e₁ ∝ e₀^1.5` under a uniform shift (→ **[M-451](MEASUREMENTS.md#m-451)**); every `j = 0` tail measured is one element, the X-point element or one touching it, at small `|∇ψ_h|`, with the Jacobian the residual's derivative along the step (→ **[M-452](MEASUREMENTS.md#m-452)**); the neighbours cut from the located X-point close the 0.02 stall in 5 steps and refine at order 4 to 6, 172583 elements at 0.03 still stalling, on branch `xpatch`, not landed (→ **[M-454](MEASUREMENTS.md#m-454)**, **[M-455](MEASUREMENTS.md#m-455)**) |
 | **The cost is not a few per cent** | CE-0's `--profile` leg against the source leg, and CE-5's wall-time column |
 | **The axis maximum lands at a lower order than the located axis**, or reads a layer | CE-4. The located axis stays the default until it is settled |
 | **The conductor interpolant's error enters the source** | `I_r ψ_c` against exact at the rule's points: its largest error converges at `r+1`, and the split on the cut rule reaches the unsplit answer to 0.4% at every `k` and `j` (→ **[M-442](MEASUREMENTS.md#m-442)**). An uncut element's gate reads the exact `ψ_c` where its certificate read the interpolant, so the two can disagree within `O( h^{r+1} )` of the edge; unmeasured, and a jump of `w [F]` at `j = 0` where they do |
