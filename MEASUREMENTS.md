@@ -21579,6 +21579,7 @@ so the same branch):
 | the split on the vertex patch | 5, 5 | −1.681e-05, −9.224e-07 | −3.841e-06, −2.154e-07 | +6.512e-04, +3.375e-07 | 4.19, 4.16, 10.9 |
 
 At 0.05 the patch changes no printed digit of M-443's refinement table, A's
-fold standing (M-450). Applied from the shipped mesh's cold `j ≥ 1` solve on,
+fold standing (M-450). At 0.02 it leaves the stall as it is, 201 steps on a
+plateau of 2.0e-10 to 2.1e-10, since 22039's sliver is on the core's side. Applied from the shipped mesh's cold `j ≥ 1` solve on,
 the patch takes that solve to another root (scale 0.889 at 0.03), so it was
 measured from 10701 up.
