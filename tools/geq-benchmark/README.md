@@ -243,11 +243,14 @@ MR-4b and MR-4d's ctests read it.
 the script changes nothing in geq or freegs4e — every change is a
 monkeypatch from the script:
 
-1. **The direct `freeBoundary`, not von Hagenow.** Shipped Hagenow's fixed
-   `eps = 1e-2` m biases `ψ` by about 1% of the plasma flux, and its own
-   self-convergence cannot see that. The shipped route is solved once, at
-   257², as the CONTROL: a comparison that cannot read its bias cannot resolve
-   an error that size.
+1. **The direct `freeBoundary`, not von Hagenow.** The reference is exact
+   and its matrix is cacheable. The CONTROL is freegs4e's
+   `freeBoundaryHagenowOffset`, whose observation points sit a fixed
+   `eps = 1e-2` m outside the grid: it biases `ψ` by about 1% of the plasma
+   flux, and its own self-convergence cannot see that. It is solved once, at
+   257²: a comparison that cannot read its bias cannot resolve an error that
+   size. (`freeBoundaryHagenow` evaluates the single layer on the boundary and
+   has no such bias, so it would not be a control.)
 2. **New profiles, flat at both labels to a stated order.** geq's Gaussians
    step there, which MEQ's support cannot take. Every profile — `T_e`, `T_D`,
    `N_e = N_D`, `ω` — is
@@ -279,7 +282,7 @@ gauge freedom is left, so geq's one-point pin of `φ₀` (`ψ_n = 0.5` on the
 midplane) becomes a wrong value at ONE node, and that node is why fact 3 is
 needed every step and not just at the end: tightening only the converged state
 leaves `ψ` at the untightened fixed point, which is 7e-05 away at 129² — the
-size of the Hagenow bias, and far above geq's own resolution floor. Off that
+size of the offset form's bias, and far above geq's own resolution floor. Off that
 node geq's global solve is already neutral to round-off. The script asserts
 after every solve that geq has replaced none of the prescribed profiles.
 
@@ -324,7 +327,7 @@ as a setting. Written by a run to `runs/geq-benchmark/reference/rotating/`,
 outside the source tree, because they are geq's output: `solution.txt` — the labels by `psiRZ` at the two points for each
 resolution, the optimal `R_ref`, the Mach numbers on the converged state and
 the fitted edge orders — and `psi_direct_{129,257,513}.dat` and
-`psi_hagenow_257.dat`, total `ψ` as `R z psi` on the 65 × 65 nodes every
+`psi_hagenow_257.dat` (the offset-form control), total `ψ` as `R z psi` on the 65 × 65 nodes every
 resolution shares. A test that compares against them needs the script run
 first.
 
@@ -342,7 +345,7 @@ both log ranges under `midplane_*`.
 
 **geq's four grid corners carry exactly half the plasma's own flux** — a share
 of 0.500000 at `( 0.05, ±1.5 )` and 0.500002 at `( 0.63, ±1.5 )`, at every
-resolution, direct and Hagenow alike, while neighbouring nodes agree with MEQ to
+resolution, direct and offset-Hagenow alike, while neighbouring nodes agree with MEQ to
 3e-06. The cause is not located. Drop the corners from any comparison of `ψ`;
 `RotatingMirrorResolution` asserts the share, so it goes red if geq changes, and
 excludes them (MEASUREMENTS.md M-263).
@@ -354,7 +357,7 @@ tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/export_rotating.py
 ```
 
 About eleven minutes, nine and a half of them the 513² direct solve (5 s at
-129², 41 s at 257², the Hagenow control under 10 s), and 2 GB of memory.
+129², 41 s at 257², the offset-form control under 10 s), and 2 GB of memory.
 Picard runs with `atol = 0` and `rtol = 2e-09`, because geq's default
 `atol = 1e-06` is what actually stops it. `--cache DIR` keeps each solve and
 reuses it.

@@ -1889,7 +1889,8 @@ BOOST_AUTO_TEST_CASE( theAlignedCutoffKeepsTheOrder )
  * MEQ's own error, MR-4c's bound on the reference, is printed beside it and
  * asserted below geq's 257-against-513, so the residual is geq's.
  *
- * THE CONTROL: shipped von Hagenow at 257, biased by its fixed eps = 1e-2 m.
+ * THE CONTROL: freegs4e's freeBoundaryHagenowOffset at 257, the 1 cm offset form,
+ * biased by its fixed eps = 1e-2 m (freeBoundaryHagenow, on the boundary, is not).
  * The same MEQ answer must read that bias at its own size -- the comparison
  * resolves an error of about 1e-05 -- and far above the direct difference.
  *
@@ -1898,7 +1899,7 @@ BOOST_AUTO_TEST_CASE( theAlignedCutoffKeepsTheOrder )
  * without psi_c -- at every resolution and under both boundary routes, where
  * the neighbouring nodes carry all of it to 3e-06: MEASURED, 0.500000 at
  * ( 0.05, +-1.5 ) and 0.500002 at ( 0.63, +-1.5 ), the latter 2.4e-05, more
- * than the Hagenow bias. A resolution-independent defect of the reference's
+ * than the offset-Hagenow bias. A resolution-independent defect of the reference's
  * at four nodes, so it is asserted as found on the three direct solves -- if
  * geq's corners change, this says so and they rejoin the comparison -- and
  * the matrix is the other 4221.
@@ -1928,7 +1929,7 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqAsGeqRefines )
 	 * corners' shares are MEQ's error over a small plasma flux. Every claim
 	 * below that needs geq's resolution is then a double-build acceptance and
 	 * is skipped loudly. What a conversion error would produce -- 1e-03 and up
-	 * -- is still asserted, as is the Hagenow control's rms. M-272.
+	 * -- is still asserted, as is the offset-Hagenow control's rms. M-272.
 	 */
 	double const fluxScale = std::abs( best.psiBoundary );
 	bool const resolvable = meq::tests::aboveTheFormatsFloor(
@@ -1939,7 +1940,7 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqAsGeqRefines )
 		             "are not measurable. The conversion bound and the Hagenow control "
 		             "still run. M-272\n" );
 
-	// The corners, asserted as found, on the direct solves: the Hagenow
+	// The corners, asserted as found, on the direct solves: the offset-Hagenow
 	// control's carry its bias besides.
 	for ( std::size_t i : resolvable ? gridCorners() : std::vector<std::size_t>() )
 		for ( auto const *g : { &g129, &g257, &g513 } )

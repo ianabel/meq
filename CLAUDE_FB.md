@@ -2990,8 +2990,9 @@ the one stored.
   constraint — 0.54 GB at 257², **4.3 GB at 513²**, 35 GB at 1025² — so
   `CACHE_BOUNDARY_MAX_GB` falls back to the loop rather than risking an OOM.
   **This is what makes an exact 513² reference affordable**, which is what von
-  Hagenow was wanted for and is better than it: von Hagenow is a different
-  method converging at `O(h)`, this is the same arithmetic reassociated.
+  Hagenow was wanted for: the direct form is the same arithmetic reassociated,
+  exact, and cacheable; freegs4e's `freeBoundaryHagenow` is a different method,
+  consistent and `O(n²)` per step, whose matrix is not cached.
 
   **THE CACHED AND SHIPPED CONVERGED ANSWERS DIFFER BY 4.5e-08, `freegs4e`'s
   OWN FLOOR.** The boundary condition on the real converged `Jtor` agrees to
@@ -3039,52 +3040,56 @@ the one stored.
   the `4n` boundary points and evaluates `Greens` over the whole `n²` grid for
   each, so it is **`O(n³)` per Picard step**. Measured 85 s at 129² against
   **656 s** at 257², which is `2³` and not `2²`.
-  `boundary.freeBoundaryHagenow` is in the same file, is `O(n²)`, runs 29 / 71 /
-  230 s at 129² / 257² / 513², and is not the default.
+  `boundary.freeBoundaryHagenow` is in the same file, is `O(n²)`, evaluates the
+  single layer on the boundary, needs `N = 4m + 1` grids, and is not the
+  default. Its offset form, `freeBoundaryHagenowOffset`, ran 29 / 71 / 230 s at
+  129² / 257² / 513².
 * **The multigrid is built and switched off.** `createVcycle( …, nlevels=1, … )`
   — at one level a V-cycle is a direct sparse solve on the full grid.
 * **`setSolverVcycle()` hard-codes the SECOND-order generator** and ignores
   `Equilibrium.order`, so calling it on a 4th-order equilibrium silently solves a
   different problem. A V-cycle built correctly on the 4th-order generator does
   not converge at all — `ValueError: No opoints found!`.
-* **ITS TWO BOUNDARY CONDITIONS DISAGREE BY 3.2e-03 WITH A FLAT GAP, AND THE
-  FAST ONE IS INCONSISTENT — ONE CONSTANT.**
-  `boundary.freeBoundaryHagenow` displaces its observation point off the
-  boundary by a hard-coded **`eps = 1e-2` METRES**, *"to avoid the singularity in
-  `G(R,R')` when `R'=R`"* — a fixed **physical** distance, so the
-  `O( eps·∂ψ/∂n )` error does not shrink with the grid and the method converges
-  to a different answer. **A gap that does not shrink between two
-  discretisations of one problem means one of them is not a discretisation of
-  it.**
+* **`freeBoundaryHagenow` IS CONSISTENT; `freeBoundaryHagenowOffset` IS NOT —
+  ONE CONSTANT.** `boundary.freeBoundaryHagenow` evaluates the von Hagenow
+  single layer on the boundary: it splits the Green's function as
+  `A ln ρ + B` and integrates the log with product weights, one row per
+  boundary node, on `N = 4m + 1` grids. On GF1 its `ψ_ax` is 9.7e-08 from the
+  direct integral at 129² and 8.3e-09 at 257², self-convergence about third
+  order. `boundary.freeBoundaryHagenowOffset( eq, Jtor, psi, eps = 1e-2 )`
+  displaces its observation point off the boundary by a fixed **`eps = 1e-2`
+  METRES**, *"to avoid the singularity in `G(R,R')` when `R'=R`"* — a fixed
+  **physical** distance, so the `O( eps·∂ψ/∂n )` error does not shrink with the
+  grid and the offset form converges to a different answer: on GF1 its `ψ_ax`
+  sits a flat +1.46e-04 from direct, on the skew case +3.5e-06. **A gap that
+  does not shrink between two discretisations of one problem means one of them
+  is not a discretisation of it.**
 
-  Measured on one fixed `Jtor` with no solve in the way — the direct Green's
-  integral is ground truth, so what is printed is von Hagenow's own error —
-  the observed order in `h` at `n = 65, 129, 257` is **0.63, 0.21, 0.07** at the
-  shipped `eps` and **0.90, 1.00, 0.99** at `eps = 0.2 h`. On the real solve,
-  `H_limited_circular` against the direct integral, the relative `L2` gap goes
-  1.008e-02 → 1.032e-02 shipped (**rate −0.04**, slightly worse) and
-  2.139e-03 → **1.093e-03** scaled (**rate 0.97**).
+  The offset form's measurements, on one fixed `Jtor` with no solve in the way —
+  the direct Green's integral is ground truth, so what is printed is the offset
+  form's own error — the observed order in `h` at `n = 65, 129, 257` is
+  **0.63, 0.21, 0.07** at `eps = 1e-2` and **0.90, 1.00, 0.99** at
+  `eps = 0.2 h`. On the real solve, `H_limited_circular` against the direct
+  integral, the relative `L2` gap goes 1.008e-02 → 1.032e-02 at fixed `eps`
+  (**rate −0.04**) and 2.139e-03 → **1.093e-03** scaled (**rate 0.97**).
 
-  **AND THE OPTIMUM IS NOT "AS SMALL AS POSSIBLE"**: swept at a fixed 129² grid
-  the gap reads 7.6e-03, **3.3e-03**, 8.9e-03, 1.6e-02, 2.3e-02 at `eps` = 1e-2,
-  3e-3, 1e-3, 3e-4, 1e-4 — below about `0.2 h` the log spike is narrower than the
-  cell and the Romberg rule misses it.
+  **THE OFFSET'S OPTIMUM IS NOT "AS SMALL AS POSSIBLE"**: swept at a fixed 129²
+  grid the gap reads 7.6e-03, **3.3e-03**, 8.9e-03, 1.6e-02, 2.3e-02 at `eps` =
+  1e-2, 3e-3, 1e-3, 3e-4, 1e-4 — below about `0.2 h` the log spike is narrower
+  than the cell and the Romberg rule misses it.
 
-  **FIRST ORDER IS THE CEILING AND THE RESIDUAL IS THE QUADRATURE, NOT THE
-  DISPLACEMENT.** `∮G σ dl` is a single-layer potential, continuous across the
-  boundary with its normal derivative jumping, so averaging `+eps` and `−eps`
-  ought to cancel the `O(eps)` term. Measured, it does not — same rate, slightly
-  worse — which is what locates the error in the near-singular quadrature.
-  Getting past first order needs the log subtracted analytically, i.e. a
-  boundary-element method, and is deliberately not attempted.
+  **FIRST ORDER IS THE OFFSET'S CEILING AND THE RESIDUAL IS THE QUADRATURE, NOT
+  THE DISPLACEMENT.** `∮G σ dl` is a single-layer potential, continuous across
+  the boundary with its normal derivative jumping, so averaging `+eps` and
+  `−eps` ought to cancel the `O(eps)` term. Measured, it does not — same rate,
+  slightly worse — which locates the error in the near-singular quadrature.
+  Past first order the log is subtracted and integrated in closed form, which
+  is what `freeBoundaryHagenow` does.
 
-  **WHAT IT BUYS**: extrapolated, the boundary error at 513² is about 2.7e-04 in
-  `ψ_ax` against that grid's own 7.9e-04 on this case, so it does not dominate —
-  and 513² costs **230 s** instead of hours. That is what makes the reference
-  refinable, which is the binding constraint on this benchmark.
-  **`freegs4e` is not edited**: one constant, tied to the cell, reinstalled from
-  `fgsref.py` as WORKAROUND 5. `--hagenow` is the usable version and
-  `--hagenow-eps=shipped` reproduces `freegs4e` exactly.
+  **`fgsref.py` installs the forms by flag**: `--hagenow` is `freeBoundaryHagenow`;
+  `--hagenow-eps=<x>` is WORKAROUND 5, the offset form with `eps = x h`, a
+  transcription with the one constant lifted out; `--hagenow-eps=shipped` is
+  `freeBoundaryHagenowOffset`. `freegs4e` is not edited.
 
 **COST, AND THE ONLY COLUMN THAT MEANS ANYTHING IS ACCURACY PER UNKNOWN.** A
 wall-clock ratio is not a statement about either code: freegs4e converges a
@@ -3138,9 +3143,9 @@ with `baseline.json` the machine-readable record and `baseline.py` the
 regenerator. The whole nested ladder, each rung seeded from the one below:
 
 **72.75 s, of which 37.4 s is building the 4.02 GB matrix once** — against
-*hours* for the shipped loop and 230 s for von Hagenow, so the cache is **3×
-faster than the approximate method and exact**, so FB-6 does not need von
-Hagenow.
+*hours* for the shipped loop and 230 s for the offset von Hagenow form, so the
+cache is **3× faster than that approximate method and exact**, so FB-6 does not
+need von Hagenow.
 
 **THE NUMBER FB-6 HAS TO BEAT IS 7.92e-04**, which is how far 513² sits from its
 own Richardson limit. A MEQ result closer to the 513² values than that is
