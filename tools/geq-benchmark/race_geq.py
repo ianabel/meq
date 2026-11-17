@@ -86,8 +86,9 @@ for geq's.  It runs the case's geq script, by path, with four exact-once
 substitutions (the import, `solve_method="cuda"`, `fixed_omega=True` in the
 boundary dict and `verbose=True` on the solve), on the same grids, tolerances and
 threads as geq, interleaved with it.  ITS BOUNDARY IS NOT geq's: mirrorgs always
-applies von Hagenow's boundary as freegs4e implements it, and the geq arm uses
-freegs4e's direct Green's-function `freeBoundary`, so the two converge to
+applies von Hagenow's boundary with its observation points 1 cm outside the grid
+(freegs4e's `freeBoundaryHagenowOffset`), and the geq arm uses freegs4e's
+`freeBoundaryHagenow`, evaluated on the boundary itself, so the two converge to
 different limits and mirrorgs's error against MEQ's reference is flat in N
 (BOUNDARY_NOTE).  It needs the extension built for this GPU and is refused
 without it.
@@ -137,14 +138,14 @@ GEQ_ARMS = ("geq", "mirrorgs")
 
 #: What distinguishes the mirrorgs arm's answer, printed under its rows.
 BOUNDARY_NOTE = (
-    "mirrorgs's boundary is von Hagenow's as freegs4e implements it (observation "
-    "points displaced 1 cm outside the grid, fixed in metres), always; the geq "
-    "arm's script uses freegs4e's direct Green's-function freeBoundary. mirrorgs "
-    "agrees with geq run under freeBoundaryHagenow to ~1e-11 and converges to a "
-    "different limit from geq's direct boundary (psi_axis 3.5e-6 Wb apart on skew "
-    "and 1.5e-4 Wb, 3.8%, on GF1, not shrinking with N), so its error against "
-    "MEQ's reference is flat in N. The gap is freegs4e's observation-point "
-    "displacement eps, not von Hagenow's method.")
+    "mirrorgs's boundary is von Hagenow's with its observation points displaced "
+    "1 cm outside the grid, fixed in metres (freegs4e's freeBoundaryHagenowOffset), "
+    "always; the geq arm's script uses freegs4e's freeBoundaryHagenow, evaluated on "
+    "the boundary with the Green's function's log integrated exactly. mirrorgs "
+    "converges to a different limit (psi_axis 3.5e-6 Wb apart on skew and 1.5e-4 "
+    "Wb, 3.8%, on GF1, not shrinking with N), so its error against MEQ's "
+    "reference is flat in N. The gap is the displacement, not von Hagenow's "
+    "method.")
 
 
 def mirrorgs_extension():
@@ -536,8 +537,8 @@ def main(argv=None):
                     help="add mirrorgs's CUDA Picard solve as an arm beside geq: the "
                          "case's geq script with mirrorgs's solve_equilibrium, on "
                          "the --geq grids and --geq-rtol ladder. Its boundary is "
-                         "von Hagenow's, not geq's direct one, so its error is flat "
-                         "in N. Needs python/mirrorgs/_mirrorgs*.so built for this GPU")
+                         "von Hagenow's with a 1 cm offset, not geq's, so its error "
+                         "is flat in N. Needs python/mirrorgs/_mirrorgs*.so built for this GPU")
     ap.add_argument("--plasma-size", type=float, default=0.1,
                     help="[mesh.generate] PlasmaSize for MEQ's ladder, the element "
                          "size inside the plasma box; the shipped 0.1 by default. "

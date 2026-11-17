@@ -513,7 +513,11 @@ MEQ and geq solving **the same rotating mirror**, one of `cases/`, each run
 
 **geq is run as its user runs it**, so it converges to its own limit: its `φ₀`
 as its global solve leaves it, its profiles through its splines, the boundary
-freegs4e's default direct integral. That is what the race shows; the
+freegs4e's von Hagenow integral, `freeBoundaryHagenow`, which evaluates the
+single layer on the boundary and integrates the Green's function's log
+exactly. It agrees with the direct `freeBoundary` to 9.7e-8 in ψ_axis on GF1
+at 129² and 8.3e-9 at 257², at a fraction of its cost. That is what the race
+shows; the
 controlled comparison of the two codes' equations is `export_rotating.py`'s,
 below, and it is not a race.
 
@@ -584,15 +588,14 @@ copy the `.so` into `python/mirrorgs/`. Provenance records mirrorgs's commit
 (`-dirty` if modified), the `.so` and the GPU's name.
 
 **mirrorgs's boundary is not geq's, so its error is flat in `N`.** mirrorgs
-always applies von Hagenow's boundary as freegs4e implements it, with its
-observation points displaced 1 cm outside the grid, fixed in metres. The case
-scripts' geq arm uses freegs4e's direct Green's-function `freeBoundary`.
-mirrorgs agrees with geq run under freegs4e's `freeBoundaryHagenow` to about
-1e-11, and converges to a different limit from geq's direct boundary: ψ_axis
-differs by 3.5e-6 Wb on skew and 1.5e-4 Wb (3.8%) on GF1, not shrinking with
-`N`. So its error against MEQ's reference stops falling, near 4e-6 on skew,
-where geq's keeps falling. That floor is the displacement `eps` of freegs4e's
-implementation, not von Hagenow's method. `race.md` carries the note under the
+always applies von Hagenow's boundary with its observation points displaced
+1 cm outside the grid, fixed in metres: freegs4e's old form, kept there as
+`freeBoundaryHagenowOffset`. The case scripts' geq arm uses
+`freeBoundaryHagenow`, on the boundary itself. mirrorgs converges to a
+different limit: ψ_axis differs by 3.5e-6 Wb on skew and 1.5e-4 Wb (3.8%) on
+GF1, not shrinking with `N`. So its error against MEQ's reference stops
+falling, near 4e-6 on skew, where geq's keeps falling. That floor is the
+displacement, not von Hagenow's method. `race.md` carries the note under the
 mirrorgs rows, and mirrorgs is in neither the matched-unknowns nor the
 time-to-accuracy table, which compare geq with MEQ. The GPU is consumer
 silicon, so its time is evidence about this card.
