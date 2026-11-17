@@ -21583,3 +21583,206 @@ fold standing (M-450). At 0.02 it leaves the stall as it is, 201 steps on a
 plateau of 2.0e-10 to 2.1e-10, since 22039's sliver is on the core's side. Applied from the shipped mesh's cold `j ≥ 1` solve on,
 the patch takes that solve to another root (scale 0.889 at 0.03), so it was
 measured from 10701 up.
+
+### M-453
+
+**THE X-POINT ELEMENT'S PATCH CUT FROM THE LOCATED X-POINT: THE JACOBIAN IS
+THE RESIDUAL'S DERIVATIVE ON EVERY ELEMENT OF IT, THE X-POINT ELEMENT'S
+POLAR RULE INCLUDED, AND THE PATCH'S CONSISTENCY ERROR FALLS AT `k+1`.** The
+treatment of `TODO` FIRST: the patch is the X-point element and every element
+sharing a vertex with it (`CutPlasmaEdge::xPointPatchRings` = 1); on every
+element of it the dividing line's split cuts off the private side and
+(`CutPlasmaEdge::xPointAnchor`) the level set is the element's own polynomial
+less its first-order Taylor part at the located X-point, plus `ψ_b`,
+
+```
+Λ( x ) = ψ_h( x ) − ψ_h( x_X ) − ∇ψ_h( x_X )·( x − x_X ) + ψ_b
+```
+
+critical point `x_X`, value `ψ_b` there, integrated in polar coordinates
+about `x_X` (M-456); the integrand reads `ψ_h`. The edge then moves with
+`x_X`, `∂Λ/∂x_X = −H( x_X )( x − x_X )`, assembled into XP-3's two columns,
+and with each dof less its Taylor part at `x_X`, not with `ψ_b`, `[F]` read at
+the edge point's own flux.
+
+The derivatives, `CutBorderJacobian`, double,
+`thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives`: a quartic saddle
+at `j = 0` on the 8 × 8 box, `x_X` 1.5 cm off the saddle; each element's
+residual and delivered current against a central difference (step 1e-6 along
+the dofs, 1e-5 against `ψ_b` and `x_X`, M-456), the largest relative mismatch
+over the cut ones, the X-point element among them:
+
+| `k`, rings | patch | cut | along the dofs | the current row | `ψ_b`'s column | `x_X`'s columns | the current row's | smallest `x_X` column / residual |
+|---|---|---|---|---|---|---|---|---|
+| 2, 1 | 13 | 7 | 6.3e-09 | 1.6e-09 | 1.8e-08 | 3.6e-07 | 3.0e-07 | 5.2 |
+| 3, 1 | 13 | 7 | 1.1e-07 | 3.2e-08 | 5.9e-07 | 1.4e-07 | 6.9e-09 | 4.9 |
+| 2, 2 | 37 | 11 | 1.9e-08 | 5.3e-09 | 5.4e-08 | 3.6e-07 | 3.0e-07 | 0.43 |
+
+The consistency, `thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder`:
+the same quartic saddle, `x_X` the saddle; the plasma's area in each of the
+patch's 13 elements against the exact one (a `P_4` space holds the quartic,
+its own cut exact), summed over the patch:
+
+| `k` | `n` | from `x_X` | each on its own `ψ_h`, the split | the X-point element split alone |
+|---|---|---|---|---|
+| 2 | 8 | 2.346e-03 | 2.063e-04 | 1.473e-02 |
+| 2 | 16 | 2.859e-04 | 2.658e-05 | 4.189e-03 |
+| 2 | 32 | 2.901e-05 | 8.621e-07 | 1.295e-03 |
+| 2 | 64 | 2.065e-06 | 5.651e-07 | 4.509e-04 |
+| 3 | 8 | 4.080e-04 | 4.542e-06 | 1.456e-02 |
+| 3 | 16 | 2.375e-05 | 4.144e-07 | 4.161e-03 |
+| 3 | 32 | 1.144e-06 | 1.920e-08 | 1.295e-03 |
+| 3 | 64 | 4.110e-08 | 8.787e-10 | 4.504e-04 |
+
+From `x_X` the orders are 3.04, 3.30, 3.81 at `k = 2` and 4.10, 4.38, 4.80 at
+`k = 3`: `k+1`, against the fixed-mesh target `min( k+1, j+1.5 )` of 1.5 at
+`j = 0`. Each on its own `ψ_h` the error is 10 to 50 times smaller and
+erratic (2.96, 4.95, 0.61 at `k = 2`); the X-point element alone, its
+neighbours counting their private side, falls at 1.8 to 1.5.
+
+### M-454
+
+**ON BRANCH A AT `j = 0`, PEDESTALS 0.02 AND 0.03, THE NEIGHBOURS CUT FROM
+THE LOCATED X-POINT CONVERGE UNDER REFINEMENT AT ORDER 4 TO 6, AND THE 0.02
+STALL CLOSES: 43026 ELEMENTS IN 5 STEPS, WHERE THE SPLIT ALONE STALLS FOR
+201. AT 0.05, BELOW A's FOLD, THE SHIPPED MESH'S STAGE DOES NOT CONVERGE, AND
+AT 0.03 172583 ELEMENTS STILL DO NOT: THEIR TAIL IS THE X-POINT ELEMENT'S.** `CutBorderJacobian`, double,
+M-450's study run outside the tree: A from the `j ≥ 1` cold solve on the
+shipped mesh as built (M-449; under the patch that solve does not reach A,
+M-455), continued in the pedestal on the shipped mesh in stages of 0.01, then
+refined uniformly, every stage and level under the treatment named, each from
+the one below.
+
+| pedestal | treatment | steps: 2642's last stage, 10701, 43026 | `ψ_ax` differences | `ψ_b` differences | scale differences | orders |
+|---|---|---|---|---|---|---|
+| 0.03 | as built (M-450) | 8, 8, 9 | −1.395e-05, −3.527e-06 | −1.873e-06, −2.014e-06 | +7.100e-04, −5.353e-05 | 1.98, −0.10, 3.73 |
+| 0.03 | from `x_X` | 7, 5, 5 | −1.673e-05, −8.696e-07 | −3.840e-06, −2.041e-07 | +6.501e-04, +8.566e-08 | 4.27, 4.23, 12.9 |
+| 0.02 | the split alone | 9, 5, **201** | −3.458e-05, — | −7.382e-06, — | +8.154e-05, — | — |
+| 0.02 | from `x_X` | 7, 6, 5 | −3.570e-05, −7.312e-07 | −8.119e-06, −2.176e-07 | +5.927e-05, −8.399e-07 | 5.61, 5.22, 6.14 |
+| 0.05 | as built (M-443) | | −4.6e-06, +1.5e-05 | 8.0e-06, 1.6e-05 | 8.6e-04, 6.4e-04 | red |
+| 0.05 | from `x_X` | **201**, —, — | | | | |
+
+The two 0.02 rows differ only in the neighbours' cut. Split alone, 43026's
+field residual reads 6.84e-02, 7.06e-07, 6.79e-09, 5.66e-10 and then sits at
+2.0e-10 to 3.1e-10 for 197 steps (M-450's plateau, against the target
+6.8e-12); from `x_X` it reads 6.84e-02, 7.12e-07, 2.61e-08, 6.15e-11,
+1.02e-13. At 0.03 43026's reads 6.88e-02, 2.42e-06, 1.10e-07, 4.28e-10,
+1.80e-13, and `x_X` converges with the labels, its differences −1.5e-04 then
+5.9e-06 in `R`, −1.9e-04 then 9.4e-06 in `z`.
+
+At 0.05, 0.002 to 0.004 below A's fold (M-450), the shipped mesh's last
+stage does not converge in 201 steps from 0.04's answer, which it reaches in
+8 as built, so the study stops there; the differences do not fall as built
+either.
+
+A third refinement at 0.03, 172583 elements, from 43026's answer: **not
+converged in 201 steps**, 2 h 11 min for the whole study and 5.65 GB at its
+peak. The field residual reads 1.02e-01, 1.27e-06, 2.19e-07, 1.37e-07, then
+cycles with a period of about nine steps: damped steps lower it to 2.50e-08,
+a full step throws it to 1.39e-07. Its last iterate differs from 43026's
+answer by −5.0e-08 in `ψ_ax`, +2.6e-07 in `ψ_b` and +2.1e-05 in the scale; an
+unconverged iterate is no measurement of the discretisation. **The tail is
+the X-point element's** (52071, as M-452 found it as built), read at steps 4
+to 8 (a scratch probe): its residual 6.8e-08, 3.4e-08, 2.6e-08, 2.5e-08,
+2.4e-08 of the whole field's 7.0e-08 to 2.5e-08, the next element's 1.3e-08
+to 5.1e-09; its plasma area 0.242, 0.284, 0.290, 0.291, 0.291 of its
+reference 0.5 from step to step; `|∇Λ|` on its edge down to 2.0e-06 in
+reference units; the dividing line's segment inside `{ Ψ > 0 }` 0 to 3.1e-08 m,
+its columns 3e-10. Why its cut moves by a tenth of its area while the
+residual moves by 1e-8 is not measured.
+With the dividing line's columns assembled too (`xPointColumnWeight` = 1,
+the only change), 172583 had not converged after 20 minutes of its level,
+where a converging one takes 5 steps and about 3 minutes; stopped there.
+
+### M-455
+
+**UNDER THE PATCH CUT FROM THE LOCATED X-POINT THE THREE `j ≥ 1` ROOTS STAND,
+EACH CONVERGING WARM IN 3 TO 5 STEPS, BUT THE SHIPPED MESH'S COLD SOLVE FROM
+`ψ_b = 0` ENDS AT THE RELOCATION CAP: THE PATCH CHANGES THE RESIDUAL OFF THE
+ROOT, ON A PATH THAT AS BUILT ALREADY PASSES 0.014 m FROM THE CAP.** `CutBorderJacobian`,
+double, run outside the tree. M-449's cold solve (freegs4e's guess, XP-3
+seeded 0.05 m from its null in each coordinate), each row one change from
+the row it is read against:
+
+| the patch | `ψ_b` starts at | cap | outcome | step 0's current row | first damping | `x_X` from the seed after step 1 |
+|---|---|---|---|---|---|---|
+| none, as built | 0 | 0.1 | **A** in 18 | 1.302e-01 | 3.1e-02 | 0.060 |
+| the split alone | 0 | 0.1 | **B** in 16 | 1.294e-01 | 3.1e-02 | |
+| the split, the patch from `x_X` | 0 | 0.1 | **the cap**, step 7 | 1.290e-01 | 6.3e-02 | 0.089 |
+| the split, the patch from `x_X` | 0 | 0.3 | **B** in 24 | | | |
+| the split, the patch from `x_X` | the guess at the seed | 0.1 | **A** in 16 | | | |
+| the same, 10701 elements | the guess at the seed | 0.1 | **B** in 26 | | | |
+
+As built the last reaches B in 24 (M-449); under the patch 12 of its 26
+steps sit at a field residual between 7e-04 and 2e-03 before it closes, a
+crawl. Its peak resident memory is 0.42 GB.
+
+Warm, the split and the patch from `x_X`, from each root as built on the
+same mesh:
+
+| root | elements | steps | field residual | `ψ_ax` as built | under the patch |
+|---|---|---|---|---|---|
+| A | 2642 | 3 | 1.99e-05, 4.53e-08, 2.62e-13 | 8.266113582e-02 | 8.266113492e-02 |
+| B | 2642 | 5 | 1.05e-03, 7.21e-05, 5.18e-07, 1.16e-09, 3.7e-15 | 8.486740096e-02 | 8.486740082e-02 |
+| B | 10701 | 5 | 5.28e-04, 3.76e-05, 3.09e-07, 2.41e-10, 1.5e-16 | 8.487063576e-02 | 8.487063576e-02 |
+| C | 2642 | 5 | 1.07e-03, 7.27e-05, 3.36e-07, 1.11e-09, 5.8e-16 | 8.052104213e-02 | 8.052104204e-02 |
+| C | 10701 | 5 | 5.25e-04, 3.48e-05, 1.80e-07, 5.11e-10, 3.7e-16 | 8.057057426e-02 | 8.057057426e-02 |
+
+At `j ≥ 1`, `[F] = 0`, the patch moves no root by more than 9e-10 in `ψ_ax`;
+which root a cold solve reaches is the off-root residual's question. From
+`ψ_b = 0`, `ψ_h − ψ_b` is about 0.033 over the whole patch: as built every
+element of it is plasma, while the split takes the private side off the
+neighbours and the cut from `x_X` replaces each element's by the sectors of
+a saddle placed at an `x_X` that is not one of the iterate's. The first
+step's current row moves by 0.6 to 0.9%, the path with it, and the path,
+which as built climbs to 0.086 m from the seed against the 0.1 m cap before
+turning back (M-449), lands on B or on the cap, and on B with the cap
+raised to 0.3 m. With `ψ_b` started at the guess's flux at the seed, where the
+patch is the iterate's own saddle region, it reaches A.
+
+
+### M-456
+
+**THE X-POINT ELEMENT'S CUT THROUGH ITS SADDLE, IN POLAR COORDINATES ABOUT
+`x_X`: 46 TO 110 THOUSAND POINTS AN ELEMENT, NO PIECE REFINED TO THE DEPTH
+CAP, WHERE THE GRADED RULE ON THE SAME CUT EXHAUSTS MEMORY.**
+`SourceIntegrator::certifyPolar()`: each element of the anchored patch fanned
+from `x_X` over its corners and the dividing line's crossings, each fan edge
+split at `x_X`'s foot and then geometrically so that no ray is more than
+twice its neighbour's; each fan triangle in Duffy's coordinates, where
+`Λ − ψ_b = u² P( u, v )`, `P` of degree `2k − 2` with no crossing; each half
+of the `( u, v )` square cut on `P` by the element rule's construction at
+volume degree `2q + 1` (`polarCutRuleOptions()`), a one-signed half on the
+plain rule of that degree.
+
+Points per element and peak resident memory, `CutBorderJacobian`, double:
+
+| case | `k` | points an element of the patch (the X-point element) | peak RSS |
+|---|---|---|---|
+| the derivative case (M-453), 8 × 8 box | 2 | 46 000 to 94 000 (94 000) | 0.09 GB |
+| the same | 3 | 106 000 to 110 000 (110 000) | |
+| A at 0.02, 43026 elements (M-454) | 2 | | 1.54 GB |
+| 10701's cold solve from the guess's `ψ_b` (M-455) | 2 | | 0.42 GB |
+| A at 0.03 to 172583 elements, the study's peak (M-454) | 2 | | 5.65 GB |
+
+The same cut on the graded rule (the X-point element anchored, section 1.6's
+grading, the patch's other elements on the element rule): `Λ` crosses itself
+inside the element, and the rule refines every child touching the double zero
+to the depth cap -- on the shipped mesh's continuation to pedestal 0.05,
+pieces of 700 to 1400 cut leaves, 2 to 8 million inside points and up to 1587
+children capped at depth 24, `std::bad_alloc` under a 6 GB limit at the 0.05
+stage's step 4; on 10701's cold solve from the guess's `ψ_b`, pieces of up to
+8400 cut leaves and 23 million inside points, 23 GB resident by step 15.
+Fanned from `x_X` on the element rule, without Duffy's coordinates, 14 GB in
+the derivative case. With Duffy's coordinates but the fan's rays unbalanced,
+a triangle with `x_X` 8e-04 from an element edge built 1021 cut leaves and 23
+million points in one half: `P` carries its ray's length squared, and its
+zero curve hugged the short side.
+
+**The rule's round-off floor.** Against `ψ_b` and `x_X` the residual moves
+only through the cut's position, and the rule reads it from `Λ`'s values
+with a round-off of about 1e-11 of the residual; at `k = 3` the central
+difference against `ψ_b` misses by 4.9e-06 and 5.9e-07 of the column at
+steps 1e-6 and 1e-5 on the worst element, falling as `1/h`, where along the
+dofs, whose truncation dominates, it reads 1.5e-08 and 1.1e-06. The
+derivative case takes 1e-5 against `ψ_b` and `x_X`, 1e-6 along the dofs.

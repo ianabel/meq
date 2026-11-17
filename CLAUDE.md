@@ -218,7 +218,14 @@ the first refines sits 0.002 to 0.004 below a fold of its branch, and the
 machine has three discrete equilibria at `j ≥ 1`, so the second's cold solve
 on a refined mesh ends at the relocation cap or on another of them
 (→ **[M-443](MEASUREMENTS.md#m-443)**, **[M-449](MEASUREMENTS.md#m-449)**,
-**[M-450](MEASUREMENTS.md#m-450)**, `TODO`, FIRST); a single build adds `DriverAcceptance`, whose
+**[M-450](MEASUREMENTS.md#m-450)**, `TODO`, FIRST); and
+`theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit` and
+`theDivertedMachineAtJZeroSolvesOnTheCutRule`, with the first above, whose
+shared cold `j ≥ 1` solve from `ψ_b = 0` on the shipped mesh ends at the
+relocation cap under the X-point's patch cut from the located X-point, a
+path that as built already comes within 0.086 m of the 0.1 m cap: CE-5's
+branch control for a cold diverted solve is what fixes them
+(→ **[M-455](MEASUREMENTS.md#m-455)**); a single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
 `CutBorderJacobian`'s `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit`,

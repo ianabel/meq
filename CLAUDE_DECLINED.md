@@ -224,6 +224,10 @@ has changed** — a new library, mesh or case can move a cost.
 * **The interior-interface plan's scope: `j` stays in the physics, and the
   fixed-boundary path gains nothing** — out of scope: a profile with
   `p′(0) ≠ 0` still has a current jump, and a fixed boundary already has `Γ`.
+* **The X-point element's cut from `x_X` on the graded rule, or fanned from
+  `x_X` without Duffy's coordinates** — declined. `Λ` crosses itself at
+  `x_X`, a double zero the rule refines to its depth cap: 23 million points a
+  piece and 23 GB (M-456). The polar rule integrates it.
 * **A single global Fourier modal border on a cornered `Γ_p`** — declined.
   Spectral convergence needs a smooth interface; the modal border is per arc.
 

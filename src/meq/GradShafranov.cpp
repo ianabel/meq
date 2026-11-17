@@ -833,6 +833,22 @@ namespace
 		return options;
 	}
 
+	CutRuleOptions< mfem::real_t > polarCutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder )
+	{
+		/*
+		 * Duffy's map is bilinear in ( u, v ) and its Jacobian is u, so a
+		 * degree-q integrand in x is degree 2 q + 1 in ( u, v ): the volume
+		 * rules integrate that, q the element rule's own volume degree (the
+		 * parameter, or 2k + extraOrder), and the interface is resolved to
+		 * the element rule's order. Guards and depth as cutRuleOptions().
+		 */
+		CutRuleOptions< mfem::real_t > options = cutRuleOptions( settings, degree, extraOrder );
+		int const uncutDegree = 2*degree + extraOrder;
+		int const volume = 2*settings.volumeDegree.value_or( uncutDegree ) + 1;
+		options.gaussPoints = cutGaussPoints( volume, options.interfaceOrder );
+		return options;
+	}
+
 	void SourceIntegrator::buildCutTables( mfem::FiniteElementSpace const &space )
 	{
 		/*
@@ -864,7 +880,13 @@ namespace
 					degree, cutRuleOptions( settings, degree, extraOrder ) );
 				rules.push_back( rule );
 			}
-			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule } );
+			// The polar rule's level set is degree 2k - 2, so none at k = 1,
+			// and none where no patch is anchored.
+			std::shared_ptr< CutRule< mfem::real_t > const > polar;
+			if ( degree >= 2 && settings.xPointAnchor )
+				polar = std::make_shared< CutRule< mfem::real_t > const >(
+					2*degree - 2, polarCutRuleOptions( settings, degree, extraOrder ) );
+			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule, polar } );
 		}
 		buildConductorInterpolant( space );
 	}
@@ -1017,11 +1039,31 @@ namespace
 		mfem::Vector const &field = levelSetField( element, elfun, shifted );
 		double const boundary = normalised->supportBoundary();
 		double const sign = normalised->supportAxis() - boundary > 0.0 ? 1.0 : -1.0;
-		if ( xPointSplit != nullptr && element >= 0 && element == xPointSplit->element )
+		if ( XPointSplit::PatchElement const *const entry = patchEntry( element ) )
 		{
+			/*
+			 * THE X-POINT'S PATCH (EDGE-NEWTON-PLAN.md section 1.6): the
+			 * dividing line's split on every element of it, and on an anchored
+			 * patch each element cut from the located X-point, not on its own
+			 * polynomial and its own near-saddle, in polar coordinates about
+			 * x_X.
+			 */
 			thread_local CutQuadrature< mfem::real_t > split;
+			thread_local mfem::Vector anchoredField;
+			bool anchored = false;
+			mfem::Vector const &geometry = geometryField( el, element, field, anchoredField, nullptr, anchored );
 			CutQuadrature< mfem::real_t > &out = rule ? *rule : split;
-			return certifySplit( el, field, *table->rule, sign, boundary, out );
+			if ( anchored )
+			{
+				std::shared_ptr< CutRule< mfem::real_t > const > polar = table->polar;
+				if ( !polar )
+					// Not built for this space: correct, and slow.
+					polar = std::make_shared< CutRule< mfem::real_t > const >(
+						2*el.GetOrder() - 2,
+						polarCutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, el.GetOrder(), extraOrder ) );
+				return certifyPolar( el, geometry, *polar, sign, boundary, *entry, out );
+			}
+			return certifySplit( el, geometry, *table->rule, sign, boundary, *entry, out );
 		}
 		int const dof = el.GetDof();
 		int const count = table->rule->coefficientCount();
@@ -1053,8 +1095,78 @@ namespace
 		return table->rule->build( coefficients.data(), *rule );
 	}
 
+	std::vector< XPointSplit::PatchElement > xPointPatchOf( mfem::Mesh &mesh, mfem::Table const *vertexElements,
+	                                                        int xElement, double xi, double eta, double xR, double xZ,
+	                                                        double normalR, double normalZ, int rings )
+	{
+		/*
+		 * Ring by ring through shared vertices, the X-point element first;
+		 * x_X in each element's reference coordinates by the element map's
+		 * unprojected inverse, exact on an affine element wherever x_X is, and
+		 * the line's normal J^T e there.
+		 */
+		if ( rings < 0 )
+			throw std::invalid_argument( "meq::xPointPatchOf: CutPlasmaEdge::xPointPatchRings counts rings and "
+			                             "cannot be negative" );
+		if ( rings > 0 && vertexElements == nullptr )
+			throw std::invalid_argument( "meq::xPointPatchOf: a patch of rings needs the vertex-to-element table" );
+		auto entryOf = [ & ]( int element, mfem::IntegrationPoint const &reference,
+		                      mfem::IsoparametricTransformation &map )
+		{
+			map.SetIntPoint( &reference );
+			mfem::DenseMatrix const &jacobian = map.Jacobian();
+			XPointSplit::PatchElement entry;
+			entry.element = element;
+			entry.x = reference.x;
+			entry.y = reference.y;
+			entry.normalX = jacobian( 0, 0 )*normalR + jacobian( 1, 0 )*normalZ;
+			entry.normalY = jacobian( 0, 1 )*normalR + jacobian( 1, 1 )*normalZ;
+			return entry;
+		};
+		std::vector< XPointSplit::PatchElement > patch;
+		mfem::IsoparametricTransformation map;
+		mesh.GetElementTransformation( xElement, &map );
+		mfem::IntegrationPoint own;
+		own.Set2( xi, eta );
+		patch.push_back( entryOf( xElement, own, map ) );
+		std::vector< int > members = { xElement };
+		std::size_t ringStart = 0;
+		mfem::Array< int > vertices;
+		for ( int ring = 0; ring < rings; ++ring )
+		{
+			std::size_t const ringEnd = members.size();
+			for ( std::size_t at = ringStart; at < ringEnd; ++at )
+			{
+				mesh.GetElementVertices( members[ at ], vertices );
+				for ( int v = 0; v < vertices.Size(); ++v )
+				{
+					int const *around = vertexElements->GetRow( vertices[ v ] );
+					for ( int i = 0; i < vertexElements->RowSize( vertices[ v ] ); ++i )
+						if ( std::find( members.begin(), members.end(), around[ i ] ) == members.end() )
+							members.push_back( around[ i ] );
+				}
+			}
+			ringStart = ringEnd;
+		}
+		mfem::Vector physical( 2 );
+		physical( 0 ) = xR;
+		physical( 1 ) = xZ;
+		for ( std::size_t at = 1; at < members.size(); ++at )
+		{
+			mesh.GetElementTransformation( members[ at ], &map );
+			mfem::InverseElementTransformation inverse( &map );
+			inverse.SetSolverType( mfem::InverseElementTransformation::Newton );
+			inverse.SetInitialGuessType( mfem::InverseElementTransformation::Center );
+			mfem::IntegrationPoint reference;
+			inverse.Transform( physical, reference );
+			patch.push_back( entryOf( members[ at ], reference, map ) );
+		}
+		return patch;
+	}
+
 	CutClass SourceIntegrator::certifySplit( mfem::FiniteElement const &el, mfem::Vector const &elfun,
 	                                         CutRule< mfem::real_t > const &cutRule, double sign, double boundary,
+	                                         XPointSplit::PatchElement const &line,
 	                                         CutQuadrature< mfem::real_t > &rule ) const
 	{
 		/*
@@ -1070,25 +1182,53 @@ namespace
 		 * side goes whole to the outside rule, F_out, as a region outside the
 		 * plasma does. A surface weight is in the leaf's reference arc length,
 		 * so it is mapped by |A t|, t the unit tangent there.
+		 *
+		 * On the rest of the X-point's patch the same: x_X is outside the
+		 * element there, so no piece holds it and none is graded.
 		 */
 		using Vertex = std::array< double, 2 >;
 		using Triangle = std::array< Vertex, 3 >;
-		XPointSplit const &split = *xPointSplit;
+		XPointSplit::PatchElement const &split = line;
+		// No deeper than the rule's own depth: a child below it is under the
+		// floor that depth is derived from, 16 epsilon of the element.
+		int const levels = std::min( xPointSplit->levels, cutRule.options().maximumDepth );
 		auto side = [ & ]( Vertex const &p )
 		{
 			return split.normalX*( p[ 0 ] - split.x ) + split.normalY*( p[ 1 ] - split.y );
 		};
-		// Sutherland-Hodgman against one half-plane, then a fan.
+		auto area = []( Triangle const &t )
+		{
+			return ( t[ 1 ][ 0 ] - t[ 0 ][ 0 ]  )*( t[ 2 ][ 1 ] - t[ 0 ][ 1 ] )
+			       - ( t[ 2 ][ 0 ] - t[ 0 ][ 0 ] )*( t[ 1 ][ 1 ] - t[ 0 ][ 1 ] );
+		};
+		/*
+		 * Sutherland-Hodgman against one half-plane, then a fan. A CORNER
+		 * WITHIN R1's CHORD FLOOR OF THE LINE IS ON IT: the line through a
+		 * neighbour of the patch passes near its vertices, and an intersection
+		 * a round-off from a corner fans into a sliver, a triangle of no area
+		 * whose singular map the rule refines to its depth cap at every one of
+		 * thousands of leaves (millions of points, measured). And a fan
+		 * triangle below the depth's own floor, 16 epsilon of the element, is
+		 * none: the rule resolves nothing smaller.
+		 */
+		double const normal = std::hypot( split.normalX, split.normalY );
+		double const snap = static_cast< double >( cutRule.options().chordFloor )*normal;
+		double const floor = 16.0*std::numeric_limits< mfem::real_t >::epsilon();
 		auto clipped = [ & ]( double orientation )
 		{
 			std::array< Vertex, 3 > const corners{ Vertex{ 0.0, 0.0 }, Vertex{ 1.0, 0.0 }, Vertex{ 0.0, 1.0 } };
+			auto distance = [ & ]( Vertex const &p )
+			{
+				double const d = orientation*side( p );
+				return std::abs( d ) <= snap ? 0.0 : d;
+			};
 			std::vector< Vertex > polygon;
 			for ( int i = 0; i < 3; ++i )
 			{
 				Vertex const &a = corners[ static_cast< std::size_t >( i ) ];
 				Vertex const &b = corners[ static_cast< std::size_t >( ( i + 1 )%3 ) ];
-				double const da = orientation*side( a );
-				double const db = orientation*side( b );
+				double const da = distance( a );
+				double const db = distance( b );
 				if ( da >= 0.0 )
 					polygon.push_back( a );
 				if ( ( da > 0.0 && db < 0.0 ) || ( da < 0.0 && db > 0.0 ) )
@@ -1099,13 +1239,12 @@ namespace
 			}
 			std::vector< Triangle > fan;
 			for ( std::size_t i = 1; i + 1 < polygon.size(); ++i )
-				fan.push_back( Triangle{ polygon[ 0 ], polygon[ i ], polygon[ i + 1 ] } );
+			{
+				Triangle const t{ polygon[ 0 ], polygon[ i ], polygon[ i + 1 ] };
+				if ( std::abs( area( t ) ) > floor )
+					fan.push_back( t );
+			}
 			return fan;
-		};
-		auto area = []( Triangle const &t )
-		{
-			return ( t[ 1 ][ 0 ] - t[ 0 ][ 0 ]  )*( t[ 2 ][ 1 ] - t[ 0 ][ 1 ] )
-			       - ( t[ 2 ][ 0 ] - t[ 0 ][ 0 ] )*( t[ 1 ][ 1 ] - t[ 0 ][ 1 ] );
 		};
 		auto holdsSaddle = [ & ]( Triangle const &t )
 		{
@@ -1124,7 +1263,7 @@ namespace
 		};
 		auto graded = [ & ]( std::vector< Triangle > pieces )
 		{
-			for ( int level = 0; level < split.levels; ++level )
+			for ( int level = 0; level < levels; ++level )
 			{
 				std::vector< Triangle > next;
 				for ( Triangle const &t : pieces )
@@ -1250,11 +1389,441 @@ namespace
 		for ( Triangle const &t : clipped( -1.0 ) )
 			wholeTo( t, rule.outside );
 
-		CutClass const classification = rule.inside.empty() ? CutClass::Outside
-		                                 : ( rule.outside.empty() && rule.surface.empty() ? CutClass::Inside
-		                                                                                 : CutClass::Cut );
-		rule.classification = classification;
-		return classification;
+		// CUT WHATEVER THE PIECES READ. An element of the patch the split
+		// leaves wholly inside or wholly outside is still integrated on this
+		// rule: certified uncut it would fall through to the pointwise gate on
+		// its own psi_h, which counts the private side, and on an anchored
+		// patch reads a different edge from this one.
+		rule.classification = CutClass::Cut;
+		return CutClass::Cut;
+	}
+
+	CutClass SourceIntegrator::certifyPolar( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+	                                         CutRule< mfem::real_t > const &polarRule, double sign, double boundary,
+	                                         XPointSplit::PatchElement const &line,
+	                                         CutQuadrature< mfem::real_t > &rule ) const
+	{
+		/*
+		 * THE CUT THROUGH A KNOWN SADDLE, IN POLAR COORDINATES ABOUT IT. On an
+		 * anchored patch s( Lambda - psi_bnd ) = T vanishes to second order at
+		 * x_X: T( x_X + r e ) = r^2 q( e ) + O( r^3 ), its zero set four curves
+		 * meeting there. Fanned from x_X, each triangle ( x_X, A, B ) is the
+		 * image of the ( u, v ) square under Duffy's map
+		 *
+		 *     x = x_X + u ( ( 1 - v )( A - x_X ) + v ( B - x_X ) ),   det = u D_0,
+		 *
+		 * D_0 the triangle's signed doubled area, and T there is u^2 P( u, v ),
+		 * P a polynomial of degree 2k - 2 (the coefficient of u^m in T is a
+		 * degree-m polynomial in v, m >= 2) whose zero set crosses nothing:
+		 * the crossing at x_X is the edge u = 0, where P is q along the ray.
+		 * Each half of the square is cut on P by the rule, exactly as an
+		 * element is, and every point mapped back with Duffy's Jacobian.
+		 *
+		 * The fan runs over the element's corners with the dividing line's
+		 * crossings of its edges inserted, so every triangle is on one side
+		 * of the line, which passes through x_X: the core's side is cut, the
+		 * private side goes whole to the outside rule, an affine triangle.
+		 * With x_X outside the element the triangles are signed by D_0 and
+		 * sum to the element, as the shoelace formula does; on an edge or a
+		 * corner the degenerate ones have no area and are dropped, below the
+		 * depth's own floor, 16 epsilon of the element.
+		 *
+		 * P is read at the rule's lattice points from T along the ray, a
+		 * degree-k polynomial in the distance, fitted exactly from k+1
+		 * Chebyshev values about x_X: its coefficients from u^2 on are P's,
+		 * so no division by a small u and none at u = 0.
+		 */
+		using Vertex = std::array< double, 2 >;
+		rule.inside.clear();
+		rule.outside.clear();
+		rule.surface.clear();
+		Vertex const centre{ line.x, line.y };
+		auto side = [ & ]( Vertex const &p )
+		{
+			return line.normalX*( p[ 0 ] - centre[ 0 ] ) + line.normalY*( p[ 1 ] - centre[ 1 ] );
+		};
+		std::array< Vertex, 3 > const corners{ Vertex{ 0.0, 0.0 }, Vertex{ 1.0, 0.0 }, Vertex{ 0.0, 1.0 } };
+		std::vector< Vertex > ring;
+		for ( int i = 0; i < 3; ++i )
+		{
+			Vertex const &a = corners[ static_cast< std::size_t >( i ) ];
+			Vertex const &b = corners[ static_cast< std::size_t >( ( i + 1 )%3 ) ];
+			ring.push_back( a );
+			double const da = side( a );
+			double const db = side( b );
+			if ( ( da > 0.0 && db < 0.0 ) || ( da < 0.0 && db > 0.0 ) )
+			{
+				double const t = da/( da - db );
+				ring.push_back( Vertex{ a[ 0 ] + t*( b[ 0 ] - a[ 0 ] ), a[ 1 ] + t*( b[ 1 ] - a[ 1 ] ) } );
+			}
+		}
+
+		int const dof = el.GetDof();
+		int const degree = el.GetOrder();
+		mfem::Vector shape( dof );
+		mfem::IntegrationPoint ip;
+		auto level = [ & ]( double x, double y )
+		{
+			ip.Set2( x, y );
+			el.CalcShape( ip, shape );
+			return sign*( ( shape*elfun ) - boundary );
+		};
+		// The ray's power form from k+1 Chebyshev samples t_i on [ -1, 1 ],
+		// x_X between them, the Vandermonde there well conditioned.
+		auto node = [ & ]( int i )
+		{
+			return std::cos( M_PI*( i + 0.5 )/( degree + 1 ) );
+		};
+		Eigen::MatrixXd vandermonde( degree + 1, degree + 1 );
+		for ( int i = 0; i <= degree; ++i )
+		{
+			double const t = node( i );
+			double power = 1.0;
+			for ( int j = 0; j <= degree; ++j )
+			{
+				vandermonde( i, j ) = power;
+				power *= t;
+			}
+		}
+		Eigen::PartialPivLU< Eigen::MatrixXd > const fit( vandermonde );
+		Eigen::VectorXd samples( degree + 1 );
+		auto polar = [ & ]( Vertex const &a, Vertex const &b, double u, double v )
+		{
+			double const dx = ( 1.0 - v )*( a[ 0 ] - centre[ 0 ] ) + v*( b[ 0 ] - centre[ 0 ] );
+			double const dy = ( 1.0 - v )*( a[ 1 ] - centre[ 1 ] ) + v*( b[ 1 ] - centre[ 1 ] );
+			for ( int i = 0; i <= degree; ++i )
+			{
+				double const t = node( i );
+				samples( i ) = level( centre[ 0 ] + t*dx, centre[ 1 ] + t*dy );
+			}
+			Eigen::VectorXd const power = fit.solve( samples );
+			double value = 0.0;
+			for ( int m = degree; m >= 2; --m )
+				value = value*u + power( m );
+			return value;
+		};
+
+		double const floor = 16.0*std::numeric_limits< mfem::real_t >::epsilon();
+		mfem::IntegrationRule const &whole = mfem::IntRules.Get( mfem::Geometry::TRIANGLE, 2*degree + extraOrder );
+		// A one-signed half's rule: the element rule's volume degree q in x
+		// is 2 q + 1 in ( u, v ) (polarCutRuleOptions()).
+		int const volume = cutEdge && cutEdge->volumeDegree ? *cutEdge->volumeDegree : 2*degree + extraOrder;
+		mfem::IntegrationRule const &duffy = mfem::IntRules.Get( mfem::Geometry::TRIANGLE, 2*volume + 1 );
+		int const count = polarRule.coefficientCount();
+		std::array< mfem::real_t, 128 > values{};
+		std::array< mfem::real_t, 128 > coefficients{};
+		// The two halves of the ( u, v ) square, each the image of the rule's
+		// reference triangle under ( a, b ) -> ( u, v ) = H ( a, b ), det H = 1.
+		struct Half
+		{
+			double h00, h01, h10, h11;
+		};
+		std::array< Half, 2 > const halves{ Half{ 1.0, 1.0, 0.0, 1.0 }, Half{ 1.0, 0.0, 1.0, 1.0 } };
+		/*
+		 * EACH FAN TRIANGLE WITH ITS TWO RAYS WITHIN A FACTOR OF TWO. Along v
+		 * Duffy's direction runs from A - x_X to B - x_X, and P carries its
+		 * length squared: where x_X sits near an edge or a corner of the
+		 * element one ray is short against the other, P is small along the
+		 * whole side v = 0 or 1, its zero curve hugs that side, and the rule
+		 * refines the strip along all of it (a thousand cut leaves and 23
+		 * million points at x_X 8e-4 from an edge, measured). So each edge
+		 * A B is split at the foot of x_X on it, and then geometrically, each
+		 * piece's far ray at most twice its near one: log2 of the two rays'
+		 * ratio pieces, and every piece's P scaled as a well-placed one's.
+		 */
+		std::vector< std::array< Vertex, 2 > > rays;
+		auto length = [ & ]( Vertex const &p )
+		{
+			return std::hypot( p[ 0 ] - centre[ 0 ], p[ 1 ] - centre[ 1 ] );
+		};
+		auto balanced = [ & ]( Vertex near, Vertex const &far, bool nearFirst )
+		{
+			// Split from the near end until the far ray is within twice the near.
+			std::vector< std::array< Vertex, 2 > > pieces;
+			double const rFar = length( far );
+			while ( length( near ) > 0.0 && rFar > 2.0*length( near ) )
+			{
+				double const r = length( near );
+				double const dx = far[ 0 ] - near[ 0 ], dy = far[ 1 ] - near[ 1 ];
+				double const dd = dx*dx + dy*dy;
+				double const b = ( near[ 0 ] - centre[ 0 ] )*dx + ( near[ 1 ] - centre[ 1 ] )*dy;
+				double const t = ( -b + std::sqrt( b*b + 3.0*r*r*dd ) )/dd;
+				Vertex const next{ near[ 0 ] + t*dx, near[ 1 ] + t*dy };
+				pieces.push_back( { near, next } );
+				near = next;
+			}
+			pieces.push_back( { near, far } );
+			for ( auto &piece : pieces )
+				if ( !nearFirst )
+					std::swap( piece[ 0 ], piece[ 1 ] );
+			if ( !nearFirst )
+				std::reverse( pieces.begin(), pieces.end() );
+			return pieces;
+		};
+		auto monotone = [ & ]( Vertex const &a, Vertex const &b )
+		{
+			// a to b with the distance from x_X monotone along it.
+			bool const aNear = length( a ) <= length( b );
+			for ( auto const &piece : balanced( aNear ? a : b, aNear ? b : a, aNear ) )
+				rays.push_back( piece );
+		};
+		for ( std::size_t i = 0; i < ring.size(); ++i )
+		{
+			Vertex const &a = ring[ i ];
+			Vertex const &b = ring[ ( i + 1 )%ring.size() ];
+			double const dx = b[ 0 ] - a[ 0 ], dy = b[ 1 ] - a[ 1 ];
+			double const dd = dx*dx + dy*dy;
+			double const t = dd > 0.0 ? -( ( a[ 0 ] - centre[ 0 ] )*dx + ( a[ 1 ] - centre[ 1 ] )*dy )/dd : 0.0;
+			if ( t > 0.0 && t < 1.0 )
+			{
+				Vertex const foot{ a[ 0 ] + t*dx, a[ 1 ] + t*dy };
+				monotone( a, foot );
+				monotone( foot, b );
+			}
+			else
+				monotone( a, b );
+		}
+		for ( auto const &ray : rays )
+		{
+			Vertex const &a = ray[ 0 ];
+			Vertex const &b = ray[ 1 ];
+			double const ax = a[ 0 ] - centre[ 0 ], ay = a[ 1 ] - centre[ 1 ];
+			double const bx = b[ 0 ] - centre[ 0 ], by = b[ 1 ] - centre[ 1 ];
+			double const doubled = ax*by - ay*bx;
+			if ( !( std::abs( doubled ) > floor ) )
+				continue;
+			Vertex const middle{ 0.5*( a[ 0 ] + b[ 0 ] ), 0.5*( a[ 1 ] + b[ 1 ] ) };
+			if ( !( side( middle ) > 0.0 ) )
+			{
+				// The private side: the affine triangle, whole and signed.
+				for ( int q = 0; q < whole.GetNPoints(); ++q )
+				{
+					mfem::IntegrationPoint const &g = whole.IntPoint( q );
+					rule.outside.push_back( { static_cast< mfem::real_t >( centre[ 0 ] + g.x*ax + g.y*bx ),
+					                          static_cast< mfem::real_t >( centre[ 1 ] + g.x*ay + g.y*by ),
+					                          static_cast< mfem::real_t >( g.weight*doubled ) } );
+				}
+				continue;
+			}
+			double const ex = b[ 0 ] - a[ 0 ], ey = b[ 1 ] - a[ 1 ];
+			auto toElement = [ & ]( double u, double v )
+			{
+				return Vertex{ centre[ 0 ] + u*( ax + v*ex ), centre[ 1 ] + u*( ay + v*ey ) };
+			};
+			for ( Half const &half : halves )
+			{
+				for ( int q = 0; q < count; ++q )
+				{
+					mfem::real_t la = 0;
+					mfem::real_t lb = 0;
+					polarRule.latticePoint( q, la, lb );
+					double const u = half.h00*la + half.h01*lb;
+					double const v = half.h10*la + half.h11*lb;
+					values[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( polar( a, b, u, v ) );
+				}
+				polarRule.bernsteinFromLattice( values.data(), coefficients.data() );
+				CutQuadrature< mfem::real_t > leaf;
+				CutClass const certified = polarRule.classify( coefficients.data() );
+				if ( certified != CutClass::Cut )
+				{
+					// One-signed: the plain triangle rule of the Duffy degree,
+					// as an uncut element takes its plain rule.
+					auto &into = certified == CutClass::Inside ? rule.inside : rule.outside;
+					for ( int q = 0; q < duffy.GetNPoints(); ++q )
+					{
+						mfem::IntegrationPoint const &g = duffy.IntPoint( q );
+						double const u = half.h00*g.x + half.h01*g.y;
+						double const v = half.h10*g.x + half.h11*g.y;
+						Vertex const at = toElement( u, v );
+						into.push_back( { static_cast< mfem::real_t >( at[ 0 ] ), static_cast< mfem::real_t >( at[ 1 ] ),
+						                  static_cast< mfem::real_t >( g.weight*u*doubled ) } );
+					}
+					continue;
+				}
+				polarRule.build( coefficients.data(), leaf );
+				for ( auto const *from : { &leaf.inside, &leaf.outside } )
+					for ( auto const &p : *from )
+					{
+						double const u = half.h00*p.x + half.h01*p.y;
+						double const v = half.h10*p.x + half.h11*p.y;
+						Vertex const at = toElement( u, v );
+						( from == &leaf.inside ? rule.inside : rule.outside )
+							.push_back( { static_cast< mfem::real_t >( at[ 0 ] ), static_cast< mfem::real_t >( at[ 1 ] ),
+							              static_cast< mfem::real_t >( p.weight*u*doubled ) } );
+					}
+				for ( auto const &p : leaf.surface )
+				{
+					double const u = half.h00*p.x + half.h01*p.y;
+					double const v = half.h10*p.x + half.h11*p.y;
+					Vertex const at = toElement( u, v );
+					// M = D H, D = [ A - x_X + v ( B - A ), u ( B - A ) ].
+					double const d00 = ax + v*ex, d01 = u*ex;
+					double const d10 = ay + v*ey, d11 = u*ey;
+					double const m00 = d00*half.h00 + d01*half.h10, m01 = d00*half.h01 + d01*half.h11;
+					double const m10 = d10*half.h00 + d11*half.h10, m11 = d10*half.h01 + d11*half.h11;
+					double const tu = -p.normalY;
+					double const tv = p.normalX;
+					double const stretch = std::hypot( m00*tu + m01*tv, m10*tu + m11*tv );
+					// The normal by M^-T, which keeps the positive side.
+					double const det = m00*m11 - m01*m10;
+					double const nx = ( m11*p.normalX - m10*p.normalY )/det;
+					double const ny = ( -m01*p.normalX + m00*p.normalY )/det;
+					double const nn = std::hypot( nx, ny );
+					CutSurfacePoint< mfem::real_t > mapped = p;
+					mapped.x = static_cast< mfem::real_t >( at[ 0 ] );
+					mapped.y = static_cast< mfem::real_t >( at[ 1 ] );
+					mapped.weight = static_cast< mfem::real_t >( p.weight*stretch*( doubled > 0.0 ? 1.0 : -1.0 ) );
+					mapped.normalX = static_cast< mfem::real_t >( nx/nn );
+					mapped.normalY = static_cast< mfem::real_t >( ny/nn );
+					rule.surface.push_back( mapped );
+				}
+			}
+		}
+		rule.classification = CutClass::Cut;
+		return CutClass::Cut;
+	}
+
+	XPointSplit::PatchElement const *SourceIntegrator::patchEntry( int element ) const
+	{
+		if ( xPointSplit == nullptr || element < 0 || xPointSplit->element < 0 )
+			return nullptr;
+		if ( xPointSplit->patch.empty() )
+		{
+			if ( element != xPointSplit->element )
+				return nullptr;
+			thread_local XPointSplit::PatchElement alone;
+			alone.element = xPointSplit->element;
+			alone.x = xPointSplit->x;
+			alone.y = xPointSplit->y;
+			alone.normalX = xPointSplit->normalX;
+			alone.normalY = xPointSplit->normalY;
+			return &alone;
+		}
+		for ( XPointSplit::PatchElement const &entry : xPointSplit->patch )
+			if ( entry.element == element )
+				return &entry;
+		return nullptr;
+	}
+
+	bool SourceIntegrator::anchorPatch( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
+	                                    mfem::Vector &geometry, PatchAnchor *anchor ) const
+	{
+		/*
+		 * THE CUT FROM THE LOCATED X-POINT (CutPlasmaEdge::xPointAnchor):
+		 *
+		 *     Lambda( xi ) = psi( xi ) - psi( xi_X ) - grad psi( xi_X ) . ( xi - xi_X ) + psi_bnd,
+		 *
+		 * psi the element's level-set field and xi_X the located X-point in
+		 * its reference coordinates, outside the triangle; on an affine
+		 * element the reference Taylor part is the
+		 * physical one. Lambda's critical point is x_X and its value there is
+		 * psi_bnd, whatever the element's own polynomial does near x_X, and it
+		 * differs from psi by the element's error and its gradient's at x_X
+		 * times the patch's size, O( h^( k+1 ) ). The subtracted part is
+		 * affine, so exact in the element's nodal basis: its coefficients are
+		 * its values at the nodes.
+		 */
+		if ( xPointSplit == nullptr || !xPointSplit->anchored )
+			return false;
+		XPointSplit::PatchElement const *const entry = patchEntry( element );
+		if ( entry == nullptr )
+			return false;
+		if ( el.GetOrder() < 2 )
+			throw std::invalid_argument( "meq::SourceIntegrator: the X-point's patch is cut on a level set whose "
+			                             "critical point is x_X, which a degree-1 potential cannot hold" );
+		if ( dynamic_cast< mfem::NodalFiniteElement const * >( &el ) == nullptr
+		     || el.GetMapType() != mfem::FiniteElement::VALUE )
+			throw std::logic_error( "meq::SourceIntegrator: the X-point's patch is cut on the element's own "
+			                        "polynomial less its Taylor part at x_X, written in a nodal basis; this "
+			                        "element's is not one" );
+		int const dof = el.GetDof();
+		mfem::IntegrationPoint at;
+		at.Set2( entry->x, entry->y );
+		mfem::Vector shape( dof );
+		mfem::DenseMatrix dshape( dof, 2 );
+		el.CalcShape( at, shape );
+		el.CalcDShape( at, dshape );
+		double value = 0.0;
+		double gx = 0.0;
+		double gy = 0.0;
+		for ( int i = 0; i < dof; ++i )
+		{
+			value += static_cast< double >( shape( i ) )*field( i );
+			gx += static_cast< double >( dshape( i, 0 ) )*field( i );
+			gy += static_cast< double >( dshape( i, 1 ) )*field( i );
+		}
+		double const boundary = normalised->supportBoundary();
+		mfem::IntegrationRule const &nodes = el.GetNodes();
+		geometry.SetSize( dof );
+		for ( int i = 0; i < dof; ++i )
+		{
+			mfem::IntegrationPoint const &node = nodes.IntPoint( i );
+			geometry( i ) = static_cast< mfem::real_t >(
+				field( i ) - ( value - boundary + gx*( node.x - entry->x ) + gy*( node.y - entry->y ) ) );
+		}
+		if ( anchor == nullptr )
+			return true;
+		anchor->x = entry->x;
+		anchor->y = entry->y;
+		anchor->shape = shape;
+		anchor->dshape = dshape;
+		/*
+		 * THE HESSIAN AT xi_X, EXACT: along each reference axis the gradient
+		 * is a polynomial of degree k - 1 in the distance, so k samples of it
+		 * determine it, and its slope at xi_X is the Hessian's column. No
+		 * difference step; Chebyshev samples half a reference length about
+		 * xi_X.
+		 */
+		for ( int m = 0; m < 2; ++m )
+			for ( int c = 0; c < 2; ++c )
+				anchor->hessian[ c ][ m ] = 0.0;
+		int const samples = el.GetOrder();
+		if ( samples >= 2 )
+		{
+			Eigen::MatrixXd vandermonde( samples, samples );
+			Eigen::MatrixXd gradients( samples, 2 );
+			mfem::DenseMatrix along( dof, 2 );
+			for ( int m = 0; m < 2; ++m )
+			{
+				for ( int i = 0; i < samples; ++i )
+				{
+					double const t = 0.5*std::cos( M_PI*( i + 0.5 )/samples );
+					double power = 1.0;
+					for ( int j = 0; j < samples; ++j )
+					{
+						vandermonde( i, j ) = power;
+						power *= t;
+					}
+					mfem::IntegrationPoint ip;
+					ip.Set2( entry->x + ( m == 0 ? t : 0.0 ), entry->y + ( m == 1 ? t : 0.0 ) );
+					el.CalcDShape( ip, along );
+					double ax = 0.0;
+					double ay = 0.0;
+					for ( int j = 0; j < dof; ++j )
+					{
+						ax += static_cast< double >( along( j, 0 ) )*field( j );
+						ay += static_cast< double >( along( j, 1 ) )*field( j );
+					}
+					gradients( i, 0 ) = ax;
+					gradients( i, 1 ) = ay;
+				}
+				Eigen::MatrixXd const coefficients = vandermonde.partialPivLu().solve( gradients );
+				anchor->hessian[ 0 ][ m ] = coefficients( 1, 0 );
+				anchor->hessian[ 1 ][ m ] = coefficients( 1, 1 );
+			}
+			double const mixed = 0.5*( anchor->hessian[ 0 ][ 1 ] + anchor->hessian[ 1 ][ 0 ] );
+			anchor->hessian[ 0 ][ 1 ] = mixed;
+			anchor->hessian[ 1 ][ 0 ] = mixed;
+		}
+		return true;
+	}
+
+	mfem::Vector const &SourceIntegrator::geometryField( mfem::FiniteElement const &el, int element,
+	                                                    mfem::Vector const &field, mfem::Vector &scratch,
+	                                                    PatchAnchor *anchor, bool &anchored ) const
+	{
+		anchored = anchorPatch( el, element, field, scratch, anchor );
+		return anchored ? scratch : field;
 	}
 
 	namespace
@@ -1320,6 +1889,14 @@ namespace
 		// split, at every point and gradient below.
 		mfem::Vector shiftedField;
 		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		// The field the cut is read on, the same one on the X-point's
+		// anchored patch: there the edge is Lambda's, it moves with phi_j less
+		// phi_j's first-order Taylor part at x_X, and [F] is read at the
+		// surface point's own flux, which is not psi_bnd.
+		PatchAnchor anchor;
+		bool anchored = false;
+		mfem::Vector anchoredField;
+		mfem::Vector const &geometry = geometryField( el, tr.ElementNo, elfun, anchoredField, &anchor, anchored );
 		/*
 		 * EDGE-NEWTON-PLAN.md SECTION 1.3 AND 1.4 ON ONE CUT ELEMENT.
 		 *
@@ -1398,26 +1975,45 @@ namespace
 		{
 			double const sign = normalised->supportAxis() - normalised->supportBoundary() > 0.0 ? 1.0 : -1.0;
 			mfem::DenseMatrix dshape( dof, 2 );
+			mfem::Vector moved( dof );
 			for ( auto const &p : rule.surface )
 			{
 				ip.Set2( p.x, p.y );
 				tr.SetIntPoint( &ip );
 				tr.Transform( ip, point );
 				double const radius = point( 0 );
-				double const jump = normalised->edgeJump( radius, point( 1 ) );
+				el.CalcShape( ip, shape );
+				double const jump = anchored
+				                    ? normalised->fInsidePlasma( radius, point( 1 ), shape*elfun )
+				                      - normalised->fOutsidePlasma( radius, point( 1 ) )
+				                    : normalised->edgeJump( radius, point( 1 ) );
 				if ( jump == 0.0 )
 					continue;
-				el.CalcShape( ip, shape );
 				el.CalcDShape( ip, dshape );
 				double gx = 0.0;
 				double gy = 0.0;
 				for ( int i = 0; i < dof; ++i )
 				{
-					gx += dshape( i, 0 )*elfun( i );
-					gy += dshape( i, 1 )*elfun( i );
+					gx += dshape( i, 0 )*geometry( i );
+					gy += dshape( i, 1 )*geometry( i );
 				}
 				double const gradient = std::sqrt( gx*gx + gy*gy );
-				addMatrix( -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight/( radius*gradient ) );
+				double const a = -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight/( radius*gradient );
+				if ( !anchored )
+				{
+					addMatrix( a );
+					continue;
+				}
+				// -s int [F] phi_i ( P phi_j )/( R |grad Lambda| ), P phi_j the
+				// shape less its first-order Taylor part at x_X.
+				for ( int j = 0; j < dof; ++j )
+					moved( j ) = shape( j ) - anchor.shape( j ) - anchor.dshape( j, 0 )*( p.x - anchor.x )
+					             - anchor.dshape( j, 1 )*( p.y - anchor.y );
+				mfem::real_t const scale = static_cast< mfem::real_t >( a );
+				for ( int j = 0; j < dof; ++j )
+					for ( int i = 0; i < dof; ++i )
+						term[ static_cast< std::size_t >( i + j*dof ) ] = scale*shape( i )*moved( j );
+				matrixSum.add( term.data() );
 			}
 		}
 
@@ -1435,10 +2031,16 @@ namespace
 		// split, at every point and gradient below.
 		mfem::Vector shiftedField;
 		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		PatchAnchor anchor;
+		bool anchored = false;
+		mfem::Vector anchoredField;
+		mfem::Vector const &geometry = geometryField( el, tr.ElementNo, elfun, anchoredField, &anchor, anchored );
 		/*
 		 * J^Gamma direction, on assembleCutElement()'s surface rule and with
 		 * its weights, so that the product is the matrix Newton factorises
-		 * applied to a vector: -s theta_Gamma int [F] phi_i v/( R |grad psi_h| ).
+		 * applied to a vector: -s theta_Gamma int [F] phi_i v/( R |grad psi_h| ),
+		 * on the X-point's anchored patch v less its Taylor part at x_X, over
+		 * |grad Lambda|, [F] at the point's own flux, as there.
 		 */
 		double const edgeWeight = weight*cutEdge->edgeWeight;
 		if ( edgeWeight == 0.0 )
@@ -1455,20 +2057,28 @@ namespace
 			tr.SetIntPoint( &ip );
 			tr.Transform( ip, point );
 			double const radius = point( 0 );
-			double const jump = normalised->edgeJump( radius, point( 1 ) );
+			el.CalcShape( ip, shape );
+			double const jump = anchored
+			                    ? normalised->fInsidePlasma( radius, point( 1 ), shape*elfun )
+			                      - normalised->fOutsidePlasma( radius, point( 1 ) )
+			                    : normalised->edgeJump( radius, point( 1 ) );
 			if ( jump == 0.0 )
 				continue;
-			el.CalcShape( ip, shape );
 			el.CalcDShape( ip, dshape );
 			double gx = 0.0;
 			double gy = 0.0;
 			for ( int i = 0; i < dof; ++i )
 			{
-				gx += dshape( i, 0 )*elfun( i );
-				gy += dshape( i, 1 )*elfun( i );
+				gx += dshape( i, 0 )*geometry( i );
+				gy += dshape( i, 1 )*geometry( i );
 			}
+			double along = shape*direction;
+			if ( anchored )
+				for ( int j = 0; j < dof; ++j )
+					along -= ( anchor.shape( j ) + anchor.dshape( j, 0 )*( p.x - anchor.x )
+					           + anchor.dshape( j, 1 )*( p.y - anchor.y ) )*direction( j );
 			double const factor = -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight
-			                      /( radius*std::sqrt( gx*gx + gy*gy ) )*( shape*direction );
+			                      /( radius*std::sqrt( gx*gx + gy*gy ) )*along;
 			out.Add( factor, shape );
 		}
 	}
@@ -1487,12 +2097,21 @@ namespace
 	                                           mfem::Vector const &elfunIn, CutQuadrature< mfem::real_t > const &rule,
 	                                           std::function< double( double, double, double ) > const &inside,
 	                                           std::function< double( double, double ) > const *edge,
-	                                           mfem::Vector &local, double &total ) const
+	                                           mfem::Vector &local, double &total,
+	                                           std::function< double( double, double, double ) > const *edgeAlongDofs ) const
 	{
 		// The level set's own field, psi_p,h + I_r psi_c under the conductor
 		// split, at every point and gradient below.
 		mfem::Vector shiftedField;
 		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		// The cut's field, Lambda on the X-point's anchored patch: there the
+		// edge does not move with psi_bnd, so the total's edge part and a test
+		// function's are zero, and along a dof it moves with the shape less its
+		// Taylor part at x_X, the jump read at the point's own flux.
+		PatchAnchor anchor;
+		bool anchored = false;
+		mfem::Vector anchoredField;
+		mfem::Vector const &geometry = geometryField( el, tr.ElementNo, elfun, anchoredField, &anchor, anchored );
 		/*
 		 * A BORDER INTEGRATES OVER THE PLASMA, SO IT GAINS AN EDGE PART AS THE
 		 * RESIDUAL DOES (EDGE-NEWTON-PLAN.md section 1.5): the edge moves
@@ -1524,7 +2143,8 @@ namespace
 			if ( value != 0.0 )
 				add( p.weight*tr.Weight()*value/point( 0 ) );
 		}
-		double const weight = edge ? edgeSign()*edgeWeight()*cutEdge->borderEdgeWeight : 0.0;
+		double const weight = edge && ( !anchored || edgeAlongDofs ) ? edgeSign()*edgeWeight()*cutEdge->borderEdgeWeight
+		                                                              : 0.0;
 		if ( weight != 0.0 )
 		{
 			mfem::DenseMatrix dshape( dof, 2 );
@@ -1534,19 +2154,31 @@ namespace
 				tr.SetIntPoint( &ip );
 				tr.Transform( ip, point );
 				double const radius = point( 0 );
-				double const jump = ( *edge )( radius, point( 1 ) );
+				el.CalcShape( ip, shape );
+				double const jump = anchored ? ( *edgeAlongDofs )( radius, point( 1 ), shape*elfun )
+				                             : ( *edge )( radius, point( 1 ) );
 				if ( jump == 0.0 )
 					continue;
-				el.CalcShape( ip, shape );
 				el.CalcDShape( ip, dshape );
 				double gx = 0.0;
 				double gy = 0.0;
 				for ( int i = 0; i < dof; ++i )
 				{
-					gx += dshape( i, 0 )*elfun( i );
-					gy += dshape( i, 1 )*elfun( i );
+					gx += dshape( i, 0 )*geometry( i );
+					gy += dshape( i, 1 )*geometry( i );
 				}
-				add( weight*jump*std::abs( tr.Weight() )*p.weight/( radius*std::sqrt( gx*gx + gy*gy ) ) );
+				double const a = weight*jump*std::abs( tr.Weight() )*p.weight/( radius*std::sqrt( gx*gx + gy*gy ) );
+				if ( !anchored )
+				{
+					add( a );
+					continue;
+				}
+				for ( int i = 0; i < dof; ++i )
+					term[ static_cast< std::size_t >( i ) ] = static_cast< mfem::real_t >(
+						a*( shape( i ) - anchor.shape( i ) - anchor.dshape( i, 0 )*( p.x - anchor.x )
+						    - anchor.dshape( i, 1 )*( p.y - anchor.y ) ) );
+				term[ static_cast< std::size_t >( dof ) ] = 0;
+				vectorSum.add( term.data() );
 			}
 		}
 		std::vector< mfem::real_t > sums( static_cast< std::size_t >( dof + 1 ), mfem::real_t( 0 ) );
@@ -1627,6 +2259,12 @@ namespace
 	{
 		mfem::Vector shiftedField;
 		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		// The segment inside the plasma on the cut's own field, Lambda on the
+		// X-point's anchored patch; the jump across the line at the integrand's
+		// own flux, psi_h's.
+		bool anchored = false;
+		mfem::Vector anchoredField;
+		mfem::Vector const &geometry = geometryField( el, tr.ElementNo, elfun, anchoredField, nullptr, anchored );
 		int const dof = el.GetDof();
 		columns.SetSize( dof, 2 );
 		columns = 0.0;
@@ -1679,7 +2317,7 @@ namespace
 			mfem::IntegrationPoint ip;
 			ip.Set2( split.x + t*dx, split.y + t*dy );
 			el.CalcShape( ip, shape );
-			return sign*( ( shape*elfun ) - boundary );
+			return sign*( ( shape*geometry ) - boundary );
 		};
 
 		// The restriction is a degree-k polynomial in t: its power form in
@@ -1751,7 +2389,10 @@ namespace
 		// The level set's own field, psi_p,h + I_r psi_c under the conductor
 		// split, at every point and gradient below.
 		mfem::Vector shiftedField;
-		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		mfem::Vector const &field = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		bool anchored = false;
+		mfem::Vector anchoredField;
+		mfem::Vector const &elfun = geometryField( el, tr.ElementNo, field, anchoredField, nullptr, anchored );
 		int const dof = el.GetDof();
 		mfem::DenseMatrix dshape( dof, 2 );
 		mfem::DenseMatrix physical( dof, 2 );
@@ -1776,6 +2417,83 @@ namespace
 				largest = std::max( largest, std::abs( normalised->edgeJump( point( 0 ), point( 1 ) ) )*size/gradient );
 		}
 		return largest;
+	}
+
+	void SourceIntegrator::xPointAnchorColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+	                                            mfem::Vector const &elfunIn, CutQuadrature< mfem::real_t > const &rule,
+	                                            mfem::DenseMatrix &columns, double current[ 2 ] ) const
+	{
+		int const dof = el.GetDof();
+		columns.SetSize( dof, 2 );
+		columns = 0.0;
+		current[ 0 ] = 0.0;
+		current[ 1 ] = 0.0;
+		mfem::Vector shiftedField;
+		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		PatchAnchor anchor;
+		bool anchored = false;
+		mfem::Vector anchoredField;
+		mfem::Vector const &geometry = geometryField( el, tr.ElementNo, elfun, anchoredField, &anchor, anchored );
+		if ( !anchored )
+			return;
+		/*
+		 * dLambda/dx_X = -H( xi_X )( xi - xi_X ) . dxi_X/dx_X, H the reference
+		 * Hessian and dxi_X/dx_X = J^-1 on an affine element; the coarea form
+		 * ds_x/|grad_x Lambda| = |det J| ds_xi/|grad_xi Lambda|, as J^Gamma's.
+		 * Each sum compensated, as the residual's are.
+		 */
+		double const sign = edgeSign();
+		mfem::Vector shape( dof );
+		mfem::DenseMatrix dshape( dof, 2 );
+		mfem::DenseMatrix inverse( 2 );
+		mfem::IntegrationPoint ip;
+		mfem::Vector point;
+		CompensatedSum sums( 2*dof + 2 );
+		std::vector< mfem::real_t > term( static_cast< std::size_t >( 2*dof + 2 ) );
+		for ( auto const &p : rule.surface )
+		{
+			ip.Set2( p.x, p.y );
+			tr.SetIntPoint( &ip );
+			tr.Transform( ip, point );
+			double const radius = point( 0 );
+			el.CalcShape( ip, shape );
+			double const psi = shape*elfun;
+			double const jump = normalised->fInsidePlasma( radius, point( 1 ), psi )
+			                    - normalised->fOutsidePlasma( radius, point( 1 ) );
+			double const plasma = normalised->scaledFInsidePlasma( radius, point( 1 ), psi );
+			el.CalcDShape( ip, dshape );
+			double gx = 0.0;
+			double gy = 0.0;
+			for ( int i = 0; i < dof; ++i )
+			{
+				gx += dshape( i, 0 )*geometry( i );
+				gy += dshape( i, 1 )*geometry( i );
+			}
+			mfem::CalcInverse( tr.Jacobian(), inverse );
+			double const du = p.x - anchor.x;
+			double const dv = p.y - anchor.y;
+			double const hu = anchor.hessian[ 0 ][ 0 ]*du + anchor.hessian[ 0 ][ 1 ]*dv;
+			double const hv = anchor.hessian[ 1 ][ 0 ]*du + anchor.hessian[ 1 ][ 1 ]*dv;
+			double const measure = std::abs( tr.Weight() )*p.weight/( radius*std::sqrt( gx*gx + gy*gy ) );
+			for ( int c = 0; c < 2; ++c )
+			{
+				// inverse( m, c ) = dxi_m/dx_c.
+				double const moved = -( hu*inverse( 0, c ) + hv*inverse( 1, c ) );
+				for ( int i = 0; i < dof; ++i )
+					term[ static_cast< std::size_t >( i + c*dof ) ] =
+						static_cast< mfem::real_t >( -sign*jump*shape( i )*moved*measure );
+				term[ static_cast< std::size_t >( 2*dof + c ) ] = static_cast< mfem::real_t >( sign*plasma*moved*measure );
+			}
+			sums.add( term.data() );
+		}
+		std::vector< mfem::real_t > total( static_cast< std::size_t >( 2*dof + 2 ), mfem::real_t( 0 ) );
+		sums.addInto( total.data() );
+		for ( int c = 0; c < 2; ++c )
+		{
+			for ( int i = 0; i < dof; ++i )
+				columns( i, c ) = total[ static_cast< std::size_t >( i + c*dof ) ];
+			current[ c ] = total[ static_cast< std::size_t >( 2*dof + c ) ];
+		}
 	}
 
 	bool SourceIntegrator::elementCarriesPlasma( int element ) const
@@ -9713,6 +10431,14 @@ namespace
 		{
 			return static_cast< double >( edgeValue );
 		};
+		// On the X-point's anchored patch the edge is not at psi_bnd: the
+		// integrand at the edge point's own flux.
+		std::function< double( double, double, double ) > const edgeAt =
+			[ &view, &knots ]( double, double, double psi )
+			{
+				return static_cast< double >( psiIntegrand( view, knots.data(), static_cast< mfem::real_t >( psi ),
+				                                            false ) );
+			};
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
 		int const potentialStart = blockOffsets[ 1 ];
 		for ( int e = 0; e < mesh.GetNE(); ++e )
@@ -9731,7 +10457,7 @@ namespace
 			local = 0.0;
 			double total = 0.0;
 			sourceIntegrator->integrateCutBorder( *potentialFes->GetFE( e ), tr, elfun, cut,
-				[]( double, double, double ) { return 0.0; }, &edge, local, total );
+				[]( double, double, double ) { return 0.0; }, &edge, local, total, &edgeAt );
 			for ( int j = 0; j < dofs.Size(); ++j )
 				out( potentialStart + dofs[ j ] ) += local( j );
 			againstBoundary -= total;
@@ -12836,11 +13562,18 @@ namespace
 						{
 							return normalisedSource->edgeJump( radius, z );
 						};
+						// On the X-point's anchored patch the plasma term's jump
+						// at the edge point's own flux.
+						std::function< double( double, double, double ) > const jumpAt =
+							[ this ]( double radius, double z, double psi )
+							{
+								return normalisedSource->scaledFInsidePlasma( radius, z, psi );
+							};
 						sourceIntegrator->integrateCutBorder( el, scratch, elfun, cut,
 							[ this ]( double radius, double z, double psi )
 							{
 								return normalisedSource->scaledDFdPsiInsidePlasma( radius, z, psi );
-							}, &jump, local, total );
+							}, &jump, local, total, &jumpAt );
 						for ( int j = 0; j < dof; ++j )
 							out( potentialStart + dofs[ j ] ) += local( j );
 						continue;
@@ -17093,12 +17826,16 @@ namespace
 		 * Nothing without the cut rule and XP-3. TODO(CE-6): host only.
 		 */
 		xPointSplitValue = XPointSplit{};
+		// The mesh's vertex-to-element table, for the X-point's patch: built
+		// once a solve, where a patch is first wanted.
+		std::unique_ptr< mfem::Table > patchVertexElements;
 		auto refreshXPointSplit = [ & ]()
 		{
 			if ( !xPointIsUnknown || sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies()
 			     || xElement < 0 )
 			{
 				xPointSplitValue.element = -1;
+				xPointSplitValue.patch.clear();
 				return;
 			}
 			double const sign = normalisedSource->supportAxis() - normalisedSource->supportBoundary() > 0.0 ? 1.0 : -1.0;
@@ -17140,6 +17877,20 @@ namespace
 			xPointSplitValue.normalX = jacobian( 0, 0 )*e0 + jacobian( 1, 0 )*e1;
 			xPointSplitValue.normalY = jacobian( 0, 1 )*e0 + jacobian( 1, 1 )*e1;
 			xPointSplitValue.levels = xPointSplitLevels( xElement );
+
+			// The X-point element's patch (CutPlasmaEdge::xPointPatchRings), the
+			// same point and line in each element's reference coordinates.
+			xPointSplitValue.anchored = cutPlasmaEdgeChoice.xPointAnchor;
+			if ( cutPlasmaEdgeChoice.xPointAnchor && potentialFes->GetFE( xElement )->GetOrder() < 2 )
+				throw std::invalid_argument( "meq::GradShafranovSolver::solve: CutPlasmaEdge::xPointAnchor cuts the "
+				                             "X-point's patch on a level set whose critical point is x_X, which a "
+				                             "degree-1 potential cannot hold: an affine function less its own Taylor "
+				                             "part is zero. At k = 1 set xPointAnchor = false" );
+			if ( cutPlasmaEdgeChoice.xPointPatchRings > 0 && !patchVertexElements )
+				patchVertexElements.reset( mesh.GetVertexToElementTable() );
+			xPointSplitValue.patch = xPointPatchOf( mesh, patchVertexElements.get(), xElement, xReference.x,
+			                                        xReference.y, xR, xZ, e0, e1,
+			                                        cutPlasmaEdgeChoice.xPointPatchRings );
 		};
 
 		// Where the constraint was last evaluated, for the border row: the
@@ -21053,39 +21804,89 @@ namespace
 				queue( columnB, zB );
 			}
 
+			/*
+			 * x_X's TWO COLUMNS: the dividing line's motion on each element of
+			 * the patch, weighted by xPointColumnWeight, and on an anchored
+			 * patch the cut's own, Lambda moving with x_X, which is the
+			 * residual's derivative and carries the borders' edge weights
+			 * alone (SourceIntegrator::xPointAnchorColumns()). On an element
+			 * the fill did not reach the source is F_out and moves with
+			 * nothing.
+			 */
+			bool const anchoredColumns = xPointSplitValue.anchored && cutPlasmaEdgeChoice.edgeWeight != 0.0
+			                             && cutPlasmaEdgeChoice.borderEdgeWeight != 0.0;
 			xColumnsLive = xPointIsUnknown && xPointSplitValue.element >= 0 && sourceIntegrator != nullptr
-			               && sourceIntegrator->cutRuleApplies() && cutPlasmaEdgeChoice.xPointColumnWeight != 0.0;
+			               && sourceIntegrator->cutRuleApplies()
+			               && ( cutPlasmaEdgeChoice.xPointColumnWeight != 0.0 || anchoredColumns );
 			if ( xColumnsLive )
 			{
-				int const e = xPointSplitValue.element;
-				mfem::FiniteElement const &el = *potentialFes->GetFE( e );
-				mfem::IsoparametricTransformation map;
-				potentialFes->GetMesh()->GetElementTransformation( e, &map );
-				mfem::Array< int > dofs;
-				potentialFes->GetElementVDofs( e, dofs );
 				countedHostRead( unknown, __LINE__ );
-				mfem::Vector elfun( dofs.Size() );
-				for ( int j = 0; j < dofs.Size(); ++j )
-					elfun( j ) = unknown( blockOffsets[ 1 ] + dofs[ j ] );
 				if ( normalisedSource )
 					normalisedSource->setNormalisation( s, sB );
-				mfem::DenseMatrix local;
-				double current[ 2 ] = { 0.0, 0.0 };
-				double length = 0.0;
-				sourceIntegrator->xPointColumns( el, map, elfun, xPointSplitValue, local, current, length );
-				double const weight = sourceIntegrator->edgeWeight()*cutPlasmaEdgeChoice.borderEdgeWeight
-				                      *cutPlasmaEdgeChoice.xPointColumnWeight;
+				double const edgeWeight = sourceIntegrator->edgeWeight()*cutPlasmaEdgeChoice.borderEdgeWeight;
+				double const lineWeight = edgeWeight*cutPlasmaEdgeChoice.xPointColumnWeight;
 				for ( int c = 0; c < 2; ++c )
 				{
 					xColumns[ static_cast< std::size_t >( c ) ].SetSize( n );
 					xColumnsZ[ static_cast< std::size_t >( c ) ].SetSize( n );
 					xColumns[ static_cast< std::size_t >( c ) ] = 0.0;
 					countedHostReadWrite( xColumns[ static_cast< std::size_t >( c ) ], __LINE__ );
-					for ( int j = 0; j < dofs.Size(); ++j )
-						xColumns[ static_cast< std::size_t >( c ) ]( blockOffsets[ 1 ] + dofs[ j ] ) = weight*local( j, c );
-					xCurrent[ static_cast< std::size_t >( c ) ] = weight*current[ c ];
-					queue( xColumns[ static_cast< std::size_t >( c ) ], xColumnsZ[ static_cast< std::size_t >( c ) ] );
+					xCurrent[ static_cast< std::size_t >( c ) ] = 0.0;
 				}
+				std::vector< XPointSplit::PatchElement > patch = xPointSplitValue.patch;
+				if ( patch.empty() )
+					patch.push_back( { xPointSplitValue.element, xPointSplitValue.x, xPointSplitValue.y,
+					                   xPointSplitValue.normalX, xPointSplitValue.normalY } );
+				for ( XPointSplit::PatchElement const &entry : patch )
+				{
+					int const e = entry.element;
+					if ( !elementInPlasma( e ) )
+						continue;
+					mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+					mfem::IsoparametricTransformation map;
+					potentialFes->GetMesh()->GetElementTransformation( e, &map );
+					mfem::Array< int > dofs;
+					potentialFes->GetElementVDofs( e, dofs );
+					mfem::Vector elfun( dofs.Size() );
+					for ( int j = 0; j < dofs.Size(); ++j )
+						elfun( j ) = unknown( blockOffsets[ 1 ] + dofs[ j ] );
+					mfem::DenseMatrix local;
+					double current[ 2 ] = { 0.0, 0.0 };
+					if ( lineWeight != 0.0 )
+					{
+						XPointSplit line = xPointSplitValue;
+						line.element = e;
+						line.x = entry.x;
+						line.y = entry.y;
+						line.normalX = entry.normalX;
+						line.normalY = entry.normalY;
+						double length = 0.0;
+						sourceIntegrator->xPointColumns( el, map, elfun, line, local, current, length );
+						for ( int c = 0; c < 2; ++c )
+						{
+							for ( int j = 0; j < dofs.Size(); ++j )
+								xColumns[ static_cast< std::size_t >( c ) ]( blockOffsets[ 1 ] + dofs[ j ] ) +=
+									lineWeight*local( j, c );
+							xCurrent[ static_cast< std::size_t >( c ) ] += lineWeight*current[ c ];
+						}
+					}
+					if ( anchoredColumns )
+					{
+						CutQuadrature< mfem::real_t > rule;
+						if ( sourceIntegrator->cutElement( el, elfun, rule, e ) != CutClass::Cut )
+							continue;
+						sourceIntegrator->xPointAnchorColumns( el, map, elfun, rule, local, current );
+						for ( int c = 0; c < 2; ++c )
+						{
+							for ( int j = 0; j < dofs.Size(); ++j )
+								xColumns[ static_cast< std::size_t >( c ) ]( blockOffsets[ 1 ] + dofs[ j ] ) +=
+									edgeWeight*local( j, c );
+							xCurrent[ static_cast< std::size_t >( c ) ] += edgeWeight*current[ c ];
+						}
+					}
+				}
+				for ( int c = 0; c < 2; ++c )
+					queue( xColumns[ static_cast< std::size_t >( c ) ], xColumnsZ[ static_cast< std::size_t >( c ) ] );
 			}
 
 
