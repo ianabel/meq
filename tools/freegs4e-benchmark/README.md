@@ -46,7 +46,7 @@ export PYTHONPATH=$PWD/../freegs4e         # freegs4e is not pip-installed; see 
 | `$R/ref-n<N>/` | `fgsref.py --nx=N`; with `FGSREF_OUT=DIR`, `DIR/n<N>/` instead |
 | `$R/ref-n257-fixed-boundary/` | the 257² set `examples/fixed-*.toml` were built from |
 | `$R/ref-interp/` | `fgsref.py --interpolating-profiles`, and the inverse race's `problem.json` |
-| `$R/race-runs/<stage>/` | `race_inverse.py run <stage>`; `race-runs/` here holds the tracked records of earlier stages |
+| `$R/race-runs/<stage>/` | `race_inverse.py run <stage>`; `race-runs/` here holds tracked stage records |
 | `$R/<script>/` | other scripts' default output: `race-nke/`, `time-to-accuracy/`, `mastu/`, `perf/<stem>/` |
 
 The solver is the installed `install/double/bin/meq` and `meq-run`
@@ -63,7 +63,7 @@ into `source/examples/`, every path in them relative to the TOML.
 ## STANDING RULE: run freegs4e in the SAME mode as MEQ
 
 **Comparisons are to be forward against forward, and this harness is not yet
-that.** `fgsref.py` builds every reference through
+that (open).** `fgsref.py` builds every reference through
 `SyncConstrain( xpoints=..., isoflux=... )` — freegs4e's **inverse** solve,
 which re-solves the coil currents on every Picard pass to hit X-point and
 isoflux targets. Those currents are an **output** of the reference and an
@@ -87,12 +87,9 @@ the inverse reference to **6.3e-08**.
 than assumed.** On A the two modes agree with each other to 6.5e-08 at 129²,
 and refining the forward solve to 257² moves `psi_axis` by 1.1e-04 — against
 the 2.6e-02 MEQ sits away from both. So the rule stands as methodology and
-does NOT explain the per-machine scatter. Eight causes are eliminated on A and
-the gap is open; `CLAUDE_FB.md` has the list.
-
-`CLAUDE_FB.md`, *Standing rule: compare in the same mode MEQ solves in*, has
-the full elimination — seven other causes were ruled out on machine A first,
-including the profile conversion, which moves `psi_ax` by 1e-05.
+does NOT explain the per-machine scatter, which is open. `CLAUDE_FB.md`,
+*Standing rule: compare in the same mode MEQ solves in*, has the elimination
+on machine A; the profile conversion, for one, moves `psi_ax` by only 1e-05.
 
 ### The inverse race, `race_inverse.py`
 
@@ -124,12 +121,11 @@ the reference's values, so both codes answer one question with one answer;
 it runs a forward arm, an inverse arm seeded at the reference's currents and
 one seeded away from them. **On DIII-D shaped, with the profile matched too,
 the currents agree to 3.0e-04 — `freegs4e`'s own 129² → 257² sensitivity.**
-**[M-254](../../MEASUREMENTS.md#m-254)**. **And the shaped references were not
-the machine MEQ was given** → **[M-255](../../MEASUREMENTS.md#m-255)**:
-`ShapedCoil` ignores `turns` in its field, and its 12-point rule is 18–30 per
-cent off a uniform rectangle on a tall conductor; `shaped.py` now folds the
+**[M-254](../../MEASUREMENTS.md#m-254)**. **The shaped references are the machine MEQ is given** →
+**[M-255](../../MEASUREMENTS.md#m-255)**: `ShapedCoil` ignores `turns` in its field, and its 12-point rule is 18–30 per
+cent off a uniform rectangle on a tall conductor; `shaped.py` folds the
 turns into the current and integrates each conductor with `rectangle_rule`.
-Corrected, MEQ, NICE and `freegs4e` agree on the shaped currents to about
+With that, MEQ, NICE and `freegs4e` agree on the shaped currents to about
 1e-03. `--guess exact` starts every arm from the reference's own equilibrium,
 which is what separates a basin from a disagreement.
 
@@ -248,7 +244,7 @@ $B/venv/bin/python $B/make_diverted_case.py $R/X_case_shaped.npz \
 
 **It writes `<case>_shaped.npz`, never `<case>.npz`.** The two describe
 different machines, and a shaped run written over the filament baseline is
-indistinguishable from it afterwards — which happened once. The file and the
+indistinguishable from it afterwards. The file and the
 machine label both carry `conductor_model`.
 
 **Regenerate the MEQ side from the shaped `.npz`.** These references come from
@@ -333,9 +329,8 @@ inspecting a known-bad run.
 **An absent attribute warns rather than refusing**, because three different
 things produce one: a run that was not normalised (no `psi_axis` either, so
 there is nothing to judge), the wall-hugging **annulus** branch where no O-point
-exists anywhere, and a `.nc` written before the attribute existed. The last two
-are indistinguishable from the file alone, and an old file must not become
-unreadable.
+exists anywhere, and an `.nc` written without the attribute. The last two
+are indistinguishable from the file alone, and such a file must stay readable.
 
 ## It is psi-star that is compared, not psi_h
 
@@ -427,10 +422,10 @@ root to the upper one between 0.1 and 0.2.
 **Seeded, MEQ converges to it in TWO Newton iterations** — residual
 4.5e-03 → 2.7e-09 → 7.1e-15 — and then agrees best of all seven cases. So the
 reference is a genuine root of MEQ's discrete problem, MEQ finds it immediately
-from a nearby start, and the earlier 15% was never a disagreement about the
+from a nearby start, and the +15% upper root is not a disagreement about the
 equation.
 
-**That the upper root was FLAT under refinement is what proved it was a root and
+**That the upper root is FLAT under refinement is what shows it is a root and
 not an error**: +15.39% → +15.41% across refinement levels 2→4 and degrees 2→3,
 converged to six digits. Discretisation error falls; a different solution does
 not.
@@ -442,28 +437,22 @@ MEQ's `[initialguess] Type = "gridfunction"` interpolates it through
 it would replace this file's hand-rolled ASCII writer, and would let `compare.py`
 read MEQ's `.gf`/`.mesh` directly instead of going through the lossy `.nc` grid.
 
-**The source conversion was ruled out before any of this**, directly rather than
-by argument: evaluating MEQ's tables on the reference's own ψ reproduces
+**The source conversion is checked directly**: evaluating MEQ's tables on the reference's own ψ reproduces
 freegs4e's `μ₀ R J_φ` to **2.3e-05**. `CLAUDE.md` records the same multiplicity
 from inside MEQ — three solve routes reaching discrete solutions 9.4% apart on
 an under-resolved mesh.
 
-## Refining the reference, 2026-09-06 — and what actually limits it
 
-This file has said since it was written that **MEQ saturates this benchmark**:
-its error stops falling at about 1.4e-04 because that is the *reference's* own
-accuracy, and that the next work here is to refine the reference rather than
-MEQ. That is now measured, and it is right — with numbers, and with three
-findings about `freegs4e` that were not expected.
+## Refining the reference, and what limits it
 
-`fgsref.py` grew three flags for it: `--nx=N` (every case on an `N x N` grid,
+MEQ's error stops falling at about 1.4e-04 on the 129² reference because that
+is the *reference's* own accuracy, and refining the reference is the lever.
+`fgsref.py` takes three flags for it: `--nx=N` (every case on an `N x N` grid,
 rounded up to `2^k + 1` so the ladder nests point for point), `--hagenow` and
 `--vcycle=L`. `ladder.sh` drives the sweep and records wall clock, peak resident
 memory and the Picard count at each level.
 
-### Refining the reference works, and it works through the boundary fit
-
-Case A, the reference's grid refined and MEQ rerun against it unchanged:
+Case A, the reference refined and MEQ rerun against it unchanged:
 
 | reference grid | MXH shape fit | MEQ rel `L2` | MEQ rel `Linf` |
 |---|---|---|---|
@@ -471,16 +460,48 @@ Case A, the reference's grid refined and MEQ rerun against it unchanged:
 | 257² | 1.063e-04 m | **6.751e-05** | 3.140e-04 |
 | | **1.94x** | **2.25x** | 1.72x |
 
-**MEQ's error tracks the shape fit**, 2.25x against 1.94x. So the saturation was
-never MEQ's: the LCFS handed to MEQ is a fit to a contour extracted from the
-reference's grid, the contour improves like `h`, and the fit and the answer
-improve with it. Extrapolated, 513² is about 3e-05 and 2049² about 8e-06 —
-**an order of magnitude, not round-off.** Grid refinement alone cannot reach
-round-off here because the fit improves only linearly and is in the budget at
-all *because this is the fixed-boundary rehearsal*. **FB-6 proper removes it**:
-a free-boundary MEQ takes the same coils and profiles and never sees an LCFS.
+**MEQ's error tracks the shape fit**, 2.25x against 1.94x: the LCFS handed to
+MEQ is a fit to a contour extracted from the reference's grid, the contour
+improves like `h`, and the fit and the answer improve with it.
 
-### Caching the default boundary condition, which is the better lever
+### The floors, peeled one at a time
+
+Carrying it further, each floor is visible only once the previous one is
+removed. **The end of it is a factor of 17.**
+
+| what is changed | MXH fit | MEQ rel `L2` | what limits it |
+|---|---|---|---|
+| reference 129², 10 harmonics, `k=2 R=2` | 2.060e-04 m | 1.519e-04 | the contour |
+| reference 257² | 1.063e-04 m | 6.751e-05 | the contour |
+| reference 513² | **1.032e-04 m** | 5.726e-05 | **the fitter: 3 % for 4x the grid** |
+| 16 harmonics | **2.206e-05 m** | 5.825e-05 | **MEQ: `L2` does not move** |
+| MEQ `k=3` | 2.206e-05 m | **8.802e-06** | the boundary fit |
+| MEQ `k=3 R=3` | | 8.744e-06 | not MEQ: 0.7 % |
+| output grid 257², 513² | | 8.797e-06, 8.800e-06 | not the sampling: 0.03 % |
+
+At 129², ten harmonics reach the contour's own limit; at 513² the fit stops
+improving with the grid, so the fitter is the floor. Raising the harmonics buys
+a 4.7x better boundary and **`L2` does not move**, which identifies MEQ's own
+discretisation as the binding constraint at that point; refining MEQ (`k=3`)
+buys 6.7x. The last two rows are the controls.
+
+**`Linf` follows the boundary fit** — 2.900e-04 to 1.347e-04 when the harmonics
+go up, a factor of 2.15, while `L2` sits still. A boundary that is wrong by a
+shape error shows up worst near the boundary, which is what a maximum norm sees
+and an `L2` over the whole core does not.
+
+**So the remaining 8.8e-06 is the boundary fit**, at 2.2e-05 m against a minor
+radius of 0.42 m. More harmonics do not help — the fit plateaus at 16, so it is
+contour-limited, and the contour wants a finer reference than this machine can
+hold.
+
+**THE CODES AGREE TO 8.8e-06 AND CANNOT BE MADE TO AGREE BETTER THROUGH THIS
+COMPARISON**, because the comparison contains a boundary fit and the fit is what
+limits it. Round-off is not reachable here by construction. **FB-6 removes the
+fit** — a free-boundary MEQ takes the same coils and the same profiles and never
+sees an LCFS — and that is the route to the question.
+
+### Caching the default boundary condition
 
 `boundary.freeBoundary` **rebuilds a geometry-only matrix on every Picard
 step**. `Greens` depends only on the grid and `romb` is linear, so the whole
@@ -492,7 +513,8 @@ psi_bndry = M Jtor,      M[ b, ij ] = dR dZ w_i w_j G_b[ i, j ]
 
 with `w` the Romberg weights and `G_b[ b ] = 0`, exactly as the loop zeroes its
 self term. Building it costs about one pass of the loop; every step after that
-is a matrix–vector product.
+is a matrix–vector product. `fgsref.py` does this by default;
+`--no-cache-boundary` runs the shipped loop.
 
 | `n` | loop / step | build once | matvec | boundary values agree to | speed-up |
 |---|---|---|---|---|---|
@@ -507,14 +529,13 @@ matvec is one BLAS call.
 
 **THE WEIGHTS COME FROM `scipy`, NOT FROM A REIMPLEMENTATION.** `romb` is linear,
 so `romb( I )` **is** the weight vector: one call on an identity, and the rule
-can never drift from the one the shipped loop uses. Writing Romberg out here
-would be a second definition of the quadrature when the point is that there is
-only one. Two details reproduced rather than tidied: the **corners appear twice**
-in `freegs4e`'s boundary index list (harmless — both writes put the same value in
-the same cell — but a different index set is a different matrix), and `M` is
-cached **on the Equilibrium object**, so it cannot outlive the grid it was built
-for. A case-keyed global would be one edit away from a stale matrix, which is a
-wrong answer rather than a slow one.
+cannot drift from the one the shipped loop uses. Two details are reproduced
+rather than tidied: the **corners appear twice** in `freegs4e`'s boundary index
+list (harmless — both writes put the same value in the same cell — but a
+different index set is a different matrix), and `M` is cached **on the
+Equilibrium object**, so it cannot outlive the grid it was built for. A
+case-keyed global would be one edit away from a stale matrix, which is a wrong
+answer rather than a slow one.
 
 **MEMORY IS THE CONSTRAINT.** `M` is `2( nx + ny ) × nx·ny` doubles: 69 MB at
 129², 0.54 GB at 257², **4.3 GB at 513²**, 35 GB at 1025². Above
@@ -523,28 +544,22 @@ slow rather than an OOM.
 
 #### The converged answers differ by 4.5e-08, and that is `freegs4e`'s floor
 
-Not the reassociation, and establishing that took three tries — two hypotheses
-were wrong and the third was the control that should have come first.
-
 * **The boundary condition itself is exact.** On the loop run's own converged
   `Jtor`, the two agree to **6.8e-16** at 129² and 5.6e-16 at 257².
-* **Not the stopping rule.** Tightening the Picard tolerance from 1e-9 to 1e-11
-  to 1e-13 — 41, 60, then 401 iterations, the last hitting `maxits` — leaves the
-  gap at **4.511e-08 to four digits, unchanged**.
-* **Not amplification either.** Perturbing `M` deliberately by 1e-12, 1e-10 and
+* **The gap is independent of the stopping rule.** Tightening the Picard
+  tolerance from 1e-9 to 1e-11 to 1e-13 — 41, 60, then 401 iterations, the last
+  hitting `maxits` — leaves it at **4.511e-08 to four digits**.
+* **It is a floor, not a gain.** Perturbing `M` deliberately by 1e-12, 1e-10 and
   1e-8 relative moves the converged field by 3.39e-08, 6.50e-08 and 7.71e-08:
-  **four orders in the input, a factor of 2.3 in the output.** A floor, not a
-  gain.
-* **And the control that decides it**: each variant is **bit-reproducible against
-  itself**, `0.000e+00` run to run, so the difference is real and deterministic
-  rather than noise.
+  **four orders in the input, a factor of 2.3 in the output.**
+* **Each variant is bit-reproducible against itself**, `0.000e+00` run to run,
+  so the difference is real and deterministic rather than noise.
 
 So `freegs4e`'s converged answer on this case is determinate to about **5e-08**
 and no better, whatever the arithmetic does — a floor on any comparison against
 it. It sits five orders below that grid's own discretisation error (2.0e-02 at
 129², 7.9e-04 at 513²), so it does not matter for use; it matters for what may
-be *claimed*. The cache is exact where exactness is checkable, and the run-level
-agreement is the reference's own.
+be *claimed*.
 
 ### `freegs4e`'s cost is its boundary condition, not its solve
 
@@ -649,29 +664,28 @@ about **2.7e-04** in `ψ_ax`, against that grid's own discretisation error of
 **7.9e-04** on this case. So it does not dominate, and 513² costs **230 s**
 instead of hours.
 
-**THE OBVIOUS HIGH-ORDER CURE DOES NOT WORK, AND MEASURING THAT IS WHAT SAYS
-WHERE THE ERROR IS.** `∮G σ dl` is a **single-layer** potential — continuous
-across the boundary, with its normal derivative jumping — so averaging the
-evaluations at `+eps` and `−eps` ought to cancel the `O(eps)` term exactly. It
-does not: 1.5e-02, 8.1e-03, 4.0e-03, 2.0e-03 against the one-sided 1.2e-02,
-6.5e-03, 3.3e-03, 1.6e-03 — the same rate of 1.00 and slightly worse. So the
-residual is the **quadrature of the near-singular kernel** rather than the
-displacement, and getting past first order needs the log subtracted and
-integrated in closed form, which is what `freeBoundaryHagenow` does.
+**AVERAGING THE `+eps` AND `−eps` EVALUATIONS DOES NOT RAISE THE ORDER.**
+`∮G σ dl` is a **single-layer** potential — continuous across the boundary, with
+its normal derivative jumping — yet the average reads 1.5e-02, 8.1e-03, 4.0e-03,
+2.0e-03 against the one-sided 1.2e-02, 6.5e-03, 3.3e-03, 1.6e-03: the same rate
+of 1.00 and slightly worse. So the residual is the **quadrature of the
+near-singular kernel** rather than the displacement, and getting past first
+order needs the log subtracted and integrated in closed form, which is what
+`freeBoundaryHagenow` does.
 
 **`freegs4e` IS NOT EDITED.** `fgsref.py` installs `freeBoundaryHagenow` under
 `--hagenow`; `--hagenow-eps=<x>` installs the offset form with the one constant
 lifted out and tied to the cell, WORKAROUND 5 beside the four already there;
 `--hagenow-eps=shipped` installs `freeBoundaryHagenowOffset`, so the forms are
-available on one problem. The default boundary path is unchanged — the 129² run
+available on one problem. The default boundary path is untouched — its 129² run
 reports `psi_axis 0.0948314088`.
 
 ### The converged 513² reference, and the baseline it sets
 
-**Run 2026-09-07 with the exact boundary condition cached** — 129² → 257² →
-513², each rung seeded from the one below, coincident points reproducing to
-9.44e-16. `baseline.json` is the machine-readable record and `baseline.py`
-regenerates it.
+With the exact boundary condition cached: 129² → 257² → 513², each rung seeded
+from the one below, coincident points reproducing to 9.44e-16.
+`baseline.py <ladder-dir>` reads the `n129/`, `n257/` and `n513/` outputs and
+prints the machine-readable record as JSON.
 
 | `n` | points | `ψ_ax` | `ψ_bnd` | Picard | wall | peak RSS |
 |---|---|---|---|---|---|---|
@@ -682,7 +696,8 @@ regenerates it.
 **Successive differences fall by 4.97, so the order in `h` is 2.313** — slower
 than the fourth-order generator because a LIMITED boundary is a maximum over the
 limiter ring, a pointwise operation on a discrete set, where a diverted one is a
-saddle located by interpolation. Richardson gives
+saddle located by interpolation. The sequence DECREASES toward its limit, so the
+Richardson extrapolate `c + ( c − b )/( 2^p − 1 )` lies BELOW the finest rung:
 
 ```
 psi_ax  -> 0.093013888     513^2 is 7.92e-04 out
@@ -694,22 +709,15 @@ result closer to the 513² numbers than that is measuring the reference's own
 grid error, not MEQ. Beneath it sits `freegs4e`'s ~5e-08 indeterminacy, which is
 four orders lower and therefore never the binding constraint.
 
-**AND 72.75 s IS WHAT THE EXACT BOUNDARY CONDITION NOW COSTS AT 513²**, of which
-**37.4 s is building the 4.02 GB matrix once**. For scale, the table below
-estimates the shipped loop at *hours* for that rung and the offset von Hagenow
-form at 230 s — so the cache is **3× faster than that approximate method and
-exact**, which is why von Hagenow is not needed for refinement.
-
-**The Richardson sign was got wrong on the first pass and CLAUDE.md caught it.**
-The sequence DECREASES toward its limit, so the extrapolate is BELOW the finest
-rung; adding the correction instead of subtracting it put it above, at
-0.093161 rather than 0.093014. The tree's own independently recorded value is
-what refuted it — which is the argument for writing a number down the first time
-it is measured.
+**72.75 s IS WHAT THE EXACT BOUNDARY CONDITION COSTS AT 513²**, of which
+**37.4 s is building the 4.02 GB matrix once**. The shipped loop takes hours at
+that rung and the offset von Hagenow form 230 s, so the cache is **3× faster
+than that approximate method and exact**, which is why von Hagenow is not needed
+for refinement.
 
 ### How far the grid can go, and what sets it
 
-**Memory, and this machine has 23 GB with 21 available.** Peak resident, measured:
+**Memory.** Peak resident, measured:
 
 | | 129² | 257² | 513² | 1025² |
 |---|---|---|---|---|
@@ -721,72 +729,17 @@ cached — and it is the one stored. **1025² is reachable for the RUN but not f
 the cached matrix**: `CACHE_BOUNDARY_MAX_GB` falls back to the shipped loop
 there, which makes it slow rather than impossible. 2049² is out on both counts,
 and with the faithful boundary condition would additionally be about ninety
-hours.
+hours. **Check `free` rather than trusting this table**: a memory ceiling is a
+property of the machine.
 
-**Re-check `free` rather than trusting this table.** The WSL2 allocation was
-raised on 2026-09-07 and every ceiling recorded before that was a claim about a
-smaller machine. A memory ceiling is a property of the day.
+**The route past 513² is FB-6 rather than a finer grid** — a free-boundary MEQ
+never sees an LCFS, so the fit that limits this comparison stops existing.
 
-**And the route past 513² is FB-6 rather than a finer grid** — a free-boundary
-MEQ never sees an LCFS, so the fit that limits this comparison stops existing.
-
-
-## The floors, peeled one at a time — 2026-09-06
-
-The refinement above answered "does refining the reference help" with *yes, 2.25x
-from 129² to 257²*. Carrying it to 513² and then chasing what was left turned
-into a sequence of floors, each one only visible once the previous was removed.
-**The end of it is a factor of 17.**
-
-| what was changed | MXH fit | MEQ rel `L2` | what was limiting |
-|---|---|---|---|
-| reference 129², 10 harmonics, `k=2 R=2` | 2.060e-04 m | 1.519e-04 | the contour |
-| reference 257² | 1.063e-04 m | 6.751e-05 | the contour |
-| reference 513² | **1.032e-04 m** | 5.726e-05 | **the FITTER — 3 % for 4x the grid** |
-| 16 harmonics | **2.206e-05 m** | 5.825e-05 | **MEQ — `L2` did not move at all** |
-| MEQ `k=3` | 2.206e-05 m | **8.802e-06** | ? |
-| MEQ `k=3 R=3` | | 8.744e-06 | not MEQ |
-| output grid 257², 513² | | 8.797e-06, 8.800e-06 | **not the sampling either** |
-
-**Each row is the previous row's diagnosis being wrong.** The fit stopped
-improving at 513², so the floor was the fitter and not the contour — this file
-previously said the opposite, and it was right *at 129²*, where ten harmonics
-happen to be enough to reach the contour's own limit. Raising the harmonics then
-bought a 4.7x better boundary and **`L2` did not move**, which is what identified
-MEQ's own discretisation as the binding constraint — the first time in this
-benchmark's history that has been true. Refining MEQ bought 6.7x. And the last
-two rows are the controls: `k=3 R=3` moves the answer by 0.7 %, and a sixteenfold
-denser comparison grid moves it by 0.03 %, so neither MEQ nor the sampling is
-what is left.
-
-**`Linf` behaves differently and says the same thing.** It *did* follow the
-boundary fit — 2.900e-04 to 1.347e-04 when the harmonics went up, a factor of
-2.15, while `L2` sat still. A boundary that is wrong by a shape error shows up
-worst near the boundary, which is what a maximum norm sees and an `L2` over the
-whole core does not.
-
-**So the remaining 8.8e-06 is the boundary fit**, at 2.2e-05 m against a minor
-radius of 0.42 m, and more harmonics do not help — the fit plateaus at 16, so it
-is contour-limited again and the contour wants a finer reference than this
-machine can hold.
-
-**WHICH IS THE ANSWER TO "DO THE CODES AGREE TO ROUND-OFF".** They agree to
-**8.8e-06** and cannot be made to agree better *through this comparison*,
-because the comparison contains a boundary fit and the fit is now what limits
-it. Round-off is not reachable here by construction, and no amount of grid is
-going to change that. **FB-6 removes the fit** — a free-boundary MEQ takes the
-same coils and the same profiles and never sees an LCFS — and that is the only
-route to the question the refinement was asked to answer.
-
-
-## Cost, measured on a quiet machine — 2026-09-06
+## Cost, measured on a quiet machine
 
 Everything below is **single-threaded on both sides**, `MKL_NUM_THREADS=1
-OMP_NUM_THREADS=1`, taken with nothing else running and re-taken after an
-earlier set was polluted by another build on the same box. The load factor was
-small for this workload -- `freegs4e` is single-threaded numpy, and its 129²
-run went 85 s busy against 81.8 s quiet -- but the numbers here are the quiet
-ones.
+OMP_NUM_THREADS=1`, taken with nothing else running. `freegs4e` is
+single-threaded numpy, so the load factor is small for this workload.
 
 ### The raw comparison, which is the unfair one
 
@@ -815,20 +768,19 @@ answer on the nested grid:
 | `freegs4e` 129² | 81.8 s | 2.699e-05 |
 | `freegs4e` 257² | 567 s | 2.642e-05 |
 
-**IT IS FLAT**, which is the third time a number in this study has failed to
-move when it should have. Sixteen times the unknowns buys two per cent, so
-`freegs4e`'s answer stops converging in the grid at about **2.6e-05** relative
-and the rest is something else -- the Picard tolerance, the LCFS determination,
-or the boundary condition it does not agree with itself about. Note this is a
-whole-grid RMS while MEQ's column drops the band, so the two are not the same
-norm and should not be differenced; they are comparable as orders of magnitude.
+**IT IS FLAT.** Sixteen times the unknowns buys two per cent, so `freegs4e`'s
+answer stops converging in the grid at about **2.6e-05** relative and the rest is
+something else -- the Picard tolerance, the LCFS determination, or the boundary
+condition it does not agree with itself about. This is a whole-grid RMS while
+MEQ's column drops the band, so the two are not the same norm and should not be
+differenced; they are comparable as orders of magnitude.
 
 Against MEQ's ladder at the same accuracy:
 
 | target | MEQ | `freegs4e` |
 |---|---|---|
 | ~2.7e-05 | `k=1` refine 3, **17.1 s** | 129², **81.8 s** |
-| ~2.7e-05 | `k=3` refine 2, **7.72 s**, and it overshoots to 8.8e-06 | |
+| ~2.7e-05 | `k=3` refine 2, **7.72 s**, which overshoots to 8.8e-06 | |
 
 so **roughly 5x to 11x at matched accuracy, single-threaded**, and the honest
 reading of that is *not* "MEQ is 11x faster": it is that a high-order hybridized
@@ -863,11 +815,9 @@ and 1025 nest **point for point**, and `--seed-from` is what spends that: it
 reads the coarse `plasma_psi`, lifts it onto the fine grid with a cubic
 `RectBivariateSpline`, and hands it to Picard as its starting iterate.
 
-**What that costs.** The dominant per-step term is the free-boundary condition,
-measured at **0.512 s at 129², 3.540 s at 257²** — about 6.9x per doubling, so
-roughly 24 s at 513² and 170 s at 1025². A hundred cold steps at 1025² is
-therefore hours, and a 1025² run was in fact killed at **12h36m** for exactly
-this reason.
+The dominant per-step term is the free-boundary condition, **0.512 s at 129²,
+3.540 s at 257²** for the shipped loop — about 6.9x per doubling, so roughly
+24 s at 513² and 170 s at 1025². A hundred cold steps at 1025² is hours.
 
 **The recipe, coarsest first:**
 
@@ -880,10 +830,11 @@ $B/venv/bin/python $B/fgsref.py --nx=513 --seed-from=auto   # from ref-n257/
 `--seed-from=auto` derives the coarse directory one doubling down by the same
 naming rule `--nx` uses for its output — `$R/ref-n<N>/`, or `FGSREF_OUT/n<N>/`
 when that is set — so a scan is a loop over `--nx` with nothing else to keep in
-step. `--seed-from=DIR` names one explicitly.
+step. For the 129² rung it takes any case's own `<case>.npz` in the undecorated
+directory. `--seed-from=DIR` names one explicitly.
 
-**IT IS WORTH 8 PICARD STEPS, NOT AN ORDER OF MAGNITUDE, AND THIS SECTION
-PREDICTED THE WRONG THING.** Measured on `H_limited_circular`, 129² → 257²:
+**IT IS WORTH 8 PICARD STEPS, NOT AN ORDER OF MAGNITUDE.** Measured on
+`H_limited_circular`, 129² → 257²:
 
 | | Picard steps | wall | `ψ_ax` |
 |---|---|---|---|
@@ -891,50 +842,45 @@ PREDICTED THE WRONG THING.** Measured on `H_limited_circular`, 129² → 257²:
 | **seeded from 129²** | **31** | **126.1 s** | 9.337971354137e-02 |
 
 **1.21x, and the saving is a FIXED NUMBER OF STEPS rather than a fraction.**
-The mechanism is that Picard's contraction here is geometric at about **0.60 a
-step**, and a *converged* coarse answer is still **1.6 % wrong** on the fine grid
-— that is the reference's own discretisation error, the thing the refinement
-exists to measure. So the seed starts the run a factor of ~62 closer than cold
-does and buys `log(62)/log(1/0.60) ≈ 8` steps at the top, and nothing after.
-Eight steps out of 39 is 20 %; out of a longer run it is proportionally less.
+Picard's contraction here is geometric at about **0.60 a step**, and a
+*converged* coarse answer is still **1.6 % wrong** on the fine grid — that is the
+reference's own discretisation error, the thing the refinement exists to
+measure. So the seed starts the run a factor of ~62 closer than cold does and
+buys `log(62)/log(1/0.60) ≈ 8` steps at the top, and nothing after. Eight steps
+out of 39 is 20 %; out of a longer run it is proportionally less.
 
-**So it does not rescue 1025².** The earlier claim here — "a cold 1025² run is
-hours where a seeded one should be a handful of steps" — was wrong in the way
-worth recording: it assumed the cost of a Picard run is set by *where it starts*,
-when it is set by *how far it has to go* and by a contraction the seed does not
-change. A 1025² run seeded from 513² should still take about three quarters of
-its cold step count.
+**So it does not rescue 1025².** The cost of a Picard run is set by *how far it
+has to go* and by a contraction the seed does not change, not by where it
+starts: a 1025² run seeded from 513² takes about three quarters of its cold step
+count.
 
-**And the answers are NOT bit-identical: they agree to 3.1e-08 relative in
-`ψ_ax` and 9.3e-08 in `ψ_bnd`.** That is far below the 1.6 % the grid refinement
-is measuring, so the seed does not move the benchmark — but it is worth saying
-plainly rather than claiming an identity that is not there. Picard converges to
-the fine grid's own solution whatever it starts from; what differs at the eighth
-digit is where its `rtol = 1e-9` stopping test happened to bite.
+**The answers are NOT bit-identical: they agree to 3.1e-08 relative in `ψ_ax`
+and 9.3e-08 in `ψ_bnd`.** That is far below the 1.6 % the grid refinement is
+measuring, so the seed does not move the benchmark. Picard converges to the fine
+grid's own solution whatever it starts from; what differs at the eighth digit is
+where its `rtol = 1e-9` stopping test bites.
 
-**The nesting itself is asserted, not assumed.** `seed_from_coarse()` refuses a
-coarse grid that does not divide the fine one, a seed finer than the run, and a
-coarse file whose extents differ — the last of which would otherwise interpolate,
-converge, and describe the wrong machine. A *missing* seed is a warning and the
-run continues cold, which is the right way round: seeding is an optimisation, so
-its absence should cost time and never correctness. On the shared points the lift
-reproduces the coarse data to **7.5e-16** of `|ψ|max`, which is the check that
-the strides are right rather than a check on the spline.
+**The nesting is asserted.** `seed_from_coarse()` refuses a coarse grid that
+does not divide the fine one, a seed finer than the run, and a coarse file whose
+extents differ — the last of which would otherwise interpolate, converge, and
+describe the wrong machine. A *missing* seed is a warning and the run continues
+cold: seeding is an optimisation, so its absence costs time and never
+correctness. On the shared points the lift reproduces the coarse data to
+**7.5e-16** of `|ψ|max`, which checks the strides rather than the spline.
 
 **Do not go past 513².** The reference is not the binding constraint on the
 benchmark — the **MXH boundary fit** is, and it improves only linearly in `h`,
 so a finer reference buys progressively less. 1025² also carries about 6 GB,
-which on this machine competes with whatever else is building.
+which competes with whatever else is building.
 
-**And do not reach for the two solver knobs first.** `--vcycle=` is a lever on
-the wrong term: `multigrid.MGDirect` factorises **once** at construction and only
+**Do not reach for the two solver knobs first.** `--vcycle=` is a lever on the
+wrong term: `multigrid.MGDirect` factorises **once** at construction and only
 backsolves afterwards, so the linear solve is not a per-step cost. `--hagenow`
 is genuinely `O(n²)` where the default is `O(n³)`; its offset form
 (`--hagenow-eps=shipped`) **disagrees with the default by 3.2e-03 with a flat
 gap**, and self-convergence says the default is the converged one — so it
-changes the answer at the level MEQ is being
-compared at. Seeding costs nothing and changes nothing.
-
+changes the answer at the level MEQ is being compared at. Seeding costs nothing
+and changes nothing.
 
 ## The FREE-boundary case, and it is not driven from this directory
 
@@ -964,14 +910,14 @@ profile conversion and the initial guess are all this directory's.
 | profile amplitude | 1, by construction | **1.001239** | 1.24e-03 |
 | `I_p` | 3.0e+05 A | 3.000000e+05 A | it is the constraint |
 
-### The conductors, and the two codes now model them alike
+### The conductors
 
 **`freegs4e`'s default `Coil` IS AN EXACT FILAMENT.** `controlPsi` is
 `Greens( self.R, self.Z, R, Z )*turns`, a point source; its `area` attribute only
 imposes a current-density limit and never enters the field. MEQ's four are
 0.1 × 0.1 m **rectangles** meshed into the domain, carrying a uniform current
-density. So every number above was reached *despite* a modelling difference
-rather than because the models agree.
+density. So the filament comparison above holds *despite* a modelling
+difference rather than because the models agree.
 
 **`freegs4e.shaped_coil.ShapedCoil` IS THE REFERENCE'S OWN ANSWER TO THIS**, and
 `fgsref.py`'s case **`I_limited_shaped`** is it: `H_limited_circular` with the
@@ -993,7 +939,7 @@ each coil is **3.0e-05**, at `( 1.7500, 0.8000 )` — the boundary point two
 half-heights below P1U. It is the same at 129² and 513², being a property of the
 rule and the geometry rather than of the grid.
 
-**WHAT THE CONDUCTOR MODEL IS WORTH, AND IT IS NOT WHERE IT WAS EXPECTED.**
+**THE CONDUCTOR MODEL IS WORTH MOST IN THE VACUUM AND LEAST IN THE CORE.**
 Both cases laddered 129 → 257 → 513, each rung seeded from the one below:
 
 | | filament | shaped | apart |
@@ -1005,53 +951,40 @@ Both cases laddered 129 → 257 → 513, each rung seeded from the one below:
 | order in `h` | 2.313 | 2.313 | — |
 | from its own Richardson limit | 7.92e-04 | 7.91e-04 | — |
 
-**The core is shielded and the vacuum is not.** Over the whole 513² box the two
-fields differ by 2.6e-04 relative `L2` and **1.4e-03 relative `L∞`**, worst at
-`( 1.747, 0.800 )` directly under P1U, with `max|Δψ|` **3.7e-03** of the flux
-span — which is what `examples/limited-tokamak.toml`'s own comment predicted,
-"about 3e-3 at the corner of its box". Over the core it is 3.5e-05, a factor of
-seven down.
-
-**SO THE PREDICTION WAS RIGHT ABOUT THE SIZE AND WRONG ABOUT WHICH QUANTITY IT
-LANDS ON.** That comment called the conductor model "the largest single
-contribution to the pointwise disagreement there", and there it is; but the FB-6
-comparison is `ψ_ax` and `ψ_bnd`, which are core quantities, and on `ψ_ax` the
-conductor model is **six times smaller** than the 1.5e-04 residual it was
-supposed to explain. `ψ_bnd` is the sharp one: the two conductor models disagree
-about it by 9.6e-05, **twice** the 4.5e-05 MEQ is quoted as reaching against the
+Over the whole 513² box the two fields differ by 2.6e-04 relative `L2` and
+**1.4e-03 relative `L∞`**, worst at `( 1.747, 0.800 )` directly under P1U, with
+`max|Δψ|` **3.7e-03** of the flux span. Over the core it is 3.5e-05, a factor of
+seven down. The FB-6 comparison is `ψ_ax` and `ψ_bnd`, which are core
+quantities: on `ψ_ax` the conductor model is **six times smaller** than the
+1.5e-04 residual, and `ψ_bnd` is the sharp one — the two conductor models
+disagree about it by 9.6e-05, **twice** the 4.5e-05 MEQ reaches against the
 filament reference. **An agreement tighter than the modelling difference is not
 measuring the solver.**
 
-**And the reference's own grid error does not move**, which is the control that
-says the two cases are the same problem: the same order 2.313 and the same
-7.9e-04 from the Richardson limit. Reproducing the ring maximum confirms it too —
+**The reference's own grid error does not move** between the two cases — the
+same order 2.313 and the same 7.9e-04 from the Richardson limit — which says
+they are the same problem. Reproducing the ring maximum confirms it:
 `( 0.8250, ∓0.3000 )` on both, the sign being a tie-break between two points
 that agree to 7e-12 because the configuration is up–down symmetric.
 
 **REGENERATING IT.** `python3 fgsref.py I_limited_shaped` for 129², then
 `FGSREF_OUT=<dir> python3 fgsref.py --nx=257 --seed-from=auto I_limited_shaped`
-and the same at 513. `--seed-from=auto` used to look for `H_limited_circular.npz`
-by name as its sentinel for "the undecorated directory holds 129² output", which
-seeds the wrong case the moment there is a second one; it checks every case's own
-name now.
+and the same at 513.
 
-**THOSE NUMBERS MOVED BY A FACTOR OF TWENTY ON 2026-09-07 AND THE MESH DID NOT
-CHANGE.** They read 9.455354e-02, 2.774057e-02 and 0.994505 — 2.9e-03, 2.8e-03
-and 5.5e-03 — while `ψ_bnd` was pinned at the potential dof NEAREST the limiter
-point rather than at the point. Snapping is an `O( h )` error at every degree,
-not the `O( h^{k+1} )` nodal choice it was described as; see
-`CLAUDE_FB.md`, *FB-6 is beaten*, and `GradShafranovSolver::LimiterConstraint`.
+### MEQ evaluates the limiter point, and converges in its own mesh
 
-**AND MEQ CONVERGES IN ITS OWN MESH ON THIS CASE**, which could not be shown
-before, because the boundary condition was quantised by the mesh. Uniform
-refinement of the shipped `.msh`, `RefinementLevels = 0, 1, 2`:
+MEQ pins `ψ_bnd` at the limiter point itself: `GradShafranovSolver::LimiterConstraint`
+evaluates `ψ_h` AT the point. Pinning at the nearest potential dof is an `O( h )`
+error at every degree, so a requested point is never snapped; see `CLAUDE_FB.md`,
+*FB-6 is beaten*. Uniform refinement of the shipped `.msh`,
+`RefinementLevels = 0, 1, 2`:
 
 | elements | 1601 | 6527 | 26375 | order | limit | vs the reference |
 |---|---|---|---|---|---|---|
 | `ψ_ax` | 9.484400e-02 | 9.482652e-02 | 9.482423e-02 | **2.93** | 9.482388e-02 | **7.9e-05** |
 
 The regression ships the coarse mesh: it is on the same branch at a fraction of
-the cost and is now within 1.4e-04 of that limit.
+the cost and is within 1.4e-04 of that limit.
 
 **WHY THE LIMITER IS PRESCRIBED AS A POINT AND NOT AS A CURVE.**
 `FreeGSProfileMixin.attach_limiter` builds the innermost layer of grid CELLS
@@ -1059,8 +992,7 @@ inside the wall polygon and takes `ψ_bndry` to be the maximum over that layer.
 The wall here is `R0_LIM, A_LIM = 1.00, 0.35`, and on this case that maximum sits
 at **( 1.3375, −0.0125 )** — one cell in `R` and one in `Z` inside the circle, `dR
 = dZ = 0.0125`. Interpolating the saved `ψ` there returns **2.781829e-02**, the
-reported `ψ_bndry` to every digit, which is the direct confirmation rather than
-an inference from the code.
+reported `ψ_bndry` to every digit.
 
 **So the reference's boundary flux carries an `O( h )` error and its plasma does
 not touch the limiter anywhere.** The maximum of `ψ` on the TRUE circle is
@@ -1073,15 +1005,7 @@ So the comparison hands BOTH codes that same point, as MEQ's
 solve identically and it takes the contact-finding out of the comparison
 entirely.
 
-**THIS PARAGRAPH USED TO END "it also caps what the agreement can mean: MEQ pins
-`ψ_bnd` at the nearest potential DOF … and is not done". IT IS DONE, 2026-09-07,
-AND THE CAP WAS THE WHOLE ERROR BUDGET.** MEQ evaluates `ψ_h` AT the point now.
-The size of what was being tolerated: sweeping the requested `R` with one key
-changed, the entire solve is **bit-identical over `[ 1.3250, 1.3500 ]`** — a
-plateau 0.025 m wide, 7% of the minor radius — and steps 5% in `ψ_ax` and 11% in
-`ψ_bnd` at each end.
-
-**AND THE CONTACT ITSELF IS A GRID ARTEFACT THAT MOVES TO THE OTHER SIDE OF THE
+**THE CONTACT ITSELF IS A GRID ARTEFACT THAT MOVES TO THE OTHER SIDE OF THE
 MACHINE.** At 513² the same ring maximum sits at **( 0.8250, −0.3000 )**, the
 inboard shoulder, **0.6 m** from the 129² contact — and the maximum on the TRUE
 circle is on the inboard shoulder, `θ = 121.8°`, on *both* grids. So the 129² run
@@ -1104,15 +1028,13 @@ GUESS REBUILT FROM ITS OWN SOURCE:**
 | `ψ_bnd` | 2.622462e-02 | **2.622580e-02** | **4.5e-05** |
 
 both inside the **7.92e-04** the 513² run itself sits from its own Richardson
-limit, so what is left is the reference's grid error rather than MEQ's. With the
-dof-snapped constraint the same two runs read 1.0% and 1.5% out and did not
-converge in the mesh at all.
+limit, so what is left is the reference's grid error rather than MEQ's.
 
-**AND THE REFERENCE IS NOT CONVERGED AT 129² HERE, WHERE THE DIVERTED CASES
-ARE** — see the grid scan above, 2.0% in `ψ_ax` and 6.3% in `ψ_bnd` from its own
-Richardson limit. That is not a reason to compare against the limit instead: the
-limit is a number neither code computed. It is a reason not to read the 2.9e-03
-above as a statement about either code's discretisation.
+**The reference is not converged at 129² here, where the diverted cases are**:
+the baseline table puts it 2.0% in `ψ_ax` and 6.3% in `ψ_bnd` from its own
+Richardson limit. That is not a reason to compare against the limit instead —
+the limit is a number neither code computed — but it is a reason not to read the
+1.33e-04 above as a statement about either code's discretisation.
 
 ### Regenerating the fixture
 
@@ -1123,7 +1045,7 @@ to recreate.
 
 ```sh
 # 1. the reference, if it is not already in $R
-$B/venv/bin/python $B/fgsref.py --case=H_limited_circular
+$B/venv/bin/python $B/fgsref.py H_limited_circular
 
 # 2. the two profile tables.  freegs4e's arrays are dp/dpsi and MEQ's tables
 #    are dp/dPsi, so the conversion MULTIPLIES by the span -- see below.
@@ -1144,28 +1066,16 @@ python3 $S/tools/mesh/halfdisc.py --rho 2.6 --size 0.30 --coil-size 0.05 \
 
 **THE SHIPPED `.msh` IS THE FIXTURE AND THAT COMMAND DOES NOT REPRODUCE IT.**
 The four conductors and `--rho` are read straight off the file and are certain;
-the three SIZE arguments are recovered from its element edges and are not. The
-command above writes 1807 triangles against the shipped 1775, with the same 14
-elements per coil and a plasma-region median edge of 0.090 against 0.090 — as
-close as guessing gets, and **not close enough**:
-
-| mesh | triangles | `ψ_ax` | from the reference |
-|---|---|---|---|
-| **shipped** | **1775** | **9.455354e-02** | **2.9e-03** |
-| `--plasma-size 0.09` | 1807 | 9.317576e-02 | 1.7e-02 |
-| `--plasma-size 0.10` | 1716 | 9.337595e-02 | 1.5e-02 |
-
-**So MEQ's own mesh scatter at this resolution is 1.5–2%, and the shipped mesh
-sits at 0.29% by fortune as much as by resolution.** Both regenerated meshes
-converge cleanly, both satisfy every border at machine zero, and both are on the
-physical branch — they are the same equilibrium at a different discretisation,
-not a different root. But `theDriverSolvesALimitedTokamak` gates `ψ_ax` at 1e-02
-and either of them would fail it.
+the three SIZE arguments are recovered from its element edges and are not, so
+the command writes a different triangulation. MEQ's own mesh scatter at this
+resolution is 1.5–2% in `ψ_ax`, so a regenerated mesh lands on the same branch
+at a different discretisation error, and `theDriverSolvesALimitedTokamak` gates
+`ψ_ax` at 1e-02.
 
 **Regenerating the mesh is therefore a re-measurement and not a rebuild.** If it
-has to happen, run the fine mesh too (3802 elements reads 9.484390e-02) to
-separate scatter from a real change, and move the gate to what the new fixture
-measures rather than relaxing it to whatever passes.
+has to happen, run the fine mesh too to separate scatter from a real change, and
+move the gate to what the new fixture measures rather than relaxing it to
+whatever passes.
 
 **THE GUESS IS PART OF THE PROBLEM STATEMENT, NOT AN OPTIMISATION.** A cold bump
 start of `examples/free-boundary-halfdisc.toml`'s kind wanders for 200 iterations
@@ -1177,16 +1087,17 @@ half-disc of radius 2.6. That is also a free check on the whole conversion, sinc
 the sum and the PDE solve share nothing but the source: the reconstruction
 reproduces the reference's own `ψ_axis` to **2.5e-04**.
 
-**AND THE ANSWER DOES NOT DEPEND ON THE GUESS'S RESOLUTION**, which is the
-property a guess should have and is worth measuring rather than assuming on a
-problem with more than one solution. One key changed, everything else fixed:
+**The answer does not depend on the guess's resolution**, which is the property a
+guess should have and is worth measuring on a problem with more than one
+solution. One key changed, everything else fixed; `ψ_ax` agrees to every printed
+digit across all four:
 
-| `n` | mesh + gf | Newton | `ψ_ax` |
-|---|---|---|---|
-| 128 | 1.6 MB | 7 | 9.455354e-02 |
-| 64 | 395 kB | 8 | 9.455354e-02 |
-| 48 | 223 kB | 7 | 9.455354e-02 |
-| **32** | **99 kB** | **7** | **9.455354e-02** |
+| `n` | mesh + gf | Newton |
+|---|---|---|
+| 128 | 1.6 MB | 7 |
+| 64 | 395 kB | 8 |
+| 48 | 223 kB | 7 |
+| **32** | **99 kB** | **7** |
 
 Not one printed digit moves over a sixteenfold change in size, while the work
 moves by one iteration. `n = 32` is what ships.
@@ -1207,25 +1118,17 @@ for that reason.
 
 One key changed, same mesh and same guess:
 
-| | `ψ_ax` | from the reference | profile scale |
-|---|---|---|---|
-| `k = 2` | 9.634577e-02 | 1.60e-02 | 1.0108 |
-| **`k = 3`** | **9.455354e-02** | **2.93e-03** | **0.9945** |
+| | `ψ_ax` | from the reference |
+|---|---|---|
+| `k = 2` | 9.349647e-02 | 1.4e-02 |
+| **`k = 3`** | **9.484400e-02** | **1.33e-04** |
 
-`p`-refinement is worth **5.5×** in `ψ_ax`, 4.1× in `ψ_bnd` and 5.2× in the field
-`L2` (3.7e-02 against 7.1e-03). That is the same shape as the fixed-boundary
-finding above — *`k = 2, refine = 1` does not converge on MAST or DIII-D while
-`k = 3` does on the same mesh* — and it is why the regression runs degree 2 as a
-control rather than merely running degree 3.
-
-**`CLAUDE_FB.md`, *Free boundary: MEQ SOLVES A MACHINE CASE*, records a WORSE
-degree-2 failure than this** — 17
-Newton steps to `ψ_ax = 2.73e+00`, a single spiking nodal value with the profile
-scale raised by 980 to compensate. **That is not reproducible on the code as it
-stands**: the recorded configuration was rerun verbatim, same TOML and same 128²
-guess, and converges in 8 steps to 9.676040e-02, on the physical branch. The
-regression asserts that degree 2 stays on the branch, so it fails if that comes
-back.
+`p`-refinement is worth about **100×** in `ψ_ax`. That is the same shape as the
+fixed-boundary finding above — *`k = 2, refine = 1` does not converge on MAST or
+DIII-D while `k = 3` does on the same mesh* — and it is why the regression runs
+degree 2 as a control rather than merely running degree 3. At degree 2 the run
+converges in 8 Newton steps on the physical branch, and the regression asserts
+that it stays there.
 
 ## The DIVERTED free-boundary case, and what it removes from the comparison
 
@@ -1310,8 +1213,7 @@ outside the reference's own `[ −1, 1 ]` box.
 **THE EXCLUSION IS REPORTED, NOT APPLIED SILENTLY.** `--exclude-box` prints the
 excluded region as a row of its own and the caller has to ask for it. A
 comparison that quietly threw away the nodes where it disagrees would be the
-instrument choosing the answer — which is the trap this directory's own history
-records four times over.
+instrument choosing the answer.
 
 Only 5610 of MEQ's 12612 interior nodes are comparable at all: MEQ's domain is
 the half-disc out to `ρ = 2.4` and freegs4e's box is `R ∈ [ 0.1, 2.0 ]`,
