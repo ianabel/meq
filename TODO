@@ -82,25 +82,33 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
         passes the element polynomial's saddle (section 1.6's Delta ln Delta)
         the residual's second derivative is large, carrying [F], and the
         discrete root sits within Newton's step of it.
-    THE REMEDY FOR BOTH IS IN (M-453 to M-455): section 1.6's split on the
-    X-point element's vertex patch, and on each neighbour the cut from the
-    located X-point: the level set is the element's own polynomial less its
-    first-order Taylor part at x_X, plus psi_bnd, so its critical point is
-    x_X and its value there psi_bnd (CutPlasmaEdge::xPointPatchRings = 1,
+    THE REMEDY FOR BOTH IS IN (M-453 to M-456): section 1.6's split on the
+    X-point element's vertex patch, and on every element of it the cut from
+    the located X-point: the level set is the element's own polynomial less
+    its first-order Taylor part at x_X, plus psi_bnd, so its critical point
+    is x_X and its value there psi_bnd (CutPlasmaEdge::xPointPatchRings = 1,
     xPointAnchor), moving with x_X through XP-3's two columns and not with
-    psi_bnd. In the residual, one bordered Newton, exact, no width. The
-    Jacobian is the residual's derivative on every neighbour, 1e-10 to 1e-7
-    against a difference; the patch's area error falls at k+1 against the
-    exact cut (3.0 to 3.6 at k = 2, 4.1 to 4.8 at k = 3), so the orders
-    survive (M-453). A at 0.03 refines at 4.27, 4.23 and 12.9 in psi_ax,
-    psi_bnd and the scale, and at 0.02 at 5.61, 5.22, 6.14, 43026 elements
-    in 5 steps where the split alone stalls for 201 (M-454); the three
-    j >= 1 roots stand, each converging warm in 3 to 5 steps (M-455).
-    At 0.05, below A's fold, it does not converge under refinement, as
-    built neither (-1.06, -1.62, 0.20), and 43026 crawls 150 steps at
-    damping 5e-4 before converging (M-454): a defect, not gated. The
-    172583 tail at 0.03 stays: 201 steps between 1.1e-08 and 1.0e-07
-    (M-454), where M-452 found the X-point element's own saddle.
+    psi_bnd; integrated in polar coordinates about x_X, where it crosses
+    itself (SourceIntegrator::certifyPolar(), decided 2026-11-17: each fan
+    triangle from x_X in Duffy's coordinates, 46 to 110 thousand points an
+    element, M-456). In the residual, one bordered Newton, exact, no width.
+    The Jacobian is the residual's derivative on every element of the
+    patch, 1e-10 to 6e-7 against a difference; the patch's area error falls
+    at k+1 against the exact cut (3.0 to 3.8 at k = 2, 4.1 to 4.8 at
+    k = 3), so the orders survive (M-453). A at 0.03 refines at 4.27, 4.23
+    and 12.9 in psi_ax, psi_bnd and the scale, and at 0.02 at 5.61, 5.22,
+    6.14, 43026 elements in 5 steps where the split alone stalls for 201
+    (M-454); the three j >= 1 roots stand, each converging warm in 3 to 5
+    steps (M-455). The 172583 tail at 0.03 does not close: 201 steps, a
+    cycle between 2.5e-08 and 1.4e-07, and its residual is the X-point
+    element's (52071), whose plasma area moves from 0.242 to 0.291 of its
+    reference 0.5 over five steps while the residual falls from 7e-08 to
+    2.5e-08 (M-454). Open: why that element's cut moves so, and what
+    closes it.
+    At 0.05, below A's fold, the shipped mesh's stage does not converge in
+    201 steps from 0.04's answer, as built it does in 8, and as built the
+    refinement study there does not converge either (M-454, M-450): a
+    defect, not gated.
     DECIDED 2026-11-17, THE COLD START: landed with no start rule; psi_bnd
     starts at zero (Run.cpp, tokamaks). Under the patch the shipped mesh's
     cold j >= 1 solve from psi_bnd = 0 ends at the relocation cap, as built
@@ -109,19 +117,12 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     an x_X that is not one; the first steps move, and the path, which as
     built comes within 0.086 m of the 0.1 m cap, does not turn back. With
     psi_bnd at the guess's flux at the seed it reaches A in 16, and on 10701
-    A in 27, crawling 13 of them (M-455). So
+    B in 26, crawling 12 of them (M-455). So
     theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit and
     theDivertedMachineAtJZeroSolvesOnTheCutRule are red, and
     theDivertedMachineAtJZeroConvergesUnderRefinement stops at the same
     stage; CE-5's branch control for a cold diverted solve is what fixes
     them (the branch question above).
-    DECIDED 2026-11-17, THE X-POINT ELEMENT: a rule for a cut through a
-    known saddle, in polar coordinates about x_X. Cut from x_X with the
-    graded rule, Lambda crosses itself inside the element and the rule
-    refines that double zero to its depth cap -- 2 to 23 million points a
-    piece, std::bad_alloc at the shipped mesh's pedestal 0.05, 23 GB on
-    10701's cold solve (M-455) -- so until then the X-point element keeps
-    its own polynomial, graded.
   - CRAWLS BEYOND A's FOLD (M-443, M-450). From freegs4e's guess pedestal
     0.05 crawls far from every root, and 0.1 and 0.2 stop at the cap: A has
     no root past 0.053. B and C continue (B to 0.125, C to 0.12), but B from
