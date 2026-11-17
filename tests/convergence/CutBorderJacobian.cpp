@@ -32,6 +32,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -709,11 +710,24 @@ namespace
 	}
 }
 
+namespace
+{
+	/// Why the cold diverted solve on the cut rule fails, and what fixes it:
+	/// every case below that starts from it says so.
+	char const *const coldStartCause =
+		"the cold path from psi_bnd = 0 reaches the X-point relocation cap. The path as built already comes within "
+		"0.086 m of the 0.1 m cap; with the X-point's patch cut from the located X-point (M-455) it does not turn "
+		"back, its roots A, B and C standing. What fixes it is CE-5's branch control for a cold diverted solve "
+		"(TODO, FIRST), not this case's start, cap or tolerance";
+}
+
 /// THE DIVERTED MACHINE ON THE CUT RULE, THE X-POINT ELEMENT SPLIT
 /// (EDGE-NEWTON-PLAN.md section 1.6): it solves with the X-point in the
 /// border and no freeze, Newton read per component; and at the solved state
 /// the X-point element's edge integrals against a regular cut element's, and
 /// the graded rule's convergence in its levels (M-422 on a solved state).
+/// RED: from psi_bnd = 0 the cold solve ends at the relocation cap
+/// (coldStartCause, M-455).
 BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit )
 {
 	using Step = meq::GradShafranovSolver::BorderStep;
@@ -745,7 +759,8 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSp
 	printHistory( "x-point", component( run, &Step::xPoint ) );
 	printHistory( "exterior", component( run, &Step::exterior ) );
 	std::fflush( stdout );
-	BOOST_TEST_REQUIRE( run.converged, "the diverted machine on the cut rule: " << run.failure );
+	BOOST_TEST_REQUIRE( run.converged, "the diverted machine on the cut rule: " << run.failure << ". Here "
+	                    << coldStartCause );
 
 	// QUADRATIC IN EVERY COMPONENT, read on its best tail order: the orders
 	// of its last three rows above the round-off floor. In double only: in
@@ -996,6 +1011,456 @@ BOOST_AUTO_TEST_CASE( theXPointColumnsAreTheDerivativesInTheDividingLine )
 	}
 }
 
+namespace
+{
+	/// A saddle of psi near ( 1, 0 ), off every dyadic mesh's vertices, with psi = 0.3 there: the quadratic part in
+	/// a frame turned by 0.3, a > 0 along u and -b along v, and a cubic and a
+	/// quartic so that no P_2 or P_3 polynomial holds it exactly. psi > 0.3, the plasma's side of the
+	/// edge under labels ( 1, 0.3 ), is the two sectors about +-u: the core at
+	/// u > 0 and the private flux region at u < 0.
+	double const saddleR = 1.0123;
+	double const saddleZ = 0.0071;
+	double const saddleAngle = 0.3;
+	double saddle( double radius, double z )
+	{
+		double const dr = radius - saddleR;
+		double const dz = z - saddleZ;
+		double const u = std::cos( saddleAngle )*dr + std::sin( saddleAngle )*dz;
+		double const v = -std::sin( saddleAngle )*dr + std::cos( saddleAngle )*dz;
+		return 0.3 + 0.5*( 2.0*u*u - 3.0*v*v ) + 0.7*u*u*u - 0.4*u*v*v + 0.3*v*v*v + 0.9*u*u*v*v;
+	}
+
+	/// CutPlasmaEdge::xPointLevels's derived default on @a element:
+	/// k log2( 1/h ), h its diameter over the mesh's, rounded up.
+	int derivedLevels( mfem::Mesh &mesh, int element, int k )
+	{
+		mfem::Vector low, high;
+		mesh.GetBoundingBox( low, high );
+		double const span = std::hypot( high( 0 ) - low( 0 ), high( 1 ) - low( 1 ) );
+		mfem::Array< int > vertices;
+		mesh.GetElementVertices( element, vertices );
+		double size = 0.0;
+		for ( int i = 0; i < vertices.Size(); ++i )
+			for ( int j = 0; j < i; ++j )
+			{
+				mfem::real_t const *a = mesh.GetVertex( vertices[ i ] );
+				mfem::real_t const *b = mesh.GetVertex( vertices[ j ] );
+				size = std::max( size, std::hypot( static_cast< double >( a[ 0 ] - b[ 0 ] ),
+				                                   static_cast< double >( a[ 1 ] - b[ 1 ] ) ) );
+			}
+		return static_cast< int >( std::ceil( k*std::log2( span/size ) ) );
+	}
+
+	/// The X-point's split at the physical point ( @a xR, @a xZ ) in
+	/// @a element, its patch of @a rings, the line along v with its normal +u.
+	meq::XPointSplit splitAt( mfem::Mesh &mesh, mfem::Table const &vertexElements, int element, double xR, double xZ,
+	                          int rings, bool anchored, int levels )
+	{
+		mfem::IsoparametricTransformation map;
+		mesh.GetElementTransformation( element, &map );
+		mfem::InverseElementTransformation inverse( &map );
+		inverse.SetSolverType( mfem::InverseElementTransformation::Newton );
+		mfem::Vector physical( 2 );
+		physical( 0 ) = xR;
+		physical( 1 ) = xZ;
+		mfem::IntegrationPoint reference;
+		inverse.Transform( physical, reference );
+		meq::XPointSplit split;
+		split.patch = meq::xPointPatchOf( mesh, &vertexElements, element, reference.x, reference.y, xR, xZ,
+		                                  std::cos( saddleAngle ), std::sin( saddleAngle ), rings );
+		split.element = element;
+		split.x = split.patch.front().x;
+		split.y = split.patch.front().y;
+		split.normalX = split.patch.front().normalX;
+		split.normalY = split.patch.front().normalY;
+		split.levels = levels;
+		split.anchored = anchored;
+		return split;
+	}
+}
+
+/// EDGE-NEWTON-PLAN.md SECTION 1.6 ON THE X-POINT ELEMENT'S VERTEX PATCH,
+/// THE CUT FROM THE LOCATED X-POINT: ON EVERY NEIGHBOUR OF THE X-POINT
+/// ELEMENT THE JACOBIAN IS THE RESIDUAL'S DERIVATIVE
+/// (CutPlasmaEdge::xPointAnchor). On a
+/// saddle state at j = 0, x_X near the saddle and the patch about its
+/// element, each element's residual and delivered current are differenced
+/// against what Newton assembles: along the element's own dofs (J^Gamma, its
+/// shape less its Taylor part at x_X, and the current row's edge part);
+/// against psi_bnd, which moves no edge on the patch (the column's interior
+/// part alone); and against x_X (SourceIntegrator::xPointAnchorColumns() with
+/// the dividing line's own columns), at k = 2 and 3, one ring and, off the
+/// default, two. Also: x_X maps back to itself from each element's
+/// reference coordinates, and the x_X columns are not small (the control: a
+/// check that cannot see them would pass a zero).
+BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives )
+{
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the element difference runs in double only, as CE-1's assembled check does (M-425)\n" );
+		return;
+	}
+	struct Case
+	{
+		int k;
+		int rings;
+	};
+	for ( Case const c : { Case{ 2, 1 }, Case{ 3, 1 }, Case{ 2, 2 } } )
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
+		std::unique_ptr< mfem::Table > const vertexElements( mesh.GetVertexToElementTable() );
+		auto const source = makeSource( 0, 25.0 );
+		double const axis = 1.0;
+		double const boundary = 0.3;
+		source->setNormalisation( axis, boundary );
+		source->setCurrentScale( 1.0 );
+		mfem::L2_FECollection collection( c.k, 2, mfem::BasisType::GaussLobatto );
+		mfem::FiniteElementSpace space( &mesh, &collection );
+		mfem::GridFunction state( &space );
+		mfem::FunctionCoefficient field( []( mfem::Vector const &x ) { return saddle( x( 0 ), x( 1 ) ); } );
+		state.ProjectCoefficient( field );
+		meq::CutPlasmaEdge classifier;
+		classifier.enabled = true;
+		meq::SourceIntegrator integrator( *source );
+		integrator.setCutPlasmaEdge( &classifier );
+		integrator.buildCutTables( space );
+
+		// x_X off the saddle and off every vertex, as an iterate's is.
+		double const xR = saddleR + 0.013;
+		double const xZ = saddleZ - 0.007;
+		mfem::DenseMatrix points( 2, 1 );
+		points( 0, 0 ) = xR;
+		points( 1, 0 ) = xZ;
+		mfem::Array< int > found;
+		mfem::Array< mfem::IntegrationPoint > references;
+		BOOST_TEST_REQUIRE( mesh.FindPoints( points, found, references, false ) == 1 );
+		int const xElement = found[ 0 ];
+		int const levels = derivedLevels( mesh, xElement, c.k );
+		meq::XPointSplit split = splitAt( mesh, *vertexElements, xElement, xR, xZ, c.rings, true, levels );
+		integrator.setXPointSplit( &split );
+		std::printf( "  k = %d, %d ring%s: the patch of %zu elements about element %d\n", c.k, c.rings,
+		             c.rings == 1 ? "" : "s", split.patch.size(), xElement );
+
+		auto elementState = [ & ]( int e )
+		{
+			mfem::Array< int > dofs;
+			space.GetElementVDofs( e, dofs );
+			mfem::Vector elfun;
+			state.GetSubVector( dofs, elfun );
+			return elfun;
+		};
+		auto currentOf = [ & ]( mfem::FiniteElement const &el, mfem::ElementTransformation &tr, mfem::Vector const &elfun,
+		                        meq::CutQuadrature< mfem::real_t > const &rule )
+		{
+			double current = 0.0;
+			mfem::Vector point, shape( el.GetDof() );
+			for ( auto const &p : rule.inside )
+			{
+				mfem::IntegrationPoint ip;
+				ip.Set2( p.x, p.y );
+				tr.SetIntPoint( &ip );
+				tr.Transform( ip, point );
+				el.CalcShape( ip, shape );
+				current += p.weight*tr.Weight()*source->scaledFInsidePlasma( point( 0 ), point( 1 ), shape*elfun )
+				           /point( 0 );
+			}
+			return current;
+		};
+		std::function< double( double, double ) > const jump = [ & ]( double radius, double z )
+		{
+			return source->edgeJump( radius, z );
+		};
+		std::function< double( double, double, double ) > const jumpAt = [ & ]( double radius, double z, double psi )
+		{
+			return source->scaledFInsidePlasma( radius, z, psi );
+		};
+
+		int checked = 0;
+		for ( meq::XPointSplit::PatchElement const &entry : split.patch )
+		{
+			int const e = entry.element;
+			mfem::FiniteElement const &el = *space.GetFE( e );
+			int const dof = el.GetDof();
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::Vector const elfun = elementState( e );
+
+			// x_X from this element's reference coordinates.
+			mfem::IntegrationPoint at;
+			at.Set2( entry.x, entry.y );
+			mfem::Vector back;
+			tr.Transform( at, back );
+			BOOST_TEST( std::hypot( back( 0 ) - xR, back( 1 ) - xZ ) < 1.0e-12,
+			            "element " << e << ": x_X in its reference coordinates maps to ( " << back( 0 ) << ", "
+			            << back( 1 ) << " )" );
+
+			meq::CutQuadrature< mfem::real_t > rule;
+			BOOST_TEST_REQUIRE( ( integrator.cutElement( el, elfun, rule, e ) == meq::CutClass::Cut ),
+			                    "element " << e << " of the patch is not integrated on its split rule" );
+			// The X-point element keeps section 1.6's own treatment, its own
+			// polynomial graded towards x_X, which the cases above check.
+			if ( rule.surface.empty() || e == xElement )
+				continue;
+			++checked;
+			std::size_t const points = rule.inside.size() + rule.outside.size() + rule.surface.size();
+			auto pointsAt = [ & ]( mfem::Vector const &u )
+			{
+				meq::CutQuadrature< mfem::real_t > r;
+				integrator.cutElement( el, u, r, e );
+				return r.inside.size() + r.outside.size() + r.surface.size();
+			};
+			double const h = 1.0e-6;
+			mfem::Vector residual( dof ), plus( dof ), minus( dof );
+			integrator.AssembleElementVector( el, tr, elfun, residual );
+
+			// Along the element's dofs: J^Gamma and the interior, and the
+			// current row's edge part.
+			mfem::Vector direction( dof );
+			for ( int i = 0; i < dof; ++i )
+				direction( i ) = std::cos( 0.37*i + 0.2 )*( 1.0 - boundary );
+			mfem::Vector up( elfun ), down( elfun );
+			up.Add( h, direction );
+			down.Add( -h, direction );
+			BOOST_TEST( pointsAt( up ) == points, "element " << e << ": the rule changed within the step" );
+			BOOST_TEST( pointsAt( down ) == points, "element " << e << ": the rule changed within the step" );
+			integrator.AssembleElementVector( el, tr, up, plus );
+			integrator.AssembleElementVector( el, tr, down, minus );
+			mfem::Vector differenced( plus );
+			differenced -= minus;
+			differenced /= 2.0*h;
+			mfem::DenseMatrix gradient;
+			integrator.AssembleElementGrad( el, tr, elfun, gradient );
+			mfem::Vector assembled( dof );
+			gradient.Mult( direction, assembled );
+			mfem::Vector error( assembled );
+			error -= differenced;
+			double const fieldError = error.Norml2()/differenced.Norml2();
+
+			meq::CutQuadrature< mfem::real_t > ruleUp, ruleDown;
+			integrator.cutElement( el, up, ruleUp, e );
+			integrator.cutElement( el, down, ruleDown, e );
+			double const currentDifferenced = ( currentOf( el, tr, up, ruleUp ) - currentOf( el, tr, down, ruleDown ) )
+			                                  /( 2.0*h );
+			mfem::Vector currentRow( dof );
+			currentRow = 0.0;
+			double total = 0.0;
+			integrator.integrateCutBorder( el, tr, elfun, rule,
+				[ & ]( double radius, double z, double psi )
+				{
+					return source->scaledDFdPsiInsidePlasma( radius, z, psi );
+				}, &jump, currentRow, total, &jumpAt );
+			double const currentError = std::abs( ( currentRow*direction ) - currentDifferenced )
+			                            /std::abs( currentDifferenced );
+
+			// Against psi_bnd: the interior's normalisation alone.
+			source->setNormalisation( axis, boundary + h );
+			integrator.AssembleElementVector( el, tr, elfun, plus );
+			source->setNormalisation( axis, boundary - h );
+			integrator.AssembleElementVector( el, tr, elfun, minus );
+			source->setNormalisation( axis, boundary );
+			mfem::Vector boundaryDifferenced( plus );
+			boundaryDifferenced -= minus;
+			boundaryDifferenced /= 2.0*h;
+			mfem::Vector boundaryColumn( dof );
+			boundaryColumn = 0.0;
+			double boundaryTotal = 0.0;
+			integrator.integrateCutBorder( el, tr, elfun, rule,
+				[ & ]( double radius, double z, double psi )
+				{
+					double dFdAxis = 0.0;
+					double dFdBoundary = 0.0;
+					source->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+					return -dFdBoundary;
+				}, &jump, boundaryColumn, boundaryTotal );
+			mfem::Vector boundaryError( boundaryColumn );
+			boundaryError -= boundaryDifferenced;
+			double const boundaryColumnError = boundaryError.Norml2()/boundaryDifferenced.Norml2();
+
+			// Against x_X: the cut's own motion and the dividing line's.
+			mfem::DenseMatrix anchorColumns, lineColumns;
+			double anchorCurrent[ 2 ] = { 0.0, 0.0 };
+			double lineCurrent[ 2 ] = { 0.0, 0.0 };
+			double length = 0.0;
+			integrator.xPointAnchorColumns( el, tr, elfun, rule, anchorColumns, anchorCurrent );
+			meq::XPointSplit line = split;
+			line.element = e;
+			line.x = entry.x;
+			line.y = entry.y;
+			line.normalX = entry.normalX;
+			line.normalY = entry.normalY;
+			integrator.xPointColumns( el, tr, elfun, line, lineColumns, lineCurrent, length );
+			double worstX = 0.0, worstXCurrent = 0.0, smallestX = 1.0e300;
+			for ( int column = 0; column < 2; ++column )
+			{
+				double const dR = column == 0 ? h : 0.0;
+				double const dz = column == 1 ? h : 0.0;
+				meq::XPointSplit moved = splitAt( mesh, *vertexElements, xElement, xR + dR, xZ + dz, c.rings, true, levels );
+				integrator.setXPointSplit( &moved );
+				// The split's pieces follow the line, and R5's refinement of
+				// them with it: no point count is held fixed against x_X, the
+				// agreement below is the check.
+				integrator.AssembleElementVector( el, tr, elfun, plus );
+				meq::CutQuadrature< mfem::real_t > rulePlus;
+				integrator.cutElement( el, elfun, rulePlus, e );
+				double const currentPlus = currentOf( el, tr, elfun, rulePlus );
+				moved = splitAt( mesh, *vertexElements, xElement, xR - dR, xZ - dz, c.rings, true, levels );
+				integrator.setXPointSplit( &moved );
+				integrator.AssembleElementVector( el, tr, elfun, minus );
+				meq::CutQuadrature< mfem::real_t > ruleMinus;
+				integrator.cutElement( el, elfun, ruleMinus, e );
+				double const currentMinus = currentOf( el, tr, elfun, ruleMinus );
+				integrator.setXPointSplit( &split );
+				mfem::Vector xDifferenced( plus );
+				xDifferenced -= minus;
+				xDifferenced /= 2.0*h;
+				mfem::Vector xAssembled( dof );
+				for ( int i = 0; i < dof; ++i )
+					xAssembled( i ) = anchorColumns( i, column ) + lineColumns( i, column );
+				mfem::Vector xError( xAssembled );
+				xError -= xDifferenced;
+				worstX = std::max( worstX, xError.Norml2()/xDifferenced.Norml2() );
+				smallestX = std::min( smallestX, xDifferenced.Norml2()/residual.Norml2() );
+				double const xCurrentDifferenced = ( currentPlus - currentMinus )/( 2.0*h );
+				worstXCurrent = std::max( worstXCurrent,
+				                          std::abs( anchorCurrent[ column ] + lineCurrent[ column ] - xCurrentDifferenced )
+				                          /std::abs( xCurrentDifferenced ) );
+			}
+			std::printf( "    element %5d: %4zu surface points; along the dofs %.2e, the current row %.2e; against "
+			             "psi_bnd %.2e; against x_X %.2e, its current %.2e, the column %.2e of the residual\n", e,
+			             rule.surface.size(), fieldError, currentError, boundaryColumnError, worstX, worstXCurrent,
+			             smallestX );
+			std::fflush( stdout );
+			BOOST_TEST( fieldError < 1.0e-6, "k = " << c.k << ", element " << e << ": J^Gamma on the patch misses "
+			            "the residual's derivative along the dofs by " << fieldError );
+			BOOST_TEST( currentError < 1.0e-6, "k = " << c.k << ", element " << e << ": the current row's edge part "
+			            "on the patch misses its derivative by " << currentError );
+			BOOST_TEST( boundaryColumnError < 1.0e-6, "k = " << c.k << ", element " << e << ": psi_bnd's column on "
+			            "the patch misses the residual's derivative by " << boundaryColumnError
+			            << "; the patch's edge does not move with psi_bnd" );
+			BOOST_TEST( worstX < 1.0e-6, "k = " << c.k << ", element " << e << ": x_X's columns on the patch miss "
+			            "the residual's derivative by " << worstX );
+			BOOST_TEST( worstXCurrent < 1.0e-6, "k = " << c.k << ", element " << e << ": the current row against "
+			            "x_X misses its derivative by " << worstXCurrent );
+			BOOST_TEST( smallestX > 1.0e-4, "k = " << c.k << ", element " << e << ": the residual hardly moves with "
+			            "x_X, so the check cannot see the columns" );
+		}
+		BOOST_TEST( checked >= 3, "k = " << c.k << ": only " << checked << " elements of the patch are cut" );
+		integrator.setXPointSplit( nullptr );
+	}
+}
+
+/// THE CONSISTENCY OF CUTTING THE PATCH FROM THE LOCATED X-POINT (M-453):
+/// on the saddle state, the plasma's area in each element of the X-point
+/// element's patch, at x_X the saddle, against the exact one (the state is a
+/// quartic, so a P_4 space holds it and its own cut is exact), summed over
+/// the patch, on four dyadic meshes. With the neighbours cut from the
+/// located X-point (CutPlasmaEdge::xPointAnchor; the X-point element on its
+/// own psi_h, graded) the error falls at k+1, the element's own
+/// error over a |grad psi| that is O( h ) on the patch, times the patch's
+/// O( h ) extent: the same order as each element on its own psi_h with the
+/// split, and under the fixed-mesh target min( k+1, j+1.5 ) at j = 0 by a
+/// whole order and more, so it costs the orders nothing. Printed beside it:
+/// the X-point element split alone, its neighbours on their own psi_h,
+/// which counts their private side as plasma, an O( h^2 ) area.
+BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder )
+{
+	auto const source = makeSource( 0, 25.0 );
+	source->setNormalisation( 1.0, 0.3 );
+	source->setCurrentScale( 1.0 );
+	mfem::FunctionCoefficient field( []( mfem::Vector const &x ) { return saddle( x( 0 ), x( 1 ) ); } );
+	enum class Treatment { Anchored, OwnPolynomial, XPointElementAlone };
+	// The plasma's area in each element of @a patchOf's patch, under a
+	// treatment, on a space of degree @a k.
+	auto areas = [ & ]( mfem::Mesh &mesh, int k, Treatment treatment, meq::XPointSplit const &patchOf )
+	{
+		mfem::L2_FECollection collection( k, 2, mfem::BasisType::GaussLobatto );
+		mfem::FiniteElementSpace space( &mesh, &collection );
+		mfem::GridFunction state( &space );
+		state.ProjectCoefficient( field );
+		meq::CutPlasmaEdge classifier;
+		classifier.enabled = true;
+		meq::SourceIntegrator integrator( *source );
+		integrator.setCutPlasmaEdge( &classifier );
+		integrator.buildCutTables( space );
+		meq::XPointSplit split = patchOf;
+		split.levels = derivedLevels( mesh, split.element, k );
+		split.anchored = treatment == Treatment::Anchored;
+		if ( treatment == Treatment::XPointElementAlone )
+			split.patch.clear();
+		integrator.setXPointSplit( &split );
+		std::vector< double > out;
+		for ( meq::XPointSplit::PatchElement const &entry : patchOf.patch )
+		{
+			int const e = entry.element;
+			mfem::Array< int > dofs;
+			space.GetElementVDofs( e, dofs );
+			mfem::Vector elfun;
+			state.GetSubVector( dofs, elfun );
+			meq::CutQuadrature< mfem::real_t > rule;
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			double area = 0.0;
+			if ( integrator.cutElement( *space.GetFE( e ), elfun, rule, e ) == meq::CutClass::Cut )
+				for ( auto const &p : rule.inside )
+					area += p.weight;
+			else
+			{
+				// Wholly inside or outside on its own psi_h, read at the
+				// element's centroid.
+				mfem::IntegrationPoint centroid;
+				centroid.Set2( 1.0/3.0, 1.0/3.0 );
+				area = state.GetValue( e, centroid ) > 0.3 ? 0.5 : 0.0;
+			}
+			out.push_back( area*std::abs( tr.Weight() ) );
+		}
+		return out;
+	};
+	for ( int k : { 2, 3 } )
+	{
+		// k = 3 against P_4 still: the quartic term is what P_3 misses.
+		std::printf( "  k = %d: the patch's area error, summed over it\n      n  elements   from x_X       own psi_h     "
+		             "X element alone\n", k );
+		std::vector< double > anchored, own;
+		for ( int n : { 8, 16, 32, 64 } )
+		{
+			mfem::Mesh mesh = meq::tests::makeMesh( box, n );
+			std::unique_ptr< mfem::Table > const vertexElements( mesh.GetVertexToElementTable() );
+			// x_X the saddle, in the element holding it.
+			mfem::DenseMatrix points( 2, 1 );
+			points( 0, 0 ) = saddleR;
+			points( 1, 0 ) = saddleZ;
+			mfem::Array< int > found;
+			mfem::Array< mfem::IntegrationPoint > references;
+			BOOST_TEST_REQUIRE( mesh.FindPoints( points, found, references, false ) == 1 );
+			meq::XPointSplit const patchOf = splitAt( mesh, *vertexElements, found[ 0 ], saddleR, saddleZ, 1, false, 0 );
+			std::vector< double > const exact = areas( mesh, 4, Treatment::OwnPolynomial, patchOf );
+			double errors[ 3 ] = { 0.0, 0.0, 0.0 };
+			for ( Treatment t : { Treatment::Anchored, Treatment::OwnPolynomial, Treatment::XPointElementAlone } )
+			{
+				std::vector< double > const got = areas( mesh, k, t, patchOf );
+				for ( std::size_t i = 0; i < got.size(); ++i )
+					errors[ static_cast< int >( t ) ] += std::abs( got[ i ] - exact[ i ] );
+			}
+			anchored.push_back( errors[ 0 ] );
+			own.push_back( errors[ 1 ] );
+			std::printf( "    %3d %9zu   %.4e   %.4e   %.4e\n", n, patchOf.patch.size(), errors[ 0 ], errors[ 1 ],
+			             errors[ 2 ] );
+			std::fflush( stdout );
+		}
+		std::printf( "    orders, from x_X:" );
+		for ( std::size_t i = 1; i < anchored.size(); ++i )
+			std::printf( " %.2f", std::log2( anchored[ i - 1 ]/anchored[ i ] ) );
+		std::printf( "; own psi_h:" );
+		for ( std::size_t i = 1; i < own.size(); ++i )
+			std::printf( " %.2f", std::log2( own[ i - 1 ]/own[ i ] ) );
+		std::printf( "\n" );
+		std::fflush( stdout );
+		double const order = std::log2( anchored[ anchored.size() - 2 ]/anchored.back() );
+		BOOST_TEST( order > k + 1 - 0.3, "k = " << k << ": cut from the located X-point, the patch's area falls at "
+		            << order << ", short of k+1 = " << k + 1 << " less the pair slack" );
+	}
+}
+
 /// A DELIVERED INTEGRAL'S EDGE PART: d/du of int_{Omega_p} g( Psi )/R, the
 /// toroidal flux's integrand with G = g^2 = 4 + 3 Psi, so g( 0 ) = 2 is not
 /// zero at the edge -- the q-driven flux pin's row (meq::PsiIntegrand). Its
@@ -1194,7 +1659,8 @@ namespace
 /// current row. Its two largest perturbations move a ring element out of the
 /// fill for one step, so their e_1 is that element's jump and not Newton's
 /// order; below them e_1/e_0^2 wanders by 5x at 0.05 and 10x at 0.01, where
-/// this case is red (M-451).
+/// this case is red (M-451). RED: the continuation's first stage, the cold
+/// j >= 1 solve, ends at the relocation cap (coldStartCause, M-455).
 BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 {
 	if ( sizeof( mfem::real_t ) != sizeof( double ) )
@@ -1208,11 +1674,13 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 	JZeroContinuation &continuation = jZeroContinuation();
 	for ( JZeroStage const &stage : continuation.stages )
 	{
-		BOOST_TEST( stage.converged, "pedestal " << stage.pedestal << ": " << stage.failure );
+		BOOST_TEST( stage.converged, "pedestal " << stage.pedestal << ": " << stage.failure
+		            << ( stage.pedestal == 0.0 ? std::string( ". Here " ) + coldStartCause : std::string() ) );
 		BOOST_TEST( stage.longestCrawl == 0, "pedestal " << stage.pedestal << ": the solve crawled "
 		            << stage.longestCrawl << " steps" );
 	}
-	BOOST_TEST_REQUIRE( continuation.last != nullptr, "the continuation did not reach its last stage" );
+	BOOST_TEST_REQUIRE( continuation.last != nullptr, "the continuation did not reach its last stage; its first, the "
+	                    "cold j >= 1 solve, fails where " << coldStartCause );
 	meqtest::Machine &m = *continuation.last;
 
 	// One step from the root moved by eps; back to the root between
@@ -1283,7 +1751,9 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 /// two-tier rule's pair slack. RED: they do not fall (M-443), where the
 /// same study at j >= 1 falls by 145 to 198; 0.05 is 0.002 to 0.004 below a
 /// fold of this branch, and the other branch at 0.05 falls at order 3
-/// (M-450). TODO, FIRST.
+/// (M-450); and the continuation it starts from does not start, its cold
+/// j >= 1 stage ending at the relocation cap (coldStartCause, M-455).
+/// TODO, FIRST.
 BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 {
 	if ( sizeof( mfem::real_t ) != sizeof( double ) )
@@ -1292,7 +1762,8 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 		return;
 	}
 	JZeroContinuation &continuation = jZeroContinuation();
-	BOOST_TEST_REQUIRE( continuation.last != nullptr, "the continuation did not reach its last stage" );
+	BOOST_TEST_REQUIRE( continuation.last != nullptr, "the continuation did not reach its last stage; its first, the "
+	                    "cold j >= 1 solve, fails where " << coldStartCause );
 	struct Level
 	{
 		int elements = 0;
@@ -1597,4 +2068,3 @@ BOOST_AUTO_TEST_CASE( theDivertedMachinesBranchesOnTheCutRule, * boost::unit_tes
 		std::fflush( stdout );
 	}
 }
-

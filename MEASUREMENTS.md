@@ -21588,8 +21588,7 @@ measured from 10701 up.
 
 **THE X-POINT ELEMENT'S NEIGHBOURS CUT FROM THE LOCATED X-POINT: THE
 JACOBIAN IS THE RESIDUAL'S DERIVATIVE ON EVERY ONE OF THEM, AND THE PATCH'S
-CONSISTENCY ERROR FALLS AT `k+1`.** The treatment of `TODO` FIRST, implemented
-on branch `xpatch` and not committed (the decision it waits on is M-455's):
+CONSISTENCY ERROR FALLS AT `k+1`.** The treatment of `TODO` FIRST:
 the patch is the X-point element and every element sharing a vertex with it
 (`CutPlasmaEdge::xPointPatchRings` = 1); on every element of it the dividing
 line's split cuts off the private side, and on each neighbour

@@ -1052,6 +1052,34 @@ namespace meq
 		/// and every cut consumer's point values and gradients would read it;
 		/// refused until a measurement needs it.
 		std::optional< int > conductorInterpolantDegree;
+
+		/*
+		 * SECTION 1.6's TREATMENT ON THE X-POINT ELEMENT'S VERTEX PATCH (M-452,
+		 * M-453). Near the located X-point an
+		 * element's own polynomial puts its own near-saddle somewhere within
+		 * O( h ) of x_X, and its cut there is a corner sliver whose area goes as
+		 * v^2/|grad psi_h|^2 in a vertex value, or crosses the dividing line and
+		 * counts the private flux region as plasma. On the patch the cut and
+		 * the private side's split are taken from the located X-point, the
+		 * bordered unknown, instead.
+		 */
+		/// How many rings of elements about the X-point element take its
+		/// treatment: 1, the decision, is every element sharing a vertex with
+		/// it; 0 is the X-point element alone; each further ring is every
+		/// element sharing a vertex with the ring inside it.
+		int xPointPatchRings = 1;
+		/// The cut on the patch from the located X-point: on each element of
+		/// it but the X-point element, the level set is the element's own
+		/// polynomial less its first-order Taylor part at x_X, plus psi_bnd
+		/// -- a polynomial of the element's own degree whose critical point
+		/// is x_X and whose value there is psi_bnd, the X-point's two
+		/// defining properties. It moves with x_X and with the element's own
+		/// dofs, not with psi_bnd; its columns against x_X are assembled with
+		/// the borders' edge parts. The X-point element keeps its own
+		/// polynomial, graded: there Lambda would cross itself inside the
+		/// element (M-455). Needs k >= 2. false is the control: each element
+		/// of the patch cut on its own psi_h, with the dividing line's split.
+		bool xPointAnchor = true;
 	};
 
 	/**
@@ -1076,7 +1104,39 @@ namespace meq
 		double normalY = 0.0;
 		/// The graded rule's levels towards x_X (CutPlasmaEdge::xPointLevels).
 		int levels = 0;
+
+		/// One element of the X-point element's patch: x_X and the dividing
+		/// line's normal in ITS reference coordinates, the same physical
+		/// point and line as the X-point element's, x_X outside the reference
+		/// triangle but for the X-point element itself.
+		struct PatchElement
+		{
+			int element = -1;
+			double x = 0.0;
+			double y = 0.0;
+			double normalX = 0.0;
+			double normalY = 0.0;
+		};
+		/// The patch (CutPlasmaEdge::xPointPatchRings), the X-point element
+		/// first. Empty is the X-point element alone, from the fields above.
+		std::vector< PatchElement > patch;
+		/// CutPlasmaEdge::xPointAnchor: the patch cut from the located
+		/// X-point, not on each element's own psi_h.
+		bool anchored = false;
 	};
+
+	/**
+	 * THE X-POINT ELEMENT'S PATCH (CutPlasmaEdge::xPointPatchRings): the
+	 * X-point element @a xElement, holding x_X = ( @a xR, @a xZ ) at
+	 * ( @a xi, @a eta ) of its reference, first, then @a rings rings of
+	 * elements through shared vertices (@a vertexElements, the mesh's
+	 * vertex-to-element table; null only at zero rings), each with x_X and the
+	 * dividing line's normal, the physical ( @a normalR, @a normalZ ) towards
+	 * the core, in its own reference coordinates.
+	 */
+	std::vector< XPointSplit::PatchElement > xPointPatchOf( mfem::Mesh &mesh, mfem::Table const *vertexElements,
+	                                                        int xElement, double xi, double eta, double xR, double xZ,
+	                                                        double normalR, double normalZ, int rings );
 
 	/**
 	 * meq::CutRule's construction for an element of degree @a degree under
@@ -1314,11 +1374,24 @@ namespace meq
 			 * Each sum is compensated, as the residual's are. @a rule is
 			 * cutElement()'s.
 			 */
+			/*
+			 * ON THE X-POINT'S PATCH (CutPlasmaEdge::xPointAnchor) the edge
+			 * does not move with psi_bnd, so the edge part of @a total, and
+			 * of @a local where phi_i is a test function under a psi_bnd
+			 * motion, is zero there. Where local( i ) is the derivative along
+			 * the i-th dof, @a edgeAlongDofs gives the integrand's jump at a
+			 * surface point's own flux, ( R, z, psi ), which is not psi_bnd
+			 * on the patch, and the edge moves with phi_i less its
+			 * first-order Taylor part at x_X. Null there is the test-function
+			 * reading.
+			 */
 			void integrateCutBorder( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
 			                         mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
 			                         std::function< double( double, double, double ) > const &inside,
 			                         std::function< double( double, double ) > const *edge,
-			                         mfem::Vector &local, double &total ) const;
+			                         mfem::Vector &local, double &total,
+			                         std::function< double( double, double, double ) > const *edgeAlongDofs
+			                         = nullptr ) const;
 
 			/// theta_Gamma in force: CutPlasmaEdge::edgeWeight times the
 			/// step's LinearisationChoice::edge, which J^Gamma and every border's
@@ -1354,6 +1427,26 @@ namespace meq
 			void xPointColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
 			                    mfem::Vector const &elfun, XPointSplit const &split, mfem::DenseMatrix &columns,
 			                    double current[ 2 ], double &length ) const;
+
+			/**
+			 * THE X-POINT'S TWO COLUMNS FROM THE PATCH'S CUT
+			 * (CutPlasmaEdge::xPointAnchor): on a neighbour of the X-point
+			 * element in its patch the level set is Lambda = psi_h - psi_h( x_X )
+			 * - grad psi_h( x_X ) . ( x - x_X ) + psi_bnd, so the edge moves
+			 * with x_X at s dLambda/dx_X/|grad Lambda|,
+			 * dLambda/dx_X = -H( x_X ) ( x - x_X ), H the element polynomial's
+			 * Hessian, and by Reynolds
+			 *
+			 *     d r_i/d x_X = - s int [F] phi_i dLambda/dx_X/( R |grad Lambda| ) ds,
+			 *     d I/d x_X   = + s int [F_p] dLambda/dx_X/( R |grad Lambda| ) ds,
+			 *
+			 * each jump at the surface point's own flux, on @a rule's surface
+			 * rule (cutElement()'s). Into @a columns ( dof x 2, R then z ) and
+			 * @a current, both set; zero off the anchored patch. Not weighted.
+			 */
+			void xPointAnchorColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                          mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                          mfem::DenseMatrix &columns, double current[ 2 ] ) const;
 
 			/// The largest |[F]| h/|grad psi_h| over the surface points of one
 			/// cut element of size @a size: StepRecord::edgeShare's term.
@@ -1455,15 +1548,50 @@ namespace meq
 			CutClass certify( mfem::FiniteElement const &el, mfem::Vector const &elfun,
 			                  CutQuadrature< mfem::real_t > *rule, int element = -1 ) const;
 
-			/// certify() on the X-point element: the core's side of the
-			/// dividing line, graded towards x_X, each sub-triangle cut as an
-			/// element is; the private side whole to the outside rule.
+			/// certify() on an element of the X-point's patch: the core's side
+			/// of the dividing line @a line, graded towards x_X, each
+			/// sub-triangle cut as an element is; the private side whole to
+			/// the outside rule. Always Cut, whatever the pieces read, so that
+			/// no element of the patch falls through to the pointwise gate.
 			CutClass certifySplit( mfem::FiniteElement const &el, mfem::Vector const &elfun,
 			                       CutRule< mfem::real_t > const &cutRule, double sign, double boundary,
+			                       XPointSplit::PatchElement const &line,
 			                       CutQuadrature< mfem::real_t > &rule ) const;
 
 			/// setXPointSplit(). Borrowed; null is none.
 			XPointSplit const *xPointSplit = nullptr;
+
+			/// The patch's entry for mesh element @a element, or null: the
+			/// split's patch, or the X-point element alone where it is empty.
+			XPointSplit::PatchElement const *patchEntry( int element ) const;
+
+			/// The anchored cut on one element of the patch: x_X in its
+			/// reference coordinates, the shapes and their reference gradients
+			/// there, and the level-set field's reference Hessian there.
+			struct PatchAnchor
+			{
+				double x = 0.0;
+				double y = 0.0;
+				mfem::Vector shape;
+				mfem::DenseMatrix dshape;
+				double hessian[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+			};
+
+			/**
+			 * THE LEVEL SET THE PATCH IS CUT ON, where @a element is on an
+			 * anchored patch: @a field, levelSetField()'s, less its
+			 * first-order Taylor part at x_X, plus psi_bnd, written into
+			 * @a geometry in the element's own (nodal) basis, an affine
+			 * function being exact in it; with @a anchor, what the edge's
+			 * derivatives read. False, and nothing written, elsewhere.
+			 */
+			bool anchorPatch( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
+			                  mfem::Vector &geometry, PatchAnchor *anchor ) const;
+
+			/// The field the cut is read on: anchorPatch()'s on an anchored
+			/// patch, levelSetField()'s @a field elsewhere.
+			mfem::Vector const &geometryField( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
+			                                   mfem::Vector &scratch, PatchAnchor *anchor, bool &anchored ) const;
 
 			/// The cut source and its Jacobian on one element the certificate
 			/// calls cut; the residual when @a elvect, the gradient when
