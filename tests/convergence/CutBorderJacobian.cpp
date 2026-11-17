@@ -2078,3 +2078,56 @@ BOOST_AUTO_TEST_CASE( theDivertedMachinesBranchesOnTheCutRule, * boost::unit_tes
 		std::fflush( stdout );
 	}
 }
+
+/// THE BORDERED STEP MOVES THE FIELD ALONG x_X's COLUMNS: on the X-point's
+/// anchored patch x_X's columns are live, and the step that takes A from
+/// pedestal 0.04 to 0.05, 0.002 to 0.004 below its fold (M-450, M-457), is
+/// Newton's only if the field moves along their backsolved columns as along
+/// every other border's. Started from A as built at j >= 1 (the X-point
+/// element alone, on its own psi_h), since under the patch the cold j >= 1
+/// solve from psi_bnd = 0 ends at the relocation cap, which is CE-5's branch
+/// control and not this case's (M-455); continued on the patch in stages of
+/// 0.01. Asserted: every stage converges with no crawl. Without x_X's field
+/// direction the 0.05 stage does not converge in 201 steps (M-457).
+BOOST_AUTO_TEST_CASE( theBorderedStepMovesTheFieldAlongTheXPointsColumns )
+{
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the j = 0 diverted machine runs in double only (M-440)\n" );
+		return;
+	}
+	meq::CutPlasmaEdge asBuilt;
+	asBuilt.enabled = true;
+	asBuilt.xPointPatchRings = 0;
+	asBuilt.xPointAnchor = false;
+	auto previous = divertedMachine( 0, 0.0 );
+	previous->solver->setXPointBoundary( meqtest::referenceXPointR + 0.05, meqtest::referenceXPointZ + 0.05 );
+	previous->solver->setXPointRelocationCap( 0.1 );
+	previous->solver->setCutPlasmaEdge( asBuilt );
+	std::string failure;
+	try
+	{
+		previous->solver->solve();
+	}
+	catch ( std::exception const &failed )
+	{
+		failure = failed.what();
+	}
+	BOOST_TEST_REQUIRE( failure.empty(), "A as built at j >= 1: " << failure );
+	printDivertedState( "A as built, j >= 1", *previous, failure );
+	for ( int stage = 1; stage <= jZeroStages; ++stage )
+	{
+		double const pedestal = jZeroPedestal*stage/jZeroStages;
+		auto m = divertedMachine( 0, pedestal );
+		failure = solveDivertedFrom( *m, *previous );
+		char label[ 64 ];
+		std::snprintf( label, sizeof label, "on the patch, pedestal %.3f", pedestal );
+		printDivertedState( label, *m, failure );
+		BOOST_TEST_REQUIRE( failure.empty(), "pedestal " << pedestal << " on the X-point's patch: " << failure
+		                    << ". A has a root there, 0.002 to 0.004 below its fold (M-457): the bordered step must "
+		                    "move the field along x_X's backsolved columns where they are live" );
+		BOOST_TEST( m->solver->longestCrawl() == 0, "pedestal " << pedestal << ": the solve crawled "
+		            << m->solver->longestCrawl() << " steps" );
+		previous = std::move( m );
+	}
+}
