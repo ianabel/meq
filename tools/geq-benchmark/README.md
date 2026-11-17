@@ -565,6 +565,38 @@ prefix, and the reference is always `install/double` on the host. geq has no dev
 machine's GPU is consumer silicon, with FP64 at 1/32 to 1/64 of FP32, so a
 double device time here says something about this card and not about devices.
 
+**mirrorgs**: `--mirrorgs` adds `../../mirrorgs`'s CUDA reimplementation of
+geq's Picard solve, `mirrorgs.solve_equilibrium`, a drop-in for geq's, as the
+arm `mirrorgs`. It is off by default and uses the same `--geq` grids, the same
+`--geq-rtol` ladder and the same thread environment as geq, interleaved with it.
+It runs the case's geq script by path, `mgs_<case>_n<N>_r<rtol>.py`, with four
+exact-once substitutions, each a failure if it does not match once: the import
+from `mirrorgs`, `solve_method="cuda"`, `fixed_omega=True` in the boundary dict
+(mirrorgs ignores geq's `omega_profile` key and with no `mach` or `voltage`
+cannot find the rotation; for an ω that is a pure function of ψ_n, keeping the
+initial ω table fixed is its equivalent), and `verbose=True`, which prints
+geq's `iter NNN: psi_relchange=...` lines for the harness to count. The error is
+measured as geq's, at the 65 × 65 nodes against MEQ's reference, and a failed
+run is a FAILED row (GF1 at 65² fails in geq and in mirrorgs). The harness
+refuses up front without a `python/mirrorgs/_mirrorgs*.so` under the sibling
+checkout; build it with cmake and `-DCMAKE_CUDA_ARCHITECTURES=<this GPU's>` and
+copy the `.so` into `python/mirrorgs/`. Provenance records mirrorgs's commit
+(`-dirty` if modified), the `.so` and the GPU's name.
+
+**mirrorgs's boundary is not geq's, so its error is flat in `N`.** mirrorgs
+always applies von Hagenow's boundary as freegs4e implements it, with its
+observation points displaced 1 cm outside the grid, fixed in metres. The case
+scripts' geq arm uses freegs4e's direct Green's-function `freeBoundary`.
+mirrorgs agrees with geq run under freegs4e's `freeBoundaryHagenow` to about
+1e-11, and converges to a different limit from geq's direct boundary: ψ_axis
+differs by 3.5e-6 Wb on skew and 1.5e-4 Wb (3.8%) on GF1, not shrinking with
+`N`. So its error against MEQ's reference stops falling, near 4e-6 on skew,
+where geq's keeps falling. That floor is the displacement `eps` of freegs4e's
+implementation, not von Hagenow's method. `race.md` carries the note under the
+mirrorgs rows, and mirrorgs is in neither the matched-unknowns nor the
+time-to-accuracy table, which compare geq with MEQ. The GPU is consumer
+silicon, so its time is evidence about this card.
+
 It takes about an hour, most of it geq's 513² solves. The results go to
 `runs/geq-benchmark/race/<stamp>-<case>/race.md` and `race.json`, under the
 project directory. M-276 (device) raced `reference/rotating/`'s problem with a

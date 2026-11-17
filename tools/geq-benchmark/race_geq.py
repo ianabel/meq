@@ -80,6 +80,18 @@ which exists only for a build configured with -DMEQ_PYTHON=ON; a build without
 it, or `--meq-device cuda`, is refused.  Rows record the front end, and the
 provenance the module's path, version and build_info.
 
+THE mirrorgs ARM is `--mirrorgs`, off by default: ../../../mirrorgs's CUDA
+reimplementation of geq's Picard solve, `mirrorgs.solve_equilibrium`, a drop-in
+for geq's.  It runs the case's geq script, by path, with four exact-once
+substitutions (the import, `solve_method="cuda"`, `fixed_omega=True` in the
+boundary dict and `verbose=True` on the solve), on the same grids, tolerances and
+threads as geq, interleaved with it.  ITS BOUNDARY IS NOT geq's: mirrorgs always
+applies von Hagenow's boundary as freegs4e implements it, and the geq arm uses
+freegs4e's direct Green's-function `freeBoundary`, so the two converge to
+different limits and mirrorgs's error against MEQ's reference is flat in N
+(BOUNDARY_NOTE).  It needs the extension built for this GPU and is refused
+without it.
+
 MEQ is the INSTALLED binary, install/<name>/bin/meq (tools/meqpaths.py), or its
 module in the same install, and results go to runs/geq-benchmark/race/<stamp>-<case>/, outside the source tree.
 """
@@ -88,6 +100,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -100,6 +113,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import meqpaths                                                 # noqa: E402
 
 GEQ_SRC = meqpaths.sibling("geq", "src")
+MIRRORGS_PY = meqpaths.sibling("mirrorgs", "python")
 VENV = meqpaths.source("tools", "freegs4e-benchmark", "venv", "bin", "python")
 sys.path.insert(0, meqpaths.source("tools", "freegs4e-benchmark"))
 from cores import physical_cores                                # noqa: E402
@@ -118,24 +132,69 @@ COARSE = 65
 GRID = dict(rmin=0.05, rmax=0.63, zmin=-1.5, zmax=1.5)
 TARGETS = (1e-4, 1e-5, 1e-6, 1e-7)
 
+#: The arms that run a geq user's script: geq itself and mirrorgs's drop-in.
+GEQ_ARMS = ("geq", "mirrorgs")
+
+#: What distinguishes the mirrorgs arm's answer, printed under its rows.
+BOUNDARY_NOTE = (
+    "mirrorgs's boundary is von Hagenow's as freegs4e implements it (observation "
+    "points displaced 1 cm outside the grid, fixed in metres), always; the geq "
+    "arm's script uses freegs4e's direct Green's-function freeBoundary. mirrorgs "
+    "agrees with geq run under freeBoundaryHagenow to ~1e-11 and converges to a "
+    "different limit from geq's direct boundary (psi_axis 3.5e-6 Wb apart on skew "
+    "and 1.5e-4 Wb, 3.8%, on GF1, not shrinking with N), so its error against "
+    "MEQ's reference is flat in N. The gap is freegs4e's observation-point "
+    "displacement eps, not von Hagenow's method.")
+
+
+def mirrorgs_extension():
+    """The built extension, or None: python/mirrorgs/_mirrorgs*.so, whatever the
+    python version it was built for."""
+    hits = sorted(glob.glob(os.path.join(MIRRORGS_PY, "mirrorgs", "_mirrorgs*.so")))
+    return hits[0] if hits else None
+
 
 # ---------------------------------------------------------------------------
 # The geq arm: the case's script, run by path
 # ---------------------------------------------------------------------------
 
-def geq_script(case, directory, n, rtol, output):
+#: What the mirrorgs arm changes in the case's geq script, each exactly once.
+#: mirrorgs ignores geq's `omega_profile` key of the boundary dict, and with no
+#: mach or voltage it cannot find the rotation ( "Can't find a phi0 guess" ); for
+#: an omega given as a pure function of psi_n, keeping the initial omega table
+#: fixed, `fixed_omega=True`, is mirrorgs's equivalent.  `verbose=True` makes it
+#: print geq's `iter NNN: psi_relchange=...` lines, which run_geq() counts.
+MIRRORGS_SUBSTITUTIONS = (
+    ("from geq.solver import solve_equilibrium",
+     "from mirrorgs import solve_equilibrium"),
+    ('solve_method="picard",', 'solve_method="cuda",'),
+    ("mach=None, voltage=None, omega_profile=omega_profile)",
+     "mach=None, voltage=None, omega_profile=omega_profile,\n"
+     "                 # mirrorgs ignores omega_profile and, with no mach or voltage,\n"
+     "                 # cannot find the rotation; for an omega that is a pure function\n"
+     "                 # of psi_n, keeping the initial omega table fixed is its equivalent\n"
+     "                 fixed_omega=True)"),
+    ("psi_bndry=psi_bndry, bndry=bndry)", "psi_bndry=psi_bndry, bndry=bndry,\n"
+     "                      verbose=True)"),
+)
+
+
+def geq_script(case, directory, n, rtol, output, solver="geq"):
     """The case's geq script with its grid, its Picard tolerance and its output
-    changed, and nothing else.  Every substitution must match exactly once."""
+    changed, and nothing else; for `solver` mirrorgs also
+    MIRRORGS_SUBSTITUTIONS.  Every substitution must match exactly once."""
     source = os.path.join(shapes.CASES, case, f"geq_{case}.py")
     with open(source) as handle:
         text = handle.read()
     for old, new in (("\nN = 257\n", f"\nN = {n}\n"),
                      ("\nRTOL = 1.0e-10\n", f"\nRTOL = {rtol!r}\n"),
-                     (f'\nOUTPUT = "geq-{case}.npz"\n', f'\nOUTPUT = "{output}"\n')):
+                     (f'\nOUTPUT = "geq-{case}.npz"\n', f'\nOUTPUT = "{output}"\n'),
+                     *(MIRRORGS_SUBSTITUTIONS if solver == "mirrorgs" else ())):
         if text.count(old) != 1:
             raise SystemExit(f"{source}: '{old.strip()}' matched {text.count(old)} times")
         text = text.replace(old, new)
-    path = os.path.join(directory, f"geq_{case}_n{n}_r{rtol:g}.py")
+    stem = "mgs" if solver == "mirrorgs" else "geq"
+    path = os.path.join(directory, f"{stem}_{case}_n{n}_r{rtol:g}.py")
     with open(path, "w") as handle:
         handle.write(text)
     return path
@@ -147,14 +206,17 @@ def thread_env(threads):
             "OPENBLAS_NUM_THREADS": t, "MPLBACKEND": "Agg"}
 
 
-def run_geq(case, directory, n, rtol, threads, tag):
-    """One geq solve, `python <script>` in `directory`: timed around the
-    process, and inside it by the script's own clock around solve_equilibrium."""
+def run_geq(case, directory, n, rtol, threads, tag, solver="geq"):
+    """One geq or mirrorgs solve, `python <script>` in `directory`: timed around
+    the process, and inside it by the script's own clock around
+    solve_equilibrium."""
     os.makedirs(directory, exist_ok=True)
     output = tag + ".npz"
-    script = geq_script(case, directory, n, rtol, output)
+    script = geq_script(case, directory, n, rtol, output, solver)
     env = thread_env(threads)
     env["PYTHONPATH"] = GEQ_SRC + os.pathsep + env.get("PYTHONPATH", "")
+    if solver == "mirrorgs":
+        env["PYTHONPATH"] = MIRRORGS_PY + os.pathsep + env["PYTHONPATH"]
     started = time.perf_counter()
     done = subprocess.run([VENV, script], capture_output=True, text=True, env=env,
                           cwd=directory)
@@ -383,7 +445,7 @@ def wait_for_idle(threshold, timeout):
     return False
 
 
-def provenance(ladder, fronts=("binary",)):
+def provenance(ladder, fronts=("binary",), mirrorgs=False):
     def sha(path):
         out = subprocess.run(["git", "-C", path, "rev-parse", "--short", "HEAD"],
                              capture_output=True, text=True)
@@ -417,8 +479,18 @@ def provenance(ladder, fronts=("binary",)):
             capture_output=True, text=True, env=env)
         return json.loads(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 \
             else "import failed: " + done.stderr[-300:]
+    def mirrorgs_provenance():
+        gpu = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+                             capture_output=True, text=True) if shutil.which("nvidia-smi") \
+            else None
+        names = gpu.stdout.strip().splitlines() if gpu and gpu.returncode == 0 else []
+        return dict(commit=sha(os.path.dirname(MIRRORGS_PY)),
+                    extension=mirrorgs_extension(),
+                    gpu=names[0] if names else "?",
+                    boundary=BOUNDARY_NOTE)
     lib = meqpaths.sibling("mfem", "install", "lib", "libmfem.a")
     return {**({"meq_python": python_module(ladder)} if "python" in fronts else {}),
+            **({"mirrorgs": mirrorgs_provenance()} if mirrorgs else {}),
             "meq_fronts": list(fronts),
             "meq": sha(meqpaths.SOURCE),
             "meq_version": version(REFERENCE_BUILD),
@@ -460,6 +532,12 @@ def main(argv=None):
                     help="MEQ's front end: binary ( the installed meq ), python ( a "
                          "fresh process running a script that imports meq ), or "
                          "binary,python for both as two interleaved arms")
+    ap.add_argument("--mirrorgs", action="store_true",
+                    help="add mirrorgs's CUDA Picard solve as an arm beside geq: the "
+                         "case's geq script with mirrorgs's solve_equilibrium, on "
+                         "the --geq grids and --geq-rtol ladder. Its boundary is "
+                         "von Hagenow's, not geq's direct one, so its error is flat "
+                         "in N. Needs python/mirrorgs/_mirrorgs*.so built for this GPU")
     ap.add_argument("--plasma-size", type=float, default=0.1,
                     help="[mesh.generate] PlasmaSize for MEQ's ladder, the element "
                          "size inside the plasma box; the shipped 0.1 by default. "
@@ -496,6 +574,12 @@ def main(argv=None):
                              "has no meq module (_meq*.so under lib/python*/"
                              "site-packages); it was built with -DMEQ_PYTHON=OFF")
 
+    if args.mirrorgs and mirrorgs_extension() is None:
+        raise SystemExit(f"--mirrorgs: no _mirrorgs*.so under "
+                         f"{os.path.join(MIRRORGS_PY, 'mirrorgs')}; build it with cmake "
+                         "-DCMAKE_CUDA_ARCHITECTURES=<this GPU's> and copy the .so "
+                         "into python/mirrorgs/")
+
     print(f"waiting for the load average to stay under {args.quiet} for 60 s ...",
           flush=True)
     if not wait_for_quiet(args.quiet, 60, 3600):
@@ -505,7 +589,7 @@ def main(argv=None):
     os.makedirs(out, exist_ok=True)
     threads = ([int(t) for t in args.threads.split(",")] if args.threads
                else sorted({1, physical_cores()}))
-    record = dict(case=case, provenance=provenance(args.meq_build, fronts), threads=threads,
+    record = dict(case=case, provenance=provenance(args.meq_build, fronts, args.mirrorgs), threads=threads,
                   runs=[])
     print(json.dumps(record["provenance"], indent=1), flush=True)
 
@@ -547,7 +631,8 @@ def main(argv=None):
             raise SystemExit(f"geq grid {n} does not contain the {COARSE} grid")
         for rtol in (float(x) for x in args.geq_rtol.split(",")):
             for t in threads:
-                entries.append(("geq", dict(n=n, rtol=rtol, threads=t)))
+                for solver in ("geq",) + (("mirrorgs",) if args.mirrorgs else ()):
+                    entries.append((solver, dict(n=n, rtol=rtol, threads=t)))
     meq_arm = ("meq" + (f"-{args.meq_device}" if args.meq_device else "")
                + ("-single" if os.path.dirname(os.path.dirname(
                    install_binary(args.meq_build, "meq"))).endswith("single") else ""))
@@ -564,8 +649,8 @@ def main(argv=None):
                                                plasma_size=args.plasma_size)))
     # INTERLEAVED: alternate the arms, cheap to expensive within each; two MEQ
     # fronts on one rung run back to back, then geq's next.
-    geq_list = [e for e in entries if e[0] == "geq"]
-    meq_list = [e for e in entries if e[0] != "geq"]
+    geq_list = [e for e in entries if e[0] in GEQ_ARMS]
+    meq_list = [e for e in entries if e[0] not in GEQ_ARMS]
     order = []
     while geq_list or meq_list:
         for _ in fronts:
@@ -583,10 +668,10 @@ def main(argv=None):
             if not wait_for_idle(args.idle, 600):
                 print("  (the machine never went idle; running anyway, and saying so)")
             load = busy_cores()
-            if arm == "geq":
-                tag = f"geq-{cfg['n']}-{cfg['rtol']:g}-t{cfg['threads']}-r{repeat}"
+            if arm in GEQ_ARMS:
+                tag = f"{arm}-{cfg['n']}-{cfg['rtol']:g}-t{cfg['threads']}-r{repeat}"
                 r = run_geq(case, os.path.join(out, tag), cfg["n"], cfg["rtol"],
-                            cfg["threads"], tag)
+                            cfg["threads"], tag, arm)
             else:
                 tag = (f"{arm}-ps{cfg['plasma_size']:g}-L{cfg['level']}-k{cfg['order']}"
                        f"-t{cfg['threads']}-r{repeat}")
@@ -595,16 +680,16 @@ def main(argv=None):
                             args.meq_build, args.meq_device,
                             "python" if arm.endswith("-py") else "binary")
             row = dict(arm=arm, repeat=repeat, load=load, **cfg)
-            if arm != "geq":
+            if arm not in GEQ_ARMS:
                 row["front"] = "python" if arm.endswith("-py") else "binary"
-            if r["ok"] and arm == "geq" and node_gap(r) > 1e-12:
+            if r["ok"] and arm in GEQ_ARMS and node_gap(r) > 1e-12:
                 raise SystemExit(f"geq's {cfg['n']}^2 nodes are not MEQ's grid:"
                                  f" {node_gap(r):.2e} m")
             if r["ok"]:
                 row.update(seconds=r["seconds"], solve=r["solve"],
                            iterations=r["iterations"], unknowns=r["unknowns"])
                 row["max"], row["rms"] = error(r["psi"], reference)
-                if arm != "geq":
+                if arm not in GEQ_ARMS:
                     row.update(elements=r["elements"], setup=r["setup"], output=r["output"])
                     if r["script_solve"] is not None:
                         row["script_solve"] = r["script_solve"]
@@ -617,7 +702,7 @@ def main(argv=None):
             record["runs"].append(row)
             with open(os.path.join(out, "race.json"), "w") as handle:
                 json.dump(record, handle, indent=1)
-            label = (f"geq {cfg['n']:4d}^2 rtol {cfg['rtol']:.0e}" if arm == "geq"
+            label = (f"{arm} {cfg['n']:4d}^2 rtol {cfg['rtol']:.0e}" if arm in GEQ_ARMS
                      else f"{arm} ps{cfg['plasma_size']:g} L{cfg['level']} k={cfg['order']}")
             print(f"  [{repeat}] {label:24s} t={cfg['threads']:2d}  "
                   + (f"{row['seconds']:8.2f} s ({'script ' if 'script_solve' in row else ''}"
@@ -634,7 +719,7 @@ def summarise(record, out):
     for row in record["runs"]:
         if "seconds" not in row:
             continue
-        key = ((row["arm"], row["n"], row["rtol"], row["threads"]) if row["arm"] == "geq"
+        key = ((row["arm"], row["n"], row["rtol"], row["threads"]) if row["arm"] in GEQ_ARMS
                else (row["arm"], row["level"], row["order"], row["threads"]))
         groups.setdefault(key, []).append(row)
     table = []
@@ -654,13 +739,16 @@ def summarise(record, out):
              "|---|---|---|---|---|---|---|---|---|---|"]
     for t in table:
         k = t["key"]
-        res = (f"{k[1]}^2, rtol {k[2]:.0e}" if t["arm"] == "geq"
+        res = (f"{k[1]}^2, rtol {k[2]:.0e}" if t["arm"] in GEQ_ARMS
                else f"ps {t['ps']:g}, L{k[1]}, k = {k[2]}")
         lines.append(f"| {t['arm']} | {res} | {t['threads']} | {t['takes']} | "
                      f"{t['seconds']:.2f} | {t['solve']:.2f} | "
                      + ("-" if t["script_solve"] is None else f"{t['script_solve']:.2f}")
                      + f" | {t['unknowns']} | "
                      f"{t['max']:.2e} | {t['rms']:.2e} |")
+    if any(t["arm"] == "mirrorgs" for t in table):
+        lines += ["", "mirrorgs: " + BOUNDARY_NOTE + " It is not entered in the matched "
+                  "or time-to-accuracy tables, which compare geq with MEQ."]
     # WHAT THE REFERENCE RESOLVES: its own error is not known on these cases,
     # so its nearest rungs are read against it.
     rungs = {(t["key"][1], t["key"][2]): t["max"] for t in table
@@ -676,7 +764,7 @@ def summarise(record, out):
                   "MEQ run whose faces x ( k + 1 ) is nearest its n^2", "",
                   "| geq | unknowns | s | max err | MEQ | unknowns | s | max err |",
                   "|---|---|---|---|---|---|---|---|"]
-        meqs = [t for t in table if t["arm"] != "geq" and t["threads"] == threads]
+        meqs = [t for t in table if t["arm"] not in GEQ_ARMS and t["threads"] == threads]
         for g in (t for t in table if t["arm"] == "geq" and t["threads"] == threads):
             if not meqs:
                 break
@@ -688,13 +776,13 @@ def summarise(record, out):
         if t is None:
             return "not reached", "-"
         k = t["key"]
-        res = (f"{k[1]}^2 rtol {k[2]:.0e}" if t["arm"] == "geq"
+        res = (f"{k[1]}^2 rtol {k[2]:.0e}" if t["arm"] in GEQ_ARMS
                else f"ps {t['ps']:g} L{k[1]} k={k[2]}")
         return res, f"{t['seconds']:.2f}"
 
     # ONE TABLE PER MEQ ARM AND THREAD COUNT, against geq at the same count.
     # A device arm runs at one host thread, and geq has no device path.
-    for arm in sorted({t["arm"] for t in table} - {"geq"}):
+    for arm in sorted({t["arm"] for t in table} - set(GEQ_ARMS)):
         for threads in sorted({t["threads"] for t in table if t["arm"] == arm}):
             lines += ["", f"## Time to accuracy, {arm} at {threads} thread(s) against "
                       f"geq at {threads}: the cheapest run reaching each max-error target",
