@@ -69,30 +69,38 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
         4.16 and 10.9 in psi_ax, psi_bnd and the scale, from 1.98, -0.10 and
         3.73; at 0.05 it moves no digit. Measured as a prototype outside the
         tree, from 10701 up: on the shipped mesh's cold j >= 1 solve it
-        reaches another root. DECISION: the region the split applies to --
-        the vertex patch as measured, or a rule that follows the dividing
-        line -- since it changes which plasma the residual integrates.
+        reaches another root. Decided with (b), below.
     (b) THE CURVATURE AT A SMALL |grad psi_h|. At 0.02 on 43026 the stall is
         element 22039, sharing one vertex with the X-point element: its cut
         is a corner sliver at that vertex, 3.5 mm from x_X on the core side,
         1e-07 from the edge, the polynomial's |grad psi_h| there 1.5e-05 in
         reference units, the sliver's area about 1e10 v^2 in the vertex's
         value v. The step's quadratic term is 0.2 to 4.5e5 times ||R_0||, and
-        a full step moves v by up to 2.8e-06. Freezing that element's rule
-        (outside, as 10701's answer leaves it) converges in 4 steps,
-        quadratically, psi_ax moving 2.6e-10. On 172583 at 0.03 the tail is
+        a full step moves v by up to 2.8e-06. As a diagnostic, freezing that
+        element's rule converges in 4 steps, quadratically, psi_ax moving
+        2.6e-10, so the element is the cause. On 172583 at 0.03 the tail is
         the X-point element's own polynomial saddle, 1.6e-08 from the edge
         at the full step, |grad psi_h| down to 6e-07. Nothing here is
         missing from the Jacobian: where the cut meets a vertex beside x_X
         at a small |grad psi_h| (the sliver's area ~ v^2/|grad psi_h|^2) or
         passes the element polynomial's saddle (section 1.6's Delta ln Delta)
         the residual's second derivative is large, carrying [F], and the
-        discrete root sits within Newton's step of it. DECISION: the
-        remedy. Candidates, none measured: Newton on the X-point patch's
-        element-local unknowns with the trace held (nonlinear elimination),
-        which leaves the discrete answer where it is; or a change to the
-        residual there, which CLAUDE_DECLINED.md declines in its smoothing
-        form at j = 0.
+        discrete root sits within Newton's step of it.
+    DECIDED 2026-11-16, (a) AND (b) TOGETHER: section 1.6's treatment
+    extends from the X-point element to its vertex patch. In every element
+    sharing a vertex with the X-point element, the cut and the private-side
+    split are taken from the located X-point (the bordered unknown whose
+    columns are already in the Jacobian), not from each element's own
+    polynomial and its own near-saddle. The remedy is in the residual and
+    stays inside the one bordered Newton: no inner or outer loop, no
+    elimination, no freeze (the plan's section 0). It is exact, with no
+    smoothing width, so it is not the declined smoothing. Open, to measure
+    before it lands: the consistency error of cutting the patch on the
+    located X-point rather than on psi_h, and so whether the orders hold
+    at 0.03 and 0.05; whether the 0.02 stall on 43026 and the 172583 tail
+    close; and why the shipped mesh's cold j >= 1 solve reaches another
+    root under the patch split, which must be explained, not avoided by
+    starting the split at 10701.
   - CRAWLS BEYOND A's FOLD (M-443, M-450). From freegs4e's guess pedestal
     0.05 crawls far from every root, and 0.1 and 0.2 stop at the cap: A has
     no root past 0.053. B and C continue (B to 0.125, C to 0.12), but B from
