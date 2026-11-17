@@ -9747,7 +9747,7 @@ nodes:
 Order 1.63, irregular — geq's mask is a staircase on its grid. Plasma flux
 8.72e-04, label span 5.975e-02.
 
-**The control, shipped von Hagenow at 257² minus direct**: max 8.06e-06,
+**The control, von Hagenow's 1 cm-offset form (`freeBoundaryHagenowOffset`) at 257² minus direct**: max 8.06e-06,
 `Δψ_axis` +7.73e-06, `Δψ_bndry` +6.15e-06 — 0.9% of the plasma's flux and 230×
 the direct floor above, from `boundary.py:213`'s fixed `eps = 1e-2` m.
 
@@ -9836,14 +9836,14 @@ labels: 5.7e-11 at the axis point and 7.8e-10 at the boundary point, at all
 three resolutions. MEQ's `ψ_h` against 513 reads 1.9e-06 max, which is why the
 comparison is made in `ψ*`.
 
-**The control**: MEQ against shipped Hagenow at 257² reads 8.055e-06 max and
-3.197e-06 rms — geq's own Hagenow-minus-direct to four figures, 167× the direct
+**The control**: MEQ against the offset Hagenow form at 257² reads 8.055e-06 max and
+3.197e-06 rms — geq's own offset-Hagenow-minus-direct to four figures, 167× the direct
 257 difference.
 
 **geq'S FOUR GRID CORNERS CARRY EXACTLY HALF THE PLASMA'S OWN FLUX.** At
 `( 0.05, ±1.5 )` the share is 0.500000 and at `( 0.63, ±1.5 )` 0.500002, the
-missing half 2.37e-05 there — above the Hagenow bias — at every resolution, on
-the direct path and the Hagenow one alike, while neighbouring nodes agree to
+missing half 2.37e-05 there — above the offset-Hagenow bias — at every resolution, on
+the direct path and the offset-Hagenow one alike, while neighbouring nodes agree to
 3e-06. Nothing in `freegs4e`'s direct `freeBoundary` special-cases a corner,
 and the cause is not located. The test asserts the share on the three direct
 solves, so that it goes red if geq changes, and excludes the four nodes.
