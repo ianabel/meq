@@ -19,17 +19,18 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
   within 3 cm of one another, each converging under refinement. j = 0 is
   M-443's pedestal on each profile, reached by continuation from A.
 
-  - THE j = 0 REFINEMENT STUDY SITS AT A FOLD (M-450).
+  - THE j = 0 REFINEMENT STUDY SITS AT A FOLD (M-450, M-457).
     theDivertedMachineAtJZeroConvergesUnderRefinement takes A at pedestal
-    0.05; A's scale accelerates towards a fold between 0.052 (converged)
-    and 0.054 (201 steps, parked). B at 0.05, far from any fold, passes the
-    test's order in all three quantities (3.04, 3.11, 3.00); A passes it at
-    0.01 (5.69, 4.80, 3.41). Off the fold the study is not clean either: A
-    at 0.03 converges but psi_bnd's differences do not fall (-1.873e-06,
-    -2.014e-06), and A at 0.02 on 43026 elements stalls at a field residual
-    of 2e-10 for 197 steps, the support fixed, against the target 6.8e-12
-    -- a crawl. Both are the X-point's neighbourhood, below. DECISION:
-    which state the requested mode is asserted on.
+    0.05; A's scale accelerates towards a fold between 0.0525 (converged)
+    and 0.053 (201 steps), on the X-point's patch as as built, and on 10701
+    elements between 0.052 and 0.054. A has a root at 0.05 and the patch
+    reaches it, every level converging, but the differences do not fall
+    (-3.76, -1.09, 0.04; as built red too). Off the fold A refines at
+    4.27, 4.23, 12.9 at 0.03 and 5.61, 5.22, 6.14 at 0.02 (M-454); B at
+    0.05, far from any fold, at 3.04, 3.11, 3.00 as built. The case also
+    stops at its continuation's cold first stage (CE-5, below). DECISION:
+    which state the requested mode is asserted on, the fold not having
+    moved below 0.05.
   - THE COLD REFINED SOLVE IS A BRANCH QUESTION (M-449).
     theDivertedMachineSolvesColdOnTheCutRuleOnceRefined asserts a cold solve
     reaches A on 10701 elements. From freegs4e's guess, psi_bnd from zero,
@@ -99,16 +100,24 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     and 12.9 in psi_ax, psi_bnd and the scale, and at 0.02 at 5.61, 5.22,
     6.14, 43026 elements in 5 steps where the split alone stalls for 201
     (M-454); the three j >= 1 roots stand, each converging warm in 3 to 5
-    steps (M-455). The 172583 tail at 0.03 does not close: 201 steps, a
-    cycle between 2.5e-08 and 1.4e-07, and its residual is the X-point
-    element's (52071), whose plasma area moves from 0.242 to 0.291 of its
-    reference 0.5 over five steps while the residual falls from 7e-08 to
-    2.5e-08 (M-454). Open: why that element's cut moves so, and what
-    closes it.
-    At 0.05, below A's fold, the shipped mesh's stage does not converge in
-    201 steps from 0.04's answer, as built it does in 8, and as built the
-    refinement study there does not converge either (M-454, M-450): a
-    defect, not gated.
+    steps (M-455). The bordered step moves the field along x_X's
+    backsolved columns, as along every border's (M-457); without it the
+    0.05 stage could not reach A's root. XP-3's dividing-line columns
+    (xPointColumnWeight, off) go through the same step, so M-443's reading
+    of them assembled wants re-taking before it decides that default.
+    THE 172583 TAIL AT 0.03 IS THE FILL (M-458). Its residual is the
+    X-point element's, which the fill's nodal test, a watershed at the
+    pinch, switches in and out of the plasma: a fixed jump of 1.6e-07
+    whenever a step moves the element's nodal values past a threshold, in
+    the field, psi_bnd, the scale or x_X. Held in the plasma (the anchored
+    patch given to the fill after it runs, not committed) the tail moves
+    to a neighbour, 88335, whose second derivative along the step is 1e3
+    times the residual, and 172583 stalls at 4.55e-10 with steps of growing
+    and alternating sign; and at 10701 and 43026 the fill had left the
+    X-point element, its core sector with it, out, so holding it moves the
+    answer and psi_bnd's order at 0.03 falls from 4.23 to 0.10 (0.02 keeps
+    5.51, 4.92, 4.38). DECISION: whether the anchored patch's membership is
+    its geometry's or the fill's; either way the 172583 tail stays open.
     DECIDED 2026-11-17, THE COLD START: landed with no start rule; psi_bnd
     starts at zero (Run.cpp, tokamaks). Under the patch the shipped mesh's
     cold j >= 1 solve from psi_bnd = 0 ends at the relocation cap, as built
