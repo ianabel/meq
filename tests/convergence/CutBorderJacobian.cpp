@@ -1327,8 +1327,8 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 					xAssembled( i ) = anchorColumns( i, column ) + lineColumns( i, column );
 				mfem::Vector xError( xAssembled );
 				xError -= xDifferenced;
-				worstX = std::max( worstX, xError.Norml2()/xDifferenced.Norml2() );
-				smallestX = std::min( smallestX, xDifferenced.Norml2()/residual.Norml2() );
+				worstX = std::max( worstX, static_cast<double>( xError.Norml2()/xDifferenced.Norml2() ) );
+				smallestX = std::min( smallestX, static_cast<double>( xDifferenced.Norml2()/residual.Norml2() ) );
 				double const xCurrentDifferenced = ( currentPlus - currentMinus )/( 2.0*hLabel );
 				worstXCurrent = std::max( worstXCurrent,
 				                          std::abs( anchorCurrent[ column ] + lineCurrent[ column ] - xCurrentDifferenced )
