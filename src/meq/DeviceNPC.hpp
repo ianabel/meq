@@ -89,7 +89,7 @@ namespace meq
 	 *
 	 * DEVICE-PLAN.md section 3.3 draws phase B as a prologue -- *configure the
 	 * device problem*, one upload, then run -- and MEQ was running it **sixteen
-	 * times inside phase C** -> [M-226](../MEASUREMENTS.md). The five buffers
+	 * times inside phase C**. The five buffers
 	 * below are per-mesh and per-source constants; the operator that reads them
 	 * is rebuilt whenever the hybridization is re-finalised, which is once per
 	 * support sweep and again after every right-hand-side re-assembly, and

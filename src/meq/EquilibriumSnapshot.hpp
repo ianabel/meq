@@ -78,14 +78,16 @@ namespace meq
 
 		/// The other border unknowns, where the run has them: the X-point,
 		/// the I_p profile scale, the free coil currents, the q-driven
-		/// loop's g^2 coefficients.
+		/// loop's g^2 at its knots, as the .nc's `g_squared_knots` and
+		/// `g_squared` carry it.
 		bool xPointLocated = false;
 		double xPointR = 0.0;
 		double xPointZ = 0.0;
 		bool hasProfileScale = false;
 		double profileScale = 1.0;
 		std::vector<double> inverseCurrents;
-		std::vector<double> gSquaredCoefficients;
+		std::vector<double> gSquaredKnots;
+		std::vector<double> gSquaredValues;
 
 		/// The Newton steps the solve that produced it took: zero for a
 		/// resolve that started at its answer.

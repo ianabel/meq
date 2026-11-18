@@ -1804,6 +1804,43 @@ namespace meq
 		return coilSet->f( radius, z );
 	}
 
+	bool CoilAugmentedNormalisedSource::admitsCutEdge() const
+	{
+		return plasmaSource->admitsCutEdge();
+	}
+
+	double CoilAugmentedNormalisedSource::fInsidePlasma( double radius, double z, double psi ) const
+	{
+		return plasmaSource->fInsidePlasma( radius, z, psi ) + coilSet->f( radius, z );
+	}
+
+	double CoilAugmentedNormalisedSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
+	{
+		return plasmaSource->dFdPsiInsidePlasma( radius, z, psi );
+	}
+
+	double CoilAugmentedNormalisedSource::edgeJump( double radius, double z ) const
+	{
+		return plasmaSource->edgeJump( radius, z );
+	}
+
+	double CoilAugmentedNormalisedSource::scaledFInsidePlasma( double radius, double z, double psi ) const
+	{
+		return plasmaSource->scaledFInsidePlasma( radius, z, psi );
+	}
+
+	double CoilAugmentedNormalisedSource::scaledDFdPsiInsidePlasma( double radius, double z, double psi ) const
+	{
+		return plasmaSource->scaledDFdPsiInsidePlasma( radius, z, psi );
+	}
+
+	void CoilAugmentedNormalisedSource::normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                         double &dFdAxis,
+	                                                                         double &dFdBoundary ) const
+	{
+		plasmaSource->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+	}
+
 	CoilSet const * CoilAugmentedNormalisedSource::conductors() const
 	{
 		return coilSet.get();

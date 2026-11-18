@@ -1,24 +1,22 @@
 # The device, threading contracts, and single precision
 
-**`CLAUDE.md`'s device half**: every defect found while making MEQ run under an
-`mfem::Device`, the instruments that found them, the residency work, cuDSS, the
+**`CLAUDE.md`'s device half**: every defect class met in making MEQ run under an
+`mfem::Device`, the instruments that find them, the residency work, cuDSS, the
 threaded-assembly promise MEQ makes to MFEM, the integrator inventory and the
 batched routes, and the single-precision build. `DEVICE-PLAN.md` is the plan;
 these are the findings.
 
 **The standing rules are `CLAUDE.md`'s.** Measurement tables live in
-`MEASUREMENTS.md` under stable `M-nn` anchors, which are not renumbered. A
-hypothesis that was measured and falsified stays; the history of the file does
-not — present tense, no "used to", no dated "now fixed". What was decided
-against is `CLAUDE_DECLINED.md`.
+`MEASUREMENTS.md` under stable `M-nn` anchors, which are not renumbered. The
+file is written in the present tense: what is, what is open and what the rule
+is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
 
 ## Where it stands
 
 * **`--device cuda` reproduces `--device cpu` to every printed digit** on the
-  production cases. Of the 29 shipped examples M-238 ran, 27 agreed and the
-  two exceptions are both resolved (M-239, M-299; below). The 29 are that
-  sweep's set; `examples/` holds 44 `.toml` files now, and the sweep has not
-  been re-taken over them. Three of upstream's four element-local groups run on
+  production cases. M-238's sweep covers 29 of the 44 shipped examples, and
+  with M-239 and M-299 repaired (below) all 29 reproduce; sweeping the other
+  15 is open. Three of upstream's four element-local groups run on
   the device — local factorisation, the NPC traversal, the trace assembly — and
   MEQ's integrand does too. The solve leg is at parity with the host; what a
   device run loses, 1.07–1.13× on the wall, is host threading it has to give up
@@ -34,11 +32,18 @@ against is `CLAUDE_DECLINED.md`.
   state-dependent `τ` puts the face constraint on MFEM's live non-linear slot,
   which every batched and device face route declines, so the solve would run
   on one host core. `DEVICE-PLAN.md` §8 has the port and its upstream request.
+* **`setAnisotropy()` is refused under any Device**, every kind of `Δ`
+  (→ **[M-470](MEASUREMENTS.md#m-470)**). A `Δ` of position puts a host
+  coefficient in the flux mass's weight, which upstream's batched element mass
+  weighs per point on the host; a `Δ` that reads `ψ`, `Ψ` or `B` is a flux law
+  on `LocalOpType::FullNL`, whose element-local Newton is MFEM's host element
+  loop. The driver has no anisotropy keys, so only the library reaches it;
+  `AnisotropicConvergence`'s `debug` and `cuda` arms assert the refusal.
+  `DEVICE-PLAN.md` §10 has the port, blocked on two upstream seams.
 * **Residency is built and gated on the data.** The iterate's readers, the axis
   search and the bordered columns have device routes that open by themselves
   once their input is device-valid. Over a `machine-f-diiid` run the bus carries
-  54.3 MB up and 14.0 MB down (→ **[M-320](MEASUREMENTS.md#m-320)**), from 508
-  and 78.6 at M-240; `ComputeH()` brings nothing down. The fold's own reads
+  54.3 MB up and 14.0 MB down (→ **[M-320](MEASUREMENTS.md#m-320)**); `ComputeH()` brings nothing down. The fold's own reads
   are a few entries, not the iterate (→ **[M-321](MEASUREMENTS.md#m-321)**).
   What is left of MEQ's own is phase B by the plan's own table, chiefly the
   starting iterate uploaded at each sweep.
@@ -46,14 +51,13 @@ against is `CLAUDE_DECLINED.md`.
   **[M-321](MEASUREMENTS.md#m-321)**, and on the A100 it holds on the
   fixed-boundary cases: 2.92x against 64 cores on `ff3`'s wall
   (**[M-325](MEASUREMENTS.md#m-325)**). `prepare()`'s seed of the iterate
-  from a field guess threads as the warm start does
-  (**[M-326](MEASUREMENTS.md#m-326)**): through MEQ's own `GuessFieldValue`
+  from a field guess threads as the warm start does:
+  through MEQ's own `GuessFieldValue`
   and `GuessFieldGradient`, because MFEM's `GridFunction` readers write the
   space's `DoFTrans` and, under a Device, reduce through a static workspace.
   Upstream's form build keeps its local blocks on the card and threads the
   extension's boundary faces, which reaches MEQ's level set from several
-  threads: **a level set must stay reentrant**
-  (**[M-327](MEASUREMENTS.md#m-327)**). MEQ's own
+  threads: **a level set must stay reentrant**. MEQ's own
   whole-mesh host loops in a
   device run take device routes: the post-solve axis sweep
   (`CriticalPointFinder::sweepOnDevice()`), the affine maps, the plasma loops'
@@ -74,16 +78,15 @@ against is `CLAUDE_DECLINED.md`.
   routes take their factors from `meq::CoordinateField`
   (`DeviceBasis.hpp`), the degree-1 coordinate field of the mesh's vertices,
   and upstream's from `HDGElementGeometry`. What is left on the host is
-  the seed projection of a coefficient guess (MEQ's; a field guess threads,
-  M-326); upstream's `LUSolve` allocations and
-  `EnsureElementQuadratureTables` loop are gone at `9d57974336`. cuDSS's `SetOperator`
-  reuses its analysis, so after the first call it waits on the card
-  (→ **[M-323](MEASUREMENTS.md#m-323)**).
+  the seed projection of a coefficient guess (MEQ's; a field guess threads);
+  upstream's `LUSolve` allocations and
+  `EnsureElementQuadratureTables` loop are off the host from `9d57974336`. cuDSS's `SetOperator`
+  reuses its analysis, so after the first call it waits on the card.
 * **A host fallback under a Device asks for host access** — to its inputs,
   its outputs and its index arrays alike, through `HostRead()`,
   `HostReadWrite()`, `HostWrite()` or `countedHostRead()`, never raw. Every
   device route can refuse: on a documented refusal in a CUDA build, and every
-  time where the seven `*Device.cpp` files are host stubs. The loop it falls
+  time where the nine `*Device.cpp` files are host stubs. The loop it falls
   back to runs under the same Device, so a dof array an MFEM operation read on
   the device is as protected as a vector (`entriesAt()`). **And a column an
   upstream route read on the device through an alias is handed back** with
@@ -91,16 +94,15 @@ against is `CLAUDE_DECLINED.md`.
   never reaches the base's flags, and the next host writer copies into the
   protected page (`flush()`). Neither moves data on any backend. The CPU-only
   `builds/double` is the tree that exercises this: its `debug` arms take every
-  fallback, which a CUDA build's never do
-  (→ **[M-369](MEASUREMENTS.md#m-369)**).
+  fallback, which a CUDA build's never do.
 * **The warm start threads under a Device** where its loops cannot reach
   MFEM's memory manager, which is not reentrant: plain HOST memory and no
   registered object read through an MFEM accessor
   (`meq::setupLoopMayThread()`). `debug`'s HOST_DEBUG registers every
   allocation, so under `debug` it stays on one thread; `WarmStartTests_cuda`
-  is the arm that threads (→ **[M-323](MEASUREMENTS.md#m-323)**).
-* **Single precision builds and runs at parity with double** (83 of 84 in each
-  build, the same deliberate red, single on MKL 2026.2 included, M-303), and its accuracy is qualified **per problem**.
+  is the arm that threads.
+* **Single precision builds and runs at parity with double**, its reds beyond
+  double's being CLAUDE.md's single list, and its accuracy is qualified **per problem**.
 * **This machine's GPU is an RTX 2070 SUPER** — evidence about correctness,
   never a timing (see the last section).
 
@@ -109,8 +111,8 @@ against is `CLAUDE_DECLINED.md`.
 Every device defect below was found by one of these instruments, and most were
 invisible to the others. Reach for them in this order.
 
-1. **`--device cuda` reproducing `--device cpu` to every printed digit.** This
-   is how M-79 and M-130 were root-caused, and every ordering decision in the
+1. **`--device cuda` reproducing `--device cpu` to every printed digit.** It
+   roots M-79 and M-130, and every ordering decision in the
    device plan exists to protect it: residency is built in **double**, and
    `DeviceParity` pins an exact CUDA arm. **It compares printed digits, not
    bits**, so a reordered sum does not reach it; a caller bisecting a device
@@ -122,12 +124,15 @@ invisible to the others. Reach for them in this order.
    string). Each fix moves the fault **forward** to the next site, which is the
    only thing that distinguishes a fix from a coincidence. Reach for it before a
    debugger. **Its blind spot is structural**: it catches an access to the
-   **wrong location** and cannot see honest flags over a **stale copy**. Three
-   defects below (M-187, M-206, M-226) ran clean under it, one through a
+   **wrong location** and cannot see honest flags over a **stale copy**: the
+   defects of M-187 and M-206 below run clean under it, one through a
    1170-second run with zero faults.
 3. **A stage-by-stage checksum, diffed between `cpu` and `cuda`.** The first
    stage that disagrees names the defect. `meq::stageChecksum()`
-   (`src/meq/StageChecksum.{hpp,cpp}`) reports each buffer's **validity flags
+   (`src/meq/StageChecksum.{hpp,cpp}`, MFEM-free, with the `mfem::Vector`
+   and `mfem::Array<int>` probes in `StageChecksumMfem.{hpp,cpp}`, so that
+   `SafetyFactor.cpp` in CI's MFEM-free half can probe the seam back into
+   plain doubles) reports each buffer's **validity flags
    before it reads**, so `H- D+` names a stage whose host copy is not live,
    whether or not its value happens to be wrong. It prints only under
    `MEQ_STAGE_CHECKSUM`, an environment variable rather than a key, so a walk
@@ -144,13 +149,13 @@ invisible to the others. Reach for them in this order.
    download in D is residency; zero everywhere is an empty device. Three limits
    of this instrument are measured:
    * A per-site table attributes a transfer to whoever asks **first**, not to
-     whoever needs it (M-232).
-   * It counts MEQ's funnels and nothing beyond them. It read 0.888 MB on a run
-     that `nsys` puts near 950 MB.
+     whoever needs it.
+   * It counts MEQ's funnels and nothing beyond them: 0.888 MB on a run that
+     `nsys` puts near 950 MB.
    * An instrument that sees only one direction of the bus cannot measure a
-     plan whose first phase is an upload (M-226).
+     plan whose first phase is an upload.
 5. **A `gdb` breakpoint on `mfem::CuMemcpyDtoH`**, for crossings inside
-   upstream's code that the counters cannot see (M-237). **On `mprotect`, with
+   upstream's code that the counters cannot see. **On `mprotect`, with
    the faulting page as the condition**, when `debug` faults somewhere
    unhelpful. Use a `RelWithDebInfo` build: without debug info, gdb collapses
    inlined template frames onto the wrong function.
@@ -159,7 +164,7 @@ invisible to the others. Reach for them in this order.
 7. **`meq::ProbedSolver`**, which sits where `mfem::NewtonSolver` keeps
    `c = J⁻¹r` to itself. It tells a wrong Jacobian from a wrong residual: on
    `mhd-rectangle` it read **the same right-hand side to twelve digits returning
-   an increment 36× too small** (M-210).
+   an increment 36× too small**.
 
 **`DeviceParity` runs three arms, `cpu`, `debug` and `cuda`**
 → **[M-228](MEASUREMENTS.md#m-228)**.
@@ -172,6 +177,35 @@ invisible to the others. Reach for them in this order.
 * It runs a copy of `diverted-tokamak` with `PlasmaSupportSweeps` stripped, so
   that a **moving** support stays covered (M-239). *A device test's cases have to
   exercise every way host state can move, not only every leg.*
+* **It runs `flux-surfaces` and a ToroidalFlux-pinned `q-driven`** (level 0,
+  both arms: under `debug` the q loop is 45× the host's, 1254 s against 28 s
+  at level 0, and level 1 did not finish in 50 minutes, M-402), the only
+  cases that reach the flux-surface extraction and the `q` loop's re-entry,
+  and compares the family's surface count beside the four fields: they are the
+  only cases that would see the continuous pair built on the device's zeros
+  (→ **[M-382](MEASUREMENTS.md#m-382)**).
+  `LinearisedSolve`, `TangentConvergence` and `ExtractionContinuity` carry
+  `debug` and `cuda` arms of their own under `MEQ_TEST_DEVICE`, on the
+  bit-exact routes `MEQ_TEST_SERIAL_ROUTES` names, so a host run with that
+  variable alone reproduces the `debug` arm to the bit in double
+  (→ **[M-383](MEASUREMENTS.md#m-383)**). The linearised solve is on the device
+  (→ **[M-409](MEASUREMENTS.md#m-409)**, `DEVICE-PLAN.md` section 9).
+* **A POD profile must be the function past its ends too**, not only between
+  its knots: an unconfined source reads gg' far outside a limiter. The `q`
+  loop's gg' is an `EndPieceSplineProfile` (`ProfileKind::EndPieceSpline`),
+  carried on by its end pieces as the not-a-knot spline is; a plain
+  `SplineProfile` tapers flat there (M-360) and stalls
+  `QDrivenConsistency`'s limited box at 8e-3
+  (→ **[M-409](MEASUREMENTS.md#m-409)**).
+* **`setInitialState()` is the iterate a solve starts from under any Device**:
+  it copies on the host and syncs the aliases, as `solve()` ends. A
+  device-aware copy into `solution` leaves the state on the device while the
+  trace datum, written through `traceGf`'s alias with host flags from the guess
+  seeding, puts the guess back, so every warm start -- the q-driven loop's, a
+  same-mesh restart's -- begins from the guess under `debug`, which only an
+  X-point border from the guess (singular) makes visible.
+  `LinearisedSolve`'s `theInitialStateIsWhereTheSolveStarts` asserts it on
+  every arm (→ **[M-402](MEASUREMENTS.md#m-402)**).
 * **The mirror is `RotatingMirrorDevice`'s, not one of its cases**: the box,
   two labels at points and subtracted filaments, `cpu` against `cuda` on the
   exact `ψ_h` and `q_h` within 1e-12 of their largest values. A tolerance and
@@ -183,17 +217,20 @@ invisible to the others. Reach for them in this order.
 * **A partial fix looks like a new defect**, not like progress. The chains below
   are links of one fault, so fixing one link leaves a symptom standing, often a
   worse-looking one.
-* ***A cure measured after changing four things attributes nothing*** (M-210).
+* ***A cure measured after changing four things attributes nothing***.
   ***A reproduction is not a diagnosis.***
 * **A bordered row certifies consistency and not correctness.** It is satisfied
   by the state it was differenced at, so a wrong solve can close its constraint
-  at 1e-12 or 1e-16 with every printed line healthy (M-206, M-226).
+  at 1e-12 or 1e-16 with every printed line healthy (M-206).
 
 ## Where the device code lives
 
-**Seven files in `src/meq` are compiled by `nvcc`** — `PointLocatorDevice.cpp`,
+**Nine files in `src/meq` are compiled by `nvcc`** — `PointLocatorDevice.cpp`,
 `SourceViewDevice.cpp`, `DeviceNPCDevice.cpp`, `DeviceQuadratureDevice.cpp`,
-`DeviceRowsDevice.cpp`, `AxisSearchDevice.cpp` and `ResidentIterateDevice.cpp`.
+`DeviceRowsDevice.cpp`, `AxisSearchDevice.cpp`, `ResidentIterateDevice.cpp`,
+`ContinuousFieldDevice.cpp` and `SafetyFactorShapeDevice.cpp` (the q-driven
+shape derivative's per-node sums, `shapeEntry()` shared with the host loop,
+M-411).
 They hold every `mfem::forall` launch in the tree, because `mfem::forall`
 `static_assert`s under `g++`. CMake reads the architecture out of MFEM's
 `config.mk`. Without CUDA each compiles to a host stub. The non-device halves
@@ -209,6 +246,16 @@ are these:
   reproducing its host loop to the bit.
 * **`meq::SourceView`** is the POD form of the source.
 * **`meq::DeviceRows`** is the bordered rows' mirror.
+* **`meq::PsiIntegrand`** is a function of the normalised flux as data: the
+  delivered toroidal flux's integrand and the `q`-driven pin rows' functions
+  of it, integrated and scattered in the plasma loops' kernels. A caller's
+  lambda takes the point route instead -- the potential at every point from
+  a kernel, the lambda on the host -- which is the interim
+  (→ **[M-386](MEASUREMENTS.md#m-386)**, `TODO`).
+* **`meq::ContinuousInterpolant`** is the extraction's continuous pair `ψ̃`,
+  `q̃` as a linear map: each entity's moment quadrature done once per set of
+  spaces and kept as blocks, applied by one kernel per stage
+  (→ **[M-385](MEASUREMENTS.md#m-385)**).
 * **`meq::DeviceConstants`** holds the per-mesh constants.
 * **`Crossings`** and **`StageChecksum`** are the two instruments above, and
   neither is part of the solve.
@@ -222,13 +269,6 @@ wrong copy.
 
 ### An alias leaves its base's flags stale → [M-79](MEASUREMENTS.md#m-79), [M-130](MEASUREMENTS.md#m-130)
 
-**The symptom**: a whole NPC solve mis-solved at `OMP_NUM_THREADS=1`.
-* `example5` reported **0/0 Newton iterations on a case that needs four**, with
-  the potential identically zero.
-* All three trace solvers agreed to four figures, which said one common fault
-  rather than three. **cuDSS was a bystander**: UMFPack and PARDISO never touch
-  the device and failed identically.
-
 **The mechanism**: `GetAliasDevicePtr()` ends in `AliasProtect()` on the
 **base's** host range and never touches the base's flags. `Memory::SyncAlias`'s
 comment says so and says what is owed.
@@ -236,102 +276,101 @@ comment says so and says what is owed.
   `copy = !( flags & VALID_DEVICE )` = true, and memcpys host-to-device out of
   the page it just protected.
 * Under CUDA nothing is protected, so it silently copies the **stale host copy**
-  over a device buffer the solve had written correctly.
+  over a device buffer the solve wrote correctly: a whole NPC solve mis-solves
+  at `OMP_NUM_THREADS=1` — `example5` reports **0/0 Newton iterations on a case
+  that needs four**, with the potential identically zero — and every trace
+  solver fails identically, because the fault is common to them.
 
-**MEQ's sites, in the order the debug fault moved through them:**
+**MEQ's sites, and what each owes:**
 * **The constructor** makes three long-lived `MakeRef` aliases (`darcyFlux`,
   `potentialGf`, `traceGf`) onto the blocks of one `BlockVector solution`. They
   are in the constructor, *not* in the re-entered `buildForms()` where a reader
   looks. `solve()` calls `solution.SyncToBlocks()` and a `SyncMemory()` per grid
   function before the first host read. Both calls are inert with no Device.
 * **`prepare()`** seeds the iterate by writing *through* `potentialGf` and
-  `traceGf`. That marks the alias device-valid and leaves the base's flags
-  unchanged, so `formSystem()`'s `darcySolution` and `traceX` inherit the lie.
-  `formSystem()` makes the `SyncAliasMemory` calls.
-* **`solveWithNormalisation()`** reads `GetEssentialTrueDofs()` through
-  `Array<int>::operator[]`, which is as raw an accessor as `Vector`'s. Under
-  CUDA the border columns are then differenced against a state that is not the
-  iterate, and the run reports *"the bordered Jacobian is singular"*. **One
-  fault, two faces, and the CUDA face names a border rather than a memory.**
+  `traceGf`, which marks the alias device-valid and leaves the base's flags
+  unchanged; `formSystem()` makes the `SyncAliasMemory` calls, so
+  `darcySolution` and `traceX` do not inherit the lie.
+* **`solveWithNormalisation()`** reads `GetEssentialTrueDofs()`, and
+  `Array<int>::operator[]` is as raw an accessor as `Vector`'s. Unfunnelled,
+  under CUDA the border columns are differenced against a state that is not
+  the iterate, and the run reports *"the bordered Jacobian is singular"*.
+  **One fault, two faces, and the CUDA face names a border rather than a
+  memory.**
 * **`assembleExteriorColumns()`** reuses one `mfem::Vector load` across the
-  modes. It zeroes it device-aware (`load = 0.0` is `Write()` then a `forall`)
-  and hands it to an `mfem::LinearForm` through `Update()`, which *aliases* it.
-  It assembles on the host into the alias, then reads the **base** with
-  `load.HostRead()`, which still holds the zeros.
+  modes, zeroed device-aware (`load = 0.0` is `Write()` then a `forall`) and
+  handed to an `mfem::LinearForm` through `Update()`, which *aliases* it. The
+  form assembles on the host into the alias, so the **base** read with
+  `load.HostRead()` holds the zeros unless `form.SyncAliasMemory( load )` comes
+  first.
   * **Mode 0 survives**: a fresh `Vector` has `UseDevice()` false, so its first
     `= 0.0` is a host loop. Every later mode reads zero.
-  * So the bordered Jacobian's exterior block was nine tenths missing, while the
-    exterior coupling stayed exact in the **residual**.
-  * That is the M-187 signature: the right answer at 4× the work (**31 / 16 / 4**
-    Newton iterations per support sweep against the host's **7 / 3 / 2**). It is
-    linear convergence at a fixed factor of about ten, which is what an inexact
-    Jacobian looks like.
-  * The repair is `form.SyncAliasMemory( load )` before the read.
-  * Neither `debug` nor any assertion could see it. The stage checksum found it,
-    four stages past where anyone was looking.
+  * The bordered Jacobian's exterior block is then nine tenths missing while
+    the exterior coupling stays exact in the **residual**: the M-187 signature,
+    the right answer at 4× the work (**31 / 16 / 4** Newton iterations per
+    support sweep against the host's **7 / 3 / 2**), linear convergence at a
+    fixed factor of about ten, which is what an inexact Jacobian looks like.
+  * Neither `debug` nor any assertion can see it; the stage checksum does.
 
 **Upstream's half is `bf27f5a928`.** `DarcyNPCOperator::Mult` and
-`DarcyNPCSolver::Mult` wrote a `BlockVector`'s blocks without syncing. In the
+`DarcyNPCSolver::Mult` sync a `BlockVector`'s blocks after writing them. In the
 second, **order is a constraint**: `Neg()` acts on `xb`'s own `Memory`, so the
 blocks are carried up to `xb` *before* it and `xb` up to `x` *after* it.
-**Upstream's fix alone repairs the count (0/0 becomes 2/2) and leaves `max|ψ_h|`
-identically zero.** A library-side test cannot see a caller's aliases.
+**Upstream's half alone repairs the iteration count and leaves `max|ψ_h|`
+identically zero**: a library-side test cannot see a caller's aliases.
 
 **THE LESSON IS ABOUT THE FUNNELS.** Every sync in MEQ's raw-read sweep is a
 `HostRead()` **on the object about to be read**. That is right when that object
 is the one that was written, and useless when the write went through an alias.
 ***A sync on the base cannot see data that is still on the alias.***
 
-### A view or a copy carries its own flags → [M-205](MEASUREMENTS.md#m-205), [M-238](MEASUREMENTS.md#m-238), [M-243](MEASUREMENTS.md#m-243)
+### A view or a copy carries its own flags → [M-205](MEASUREMENTS.md#m-205), [M-238](MEASUREMENTS.md#m-238)
 
 * **A copy construction has no accessor in it.** `mfem::Vector v2( v1 )` is a
   raw `memcpy` of `v1`'s host pointer. A sweep asking *is this read funnelled*
   of every `operator()`, `GetData()` and `HostRead()` cannot see it, because a
-  copy construction is a **declaration**. Three sites in
-  `solveWithNormalisation()` copy the bordered `unknown`, and all three now
-  funnel first. To find the rest,
+  copy construction is a **declaration**. The three sites in
+  `solveWithNormalisation()` that copy the bordered `unknown` funnel first. To
+  find the rest,
   `grep -nE 'mfem::(Vector|Array<[^>]*>) (const )?[a-zA-Z]+\( *[a-zA-Z]'`.
-  **The sweep's question was right and its surface was short.**
+  **A sweep's question can be right and its surface short.**
 * ***Funnelling the source of a copy does not funnel the copy.***
   `Vector::Vector( Vector const & )` propagates `UseDevice()` and copies
   device-to-device. So `coldState( unknown )` is born device-valid, with its host
-  page protected. This was unreachable while another funnel ran first on every
-  path, and **deleting** that funnel exposed it.
+  page protected — unreachable only while another funnel runs first on every
+  path, so **deleting** a funnel can expose it.
 * **A view is a copy of the `Memory` object, not an alias.** In
-  `DarcyHybridization::NonlinearGradientFinish()`, `Df_data += Df_lin_data` read
-  stale data. The caller-integrand residual reads `Df_lin_data` on the device
-  through `DenseTensor::NewMemoryAndSize()`, and that device read is recorded in
-  the view's flags alone. Reproducing it needs a residual *between* two
-  gradients, which is a Newton loop. ***A sync on the object cannot see a read
-  taken through a copy of its bookkeeping.***
+  `DarcyHybridization::NonlinearGradientFinish()`, `Df_data += Df_lin_data`
+  reads stale data unless synced: the caller-integrand residual reads
+  `Df_lin_data` on the device through `DenseTensor::NewMemoryAndSize()`, and
+  that device read is recorded in the view's flags alone. Reproducing it needs a
+  residual *between* two gradients, which is a Newton loop. ***A sync on the
+  object cannot see a read taken through a copy of its bookkeeping.***
 * **`BlockVector::SyncFromBlocks()` makes each block match its BASE.** A kernel
   writing the blocks of a vector whose base says *host* therefore has its output
-  downloaded on the spot.
-  * Upstream's `DarcyNPCSolver::ArrayMult()` did this to every backsolved
-    column: fourteen columns a step, 140 MB over `machine-f-diiid`.
-  * MEQ's residual operator did it to its own output, while its comment said the
-    call *carries the blocks up*.
-  * The repair is `Write()` on the base before the blocks are written, plus
-    `UseDevice( true )` on each block by name where `Update()` kept blocks made
-    before the base was device-capable.
-* **A view's validity flags belong to the view.** Uploading `darcyRhs` added
-  11 MB and moved the count not at all. `ResidualRowsBatched()` reads the base's
-  block **views**, and `darcyRhs.Update()` re-makes them host-only at every
-  `prepare()` (16 calls of 28). *A fix that does not move its number tests the
-  attribution only if it reached the object the reader holds.* The repair wrote
-  through the views instead: a line-search trial forms the load in
-  `darcyRhs.GetBlock( 0 )` from the device-resident exterior columns and calls
-  no `prepare()`, re-based by one host assembly per accepted step →
-  [M-317](MEASUREMENTS.md#m-317). Its first version formed every trial from
-  the solve's first load, and the card then rounded loads the host assembled:
-  the mirror's card-against-host gap doubled, and a far base cost single 0.4 %
-  of `psi*`. Re-based, both are the parent's again.
+  downloaded on the spot — on every backsolved column of
+  `DarcyNPCSolver::ArrayMult()`, fourteen columns a step, 140 MB over
+  `machine-f-diiid`. The repair is `Write()` on the base before the blocks are
+  written, plus `UseDevice( true )` on each block by name where `Update()` kept
+  blocks made before the base was device-capable.
+* **A view's validity flags belong to the view.** `ResidualRowsBatched()` reads
+  the base's block **views**, and `darcyRhs.Update()` re-makes them host-only at
+  every `prepare()`, so uploading `darcyRhs` itself moves 11 MB and the count not
+  at all. *A fix that does not move its number tests the attribution only if it
+  reached the object the reader holds.* MEQ writes through the views instead: a
+  line-search trial forms the load in `darcyRhs.GetBlock( 0 )` from the
+  device-resident exterior columns and calls no `prepare()`, re-based by one host
+  assembly per accepted step → [M-317](MEASUREMENTS.md#m-317). Without the
+  re-basing every trial forms from the solve's first load and the card rounds
+  loads the host assembled: the mirror's card-against-host gap doubles, and a
+  far base costs single 0.4 % of `psi*`.
 * **A `LinearForm` is device-capable, so a host assembly into one downloads its
   own target.** `Assemble()` opens with `*this = 0.0`, which runs on the card,
-  and the first `AddElementVector()` brings the block back down to overwrite it.
-  It happened to `prepare()`'s flux load (4 × 465 KB on `machine-f-diiid`) as
-  it had to `assembleExteriorColumns()` (M-198). The repair is `UseDevice( false )`
-  on the form and `SyncAliasMemory()` to the base after → [M-317](MEASUREMENTS.md#m-317).
+  and the first `AddElementVector()` brings the block back down to overwrite it
+  — 4 × 465 KB of `prepare()`'s flux load on `machine-f-diiid`, and
+  `assembleExteriorColumns()`'s likewise (M-198). The repair is
+  `UseDevice( false )` on the form and `SyncAliasMemory()` to the base after
+  → [M-317](MEASUREMENTS.md#m-317).
 * **`mfem::KINSolver::Mult( b, x )` solves through an alias of `x` and leaves
   `x`'s own flags as they were.** On the way out it makes the alias's host copy
   current, so the host is the one copy it vouches for. A device-capable `x`
@@ -339,7 +378,7 @@ is the one that was written, and useless when the write went through an alias.
   `solveByPicard()` hands KINSOL a host-only iterate and reads the result from
   the host → [M-318](MEASUREMENTS.md#m-318).
 
-### A buffer refreshed in place is device-valid from its own previous use → [M-211](MEASUREMENTS.md#m-211), [M-226](MEASUREMENTS.md#m-226), [M-187](MEASUREMENTS.md#m-187), [M-207](MEASUREMENTS.md#m-207), [M-210](MEASUREMENTS.md#m-210)
+### A buffer refreshed in place is device-valid from its own previous use → [M-211](MEASUREMENTS.md#m-211), [M-187](MEASUREMENTS.md#m-187), [M-207](MEASUREMENTS.md#m-207)
 
 The mechanism is the same at every site. A fresh `mfem::Vector` or
 `mfem::Array` has `UseDevice()` false, so its first raw fill is safe. After its
@@ -350,84 +389,75 @@ that is safe in a constructor is not safe in a refresh*** — and phase B is
 exactly the work of turning the first into the second, so expect this defect
 wherever work is hoisted out of a loop onto a device.
 
-* **`meq::DeviceRows`' mirror**, re-uploaded once per Newton step: the first
-  call survives and every later one writes into a protected page. The fix is
-  `HostWrite()` before each fill, and `theMirrorSurvivesBeingRefreshed` uploads
-  five times.
-* **`meq::DeviceConstants`.**
-  * Hoisting the five per-mesh constants out of `meq::DeviceNPCOperator`'s
-    rebuild took **80 uploads and 1.22 MB to 6 and 0.113 MB**.
-  * It shipped a **neighbouring answer**, `psi_ax = 3.759845e-01` against
-    `3.759851e-01`, with the bordered constraint still satisfied at 1e-12.
-  * The counter that found it, `countedDeviceRead()`, was written for it: its
-    per-site table read **`2 device reads, 1 upload`** on the flag buffer, a
-    fill that happened beside a transfer that did not.
-* **Upstream's `DarcyNPCSolver` reused `b_tr`.**
-  * It was written through an alias in `NPCReduce()`'s host route and never
-    carried back, while the previous call's `b_tr -= r_tr` had left it
-    device-valid.
-  * This was M-187's 4× work, and the M-207 credit to MEQ's own
-    `xLoc.SyncFromBlocks()` is falsified. Upstream added that exact sync and the
-    count did not move, and MEQ's 2 × 2 says neither of its two changes holds it.
-  * MEQ's report named `x_loc` by analogy with its own defect. Nothing in
-    `DarcyHybridization` reads `x_loc` as a whole, because both entry points take
-    its blocks, and that was checkable by reading two functions.
-  * What separated the right member from the wrong one was upstream running the
-    same Newton two ways in one process.
-  * The `xLoc` sync stays because the flags should be honest, and its comment
-    says it is not load-bearing.
-  * **`mhd-rectangle` takes `mfem::DarcyNPCOperator` directly, and upstream
-    closed that half at `ce744b84de`**: 5 Newton steps under `debug` against 5 on
-    the host.
+* **`meq::DeviceRows`' mirror** is re-uploaded once per Newton step, with
+  `HostWrite()` before each fill; without it the first call survives and every
+  later one writes into a protected page. `theMirrorSurvivesBeingRefreshed`
+  uploads five times.
+* **`meq::DeviceConstants`** hoists the five per-mesh constants out of
+  `meq::DeviceNPCOperator`'s rebuild: 6 uploads and 0.113 MB where the rebuild
+  makes 80 and 1.22 MB. A raw refill there ships a **neighbouring answer**,
+  `psi_ax = 3.759845e-01` against `3.759851e-01`, with the bordered constraint
+  still satisfied at 1e-12. `countedDeviceRead()`'s per-site table shows it as
+  **`2 device reads, 1 upload`** on the flag buffer: a fill beside a transfer
+  that did not happen.
+* **Upstream's `DarcyNPCSolver` reuses `b_tr`**, written through an alias in
+  `NPCReduce()`'s host route, so it is carried back: otherwise the previous
+  call's `b_tr -= r_tr` leaves it device-valid over a stale copy, which is
+  M-187's 4× work. MEQ's
+  `xLoc.SyncFromBlocks()` stays because the flags should be honest, and its
+  comment says it is not load-bearing. **Name the member by running the same
+  Newton two ways in one process, not by analogy** — nothing in
+  `DarcyHybridization` reads `x_loc` as a whole, which reading two functions
+  shows. `mhd-rectangle` takes `mfem::DarcyNPCOperator` directly (upstream's
+  `ce744b84de`): 5 Newton steps under `debug` against 5 on the host.
 
 ### An upload of host state is a snapshot → [M-239](MEASUREMENTS.md#m-239)
 
-The device integrand's element flags were uploaded at the NPC operator's
-rebuild. Under a **moving** plasma support, `refreshPlasmaComponent()` changes
-the mask at every residual. The host integrand followed it and the device one
-did not, so `diverted-tokamak` under any Device converged to a different
-equilibrium.
+Under a **moving** plasma support `refreshPlasmaComponent()` changes the mask
+at every residual, so the device integrand's element flags must follow it; an
+upload at the NPC operator's rebuild is a snapshot, and `diverted-tokamak` under
+any Device then converges to a different equilibrium.
 
 **The signature tells semantics from arithmetic**: seven host perturbations
-agreed exactly, and four device arms agreed exactly with each other but not with
-the host. Read that before any code. The same entry records that this example
-landed on M-132's other branch, 2.6% from its `freegs4e` reference, until
-`PlasmaSupportSweeps = 4` put it on the benchmarked one.
+agree exactly, and four device arms agree exactly with each other but not with
+the host. Read that before any code. `diverted-tokamak` carries
+`PlasmaSupportSweeps = 4`, which puts it on M-132's benchmarked branch rather
+than the other, 2.6% from its `freegs4e` reference.
 
 ### Host-filled vectors handed to SUNDIALS → [M-206](MEASUREMENTS.md#m-206)
 
-**The symptom**: `examples/q-driven.toml` was wrong by a factor of two under any
-configured Device, with nothing printed in red.
-* `psi_ax` came out `1.723374e-01` against the host's `3.457380e-01`.
-* KINSOL reported *"converged in 0 iterations … final norm 0"*.
-* The inner bordered solve took the same 4 Newton steps on both sides and closed
-  its constraint to 1e-16.
-
 **`mfem::SundialsNVector` binds both of SUNDIALS' pointers into one `Memory`**
 (`linalg/sundials.cpp:465`), and KINSOL's CUDA kernels read the device array.
-Five seams were each hidden behind the one in front of it:
-* `FixedPointResidual::Mult` filling `y` rawly.
-* `::GetGradient`'s `plus( j ) += step` after a device-aware `plus = x`. This
-  gave a zero finite-difference Jacobian, and `-nan`.
-* `DenseJacobianSolver::Mult`'s `x = 0.0` followed by a raw fill.
-* `::sameAs`'s raw comparison of two iterates. **This seam has no symptom of its
+Every vector MEQ fills on the host for KINSOL is a seam, each hidden behind the
+one in front of it:
+* `FixedPointResidual::Mult` filling `y`.
+* `::GetGradient`'s `plus( j ) += step` after a device-aware `plus = x` — a
+  zero finite-difference Jacobian, and `-nan`.
+* `DenseJacobianSolver::Mult`'s `x = 0.0` followed by a fill.
+* `::sameAs`'s comparison of two iterates. **This seam has no symptom of its
   own**: it decides whether the cached Jacobian is reused, so the iteration
   contracts linearly with every norm looking healthy (30 iterations against 12).
   *A raw read on a control decision costs convergence rate rather than
   correctness.*
 * The starting guess and the answer in `solveForToroidalField`.
+* The outer Newton's own Jacobian-vector product for KINSOL's line search
+  (`OuterKINSolver::jacobianTimes`): `countedHostRead` the direction,
+  `HostWrite` the product, `Read()` it back up.
 
-Fixing only the first seam replaced the wrong answer with 730,196 spinning NaN
-iterations.
+**Unsynced, the answer is wrong with nothing printed in red**:
+`examples/q-driven.toml` under any configured Device reads `psi_ax =
+1.723374e-01` against the host's `3.457380e-01`, KINSOL reports *"converged in
+0 iterations … final norm 0"*, and the inner bordered solve takes the same 4
+Newton steps on both sides and closes its constraint to 1e-16. Synced at only
+the first seam, it spins 730,196 NaN iterations instead.
 
 **`HostWrite()` is not enough on its own.** It makes the flags honest and moves
 nothing. What is also needed is a `Read()` *after* the fill, to do the
 host-to-device copy into the array the consumer actually reads. *A sync fixes a
 lie about where the data is; it does not fix the data being in the wrong place.*
 
-**It is not the NPC fault.** Forcing `makeDeviceNPCOperator()` to return null
-removes that fault and leaves this answer wrong. With all five seams fixed, CUDA
-matches the host:
+**With every seam synced, CUDA matches the host**, independently of the NPC
+operator:
 * 5 KINSOL iterations and 36 map evaluations, on both.
 * Conditioning `6.440e-03`, the `g²` coefficients and `psi_ax = 3.457383e-01`
   to every printed digit.
@@ -435,43 +465,31 @@ matches the host:
   `1e-9` threshold — the last Newton step squares a residual whose rounding
   differs.
 
-The outer Newton's own Jacobian-vector product for KINSOL's line search
-(`OuterKINSolver::jacobianTimes`) is a sixth crossing of the same kind, and is
-written to the same pattern: `countedHostRead` the direction, `HostWrite` the
-product, `Read()` it back up.
-
 `q-driven` is the only example that re-enters `solve()` from an outer Newton.
 *A defect in re-entry needs a case that re-enters.*
 
 ### Element blocks read in a host loop → [M-214](MEASUREMENTS.md#m-214)
 
-`LocalFactorMode::Batched` left `Ct_data` device-only, and
-`DarcyHybridization::ReconstructTotalFlux()` reads it in a host `GOMP_parallel`
-loop. One key isolated it: `Serial` passed, and `Batched` aborted in
-post-processing with the solve already correct. Upstream's `d720f02d62` gives
-the two batched NPC traversal kernels the `HostRead()` that every other kernel
-reading those blocks already has.
+`DarcyHybridization::ReconstructTotalFlux()` reads `Ct_data` in a host
+`GOMP_parallel` loop, so under `LocalFactorMode::Batched` the two batched NPC
+traversal kernels hand it back with `HostRead()`, as every other kernel reading
+those blocks does (upstream's `d720f02d62`). Without that, `Serial` passes and
+`Batched` aborts in post-processing under `debug` with the solve already
+correct. Under `cuda` it is harmless — `_psistar.gf` on `cpu` against `cuda`
+agrees to 6.94e-15 — because a device `Read()` only adds `VALID_DEVICE` and
+never clears `VALID_HOST`, no kernel writes `Ct_data`, and only the debug
+backend protects the page. *An argument that a defect COULD corrupt something is
+not a measurement that it does.*
 
-**MEQ's claim that CUDA would ship a wrong `ψ*` is falsified.** `_psistar.gf` on
-`cpu` against `cuda` agrees to 6.94e-15. The reasons:
-* A device `Read()` only adds `VALID_DEVICE` and never clears `VALID_HOST`.
-* No kernel writes `Ct_data`.
-* Only the debug backend protects the page.
-
-*An argument that a defect COULD corrupt something is not a measurement that it
-did.*
-
-### Pure waste: device-aware zeroing of host scratch → [M-200](MEASUREMENTS.md#m-200), [M-202](MEASUREMENTS.md#m-202)
+### Pure waste: device-aware zeroing of host scratch → [M-200](MEASUREMENTS.md#m-200)
 
 `mfem::Vector::operator=( 0.0 )` is device-aware, so zeroing host-only scratch
-that way gives it a device copy, and the next host read drags it back. Two sites
-did this:
-* `assembleExteriorColumns()`'s `load`.
-* The X-point's `xFluxField` / `xPotentialField`.
-
-Four `UseDevice( false )` calls took `machine-f-diiid` from 36 transfers and
-14.9 MB to 3 and 0.888 MB. No answer changed, and no leg profile could see it,
-because the waste happens once per support sweep.
+that way gives it a device copy, and the next host read drags it back. MEQ's
+host scratch — `assembleExteriorColumns()`'s `load` and the X-point's
+`xFluxField` / `xPotentialField` — carries `UseDevice( false )`: with it
+`machine-f-diiid` makes 3 transfers and 0.888 MB, without it 36 and 14.9 MB. No
+answer changes, and no leg profile can see it, because the waste happens once
+per support sweep.
 
 ## A Device and a host OpenMP region are mutually exclusive → [M-188](MEASUREMENTS.md#m-188)
 
@@ -503,9 +521,8 @@ exits 1 naming both the key and the device, and
 `theDriverRefusesThreadedAssemblyOnADevice` asserts the **pairing**: refused at
 two threads, honoured at one, host path untouched.
 
-**How this survived M-79**: M-129 measured these aborts, reproduced them twice,
-and wrote them down as a property of the device path. *A result that is stable
-and reproducible is still a bug until something explains it.*
+*A result that is stable and reproducible is still a bug until something
+explains it.*
 
 ## Residency
 
@@ -513,38 +530,36 @@ and reproducible is still a bug until something explains it.*
 move with the others, or the one host leg turns every other leg's kernel into an
 upload. Two measurements say so:
 
-* **cuDSS bought no residency** (M-227, M-229). The bordered columns stayed
-  **168 of 168 `H+ D-`**. They are declared `mfem::Vector v( n )`, and **a
-  freshly constructed `mfem::Vector` has `UseDevice()` false**. So item 4's gate
-  was a predicate the data could not satisfy under any trace solver. Setting
-  `UseDevice( true )` on them cost **17× the bus traffic**: the crossing MOVED,
+* **A trace solver on the card buys no residency by itself** (M-229). A
+  freshly constructed `mfem::Vector` has `UseDevice()` false, so bordered
+  columns declared `mfem::Vector v( n )` stay **`H+ D-`** under any trace
+  solver, and a route gated on their device validity cannot open. Making them
+  alone device-capable costs **17× the bus traffic**: the crossing MOVES,
   because `unknown.Add( -damping, y )` makes the iterate device-valid and the
   next step's axis search drags it back.
-* ***A leg ported in isolation does not remove a transfer, it RENAMES one***
-  (M-232). Forced open, the axis constraint's 12.5 MB download reappears at
+* ***A leg ported in isolation does not remove a transfer, it RENAMES one***.
+  Forced open, the axis constraint's 12.5 MB download reappears at
   `refreshXPoint()`, and with that ported too it reappears at `limiterValue()`.
   The count falls only when the **last** host reader goes.
 
 **So every route is gated on the DATA** (`DeviceIsValid() && !HostIsValid()`),
 the only form that is right both before and after residency arrives. A route
 stays inert until its input lives on the device, and then opens by itself.
-`meq::DeviceRows` has had this arrangement since M-208.
+`meq::DeviceRows` is the worked example.
 
-### The axis search on the device → [M-230](MEASUREMENTS.md#m-230), [M-231](MEASUREMENTS.md#m-231), [M-232](MEASUREMENTS.md#m-232), [M-233](MEASUREMENTS.md#m-233), [M-234](MEASUREMENTS.md#m-234)
+### The axis search on the device
 
-`DEVICE-PLAN.md` §3.4 called the mesh search the hardest item, and was wrong
-about why: it is *add a kernel*, once a kernel can evaluate `q_h`.
-* **`FiniteElement::CalcShape` is a host virtual taking an
-  `mfem::IntegrationPoint`**, so no device code could evaluate a field at an
-  arbitrary point, and an element-local Newton is nothing but such evaluations.
-* `PointLocatorDevice.cpp` had named the same blocker from the other side: *"IT
-  LOCATES, IT DOES NOT INTERPOLATE"*.
+**The mesh search is *add a kernel*, once a kernel can evaluate `q_h`.**
+`FiniteElement::CalcShape` is a host virtual taking an
+`mfem::IntegrationPoint`, so no device code can evaluate a field at an
+arbitrary point through MFEM, and an element-local Newton is nothing but such
+evaluations; `PointLocatorDevice.cpp` locates and does not interpolate.
 
 * **`meq::DeviceBasis` borrows nothing from MFEM's internals.**
   * The host asks each element for its shape functions at its own nodes, and
     solves for the constant matrix that re-expresses them in barycentric
     monomials. That is phase B in its purest form.
-  * A fixed quadrature rule could not serve: *a rule is a set of points; a
+  * A fixed quadrature rule cannot serve: *a rule is a set of points; a
     search needs a function*.
   * **The ceiling is degree 4, a measured conditioning bound.** Outside the
     element, where the Newton deliberately spends time, the error grows twenty
@@ -554,38 +569,35 @@ about why: it is *add a kernel*, once a kernel can evaluate `q_h`.
   **2.2e-16 in both directions**. *A test on the final answer passes a port that
   found a different set and picked the same one*. `machine-f-diiid`'s `psi_ax`
   is the same whether or not the device list is merged, and the merge is the
-  half that was nearly left out.
+  half easy to leave out.
 * **The search covers a neighbourhood.** The device roots every element in a
-  sweep, because on a card M-100's 40× economy for a seeded search inverts — but
+  sweep, because on a card the host's 40× economy for a seeded search inverts — but
   a full sweep costs 36× the host's warm ring search, so the device roots a block around the previous axis.
   It finds the block through `meq::PointLocator`'s CSR bin grid, exposed as
   `PointLocator::grid()`: one grid, not two uploads. A warm attempt that finds
   nothing widens to the whole mesh once. *A neighbourhood that silently missed
   the axis would hand the selection a competition its winner was not entered
   in.*
-* **The kernel was 65× off its own arithmetic.**
-  * Both reductions were `mfem::forall( 1, … )`, so the flux scale walked 1.23
-    million dofs on one CUDA core.
-  * The loop bounds were runtime values, so the per-thread arrays went to local
-    memory: **608 bytes of stack frame with zero register spills**. *A stack
-    frame with no spills is not register pressure; it is an array whose bounds
-    the compiler cannot see.*
-  * Templating on the degree takes the frame to 0 bytes and the sweep from
-    **297 ms to 11.9 ms** at 102,840 elements, with the lists still
-    bit-identical.
-  * It is not `mfem::reduce`, which takes a host reference and would put the
-    kernel's one device scalar back on the bus.
+* **The kernel's reductions are not `mfem::forall( 1, … )`**, which walks the
+  flux scale's 1.23 million dofs on one CUDA core, **and its loops are
+  templated on the degree**: runtime bounds put the per-thread arrays in local
+  memory, **608 bytes of stack frame with zero register spills**. *A stack
+  frame with no spills is not register pressure; it is an array whose bounds
+  the compiler cannot see.* Templated, the frame is 0 bytes and the sweep
+  **11.9 ms** at 102,840 elements (297 ms untemplated), the lists bit-identical.
+  It is not `mfem::reduce`, which takes a host reference and would put the
+  kernel's one device scalar back on the bus.
 
 **Measured end to end** → **[M-235](MEASUREMENTS.md#m-235)**: the device wins
 the production bordered case in both formats.
 * `mf`'s solve reads 0.81× and 0.85× of the host, and the fastest of sixteen arms
   is single + CUDA at 2.445 s against the double host's 3.727 s.
-* The device loses the big fixed-boundary cases, and **not on the FP64 rate**.
-  The axis route was correctly off (`0 taken, 15 declined`), so the host sweep
-  ran with `hostLoopsAreSafe()` false: 1.00 cores, 18–20% of the wall, with the
-  11.9 ms kernel built and idle beside it.
+* In M-235 the device loses the big fixed-boundary cases, and **not on the
+  FP64 rate**: the axis route is correctly off (`0 taken, 15 declined`), so the
+  host sweep runs with `hostLoopsAreSafe()` false — 1.00 cores, 18–20% of the
+  wall, with the 11.9 ms kernel built and idle beside it.
 
-### The iterate's other readers, and the bordered columns → [M-237](MEASUREMENTS.md#m-237), [M-238](MEASUREMENTS.md#m-238)
+### The iterate's other readers, and the bordered columns → [M-238](MEASUREMENTS.md#m-238)
 
 `src/meq/ResidentIterate.hpp` gives device routes behind the same gate to:
 * the five plasma element loops;
@@ -596,54 +608,38 @@ the production bordered case in both formats.
 Forced open, 126 of 126 evaluations equal their host loops.
 
 * ***A second expression of the physics is bit-identical only where it is the
-  same expression.*** `hermite10Prime` factored where `Profiles.cpp` expands,
-  costing an ulp in every derivative route. `SourceViewTests` could not see it,
+  same expression.*** A `hermite10Prime` factored where `Profiles.cpp` expands
+  costs an ulp in every derivative route, and `SourceViewTests` cannot see it,
   because its derivative envelope is four ulps of `psi` wide.
 * **Removing the readers does not open the gate.** Unforced, the routes read
   `0 taken` until the bordered columns are device-capable, and then every route
-  opens by itself. With the columns resident, device-to-host traffic over a
-  `machine-f-diiid` run falls from 259 MB to 101 MB and host-to-device from
-  692 MB to 543 MB.
+  opens by itself (the bus totals are *Where it stands*'s).
 * **The dense fill's device contraction is bit-identical to `rowDot()`** only
   because `psi_bnd`'s `-limiterValue()` is a flag on the finished sum and not a
   negated weight. *`-( +0 )` is `-0`, and a sum of negated terms from `+0` is
   `+0`.*
-* **Of the 29 shipped examples M-238 ran, two differed under CUDA, and both
-  are resolved.**
-  * `diverted-tokamak` is the stale-snapshot defect above (M-239), now fixed.
-  * `rotating-normalised` located a different axis on the host: its axis sits
-    on the mesh line `z = 0`, and the host's warm ring walk followed one twin
-    of it where the device and the sweep took the other. The ring walk now
-    merges twins by the sweep's rule, and host and `--device debug` both read
-    1.039297e-01 (→ **[M-299](MEASUREMENTS.md#m-299)**).
+* **`rotating-normalised`'s axis sits on the mesh line `z = 0`, which has
+  twins.** The host's warm ring walk merges twins by the sweep's rule, so the
+  host and `--device debug` take the same one and both read 1.039297e-01
+  (→ **[M-299](MEASUREMENTS.md#m-299)**). `diverted-tokamak`'s moving support
+  is the snapshot class above (M-239).
 
-### The first evaluation of a solve → [M-240](MEASUREMENTS.md#m-240)
+### The first evaluation of a solve
 
-Uploading the iterate before its first reader made phase C *worse* on its own,
-for this chain of reasons:
-* A `Type = "ramp"` guess leaves the flux block zero, so every element reports a
-  root.
-* The device route refused that list as over its ceiling.
-* The host fallback then downloaded the iterate it had just been sent.
-
-`perf` put the 22 s in `CriticalPointFinder::mergeCandidates()`, a quadratic walk
-of the kept list that the host paid too. The fixes:
-* **The merge is now grid-indexed and returns the walk's list to the bit**, with
-  the walk itself as the test's oracle.
-* The ceiling is gone, the list being bounded by the mesh.
+**A `Type = "ramp"` guess leaves the flux block zero, so every element reports a
+root at the first evaluation**, and the device route takes that list rather
+than refusing it: a refusal sends the host fallback to download the iterate it
+has just been sent. So the list has no ceiling beyond the mesh, and:
+* **`CriticalPointFinder::mergeCandidates()` is grid-indexed** and returns the
+  quadratic walk's list to the bit, with the walk itself as the test's oracle.
+  The quadratic walk costs 22 s on `ff3`, on the host too; grid-indexed, the
+  axis leg reads 0.40 s. *A cost attributed to a route is the route's only if
+  the other route does not pay it.*
 * The nodal fallback is two exact reductions on the device, because
-  `mfem::ArgMaxReducer` gives a tie to whichever element joined *last*.
+  `mfem::ArgMaxReducer` gives a tie to whichever element joins *last*.
 
-`ff3`'s axis leg reads 0.40 s against 22.1 s. *A cost attributed to a route is
-the route's only if the other route does not pay it.*
-
-Four more of MEQ's crossings went at the same time:
-* Phase D downloaded the answer twice through its aliases.
-* The output stage restored mesh nodes with a device-aware `=`.
-* `fluxGf` was negated on the device.
-* `rLoc` arrived host-valid.
-
-`GradShafranovSolver::downloadSolution()` is phase D.
+`GradShafranovSolver::downloadSolution()` is phase D, one download of the
+answer.
 
 ## cuDSS
 
@@ -654,7 +650,7 @@ differ: 6.7e-16, 1.8e-15 and 3.6e-15 at `K = 1, 4, 16`.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *cuDSS determinism:
 SetDeterministic and per-column Mult*.
 
-**MEQ is clear of the two wrong-answer traps, and was checked**:
+**MEQ is clear of the two wrong-answer traps, checked rather than assumed**:
 * `CUDSS_MTYPE_SYMMETRIC`, under which the deterministic switch returns an
   exactly zero solution.
 * The setters' order dependence. MEQ builds `NONSYMMETRIC` / `FULL` and calls
@@ -668,15 +664,15 @@ whenever `Backend::CUDA_MASK` is allowed and the file named no trace solver.
 keys beside it rightly use `DEVICE_MASK`, being about memory and routes rather
 than a vendor library.
 
-**The parity instrument survived cuDSS, which §3.5 predicted it would not.**
+**The parity instrument survives cuDSS.**
 * The bordered constraint is genuinely nondeterministic: `-6.465e-12`, then
   `-6.466e-12`.
 * Over eight repeats, every field `DeviceParity` compares is identical: 2 Newton
   steps, `psi_ax = 3.759851e-01`, `psi_bnd = 7.081394e-02`, and the X-point at
   `( 1.200929, -0.999491 )`.
 * The driver prints seven figures of a quantity perturbed at the fifteenth. So
-  the exact assertion stays exact, resting on printed precision now rather than
-  on determinism. **If it ever flickers, widen it to the measured spread**, not
+  the exact assertion stays exact, resting on printed precision rather than on
+  determinism. **If it ever flickers, widen it to the measured spread**, not
   to a convenient tolerance.
 
 **`TraceSolver = "cudss"` without a Device is refused, and the reason is
@@ -691,11 +687,8 @@ measured.**
   Newton iteration for the one part that moved. That is upstream's
   "group 4 alone" case, which their own measurement calls plausibly slower than
   staying on the host.
-* **The measurement moved under it**, which is why the gate is *refuse without a
-  device* rather than *refuse always*. M-173 read `--device cuda` at 2.14× slower,
-  but that arm ran `AssemblyMode::Batched`, which costs 1.74× on its own
-  ([M-185](MEASUREMENTS.md#m-185)). With today's defaults the solve leg is at
-  parity, and on a resident path cuDSS is the only trace solver that does not
+* **The gate is *refuse without a device* rather than *refuse always***: with
+  the device defaults the solve leg is at parity (→ **[M-185](MEASUREMENTS.md#m-185)**), and on a resident path cuDSS is the only trace solver that does not
   force a round trip.
 * **The library route stays open**: `TraceSolverScaling` constructs the Device
   first, and the `cuDSSTraceSolver` ctest is how cuDSS's agreement with UMFPACK
@@ -704,7 +697,7 @@ measured.**
 
 *Exposing a knob makes reachable, by somebody who has not read the library's
 documentation, every precondition that documentation records.* The Device
-requirement had been written in `GradShafranov.hpp` all along.
+requirement is written in `GradShafranov.hpp`.
 
 ## `AssemblyMode::Threaded` is a PROMISE MEQ makes, and it is load bearing
 
@@ -727,15 +720,15 @@ the same flag, so two sets of integrators are covered:
 The `HDGExtensionIntegrator` and `NormalTraceJumpIntegrator` scratch are guarded
 upstream too (`CLAUDE_MFEM.md`, *`../../mfem-hdg-dev` is receive-only*).
 
-**It is not decorative, and that is falsified rather than argued.** Comment out
+**It is not decorative, and that is measured rather than argued.** Comment out
 the one line and `machine-f-diiid` exits **2** with *"AssemblyMode::Threaded is
 unsafe for this problem"*, on both the Newton and the Picard-then-Newton paths.
 
 ## Which integrators need device offload, and the batched routes
 
 **The inventory, taken from the installed headers.** Sites are named by function
-rather than line number, because line numbers in this table went stale by
-hundreds of lines. `grep` for the integrator.
+rather than line number, because line numbers go stale by hundreds of lines.
+`grep` for the integrator.
 
 | integrator | where MEQ installs it | device path |
 |---|---|---|
@@ -746,6 +739,8 @@ hundreds of lines. `grep` for the integrator.
 | **`mfem::HDGDiffusionIntegrator`** | potential mass, interior **and** boundary faces — `buildForms()` | **none** |
 | **`meq::SourceIntegrator`** | potential mass NON-LINEAR form, domain — `buildForms()` | **none, and it is the one MEQ owns** |
 | **`mfem::HDGExtensionIntegrator`** | flux mass, boundary faces, curved and free-boundary only — `buildForms()` | **needs no kernel of its own**: `AssembleFluxMassBdrMatricesBatched()` batches the scatter and only checks the element block's size. Agrees to **8.65e-15** → **[M-185](MEASUREMENTS.md#m-185)** |
+| `mfem::VectorMassIntegrator( R/(1 − Δ) )`, a `ProductCoefficient` | flux mass, domain, under a `Δ` of position — `buildForms()` | **weights on the host**: `HDGCoefficientOnDevice()` takes no product, so `HDGElementMassBatched()` evaluates it per point. Refused under a Device (M-470) |
+| **`mfem::MixedConductionNLFIntegrator( AnisotropicFluxLaw )`** | block non-linear form, under a `Δ` that reads `ψ`, `Ψ` or `B` or beside a conductor field — `buildForms()` | **none**: `FullNL`'s element-local Newton is the host element loop, and `HDGMixedConductionResidualCanBatch()` refuses any law but `LinearDiffusionFlux`. Refused under a Device (M-470) |
 | `mfem::DomainLFIntegrator`, `mfem::VectorBoundaryFluxLFIntegrator` | the two right-hand sides, in the `assemble*Rhs()` helpers | none, and it does not matter: once per mesh |
 
 **The hybridized path never reaches a PA entry point, and PA is not the route.**
@@ -756,10 +751,9 @@ factorisation and MEQ is triangles.
 **`AssemblyMode = "batched"` IS the route.** `DarcyForm::Assemble()` calls the
 four `Assemble*Batched()` routines **in front of** each element loop. Each
 returns false having done nothing unless `Batched` was asked for, and only then
-does `ComputeElementMatrix()` run. *The reading that a route was missing came
-from a doxygen comment on a member declaration, believed without reading the
-call site in front of it. A comment documents an intent; the call site is the
-fact.* On `machine-f-diiid` with all three batched keys, face assembly, local
+does `ComputeElementMatrix()` run. *A doxygen comment on a member declaration
+can say a route is missing while the call site in front of the loop takes it. A
+comment documents an intent; the call site is the fact.* On `machine-f-diiid` with all three batched keys, face assembly, local
 factorisation, local solve and trace assembly all read yes, with `psi_ax` to
 every digit (M-185).
 
@@ -786,11 +780,11 @@ else's translation unit.*
 `GradShafranovSolver` and are settable from a file.
 * **`TraceAssemblyMode` batched** is worth 7–9% of the DIII-D solve and is the
   default everywhere.
-* **`AssemblyMode::Batched` is a 15–27% LOSS on the host** (M-99, M-101) — a
+* **`AssemblyMode::Batched` is a 15–27% LOSS on the host** (M-99) — a
   measurement of the host and not a verdict on the route. It is the device route,
   carrying the 25 `forall` launch sites in `fem/darcy/` and `BatchedLinAlg`.
   *A cost is a property of a target, not of a route.*
-* **`LocalFactorMode::Batched`** now keeps the condensation cache
+* **`LocalFactorMode::Batched`** keeps the condensation cache
   (`condensationCacheTaken()` reads yes) and is a small consistent gain on the
   host, about 4% on `ComputeH`. The host default stays `Serial`, because 1% of
   the wall is inside the serial arm's spread, and that is not reason enough to
@@ -805,7 +799,7 @@ else's translation unit.*
   threading off there, and the element and interior-face loops are 71% of the
   first assembly on `fixed-f-diiid` at 102,840 triangles.
 * **What it costs is the last bit.** Swept bitwise, `AssemblyMode::Batched`
-  differs from the host at 3.5e-16 to 4.7e-16 (M-209): its face kernels
+  differs from the host at 3.5e-16 to 4.7e-16: its face kernels
   accumulate `D` through `AtomicAdd` from three or four faces per element.
   **Bit-identity is a test instrument and not a device requirement**: no run is
   converged in the physics to 1e-15, and `DeviceParity` compares printed digits.
@@ -829,7 +823,6 @@ else's translation unit.*
 * **Not `Threaded`**: the host default is `Threaded`, which the driver refuses
   under a Device above one thread (M-188). *An inherited default has to be
   honourable in the configuration that inherits it.*
-  → **[M-136](MEASUREMENTS.md#m-136)**.
 
 **The ordered list, weighted by the leg profile** → **[M-80](MEASUREMENTS.md#m-80)**.
 
@@ -839,10 +832,9 @@ else's translation unit.*
    because the border spends four residuals per step. **Both sides of the device
    interface are built**:
    * MEQ's half is `meq::SourceView` (the POD), `sourceF()`/`sourceDFdPsi()`,
-     and `sourceResidualAtPoint()`/`sourceGradientAtPoint()`
-     (→ **[M-177](MEASUREMENTS.md#m-177)**).
+     and `sourceResidualAtPoint()`/`sourceGradientAtPoint()`.
    * `meq::makePlasmaSourceView()` covers coil-augmented sources by viewing the
-     plasma term alone (→ **[M-191](MEASUREMENTS.md#m-191)**).
+     plasma term alone.
    * It is the single `CanBatch*` predicate MEQ fails, `CanBatchLinearResidual()`,
      and that refusal is correct, because the integrator genuinely is
      non-linear. Upstream's half is a sibling for that case, the batched
@@ -861,23 +853,21 @@ else's translation unit.*
    * This integrator is a `BilinearFormIntegrator` on the flux mass bilinear
      form, so it lands in `A` and is assembled once.
    * It makes `A` asymmetric (5.4e-01) but not solution-dependent. *Asymmetry
-     was read as state dependence.*
+     is not state dependence.*
 4. **Nothing for the two linear-form integrators**, assembled once per mesh.
 
 ## Single precision
 
-**It is built last, after residency, which is the ordering decision worth
-keeping.** A single-precision build destroys the parity instrument: a
+**Device work is built and checked in double, and converted to single
+afterwards.** A single-precision build destroys the parity instrument: a
 disagreement could be a wrong kernel or a narrower format, and nothing
-distinguishes the two. So residency is built in double, where it can be checked,
-and converted afterwards. The early experiment was a single-precision **host**
-build, which needs no device.
+distinguishes the two. A single-precision **host** build needs no device.
 
 **Why it is worth having at all**:
 * This card's FP64 runs at 1/32 to 1/64 of FP32, where a datacentre part runs at
   about 1/2.
 * Under a partial offload the format hardly matters, because the loss is host
-  serialisation (M-173).
+  serialisation.
 * A fully resident solve, though, competes against eight host cores in the one
   format the card is crippled for.
 
@@ -888,7 +878,7 @@ build, which needs no device.
 
 ### What it measures
 
-* **It works** → **[M-184](MEASUREMENTS.md#m-184)**. `machine-f-diiid` in single
+* **It works**. `machine-f-diiid` in single
   precision, on the host and under CUDA, gives `psi_ax = 3.759862e-01` against
   `3.759851e-01`. That is 2.9e-6 relative, FP32's floor, with the axis at the
   same point to four decimals.
@@ -904,26 +894,26 @@ build, which needs no device.
     (→ **[M-221](MEASUREMENTS.md#m-221)**).
   * `NewtonRelativeTolerance = 1.0e-10` cannot be met. The run stalls at 3.3e-07
     and burns 400 iterations.
-* **Both builds read 83 of 84, the same deliberate red**
-  → **[M-303](MEASUREMENTS.md#m-303)**; parity was first reached at 62 of 63
-  each → **[M-222](MEASUREMENTS.md#m-222)**. MKL 2026.2 and PARDISO's
-  refinement cap move single's knife edges both ways
+* **Single's reds beyond double's are `CLAUDE.md`'s list** (*Commands*)
+  → **[M-303](MEASUREMENTS.md#m-303)**. MKL 2026.2 and PARDISO's refinement
+  cap move single's knife edges both ways
   (→ **[M-302](MEASUREMENTS.md#m-302)**).
   * `k+1` above `k = 1` is a double-build acceptance: round-off contaminates the
     flux by 203× at `k = 2` and by 1.5× on the coarsest mesh at `k = 3`. So it is
     skipped by degree, loudly, with the absolute ceiling still asserted.
     → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *A per-pair rate criterion,
     or a wider `rateSlack`, in single precision*.
-  * The port is 38 files and 405 lines (→ **[M-217](MEASUREMENTS.md#m-217)**).
-    The double build was **bit-for-bit unchanged at every step**, which is what
-    the `std::max`-against-the-historical-value construction is for. A guard in
-    the wrong place cannot weaken double.
+  * The port is 38 files and 405 lines (→ **[M-217](MEASUREMENTS.md#m-217)**),
+    and every guard is `std::max`'d against its double value, so the double
+    build is **bit-for-bit** what it is without the port. A guard in the wrong
+    place cannot weaken double.
 
-### Tolerances and floors → [M-174](MEASUREMENTS.md#m-174), [M-217](MEASUREMENTS.md#m-217), [M-219](MEASUREMENTS.md#m-219), [M-220](MEASUREMENTS.md#m-220), [M-306](MEASUREMENTS.md#m-306)
+### Tolerances and floors → [M-217](MEASUREMENTS.md#m-217), [M-219](MEASUREMENTS.md#m-219), [M-220](MEASUREMENTS.md#m-220), [M-306](MEASUREMENTS.md#m-306)
 
 ***A tolerance that does not scale with `real_t` is a build-configuration bug
-wearing a numerical costume.*** Six constants were right for double, wrong for
-single, and silent:
+wearing a numerical costume.*** Six constants are right for double, wrong for
+single and silent unless they scale, so each is `std::max`'d or `#ifdef`'d
+against its double value:
 * `PointLocator::insideTolerance`.
 * MFEM's `MFEM_VERIFY( err < 1e-10 )`.
 * `normalisationDifferenceStep`.
@@ -931,18 +921,17 @@ single, and silent:
 * `CriticalPointFinder`'s `tolerance`.
 * `CriticalPointFinder`'s `jacobianStep`.
 
-Each is now `std::max`'d or `#ifdef`'d against its historical value. **The worst
-was MFEM's** (→ **[M-183](MEASUREMENTS.md#m-183)**):
-`ExtensionBoundaryQuadrature` yields 21 points per face in double and **0** in
-single, because its rejection floor follows `eps` while its `fd_step` does not.
-It returns normally, so MEQ's exterior DtN coupling dropped out of the bordered
-Jacobian while staying in the residual.
+**The worst is MFEM's**: `ExtensionBoundaryQuadrature` with a `fd_step` that
+does not follow `eps` yields 21 points per face in double and **0** in single,
+because its rejection floor does follow `eps`. It returns normally, so the
+exterior DtN coupling drops out of the bordered Jacobian while staying in the
+residual.
 
 * ***A tolerance tuned against a solve that did not converge is tuned against
-  nothing.*** `newtonRelativeTolerance = 1.0e-12` sits seven orders below
-  single's residual floor of 2.2e-06, so 23 of the first 45 red tests never
-  reached an assertion. This is a solver constant, not an assertion, and no
-  assertion sweep could have found it.
+  nothing.*** A `newtonRelativeTolerance = 1.0e-12` sits seven orders below
+  single's residual floor of 2.2e-06, and a test that stops there never reaches
+  its assertion. This is a solver constant, not an assertion, and no assertion
+  sweep finds it.
 * ***A default is only a default on the paths that do not override it.***
   `setNewtonControl()` is called at some fifty sites with their own literals, so the
   floor is not theirs to apply: they pass the request, and the solver stops the
@@ -951,18 +940,19 @@ Jacobian while staying in the residual.
   `meq::newtonTolerance()`'s ten `eps` is that stop's GATE, and still the floor
   of the iterations with no stop of their own: the tracer, KINSOL, the Picard
   fixed point and the toroidal map's statement of its inner accuracy.
-* ***A fixed floor on an absolute residual is a scale left out.*** Ten `eps`
-  was the stop on every single-precision Newton, and the floors it stood for
-  run from 0.07 to 4.2 `eps` over the suite: it sat 17 times over the median,
-  a quadratic step short. On `XPointBorder`'s machine that left the bordered
-  Picard route's every warm sweep one Picard step from its last answer, and the
-  two routes 1.1e-04 apart; at the floor they agree to 4e-06
+* ***A fixed floor on an absolute residual is a scale left out.*** The floors
+  of the suite's single-precision Newtons run from 0.07 to 4.2 `eps`, so ten
+  `eps` as every one's stop sits 17 times over the median, a quadratic step
+  short: on `XPointBorder`'s machine it leaves the bordered Picard route's
+  every warm sweep one Picard step from its last answer, and the two routes
+  1.1e-04 apart, where at the floor they agree to 4e-06
   (→ **[M-306](MEASUREMENTS.md#m-306)**). A one-ulp perturbation of the unknowns
   measures the floor within 0.4 to 2.4 on a smooth source and is orders over
   it where the source jumps at the plasma edge, so it decides only under the
   gate, and a step that fails to halve the residual decides where it misses.
-* ***A tolerance a solver was GIVEN is the floor on what it can achieve.*** Seven
-  sites asserted `< 1e-8` on a solve whose stop is the format's own floor.
+* ***A tolerance a solver was GIVEN is the floor on what it can achieve.*** An
+  assertion of `< 1e-8` on a solve whose stop is the format's own floor asserts
+  the format, not the solve.
 * ***A fixed-point iteration's floor is its map's, not Picard's.*** Newton
   squares its residual across the target; Picard contracts by a fixed factor and
   approaches its floor from above. Solving the condensed system for the whole
@@ -987,53 +977,44 @@ Jacobian while staying in the residual.
   not.* And *a controlled experiment whose signal is below the floor is a
   double-build acceptance, not a tolerance to widen*: loosening one would leave
   a case that cannot tell a 5% Jacobian error from an exact one.
-* ***A suite count is not a measurement of a suite.*** One repair moved the count
-  by 1 and the inventory by 18. Restoring the install moved the count *up*,
-  because a test that had aborted at its first case now ran all of them. Read the
-  distinct failing cases.
+* ***A suite count is not a measurement of a suite.*** A repair can move the
+  count by 1 and the inventory by 18, and a test that aborted at its first case
+  and now runs all of them moves the count *up*. Read the distinct failing
+  cases.
 
 * ***A divergence overflows in one format and runs out of budget in the
   other.*** `AnisotropicConvergence`'s firehose case diverges in both; single
   overflows inside thirty steps, and MFEM's `MFEM_VERIFY( IsFinite( norm ) )`
   is an `mfem::ErrorException`, not the `std::runtime_error` the anisotropy's
-  refusal is wired to, so the refusal double reaches was not reached. The
-  plain Newton path reports a non-finite residual as its own runtime error,
-  with the last finite iterate kept (→ **[M-350](MEASUREMENTS.md#m-350)**).
+  refusal is wired to. So the plain Newton path reports a non-finite residual
+  as its own runtime error, with the last finite iterate kept, and single
+  reaches the refusal double reaches (→ **[M-350](MEASUREMENTS.md#m-350)**).
 * ***A Newton order fitted where the format leaves one triple reads the
   trajectory.*** The anisotropic models' quadratic triples sit 50 to 170 times
   under single's floor, and the triples left read the same in both formats.
-  Each claim was re-asserted against a Jacobian mutation measured in single,
+  Each claim is asserted against a Jacobian mutation measured in single,
   or skipped loudly where none discriminates; a triple that LANDS on the
   floor can only under-state the order, so it certifies a quadratic one and
   never refutes it (M-350).
 
-### What was not a tolerance
+### What is not a tolerance
 
-* **`TransformBack()`'s default tolerance** is `1e-7` in single, 0.84 of one
-  float epsilon.
-  * It is tighter than the `phys_rtol` of the `InverseElementTransformation`
-    that `TransformBack()` constructs.
-  * So on a straight triangle the Newton reaches neither exit and returns
-    **`Unknown`**, which a caller testing `== Inside` reads as *not this
-    element*.
-  * `meq::inverseTransformTolerance()` fixes MEQ's five verdict-consuming sites,
-    and is `1e-15` in double.
-  * **It was a wrong answer and not only a slow one**:
-    * The tracer fell back on `Mesh::FindPoints` 108, 240 and 95 times over three
-      surfaces, against none in double.
-    * A band excursion read 0.628 h against 2.027 h.
-    * The warm start's lost nodes were cured by *constructing* the inverse, not
-      by the better initial guess they were credited to. *A fix that works is
-      not an explanation of why.*
-  * **Fixed upstream**: `tol_0` is `1e-6` in single from `meq-integration`
-    `81ecf3281e`, which is MEQ's own value, so the explicit argument and the
-    default agree. MEQ keeps the argument, so it does not depend on the install
-    -> [M-271](MEASUREMENTS.md#m-271).
+* **`TransformBack()`'s tolerance in single is `meq::inverseTransformTolerance()`,
+  `1e-6`** (`1e-15` in double), passed explicitly at MEQ's five
+  verdict-consuming sites so it does not depend on the install; upstream's
+  default `tol_0` agrees from `meq-integration` `81ecf3281e`.
+  * A tolerance of `1e-7`, 0.84 of one float epsilon, is tighter than the
+    `phys_rtol` of the `InverseElementTransformation` that `TransformBack()`
+    constructs, so on a straight triangle the Newton reaches neither exit and
+    returns **`Unknown`**, which a caller testing `== Inside` reads as *not
+    this element*.
+  * **That is a wrong answer and not only a slow one**: the tracer falls back
+    on `Mesh::FindPoints` 108, 240 and 95 times over three surfaces against
+    none in double, and a band excursion reads 0.628 h against 2.027 h.
 * **`mfem::VertexConePath` aborts on a vertex lying exactly on `Γ`**. It
   differences a mean of ray endpoints from the vertex, and gets the zero vector.
   `meq::markingOffset()` keeps `MarkLevelSetSubdomain()` off the set that
-  round-off cannot decide. It is exactly zero in double. It also closed
-  `DriverAcceptance` marking 451 elements against 450.
+  round-off cannot decide. It is exactly zero in double.
 * **Structural absences.**
   * UMFPACK is double only, so an example naming `TraceSolver = "umfpack"` fails
     in single. `meq::defaultTraceSolver()` is build-conditional, and **an example
@@ -1041,22 +1022,20 @@ Jacobian while staying in the residual.
   * gslib has no floating-point abstraction, so `MFEM_USE_GSLIB` cannot be
     built beside `MFEM_PRECISION = single`. Every bordered free-boundary case
     fails cold even in double, so the warm start is load-bearing physics, and
-    `meq::PointLocator` replacing gslib is what gives a single build one
-    (M-174, M-176).
+    `meq::PointLocator`, not gslib, is what gives a single build one (M-176).
   * `locatePotentialPoint()` keeps the best near miss within
     `meq::samplerInsideTolerance()`.
   * **`install-single` is `install` minus six things, not minus precision**
     (→ **[M-218](MEASUREMENTS.md#m-218)**). SuiteSparse and gslib have no single
     build. MFEM has no guard that `SUNDIALS_PRECISION` matches `real_t`, and
-    does not compile in that pairing without `sundials-real-t`. PARDISO resolved
+    does not compile in that pairing without `sundials-real-t`. PARDISO resolves
     against `libmkl_sequential`. *A configuration stated in flags is not a
-    configuration*, and a red test there cannot say which difference it met
-    (M-210's attribution rule, applied to a failure).
+    configuration*, and a red test there cannot say which difference it met.
 * **A single build type-checks a seam that the double build collapses.**
   * A function returning both `double` and `real_t` compiles only when the two
     are the same type.
-  * `std::max`'s refusal to deduce a common type flagged all 13 of the tree's
-    `std::max( 1.0e-300, ‖x‖ )` guards. As a float comparison, a `1e-300` guard
+  * `std::max`'s refusal to deduce a common type flags every
+    `std::max( 1.0e-300, ‖x‖ )` guard. As a float comparison, a `1e-300` guard
     is below float's smallest subnormal and does not loosen; it disappears.
   * `meq::KnotView::psi` is `real_t` where `meq::Profile`'s abscissae are
     `double`. So an interval boundary moves by an ulp, and at a coil edge that
@@ -1076,37 +1055,96 @@ Jacobian while staying in the residual.
   *the safety net works; the branch does not* — while `diverted-tokamak-xpoint`,
   on the same machine and mesh, solves.
 * ***A run that converges is not a run that converged to your fixed point.***
-  `XPointBorder`'s weight 4 finished in 195 iterations against 11 for the others,
-  in a neighbouring basin, reporting `converged`. The discriminator is the
+  `XPointBorder`'s weight 4 can finish in 195 iterations against 11 for the
+  others, in a neighbouring basin, reporting `converged`. The discriminator is the
   *work*.
 
-### The setup loss was a bisection with no stopping rule → [M-242](MEASUREMENTS.md#m-242)
+### A bisection needs a stopping rule → [M-242](MEASUREMENTS.md#m-242)
 
-Single precision read as a 1.1× to 2.4× loss, while every threaded solve leg was
-10–27% faster per call.
-* The loss was two single-threaded host legs, `setup` and `re-assembly`, doing
-  identical work.
-* The suspect, `extensionFdStep()`, was wrong. `perf` named
-  `meq::BoundaryShape::shiftedAngle`, which is a `double` in both builds, so its
-  2.99× self time was a **call count**.
-* `mfem::VertexConePath`'s `tol_` is `1e-13`, and `FirstCrossing()`'s bisection
-  floors at `eps*length`. That is six orders above `1e-13` in single, so every
-  ray ran to `max_iter = 100`.
-* It misreports nothing, so only a clock could see it.
+`mfem::VertexConePath`'s `tol_` is `1e-13`, and `FirstCrossing()`'s bisection
+floors at `eps*length`, six orders above `1e-13` in single, so without a stop
+of its own every ray runs to `max_iter = 100`. It misreports nothing, so only a
+clock sees it: a single-precision loss on the two single-threaded host legs,
+`setup` and `re-assembly`, that `perf` shows as
+`meq::BoundaryShape::shiftedAngle`'s self time — a `double` in both builds, so
+a **call count**.
 
-**The repair is the termination, not a tolerance.** `meq::pathTolerance()` was
-built, swept and reverted whole: every value loose enough to help moved an
-answer, taking `ConductorSubtraction`, `DriverAcceptance` and
-`MachineFixedBoundary` red. Upstream's `238f719f50` stops the bisection when the
-midpoint stops moving, `if ( tm <= ta || tm >= tb )`.
-* Float then stops at about 20 halvings.
-* Double still stops at 39, so double is bit-identical.
+**The repair is the termination, not a tolerance**: every path tolerance loose
+enough to help moves an answer (`ConductorSubtraction`, `DriverAcceptance` and
+`MachineFixedBoundary` go red). Upstream's `238f719f50` stops the bisection when
+the midpoint stops moving, `if ( tm <= ta || tm >= tb )`.
+* Float stops at about 20 halvings.
+* Double stops at 39, so double is bit-identical.
 * All three path classes reach that one `FirstCrossing()`.
 
 Upstream pins it **in double**, with a tolerance no double bracket can reach and
 a count of calls: *a format-specific defect is pinned by putting the other format
-in the same position*. With the fix, single is 0.81× to 0.90× of double per
-Newton step, and 0.69× to 0.81× on setup.
+in the same position*. Single is 0.81× to 0.90× of double per Newton step, and
+0.69× to 0.81× on setup.
+
+### The element-local recovery and `Reconstruct()` are refined → [M-379](MEASUREMENTS.md#m-379), [M-380](MEASUREMENTS.md#m-380), [M-381](MEASUREMENTS.md#m-381), [M-387](MEASUREMENTS.md#m-387), [M-388](MEASUREMENTS.md#m-388), [M-389](MEASUREMENTS.md#m-389)
+
+M-371's 200× on `ψ_h` and `Reconstruct()`'s 5.5e-7 are both MFEM's, and
+`RecoveryPrecision` separates them with the hybridization's own stored blocks,
+checked bit for bit against the fields MFEM recovers.
+* **The recovery is an unstable algorithm, not bad data.** `MultInv()` forms
+  `A⁻¹ b_u` and subtracts `A⁻¹ Bᵀ p`, two intermediates 36–124× the flux they
+  leave (up to 2,190×, as `1/h` and with `k`). The block-Schur route's backward
+  error is 11–33ε at the median element, against 0.12ε for one pivoted LU of
+  the same matrix, and **the same in ε in double**. `B A⁻¹ b_u − b_p` does not
+  cancel, so a rescaling cannot help: a power-of-two block scaling is
+  bit-identical, and Ruiz gains ≤ 1.3×.
+* **`Reconstruct()`'s floor is its local load, assembled in real_t.** Its solve
+  is backward stable and a double solve buys 1.2–1.3×. The load formed in double
+  reaches 1.6e-7, and with refined fields as well 0.48e-7, the trace's level.
+* **Upstream's fix is one refinement pass with the residual in double**, on the
+  factors already held, on the per-element and the batched routes, and the
+  reconstruction's load formed and held in double with one pass against it:
+  `DarcyHybridization::SetLocalRefinement()`, off by default upstream.
+  **MEQ turns it on in both precisions, with no key**:
+  `GradShafranovSolver::setLocalRefinement()` is true by default and is
+  applied in `formSystem()` before every `FormLinearSystem()`, which is where
+  `ComputeH()` copies `A` and `D` (set after it, the recovery aborts).
+  `Reconstruct()` reads the same flag when it runs, so every `postProcess()`
+  and `reconstructAt()` is refined. The setter exists for the instruments.
+* **In single it does what M-379 and M-381 predict** (M-387, M-388):
+  `ψ_h` at 1.2–1.3× the trace's σ on the host and 1.0–1.1× on the card
+  (176–440× unrefined), `ψ*` at 1.1–1.2× and 1.0–1.1× (5.4–7.4e-7 unrefined),
+  `q_h` at the trace times `L/h`, which only a quieter trace moves. Upstream's
+  pass agrees with `RecoveryPrecision`'s own (d′) to 0.2ε on the host and 3–4ε
+  on the card's batched route, and **off reproduces the unrefined numbers to
+  every printed digit**.
+  In double the switch moves `ψ_h` by 200–1,300ε of its largest value and
+  `ψ*` by 15–70ε (`SolverContract`).
+* **What it does not reach is the NPC route**: every Newton solve, the
+  bordered one, `linearise()`'s retained linearisation and its back-solves,
+  and `ReduceRHS()`. There the fields are Newton state and the last Newton
+  steps refine them: on the normalised box `ψ_h` is 1.09× the trace with the
+  switch on or off, so **the NPC route shows no floor of its own** (M-387).
+  The reconstruction is refined on every path, the NPC one included (`ψ*`
+  1.7e-7 there, 5.6e-7 unrefined).
+* **What is left in single is the trace, `q_h`'s `L/h`, and `ψ̃`.** On the card
+  the linear path's trace is cuDSS's one solve, 0.9–3.3ε against PARDISO's
+  0.4ε, growing with `n`, and with the recovery refined it is the card's floor.
+  `ψ̃`'s dofs sit at 1.6–1.8× the trace with M-385's interpolant, but its
+  value at the located axis is 3–13× its value at a fixed point, so the family
+  labelled by `ψ̃` at the axis moves 8.4e-6 to 4.3e-5 refined or not, while the
+  one labelled by the finder's `ψ_h` is 30–100× quieter refined
+  (M-387; `TODO`, *Left open by the local refinement*).
+* **Two single-precision assertions hold only on the unrefined recovery's
+  noise, so they are asserted where the error still converges at `k+1`**
+  (M-390, `meq::tests::discretisationPoints()`, every mesh in double):
+  `ExtensionConvergence`'s *`ψ*` below `ψ_h` on the finest mesh* and
+  `EstimatorConvergence`'s *`η` above `‖q − q_h‖`*. At `k = 2` on meshes where
+  `ψ_h` and `q_h` are already the trace's round-off they rise as `h` falls, and
+  unrefined noise keeps `ψ_h` 0.8 % above `ψ*` and inflates `η`.
+  `ExtractionContinuity` stays a single-precision red: what it reads is `ψ̃`'s
+  noise at the located axis, which the refinement does not reach.
+* **The cost is about 2× the recovery and nothing measurable on the
+  reconstruction or `FormLinearSystem()`**, on the host and the card's batched
+  route, where the reconstruction is itself 2.5× to 50× the recovery, so a
+  few per cent of a linear solve (M-389). It does not argue against the
+  default.
 
 ## This machine's GPU
 

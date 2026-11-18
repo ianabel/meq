@@ -1889,7 +1889,8 @@ BOOST_AUTO_TEST_CASE( theAlignedCutoffKeepsTheOrder )
  * MEQ's own error, MR-4c's bound on the reference, is printed beside it and
  * asserted below geq's 257-against-513, so the residual is geq's.
  *
- * THE CONTROL: shipped von Hagenow at 257, biased by its fixed eps = 1e-2 m.
+ * THE CONTROL: freegs4e's freeBoundaryHagenowOffset at 257, the 1 cm offset form,
+ * biased by its fixed eps = 1e-2 m (freeBoundaryHagenow, on the boundary, is not).
  * The same MEQ answer must read that bias at its own size -- the comparison
  * resolves an error of about 1e-05 -- and far above the direct difference.
  *
@@ -1898,7 +1899,7 @@ BOOST_AUTO_TEST_CASE( theAlignedCutoffKeepsTheOrder )
  * without psi_c -- at every resolution and under both boundary routes, where
  * the neighbouring nodes carry all of it to 3e-06: MEASURED, 0.500000 at
  * ( 0.05, +-1.5 ) and 0.500002 at ( 0.63, +-1.5 ), the latter 2.4e-05, more
- * than the Hagenow bias. A resolution-independent defect of the reference's
+ * than the offset-Hagenow bias. A resolution-independent defect of the reference's
  * at four nodes, so it is asserted as found on the three direct solves -- if
  * geq's corners change, this says so and they rejoin the comparison -- and
  * the matrix is the other 4221.
@@ -1928,7 +1929,7 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqAsGeqRefines )
 	 * corners' shares are MEQ's error over a small plasma flux. Every claim
 	 * below that needs geq's resolution is then a double-build acceptance and
 	 * is skipped loudly. What a conversion error would produce -- 1e-03 and up
-	 * -- is still asserted, as is the Hagenow control's rms. M-272.
+	 * -- is still asserted, as is the offset-Hagenow control's rms. M-272.
 	 */
 	double const fluxScale = std::abs( best.psiBoundary );
 	bool const resolvable = meq::tests::aboveTheFormatsFloor(
@@ -1936,10 +1937,10 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqAsGeqRefines )
 	if ( !resolvable )
 		std::printf( "    *** SKIPPED: geq's own 257 - 513 difference is under this "
 		             "build's floor on psi*, so the matrix, its rates and the corners "
-		             "are not measurable. The conversion bound and the Hagenow control "
+		             "are not measurable. The conversion bound and the offset-Hagenow control "
 		             "still run. M-272\n" );
 
-	// The corners, asserted as found, on the direct solves: the Hagenow
+	// The corners, asserted as found, on the direct solves: the offset-Hagenow
 	// control's carry its bias besides.
 	for ( std::size_t i : resolvable ? gridCorners() : std::vector<std::size_t>() )
 		for ( auto const *g : { &g129, &g257, &g513 } )
@@ -1977,8 +1978,8 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqAsGeqRefines )
 	printDifference( "geq 257 - geq 513", geqFine );
 	printDifference( "MEQ's own error, bounded ( MR-4c )", own );
 	printDifference( "MEQ psi_h - geq 513, for scale", potential513 );
-	printDifference( "CONTROL: MEQ - geq Hagenow 257", dControl );
-	printDifference( "geq Hagenow 257 - geq direct 257", geqBias );
+	printDifference( "CONTROL: MEQ - geq offset Hagenow 257", dControl );
+	printDifference( "geq offset Hagenow 257 - geq direct 257", geqBias );
 
 	double const geqMax = std::log2( geqCoarse.max/geqFine.max );
 	double const geqRms = std::log2( geqCoarse.rms/geqFine.rms );
@@ -2007,8 +2008,8 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqAsGeqRefines )
 			"MEQ - geq 513 reads " << d513.max << ", which is a conversion and not "
 			"a resolution: the labels, R_ref and the gauge, Psi's sense, J against eV" );
 		BOOST_TEST( std::abs( dControl.rms - geqBias.rms ) < 0.05*geqBias.rms,
-			"MEQ reads the Hagenow reference " << dControl.rms << " rms away where geq's "
-			"own direct-to-Hagenow difference is " << geqBias.rms );
+			"MEQ reads the offset-Hagenow reference " << dControl.rms << " rms away where geq's "
+			"own direct-to-offset-Hagenow difference is " << geqBias.rms );
 		return;
 	}
 
@@ -2054,10 +2055,10 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqAsGeqRefines )
 	// The control: the bias read at its own size, far above the direct
 	// difference.
 	BOOST_TEST( std::abs( dControl.rms - geqBias.rms ) < 0.05*geqBias.rms,
-		"MEQ reads the Hagenow reference " << dControl.rms << " rms away where geq's "
-		"own direct-to-Hagenow difference is " << geqBias.rms );
+		"MEQ reads the offset-Hagenow reference " << dControl.rms << " rms away where geq's "
+		"own direct-to-offset-Hagenow difference is " << geqBias.rms );
 	BOOST_TEST( dControl.max > 50.0*d257.max,
-		"the shipped-Hagenow control reads " << dControl.max << " against the direct "
+		"the offset-Hagenow control reads " << dControl.max << " against the direct "
 		"257's " << d257.max << ", so the comparison does not resolve a 1e-05 bias" );
 }
 

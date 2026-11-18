@@ -43,6 +43,18 @@ namespace meq
 	void PlasmaComponent::fill( std::vector< char > const &carriesPlasma, int seed,
 	                            int blockNode )
 	{
+		std::vector< char > blocked;
+		if ( blockNode >= 0 && blockNode < nodeCount() )
+		{
+			blocked.assign( static_cast< std::size_t >( nodeCount() ), 0 );
+			blocked[ static_cast< std::size_t >( blockNode ) ] = 1;
+		}
+		labelComponents( carriesPlasma, seed, blocked );
+	}
+
+	void PlasmaComponent::labelComponents( std::vector< char > const &carriesPlasma, int seed,
+	                                       std::vector< char > const &blocked )
+	{
 		int const nodes = nodeCount();
 		if ( static_cast< int >( carriesPlasma.size() ) != nodes )
 			throw std::invalid_argument( "meq::PlasmaComponent::fill: the candidate mask must carry one entry per node, and carries "
@@ -54,6 +66,8 @@ namespace meq
 		labels.assign( static_cast< std::size_t >( nodes ), -1 );
 		ring.clear();
 		ringSize = 0;
+		decidedHeld.clear();
+		decidedSize = 0;
 		labelCount = 0;
 		seedLabelValue = -1;
 		componentSize = 0;
@@ -63,7 +77,7 @@ namespace meq
 		auto candidate = [ & ]( int e )
 		{
 			return carriesPlasma[ static_cast< std::size_t >( e ) ] != 0
-			       && e != blockNode;
+			       && ( blocked.empty() || blocked[ static_cast< std::size_t >( e ) ] == 0 );
 		};
 
 		for ( int e = 0; e < nodes; ++e )
@@ -119,6 +133,103 @@ namespace meq
 	                            std::vector< char > const &carriesPlasma,
 	                            int seed, int blockNode )
 	{
+		std::vector< char > blocked;
+		if ( blockNode >= 0 && blockNode < nodeCount() )
+		{
+			blocked.assign( static_cast< std::size_t >( nodeCount() ), 0 );
+			blocked[ static_cast< std::size_t >( blockNode ) ] = 1;
+		}
+		shareBand( interior, carriesPlasma, seed, blocked );
+	}
+
+	std::vector< char > PlasmaComponent::decidedMask( std::vector< int > const &decided ) const
+	{
+		std::vector< char > mask( static_cast< std::size_t >( nodeCount() ), 0 );
+		for ( int const e : decided )
+		{
+			if ( e < 0 || e >= nodeCount() )
+				throw std::invalid_argument( "meq::PlasmaComponent::fill: a decided node is outside the graph" );
+			mask[ static_cast< std::size_t >( e ) ] = 1;
+		}
+		return mask;
+	}
+
+	void PlasmaComponent::fill( std::vector< char > const &interior,
+	                            std::vector< char > const &carriesPlasma, int seed,
+	                            std::vector< int > const &decided )
+	{
+		std::vector< char > blocked = decidedMask( decided );
+		// The seed is the plasma's by definition, and so is a decided set
+		// holding it.
+		bool const seedDecided = seed >= 0 && seed < nodeCount() && blocked[ static_cast< std::size_t >( seed ) ] != 0;
+		if ( seedDecided )
+			blocked.clear();
+		shareBand( interior, carriesPlasma, seed, blocked );
+		join( decided, blocked );
+	}
+
+	void PlasmaComponent::fill( std::vector< char > const &carriesPlasma, int seed,
+	                            std::vector< int > const &decided )
+	{
+		std::vector< char > blocked = decidedMask( decided );
+		bool const seedDecided = seed >= 0 && seed < nodeCount() && blocked[ static_cast< std::size_t >( seed ) ] != 0;
+		if ( seedDecided )
+			blocked.clear();
+		labelComponents( carriesPlasma, seed, blocked );
+		join( decided, blocked );
+	}
+
+	void PlasmaComponent::join( std::vector< int > const &decided, std::vector< char > const &blocked )
+	{
+		/*
+		 * WHOLE OR NOT AT ALL, AND ONLY WHERE THE FILL REACHES IT. A decided
+		 * node touching what the fill holds is the patch meeting the plasma,
+		 * and its geometry then says what of each element is plasma; a patch
+		 * nothing held touches is cut off from the plasma by the fill's own
+		 * rule. Blocked is empty when the seed was decided: then every node
+		 * of the set was walked as an ordinary one, and the set is the
+		 * seed's.
+		 */
+		int const nodes = nodeCount();
+		decidedHeld.assign( static_cast< std::size_t >( nodes ), 0 );
+		decidedSize = 0;
+		if ( seedLabelValue < 0 || decided.empty() )
+			return;
+		bool touches = blocked.empty();
+		for ( std::size_t d = 0; d < decided.size() && !touches; ++d )
+		{
+			int const e = decided[ d ];
+			if ( isExcluded( e ) )
+				continue;
+			for ( int i = rowOffsets[ static_cast< std::size_t >( e ) ];
+			      i < rowOffsets[ static_cast< std::size_t >( e ) + 1 ] && !touches; ++i )
+			{
+				int const n = neighbourList[ static_cast< std::size_t >( i ) ];
+				touches = blocked[ static_cast< std::size_t >( n ) ] == 0 && holds( n );
+			}
+		}
+		if ( !touches )
+			return;
+		for ( int const e : decided )
+		{
+			std::size_t const index = static_cast< std::size_t >( e );
+			if ( isExcluded( e ) || decidedHeld[ index ] != 0 )
+				continue;
+			// Walked as an ordinary node when the seed was decided: held
+			// already, and counted there.
+			bool const alreadyHeld = ( !ring.empty() && ring[ index ] != 0 )
+			                         || ( labels[ index ] == seedLabelValue );
+			if ( alreadyHeld )
+				continue;
+			decidedHeld[ index ] = 1;
+			++decidedSize;
+		}
+	}
+
+	void PlasmaComponent::shareBand( std::vector< char > const &interior,
+	                                 std::vector< char > const &carriesPlasma,
+	                                 int seed, std::vector< char > const &blocked )
+	{
 		int const nodes = nodeCount();
 		if ( static_cast< int >( carriesPlasma.size() ) != nodes )
 			throw std::invalid_argument( "meq::PlasmaComponent::fill: the candidate mask must carry one entry per node" );
@@ -134,7 +245,7 @@ namespace meq
 		// The traversal is over the STRICT set, which is what separates two
 		// lobes meeting at a point: the straddling band that joins them is not
 		// walked at all.
-		fill( interior, seed, blockNode );
+		labelComponents( interior, seed, blocked );
 
 		// candidateNodes() must report the inclusive rule, since that is what
 		// the pointwise test would have selected and is what the fill is being
@@ -191,7 +302,8 @@ namespace meq
 				// component's label and must never be re-assigned, which is what
 				// keeps the two lobes apart however the wave travels.
 				if ( carriesPlasma[ index ] == 0 || interior[ index ] != 0
-				     || assignment[ index ] >= 0 || n == blockNode )
+				     || assignment[ index ] >= 0
+				     || ( !blocked.empty() && blocked[ index ] != 0 ) )
 					continue;
 
 				assignment[ index ] = mark;
@@ -257,6 +369,8 @@ namespace meq
 			return false;
 		if ( !ring.empty() && ring[ static_cast< std::size_t >( element ) ] != 0 )
 			return true;
+		if ( !decidedHeld.empty() && decidedHeld[ static_cast< std::size_t >( element ) ] != 0 )
+			return true;
 		return labels[ static_cast< std::size_t >( element ) ] == seedLabelValue
 		       && seedLabelValue >= 0;
 	}
@@ -268,12 +382,17 @@ namespace meq
 
 	int PlasmaComponent::componentNodes() const
 	{
-		return componentSize + ringSize;
+		return componentSize + ringSize + decidedSize;
 	}
 
 	int PlasmaComponent::ringNodes() const
 	{
 		return ringSize;
+	}
+
+	int PlasmaComponent::decidedNodes() const
+	{
+		return decidedSize;
 	}
 
 	int PlasmaComponent::candidateNodes() const
@@ -305,10 +424,12 @@ namespace meq
 		// and whenever the adjacency is rebuilt, and a wall does not move.
 		labels.clear();
 		ring.clear();
+		decidedHeld.clear();
 		labelCount = 0;
 		seedLabelValue = -1;
 		componentSize = 0;
 		ringSize = 0;
+		decidedSize = 0;
 		candidateSize = 0;
 		filled = false;
 	}

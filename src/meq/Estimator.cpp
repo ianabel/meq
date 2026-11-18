@@ -255,6 +255,55 @@ namespace meq
 			double divergenceTerm = 0.0;
 			double constitutiveTerm = 0.0;
 
+			/*
+			 * ETA_1 ON THE RESIDUAL'S OWN RULE where the solver's cut rule
+			 * certifies the element cut: F jumps across the edge at j = 0, and
+			 * a fixed rule integrates the residual's square across that jump
+			 * blind. The plasma is the residual's -- the cut of psi_h -- and F
+			 * reads the potential in use at the rule's points, inside ungated
+			 * and outside what survives there (EDGE-NEWTON-PLAN.md section 5.1).
+			 * TODO(CE-6): K3; the cut path is host-only until then.
+			 */
+			bool cutDone = false;
+			if ( source != nullptr )
+			{
+				auto const *confined = dynamic_cast< NormalisedSource const * >( source );
+				mfem::Array< int > dofs;
+				solver->potentialSpace().GetElementVDofs( e, dofs );
+				mfem::Vector elfun( dofs.Size() );
+				mfem::GridFunction const &solved = solver->potential();
+				for ( int j = 0; j < dofs.Size(); ++j )
+					elfun( j ) = solved( dofs[ j ] );
+				CutQuadrature< mfem::real_t > cut;
+				if ( confined != nullptr && confined->admitsCutEdge() && solver->cutRuleAt( e, elfun, cut ) )
+				{
+					// The potential in use plus, under the conductor split, the
+					// cut rule's I_r psi_c at the point (zero without it), as the
+					// fixed rule adds psi_c below.
+					mfem::Vector shift = solver->cutRuleField( e, elfun );
+					shift -= elfun;
+					mfem::FiniteElement const &potentialElement = *solver->potentialSpace().GetFE( e );
+					mfem::Vector levelShape( potentialElement.GetDof() );
+					mfem::IntegrationPoint at;
+					for ( auto const *side : { &cut.inside, &cut.outside } )
+						for ( auto const &p : *side )
+						{
+							at.Set2( p.x, p.y );
+							tr->SetIntPoint( &at );
+							tr->Transform( at, point );
+							double const radius = point( 0 );
+							double const z = point( 1 );
+							potentialElement.CalcShape( at, levelShape );
+							double const psi = psiGf.GetValue( e, at ) + ( levelShape*shift );
+							double const f = side == &cut.inside ? confined->fInsidePlasma( radius, z, psi )
+							                                     : confined->fOutsidePlasma( radius, z );
+							double const residual = f/radius + fluxGf.GetDivergence( *tr );
+							divergenceTerm += p.weight*tr->Weight()*residual*residual;
+						}
+					cutDone = true;
+				}
+			}
+
 			for ( int i = 0; i < ir.GetNPoints(); ++i )
 			{
 				mfem::IntegrationPoint const &ip = ir.IntPoint( i );
@@ -270,9 +319,12 @@ namespace meq
 				// F is evaluated at the potential in use -- psi* for the published
 				// estimator -- which is what makes this the residual of the
 				// semi-linear equation.
-				double const residual = sourceValue( *tr, ip, radius, z, psi )/radius
-				                        + fluxGf.GetDivergence( *tr );
-				divergenceTerm += weight*residual*residual;
+				if ( !cutDone )
+				{
+					double const residual = sourceValue( *tr, ip, radius, z, psi )/radius
+					                        + fluxGf.GetDivergence( *tr );
+					divergenceTerm += weight*residual*residual;
+				}
 
 				// eta_2: the residual of q = ( 1/R ) grad_bar psi. This is the
 				// term that differentiates the potential, and the term the paper

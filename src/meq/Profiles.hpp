@@ -8,6 +8,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <limits>
 #include <vector>
 
 /*
@@ -427,6 +428,64 @@ namespace meq
 			std::vector<Knot> knotData;
 	};
 
+	/**
+	 * A SplineProfile CONTINUED BY ITS END PIECES: past either end knot, the
+	 * end interval's own Hermite cubic carried on, written as its Taylor
+	 * polynomial about the end knot (so a point far out reads no cancelling
+	 * Hermite basis), and no table reach reported -- there is no taper, so
+	 * nothing past an end is a choice of MEQ's.
+	 *
+	 * For a function that IS a cubic past its end nodes, where the table is
+	 * then exact everywhere: ToroidalFieldSpline's gg', whose end pieces a
+	 * not-a-knot g^2 extrapolates and an unconfined source reads far outside
+	 * a limiter (M-409). It is a POD profile -- meq::ProfileKind::EndPieceSpline,
+	 * the same expression in SourceView's evaluateProfile() -- so a source
+	 * holding it keeps the device routes.
+	 *
+	 * PAST @ref rightLimit -- the magnetic axis, Psi = 1, for the source's
+	 * gg' -- it is the end piece's tangent line there: value and slope
+	 * continuous, curvature zero. Psi > 1 is only a located axis's
+	 * overshoot, which the function does not define, and the end piece's
+	 * cubic grows there with the innermost knot's third difference: on
+	 * InnerSolveStall's spline it made the bordered Newton's trials orders
+	 * worse than its model and the solve stalled. A table's taper, flat
+	 * within a tenth of the span, curves as sharply and stalls it too
+	 * (M-410).
+	 */
+	class EndPieceSplineProfile : public SplineProfile
+	{
+		public:
+			/// As SplineProfile's: at least two knots, strictly increasing.
+			/// @a rightLimitIn, at or past the last knot, is where the end
+			/// piece gives way to its tangent line; infinity carries it on
+			/// forever.
+			explicit EndPieceSplineProfile( std::vector<Knot> data,
+			                                double rightLimitIn = std::numeric_limits<double>::infinity() );
+
+			/// Where the right end piece gives way to the taper.
+			double rightLimit() const { return rightLimitValue; }
+
+			double operator()( double psi ) const override;
+			double prime( double psi ) const override;
+			double doublePrime( double psi ) const override;
+
+			/// Nothing: the end pieces are the function, not a continuation.
+			void tableReach( double low, double high, TableReach &out ) const override;
+
+		private:
+			double rightLimitValue;
+			/// The right end piece's value, slope and curvature at @a psi.
+			void rightPiece( double psi, double &value, double &slope, double &curvature ) const;
+	};
+
+	/**
+	 * The second and third derivatives of the Hermite cubic on knots @a a and
+	 * @a b at @a b when @a atRight, else at @a a: the end piece's Taylor
+	 * coefficients past that end. meq::SourceView's endPieceCurvature() is
+	 * this, to the operation.
+	 */
+	void endPieceCurvature( Knot const &a, Knot const &b, bool atRight, double &second, double &third );
+
 	/// Write a profile in the format SplineProfile::fromStream() reads.
 	std::ostream & operator<<( std::ostream & os, SplineProfile const & profile );
 
@@ -699,6 +758,20 @@ namespace meq
 	/// end takes. @throws std::invalid_argument naming the five for any other.
 	ProfileAbscissa profileAbscissaNamed( std::string const & name );
 	char const * profileAbscissaName( ProfileAbscissa abscissa );
+
+	/**
+	 * THE HERMITE KNOTS OF @a profile AT @a at: its value and slope there,
+	 * which is what a SplineProfile interpolates by. Between consecutive
+	 * points the result reproduces @a profile EXACTLY where it is a cubic
+	 * there, so a profile that is piecewise cubic with its breaks among @a at
+	 * -- gg' of a cubic spline in g^2 is piecewise quadratic -- becomes a
+	 * SplineProfile, which has a device form (makeProfileView()). Past the
+	 * first and last point the SplineProfile continues as tables do (M-360),
+	 * not as @a profile does. MEASUREMENTS.md M-386.
+	 * @throws std::invalid_argument for fewer than two points or points not
+	 *         strictly ascending.
+	 */
+	std::vector<Knot> hermiteKnots( Profile const &profile, std::vector<double> const &at );
 
 }
 

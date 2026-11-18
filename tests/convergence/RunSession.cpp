@@ -211,7 +211,7 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 	// The whole state ( q, psi, psihat ) at the same bound. RED IN SINGLE,
 	// deliberately: the trace agrees to ~3 eps, and q_h's element-local
 	// recovery from it (MFEM's RecoverFEMSolution(), real_t throughout)
-	// amplifies that to ~80 eps (M-SX-1, M-SX-3). Not MEQ code; filed as
+	// amplifies that to ~80 eps (M-371, M-SX-3). Not MEQ code; filed as
 	// ../../mfem-hdg-dev/doc/HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md
 	// (M-371). Green in single when that recovery is.
 	BOOST_TEST( gap < std::max( 1.0e-8, twentyEps ),

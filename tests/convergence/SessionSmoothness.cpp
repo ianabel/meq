@@ -142,7 +142,7 @@ BOOST_AUTO_TEST_CASE( theGeometryIsContinuousWhereANodeCrossesAFace )
 	// The geometry at the same bound. RED IN SINGLE, deliberately: the trace
 	// agrees to a few eps, and the family is read through MFEM's element-
 	// local recovery and Reconstruct(), real_t throughout, which carry ~30
-	// eps here (M-SX-1, M-SX-3). Not MEQ code; filed as ../../mfem-hdg-dev/
+	// eps here (M-371, M-SX-3). Not MEQ code; filed as ../../mfem-hdg-dev/
 	// doc/HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md (M-371).
 	BOOST_TEST( floor < std::max( 1.0e-12, twentyEps ),
 		"the same tables solved from two warm starts differ by " << floor << " of the value, so "
@@ -212,7 +212,7 @@ BOOST_AUTO_TEST_CASE( theGeometryIsContinuousWhereANodeCrossesAFace )
 	std::printf( "  surface %zu's node %zu crosses from element %d to %d between Omega x ( 1 %+.10e ) "
 	             "and ( 1 %+.10e ); across it G moves by %.2e of %s beyond its smooth change\n",
 	             surface, node, leftElement, rightElement, lo, hi, jump, quantityName( worst ) );
-	// RED IN SINGLE, deliberately: the jump reads ~50 eps there (M-SX-1),
+	// RED IN SINGLE, deliberately: the jump reads ~50 eps there (M-371),
 	// the family's floor from MFEM's element-local recovery and Reconstruct()
 	// in real_t, not MEQ code. Filed as ../../mfem-hdg-dev/doc/
 	// HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md (M-371).

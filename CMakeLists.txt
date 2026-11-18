@@ -79,9 +79,9 @@ option(MEQ_BUILD_TESTS "Build the unit tests" ON)
 
 # ON since stage 7e: meq is the driver now -- apps/meq.cpp, its command
 # line, over src/meq/Run.cpp, the run -- not the legacy vacuum-field
-# program built on MFEM 4.5.1's HDGBilinearForm. It needs MFEM, so the guard
-# below still applies -- a build without it gets the MFEM-free half and no
-# executable, which is what CI does.
+# program built on MFEM 4.5.1's HDGBilinearForm. It needs MFEM, so a build
+# without it turns this off after find_package(MFEM) below, and gets the
+# MFEM-free half and no executable, which is what CI does.
 option(MEQ_BUILD_APP "Build the meq executable" ON)
 
 # The Python module, `import meq`: a third front end on meq::Run beside meq and
@@ -162,6 +162,15 @@ if(NOT MFEM_FOUND)
 	message(STATUS "meq: MFEM not found -- building the MFEM-free subset only.")
 	message(STATUS "meq:   excluded: the solver, the estimator, every convergence test")
 	message(STATUS "meq:   set MFEM_DIR to a built MFEM to get the whole library")
+	# AND NO EXECUTABLE, WHATEVER MEQ_BUILD_APP SAYS. apps/meq.cpp and
+	# apps/meq-convert.cpp include mfem.hpp and drive meq::Run, which is in the
+	# MFEM half, so with the option left at its default the MFEM-free build
+	# would fail on them. Shadowing the option here is what makes "no MFEM"
+	# mean the subset, for the Python module (inside the same block) as well.
+	if(MEQ_BUILD_APP)
+		message(STATUS "meq:   and no meq, meq-convert or Python module, which need it")
+		set(MEQ_BUILD_APP OFF)
+	endif()
 elseif(NOT MFEM_USE_SUITESPARSE AND NOT MFEM_USE_MKL_PARDISO)
 	# A DIRECT TRACE SOLVER ON THE HOST IS A REQUIREMENT, NOT AN OPTION. There
 	# is no iterative fallback: GMRES on MEQ's trace system was measured
@@ -180,7 +189,7 @@ endif()
 # reference cache resolves PARDISO to its default component, `mkl_sequential`,
 # beside BLAS's `mkl_gnu_thread`. Such a line links and runs: `meq` binds
 # whichever layer the loader meets first, the Python module's static MKL binds
-# the other, and the two front ends write different answers (M-370). The
+# the other, and the two front ends write different answers. The
 # layers are alternatives, so two on one line is a configuration error in the
 # MFEM install, and CLAUDE_MFEM.md, *Rebuilding MFEM*, says how to repair it.
 if(MFEM_FOUND)
@@ -304,7 +313,9 @@ set(MEQ_CORE_SOURCES
 	src/meq/ConductorStore.cpp
 	src/meq/Config.cpp
 	src/meq/ContinuousField.cpp
+	src/meq/ContinuousFieldDevice.cpp
 	src/meq/CriticalPoints.cpp
+	src/meq/CutRule.cpp
 	src/meq/Estimator.cpp
 	src/meq/Crossings.cpp
 	src/meq/Dataset.cpp
@@ -316,6 +327,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/DeviceQuadratureDevice.cpp
 	src/meq/DeviceRows.cpp
 	src/meq/DeviceRowsDevice.cpp
+	src/meq/Digest.cpp
 	src/meq/ExteriorDtN.cpp
 	src/meq/Field.cpp
 	src/meq/FluxExtraction.cpp
@@ -324,6 +336,8 @@ set(MEQ_CORE_SOURCES
 	src/meq/GradShafranov.cpp
 	src/meq/Inverse.cpp
 	src/meq/Materials.cpp
+	src/meq/MirrorExtraction.cpp
+	src/meq/MirrorGeometry.cpp
 	src/meq/Output.cpp
 	src/meq/PlasmaComponent.cpp
 	src/meq/PointLocator.cpp
@@ -335,13 +349,17 @@ set(MEQ_CORE_SOURCES
 	src/meq/RotatingSource.cpp
 	src/meq/Run.cpp
 	src/meq/SafetyFactor.cpp
+	src/meq/SafetyFactorShape.cpp
+	src/meq/SafetyFactorShapeDevice.cpp
 	src/meq/SafetyFactorSolve.cpp
+	src/meq/SafetyFactorTangent.cpp
 	src/meq/Sampler.cpp
 	src/meq/Source.cpp
 	src/meq/SourceFactory.cpp
 	src/meq/SourceView.cpp
 	src/meq/SourceViewDevice.cpp
 	src/meq/StageChecksum.cpp
+	src/meq/StageChecksumMfem.cpp
 	src/meq/StoredEquilibrium.cpp
 	src/meq/SurfaceAverage.cpp
 	src/meq/SurfaceFit.cpp
@@ -353,6 +371,7 @@ set(MEQ_CORE_SOURCES
 set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/BuildInfo.cpp
 	src/meq/ContinuousField.cpp
+	src/meq/ContinuousFieldDevice.cpp
 	src/meq/CriticalPoints.cpp
 	src/meq/Crossings.cpp
 	src/meq/DeviceNPCDevice.cpp
@@ -369,6 +388,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/FluxSurfaces.cpp
 	src/meq/GradShafranov.cpp
 	src/meq/Inverse.cpp
+	src/meq/MirrorExtraction.cpp
 	src/meq/Output.cpp
 	src/meq/PointLocator.cpp
 	src/meq/PointLocatorDevice.cpp
@@ -376,15 +396,19 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/ResidentIterateDevice.cpp
 	# The run: meq's and every front end's, so the solver and the output.
 	src/meq/Run.cpp
-	# The INVERSION is MFEM-free and CI gates it; the outer Newton around it is
-	# KINSOL through mfem::KINSolver and is not. The split is along the
-	# contract: g = 4 pi^2 q/( V' < R^-2 > ) is arithmetic a mesh cannot change,
-	# and the loop that closes it needs a solve per map evaluation.
-	src/meq/SafetyFactorSolve.cpp
+	# The q-driven system and its least squares are MFEM-free and CI gates
+	# them (SafetyFactor.cpp, SafetyFactorSolve.cpp); what needs a mesh is the
+	# equilibrium solved at a spline and its tangent, here.
+	src/meq/SafetyFactorShape.cpp
+	src/meq/SafetyFactorShapeDevice.cpp
+	src/meq/SafetyFactorTangent.cpp
 	src/meq/Sampler.cpp
 	src/meq/SourceView.cpp
 	src/meq/SourceViewDevice.cpp
-	src/meq/StageChecksum.cpp
+	# The instrument's probes over mfem::Vector and mfem::Array<int>. The
+	# instrument itself, src/meq/StageChecksum.cpp, is MFEM-free, because
+	# src/meq/SafetyFactor.cpp probes the seam back into plain doubles.
+	src/meq/StageChecksumMfem.cpp
 	src/meq/StoredEquilibrium.cpp
 	src/meq/SurfaceAverage.cpp
 	src/meq/WarmStart.cpp)
@@ -435,6 +459,13 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 # geometry -- Legendre polynomials and a Gauss-Legendre rule from Boost, plain
 # doubles in and out. That is deliberate, so that FB-0's acceptance is a UNIT
 # test CI can run rather than a convergence study it cannot build.
+
+# src/meq/CutRule.cpp is ABSENT from it too: Fries & Omerovic's cut rule on a
+# reference triangle takes a polynomial's Bernstein coefficients and returns
+# reference points and weights -- plain scalars in and out, a template on the
+# scalar so that one suite runs in double and in single. The element's own
+# polynomial is read off mfem::FiniteElement by SourceIntegrator, which is
+# where MFEM enters. EDGE-NEWTON-PLAN.md section 4.5.
 
 # src/meq/RegularisedLeastSquares.cpp is ABSENT from it too: the inverse solve's
 # dense corner, INVERSE-AND-RECONSTRUCTION-PLAN.md IV-2, is a least squares of
@@ -742,9 +773,16 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		set_source_files_properties(
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
+			src/meq/ContinuousFieldDevice.cpp
+			src/meq/SafetyFactorShapeDevice.cpp
 			PROPERTIES
 				LANGUAGE CUDA
 				COMPILE_OPTIONS "--expt-extended-lambda;--expt-relaxed-constexpr;-fmad=false")
+		# ContinuousFieldDevice.cpp takes it too: its one kernel is the host
+		# route's loop over meq::LinearBlocks, operation for operation, and its
+		# acceptance under `debug` is equality to the bit (M-385). So does
+		# SafetyFactorShapeDevice.cpp, whose one kernel is shapeEntry(), the
+		# host loop's own function (M-411).
 		# ResidentIterateDevice.cpp shares that flag for that reason: its five
 		# plasma loops, its gather and its ordered dot reproduce host loops
 		# operation for operation, against host-computed radii and weights, so
@@ -780,11 +818,13 @@ if(MEQ_CORE_SOURCES_PRESENT)
 				COMPILE_OPTIONS "--expt-extended-lambda;--expt-relaxed-constexpr")
 		list(APPEND MEQ_CORE_SOURCES_DEVICE_LANGUAGE
 			src/meq/AxisSearchDevice.cpp
+			src/meq/ContinuousFieldDevice.cpp
 			src/meq/DeviceNPCDevice.cpp
 			src/meq/DeviceQuadratureDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/PointLocatorDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
+			src/meq/SafetyFactorShapeDevice.cpp
 			src/meq/SourceViewDevice.cpp)
 		set_target_properties(meq_core_objects PROPERTIES
 			CUDA_SEPARABLE_COMPILATION ON
@@ -800,7 +840,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			"meq: ${_meq_device_file_count} sources compile as CUDA, arch ${_meq_cuda_arch}")
 	elseif(MFEM_FOUND AND MFEM_USE_HIP)
 		enable_language(HIP)
-		# THE SAME SEVEN, AND THE LIST IS SHARED WITH THE CUDA ARM RATHER THAN
+		# THE SAME NINE, AND THE LIST IS SHARED WITH THE CUDA ARM RATHER THAN
 		# RESTATED. This arm carried two of them for as long as there were two,
 		# and a device file added to the CUDA branch did not reach it -- which
 		# is not a slow path but a COMPILE ERROR, mfem::forall's static_assert
@@ -810,11 +850,13 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		# meq::extensionFdStep() both are.
 		set(MEQ_CORE_SOURCES_DEVICE_LANGUAGE
 			src/meq/AxisSearchDevice.cpp
+			src/meq/ContinuousFieldDevice.cpp
 			src/meq/DeviceNPCDevice.cpp
 			src/meq/DeviceQuadratureDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/PointLocatorDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
+			src/meq/SafetyFactorShapeDevice.cpp
 			src/meq/SourceViewDevice.cpp)
 		set_source_files_properties(
 			${MEQ_CORE_SOURCES_DEVICE_LANGUAGE}
@@ -828,6 +870,8 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		set_source_files_properties(
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
+			src/meq/ContinuousFieldDevice.cpp
+			src/meq/SafetyFactorShapeDevice.cpp
 			PROPERTIES
 				LANGUAGE HIP
 				COMPILE_OPTIONS "-ffp-contract=off")

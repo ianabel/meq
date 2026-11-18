@@ -46,8 +46,8 @@ namespace meq
 					 * They were members, filled and uploaded in this
 					 * constructor -- which is correct once and was happening
 					 * SIXTEEN times, because this operator is rebuilt
-					 * whenever the hybridization is re-finalised
-					 * -> M-226. meq::DeviceConstants now owns them, the
+					 * whenever the hybridization is re-finalised.
+					 * meq::DeviceConstants now owns them, the
 					 * caller declares it beside the flag vector it already
 					 * declares for the same reason, and it outlives every
 					 * rebuild.
@@ -206,8 +206,8 @@ namespace meq
 					 * `Update()`, so every residual evaluation downloaded five
 					 * blocks the kernels had just written: 147 copies and
 					 * 45 MB over `machine-f-diiid`, upstream's
-					 * `DarcyNPCSolver::ArrayMult()` shape in MEQ's own copy
-					 * (M-237). `Write()` marks the device copy live without
+					 * `DarcyNPCSolver::ArrayMult()` shape in MEQ's own copy.
+					 * `Write()` marks the device copy live without
 					 * moving anything, and a base that says device leaves the
 					 * blocks nothing to catch up to -- while a block written on
 					 * the HOST is then carried UP, so the flags stay honest on
@@ -271,8 +271,8 @@ namespace meq
 					 * alias and never carried that back, so from the second
 					 * Newton step on the reduced right-hand side was wrong.
 					 * Upstream reproduced it, added THIS sync, and the step
-					 * count did not move. Fixed at `ce744b84de`.
-					 * MEASUREMENTS.md M-207 and M-210.
+					 * count did not move. Fixed at `ce744b84de`;
+					 * MEASUREMENTS.md M-207.
 					 */
 					xLoc.SyncFromBlocks();
 					/*
@@ -386,8 +386,8 @@ namespace meq
 					 * alias and never carried that back, so from the second
 					 * Newton step on the reduced right-hand side was wrong.
 					 * Upstream reproduced it, added THIS sync, and the step
-					 * count did not move. Fixed at `ce744b84de`.
-					 * MEASUREMENTS.md M-207 and M-210.
+					 * count did not move. Fixed at `ce744b84de`;
+					 * MEASUREMENTS.md M-207.
 					 */
 					xLoc.SyncFromBlocks();
 

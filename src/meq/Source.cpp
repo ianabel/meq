@@ -85,6 +85,31 @@ namespace meq
 			"meq::NormalisedSource::setPlasmaSupportShape: unknown support shape" );
 	}
 
+	double NormalisedSource::fInsidePlasma( double radius, double z, double psi ) const
+	{
+		(void)radius; (void)z; (void)psi;
+		throw std::logic_error(
+			"meq::NormalisedSource::fInsidePlasma: this source does not admit the "
+			"cut rule at the plasma edge (admitsCutEdge() is false)" );
+	}
+
+	double NormalisedSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
+	{
+		(void)radius; (void)z; (void)psi;
+		throw std::logic_error(
+			"meq::NormalisedSource::dFdPsiInsidePlasma: this source does not admit "
+			"the cut rule at the plasma edge (admitsCutEdge() is false)" );
+	}
+
+	void NormalisedSource::normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                            double &dFdAxis, double &dFdBoundary ) const
+	{
+		(void)radius; (void)z; (void)psi; (void)dFdAxis; (void)dFdBoundary;
+		throw std::logic_error(
+			"meq::NormalisedSource::normalisationDerivativesInsidePlasma: this source does "
+			"not admit the cut rule at the plasma edge (admitsCutEdge() is false)" );
+	}
+
 	NormalisedMHDSource::NormalisedMHDSource( std::shared_ptr<Profile const> pPrime,
 	                                          std::shared_ptr<Profile const> ggPrime,
 	                                          double psiAxis, double mu0 )
@@ -142,6 +167,17 @@ namespace meq
 		if ( !insidePlasma( radius, z, psi ) )
 			return 0.0;
 
+		return NormalisedMHDSource::fInsidePlasma( radius, z, psi );
+	}
+
+	bool NormalisedMHDSource::admitsCutEdge() const
+	{
+		return true;
+	}
+
+	double NormalisedMHDSource::fInsidePlasma( double radius, double z, double psi ) const
+	{
+		(void)z;
 		double const span = psiAxisValue - psiBoundaryValue;
 		double const psiN = ( psi - psiBoundaryValue )/span;
 		return currentScale()
@@ -164,11 +200,34 @@ namespace meq
 		if ( !insidePlasma( radius, z, psi ) )
 			return 0.0;
 
+		return NormalisedMHDSource::dFdPsiInsidePlasma( radius, z, psi );
+	}
+
+	double NormalisedMHDSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
+	{
+		(void)z;
 		double const span = psiAxisValue - psiBoundaryValue;
 		double const psiN = ( psi - psiBoundaryValue )/span;
 		return currentScale()
 		       *( permeability*radius*radius*pPrimeProfile->prime( psiN ) + ggPrimeProfile->prime( psiN ) )
 		       /( span*span );
+	}
+
+	double NormalisedMHDSource::ggPrimeDerivative( double radius, double z, double psi,
+	                                               Profile const &direction ) const
+	{
+		if ( !insidePlasma( radius, z, psi ) )
+			return 0.0;
+		return ggPrimeDerivativeInsidePlasma( radius, z, psi, direction );
+	}
+
+	double NormalisedMHDSource::ggPrimeDerivativeInsidePlasma( double radius, double z, double psi,
+	                                                           Profile const &direction ) const
+	{
+		(void)radius;
+		(void)z;
+		double const span = psiAxisValue - psiBoundaryValue;
+		return currentScale()*direction( ( psi - psiBoundaryValue )/span )/span;
 	}
 
 	bool NormalisedMHDSource::normalisationDerivatives( double radius, double z,
@@ -187,7 +246,14 @@ namespace meq
 			dFdBoundary = 0.0;
 			return true;
 		}
+		NormalisedMHDSource::normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+		return true;
+	}
 
+	void NormalisedMHDSource::normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                double &dFdAxis, double &dFdBoundary ) const
+	{
+		(void)z;
 		double const span = psiAxisValue - psiBoundaryValue;
 		double const psiN = ( psi - psiBoundaryValue )/span;
 
@@ -205,7 +271,6 @@ namespace meq
 		// The scale multiplies F, so it multiplies both derivatives too.
 		dFdAxis = -currentScale()*( gPrime*psiN + g )/( span*span );
 		dFdBoundary = currentScale()*( gPrime*( psiN - 1.0 ) + g )/( span*span );
-		return true;
 	}
 
 	void NormalisedMHDSource::tableReach( double psiLow, double psiHigh, TableReach &out ) const

@@ -39,6 +39,7 @@ set(MEQ_UNIT_TESTS
 	ConductorFieldTests
 	ConductorStoreTests
 	ConfigTests
+	CutRuleTests
 	ExteriorDtNTests
 	FluxFamilyTests
 	MaterialsTests
@@ -173,6 +174,16 @@ set(MEQ_CONVERGENCE_TESTS
 	RotatingSolovievConvergence
 	RotatingSourceConvergence
 	RotatingNewtonConvergence
+	# The discrete tangent d psi_h/d lambda against the closed-form d psi/d lambda,
+	# at psi's rates, in L2 and L-infinity.
+	TangentConvergence
+	# J^{-1} at a retained linearisation with psi_ax's border -- the bordered
+	# tangent, retained to the bit, and 1/sigma_min from it.
+	LinearisedSolve
+	# The point routes and the integrands as data under a Device (M-386):
+	# each against its host loop. Skips loudly with no Device; the arms below
+	# configure one.
+	DeviceIntegrals
 	# Maschke & Perrin's section 4, the second exact rotating equilibrium. It
 	# solves the SAME equation as the rotating Solov'ev case above, so nothing
 	# about the discretisation is new; what is new is that its (4.7) constrains
@@ -237,6 +248,17 @@ set(MEQ_CONVERGENCE_TESTS
 	# on potential dofs, so it asserts that the constraint cannot respond to the
 	# FLUX -- and a flux perturbation moves the axis while leaving psi_h alone.
 	BorderJacobian
+	# EDGE-NEWTON-PLAN.md CE-1: the cut source and the edge Jacobian on the
+	# serial route, one element and assembled, at j = 0, 1, 2, against a
+	# central difference, with the edge term switched off as the control;
+	# and the cut rule's refusals, a Device's last.
+	CutSourceJacobian
+	# EDGE-NEWTON-PLAN.md CE-3: the border columns and rows on the cut rule,
+	# their edge parts included, against central differences of the bordered
+	# residual at j = 0 with the borders' edge parts off as the control; and
+	# Newton's order per component on bordered solves.
+	CutBorderJacobian
+	SimplexCutRule
 	# The compressed border rows and the threaded plasma loops, one case each
 	# sharing a fixture. The first compresses the eleven border rows that walked the whole
 	# 109,200-entry vector onto the indices they are non-zero on; the second threads
@@ -311,13 +333,19 @@ set(MEQ_CONVERGENCE_TESTS
 	# element face -- one crossing found and bisected on the box, about a
 	# minute -- and the session's noise across warm starts.
 	SessionSmoothness
+	# The q-driven loop on a free plasma edge, limited and diverted: psi_bnd and
+	# the X-point as borders of the tangent, against re-solved differences, and
+	# a round trip on each.
+	QDrivenFreeEdge
 	# The q-driven solve's three scale pins, R0B0, ToroidalFlux and
 	# PlasmaCurrent, returning one equilibrium (M-357).
 	QDrivenScalePin
-	# RED, deliberately: the delivered q against a target no fixed-degree g^2
-	# represents, which does not converge with the mesh (TODO, "The q-driven
-	# solve is inconsistent", M-361).
+	# The delivered g^2 converges to the closed form its target was measured
+	# from as the mesh and the knots refine together (M-393).
 	QDrivenConsistency
+	# RED, deliberately: the bordered inner Newton stalls on a sharp g g' near
+	# the axis that continuation reaches (TODO, M-398).
+	InnerSolveStall
 	# ANISOTROPY-PLAN.md's AN-0 to AN-2. At AN-0 it checks only the fixture,
 	# tests/analytic/ManufacturedAnisotropic.hpp, against its own operator and
 	# against tools/anisotropic_equation.py's symbolic closed form; the solves
@@ -370,19 +398,19 @@ if(TARGET SafetyFactorScale)
 	target_link_libraries(SafetyFactorScale PRIVATE Eigen3::Eigen)
 endif()
 
-# WHICH q CONDITION GIVES WAY TO EACH SCALE PIN: a study, BUILT BUT NOT
-# REGISTERED, because its numbers are MEASUREMENTS.md M-355 and M-356,
-# taken once, and the suite asserts the choice through the driver instead
-# (QDrivenScalePin, the composition). About five minutes:
-#     cd builds/<name>/tests && MKL_NUM_THREADS=1 ./SafetyFactorPinStudy
-if(TARGET meq_core
-   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/SafetyFactorPinStudy.cpp")
-	add_executable(SafetyFactorPinStudy "convergence/SafetyFactorPinStudy.cpp")
-	target_include_directories(SafetyFactorPinStudy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-	target_link_libraries(SafetyFactorPinStudy PRIVATE
+# THE REFINING g^2 STUDY AND ITS PROBES: BUILT BUT NOT REGISTERED. Every case
+# is a measurement taken once (MEASUREMENTS.md M-391 to M-398) and disabled,
+# so as a ctest it would be a module with no case to run; run them by name:
+#     cd builds/<name>/tests && MKL_NUM_THREADS=1 ./QRefiningStudy --run_test=<case>
+# writeTheExampleTarget is examples/q-driven-q.dat's provenance.
+list(FIND MEQ_CORE_SOURCES_PRESENT "src/meq/GradShafranov.cpp" _solver_index)
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/QRefiningStudy.cpp")
+	add_executable(QRefiningStudy "convergence/QRefiningStudy.cpp")
+	target_include_directories(QRefiningStudy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(QRefiningStudy PRIVATE
 		${MEQ_TEST_CORE}
-		Boost::unit_test_framework
-		Eigen3::Eigen)
+		Boost::unit_test_framework)
 endif()
 
 # THE BORDER FOLD ON THE DEVICE INTEGRAND'S BATCHED ROUTE: PlasmaConnectivity's
@@ -446,6 +474,110 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	target_link_libraries(SessionJumps PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework)
 endif()
 
+# THE RETAINED LINEARISATION AND THE FLUX-SURFACE EXTRACTION UNDER A DEVICE.
+# Both read buffers raw that a Device leaves valid only on the card: the
+# extraction's continuous pair was built on the device's zeros (M-382), and
+# the linearised solve's back-solves and refinement residuals were indexed
+# stale (M-383), so under --device cuda the family was missing and the
+# bordered tangent wrong, while --device debug faulted. Each arm runs the cases
+# that assert against a closed form or to the bit, under MEQ_TEST_DEVICE and
+# on MEQ_TEST_SERIAL_ROUTES's bit-exact host routes, so that a run with that
+# variable alone reproduces the debug arm to the bit in double.
+# `debug` needs no GPU and exercises the host fallbacks on a build without
+# device kernels; `cuda` is registered only where MFEM has it. Neither asserts
+# that a kernel ran, so neither needs deviceKernelsBuilt().
+set(_da_devices debug)
+if(MFEM_USE_CUDA)
+	list(APPEND _da_devices cuda)
+endif()
+foreach(_device IN LISTS _da_devices)
+	# theRetainedFactorisationAnswersAsAFreshOneDoes asserts the retained solve
+	# reproduces itself TO THE BIT. Under `cuda` it does not: a direction solved
+	# again after another answers 8e-8 of its largest entry apart in single,
+	# while the first solve after a fresh linearisation answers to the bit --
+	# the solve carries state between calls on the card and not under `debug`
+	# (MEASUREMENTS.md M-383, open). So `debug` runs it and `cuda` does not.
+	set(_linearised_cases theBorderedTangentConvergesAtDegreeTwo,theInverseNormEstimateGrowsAsTheOperatorNearsItsFold,withoutABorderTheRetainedTangentIsSolveTangents,theLimiterBorderIsInTheTangent,theXPointBorderIsInTheTangent,theInitialStateIsWhereTheSolveStarts,theDeviceRouteIsTheHostRoute)
+	if(_device STREQUAL "debug")
+		string(APPEND _linearised_cases ",theRetainedFactorisationAnswersAsAFreshOneDoes")
+	endif()
+	if(TARGET LinearisedSolve)
+		add_test(NAME LinearisedSolveDevice_${_device}
+			COMMAND LinearisedSolve --run_test=${_linearised_cases})
+		set_tests_properties(LinearisedSolveDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	if(TARGET TangentConvergence)
+		add_test(NAME TangentConvergenceDevice_${_device}
+			COMMAND TangentConvergence
+			        --run_test=theTangentInTheAmplitudeIsTheConstantItShouldBe,theTangentConvergesAtTheSolutionsRatesAtDegreeTwo)
+		set_tests_properties(TangentConvergenceDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	# The q-driven tangent and loop: the round trip on the box (every piece
+	# of the Jacobian, quadratically) and on the limited box (psi_bnd's
+	# border and label). CUDA ONLY: under `debug` the limited round trip took
+	# 1046 s and the box's did not finish in 3990 s on a loaded machine
+	# (MEASUREMENTS.md M-402); DeviceParity's q-driven case is the loop's
+	# `debug` arm, and LinearisedSolve's border cases the borders'.
+	# THE SHAPE DERIVATIVE'S GATHER (M-408): its kernel against the host loop
+	# in one process, to the bit under `debug`. One evaluation on 8 cells, so
+	# cheap enough for both arms.
+	if(TARGET SafetyFactorSolver)
+		add_test(NAME SafetyFactorShapeDevice_${_device}
+			COMMAND SafetyFactorSolver --run_test=theShapeDerivativesGatherIsTheHostsOnTheDevice)
+		set_tests_properties(SafetyFactorShapeDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	if(TARGET SafetyFactorSolver AND _device STREQUAL "cuda")
+		add_test(NAME SafetyFactorSolverDevice_${_device}
+			COMMAND SafetyFactorSolver --run_test=theLoopRecoversTheFieldItsTargetWasBuiltFrom)
+		set_tests_properties(SafetyFactorSolverDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	if(TARGET QDrivenFreeEdge AND _device STREQUAL "cuda")
+		add_test(NAME QDrivenFreeEdgeDevice_${_device}
+			COMMAND QDrivenFreeEdge --run_test=theLimitedLoopRecoversItsField)
+		set_tests_properties(QDrivenFreeEdgeDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	# THE CONTINUOUS FIELDS ON THE DEVICE ROUTE (M-385): the blocks against
+	# the quadratures, the kernel against the host loop (to the bit under
+	# `debug`; it skips loudly on a build without device kernels), and the
+	# fields' continuity and moments as buildContinuousFields() makes them
+	# under a Device.
+	if(TARGET ContinuousFieldConvergence)
+		add_test(NAME ContinuousFieldConvergenceDevice_${_device}
+			COMMAND ContinuousFieldConvergence
+			        --run_test=theBlocksAreTheQuadrature,theDeviceRouteIsTheHostRoute,theFieldsAreContinuousAndTakePsihatsMoments)
+		set_tests_properties(ContinuousFieldConvergenceDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	# THE ANISOTROPY UNDER A DEVICE: refused by name, every kind of it, since
+	# none has a device route and each would solve with a per-point host loop
+	# inside the solve (DEVICE-PLAN.md section 10, MEASUREMENTS.md M-470).
+	if(TARGET AnisotropicConvergence)
+		add_test(NAME AnisotropicConvergenceDevice_${_device}
+			COMMAND AnisotropicConvergence --run_test=anAnisotropyIsRefusedUnderADevice)
+		set_tests_properties(AnisotropicConvergenceDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endif()
+	if(TARGET DeviceIntegrals)
+		add_test(NAME DeviceIntegralsDevice_${_device} COMMAND DeviceIntegrals)
+		set_tests_properties(DeviceIntegralsDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endif()
+	if(TARGET ExtractionContinuity)
+		add_test(NAME ExtractionContinuityDevice_${_device}
+			COMMAND ExtractionContinuity
+			        --run_test=theFamilyIsLabelledOnTheFieldItRoots)
+		set_tests_properties(ExtractionContinuityDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+endforeach()
+unset(_da_devices)
+unset(_linearised_cases)
+
 # ---------------------------------------------------------------------------
 # The performance harness. BUILT BUT NOT REGISTERED AS A TEST, deliberately.
 #
@@ -503,7 +635,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	target_link_libraries(ExtractionJumps PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework)
 endif()
 
-# ExtractionNoise: the instrument behind MEASUREMENTS.md's M-SX-1 -- which
+# ExtractionNoise: the instrument behind MEASUREMENTS.md's M-371 -- which
 # link of the chain from the solution to the family carries the family's
 # noise between neighbouring states, in single and in double. BUILT BUT NOT
 # REGISTERED: it asserts nothing; run with --run_test=<case> and
@@ -513,6 +645,19 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	add_executable(ExtractionNoise "convergence/ExtractionNoise.cpp")
 	target_include_directories(ExtractionNoise PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(ExtractionNoise PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework)
+endif()
+
+# RecoveryPrecision: the instrument behind MEASUREMENTS.md's M-379 onwards --
+# why MFEM's element-local HDG recovery (RecoverFEMSolution()) and its
+# reconstruction (Reconstruct()) lose precision in single, separated into
+# solve arithmetic, cancellation and the stored data. BUILT BUT NOT
+# REGISTERED: it asserts nothing; run with --run_test=<case> and
+# MKL_NUM_THREADS=1.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/RecoveryPrecision.cpp")
+	add_executable(RecoveryPrecision "convergence/RecoveryPrecision.cpp")
+	target_include_directories(RecoveryPrecision PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(RecoveryPrecision PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework)
 endif()
 
 # InversionScaling -- the same rules, for the solution-inversion chain.
@@ -586,6 +731,15 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	if(TARGET OpenMP::OpenMP_CXX)
 		target_link_libraries(NpcThreadScaling PRIVATE OpenMP::OpenMP_CXX)
 	endif()
+endif()
+
+# DeviceAudit -- timings of the c4ee278..1e8a3ad accuracy pieces under a Device.
+# Not a ctest: every number is a timing.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/DeviceAudit.cpp")
+	add_executable(DeviceAudit "performance/DeviceAudit.cpp")
+	target_include_directories(DeviceAudit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(DeviceAudit PRIVATE ${MEQ_TEST_CORE})
 endif()
 
 # NewtonStepProfile -- WHERE a Newton step's time goes, split into legs that do
@@ -792,6 +946,32 @@ else()
 	message(STATUS "meq: VacuumMirror not registered")
 endif()
 
+# PY-5: a mirror's transport geometry on its open field lines -- VacuumMirror's
+# machine against meq::coilPsi()'s field traced by an ODE, the status codes on
+# exact fields, and mirror-rotating through meq::Run under h and k. Its own
+# mesh stem; halfdisc.py as VacuumMirror runs it.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/MirrorGeometry.cpp")
+	add_executable(MirrorGeometry "convergence/MirrorGeometry.cpp")
+	target_include_directories(MirrorGeometry PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(MirrorGeometry PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(MirrorGeometry PRIVATE
+		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
+		MEQ_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+	# The driver suite runs examples/mirror-rotating.toml through meq::Run on
+	# meq-run's mesh, so it is compiled in where the wrapper is built.
+	if(TARGET meq)
+		target_compile_definitions(MirrorGeometry PRIVATE
+			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	endif()
+	add_test(NAME MirrorGeometry COMMAND MirrorGeometry)
+	set_tests_properties(MirrorGeometry PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # RotatingMirror is MR-4: VacuumMirror's machine with the
 # rotating plasma in it, both labels pinned at points and the box support, on
 # geq's problem from tools/geq-benchmark/reference/rotating. It shares
@@ -986,6 +1166,41 @@ else()
 				"${_source}")
 		set_tests_properties(naming.${_naming_stem} PROPERTIES LABELS naming)
 	endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+# MfemFreeIncludes -- the MFEM-free half stays free of MFEM
+# ---------------------------------------------------------------------------
+#
+# CI builds only the half of meq that does not need MFEM (CMakeLists.txt,
+# MEQ_CORE_SOURCES_NEEDING_MFEM, and .github/workflows/ci.yml). Every tree here
+# has MFEM, so a file of that half that reaches mfem.hpp through some meq header
+# compiles here and breaks there, and nothing local says so.
+# cmake/CheckMfemFree.cmake preprocesses each file of the half -- meq_core's
+# sources that are not on that list, and the unit tests of those units -- with
+# its own compile command and fails on the first MFEM header it opens, naming
+# the chain of includes that led there. Preprocessing only: about ten seconds.
+if(MEQ_CORE_SOURCES_PRESENT AND CMAKE_EXPORT_COMPILE_COMMANDS)
+	set(_mfem_free "")
+	foreach(_source IN LISTS MEQ_CORE_SOURCES_PRESENT)
+		list(FIND MEQ_CORE_SOURCES_NEEDING_MFEM "${_source}" _needs_mfem)
+		if(_needs_mfem EQUAL -1)
+			string(APPEND _mfem_free "${PROJECT_SOURCE_DIR}/${_source}\n")
+			get_filename_component(_unit "${_source}" NAME_WE)
+			if(TARGET ${_unit}Tests)
+				string(APPEND _mfem_free "${CMAKE_CURRENT_SOURCE_DIR}/unit/${_unit}Tests.cpp\n")
+			endif()
+		endif()
+	endforeach()
+	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/mfem-free-sources.txt" "${_mfem_free}")
+	add_test(NAME MfemFreeIncludes
+		COMMAND "${CMAKE_COMMAND}"
+			"-DCOMPILE_COMMANDS=${PROJECT_BINARY_DIR}/compile_commands.json"
+			"-DLIST=${CMAKE_CURRENT_BINARY_DIR}/mfem-free-sources.txt"
+			-P "${PROJECT_SOURCE_DIR}/cmake/CheckMfemFree.cmake")
+	unset(_mfem_free)
+	unset(_needs_mfem)
+	unset(_unit)
 endif()
 
 # ---------------------------------------------------------------------------

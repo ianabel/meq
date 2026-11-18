@@ -543,6 +543,22 @@ namespace meq
 					"source needs g dg/dPsi either as input or as the output of "
 					"an outer solve for it" );
 
+			/*
+			 * SafetyFactorDegree IS REFUSED BY NAME, on every mhd source. g^2 is
+			 * carried at knots that follow the mesh (meq::toroidalKnotCount()),
+			 * so that the delivered q converges to the request as the
+			 * discretisation refines; a polynomial of fixed degree meets a target
+			 * only to its fit's floor, whatever the mesh (MEASUREMENTS.md M-361),
+			 * and nothing takes the key's place.
+			 */
+			if ( source.has( "SafetyFactorDegree" ) )
+				source.fail( "SafetyFactorDegree",
+					"is not a key: g^2 is carried at knots that follow the mesh, "
+					"about two flux surfaces per element across the minor radius, "
+					"so there is no degree to choose. Delete the key; the delivered "
+					"q converges to SafetyFactorFile's as the mesh and the "
+					"polynomial degree refine" );
+
 			if ( !driven )
 				return;
 
@@ -555,17 +571,6 @@ namespace meq
 					"requires Normalised = true. The target is q( Psi ) against "
 					"the normalised flux, and without the normalisation there is "
 					"no Psi for it to be a function of" );
-
-			parameters.safetyFactorDegree = static_cast<unsigned int>(
-				source.getIntegerOr( "SafetyFactorDegree", 2 ) );
-			if ( parameters.safetyFactorDegree < 1
-			     || parameters.safetyFactorDegree > 8 )
-				source.fail( "SafetyFactorDegree",
-					"must be between 1 and 8. Degree zero makes g^2 a constant, "
-					"so gg' is identically zero and no coefficient the loop "
-					"moves can change the equilibrium; and a degree the surface "
-					"family does not determine leaves the outer Jacobian rank "
-					"deficient, which is reported rather than solved" );
 		}
 
 		/**
@@ -1862,7 +1867,7 @@ namespace meq
 		{
 			Table discretisation( document, "discretisation", sourceName, true );
 			discretisation.rejectUnknownKeys( { "PolynomialDegree", "Tau", "TauScaling", "TauFloorRadius",
-			                                     "TauFollowsReaction" } );
+			                                     "TauFollowsReaction", "cut" } );
 
 			discretisationOptions.polynomialDegree = discretisation.getInteger( "PolynomialDegree" );
 			if ( discretisationOptions.polynomialDegree < 0 )
@@ -2187,6 +2192,39 @@ namespace meq
 					discretisation.fail( "TauFollowsReaction", "means nothing beside a Solov'ev source, "
 					                     "whose F does not depend on psi: there is no reaction to follow" );
 			}
+
+			// [discretisation.cut]: the exact cut rule's orders, depth and
+			// tolerance, each absent for derived (meq::CutPlasmaEdge). Ranges
+			// that are the rule's own -- m above 16, a Gauss count it cannot
+			// build at this degree -- are the solver's to refuse, with its
+			// message.
+			Table cut( discretisation, "cut", sourceName, false );
+			cut.rejectUnknownKeys( { "InterfaceOrder", "VolumeDegree", "MaximumDepth", "InterfaceTolerance" } );
+			if ( cut.has( "InterfaceOrder" ) )
+			{
+				discretisationOptions.cutInterfaceOrder = cut.getInteger( "InterfaceOrder" );
+				if ( *discretisationOptions.cutInterfaceOrder < 1 )
+					cut.fail( "InterfaceOrder", "is the interface element's order m, at least 1" );
+			}
+			if ( cut.has( "VolumeDegree" ) )
+			{
+				discretisationOptions.cutVolumeDegree = cut.getInteger( "VolumeDegree" );
+				if ( *discretisationOptions.cutVolumeDegree < 0 )
+					cut.fail( "VolumeDegree", "is the degree the volume rules integrate exactly, and must not be negative" );
+			}
+			if ( cut.has( "MaximumDepth" ) )
+			{
+				discretisationOptions.cutMaximumDepth = cut.getInteger( "MaximumDepth" );
+				if ( *discretisationOptions.cutMaximumDepth < 0 )
+					cut.fail( "MaximumDepth", "is the subdivision depth, and must not be negative" );
+			}
+			if ( cut.has( "InterfaceTolerance" ) )
+			{
+				discretisationOptions.cutInterfaceTolerance = cut.getFloat( "InterfaceTolerance" );
+				if ( !( *discretisationOptions.cutInterfaceTolerance > 0.0 ) )
+					cut.fail( "InterfaceTolerance", "is R5's distance in reference length, and must be positive "
+					          "(inf switches R5 off)" );
+			}
 		}
 
 		// [boundary]
@@ -2413,6 +2451,19 @@ namespace meq
 						xpoint.fail( "R", "an X-point pins psi_bnd, which only enters through the normalised flux; set [source] Normalised = true or remove [boundary.xpoint]" );
 				}
 			}
+
+			// THE FLUX PIN NEEDS AN EDGE THAT DOES NOT MOVE. Beside a limiter
+			// or an X-point psi_bnd is an unknown, and the delivered flux
+			// integrates g( 0 ) = R0B0 != 0 up to the edge it moves, so it jumps
+			// as quadrature points cross it (meq::SafetyFactorEquilibrium).
+			if ( auto const *mhd = std::get_if<MHDParameters>( &sourceOptions.parameters );
+			     mhd && mhd->toroidalFlux != 0.0
+			     && ( boundaryOptions.limiter.given || boundaryOptions.limiter.surfaceAttribute > 0
+			          || boundaryOptions.xpoint.given ) )
+				boundary.fail( boundaryOptions.xpoint.given ? "xpoint" : "limiter",
+					"frees psi_bnd, and [source] ToroidalFlux is refused beside a free plasma edge: the "
+					"delivered flux integrates g( 0 ) != 0 up to an edge that moves, so it is not "
+					"differentiable in the state. Pin R0B0 or PlasmaCurrent instead" );
 
 			// [boundary.exterior] -- the exact exterior DtN, FB-5, and what
 			// makes a run FREE boundary.
@@ -2786,7 +2837,9 @@ namespace meq
 			                            "GridFunctions", "VTK",
 			                            "FluxSurfaces", "FluxSurfaceCount",
 			                            "FluxAngleCount", "FluxInnerCut",
-			                            "FluxOuterCut" } );
+			                            "FluxOuterCut", "MirrorLineCount",
+			                            "MirrorNodeCount", "MirrorBandEdge",
+			                            "MirrorStatusTolerance" } );
 
 			outputOptions.directory = output.getStringOr( "Directory", outputOptions.directory );
 			outputOptions.prefix = output.getStringOr( "Prefix", outputOptions.prefix );
@@ -2872,12 +2925,53 @@ namespace meq
 				output.fail( "FluxInnerCut", "must be less than FluxOuterCut; the two are "
 				             "the ends of the range of normalised flux the family covers" );
 
-			// The ( Psi, theta ) file traces CLOSED surfaces about a magnetic
-			// axis, and a mirror's are open field lines through the throat with
-			// no axis among them; refused here rather than discovered after
-			// the solve.
-			if ( outputOptions.fluxSurfaces && sourceOptions.supportIsBox() )
-				output.fail( "FluxSurfaces", "traces closed flux surfaces about a magnetic axis, and a [source] SupportShape = \"box\" plasma -- a mirror -- has neither" );
+			// A MIRROR'S FILE IS ITS OPEN FIELD LINES (PYTHON-PLAN.md, PY-5),
+			// sized by its own four keys; each family's keys beside the other's
+			// support would be accepted and ignored, so both are refused.
+			outputOptions.mirrorLineCount =
+				output.getIntegerOr( "MirrorLineCount", outputOptions.mirrorLineCount );
+			outputOptions.mirrorNodeCount =
+				output.getIntegerOr( "MirrorNodeCount", outputOptions.mirrorNodeCount );
+			outputOptions.mirrorBandEdge =
+				output.getFloatOr( "MirrorBandEdge", outputOptions.mirrorBandEdge );
+			outputOptions.mirrorStatusTolerance =
+				output.getFloatOr( "MirrorStatusTolerance", outputOptions.mirrorStatusTolerance );
+			if ( outputOptions.mirrorLineCount < 0 || outputOptions.mirrorLineCount == 1 )
+				output.fail( "MirrorLineCount", "must be 0, which derives it, or at least 2: a "
+				             "family of one line has nothing to interpolate between" );
+			if ( outputOptions.mirrorNodeCount != 0
+			     && ( outputOptions.mirrorNodeCount < 3 || outputOptions.mirrorNodeCount % 2 == 0 ) )
+				output.fail( "MirrorNodeCount", "must be 0, which derives it, or odd and at least "
+				             "3: the nodes are Chebyshev-Gauss-Lobatto points on each half of the "
+				             "line, s in [ -1, 0 ] and [ 0, 1 ], sharing the midplane s = 0" );
+			if ( !( outputOptions.mirrorBandEdge > 0.0 && outputOptions.mirrorBandEdge < 0.5 ) )
+				output.fail( "MirrorBandEdge", "must be in ( 0, 1/2 ): the lines span psi_N in "
+				             "[ MirrorBandEdge, 1 - MirrorBandEdge ]" );
+			if ( !( outputOptions.mirrorStatusTolerance >= 0.0
+			        && outputOptions.mirrorStatusTolerance < 1.0 ) )
+				output.fail( "MirrorStatusTolerance", "must be in [ 0, 1 ): it is delta, and a status "
+				             "bit is set where a ratio of two field strengths along a line is below "
+				             "1 - delta, so 1 or more sets none; 0 reads the bits at each line's B "
+				             "fit's own residual" );
+			if ( sourceOptions.supportIsBox() )
+			{
+				for ( char const *key : { "FluxSurfaceCount", "FluxAngleCount", "FluxInnerCut",
+				                          "FluxOuterCut" } )
+					if ( output.has( key ) )
+						output.fail( key, "sizes the closed flux surfaces about a magnetic axis, and "
+						             "a [source] SupportShape = \"box\" plasma -- a mirror -- has "
+						             "neither: its FluxSurfaces are open field lines, sized by "
+						             "MirrorLineCount, MirrorNodeCount, MirrorBandEdge and "
+						             "MirrorStatusTolerance" );
+			}
+			else
+			{
+				for ( char const *key : { "MirrorLineCount", "MirrorNodeCount", "MirrorBandEdge",
+				                          "MirrorStatusTolerance" } )
+					if ( output.has( key ) )
+						output.fail( key, "sizes a mirror's open field lines, and only a [source] "
+						             "SupportShape = \"box\" plasma has them" );
+			}
 		}
 
 		// [initialguess]
