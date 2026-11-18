@@ -228,8 +228,8 @@ tables are iterated across solves), `[inverse]` (shared coil set), a Device
 **The snapshot** (`meq::EquilibriumSnapshot`, MFEM-free, a value): session
 id and sequence, the tables it was solved at, `( q, ψ, ψ̂ )`, the exterior
 coefficients, `ψ_ax`, `ψ_bnd` and whether it is an unknown, the located axis,
-the X-point, the `I_p` scale, the free currents, the q-driven `g²`
-coefficients, the Newton count, and the family at `[output]`'s options
+the X-point, the `I_p` scale, the free currents, the q-driven loop's `g²`
+at its knots, the Newton count, and the family at `[output]`'s options
 (`snapshot()` extracts it once per state). It carries no extraction
 decisions, and none is carried from one snapshot to the next: the geometry is a
 function of the tables alone (§4.5). §4.3 needs from it the state, the border
