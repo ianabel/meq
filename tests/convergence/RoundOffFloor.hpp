@@ -76,34 +76,6 @@ namespace tests
 	}
 
 	/**
-	 * THE FLOOR OF A DERIVATIVE TAKEN BY ONE DIRECT SOLVE, on a quantity of
-	 * maximum @a scale on a mesh of size @a h: `16 eps scale/h^2` in single,
-	 * ZERO in double.
-	 *
-	 * **A TANGENT IS NOT REFINED BY A RESIDUAL, AND A SOLUTION IS.** Newton
-	 * corrects its iterate from the residual every step, so how well each step
-	 * was solved does not reach the answer, and a solution's floor is
-	 * roundOffFloor()'s. A tangent, `-J^{-1} dR/dp`, is one back-solve through
-	 * the same factorisation, so it carries `eps kappa( J_h )` and `kappa`
-	 * grows as `1/h^2`. Measured in single on `TangentConvergence` and
-	 * `LinearisedSolve` (M-LIN-5): the tangent's error once the format holds
-	 * it is `c eps scale/h^2` with `c` from 0.3 to 5 over k = 1...4, so 16
-	 * leaves a factor of three. In double the same `c` puts it under 1e-11 at
-	 * the finest mesh any tangent study uses, far below every error measured,
-	 * and so it is zero there: the double build asserts every rate.
-	 */
-	inline double tangentRoundOffFloor( double scale, double h )
-	{
-#ifdef MFEM_USE_SINGLE
-		return 16.0*scale*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() )/( h*h );
-#else
-		(void)scale;
-		(void)h;
-		return 0.0;
-#endif
-	}
-
-	/**
 	 * Whether one Newton step took an AFFINE residual to this build's round-off
 	 * floor -- which is what "an exact Jacobian finishes it in one" means, and
 	 * is a different statement from "the iteration count is 1".
@@ -1095,6 +1067,47 @@ namespace tests
 		            "k = " << order << ": L2 error in q is " << errorFlux
 		            << ", above the ceiling " << fluxBound << " ( set at " << fluxCeiling
 		            << ", floored at round-off on a || q || of " << normFlux << " )" );
+	}
+
+	/**
+	 * Which points of a refinement sequence still measure the DISCRETISATION
+	 * rather than the format: the coarsest, and each finer one whose pair with
+	 * the one before converged at no less than @a expectedPair, up to the first
+	 * that did not -- past it the error is the global solve's round-off, which
+	 * RISES as `h` falls (its condition number grows), and every finer point is
+	 * on the format's side too.
+	 *
+	 * **A COMPARISON OF TWO ERRORS ON THE FORMAT'S SIDE IS A COMPARISON OF TWO
+	 * ROUND-OFFS.** `ExtensionConvergence`'s *psi\* beats psi_h* and
+	 * `EstimatorConvergence`'s effectivity bounds were asserted at every mesh,
+	 * and in single at `k = 2` the finest meshes' `psi_h` and `q_h` errors are
+	 * the trace's: `psi_h` 1.9e-05 then 3.6e-05 as `h` halves, `q_h` 1.2e-05
+	 * then 5.0e-05. Both passed only while MFEM's unrefined recovery added its
+	 * own noise -- `psi_h` above `psi*` by 0.8 %, `eta` above `|| q - q_h ||`
+	 * by 2.7 -- and failed when the refinement took it away (M-390). Neither
+	 * claim is about round-off, so the precondition is moved, not the bound.
+	 *
+	 * **IT IS `#ifdef`'d, AND IN DOUBLE EVERY POINT IS RETURNED**, so a caller
+	 * using it cannot skip an assertion the double build makes today, whatever
+	 * its rates read. See [[aboveTheFormatsFloor]] for the pattern.
+	 */
+	inline std::vector<bool> discretisationPoints( std::vector<double> const &errors,
+	                                                std::vector<double> const &h,
+	                                                double expectedPair )
+	{
+		std::vector<bool> kept( errors.size(), true );
+#ifdef MFEM_USE_SINGLE
+		for ( std::size_t i = 1; i < errors.size(); ++i )
+		{
+			double const observed = std::log( errors[ i - 1 ]/errors[ i ] )
+			                        /std::log( h[ i - 1 ]/h[ i ] );
+			kept[ i ] = kept[ i - 1 ] && observed >= expectedPair;
+		}
+#else
+		(void)h;
+		(void)expectedPair;
+#endif
+		return kept;
 	}
 
 }

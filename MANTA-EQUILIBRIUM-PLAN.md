@@ -321,7 +321,7 @@ tenth of its span (→ **[M-360](MEASUREMENTS.md#m-360)**), so the end slope's w
 continuous across the end and the clamp's share of M-TABLEDERIV-2's step is
 gone; the gate's stays.
 
-**The tangent, and how it converges** (→ **M-LIN-1**, **M-TABLEDERIV-4**, **M-LIN-2**).
+**The tangent, and how it converges** (→ **M-373**, **M-TABLEDERIV-4**, **M-374**).
 `assembleSourceDerivative(state, dFdp, out)` is `∂R/∂p` for any parameter `F`
 reads. `solveTangent(state, dRdp, boundaryDerivative, out)` is
 `δx = −J⁻¹ ∂R/∂p` at a converged state **without a border**. It builds a fresh
@@ -371,7 +371,7 @@ Acceptance: `J dx = b` to round-off by applying the assembled bordered Jacobian
 `b = −(∂R/∂T) δT` against a central difference of two converged solves in `δT`,
 to the solve's convergence error over the step.
 
-**Built, at the solver** (→ **M-LIN-3**, **M-LIN-4**;
+**Built, at the solver** (→ **M-375**, **M-376**;
 `tests/convergence/LinearisedSolve.cpp`). `GradShafranovSolver::linearise(state)`
 builds its own `DarcyNPCOperator`, takes the residual and the gradient at
 `state` as a Newton step does, factorises with the solve's trace solver, and
@@ -719,7 +719,7 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
 * **D8. The coupling's degree — decided 2026-11-07: `k = 3`.** A session the
   adapter opens solves at `PolynomialDegree = 3` unless the model's
   `[MEQEquilibrium]` table names another. The tangent converges at `ψ`'s own
-  rate, `k + 1` (→ **M-LIN-1**), and against the 1e-6 accuracy MEQ is
+  rate, `k + 1` (→ **M-373**), and against the 1e-6 accuracy MEQ is
   held to, `k = 3` reaches it in the response's maximum at `h = 0.025` on the
   smooth closed form (1.5e-07), where `k = 2` stops at 6e-06 on the same mesh
   and `k = 4` buys digits nobody asked for at a denser factorisation. **This

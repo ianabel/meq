@@ -10,8 +10,8 @@ are computing.
 
 `MEASUREMENTS.md` M-155 (MEQ forward against `freegs4e`, 6.2× to 19.8× slower)
 and M-157 (MEQ against DESC on the fixed-boundary rung, 2.0× to 9.4× faster) are
-the two races already run. This is the first race on the inverse problem and
-the first with more than two codes.
+the two-code races. This is the race on the inverse problem, and the one with
+more than two codes.
 
 ---
 
@@ -73,7 +73,7 @@ Accuracy targets: **1e-02, 1e-03, 1e-04, 1e-05** in the currents.
 | code | knob | rungs |
 |---|---|---|
 | MEQ | `PolynomialDegree` × `PlasmaSize`/`CoilSize` | `k` = 1–4 on meshes from coarse to the shipped, as `time_to_accuracy.py` builds them — the coarse-mesh-high-order corner is where MEQ's claim lives |
-| NICE | `--area-scale` over the whole `*TriangleArea` family | 1, 1/4, 1/16, 1/64 — 1/64 is 7–15 GB, and D shaped has been killed for memory three times |
+| NICE | `--area-scale` over the whole `*TriangleArea` family | 1, 1/4, 1/16, 1/64 — 1/64 is 7–15 GB, and D shaped runs out of memory there |
 | `freegs4e` | `--nx` | 65, 129, 257, 513 — the cached boundary matrix is 4.3 GB at 513 |
 | freegsnke | grid | 65, 129, 257 — 513 was killed at 16 GB on F |
 
@@ -90,8 +90,7 @@ state every code can be handed: the design plasma footprint carrying `I_p`
 against that blob (`inverse.py`'s `vacuum_currents`). Every code gets those
 currents as its starting supplies and its own ordinary representation of the
 blob. **A configuration a code does not solve from cold is a DNF, with the
-reason**, not a gap: M-253 and M-255 already say MEQ will not finish C shaped
-cold because its support is frozen per sweep, and that is part of the result.
+reason**, not a gap, and that is part of the result.
 
 **WARM — a shape step, the scan workload.** Each code starts from ITS OWN
 converged answer for the design targets; the targets then move — the X-points
@@ -99,9 +98,9 @@ converged answer for the design targets; the targets then move — the X-points
 a shape scan or a controller does, it needs no shared guess, and it is the start
 where a Newton method's advantage, if it has one, shows.
 
-## 6. The protocol, inherited, every clause of which was learned once
+## 6. The protocol
 
-From `race.py`, `race_nke.py` and M-102, M-111, M-155, M-157:
+As `race.py` and `race_nke.py` run it (M-102, M-111, M-155, M-157):
 
 * **Interleaved per rung**, never arm by arm, so a machine that drifts drifts
   through all four.
@@ -137,18 +136,17 @@ From `race.py`, `race_nke.py` and M-102, M-111, M-155, M-157:
 | freegsnke | `race_arm_nke.py` | grid rungs 65² to 257²; rows, not the step ratchet, decide `finished` |
 | the orchestrator | `race_inverse.py` | `run` and `summarise`, the protocol of §6 |
 
-**Two things the building found.**
+**Two properties of MEQ's arm.**
 
 * **MEQ's ladder has no `k = 1` rung.** At `k = 1` the X-point border's Newton
   rests on a `∇q` that is constant per element, and on DIII-D shaped the first
   bordered Newton throws the X-point out of the mesh even restarted from its
   own converged answer with the same targets — 41 iterations on the retry rung
   against 2 at `k = 2`. A `k = 1` rung would time that defect.
-* **MEQ's cold start is its expensive one, and the race will say so.** On F
-  shaped at `k = 2` the vacuum-seeded cold start runs 153 Newton iterations on
-  the first rung without converging and the retry finishes it: 352 s, against
-  11.2 s for the warm shape step (2 Newton iterations) and `freegs4e`'s 13.1 s
-  cold at 129². M-253's frozen support, measured as a cost.
+* **F shaped's cold rungs fail the first bordered Newton** and finish on the
+  Picard-then-Newton retry, which is on the clock (M-315, M-343,
+  `PERFORMANCE_TODO.md`); C's and D's cold rungs and every warm run do not
+  retry.
 
 **What NICE cannot honour**: a symmetric mesh (so C, E and G are best fits to
 the discretisation's level there), a restart without re-meshing, and threads
@@ -162,24 +160,21 @@ one input not drawn from the problem file.
 | | | acceptance | |
 |---|---|---|---|
 | **IR-0** | the four arms on F shaped at one rung each, untimed | every arm's record has rows met and currents within M-255's floor of the others | **done** |
-| **IR-1** | F shaped, every rung, both starts, timed | a Pareto front per code; the finest rungs self-converged | **done**, `race-runs/ir1-f-final`; MEQ re-run as `ir4-f`, under `../runs/freegs4e-benchmark/race-runs/` and untracked |
-| **IR-2** | C, D, E, G shaped, one invocation each | the same, and the DNFs with their reasons | **C and D done**, `race-runs/ir2-c`, `ir2-d-final`, MEQ re-run as `ir4-c`, `ir4-d` beside `ir4-f`, every MEQ run accepted; on C NICE reaches only a best fit. **E and G not run** |
-| **IR-3** | the publication | a new `M-nn` per start: per case and target the cheapest run of each code, the cross-code floor beside it | **done for F, C and D**: cold [M-343](MEASUREMENTS.md#m-343), warm [M-344](MEASUREMENTS.md#m-344). The Claude Docs artifact *Inverse race: F, C and D shaped* (`claude.ai/artifact/WAq3D1udMQakGMYyvHdL1g`) quotes the earlier MEQ stage, `0e7177a` |
+| **IR-1** | F shaped, every rung, both starts, timed | a Pareto front per code; the finest rungs self-converged | **done**: the other codes in `race-runs/ir1-f-final`, MEQ in `ir4-f` under `../runs/freegs4e-benchmark/race-runs/` (untracked) |
+| **IR-2** | C, D, E, G shaped, one invocation each | the same, and the DNFs with their reasons | **C and D done**: `race-runs/ir2-c`, `ir2-d-final`, MEQ in `ir4-c`, `ir4-d` beside `ir4-f`, every MEQ run accepted; on C NICE reaches only a best fit. **E and G not run** |
+| **IR-3** | the publication | a new `M-nn` per start: per case and target the cheapest run of each code, the cross-code floor beside it | **done for F, C and D**: cold [M-343](MEASUREMENTS.md#m-343), warm [M-344](MEASUREMENTS.md#m-344). **Open:** the Claude Docs artifact *Inverse race: F, C and D shaped* (`claude.ai/artifact/WAq3D1udMQakGMYyvHdL1g`) quotes MEQ at `0e7177a`, not M-343's and M-344's `756fb6d` |
 
 ## 9. What the result can and cannot say
 
 **It can say** what each code costs to reach a given self-consistent accuracy on
 an identically posed inverse problem, and which codes can start from cold.
 
-**It cannot say** which code is more ACCURATE below the cross-code floor,
-3e-04 to 4e-03, and the publication must not let a reader infer it. What sets
-that floor is open: about 3e-04 between MEQ and the finite-difference family on
-F shaped with both converged, NICE between them within its own resolution.
+**It cannot say** which code is more ACCURATE below the cross-code floor, and
+the publication must not let a reader infer it. On the race's finest accepted
+runs that floor is 1.5e-05 between MEQ and `freegs4e` on F and 3.5–4.1e-06 on
+C and D, with NICE 4–7e-04 from the others (M-343); on F, MEQ's side of it is
+its exterior, `PERFORMANCE_TODO.md`'s *The exterior settings*.
 
-**Expect honestly**: M-155 puts MEQ 6× to 20× slower than `freegs4e` on the
-forward problem at the accuracies `freegs4e` reaches, and nothing about an
-inverse border changes the per-unknown cost that set that. M-157 says MEQ's
-margin is at high accuracy and with few elements. If MEQ wins anything here it
-is the 1e-04 and 1e-05 targets, and the warm start, where a quadratic Newton
-pays and a Picard iteration does not. The race is worth the machine time
-because nothing else measures that, not because MEQ is expected to win it.
+**What it says on F, C and D** (M-343, M-344): MEQ is the cheapest code to
+every self-consistent target on C and D, bar NICE at 1e-2 on D; on F
+`freegs4e` is the cheapest from 1e-4, and MEQ does not reach 1e-5.

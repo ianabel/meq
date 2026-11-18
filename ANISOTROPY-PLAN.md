@@ -11,7 +11,7 @@ its `Jtor`. The machine and the gauge are the free-boundary rotating mirror's,
 `docs/rotation.rst`, *A magnetic mirror* and *The gauge*, and the comparison
 protocol is MR-4's (`CLAUDE_FLOW.md`, `tools/geq-benchmark/README.md`); this
 plan reuses all three. `CLAUDE_FLOW.md` is the rotating
-source. `MEASUREMENTS.md` will hold the tables.
+source. `MEASUREMENTS.md` holds the tables.
 
 **The reference is pinned**: `refs/AlphaGK.pdf`, eq (6.18). It is an
 unpublished draft, and `refs/Refs.md` carries what it says, its two typos
@@ -70,30 +70,20 @@ anisotropic operator makes that `( R/(1 − Δ) q, v )`, with
   `DarcyHybridization::SetBlockNonlinearIntegrator()`, and a block form forces
   `LocalOpType::FullNL`. **`FullNL` has no factored Schur complement**
   (`darcyhybridization.hpp`, beside `LocalOpType::FluxNL`'s), so every element
-  solve gets dearer. That cost is measured at AN-2, not assumed.
-* **The linear `( R q, v )` must leave the bilinear form whole** once the block
-  law is on. *A nonlinear potential mass and a linear one do not mix* is the
-  trap on the potential side (`CLAUDE.md`, *Traps*). Whether the flux side has
-  the same trap is unmeasured, so it is assumed until shown otherwise.
-* **Every consumer of `q` assumes `q = (1/R)∇̄ψ`.**
-  * Unaffected, because `1 − Δ > 0`: `CriticalPointFinder`'s zeros of `q`.
-  * Unaffected, because `Δ = 0` there: the transfer on `Γ_h` and the DtN.
-  * Affected, or not yet known:
-    * **B** in the `.nc`, and the band's continuation of it;
-    * the estimator's flux terms;
-    * `Reconstruct()`, which reads the flux mass;
-    * the warm start's `q` seed;
-    * the axis search;
-    * `FluxSurfaces`.
-  * **AN-1 starts with that audit**, and the list above is a starting point,
-    not its result.
+  solve gets dearer; that cost is open (*Open*, below).
+* **The linear `( R q, v )` leaves the bilinear form whole** once the law is
+  on (AN-2a). *A nonlinear potential mass and a linear one do not mix* is the
+  trap on the potential side (`CLAUDE.md`, *Traps*); the flux side is assumed
+  to share it, unmeasured.
+* **Every consumer of `q` reads it as `(1/R)∇̄ψ` on the isotropic path.**
+  AN-1's audit table says what each does under an anisotropy.
 
 **The route not taken: geq's.** geq keeps `Δ*` and moves the anisotropy into
 the current, `∇Δ` lagged one Picard step. Its divergence form is the same idea
 with no division. MEQ's whole method is a Newton on an exact Jacobian, and
 freegs4e measures the lag failing at `Δ = +0.2` (a limit cycle). So MEQ puts `Δ`
 where the operator has it. **This is declined on argument, not on
-measurement.** If AN-2's `FullNL` cost proves prohibitive, the lagged source is
+measurement.** If `FullNL`'s cost proves prohibitive, the lagged source is
 the fallback to measure against it.
 
 ### 2. Coil subtraction stops being free
@@ -131,15 +121,17 @@ The rotation term keeps every species' density. That matches the draft's
 matches freegs4e, which leaves the rotation term unscaled on purpose.
 
 Prescribed means a function of `( Ψ, R, z )`, and of `B` from AN-6a. A kinetic
-closure, geq's `KineticClosure` tables from mirrorfp, is a later consumer of
-the same interface and not on this plan.
+closure is a later consumer of the same interface: geq's `KineticClosure`
+tables from mirrorfp at AN-6e, and MaNTA's distribution function at AN-7.
 
 ### 4. The stabilisation
 
 A box support defaults to `τ = 3/max(R, 0.1 m)`, measured for the coefficient
 `1/R` (M-293). The coefficient becomes `(1 − Δ)/R`, and `τ(1 − Δ)` is the
-obvious candidate. **The `τ` precedents (M-286, M-292, M-293) say to measure it
-and not to assume it**, and AN-3 does.
+obvious candidate, `setStabilisationFollowsAnisotropy()`. **The `τ` precedents
+(M-292, M-293) say to measure it and not to assume it**: on the mirror at
+`δ₀ = −0.3` it moves the ladder's differences by under 1e-3 of themselves, so
+it is off by default (AN-3a).
 
 ### 5. Refusals
 
@@ -152,7 +144,8 @@ and not to assume it**, and AN-3 does.
   `[mesh.generate] AlignPlasma` arranges for the box's `z` edges. The labels
   are flux surfaces and are not faces, so a jump there costs order the way a
   stepped source does (M-09). **Whether to refuse it, or to warn and report it,
-  is decided at AN-3** by what it measurably costs.
+  is open**, to be decided by what it measurably costs. A `Δ` that does not
+  vanish on `Γ_h` is refused (AN-3a).
 
 ## The reference: what geq solves
 
@@ -201,40 +194,28 @@ mirrored, and `dp_par_dpsin`'s sign is negated, exactly as MR-4's profiles were.
 
 ### AN-0 — the equation, pinned and checked — DONE
 
-**DONE.** `tools/anisotropic_equation.py` runs all four checks and exits
-non-zero on any failure. It **derives** (6.19) from a Maxwellian at fixed
-`( ε, μ )` rather than transcribing it, and each typo check runs in both
-directions: the corrected form holds and the printed one does not.
-`tests/analytic/ManufacturedAnisotropic.hpp` carries two `Δ` models on Example
-5's flux and box. The position model is AN-1's. The flux model,
-`Δ = d ψ²`, is AN-2's, built now because the same script checks it at no cost.
-`AnisotropicConvergence` checks the fixture four ways:
-
-* against a central difference of its own operator;
-* against the script's symbolic `F`, to 1e-13;
-* against Example 5 at `Δ = 0`;
-* that `1 − Δ > 0.5` on the box.
-
-Flipping the sign of the `∇Δ·∇ψ` term fails both the operator check and the
-symbolic check.
-
+`tools/anisotropic_equation.py` runs four checks and exits non-zero on any
+failure:
 
 * **The reduction**: `Δ = 0`, every species Maxwellian, reduces the equation
-  above to `docs/rotation.rst`'s `F` term for term, by sympy. This is the check
-  that catches both of the draft's typos, and it is asserted with them
-  corrected.
+  above to `docs/rotation.rst`'s `F` term for term, by sympy, with (6.19)
+  **derived** from a Maxwellian at fixed `( ε, μ )`. It is the check that
+  catches the draft's two typos, each run both ways: the corrected form holds
+  and the printed one does not.
 * **The identity** `R ∇̄·( (1−Δ)/R ∇̄ψ ) = (1 − Δ)Δ*ψ − ∇̄Δ·∇̄ψ`, by sympy.
 * **The subtraction load** of *What changes* §2, by substitution.
-* **A manufactured fixture**: an exact `ψ`, a prescribed `Δ( R, z )`, and the
-  `F` the anisotropic operator makes of them. It is checked by 50-digit finite
-  differences, as `MaschkePerrin.hpp` was, and lives beside `Soloviev.hpp`
-  under `tests/analytic/`.
+* **A manufactured fixture**, `tests/analytic/ManufacturedAnisotropic.hpp`:
+  Example 5's flux and box with two `Δ` models, a position one (AN-1's) and
+  `Δ = d ψ²` (AN-2's), checked by 50-digit finite differences.
 
-**Acceptance**: all four exact. No solver code changes in this stage.
+`AnisotropicConvergence` checks the fixture against a central difference of
+its own operator, against the script's symbolic `F` to 1e-13, against Example
+5 at `Δ = 0`, and that `1 − Δ > 0.5` on the box. Flipping the sign of the
+`∇Δ·∇ψ` term fails the first two.
 
 ### AN-1 — the operator, with `Δ` a function of position — DONE
 
-**DONE** → **[M-328](MEASUREMENTS.md#m-328)**.
+→ **[M-328](MEASUREMENTS.md#m-328)**.
 
 **The interface.** `meq::Anisotropy`, MFEM-free, gives `Δ( R, z )`.
 `GradShafranovSolver::setAnisotropy()` weights the flux mass by
@@ -244,12 +225,10 @@ so the linear path and the Newton path both take it.
 
 **Refusals.** `buildForms()` refuses `1 − Δ ≤ 0` at every vertex and every
 point of an order-`2k + 2` rule, serially, before any assembly; an exception
-cannot leave the threaded loops. It also refuses an anisotropy beside any of:
-
-* `setExtension()`;
-* `setExteriorCoupling()`;
-* `setConductorField()`;
-* a Device.
+cannot leave the threaded loops. It also refuses every anisotropy under a
+Device, since none has a device route (`DEVICE-PLAN.md` §10, M-470), and
+beside `setExtension()` or `setExteriorCoupling()` unless `Δ` vanishes on the
+boundary of the mesh (AN-3a).
 
 **The audit of `q`'s consumers**, as built:
 
@@ -260,17 +239,16 @@ cannot leave the threaded loops. It also refuses an anisotropy beside any of:
 | `CriticalPointFinder` | unchanged: the zeros of `q` are `∇ψ`'s, and at a zero the Hessian is scaled by `1/(1 − Δ) > 0`, so the classification stands |
 | `ResidualEstimator` | **refused**: its terms are the isotropic operator's |
 | `ContourTracer` and the flux surfaces | **refused**: they read `|q|` as `B_p` |
-| the extension on `Γ_h`, the DtN, `ConductorField` | refused with their setters, until AN-3 |
+| the extension on `Γ_h`, the DtN | refused unless `Δ` vanishes on the boundary of the mesh (AN-3a) |
+| `ConductorField` | carried by MEQ's anisotropic flux law (AN-3b) |
 | `Field.hpp`'s B and the driver's output | **unreachable**: the driver cannot pose an anisotropy. AN-6f divides `1 − Δ` out |
 
-**The constant-`Δ` statement, corrected.** The draft of this stage claimed
-`ψ_Δ = ψ₀/(1 − Δ)`. **That is wrong twice.** It ignores the boundary data, and
-in HDG the stabilisation does not scale with the operator. Substituting
-`q = (1 − Δ) q′` divides the conservation and constraint rows by `1 − Δ`. So a
-constant `Δ` **is** the isotropic problem with `F/(1 − Δ)` and `τ/(1 − Δ)`,
-with `q_Δ = (1 − Δ) q₀`, exactly, and that is what is asserted. **It is also
-the first evidence for *What changes* §4**: to keep the stabilisation in
-proportion to the diffusion, `τ` scales with `1 − Δ`.
+**A constant `Δ` is the isotropic problem with `F/(1 − Δ)` and
+`τ/(1 − Δ)`**, with `q_Δ = (1 − Δ) q₀`, exactly, and that is what is
+asserted: substituting `q = (1 − Δ) q′` divides the conservation and
+constraint rows by `1 − Δ`. It is not `ψ₀/(1 − Δ)`, which ignores the
+boundary data and HDG's stabilisation. To keep the stabilisation in
+proportion to the diffusion, `τ` scales with `1 − Δ` (*What changes* §4).
 
 ### AN-2 — `Δ` a function of the flux
 
@@ -279,9 +257,9 @@ are added on top of it.
 
 #### AN-2a — `Δ( R, z, ψ )`, physical `ψ`, plain Newton — DONE
 
-**DONE** → **[M-329](MEASUREMENTS.md#m-329)**.
+→ **[M-329](MEASUREMENTS.md#m-329)**.
 
-**The interface.** `meq::Anisotropy` is now general: `delta( R, z, ψ )`,
+**The interface.** `meq::Anisotropy` is general: `delta( R, z, ψ )`,
 `dDeltaDPsi()` and `dependsOnPsi()`. `meq::PositionAnisotropy` is AN-1's case,
 and keeps the linear flux mass bit for bit.
 
@@ -296,7 +274,6 @@ derivative is zero, as the source's reaction term is.
 
 * A `ψ`-independent coefficient source is refused; pose it as a `meq::Source`
   with `dFdPsi = 0`.
-* A normalised source is refused until AN-2b.
 * **The firehose limit is checked on the solve's last `ψ`.** A solve that ends
   past it is refused. A solve that fails with its last iterate past it names
   the limit rather than the iteration.
@@ -314,7 +291,7 @@ MEQ's `SetIntegratorsThreadSafe()` promise covers only its own callbacks
 
 #### AN-2b — `Δ( Ψ )`, through the labels — DONE
 
-**DONE** → **[M-330](MEASUREMENTS.md#m-330)**.
+→ **[M-330](MEASUREMENTS.md#m-330)**.
 
 **The interface.** `Anisotropy::argument()` names what `delta()` reads:
 `Position`, `Flux` or `NormalisedFlux`. Under `NormalisedFlux` the solver
@@ -342,7 +319,7 @@ Newton is linear, order 1.000, 16 steps in place of 4.
   `setLabelReading( LabelReading::PostProcessed )` reads each prescribed
   label from `ψ*` by defect correction. Each pass's label row is
   `ψ_label − ψ_h(x) − c = 0`, with `c` the last pass's `(ψ* − ψ_h)(x)`, so the
-  bordered Newton within a pass is exactly the one it always was. At the
+  bordered Newton within a pass is the ordinary one. At the
   fixed point the label is `ψ*(x)`. `ψ*` is back at `k+2` for `k = 1…3`, in 2
   to 6 passes. The corrections are exactly zero by default, so every other
   path is unchanged.
@@ -366,7 +343,7 @@ sees it.
 
 #### AN-3a — the operator beside the mirror's machinery — DONE
 
-**DONE** → **[M-332](MEASUREMENTS.md#m-332)** for a position `Δ`,
+→ **[M-332](MEASUREMENTS.md#m-332)** for a position `Δ`,
 **[M-333](MEASUREMENTS.md#m-333)** for a `Δ` in `Ψ`.
 
 **What is built.**
@@ -404,7 +381,7 @@ is not measured, and it is the meshed route's, not the anisotropy's.
 
 #### AN-3b — the subtracted mirror — DONE
 
-**DONE** → **[M-334](MEASUREMENTS.md#m-334)**.
+→ **[M-334](MEASUREMENTS.md#m-334)**.
 
 **What is built.** Beside `setConductorField()` every `Δ`, a position one
 included, goes on MEQ's own law, `GradShafranovSolver::AnisotropicFluxLaw`:
@@ -442,7 +419,7 @@ anisotropic load is right to the level the two routes agree, not an order.
 
 ### AN-4 — geq's reference — DONE
 
-**DONE** → **[M-335](MEASUREMENTS.md#m-335)**, at the latest geq.
+→ **[M-335](MEASUREMENTS.md#m-335)**, at the latest geq.
 
 `tools/geq-benchmark/export_anisotropic.py`, beside `export_rotating.py`, whose
 problem and protocol it takes whole: direct `freeBoundary`, `φ₀` tightened every
@@ -475,7 +452,7 @@ whose gain grows with resolution would do that. Not measured further.
 
 ### AN-5 — MEQ against geq — DONE
 
-**DONE** → **[M-337](MEASUREMENTS.md#m-337)**.
+→ **[M-337](MEASUREMENTS.md#m-337)**.
 
 `RotatingMirror --run_test=anisotropic`, the ctest
 `RotatingMirrorAnisotropic`: MR-4d's matrix with AN-4's `Δ` in both codes.
@@ -688,11 +665,74 @@ are not that equation, so the race poses the fixed point they converge to:
   `p_⊥` on the flanks by 45 to 55%, by geq's own measurement. That does not
   matter for a benchmark, and it would matter for physics.
 
-## Open, before any of it is built
+### AN-7 — MaNTA's distribution function: `f_s( ψ, E, μ )`, then `f_s( P_φ, E, μ )`
 
-* **What `q`'s consumers assume.** AN-1 begins with the audit.
-* **`FullNL`'s cost, and whether `FullNL` runs under a Device.** Neither is
-  measured.
+**Where it comes from.** Coupled to MaNTA, each species' `n_s` and
+`U_s = ∫ d³v ( m_s v²/2 ) f_s` are evolved. On each flux surface MaNTA calls a
+Fokker–Planck solver whose solution carries those two conserved quantities,
+and it passes MEQ that solution. The object is `f_s( ψ, E, μ )` or
+`f_s( P_φ, E, μ )`, with `P_φ` the canonical toroidal angular momentum, which
+is proportional to `ψ` when `ρ/a` is small. The contract is
+`MANTA-COUPLING.md` §3, *The distribution function MEQ receives*.
+
+**MEQ takes `f_s` in its invariants, not moment tables along the line** (the
+user's decision, 2026-11-13). MEQ maps `f_s` along each field line by
+conservation of `E` and `μ`, and takes its moments at the iterate's own `|B|`
+and electrostatic potential `φ`. So parallel force balance holds at every
+iterate, and nothing in a solve goes stale. AN-6's tables are made at the
+field the kinetic solve was given, which is why geq has to freeze `B_mid` and
+refresh it in an outer loop. `Δ` then behaves as AN-6a's `Δ( B )`, which
+converges at every pressure tried (→ **[M-338](MEASUREMENTS.md#m-338)**,
+**[M-339](MEASUREMENTS.md#m-339)**), and not as `Δ( Ψ )`, whose crawl near
+the firehose limit is M-351's.
+
+**What MEQ computes from `f_s( ψ, E, μ )`**, at a point on surface `ψ`:
+
+* `n_s`, `p_∥,s` and `p_⊥,s`, as velocity integrals over the accessible
+  `( E, μ )` at that point's `|B|` and `φ`, with rotation entering `E` as
+  (6.18) has it. `Δ = μ₀ Σ_s ( p_∥,s − p_⊥,s )/B²`, as AN-6a forms it.
+* The source integral of section 3, which needs `∂f_s/∂ψ` at fixed `( E, μ )`.
+  That is the input most easily left out: either MaNTA passes it, or its
+  surfaces are dense enough to differentiate across.
+* `∂/∂|B|` and `∂/∂φ` of each moment, for Newton's Jacobian. These are
+  velocity integrals of `f_s` too.
+* Quasineutrality along each line with a kinetic species. MEQ's `φ₀` solve is
+  Boltzmann for every species today. A mirror-trapped species' density
+  depends on `φ` through the accessible region, which the throat's `B_max` and
+  `φ` bound.
+
+**Its shape**: one table per surface per solve, the moments and their
+derivatives in `( |B|, φ )`, read at quadrature points by interpolation, with
+a device route as every quadrature loop has. Between MaNTA's surfaces it is
+interpolated in `ψ`, smoothly enough for the source's `ψ`-derivative. It
+needs AN-6e's source-integral interface, and not AN-6d's or AN-6g's race.
+
+**`f_s( P_φ, E, μ )`, at finite `ρ/a`, is a second step.** There the source is
+the toroidal current moment `Σ_s Z_s e ∫ d³v v_φ f_s` with `P_φ` evaluated
+along each orbit, which is not local in `ψ`, and (6.18) is its small-`ρ/a`
+limit.
+
+**Accepted when**:
+
+* A Maxwellian `f_s( ψ, E, μ )` reproduces MEQ's isotropic source, rotation
+  included (RoPP (136)), to the moment tables' floor, with `Δ = 0` exactly.
+* An `f_s` whose `p_∥` and `p_⊥` have closed forms in `|B|` reproduces
+  AN-6a's `Δ( B )` on the same pressures, to the same digits.
+* The tables' own error, measured by doubling them, sits far under the
+  discretisation error. The Jacobian matches a central difference of the
+  residual, and Newton is quadratic.
+* On GF1, if mirrorfp can emit `f_s` in invariants, MEQ on AN-7 agrees with
+  MEQ on AN-6e's tables to the tables' resolution.
+* At `f_s( P_φ, E, μ )`: the answer converges to `f_s( ψ, E, μ )`'s as `ρ/a`
+  falls.
+
+## Open
+
+* **`FullNL`'s cost.** Not measured. **Under a Device it runs only on the
+  host**: its element-local Newton is MFEM's host element loop and every
+  batched non-linear route declines it, so every anisotropy is refused there
+  until upstream's seams and MEQ's device `Δ` exist (`DEVICE-PLAN.md` §10,
+  → **[M-470](MEASUREMENTS.md#m-470)**).
 * **Whether geq's divergence form converges at `Δ > 0`.** If it does, AN-6b's
   firehose leg gets a reference after all.
 * **What a prescribed `Δ( ψ, z )` is physically.** Parallel force balance ties

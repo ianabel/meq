@@ -1,33 +1,37 @@
 # The plasma edge as an interior interface, coupled at a distance
 
-**A design, not an implementation, and deliberately not to be built yet.**
-Written 2026-09-05, out of FB-4's measurements. `CLAUDE_FB.md`'s *The plasma
-edge caps the order* is the record, and `docs/free_boundary.rst`, *The plasma
-support*, the account. This file is the one route out of that cap that fits the machinery
-MEQ already has, worked out far enough to be costed and argued with.
+**A design, not an implementation, and not scheduled.** `CLAUDE_FB.md`'s
+*The plasma edge caps the order* is the record, and `docs/free_boundary.rst`,
+*The plasma support*, the account. This file is the one route out of that cap
+that fits the machinery MEQ has, worked out far enough to be costed and argued
+with. **It is the later extension of `EDGE-NEWTON-PLAN.md`**, which makes
+`j = 0` solvable in one bordered Newton by exact cut integration on a fixed
+mesh, where `ψ_h` converges at `min( k+1, j+1.5 )` as on the fixed rule: the
+exact rule does not move it (1.50 at `j = 0`, 2.75 and 2.55 at `j = 1`,
+`k = 2, 3`; → **[M-434](MEASUREMENTS.md#m-434)**). **This plan's
+acceptance in `ψ_h` is at least the unfitted best approximation's
+`min( k+1, j+2.5 )`**, which the fixed-mesh route does not reach, and its
+design goes to `k+1`; it needs nothing from that plan.
 
-**THE PRECONDITION WAS EXPLICIT — get `j ≥ 1` right first — AND IT IS NOW MET.**
-Nothing here was to be started until the ordinary path was green and measured at
-`j = 1`. All three parts of that have landed: the `j ≥ 1` rates measured on the
-ordinary path, FB-5's bordered solve carrying the **moving support**
-(`setPlasmaCurrent()` and `[source] ConfineToPlasma`, with the support a
-connected component rather than a pointwise test), and a **machine case against
-`../freegs4e`** — `examples/limited-tokamak.toml`, whose profile tables are
-`Ψ²`, so `j = 2`.
+**ITS PRECONDITION — `j ≥ 1` RIGHT FIRST — IS MET**: the `j ≥ 1` rates
+measured on the ordinary path, FB-5's bordered solve carrying the **moving
+support** (`setPlasmaCurrent()` and `[source] ConfineToPlasma`, with the
+support a connected component rather than a pointwise test), and a **machine
+case against `../freegs4e`** — `examples/limited-tokamak.toml`, whose profile
+tables are `Ψ²`, so `j = 2`.
 
-**SO WHAT HOLDS THIS PLAN IS NO LONGER A PREREQUISITE. IT IS THE COST-BENEFIT
-ITS OWN NUMBERS MAKE**, and that argument is unchanged: **`j ≥ 1` already gives
-`k+2` at `k ≤ j`, with nothing built.** There is still a real risk of building
-this instead of the things `ROADMAP.md` puts ahead of it — §10's diverted
-plasmas among them, which this plan explicitly cannot cover, both transfer path
-families giving out at a corner. **Its own central premise is now measured at all three rungs and it is TRUE** —
-PE-0, §6 — and the same measurement says the plan's own machinery does not cash
-it. **PE-0's `ψ*` acceptance is `k+2` where `λ` sits on `Γ_{p,h}` and `k+1`
-through the transfer**, the latter being ExtensionConvergence's per-pair floor —
-`ψ*` is never worse than `ψ_h`'s own design rate — applied across the sequence.
+**WHAT HOLDS THIS PLAN IS THE COST-BENEFIT ITS OWN NUMBERS MAKE: `j ≥ 1`
+already gives `k+2` at `k ≤ j`, with nothing built.** `ROADMAP.md` puts other
+items ahead of it, and diverted plasmas are outside it, since both transfer
+path families give out at a corner (§7, §9). **Its
+central premise is measured TRUE at all three rungs** — PE-0, §6 — and the same
+measurement says the plan's own machinery does not cash it. **PE-0's `ψ*`
+acceptance is `k+2` where `λ` sits on `Γ_{p,h}` and `k+1` through the
+transfer**, the latter being ExtensionConvergence's per-pair floor — `ψ*` is
+never worse than `ψ_h`'s own design rate — applied across the sequence.
 
-**AND THE TRANSFER DOES NOT COST AN ORDER, WHICH IS WHAT THIS PARAGRAPH USED TO
-SAY.** → **[M-83](MEASUREMENTS.md#m-83)**. Read pair by pair at the fine end the
+**THE TRANSFER COSTS A CONSTANT, NOT AN ORDER.**
+→ **[M-83](MEASUREMENTS.md#m-83)**. Read pair by pair at the fine end the
 transferred `ψ*` gives **2.84 / 3.87 / 4.79** against `k+2` of 3 / 4 / 5: the
 rate is intact. What the transfer costs is a **constant** — 30×, 93× and 555×
 the fitted column at `k = 1, 2, 3` — because the lifting evaluates the element's
@@ -39,7 +43,7 @@ is the only floor holding over the range this sequence spans; it is not a
 statement that an order is gone. **The constant is set by `dist/h`**, so
 `meq::AdaptiveDomain` is the lever here too.
 
-**`k+1.5` IS THE OBVIOUS NUMBER AND IT IS MEASURED WRONG.** Mirroring
+**THE GATE IS NOT `k+1.5`.** Mirroring
 `ExtensionConvergence`'s *sequence* floor on the outer boundary would fail seven
 of PE-0's nine rows: 2.23 against 2.35, 3.16 against 3.35 and 4.00 against 4.35
 at `j = 0` alone. **[M-81](MEASUREMENTS.md#m-81)** also shows that no measuring
@@ -242,15 +246,15 @@ Each stage ends at a **measured rate**, as every stage in this tree does.
 
 | | | acceptance |
 |---|---|---|
-| **PE-0** | **A fixed interface, one side only.** Solve the plasma problem alone on `Ω_{p,h}` with `λ` GIVEN, against `PlasmaEdge`'s exact solution. No coupling, no vacuum side. | **RUN.** `tests/convergence/PlasmaEdgeConvergence.cpp`, three cases, `j = 0, 1, 2` × `k = 1, 2, 3`; the control is the same solve with `λ` deleted and it is flat at −0.06. **`ψ` at `k+1`: MET.** At `j = 0` it reads **2.00 / 3.04 / 4.01** where the cut mesh is capped at `j + 1.5 = 1.5` whatever `k` is, and the cap is gone at every `j`. **`ψ*` at `k+2`: NOT MET with `λ` transferred** — 2.23 / 3.16 / 4.00 at `j = 0` — and **MET with the same `λ` imposed on `Γ_{p,h}` instead**, 2.88 / 3.94 / 4.93. The two columns differ only in the transfer, so **the premise is true and the TRANSFER is what costs `ψ*` its extra order**, by about a full order, at every `j`. `j` has left the rates: the spread of `ψ*` over `j = 0, 1, 2` is 0.07 / 0.18 / 0.29 against the cut mesh's 1.11 / 2.04 / 2.18. §7's `j = 2, k = 3` worry does NOT reproduce here — see the note under this table |
+| **PE-0** | **A fixed interface, one side only.** Solve the plasma problem alone on `Ω_{p,h}` with `λ` GIVEN, against `PlasmaEdge`'s exact solution. No coupling, no vacuum side. | **RUN.** `tests/convergence/PlasmaEdgeConvergence.cpp`, three cases, `j = 0, 1, 2` × `k = 1, 2, 3`; the control is the same solve with `λ` deleted and it is flat at −0.06. **`ψ` at `k+1`: MET.** At `j = 0` it reads **2.00 / 3.04 / 4.01** where the cut mesh is capped at `j + 1.5 = 1.5` whatever `k` is, and the cap is gone at every `j`. **`ψ*` at `k+2`: NOT MET with `λ` transferred** — 2.23 / 3.16 / 4.00 at `j = 0` — and **MET with the same `λ` imposed on `Γ_{p,h}` instead**, 2.88 / 3.94 / 4.93. The two columns differ only in the transfer, so **the premise is true and the TRANSFER is what costs `ψ*` its extra order**, by about a full order, at every `j`. `j` has left the rates: the spread of `ψ*` over `j = 0, 1, 2` is 0.07 / 0.18 / 0.29 against the cut mesh's 1.11 / 2.04 / 2.18. The best approximation's fall at `j = 2, k = 3` (§7) is not the solution's — see the note under this table |
 | **PE-1** | **The vacuum side, with its inward paths.** Same, on `Ω_{v,h}`, `λ` still given. | the same rates from the other side, plus the mirrored star-shapedness margin `≥ 0` |
 | **PE-2** | **The two-sided sweep and its tiling check.** Both path families over the same `Γ_p`; weights from each must sum to `\|Γ_p\|`. | agreement to the cone-off floor, `~5e-10`, which is the number `ExtensionBoundaryQuadrature`'s own check reached. **Refine the RULE at fixed `h`** to separate coverage from smoothness — the mistake recorded in `CLAUDE_DECLINED.md`, *Lost coverage as the cause of the red tiling, and relaxing the gate* |
 | **PE-3** | **The coupling closed on a FIXED interface**, `λ` solved for by the `N` flux-balance rows in a border. Still no moving support: prescribe `Γ_p`. | `k+1` / `k+2` against the exact solution at `j = 0, 1, 2`, and `λ`'s truncation shown to be spectral in `N` and therefore not the binding term |
-| **PE-4** | **The support read off `ψ_h`**, with the outer fixed point of §5.2. | the same rates as PE-3 on `MovingPlasmaEdge`; the outer loop terminating on "no element changed"; **and `j = 0` converging at all**, which is the finding this plan exists to overturn |
+| **PE-4** | **The support read off `ψ_h`**, with the outer fixed point of §5.2. | the same rates as PE-3 on `MovingPlasmaEdge`, and in `ψ_h` at least the unfitted best approximation's `min( k+1, j+2.5 )`, which the fixed-mesh route with exact cut integration does not reach (→ **[M-434](MEASUREMENTS.md#m-434)**); the outer loop terminating on "no element changed"; **and `j = 0` converging**, which `EDGE-NEWTON-PLAN.md`'s cut rule already does on the fixed mesh |
 | **PE-5** | **Into the free-boundary solve**: `ψ_ax`, `ψ_bnd`, the exterior coupling and the plasma edge in one bordered system. | `HighBetaConvergence` and the FB-1 cases unchanged to every digit, which is what says the generalisation reduces |
 | **PE-6** | **A machine case at `j = 0`** against `../freegs4e`. | agreement at the level FB-6 reaches at `j = 1` |
 
-**§7'S `j = 2, k = 3` ANOMALY IS THE SUBDOMAIN'S STAIRCASE AND NOT THE PLASMA
+**THE `j = 2, k = 3` SHORTFALL IS THE SUBDOMAIN'S STAIRCASE AND NOT THE PLASMA
 EDGE, AND PE-0 SEPARATES THE TWO WITH A THIRD CASE.** The same equilibrium on a
 **fitted rectangle** strictly inside the disc — no subdomain, no staircase, no
 transfer, and no plasma edge in the domain at all — reads, at worst over the
@@ -265,9 +269,8 @@ so it is not the quadrature; the fitted rectangle rules out the fixture and the
 solver. The obvious
 reading, and it is a reading rather than a measurement: HDG's `k+1` in `ψ_h` and
 `k+2` in `ψ*` come from a duality argument that wants the adjoint problem
-`H²`-regular, and `Γ_{p,h}` has re-entrant corners. **Measured, not assumed,
-and the phrase "a staircase of 270° corners" that stood here was quad language
-on a simplicial mesh**: the background is `Element::TRIANGLE`, right triangles of
+`H²`-regular, and `Γ_{p,h}` has re-entrant corners. **Measured, on a
+simplicial mesh**: the background is `Element::TRIANGLE`, right triangles of
 45/45/90 with six meeting at an interior vertex, so a boundary vertex's interior
 angle is a sum drawn from { 45°, 90° }. At `n = 64` the interface carries 22 at
 90°, 16 at 135°, 54 at 180°, **12 at 225° and 20 at 270°**. → **[M-84](MEASUREMENTS.md#m-84)**.
@@ -284,38 +287,31 @@ corner sharpens that fragility rather than causing it**, and a per-pair rate is
 not assertable on the transferred route — which is why PE-0's pairwise tier
 asserts that the error FALLS rather than asserting a rate.
 
-**AND A DIVERTED CASE NEEDS A STAGE BEFORE PE-0, WHICH §9.4 HAS ALREADY RUN
-ONCE.** PE-0's interface is smooth, so it is silent about the corner; the
-lens/union sweep of §9.4 is the corner's own premise test, it needs no coupling
-and no border, and it says the corner is not free. Extending it to say *where*
-the error lives is what decides whether an `O( h )` exclusion around the node
-is affordable — see §9.5.
-
-**PE-0 IS THE STAGE TO PROTECT.** It needs no coupling, no border and no moving
-geometry, and it either shows `k+2` at `j = 0` or shows that the whole premise
-is wrong. It is a day's work against a fixture that already exists. **Do PE-0
-before believing any of the rest of this file.**
+**AND A DIVERTED CASE NEEDS A STAGE BEFORE PE-0, AND §9.4 IS ITS FIRST RUN.**
+PE-0's interface is smooth, so it is silent about the corner; the lens/union
+sweep of §9.4 is the corner's own premise test, it needs no coupling and no
+border, and it says the corner is not free. Extending it to say *where* the
+error lives is what decides whether an `O( h )` exclusion around the node is
+affordable — see §9.5.
 
 ## 7. Risks
 
-**The X-point, and it is the one that could stop this being useful. SECTION 9 IS
-NOW THE ACCOUNT OF IT AND THIS PARAGRAPH'S DIAGNOSIS WAS HALF WRONG.** A
-diverted plasma's edge is a separatrix with a **corner**, and this paragraph
-used to say that is because `∇ψ = 0` and both transfer-path families give out.
-Two claims, and only the second is measured: what the families meet is a
-**degenerate and double-valued defining function**, not a corner, and
-`ExtensionConvergence.cpp`'s own header says so precisely — a ray leaves the
-core, crosses the vacuum and lands in the private flux region *where `ψ` is
-negative again*. That is fixable, and §9.2 says how.
+**The X-point, and it is the one that could stop this being useful. §9 is the
+account of it.** A diverted plasma's edge is a separatrix with a **corner**.
+What the transfer-path families meet there is a **degenerate and double-valued
+defining function**, not the corner, and `ExtensionConvergence.cpp`'s own
+header says so precisely — a ray leaves the core, crosses the vacuum and lands
+in the private flux region *where `ψ` is negative again*. That is fixable, and
+§9.2 says how.
 
 **What is NOT fixable by a better path family is a corner between two
 transferred pieces**, and §9.4 measures what one costs: on a smooth exact
 solution, with the corner as the only variable, `ψ*` falls back to `ψ` and `q`
 to first order or worse — so a corner takes away exactly the two quantities this
-plan exists to recover. **So this design still covers LIMITER plasmas and not
+plan exists to recover. **So this design covers LIMITER plasmas and not
 diverted ones**, which is a large scope limit and is not a detail to discover at
-PE-5; but the reason is now a number rather than a hand-wave, and §9.5 lists
-three geometries that would remove it. XP-0 to XP-4 are the diverted-plasma
+PE-5; §9.4 puts a number on the reason, and §9.5 lists three geometries that
+would remove it. XP-0 to XP-4 are the diverted-plasma
 pathway (`CLAUDE_FB.md`'s stage table) and **it does not rescue this one**: it works by never
 meshing the separatrix, which is available to a free-boundary solve and is
 exactly what an interior interface cannot do.
@@ -323,7 +319,7 @@ exactly what an interior interface cannot do.
 **The band can exceed one element.** Where `Γ_p` runs nearly parallel to a mesh
 line, `dist(Γ_{p,h}, Γ_p)/h_loc` grows and assumption P.1 fails. Stage 5's
 answer is `meq::AdaptiveDomain`, the companion mesh of GS-2 §3.3, and the same
-answer should work here — but it was written for a *fixed* `Γ` and would have to
+answer should work here — but it is built for a *fixed* `Γ` and would have to
 be rebuilt per outer iterate.
 
 **The two sides can disagree about which point of `Γ_p` they are talking
@@ -344,9 +340,8 @@ period-4 limit cycle `CLAUDE.md` records for NPC on §4.5. There is no
 globalisation for a combinatorial iteration; the answer if it happens is
 probably to require the support to grow monotonically within an outer sweep.
 
-**THE PREMISE HAD ONE PIECE OF EVIDENCE AGAINST IT AND PE-0 IS THE TEST THAT
-DISPOSED OF IT.** This plan rests on *no element straddling `Γ_p` implies full
-order*, which is why the uncut elements' own convergence matters.
+**THE PREMISE — NO ELEMENT STRADDLING `Γ_p` IMPLIES FULL ORDER — HOLDS, AND ITS
+ONE APPARENT COUNTER-EVIDENCE IS THE CUT'S.**
 `theCutCapsTheOrderBeforeAnyMethodIsChosen` measures the best approximation, and
 at `j = 0` and `j = 1` it behaves — 2.88 / 3.88 / 4.98 and 2.96 / 3.72 / 4.76
 against `k+2` — while **at `j = 2, k = 3` its pair rate FALLS**, 4.67 then 4.50,
@@ -377,11 +372,10 @@ and is not a cut quadrature.
 
 ## 9. The diverted case, and the one measurement that says what it costs
 
-**§7 records the X-point as this plan's scope limit and gives one sentence of
-diagnosis: *"a separatrix with a corner, where `∇ψ = 0` and both transfer-path
-families give out"*. That is two claims welded together, only one of them is
-right, and neither is the thing that actually decides the case.** This section
-is the measurement.
+**§7 records the X-point as this plan's scope limit. What decides the case is
+neither the vanishing gradient nor the path families as such, but the
+defining function (§9.2) and a corner between two transferred pieces
+(§9.4).** This section is the measurement.
 
 ### 9.1 The separatrix is four analytic arcs and a node, not a singular curve
 
@@ -426,8 +420,7 @@ instinct is `φ = ψ − ψ_X`. That is what breaks, in two ways at once: `|∇�
 linearly at the node, so a root find along a ray is degenerate; and there are
 **two** roots within `O(h)`, so the nearest one is not the right one.
 
-**And this is already measured, in this tree, in a comment nobody had connected
-to §7.** `tests/convergence/ExtensionConvergence.cpp`'s header:
+**`tests/convergence/ExtensionConvergence.cpp`'s header records it:**
 
 > *"LevelSetPath aborts because the outward normal below the plasma tip never
 > meets the level set — it runs straight through the X-point into the
@@ -457,8 +450,7 @@ become Lipschitz: 77.48° convex, 282.52° re-entrant.
 So XP-1's flood fill (`CLAUDE_FB.md`, *XP-1: the plasma support is a connected
 component*) is not a later refinement for
 diverted plasmas. **It is what makes `Ω_p` a domain this plan can be posed on**,
-and the plan's dependency on it should be stated at the top rather than
-discovered at PE-5.
+and the plan depends on it.
 
 ### 9.4 THE MEASUREMENT: a corner is not free, and it is not the singularity
 
@@ -476,7 +468,7 @@ lens    omega = pi - 2 asin( e/a )        union   omega = pi + 2 asin( e/a )
 and `e/a = 0.7800` gives **77.48°** and **282.52°** — the two angles of §9.1,
 from one parameter.
 
-**What the theory predicts, and why it is the wrong prediction.** For a Dirichlet
+**What the theory predicts, and why it does not apply.** For a Dirichlet
 corner of interior angle `ω` the singular exponents are `mπ/ω`, so a general
 solution carries `ψ ~ R^{π/ω}` and `q ~ R^{π/ω − 1}`, capping the `L2` rates at
 `min( k+1, 1 + π/ω )` and `min( k+1, π/ω )`. **The exact solution here is
@@ -539,11 +531,11 @@ milder, they become **intermittent**:
 `6.58e-09` at 150°, `k = 2`, `n = 128` is **better than the control's
 1.70e-08** — so the method is fully capable of `k+1` at that corner and simply
 fails on particular meshes. That is a **geometric fragility**, not a regularity
-bound, and at 77.48° it has stopped being intermittent and become the rule.
+bound, and at 77.48° it is the rule rather than intermittent.
 
 **Three things that are ruled out by the same runs**: `VertexConePath::NumWidened()`
 is **0** at every mesh, every angle and every degree, so the admissible fan
-never had to be widened; `dist(Γ_h, Γ)/h` stays in **[1.17, 1.33]**, so
+is never widened; `dist(Γ_h, Γ)/h` stays in **[1.17, 1.33]**, so
 assumption P.1 holds; and the control shares the mesher, the datum route, the
 path family and the exact solution, so none of those is the variable.
 
@@ -557,8 +549,7 @@ node is.
 
 ### 9.5 What this means for the plan
 
-**It is not a scope note any more, it is a numbered risk with a number on it.**
-This plan exists to recover `k+2` in `ψ*` and `k+1` in `q` that a cut element
+**The corner is a risk with a number on it.** This plan exists to recover `k+2` in `ψ*` and `k+1` in `q` that a cut element
 costs; a corner in `Γ` takes `ψ*` down to `ψ` and `q` to first order or worse.
 **Trading the cut-element cap for a corner cap is not obviously a trade worth
 making**, and PE-0's premise test is silent on it because PE-0's interface is
@@ -580,17 +571,16 @@ diverted case needs a different geometry rather than a better path family.
    fallback, not a design, and it is named here only so nobody rediscovers it.
 2. **A mesh node at the X-point.** This is what the SOL community does with
    block-structured flux-aligned grids, and it converts the node into two
-   ordinary corners of the mesh with nothing to transfer across. It was
-   unavailable when this plan was written and is available now that FB-6 meshes
-   with gmsh — and §5.2's outer loop already freezes the geometry per iterate,
-   so a re-mesh per outer iteration is not absurd.
+   ordinary corners of the mesh with nothing to transfer across. FB-6's gmsh
+   meshing makes it available, and §5.2's outer loop already freezes the
+   geometry per iterate, so a re-mesh per outer iteration is not absurd.
 3. **Four subdomains meeting at the node.** The four sectors are core 77.5°,
    private flux 77.5°, and two SOL lobes of 102.5° — **every one convex**, every
    `π/ω > 1.75`. Treating the vacuum as one region is what manufactures the
    282.52°. This is the structural reason block-structured divertor grids exist,
    and it costs two more solves and a four-way flux balance at the node.
 
-### 9.6 The modal border must be per-arc, and the plan inherited its smoothness from the wrong parent
+### 9.6 The modal border must be per-arc
 
 A single global Fourier series in one curve parameter converges at `O( 1/m² )`
 on a cornered `Γ_p`, not spectrally, so `N ~ h⁻¹` and §3's cost argument
@@ -619,8 +609,7 @@ In the **vacuum** it is (`Δ*ψ = 0`). In the **core** `ψ` is only as smooth as
 allows: with `F ~ Ψ^j` extended by zero, `F ∈ C^{j−1}` and `ψ ∈ C^{j+1}` — `C³`
 at `j = 2`. So the per-arc basis converges algebraically at a rate set by `j`,
 not spectrally, and `N` is capped by the same regularity that caps everything
-else here. Consistent with §5 and with FB-4, and better stated now than
-discovered at PE-3.
+else here, consistent with §5 and with FB-4.
 
 ### 9.7 And there is a better answer than excluding the node
 

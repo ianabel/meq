@@ -7,6 +7,186 @@ is known and the open questions are named.
 
 
 ================================================================================
+FIRST: the mirror's box on the cut rule at j = 0 (EDGE-NEWTON-PLAN.md CE-8)
+Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
+================================================================================
+
+  WHY MIRRORS FIRST. The diverted machine at j = 0, below, combines a
+  pedestal with an X-point and a fold of its branch, the hardest case the
+  cut rule meets. A mirror's box has no X-point, no sweeps and no branch
+  question at a cold start (its labels start at the starting state's flux,
+  Run.cpp), so CE-8 is the easier route to a j = 0 equilibrium the driver
+  runs, and geq's own profiles do not vanish at the labels (gf1.py, THE
+  TAPER).
+  WHAT CE-8 IS (section 1.9, under the user's three assumptions): both
+  labels' edge terms, psi_inner's and psi_bnd's border edge parts, an
+  element both labels cut rejected for refinement, the throat's plane
+  mesh-aligned and checked, the throat's source ratio reported and its
+  warning a parameter, and the cut rule allowed beside a box support.
+  ITS DEPENDENCY ON CE-5 IS ONLY THE DRIVER RUNNING THE CUT RULE BESIDE A
+  BOX, which needs no sweeps deleted (the box has none) and none of the
+  diverted machine's branch control. Order: the library pieces on CE-8's
+  manufactured two-label fixture (Jacobian against a central difference at
+  j = 0 with an edge-off control per label, Newton quadratic, psi_h at
+  min( k+1, j+1.5 )); the doubly cut element and the throat; then the
+  driver beside a box; then geq's GF1 untapered and the shape cases with
+  non-zero edge values against geq at its tip (freegs4e on
+  fix/hagenow-on-boundary, its von Hagenow boundary consistent), through
+  each code's front end, at the floor M-342's tapered race reaches.
+
+================================================================================
+SECOND: the diverted machine at j = 0 does not converge under refinement
+Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-452). Before CE-4,
+whose limited-against-diverted max sits on this case (EDGE-NEWTON-PLAN.md
+section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
+================================================================================
+
+  THE MACHINE HAS THREE EQUILIBRIA ON THE CUT RULE AT j >= 1 (M-449): A
+  (freegs4e's, psi_ax 8.266e-02 on the shipped mesh), B (8.487e-02) and
+  C (8.052e-02), their X-points within 3 cm of one another, each
+  converging under refinement. j = 0 is M-443's pedestal on each profile,
+  reached by continuation from A.
+
+  - THE j = 0 REFINEMENT STUDY SITS AT A FOLD (M-450, M-457).
+    theDivertedMachineAtJZeroConvergesUnderRefinement takes A at pedestal
+    0.05; A's scale accelerates towards a fold between 0.0525 (converged)
+    and 0.053 (201 steps), on the X-point's patch as as built, and on 10701
+    elements between 0.052 and 0.054. A has a root at 0.05 and the patch
+    reaches it, every level converging, but the differences do not fall
+    (-3.49, -1.06, 0.08; as built red too). Off the fold A refines at
+    5.51, 4.92, 4.38 at 0.02, and at 0.03 at 3.37, 0.10, 2.48 over three
+    levels, its fourth (172583) not converging (M-454, M-458, M-460); B at
+    0.05, far from any fold, at 3.04, 3.11, 3.00 as built. The case also
+    stops at its continuation's cold first stage (CE-5, below). DECISION:
+    which state the requested mode is asserted on, the fold not having
+    moved below 0.05.
+  - THE COLD REFINED SOLVE IS A BRANCH QUESTION (M-449).
+    theDivertedMachineSolvesColdOnTheCutRuleOnceRefined asserts a cold solve
+    reaches A on 10701 elements. From freegs4e's guess, psi_bnd from zero,
+    10701 and 43026 elements end at the relocation cap (the first step's
+    x_X move is 28 m on 10701, taken at damping 2e-03, and x_X then climbs
+    0.15 m from A's null); with psi_bnd started at the guess's flux at the
+    seed, 2642 and 43026 reach A and 10701 reaches B; seeded 0.02 m off,
+    10701 reaches C. Which root a cold solve finds is CE-5's branch
+    question ("where the freeze goes"). DECISION: the branch control a cold
+    diverted solve on the cut rule uses, or what the test asserts instead.
+  - THE j = 0 NEWTON (M-451). M-443's sweep measures, at its two largest
+    perturbations, one ring element leaving the fill (a 3.4e-06 jump no step
+    reduces), not the order; below them e_1/e_0^2 wanders 43 to 442 at
+    pedestal 0.01 and 14 to 66 at 0.05, against 2.35 constant at j >= 1, and
+    a uniform shift gives e_1 ~ e_0^1.5. The X-point's columns change none of
+    it. At 0.01 theDivertedMachineAtJZeroSolvesOnTheCutRule is red (1.67,
+    2.31, 1.06), so moving the j = 0 stage off the fold moves this red onto
+    that case. At 0.05 every e_1 below eps = 1e-3 is the X-point element's
+    own, its polynomial's saddle inside it 9.8e-07 from the edge (M-452).
+  - THE j = 0 TAIL IS THE X-POINT'S NEIGHBOURHOOD, NOT THE JACOBIAN (M-452).
+    Along every bordered step the field residual meets (1 - t) R_0 to
+    O( t^2 ), so no term of the bordered Jacobian is missing. On every mesh
+    and pedestal measured the tail's residual is one element's, the X-point
+    element or one touching it, where the element polynomial's |grad psi_h|
+    on the cut reads 1e-04 (2642 elements) down to 6e-07 (172583) in
+    reference units, against 7.5e-03 to 1.2e-02 for a cut element away from
+    x_X on the shipped mesh. Two things, separately:
+    (a) THE PRIVATE FLUX REGION BESIDE THE X-POINT ELEMENT. At 0.03 an
+        element sharing an edge with the X-point element is crossed by the
+        dividing line and the fill gives all of it to the plasma, private
+        side included (1.45e-05 of its 3.24e-05 m^2 inside on 43026; one
+        element with 1.5e-04 m^2 on 10701). EDGE-NEWTON-PLAN.md section 1.6
+        cuts the private side off in the X-point element alone. The split
+        alone on the X-point element's vertex patch takes the shipped mesh's
+        cold j >= 1 solve to B and leaves (b)'s stall (M-454, M-455); the
+        remedy below closes both.
+    (b) THE CURVATURE AT A SMALL |grad psi_h|. At 0.02 on 43026 the stall is
+        element 22039, sharing one vertex with the X-point element: its cut
+        is a corner sliver at that vertex, 3.5 mm from x_X on the core side,
+        1e-07 from the edge, the polynomial's |grad psi_h| there 1.5e-05 in
+        reference units, the sliver's area about 1e10 v^2 in the vertex's
+        value v. The step's quadratic term is 0.2 to 4.5e5 times ||R_0||, and
+        a full step moves v by up to 2.8e-06. As a diagnostic, freezing that
+        element's rule converges in 4 steps, quadratically, psi_ax moving
+        2.6e-10, so the element is the cause. On 172583 at 0.03 the tail is
+        the X-point element's own polynomial saddle, 1.6e-08 from the edge
+        at the full step, |grad psi_h| down to 6e-07. Nothing here is
+        missing from the Jacobian: where the cut meets a vertex beside x_X
+        at a small |grad psi_h| (the sliver's area ~ v^2/|grad psi_h|^2) or
+        passes the element polynomial's saddle (section 1.6's Delta ln Delta)
+        the residual's second derivative is large, carrying [F], and the
+        discrete root sits within Newton's step of it.
+    THE REMEDY FOR BOTH IS IN (M-453 to M-456): section 1.6's split on the
+    X-point element's vertex patch, and on every element of it the cut from
+    the located X-point: the level set is the element's own polynomial less
+    its first-order Taylor part at x_X, plus psi_bnd, so its critical point
+    is x_X and its value there psi_bnd (CutPlasmaEdge::xPointPatchRings = 1,
+    xPointAnchor), moving with x_X through XP-3's two columns and not with
+    psi_bnd; integrated in polar coordinates about x_X, where it crosses
+    itself (SourceIntegrator::certifyPolar(), decided 2026-11-17: each fan
+    triangle from x_X in Duffy's coordinates, 46 to 110 thousand points an
+    element, M-456). In the residual, one bordered Newton, exact, no width.
+    The Jacobian is the residual's derivative on every element of the
+    patch, 1e-10 to 6e-7 against a difference; the patch's area error falls
+    at k+1 against the exact cut (3.0 to 3.8 at k = 2, 4.1 to 4.8 at
+    k = 3), so the orders survive (M-453). A at 0.02 refines at 5.51, 4.92,
+    4.38 in psi_ax, psi_bnd and the scale, 43026 elements in 5 steps where
+    the split alone stalls for 201, and at 0.03 at 3.37, 0.10, 2.48 (M-454);
+    the three j >= 1 roots stand, each converging warm in 3 to 5 steps
+    (M-455, M-460). The bordered step moves the field along x_X's
+    backsolved columns, as along every border's (M-457); without it the
+    0.05 stage could not reach A's root. XP-3's dividing-line columns
+    (xPointColumnWeight, off) go through the same step, so M-443's reading
+    of them assembled wants re-taking before it decides that default.
+    THE PATCH'S MEMBERSHIP: DECIDED 2026-11-17, ITS GEOMETRY. The anchored
+    patch is the plasma's by its cut, the fill neither walking it nor
+    sharing it out and the patch joining the fill's component whole where
+    the fill touches it (PlasmaComponent::fill() with a decided set). The
+    fill's nodal test had left the X-point element's core sector, or a
+    neighbour's, out of A's answer at every level, at 0.02 and 0.03 1e-05
+    to 4e-05 m^2 that does not fall with h, and its orders at 0.03 were two 3e-06
+    figures cancelling to 7% (M-460). The polar rule reads a half of a fan
+    triangle that is its own round-off at every sample as no level set, the
+    bound taken from the arithmetic (M-459).
+    THE 172583 TAIL AT 0.03 (M-458). OPEN, AND A DESIGN DECISION. Steps 3
+    to 7 are the X-point element's, its mismatch falling as t^2 (a true
+    second derivative); from step 8 Newton sits at 4.55e-10 on element
+    88335, the steps alternating in sign. The anchored cut takes each patch
+    element's quadratic part from its own polynomial, and there that
+    Hessian is 1 : 10 (88335) or 1 : 9 to 6 : 1 (the X-point element) where
+    the located X-point's H_q is a balanced saddle (0.289, -0.295); a full
+    step changes the sign of its smaller eigenvalue, and the element's
+    plasma goes from a sector to nothing (step 9) or to the whole element
+    (step 10). DECIDED 2026-11-18, NOT STARTED (mirrors first, above):
+    Lambda's quadratic part on the patch is to come from the located
+    X-point's H_q, which is q_h's, so every patch element cuts on one
+    saddle. The source then reads the flux block near x_X, a coupling with
+    its own Jacobian columns, inside the one bordered Newton. Before the
+    refinement studies or the 172583 tail: its consistency on the patch
+    against the quartic-saddle closed form at k = 2 and 3 (k+1 wanted),
+    and the new columns against a central difference. Whether it also
+    accounts for psi_bnd's order 0.10 at pedestal 0.03 (M-460) is to be
+    measured, not assumed.
+    DECIDED 2026-11-17, THE COLD START: landed with no start rule; psi_bnd
+    starts at zero (Run.cpp, tokamaks). Under the patch the shipped mesh's
+    cold j >= 1 solve from psi_bnd = 0 ends at the relocation cap, as built
+    it reaches A: off the root, psi_bnd still 0, the whole patch is
+    Psi > 0 and the patch replaces it by the split and a saddle placed at
+    an x_X that is not one; the first steps move, and the path, which as
+    built comes within 0.086 m of the 0.1 m cap, does not turn back. With
+    psi_bnd at the guess's flux at the seed it reaches A in 16, and on 10701
+    B in 26, crawling 12 of them (M-455). So
+    theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit and
+    theDivertedMachineAtJZeroSolvesOnTheCutRule are red, and
+    theDivertedMachineAtJZeroConvergesUnderRefinement stops at the same
+    stage; CE-5's branch control for a cold diverted solve is what fixes
+    them (the branch question above).
+  - CRAWLS BEYOND A's FOLD (M-443, M-450). From freegs4e's guess pedestal
+    0.05 crawls far from every root, and 0.1 and 0.2 stop at the cap: A has
+    no root past 0.053. B and C continue (B to 0.125, C to 0.12), but B from
+    0.05 to 0.052 crawls for 200 steps with the support chattering between
+    709 and 820 elements, from 484 at the root, and C's 0.02 step from 0.06
+    lands on B. Nothing reaches 0.2. Open: a solve parked at a fold or
+    chattering on the support should fail by name (the fold half is M-441's
+    item under *The bordered cut rule*).
+
+================================================================================
 Read p'(psi) and FF'(psi) from NetCDF, including MaNTA output
 Raised 2026-08-24.
 ================================================================================
@@ -310,73 +490,12 @@ Raised 2026-08-24.
 
 
 ================================================================================
-Sonic toroidal rotation
-Raised 2026-08-25. SUPERSEDED 2026-09-01: built, and docs/rotation.rst is the
-derivation.
-================================================================================
-
-  DONE, FL-0 to FL-8, and reachable from a TOML file. src/meq/RotatingSource.*
-  is the source, docs/rotation.rst the derivation, and CLAUDE.md's
-  CLAUDE_FLOW.md every measurement. The equation is refs/RotatingGK.pdf (136)
-  closed by its (96) and (97); the inputs are T_s(psi), omega(psi), n-1 density
-  flux functions and I(psi). Taking q(psi) instead and finding I(psi) from it is
-  ROADMAP.md item 10, not this.
-
-  THIS ENTRY'S TWO FINDINGS ARE KEPT THERE. <phi_0>_psi = 0 is a GAUGE CHOICE
-  and not a closure -- RoPP says so itself at (59), "we can add any function of
-  psi to it" -- so it can be replaced by anything convenient, and the plan takes
-  the local phi_0(r_ref) = 0, which keeps F a pointwise function of (r, z, psi).
-  And (97)'s root is unique and bracketable, its derivative carrying Z_s^2 and
-  so being strictly negative, which is what makes a safeguarded scalar Newton
-  unable to fail.
-
-  THREE THINGS THE PLAN ADDS that this entry did not have. (136) collapses to
-  F = mu0 r^2 dp/dpsi|_r + g g', because the dphi_0/dpsi terms cancel against
-  quasineutrality -- so the residual needs phi_0 but never its derivative, and
-  only the Jacobian does. Two species need no root find at all, (97) being
-  linear in phi_0 after taking logarithms. And the published rotating benchmarks
-  do not all solve the same equation: Li & Zhu's rotating Solov'ev is (136)'s
-  isothermal closure, Maschke-Perrin's is adiabatic and is not, and FLOW solves
-  poloidal flow as well.
-
-  ONE THING IT LEFT OPEN. No published rotating benchmark exercises the C'(psi)
-  term -- Li & Zhu's Solov'ev case holds T and Omega constant and Maschke-Perrin's
-  (4.7) FORCES C constant -- and that is precisely the term Li & Zhu got the sign
-  of wrong. Both halves are now covered: tests/analytic/MaschkePerrin.hpp with
-  MaschkePerrinConvergence.cpp is the second exact rotating benchmark, and
-  tests/analytic/VaryingCentrifugal.hpp with its convergence test is a
-  manufactured case whose C'(psi) is nonzero, which no published one has. See
-  CLAUDE_FLOW.md.
-
-  Nothing else that stood here is worth keeping; git has the working.
-================================================================================
-Report q( Psi ) in the flux-surface output -- (a) DONE, (b) open
+Report q( Psi ) in the flux-surface output: the schema half
 Raised 2026-09-19, by reading the inversion against its design rather than by
 using the code.
-Part (a) closed the same day.
 ================================================================================
 
-  (a) IS DONE. src/meq/Run.cpp sets FluxFamilyOptions::toroidalField from
-  toroidalCoefficients on the driven path, examples/q-driven.toml carries
-  [ output ] FluxSurfaces = true, and the surfaces file now has a
-  safety_factor column plus toroidal_field_driven, g_squared_coefficients and
-  safety_factor_target so a reader can tell a SOLVED g from a supplied one.
-  Measured: the reported q matches the target table to 5.2e-07 over all 24
-  surfaces. DriverAcceptance::theQDrivenRunReportsTheSafetyFactorItReached is
-  the acceptance, and it shares one run with
-  theDriverSolvesForTheToroidalField because the two are halves of one round
-  trip and the run is forty seconds.
-
-  TWO GUARDS CAME WITH IT AND NEITHER IS DECORATION. g^2 is a FITTED
-  polynomial, so a poorly determined degree can dip below zero inside the cut
-  while every coefficient looks ordinary; sqrt() of that is a NaN in a file
-  whose only per-node mask is about the band, so positivity is checked across
-  the family's own range first and a failure leaves the variable ABSENT and
-  says so on stdout. And the test asserts the column is not flat, because a
-  lambda ignoring its argument writes one repeated value that would pass a
-  tolerance against a slowly varying target.
-
-  (b) IS STILL OPEN and is the schema half; see the bottom of this entry.
+  WHAT IS OPEN is the schema half; see the bottom of this entry.
 
   WHAT THE PROBLEM WAS.
 
@@ -406,9 +525,9 @@ Part (a) closed the same day.
   (a) DONE. THE DRIVEN PATH, small. Set options.toroidalField from
       toroidalCoefficients. THE TRAP IS THE ARGUMENT: extractFluxSurfaces calls
       it with the RAW psi -- FluxExtraction.cpp passes `level` -- while the
-      coefficients are against Psi_N, so the lambda has to normalise by
-      ( psi - psi_bnd )/( psi_ax - psi_bnd ) or it silently evaluates the
-      polynomial at the wrong argument and reports a plausible wrong q.
+      spline is against Psi, so the lambda has to normalise by
+      ( psi - psi_bnd )/( psi_ax - psi_bnd ) or it silently evaluates g^2
+      at the wrong argument and reports a plausible wrong q.
       The acceptance writes itself and is a round trip with a KNOWN answer:
       examples/q-driven.toml's recovered safety_factor column against the
       target table the run was given.
@@ -427,30 +546,139 @@ Part (a) closed the same day.
   run has no g and its file correctly says so by having no variable.
 
 ================================================================================
-The q-driven solve is inconsistent: g^2 is a fixed-degree global fit, so the delivered q misses the target by the fit's floor however fine the mesh
-Raised 2026-11-08 (MEASUREMENTS.md M-361). QDrivenConsistency is red for it.
+TCV's flux-surface error at k = 2 does not fall from level 1 to level 2
+Raised 2026-11-08, on manta/shape-derivative (MEASUREMENTS.md M-365).
+Cause unknown.
 ================================================================================
 
-  WHAT IS MEASURED. The loop carries g^2 as a polynomial of degree d fitted
-  over the surfaces. On a target whose g^2 is not such a polynomial -- the q
-  of a forward solve with g^2 = 2.2^2 + ( e^( 2 Psi ) - 1 )/( e^2 - 1 ) -- the
-  delivered q misses the target by 1.18e-1 at degree 2 and 1.2e-2 at degree
-  3, the same on three meshes, against a reference good to 1e-7. The miss
-  moves with d and not with h: the solve does not converge to the problem
-  posed as the discretisation refines. At B = 1.5, kappa = 3 there is no
-  degree-2 fixed point at all.
+  WHAT IS ESTABLISHED. On fixed-d-tcv's MXH boundary with
+  rotating-normalised's RotatingSource (manta/shape-derivative's
+  SessionCases.hpp; main has no case on it), the family's V'_rho,
+  < |grad rho|^2 >, < R^-2 > and < |grad psi|^2/R^2 > on 24 surfaces, against
+  the same quantities on level 2 at k = 3 (worst relative difference): 4.4e-6
+  at level 1, k = 2 (3993 elements) and 4.3e-6 at level 2, k = 2 (16406) -- a
+  fourfold refinement buying nothing. It is the same whichever extraction
+  reads it: on psi* and q* and on psi~ and q~ alike, so it is not the
+  extraction's continuity. At k = 3, level 1 is 2.8e-7. The box
+  (rotating-normalised) at k = 2 converges over the same refinement, 7.7e-5
+  to 2.6e-6.
 
-  THE FIX. Replace the fit with a g^2 that refines with the discretisation,
-  matched to q at every knot of the family, and solve for it by Newton on the
-  linearised solve's EXACT tangent rather than a differenced Jacobian of a
-  handful of coefficients. With q matched pointwise, the scale pin makes the
-  system square on its own, so no q condition gives way at all and the
-  y_d choice (meq::PinnedToroidalFieldMap) goes.
+  WHAT IS NOT KNOWN. Which surface and quantity carries the 4e-6, and whether
+  it is the band (the outer surfaces cross it on this curved boundary), the
+  boundary's representation, the axis, or the reference itself (same mesh,
+  k = 3). The instrument is manta/shape-derivative's SessionJumps (its
+  ExtractionJumps until the merge of main's), whose TCV cases re-solve
+  through the session; main's ExtractionJumps scans a source parameter on
+  the box only. The <key>-G.txt files the prototype wrote are in
+  runs/manta-shape-derivative/proto/; a per-surface breakdown is the first
+  step.
 
-  IT DEPENDS ON TWO PIECES NOT YET ON main: the continuous extraction
-  (manta/shape-derivative), so that q's derivative with respect to the field
-  is smooth and exact rather than piecewise across DG faces (M-308b), and the
-  linearised solve (manta/linearised-solve), which supplies the tangent.
+================================================================================
+The q-driven misfit at the innermost knot
+Raised 2026-11-09 (MEASUREMENTS.md M-397).
+================================================================================
+
+  QDrivenConsistency's misfit at the knots -- the least squares' residual,
+  max |q/q* - 1| -- reads 5.4e-6 at level 0 and 1.4e-4 at level 1 (k = 2),
+  where the delivered g^2 converges 18x. The innermost knot sits a knot
+  spacing from the axis, rho = 1/( m + 1 ), on a surface about one element
+  across at every level, so its q is extracted no better as h falls. Which
+  knot carries the misfit, and whether the misfit falls from level 2 on, is
+  not measured; the case prints it and does not assert it.
+
+================================================================================
+The axis on the continuous pair
+Raised 2026-11-10 (MEASUREMENTS.md M-414, M-416, M-417, M-418).
+================================================================================
+
+  BUILT AND NOT THE DEFAULT. GradShafranovSolver::setContinuousAxis() locates
+  the axis as the root of q~_h + q_c and constrains psi_ax = psi~_h + psi_c
+  there, in solve(), its row, linearise(), solvedAxis(), the driver's check
+  and the tangent (CLAUDE_HDGGS.md, *The located axis on the continuous
+  pair*). It is single-valued (M-416) and the row is exact. Open:
+  * Why the bordered Newton fails on it where the q_h root closes (M-417):
+    the limited box's q loop, FreeBoundaryCoupling's limiter fixture, the
+    inverse driver run, the X-point tangent, InnerSolveStall's
+    continuation, which folds before x 1.003. psi~_h( x* ) is not a
+    stationary value -- the envelope half is 7% of the row -- and psi_ax
+    moves 2.5 times faster with the innermost knot than on q_h's root. A
+    stationary value of a continuous potential (the extremum of psi~_h,
+    which may sit on a face kink) is the obvious alternative and is not
+    built.
+  * The fold under it: its row's potential half spans several elements,
+    and PlasmaConnectivity's confined control reads rho = -29.
+  * PrescribedAxisPoint's equivalence holds only if the pin reads psi~_h
+    too.
+  * Under the default the limited box stays two-valued in single (M-414).
+
+================================================================================
+The q-driven solve in single precision
+Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-413, M-414).
+================================================================================
+
+  THE JACOBIAN IS THE EXTRACTION'S SHAPE DERIVATIVE (M-408), and with it
+  QDrivenFreeEdge is green in single, and QDrivenScalePin is, at a bound of
+  max( 1e-6, 50 eps ) the user approved on its nine-draw floor: its three
+  pins land g^2 2.3e-8 to 5.4e-6 apart over nine gg' draws, 45 eps at worst
+  (M-413). The card's six runs all converge in 5 iterations. Three reds
+  stand, none of them the Jacobian's:
+  * QDrivenConsistency's limited box exits 2, or passes by the draw: its
+    inner problem is two-valued (M-414). The axis is located as a root of
+    the discontinuous q_h, and near a face two elements' roots are two
+    equilibria, psi_ax 0.19985 and 0.20044 at one spline; which one a solve
+    lands on is its warm start's. The fix in hand is to locate the axis on
+    the continuous q~, psi_ax = psi~ there, in solve(), its row, linearise()
+    (whose axis row also misses the conductors' root and gradients) and the
+    device routes. A refusing fallback and an outer trust radius were
+    measured against it first and are withdrawn until the axis is unique.
+  * SafetyFactorSolver's round trip, 1.0e-6 against 1e-7, and
+  * QDrivenCurvedBoundary, which converges with no refusal but recovers g^2
+    to 1.5e-5 against 2.4e-6.
+  The last two are the evaluation's own floor: the single map's q is 1.5e-6
+  from double's at the closed form, the curved loop closes at a misfit of
+  2.6e-6 against an exact target, and the recovered g^2 cannot be nearer
+  than that through the conditioning.
+
+  The tracer's bracket: ContourTracer::fitByAngle fails to bracket a level
+  where the contour bulges past the chord between two traced points.
+  Widening it breaks double's curved loop, which leans on the tracer's
+  refusals as its step-length limit (M-406). With the shape derivative the
+  curved loop in single takes no trial the tracer refuses, so neither the
+  widening nor an outer trust region is needed for it now.
+
+================================================================================
+The q-driven loop under a Device: what runs on the host
+Raised 2026-11-09 (MEASUREMENTS.md M-402).
+================================================================================
+
+  The loop's field-sized work is on device routes or composed of them: the
+  tangent fields are mfem::Vector operations, psi~ and q~ the solver's kept
+  interpolant (meq::ContinuousInterpolant, on the device under one), the pin
+  rows the bordered current solve's own row and corner and
+  assembleSourceDerivative(), their contractions meq::doubleDotKernel(),
+  accumulated in double. What stays on the host, and why:
+  reconstructFields() is DarcyForm::Reconstruct(), upstream's and host-only
+  (CLAUDE.md, the device path); the flux-surface tracer (out of this
+  branch's scope), which is now most of the loop's time; the axis root's
+  derivative, one point's 2 x 2; the retained linearisation's border rows
+  and Schur complement, a few element supports and an ( N + 4 )^2 dense
+  factorisation; and the Gauss-Newton's dense QR and SVD, ( m + 1 ) x m with
+  m at most 128. Under `debug` on the host fallbacks the loop reproduces the
+  host to the bit on the serial routes and costs 45x to 66x its wall, so
+  DeviceParity runs it at level 0. On the card it reproduces the host to
+  round-off and repeats its outer count; its stages vary run to run from the
+  first cuDSS trace solve on, and do not under PARDISO (M-403).
+
+  A WARM START'S FIRST STEP DEPENDS ON WHICH ELEMENT'S AXIS ROOT IS FOUND
+  (M-405). Nothing is dropped: handed a converged state, a fresh solver's
+  field residual is 1e-16 on the host, under `debug` and on the card. Where
+  the axis sits at a mesh vertex (LinearisedSolve's box on 8 and 10 cells)
+  the host's cold sweep roots q_h in another element than the one the solve
+  converged on, and psi_h jumps by O( h^( k+1 ) ) across those faces, so its
+  axis constraint starts 1.9e-4 (8.0e-5) off; the card's route roots the
+  same element. Off the faces both start at 1e-15. The defect, if it is one,
+  is that a located axis at a vertex has as many psi_h values as elements;
+  a warm start could carry the axis it was solved with.
 
 ================================================================================
 The q-driven solve's scale pins: what is not measured
@@ -458,25 +686,161 @@ Raised 2026-11-07 (MEASUREMENTS.md M-353, M-355 to M-359, M-362).
 ================================================================================
 
   A q-driven run names exactly one of [source] R0B0, ToroidalFlux and
-  PlasmaCurrent, and the outer system drops the fit's highest orthonormal row
-  under every pin (meq::PinnedToroidalFieldMap). Measured in double on the
-  q-driven box and on fixed-d-tcv with a measured q. Open:
+  PlasmaCurrent, met exactly beside the q rows' least squares
+  (meq::SafetyFactorSystem). Measured in double on the q-driven box and on
+  a Miller boundary. Open:
 
-  * A FREE OR LIMITED BOUNDARY. Every pinned run is fixed-boundary, where
-    psi_bnd is zero. On a limited or diverted plasma psi_bnd is a border
-    unknown, the support moves, and ToroidalFlux's row reads psi_ax - psi_bnd
-    of the bordered Newton; none of it is measured, and q-driven runs there
-    are not refused.
+  * A CONFINED FREE EDGE. linearise() carries psi_bnd, the X-point and the
+    exterior modes as borders, and QDrivenFreeEdge holds the tangent to
+    re-solved differences and closes round trips on an unconfined limited
+    and diverted box (M-401). A confined source, as every shipped free-
+    boundary example has, puts the support's edge in the quadrature: see
+    *The q-driven loop on a confined limited machine* and *The flux pin
+    beside a free plasma edge*.
 
-  * AN ANSWER THAT DOES NOT RE-SOLVE. On QDrivenScalePin's box, with a target
-    no quadratic g^2 follows, PlasmaCurrent = 4.379 (17% below the member the
-    case uses) converged in 3 KINSOL iterations and 56 equilibria with 31 of
-    them refused, and the driver's re-solve at the converged coefficients
-    then failed from the last map evaluation's field; the retry rung solved
-    it (exit 0). Whether that member is a hard one or the warm start is the
-    wrong one is not measured. Seen in the mutation run of M-357,
-    runs/q-solve-scale/study/composition-mutation.log, under the unmutated
-    current pin.
+================================================================================
+The cut rule's rates at the plasma edge
+Raised 2026-11-12 (MEASUREMENTS.md M-434, M-441; EDGE-NEWTON-PLAN.md section 0).
+================================================================================
+
+  On the exact cut rule a moving edge converges at the best approximation's
+  rate in q_h at every j and in psi* at j >= 1; psi_h at min( k+1, j+1.5 ),
+  the fixed-mesh target (EDGE-NEWTON-PLAN.md section 0), as on the fixed
+  rule. What is open:
+
+  * WHY psi_h's TARGET ON A FIXED MESH IS j+1.5 AND NOT THE BEST
+    APPROXIMATION'S j+2.5. An explanation, untested: at j = 0 the
+    linearisation carries the edge term, a mass on Gamma_p, so the adjoint
+    problem's solution kinks across the edge and the duality argument that
+    gives psi_h its order over q_h's gains nothing; at j = 1 dF/dpsi jumps
+    there. The deciding measurement is the adjoint's regularity, or psi_h on
+    a fixture whose source does not react (dF/dpsi = 0 inside, [F] only).
+  * psi* AT j = 0 is short of j+2.5 (M-434), and theCutRuleConvergesAtTheBestApproximationsRate
+    in PlasmaEdgeConvergence is red on it, deliberately. M-436: not the
+    reconstruction, which reads no source, nor the rule, nor the geometry;
+    psi*'s error is in the uncut interior and is psi_h's element-mean error
+    there. M-437: that far field is the answer to the error in the
+    delivered plasma current, to 1% to 12% wherever it has the response's
+    shape; the current's error is an interior part (psi_h's error through
+    dF/dpsi, falling at about 3) and an edge part ([F] times the discrete
+    edge's position error, about 1.4 at k = 2) of one size, which is why
+    psi* is erratic in n, and the edge part dominates on fine meshes.
+    M-441: prescribing the current (the current border, on a fixture whose
+    plasma term carries current) makes the delivered current exact and
+    leaves psi* where it was, 2.53, 1.54, 2.14 against 2.65, 1.51, 2.15,
+    every error within 18%: the scale restores the total by moving the
+    interior's source, and the far field's answer to the edge's displacement
+    stays. So psi*'s far field at j = 0 is held to psi_h's edge accuracy,
+    j+1.5, on either border. WHETHER THE TARGET MOVES IS THE USER'S DECISION;
+    the measurement does not support j+2.5 on this route.
+
+================================================================================
+The bordered cut rule: what CE-3 leaves open
+Raised 2026-11-12 (MEASUREMENTS.md M-438 to M-440, M-441 to M-443;
+EDGE-NEWTON-PLAN.md CE-3).
+================================================================================
+
+  * A PRESCRIBED CURRENT PAST A FOLD OF THE SCALE CRAWLS rather than
+    failing by name (M-441). MovingPlasmaEdge's plasma term carries no
+    net current, so the current its exact solution delivers is zero, and
+    prescribing it is now refused at the start (setPlasmaCurrentDeterminacy(),
+    floor N epsilon). The TODO's own target, the discrete current at the
+    exact solution's interpolant (-1.867e-03 at k = 1, n = 16, psi_bnd on
+    the edge), is above that floor and below the minimum of the delivered
+    current along the branch, I( lambda ) >= -6.7e-04 near lambda = 0.5:
+    no root, and the bordered Newton parks at the fold (lambda = 0.547) for
+    its 30 steps. What is open: telling a fold from a crawl in the solve --
+    the current row's reduced derivative along the branch, the corner's
+    Schur entry, vanishing while the row stays large -- and failing there
+    with a message naming it.
+  * AN UNCUT ELEMENT'S GATE BESIDE THE CONDUCTOR SPLIT reads the exact psi_c
+    at its fixed points where its certificate read psi_p,h + I_r psi_c, so
+    within O( h^( r+1 ) ) of the edge a point may be classified against its
+    certificate, a jump of w [F] at j = 0 (EDGE-NEWTON-PLAN.md section 8).
+    Not measured; the split's solves converge quadratically on M-442's
+    fixture.
+  * WITHOUT A RELOCATION CAP the live cut-rule solve of the diverted machine
+    walks from freegs4e's lower null to the other, ( 1.49, 0.65 ), the axis
+    to R = 2.26 (M-440): CE-5's branch question, where the freeze goes.
+    With the cap, the cold solve from psi_bnd = 0 ends at the cap in both
+    formats, under the X-point's patch cut from the located X-point (M-455,
+    CE-5's branch control, SECOND above).
+
+================================================================================
+The flux pin beside a free plasma edge
+Raised 2026-11-09 (MEASUREMENTS.md M-401).
+================================================================================
+
+  [source] ToroidalFlux is refused beside [boundary.limiter] or
+  [boundary.xpoint] (Config, and meq::SafetyFactorEquilibrium). The delivered
+  flux is int_{Psi > 0} g( Psi )/R on the source's quadrature, and
+  g( 0 ) = R0B0 is not zero, so where psi_bnd is free the edge moves and the
+  integral jumps by g/R times a weight as each point crosses it: on the
+  limited box its re-solved difference reads 2.3e2 against the interior
+  linearisation's 1e0, all crossings. The current pin's integrand is the
+  source, smooth across Psi = 0 when unconfined; confined, it has the same
+  jump wherever F( 0 ) != 0, which the bordered current solve meets too.
+
+  THE REFUSAL STANDS UNTIL THE USER DECIDES whether it is acceptable here or
+  the delivered flux must be made differentiable. On the cut rule it is:
+  the flux pin's row carries its edge part, g( 0 ) on the edge
+  (GradShafranovSolver::assemblePsiIntegrandEdge(), M-438), and the cut
+  rule is not yet the driver's (CE-5). What differentiable takes:
+
+  * A CUT QUADRATURE AT Gamma_p,h. On each element the edge crosses, the
+    region Psi > 0 integrated exactly for the element's polynomial psi_h --
+    sub-triangulated along the level curve, or by a moment-fitted rule -- so
+    the integral is a smooth function of the dofs and of psi_bnd while the
+    cut moves within an element, and continuous as it crosses a face.
+  * ITS DERIVATIVE: the interior term the row already has, plus the edge
+    term, the line integral of g( 0 )/R ( dpsi - dpsi_b )/| grad psi_h | over
+    the cut, from the same cut geometry. On a diverted edge the numerator and
+    | grad psi | both vanish at the X-point, so the integrand is finite there
+    and wants a rule that does not sample the saddle.
+  * THE SAME CUT FOR THE CONFINED SOURCE, or the pin is smooth on a support
+    the solve still switches element by element; the moving support is what
+    the limited machine's inner solves stall on (M-405).
+  * OR THE FAMILY'S FLUX, Phi = 2 pi int q dpsi, which the loop already
+    extracts: smooth where the family is, up to an edge where q is finite
+    (limited) or log-singular (diverted), the last stretch from an
+    asymptotic form.
+
+================================================================================
+The X-point border from a cold start
+Raised 2026-11-09 (MEASUREMENTS.md M-401).
+================================================================================
+
+  On both manufactured X-point fixtures -- LinearisedSolve's two-lobe mode
+  and QDrivenFreeEdge's divertor filament, each on a fixed box with no
+  exterior coupling -- the bordered Newton's first dense corner is singular
+  from the initial guess ("the bordered Jacobian is singular in ( psi_ax,
+  psi_bnd, a )", every entry finite, rows 0 and 3 nearly parallel), on every
+  lobe shape tried. From XP-2's pinned solve, its saddle re-located to a
+  fixed point, the border converges and its tangent agrees with re-solved
+  differences to 1e-13. Separately, a saddle within about 0.007 of a mesh
+  line makes the X-point's Newton cycle between the two elements' roots
+  (eight cells on both fixtures; nine converge). Neither is diagnosed: the
+  shipped diverted examples start from a stored guess and sweep the support,
+  and are not affected as far as the suite shows.
+
+================================================================================
+The q-driven loop on a confined limited machine
+Raised 2026-11-09.
+================================================================================
+
+  CLOSES ON A REACHABLE TARGET (M-405): examples/limited-tokamak.toml
+  driven by its own forward run's q (profile scale one, 64 surfaces),
+  R0B0 = 2.0, converges in 7 Gauss-Newton iterations to g^2 within 5.5e-7 of
+  the closed form; the failure this entry first recorded was an invented q
+  no R0B0 = 2.0 equilibrium reaches. Open:
+  * 13 of its 21 trial solves are refused. The forward run without a
+    current border no longer crawls: 24 plain Newton steps where it took 204
+    on the Picard rung, 183 crawling (M-410). Whether the loop's refusals
+    went with it is not re-measured.
+  * With PlasmaSupportSweeps = 4 the loop's first solve finds no maximum and
+    the run exits 2: the frozen support decided from the stored guess does
+    not hold the opening equilibrium.
+  * Not shipped as a test: the forward run alone is minutes.
 
 ================================================================================
 Anisotropic pressure
@@ -543,6 +907,15 @@ Raised 2026-08-25.
   format: each check's single bound or loud skip is in M-350, the
   thinnest the flux model's cold Newton order, 1.4, between 1.49 exact and
   1.31 with dDelta/dpsi 10% out.
+
+  REFUSED UNDER A DEVICE (M-470, DEVICE-PLAN.md section 10). Every kind of
+  Delta: a position Delta's flux-mass weight is a host coefficient, and a
+  flux law is FullNL, whose element-local Newton is MFEM's host element loop.
+  The port waits on two upstream seams (mfem-hdg-dev's
+  HDG-FLUX-LAW-DEVICE-FROM-MEQ.md) and on Delta as device data, which waits
+  on the library having Delta models of its own (AN-6f). Under --device
+  debug the Delta( B ) law's solved-flux read in postProcess() faults on the
+  page the batched Reconstruct() protected; it goes with the port.
 
   The reference is pinned: refs/AlphaGK.pdf eq (6.18), and refs/Refs.md,
   "Anisotropic pressure", carries what it says and its two typos. It answers
@@ -748,8 +1121,7 @@ Raised 2026-08-25. A survey, not yet a decision.
 
 ================================================================================
 PARDISO: settle reproducibility
-Raised 2026-08-25 as "try PARDISO again against a real oneMKL build". THAT PART
-IS DONE, and so is the run-time switch. Rewritten 2026-09-01 to what is left.
+Raised 2026-08-25.
 ================================================================================
 
   WHAT IS LEFT IS ONE QUESTION. PARDISO's advantage IS the threading, and
@@ -760,16 +1132,6 @@ IS DONE, and so is the run-time switch. Rewritten 2026-09-01 to what is left.
   exists for exactly this; it costs some of the speed back, and the question is
   how much. Measure it, do not assume it.
 
-  WHAT IS ANSWERED, and recorded in CLAUDE.md rather than here: PARDISO runs at
-  every size against oneAPI MKL 2026.1 and agrees with UMFPACK to round-off, so
-  the n ~ 3000 ceiling was Debian's intel-mkl 2020.4.304 and nothing about the
-  method; setTraceSolver() picks UMFPack, Pardiso or CuDSS at run time, with
-  PARDISO the default wherever the build has it and UMFPack where it does not; SetReuseSymbolic() is on; and the link line no longer straddles two
-  MKL installations, because MEQ builds its own SuiteSparse.
-
-  The old timings are withdrawn and the three hypotheses tested against the old
-  failure are dead; do not re-test them.
-  → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *PARDISO's old failure: the sequential timings and three dead hypotheses*
 ================================================================================
 Performance: profile the inside of a solve, then decide which backend applies
 Raised 2026-08-26, rewritten 2026-09-01 against the threading campaign. The goal
@@ -1016,103 +1378,6 @@ Raised 2026-11-06.
   (theTraceSolversAgree's contract).
 
 ================================================================================
-Stale comments and inert keys, found by writing the LaTeX manual -- ALL CLOSED
-Raised 2026-09-03. Estimator.hpp's two stale paragraphs, the last open item,
-now say what the estimator does: it works through Newton, and eta_5 keeps the
-transferred faces.
-================================================================================
-
-  Found by writing docs/manual/ against the HEADERS rather than against the
-  docs. That is a different reading of the same tree, which is why these
-  surfaced now and not during the Sphinx pass.
-
-  CLOSED 2026-09-04
-  -----------------
-
-  src/meq/meq.hpp covered 5 of 17 headers and its comment claimed Estimator.hpp
-  does not compile against MFEM 4.5.1. It now carries all seventeen and the
-  claim is gone. (Commit 7cc20d6.)
-
-  Config.hpp's header comment said "six tables". There are eight, and it says
-  so, plus [boundary.shape] and [[source.species]]. (7cc20d6.)
-
-  LinearMaxIterations and LinearTolerance were parsed, validated, and consumed
-  by NOTHING. They are the two knobs of an inexact Newton method -- solve each
-  correction loosely while the outer iterate is far away, tighten as it
-  converges -- and MEQ's trace solve is DIRECT, so on the path that actually
-  runs there is nothing for either to control. The only Krylov solver in the
-  tree is the fallback for a build with no direct solver at all, and it sets
-  its own numbers: 5000 iterations against the key's default of 1000, and
-  1e-14 against 1e-12. Passing the config values through would have silently
-  loosened that fallback by a factor of five and two orders on the one path
-  nobody exercises.
-
-  Both are now REFUSED, with a message naming the direct solvers, and the
-  fields are gone from SolverOptions rather than left unread. The two examples
-  that set them were edited in the same commit. (7cc20d6.)
-
-  THEY STOP BEING MEANINGLESS the day the trace solve stops being direct, which
-  is what 3D or a parallel build would force. Refusing a key now and
-  reintroducing it then is cheap; a key that validates and does nothing is a
-  standing invitation to believe it works.
-
-  PPrimeVariable, PPrimeFit, GGPrimeVariable and GGPrimeFit were REFUSED on the
-  rotating path and SILENTLY ACCEPTED AND IGNORED on the mhd path. The same
-  keys, two behaviours, and the quiet one was the wrong one.
-
-  THE CAUSE WAS A MISSING CALL, NOT A DECISION, and the accepted-key lists say
-  so. readEitherProfile() carried the refusal inline; the "mhd" source requires
-  PPrimeFile and GGPrimeFile and offers no constant form, so it reads them
-  directly and never reached it -- while still listing all four keys as
-  accepted. A key is listed as accepted precisely so it can reach a message of
-  its own instead of the generic unknown-key one, which is why ProfileFile sits
-  in the same list with refuseReservedProfileFile() one line below. The pattern
-  was followed for one key and dropped for the four beside it.
-
-  The loop is now refuseReservedVariableKeys(), a free function called from
-  readEitherProfile() and from the mhd path, and it takes a flag for whether a
-  constant form exists so the advice at the end of the message is true on both.
-  the_reserved_profile_keys_are_refused_on_every_source is the test that was
-  missing -- NOTHING covered the reserved keys on either path, which is how the
-  asymmetry survived. It asserts the pairing rather than the refusal, since a
-  single-path test would have passed throughout.
-
-  ConfigError::what() carried its own "MEQ: " banner while src/meq/Run.cpp prefixes
-  every line it prints with the same thing and catches std::exception, so every
-  configuration error read "MEQ: MEQ: configuration error in ...". It predates
-  the rename -- it was "meq: meq:" and went unread for months at that size.
-  The banner is now the caller's alone, which also matches every other exception
-  MEQ throws: they identify themselves by a namespace-qualified function name,
-  meq::SplineProfile::fromFile and its kind, not by a banner.
-
-  The project's own name is settled: MEQ in prose, meq in code. See CLAUDE.md's
-  Layout section for the rule and for what it does not extend to. (7cc20d6.)
-
-
-================================================================================
-Two sampling questions left behind by stage 7 -- BOTH ANSWERED 2026-09-14
-Raised 2026-09-06, when DRIVER-PLAN.md was converted to docs/ and these were the
-only two things in it that were neither built nor recorded anywhere else.
-================================================================================
-
-  BOTH ARE CLOSED, AND THE FIRST ONE'S PROPOSAL -- gslib's SetL2AvgType face
-  averaging -- IS THE THING NOT TO DO (MEASUREMENTS.md M-93).
-  → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Face averaging in the grid sampler: gslib's SetL2AvgType*
-
-
-================================================================================
-A boundary error estimator for the exterior coupling -- DONE 2026-09-06
-Raised 2026-09-06 by FB-5's adaptive loop, which measured the gap rather than
-predicting it. docs/adaptivity.rst, eta_6, the boundary indicator, is the
-write-up.
-================================================================================
-
-  CLOSED: a second marking pass on the boundary term's own distribution is the
-  cure, and adding eta_6 to eta's marking does nothing (MEASUREMENTS.md M-05).
-  → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *η₆ in the marking*
-
-
-================================================================================
 Half a dozen SERIOUS machine-relevant FIXED-BOUNDARY cases
 Raised 2026-09-19.  SIX ARE BUILT AND SHIPPED, 2026-09-20 -- see WHAT WAS DONE
 at the bottom.  What is left is ONE of the three bullets, and it turned out to
@@ -1357,6 +1622,16 @@ The giving-up is built; what is left is the crawls it exposed.
   axis-source guard, and the stall limit postdates it; whether each used to
   crawl to its answer is not measured.
 
+  AND machine-d-tcv-shaped's FIRST ATTEMPT CRAWLS 45 STEPS, against 37 before
+  the adaptive axis row (M-410). It still takes the retry rung, to the same
+  psi_ax, in 214 steps against 244. The crawl grew, and a crawl is a defect.
+
+  AND XPointBorder's BOOTSTRAP ALTERNATES. Its history halves one step and
+  falls by 40 the next (2.1e-5, 4.9e-7, 2.2e-7, 1.0e-9) under either axis row.
+  Under the adaptive row its last step lands at 6.9e-16, so the tail order
+  is read across the alternation, 6.84, and theXPointBorderClosesOnTheSaddle
+  is red. An odd/even tail is a block of the bordered Jacobian inexact.
+
   AND XPointBorder's MERIT WEIGHT 4.00 CRAWLS, AND THE CASE SKIPS IT RATHER
   THAN FAILING.  theXPointMeritWeightChangesTheWorkAndNotTheAnswer runs XP-3's
   bootstrap at [solver] XPointMeritWeight 0.25, 0.5, 2 and 4 against the
@@ -1511,6 +1786,45 @@ TCV shaped's branch in item 5 each take a suite case red, in single.
 
 
 ================================================================================
+Left open by the local refinement (MEASUREMENTS.md M-387 to M-389)
+Raised 2026-11-09. With MFEM's element-local recovery and Reconstruct()
+refined, the single-precision floor of the linear path has moved to two
+places that are not MFEM's local solves.
+================================================================================
+
+  1. ON THE CARD THE LINEAR PATH'S TRACE IS cuDSS'S ONE SOLVE, AND IT IS
+     NOISIER THAN PARDISO'S.  ExtractionNoise's box in single: the trace's
+     sigma is 0.9 to 3.3 eps on the card at n = 12 to 32, k = 2 (and 1.6 eps
+     at n = 16, k = 3), against PARDISO's 0.4 eps on the host at every mesh.
+     It grows with n, as a solve's backward error times the condition
+     number would.  With the recovery refined psi_h and psi* sit at 1.0 to
+     1.1 times the trace on the card, so this is now the card's floor on the
+     linear path.  The normalised (NPC) path does not show it: Newton's last
+     steps refine the trace there, 0.4 eps on the card.  What would close it
+     is one refinement step on the linear path's trace solve (a residual of
+     the reduced system and a second cuDSS solve); it has not been tried or
+     costed, and whether cuDSS's own refinement setting reaches it is not
+     known.
+
+  2. psi~ AT THE LOCATED AXIS IS NOISIER THAN psi~ ANYWHERE ELSE, AND IT
+     LABELS THE FAMILY.  Host, single, refinement on, with M-385's
+     interpolant (quadratures in double): psi~'s dofs are at 1.6 to 1.8x the
+     trace, but its value at the located axis is 3.7e-7 to 2.1e-6 of the
+     span, against 1.0e-7 to 1.6e-7 at a fixed point (n = 12 to 32, k = 2
+     and 3).  That is what the family labelled by psi~ at the axis
+     (meq::labelledAxis() with no psi_ax unknown) moves by: 8.4e-6 to
+     4.3e-5 between neighbouring states, no better than with the refinement
+     off at k = 2, while the family labelled by the finder's psi_h falls 30
+     to 100x to 4.4e-6 to 9.6e-6, and the one at a fixed axis point to 2.7e-6
+     to 5.7e-6 (M-387).  The candidate, not measured: the located point
+     still moves 0.5 to 1.4 micrometres between states, and psi~'s own
+     stationary point need not be q_h's root, so psi~'s gradient there times
+     that motion.  If so, the label wants psi~ at psi~'s own stationary
+     point, or psi_h's value, which is now the quieter of the two; M-371 (d)
+     chose psi~ for accuracy, which single does not change.
+
+
+================================================================================
 A CUDA-only build: cuDSS as the only trace solver
 Raised 2026-10-22. After a real GPU-only pathway exists, not before.
 ================================================================================
@@ -1570,7 +1884,7 @@ Raised 2026-10-30, when the free-boundary campaign closed.
      there (CLAUDE_FB.md, FB-6's test problem).  Open it at gamma = 2 or 3,
      then bring 1.395 in as the published case, expecting k >= 2 not to hold
      k+2 on it, which is the profile's property.  freegs4e has no ITER machine;
-     any of its seven serves.  ROADMAP.md item 1 names it as the next harder
+     any of its seven serves.  ROADMAP.md item 8 names it as the next harder
      case.
 
   4. B AT A CONDUCTOR AGAINST THE MODE COUNT.  The exterior truncation N is
@@ -1684,7 +1998,8 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     slot, and every batched route MEQ's device solve rests on refuses that,
     so under --device the whole residual and gradient would fall back to one
     host core; the driver refuses the key there. DEVICE-PLAN.md section 8
-    has the design; the upstream request is sent (CLAUDE_MFEM.md).
+    has the design; upstream's half is built and installed, and MEQ's port
+    is open (CLAUDE_MFEM.md).
 
   WHAT CLOSES IT. A run at a pressure no case was swept for -- GF1 at the box
   default with the formula in place of tau0 = 30 -- solving from the vacuum
@@ -1903,3 +2218,32 @@ Raised 2026-11-01, when the mirror plan was retired.
      current border (CLAUDE_DECLINED.md, "A plasma-current border for the
      mirror").  Closes: the corner assembled, if a mirror ever wants a
      current.
+
+
+================================================================================
+What is left on the point route under a Device
+Raised 2026-11-09 (MEASUREMENTS.md M-386; DEVICE-PLAN.md section 9).
+================================================================================
+
+  The point route is the interim for an integrand that exists only as a
+  caller's std::function, which no kernel can run: the potential at every
+  quadrature point comes from DevicePlasmaLoops::pointValues(), is copied to
+  the host, the function is evaluated there in one serial loop over the
+  points, and the factors go back up for pointScatterKernel(). It skips the
+  host loop's Transform, Weight and CalcShape, and it is still a host loop
+  over the points and two copies across the bus per call. What takes it:
+
+  * addSourceColumns() with a caller's derivative, and so
+    assembleSourceDerivative(), for an integrand not carried as data. The
+    tree's own callers no longer pass one under a Device: the q loop's gg'
+    direction takes assembleGGPrimeDerivative(), its flux pin
+    assemblePsiIntegrandColumn(), and the retained linearisation's source
+    terms the plasma loops' SourceValue and SourceSlope (M-409). A test or
+    a front end's lambda still does.
+  * integrateOverDomain() with a caller's integrand. The delivered flux has
+    left it for integratePsiIntegrand(); nothing else in the tree calls it.
+  * sourceTableReach() for a source with no POD form.
+
+  Done when each caller carries its integrand as data, and the point route's
+  counter (devicePointRoutesTaken() less the device forms') reads zero on the
+  shipped examples under --device cuda.

@@ -28,11 +28,14 @@
 #include "meq/GradShafranov.hpp"
 #include "meq/Inverse.hpp"
 #include "meq/LevelSet.hpp"
+#include "meq/MirrorExtraction.hpp"
+#include "meq/MirrorGeometry.hpp"
 #include "meq/Output.hpp"
 #include "meq/Run.hpp"
 #include "meq/RotatingSource.hpp"
 #include "meq/SafetyFactor.hpp"
 #include "meq/SafetyFactorSolve.hpp"
+#include "meq/SafetyFactorTangent.hpp"
 #include "meq/Sampler.hpp"
 #include "meq/SourceFactory.hpp"
 #include "meq/StoredEquilibrium.hpp"
@@ -67,6 +70,18 @@ namespace
 	 * takes it from q -- the sign of q's integral over Psi in [ 0, 1 ], by the
 	 * midpoint rule, the target as MEQ evaluates it.
 	 */
+	/// Numbers as one space-separated string at 17 significant digits: the
+	/// q-driven loop's knots and values, metadata beside the grid's fields.
+	std::string spaced( std::vector<double> const &values )
+	{
+		std::ostringstream out;
+		out.setf( std::ios::scientific );
+		out.precision( 16 );
+		for ( std::size_t i = 0; i < values.size(); ++i )
+			out << ( i == 0 ? "" : " " ) << values[ i ];
+		return out.str();
+	}
+
 	double targetSign( meq::Profile const &target )
 	{
 		int const intervals = 64;
@@ -82,8 +97,8 @@ namespace
 	 *
 	 * Its own type so that the ladder can tell it from an inner Newton's
 	 * failure, which is what the rung exists for. The outer loop already
-	 * absorbs every inner failure as a refusal -- meq::ToroidalFieldMap
-	 * returns a residual pointing back at the last admissible point -- so by
+	 * absorbs every inner failure as a refusal -- meq::SafetyFactorSystem
+	 * declines the point and the least squares rejects the step -- so by
 	 * the time this is thrown the inner solves were not what stopped it, and
 	 * the rung, which re-solves ONE equilibrium at whatever g g' the loop
 	 * last tried, would be answering a different question. See the ladder.
@@ -850,7 +865,7 @@ struct meq::Run::Impl
 	 * THE q-DRIVEN ANSWER'S THREE SCALE PINS, read off the equilibrium the
 	 * solver holds: g on the boundary [T m], the toroidal flux inside it [Wb]
 	 * and I_p [A]. The run was given exactly one; all three are reported, so
-	 * that any one re-poses the same equilibrium (meq::PinnedToroidalFieldMap,
+	 * that any one re-poses the same equilibrium (meq::SafetyFactorSystem,
 	 * MEASUREMENTS.md M-357). Read from the SOLVER and not kept by the
 	 * loop, because the retry rung can re-solve the loop's converged g on a
 	 * solver of its own.
@@ -863,13 +878,13 @@ struct meq::Run::Impl
 
 	/*
 	 * THE DELIVERED TOROIDAL FLUX of the state the solver holds, with g^2 the
-	 * coefficients @a c: Phi = int_plasma g( Psi )/R dA, the plasma being
-	 * where Psi > 0, over Omega_h (GradShafranovSolver::integrateOverDomain).
+	 * spline @a field: Phi = int_plasma g( Psi )/R dA, the plasma being
+	 * where Psi > 0 on the source's support (meq::deliveredToroidalFlux()).
 	 * g takes the target q's sign, which g^2 cannot carry (SafetyFactor.hpp,
 	 * section 3). What [source] ToroidalFlux pins and the .nc reports: the
 	 * equilibrium's own flux, not the target's (MEASUREMENTS.md M-362).
 	 */
-	double deliveredToroidalFlux( std::vector<double> const &c ) const;
+	double deliveredToroidalFlux( meq::ToroidalFieldSpline const &field ) const;
 	meq::FluxSurfaceFamily writeFluxSurfaces( std::string const &file );
 	/// The solved state's family at @a options, traced as the write phase
 	/// traces it: on the curved path through the band, by the transfer
@@ -881,6 +896,11 @@ struct meq::Run::Impl
 	/// The root group of the last _surfaces.nc written, and its family, or null.
 	std::shared_ptr<meq::Dataset const> writtenSurfaces;
 	std::shared_ptr<meq::FluxSurfaceFamily const> writtenFamily;
+	/// A box mirror's _surfaces.nc: its open field lines between the throats
+	/// (PYTHON-PLAN.md, PY-5), the group `mirror` of the file at @a file.
+	/// Held as writtenSurfaces, and the family as writtenMirror.
+	meq::MirrorGeometry writeMirrorSurfaces( std::string const &file );
+	std::shared_ptr<meq::MirrorGeometry const> writtenMirror;
 	meq::Run::Samples samplesAt( std::vector<double> const &radius,
 	                             std::vector<double> const &z );
 	int sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction const &field,
@@ -941,12 +961,27 @@ struct meq::Run::Impl
 	std::optional<double> profileScaleSeed;
 	std::shared_ptr<meq::NormalisedMHDSource> toroidalDriven;
 	std::shared_ptr<meq::Profile const> safetyFactorTarget;
-	std::vector<double> toroidalCoefficients;
+	// g^2 as the q-driven loop holds it: its values at the knots, null until
+	// a loop has run or a restart has handed one over. The loop opens at the
+	// constant g toroidalOpening where there is none.
+	std::shared_ptr<meq::ToroidalFieldSpline const> toroidalField;
+	double toroidalOpening = 0.0;
+	/// The labels the q-driven loop last ran at: what safetyFactorKnots()
+	/// reports once the loop has run.
+	std::vector<double> toroidalLabels;
 
-	// What the q-driven loop cost: KINSOL iterations and equilibria, so a crawl
-	// that converges is visible in the file rather than only on stdout.
+	// What the q-driven loop cost: Gauss-Newton iterations and equilibria, so a
+	// crawl that converges is visible in the file rather than only on stdout.
 	int toroidalIterations = 0;
 	int toroidalEquilibria = 0;
+	// And what its answer is worth: the removable residual it stopped at, the
+	// threshold that was judged against ( max( tolerance, floor ) ), the
+	// misfit least squares leaves at the knots, and the Jacobian's
+	// conditioning (meq::LeastSquaresResult).
+	double toroidalResidual = 0.0;
+	double toroidalThreshold = 0.0;
+	double toroidalMisfit = 0.0;
+	double toroidalConditioning = 0.0;
 	AM assemblyMode = AM::Serial;
 	bool onDevice = false;
 	LFM localFactorMode = LFM::Serial;
@@ -1038,7 +1073,15 @@ namespace
 		std::shared_ptr<meq::Source const> plasmaSource;
 		std::shared_ptr<meq::NormalisedMHDSource> toroidalDriven;
 		std::shared_ptr<meq::Profile const> safetyFactorTarget;
-		std::vector<double> toroidalCoefficients;
+		std::shared_ptr<meq::ToroidalFieldSpline const> toroidalField;
+		double toroidalOpening = 0.0;
+		std::vector<double> toroidalLabels;
+		int toroidalIterations = 0;
+		int toroidalEquilibria = 0;
+		double toroidalResidual = 0.0;
+		double toroidalThreshold = 0.0;
+		double toroidalMisfit = 0.0;
+		double toroidalConditioning = 0.0;
 		double psiAxisGuess = 0.0;
 		double xPointSeedR = 0.0;
 		double xPointSeedZ = 0.0;
@@ -1065,6 +1108,7 @@ namespace
 		std::unique_ptr<mfem::GridFunction> carried;
 		std::shared_ptr<meq::Dataset const> writtenSurfaces;
 		std::shared_ptr<meq::FluxSurfaceFamily const> writtenFamily;
+		std::shared_ptr<meq::MirrorGeometry const> writtenMirror;
 		std::shared_ptr<meq::EquilibriumSnapshot const> currentSnapshot;
 		std::uint64_t sequence = 0;
 		std::vector<double> clocks;
@@ -1094,7 +1138,15 @@ namespace
 			swap( plasmaSource, impl.plasmaSource );
 			swap( toroidalDriven, impl.toroidalDriven );
 			swap( safetyFactorTarget, impl.safetyFactorTarget );
-			swap( toroidalCoefficients, impl.toroidalCoefficients );
+			swap( toroidalField, impl.toroidalField );
+			swap( toroidalOpening, impl.toroidalOpening );
+			swap( toroidalLabels, impl.toroidalLabels );
+			swap( toroidalIterations, impl.toroidalIterations );
+			swap( toroidalEquilibria, impl.toroidalEquilibria );
+			swap( toroidalResidual, impl.toroidalResidual );
+			swap( toroidalThreshold, impl.toroidalThreshold );
+			swap( toroidalMisfit, impl.toroidalMisfit );
+			swap( toroidalConditioning, impl.toroidalConditioning );
 			swap( psiAxisGuess, impl.psiAxisGuess );
 			swap( xPointSeedR, impl.xPointSeedR );
 			swap( xPointSeedZ, impl.xPointSeedZ );
@@ -1121,6 +1173,7 @@ namespace
 			swap( carried, impl.carried );
 			swap( writtenSurfaces, impl.writtenSurfaces );
 			swap( writtenFamily, impl.writtenFamily );
+			swap( writtenMirror, impl.writtenMirror );
 			swap( currentSnapshot, impl.currentSnapshot );
 			swap( sequence, impl.sequence );
 			swap( started, impl.started );
@@ -1294,8 +1347,11 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 		out->profileScale = solver->plasmaCurrentScale();
 	if ( solver->inverseIsPosed() )
 		out->inverseCurrents = solver->freeCircuitCurrents();
-	if ( toroidalDriven )
-		out->gSquaredCoefficients = toroidalCoefficients;
+	if ( toroidalDriven && toroidalField )
+	{
+		out->gSquaredKnots = toroidalField->labels();
+		out->gSquaredValues = toroidalField->values();
+	}
 	out->newtonIterations = solver->newtonIterations();
 	return out;
 }
@@ -1356,8 +1412,14 @@ int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
 	}
 	if ( start->hasProfileScale )
 		profileScaleSeed = start->profileScale;
-	if ( toroidalDriven && start->gSquaredCoefficients.size() == toroidalCoefficients.size() )
-		toroidalCoefficients = start->gSquaredCoefficients;
+	if ( toroidalDriven && !start->gSquaredKnots.empty() )
+	{
+		// As the restart takes the file's g^2: at the snapshot's knots, which
+		// the loop reads at its own.
+		auto field = std::make_shared<meq::ToroidalFieldSpline>( start->gSquaredKnots );
+		field->setValues( start->gSquaredValues );
+		toroidalField = field;
+	}
 
 	sessionWarm = start;
 	cacheDonor = transaction.saved.solver.get();
@@ -1434,33 +1496,14 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 meq::Run::Impl::ScaleOfAnswer meq::Run::Impl::scaleOfAnswer() const
 {
 	double const mu0 = config->getSource().permeability();
-	return { std::sqrt( toroidalCoefficients.front() ),
-	         deliveredToroidalFlux( toroidalCoefficients ),
+	return { std::sqrt( std::max( ( *toroidalField )( 0.0 ), 0.0 ) ),
+	         deliveredToroidalFlux( *toroidalField ),
 	         mu0 != 0.0 ? solver->deliveredPlasmaCurrent()/mu0 : 0.0 };
 }
 
-double meq::Run::Impl::deliveredToroidalFlux( std::vector<double> const &c ) const
+double meq::Run::Impl::deliveredToroidalFlux( meq::ToroidalFieldSpline const &field ) const
 {
-	double const axis = solver->psiAxis();
-	double const boundary = solver->psiBoundary();
-	double const span = axis - boundary;
-	double const sign = targetSign( *safetyFactorTarget );
-	return sign*solver->integrateOverDomain(
-		[ & ]( double radius, double, double psi )
-		{
-			if ( !( radius > 0.0 ) || span == 0.0 )
-				return 0.0;
-			double const normalised = ( psi - boundary )/span;
-			if ( !( normalised > 0.0 ) )
-				return 0.0;
-			double value = 0.0, power = 1.0;
-			for ( double coefficient : c )
-			{
-				value += coefficient*power;
-				power *= normalised;
-			}
-			return value > 0.0 ? std::sqrt( value )/radius : 0.0;
-		} );
+	return meq::deliveredToroidalFlux( *solver, field, targetSign( *safetyFactorTarget ) );
 }
 
 std::vector<meq::Knot> meq::Run::Impl::answerCrossing()
@@ -1521,24 +1564,99 @@ meq::Run::Samples meq::Run::Impl::samplesAt( std::vector<double> const &radius,
 	return out;
 }
 
+std::vector<double> meq::Run::safetyFactorKnots() const
+{
+	if ( stage == Stage::Fresh || stage == Stage::Failed )
+		throw std::logic_error( "meq::Run::safetyFactorKnots(): prepare() first; the knots follow the mesh" );
+	// The loop's own, once it has run.
+	if ( !impl->toroidalLabels.empty() )
+		return impl->toroidalLabels;
+	// ON A FREE EDGE OR A CONFINED SOURCE THE KNOTS FOLLOW THE PLASMA, which
+	// the loop's opening solve decides (runToroidalLoop()).
+	if ( impl->config->getBoundary().limiter.given || impl->config->getBoundary().limiter.surfaceAttribute > 0
+	     || impl->config->getBoundary().xpoint.given || impl->config->getSource().confinesToPlasma() )
+		throw std::logic_error( "meq::Run::safetyFactorKnots(): on a free edge or a confined source the "
+		                        "knots follow the plasma, which the loop's opening solve decides; solve() "
+		                        "first" );
+	mfem::Mesh const *mesh = impl->domain ? &impl->domain->computational() : impl->solveMesh;
+	if ( mesh == nullptr )
+		throw std::logic_error( "meq::Run::safetyFactorKnots(): there is no mesh" );
+	return meq::toroidalKnotLabels( meq::toroidalKnotCount(
+		meq::plasmaCells( *mesh ), impl->config->getDiscretisation().polynomialDegree ) );
+}
+
 std::shared_ptr<meq::Dataset const> meq::Run::fluxSurfaces( std::string const &file )
 {
 	if ( stage != Stage::Solved && stage != Stage::Written )
 		throw std::logic_error( "meq::Run::fluxSurfaces(): there is no solved state" );
-	if ( impl->config->getSource().supportIsBox() )
-		throw std::logic_error( "meq::Run::fluxSurfaces(): a box support's field lines are "
-		                        "open, so there are no closed flux surfaces to average on" );
 	if ( !impl->writtenSurfaces )
 	{
 		impl->ensurePostProcessed();
-		impl->writeFluxSurfaces( file );
+		if ( impl->config->getSource().supportIsBox() )
+			impl->writeMirrorSurfaces( file );
+		else
+			impl->writeFluxSurfaces( file );
 	}
 	return impl->writtenSurfaces;
+}
+
+meq::Run::MirrorSurfaces meq::Run::mirrorSurfacesAt( std::vector<double> const &labels,
+                                                     std::string const &label,
+                                                     std::string const &file )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::mirrorSurfacesAt(): there is no solved state" );
+	if ( !impl->config->getSource().supportIsBox() )
+		throw std::logic_error( "meq::Run::mirrorSurfacesAt(): the open field lines are a box "
+		                        "mirror's, and this support is not a box" );
+	meq::MirrorLabel which = meq::MirrorLabel::SqrtPsiN;
+	try
+	{
+		which = meq::mirrorLabelNamed( label );
+	}
+	catch ( std::invalid_argument const &error )
+	{
+		throw std::domain_error( error.what() );
+	}
+	fluxSurfaces( file );
+	meq::MirrorGeometry const &family = *impl->writtenMirror;
+	for ( double const value : labels )
+		if ( !family.covers( value, which ) )
+			throw std::domain_error(
+				"meq::Run::mirrorSurfacesAt(): " + label + " = " + std::to_string( value )
+				+ " is outside the family's lines, psi_n in [ " + std::to_string( family.bandEdge )
+				+ ", " + std::to_string( 1.0 - family.bandEdge )
+				+ " ]: refused, not extrapolated" );
+
+	MirrorSurfaces out;
+	out.s = family.s;
+	for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
+	{
+		std::vector<double> values;
+		for ( double const value : labels )
+			values.push_back( family.at( value, which, column.of ) );
+		out.lines.emplace_back( column.name, std::move( values ) );
+	}
+	for ( meq::MirrorNodeColumn const &column : meq::mirrorNodeColumns() )
+	{
+		std::vector<double> values;
+		for ( double const value : labels )
+		{
+			std::vector<double> const row = family.nodesAt( value, which, column.member );
+			values.insert( values.end(), row.begin(), row.end() );
+		}
+		out.nodes.emplace_back( column.name, std::move( values ) );
+	}
+	return out;
 }
 
 std::vector<std::pair<std::string, std::vector<double>>>
 meq::Run::fluxSurfacesAt( std::vector<double> const &labels, std::string const &file )
 {
+	if ( impl->config && impl->config->getSource().supportIsBox() )
+		throw std::logic_error( "meq::Run::fluxSurfacesAt(): a box support's field lines are "
+		                        "open, with no closed surface to average on: "
+		                        "mirrorSurfacesAt() serves them" );
 	fluxSurfaces( file );
 	meq::FluxSurfaceFamily const &family = *impl->writtenFamily;
 	using Of = double ( * )( meq::FluxSurface const & );
@@ -1636,7 +1754,7 @@ int meq::Run::write()
  * configure() builds once and resolve() builds again for new tables, so the
  * two cannot drift apart. Sets source, normalised, plasmaSource and, on the
  * q-driven route, toroidalDriven, safetyFactorTarget and the loop's opening
- * coefficients, and the seeds a configuration gives psi_ax and the X-point.
+ * g, and the seeds a configuration gives psi_ax and the X-point.
  * Throws as the factories do; configure() and resolve() report it.
  */
 void meq::Run::Impl::buildSources()
@@ -1662,15 +1780,12 @@ void meq::Run::Impl::buildSources()
 			safetyFactorTarget = std::make_shared<meq::SplineProfile const>(
 				meq::SplineProfile::fromFile( mhd.safetyFactorFile ) );
 
-			// THE LOOP OPENS AT A CONSTANT g, so g^2 = g0^2 and every
-			// higher coefficient is zero. That is gg' = 0 -- the vacuum --
-			// which is the honest statement of what is known before the
-			// first equilibrium exists.
-			// Under R0B0 that constant is the boundary's own g, held.
-			double const opening = mhd.edgeToroidalField > 0.0
-			                       ? mhd.edgeToroidalField : mhd.toroidalFieldGuess;
-			toroidalCoefficients.assign( mhd.safetyFactorDegree + 1, 0.0 );
-			toroidalCoefficients[ 0 ] = opening*opening;
+			// THE LOOP OPENS AT A CONSTANT g, g^2 = g0^2 at every knot:
+			// gg' = 0 -- the vacuum -- which is the honest statement of
+			// what is known before the first equilibrium exists. Under
+			// R0B0 that constant is the boundary's own g.
+			toroidalOpening = mhd.edgeToroidalField > 0.0
+			                  ? mhd.edgeToroidalField : mhd.toroidalFieldGuess;
 		}
 
 		if ( coils )
@@ -1773,7 +1888,7 @@ int meq::Run::Impl::configure()
 	 * local solve and the traversal all read NO. Face assembly is serial on
 	 * both by DELIBERATE choice, because its kernels accumulate through
 	 * AtomicAdd and that is what would destroy "cuda reproduces cpu to every
-	 * printed digit"; DEVICE-PLAN.md section 3.5 and MEASUREMENTS.md M-215.
+	 * printed digit".
 	 *
 	 * WHAT IT COSTS IS MEASURED PER CASE AND DOES NOT GENERALISE:
 	 *
@@ -1803,7 +1918,7 @@ int meq::Run::Impl::configure()
 	 * MEASUREMENTS.md M-207 and M-223. And one hypothesis was measured and
 	 * killed on the way and is worth not re-deriving: the count does NOT rise
 	 * "where dF/dpsi is non-zero", because mhd-rectangle has non-zero dF/dpsi
-	 * and pays nothing -- MEASUREMENTS.md M-129.
+	 * and pays nothing.
 	 *
 	 * SO THE STANDING ADVICE IS: A DEVICE ROW THAT LOOKS LIKE A COST IS A
 	 * SUSPECT, NOT A DATUM. Reach for --device debug and walk it before
@@ -1955,8 +2070,8 @@ int meq::Run::Impl::configure()
 	 * `support move` (0.0%) and `axis checks` (1.7%) account for 2.8% of it,
 	 * leaving 3.2% with no name. This project's own record says not to
 	 * act on an unnamed remainder -- M-126 exists because `otherSeconds()` was
-	 * 45% of a step and named nothing, and M-100 because the work was in const
-	 * members the call-site timers could not see -- so the two largest
+	 * 45% of a step and named nothing, and the work was in const members the
+	 * call-site timers could not see -- so the two largest
 	 * candidates get a name before anybody decides whether they are worth
 	 * doing anything about.
 	 *
@@ -2483,7 +2598,7 @@ int meq::Run::Impl::configure()
 	 * **IT IS NOT BIT-REPRODUCIBLE, AND THAT IS NOT A REQUIREMENT OF A DEVICE
 	 * RUN.** The face kernel's `D` accumulation goes through AtomicAdd from
 	 * three or four faces per element, so the arrival order shows in the last
-	 * bit, 3.5e-16 to 4.7e-16 (M-209). No run is converged in the physics to
+	 * bit, 3.5e-16 to 4.7e-16. No run is converged in the physics to
 	 * that, and *"--device cuda reproduces --device cpu"* is checked on
 	 * printed digits, which a reordered sum does not reach. Bit-exactness is
 	 * a TEST instrument: a test, or a caller bisecting a device fault to the
@@ -2555,8 +2670,8 @@ int meq::Run::Impl::configure()
 	 *
 	 * **WHAT IT BUYS IS RESIDENCY AND NOT A TRACE-SOLVE SPEEDUP**, which is
 	 * the half that was not obvious until it was measured.
-	 * [M-227](../MEASUREMENTS.md) probed the bordered columns at the flush
-	 * under PARDISO and found all 168 of a twelve-step run `H+ D-`: host-valid
+	 * Probed at the flush under PARDISO, all 168 bordered columns of a
+	 * twelve-step run are `H+ D-`: host-valid
 	 * and device-invalid, never on the device at all. `NPCReduce` and
 	 * `NPCRecover` are both kernels; the host direct solve BETWEEN them is what
 	 * lands the answer on the host. *A leg's residency is a property of what
@@ -3456,18 +3571,24 @@ int meq::Run::Impl::setUp()
 						std::printf( "     the I_p profile scale starts at the file's %.12e\n",
 						             stored.profileScale() );
 					}
-					if ( !stored.gSquaredCoefficients().empty() && toroidalDriven )
+					if ( !stored.gSquaredKnots().empty() && toroidalDriven )
 					{
-						if ( stored.gSquaredCoefficients().size() == toroidalCoefficients.size() )
+						// The file's g^2 at the file's knots; the loop reads it at
+						// its own, which follow this mesh.
+						try
 						{
-							toroidalCoefficients = stored.gSquaredCoefficients();
-							std::printf( "     the q-driven loop's g^2 starts at the file's\n" );
+							auto field = std::make_shared<meq::ToroidalFieldSpline>(
+								stored.gSquaredKnots() );
+							field->setValues( stored.gSquaredValues() );
+							toroidalField = field;
+							std::printf( "     the q-driven loop's g^2 starts at the file's, "
+							             "at its %zu knots\n", stored.gSquaredKnots().size() );
 						}
-						else
-							std::printf( "     the file's g^2 has %zu coefficients and this "
-							             "run %zu; the loop opens at a constant g\n",
-							             stored.gSquaredCoefficients().size(),
-							             toroidalCoefficients.size() );
+						catch ( std::exception const &error )
+						{
+							std::printf( "     the file's g^2 is not usable (%s); the loop "
+							             "opens at a constant g\n", error.what() );
+						}
 					}
 					if ( !stored.inverseCurrents().empty() )
 					{
@@ -3632,7 +3753,7 @@ int meq::Run::Impl::setUp()
 			return false;
 		// psi_c is exactly zero with nothing subtracted, so it is added
 		// unconditionally. ConductorField::psi is even in R and answers on the
-		// axis, so a point on R = 0 is not a refusal here. M-156.
+		// axis, so a point on R = 0 is not a refusal here.
 		out = field.GetValue( elements[ 0 ], local[ 0 ] )
 		      + ( conductorField ? conductorField->psi( radius, z ) : 0.0 );
 		return true;
@@ -3712,6 +3833,19 @@ int meq::Run::Impl::setUp()
 			                      config->getDiscretisation().tauFloorRadius );
 		if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
 			fresh->setTauFollowsReaction( config->getDiscretisation().tauFollowsReaction );
+		// [discretisation.cut]: the cut rule's parameters, recorded and not
+		// switched on -- the driver reaches the cut rule at EDGE-NEWTON-PLAN.md
+		// CE-5 -- so a value the rule cannot build is refused here, by the
+		// solver, and nothing else moves.
+		{
+			meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
+			meq::CutPlasmaEdge cut = fresh->cutPlasmaEdge();
+			cut.interfaceOrder = discretisation.cutInterfaceOrder;
+			cut.volumeDegree = discretisation.cutVolumeDegree;
+			cut.maximumDepth = discretisation.cutMaximumDepth;
+			cut.interfaceTolerance = discretisation.cutInterfaceTolerance;
+			fresh->setCutPlasmaEdge( cut );
+		}
 
 		if ( gammaHMarker )
 			fresh->setExtension( *path, *gammaHMarker );
@@ -4322,7 +4456,14 @@ int meq::Run::Impl::solve()
 		     == meq::GradShafranovSolver::AxisConstraint::PrescribedPoint )
 			return std::nullopt;
 
-		meq::CriticalPointFinder finder( solved );
+		// THE FIELD THE SOLVE'S AXIS IS A ROOT OF -- q~_h under
+		// setContinuousAxis() -- so the check and the constraint read one
+		// point. It shares flux()'s space, so the q_c table below is the same
+		// table.
+		std::unique_ptr<mfem::GridFunction> const axisFlux =
+			solved.continuousAxis() ? solved.continuousAxisFlux() : nullptr;
+		meq::CriticalPointFinder finder = axisFlux ? meq::CriticalPointFinder( solved, *axisFlux )
+		                                           : meq::CriticalPointFinder( solved );
 
 		// AND THE SOLVER'S q_c TABLE, which it has already built or
 		// read from a file. Without this the driver's own finder
@@ -4426,92 +4567,75 @@ int meq::Run::Impl::solve()
 		 * lets them. The trace solver's symbolic analysis does NOT: the trace
 		 * solver is a local of each solve(), reused across that solve's Newton
 		 * steps only -- one reordering per map evaluation, MEASUREMENTS.md
-		 * M-352.
 		 * The warm start comes for free with the solver -- each solve begins
 		 * from the last one's field, which is what makes the later steps of the
 		 * loop cheap.
 		 */
 		auto runToroidalLoop = [ & ]()
 		{
-			meq::FluxFamilyOptions family;
-			meq::FluxSurfaceFamily extracted;
+			meq::MHDParameters const &mhd = config->getSource().getMHD();
+			double const mu0 = config->getSource().permeability();
+			int const order = config->getDiscretisation().polynomialDegree;
 
-			// THE MAP MUST NOT THROW. Everything below is a REFUSAL, reported
-			// to the line search as a residual pointing back at the last
-			// admissible point; see meq::ToroidalFieldMap. A throw would end
-			// the outer loop at once (meq::solveForToroidalField catches it in
-			// KINSOL's callbacks and reports the loop failed), where a refusal
-			// lets the line search shorten the step and go on.
-			auto step = [ & ]( std::vector<meq::Knot> const &knots )
-				-> meq::FluxSurfaceFamily const *
+			/*
+			 * THE KNOTS FOLLOW THE MESH: about two surfaces per element across
+			 * the minor radius (meq::toroidalKnotCount()), a knot spacing from
+			 * the axis and from the edge (meq::toroidalKnotCut()), so the
+			 * delivered q converges to the request as h and k refine and the
+			 * part of the request no knot sees vanishes with them
+			 * (MEASUREMENTS.md M-393, M-394). [output] FluxSurfaceCount is
+			 * the surfaces file's and nothing of the loop's.
+			 */
+			/*
+			 * ON A CONFINED PLASMA THE CELLS ARE THE SUPPORT'S, AND ON A FREE
+			 * EDGE THE Psi > 0 REGION'S, not the mesh's:
+			 * a limited or diverted plasma sits inside a vacuum region the
+			 * knots do not see. With no support decided yet, one opening solve
+			 * at the constant g decides it -- and constant g is the same g^2
+			 * whatever the knots, so that solve is the loop's own start.
+			 */
+			bool opened = false;
+			bool const freeEdge = solver->boundaryFluxIsAnUnknown();
+			if ( ( config->getSource().confinesToPlasma() && solver->plasmaComponentElements() <= 0 )
+			     || ( freeEdge && !toroidalField ) )
 			{
-				try
-				{
-					toroidalDriven->setGGPrime(
-						std::make_shared<meq::SplineProfile const>( knots ) );
-					solver->solve();
+				opened = true;
+				// Or at the carried field, where a previous cycle left one.
+				meq::ToroidalFieldSpline opening( meq::toroidalKnotLabels( 6 ) );
+				opening.setValues( std::vector<double>( 6, toroidalOpening*toroidalOpening ) );
+				toroidalDriven->setGGPrime( toroidalField ? toroidalField->ggPrime() : opening.ggPrime() );
+				solver->solve();
+			}
+			std::size_t const knots = meq::toroidalKnotCount(
+				config->getSource().confinesToPlasma() || freeEdge ? meq::plasmaCells( *solver )
+				                                                   : meq::plasmaCells( *solveMesh ), order );
+			meq::ToroidalKnotCut const cut = meq::toroidalKnotCut( knots );
 
-					// POST-PROCESS BEFORE EXTRACTING, because the tracer roots
-					// psi* by default and psi* does not exist until this runs.
-					// IN-0 measured the traced curve 60x, 54x and 83x closer to
-					// the truth on the post-processed pairing at k = 1, 2, 3,
-					// so this is the field the family should be built on and
-					// not merely one that happens to be available.
-					solver->postProcess();
-					extracted = extractFamily( family );
-				}
-				catch ( std::exception const & )
-				{
-					return nullptr;
-				}
-				return &extracted;
-			};
-
-			meq::ToroidalFieldMap::Options mapOptions;
-			mapOptions.degree = config->getSource().getMHD().safetyFactorDegree;
-			meq::Profile const &targetProfile = *safetyFactorTarget;
-			mapOptions.target = [ &targetProfile ]( double psi )
+			meq::SafetyFactorEquilibrium::Options equilibriumOptions;
+			equilibriumOptions.family.surfaces = cut.surfaces;
+			equilibriumOptions.family.innerCut = cut.innerCut;
+			equilibriumOptions.family.outerCut = cut.outerCut;
+			equilibriumOptions.sign = targetSign( *safetyFactorTarget );
+			// THE BAND, on the curved path: traced without it, every family of a
+			// curved fixed boundary fails at its outer surfaces (M-353).
+			if ( gammaHMarker && path )
 			{
-				return targetProfile( psi );
-			};
-
-			// THE MAP'S FLOOR IS ITS INNER SOLVE'S ACCURACY CARRIED THROUGH THE
-			// INVERSION AND THE FIT -- meq::toroidalMapFloor() -- and the
-			// solver below is converged to the relative tolerance set on it in
-			// makeSolver() or, where the format cannot reach that, to its
-			// round-off floor under the ten-eps gate: this floor is the gate,
-			// the inner solve's accuracy at worst (M-306).
-			mapOptions.solveAccuracy =
-				meq::newtonTolerance( config->getSolver().newtonRelativeTolerance );
-
-			meq::ToroidalFieldMap map( step, mapOptions );
+				equilibriumOptions.gammaHMarker = gammaHMarker;
+				equilibriumOptions.path = path.get();
+			}
 
 			/*
 			 * THE SCALE PIN, AND WITHOUT IT THE PROBLEM HAS NO ANSWER TO FIND.
+			 * Equilibria sharing p( Psi ) and q( Psi ) form a one-parameter
+			 * family (M-353); Config requires exactly one of the three, each a
+			 * row of the system (meq::ScalePin):
 			 *
-			 * Equilibria sharing p( Psi_N ) and q( Psi_N ) form a one-parameter
-			 * family, so the fixed point G( c ) = c is a continuum up to what
-			 * g^2's degree cannot follow (MEASUREMENTS.md M-353). Config
-			 * requires exactly one of the three, and each selects the member:
-			 *
-			 *   R0B0           c_0 = R0B0^2 held, out of the unknowns;
-			 *   ToroidalFlux   the DELIVERED Phi = int_plasma g/R dA, a row,
-			 *                  read off the solved state with the iterate's own
-			 *                  g^2 (deliveredToroidalFlux(), M-362);
-			 *   PlasmaCurrent  mu0 I_p, a row, read off the solved state, with
-			 *                  the profile scale left at one (makeSolver()).
-			 *
-			 * One q condition gives way to keep the system square, and it is
-			 * the same one under every pin -- meq::PinnedToroidalFieldMap says
-			 * which and why that makes them compose (M-355, M-357).
-			 * The row weight is the opening c_0, so the pin row is in the
-			 * fit rows' units; it moves the path and not the root.
+			 *   R0B0           g^2 continued to the boundary;
+			 *   ToroidalFlux   the DELIVERED Phi = int_plasma g/R dA (M-362);
+			 *   PlasmaCurrent  mu0 I_p, with the profile scale left at one
+			 *                  (makeSolver(), M-356).
 			 */
-			meq::MHDParameters const &mhd = config->getSource().getMHD();
-			double const mu0 = config->getSource().permeability();
-
-			meq::PinnedToroidalFieldMap::Pin pin;
-			pin.weight = std::abs( toroidalCoefficients.front() );
+			meq::SafetyFactorSystem::Pin pin;
 			if ( mhd.edgeToroidalField > 0.0 )
 			{
 				pin.kind = meq::ScalePin::EdgeField;
@@ -4521,116 +4645,144 @@ int meq::Run::Impl::solve()
 			{
 				pin.kind = meq::ScalePin::ToroidalFlux;
 				pin.value = mhd.toroidalFlux;
-				pin.measured = [ this ]( std::vector<double> const &c )
-				{
-					return deliveredToroidalFlux( c );
-				};
 			}
 			else
 			{
 				pin.kind = meq::ScalePin::PlasmaCurrent;
 				pin.value = mu0*config->getSource().plasmaCurrent();
-				pin.measured = [ & ]( std::vector<double> const & )
-				{
-					return solver->deliveredPlasmaCurrent();
-				};
 			}
-			meq::PinnedToroidalFieldMap pinned( map, mapOptions.degree, pin );
+			equilibriumOptions.pin = pin.kind;
 
-			// std::ref AND NOT THE OBJECT. solveForToroidalField takes a
-			// std::function, which COPIES what it is given -- so the copy would
-			// do the solving and keep the counts, and the map here would report
-			// zero of everything afterwards. A reference_wrapper keeps one map.
-			meq::OuterNewtonOptions outerOptions;
+			meq::SafetyFactorEquilibrium equilibrium( *solver, *toroidalDriven, equilibriumOptions );
+			// And the loop's first solve continues from the opening one.
+			if ( opened )
+				equilibrium.warmFromSolver();
+			std::vector<double> const labels = equilibrium.labels();
+			toroidalLabels = labels;
+
+			// THE START: the previous cycle's answer, or the restart's, read at
+			// this mesh's knots; else the constant opening g.
+			std::vector<double> start( labels.size(), toroidalOpening*toroidalOpening );
+			if ( toroidalField )
+			{
+				std::vector<double> carried;
+				for ( double label : labels )
+					carried.push_back( ( *toroidalField )( 1.0 - label ) );
+				if ( std::all_of( carried.begin(), carried.end(),
+				                  []( double v ) { return v > 0.0 && std::isfinite( v ); } ) )
+					start = carried;
+			}
+
+			meq::Profile const &targetProfile = *safetyFactorTarget;
+			meq::SafetyFactorSystem system(
+				labels, [ &targetProfile ]( double psi ) { return targetProfile( psi ); }, pin,
+				[ &equilibrium ]( meq::ToroidalFieldSpline const &spline, meq::SafetyFactorEvaluation &out )
+				{
+					return equilibrium.evaluate( spline, out );
+				},
+				[ &equilibrium ]( meq::ToroidalFieldSpline const &spline, meq::SafetyFactorDerivative &out )
+				{
+					return equilibrium.differentiate( spline, out );
+				},
+				// THE FLOOR IS THE INNER SOLVE'S ACCURACY carried through the
+				// averages (meq::SafetyFactorSystem::floor()); the solver is
+				// converged to the relative tolerance set in makeSolver() or,
+				// where the format cannot reach it, to its round-off floor under
+				// the ten-eps gate (M-306).
+				meq::newtonTolerance( config->getSolver().newtonRelativeTolerance ) );
+
+			meq::LeastSquaresOptions leastSquares;
 			if ( qIterationCap )
-				outerOptions.maxIterations = *qIterationCap;
-			outerOptions.mapFloor = [ &pinned ]() { return pinned.floor(); };
-			outerOptions.mapRefused = [ &pinned ]() { return pinned.lastRefused(); };
-			outerOptions.differenceBasis = [ &pinned ]() { return pinned.differenceBasis(); };
+				leastSquares.maxIterations = *qIterationCap;
+			leastSquares.floor = [ &system ]() { return system.floor(); };
+			// THE PIN IS MET EXACTLY, and the q rows in least squares at each
+			// level of the scale's coordinate: one curve of answers, whichever
+			// pin picks from it (meq::SafetyFactorSystem, M-396).
+			leastSquares.constraints = 1;
+			leastSquares.level = meq::SafetyFactorSystem::scaleGradient;
+			leastSquares.epsilon = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+
 			/*
-			 * AN EXCEPTION OUT OF THE OUTER LOOP IS AN OUTER FAILURE TOO, and
-			 * reaching the ladder below as anything else gives it the rung:
-			 * one equilibrium at whichever g g' the loop last installed, an
-			 * exit 0, and a file whose header says g was solved for.
-			 * Measured, by an MFEM_VERIFY inside the outer Newton's own
-			 * KINSOL setup -- the run went on to "converged in 4 Newton
-			 * iterations (via bordered-picard-then-newton)" and wrote
-			 * q-driven.nc and exited 0, the loop never having run. The map cannot
-			 * throw (meq::ToroidalFieldMap), and a throw from inside KINSOL is
-			 * already a reported failure, so whatever reaches here is the
-			 * loop's own.
+			 * AN EXCEPTION OUT OF THE LOOP IS AN OUTER FAILURE TOO, and reaching
+			 * the ladder below as anything else gives it the rung: one
+			 * equilibrium at whichever g g' the loop last installed, an exit 0,
+			 * and a file whose header says g was solved for.
 			 */
-			meq::OuterNewtonResult const outcome = [ & ]
+			std::printf( "  q-driven: g^2 at %zu knots, Psi_N in [ %.4f, %.4f ], pinned by %s\n",
+			             knots, cut.innerCut, cut.outerCut,
+			             pin.kind == meq::ScalePin::EdgeField ? "R0B0"
+			             : pin.kind == meq::ScalePin::ToroidalFlux ? "ToroidalFlux" : "PlasmaCurrent" );
+			meq::LeastSquaresResult const outcome = [ & ]
 			{
 				try
 				{
-					return meq::solveForToroidalField(
-						pinned.unknowns( toroidalCoefficients ), std::ref( pinned ),
-						outerOptions );
+					return meq::solveLeastSquares(
+						start,
+						[ &system ]( std::vector<double> const &u, std::vector<double> &r )
+						{
+							return system.residual( u, r );
+						},
+						[ &system ]( std::vector<double> const &u, std::vector<double> &j )
+						{
+							return system.jacobian( u, j );
+						},
+						leastSquares );
 				}
 				catch ( std::exception const &error )
 				{
 					throw ToroidalLoopFailed(
-						std::string( "the outer Newton on the toroidal field "
-						             "failed: " ) + error.what() );
+						std::string( "the Gauss-Newton on the toroidal field failed: " ) + error.what() );
 				}
 			}();
 
 			std::printf( "  q-driven outer loop: %s\n", outcome.status.c_str() );
-			std::printf( "  %d equilibria solved, %d refused, outer Jacobian "
-			             "conditioning %.3e\n",
-			             map.solves(), map.refusals(),
-			             outcome.jacobianConditioning );
+			std::printf( "  %d Gauss-Newton iterations, %d equilibria solved (%d inner Newton "
+			             "iterations), %d refused; misfit %.3e at the knots, removable %.3e "
+			             "against %.3e, conditioning %.3e\n",
+			             outcome.iterations, system.solves(), equilibrium.innerIterations(),
+			             system.refusals(), outcome.misfit, outcome.removable,
+			             std::max( leastSquares.tolerance, outcome.floor ), outcome.conditioning );
+			std::printf( "  removable residual by iteration:" );
+			for ( double h : outcome.history )
+				std::printf( " %.1e", h );
+			std::printf( "\n" );
+			std::printf( "  its cost: solves %.1f s, tangents %.1f s, %d extractions %.1f s\n",
+			             equilibrium.solveSeconds(), equilibrium.tangentSeconds(),
+			             equilibrium.extractions(), equilibrium.extractionSeconds() );
+			if ( system.refusals() > 0 )
+				std::printf( "  the last refusal: %s\n", equilibrium.refusal().c_str() );
 
 			if ( !outcome.converged )
 				throw ToroidalLoopFailed(
-					"the outer Newton on the toroidal field did not converge: "
-					+ outcome.status );
+					"the outer Newton on the toroidal field did not converge: " + outcome.status
+					+ ( system.refusals() > 0 ? "; the last refusal: " + equilibrium.refusal() : std::string() ) );
 
-			toroidalCoefficients = pinned.coefficients( outcome.coefficients );
+			auto answer = std::make_shared<meq::ToroidalFieldSpline>( labels );
+			answer->setValues( outcome.x );
+			toroidalField = answer;
 			toroidalIterations = outcome.iterations;
-			toroidalEquilibria = map.solves();
-
-			// g( Psi ) = sqrt( sum c_j Psi^j ), which is the ANSWER and is what
-			// a reader of this run wants beside psi_ax. Printed at the two ends
-			// and in the middle rather than as a table: the file carries the
-			// coefficients, and three numbers say whether the shear came out
-			// the right way round.
-			auto gAt = [ & ]( double psi )
-			{
-				double value = 0.0, power = 1.0;
-				for ( double c : toroidalCoefficients )
-				{
-					value += c*power;
-					power *= psi;
-				}
-				return value > 0.0 ? std::sqrt( value ) : 0.0;
-			};
-			std::printf( "  recovered g( Psi ) = R B_phi:  %.6f on the "
-			             "boundary, %.6f at Psi = 0.5, %.6f on the axis\n",
-			             gAt( 0.0 ), gAt( 0.5 ), gAt( 1.0 ) );
-			std::printf( "  g^2 coefficients, ascending in Psi:" );
-			for ( double c : toroidalCoefficients )
-				std::printf( " %.6e", c );
-			std::printf( "\n" );
+			toroidalResidual = outcome.removable;
+			toroidalThreshold = std::max( leastSquares.tolerance, outcome.floor );
+			toroidalMisfit = outcome.misfit;
+			toroidalConditioning = outcome.conditioning;
 
 			/*
-			 * AND THE SOLVER IS LEFT HOLDING THE ANSWER, WHICH IT IS NOT AFTER
-			 * THE LOOP RETURNS.
-			 *
-			 * KINSOL's last call to the map is whatever it needed last, and on
-			 * a converged run that is usually a DIFFERENCING COLUMN -- an
-			 * equilibrium one step off the answer in one coefficient. Every
-			 * output below reads the solver, so writing without this would
-			 * publish a perturbed equilibrium beside converged coefficients,
-			 * agreeing with them to the differencing step and to nothing else.
+			 * AND THE SOLVER IS LEFT HOLDING THE ANSWER. The loop's last
+			 * evaluation may be a rejected trial or a noise measurement's, and
+			 * every output reads the solver: one more warm solve, at the answer.
 			 */
-			if ( step( meq::ggPrimeKnotsFromCoefficients(
-					toroidalCoefficients, mapOptions.knotSamples,
-					mapOptions.extension ) ) == nullptr )
+			std::vector<double> settled;
+			if ( !system.residual( outcome.x, settled ) )
 				throw std::runtime_error(
-					"the outer Newton converged but its own answer does not "
+					"the q-driven loop converged but its own answer does not "
 					"re-solve, so there is no equilibrium to write" );
+			toroidalEquilibria = system.solves();
+
+			std::printf( "  recovered g( Psi ) = R B_phi:  %.6f on the boundary, "
+			             "%.6f at Psi = 0.5, %.6f on the axis\n",
+			             std::sqrt( std::max( ( *answer )( 0.0 ), 0.0 ) ),
+			             std::sqrt( std::max( ( *answer )( 0.5 ), 0.0 ) ),
+			             std::sqrt( std::max( ( *answer )( 1.0 ), 0.0 ) ) );
 
 			ScaleOfAnswer const scale = scaleOfAnswer();
 			std::printf( "  its scale: R0B0 = %.9e T m, ToroidalFlux = %.9e Wb, "
@@ -4729,7 +4881,7 @@ int meq::Run::Impl::solve()
 		 * then cut at a contour well inside the plasma: 517 elements against
 		 * the 1159 the answer carries, and Newton spends 114 iterations on it
 		 * against the 6, 3 and 2 of the sweeps that follow.
-		 * MEASUREMENTS.md M-159 and M-160.
+		 * MEASUREMENTS.md M-160.
 		 *
 		 * IT IS ONLY EVER APPLIED TO A STATE, which is what makes adding a
 		 * constant right here and wrong in `rowDot()`. M-154a's
@@ -4799,6 +4951,49 @@ int meq::Run::Impl::solve()
 				mfem::ElementTransformation &map = *mesh.GetElementTransformation( e );
 				space.GetElementDofs( e, dofs );
 				shape.SetSize( element.GetDof() );
+
+				/*
+				 * ON THE SOLVER'S CUT RULE WHERE IT CERTIFIES THE ELEMENT CUT,
+				 * the plasma the residual integrates (EDGE-NEWTON-PLAN.md
+				 * section 5.1): the inside points read the source ungated, the
+				 * outside points what survives there. picardHome is the solver
+				 * whose space the field lives on.
+				 * TODO(CE-6): K3; the cut path is host-only until then.
+				 */
+				{
+					mfem::Vector elfun( dofs.Size() );
+					for ( int i = 0; i < dofs.Size(); ++i )
+						elfun( i ) = field( dofs[ i ] );
+					meq::CutQuadrature< mfem::real_t > cut;
+					if ( picardHome && picardHome->cutRuleAt( e, elfun, cut ) )
+					{
+						mfem::Vector const levelSet = picardHome->cutRuleField( e, elfun );
+						auto const *confined = dynamic_cast< meq::NormalisedSource const * >( &f );
+						mfem::IntegrationPoint at;
+						for ( auto const *side : { &cut.inside, &cut.outside } )
+							for ( auto const &p : *side )
+							{
+								at.Set2( p.x, p.y );
+								map.SetIntPoint( &at );
+								element.CalcShape( at, shape );
+								mfem::real_t coordinates[ 3 ] = { 0.0, 0.0, 0.0 };
+								mfem::Vector here( coordinates, mesh.Dimension() );
+								map.Transform( at, here );
+								double const radius = here( 0 );
+								if ( !( radius > 0.0 ) )
+									continue;
+								double const psi = shape*levelSet;
+								double const value
+									= side == &cut.outside
+									  ? ( confined ? confined->fOutsidePlasma( radius, here( 1 ) ) : f.f( radius, here( 1 ), psi ) )
+									  : ( confined && confined->admitsCutEdge()
+									      ? confined->fInsidePlasma( radius, here( 1 ), psi )
+									      : f.f( radius, here( 1 ), psi ) );
+								total += p.weight*map.Weight()*value/radius;
+							}
+						continue;
+					}
+				}
 
 				for ( int q = 0; q < rule.GetNPoints(); ++q )
 				{
@@ -5237,7 +5432,7 @@ int meq::Run::Impl::solve()
 		 * currents from the settled one, at every rung of F shaped, and
 		 * self-consistent across them, so refining does not show it. A retry
 		 * is a different ITERATION and the same problem only if it is swept
-		 * like the first attempt. MEASUREMENTS.md M-257.
+		 * like the first attempt.
 		 */
 		auto runSolveWithSupportLoop = [ & ]( bool retry )
 		{
@@ -5555,7 +5750,7 @@ int meq::Run::Impl::solve()
 			 * the answer's ( 4.84, 2.42, 0.3025 ), with q 21% from the target.
 			 *
 			 * Nor is the rung a cure that has been withheld. The loop absorbs
-			 * every inner failure as a refusal (meq::ToroidalFieldMap), so an
+			 * every inner failure as a refusal (meq::SafetyFactorSystem), so an
 			 * outer failure is the OUTER iteration's -- a stalled line search, a
 			 * rank-deficient Jacobian, the iteration cap -- and a different
 			 * inner globalisation does not move it. A loop that converges and
@@ -5578,8 +5773,8 @@ int meq::Run::Impl::solve()
 					"     retry is not run: it would re-solve one equilibrium at the\n"
 					"     g g' the loop last tried, which is a different problem whose q\n"
 					"     is not the target. The levers are a [source] ToroidalFieldGuess\n"
-					"     nearer the machine's R0 B0, a lower SafetyFactorDegree, and\n"
-					"     RESOLUTION.\n",
+					"     nearer the machine's R0 B0, a restart from a nearby answer,\n"
+					"     and RESOLUTION.\n",
 					firstAttempt.what() );
 				return SolveFailed;
 			}
@@ -6307,7 +6502,7 @@ int meq::Run::Impl::solve()
 			 * MEASURED, on the freegs4e benchmark: machine A's target sits
 			 * 0.065% below the maximum and its two roots differ by 2.5e-02 in
 			 * psi_ax, with which one is reported decided by where [source]
-			 * PsiAxis started. MEASUREMENTS.md M-105 and M-107.
+			 * PsiAxis started.
 			 */
 			double const sensitivity = solver->plasmaCurrentSensitivity();
 			if ( std::isfinite( sensitivity ) && mu0 != 0.0 )
@@ -6330,7 +6525,7 @@ int meq::Run::Impl::solve()
 						"     the same %.4e A at a lower one. Which of the two is\n"
 						"     reported is decided by where [source] PsiAxis started.\n"
 						"     Measured on the freegs4e benchmark's machine A: the two\n"
-						"     differ by 2.5e-02 in psi_ax. MEASUREMENTS.md M-105, M-107.\n",
+						"     differ by 2.5e-02 in psi_ax.\n",
 						elasticity, current );
 				else if ( elasticity < 0.1 )
 					std::printf(
@@ -7236,6 +7431,9 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 meq::FluxSurfaceFamily meq::Run::Impl::extractFamily( meq::FluxFamilyOptions const &options,
                                                       meq::CriticalPoint const &axis )
 {
+	// On psi~ and q~, the continuous pair (ContourTracer's default): a family
+	// that does not jump as one of its nodes crosses an element face
+	// (CLAUDE_INVERSION.md, IN-0; MEASUREMENTS.md M-365).
 	meq::ContourTracer tracer( *solver );
 
 	// THE BAND, ON THE CURVED PATH ONLY. Omega_h is inscribed in
@@ -7254,21 +7452,22 @@ meq::FluxSurfaceFamily meq::Run::Impl::extractFamily( meq::FluxFamilyOptions con
 	if ( gammaHMarker && path )
 		tracer.setBandExtension( meq::BandExtension::TransferLift,
 		                         *gammaHMarker, path.get() );
-	return meq::extractFluxSurfaces( tracer, axis, solver->psiBoundary(), options );
+	// Labelled by the solve's psi_ax where it has one, else by psi~ at the
+	// located axis (meq::labelledAxis(), MEASUREMENTS.md M-371).
+	return meq::extractFluxSurfaces( tracer, meq::labelledAxis( *solver, tracer, axis ),
+	                                 solver->psiBoundary(), options );
 }
 
 meq::FluxSurfaceFamily meq::Run::Impl::extractFamily( meq::FluxFamilyOptions const &options )
 {
-	meq::CriticalPointFinder const finder( *solver );
-	return extractFamily( options, finder.findAxis() );
+	return extractFamily( options, meq::solvedAxis( *solver ) );
 }
 
 meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &file )
 {
 	meq::OutputConfig const &output = config->getOutput();
 
-	meq::CriticalPointFinder const finder( *solver );
-	meq::CriticalPoint const axis = finder.findAxis();
+	meq::CriticalPoint const axis = meq::solvedAxis( *solver );
 
 	meq::FluxFamilyOptions options;
 	options.surfaces =
@@ -7291,41 +7490,35 @@ meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &fil
 	 * variable at all.
 	 *
 	 * [ source ] SafetyFactorFile is the exception, and it is the
-	 * run that needs the column most: the outer Newton solves for
-	 * the coefficients of g^2 itself, so g IS known here -- and
+	 * run that needs the column most: the loop solves for g^2's
+	 * values at its knots, so g IS known here -- and
 	 * without this a run whose whole purpose is to reach a target q
 	 * could not show the q it reached.
 	 *
 	 * TWO CONVENTIONS MEET HERE AND THEY POINT OPPOSITE WAYS.
 	 * meq::extractFluxSurfaces calls this with the RAW psi, and the
-	 * coefficients are in the SOURCE's Psi -- see
-	 * fitToroidalFieldSquared(), which fits against
-	 * `1 - normalisedFlux` for exactly this reason. meq::
+	 * spline is in the SOURCE's Psi (meq::ToroidalFieldSpline). meq::
 	 * normalisedFlux is zero on the axis and the source's Psi is
 	 * one there, so a lambda that reached for the family's label
-	 * would evaluate the polynomial reversed and report a q that is
-	 * smooth, plausible and wrong.
+	 * would evaluate g^2 reversed and report a q that is smooth,
+	 * plausible and wrong.
 	 */
 	double const psiAxisValue = axis.psi;
 	double const psiBoundaryValue = solver->psiBoundary();
-	if ( !toroidalCoefficients.empty() && toroidalDriven
-	     && psiAxisValue != psiBoundaryValue )
+	if ( toroidalField && toroidalDriven && psiAxisValue != psiBoundaryValue )
 	{
-		std::vector<double> const gSquared = toroidalCoefficients;
+		std::shared_ptr<meq::ToroidalFieldSpline const> const gSquared = toroidalField;
 		auto atSourcePsi = [ gSquared ]( double sourcePsi )
 		{
-			double value = 0.0;
-			for ( std::size_t j = gSquared.size(); j-- > 0; )
-				value = value*sourcePsi + gSquared[ j ];
-			return value;
+			return ( *gSquared )( sourcePsi );
 		};
 
 		/*
 		 * g^2 MUST BE POSITIVE ACROSS THE RANGE THE COLUMN WILL BE
-		 * EVALUATED AT, and nothing guarantees it: g^2 is a fitted
-		 * polynomial, so a poorly determined high degree can dip
-		 * below zero inside the cut while every coefficient looks
-		 * ordinary. sqrt() of that is a NaN in a file whose only
+		 * EVALUATED AT, and nothing guarantees it outside the knots,
+		 * where the spline's end cubics are continued: the loop admits
+		 * only splines positive on [ 0, 1 ], and the check here is
+		 * that promise read back. sqrt() of a negative is a NaN in a file whose only
 		 * per-node mask is about the band, so the column would be
 		 * unreadable in a way nothing announces.
 		 *
@@ -7357,12 +7550,11 @@ meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &fil
 				};
 		else
 			std::printf(
-				"MEQ: warning: the fitted g^2 is not positive across\n"
+				"MEQ: warning: the solved g^2 is not positive across\n"
 				"     Psi in [ %.3f, %.3f ], so g = sqrt( g^2 ) is\n"
 				"     not real there and the safety factor is left\n"
-				"     OUT of %s rather than written as NaN. The g^2\n"
-				"     coefficients are still in the file; a lower\n"
-				"     [ source ] SafetyFactorDegree is the usual cure.\n",
+				"     OUT of %s rather than written as NaN. g^2 at\n"
+				"     the loop's knots is still in the file.\n",
 				fromPsi, toPsi,
 				file.c_str() );
 	}
@@ -7381,7 +7573,10 @@ meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &fil
 	                    sourceTypeName( config->getSource().type ) );
 	surfaces.attribute( "polynomial_degree",
 	                    config->getDiscretisation().polynomialDegree );
-	surfaces.attribute( "potential", "post-processed" );
+	// The pair the rays rooted and weighted by: psi~ and q~, interpolated
+	// continuously from psi*, psihat and q* (ContinuousField.hpp), with psi_ax
+	// read on psi~ at the located axis.
+	surfaces.attribute( "potential", "continuous" );
 
 	/*
 	 * WHICH MACHINE, FOR THE SAME REASON THE GRID SAYS SO, AND ONE
@@ -7418,18 +7613,11 @@ meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &fil
 	 * a prescribed field, which is what these three say -- the same
 	 * three the ( R, Z ) grid carries, for the same reason.
 	 */
-	if ( !toroidalCoefficients.empty() && toroidalDriven )
+	if ( toroidalField && toroidalDriven )
 	{
-		std::ostringstream fitted;
-		fitted.setf( std::ios::scientific );
-		fitted.precision( 10 );
-		for ( std::size_t i = 0;
-		      i < toroidalCoefficients.size(); ++i )
-			fitted << ( i == 0 ? "" : " " )
-			       << toroidalCoefficients[ i ];
-
 		surfaces.attribute( "toroidal_field_driven", 1 );
-		surfaces.attribute( "g_squared_coefficients", fitted.str() );
+		surfaces.attribute( "g_squared_knots", spaced( toroidalField->labels() ) );
+		surfaces.attribute( "g_squared", spaced( toroidalField->values() ) );
 		surfaces.attribute( "safety_factor_target",
 		                    config->getSource().getMHD()
 		                        .safetyFactorFile );
@@ -7437,6 +7625,91 @@ meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &fil
 	surfaces.close();
 	writtenSurfaces = std::make_shared<meq::Dataset const>( surfaces.dataset() );
 	writtenFamily = std::make_shared<meq::FluxSurfaceFamily const>( family );
+	return family;
+}
+
+/*
+ * A BOX MIRROR'S _surfaces.nc, PY-5: its open field lines on psi_N in
+ * [ alpha, 1 - alpha ], traced on the pair the closed family traces
+ * (extractFamily()'s tracer, the band included), with B read by eq.at()'s
+ * own sampling (samplesAt()), from the solve's two labels.
+ */
+meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file )
+{
+	meq::OutputConfig const &output = config->getOutput();
+	meq::SourceConfig const &source = config->getSource();
+
+	// B IS THE POLOIDAL FIELD, AND IT IS THE FIELD ONLY AT g = 0: with a
+	// toroidal field | grad psi | is not R B, V' is not 2 pi int dl/B, and
+	// the mirror ratio would need a g no [source] key gives.
+	bool toroidal = toroidalDriven != nullptr;
+	if ( source.type == meq::SourceType::Rotating )
+		toroidal = toroidal || source.getRotating().ggPrime != 0.0
+		           || !source.getRotating().ggPrimeFile.empty();
+	if ( source.type == meq::SourceType::MHD )
+		toroidal = toroidal || !source.getMHD().ggPrimeFile.empty()
+		           || !source.getMHD().safetyFactorFile.empty();
+	if ( toroidal )
+		throw std::runtime_error( "a mirror's field-line geometry reads B as the poloidal field, "
+		                          "which it is only at g = 0, and this run has a toroidal field "
+		                          "(a GGPrime or a SafetyFactorFile)" );
+
+	meq::ContourTracer tracer( *solver );
+	if ( gammaHMarker && path )
+		tracer.setBandExtension( meq::BandExtension::TransferLift, *gammaHMarker, path.get() );
+
+	// The midplane bracket: the answer's own crossing, R_0( Psi ) on [ 0, 1 ].
+	std::vector<meq::Knot> const crossing = answerCrossing();
+	double low = std::numeric_limits<double>::infinity();
+	double high = -std::numeric_limits<double>::infinity();
+	for ( meq::Knot const &knot : crossing )
+	{
+		low = std::min( low, knot.value );
+		high = std::max( high, knot.value );
+	}
+
+	meq::MirrorGeometryOptions options;
+	options.axialEdge = source.axialEdge;
+	options.bandEdge = output.mirrorBandEdge;
+	options.midplaneLow = low;
+	options.midplaneHigh = high;
+	options.polynomialDegree = config->getDiscretisation().polynomialDegree;
+	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
+	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
+	options.statusTolerance = output.mirrorStatusTolerance;
+
+	meq::MirrorField const field = [ this ]( std::vector<double> const &radius,
+	                                         std::vector<double> const &z,
+	                                         std::vector<double> &bR, std::vector<double> &bZ )
+	{
+		meq::Run::Samples const found = samplesAt( radius, z );
+		bR = found.bR;
+		bZ = found.bZ;
+	};
+	meq::MirrorGeometry const family = meq::extractMirrorGeometry(
+		tracer, field, solver->psiAxis(), solver->psiBoundary(), options );
+
+	meq::MirrorGeometryWriter surfaces( file, family );
+	surfaces.attribute( "title", "MEQ flux-surface geometry" );
+	surfaces.attribute( "meq_version", version );
+	surfaces.attribute( "meq_precision", meq::realPrecision() );
+	surfaces.attribute( "meq_device_backends", meq::deviceBackends() );
+	surfaces.attribute( "config_file", argument );
+	surfaces.attribute( "source_type", sourceTypeName( source.type ) );
+	surfaces.attribute( "polynomial_degree", config->getDiscretisation().polynomialDegree );
+	surfaces.attribute( "potential", "continuous" );
+	surfaces.attribute( "band_extension", gammaHMarker && path ? "transfer lift" : "none (fitted)" );
+	if ( conductorField )
+	{
+		surfaces.attribute( "coils", static_cast<int>( conductorField->size() ) );
+		surfaces.attribute( "coil_current", conductorField->totalCurrent() );
+		surfaces.attribute( "conductor_model",
+		                    config->getConductors().model == meq::ConductorModel::Filament
+		                        ? "filament" : "subtracted" );
+	}
+	surfaces.close();
+	writtenSurfaces = std::make_shared<meq::Dataset const>( surfaces.dataset() );
+	writtenMirror = std::make_shared<meq::MirrorGeometry const>( family );
 	return family;
 }
 
@@ -7877,25 +8150,22 @@ int meq::Run::Impl::write()
 		 * ROADMAP.md item 10 inverts the usual direction: the toroidal field is
 		 * what the run FOUND rather than what it was told, so a consumer
 		 * reading this file has nothing else to judge it by -- there is no
-		 * GGPrimeFile beside it to look up. The coefficients are of
-		 * g^2 = sum_j c_j Psi^j, ascending, against the SOURCE's normalised
-		 * flux; g itself is their square root, and gg' is half the derivative.
+		 * GGPrimeFile beside it to look up. g_squared is g^2 at the loop's
+		 * knots, g_squared_knots their labels in the FAMILY's Psi_N (zero on
+		 * the axis); between them g^2 is the not-a-knot cubic in the source's
+		 * Psi = 1 - Psi_N (meq::ToroidalFieldSpline), g its square root, and
+		 * gg' half its derivative.
 		 *
 		 * Written as a string rather than as a vector because these are
 		 * metadata about the run and not a field on the ( R, Z ) grid every
 		 * other variable in this file lives on.
 		 */
-		if ( !toroidalCoefficients.empty() && toroidalDriven )
+		if ( toroidalField && toroidalDriven )
 		{
-			// 17 significant digits: a restart starts the outer loop from these.
-			std::ostringstream coefficients;
-			coefficients.setf( std::ios::scientific );
-			coefficients.precision( 16 );
-			for ( std::size_t i = 0; i < toroidalCoefficients.size(); ++i )
-				coefficients << ( i == 0 ? "" : " " ) << toroidalCoefficients[ i ];
-
+			// 17 significant digits: a restart starts the loop from these.
 			writer.attribute( "toroidal_field_driven", 1 );
-			writer.attribute( "g_squared_coefficients", coefficients.str() );
+			writer.attribute( "g_squared_knots", spaced( toroidalField->labels() ) );
+			writer.attribute( "g_squared", spaced( toroidalField->values() ) );
 			writer.attribute( "safety_factor_target",
 			                  config->getSource().getMHD().safetyFactorFile );
 
@@ -7912,6 +8182,10 @@ int meq::Run::Impl::write()
 			writer.attribute( "plasma_current", scale.plasmaCurrent );
 			writer.attribute( "toroidal_loop_iterations", toroidalIterations );
 			writer.attribute( "toroidal_loop_equilibria", toroidalEquilibria );
+			writer.attribute( "toroidal_loop_residual", toroidalResidual );
+			writer.attribute( "toroidal_loop_threshold", toroidalThreshold );
+			writer.attribute( "toroidal_loop_misfit", toroidalMisfit );
+			writer.attribute( "toroidal_loop_conditioning", toroidalConditioning );
 		}
 		/*
 		 * AND WHETHER psi_axis IS A MAGNETIC AXIS, which normalisation_residual
@@ -8672,17 +8946,34 @@ int meq::Run::Impl::write()
 		{
 			try
 			{
-				meq::FluxSurfaceFamily const family =
-					writeFluxSurfaces( output.getFluxSurfaceFile() );
+				if ( config->getSource().supportIsBox() )
+				{
+					meq::MirrorGeometry const lines =
+						writeMirrorSurfaces( output.getFluxSurfaceFile() );
+					wroteFluxSurfaces = true;
+					int flagged = 0;
+					for ( meq::MirrorFieldLine const &line : lines.lines )
+						flagged += line.status != 0 ? 1 : 0;
+					std::printf( "MEQ: %zu open field lines over psi_N in [ %.3f, %.3f ] "
+					             "between the throats |z| = %g, %zu nodes each; %d with a "
+					             "status bit set\n",
+					             lines.size(), lines.bandEdge, 1.0 - lines.bandEdge,
+					             lines.axialEdge, lines.s.size(), flagged );
+				}
+				else
+				{
+					meq::FluxSurfaceFamily const family =
+						writeFluxSurfaces( output.getFluxSurfaceFile() );
 
-				wroteFluxSurfaces = true;
-				std::printf( "MEQ: %zu flux surfaces over Psi_N in [ %.3f, "
-				             "%.3f ], %zu nodes each; %d of %zu nodes are band "
-				             "data, worst | psi_h - level | %.3e\n",
-				             family.size(), family.innerCut, family.outerCut,
-				             family.angles, family.extendedNodes(),
-				             family.size()*family.angles,
-				             family.worstResidual() );
+					wroteFluxSurfaces = true;
+					std::printf( "MEQ: %zu flux surfaces over Psi_N in [ %.3f, "
+					             "%.3f ], %zu nodes each; %d of %zu nodes are band "
+					             "data, worst | psi_h - level | %.3e\n",
+					             family.size(), family.innerCut, family.outerCut,
+					             family.angles, family.extendedNodes(),
+					             family.size()*family.angles,
+					             family.worstResidual() );
+				}
 			}
 			catch ( std::exception const &error )
 			{
@@ -8690,8 +8981,8 @@ int meq::Run::Impl::write()
 					"MEQ: warning: no flux-surface file was written: %s\n"
 					"MEQ:   the equilibrium itself is unaffected and the other "
 					"outputs are complete.\n"
-					"MEQ:   Narrow [output] FluxInnerCut/FluxOuterCut, or look "
-					"at the mesh where it gave out.\n",
+					"MEQ:   Narrow [output] FluxInnerCut/FluxOuterCut (a mirror's "
+					"MirrorBandEdge), or look at the mesh where it gave out.\n",
 					error.what() );
 			}
 		}
@@ -8771,7 +9062,9 @@ int meq::Run::Impl::write()
 		// because it is the one output that a run may legitimately not have:
 		// see the extraction block for why a failure there is a warning.
 		if ( wroteFluxSurfaces )
-			std::printf( "  (Psi, theta) surfaces, 1-D transport:  %s_surfaces.nc\n",
+			std::printf( config->getSource().supportIsBox()
+			                 ? "  open field lines, 1-D transport:  %s_surfaces.nc\n"
+			                 : "  (Psi, theta) surfaces, 1-D transport:  %s_surfaces.nc\n",
 			             stem.c_str() );
 		/*
 		 * AND UNDER A SPLIT THE LISTING ABOVE IS WRONG WITHOUT THIS, which is
@@ -8986,7 +9279,7 @@ int meq::Run::Impl::write()
 		             solver->sourceRuleIsExplicit() ? "yes" : "NO",
 		             solver->deviceIntegrandTaken() ? "yes" : "NO" );
 		// TWO PREDICATES ABOUT THE SAME PAIR OF LEGS, AND THEY ANSWER
-		// DIFFERENT QUESTIONS -- M-209. CanBatchLocalSolve() is about the
+		// DIFFERENT QUESTIONS. CanBatchLocalSolve() is about the
 		// SINGLE-column overloads' element solves; CanBatchNPCTraversal() is
 		// about the whole traversal, blocked overloads included, which is what
 		// MEQ's bordered step actually calls through ArrayMult().
@@ -8997,7 +9290,7 @@ int meq::Run::Impl::write()
 		// DEVICE-PLAN.md section 3.3 item 4. Printed beside the other route
 		// predicates because it is one: the kernel is built and bit-identical,
 		// and whether it RUNS is decided by where the border's columns happen
-		// to be when the fill reaches them. M-208.
+		// to be when the fill reaches them.
 		/*
 		 * TAKEN AND DECLINED, OVER THE LAST solve(). **IT IS NOT THE SAME
 		 * POPULATION AS THE `of which axis` LEG ABOVE AND THAT IS NOT YET
@@ -9089,9 +9382,8 @@ int meq::Run::Impl::write()
 				continue;
 			// The megabytes beside the counts: a phase of many small transfers
 			// and a phase of one large one read the same in a count, and the
-			// difference is the whole of what porting a host reader buys --
-			// M-237's phase C went from 66 transfers to 150 while its bytes
-			// fell sevenfold.
+			// difference is the whole of what porting a host reader buys: a
+			// port can raise phase C's transfers while its bytes fall sevenfold.
 			std::printf( "MEQ:     %-10s %6ld down (%.1f/step) %.3g MB, "
 			             "%6ld up %.3g MB, of %ld + %ld funnels%s\n",
 			             meq::phaseName( which ), ph.transfers,
@@ -9119,7 +9411,7 @@ int meq::Run::Impl::write()
 		// more than one file before reading a row as naming a site.
 		// SORTED BY TRANSFERS AND NOT BY READS. A read that moves nothing is
 		// free, so the site with the most reads is not the site to attack --
-		// M-196 published a table ordered the wrong way for exactly that
+		// a table ordered by reads is ordered the wrong way for exactly that
 		// reason. Reads are shown beside them because the RATIO is the finding.
 		std::vector<std::pair<long, int>> busiest;
 		for ( auto const &entry : meq::crossingSites() )

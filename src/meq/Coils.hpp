@@ -1331,6 +1331,21 @@ namespace meq
 			/// the coil term only to round-off.
 			double fOutsidePlasma( double radius, double z ) const override;
 
+			/// FORWARDED, the cut rule's three (EDGE-NEWTON-PLAN.md section
+			/// 5.1). The inside value is the wrapped source's plus the coil
+			/// term, as f() is; the edge's jump is the wrapped source's, the
+			/// coil term cancelling exactly rather than to round-off.
+			bool admitsCutEdge() const override;
+			double fInsidePlasma( double radius, double z, double psi ) const override;
+			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
+			double edgeJump( double radius, double z ) const override;
+			/// And the borders' three, the plasma term's alone, as scaledF()
+			/// and normalisationDerivatives() are.
+			double scaledFInsidePlasma( double radius, double z, double psi ) const override;
+			double scaledDFdPsiInsidePlasma( double radius, double z, double psi ) const override;
+			void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+			                                           double &dFdAxis, double &dFdBoundary ) const override;
+
 			/// FORWARDED, AND FOR THE SAME REASON setPlasmaSupport() IS. The
 			/// normalisations belong to the profiles, which belong to the
 			/// wrapped source, so the derivatives do too -- and the COIL term

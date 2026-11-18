@@ -28,25 +28,33 @@ companion, **read when working on that subject and not before**:
 | **`CLAUDE_DEVICE.md`** | running under an `mfem::Device` — every defect found, the instruments, residency, cuDSS, the threaded-assembly promise, the integrator inventory and the batched routes, and **single precision** |
 | **`CLAUDE_MFEM.md`** | which MFEM MEQ links and how it is configured, `meq-integration` and how to refresh it, `../../mfem-hdg-dev` and what is open upstream, the old-to-new HDG API mapping, and MFEM's API traps |
 | **`CLAUDE_TRAPS.md`** | the long form of the *Traps* checklist below — build, provenance, code hygiene, shell tooling, and reading a red test |
-| **`CLAUDE_DECLINED.md`** | what was considered and decided against, with its measurement. **Read it before proposing a route**, since most obvious ones are in it |
+| **`CLAUDE_DECLINED.md`** | every route considered and not taken, one line each with its reason. **Read it before proposing a route**, since most obvious ones are in it |
 
-**THREE RULES APPLY IN EVERY ONE OF THESE FILES.**
+**TWO RULES APPLY IN EVERY ONE OF THESE FILES.**
 
 * **`MEASUREMENTS.md` holds the published tables** under stable anchors, and a
   `→ **[M-nn](MEASUREMENTS.md#m-nn)**` line stands wherever one is cited.
   **Do not renumber the anchors.** The argument a table supports stays in the
-  companion; the digits live there. Reference tables — output formats, stages,
-  MFEM options, the branch list, the fixture ladder — stay inline.
-* **A hypothesis that was MEASURED AND FALSIFIED stays**, because recording it
-  is what stops it being re-derived.
-* **The history of the files does not.** Present tense; no "used to", no
-  "an earlier version", no dated "now fixed".
+  companion; the digits live there. A table stays only while something current
+  needs it — a test's bound or floor, a deliberate red, an open item in `TODO`
+  or a plan, a figure quoted as the present state, a tool that computes against
+  it — and a deleted table leaves a gap in the numbering. Reference tables —
+  output formats, stages, MFEM options, the branch list, the fixture ladder —
+  stay inline.
+* **No history.** A file says what is, what is open and what the rule is, in
+  the present tense: no "used to", no "an earlier version", no dated "now
+  fixed", no superseded figure beside the current one, and no section that
+  exists to say a plan was wrong. A declined route gets one line in
+  `CLAUDE_DECLINED.md`; a falsified hypothesis is not recorded.
 
 The split is by subject and not by size, so a claim touching two companions is
 written in the one that owns the subject and cross-referenced from the other.
 Plans live in `*-PLAN.md`; **`ROADMAP.md` is the priority order** and says which
 items are MEQ's and which are requests on upstream. **`docs/` is the user-facing
 account** (see *Layout* for the rule on what may go there).
+
+**Never read `EDGE-NEWTON-PLAN.md` whole** (1,200 lines). Find the section,
+stage row or anchor you need with `grep -n`, then read only those lines.
 
 ## Status
 
@@ -73,7 +81,7 @@ asks `meq --mesh-command`, so there is one reader of the schema.
 | `.nc` | **always.** `ψ*` and **B** on a uniform `(R, Z)` grid, with `inside` and `extrapolated` masks — **drop `extrapolated` nodes before an error norm or a diff** — and beside it the mesh as MFEM's own text and every coefficient of `ψ_h`, `q` and `ψ*`. The interchange format **and the restart** (`[initialguess] File = "<stem>.nc"`) |
 | `.mesh`, `_psi.gf`, `_grad_psi.gf`, `_psistar.gf` | `--gf` / `[output] GridFunctions`. Exact, every coefficient. GLVis, and the `.gf` restart |
 | `<stem>/<stem>.pvd` | `--vtk` / `[output] VTK`. VTK at the degree of the field it draws (`k+1`, since `ψ*` is that field), boundary bent onto `Γ`. ParaView |
-| `_surfaces.nc` | flux surfaces and averages against `ρ = √Ψ_N`, only with `[output] FluxSurfaces` |
+| `_surfaces.nc` | flux surfaces and averages against `ρ = √Ψ_N`, only with `[output] FluxSurfaces`; beside a box support, a mirror's open field lines between the throats in the group `mirror` (PY-5) |
 
 **`meq-convert <stem>.nc` makes the `--gf` and `--vtk` files from the `.nc`,
 byte for byte what the run would have written** — `OutputConversion` asserts it
@@ -90,32 +98,29 @@ run), the bordered retry rung that is MEQ's one branch control
 IS DRAWN ON PURPOSE.** `AssemblyMode` and `TraceSolver` cannot change the answer
 where both converge. **`Globalisation` is not exposed and must not
 be** (and there is no `NonlinearOrdering` to expose: NPC is the only
-ordering): three solve routes reached discrete solutions **9.4% apart** on an
-under-resolved mesh, which is exactly where an adaptive run starts
-(→ **[M-26](MEASUREMENTS.md#m-26)**; `CLAUDE_HDGGS.md`, *Should
-`PicardThenNewton` simply be the default?*). That is a dated measurement: its
-third route, condense-first, is not in MEQ, and its two NPC routes, plain and
-`PicardThenNewton`, read `max ψ_h` 1.0% apart; no test prints the comparison
-on the current Picard map (M-303). A key
+ordering): on an under-resolved mesh, which is exactly where an adaptive run
+starts, MEQ's two NPC routes, plain and `PicardThenNewton`, reach discrete
+solutions `max ψ_h` 1.0% apart (→ **[M-26](MEASUREMENTS.md#m-26)**; `CLAUDE_HDGGS.md`,
+*Should `PicardThenNewton` simply be the default?*). No test prints the
+comparison on the current Picard map (M-303). A key
 that silently changes which equilibrium is reported is not a performance key.
 
 **The device path reproduces the host.** Under `--device cuda` the production
-cases match `--device cpu` to every printed digit, three of upstream's four
-element-local groups run on the device, and **under a Device nothing should run
+cases match `--device cpu` to every printed digit, upstream's four
+element-local groups and its `Reconstruct()` run batched on the device
+(→ **[M-322](MEASUREMENTS.md#m-322)**), and **under a Device nothing should run
 on one host core** — a host loop under a Device is a loop that should be a
-kernel. On an A100 the device legs beat 64 EPYC cores 2.4× while the run lost
-2.4× to host work held to one core, chiefly upstream's `Reconstruct()`
-(→ **[M-319](MEASUREMENTS.md#m-319)**). The exceptions are host work on every
-arm. Meshing is one: the Device is configured after setup, and setup threads
+kernel. The exceptions are host work on every arm. Meshing is one: the Device is configured after setup, and setup threads
 its two hot loops, upstream's `MarkLevelSetSubdomain()` and `VertexConePath`, on
 MEQ's promise that the level set is reentrant (→ **[M-321](MEASUREMENTS.md#m-321)**).
 The warm start is the other: it threads under a Device where its loops cannot
-reach MFEM's memory manager (`meq::setupLoopMayThread()`,
-→ **[M-323](MEASUREMENTS.md#m-323)**). **Bit-identity with the host is a test instrument, not a device
+reach MFEM's memory manager (`meq::setupLoopMayThread()`). **Bit-identity with the host is a test instrument, not a device
 requirement**: parity is checked on printed digits. The driver's device defaults
 are deliberate — cuDSS as the trace solver, `AssemblyMode = "batched"` (a test
 that wants the bit-exact host loops names `"serial"`), threaded assembly refused
-above one thread, `TraceSolver = "cudss"` refused without a Device.
+above one thread, `TraceSolver = "cudss"` refused without a Device. **Every
+anisotropy (`setAnisotropy()`) is refused under a Device**, having no device
+route (→ **[M-470](MEASUREMENTS.md#m-470)**, `DEVICE-PLAN.md` §10).
 **Single precision** builds and runs at parity with double, qualified per
 problem. `CLAUDE_DEVICE.md` is the record. **This machine's GPU is for
 correctness, not timing** — consumer FP64 is 1/32 to 1/64 of FP32.
@@ -140,9 +145,9 @@ the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
 | solution inversion | IN-A to IN-P, **done** | `docs/flux_surfaces.rst`, `docs/surface_geometry.rst`, `CLAUDE_INVERSION.md` |
 | free boundary | FB-A to FB-7 done or answered, FB-6 met, XP-0 to XP-4 done — MEQ reproduces `freegs4e`'s diverted equilibrium | `docs/free_boundary.rst`, `CLAUDE_FB.md` |
 | rotating mirror | MR-0 to MR-5 and both midplane gauges done — every free-boundary mirror run reports the fraction of `∫|F|/R` its answer puts beyond `Γ` and warns above 1e-4, exactly zero on both shipped examples (M-310); MEQ solves geq's rotating mirror and agrees with it to geq's own resolution in either gauge (M-261 to M-263, M-278); `examples/mirror-rotating.toml` runs it through the driver (M-264) with the inner label `ψ_inner` at the limiting electrode, `[boundary.electrode]`, started like `ψ_bnd` at the starting state's flux at its point (so `PsiAxis` and `[source.axis]` are refused beside the box), adaptively under a judged estimator (M-279), on the card (M-280), and with no retry rung beside the box (M-277); `examples/mirror-three-species.toml` solves e, D and C⁶⁺ at `M = 6` in the midplane gauge (M-278), quadratic with `R₀` at 32 knots as border unknowns (M-283, M-284); `Gauge = "vacuum-midplane"` pins the potential on the vacuum's crossing, quadratic with an exact Jacobian (M-281), and the `.nc` carries the true-midplane densities (M-282). A box support defaults to `τ = 3/max(R, 0.1 m)` (`meq::MirrorStabilisation`, M-293): the three-species ceiling at constant `τ = 1` was the stabilisation's fold inside one element (M-291), and under the default 2e19 converges on level 0 in both midplane gauges and 5e19 in the midplane gauge, asserted; only the vacuum-midplane gauge has a fold of its own, near 4.16e19 (M-294). Under `--device` both gauges reproduce the host (M-318). Open: `TODO`, *The free-boundary mirror: what is still open* | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
-| element regions | ER-0 to ER-3 done — each element's material fractions, the material, circuit and permeability curve tables in the `.nc`, VTK cell data and the `node_material` grid mask, classified by the solver's own source predicate (M-266 to M-270) | `docs/output.rst`, `CLAUDE_DRIVER.md` |
-| conductors out of the mesh | CS-0 to CS-C done — `[conductors] Model` takes the coils out of the mesh as `ψ = ψ_c + ψ_p`, `ψ_c` exact, as rectangles or filaments, with the meshed coil the default and the split's cross-check (M-143 to M-151); on a machine the filament model reproduces `freegs4e`'s point-filament DIII-D below M-111's floor (M-154); `ψ_c` and `q_c` cached at the solver's own points (M-170). Open: a shipped MAST-U filament case (`TODO`) | `docs/conductors.rst`, `CLAUDE_FB.md` |
-| inverse solve | IV-0 to IV-6 done — coil currents are border unknowns, `[inverse]` runs through the driver and exits 4 on a best fit (M-250 to M-253) | `INVERSE-AND-RECONSTRUCTION-PLAN.md`, `CLAUDE_FB.md` |
+| element regions | ER-0 to ER-3 done — each element's material fractions, the material, circuit and permeability curve tables in the `.nc`, VTK cell data and the `node_material` grid mask, classified by the solver's own source predicate (M-267, M-270) | `docs/output.rst`, `CLAUDE_DRIVER.md` |
+| conductors out of the mesh | CS-0 to CS-C done — `[conductors] Model` takes the coils out of the mesh as `ψ = ψ_c + ψ_p`, `ψ_c` exact, as rectangles or filaments, with the meshed coil the default and the split's cross-check (M-143 to M-145, M-147 to M-150); on a machine the filament model reproduces `freegs4e`'s point-filament DIII-D below M-111's floor (M-154); `ψ_c` and `q_c` cached at the solver's own points. Open: a shipped MAST-U filament case (`TODO`) | `docs/conductors.rst`, `CLAUDE_FB.md` |
+| inverse solve | IV-0 to IV-6 done — coil currents are border unknowns, `[inverse]` runs through the driver and exits 4 on a best fit (M-250, M-252, M-253) | `INVERSE-AND-RECONSTRUCTION-PLAN.md`, `CLAUDE_FB.md` |
 
 Each stage ends at a **measured convergence rate**, not at "it runs".
 
@@ -175,31 +180,98 @@ From the project directory, `..`:
 
 ```sh
 git -C source submodule update --init --recursive     # extern/toml11
-cmake -S source -B builds/double
+cmake -S source -B builds/double -DMFEM_DIR=$PWD/../mfem/install-nocuda
 cmake --build builds/double -j6
 cmake --install builds/double                         # -> install/double
 cd builds/double && OMP_NUM_THREADS=4 ctest -j4
 ```
 
+**`builds/double` is CPU-only**, against `../../mfem/install-nocuda` (the CUDA
+install's options and commit, less `MFEM_USE_CUDA`/`CUDSS`, PIC, SUNDIALS from
+`../../sundials/install`). Its nine `*Device.cpp` files are host stubs, so its
+`debug` arms run the **host fallbacks under a Device**, and the device unit
+cases that assert a kernel ran skip loudly (`tests/unit/DeviceKernels.hpp`).
+**`builds/single` is the CUDA build**, `-DMFEM_DIR=$PWD/../mfem/install-single
+-DMEQ_PYTHON=OFF`: the one tree whose `debug` and `cuda` arms run MEQ's
+kernels. A change to a device route is checked in both.
+
 **`-j4` with `OMP_NUM_THREADS=4`** holds the product at the core count, since
 every solver test already threads its assembly → **[M-14](MEASUREMENTS.md#m-14)**.
 **`OMP_NUM_THREADS` is deliberately not pinned in `tests/CMakeLists.txt`**, so a
 plain `ctest` exercises threaded assembly as it ships. The reds are
-`PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands,
+`PlasmaEdgeConvergence`, deliberate while the staircase `Γ_{p,h}` stands
+(PE-0's `theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder`) and on the exact cut
+rule's `ψ*`, short of `j+2.5` at `j = 0`, with the plasma current
+prescribed as without it
+(`theCutRuleConvergesAtTheBestApproximationsRate`;
+→ **[M-434](MEASUREMENTS.md#m-434)**, **[M-441](MEASUREMENTS.md#m-441)**,
+EDGE-NEWTON-PLAN.md §0),
 `AnisotropicMirror`'s
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
-`TODO`, *Anisotropic pressure*), and `QDrivenConsistency`, deliberate while
-`g²` is a fixed-degree fit, whose delivered `q` misses its target by the fit's
-floor at every mesh (→ **[M-361](MEASUREMENTS.md#m-361)**, `TODO`, *The q-driven
-solve is inconsistent*); a single build adds `DriverAcceptance`, whose
+`TODO`, *Anisotropic pressure*), and `XPointBorder`'s
+`theXPointBorderClosesOnTheSaddle`, whose bootstrap history alternates odd and
+even, read as a tail order of 6.84 once the adaptive axis row lands its last
+step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
+solves that CRAWL*), and `CutBorderJacobian`'s
+`theDivertedMachineAtJZeroConvergesUnderRefinement` and
+`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`: the `j = 0` stage
+the first refines sits 0.002 to 0.004 below a fold of its branch, and the
+machine has three discrete equilibria at `j ≥ 1`, so the second's cold solve
+on a refined mesh ends at the relocation cap or on another of them
+(→ **[M-443](MEASUREMENTS.md#m-443)**, **[M-449](MEASUREMENTS.md#m-449)**,
+**[M-450](MEASUREMENTS.md#m-450)**, `TODO`, SECOND); and
+`theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit` and
+`theDivertedMachineAtJZeroSolvesOnTheCutRule`, with the first above, whose
+shared cold `j ≥ 1` solve from `ψ_b = 0` on the shipped mesh ends at the
+relocation cap under the X-point's patch cut from the located X-point, a
+path that as built already comes within 0.086 m of the 0.1 m cap: CE-5's
+branch control for a cold diverted solve is what fixes them
+(→ **[M-455](MEASUREMENTS.md#m-455)**), and in single the split's case is
+the only one of these four that runs, the other three in double only; a
+single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
-(→ **[M-312](MEASUREMENTS.md#m-312)**). Which of its other single cases fail
-moves by the take: `theRetryRungClosesAStalledFirstAttempt` (TCV shaped
-reaching another equilibrium at `MKL_NUM_THREADS=1`) in some, and
-`theDriverRefinesOverAnExteriorCoupling` and
-`theProfileScaleCrossesEachAdaptiveCycle` in others, on `cb96cf3` as well
-(`TODO`, the single-precision round). The anisotropic suites are qualified
+(→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
+`MirrorGeometry`, whose open-line tracer floors
+positions near 5e-6 relative in single even on the exact field, so the vacuum
+`k = 1` rates, the `V′` gap and both exact-field cases, symmetric and
+asymmetric, miss with no floor approved
+(→ **[M-444](MEASUREMENTS.md#m-444)**, `PYTHON-PLAN.md` PY-5, the user's decision).
+`SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
+it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
+the evaluation's own floor: the map's q is 1.5e-6 from double's.
+`QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
+over nine `gg′` draws, 45ε at worst, and `DriverAcceptance`'s
+`theDriverSolvesForTheToroidalField` reads 11ε to 21ε by the take; both pass
+at the user-approved single bound of 50ε (→ **[M-413](MEASUREMENTS.md#m-413)**). `QDrivenConsistency`'s limited box
+exits 2: its inner problem is two-valued, the axis a
+root of the discontinuous `q_h` and two elements' roots two equilibria
+(→ **[M-414](MEASUREMENTS.md#m-414)**). Located on the continuous pair
+(`GradShafranovSolver::setContinuousAxis()`) it closes, but that axis is not
+the default: the bordered Newton fails on it where the `q_h` root closes
+(→ **[M-416](MEASUREMENTS.md#m-416)**, **[M-417](MEASUREMENTS.md#m-417)**,
+`CLAUDE_HDGGS.md`, *The located axis on the continuous pair*). None of them is the
+Jacobian's: the shape derivative closes the free-edge loops and the card
+(→ **[M-407](MEASUREMENTS.md#m-407)**, **[M-408](MEASUREMENTS.md#m-408)**,
+`TODO`, *The q-driven solve in single precision*). **A single run repeats to the digit**: MFEM's batched
+face kernels sum `D` in a fixed order, and two runs print all 223 failure
+messages identically (→ **[M-426](MEASUREMENTS.md#m-426)**). So its other two
+single reds are defects, not draws: `theRetryRungClosesAStalledFirstAttempt`
+(`machine-d-tcv-shaped` exits 2) and `theProfileScaleCrossesEachAdaptiveCycle`
+(`scale-gauge-adaptive-doubled` exits 2) (`TODO`, the single-precision round). `DeviceParity`'s `q-driven` card arm
+converges in 5 outer iterations in each of six single runs under batched
+assembly (→ **[M-408](MEASUREMENTS.md#m-408)**);
+in double it repeats its outer
+count, cuDSS varying the bits run to run (→ **[M-403](MEASUREMENTS.md#m-403)**). A single
+build adds `ExtractionContinuity`'s
+continuity case too, at `max( 1e-11, 20ε )`: the family moves up to about
+1e-5 between neighbouring states in single, `ψ̃`'s round-off at the located
+axis carried into the family's label and divided by the innermost `Ψ_N`
+(→ **[M-371](MEASUREMENTS.md#m-371)**). MFEM's local refinement, on by
+default, takes the recovery and `Reconstruct()` to the trace's noise and
+leaves that label's noise where it was, so the case reads 6.1e-7 in one take
+and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
+**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its
@@ -228,9 +300,8 @@ tests/performance/newton-step-profile.sh build 5   # where a Newton step's time 
 
 **Periodically, and after anything touching threads, caches or pointers: the
 shipped examples under valgrind's memcheck**, through the driver as a user
-runs them — the suite runs harnesses, and the two defects this found first
-(an out-of-bounds read decided by allocation order, `c5a1ecd`; MFEM's
-unwritten inverse-transform point, `845fb36`) passed it for weeks. It wants
+runs them — the suite runs harnesses, and a defect decided by allocation
+order or by an unwritten MFEM output passes the suite and not memcheck. It wants
 an install with debug information, `install/valgrind`:
 
 ```sh
@@ -248,8 +319,10 @@ pops on any error or an exit code that differs from the native one.
 suppresses its own threading inside the OpenMP region (`CLAUDE_HDGGS.md`,
 *Threading, measured*).
 
-`MFEM_DIR` defaults to `../../mfem/install` from `source/` and reads the
-environment; the single build takes `-DMFEM_DIR=` its own install.
+`MFEM_DIR` defaults to `../../mfem/install` (the double CUDA install) from
+`source/` and reads the environment; `builds/double` and `builds/single` each
+take `-DMFEM_DIR=` their own install, as above. **Configure refuses an MFEM
+whose link line names two MKL threading layers**.
 
 ### Coverage and CI
 
@@ -267,9 +340,16 @@ gated on `MFEM_DEBUG`, which the install sets `NO`, and MEQ has no `assert()`
 
 **CI CANNOT BUILD THE SOLVER, AND THIS IS STRUCTURAL.** `meq-integration` is a
 local merge published nowhere, so `find_package(MFEM)` is not `REQUIRED` and CI
-builds the MFEM-free half: four unit suites, the `naming` tests and a 90% `gcovr` line
+builds the MFEM-free half: its unit suites, the `naming` tests and a 90% `gcovr` line
 gate. **A green CI badge is evidence about the configuration and profile layers
 and nothing else.** The `full` job is `if: false` until the branch is published.
+**Every local tree has MFEM, so nothing local compiles that half as CI does**:
+`MfemFreeIncludes` preprocesses each of its files with its own compile command
+and fails on the first MFEM header reached, naming the include chain. It cannot
+see a definition the half calls living in a file it does not build — `Digest`
+is split out of `ConductorStore` for that reason, since CI has no netcdf-cxx4
+either — so a change to the split is checked by configuring with
+`-DMFEM_DIR=/nonexistent` and `PKG_CONFIG_LIBDIR=/nonexistent` and building.
 
 **No coverage percentage is quoted, deliberately.** `gcovr` counts comment-heavy
 lines `gcov` does not (92.7% against 64% on one file, one run), so the gate's
@@ -313,10 +393,12 @@ the zero axis spread must not move.
 
 ## MFEM → `CLAUDE_MFEM.md`
 
-**MEQ links `../../mfem/install`**: MFEM 4.10.1 built from branch
-**`meq-integration`** in `../../mfem/mfem-src`, a local merge of eighteen branches
-that exists only to be built against — never pushed, re-created rather than
-merged into, tagged before each re-creation. `mfem/master` will not do.
+**MEQ links `../../mfem/install-nocuda` (`builds/double`) and
+`../../mfem/install-single` (`builds/single`)**: MFEM 4.10.1 built from branch
+**`meq-integration`** in `../../mfem/mfem-src`, a local merge of nineteen branches
+that exists only to be built against — never pushed, refreshed by merging the
+upstream tips (the upstream session merges into it too), tagged before a
+re-creation. `mfem/master` will not do.
 `CLAUDE_MFEM.md` has the options, the CUDA obstacles, the branch table, the
 recipe with its conflict resolutions, and the checks.
 
@@ -331,7 +413,7 @@ behind `MFEM_THREAD_SAFE` is otherwise a silent ODR violation.
 its `doc/` and nothing else — no branches, commits, checkouts or builds; another
 agent works there. Upstream does not track `*-FROM-*.md` in git, so a request
 appears as an untracked file by design, and an absent document means nothing.
-**The only test of "landed" is the symbol in `../../mfem/install/include`.** Do not
+**The only test of "landed" is the symbol in `../../mfem/install-nocuda/include` and `../../mfem/install-single/include`.** Do not
 file findings against unfinished work.
 
 ## Traps
@@ -352,11 +434,16 @@ The checklist; the measurement and the story of each is in the file named.
 **Build and provenance** (`CLAUDE_TRAPS.md`, `CLAUDE_MFEM.md`)
 
 * **`cmake --install` keeps source mtimes**, so MEQ looks up to date across an
-  MFEM layout change: `find ../../mfem/install/include -name '*.hpp' -exec touch {} +`.
+  MFEM layout change: `find ../../mfem/install-{nocuda,single}/include -name '*.hpp' -exec touch {} +`.
 * **A fresh configure re-searches cached results** (`BLAS_LIBRARIES`,
   `MKL_PARDISO_*`, MEQ's own copied link line): copy them from the reference
   cache and diff `MFEM_EXT_LIBS` token by token before comparing two installs.
 * **Never `cmake --build` while `ctest` runs** — the result mixes binaries.
+* **A test links `${MEQ_TEST_CORE}` and nothing else of MEQ's or MFEM's** —
+  `meq_core_tests`, one shared library carrying `src/meq` and all of MFEM. A
+  `meq_core` or `MFEM::MFEM` ahead of it is a second copy of MFEM's or meq's
+  globals in the process, a silent ODR violation; `SharedTestCore` checks with
+  `nm`.
 * **`meq --version` and the `.nc` carry commit, precision and backends**,
   written at build time by `cmake/GitCommit.cmake`; anything read by
   `execute_process()` is read once, at configure.
@@ -421,7 +508,7 @@ The checklist; the measurement and the story of each is in the file named.
 * **The suite's fixtures and bounds were measured at `τ = 1`**: no constant `τ`
   is best for both `ψ_h` and `q_h`, `τ = 0.3` breaks Newton across the
   non-linear suite, and from `τ = 10` `CriticalPointFinder` finds no zero of
-  `q_h`, so a user's `Tau = 10` loses the axis search (M-286). **A box support
+  `q_h`, so a user's `Tau = 10` loses the axis search. **A box support
   defaults to `τ = 3/max(R, 0.1 m)`, every other run to constant `τ = 1`**;
   beside a box a `Tau` with no `TauScaling` is refused, since it would be
   `τ₀` in m⁻¹ there and a constant in m⁻² elsewhere (M-294).
@@ -448,7 +535,7 @@ The checklist; the measurement and the story of each is in the file named.
   implementation of that constraint.
 * **A term added to an extrapolating evaluation must be defined wherever the
   extrapolation goes, or the evaluation must be able to refuse** — and which,
-  at a seam, is decided by parity (→ **[M-156](MEASUREMENTS.md#m-156)**).
+  at a seam, is decided by parity.
 
 **Shell tooling** (`CLAUDE_TRAPS.md`)
 
@@ -467,9 +554,8 @@ stands, and **100% green must mean there is no lurking defect.** So a defect
 gets a *failing* test naming it, whose message says what fixes it. The suite is
 expected to be red while a known defect stands.
 `thePostProcessedPotentialIsCorrectWhereTheJacobianVanishes` is the worked
-example: written to assert `ψ*` is a post-processing of `ψ_h` everywhere, red
-until MFEM fixed the reconstruction, then green on its own — which is what put
-the driver back on `ψ*`.
+example: it asserts `ψ*` is a post-processing of `ψ_h` everywhere, including
+where `∂F/∂ψ` vanishes, which is what the driver's use of `ψ*` rests on.
 
 **A wrong sign convention converges, at the right rate, to the wrong
 function.** Only a closed form catches it, which is why stage 3 is pinned to
@@ -493,11 +579,11 @@ on.**
 
 **WHEN A CASE GOES RED** (`CLAUDE_TRAPS.md`, *Reading a red test*):
 
-* **Suspect the fixture before the solver.** Twice a long-red case was a fixture
+* **Suspect the fixture before the solver.** A long-red case is often a fixture
   missing something production has (coils and a prescribed current; calling
   `setPlasmaSupport()` on the wrapper). **A one-key experiment separates two
-  hypotheses only if everything else is where you think it is** — it took a
-  `2 × 2` cross both times (→ **[M-134](MEASUREMENTS.md#m-134)**,
+  hypotheses only if everything else is where you think it is**; a `2 × 2`
+  cross is what separates them (→ **[M-134](MEASUREMENTS.md#m-134)**,
   **[M-82](MEASUREMENTS.md#m-82)**).
 * **Check it is not a coin toss.** `MKL_NUM_THREADS` is a numerically neutral
   perturbation; apply it to **both** binaries before calling a red a regression
@@ -520,7 +606,9 @@ src/meq/     the library: Run (one run of meq, which every front end
              mesh and fields: the restart and meq-convert's input),
              Materials (the element material table and
              its record, MFEM-free); CriticalPoints, FluxSurfaces, SurfaceAverage,
-             SurfaceFit, Zernike (the inversion); ConductorStore (psi_c on
+             SurfaceFit, Zernike (the inversion); MirrorGeometry (MFEM-free)
+             and MirrorExtraction (a box mirror's field lines, PY-5);
+             ConductorStore (psi_c on
              disk, MFEM-free, a CACHE at the solver's own points -- CS-C);
              DeviceBasis, AxisSearch, ResidentIterate (device routes);
              Crossings, StageChecksum (device instruments, not part of the
@@ -545,12 +633,12 @@ tests/       SourceTree.hpp (how a test names a source file), unit/ (Boost.Test)
              (pytest: PythonDriverParity, the module against meq), analytic/
              (closed forms), performance/ (timings, none a ctest:
              TraceSolverScaling, NpcThreadScaling, NewtonStepProfile,
-             InversionScaling).
+             InversionScaling, DeviceAudit).
 tools/       meqpaths.py (the layout, for every tool), plot_equilibrium.py (both NetCDF files; tools/README.md says which
              format goes with which reader), mesh/halfdisc.py (FB-6's gmsh
              geometry; --symmetric meshes z >= 0 and reflects it for
-             [solver] UpDownSymmetry, --symmetry-check asks it of any mesh,
-             M-127), and three independent-code benchmarks:
+             [solver] UpDownSymmetry, --symmetry-check asks it of any mesh),
+             and three independent-code benchmarks:
              freegs4e-benchmark/ (free boundary); desc-benchmark/ (DESC, fixed
              boundary, races examples/fixed-*.toml; profiles are labelled by
              toroidal flux, so each case is posed self-consistently UNTIMED
@@ -567,10 +655,18 @@ docs/        the Sphinx manual for Read the Docs; docs/manual/ is the older
 refs/        Refs.md is tracked; the PDFs are gitignored, fetch by doi.
 ```
 
-**SEVEN FILES IN `src/meq` ARE COMPILED BY A DEVICE COMPILER** —
+**NINE FILES IN `src/meq` ARE COMPILED BY A DEVICE COMPILER** —
 `*Device.cpp`, holding every `mfem::forall` in the tree, because `mfem::forall`
 `static_assert`s under `g++`. Without CUDA they are host stubs and the build is
 host-only and correct, which is what CI builds.
+
+**`src/meq` IS COMPILED ONCE, INTO TWO LIBRARIES** (`CMakeLists.txt`,
+`CLAUDE_TRAPS.md`, *Linking*). `meq_core`, static with `libmfem.a` behind it,
+is what `meq`, `meq-convert` and the Python module link and ship;
+`meq_core_tests`, shared, carries the same objects and all of `libmfem.a`, and
+is the one copy every test executable loads — which keeps a build tree with
+tests near 1 GB rather than 7. It needs MFEM built position independent;
+against an MFEM that is not, configure says so and each test carries its own.
 
 **`Profiles` and `Source` are MFEM-free on purpose** — plain `double`
 arguments — so they are unit-testable without the library; the
@@ -598,7 +694,7 @@ and is wrong") belongs in both.
 `meq_core`, `meq config.toml`. **External names keep their author's
 capitalisation** (`cuDSS`, with a `NOLINT` saying so). Enforced by
 `.clang-tidy`'s `readability-identifier-naming` through the `naming` ctests over
-every file in `src/meq` — except, on a CUDA build only, the seven device files,
+every file in `src/meq` — except, on a CUDA build only, the nine device files,
 because clang-tidy cannot read nvcc's flags; on a host build they are checked
 like everything else.
 
