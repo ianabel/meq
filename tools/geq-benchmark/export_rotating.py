@@ -9,11 +9,14 @@ MR-4b and MR-4d ctests read what this writes.
 
 IT IS NOT SHIPPED geq, FOR THREE REASONS MR-4 MEASURED:
 
-  1. SHIPPED geq IS BIASED BY ABOUT 1% OF THE PLASMA FLUX, and its own
-     self-convergence cannot see it: freegs4e/boundary.py's von Hagenow offset
-     is a fixed eps = 1e-2 m. So the reference uses the DIRECT `freeBoundary`
-     Green's-function integral, and the shipped route is solved once, at 257^2,
-     as the CONTROL that shows a comparison can resolve that bias.
+  1. THE OFFSET von Hagenow FORM IS BIASED BY ABOUT 1% OF THE PLASMA FLUX,
+     and its own self-convergence cannot see it: freegs4e/boundary.py's
+     `freeBoundaryHagenowOffset` displaces the observation points a fixed
+     eps = 1e-2 m outside the grid. So the reference uses the DIRECT
+     `freeBoundary` Green's-function integral, and the offset form is solved
+     once, at 257^2, as the CONTROL that shows a comparison can resolve that
+     bias. (freegs4e's `freeBoundaryHagenow` evaluates the single layer on the
+     boundary and carries no such bias, so it is not the control.)
   2. geq'S SHIPPED PROFILES STEP AT BOTH LABELS -- Gaussians peaked at
      psi_n = 0.5 -- and MEQ's support cannot take a source that is non-zero
      where the support is read off the solution. So every profile here is
@@ -59,7 +62,8 @@ N_s are its zero-potential densities, so the transfer needs the crossings of
 geq's solved state -- the finest direct one -- and these tables are an OUTPUT,
 written beside geq's answer rather than with the tracked problem.
 
-geq's ANSWER, psi_direct_<n>.dat, psi_hagenow_<n>.dat and solution.txt, goes to
+geq's ANSWER, psi_direct_<n>.dat, psi_hagenow_<n>.dat (the 1 cm-offset control;
+the name is the one MEQ's test reads) and solution.txt, goes to
 --out, default runs/geq-benchmark/reference/rotating/, the path the C++ tests
 read. THE PROBLEM, meta.txt, filaments.dat and the tables, goes to --tables,
 default the same directory, and is reported against the tracked
@@ -84,7 +88,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
-from freegs4e.boundary import freeBoundary, freeBoundaryHagenow
+from freegs4e.boundary import freeBoundary, freeBoundaryHagenowOffset
 from freegs4e.equilibrium import Equilibrium
 from freegs4e.gradshafranov import Greens
 from freegs4e.jtor import ProfilesCentrifugalMirror
@@ -372,7 +376,7 @@ def build(n, boundary, omega_peak, anisotropy=None):
     eq = Equilibrium(tokamak=machine, Rmin=R_MIN, Rmax=R_MAX, Zmin=-Z_EXTENT,
                      Zmax=Z_EXTENT, nx=n, ny=n,
                      boundary=freeBoundary if boundary == "direct"
-                     else freeBoundaryHagenow,
+                     else freeBoundaryHagenowOffset,
                      psi=np.zeros((n, n)), order=4)
     eq._find_critical = False
     machine_psi = eq.tokamak.calcPsiFromGreens(eq._pgreen)
@@ -745,7 +749,7 @@ def main(argv=None):
                          "converged midplane radius of the peak")
     ap.add_argument("--resolutions", default="129,257,513")
     ap.add_argument("--control", type=int, default=257,
-                    help="resolution of the shipped-Hagenow control; 0 skips it")
+                    help="resolution of the 1 cm-offset control (freeBoundaryHagenowOffset); 0 skips it")
     ap.add_argument("--rtol", type=float, default=2e-9)
     ap.add_argument("--maxits", type=int, default=400)
     ap.add_argument("--knots", type=int, default=None,
@@ -851,12 +855,12 @@ def main(argv=None):
             print(f"  successive {k} {e1:+.3e}, {e2:+.3e}: ratio {e1 / e2:.2f}")
     print(f"  max |plasma psi| {plasma_scale:.4e}, label span {span:.4e}")
 
-    # --- (c) the shipped-Hagenow bias ----------------------------------------
+    # --- (c) the offset form's bias ------------------------------------------
     if args.control:
         h = runs[("hagenow", args.control)]
         dref = runs[("direct", args.control)] if ("direct", args.control) in runs else ref
         d = h["psi65"] - dref["psi65"]
-        print(f"\n(c) shipped Hagenow minus direct at {args.control}^2:"
+        print(f"\n(c) offset Hagenow (eps = 1e-2 m) minus direct at {args.control}^2:"
               f" max|dpsi| {np.max(np.abs(d)):.3e}  dpsi_axis"
               f" {h['psi_axis'] - dref['psi_axis']:+.3e}  dpsi_bndry"
               f" {h['psi_bndry'] - dref['psi_bndry']:+.3e}")
@@ -979,7 +983,7 @@ def main(argv=None):
     if args.control:
         write_psi(os.path.join(out, f"psi_hagenow_{args.control}.dat"),
                   runs[("hagenow", args.control)],
-                  f"SHIPPED von Hagenow ( eps = 1e-2 m ), {args.control} x "
+                  f"von Hagenow OFFSET form ( eps = 1e-2 m ), {args.control} x "
                   f"{args.control} -- THE CONTROL, biased")
 
     machine, info = make_machine()
@@ -1026,7 +1030,7 @@ def main(argv=None):
             fh.write(f"hermite_error_{s} {v:.3e} {d:.3e}\n")
         fh.write(f"neutrality_at_R_ref {neutrality:.3e}\n")
         fh.write("picard atol 0 rtol {:.3e} maxits {}\n".format(args.rtol, args.maxits))
-        fh.write("boundary freeBoundary ( direct ); control freeBoundaryHagenow\n")
+        fh.write("boundary freeBoundary ( direct ); control freeBoundaryHagenowOffset ( eps = 1e-2 m )\n")
         fh.write("phi0 tightened_every_picard_step\n")
         fh.write("N_s held_as_prescribed_flux_functions\n")
         fh.write("grid R 0.05 0.63 z -1.5 1.5 common 65\n")
