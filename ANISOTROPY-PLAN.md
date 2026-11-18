@@ -225,9 +225,10 @@ so the linear path and the Newton path both take it.
 
 **Refusals.** `buildForms()` refuses `1 − Δ ≤ 0` at every vertex and every
 point of an order-`2k + 2` rule, serially, before any assembly; an exception
-cannot leave the threaded loops. It also refuses an anisotropy under a
-Device, and beside `setExtension()` or `setExteriorCoupling()` unless `Δ`
-vanishes on the boundary of the mesh (AN-3a).
+cannot leave the threaded loops. It also refuses every anisotropy under a
+Device, since none has a device route (`DEVICE-PLAN.md` §10, M-470), and
+beside `setExtension()` or `setExteriorCoupling()` unless `Δ` vanishes on the
+boundary of the mesh (AN-3a).
 
 **The audit of `q`'s consumers**, as built:
 
@@ -727,8 +728,11 @@ limit.
 
 ## Open
 
-* **`FullNL`'s cost, and whether `FullNL` runs under a Device.** Neither is
-  measured.
+* **`FullNL`'s cost.** Not measured. **Under a Device it runs only on the
+  host**: its element-local Newton is MFEM's host element loop and every
+  batched non-linear route declines it, so every anisotropy is refused there
+  until upstream's seams and MEQ's device `Δ` exist (`DEVICE-PLAN.md` §10,
+  → **[M-470](MEASUREMENTS.md#m-470)**).
 * **Whether geq's divergence form converges at `Δ > 0`.** If it does, AN-6b's
   firehose leg gets a reference after all.
 * **What a prescribed `Δ( ψ, z )` is physically.** Parallel force balance ties

@@ -21874,3 +21874,62 @@ derivative, 1e3 times `‖R₀‖`), and the steps alternate in sign and grow,
 patch held in the plasma also needs the polar rule to read a ray whose `Λ`
 is its own round-off as no level set: at the start of one stage a patch
 element the fill had always left out exhausted 4 GB on round-off signs.
+
+### M-470
+
+**NO ANISOTROPY HAS A DEVICE ROUTE, SO EVERY ONE IS REFUSED UNDER A DEVICE.
+LIFTED FOR A MEASUREMENT, THE SOLVE RUNS AND REPRODUCES THE HOST, BUT ITS
+ELEMENT-LOCAL WORK IS THE HOST ELEMENT LOOP AND EVERY BATCHED NON-LINEAR
+ROUTE DECLINES IT.** `AnisotropicConvergence`, worktree `aniso-device` off
+`d329b76`, `meq-integration` `6e1abc5d53`. The shipped `meq --device cuda`
+(`d1302af`, single) cannot pose an anisotropy: an `[anisotropy]` table is
+"not part of the MEQ schema", and no shipped test reads `MEQ_TEST_DEVICE`
+beside one. `AnisotropicConvergenceDevice_{debug,cuda}` see the refusal by
+name on all four kinds in single (CUDA) and `debug` in double (host).
+
+Lifted by a scratch environment gate, a probe on the box at `k = 2`, `n`
+cells a side, with the driver's device routes (`AssemblyMode`,
+`LocalFactorMode`, `TraceAssemblyMode` batched; cuDSS under CUDA). Route
+predicates after the solve, single, `cuda`, `n = 16`, against an isotropic
+control on the same mesh and source:
+
+| | isotropic | `Δ(x)` | `Δ(ψ)` | `Δ(Ψ)` | `Δ(B)` |
+|---|---|---|---|---|---|
+| Newton steps | 2 | linear | 3 | 3 | 4 |
+| PotNL, condensation cache | yes, yes | no, no | no, no | no, no | no, no |
+| non-linear residual, gradient batched | yes, yes | no, no | no, no | no, no | no, no |
+| flux mass weights on device | yes | **no** | no mass | no mass | no mass |
+| face weights, `C`, `Reconstruct()` batched | yes | yes | yes | yes | yes |
+
+The bordered `Δ(Ψ)` case crosses MEQ's funnels as its isotropic control does
+(8 and 6 downloads of the iterate in phase C), and the plain cases cross
+none: the counter does not see upstream's element loop. `nsys`, `n = 16`:
+isotropic 89 downloads, 2.44 MB, 385 kernels; `Δ(ψ)` 111, 3.37 MB, 542;
+`Δ(x)` 51, 1.17 MB, 269. A flat `perf` profile of `Δ(ψ)` at `n = 48` under
+`cuda`: 27.4% of samples in element-local host leaves
+(`MixedConductionNLFIntegrator::AssembleElementVector`/`Grad`,
+`AnisotropicFluxLaw`, `CalcShape`, `sgetrs_small`, `DenseMatrix`), 7.1% in
+`malloc`/`free`, 3.5% in the CUDA runtime and driver.
+
+Printed digits, `n = 8`, `ψ`, `q` and `ψ*` errors and Newton steps:
+
+| double | `cpu` | `cpu`, batched routes | `debug`, batched routes |
+|---|---|---|---|
+| `Δ(x)` | 3.573158069339e-04, 6.967258785497e-04, 6.570445172982e-06 | 3.573158069339e-04, 6.967258785503e-04, 6.570445173173e-06 | as batched |
+| `Δ(ψ)`, 4 steps | 6.646702372810e-04, 1.283557297415e-03, 1.246110816688e-05 | 6.646702372810e-04, 1.283557297416e-03, 1.246110816689e-05 | as batched |
+| `Δ(Ψ)`, 4 steps | 6.719364335941e-04, 1.309278881825e-03, 9.087209027256e-05 | 6.719364335941e-04, 1.309278881825e-03, 9.087209027260e-05 | `ψ*` 9.087209027255e-05 |
+| `Δ(B)`, 5 steps | 2.110688003174e-04, 3.998127916818e-04, 6.533940106250e-06 | 2.110688003174e-04, 3.998127916818e-04, 6.533940106295e-06 | **faults** |
+
+In single the `debug` arm reproduces the host's batched routes to every
+printed digit on `Δ(x)` and `Δ(ψ)`, and `Δ(Ψ)` to 4 to 6 digits; `cpu`
+against `cuda` at `n = 16` agrees to 1 to 4 digits of the errors (`Δ(x)`'s
+`q` 1.2815e-04 against 1.2854e-04, `ψ*` 1.277e-05 against 1.333e-05), no
+closer than `cpu` against the host's own batched routes (1.1402e-04,
+9.75e-06), so in single the routes' round-off and not the card sets that
+agreement. Newton counts agree on every arm.
+
+**`Δ(B)` faults under `debug`** in both formats, batched routes or not:
+`postProcess()` freezes the law at `darcyFlux.HostRead()`'s pointer, the
+batched `Reconstruct()` (taken under any Device) reads the block on the
+device, and `solvedFluxAt()`, called from `FrozenDualFluxCoefficient::Eval()`
+inside `HDGElementMassBatched()`, reads the protected page.
