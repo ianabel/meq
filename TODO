@@ -25,8 +25,9 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     and 0.053 (201 steps), on the X-point's patch as as built, and on 10701
     elements between 0.052 and 0.054. A has a root at 0.05 and the patch
     reaches it, every level converging, but the differences do not fall
-    (-3.76, -1.09, 0.04; as built red too). Off the fold A refines at
-    4.27, 4.23, 12.9 at 0.03 and 5.61, 5.22, 6.14 at 0.02 (M-454); B at
+    (-3.49, -1.06, 0.08; as built red too). Off the fold A refines at
+    5.51, 4.92, 4.38 at 0.02, and at 0.03 at 3.37, 0.10, 2.48 over three
+    levels, its fourth (172583) not converging (M-454, M-458, M-460); B at
     0.05, far from any fold, at 3.04, 3.11, 3.00 as built. The case also
     stops at its continuation's cold first stage (CE-5, below). DECISION:
     which state the requested mode is asserted on, the fold not having
@@ -96,28 +97,38 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     The Jacobian is the residual's derivative on every element of the
     patch, 1e-10 to 6e-7 against a difference; the patch's area error falls
     at k+1 against the exact cut (3.0 to 3.8 at k = 2, 4.1 to 4.8 at
-    k = 3), so the orders survive (M-453). A at 0.03 refines at 4.27, 4.23
-    and 12.9 in psi_ax, psi_bnd and the scale, and at 0.02 at 5.61, 5.22,
-    6.14, 43026 elements in 5 steps where the split alone stalls for 201
-    (M-454); the three j >= 1 roots stand, each converging warm in 3 to 5
-    steps (M-455). The bordered step moves the field along x_X's
+    k = 3), so the orders survive (M-453). A at 0.02 refines at 5.51, 4.92,
+    4.38 in psi_ax, psi_bnd and the scale, 43026 elements in 5 steps where
+    the split alone stalls for 201, and at 0.03 at 3.37, 0.10, 2.48 (M-454);
+    the three j >= 1 roots stand, each converging warm in 3 to 5 steps
+    (M-455, M-460). The bordered step moves the field along x_X's
     backsolved columns, as along every border's (M-457); without it the
     0.05 stage could not reach A's root. XP-3's dividing-line columns
     (xPointColumnWeight, off) go through the same step, so M-443's reading
     of them assembled wants re-taking before it decides that default.
-    THE 172583 TAIL AT 0.03 IS THE FILL (M-458). Its residual is the
-    X-point element's, which the fill's nodal test, a watershed at the
-    pinch, switches in and out of the plasma: a fixed jump of 1.6e-07
-    whenever a step moves the element's nodal values past a threshold, in
-    the field, psi_bnd, the scale or x_X. Held in the plasma (the anchored
-    patch given to the fill after it runs, not committed) the tail moves
-    to a neighbour, 88335, whose second derivative along the step is 1e3
-    times the residual, and 172583 stalls at 4.55e-10 with steps of growing
-    and alternating sign; and at 10701 and 43026 the fill had left the
-    X-point element, its core sector with it, out, so holding it moves the
-    answer and psi_bnd's order at 0.03 falls from 4.23 to 0.10 (0.02 keeps
-    5.51, 4.92, 4.38). DECISION: whether the anchored patch's membership is
-    its geometry's or the fill's; either way the 172583 tail stays open.
+    THE PATCH'S MEMBERSHIP: DECIDED 2026-11-17, ITS GEOMETRY. The anchored
+    patch is the plasma's by its cut, the fill neither walking it nor
+    sharing it out and the patch joining the fill's component whole where
+    the fill touches it (PlasmaComponent::fill() with a decided set). The
+    fill's nodal test had left the X-point element's core sector, or a
+    neighbour's, out of A's answer at every level, at 0.02 and 0.03 1e-05
+    to 4e-05 m^2 that does not fall with h, and its orders at 0.03 were two 3e-06
+    figures cancelling to 7% (M-460). The polar rule reads a half of a fan
+    triangle that is its own round-off at every sample as no level set, the
+    bound taken from the arithmetic (M-459).
+    THE 172583 TAIL AT 0.03 (M-458). OPEN, AND A DESIGN DECISION. Steps 3
+    to 7 are the X-point element's, its mismatch falling as t^2 (a true
+    second derivative); from step 8 Newton sits at 4.55e-10 on element
+    88335, the steps alternating in sign. The anchored cut takes each patch
+    element's quadratic part from its own polynomial, and there that
+    Hessian is 1 : 10 (88335) or 1 : 9 to 6 : 1 (the X-point element) where
+    the located X-point's H_q is a balanced saddle (0.289, -0.295); a full
+    step changes the sign of its smaller eigenvalue, and the element's
+    plasma goes from a sector to nothing (step 9) or to the whole element
+    (step 10). DECISION: what Lambda's quadratic part is on the patch: the
+    element's own, as now; the located X-point's H_q, which is q_h's, so the
+    source would read the flux block, a coupling with its own Jacobian
+    columns, its consistency on the patch not measured; or another.
     DECIDED 2026-11-17, THE COLD START: landed with no start rule; psi_bnd
     starts at zero (Run.cpp, tokamaks). Under the patch the shipped mesh's
     cold j >= 1 solve from psi_bnd = 0 ends at the relocation cap, as built
