@@ -863,6 +863,15 @@ Raised 2026-08-25.
   thinnest the flux model's cold Newton order, 1.4, between 1.49 exact and
   1.31 with dDelta/dpsi 10% out.
 
+  REFUSED UNDER A DEVICE (M-470, DEVICE-PLAN.md section 10). Every kind of
+  Delta: a position Delta's flux-mass weight is a host coefficient, and a
+  flux law is FullNL, whose element-local Newton is MFEM's host element loop.
+  The port waits on two upstream seams (mfem-hdg-dev's
+  HDG-FLUX-LAW-DEVICE-FROM-MEQ.md) and on Delta as device data, which waits
+  on the library having Delta models of its own (AN-6f). Under --device
+  debug the Delta( B ) law's solved-flux read in postProcess() faults on the
+  page the batched Reconstruct() protected; it goes with the port.
+
   The reference is pinned: refs/AlphaGK.pdf eq (6.18), and refs/Refs.md,
   "Anisotropic pressure", carries what it says and its two typos. It answers
   both questions this entry asked. The operator changes (the diffusion

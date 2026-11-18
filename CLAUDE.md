@@ -118,7 +118,9 @@ reach MFEM's memory manager (`meq::setupLoopMayThread()`). **Bit-identity with t
 requirement**: parity is checked on printed digits. The driver's device defaults
 are deliberate — cuDSS as the trace solver, `AssemblyMode = "batched"` (a test
 that wants the bit-exact host loops names `"serial"`), threaded assembly refused
-above one thread, `TraceSolver = "cudss"` refused without a Device.
+above one thread, `TraceSolver = "cudss"` refused without a Device. **Every
+anisotropy (`setAnisotropy()`) is refused under a Device**, having no device
+route (→ **[M-470](MEASUREMENTS.md#m-470)**, `DEVICE-PLAN.md` §10).
 **Single precision** builds and runs at parity with double, qualified per
 problem. `CLAUDE_DEVICE.md` is the record. **This machine's GPU is for
 correctness, not timing** — consumer FP64 is 1/32 to 1/64 of FP32.

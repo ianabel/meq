@@ -71,6 +71,8 @@ software and part bandwidth.
   software's gain from the card's.
 * **The hardware's**: whether FP32 pays on a resident solve (§7.6), and
   upstream's crossover on MEQ's triangles (§6). The kit has no single arm.
+* **The anisotropy on the device** (§10): refused under any Device, and
+  blocked on two upstream seams before MEQ's half can start.
 * **`TauFollowsReaction` on the device** (§8) and **the accuracy pieces still on
   the host** (§9).
 
@@ -813,3 +815,67 @@ under a Device as follows** (their cost under `--device cuda` as host code is
 double on a build without device kernels; `cuda` within the existing single
 bounds; and a case asserting the kernel ran, skipped loudly where
 `deviceKernelsBuilt()` is false.
+
+## 10. The anisotropy
+
+**`setAnisotropy()` is refused under any Device**, every kind of `Δ`, by
+`buildForms()`, and `AnisotropicConvergence`'s `debug` and `cuda` arms assert
+the refusal by name → [M-470](MEASUREMENTS.md#m-470). Nothing else reaches
+it under a Device: the driver has no anisotropy keys (AN-6f), so `meq
+--device cuda` cannot pose one. Accepted, each kind would solve with a
+per-point host loop inside the solve, which the refusal exists to prevent:
+
+* **A `Δ` of position** (AN-1, AN-3a's bump) keeps the flux mass linear, but
+  its weight `R/(1 − Δ)` is a `ProductCoefficient` with a host
+  `FunctionCoefficient` in it, and `HDGCoefficientOnDevice()` takes only a
+  constant or a `GridFunctionCoefficient`. So `HDGElementMassBatched()`
+  weighs every point on the host, once per assembly
+  (`fluxMassWeightsOnDevice()` reads NO), and the condensation cache and the
+  caller-integrand routes are not taken.
+* **A `Δ` that reads `ψ`, `Ψ` or `B`, or any `Δ` beside a conductor field**,
+  is a flux law, `mfem::MixedConductionNLFIntegrator` over
+  `AnisotropicFluxLaw`. Beside the source's non-linear potential mass that is
+  `LocalOpType::FullNL`, whose element-local Newton is MFEM's host element
+  loop: a `LocalNLOperator`, a `NewtonSolver` and a dense LU per element per
+  residual and gradient, the law a host virtual called at every point. Every
+  caller-integrand and condensation route declines, and the batched
+  `Reconstruct()` evaluates the frozen law per point on the host.
+
+**What it needs, upstream** (`../../mfem-hdg-dev/doc/HDG-FLUX-LAW-DEVICE-FROM-MEQ.md`):
+
+1. a pointwise flux-mass weight the batched element mass reads on the device
+   (a `QuadratureFunctionCoefficient` on the integrator's rule);
+2. `FullNL` with the flux law as a caller device callable in
+   `NonlinearResidualBatched()`'s Prepare/Finish shape, and the element-local
+   Newton batched across elements;
+3. the reconstruction's frozen law through the same seam.
+
+**What it needs, MEQ's half**, once those land:
+
+* **`Δ` as device data.** Every `meq::Anisotropy` is a caller's virtual and
+  the library ships no model of its own (AN-6f has not built the driver's), so
+  there is nothing yet to give a POD form as `meq::SourceView` gives the
+  source. Until there is, the point route is the interim: the points from a
+  kernel, `Δ` on the host, the table uploaded (§9's `PsiIntegrand` pattern).
+* `AnisotropicFluxLaw::evaluate()`'s arithmetic as device code, with `ψ_c` at
+  the law's points (`buildAnisotropicConductorTable()`, built once per mesh)
+  uploaded, and `fieldDelta()` callable on the device.
+* **The `Δ(B)` law's solved-flux read.** `postProcess()` freezes the law at
+  `darcyFlux.HostRead()`'s pointer, and the batched `Reconstruct()` then reads
+  that block on the device, so under `--device debug` `solvedFluxAt()` faults
+  on the protected page (M-470). It wants a host copy of the block taken
+  before the reconstruction, not a pointer into it.
+* `checkAnisotropyIsElliptic()`, `checkFieldAnisotropyHasARoot()` and
+  `checkAnisotropyVanishesOnTheBoundary()` are serial host loops over every
+  element's points, before the solve and on its answer; and
+  `setStabilisationFollowsAnisotropy()`'s `τ(1 − Δ)` describes no rule, so its
+  face weights are a host loop too.
+
+**Acceptance.** `AnisotropicConvergence`'s device arms turn from the refusal
+to parity on the four kinds: `cpu` against `debug` to the printed digit in
+double on a host build, `cpu` against `cuda` within the single bounds, the
+route predicates asserted taken, and `AnisotropicMirror`'s bump and `Δ(Ψ)`
+under `cuda`. With the refusal lifted for a measurement, the `debug` arm in
+single already reproduces the host's batched routes to every printed digit
+on the position and `Δ(ψ)` kinds (M-470).
+

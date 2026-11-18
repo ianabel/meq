@@ -32,6 +32,14 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   state-dependent `τ` puts the face constraint on MFEM's live non-linear slot,
   which every batched and device face route declines, so the solve would run
   on one host core. `DEVICE-PLAN.md` §8 has the port and its upstream request.
+* **`setAnisotropy()` is refused under any Device**, every kind of `Δ`
+  (→ **[M-470](MEASUREMENTS.md#m-470)**). A `Δ` of position puts a host
+  coefficient in the flux mass's weight, which upstream's batched element mass
+  weighs per point on the host; a `Δ` that reads `ψ`, `Ψ` or `B` is a flux law
+  on `LocalOpType::FullNL`, whose element-local Newton is MFEM's host element
+  loop. The driver has no anisotropy keys, so only the library reaches it;
+  `AnisotropicConvergence`'s `debug` and `cuda` arms assert the refusal.
+  `DEVICE-PLAN.md` §10 has the port, blocked on two upstream seams.
 * **Residency is built and gated on the data.** The iterate's readers, the axis
   search and the bordered columns have device routes that open by themselves
   once their input is device-valid. Over a `machine-f-diiid` run the bus carries
@@ -731,6 +739,8 @@ rather than line number, because line numbers go stale by hundreds of lines.
 | **`mfem::HDGDiffusionIntegrator`** | potential mass, interior **and** boundary faces — `buildForms()` | **none** |
 | **`meq::SourceIntegrator`** | potential mass NON-LINEAR form, domain — `buildForms()` | **none, and it is the one MEQ owns** |
 | **`mfem::HDGExtensionIntegrator`** | flux mass, boundary faces, curved and free-boundary only — `buildForms()` | **needs no kernel of its own**: `AssembleFluxMassBdrMatricesBatched()` batches the scatter and only checks the element block's size. Agrees to **8.65e-15** → **[M-185](MEASUREMENTS.md#m-185)** |
+| `mfem::VectorMassIntegrator( R/(1 − Δ) )`, a `ProductCoefficient` | flux mass, domain, under a `Δ` of position — `buildForms()` | **weights on the host**: `HDGCoefficientOnDevice()` takes no product, so `HDGElementMassBatched()` evaluates it per point. Refused under a Device (M-470) |
+| **`mfem::MixedConductionNLFIntegrator( AnisotropicFluxLaw )`** | block non-linear form, under a `Δ` that reads `ψ`, `Ψ` or `B` or beside a conductor field — `buildForms()` | **none**: `FullNL`'s element-local Newton is the host element loop, and `HDGMixedConductionResidualCanBatch()` refuses any law but `LinearDiffusionFlux`. Refused under a Device (M-470) |
 | `mfem::DomainLFIntegrator`, `mfem::VectorBoundaryFluxLFIntegrator` | the two right-hand sides, in the `assemble*Rhs()` helpers | none, and it does not matter: once per mesh |
 
 **The hybridized path never reaches a PA entry point, and PA is not the route.**
