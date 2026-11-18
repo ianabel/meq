@@ -1139,6 +1139,33 @@ namespace meq
 	};
 
 	/**
+	 * ELEMENTS STRADDLING A BOX'S THROAT THAT THE PLASMA REACHES, refused
+	 * (EDGE-NEWTON-PLAN.md section 1.9, the user's second assumption): the
+	 * cut rule reads the plane |z| = z_edge by element membership, so where
+	 * the plasma meets it the mesh must carry it as faces. Refinement does not
+	 * put a plane on faces, so this is a configuration's error, not the
+	 * adaptive loop's: thrown by the bordered solve at the first residual that
+	 * meets one, at every step and trial, naming the elements.
+	 */
+	class ThroatStraddledError : public std::invalid_argument
+	{
+		public:
+			ThroatStraddledError( std::string const &message, std::vector< int > elementsIn )
+				: std::invalid_argument( message ), elementList( std::move( elementsIn ) )
+			{
+			}
+
+			/// The mesh elements straddling the throat, ascending.
+			std::vector< int > const &elements() const
+			{
+				return elementList;
+			}
+
+		private:
+			std::vector< int > elementList;
+	};
+
+	/**
 	 * EDGE-NEWTON-PLAN.md SECTION 1.6's SPLIT OF THE X-POINT ELEMENT. Near a
 	 * tracked saddle { Psi > 0 } is two opposite sectors, the core and the
 	 * private flux region, and the element holding x_X holds both; the plasma
@@ -3910,6 +3937,11 @@ namespace meq
 			 * under a Device. TODO(CE-6): K1.
 			 */
 			std::vector< int > doublyCutElements( mfem::Vector const &state ) const;
+
+			/// The elements straddling a box's throat that the plasma reaches
+			/// at @a state, refused as ThroatStraddledError. Empty off a box or
+			/// with the cut rule off. Host loop, as doublyCutElements().
+			std::vector< int > straddledThroatElements( mfem::Vector const &state ) const;
 
 			/// The last bordered solve's residual evaluations that met a doubly
 			/// cut element, and every element met, ascending: the measurement of

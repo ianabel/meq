@@ -979,6 +979,10 @@ namespace
 				map.Transform( mfem::Geometries.GetCenter( mesh->GetElementBaseGeometry( e ) ), centre );
 				axialMembership[ static_cast< std::size_t >( e ) ] = std::abs( centre( 1 ) ) <= edge ? 1 : -1;
 			}
+			// An element straddling the plane is 0: refused wherever the
+			// plasma reaches it (certifyBox()).
+			for ( int e : throatStraddlers( *mesh, edge, throatAlignmentTolerance( cutEdge ? *cutEdge : CutPlasmaEdge{} ) ) )
+				axialMembership[ static_cast< std::size_t >( e ) ] = 0;
 		}
 	}
 
@@ -1226,8 +1230,10 @@ namespace
 			}
 			return certified;
 		};
-		if ( element >= 0 && static_cast< std::size_t >( element ) < axialMembership.size()
-		     && axialMembership[ static_cast< std::size_t >( element ) ] < 0 )
+		signed char const membership
+			= element >= 0 && static_cast< std::size_t >( element ) < axialMembership.size()
+			  ? axialMembership[ static_cast< std::size_t >( element ) ] : 1;
+		if ( membership < 0 )
 			return clear( CutClass::Outside );
 
 		double const boundary = normalised->supportBoundary();
@@ -1256,6 +1262,16 @@ namespace
 		CutClass const innerClass = table.rule->classify( innerCoefficients.data() );
 		if ( innerClass == CutClass::Outside )
 			return clear( CutClass::Outside );
+		// AN ELEMENT STRADDLING THE THROAT THAT THE PLASMA REACHES is
+		// refused as a doubly cut one is: the plane would cut it, and the
+		// throat is read by membership. Outside the plasma it is Outside above,
+		// and both sides of the plane read F_out there.
+		if ( membership == 0 )
+		{
+			if ( doublyCut )
+				*doublyCut = true;
+			return clear( CutClass::Inside );
+		}
 		if ( outer == CutClass::Inside && innerClass == CutClass::Inside )
 			return clear( CutClass::Inside );
 		if ( outer == CutClass::Cut && innerClass == CutClass::Cut )
@@ -4452,48 +4468,73 @@ namespace
 		return linearisationChoiceValue;
 	}
 
+	namespace
+	{
+		/// The rejected elements of @a state, split: [ 0 ] doubly cut, [ 1 ]
+		/// straddling the throat where the plasma reaches.
+		std::array< std::vector< int >, 2 > rejectedElements( SourceIntegrator const &integrator,
+		                                                      mfem::FiniteElementSpace const &space,
+		                                                      mfem::Vector const &state, int potentialStart )
+		{
+			std::array< std::vector< int >, 2 > out;
+			if ( !integrator.cutRuleApplies() || !integrator.boxSupport() )
+				return out;
+			int const elements = space.GetNE();
+			std::vector< char > flags( static_cast< std::size_t >( elements ), 0 );
+			std::exception_ptr failure;
+			MEQ_OMP_ELEMENT_LOOP
+			for ( int e = 0; e < elements; ++e )
+			{
+				try
+				{
+					mfem::Array< int > dofs;
+					space.GetElementVDofs( e, dofs );
+					mfem::Vector elfun( dofs.Size() );
+					for ( int i = 0; i < dofs.Size(); ++i )
+						elfun( i ) = state( potentialStart + dofs[ i ] );
+					bool rejected = false;
+					integrator.classifyElement( *space.GetFE( e ), elfun, e, &rejected );
+					flags[ static_cast< std::size_t >( e ) ] = rejected ? 1 : 0;
+				}
+				catch ( ... )
+				{
+					MEQ_OMP( critical( meqDoublyCutLoop ) )
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+			std::vector< signed char > const &membership = integrator.throatMembership();
+			for ( int e = 0; e < elements; ++e )
+				if ( flags[ static_cast< std::size_t >( e ) ] )
+				{
+					bool const straddles = static_cast< std::size_t >( e ) < membership.size()
+					                       && membership[ static_cast< std::size_t >( e ) ] == 0;
+					out[ straddles ? 1 : 0 ].push_back( e );
+				}
+			return out;
+		}
+	}
+
 	std::vector< int > GradShafranovSolver::doublyCutElements( mfem::Vector const &state ) const
 	{
-		std::vector< int > doubly;
-		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() || !sourceIntegrator->boxSupport()
-		     || potentialFes == nullptr )
-			return doubly;
+		if ( sourceIntegrator == nullptr || potentialFes == nullptr )
+			return {};
 		// TODO(CE-6): K1, the classification kernel; the cut path is refused
 		// under a Device until it lands, so this host loop is never one.
 		countedHostRead( state, __LINE__ );
-		int const elements = potentialFes->GetNE();
-		int const potentialStart = blockOffsets[ 1 ];
-		std::vector< char > flags( static_cast< std::size_t >( elements ), 0 );
-		std::exception_ptr failure;
-		MEQ_OMP_ELEMENT_LOOP
-		for ( int e = 0; e < elements; ++e )
-		{
-			try
-			{
-				mfem::Array< int > dofs;
-				potentialFes->GetElementVDofs( e, dofs );
-				mfem::Vector elfun( dofs.Size() );
-				for ( int i = 0; i < dofs.Size(); ++i )
-					elfun( i ) = state( potentialStart + dofs[ i ] );
-				bool doublyCut = false;
-				sourceIntegrator->classifyElement( *potentialFes->GetFE( e ), elfun, e, &doublyCut );
-				flags[ static_cast< std::size_t >( e ) ] = doublyCut ? 1 : 0;
-			}
-			catch ( ... )
-			{
-				MEQ_OMP( critical( meqDoublyCutLoop ) )
-				{
-					if ( !failure )
-						failure = std::current_exception();
-				}
-			}
-		}
-		if ( failure )
-			std::rethrow_exception( failure );
-		for ( int e = 0; e < elements; ++e )
-			if ( flags[ static_cast< std::size_t >( e ) ] )
-				doubly.push_back( e );
-		return doubly;
+		return rejectedElements( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] )[ 0 ];
+	}
+
+	std::vector< int > GradShafranovSolver::straddledThroatElements( mfem::Vector const &state ) const
+	{
+		if ( sourceIntegrator == nullptr || potentialFes == nullptr )
+			return {};
+		countedHostRead( state, __LINE__ );
+		return rejectedElements( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] )[ 1 ];
 	}
 
 	int GradShafranovSolver::doublyCutEvaluations() const
@@ -4574,30 +4615,14 @@ namespace
 					"meq::GradShafranovSolver::setCutPlasmaEdge: this source does not admit "
 					"the cut rule (NormalisedSource::admitsCutEdge())" );
 			/*
-			 * BESIDE A BOX, THE THROAT'S PLANE IS MESH-ALIGNED (EDGE-NEWTON-PLAN.md
-			 * section 1.9, the user's second assumption): the cut rule reads an
-			 * element's place against |z| = z_edge by membership, so a mesh
-			 * with an element straddling the plane is refused, naming it.
+			 * BESIDE A BOX, THE THROAT'S PLANE IS MESH-ALIGNED WHERE THE PLASMA
+			 * MEETS IT (EDGE-NEWTON-PLAN.md section 1.9, the user's second
+			 * assumption): the cut rule reads an element's place against
+			 * |z| = z_edge by membership, so an element straddling the plane
+			 * is refused, by name, at the first residual whose plasma reaches
+			 * it (certifyBox(), ThroatStraddledError). Beyond the plasma's
+			 * reach a straddling element is Outside either way.
 			 */
-			if ( source->plasmaSupportShape() == PlasmaSupportShape::Box && potentialFes )
-			{
-				std::vector< int > const straddling
-					= throatStraddlers( *potentialFes->GetMesh(), source->plasmaSupportAxialEdge(),
-					                    throatAlignmentTolerance( cutPlasmaEdgeChoice ) );
-				if ( !straddling.empty() )
-				{
-					std::string named;
-					for ( std::size_t i = 0; i < straddling.size() && i < 8; ++i )
-						named += ( i ? ", " : "" ) + std::to_string( straddling[ i ] );
-					throw std::invalid_argument(
-						"meq::GradShafranovSolver::setCutPlasmaEdge: the box's throat |z| = "
-						+ std::to_string( source->plasmaSupportAxialEdge() ) + " is not mesh-aligned: "
-						+ std::to_string( straddling.size() ) + " element(s) straddle it (" + named
-						+ ( straddling.size() > 8 ? ", ..." : "" ) + "). The cut rule beside a box reads the "
-						"throat by element membership; mesh the plane as faces ([mesh.generate] AlignPlasma, "
-						"EDGE-NEWTON-PLAN.md section 1.9)" );
-				}
-			}
 		}
 		if ( potentialFes )
 			for ( int e = 0; e < potentialFes->GetNE(); ++e )
@@ -18352,9 +18377,26 @@ namespace
 			 * search below rethrows it unless CutPlasmaEdge::doublyCutStops is
 			 * off, when it rejects the trial as a step that broke the topology.
 			 */
-			if ( cutPlasmaEdgeChoice.enabled )
+			if ( cutPlasmaEdgeChoice.enabled && sourceIntegrator != nullptr )
 			{
-				std::vector< int > const doubly = doublyCutElements( state );
+				countedHostRead( state, __LINE__ );
+				std::array< std::vector< int >, 2 > const rejected
+					= rejectedElements( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] );
+				std::vector< int > const &doubly = rejected[ 0 ];
+				std::vector< int > const &straddling = rejected[ 1 ];
+				if ( !straddling.empty() )
+				{
+					std::string named;
+					for ( std::size_t i = 0; i < straddling.size() && i < 8; ++i )
+						named += ( i ? ", " : "" ) + std::to_string( straddling[ i ] );
+					throw ThroatStraddledError(
+						"meq::GradShafranovSolver::solve: the box's throat |z| = "
+						+ std::to_string( normalisedSource ? normalisedSource->plasmaSupportAxialEdge() : 0.0 )
+						+ " is not mesh-aligned where the plasma meets it: " + std::to_string( straddling.size() )
+						+ " element(s) straddle it (" + named + ( straddling.size() > 8 ? ", ..." : "" )
+						+ "). The cut rule beside a box reads the throat by element membership; mesh the plane "
+						"as faces ([mesh.generate] AlignPlasma, EDGE-NEWTON-PLAN.md section 1.9)", straddling );
+				}
 				if ( !doubly.empty() )
 				{
 					++doublyCutEvaluationCount;
@@ -23723,6 +23765,10 @@ namespace
 					// doublyCutStops).
 					if ( cutPlasmaEdgeChoice.doublyCutStops
 					     && dynamic_cast< DoublyCutElementsError const * >( &broke ) != nullptr )
+						throw;
+					// A throat the plasma meets off the mesh's faces is the
+					// configuration's, at every trial.
+					if ( dynamic_cast< ThroatStraddledError const * >( &broke ) != nullptr )
 						throw;
 					// A normalisation the source will not accept -- psi_ax through
 					// zero, most often -- is a step that left the branch. Reject

@@ -962,20 +962,13 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 		solver.setSource( source );
 		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
 	}
-	// A box support is taken where its throat is mesh-aligned, and refused
-	// where an element straddles it (CE-8, EDGE-NEWTON-PLAN.md section 1.9;
-	// MirrorBoxCutRule): this mesh's lines are z = -0.5, 0 and 0.5.
+	// A box support is taken: its two labels and its throat are CE-8's
+	// (EDGE-NEWTON-PLAN.md section 1.9; MirrorBoxCutRule), the throat
+	// checked where the plasma meets it, at the solve.
 	{
 		meq::GradShafranovSolver solver( mesh, 1 );
 		auto const source = makeSource( 0 );
 		source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, 0.4 );
-		solver.setSource( *source );
-		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::invalid_argument );
-	}
-	{
-		meq::GradShafranovSolver solver( mesh, 1 );
-		auto const source = makeSource( 0 );
-		source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, 0.5 );
 		solver.setSource( *source );
 		BOOST_CHECK_NO_THROW( solver.setCutPlasmaEdge( true ) );
 	}
