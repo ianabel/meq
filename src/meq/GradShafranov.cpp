@@ -1050,8 +1050,10 @@ namespace
 			 */
 			thread_local CutQuadrature< mfem::real_t > split;
 			thread_local mfem::Vector anchoredField;
+			thread_local mfem::Vector anchoredNoise;
 			bool anchored = false;
-			mfem::Vector const &geometry = geometryField( el, element, field, anchoredField, nullptr, anchored );
+			mfem::Vector const &geometry = geometryField( el, element, field, anchoredField, nullptr, anchored,
+			                                              &anchoredNoise );
 			CutQuadrature< mfem::real_t > &out = rule ? *rule : split;
 			if ( anchored )
 			{
@@ -1061,7 +1063,7 @@ namespace
 					polar = std::make_shared< CutRule< mfem::real_t > const >(
 						2*el.GetOrder() - 2,
 						polarCutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, el.GetOrder(), extraOrder ) );
-				return certifyPolar( el, geometry, *polar, sign, boundary, *entry, out );
+				return certifyPolar( el, geometry, anchoredNoise, *polar, sign, boundary, *entry, out );
 			}
 			return certifySplit( el, geometry, *table->rule, sign, boundary, *entry, out );
 		}
@@ -1398,7 +1400,21 @@ namespace
 		return CutClass::Cut;
 	}
 
+	namespace
+	{
+		/// gamma_m = m u/( 1 - m u ), u real_t's unit round-off: the bound on
+		/// a computed sum of m terms' error relative to the sum of their
+		/// magnitudes (Higham, Accuracy and Stability of Numerical
+		/// Algorithms, section 3.1), real_t's because MFEM's own sums run in it.
+		double roundOffGamma( int terms )
+		{
+			double const unit = 0.5*static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+			return terms*unit/( 1.0 - terms*unit );
+		}
+	}
+
 	CutClass SourceIntegrator::certifyPolar( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+	                                         mfem::Vector const &noise,
 	                                         CutRule< mfem::real_t > const &polarRule, double sign, double boundary,
 	                                         XPointSplit::PatchElement const &line,
 	                                         CutQuadrature< mfem::real_t > &rule ) const
@@ -1462,10 +1478,37 @@ namespace
 		int const degree = el.GetOrder();
 		mfem::Vector shape( dof );
 		mfem::IntegrationPoint ip;
+		/*
+		 * T AT A POINT, AND A BOUND ON ITS ROUND-OFF. elfun is Lambda's
+		 * coefficients, psi_bnd plus the element polynomial's remainder past
+		 * its first-order Taylor part at x_X, so T = sum phi_i g_i - psi_bnd
+		 * cancels psi_bnd and reads that remainder: first order in the unit
+		 * round-off its error is the sum's, gamma_( n+1 ) of its terms'
+		 * magnitudes, each coefficient's own (anchorPatch()'s noise) carried
+		 * by |phi_i|, and the shapes' own error through psi_bnd, which is
+		 * psi_bnd times their partition of unity's defect, computed. What is
+		 * left is second order: the shapes' error times the remainder, and
+		 * the sample point's rounding times T's gradient.
+		 */
+		double bound = 0.0;
 		auto level = [ & ]( double x, double y )
 		{
 			ip.Set2( x, y );
 			el.CalcShape( ip, shape );
+			double terms = std::abs( boundary );
+			double carried = 0.0;
+			double unity = -1.0;
+			double magnitude = 0.0;
+			for ( int i = 0; i < dof; ++i )
+			{
+				double const phi = static_cast< double >( shape( i ) );
+				terms += std::abs( phi*elfun( i ) );
+				carried += std::abs( phi )*noise( i );
+				unity += phi;
+				magnitude += std::abs( phi );
+			}
+			bound = roundOffGamma( dof + 1 )*terms + carried
+			        + std::abs( boundary )*( std::abs( unity ) + roundOffGamma( dof )*magnitude );
 			return sign*( ( shape*elfun ) - boundary );
 		};
 		// The ray's power form from k+1 Chebyshev samples t_i on [ -1, 1 ],
@@ -1487,15 +1530,20 @@ namespace
 		}
 		Eigen::PartialPivLU< Eigen::MatrixXd > const fit( vandermonde );
 		Eigen::VectorXd samples( degree + 1 );
+		// Whether the last ray's samples were all within their round-off.
+		bool rayRoundOff = false;
 		auto polar = [ & ]( Vertex const &a, Vertex const &b, double u, double v )
 		{
 			double const dx = ( 1.0 - v )*( a[ 0 ] - centre[ 0 ] ) + v*( b[ 0 ] - centre[ 0 ] );
 			double const dy = ( 1.0 - v )*( a[ 1 ] - centre[ 1 ] ) + v*( b[ 1 ] - centre[ 1 ] );
+			bool roundOff = true;
 			for ( int i = 0; i <= degree; ++i )
 			{
 				double const t = node( i );
 				samples( i ) = level( centre[ 0 ] + t*dx, centre[ 1 ] + t*dy );
+				roundOff = roundOff && std::abs( samples( i ) ) <= bound;
 			}
+			rayRoundOff = roundOff;
 			Eigen::VectorXd const power = fit.solve( samples );
 			double value = 0.0;
 			for ( int m = degree; m >= 2; --m )
@@ -1612,6 +1660,7 @@ namespace
 			};
 			for ( Half const &half : halves )
 			{
+				bool halfRoundOff = true;
 				for ( int q = 0; q < count; ++q )
 				{
 					mfem::real_t la = 0;
@@ -1620,7 +1669,21 @@ namespace
 					double const u = half.h00*la + half.h01*lb;
 					double const v = half.h10*la + half.h11*lb;
 					values[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( polar( a, b, u, v ) );
+					halfRoundOff = halfRoundOff && rayRoundOff;
 				}
+				/*
+				 * A HALF WHOSE EVERY RAY IS ITS OWN ROUND-OFF HAS NO P TO READ:
+				 * zero, no level set there, and not the round-off's signs, which
+				 * the rule refines to its depth cap (M-458; an affine state cuts
+				 * every element of the patch on them). The whole half and not
+				 * ray by ray: P read as exactly zero along one ray among
+				 * others is a zero line through the half's interpolant, a
+				 * double zero where the rest is one-signed, which the rule
+				 * follows to the depth cap in its turn (M-459). What a zeroed
+				 * half mislays is where |T| is below its round-off.
+				 */
+				if ( halfRoundOff )
+					std::fill( values.begin(), values.begin() + count, mfem::real_t( 0 ) );
 				polarRule.bernsteinFromLattice( values.data(), coefficients.data() );
 				CutQuadrature< mfem::real_t > leaf;
 				CutClass const certified = polarRule.classify( coefficients.data() );
@@ -1706,7 +1769,7 @@ namespace
 	}
 
 	bool SourceIntegrator::anchorPatch( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
-	                                    mfem::Vector &geometry, PatchAnchor *anchor ) const
+	                                    mfem::Vector &geometry, PatchAnchor *anchor, mfem::Vector *noise ) const
 	{
 		/*
 		 * THE CUT FROM THE LOCATED X-POINT (CutPlasmaEdge::xPointAnchor):
@@ -1760,6 +1823,81 @@ namespace
 			mfem::IntegrationPoint const &node = nodes.IntPoint( i );
 			geometry( i ) = static_cast< mfem::real_t >(
 				field( i ) - ( value - boundary + gx*( node.x - entry->x ) + gy*( node.y - entry->y ) ) );
+		}
+		if ( noise != nullptr )
+		{
+			/*
+			 * EACH COEFFICIENT'S ROUND-OFF, FIRST ORDER IN THE UNIT ROUND-OFF,
+			 * against the stored field's exact Lambda. The value and gradient
+			 * at x_X are sums of dof terms, gamma_dof of their magnitudes, and
+			 * the shapes' own error enters them through the field's value and
+			 * gradient there times the shapes' defects in reproducing a
+			 * constant and an affine function, computed with their own
+			 * gamma_dof: the field is that affine part plus a remainder, and
+			 * the remainder's share is second order. Each coefficient is then
+			 * five terms and its storing, gamma_6 of their magnitudes, plus
+			 * the value's and the gradient's along the node's offset.
+			 */
+			double const gammaDof = roundOffGamma( dof );
+			double sumValue = 0.0, sumX = 0.0, sumY = 0.0;
+			double unity = -1.0, unityMagnitude = 0.0;
+			double reproduceX = 0.0, reproduceY = 0.0, reproduceXMagnitude = 0.0, reproduceYMagnitude = 0.0;
+			double slopeX = 0.0, slopeY = 0.0, slopeXMagnitude = 0.0, slopeYMagnitude = 0.0;
+			double dxx = -1.0, dxy = 0.0, dyx = 0.0, dyy = -1.0;
+			double dxxMagnitude = 0.0, dxyMagnitude = 0.0, dyxMagnitude = 0.0, dyyMagnitude = 0.0;
+			for ( int i = 0; i < dof; ++i )
+			{
+				mfem::IntegrationPoint const &node = nodes.IntPoint( i );
+				double const ox = node.x - entry->x;
+				double const oy = node.y - entry->y;
+				double const phi = static_cast< double >( shape( i ) );
+				double const phiX = static_cast< double >( dshape( i, 0 ) );
+				double const phiY = static_cast< double >( dshape( i, 1 ) );
+				double const f = field( i );
+				sumValue += std::abs( phi*f );
+				sumX += std::abs( phiX*f );
+				sumY += std::abs( phiY*f );
+				unity += phi;
+				unityMagnitude += std::abs( phi );
+				reproduceX += phi*ox;
+				reproduceY += phi*oy;
+				reproduceXMagnitude += std::abs( phi*ox );
+				reproduceYMagnitude += std::abs( phi*oy );
+				slopeX += phiX;
+				slopeY += phiY;
+				slopeXMagnitude += std::abs( phiX );
+				slopeYMagnitude += std::abs( phiY );
+				dxx += phiX*ox;
+				dxy += phiX*oy;
+				dyx += phiY*ox;
+				dyy += phiY*oy;
+				dxxMagnitude += std::abs( phiX*ox );
+				dxyMagnitude += std::abs( phiX*oy );
+				dyxMagnitude += std::abs( phiY*ox );
+				dyyMagnitude += std::abs( phiY*oy );
+			}
+			double const valueNoise = gammaDof*sumValue
+			                          + std::abs( value )*( std::abs( unity ) + gammaDof*unityMagnitude )
+			                          + std::abs( gx )*( std::abs( reproduceX ) + gammaDof*reproduceXMagnitude )
+			                          + std::abs( gy )*( std::abs( reproduceY ) + gammaDof*reproduceYMagnitude );
+			double const gxNoise = gammaDof*sumX
+			                       + std::abs( value )*( std::abs( slopeX ) + gammaDof*slopeXMagnitude )
+			                       + std::abs( gx )*( std::abs( dxx ) + gammaDof*dxxMagnitude )
+			                       + std::abs( gy )*( std::abs( dxy ) + gammaDof*dxyMagnitude );
+			double const gyNoise = gammaDof*sumY
+			                       + std::abs( value )*( std::abs( slopeY ) + gammaDof*slopeYMagnitude )
+			                       + std::abs( gx )*( std::abs( dyx ) + gammaDof*dyxMagnitude )
+			                       + std::abs( gy )*( std::abs( dyy ) + gammaDof*dyyMagnitude );
+			noise->SetSize( dof );
+			for ( int i = 0; i < dof; ++i )
+			{
+				mfem::IntegrationPoint const &node = nodes.IntPoint( i );
+				double const ox = std::abs( node.x - entry->x );
+				double const oy = std::abs( node.y - entry->y );
+				( *noise )( i ) = roundOffGamma( 6 )*( std::abs( field( i ) ) + std::abs( value ) + std::abs( boundary )
+				                                      + std::abs( gx )*ox + std::abs( gy )*oy )
+				                  + valueNoise + ox*gxNoise + oy*gyNoise;
+			}
 		}
 		if ( anchor == nullptr )
 			return true;
@@ -1820,9 +1958,10 @@ namespace
 
 	mfem::Vector const &SourceIntegrator::geometryField( mfem::FiniteElement const &el, int element,
 	                                                    mfem::Vector const &field, mfem::Vector &scratch,
-	                                                    PatchAnchor *anchor, bool &anchored ) const
+	                                                    PatchAnchor *anchor, bool &anchored,
+	                                                    mfem::Vector *noise ) const
 	{
-		anchored = anchorPatch( el, element, field, scratch, anchor );
+		anchored = anchorPatch( el, element, field, scratch, anchor, noise );
 		return anchored ? scratch : field;
 	}
 
@@ -11988,6 +12127,28 @@ namespace
 		if ( seed < 0 )
 			return;
 
+		/*
+		 * THE X-POINT'S ANCHORED PATCH IS DECIDED BY ITS GEOMETRY, NOT BY THIS
+		 * TEST. There the cut is Lambda's, taken from the located X-point, and
+		 * the dividing line puts each element's private side outside
+		 * (SourceIntegrator::certifyPolar()), so what of each element is
+		 * plasma is already said: the core's sector. Its nodal values sit at
+		 * psi_bnd to the discretisation's error, and a test on them switched
+		 * the X-point element in and out between a full step and a damped
+		 * one (M-458) and left its core sector out of the converged answer on
+		 * 10701 and 43026 elements. The fill neither walks the patch nor
+		 * shares it out, so it cannot reach the private flux region across
+		 * it; the patch joins the plasma whole where the fill's component
+		 * touches it (PlasmaComponent::fill()).
+		 */
+		std::vector< int > decided;
+		if ( xPointSplitValue.anchored && xPointSplitValue.element >= 0 && xPointSplitValue.element < elements )
+		{
+			if ( xPointSplitValue.patch.empty() )
+				decided.push_back( xPointSplitValue.element );
+			for ( XPointSplit::PatchElement const &entry : xPointSplitValue.patch )
+				decided.push_back( entry.element );
+		}
 
 		// A plasma thinner than one element everywhere has no interior at all,
 		// and a fill over an empty set holds nothing -- which would switch the
@@ -11997,16 +12158,21 @@ namespace
 		// as an inclusive rule allows, which is what MEQ had before XP-1.
 		if ( interior[ static_cast< std::size_t >( seed ) ] == 0 )
 		{
-			plasmaComponentMask.fill( carriesPlasma, seed );
+			plasmaComponentMask.fill( carriesPlasma, seed, decided );
 			return;
 		}
 
-		plasmaComponentMask.fill( interior, carriesPlasma, seed );
+		plasmaComponentMask.fill( interior, carriesPlasma, seed, decided );
 	}
 
 	int GradShafranovSolver::plasmaComponentElements() const
 	{
 		return plasmaComponentMask.componentNodes();
+	}
+
+	int GradShafranovSolver::plasmaDecidedElements() const
+	{
+		return plasmaComponentMask.decidedNodes();
 	}
 
 	int GradShafranovSolver::plasmaCandidateElements() const

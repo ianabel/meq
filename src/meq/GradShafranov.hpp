@@ -1586,9 +1586,14 @@ namespace meq
 			 * edges include the dividing line's, so each piece is on one side
 			 * of it; the private side goes whole to the outside rule. With x_X
 			 * outside the element the fan is signed, its pieces summing to the
-			 * element. Always Cut.
+			 * element. Always Cut. @a noise is anchorPatch()'s bound on each
+			 * of @a elfun's round-off: a half of the ( u, v ) square along
+			 * every ray of which Lambda - psi_bnd is within its own round-off
+			 * at every sample has no P to read and takes zero, no level set
+			 * there.
 			 */
 			CutClass certifyPolar( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+			                       mfem::Vector const &noise,
 			                       CutRule< mfem::real_t > const &polarRule, double sign, double boundary,
 			                       XPointSplit::PatchElement const &line,
 			                       CutQuadrature< mfem::real_t > &rule ) const;
@@ -1618,15 +1623,18 @@ namespace meq
 			 * first-order Taylor part at x_X, plus psi_bnd, written into
 			 * @a geometry in the element's own (nodal) basis, an affine
 			 * function being exact in it; with @a anchor, what the edge's
-			 * derivatives read. False, and nothing written, elsewhere.
+			 * derivatives read; with @a noise, a bound on each coefficient's
+			 * round-off against @a field's exact Lambda, first order in the
+			 * unit round-off. False, and nothing written, elsewhere.
 			 */
 			bool anchorPatch( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
-			                  mfem::Vector &geometry, PatchAnchor *anchor ) const;
+			                  mfem::Vector &geometry, PatchAnchor *anchor, mfem::Vector *noise = nullptr ) const;
 
 			/// The field the cut is read on: anchorPatch()'s on an anchored
 			/// patch, levelSetField()'s @a field elsewhere.
 			mfem::Vector const &geometryField( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
-			                                   mfem::Vector &scratch, PatchAnchor *anchor, bool &anchored ) const;
+			                                   mfem::Vector &scratch, PatchAnchor *anchor, bool &anchored,
+			                                   mfem::Vector *noise = nullptr ) const;
 
 			/// The cut source and its Jacobian on one element the certificate
 			/// calls cut; the residual when @a elvect, the gradient when
@@ -3420,6 +3428,12 @@ namespace meq
 
 			/// Elements the fill reached: the plasma. Zero when no fill is live.
 			int plasmaComponentElements() const;
+
+			/// Of those, the X-point's anchored patch, held by its geometry and
+			/// not by the fill's nodal test (PlasmaComponent::fill() with a
+			/// decided set): the whole patch where the fill's component
+			/// touches it, zero where it does not or no patch is anchored.
+			int plasmaDecidedElements() const;
 
 			/// Elements carrying `Psi > 0` at any of their potential dofs, over
 			/// every component. The difference from plasmaComponentElements() is

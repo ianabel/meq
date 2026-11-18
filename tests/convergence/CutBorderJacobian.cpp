@@ -1471,6 +1471,89 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 	}
 }
 
+/// A PATCH ELEMENT WHOSE REMAINDER IS ITS OWN ROUND-OFF HAS NO LEVEL SET, AND
+/// THE POLAR RULE DOES NOT CUT ON THE ROUND-OFF'S SIGNS (M-458). On an affine
+/// state Lambda - psi_bnd, the element polynomial less its first-order Taylor
+/// part at x_X, is zero, and computed it is round-off of either sign: cut on
+/// it, the rule refines to its depth cap, and on the diverted machine a patch
+/// element so read exhausted 4 GB. SourceIntegrator::certifyPolar() bounds
+/// the round-off from the arithmetic (anchorPatch()'s noise), and a half of a
+/// fan triangle within it along every ray is no level set. Asserted, at k = 2
+/// and 3 on one ring and two: every element of the patch is cut with nothing
+/// inside it and no surface. The control: an affine state plus a remainder
+/// 1e-6 and 1e-8 of the saddle's, above the round-off, is cut, the core's
+/// side inside, and neither runs out of memory, as zeroing ray by ray did at
+/// both (M-459).
+BOOST_AUTO_TEST_CASE( theAnchoredCutReadsARoundOffRemainderAsNoLevelSet )
+{
+	struct Case
+	{
+		int k;
+		int rings;
+	};
+	for ( Case const c : { Case{ 2, 1 }, Case{ 3, 1 }, Case{ 2, 2 } } )
+		for ( double const remainder : { 0.0, 1.0e-6, 1.0e-8 } )
+		{
+			mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
+			std::unique_ptr< mfem::Table > const vertexElements( mesh.GetVertexToElementTable() );
+			auto const source = makeSource( 0, 25.0 );
+			source->setNormalisation( 1.0, 0.3 );
+			source->setCurrentScale( 1.0 );
+			mfem::L2_FECollection collection( c.k, 2, mfem::BasisType::GaussLobatto );
+			mfem::FiniteElementSpace space( &mesh, &collection );
+			mfem::GridFunction state( &space );
+			mfem::FunctionCoefficient field( [ remainder ]( mfem::Vector const &x )
+			{
+				double const affine = 0.3 + 0.2*( x( 0 ) - saddleR ) - 0.1*( x( 1 ) - saddleZ );
+				return affine + remainder*( saddle( x( 0 ), x( 1 ) ) - 0.3 );
+			} );
+			state.ProjectCoefficient( field );
+			meq::CutPlasmaEdge classifier;
+			classifier.enabled = true;
+			meq::SourceIntegrator integrator( *source );
+			integrator.setCutPlasmaEdge( &classifier );
+			integrator.buildCutTables( space );
+			double const xR = saddleR + 0.013;
+			double const xZ = saddleZ - 0.007;
+			mfem::DenseMatrix points( 2, 1 );
+			points( 0, 0 ) = xR;
+			points( 1, 0 ) = xZ;
+			mfem::Array< int > found;
+			mfem::Array< mfem::IntegrationPoint > references;
+			BOOST_TEST_REQUIRE( mesh.FindPoints( points, found, references, false ) == 1 );
+			meq::XPointSplit split = splitAt( mesh, *vertexElements, found[ 0 ], xR, xZ, c.rings, true,
+			                                  derivedLevels( mesh, found[ 0 ], c.k ) );
+			integrator.setXPointSplit( &split );
+			int withPlasma = 0;
+			std::size_t largest = 0;
+			for ( meq::XPointSplit::PatchElement const &entry : split.patch )
+			{
+				mfem::Array< int > dofs;
+				space.GetElementVDofs( entry.element, dofs );
+				mfem::Vector elfun;
+				state.GetSubVector( dofs, elfun );
+				meq::CutQuadrature< mfem::real_t > rule;
+				BOOST_TEST_REQUIRE( ( integrator.cutElement( *space.GetFE( entry.element ), elfun, rule, entry.element )
+				                      == meq::CutClass::Cut ) );
+				largest = std::max( largest, rule.inside.size() + rule.outside.size() + rule.surface.size() );
+				if ( !rule.inside.empty() )
+					++withPlasma;
+				if ( remainder == 0.0 )
+					BOOST_TEST( ( rule.inside.empty() && rule.surface.empty() ),
+					            "k = " << c.k << ", " << c.rings << " ring(s), element " << entry.element << ": an "
+					            "affine state's remainder is round-off, and the polar rule cut on its signs: "
+					            << rule.inside.size() << " inside and " << rule.surface.size() << " surface points" );
+			}
+			std::printf( "  k = %d, %d ring(s), remainder %.0e: %zu elements, %d with plasma, at most %zu points an "
+			             "element\n", c.k, c.rings, remainder, split.patch.size(), withPlasma, largest );
+			std::fflush( stdout );
+			if ( remainder > 0.0 )
+				BOOST_TEST( withPlasma > 0, "k = " << c.k << ": a remainder " << remainder << " of the saddle's, "
+				            "above the round-off, was read as none" );
+			integrator.setXPointSplit( nullptr );
+		}
+}
+
 /// A DELIVERED INTEGRAL'S EDGE PART: d/du of int_{Omega_p} g( Psi )/R, the
 /// toroidal flux's integrand with G = g^2 = 4 + 3 Psi, so g( 0 ) = 2 is not
 /// zero at the edge -- the q-driven flux pin's row (meq::PsiIntegrand). Its
@@ -2130,4 +2213,143 @@ BOOST_AUTO_TEST_CASE( theBorderedStepMovesTheFieldAlongTheXPointsColumns )
 		            << m->solver->longestCrawl() << " steps" );
 		previous = std::move( m );
 	}
+}
+
+/// THE X-POINT'S ANCHORED PATCH IS THE PLASMA'S BY ITS GEOMETRY, NOT BY THE
+/// FILL'S NODAL TEST (PlasmaComponent::fill() with a decided set). The
+/// diverted machine on the shipped mesh, A at j >= 1 as built and then at
+/// pedestal 0.01 on the patch: at the answer every element of the patch is
+/// held, and the fill's held set does not move when the X-point element's
+/// nodal values are pushed below the edge or above it, where a nodal test
+/// would drop it or take it; the private flux region below x_X stays out and
+/// the core above it stays in. The control: the same push on an element of
+/// the core outside the patch takes it out.
+BOOST_AUTO_TEST_CASE( theAnchoredPatchIsThePlasmasByItsGeometry )
+{
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the j = 0 diverted machine runs in double only (M-440)\n" );
+		return;
+	}
+	meq::CutPlasmaEdge asBuilt;
+	asBuilt.enabled = true;
+	asBuilt.xPointPatchRings = 0;
+	asBuilt.xPointAnchor = false;
+	auto cold = divertedMachine( 0, 0.0 );
+	cold->solver->setXPointBoundary( meqtest::referenceXPointR + 0.05, meqtest::referenceXPointZ + 0.05 );
+	cold->solver->setXPointRelocationCap( 0.1 );
+	cold->solver->setCutPlasmaEdge( asBuilt );
+	std::string failure;
+	try
+	{
+		cold->solver->solve();
+	}
+	catch ( std::exception const &failed )
+	{
+		failure = failed.what();
+	}
+	BOOST_TEST_REQUIRE( failure.empty(), "A as built at j >= 1: " << failure );
+	auto m = divertedMachine( 0, 0.01 );
+	failure = solveDivertedFrom( *m, *cold );
+	printDivertedState( "on the patch, pedestal 0.010", *m, failure );
+	BOOST_TEST_REQUIRE( failure.empty(), failure );
+
+	meq::GradShafranovSolver &solver = *m->solver;
+	meq::XPointSplit const &split = solver.xPointSplit();
+	BOOST_TEST_REQUIRE( split.anchored );
+	BOOST_TEST_REQUIRE( split.element >= 0 );
+	std::vector< int > patch;
+	for ( meq::XPointSplit::PatchElement const &entry : split.patch )
+		patch.push_back( entry.element );
+	if ( patch.empty() )
+		patch.push_back( split.element );
+	auto inPatch = [ & ]( int e ) { return std::find( patch.begin(), patch.end(), e ) != patch.end(); };
+
+	mfem::Vector state( solver.state() );
+	mfem::FiniteElementSpace &space = solver.potentialSpace();
+	mfem::Mesh &mesh = *space.GetMesh();
+	int const offset = state.Size() - space.GetVSize() - solver.traceSpace().GetVSize();
+	double const boundary = solver.psiBoundary();
+	double const span = solver.psiAxis() - boundary;
+	std::vector< char > before( static_cast< std::size_t >( mesh.GetNE() ) );
+	for ( int e = 0; e < mesh.GetNE(); ++e )
+		before[ static_cast< std::size_t >( e ) ] = solver.elementInPlasma( e ) ? 1 : 0;
+
+	BOOST_TEST( solver.plasmaDecidedElements() == static_cast< int >( patch.size() ),
+	            solver.plasmaDecidedElements() << " of the patch's " << patch.size() << " elements held by their "
+	            "geometry" );
+	for ( int const e : patch )
+		BOOST_TEST( solver.elementInPlasma( e ), "element " << e << " of the anchored patch is not held" );
+
+	// Every node of an element and its centroid, as the private flux region
+	// below x_X and the core above it read them.
+	int privateElements = 0, coreElements = 0;
+	double const xR = solver.xPointR(), xZ = solver.xPointZ();
+	for ( int e = 0; e < mesh.GetNE(); ++e )
+	{
+		if ( inPatch( e ) )
+			continue;
+		mfem::Array< int > dofs;
+		space.GetElementDofs( e, dofs );
+		bool allInside = true;
+		for ( int i = 0; i < dofs.Size(); ++i )
+			allInside = allInside && ( state( offset + dofs[ i ] ) - boundary )/span > 0.0;
+		mfem::Vector centre;
+		mesh.GetElementCenter( e, centre );
+		double const distance = std::hypot( centre( 0 ) - xR, centre( 1 ) - xZ );
+		if ( !allInside || distance > 0.15 )
+			continue;
+		if ( centre( 1 ) < xZ - 0.02 )
+		{
+			++privateElements;
+			BOOST_TEST( !solver.elementInPlasma( e ), "element " << e << " of the private flux region, ( "
+			            << centre( 0 ) << ", " << centre( 1 ) << " ), is held" );
+		}
+		else if ( centre( 1 ) > xZ + 0.02 )
+		{
+			++coreElements;
+			BOOST_TEST( solver.elementInPlasma( e ), "element " << e << " of the core, ( " << centre( 0 ) << ", "
+			            << centre( 1 ) << " ), is not held" );
+		}
+	}
+	std::printf( "    the patch %zu elements, held by geometry %d; within 0.15 m of x_X, %d private and %d core "
+	             "elements wholly inside the edge\n", patch.size(), solver.plasmaDecidedElements(), privateElements,
+	             coreElements );
+	BOOST_TEST( privateElements > 0, "the control: no private flux region within 0.15 m of x_X to keep out" );
+	BOOST_TEST( coreElements > 0, "the control: no core within 0.15 m of x_X to keep in" );
+
+	// The X-point element's nodal values pushed below the edge, then above
+	// it: the held set does not move.
+	auto pushed = [ & ]( int element, double to )
+	{
+		mfem::Vector moved( state );
+		mfem::Array< int > dofs;
+		space.GetElementDofs( element, dofs );
+		for ( int i = 0; i < dofs.Size(); ++i )
+			moved( offset + dofs[ i ] ) = boundary + to*span;
+		solver.refreshPlasmaComponent( moved );
+		int changed = 0;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+			changed += ( solver.elementInPlasma( e ) ? 1 : 0 ) != before[ static_cast< std::size_t >( e ) ];
+		return changed;
+	};
+	for ( double const to : { -0.1, 0.1 } )
+		BOOST_TEST( pushed( split.element, to ) == 0, "the X-point element's nodal values at Psi = " << to
+		            << " moved the held set: its membership is the fill's nodal test, not its geometry" );
+
+	// The control: an element of the core outside the patch, pushed below the
+	// edge, is taken out.
+	int coreElement = -1;
+	for ( int e = 0; e < mesh.GetNE() && coreElement < 0; ++e )
+	{
+		mfem::Vector centre;
+		mesh.GetElementCenter( e, centre );
+		if ( !inPatch( e ) && before[ static_cast< std::size_t >( e ) ] && centre( 1 ) > xZ + 0.05
+		     && std::hypot( centre( 0 ) - xR, centre( 1 ) - xZ ) < 0.15 )
+			coreElement = e;
+	}
+	BOOST_TEST_REQUIRE( coreElement >= 0 );
+	BOOST_TEST( pushed( coreElement, -0.1 ) > 0, "the control: an element of the core pushed below the edge "
+	            "stayed held, so the push cannot see the fill" );
+	solver.refreshPlasmaComponent( state );
 }
