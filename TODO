@@ -42,10 +42,10 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
 ================================================================================
 
   THE MACHINE HAS THREE EQUILIBRIA ON THE CUT RULE AT j >= 1 (M-449): A
-  (freegs4e's, psi_ax 8.266e-02 on the shipped mesh), B (8.487e-02, the
-  one single precision reaches, M-440) and C (8.052e-02), their X-points
-  within 3 cm of one another, each converging under refinement. j = 0 is
-  M-443's pedestal on each profile, reached by continuation from A.
+  (freegs4e's, psi_ax 8.266e-02 on the shipped mesh), B (8.487e-02) and
+  C (8.052e-02), their X-points within 3 cm of one another, each
+  converging under refinement. j = 0 is M-443's pedestal on each profile,
+  reached by continuation from A.
 
   - THE j = 0 REFINEMENT STUDY SITS AT A FOLD (M-450, M-457).
     theDivertedMachineAtJZeroConvergesUnderRefinement takes A at pedestal
@@ -762,9 +762,9 @@ EDGE-NEWTON-PLAN.md CE-3).
   * WITHOUT A RELOCATION CAP the live cut-rule solve of the diverted machine
     walks from freegs4e's lower null to the other, ( 1.49, 0.65 ), the axis
     to R = 2.26 (M-440): CE-5's branch question, where the freeze goes.
-    With the cap, single reaches another equilibrium again, psi_ax 8.487e-02
-    against double's and freegs4e's 8.27e-02, its history parting from
-    double's at the eighth step; CutBorderJacobian is red on it in single.
+    With the cap, the cold solve from psi_bnd = 0 ends at the cap in both
+    formats, under the X-point's patch cut from the located X-point (M-455,
+    CE-5's branch control, SECOND above).
 
 ================================================================================
 The flux pin beside a free plasma edge

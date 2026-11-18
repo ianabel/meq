@@ -329,7 +329,10 @@ with `P` a polynomial of degree `2k − 2` that crosses nothing, cut by the
 element rule's own construction (`SourceIntegrator::certifyPolar()`, 46 to
 110 thousand points an element, → **[M-456](MEASUREMENTS.md#m-456)**), a
 half of a fan triangle that is its own round-off at every sample read as no
-level set, the bound from the arithmetic (→ **[M-459](MEASUREMENTS.md#m-459)**);
+level set, the bound from the arithmetic (→ **[M-459](MEASUREMENTS.md#m-459)**),
+which reads a remainder under about `10⁴ ε` of a saddle's as none in either
+format and in single floors the patch's area at `k = 3` from `n = 32`
+(→ **[M-471](MEASUREMENTS.md#m-471)**);
 the graded rule below is the control's (`xPointAnchor` off). Under the patch the shipped
 mesh's cold `j ≥ 1` solve from `ψ_b = 0` ends at the relocation cap, the
 roots standing; that is CE-5's branch control, and the cases that start from

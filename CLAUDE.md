@@ -227,13 +227,12 @@ shared cold `j ≥ 1` solve from `ψ_b = 0` on the shipped mesh ends at the
 relocation cap under the X-point's patch cut from the located X-point, a
 path that as built already comes within 0.086 m of the 0.1 m cap: CE-5's
 branch control for a cold diverted solve is what fixes them
-(→ **[M-455](MEASUREMENTS.md#m-455)**); a single build adds `DriverAcceptance`, whose
+(→ **[M-455](MEASUREMENTS.md#m-455)**), and in single the split's case is
+the only one of these four that runs, the other three in double only; a
+single build adds `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
-`CutBorderJacobian`'s `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit`,
-whose live cut-rule solve reaches another equilibrium in single, `ψ_ax`
-2.6% from freegs4e's (→ **[M-440](MEASUREMENTS.md#m-440)**, `TODO`, *The
-bordered cut rule*), and `MirrorGeometry`, whose open-line tracer floors
+`MirrorGeometry`, whose open-line tracer floors
 positions near 5e-6 relative in single even on the exact field, so the vacuum
 `k = 1` rates, the `V′` gap and both exact-field cases, symmetric and
 asymmetric, miss with no floor approved
