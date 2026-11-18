@@ -49,12 +49,10 @@ OUTDIR = benchpaths.OUT
 # niter=2, direct=True ), and at one level a V-cycle is a direct sparse solve on
 # the full grid.  The whole hierarchy is built and switched off.
 #
-# BUT TURNING IT ON BUYS ALMOST NOTHING, AND THIS COMMENT USED TO SAY OTHERWISE.
-# It attributed case A's 85 s at 129^2 against 656 s at 257^2 to "the n^3 of a
-# 2D sparse LU".  That is wrong, and the HAGENOW note below had it right all
-# along: multigrid.MGDirect.__init__ calls scipy factorized( A ) ONCE at
-# construction and __call__ only backsolves, so the LU is not a per-step cost at
-# all.  Measured 2026-09-06, the per-Picard-step boundary condition alone is
+# BUT TURNING IT ON BUYS ALMOST NOTHING: multigrid.MGDirect.__init__ calls
+# scipy factorized( A ) ONCE at construction and __call__ only backsolves, so
+# the LU is not a per-step cost at all.  Measured, the per-Picard-step boundary
+# condition alone is
 # 0.512 s at 129^2 and 3.540 s at 257^2 -- against those 85 s and 656 s totals,
 # it is most of the run.  The V-cycle is a lever on the wrong term.
 #
@@ -102,8 +100,8 @@ CACHE_BOUNDARY = True
 CACHE_BOUNDARY_MAX_GB = 6.0
 
 # --seed-from=DIR: the directory holding a COARSER run's .npz files, whose
-# converged answer seeds this one.  None means every case starts cold, which
-# is what it did before 2026-09-06.  See seed_from_coarse().
+# converged answer seeds this one.  None means every case starts cold.  See
+# seed_from_coarse().
 SEED_FROM = None
 
 
@@ -890,10 +888,10 @@ def build_eq(case, tok):
 def seed_from_coarse(eq, case, say):
     """Start Picard from a converged COARSER grid, using the nesting.
 
-    THE GRIDS ARE 2^n + 1 SO THAT THEY NEST, AND UNTIL 2026-09-06 NOTHING USED
-    IT.  Every --nx run began from whatever Equilibrium.__init__ left in psi --
-    a Gaussian bump -- so a fine grid paid the full cold Picard count, 23 to 103
-    steps, at its own O( n^3 ) per-step boundary cost.  The boundary condition
+    THE GRIDS ARE 2^n + 1 SO THAT THEY NEST.  A cold --nx run begins from
+    whatever Equilibrium.__init__ leaves in psi -- a Gaussian bump -- so a fine
+    grid pays the full cold Picard count, 23 to 103 steps, at its own O( n^3 )
+    per-step boundary cost.  The boundary condition
     alone scales about 6.9x per grid doubling, so that is the difference between
     a handful of steps and an afternoon.
 
@@ -1480,8 +1478,7 @@ def run_case(case):
         xpoints=(np.atleast_2d(xpt).astype(float) if len(xpt)
                  else np.zeros((0, 3))),
         # THE CONDUCTORS, SO THAT NOTHING DOWNSTREAM HAS TO KNOW THE MACHINE.
-        # mkexactguess.py used to carry its own table of the limited case's four
-        # coils and zip it against coil_currents POSITIONALLY, which is wrong
+        # A table of coils zipped against coil_currents POSITIONALLY is wrong
         # the moment a machine's labels come out in a different order -- and
         # TestTokamak's do: ['P1L','P1U','P2L','P2U'] against the limited
         # machine's ['P1U','P1L','P2U','P2L'].
