@@ -645,6 +645,16 @@ back: the interior rule alone drops
 one-element band, which would put an `O(h^{1+j})` perturbation under FB-4's
 `k ≤ j` result.
 
+**ON THE CUT RULE'S ANCHORED X-POINT PATCH THE FILL DECIDES NOTHING.** There
+the cut and the private side's split are taken from the located X-point
+(`CutPlasmaEdge::xPointAnchor`, EDGE-NEWTON-PLAN.md §1.6), so the polar rule
+already says what of each element is plasma; the fill neither walks the patch
+nor shares it out, and the patch joins the fill's component whole where the
+fill touches it (`PlasmaComponent::fill()` with a decided set). The nodal test
+there switched the X-point element between a full step and a damped one and
+left its core sector out of the answer at every level of a refinement study
+(→ **[M-460](MEASUREMENTS.md#m-460)**).
+
 **THE FILL IS NOT A JUMP, SO IT LIVES INSIDE THE NEWTON LOOP.** A lobe leaving
 whole is `O(1)` however smooth the profile is, which would be FB-4's `j = 0`
 discontinuity; it does not happen. Measured FB-4's way — slide `ψ_bnd`, refine the sampling, watch
