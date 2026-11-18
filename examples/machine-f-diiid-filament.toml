@@ -17,12 +17,10 @@
 # file in examples/ that drives a FREE-BOUNDARY solve with a SUBTRACTING
 # conductor model, and that combination is where the split's consumers
 # live: the two borders, the axis constraint, and -- found last and
-# costing the most -- the first plasma-support freeze.
-# MEASUREMENTS.md M-159 and M-160.  Before that last one was repaired
-# this file's own configuration converged, through the
-# Picard-then-Newton fallback, to psi_ax = 3.770208e-01: 3.1e-03 from
-# the reference where it now reads 2.8e-05, a hundred times worse, with
-# nothing in the output saying so.  theDriverSolvesACoilSubtractedMachine
+# costing the most -- the first plasma-support freeze (MEASUREMENTS.md
+# M-160).  It reads 2.8e-05 from the reference in psi_ax; a defect in any
+# of them shows here as an answer a hundred times worse with nothing in
+# the output saying so.  theDriverSolvesACoilSubtractedMachine
 # in tests/convergence/DriverAcceptance.cpp is the regression and it
 # asserts the ANSWER, because an iteration count would have called that
 # run a success.

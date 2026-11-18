@@ -1,6 +1,7 @@
 #include "FluxExtraction.hpp"
 
 #include <cmath>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 
@@ -145,6 +146,7 @@ namespace meq
 		family.axisR = axis.radius;
 		family.axisZ = axis.z;
 		family.psiAxis = axis.psi;
+		family.axisElement = axis.element;
 		family.psiBoundary = psiBoundary;
 		family.innerCut = options.innerCut;
 		family.outerCut = options.outerCut;
@@ -154,8 +156,8 @@ namespace meq
 
 		// ONE COPY OF THE GRID. fluxSurfaceLabels() is the same computation
 		// and is public, so a caller that needs the labels BEFORE it has a
-		// family -- meq::ToroidalFieldMap's loop drives the equilibrium by a
-		// quantity indexed on them -- gets exactly what this traces at, and
+		// family -- the q-driven loop places g^2's knots on them
+		// (meq::SafetyFactorEquilibrium) -- gets exactly what this traces at, and
 		// not a second implementation that could drift.
 		std::vector<double> const labels = fluxSurfaceLabels( options );
 
@@ -252,6 +254,11 @@ namespace meq
 			surface.transverse = fit.transverse;
 			surface.stalledRays = fit.stalledRays;
 			surface.fallbackLocations = fit.fallbackLocations;
+			surface.elements = fit.element;
+			surface.bandFaces = fit.bandFace;
+			surface.rayRoutes = fit.route;
+			surface.rayIterations = fit.iterations;
+			surface.tracedPoints = fit.tracedPoints;
 
 			family.surfaces.push_back( std::move( surface ) );
 		}
@@ -264,9 +271,43 @@ namespace meq
 	                                       Potential which )
 	{
 		ContourTracer const tracer( solver, which );
-		CriticalPointFinder const finder( solver );
-		CriticalPoint const axis = finder.findAxis();
+		CriticalPoint const axis = labelledAxis( solver, tracer, solvedAxis( solver ) );
 		return extractFluxSurfaces( tracer, axis, solver.psiBoundary(), options );
+	}
+
+	CriticalPoint solvedAxis( GradShafranovSolver const &solver )
+	{
+		// THE SOLVE'S OWN AXIS: under setContinuousAxis() a root of q~_h + q_c,
+		// the field psi_ax is constrained at (CLAUDE_HDGGS.md, *The located axis
+		// on the continuous pair*); otherwise of q_h.
+		std::unique_ptr<mfem::GridFunction> const flux =
+			solver.continuousAxis() ? solver.continuousAxisFlux() : nullptr;
+		CriticalPointFinder const finder = flux ? CriticalPointFinder( solver, *flux )
+		                                        : CriticalPointFinder( solver );
+		AxisSense const sense = solver.psiAxis() > solver.psiBoundary() ? AxisSense::Maximum
+		                                                                : AxisSense::Minimum;
+		CriticalPoint found;
+		if ( solver.axisR() > 0.0
+		     && finder.tryFindCriticalPointFrom( solver.axisR(), solver.axisZ(), sense, found ) )
+			return found;
+		return finder.findAxis( sense );
+	}
+
+	CriticalPoint labelledAxis( GradShafranovSolver const &solver,
+	                            ContourTracer const &tracer,
+	                            CriticalPoint const &located )
+	{
+		CriticalPoint out = located;
+		if ( solver.normalisationIsUnknown() )
+		{
+			out.psi = solver.psiAxis();
+			return out;
+		}
+		double psi = 0.0, qR = 0.0, qZ = 0.0;
+		int hint = located.element;
+		if ( tracer.sampleAt( located.radius, located.z, psi, qR, qZ, hint ) )
+			out.psi = psi;
+		return out;
 	}
 
 	double enclosedVolume( AngleParametrisation const &fit )

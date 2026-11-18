@@ -1,17 +1,16 @@
 # Toroidal flow: the generalised Grad-Shafranov equation of RoPP (136)
 
-**MEQ's rotating-source half**, split out of `CLAUDE_HDGGS.md` because it is a
-campaign rather than part of the core method — FL-0 to FL-8, **done** — and
-the free-boundary rotating mirror built on it, MR-0 to MR-5, **done**.
+**MEQ's rotating-source half**, a campaign rather than part of the core
+method — FL-0 to FL-8, **done** — and the free-boundary rotating mirror built
+on it, MR-0 to MR-5, **done**.
 `CLAUDE.md` is the index; `CLAUDE_HDGGS.md` has the equation, the
 discretisation, Newton and the bordered Newton that this source is driven
 through, and `CLAUDE_FB.md` and `CLAUDE_INVERSION.md` are the other two
 campaigns.
 
-**`docs/rotation.rst` is the derivation** — the plan file `FLOW-PLAN.md` was
-converted to it once everything it staged was built, and `RotatingSource.hpp`
-defers to it. What is here is what a maintainer needs: the measurements, the
-three errors found in Li & Zhu, and the traps.
+**`docs/rotation.rst` is the derivation**, and `RotatingSource.hpp` defers to
+it. What is here is what a maintainer needs: the measurements, the three errors
+in Li & Zhu, and the traps.
 
 **Nothing here changes the discretisation.** A rotating equilibrium is the same
 equation with a different `F`, and `meq::RotatingSource` is a `meq::Source` —
@@ -21,7 +20,7 @@ machinery are all `CLAUDE_HDGGS.md`'s and are inherited rather than restated.
 **Measurement tables live in `MEASUREMENTS.md`** under stable `M-nn` anchors.
 **Do not renumber the anchors.**
 
-## Toroidal flow: FL-0 to FL-8 are done and green
+## Toroidal flow: FL-0 to FL-8
 
 **`meq::RotatingSource` solves the generalised Grad-Shafranov equation of
 `refs/RotatingGK.pdf` (136)**, closed by its (96) and (97), for two species in
@@ -32,7 +31,7 @@ species is `Closure::RootFind`** — a safeguarded scalar Newton on (97) with
 `meq::NormalisedRotatingSource` puts the profiles in normalised flux, where
 `ψ_ax` is an unknown and the existing bordered Newton closes it.
 
-**FL-8 IS DONE: ROTATION IS REACHABLE FROM A TOML FILE.** `[source] Type =
+**ROTATION IS REACHABLE FROM A TOML FILE (FL-8).** `[source] Type =
 "rotating"` takes an array of `[[source.species]]` tables — mass, charge and a
 temperature profile each — plus `Omega`, one density profile and `GGPrime`.
 That array is **MEQ's first array-of-tables in the schema**, read by
@@ -74,52 +73,45 @@ with the electron mass kept. **Three or more species are handled by the root
 find**, `Closure::Automatic` picks between the two, and the ceiling is
 `meq::maxSpecies = 8`, enforced at parse rather than at construction.
 
-**IT COST `meq::Profile` A THIRD DERIVATIVE LEVEL, AND THAT IS THE ONE
-STRUCTURAL CHANGE.** `MHDSource` stores the *products* `p′` and `g g′`, so `F`
-is one evaluation and `∂F/∂ψ` is one `prime()` — two levels, which is all
-`Profile` had. A rotating `F` is *already* `∂p/∂ψ` of something built from flux
-functions, so the Jacobian spends a second derivative of every input. No
-reparametrisation avoids it. `doublePrime()` is a **pure** virtual, so every
-subclass had to answer rather than one silently returning zero. **The caveat is
+**A ROTATING SOURCE NEEDS `meq::Profile`'S THIRD DERIVATIVE LEVEL.**
+`MHDSource` stores the *products* `p′` and `g g′`, so `F` is one evaluation and
+`∂F/∂ψ` is one `prime()` — two levels. A rotating `F` is *already* `∂p/∂ψ` of
+something built from flux functions, so the Jacobian spends a second derivative
+of every input, and no reparametrisation avoids it. `doublePrime()` is a
+**pure** virtual, so every subclass answers rather than one silently returning
+zero. **The caveat is
 real**: a Hermite cubic is `C¹`, so its second derivative jumps at every
 interior knot — `the_second_derivative_jumps_at_an_interior_knot` asserts that
 rather than pretending otherwise, and nothing has measured what it costs Newton.
 
-## `ConfineToPlasma` reaches the rotating source, and for a long time it did not
+## `ConfineToPlasma` reaches the rotating source
 
-**`meq::NormalisedRotatingSource::f()` and `dFdPsi()` now gate on
-`insidePlasma()`, as `meq::NormalisedMHDSource`'s three gates always have.**
-Before that they consulted it at none of them, so `setPlasmaSupport( true )` set
-a member nothing read.
-
-**IT WAS REACHABLE FROM A FILE, WHICH IS WHAT MADE IT A DEFECT RATHER THAN AN
-UNIMPLEMENTED CORNER.** `Config.cpp`'s Rotating branch lists `ConfineToPlasma`
-among its accepted keys and calls `readPlasmaSupport()`, and `src/meq/Run.cpp`
-calls `setPlasmaSupport( true )` on whatever normalised source it built — so
-`[source] Type = "rotating"` with `Normalised = true` and
-`ConfineToPlasma = true` parsed, reported nothing and solved the unconfined
+**`meq::NormalisedRotatingSource::f()` and `dFdPsi()` gate on
+`insidePlasma()`, as `meq::NormalisedMHDSource`'s three gates do.** The key is
+reachable from a file — `Config.cpp`'s Rotating branch accepts
+`ConfineToPlasma` and calls `readPlasmaSupport()`, and `src/meq/Run.cpp` calls
+`setPlasmaSupport( true )` on whatever normalised source it built — so a source
+that ignored the flag would parse, report nothing and solve the unconfined
 problem.
 
-**AND IT WAS WORSE THAN A MISSING ZERO, BECAUSE THE PROFILES CLAMP.**
-`meq::SplineProfile` holds its endpoint value outside the knot range, so an
-ungated source does not tail off outside the plasma: it sits at its
-plasma-edge value out to the wall. Measured on a source with `gg' = 1`,
-`ψ_ax = 1`, `ψ_bnd = 0`: `f( R = 1, Ψ = −0.5 )` returned **1.0** where the MHD
-source under the identical flag returns **0**. That is a current density filling
-the vacuum region.
+**AN UNGATED SOURCE IS WORSE THAN A MISSING ZERO, BECAUSE THE PROFILES EXTEND.**
+`meq::SplineProfile` continues past its knot range from its end value and slope
+and flattens within a tenth of the span, so an ungated source does not tail off
+outside the plasma: it sits near its plasma-edge value out to the wall — on a
+source with `gg' = 1`, `ψ_ax = 1`, `ψ_bnd = 0`, `f( R = 1, Ψ = −0.5 )` is
+**1.0** ungated against the MHD source's **0**, a current density filling the
+vacuum region.
 
-**HALF A CONFINEMENT IS HARDER TO SEE IN AN ANSWER THAN NONE**, and that is what
-it was. The ELEMENT-level half did run —
-`GradShafranovSolver::plasmaComponentWanted()` reads `plasmaSupport()`, which was
-true — so XP-1's flood fill masked whole elements while the pointwise test inside
-the elements it kept did nothing.
-
-**THE SHAPE IS THE ONE `CLAUDE.md` ALREADY CATALOGUES** under *A reserved key is
-only reserved on the paths that call the refusal*: one source type reads a key
-directly where another goes through a shared helper, and nothing tested the
-pairing. `aConfinedRotatingSourceVanishesOutsideThePlasma` in
-`tests/unit/RotatingSourceTests.cpp` is the regression, and it was
-mutation-checked — 30 failures with the two gates removed, none with them in.
+**HALF A CONFINEMENT IS HARDER TO SEE IN AN ANSWER THAN NONE.** The element-level
+half, `GradShafranovSolver::plasmaComponentWanted()`, reads `plasmaSupport()`,
+so XP-1's flood fill masks whole elements whatever the source does; only the
+pointwise gate inside the elements it keeps confines the rest. The shape is the
+one `CLAUDE.md` catalogues under *A reserved key is only reserved on the paths
+that call the refusal*: one source type reads a key directly where another goes
+through a shared helper, so a test asserts the pairing on every source type.
+`aConfinedRotatingSourceVanishesOutsideThePlasma` in
+`tests/unit/RotatingSourceTests.cpp` is the test, mutation-checked — 30
+failures with the two gates removed, none with them in.
 
 **THE NORMALISATION COLUMN IS ANALYTIC.**
 `NormalisedRotatingSource::normalisationDerivatives()` is
@@ -136,28 +128,24 @@ measure a derivative, and the support can move.
 
 ## What is measured
 
-→ **[M-41](MEASUREMENTS.md#m-41)** — `φ₀` against a **brentq root of (97)**, independent Python
-
-**THREE PAPER ERRORS WERE FOUND ON THE WAY AND ALL THREE ARE THE KIND THAT
-CONVERGE BEAUTIFULLY.** Li & Zhu's (12)–(16) write `M₀²` where their prose
+**LI & ZHU CARRY THREE ERRORS, ALL OF THE KIND THAT CONVERGE BEAUTIFULLY.** Li & Zhu's (12)–(16) write `M₀²` where their prose
 defines `M₀` as the group without a square root — the group is an energy ratio,
 so it is a Mach number *squared*, and `RotatingSoloviev.hpp` names its member
 `machSquared` and cites the exponent rather than their symbol. Their (9) carries
-**two reversed signs**, on the `dΩ/dψ` and `dT/dψ` corrections, found
-independently three times — by transcription, by an unrelated numerical check,
-and by MEQ's own derivation agreeing with the corrected form. **Neither of their
+**two reversed signs**, on the `dΩ/dψ` and `dT/dψ` corrections, which
+transcription, an unrelated numerical check and MEQ's own derivation each
+confirm independently. **Neither of their
 own benchmarks can see it**, because both have `dC/dψ = 0`. And their (6) omits
 the `μ₀` their (9) carries.
 
-**AND THERE IS AN INDEPENDENT IMPLEMENTATION OF (136) ON THIS MACHINE, WHICH
-WOULD BE THE FIRST OUTSIDE CHECK OF THAT GAP.** `../../freegs4e`'s
+**THERE IS AN INDEPENDENT IMPLEMENTATION OF (136) ON THIS MACHINE.** `../../freegs4e`'s
 `ProfilesCentrifugalMirror` — driven by `../../geq`, a rotating-mirror wrapper —
 implements Abel (136) closed by its (96) and (97), the same paper from the same
 equations, in Python, by finite differences and Picard. So it and
 `meq::RotatingSource` are two independent implementations of one equation, which
-is a rarer thing than it sounds and is exactly what the `C′(ψ)` gap wants.
+is a rarer thing than it sounds and is the outside check of the `C′(ψ)` gap.
 
-**IT IS BUILT AND IT IS GREEN.** `tools/geq-benchmark/` is the harness and
+`tools/geq-benchmark/` is the harness and
 `tests/convergence/GeqSourceComparison.cpp` the acceptance, a registered ctest.
 No solver runs on either side: the export writes a prescribed state and the test
 evaluates MEQ's `F` at it against geq's own `μ₀ R Jtor`, which separates the
@@ -166,36 +154,34 @@ are covered — two species takes `ClosedForm`, three takes `RootFind` and carri
 `Z = 6`.
 
 → **[M-167](MEASUREMENTS.md#m-167)** — the state · the agreement · what the
-residual turned out to be · the knot sweep · the gauge
+residual is · the knot sweep · the gauge
 
-**THE HEADLINE IS THAT THE DISAGREEMENT IS THE REFERENCE'S AND THIS WAS
-MEASURED RATHER THAN ARGUED.** MEQ agrees with geq as it ships to **2.223e-06**
-at two species and **6.338e-06** at three — stable, reproducible and, by a knot
-sweep, *not* tabulation. Every one of those properties is equally consistent
-with a small fault in MEQ. What separated them was asking the **reference about
-itself**: `solve_quasineutrality_global` converges the `φ₀` field to 5.5e-05 rms
-in `Σ Z_s n_s`, and recomputing **geq's own** `Jtor` with `φ₀` solved pointwise
-moves it by **2.223068e-06** against MEQ's **2.223054e-06** — six figures, with
-nothing of MEQ's in the first number. Against the tightened reference the
+**THE DISAGREEMENT IS THE REFERENCE'S, BY MEASUREMENT.** MEQ agrees with geq as
+it ships to **2.223e-06** at two species and **6.338e-06** at three — stable,
+reproducible and, by a knot sweep, *not* tabulation, all of which would be
+equally consistent with a small fault in MEQ. The **reference measured against
+itself** attributes it: `solve_quasineutrality_global` converges the `φ₀` field
+to 5.5e-05 rms in `Σ Z_s n_s`, and recomputing **geq's own** `Jtor` with `φ₀`
+solved pointwise moves it by **2.223068e-06** against MEQ's **2.223054e-06** —
+six figures, with nothing of MEQ's in the first number. Against the tightened reference the
 agreement is **5.98e-09** and falls about 4× per knot doubling, so **neither
 implementation has an error floor of its own**.
 
 **A FLOOR IS NOT A TOLERANCE UNTIL SOMETHING EXPLAINS IT**, and the only
 experiment that can attribute a residual to one side of a comparison is a
-measurement of the reference against itself. It cost one script.
+measurement of the reference against itself.
 
-**AND THE `C′` CLAIM IS NOW WEAKER AND BETTER.** The gap was closed by
-`tests/analytic/VaryingCentrifugal.hpp`, which is manufactured and shares an
-author and a reading of the paper with MEQ. geq's state drifts `C` by **7.58×**
-against that fixture's 2.50×, and nothing in it came from MEQ — so this is the
-first **outside** confirmation rather than the only check.
+**IT IS THE OUTSIDE CONFIRMATION OF THE `C′` CHECK.**
+`tests/analytic/VaryingCentrifugal.hpp`, which closes the gap, is manufactured
+and shares an author and a reading of the paper with MEQ. geq's state drifts `C`
+by **7.58×** against that fixture's 2.50×, and nothing in it comes from MEQ.
 
 **Both run here**, in MEQ's own benchmark venv at
 `tools/freegs4e-benchmark/venv` with `geq/src` on `PYTHONPATH`; geq's own
 `tests/test_jtor_abel.py` passes. `pint` and `xarray` are absent, so `geq.utils`
 does not import and nothing in the (136) path needs it. **geq's `CLAUDE.md`
-names a conda env and `/Users/...` paths and is another machine's recipe** —
-which is what made this look unrunnable for as long as it did.
+names a conda env and `/Users/...` paths and is another machine's recipe**;
+it does not mean geq is unrunnable here.
 
 ## The free-boundary mirror: MR-0 to MR-5
 
@@ -215,7 +201,7 @@ open*.
 |---|---|---|
 | MR-0 | `ρ_Γ` and `N`: with `Γ` outside the machine the exterior is admissible at every Mach number ([M-169](MEASUREMENTS.md#m-169)), and the copper, not the plasma, sets `N` — `ρ_Γ = 3.0`, 32 modes ([M-260](MEASUREMENTS.md#m-260)). The diagnostic: the fraction of `∫\|F\|/R` the answer puts beyond `Γ`, warned above 1e-4, exactly zero on both shipped mirrors ([M-310](MEASUREMENTS.md#m-310)) | `GradShafranovSolver::checkExteriorSource()`, `meq::exteriorSupportIntegral()`, `ExteriorSourceCheck::warningFraction`; `source_outside_gamma_fraction` in the `.nc` |
 | MR-1 | the support as a box in `( Ψ, z )`, `0 < Ψ ≤ 1` and `\|z\| ≤ z_edge`, the source vanishing on all three sides; XP-1's fill off under it as a stated branch; the current density the cutoff cuts through reported ([M-258](MEASUREMENTS.md#m-258)) | `meq::PlasmaSupportShape::Box`, `NormalisedSource::setPlasmaSupportShape()`, `plasmaComponentWanted()`, `checkAxialCutoff()`; `MirrorSupport`, `RotatingSourceTests`, `SourceViewTests`, `CoilsTests` |
-| MR-2 | `ψ_ax` pinned at a prescribed point by `setBoundaryFluxPoint()`'s row; at a tokamak's located axis it is `LocatedAxis`'s equilibrium, quadratic where that is linear ([M-259](MEASUREMENTS.md#m-259)) | `AxisConstraint::PrescribedPoint`, `setAxisFluxPoint()`; `PrescribedAxisPoint`, `SolverContract` |
+| MR-2 | `ψ_ax` pinned at a prescribed point by `setBoundaryFluxPoint()`'s row; at a tokamak's located axis it is `LocatedAxis`'s equilibrium, quadratic where that is linear | `AxisConstraint::PrescribedPoint`, `setAxisFluxPoint()`; `PrescribedAxisPoint`, `SolverContract` |
 | MR-3 | the vacuum mirror through MEQ: geq's packs meshed inside `Γ = 3.0`, `ψ` at `k + 1` against `meq::coilPsi()`, and against geq to geq's own coil model ([M-260](MEASUREMENTS.md#m-260)) | `VacuumMirror`, `MirrorMachine.hpp`, `tools/geq-benchmark/export_vacuum.py` |
 | MR-4 | the free-boundary rotating mirror against geq, in the mode geq solves in. **MR-4a** the reference: direct free boundary, profiles vanishing at the labels at orders 2 and 3, `φ₀` tightened, `N_D` held ([M-261](MEASUREMENTS.md#m-261)); **MR-4b** MEQ converges on it from the vacuum, quadratically, with a negative span; **MR-4c** MEQ against itself in `h` and `k` ([M-262](MEASUREMENTS.md#m-262)); **MR-4d** MEQ against geq at 129², 257² and 513² as a matrix, the difference falling at geq's rate, with shipped geq's bias as the control ([M-263](MEASUREMENTS.md#m-263)) | `RotatingMirror` (`solve`, `resolution`), `tools/geq-benchmark/export_rotating.py` and `reference/rotating/` |
 | MR-5 | the mirror from a file: `[boundary.electrode]` (`ψ_inner`), `SupportShape = "box"`, `AxialEdge`, `AlignPlasma`; the driver reproduces the library to the bit ([M-264](MEASUREMENTS.md#m-264)), adaptively under a judged estimator ([M-279](MEASUREMENTS.md#m-279)), on the card ([M-280](MEASUREMENTS.md#m-280)), and with no retry rung beside the box ([M-277](MEASUREMENTS.md#m-277)) | `examples/mirror-rotating.toml`, `ConfigTests`' `mirror_keys`, `RotatingMirror` (`driver`, `adaptive`, `device`); `CLAUDE_DRIVER.md` |
@@ -228,20 +214,15 @@ The two midplane gauges and the mirror's stabilisation carry no stage label:
 [M-293](MEASUREMENTS.md#m-293), [M-294](MEASUREMENTS.md#m-294)), below;
 `RotatingMirror`'s `midplane`, `vacuum_gauge`, `border` and `route` suites.
 
-**MR-0 WAS THE CAMPAIGN'S FALSIFYING EXPERIMENT, AND IT PASSED.** Whether MEQ's
-semicircular exterior is admissible for a machine whose flux tube leaves the
-domain → [M-169](MEASUREMENTS.md#m-169): with `Γ` put outside the machine no
-current lies beyond it at any Mach number, and lower Mach costs only modes.
-[M-168](MEASUREMENTS.md#m-168)'s contrary reading measured the current beyond a
-radius inside the machine and is superseded. **A threshold of `M ≳ 6` was
-FALSIFIED** the same way: it rested on that radius, carried out of an
-exploratory run onto a machine half a metre larger. *A threshold measured at
-one arbitrary value of a free parameter is a statement about that value*, and
-an admissibility test is a statement about where `Γ` was put, not about the
-machine. The diagnostic counts only the exterior support connected to `Γ`,
-because the box has no radial bound off the mesh and the labels recur on the
-midplane far out beyond the expander, where the centrifugal source is not
-finite.
+**WITH `Γ` OUTSIDE THE MACHINE, MEQ'S SEMICIRCULAR EXTERIOR IS ADMISSIBLE**
+for a machine whose flux tube leaves the domain (MR-0,
+→ [M-169](MEASUREMENTS.md#m-169)): no current lies beyond `Γ` at any Mach
+number, and lower Mach costs only modes. *An admissibility test is a statement
+about where `Γ` was put, not about the machine*, and a threshold measured at one
+arbitrary value of a free parameter is a statement about that value. The
+diagnostic counts only the exterior support connected to `Γ`, because the box
+has no radial bound off the mesh and the labels recur on the midplane far out
+beyond the expander, where the centrifugal source is not finite.
 
 **IF `Γ` EVER HAS TO SIT CLOSE** — a mesh budget, or a machine whose plasma
 genuinely leaves the domain — the extension that fits is FB-7's split
@@ -253,13 +234,11 @@ an unmeshed region, so it is built only if a measurement says `ρ_Γ` cannot
 move; [M-169](MEASUREMENTS.md#m-169) has the irreducible error at a close `Γ`
 that it would buy back.
 
-**WHAT THE VACUUM STAGE CHANGED**: the coils are meshed inside `Γ = 3.0` rather
-than outside it, so `ρ_Γ` is set by the copper and not the plasma
-(`CLAUDE_FB.md`, FB-7). **What the support stage found**: `Ψ = 1` is a moving
-edge of the box, so a mirror's `F` must vanish at the inner label as well as
-the outer one (`docs/rotation.rst`, *A magnetic mirror*) — which decided how
-MR-4 writes its profiles and transfers geq's. **What MR-4's run answered**
-([M-262](MEASUREMENTS.md#m-262)): the bordered Newton converges with a negative
+**The coils are meshed inside `Γ = 3.0`**, so `ρ_Γ` is set by the copper and
+not the plasma (`CLAUDE_FB.md`, FB-7). **`Ψ = 1` is a moving edge of the box**,
+so a mirror's `F` must vanish at the inner label as well as the outer one
+(`docs/rotation.rst`, *A magnetic mirror*), which is how MR-4 writes its
+profiles and transfers geq's. **On MR-4's case** ([M-262](MEASUREMENTS.md#m-262)): the bordered Newton converges with a negative
 span from a vacuum guess, undamped; geq's `N_D` hold works inside geq; the
 stopping target, relative to the cold residual, is not loose against the
 plasma's own flux; and zero initial exterior coefficients cost nothing.
@@ -288,13 +267,11 @@ Three traps from building it. **Read the midplane flux off `q`, not `ψ_h`**:
 mirror mesh, and a crossing table built on it stalls Newton. **The crossings
 are border unknowns**, `R₀` at 32 knots in `Ψ` by default
 (`GradShafranovSolver::setMidplaneGaugeKnots()`), and Newton is quadratic; a
-table re-tabulated once per iteration and frozen within it — retired — makes it
-linear, at a contraction that grows with the pressure. **That the left-out
-term is what stops a dense plasma converging was believed and is FALSIFIED**:
-the bordered gauge stalls where the freeze did, at the same peak density and
-merit, and so does a held table with nothing moving
-(→ [M-283](MEASUREMENTS.md#m-283), [M-285](MEASUREMENTS.md#m-285)); what does
-is the stabilisation, below.
+table frozen within each iteration makes it linear, at a contraction that grows
+with the pressure. **The gauge's coupling is not what caps a dense plasma**: a
+held table with nothing moving stalls at the same peak density and merit as the
+bordered gauge (→ [M-283](MEASUREMENTS.md#m-283),
+[M-285](MEASUREMENTS.md#m-285)); the stabilisation, below, is what lifts it.
 **A nearer start does not pay**: the same densities solved first on the
 vacuum's crossing held save one bordered step of three at most and cost more
 than they save (→ [M-284](MEASUREMENTS.md#m-284)). **A density flat at a
@@ -312,10 +289,9 @@ slope `E′`: thousands of knots for carbon at `M = 6`. So the midplane gauge is
 the route for three species at high Mach, not a precondition for every mirror.
 `R_ref` is already at its range-minimising value, so no tuning of it helps.
 
-**AND IT DOES NOT MAKE geq'S BENCHMARK EASIER — EXPECTED, AND FALSIFIED.** It
-was expected to make MEQ's `n_s0` and geq's `N_s` one quantity up to geq's one
-global offset. Under MR-4a's hold geq's `N_s` are its zero-potential densities,
-not midplane ones, so geq's plasma in the midplane gauge is geq's
+**THE MIDPLANE GAUGE DOES NOT MAKE geq'S BENCHMARK EASIER.** MEQ's `n_s0` and
+geq's `N_s` are not one quantity up to geq's global offset: under MR-4a's hold
+geq's `N_s` are its zero-potential densities, not midplane ones, so geq's plasma in the midplane gauge is geq's
 quasineutrality solved at each surface's crossing on geq's 513² state: an
 output, `nmid_*.dat`, beside geq's answer, and farther from `N_s` than the
 fixed-radius transfer. `theGaugeTransferIsLoadBearing` is pointed at the
@@ -345,12 +321,11 @@ support defaults to the mirror's stabilisation**, `τ = 3/max(R, 0.1 m)`
 Under it the coarsest mesh reaches the posed problem's own, mesh-converged fold
 near 4.16e19 to about 1% (`CLAUDE_HDGGS.md`, *A constant `τ` folds inside one
 element*, → [M-291](MEASUREMENTS.md#m-291),
-[M-293](MEASUREMENTS.md#m-293)). **So two stalls looked alike
-and are not**: 2e19 on level 0 was the discretisation's in both gauges, and the
-mirror's default solves it; 5e19 on this curve is past the plasma's own fold and
-nothing numerical does — while the SAME tables under the midplane gauge, a
-different plasma, converge at 5e19 on the coarsest mesh, which the suite now
-asserts, and fold only where `τ` does, linearly in `τ₀` and near 2.15e20 at
+[M-293](MEASUREMENTS.md#m-293)). **Two stalls look alike and are not**: 2e19
+on level 0 is the discretisation's in both gauges, and the mirror's default
+solves it; 5e19 on this curve is past the plasma's own fold and nothing
+numerical does — while the SAME tables under the midplane gauge, a different
+plasma, converge at 5e19 on the coarsest mesh, which the suite asserts, and fold only where `τ` does, linearly in `τ₀` and near 2.15e20 at
 `τ₀ = 3`. A tokamak keeps constant `τ = 1`; beside the box `Tau` without
 `TauScaling` is refused, since it could be either `τ` or `τ₀`.
 A ceiling is located by creeping up the primary branch in small steps, since a
@@ -364,9 +339,9 @@ solved crossing (→ [M-282](MEASUREMENTS.md#m-282)).
 
 ## The `C′(ψ)` gap, and the mutation tests
 
-**THE `C′(ψ)` GAP IS CLOSED, BY A MANUFACTURED FIXTURE, AND NO PUBLISHED
-BENCHMARK COULD HAVE CLOSED IT** — though an independent *implementation* has
-since confirmed it at 7.58× the drift, [M-167](MEASUREMENTS.md#m-167).
+**THE `C′(ψ)` GAP IS CLOSED BY A MANUFACTURED FIXTURE, AND NO PUBLISHED
+BENCHMARK CAN CLOSE IT**; the independent *implementation* in geq confirms it at
+7.58× the drift, [M-167](MEASUREMENTS.md#m-167).
 `C` constant is what collapses Maschke &
 Perrin's (4.6) to its (4.8) and makes the equation solvable at all, so a varying
 `C` is exactly what has no closed form — the route is manufactured by necessity
@@ -382,30 +357,22 @@ the temperatures free. `C` then drifts **2.50×** over the sweep with `C″ = 2.
 exactly, the densities vary **33.8×** across the box, and the two
 implementations agree at **7.13e-16 in `F`** and **5.26e-16 in `dF/dψ`**:
 
-→ **[M-68](MEASUREMENTS.md#m-68)** — both closures · `F` · `dF/dψ` · `p` · `φ₀`
-
 **AND TWO TRANSCRIPTIONS AGREEING ONLY PROVES THE COPYING WAS CONSISTENT**, so
 the fixture carries a second route to its own pressure: `potentialByBisection()`
 solves (97) by bisection with **`C` appearing nowhere**, and differencing it
 reaches the closed form's derivatives. A slip shared between MEQ's `C`-chain and
 the fixture's would pass the pointwise comparison and fail this one.
 
-→ **[M-69](MEASUREMENTS.md#m-69)** — (97)'s residual · `p` · `dp/dψ` · `d²p/dψ²`
-
-→ **[M-70](MEASUREMENTS.md#m-70)** — the mutations, and `p` not moving under them
-
-**THE STANDING CLAIM THAT ONLY THE `dFdPsi` SWEEP TOUCHED `C′` IS WRONG, AND THE
-REAL GAP WAS NARROWER AND SHARPER.** `RotatingSourceTests`'
+**THE GAP IS `C′` AND `C″`, NOT `C`.** `RotatingSourceTests`'
 `thePressureMatchesTheIsothermalClosedForm` writes the exponent out by hand and
 pins `pressure()` and `densityExponent()` against it to **1e-14**, at profiles
-whose `C` drifts 1.21× — so **`C` itself was already independently pinned**, and
-`RotatingNewtonConvergence` runs at `C′ ≠ 0` as well. What had no analytic
-reference is `C′` and `C″`, which enter nothing but `dp/dψ` and `d²p/dψ²` — that
-is, nothing but `f()` and `dFdPsi()` — and were checked only by central
-differences at 1e-6 to 1e-7. An `O(1)` error would have been caught; a term
-smaller than the differencing floor would not.
+whose `C` drifts 1.21× — so **`C` itself is independently pinned**, and
+`RotatingNewtonConvergence` runs at `C′ ≠ 0` as well. `C′` and `C″` enter
+nothing but `dp/dψ` and `d²p/dψ²` — that is, nothing but `f()` and `dFdPsi()` —
+and without the fixture only central differences at 1e-6 to 1e-7 check them,
+which catch an `O(1)` error and miss a term smaller than the differencing floor.
 
-**AND IT FOUND A HOLE NOBODY HAD NAMED, IN THE CHARGE WEIGHTING.**
+**THE FIXTURE ALSO COVERS THE CHARGE WEIGHTING.**
 `closedFormState()` is built on `Z₁T₂ − Z₂T₁`, `Z₁m₂ − Z₂m₁` and `m₁T₂ − m₂T₁`,
 and **every two-species rotating configuration in the tree runs at `Z = ±1`**,
 where those collapse to `T₁ + T₂` and `m₁ + m₂`. `Z = 6` appears only in
@@ -434,21 +401,20 @@ pre-asymptotic step — `r₂/r₁² = 1.2e-02` says the iteration is quadratic 
 there is simply no clean tail. The threshold was calibrated between the two
 readings rather than copied.
 
-**`ψ`-DEPENDENT `T` AND `ω` ARE NO LONGER PART OF THAT GAP, AND THE TWO ARE
+**`ψ`-DEPENDENT `T` AND `ω` ARE NOT PART OF THAT GAP, AND THE TWO ARE
 WORTH KEEPING APART.** Maschke & Perrin's §4 leaves `T(ψ)` free and `ω(ψ)` with
 it, so `MaschkePerrinConvergence.cpp` drives `meq::RotatingSource` on five
 varying profiles against a closed form. **`C′ ≠ 0` is what remains**, and no
 exact solution can reach it — see *Maschke & Perrin is the second exact rotating
 benchmark*.
 
-**THE +5% MUTATION TEST WAS RE-RUN ON THE ROTATING CASE AND REPRODUCES THE
-STATIC RESULT EXACTLY.** Perturbing `RotatingSource::dFdPsi` by 5% leaves every
+**THE +5% MUTATION ON THE ROTATING CASE REPRODUCES THE STATIC RESULT EXACTLY.** Perturbing `RotatingSource::dFdPsi` by 5% leaves every
 L2 error and every convergence rate unchanged **to all seven digits printed**, at
 `k = 1, 2, 3`; Newton goes 3 iterations to 6, observed order 1.980 to 1.055, and
 the assembled-Jacobian check 3.5e-11 to 2.1e-04. So the rate tables FL-4 rests on
 are blind to the defect, and the Jacobian check and the order are what see it.
 
-**THREE TRAPS FROM FL-5 TO FL-7, ALL OF THE SAME SPECIES.**
+**THREE TRAPS OF FL-5 TO FL-7, ALL OF THE SAME SPECIES.**
 
 **A control on the reference curve is blind to the entire rotation chain rule.**
 The gauge pins `φ₀(R_ref) = 0`, so at `R = R_ref` the exponent and *both* its
@@ -468,17 +434,15 @@ broken Jacobian, 3.8 is an artefact.
 **A comparison against an exact zero has no relative tolerance.** `φ₀` vanishes
 identically on `R = R_ref`, and identically everywhere at `ω = 0`, so the
 root-find-against-closed-form check compared 1e-33 with 0.0 and failed at every
-such point. The fix is a floor at the problem's own energy scale, not a
-case-dependent one read off the configuration — which was the first attempt and
-failed again at `ω = 0`, where the scale is itself zero.
+such point. The floor is the problem's own energy scale, not one read off the
+configuration, which fails at `ω = 0`, where that scale is itself zero.
 
 ## Maschke & Perrin is the second exact rotating benchmark, and what it buys is the SOURCE and not the discretisation
 
 `tests/analytic/MaschkePerrin.hpp` and `tests/convergence/MaschkePerrinConvergence.cpp`.
 
-**THE FLOW PLAN REJECTED THIS PAPER AS AN ADIABATIC CLOSURE ON THE STRENGTH OF A
-`γ` IN THE EQUATIONS, AND THAT READING IS WRONG.** Wrong section:
-`refs/MaschkePerrin.pdf` — *Plasma Physics* **22** (1980) 579, not the Phys.
+**ITS §4 IS (136)'S ISOTHERMAL CLOSURE, NOT AN ADIABATIC ONE, DESPITE THE `γ` IN
+ITS EQUATIONS.** `refs/MaschkePerrin.pdf` — *Plasma Physics* **22** (1980) 579, not the Phys.
 Lett. A 102 (1984) everyone cites — carries two solutions, and its **§4** takes
 the temperature as a surface quantity and is (136)'s isothermal closure. `γ`
 appears there once, only inside `γΩ²`, whose job is to convert between the
@@ -486,13 +450,11 @@ adiabatic sound speed of (4.11)'s Mach number and the isothermal one the
 equation actually knows, so it cancels out of the solution: **every `γ` works,
 not just `γ = 1`**, and `γΩ²` is the isothermal Mach number squared at `R₀`. Its
 **§3**, the actual polytrope, carries a **power law** where §4 carries an
-exponential and is **not** ours. The mistake is recorded because it is this
-project's standing hazard — three closures that look alike — biting the plan
-that warns about it. `μ₀` is restored by `p_SI = p_M&P/μ₀`, the paper working in
+exponential and is **not** ours. Three closures that look alike are this
+project's standing hazard. `μ₀` is restored by `p_SI = p_M&P/μ₀`, the paper working in
 `j = ∇×B`.
 
-**AND THE PDE IS LI & ZHU'S RENAMED, WHICH IS THE FINDING RATHER THAN A
-DISAPPOINTMENT.** Read (4.10) against Li & Zhu's (12):
+**THE PDE IS LI & ZHU'S RENAMED.** Read (4.10) against Li & Zhu's (12):
 
 ```
 Δ*ψ = −p₁ r² exp[ M₀²( r²/R₀² − 1 ) ] − F₀           Li & Zhu (12)

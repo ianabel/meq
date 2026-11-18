@@ -1,0 +1,292 @@
+#ifndef MEQ_CUTRULE_HPP
+#define MEQ_CUTRULE_HPP
+
+#include <vector>
+
+/*
+ * AN EXACT RULE ON THE PART OF A TRIANGLE WHERE A POLYNOMIAL IS POSITIVE:
+ * stage CE-0 of EDGE-NEWTON-PLAN.md, section 4.
+ *
+ * The plasma edge on element K is the zero set of the element's own
+ * potential, s( psi_h|_K - psi_b ), a polynomial of degree k. With a fixed
+ * Gauss rule the source integral JUMPS as quadrature points cross that set,
+ * which is why a profile with p'( 0 ) != 0 is not solvable today
+ * (CLAUDE_FB.md, *At j = 0*). This class integrates over the set itself.
+ *
+ *
+ * THE METHOD IS FRIES & OMEROVIC (2016, doi:10.1002/nme.5121) AS PUBLISHED
+ * ------------------------------------------------------------------------
+ *
+ * On a reference triangle with valid level-set data (each edge cut at most
+ * once, exactly two edges cut), and in the order the paper gives:
+ *
+ *   1. RECONSTRUCTION. The two edge crossings A, B; an order-m interface
+ *      element whose m - 1 inner nodes start equally spaced on the chord AB
+ *      (the "linear reconstruction") and move to the zero set by the
+ *      Newton-Raphson iteration of their eq. (3.1) along the chord's normal
+ *      (their variant 13, which Fries et al. 2017 carry forward).
+ *   2. DECOMPOSITION. The triangle falls into a sub-triangle at the lone
+ *      corner and a sub-quadrilateral at the other two, each with the
+ *      interface element as one side and every other side straight. Their
+ *      order-m Lagrange nodes are placed by the transfinite map of Solin,
+ *      Segeth and Dolezel (Fries et al. 2017, appendix 7.1, eq. 7.1-7.3; the
+ *      quadrilateral's is Gordon and Hall's blending), and each sub-element
+ *      is then isoparametric on those nodes.
+ *   3. QUADRATURE. Standard Gauss rules mapped onto the sub-elements, and onto
+ *      the interface element for the surface rule.
+ *   4. RECURSION. Data that is not valid, and a sub-element whose Jacobian is
+ *      not positive, are handled by refining the reference element and
+ *      treating each child the same way.
+ *
+ * The interface element, the sub-elements and their nodes are equally spaced
+ * Lagrange elements of one order m, as the paper's are.
+ *
+ *
+ * WHAT EDGE-NEWTON-PLAN.md SECTION 4.3 ADDS AROUND IT, AND WHY
+ * -----------------------------------------------------------
+ *
+ * The paper decides validity from the signs at a SAMPLE GRID, and says that
+ * this does not guarantee the construction succeeds. A closed curve inside an
+ * element is invisible to any grid coarser than it (M-421: a curve of radius
+ * 0.04 missed outright). So validity here is CERTIFIED from the Bernstein form
+ * of the polynomial, which is this class's input:
+ *
+ *   * ONE-SIGNED if every Bernstein coefficient is (the convex hull property).
+ *   * VALID if the corners split one against two, the two edges at the lone
+ *     corner each have exactly one sign change in their edge coefficients and
+ *     the third edge none (Descartes' rule in Bernstein form: exactly one
+ *     root, and none), and the derivative along the chord's normal is
+ *     one-signed. The last makes every search line meet the zero set exactly
+ *     once inside the triangle, so the zero set is ONE curve from A to B and
+ *     the paper's iteration has a unique root to find. It is what rules out
+ *     a closed curve that the corner and edge tests cannot see.
+ *   * Anything else is refined, by the same four-way split the paper uses,
+ *     each child's coefficients by blossoming (barycentric Bernstein
+ *     subdivision, Reuter et al.).
+ *
+ * And four guards, each the plan's R-number:
+ *
+ *   * R1. A corner value within `vertexSnap` of the element's coefficient
+ *     scale is OUTSIDE, which is insidePlasma()'s strict > 0. (The paper
+ *     perturbs such a value by 1e-13.) An edge whose coefficients all are
+ *     within it of the child's own scale is no cut: it takes the sign of
+ *     the rest of the child where that is one sign, and is outside
+ *     otherwise; refined, it would be followed to the depth cap. Two
+ *     crossings closer than `chordFloor` are no cut.
+ *   * R3. Refinement stops at `maximumDepth`, and a child there is classified
+ *     by the sign of its mean (the sum of its coefficients): what is mislaid
+ *     is inside a child of area 4^-depth of the element's, which the
+ *     default puts at 16 epsilon -- depth 24 in double, 9 in single.
+ *   * R4. A tiny piece is integrated, never dropped.
+ *   * R5. After construction, |phi|/|grad phi| at the surface rule's points
+ *     must be below `interfaceTolerance` (in the element's reference length),
+ *     or the child is refined: curvature the interface element does not
+ *     resolve is refined away rather than integrated wrongly.
+ *
+ *
+ * WHAT IT RETURNS
+ * ---------------
+ *
+ * Reference coordinates throughout, on the triangle (0,0), (1,0), (0,1),
+ * which is MFEM's. Volume weights are reference area; the inside and outside
+ * rules TILE the triangle exactly, since every sub-element shares the
+ * interface element with its partner and every other side is straight. The
+ * surface weights are reference arc length, with the unit reference normal
+ * pointing INTO the positive side; the caller applies the map. For an affine
+ * element `ds = w | A t |`, and for the edge term of EDGE-NEWTON-PLAN.md
+ * section 1.4 the coarea form `ds_x/|grad_x psi| = |det J| ds_xi/|grad_xi psi|`
+ * needs only the reference gradient.
+ *
+ * MFEM-FREE, like PlasmaComponent and ExteriorDtN, so CI gates it; and a
+ * template on the scalar so that one suite runs in double and in single in
+ * every build. The default tolerances scale with the scalar's epsilon.
+ *
+ * Reentrant: a CutRule is immutable after construction, and build() writes
+ * only into the caller's CutQuadrature.
+ */
+
+namespace meq
+{
+	/// The certificate: wholly on the positive side, wholly on the negative
+	/// side, or cut.
+	enum class CutClass
+	{
+		Inside,
+		Outside,
+		Cut
+	};
+
+	/// A volume point in reference coordinates, with its reference-area weight.
+	template< typename Real >
+	struct CutVolumePoint
+	{
+		Real x;
+		Real y;
+		Real weight;
+	};
+
+	/// A surface point in reference coordinates, with its reference arc-length
+	/// weight and the unit reference normal into the positive side.
+	template< typename Real >
+	struct CutSurfacePoint
+	{
+		Real x;
+		Real y;
+		Real weight;
+		Real normalX;
+		Real normalY;
+	};
+
+	/// What one build() did, for the cost table and the tests.
+	struct CutRuleCounts
+	{
+		int levelSetEvaluations = 0;  ///< values and gradients of the polynomial
+		int subdivisions = 0;         ///< children refined
+		int deepest = 0;              ///< the deepest child reached
+		int capped = 0;               ///< children classified at the depth cap (R3)
+		int cutLeaves = 0;            ///< children integrated by the construction
+		int uncutLeaves = 0;          ///< children certified one-signed
+		int snappedCorners = 0;       ///< corner values put outside by R1
+		int snappedEdges = 0;         ///< children with an edge on the level set, R1
+		int interfaceRefinements = 0; ///< children refined by R5 or a Jacobian
+	};
+
+	/// The rules, and the certificate they came with.
+	template< typename Real >
+	struct CutQuadrature
+	{
+		CutClass classification = CutClass::Outside;
+		std::vector< CutVolumePoint< Real > > inside;
+		std::vector< CutVolumePoint< Real > > outside;
+		std::vector< CutSurfacePoint< Real > > surface;
+		CutRuleCounts counts;
+	};
+
+	/**
+	 * The construction's parameters. defaults() is the construction
+	 * CutRuleTests measures (MEASUREMENTS.md M-424): m = 6, p = 8, and the
+	 * guards' tolerances and the depth from the scalar's epsilon. The solver
+	 * does not ship it: SourceIntegrator derives m and p for each element
+	 * degree from meq::CutPlasmaEdge (meq::cutRuleOptions()), and takes the
+	 * depth and R5's tolerance from there, defaulting to these.
+	 */
+	template< typename Real >
+	struct CutRuleOptions
+	{
+		int interfaceOrder = 6;   ///< m, the interface and sub-element order
+		int gaussPoints = 8;      ///< p, Gauss points per direction
+		int maximumDepth = 24;    ///< R3; defaults() scales it with epsilon
+		Real vertexSnap = 0;      ///< R1, relative to the coefficient scale
+		Real chordFloor = 0;      ///< R1, in reference length
+		Real interfaceTolerance = 0; ///< R5, in reference length; infinite disables it
+
+		/// m = 6, p = 8; the depth whose children are 16 eps of the element
+		/// (24 in double, 9 in single); vertexSnap 45 eps (1e-14 in double),
+		/// chordFloor sqrt( eps )/100 (1.5e-10), interfaceTolerance
+		/// max( 1e-12, 64 eps ).
+		static CutRuleOptions defaults();
+	};
+
+	/**
+	 * THE GAUSS POINTS PER DIRECTION THAT INTEGRATE A POLYNOMIAL OF DEGREE
+	 * @a volumeDegree EXACTLY on the sub-elements of an interface element of
+	 * order @a interfaceOrder, wherever the interface element is exact.
+	 *
+	 * Each sub-element is an order-m map from the square (the triangle's
+	 * collapsed), so a degree-q integrand pulls back to degree q m in each
+	 * direction and the map's Jacobian adds 2m - 1: p Gauss points are exact
+	 * for q m + 2m - 1 <= 2p - 1. The same reading of "degree" as
+	 * mfem::SimplexCutIntegrationRules' order, which places Order*m + 2m - 1
+	 * along its curve.
+	 *
+	 * @throws std::invalid_argument for a negative degree or an order below 1.
+	 */
+	int cutGaussPoints( int volumeDegree, int interfaceOrder );
+
+	/**
+	 * Fries & Omerovic's rule for one polynomial degree. Construct once per
+	 * degree; build() and classify() are then reentrant.
+	 */
+	template< typename Real >
+	class CutRule
+	{
+		public:
+			/// @throws std::invalid_argument for a degree outside [ 1, 12 ],
+			///         an interface order outside [ 1, 16 ], a Gauss count
+			///         outside [ 1, 160 ] (the derived construction at k = 6) or
+			///         a negative depth.
+			explicit CutRule( int degree,
+			                  CutRuleOptions< Real > const &options = CutRuleOptions< Real >::defaults() );
+
+			int degree() const;
+			CutRuleOptions< Real > const &options() const;
+
+			/// ( n+1 )( n+2 )/2.
+			int coefficientCount() const;
+
+			/// The lattice point ( j/n, l/n ) that bernsteinFromLattice()
+			/// reads value @a index at. Indices run over l, then j.
+			void latticePoint( int index, Real &x, Real &y ) const;
+
+			/// Bernstein coefficients from values at the latticePoint()s.
+			void bernsteinFromLattice( Real const *values, Real *coefficients ) const;
+
+			/// The polynomial and its reference gradient at ( x, y ).
+			Real evaluate( Real const *coefficients, Real x, Real y,
+			               Real *dx = nullptr, Real *dy = nullptr ) const;
+
+			/// The certificate alone: refined until each child is one-signed or
+			/// valid, and nothing integrated. Cut as soon as one child is.
+			CutClass classify( Real const *coefficients ) const;
+
+			/// The certificate and the rules. The inside and outside rules
+			/// tile the triangle whatever the classification.
+			CutClass build( Real const *coefficients, CutQuadrature< Real > &out ) const;
+
+		private:
+			struct Child
+			{
+				Real x[ 3 ];
+				Real y[ 3 ];
+				int depth;
+			};
+
+			int n;
+			int count;
+			CutRuleOptions< Real > settings;
+
+			std::vector< Real > latticeInverse;   // count x count
+
+			// The fixed tables of the decomposition, all at the Gauss points.
+			int m;
+			int p;
+			std::vector< Real > curveValue;       // p x ( m + 1 )
+			std::vector< Real > curveDerivative;  // p x ( m + 1 )
+			std::vector< Real > curveWeight;      // p
+			int triangleRows;
+			std::vector< Real > trianglePosition; // rows x ( m + 2 ): [ L, X_0 .. X_m ]
+			std::vector< Real > triangleDa;
+			std::vector< Real > triangleDb;
+			std::vector< Real > triangleWeight;
+			int quadRows;
+			std::vector< Real > quadPosition;     // rows x ( m + 3 ): [ P1, P2, Y_0 .. Y_m ]
+			std::vector< Real > quadDa;
+			std::vector< Real > quadDb;
+			std::vector< Real > quadWeight;
+			std::vector< Real > fullA;            // the collapsed rule on the triangle
+			std::vector< Real > fullB;
+
+			CutClass run( Real const *coefficients, CutQuadrature< Real > *out ) const;
+			void childCoefficients( Real const *root, Child const &child, Real *into ) const;
+			bool construct( Real const *root, Real const *local, Child const &child,
+			                CutQuadrature< Real > &out ) const;
+			void uncutLeaf( Child const &child, bool inside, CutQuadrature< Real > &out ) const;
+	};
+
+	extern template struct CutRuleOptions< double >;
+	extern template struct CutRuleOptions< float >;
+	extern template class CutRule< double >;
+	extern template class CutRule< float >;
+}
+
+#endif

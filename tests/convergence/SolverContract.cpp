@@ -7,6 +7,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 #include "mfem.hpp"
 
@@ -1145,6 +1146,88 @@ BOOST_AUTO_TEST_CASE( threadedAssemblyReproducesSerialAssemblyOnANonlinearSource
 #endif
 }
 
+
+/*
+ * A NEWTON THAT REACHES A NON-FINITE RESIDUAL IS MEQ'S RUNTIME ERROR, with the
+ * last iterate whose residual was finite left in the solution.
+ *
+ * mfem::NewtonSolver refuses a non-finite residual norm by MFEM_VERIFY -- an
+ * mfem::ErrorException, which is not a std::runtime_error, so anything that
+ * reports a failed solve by catching one (solve()'s own check of a Delta that
+ * reads psi, the driver's ladder) is skipped, and the NaN iterate is what the
+ * solver then holds. Single precision reached it on AnisotropicConvergence's
+ * firehose refusal by overflowing a diverging Newton, where double ran out of
+ * budget first and named the limit. MEASUREMENTS.md M-350.
+ *
+ * The source here is undefined above psi = 0.5 -- NaN, as a law evaluated
+ * past its range returns -- which Example 5's first Newton step reaches, so
+ * the residual after it is not finite in either format.
+ */
+BOOST_AUTO_TEST_CASE( aNonFiniteResidualIsTheSolversRuntimeError )
+{
+	class UndefinedAboveAHalf : public meq::Source
+	{
+		public:
+			explicit UndefinedAboveAHalf( meq::analytic::ManufacturedNonlinear const &eqIn )
+				: inner( eqIn )
+			{
+			}
+
+			double f( double radius, double z, double psi ) const override
+			{
+				return psi > 0.5 ? std::numeric_limits<double>::quiet_NaN()
+				                 : inner.f( radius, z, psi );
+			}
+
+			double dFdPsi( double radius, double z, double psi ) const override
+			{
+				return psi > 0.5 ? std::numeric_limits<double>::quiet_NaN()
+				                 : inner.dFdPsi( radius, z, psi );
+			}
+
+		private:
+			EquilibriumSource<meq::analytic::ManufacturedNonlinear> inner;
+	};
+
+	meq::analytic::ManufacturedNonlinear const eq
+		= meq::analytic::ManufacturedNonlinear::example5();
+	UndefinedAboveAHalf const source( eq );
+	mfem::FunctionCoefficient psi( [ &eq ]( mfem::Vector const &x )
+	{
+		return eq.psi( x( 0 ), x( 1 ) );
+	} );
+
+	mfem::Mesh mesh = makeMesh( 8 );
+	meq::GradShafranovSolver solver( mesh, 2 );
+	solver.setSource( source );
+	solver.setBoundaryData( psi );
+	std::string what;
+	bool foreign = false;
+	try
+	{
+		solver.solve();
+	}
+	catch ( std::runtime_error const &error )
+	{
+		what = error.what();
+	}
+	catch ( std::exception const &error )
+	{
+		foreign = true;
+		what = error.what();
+	}
+	std::printf( "\n  a non-finite residual: %s\n", what.c_str() );
+	BOOST_TEST( !foreign, "solve() threw something other than std::runtime_error: " << what );
+	BOOST_TEST( what.find( "not finite" ) != std::string::npos, what );
+
+	mfem::GridFunction const &potential = solver.potential();
+	mfem::real_t const *const data = potential.HostRead();
+	bool finite = true;
+	for ( int i = 0; i < potential.Size(); ++i )
+		finite = finite && std::isfinite( static_cast<double>( data[ i ] ) );
+	BOOST_TEST( finite, "the solver holds a non-finite iterate after the failure" );
+}
+
 /*
  * Every trace solver this build has must reach the same equilibrium.
  *
@@ -1508,4 +1591,104 @@ BOOST_AUTO_TEST_CASE( aPrescribedAxisPointIsRefusedRatherThanDefaulted )
 	BOOST_CHECK( solver.axisConstraint() == A::NodalMaximum );
 	BOOST_CHECK_NO_THROW( solver.setAxisConstraint( A::PrescribedPoint ) );
 	BOOST_CHECK( solver.axisConstraint() == A::PrescribedPoint );
+}
+
+/*
+ * THE LOCAL REFINEMENT TAKES, IS ON BY DEFAULT, AND MOVES THE ANSWER ONLY AT
+ * ROUND-OFF.
+ *
+ * GradShafranovSolver::setLocalRefinement() is upstream's
+ * DarcyHybridization::SetLocalRefinement(), applied before every
+ * FormLinearSystem(): one refinement pass with a double residual on the
+ * element-local recovery and a double load on Reconstruct() (MEASUREMENTS.md
+ * M-379 to M-381, M-387). On the linear path both reach the answer, so:
+ *
+ *   - on and off must DIFFER, in psi_h and in psi*: a pass that did not run
+ *     would leave them equal, and a switch that does not take likewise;
+ *   - they must differ by no more than the unrefined route's own error, a
+ *     few thousand eps of the field at the worst element (M-380), whatever
+ *     the format: a sign error in the pass would move them by the field;
+ *   - and a switch thrown between two solves of one solver must give what a
+ *     solver built with it gives, bit for bit, since it takes effect at the
+ *     next solve, the reconstruction included.
+ */
+BOOST_AUTO_TEST_CASE( theLocalRefinementTakesAndMovesTheAnswerOnlyAtRoundOff )
+{
+	meq::analytic::SolovievEquilibrium const eq = meq::analytic::SolovievEquilibrium::nstx();
+	mfem::FunctionCoefficient sourceCoeff( [ &eq ]( mfem::Vector const &x )
+	{
+		return eq.f( x( 0 ), x( 1 ), 0.0 );
+	} );
+	mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x )
+	{
+		return eq.psi( x( 0 ), x( 1 ) );
+	} );
+	double const eps = std::numeric_limits<mfem::real_t>::epsilon();
+
+	auto largest = []( mfem::Vector const &v )
+	{
+		double m = 0.0;
+		for ( int i = 0; i < v.Size(); ++i )
+			m = std::max( m, std::abs( static_cast<double>( v( i ) ) ) );
+		return m;
+	};
+	auto apart = []( mfem::Vector const &a, mfem::Vector const &b )
+	{
+		double m = 0.0;
+		for ( int i = 0; i < a.Size(); ++i )
+			m = std::max( m, std::abs( static_cast<double>( a( i ) ) - static_cast<double>( b( i ) ) ) );
+		return m;
+	};
+
+	std::printf( "\n  the local refinement, Solov'ev on the linear path, on against off (of the field, in eps)\n" );
+	for ( int order : { 1, 2, 3 } )
+	{
+		mfem::Mesh mesh = makeMesh( 16 );
+		auto solved = [ & ]( meq::GradShafranovSolver &solver )
+		{
+			solver.setSource( sourceCoeff );
+			solver.setBoundaryData( psiCoeff );
+			solver.solve();
+			solver.postProcess();
+		};
+		meq::GradShafranovSolver on( mesh, order );
+		BOOST_TEST( on.localRefinement(), "the local refinement is on by default" );
+		solved( on );
+		meq::GradShafranovSolver off( mesh, order );
+		off.setLocalRefinement( false );
+		BOOST_TEST( !off.localRefinement() );
+		solved( off );
+
+		mfem::Vector const psiOn( on.potential() ), psiOff( off.potential() );
+		mfem::Vector const starOn( on.postProcessedPotential() ), starOff( off.postProcessedPotential() );
+		psiOn.HostRead();
+		psiOff.HostRead();
+		starOn.HostRead();
+		starOff.HostRead();
+		double const psiApart = apart( psiOn, psiOff )/largest( psiOff )/eps;
+		double const starApart = apart( starOn, starOff )/largest( starOff )/eps;
+		std::printf( "    k = %d: psi_h %.1f, psi* %.1f\n", order, psiApart, starApart );
+
+		BOOST_TEST( psiApart > 0.0, "k = " << order << ": psi_h is the same bits with the local refinement on "
+		                            "and off, so the pass did not run" );
+		BOOST_TEST( starApart > 0.0, "k = " << order << ": psi* is the same bits with the local refinement on "
+		                             "and off, so Reconstruct() did not refine" );
+		BOOST_TEST( psiApart < 1.0e4, "k = " << order << ": the refinement moved psi_h by " << psiApart
+		                              << " eps of its largest value, more than the unrefined route's own error "
+		                              "(M-380): the pass is wrong, not the route" );
+		BOOST_TEST( starApart < 1.0e4, "k = " << order << ": the refinement moved psi* by " << starApart
+		                               << " eps of its largest value, more than its own floor (M-381)" );
+
+		// Thrown between two solves of one solver: the next solve follows it.
+		on.setLocalRefinement( false );
+		on.solve();
+		on.postProcess();
+		mfem::Vector const psiAgain( on.potential() ), starAgain( on.postProcessedPotential() );
+		psiAgain.HostRead();
+		starAgain.HostRead();
+		BOOST_TEST( apart( psiAgain, psiOff ) == 0.0, "k = " << order << ": setLocalRefinement( false ) between "
+		                                              "solves did not reach the next recovery" );
+		BOOST_TEST( apart( starAgain, starOff ) == 0.0, "k = " << order << ": setLocalRefinement( false ) "
+		                                                "between solves did not reach the next reconstruction" );
+	}
 }

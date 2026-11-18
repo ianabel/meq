@@ -525,7 +525,7 @@ namespace meq
 	 * **AND IT SHARES ITS PHASE B WITH THE AXIS SEARCH**, which is the whole
 	 * reason the two live in one header: a change of basis per space and the
 	 * affine map of every element are constants of the DISCRETISATION, so a
-	 * second copy would be M-226's shape -- one upload counted twice and
+	 * second copy would be one upload counted twice and
 	 * attributable to neither.
 	 */
 	struct XPointFieldInputs
@@ -579,8 +579,8 @@ namespace meq
 	/**
 	 * Whether `MEQ_AXIS_DEVICE=force` is set in the environment.
 	 *
-	 * **THE ROUTES ARE GATED ON `DeviceIsValid() && !HostIsValid()`
-	 * ([M-232](../MEASUREMENTS.md)), AND THAT GATE WAS DECIDED ON CROSSINGS
+	 * **THE ROUTES ARE GATED ON `DeviceIsValid() && !HostIsValid()`,
+	 * AND THAT GATE WAS DECIDED ON CROSSINGS
 	 * ALONE.** It is the right call for bus traffic and it makes the kernels
 	 * unreachable on every shipped case -- which means the thing they were
 	 * written for cannot be TIMED, and a leg nobody can time is a leg whose
@@ -598,7 +598,7 @@ namespace meq
 	 * arms are pinned against `CriticalPointFinder::sweep()` by
 	 * `tests/unit/AxisSearchTests.cpp` and against each other by
 	 * `DeviceParity`; what it buys is a clock reading, at a measured cost in
-	 * transfers that M-232 records.
+	 * transfers.
 	 */
 	bool axisDeviceRouteForced();
 

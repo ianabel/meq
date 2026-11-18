@@ -82,6 +82,30 @@ namespace
 		return 6.0*t - 2.0;
 	}
 
+	/*
+	 * THE CONTINUATION PAST A TABLE'S END, at signed distance d from it and
+	 * width w: value f_e + f_e' g, slope f_e' g', curvature f_e' g''. A
+	 * quadratic taper, g = d ( 1 - |d|/2w ) out to |d| = w and flat at
+	 * +-w/2 beyond, so value and slope are continuous at the end (g' = 1
+	 * there) and at w (g' = 0 there), and the continuation is bounded.
+	 * meq::SourceView's profileContinuation() is this, to the operation.
+	 */
+	void continuation( double d, double width, double &g, double &gPrime, double &gDouble )
+	{
+		double const sign = d < 0.0 ? -1.0 : 1.0;
+		double const u = std::abs( d )/width;
+		if ( u >= 1.0 )
+		{
+			g = 0.5*sign*width;
+			gPrime = 0.0;
+			gDouble = 0.0;
+			return;
+		}
+		g = sign*width*( u - 0.5*u*u );
+		gPrime = 1.0 - u;
+		gDouble = -sign/width;
+	}
+
 	// Reject the values that would turn into a silently wrong interpolant later.
 	void checkTable( std::vector<meq::Knot> const & data )
 	{
@@ -150,6 +174,11 @@ namespace meq
 	double ScaledProfile::doublePrime( double psi ) const
 	{
 		return scaleFactor*innerProfile->doublePrime( psi );
+	}
+
+	void ScaledProfile::tableReach( double low, double high, TableReach &out ) const
+	{
+		innerProfile->tableReach( low, high, out );
 	}
 
 	Profile const & ScaledProfile::unscaled() const
@@ -326,28 +355,191 @@ namespace meq
 
 	double SplineProfile::operator()( double psi ) const
 	{
-		if ( psi <= knotData.front().psi )
-			return knotData.front().value;
-		if ( psi >= knotData.back().psi )
-			return knotData.back().value;
+		// THE CONTINUATION past either end: the end knot's value and slope
+		// carried on and tapered flat, so value and slope are continuous --
+		// and with them dF/dpsi of a source reading the value. See the class.
+		Knot const &first = knotData.front();
+		Knot const &last = knotData.back();
+		double const width = tableContinuationWidth*( last.psi - first.psi );
+		double g = 0.0, gPrime = 0.0, gDouble = 0.0;
+		if ( psi <= first.psi )
+		{
+			continuation( psi - first.psi, width, g, gPrime, gDouble );
+			return first.value + first.derivative*g;
+		}
+		if ( psi >= last.psi )
+		{
+			continuation( psi - last.psi, width, g, gPrime, gDouble );
+			return last.value + last.derivative*g;
+		}
 
 		return intervalAt( findInterval( psi ) )( psi );
 	}
 
 	double SplineProfile::prime( double psi ) const
 	{
-		if ( psi < knotData.front().psi || psi > knotData.back().psi )
-			return 0.0;
+		Knot const &first = knotData.front();
+		Knot const &last = knotData.back();
+		double const width = tableContinuationWidth*( last.psi - first.psi );
+		double g = 0.0, gPrime = 0.0, gDouble = 0.0;
+		if ( psi < first.psi )
+		{
+			continuation( psi - first.psi, width, g, gPrime, gDouble );
+			return first.derivative*gPrime;
+		}
+		if ( psi > last.psi )
+		{
+			continuation( psi - last.psi, width, g, gPrime, gDouble );
+			return last.derivative*gPrime;
+		}
 
 		return intervalAt( findInterval( psi ) ).prime( psi );
 	}
 
 	double SplineProfile::doublePrime( double psi ) const
 	{
-		if ( psi < knotData.front().psi || psi > knotData.back().psi )
-			return 0.0;
+		Knot const &first = knotData.front();
+		Knot const &last = knotData.back();
+		double const width = tableContinuationWidth*( last.psi - first.psi );
+		double g = 0.0, gPrime = 0.0, gDouble = 0.0;
+		if ( psi < first.psi )
+		{
+			continuation( psi - first.psi, width, g, gPrime, gDouble );
+			return first.derivative*gDouble;
+		}
+		if ( psi > last.psi )
+		{
+			continuation( psi - last.psi, width, g, gPrime, gDouble );
+			return last.derivative*gDouble;
+		}
 
 		return intervalAt( findInterval( psi ) ).doublePrime( psi );
+	}
+
+	void endPieceCurvature( Knot const &a, Knot const &b, bool atRight, double &second, double &third )
+	{
+		double const delta = b.psi - a.psi;
+		double const slope = ( b.value - a.value )/delta;
+		if ( atRight )
+			second = ( 2.0*a.derivative + 4.0*b.derivative - 6.0*slope )/delta;
+		else
+			second = ( 6.0*slope - 4.0*a.derivative - 2.0*b.derivative )/delta;
+		third = 6.0*( a.derivative + b.derivative - 2.0*slope )/( delta*delta );
+	}
+
+	EndPieceSplineProfile::EndPieceSplineProfile( std::vector<Knot> data, double rightLimitIn )
+		: SplineProfile( std::move( data ) ), rightLimitValue( rightLimitIn )
+	{
+		if ( !( rightLimitValue >= knots().back().psi ) )
+			throw std::invalid_argument( "meq::EndPieceSplineProfile: the right limit is inside the table" );
+	}
+
+	void EndPieceSplineProfile::rightPiece( double psi, double &value, double &slope, double &curvature ) const
+	{
+		std::vector<Knot> const &k = knots();
+		std::size_t const n = k.size();
+		double second = 0.0, third = 0.0;
+		endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+		double const d = psi - k[ n - 1 ].psi;
+		value = k[ n - 1 ].value + d*( k[ n - 1 ].derivative + d*( 0.5*second + d*third/6.0 ) );
+		slope = k[ n - 1 ].derivative + d*( second + 0.5*d*third );
+		curvature = second + d*third;
+	}
+
+	/*
+	 * PAST AN END, the end piece's Taylor polynomial about the end knot:
+	 * f_e + d ( f_e' + d ( c/2 + d j/6 ) ), c and j its curvature and third
+	 * derivative there. Inside, SplineProfile's own interpolant. Past the
+	 * right limit, the right end piece's tangent line there.
+	 */
+	double EndPieceSplineProfile::operator()( double psi ) const
+	{
+		std::vector<Knot> const &k = knots();
+		std::size_t const n = k.size();
+		double second = 0.0, third = 0.0;
+		if ( psi < k[ 0 ].psi )
+		{
+			endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
+			double const d = psi - k[ 0 ].psi;
+			return k[ 0 ].value + d*( k[ 0 ].derivative + d*( 0.5*second + d*third/6.0 ) );
+		}
+		if ( psi > rightLimitValue )
+		{
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( rightLimitValue, value, slope, curvature );
+			return value + slope*( psi - rightLimitValue );
+		}
+		if ( psi > k[ n - 1 ].psi )
+		{
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( psi, value, slope, curvature );
+			return value;
+		}
+		return SplineProfile::operator()( psi );
+	}
+
+	double EndPieceSplineProfile::prime( double psi ) const
+	{
+		std::vector<Knot> const &k = knots();
+		std::size_t const n = k.size();
+		double second = 0.0, third = 0.0;
+		if ( psi < k[ 0 ].psi )
+		{
+			endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
+			double const d = psi - k[ 0 ].psi;
+			return k[ 0 ].derivative + d*( second + 0.5*d*third );
+		}
+		if ( psi > rightLimitValue )
+		{
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( rightLimitValue, value, slope, curvature );
+			return slope;
+		}
+		if ( psi > k[ n - 1 ].psi )
+		{
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( psi, value, slope, curvature );
+			return slope;
+		}
+		return SplineProfile::prime( psi );
+	}
+
+	double EndPieceSplineProfile::doublePrime( double psi ) const
+	{
+		std::vector<Knot> const &k = knots();
+		std::size_t const n = k.size();
+		double second = 0.0, third = 0.0;
+		if ( psi < k[ 0 ].psi )
+		{
+			endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
+			return second + ( psi - k[ 0 ].psi )*third;
+		}
+		if ( psi > rightLimitValue )
+		{
+			return 0.0;
+		}
+		if ( psi > k[ n - 1 ].psi )
+		{
+			double value = 0.0, slope = 0.0, curvature = 0.0;
+			rightPiece( psi, value, slope, curvature );
+			return curvature;
+		}
+		return SplineProfile::doublePrime( psi );
+	}
+
+	void EndPieceSplineProfile::tableReach( double, double, TableReach & ) const
+	{
+	}
+
+	void SplineProfile::tableReach( double low, double high, TableReach &out ) const
+	{
+		double const first = knotData.front().psi;
+		double const last = knotData.back().psi;
+		double const below = std::max( 0.0, first - low );
+		double const above = std::max( 0.0, high - last );
+		out.below = std::max( out.below, below );
+		out.above = std::max( out.above, above );
+		out.relative = std::max( out.relative, std::max( below, above )/( last - first ) );
 	}
 
 	bool SplineProfile::uniformKnots() const
@@ -700,6 +892,14 @@ namespace meq
 		return scale*span*span*inPsi->doublePrime( labels->boundary + span*psi );
 	}
 
+	void FluxTableProfile::tableReach( double low, double high, TableReach &out ) const
+	{
+		double const span = labels->axis - labels->boundary;
+		double const a = labels->boundary + span*low;
+		double const b = labels->boundary + span*high;
+		inPsi->tableReach( std::min( a, b ), std::max( a, b ), out );
+	}
+
 	CompositeProfile::CompositeProfile( std::shared_ptr<Profile const> outerIn,
 	                                    std::shared_ptr<Profile const> innerIn )
 		: outer( std::move( outerIn ) ), inner( std::move( innerIn ) )
@@ -723,6 +923,15 @@ namespace meq
 		double const x = ( *inner )( psi );
 		double const slope = inner->prime( psi );
 		return outer->doublePrime( x )*slope*slope + outer->prime( x )*inner->doublePrime( psi );
+	}
+
+	void CompositeProfile::tableReach( double low, double high, TableReach &out ) const
+	{
+		// The held crossing is monotone across a support, so its image of the
+		// interval is the interval of its ends' images.
+		double const a = ( *inner )( low );
+		double const b = ( *inner )( high );
+		outer->tableReach( std::min( a, b ), std::max( a, b ), out );
 	}
 
 	std::shared_ptr<Profile const> profileFromTable( ProfileTable const & table )
@@ -865,6 +1074,20 @@ namespace meq
 				return "R_midplane";
 		}
 		return "?";
+	}
+
+	std::vector<Knot> hermiteKnots( Profile const &profile, std::vector<double> const &at )
+	{
+		if ( at.size() < 2 )
+			throw std::invalid_argument( "meq::hermiteKnots: at least two points are needed" );
+		for ( std::size_t i = 1; i < at.size(); ++i )
+			if ( !( at[ i ] > at[ i - 1 ] ) )
+				throw std::invalid_argument( "meq::hermiteKnots: the points must be strictly ascending" );
+		std::vector<Knot> knots;
+		knots.reserve( at.size() );
+		for ( double x : at )
+			knots.push_back( Knot{ x, profile( x ), profile.prime( x ) } );
+		return knots;
 	}
 
 }
