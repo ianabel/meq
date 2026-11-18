@@ -31,7 +31,8 @@ namespace meq
 		                                           mfem::real_t z,
 		                                           mfem::real_t psi,
 		                                           mfem::real_t &first,
-		                                           mfem::real_t &second )
+		                                           mfem::real_t &second,
+		                                           mfem::real_t alongPsi = mfem::real_t( 1 ) )
 		{
 			first = mfem::real_t( 0 );
 			second = mfem::real_t( 0 );
@@ -82,6 +83,18 @@ namespace meq
 					first = -pointWeight*derivative/radius;
 					break;
 				}
+				case static_cast<int>( PlasmaQuantity::SourceValue ):
+					// addSourceColumns(): -weight*g*alongPsi/radius, g = F.
+					first = -pointWeight*sourceF( in.source, in.knots, radius, z, psi )*alongPsi/radius;
+					break;
+				case static_cast<int>( PlasmaQuantity::SourceSlope ):
+					// The same with g = dF/dpsi.
+					first = -pointWeight*sourceDFdPsi( in.source, in.knots, radius, z, psi )*alongPsi/radius;
+					break;
+				case static_cast<int>( PlasmaQuantity::PsiIntegrandColumn ):
+					// addSourceColumns(): -weight*g*1.0/radius, g = f( Psi ).
+					first = -pointWeight*psiIntegrand( in.integrand, in.knots, psi )/radius;
+					break;
 				default:
 					break;
 			}
@@ -112,6 +125,32 @@ namespace meq
 
 		// By value: every member is a scalar or a device pointer.
 		PlasmaLoopView const in = inputs;
+		if ( in.quantity == static_cast<int>( PlasmaQuantity::TableReach ) )
+		{
+			/*
+			 * THE EXTREMES, NOT A SUM: sourceTableReach()'s least and greatest
+			 * psi over the points inside the plasma, per element; the host
+			 * takes the extremes of those, which no order can change.
+			 */
+			mfem::forall( in.elements, [ = ] MFEM_HOST_DEVICE ( int e )
+			{
+				mfem::real_t low = std::numeric_limits<mfem::real_t>::infinity();
+				mfem::real_t high = -low;
+				if ( in.flags[ e ] != 0 )
+					for ( int q = 0; q < in.quadPoints; ++q )
+					{
+						int const at = e*in.quadPoints + q;
+						mfem::real_t const psi = psiAt( in, e, q );
+						if ( !insidePlasmaValue( in.source, in.z[ at ], psi ) )
+							continue;
+						low = psi < low ? psi : low;
+						high = psi > high ? psi : high;
+					}
+				first[ e ] = low;
+				second[ e ] = high;
+			} );
+			return true;
+		}
 		mfem::forall( in.elements, [ = ] MFEM_HOST_DEVICE ( int e )
 		{
 			mfem::real_t a = mfem::real_t( 0 );
@@ -161,9 +200,19 @@ namespace meq
 				int const at = e*in.quadPoints + q;
 				mfem::real_t const radius = in.radius[ at ];
 				mfem::real_t const psi = psiAt( in, e, q );
+				// The direction at the point as addSourceColumns() forms it:
+				// from zero in local-dof order, no conductor shift.
+				mfem::real_t alongPsi = mfem::real_t( 1 );
+				if ( in.hasAlong )
+				{
+					alongPsi = mfem::real_t( 0 );
+					for ( int j = 0; j < in.dofs; ++j )
+						alongPsi += in.shape[ q*in.dofs + j ]
+						            *in.along[ in.potentialStart + in.elementDofs[ e*in.dofs + j ] ];
+				}
 				mfem::real_t factor = 0, unused = 0;
 				pointFactors( in, in.weight[ at ], radius, in.z[ at ], psi,
-				              factor, unused );
+				              factor, unused, alongPsi );
 				for ( int j = 0; j < in.dofs; ++j )
 					out[ in.potentialStart + in.elementDofs[ e*in.dofs + j ] ] +=
 						factor*in.shape[ q*in.dofs + j ];
@@ -242,6 +291,112 @@ namespace meq
 		              mfem::MinReducer<int>{}, true, indexWork );
 		best = peak;
 		bestIndex = first;
+		return true;
+	}
+
+	bool doubleDotKernel( mfem::Vector const &a, int aBegin, mfem::Vector const *b, int bBegin,
+	                      int count, double &out )
+	{
+		out = 0.0;
+		if ( count <= 0 )
+			return true;
+		auto const *d_a = a.Read();
+		auto const *d_b = b != nullptr ? b->Read() : d_a;
+		bool const weighted = b != nullptr;
+		double total = 0.0;
+		mfem::Array<double> work;
+		mfem::reduce( count, total,
+		              [ = ] MFEM_HOST_DEVICE ( int k, double &r )
+		              {
+		                      double const x = static_cast<double>( d_a[ aBegin + k ] );
+		                      r += weighted ? x*static_cast<double>( d_b[ bBegin + k ] ) : x;
+		              },
+		              mfem::SumReducer<double>{}, true, work );
+		out = total;
+		return true;
+	}
+
+	bool domainIntegrandKernel( PsiIntegrandView const &integrand, KnotView const *knots,
+	                            mfem::Vector const &shape, mfem::Array<int> const &elementDofs,
+	                            mfem::Vector const &radius, mfem::Vector const &weight,
+	                            mfem::Vector const &potential, int potentialStart,
+	                            int elements, int quadPoints, int dofs, mfem::Vector &perElement )
+	{
+		auto const *d_shape = shape.Read();
+		auto const *d_dofs = elementDofs.Read();
+		auto const *d_radius = radius.Read();
+		auto const *d_weight = weight.Read();
+		auto const *d_potential = potential.Read();
+		auto *d_out = perElement.Write();
+		PsiIntegrandView const f = integrand;
+		int const nq = quadPoints;
+		int const nd = dofs;
+		int const start = potentialStart;
+		/*
+		 * ONE THREAD PER ELEMENT, its points in rule order, ACCUMULATED IN
+		 * DOUBLE and rounded once: integrateOverDomain()'s per-element partial,
+		 * which the host sums in element order in double (M-386).
+		 */
+		mfem::forall( elements, [ = ] MFEM_HOST_DEVICE ( int e )
+		{
+			double partial = 0.0;
+			for ( int q = 0; q < nq; ++q )
+			{
+				mfem::real_t psi = mfem::real_t( 0 );
+				for ( int j = 0; j < nd; ++j )
+					psi += d_shape[ q*nd + j ]*d_potential[ start + d_dofs[ e*nd + j ] ];
+				mfem::real_t const r = d_radius[ e*nq + q ];
+				if ( !( r > mfem::real_t( 0 ) ) )
+					continue;
+				partial += static_cast<double>( d_weight[ e*nq + q ] )
+				           *static_cast<double>( psiIntegrand( f, knots, psi )/r );
+			}
+			d_out[ e ] = static_cast<mfem::real_t>( partial );
+		} );
+		return true;
+	}
+
+	bool pointScatterKernel( mfem::Vector const &shape, mfem::Array<int> const &elementDofs,
+	                         mfem::Vector const &factors, int elements, int quadPoints, int dofs,
+	                         int potentialStart, mfem::Vector &out )
+	{
+		auto const *d_shape = shape.Read();
+		auto const *d_dofs = elementDofs.Read();
+		auto const *d_factors = factors.Read();
+		auto *d_out = out.ReadWrite();
+		int const nq = quadPoints;
+		int const nd = dofs;
+		int const start = potentialStart;
+		/*
+		 * ONE THREAD PER ELEMENT, adding into its own dofs point by point in
+		 * rule order: the host loop's sum in the host loop's order, as
+		 * plasmaScatterKernel() does. The potential space is L2, so no two
+		 * threads share a dof.
+		 */
+		mfem::forall( elements, [ = ] MFEM_HOST_DEVICE ( int e )
+		{
+			for ( int q = 0; q < nq; ++q )
+			{
+				mfem::real_t const factor = d_factors[ e*nq + q ];
+				if ( factor == mfem::real_t( 0 ) )
+					continue;
+				for ( int j = 0; j < nd; ++j )
+					d_out[ start + d_dofs[ e*nd + j ] ] += factor*d_shape[ q*nd + j ];
+			}
+		} );
+		return true;
+	}
+
+	bool fillEntriesKernel( mfem::Vector &v, mfem::Array<int> const &indices,
+	                        mfem::real_t value )
+	{
+		auto const *d_indices = indices.Read();
+		auto *d_v = v.ReadWrite();
+		mfem::real_t const fill = value;
+		mfem::forall( indices.Size(), [ = ] MFEM_HOST_DEVICE ( int k )
+		{
+			d_v[ d_indices[ k ] ] = fill;
+		} );
 		return true;
 	}
 
@@ -412,6 +567,29 @@ namespace meq
 
 	bool nodalPeakKernel( mfem::Vector const &, int, int, mfem::real_t &,
 	                      int & )
+	{
+		return false;
+	}
+
+	bool doubleDotKernel( mfem::Vector const &, int, mfem::Vector const *, int, int, double & )
+	{
+		return false;
+	}
+
+	bool pointScatterKernel( mfem::Vector const &, mfem::Array<int> const &, mfem::Vector const &,
+	                         int, int, int, int, mfem::Vector & )
+	{
+		return false;
+	}
+
+	bool domainIntegrandKernel( PsiIntegrandView const &, KnotView const *, mfem::Vector const &,
+	                            mfem::Array<int> const &, mfem::Vector const &, mfem::Vector const &,
+	                            mfem::Vector const &, int, int, int, int, mfem::Vector & )
+	{
+		return false;
+	}
+
+	bool fillEntriesKernel( mfem::Vector &, mfem::Array<int> const &, mfem::real_t )
 	{
 		return false;
 	}

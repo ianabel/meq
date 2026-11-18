@@ -15,11 +15,10 @@ to `MEASUREMENTS.md` under an anchor when this merges.
 
 | CMake | effect |
 |---|---|
-| `MEQ_CXX_STANDARD` = 17, 20, 23 | the standard for host **and** device sources |
 | `MEQ_MARCH` | `-march=` for the host compiler (and nvcc's, via `-Xcompiler`) |
 | `MEQ_FP_CONTRACT_OFF` | `-ffp-contract=off`; **defaults ON whenever `MEQ_MARCH` is set** |
 | `MEQ_EIGEN_USE_BLAS` | `EIGEN_USE_BLAS` on every translation unit of the build |
-| `MEQ_MANTA_PC` | a `manta.pc`; its `Cflags` set the three above |
+| `MEQ_MANTA_PC` | a `manta.pc`; its `Cflags` set the two above, and a `-std=` other than MEQ's is warned about |
 | `MEQ_SHARED_LIBRARY` | `libmeq.so`: `meq_core` whole, exporting `meq::` only (`cmake/meq-exports.map`) |
 
 The default configure produces the same compile line for every `meq_core`
@@ -29,7 +28,8 @@ absent because the comparison tree was configured `MEQ_PYTHON=OFF`).
 
 ## C++23
 
-**MEQ needs no source change.** Every target — `meq_core`, `meq`,
+**MEQ is C++23 on every build, host and device**, as MaNTA is; it is
+not an option. **MEQ needed no source change.** Every target — `meq_core`, `meq`,
 `meq-convert`, every test — builds at `-std=c++23` under g++ 15 with no error
 and no new warning, and the seven `*Device.cpp` files build under nvcc 13.4 at
 `-std=c++23`. toml11 at C++23 warns `-Wdeprecated-literal-operator`, silenced
@@ -105,7 +105,7 @@ it; not sharing the symbols is the other.
 Boost and MFEM are bound inside it and neither hazard can reach them. The
 adapter is then the only unit that needs MaNTA's flags. `meq/Run.hpp` reaches
 only the standard library (`string`, `vector`, `variant`, `optional`,
-`function`, `map`, `unique_ptr`), so the C++23 adapter and a C++17 `libmeq.so`
+`function`, `map`, `unique_ptr`), so the adapter and `libmeq.so`, both C++23,
 meet on libstdc++ types under one compiler.
 
 **Prototyped**: an adapter compiled with `build/eigen-dpar/manta.pc`'s flags
@@ -118,8 +118,7 @@ those of the same library run by a host with no Eigen, toml11 or MKL of its own
 — **provided the host's MKL and OpenMP are MEQ's** (next section).
 
 Recommendation: **`MEQ_SHARED_LIBRARY` for the plugin, at MEQ's default flags;
-`MEQ_CXX_STANDARD=23` optional (free, and removes any doubt about mixing
-standards); `MEQ_MARCH` and `MEQ_EIGEN_USE_BLAS` not used.** The matched-flags
+`MEQ_MARCH` and `MEQ_EIGEN_USE_BLAS` not used.** The matched-flags
 route works — every test run passes — but costs MEQ its printed digits in
 every Eigen-touching output, and with `EIGEN_USE_BLAS` its independence of
 `MKL_NUM_THREADS`, to solve a problem the version script removes outright.
@@ -173,11 +172,9 @@ Python route, is not measured. What follows:
 
 ## Open, and for the user to decide
 
-1. **Whether the default build moves to C++23.** It costs nothing measured;
-   it is not needed for the recommended route.
-2. **Whether to keep `MEQ_MARCH` / `MEQ_EIGEN_USE_BLAS` / `MEQ_MANTA_PC` at
+1. **Whether to keep `MEQ_MARCH` / `MEQ_EIGEN_USE_BLAS` / `MEQ_MANTA_PC` at
    all**, given the recommendation does not use them.
-3. The adapter itself, the load-time OpenMP check, and MKL static in
+2. The adapter itself, the load-time OpenMP check, and MKL static in
    `libmeq.so`: not built.
-4. Not run: clang 19 on MFEM units; the plugin under a device; the actual
+3. Not run: clang 19 on MFEM units; the plugin under a device; the actual
    `MaNTA` binary loading a plugin; `MKL_NUM_THREADS > 1` in the joint process.

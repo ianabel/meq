@@ -84,34 +84,35 @@ namespace meq
 			return slope;
 		}
 
-		/// Evaluate the monotone cubic through ( x, y ) at @a at. @a x must be
-		/// strictly increasing and @a at inside its range; both are the caller's
-		/// to have checked.
-		double monotoneCubic( std::vector<double> const &x,
-		                      std::vector<double> const &y, double at )
-		{
-			std::size_t const n = x.size();
-			std::vector<double> const slope = monotoneSlopes( x, y );
+	}
 
-			std::size_t interval =
-				static_cast<std::size_t>(
-					std::upper_bound( x.begin(), x.end(), at ) - x.begin() );
-			if ( interval == 0 )
-				interval = 1;
-			if ( interval > n - 1 )
-				interval = n - 1;
-			std::size_t const lower = interval - 1;
+	double monotoneCubicAt( std::vector<double> const &x,
+	                        std::vector<double> const &y, double at )
+	{
+		std::size_t const n = x.size();
+		std::vector<double> const slope = monotoneSlopes( x, y );
 
-			// The evaluation itself is meq::HermiteCubicSpline rather than five
-			// lines of Horner beside it: the standing preference is to take the
-			// maintained implementation, and what this file adds is the slope
-			// rule above and nothing else.
-			HermiteCubicSpline const cubic( x[ lower ], x[ lower + 1 ],
-			                                y[ lower ], y[ lower + 1 ],
-			                                slope[ lower ], slope[ lower + 1 ] );
-			return cubic( at );
-		}
+		std::size_t interval =
+			static_cast<std::size_t>(
+				std::upper_bound( x.begin(), x.end(), at ) - x.begin() );
+		if ( interval == 0 )
+			interval = 1;
+		if ( interval > n - 1 )
+			interval = n - 1;
+		std::size_t const lower = interval - 1;
 
+		// The evaluation itself is meq::HermiteCubicSpline rather than five
+		// lines of Horner beside it: the standing preference is to take the
+		// maintained implementation, and what this file adds is the slope
+		// rule above and nothing else.
+		HermiteCubicSpline const cubic( x[ lower ], x[ lower + 1 ],
+		                                y[ lower ], y[ lower + 1 ],
+		                                slope[ lower ], slope[ lower + 1 ] );
+		return cubic( at );
+	}
+
+	namespace
+	{
 		std::string number( double value )
 		{
 			std::ostringstream out;
@@ -236,7 +237,7 @@ namespace meq
 					"label and there is nothing to interpolate along" );
 		}
 
-		return monotoneCubic( x, y, label );
+		return monotoneCubicAt( x, y, label );
 	}
 
 	double FluxSurfaceFamily::atNormalisedFlux( double normalisedFluxIn,

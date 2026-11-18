@@ -31,7 +31,7 @@ hermite_error_n_deuterium 1.405e-11 2.480e-09
 hermite_error_Nraw_deuterium 1.521e-11 2.595e-09
 neutrality_at_R_ref 4.307e-16
 picard atol 0 rtol 2.000e-09 maxits 400
-boundary freeBoundary ( direct ); control freeBoundaryHagenow
+boundary freeBoundary ( direct ); control freeBoundaryHagenowOffset ( eps = 1e-2 m )
 phi0 tightened_every_picard_step
 N_s held_as_prescribed_flux_functions
 grid R 0.05 0.63 z -1.5 1.5 common 65

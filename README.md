@@ -88,13 +88,13 @@ Requirements:
 
 | | |
 |---|---|
-| C++17 compiler | g++ 15 is what it is developed against |
+| C++23 compiler | g++ 15 is what it is developed against; g++ 13 is the oldest that takes `-std=c++23` |
 | CMake | ≥ 3.20 |
 | [MFEM](https://mfem.org) | **the HDG branch** — see below. The one hard dependency |
 | [toml11](https://github.com/ToruNiina/toml11) | vendored as a submodule at `extern/toml11` |
 | netcdf-cxx4 | optional; without it the gridded output format is dropped |
 | Boost | header-only Boost.Math for the library; `unit_test_framework` for the tests |
-| clang-tidy | optional; gates the `naming` test only |
+| clang-tidy | optional; gates the `naming` tests only |
 
 Reached *through* MFEM rather than found separately: oneMKL (PARDISO, the
 default trace solver wherever the build has it), SuiteSparse (UMFPACK, the
@@ -114,8 +114,7 @@ MEQ needs a specific MFEM: a **local merge of fourteen development branches**
 carrying `DarcyForm`, the HDG integrators under `fem/darcy/`, the
 curved-boundary extension machinery, the NPC nonlinear ordering and the batched
 element and face kernels the device path runs on.
-`mfem/master` will not work — the older `HDGBilinearForm` API that MEQ used to
-depend on has been replaced.
+`mfem/master` will not work: it does not carry `DarcyForm`'s HDG API.
 
 **That branch is published on no remote**, so an outside user cannot currently
 build the solver, only the MFEM-free half. [INSTALL.md](INSTALL.md) is the whole

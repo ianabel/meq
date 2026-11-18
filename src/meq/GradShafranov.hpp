@@ -2,9 +2,11 @@
 #define MEQ_GRADSHAFRANOV_HPP
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <string>
 
@@ -13,6 +15,7 @@
 #include "Anisotropy.hpp"
 #include "Coils.hpp"
 #include "ConductorStore.hpp"
+#include "CutRule.hpp"
 // Phase B's payload is a member, so its definition has to be visible here.
 // It is MFEM types and PODs only -- no device language -- so a host build
 // includes it exactly as a device build does.
@@ -127,6 +130,25 @@ namespace meq
 	class ExteriorCoilSet;
 	class ConductorField;
 
+	/**
+	 * A FUNCTION OF THE NORMALISED FLUX GIVEN AS DATA, so that it has a device
+	 * form (meq::PsiIntegrandView): `g( Psi ) = sqrt( G )` with `G = g^2` a
+	 * polynomial, ascending (`polynomial`, at most twelve coefficients) or a
+	 * profile (`square`, which must have a POD form: hermiteKnots() makes one
+	 * of a piecewise cubic exactly), or one of the three functions of it the
+	 * q-driven pin rows differentiate into. Zero where `Psi <= 0` or `G <= 0`.
+	 * MEASUREMENTS.md M-386.
+	 */
+	struct PsiIntegrand
+	{
+		PsiIntegrandKind kind = PsiIntegrandKind::Root;
+		std::vector<double> polynomial;
+		Profile const *square = nullptr;
+		Profile const *numerator = nullptr;
+	};
+	class ContinuousInterpolant;
+	class StateInterpolant;
+
 
 	/**
 	 * ONE FACE OF A LIMITER POLYGON: the mesh face, and the element on the side
@@ -215,7 +237,7 @@ namespace meq
 	 * every path one (meq::LevelSet), so its sweeps difference nothing and
 	 * carry no step. The step still matters for a path built without a
 	 * gradient, which differences its endpoints and so reads round-off divided
-	 * by the step. M-182 is why single needs a step that follows its own
+	 * by the step. Single needs a step that follows its own
 	 * epsilon: a double-tuned one puts the sweep's degeneracy floor above
 	 * every measure a real face can have, so every quadrature point is
 	 * skipped and the exterior coupling drops out of the bordered Jacobian.
@@ -238,9 +260,9 @@ namespace meq
 	 * caller's own historical value at ten `eps`.
 	 *
 	 * **A TOLERANCE THAT DOES NOT SCALE WITH `real_t` IS A BUILD-CONFIGURATION
-	 * BUG WEARING A NUMERICAL COSTUME**, which is M-184's sentence: single
+	 * BUG WEARING A NUMERICAL COSTUME**: single
 	 * precision cannot get within seven orders of a `1e-12`, and an iteration
-	 * asked for one is refused rather than answered (M-174, M-217).
+	 * asked for one is refused rather than answered (M-217).
 	 *
 	 * **IT IS NOT HOW GradShafranovSolver's NEWTON STOPS.** The two Newton
 	 * paths -- the plain one and the bordered one -- take the request
@@ -702,8 +724,8 @@ namespace meq
 	 * M moves here. What does change is the iteration matrix,
 	 * I - M^-1 J = M^-1 diag( K, 0 ) with K the reaction, so the convergence is
 	 * linear at a rate set by the reaction against the elliptic operator instead
-	 * of quadratic. That is the Picard trade and MEASUREMENTS.md M-36 already
-	 * records which side of it this is: a robustness route, not a faster one.
+	 * of quadratic. That is the Picard trade, and this is a robustness route,
+	 * not a faster one.
 	 *
 	 * Picard's other property here is structural rather than numerical.
 	 * AssembleElementGrad gates its contribution on the plasma component and
@@ -720,6 +742,422 @@ namespace meq
 		/// The reaction term omitted, leaving A_lin. See above.
 		Picard
 	};
+
+	/**
+	 * THE LINEARISATION ONE STEP OF THE BORDERED LOOP TAKES: EDGE-NEWTON-PLAN.md
+	 * section 3.1's V_k, chosen per step by a meq::LinearisationPolicy.
+	 *
+	 * The residual, the merit and every decision of the loop are the same
+	 * whatever is chosen here; only the direction moves. So the loop's fixed
+	 * points are the zeros of the residual for any choice, and a choice that
+	 * is not the exact derivative costs the order and not the answer.
+	 *
+	 * reaction = edge = 1 with slack 0 is Newton, the exact derivative and
+	 * today's Armijo test; reaction = edge = 0 is the bordered Picard's A_lin
+	 * (meq::FieldLinearisation::Picard). Anything between is a blend, which no
+	 * shipped policy takes.
+	 */
+	struct LinearisationChoice
+	{
+		/// theta in [ 0, 1 ], on the source's reaction -( dF/dpsi )/R M.
+		double reaction = 1.0;
+		/// theta_Gamma in [ 0, 1 ], on the cut rule's edge term J^Gamma
+		/// (meq::CutPlasmaEdge), multiplying CutPlasmaEdge::edgeWeight.
+		double edge = 1.0;
+		/// eta >= 0, the nonmonotone allowance of Li & Fukushima's
+		/// derivative-free line search: a trial is accepted where
+		/// m( u + alpha d ) <= ( 1 + eta ) m( u ) - sigma_1 || alpha d ||^2,
+		/// sigma_1 the Armijo constant (meq::armijoConstant). Zero is today's
+		/// Armijo test, to the bit. A Picard or blended direction need not
+		/// descend the merit, which is what the allowance is for; it must be
+		/// summable over the solve, which is the policy's obligation.
+		double slack = 0.0;
+
+		/// Newton: the exact derivative, no slack.
+		bool isNewton() const
+		{
+			return reaction == 1.0 && edge == 1.0 && slack == 0.0;
+		}
+
+		/// The bordered Picard's A_lin: no reaction and no edge term.
+		bool isPicard() const
+		{
+			return reaction == 0.0 && edge == 0.0;
+		}
+
+		bool operator==( LinearisationChoice const & ) const = default;
+	};
+
+	/// The Armijo test's sufficient-decrease constant: the bordered loop's
+	/// m( u + alpha d ) < ( 1 - c alpha ) m( u ), "the mildest useful constant"
+	/// -- what is wanted is a step that does not make things worse, not an
+	/// optimal one -- and Li & Fukushima's sigma_1 under a slack.
+	inline constexpr double armijoConstant = 1.0e-4;
+
+	/**
+	 * WHAT A meq::LinearisationPolicy MAY READ: what the bordered loop has
+	 * already measured when it asks, EDGE-NEWTON-PLAN.md section 3.1.
+	 */
+	struct StepRecord
+	{
+		/// Where in the loop the question is asked. Head is every iteration,
+		/// before its step is computed. Stopping is an inverse solve's best
+		/// fit reached under the linearisation in force, where the loop would
+		/// stop. The other three are the loop's own failure sites: the step
+		/// budget of one linearisation spent, a line search that found no
+		/// finite trial, and a run of crawls reaching setStallLimit(). At
+		/// every site but Head a policy that changes the linearisation keeps
+		/// the solve going where the loop would otherwise end it.
+		enum class Site
+		{
+			Head,
+			Stopping,
+			BudgetSpent,
+			LineSearchFailed,
+			Crawled
+		};
+
+		Site site = Site::Head;
+		/// The loop's iteration, and the iterations taken since the
+		/// linearisation last changed.
+		int iteration = 0;
+		int sameChoiceSteps = 0;
+		/// setNewtonControl()'s cap on one linearisation's steps.
+		int budget = 0;
+		/// The merit -- the augmented norm the Armijo test and the history
+		/// read -- at this iterate, at the cold iterate (the reference), and
+		/// the solve's target.
+		double merit = 0.0;
+		double reference = 0.0;
+		double target = 0.0;
+		/// The merit history and its field block, per accepted iterate and
+		/// this one last; the damping each accepted step took, one shorter.
+		std::vector< double > const *meritHistory = nullptr;
+		std::vector< double > const *fieldHistory = nullptr;
+		std::vector< double > const *dampingHistory = nullptr;
+		/// The linearisation the last step took.
+		LinearisationChoice previous;
+		/**
+		 * THE LAST STEP'S ACTUAL AGAINST PREDICTED REDUCTION of the field
+		 * block's residual: ||R_k|| - ||R_k+1||, and ||R_k|| - ||R_k + alpha J d||
+		 * with J d one residual difference along the step's field direction.
+		 * NaN on the first step and unless wantsPrediction().
+		 */
+		double actualReduction = std::numeric_limits< double >::quiet_NaN();
+		double predictedReduction = std::numeric_limits< double >::quiet_NaN();
+		/// Elements whose cut-rule certificate changed over the last step
+		/// (inside, outside, cut); zero without the cut rule.
+		int decisionFlips = 0;
+		/**
+		 * THE STIFFNESS, unless wantsStiffness() says no (NaN then): the
+		 * source's reaction against the field block's diffusion on each
+		 * element's own scale, max |dF/dpsi| h_K^2 over the plasma, and the
+		 * edge term's, max |[F]| h_K/|grad psi_h| over the cut elements'
+		 * surface points (zero without the cut rule).
+		 */
+		double reactionShare = std::numeric_limits< double >::quiet_NaN();
+		double edgeShare = std::numeric_limits< double >::quiet_NaN();
+	};
+
+	/**
+	 * EDGE-NEWTON-PLAN.md SECTION 3.1's HOOK: THE LINEARISATION OF EACH STEP
+	 * OF THE BORDERED LOOP, CHOSEN BY THE CALLER. A library interface and,
+	 * deliberately, not a TOML key: Globalisation is not exposed
+	 * (CLAUDE.md), and a policy that moved a default would be a new decision
+	 * with its own measurement.
+	 *
+	 * The loop asks choose() at the head of every iteration and at each of
+	 * its failure sites (StepRecord::Site). Whatever it returns, the loop
+	 * guarantees: the step is nonsingular wherever the bordered elimination
+	 * is; the residual, the merit and the decisions do not depend on the
+	 * choice; and acceptance is the Armijo test, or Li & Fukushima's under a
+	 * slack. Convergence is declared on the merit whatever was chosen; the
+	 * round-off stop only under Newton.
+	 */
+	class LinearisationPolicy
+	{
+		public:
+			virtual ~LinearisationPolicy() = default;
+
+			/// The linearisation in force before the first step: what the
+			/// first StepRecord::previous holds.
+			virtual LinearisationChoice initial() const
+			{
+				return LinearisationChoice{};
+			}
+
+			/// The linearisation of the step about to be computed.
+			virtual LinearisationChoice choose( StepRecord const &record ) = 0;
+
+			/// The merit at which the loop stops under the linearisation in
+			/// force, given the solve's @a target and the cold @a reference: the
+			/// target, unless a policy stops earlier to hand over (the loop then
+			/// asks choose() again before stopping).
+			virtual double stoppingTarget( double target, double reference ) const
+			{
+				(void)reference;
+				return target;
+			}
+
+			/// How many times setNewtonControl()'s cap the loop may run in
+			/// all: one per linearisation the policy hands through.
+			virtual int budgetPhases() const
+			{
+				return 1;
+			}
+
+			/// Whether StepRecord's predicted reduction is wanted: it costs
+			/// one residual evaluation a step.
+			virtual bool wantsPrediction() const
+			{
+				return false;
+			}
+
+			/// Whether StepRecord's stiffness is wanted: it costs one pass
+			/// over the plasma's quadrature points a step.
+			virtual bool wantsStiffness() const
+			{
+				return false;
+			}
+
+		protected:
+			LinearisationPolicy() = default;
+			LinearisationPolicy( LinearisationPolicy const & ) = default;
+			LinearisationPolicy & operator=( LinearisationPolicy const & ) = default;
+	};
+
+	/// The default and the semismooth method: the exact derivative at every
+	/// step, no slack. Globalisation::None.
+	class NewtonPolicy final : public LinearisationPolicy
+	{
+		public:
+			LinearisationChoice choose( StepRecord const &record ) override;
+	};
+
+	/**
+	 * Globalisation::BorderedPicardThenNewton AS A POLICY: A_lin -- no
+	 * reaction, no edge term -- until the merit falls to
+	 * max( target, tolerance x reference ), or a failure site is reached
+	 * under it (its step budget spent, no finite trial, a stall); Newton from
+	 * then on. Its budget is two phases of setNewtonControl()'s cap.
+	 */
+	class BorderedPicardThenNewtonPolicy final : public LinearisationPolicy
+	{
+		public:
+			/// @throws std::invalid_argument unless @a tolerance is in ( 0, 1 ].
+			explicit BorderedPicardThenNewtonPolicy( double tolerance );
+
+			LinearisationChoice initial() const override;
+			LinearisationChoice choose( StepRecord const &record ) override;
+			double stoppingTarget( double target, double reference ) const override;
+			int budgetPhases() const override;
+
+			/// Whether the handoff came at the tolerance rather than at a
+			/// failure site.
+			bool handedOffAtTolerance() const;
+
+		private:
+			double tolerance;
+			bool picard = true;
+			bool atTolerance = false;
+	};
+
+	/**
+	 * THE EXACT CUT RULE AT THE PLASMA EDGE: EDGE-NEWTON-PLAN.md CE-1, the
+	 * serial route of its section 5.1.
+	 *
+	 * On an element the edge cuts -- the zero set of s( psi_h|_K - psi_b ), the
+	 * element's own potential, certified by meq::CutRule -- the source is
+	 * integrated over the plasma's part exactly, the gate not applied at the
+	 * rule's points, and the Jacobian carries the edge's domain derivative,
+	 *
+	 *     J^Gamma_ij = - s int_{Gamma_p cap K} [F] phi_i phi_j/( R |grad psi_h| ) ds,
+	 *
+	 * on the same interface element's surface rule. An element certified
+	 * uncut keeps today's rule and gate, which agree with the certificate.
+	 *
+	 * **OFF BY DEFAULT, AND LIBRARY ONLY**: nothing in the driver sets it,
+	 * so no answer the driver gives moves. A solve on it runs the bordered
+	 * loop (solveWithNormalisation()) and every plasma consumer that solve
+	 * reaches reads it (GradShafranovSolver::cutRuleAt(), CE-2); the
+	 * borders' columns and rows carry their edge parts (CE-3,
+	 * SourceIntegrator::integrateCutBorder()).
+	 */
+	struct CutPlasmaEdge
+	{
+		/// The cut rule on cut elements.
+		bool enabled = false;
+		/// theta_Gamma of EDGE-NEWTON-PLAN.md section 3.1, the weight on the
+		/// edge term, J^Gamma and every border's edge part. 1 is the
+		/// derivative; 0 is the control that leaves it out.
+		double edgeWeight = 1.0;
+		/// A further weight on the borders' edge parts alone -- psi_bnd's
+		/// column's c^Gamma, the current row's and its psi_bnd corner's
+		/// (EDGE-NEWTON-PLAN.md section 1.5) -- leaving J^Gamma in the field
+		/// block as edgeWeight has it. 1 is the derivative; 0 is the control
+		/// that says what the borders' edge parts buy Newton.
+		double borderEdgeWeight = 1.0;
+		/// A weight on XP-3's two columns, the residual's and the current
+		/// row's dependence on x_X through the X-point element's dividing
+		/// line (SourceIntegrator::xPointColumns()); 1 assembles them,
+		/// exactly, at two backsolves a step. 0, the default, leaves them
+		/// out: at j >= 1 they are 1e-16 of psi_bnd's column, and at j = 0
+		/// 3e-4 of it, with the Newton order the same either way and the
+		/// cold diverted machine's first step thrown past the X-point's
+		/// relocation cap with them in (M-443).
+		double xPointColumnWeight = 0.0;
+
+		/*
+		 * THE RULE'S ORDERS, DEPTH AND TOLERANCE (EDGE-NEWTON-PLAN.md section
+		 * 4.5): every one a parameter, and unset means derived, each from the
+		 * source named. meq::cutRuleOptions() resolves them per element degree.
+		 */
+
+		/// m, the interface element's order. Derived: the uncut source rule's
+		/// degree 2k + extraOrder, the volume degree's own, so the interface
+		/// is resolved to the degree the volume rules integrate (6, 8, 10 at
+		/// k = 1, 2, 3). Fries & Omerovic's equal orders, m = k, leave R5 to
+		/// refine what the interface element does not resolve: 100 to 300
+		/// times the points, and CE-1's element check red (M-428).
+		std::optional< int > interfaceOrder;
+		/// q, the degree the volume rules integrate exactly where the interface
+		/// element is exact (meq::cutGaussPoints()). Derived: the uncut source
+		/// rule's 2k + extraOrder (SourceIntegrator), so a cut element is
+		/// integrated to the degree its neighbours are.
+		std::optional< int > volumeDegree;
+		/// R3's subdivision depth. Derived from the working precision: the
+		/// deepest child whose area is still 16 epsilon of the element's, 24
+		/// in double and 9 in single (M-424, the depth cap at a tangency).
+		std::optional< int > maximumDepth;
+		/// R5's tolerance on |psi_h - psi_b|/|grad psi_h| at the surface
+		/// rule's points, in the element's reference length; infinity
+		/// switches R5 off. Derived from the working precision:
+		/// max( 1e-12, 64 epsilon ), the floor M-424 reaches on every
+		/// configuration and M-425 reads as d eps/du on one element.
+		std::optional< double > interfaceTolerance;
+		/// The X-point element's graded rule: how many times the
+		/// sub-triangles holding x_X are split four ways before the rule is
+		/// built on each (EDGE-NEWTON-PLAN.md section 1.6). Derived:
+		/// k log2( 1/h ), h the X-point element's diameter over the mesh's,
+		/// rounded up -- the levels at which a child's size reaches h^( k+1 ),
+		/// the scale of the discrete saddle's offset |grad psi_h( x_X )|/|H|.
+		/// Under R5's check on every child, as any cut element is.
+		std::optional< int > xPointLevels;
+		/// r, the degree of I_r psi_c, the conductor flux's interpolant on
+		/// each element under the conductor split, whose sum with psi_p,h is
+		/// the level set (EDGE-NEWTON-PLAN.md section 1.2). Derived: the
+		/// element's own degree k, so the level set stays one degree-k
+		/// polynomial. 1 <= r <= k: above k the level set is a second
+		/// polynomial beside the degree-k test space, and the rule's tables
+		/// and every cut consumer's point values and gradients would read it;
+		/// refused until a measurement needs it.
+		std::optional< int > conductorInterpolantDegree;
+
+		/*
+		 * SECTION 1.6's TREATMENT ON THE X-POINT ELEMENT'S VERTEX PATCH (M-452,
+		 * M-453). Near the located X-point an
+		 * element's own polynomial puts its own near-saddle somewhere within
+		 * O( h ) of x_X, and its cut there is a corner sliver whose area goes as
+		 * v^2/|grad psi_h|^2 in a vertex value, or crosses the dividing line and
+		 * counts the private flux region as plasma. On the patch the cut and
+		 * the private side's split are taken from the located X-point, the
+		 * bordered unknown, instead.
+		 */
+		/// How many rings of elements about the X-point element take its
+		/// treatment: 1, the decision, is every element sharing a vertex with
+		/// it; 0 is the X-point element alone; each further ring is every
+		/// element sharing a vertex with the ring inside it.
+		int xPointPatchRings = 1;
+		/// The cut on the patch from the located X-point: on each element of
+		/// it, the X-point element included, the level set is the element's
+		/// own polynomial less its first-order Taylor part at x_X, plus
+		/// psi_bnd -- a polynomial of the element's own degree whose critical
+		/// point is x_X and whose value there is psi_bnd, the X-point's two
+		/// defining properties -- integrated in polar coordinates about x_X,
+		/// where it crosses itself (SourceIntegrator::certifyPolar()). It
+		/// moves with x_X and with the element's own dofs, not with psi_bnd;
+		/// its columns against x_X are assembled with the borders' edge
+		/// parts. Needs k >= 2. false is the control: each element of the
+		/// patch cut on its own psi_h, graded on the X-point element, with
+		/// the dividing line's split.
+		bool xPointAnchor = true;
+	};
+
+	/**
+	 * EDGE-NEWTON-PLAN.md SECTION 1.6's SPLIT OF THE X-POINT ELEMENT. Near a
+	 * tracked saddle { Psi > 0 } is two opposite sectors, the core and the
+	 * private flux region, and the element holding x_X holds both; the plasma
+	 * there is { Psi > 0 } on the core's side of the line through x_X along
+	 * the Hessian's negative-curvature eigenvector. Set by the bordered loop
+	 * at every evaluation it locates the X-point at, and read by the cut rule
+	 * on that one element.
+	 */
+	struct XPointSplit
+	{
+		/// The element holding x_X; negative is no split.
+		int element = -1;
+		/// x_X in that element's reference coordinates.
+		double x = 0.0;
+		double y = 0.0;
+		/// The dividing line's normal in the reference coordinates, towards the
+		/// core: the plasma is where normal . ( xi - x_X ) > 0.
+		double normalX = 0.0;
+		double normalY = 0.0;
+		/// The graded rule's levels towards x_X (CutPlasmaEdge::xPointLevels).
+		int levels = 0;
+
+		/// One element of the X-point element's patch: x_X and the dividing
+		/// line's normal in ITS reference coordinates, the same physical
+		/// point and line as the X-point element's, x_X outside the reference
+		/// triangle but for the X-point element itself.
+		struct PatchElement
+		{
+			int element = -1;
+			double x = 0.0;
+			double y = 0.0;
+			double normalX = 0.0;
+			double normalY = 0.0;
+		};
+		/// The patch (CutPlasmaEdge::xPointPatchRings), the X-point element
+		/// first. Empty is the X-point element alone, from the fields above.
+		std::vector< PatchElement > patch;
+		/// CutPlasmaEdge::xPointAnchor: the patch cut from the located
+		/// X-point, not on each element's own psi_h.
+		bool anchored = false;
+	};
+
+	/**
+	 * THE X-POINT ELEMENT'S PATCH (CutPlasmaEdge::xPointPatchRings): the
+	 * X-point element @a xElement, holding x_X = ( @a xR, @a xZ ) at
+	 * ( @a xi, @a eta ) of its reference, first, then @a rings rings of
+	 * elements through shared vertices (@a vertexElements, the mesh's
+	 * vertex-to-element table; null only at zero rings), each with x_X and the
+	 * dividing line's normal, the physical ( @a normalR, @a normalZ ) towards
+	 * the core, in its own reference coordinates.
+	 */
+	std::vector< XPointSplit::PatchElement > xPointPatchOf( mfem::Mesh &mesh, mfem::Table const *vertexElements,
+	                                                        int xElement, double xi, double eta, double xR, double xZ,
+	                                                        double normalR, double normalZ, int rings );
+
+	/**
+	 * meq::CutRule's construction for an element of degree @a degree under
+	 * @a settings, with @a extraOrder the uncut source rule's (the derived
+	 * volume degree is 2 degree + extraOrder). Every unset parameter of
+	 * @a settings derived as CutPlasmaEdge says, and the guards' R1
+	 * tolerances from CutRuleOptions::defaults().
+	 */
+	CutRuleOptions< mfem::real_t > cutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder );
+
+	/**
+	 * The polar rule's construction for an element of degree @a degree
+	 * (SourceIntegrator::certifyPolar()): its level set P = Lambda/u^2 in
+	 * Duffy's coordinates is degree 2 degree - 2, and the volume rules
+	 * integrate 2 q + 1, q cutRuleOptions()'s volume degree, the Duffy map
+	 * being bilinear and its Jacobian u, so that whatever the element's rule
+	 * integrates exactly this one does on each piece. The interface order and
+	 * every guard as cutRuleOptions() derives them.
+	 */
+	CutRuleOptions< mfem::real_t > polarCutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder );
 
 	class SourceIntegrator : public mfem::NonlinearFormIntegrator
 	{
@@ -838,6 +1276,196 @@ namespace meq
 			 */
 			void setFieldLinearisation( FieldLinearisation const *choice );
 
+			/**
+			 * A meq::LinearisationPolicy's weights, borrowed like the field
+			 * linearisation and read by AssembleElementGrad alone: theta on the
+			 * reaction and theta_Gamma on the cut rule's edge term. Null, or
+			 * both one, is the exact derivative, bit for bit;
+			 * FieldLinearisation::Picard still returns before either is read.
+			 */
+			void setLinearisationChoice( LinearisationChoice const *choice );
+
+			/**
+			 * THE CUT RULE AT THE PLASMA EDGE, borrowed like the linearisation
+			 * so the solver can switch it between evaluations. Null, or
+			 * `enabled` false, leaves this class bit-unchanged. It acts only
+			 * where the source is a NormalisedSource with a one-sided support
+			 * switched on; the solver refuses every other case before an
+			 * element is assembled. @see meq::CutPlasmaEdge
+			 */
+			void setCutPlasmaEdge( CutPlasmaEdge const *settings );
+
+			/// The lattice shapes and the cut rule for each element type of
+			/// @a space, once per space, so that assembly reads them without
+			/// building anything. An element type not built here is built
+			/// per call, slowly and correctly. The rule is the one
+			/// setCutPlasmaEdge()'s parameters give (meq::cutRuleOptions()),
+			/// read here: rebuild after changing them.
+			void buildCutTables( mfem::FiniteElementSpace const &space );
+
+			/**
+			 * THE CONDUCTOR FLUX's INTERPOLANT I_r psi_c (EDGE-NEWTON-PLAN.md
+			 * section 1.2), built by buildCutTables() under the conductor
+			 * split: on each element of @a space, the degree-r nodal
+			 * interpolant of setConductorField()'s exact psi_c at r's
+			 * Gauss-Lobatto nodes, r CutPlasmaEdge::conductorInterpolantDegree
+			 * (derived k), written in the element's own degree-k basis. Once
+			 * per mesh, since the conductor currents do not move in a forward
+			 * solve; host setup, threaded per element.
+			 *
+			 * On a cut element the level set is psi_p,h + I_r psi_c, and every
+			 * cut consumer reads the source at that sum: the cut rule's points
+			 * move every iterate, and psi_c there would cost a cross-section
+			 * quadrature per conductor per point. An uncut element keeps the
+			 * per-point cache of the exact psi_c (buildConductorCache()).
+			 * Empty, and the shift exactly zero, without the split.
+			 *
+			 * @throws std::invalid_argument for r outside [ 1, k ].
+			 */
+			void buildConductorInterpolant( mfem::FiniteElementSpace const &space );
+
+			/// The element's level-set field: @a elfun, the remainder psi_p,h's
+			/// coefficients on @a element, plus I_r psi_c's there under the
+			/// split, written into @a scratch; @a elfun itself without it, or
+			/// for a negative @a element. What every cut consumer evaluates
+			/// point values and gradients of.
+			mfem::Vector const &levelSetField( int element, mfem::Vector const &elfun,
+			                                   mfem::Vector &scratch ) const;
+
+			/// I_r psi_c's coefficients on @a element in its degree-k basis;
+			/// empty without the split.
+			std::vector< double > conductorInterpolant( int element ) const;
+
+			/// What one element's certificate and rule are, at @a elfun: the
+			/// rule in the element's reference coordinates. For the tests and
+			/// the cost table.
+			/// @a element, where given, is the mesh element: the X-point
+			/// element is split (setXPointSplit()).
+			CutClass cutElement( mfem::FiniteElement const &el,
+			                     mfem::Vector const &elfun,
+			                     CutQuadrature< mfem::real_t > &rule, int element = -1 ) const;
+
+			/// cutElement()'s certificate alone, with no rule built: inside,
+			/// outside or cut, from the same Bernstein form. Outside the cut
+			/// rule's reach (cutRuleApplies() false) every element is Inside.
+			CutClass classifyElement( mfem::FiniteElement const &el,
+			                          mfem::Vector const &elfun, int element = -1 ) const;
+
+			/// The X-point element's split, borrowed like the cut rule's
+			/// settings; null, or a negative element, is none.
+			void setXPointSplit( XPointSplit const *split );
+
+			/// Whether the cut rule is in force for this integrator's source:
+			/// switched on, a confined normalised source, a one-sided support.
+			bool cutRuleApplies() const;
+
+			/**
+			 * THE CUT RULE'S EDGE CONTRIBUTION TO A JACOBIAN-VECTOR PRODUCT on
+			 * one cut element: J^Gamma applied to @a direction, added into
+			 * @a out (element dofs), weighted by @a weight. What
+			 * GradShafranovSolver::sourceTerm()'s slope carries beside the
+			 * interior term, so that the retained linearisation applies the
+			 * Jacobian Newton factorises. @a rule is cutElement()'s.
+			 */
+			void addEdgeProduct( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                     mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                     mfem::Vector const &direction, double weight, mfem::Vector &out ) const;
+
+			/**
+			 * ONE CUT ELEMENT'S SHARE OF A BORDER COLUMN OR ROW
+			 * (EDGE-NEWTON-PLAN.md section 1.5): into @a local (the element's
+			 * dofs, added to) and @a total (added to),
+			 *
+			 *     sum_inside w g( R, z, psi_h ) phi_i/R
+			 *       + s theta_Gamma int_{Gamma_p cap K} e( R, z ) phi_i/( R |grad psi_h| ) ds,
+			 *
+			 * @a total the same without phi_i, g = @a inside at the inside
+			 * rule's points, ungated, and the edge part only where @a edge is
+			 * given -- the integrand's jump across the edge, its value at
+			 * Psi = 0+ for a plasma integral. theta_Gamma is edgeWeight()'s.
+			 * Each sum is compensated, as the residual's are. @a rule is
+			 * cutElement()'s.
+			 */
+			/*
+			 * ON THE X-POINT'S PATCH (CutPlasmaEdge::xPointAnchor) the edge
+			 * does not move with psi_bnd, so the edge part of @a total, and
+			 * of @a local where phi_i is a test function under a psi_bnd
+			 * motion, is zero there. Where local( i ) is the derivative along
+			 * the i-th dof, @a edgeAlongDofs gives the integrand's jump at a
+			 * surface point's own flux, ( R, z, psi ), which is not psi_bnd
+			 * on the patch, and the edge moves with phi_i less its
+			 * first-order Taylor part at x_X. Null there is the test-function
+			 * reading.
+			 */
+			void integrateCutBorder( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                         mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                         std::function< double( double, double, double ) > const &inside,
+			                         std::function< double( double, double ) > const *edge,
+			                         mfem::Vector &local, double &total,
+			                         std::function< double( double, double, double ) > const *edgeAlongDofs
+			                         = nullptr ) const;
+
+			/// theta_Gamma in force: CutPlasmaEdge::edgeWeight times the
+			/// step's LinearisationChoice::edge, which J^Gamma and every border's
+			/// edge part carry.
+			double edgeWeight() const;
+
+			/// s, the sign of the span the support's test multiplies by: the
+			/// edge moves outward at s( dpsi_h - dpsi_b )/|grad psi_h|.
+			double edgeSign() const;
+
+			/**
+			 * THE X-POINT'S TWO COLUMNS ON ITS ELEMENT (EDGE-NEWTON-PLAN.md
+			 * section 1.6): the dividing line moves with x_X, so the plasma
+			 * on the X-point element loses the strip n . dx_X wide along the
+			 * line's segment inside { Psi > 0 }, and by Reynolds
+			 *
+			 *     d r_i/d x_X = + e int_seg [F] phi_i/R ds,
+			 *     d I/d x_X   = - e int_seg [F_p]/R ds,
+			 *
+			 * e the line's physical unit normal towards the core, [F] the
+			 * residual's jump fInsidePlasma - fOutsidePlasma and [F_p] the
+			 * plasma term's, scaledFInsidePlasma, each at the segment's own
+			 * flux. Into @a columns ( dof x 2, R then z ) and @a current. The
+			 * segment is the line's crossing of the reference triangle where
+			 * the level set's restriction, a degree-k polynomial, is positive,
+			 * its ends the polynomial's exact roots, integrated on Gauss-
+			 * Legendre of the uncut source rule's degree; @a length is its
+			 * physical length. Not weighted: the solver weights it, and
+			 * leaves it out by default (CutPlasmaEdge::xPointColumnWeight).
+			 * The line's rotation, a dependence on the element's flux dofs
+			 * and on x_X through grad q_h at k >= 2, is not here.
+			 */
+			void xPointColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                    mfem::Vector const &elfun, XPointSplit const &split, mfem::DenseMatrix &columns,
+			                    double current[ 2 ], double &length ) const;
+
+			/**
+			 * THE X-POINT'S TWO COLUMNS FROM THE PATCH'S CUT
+			 * (CutPlasmaEdge::xPointAnchor): on an element of the X-point's
+			 * patch the level set is Lambda = psi_h - psi_h( x_X )
+			 * - grad psi_h( x_X ) . ( x - x_X ) + psi_bnd, so the edge moves
+			 * with x_X at s dLambda/dx_X/|grad Lambda|,
+			 * dLambda/dx_X = -H( x_X ) ( x - x_X ), H the element polynomial's
+			 * Hessian, and by Reynolds
+			 *
+			 *     d r_i/d x_X = - s int [F] phi_i dLambda/dx_X/( R |grad Lambda| ) ds,
+			 *     d I/d x_X   = + s int [F_p] dLambda/dx_X/( R |grad Lambda| ) ds,
+			 *
+			 * each jump at the surface point's own flux, on @a rule's surface
+			 * rule (cutElement()'s). Into @a columns ( dof x 2, R then z ) and
+			 * @a current, both set; zero off the anchored patch. Not weighted.
+			 */
+			void xPointAnchorColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                          mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                          mfem::DenseMatrix &columns, double current[ 2 ] ) const;
+
+			/// The largest |[F]| h/|grad psi_h| over the surface points of one
+			/// cut element of size @a size: StepRecord::edgeShare's term.
+			double edgeShareOf( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                    mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                    double size ) const;
+
 			/// MFEM's spelling, from NonlinearFormIntegrator.
 			void AssembleElementVector( mfem::FiniteElement const &el, // NOLINT(readability-identifier-naming)
 			                            mfem::ElementTransformation &tr,
@@ -900,9 +1528,123 @@ namespace meq
 			std::vector< double > conductorCache;
 			std::vector< int > cacheOffset;
 
+			/// buildConductorInterpolant()'s coefficients, flattened per
+			/// element in its own dof order, interpolantOffset[ e ] the start
+			/// of element e. Empty unless the split and the cut rule are.
+			std::vector< double > interpolantCoefficients;
+			std::vector< int > interpolantOffset;
+
 			/// setFieldLinearisation(). Borrowed; null is
 			/// FieldLinearisation::Newton.
 			FieldLinearisation const *fieldLinearisation = nullptr;
+
+			/// setLinearisationChoice(). Borrowed; null is Newton.
+			LinearisationChoice const *linearisationChoice = nullptr;
+
+			/// setCutPlasmaEdge(). Borrowed; null is off.
+			CutPlasmaEdge const *cutEdge = nullptr;
+
+			/// buildCutTables(): per element type, the shapes at the degree-k
+			/// lattice ( count x dof, row-major ), and the rule for that degree.
+			struct CutTable
+			{
+				mfem::FiniteElement const *element;
+				int degree;
+				std::vector< mfem::real_t > latticeShape;
+				std::shared_ptr< CutRule< mfem::real_t > const > rule;
+				/// The polar rule's (polarCutRuleOptions()), degree 2k - 2;
+				/// null at k = 1, or where CutPlasmaEdge::xPointAnchor is off.
+				std::shared_ptr< CutRule< mfem::real_t > const > polar;
+			};
+			std::vector< CutTable > cutTables;
+
+			/// cutElement() and classifyElement(): the certificate, and the
+			/// rule when @a rule is not null.
+			CutClass certify( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+			                  CutQuadrature< mfem::real_t > *rule, int element = -1 ) const;
+
+			/// certify() on an element of the X-point's patch: the core's side
+			/// of the dividing line @a line, graded towards x_X, each
+			/// sub-triangle cut as an element is; the private side whole to
+			/// the outside rule. Always Cut, whatever the pieces read, so that
+			/// no element of the patch falls through to the pointwise gate.
+			CutClass certifySplit( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+			                       CutRule< mfem::real_t > const &cutRule, double sign, double boundary,
+			                       XPointSplit::PatchElement const &line,
+			                       CutQuadrature< mfem::real_t > &rule ) const;
+
+			/**
+			 * certify() on an element of an ANCHORED patch: the cut through
+			 * the known saddle x_X, in polar coordinates about it
+			 * (EDGE-NEWTON-PLAN.md section 1.6). @a elfun is Lambda's field
+			 * (anchorPatch()); Lambda - psi_bnd vanishes to second order at
+			 * x_X, so over each triangle fanned from x_X, in Duffy's
+			 * coordinates x = x_X + u ( ( 1 - v )( A - x_X ) + v ( B - x_X ) ),
+			 * it is u^2 P( u, v ), P a polynomial of degree 2k - 2 with no
+			 * crossing; @a polarRule cuts each half of the ( u, v ) square on
+			 * P, and the points come back with Duffy's Jacobian u. The fan's
+			 * edges include the dividing line's, so each piece is on one side
+			 * of it; the private side goes whole to the outside rule. With x_X
+			 * outside the element the fan is signed, its pieces summing to the
+			 * element. Always Cut. @a noise is anchorPatch()'s bound on each
+			 * of @a elfun's round-off: a half of the ( u, v ) square along
+			 * every ray of which Lambda - psi_bnd is within its own round-off
+			 * at every sample has no P to read and takes zero, no level set
+			 * there.
+			 */
+			CutClass certifyPolar( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+			                       mfem::Vector const &noise,
+			                       CutRule< mfem::real_t > const &polarRule, double sign, double boundary,
+			                       XPointSplit::PatchElement const &line,
+			                       CutQuadrature< mfem::real_t > &rule ) const;
+
+			/// setXPointSplit(). Borrowed; null is none.
+			XPointSplit const *xPointSplit = nullptr;
+
+			/// The patch's entry for mesh element @a element, or null: the
+			/// split's patch, or the X-point element alone where it is empty.
+			XPointSplit::PatchElement const *patchEntry( int element ) const;
+
+			/// The anchored cut on one element of the patch: x_X in its
+			/// reference coordinates, the shapes and their reference gradients
+			/// there, and the level-set field's reference Hessian there.
+			struct PatchAnchor
+			{
+				double x = 0.0;
+				double y = 0.0;
+				mfem::Vector shape;
+				mfem::DenseMatrix dshape;
+				double hessian[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+			};
+
+			/**
+			 * THE LEVEL SET THE PATCH IS CUT ON, where @a element is on an
+			 * anchored patch: @a field, levelSetField()'s, less its
+			 * first-order Taylor part at x_X, plus psi_bnd, written into
+			 * @a geometry in the element's own (nodal) basis, an affine
+			 * function being exact in it; with @a anchor, what the edge's
+			 * derivatives read; with @a noise, a bound on each coefficient's
+			 * round-off against @a field's exact Lambda, first order in the
+			 * unit round-off. False, and nothing written, elsewhere.
+			 */
+			bool anchorPatch( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
+			                  mfem::Vector &geometry, PatchAnchor *anchor, mfem::Vector *noise = nullptr ) const;
+
+			/// The field the cut is read on: anchorPatch()'s on an anchored
+			/// patch, levelSetField()'s @a field elsewhere.
+			mfem::Vector const &geometryField( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
+			                                   mfem::Vector &scratch, PatchAnchor *anchor, bool &anchored,
+			                                   mfem::Vector *noise = nullptr ) const;
+
+			/// The cut source and its Jacobian on one element the certificate
+			/// calls cut; the residual when @a elvect, the gradient when
+			/// @a elmat.
+			void assembleCutElement( mfem::FiniteElement const &el,
+			                         mfem::ElementTransformation &tr,
+			                         mfem::Vector const &elfun,
+			                         CutQuadrature< mfem::real_t > const &rule,
+			                         mfem::Vector *elvect,
+			                         mfem::DenseMatrix *elmat ) const;
 
 			int extraOrder;
 
@@ -991,7 +1733,7 @@ namespace meq
 			///                 Constant tau = 1 is both papers' choice and a
 			///                 measured balance rather than an optimum: smaller
 			///                 buys q a few percent and costs psi, larger the
-			///                 reverse (MEASUREMENTS.md M-288). The
+			///                 reverse. The
 			///                 pre-port code used 5.0 with no recorded reason.
 			GradShafranovSolver( mfem::Mesh &meshIn, int orderIn, double tauIn = 1.0 );
 
@@ -1316,10 +2058,17 @@ namespace meq
 			 * iterate's `dS` and not with kappa, and at n = 16 it is 6e-03.
 			 *
 			 * ONLY WHERE IT APPLIES: one border unknown (`psi_ax`), coupled,
-			 * Newton in the field, no inverse targets, and a row whose
-			 * potential half lies on one element -- the located axis, the
-			 * nodal maximum and a prescribed point all do. Anywhere else the
-			 * elimination is the plain one. A `psi_bnd` or exterior border
+			 * Newton in the field, no inverse targets, and a row with a
+			 * potential half. `b_p` is the row on the potential dofs of the
+			 * element holding its largest potential entry -- the whole
+			 * potential half for the located axis on q_h, the nodal maximum
+			 * and a prescribed point -- and everything else travels in `eta`,
+			 * the split being exact algebra whatever it is. Under
+			 * setContinuousAxis() the row's potential half spans the axis
+			 * element's vertex neighbours, and PlasmaConnectivity's confined
+			 * control then reads rho = -29 at its last folded step: the fold
+			 * is not established there (MEASUREMENTS.md M-417). Anywhere else
+			 * the elimination is the plain one. A `psi_bnd` or exterior border
 			 * breaks the homogeneity, so the field block there is not singular
 			 * at the root and has no shelf to remove.
 			 *
@@ -1331,7 +2080,7 @@ namespace meq
 			 * The folded right-hand sides are made on the host and the 2 x 2's
 			 * dots are read there. In single on the card the confined control's
 			 * folded solve meets its target in four steps where the unfolded
-			 * one lands 7.5 times over its bound (MEASUREMENTS.md M-316).
+			 * one lands 7.5 times over its bound.
 			 *
 			 * **ON IN DOUBLE TOO, SO THAT THERE IS ONE ALGORITHM.** The shelf
 			 * is there in double and is the same thing -- an unfolded double
@@ -1597,6 +2346,40 @@ namespace meq
 			TraceAssemblyMode traceAssemblyMode() const;
 
 			/**
+			 * **ONE REFINEMENT PASS ON THE ELEMENT-LOCAL RECOVERY AND ON THE
+			 * RECONSTRUCTION, ON BY DEFAULT IN BOTH PRECISIONS, AND NOT A KEY.**
+			 * Upstream's `DarcyHybridization::SetLocalRefinement()`, applied
+			 * in formSystem() before every `FormLinearSystem()`, which is when
+			 * the recovery's copies of `A` and `D` are taken.
+			 *
+			 * MFEM's block-Schur `MultInv()` is not backward stable on the HDG
+			 * local system (11-33 eps at the median element), so in single the
+			 * recovered `psi_h` carried 200-440x the trace's noise, and
+			 * `Reconstruct()` formed its local load in real_t, which set a
+			 * floor of 5.5e-7 on `psi*` (MEASUREMENTS.md M-371, M-379 to
+			 * M-381). The pass forms the local residual in double on the
+			 * blocks as assembled and solves once more on the held factors;
+			 * the reconstruction forms its load in double and refines against
+			 * it. Both run on the per-element and the batched (device) routes.
+			 *
+			 * **WHAT IT DOES NOT REACH**: upstream refines the LINEAR recovery
+			 * (`ComputeSolution()` on a problem with no non-linear integrator)
+			 * and every reconstruction. The NPC route -- every Newton solve
+			 * here, the bordered one, the retained linearisation and its
+			 * back-solves -- is not refined; there the fields are Newton state,
+			 * and Newton's last steps refine them. M-387 measures both.
+			 *
+			 * Off is upstream's route bit for bit. It is a setter for the
+			 * instruments that compare the two (`RecoveryPrecision`,
+			 * `ExtractionNoise`), and takes effect at the next solve, the
+			 * reconstruction included.
+			 */
+			void setLocalRefinement( bool on );
+
+			/// The value setLocalRefinement() last set; true by default.
+			bool localRefinement() const;
+
+			/**
 			 * WHETHER EACH BATCHED PATH WAS ACTUALLY TAKEN, which is a much
 			 * narrower question than whether it was asked for -- every one of
 			 * them falls back silently, and MFEM's own documentation says to
@@ -1679,7 +2462,7 @@ namespace meq
 			 * one-row border contracts on the host. Reported rather than
 			 * inferred for the reason every other route predicate here is:
 			 * *a route that falls back silently is one nobody measures.*
-			 * [M-208](../MEASUREMENTS.md), [M-238](../MEASUREMENTS.md).
+			 * [M-238](../MEASUREMENTS.md).
 			 */
 			bool borderDotsRanOnDevice() const;
 
@@ -1739,8 +2522,7 @@ namespace meq
 			 * on the device: the column gather, `MultInvBatched()` over all K
 			 * columns in one call, the face products and the scatter. **It is
 			 * the half of DEVICE-PLAN item 2 MEQ never had**, and
-			 * [M-209](../MEASUREMENTS.md) records that `CanBatchLocalSolve()`
-			 * reading yes was true only of the SINGLE-column overloads while
+			 * `CanBatchLocalSolve()` reading yes is true only of the SINGLE-column overloads while
 			 * MEQ's bordered step takes the blocked ones.
 			 *
 			 * **Ask it after a solve.** It reads local block storage that does
@@ -1948,6 +2730,66 @@ namespace meq
 			bool axisWasLocated() const;
 			double axisR() const;
 			double axisZ() const;
+
+			/**
+			 * LOCATE THE AXIS ON THE CONTINUOUS PAIR -- off by default.
+			 *
+			 * Under AxisConstraint::LocatedAxis the axis is a root of q_h,
+			 * which jumps across faces: where the axis sits near one each
+			 * neighbouring element's root is an axis and the constraint can
+			 * close on either (MEASUREMENTS.md M-414). With this set it is
+			 * the root of q~_h + q_c and psi_ax = psi~_h + psi_c there, ( psi~_h,
+			 * q~_h ) the moment interpolant of the solve's own fields
+			 * (stateInterpolant()), which is one point: in solve(), its row
+			 * (the pull-back through the interpolant's transpose, envelope
+			 * half from the first located step), linearise(),
+			 * meq::solvedAxis(), the driver's axis check and the q-driven
+			 * tangent's ray origin. Not the default because, measured, it
+			 * makes the bordered Newton fail on suites the q_h root closes:
+			 * CLAUDE_HDGGS.md, *The located axis on the continuous pair*, and
+			 * MEASUREMENTS.md M-416 to M-418. Reactive and diagnostic, not
+			 * a performance key; set before solve().
+			 */
+			void setContinuousAxis( bool wanted );
+			bool continuousAxis() const;
+
+			/**
+			 * THE FIELD THE LOCATED AXIS IS A ROOT OF: q~_h, the moment
+			 * interpolant of the solved state's q_h, continuous across faces,
+			 * copied element-wise into flux()'s space and in MEQ's sign, as
+			 * flux() is. Its root, plus the conductors' q_c, is the point
+			 * AxisConstraint::LocatedAxis constrains psi_ax at, so a
+			 * CriticalPointFinder over this and potential() finds the solve's
+			 * own axis under setContinuousAxis() (meq::solvedAxis(), the
+			 * driver's checkAxis()).
+			 * CLAUDE_HDGGS.md, *The located axis is a root of the continuous
+			 * pair*. Computed from the current state on each call.
+			 */
+			std::unique_ptr<mfem::GridFunction> continuousAxisFlux() const;
+
+			/// The moment interpolant of the solve's own fields, ( psi~_h,
+			/// q~_h ) from the unknown, its quadratures done once per set of
+			/// spaces (meq::StateInterpolant): what a caller differentiating
+			/// the located axis applies to a tangent.
+			StateInterpolant const &stateInterpolant() const;
+
+			/**
+			 * psi_ax's constraint at a root of the continuous pair, x* the
+			 * point @a ip of @a element of @a continuous ( stateInterpolant()'s
+			 * output ): @a value is psi~_h( x* ) + psi_c( x* ), and the row
+			 * dG/du of G = psi_ax - that, pulled back onto the unknown, in two
+			 * halves -- the value's, -dpsi~_h( x* )/du, on potential and trace
+			 * entries, and the envelope's, grad psi . d( x* )/du, on flux entries,
+			 * left empty unless @a envelope is set and grad( q~_h + q_c ) is
+			 * invertible there. @a device gathers the point's values on the
+			 * device.
+			 */
+			void continuousAxisRow( mfem::Vector const &continuous, int element,
+			                        mfem::IntegrationPoint const &ip, double radius, double z,
+			                        bool envelope, bool device, double &value,
+			                        std::vector<int> &valueIndex, std::vector<double> &valueWeight,
+			                        std::vector<int> &envelopeIndex,
+			                        std::vector<double> &envelopeWeight ) const;
 
 			/// How the bordered Newton obtains its column `dR/ds`.
 			enum class BorderColumn
@@ -2338,8 +3180,260 @@ namespace meq
 			/// setInitialState() on another solver over the same mesh.
 			mfem::Vector const &state() const;
 
+			/**
+			 * THE ASSEMBLED FIELD RESIDUAL R( @a state ) INTO @a out, AT THE
+			 * SOURCE AS IT STANDS -- its tables, its labels, its scale -- and
+			 * the support and conductor shift the last solve left: the
+			 * residual the bordered Newton evaluates (mfem::DarcyNPCOperator
+			 * on ( q, psi, psihat ), the border rows not included), and what
+			 * a derivative of it is checked against. After a solve().
+			 *
+			 * @throws std::logic_error before a solve, or on the linear path,
+			 *         which has no residual to evaluate.
+			 */
+			void evaluateResidual( mfem::Vector const &state, mfem::Vector &out );
+
+			/**
+			 * dR/dp FOR ANY PARAMETER p THE SOURCE READS AT FIXED psi, given
+			 * dF/dp at a point: -w ( dF/dp )/R against the potential shape
+			 * functions by meq::SourceIntegrator's rule, into a state-sized
+			 * @a out. @a dFdp is called from the element loop's threads, with
+			 * the total flux, and must be reentrant. Refuses a
+			 * reaction-following tau and an anisotropy.
+			 *
+			 * @param inside  on the cut rule, dF/dp at a cut element's inside
+			 *                points with the support's gate not applied, as
+			 *                NormalisedSource::fInsidePlasma() is; F outside
+			 *                the plasma is taken not to read p. Without it the
+			 *                cut rule is refused (addSourceColumns()). A
+			 *                parameter moves no edge, so there is no edge part.
+			 */
+			void assembleSourceDerivative( mfem::Vector const &state,
+			                               std::function<double( double, double, double )> const &dFdp,
+			                               mfem::Vector &out,
+			                               std::function<double( double, double, double )> const &inside = {} );
+
+			/**
+			 * dR/du FOR gg' MOVED ALONG @a direction, gg' + u direction, of a
+			 * NormalisedMHDSource: assembleSourceDerivative() with
+			 * NormalisedMHDSource::ggPrimeDerivative(), `scale direction( Psi )/
+			 * span` inside the plasma and zero outside. On the device under one,
+			 * by the source's own kernel with p' zero and gg' the direction,
+			 * where the source and @a direction have POD forms (a Hermite
+			 * SplineProfile: ToroidalFieldSpline's cardinal directions are);
+			 * the host loop otherwise, through the same function. M-409.
+			 * @throws std::logic_error for another source.
+			 */
+			void assembleGGPrimeDerivative( mfem::Vector const &state, Profile const &direction,
+			                                mfem::Vector &out );
+
+			/**
+			 * WHETHER THE RETAINED LINEARISATION MAY TAKE ITS DEVICE ROUTE under
+			 * a Device that allows one: the device integrand's operator, the
+			 * source terms and assembleGGPrimeDerivative() as the plasma loops'
+			 * kernels, and the essential rows zeroed on the card. On by default;
+			 * off is the host route, kept for the tests that compare the two
+			 * (M-409).
+			 */
+			void setLinearisedDeviceRoute( bool allowed );
+
+			/// Source terms and essential rows the retained linearisation took
+			/// on the device since construction.
+			long linearisedDeviceTaken() const;
+
+			/// The refinement passes the last solveLinearised() kept.
+			int linearisedPassesTaken() const;
+
+			/**
+			 * THE DISCRETE TANGENT, delta x = -J^{-1} ( dR/dp ), AT @a state,
+			 * WITHOUT A BORDER: J the NPC Jacobian of the field residual at
+			 * @a state -- the Newton matrix the solve's next step would use --
+			 * factorised by the solve's own trace solver, and @a dRdp a
+			 * state-sized derivative of the residual in a parameter
+			 * (assembleSourceDerivative()).
+			 *
+			 * The Dirichlet rows: the trace's essential dofs take the
+			 * projection of @a boundaryDerivative -- d( datum )/dp -- the way
+			 * setBoundaryData()'s datum is projected, or zero when it is null.
+			 *
+			 * linearise() at @a state and linearisedTangent() with no border,
+			 * so it is refined as that is and leaves the linearisation held.
+			 * It refuses a normalised source (psi_ax an unknown), an exterior
+			 * coupling, the free currents and a reaction-following tau, which
+			 * take the bordered linearisedTangent().
+			 */
+			void solveTangent( mfem::Vector const &state, mfem::Vector const &dRdp,
+			                   mfem::Coefficient *boundaryDerivative, mfem::Vector &out,
+			                   int passes = linearisedRefinementPasses );
+
+			/**
+			 * psi* OF @a state -- DarcyForm::Reconstruct() of an arbitrary
+			 * ( q, psi, psihat ), into @a into on the post-processed space,
+			 * as postProcess() makes it of the solution. After a
+			 * postProcess(), which builds that space. Refuses what
+			 * solveTangent() refuses, and a field anisotropy.
+			 */
+			void reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into );
+
+			/**
+			 * psi* AND q* OF @a state TOGETHER, q* in MEQ's sign as
+			 * postProcessedFlux() is: reconstructPotential() with the flux it
+			 * discards. Linear in the state, so of a tangent it is the
+			 * tangent's psi* and q* -- what the q-driven Jacobian
+			 * differences the extraction along (meq::SafetyFactorEquilibrium).
+			 * @a psiStar and @a qStar must be on the post-processed spaces.
+			 * After a postProcess(); refuses what reconstructPotential() does.
+			 */
+			void reconstructFields( mfem::Vector const &state, mfem::GridFunction &psiStar,
+			                        mfem::GridFunction &qStar );
+
+			/**
+			 * J AT A RETAINED LINEARISATION, WITH THE BORDER. Assembles and
+			 * factorises the Newton matrix
+			 * of the bordered system at @a state and the source's labels as
+			 * they stand -- the field Jacobian J (mfem::DarcyNPCOperator's
+			 * gradient, the solve's own trace solver), and, where psi_ax is an
+			 * unknown, its column c = dR/dpsi_ax, its row r = dC/dx of
+			 * C = psi_ax - psi_h( x_ax ) and the corner dC/dpsi_ax = 1 -- and
+			 * KEEPS them: every solveLinearised() after reuses the factorisation
+			 * and J^{-1} c, so a direction costs one back-solve.
+			 *
+			 * THE ROW IS THE EXACT DERIVATIVE OF THE CONSTRAINT THE SOLVE
+			 * CLOSES. Under AxisConstraint::LocatedAxis x_ax is a zero of q_h,
+			 * re-located at @a state to round-off, and moves with the flux, so
+			 * the row carries the position term the Newton's own row may drop
+			 * (AxisRow::PositionDropped): -shape( x_ax ) on the axis element's
+			 * potential dofs and grad psi_h^T ( grad q_h )^{-1} on its flux
+			 * dofs. Under NodalMaximum it is -e_j, under PrescribedPoint the
+			 * shape functions at the point.
+			 *
+			 * INVALIDATED BY ANYTHING THAT EVALUATES THE RESIDUAL OR TAKES A
+			 * GRADIENT ON THIS SOLVER -- solve(), evaluateResidual(),
+			 * solveTangent(), postProcess() -- since those overwrite the
+			 * element-local blocks the factorisation lives in (CLAUDE.md, no
+			 * residual evaluation between NPCGradient() and its solves). A
+			 * caller that keeps solving keeps its linearisation on a solver
+			 * of its own; solveLinearised() refuses a stale one rather than
+			 * answering from it.
+			 *
+			 * psi_bnd, WHERE IT IS AN UNKNOWN, IS A SECOND BORDER: its column
+			 * dR/dpsi_bnd by the same element loop, its row -shape( x_b ) on
+			 * the potential dofs with x_b the point the solve pins it at (the
+			 * nearest dof, the limiter point, the contact on the limiter
+			 * curve -- whose movement is second order, the contact being a
+			 * maximum along the curve), corner 1. THE X-POINT is two more,
+			 * re-located at @a state as a zero of the total q: rows
+			 * -shape( x_X ) on the flux dofs, zero columns, corner grad q, and
+			 * -grad psi in psi_bnd's row. THE EXTERIOR MODES are the rest,
+			 * rows exteriorTransmissionRows(), columns
+			 * assembleExteriorColumns(), corner the DtN block. The bordered
+			 * Newton's blocks throughout; linearisedLayout() says which ds is
+			 * which.
+			 *
+			 * Refused, with the reason: a prescribed current, the free
+			 * circuit currents, an inverse solve, the bordered midplane gauge,
+			 * a reaction-following tau and an anisotropy.
+			 */
+			void linearise( mfem::Vector const &state );
+
+			/// Whether a linearisation is held and still valid.
+			bool isLinearised() const;
+
+			/// The border unknowns the held linearisation carries.
+			int linearisedBorders() const;
+
+			/// Where each border sits in solveLinearised()'s @a ds: -1 for
+			/// one not carried. The X-point's two are ( R_X, z_X ) from
+			/// xPoint, located at the linearised state at ( xPointR, xPointZ );
+			/// the exterior modes are consecutive from firstMode.
+			struct LinearisedBorders
+			{
+				int axis = -1;
+				int boundary = -1;
+				int xPoint = -1;
+				int firstMode = -1;
+				int count = 0;
+				double xPointR = 0.0;
+				double xPointZ = 0.0;
+			};
+
+			/// The held linearisation's layout; @throws std::logic_error when
+			/// none is held.
+			LinearisedBorders linearisedLayout() const;
+
+			/**
+			 * [ J C ; B D ] [ dx ; ds ] = [ b ; g ] at the held linearisation:
+			 * @a b state-sized (its essential trace rows are ignored, and dx
+			 * is zero there), @a g one entry per border (missing entries are
+			 * zero). By the Schur complement on the retained J^{-1} C:
+			 * dx = y - ( J^{-1} C ) ds, ( D - B J^{-1} C ) ds = g - B y,
+			 * y = J^{-1} b.
+			 *
+			 * REFINED, as Newton's iterate is: up to @a passes corrections
+			 * against r = b - J dx - c ds with J APPLIED, not through the
+			 * factors, until the correction stops falling. One back-solve
+			 * carries eps kappa( J ); one pass removes it (MEASUREMENTS.md
+			 * M-378). @a passes = 0 is the bare solve.
+			 * @throws std::logic_error when no valid linearisation is held.
+			 */
+			void solveLinearised( mfem::Vector const &b, std::vector<double> const &g,
+			                      mfem::Vector &dx, std::vector<double> &ds,
+			                      int passes = linearisedRefinementPasses );
+
+			/// The cap on solveLinearised()'s refinement passes. Each is one
+			/// residual evaluation and one back-solve; they stop earlier, when
+			/// the correction stops falling. MEASUREMENTS.md M-378.
+			static constexpr int linearisedRefinementPasses = 4;
+
+			/**
+			 * THE BORDERED TANGENT in a parameter p: [ dx ; ds ] =
+			 * -[ J c ; r d ]^{-1} [ dR/dp ; dC/dp ], with dx carrying the
+			 * Dirichlet datum's derivative @a boundaryDerivative on the
+			 * essential trace dofs (or zero). A table or a source parameter
+			 * reaches C = psi_ax - psi_h( x_ax ) not at all, so @a dCdp is
+			 * empty or zero there. A non-null @a boundaryDerivative is
+			 * lifted by the applied J, on the held factorisation. Refined as
+			 * solveLinearised() is.
+			 */
+			void linearisedTangent( mfem::Vector const &dRdp, std::vector<double> const &dCdp,
+			                        mfem::Coefficient *boundaryDerivative, mfem::Vector &dx,
+			                        std::vector<double> &ds, int passes = linearisedRefinementPasses );
+
+			/**
+			 * AN ESTIMATE OF 1/sigma_min OF THE HELD BORDERED MATRIX, from the
+			 * factorisation it already has: @a steps of inverse iteration on
+			 * the potential block and the border, the growth of the last step.
+			 * Converges fast exactly where it matters -- near a fold, where one
+			 * mode dominates -- and slowly far from one, so @a change, when
+			 * given, receives the relative change of the estimate over the
+			 * last step to say how far it had got. Strictly it is the inverse
+			 * of the least eigenvalue's modulus, which is 1/sigma_min up to
+			 * that eigenvector's conditioning -- the same thing on a fold. In
+			 * the residual's own scaling, so read it as a ratio against a
+			 * reference, not against an absolute bound. MEASUREMENTS.md
+			 * M-376.
+			 */
+			double linearisedInverseNorm( int steps = 20, double *change = nullptr );
+
+			/**
+			 * HOW FAR THE SOLVED STATE READ PAST THE SOURCE'S TABLES: psi over
+			 * meq::SourceIntegrator's quadrature points where F is evaluated
+			 * -- the elements the plasma reaches and, under a support, the
+			 * points inside it -- handed to Source::tableReach(). A table is
+			 * continued linearly past its ends (meq::SplineProfile), so this is
+			 * the only place a read out there shows; meq::Run warns above
+			 * meq::tableReachWarning of a table's span. After a solve.
+			 */
+			TableReach sourceTableReach() const;
+
 			/// Elements the fill reached: the plasma. Zero when no fill is live.
 			int plasmaComponentElements() const;
+
+			/// Of those, the X-point's anchored patch, held by its geometry and
+			/// not by the fill's nodal test (PlasmaComponent::fill() with a
+			/// decided set): the whole patch where the fill's component
+			/// touches it, zero where it does not or no patch is anchored.
+			int plasmaDecidedElements() const;
 
 			/// Elements carrying `Psi > 0` at any of their potential dofs, over
 			/// every component. The difference from plasmaComponentElements() is
@@ -2645,6 +3739,79 @@ namespace meq
 
 			/// setTauFollowsReaction()'s theta, 0 when off.
 			double tauFollowsReaction() const;
+
+			/**
+			 * THE EXACT CUT RULE AT THE PLASMA EDGE (meq::CutPlasmaEdge,
+			 * EDGE-NEWTON-PLAN.md CE-1 and CE-2), with @a edgeWeight its
+			 * theta_Gamma. Callable before or after the forms are built, and
+			 * between evaluations. The rule's parameters are left as they are;
+			 * the overload below sets them. A solve with it on runs the bordered
+			 * loop, its linearisation chosen per step by setLinearisationPolicy()'s
+			 * policy, under Globalisation::None or BorderedPicardThenNewton.
+			 *
+			 * **REFUSED UNDER A DEVICE**: the cut elements are a host loop, and
+			 * a host loop under a Device is a loop that should be a kernel.
+			 * CE-6 is the device route (K1 to K4 of the plan's section 5.3).
+			 * Beside the conductor split the level set is psi_p,h + I_r psi_c,
+			 * the conductor flux's interpolant (EDGE-NEWTON-PLAN.md section
+			 * 1.2, SourceIntegrator::buildConductorInterpolant()). Refused
+			 * at the next assembly for a source that does not admit it
+			 * (NormalisedSource::admitsCutEdge()), a box support, XP-3's
+			 * X-point border (the X-point element's split), or
+			 * setTauFollowsReaction(). Beside a normalisation border the
+			 * borders' columns and rows carry their edge parts (CE-3).
+			 *
+			 * @throws std::logic_error under a Device;
+			 *         std::invalid_argument for a weight outside [ 0, 1 ].
+			 */
+			void setCutPlasmaEdge( bool enabled, double edgeWeight = 1.0 );
+
+			/**
+			 * THE CUT RULE WITH ITS PARAMETERS: @a settings entire, the rule's
+			 * orders, depth and tolerance included, each unset one derived
+			 * (meq::CutPlasmaEdge). With `enabled` false it only records them,
+			 * which is how the driver hands the run file's
+			 * `[discretisation.cut]` keys over; refused as the overload above
+			 * when `enabled` is true.
+			 *
+			 * @throws std::invalid_argument for a weight outside [ 0, 1 ], an
+			 *         interface order outside [ 1, 16 ], a negative volume
+			 *         degree or depth, a tolerance that is not positive, a
+			 *         conductor interpolant's degree below 1 or above a degree
+			 *         of the built space, or a construction meq::CutRule
+			 *         cannot build at a degree of the built space;
+			 *         std::logic_error as above.
+			 */
+			void setCutPlasmaEdge( CutPlasmaEdge const &settings );
+
+			/// setCutPlasmaEdge()'s settings.
+			CutPlasmaEdge const &cutPlasmaEdge() const;
+
+			/// The X-point element's split the cut rule reads
+			/// (EDGE-NEWTON-PLAN.md section 1.6), as the bordered loop last
+			/// set it: at the X-point of the last state it evaluated, and none
+			/// (a negative element) without XP-3 and the cut rule.
+			XPointSplit const &xPointSplit() const;
+
+			/**
+			 * THE RESIDUAL'S OWN RULE ON ONE ELEMENT, for a consumer that
+			 * integrates over the plasma (EDGE-NEWTON-PLAN.md section 5.1): true,
+			 * with @a rule the cut rule's inside, outside and surface points in
+			 * reference coordinates, where the cut rule is in force and certifies
+			 * @a element cut at the element potential @a elfun; false otherwise,
+			 * where the consumer's fixed rule and the source's gate agree with
+			 * the certificate. Reentrant; host only, and the cut rule is refused
+			 * under a Device. Valid once the forms are built.
+			 */
+			bool cutRuleAt( int element, mfem::Vector const &elfun, CutQuadrature< mfem::real_t > &rule ) const;
+
+			/// The field a cut element's points read: @a elfun, the element's
+			/// potential, plus the conductor flux's interpolant I_r psi_c there
+			/// under the conductor split (SourceIntegrator::
+			/// buildConductorInterpolant()), so that a consumer of cutRuleAt()'s
+			/// rule evaluates the level set's own polynomial, the total flux,
+			/// at its points. @a elfun itself without the split.
+			mfem::Vector cutRuleField( int element, mfem::Vector const &elfun ) const;
 
 			/// The anisotropy setAnisotropy() gave, or null.
 			Anisotropy const *anisotropy() const;
@@ -2964,12 +4131,12 @@ namespace meq
 				/// things it is easily confused with, both of which are already
 				/// measured and dead: Normalisation::Decoupled is the OPPOSITE
 				/// split -- Newton on the field, Picard on the border -- and
-				/// MEASUREMENTS.md M-31 has it stalled at 8.239e-02 after 15
-				/// iterations where the coupled one reaches 4.447e-15 in 4; and
+				/// it stalls at 8.239e-02 after 15 iterations where the coupled
+				/// one reaches 4.447e-15 in 4; and
 				/// the driver's own [solver] PicardSweeps freezes the
 				/// normalisation and hands an UNBORDERED solver a different
-				/// problem, which M-116 measures fixing none of six cold
-				/// failures and turning three of them into silent wrong answers.
+				/// problem, which fixes none of the six cold bordered
+				/// failures and turns three of them into silent wrong answers.
 				///
 				/// **What it can and cannot be expected to fix.** The fixed
 				/// point is unchanged, so it helps only by having a different
@@ -3034,7 +4201,7 @@ namespace meq
 			 * derivative of a jumping function is not obviously an improvement,
 			 * and here it is measurably not one.
 			 *
-			 * THE BORDER FOLD DOES NOT MOVE THIS (MEASUREMENTS.md M-311b). It
+			 * THE BORDER FOLD DOES NOT MOVE THIS. It
 			 * carries the row's flux half as its second unknown `eta`, but it
 			 * folds only where `psi_ax` is the one border -- never on the
 			 * free-boundary cases that lose -- and there it is exact algebra:
@@ -3050,15 +4217,22 @@ namespace meq
 			 */
 			enum class AxisRow
 			{
-				/// The envelope position term dropped. The default, and what
-				/// every rate in the suite is measured with.
+				/// The envelope position term dropped: the axis constraint then
+				/// converges linearly, 0.09 to 0.13 a step where grad psi_h at
+				/// the root is not small (M-410).
 				PositionDropped,
 				/// The full derivative -- `-shape( x* )` on the axis element's
 				/// potential dofs and `-w_d phi_j( x* )` on its flux dofs, with
 				/// `w = ( grad q_h )^-T grad psi_h`. Empty on the flux dofs at a
 				/// degenerate axis, where `grad q_h` cannot be inverted and
 				/// `d( x* )/du` is genuinely unbounded.
-				WithEnvelope
+				WithEnvelope,
+				/// The default: PositionDropped until the bordered Newton takes
+				/// a full step that cuts the merit tenfold, WithEnvelope from
+				/// then on. From the first step the envelope is exact and
+				/// further from the answer is worse: it broke machine-c-mast,
+				/// where the adaptive row converges in fewer steps (M-410).
+				Adaptive
 			};
 
 			/// @see AxisRow. Reactive and diagnostic, not a performance key.
@@ -3086,9 +4260,8 @@ namespace meq
 			 * an arbitrary tiebreak on an exact symmetry.
 			 *
 			 * **AND IT IS ALSO THE VERTICAL INSTABILITY'S CURE**, which is why
-			 * it is worth more than the convenience. MEASUREMENTS.md M-104
-			 * measures DIII-D's forward Picard growing x10 every 20 passes in
-			 * `Zaxis`, converged by one antisymmetric current combination at
+			 * it is worth more than the convenience. DIII-D's forward Picard grows
+			 * x10 every 20 passes in `Zaxis` and is converged by one antisymmetric current combination at
 			 * under a milliamp -- the unstable mode IS the antisymmetric one,
 			 * and projecting it out removes it rather than damping it.
 			 * freegsnke reaches for the same tool and says so in its own
@@ -3118,8 +4291,8 @@ namespace meq
 			 * bit-identical: at zero the existing exact inverse is taken, not a
 			 * regularised path with a zero parameter.
 			 *
-			 * **WHY, AND IT IS NOT SPECULATIVE.** M-119 caught
-			 * `machine-c-mast-shaped` throwing *"the bordered Jacobian is
+			 * **WHY, AND IT IS NOT SPECULATIVE.** `machine-c-mast-shaped`
+			 * throws *"the bordered Jacobian is
 			 * singular in ( psi_ax, psi_bnd, a )"* under
 			 * Globalisation::BorderedPicardThenNewton -- with the field block
 			 * replaced by something that cannot be singular, what was left
@@ -3161,8 +4334,8 @@ namespace meq
 			 *
 			 * MEQ's line search turns a thrown constraint and an overflowing
 			 * merit into the same infinite trial norm, so both halve and both
-			 * end in the same message -- and five of M-119's six cold failures
-			 * print exactly that message with nothing saying which they are.
+			 * end in the same message -- and five of the six cold bordered failures
+			 * would print exactly that message with nothing saying which they are.
 			 * BorderStep::trialsThrew now says; this decides what to DO about
 			 * it.
 			 *
@@ -3250,6 +4423,28 @@ namespace meq
 
 			/// setBorderedPicardTolerance().
 			double borderedPicardTolerance() const;
+
+			/**
+			 * THE LINEARISATION OF EACH STEP OF THE BORDERED LOOP, CHOSEN BY
+			 * @a policy (EDGE-NEWTON-PLAN.md section 3.1; meq::LinearisationPolicy
+			 * says what it may read and what the loop guarantees). Borrowed; it
+			 * must outlive every solve() that runs while it is set. Null -- the
+			 * default -- is the policy setGlobalisation() names: NewtonPolicy
+			 * under Globalisation::None, BorderedPicardThenNewtonPolicy at
+			 * borderedPicardTolerance() under BorderedPicardThenNewton, which is
+			 * exactly the loop either always ran.
+			 *
+			 * The loop is solveWithNormalisation()'s, which every bordered solve
+			 * and every solve on the cut rule runs; an unbordered solve on the
+			 * fixed rule runs MFEM's Newton and reads no policy.
+			 *
+			 * @throws std::logic_error at solve() if a policy is set beside a
+			 *         globalisation other than None.
+			 */
+			void setLinearisationPolicy( LinearisationPolicy *policy );
+
+			/// The linearisation the last step of the bordered loop took.
+			LinearisationChoice const &linearisationChoice() const;
 
 			/// How many of the last bordered solve's iterations ran under
 			/// FieldLinearisation::Picard. Zero for every solve that was not
@@ -4371,8 +5566,8 @@ namespace meq
 			 * outright, *"no damping gave a finite residual -- psi_ax through
 			 * zero"*, which is the other rows being starved in the merit.
 			 * **Measure the case; do not carry a value between them.**
-			 * MEASUREMENTS.md M-113, and M-114 for the two weights that were
-			 * built to explain it and did not: a weight on the whole border,
+			 * MEASUREMENTS.md M-113. Two weights were built to explain it and
+			 * did not: a weight on the whole border,
 			 * which SATURATES upward because `gamma` is then an overall factor
 			 * and Armijo is scale invariant, and a weight on the `psi_ax` row,
 			 * whose default turns out to be a local optimum with both
@@ -4457,6 +5652,11 @@ namespace meq
 			/// Whether setXPointBoundary() made the X-point an unknown.
 			bool xPointIsAnUnknown() const;
 
+			/// Whether psi_bnd is an unknown of the solve -- pinned at a
+			/// limiter point or contact, or at the X-point -- rather than the
+			/// boundary datum's.
+			bool boundaryFluxIsAnUnknown() const { return boundaryFluxIsUnknown; }
+
 			/// Where the last solve left the X-point, and whether it was still
 			/// inside the mesh at the end. Valid after solve(); false, and the
 			/// values setXPointBoundary() was given, otherwise.
@@ -4535,9 +5735,135 @@ namespace meq
 			 */
 			void setPlasmaCurrentScaleInitial( double scale );
 
+			/**
+			 * A PRESCRIBED CURRENT THE PLASMA TERM CANNOT TELL FROM ZERO IS
+			 * REFUSED, and this is the floor it is told against: the solve
+			 * refuses, at its starting iterate, a target with
+			 *
+			 *     | mu0 I_p | <= delta int | F_plasma |/R
+			 *
+			 * (plasmaCurrentMagnitude()). F is linear in the scale, so the
+			 * scale's column is dI/dlambda = I/lambda, and at a root whose
+			 * current is zero it vanishes: the scale is then decided at second
+			 * order or not at all, and the bordered Newton wanders or crawls
+			 * rather than failing (MovingPlasmaEdge, whose plasma term
+			 * -Delta*( c phi^m ) carries no net current, prescribed the
+			 * current its exact solution delivers: M-441). The start's
+			 * current row identically zero -- an empty support -- is refused
+			 * by name too, where no setBorderRegularisation() is set to damp
+			 * it.
+			 *
+			 * DERIVED, unset: N epsilon, N the number of quadrature points the
+			 * current is summed over and epsilon the working precision's --
+			 * the sum's own round-off bound, below which the target is the
+			 * integral's noise.
+			 *
+			 * @throws std::invalid_argument unless 0 <= @a delta < 1.
+			 */
+			void setPlasmaCurrentDeterminacy( double delta );
+
 			/// `int F_plasma/R` over the domain at the converged state, which is
 			/// `mu0 I_p`. Zero unless setPlasmaCurrent() was called.
 			double plasmaCurrent() const;
+
+			/**
+			 * `int F_plasma/R` over the domain at the CURRENT STATE, `mu0 I_p`,
+			 * whether or not the current is a border unknown -- the same
+			 * quadrature the current row is assembled from, so on a solve with
+			 * setPlasmaCurrent() it is plasmaCurrent() to round-off.
+			 *
+			 * **IT IS WHAT THE q-DRIVEN LOOP'S CURRENT PIN READS.** There the
+			 * current selects one member of the family of equilibria sharing
+			 * `p( Psi_N )` and `q( Psi_N )`, and it does so as a row of the
+			 * OUTER system with the profile scale left at one: a border here
+			 * would rescale `p` and `g g'` together, and the loop would then
+			 * fit a `g^2` the equilibrium does not have
+			 * (MEASUREMENTS.md M-356).
+			 *
+			 * Over `Omega_h`: on a curved boundary the band's sliver of current
+			 * is not counted, as it is not by the current row.
+			 */
+			double deliveredPlasmaCurrent() const;
+
+			/**
+			 * `int f( R, z, psi_h ) dR dz` over `Omega_h` at the current state:
+			 * the potential `psi_h` at each quadrature point, two orders above
+			 * the field's as the source rule takes. Serial and on the host.
+			 *
+			 * **WHAT THE q-DRIVEN LOOP'S TOROIDAL-FLUX PIN READS**: the
+			 * delivered `Phi = int_plasma g( psi )/R dA` of the equilibrium the
+			 * loop solved, with `f` zero outside the plasma (MEASUREMENTS.md
+			 * M-362). Over `Omega_h`, as
+			 * deliveredPlasmaCurrent() is: a curved boundary's band is not
+			 * counted.
+			 */
+			/**
+			 * WHETHER THE POINT ROUTES MAY RUN ON THE DEVICE under a Device that
+			 * allows one: addSourceColumns() (and so assembleSourceDerivative()),
+			 * integrateOverDomain(), deliveredPlasmaCurrent() and
+			 * sourceTableReach() take the potential at every quadrature point
+			 * from a kernel, evaluate their integrand on the host there, and
+			 * scatter on the device; the host loop's geometry and shapes are
+			 * what they skip (M-386). On by default; off is the host loop,
+			 * kept for the tests that compare the two.
+			 */
+			void setDevicePointRoutes( bool allowed );
+
+			/**
+			 * `int_Omega_h f( Psi )/R dA`, @a f a PsiIntegrand, by
+			 * integrateOverDomain()'s rule and domain: every element, `psi_h`
+			 * alone, `R > 0`. One partial per element summed in element order
+			 * in double; on the device under one (the per-element partials
+			 * accumulated in double there too), where the map is affine. The
+			 * delivered toroidal flux with `f = g` (Run, M-362).
+			 */
+			double integratePsiIntegrand( PsiIntegrand const &f ) const;
+
+			/**
+			 * assembleSourceDerivative() with `dF/dp = f( Psi )`, @a f a
+			 * PsiIntegrand: `-int f phi_i/R` over the plasma's elements by the
+			 * source rule, psi_c included. On the device under one, by the
+			 * plasma loops' kernel, where the source has a POD form; the host
+			 * loop otherwise. What the q-driven pin rows contract.
+			 */
+			void assemblePsiIntegrandColumn( mfem::Vector const &state, PsiIntegrand const &f,
+			                                 mfem::Vector &out );
+
+			/**
+			 * THE EDGE'S PART OF THE DERIVATIVE OF int_{Omega_p} f( Psi )/R, on
+			 * the cut rule (EDGE-NEWTON-PLAN.md section 1.5): into @a out, the
+			 * state-sized covector + s int f( 0+ ) phi_j/( R |grad psi_h| ) on
+			 * the cut elements' potential dofs, and into @a againstBoundary its
+			 * psi_bnd corner, the sum's negative. The interior part is the
+			 * slope integrand's column, assemblePsiIntegrandColumn(). Zero
+			 * where the cut rule is not in force. Host only, and the cut rule
+			 * is refused under a Device.
+			 */
+			void assemblePsiIntegrandEdge( mfem::Vector const &state, PsiIntegrand const &f,
+			                               mfem::Vector &out, double &againstBoundary ) const;
+
+			/// How many times a point route ran on the device.
+			long devicePointRoutesTaken() const;
+
+			double integrateOverDomain(
+				std::function<double( double radius, double z, double psi )> const &integrand ) const;
+
+			/**
+			 * THE PIECES OF d( deliveredPlasmaCurrent() ) AT @a state: the
+			 * current row, `( w W ) scaledDFdPsi/R phi_j` over the potential
+			 * dofs, and its corner against `psi_ax`, `sum ( w W/R ) dF/dpsi_ax`
+			 * (and, into @a againstBoundary when given, against `psi_bnd`)
+			 * -- the bordered current solve's own, assembleCurrentRow() and
+			 * assembleCurrentNormalisationCorner(), on their device routes
+			 * where the state is resident. A tangent's change of the delivered
+			 * current is the row against its potential block, the corner times
+			 * its `psi_ax`, and `-sum` of assembleSourceDerivative()'s vector
+			 * of the parameter over the potential block (the shape functions
+			 * sum to one). What the q-driven loop's current pin is linearised
+			 * with (meq::SafetyFactorEquilibrium).
+			 */
+			void plasmaCurrentLinearisation( mfem::Vector const &state, mfem::Vector &row,
+			                                 double &againstAxis, double *againstBoundary = nullptr ) const;
 
 			/**
 			 * `d( mu0 I_p )/d lambda` ALONG THE SOLUTION MANIFOLD -- how much
@@ -4566,8 +5892,8 @@ namespace meq
 			 * derivative through zero between them, and which one is reported
 			 * decided by where `psi_ax` started. MEASURED on the `freegs4e`
 			 * benchmark's machine A, where the target sits 0.065% below the
-			 * maximum and the two roots differ by 2.5e-02 in `psi_ax`:
-			 * MEASUREMENTS.md M-105 and M-107. Nothing else MEQ prints says so,
+			 * maximum and the two roots differ by 2.5e-02 in `psi_ax` on
+			 * the freegs4e benchmark's machine A. Nothing else MEQ prints says so,
 			 * and both roots converge quadratically and report the current they
 			 * were asked for.
 			 *
@@ -4898,6 +6224,28 @@ namespace meq
 			 */
 			void setAxisFluxInitial( double psiAxis );
 
+			/**
+			 * WHERE THE NEXT SOLVE STARTS ITS TWO LOCATED POINTS: the X-point
+			 * unknown at ( @a xPointR, @a xPointZ ) where setXPointBoundary()
+			 * made it one, and the located axis's warm search at ( @a axisR,
+			 * @a axisZ ) when @a axisLocated -- what axisR(), axisZ(),
+			 * axisWasLocated(), xPointR() and xPointZ() read after a solve.
+			 *
+			 * **A REFUSED SOLVE LEAVES BOTH WHERE IT GAVE UP**, and the next
+			 * solve continues from them, which is right for a re-solve of one
+			 * problem and wrong for a caller restarting from an earlier
+			 * admitted state with setInitialState(): its field is the admitted
+			 * one and its X-point and axis would be the refused trial's. The
+			 * q-driven loop re-evaluates its accepted point that way after every
+			 * refused trial (meq::SafetyFactorEquilibrium::evaluate()); on
+			 * QDrivenFreeEdge's diverted box in single the refused trial's
+			 * X-point started the re-evaluation 0.1 away in its own row and it
+			 * did not converge (MEASUREMENTS.md M-420). The setXPointBoundary()
+			 * seed the relocation cap measures against is not touched.
+			 */
+			void setLocatedPointsInitial( double xPointR, double xPointZ, double axisR, double axisZ,
+			                              bool axisLocated );
+
 			/// The converged `psi_bnd`. Zero unless setBoundaryFluxPoint() was
 			/// called. Valid after solve().
 			///
@@ -5102,7 +6450,7 @@ namespace meq
 			 * density is within this model zero. That is a modelling choice and
 			 * the answer can contradict it: where the plasma still carries
 			 * current at `|z| = z_edge` the cutoff is a jump in `F`, and the
-			 * profiles' own clamping does not soften it. This is the number
+			 * profiles' own continuation does not soften it. This is the number
 			 * that says how large the jump is.
 			 *
 			 * `F/R` is `mu_0 j_phi`, so every field below is a current density
@@ -5574,6 +6922,25 @@ namespace meq
 			mfem::GridFunction &postProcessedFlux();
 			mfem::GridFunction const &postProcessedFlux() const;
 
+			/// psi~ in H1 of degree k+2 and q~ in [H1]^2 of degree k+1: the
+			/// CONTINUOUS pair the flux-surface extraction roots and weights
+			/// by, interpolated by moments from psi*, psihat and q*
+			/// (ContinuousField.hpp, CLAUDE_INVERSION.md IN-0,
+			/// M-365). Built on first use after postProcess() and kept
+			/// until the next solve or post-processing; the build threads
+			/// and is the serial one bit for bit.
+			/// @throws std::logic_error before postProcess().
+			mfem::GridFunction const &continuousPotential() const;
+			mfem::GridFunction const &continuousFlux() const;
+
+			/// The moment interpolant that builds them, its quadratures done
+			/// once per set of spaces (ContinuousInterpolant): what a caller
+			/// building psi~ and q~ of other fields on the same spaces --
+			/// a tangent's, say -- applies rather than paying the quadratures
+			/// again. Built on first use after postProcess(); rebuilt when the
+			/// spaces change. @throws std::logic_error before postProcess().
+			ContinuousInterpolant const &continuousInterpolant() const;
+
 			/// The normally continuous total flux qhat_h in RT_k, in DarcyForm's
 			/// sign convention because that is the one the constraint equation it
 			/// is projected through is written in. Valid after postProcess().
@@ -5673,12 +7040,15 @@ namespace meq
 				/// thing that distinguishes the two phases -- everything else
 				/// in this record means the same in both.
 				FieldLinearisation linearisation = FieldLinearisation::Newton;
+				/// The meq::LinearisationPolicy's choice for this step, of
+				/// which `linearisation` is the Picard-or-not reading.
+				LinearisationChoice choice;
 				/*
 				 * THE TWO WAYS A TRIAL FAILS, COUNTED SEPARATELY -- freegsnke
 				 * handles them as different events and MEQ used to collapse
 				 * both into an infinite trial norm, which is why five of
-				 * MEASUREMENTS.md M-119's six cold failures print one message
-				 * and nothing says which of them they are.
+				 * the six cold bordered failures would print one message
+				 * and nothing would say which of them they are.
 				 *
 				 *   threw   a constraint could not be evaluated at all: a
 				 *           normalisation the source refuses, an X-point out of
@@ -5707,7 +7077,7 @@ namespace meq
 				 * the iteration is stuck in one direction rather than
 				 * converging.
 				 *
-				 * RECORDED AND NOT ACTED ON. M-119 has B and B-shaped plateauing
+				 * RECORDED AND NOT ACTED ON. B and B-shaped plateau
 				 * at about half their initial residual and wandering, which is
 				 * what stagnation looks like -- and whether it IS stagnation is
 				 * exactly what this number settles. Measure before remedying;
@@ -6926,7 +8296,7 @@ namespace meq
 			Globalisation globalisationChoice;
 
 			/// setAxisRow(). See AxisRow for why the default drops the term.
-			AxisRow axisRowChoice = AxisRow::PositionDropped;
+			AxisRow axisRowChoice = AxisRow::Adaptive;
 
 			/// setUpDownSymmetry(). Off by default, so every existing solve is
 			/// bit-unchanged.
@@ -6961,6 +8331,13 @@ namespace meq
 			int stallStepsValue = 0;
 			/// longestCrawl().
 			int longestCrawlValue = 0;
+
+			/// assemblePlasmaCurrent()'s host loop, the signed sum or, where
+			/// @a absolute, the sum of each point's magnitude.
+			double plasmaCurrentOnHost( mfem::Vector const &state, bool absolute ) const;
+
+			/// setPlasmaCurrentDeterminacy(); unset is derived.
+			std::optional< double > currentDeterminacyValue;
 			/// setTraceSolverStatistics().
 			bool traceSolverStatisticsValue = false;
 			/// setTraceRefinementCap().
@@ -6985,6 +8362,62 @@ namespace meq
 			 * documentation is about.
 			 */
 			FieldLinearisation fieldLinearisationChoice = FieldLinearisation::Newton;
+
+			/// setCutPlasmaEdge(); borrowed by the source integrator.
+			CutPlasmaEdge cutPlasmaEdgeChoice;
+
+			/// setLinearisationPolicy(); borrowed, null for setGlobalisation()'s.
+			LinearisationPolicy *linearisationPolicyValue = nullptr;
+
+			/// The step's linearisation, borrowed by the source integrator.
+			LinearisationChoice linearisationChoiceValue;
+
+			/// The source integrator's refusals of the cut rule, at assembly:
+			/// what setCutPlasmaEdge() could not know when it was called.
+			void checkCutPlasmaEdge() const;
+
+			/**
+			 * THE CUT RULE'S CERTIFICATE OF EVERY ELEMENT AT @a state, into
+			 * @a certificates (inside, outside, cut, as CutClass), and the
+			 * number that differ from what @a certificates held -- the decision
+			 * flips a meq::LinearisationPolicy reads. A host loop on the cut
+			 * path, which is refused under a Device.
+			 * TODO(CE-6): K1's classification kernel.
+			 */
+			int cutCertificates( mfem::Vector const &state, std::vector< signed char > &certificates ) const;
+
+			/// The X-point element's split, set by the bordered loop at each
+			/// X-point it locates; borrowed by the source integrator.
+			XPointSplit xPointSplitValue;
+
+			/// CutPlasmaEdge::xPointLevels, or its derived default, on
+			/// @a element.
+			int xPointSplitLevels( int element ) const;
+
+			/// A border assembler's reading of @a element at @a state, @a dofs
+			/// its potential dofs: cutRuleAt() on the element's own potential,
+			/// which it leaves in @a elfun. False where the cut rule is not in
+			/// force or certifies the element uncut. Reentrant.
+			bool borderCutElement( mfem::Vector const &state, int element, mfem::Array< int > const &dofs,
+			                       mfem::Vector &elfun, CutQuadrature< mfem::real_t > &rule ) const;
+
+			/// StepRecord's stiffness at @a state: max |dF/dpsi| h_K^2 over the
+			/// plasma, and max |[F]| h_K/|grad psi_h| over the cut elements'
+			/// surface points.
+			void stiffnessShares( mfem::Vector const &state, double &reaction, double &edge ) const;
+
+			/**
+			 * THE CONFINED SOURCE WHOSE PLASMA THE DELIVERED QUANTITIES READ:
+			 * the bordered solve's normalised source, or, on the cut rule, the
+			 * confined source the residual integrates with its labels fixed.
+			 * Null otherwise, where those quantities have always read nothing.
+			 */
+			NormalisedSource const *plasmaSource() const;
+
+			/// Whether this solve integrates the plasma edge on the cut rule,
+			/// and so runs EDGE-NEWTON-PLAN.md section 3's loop
+			/// (solveWithNormalisation()) whatever its borders.
+			bool cutPlasmaEdgeSolve() const;
 
 			/// setBorderedPicardTolerance().
 			double borderedPicardToleranceValue = 1.0e-3;
@@ -7124,6 +8557,94 @@ namespace meq
 			                           std::vector<mfem::Vector> &out ) const;
 
 			/**
+			 * THE DOMAIN TERM's share of the columns of quantities p_j that F
+			 * reads at fixed psi, added to @a out: -w ( dF/dp_j )/R against
+			 * the potential shape functions, by meq::SourceIntegrator's rule
+			 * and conductor shift, on the elements the plasma reaches. The
+			 * scatter is into each element's own potential dofs, disjoint
+			 * across elements, so threaded it is bit-identical to serial.
+			 *
+			 * @param derivative  dF/dp_j at fixed ( R, z, psi ), psi the total
+			 *                    flux, into its last argument's @a count
+			 *                    entries. CALLED FROM THE THREADS of the
+			 *                    element loop, so it must be reentrant. False
+			 *                    refuses.
+			 * @param along       when given, each point's dF/dp_j is multiplied
+			 *                    by this state's psi there: a directional
+			 *                    derivative, dF/dpsi along a field.
+			 *
+			 * @return false if @a derivative refused.
+			 */
+			/**
+			 * HOW A CONSUMER OF addSourceColumns() READS AN ELEMENT THE CUT
+			 * RULE CERTIFIES CUT (EDGE-NEWTON-PLAN.md section 5.1: every
+			 * consumer that integrates over the plasma reads the residual's
+			 * rule, or it integrates a different plasma). @a inside at the
+			 * inside rule's points, ungated, as the derivative's signature;
+			 * @a outside at the outside rule's, with no psi, as
+			 * NormalisedSource::fOutsidePlasma(); and with @a edge the edge
+			 * term J^Gamma applied to the direction (count 1, a direction
+			 * given), which the slope of the source carries.
+			 */
+			struct CutReading
+			{
+				std::function<bool( double, double, double, double * )> inside;
+				std::function<bool( double, double, double * )> outside;
+				bool edge = false;
+			};
+
+			/// @param cut  how an element the cut rule certifies cut is read.
+			///             Null where the cut rule is in force is refused: a
+			///             consumer that reads the fixed rule there integrates a
+			///             different plasma from the residual.
+			bool addSourceColumns( mfem::Vector const &state, std::size_t count,
+			                       std::function<bool( double, double, double, double * )> const &derivative,
+			                       std::vector<mfem::Vector *> const &out,
+			                       mfem::Vector const *along = nullptr,
+			                       CutReading const *cut = nullptr ) const;
+
+			/// linearise()'s held state; defined in the .cpp. Shared so the
+			/// incomplete type can sit in the header.
+			struct RetainedLinearisation;
+			std::shared_ptr<RetainedLinearisation> retained;
+
+			/// Bumped by everything that overwrites the hybridization's local
+			/// blocks; a linearisation records it and is stale once it moves.
+			std::uint64_t hybridizationGeneration = 0;
+
+			/// J^{-1} b on the held factorisation, essential rows zero.
+			void retainedBackSolve( mfem::Vector const &b, mfem::Vector &y ) const;
+
+			/// The bordered Schur solve on the held factorisation, once, with
+			/// no refinement: solveLinearised()'s pass.
+			void solveLinearisedOnce( mfem::Vector const &b, std::vector<double> const &g,
+			                          mfem::Vector &dx, std::vector<double> &ds ) const;
+
+			/// J @a t at the held state, APPLIED -- the residual's affine part
+			/// differenced and the source's dF/dpsi along @a t -- and not
+			/// through the factors: what refinement corrects against.
+			void applyRetainedJacobian( mfem::Vector const &t, mfem::Vector &out ) const;
+
+			/// Newton's operator as a step builds it: the device integrand's
+			/// where makeDeviceNPCOperator() takes the source, MFEM's
+			/// otherwise. @a flags must outlive it.
+			std::unique_ptr<mfem::DarcyNPCOperator> newtonOperator( std::vector<int> &flags );
+
+			/// @a out = the source term S( @a state ) (SourceValue) or
+			/// S'( @a state ) @a along (SourceSlope), state-sized: the plasma
+			/// loops' kernel where the retained route allows, addSourceColumns()
+			/// otherwise.
+			void sourceTerm( PlasmaQuantity quantity, mfem::Vector const &state,
+			                 mfem::Vector const *along, mfem::Vector &out ) const;
+
+			/// The held essential trace rows of @a v set to zero, where @a v is.
+			void zeroEssentialRows( mfem::Vector &v ) const;
+
+			bool linearisedDeviceAllowed = true;
+			mutable long linearisedDeviceCount = 0;
+			int linearisedPassesValue = 0;
+
+			/**
 			 * UNDER setTauFollowsReaction(), THE FACE TERM's share of the
 			 * columns of border unknowns p_j that F reads, added to @a out:
 			 * tau reads dF/dpsi, which moves with every such p_j.
@@ -7150,6 +8671,11 @@ namespace meq
 
 			/// `int F_plasma/R` over the domain at @a state, i.e. `mu0 I_p`.
 			double assemblePlasmaCurrent( mfem::Vector const &state ) const;
+
+			/// `int |F_plasma|/R` at @a state on the same rule: the plasma term's
+			/// absolute current, the scale against which a delivered current
+			/// is told from zero (setPlasmaCurrentDeterminacy()). Host only.
+			double plasmaCurrentMagnitude( mfem::Vector const &state ) const;
 
 			/// The current constraint's COLUMN, `dR/d(scale)`. `F` is linear in
 			/// the scale, so this is the residual's own source term divided by
@@ -7314,6 +8840,21 @@ namespace meq
 			mfem::GridFunction postProcessedGf;
 			mfem::GridFunction enrichedTraceGf;
 
+			/// psi~ and q~, built from the four above and the trace by
+			/// continuousPotential() on first use; reset wherever
+			/// postProcessed is. Mutable because building them is a cache
+			/// of a function of the const solved state.
+			mutable std::unique_ptr<mfem::GridFunction> continuousPotentialGf;
+			mutable std::unique_ptr<mfem::GridFunction> continuousFluxGf;
+			/// Shared rather than unique only so that this header need not see
+			/// the class; it is the solver's alone.
+			mutable std::shared_ptr<ContinuousInterpolant const> continuousInterpolantValue;
+			/// stateInterpolant()'s, likewise.
+			mutable std::shared_ptr<StateInterpolant const> stateInterpolantValue;
+			/// setContinuousAxis().
+			bool continuousAxisChoice = false;
+			void buildContinuousFields() const;
+
 			/// The reduced trace system. traceX and traceB alias the trace blocks
 			/// of solution and rhs; that aliasing is what makes FormLinearSystem()
 			/// carry the essential trace values into the reduced problem, so it is
@@ -7341,6 +8882,7 @@ namespace meq
 
 			LocalFactorMode localFactorChoice = LocalFactorMode::Serial;
 			TraceAssemblyMode traceAssemblyChoice = TraceAssemblyMode::Batched;
+			bool localRefinementValue = true;
 
 			bool deviceIntegrandInUse = false;
 
@@ -7353,7 +8895,7 @@ namespace meq
 			 * constants were re-uploaded three times on the shipped machine
 			 * case even after they stopped being re-uploaded per operator
 			 * rebuild. **A buffer whose lifetime is a solve cannot be uploaded
-			 * once per mesh, however carefully it is refreshed.** M-226.
+			 * once per mesh, however carefully it is refreshed.**
 			 *
 			 * **AND A MEMBER IS SAFE ACROSS A MESH CHANGE BY CONSTRUCTION
 			 * RATHER THAN BY DISCIPLINE**, which is why it needs no
@@ -7389,8 +8931,8 @@ namespace meq
 			 * first device evaluation and kept, because they depend on the mesh
 			 * and nothing else -- as locals of solveWithNormalisation() they
 			 * were rebuilt on every support sweep and the maps re-uploaded,
-			 * 465 KB a sweep on `machine-f-diiid`. Never refilled in place
-			 * (M-226): a mesh changed under the solver is refused, and the host
+			 * 465 KB a sweep on `machine-f-diiid`. Never refilled in place:
+			 * a mesh changed under the solver is refused, and the host
 			 * route takes it.
 			 */
 			struct AxisDeviceBasis
@@ -7433,7 +8975,7 @@ namespace meq
 			 *
 			 * `DeviceIsValid() && !HostIsValid()` -- the axis route's gate, and
 			 * for its reason: `H- D+` is the only state in which a device route
-			 * saves a transfer rather than renaming one ([M-232](../MEASUREMENTS.md)).
+			 * saves a transfer rather than renaming one.
 			 * `MEQ_AXIS_DEVICE=force` overrides it, so the routes can be measured
 			 * before anything keeps the iterate resident. ONE predicate for every
 			 * reader, because a reader gated differently from its neighbours is
@@ -7456,8 +8998,8 @@ namespace meq
 			 * host loop.
 			 *
 			 * **IT BORROWS `npcConstants` RATHER THAN UPLOADING A SECOND COPY**
-			 * of the knots, the element flags and the conductor shift -- M-226's
-			 * one upload -- and so it refuses whenever those could disagree with
+			 * of the knots, the element flags and the conductor shift -- one
+			 * upload -- and so it refuses whenever those could disagree with
 			 * what the host loop reads: no device integrand, a source that is not
 			 * the one the operator was built from, or a plasma mask or conductor
 			 * cache that has moved since. Refusing is the host loop; refreshing
@@ -7486,6 +9028,16 @@ namespace meq
 			/// B is built lazily from const assemblies; it is a cache of
 			/// constants of the mesh, not state a solve reads back.
 			mutable DevicePlasmaLoops plasmaLoops;
+			/// The same tables at integrateOverDomain()'s rule, 2 p + 4.
+			mutable DevicePlasmaLoops domainLoops;
+			bool devicePointRoutesAllowed = true;
+			mutable long devicePointRoutesCount = 0;
+			/// The plasma rule's points on the device, if the route is open:
+			/// prepare()d tables and a Device; never under a moving tau.
+			bool pointRouteOpen() const;
+			/// @a f's POD form at the solver's current normalisation.
+			bool integrandView( PsiIntegrand const &f, PsiIntegrandView &view,
+			                    std::vector<KnotView> &knots ) const;
 			/// The per-element partial sums the device route hands back. Members
 			/// so a constraint evaluation does not allocate device memory; safe to
 			/// refresh in place because the KERNEL fills them, through Write(),

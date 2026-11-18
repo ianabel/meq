@@ -29,6 +29,8 @@ namespace meq
 			if ( auto const *constant = dynamic_cast<ConstantProfile const *>( &profile ) )
 			{
 				view.kind = static_cast<int>( ProfileKind::Constant );
+				view.limited = 0;
+				view.rightLimit = mfem::real_t( 0 );
 				view.scale = scale;
 				view.constantValue = static_cast<mfem::real_t>( constant->value() );
 				view.offset = 0;
@@ -44,7 +46,10 @@ namespace meq
 				if ( data.size() < 2 )
 					return false;
 
-				view.kind = static_cast<int>( ProfileKind::Spline );
+				auto const *carried = dynamic_cast<EndPieceSplineProfile const *>( spline );
+				view.kind = static_cast<int>( carried != nullptr ? ProfileKind::EndPieceSpline : ProfileKind::Spline );
+				view.limited = carried != nullptr && std::isfinite( carried->rightLimit() ) ? 1 : 0;
+				view.rightLimit = view.limited ? static_cast<mfem::real_t>( carried->rightLimit() ) : mfem::real_t( 0 );
 				view.scale = scale;
 				view.constantValue = mfem::real_t( 0 );
 				view.offset = static_cast<int>( knots.size() );
@@ -173,6 +178,11 @@ namespace meq
 				static_cast<mfem::real_t>( c.currentDensity() ) } );
 		}
 		return true;
+	}
+
+	bool makeProfileView( Profile const &profile, ProfileView &view, std::vector<KnotView> &knots )
+	{
+		return viewOfProfile( profile, view, knots );
 	}
 
 	bool makePlasmaSourceView( Source const &source, SourceView &view,

@@ -43,7 +43,7 @@
  * grid and the loop inverts. These targets are a target mesh's Gauss points and
  * do not, so the index has to exist. Everything downstream of finding the
  * candidate element is GridSampler's: the affine inverse for a straight-sided
- * triangle is a 2x2 solve measured at 69x and 81x against TransformBack (M-93),
+ * triangle is a 2x2 solve measured at 69x and 81x against TransformBack,
  * and the curved path keeps Newton.
  *
  * WHY THE KERNEL IS IN THE HEADER AND TAKES RAW POINTERS. mfem::forall does not

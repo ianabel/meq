@@ -1,6 +1,8 @@
 #ifndef MEQ_CONDUCTORSTORE_HPP
 #define MEQ_CONDUCTORSTORE_HPP
 
+#include "Digest.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -25,8 +27,7 @@
  * times slower than the same machine as filaments -- both of them reading
  * `psi_c` from the same file. `perf` on the WARM run put the gradient kernels
  * at 61% of what remained. A gradient is a different quantity and no `psi_c`
- * cache covers it; **[M-170](MEASUREMENTS.md#m-170)** has the numbers and the
- * lesson.
+ * cache covers it.
  *
  * **THE COST IS PER MESH, AND A COUPLED RUN PAYS IT PER SOLVE.** Driven from
  * MaNTA the profiles move and the machine does not: `p'` and `g g'` change,
@@ -166,14 +167,6 @@ namespace meq
 			/// a different rule from the one the quadrature half follows.
 			bool criticalPointTableIsConsistent() const;
 	};
-
-	/// FNV-1a over the IEEE bytes. Exposed because the mesh and conductor
-	/// digests are built by callers that own those objects -- the solver knows
-	/// its mesh, meq::ConductorField knows its conductors -- and a digest is
-	/// only comparable if both sides mix in the same order.
-	std::uint64_t digestSeed();
-	std::uint64_t digestAppend( std::uint64_t digest, double value );
-	std::uint64_t digestAppend( std::uint64_t digest, std::int64_t value );
 
 	/// The group name MEQ writes when embedding, and looks for when reading a
 	/// file it was not told the group of.

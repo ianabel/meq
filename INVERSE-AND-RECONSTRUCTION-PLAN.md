@@ -1,6 +1,6 @@
 # The inverse solve, and equilibrium reconstruction
 
-Written 2026-09-16. `CLAUDE.md` is the maintainer's index, `CLAUDE_FB.md` owns
+`CLAUDE.md` is the maintainer's index, `CLAUDE_FB.md` owns
 the borders and the `freegs4e` benchmark, `CLAUDE_HDGGS.md` owns Newton, and
 `MEASUREMENTS.md` holds the published tables; this file defers to all four and
 restates none of them. The bordered globalisation campaign
@@ -16,138 +16,76 @@ cold-start failure from the solver side, and §8 says how this relates to them.
 | **Part One**, §§1–9 | a **design** for an inverse solve — given shape targets, find the coil currents. Staged, with measured acceptance criteria naming their test files, in the manner of the free-boundary stages (`CLAUDE_FB.md`'s stage table) |
 | **Part Two**, §§10–15 | **exploratory research** on equilibrium reconstruction from magnetic measurements. It ends in open questions rather than stages, deliberately, and §15 says which |
 
-**Line numbers in `src/meq/GradShafranov.{hpp,cpp}` are as read on 2026-09-16
-and both files are under uncommitted edit at that moment** — the same caveat
-the two globalisation plans carry, for the same reason. Every citation also
-names the function or the class, which is the durable half; `grep` for the name
-rather than trusting the number.
+**Line numbers in `src/meq/GradShafranov.{hpp,cpp}` drift as the files are
+edited.** Every citation also names the function or the class, which is the
+durable half; `grep` for the name rather than trusting the number.
 
 **NO NUMBER IN THIS FILE IS NEW.** Every measurement is cited to an `M-nn`
 anchor, a `file:line`, or a paper with its section and equation number. Where
 the design needs a number that does not exist, the experiment that would produce
 it is named and the gap is left open.
 
-## STATUS: PART ONE IS DONE. IV-6 CONVERTS ONE CONFIGURATION, AND §2.2's CLAIM DOES NOT CARRY OVER
+## STATUS
 
-**IV-6 → [M-253](MEASUREMENTS.md#m-253)**: on the fourteen cold
-configurations, MEQ's inverse solve and release gives:
-* **6 green from a vacuum stage**, and only one of the forward table's five
-  reds converted, TCV;
-* **none from zero currents**.
-
-MEQ freezes its support within a sweep where `freegs4e` re-decides it every
-step, and that is what stops the inverse finding the basin here. The inverse
-solve itself is built and correct: IV-3 to IV-5.
-
-**IV-5 → [M-252](MEASUREMENTS.md#m-252)**: the driver solves
-`examples/machine-f-diiid-inverse.toml` from its cold guess inside the support
-sweeps, which settle in three, and returns the four currents to 3.2e-11. The
-driver and the library agree on `psi_h` exactly. A target set the currents
-cannot meet converges to a best fit, says so, and exits 4. Getting there made
-the corner an equality-constrained least squares.
-
-**IV-4 → [M-251](MEASUREMENTS.md#m-251)**: both X-point rows put the tracked
-saddle on a target moved 2.1 cm, agree on the currents to 5.7e-11, and survive
-release. The control with one distant coil free does not converge.
-
-**IV-3 → [M-250](MEASUREMENTS.md#m-250)**: on DIII-D, four perturbed circuits
-come back to 1.4e-11 in two Newton steps, and all eighteen to 1.2e-07 through a
-corner of condition 3.4e+08. With five targets the shape is met by other
-currents and the nullity says so. The library solves it; the driver refuses
-`Free` until IV-5. **IV-2** is the corner,
-[M-249](MEASUREMENTS.md#m-249); **IV-1** is the circuits, beside
-[M-246](MEASUREMENTS.md#m-246).
-
-### IV-0 is run and its gate passes → [M-244](MEASUREMENTS.md#m-244)
-
-`forward.py --cold --native` on all fourteen references: `freegs4e`'s inverse
-solve, on its own machine with its circuits and from its default currents,
-finds the reference's basin on **thirteen of fourteen** configurations and every
-machine on at least one arm, where [M-112](MEASUREMENTS.md#m-112)'s cold
-forward solve finds it on **none**. §2.2's basin-finder claim is measured for
-`freegs4e`, and IV-1 onward may start on that argument. Three qualifications
-travel with it:
-
-* **The release row is close to a tautology** — the references were made by the
-  same inverse solve — so what the gate measured is the inverse column against
-  M-112's forward one. §0.1's claim **for MEQ** is still IV-6's to test.
-* **The circuits are load-bearing, measured.** Freeing every conductor —
-  `forward.py --cold` without `--native` — gives the inverse more freedom than
-  the problem has: MAST-U shaped does not converge and MAST, TCV and MAST-U land
-  elsewhere. §4.6's *"a flat coil list is the wrong input"* is a measurement now,
-  and IV-1's circuits are a prerequisite of IV-3 rather than a convenience.
-* **Part of what fails in the flattened arm is Picard's.** A converged inverse
-  whose released forward Picard walks off vertically is the fixed-current
-  iteration's own instability; MEQ's Newton does not inherit it.
-
-**AND THE SOLVER-SIDE ALTERNATIVE HAS CLOSED AGAIN** →
-[M-245](MEASUREMENTS.md#m-245): BS-1's per-border merit scale, which §8 asked to
-land first, closes none of the six and moves three answers, and is reverted. So
-§8's ordering no longer holds — there is no BS-1 machinery for an inverse border
-to slot into, and an inverse border's `1/M_c` scale (§4.4) is now a question the
-merit has to answer on its own.
+**Part One is built** (§9, IV-0 to IV-6): free coil and circuit currents are
+border unknowns of the bordered Newton, shape targets are border rows, the
+corner is an equality-constrained least squares, and `[inverse]` runs through
+the driver, which exits 4 on a best fit (→ **[M-250](MEASUREMENTS.md#m-250)**,
+**[M-252](MEASUREMENTS.md#m-252)**). **It is a basin finder for `freegs4e`
+and, as built, not for MEQ** (→ **[M-253](MEASUREMENTS.md#m-253)**): from a
+vacuum stage MEQ's inverse is green on 6 of the 14 cold configurations and
+converts one of the forward table's five reds, TCV; from zero currents, none.
+MEQ freezes the plasma support within a sweep where `freegs4e` re-decides it
+every step (IV-6). **Open**: a support re-decided inside the Newton, or a
+continuation holding the topology while the currents move — a campaign about
+the free-boundary support rather than this plan. **Part Two** is open research.
 
 ---
 
-## 0. WHAT WOULD FALSIFY PART ONE, AND THE CHEAPEST EXPERIMENT
-
-Put first because it decides whether the rest is worth building, and because in
-this case the experiment costs no MEQ code at all.
+## 0. WHAT PART ONE RESTS ON
 
 ### 0.1 The load-bearing claim
 
 **An inverse solve converges from a cold start where the forward solve does
 not, because its geometric targets pin the topology while the currents move.**
-That is the claim the whole of §2.2 rests on, and the whole reason this is
-worth building before it is worth having.
+§2.2 rests on it. It holds for `freegs4e` (§0.2) and, for MEQ as built, on one
+configuration (IV-6). `freegs4e` is finite-difference Picard with the currents
+re-solved on every pass (`picard.py:61`, `picard.py:136`); MEQ is one Newton
+with the currents as border unknowns. The mechanism by which the targets help
+— the topology cannot run away while `ψ` at the target points is pinned — is
+plausibly common to both and is not the same mechanism. A cold forward
+`freegs4e` solve on machine A reaches `psi_axis` 1.0441e-01 against 8.2718e-02
+— **2.6e-01 relative, with three O-points and two X-points**
+(`forward.py:169-176`); MEQ's own forward failures are M-103.
 
-It is established for `freegs4e` and **not** for MEQ. `forward.py:166-188`
-records it as the reason `solve_from_cold()` exists, and the evidence is that
-all seven references in `tools/freegs4e-benchmark/` were *made* by the inverse
-solve from cold, while the same code run forward from cold on machine A reaches
-`psi_axis` 1.0441e-01 against 8.2718e-02 — **2.6e-01 relative, with three
-O-points and two X-points** (`forward.py:169-176`). MEQ's own forward failures
-are M-103.
+### 0.2 The gate on `freegs4e` → [M-244](MEASUREMENTS.md#m-244)
 
-**What does not follow is that MEQ's inverse solve would behave the same way.**
-`freegs4e` is finite-difference Picard with the currents re-solved on every pass
-(`picard.py:61`, `picard.py:136`); MEQ would be one Newton with the currents as
-border unknowns. The mechanism by which the targets help — the topology cannot
-run away while `ψ` at the target points is pinned — is plausibly common to both
-and is not the same mechanism.
+`forward.py --cold --native` on all fourteen references: `freegs4e`'s inverse
+solve, on its own machine with its circuits and from its default currents,
+finds the reference's basin on **thirteen of fourteen** configurations and every
+machine on at least one arm, where [M-112](MEASUREMENTS.md#m-112)'s cold
+forward solve finds it on **none**. Three qualifications:
 
-### 0.2 The experiment, and it needs no MEQ code
+* **The release row is close to a tautology** — the references were made by the
+  same inverse solve — so what the gate measures is the inverse column against
+  M-112's forward one. The claim **for MEQ** is IV-6's.
+* **The circuits are load-bearing, measured.** Freeing every conductor —
+  `forward.py --cold` without `--native` — gives the inverse more freedom than
+  the problem has: MAST-U shaped does not converge and MAST, TCV and MAST-U land
+  elsewhere. §4.6's *"a flat coil list is the wrong input"* is a measurement.
+* **Part of what fails in the flattened arm is Picard's.** A converged inverse
+  whose released forward Picard walks off vertically is the fixed-current
+  iteration's own instability; MEQ's Newton does not inherit it.
 
-`solve_from_cold()` already exists and already runs both stages. What has not
-been done, and what would settle the gate, is **to run it on all seven machines
-and record which converge and what the released forward stage costs**.
+### 0.3 MEQ's cold-start failures are excursions → [M-117](MEASUREMENTS.md#m-117)
 
-`forward.py:178-187` asserts the inverse stage converges on all seven "because
-that is how the references were made", and records for machine A that releasing
-the constraint re-converges forward in **one iteration to 7.9e-08 of the
-reference**. That is one machine. The experiment is `python3 forward.py` over
-the seven, tabulating per machine: inverse-stage iterations, forward-stage
-iterations after release, and the final agreement.
-
-**If the released forward stage takes many iterations, or lands on a different
-branch, on more than one or two of the seven, the basin-finder claim is weaker
-than §2.2 states** and the motivation falls back to feature parity alone — which
-is a real motivation and a much smaller one.
-
-### 0.3 The second gate, which is MEQ's own and is cheaper still
-
-**Is MEQ's cold-start failure actually a topology failure?** M-103's six exit-2
-rows report *"no damping of the bordered Newton step gave a finite residual —
-`psi_ax`"*, and **nothing in the code distinguished a genuine excursion from a
-non-finite direction** (`CLAUDE_FB.md`, *The cold failures are three different
-things*).
-
-**Had BG-0 come back "a non-finite direction" on most of the six, an inverse
-capability would not have helped them either** — the defect would be in the
-bordered elimination, and pinning the shape would not repair a `NaN` in `y`. So
-BG-0 was a dependency of this document's motivation, and **it is run and
-discharged** → **[M-117](MEASUREMENTS.md#m-117)**: the direction is finite on
-every step of all six, which are excursions of the path. §8.
+M-103's six exit-2 rows report *"no damping of the bordered Newton step gave a
+finite residual — `psi_ax`"* (`CLAUDE_FB.md`, *The cold failures are three
+different things*). Were they non-finite directions, an inverse capability
+would not help them either — the defect would be in the bordered elimination,
+and pinning the shape would not repair a `NaN` in `y`. They are not: the
+direction is finite on every step of all six, which are excursions of the
+path. §8.
 
 ---
 
@@ -211,9 +149,8 @@ changes nothing about the algorithm.
 ### 1.2 CEDRES++: a full-space SQP whose only target is isoflux
 
 `refs/CEDRES.pdf` — Heumann *et al.*, *J. Plasma Phys.* **81** (2015) 905810301,
-open access. The paper was read in full for this document and the reading
-**confirms `refs/Refs.md`'s claim with three corrections of detail**; §3.4 below
-is the one that matters to MEQ.
+open access. The paper **confirms `refs/Refs.md`'s claim with three corrections
+of detail**; §3.4 below is the one that matters to MEQ.
 
 **Table 1 (p. 5) is the 2×2 of modes** — static/evolution × direct/inverse. But
 the paper numbers **eight** problems, not four, because each mode splits again on
@@ -329,10 +266,10 @@ asserts a shape residual **also** asserts something about the currents — their
 norm, or their agreement with an independently-known answer. A shape-only
 acceptance is exactly the test Lackner's figures say will pass on a bad answer.
 
-**I have not read the Lackner PDF myself for this document**; §1.4 is taken from
-`refs/Refs.md:492`, which is a reading of the paper made by this project, and
-the PDF is on disk at `refs/LacknerFreeBoundary.pdf`. **The subagent tasked with
-§2.3 reported on it; see §15 for what remains unverified.**
+§1.4 follows `refs/Refs.md:492`, which agrees with the paper
+(`refs/LacknerFreeBoundary.pdf`) on every point checked; the prose quotes are
+verbatim, and the paper's displayed equations are reconstructions from a
+scanned page (§16, *What is not verified*).
 
 ---
 
@@ -348,7 +285,7 @@ real gap and it is not on its own an argument for doing it now.
 
 ### 2.2 THE INVERSE SOLVE IS A BASIN FINDER, AND THIS IS THE PRIMARY DRIVER
 
-**MEQ fails to converge from a cold start on four of seven machine cases.**
+**MEQ's forward solve fails to converge from a cold start on four of seven machine cases.**
 M-103: B, D and E on both conductor arms and C under shaped conductors exit 2
 with *"no damping of the bordered Newton step gave a finite residual — `psi_ax`"*;
 A and G-shaped exit 0 while writing a `.nc` carrying **no
@@ -377,8 +314,9 @@ a MEQ weakness: the reference code, in the same mode, misses the same branch."*
 
 On machine A the released stage **re-converges in one iteration to 7.9e-08 of
 the reference**. So *cold → inverse → release* is a complete cold-start recipe,
-and **an inverse capability in MEQ would be a globalisation for MEQ's own
-forward problem as much as it is a feature.**
+and **an inverse capability is a globalisation for the forward problem as
+much as it is a feature** — in `freegs4e`, and in MEQ only once its support is
+re-decided as the currents move (IV-6).
 
 **The mechanism, stated so it can be argued with.** A forward solve from cold
 has nothing holding the topology: the plasma may grow lobes, the X-point may
@@ -396,14 +334,12 @@ is allowed to respond, since large `γ` damps the adjustment towards doing
 nothing — which is what forward *is*. So `γ` is a homotopy parameter between the
 inverse and forward problems, and that is a second use for it beyond §4.4's.
 
-**AND THERE IS A MEASURED WARNING AGAINST THE OBVIOUS ALTERNATIVE.**
-`CLAUDE_DECLINED.md`, *The toy fixture's recorded verdicts, re-measured*, records that **continuation in
-the coil current "works and is not needed", reaching the failing currents on a
-degenerate branch**. So a plain current-homotopy is not the same thing as an
-inverse solve and has already been tried; what settled that episode was
-**choosing consistent inputs** — Shafranov's `B_v` for the vertical field a given
-`I_p` needs. An inverse solve is the automatic version of that reasoning, which
-is a better argument for it than "continuation".
+**AND THE OBVIOUS ALTERNATIVE IS MEASURED AGAINST.** **Continuation in the
+coil current reaches the failing currents on a degenerate branch**, so a plain
+current-homotopy is not an inverse solve. What gives a consistent start is
+**choosing consistent inputs** — Shafranov's `B_v` for the vertical field a
+given `I_p` needs — and an inverse solve is the automatic version of that
+reasoning.
 
 ### 2.3 It closes the benchmark's standing mode mismatch from the other side
 
@@ -435,10 +371,8 @@ prescribes — run `freegs4e` forward too.
 **An inverse capability in MEQ is the other fix, and it is a sharper test.** An
 inverse-against-inverse comparison is insensitive to the conductor model by the
 same 8e-06 argument, so what it measures is MEQ's **discretisation** rather than
-the forward sensitivity of the equilibrium to a current set. The existing
-fourteen inverse references become directly comparable, which they are not
-today. This is a benefit of the feature and **not** a reason to build it before
-`forward.py`'s route is exhausted.
+the forward sensitivity of the equilibrium to a current set, and the fourteen
+inverse references are directly comparable (M-254, M-255).
 
 ---
 
@@ -447,7 +381,7 @@ today. This is a benefit of the feature and **not** a reason to build it before
 ### 3.1 The border is already exactly the shape an inverse solve needs
 
 `GradShafranovSolver::solveWithNormalisation()` (`GradShafranov.cpp:5068`)
-carries five kinds of border unknown today, against **one** factorisation of the
+carries five kinds of border unknown in the forward solve, against **one** factorisation of the
 field Jacobian per Newton step:
 
 | border | row | column | corner |
@@ -468,7 +402,7 @@ and the elimination, from the comment at `:6671-6691`:
 with `y = J^-1 R`, `z_j = J^-1 c_j`. **One factorisation and one backsolve per
 border.** The dense corner is solved at `:7004-7005` by
 `mfem::DenseMatrixInverse`, on a matrix of order `nBorderTotal` — for DIII-D
-today, 1 + 1 + 2 + 1 + 10 modes = **15**.
+forward, 1 + 1 + 2 + 1 + 10 modes = **15**.
 
 **An inverse solve adds one more kind of border unknown and one more kind of
 border row. Nothing else about that structure changes.**
@@ -596,7 +530,7 @@ Write `I` for the `N_free` free coil currents (or circuit currents, §4.6), and
 keep every border MEQ has. The augmented system Newton closes is
 
 ```
-R( x, p, I )        = 0      the hybridized field residual, as today
+R( x, p, I )        = 0      the hybridized field residual, as in the forward solve
 G_j( x, p )         = 0      the existing borders: psi_ax, psi_bnd, (R_x,Z_x), mu0 I_p, a_n
 T_m( x, p )         = 0      the NEW target rows, m = 1 .. N_targ
 ```
@@ -684,12 +618,10 @@ must say so rather than reporting a converged Newton. §4.5.
 **Take a library for the dense solve.** `CLAUDE.md`'s standing preference —
 *"the chance that you found the perfect Householder implementation and are able
 to maintain it indefinitely into the future is low"* — and `src/meq/SurfaceFit.cpp`
-already hand-rolls a Householder QR and a one-sided Jacobi SVD that the same
-rule says should become Eigen. A rank-revealing decomposition here is the right
+takes its decomposition from Eigen on the same rule. A rank-revealing decomposition here is the right
 instrument twice over: it gives the regularised solve **and** it gives the
 numerical rank, which is the only honest report of how many of the currents the
-targets actually determine. **`mfem::DenseMatrixSVD` exists and should be
-measured against Eigen before either is chosen**; that is IV-2's experiment.
+targets actually determine. **The corner is Eigen's `JacobiSVD`** (IV-2).
 
 ### 4.4 WHAT `γ` MEANS PHYSICALLY, AND HOW TO SET IT
 
@@ -717,15 +649,14 @@ attached to it that works because it is effectively zero.
 | `Γ ~ 1/M` | one ampere of coil current is worth one coil-point-flux of shape error. The scale at which the two terms are the same size |
 | `Γ → ∞` | the current step is damped to zero and the solve degenerates to the **forward** problem. This is `forward.py:184-187`'s continuation knob, §2.2 |
 
-**AND THIS IS THE SAME QUESTION THE PER-BORDER MERIT SCALE ASKED.**
+**AND THIS IS THE SAME QUESTION AS THE BORDERED MERIT'S SCALE.**
 `augmentedNorm()` *"weights six structurally different constraints with one
-scale taken from the first of them"*, and BS-1 replaced that with a per-border
-scale derived from each border's own column and corner. An inverse border makes
-that **eight** kinds of constraint and adds one whose scale has a closed-form
-physical answer: for a coil current it is `1/M_c`, derivable rather than tuned.
-**BS-1 is reverted** ([M-245](MEASUREMENTS.md#m-245)) — a per-border ruler moves
-which equilibrium is reported — so `1/M_c` is a candidate to measure rather than
-a datum to slot in. §8.
+scale taken from the first of them"*. An inverse border makes that **eight**
+kinds of constraint and adds one whose scale has a closed-form physical answer:
+for a coil current it is `1/M_c`, derivable rather than tuned. A per-border
+ruler moves which equilibrium is reported, so `1/M_c` is a candidate to
+measure rather than a datum to slot in, and `[inverse] Gamma` is a plain weight
+(§7.3). §8.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Border scaling: a per-border ruler for the bordered merit*
 
 ### 4.5 Underdetermined, infeasible, and which is the normal case
@@ -775,7 +706,7 @@ coil limits, force limits — belong in this design at all. CEDRES++ plans them
 and does not have them (§1.2); `freegs4e` has nothing. Adding them turns the
 corner solve from a least squares into a bounded least squares, which is a
 different and much larger dependency. **Recommended out of scope for IV-0..IV-6
-and named in §15.**
+and named in §16.**
 
 ### 4.6 CIRCUITS, AND A FLAT COIL LIST IS THE WRONG INPUT FOR THIS
 
@@ -791,12 +722,11 @@ and named in §15.**
 `freegs4e`'s `Circuit` is a list of `(label, coil, multiplier)` and its
 `controlPsi` sums `multiplier*coil.controlPsi` over the group
 (`machine.py:274-295`) — **one current per circuit, with fixed per-coil
-multipliers**, which is how a real machine is wired. `freegs4e`'s `TestTokamak`
-(`machine.py:1965-1985`) has four coils in two symmetric pairs; MEQ's
-`examples/machine-a-testtokamak.toml` has **four independent `[[coils]]`
-blocks**. So MEQ's flat list would give an inverse solve four freedoms where the
-machine has two, and it would use them — producing an up–down asymmetric current
-set for an up–down symmetric machine, converging perfectly.
+multipliers**, which is how a real machine is wired. The machines with circuits
+are MAST (5), TCV (1) and MAST-U (12); `TestTokamak()` is four independent
+top-level coils. A flat list gives an inverse solve a freedom per member coil
+where the machine has one per circuit, and it uses them, converging
+perfectly.
 
 **So `[[circuits]]` is not optional for the inverse solve**, and `[[coils]]` as
 it stands is a correct input for the *forward* problem and an incorrect one for
@@ -836,8 +766,8 @@ M-103 reports, *"the X-point constraint collapsing onto a spurious point"*. Row
 four inherits XP-3's discipline instead: `setXPointBoundary()` *"follows ONE
 saddle, from the value given here, exactly as the axis constraint follows one
 O-point"*, and its element is **frozen within a Jacobian and re-decided at each
-accepted step**. **Row four is the one to build first**, on the basis that it
-carries a topology guarantee row three does not.
+accepted step**. **Row four carries a topology guarantee row three does
+not.**
 
 **SECOND: A MOVING ISOFLUX POINT GETS THE ENVELOPE THEOREM BACK.** *"Put the
 separatrix through this point"* is row five, `psi_h(S) = psi_bnd`, which is
@@ -860,18 +790,17 @@ gate, so **the coil columns are unaffected by the support**. The target rows are
 covectors on `psi_h` and `q_h`, which are affected by it exactly as every other
 border row already is — no new interaction.
 
-**The live hazard is an ordering one that has already bitten twice, and the
-inverse solve makes it reachable a third time.** `CLAUDE.md` records that
-`XPointOuter` was red for sessions because a fixture called `setPlasmaSupport()`
-on the plasma source **before** constructing the coil wrapper, so the wrapper's
-flag stayed false and **XP-1's flood fill never ran** — 333 elements of private
-flux region carrying a current nobody asked for. `CoilAugmentedNormalisedSource::
+**The live hazard is an ordering one.** A fixture that calls
+`setPlasmaSupport()` on the plasma source **before** constructing the coil
+wrapper leaves the wrapper's flag false, so **XP-1's flood fill never runs** —
+on `XPointOuter`, 333 elements of private flux region carrying a current nobody
+asked for. `CoilAugmentedNormalisedSource::
 setPlasmaSupport()` (`Coils.cpp:1277-1286`) sets the wrapped source *and* the
 base for exactly that reason.
 
 **An inverse solve constructs and reconfigures the coil wrapper more than a
-forward one does**, since the currents move. Whatever IV-3 builds must set the
-support **through the wrapper**, and the acceptance must assert
+forward one does**, since the currents move. It must set the support
+**through the wrapper**, and its acceptance must assert
 `plasmaComponentWanted()` rather than assuming it — which is the lesson M-82
 records and the one a 2×2 cross was needed to see.
 
@@ -912,13 +841,13 @@ being **`Δ*`-harmonic** — source-free — outside `Γ`.
 | **outside `Γ`** | `conductorNormalFlux()` (`GradShafranov.cpp:1949`), the transmission rows | a constant column through the transmission rows |
 
 Both are linear and constant, and both are buildable. **The mixed case is
-already known to be unreachable on these machines**: M-95 measures that putting
+already known to be unreachable on these machines**: putting
 `Γ` between the plasma and the coils is impossible on all seven, *"the margin is
-negative at every centre on every machine, −0.26 m at best"*, and
-`ROADMAP.md:172-176` records that at a usable clearance the conductors cascade
-and nothing can be externalised.
+negative at every centre on every machine, −0.26 m at best"*, and at a usable
+clearance the conductors cascade and nothing can be externalised.
 
-**So IV-3 should build the interior case only**, and `ExteriorCoilSet::clearance()`
+**So the inverse solve frees interior conductors only** — an analytic
+conductor field is refused (IV-3) — and `ExteriorCoilSet::clearance()`
 (`Coils.hpp:924`) is the check that refuses the other — *"A conductor inside
 `Γ` is not a small error: `psi_coil` is then not `Δ*`-harmonic where the
 expansion assumes it is, and the run converges to a machine nobody described."*
@@ -986,8 +915,8 @@ every existing file valid and unchanged.
 
 ```toml
 [inverse]
-Gamma          = 0.0          # 0 selects the derived 1/M weight of 4.4
-MaxTargetResidual = 1.0e-08   # above this, "converged but targets not met"
+Gamma = 0.0                    # the weight on the step in each free current,
+                               # flux per ampere; 0 is no regularisation
 
 [[inverse.isoflux]]
 R1 = 1.2   Z1 = -1.0   R2 = 1.2   Z2 = 1.0
@@ -996,23 +925,19 @@ R1 = 1.2   Z1 = -1.0   R2 = 1.2   Z2 = 1.0
 R = 1.2    Z = -1.0
 Track = true                   # row 4 of section 5: pin the TRACKED X-point.
                                # false gives row 3, a critical point here.
-
-[[inverse.flux]]
-R = 1.05   Z = 0.0   Psi = 0.0   # the gauge, when one is wanted
 ```
 
-**`Gamma = 0` meaning "derive it" rather than "no regularisation" is a
-deliberate choice and should be argued with.** The alternative — `Gamma` absent
-meaning derived, `Gamma = 0` meaning literally zero — is more honest and more
-typing. **Not resolved**; §15.
+`[inverse]` with no target, targets with no `Free` current, a source that is
+not normalised, a box support and an analytic conductor model are refused at
+parse, each by name. **`[[inverse.xpoint]] Track = true` without
+`[boundary.xpoint]` is refused**, since there is no tracked X-point to pin, and
+so is a second tracked target. `[boundary.xpoint]` makes `(R_x, Z_x)` unknowns
+and pins `psi_bnd` to them; `Track = true` additionally pins those unknowns to
+a target, which a free current absorbs.
 
-**`[[inverse.xpoint]] Track` and `[boundary.xpoint]` interact and the interaction
-must be refused or specified.** `[boundary.xpoint]` already makes `(R_x, Z_x)`
-unknowns and pins `psi_bnd` to them. `Track = true` additionally pins those
-unknowns to a target, which over-determines them unless a coil current is free to
-absorb it — which is the whole point. **A file with `[[inverse.xpoint]] Track =
-true` and no `[boundary.xpoint]` is a parse error**, since there is no tracked
-X-point to pin.
+**Not built**: a flux-value target (`psi_h(P) = psi*`, row two of §5), a
+`Gamma` derived from §4.4's `1/M_c`, and a configurable threshold for
+"converged but targets not met". §16.
 
 ### 7.4 The reporting side
 
@@ -1025,58 +950,36 @@ the report Lackner's figures 3–4 say will look perfect on a bad answer.
 
 ## 8. Relationship to the two globalisation plans
 
-Both were written 2026-09-15 and both attack M-103 from the solver side. **The
-verdict is: complementary, with one of them a hard dependency, and this document
-is not a superset of either.**
+Both attack M-103 from the solver side, and both are declined
+(→ **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *The bordered globalisation
+campaign, BG-0 to BG-7*, and *Border scaling: a per-border ruler for the
+bordered merit*). **This plan is complementary to them, not a superset.**
 
-**THE DEPENDENCY HAS SINCE BEEN DISCHARGED, AND IT DISCHARGES IN THIS PLAN'S
-FAVOUR.** BG-0 and BS-0 are the same gate and it has been run →
-**[M-117](MEASUREMENTS.md#m-117)**: `directionFinite` is true on **every step of
-all six** exit-2 configurations, so hypothesis H2 — the non-finite direction
-that would have made both plans and this one moot — **does not hold**. The six
-are X-point excursions (five, B's two included once their thrown trials are
-read, [M-253](MEASUREMENTS.md#m-253)) and chronic (one), all of which are failures of the path or the problem rather than of the
-elimination.
-
-**And the solver-side campaign that followed came back negative**, which
-sharpens the case for changing the problem rather than the step:
-`Globalisation::BorderedPicardThenNewton` closes **0 of 6** and makes four of
-them worse (**[M-119](MEASUREMENTS.md#m-119)**), and `PicardSweeps` fixes none
-and turns three into silent wrong answers (**[M-116](MEASUREMENTS.md#m-116)**).
-What *has* moved cases is not a step rule at all —
+**Their shared gate is run** → **[M-117](MEASUREMENTS.md#m-117)**:
+`directionFinite` is true on **every step of all six** exit-2 configurations,
+so the six are X-point excursions (five, B's two included,
+[M-253](MEASUREMENTS.md#m-253)) and chronic (one) — failures of the path or the
+problem rather than of the elimination. `Globalisation::BorderedPicardThenNewton`
+closes **0 of 6** and makes four of them worse, and `PicardSweeps` fixes none
+and turns three into silent wrong answers. What moves cases is not a step rule:
 `setBorderRegularisation()` plus an `I_p` spread over an **ellipse**, M-123 and
-M-124, necessary together and neither sufficient — and an inverse solve is the
-same species of intervention: it changes what is being solved.
+M-124, necessary together and neither sufficient. An inverse solve is the same
+species of intervention — it changes what is being solved, and it adds
+information about the machine rather than damping the arithmetic. That is the
+family *Methods that need Jᵀ* forces on MEQ anyway.
 
-**§0.1's experiment is IV-0**, run and passing → **[M-244](MEASUREMENTS.md#m-244)**:
-`freegs4e`'s inverse finds the basin from cold on thirteen of fourteen
-configurations. Whether MEQ's own inverse is a basin finder is IV-6's question,
-and it converts one of the forward table's five reds, TCV
-([M-253](MEASUREMENTS.md#m-253)).
+**What carries over from border scaling**: the X-point relocation cap is on the
+retry rung ([M-247](MEASUREMENTS.md#m-247), [M-248](MEASUREMENTS.md#m-248)), and
+a per-border merit scale moves which equilibrium is reported, so an inverse
+border's `1/M_c` (§4.4) is a candidate to measure.
 
-| | | |
-|---|---|---|
-| **The bordered globalisation campaign** → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *The bordered globalisation campaign, BG-0 to BG-7* | **complementary, and its BG-0 gated this document's motivation — run, discharged, [M-117](MEASUREMENTS.md#m-117)** | It changes **how far the step goes**; an inverse solve changes **what problem is being solved**. Its finding that there is no `Jᵀ` is load bearing here (*Methods that need Jᵀ*), and §3.4 above uses it to rule out CEDRES++'s architecture outright. And its **BG-0 experiment decides whether M-103's six exit-2 rows are path failures at all**: if they are non-finite directions rather than genuine excursions, neither a globalisation nor an inverse solve helps them, and both plans need re-aiming. §0.3 |
-| **Border scaling**, BS-0 to BS-5 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Border scaling: a per-border ruler for the bordered merit* | **complementary** | **BS-1, a per-border merit scale, is reverted** ([M-245](MEASUREMENTS.md#m-245) — a per-border ruler moves which equilibrium is reported), so an inverse border's scale, `1/M_c` (§4.4), is a candidate to measure rather than a datum to slot in. **BS-5, the X-point relocation cap, is landed on the retry rung** ([M-247](MEASUREMENTS.md#m-247), [M-248](MEASUREMENTS.md#m-248)). Its BS-0 gate is BG-0 restated |
+**Why an inverse capability is not a superset of either:**
 
-**Is an inverse capability a superset of either? No, and the claim should not be
-made.** Three reasons:
-
-* **It cannot rescue a broken elimination.** If BG-0/BS-0's hypothesis H2 holds —
-  a non-finite direction out of the bordered elimination — the inverse solve
-  inherits the same elimination and the same defect, on a **larger** border.
-* **It makes the merit-scaling problem worse before it makes anything better.**
-  Eight constraint kinds in `augmentedNorm()` against six.
-* **Its own convergence is not established.** §0.1: the basin-finder claim is
-  measured for `freegs4e` and assumed for MEQ.
-
-**What it does offer that neither plan does** is a route that changes the
-*problem* rather than the *step*, which is the family
-*Methods that need Jᵀ* says is forced on MEQ anyway: a globalisation on this
-path changes the operator or the problem rather than the step rule, and that is
-forced rather than chosen. **An inverse solve is a
-fifth member of that family and arguably the most physical one** — it adds
-information about the machine rather than damping the arithmetic.
+* **It cannot rescue a broken elimination**: it inherits the same elimination
+  on a **larger** border.
+* **It makes the merit-scaling problem larger**: eight constraint kinds in
+  `augmentedNorm()` against six.
+* **It is not a basin finder for MEQ as built** (IV-6).
 
 ---
 
@@ -1088,76 +991,43 @@ fails until it is there.**
 
 ### IV-0 — the gate, in Python, costing no MEQ code — **DONE, PASSES, M-244**
 
-**Run `solve_from_cold()` on all seven machines** and tabulate inverse-stage
-iterations, released-forward iterations, and final agreement with the reference.
-§0.1. Run the `exit 2` classification of M-117 beside it.
-
-**Acceptance**: a table in `MEASUREMENTS.md` under a **new** anchor — the highest
-today is **M-103** and anchors are never renumbered. **If fewer than five of
-seven release cleanly, the basin-finder motivation is not established and IV-3
-onward should not start on that argument.** Harness: `tools/freegs4e-benchmark/
-forward.py`, already written.
+`tools/freegs4e-benchmark/forward.py --cold --native` on the fourteen
+references → **[M-244](MEASUREMENTS.md#m-244)**: `freegs4e`'s inverse finds
+the basin from cold on thirteen of fourteen. §0.2.
 
 ### IV-1 — circuits, and `Free`, in the configuration layer alone — **DONE**
 
-**Built as specified, with three decisions this section left open.** A member
-coil names no `Current` or `CurrentDensity` of its own — the circuit's is the
-one number, resolved into each member as `Multiplier * Current` — and
-`Multiplier` is required rather than defaulting to 1, since a default wires an
-anti-series pair in series. **`[inverse]` and its targets (§7.3) are NOT
-parsed here**: nothing consumes them before IV-5 wires the driver, and a
-parsed key nothing reads is the accepted-and-ignored failure; the table stays an
-unknown table, refused at parse. And the driver **refuses** `Free = true` with
-exit 1 until IV-5, for the same reason — run forward it would solve with the seed as
-data. `ConfigTests` carries the refusals and the seven-machine equivalence,
+`[[circuits]]` and `Free` on coils and circuits, with the refusals of §7.
+A member coil names no `Current` or `CurrentDensity` of its own — the
+circuit's is the one number, resolved into each member as
+`Multiplier * Current` — and `Multiplier` is required rather than defaulting
+to 1, since a default wires an anti-series pair in series. `Config` is
+MFEM-free, so this is CI-gated (`CLAUDE.md`, *Coverage*).
+
+**Tests**: `tests/unit/ConfigTests.cpp` carries the refusals and the
+seven-machine equivalence — flattened and circuited descriptions give **the
+same `CoilSet::f()`** with the circuit currents set to the flattened values,
 over fixtures `tools/freegs4e-benchmark/circuits.py` writes into
-`tests/unit/circuits/`; `DriverAcceptance`'s
+`tests/unit/circuits/` — and `DriverAcceptance`'s
 `theDriverRefusesAFreeCurrentWithNothingToDetermineIt` the pairing.
 
-**THE EQUIVALENCE FOUND A DEFECT ON ITS FIRST RUN**: TCV's solenoid, the one
-solenoid inside a circuit in these machines, was counted twice by
-`conductors.flatten()` and carried 220× its current in the reference table,
-`examples/machine-d-tcv.toml` and its guess → [M-246](MEASUREMENTS.md#m-246).
-Six machines agree to the bit; TCV agrees once the table is corrected.
-
-**AND §4.6's EXAMPLE IS WRONG ABOUT TESTTOKAMAK**: `freegs4e`'s
-`TestTokamak()` is four independent top-level coils, not two symmetric pairs,
-and the reference's currents are asymmetric (P1L 1.37e+05 against P1U
-6.26e+04). The machines with circuits are MAST (5), TCV (1) and MAST-U (12).
-
-`[[circuits]]`, `Free` on coils and circuits, and the refusals of §7. **No
-solver change.** `Config` is MFEM-free, so this is CI-gated
-(`CLAUDE.md`, *Coverage*).
-
-**Acceptance**: `tests/unit/ConfigTests.cpp` — every refusal in §7.1–7.3 fires
-with a message naming the key; a circuit's multipliers reach `meq::CoilSet` such
-that the seven machines' flattened and circuited descriptions produce **the same
-`CoilSet::f()` to machine precision** when the circuit currents are set to the
-flattened values. That last assertion is what stops the circuit layer changing
-the forward answer, and it is the `theDriverReproducesTheLibrary` pattern.
-
-### IV-2 — the regularised corner solve, in isolation — **DONE, M-249**
+### IV-2 — the regularised corner solve, in isolation — **DONE**
 
 `meq::solveRegularisedLeastSquares` in `src/meq/RegularisedLeastSquares.{hpp,cpp}`,
-MFEM-free, Eigen's `JacobiSVD` on the augmented system. The measurement chose
-Eigen for reasons other than speed, one of them an MFEM defect on exactly the
-corner's shape.
+MFEM-free: the rectangular least squares of §4.3 with rank reporting, by
+Eigen's `JacobiSVD` on the augmented system, and the equality-constrained
+step IV-5 needs. Eigen is chosen over `mfem::DenseMatrixSVD` for reasons other
+than speed, one of them an MFEM defect on exactly the corner's shape.
 
-The rectangular least squares of §4.3, with rank reporting, **as a free function
-with no solver attached**. Measure `mfem::DenseMatrixSVD` against Eigen at the
-sizes §4.3 gives (21 × 33 for DIII-D) and take the library `CLAUDE.md`'s standing
-preference points at.
-
-**Acceptance**: a new `tests/unit/` case — against a closed-form rank-deficient
-system, the returned step is the minimum-norm solution to `1e-14`; the reported
-rank is exact; and `Γ → ∞` drives the current block of the step to zero
-monotonically. **Mutation-test it**, per `CLAUDE.md`: a dropped transpose and a
-`γ` on the wrong block must both be caught.
+**Tests**: `tests/unit/RegularisedLeastSquaresTests.cpp` — the minimum-norm
+step and an exact rank on a closed-form rank-deficient system, the best fit of
+an overdetermined corner, the normal equations, `Γ → ∞` damping the current
+block to nothing, and the constrained step as the KKT solution.
 
 ### IV-3 — coil currents as border unknowns, one machine, isoflux only — **DONE, M-250**
 
-`GradShafranovSolver::setFreeCurrents()` and `addIsofluxTarget()`. Built as
-specified, with five decisions this section left open:
+`GradShafranovSolver::setFreeCurrents()` and `addIsofluxTarget()`
+→ **[M-250](MEASUREMENTS.md#m-250)**:
 
 * **The currents move in the `meq::CoilSet` the source carries**, by address,
   through `CoilSet::setCurrent()`. The solved currents are therefore what every
@@ -1165,11 +1035,10 @@ specified, with five decisions this section left open:
 * **The column is MEASURED** by one forward difference per circuit per solve.
   That is exact, because the residual is affine in a current, and it is the
   exterior columns' probe rather than a second expression of the coil term.
-* **The border rows are constraints and only the targets are fitted** --
-  IV-5's correction, [M-252](MEASUREMENTS.md#m-252). The target rows are
-  weighted as `augmentedNorm()` weights them, and the current columns are
-  scaled by their seeds, so the rank threshold and the minimum norm compare
-  commensurate columns.
+* **The border rows are constraints and only the targets are fitted** (IV-5).
+  The target rows are weighted as `augmentedNorm()` weights them, and the
+  current columns are scaled by their seeds, so the rank threshold and the
+  minimum norm compare commensurate columns.
 * **The targets enter the merit** at `gamma` like every flux row.
 * **Refused at `solve()`**: a set the source does not carry; an analytic
   conductor field (subtracted, filament or exterior), because there a current
@@ -1177,143 +1046,85 @@ specified, with five decisions this section left open:
   integrand snapshots the coil densities; and `setBorderRegularisation()`.
 
 `inverseSingularValues()` is reported beside the rank, because the rank alone
-calls the eighteen-coil case healthy at a condition of 1.04e+08. The test is
-`theInverseSolveRecoversAKnownCurrentSet`: four circuits come back to 2.0e-11
-in two Newton steps, and all eighteen to 1.2e-07. Beside it,
+calls the eighteen-coil case healthy at a condition of 1.04e+08.
+
+**Tests**: `tests/convergence/InverseSolve.cpp`.
+`theInverseSolveRecoversAKnownCurrentSet` solves DIII-D forward, reads isoflux
+targets off its own separatrix, perturbs the currents and asserts both the
+shape residual at round-off **and** the recovered currents (§1.4): four
+circuits come back to 2.0e-11 in two Newton steps, all eighteen to 1.2e-07.
 `tooFewTargetsMeetTheShapeWithOtherCurrents` meets five targets with currents
-up to 2.7% from the machine's and reports nullity 13.
+up to 2.7% from the machine's and reports nullity 13. **The first is a
+self-consistency test**: its targets come from the answer, so it cannot detect
+a target the machine cannot reach; IV-6 can.
 
-The constant column of §3.3, the isoflux row of §5, interior conductors only
-(§6.3). DIII-D, which is the one machine that converges forward today (M-103), so
-that a failure is attributable.
+### IV-4 — the X-point rows, both kinds — **DONE**
 
-**Acceptance**: `tests/convergence/InverseSolve.cpp` —
-`theInverseSolveRecoversAKnownCurrentSet`. Take `examples/machine-f-diiid.toml`,
-solve it forward, read the isoflux targets **off its own converged separatrix**,
-perturb the currents, and assert the inverse solve returns to the original
-currents. **Two assertions, and the second is §1.4's**: the shape residual at
-round-off, **and the recovered currents within a stated tolerance of the
-originals**. A shape-only assertion is the test Lackner's figures say will pass
-on a wrong answer.
-
-**This is a self-consistency test and its weakness should be stated in the
-file**: the targets come from the answer, so it cannot detect a target the
-machine cannot reach. IV-6 is the test that can.
-
-### IV-4 — the X-point rows, both kinds — **DONE, M-251**
-
-`addXPointTarget()` is row four and `addCriticalPointTarget()` row three. Row
-four's constraint is the displacement `x_X − x_target`, linear in XP-3's
+`addXPointTarget()` is row four and `addCriticalPointTarget()` row three (§5).
+Row four's constraint is the displacement `x_X − x_target`, linear in XP-3's
 unknowns and so exactly differentiated, weighted by
-`xScale sqrt| det grad q_h |` frozen at the first iterate with a field.
-`H ( x_X − x_target )` with the iterate's `H` was built first and fails on a
-best fit ([M-252](MEASUREMENTS.md#m-252)). Row three is weighted `R h` at its
-point. Row four without
-`setXPointBoundary()` is refused. On DIII-D, a 2.1 cm move with F4B and F8B
-free:
+`xScale sqrt| det grad q_h |` frozen at the first iterate with a field
+(→ **[M-252](MEASUREMENTS.md#m-252)**). Row three is weighted `R h` at its
+point. Row four without `setXPointBoundary()` is refused.
+
+**Test**: `InverseSolve.cpp`'s `theXPointTargetMovesTheTrackedSaddle`. On
+DIII-D, a 2.1 cm move with F4B and F8B free:
 
 * both rows land the saddle on the target and agree on the currents to
   5.7e-11;
 * the released forward solve reproduces it to 3.6e-12 m;
-* with F6A alone free the run ends at a best fit, its target not met and the
+* the control, F6A alone free, ends at a best fit, its target not met and the
   null 1.2 cm short.
 
 F8B moves by 58% for those two centimetres, which is reported and not
-asserted. The test is `InverseSolve.cpp`'s
-`theXPointTargetMovesTheTrackedSaddle`.
-
-
-Row three and row four of §5. Row four first, per §5's argument.
-
-**Acceptance**: `InverseSolve.cpp` — on the same machine, moving the X-point
-target by a stated distance moves the solved X-point to it within a stated
-tolerance, and the currents move by an amount that is **reported rather than
-asserted** (there is no independent answer to assert against). Plus a control:
-the coil-free arm must fail, so that the currents are shown to be doing the work
-— the `theDriverSolvesOnACurvedBoundary` pattern, which pins against the library
-**and** against a do-nothing arm.
+asserted.
 
 ### IV-5 — through the driver, with the support sweeps — **DONE, M-252**
 
-`[inverse]`, with `Gamma`, `[[inverse.isoflux]]` and `[[inverse.xpoint]]`
-(`Track` picks row four or row three), parsed and paired by
-`meq::Configuration`. It reaches the solver through `meq::poseInverse()`, which
-the driver and the tests share. `examples/machine-f-diiid-inverse.toml` solves
-from its cold guess in three sweeps that settle. Its four currents return to
-3.2e-11, and the library on the same file agrees with the driver's `psi_h` to
-0.0 over 29,088 dofs.
-
-**It falsified three things IV-3 and IV-4 built, each right only for
-reachable targets** ([M-252](MEASUREMENTS.md#m-252)).
+`[inverse]` (§7.3), parsed and paired by `meq::Configuration`, reaches the
+solver through `meq::poseInverse()`, which the driver and the tests share
+→ **[M-252](MEASUREMENTS.md#m-252)**. The corner is an equality-constrained
+least squares — the border rows constraints, the targets fitted — row four is
+the exact displacement, the inverse line search judges an exact-penalty merit,
+and a best fit stops at stationarity. The driver writes a best fit, says the
+targets were not met, and exits **4**.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Machinery right only for reachable targets: one least squares over every row, row four with the iterate's `H`, and the augmented-norm merit*
 
-The corner is now an equality-constrained least squares, row four is the
-exact displacement, the inverse line search judges an exact-penalty merit, and
-a best fit stops at stationarity. The driver writes a best fit, says the
-targets were not met, and exits **4**.
-
-The acceptances are in `InverseSolve.cpp` rather than `DriverAcceptance.cpp`,
-because the machine's library fixture lives there:
-`theDriverSolvesAnInverseProblem` and
-`aTargetSetTheCurrentsCannotMeetIsABestFitAndExitsFour`. The second is F6A
-alone, which settles in four sweeps to a best fit 4.6e-03 off with the
+**Tests**, in `InverseSolve.cpp`, where the machine's library fixture lives:
+`theDriverSolvesAnInverseProblem` — `examples/machine-f-diiid-inverse.toml`
+from its cold guess, three support sweeps that settle (§6.2), four currents to
+3.2e-11, and the library's `psi_h` on the same file equal to the driver's, 0.0
+over 29,088 dofs — and `aTargetSetTheCurrentsCannotMeetIsABestFitAndExitsFour`,
+F6A alone, which settles in four sweeps to a best fit 4.6e-03 off with the
 equilibrium itself at round-off.
-
-
-`src/meq/Run.cpp`, `ConfineToPlasma`, `PlasmaSupportSweeps`, the exterior coupling.
-§6.
-
-**Acceptance**: `tests/convergence/DriverAcceptance.cpp` —
-`theDriverSolvesAnInverseProblem` pins the driver against the same solve driven
-through the library, in the manner of `theDriverRunsTheAdaptiveLoop`'s
-**1.666e-16 over 2694 dofs**. And separately: the support sweep **settles**, with
-its count reported — §6.2's hazard, and M-103's *"took 4 sweeps and DID NOT
-SETTLE"* is the failure it guards.
 
 ### IV-6 — the seven machines, and the claim in §2.2 tested on MEQ — **DONE, M-253: ONE CONVERTED**
 
-`tools/freegs4e-benchmark/inverse.py`. Each shipped cold configuration is
-posed inverse: wired in circuits, every supply free, `fgsref.py`'s targets,
-the X-points as row three. It is solved through the driver and then
-released. The results:
+`tools/freegs4e-benchmark/inverse.py` → **[M-253](MEASUREMENTS.md#m-253)**.
+Each shipped cold configuration is posed inverse — wired in circuits, every
+supply free, `fgsref.py`'s targets, the X-points as row three — solved through
+the driver, then released:
 
-* **From IV-0's literal start, zero currents, none of fourteen lands on the
-  reference's basin.** Five machines converge with every target met onto an
-  axis at a vacuum O-point at the edge of the half-disc.
-* **From a vacuum stage** -- `freegs4e`'s first control step, the
-  minimum-norm currents meeting the targets against the design blob -- six are
-  green.
-* **Of the forward cold table's five reds, ONE is converted: TCV**, with the
-  axis to 0.9 mm. Four configurations the forward solve gets are lost.
+* **from zero currents, none of fourteen lands on the reference's basin**; five
+  machines converge with every target met onto an axis at a vacuum O-point at
+  the edge of the half-disc;
+* **from a vacuum stage** — `freegs4e`'s first control step, the minimum-norm
+  currents meeting the targets against the design blob — six are green;
+* **of the forward cold table's five reds, one is converted, TCV**, with the
+  axis to 0.9 mm, and four configurations the forward solve gets are lost.
 
-**§2.2's claim does not carry over to MEQ as built, and the reason is the
-support, not the inverse border.** MEQ freezes the plasma support within a
-sweep and `freegs4e` re-decides it every Picard step:
+**The reason is the support, not the inverse border.** MEQ freezes the plasma
+support within a sweep and `freegs4e` re-decides it every Picard step:
+
 * a zero-current guess has no separatrix, so the first freeze is all plasma;
 * a free current can shift the flux level under a support frozen in absolute
-  flux and empty it. An inverse trial that does so is now rejected.
+  flux and empty it; an inverse trial that does so is rejected.
 
-B's forward pathology survives the inverse, and B turns out to be an X-point
-excursion (M-117's "one fatal step" corrected).
+B's forward pathology survives the inverse, and B is an X-point excursion.
 
-**What would make the inverse a basin finder for MEQ**, named and not built:
-a support re-decided inside the Newton, or a continuation holding the topology
-while the currents move. That is a campaign about the free-boundary support
-rather than about this plan.
-
-Run all seven from cold in inverse mode, then release and re-solve forward with
-the currents frozen, which is `solve_from_cold()`'s chain in MEQ.
-
-**Acceptance**: a table under a new `M-nn` anchor, one row per machine per
-conductor arm, reporting inverse convergence, released-forward convergence, and
-agreement with the `freegs4e` reference. **The headline number is how many of
-the fourteen M-103 configurations this converts from red to green**, and it is
-the only acceptance in this list that tests the motivation rather than the
-mechanism.
-
-**It may legitimately come out at zero.** §0.3: if M-103's failures are not
-topology failures, this changes nothing about them, and that would be a finding
-worth recording rather than a stage that failed.
+**Open, and not this plan's**: a support re-decided inside the Newton, or a
+continuation holding the topology while the currents move, would make the
+inverse a basin finder for MEQ.
 
 ---
 
@@ -1321,7 +1132,7 @@ worth recording rather than a stage that failed.
 
 **THIS HALF IS RESEARCH AND ENDS IN OPEN QUESTIONS RATHER THAN STAGES**, which
 is a statement about how well the problem is understood here and not about its
-importance. §15 is the question list and §16 says what was not resolved.
+importance. §16 is the question list and says what is not resolved.
 
 **The conclusion, stated first so the rest can be read against it: a
 reconstruction is data-limited, not discretisation-limited, and MEQ's two
@@ -1332,8 +1143,8 @@ buy anywhere else in this project.** §14 is the argument and it is quantitative
 
 ## 10. The four references, and what is on disk
 
-**THREE OF THE FOUR ARE ON DISK AND THE FOURTH IS NOT.** Checked 2026-09-16 by
-listing `refs/`, not by remembering:
+**THREE OF THE FOUR ARE ON DISK AND THE FOURTH IS NOT**, by a listing of
+`refs/`:
 
 | file | what it actually is | in `refs/Refs.md`? |
 |---|---|---|
@@ -1446,8 +1257,8 @@ And the vacuum-shot precondition, §II.C, which MEQ has no equivalent of:
 
 ## 12. The structure of the problem: exactly what is linear
 
-**The claim in the brief is confirmed explicitly and in the papers' own words,
-and the mechanism is more specific than "the coefficients are linear".**
+**The linearity is explicit in the papers' own words, and the mechanism is
+more specific than "the coefficients are linear".**
 
 ### 12.1 The equation and the basis
 
@@ -1629,8 +1440,8 @@ implementation in the list and the only entry carrying both generalisations at
 once"* — toroidal flow **and** anisotropic pressure, in EFIT. **MEQ has toroidal
 flow and not anisotropy**, so the overlap is genuine and partial.
 
-**The PDF is not on disk and I have not read it, so nothing further is claimed
-about it here.** `doi:10.1088/0029-5515/53/11/113040` — and `Refs.md` records
+**The PDF is not on disk and is not read here, so nothing further is claimed
+about it.** `doi:10.1088/0029-5515/53/11/113040` — and `Refs.md` records
 that `TODO` transcribed the article number as 113408, which 404s. What **can** be
 said from the DIII-D paper is that EFIT's rotating reconstruction (§V) adds a
 third stream function and keeps the inner fit linear, and that MEQ's
@@ -1867,7 +1678,7 @@ EFIT's cheap inner linear fit.**
 
 ---
 
-## 16. Open questions, and what I did NOT resolve
+## 16. Open questions, and what is not resolved
 
 **Part Two ends here deliberately. These are the questions, not a stage list.**
 
@@ -1893,15 +1704,15 @@ EFIT's cheap inner linear fit.**
    in §4.5 and unresolved for both halves.
 8. **Gap constraints** — §5's last paragraph. A moving isoflux point does **not**
    get the envelope theorem, and what its row costs is not worked out.
-9. **`Gamma = 0` meaning "derive it"** — §7.3, a schema question left open.
+9. **A derived `Gamma`** — §4.4's `1/M_c` as the weight, which `[inverse]
+   Gamma` does not offer (§7.3).
 10. **Whether the `.nc` is the right place for the inverse solve's report**, or
     whether a fit wants a format of its own.
 
-### What I did not verify
+### What is not verified
 
-* **I did not open any PDF directly.** All four readings are through
-  `pdftotext` extractions, three of them by delegated readers whose reports flag
-  their own mangled passages. The DIII-D PDF's maths font decodes to Latin
+* **All four readings are through `pdftotext` extractions**, whose mangled
+  passages are flagged. The DIII-D PDF's maths font decodes to Latin
   letters and required a substitution key; **the Lackner PDF is a scanned 1976
   page whose displayed equations (17) and (18) are reconstructions, not
   transcriptions**, and are labelled as such in §1.4's source. **The prose of
@@ -1912,6 +1723,4 @@ EFIT's cheap inner linear fit.**
   figures 3–4 result. **Where `Refs.md` is imprecise is CEDRES++**: "four problem
   statements" is four *modes* and eight *problems*, and "Tikhonov" is the right
   mathematics under a name the paper never uses. **Trust the paper.**
-* **I have not run anything.** No number in this file was produced here.
-* **`GradShafranov.{hpp,cpp}` were under uncommitted edit while this was
-  written.** Line numbers may have moved; the names have not.
+* **No number in Part Two is MEQ's own.**

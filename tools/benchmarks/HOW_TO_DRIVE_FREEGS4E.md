@@ -56,8 +56,9 @@ does. M-164 section 3.
 **ITS DOCSTRING SAYS NORMALISED FLUX AND IS WRONG** in the profile interface —
 read the arrays, not the prose.
 
-**THE VON HAGENOW BOUNDARY CONDITION IS INCONSISTENT AS SHIPPED**, and the
-default is a cacheable fixed matrix worth about **13×**. See
+**`freeBoundaryHagenowOffset` IS INCONSISTENT** (a fixed 1 cm observation-point
+displacement; `freeBoundaryHagenow` evaluates on the boundary and is consistent),
+and the default is a cacheable fixed matrix worth about **13×**. See
 `freegs4e-boundary-condition-defects` in the project memory and
 `CLAUDE_FB.md`.
 

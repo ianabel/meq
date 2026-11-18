@@ -44,7 +44,7 @@
  * `T` depends on the geometry, the degree and the basis type and on **nothing
  * about the solution**, so it is built once and uploaded once. That makes it
  * `DEVICE-PLAN.md` section 3.3's phase B in its purest form -- a constant of
- * the discretisation, not a state -- and M-226's warning applies in full: a
+ * the discretisation, not a state -- and a
  * fill that is safe in a constructor is not safe in a refresh, so
  * meq::DeviceTriangleBasis::build() is a construction and there is no
  * in-place refresh of it to get wrong.
@@ -414,8 +414,7 @@ namespace meq
 	 * per finite element space. It holds an `mfem::Vector` left device-valid
 	 * after build() and hands out a TriangleBasisView onto it.
 	 *
-	 * **THERE IS NO REFRESH, AND THAT IS THE M-226 LESSON APPLIED RATHER THAN
-	 * RE-LEARNED.** The matrix is a constant of the discretisation, so the only
+	 * **THERE IS NO REFRESH.** The matrix is a constant of the discretisation, so the only
 	 * event that can invalidate it is a new space -- at which point the caller
 	 * builds a new object. A `refresh()` that filled this in place would be
 	 * exactly the shape that shipped a neighbouring answer when phase B was

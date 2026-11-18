@@ -243,11 +243,14 @@ MR-4b and MR-4d's ctests read it.
 the script changes nothing in geq or freegs4e — every change is a
 monkeypatch from the script:
 
-1. **The direct `freeBoundary`, not von Hagenow.** Shipped Hagenow's fixed
-   `eps = 1e-2` m biases `ψ` by about 1% of the plasma flux, and its own
-   self-convergence cannot see that. The shipped route is solved once, at
-   257², as the CONTROL: a comparison that cannot read its bias cannot resolve
-   an error that size.
+1. **The direct `freeBoundary`, not von Hagenow.** The reference is exact
+   and its matrix is cacheable. The CONTROL is freegs4e's
+   `freeBoundaryHagenowOffset`, whose observation points sit a fixed
+   `eps = 1e-2` m outside the grid: it biases `ψ` by about 1% of the plasma
+   flux, and its own self-convergence cannot see that. It is solved once, at
+   257²: a comparison that cannot read its bias cannot resolve an error that
+   size. (`freeBoundaryHagenow` evaluates the single layer on the boundary and
+   has no such bias, so it would not be a control.)
 2. **New profiles, flat at both labels to a stated order.** geq's Gaussians
    step there, which MEQ's support cannot take. Every profile — `T_e`, `T_D`,
    `N_e = N_D`, `ω` — is
@@ -279,7 +282,7 @@ gauge freedom is left, so geq's one-point pin of `φ₀` (`ψ_n = 0.5` on the
 midplane) becomes a wrong value at ONE node, and that node is why fact 3 is
 needed every step and not just at the end: tightening only the converged state
 leaves `ψ` at the untightened fixed point, which is 7e-05 away at 129² — the
-size of the Hagenow bias, and far above geq's own resolution floor. Off that
+size of the offset form's bias, and far above geq's own resolution floor. Off that
 node geq's global solve is already neutral to round-off. The script asserts
 after every solve that geq has replaced none of the prescribed profiles.
 
@@ -324,7 +327,7 @@ as a setting. Written by a run to `runs/geq-benchmark/reference/rotating/`,
 outside the source tree, because they are geq's output: `solution.txt` — the labels by `psiRZ` at the two points for each
 resolution, the optimal `R_ref`, the Mach numbers on the converged state and
 the fitted edge orders — and `psi_direct_{129,257,513}.dat` and
-`psi_hagenow_257.dat`, total `ψ` as `R z psi` on the 65 × 65 nodes every
+`psi_hagenow_257.dat` (the offset-form control), total `ψ` as `R z psi` on the 65 × 65 nodes every
 resolution shares. A test that compares against them needs the script run
 first.
 
@@ -342,7 +345,7 @@ both log ranges under `midplane_*`.
 
 **geq's four grid corners carry exactly half the plasma's own flux** — a share
 of 0.500000 at `( 0.05, ±1.5 )` and 0.500002 at `( 0.63, ±1.5 )`, at every
-resolution, direct and Hagenow alike, while neighbouring nodes agree with MEQ to
+resolution, direct and offset-Hagenow alike, while neighbouring nodes agree with MEQ to
 3e-06. The cause is not located. Drop the corners from any comparison of `ψ`;
 `RotatingMirrorResolution` asserts the share, so it goes red if geq changes, and
 excludes them (MEASUREMENTS.md M-263).
@@ -354,7 +357,7 @@ tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/export_rotating.py
 ```
 
 About eleven minutes, nine and a half of them the 513² direct solve (5 s at
-129², 41 s at 257², the Hagenow control under 10 s), and 2 GB of memory.
+129², 41 s at 257², the offset-form control under 10 s), and 2 GB of memory.
 Picard runs with `atol = 0` and `rtol = 2e-09`, because geq's default
 `atol = 1e-06` is what actually stops it. `--cache DIR` keeps each solve and
 reuses it.
@@ -513,7 +516,11 @@ MEQ and geq solving **the same rotating mirror**, one of `cases/`, each run
 
 **geq is run as its user runs it**, so it converges to its own limit: its `φ₀`
 as its global solve leaves it, its profiles through its splines, the boundary
-freegs4e's default direct integral. That is what the race shows; the
+freegs4e's von Hagenow integral, `freeBoundaryHagenow`, which evaluates the
+single layer on the boundary and integrates the Green's function's log
+exactly. It agrees with the direct `freeBoundary` to 9.7e-8 in ψ_axis on GF1
+at 129² and 8.3e-9 at 257², at a fraction of its cost. That is what the race
+shows; the
 controlled comparison of the two codes' equations is `export_rotating.py`'s,
 below, and it is not a race.
 
@@ -544,17 +551,62 @@ cd /home/ian/projects/meq/source
 tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_geq.py --case double
 ```
 
+**MEQ from Python**: `--meq-front python` runs MEQ through a Python user's
+front end, and `--meq-front binary,python` races both as two interleaved arms,
+`meq` and `meq-py`, on one variant file. The harness writes a few-line script
+under the run's directory, outside the source tree, and runs it in a fresh
+process: `import meq` first (its OpenMP import order), `meq.Equilibrium(variant,
+mesh_ready=True)`, `.solve()`, `.write()`. The mesh, the output grid, the
+threads and the variant are the binary arm's, and its `.nc` equals the
+binary's to the bit; only the front end differs. The headline time is the whole
+process, as for the binary and geq. `script solve s` in `race.md` is a clock
+inside the script around `solve()` alone, and the rows' `solve` is that clock.
+The module comes from `install/<name>/lib/python*/site-packages`, which exists
+only for a build configured with `-DMEQ_PYTHON=ON`; a build without it, or
+`--meq-device cuda`, is refused. Each row records its `front`, and the
+provenance records the module's path, version and `build_info`.
+
 **MEQ on the GPU**: `--meq-device cuda`, with `--meq-build single` for
 single precision; `--meq-build` takes an install name under `install/` or a
 prefix, and the reference is always `install/double` on the host. geq has no device path, so it stays on the host. This
 machine's GPU is consumer silicon, with FP64 at 1/32 to 1/64 of FP32, so a
 double device time here says something about this card and not about devices.
 
+**mirrorgs**: `--mirrorgs` adds `../../mirrorgs`'s CUDA reimplementation of
+geq's Picard solve, `mirrorgs.solve_equilibrium`, a drop-in for geq's, as the
+arm `mirrorgs`. It is off by default and uses the same `--geq` grids, the same
+`--geq-rtol` ladder and the same thread environment as geq, interleaved with it.
+It runs the case's geq script by path, `mgs_<case>_n<N>_r<rtol>.py`, with four
+exact-once substitutions, each a failure if it does not match once: the import
+from `mirrorgs`, `solve_method="cuda"`, `fixed_omega=True` in the boundary dict
+(mirrorgs ignores geq's `omega_profile` key and with no `mach` or `voltage`
+cannot find the rotation; for an ω that is a pure function of ψ_n, keeping the
+initial ω table fixed is its equivalent), and `verbose=True`, which prints
+geq's `iter NNN: psi_relchange=...` lines for the harness to count. The error is
+measured as geq's, at the 65 × 65 nodes against MEQ's reference, and a failed
+run is a FAILED row (GF1 at 65² fails in geq and in mirrorgs). The harness
+refuses up front without a `python/mirrorgs/_mirrorgs*.so` under the sibling
+checkout; build it with cmake and `-DCMAKE_CUDA_ARCHITECTURES=<this GPU's>` and
+copy the `.so` into `python/mirrorgs/`. Provenance records mirrorgs's commit
+(`-dirty` if modified), the `.so` and the GPU's name.
+
+**mirrorgs's boundary is not geq's, so its error is flat in `N`.** mirrorgs
+always applies von Hagenow's boundary with its observation points displaced
+1 cm outside the grid, fixed in metres: freegs4e's old form, kept there as
+`freeBoundaryHagenowOffset`. The case scripts' geq arm uses
+`freeBoundaryHagenow`, on the boundary itself. mirrorgs converges to a
+different limit: ψ_axis differs by 3.5e-6 Wb on skew and 1.5e-4 Wb (3.8%) on
+GF1, not shrinking with `N`. So its error against MEQ's reference stops
+falling, near 4e-6 on skew, where geq's keeps falling. That floor is the
+displacement, not von Hagenow's method. `race.md` carries the note under the
+mirrorgs rows, and mirrorgs is in neither the matched-unknowns nor the
+time-to-accuracy table, which compare geq with MEQ. The GPU is consumer
+silicon, so its time is evidence about this card.
+
 It takes about an hour, most of it geq's 513² solves. The results go to
 `runs/geq-benchmark/race/<stamp>-<case>/race.md` and `race.json`, under the
-project directory. M-274 (host) and M-276 (device) raced
-`reference/rotating/`'s problem with a geq arm that called
-`export_rotating.solve()` inside the harness, not a geq script, so their tables
-are not this protocol's and are not comparable with it. The four shape races at
+project directory. M-276 (device) raced `reference/rotating/`'s problem with a
+geq arm that called `export_rotating.solve()` inside the harness, not a geq
+script, so its table is not this protocol's and is not comparable with it. The four shape races at
 the latest geq are M-336; M-295 is the agreement pass and the same races at
 geq `73b9a72`.

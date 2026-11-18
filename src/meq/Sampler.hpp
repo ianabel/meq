@@ -63,8 +63,7 @@ namespace meq
 	 * COPIED PAIR AND NOT AN `eps` EXPRESSION.** `eltrans.hpp`'s constructor
 	 * carries `ref_tol( 1e-15 ), phys_rtol( 4e-15 ), ip_tol( 1e-8 )` in double
 	 * and `ref_tol( 4e-7 ), phys_rtol( 1e-6 ), ip_tol( 1e-4 )` in single -- the
-	 * opposite of the `ExtensionBoundaryQuadrature` finding of M-183, and worth
-	 * recording as such. A floor like `128 eps` would be `1.5e-05`, SIX TIMES
+	 * opposite of `ExtensionBoundaryQuadrature`'s single-precision step. A floor like `128 eps` would be `1.5e-05`, SIX TIMES
 	 * TIGHTER than what MFEM's own inverse accepts, so the affine path would
 	 * refuse points the Newton path takes -- which is exactly the disagreement
 	 * `SamplerConvergence` reported at node ( 24, 0 ), on the domain's bottom
@@ -75,7 +74,7 @@ namespace meq
 	 * to ask both the SAME question, so it hands this number to
 	 * `InverseElementTransformation::SetElementTol()`. A constant kept in step
 	 * by hand across two files IS the defect -- M-165 and M-189 -- so it is one
-	 * shared expression. M-184, M-220.
+	 * shared expression. M-220.
 	 */
 	inline double samplerInsideTolerance()
 	{
@@ -121,7 +120,7 @@ namespace meq
 	 * taken instead -- 8.4 eps, comfortably reachable -- and the double arm is
 	 * `tol_0` itself, so every double call is the call it always was, to the
 	 * bit. M-222. Upstream's single `tol_0` is this same 1e-6 from
-	 * meq-integration 81ecf3281e (M-271); the argument stays explicit so that
+	 * meq-integration 81ecf3281e; the argument stays explicit so that
 	 * MEQ is right against an install older than that.
 	 */
 	inline double inverseTransformTolerance()

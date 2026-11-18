@@ -31,8 +31,8 @@ else. `apps/meq.cpp` is the command line over it.
 `GradShafranovSolver`) would be a second driver**, and two drivers can each
 converge, to different equilibria, which is exactly what M-264 asserts the
 driver and the library do not do. It would also lose every refusal the driver
-makes on the user's behalf. So the first stage, PY-0, moved the run out of
-`main()`, and the module binds that.
+makes on the user's behalf. So the run lives in `meq::Run`, out of `main()`
+(PY-0), and the module binds that.
 
 **Python must reproduce `meq` to the bit** on the same configuration. That is
 PY-1's acceptance, and it is why the rule exists: a race or a coupling run
@@ -146,7 +146,7 @@ Each stage ends at a measured, asserted result, as every stage here does.
 | PY-2b | the moving abscissae, `psi` and `R_midplane` | Newton stays quadratic; a moving table equals the fixed table it maps to at the answer — **done: `psi` exactly, `R_midplane` as a held map** |
 | PY-3 | repeated solves: warm, frozen mesh, transactional failure | the three properties below, asserted — **done**, adaptive configurations solving once |
 | PY-4 | results in memory: scalars, `grid()`, `psi`/`B` at points, `surfaces()` | equal to the `.nc` and `_surfaces.nc` the same run writes — **done** |
-| PY-5 | a mirror's transport geometry | closed-form and finite-difference checks, below |
+| PY-5 | a mirror's transport geometry | against a traced coil field, a finite difference, and under `h` and `k` — **done** |
 | PY-6 | MEQ and MaNTA in one process, then the first outer loop | each code's answer in the joint process equals its answer alone |
 
 **PY-0: `meq::Run`.** The four phases are methods of a private
@@ -154,22 +154,17 @@ Each stage ends at a measured, asserted result, as every stage here does.
 and `write()` — and the locals they share are its members, declared in
 `main()`'s order so that they are destroyed in it. `main()` keeps `argv`,
 `--help`, `--version`, `--mesh-command` and the exit code, and hands the rest
-to `meq::RunOptions`. The bodies moved as text. Every edit to them is one of:
-a declaration hoisted to a member; the two clocks and three type aliases
-moved to namespace scope; the two lambdas the solve calls (`makeSolver`,
-`totalFluxAt`) made members; one by-name capture made an init-capture of the
-same value; the one `std::exit` made a throw that `execute()` turns into the
-same code; and `MEQ_VERSION` handed in by the front end, whose link stamps the
-commit. **The report still goes to stdout and stderr**, as `meq`'s always has;
-capturing it for Python is PY-1's.
+to `meq::RunOptions`. The two lambdas the solve calls (`makeSolver`,
+`totalFluxAt`) are members; the one exit is a throw that `execute()` turns
+into the exit code; `MEQ_VERSION` is handed in by the front end, whose link
+stamps the commit. **The report goes to stdout and stderr**, as `meq`'s
+does.
 
-**This was the largest stage and it is behaviour-free by construction**, held
-to that by four checks. The hoisted names: `-Wshadow -Winit-self` gives the
-same five warnings, on the same names, as the original, and no member name is
-used before the line `main()` declared it on, so none now resolves to
-something else. The whole suite must pass as before. And the `.nc`, exit code
-and masked report of every shipped example must equal the ones the installed
-binary made before the move.
+**`meq::Run` is behaviour-free against a `main()` that runs the phases
+inline**, and the checks that hold it so are: no member name is used before
+the line it is declared on, so `-Wshadow -Winit-self` names no member; the
+whole suite; and the `.nc`, exit code and masked report of every shipped
+example.
 
 **PY-1: the extension.** Laid out as MaNTA's, and built:
 
@@ -202,11 +197,11 @@ binary made before the move.
   or after a failed one raises `RuntimeError` (`meq::Run`'s `logic_error`).
 * **The report goes to the process's file descriptors 1 and 2**, as `meq`'s
   does, with Python's buffered stdout flushed before each phase so the two
-  interleave in order. A notebook does not capture it; capturing it is still
-  owed, and it is a sink in `meq::Run` beside its 220 `printf`s.
-* **No stub yet**: `pybind11-stubgen` is not in the system Python, so the
-  `stubs-check` target MaNTA has is not built. Owed with the interface's first
-  change after this one.
+  interleave in order. A notebook does not capture it; capturing it is owed,
+  and it is a sink in `meq::Run` beside its 220 `printf`s.
+* **No stub**: `pybind11-stubgen` is not in the system Python, so the
+  `stubs-check` target MaNTA has is not built. Owed with the interface's next
+  change.
 * `meq.build_info()` reports version, precision and backends, as `meq
   --version` and the `.nc` do; `meq/_libraries.py`, written after every link
   by `python/record_libraries.py` from `ldd`, records the files the module
@@ -237,11 +232,11 @@ exit code, and the phase order.
 THE ONE RULE LEFT IS `import meq` BEFORE numpy.** Debian's numpy reaches the
 2020-era system MKL through the BLAS alternative, and `libmkl_rt` loads MKL's
 layers, and Intel's or LLVM's OpenMP with them, into the global scope.
-Measured with `LD_DEBUG=bindings` against a module that linked MKL shared:
-numpy first bound `_meq`'s, UMFPACK's and CHOLMOD's BLAS and PARDISO to the
-system MKL, and numpy after still mixed the two inside MKL's lazily loaded
-kernels, moving answers about 1e-13 -- with neither a warm-up of oneAPI's
-kernels nor `MKL_CBWR` bringing the bits back.
+Against a module linking MKL shared (`LD_DEBUG=bindings`), numpy imported
+first binds `_meq`'s, UMFPACK's and CHOLMOD's BLAS and PARDISO to the system
+MKL, and numpy imported after mixes the two inside MKL's lazily loaded
+kernels, moving answers about 1e-13; neither a warm-up of oneAPI's kernels
+nor `MKL_CBWR` brings the bits back.
 
 **So `_meq` links oneAPI's static MKL and a static, position-independent
 SuiteSparse (`../../suitesparse/install-static`), under `--exclude-libs`**:
@@ -250,7 +245,7 @@ before or after it can bind to its MKL or it to theirs (`python/CMakeLists.txt`
 says how, with a directory of `GROUP` scripts searched first, and leaves the
 `meq` binary's link alone). **OpenMP is the exception, and it cannot be made
 private**: `libgomp.a` holds local-exec TLS a shared object cannot, and
-`RTLD_DEEPBIND`, the other route, made libgomp read a stale environment and
+`RTLD_DEEPBIND`, the other route, makes libgomp read a stale environment and
 run 16 threads under `OMP_NUM_THREADS=3`. libgomp stays shared, its calls
 bound when `meq` is imported, so `import meq` refuses a process already
 holding another OpenMP runtime, as numpy-first does. Imported first, measured:
@@ -287,15 +282,14 @@ table a `SplineProfile` in `Ψ`:
 * **`sqrt_psi_n`** is re-knotted at `Ψ_i = 1 − x_i²` with slope
   `f′( x )/( −2x )`, and at the axis `−a` from `f₀ + a x² + c x⁴` fitted to the
   first interval — the evenness a profile smooth in the flux has, and which a
-  table with a slope at `x = 0` lacks and is refused for. **COMPOSITION,
-  `f( √( 1 − Ψ ) )`, WAS THE PLAN AND IS NOT TAKEN**: the device path cannot
-  read it, and its second derivative grows like `( 1 − Ψ )^( −1/2 )` at the
-  axis. **READING THE AXIS SLOPE OFF THE FIRST HERMITE CUBIC WAS BUILT AND
-  MEASURED WRONG**: that cubic does not know the profile is even, and the
-  re-knotted slope, which `F` carries, converged at second order where its
-  values converge at fourth. With the even fit the answer converges at
-  **third order**, a cubic's order in a slope: 2.45e-6 to 8.4e-11 from 8 to
-  256 intervals, 2.97 a halving on average.
+  table with a slope at `x = 0` lacks and is refused for. **The table is
+  re-knotted, never composed as `f( √( 1 − Ψ ) )`**: the device path cannot
+  read a composition, and its second derivative grows like
+  `( 1 − Ψ )^( −1/2 )` at the axis. **The axis slope is the even fit's, not
+  the first Hermite cubic's**, which does not know the profile is even and
+  carries the slope `F` reads at second order. With the even fit the answer
+  converges at **third order**, a cubic's order in a slope: 2.45e-6 to
+  8.4e-11 from 8 to 256 intervals, 2.97 a halving on average.
 * **AND PAST THE AXIS, WHICH NO TABLE IN ρ CAN REACH**, a `sqrt_psi_n` table
   that reaches it is continued linearly with the axis value and slope to
   `Ψ = 1.5` (`meq::sqrtPsiNBeyondAxis`). An iterate overshoots there, and a
@@ -330,8 +324,7 @@ border unknowns; `R_midplane` on each surface's crossing.
 **`psi` is done, for a source whose every profile is a table in `psi` or a
 value-constant, and that is exact rather than approximate.** For an
 unnormalised source `psi` is the identity, its own argument, and the
-normalised names are refused there (PY-2 had taken `"Psi"` for it, which was
-the wrong name). For a normalised one each table becomes a
+normalised names are refused there. For a normalised one each table becomes a
 `meq::FluxTableProfile`, `g( Ψ ) = span^k f( ψ_bnd + span Ψ )` read through
 labels the source keeps current, `k = 0` for a value and `k = 1` for GGPrime,
 which a normalised source holds as `d( g²/2 )/dΨ`. At fixed `ψ` such a
@@ -410,7 +403,7 @@ in `PythonResolve`, on `rotating-normalised` with `Omega` as the slot:
   from the file and adapt again, and the restart would not be exact. Freezing
   the adapted mesh, by writing it and naming it, is what lifts that.
 
-Without the restart, mutated in, three of the five fail. A re-solve pays a
+With the restart mutated out, three of the five fail. A re-solve pays a
 whole setup -- the mesh, the conductors' `ψ_c` unless `[conductors]
 CacheFile` keeps it -- which on the shipped cases is small beside the solve.
 
@@ -420,9 +413,8 @@ CacheFile` keeps it -- which on the shipped cases is small beside the solve.
 `meq::FluxGridWriter` write through a file that keeps a copy of itself, a
 `meq::Dataset` of every dimension, variable and attribute, made by the same
 calls (`Output.cpp`), so what Python reads is the file's numbers by
-construction, not a second sampling of the answer. The files are unchanged:
-the new binary's `.nc` equals the old one's in every attribute and variable.
-`Run::dataset()` is the last `.nc` written; before any `write()` an
+construction, not a second sampling of the answer; recording it changes no
+attribute or variable of the file. `Run::dataset()` is the last `.nc` written; before any `write()` an
 `Equilibrium` writes its private state file, the one a re-solve restarts from,
 so asking costs the write phase once and the re-solve then reuses it.
 `eq.dataset()` is the whole root group, `eq.attributes()` its global
@@ -434,7 +426,7 @@ reopening the file is the restart's, and is not in it.
 takes a point set as well as a lattice, located by the same loop over
 elements, the first containing element claiming a node. `Run::sampleAt()` then
 runs the band continuation, ψ* with its flux, B with its gradient and `psi_c`
-under `[conductors]`, which `Impl::sampleAnswer()` now does for the grid too.
+under `[conductors]`, as `Impl::sampleAnswer()` does for the grid.
 **At the lattice's own nodes `eq.at( R, Z )` is `grid()` to the bit** on
 `rotating-normalised`, on `miller-curved` with its band, and on
 `limited-tokamak-filament` with `psi_c`; outside the domain the values are
@@ -454,23 +446,129 @@ coefficient vector, stays MaNTA's tight coupling's.
 **ψ* is made once, by whichever reading comes first.** The write phase
 post-processes, and the tracer and the sampler read ψ*, so `at()` or
 `surfaces()` before any write would read a ψ* never made. The tracer refuses
-that and the sampler would not: `Impl::ensurePostProcessed()` is now the
+that and the sampler would not, so `Impl::ensurePostProcessed()` is the
 first step of all three.
 
-**PY-5: a mirror's transport geometry.** This is new physics output, not
-binding work, and a mirror transport case will ask for it first. The quantities
-MaNTA's mirror physics read before field models existed (`MANTA-COUPLING.md`
-§5) were `ψ(V)`, `B(V, z)`, `R(ψ, s)`, `dR/dV`, `V′`, the mirror ratio, `L_∥`,
-`R_max` and `R_min`. Each is served against any of the four abscissae.
-Open surfaces are traced and fitted already (IN-5:
-`ContourTracer::traceOpen()`, `meq::fitOpenSurface()`). **Built in C++,
-written to the `.nc` and served to Python by one implementation**, so the
-binary and the module cannot disagree. Checked against the vacuum mirror's
-closed-form field where one exists, and against a finite difference of `V( ψ )`
-for `V′`.
+**PY-5: a mirror's transport geometry — done.** Asserted in `MirrorGeometry`,
+`PythonResults` and `ConfigTests`. The geometry MaNTA's mirror physics reads
+(`MANTA-COUPLING.md` §5), on a box support's open field lines, **built in C++,
+written to `_surfaces.nc` and served to Python by one implementation**, so the
+binary and the module cannot disagree.
 
-**PY-6: two codes in one process, then the loop.** Two hazards, measured on
-2026-11-02 by `ldd`:
+**The definitions** (the user's, 2026-11-13, except where marked):
+
+* **A field line runs between the throat planes**, `|z| = AxialEdge`, which
+  are mesh-aligned and fixed, so they add no end terms.
+* **Lines are served on `ψ_N ∈ [α, 1 − α]` only**, `ψ_N = 0` at the inner
+  label: `[output] MirrorBandEdge` is `α`, default 0.05, and
+  `MirrorLineCount` the count, derived by default as `k + 1` lines per
+  element the band spans on the midplane, plus one.
+* **Every line is parametrised by `s ∈ [−1, 1]`**: −1 at the lower throat, 0
+  at the midplane crossing, +1 at the upper throat, **each half normalised by
+  its own arc length**, so that `s = 0` is the midplane on every line,
+  symmetric or not; on an up–down symmetric line `s` is `2l/L_∥ − 1`.
+  `R( ψ, s )`, `Z( ψ, s )` and `B( ψ, s )` at Chebyshev–Gauss–Lobatto nodes
+  on each half, sharing `s = 0`: `MirrorNodeCount` of them, odd, derived by
+  default as `2M − 1` for `M` the largest mode count of any line's fit, so
+  that each half's `M` nodes determine the fit there (MEQ's choice).
+* **Per line**: `L_∥`, and each half's, `L_∥,lower` and `L_∥,upper` — `dl/ds`
+  on that half, which carries `s` back to arc length (MEQ's addition); `R_max`
+  and `R_min`; `B` at the midplane and at each throat; **the mirror ratio, the
+  throat's `B` over the midplane's**, at each end; and a status code. **Each
+  bit reads a threshold `δ`** (`MirrorStatusTolerance`, default 1e-3, in
+  `[0, 1)`), with the residual of the line's Chebyshev fit of `B` relative to
+  `B` at the midplane as a floor under it, so that no bit is claimed below the
+  fit's resolution: `δ_l = max( δ, residual/B_mid )`. Bit 1:
+  `B_min/B_mid < 1 − δ_l`. Bit 2: on a half of the line,
+  `B_throat/B_max < 1 − δ_l` — the per-half reading is MEQ's, so that with
+  neither bit set each ratio is `B_max/B_min` on its half to within `δ_l`.
+  Bit 1 takes the threshold too, MEQ's choice for the same reason as bit 2's:
+  a minimum displaced a little off the midplane is the same knife edge as a
+  peak a little inside the throat.
+* **Across lines**: `V( ψ )` is `π ∫ R² dZ` along the line less the same for
+  the inner label's; `V′ = dV/dψ = sign( ψ_bnd − ψ_inner ) 2π ∫ dl/B`; `ψ( V )`
+  is `V` served as a label; `dR/dV` at fixed `s` is
+  `( ∇ψ/|∇ψ|² + c( s ) t )_R / V′`, the normal displacement plus the slide
+  along the line that holds `s`, from the arc length's stretch under it and
+  the pins that hold three points to their planes — each throat to its own,
+  and `s = 0` to `z = 0` — so that each half holds its own normalised length
+  (`MirrorExtraction.hpp`). On an up–down symmetric line the midplane's pin
+  and slide vanish.
+* **The labels**: `Psi`, `psi_n`, `sqrt_psi_n`, `psi`, `R_midplane` and `V`.
+
+**The build** (`meq::extractMirrorGeometry()`, `src/meq/MirrorExtraction.cpp`):
+each line's crossing of `z = 0` is rooted inside the solve's own midplane
+crossing; `ContourTracer::traceOpen()` traces it under an axial window at the
+throats (`setAxialWindow()`), each end is clipped onto its plane by Newton on
+the level set, and `meq::fitOpenSurface()` fits it twice, against the trace's
+Hermite arc length and then against that fit's own, so that the parameter is
+the curve's normalised arc length `σ` to the fit's accuracy; the midplane is
+`σ_0`, where the fit's `Z` vanishes, and `s` is `σ` mapped linearly on each
+half, so `L_∥,lower = σ_0 L_∥`. The mode count is the
+doubling ladder's rung after which the fit's worst distance — at the traced
+points and at the trace's Hermite midpoints, which an oscillating fit misses —
+stops halving. Every integral is panelled on the trace's segments, `k + 2`
+Gauss points each, since `B`, read by `eq.at()`'s sampling (`Run::sampleAt()`),
+jumps at element faces. The family's monotone cubic serves any label across
+lines (`meq::monotoneCubicAt()`, `FluxSurfaceFamily::at()`'s), and a label
+outside the lines is refused. `Run::fluxSurfaces()` builds it beside a box and
+`meq::MirrorGeometryWriter` writes it as the group `mirror` of `_surfaces.nc`
+(`meq::Dataset` carries groups), the names defined once
+(`meq::mirrorLineColumns()`, `mirrorNodeColumns()`); `Run::mirrorSurfacesAt()`
+and `eq.surfaces( x, label = … )` serve it. Host post-processing in the write
+phase. A box run with a `GGPrime` or a `SafetyFactorFile` is refused: `B` is
+the poloidal field, the field only at `g = 0`.
+
+**Measured.**
+
+* **The vacuum mirror against the coil field's own lines**, traced by
+  dopri5: every quantity at `k + 1` over the ladder at `k = 1, 2, 3` (1.83 to
+  4.01, 3.16 to 5.44, 4.11 to 5.07), every status code the traced field's
+  (→ **[M-444](MEASUREMENTS.md#m-444)**). On the coil field itself the
+  extraction adds nothing above 4.1e-10.
+* **`V′` against a central difference of `V( ψ )`**: 5.4e-05, 2.4e-07, 3.0e-08
+  at `k = 2` over levels 0 to 2 (M-444).
+* **`dR/dV` at `k + 1`**, its error at `k = 1` `B`'s
+  (→ **[M-445](MEASUREMENTS.md#m-445)**).
+* **An up–down asymmetric mirror**, the upper pack at half the lower's
+  current: on the exact field every quantity within 5e-08 of the traced
+  field's at each half's own normalisation, `dR/dV` within 2.1e-10, where the
+  whole line's normalisation is 1e-3 away and the slide without the midplane's
+  pin 6.4e-4; solved, every quantity at `k + 1` at `k = 2` (2.94 to 4.51)
+  (→ **[M-447](MEASUREMENTS.md#m-447)**).
+* **mirror-rotating through `meq::Run`**: at `k = 2`, levels 1 to 3, every
+  quantity at or above M-262's design `min( k + 1, 3.5 )` (3.53 to 5.14); at
+  `k = 1` the flux is not asymptotic there; at `k = 3` the differences are
+  under 1e-6 from level 1 and are printed. Its status codes are clear on every
+  line at every level and degree, asserted equal across levels: `B`'s peak
+  sits 0.3% of the line inside each throat, and a sweep of `δ` puts every
+  margin `1 − B_throat/B_max` under 2.8e-4, under `δ` by 3.6 times or more
+  (→ **[M-446](MEASUREMENTS.md#m-446)**).
+* **The status bits at `δ = 1e-3`**, on the coil field interpolated: none
+  with the throat inside the packs' peak; bit 2 on every line with it at 1.8,
+  margin `1 − B_throat/B_max` 0.104; bit 1 on every line with a third pack at
+  the midplane carrying 0.6 of the packs' current, margin
+  `1 − B_min/B_mid` 0.045 to 0.099. `δ` at half and one and a half times the
+  throat-at-1.8 margin sets and clears bit 2
+  (→ **[M-448](MEASUREMENTS.md#m-448)**).
+* **The `.nc` and Python agree to the bit**: `eq.surfaces()` is the file its
+  `write()` writes, the group included, and `eq.surfaces( x, label )` at the
+  family's own labels is its columns in each of the six labels. `α`, `δ`, the
+  line count and the node count, and in `MirrorGeometry` every option
+  including the modes and the quadrature, are tested off their defaults.
+
+**Open, the user's decision**: `MirrorGeometry` is red in single. The tracer
+places positions near 5.6e-6 relative there even on the exact field, and
+`dR/dV` at 2.0e-5 (2.4e-5 on the asymmetric mirror, `R_min` 1.2e-5 there),
+against the 64ε = 7.6e-6 the exact-field cases allow; the vacuum `k = 1` rates
+for `L_∥`, `R, Z` and `V` read 1.37, 1.62 and 1.66 against 2, and the `V′`
+gap 2.5e-5 at level 2. The asymmetric case's halves, 2.5e-4 and 6.5e-4 of the
+line apart on its first two lines, are also short of a hundred times that
+allowance there. A floor, scaled as `ε ψ_scale/|∇ψ|`, is proposed and not
+approved.
+
+**PY-6: two codes in one process, then the loop.** Two hazards, read off
+`ldd`:
 
 * **SUNDIALS by SONAME.** MaNTA's `_manta` links `libsundials_core.so.7`,
   `kinsol.so.7` and `ida.so.7` from `../../sundials/install`; MEQ links the
@@ -484,9 +582,9 @@ for `V′`.
   shared is OpenMP, bound at `import meq`.
 
 **The fix is in the build systems, not in the module: one SUNDIALS and one MKL
-serve both codes.** The candidate is MEQ's pair, `cuda-install` and oneAPI,
-and whether MaNTA builds against them is being checked on MaNTA's side. What
-MEQ builds, so that a mismatch can never be silent:
+serve both codes**: MEQ's pair, `cuda-install` and oneAPI, which MaNTA's
+`build/mkl-cuda` links. What MEQ builds, so that a mismatch can never be
+silent:
 
 * **At configure**, `-DMEQ_MANTA_PREFIX=` reads that MaNTA's `manta.pc` and
   fails if its SUNDIALS or MKL is not the one MEQ resolved, naming both.
@@ -500,12 +598,12 @@ MEQ builds, so that a mismatch can never be silent:
 The acceptance is that each code's answer in the joint process, imported in
 either order, equals its answer alone, to the bit.
 
-**MET, MEASURED 2026-11-02, against MaNTA's `build/mkl-cuda`**, which links
+**MET, against MaNTA's `build/mkl-cuda`**, which links
 oneAPI MKL 2026.2 and `../../sundials/cuda-install`: the 45 libraries both
 modules link resolve to the same files. In one process with no numpy, MaNTA's
 `LinearDiffusion` and MEQ's `mhd-rectangle` solved in either order and either
 import order: MEQ's `.nc` is the `meq` binary's, and MaNTA's output is MaNTA's
-alone, both bit for bit. **And with the module's MKL static, measured again**: `import meq` first,
+alone, both bit for bit. **With the module's MKL static**: `import meq` first,
 MaNTA's `libmkl_rt` finds libgomp loaded and takes the GNU threading layer, so
 the process holds one OpenMP runtime, and both codes' answers are their own to
 the bit; MaNTA computing before `import meq` brings LLVM's OpenMP with its MKL
@@ -519,6 +617,42 @@ on whichever abscissa MaNTA's case uses, and PY-5's geometry comes back. It
 reports the outer contraction per iteration and the damping it needed. That
 number is what says whether the loose coupling is a usable workflow, or only
 the validation tool for the tight one.
+
+**The edge: MaNTA on `[α, 1 − α]`, MEQ's extension outside it** (the user's
+decision, 2026-11-13). The box needs the source to vanish at both labels, and
+MaNTA's profiles sit at 1 to 5% of peak there, so MaNTA does not solve to the
+labels.
+
+* **MaNTA solves on `ψ_N ∈ [α, 1 − α]`.** `α` is a parameter of the coupling,
+  default 0.05, and never a constant in the code.
+* **MEQ extends each profile from the band's edge to the label.** The
+  extension matches MaNTA's value and slope at `α` and `1 − α`; MaNTA's `q`
+  rows are its solved slopes. Each density vanishes at its label at an edge
+  order `j`, so the source vanishes there and the box's precondition holds
+  exactly, with no residual jump. Temperatures and `ω` are extended smoothly
+  without vanishing, as `gf1.py`'s taper leaves them. `j`, and the
+  extension's smoothness at the band edge, are parameters with derived
+  defaults, tested off-default.
+* **The extension is a linear map** from MaNTA's band-edge values and slopes
+  to the extension's coefficients. So its derivative is exact, and its
+  transpose is its matrix's transpose. That is what lets the tight coupling
+  carry the linearisation through it in both directions: MEQ's tables
+  respond to MaNTA's nodal state by the identity on `[α, 1 − α]` and by this
+  map outside it (`MANTA-COUPLING.md` §3, *The mirror's domain*).
+* **The extension is an invention, kept controllable.** Every solve reports
+  `n_s( α )/n_s,peak` and `F( α )/F_peak` at both band edges, and warns
+  above a threshold that is a parameter. Small ratios are a requirement on
+  MaNTA's boundary conditions, not something MEQ can supply.
+* **PY-5's geometry, and the content comparison, are on `[α, 1 − α]` only.**
+
+**Accepted when**, beside the loop's contraction:
+
+* The extension's derivative matches a central difference to round-off, and
+  its transpose passes the dot-product test.
+* **The key results are nearly independent of `α`.** On a sweep of `α`, the
+  converged profiles and PY-5's geometry on a fixed interior band, and MEQ's
+  midplane field and delivered contents, move by an amount bounded by a
+  measured multiple of the edge ratios.
 
 ## Deliberately not in it
 

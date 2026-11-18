@@ -97,4 +97,22 @@ namespace meq
 				return &one;
 		return nullptr;
 	}
+
+	Dataset &Dataset::addGroup( std::string const &name )
+	{
+		if ( group( name ) )
+			throw std::invalid_argument( "meq::Dataset: the group \"" + name
+			                             + "\" is already defined" );
+		groupList.emplace_back();
+		groupList.back().groupName = name;
+		return groupList.back();
+	}
+
+	Dataset const *Dataset::group( std::string const &name ) const
+	{
+		for ( Dataset const &one : groupList )
+			if ( one.groupName == name )
+				return &one;
+		return nullptr;
+	}
 }

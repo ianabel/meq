@@ -35,7 +35,7 @@ five repeats are [M-314](MEASUREMENTS.md#m-314).
 
 * **Copying `ir4-{f,c,d}-final`** from `runs/freegs4e-benchmark/race-runs/`
   into the tracked `tools/freegs4e-benchmark/race-runs/`, beside the stages
-  the doc first quoted. Not decided.
+  tracked there. Not decided.
 * **Why F's cold start got about 10× cheaper** between `c57ae78` and `0e7177a`
   (k3 h0.50: 307 s to 31 s, same 2 iterations and 3 sweeps). Not measured.
 * **E and G shaped**, which have never been run for any code. A separate,

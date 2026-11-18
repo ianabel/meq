@@ -31,21 +31,14 @@
 # tools/freegs4e-benchmark/mkexactguess.py writes it, and records that the
 # answer does not move over a sixteenfold change in the guess's own resolution.
 #
-# THE DEGREE USED TO BE LOAD BEARING AND IS NOT ANY MORE, AND THE REASON IS
-# WORTH KNOWING.  This comment read: "At PolynomialDegree = 2 the solve
-# converges perfectly well, every border at machine zero, and reports
-# psi_ax = 2.73e+00 against a reference 9.48e-02 -- a single spiking nodal
-# value, not an axis.  p-refinement is what reaches the physical branch."
+# THE DEGREE IS NOT LOAD BEARING.  At PolynomialDegree = 2 on this mesh and
+# this guess the run converges in 8 Newton steps to psi_ax = 9.349647e-02,
+# the physical branch, 1.4% from the reference -- about what a degree costs.
+# A single spiking nodal value cannot be reported as the axis, because psi_ax
+# is the flux at the LOCATED magnetic axis (AxisConstraint::LocatedAxis), and
+# a spiking dof is not a zero of q_h.
 #
-# Re-measured 2026-09-07: at PolynomialDegree = 2 on this mesh and this guess
-# the run converges in 8 Newton steps to psi_ax = 9.349647e-02, which is the
-# PHYSICAL branch, 1.4% from the reference -- about what a degree costs.  The
-# spike branch is no longer reachable, because psi_ax is now the flux at the
-# LOCATED magnetic axis rather than the largest nodal value of psi_h, and a
-# single spiking dof is not a zero of q_h.  That is what AxisConstraint::
-# LocatedAxis was built for, closing the branch instead of detecting it.
-#
-# Degree 3 is still what this example ships, because it is what every number
+# Degree 3 is what this example ships, because it is what every number
 # quoted for this case was measured at.
 
 [mesh]

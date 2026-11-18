@@ -124,6 +124,16 @@ namespace meq
 		coordinates = &solverIn.coordinateField();
 	}
 
+	CriticalPointFinder::CriticalPointFinder( GradShafranovSolver const &solverIn,
+	                                          mfem::GridFunction const &fluxIn )
+		: CriticalPointFinder( fluxIn, solverIn.potential() )
+	{
+		if ( fluxIn.FESpace() != solverIn.flux().FESpace() )
+			throw std::invalid_argument( "CriticalPointFinder: the flux must be on the solver's flux space" );
+		setConductorField( solverIn.conductorField() );
+		coordinates = &solverIn.coordinateField();
+	}
+
 	CriticalPointFinder::CriticalPointFinder( mfem::GridFunction const &fluxIn,
 	                                          mfem::GridFunction const &potentialIn )
 		: fluxField( fluxIn ),

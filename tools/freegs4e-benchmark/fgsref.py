@@ -76,14 +76,18 @@ VCYCLE_LEVELS = None
 # sparse LU factorised once.
 #
 # boundary.freeBoundaryHagenow is in the same file, is the method the paper this
-# benchmark cites is built on, and is O( n^2 ) -- boundary work only.  It is not
-# the default and nothing points at it.
+# benchmark cites is built on, and is O( n^2 ) -- boundary work only.  It
+# evaluates the single layer on the boundary and is consistent; it needs grids
+# of 4m + 1 points, which the 2^k + 1 ladder is.  It is not the default;
+# --hagenow installs it.
 HAGENOW = False
 
-# The observation-point offset von Hagenow's boundary integral uses, as a
-# MULTIPLE OF THE CELL, or None to leave freegs4e's shipped constant alone.
-# See WORKAROUND 5.
-HAGENOW_EPS = 0.2
+# Which von Hagenow form --hagenow installs.  None is freegs4e's
+# freeBoundaryHagenow, on the boundary.  A number is the transcribed
+# scaled-offset form of WORKAROUND 5, with the observation points displaced by
+# that MULTIPLE OF THE CELL.  "shipped" is freegs4e's freeBoundaryHagenowOffset,
+# the fixed 1 cm displacement.  --hagenow-eps=<x> sets it.
+HAGENOW_EPS = None
 
 # Cache the DEFAULT boundary condition as the fixed matrix it is.  See
 # WORKAROUND 6.  This changes no answer -- it is the same arithmetic
@@ -509,33 +513,36 @@ def _free_boundary_cached(eq, Jtor, psi):
 
 # ----------------------------------------------------------------------------
 # WORKAROUND 5
-# boundary.freeBoundaryHagenow displaces its observation point off the boundary
-# by a HARD-CODED eps = 1e-2 METRES, "to avoid the singularity in G(R,R') when
-# R'=R".  That is a fixed PHYSICAL distance, so it does not shrink with the
-# grid, and the von Hagenow boundary condition is therefore INCONSISTENT: it
-# converges, but to a different answer from the direct Green's integral.
+# freegs4e's boundary.freeBoundaryHagenow evaluates the von Hagenow single layer
+# ON the boundary: it splits the Green's function as A ln( rho ) + B and
+# integrates the log with product weights, so it is consistent and converges to
+# the direct Green's integral at high order.  --hagenow installs it.
 #
-# THAT IS WHY THE TWO BOUNDARY CONDITIONS DISAGREE BY A GAP THAT DOES NOT
-# SHRINK.  README.md records 6.460e-04 at 129^2 and 6.404e-04 at 257^2 in
-# psi_ax and reads it as an open question about which one to believe.  It is
-# not: measured directly, on ONE fixed Jtor with no solve in the way -- so the
-# direct integral is ground truth and what is printed is von Hagenow's own
-# error -- the observed order in h is
+# freegs4e's boundary.freeBoundaryHagenowOffset displaces its observation point
+# off the boundary by a fixed eps = 1e-2 METRES, "to avoid the singularity in
+# G(R,R') when R'=R".  That is a fixed PHYSICAL distance, so it does not shrink
+# with the grid, and the offset form is INCONSISTENT: it converges, but to a
+# different answer from the direct Green's integral, by a gap that does not
+# shrink.  --hagenow-eps=shipped installs it.  Measured directly, on ONE fixed
+# Jtor with no solve in the way -- so the direct integral is ground truth and
+# what is printed is the offset form's own error -- the observed order in h is
 #
 #     eps = 1e-2 fixed :  0.63, 0.21, 0.07     <- stalling, i.e. inconsistent
 #     eps = 0.2 h      :  0.90, 1.00, 0.99     <- clean first order
 #     eps = 0.5 h      :  0.97, 0.99, 0.99     <- the same, 1.8x larger
 #
-# at n = 65, 129, 257 on a 0.1..2.0 by -1..1 box.
+# at n = 65, 129, 257 on a 0.1..2.0 by -1..1 box.  --hagenow-eps=<x> installs
+# the scaled form transcribed below, with eps = x h.
 #
-# AND THE OPTIMUM IS NOT "AS SMALL AS POSSIBLE", which is why the constant is
-# 0.2 rather than something tiny.  Swept at a FIXED grid of 129^2 the gap reads
+# AND THE OPTIMUM IS NOT "AS SMALL AS POSSIBLE", which is why the suggested
+# constant is 0.2 rather than something tiny.  Swept at a FIXED grid of 129^2
+# the gap reads
 # 7.6e-03, 3.3e-03, 8.9e-03, 1.6e-02, 2.3e-02 at eps = 1e-2, 3e-3, 1e-3, 3e-4,
 # 1e-4: below about 0.2 h the log spike is NARROWER THAN THE CELL and the
 # Romberg rule misses it, above it the displacement error dominates.  Tying eps
 # to h is what keeps both terms on the same footing.
 #
-# WHAT THIS DOES NOT DO IS MAKE IT HIGH ORDER.  First order is the ceiling for
+# THE SCALED OFFSET IS NOT HIGH ORDER.  First order is the ceiling for
 # a displaced observation point, and the residual is the QUADRATURE of the
 # near-singular kernel rather than the displacement itself -- established by
 # trying the obvious cure and measuring that it does not work.  oint G sigma dl
@@ -544,11 +551,11 @@ def _free_boundary_cached(eq, Jtor, psi):
 # cancel the O( eps ) term exactly.  Measured, it does not: 1.5e-02, 8.1e-03,
 # 4.0e-03, 2.0e-03 against the one-sided 1.2e-02, 6.5e-03, 3.3e-03, 1.6e-03 --
 # the same rate of 1.00 and slightly WORSE.  Getting past first order needs the
-# log singularity subtracted and integrated in closed form, which is a real
-# boundary-element method and is not this.
+# log singularity subtracted and integrated in closed form, which is what
+# freeBoundaryHagenow does.
 #
-# Transcribed from freegs4e/boundary.py in the freegs4e checkout with the one constant
-# lifted out and nothing else changed.  freegs4e is not MEQ's to edit.
+# Transcribed from freeBoundaryHagenowOffset in freegs4e/boundary.py with the one
+# constant lifted out and nothing else changed.  freegs4e is not MEQ's to edit.
 # ----------------------------------------------------------------------------
 def _hagenow_scaled_eps(eq, Jtor, psi):
     from freegs4e.gradshafranov import Greens
@@ -1095,11 +1102,16 @@ def run_case(case):
     eq = build_eq(case, tok)
     if HAGENOW:
         from freegs4e import boundary as _bnd
-        eq._applyBoundary = (_bnd.freeBoundaryHagenow if HAGENOW_EPS is None
-                             else _hagenow_scaled_eps)
-        print("   von Hagenow boundary condition installed%s"
-              % ("" if HAGENOW_EPS is None
-                 else "  ( eps = %.3g h, WORKAROUND 5 )" % HAGENOW_EPS),
+        if HAGENOW_EPS is None:
+            eq._applyBoundary = _bnd.freeBoundaryHagenow
+            note = ""
+        elif HAGENOW_EPS == "shipped":
+            eq._applyBoundary = _bnd.freeBoundaryHagenowOffset
+            note = "  ( freeBoundaryHagenowOffset, eps = 1e-2 m )"
+        else:
+            eq._applyBoundary = _hagenow_scaled_eps
+            note = "  ( eps = %.3g h, WORKAROUND 5 )" % HAGENOW_EPS
+        print("   von Hagenow boundary condition installed%s" % note,
               flush=True)
     elif CACHE_BOUNDARY:
         # THE DEFAULT BOUNDARY CONDITION, REASSOCIATED. Not an approximation
@@ -1603,13 +1615,14 @@ def main():
             global CACHE_BOUNDARY
             CACHE_BOUNDARY = False
         elif a.startswith("--hagenow-eps="):
-            # "shipped" is freegs4e's own 1e-2 metres, kept so the two can be
-            # measured against each other on one problem. Anything else is a
-            # multiple of the cell. See WORKAROUND 5.
+            # "shipped" is freegs4e's freeBoundaryHagenowOffset, its fixed 1e-2
+            # metres, so the offset forms can be measured against freegs4e's
+            # on-boundary freeBoundaryHagenow on one problem. Anything else
+            # is a multiple of the cell. See WORKAROUND 5.
             global HAGENOW_EPS
             HAGENOW = True
             v = a.split("=", 1)[1]
-            HAGENOW_EPS = None if v == "shipped" else float(v)
+            HAGENOW_EPS = "shipped" if v == "shipped" else float(v)
         else:
             rest.append(a)
     global VCYCLE_LEVELS

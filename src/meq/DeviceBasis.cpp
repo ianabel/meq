@@ -354,14 +354,13 @@ namespace meq
 		 * **AND THE BUDGET FOLLOWS real_t, WHICH THE FIRST DRAFT'S DID NOT.**
 		 *
 		 * A bare 1.0e-12 is a build-configuration bug wearing a numerical
-		 * costume -- M-183's phrase, and the fifth constant of that kind MEQ
-		 * has found. Under `MFEM_PRECISION = single` it sits **five orders
+		 * costume. Under `MFEM_PRECISION = single` it sits **five orders
 		 * below `eps`**, so `build()` would refuse every space and every
 		 * caller would silently keep the host route: a correct answer by a
 		 * path nobody chose, which is the worst way for a refusal to be wrong.
 		 *
-		 * `std::max` against the historical value is the construction M-184
-		 * settled on and it does two things at once -- the double build is
+		 * `std::max` against the historical value is the construction MEQ uses
+		 * for these, and it does two things at once -- the double build is
 		 * **bit-unchanged**, and `std::max`'s refusal to deduce a common type
 		 * makes any site that mixes a literal with a `real_t` a COMPILE error
 		 * rather than a silent one.
@@ -380,8 +379,7 @@ namespace meq
 			return false;
 
 		/*
-		 * UPLOADED ONCE, AND `HostWrite()` BEFORE THE FILL BECAUSE M-211 AND
-		 * M-226 BOTH SAY SO. This object is built rather than refreshed, so
+		 * UPLOADED ONCE, AND `HostWrite()` BEFORE THE FILL BECAUSE M-211 SAYS SO. This object is built rather than refreshed, so
 		 * the fill is a constructor's and the defect those measurements
 		 * describe cannot reach it -- the call is here anyway, because the
 		 * cost is nothing and the next person to add a refresh should find the

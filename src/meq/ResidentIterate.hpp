@@ -7,6 +7,7 @@
 
 #include "mfem.hpp"
 
+#include <cmath>
 #include <vector>
 
 /**
@@ -15,8 +16,8 @@
  * THE LAST HOST READERS OF THE BORDERED ITERATE, GIVEN DEVICE ROUTES.
  *
  * **WHAT THIS IS FOR, AND IT IS A COUNT RATHER THAN A LEG.**
- * [M-232](../MEASUREMENTS.md) forced the axis and X-point routes open on
- * `machine-f-diiid` under `--device cuda` and watched the same 12.5 MB move
+ * With the axis and X-point routes forced open on
+ * `machine-f-diiid` under `--device cuda`, the same 12.5 MB move
  * from the axis constraint to `refreshXPoint()` to `limiterValue()`: *a leg
  * ported in isolation does not remove a transfer, it RENAMES one*, and the
  * count falls only when the last host reader of the iterate goes. Watching the
@@ -83,8 +84,108 @@ namespace meq
 		/// Scattered: `-( w W ) dF/dpsi_ax/R phi_j`. `assembleNormalisationColumn()`.
 		AxisColumn = 4,
 		/// @copydoc AxisColumn, against `psi_bnd`.
-		BoundaryColumn = 5
+		BoundaryColumn = 5,
+		/// Scattered: `-( w W ) f( Psi )/R phi_j`, f the loop view's
+		/// PsiIntegrandView: assembleSourceDerivative() of a function of the
+		/// normalised flux with a device form (M-386).
+		PsiIntegrandColumn = 6,
+		/// Per element, TWO extremes: the least and the greatest psi (with
+		/// psi_c) over the element's points inside the plasma.
+		/// sourceTableReach().
+		TableReach = 7,
+		/// Scattered: `-( w W ) F t/R phi_j`, `t` the direction's potential at
+		/// the point and 1 without one: addSourceColumns() with `F`, the
+		/// retained linearisation's source term; with a substituted view, its
+		/// derivative along a gg' direction (M-409).
+		SourceValue = 8,
+		/// Scattered: `-( w W ) dF/dpsi t/R phi_j`, addSourceColumns() with
+		/// dF/dpsi along a direction: `S'( psi ) t` in the applied Jacobian.
+		SourceSlope = 9
 	};
+
+	/// Which function of `G = g^2` a PsiIntegrandView is.
+	enum class PsiIntegrandKind : int
+	{
+		Root = 0,              ///< g
+		SlopeOverRoot = 1,     ///< G'/( 2 g span )
+		PsiSlopeOverRoot = 2,  ///< Psi G'/( 2 g span )
+		RatioOverRoot = 3      ///< H/( 2 g ), H the numerator profile
+	};
+
+	/**
+	 * A FUNCTION OF THE NORMALISED FLUX THAT A KERNEL CAN EVALUATE: the
+	 * delivered toroidal flux's integrand `g( Psi )` and the three the q-driven
+	 * pin rows differentiate it into, with `G = g^2` carried as a polynomial
+	 * (ascending coefficients, the q loop's fit) or as a profile's knots
+	 * (hermiteKnots(), a spline's). Zero where `Psi <= 0`, where `G <= 0` and
+	 * where the span vanishes, as the host lambdas it replaces are. No default
+	 * member initialisers, for meq::AxisCandidate's reason. M-386.
+	 */
+	struct PsiIntegrandView
+	{
+		int kind;
+		mfem::real_t psiAxis;
+		mfem::real_t psiBoundary;
+		int polynomialCount;
+		mfem::real_t polynomial[ 12 ];
+		ProfileView square;
+		ProfileView numerator;
+	};
+
+	/// The integrand at @a psi, without the 1/R the quadrature carries; the
+	/// same arithmetic on the host and the device. With @a gated false, the
+	/// support's Psi > 0 is not tested: a cut rule's inside points are inside
+	/// by construction, as NormalisedSource::fInsidePlasma() reads them.
+	MFEM_HOST_DEVICE inline mfem::real_t psiIntegrand( PsiIntegrandView const &v, KnotView const *knots,
+	                                                   mfem::real_t psi, bool gated = true )
+	{
+		mfem::real_t const span = v.psiAxis - v.psiBoundary;
+		if ( span == mfem::real_t( 0 ) )
+			return mfem::real_t( 0 );
+		mfem::real_t const x = ( psi - v.psiBoundary )/span;
+		if ( gated && !( x > mfem::real_t( 0 ) ) )
+			return mfem::real_t( 0 );
+		mfem::real_t value = mfem::real_t( 0 );
+		mfem::real_t slope = mfem::real_t( 0 );
+		if ( v.polynomialCount > 0 )
+		{
+			mfem::real_t power = mfem::real_t( 1 );
+			mfem::real_t lower = mfem::real_t( 1 );
+			for ( int j = 0; j < v.polynomialCount; ++j )
+			{
+				value += v.polynomial[ j ]*power;
+				if ( j > 0 )
+				{
+					slope += mfem::real_t( j )*v.polynomial[ j ]*lower;
+					lower *= x;
+				}
+				power *= x;
+			}
+		}
+		else
+		{
+			value = evaluateProfile( v.square, knots, x );
+			if ( v.kind == static_cast<int>( PsiIntegrandKind::SlopeOverRoot )
+			     || v.kind == static_cast<int>( PsiIntegrandKind::PsiSlopeOverRoot ) )
+				slope = evaluateProfilePrime( v.square, knots, x );
+		}
+		if ( !( value > mfem::real_t( 0 ) ) )
+			return mfem::real_t( 0 );
+		mfem::real_t const g = std::sqrt( value );
+		switch ( v.kind )
+		{
+			case static_cast<int>( PsiIntegrandKind::Root ):
+				return g;
+			case static_cast<int>( PsiIntegrandKind::SlopeOverRoot ):
+				return slope/( mfem::real_t( 2 )*g*span );
+			case static_cast<int>( PsiIntegrandKind::PsiSlopeOverRoot ):
+				return x*slope/( mfem::real_t( 2 )*g*span );
+			case static_cast<int>( PsiIntegrandKind::RatioOverRoot ):
+				return evaluateProfile( v.numerator, knots, x )/( mfem::real_t( 2 )*g );
+			default:
+				return mfem::real_t( 0 );
+		}
+	}
 
 	/**
 	 * Everything one element's thread needs, as plain types and pointers.
@@ -110,6 +211,12 @@ namespace meq
 		mfem::real_t const *weight;
 		/// `elementDofs[ e*dofs + j ]`, the potential-space dof of local `j`.
 		int const *elementDofs;
+		/// PsiIntegrandColumn's function, its knots in `knots`.
+		PsiIntegrandView integrand;
+		/// SourceValue's and SourceSlope's direction, in the state's layout and
+		/// read where `state` is, or null.
+		mfem::real_t const *along;
+		int hasAlong;
 		mfem::real_t const *state;
 		int potentialStart;
 		int elements;
@@ -170,7 +277,31 @@ namespace meq
 			bool scatter( PlasmaQuantity quantity, SourceView const &source,
 			              DeviceConstants const &constants,
 			              mfem::Vector const &state, int potentialStart,
-			              mfem::real_t scale, mfem::Vector &out ) const;
+			              mfem::real_t scale, mfem::Vector &out,
+			              mfem::Vector const *along = nullptr,
+			              mfem::Array<KnotView> const *knots = nullptr ) const;
+
+			/**
+			 * PsiIntegrandColumn: `-( w W ) f( Psi )/R phi_j` into a state-sized
+			 * @a out, over the plasma's elements with psi_c, @a knots
+			 * @a integrand's own table. Left DEVICE-VALID.
+			 */
+			bool scatterIntegrand( PsiIntegrandView const &integrand,
+			                       mfem::Array<KnotView> const &knots,
+			                       DeviceConstants const &constants,
+			                       mfem::Vector const &state, int potentialStart,
+			                       mfem::Vector &out ) const;
+
+			/**
+			 * `sum_q ( w W ) f( Psi )/R` per element over EVERY element, with
+			 * no psi_c and no plasma flag -- integrateOverDomain()'s domain,
+			 * at whatever rule these tables were prepared for -- each element
+			 * summed in double in rule order and stored once. Left DEVICE-VALID.
+			 */
+			bool integrateIntegrand( PsiIntegrandView const &integrand,
+			                         mfem::Array<KnotView> const &knots,
+			                         mfem::Vector const &potential, int potentialStart,
+			                         mfem::Vector &perElement ) const;
 
 			/**
 			 * The potential at every point of the rule prepare() built, beside
@@ -180,6 +311,18 @@ namespace meq
 			 * HostRead(). Summed over the element's dofs in the host's order.
 			 * @return false, having touched nothing, unless prepare() succeeded.
 			 */
+			/**
+			 * `out[ potentialStart + dof_j( e ) ] += factors[ e*Q + q ] phi_j( q )`,
+			 * point by point in rule order, element by element: the
+			 * scatter a host loop over this rule does with a pointwise factor
+			 * it computed itself. @a out keeps what it held and is left
+			 * DEVICE-VALID. What lets a host-evaluated integrand -- a
+			 * std::function nobody can run on a card -- have its element work
+			 * on the device (M-386).
+			 */
+			bool scatterPointFactors( mfem::Vector const &factors, int potentialStart,
+			                          mfem::Vector &out ) const;
+
 			bool pointValues( mfem::Vector const &potential, int potentialStart,
 			                  mfem::Vector &psi, mfem::Vector const *&radiusOut,
 			                  mfem::Vector const *&zOut,
@@ -265,6 +408,29 @@ namespace meq
 	 * The cold state's mask, which keeps the essential trace entries of the
 	 * iterate and nothing else.
 	 */
+	/// @copydoc plasmaElementKernel
+	bool pointScatterKernel( mfem::Vector const &shape, mfem::Array<int> const &elementDofs,
+	                         mfem::Vector const &factors, int elements, int quadPoints, int dofs,
+	                         int potentialStart, mfem::Vector &out );
+
+	/// @copydoc plasmaElementKernel
+	bool domainIntegrandKernel( PsiIntegrandView const &integrand, KnotView const *knots,
+	                            mfem::Vector const &shape, mfem::Array<int> const &elementDofs,
+	                            mfem::Vector const &radius, mfem::Vector const &weight,
+	                            mfem::Vector const &potential, int potentialStart,
+	                            int elements, int quadPoints, int dofs, mfem::Vector &perElement );
+
+	/**
+	 * `v[ indices[ k ] ] = value` for every k, on the device; @a v is left
+	 * device-valid. The essential trace rows of a right-hand side zeroed where
+	 * it lives: the retained linearisation's back-solve (M-409).
+	 */
+	bool fillEntriesOnDevice( mfem::Vector &v, mfem::Array<int> const &indices,
+	                          mfem::real_t value );
+	/// @copydoc plasmaElementKernel
+	bool fillEntriesKernel( mfem::Vector &v, mfem::Array<int> const &indices,
+	                        mfem::real_t value );
+
 	bool copyEntriesOnDevice( mfem::Vector const &source,
 	                          mfem::Array<int> const &indices,
 	                          mfem::Vector &destination );
@@ -299,6 +465,16 @@ namespace meq
 	bool orderedDotKernel( mfem::Vector const &source,
 	                       mfem::Array<int> const &indices,
 	                       mfem::Vector const &weights, mfem::Vector &out );
+	/**
+	 * `sum_k a( aBegin + k ) b( bBegin + k )`, or `sum_k a( aBegin + k )`
+	 * with @a b null, over @a count entries, ACCUMULATED IN DOUBLE by an
+	 * mfem::reduce on the device: what a quadrature feeding a q-driven pin row
+	 * is contracted with (meq::SafetyFactorEquilibrium). A reduction
+	 * reassociates, so it is not bit-identical to a host loop; no contract
+	 * asks that of it. @copydoc plasmaElementKernel
+	 */
+	bool doubleDotKernel( mfem::Vector const &a, int aBegin, mfem::Vector const *b, int bBegin,
+	                      int count, double &out );
 	/// @copydoc plasmaElementKernel
 	bool copyEntriesKernel( mfem::Vector const &source,
 	                        mfem::Array<int> const &indices,

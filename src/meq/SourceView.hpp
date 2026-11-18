@@ -90,7 +90,8 @@ namespace meq
 	enum class ProfileKind : int
 	{
 		Constant = 0,   ///< meq::ConstantProfile
-		Spline   = 1    ///< meq::SplineProfile, Hermite cubic over KnotView[]
+		Spline   = 1,   ///< meq::SplineProfile, Hermite cubic over KnotView[]
+		EndPieceSpline = 2 ///< meq::EndPieceSplineProfile: the same, continued by its end pieces
 	};
 
 	/**
@@ -130,6 +131,11 @@ namespace meq
 		int uniform;               ///< Spline only: whether the fast index applies
 		mfem::real_t firstKnot;    ///< Spline + uniform: knots[ offset ].psi
 		mfem::real_t inverseSpacing;///< Spline + uniform: 1/h
+		/// EndPieceSpline only: EndPieceSplineProfile::rightLimit(), past which
+		/// the right end piece gives way to its tangent line; whether it is
+		/// finite, so that an infinite one is never formed in real_t.
+		int limited;
+		mfem::real_t rightLimit;
 	};
 
 	/// What kind of source a SourceView describes.
@@ -324,7 +330,43 @@ namespace meq
 		return interval;
 	}
 
+	/**
+	 * meq::SplineProfile's continuation past an end, to the operation: at
+	 * signed distance @a d and width @a width, the value is f_e + f_e' g and
+	 * the slope f_e' g'.
+	 */
+	MFEM_HOST_DEVICE inline void profileContinuation( mfem::real_t d, mfem::real_t width,
+	                                                  mfem::real_t &g, mfem::real_t &gPrime )
+	{
+		mfem::real_t const sign = d < mfem::real_t( 0 ) ? mfem::real_t( -1 ) : mfem::real_t( 1 );
+		mfem::real_t const u = ( d < mfem::real_t( 0 ) ? -d : d )/width;
+		if ( u >= mfem::real_t( 1 ) )
+		{
+			g = mfem::real_t( 0.5 )*sign*width;
+			gPrime = mfem::real_t( 0 );
+			return;
+		}
+		g = sign*width*( u - mfem::real_t( 0.5 )*u*u );
+		gPrime = mfem::real_t( 1 ) - u;
+	}
+
 	/// @a view evaluated at @a x. @a knots is the flat array @a view indexes.
+	/// meq::endPieceCurvature(), to the operation: the end piece's second and
+	/// third derivatives at its outer knot.
+	MFEM_HOST_DEVICE inline void endPieceCurvature( KnotView const &a, KnotView const &b, bool atRight,
+	                                                mfem::real_t &second, mfem::real_t &third )
+	{
+		mfem::real_t const delta = b.psi - a.psi;
+		mfem::real_t const slope = ( b.value - a.value )/delta;
+		if ( atRight )
+			second = ( mfem::real_t( 2 )*a.derivative + mfem::real_t( 4 )*b.derivative
+			           - mfem::real_t( 6 )*slope )/delta;
+		else
+			second = ( mfem::real_t( 6 )*slope - mfem::real_t( 4 )*a.derivative
+			           - mfem::real_t( 2 )*b.derivative )/delta;
+		third = mfem::real_t( 6 )*( a.derivative + b.derivative - mfem::real_t( 2 )*slope )/( delta*delta );
+	}
+
 	MFEM_HOST_DEVICE inline mfem::real_t evaluateProfile( ProfileView const &view,
 	                                                      KnotView const *knots,
 	                                                      mfem::real_t x )
@@ -333,11 +375,50 @@ namespace meq
 			return view.scale*view.constantValue;
 
 		KnotView const *k = knots + view.offset;
-		// Constant extension outside, matching SplineProfile::operator().
+		// The continuation outside, SplineProfile::operator()'s expression to
+		// the operation, so the two agree to the bit.
+		mfem::real_t const width = mfem::real_t( tableContinuationWidth )
+		                           *( k[ view.count - 1 ].psi - k[ 0 ].psi );
+		if ( view.kind == static_cast<int>( ProfileKind::EndPieceSpline ) )
+		{
+			mfem::real_t second = 0, third = 0;
+			int const n = view.count;
+			if ( x < k[ 0 ].psi )
+			{
+				endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
+				mfem::real_t const d = x - k[ 0 ].psi;
+				return view.scale*( k[ 0 ].value + d*( k[ 0 ].derivative
+				                    + d*( mfem::real_t( 0.5 )*second + d*third/mfem::real_t( 6 ) ) ) );
+			}
+			if ( view.limited && x > view.rightLimit )
+			{
+				// EndPieceSplineProfile::operator()'s tangent line, to the operation.
+				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+				mfem::real_t const d = view.rightLimit - k[ n - 1 ].psi;
+				mfem::real_t const value = k[ n - 1 ].value + d*( k[ n - 1 ].derivative
+				                           + d*( mfem::real_t( 0.5 )*second + d*third/mfem::real_t( 6 ) ) );
+				mfem::real_t const slope = k[ n - 1 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third );
+				return view.scale*( value + slope*( x - view.rightLimit ) );
+			}
+			if ( x > k[ n - 1 ].psi )
+			{
+				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+				mfem::real_t const d = x - k[ n - 1 ].psi;
+				return view.scale*( k[ n - 1 ].value + d*( k[ n - 1 ].derivative
+				                    + d*( mfem::real_t( 0.5 )*second + d*third/mfem::real_t( 6 ) ) ) );
+			}
+		}
+		mfem::real_t g = 0, gPrime = 0;
 		if ( x <= k[ 0 ].psi )
-			return view.scale*k[ 0 ].value;
+		{
+			profileContinuation( x - k[ 0 ].psi, width, g, gPrime );
+			return view.scale*( k[ 0 ].value + k[ 0 ].derivative*g );
+		}
 		if ( x >= k[ view.count - 1 ].psi )
-			return view.scale*k[ view.count - 1 ].value;
+		{
+			profileContinuation( x - k[ view.count - 1 ].psi, width, g, gPrime );
+			return view.scale*( k[ view.count - 1 ].value + k[ view.count - 1 ].derivative*g );
+		}
 
 		int const i = profileInterval( view, k, view.count, x );
 		mfem::real_t const lo = k[ i ].psi;
@@ -360,10 +441,45 @@ namespace meq
 			return mfem::real_t( 0 );
 
 		KnotView const *k = knots + view.offset;
-		// Zero outside, consistent with the constant extension above --
-		// HermiteCubicSpline::prime() makes the same choice for the same reason.
-		if ( x < k[ 0 ].psi || x > k[ view.count - 1 ].psi )
-			return mfem::real_t( 0 );
+		// The continuation's slope outside, as SplineProfile::prime().
+		mfem::real_t const width = mfem::real_t( tableContinuationWidth )
+		                           *( k[ view.count - 1 ].psi - k[ 0 ].psi );
+		if ( view.kind == static_cast<int>( ProfileKind::EndPieceSpline ) )
+		{
+			mfem::real_t second = 0, third = 0;
+			int const n = view.count;
+			if ( x < k[ 0 ].psi )
+			{
+				endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
+				mfem::real_t const d = x - k[ 0 ].psi;
+				return view.scale*( k[ 0 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third ) );
+			}
+			if ( view.limited && x > view.rightLimit )
+			{
+				// EndPieceSplineProfile::prime()'s tangent line, to the operation.
+				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+				mfem::real_t const d = view.rightLimit - k[ n - 1 ].psi;
+				mfem::real_t const slope = k[ n - 1 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third );
+				return view.scale*slope;
+			}
+			if ( x > k[ n - 1 ].psi )
+			{
+				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+				mfem::real_t const d = x - k[ n - 1 ].psi;
+				return view.scale*( k[ n - 1 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third ) );
+			}
+		}
+		mfem::real_t g = 0, gPrime = 0;
+		if ( x < k[ 0 ].psi )
+		{
+			profileContinuation( x - k[ 0 ].psi, width, g, gPrime );
+			return view.scale*( k[ 0 ].derivative*gPrime );
+		}
+		if ( x > k[ view.count - 1 ].psi )
+		{
+			profileContinuation( x - k[ view.count - 1 ].psi, width, g, gPrime );
+			return view.scale*( k[ view.count - 1 ].derivative*gPrime );
+		}
 
 		int const i = profileInterval( view, k, view.count, x );
 		mfem::real_t const lo = k[ i ].psi;
@@ -622,6 +738,15 @@ namespace meq
 	 * @return false on anything neither wrapper nor exact production class,
 	 *         exactly as makeSourceView() does, and for the same reason.
 	 */
+	/**
+	 * One profile's POD form, its knots appended to @a knots: what
+	 * makeSourceView() does for p' and gg', for any profile -- the g^2 a
+	 * delivered-flux integrand carries (M-386).
+	 * @return false for a profile with no POD form (only constants, scaled
+	 *         profiles and Hermite splines have one).
+	 */
+	bool makeProfileView( Profile const &profile, ProfileView &view, std::vector<KnotView> &knots );
+
 	bool makePlasmaSourceView( Source const &source, SourceView &view,
 	                           std::vector<KnotView> &knots );
 
@@ -655,6 +780,26 @@ namespace meq
 	                             mfem::real_t *value,
 	                             mfem::real_t *derivative,
 	                             int count );
+
+	/**
+	 * Whether this build carries MEQ's device kernels at all.
+	 *
+	 * **True when the eight `*Device.cpp` files were compiled as device
+	 * translation units, false where each is its host stub**, which refuses
+	 * before reading anything and leaves every caller on its host loop. The
+	 * eight share one guard and `CMakeLists.txt` hands them to the device
+	 * compiler together, so this one answers for all of them; it is defined
+	 * here, beside `evaluateSourceOnDevice()`, so that the answer comes from a
+	 * file that was actually compiled one way or the other rather than from a
+	 * reading of MFEM's configuration.
+	 *
+	 * **A configured `mfem::Device` does not imply it.** On a build against an
+	 * MFEM without CUDA, `mfem::Device( "debug" )` still allows `DEVICE_MASK`
+	 * and every route still refuses, so a test asserting that a kernel ran
+	 * asks this first and skips, naming why, rather than reading the stub's
+	 * refusal as a defect in the kernel.
+	 */
+	bool deviceKernelsBuilt();
 
 }
 

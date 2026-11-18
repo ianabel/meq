@@ -249,7 +249,7 @@ namespace meq
 	 *
 	 * One thread per `( row, column )` pair summing from zero in `k` order,
 	 * in the file compiled without FMA contraction, so each entry is the
-	 * host `rowDot()`'s double exactly. M-237's successor.
+	 * host `rowDot()`'s double exactly.
 	 *
 	 * @param columns device pointers, each to a column of at least the length
 	 *        every row's largest index reaches.

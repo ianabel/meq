@@ -106,7 +106,7 @@ namespace meq
 		/// `--trace-refinement-cap`; unset leaves the solver's own default.
 		std::optional<int> traceRefinementCap;
 
-		/// `--q-iteration-cap`; unset leaves meq::OuterNewtonOptions' own.
+		/// `--q-iteration-cap`; unset leaves meq::LeastSquaresOptions' own.
 		std::optional<int> qIterationCap;
 
 		/// `--gf` and `--vtk`: formats beside the .nc, either asking enough.
@@ -198,14 +198,47 @@ namespace meq
 			/**
 			 * THE _surfaces.nc OF THE SOLVED STATE, IN MEMORY: the family the
 			 * write phase extracts at [output]'s FluxSurfaceCount,
-			 * FluxAngleCount and cuts, as its file holds it -- write()'s, where
+			 * FluxAngleCount and cuts -- beside a box support, the mirror's
+			 * open field lines at its Mirror* keys, the file's group `mirror`
+			 * (PYTHON-PLAN.md, PY-5) -- as its file holds it: write()'s, where
 			 * [output] FluxSurfaces wrote one, or written now to @a file.
-			 * @throws std::logic_error before a successful solve, or beside a
-			 *         box support, whose field lines are open.
+			 * @throws std::logic_error before a successful solve.
 			 * @throws std::runtime_error where the extraction fails, as the
 			 *         write phase's warning does.
 			 */
 			std::shared_ptr<Dataset const> fluxSurfaces( std::string const &file );
+
+			/**
+			 * A BOX MIRROR'S LINES AT LABELS OF ONE'S CHOOSING, in @a label --
+			 * "Psi", "psi_n", "sqrt_psi_n", "psi", "R_midplane" or "V" -- by
+			 * the family's monotone cubic across its lines
+			 * (meq::MirrorGeometry::at()), of the family fluxSurfaces() holds,
+			 * which is called first: every per-line column under the file's
+			 * name, and the per-node columns at the family's s nodes, label
+			 * by label (labels.size() rows of s.size()).
+			 * @throws std::logic_error before a successful solve, or for a
+			 *         support that is not a box.
+			 * @throws std::domain_error for a label outside the family, or a
+			 *         label name not among the six.
+			 */
+			struct MirrorSurfaces
+			{
+				std::vector<double> s;
+				std::vector<std::pair<std::string, std::vector<double>>> lines;
+				std::vector<std::pair<std::string, std::vector<double>>> nodes;
+			};
+			MirrorSurfaces mirrorSurfacesAt( std::vector<double> const &labels,
+			                                 std::string const &label, std::string const &file );
+
+			/**
+			 * THE q-DRIVEN LOOP'S KNOTS ON THIS RUN'S MESH, `Psi_N` ascending:
+			 * where a [source] SafetyFactorFile is matched
+			 * (meq::toroidalKnotCount(), meq::toroidalKnotCut()), so that a
+			 * caller can measure a target there before it runs. After
+			 * prepare(); on an adaptive run, the first cycle's.
+			 * @throws std::logic_error before prepare().
+			 */
+			std::vector<double> safetyFactorKnots() const;
 
 			/**
 			 * THE FAMILY'S 1-D QUANTITIES AT LABELS rho = sqrt( Psi_N ) OF
@@ -216,6 +249,7 @@ namespace meq
 			 * cubic (meq::FluxSurfaceFamily::at()); rho, normalised_flux and psi
 			 * exactly. Of the family fluxSurfaces() holds, which is called
 			 * first. @throws std::domain_error for a label outside the cut.
+			 * @throws std::logic_error beside a box: mirrorSurfacesAt().
 			 */
 			std::vector<std::pair<std::string, std::vector<double>>>
 			fluxSurfacesAt( std::vector<double> const &labels, std::string const &file );

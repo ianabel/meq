@@ -45,6 +45,7 @@
 namespace meq
 {
 	class MaterialTable;
+	struct MirrorGeometry;
 	struct ElementMaterials;
 
 	/// True when MEQ was built with netcdf-cxx4. Everything in
@@ -127,7 +128,7 @@ namespace meq
 	 * those points are written per element and shared by none, so an order-0
 	 * field takes one value at all of a cell's points and nothing is averaged
 	 * across a face. DriverAcceptance reads the `.vtu` back and asserts both
-	 * halves; M-269.
+	 * halves.
 	 *
 	 * Owns its space and its fields, and must outlive any collection they are
 	 * registered on until that collection has saved.
@@ -651,6 +652,58 @@ namespace meq
 			/// and attribute, as the file holds it, recorded by the same calls
 			/// that wrote it. What a front end holding the run reads in place
 			/// of the file (PYTHON-PLAN.md, PY-4).
+			Dataset const &dataset() const;
+
+		private:
+			struct State;
+			std::unique_ptr<State> state;
+	};
+
+	/*
+	 * A BOX MIRROR'S `_surfaces.nc`: no closed family, and the open field lines
+	 * of PYTHON-PLAN.md PY-5 (meq::MirrorGeometry) in a group `mirror`. The
+	 * root carries the run's provenance (attribute()); the group, everything
+	 * about the lines, under the names meq::mirrorLineColumns() and
+	 * meq::mirrorNodeColumns() define once:
+	 *
+	 *     dimensions  line = lines, s = nodes
+	 *     double  s( s )                   arc length, -1 at the lower throat, 0 at
+ *                                      the midplane, 1 at the upper, each half
+ *                                      normalised by its own
+ *     double  <label>( line )          Psi, psi_n, sqrt_psi_n, psi, R_midplane, V
+ *     double  <quantity>( line )       V_prime, L_parallel, L_parallel_lower,
+ *                                      L_parallel_upper, R_max, R_min,
+ *                                      B_midplane, B_throat_lower,
+ *                                      B_throat_upper, mirror_ratio_lower,
+ *                                      mirror_ratio_upper, and the provenance
+ *     int     status( line )           MirrorLineStatus bits
+ *     int     modes( line )            the line's Chebyshev modes
+ *     double  R, Z, B, dR_dV( line, s )
+ *
+ * and the group's attributes psi_inner, psi_boundary, axial_edge,
+ * band_edge, status_threshold (delta) and the status bits' meaning.
+ */
+	class MirrorGeometryWriter
+	{
+		public:
+			/// @throws std::runtime_error if MEQ was built without netcdf-cxx4,
+			///         or if @a path cannot be created.
+			/// @throws std::invalid_argument for an empty family, or one whose
+			///         lines carry different node counts.
+			MirrorGeometryWriter( std::string const &path, MirrorGeometry const &family );
+			~MirrorGeometryWriter();
+
+			MirrorGeometryWriter( MirrorGeometryWriter const & ) = delete;
+			MirrorGeometryWriter &operator=( MirrorGeometryWriter const & ) = delete;
+
+			/// A global attribute, on the root, as FluxGridWriter's.
+			void attribute( std::string const &name, std::string const &value );
+			void attribute( std::string const &name, double value );
+			void attribute( std::string const &name, int value );
+
+			void close();
+
+			/// Everything written, the `mirror` group among its groups.
 			Dataset const &dataset() const;
 
 		private:

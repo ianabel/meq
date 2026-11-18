@@ -41,7 +41,9 @@ surfaces and the integrals over them.
      - ``[output] FluxSurfaces``
      - **The reduction.** The flux surfaces themselves and the flux-surface
        averages over them, against a flux label. See
-       :ref:`output-flux-surfaces`.
+       :ref:`output-flux-surfaces`. Beside a box support, a mirror's open field
+       lines between its throats instead, in the group ``mirror``; see
+       :ref:`output-mirror-lines`.
 
 .. important::
 
@@ -843,11 +845,11 @@ the same convention the gridded format uses:
        from a *prescribed* field needs a constant of integration no key
        supplies, and there the variable is **absent rather than zero** —
        because zero is a real machine. Under ``[source] SafetyFactorFile`` the
-       outer Newton solves for the coefficients of :math:`g^2` itself, so the
-       column is written and the run can be checked against the target it was
-       given. The file then also carries ``toroidal_field_driven``,
-       ``g_squared_coefficients`` and ``safety_factor_target``, so a reader can
-       tell a solved :math:`g` from a supplied one.
+       loop solves for :math:`g^2` at its knots itself, so the column is
+       written and the run can be checked against the target it was given.
+       The file then also carries ``toroidal_field_driven``,
+       ``g_squared_knots``, ``g_squared`` and ``safety_factor_target``, so a
+       reader can tell a solved :math:`g` from a supplied one.
    * - ``band(flux)``, ``worst_residual(flux)``, ``transversality(flux)``
      - Per-surface diagnostics: whether any node is band data, the worst
        :math:`|\psi_h - c|` over the surface, and how close a ray came to being
@@ -947,6 +949,91 @@ at the next, so the per-surface ``band(flux)`` flag under-reports in the middle
 of a band excursion — which is exactly where a :math:`q(\psi)` profile is being
 read. Drop nodes with ``extrapolated = 1`` before computing an error norm or
 differencing two runs; keep them for a picture.
+
+.. _output-mirror-lines:
+
+A mirror's open field lines
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A box mirror (``[source] SupportShape = "box"``) has no closed surface and no
+magnetic axis: every level of :math:`\psi` between the inner label and
+:math:`\psi_{\mathrm{bnd}}` is a field line running from one throat plane,
+:math:`z = -\text{AxialEdge}`, to the other. There ``FluxSurfaces`` writes those
+lines, on :math:`\psi_N \in [\alpha, 1 - \alpha]`, :math:`\psi_N = 0` at the
+inner label, into the group ``mirror`` of ``<stem>_surfaces.nc``; the root group
+carries the run's provenance. ``MirrorLineCount``, ``MirrorNodeCount``,
+``MirrorBandEdge`` (:math:`\alpha`) and ``MirrorStatusTolerance`` size it (see
+:doc:`configuration`), and a line that cannot be traced from throat to throat is
+refused, with the file not written, as for a closed family.
+
+Each line is parametrised by its **arc length** :math:`s \in [-1, 1]`:
+:math:`-1` at the lower throat, :math:`0` where the line crosses the midplane
+:math:`z = 0`, :math:`+1` at the upper throat, **each half normalised by its own
+arc length**, so that :math:`s = 0` is the midplane on every line, up--down
+symmetric or not. With :math:`l` the arc length from the lower throat and
+:math:`L_-`, :math:`L_+` the halves' lengths (``L_parallel_lower``,
+``L_parallel_upper``), :math:`s = l/L_- - 1` below the midplane and
+:math:`(l - L_-)/L_+` above it. The nodes ``s`` are Chebyshev–Gauss–Lobatto
+points on each half, :math:`[-1, 0]` and :math:`[0, 1]`, sharing :math:`s = 0`,
+so their count is odd:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 38 62
+
+   * - Variable
+     - What it is
+   * - ``Psi``, ``psi_n``, ``sqrt_psi_n``, ``psi``, ``R_midplane``, ``V`` (``line``)
+     - The six labels: the profile abscissae of :doc:`profiles`, and the
+       volume. ``R_midplane`` is where the line crosses :math:`z = 0`.
+   * - ``R``, ``Z``, ``B``, ``dR_dV`` (``line, s``)
+     - The line, :math:`|B|` on it, and :math:`\partial R/\partial V` at fixed
+       :math:`s`: the line's normal displacement per unit volume and the slide
+       along it that keeps both throats on their planes, the node
+       :math:`s = 0` on the midplane, and each half's normalised arc length
+       where it was.
+   * - ``V(line)``, ``V_prime(line)``
+     - The volume between the inner label's line and this one, inside the
+       throats: :math:`\pi \int R^2 \, \mathrm{d}Z` along each, since the
+       throat planes add nothing. :math:`V' = \mathrm{d}V/\mathrm{d}\psi`,
+       which with :math:`g = 0` is :math:`2\pi\int \mathrm{d}l/B`, signed so
+       that :math:`V` grows towards :math:`\psi_{\mathrm{bnd}}`.
+   * - ``L_parallel``, ``L_parallel_lower``, ``L_parallel_upper``, ``R_max``,
+       ``R_min`` (``line``)
+     - The arc length between the throats, and each half's,
+       :math:`\mathrm{d}l/\mathrm{d}s` on that half; the extremes of
+       :math:`R` along the line.
+   * - ``B_midplane``, ``B_throat_lower``, ``B_throat_upper``,
+       ``mirror_ratio_lower``, ``mirror_ratio_upper`` (``line``)
+     - :math:`B` at the midplane and at each throat, and the mirror ratio, the
+       throat's :math:`B` over the midplane's, at each end.
+   * - ``status(line)``, ``status_tolerance(line)``
+     - Bit 1: :math:`B_{\min}/B_{\text{midplane}} < 1 - \delta_l`, :math:`B`'s
+       minimum along the line below its value at the midplane, as in a
+       diamagnetic well. Bit 2: on a half of the line,
+       :math:`B_{\text{throat}}/B_{\max} < 1 - \delta_l`, the throat lying
+       beyond the coils' peak. :math:`\delta_l`, ``status_tolerance``, is
+       ``MirrorStatusTolerance`` (:math:`\delta`, the group's attribute
+       ``status_threshold``, by default :math:`10^{-3}`) or the worst residual
+       of the line's Chebyshev fit of :math:`B` relative to ``B_midplane``,
+       whichever is larger, so that no bit is claimed below the fit's
+       resolution; the extremes are read off that fit. With neither bit set,
+       each ratio is :math:`B_{\max}/B_{\min}` on its half to within
+       :math:`\delta_l`. A threshold rather than the fit's residual alone,
+       because a throat at a coil's centre plane has :math:`B`'s peak just
+       inside it, a few :math:`10^{-4}` above the throat's value: a tolerance
+       that falls with the mesh would turn the bit on as the mesh refines.
+   * - ``modes``, ``fit_distance``, ``worst_residual``, ``field_fit_residual``
+     - Provenance: each line's Chebyshev modes and its fit's worst distance from
+       the traced points, the trace's worst :math:`|\psi_h - c|`, and the worst
+       residual of the fit of :math:`B`.
+
+:math:`B` is the poloidal field, read with the sampling ``eq.at()`` uses, and
+it is the whole field only at :math:`g = 0`: a box run with a toroidal field is
+refused. From Python, ``eq.surfaces()`` is the file in memory, its group
+included, and ``eq.surfaces(x, label=...)`` the family at labels of the
+caller's in any of the six, by its monotone cubic across lines; a label
+outside :math:`[\alpha, 1 - \alpha]` is refused, not extrapolated.
 
 Looking at one
 ~~~~~~~~~~~~~~

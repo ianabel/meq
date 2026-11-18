@@ -239,7 +239,7 @@ namespace meq
 		/*
 		 * ONE THREAD PER ELEMENT. This is the parallelism and it is the whole
 		 * reason the ring walk goes away: a host sweep is 40x a seeded search
-		 * ([M-100](../MEASUREMENTS.md)) and on a card 4,848 Newtons and 19
+		 * and on a card 4,848 Newtons and 19
 		 * Newtons are one launch, so the device can afford the answer the
 		 * host has to approximate.
 		 *

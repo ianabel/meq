@@ -885,6 +885,62 @@ BOOST_AUTO_TEST_CASE( tau_follows_reaction_is_off_unless_given_and_refused_where
 		[]( ConfigError const & e ) { return e.getKey() == "discretisation.TauFollowsReaction"; } );
 }
 
+/// [discretisation.cut]: the exact cut rule's orders, depth and tolerance
+/// (meq::CutPlasmaEdge). Absent is derived, so every file written before the
+/// table means what it meant; each key is read as given, at a value other
+/// than its derived one, so a key nothing reads fails; a value outside the
+/// key's own range is refused by name, and so is an unknown key.
+BOOST_AUTO_TEST_CASE( the_cut_rules_parameters_are_derived_unless_given )
+{
+	auto withCut = []( std::string const & lines )
+	{
+		return
+			"[mesh]\n"
+			"RMin = 0.2\n"
+			"RMax = 1.8\n"
+			"ZMin = -1.6\n"
+			"ZMax = 1.6\n"
+			"\n"
+			"[discretisation]\n"
+			"PolynomialDegree = 2\n"
+			"\n"
+			"[discretisation.cut]\n"
+			+ lines + "\n"
+			"[source]\nType = \"mhd\"\nPPrimeFile = \"profiles/pprime.dat\"\n"
+			"GGPrimeFile = \"profiles/ggprime.dat\"\n";
+	};
+
+	meq::DiscretisationConfig const absent = parse( minimal() ).getDiscretisation();
+	BOOST_TEST( !absent.cutInterfaceOrder.has_value() );
+	BOOST_TEST( !absent.cutVolumeDegree.has_value() );
+	BOOST_TEST( !absent.cutMaximumDepth.has_value() );
+	BOOST_TEST( !absent.cutInterfaceTolerance.has_value() );
+	BOOST_TEST( !parse( withCut( "" ) ).getDiscretisation().cutInterfaceOrder.has_value() );
+
+	meq::DiscretisationConfig const given = parse( withCut( "InterfaceOrder = 5\nVolumeDegree = 3\nMaximumDepth = 7\n"
+	                                                   "InterfaceTolerance = 1e-9\n" ) ).getDiscretisation();
+	BOOST_TEST( given.cutInterfaceOrder.value_or( 0 ) == 5 );
+	BOOST_TEST( given.cutVolumeDegree.value_or( -1 ) == 3 );
+	BOOST_TEST( given.cutMaximumDepth.value_or( -1 ) == 7 );
+	BOOST_TEST( given.cutInterfaceTolerance.value_or( 0.0 ) == 1e-9 );
+	BOOST_TEST( std::isinf( parse( withCut( "InterfaceTolerance = inf\n" ) )
+	                        .getDiscretisation().cutInterfaceTolerance.value_or( 0.0 ) ) );
+	BOOST_TEST( parse( withCut( "VolumeDegree = 0\nMaximumDepth = 0\n" ) )
+	            .getDiscretisation().cutMaximumDepth.value_or( -1 ) == 0 );
+
+	struct Bad { char const *line; char const *key; };
+	for ( Bad const bad : { Bad{ "InterfaceOrder = 0\n", "discretisation.cut.InterfaceOrder" },
+	                        Bad{ "InterfaceOrder = 2.5\n", "discretisation.cut.InterfaceOrder" },
+	                        Bad{ "VolumeDegree = -1\n", "discretisation.cut.VolumeDegree" },
+	                        Bad{ "MaximumDepth = -3\n", "discretisation.cut.MaximumDepth" },
+	                        Bad{ "InterfaceTolerance = 0\n", "discretisation.cut.InterfaceTolerance" },
+	                        Bad{ "InterfaceTolerance = -1e-12\n", "discretisation.cut.InterfaceTolerance" },
+	                        Bad{ "InterfaceTolerance = nan\n", "discretisation.cut.InterfaceTolerance" } } )
+		BOOST_CHECK_EXCEPTION( parse( withCut( bad.line ) ), ConfigError,
+			[ &bad ]( ConfigError const & e ) { return e.getKey() == bad.key; } );
+	BOOST_CHECK_THROW( parse( withCut( "GaussPoints = 8\n" ) ), ConfigError );
+}
+
 BOOST_AUTO_TEST_CASE( out_of_range_scalars_are_rejected )
 {
 	std::string const zeroTau =
@@ -1256,7 +1312,7 @@ BOOST_AUTO_TEST_CASE( a_file_resolves_the_paths_it_reads_against_its_own_directo
 			"PPrimeFile = \"pprime.dat\"\n"
 			"Normalised = true\nPsiAxis = 0.3\n"
 			"SafetyFactorFile = \"q.dat\"\n"
-			"ToroidalFieldGuess = 2.2\n" ) ) );
+			"R0B0 = 2.2\n" ) ) );
 		BOOST_TEST( config.getSource().getMHD().safetyFactorFile == here.resolved( "q.dat" ) );
 	}
 
@@ -2852,6 +2908,34 @@ BOOST_AUTO_TEST_CASE( the_flux_surface_output_is_off_by_default_and_its_cut_is_v
 	         "output.FluxOuterCut" );
 }
 
+/// [output] MirrorLineCount, MirrorNodeCount, MirrorBandEdge and
+/// MirrorStatusTolerance: a mirror's open field lines (PYTHON-PLAN.md, PY-5).
+/// Their defaults derive (0), are MaNTA's band (0.05) or the user's delta
+/// (1e-3); each is validated whether or not the file is written, and each is
+/// refused off a box.
+BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
+{
+	auto const refuses = []( std::string const & text, std::string const & key )
+	{
+		BOOST_CHECK_EXCEPTION( parse( text ), ConfigError,
+			[&]( ConfigError const & e ) { return e.getKey() == key; } );
+	};
+
+	Configuration const plain = parse( minimal() );
+	BOOST_TEST( plain.getOutput().mirrorLineCount == 0 );
+	BOOST_TEST( plain.getOutput().mirrorNodeCount == 0 );
+	BOOST_TEST( plain.getOutput().mirrorBandEdge == 0.05 );
+	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == 1.0e-3 );
+	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == meq::mirrorStatusThresholdDefault );
+
+	for ( char const * key : { "MirrorLineCount = 7", "MirrorNodeCount = 9",
+	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4" } )
+	{
+		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
+		refuses( minimal() + "\n[output]\n" + key + "\n", "output." + name );
+	}
+}
+
 /*
  * [ source ] SafetyFactorFile: DRIVING BY q RATHER THAN BY g g'.
  *
@@ -2880,13 +2964,12 @@ BOOST_AUTO_TEST_CASE( the_safety_factor_target_replaces_the_toroidal_field_table
 	std::string const driven =
 		"Normalised = true\nPsiAxis = 0.3\n"
 		"SafetyFactorFile = \"" + exampleData( "q-driven-q.dat" ) + "\"\n"
-		"ToroidalFieldGuess = 2.2\n";
+		"ToroidalFieldGuess = 2.2\nToroidalFlux = 0.5\n";
 
 	Configuration const good = parse( mhd( driven ) );
 	BOOST_TEST( good.getSource().getMHD().safetyFactorFile
 	            == exampleData( "q-driven-q.dat" ) );
 	BOOST_TEST( good.getSource().getMHD().toroidalFieldGuess == 2.2 );
-	BOOST_TEST( good.getSource().getMHD().safetyFactorDegree == 2u );
 	BOOST_TEST( good.getSource().getMHD().ggPrimeFile.empty(),
 		"a q-driven run has no gg' table, and leaving one here would let the "
 		"factory read a profile the loop is about to replace" );
@@ -2917,25 +3000,150 @@ BOOST_AUTO_TEST_CASE( the_safety_factor_target_replaces_the_toroidal_field_table
 	// a user has and inventing one here would start the loop somewhere nobody
 	// chose.
 	refuses( mhd( "Normalised = true\nPsiAxis = 0.3\n"
-	              "SafetyFactorFile = \"" + exampleData( "q-driven-q.dat" ) + "\"\n" ),
+	              "SafetyFactorFile = \"" + exampleData( "q-driven-q.dat" ) + "\"\n"
+	              "ToroidalFlux = 0.5\n" ),
 	         "source.ToroidalFieldGuess" );
 	// A duplicate key would be refused by the TOML parser rather than by MEQ,
 	// so the negative case is built WITHOUT the good guess rather than beside it.
 	refuses( mhd( "Normalised = true\nPsiAxis = 0.3\n"
 	              "SafetyFactorFile = \"" + exampleData( "q-driven-q.dat" ) + "\"\n"
-	              "ToroidalFieldGuess = -1.0\n" ),
+	              "ToroidalFieldGuess = -1.0\nPlasmaCurrent = 1.0e5\n" ),
 	         "source.ToroidalFieldGuess" );
 
-	// DEGREE ZERO IS A CONSTANT g^2, so gg' is identically zero and no
-	// coefficient the loop moves can change the equilibrium. A degree the
-	// surface family cannot determine is refused at the other end.
-	refuses( mhd( driven + "SafetyFactorDegree = 0\n" ),
+	// SafetyFactorDegree IS REFUSED BY NAME, at every value and on a prescribed
+	// run too: g^2 is carried at knots that follow the mesh, and a degree would
+	// pose the fixed-fit problem that does not converge with it (M-361).
+	for ( char const *value : { "0", "2", "3" } )
+		refuses( mhd( driven + "SafetyFactorDegree = " + value + "\n" ),
+		         "source.SafetyFactorDegree" );
+	refuses( mhd( "GGPrimeFile = \"" + exampleData( "fb-ggprime.dat" ) + "\"\nSafetyFactorDegree = 2\n" ),
 	         "source.SafetyFactorDegree" );
-	refuses( mhd( driven + "SafetyFactorDegree = 9\n" ),
-	         "source.SafetyFactorDegree" );
+}
 
-	Configuration const cubic = parse( mhd( driven + "SafetyFactorDegree = 3\n" ) );
-	BOOST_TEST( cubic.getSource().getMHD().safetyFactorDegree == 3u );
+/*
+ * THE SCALE PIN: EXACTLY ONE OF R0B0, ToroidalFlux AND PlasmaCurrent BESIDE
+ * SafetyFactorFile.
+ *
+ * Equilibria sharing p( Psi_N ) and q( Psi_N ) form a one-parameter family, so
+ * a q-driven run with none of the three is ill-posed -- its answer is whatever
+ * g^2's degree selects (MEASUREMENTS.md M-353) -- and one with two is
+ * over-determined. Both are refused, and the refusal names the keys: the
+ * message is what tells a user what the run is missing.
+ */
+BOOST_AUTO_TEST_CASE( a_q_driven_run_names_exactly_one_scale_pin )
+{
+	auto const message = []( std::string const & text ) -> std::pair<std::string, std::string>
+	{
+		try
+		{
+			parse( text );
+		}
+		catch ( ConfigError const & e )
+		{
+			return { e.getKey(), e.what() };
+		}
+		return { "", "" };
+	};
+
+	auto const mhd = []( std::string const & extra )
+	{
+		return withSource(
+			"[source]\n"
+			"Type = \"mhd\"\n"
+			"PPrimeFile = \"" + exampleData( "fb-pprime.dat" ) + "\"\n"
+			"Normalised = true\nPsiAxis = 0.3\n" + extra );
+	};
+	std::string const target =
+		"SafetyFactorFile = \"" + exampleData( "q-driven-q.dat" ) + "\"\n";
+	std::string const guess = "ToroidalFieldGuess = 2.2\n";
+	std::string const edge = "R0B0 = 2.2\n";
+	std::string const flux = "ToroidalFlux = 0.25\n";
+	std::string const current = "PlasmaCurrent = 3.0e5\n";
+
+	// EACH ALONE IS ACCEPTED, and read.
+	{
+		meq::MHDParameters const p = parse( mhd( target + edge ) ).getSource().getMHD();
+		BOOST_TEST( p.edgeToroidalField == 2.2 );
+		BOOST_TEST( p.toroidalFlux == 0.0 );
+		BOOST_TEST( p.plasmaCurrent == 0.0 );
+	}
+	{
+		meq::MHDParameters const p = parse( mhd( target + guess + flux ) ).getSource().getMHD();
+		BOOST_TEST( p.toroidalFlux == 0.25 );
+		BOOST_TEST( p.edgeToroidalField == 0.0 );
+		BOOST_TEST( p.toroidalFieldGuess == 2.2 );
+	}
+	{
+		meq::MHDParameters const p = parse( mhd( target + guess + current ) ).getSource().getMHD();
+		BOOST_TEST( p.plasmaCurrent == 3.0e5 );
+		BOOST_TEST( p.edgeToroidalField == 0.0 );
+	}
+
+	// NONE IS REFUSED, naming all three.
+	{
+		auto const [ key, what ] = message( mhd( target + guess ) );
+		BOOST_TEST( key == "source.SafetyFactorFile" );
+		for ( char const * name : { "R0B0", "ToroidalFlux", "PlasmaCurrent" } )
+			BOOST_TEST( what.find( name ) != std::string::npos,
+			            "the refusal of an unpinned q-driven run does not name " << name
+			            << ": " << what );
+	}
+
+	// TWO, AND THREE, ARE REFUSED, naming the keys given.
+	for ( std::string const & pair : { edge + flux, edge + current, guess + flux + current } )
+	{
+		auto const [ key, what ] = message( mhd( target + pair ) );
+		BOOST_TEST( !key.empty(), "two pins parsed: " << pair );
+		BOOST_TEST( what.find( "exactly one" ) != std::string::npos, what );
+	}
+	{
+		auto const [ key, what ] = message( mhd( target + edge + flux + current ) );
+		BOOST_TEST( key == "source.ToroidalFlux" );
+		for ( char const * name : { "R0B0", "ToroidalFlux", "PlasmaCurrent" } )
+			BOOST_TEST( what.find( name ) != std::string::npos, what );
+	}
+
+	// R0B0 IS THE VALUE THE LOOP OPENS AT, so a guess beside it is refused.
+	BOOST_TEST( message( mhd( target + edge + guess ) ).first == "source.ToroidalFieldGuess" );
+	// AND THE OTHER TWO STILL NEED ONE.
+	BOOST_TEST( message( mhd( target + flux ) ).first == "source.ToroidalFieldGuess" );
+	BOOST_TEST( message( mhd( target + current ) ).first == "source.ToroidalFieldGuess" );
+
+	// THE VALUES.
+	BOOST_TEST( message( mhd( target + "R0B0 = -2.2\n" ) ).first == "source.R0B0" );
+	BOOST_TEST( message( mhd( target + "R0B0 = 0.0\n" ) ).first == "source.R0B0" );
+	BOOST_TEST( message( mhd( target + guess + "ToroidalFlux = 0.0\n" ) ).first
+	            == "source.ToroidalFlux" );
+	// A signed flux is accepted: its sign is the field's.
+	BOOST_TEST( parse( mhd( target + guess + "ToroidalFlux = -0.25\n" ) )
+	                .getSource().getMHD().toroidalFlux == -0.25 );
+
+	// THE FLUX PIN BESIDE A FREE EDGE IS REFUSED -- the delivered flux jumps as
+	// the edge psi_bnd moves crosses the quadrature points -- and the other two
+	// pins are not.
+	{
+		std::string const limiter = "\n[boundary]\nType = \"zero\"\n[boundary.limiter]\nR = 1.0\nZ = 0.0\n";
+		std::string const xpoint = "\n[boundary]\nType = \"zero\"\n[boundary.xpoint]\nR = 1.0\nZ = -1.0\n";
+		BOOST_TEST( message( mhd( target + guess + flux ) + limiter ).first == "boundary.limiter" );
+		BOOST_TEST( message( mhd( target + guess + flux ) + xpoint ).first == "boundary.xpoint" );
+		BOOST_TEST( message( mhd( target + guess + flux ) + limiter ).second.find( "ToroidalFlux" )
+		            != std::string::npos );
+		BOOST_TEST( message( mhd( target + edge ) + limiter ).first == "" );
+		BOOST_TEST( message( mhd( target + guess + current ) + xpoint ).first == "" );
+	}
+
+	// BESIDE A PRESCRIBED FIELD, R0B0 AND ToroidalFlux MEAN NOTHING YET and are
+	// refused; PlasmaCurrent keeps its own meaning there, the profile scale.
+	std::string const prescribed = "GGPrimeFile = \"" + exampleData( "fb-ggprime.dat" ) + "\"\n";
+	BOOST_TEST( message( mhd( prescribed + edge ) ).first == "source.R0B0" );
+	BOOST_TEST( message( mhd( prescribed + flux ) ).first == "source.ToroidalFlux" );
+	BOOST_TEST( parse( mhd( prescribed + current ) ).getSource().plasmaCurrent() == 3.0e5 );
+
+	// AND ON EVERY OTHER SOURCE TYPE THEY ARE NOT KEYS AT ALL.
+	std::string const rotating =
+		"[source]\nType = \"rotating\"\nOmegaFile = \"omega.dat\"\nGGPrimeFile = \"g.dat\"\n";
+	BOOST_TEST( message( withSource( rotating + edge ) ).first == "source.R0B0" );
+	BOOST_TEST( message( withSource( rotating + flux ) ).first == "source.ToroidalFlux" );
 }
 
 /*
@@ -4371,7 +4579,7 @@ BOOST_AUTO_TEST_CASE( the_mirror_keys_are_refused_on_every_source_that_could_car
 	{
 		std::string const text = withSource(
 			"[source]\nType = \"mhd\"\nPPrimeFile = \"p.dat\"\n"
-			"SafetyFactorFile = \"q.dat\"\nToroidalFieldGuess = 1.0\n"
+			"SafetyFactorFile = \"q.dat\"\nR0B0 = 1.0\n"
 			+ boxScalars + electrodeTable + limiterTable );
 		BOOST_TEST( refusedKey( text ) == "source.SafetyFactorFile" );
 	}
@@ -4432,8 +4640,9 @@ BOOST_AUTO_TEST_CASE( the_mirrors_labels_compose_with_the_boundary_blocks )
 }
 
 /// WHAT THE BOX HAS NO STATE FOR: the support loop judges a sweep settled by
-/// the connectivity fill's component, which the box switches off; the flux
-/// surface file traces closed surfaces about an axis; the X-point border's
+/// the connectivity fill's component, which the box switches off; the closed
+/// family's four sizes have no closed surface to size -- FluxSurfaces itself
+/// is the mirror's open lines (PY-5), sized by its own keys; the X-point border's
 /// own controls have no X-point. And PicardSweeps, refused beside any
 /// [source.axis] for a measured reason -- asserted on a tokamak's prescribed
 /// axis too, below, so the refusal is not read as the box's.
@@ -4449,7 +4658,25 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		{ "PlasmaSupportSweeps", "\n[solver]\nPlasmaSupportSweeps = 1\n", "solver.PlasmaSupportSweeps" },
 		{ "PicardSweeps", "\n[solver]\nPicardSweeps = 2\n", "solver.PicardSweeps" },
 		{ "PlasmaSupportSweeps = 0", "\n[solver]\nPlasmaSupportSweeps = 0\n", "" },
-		{ "FluxSurfaces", "\n[output]\nFluxSurfaces = true\n", "output.FluxSurfaces" },
+		{ "FluxSurfaces", "\n[output]\nFluxSurfaces = true\n", "" },
+		{ "FluxSurfaceCount", "\n[output]\nFluxSurfaceCount = 8\n", "output.FluxSurfaceCount" },
+		{ "FluxAngleCount", "\n[output]\nFluxAngleCount = 8\n", "output.FluxAngleCount" },
+		{ "FluxInnerCut", "\n[output]\nFluxInnerCut = 0.1\n", "output.FluxInnerCut" },
+		{ "FluxOuterCut", "\n[output]\nFluxOuterCut = 0.9\n", "output.FluxOuterCut" },
+		{ "the mirror's four", "\n[output]\nFluxSurfaces = true\nMirrorLineCount = 7\n"
+		  "MirrorNodeCount = 9\nMirrorBandEdge = 0.1\nMirrorStatusTolerance = 1.0e-4\n", "" },
+		{ "MirrorLineCount = 1", "\n[output]\nMirrorLineCount = 1\n", "output.MirrorLineCount" },
+		{ "MirrorNodeCount = -1", "\n[output]\nMirrorNodeCount = -1\n", "output.MirrorNodeCount" },
+		{ "MirrorNodeCount = 1", "\n[output]\nMirrorNodeCount = 1\n", "output.MirrorNodeCount" },
+		{ "MirrorNodeCount = 8", "\n[output]\nMirrorNodeCount = 8\n", "output.MirrorNodeCount" },
+		{ "MirrorNodeCount = 3", "\n[output]\nMirrorNodeCount = 3\n", "" },
+		{ "MirrorBandEdge = 0.5", "\n[output]\nMirrorBandEdge = 0.5\n", "output.MirrorBandEdge" },
+		{ "MirrorBandEdge = 0", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
+		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",
+		  "output.MirrorStatusTolerance" },
+		{ "MirrorStatusTolerance = 1", "\n[output]\nMirrorStatusTolerance = 1.0\n",
+		  "output.MirrorStatusTolerance" },
+		{ "MirrorStatusTolerance = 0", "\n[output]\nMirrorStatusTolerance = 0.0\n", "" },
 		{ "UpDownSymmetry", "\n[solver]\nUpDownSymmetry = true\n", "solver.UpDownSymmetry" },
 		{ "TopologyRetry", "\n[solver]\nTopologyRetry = 1\n", "solver.TopologyRetry" },
 		{ "BorderRegularisation", "\n[solver]\nBorderRegularisation = 1.0e-3\n",

@@ -150,7 +150,7 @@ def flatten(machine, half=DEFAULT_HALF):
 			# what this line did: TCV's OH1, the one solenoid inside a circuit
 			# in these machines, read 4.86e+06 A for a correct 2.2e+04, 220x,
 			# in the .npz conductor table, examples/machine-d-tcv.toml and its
-			# guess. MEASUREMENTS.md M-246.
+			# guess.
 			rs = float(item.Rs)
 			width = min(SOLENOID_HALF_WIDTH, 0.25*rs)
 			current = float(item.current) if scale is None else scale

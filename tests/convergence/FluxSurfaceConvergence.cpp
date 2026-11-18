@@ -1245,7 +1245,9 @@ BOOST_AUTO_TEST_CASE( theRepresentationErrorDoesNotKnowAboutTheMesh )
 		SolvedEquilibrium solved( eq, box, order, meshes[ i ] );
 		meq::CriticalPoint const axis = solved.axis();
 
-		meq::ContourTracer tracer( solved.theSolver() );
+		// psi* and q* BY NAME: what this case measures is that pair's, and the
+		// default pair, psi~ and q~, is continuous where psi* jumps (M-367).
+		meq::ContourTracer tracer( solved.theSolver(), meq::Potential::PostProcessed );
 		useFixedStep( tracer, deltaS );
 		meq::Contour const contour = tracer.traceFromAxis( set.levels[ 0 ], axis );
 
@@ -1557,7 +1559,16 @@ BOOST_AUTO_TEST_CASE( thePointErrorDoesNotAccumulateOverManyCircuits )
 	// differently and the tangential gap it leaves is four times smaller, which
 	// moves the bound above with it. Comparing against it would be comparing two
 	// different final steps rather than two different path lengths.
-	BOOST_TEST( normals.back() < 2.0*normals[ 1 ] + 1.0e-14,
+	//
+	// IN SINGLE BOTH ARE 1-8 eps OF THE RADIUS, so the comparison is floored
+	// at 20 eps of R = 1.05 (user-approved). With MFEM's local refinement on,
+	// one take read 1.15e-07 then 9.96e-07 -- two roots of psi_h each placed
+	// to eps, not a drift. In double 20 eps is 4.7e-15, under the 1e-14
+	// already added, so std::max never selects it there. M-390.
+	BOOST_TEST( normals.back()
+	                < std::max( 2.0*normals[ 1 ] + 1.0e-14,
+	                            20.0*1.05*static_cast<double>(
+	                                std::numeric_limits<mfem::real_t>::epsilon() ) ),
 	            "the NORMAL closure error went from " << normals[ 1 ]
 	            << " over " << circuits[ 1 ] << " circuits to " << normals.back()
 	            << " over " << circuits.back() << ". Doubling the path length "
@@ -1611,7 +1622,9 @@ BOOST_AUTO_TEST_CASE( theFaceJumpIsTheDiscretisationAndConvergesAtItsOrder )
 			SolvedEquilibrium solved( eq, box, orders[ o ], meshes[ m ] );
 			meq::CriticalPoint const axis = solved.axis();
 
-			meq::ContourTracer tracer( solved.theSolver() );
+			// psi* and q* BY NAME: what this case measures is that pair's, and the
+			// default pair, psi~ and q~, is continuous where psi* jumps (M-367).
+			meq::ContourTracer tracer( solved.theSolver(), meq::Potential::PostProcessed );
 			useFixedStep( tracer, 0.004 );
 			meq::Contour const contour = tracer.traceFromAxis( set.levels[ 0 ], axis );
 

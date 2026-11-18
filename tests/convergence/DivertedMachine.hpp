@@ -34,6 +34,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mfem.hpp"
@@ -76,6 +77,39 @@ namespace meqtest
 	{
 		return meq::circleLevelSet( 0.0, centreZ, radius );
 	}
+
+	/**
+	 * A PEDESTAL ON A PROFILE: @a base plus a constant, so a profile that
+	 * vanishes at the edge, F ~ Psi^j with j >= 1, takes the value @a offset
+	 * there instead -- j = 0, the source jumping across the plasma edge.
+	 * @a owner keeps the source that holds @a base alive.
+	 */
+	class PedestalProfile : public meq::Profile
+	{
+		public:
+			PedestalProfile( std::shared_ptr< meq::NormalisedSource const > ownerIn, meq::Profile const &baseIn,
+			                 double offsetIn )
+				: owner( std::move( ownerIn ) ), base( baseIn ), offset( offsetIn )
+			{
+			}
+			double operator()( double psi ) const override
+			{
+				return base( psi ) + offset;
+			}
+			double prime( double psi ) const override
+			{
+				return base.prime( psi );
+			}
+			double doublePrime( double psi ) const override
+			{
+				return base.doublePrime( psi );
+			}
+
+		private:
+			std::shared_ptr< meq::NormalisedSource const > owner;
+			meq::Profile const &base;
+			double offset;
+	};
 
 	/// Everything one solve needs, kept alive together. The solver aliases the
 	/// submesh, the path and the source; the submesh aliases the background.
@@ -202,7 +236,11 @@ namespace meqtest
 		return m;
 	}
 
-	inline void completeMachine( Machine &m )
+	/// @param pedestal zero for the machine's own profiles, which vanish at
+	///        the edge (j >= 1); otherwise each of p' and g g' is raised by
+	///        that fraction of its own value at Psi = 1/2, so the source does
+	///        not vanish at the edge: the machine at j = 0.
+	inline void completeMachine( Machine &m, double pedestal = 0.0 )
 	{
 		meq::SourceConfig const &sourceConfig = m.config->getSource();
 
@@ -215,6 +253,18 @@ namespace meqtest
 		                            sourceConfig.permeability(), machineFile );
 
 		m.plasma = meq::makeNormalisedSource( sourceConfig, machineFile );
+		if ( pedestal != 0.0 )
+		{
+			auto const *tables = dynamic_cast< meq::NormalisedMHDSource const * >( m.plasma.get() );
+			BOOST_TEST_REQUIRE( tables != nullptr, "the machine's source is not an MHD source" );
+			std::shared_ptr< meq::NormalisedSource const > const owner = m.plasma;
+			auto pPrime = std::make_shared< PedestalProfile const >( owner, tables->pPrime(),
+			                                                         pedestal*tables->pPrime()( 0.5 ) );
+			auto ggPrime = std::make_shared< PedestalProfile const >( owner, tables->ggPrime(),
+			                                                          pedestal*tables->ggPrime()( 0.5 ) );
+			m.plasma = std::make_shared< meq::NormalisedMHDSource >( pPrime, ggPrime, sourceConfig.psiAxisGuess(),
+			                                                        tables->mu0() );
+		}
 		m.source = std::make_shared<meq::CoilAugmentedNormalisedSource>(
 			m.plasma, m.coils );
 

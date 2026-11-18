@@ -27,7 +27,10 @@ fails leaves it holding the last good state. A configuration with
 The solved state reads back under the .nc's names, without a file:
 `eq.attributes()`, `eq.grid()` (the ( Z, R ) lattice), `eq.dataset()` (the
 whole .nc), `eq.at(R, Z)` (psi and B at points, the grid's own sampling) and
-`eq.surfaces()` or `eq.surfaces(rho)` (the _surfaces.nc, closed surfaces only).
+`eq.surfaces()` or `eq.surfaces(rho)` (the _surfaces.nc: closed surfaces
+against rho = sqrt(psi_n), or a box mirror's open field lines in its group
+'mirror', served on `label=` any of 'Psi', 'psi_n', 'sqrt_psi_n', 'psi',
+'R_midplane' and 'V').
 
 A configuration with [mesh.generate] needs its mesh made first, by `meq-run`
 or by the command `meq --mesh-command` prints, and then `mesh_ready=True`, as

@@ -111,6 +111,18 @@ namespace meq
 			/// slows) the convergence to it. Must be the exact derivative of f().
 			virtual double dFdPsi( double radius, double z, double psi ) const = 0;
 
+			/**
+			 * Widens @a out by how far reading every profile F reads, for psi
+			 * over [ psiLow, psiHigh ] at the labels as they stand, goes past
+			 * the profiles' tables -- in each table's own argument. What
+			 * GradShafranovSolver::sourceTableReach() asks after a solve.
+			 * The default reads no table.
+			 */
+			virtual void tableReach( double psiLow, double psiHigh, TableReach &out ) const
+			{
+				(void)psiLow; (void)psiHigh; (void)out;
+			}
+
 		protected:
 			Source() = default;
 			Source( Source const & ) = default;
@@ -174,6 +186,7 @@ namespace meq
 			/// mu0 R^2 p''( psi ) + ( g g' )'( psi ), i.e. mu0 R^2 times the
 			/// pressure profile's prime() plus the g g' profile's prime().
 			double dFdPsi( double radius, double z, double psi ) const override;
+			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
 			/// The dp/dpsi profile.
 			Profile const & pPrime() const;
@@ -207,8 +220,9 @@ namespace meq
 	 *   - A mirror has no axis. Its plasma is an ANNULUS between two prescribed
 	 *     flux surfaces, `psi_ax` the inner label and `psi_bnd` the outer, so
 	 *     `Psi > 0` alone admits everything inside the inner surface down to
-	 *     `R = 0` -- and the profiles CLAMP, so the source there sits at its
-	 *     inner-edge value rather than vanishing. And flux is not a function of
+	 *     `R = 0` -- and the profiles EXTEND (meq::SplineProfile's
+	 *     continuation, flat within a tenth of the span), so the source there
+	 *     sits near its inner-edge value rather than vanishing. And flux is not a function of
 	 *     `z` along a tube: beyond the throat the same `Psi` recurs in the
 	 *     expander, where the centrifugal potential no longer confines and the
 	 *     density is, within this model, zero. M-168 measured geq's flux-only
@@ -364,14 +378,17 @@ namespace meq
 			 * ON there. A diverted run would converge and would describe a
 			 * machine with a second current channel under the divertor.
 			 *
-			 * **A PRECONDITION, MEASURED RATHER THAN ASSUMED.** The profiles
-			 * must vanish at the plasma edge -- `p'( 0 ) = 0` -- or Newton does
-			 * not converge at all. With `p'( 0 ) != 0` the source JUMPS across
-			 * the edge, so the assembled residual is discontinuous in the
-			 * unknowns and there is no Jacobian to iterate with: measured, it
-			 * fails at every degree and every mesh, from the exact solution, and
-			 * under PicardThenNewton. See CLAUDE_FB.md's *At j = 0 the question
-			 * does not arise*.
+			 * **A PRECONDITION ON THE FIXED RULE, MEASURED RATHER THAN
+			 * ASSUMED.** The profiles must vanish at the plasma edge --
+			 * `p'( 0 ) = 0` -- or Newton does not converge at all. With
+			 * `p'( 0 ) != 0` the source JUMPS across the edge, so the assembled
+			 * residual is discontinuous in the unknowns and there is no Jacobian
+			 * to iterate with: measured, it fails at every degree and every
+			 * mesh, from the exact solution, and under PicardThenNewton. The
+			 * exact cut rule (GradShafranovSolver::setCutPlasmaEdge(), library
+			 * only until EDGE-NEWTON-PLAN.md CE-5) integrates the jump and
+			 * carries its derivative, and solves it. See CLAUDE_FB.md's *At
+			 * j = 0 the question does not arise*.
 			 */
 			/// **VIRTUAL, AND THAT IS NOT DECORATION.** A source that WRAPS
 			/// another -- meq::CoilAugmentedNormalisedSource is the one in
@@ -623,6 +640,83 @@ namespace meq
 				(void)radius; (void)z;
 				return 0.0;
 			}
+
+			/**
+			 * WHETHER fInsidePlasma(), dFdPsiInsidePlasma() AND edgeJump() ARE
+			 * IMPLEMENTED: what an exact cut rule at the plasma edge needs from
+			 * a source (EDGE-NEWTON-PLAN.md section 5.1). False here; true for
+			 * meq::NormalisedMHDSource, and forwarded by
+			 * meq::CoilAugmentedNormalisedSource. A solver asked for the cut
+			 * rule refuses a source that answers false.
+			 */
+			virtual bool admitsCutEdge() const
+			{
+				return false;
+			}
+
+			/**
+			 * `F` AND `dF/dpsi` AS IF THE POINT WERE INSIDE THE PLASMA: the
+			 * support's pointwise gate is not applied.
+			 *
+			 * A cut rule's inside points are inside by construction, and the
+			 * gate at a point within round-off of the edge could flip, which
+			 * is a jump of the size the rule exists to remove. So the cut
+			 * rule's caller asks for the inside value, and nothing reads the
+			 * gate at those points. Anything this source adds that is not
+			 * confined -- a coil term -- is in the sum, as in f().
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual double fInsidePlasma( double radius, double z, double psi ) const;
+
+			/// @see fInsidePlasma
+			virtual double dFdPsiInsidePlasma( double radius, double z, double psi ) const;
+
+			/**
+			 * `[F]`, THE JUMP ACROSS THE PLASMA EDGE: `F` from inside at the
+			 * edge's own flux, less fOutsidePlasma(). EDGE-NEWTON-PLAN.md
+			 * section 1.4's edge term is this, over `|grad psi|`, on the
+			 * surface rule.
+			 *
+			 * The edge is where the support test changes sign, the flux
+			 * supportBoundary(), so this is `lambda P( R, 0 )/sigma` on a live
+			 * support. It is a function of position -- `mu0 R^2 p'( 0 )` varies
+			 * along the edge -- and zero exactly where the profiles vanish
+			 * there, which is every `j >= 1`. A coil term cancels out of it, so
+			 * a wrapper forwards rather than differencing its sum.
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual double edgeJump( double radius, double z ) const
+			{
+				return fInsidePlasma( radius, z, supportBoundary() ) - fOutsidePlasma( radius, z );
+			}
+
+			/**
+			 * THE BORDERS' INTEGRANDS AS IF THE POINT WERE INSIDE THE PLASMA,
+			 * for the cut rule's inside points as fInsidePlasma() is for the
+			 * residual's (EDGE-NEWTON-PLAN.md section 1.5): scaledF() and
+			 * scaledDFdPsi(), the plasma term alone, and
+			 * normalisationDerivatives(), with the support's gate not applied.
+			 * The edge's jump of the plasma term is edgeJump(), a coil term
+			 * cancelling out of it.
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual double scaledFInsidePlasma( double radius, double z, double psi ) const
+			{
+				return fInsidePlasma( radius, z, psi );
+			}
+
+			/// @see scaledFInsidePlasma
+			virtual double scaledDFdPsiInsidePlasma( double radius, double z, double psi ) const
+			{
+				return dFdPsiInsidePlasma( radius, z, psi );
+			}
+
+			/// @see scaledFInsidePlasma
+			virtual void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+			                                                   double &dFdAxis, double &dFdBoundary ) const;
 
 			/**
 			 * dF/d(psi_ax) and dF/d(psi_bnd) AT FIXED psi, analytically.
@@ -883,10 +977,21 @@ namespace meq
 			double f( double radius, double z, double psi ) const override;
 			double dFdPsi( double radius, double z, double psi ) const override;
 
+			/// The cut rule's three: f() and dFdPsi() are these behind the
+			/// support's gate, so the inside values are those, bit for bit.
+			bool admitsCutEdge() const override;
+			double fInsidePlasma( double radius, double z, double psi ) const override;
+			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
+
 			/// Analytic, so the bordered Newton need not difference its columns.
 			bool normalisationDerivatives( double radius, double z, double psi,
 			                               double &dFdAxis,
 			                               double &dFdBoundary ) const override;
+			/// normalisationDerivatives() behind the gate, so this, bit for bit.
+			void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+			                                           double &dFdAxis, double &dFdBoundary ) const override;
+			/// The profiles', over the Psi of [ psiLow, psiHigh ].
+			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
 			void setNormalisation( double psiAxis, double psiBoundary ) override;
 			using NormalisedSource::setNormalisation;
@@ -908,8 +1013,10 @@ namespace meq
 			 * Newton on the coefficients of `g^2` re-solves the equilibrium
 			 * once per map evaluation, each time with a different `gg'`. Every
 			 * other input is unchanged, so rebuilding the source -- and with it
-			 * the solver, its spaces, its forms and its symbolic factorisation
-			 * -- would throw away everything the solve is entitled to keep.
+			 * the solver, its spaces and its forms -- would throw away what the
+			 * solve is entitled to keep. The trace solver is not among them: it
+			 * is built inside each solve(), so its symbolic analysis is reused
+			 * across that solve's Newton steps and redone by the next solve.
 			 *
 			 * The **normalisation is deliberately untouched**: `psi_ax` and
 			 * `psi_bnd` are unknowns of the bordered Newton and belong to the
@@ -919,6 +1026,22 @@ namespace meq
 			 * @throws std::invalid_argument on a null profile.
 			 */
 			void setGGPrime( std::shared_ptr<Profile const> ggPrime );
+
+			/**
+			 * `dF` FOR A CHANGE OF `g g'` BY @a direction AT FIXED psi AND
+			 * LABELS: F is linear in the profile, so this is f() with
+			 * @a direction in its place and no pressure -- zero outside the
+			 * plasma, the current scale and the span's `1/span` as f() has
+			 * them. What the q-driven Jacobian's `dR/du_j` is assembled from,
+			 * @a direction a knot's cardinal `g g'`.
+			 */
+			double ggPrimeDerivative( double radius, double z, double psi,
+			                          Profile const &direction ) const;
+
+			/// ggPrimeDerivative() with the support's gate not applied, for
+			/// the cut rule's inside points.
+			double ggPrimeDerivativeInsidePlasma( double radius, double z, double psi,
+			                                      Profile const &direction ) const;
 
 		private:
 			std::shared_ptr<Profile const> pPrimeProfile;

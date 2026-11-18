@@ -35,8 +35,11 @@
 # WHAT IT DOES NOT DO.  No prescribed plasma current (the profiles' amplitude
 # is the problem, as it is geq's), no toroidal field (GGPrime = 0, which is
 # also what lets the plasma's own flux reach R = 0 without a current there),
-# and no flux-surface output, since a mirror's field lines are open.  The
-# comparison with geq's own answer is RotatingMirrorResolution's.
+# and no field-line geometry: FluxSurfaces = true in the output table would
+# write the open field lines between the throats, L_par, V', the ratios and
+# B( psi, s ), as the group `mirror` of mirror-rotating_surfaces.nc
+# (docs/output.rst, A mirror's open field lines).  The comparison with geq's
+# own answer is RotatingMirrorResolution's.
 
 [mesh]
 # A BUILD PRODUCT of [mesh.generate] below, gitignored; meq-run remakes it

@@ -30,13 +30,17 @@
  * it is a MODELLING choice rather than a numerical one. FreeGS's own
  * ( 1 - Psi_n^alpha )^beta gives j = beta and defaults to beta = 1.
  *
- * WHY NO CUT QUADRATURE IS BUILT. It would move psi* from j+2 to at most
- * j+2.5, and k+2 needs k+2 <= j+2.5, i.e. k <= j for integer k and j -- which
- * is the SAME threshold the plain rule already meets. Step 3 shows a plain
- * Gauss rule reaches the j+2.5 ceiling on its own once the order is raised. So
- * an exact cut rule buys nothing here, and refs/CutElementQuadratureSurvey.pdf
- * records that MFEM's two cut backends are quadrilateral-only besides, where
- * MEQ's meshes are triangles.
+ * WHAT AN EXACT CUT RULE BUYS, AND WHAT IT DOES NOT. For the order, nothing
+ * the threshold can see: it moves psi* from j+2 to at most j+2.5, and k+2
+ * needs k+2 <= j+2.5, i.e. k <= j for integer k and j -- the SAME threshold
+ * the plain rule already meets, which step 3 shows reaching the j+2.5 ceiling
+ * once the order is raised. What it buys is j = 0: the residual becomes a
+ * smooth function of the edge, and its Jacobian carries the edge's domain
+ * derivative. That is meq::CutRule on the serial route
+ * (GradShafranovSolver::setCutPlasmaEdge(), EDGE-NEWTON-PLAN.md), and the
+ * cases from theMovingEdgeCostsTheRateNothingAndTheCutRuleSolvesJZero on are
+ * its CE-2 acceptance: j = 0 solved, Newton quadratic, the rates against the
+ * best approximation, and the plasma's other consumers on the same rule.
  *
  * THE RATES ARE READ ACROSS THE WHOLE SEQUENCE AND NOT PAIR BY PAIR, for the
  * reason ExtensionConvergence.cpp already records: which elements the edge cuts
@@ -52,17 +56,28 @@
 #include <cmath>
 #include <functional>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
+#include <string>
 #include <vector>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <limits>
 
 #include "mfem.hpp"
 
+#include "meq/ConductorField.hpp"
 #include "meq/Estimator.hpp"
+#include "meq/Materials.hpp"
+#include "meq/Profiles.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Source.hpp"
+#include "meq/CutRule.hpp"
 #include "meq/LevelSet.hpp"
 
 #include "analytic/PlasmaEdge.hpp"
+#include "BorderedEdgeSource.hpp"
 
 namespace
 {
@@ -82,6 +97,101 @@ namespace
 		return mesh;
 	}
 
+	/*
+	 * THE ROUND-OFF FLOOR A RATE IS READ ABOVE.
+	 *
+	 * A rate is a statement about the discretisation's error, and an error at
+	 * the working precision's round-off is not one. In single the solves here
+	 * stop falling at a floor that RISES with refinement, as the trace
+	 * system's conditioning grows, so the finest meshes of a ladder read the
+	 * floor and their "rate" is near zero or negative. So every rate ladder in
+	 * this file is read from its coarsest mesh up to the first whose error is
+	 * at or below
+	 *
+	 *     floor = multiple x epsilon x scale,
+	 *
+	 * epsilon the working precision's and scale the L2 norm, on the same mesh
+	 * and domain, of the field the error is of; and a rate is asserted only
+	 * across three meshes or more above it. A ladder with fewer prints that it
+	 * is not asserted in this precision, and is not. That is a precondition on
+	 * the instrument and not a tolerance: no target or slack moves, and in
+	 * double every mesh of every ladder is above its floor, so double reads
+	 * every ladder whole, as it always has.
+	 *
+	 * THE MULTIPLES ARE MEASURED, per case and field, against the CE-2
+	 * suite's run in each precision: each sits just above the largest
+	 * error/( epsilon scale ) a single run reads where its error differs from
+	 * double's by more than 2% -- the floor -- and below the smallest a double
+	 * run reads anywhere in the case (the two in brackets). They differ by
+	 * case because the floor is a property of the solve, its conditioning
+	 * growing with refinement, and not of the field alone:
+	 *
+	 *   the best approximation      projection 15 (14.5; 1215)
+	 *   the solve, fixed edge       psi_h 10 (8.0; 1.1e7), q_h 150 (95; 9.4e6),
+	 *                               psi* 20 (17; 4.6e4)
+	 *   moving against fixed        psi_h 10 (8.0; 4.1e9), q_h 80 (56; 1.8e9)
+	 *   the cut rule's study        psi_h 25 (19; 1.8e7), q_h 400 (341; 6.7e6),
+	 *                               psi* 60 (51; 3.9e4)
+	 *   the fitted rectangle        psi_h 400 (321; 2.8e5), q_h 3000 (2543; 1.7e5),
+	 *                               psi* 400 (321; 428)
+	 *   PE-0's subdomain            psi_h 1000 (831; 9.2e5), q_h 2500 (1906; 8.5e5),
+	 *                               psi* 600 (499; 2612)
+	 *
+	 * The fitted rectangle's psi* is the one with little room: its double
+	 * column reaches its own floor at n = 32 (the pair rate 4.90 beside the
+	 * column's 4.99), and every one of its single errors is already at the
+	 * floor, so in single that case asserts nothing.
+	 */
+	struct FloorMultiples
+	{
+		double potential, flux, postProcessed;
+	};
+
+	double const projectionFloor = 15.0;
+	FloorMultiples const fixedEdgeFloor{ 10.0, 150.0, 20.0 };
+	FloorMultiples const movingEdgeFloor{ 10.0, 80.0, 0.0 };
+	FloorMultiples const cutRuleFloor{ 25.0, 400.0, 60.0 };
+	FloorMultiples const fittedFloor{ 400.0, 3000.0, 400.0 };
+	FloorMultiples const pe0Floor{ 1000.0, 2500.0, 600.0 };
+
+	std::size_t const meshesForARate = 3;
+
+	/// How many meshes of a ladder, from the coarsest, read an error above the
+	/// round-off floor: the ladder stops at the first that does not.
+	std::size_t meshesAboveFloor( std::vector< double > const &errors, std::vector< double > const &scales,
+	                              double multiple )
+	{
+		double const unit = multiple*static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+		std::size_t above = 0;
+		while ( above < errors.size() && errors[ above ] > unit*scales[ above ] )
+			++above;
+		return above;
+	}
+
+	/// Whether a ladder of @a above meshes above its floor may be asserted on,
+	/// saying so loudly where it may not.
+	bool rateReadable( std::size_t above, std::size_t total, std::string const &what )
+	{
+		if ( above >= meshesForARate )
+		{
+			if ( above < total )
+				std::printf( "    read above the round-off floor: %s -- the first %zu of %zu meshes\n",
+				             what.c_str(), above, total );
+			return true;
+		}
+		std::printf( "    NOT ASSERTED IN THIS PRECISION: %s -- %zu of %zu meshes above the round-off floor\n",
+		             what.c_str(), above, total );
+		std::fflush( stdout );
+		return false;
+	}
+
+	/// The rate across the first @a count of a ladder's errors, @a refine the
+	/// ratio of its first mesh size to the last's.
+	double leadingRate( std::vector< double > const &errors, std::size_t count, double refine )
+	{
+		return std::log( errors.front()/errors[ count - 1 ] )/std::log( refine );
+	}
+
 	template<typename Equilibrium>
 	class EdgeSource : public meq::Source
 	{
@@ -99,11 +209,325 @@ namespace
 			Equilibrium eq;
 	};
 
+	/**
+	 * MovingPlasmaEdge AS A CONFINED meq::NormalisedSource, which is what the
+	 * exact cut rule reads (GradShafranovSolver::setCutPlasmaEdge()). The
+	 * normalisation is fixed at psi_ax = 1, psi_b = 0, so the support is
+	 * { psi > 0 }, the fixture's own; nothing here is a border. f() and
+	 * dFdPsi() are the fixture's, gated by the source's own support test, so
+	 * with the cut rule off this is EdgeSource< MovingPlasmaEdge > to the bit.
+	 */
+	class CutEdgeSource : public meq::NormalisedSource
+	{
+		public:
+			explicit CutEdgeSource( MovingPlasmaEdge const &eqIn ) : eq( eqIn )
+			{
+				setPlasmaSupport( true );
+			}
+			double f( double radius, double z, double psi ) const override
+			{
+				return insidePlasma( radius, z, psi ) ? eq.inside( radius, z, psi ) : eq.outside( radius );
+			}
+			double dFdPsi( double radius, double z, double psi ) const override
+			{
+				return insidePlasma( radius, z, psi ) ? eq.insideSlope( radius, z, psi ) : 0.0;
+			}
+			double fOutsidePlasma( double radius, double ) const override
+			{
+				return eq.outside( radius );
+			}
+			bool admitsCutEdge() const override
+			{
+				return true;
+			}
+			double fInsidePlasma( double radius, double z, double psi ) const override
+			{
+				return eq.inside( radius, z, psi );
+			}
+			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override
+			{
+				return eq.insideSlope( radius, z, psi );
+			}
+			void setNormalisation( double psiAxis, double psiBoundary ) override
+			{
+				axis = psiAxis;
+				boundary = psiBoundary;
+			}
+			using meq::NormalisedSource::setNormalisation;
+			double normalisation() const override
+			{
+				return axis;
+			}
+			double boundaryNormalisation() const override
+			{
+				return boundary;
+			}
+		private:
+			MovingPlasmaEdge eq;
+			double axis = 1.0;
+			double boundary = 0.0;
+	};
+
+	/**
+	 * L2 ERRORS ON A RULE EXACT FOR THE FIXTURE'S OWN EDGE. An error norm
+	 * taken on a fixed Gauss rule integrates ( psi - psi_h )^2 across the
+	 * edge's kink, and at j = 0, where psi carries | d |^2, that quadrature
+	 * error is the size of the error itself from about h^1.5 (the reason
+	 * theCutCapsTheOrderBeforeAnyMethodIsChosen takes a composite rule on its
+	 * cut elements). Here every element is integrated on meq::CutRule's rule
+	 * for the circle phi = 0 -- a quadratic, the rule's own input at degree
+	 * 2 -- so each side's integrand is smooth and the norm is the error's.
+	 */
+	struct Errors
+	{
+		double psi = 0.0, flux = 0.0, star = 0.0;
+		/// The L2 norms of psi_h, q_h and psi* on the same rule: the round-off
+		/// floor's scales.
+		double psiScale = 0.0, fluxScale = 0.0, starScale = 0.0;
+	};
+
+	/// @a conductors, where given, is the conductor split's psi_c: the solver
+	/// holds the remainder, and psi_c and q_c are added back at each point.
+	Errors exactErrors( meq::GradShafranovSolver const &solver, MovingPlasmaEdge const &eq,
+	                    meq::ConductorField const *conductors = nullptr )
+	{
+		mfem::GridFunction const &psi = solver.potential();
+		mfem::GridFunction const &flux = solver.flux();
+		mfem::GridFunction const &star = solver.postProcessedPotential();
+		mfem::Mesh &mesh = *psi.FESpace()->GetMesh();
+		meq::CutRule< double > const rule( 2 );
+		std::vector< double > values( static_cast< std::size_t >( rule.coefficientCount() ) );
+		std::vector< double > coefficients( values.size() );
+		Errors squared;
+		Errors norms;
+		mfem::Vector point, q;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::IntegrationPoint ip;
+			for ( int i = 0; i < rule.coefficientCount(); ++i )
+			{
+				double x = 0.0, y = 0.0;
+				rule.latticePoint( i, x, y );
+				ip.Set2( x, y );
+				tr.Transform( ip, point );
+				values[ static_cast< std::size_t >( i ) ] = eq.levelSet( point( 0 ), point( 1 ) );
+			}
+			rule.bernsteinFromLattice( values.data(), coefficients.data() );
+			meq::CutQuadrature< double > cut;
+			rule.build( coefficients.data(), cut );
+			for ( auto const *side : { &cut.inside, &cut.outside } )
+				for ( auto const &p : *side )
+				{
+					ip.Set2( p.x, p.y );
+					tr.SetIntPoint( &ip );
+					tr.Transform( ip, point );
+					double const w = p.weight*tr.Weight();
+					double const exact = eq.psi( point( 0 ), point( 1 ) );
+					double const shift = conductors ? conductors->psi( point( 0 ), point( 1 ) ) : 0.0;
+					double const psiH = psi.GetValue( tr, ip ) + shift;
+					double const starH = star.GetValue( tr, ip ) + shift;
+					double const dPsi = exact - psiH;
+					double const dStar = exact - starH;
+					double qR = 0.0, qZ = 0.0;
+					eq.flux( point( 0 ), point( 1 ), qR, qZ );
+					flux.GetVectorValue( tr, ip, q );
+					if ( conductors )
+					{
+						double cR = 0.0, cZ = 0.0;
+						conductors->flux( point( 0 ), point( 1 ), cR, cZ );
+						q( 0 ) += cR;
+						q( 1 ) += cZ;
+					}
+					squared.psi += w*dPsi*dPsi;
+					squared.star += w*dStar*dStar;
+					squared.flux += w*( ( qR - q( 0 ) )*( qR - q( 0 ) ) + ( qZ - q( 1 ) )*( qZ - q( 1 ) ) );
+					norms.psi += w*psiH*psiH;
+					norms.star += w*starH*starH;
+					norms.flux += w*( q( 0 )*q( 0 ) + q( 1 )*q( 1 ) );
+				}
+		}
+		return Errors{ std::sqrt( squared.psi ), std::sqrt( squared.flux ), std::sqrt( squared.star ),
+		               std::sqrt( norms.psi ), std::sqrt( norms.flux ), std::sqrt( norms.star ) };
+	}
+
+
+	/**
+	 * THE CUT RULE'S STUDY OF MovingPlasmaEdge, EDGE-NEWTON-PLAN.md CE-2.
+	 * cutFixture() is the fixture at each rung: amplitude 4 at j >= 1, as
+	 * every other case here, and 1 at j = 0, where 4 puts the exact
+	 * linearisation near a fold (theMovingEdgeCostsTheRateNothingAndTheCutRuleSolvesJZero).
+	 */
+	MovingPlasmaEdge cutFixture( int j )
+	{
+		double const amplitude = j == 0 ? 1.0 : 4.0;
+		return MovingPlasmaEdge( j, 1.0, 0.0, 0.23456789, amplitude );
+	}
+
+	std::vector< int > const cutMeshes = { 8, 16, 32, 64 };
+
+	struct CutRun
+	{
+		bool converged = false;
+		int newton = 0;
+		int longestCrawl = 0;
+		Errors errors;
+		std::string failure;
+		/// psi_h's coefficients, kept by splitSolve() for a difference of two
+		/// solves on one mesh.
+		mfem::Vector potential;
+	};
+
+	/// One solve of @a eq at degree @a k on the n x n box, the support read
+	/// off psi_h; on the cut rule unless @a cut is false; from the exact
+	/// solution or cold; under the bordered Picard's policy where @a ladder.
+	CutRun cutSolve( MovingPlasmaEdge const &eq, int k, int n, bool exactStart, bool cut = true,
+	                 bool ladder = false )
+	{
+		mfem::Mesh mesh = makeMesh( n );
+		CutEdgeSource source( eq );
+		mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+		meq::GradShafranovSolver solver( mesh, k );
+		solver.setSource( source );
+		solver.setBoundaryData( psiCoeff );
+		solver.setCutPlasmaEdge( cut );
+		if ( exactStart )
+			solver.setInitialGuess( psiCoeff );
+		if ( ladder )
+			solver.setGlobalisation( cut ? meq::GradShafranovSolver::Globalisation::BorderedPicardThenNewton
+			                             : meq::GradShafranovSolver::Globalisation::PicardThenNewton );
+		CutRun run;
+		try
+		{
+			solver.solve();
+			run.converged = true;
+		}
+		catch ( std::exception const &failed )
+		{
+			run.failure = failed.what();
+		}
+		run.newton = solver.newtonIterations();
+		run.longestCrawl = solver.longestCrawl();
+		if ( run.converged )
+		{
+			solver.postProcess();
+			run.errors = exactErrors( solver, eq );
+		}
+		return run;
+	}
+
+	/// The cold study at ( j, k ) over cutMeshes, solved once per process and
+	/// shared by the cases that read it.
+	std::vector< CutRun > const &cutStudy( int j, int k )
+	{
+		static std::map< std::pair< int, int >, std::vector< CutRun > > studies;
+		auto const key = std::make_pair( j, k );
+		auto found = studies.find( key );
+		if ( found == studies.end() )
+		{
+			std::vector< CutRun > runs;
+			for ( int n : cutMeshes )
+				runs.push_back( cutSolve( cutFixture( j ), k, n, false ) );
+			found = studies.emplace( key, std::move( runs ) ).first;
+		}
+		return found->second;
+	}
+
+	/// A sequence rate and its worst neighbouring pair, cutMeshes being dyadic.
+	struct Rates
+	{
+		double sequence = 0.0;
+		double worstPair = 0.0;
+	};
+
+	/// The rates of @a field over the study's meshes above its round-off
+	/// floor (meshesAboveFloor()), @a readable whether there are enough of
+	/// them to assert on; rateReadable() prints where there are not.
+	Rates ratesOf( std::vector< CutRun > const &runs, double Errors::*field, double Errors::*scale,
+	               double multiple, std::string const &what, bool &readable )
+	{
+		std::vector< double > errors, scales;
+		for ( CutRun const &run : runs )
+		{
+			errors.push_back( run.errors.*field );
+			scales.push_back( run.errors.*scale );
+		}
+		std::size_t above = meshesAboveFloor( errors, scales, multiple );
+		readable = rateReadable( above, runs.size(), what );
+		// Unreadable, the whole ladder's rates, which are printed and not
+		// asserted on.
+		if ( !readable )
+			above = errors.size();
+		Rates rates;
+		rates.sequence = std::log( errors.front()/errors[ above - 1 ] )
+		                 /std::log( static_cast< double >( cutMeshes[ above - 1 ] )/cutMeshes.front() );
+		rates.worstPair = std::numeric_limits< double >::infinity();
+		for ( std::size_t i = 1; i < above; ++i )
+			rates.worstPair = std::min( rates.worstPair, std::log2( errors[ i - 1 ]/errors[ i ] ) );
+		return rates;
+	}
+
+	/**
+	 * THE ESTIMATOR'S eta_1, sum over elements of h_K^2 int_K ( F/R + div q_h )^2,
+	 * on a rule exact for the circle of radius @a radius about ( @a centreR, 0 ):
+	 * meq::CutRule on the circle's own level set, as exactErrors() takes it, F
+	 * the source's inside value inside and its outside value outside.
+	 */
+	double exactDivergenceTerm( meq::GradShafranovSolver &solver, meq::NormalisedSource const &source,
+	                            double centreR, double radius )
+	{
+		mfem::GridFunction const &flux = solver.flux();
+		mfem::GridFunction const &psi = solver.potential();
+		mfem::Mesh &mesh = *psi.FESpace()->GetMesh();
+		meq::CutRule< double > const rule( 2 );
+		std::vector< double > values( static_cast< std::size_t >( rule.coefficientCount() ) );
+		std::vector< double > coefficients( values.size() );
+		double total = 0.0;
+		mfem::Vector point;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::IntegrationPoint ip;
+			for ( int i = 0; i < rule.coefficientCount(); ++i )
+			{
+				double x = 0.0, y = 0.0;
+				rule.latticePoint( i, x, y );
+				ip.Set2( x, y );
+				tr.Transform( ip, point );
+				double const dr = point( 0 ) - centreR;
+				values[ static_cast< std::size_t >( i ) ] = radius*radius - dr*dr - point( 1 )*point( 1 );
+			}
+			rule.bernsteinFromLattice( values.data(), coefficients.data() );
+			meq::CutQuadrature< double > cut;
+			rule.build( coefficients.data(), cut );
+			double const h = meq::elementDiameter( mesh, e );
+			double sum = 0.0;
+			for ( auto const *side : { &cut.inside, &cut.outside } )
+				for ( auto const &p : *side )
+				{
+					ip.Set2( p.x, p.y );
+					tr.SetIntPoint( &ip );
+					tr.Transform( ip, point );
+					double const value = psi.GetValue( e, ip );
+					double const f = side == &cut.inside ? source.fInsidePlasma( point( 0 ), point( 1 ), value )
+					                                     : source.fOutsidePlasma( point( 0 ), point( 1 ) );
+					double const residual = f/point( 0 ) + flux.GetDivergence( tr );
+					sum += p.weight*tr.Weight()*residual*residual;
+				}
+			total += h*h*sum;
+		}
+		return std::sqrt( total );
+	}
+
 	struct Point
 	{
 		int n;
 		double psi, flux, star;
 		int newton;
+		/// The L2 norms of psi_h, q_h and psi*: the round-off floor's scales.
+		double psiScale = 0.0, fluxScale = 0.0, starScale = 0.0;
 	};
 
 	/// The rate across a whole dyadic sequence, which is what these studies
@@ -115,6 +539,32 @@ namespace
 		Point const &last  = points.back();
 		double const refine = static_cast<double>( last.n )/static_cast<double>( first.n );
 		return std::log( first.*field/( last.*field ) )/std::log( refine );
+	}
+
+	/// A study's rate of @a field read above its round-off floor: the rate
+	/// across the meshes above it, and whether there are enough to assert on
+	/// (rateReadable(), which prints where there are not).
+	struct FloorRate
+	{
+		double rate = 0.0;
+		bool readable = false;
+	};
+
+	FloorRate rateAboveFloor( std::vector<Point> const &points, double Point::*field, double Point::*scale,
+	                          double multiple, std::string const &what )
+	{
+		std::vector<double> errors, scales;
+		for ( Point const &p : points )
+		{
+			errors.push_back( p.*field );
+			scales.push_back( p.*scale );
+		}
+		std::size_t const above = meshesAboveFloor( errors, scales, multiple );
+		FloorRate out;
+		out.readable = rateReadable( above, points.size(), what );
+		if ( out.readable )
+			out.rate = leadingRate( errors, above, static_cast<double>( points[ above - 1 ].n )/points.front().n );
+		return out;
 	}
 
 	template<typename Equilibrium>
@@ -147,11 +597,18 @@ namespace
 			solver.solve();
 			solver.postProcess();
 
+			mfem::ConstantCoefficient zero( 0.0 );
+			mfem::Vector origin( 2 );
+			origin = 0.0;
+			mfem::VectorConstantCoefficient zeroFlux( origin );
 			points.push_back( Point{ n,
 			                         solver.potentialError( psiCoeff ),
 			                         solver.fluxError( fluxCoeff ),
 			                         solver.postProcessedPotentialError( psiCoeff ),
-			                         solver.newtonIterations() } );
+			                         solver.newtonIterations(),
+			                         solver.potentialError( zero ),
+			                         solver.fluxError( zeroFlux ),
+			                         solver.postProcessedPotentialError( zero ) } );
 		}
 		return points;
 	}
@@ -363,6 +820,24 @@ BOOST_AUTO_TEST_CASE( theCutCapsTheOrderBeforeAnyMethodIsChosen )
 		return error;
 	};
 
+	// The field's own L2 norm squared on the same rule: the floor's scale.
+	auto normSquared = []( mfem::ElementTransformation &tr, mfem::IntegrationRule const &ir,
+	                       PlasmaEdge const &eq, bool vacuumOnly )
+	{
+		double sum = 0.0;
+		mfem::Vector point;
+		for ( int i = 0; i < ir.GetNPoints(); ++i )
+		{
+			mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+			tr.SetIntPoint( &ip );
+			tr.Transform( ip, point );
+			double const u = vacuumOnly ? eq.vacuum( point( 0 ), point( 1 ) )
+			                            : eq.psi( point( 0 ), point( 1 ) );
+			sum += ip.weight*tr.Weight()*u*u;
+		}
+		return sum;
+	};
+
 	std::vector<int> const meshes = { 8, 16, 32 };
 
 	for ( int j : { 0, 1, 2 } )
@@ -375,7 +850,7 @@ BOOST_AUTO_TEST_CASE( theCutCapsTheOrderBeforeAnyMethodIsChosen )
 
 		for ( int k = 1; k <= 3; ++k )
 		{
-			std::vector<double> totalK, totalK1, band, interior, control;
+			std::vector<double> totalK, totalK1, band, interior, control, psiScale, vacuumScale;
 			for ( int n : meshes )
 			{
 				mfem::Mesh mesh = makeMesh( n );
@@ -385,6 +860,7 @@ BOOST_AUTO_TEST_CASE( theCutCapsTheOrderBeforeAnyMethodIsChosen )
 					mfem::IntRules.Get( mfem::Geometry::TRIANGLE, 2*( k + 1 ) + 10 );
 
 				double eK = 0.0, eK1 = 0.0, eBand = 0.0, eInterior = 0.0, eControl = 0.0;
+				double nPsi = 0.0, nVacuum = 0.0;
 				int cut = 0;
 
 				for ( int e = 0; e < mesh.GetNE(); ++e )
@@ -441,6 +917,8 @@ BOOST_AUTO_TEST_CASE( theCutCapsTheOrderBeforeAnyMethodIsChosen )
 					eK1 += pK1;
 					if ( isCut ) eBand += pK1; else eInterior += pK1;
 					eControl += projectionErrorSquared( *spaceK1.GetFE( e ), tr, ir, eq, true );
+					nPsi += normSquared( tr, ir, eq, false );
+					nVacuum += normSquared( tr, ir, eq, true );
 				}
 
 				totalK.push_back( std::sqrt( eK ) );
@@ -448,6 +926,8 @@ BOOST_AUTO_TEST_CASE( theCutCapsTheOrderBeforeAnyMethodIsChosen )
 				band.push_back( std::sqrt( eBand ) );
 				interior.push_back( std::sqrt( eInterior ) );
 				control.push_back( std::sqrt( eControl ) );
+				psiScale.push_back( std::sqrt( nPsi ) );
+				vacuumScale.push_back( std::sqrt( nVacuum ) );
 				std::printf( "  %3d  %4d  %5d  %11.4e  %11.4e  %11.4e  %11.4e  %11.4e\n",
 				             k, n, cut, totalK.back(), totalK1.back(), band.back(),
 				             interior.back(), control.back() );
@@ -465,12 +945,25 @@ BOOST_AUTO_TEST_CASE( theCutCapsTheOrderBeforeAnyMethodIsChosen )
 			             seq( totalK ), seq( totalK1 ), seq( band ),
 			             seq( interior ), seq( control ), cap );
 
+			// Each column read above its round-off floor (floorMultiple()); with
+			// three meshes, every one of them.
+			auto readable = [ & ]( std::vector<double> const &column, std::vector<double> const &scale,
+			                       char const *name )
+			{
+				char what[ 96 ];
+				std::snprintf( what, sizeof( what ), "best approximation, %s, j = %d, k = %d", name, j, k );
+				return rateReadable( meshesAboveFloor( column, scale, projectionFloor ), column.size(), what );
+			};
+
 			// The control must show k+2 on the same meshes, or nothing else here
 			// means anything.
-			BOOST_TEST( seq( control ) > k + 2.0 - 0.25,
-			            "the vacuum-field control converges at " << seq( control )
-			            << " and not at k+2 = " << k + 2
-			            << ", so the instrument is what is being measured" );
+			if ( readable( control, vacuumScale, "the control" ) )
+			{
+				BOOST_TEST( seq( control ) > k + 2.0 - 0.25,
+				            "the vacuum-field control converges at " << seq( control )
+				            << " and not at k+2 = " << k + 2
+				            << ", so the instrument is what is being measured" );
+			}
 
 			// AWAY from the edge the full k+2 is there, which is what says the
 			// loss is the band and not a global degradation.
@@ -501,19 +994,25 @@ BOOST_AUTO_TEST_CASE( theCutCapsTheOrderBeforeAnyMethodIsChosen )
 			// this file does not know what; until it does, the assertion is on
 			// what is measured.
 			double const target = std::min( k + 2.0, cap );
-			BOOST_TEST( lastPair > target - 0.4,
-			            "the UNCUT elements converge at " << lastPair
-			            << " on the finest pair, short of min( k+2, j+2.5 ) = "
-			            << target << ". The claim that the loss is confined to a "
-			            "set of measure O( h ) rests on this column" );
+			if ( readable( interior, psiScale, "the uncut elements" ) )
+			{
+				BOOST_TEST( lastPair > target - 0.4,
+				            "the UNCUT elements converge at " << lastPair
+				            << " on the finest pair, short of min( k+2, j+2.5 ) = "
+				            << target << ". The claim that the loss is confined to a "
+				            "set of measure O( h ) rests on this column" );
+			}
 
 			// And the total cannot beat min( k+2, j+2.5 ) -- the whole point.
-			BOOST_TEST( seq( totalK1 ) < std::min( k + 2.0, cap ) + 0.45,
-			            "the best approximation converged at " << seq( totalK1 )
-			            << ", beating min( k+2, j+2.5 ) = "
-			            << std::min( k + 2.0, cap ) << ", which is impossible "
-			            "and therefore says the composite rule is under-resolving "
-			            "the band" );
+			if ( readable( totalK1, psiScale, "P_k+1" ) )
+			{
+				BOOST_TEST( seq( totalK1 ) < std::min( k + 2.0, cap ) + 0.45,
+				            "the best approximation converged at " << seq( totalK1 )
+				            << ", beating min( k+2, j+2.5 ) = "
+				            << std::min( k + 2.0, cap ) << ", which is impossible "
+				            "and therefore says the composite rule is under-resolving "
+				            "the band" );
+			}
 		}
 	}
 }
@@ -755,22 +1254,34 @@ BOOST_AUTO_TEST_CASE( thePlasmaEdgeCapIsSetByTheProfileAndNotByTheQuadrature )
 		             c.j, c.k, points.back().psi, ratePsi, points.back().flux,
 		             rateFlux, points.back().star, rateStar, c.k + 2, psiTarget );
 
-		BOOST_TEST( ratePsi > psiTarget - 0.35,
-		            "psi_h converged at " << ratePsi << " for j = " << c.j
-		            << ", k = " << c.k << ", short of min( k+1, j+1.5 ) = "
-		            << psiTarget );
-		BOOST_TEST( rateFlux > psiTarget - 0.4,
-		            "q_h converged at " << rateFlux << ", short of " << psiTarget );
+		std::string const where = "the solve, j = " + std::to_string( c.j ) + ", k = " + std::to_string( c.k );
+		FloorRate const psiAbove = rateAboveFloor( points, &Point::psi, &Point::psiScale,
+		                                           fixedEdgeFloor.potential, where + ", psi_h" );
+		FloorRate const fluxAbove = rateAboveFloor( points, &Point::flux, &Point::fluxScale,
+		                                            fixedEdgeFloor.flux, where + ", q_h" );
+		FloorRate const starAbove = rateAboveFloor( points, &Point::star, &Point::starScale,
+		                                            fixedEdgeFloor.postProcessed, where + ", psi*" );
 
+		if ( psiAbove.readable )
+			BOOST_TEST( psiAbove.rate > psiTarget - 0.35,
+			            "psi_h converged at " << psiAbove.rate << " for j = " << c.j
+			            << ", k = " << c.k << ", short of min( k+1, j+1.5 ) = "
+			            << psiTarget );
+		if ( fluxAbove.readable )
+			BOOST_TEST( fluxAbove.rate > psiTarget - 0.4,
+			            "q_h converged at " << fluxAbove.rate << ", short of " << psiTarget );
+
+		if ( !starAbove.readable )
+			continue;
 		if ( c.keepsKPlusTwo )
-			BOOST_TEST( rateStar > c.k + 2.0 - 0.35,
-			            "psi* converged at " << rateStar << " for j = " << c.j
+			BOOST_TEST( starAbove.rate > c.k + 2.0 - 0.35,
+			            "psi* converged at " << starAbove.rate << " for j = " << c.j
 			            << " >= k = " << c.k << ", where k+2 = " << c.k + 2
 			            << " is supposed to SURVIVE the plasma edge. The whole "
 			            "claim of this file is that j >= k is what buys it" );
 		else
-			BOOST_TEST( rateStar < c.k + 2.0 - 0.3,
-			            "psi* converged at " << rateStar << " for j = " << c.j
+			BOOST_TEST( starAbove.rate < c.k + 2.0 - 0.3,
+			            "psi* converged at " << starAbove.rate << " for j = " << c.j
 			            << " < k = " << c.k << ", reaching k+2 = " << c.k + 2
 			            << " where the edge's own regularity caps it at j + 2.5 = "
 			            << c.j + 2.5 << ". Either the cap is wrong or the "
@@ -875,9 +1386,9 @@ BOOST_AUTO_TEST_CASE( theLossIsTheRulesBlindnessAndNotItsResolution )
  * makes this a measurement of the item rather than a proxy for it.
  *
  * theMovingEdgeCostsTheRateNothing already compares the two as RATES and finds
- * them equal to about a hundredth. That is not the whole question: ROADMAP's
- * own argument against substituting `psi*` into the LOAD is that it "removes a
- * term that limits nothing and buys a constant", so the constant is precisely
+ * them equal to about a hundredth. That is not the whole question: the argument
+ * against substituting `psi*` into the LOAD is that it removes a term that
+ * limits nothing and buys a constant, so the constant is precisely
  * what has to be looked at here, and this case reads the errors themselves.
  *
  * WHAT IT FINDS, AND IT IS NOT "NOTHING".
@@ -973,25 +1484,32 @@ BOOST_AUTO_TEST_CASE( locatingTheEdgeExactlyBuysNoOrder )
  * same j and k, the rates agree to about a hundredth: the order is set by where
  * the edge CONVERGES TO, not by the fact that it moved to get there.
  *
- * WHAT THE MOVEMENT DOES COST IS NEWTON, and only at j = 0.
+ * WHAT THE MOVEMENT COSTS NEWTON DEPENDS ON THE RULE, and only at j = 0.
  *
- *     j = 0   F JUMPS in psi     the residual is Lipschitz and NOT
- *                                differentiable -- Newton does not converge at
- *                                any degree or any mesh
- *     j >= 1  F is C^0 in psi    3 to 4 iterations, ordinary
+ *     j = 0   F JUMPS in psi     on MEQ's fixed Gauss rule the residual is
+ *                                discontinuous in the unknowns and Newton does
+ *                                not converge cold, from the exact solution, or
+ *                                under the bordered Picard; on the exact cut
+ *                                rule (GradShafranovSolver::setCutPlasmaEdge(),
+ *                                EDGE-NEWTON-PLAN.md CE-2) it converges all
+ *                                three ways
+ *     j >= 1  F is C^0 in psi    3 to 4 iterations on either rule
  *
- * which is the surface term dF/dpsi ~ F delta( Psi ) made concrete: at j = 0
- * it is genuinely there, meq::Source cannot carry a delta, and the Jacobian is
- * not merely inconsistent but absent. A missing surface term is the kind of
- * Jacobian error that has to be decided deliberately; this is the measurement.
+ * which is the surface term dF/dpsi ~ [F] delta( Psi ) made concrete: the cut
+ * rule's Jacobian carries it, as the interface mass J^Gamma, and a fixed rule
+ * cannot.
  *
- * NOTE WHAT IS *NOT* MISSING. The derivative of a cut rule looks like FB-4's
- * one real gap. MEQ has no such gap, because it uses no cut rule: the
- * quadrature points do not move, so the assembled Jacobian is the exact
- * derivative of the assembled residual. Adopting a cut rule is what would
- * create that gap.
+ * THE j = 0 RUNG IS MovingPlasmaEdge AT AMPLITUDE 1, NOT 4, AND THE FIXTURE IS
+ * WHY. Its reaction inside the plasma is dF/dpsi = c( 8 - 2 Delta* phi ), 64
+ * at the default c = 4, on a disc whose first Dirichlet eigenvalue is about
+ * 105, and the exact linearisation sits close to a fold: the inverse norm of
+ * the cut rule's Jacobian at the exact solution, n = 8, k = 2, reads 1.3e+03
+ * at c = 4 against 8.0e+01 at c = 1 (M-432), and the Newton direction is
+ * then twenty times the iterate. That is a property of the manufactured
+ * equilibrium and not of the rule, so the rung is posed where it is well
+ * conditioned; the fixed rule fails there just the same.
  */
-BOOST_AUTO_TEST_CASE( theMovingEdgeCostsTheRateNothingAndCostsNewtonEverythingAtJZero )
+BOOST_AUTO_TEST_CASE( theMovingEdgeCostsTheRateNothingAndTheCutRuleSolvesJZero )
 {
 	std::vector<int> const meshes = { 8, 16, 32 };
 
@@ -1016,80 +1534,1241 @@ BOOST_AUTO_TEST_CASE( theMovingEdgeCostsTheRateNothingAndCostsNewtonEverythingAt
 			std::printf( "  %3d %3d  %6.3f  %6.3f  %6.3f  %5d   |  %6.3f  %6.3f\n",
 			             j, k, mPsi, mQ, mS, m.back().newton, fPsi, fQ );
 
-			BOOST_TEST( std::fabs( mPsi - fPsi ) < 0.25,
-			            "the moving edge converged at " << mPsi << " where the "
-			            "prescribed one converged at " << fPsi << " for j = " << j
-			            << ", k = " << k << ". The rate is supposed to be a "
-			            "property of the converged edge and not of its having "
-			            "moved" );
-			BOOST_TEST( std::fabs( mQ - fQ ) < 0.3,
-			            "q_h: moving " << mQ << " against fixed " << fQ );
+			// The two rates compared on the meshes both read above the floor.
+			std::string const where = "j = " + std::to_string( j ) + ", k = " + std::to_string( k );
+			auto compared = [ & ]( double Point::*field, double Point::*scale, double multiple, char const *name,
+			                       double &moving, double &prescribed )
+			{
+				std::vector<double> me, ms, fe, fs;
+				for ( std::size_t i = 0; i < m.size(); ++i )
+				{
+					me.push_back( m[ i ].*field );
+					ms.push_back( m[ i ].*scale );
+					fe.push_back( f[ i ].*field );
+					fs.push_back( f[ i ].*scale );
+				}
+				std::size_t const above = std::min( meshesAboveFloor( me, ms, multiple ), meshesAboveFloor( fe, fs, multiple ) );
+				if ( !rateReadable( above, m.size(), "the moving edge against the prescribed one, " + where + ", " + name ) )
+					return false;
+				double const refine = static_cast<double>( m[ above - 1 ].n )/m.front().n;
+				moving = leadingRate( me, above, refine );
+				prescribed = leadingRate( fe, above, refine );
+				return true;
+			};
+			double mPsiAbove = 0.0, fPsiAbove = 0.0, mQAbove = 0.0, fQAbove = 0.0;
+			if ( compared( &Point::psi, &Point::psiScale, movingEdgeFloor.potential, "psi_h", mPsiAbove, fPsiAbove ) )
+				BOOST_TEST( std::fabs( mPsiAbove - fPsiAbove ) < 0.25,
+				            "the moving edge converged at " << mPsiAbove << " where the "
+				            "prescribed one converged at " << fPsiAbove << " for j = " << j
+				            << ", k = " << k << ". The rate is supposed to be a "
+				            "property of the converged edge and not of its having "
+				            "moved" );
+			if ( compared( &Point::flux, &Point::fluxScale, movingEdgeFloor.flux, "q_h", mQAbove, fQAbove ) )
+				BOOST_TEST( std::fabs( mQAbove - fQAbove ) < 0.3,
+				            "q_h: moving " << mQAbove << " against fixed " << fQAbove );
 			BOOST_TEST( m.back().newton <= 8,
 			            "Newton took " << m.back().newton << " iterations on a "
 			            "moving edge with j = " << j << ", where F is continuous "
 			            "in psi and the residual is C^1" );
 		}
 
-	// j = 0, where dF/dpsi acquires a delta at the edge that meq::Source cannot
-	// carry. This asserts the FAILURE, because the failure is the finding: a
-	// profile with p'( 0 ) != 0 is not merely low order under a moving edge, it
-	// is unreachable.
-	//
-	// AND IT IS ASSERTED THREE WAYS, because two of them are what rule out the
-	// comfortable explanation. A cold Newton failing is consistent with a bad
-	// basin; Newton failing FROM THE EXACT SOLUTION is not, and neither is the
-	// reactive ladder failing, which is what cures every other hard case in this
-	// tree. What is left is that the residual has no derivative at its own root.
+	// j = 0, ASSERTED THREE WAYS ON EACH RULE, because two of them are what
+	// rule out the comfortable explanation. A cold Newton failing is
+	// consistent with a bad basin; Newton failing FROM THE EXACT SOLUTION is
+	// not, and neither is the ladder failing. On the fixed rule all three fail
+	// -- the residual has no derivative at its own root -- and on the cut rule
+	// all three converge, which is what says the rule, and not a basin, was
+	// the obstacle.
 	{
-		MovingPlasmaEdge const jumping( 0 );
-		mfem::FunctionCoefficient exact( [ &jumping ]( mfem::Vector const &x )
+		MovingPlasmaEdge const jumping = cutFixture( 0 );
+		struct Way
 		{
-			return jumping.psi( x( 0 ), x( 1 ) );
-		} );
-
-		auto attempt = [ & ]( int which )
-		{
-			mfem::Mesh mesh = makeMesh( 16 );
-			EdgeSource<MovingPlasmaEdge> source( jumping );
-			meq::GradShafranovSolver solver( mesh, 1 );
-			solver.setSource( source );
-			solver.setBoundaryData( exact );
-			if ( which == 1 )
-				solver.setInitialGuess( exact );
-			if ( which == 2 )
-				solver.setGlobalisation(
-					meq::GradShafranovSolver::Globalisation::PicardThenNewton );
-			try { solver.solve(); }
-			catch ( std::exception const & ) { return false; }
-			return true;
+			char const *name;
+			bool exactStart;
+			bool ladder;
 		};
-
-		bool const cold = attempt( 0 );
-		bool const seeded = attempt( 1 );
-		bool const ladder = attempt( 2 );
-		std::printf( "    j = 0, moving edge:  cold %s   from the exact solution %s"
-		             "   PicardThenNewton %s\n",
-		             cold ? "CONVERGED" : "failed", seeded ? "CONVERGED" : "failed",
-		             ladder ? "CONVERGED" : "failed" );
-
-		BOOST_TEST( !cold,
-		            "Newton converged on a moving edge with j = 0, where F jumps "
-		            "in psi and the residual is Lipschitz but not "
-		            "differentiable. If that is now reachable, something has "
-		            "supplied the surface term dF/dpsi ~ F delta( Psi ), "
-		            "and this "
-		            "file's account of j = 0 needs rewriting" );
-		BOOST_TEST( !seeded,
-		            "Newton converged at j = 0 when STARTED FROM THE EXACT "
-		            "SOLUTION, which would make the failure a basin problem "
-		            "rather than a missing derivative -- and would mean the "
-		            "remedy is a globalisation rather than the profile" );
-		BOOST_TEST( !ladder,
-		            "PicardThenNewton converged at j = 0. The reactive ladder "
-		            "cures every other hard case in this tree; if it cures this "
-		            "one, j = 0 is reachable after all and the advice to make the "
-		            "profiles vanish at the edge is too strong" );
+		Way const ways[] = { { "cold", false, false }, { "from the exact solution", true, false },
+		                     { "under the bordered Picard", false, true } };
+		for ( bool cut : { false, true } )
+			for ( Way const &way : ways )
+			{
+				CutRun const run = cutSolve( jumping, 1, 16, way.exactStart, cut, way.ladder );
+				std::printf( "    j = 0, moving edge, %s rule, %s: %s in %d\n", cut ? "cut" : "fixed",
+				             way.name, run.converged ? "CONVERGED" : "failed", run.newton );
+				if ( cut )
+					BOOST_TEST( run.converged,
+					            "on the cut rule, " << way.name << ", Newton did not converge at j = 0 (" << run.failure
+					            << "). The residual is continuous in the unknowns there and the Jacobian carries "
+					            "the edge term, so nothing but a defect stops it" );
+				else
+					BOOST_TEST( !run.converged,
+					            "on the fixed rule, " << way.name << ", Newton converged at j = 0, where F jumps "
+					            "in psi and the residual is discontinuous; this file's account of the fixed "
+					            "rule at j = 0 needs rewriting" );
+			}
 	}
+}
+
+/**
+ * CE-2: AT j = 0 THE CUT RULE'S NEWTON CONVERGES COLD AND FROM THE EXACT
+ * SOLUTION AT EVERY DEGREE AND MESH, TO ONE ANSWER, WITHOUT CRAWLING
+ * (EDGE-NEWTON-PLAN.md section 7).
+ *
+ * The loop is section 3's (solveWithNormalisation()), its support re-decided at
+ * every residual and every line-search trial. The two starts reach the same
+ * discrete solution: a fold or a second root would show as two. A crawl -- a
+ * step cut below 1/64 -- is a defect report even where the solve then
+ * converges (GradShafranovSolver::longestCrawl()), so none is allowed. The
+ * counts are printed against n, which is what says whether they are flat; at
+ * j = 1 and 2 the cold counts are printed beside them.
+ */
+BOOST_AUTO_TEST_CASE( theCutRuleConvergesAtJZeroAtEveryDegreeAndMesh )
+{
+	std::printf( "\n  the cut rule at j = 0: Newton steps, cold / from the exact solution, against n\n"
+	             "    k " );
+	for ( int n : cutMeshes )
+		std::printf( "  %9d", n );
+	std::printf( "\n" );
+	MovingPlasmaEdge const eq0 = cutFixture( 0 );
+	for ( int k : { 1, 2, 3 } )
+	{
+		std::vector< CutRun > const &cold = cutStudy( 0, k );
+		std::printf( "  %3d ", k );
+		for ( std::size_t i = 0; i < cutMeshes.size(); ++i )
+		{
+			CutRun const exact = cutSolve( cutFixture( 0 ), k, cutMeshes[ i ], true );
+			std::printf( "  %4d / %2d", cold[ i ].newton, exact.newton );
+			BOOST_TEST( cold[ i ].converged, "j = 0, k = " << k << ", n = " << cutMeshes[ i ]
+			            << ": the cold solve failed: " << cold[ i ].failure );
+			BOOST_TEST( exact.converged, "j = 0, k = " << k << ", n = " << cutMeshes[ i ]
+			            << ": the solve from the exact solution failed: " << exact.failure );
+			BOOST_TEST( cold[ i ].longestCrawl == 0, "j = 0, k = " << k << ", n = " << cutMeshes[ i ]
+			            << ": the cold solve crawled " << cold[ i ].longestCrawl << " steps in a row" );
+			BOOST_TEST( exact.longestCrawl == 0, "j = 0, k = " << k << ", n = " << cutMeshes[ i ]
+			            << ": the solve from the exact solution crawled " << exact.longestCrawl << " steps" );
+			// One discrete solution: the two errors agree to a millionth of
+			// themselves, or to the working precision's round-off on the
+			// solution's own scale, the plasma's flux a^2, where that is the
+			// larger (single, at n = 64).
+			double const flux = eq0.edgeRadius()*eq0.edgeRadius();
+			double const agree = std::max( 1.0e-6*exact.errors.psi,
+			                               1.0e3*std::numeric_limits< mfem::real_t >::epsilon()*flux );
+			if ( cold[ i ].converged && exact.converged )
+				BOOST_TEST( std::fabs( cold[ i ].errors.psi - exact.errors.psi ) <= agree,
+				            "j = 0, k = " << k << ", n = " << cutMeshes[ i ] << ": cold and exact starts reached "
+				            "different discrete solutions, psi_h errors " << cold[ i ].errors.psi << " and "
+				            << exact.errors.psi );
+		}
+		std::printf( "\n" );
+		std::fflush( stdout );
+	}
+	for ( int j : { 1, 2 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			std::printf( "    j = %d, k = %d, cold:", j, k );
+			for ( CutRun const &run : cutStudy( j, k ) )
+				std::printf( " %d", run.newton );
+			std::printf( "\n" );
+		}
+	std::fflush( stdout );
+}
+
+/**
+ * CE-2: NEWTON'S ORDER IS 2 ON THE CUT RULE, AT j = 0 AND AT j = 1, read on
+ * the field block -- the whole residual, since the fixed labels make no
+ * border.
+ *
+ * READ FROM A SWEEP, NOT FROM A COLD HISTORY. A cold history's first steps are
+ * outside the quadratic regime and its last at round-off, so its observed
+ * orders say little (1.2 to 1.8 on either rule). Here the converged discrete
+ * solution is perturbed by eps along a fixed direction and ONE step taken:
+ * quadratic convergence is e_1 = C e_0^2 with C constant as eps falls, and the
+ * order is read between each pair of neighbouring eps above the floor.
+ *
+ * THE CONTROL IS THE FIXED RULE AT j = 1, whose Jacobian jumps as quadrature
+ * points cross the edge: its C is not constant, and the sweep must see that.
+ */
+BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
+{
+	// From 3e-3 down, the quadratic regime: above it the first step at j = 0
+	// is not yet in it (pair orders 1.0 to 1.25 between 3e-2 and 1e-2, and
+	// 1.77 between 1e-2 and 3e-3 at k = 3; M-433).
+	std::vector< double > const sizes = { 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5 };
+	// e_1 above the floor: a hundred times the residual's round-off on its own
+	// scale, the cold solve's first merit, so the order read is not the
+	// round-off's. In single that floor is above every e_1 but the largest
+	// perturbation's, and the order cannot be read off it: the sweep runs in
+	// double only, as CutSourceJacobian's assembled check does (M-425).
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the order sweep runs in double only; single's floor is above e_1 (M-433)\n" );
+		return;
+	}
+	double const floorFactor = 100.0*std::numeric_limits< mfem::real_t >::epsilon();
+	for ( int j : { 0, 1 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			std::vector< std::pair< double, double > > cut;
+			std::vector< std::pair< double, double > > fixed;
+			for ( bool onCut : { true, false } )
+			{
+				if ( j == 0 && !onCut )
+					continue;
+				MovingPlasmaEdge const eq = cutFixture( j );
+				mfem::Mesh mesh = makeMesh( 16 );
+				CutEdgeSource source( eq );
+				mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+				meq::GradShafranovSolver solver( mesh, k );
+				solver.setSource( source );
+				solver.setBoundaryData( psiCoeff );
+				solver.setCutPlasmaEdge( onCut );
+				solver.solve();
+				double const scale = solver.newtonResiduals().front();
+				mfem::Vector const converged( solver.state() );
+				int const traceStart = converged.Size() - solver.reducedSolution().Size();
+				for ( double eps : sizes )
+				{
+					mfem::Vector start( converged );
+					for ( int i = 0; i < traceStart; ++i )
+						start( i ) += eps*std::sin( 0.37*i + 0.2 );
+					solver.setInitialState( start, {} );
+					solver.setNewtonControl( 0.0, 0.0, 1 );
+					try
+					{
+						solver.solve();
+					}
+					catch ( std::runtime_error const & )
+					{
+						// One step and no target: "did not converge" is the
+						// expected end.
+					}
+					std::vector< double > const &history = solver.newtonResiduals();
+					if ( history.size() >= 2 && history[ 1 ] > floorFactor*scale )
+						( onCut ? cut : fixed ).emplace_back( history[ 0 ], history[ 1 ] );
+				}
+			}
+			auto worstDeviation = []( std::vector< std::pair< double, double > > const &steps, char const *name,
+			                          int j, int k )
+			{
+				double worst = 0.0;
+				std::printf( "    %s rule, j = %d, k = %d: e_1/e_0^2", name, j, k );
+				for ( auto const &step : steps )
+					std::printf( " %.3e", step.second/( step.first*step.first ) );
+				std::printf( "; orders" );
+				for ( std::size_t i = 1; i < steps.size(); ++i )
+				{
+					double const order = std::log( steps[ i - 1 ].second/steps[ i ].second )
+					                     /std::log( steps[ i - 1 ].first/steps[ i ].first );
+					std::printf( " %.2f", order );
+					worst = std::max( worst, std::fabs( order - 2.0 ) );
+				}
+				std::printf( "\n" );
+				std::fflush( stdout );
+				return worst;
+			};
+			double const cutWorst = worstDeviation( cut, "cut", j, k );
+			BOOST_TEST( cut.size() >= 4, "j = " << j << ", k = " << k << ": too few steps above the floor to read an order" );
+			BOOST_TEST( cutWorst < 0.2,
+			            "j = " << j << ", k = " << k << ": Newton's order on the cut rule strays " << cutWorst
+			            << " from 2 between neighbouring perturbations. The cut rule's residual is C^1 with a "
+			            "Lipschitz Jacobian at every j, and its Jacobian is the residual's derivative (CE-1)" );
+			if ( j == 1 )
+			{
+				double const fixedWorst = worstDeviation( fixed, "fixed", j, k );
+				BOOST_TEST( fixedWorst > cutWorst,
+				            "j = 1, k = " << k << ": the fixed rule's Newton order strays " << fixedWorst
+				            << " from 2, no more than the cut rule's " << cutWorst << ": the sweep cannot see a "
+				            "Jacobian that jumps as points cross the edge, so it cannot see one that does not" );
+			}
+		}
+}
+
+/**
+ * CE-2: THE CUT RULE'S RATES AGAINST M-09's BEST APPROXIMATION, j = 0, 1, 2,
+ * k = 1, 2, 3, n = 8 ... 64, under the two-tier rule (CLAUDE_HDGGS.md, *The
+ * fixture ladder*): every neighbouring pair within 0.30 of the target and the
+ * whole sequence within 0.15.
+ *
+ *     q_h    min( k+1, j+1.5 )      its own regularity bound
+ *     psi*   min( k+2, j+2.5 )      where the fixed rule at the shipped
+ *                                   quadrature reads min( k+2, j+2 )
+ *
+ * The errors are measured on a rule exact for the edge (exactErrors()). psi_h
+ * is psiHConvergesAtItsFixedMeshRateOnTheCutRule's.
+ */
+BOOST_AUTO_TEST_CASE( theCutRuleConvergesAtTheBestApproximationsRate )
+{
+	std::printf( "\n  the cut rule, the edge read off psi_h: rates n = 8 ... 64, the sequence and its worst pair\n"
+	             "    j   k     q_h  worst  target     psi*  worst  target\n" );
+	for ( int j : { 0, 1, 2 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			std::vector< CutRun > const &runs = cutStudy( j, k );
+			bool const all = std::all_of( runs.begin(), runs.end(), []( CutRun const &r ) { return r.converged; } );
+			BOOST_TEST( all, "j = " << j << ", k = " << k << ": a solve of the study failed" );
+			if ( !all )
+				continue;
+			std::string const where = "the cut rule, j = " + std::to_string( j ) + ", k = " + std::to_string( k );
+			bool qReadable = false, starReadable = false;
+			Rates const q = ratesOf( runs, &Errors::flux, &Errors::fluxScale, cutRuleFloor.flux, where + ", q_h",
+			                         qReadable );
+			Rates const star = ratesOf( runs, &Errors::star, &Errors::starScale, cutRuleFloor.postProcessed,
+			                            where + ", psi*", starReadable );
+			double const qTarget = std::min( k + 1.0, j + 1.5 );
+			double const starTarget = std::min( k + 2.0, j + 2.5 );
+			std::printf( "  %3d %3d  %6.3f %6.3f  %6.2f   %6.3f %6.3f  %6.2f\n", j, k, q.sequence, q.worstPair,
+			             qTarget, star.sequence, star.worstPair, starTarget );
+			std::fflush( stdout );
+			if ( qReadable )
+			{
+				BOOST_TEST( q.sequence > qTarget - 0.15,
+				            "q_h converged at " << q.sequence << " for j = " << j << ", k = " << k
+				            << ", short of min( k+1, j+1.5 ) = " << qTarget );
+				BOOST_TEST( q.worstPair > qTarget - 0.30,
+				            "q_h's worst pair reads " << q.worstPair << " for j = " << j << ", k = " << k
+				            << ", against min( k+1, j+1.5 ) = " << qTarget );
+			}
+			if ( starReadable )
+			{
+				BOOST_TEST( star.sequence > starTarget - 0.15,
+				            "psi* converged at " << star.sequence << " for j = " << j << ", k = " << k
+				            << ", short of the best approximation's min( k+2, j+2.5 ) = " << starTarget
+				            << " on the exact rule" );
+				BOOST_TEST( star.worstPair > starTarget - 0.30,
+				            "psi*'s worst pair reads " << star.worstPair << " for j = " << j << ", k = " << k
+				            << ", against min( k+2, j+2.5 ) = " << starTarget );
+			}
+		}
+}
+
+/**
+ * CE-2: psi_h ON A FIXED MESH WITH EXACT CUT INTEGRATION CONVERGES AT
+ * min( k+1, j+1.5 ), the target EDGE-NEWTON-PLAN.md section 0 states for this
+ * route, under the two-tier rule. The exact rule leaves psi_h where the fixed
+ * rule has it (M-434); the unfitted best approximation's min( k+1, j+2.5 ) is
+ * PLASMA-EDGE-PLAN.md's acceptance, the two-subdomain route's.
+ */
+BOOST_AUTO_TEST_CASE( psiHConvergesAtItsFixedMeshRateOnTheCutRule )
+{
+	std::printf( "\n  psi_h on the cut rule: rates n = 8 ... 64\n"
+	             "    j   k   psi_h  worst  min( k+1, j+1.5 )\n" );
+	for ( int j : { 0, 1, 2 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			std::vector< CutRun > const &runs = cutStudy( j, k );
+			if ( !std::all_of( runs.begin(), runs.end(), []( CutRun const &r ) { return r.converged; } ) )
+			{
+				BOOST_TEST( false, "j = " << j << ", k = " << k << ": a solve of the study failed" );
+				continue;
+			}
+			bool readable = false;
+			Rates const psi = ratesOf( runs, &Errors::psi, &Errors::psiScale, cutRuleFloor.potential,
+			                           "psi_h on the cut rule, j = " + std::to_string( j ) + ", k = "
+			                           + std::to_string( k ), readable );
+			double const target = std::min( k + 1.0, j + 1.5 );
+			std::printf( "  %3d %3d  %6.3f %6.3f  %6.2f\n", j, k, psi.sequence, psi.worstPair, target );
+			std::fflush( stdout );
+			if ( !readable )
+				continue;
+			BOOST_TEST( psi.sequence > target - 0.15,
+			            "psi_h converged at " << psi.sequence << " for j = " << j << ", k = " << k
+			            << ", short of min( k+1, j+1.5 ) = " << target );
+			BOOST_TEST( psi.worstPair > target - 0.30,
+			            "psi_h's worst pair reads " << psi.worstPair << " for j = " << j << ", k = " << k
+			            << ", against min( k+1, j+1.5 ) = " << target );
+		}
+}
+
+namespace
+{
+	/// One solve of @a eq at degree @a k on the n x n box on the cut rule, as
+	/// cutSolve() takes it, with THE PLASMA CURRENT PRESCRIBED: the plasma
+	/// term scaled by the current scale, a border unknown, and the current the
+	/// exact solution delivers its target (meq::tests::deliveredCurrent()).
+	/// psi_bnd = 0, the fixture's own edge; psi_ax is located, and F does not
+	/// read it.
+	struct CurrentRun
+	{
+		CutRun run;
+		double scale = 0.0;
+		std::vector< meq::GradShafranovSolver::BorderStep > steps;
+	};
+
+	CurrentRun currentSolve( MovingPlasmaEdge const &eq, int k, int n, bool exactStart, double carried = 0.0,
+	                         bool boundaryPoint = false )
+	{
+		mfem::Mesh mesh = makeMesh( n );
+		meq::tests::BorderedEdgeSource source( eq, carried );
+		mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+		meq::GradShafranovSolver solver( mesh, k );
+		solver.setSource( source, eq.psi( 1.0, 0.0 ) );
+		solver.setBoundaryData( psiCoeff );
+		if ( boundaryPoint )
+			solver.setBoundaryFluxPoint( 1.0 + eq.edgeRadius()*std::cos( 0.3 ), eq.edgeRadius()*std::sin( 0.3 ) );
+		solver.setPlasmaCurrent( meq::tests::deliveredCurrent( eq, source ) );
+		solver.setCutPlasmaEdge( true );
+		if ( exactStart )
+			solver.setInitialGuess( psiCoeff );
+		CurrentRun out;
+		try
+		{
+			solver.solve();
+			out.run.converged = true;
+		}
+		catch ( std::exception const &failed )
+		{
+			out.run.failure = failed.what();
+		}
+		out.run.newton = solver.newtonIterations();
+		out.run.longestCrawl = solver.longestCrawl();
+		out.steps = solver.borderSteps();
+		out.scale = solver.plasmaCurrentScale();
+		if ( out.run.converged )
+		{
+			solver.postProcess();
+			out.run.errors = exactErrors( solver, eq );
+		}
+		return out;
+	}
+}
+
+/**
+ * A PRESCRIBED CURRENT THE PLASMA TERM CANNOT CARRY IS REFUSED, NOT CRAWLED INTO.
+ * MovingPlasmaEdge's plasma term, F_in - F_out = -Delta*( c phi^m ), carries no
+ * net current (its flux through the edge vanishes), so the current its exact
+ * solution delivers is zero to round-off; prescribed, the scale's column
+ * dI/dlambda = I/lambda vanishes at the root and the bordered Newton has
+ * nothing to decide the scale by (M-441). The solve refuses it at its
+ * starting iterate, naming why; the floor is setPlasmaCurrentDeterminacy()'s,
+ * derived N epsilon. Off the default: with the floor at zero the same target is
+ * taken; the carried fixture, whose plasma term carries a fraction of its
+ * absolute current, is taken at the derived floor and refused at a floor above
+ * that fraction. A start whose support is empty -- the current row identically
+ * zero -- is refused by name.
+ */
+BOOST_AUTO_TEST_CASE( aPrescribedCurrentThePlasmaCannotCarryIsRefused )
+{
+	MovingPlasmaEdge const eq = cutFixture( 0 );
+	double const a = eq.edgeRadius();
+	auto attempt = [ & ]( double carried, std::optional< double > floor, bool exactStart, double &fraction )
+	{
+		mfem::Mesh mesh = makeMesh( 16 );
+		meq::tests::BorderedEdgeSource source( eq, carried );
+		mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+		meq::GradShafranovSolver solver( mesh, 2 );
+		solver.setSource( source, eq.psi( 1.0, 0.0 ) );
+		solver.setBoundaryData( psiCoeff );
+		if ( exactStart )
+			solver.setInitialGuess( psiCoeff );
+		double const target = meq::tests::deliveredCurrent( eq, source );
+		solver.setPlasmaCurrent( target );
+		solver.setCutPlasmaEdge( true );
+		if ( floor )
+			solver.setPlasmaCurrentDeterminacy( *floor );
+		std::string message;
+		try
+		{
+			solver.solve();
+		}
+		catch ( std::exception const &failed )
+		{
+			message = failed.what();
+		}
+		fraction = std::abs( target )/std::max( solver.plasmaCurrentMagnitude( solver.state() ), 1.0e-300 );
+		return message;
+	};
+	double fraction = 0.0;
+	std::string const zero = attempt( 0.0, std::nullopt, true, fraction );
+	std::printf( "\n  the exact solution's current prescribed on MovingPlasmaEdge: %s\n", zero.c_str() );
+	BOOST_TEST( zero.find( "cannot tell it from zero" ) != std::string::npos,
+	            "the current MovingPlasmaEdge's exact solution delivers, zero to round-off, was not refused by name: '"
+	            << zero << "'" );
+	std::string const unfloored = attempt( 0.0, 0.0, true, fraction );
+	BOOST_TEST( unfloored.find( "cannot tell it from zero" ) == std::string::npos,
+	            "with the floor at zero the same target was still refused: " << unfloored );
+	std::string const carried = attempt( 0.5*a, std::nullopt, true, fraction );
+	std::printf( "    the carried fixture's target is %.3f of its plasma term's absolute current: %s\n", fraction,
+	             carried.empty() ? "converged" : carried.c_str() );
+	BOOST_TEST( carried.empty(), "the carried fixture's current was not solved: " << carried );
+	std::string const above = attempt( 0.5*a, std::min( 0.99, 2.0*fraction ), true, fraction );
+	BOOST_TEST( above.find( "cannot tell it from zero" ) != std::string::npos,
+	            "a floor above the carried fixture's fraction did not refuse it: '" << above << "'" );
+	std::string const empty = attempt( 0.5*a, std::nullopt, false, fraction );
+	std::printf( "    cold, the support empty: %s\n", empty.c_str() );
+	BOOST_TEST( empty.find( "identically zero at the starting iterate" ) != std::string::npos,
+	            "a start with an empty support was not refused by name: '" << empty << "'" );
+}
+
+/**
+ * THE CUT RULE AT j = 0 WITH THE PLASMA CURRENT PRESCRIBED: the current border
+ * on MovingPlasmaEdge, the fixture's plasma term carrying the background
+ * withdrawn from a disc of radius a/2 (meq::tests::BorderedEdgeSource), so the
+ * exact solution is the root at scale one and its current is not zero; the
+ * target is that current (meq::tests::deliveredCurrent()), psi_bnd = 0, from
+ * the exact solution, since a cold start's support is empty. Asserted: every
+ * solve converges with no crawl, and psi_h and q_h at min( k+1, j+1.5 ) under
+ * the two-tier rule, as on the current route. psi* is printed beside the
+ * current route's: prescribing the current does not lift it (M-441), and its
+ * target at j = 0 is the user's decision.
+ */
+BOOST_AUTO_TEST_CASE( thePrescribedCurrentConvergesAtTheCutRulesRates )
+{
+	MovingPlasmaEdge const eq = cutFixture( 0 );
+	double const carried = 0.5*eq.edgeRadius();
+	std::printf( "\n  the cut rule at j = 0, the current prescribed: n = 8 ... 64 from the exact solution\n" );
+	for ( int k : { 1, 2, 3 } )
+	{
+		std::vector< CutRun > runs;
+		std::vector< double > scales;
+		for ( int n : cutMeshes )
+		{
+			CurrentRun const r = currentSolve( eq, k, n, true, carried );
+			BOOST_TEST( r.run.converged, "k = " << k << ", n = " << n << ": the prescribed-current solve failed: "
+			            << r.run.failure );
+			BOOST_TEST( r.run.longestCrawl == 0, "k = " << k << ", n = " << n << ": it crawled "
+			            << r.run.longestCrawl << " steps" );
+			runs.push_back( r.run );
+			scales.push_back( r.scale );
+		}
+		if ( !std::all_of( runs.begin(), runs.end(), []( CutRun const &r ) { return r.converged; } ) )
+			continue;
+		std::vector< CutRun > const &route = cutStudy( 0, k );
+		std::printf( "    k = %d   n   steps   scale - 1      psi_h       q_h        psi*   | the current route's psi*\n", k );
+		for ( std::size_t i = 0; i < runs.size(); ++i )
+			std::printf( "          %3d  %4d  %+.3e  %.3e  %.3e  %.3e  |  %.3e\n", cutMeshes[ i ], runs[ i ].newton,
+			             scales[ i ] - 1.0, runs[ i ].errors.psi, runs[ i ].errors.flux, runs[ i ].errors.star,
+			             route[ i ].errors.star );
+		double const target = std::min( k + 1.0, 1.5 );
+		std::string const where = "the prescribed current, k = " + std::to_string( k );
+		bool psiReadable = false, qReadable = false, starReadable = false, routeReadable = false;
+		Rates const psi = ratesOf( runs, &Errors::psi, &Errors::psiScale, cutRuleFloor.potential, where + ", psi_h",
+		                           psiReadable );
+		Rates const q = ratesOf( runs, &Errors::flux, &Errors::fluxScale, cutRuleFloor.flux, where + ", q_h", qReadable );
+		Rates const star = ratesOf( runs, &Errors::star, &Errors::starScale, cutRuleFloor.postProcessed,
+		                            where + ", psi*", starReadable );
+		Rates const routeStar = ratesOf( route, &Errors::star, &Errors::starScale, cutRuleFloor.postProcessed,
+		                                 "the current route, psi*", routeReadable );
+		std::printf( "      rates: psi_h %.3f (%.3f), q_h %.3f (%.3f), psi* %.3f (%.3f) against min( k+2, j+2.5 ) = %.1f; "
+		             "the current route's psi* %.3f (%.3f)\n", psi.sequence, psi.worstPair, q.sequence, q.worstPair,
+		             star.sequence, star.worstPair, std::min( k + 2.0, 2.5 ), routeStar.sequence, routeStar.worstPair );
+		std::fflush( stdout );
+		if ( psiReadable )
+		{
+			BOOST_TEST( psi.sequence > target - 0.15, where << ": psi_h converges at " << psi.sequence
+			            << ", short of min( k+1, j+1.5 ) = " << target );
+			BOOST_TEST( psi.worstPair > target - 0.30, where << ": psi_h's worst pair reads " << psi.worstPair );
+		}
+		if ( qReadable )
+		{
+			BOOST_TEST( q.sequence > target - 0.15, where << ": q_h converges at " << q.sequence
+			            << ", short of min( k+1, j+1.5 ) = " << target );
+			BOOST_TEST( q.worstPair > target - 0.30, where << ": q_h's worst pair reads " << q.worstPair );
+		}
+	}
+}
+
+namespace
+{
+	/**
+	 * THE CONDUCTOR SPLIT'S FIXTURE: three filaments outside the box, so
+	 * psi_c is harmonic in it (Delta* psi_c = 0) and smooth across the
+	 * plasma, and the split's total psi_p + psi_c is the fixture's own
+	 * solution exactly, whatever the currents: the remainder solves
+	 * Delta* psi_p = -F( psi_p + psi_c ) with psi_p = psi - psi_c on the
+	 * boundary. Currents of a few 1e4 A put psi_c's variation over the
+	 * plasma at the plasma's own flux, a^2.
+	 */
+	meq::ConductorField shapingFilaments()
+	{
+		meq::ConductorField field;
+		field.add( meq::CurrentFilament( 1.0, 0.85, 4.0e4 ) );
+		field.add( meq::CurrentFilament( 1.05, -0.8, 3.0e4 ) );
+		field.add( meq::CurrentFilament( 1.65, 0.1, -3.0e4 ) );
+		return field;
+	}
+
+	/// One solve of @a eq at degree @a k on the n x n box, the support read
+	/// off the field: under the conductor split of shapingFilaments() where
+	/// @a split, on the cut rule where @a cut, I_r psi_c at @a degree (unset
+	/// is derived, r = k); cold, or from the exact solution's remainder.
+	CutRun splitSolve( MovingPlasmaEdge const &eq, int k, int n, bool cut, bool split,
+	                   std::optional< int > degree = std::nullopt, bool exactStart = false,
+	                   meq::GradShafranovSolver **keep = nullptr )
+	{
+		static meq::ConductorField const conductors = shapingFilaments();
+		mfem::Mesh mesh = makeMesh( n );
+		CutEdgeSource source( eq );
+		mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+		mfem::FunctionCoefficient remainder( [ &eq, split ]( mfem::Vector const &x )
+		{
+			return eq.psi( x( 0 ), x( 1 ) ) - ( split ? conductors.psi( x( 0 ), x( 1 ) ) : 0.0 );
+		} );
+		meq::GradShafranovSolver solver( mesh, k );
+		solver.setSource( source );
+		solver.setBoundaryData( psiCoeff );
+		if ( exactStart )
+			solver.setInitialGuess( remainder );
+		if ( split )
+			solver.setConductorField( conductors );
+		meq::CutPlasmaEdge settings;
+		settings.enabled = cut;
+		settings.conductorInterpolantDegree = degree;
+		solver.setCutPlasmaEdge( settings );
+		CutRun run;
+		try
+		{
+			solver.solve();
+			run.converged = true;
+		}
+		catch ( std::exception const &failed )
+		{
+			run.failure = failed.what();
+		}
+		run.newton = solver.newtonIterations();
+		run.longestCrawl = solver.longestCrawl();
+		if ( run.converged )
+		{
+			solver.postProcess();
+			run.errors = exactErrors( solver, eq, split ? &conductors : nullptr );
+			run.potential = solver.potential();
+		}
+		return run;
+	}
+
+	/// e_0 and e_1 of one Newton step from the split's converged state on the
+	/// cut rule, n = 16, perturbed by each of @a sizes along a fixed direction
+	/// in the flux and potential blocks, newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne's
+	/// sweep; the pairs whose e_1 is above a hundred epsilon of the cold merit.
+	std::vector< std::pair< double, double > > splitOrderSweep( MovingPlasmaEdge const &eq, int k,
+	                                                            std::vector< double > const &sizes )
+	{
+		static meq::ConductorField const conductors = shapingFilaments();
+		mfem::Mesh mesh = makeMesh( 16 );
+		CutEdgeSource source( eq );
+		mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+		meq::GradShafranovSolver solver( mesh, k );
+		solver.setSource( source );
+		solver.setBoundaryData( psiCoeff );
+		solver.setConductorField( conductors );
+		solver.setCutPlasmaEdge( true );
+		solver.solve();
+		double const scale = solver.newtonResiduals().front();
+		double const floorFactor = 100.0*std::numeric_limits< mfem::real_t >::epsilon();
+		mfem::Vector const converged( solver.state() );
+		int const traceStart = converged.Size() - solver.reducedSolution().Size();
+		std::vector< std::pair< double, double > > pairs;
+		for ( double eps : sizes )
+		{
+			mfem::Vector start( converged );
+			for ( int i = 0; i < traceStart; ++i )
+				start( i ) += eps*std::sin( 0.37*i + 0.2 );
+			solver.setInitialState( start, {} );
+			solver.setNewtonControl( 0.0, 0.0, 1 );
+			try
+			{
+				solver.solve();
+			}
+			catch ( std::runtime_error const & )
+			{
+				// One step and no target: "did not converge" is the expected end.
+			}
+			std::vector< double > const &history = solver.newtonResiduals();
+			if ( history.size() >= 2 && history[ 1 ] > floorFactor*scale )
+				pairs.emplace_back( history[ 0 ], history[ 1 ] );
+		}
+		return pairs;
+	}
+
+	/// I_r psi_c against the exact psi_c at the cut rule's points: the
+	/// largest difference over every point -- inside, outside and on the
+	/// edge -- of every element the rule certifies cut, at the exact
+	/// solution's remainder, and psi_c's own largest value there.
+	struct InterpolantError
+	{
+		double worst = 0.0;
+		double scale = 0.0;
+		int cutElements = 0;
+		std::size_t points = 0;
+	};
+
+	InterpolantError interpolantError( MovingPlasmaEdge const &eq, int k, int n, std::optional< int > degree )
+	{
+		meq::ConductorField const conductors = shapingFilaments();
+		mfem::Mesh mesh = makeMesh( n );
+		CutEdgeSource source( eq );
+		mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+		mfem::FunctionCoefficient remainder( [ &eq, &conductors ]( mfem::Vector const &x )
+		{
+			return eq.psi( x( 0 ), x( 1 ) ) - conductors.psi( x( 0 ), x( 1 ) );
+		} );
+		meq::GradShafranovSolver solver( mesh, k );
+		solver.setSource( source );
+		solver.setBoundaryData( psiCoeff );
+		solver.setInitialGuess( remainder );
+		solver.setConductorField( conductors );
+		meq::CutPlasmaEdge settings;
+		settings.enabled = true;
+		settings.conductorInterpolantDegree = degree;
+		solver.setCutPlasmaEdge( settings );
+		solver.prepare();
+		mfem::Vector const &state = solver.state();
+		int const potentialStart = solver.fluxSpace().GetVSize();
+		mfem::FiniteElementSpace &space = solver.potentialSpace();
+		InterpolantError out;
+		mfem::Array< int > dofs;
+		mfem::IsoparametricTransformation tr;
+		mfem::Vector point;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			space.GetElementVDofs( e, dofs );
+			mfem::Vector elfun( dofs.Size() );
+			for ( int j = 0; j < dofs.Size(); ++j )
+				elfun( j ) = state( potentialStart + dofs[ j ] );
+			meq::CutQuadrature< mfem::real_t > rule;
+			if ( !solver.cutRuleAt( e, elfun, rule ) )
+				continue;
+			++out.cutElements;
+			mfem::Vector interpolant = solver.cutRuleField( e, elfun );
+			interpolant -= elfun;
+			mfem::FiniteElement const &el = *space.GetFE( e );
+			mfem::Vector shape( el.GetDof() );
+			mesh.GetElementTransformation( e, &tr );
+			auto at = [ & ]( double x, double y )
+			{
+				mfem::IntegrationPoint ip;
+				ip.Set2( x, y );
+				tr.SetIntPoint( &ip );
+				tr.Transform( ip, point );
+				el.CalcShape( ip, shape );
+				double const exact = conductors.psi( point( 0 ), point( 1 ) );
+				out.worst = std::max( out.worst, std::abs( shape*interpolant - exact ) );
+				out.scale = std::max( out.scale, std::abs( exact ) );
+				++out.points;
+			};
+			for ( auto const *side : { &rule.inside, &rule.outside } )
+				for ( auto const &p : *side )
+					at( p.x, p.y );
+			for ( auto const &p : rule.surface )
+				at( p.x, p.y );
+		}
+		return out;
+	}
+}
+
+/**
+ * EDGE-NEWTON-PLAN.md SECTION 1.2: UNDER THE CONDUCTOR SPLIT THE LEVEL SET IS
+ * psi_p,h + I_r psi_c, AND I_r psi_c CONVERGES AT ITS DEGREE AT THE CUT RULE'S
+ * POINTS. The plan's risk row, "the conductor interpolant's error enters the
+ * source": the largest | I_r psi_c - psi_c | over every point of every cut
+ * element, at the derived r = k and off it at r = k - 1, on three dyadic
+ * meshes, whose rate is r+1 -- the nodal interpolant's in the largest norm --
+ * under the two-tier rule, read above the working precision's round-off on
+ * psi_c's own scale: n = 8, 16, 32, and one level coarser, n = 4, 8, 16, at
+ * r = 3, whose n = 32 reads 4e-9 in double, on single's round-off
+ * (M-442): the ladder stays off the floor rather than reading it.
+ */
+BOOST_AUTO_TEST_CASE( theConductorInterpolantConvergesAtItsDegreeAtTheCutRulesPoints )
+{
+	MovingPlasmaEdge const eq = cutFixture( 0 );
+	std::printf( "\n  I_r psi_c against psi_c at the cut rule's points: largest error on three dyadic meshes\n" );
+	for ( int k : { 1, 2, 3 } )
+		for ( int r : { k, k - 1 } )
+		{
+			std::vector< int > const meshes = r >= 3 ? std::vector< int >{ 4, 8, 16 } : std::vector< int >{ 8, 16, 32 };
+			if ( r < 1 )
+				continue;
+			std::optional< int > const degree = r == k ? std::nullopt : std::optional< int >( r );
+			std::vector< double > errors, scales;
+			std::printf( "    k = %d, r = %d%s:", k, r, r == k ? " (derived)" : "" );
+			for ( int n : meshes )
+			{
+				InterpolantError const e = interpolantError( eq, k, n, degree );
+				std::printf( " n = %d %.3e (%d cut, scale %.3e)", n, e.worst, e.cutElements, e.scale );
+				BOOST_TEST( e.cutElements > 0, "k = " << k << ", n = " << n << ": no element is cut" );
+				errors.push_back( e.worst );
+				scales.push_back( e.scale );
+			}
+			std::size_t const above = meshesAboveFloor( errors, scales, projectionFloor );
+			bool const readable = rateReadable( above, errors.size(), "I_r psi_c at k = " + std::to_string( k )
+			                                    + ", r = " + std::to_string( r ) );
+			double const sequence = leadingRate( errors, readable ? above : errors.size(),
+			                                     static_cast< double >( meshes[ ( readable ? above : errors.size() ) - 1 ] )
+			                                     /meshes.front() );
+			double worstPair = std::numeric_limits< double >::infinity();
+			for ( std::size_t i = 1; i < ( readable ? above : errors.size() ); ++i )
+				worstPair = std::min( worstPair, std::log2( errors[ i - 1 ]/errors[ i ] ) );
+			std::printf( "; rate %.3f, worst pair %.3f, target %d\n", sequence, worstPair, r + 1 );
+			std::fflush( stdout );
+			if ( !readable )
+				continue;
+			BOOST_TEST( sequence > r + 1 - 0.15, "k = " << k << ", r = " << r << ": I_r psi_c converges at "
+			            << sequence << " at the cut rule's points, short of its degree's r+1 = " << r + 1 );
+			BOOST_TEST( worstPair > r + 1 - 0.30, "k = " << k << ", r = " << r << ": I_r psi_c's worst pair reads "
+			            << worstPair << " against r+1 = " << r + 1 );
+		}
+}
+
+/**
+ * r ABOVE k IS REFUSED, NAMING WHY: the level set would be a degree-r
+ * polynomial beside the degree-k test space, and the rule's tables and every
+ * cut consumer would read a second polynomial (EDGE-NEWTON-PLAN.md section
+ * 1.2). So is r below 1; r from 1 to k is taken.
+ */
+BOOST_AUTO_TEST_CASE( aConductorInterpolantAboveTheElementsDegreeIsRefused )
+{
+	for ( int k : { 1, 2, 3 } )
+	{
+		mfem::Mesh mesh = makeMesh( 8 );
+		meq::GradShafranovSolver solver( mesh, k );
+		meq::CutPlasmaEdge settings;
+		settings.conductorInterpolantDegree = k + 1;
+		std::string message;
+		try
+		{
+			solver.setCutPlasmaEdge( settings );
+		}
+		catch ( std::invalid_argument const &refused )
+		{
+			message = refused.what();
+		}
+		BOOST_TEST( message.find( "second polynomial" ) != std::string::npos,
+		            "k = " << k << ": r = k + 1 was not refused with its reason: '" << message << "'" );
+		settings.conductorInterpolantDegree = 0;
+		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( settings ), std::invalid_argument );
+		for ( int r = 1; r <= k; ++r )
+		{
+			settings.conductorInterpolantDegree = r;
+			BOOST_CHECK_NO_THROW( solver.setCutPlasmaEdge( settings ) );
+		}
+	}
+}
+
+/**
+ * THE CONDUCTOR SPLIT SOLVES ON THE CUT RULE (EDGE-NEWTON-PLAN.md section 1.2):
+ * the fixture of shapingFilaments(), whose total is MovingPlasmaEdge's own
+ * solution, at j = 0 and j = 1, k = 1, 2, 3, n = 8 ... 64, cold.
+ *
+ *   * every solve converges, with no crawl;
+ *   * psi_h at min( k+1, j+1.5 ), the cut rule's fixed-mesh target, under the
+ *     two-tier rule, the interpolant's error below it;
+ *   * at j = 1, where the fixed rule converges too, the cut rule's answer
+ *     and the fixed rule's -- both under the split -- part by no more than
+ *     each misses the exact solution: their difference falls at the same
+ *     target;
+ *   * Newton's order is 2 on the split, read from the converged state
+ *     perturbed and one step taken (newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne's
+ *     sweep), in double only as that one is.
+ */
+BOOST_AUTO_TEST_CASE( theConductorSplitSolvesOnTheCutRule )
+{
+	std::printf( "\n  the conductor split on the cut rule: psi_h errors, n = 8 ... 64, cold\n" );
+	for ( int j : { 0, 1 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			MovingPlasmaEdge const eq = cutFixture( j );
+			std::vector< CutRun > split, fixed;
+			for ( int n : cutMeshes )
+			{
+				split.push_back( splitSolve( eq, k, n, true, true ) );
+				if ( j >= 1 )
+					fixed.push_back( splitSolve( eq, k, n, false, true ) );
+			}
+			std::vector< CutRun > const &plain = cutStudy( j, k );
+			std::printf( "    j = %d, k = %d, split / no split:", j, k );
+			for ( std::size_t i = 0; i < split.size(); ++i )
+			{
+				std::printf( " %.3e (%d) / %.3e", split[ i ].errors.psi, split[ i ].newton, plain[ i ].errors.psi );
+				BOOST_TEST( split[ i ].converged, "j = " << j << ", k = " << k << ", n = " << cutMeshes[ i ]
+				            << ": the split on the cut rule failed: " << split[ i ].failure );
+				BOOST_TEST( split[ i ].longestCrawl == 0, "j = " << j << ", k = " << k << ", n = " << cutMeshes[ i ]
+				            << ": the split on the cut rule crawled " << split[ i ].longestCrawl << " steps" );
+			}
+			std::printf( "\n" );
+			if ( !std::all_of( split.begin(), split.end(), []( CutRun const &r ) { return r.converged; } ) )
+				continue;
+			double const target = std::min( k + 1.0, j + 1.5 );
+			bool readable = false;
+			Rates const psi = ratesOf( split, &Errors::psi, &Errors::psiScale, cutRuleFloor.potential,
+			                           "the split's psi_h, j = " + std::to_string( j ) + ", k = " + std::to_string( k ),
+			                           readable );
+			std::printf( "      psi_h %.3f (worst pair %.3f), target %.2f\n", psi.sequence, psi.worstPair, target );
+			if ( readable )
+			{
+				BOOST_TEST( psi.sequence > target - 0.15, "j = " << j << ", k = " << k << ": the split's psi_h converges at "
+				            << psi.sequence << ", short of min( k+1, j+1.5 ) = " << target );
+				BOOST_TEST( psi.worstPair > target - 0.30, "j = " << j << ", k = " << k << ": the split's psi_h's worst "
+				            "pair reads " << psi.worstPair << " against " << target );
+			}
+			if ( j >= 1 && std::all_of( fixed.begin(), fixed.end(), []( CutRun const &r ) { return r.converged; } ) )
+			{
+				std::printf( "      the fixed rule under the split:" );
+				for ( CutRun const &r : fixed )
+					std::printf( " %.3e (%d)", r.errors.psi, r.newton );
+				std::printf( "\n" );
+				bool fixedReadable = false;
+				Rates const fixedPsi = ratesOf( fixed, &Errors::psi, &Errors::psiScale, cutRuleFloor.potential,
+				                                "the fixed rule's psi_h under the split", fixedReadable );
+				std::printf( "      fixed rule psi_h %.3f (worst pair %.3f)\n", fixedPsi.sequence, fixedPsi.worstPair );
+				// The two answers' L2 difference, on one mesh and space.
+				std::vector< double > differences, scales;
+				for ( std::size_t i = 0; i < fixed.size(); ++i )
+				{
+					mfem::Mesh mesh = makeMesh( cutMeshes[ i ] );
+					mfem::L2_FECollection collection( k, 2, mfem::BasisType::GaussLobatto );
+					mfem::FiniteElementSpace space( &mesh, &collection );
+					mfem::GridFunction a( &space ), b( &space );
+					a = split[ i ].potential;
+					b = fixed[ i ].potential;
+					mfem::GridFunctionCoefficient other( &b );
+					differences.push_back( a.ComputeL2Error( other ) );
+					scales.push_back( split[ i ].errors.psiScale );
+				}
+				std::printf( "      the cut rule's answer less the fixed rule's:" );
+				for ( double d : differences )
+					std::printf( " %.3e", d );
+				std::size_t const above = meshesAboveFloor( differences, scales, cutRuleFloor.potential );
+				bool const diffReadable = rateReadable( above, differences.size(), "cut less fixed under the split" );
+				std::size_t const used = diffReadable ? above : differences.size();
+				double const rate = leadingRate( differences, used, static_cast< double >( cutMeshes[ used - 1 ] )/cutMeshes.front() );
+				std::printf( "; rate %.3f against %.2f\n", rate, target );
+				if ( diffReadable )
+					BOOST_TEST( rate > target - 0.15, "j = " << j << ", k = " << k << ": under the split the cut rule's "
+					            "answer and the fixed rule's part at a rate of " << rate << ", short of " << target );
+			}
+			std::fflush( stdout );
+		}
+
+	// Newton's order on the split, double only (M-433's reason).
+	if ( sizeof( mfem::real_t ) != sizeof( double ) )
+	{
+		std::printf( "  single: the order sweep runs in double only; single's floor is above e_1 (M-433)\n" );
+		return;
+	}
+	std::vector< double > const sizes = { 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5 };
+	for ( int j : { 0, 1 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			std::vector< std::pair< double, double > > const pairs = splitOrderSweep( cutFixture( j ), k, sizes );
+			std::printf( "    the split, j = %d, k = %d: e_1/e_0^2", j, k );
+			for ( auto const &step : pairs )
+				std::printf( " %.3e", step.second/( step.first*step.first ) );
+			double worst = 0.0;
+			std::printf( "; orders" );
+			for ( std::size_t i = 1; i < pairs.size(); ++i )
+			{
+				double const order = std::log( pairs[ i - 1 ].second/pairs[ i ].second )
+				                     /std::log( pairs[ i - 1 ].first/pairs[ i ].first );
+				std::printf( " %.2f", order );
+				worst = std::max( worst, std::fabs( order - 2.0 ) );
+			}
+			std::printf( "\n" );
+			std::fflush( stdout );
+			BOOST_TEST( pairs.size() >= 4, "j = " << j << ", k = " << k << ": too few steps above the floor to read "
+			            "an order on the split" );
+			BOOST_TEST( worst < 0.2, "j = " << j << ", k = " << k << ": Newton's order on the split strays " << worst
+			            << " from 2. The level set is psi_p,h + I_r psi_c, a constant shift of the potential, so the "
+			            "Jacobian is the cut rule's, which is the residual's derivative" );
+		}
+}
+
+/**
+ * CE-2: EVERY PLASMA CONSUMER OF EDGE-NEWTON-PLAN.md SECTION 5.1 READS THE CUT
+ * RULE, checked at j = 0 against closed forms. The state is the circle's own
+ * level set phi = a^2 - | x - c |^2, which a degree-2 potential represents
+ * exactly, so the cut rule's plasma is the disc and every integral over it has
+ * a closed form; the fixed rule's staircase misses each by orders more than
+ * the rule's floor, which is the control. The source is NormalisedMHDSource
+ * with constant p' and g g', F = mu0 R^2 p' + g g' on the disc (the labels
+ * psi_ax = 1, psi_b = 0, so sigma = 1):
+ *
+ *   the delivered current     int_disc F/R           = mu0 p' pi a^2 R0 + g g' 2 pi ( R0 - sqrt( R0^2 - a^2 ) )
+ *   the plasma's area         sum fraction x area    = pi a^2                   (element regions)
+ *   the estimator's eta_1     against the same sum on a rule exact for the circle
+ *
+ * The retained linearisation's applied Jacobian -- sourceTerm() under
+ * applyRetainedJacobian(), which solveTangent() refines against -- is
+ * CutSourceJacobian's assembled check, with the refinement on. The driver's
+ * own delivered current in Run.cpp reads the solver's cut rule the same way;
+ * the driver does not switch the rule on until CE-5.
+ *
+ * The bordered rows' edge parts -- the psi_b column, the current row, a
+ * delivered integral's row -- are CutBorderJacobian's.
+ */
+BOOST_AUTO_TEST_CASE( everyPlasmaConsumerReadsTheCutRule )
+{
+	double const radius = 0.23456789;
+	double const centreR = 1.0;
+	double const pPrime = 0.8;
+	double const ggPrime = 0.5;
+	double const mu0 = 1.0;
+	auto profile = []( double value )
+	{
+		return std::make_shared< meq::ConstantProfile const >( value );
+	};
+	double const current = mu0*pPrime*M_PI*radius*radius*centreR
+	                       + ggPrime*2.0*M_PI*( centreR - std::sqrt( centreR*centreR - radius*radius ) );
+	double const area = M_PI*radius*radius;
+	mfem::FunctionCoefficient phi( [ = ]( mfem::Vector const &x )
+	{
+		double const dr = x( 0 ) - centreR;
+		return radius*radius - dr*dr - x( 1 )*x( 1 );
+	} );
+
+	std::printf( "\n  the consumers at j = 0 on the circle's own level set, k = 2: relative error from the "
+	             "closed form, cut rule (fixed rule)\n" );
+	for ( int n : { 8, 16 } )
+	{
+		double errorOf[ 2 ][ 3 ] = {};
+		for ( int cut : { 0, 1 } )
+		{
+			meq::NormalisedMHDSource source( profile( pPrime ), profile( ggPrime ), 1.0, mu0 );
+			source.setNormalisation( 1.0, 0.0 );
+			source.setPlasmaSupport( true );
+			mfem::Mesh mesh = makeMesh( n );
+			meq::GradShafranovSolver solver( mesh, 2 );
+			solver.setSource( source );
+			solver.setBoundaryData( phi );
+			solver.setCutPlasmaEdge( cut == 1 );
+			solver.setInitialGuess( phi );
+			solver.prepare();
+
+			if ( cut == 1 )
+			{
+				errorOf[ 1 ][ 0 ] = std::fabs( solver.deliveredPlasmaCurrent() - current )/current;
+				meq::ElementMaterials const record = solver.elementMaterials( meq::MaterialTable() );
+				double plasmaArea = 0.0;
+				for ( int e = 0; e < record.elementCount(); ++e )
+					plasmaArea += record.plasmaFraction[ static_cast< std::size_t >( e ) ]
+					              *record.area[ static_cast< std::size_t >( e ) ];
+				errorOf[ 1 ][ 1 ] = std::fabs( plasmaArea - area )/area;
+			}
+			else
+			{
+				// THE CONTROL: the same two integrals on the source's fixed rule
+				// and gate, which is what a consumer that ignored the cut rule
+				// would read. An unbordered solve on the fixed rule delivers no
+				// current at all, so this is computed here.
+				double fixedCurrent = 0.0;
+				double fixedArea = 0.0;
+				mfem::GridFunction const &psi = solver.potential();
+				for ( int e = 0; e < mesh.GetNE(); ++e )
+				{
+					mfem::IsoparametricTransformation tr;
+					mesh.GetElementTransformation( e, &tr );
+					mfem::IntegrationRule const &ir = mfem::IntRules.Get(
+						mfem::Geometry::TRIANGLE, 2*2 + solver.sourceQuadratureOrder() );
+					for ( int i = 0; i < ir.GetNPoints(); ++i )
+					{
+						mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+						tr.SetIntPoint( &ip );
+						mfem::Vector x;
+						tr.Transform( ip, x );
+						double const value = psi.GetValue( e, ip );
+						if ( !source.insidePlasma( x( 0 ), x( 1 ), value ) )
+							continue;
+						fixedCurrent += ip.weight*tr.Weight()*source.f( x( 0 ), x( 1 ), value )/x( 0 );
+						fixedArea += ip.weight*tr.Weight();
+					}
+				}
+				errorOf[ 0 ][ 0 ] = std::fabs( fixedCurrent - current )/current;
+				errorOf[ 0 ][ 1 ] = std::fabs( fixedArea - area )/area;
+			}
+
+			meq::ResidualEstimator estimator( solver, source );
+			estimator.setPotential( meq::ResidualEstimator::Potential::Raw );
+			double const eta = estimator.component( meq::ResidualEstimator::Term::Divergence );
+			double const reference = exactDivergenceTerm( solver, source, centreR, radius );
+			errorOf[ cut ][ 2 ] = std::fabs( eta - reference )/reference;
+		}
+		std::printf( "    n = %2d: delivered current %.2e (%.2e); plasma area %.2e (%.2e); "
+		             "eta_1 %.2e (%.2e)\n", n, errorOf[ 1 ][ 0 ], errorOf[ 0 ][ 0 ], errorOf[ 1 ][ 1 ],
+		             errorOf[ 0 ][ 1 ], errorOf[ 1 ][ 2 ], errorOf[ 0 ][ 2 ] );
+		std::fflush( stdout );
+		char const *names[ 3 ] = { "the delivered current", "the element regions' plasma area",
+		                           "the estimator's eta_1" };
+		// The rule's own floor, R5's tolerance in the element's reference
+		// length, with room for the sums; the fixed rule's staircase is
+		// orders above it, which is what lets the check tell them apart.
+		double const floor = 1.0e3*std::numeric_limits< mfem::real_t >::epsilon();
+		for ( int c = 0; c < 3; ++c )
+		{
+			BOOST_TEST( errorOf[ 1 ][ c ] < floor,
+			            "n = " << n << ": " << names[ c ] << " reads " << errorOf[ 1 ][ c ] << " relative from its "
+			            "closed form on the cut rule: it does not integrate the plasma the residual does" );
+			BOOST_TEST( errorOf[ 0 ][ c ] > 10.0*floor,
+			            "n = " << n << ": " << names[ c ] << " on the fixed rule reads " << errorOf[ 0 ][ c ]
+			            << " from the closed form, so the check cannot tell the two rules apart" );
+		}
+	}
+}
+
+/**
+ * EDGE-NEWTON-PLAN.md SECTION 3.1's HOOK: A meq::LinearisationPolicy CHANGES
+ * THE DIRECTION AND NOT THE ANSWER. On the cut rule at j = 0 (k = 2,
+ * n = 16), against the default Newton:
+ *
+ *   * BorderedPicardThenNewtonPolicy set by hand is
+ *     Globalisation::BorderedPicardThenNewton, history for history;
+ *   * a per-step switcher -- A_lin with a slack for its first steps, Newton
+ *     after, reading the predicted reduction and the stiffness -- and a
+ *     constant blend reach the same discrete solution;
+ *   * what the policy reads is there: the predicted and actual reductions
+ *     after the first step, a positive reaction and edge share on the cut
+ *     rule, the decision flips counted;
+ *   * a choice the loop cannot honour, and a policy beside a globalisation,
+ *     are refused.
+ */
+namespace
+{
+	/// A_lin with a slack for the first @a picardSteps steps, then Newton;
+	/// it keeps every record it is shown.
+	class SwitchingPolicy : public meq::LinearisationPolicy
+	{
+		public:
+			explicit SwitchingPolicy( int picardStepsIn, double slackIn )
+				: picardSteps( picardStepsIn ), slack( slackIn )
+			{
+			}
+			meq::LinearisationChoice choose( meq::StepRecord const &record ) override
+			{
+				records.push_back( record );
+				if ( record.iteration < picardSteps )
+					return meq::LinearisationChoice{ 0.0, 0.0, slack };
+				return meq::LinearisationChoice{};
+			}
+			int budgetPhases() const override
+			{
+				return 2;
+			}
+			bool wantsPrediction() const override
+			{
+				return true;
+			}
+			bool wantsStiffness() const override
+			{
+				return true;
+			}
+			std::vector< meq::StepRecord > records;
+		private:
+			int picardSteps;
+			double slack;
+	};
+
+	/// @a choice for the first @a stepsIn steps, then Newton: a blend's linear
+	/// rate is not converging to anything below the working precision, and the
+	/// round-off stop is Newton's.
+	class FixedPolicy : public meq::LinearisationPolicy
+	{
+		public:
+			explicit FixedPolicy( meq::LinearisationChoice choiceIn, int stepsIn = 1000 )
+				: choice( choiceIn ), steps( stepsIn )
+			{
+			}
+			meq::LinearisationChoice choose( meq::StepRecord const &record ) override
+			{
+				return record.iteration < steps ? choice : meq::LinearisationChoice{};
+			}
+			int budgetPhases() const override
+			{
+				return 4;
+			}
+		private:
+			meq::LinearisationChoice choice;
+			int steps;
+	};
+}
+
+BOOST_AUTO_TEST_CASE( aLinearisationPolicyChangesTheDirectionAndNotTheAnswer )
+{
+	MovingPlasmaEdge const eq = cutFixture( 0 );
+	mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+	struct Outcome
+	{
+		bool converged = false;
+		std::vector< double > history;
+		mfem::Vector state;
+		std::string failure;
+	};
+	auto run = [ & ]( meq::LinearisationPolicy *policy, bool globalisation )
+	{
+		mfem::Mesh mesh = makeMesh( 16 );
+		CutEdgeSource source( eq );
+		meq::GradShafranovSolver solver( mesh, 2 );
+		solver.setSource( source );
+		solver.setBoundaryData( psiCoeff );
+		solver.setCutPlasmaEdge( true );
+		if ( globalisation )
+			solver.setGlobalisation( meq::GradShafranovSolver::Globalisation::BorderedPicardThenNewton );
+		solver.setLinearisationPolicy( policy );
+		Outcome out;
+		try
+		{
+			solver.solve();
+			out.converged = true;
+		}
+		catch ( std::exception const &failed )
+		{
+			out.failure = failed.what();
+		}
+		out.history = solver.newtonResiduals();
+		out.state = solver.state();
+		return out;
+	};
+	auto distance = []( Outcome const &a, Outcome const &b )
+	{
+		mfem::Vector difference( a.state );
+		difference -= b.state;
+		return difference.Normlinf()/b.state.Normlinf();
+	};
+
+	Outcome const newton = run( nullptr, false );
+	BOOST_TEST_REQUIRE( newton.converged, "the default Newton failed: " << newton.failure );
+
+	meq::BorderedPicardThenNewtonPolicy byHand( 1.0e-3 );
+	Outcome const policy = run( &byHand, false );
+	Outcome const named = run( nullptr, true );
+	BOOST_TEST( policy.converged );
+	BOOST_TEST( named.converged );
+	BOOST_TEST( policy.history == named.history,
+	            "BorderedPicardThenNewtonPolicy set by hand and Globalisation::BorderedPicardThenNewton took "
+	            "different steps; the globalisation is that policy" );
+	BOOST_TEST( byHand.handedOffAtTolerance() );
+
+	SwitchingPolicy switching( 3, 0.5 );
+	Outcome const switched = run( &switching, false );
+	FixedPolicy blend( meq::LinearisationChoice{ 0.5, 0.5, 0.0 }, 8 );
+	Outcome const blended = run( &blend, false );
+	std::printf( "\n  the policy hook at j = 0, k = 2, n = 16: steps Newton %zu, bordered Picard %zu, "
+	             "switching %zu, blend %zu; from Newton's answer %.2e, %.2e, %.2e\n",
+	             newton.history.size() - 1, policy.history.size() - 1, switched.history.size() - 1,
+	             blended.history.size() - 1, distance( policy, newton ), distance( switched, newton ),
+	             distance( blended, newton ) );
+	BOOST_TEST( switched.converged, "the switching policy failed: " << switched.failure );
+	BOOST_TEST( blended.converged, "the blend failed: " << blended.failure );
+	// The same discrete root, to the solve's own target over the answer's
+	// conditioning, or the working precision's round-off on the answer's scale.
+	double const same = std::max( 1.0e-9, 1.0e3*std::numeric_limits< mfem::real_t >::epsilon() );
+	BOOST_TEST( distance( policy, newton ) < same );
+	BOOST_TEST( distance( switched, newton ) < same );
+	BOOST_TEST( distance( blended, newton ) < same );
+
+	BOOST_TEST_REQUIRE( switching.records.size() >= 3 );
+	meq::StepRecord const &second = switching.records[ 1 ];
+	BOOST_TEST( std::isfinite( second.actualReduction ), "no actual reduction after the first step" );
+	BOOST_TEST( std::isfinite( second.predictedReduction ), "no predicted reduction after the first step" );
+	BOOST_TEST( second.reactionShare > 0.0, "the reaction's share is " << second.reactionShare );
+	BOOST_TEST( second.edgeShare > 0.0, "the edge term's share on the cut rule is " << second.edgeShare );
+	BOOST_TEST( second.decisionFlips >= 0 );
+	BOOST_TEST( second.previous.isPicard() );
+	BOOST_TEST( std::isnan( switching.records.front().actualReduction ) );
+
+	FixedPolicy refused( meq::LinearisationChoice{ 1.5, 1.0, 0.0 } );
+	Outcome const outOfRange = run( &refused, false );
+	BOOST_TEST( !outOfRange.converged );
+	BOOST_TEST( outOfRange.failure.find( "theta" ) != std::string::npos, outOfRange.failure );
+	Outcome const beside = run( &blend, true );
+	BOOST_TEST( !beside.converged );
+	BOOST_TEST( beside.failure.find( "Globalisation::None" ) != std::string::npos, beside.failure );
 }
 
 /*
@@ -1404,6 +3083,8 @@ namespace
 		double distance;
 		int widened;
 		double psi, flux, star;
+		/// The L2 norms of psi_h, q_h and psi*: the round-off floor's scales.
+		double psiScale = 0.0, fluxScale = 0.0, starScale = 0.0;
 	};
 
 	/// @param faceOrder the rule on each face of Gamma_{p,h} for the transferred
@@ -1460,10 +3141,16 @@ namespace
 		p.widened = d.path->NumWidened();
 		p.psi = solver.potentialError( psiCoeff );
 		p.flux = solver.fluxError( fluxCoeff );
+		mfem::Vector origin( 2 );
+		origin = 0.0;
+		mfem::VectorConstantCoefficient zeroFlux( origin );
+		p.psiScale = solver.potentialError( zero );
+		p.fluxScale = solver.fluxError( zeroFlux );
 		// After the two above, so that whatever postProcess() does to the solver
 		// cannot move a number this file has already measured.
 		solver.postProcess();
 		p.star = solver.postProcessedPotentialError( psiCoeff );
+		p.starScale = solver.postProcessedPotentialError( zero );
 		return p;
 	}
 
@@ -1576,7 +3263,23 @@ namespace
 		/// The points themselves, so a caller can compare the two routes
 		/// mesh by mesh rather than only rate by rate. MEASUREMENTS.md M-83.
 		std::vector<EdgePoint> points;
+		/// The three rates read above the round-off floor, and whether each
+		/// may be asserted on; psi, flux and star above are the whole
+		/// ladder's, which the tables print.
+		FloorRate psiAbove, fluxAbove, starAbove;
 	};
+
+	/// A ladder of errors with their scales, read above the floor.
+	FloorRate floorRateOf( std::vector<double> const &errors, std::vector<double> const &scales,
+	                       std::vector<double> const &sizes, double multiple, std::string const &what )
+	{
+		std::size_t const above = meshesAboveFloor( errors, scales, multiple );
+		FloorRate out;
+		out.readable = rateReadable( above, errors.size(), what );
+		if ( out.readable )
+			out.rate = leadingRate( errors, above, sizes.front()/sizes[ above - 1 ] );
+		return out;
+	}
 
 	/// One refinement sequence on Omega_{p,h}: print it, assert psi and q at
 	/// k+1 across the sequence and monotone per pair, and hand back the three
@@ -1600,7 +3303,29 @@ namespace
 		std::fflush( stdout );
 
 		int const j = eq.vanishingOrder();
-		for ( std::size_t i = 1; i < points.size(); ++i )
+		std::string const where = std::string( what ) + ", j = " + std::to_string( j ) + ", k = "
+		                          + std::to_string( k );
+		std::vector<double> hs, ps, qs, ss, pScale, qScale, sScale;
+		for ( EdgePoint const &p : points )
+		{
+			hs.push_back( p.h );
+			ps.push_back( p.psi );
+			qs.push_back( p.flux );
+			ss.push_back( p.star );
+			pScale.push_back( p.psiScale );
+			qScale.push_back( p.fluxScale );
+			sScale.push_back( p.starScale );
+		}
+		s.psiAbove = floorRateOf( ps, pScale, hs, pe0Floor.potential, where + ", psi_h" );
+		s.fluxAbove = floorRateOf( qs, qScale, hs, pe0Floor.flux, where + ", q_h" );
+		s.starAbove = floorRateOf( ss, sScale, hs, pe0Floor.postProcessed, where + ", psi*" );
+		// The pairs read above every field's floor; none where a ladder is too
+		// short to assert on.
+		std::size_t const pairsAbove = std::min( { meshesAboveFloor( ps, pScale, pe0Floor.potential ),
+		                                           meshesAboveFloor( qs, qScale, pe0Floor.flux ),
+		                                           meshesAboveFloor( ss, sScale, pe0Floor.postProcessed ) } );
+		std::size_t const pairsRead = pairsAbove >= meshesForARate ? pairsAbove : 0;
+		for ( std::size_t i = 1; i < pairsRead; ++i )
 		{
 			BOOST_TEST( points[ i ].psi < points[ i - 1 ].psi,
 			            what << ", j = " << j << ", k = " << k << ": L2( psi ) ROSE "
@@ -1644,10 +3369,11 @@ namespace
 		 * FALLS at every refinement, checked pair by pair above. psi* keeps its
 		 * rate gate, because psi* is what the interface treatment actually moves.
 		 */
-		BOOST_TEST( points.back().star < points.back().psi,
-		            what << ", j = " << j << ", k = " << k << ": psi* is "
-		            << points.back().star << " against psi_h's " << points.back().psi
-		            << " -- the post-processing has bought nothing" );
+		if ( pairsRead > 0 )
+			BOOST_TEST( points[ pairsRead - 1 ].star < points[ pairsRead - 1 ].psi,
+			            what << ", j = " << j << ", k = " << k << ": psi* is "
+			            << points[ pairsRead - 1 ].star << " against psi_h's " << points[ pairsRead - 1 ].psi
+			            << " -- the post-processing has bought nothing" );
 		for ( EdgePoint const &p : points )
 			BOOST_TEST( p.widened == 0,
 			            what << ", j = " << j << ", k = " << k << ", h = " << p.h
@@ -1681,7 +3407,11 @@ namespace
 			[ &eq ]( mfem::Vector const &x, mfem::Vector &v )
 			{ double fluxR = 0.0, fluxZ = 0.0; eq.flux( x( 0 ), x( 1 ), fluxR, fluxZ ); v( 0 ) = fluxR; v( 1 ) = fluxZ; } );
 
-		std::vector<double> hs, ps, qs, ss;
+		std::vector<double> hs, ps, qs, ss, pScale, qScale, sScale;
+		mfem::ConstantCoefficient zero( 0.0 );
+		mfem::Vector origin( 2 );
+		origin = 0.0;
+		mfem::VectorConstantCoefficient zeroFlux( origin );
 		for ( int n : meshes )
 		{
 			mfem::Mesh mesh = mfem::Mesh::MakeCartesian2D(
@@ -1705,6 +3435,9 @@ namespace
 			ps.push_back( ep );
 			qs.push_back( eq2 );
 			ss.push_back( es );
+			pScale.push_back( solver.potentialError( zero ) );
+			qScale.push_back( solver.fluxError( zeroFlux ) );
+			sScale.push_back( solver.postProcessedPotentialError( zero ) );
 			std::size_t const i = hs.size() - 1;
 			std::printf( "    %3d %5d %9.5f %13.6e %13.6e %13.6e", n, mesh.GetNE(),
 			             hs[ i ], ep, eq2, es );
@@ -1721,9 +3454,15 @@ namespace
 		}
 
 		double const span = hs.front()/hs.back();
-		return SequenceRates{ edgeRate( ps.front(), ps.back(), span ),
-		                      edgeRate( qs.front(), qs.back(), span ),
-		                      edgeRate( ss.front(), ss.back(), span ) };
+		SequenceRates rates{ edgeRate( ps.front(), ps.back(), span ),
+		                     edgeRate( qs.front(), qs.back(), span ),
+		                     edgeRate( ss.front(), ss.back(), span ), {}, {}, {}, {} };
+		std::string const where = "a fitted rectangle, j = " + std::to_string( eq.vanishingOrder() ) + ", k = "
+		                          + std::to_string( k );
+		rates.psiAbove = floorRateOf( ps, pScale, hs, fittedFloor.potential, where + ", psi_h" );
+		rates.fluxAbove = floorRateOf( qs, qScale, hs, fittedFloor.flux, where + ", q_h" );
+		rates.starAbove = floorRateOf( ss, sScale, hs, fittedFloor.postProcessed, where + ", psi*" );
+		return rates;
 	}
 }
 
@@ -1763,22 +3502,25 @@ BOOST_AUTO_TEST_CASE( theSamePlasmaOnAFittedDomainIsCleanAtEveryVanishingOrder )
 			// Tighter than anything on the unfitted path, and deliberately: this
 			// is a fitted convex rectangle and there is nothing here for a rate to
 			// wander about.
-			BOOST_TEST( s.psi >= k + 1.0 - 0.10,
-			            "j = " << j << ", k = " << k << ": psi converged at " << s.psi
-			            << " on a FITTED rectangle strictly inside the plasma, where "
-			            "the exact solution is w + c phi^m and analytic. If this is "
-			            "short of k+1 = " << k + 1 << " then the fixture or the "
-			            "solver is what is being measured, and nothing else in this "
-			            "file means anything" );
-			BOOST_TEST( s.flux >= k + 1.0 - 0.10,
-			            "j = " << j << ", k = " << k << ": q converged at " << s.flux
-			            << " on the fitted rectangle, wanted " << k + 1 );
-			BOOST_TEST( s.star >= k + 2.0 - 0.10,
-			            "j = " << j << ", k = " << k << ": psi* converged at " << s.star
-			            << " on the fitted rectangle, short of k+2 = " << k + 2
-			            << ". PLASMA-EDGE-PLAN.md's premise is that the plasma-side "
-			            "solution admits k+2 at every j; this is that claim with the "
-			            "subdomain, the staircase and the transfer all removed" );
+			if ( s.psiAbove.readable )
+				BOOST_TEST( s.psiAbove.rate >= k + 1.0 - 0.10,
+				            "j = " << j << ", k = " << k << ": psi converged at " << s.psiAbove.rate
+				            << " on a FITTED rectangle strictly inside the plasma, where "
+				            "the exact solution is w + c phi^m and analytic. If this is "
+				            "short of k+1 = " << k + 1 << " then the fixture or the "
+				            "solver is what is being measured, and nothing else in this "
+				            "file means anything" );
+			if ( s.fluxAbove.readable )
+				BOOST_TEST( s.fluxAbove.rate >= k + 1.0 - 0.10,
+				            "j = " << j << ", k = " << k << ": q converged at " << s.fluxAbove.rate
+				            << " on the fitted rectangle, wanted " << k + 1 );
+			if ( s.starAbove.readable )
+				BOOST_TEST( s.starAbove.rate >= k + 2.0 - 0.10,
+				            "j = " << j << ", k = " << k << ": psi* converged at " << s.starAbove.rate
+				            << " on the fitted rectangle, short of k+2 = " << k + 2
+				            << ". PLASMA-EDGE-PLAN.md's premise is that the plasma-side "
+				            "solution admits k+2 at every j; this is that claim with the "
+				            "subdomain, the staircase and the transfer all removed" );
 		}
 }
 
@@ -1887,20 +3629,23 @@ BOOST_AUTO_TEST_CASE( theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder )
 			}
 
 			// PE-0's stated acceptance, on both routes.
-			BOOST_TEST( artificial[ j ][ k - 1 ].star >= k + 2.0 - pe0SequenceSlack,
-			            "j = " << j << ", k = " << k << ": psi* converged at "
-			            << artificial[ j ][ k - 1 ].star << " on the UNCUT plasma "
-			            "subdomain with the exact trace on its own boundary -- the "
-			            "premise with every other variable removed but the staircase "
-			            "shape of Gamma_{p,h}. k+2 = " << k + 2 << " is what "
-			            "PLASMA-EDGE-PLAN.md section 7 claims, and the fitted "
-			            "rectangle above reaches it on the same equilibrium at the "
-			            "same j. WHAT FIXES IT is a Gamma_{p,h} that is not a "
-			            "re-entrant corners, 225 and 270 degrees on this simplicial "
-			            "background and MEASUREMENTS.md M-84 for the distribution "
-			            "-- the companion "
-			            "mesh of GS-2 section 3.3, meq::AdaptiveDomain, is the lever "
-			            "this tree already has" );
+			if ( artificial[ j ][ k - 1 ].starAbove.readable )
+			{
+				BOOST_TEST( artificial[ j ][ k - 1 ].starAbove.rate >= k + 2.0 - pe0SequenceSlack,
+				            "j = " << j << ", k = " << k << ": psi* converged at "
+				            << artificial[ j ][ k - 1 ].starAbove.rate << " on the UNCUT plasma "
+				            "subdomain with the exact trace on its own boundary -- the "
+				            "premise with every other variable removed but the staircase "
+				            "shape of Gamma_{p,h}. k+2 = " << k + 2 << " is what "
+				            "PLASMA-EDGE-PLAN.md section 7 claims, and the fitted "
+				            "rectangle above reaches it on the same equilibrium at the "
+				            "same j. WHAT FIXES IT is a Gamma_{p,h} that is not a "
+				            "re-entrant corners, 225 and 270 degrees on this simplicial "
+				            "background and MEASUREMENTS.md M-84 for the distribution "
+				            "-- the companion "
+				            "mesh of GS-2 section 3.3, meq::AdaptiveDomain, is the lever "
+				            "this tree already has" );
+			}
 			/*
 			 * k+1 ACROSS THE SEQUENCE, AND THE ORDER IS NOT WHAT IS LOST.
 			 *
@@ -1950,20 +3695,23 @@ BOOST_AUTO_TEST_CASE( theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder )
 			 * fails at 2.615, dragged under by a first pair of 1.220 that no other
 			 * row has. That row is a finding and is left visible.
 			 */
-			BOOST_TEST( banded.star >= k + 1.0 - pe0SequenceSlack,
-			            "j = " << j << ", k = " << k << ": psi* converged at "
-			            << banded.star << " with lambda transferred from Gamma_p on "
-			            "ONE BAND REFINEMENT -- the geometry the coupled method "
-			            "should run on -- against " << transferred[ j ][ k - 1 ].star
-			            << " unrefined and " << artificial[ j ][ k - 1 ].star
-			            << " with lambda on Gamma_{p,h}. Short of psi_h's own design "
-			            "rate k+1 = " << k + 1 << ", which is this route's acceptance "
-			            "and not k+2: MEASUREMENTS.md M-83 measures the transfer "
-			            "costing a CONSTANT and not an order -- the pair rate at the "
-			            "fine end IS k+2 -- so the sequence rate reads k+1 over this "
-			            "range, and a floor there is what separates a working "
-			            "transfer from a broken one. Below it the post-processing is "
-			            "worse than the field it post-processes" );
+			if ( banded.starAbove.readable )
+			{
+				BOOST_TEST( banded.starAbove.rate >= k + 1.0 - pe0SequenceSlack,
+				            "j = " << j << ", k = " << k << ": psi* converged at "
+				            << banded.starAbove.rate << " with lambda transferred from Gamma_p on "
+				            "ONE BAND REFINEMENT -- the geometry the coupled method "
+				            "should run on -- against " << transferred[ j ][ k - 1 ].star
+				            << " unrefined and " << artificial[ j ][ k - 1 ].star
+				            << " with lambda on Gamma_{p,h}. Short of psi_h's own design "
+				            "rate k+1 = " << k + 1 << ", which is this route's acceptance "
+				            "and not k+2: MEASUREMENTS.md M-83 measures the transfer "
+				            "costing a CONSTANT and not an order -- the pair rate at the "
+				            "fine end IS k+2 -- so the sequence rate reads k+1 over this "
+				            "range, and a floor there is what separates a working "
+				            "transfer from a broken one. Below it the post-processing is "
+				            "worse than the field it post-processes" );
+			}
 		}
 	}
 
@@ -1974,11 +3722,14 @@ BOOST_AUTO_TEST_CASE( theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder )
 	for ( int k = 2; k <= 3; ++k )
 		for ( SequenceRates const &route : { artificial[ 0 ][ k - 1 ],
 		                                     transferred[ 0 ][ k - 1 ] } )
-			BOOST_TEST( route.psi > 2.0,
-			            "at j = 0, k = " << k << " psi_h converged at " << route.psi
-			            << " on the uncut plasma subdomain. The cut mesh caps it at "
-			            "j + 1.5 = 1.5 whatever k is, and removing that cap is the "
-			            "single thing PLASMA-EDGE-PLAN.md is for" );
+			if ( route.psiAbove.readable )
+			{
+				BOOST_TEST( route.psiAbove.rate > 2.0,
+				            "at j = 0, k = " << k << " psi_h converged at " << route.psiAbove.rate
+				            << " on the uncut plasma subdomain. The cut mesh caps it at "
+				            "j + 1.5 = 1.5 whatever k is, and removing that cap is the "
+				            "single thing PLASMA-EDGE-PLAN.md is for" );
+			}
 
 	std::printf( "\n  PE-0 summary: the rate against j, same equilibrium throughout\n"
 	             "          %-23s %-23s %-23s\n",
@@ -2013,11 +3764,17 @@ BOOST_AUTO_TEST_CASE( theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder )
 	for ( int k = 1; k <= 3; ++k )
 	{
 		double artificialStar[ 3 ], transferredStar[ 3 ], artificialPsi[ 3 ];
+		double starAbove[ 3 ], psiAbove[ 3 ];
+		bool starReadable = true, psiReadable = true;
 		for ( int j = 0; j <= 2; ++j )
 		{
 			artificialStar[ j ]  = artificial[ j ][ k - 1 ].star;
 			transferredStar[ j ] = transferred[ j ][ k - 1 ].star;
 			artificialPsi[ j ]   = artificial[ j ][ k - 1 ].psi;
+			starAbove[ j ] = artificial[ j ][ k - 1 ].starAbove.rate;
+			psiAbove[ j ] = artificial[ j ][ k - 1 ].psiAbove.rate;
+			starReadable = starReadable && artificial[ j ][ k - 1 ].starAbove.readable;
+			psiReadable = psiReadable && artificial[ j ][ k - 1 ].psiAbove.readable;
 		}
 		std::printf( "     k = %d: spread over j -- psi* %.3f on Gamma_{p,h} and "
 		             "%.3f transferred, psi %.3f  (the cut mesh's psi* spread is "
@@ -2025,17 +3782,24 @@ BOOST_AUTO_TEST_CASE( theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder )
 		             spreadOverJ( transferredStar ), spreadOverJ( artificialPsi ),
 		             cutStar[ 2 ][ k - 1 ] - cutStar[ 0 ][ k - 1 ] );
 
-		BOOST_TEST( spreadOverJ( artificialStar ) < 0.4,
-		            "psi*'s rate at k = " << k << " moved by "
-		            << spreadOverJ( artificialStar ) << " between j = 0 and j = 2 on the "
-		            "UNCUT plasma subdomain. j is the order to which the source "
-		            "vanishes at an edge that cuts no element here, so it has no "
-		            "business appearing in these rates -- and its appearing is "
-		            "exactly what PLASMA-EDGE-PLAN.md's premise denies" );
-		BOOST_TEST( spreadOverJ( artificialPsi ) < 0.4,
-		            "psi_h's rate at k = " << k << " moved by "
-		            << spreadOverJ( artificialPsi ) << " between j = 0 and j = 2 on the "
-		            "uncut plasma subdomain" );
+		// Over the three j only where all three are read above the floor.
+		if ( starReadable )
+		{
+			BOOST_TEST( spreadOverJ( starAbove ) < 0.4,
+			            "psi*'s rate at k = " << k << " moved by "
+			            << spreadOverJ( starAbove ) << " between j = 0 and j = 2 on the "
+			            "UNCUT plasma subdomain. j is the order to which the source "
+			            "vanishes at an edge that cuts no element here, so it has no "
+			            "business appearing in these rates -- and its appearing is "
+			            "exactly what PLASMA-EDGE-PLAN.md's premise denies" );
+		}
+		if ( psiReadable )
+		{
+			BOOST_TEST( spreadOverJ( psiAbove ) < 0.4,
+			            "psi_h's rate at k = " << k << " moved by "
+			            << spreadOverJ( psiAbove ) << " between j = 0 and j = 2 on the "
+			            "uncut plasma subdomain" );
+		}
 	}
 	std::fflush( stdout );
 }

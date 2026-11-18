@@ -228,6 +228,41 @@ namespace meq
 			           int blockNode = -1 );
 
 			/**
+			 * THE TWO-RULE FILL WITH A SET OF NODES ANOTHER RULE DECIDES: the
+			 * X-point's anchored patch, whose cut and private-side split are
+			 * taken from the located X-point (meq::SourceIntegrator::
+			 * certifyPolar()), so that what of each element is plasma is
+			 * decided by its geometry and not by a test on its nodal values.
+			 *
+			 * The fill neither walks @a decided nor gives any of it to the
+			 * watershed, so a decided node's values cannot switch it, and the
+			 * fill cannot reach anything THROUGH it: near a saddle the private
+			 * flux region touches the plasma only across the patch, so it is
+			 * left out by the patch's geometry rather than by where two waves
+			 * happen to meet. The decided set then joins the seed's component
+			 * WHOLE when any of it is a face neighbour of a node the fill
+			 * holds, and is left out whole otherwise: a patch the plasma does
+			 * not reach is a second current channel, which the fill exists to
+			 * refuse. An excluded node stays out.
+			 *
+			 * A seed among @a decided cannot be separated from its own
+			 * component: the set is then the plasma's, and the fill runs from
+			 * the seed as the overload without it does.
+			 *
+			 * @param decided node indices, in any order, repeats allowed.
+			 * @throws std::invalid_argument as the overload without it, and on
+			 *         a decided node outside the graph.
+			 */
+			void fill( std::vector< char > const &interior,
+			           std::vector< char > const &carriesPlasma, int seed,
+			           std::vector< int > const &decided );
+
+			/// The one-rule fill with a decided set, as the two-rule one above:
+			/// the fallback for a seed with no interior.
+			void fill( std::vector< char > const &carriesPlasma, int seed,
+			           std::vector< int > const &decided );
+
+			/**
 			 * ELEMENTS THAT CAN NEVER BE PLASMA, WHATEVER THE FLUX SAYS THERE.
 			 *
 			 * A geometric statement about the DEVICE rather than about the
@@ -276,6 +311,11 @@ namespace meq
 			/// Straddling nodes alone. Zero for the one-rule fill.
 			int ringNodes() const;
 
+			/// Decided nodes held (fill() with a decided set): the whole set
+			/// when it joined the seed's component, less any excluded node;
+			/// zero when it did not join, or when nothing was decided.
+			int decidedNodes() const;
+
 			/// Nodes with carriesPlasma set, over every component. The
 			/// difference from componentNodes() is what the connectivity test
 			/// removed.
@@ -297,6 +337,18 @@ namespace meq
 			void clear();
 
 		private:
+			/// The labelling and the watershed, neither walking nor assigning
+			/// a node @a blocked marks (empty blocks nothing).
+			void labelComponents( std::vector< char > const &carriesPlasma, int seed,
+			                      std::vector< char > const &blocked );
+			void shareBand( std::vector< char > const &interior,
+			                std::vector< char > const &carriesPlasma, int seed,
+			                std::vector< char > const &blocked );
+			/// One entry per node, set at @a decided; refuses one out of range.
+			std::vector< char > decidedMask( std::vector< int > const &decided ) const;
+			/// Holds the decided set whole if it touches what the fill holds.
+			void join( std::vector< int > const &decided, std::vector< char > const &blocked );
+
 			std::vector< int > rowOffsets;
 			std::vector< int > neighbourList;
 			std::vector< int > labels;
@@ -305,12 +357,16 @@ namespace meq
 			/// watershed gave to the seed's component. Empty for the one-rule
 			/// fill.
 			std::vector< char > ring;
+			/// The decided nodes that joined the seed's component; empty when
+			/// nothing was decided.
+			std::vector< char > decidedHeld;
 			std::vector< char > excludedNode;
 			int excludedSize = 0;
 			int labelCount = 0;
 			int seedLabelValue = -1;
 			int componentSize = 0;
 			int ringSize = 0;
+			int decidedSize = 0;
 			int candidateSize = 0;
 			bool filled = false;
 	};
