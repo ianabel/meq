@@ -14,8 +14,7 @@
  * `GradShafranovSolver::assemblePlasmaCurrent()` integrates
  * `scaledF( R, z, psi )/R` over the plasma support, once per constraint
  * evaluation and 28 times in a twelve-step DIII-D run. It is the third item of
- * DEVICE-PLAN.md section 3.4a, and that section originally called it a
- * reduction. **It is not**: its output is a scalar but its body is an element
+ * DEVICE-PLAN.md section 3.4a, and it is not a reduction: its output is a scalar but its body is an element
  * loop that builds shape functions, sums `psi = shape . dofs` per quadrature
  * point and evaluates a VIRTUAL on the polymorphic source. *A scalar output
  * does not make a reduction; the body does.*
@@ -25,7 +24,7 @@
  * MEQ's own space, and needs nothing from them. What it needed was the POD --
  * meq::SourceView, and specifically meq::makePlasmaSourceView(), since
  * `scaledF()` is the plasma term alone and every production case is
- * coil-augmented (M-191).
+ * coil-augmented.
  *
  * **IT IS BUILT OUT OF MFEM'S ABSTRACTIONS AND NOT OUT OF A HAND-WRITTEN
  * KERNEL, WHICH IS THE STANDING PREFERENCE AND ALSO THE PORTABLE CHOICE.**

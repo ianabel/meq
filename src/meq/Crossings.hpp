@@ -61,7 +61,7 @@
  * by a Newton step count. **The two directions are needed TOGETHER**: phase C's
  * transfer count reads the same zero for a perfectly resident solve and for one
  * where nothing reaches the device, and only the upload count beside it tells
- * those apart. M-226.
+ * those apart.
  *
  * **THE COUNTER IS PROCESS-WIDE AND THAT IS A DECISION.** The property it
  * measures is process-wide -- the memory manager's validity flags -- and the

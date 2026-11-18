@@ -34,6 +34,7 @@
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace
@@ -391,10 +392,12 @@ BOOST_AUTO_TEST_CASE( dfdpsi_agrees_with_a_central_difference_for_spline_profile
 	}
 }
 
-BOOST_AUTO_TEST_CASE( an_out_of_range_flux_is_clamped_rather_than_thrown )
+BOOST_AUTO_TEST_CASE( an_out_of_range_flux_is_continued_rather_than_thrown )
 {
-	// A Newton iterate overshoots; the profiles clamp, so F stays finite and
-	// nothing escapes into the quadrature loop.
+	// A Newton iterate overshoots; the profiles continue and then flatten, so F
+	// stays finite and bounded, nothing escapes into the quadrature loop, and
+	// dF/dpsi is continuous across each end -- which is what the table
+	// derivative's rate needs (M-360).
 	auto const pPrimeSpline = std::make_shared<meq::SplineProfile>( pressureDerivative, pressureSecondDerivative, 8 );
 	auto const ggPrimeSpline = std::make_shared<meq::SplineProfile>( ggPrimeValue, ggPrimeDerivative, 8 );
 	meq::MHDSource const source( pPrimeSpline, ggPrimeSpline, 1.0 );
@@ -403,13 +406,21 @@ BOOST_AUTO_TEST_CASE( an_out_of_range_flux_is_clamped_rather_than_thrown )
 	{
 		BOOST_CHECK_NO_THROW( source.f( 1.5, 0.0, psi ) );
 		BOOST_CHECK( std::isfinite( source.f( 1.5, 0.0, psi ) ) );
-		// Beyond the table the profiles are constant, so the source contributes
-		// nothing to the Jacobian there.
+		// Far out the continuation is flat, so the source adds nothing to the
+		// Jacobian there.
 		BOOST_CHECK_EQUAL( source.dFdPsi( 1.5, 0.0, psi ), 0.0 );
 	}
 
-	double const clamped = source.f( 1.5, 0.0, 5.0 );
-	checkClose( clamped, source.f( 1.5, 0.0, 1.0 ), 1e-14, "clamped F above the table", 5.0 );
+	// And continuous across each end.
+	for ( double const end : { 0.0, 1.0 } )
+		checkClose( source.dFdPsi( 1.5, 0.0, end - 1e-10 ), source.dFdPsi( 1.5, 0.0, end + 1e-10 ), 1e-7,
+		            "dF/dpsi across an end", end );
+
+	// Bounded: F at 5 is F at 1 plus the taper's whole reach, w/2 of the slope.
+	double const w = meq::tableContinuationWidth;
+	double const slope = source.dFdPsi( 1.5, 0.0, 1.0 );
+	checkClose( source.f( 1.5, 0.0, 5.0 ), source.f( 1.5, 0.0, 1.0 ) + 0.5*w*slope, 1e-12,
+	            "F continued above the table", 5.0 );
 }
 
 BOOST_AUTO_TEST_CASE( rejects_null_profiles_and_a_non_finite_mu0 )
@@ -865,4 +876,82 @@ BOOST_AUTO_TEST_CASE( the_normalisation_derivatives_are_analytic )
 	                                                     outsideBoundary ) );
 	BOOST_TEST( outsideAxis == 0.0 );
 	BOOST_TEST( outsideBoundary == 0.0 );
+}
+
+/*
+ * THE CUT RULE'S THREE (EDGE-NEWTON-PLAN.md section 5.1): F and dF/dpsi as if
+ * inside, with no gate, and the jump [F] across the edge.
+ *
+ * The inside values are f() and dFdPsi() behind the gate, so inside the
+ * support they agree to the bit, and outside they go on being the profiles'
+ * formula where f() gives zero. The jump is pinned against a ONE-SIDED LIMIT
+ * of f() from inside, which is what it is the value of: a constant profile,
+ * so the limit is the profile's value and not zero, at both orientations of
+ * the span.
+ */
+BOOST_AUTO_TEST_CASE( the_edge_jump_is_the_one_sided_limit_of_f_from_inside )
+{
+	double const radius = 1.2, z = 0.3;
+	meq::NormalisedMHDSource source( std::make_shared<meq::ConstantProfile>( 3.0 ),
+	                                 std::make_shared<meq::ConstantProfile>( -1.0 ), 0.8, 1.0 );
+	source.setPlasmaSupport( true );
+	source.setCurrentScale( 1.7 );
+	BOOST_TEST( source.admitsCutEdge() );
+
+	for ( auto const &[ axis, boundary ] : { std::pair<double, double>{ 0.8, 0.1 },
+	                                          std::pair<double, double>{ -0.8, -0.1 } } )
+	{
+		source.setNormalisation( axis, boundary );
+		double const inward = axis > boundary ? 1.0 : -1.0;
+
+		// Inside: the gated and the ungated values are one expression.
+		for ( double fraction : { 0.1, 0.5, 0.9 } )
+		{
+			double const psi = boundary + fraction*( axis - boundary );
+			BOOST_TEST( source.fInsidePlasma( radius, z, psi ) == source.f( radius, z, psi ) );
+			BOOST_TEST( source.dFdPsiInsidePlasma( radius, z, psi ) == source.dFdPsi( radius, z, psi ) );
+		}
+		// Outside: f() is off and the inside value is the formula.
+		double const beyond = boundary - inward*0.05;
+		BOOST_TEST( source.f( radius, z, beyond ) == 0.0 );
+		BOOST_TEST( source.fInsidePlasma( radius, z, beyond ) != 0.0 );
+
+		// The one-sided limit from inside.
+		double const jump = source.edgeJump( radius, z );
+		for ( double distance : { 1e-4, 1e-8, 1e-12 } )
+			BOOST_TEST( std::abs( source.f( radius, z, boundary + inward*distance ) - jump )
+			            <= 1e-10*std::abs( jump ) + 10.0*distance*std::abs( source.dFdPsi( radius, z, boundary + inward*distance ) ) );
+		// And it is lambda P( R, 0 )/sigma.
+		double const expected = 1.7*( radius*radius*3.0 - 1.0 )/( axis - boundary );
+		BOOST_TEST( jump == expected, boost::test_tools::tolerance( 1e-14 ) );
+	}
+}
+
+/// At j >= 1 the jump is exactly zero, which is what makes the edge term add
+/// nothing there; a source that does not implement the three says so.
+BOOST_AUTO_TEST_CASE( the_edge_jump_is_zero_where_the_profiles_vanish_at_the_edge )
+{
+	struct Linear : meq::Profile
+	{
+		double operator()( double psi ) const override { return 2.0*psi; }
+		double prime( double ) const override { return 2.0; }
+		double doublePrime( double ) const override { return 0.0; }
+	};
+	auto const linear = std::make_shared<Linear>();
+	meq::NormalisedMHDSource source( linear, linear, 0.8, 1.0 );
+	source.setNormalisation( 0.8, 0.1 );
+	source.setPlasmaSupport( true );
+	BOOST_TEST( source.edgeJump( 1.2, 0.0 ) == 0.0 );
+
+	struct Bare : meq::NormalisedSource
+	{
+		double f( double, double, double ) const override { return 0.0; }
+		double dFdPsi( double, double, double ) const override { return 0.0; }
+		void setNormalisation( double, double ) override {}
+		double normalisation() const override { return 1.0; }
+		double boundaryNormalisation() const override { return 0.0; }
+	} bare;
+	BOOST_TEST( !bare.admitsCutEdge() );
+	BOOST_CHECK_THROW( bare.fInsidePlasma( 1.0, 0.0, 0.5 ), std::logic_error );
+	BOOST_CHECK_THROW( bare.edgeJump( 1.0, 0.0 ), std::logic_error );
 }
