@@ -57,7 +57,7 @@ Every run is made in OUTDIR, so the meshes meq-run generates land there; a
 
 `--guess exact` starts every arm from the REFERENCE's own equilibrium,
 rebuilt by Green's functions over MEQ's half-disc (mkexactguess.py at n = 128,
-the resolution M-106 needed), with [source] PsiAxis at the reference's
+the resolution an exact seed needs), with [source] PsiAxis at the reference's
 psi_axis. It separates "MEQ cannot solve this problem" from "MEQ's cold start
 lands in another basin": the answer is in the starting position.
 

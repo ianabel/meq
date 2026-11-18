@@ -24,16 +24,13 @@ namespace meq
 		// non-const Mesh &: setting up the search modifies the mesh, and
 		// pretending otherwise would need a copy of it.
 		/*
-		 * EnsureNodes() IS KEPT THOUGH THE LOCATOR DOES NOT NEED IT, and the
-		 * reason is a measured trap rather than caution. gslib refused a mesh
-		 * without nodes, so this call was made for it; meq::PointLocator asks
-		 * the geometry's DEGREE instead and is happy either way. But the call
-		 * has a second effect nobody asked for -- it installs a nodal field on
-		 * the caller's mesh, permanently -- and meq::GridSampler's affine fast
-		 * path keys on that same question. Removing the call would therefore
-		 * change GridSampler's behaviour on every mesh a warm start has
-		 * touched, which is a 159x change in a component this file does not
-		 * own (M-93). It stays until that is deliberate rather than incidental.
+		 * EnsureNodes() IS KEPT THOUGH NOTHING HERE NEEDS IT. gslib refused a
+		 * mesh without nodes, so this call was made for it; meq::PointLocator
+		 * asks the geometry's DEGREE instead and is happy either way, and so
+		 * does meq::GridSampler's affine fast path (Sampler.cpp,
+		 * affineGeometry()), so the nodal field it installs on the caller's
+		 * mesh -- permanently -- changes no route. Removing it changes the
+		 * caller's mesh's state, which is a decision for a change of its own.
 		 */
 		sourceMesh.EnsureNodes();
 

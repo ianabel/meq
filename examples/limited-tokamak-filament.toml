@@ -12,8 +12,7 @@
 #                                 live -- the two borders, the axis
 #                                 constraint and the first plasma-support
 #                                 freeze.  examples/machine-f-diiid-filament
-#                                 .toml is the other one, and MEASUREMENTS.md
-#                                 M-159 and M-160 are what it cost to find
+#                                 .toml is the other one
 #   limited                       the LCFS is a smooth closed flux surface
 #                                 with no X-point, so it is representable as
 #                                 a truncated Fourier series.  Every diverted

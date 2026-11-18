@@ -32,7 +32,7 @@ is a conversion fault and a green here moves the search somewhere else.
 
 MEASURED on F_diiid_conventional against examples/machine-f-diiid-*.dat:
 relative L2 1.49e-03 and a core-current ratio of 0.99965, which is the
-tabulation and not a fault.  MEASUREMENTS.md M-152.
+tabulation and not a fault.
 """
 import sys
 

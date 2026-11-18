@@ -86,8 +86,8 @@ to back, so on a multi-case run every case is timed on a machine the previous
 ones have been holding at sixteen threads.  Measured on DIII-D's k2r0 -- one
 binary, one configuration, psi_ax 3.759851e-01 either way -- 9.49 s inside a
 three-case `race.py C F G` against 5.41 s settled and interleaved.  A factor of
-two of pure machine state.  M-97 and M-102 never met it because they are
-single-case, and MEASUREMENTS.md M-111 is the three-case table taken properly.
+two of pure machine state.  MEASUREMENTS.md M-102's single-case races cannot
+meet it, and M-111 is the three-case table taken properly.
 
 The ACCURACY columns are unaffected: those are answers, not clocks.
 
@@ -140,9 +140,9 @@ VENV = benchpaths.VENV
 #
 # IT IS NOT A FREE UPGRADE AND THE TREE ALREADY MEASURED THAT. Of the seven
 # machines run both ways, five behave identically, D TCV goes from FAILED to
-# CONVERGED and G MAST-U goes the other way. That table predates M-109's axis
-# guard and M-111 races C successfully where it reads FAILED, so it wants
-# re-taking -- which is the point of this flag.
+# CONVERGED and G MAST-U goes the other way. M-111 races C successfully where
+# that table reads FAILED, so it wants re-taking -- which is the point of this
+# flag.
 SHAPED = "--shaped" in sys.argv
 if SHAPED:
     sys.argv.remove("--shaped")
@@ -236,8 +236,8 @@ MEQ_RUNGS = [(1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (3, 1),
 # a SUBSET of the fine one -- which is what lets the two be differenced without
 # interpolating either.
 # TIMED COLD, and only as far as 257^2.  A cold 513^2 is an afternoon -- the
-# boundary condition alone scales about 6.9x per doubling -- and M-88 measures
-# what it would buy: freegs4e converges at about FIRST order here, so 513^2 is
+# boundary condition alone scales about 6.9x per doubling -- and it would buy
+# little: freegs4e converges at about FIRST order here, so 513^2 is
 # a factor of two on 257^2 for five to seven times the cost.  The 513^2 the
 # errors below are measured against is the SEEDED one from that ladder, which
 # is the same equilibrium however it was reached.
@@ -258,7 +258,7 @@ for _i, _a in enumerate(sys.argv):
         del sys.argv[_i:_i + 2]
         break
 
-# Where the seeded 513^2 ladder of M-88 landed. Accuracy does not care how a
+# Where the seeded 513^2 reference ladder landed. Accuracy does not care how a
 # reference was reached; only the TIMED rows have to be cold.
 TRUTH = os.environ.get("MEQ_RACE_TRUTH", "")
 

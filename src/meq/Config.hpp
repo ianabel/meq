@@ -70,11 +70,14 @@
 
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <variant>
 
 #include <toml.hpp>
+
+#include "MirrorGeometry.hpp"
 
 namespace meq
 {
@@ -423,6 +426,24 @@ namespace meq
 		// TauFollowsReaction: theta in GradShafranovSolver::
 		// setTauFollowsReaction(), > 0, or absent for off. PROTOTYPE.
 		double tauFollowsReaction = 0.0;
+
+		// [discretisation.cut]: the exact cut rule's parameters, meq::
+		// CutPlasmaEdge's (EDGE-NEWTON-PLAN.md section 4.5), each absent for
+		// derived. The driver hands them to GradShafranovSolver::
+		// setCutPlasmaEdge() and does not switch the cut rule on (that is
+		// CE-5), so they reach the solver's settings and no answer.
+		//   InterfaceOrder     m, >= 1; derived 2k + the source rule's extra
+		//                      order, the volume degree's
+		//   VolumeDegree       the volume rules' exactness degree, >= 0;
+		//                      derived 2k + the source rule's extra order
+		//   MaximumDepth       the subdivision depth, >= 0; derived from the
+		//                      precision, 24 in double and 9 in single
+		//   InterfaceTolerance R5's, in reference length, > 0 (inf is R5
+		//                      off); derived max( 1e-12, 64 epsilon )
+		std::optional< int > cutInterfaceOrder;
+		std::optional< int > cutVolumeDegree;
+		std::optional< int > cutMaximumDepth;
+		std::optional< double > cutInterfaceTolerance;
 	};
 
 	// [source] -- which right-hand side F( R, z, psi ), and its parameters.
@@ -470,23 +491,35 @@ namespace meq
 		// on the strength of key order, and both spellings converge.
 		//
 		// THE TABLE IS IN THE SOURCE'S Psi, one on the axis, like every other
-		// profile table in examples/. meq::ToroidalFieldMap owns the
+		// profile table in examples/. meq::SafetyFactorSystem owns the
 		// reflection to the family's Psi_N; see SafetyFactor.hpp section 2 on
 		// why getting it backwards converges to a reversed shear rather than
 		// failing.
 		std::string safetyFactorFile;
 
-		// SafetyFactorDegree: the degree of the g^2 polynomial the loop
-		// iterates on. The fit is what makes the outer Newton affordable -- the
-		// unknown is d + 1 coefficients rather than nFieldDOF -- and what stops
-		// a noisy inversion near the axis becoming SHAPE in gg'.
-		unsigned int safetyFactorDegree = 2;
-
 		// ToroidalFieldGuess: g = R B_phi to start from, as a constant, so the
-		// loop opens at gg' = 0. Required with SafetyFactorFile and has no
-		// default: q determines g through the geometry, but only once there IS
-		// a geometry, and a machine's vacuum R0 B0 is the number a user has.
+		// loop opens at gg' = 0. Required with SafetyFactorFile beside
+		// PlasmaCurrent or ToroidalFlux, and has no default: q determines g
+		// through the geometry, but only once there IS a geometry, and a
+		// machine's vacuum R0 B0 is the number a user has. REFUSED beside
+		// R0B0, which is then where the loop opens.
 		double toroidalFieldGuess = 0.0;
+
+		// THE SCALE PIN. Equilibria sharing p( Psi_N ) and q( Psi_N ) form a
+		// one-parameter family, so a q-driven run names EXACTLY ONE of R0B0,
+		// ToroidalFlux and PlasmaCurrent to select its member; none, or two,
+		// is refused (meq::SafetyFactorSystem, MEASUREMENTS.md M-355).
+		//
+		// R0B0: g = R B_phi on the boundary [T m], the vacuum field the TF
+		// coils set, positive; g^2 continued to the boundary is its square. Zero when
+		// absent. Read only beside SafetyFactorFile.
+		double edgeToroidalField = 0.0;
+		// ToroidalFlux: the toroidal flux inside the boundary, Phi_edge [Wb],
+		// signed as q is -- VMEC's PHIEDGE. The DELIVERED flux, int g/R dA
+		// over the solved equilibrium's plasma with its own g, is what is
+		// held to it (MEASUREMENTS.md M-362). Zero when absent. Read only
+		// beside SafetyFactorFile.
+		double toroidalFlux = 0.0;
 
 		// GGPrimeFile: path to the tabulated g dg/dpsi
 		//                                     [T^2 m^2 / (Wb per radian)]
@@ -1554,7 +1587,7 @@ namespace meq
 		 * `G` for any non-singular `M`. That is the line `Globalisation` falls
 		 * the wrong side of and these do not.
 		 *
-		 * MEASUREMENTS.md M-119 is why they exist: `machine-c-mast-shaped`
+		 * They exist because `machine-c-mast-shaped`
 		 * throws *"the bordered Jacobian is singular in ( psi_ax, psi_bnd, a )"*
 		 * once the field block is made non-singular, so what is left degenerate
 		 * is the border itself.
@@ -1570,8 +1603,8 @@ namespace meq
 		 * A constraint that cannot be evaluated at all and a merit that came
 		 * back worse are different failures wanting different responses, and
 		 * MEQ's line search reported them identically -- which is why five of
-		 * M-119's six cold failures print one message that cannot say which
-		 * they are.
+		 * the six cold bordered failures would print one message that cannot say
+		 * which they are.
 		 */
 		int topologyRetry = 0;
 
@@ -1969,6 +2002,26 @@ namespace meq
 		// which is exactly why the cut has to be a decision.
 		double fluxInnerCut = 0.05;
 		double fluxOuterCut = 0.95;
+
+		// BESIDE A BOX SUPPORT -- a mirror -- FluxSurfaces writes the open
+		// field lines between the throats instead, PYTHON-PLAN.md PY-5
+		// (meq::extractMirrorGeometry()), as the group `mirror` of the same
+		// file, and these four size it. The closed family's four sizes are
+		// refused beside a box, and these four beside anything else.
+		//
+		// MirrorLineCount: lines, evenly spaced in psi_N; 0, the default,
+		// derives it: ( k + 1 ) per element the band spans on the midplane,
+		// plus one. MirrorNodeCount: s nodes per line, odd, Chebyshev-Gauss-
+		// Lobatto on each half of s in [ -1, 1 ]; 0 derives 2 M - 1, M the
+		// largest mode count of any line's fit. MirrorBandEdge: alpha, the
+		// lines spanning psi_N in [ alpha, 1 - alpha ], MaNTA's band
+		// (PYTHON-PLAN.md, The edge). MirrorStatusTolerance: delta, in
+		// [ 0, 1 ): a status bit is set where its ratio of field strengths is
+		// below 1 - delta, each line's B fit's residual a floor under it.
+		int mirrorLineCount = 0;
+		int mirrorNodeCount = 0;
+		double mirrorBandEdge = 0.05;
+		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.
 		std::string getFluxSurfaceFile() const;

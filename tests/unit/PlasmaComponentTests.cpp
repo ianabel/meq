@@ -514,3 +514,125 @@ BOOST_AUTO_TEST_CASE( a_wrongly_sized_exclusion_is_refused )
 	BOOST_TEST( g.excludedNodes() == 0 );
 	BOOST_TEST( g.holds( 0 ) );
 }
+
+
+/*
+ * NODES ANOTHER RULE DECIDES: THE X-POINT'S ANCHORED PATCH, WHOSE CUT AND SPLIT
+ * ARE TAKEN FROM THE LOCATED X-POINT, SO ITS GEOMETRY SAYS WHAT OF EACH
+ * ELEMENT IS PLASMA AND ITS NODAL VALUES DECIDE NOTHING.
+ *
+ * A 1 x 11 strip: the core's interior at 0..3, the patch at 4..6, the private
+ * flux region's interior at 7..10, every cell a candidate. Undecided the fill
+ * walks the strip end to end and takes the private region with the core. With
+ * the patch decided it walks neither through nor into it: the patch joins the
+ * core whole, and the private region, which touches the core only across the
+ * patch, stays out. And the patch's own values change nothing.
+ */
+BOOST_AUTO_TEST_CASE( a_decided_set_joins_whole_and_bridges_nothing )
+{
+	std::vector< int > const patch{ 4, 5, 6 };
+	std::vector< char > candidates( 11, 1 );
+
+	PlasmaComponent undecided = grid( 1, 11 );
+	undecided.fill( std::vector< char >( 11, 1 ), candidates, 0 );
+	BOOST_TEST( undecided.holds( 9 ), "the control: undecided, the fill walks into the far lobe" );
+
+	for ( char const patchValue : { char( 0 ), char( 1 ) } )
+	{
+		std::vector< char > interior( 11, 1 );
+		std::vector< char > carries( candidates );
+		for ( int const e : patch )
+		{
+			interior[ static_cast< std::size_t >( e ) ] = patchValue;
+			carries[ static_cast< std::size_t >( e ) ] = patchValue;
+		}
+		PlasmaComponent g = grid( 1, 11 );
+		g.fill( interior, carries, 0, patch );
+		for ( int e = 0; e <= 6; ++e )
+			BOOST_TEST( g.holds( e ), "cell " << e << " is not held with the patch's values " << int( patchValue ) );
+		for ( int e = 7; e <= 10; ++e )
+			BOOST_TEST( !g.holds( e ), "cell " << e << ", beyond the patch, is held with the patch's values "
+			            << int( patchValue ) << ": the fill walked through a decided node" );
+		BOOST_TEST( g.decidedNodes() == 3 );
+		BOOST_TEST( g.componentNodes() == 7 );
+		BOOST_TEST( g.ringNodes() == 0 );
+	}
+}
+
+
+/*
+ * NOR DOES THE WATERSHED GIVE A DECIDED NODE AWAY, OR REACH ACROSS ONE. The
+ * core's interior at 0..2, a band at 3..4, the patch at 5, a band at 6, the
+ * private region's interior at 7..9: the band at 6 is the private wave's.
+ */
+BOOST_AUTO_TEST_CASE( the_watershed_neither_assigns_nor_crosses_a_decided_node )
+{
+	PlasmaComponent g = grid( 1, 10 );
+	std::vector< char > interior{ 1, 1, 1, 0, 0, 0, 0, 1, 1, 1 };
+	std::vector< char > candidates( 10, 1 );
+	g.fill( interior, candidates, 0, std::vector< int >{ 5 } );
+	BOOST_TEST( g.holds( 3 ) );
+	BOOST_TEST( g.holds( 4 ) );
+	BOOST_TEST( g.holds( 5 ) );
+	BOOST_TEST( !g.holds( 6 ), "the core's wave crossed the decided node" );
+	BOOST_TEST( g.ringNodes() == 2 );
+	BOOST_TEST( g.decidedNodes() == 1 );
+	BOOST_TEST( g.componentNodes() == 6 );
+}
+
+
+/*
+ * A PATCH THE PLASMA DOES NOT REACH IS NOT THE PLASMA'S: it would be a second
+ * current channel, which the fill exists to refuse. And an excluded node of a
+ * patch that does join stays out, the rest joining.
+ */
+BOOST_AUTO_TEST_CASE( a_decided_set_the_fill_does_not_reach_stays_out )
+{
+	PlasmaComponent g = grid( 1, 7 );
+	std::vector< char > interior{ 1, 1, 1, 0, 1, 1, 1 };
+	std::vector< char > candidates{ 1, 1, 1, 0, 1, 1, 1 };
+	g.fill( interior, candidates, 0, std::vector< int >{ 4, 5 } );
+	BOOST_TEST( !g.holds( 4 ) );
+	BOOST_TEST( !g.holds( 5 ) );
+	BOOST_TEST( g.decidedNodes() == 0 );
+	BOOST_TEST( g.componentNodes() == 3 );
+
+	PlasmaComponent h = grid( 1, 9 );
+	h.setExcluded( std::vector< char >{ 0, 0, 0, 0, 0, 1, 0, 0, 0 } );
+	h.fill( std::vector< char >( 9, 1 ), std::vector< char >( 9, 1 ), 0, std::vector< int >{ 4, 5, 6 } );
+	BOOST_TEST( h.holds( 4 ) );
+	BOOST_TEST( !h.holds( 5 ), "an excluded node of the patch is held" );
+	BOOST_TEST( h.holds( 6 ), "the patch did not join whole" );
+	BOOST_TEST( !h.holds( 7 ) );
+	BOOST_TEST( h.decidedNodes() == 2 );
+}
+
+
+/*
+ * THE ONE-RULE FILL, THE FALLBACK FOR A SEED WITH NO INTERIOR, TAKES THE SAME
+ * SET THE SAME WAY; A SEED INSIDE THE SET MAKES THE SET THE SEED'S; AND A
+ * DECIDED NODE OUTSIDE THE GRAPH IS REFUSED.
+ */
+BOOST_AUTO_TEST_CASE( the_one_rule_fill_and_a_decided_seed )
+{
+	PlasmaComponent g = grid( 1, 8 );
+	g.fill( std::vector< char >( 8, 1 ), 0, std::vector< int >{ 4 } );
+	for ( int e = 0; e <= 4; ++e )
+		BOOST_TEST( g.holds( e ) );
+	for ( int e = 5; e < 8; ++e )
+		BOOST_TEST( !g.holds( e ), "the one-rule fill walked through the decided node to " << e );
+	BOOST_TEST( g.decidedNodes() == 1 );
+
+	PlasmaComponent s = grid( 1, 6 );
+	std::vector< char > carries{ 1, 1, 1, 1, 0, 1 };
+	s.fill( carries, carries, 2, std::vector< int >{ 2, 4 } );
+	BOOST_TEST( s.holds( 2 ) );
+	BOOST_TEST( s.holds( 4 ), "a seed inside the decided set did not make the set the seed's" );
+	BOOST_TEST( !s.holds( 5 ) );
+	BOOST_TEST( s.componentNodes() == 5 );
+
+	PlasmaComponent r = grid( 1, 4 );
+	BOOST_CHECK_THROW( r.fill( std::vector< char >( 4, 1 ), std::vector< char >( 4, 1 ), 0, std::vector< int >{ 4 } ),
+	                   std::invalid_argument );
+	BOOST_CHECK_THROW( r.fill( std::vector< char >( 4, 1 ), 0, std::vector< int >{ -1 } ), std::invalid_argument );
+}

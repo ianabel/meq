@@ -576,15 +576,12 @@ here.
 
 **AND IT DOES NOT CONVERGE** → **[M-162](../../MEASUREMENTS.md#m-162)**.
 
-This section used to publish a three-code agreement at 1.3e-04. It is
-withdrawn. `descfreeb.py` never read `result["success"]`, so a run that stopped
-at its starting point was reported as an answer — and a boundary seeded from the
-reference's own LCFS starts at a stationary point, cannot be improved on by the
-trust region, and therefore reports the reference back with a tiny error
-**because it did not move**. The 1.3329e-04 and 1.2873e-04 rows both came from
-that run.
+**Read `result["success"]`.** A run that stops at its starting point is not an
+answer, and a boundary seeded from the reference's own LCFS starts at a
+stationary point, cannot be improved on by the trust region, and reports the
+reference back with a tiny error **because it did not move**.
 
-Re-taken with a convergence check, **3 of 13 runs converge**, and the three land
+With a convergence check, **3 of 13 runs converge**, and the three land
 at −2.7e-02, −3.9e-02 and −4.6e-02 — **none within 1e-02 of the reference**.
 There is no resolution-converged free-boundary answer here to quote.
 

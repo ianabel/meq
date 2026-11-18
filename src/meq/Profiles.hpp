@@ -8,6 +8,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <limits>
 #include <vector>
 
 /*
@@ -32,6 +33,37 @@ namespace meq
 {
 
 	/**
+	 * HOW FAR A READ OF A PROFILE WENT PAST ITS TABLES' ENDS, in each table's
+	 * own argument: the largest distance below a first knot and above a last
+	 * one, and the largest of either over that table's span. Zero when every
+	 * read was inside. Profile::tableReach() fills it; a SplineProfile is
+	 * continued linearly out there, so a read past it is answered, and this
+	 * is how a caller learns that it was.
+	 */
+	struct TableReach
+	{
+		double below = 0.0;
+		double above = 0.0;
+		double relative = 0.0;
+	};
+
+	/**
+	 * HOW FAR PAST ITS ENDS A TABLE'S CONTINUATION RUNS BEFORE IT IS FLAT, as
+	 * a fraction of the table's span (meq::SplineProfile). Measured, not
+	 * chosen: a purely linear continuation turned examples/machine-c-mast.toml
+	 * from converging in 3 of 4 perturbed draws to 0 of 4, as did widths of
+	 * 0.2, 0.3, 0.5 and 1; 0.1 converges in 4 of 4 to the clamp's answer. The
+	 * widest that does, and so the most of the derivative's order a shipped
+	 * case allows (M-360).
+	 */
+	inline constexpr double tableContinuationWidth = 0.1;
+
+	/// The share of a table's span a solve may read past its ends before the
+	/// driver says so: past round-off and an axis overshoot, short of a
+	/// read that the continuation answers rather than the table.
+	inline constexpr double tableReachWarning = 1.0e-3;
+
+	/**
 	 * A scalar function of the poloidal flux psi, together with its derivative.
 	 *
 	 * The Grad-Shafranov solve is nonlinear in psi and MEQ closes it with Newton,
@@ -50,7 +82,7 @@ namespace meq
 	 * Out-of-range convention: implementations must not throw when handed a psi
 	 * outside their natural range. A Newton iterate routinely overshoots, and an
 	 * exception thrown out of a quadrature loop would kill a solve that would
-	 * otherwise have converged. Implementations clamp instead; see SplineProfile
+	 * otherwise have converged. Implementations extend instead; see SplineProfile
 	 * for the exact policy.
 	 */
 	class Profile
@@ -89,6 +121,14 @@ namespace meq
 			/// converged answer, but a Newton step taken exactly at a knot sees a
 			/// Jacobian that is one-sided. Nothing has measured what that costs.
 			virtual double doublePrime( double psi ) const = 0;
+
+			/// Widens @a out by how far reading this profile over
+			/// [ low, high ] of its argument goes past its tables' ends. The
+			/// default reads no table.
+			virtual void tableReach( double low, double high, TableReach &out ) const
+			{
+				(void)low; (void)high; (void)out;
+			}
 
 		protected:
 			// Copying through a Profile& would slice; derived classes are free to be
@@ -222,6 +262,7 @@ namespace meq
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
 			double doublePrime( double psi ) const override;
+			void tableReach( double low, double high, TableReach &out ) const override;
 
 			/// The profile underneath, unscaled.
 			Profile const & unscaled() const;
@@ -241,14 +282,29 @@ namespace meq
 	 * analytic derivative of operator() rather than a difference of it. That is
 	 * what makes the Newton Jacobian consistent with the residual.
 	 *
-	 * Out-of-range policy (applied identically by operator() and prime()): the
-	 * table is extended by a *constant* beyond its end knots. Below the first knot
-	 * the value is f( first ) and the derivative is 0; above the last knot the
-	 * value is f( last ) and the derivative is 0. Nothing throws. The rationale is
-	 * in Profile's documentation: Newton overshoots, and a bounded extension keeps
-	 * the residual finite where a linear extrapolation of a steep edge profile
-	 * would not. The extension is continuous but not C^1 -- there is a kink in the
-	 * derivative at each end knot.
+	 * OUT OF RANGE THE TABLE IS CONTINUED, AND THEN FLAT: from an end knot at
+	 * distance d out to w = meq::tableContinuationWidth of the span,
+	 * f_e + f_e' d ( 1 - |d|/2w ), and beyond it the constant f_e +- f_e' w/2
+	 * that reaches. Nothing throws. Value AND SLOPE are continuous at the end
+	 * and at w, so dF/dpsi of a source that reads a value is too; only the
+	 * second derivative jumps, by f_e'/w.
+	 *
+	 * WHY NOT A CONSTANT, WHICH THIS WAS. A clamp holds the end value with
+	 * zero slope, so dF/dpsi JUMPS across the level set psi = psi_end wherever
+	 * a solution reaches past a table -- and a fixed-boundary psi_h does, beside
+	 * the wall, where it undershoots. The solution shrugs that off; the
+	 * derivative of the discrete solution in a table does not, and loses its
+	 * order. WHY NOT LINEAR ALL THE WAY, which is the natural continuation and
+	 * the one that gives the derivative back its order: an overshoot far past
+	 * a steep edge then reads a value that keeps going, the hazard the clamp
+	 * was chosen to avoid, and it is measured -- it cost a shipped machine case
+	 * its convergence. The taper is between the two in the derivative too:
+	 * dF/dpsi falls from f_e' to zero over w, a feature the mesh must resolve,
+	 * so the derivative's error past an end shrinks as w grows (and a tanh of
+	 * the same reach, with no curvature at the end, does no better). All of it
+	 * is M-360. A solve
+	 * that reads past a table is reported: GradShafranovSolver::
+	 * sourceTableReach() says how far, and the driver warns.
 	 *
 	 * The class is a plain value type: copyable and movable, with no hand-written
 	 * special members to get wrong.
@@ -289,8 +345,8 @@ namespace meq
 			/// that then indexed out of bounds on first use.)
 			static SplineProfile fromFile( std::string const & fileName );
 
-			/// The interpolated value at psi; clamped outside the knot range, see
-			/// the class documentation.
+			/// The interpolated value at psi; continued linearly outside the knot
+			/// range, see the class documentation.
 			double operator()( double psi ) const override;
 
 			/// The derivative of the interpolant at psi; zero outside the knot
@@ -302,6 +358,7 @@ namespace meq
 			/// findInterval() decides which side a knot belongs to and the answer
 			/// there is that interval's, not an average. See Profile::doublePrime.
 			double doublePrime( double psi ) const override;
+			void tableReach( double low, double high, TableReach &out ) const override;
 
 			/// Write the table in the format fromStream() reads, at enough
 			/// precision to round-trip a double exactly, terminated by a blank
@@ -353,7 +410,7 @@ namespace meq
 			std::vector<Knot> const & knots() const;
 
 			/// ( first knot psi, last knot psi ) -- the range over which this
-			/// profile interpolates rather than clamps.
+			/// profile interpolates rather than continues.
 			std::pair<double,double> domain() const;
 
 			/// The number of Hermite cubics, i.e. knots().size() - 1.
@@ -370,6 +427,64 @@ namespace meq
 
 			std::vector<Knot> knotData;
 	};
+
+	/**
+	 * A SplineProfile CONTINUED BY ITS END PIECES: past either end knot, the
+	 * end interval's own Hermite cubic carried on, written as its Taylor
+	 * polynomial about the end knot (so a point far out reads no cancelling
+	 * Hermite basis), and no table reach reported -- there is no taper, so
+	 * nothing past an end is a choice of MEQ's.
+	 *
+	 * For a function that IS a cubic past its end nodes, where the table is
+	 * then exact everywhere: ToroidalFieldSpline's gg', whose end pieces a
+	 * not-a-knot g^2 extrapolates and an unconfined source reads far outside
+	 * a limiter (M-409). It is a POD profile -- meq::ProfileKind::EndPieceSpline,
+	 * the same expression in SourceView's evaluateProfile() -- so a source
+	 * holding it keeps the device routes.
+	 *
+	 * PAST @ref rightLimit -- the magnetic axis, Psi = 1, for the source's
+	 * gg' -- it is the end piece's tangent line there: value and slope
+	 * continuous, curvature zero. Psi > 1 is only a located axis's
+	 * overshoot, which the function does not define, and the end piece's
+	 * cubic grows there with the innermost knot's third difference: on
+	 * InnerSolveStall's spline it made the bordered Newton's trials orders
+	 * worse than its model and the solve stalled. A table's taper, flat
+	 * within a tenth of the span, curves as sharply and stalls it too
+	 * (M-410).
+	 */
+	class EndPieceSplineProfile : public SplineProfile
+	{
+		public:
+			/// As SplineProfile's: at least two knots, strictly increasing.
+			/// @a rightLimitIn, at or past the last knot, is where the end
+			/// piece gives way to its tangent line; infinity carries it on
+			/// forever.
+			explicit EndPieceSplineProfile( std::vector<Knot> data,
+			                                double rightLimitIn = std::numeric_limits<double>::infinity() );
+
+			/// Where the right end piece gives way to the taper.
+			double rightLimit() const { return rightLimitValue; }
+
+			double operator()( double psi ) const override;
+			double prime( double psi ) const override;
+			double doublePrime( double psi ) const override;
+
+			/// Nothing: the end pieces are the function, not a continuation.
+			void tableReach( double low, double high, TableReach &out ) const override;
+
+		private:
+			double rightLimitValue;
+			/// The right end piece's value, slope and curvature at @a psi.
+			void rightPiece( double psi, double &value, double &slope, double &curvature ) const;
+	};
+
+	/**
+	 * The second and third derivatives of the Hermite cubic on knots @a a and
+	 * @a b at @a b when @a atRight, else at @a a: the end piece's Taylor
+	 * coefficients past that end. meq::SourceView's endPieceCurvature() is
+	 * this, to the operation.
+	 */
+	void endPieceCurvature( Knot const &a, Knot const &b, bool atRight, double &second, double &third );
 
 	/// Write a profile in the format SplineProfile::fromStream() reads.
 	std::ostream & operator<<( std::ostream & os, SplineProfile const & profile );
@@ -595,6 +710,8 @@ namespace meq
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
 			double doublePrime( double psi ) const override;
+			/// The table's, over the psi of [ low, high ].
+			void tableReach( double low, double high, TableReach &out ) const override;
 
 		private:
 			std::shared_ptr<Profile const> inPsi;
@@ -623,6 +740,8 @@ namespace meq
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
 			double doublePrime( double psi ) const override;
+			/// outer's, over inner's image of [ low, high ].
+			void tableReach( double low, double high, TableReach &out ) const override;
 
 		private:
 			std::shared_ptr<Profile const> outer;
@@ -639,6 +758,20 @@ namespace meq
 	/// end takes. @throws std::invalid_argument naming the five for any other.
 	ProfileAbscissa profileAbscissaNamed( std::string const & name );
 	char const * profileAbscissaName( ProfileAbscissa abscissa );
+
+	/**
+	 * THE HERMITE KNOTS OF @a profile AT @a at: its value and slope there,
+	 * which is what a SplineProfile interpolates by. Between consecutive
+	 * points the result reproduces @a profile EXACTLY where it is a cubic
+	 * there, so a profile that is piecewise cubic with its breaks among @a at
+	 * -- gg' of a cubic spline in g^2 is piecewise quadratic -- becomes a
+	 * SplineProfile, which has a device form (makeProfileView()). Past the
+	 * first and last point the SplineProfile continues as tables do (M-360),
+	 * not as @a profile does. MEASUREMENTS.md M-386.
+	 * @throws std::invalid_argument for fewer than two points or points not
+	 *         strictly ascending.
+	 */
+	std::vector<Knot> hermiteKnots( Profile const &profile, std::vector<double> const &at );
 
 }
 
