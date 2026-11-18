@@ -22029,3 +22029,62 @@ agreement. Newton counts agree on every arm.
 batched `Reconstruct()` (taken under any Device) reads the block on the
 device, and `solvedFluxAt()`, called from `FrozenDualFluxCoefficient::Eval()`
 inside `HDGElementMassBatched()`, reads the protected page.
+
+### M-471
+
+**IN SINGLE THE PATCH'S AREA LADDER (M-453) MEETS THE FORMAT'S FLOOR AT
+`k = 3`, AND THE POLAR RULE'S GUARD (M-459) READS A REMAINDER UNDER ABOUT
+`10⁴ ε` OF THE SADDLE'S AS NONE IN BOTH FORMATS.** `CutBorderJacobian` at
+`93c7335`, `builds/single` (CUDA) and `builds/double`, the two binaries
+differing only in `real_t`; the guard turned off by a scratch environment
+gate in `certifyPolar()` for the "guard off" column.
+
+`thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder`, the
+patch's area error from `x_X` against the exact one, and in units of
+`ε A`, `A = ψ_X/√|det ∇∇ψ| = 0.3/√6` m², single's `ε`:
+
+| `k` | `n` | double | single | single − double, `ε A` | single, guard off |
+|---|---|---|---|---|---|
+| 2 | 8 | 2.3463e-03 | 2.3470e-03 | 48 | |
+| 2 | 16 | 2.8590e-04 | 2.8608e-04 | 12 | |
+| 2 | 32 | 2.9009e-05 | 2.9658e-05 | 44 | |
+| 2 | 64 | 2.0652e-06 | 2.4266e-06 | 25 | |
+| 3 | 8 | 4.0798e-04 | 4.0616e-04 | 125 | 4.0616e-04 |
+| 3 | 16 | 2.3754e-05 | 2.8241e-05 | 307 | 2.8241e-05 |
+| 3 | 32 | 1.1443e-06 | 4.0666e-05 | 2707 | 5.4387e-06 |
+| 3 | 64 | 4.1100e-08 | 2.4242e-05 | 1658 | 6.3509e-06 |
+
+The single column at `k = 3` reads 2785 and 1660 `ε A` at `n = 32` and 64:
+it does not fall with `h`, and the guard zeroes 2 and 22 of the polar rule's
+halves there (none at `n ≤ 16`, none at `k = 2`). With the guard off the
+arithmetic alone floors at 294 and 432 `ε A`. Both are the format's: the
+guard's bound is first order in `ε` and the arithmetic's error is round-off.
+The case reads a level while its error is above `8192 ε A`, 1.20e-04 m² in
+single, 2.9 times the worst floored level; `k = 2` is asserted from `n = 8`
+to 16 (3.04), `k = 3` has one such level and is skipped loudly. In double
+every level is read and the orders are 3.04, 3.30, 3.81 and 4.10, 4.38, 4.80.
+
+`theAnchoredCutReadsARoundOffRemainderAsNoLevelSet`, the affine state plus a
+remainder `r` times the saddle's; the elements of the patch with plasma (of
+13 at one ring, 37 at two):
+
+| `r` | single, `k = 2` | `k = 3` | `k = 2`, 2 rings | `r` | double, `k = 2` | `k = 3` | `k = 2`, 2 rings |
+|---|---|---|---|---|---|---|---|
+| 1e-4 (839 ε) | 0 | 0 | 0 | 1e-13 (450 ε) | 0 | 0 | 0 |
+| 2e-4 (1678 ε) | 0 | 0 | 0 | 3e-13 (1351 ε) | 0 | 0 | 0 |
+| 4e-4 (3355 ε) | 3 | 0 | 8 | 1e-12 (4504 ε) | 5 | 0 | 10 |
+| 7e-4 (5872 ε) | 7 | 0 | 14 | 3e-12 (13511 ε) | 10 | 1 | 19 |
+| 1e-3 (8389 ε) | 10 | 0 | 18 | | | | |
+| 2e-3 (16777 ε) | 10 | 2 | 19 | 1e-11 (45036 ε) | 10 | 4 | 20 |
+| 1e-2 (83886 ε) | 10 | 9 | 20 | 3e-11 (135107 ε) | 10 | 10 | 20 |
+| 1.19e-2 (1e5 ε) | 10 | 10 | 20 | 2.22e-11 (1e5 ε) | 10 | 10 | 20 |
+| 1.19e-1 (1e6 ε) | 10 | 10 | 20 | 2.22e-10 (1e6 ε) | 10 | 10 | 20 |
+
+The threshold is the same multiple of `ε` in both formats to within the
+sweep's steps: at `k = 3` none is read up to 8389 `ε` in single and 4504 in
+double, and the first is read at 13511 and 16777. The case's controls are
+`1e5 ε` and `1e6 ε`, 12 and 120 times the largest read as none,
+at most 372 228 points an element. With the guard off the affine state is
+cut in 11 of 13 elements in both builds, up to 2.2e7 points an element in
+single and 3.8e7 in double, where `k = 3` at `1e5 ε` then exceeds an 8 GB
+address-space limit.

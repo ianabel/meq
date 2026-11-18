@@ -42,6 +42,7 @@
 #include "mfem.hpp"
 
 #include "ConvergenceHarness.hpp"
+#include "RoundOffFloor.hpp"
 #include "DivertedMachine.hpp"
 #include "BorderedEdgeSource.hpp"
 #include "analytic/PlasmaEdge.hpp"
@@ -718,7 +719,7 @@ namespace
 		"the cold path from psi_bnd = 0 reaches the X-point relocation cap. The path as built already comes within "
 		"0.086 m of the 0.1 m cap; with the X-point's patch cut from the located X-point (M-455) it does not turn "
 		"back, its roots A, B and C standing. What fixes it is CE-5's branch control for a cold diverted solve "
-		"(TODO, FIRST), not this case's start, cap or tolerance";
+		"(TODO, SECOND), not this case's start, cap or tolerance";
 }
 
 /// THE DIVERTED MACHINE ON THE CUT RULE, THE X-POINT ELEMENT SPLIT
@@ -1370,7 +1371,9 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 /// split, and under the fixed-mesh target min( k+1, j+1.5 ) at j = 0 by a
 /// whole order and more, so it costs the orders nothing. Printed beside it:
 /// the X-point element split alone, its neighbours on their own psi_h,
-/// which counts their private side as plasma, an O( h^2 ) area.
+/// which counts their private side as plasma, an O( h^2 ) area. In single
+/// the ladder meets the format's floor on the area, and the order is read
+/// above it (M-471).
 BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder )
 {
 	auto const source = makeSource( 0, 25.0 );
@@ -1465,7 +1468,49 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 			std::printf( " %.2f", std::log2( own[ i - 1 ]/own[ i ] ) );
 		std::printf( "\n" );
 		std::fflush( stdout );
-		double const order = std::log2( anchored[ anchored.size() - 2 ]/anchored.back() );
+		/*
+		 * IN SINGLE THE LADDER REACHES THE FORMAT'S FLOOR. Near the saddle a
+		 * round-off delta in psi moves the cut over an area of about
+		 * delta/sqrt( |det grad grad psi| ) times a logarithm, so the floor is
+		 * measured in eps times psi_X/sqrt( |det grad grad psi| ) = 0.3/sqrt( 6 )
+		 * m^2, and it does not fall with h. Against double, the same code, the
+		 * anchored column's share of the format reads at most 50 of those at
+		 * k = 2 and 2700 at k = 3, where it does not fall over n = 32 and 64:
+		 * most of it the halves the polar rule's guard (certifyPolar()) reads
+		 * as within their round-off, and with the guard off the arithmetic
+		 * alone at 430. A level is read while its error is above 8192 of them,
+		 * 1.2e-4 m^2 in single, 2.9 times the worst floored level's 2785; the
+		 * rate is asserted over the last two neighbouring levels so read, and
+		 * where fewer than two are it is skipped loudly. In double every level
+		 * is read. M-471.
+		 */
+		double const saddleArea = 0.3/std::sqrt( 2.0*3.0 );
+		double const floorConstant = 8192.0;
+		std::size_t last = anchored.size();
+		for ( std::size_t i = anchored.size(); i-- > 1; )
+			if ( meq::tests::aboveTheFormatsFloor( anchored[ i - 1 ], saddleArea, floorConstant )
+			     && meq::tests::aboveTheFormatsFloor( anchored[ i ], saddleArea, floorConstant ) )
+			{
+				last = i;
+				break;
+			}
+		if ( last == anchored.size() )
+		{
+			std::printf( "    *** SKIPPED k = %d: fewer than two neighbouring levels stand above this build's floor "
+			             "on the patch's area, %.0f eps x 0.3/sqrt( 6 ) = %.3e m^2, so the order is not measurable. "
+			             "M-471\n", k, floorConstant, floorConstant*saddleArea*static_cast< double >(
+				             std::numeric_limits< mfem::real_t >::epsilon() ) );
+			std::fflush( stdout );
+			continue;
+		}
+		if ( last + 1 < anchored.size() )
+		{
+			std::printf( "    the order from n = %d to %d, the finer levels under this build's floor on the patch's "
+			             "area, %.3e m^2. M-471\n", 8 << static_cast< int >( last - 1 ), 8 << static_cast< int >( last ),
+			             floorConstant*saddleArea*static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) );
+			std::fflush( stdout );
+		}
+		double const order = std::log2( anchored[ last - 1 ]/anchored[ last ] );
 		BOOST_TEST( order > k + 1 - 0.3, "k = " << k << ": cut from the located X-point, the patch's area falls at "
 		            << order << ", short of k+1 = " << k + 1 << " less the pair slack" );
 	}
@@ -1481,9 +1526,13 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 /// fan triangle within it along every ray is no level set. Asserted, at k = 2
 /// and 3 on one ring and two: every element of the patch is cut with nothing
 /// inside it and no surface. The control: an affine state plus a remainder
-/// 1e-6 and 1e-8 of the saddle's, above the round-off, is cut, the core's
-/// side inside, and neither runs out of memory, as zeroing ray by ray did at
-/// both (M-459).
+/// above the round-off, 1e5 and 1e6 eps of the saddle's, eps real_t's, is
+/// cut, the core's side inside, and neither runs out of memory, as zeroing
+/// ray by ray did at a remainder 1e-6 and 1e-8 in double (M-459). The guard's
+/// bound is first order in the unit round-off, so the largest remainder it
+/// reads as none is about the same multiple of eps in both formats: at
+/// k = 3 up to 8400 eps, the first it reads 1.4e4 to 1.7e4 eps (M-471).
+/// The controls stand 12 and 120 times above the largest read as none.
 BOOST_AUTO_TEST_CASE( theAnchoredCutReadsARoundOffRemainderAsNoLevelSet )
 {
 	struct Case
@@ -1491,8 +1540,9 @@ BOOST_AUTO_TEST_CASE( theAnchoredCutReadsARoundOffRemainderAsNoLevelSet )
 		int k;
 		int rings;
 	};
+	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
 	for ( Case const c : { Case{ 2, 1 }, Case{ 3, 1 }, Case{ 2, 2 } } )
-		for ( double const remainder : { 0.0, 1.0e-6, 1.0e-8 } )
+		for ( double const remainder : { 0.0, 1.0e5*eps, 1.0e6*eps } )
 		{
 			mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
 			std::unique_ptr< mfem::Table > const vertexElements( mesh.GetVertexToElementTable() );
@@ -1544,12 +1594,14 @@ BOOST_AUTO_TEST_CASE( theAnchoredCutReadsARoundOffRemainderAsNoLevelSet )
 					            "affine state's remainder is round-off, and the polar rule cut on its signs: "
 					            << rule.inside.size() << " inside and " << rule.surface.size() << " surface points" );
 			}
-			std::printf( "  k = %d, %d ring(s), remainder %.0e: %zu elements, %d with plasma, at most %zu points an "
-			             "element\n", c.k, c.rings, remainder, split.patch.size(), withPlasma, largest );
+			std::printf( "  k = %d, %d ring(s), remainder %.0e eps = %.2e: %zu elements, %d with plasma, at most %zu "
+			             "points an element\n", c.k, c.rings, remainder/eps, remainder, split.patch.size(), withPlasma,
+			             largest );
 			std::fflush( stdout );
 			if ( remainder > 0.0 )
-				BOOST_TEST( withPlasma > 0, "k = " << c.k << ": a remainder " << remainder << " of the saddle's, "
-				            "above the round-off, was read as none" );
+				BOOST_TEST( withPlasma > 0, "k = " << c.k << ": a remainder " << remainder/eps << " eps of the "
+				            "saddle's, " << remainder << ", 12 times or more above the largest the guard reads as "
+				            "round-off (M-471), was read as none" );
 			integrator.setXPointSplit( nullptr );
 		}
 }
@@ -1758,8 +1810,9 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 {
 	if ( sizeof( mfem::real_t ) != sizeof( double ) )
 	{
-		std::printf( "  single: the j = 0 diverted machine runs in double only; in single the j >= 1 machine already "
-		             "reaches another equilibrium on the cut rule (M-440)\n" );
+		std::printf( "  single: the j = 0 diverted machine runs in double only; its cold j >= 1 stage is "
+		             "theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit's, red in both builds "
+		             "(coldStartCause, M-455)\n" );
 		return;
 	}
 	using Step = meq::GradShafranovSolver::BorderStep;
@@ -1846,7 +1899,7 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 /// fold of this branch, and the other branch at 0.05 falls at order 3
 /// (M-450); and the continuation it starts from does not start, its cold
 /// j >= 1 stage ending at the relocation cap (coldStartCause, M-455).
-/// TODO, FIRST.
+/// TODO, SECOND.
 BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 {
 	if ( sizeof( mfem::real_t ) != sizeof( double ) )
@@ -1912,7 +1965,7 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 		BOOST_TEST( order > target, "the diverted machine at j = 0: " << name << " converges at " << order
 		            << " under refinement, its differences " << coarse << " then " << fine << ", short of "
 		            << target << " (min( k+1, j+1.5 ) less the pair slack). A requested mode must converge "
-		            "with h (TODO, FIRST)" );
+		            "with h (TODO, SECOND)" );
 	}
 }
 
@@ -1923,13 +1976,14 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 /// ends at the relocation cap, on main at 60de17c too (M-443); the machine
 /// has three discrete equilibria within 3 cm, and which one a cold solve
 /// reaches, if any, depends on the mesh, the seed and where psi_bnd starts
-/// (M-449). TODO, FIRST.
+/// (M-449). TODO, SECOND.
 BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesColdOnTheCutRuleOnceRefined )
 {
 	if ( sizeof( mfem::real_t ) != sizeof( double ) )
 	{
-		std::printf( "  single: run in double only; in single the shipped mesh already reaches another "
-		             "equilibrium on the cut rule (M-440)\n" );
+		std::printf( "  single: run in double only; on the shipped mesh the same cold solve is "
+		             "theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit's, red in both builds "
+		             "(coldStartCause, M-455)\n" );
 		return;
 	}
 	meqtest::Machine m = meqtest::buildMachine( 1 );
