@@ -220,7 +220,7 @@ the first refines sits 0.002 to 0.004 below a fold of its branch, and the
 machine has three discrete equilibria at `j ≥ 1`, so the second's cold solve
 on a refined mesh ends at the relocation cap or on another of them
 (→ **[M-443](MEASUREMENTS.md#m-443)**, **[M-449](MEASUREMENTS.md#m-449)**,
-**[M-450](MEASUREMENTS.md#m-450)**, `TODO`, FIRST); and
+**[M-450](MEASUREMENTS.md#m-450)**, `TODO`, SECOND); and
 `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit` and
 `theDivertedMachineAtJZeroSolvesOnTheCutRule`, with the first above, whose
 shared cold `j ≥ 1` solve from `ψ_b = 0` on the shipped mesh ends at the

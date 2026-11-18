@@ -7,7 +7,35 @@ is known and the open questions are named.
 
 
 ================================================================================
-FIRST: the diverted machine at j = 0 does not converge under refinement
+FIRST: the mirror's box on the cut rule at j = 0 (EDGE-NEWTON-PLAN.md CE-8)
+Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
+================================================================================
+
+  WHY MIRRORS FIRST. The diverted machine at j = 0, below, combines a
+  pedestal with an X-point and a fold of its branch, the hardest case the
+  cut rule meets. A mirror's box has no X-point, no sweeps and no branch
+  question at a cold start (its labels start at the starting state's flux,
+  Run.cpp), so CE-8 is the easier route to a j = 0 equilibrium the driver
+  runs, and geq's own profiles do not vanish at the labels (gf1.py, THE
+  TAPER).
+  WHAT CE-8 IS (section 1.9, under the user's three assumptions): both
+  labels' edge terms, psi_inner's and psi_bnd's border edge parts, an
+  element both labels cut rejected for refinement, the throat's plane
+  mesh-aligned and checked, the throat's source ratio reported and its
+  warning a parameter, and the cut rule allowed beside a box support.
+  ITS DEPENDENCY ON CE-5 IS ONLY THE DRIVER RUNNING THE CUT RULE BESIDE A
+  BOX, which needs no sweeps deleted (the box has none) and none of the
+  diverted machine's branch control. Order: the library pieces on CE-8's
+  manufactured two-label fixture (Jacobian against a central difference at
+  j = 0 with an edge-off control per label, Newton quadratic, psi_h at
+  min( k+1, j+1.5 )); the doubly cut element and the throat; then the
+  driver beside a box; then geq's GF1 untapered and the shape cases with
+  non-zero edge values against geq at its tip (freegs4e on
+  fix/hagenow-on-boundary, its von Hagenow boundary consistent), through
+  each code's front end, at the floor M-342's tapered race reaches.
+
+================================================================================
+SECOND: the diverted machine at j = 0 does not converge under refinement
 Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-452). Before CE-4,
 whose limited-against-diverted max sits on this case (EDGE-NEWTON-PLAN.md
 section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
@@ -125,10 +153,16 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     the located X-point's H_q is a balanced saddle (0.289, -0.295); a full
     step changes the sign of its smaller eigenvalue, and the element's
     plasma goes from a sector to nothing (step 9) or to the whole element
-    (step 10). DECISION: what Lambda's quadratic part is on the patch: the
-    element's own, as now; the located X-point's H_q, which is q_h's, so the
-    source would read the flux block, a coupling with its own Jacobian
-    columns, its consistency on the patch not measured; or another.
+    (step 10). DECIDED 2026-11-18, NOT STARTED (mirrors first, above):
+    Lambda's quadratic part on the patch is to come from the located
+    X-point's H_q, which is q_h's, so every patch element cuts on one
+    saddle. The source then reads the flux block near x_X, a coupling with
+    its own Jacobian columns, inside the one bordered Newton. Before the
+    refinement studies or the 172583 tail: its consistency on the patch
+    against the quartic-saddle closed form at k = 2 and 3 (k+1 wanted),
+    and the new columns against a central difference. Whether it also
+    accounts for psi_bnd's order 0.10 at pedestal 0.03 (M-460) is to be
+    measured, not assumed.
     DECIDED 2026-11-17, THE COLD START: landed with no start rule; psi_bnd
     starts at zero (Run.cpp, tokamaks). Under the patch the shipped mesh's
     cold j >= 1 solve from psi_bnd = 0 ends at the relocation cap, as built
