@@ -4,6 +4,12 @@
 # with ctest. Keeping them separate means a test that crashes the process --
 # which, in a library that calls into MFEM, is a realistic failure mode -- takes
 # down only its own suite and is named precisely by ctest.
+#
+# EVERY TEST LINKS ${MEQ_TEST_CORE} AND NOTHING ELSE OF MEQ'S OR MFEM'S: the
+# shared meq_core_tests, which carries meq's objects and all of MFEM once, or
+# meq_core where MFEM cannot go into a shared object (CMakeLists.txt). Never
+# meq_core or MFEM::MFEM beside meq_core_tests -- that is a second copy of
+# MFEM's globals in the process, and SharedTestCore below is the check.
 
 # CONFIG mode: FindBoost was removed in CMake 4, so this relies on the
 # BoostConfig.cmake that Boost itself installs (1.90 here). The imported target
@@ -33,6 +39,7 @@ set(MEQ_UNIT_TESTS
 	ConductorFieldTests
 	ConductorStoreTests
 	ConfigTests
+	CutRuleTests
 	ExteriorDtNTests
 	FluxFamilyTests
 	MaterialsTests
@@ -70,7 +77,7 @@ foreach(_test IN LISTS MEQ_UNIT_TESTS)
 	else()
 		add_executable(${_test} "unit/${_test}.cpp")
 		target_link_libraries(${_test} PRIVATE
-			meq_core
+			${MEQ_TEST_CORE}
 			Boost::unit_test_framework)
 
 		# So that a unit test can reach the closed-form solutions in
@@ -174,6 +181,13 @@ set(MEQ_CONVERGENCE_TESTS
 	# The discrete tangent d psi_h/d lambda against the closed-form d psi/d lambda,
 	# at psi's rates, in L2 and L-infinity.
 	TangentConvergence
+	# J^{-1} at a retained linearisation with psi_ax's border -- the bordered
+	# tangent, retained to the bit, and 1/sigma_min from it.
+	LinearisedSolve
+	# The point routes and the integrands as data under a Device (M-386):
+	# each against its host loop. Skips loudly with no Device; the arms below
+	# configure one.
+	DeviceIntegrals
 	# Maschke & Perrin's section 4, the second exact rotating equilibrium. It
 	# solves the SAME equation as the rotating Solov'ev case above, so nothing
 	# about the discretisation is new; what is new is that its (4.7) constrains
@@ -195,6 +209,15 @@ set(MEQ_CONVERGENCE_TESTS
 	VaryingCentrifugalConvergence
 	CriticalPointConvergence
 	FluxSurfaceConvergence
+	# psi~ and q~, the continuous pair the flux-surface extraction roots and
+	# weights by (ContinuousField.hpp): the interpolant's reproduction of its
+	# degree, continuity and psihat's moments, threaded equal to serial, and
+	# psi*'s and q*'s orders kept against Solov'ev's closed form.
+	ContinuousFieldConvergence
+	# The extraction's acceptance: the family does not jump where a node
+	# crosses an element face, one crossing found and bisected on the box,
+	# with psi* and q* as the control that the instrument sees a jump (M-364).
+	ExtractionContinuity
 	FluxGridConvergence
 	SurfaceAverageConvergence
 	SurfaceFitConvergence
@@ -229,6 +252,17 @@ set(MEQ_CONVERGENCE_TESTS
 	# on potential dofs, so it asserts that the constraint cannot respond to the
 	# FLUX -- and a flux perturbation moves the axis while leaving psi_h alone.
 	BorderJacobian
+	# EDGE-NEWTON-PLAN.md CE-1: the cut source and the edge Jacobian on the
+	# serial route, one element and assembled, at j = 0, 1, 2, against a
+	# central difference, with the edge term switched off as the control;
+	# and the cut rule's refusals, a Device's last.
+	CutSourceJacobian
+	# EDGE-NEWTON-PLAN.md CE-3: the border columns and rows on the cut rule,
+	# their edge parts included, against central differences of the bordered
+	# residual at j = 0 with the borders' edge parts off as the control; and
+	# Newton's order per component on bordered solves.
+	CutBorderJacobian
+	SimplexCutRule
 	# The compressed border rows and the threaded plasma loops, one case each
 	# sharing a fixture. The first compresses the eleven border rows that walked the whole
 	# 109,200-entry vector onto the indices they are non-zero on; the second threads
@@ -294,6 +328,19 @@ set(MEQ_CONVERGENCE_TESTS
 	# The q-driven loop on a curved fixed boundary, whose outer surfaces lie in
 	# the band: a round trip on a Miller boundary.
 	QDrivenCurvedBoundary
+	# The q-driven loop on a free plasma edge, limited and diverted: psi_bnd and
+	# the X-point as borders of the tangent, against re-solved differences, and
+	# a round trip on each.
+	QDrivenFreeEdge
+	# The q-driven solve's three scale pins, R0B0, ToroidalFlux and
+	# PlasmaCurrent, returning one equilibrium (M-357).
+	QDrivenScalePin
+	# The delivered g^2 converges to the closed form its target was measured
+	# from as the mesh and the knots refine together (M-393).
+	QDrivenConsistency
+	# RED, deliberately: the bordered inner Newton stalls on a sharp g g' near
+	# the axis that continuation reaches (TODO, M-398).
+	InnerSolveStall
 	# ANISOTROPY-PLAN.md's AN-0 to AN-2. At AN-0 it checks only the fixture,
 	# tests/analytic/ManufacturedAnisotropic.hpp, against its own operator and
 	# against tools/anisotropic_equation.py's symbolic closed form; the solves
@@ -324,7 +371,7 @@ foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 		target_include_directories(${_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 		target_link_libraries(${_test} PRIVATE
-			meq_core
+			${MEQ_TEST_CORE}
 			Boost::unit_test_framework)
 
 		add_test(NAME ${_test} COMMAND ${_test})
@@ -344,6 +391,21 @@ endforeach()
 # meq_core requires anyway.
 if(TARGET SafetyFactorScale)
 	target_link_libraries(SafetyFactorScale PRIVATE Eigen3::Eigen)
+endif()
+
+# THE REFINING g^2 STUDY AND ITS PROBES: BUILT BUT NOT REGISTERED. Every case
+# is a measurement taken once (MEASUREMENTS.md M-391 to M-398) and disabled,
+# so as a ctest it would be a module with no case to run; run them by name:
+#     cd builds/<name>/tests && MKL_NUM_THREADS=1 ./QRefiningStudy --run_test=<case>
+# writeTheExampleTarget is examples/q-driven-q.dat's provenance.
+list(FIND MEQ_CORE_SOURCES_PRESENT "src/meq/GradShafranov.cpp" _solver_index)
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/QRefiningStudy.cpp")
+	add_executable(QRefiningStudy "convergence/QRefiningStudy.cpp")
+	target_include_directories(QRefiningStudy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(QRefiningStudy PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
 endif()
 
 # THE BORDER FOLD ON THE DEVICE INTEGRAND'S BATCHED ROUTE: PlasmaConnectivity's
@@ -392,6 +454,110 @@ if(TARGET NewtonConvergence AND MFEM_USE_CUDA)
 		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
 endif()
 
+# THE RETAINED LINEARISATION AND THE FLUX-SURFACE EXTRACTION UNDER A DEVICE.
+# Both read buffers raw that a Device leaves valid only on the card: the
+# extraction's continuous pair was built on the device's zeros (M-382), and
+# the linearised solve's back-solves and refinement residuals were indexed
+# stale (M-383), so under --device cuda the family was missing and the
+# bordered tangent wrong, while --device debug faulted. Each arm runs the cases
+# that assert against a closed form or to the bit, under MEQ_TEST_DEVICE and
+# on MEQ_TEST_SERIAL_ROUTES's bit-exact host routes, so that a run with that
+# variable alone reproduces the debug arm to the bit in double.
+# `debug` needs no GPU and exercises the host fallbacks on a build without
+# device kernels; `cuda` is registered only where MFEM has it. Neither asserts
+# that a kernel ran, so neither needs deviceKernelsBuilt().
+set(_da_devices debug)
+if(MFEM_USE_CUDA)
+	list(APPEND _da_devices cuda)
+endif()
+foreach(_device IN LISTS _da_devices)
+	# theRetainedFactorisationAnswersAsAFreshOneDoes asserts the retained solve
+	# reproduces itself TO THE BIT. Under `cuda` it does not: a direction solved
+	# again after another answers 8e-8 of its largest entry apart in single,
+	# while the first solve after a fresh linearisation answers to the bit --
+	# the solve carries state between calls on the card and not under `debug`
+	# (MEASUREMENTS.md M-383, open). So `debug` runs it and `cuda` does not.
+	set(_linearised_cases theBorderedTangentConvergesAtDegreeTwo,theInverseNormEstimateGrowsAsTheOperatorNearsItsFold,withoutABorderTheRetainedTangentIsSolveTangents,theLimiterBorderIsInTheTangent,theXPointBorderIsInTheTangent,theInitialStateIsWhereTheSolveStarts,theDeviceRouteIsTheHostRoute)
+	if(_device STREQUAL "debug")
+		string(APPEND _linearised_cases ",theRetainedFactorisationAnswersAsAFreshOneDoes")
+	endif()
+	if(TARGET LinearisedSolve)
+		add_test(NAME LinearisedSolveDevice_${_device}
+			COMMAND LinearisedSolve --run_test=${_linearised_cases})
+		set_tests_properties(LinearisedSolveDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	if(TARGET TangentConvergence)
+		add_test(NAME TangentConvergenceDevice_${_device}
+			COMMAND TangentConvergence
+			        --run_test=theTangentInTheAmplitudeIsTheConstantItShouldBe,theTangentConvergesAtTheSolutionsRatesAtDegreeTwo)
+		set_tests_properties(TangentConvergenceDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	# The q-driven tangent and loop: the round trip on the box (every piece
+	# of the Jacobian, quadratically) and on the limited box (psi_bnd's
+	# border and label). CUDA ONLY: under `debug` the limited round trip took
+	# 1046 s and the box's did not finish in 3990 s on a loaded machine
+	# (MEASUREMENTS.md M-402); DeviceParity's q-driven case is the loop's
+	# `debug` arm, and LinearisedSolve's border cases the borders'.
+	# THE SHAPE DERIVATIVE'S GATHER (M-408): its kernel against the host loop
+	# in one process, to the bit under `debug`. One evaluation on 8 cells, so
+	# cheap enough for both arms.
+	if(TARGET SafetyFactorSolver)
+		add_test(NAME SafetyFactorShapeDevice_${_device}
+			COMMAND SafetyFactorSolver --run_test=theShapeDerivativesGatherIsTheHostsOnTheDevice)
+		set_tests_properties(SafetyFactorShapeDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	if(TARGET SafetyFactorSolver AND _device STREQUAL "cuda")
+		add_test(NAME SafetyFactorSolverDevice_${_device}
+			COMMAND SafetyFactorSolver --run_test=theLoopRecoversTheFieldItsTargetWasBuiltFrom)
+		set_tests_properties(SafetyFactorSolverDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	if(TARGET QDrivenFreeEdge AND _device STREQUAL "cuda")
+		add_test(NAME QDrivenFreeEdgeDevice_${_device}
+			COMMAND QDrivenFreeEdge --run_test=theLimitedLoopRecoversItsField)
+		set_tests_properties(QDrivenFreeEdgeDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	# THE CONTINUOUS FIELDS ON THE DEVICE ROUTE (M-385): the blocks against
+	# the quadratures, the kernel against the host loop (to the bit under
+	# `debug`; it skips loudly on a build without device kernels), and the
+	# fields' continuity and moments as buildContinuousFields() makes them
+	# under a Device.
+	if(TARGET ContinuousFieldConvergence)
+		add_test(NAME ContinuousFieldConvergenceDevice_${_device}
+			COMMAND ContinuousFieldConvergence
+			        --run_test=theBlocksAreTheQuadrature,theDeviceRouteIsTheHostRoute,theFieldsAreContinuousAndTakePsihatsMoments)
+		set_tests_properties(ContinuousFieldConvergenceDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+	# THE ANISOTROPY UNDER A DEVICE: refused by name, every kind of it, since
+	# none has a device route and each would solve with a per-point host loop
+	# inside the solve (DEVICE-PLAN.md section 10, MEASUREMENTS.md M-470).
+	if(TARGET AnisotropicConvergence)
+		add_test(NAME AnisotropicConvergenceDevice_${_device}
+			COMMAND AnisotropicConvergence --run_test=anAnisotropyIsRefusedUnderADevice)
+		set_tests_properties(AnisotropicConvergenceDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endif()
+	if(TARGET DeviceIntegrals)
+		add_test(NAME DeviceIntegralsDevice_${_device} COMMAND DeviceIntegrals)
+		set_tests_properties(DeviceIntegralsDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endif()
+	if(TARGET ExtractionContinuity)
+		add_test(NAME ExtractionContinuityDevice_${_device}
+			COMMAND ExtractionContinuity
+			        --run_test=theFamilyIsLabelledOnTheFieldItRoots)
+		set_tests_properties(ExtractionContinuityDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
+	endif()
+endforeach()
+unset(_da_devices)
+unset(_linearised_cases)
+
 # ---------------------------------------------------------------------------
 # The performance harness. BUILT BUT NOT REGISTERED AS A TEST, deliberately.
 #
@@ -411,7 +577,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/TraceSolverScaling.cpp")
 	add_executable(TraceSolverScaling "performance/TraceSolverScaling.cpp")
 	target_include_directories(TraceSolverScaling PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-	target_link_libraries(TraceSolverScaling PRIVATE meq_core)
+	target_link_libraries(TraceSolverScaling PRIVATE ${MEQ_TEST_CORE})
 
 	# ONE ctest out of the performance harness, and it is not a benchmark gate.
 	#
@@ -433,6 +599,45 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 		        --no-assembly-timing --repeats 1)
 	set_tests_properties(cuDSSTraceSolver PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
+# ExtractionJumps: the instrument behind MEASUREMENTS.md's M-364 -- what
+# makes the flux-surface geometry jump as a source parameter moves, and how the
+# jump scales with the mesh. BUILT BUT NOT REGISTERED: it asserts nothing, and
+# each case is a measurement of minutes, run one at a time with
+# --run_test=<case> and MKL_NUM_THREADS=1. ExtractionContinuity is the
+# assertion it serves.
+list(FIND MEQ_CORE_SOURCES_PRESENT "src/meq/GradShafranov.cpp" _solver_index)
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/ExtractionJumps.cpp")
+	add_executable(ExtractionJumps "convergence/ExtractionJumps.cpp")
+	target_include_directories(ExtractionJumps PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(ExtractionJumps PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework)
+endif()
+
+# ExtractionNoise: the instrument behind MEASUREMENTS.md's M-371 -- which
+# link of the chain from the solution to the family carries the family's
+# noise between neighbouring states, in single and in double. BUILT BUT NOT
+# REGISTERED: it asserts nothing; run with --run_test=<case> and
+# MKL_NUM_THREADS=1.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/ExtractionNoise.cpp")
+	add_executable(ExtractionNoise "convergence/ExtractionNoise.cpp")
+	target_include_directories(ExtractionNoise PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(ExtractionNoise PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework)
+endif()
+
+# RecoveryPrecision: the instrument behind MEASUREMENTS.md's M-379 onwards --
+# why MFEM's element-local HDG recovery (RecoverFEMSolution()) and its
+# reconstruction (Reconstruct()) lose precision in single, separated into
+# solve arithmetic, cancellation and the stored data. BUILT BUT NOT
+# REGISTERED: it asserts nothing; run with --run_test=<case> and
+# MKL_NUM_THREADS=1.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/RecoveryPrecision.cpp")
+	add_executable(RecoveryPrecision "convergence/RecoveryPrecision.cpp")
+	target_include_directories(RecoveryPrecision PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(RecoveryPrecision PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework)
 endif()
 
 # InversionScaling -- the same rules, for the solution-inversion chain.
@@ -457,7 +662,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/InversionScaling.cpp")
 	add_executable(InversionScaling "performance/InversionScaling.cpp")
 	target_include_directories(InversionScaling PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-	target_link_libraries(InversionScaling PRIVATE meq_core)
+	target_link_libraries(InversionScaling PRIVATE ${MEQ_TEST_CORE})
 
 	find_package(Eigen3 3.3 QUIET NO_MODULE)
 	if(TARGET Eigen3::Eigen)
@@ -496,7 +701,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/NpcThreadScaling.cpp")
 	add_executable(NpcThreadScaling "performance/NpcThreadScaling.cpp")
 	target_include_directories(NpcThreadScaling PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-	target_link_libraries(NpcThreadScaling PRIVATE meq_core)
+	target_link_libraries(NpcThreadScaling PRIVATE ${MEQ_TEST_CORE})
 
 	# omp_get_max_threads() only, to report the thread count it is running at --
 	# a threaded timing that does not say how many threads it used is not a
@@ -506,6 +711,15 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	if(TARGET OpenMP::OpenMP_CXX)
 		target_link_libraries(NpcThreadScaling PRIVATE OpenMP::OpenMP_CXX)
 	endif()
+endif()
+
+# DeviceAudit -- timings of the c4ee278..1e8a3ad accuracy pieces under a Device.
+# Not a ctest: every number is a timing.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/DeviceAudit.cpp")
+	add_executable(DeviceAudit "performance/DeviceAudit.cpp")
+	target_include_directories(DeviceAudit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(DeviceAudit PRIVATE ${MEQ_TEST_CORE})
 endif()
 
 # NewtonStepProfile -- WHERE a Newton step's time goes, split into legs that do
@@ -526,7 +740,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/NewtonStepProfile.cpp")
 	add_executable(NewtonStepProfile "performance/NewtonStepProfile.cpp")
 	target_include_directories(NewtonStepProfile PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-	target_link_libraries(NewtonStepProfile PRIVATE meq_core)
+	target_link_libraries(NewtonStepProfile PRIVATE ${MEQ_TEST_CORE})
 
 	find_package(OpenMP QUIET COMPONENTS CXX)
 	if(TARGET OpenMP::OpenMP_CXX)
@@ -544,7 +758,7 @@ if(TARGET meq AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/DriverAcceptan
 	add_executable(DriverAcceptance "convergence/DriverAcceptance.cpp")
 	target_include_directories(DriverAcceptance PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(DriverAcceptance PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 
 	# Passed rather than guessed. A test that assumed "../meq" would keep
@@ -573,7 +787,7 @@ if(TARGET meq AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/InverseSolve.c
 	add_executable(InverseSolve "convergence/InverseSolve.cpp")
 	target_include_directories(InverseSolve PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(InverseSolve PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 	target_compile_definitions(InverseSolve PRIVATE
 		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
@@ -610,7 +824,7 @@ if(TARGET meq AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/DeviceParity.c
 	target_include_directories(DeviceParity PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(DeviceParity PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 	target_compile_definitions(DeviceParity PRIVATE
 		MEQ_DRIVER_PATH="$<TARGET_FILE:meq>")
@@ -626,7 +840,7 @@ if(TARGET meq AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/MachineFixedBo
 	target_include_directories(MachineFixedBoundary PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(MachineFixedBoundary PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 	target_compile_definitions(MachineFixedBoundary PRIVATE
 		MEQ_DRIVER_PATH="$<TARGET_FILE:meq>")
@@ -645,7 +859,7 @@ if(TARGET meq AND TARGET meq-convert
 	target_include_directories(OutputConversion PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(OutputConversion PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 	target_compile_definitions(OutputConversion PRIVATE
 		MEQ_DRIVER_PATH="$<TARGET_FILE:meq>"
@@ -675,7 +889,7 @@ if(TARGET meq_core AND NOT _rotating_index EQUAL -1
 	target_include_directories(GeqSourceComparison PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(GeqSourceComparison PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 
 	add_test(NAME GeqSourceComparison COMMAND GeqSourceComparison)
@@ -700,7 +914,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	target_include_directories(VacuumMirror PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(VacuumMirror PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 	target_compile_definitions(VacuumMirror PRIVATE
 		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
@@ -710,6 +924,32 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 else()
 	message(STATUS "meq: VacuumMirror not registered")
+endif()
+
+# PY-5: a mirror's transport geometry on its open field lines -- VacuumMirror's
+# machine against meq::coilPsi()'s field traced by an ODE, the status codes on
+# exact fields, and mirror-rotating through meq::Run under h and k. Its own
+# mesh stem; halfdisc.py as VacuumMirror runs it.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/MirrorGeometry.cpp")
+	add_executable(MirrorGeometry "convergence/MirrorGeometry.cpp")
+	target_include_directories(MirrorGeometry PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(MirrorGeometry PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(MirrorGeometry PRIVATE
+		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
+		MEQ_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+	# The driver suite runs examples/mirror-rotating.toml through meq::Run on
+	# meq-run's mesh, so it is compiled in where the wrapper is built.
+	if(TARGET meq)
+		target_compile_definitions(MirrorGeometry PRIVATE
+			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	endif()
+	add_test(NAME MirrorGeometry COMMAND MirrorGeometry)
+	set_tests_properties(MirrorGeometry PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
 # RotatingMirror is MR-4: VacuumMirror's machine with the
@@ -731,7 +971,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	target_include_directories(AnisotropicMirror PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(AnisotropicMirror PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 	target_compile_definitions(AnisotropicMirror PRIVATE
 		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
@@ -747,7 +987,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	target_include_directories(RotatingMirror PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(RotatingMirror PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 	target_compile_definitions(RotatingMirror PRIVATE
 		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
@@ -815,7 +1055,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	target_include_directories(ElementRegions PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(ElementRegions PRIVATE
-		meq_core
+		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
 	target_compile_definitions(ElementRegions PRIVATE
 		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
@@ -909,6 +1149,41 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# MfemFreeIncludes -- the MFEM-free half stays free of MFEM
+# ---------------------------------------------------------------------------
+#
+# CI builds only the half of meq that does not need MFEM (CMakeLists.txt,
+# MEQ_CORE_SOURCES_NEEDING_MFEM, and .github/workflows/ci.yml). Every tree here
+# has MFEM, so a file of that half that reaches mfem.hpp through some meq header
+# compiles here and breaks there, and nothing local says so.
+# cmake/CheckMfemFree.cmake preprocesses each file of the half -- meq_core's
+# sources that are not on that list, and the unit tests of those units -- with
+# its own compile command and fails on the first MFEM header it opens, naming
+# the chain of includes that led there. Preprocessing only: about ten seconds.
+if(MEQ_CORE_SOURCES_PRESENT AND CMAKE_EXPORT_COMPILE_COMMANDS)
+	set(_mfem_free "")
+	foreach(_source IN LISTS MEQ_CORE_SOURCES_PRESENT)
+		list(FIND MEQ_CORE_SOURCES_NEEDING_MFEM "${_source}" _needs_mfem)
+		if(_needs_mfem EQUAL -1)
+			string(APPEND _mfem_free "${PROJECT_SOURCE_DIR}/${_source}\n")
+			get_filename_component(_unit "${_source}" NAME_WE)
+			if(TARGET ${_unit}Tests)
+				string(APPEND _mfem_free "${CMAKE_CURRENT_SOURCE_DIR}/unit/${_unit}Tests.cpp\n")
+			endif()
+		endif()
+	endforeach()
+	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/mfem-free-sources.txt" "${_mfem_free}")
+	add_test(NAME MfemFreeIncludes
+		COMMAND "${CMAKE_COMMAND}"
+			"-DCOMPILE_COMMANDS=${PROJECT_BINARY_DIR}/compile_commands.json"
+			"-DLIST=${CMAKE_CURRENT_BINARY_DIR}/mfem-free-sources.txt"
+			-P "${PROJECT_SOURCE_DIR}/cmake/CheckMfemFree.cmake")
+	unset(_mfem_free)
+	unset(_needs_mfem)
+	unset(_unit)
+endif()
+
+# ---------------------------------------------------------------------------
 # PythonDriverParity, PythonProfiles, PythonResolve and PythonResults -- the
 # Python module (PY-1 to PY-4)
 # ---------------------------------------------------------------------------
@@ -936,6 +1211,35 @@ if(TARGET _meq)
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 else()
 	message(STATUS "meq: PythonDriverParity not registered (no Python module in this build)")
+endif()
+
+# ---------------------------------------------------------------------------
+# SharedTestCore -- one copy of MFEM in every test process
+# ---------------------------------------------------------------------------
+#
+# Where meq_core_tests carries libmfem whole, no test executable may define an
+# MFEM or meq function the library also defines: cmake/CheckTestLinkage.cmake
+# says how that is read off nm. It checks every executable built in this
+# directory, registered or not.
+if(MEQ_TEST_CORE_CARRIES_MFEM AND CMAKE_NM)
+	get_property(_meq_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+	set(_meq_executables "")
+	foreach(_target IN LISTS _meq_targets)
+		get_target_property(_type ${_target} TYPE)
+		if(_type STREQUAL "EXECUTABLE")
+			string(APPEND _meq_executables "$<TARGET_FILE:${_target}>\n")
+		endif()
+	endforeach()
+	file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/test-executables.txt"
+		CONTENT "${_meq_executables}")
+	add_test(NAME SharedTestCore
+		COMMAND "${CMAKE_COMMAND}"
+			"-DNM=${CMAKE_NM}"
+			"-DCORE=$<TARGET_FILE:meq_core_tests>"
+			"-DLIST=${CMAKE_CURRENT_BINARY_DIR}/test-executables.txt"
+			-P "${PROJECT_SOURCE_DIR}/cmake/CheckTestLinkage.cmake")
+	unset(_meq_targets)
+	unset(_meq_executables)
 endif()
 
 # ---------------------------------------------------------------------------

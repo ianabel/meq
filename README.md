@@ -114,8 +114,7 @@ MEQ needs a specific MFEM: a **local merge of fourteen development branches**
 carrying `DarcyForm`, the HDG integrators under `fem/darcy/`, the
 curved-boundary extension machinery, the NPC nonlinear ordering and the batched
 element and face kernels the device path runs on.
-`mfem/master` will not work — the older `HDGBilinearForm` API that MEQ used to
-depend on has been replaced.
+`mfem/master` will not work: it does not carry `DarcyForm`'s HDG API.
 
 **That branch is published on no remote**, so an outside user cannot currently
 build the solver, only the MFEM-free half. [INSTALL.md](INSTALL.md) is the whole

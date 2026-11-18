@@ -13,8 +13,8 @@
  * with its coefficients read at psi_h rather than psi, and
  * Brezzi-Rappaz-Raviart would have it converge at psi's own rates -- if the
  * linearised operator is invertible, dF/dpsi is Lipschitz and Newton is
- * solved to round-off. This file MEASURES it, MEASUREMENTS.md M-TABLEDERIV-3
- * to M-TABLEDERIV-5:
+ * solved to round-off. This file MEASURES it, MEASUREMENTS.md M-373 and
+ * M-374:
  *
  *   * the tangent against a Richardson difference of two converged solves;
  *   * the closed form: Kaltsas & Throumoulopoulos's exponential similarity
@@ -26,9 +26,9 @@
  *     and d psi/d f0 = -1/( n f0 ), a constant the discrete tangent must
  *     reproduce to round-off, as the sanity rung;
  *   * where the conditions fail: a source whose dF/dpsi JUMPS -- a table
- *     clamped inside the domain -- by self-convergence, there being no closed
- *     form; and a linearised operator near-singular, the error's constant
- *     against 1/sigma.
+ *     ending inside the domain, M-TABLEDERIV-4 and M-360 -- by
+ *     self-convergence, there being no closed form; and a linearised
+ *     operator near-singular, the error's constant against 1/sigma.
  *
  * L-infinity here is the maximum over the points of a 2k + 6 rule on every
  * element, component-wise for q -- GridFunction::ComputeMaxError().
@@ -39,7 +39,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -49,6 +51,30 @@
 #include "meq/Source.hpp"
 #include "analytic/SimilarityExponential.hpp"
 #include "convergence/ConvergenceHarness.hpp"
+
+/*
+ * MEQ_TEST_DEVICE, WHEN SET, CONFIGURES AN mfem::Device BEFORE ANY CASE RUNS
+ * (NewtonConvergence.cpp's pattern; a function-local static, since a
+ * namespace-scope mfem::Device may be constructed before MFEM's own
+ * singleton). Unset, there is none, which is how the plain ctest runs. Set,
+ * it is the device arm tests/CMakeLists.txt registers: the unbordered retained
+ * path read its refinement residual and the direction it applies raw while
+ * they were device-valid (MEASUREMENTS.md M-383).
+ */
+namespace
+{
+	struct DeviceFromEnvironment
+	{
+		DeviceFromEnvironment()
+		{
+			char const *const requested = std::getenv( "MEQ_TEST_DEVICE" );
+			if ( requested != nullptr && *requested != '\0' )
+				static mfem::Device device( requested );
+		}
+	};
+}
+
+BOOST_TEST_GLOBAL_FIXTURE( DeviceFromEnvironment );
 
 namespace
 {
@@ -163,6 +189,7 @@ namespace
 		out->solver->setSource( *out->source );
 		out->solver->setBoundaryData( *out->datum );
 		out->solver->setNewtonControl( 1.0e-14, 1.0e-15, 40 );
+		meq::tests::namedRoutesFromEnvironment( *out->solver );
 		out->solver->solve();
 		out->solver->postProcess();
 		return out;
@@ -171,11 +198,16 @@ namespace
 	/// The tangent of a converged solve in a parameter whose dF/dp is
 	/// @a dFdp and whose datum's derivative is @a datum.
 	mfem::Vector tangent( Solved &s, std::function<double( double, double, double )> const &dFdp,
-	                      mfem::Coefficient *datum )
+	                      mfem::Coefficient *datum,
+	                      int passes = meq::GradShafranovSolver::linearisedRefinementPasses )
 	{
 		mfem::Vector dRdp, dx;
 		s.solver->assembleSourceDerivative( s.solver->state(), dFdp, dRdp );
-		s.solver->solveTangent( s.solver->state(), dRdp, datum, dx );
+		s.solver->solveTangent( s.solver->state(), dRdp, datum, dx, passes );
+		// Every digit, so that two arms -- the host and MEQ_TEST_DEVICE --
+		// can be compared to the bit by their output (M-383).
+		std::printf( "  tangent bits: |dx| %.17g\n", dx.Norml2() );
+		dx.HostRead();   // fieldsOf() reads it raw, after the norm's device read
 		return dx;
 	}
 
@@ -191,6 +223,7 @@ namespace
 		mfem::FiniteElementSpace &fluxSpace = s.solver->fluxSpace();
 		mfem::FiniteElementSpace &potentialSpace = s.solver->potentialSpace();
 		Fields out;
+		state.HostRead();   // read raw below
 		out.q.SetSpace( &fluxSpace );
 		out.psi.SetSpace( &potentialSpace );
 		int const fluxSize = fluxSpace.GetVSize();
@@ -299,8 +332,17 @@ BOOST_AUTO_TEST_CASE( theTangentIsADifferenceOfTwoConvergedSolves )
 	std::printf( "  the tangent against a Richardson difference of two converged solves: %.3e "
 	             "relative (the datum's share alone misses by %.3e)\n", relative,
 	             datumOnly.Norml2()/exact.Norml2() );
+	// A precondition of the format, not a tolerance: in single the
+	// reference, a difference of two single solves, is itself good to only
+	// about 2e-2 over this step (M-378), so it cannot judge a tangent to
+	// 1e-8. Single checks the tangent against the closed form instead.
+#ifdef MFEM_USE_SINGLE
+	BOOST_TEST_MESSAGE( "  single: a difference of two single solves cannot resolve the tangent to "
+	                    "1e-8; not asserted (measured " << relative << ")" );
+#else
 	BOOST_TEST( relative < 1.0e-8, "the tangent misses the difference of two converged solves by "
 	            << relative << " relative" );
+#endif
 }
 
 /*
@@ -325,7 +367,11 @@ BOOST_AUTO_TEST_CASE( theTangentInTheAmplitudeIsTheConstantItShouldBe )
 			Errors const e = scalarErrors( f.psi, constant, order );
 			std::printf( "  d psi/d f0, k = %d, n = %2d: L2 %.2e, max %.2e against |c| = %.3f\n",
 			             order, cells, e.l2, e.max, std::abs( family.dPsiDf0() ) );
-			BOOST_TEST( e.max < 1.0e-11, "the constant tangent misses by " << e.max );
+			// Round-off at every mesh: 1e-11 in double, and max( 1e-11,
+			// 20 eps |c| ) in single, the approved single floor (M-378).
+			double const bound = std::max( 1.0e-11, 20.0*static_cast<double>(
+				std::numeric_limits<mfem::real_t>::epsilon() )*std::abs( family.dPsiDf0() ) );
+			BOOST_TEST( e.max < bound, "the constant tangent misses by " << e.max );
 		}
 }
 
@@ -335,7 +381,7 @@ BOOST_AUTO_TEST_CASE( theTangentInTheAmplitudeIsTheConstantItShouldBe )
  * Asserted as the solution's are (ConvergenceHarness.hpp's checkOrder()):
  * every pair's rate at least k + 1 - 0.2 in psi and q, and k + 2 - 0.2 in
  * psi*, for the tangent in L2 -- and in L-infinity, which is what the
- * question was, from the second pair on. M-TABLEDERIV-3.
+ * question was, from the second pair on. M-373.
  */
 namespace
 {
@@ -456,25 +502,44 @@ namespace
 				Errors Row::*which;
 				double Errors::*norm;
 				double wanted;
+				/// The solution's own errors in the same field.
+				Errors Row::*solution;
 			};
 			/*
 			 * L-INFINITY FROM THE SECOND PAIR ON. The coarsest pair, 4 to 8
 			 * cells, is pre-asymptotic in the maximum for the SOLUTION as much
 			 * as for its tangent -- psi's own max reads 3.81 at k = 3 and 4.66
-			 * at k = 4 there (M-TABLEDERIV-3) -- so it is skipped for both, by
+			 * at k = 4 there (M-373) -- so it is skipped for both, by
 			 * name, and every finer pair carries the full bound.
 			 */
 			bool const maxAsserted = i >= 2;
 			for ( Check const &check : {
-				      Check{ "d psi L2", &Row::dpsi, &Errors::l2, wanted },
-				      Check{ "d psi max", &Row::dpsi, &Errors::max, wanted },
-				      Check{ "d q L2", &Row::dq, &Errors::l2, wanted },
-				      Check{ "d q max", &Row::dq, &Errors::max, wanted },
-				      Check{ "d psi* L2", &Row::dstar, &Errors::l2, wanted + 1.0 },
-				      Check{ "d psi* max", &Row::dstar, &Errors::max, wanted + 1.0 } } )
+				      Check{ "d psi L2", &Row::dpsi, &Errors::l2, wanted, &Row::psi },
+				      Check{ "d psi max", &Row::dpsi, &Errors::max, wanted, &Row::psi },
+				      Check{ "d q L2", &Row::dq, &Errors::l2, wanted, &Row::q },
+				      Check{ "d q max", &Row::dq, &Errors::max, wanted, &Row::q },
+				      Check{ "d psi* L2", &Row::dstar, &Errors::l2, wanted + 1.0, &Row::star },
+				      Check{ "d psi* max", &Row::dstar, &Errors::max, wanted + 1.0, &Row::star } } )
 			{
 				if ( check.norm == &Errors::max && !maxAsserted )
 					continue;
+				/*
+				 * THE TANGENT IS HELD TO ITS SOLUTION'S RATE WHERE THE SOLUTION
+				 * HAS ONE. A pair on which psi_h's own error in the same field
+				 * and norm misses k + 1 - 0.2 is past the format's floor for
+				 * the SOLUTION -- in single, q and psi* stop falling from 16
+				 * cells -- and the tangent, refined against the same residual,
+				 * can be no better. The precondition is the solution's, and it
+				 * holds on every pair in double (M-378).
+				 */
+				double const solutionRate = rate( rows[ i - 1 ].*check.solution.*check.norm,
+				                                  rows[ i ].*check.solution.*check.norm, ratio );
+				if ( solutionRate < check.wanted )
+				{
+					std::printf( "    k = %d, h = %.4f: %s not asserted -- the solution's own rate there is %.2f\n",
+					             order, rows[ i ].h, check.name, solutionRate );
+					continue;
+				}
 				double const r = rate( rows[ i - 1 ].*check.which.*check.norm, rows[ i ].*check.which.*check.norm, ratio );
 				BOOST_TEST( r >= check.wanted, "k = " << order << ", h = " << rows[ i ].h << ": the tangent's "
 				            << check.name << " converged at " << r << ", wanted " << check.wanted );
@@ -492,12 +557,47 @@ BOOST_AUTO_TEST_CASE( theTangentConvergesAtTheSolutionsRatesAtDegreeFour ) { rat
 /*
  * MEASUREMENT ONLY, NOT IN THE SUITE (disabled; run it by name): where the
  * low degrees reach 1e-6 in L-infinity, k = 1 and 2 to 128 cells.
- * M-TABLEDERIV-3.
+ * M-373.
  */
 BOOST_AUTO_TEST_CASE( whereTheTangentReachesOneInAMillion, * boost::unit_test::disabled() )
 {
 	rateTable( 1, { 32, 64, 128 }, false );
 	rateTable( 2, { 32, 64, 128 }, false );
+}
+
+/*
+ * ITERATIVE REFINEMENT, BY PASS: the tangent in n's error against the closed
+ * form after 0...4 passes, beside the solution's own, k = 2...4. MEASUREMENT
+ * ONLY (disabled; run by name, in each precision). M-378.
+ */
+BOOST_AUTO_TEST_CASE( theTangentErrorByRefinementPass, * boost::unit_test::disabled() )
+{
+	ExponentialFamily const family;
+	meq::analytic::SimilarityExponential const eq = family.fixture();
+	mfem::FunctionCoefficient psiExact( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+	mfem::FunctionCoefficient dDatum( [ &family ]( mfem::Vector const &x )
+	                                  { return family.dPsiDn( x( 0 ), x( 1 ) ); } );
+	std::printf( "\n  THE TANGENT IN n BY REFINEMENT PASS: d psi max against the closed form\n" );
+	for ( int order : { 2, 3, 4 } )
+		for ( int cells : { 8, 16, 32 } )
+		{
+			if ( order == 4 && cells == 32 )
+				continue;
+			auto s = solveFamily( family, order, cells );
+			Fields const solution = fieldsOf( *s, s->solver->state() );
+			Errors const e = scalarErrors( solution.psi, psiExact, order );
+			std::printf( "    k = %d, %2d cells: psi_h max %.3e | d psi max:", order, cells, e.max );
+			for ( int passes = 0; passes <= 4; ++passes )
+			{
+				mfem::Vector const dx = tangent( *s,
+					[ &eq ]( double radius, double z, double psi ) { return psi*eq.f( radius, z, psi ); },
+					&dDatum, passes );
+				Fields const f = fieldsOf( *s, dx );
+				std::printf( " %d: %.3e", passes, scalarErrors( f.psi, dDatum, order ).max );
+			}
+			std::printf( "\n" );
+			std::fflush( stdout );
+		}
 }
 
 /*
@@ -847,7 +947,7 @@ BOOST_AUTO_TEST_CASE( aClampInsideTheDomainCostsTheTangentItsRate, * boost::unit
 
 /*
  * NEAR-SINGULARITY: AN AFFINE SOURCE F = mu psi + lambda g, WITH mu WALKING UP
- * TO THE FIRST EIGENVALUE OF -Delta*. M-TABLEDERIV-5.
+ * TO THE FIRST EIGENVALUE OF -Delta*. M-374.
  *
  * g is manufactured from phi = sin( a ( R - R_0 ) ) sin( b ( z - z_0 ) ), zero
  * on Gamma, as g = -Delta* phi - mu phi, so the exact psi is lambda phi and the

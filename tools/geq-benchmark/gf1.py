@@ -175,14 +175,15 @@ and it writes OUTPUT there: psi on geq's grid, the labels, and the solve time.
 THE PROBLEM: tools/geq-benchmark/gf1.py's docstring. The electron density is
 given at z = 0 on each flux surface, carbon at 0.55/30 of it through Z_eff,
 and the deuterons follow by quasineutrality.
-The boundary is freegs4e's default, the direct Green's-function integral.
+The boundary is freegs4e's von Hagenow integral, freeBoundaryHagenow, on the
+boundary itself; it needs N = 4m + 1, as every race grid is.
 """
 import time
 
 import numpy as np
 from scipy.interpolate import InterpolatedUnivariateSpline
 
-from freegs4e.boundary import freeBoundary
+from freegs4e.boundary import freeBoundaryHagenow
 from freegs4e.equilibrium import Equilibrium
 from freegs4e.jtor import ProfilesCentrifugalMirror
 from freegs4e.species import AllSpecies, SingleSpecies
@@ -245,7 +246,7 @@ def main():
     plasma_psi_guess = np.zeros((N, N))
     eq = Equilibrium(tokamak=machine, Rmin=0.05, Rmax=0.63,
                      Zmin=-0.5 * COIL_SEPARATION, Zmax=0.5 * COIL_SEPARATION,
-                     nx=N, ny=N, boundary=freeBoundary, psi=plasma_psi_guess,
+                     nx=N, ny=N, boundary=freeBoundaryHagenow, psi=plasma_psi_guess,
                      order=4)
     eq._find_critical = False
     machine_psi = eq.tokamak.calcPsiFromGreens(eq._pgreen)

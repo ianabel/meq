@@ -46,8 +46,11 @@ namespace meq
 
 	/**
 	 * A FILE'S CONTENTS, IN THE ORDER WRITTEN: dimensions, variables and global
-	 * attributes. Each set* replaces an existing entry of the same name, as
-	 * NetCDF's putAtt does; a dimension or a variable is defined once.
+	 * attributes, and the groups within it, each a Dataset of its own (a
+	 * mirror's geometry is the `mirror` group of `_surfaces.nc`). Each set*
+	 * replaces an existing entry of the same name, as NetCDF's putAtt does; a
+	 * dimension, a variable or a group is defined once. A group sees only its
+	 * own dimensions here, so a writer defines each group's in it.
 	 */
 	class Dataset
 	{
@@ -60,6 +63,10 @@ namespace meq
 			                              std::vector<std::string> const &dimensions,
 			                              DatasetValues values );
 			void setAttribute( DatasetAttribute attribute );
+			/// A group of that name, empty. The reference is good until the
+			/// next addGroup() on this Dataset.
+			/// @throws std::invalid_argument for a name already defined.
+			Dataset &addGroup( std::string const &name );
 			static void setAttribute( std::vector<DatasetAttribute> &on,
 			                          DatasetAttribute attribute );
 
@@ -73,6 +80,10 @@ namespace meq
 			DatasetVariable const *variable( std::string const &name ) const;
 			DatasetVariable *variable( std::string const &name );
 			DatasetAttribute const *attribute( std::string const &name ) const;
+			/// The group of that name, or null.
+			Dataset const *group( std::string const &name ) const;
+			/// This group's name; empty for a file's root.
+			std::string const &name() const { return groupName; }
 
 			std::vector<std::pair<std::string, std::size_t>> const &dimensions() const
 			{
@@ -80,8 +91,11 @@ namespace meq
 			}
 			std::vector<DatasetVariable> const &variables() const { return variableList; }
 			std::vector<DatasetAttribute> const &attributes() const { return attributeList; }
+			std::vector<Dataset> const &groups() const { return groupList; }
 
 		private:
+			std::string groupName;
+			std::vector<Dataset> groupList;
 			std::vector<std::pair<std::string, std::size_t>> dimensionList;
 			std::vector<DatasetVariable> variableList;
 			std::vector<DatasetAttribute> attributeList;
