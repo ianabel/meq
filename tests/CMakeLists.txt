@@ -529,6 +529,15 @@ foreach(_device IN LISTS _da_devices)
 		set_tests_properties(ContinuousFieldConvergenceDevice_${_device} PROPERTIES
 			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device};MEQ_TEST_SERIAL_ROUTES=1")
 	endif()
+	# THE ANISOTROPY UNDER A DEVICE: refused by name, every kind of it, since
+	# none has a device route and each would solve with a per-point host loop
+	# inside the solve (DEVICE-PLAN.md section 10, MEASUREMENTS.md M-470).
+	if(TARGET AnisotropicConvergence)
+		add_test(NAME AnisotropicConvergenceDevice_${_device}
+			COMMAND AnisotropicConvergence --run_test=anAnisotropyIsRefusedUnderADevice)
+		set_tests_properties(AnisotropicConvergenceDevice_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endif()
 	if(TARGET DeviceIntegrals)
 		add_test(NAME DeviceIntegralsDevice_${_device} COMMAND DeviceIntegrals)
 		set_tests_properties(DeviceIntegralsDevice_${_device} PROPERTIES

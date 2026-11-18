@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -73,7 +74,27 @@
  * convention
  *
  *     -div_bar( ( 1 - Delta )/R grad_bar psi ) = F/R.
+ *
+ * MEQ_TEST_DEVICE, WHEN SET, CONFIGURES AN mfem::Device BEFORE ANY CASE RUNS
+ * (LinearisedSolve.cpp's pattern). It is the device arm tests/CMakeLists.txt
+ * registers, which runs anAnisotropyIsRefusedUnderADevice alone: no anisotropy
+ * has a device route, so every one of them is refused there rather than solved
+ * on one host core (DEVICE-PLAN.md section 10).
  */
+namespace
+{
+	struct DeviceFromEnvironment
+	{
+		DeviceFromEnvironment()
+		{
+			char const *const requested = std::getenv( "MEQ_TEST_DEVICE" );
+			if ( requested != nullptr && *requested != '\0' )
+				static mfem::Device device( requested );
+		}
+	};
+}
+
+BOOST_TEST_GLOBAL_FIXTURE( DeviceFromEnvironment );
 
 namespace
 {
@@ -2049,3 +2070,52 @@ BOOST_AUTO_TEST_CASE( aFieldModelsRefusals )
 	BOOST_CHECK_THROW( past.delta( 1.0, 0.0, 0.0 ), std::logic_error );
 }
 
+/*
+ * ---------------------------------------------------------------------------
+ * Under an mfem::Device
+ * ---------------------------------------------------------------------------
+ */
+
+/// EVERY ANISOTROPY IS REFUSED UNDER A DEVICE, by name, until it has a device
+/// route (DEVICE-PLAN.md section 10). Accepted, each would solve with a
+/// per-point host loop inside the solve: a position Delta's flux mass weight
+/// is a host coefficient, which upstream's batched element mass evaluates per
+/// point on the host, and a Delta that reads psi or B is a flux law, which
+/// puts the local operator on FullNL, whose element-local Newton is MFEM's
+/// host element loop with the law a host virtual. Each of the four kinds is
+/// asked: the position model on the linear path, and the flux, normalised-flux
+/// and field models on the non-linear one. Skipped loudly with no Device.
+BOOST_AUTO_TEST_CASE( anAnisotropyIsRefusedUnderADevice )
+{
+	if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+	{
+		std::printf( "\n  anAnisotropyIsRefusedUnderADevice: SKIPPED -- no Device is configured; "
+		             "MEQ_TEST_DEVICE=debug or cuda runs it\n" );
+		return;
+	}
+	auto refusedUnderTheDevice = []( char const *kind, auto &&solve )
+	{
+		std::string what;
+		try
+		{
+			solve();
+		}
+		catch ( std::logic_error const &e )
+		{
+			what = e.what();
+		}
+		std::printf( "  %s: %s\n", kind, what.empty() ? "SOLVED" : what.c_str() );
+		BOOST_TEST( what.find( "under an mfem::Device" ) != std::string::npos,
+		            kind << " under a Device must be refused by name until it has a device "
+		            "route; it was " << ( what.empty() ? std::string( "solved" ) : what ) );
+	};
+	refusedUnderTheDevice( "position Delta, linear path",
+	                       [] { measurePosition( Fixture::position(), 1, 4 ); } );
+	refusedUnderTheDevice( "Delta( psi ), flux law",
+	                       [] { measureFlux( Fixture::flux(), 1, 4 ); } );
+	refusedUnderTheDevice( "Delta( Psi ), flux law on the bordered Newton",
+	                       [] { measureNormalisedFlux( Fixture::flux(), 1, 4 ); } );
+	refusedUnderTheDevice( "Delta( B ), field law",
+	                       [] { measureField( Fixture::position(), 1, 4 ); } );
+	std::fflush( stdout );
+}
