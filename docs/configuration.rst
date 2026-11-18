@@ -563,6 +563,15 @@ under a Solov'ev source is an unknown key, not an ignored one.
      - **Required with** ``SupportShape = "box"``, **refused otherwise.** The
        throat, in metres from :math:`z = 0`: a prescribed cutoff of the
        support, finite and positive.
+   * - ``ThroatWarningRatio``
+     - 0.1
+     - Beside ``SupportShape = "box"`` only, positive. Every box run prints
+       :math:`\mu_0 a |j_\phi| / B` on the throat's faces,
+       :math:`a = |B|/|\nabla B|`: the plasma current there against the
+       field's own scale. The box's edges end on the throat as if
+       :math:`\nabla \times B \approx 0` there, and the run warns when the
+       ratio exceeds this threshold. A modelling tolerance, not a numerical
+       one: set it to what your problem can bear.
 
 .. note::
 

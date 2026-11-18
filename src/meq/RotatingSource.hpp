@@ -655,6 +655,9 @@ namespace meq
 			/// @throws std::logic_error under Gauge::FixedRadius.
 			bool crossingDerivatives( double radius, double z, double psi,
 			                          double &dFdW, double &dFdWPrime ) const override;
+			/// The same with the support's gate not applied: the cut rule's.
+			bool crossingDerivativesInsidePlasma( double radius, double z, double psi,
+			                                      double &dFdW, double &dFdWPrime ) const override;
 
 			/// The source underneath's, over the Psi of [ psiLow, psiHigh ].
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
@@ -698,6 +701,19 @@ namespace meq
 			bool normalisationDerivatives( double radius, double z, double psi,
 			                               double &dFdAxis,
 			                               double &dFdBoundary ) const override;
+
+			/// THE CUT RULE'S THREE (EDGE-NEWTON-PLAN.md sections 5.1 and 1.9):
+			/// f(), dFdPsi() and normalisationDerivatives() with the support's
+			/// gate not applied. The whole of F is the plasma term here, so the
+			/// borders' scaled forms are these, and each label's jump is F at
+			/// that label's flux. A source in Gauge::Midplane is refused beside
+			/// the cut rule by the solver: its knot columns have no reading of
+			/// a cut element.
+			bool admitsCutEdge() const override;
+			double fInsidePlasma( double radius, double z, double psi ) const override;
+			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
+			void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+			                                           double &dFdAxis, double &dFdBoundary ) const override;
 
 			/// @throws std::invalid_argument if psi_ax is not finite or is zero:
 			///         Psi = psi/psi_ax is undefined there, and a solver that has

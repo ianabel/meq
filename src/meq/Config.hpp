@@ -788,6 +788,13 @@ namespace meq
 		PlasmaSupportShapeType supportShape = PlasmaSupportShapeType::OneSided;
 		double axialEdge = 0.0;
 
+		/// `[source] ThroatWarningRatio`, beside a box only, > 0: the
+		/// threshold above which the throat's source ratio
+		/// mu0 a |j_phi|/B on its faces is warned of (EDGE-NEWTON-PLAN.md
+		/// section 1.9, the third assumption). Absent is the solver's default,
+		/// GradShafranovSolver::ThroatSourceCheck::defaultWarningRatio.
+		std::optional< double > throatWarningRatio;
+
 		/// Whether the support is a mirror's box. Every driver branch that is
 		/// different on a mirror asks this rather than comparing the enum.
 		bool supportIsBox() const

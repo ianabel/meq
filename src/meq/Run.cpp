@@ -6676,6 +6676,37 @@ int meq::Run::Impl::solve()
 			std::printf( "     the plasma support holds %d of %d potential nodes\n",
 			             supportNodes.inside, supportNodes.total );
 			/*
+			 * THE THROAT'S SOURCE AGAINST THE FIELD'S OWN SCALE
+			 * (EDGE-NEWTON-PLAN.md section 1.9, the third assumption): the
+			 * box's edges end on the throat's faces with no corner term, which
+			 * holds where mu0 a |j_phi|/B << 1 there. Printed on every box run,
+			 * warned above [source] ThroatWarningRatio or the solver's default.
+			 */
+			{
+				meq::GradShafranovSolver::ThroatSourceCheck const throat
+					= solver->checkThroatSource( config->getSource().throatWarningRatio.value_or(
+						meq::GradShafranovSolver::ThroatSourceCheck::defaultWarningRatio ) );
+				if ( throat.applies )
+				{
+					std::printf( "     the throat's source: mu0 a abs( j_phi )/B %.3e at ( %.4f, %.4f ) on %d faces "
+					             "(B %.4e, a %.4e, abs( F )/R %.4e)\n", throat.ratio, throat.radius, throat.z,
+					             throat.faces, throat.field, throat.lengthScale, throat.current );
+					if ( throat.warned )
+					{
+						std::fflush( stdout );
+						std::fprintf( stderr,
+							"MEQ: warning: the plasma current on the box's throat is %.3e of the field's own\n"
+							"     scale, mu0 a abs( j_phi )/B, above ThroatWarningRatio %.3e. The box's edges\n"
+							"     end on the throat with no corner term, which assumes curl B ~ 0 there\n"
+							"     (EDGE-NEWTON-PLAN.md section 1.9): move [source] AxialEdge out, or read\n"
+							"     the answer near the throat with that in mind.\n",
+							throat.ratio, throat.warningRatio );
+					}
+				}
+				else
+					std::printf( "     the throat's source: no mesh faces on abs( z ) = %g\n", throat.axialEdge );
+			}
+			/*
 			 * MR-0's DIAGNOSTIC: the source the answer puts beyond Gamma, where
 			 * the DtN assumes none. A warning and not a refusal: the answer is
 			 * the posed problem's, and it is Gamma's placement that is wrong.

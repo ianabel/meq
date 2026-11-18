@@ -340,6 +340,8 @@ namespace
 		/// setAnisotropy()'s Delta, borrowed, which must outlive the run;
 		/// null is the isotropic mirror.
 		meq::Anisotropy const *anisotropy = nullptr;
+		/// The exact cut rule at both labels (EDGE-NEWTON-PLAN.md CE-8).
+		bool cutRule = false;
 	};
 
 	/// Everything one plasma solve aliases, kept alive with it.
@@ -507,6 +509,8 @@ namespace
 			                         o.maxIterations );
 		if ( o.differencedColumns )
 			solver.setBorderColumn( meq::GradShafranovSolver::BorderColumn::Differenced );
+		if ( o.cutRule )
+			solver.setCutPlasmaEdge( true );
 
 		auto const t2 = std::chrono::steady_clock::now();
 		try
@@ -4845,6 +4849,78 @@ BOOST_AUTO_TEST_CASE( theCrossingRowsAndColumnsAreTheirOwnDerivatives )
 	else
 		std::printf( "    *** SKIPPED: the knot's step moves the assembled source by less than this "
 		             "build's floor on it, so its central difference reads round-off. M-272\n" );
+}
+
+/*
+ * 1b. THE GAUGE ON THE CUT RULE (EDGE-NEWTON-PLAN.md CE-8): the crossings'
+ * columns read the cut rule's inside points where the residual does, with no
+ * edge part, since the knots move no edge. Against a central difference of
+ * the assembled source on the cut rule, as 1 checks the fixed rule's; and the
+ * bordered solve on the cut rule quadratic, its answer beside the fixed
+ * rule's printed -- geq's profiles vanish at both labels, so the two rules
+ * differ by the fixed rule's quadrature error on the cut elements alone.
+ */
+BOOST_AUTO_TEST_CASE( theCrossingColumnsReadTheCutRule )
+{
+	MirrorProfiles const geq = geqMidplaneProfiles();
+	Options o;
+	o.level = 0;
+	o.order = 3;
+	o.stem = borderStem;
+	o.profiles = &geq;
+	o.gaugeKnots = 16;
+	o.cutRule = true;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	printMerits( "the bordered gauge on the cut rule", *run );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	Options f = o;
+	f.cutRule = false;
+	std::unique_ptr<MirrorRun> const fixed = runMirror( f );
+	BOOST_TEST_REQUIRE( fixed->converged, fixed->failure );
+	printMerits( "the bordered gauge on the fixed rule", *fixed );
+	std::printf( "    psi_inner %.12e and %.12e, psi_bnd %.12e and %.12e; max |psi_h| apart %.3e\n",
+	             run->solver->psiAxis(), fixed->solver->psiAxis(), run->solver->psiBoundary(),
+	             fixed->solver->psiBoundary(), maxDifference( *run, *fixed ) );
+	std::string why;
+	if ( tailIsReadable( run->solver->newtonResiduals() ) )
+		BOOST_TEST( quadraticTail( run->solver->newtonResiduals(), why ), why );
+
+	meq::GradShafranovSolver &solver = *run->solver;
+	std::vector<double> const crossings = solver.midplaneGaugeCrossings();
+	mfem::Vector const state = solver.state();
+	auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, crossings.size() );
+	meq::NormalisedRotatingSource &source = *run->source;
+	source.setNormalisation( solver.psiAxis(), solver.psiBoundary() );
+	std::vector<mfem::Vector> columns;
+	BOOST_TEST_REQUIRE( solver.assembleGaugeColumns( state, *basis, crossings, columns ) );
+	double worstColumn = 0.0;
+	bool columnsMeasurable = true;
+	for ( std::size_t k : { std::size_t( 0 ), crossings.size()/2, crossings.size() - 1 } )
+	{
+		double const h = 1.0e-6;
+		std::vector<double> up = crossings, down = crossings;
+		up[ k ] += h;
+		down[ k ] -= h;
+		mfem::Vector plus, minus;
+		source.setMidplaneCrossing( meq::crossingThroughKnots( basis, up ) );
+		solver.assembleCurrentColumn( state, plus );
+		source.setMidplaneCrossing( meq::crossingThroughKnots( basis, down ) );
+		solver.assembleCurrentColumn( state, minus );
+		columnsMeasurable = columnsMeasurable && meq::tests::aboveTheFormatsFloor(
+			2.0*h*static_cast<double>( columns[ k ].Norml2() ), static_cast<double>( plus.Norml2() ) );
+		plus -= minus;
+		plus /= 2.0*h;
+		plus -= columns[ k ];
+		worstColumn = std::max( worstColumn, double( plus.Norml2()/columns[ k ].Norml2() ) );
+	}
+	source.setMidplaneCrossing( meq::crossingThroughKnots( basis, crossings ) );
+	std::printf( "    the columns on the cut rule against a central difference of its assembled source: %.3e\n",
+	             worstColumn );
+	std::fflush( stdout );
+	if ( columnsMeasurable )
+		BOOST_TEST( worstColumn < 1.0e-6 );
+	else
+		std::printf( "    *** SKIPPED: under this build's floor. M-272\n" );
 }
 
 /*

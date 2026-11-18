@@ -4386,6 +4386,11 @@ BOOST_AUTO_TEST_CASE( a_mirror_parses )
 		BOOST_TEST( c.getSource().axialEdge == 2.0, source.name );
 		BOOST_TEST( c.getSource().axisPoint.radius == 1.0, source.name );
 		BOOST_TEST( c.getSource().axisPoint.z == 0.0, source.name );
+		BOOST_TEST( !c.getSource().throatWarningRatio, source.name );
+		// The throat's warning threshold, an integer node read as a number.
+		meq::Configuration const t = parse( source.build( integers + "ThroatWarningRatio = 1\n",
+			"\n[boundary.electrode]\nR = 1\nZ = 0\n" + limiterTable ) );
+		BOOST_TEST( t.getSource().throatWarningRatio.value_or( 0.0 ) == 1.0, source.name );
 	}
 
 	// "one-sided" spelled out is the default, and parses beside nothing else.
@@ -4523,6 +4528,13 @@ BOOST_AUTO_TEST_CASE( the_mirror_keys_are_refused_on_every_source_that_could_car
 		{ "AxialEdge = inf", boxed + "AxialEdge = inf\n", electrodeTable, "source.AxialEdge" },
 		{ "AxialEdge without box", normalisedOnly + "ConfineToPlasma = true\nAxialEdge = 1.5\n",
 		  axisTable, "source.AxialEdge" },
+		{ "ThroatWarningRatio without Normalised", "ThroatWarningRatio = 0.1\n", "", "source.ThroatWarningRatio" },
+		{ "ThroatWarningRatio without box", normalisedOnly + "ConfineToPlasma = true\nThroatWarningRatio = 0.1\n",
+		  axisTable, "source.ThroatWarningRatio" },
+		{ "ThroatWarningRatio = 0", boxScalars + "ThroatWarningRatio = 0\n", electrodeTable + limiterTable,
+		  "source.ThroatWarningRatio" },
+		{ "ThroatWarningRatio = -1", boxScalars + "ThroatWarningRatio = -1\n", electrodeTable + limiterTable,
+		  "source.ThroatWarningRatio" },
 		{ "a misspelt SupportShape",
 		  normalisedOnly + "ConfineToPlasma = true\nSupportShape = \"Box\"\n", "",
 		  "source.SupportShape" },

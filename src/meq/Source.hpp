@@ -693,6 +693,22 @@ namespace meq
 			}
 
 			/**
+			 * `[F]` AT A BOX'S INNER LABEL, `Psi = 1` (PlasmaSupportShape::
+			 * Box): `F` from inside at the inner label's own flux,
+			 * supportAxis(), less fOutsidePlasma(). EDGE-NEWTON-PLAN.md
+			 * section 1.9: the box's plasma lies between two labels, and at
+			 * `j = 0` the source jumps at both, so each is an edge with its
+			 * own jump. Zero where the profiles vanish at `Psi = 1`. A coil
+			 * term cancels out of it, so a wrapper forwards.
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual double innerEdgeJump( double radius, double z ) const
+			{
+				return fInsidePlasma( radius, z, supportAxis() ) - fOutsidePlasma( radius, z );
+			}
+
+			/**
 			 * THE BORDERS' INTEGRANDS AS IF THE POINT WERE INSIDE THE PLASMA,
 			 * for the cut rule's inside points as fInsidePlasma() is for the
 			 * residual's (EDGE-NEWTON-PLAN.md section 1.5): scaledF() and
@@ -908,6 +924,18 @@ namespace meq
 			 */
 			virtual bool crossingDerivatives( double radius, double z, double psi,
 			                                  double &dFdW, double &dFdWPrime ) const
+			{
+				(void)radius; (void)z; (void)psi;
+				(void)dFdW; (void)dFdWPrime;
+				return false;
+			}
+
+			/// crossingDerivatives() with the support's gate not applied: the
+			/// cut rule's inside points (EDGE-NEWTON-PLAN.md section 5.1). The
+			/// knots move no edge, so the gauge's columns have no edge part.
+			/// @return false where crossingDerivatives() would.
+			virtual bool crossingDerivativesInsidePlasma( double radius, double z, double psi,
+			                                              double &dFdW, double &dFdWPrime ) const
 			{
 				(void)radius; (void)z; (void)psi;
 				(void)dFdW; (void)dFdWPrime;

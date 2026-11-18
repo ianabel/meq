@@ -962,13 +962,22 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 		solver.setSource( source );
 		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
 	}
-	// A box support.
+	// A box support is taken where its throat is mesh-aligned, and refused
+	// where an element straddles it (CE-8, EDGE-NEWTON-PLAN.md section 1.9;
+	// MirrorBoxCutRule): this mesh's lines are z = -0.5, 0 and 0.5.
 	{
 		meq::GradShafranovSolver solver( mesh, 1 );
 		auto const source = makeSource( 0 );
 		source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, 0.4 );
 		solver.setSource( *source );
-		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
+		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::invalid_argument );
+	}
+	{
+		meq::GradShafranovSolver solver( mesh, 1 );
+		auto const source = makeSource( 0 );
+		source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, 0.5 );
+		solver.setSource( *source );
+		BOOST_CHECK_NO_THROW( solver.setCutPlasmaEdge( true ) );
 	}
 	// The conductor split is taken: its level set is psi_p,h + I_r psi_c
 	// (EDGE-NEWTON-PLAN.md section 1.2; PlasmaEdgeConvergence's

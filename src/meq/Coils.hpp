@@ -1339,6 +1339,7 @@ namespace meq
 			double fInsidePlasma( double radius, double z, double psi ) const override;
 			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
 			double edgeJump( double radius, double z ) const override;
+			double innerEdgeJump( double radius, double z ) const override;
 			/// And the borders' three, the plasma term's alone, as scaledF()
 			/// and normalisationDerivatives() are.
 			double scaledFInsidePlasma( double radius, double z, double psi ) const override;
@@ -1378,6 +1379,8 @@ namespace meq
 			void setMidplaneCrossing( std::shared_ptr<Profile const> crossing ) override;
 			bool crossingDerivatives( double radius, double z, double psi,
 			                          double &dFdW, double &dFdWPrime ) const override;
+			bool crossingDerivativesInsidePlasma( double radius, double z, double psi,
+			                                      double &dFdW, double &dFdWPrime ) const override;
 
 			/// The wrapped source's: a coil's current reads no table.
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
