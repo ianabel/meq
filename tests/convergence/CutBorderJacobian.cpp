@@ -1472,7 +1472,7 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 }
 
 /// A PATCH ELEMENT WHOSE REMAINDER IS ITS OWN ROUND-OFF HAS NO LEVEL SET, AND
-/// THE POLAR RULE DOES NOT CUT ON THE ROUND-OFF'S SIGNS (M-458). On an affine
+/// THE POLAR RULE DOES NOT CUT ON THE ROUND-OFF'S SIGNS (M-459). On an affine
 /// state Lambda - psi_bnd, the element polynomial less its first-order Taylor
 /// part at x_X, is zero, and computed it is round-off of either sign: cut on
 /// it, the rule refines to its depth cap, and on the diverted machine a patch
@@ -2223,7 +2223,9 @@ BOOST_AUTO_TEST_CASE( theBorderedStepMovesTheFieldAlongTheXPointsColumns )
 /// nodal values are pushed below the edge or above it, where a nodal test
 /// would drop it or take it; the private flux region below x_X stays out and
 /// the core above it stays in. The control: the same push on an element of
-/// the core outside the patch takes it out.
+/// the core outside the patch takes it out. Under the nodal test this state
+/// holds 7 of the patch's 13 elements, and the push moves the held set
+/// (M-460).
 BOOST_AUTO_TEST_CASE( theAnchoredPatchIsThePlasmasByItsGeometry )
 {
 	if ( sizeof( mfem::real_t ) != sizeof( double ) )

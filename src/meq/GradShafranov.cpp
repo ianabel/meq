@@ -1674,12 +1674,11 @@ namespace
 				/*
 				 * A HALF WHOSE EVERY RAY IS ITS OWN ROUND-OFF HAS NO P TO READ:
 				 * zero, no level set there, and not the round-off's signs, which
-				 * the rule refines to its depth cap (M-458; an affine state cuts
-				 * every element of the patch on them). The whole half and not
-				 * ray by ray: P read as exactly zero along one ray among
-				 * others is a zero line through the half's interpolant, a
-				 * double zero where the rest is one-signed, which the rule
-				 * follows to the depth cap in its turn (M-459). What a zeroed
+				 * the rule cuts on, an affine state in every element of the
+				 * patch, and refines towards its depth cap (M-459). The whole
+				 * half and not ray by ray: zeroing single rays among others ran
+				 * out of memory at remainders 1e-6 and 1e-8 of a saddle's where
+				 * the half and no guard at all do not (M-459). What a zeroed
 				 * half mislays is where |T| is below its round-off.
 				 */
 				if ( halfRoundOff )
@@ -12135,8 +12134,8 @@ namespace
 		 * plasma is already said: the core's sector. Its nodal values sit at
 		 * psi_bnd to the discretisation's error, and a test on them switched
 		 * the X-point element in and out between a full step and a damped
-		 * one (M-458) and left its core sector out of the converged answer on
-		 * 10701 and 43026 elements. The fill neither walks the patch nor
+		 * one (M-458) and left its core sector out of the converged answer at
+		 * every level of a refinement study (M-460). The fill neither walks the patch nor
 		 * shares it out, so it cannot reach the private flux region across
 		 * it; the patch joins the plasma whole where the fill's component
 		 * touches it (PlasmaComponent::fill()).
