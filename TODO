@@ -18,21 +18,27 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   Run.cpp), so CE-8 is the easier route to a j = 0 equilibrium the driver
   runs, and geq's own profiles do not vanish at the labels (gf1.py, THE
   TAPER).
-  WHAT CE-8 IS (section 1.9, under the user's three assumptions): both
-  labels' edge terms, psi_inner's and psi_bnd's border edge parts, an
-  element both labels cut rejected for refinement, the throat's plane
-  mesh-aligned and checked, the throat's source ratio reported and its
-  warning a parameter, and the cut rule allowed beside a box support.
-  ITS DEPENDENCY ON CE-5 IS ONLY THE DRIVER RUNNING THE CUT RULE BESIDE A
-  BOX, which needs no sweeps deleted (the box has none) and none of the
-  diverted machine's branch control. Order: the library pieces on CE-8's
-  manufactured two-label fixture (Jacobian against a central difference at
-  j = 0 with an edge-off control per label, Newton quadratic, psi_h at
-  min( k+1, j+1.5 )); the doubly cut element and the throat; then the
-  driver beside a box; then geq's GF1 untapered and the shape cases with
-  non-zero edge values against geq at its tip (freegs4e on
-  fix/hagenow-on-boundary, its von Hagenow boundary consistent), through
-  each code's front end, at the floor M-342's tapered race reaches.
+  THE LIBRARY IS BUILT AND MEASURED (section 1.9, M-472 to M-476): both
+  labels' edge terms and border edge parts, the doubly cut element stopped
+  by name and refined, a throat the plasma meets off the mesh's faces
+  refused, the throat's source ratio reported and warned above
+  [source] ThroatWarningRatio, and the rotating source on the cut rule in
+  either gauge. MirrorBoxCutRule is the acceptance.
+  - THE DRIVER DOES NOT SWITCH THE CUT RULE ON BESIDE A BOX. DECISION: how.
+    No key switches it on anywhere (the two performance keys are the TOML's
+    only solver knobs, and the cut rule changes the answer), so the reading
+    nearest CE-5 is that beside a box the driver always runs it, on the
+    host. Its costs, measured or known: the shipped mirrors' answers move by
+    the fixed rule's quadrature error on the cut elements (1.5e-07 of
+    psi_inner on geq's mirror, M-476); a box run under --device has no cut
+    rule until CE-6, so it is refused or keeps the fixed rule and parts from
+    the host (DeviceParity's and RotatingMirror's device arms, M-318); a
+    doubly cut element (DoublyCutElementsError) becomes a cycle the adaptive
+    loop refines, with no answer to warm-start the next cycle from, and an
+    exit naming the elements without [adaptivity].
+  - THEN geq's GF1 untapered and the shape cases with non-zero edge values
+    against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
+    each code's front end, at the floor M-342's tapered race reaches.
 
 ================================================================================
 SECOND: the diverted machine at j = 0 does not converge under refinement

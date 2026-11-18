@@ -60,9 +60,14 @@ class TwoLabelEdge
 		/// @param vanishingOrderIn  j at both labels; 0 jumps.
 		/// @param marginIn          c max|G'|, in ( 0, 1 ): how far the plasma
 		///                          term bends psi against phi; it keeps psi
-		///                          monotone in phi.
+		///                          monotone in phi. And it sets the reaction:
+		///                          at 0.5 dF/dpsi reaches about 2.5e3, past the
+		///                          annulus's own first eigenvalue, and the
+		///                          bordered solve crawls from the exact
+		///                          solution even on the fixed rule at j = 1;
+		///                          0.02 solves in four full steps.
 		TwoLabelEdge( int vanishingOrderIn, double centreRIn = 1.01, double centreZIn = 0.013,
-		              double outerRadiusIn = 0.3, double innerRadiusIn = 0.15, double marginIn = 0.5 )
+		              double outerRadiusIn = 0.3, double innerRadiusIn = 0.15, double marginIn = 0.02 )
 			: jOrder( vanishingOrderIn ), mOrder( vanishingOrderIn + 2 ), centreR( centreRIn ),
 			  centreZ( centreZIn ), outerRadius( outerRadiusIn ), innerRadius( innerRadiusIn )
 		{

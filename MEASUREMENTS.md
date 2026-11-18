@@ -22088,3 +22088,181 @@ at most 372 228 points an element. With the guard off the affine state is
 cut in 11 of 13 elements in both builds, up to 2.2e7 points an element in
 single and 3.8e7 in double, where `k = 3` at `1e5 ε` then exceeds an 8 GB
 address-space limit.
+
+### M-472
+
+**THE BOX'S TWO LABELS ON THE CUT RULE: EVERY JACOBIAN PIECE IS THE RESIDUAL'S
+DERIVATIVE AT `j = 0`, AND EACH LABEL'S EDGE-OFF CONTROL FAILS EXACTLY THE
+PIECES THAT LABEL MOVES.** `MirrorBoxCutRule`, worktree `ce8`, double, on
+`meq::analytic::TwoLabelEdge` (the annulus `0.15 < r < 0.3` about
+`( 1.01, 0.013 )`, `T = 0.0675`, margin `c max|G'| = 0.02`, `c = 338`,
+`[F] = −8 c T² a²`: −2.2 at `ψ_bnd` and −0.55 at `ψ_inner`), the box
+`[0.5, 1.5] × [−0.5, 0.5]` at `n = 16`, throat 0.375. Both orientations of
+the span, `σ = ±1` (−1 a mirror's).
+
+One element, Richardson difference against `AssembleElementGrad()`, worst
+relative to `‖J‖_F`, 64 elements cut at `ψ_bnd` and 34 at `ψ_inner`, `σ = ±1`
+alike to every printed digit:
+
+| `k` | `ψ_bnd`'s elements | outer edge off | `ψ_inner`'s elements | inner edge off |
+|---|---|---|---|---|
+| 1 | 7.9e-10 | 3.2 | 2.4e-11 | 0.99 |
+| 2 | 5.0e-09 | 2.3 | 9.1e-11 | 0.89 |
+| 3 | 1.8e-09 | 1.0 | 1.1e-10 | 0.70 |
+
+The other label's edge off moves neither column to the bit.
+
+Assembled, `-J^{-1}` of the NPC residual's central difference against the
+direction, worst of four, at steps 8e-3 and 2e-3 of `T`, no element changing
+its cut within either (the perturbation's phase the first of five that
+meets it): the miss falls at order 2.00 at every `k` and `σ`, 7.2e-07 →
+4.5e-08, 1.5e-06 → 9.2e-08, 1.8e-06 → 1.2e-07 at `k = 1, 2, 3` (`σ = +1`),
+and with either label's edge off it stays at 0.15 to 0.20 (outer) and 0.052
+to 0.065 (inner), order 0.00. At 2e-3 and 5e-4 of `T` round-off already
+reads at `k = 3` (orders 1.54 and 1.70); the fixed rule at `j = 1` on this
+fixture is not a floor for it, since it changes the source (`c = 2.7e5` at
+`j = 1`) as well as the rule.
+
+Bordered, central differences of the bordered residual at 1e-6 of `T`, where
+the truncation sits two decades under 1e-7 (it falls as the step's square,
+1.3e-03 to 1.3e-09 on `ψ_bnd`'s column at `k = 3` from 1e-3 to 1e-6 of `T`
+on the margin-0.5 fixture, M-474), `σ = +1` (`σ = −1` within a factor 2 of
+each entry):
+
+| `k` | `ψ_inner` column (inner off) | `ψ_bnd` column (outer off) | current row (outer off, inner off) | `ψ_inner` corner (inner off) | `ψ_bnd` corner (outer off) |
+|---|---|---|---|---|---|
+| 1 | 4.5e-10 (0.93) | 3.8e-10 (0.98) | 1.4e-10 (7.6e-04, 1.6e-02) | 6.4e-10 (0.96) | 1.6e-09 (1.01) |
+| 2 | 4.8e-10 (0.96) | 7.7e-10 (1.00) | 1.9e-10 (2.9e-03, 4.1e-03) | 3.1e-10 (0.97) | 4.3e-09 (1.01) |
+| 3 | 5.0e-10 (1.07) | 8.9e-10 (1.06) | 4.4e-10 (9.5e-03, 8.3e-03) | 2.9e-09 (0.96) | 4.1e-09 (1.01) |
+
+The current column reads 1.4e-09 to 1.7e-09. Each column and corner read with
+the other label's edge off is the on reading to the digit.
+
+### M-473
+
+**NEWTON ON THE BORDERED BOX IS QUADRATIC WITH BOTH LABELS' EDGES AND LINEAR
+WITH EITHER OFF, AND `ψ_h` CONVERGES AT 1.5 FROM COLD IN FOUR STEPS A
+SOLVE.** `MirrorBoxCutRule`, worktree `ce8`, double, `TwoLabelEdge` at
+`j = 0` (M-472's), `ψ_inner` read at an electrode point on the inner label
+and `ψ_bnd` at a limiter point on the outer.
+
+One Newton step from the bordered root at `n = 16` moved by `ε` of `T` along
+a fixed field, the field block's residual: `e₁/e₀²` with both labels'
+edges, and `e₁/e₀` with one off, over `ε` = 3e-4 … 1e-6:
+
+| `k` | `σ` | both: `e₁/e₀²` | orders | outer off: `e₁/e₀` | inner off: `e₁/e₀` |
+|---|---|---|---|---|---|
+| 1 | ±1 | 1.863 at every `ε` | 2.00 | 0.105 | 0.024 |
+| 2 | +1 | 5.378 → 5.394 | 2.00 | 0.162 | 0.036 |
+| 2 | −1 | 5.414 → 5.395 | 2.00 | 0.162 | 0.036 |
+| 3 | +1 | 16.44 → 14.96 | 2.06, 2.01, 2.00, 2.00 | 0.146 | 0.043 |
+| 3 | −1 | 14.22 → 14.94 | 1.97, 1.99, 2.00, 2.00 | 0.146 | 0.043 |
+
+The orders with an edge off read 1.00 throughout. The two label rows are
+point rows, linear in the state, and read 2e-19 to 6e-18 after the step.
+Above 3e-4 the pair orders wander: 3.32 and 2.22 between 3e-3 and 1e-3 at
+`σ = −1`, `k = 2, 3`, and 1.78 between 1e-3 and 3e-4 at `σ = +1`, `k = 3`;
+not diagnosed. The roots converge in four steps from the exact solution.
+
+`ψ_h`'s L2 error against the closed form on a rule exact for both labels,
+the mirror's span, cold (`φ` alone, the labels at their points):
+
+| `k` | `n = 16` | 32 | 64 | 128 | pair rates | sequence |
+|---|---|---|---|---|---|---|
+| 1 | 1.042e-03 | 2.971e-04 | 8.621e-05 | 2.616e-05 | 1.81, 1.78, 1.72 | 1.77 |
+| 2 | 1.847e-04 | 5.812e-05 | 2.116e-05 | 7.375e-06 | 1.67, 1.46, 1.52 | 1.55 |
+| 3 | 9.068e-05 | 3.263e-05 | 1.124e-05 | 3.922e-06 | 1.47, 1.54, 1.52 | 1.51 |
+
+Every solve converges in four steps; none meets a doubly cut element.
+
+### M-474
+
+**AN ELEMENT BOTH LABELS CUT: NAMED, REFINED, AND THE REFINED SOLVE CONVERGES;
+AND NONE IS TRANSIENT. WHERE ONE APPEARS IT IS THE DISCRETE ANSWER'S, AND
+DAMPING THROUGH IT FAILS WHERE STOPPING NAMES IT AT ONCE.**
+`MirrorBoxCutRule`, worktree `ce8`, double, `TwoLabelEdge` at `j = 0`,
+`σ = −1`.
+
+Refinement, an annulus 0.05 wide (`0.25 < r < 0.3`) on `n = 8`, `k = 2`, from
+the exact solution: 10 elements are cut by both labels there. The solve
+stops at its first residual naming 10; the named elements refined (MFEM's
+conforming bisection), 200 elements, it names 17; refined again, 360
+elements, it converges in 6 steps, `ψ_inner` −2.7345e-02 against the exact
+−2.75e-02, `ψ_h`'s error 4.8e-04.
+
+Transients, the annulus `0.15 < r < 0.3`, `k = 1, 2, 3`, from the exact
+solution and cold (`φ` alone, the labels at their points), under the default
+that stops at the first residual meeting a doubly cut element and the
+diagnostic that rejects such a trial in the line search
+(`CutPlasmaEdge::doublyCutStops = false`):
+
+| start | `n` | stops | damped through |
+|---|---|---|---|
+| exact | 8 | stopped at step 0, 2 named | failed in 7 or 8 steps, 46 to 58 evaluations meeting the same 2 elements |
+| exact | 16, 32 | converged in 4 steps, none met | the same |
+| cold | 8 | stopped at step 0, 2 named | failed in 6 to 9 steps, 39 to 67 evaluations meeting the same 2 |
+| cold | 16, 32 | converged in 4 steps, none met | the same |
+
+On `n = 8` the two elements are cut by both labels near the answer itself:
+the line search rejects every trial that reaches them and ends on "no damping
+gave a finite residual". At `n ≥ 16` no residual of any solve meets one.
+
+The same table on the margin-0.5 fixture (`c = 8.4e3`, `dF/dψ` near 2.5e3,
+past the annulus's first eigenvalue), where the bordered solve crawls from
+the exact solution even on the fixed rule at `j = 1` (12 steps, damping down
+to 4.9e-04): at `n = 16` the first full step lands in 43 doubly cut elements
+from the exact solution and 142 cold (`k = 1`), the default stops at step 0,
+and damping through fails after 26 steps from the exact solution and 8 cold
+(`k = 2`). At margins 0.05 and 0.02 the same solve
+takes 11 steps (damping 0.5 on four) and 4 full quadratic steps.
+
+### M-475
+
+**THE THROAT: REFUSED WHERE THE PLASMA MEETS IT OFF THE MESH'S FACES, AND ITS
+SOURCE RATIO THE CLOSED FORM'S.** `MirrorBoxCutRule`, worktree `ce8`, double,
+`TwoLabelEdge` at `j = 0`, `σ = −1`.
+
+Alignment. With the throat at 0.25, inside the annulus's reach, `n = 10`
+(mesh lines at 0.2 and 0.3) is refused at the first residual, 22 elements
+named, each straddling the plane; the same mesh with the throat at 0.45,
+straddled only beyond the plasma, solves; `n = 16`, aligned, solves. Throat
+vertices moved 3e-10 off the plane are refused at the derived tolerance,
+1.0e-12 of the element's diameter, and accepted at 1e-6. RotatingMirror's
+library mesh straddles `|z| = 1.5` with 34 elements, all at `R > 0.75`,
+beyond its plasma: a refusal of every straddling element refuses every
+shipped mirror mesh, which aligns the plane over the plasma's box only.
+
+Ratio, `μ₀ a |j_φ|/B` on the throat's faces with the throat moved to 0.25,
+`ψ` the fixture's projection and `q` a quadratic the `k = 2` flux space
+holds exactly, against the closed form at the point the check reports:
+
+| `n` | faces | ratio | closed form | `B`, `a` against the closed form |
+|---|---|---|---|---|
+| 16 | 32 | 5.29924 | 5.30438 | to 1e-12, 1e-10 |
+| 32 | 64 | 5.82350 | 5.82404 | to 1e-12, 1e-10 |
+| 64 | 128 | 5.640253 | 5.640339 | to 1e-12, 1e-10 |
+
+The difference, 9.7e-04, 9.3e-05, 1.5e-05, is the current read off `ψ`'s
+projection. On the fixture's own `q` at `k = 2`, `∇q`'s interpolation error
+is O(1) through `n = 64` on the margin-0.5 fixture (`c G''''` about 2e5):
+`a` reads 0.55 to 1.7 against the closed form's 0.25 to 1.4, so a ratio
+pinned on that field pins the interpolation and not the check. The warning flips either side of the
+reading; the default threshold is 0.1.
+
+### M-476
+
+**geq's ROTATING MIRROR ON THE CUT RULE, IN THE BORDERED MIDPLANE GAUGE: THREE
+QUADRATIC STEPS, THE KNOT COLUMNS THE CUT RULE'S DERIVATIVE, AND 1.5e-07 OF
+`ψ_inner` FROM THE FIXED RULE'S ANSWER.** `RotatingMirror`'s
+`border/theCrossingColumnsReadTheCutRule`, worktree `ce8`, double, level 0,
+`k = 3`, 16 knots, geq's midplane densities (profiles vanishing at both
+labels, so `[F] = 0` and the rules differ only by the fixed rule's
+quadrature on the cut elements):
+
+| | merits | `ψ_inner` | `ψ_bnd` |
+|---|---|---|---|
+| cut rule | 5.48e-01, 5.61e-06, 5.38e-10, 1.94e-16 | 5.548212697115e-03 | 6.529899746965e-02 |
+| fixed rule | 5.48e-01, 5.61e-06, 5.38e-10, 2.19e-16 | 5.548211880252e-03 | 6.529898256549e-02 |
+
+`max |ψ_h|` apart 7.6e-07. The knot columns on the cut rule against a central
+difference of its assembled source at three knots: 4.1e-08.
