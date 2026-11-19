@@ -40,6 +40,19 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     two plane-ended; the third takes none on all six, and the restarted
     state is its own fixed point to 2e-16 (M-493). Red on ce8's mesh; the
     assertion is the user's to decide.
+  - THE BORDERED NEWTON'S LINE SEARCH CRAWLS ON THE j = 0 BOX (M-496, ce6's
+    M-512): the Armijo test on || R || refuses Newton steps that converge --
+    from the stall full steps reach 1e-15 in six, and an affine-invariant
+    test (Deuflhard's natural monotonicity) accepts a quarter step where
+    || R || admits about 1e-3; a root exists, the fixed rule continues through
+    it. The bordered box with psi_ax located crawls the same way. The remedy
+    is the bordered loop's acceptance test, which every bordered solve
+    shares, so it is the user's decision (CLAUDE.md, M-26's caution).
+  - THE CUT RULE'S GEOMETRY IN SINGLE: R5 locates the interface to 64 eps,
+    7.6e-06, and MirrorBoxCutRule's border pieces read 5e-05 to 6e-04 in
+    single against 1e-10 in double; promoting CutRule's geometry to double
+    in a single build is the candidate, and it touches CE-6's device
+    kernels.
   - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
     0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
     fine, once we have some actual runs we can tighten it"); the shipped

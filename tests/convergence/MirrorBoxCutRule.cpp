@@ -407,15 +407,14 @@ namespace
 /// label's elements and nowhere else.
 BOOST_AUTO_TEST_CASE( eachLabelsCutElementsJacobianIsTheDerivativeOfItsResidual )
 {
-	// IN SINGLE THE BOUND IS THE INSTRUMENT'S, as CutSourceJacobian's is by
-	// the user's decision (M-431): the larger of the double tolerance and the
-	// Richardson difference's error at its step, from its remainder measured
-	// in this run on the same elements and directions, single's step being
-	// eps^(1/4)/2 of the label.
-	// The remainder reads no Jacobian, so it cannot hide a wrong one, and
-	// each label's edge-off control is held to ten times the bound.
-	bool const single = sizeof( mfem::real_t ) != sizeof( double );
-	double const tolerance = meq::tests::jacobianDifferenceTolerance( 1.0e-8 );
+	// ONE BOUND IN BOTH BUILDS, THE INSTRUMENT'S OWN ERROR: twice the
+	// Richardson difference's remainder measured in this run on the same
+	// elements and directions -- the combination at the step less the one at
+	// half of it, which is 15/16 of the combination's error where truncation
+	// leads and three times it where round-off does, so twice it covers
+	// both. The remainder reads no Jacobian, so it cannot hide a wrong one: a
+	// missing term is the same at every step. Each label's edge-off control
+	// is held to ten times the remainder.
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
@@ -423,10 +422,7 @@ BOOST_AUTO_TEST_CASE( eachLabelsCutElementsJacobianIsTheDerivativeOfItsResidual 
 			for ( int label : { 0, 1 } )
 			{
 				std::size_t const l = static_cast< std::size_t >( label );
-				// The remainder is the combination at the step less the one at
-				// half of it; with the combination's error O( step^4 ) that is
-				// 15/16 of its error at the step.
-				double const bound = single ? std::max( tolerance, check.truncation[ l ]*16.0/15.0 ) : tolerance;
+				double const bound = 2.0*check.truncation[ l ];
 				std::printf( "  sigma %+.0f, k = %d, %s: %d cut elements, worst %.3e; outer label's edge off %.3e, "
 				             "inner's off %.3e (%d doubly cut); the difference's remainder %.3e, the bound %.3e\n",
 				             sigma, k, labelName( label ), check.cut[ l ], check.worst[ l ], check.worstOff[ l ][ 0 ],
@@ -438,7 +434,7 @@ BOOST_AUTO_TEST_CASE( eachLabelsCutElementsJacobianIsTheDerivativeOfItsResidual 
 				            << " cuts has a Jacobian " << check.worst[ l ] << " from a central difference of its "
 				            "residual, against " << bound << ". Its edge term reads that label's [F] and sign "
 				            "(EDGE-NEWTON-PLAN.md section 1.9)" );
-				BOOST_TEST( check.worstOff[ l ][ l ] > 10.0*bound,
+				BOOST_TEST( check.worstOff[ l ][ l ] > 10.0*check.truncation[ l ],
 				            "sigma " << sigma << ", k = " << k << ": with " << labelName( label ) << "'s edge term off "
 				            "the check on its elements reads " << check.worstOff[ l ][ l ] << ": it cannot see it" );
 				BOOST_TEST( check.worstOff[ l ][ 1 - l ] < bound,
@@ -555,12 +551,15 @@ namespace
 
 /// ASSEMBLED, at j = 0 and k = 1, 2, 3, in both orientations: -J^{-1} of the
 /// NPC residual's central difference against the direction, read at two
-/// steps. THE MISS FALLS AS THE STEP'S SQUARE, which is what a Jacobian that
-/// is the residual's derivative gives a central difference -- the
-/// difference's own truncation -- and a missing term cannot: with either
-/// label's edge term off the miss stays where it is, the term itself.
+/// steps four apart. A JACOBIAN THAT IS THE RESIDUAL'S DERIVATIVE MISSES BY
+/// THE DIFFERENCE'S OWN ERROR, which moves with the step -- sixteen times
+/// larger at four times the step where truncation leads, four times smaller
+/// where round-off does -- and a missing term does not move: so the miss at
+/// the smaller step is held to twice its change between the steps, one
+/// bound in both builds, and with either label's edge term off the miss is
+/// held to ten times above it.
 ///
-/// WHY A RATE AND NOT A FLOOR. CutSourceJacobian holds its check to three
+/// WHY THE DIFFERENCE'S OWN ERROR AND NOT A FLOOR. CutSourceJacobian holds its check to three
 /// times the fixed rule's at j = 1 on the same fixture; here that comparison
 /// changes the source as well as the rule (the margin sets c, 338 at j = 0
 /// and 2.7e5 at j = 1). The steps here, 8e-3 and 2e-3 of T, are where the
@@ -571,11 +570,6 @@ namespace
 /// vertex within the step reads the rule switching and not the Jacobian.
 BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeAtBothLabels )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the assembled check runs in double only (M-425)\n" );
-		return;
-	}
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
@@ -613,16 +607,21 @@ BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeAtBothLabels )
 			             checks[ 0 ].worstOff[ 0 ], checks[ 1 ].worstOff[ 0 ], orderOff[ 0 ], checks[ 0 ].worstOff[ 1 ],
 			             checks[ 1 ].worstOff[ 1 ], orderOff[ 1 ] );
 			std::fflush( stdout );
-			BOOST_TEST( std::abs( order - 2.0 ) < 0.2, "sigma " << sigma << ", k = " << k << ": the NPC Jacobian's "
-			            "miss falls at order " << order << " in the step, not 2: it is not the residual's derivative" );
+			double const instrument = std::abs( checks[ 0 ].worst - checks[ 1 ].worst );
+			std::printf( "    the difference's own error, its change between the steps: %.3e\n", instrument );
+			BOOST_TEST( checks[ 1 ].worst <= 2.0*instrument, "sigma " << sigma << ", k = " << k << ": the NPC "
+			            "Jacobian misses by " << checks[ 1 ].worst << ", and the difference moves by only " << instrument
+			            << " between the steps: the miss is not the difference's, so a term is missing. In single, if "
+			            "the edge-off controls also fail, the difference is under the residual's evaluation round-off "
+			            "(M-481 on branch single-parity; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
 			for ( int label : { 0, 1 } )
 			{
 				std::size_t const l = static_cast< std::size_t >( label );
-				BOOST_TEST( orderOff[ l ] < 0.2, "sigma " << sigma << ", k = " << k << ": with " << labelName( label )
-				            << "'s edge term off the miss still falls, at order " << orderOff[ l ] );
-				BOOST_TEST( checks[ 1 ].worstOff[ l ] > 100.0*checks[ 1 ].worst, "sigma " << sigma << ", k = " << k
-				            << ": with " << labelName( label ) << "'s edge term off the miss is within a hundred times "
-				            "the Jacobian's" );
+				BOOST_TEST( checks[ 1 ].worstOff[ l ] > 10.0*instrument, "sigma " << sigma << ", k = " << k << ": with "
+				            << labelName( label ) << "'s edge term off the miss, " << checks[ 1 ].worstOff[ l ]
+				            << ", is within ten times the difference's own error, " << instrument << ". In single that "
+				            "is the residual's evaluation round-off (M-481 on branch single-parity; TODO, SINGLE "
+				            "PRECISION AT DOUBLE'S STANDARD)" );
 			}
 		}
 }
@@ -640,10 +639,11 @@ namespace
 			boundaryCornerOff{};
 	};
 
-	/// Of T: the miss falls as its square from 1e-3 to 1e-6, the
-	/// difference's truncation, and 1e-6 is where it is two decades under
-	/// the bound (M-472).
-	double const borderStep = 1.0e-6;
+	/// Of T, the smaller of the two steps the border check reads:
+	/// cbrt( eps )/16, 3.8e-07 in double and 3.1e-04 in single, the larger a
+	/// quarter of the central difference's balance of truncation against
+	/// round-off, so that no element changes its cut within either.
+	double const borderStep = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) )/16.0;
 
 	/// CutBorderJacobian's checkBorders() on the box: each column and row
 	/// against a central difference of the bordered residual at the exact
@@ -738,7 +738,7 @@ namespace
 		};
 		mfem::Vector const dAxis = residualDifference( h, 0.0, 0.0 );
 		mfem::Vector const dBoundary = residualDifference( 0.0, h, 0.0 );
-		mfem::Vector const dScale = residualDifference( 0.0, 0.0, borderStep );
+		mfem::Vector const dScale = residualDifference( 0.0, 0.0, relativeStep );
 		auto currentDifference = [ & ]( double da, double db )
 		{
 			labels( axis + da, boundary + db, scale );
@@ -841,37 +841,54 @@ namespace
 /// parts off fail exactly the pieces that label moves.
 BOOST_AUTO_TEST_CASE( bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the border check runs in double only, as CE-3's does\n" );
-		return;
-	}
-	// CE-3's bound: the step's square times the residual's third derivative,
-	// 7e-12 to 6e-09 there, and the edge-off control two decades above it.
-	double const bound = 1.0e-7;
+	// ONE BOUND IN BOTH BUILDS: each piece read at two steps four apart,
+	// borderStep and four times it. A piece that is the derivative misses by
+	// the difference's error, which moves with the step (sixteen times where
+	// truncation leads, a quarter where round-off does), and by the cut
+	// rule's own error's derivative, which does not -- R5's tolerance, 1e-12
+	// in double, read at 1e-11 to 2e-10 on the current row and the corners --
+	// and a missing part does not move either but is O( 1 ). So each piece's
+	// miss at the smaller step is held to twice its change between the steps
+	// plus the 1e-7 MEQ needs, and each label's edge parts off to ten times
+	// above that.
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
-			BorderCheck const c = checkBorders( k, 16, sigma );
-			BOOST_TEST_REQUIRE( c.classificationChanges == 0, "an element changes its cut within the step" );
+			BorderCheck const c = checkBorders( k, 16, sigma, borderStep );
+			BorderCheck const wide = checkBorders( k, 16, sigma, 4.0*borderStep );
+			BOOST_TEST_REQUIRE( ( c.classificationChanges == 0 && wide.classificationChanges == 0 ),
+			                    "an element changes its cut within the step" );
 			BOOST_TEST( ( c.cut[ 0 ] > 10 && c.cut[ 1 ] > 10 ) );
 			std::string const where = "sigma " + std::to_string( static_cast< int >( sigma ) ) + ", k = "
 			                          + std::to_string( k ) + ": ";
-			BOOST_TEST( c.axisColumn < bound, where << "psi_inner's column misses by " << c.axisColumn );
-			BOOST_TEST( c.boundaryColumn < bound, where << "psi_bnd's column misses by " << c.boundaryColumn );
-			BOOST_TEST( c.currentColumn < bound, where << "the current column misses by " << c.currentColumn );
-			BOOST_TEST( c.currentRow < bound, where << "the current row misses by " << c.currentRow );
-			BOOST_TEST( c.axisCorner < bound, where << "the psi_inner corner misses by " << c.axisCorner );
-			BOOST_TEST( c.boundaryCorner < bound, where << "the psi_bnd corner misses by " << c.boundaryCorner );
-			// The controls: label l's edge off fails what moves with l.
-			BOOST_TEST( c.axisColumnOff[ 1 ] > 100.0*bound, where << "psi_inner's column cannot see its edge part" );
-			BOOST_TEST( c.axisColumnOff[ 0 ] < bound, where << "psi_inner's column read the outer edge" );
-			BOOST_TEST( c.boundaryColumnOff[ 0 ] > 100.0*bound, where << "psi_bnd's column cannot see its edge part" );
-			BOOST_TEST( c.boundaryColumnOff[ 1 ] < bound, where << "psi_bnd's column read the inner edge" );
-			BOOST_TEST( c.currentRowOff[ 0 ] > 100.0*bound, where << "the current row cannot see the outer edge" );
-			BOOST_TEST( c.currentRowOff[ 1 ] > 100.0*bound, where << "the current row cannot see the inner edge" );
-			BOOST_TEST( c.axisCornerOff[ 1 ] > 100.0*bound, where << "the psi_inner corner cannot see its edge" );
-			BOOST_TEST( c.boundaryCornerOff[ 0 ] > 100.0*bound, where << "the psi_bnd corner cannot see its edge" );
+			auto holds = [ & ]( char const *piece, double miss, double wider, double onOff, double otherOff,
+			                    bool otherBlind )
+			{
+				double const instrument = 2.0*std::abs( wider - miss ) + 1.0e-7;
+				std::printf( "    %s: miss %.3e, the bound %.3e; own edge off %.3e, the other label's off %.3e\n",
+				             piece, miss, instrument, onOff, otherOff );
+				BOOST_TEST( miss <= instrument, where << piece << " misses by " << miss << " against twice the "
+				            "difference's change between the steps and 1e-7, " << instrument << ": a part is missing. "
+				            "In single the step-independent part is the cut rule's own error moving with the "
+				            "interface, which R5 locates to 64 eps, 7.6e-06 (CutRuleOptions::interfaceTolerance): "
+				            "the cut rule's geometry in real_t, open in TODO, FIRST (CE-8)" );
+				BOOST_TEST( onOff > 10.0*instrument, where << piece << " cannot see its own label's edge part: off it "
+				            "misses by " << onOff << " against the difference's own error " << instrument );
+				if ( otherBlind )
+					BOOST_TEST( otherOff <= instrument, where << piece << " read the other label's edge part: "
+					            << otherOff );
+			};
+			holds( "psi_inner's column", c.axisColumn, wide.axisColumn, c.axisColumnOff[ 1 ], c.axisColumnOff[ 0 ],
+			       true );
+			holds( "psi_bnd's column", c.boundaryColumn, wide.boundaryColumn, c.boundaryColumnOff[ 0 ],
+			       c.boundaryColumnOff[ 1 ], true );
+			holds( "the current row, outer", c.currentRow, wide.currentRow, c.currentRowOff[ 0 ], 0.0, false );
+			holds( "the current row, inner", c.currentRow, wide.currentRow, c.currentRowOff[ 1 ], 0.0, false );
+			holds( "the psi_inner corner", c.axisCorner, wide.axisCorner, c.axisCornerOff[ 1 ], 0.0, false );
+			holds( "the psi_bnd corner", c.boundaryCorner, wide.boundaryCorner, c.boundaryCornerOff[ 0 ], 0.0, false );
+			double const currentInstrument = 2.0*std::abs( wide.currentColumn - c.currentColumn ) + 1.0e-7;
+			BOOST_TEST( c.currentColumn <= currentInstrument, where << "the current column misses by "
+			            << c.currentColumn << " and the difference moves by only " << currentInstrument );
 		}
 }
 
@@ -981,11 +998,6 @@ namespace
 /// any step; they are printed.
 BOOST_AUTO_TEST_CASE( newtonIsQuadraticPerComponentWithBothLabelsEdges )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the order sweep runs in double only, as CE-2's does (M-433)\n" );
-		return;
-	}
 	// From 3e-4 of T down: above it the pair orders wander, 3.32 and 2.22 at
 	// 3e-3 to 1e-3 (the mirror's span, k = 2 and 3) and 1.78 at 1e-3 to 3e-4
 	// (sigma = +1, k = 3), e_1/e_0^2 moving by up to 30% before settling to
@@ -1042,7 +1054,9 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticPerComponentWithBothLabelsEdges )
 				}
 				std::printf( "; label rows after the step <= %.2e\n", rows );
 				std::fflush( stdout );
-				BOOST_TEST( pairs.size() >= 3, "too few steps above the floor to read an order" );
+				BOOST_TEST( pairs.size() >= 3, "too few steps above the floor, 1e4 eps e_0/epsilon, to read an order. "
+				            "In single that floor is the residual's evaluation round-off (M-481 on branch "
+				            "single-parity; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
 				BOOST_TEST( worst < 0.2, "sigma " << sigma << ", k = " << k << ", " << name << ": Newton's order "
 				            "in the field block strays " << worst << " from " << ( control < 0 ? 2 : 1 ) );
 			}
@@ -1462,17 +1476,18 @@ BOOST_AUTO_TEST_CASE( theThroatsSourceRatioIsTheClosedFormAndItsWarningAParamete
 		BOOST_TEST( check.faces == 2*n );
 		BOOST_TEST( std::abs( std::abs( check.z ) - edge ) < 1.0e-12, "the reported point is off the throat" );
 		BOOST_TEST( check.ratio > 0.0, "the throat in the annulus reads no current" );
-		// B is q, held exactly by the k = 2 space to its coefficients'
-		// round-off; a reads grad q, the element polynomial's derivative, whose
-		// round-off is eps |q|/h, so its relative floor carries a/h.
-		double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
-		double const side = box.width()/n;
-		BOOST_TEST( std::abs( check.field - there.field )
-		            <= meq::tests::scalarAgreementFloor( 1.0e-12*there.field, there.field ),
-		            "B is " << check.field << " against the closed form's " << there.field );
-		BOOST_TEST( std::abs( check.lengthScale - there.length )
-		            <= std::max( 1.0e-10, 64.0*eps*( 1.0 + there.length/side ) )*there.length,
-		            "a = |B|/|grad B| is " << check.lengthScale << " against the closed form's " << there.length );
+		// B and a are final quantities: held to the 1e-7 MEQ needs, in both
+		// builds. a reads grad q, the element polynomial's derivative of q's
+		// real_t coefficients, so their rounding reaches it times a/h.
+		BOOST_TEST( std::abs( check.field - there.field ) <= 1.0e-7*there.field,
+		            "B is " << check.field << " against the closed form's " << there.field << ". In single B is |q| "
+		            "of q's float coefficients: the flux's representation floor, MEQ-wide, as q_h's is (M-479 on "
+		            "branch single-parity; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
+		BOOST_TEST( std::abs( check.lengthScale - there.length ) <= 1.0e-7*there.length,
+		            "a = |B|/|grad B| is " << check.lengthScale << " against the closed form's " << there.length
+		            << ". In single grad q is the derivative of q's float coefficients, their rounding times a/h ("
+		            << there.length*n/box.width() << " here): the flux's representation floor, MEQ-wide, as q_h's is "
+		            "(M-479 on branch single-parity; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
 		BOOST_TEST( std::abs( check.ratio - largest ) <= 2.0*differences.back()*largest + 1.0e-12*largest,
 		            "the largest reading is not where the closed form's is" );
 		// The warning, either side of the reading, and the default's value.

@@ -22518,3 +22518,42 @@ start, converged, `ψ_inner` 5.548172e-03 against the shipped 5.548122e-03 at
 PlasmaSize 0.1 and the converged 5.548242e-03 (M-494). The rounds a cycle may
 take are the cut rule's depth, 24 in double.
 
+### M-496
+
+**THE j = 0 BOX'S CRAWL ON THE CUT RULE IS THE BORDERED LOOP'S ARMIJO TEST ON
+`|| R ||` REFUSING NEWTON STEPS THAT CONVERGE: FROM THE STALL FULL NEWTON
+STEPS REACH 1e-15 IN SIX, AND AN AFFINE-INVARIANT TEST ACCEPTS A QUARTER
+STEP WHERE `|| R ||` ADMITS ABOUT 1e-3. A ROOT EXISTS: THE FIXED RULE
+CONTINUES THROUGH IT.** Worktree `ce8`, double, no Device. M-512's case
+(branch `ce6`): LimiterCurve's standard box, zero boundary data, constant
+p' 0.45 and g g' 0.30, confined, `ψ_ax` fixed at 0.30, `k = 2`, Newton capped
+at 40, from the 0.30 sine bump.
+
+Reproduced: on the cut rule `n = 12` stalls at `ψ_b` 0.10 and 0.15 (flat at
+2.7e-02 and 5.2e-02), `n = 16` at 0.05, 0.10, 0.15 (flat at 9.8e-06 at
+0.05); the fixed rule converges in every case, at 0.10 and 0.15 to `ψ ≡ 0`.
+Continued in `ψ_b` by 0.005 from 0.02, each solve from the last answer, the
+fixed rule follows the non-trivial branch to 0.08 at `n = 12` and 24 and to
+0.075 at 16 (`max ψ_h` 0.171 rising to 0.185 at 0.065 and turning back);
+the cut rule stops at 0.025 (`n = 12`) and 0.05 (16), and at `n = 24` fails
+at 0.02 from the bump. So it is not where the branch ends.
+
+At `n = 16`, `ψ_b` 0.05, started from the fixed rule's answer, the cut rule
+stalls at `|| R ||` 9.75e-06 with dampings falling to 4.9e-04. There the
+Newton direction `d = −J^{-1} R` (`|d|` 4.6e-02) is the residual's
+derivative: `R( x + t d ) − ( 1 − t ) R( x )` falls as `t²`, 4.9e-03 `t²`
+from `t` 0.1 to 1e-06. But the full step raises `|| R ||` 39 times, a half
+16, a quarter 7, so Armijo on `|| R ||` admits only `t` below about 1e-03.
+Full Newton steps from the stall: 9.75e-06, 3.78e-04, 4.27e-05, 2.99e-06,
+8.48e-08, 1.35e-10, 1.17e-15. Deuflhard's natural monotonicity test,
+`|| J( x )^{-1} R( x + t d ) || ≤ ( 1 − t/2 ) || d ||`, reads 35.2 at `t = 1`,
+9.11 at 0.5 and 0.296 at 0.25: it accepts the quarter step.
+
+The bordered box (M-512's second case: `ψ_ax` located, `ψ_bnd` at a
+prescribed contact at `( 1.3, 0 )`, the same profiles, confined): on the cut
+rule `n = 12` stalls at 2.9e-04 and `n = 24` crawls to 1.5e-04 in 40 steps,
+dampings down to 4.9e-04 in both; the fixed rule converges in 18 and 35
+steps, the latter itself through dampings down to 4.9e-04 before seven
+full steps. The tangent solve that measures the step refuses a bordered
+solve, so the full-Newton reading above is the fixed-label case's only.
+
