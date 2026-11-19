@@ -353,7 +353,7 @@ crossings come faster as `1/h`.
 **THE FIX IS SELF-CONSISTENT, NOT FROZEN.** Nothing about one equilibrium's
 extraction is carried to the next: the geometry is a function of the solved
 state, and so of the tables, whatever warm start reached it. Which
-continuous extraction was the user's choice (§5, D8: A). The candidates, as
+continuous extraction was the user's choice (§5, D9: A). The candidates, as
 they were costed against M-364:
 
 | | `G` | band, axis, `ψ_bnd` | accuracy | cost to run | cost to build | `E'` |
@@ -728,7 +728,7 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
   hand the model `ṗ` (IDA has it) and let a case read time-derivative slots.
   MEQ's side is the response it builds anyway, plus `∂_t G` (zero unless coil
   currents are programmed in time).
-* **D8. Which continuous extraction — decided: A, built.** `G` jumped where a
+* **D9. Which continuous extraction — decided: A, built.** `G` jumped where a
   surface node crossed an element face (M-364). The user chose A — a
   continuous `H¹` reconstruction from `ψ*`, `ψ̂` and `q*` under the existing
   rays — and it is the only extraction (`_surfaces.nc`, the q-driven loop, the
