@@ -22088,3 +22088,66 @@ at most 372 228 points an element. With the guard off the affine state is
 cut in 11 of 13 elements in both builds, up to 2.2e7 points an element in
 single and 3.8e7 in double, where `k = 3` at `1e5 ε` then exceeds an 8 GB
 address-space limit.
+
+### M-478
+
+**THE LIMITED TOKAMAK'S `psi_ax` IN SINGLE IS 1.7e-4 FROM DOUBLE'S, AND THE
+AMPLIFIER IS THE FLUX BLOCK OF THE FIELD RESIDUAL: NOISE OF SINGLE'S SIZE
+INJECTED THERE MOVES DOUBLE'S ANSWER BY UP TO 1.2e-4, AND THE SAME NOISE IN
+THE POTENTIAL OR TRACE BLOCK BY 1e-6 TO 3e-6.** `cec7500` (with M-477's tracer
+change in some of the runs, which the solve does not read), `builds/parity-{single,double}`, `examples/limited-tokamak.toml`
+with absolute input paths, `MKL = 1`, `OMP = 4`; the injection and the
+per-block print were scratch hooks in the bordered loop's `fieldResidual()`,
+not committed.
+
+**The gap, cold, no adaptivity.** Double: 10 steps, `psi_ax` 9.484404e-02,
+`psi_bnd` 2.782293e-02, profile scale 1.001241. Single: 9 steps, 9.482778e-02
+(1.7e-4), 2.781072e-02 (4.4e-4), 1.000755 (4.9e-4), its last step
+3.44e-06 to 8.88e-08 against double's 3.45e-06 to 2.05e-10. Single's final
+blocks: field 8.7e-08, axis row 1.4e-08, boundary row 4.0e-09, current row
+2.2e-09. Single started at double's answer instead lands at 9.483445e-02 and
+9.483614e-02 (two routes): its answer moves by 7e-5 with its start.
+
+**The continuous problem is not the amplifier.** Double with `PlasmaCurrent`
+raised by 1e-6 moves `psi_ax` by 1.4e-6, `psi_bnd` by 5e-6 and the scale by
+5e-6; one coil's current raised by 1e-6 moves them 1.2e-6, 3.2e-6, 3e-6.
+Double's own answer rounded to float has a field residual of 1.8e-08 (the
+ulp's worth) and one step back to the root.
+
+**Residual noise in double**, uniform, of norm 1e-7 over the block named and
+fresh at every evaluation, the absolute target raised to 4e-7 so that a noisy
+solve can stop:
+
+| noise in | `psi_ax` | steps |
+|---|---|---|
+| none | 9.484404e-02 | 9 |
+| every entry, three seeds | 9.482977e-02, 9.484880e-02, 9.484929e-02 | 10, 10, 204 |
+| flux `q`, two seeds | 9.484073e-02, 9.485620e-02 | 15, 11 |
+| `q_R` only / `q_Z` only | 9.485103e-02 / 9.484023e-02 | 15 / 11 |
+| `q_R` of elements 0-399, 400-799, 800-1199, 1200-1600 | 9.484487e-02, 9.483745e-02, 9.483274e-02, 9.483734e-02 | 207, 10, 7, 18 |
+| potential `psi`, two seeds | 9.484419e-02, 9.484409e-02 | 7, 8 |
+| trace, two seeds | 9.484407e-02, 9.484378e-02 | 9, 9 |
+
+So the sensitivity is to the flux equation's residual, `( R q, v ) - ( psi,
+div v ) + < psihat, v.n >`, anywhere on the mesh, and not to one region. The
+injected noise is uniform, which single's is not (its rounding scales with
+each entry's terms); what this measures is which block an error of single's
+size is amplified from, and by how much, not single's own noise.
+
+**Not the restart.** A restart across formats does not start at the file's
+iterate: the two builds orient 8 of the 1601 elements differently (their local
+`psi` coefficients reorder; element 1345 and a cluster at 547 to 561), so the
+mesh text differs and `psi_bnd` restarts at zero. Every cross-format
+comparison above is by the answers' values, not by restart residuals.
+
+**The adaptive run** (`[adaptivity]`, three Doerfler cycles): double 10, 7, 7
+steps to 9.483095e-02; single 9, 16, 7 to 9.447249e-02 (3.8e-3), every cycle
+on the Newton rung and exit 0. M-312's retry-rung crawl does not occur at
+this commit; `aWarmAdaptiveCycleConvergesOnTheNewtonRung` is red on cycle 1's
+16 steps against 9 and on `psi_ax`.
+
+**What it points at**: the flux block's residual evaluated beyond `real_t`,
+inside the element-local recovery and its residual (MFEM's
+`DarcyHybridization`), on the host and the batched device routes: a
+mixed-precision residual with refinement, not a spot fix (`TODO`, *Single
+precision at double's standard*).
