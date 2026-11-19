@@ -196,19 +196,19 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 	std::printf( "  by block, each of its own max: trace %.3e, psi_h %.3e, q_h %.3e\n",
 	             traceGap, potentialGap, fluxGap );
 	/*
-	 * THE WARM RESOLVE IS THE COLD SOLVE TO MEQ's ACCURACY, 1e-6 of each
+	 * THE WARM RESOLVE IS THE COLD SOLVE TO MEQ's ACCURACY, 1e-7 of each
 	 * block's largest value and of psi_ax, in every build: what a warm start
 	 * may not cost. Double reads 1e-14 to 1e-15 here. Single reads the
 	 * trace and psi_ax to a few eps and q_h, the gradient recovered from that
 	 * trace, about 20 times its gap -- double's q_h is 11 times its own trace
 	 * gap -- so the whole state, which is q_h's, is red there (M-SX-3).
 	 */
-	BOOST_TEST( traceGap < 1.0e-6,
+	BOOST_TEST( traceGap < 1.0e-7,
 		"warm and cold differ by " << traceGap << " of the trace's max" );
-	BOOST_TEST( gap < 1.0e-6,
+	BOOST_TEST( gap < 1.0e-7,
 		"warm and cold differ by " << gap << " of the state's max: trace " << traceGap
 		<< ", psi_h " << potentialGap << ", q_h " << fluxGap << ", each of its own max (M-SX-3)" );
-	BOOST_TEST( std::abs( warm->psiAxis - reference->psiAxis ) < 1.0e-6*std::abs( reference->psiAxis ) );
+	BOOST_TEST( std::abs( warm->psiAxis - reference->psiAxis ) < 1.0e-7*std::abs( reference->psiAxis ) );
 	BOOST_TEST( warm->newtonIterations < reference->newtonIterations,
 		"the warm resolve took no fewer Newton steps than the cold solve" );
 	BOOST_TEST( ( warm->profiles.count( "Omega" ) == 1 ) );
