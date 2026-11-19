@@ -743,14 +743,18 @@ namespace meq
 				|| meetsDomain( backgroundMesh, e, levelSet, extraRefine ) ? 1 : 0;
 		}
 
-		// Attribute 1 is T_h, 2 the rest of the companion, 3 the background that
-		// takes part in neither. Only the first is used to cut the SubMesh; the
-		// other two are set so that a mesh written out for a picture shows the
-		// three sets apart, which is the one way to check Figure 4 by eye.
+		// THE CUT'S MARKING IS SCRATCH AND THE MATERIAL ATTRIBUTES ARE NOT, SO
+		// THE ORIGINALS ARE SAVED ACROSS IT and put back on both meshes below,
+		// as the driver's one-shot cut does (src/meq/Run.cpp, buildSubdomain()):
+		// a generated mesh carries its regions as attributes -- a mirror box's
+		// vacuum beyond its fitted ends among them, which the solve keeps the
+		// source off -- and refinement hands each child its parent's. Attribute
+		// 1 marks T_h for the cut, and only while it is made.
+		std::vector< int > originalAttribute( static_cast< std::size_t >( backgroundMesh.GetNE() ) );
 		for ( int e = 0; e < backgroundMesh.GetNE(); ++e )
 		{
-			int const attribute = insideMarker[ e ] ? 1 : ( companionMarker[ e ] ? 2 : 3 );
-			backgroundMesh.SetAttribute( e, attribute );
+			originalAttribute[ static_cast< std::size_t >( e ) ] = backgroundMesh.GetAttribute( e );
+			backgroundMesh.SetAttribute( e, insideMarker[ e ] ? 1 : 2 );
 		}
 		backgroundMesh.SetAttributes();
 
@@ -763,6 +767,16 @@ namespace meq
 		domainAttribute[ 0 ] = 1;
 		computationalMesh = std::make_unique<mfem::SubMesh>(
 			mfem::SubMesh::CreateFromDomain( backgroundMesh, domainAttribute ) );
+		{
+			mfem::Array<int> const &parent = computationalMesh->GetParentElementIDMap();
+			for ( int e = 0; e < computationalMesh->GetNE(); ++e )
+				computationalMesh->SetAttribute(
+					e, originalAttribute[ static_cast< std::size_t >( parent[ e ] ) ] );
+			computationalMesh->SetAttributes();
+			for ( int e = 0; e < backgroundMesh.GetNE(); ++e )
+				backgroundMesh.SetAttribute( e, originalAttribute[ static_cast< std::size_t >( e ) ] );
+			backgroundMesh.SetAttributes();
+		}
 
 		// SubMesh gives the boundary it had to generate one new attribute, one
 		// past whatever the parent already used, and leaves inherited boundary
