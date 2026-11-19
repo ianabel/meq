@@ -17638,9 +17638,10 @@ Not qualified in single (`runs/continuous-extraction/single-check.log`,
 `single-jumps.log`).
 `SafetyFactorScale` fails in single, and fails the same assertion at
 `05465dc` in single: its degree-4 held singular value against the free one;
-not qualified in single. On `manta/shape-derivative`, `RunSession` and
-`SessionSmoothness` are red in single at the same bounds as double, the
-trace's floor read through the field's sensitivity (M-SX-3).
+not qualified in single. On `manta/shape-derivative`, `RunSession` is red in
+single at double's 1e-7, the trace's floor read through the field's
+sensitivity, and `SessionSmoothness` passes under its per-format contract
+(M-SX-3).
 
 **Beside main's measured q-loop floor (M-363)**, merged from `b347610`: in
 double the q tests read as before — `QDrivenConsistency`'s plateau 1.182e-1
@@ -17808,7 +17809,7 @@ tests split `( q, ψ, ψ̂ )` themselves; each block's gap is `max |a − b|` ov
 that block's own largest value, the whole state's over the state's.
 
 `RunSession`'s `aChangedTableResolvesWarmToTheColdSolve`, `Omega` 10% up on
-`rotating-normalised`, every bound 1e-6, MEQ's accuracy:
+`rotating-normalised`, every bound 1e-7, MEQ's accuracy:
 
 | | trace `ψ̂` | `ψ_h` | `q_h` | whole state | `ψ_ax` | Newton, warm / cold |
 |---|---|---|---|---|---|---|
@@ -17816,28 +17817,30 @@ that block's own largest value, the whole state's over the state's.
 | single | 4.94e-7 (4.1ε) | 7.76e-7 (6.5ε) | **9.33e-6** (78ε) | **9.33e-6** | 1.8e-7 | 3 / 5 |
 
 `SessionSmoothness`, the base tables from two warm starts and the crossing it
-bisects, the noise bounds 1e-12 and the jump 1e-11, MaNTA's contract at its
-1e-8 step:
+bisects, under the smoothness contract in the format's own units
+(`tests/convergence/SessionContract.hpp`, M-SESSION-4): the trace's noise below
+`C ε`, the geometry's below `C κ ε` and the jump below `C′ C κ ε`, `ε` the
+format's unit round-off, `C = 32`, `κ = 30`, `C′ = 4`:
 
 | | trace `ψ̂` | `ψ_h` | `q_h` | the geometry, two warm starts | the jump at the crossing |
 |---|---|---|---|---|---|
-| double | 8.0e-16 | 9.4e-16 | 1.9e-14 | 7.1e-15 | 3.3e-14 |
-| single | **7.17e-7** (6.0ε) | 9.32e-7 | 7.43e-6 | **2.10e-5** | **1.80e-6** |
+| double | 8.0e-16 (bound 3.6e-15) | 9.4e-16 | 1.9e-14 | 7.1e-15 (1.1e-13) | 3.3e-14 (4.3e-13) |
+| single | 7.17e-7 (bound 1.9e-6) | 9.32e-7 | 7.43e-6 | 2.10e-5 (5.7e-5) | 1.80e-6 (2.3e-4) |
 
-Single fails the whole state in the first and all three bounds in the second;
-double passes all. **What separates the two solves is the trace, in both
-formats, and every other quantity reads it amplified by the same order in
-both**: `q_h`, the gradient recovered from the trace, is 12.7 times the
-trace's gap in double and 18.9 times in single; the geometry 8.9 times in
-double and 29 times in single. So the single reds are the trace's floor of a
-few ε, 1.2e-7 each, carried through the field's own sensitivity; a
-precision promotion or a compensated sum in the recovery or the extraction
-acts downstream of the trace and leaves its floor where it is.
-A single build meets a 1e-6 bound on the trace, `ψ_h` and `ψ_ax`, and on
-`q_h` and the geometry would need the trace converged below its own format's
-resolution. The same bounds stand in both builds, and whether single must
-meet MaNTA's contract, whose coupling is double (the plan's D5), is the
-user's decision.
+Both pass. The geometry's noise over the trace's is 8.9 in double and 29 in
+single, which `κ = 30` states. A jump injected in the extraction (a temporary
+hook scaling each surface's `⟨|∇ψ|²⟩` by `1 + δ s`, `s` a hash of its node
+elements) fails in both: `δ = 1e-6` moves the crossing by 4.8e-7 in double,
+`δ = 1e-2` by 4.8e-3 in single.
+
+`RunSession` fails in single on all three of its 1e-7 bounds, the trace and
+`ψ_ax` a few ε apart and the whole state, which is `q_h`'s: an accuracy defect
+the single-parity campaign owns. **What separates two solves is the trace, in
+both formats, and every other quantity reads it amplified by the same order in
+both**: `q_h` is 12.7 times the trace's gap in double and 18.9 times in single
+here (23 and 10 across `SessionSmoothness`' two warm starts), the geometry 8.9
+and 29. A precision promotion or a compensated sum in the recovery or the
+extraction acts downstream of the trace and leaves its floor where it is.
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 OMP_NUM_THREADS=2
 ./RunSession --run_test=aChangedTableResolvesWarmToTheColdSolve`, which prints
