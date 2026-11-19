@@ -3176,6 +3176,20 @@ namespace meq
 			void setInitialState( mfem::Vector const &state,
 			                      std::vector<double> const &exteriorCoefficients );
 
+			/**
+			 * THE NEXT setInitialState() IS THIS PROBLEM'S OWN ANSWER: the
+			 * inputs that produced the state are the ones this solve will use
+			 * (meq::Run compares the .nc's `input_fingerprint`). Consumed by
+			 * the next solve, as the state is. A start under the round-off gate
+			 * then takes no step and reproduces the state to the bit. Without
+			 * it a whole-iterate start is taken to answer CHANGED inputs, and
+			 * one under the gate takes its first step and keeps it, so a change
+			 * of any size registers in single as in double (MEASUREMENTS.md
+			 * M-480). A start above the gate is solved as any other, so a state
+			 * that is not the answer is not taken for one.
+			 */
+			void setInitialStateExact();
+
 			/// The whole iterate ( q, psi, psihat ) after solve(), for
 			/// setInitialState() on another solver over the same mesh.
 			mfem::Vector const &state() const;
@@ -4821,6 +4835,26 @@ namespace meq
 			/// OMP_NUM_THREADS=1 answers true, because that is a run-time
 			/// configuration and not a capability.
 			static bool assemblyModeAvailable( AssemblyMode choice );
+
+			/**
+			 * THE RESIDUAL WITHOUT ITS ROUND-OFF: MFEM's DarcyHybridization
+			 * residual and element-local recovery evaluated with error-free
+			 * products (TwoProduct by FMA) and compensated sums (Dot2), in
+			 * working precision, so that a real_t state is held to its own
+			 * ulps whatever the conditioning (MEASUREMENTS.md M-481; the
+			 * request is ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md).
+			 * Off by default: it costs, and where both settings converge it
+			 * moves the answer only at round-off level. Its cost is to be
+			 * measured once it lands.
+			 *
+			 * Available only when MFEM's SetCompensatedResidual() is in the
+			 * install (compensatedResidualAvailable()); asked for without it,
+			 * setCompensatedResidual( true ) throws std::logic_error and the
+			 * driver refuses [solver] CompensatedResidual with that said.
+			 */
+			static bool compensatedResidualAvailable();
+			void setCompensatedResidual( bool on );
+			bool compensatedResidual() const;
 
 			/// Which direct solver factorises the hybridized trace system.
 			///
@@ -8172,6 +8206,8 @@ namespace meq
 			mfem::Vector initialStateValue;
 			std::vector<double> initialStateCoefficients;
 			bool initialStateGiven = false;
+			/// setInitialStateExact(), consumed with the state.
+			bool initialStateExact = false;
 
 			/// setLimiterConstraint().
 			LimiterConstraint limiterConstraintChoice = LimiterConstraint::ExactPoint;
@@ -8446,6 +8482,8 @@ namespace meq
 			/// Whether this solve() was handed setInitialState()'s iterate: its
 			/// preparations after the first must apply it too. See solve().
 			bool stateGivenThisSolve = false;
+			/// setInitialStateExact() for this solve.
+			bool stateExactThisSolve = false;
 
 			/// Extra quadrature order for meq::SourceIntegrator; see
 			/// setSourceQuadratureOrder().
@@ -8887,6 +8925,8 @@ namespace meq
 			LocalFactorMode localFactorChoice = LocalFactorMode::Serial;
 			TraceAssemblyMode traceAssemblyChoice = TraceAssemblyMode::Batched;
 			bool localRefinementValue = true;
+			/// setCompensatedResidual().
+			bool compensatedResidualValue = false;
 
 			bool deviceIntegrandInUse = false;
 

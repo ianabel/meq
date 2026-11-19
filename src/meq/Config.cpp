@@ -2602,11 +2602,13 @@ namespace meq
 			                            "PlasmaSupportSweeps", "XPointMeritWeight", "LineSearchMerit",
 			                            			                            "AssemblyMode",
 			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver",
-			                            "LinearMaxIterations", "LinearTolerance" } );
+			                            "LinearMaxIterations", "LinearTolerance",
+			                            "CompensatedResidual" } );
 
 			solverOptions.newtonMaxIterations = solver.getIntegerOr( "NewtonMaxIterations", solverOptions.newtonMaxIterations );
 			solverOptions.newtonRelativeTolerance = solver.getFloatOr( "NewtonRelativeTolerance", solverOptions.newtonRelativeTolerance );
 			solverOptions.newtonAbsoluteTolerance = solver.getFloatOr( "NewtonAbsoluteTolerance", solverOptions.newtonAbsoluteTolerance );
+			solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual", false );
 			refuseIterativeSolverKeys( solver );
 
 			// PlasmaSupportSweeps -- the support's own outer loop. See

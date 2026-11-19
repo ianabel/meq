@@ -113,6 +113,10 @@ namespace meq
 
 			/// psi_bnd, the boundary label of a limited or diverted run.
 			bool hasPsiBoundary() const { return boundaryGiven; }
+			/// The digest of the inputs that produced this state (meq::Run's
+			/// `input_fingerprint`), or empty for a file written before it
+			/// was: a restart then takes its inputs to have changed.
+			std::string const &inputFingerprint() const { return fingerprint; }
 			double psiBoundary() const { return boundary; }
 			bool hasProfileScale() const { return scaleGiven; }
 			double profileScale() const { return scale; }
@@ -165,6 +169,7 @@ namespace meq
 			bool axisGiven = false;
 			double axis = 0.0;
 			std::string contentText;
+			std::string fingerprint;
 			int degree = 0;
 
 			std::vector<double> region, plasmaFraction, conductorMaterial, conductorFraction;

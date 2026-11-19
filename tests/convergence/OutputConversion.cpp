@@ -346,6 +346,9 @@ BOOST_AUTO_TEST_CASE( theNetCDFRestartsAtTheAnswer )
 	            "the .nc restart did not start psi_ax from the file's psi_axis" );
 	BOOST_TEST( fromNc.find( "an exact restart" ) != std::string::npos,
 	            "the .nc restart did not take the file's whole iterate:\n" << fromNc );
+	BOOST_TEST( fromNc.find( "the inputs are the ones" ) != std::string::npos,
+	            "the restart did not read its own inputs as the file's: the inputs' "
+	            "fingerprint (MEASUREMENTS.md M-480):\n" << fromNc );
 	BOOST_TEST( newtonSteps( fromNc ) == 0,
 	            "a restart from the file's own iterate took " << newtonSteps( fromNc )
 	            << " Newton steps; at the answer it takes none" );
@@ -396,14 +399,16 @@ BOOST_AUTO_TEST_CASE( theNetCDFRestartsAtTheAnswer )
 // the last sweep moved no printed digit, and nor does the restart.
 /*
  * A WARM RESOLVE AFTER A SMALL TABLE STEP MOVES THE ANSWER LINEARLY IN THE
- * STEP, IN BOTH BUILDS. p' scaled by 1 + h, h = 1e-4 and 2e-4, each restarted
- * from the unscaled answer's .nc: each takes a Newton step, psi_ax moves by
- * more than the format could hide, and the two moves are in the ratio 2. In
- * single the round-off stop's gate is ten eps, 1.2e-6, and a warm start under
- * it took no step at all however far the input had moved -- fixed-d-tcv's
- * psi_ax kept its old value to every digit at h = 1e-4, where double moves it
- * 2e-5 -- and on the located axis the first warm step crawled at 1/256 with
- * psi_ax held (MEASUREMENTS.md M-480).
+ * STEP, IN BOTH BUILDS. p' scaled by 1 + h, h = 1e-5 and 2e-5, each restarted
+ * from the unscaled answer's .nc: the inputs differ from the ones the file's
+ * state answers, so each takes a Newton step, psi_ax moves, and the two moves
+ * are in the ratio 2. In single the round-off stop's gate is ten eps, 1.2e-6,
+ * and a warm start under it took no step at all however far the input had
+ * moved -- fixed-d-tcv's psi_ax kept its old value to every digit at
+ * h = 1e-4, where double moves it 2e-5 -- and a rule that judged the step by
+ * the merit put back the change at h = 1e-5, under twice single's floor
+ * (MEASUREMENTS.md M-480). The inputs' fingerprint is what tells a changed
+ * restart from an unchanged one, which theNetCDFRestartsAtTheAnswer asserts.
  */
 BOOST_AUTO_TEST_CASE( aWarmResolveMovesTheAnswerLinearlyInATableStep )
 {
@@ -448,7 +453,7 @@ BOOST_AUTO_TEST_CASE( aWarmResolveMovesTheAnswerLinearlyInATableStep )
 			out << "\n";
 		}
 		scale = h;
-		stem = "warm-" + std::to_string( static_cast<int>( std::lround( h*1.0e5 ) ) );
+		stem = "warm-" + std::to_string( static_cast<int>( std::lround( h*1.0e6 ) ) );
 		table = here + "/" + stem + "-pprime.dat";
 		std::ofstream( table ) << out.str();
 		std::string const config = variant( directory, "fixed-h-circular", stem,
@@ -469,20 +474,25 @@ BOOST_AUTO_TEST_CASE( aWarmResolveMovesTheAnswerLinearlyInATableStep )
 		                    slurp( directory + "/log" ) );
 		std::string const log = slurp( directory + "/log" );
 		BOOST_TEST( log.find( "an exact restart" ) != std::string::npos, log );
+		BOOST_TEST( log.find( "the inputs are not the ones" ) != std::string::npos,
+		            "p' scaled by 1 + " << h << " was taken for the file's own inputs:\n" << log );
 		BOOST_TEST( newtonSteps( log ) > 0,
 		            "p' scaled by 1 + " << h << " and restarted from the unscaled answer took "
 		            << newtonSteps( log ) << " Newton steps (MEASUREMENTS.md M-480):\n" << log );
 		return psiAxis( stem ) - base;
 	};
-	double const one = resolve( 1.0e-4 );
-	double const two = resolve( 2.0e-4 );
-	std::printf( "  warm resolve after p' x ( 1 + h ): psi_ax %.12e; h = 1e-4 moves it %.6e, "
-	             "2e-4 %.6e, ratio %.6f\n", base, one, two, two/one );
-	// 1e-4 of p' moves this psi_ax by about 1e-6 of itself in double; a
-	// resolve that kept the old answer moves it by nothing.
-	BOOST_TEST( std::abs( one ) > 1.0e-7*std::abs( base ),
-	            "h = 1e-4 moved psi_ax by " << one << " of " << base );
-	BOOST_TEST( std::abs( two/one - 2.0 ) < 0.02,
+	double const one = resolve( 1.0e-5 );
+	double const two = resolve( 2.0e-5 );
+	std::printf( "  warm resolve after p' x ( 1 + h ): psi_ax %.12e; h = 1e-5 moves it %.6e, "
+	             "2e-5 %.6e, ratio %.6f\n", base, one, two, two/one );
+	// 1e-5 of p' moves this psi_ax by 2.6e-6 of itself; a resolve that kept
+	// the old answer moves it by nothing.
+	BOOST_TEST( std::abs( one ) > 1.0e-6*std::abs( base ),
+	            "h = 1e-5 moved psi_ax by " << one << " of " << base );
+	// Within 10%: a changed restart's first step from single's floor moves
+	// psi_ax by about 1.5e-7 of itself, single's own distance from double's
+	// answer here, and h = 1e-5 moves it 2.6e-6 (MEASUREMENTS.md M-480).
+	BOOST_TEST( std::abs( two/one - 2.0 ) < 0.2,
 	            "the warm resolve's move is not linear in the table step: " << two/one );
 }
 
