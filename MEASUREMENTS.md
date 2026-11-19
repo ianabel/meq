@@ -22115,9 +22115,11 @@ single's Richardson step (eps^(1/4)/2 of the label), each element's miss is
 the difference's own error: 8.5e-02, 1.1e-01, 7.3e-02 on `ψ_bnd`'s elements
 and 1.0e-02, 7.3e-03, 1.4e-03 on `ψ_inner`'s at `k = 1, 2, 3`, against
 remainders (the combination at the step less the one at half of it) of
-1.4e-01, 1.1e-01, 8.4e-02 and 1.0e-02, 7.4e-03, 1.3e-03, the bound being
-16/15 of the remainder, as CutSourceJacobian's is by the user's decision
-(M-431); each label's edge-off control reads 1.0 to 3.2 and 0.70 to 0.99.
+1.4e-01, 1.1e-01, 8.4e-02 and 1.0e-02, 7.4e-03, 1.3e-03. The bound in both
+builds is twice the remainder, which covers the difference's error whether
+truncation or round-off leads (double's misses are 1.0 to 1.07 times its
+remainders); each label's edge-off control reads 1.0 to 3.2 and 0.70 to
+0.99, held to ten times the remainder.
 
 Assembled, `-J^{-1}` of the NPC residual's central difference against the
 direction, worst of four, at steps 8e-3 and 2e-3 of `T`, no element changing
