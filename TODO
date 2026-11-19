@@ -195,9 +195,10 @@ Branch single-parity. The census of every format-dependent site is the
 helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
 
-  THE DECISION IN FRONT OF THE USER (M-478, M-479). Two measurements say
-  the remaining driver and field reds need the trace carried beyond one
-  real_t, which is more than a limited spot:
+  THE DECISION IN FRONT OF THE USER (M-478, M-479). q_h's floor needs the
+  trace carried beyond one real_t, which is more than a limited spot; the
+  limited tokamak's gap is a second measurement whose remedy is not yet
+  separated from that one:
   - q_h's floor is the trace's rounding differentiated. On the linear path
     the trace is already at 0.43 eps (its own half-ulp), and with an exact
     local recovery q_h's noise is 16x that, 8.5e-7, growing as n (13x to
