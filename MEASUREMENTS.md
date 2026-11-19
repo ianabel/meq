@@ -22236,3 +22236,32 @@ compensated dot product (TwoProduct by FMA, Dot2), with the local recovery
 reading both halves. That reaches the trace solve, the trace's storage, the
 local recovery (MFEM's `DarcyHybridization`) and their batched device routes:
 not a spot fix (`TODO`, *Single precision at double's standard*).
+
+### M-482
+
+**UNDER THE FILAMENT SPLIT A MIRROR'S TOTAL FIELD IS AT 1e-7 IN SINGLE
+ALREADY; A TOKAMAK'S IS NOT.** `9de754c` plus the warm-resolve change
+(M-480, which a cold run does not read), `builds/parity-{single,double}`,
+each shipped example through `meq-run` with its inputs made absolute,
+`MKL = 1`, `OMP = 2`. Single against double on the `.nc`'s 129 x 129 grid:
+`B` is the solved remainder's `q_h` plus `psi_c`'s closed form, relative to
+the largest `|B|`; `psi` relative to the largest `|psi|`; `|psi_p|/|psi|` the
+largest remainder coefficient over the largest total flux.
+
+| case | `|psi_p|/|psi|` | `B`, outside the coils: max / rms | `psi`, max | `psi_ax` | `B` in the coil packs, max |
+|---|---|---|---|---|---|
+| `mirror-rotating` | 6e-4 | 1.2e-07 / 3.7e-09 | 1.5e-07 | 1.8e-08 | 4.8e-05 (138 points) |
+| `mirror-three-species` | 2e-4 | 5.1e-08 / 3.5e-09 | 1.5e-07 | 1.5e-08 | 4.8e-05 (138 points) |
+| `limited-tokamak-filament` | 0.41 | 8.8e-06 / 8.2e-07 | 2.5e-05 | 1.2e-05 | 1.9e-05 (56 points) |
+
+On `mirror-rotating` the median grid point reads 1.1e-09 and the 99th
+percentile 5.1e-08; every one of the 76 points over 1e-7 is a coil-pack node
+next to a point filament, inside the conductor, not in the vacuum or the
+plasma. So where the conductors' flux dominates, the trace carries only the
+small remainder and its rounding, M-479's floor, is a rounding of a field a
+thousand times smaller than `B`: the mirrors meet 1e-7 in the total field
+with one `real_t` of trace. Where the plasma's flux dominates, the limited
+tokamak with the same split misses by 80x in `B` and carries M-478's
+`psi_ax` gap. That sets the scope of the two-float trace in front of the
+user (`TODO`, *Single precision at double's standard*): the tokamaks, not
+the mirrors.
