@@ -271,15 +271,15 @@ axis carried into the family's label and divided by the innermost `Ψ_N`
 default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
-**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). It adds `SessionSmoothness`'s jump
-at its crossing, bound 1e-11 and reading 52ε in single, the same family floor,
-and its two-warm-starts bound on the geometry, `max( 1e-12, 20ε )`, at 29ε;
-and `RunSession`'s `aChangedTableResolvesWarmToTheColdSolve` on the whole state
-at `max( 1e-8, 20ε )`, which is `q_h`'s element-local recovery. In both suites
-the two solves agree on the trace to a few ε, which each asserts and passes
-(→ **[M-SX-3](MEASUREMENTS.md#m-sx-3)**). These are MFEM's local solves in
-`real_t`, filed as
-`../../mfem-hdg-dev/doc/HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md`. The anisotropic suites are qualified
+**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). It adds `SessionSmoothness`'s three bounds, MaNTA's contract at its 1e-8
+step: two warm starts reach the same trace to 6ε, 7.2e-7 against 1e-12, and
+the geometry to 2.1e-5, and its crossing moves 1.8e-6 against 1e-11; and
+`RunSession`'s `aChangedTableResolvesWarmToTheColdSolve` at MEQ's 1e-6, where
+the trace and `ψ_ax` agree to a few ε and `q_h`, recovered from the trace,
+reads 9.3e-6, 19 times the trace's gap, as double's `q_h` reads 13 times its
+own (→ **[M-SX-3](MEASUREMENTS.md#m-sx-3)**). The same bounds stand in both
+builds; whether single must meet a coupling the plan makes double
+(`MANTA-EQUILIBRIUM-PLAN.md` D5) is the user's decision. The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its

@@ -5,12 +5,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
-#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
-
-#include "mfem/config/config.hpp"
 
 #include "meq/EquilibriumSnapshot.hpp"
 #include "meq/Run.hpp"
@@ -128,30 +125,25 @@ BOOST_AUTO_TEST_CASE( theGeometryIsContinuousWhereANodeCrossesAFace )
 	double const traceGap = blockGap( stateA, stateB, potentialEnd, stateB.size() );
 	std::printf( "  their states by block, each of its own max: trace %.3e, psi_h %.3e, q_h %.3e\n",
 	             traceGap, potentialGap, fluxGap );
-	// REPEATABILITY, so max( 1e-12, 20 eps ): two warm starts reach the same
-	// tables to the solve's own accuracy, ten eps, and the bound is twice that,
-	// as QDrivenScalePin's is. In double 20 eps is 4.4e-15 and 1e-12 stands --
-	// MaNTA's contract, which is double (MANTA-EQUILIBRIUM-PLAN.md, D5); in
-	// single it is 2.4e-6. The jump below is not a repeatability bound.
-	double const twentyEps = 20.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
-	// The trace psihat is the solve's global unknown: the two warm starts
-	// must reach the same one at the same bound, of its own largest value.
-	BOOST_TEST( traceGap < std::max( 1.0e-12, twentyEps ),
+	/*
+	 * MaNTA'S CONTRACT, AT ITS STEP: a central difference at a relative 1e-8
+	 * good to 1e-4 of the derivative wants the map's noise below 1e-12 of its
+	 * value -- two warm starts reaching the same tables to round-off, in the
+	 * trace the solve converges and in the geometry it is read as. The same
+	 * bound in every build. In single it is red: the trace's floor there is a
+	 * few eps, 1.2e-7 each, and the geometry reads it amplified, as double's
+	 * geometry reads its own trace's (M-SX-3). The coupling is double (the
+	 * plan's D5).
+	 */
+	BOOST_TEST( traceGap < 1.0e-12,
 		"the same tables solved from two warm starts differ by " << traceGap
 		<< " of the trace's max" );
-	// The geometry at the same bound. RED IN SINGLE, deliberately: the trace
-	// agrees to a few eps, and the family is read through MFEM's element-
-	// local recovery and Reconstruct(), real_t throughout, which carry ~30
-	// eps here (M-371, M-SX-3). Not MEQ code; filed as ../../mfem-hdg-dev/
-	// doc/HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md (M-371).
-	BOOST_TEST( floor < std::max( 1.0e-12, twentyEps ),
+	BOOST_TEST( floor < 1.0e-12,
 		"the same tables solved from two warm starts differ by " << floor << " of the value, so "
 		"a difference at MaNTA's 1e-8 step carries " << floor/1.0e-8 << " of noise. A session must "
 		"converge to round-off, not to a relative tolerance (NewtonRelativeTolerance below ten eps "
 		"stops at the round-off floor, M-306). Their states differ by: trace " << traceGap
-		<< ", psi_h " << potentialGap << ", q_h " << fluxGap << ", each of its own max. In single "
-		"this is MFEM's element-local recovery (HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md, "
-		"M-SX-3)" );
+		<< ", psi_h " << potentialGap << ", q_h " << fluxGap << ", each of its own max (M-SX-3)" );
 
 	// A CROSSING: Omega stepped by 1e-4 until a node changes element. The box
 	// meets about 1.4 a step (M-364), so twenty steps is a wide margin.
@@ -212,14 +204,15 @@ BOOST_AUTO_TEST_CASE( theGeometryIsContinuousWhereANodeCrossesAFace )
 	std::printf( "  surface %zu's node %zu crosses from element %d to %d between Omega x ( 1 %+.10e ) "
 	             "and ( 1 %+.10e ); across it G moves by %.2e of %s beyond its smooth change\n",
 	             surface, node, leftElement, rightElement, lo, hi, jump, quantityName( worst ) );
-	// RED IN SINGLE, deliberately: the jump reads ~50 eps there (M-371),
-	// the family's floor from MFEM's element-local recovery and Reconstruct()
-	// in real_t, not MEQ code. Filed as ../../mfem-hdg-dev/doc/
-	// HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md (M-371).
+	// CONTINUOUS at MaNTA's contract: across the crossing G moves, beyond its
+	// smooth change, by less than 1e-11 of its value, in every build. In
+	// single it is red, the move there being the two solves' noise, which the
+	// bounds above put at 2.1e-5 (M-SX-3).
 	BOOST_TEST( jump < 1.0e-11,
 		"G jumps by " << jump << " of " << quantityName( worst ) << " on surface " << surface
 		<< " where its node " << node << " crosses from element " << leftElement << " to "
-		<< rightElement << ", within 1e-9 of Omega. A central difference at MaNTA's 1.5e-8 straddling "
+		<< rightElement << ", within 1e-9 of Omega; the map's noise is " << floor
+		<< ". A central difference at MaNTA's 1.5e-8 straddling "
 		"it is wrong by the jump over the step (M-364). What removes it is an extraction "
 		"continuous in the solved state -- MANTA-EQUILIBRIUM-PLAN.md section 4.5, M-365." );
 }
