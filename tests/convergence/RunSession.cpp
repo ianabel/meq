@@ -8,14 +8,11 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <variant>
 #include <vector>
-
-#include "mfem/config/config.hpp"
 
 #include "meq/EquilibriumSnapshot.hpp"
 #include "meq/Run.hpp"
@@ -198,28 +195,20 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 	             warm->newtonIterations, reference->newtonIterations );
 	std::printf( "  by block, each of its own max: trace %.3e, psi_h %.3e, q_h %.3e\n",
 	             traceGap, potentialGap, fluxGap );
-	// REPEATABILITY, so max( the double bound, 20 eps ): the same tables
-	// solved warm and cold agree to the solve's own accuracy, ten eps under a
-	// NewtonRelativeTolerance below ten eps (M-306), and the bound is twice
-	// that, as QDrivenScalePin's is. In double 20 eps is 4.4e-15 and the
-	// double bounds stand; in single it is 2.4e-6.
-	double const twentyEps = 20.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
-	// The trace psihat is the solve's global unknown: warm and cold must
-	// agree on it at the same bound, of its own largest value.
-	BOOST_TEST( traceGap < std::max( 1.0e-8, twentyEps ),
+	/*
+	 * THE WARM RESOLVE IS THE COLD SOLVE TO MEQ's ACCURACY, 1e-6 of each
+	 * block's largest value and of psi_ax, in every build: what a warm start
+	 * may not cost. Double reads 1e-14 to 1e-15 here. Single reads the
+	 * trace and psi_ax to a few eps and q_h, the gradient recovered from that
+	 * trace, about 20 times its gap -- double's q_h is 11 times its own trace
+	 * gap -- so the whole state, which is q_h's, is red there (M-SX-3).
+	 */
+	BOOST_TEST( traceGap < 1.0e-6,
 		"warm and cold differ by " << traceGap << " of the trace's max" );
-	// The whole state ( q, psi, psihat ) at the same bound. RED IN SINGLE,
-	// deliberately: the trace agrees to ~3 eps, and q_h's element-local
-	// recovery from it (MFEM's RecoverFEMSolution(), real_t throughout)
-	// amplifies that to ~80 eps (M-371, M-SX-3). Not MEQ code; filed as
-	// ../../mfem-hdg-dev/doc/HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md
-	// (M-371). Green in single when that recovery is.
-	BOOST_TEST( gap < std::max( 1.0e-8, twentyEps ),
+	BOOST_TEST( gap < 1.0e-6,
 		"warm and cold differ by " << gap << " of the state's max: trace " << traceGap
-		<< ", psi_h " << potentialGap << ", q_h " << fluxGap << ". In single this is MFEM's "
-		"element-local recovery (HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md, M-371)" );
-	BOOST_TEST( std::abs( warm->psiAxis - reference->psiAxis )
-	            < std::max( 1.0e-9, twentyEps )*std::abs( reference->psiAxis ) );
+		<< ", psi_h " << potentialGap << ", q_h " << fluxGap << ", each of its own max (M-SX-3)" );
+	BOOST_TEST( std::abs( warm->psiAxis - reference->psiAxis ) < 1.0e-6*std::abs( reference->psiAxis ) );
 	BOOST_TEST( warm->newtonIterations < reference->newtonIterations,
 		"the warm resolve took no fewer Newton steps than the cold solve" );
 	BOOST_TEST( ( warm->profiles.count( "Omega" ) == 1 ) );

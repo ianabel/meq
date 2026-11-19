@@ -16486,6 +16486,7 @@ ratio, not the seconds:
 |---|---|
 | unchanged tables, warm from the run's own state | 0 Newton steps; state, `ψ_ax` and every surface's `V'` the same bits |
 | `Omega` 10% up, warm, against a cold solve of the same tables | 1.5e-14 of the state's max apart, `ψ_ax` 2.6e-16; 4 Newton steps against 6 |
+| the same in single (`install-single`, the host routes) | **9.3e-6** of the state's max (`q_h`'s; the trace 4.9e-7 of its own, 4ε), `ψ_ax` 1.8e-7; 3 against 5 |
 | the same resolve against a new run restarted from the `.nc` with the same tables | the same bits, state and `ψ_ax`; the same step count |
 | `Omega` at 3e6, which does not solve | exit 2; `snapshot()` and `dataset()` the same objects; the restart file written after it equal to the one before, every variable byte for byte |
 | tables A, then B, then A warm from the first state | the same bits as the first A |
@@ -16495,6 +16496,13 @@ The file restart pays a whole `prepare()` — configuration, mesh, spaces — an
 a `.nc` each way; the resolve pays one solver construction, the solve, and
 nothing else. Mutation: leaving the solver out of `SolvedState`'s swap makes
 the failed-resolve case fail on `psi`, `B_R`, `B_Z` and the densities.
+
+`aChangedTableResolvesWarmToTheColdSolve` bounds the gap and `ψ_ax` at 1e-6,
+MEQ's accuracy, in every build, so it is red in single on the state: `q_h`,
+the gradient recovered from the trace, is 19 times the trace's gap there and
+13 times it in double, so it reads the trace's few-ε floor amplified as double
+reads its own. The single row is `manta/shape-derivative`'s single build,
+which carries this code (M-SX-3 there splits the state by block).
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./RunSession`; it
 writes `RunSession-files/` in its working directory.
@@ -17722,14 +17730,8 @@ Not qualified in single (`runs/continuous-extraction/single-check.log`,
 `SafetyFactorScale` fails in single, and fails the same assertion at
 `05465dc` in single: its degree-4 held singular value against the free one;
 not qualified in single. On `manta/shape-derivative`, `RunSession` and
-`SessionSmoothness` fail in single at both commits as well: the session's warm
-resolve and cold solve are 9.8e-6 apart and two warm starts 6.4e-6 to
-1.5e-5, against the 1e-8 and 1e-12 of a double contract (MaNTA's is double,
-the plan's D5). Their repeatability bounds are `max( bound, 20ε )` with
-`ε = numeric_limits<mfem::real_t>::epsilon()` since `2686013`, unchanged in
-double and 2.4e-6 in single, and both still fail there: after the merge of
-`cde84f2` the gap reads 9.75e-6 (82ε; `ψ_ax` passes) and the warm-start
-noise 2.81e-5 (236ε).
+`SessionSmoothness` are red in single at the same bounds as double, the
+trace's floor read through the field's sensitivity (M-SX-3).
 
 **Beside main's measured q-loop floor (M-363)**, merged from `b347610`: in
 double the q tests read as before — `QDrivenConsistency`'s plateau 1.182e-1
@@ -17851,22 +17853,11 @@ axis offset divided by `Ψ_N`. `ExtractionContinuity`'s
 |---|---|---|---|
 | `ExtractionContinuity`, continuity across the bisected crossing | 1.81e-5 (2.62e-4 before) | 152ε | fails |
 | `ExtractionContinuity`, the label | 0 | | passes |
-| `SessionSmoothness`, two warm starts (`manta/shape-derivative`) | 3.48e-6 (2.81e-5 before) | 29ε | fails, by 1.45× |
-| `SessionSmoothness`, the jump at its crossing (bound 1e-11, not a repeatability bound) | 6.24e-6 | 52ε | fails |
-| `RunSession`, warm against cold | 9.75e-6 (unchanged) | 82ε | fails |
-| `RunSession`, `ψ_ax` | 5.4e-8 relative | 0.5ε | passes |
 
 The family's single floor, about 1e-5 (85ε), is `Reconstruct()`'s round-off
 in `ψ*` carried into `ψ̃` and divided by the innermost `Ψ_N`; bringing it to
 20ε wants `ψ*` about 8× quieter, which is MFEM's local solve, or an innermost
-surface further from the axis. **`RunSession`'s gap is not the family at
-all**: it is the worst entry of the solved state `( q, ψ, ψ̂ )`, and split by
-block (a probe, not kept) it is all `q_h` — 9.75e-6 of the state's largest
-value (rms 1.3e-6), against `ψ_h`'s 1.05e-7 and the trace's 5.8e-8, which is
-3.5e-7 (3ε) of the trace's own largest value. **The warm and cold solves agree
-on the global unknown to 3ε, and MFEM's element-local recovery of `q_h` from it
-is what separates them**, as in (a); a bound on the state at 20ε wants that
-recovery quieter, or an assertion on the trace.
+surface further from the axis. The session's tests in single are M-SX-3's.
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 OMP_NUM_THREADS=2
 ./ExtractionNoise --run_test=<case>`: `n12k2`, `n16k2`, `n32k2`, `n16k3`,
@@ -17899,58 +17890,51 @@ the mutation is `out.gSquared.push_back( g*g*( 1.0 + 2.0e-8 ) )` in
 
 ### M-SX-3
 
-**`RunSession`'s warm-against-cold gap, split by block, now asserted on the
-trace.** `manta/shape-derivative`, `RunSession` and `SessionSmoothness` built
-alone, double (`install-nocuda`) and single (`install-single`),
+**The session's gaps by block, in double and single, at the same bounds.**
+`manta/shape-derivative` with `manta/session` and `main` `cec7500` merged,
+double (`install-nocuda`) and single (`install-single`, the host routes),
 `MKL_NUM_THREADS=1 OMP_NUM_THREADS=2`. `EquilibriumSnapshot` carries
 `fluxEnd` and `potentialEnd`, where `state`'s `q` and `ψ` blocks end, so the
-test splits `( q, ψ, ψ̂ )` itself. Each block's gap is `max |warm − cold|`
-over that block's own largest value; the whole state's is over the state's.
-`aChangedTableResolvesWarmToTheColdSolve`, `Omega` 10% up on
-`rotating-normalised`, every bound `max( 1e-8, 20ε )` (2.4e-6 in single):
+tests split `( q, ψ, ψ̂ )` themselves; each block's gap is `max |a − b|` over
+that block's own largest value, the whole state's over the state's.
+
+`RunSession`'s `aChangedTableResolvesWarmToTheColdSolve`, `Omega` 10% up on
+`rotating-normalised`, every bound 1e-6, MEQ's accuracy:
 
 | | trace `ψ̂` | `ψ_h` | `q_h` | whole state | `ψ_ax` | Newton, warm / cold |
 |---|---|---|---|---|---|---|
-| double | 1.32e-15 | 1.71e-15 | 1.51e-14 | 1.51e-14 | 6.6e-16 | 4 / 6 |
-| single | 3.53e-7 (3.0ε) | 6.35e-7 (5.3ε) | 9.75e-6 (82ε) | 9.75e-6 (82ε) | 5.4e-8 | 3 / 5 |
+| double | 1.18e-15 | 1.84e-15 | 1.50e-14 | 1.50e-14 | 3.9e-16 | 4 / 6 |
+| single | 4.94e-7 (4.1ε) | 7.76e-7 (6.5ε) | **9.33e-6** (78ε) | **9.33e-6** | 1.8e-7 | 3 / 5 |
 
-In single the trace assertion passes and the whole-state one fails, as the
-case's only failure; in double both pass. The state's largest value is
-`q_h`'s, so the whole-state gap is `q_h`'s. `ψ_h` reads 6.35e-7 of its own
-largest value here and 1.05e-7 in M-371(e), which measured it against the
-state's. **The warm and cold solves agree on the global unknown to 3ε. The
-other 80ε comes from MFEM's element-local recovery of `q_h`
-(`RecoverFEMSolution()`, in `real_t`).** That is filed upstream as
-`../../mfem-hdg-dev/doc/HDG-SINGLE-PRECISION-LOCAL-RECOVERY-FROM-MEQ.md`
-(M-371 on `main`), and the whole-state bound stays red in single until the
-recovery is quieter.
-
-`SessionSmoothness` gets the same split: the base tables solved from two warm
-starts, the base and a state 1e-4 away. It asserts their trace against its
-own largest value at `max( 1e-12, 20ε )`. The geometry assertion at that
-bound and the jump's 1e-11 are unchanged:
+`SessionSmoothness`, the base tables from two warm starts and the crossing it
+bisects, the noise bounds 1e-12 and the jump 1e-11, MaNTA's contract at its
+1e-8 step:
 
 | | trace `ψ̂` | `ψ_h` | `q_h` | the geometry, two warm starts | the jump at the crossing |
 |---|---|---|---|---|---|
-| double | 1.34e-15 | 1.60e-15 | 1.79e-14 | 2.01e-13, passes | 1.48e-14, passes |
-| single | 5.02e-7 (4.2ε), passes | 6.45e-7 (5.4ε) | 7.89e-6 (66ε) | 3.48e-6 (29ε), fails | 6.24e-6 (52ε), fails |
+| double | 8.0e-16 | 9.4e-16 | 1.9e-14 | 7.1e-15 | 3.3e-14 |
+| single | **7.17e-7** (6.0ε) | 9.32e-7 | 7.43e-6 | **2.10e-5** | **1.80e-6** |
 
-The two warm starts reach the same trace to 4ε in single. The geometry reads
-through `ψ*` and `ψ̃`, so it inherits the floors of the local recovery and
-`Reconstruct()` (M-371(c)), not the trace's. The geometry and the jump
-assertions stay red in single for the same upstream request.
-
-**Not done: a one-step refinement on the linear path.** On the normalised
-path, Newton's last steps already act as iterative refinement of the
-recovery, and `ψ_h` comes out 60× quieter there (M-371(a)). MEQ does not add
-an equivalent correction step to the linear path. The recovery is MFEM's, and
-the upstream request asks for the refinement there, where every caller gets
-it.
+Single fails the whole state in the first and all three bounds in the second;
+double passes all. **What separates the two solves is the trace, in both
+formats, and every other quantity reads it amplified by the same order in
+both**: `q_h`, the gradient recovered from the trace, is 12.7 times the
+trace's gap in double and 18.9 times in single; the geometry 8.9 times in
+double and 29 times in single. So the single reds are the trace's floor of a
+few ε, 1.2e-7 each, carried through the field's own sensitivity; a
+precision promotion or a compensated sum in the recovery or the extraction
+acts downstream of the trace and leaves its floor where it is.
+A single build meets a 1e-6 bound on the trace, `ψ_h` and `ψ_ax`, and on
+`q_h` and the geometry would need the trace converged below its own format's
+resolution. The same bounds stand in both builds, and whether single must
+meet MaNTA's contract, whose coupling is double (the plan's D5), is the
+user's decision.
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 OMP_NUM_THREADS=2
 ./RunSession --run_test=aChangedTableResolvesWarmToTheColdSolve`, which prints
 `by block, each of its own max: trace …, psi_h …, q_h …`; and
-`./SessionSmoothness`, which prints `their states by block, …`.
+`./SessionSmoothness`, which prints `their states by block, …`. A single run
+repeats to the digit (M-426).
 ### M-373
 
 **THE DISCRETE TANGENT `δψ_h = ∂ψ_h/∂λ` CONVERGES TO THE EXACT `∂ψ/∂λ` AT
