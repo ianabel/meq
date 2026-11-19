@@ -229,7 +229,12 @@ path that as built already comes within 0.086 m of the 0.1 m cap: CE-5's
 branch control for a cold diverted solve is what fixes them
 (→ **[M-455](MEASUREMENTS.md#m-455)**), and in single the split's case is
 the only one of these four that runs, the other three in double only; a
-single build adds `DriverAcceptance`, whose
+single build adds `CutRouteParity`'s `theCutRuleSolvesAsOnTheHost` in both
+device arms: the cut rule under a Device reaches the host's answer to
+single's floor and not to every printed digit (the limited machine's
+`ψ_bnd` in its seventh digit, the `j = 0` box a Newton step apart), and the
+diverted library fixture fails under any Device on the fixed rule as well
+(→ **[M-513](MEASUREMENTS.md#m-513)**, `TODO`); and `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
 `MirrorGeometry`, whose open-line tracer floors
