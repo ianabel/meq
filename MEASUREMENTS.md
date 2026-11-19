@@ -22187,9 +22187,11 @@ binary. The limited and diverted cases are the machine of
 `examples/diverted-tokamak.toml` on its shipped mesh at `k = 2`; the `j = 0`
 case is M-512's box at `n = 16`, `ψ_b = 0.02`.
 
-Under `debug` the limited machine converges in 23 steps to 8.486288e-02,
-3.229754e-02 with no fault, in 4234 s: K3 follows the limiter's tangency on
-one host core at every evaluation.
+Under `debug`, no fault anywhere: the limited machine converges in 23 steps
+to 8.486288e-02, 3.229754e-02, in 4114 to 4234 s, K3 following the
+limiter's tangency on one host core at every evaluation; the diverted
+fixture fails as on the card, after 88 steps; the `j = 0` box converges in 9
+steps to the host's field to every printed digit.
 
 | case | host | `cuda` | route evaluations, K3 overflow, host-classified |
 |---|---|---|---|
@@ -22208,8 +22210,10 @@ cut route is not on its failing path (`TODO`).
 Upstream's hook against the serial element loop, on the `j = 0` answer with
 112 of 512 elements cut, each unknown scaled by `1 + 0.05 sin( 0.37 i )`: the
 Newton operator's residual through the batched route and the hook differs
-from the stock operator's element loop by 17.31 ε of its largest entry, with
-the cut terms from K4 and from the host's own element assembly alike. Solved
-from the guess, D factored with the hook's blocks: K4's blocks and the host's
-on the batched route reach the same field to every printed digit in 10
-steps, and the element loop with the hook's host path in 9.
+from the stock operator's element loop by 17.31 ε of its largest entry on
+the card and 6.49 ε under `debug`, with the cut terms from K4 and from the
+host's own element assembly alike. Solved from the guess, D factored with
+the hook's blocks: K4's blocks and the host's on the batched route, and the
+element loop with the hook's host path, reach the same field to every
+printed digit, in 10, 10 and 9 steps on the card and 9, 8 and 11 under
+`debug` -- the last step landing on single's floor.
