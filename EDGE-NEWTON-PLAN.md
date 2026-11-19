@@ -483,18 +483,32 @@ rule unchanged:
    (→ **[M-474](MEASUREMENTS.md#m-474)**).
    `CutPlasmaEdge::doublyCutStops = false` is the diagnostic that damps
    through.
-2. **The throat's plane is mesh-aligned where the plasma meets it.** It is a
-   set of faces (`[mesh.generate] AlignPlasma`), fixed during the solve, so
-   an element is inside or outside the box axially by membership. The plane
-   cuts no element and does not move, so it carries no edge term. An element
-   straddling `|z| = z_edge` that the plasma reaches is refused at the first
-   residual that meets it, by name (`meq::ThroatStraddledError`); one beyond
-   the plasma's reach, Outside by either label, is not, since a mirror's mesh
-   aligns the plane over the plasma's box and not to the wall (the library's
-   mirror mesh straddles it with 34 elements at `R > 0.75`). The alignment
+2. **The box's ends are mesh-aligned, fitted to the field.** Each end is
+   a polygon of straight element faces (`[mesh.generate] AlignPlasma` beside
+   a box): its vertices on the **field-perpendicular line** through the
+   throat `( 0, ±z_edge )`, the orthogonal trajectory of the conductors'
+   vacuum flux surfaces, so the field crosses the end as nearly normally as
+   straight faces allow (`meq::throatPolygon()`). The line is followed
+   across the plasma box's radial reach, `PlasmaRMax`, a vertex per element
+   of the local size and more where it turns, each face within a face angle
+   of the line (derived: the throat's element size over the arc's radius);
+   beyond the reach it runs straight to the mesh's arc, which it ends on
+   without moving, because past a winding the field-perpendicular line
+   circles the conductor and never reaches the arc. The vacuum beyond the
+   ends is element attribute 40, the source kept off it by element
+   (`setPlasmaExclusion()`, `NormalisedSource::setAxialBoundByElement()`),
+   so membership is by element and fixed during the solve; the ends move
+   with nothing, so they carry no edge term. A mesh whose ends are the plane
+   `|z| = z_edge` (the library's fixtures) is read by membership too, and
+   with **any** element straddling the plane is refused; the alignment
    tolerance is `CutPlasmaEdge::throatAlignmentTolerance`, derived
-   `max( 1e-12, 64 ε )` of the element's diameter
-   (→ **[M-475](MEASUREMENTS.md#m-475)**).
+   `max( 1e-12, 64 ε )` of the element's diameter. On geq's mirror the field
+   crosses the fitted ends within 0.03° of their normal where the plasma
+   crosses them, against the aligned plane's 0.1°; the labels move inside
+   what re-meshing moves them, and one refinement down the two ends agree to
+   1.3e-07 in `ψ_bnd`, though at the shipped size the fitted mesh's `ψ_bnd`
+   is the less accurate (→ **[M-490](MEASUREMENTS.md#m-490)**,
+   **[M-475](MEASUREMENTS.md#m-475)**).
 3. **The source at the throat is negligible.** The plasma current there is
    small against the field's own scale, `|j_φ| ≪ B/(μ₀ a)` with `a` the
    field's length scale, so Ampère's law there is `∇×B ≈ 0`. A label's edge
@@ -521,11 +535,16 @@ and linear with either label's edge off; `ψ_h` converges at `1.5` at
 `k = 1, 2, 3` from cold in four steps at every mesh
 (→ **[M-473](MEASUREMENTS.md#m-473)**). The rotating source admits the cut
 rule, and the midplane gauge's knot columns read it: geq's mirror solves on
-it in three quadratic steps, 1.5e-07 of `ψ_inner` from the fixed rule's
+it in three quadratic steps, 2.5e-09 of `ψ_inner` from the fixed rule's
 answer, its profiles vanishing at both labels
-(→ **[M-476](MEASUREMENTS.md#m-476)**). **Open: the driver.** `meq` does not
-switch the cut rule on beside a box; how it does, and what a box run under
-`--device` does until CE-6, is the user's decision (`TODO`, FIRST).
+(→ **[M-476](MEASUREMENTS.md#m-476)**). The driver runs it:
+`[discretisation] CutRule`, true by default beside a box, refused elsewhere
+until CE-5 and under `--device` until CE-6, where a mirror runs with
+`CutRule = false`; the shipped mirror on either rule is one equilibrium,
+the rules 6.4e-08 apart in `ψ_inner` where halving PlasmaSize moves it
+1.1e-07 (→ **[M-491](MEASUREMENTS.md#m-491)**). **Open:** the adaptive loop
+does not refine a doubly cut element; a driver run that meets one exits 2
+naming it (`TODO`, FIRST).
 
 **A non-zero edge density is a pressure jump at each label**, and the surface
 current that jump implies is dropped by geq's source and by MEQ's truncated
@@ -1207,7 +1226,7 @@ per component (§3).
 | **CE-5** | **The driver with no sweeps**: the freeze deleted; §2.5's safeguard; §3.1's hook with the `Newton` and `BorderedPicardThenNewton` policies | **Every shipped `examples/*.toml`** through `meq` and `meq-run` against main: `ψ_ax`, `ψ_bnd`, exit code, Newton steps (main's summed over sweeps), decision flips and holds, wall time. A row that converges on both is within main's own discretisation error, read as main against one refinement up. A row that moves further is a **branch change** (FB-R): investigated against `freegs4e` before it is accepted. No row exits worse. `XPointBorder` green on the field block's order. The `BorderedPicardThenNewton` policy reproduces `theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNewton` to every printed digit. The `Newton` policy reproduces the plain loop bit for bit |
 | **CE-6** | **The device route**: K1–K4, §5.2's upstream hook | `DeviceParity` on printed digits for a confined limited case, a diverted case and a `j = 0` case, in `builds/single`'s `cuda` and `debug` arms; a parity unit case per kernel against its host loop; K3's overflow count printed and zero on the shipped meshes. Then `--device` with `ConfineToPlasma` is allowed |
 | **CE-7** | **A `j = 0` machine case against `../../freegs4e`**, at its tip, commits recorded | FB-6's limited circular machine with a profile that does not vanish at the edge, each code through its own front end, in the same mode (forward, the coil currents given). Agreement at the floor FB-6 reaches at `j ≥ 1` (→ **[M-02](MEASUREMENTS.md#m-02)**). MEQ's own refinement converging at `min( k+1, 2.5 )` in `ψ` |
-| **CE-8** | **The mirror's box at `j = 0`** (§1.9): both labels' edge terms and their borders' edge parts, the doubly cut element's rejection for refinement, the throat's alignment check and source ratio; the cut rule allowed beside a box support. Needs of CE-5 only the driver running the cut rule beside a box, which has no sweeps and no branch question, so it goes before CE-5's diverted cases (`TODO`, FIRST); independent of CE-4, CE-6 and CE-7 | On a manufactured two-label fixture whose source jumps at both labels: the element and assembled Jacobian against a central difference of the residual at `j = 0`, in double, with an edge-off control per label; Newton quadratic per component; `ψ_h` at `min( k+1, j+1.5 )`. A coarse mesh with a doubly cut element: the element named, refined, and the refined solve converging; a transient doubly cut element's handling measured. A mesh straddling the throat refused. The throat ratio printed, and its warning tested off the default threshold. Then **geq's GF1 untapered**, and the shape cases with edge values that make `[F]` non-zero, each code through its own front end at geq's tip, commits recorded, in the mode geq solves in: agreement at the floor the tapered race reaches (→ **[M-342](MEASUREMENTS.md#m-342)**), and MEQ's own refinement at `min( k+1, 1.5 )` in `ψ_h`. **Measured, the library** (`MirrorBoxCutRule`, → **[M-472](MEASUREMENTS.md#m-472)** to **[M-476](MEASUREMENTS.md#m-476)**): every element and border piece at both labels the residual's derivative to 1e-11 to 6e-09 in both orientations, the assembled miss falling at the step's square, each label's edge-off control failing exactly what that label moves; Newton quadratic in the field block, `e₁/e₀²` constant to three figures, and linear with either label's edge off; `ψ_h` at 1.77, 1.55, 1.51 over `n = 16 … 128` at `k = 1, 2, 3`, cold, four steps a solve; the doubly cut element named, refined twice and the solve converging, and none transient at `n ≥ 16`, so the default stops; a throat the plasma meets off the mesh's faces refused by name; the throat ratio the closed form's; geq's mirror on the cut rule in the midplane gauge in three quadratic steps, 1.5e-07 of `ψ_inner` from the fixed rule's. **Open**: the driver's switch beside a box, and then the GF1 race |
+| **CE-8** | **The mirror's box at `j = 0`** (§1.9): both labels' edge terms and their borders' edge parts, the doubly cut element's rejection for refinement, the throat's alignment check and source ratio; the cut rule allowed beside a box support. Needs of CE-5 only the driver running the cut rule beside a box, which has no sweeps and no branch question, so it goes before CE-5's diverted cases (`TODO`, FIRST); independent of CE-4, CE-6 and CE-7 | On a manufactured two-label fixture whose source jumps at both labels: the element and assembled Jacobian against a central difference of the residual at `j = 0`, in double, with an edge-off control per label; Newton quadratic per component; `ψ_h` at `min( k+1, j+1.5 )`. A coarse mesh with a doubly cut element: the element named, refined, and the refined solve converging; a transient doubly cut element's handling measured. A mesh straddling the throat refused. The throat ratio printed, and its warning tested off the default threshold. Then **geq's GF1 untapered**, and the shape cases with edge values that make `[F]` non-zero, each code through its own front end at geq's tip, commits recorded, in the mode geq solves in: agreement at the floor the tapered race reaches (→ **[M-342](MEASUREMENTS.md#m-342)**), and MEQ's own refinement at `min( k+1, 1.5 )` in `ψ_h`. **Measured, the library** (`MirrorBoxCutRule`, → **[M-472](MEASUREMENTS.md#m-472)** to **[M-476](MEASUREMENTS.md#m-476)**): every element and border piece at both labels the residual's derivative to 1e-11 to 6e-09 in both orientations, the assembled miss falling at the step's square, each label's edge-off control failing exactly what that label moves; Newton quadratic in the field block, `e₁/e₀²` constant to three figures, and linear with either label's edge off; `ψ_h` at 1.77, 1.55, 1.51 over `n = 16 … 128` at `k = 1, 2, 3`, cold, four steps a solve; the doubly cut element named, refined twice and the solve converging, and none transient at `n ≥ 16`, so the default stops; a mesh with any element straddling the plane refused by name; the throat ratio the closed form's; geq's mirror on the cut rule in the midplane gauge in three quadratic steps, 2.5e-09 of `ψ_inner` from the fixed rule's. **Measured, the ends and the driver** (→ **[M-490](MEASUREMENTS.md#m-490)**, **[M-491](MEASUREMENTS.md#m-491)**): the box's ends meshed fitted to the field, `B` within 0.03° of their normal where the plasma crosses them; `[discretisation] CutRule`, true beside a box, the shipped mirror on either rule one equilibrium, refused under `--device`. **Open**: the adaptive loop's refinement of a doubly cut element, and then the GF1 race |
 
 CE-0 to CE-3 are library work and change no answer the driver gives. CE-5 is
 where answers can move, and where the freeze goes.
@@ -1229,7 +1248,7 @@ Each with the measurement that settles it.
 | **The axis maximum lands at a lower order than the located axis**, or reads a layer | CE-4. The located axis stays the default until it is settled |
 | **The conductor interpolant's error enters the source** | `I_r ψ_c` against exact at the rule's points: its largest error converges at `r+1`, and the split on the cut rule reaches the unsplit answer to 0.4% at every `k` and `j` (→ **[M-442](MEASUREMENTS.md#m-442)**). An uncut element's gate reads the exact `ψ_c` where its certificate read the interpolant, so the two can disagree within `O( h^{r+1} )` of the edge; unmeasured, and a jump of `w [F]` at `j = 0` where they do |
 | **Single precision.** The rule's tolerances, the certificate's snap and the cancellation's lost digits | CE-0 runs its suite in single in every build: the configurations' areas within 2.5e-06 and arcs within 1.4e-05 of exact, except an exact tangency, whose capped children at depth 9 mislay 1.2e-02 of arc (→ **[M-424](MEASUREMENTS.md#m-424)**). Upstream's rule splits a triangle at an edge touch and loses no arc there (4.6e-09 at `m = 6`), and is not adopted for §4.5's reasons (→ **[M-427](MEASUREMENTS.md#m-427)**). In single CE-1's element check is held to the larger of the instrument's floor on the uncut elements and the difference's own truncation on the cut elements, measured in the same run, by the user's decision: at `j = 0` it reads 4.6e-05 to 6.5e-05, the difference's `step⁴` truncation at single's step, which double reads alike, against 6.6e-05 to 1.1e-04; each cut element's sums are compensated, since a plain sum gathers round-off as the number of points; its assembled check runs in double only (→ **[M-429](MEASUREMENTS.md#m-429)**, **[M-431](MEASUREMENTS.md#m-431)**). At half the step the rule's `real_t` geometry shows, 3 to 23 ulps from a double construction's. CE-6 in `builds/single` |
-| **The mirror's box support**: a second edge at `Ψ = 1` and the throat's plane `\|z\| = z_edge` | **CE-8** (§1.9), under the user's three assumptions: an element both labels cut is rejected for refinement, so no element holds two level sets (a multi-component domain, which Fries & Omerović do not publish on triangles); the throat's plane is mesh-aligned; the source at the throat is negligible. The shipped mirrors' profiles vanish at both labels (→ **[M-423](MEASUREMENTS.md#m-423)**), and the box has no sweeps. A doubly cut element stops the solve by name, and on the manufactured box none is transient at `n ≥ 16` (→ **[M-474](MEASUREMENTS.md#m-474)**). What is left open: a run whose throat ratio its warning flags |
+| **The mirror's box support**: a second edge at `Ψ = 1` and the box's ends at the throat | **CE-8** (§1.9), under the user's three assumptions: an element both labels cut is rejected for refinement, so no element holds two level sets (a multi-component domain, which Fries & Omerović do not publish on triangles); the box's ends are mesh-aligned, fitted to the field; the source at the throat is negligible. The shipped mirrors' profiles vanish at both labels (→ **[M-423](MEASUREMENTS.md#m-423)**), and the box has no sweeps. A doubly cut element stops the solve by name, and on the manufactured box none is transient at `n ≥ 16` (→ **[M-474](MEASUREMENTS.md#m-474)**). What is left open: a run whose throat ratio its warning flags |
 
 **Open, and not this plan's**: `ψ_h` beyond `min( k+1, j+1.5 )`, to the
 unfitted best approximation's `min( k+1, j+2.5 )` and past it. That is

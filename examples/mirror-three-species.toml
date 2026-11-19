@@ -53,10 +53,13 @@ Tool = "halfdisc"
 # [boundary.exterior] Radius = 3.0.
 Radius = 3.4
 Size = 0.4
-# The plasma box, and with AlignPlasma its edges are ELEMENT FACES.  The
-# support's cutoff at |z| = AxialEdge is a jump in F, and a jump across a line
-# that cuts elements costs the order (M-262); the [source] parse refuses a box
-# that is not exactly -AxialEdge .. AxialEdge.
+# The plasma box, and with AlignPlasma its ends are ELEMENT FACES FITTED TO
+# THE FIELD: each a polygon on the field-perpendicular line through the
+# throat ( 0, +-AxialEdge ), followed out to PlasmaRMax and straight to the
+# arc, which does not move, and the vacuum beyond them is kept off the source
+# by element (M-490).  The support's cutoff at the ends is a jump in F, and a
+# jump across a line that cuts elements costs the order (M-262); the [source]
+# parse refuses a box that is not exactly -AxialEdge .. AxialEdge.
 PlasmaRMin = 0.0
 PlasmaRMax = 0.75
 PlasmaZMin = -1.5

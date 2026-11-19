@@ -249,14 +249,20 @@ with every printed number looking exactly as it should.
    * - ``AlignPlasma``
      - ``false``
      - **Fragment the** ``Plasma*`` **box into the geometry**, so its four edges
-       are element faces and uniform refinement keeps them so. This is what a
-       mirror's ``[source] SupportShape = "box"`` wants: the source is cut off
-       at :math:`|z| =` ``AxialEdge``, where it jumps, and a jump across a line
-       that cuts elements costs a full order of convergence. Requires the
+       are element faces and uniform refinement keeps them so. Requires the
        ``Plasma*`` box, inside the disc, and under ``Symmetric`` symmetric about
        :math:`z = 0` — aligned, the box is geometry rather than a size field.
-       With ``SupportShape = "box"`` it is **required**, and ``PlasmaZMin`` and
-       ``PlasmaZMax`` must be exactly ``-AxialEdge`` and ``AxialEdge``.
+       **Beside a mirror's** ``[source] SupportShape = "box"`` it is
+       **required**, ``PlasmaZMin`` and ``PlasmaZMax`` must be exactly
+       ``-AxialEdge`` and ``AxialEdge``, and it aligns the support's **ends**
+       instead of the rectangle: each end is a polygon of straight element
+       faces on the **field-perpendicular line** through the throat
+       :math:`(0, \pm` ``AxialEdge`` :math:`)`, from the axis out to the arc,
+       along the ``[[coils]]``' vacuum field, so that the field crosses the end
+       as nearly normally as straight faces allow. Its vertices sit on that
+       line, one per element of the local size, more where it bends; the
+       vacuum beyond the ends is element attribute 40, and the plasma's source
+       is kept off it by element. The rectangle remains the refined region.
    * - ``AlignConductors``
      - ``false``
      - **Fragment the** ``[[coils]]`` **rectangles into the geometry as
@@ -293,7 +299,7 @@ with every printed number looking exactly as it should.
 
 ``examples/diverted-tokamak-generated.toml`` is the worked example for a
 tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
-``AlignPlasma`` box is the support's axial cutoff.
+``AlignPlasma`` meshes the support's ends fitted to the field.
 
 .. warning::
 
@@ -373,6 +379,20 @@ tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
        Refused if not positive, beside a Solov'ev source (no reaction), and
        under ``--device``, where it would take the solve off every device
        route. See :ref:`formulation-tau`.
+   * - ``CutRule``
+     - ``true`` beside a box support; ``false`` otherwise
+     - Whether the plasma's edge is integrated **exactly**, on each element
+       the edge cuts, or on the element's fixed quadrature rule with the
+       source switched off point by point. A discretisation choice: the two
+       are discretisations of the same equilibrium and converge to it
+       together, the exact rule at the edge's own rate where the source jumps
+       there. Beside ``[source] SupportShape = "box"`` it defaults to
+       ``true``, both of the box's labels edges; beside a one-sided support
+       ``true`` is refused, for now. **Refused under** ``--device`` when
+       ``true``, the box's default included, since the exact rule has no
+       device route yet: run a mirror on a device with ``CutRule = false``.
+       An element both labels cut is not integrated: the run stops naming it,
+       and the remedy is resolution there.
 
 ``[discretisation.cut]``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -380,11 +400,10 @@ tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
 The parameters of the exact cut rule at the plasma edge, which integrates the
 source over the plasma's part of each element the edge
 :math:`\psi_h = \psi_{\mathrm{bnd}}` cuts, the edge read from the element's own
-:math:`\psi_h`. **The driver does not switch the cut rule on**: it is a
-library capability (``GradShafranovSolver::setCutPlasmaEdge()``) until the
-driver reaches it, and these keys set the rule the solver holds, so they change
-no answer a run gives. A value the rule cannot build is refused when the solver
-is made. Each key is optional, and an absent one is derived as its row says.
+:math:`\psi_h`. ``[discretisation] CutRule`` says whether the rule is on; these
+keys set the rule the solver holds, and move an answer only where it is. A
+value the rule cannot build is refused when the solver is made. Each key is
+optional, and an absent one is derived as its row says.
 
 .. list-table::
    :header-rows: 1
@@ -816,7 +835,10 @@ where current still flows at the throat it is a jump in :math:`F`. Every mirror
 run reports the current density on the cutoff beside the peak (``axial
 cutoff``, and ``axial_cutoff_relative`` in the ``.nc``); no threshold is
 calibrated to refuse on. With ``[mesh.generate]`` the cutoff is aligned to,
-by ``AlignPlasma``.
+by ``AlignPlasma``: each end is a polygon of element faces on the
+field-perpendicular line through the throat, out to the arc, so the field
+crosses it nearly normally, and the run reports the angle between the field and
+the ends' normal beside the throat's source ratio.
 
 **The exterior must carry no current.** ``[boundary.exterior]`` represents
 everything beyond :math:`\Gamma` by current-free modes, so a free-boundary

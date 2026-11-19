@@ -18,24 +18,25 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   Run.cpp), so CE-8 is the easier route to a j = 0 equilibrium the driver
   runs, and geq's own profiles do not vanish at the labels (gf1.py, THE
   TAPER).
-  THE LIBRARY IS BUILT AND MEASURED (section 1.9, M-472 to M-476): both
-  labels' edge terms and border edge parts, the doubly cut element stopped
-  by name and refined, a throat the plasma meets off the mesh's faces
-  refused, the throat's source ratio reported and warned above
-  [source] ThroatWarningRatio, and the rotating source on the cut rule in
-  either gauge. MirrorBoxCutRule is the acceptance.
-  - THE DRIVER DOES NOT SWITCH THE CUT RULE ON BESIDE A BOX. DECISION: how.
-    No key switches it on anywhere (the two performance keys are the TOML's
-    only solver knobs, and the cut rule changes the answer), so the reading
-    nearest CE-5 is that beside a box the driver always runs it, on the
-    host. Its costs, measured or known: the shipped mirrors' answers move by
-    the fixed rule's quadrature error on the cut elements (1.5e-07 of
-    psi_inner on geq's mirror, M-476); a box run under --device has no cut
-    rule until CE-6, so it is refused or keeps the fixed rule and parts from
-    the host (DeviceParity's and RotatingMirror's device arms, M-318); a
-    doubly cut element (DoublyCutElementsError) becomes a cycle the adaptive
-    loop refines, with no answer to warm-start the next cycle from, and an
-    exit naming the elements without [adaptivity].
+  BUILT AND MEASURED (section 1.9, M-472 to M-476, M-490, M-491): both labels'
+  edge terms and border edge parts, the doubly cut element stopped by name,
+  the box's ends fitted to the field and read by element, the throat's
+  source ratio and the field's angle to the ends reported, the rotating
+  source on the cut rule in either gauge, and the driver running the cut
+  rule beside a box by default ([discretisation] CutRule), refused under
+  --device until CE-6. MirrorBoxCutRule, ThroatPolygonTests and
+  RotatingMirror are the acceptance.
+  - A DOUBLY CUT ELEMENT ENDS A DRIVER RUN (exit 2, naming it). The
+    adaptive loop does not yet refine it: the first cycle that stops has no
+    answer to carry into the next, so the loop needs a cycle that refines
+    without one.
+  - AT THE SHIPPED SIZE THE FITTED ENDS' MESH IS THE LESS ACCURATE IN
+    psi_bnd (M-490): 3.9e-05 from the plane-ended mesh's at PlasmaSize 0.1,
+    k = 2, inside what re-meshing at 0.095 and 0.105 moves either, and
+    2.5e-07 at 0.05; in the library at k = 3, level 0, 6.1e-06 against the
+    plane mesh's own refinement move of 2.4e-07. Not diagnosed.
+  - [source] ThroatWarningRatio's default, 0.1, is a modelling tolerance
+    awaiting the user's number (the shipped mirror reads 0.076).
   - THEN geq's GF1 untapered and the shape cases with non-zero edge values
     against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
     each code's front end, at the floor M-342's tapered race reaches.

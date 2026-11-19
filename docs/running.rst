@@ -260,7 +260,7 @@ polynomial degree, or supplying an initial guess.
 What MEQ refuses rather than approximates
 -----------------------------------------
 
-Four things the driver could do approximately and declines to. Each exits 1
+Five things the driver could do approximately and declines to. Each exits 1
 with an explanation.
 
 ``[boundary] Type = "exact"``
@@ -302,6 +302,14 @@ a plasma that contains the symmetry axis
    :math:`g g' \equiv 0`, checked across a spread of :math:`\Psi` rather than at
    one value, and not a device name. If a dipole or a mirror is what you meant,
    set ``GGPrime`` to zero and the run proceeds.
+
+the exact cut rule under ``--device``
+   ``[discretisation] CutRule = true`` — a mirror's default — integrates the
+   plasma's edge exactly on host loops that have no device route yet. A run
+   under ``--device`` with it on is refused, naming the key: it is never
+   switched off for you, because the two rules are two discretisations and a
+   device run that quietly took the other would no longer reproduce the host.
+   Set ``CutRule = false`` to run a mirror on the device.
 
 a source that does not vanish on the symmetry axis
    :math:`F/R` is :math:`\mu_0 j_\phi`, so a domain reaching :math:`R = 0`

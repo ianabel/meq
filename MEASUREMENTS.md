@@ -22218,19 +22218,18 @@ takes 11 steps (damping 0.5 on four) and 4 full quadratic steps.
 
 ### M-475
 
-**THE THROAT: REFUSED WHERE THE PLASMA MEETS IT OFF THE MESH'S FACES, AND ITS
-SOURCE RATIO THE CLOSED FORM'S.** `MirrorBoxCutRule`, worktree `ce8`, double,
+**THE THROAT: ANY ELEMENT STRADDLING A PLANE END IS REFUSED, AND ITS SOURCE
+RATIO IS THE CLOSED FORM'S.** `MirrorBoxCutRule`, worktree `ce8`, double,
 `TwoLabelEdge` at `j = 0`, `σ = −1`.
 
-Alignment. With the throat at 0.25, inside the annulus's reach, `n = 10`
-(mesh lines at 0.2 and 0.3) is refused at the first residual, 22 elements
-named, each straddling the plane; the same mesh with the throat at 0.45,
-straddled only beyond the plasma, solves; `n = 16`, aligned, solves. Throat
-vertices moved 3e-10 off the plane are refused at the derived tolerance,
-1.0e-12 of the element's diameter, and accepted at 1e-6. RotatingMirror's
-library mesh straddles `|z| = 1.5` with 34 elements, all at `R > 0.75`,
-beyond its plasma: a refusal of every straddling element refuses every
-shipped mirror mesh, which aligns the plane over the plasma's box only.
+Alignment. With the end at 0.25, inside the annulus's reach, `n = 10`
+(mesh lines at 0.2 and 0.3) is refused at `setCutPlasmaEdge()`, the 40
+elements straddling the plane counted and the first eight named; with the
+end at 0.45, straddled only beyond the plasma, it is refused the same way,
+40 elements; `n = 16`, aligned, solves. End vertices moved 3e-10 off the
+plane are refused at the derived tolerance, 1.0e-12 of the element's
+diameter, and accepted at 1e-6. A generated mirror mesh has no plane end:
+its ends are fitted to the field (M-490).
 
 Ratio, `μ₀ a |j_φ|/B` on the throat's faces with the throat moved to 0.25,
 `ψ` the fixture's projection and `q` a quadratic the `k = 2` flux space
@@ -22252,17 +22251,131 @@ reading; the default threshold is 0.1.
 ### M-476
 
 **geq's ROTATING MIRROR ON THE CUT RULE, IN THE BORDERED MIDPLANE GAUGE: THREE
-QUADRATIC STEPS, THE KNOT COLUMNS THE CUT RULE'S DERIVATIVE, AND 1.5e-07 OF
+QUADRATIC STEPS, THE KNOT COLUMNS THE CUT RULE'S DERIVATIVE, AND 2.5e-09 OF
 `ψ_inner` FROM THE FIXED RULE'S ANSWER.** `RotatingMirror`'s
 `border/theCrossingColumnsReadTheCutRule`, worktree `ce8`, double, level 0,
 `k = 3`, 16 knots, geq's midplane densities (profiles vanishing at both
 labels, so `[F] = 0` and the rules differ only by the fixed rule's
-quadrature on the cut elements):
+quadrature on the cut elements), the box's ends fitted to the field (M-490):
 
 | | merits | `ψ_inner` | `ψ_bnd` |
 |---|---|---|---|
-| cut rule | 5.48e-01, 5.61e-06, 5.38e-10, 1.94e-16 | 5.548212697115e-03 | 6.529899746965e-02 |
-| fixed rule | 5.48e-01, 5.61e-06, 5.38e-10, 2.19e-16 | 5.548211880252e-03 | 6.529898256549e-02 |
+| cut rule | 5.32e-01, 6.21e-06, 4.41e-10, 2.28e-16 | 5.548248235332e-03 | 6.530534362044e-02 |
+| fixed rule | 5.32e-01, 5.62e-06, 4.39e-10, 2.33e-16 | 5.548245731191e-03 | 6.530531172085e-02 |
 
-`max |ψ_h|` apart 7.6e-07. The knot columns on the cut rule against a central
-difference of its assembled source at three knots: 4.1e-08.
+`max |ψ_h|` apart 2.0e-06 at the worst dof; where it sits is not measured.
+The knot columns on the cut rule against a central difference of its
+assembled source at three knots: 2.8e-08.
+
+### M-490
+
+**THE MIRROR BOX'S ENDS FITTED TO THE FIELD: WHERE THE PLASMA CROSSES THEM,
+`B` IS 0.03° FROM THEIR NORMAL AGAINST THE PLANE'S 0.1°; THE LABELS MOVE
+INSIDE WHAT RE-MESHING MOVES THEM, AND ONE REFINEMENT DOWN THE TWO ENDS
+AGREE, BUT AT THE SHIPPED SIZE THE FITTED MESH'S `ψ_bnd` IS THE LESS
+ACCURATE.** Worktree `ce8`, double.
+
+The polygon (`ThroatPolygonTests`): on the midplane of two equal coils the
+end is `z = 0` to the bit, 42 vertices out to the arc at 2.0. On a bent end
+(one coil's midplane, a weaker coil off it, followed to `R = 0.4`), 11
+vertices, every face within 6.3e-03 rad of `B` at its vertices against the
+derived face angle 2.5e-02, the end bending to `|z|` 0.018. Off the
+defaults: a fiftieth of the face angle takes 128 vertices, mesh size 0.02
+takes 23 against 0.05's 11, tolerance 1e-3 takes 9 steps against the
+derived 95, and a weak-field fraction of 1.2 holds 19 steps against 0.
+Followed through the far winding the end turns back towards the axis and is
+refused, which is why it follows the field to `PlasmaRMax` only and runs
+straight to the arc beyond.
+
+geq's mirror (`RotatingMirror`'s
+`border/theFittedEndsMoveTheAnswerWithinItsDiscretisation`), `k = 3`, the
+fixed rule, the bordered gauge, the library mesh (plasma size 0.1) with the
+plane `|z| = 1.5` aligned over the box (`R ≤ 0.75`) against ends fitted to
+the filaments' field (`followTo` 0.75), at levels 0 and 1. Angles are
+between `B` and the face's normal at the face rule's points, degrees, over
+all end faces and over the points where the plasma crosses
+(`0 < Ψ ≤ 1`); the ratio is `μ₀ a |j_φ|/B` (§1.9 assumption 3):
+
+| level | ends | faces | all faces, vacuum max / mean | solved max / mean | where the plasma crosses, vacuum | solved | ratio | `ψ_inner` | `ψ_bnd` |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | plane | 16 | 0.296 / 0.182 | 0.294 / 0.181 | 0.098 / 0.068 | 0.091 / 0.066 | 9.58e-02 | 5.548205674505e-03 | 6.529893958449e-02 |
+| 0 | fitted | 32 | 29.68 / 3.42 | 29.67 / 3.41 | 0.027 / 0.016 | 0.028 / 0.017 | 8.25e-02 | 5.548214696221e-03 | 6.530503208716e-02 |
+| 1 | plane | 32 | 0.297 / 0.182 | 0.295 / 0.180 | 0.104 / 0.070 | 0.100 / 0.067 | 9.13e-02 | 5.548240961519e-03 | 6.529870122522e-02 |
+| 1 | fitted | 66 | 24.82 / 3.88 | 24.80 / 3.88 | 0.028 / 0.014 | 0.030 / 0.015 | 9.45e-02 | 5.548240501956e-03 | 6.529883030433e-02 |
+
+The plane's faces are the box's only (`R ≤ 0.75`); the fitted ends' run to
+the arc, and their large angles are on the straight run past 0.75, 29.7° on
+the face at `R = 0.81` and 0.11° on the last followed one. Per face at level
+0, from the axis out: 0.028, 0.022, 0.024, 0.018, 0.011, 0.005, 0.002,
+0.108, then 29.7, 5.3, 1.9, 3.0, 5.0, 8.4, 13.5, 20.2. The plasma moves the
+crossing angle by at most 0.007°. The ratio does not fall with the ends:
+lower at level 0, higher at level 1.
+
+The labels, the ends' move and each mesh's move from level 0 to 1:
+
+| label | ends at level 0 | ends at level 1 | plane, 0 → 1 | fitted, 0 → 1 |
+|---|---|---|---|---|
+| `ψ_inner` | 9.0e-09 | 4.6e-10 | 3.5e-08 | 2.6e-08 |
+| `ψ_bnd` | 6.1e-06 | 1.3e-07 | 2.4e-07 | 6.2e-06 |
+
+At level 1 the ends' move is inside the plane mesh's refinement move; at
+level 0 `ψ_bnd`'s is not, and it is the fitted level-0 mesh's own move to
+level 1: that mesh is the less accurate at the limiter. Not diagnosed.
+
+The shipped mirrors through `meq-run`, `k = 2`, the fixed rule, `main`'s
+binary on the plane-ended mesh (`--align-plasma`) against `ce8`'s on the
+fitted one, each meshed by its own `meq --mesh-command`:
+
+| case | label | plane, PlasmaSize 0.1 | fitted, 0.1 | plane, 0.05 | fitted, 0.05 |
+|---|---|---|---|---|---|
+| rotating | `ψ_inner` | 5.547313e-03 | 5.548058e-03 | 5.548161e-03 | 5.548164e-03 |
+| rotating | `ψ_bnd` | 6.529503e-02 | 6.525637e-02 | 6.529831e-02 | 6.529856e-02 |
+| three species | `ψ_inner` | 5.591601e-03 | 5.591585e-03 | 5.591537e-03 | 5.591537e-03 |
+| three species | `ψ_bnd` | 6.584112e-02 | 6.583415e-02 | 6.584058e-02 | 6.584058e-02 |
+| GF1 tapered | `ψ_inner` | 3.795271e-03 | 3.787630e-03 | 3.791705e-03 | 3.788152e-03 |
+| GF1 tapered | `ψ_bnd` | 5.264934e-02 | 5.265969e-02 | 5.272515e-02 | 5.267486e-02 |
+
+Every run converges, in 3 steps (GF1: 7 on the plane, 8 fitted at 0.1 and 7
+at 0.05). Re-meshed at PlasmaSize 0.095 and 0.105, the rotating case's
+`ψ_bnd` reads 6.529475e-02 and 6.525880e-02 on the plane and 6.530939e-02
+and 6.529939e-02 fitted, a scatter of 3.6e-05 and 5.3e-05 that holds the
+ends' move at 0.1, 3.9e-05; `ψ_inner` scatters by 4.5e-06 and 3.8e-06. At
+0.05 the rotating and three-species ends agree to 2.5e-07 and to the printed
+digit; GF1's `ψ_bnd` still differs by 5.0e-05, inside its own move from 0.1
+to 0.05 on the plane, 7.6e-05.
+
+The shipped rotating mirror on the cut rule (its default): where the plasma
+crosses the ends `B` is 0.028° from the normal at most, 0.017° on average,
+20.0° and 3.25° over all 32 end faces; the throat ratio 7.58e-02. The
+three-species mirror 0.025° and 0.016°, ratio 2.4e-04; GF1 tapered 0.028°
+and 0.018°, ratio 6.1e-03, in 7 steps. geq's shape cases through their own
+`meq.toml` (`tools/geq-benchmark/cases`), on the cut rule: double, flattop,
+quartic and skew each converge in 3 steps, crossing angles 0.026° to 0.029°
+at most and 0.016° to 0.017° on average, ratios 8.2e-02, 5.4e-02, 5.2e-02
+and 6.6e-02. At PlasmaSize 0.05, fixed rule, the rotating mirror's 52 faces
+read 0.019° and 0.009°, ratio 8.0e-02.
+
+### M-491
+
+**THE SHIPPED MIRROR ON EITHER RULE THROUGH THE DRIVER IS ONE EQUILIBRIUM:
+THE RULES 6.4e-08 APART IN `ψ_inner` AND 5.3e-07 IN `ψ_bnd`, WHERE HALVING
+PlasmaSize MOVES THEM 1.1e-07 AND 4.2e-05.** `RotatingMirror`'s
+`device/theShippedMirrorOnEitherRuleIsOneEquilibrium`, worktree `ce8`,
+double, `examples/mirror-rotating.toml` through `meq-run`, `k = 2`, its
+fitted ends (M-490):
+
+| run | steps | `ψ_inner` | `ψ_bnd` | throat ratio |
+|---|---|---|---|---|
+| `CutRule` unset (true) | 3 | 5.548122e-03 | 6.525690e-02 | 7.579e-02 |
+| `CutRule = false` | 3 | 5.548058e-03 | 6.525637e-02 | 7.619e-02 |
+| `CutRule = false`, PlasmaSize 0.05 | 3 | 5.548164e-03 | 6.529856e-02 | 8.040e-02 |
+
+The remainder `ψ_h` differs between the rules by 4.5e-06 at its worst dof,
+3.6e-03 of `max |ψ_h|`, the median element's worst 1.2e-07; the twelve
+worst elements lie inside the box at `R` 0.14 to 0.33, where the labels run
+(whether each is cut is not read). The driver's `ψ_h` on the
+cut rule is the library's on the same mesh to 0 over 6978 dofs, in 3 steps
+each (`driver/theShippedMirrorSolvesThroughTheDriver`). Under
+`--device debug` the unset key is refused, exit 1, naming `CutRule = false`
+and CE-6.
+
