@@ -3194,12 +3194,72 @@ namespace meq
 			void evaluateResidual( mfem::Vector const &state, mfem::Vector &out );
 
 			/**
+			 * dR/dT, THE FIELD RESIDUAL'S DERIVATIVE IN THE SOURCE'S TABLE
+			 * ENTRIES, APPLIED: MANTA-EQUILIBRIUM-PLAN.md section 4.2.
+			 *
+			 * @a tables are tables the source reads (Source::profileTables()),
+			 * told apart by identity; their entries are laid end to end in
+			 * that order, each as meq::SplineProfile::entries() numbers them,
+			 * 2i a knot's value and 2i + 1 its slope -- tableEntryOffsets().
+			 * Each of @a directions is a perturbation of all of them, and
+			 * out[ d ] = ( dR/dT ) directions[ d ], a state-sized vector, all
+			 * in one element loop: the blocked form a bordered solve takes its
+			 * right-hand sides in.
+			 *
+			 * EXACT, AT FIXED @a state AND FIXED LABELS: the source's
+			 * Source::tableDerivatives() through meq::SourceIntegrator's own
+			 * rule, -w ( dF/dT )/R against the potential shape functions --
+			 * assembleNormalisationColumn()'s shape, by addSourceColumns(),
+			 * as assembleSourceDerivative() is. dR/dT has no
+			 * flux or trace block: the tables reach R through F alone.
+			 *
+			 * The labels psi_ax, psi_bnd and the current scale are the
+			 * source's as they stand -- the converged ones after a solve();
+			 * a table's dependence through them is the bordered solve's own
+			 * label columns, and not here.
+			 *
+			 * @throws std::logic_error before a solve, for a source that
+			 *         cannot answer (Source::tableDerivatives() false), under
+			 *         setTauFollowsReaction() -- whose tau reads dF/dpsi, so
+			 *         the face term would need d( dF/dpsi )/dT, which nothing
+			 *         assembles yet -- and beside an anisotropy, a law the
+			 *         solver holds apart from the source and that may read the
+			 *         same species -- and on the cut rule, as addSourceColumns()
+			 *         is without a reading of a cut element.
+			 * @throws std::invalid_argument for a direction of the wrong size.
+			 */
+			void applyTableDerivative( mfem::Vector const &state,
+			                           std::vector<SplineProfile const *> const &tables,
+			                           std::vector<std::vector<double>> const &directions,
+			                           std::vector<mfem::Vector> &out );
+
+			/**
+			 * ( dR/dT )^T @a weights: for a state-sized @a weights, one entry
+			 * per table entry, laid out as applyTableDerivative()'s
+			 * directions. The same integrand gathered rather than scattered,
+			 * so <weights, ( dR/dT ) d> = <( dR/dT )^T weights, d> to
+			 * round-off; reduced over elements in element order, so the bits
+			 * do not depend on the thread count. Refuses what
+			 * applyTableDerivative() refuses.
+			 */
+			void applyTableDerivativeTranspose( mfem::Vector const &state,
+			                                    std::vector<SplineProfile const *> const &tables,
+			                                    mfem::Vector const &weights,
+			                                    std::vector<double> &out );
+
+			/// Where each table's entries start in applyTableDerivative()'s
+			/// layout, with the total last: tables.size() + 1 numbers.
+			static std::vector<std::size_t> tableEntryOffsets(
+				std::vector<SplineProfile const *> const &tables );
+
+			/**
 			 * dR/dp FOR ANY PARAMETER p THE SOURCE READS AT FIXED psi, given
 			 * dF/dp at a point: -w ( dF/dp )/R against the potential shape
 			 * functions by meq::SourceIntegrator's rule, into a state-sized
-			 * @a out. @a dFdp is called from the element loop's threads, with
-			 * the total flux, and must be reentrant. Refuses a
-			 * reaction-following tau and an anisotropy.
+			 * @a out. applyTableDerivative() is this with p a table entry.
+			 * @a dFdp is called from the element loop's threads, with the
+			 * total flux, and must be reentrant. Refuses a reaction-following
+			 * tau and an anisotropy.
 			 *
 			 * @param inside  on the cut rule, dF/dp at a cut element's inside
 			 *                points with the support's gate not applied, as
@@ -3250,7 +3310,7 @@ namespace meq
 			 * @a state -- the Newton matrix the solve's next step would use --
 			 * factorised by the solve's own trace solver, and @a dRdp a
 			 * state-sized derivative of the residual in a parameter
-			 * (assembleSourceDerivative()).
+			 * (assembleSourceDerivative(), applyTableDerivative()).
 			 *
 			 * The Dirichlet rows: the trace's essential dofs take the
 			 * projection of @a boundaryDerivative -- d( datum )/dp -- the way
@@ -8602,6 +8662,10 @@ namespace meq
 			                       std::vector<mfem::Vector *> const &out,
 			                       mfem::Vector const *along = nullptr,
 			                       CutReading const *cut = nullptr ) const;
+
+			/// What applyTableDerivative() and its transpose refuse, in one
+			/// place.
+			void requireTableDerivative( char const *caller ) const;
 
 			/// linearise()'s held state; defined in the .cpp. Shared so the
 			/// incomplete type can sit in the header.

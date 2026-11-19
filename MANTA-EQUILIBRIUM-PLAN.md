@@ -102,55 +102,50 @@ exactly tiers 0 and 1; nothing needs MaNTA's tier 2.
    geometry time derivative today (its time-derivative-sources spec has that
    phase unbuilt): **a request to MaNTA**, §5 D7.
 
-## 2. What MEQ has, read on 2026-11-06
+## 2. What MEQ has on `main`
 
-1. **Re-solves.** `meq.Equilibrium.solve()` (PY-3, `python/_meq.cpp:188-262`)
-   writes a private restart `.nc` and builds a **new `meq::Run`** — config, mesh,
-   forms, ψ_c unless `CacheFile` — then swaps it in on success. Transactional,
-   but a whole setup per `Solve`. `meq::Run` is one-shot by design (`Run.hpp:136`).
-   The q-driven loop (`Run.cpp:3876-3925`) is the precedent for one live
+1. **Re-solves.** `meq.Equilibrium.solve()` (PY-3, `Equilibrium::solve` in
+   `python/_meq.cpp`) writes a private restart `.nc` and builds a **new
+   `meq::Run`** — config, mesh, forms, ψ_c unless `CacheFile` — then swaps it in
+   on success. Transactional, but a whole setup per `Solve`: `meq::Run` runs
+   each phase once. The q-driven loop (`Run::Impl::solve()` through
+   `meq::SafetyFactorEquilibrium`) is the precedent for one live
    `GradShafranovSolver` swapping a profile (`setGGPrime`) and re-solving warm,
-   but it is not transactional.
-2. **The linear solve.** The bordered Newton (`solveWithNormalisation`,
-   `GradShafranov.cpp:11626-18358`) eliminates the border — ψ_ax, ψ_bnd, the
-   X-point, the current scale, DtN modes, gauge knots, free coil currents —
-   against **one** trace factorisation, pushing the residual and every border
-   column through one blocked `DarcyNPCSolver::ArrayMult`. The trace solver and
-   its factorisation are **locals of that solve** (`:15450`): discarded on
-   return, and stale anyway, since the convergence test precedes the last
-   `GetGradient`. No caller-RHS entry point and **no transpose solve anywhere**;
-   MFEM's `DarcyNPCSolver` has `Mult`/`ArrayMult` only. The field Jacobian and the
-   border columns are each checked against differences (`NewtonConvergence.cpp:289`,
-   `HighBetaConvergence.cpp:1023,1200`, `FreeBoundaryCoupling.cpp:5810`,
-   `RotatingMirror.cpp:4722`); the whole bordered Jacobian has no single such test.
-3. **Profiles → source.** Tables are `SplineProfile` Hermite cubics
-   (`Profiles.cpp:728-829`); every abscissa map is **linear in the knot values
-   and slopes**. `RotatingSource`'s `F` is linear in the density and `GGPrime`
-   tables at two species and fixed `T_s, ω`; nonlinear in `T_s` (inside the
-   exponent and φ₀), in `ω` (as `ω²`), and in the densities from three species
-   (φ₀ by root find). The analytic Jacobian already differentiates `F` in ψ
-   through `prime()`/`doublePrime()`. **No dF/d(table) exists**; the precedent is
-   the midplane-gauge knot columns (`assembleGaugeColumns`,
-   `GradShafranov.cpp:11175`), which are exactly dR/d(knot) for a spline table,
-   threaded, with `RotatingSource::crossingDerivatives` on the source side.
-4. **Geometry.** Extraction (`FluxExtraction.cpp:130-260`) roots ψ* along fixed
-   rays from the located axis, weights by `R|q*|`, and averages by a periodic
-   trapezoid; the family (`FluxSurfaceFamily`) is an MFEM-free **value type**, ~55 KB
-   at the defaults, and `GeometryCache` keys it on the ψ vector by `memcmp`.
-   ~0.14–0.45 s per family. It refuses labels outside `[innerCut, outerCut]`.
-   **No shape derivative exists.** Twelve discrete decisions make ψ → averages
-   piecewise; the ones that bite at `1e-8` are the ray Newton/bisection stopping
-   (noise ~1e-12 relative, i.e. ~1e-4 in a derivative differenced at 1e-8), the
-   best-iterate acceptance in a DG face jump (a true discontinuity), element
-   location across DG faces, band-extension switching on the outer surfaces, and
-   the located axis changing element.
-
-**A stale claim found on the way.** `ROADMAP.md:437`, `CLAUDE_INVERSION.md:417`
-and `Run.cpp:3921` say the q-driven loop's symbolic factorisation survives
-between solves. It does not: every solve builds its trace solver (`:15450`) and
-resets the count (`:11789`), and `NewtonConvergence.cpp:1572` asserts one
-symbolic factorisation per solve. Corrected on `manta/session`, where it
-starts to matter.
+   but it is not transactional. Every solve builds its own trace solver, so the
+   trace's symbolic analysis lives one solve
+   (`NewtonConvergence`'s `theSymbolicAnalysisIsReusedAcrossNewtonSteps`
+   asserts one analysis per solve).
+2. **The linear solve.** The bordered Newton (`solveWithNormalisation()`)
+   eliminates the border — ψ_ax, ψ_bnd, the X-point, the current scale, DtN
+   modes, gauge knots, free coil currents — against **one** trace
+   factorisation, pushing the residual and every border column through one
+   blocked `DarcyNPCSolver::ArrayMult`; that trace solver is a local of the
+   solve. **The retained linearisation is on `main`**: `linearise()`,
+   `solveLinearised()`, `linearisedTangent()` (§4.3). There is **no transpose
+   solve**; MFEM's `DarcyNPCSolver` has `Mult`/`ArrayMult` only. The field
+   Jacobian and the border columns are each checked against differences
+   (`NewtonConvergence`, `HighBetaConvergence`, `FreeBoundaryCoupling`,
+   `RotatingMirror`), and the retained bordered tangent against two converged
+   solves (`LinearisedSolve`, M-375).
+3. **Profiles → source.** Tables are `SplineProfile` Hermite cubics, continued
+   past their ends and tapered flat (M-360); the q-driven loop's `g g′` is an
+   `EndPieceSplineProfile`, continued by its end pieces. Every abscissa map
+   (`profileFromTable()`) is **linear in the knot values and slopes**.
+   `RotatingSource`'s `F` is linear in the density and `GGPrime` tables at two
+   species and fixed `T_s, ω`; nonlinear in `T_s` (inside the exponent and φ₀),
+   in `ω` (as `ω²`), and in the densities from three species (φ₀ by root find).
+   The analytic Jacobian differentiates `F` in ψ through
+   `prime()`/`doublePrime()`. **`main` has no dF/d(table)**
+   (§4.2, `manta/table-derivative`); the precedent is the midplane-gauge knot
+   columns (`setMidplaneGaugeKnots()`), which are exactly dR/d(knot) for a
+   spline table, with `NormalisedSource::crossingDerivatives()` on the source
+   side.
+4. **Geometry.** Extraction (`extractFluxSurfaces()`) roots the continuous
+   `ψ̃` along fixed rays from the located axis (M-364, M-365), averages by a
+   periodic trapezoid, and returns the family (`FluxSurfaceFamily`), an
+   MFEM-free **value type**, ~55 KB at the defaults, which `GeometryCache` keys
+   on the ψ vector by `memcmp`. It refuses labels outside
+   `[innerCut, outerCut]`. **No shape derivative exists** (§4.5).
 
 ## 3. The map, and its derivative
 
@@ -179,7 +174,7 @@ Each factor is one piece of work:
 |---|---|---|---|
 | `Π`, `Π'` | MaNTA rows → `T_s` knots and content right-hand sides, and its derivative | node-local; `Π_T'` a 2×2 per species per node (§4.7) | `manta/adapter` |
 | content rows, knot columns | MEQ's `V'⟨n_s⟩`, `V'Jω`, `V'⟨R⁻²⟩I` against MaNTA's, with `N_s`, `ω`, `I` knots as border unknowns | **no**; the q-driven solve does `I` by an outer loop, the midplane gauge has knot columns | `manta/content-solve` (§4.8) |
-| `∂R/∂T` | the residual's derivative in the table entries (values, slopes) — for `T_s`, and as the knot columns of §4.8 | **no**; gauge columns are the precedent | `manta/table-derivative` |
+| `∂R/∂T` | the residual's derivative in the table entries (values, slopes) — for `T_s`, and as the knot columns of §4.8 | **yes**, on `manta/table-derivative` (§4.2) | `manta/table-derivative` |
 | `J^{-1}` | the bordered solve, caller RHS, at a **retained** linearisation | pieces only | `manta/linearised-solve` |
 | `E'` | directional derivative of the extraction, decisions frozen | **no** | `manta/shape-derivative` |
 | `I'` | interpolation in the label, linear given the family | trivial | `manta/shape-derivative` |
@@ -224,28 +219,113 @@ cost per warm small-change `resolve` measured against PY-3's.
 
 ### 4.2 `manta/table-derivative` — `∂R/∂T`
 
-A source method `tableDerivatives(R, ψ, slot) → (∂F/∂g, ∂F/∂g′, ∂F/∂g″)` at a
-point, from which the residual's column for each knot entry is the Hermite
-basis contracted against it and scattered with `SourceIntegrator`'s own
-quadrature — `assembleGaugeColumns`'s pattern. `g″` is in because `dFdPsi`
-reads `doublePrime()`, and the Jacobian's consistency needs it once `J` is
-differentiated again; for `∂R/∂T` itself `F` reads value and slope.
+**Built.** Three layers, each linear map tested on its own and the
+composition against the assembled residual (→ **M-TABLEDERIV-1**).
 
-Applied, not assembled: `(∂R/∂T) δT` is one element loop for a direction, and
-`(∂R/∂T)^T v` one loop accumulating into the knots. The abscissa maps
-(`psi_n` reversal, `sqrt_psi_n`'s axis fit and continuation, `FluxTableProfile`'s
-label dependence) are linear in the knots and differentiate with them; the
-`psi` abscissa's dependence on ψ_ax, ψ_bnd is a border-column term and goes
-into the label columns the solver already has.
+* **Profiles** (MFEM-free). A table is a `SplineProfile`, told apart by
+  identity, its entries laid out `2i` = knot `i`'s value, `2i + 1` its slope
+  (`entries()`, `withEntries()`, `entryCount()`).
+  `Profile::tableWeights(x, table, valueScale, slopeScale, out)` gives
+  `d(value)/d(entry)` and `d(prime)/d(entry)` at `x`, the continuation past
+  an end included. `EndPieceSplineProfile`, the q-driven loop's `g g′`, has
+  its own: its end pieces past either end knot and its tangent line past the
+  right limit, as it evaluates them, and its `withEntries()` returns an
+  end-piece profile with the same limit. Every wrapper carries the weights
+  on: `ScaledProfile`, `FluxTableProfile` (a table in
+  `psi`, span factors), `CompositeProfile` (outer only), the neutralising
+  density's combination. `Profile::tables()` lists what a profile reads.
+  `tableEntryMap(ProfileTable)` is `profileFromTable()`'s re-knotting as a
+  sparse linear map from the table's entries to the `SplineProfile`'s, with
+  `apply`/`applyTranspose`: identity for `Psi`, `psi`, `R_midplane`;
+  reversal and slope sign for `psi_n`; for `sqrt_psi_n` the slope over
+  `−2x`, the axis slope a combination of the first interval, the
+  continuation knot of the axis knot. The axis slope of a table reaching
+  `x = 0` maps to nothing (the table must hold it at zero).
+* **Sources** (MFEM-free). `Source::tableDerivatives(R, z, ψ, tables, out)`
+  — `dF/d(entry)` for every entry of every table in the list `F` reads at the
+  point, zero outside the support; `Source::profileTables()` lists them.
+  `F` reads each profile's value and slope only, so a source supplies
+  `dF/d(value)`, `dF/d(slope)` per profile and `appendTableDerivatives()`
+  contracts them with the weights. **No `g″` slot**: `doublePrime()` enters
+  `dFdPsi()` only, so it is not in `∂R/∂T`; it would be in `∂J/∂T`, which
+  nothing here needs. Implemented for `MHDSource`, `NormalisedMHDSource` (so
+  the q-driven solve's `gg′` table, which `setGGPrime()` replaces),
+  `RotatingSource`, `NormalisedRotatingSource` and the coil wrapper.
+  **`RotatingSource::profileDerivatives(R, ψ)` is forward-mode automatic
+  differentiation (Eigen's `AutoDiffScalar`, 34 tangents) of the same code
+  `f()` runs**: the closures and `pressureFrom()` are templates on the
+  scalar, instantiated on `double` for `f()`/`dFdPsi()`; the root find stays
+  in `double` and its root's tangent is implicit through (97), the root
+  itself untouched. No hand-derived second expression of `F`.
+* **The solver.** `applyTableDerivative(state, tables, directions, out)` —
+  blocked: one state-sized `(∂R/∂T) d` per direction, the directions over
+  the tables' entries end to end (`tableEntryOffsets()`), in one element
+  loop; `applyTableDerivativeTranspose(state, tables, w, out)` — the same
+  integrand gathered, reduced over elements in element order so the bits do
+  not depend on the thread count; `evaluateResidual(state, out)` — the NPC
+  residual at the source as it stands, the control. The domain loop is
+  `addSourceColumns()`, which the bordered gauge's knot columns now share.
+  Only the potential block is non-zero.
 
-Scope, first: `RotatingSource` (the slots MaNTA would feed: species
-densities, temperatures, `Omega`, `GGPrime`), two species and more, and the
-normalised wrapper's current scale. `R_midplane` tables are host-only and
-iterated across solves; they are refused under a session.
+**At fixed labels.** `∂R/∂T` is at the source's labels and scale as they
+stand (the converged ones after `solve()`). For a `psi` table read by a
+normalised source the labels' own columns are the solver's; nothing new is
+needed there.
 
-Acceptance: every column against a central difference of the assembled
-residual in that knot entry, as `theAnalyticColumnAgreesWithTheDifferencedOne`
-does; the transpose by `⟨(∂R/∂T)δT, v⟩ = ⟨δT, (∂R/∂T)^T v⟩` to round-off.
+**Refused**: the cut rule (`GradShafranovSolver::setCutPlasmaEdge()`,
+EDGE-NEWTON-PLAN.md; the driver reaches it at CE-5): on a
+cut element the residual integrates the plasma on the cut's own inside rule,
+and `addSourceColumns()` refuses a consumer with no `CutReading` rather than
+integrate the fixed rule's plasma beside it. Supporting it is the forward
+apply's `CutReading` — `tableDerivatives()` at the inside rule's points with
+the support's gate off, zero outside, and no edge term, since at a fixed state
+the edge `ψ_h = ψ_bnd` does not move with a table — plus an ungated
+`tableDerivatives()` on every source and the transpose's own element loop
+reading the inside rule. Not built: no run through the driver, and so no
+session, is on the cut rule yet. `setTauFollowsReaction()` (the face term would need
+`∂(dF/dψ)/∂T`, which nothing assembles — `addReactionFaceColumns()` takes the
+same integrand for the forward action, but the transpose has no gather yet),
+and an `Anisotropy` beside the source (a law held apart from it that may read
+the same species). `R_midplane` tables are host-only and held across solves;
+`CompositeProfile` refuses a derivative in its inner map.
+
+**The support and the table's end** (→ **M-TABLEDERIV-2**). At a fixed
+state neither moves with a table, so `∂R/∂T` is exact with either. In the
+state the gate is a step on every entry `F` reads at the edge, each
+quadrature point crossing `Psi = 0` adding its share (12 points take an edge
+slope's column 2.4× past its smooth change); on a fixed boundary at `n = 8` the
+least positive `Psi` is 2.4e-4, so MaNTA's 1e-8 steps cross nothing, while a
+cut support always has a point close. Past a table's end the table continues
+from its end value and slope, tapering flat over a tenth of its span
+(→ **[M-360](MEASUREMENTS.md#m-360)**), so the end slope's weight is
+continuous across the end and the columns move smoothly through it.
+
+**The tangent, and how it converges** (→ **[M-373](MEASUREMENTS.md#m-373)**,
+**[M-374](MEASUREMENTS.md#m-374)**, **[M-360](MEASUREMENTS.md#m-360)**; the
+functions below are on `main`).
+`assembleSourceDerivative(state, dFdp, out)` is `∂R/∂p` for any parameter `F`
+reads. `solveTangent(state, dRdp, boundaryDerivative, out)` is
+`δx = −J⁻¹ ∂R/∂p` at a converged state **without a border**. It builds a fresh
+NPC operator and factorisation per call, lifts the datum's derivative onto
+the Dirichlet trace dofs (Newton's step is zero there), and refuses a
+normalised source. The bordered, retained version is §4.3's.
+`reconstructPotential(state, into)` is `ψ*` of any state. Discretise then
+differentiate converges as Brezzi–Rappaz–Raviart predicts on a smooth
+nonlinear closed form: `k + 1` in `ψ` and `q` and `k + 2` in `ψ*`, in L2 and
+L∞, `k = 1…4`, at 0.4–1.6× `ψ`'s own error. Where `∂F/∂ψ` jumps (a table
+clamped inside the domain) the solution keeps its rate and the tangent drops
+to ~1.5. The taper makes `∂F/∂ψ` continuous and gives back part of that —
+a third of the clamp's error at `k = 3` — and only a linear continuation all
+of it, which a shipped machine case does not survive (M-360). Near a
+fold the error grows as `1/σ`. So a table that ends inside the plasma is the
+one thing in this list that costs the response its order; D1's tables in `ρ`
+over `[0, 1]` on a fixed boundary end at the axis and at `Γ`, not inside.
+
+Acceptance, met: every column against a central (Richardson) difference of
+the assembled residual in that entry — 2.0e-08 worst over a fixed-boundary
+solve with no border and four bordered ones, the q-driven `g g′`'s end pieces
+among them; the transpose by
+`⟨(∂R/∂T)δT, v⟩ = ⟨δT, (∂R/∂T)^T v⟩` to 2e-16.
 
 ### 4.3 `manta/linearised-solve` — `J^{-1}` at a retained linearisation
 
@@ -253,25 +333,46 @@ does; the transpose by `⟨(∂R/∂T)δT, v⟩ = ⟨δT, (∂R/∂T)^T v⟩` to
 Jacobian build's equilibrium while newer equilibria are being solved. MFEM's
 hybridization keeps element-local factorisations as mutable state, and any
 residual evaluation between `NPCGradient()` and its solves invalidates them
-(CLAUDE.md, Traps). So the linearisation needs **its own** hybridized form:
+(CLAUDE.md, Traps). So the linearisation needs **its own** solver.
 
-* the session holds a second `GradShafranovSolver` on the same mesh and spaces,
-  the **linearisation solver**, never used for Newton;
-* `linearise(snapshot)` loads the snapshot's state, assembles the gradient and
-  border columns once, factorises, and pins that factorisation to the
-  snapshot's identity; a request on another snapshot re-linearises (one numeric
-  factorisation, the cost of one Newton step);
-* `solveLinearised(b) → dx`, batched (`ArrayMult` over a fixed blocking, so a
-  column's bits do not depend on its batch), with the border eliminated exactly
-  as the Newton step does — the same corner solve, the same columns.
+**The solver's half is on `main`** (→ **M-373** to **M-376**, **M-378**;
+`tests/convergence/LinearisedSolve.cpp`, `TangentConvergence.cpp`).
+`GradShafranovSolver::linearise(state)` assembles and factorises the bordered
+Newton matrix at a state and keeps it; `solveLinearised(b, g)` solves
+`[J C; B D][dx; ds] = [b; g]` on it by the Schur complement, refined against
+the applied `J` (M-378); `linearisedTangent()` is the bordered tangent in a
+parameter, a Dirichlet datum's derivative lifted, and `solveTangent()` the
+unbordered one; `linearisedInverseNorm()` estimates `1/σ_min` by inverse
+iteration on the same factorisation (M-376). The borders are ψ_ax (the located
+axis's exact row, its position term included), ψ_bnd where it is an unknown,
+the X-point and the exterior modes; `linearisedLayout()` says which `ds` is
+which. Refused: a prescribed current, the free circuit currents, an inverse
+solve, the bordered midplane gauge, a reaction-following `τ` and an
+anisotropy. Anything that evaluates the residual or takes a gradient on that
+solver bumps a generation, and `solveLinearised()` refuses a stale
+linearisation rather than answering from it. The tangent converges at ψ's own
+rates (M-373, M-375), and towards a fold its error grows as `1/σ` (M-374).
 
-This also fixes the stale linearisation for free: the Newton's last
-factorisation belongs to the second-to-last iterate; this one is at the snapshot.
+**What remains for this branch is the session's half, and none of it is
+built:**
 
-Acceptance: `J dx = b` to round-off by applying the assembled bordered Jacobian
-(a test the solver lacks today and should have anyway); `dx` for
-`b = −(∂R/∂T) δT` against a central difference of two converged solves in `δT`,
-to the solve's convergence error over the step.
+* the session's **linearisation solver**, on the session's mesh and spaces,
+  that `linearise()` is called on and no Newton touches — the session's own
+  solves would invalidate it;
+* `Run::linearise(snapshot)`: the snapshot's state loaded into it and
+  linearised, keyed to the snapshot's identity, so a request on another
+  snapshot re-linearises (one numeric factorisation, a Newton step's cost).
+  It is at the snapshot, where the Newton's last factorisation belongs to the
+  second-to-last iterate;
+* **batched directions**: `solveLinearised()` takes one per call, and §4.4's
+  assembled transpose wants `ArrayMult` over a fixed blocking, so a column's
+  bits do not depend on its batch;
+* the composed acceptance: `dx` for `b = −(∂R/∂T) δT` (§4.2) against a
+  central difference of two converged session solves in `δT`, to the solve's
+  convergence error over the step.
+
+The branch carries no code of its own: it is `manta/table-derivative` and
+`manta/session` merged, the base those four build on.
 
 ### 4.4 `J^{-T}` — deferred, with a route that needs none
 
@@ -360,6 +461,10 @@ What the Python surface fixes, from MaNTA's side:
   `manta.registerEquilibriumModel("MEQ", factory)` with `factory(config, grid)`,
   then `EquilibriumModel = "MEQ"` in a dict or in a config file the `manta`
   command runs (it imports the module first).
+* **The degree is `k = 3`** (D8): the session the adapter opens sets
+  `PolynomialDegree = 3` unless `[MEQEquilibrium]` names one, so a MaNTA
+  run's equilibrium and its response are at the same degree whatever MEQ's
+  global default. It is the adapter's default, not a `meq` one.
 * **Snapshots are kept several at a time**: the last, the Jacobian build's,
   and perturbed ones while MaNTA differences. §4.1's ~1–2 MB snapshot is
   affordable; a snapshot holding the factorisation would not be, which is one
@@ -487,6 +592,16 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
   hand the model `ṗ` (IDA has it) and let a case read time-derivative slots.
   MEQ's side is the response it builds anyway, plus `∂_t G` (zero unless coil
   currents are programmed in time).
+* **D8. The coupling's degree — decided 2026-11-07: `k = 3`.** A session the
+  adapter opens solves at `PolynomialDegree = 3` unless the model's
+  `[MEQEquilibrium]` table names another. The tangent converges at `ψ`'s own
+  rate, `k + 1` (→ **[M-373](MEASUREMENTS.md#m-373)**), and against the 1e-6 accuracy MEQ is
+  held to, `k = 3` reaches it in the response's maximum at `h = 0.025` on the
+  smooth closed form (1.5e-07), where `k = 2` stops at 6e-06 on the same mesh
+  and `k = 4` buys digits nobody asked for at a denser factorisation. **This
+  is the coupling's default and nothing else's**: MEQ's own `PolynomialDegree`
+  default, in `[discretisation]`, is unchanged, and so is every shipped
+  example.
 
 ## 6. The branches
 
@@ -496,9 +611,9 @@ rebases). `manta/design` holds this plan and is where the pieces meet.
 | branch | content | needs |
 |---|---|---|
 | `manta/design` | this plan; `MANTA-COUPLING.md` marked as tier 2's; ROADMAP item 15 | — |
-| `manta/session` | `Run::resolve`, `EquilibriumSnapshot`, transactional in memory; the smoothness measurement (§4.6); the stale factorisation claim corrected | — |
-| `manta/table-derivative` | `∂R/∂T` applied and transposed, differenced-column tests | — |
-| `manta/linearised-solve` | the linearisation solver, `solveLinearised`, the whole-bordered-Jacobian test | `session` (the snapshot) |
+| `manta/session` | `Run::resolve`, `EquilibriumSnapshot`, transactional in memory; the smoothness measurement (§4.6) | — |
+| `manta/table-derivative` | `∂R/∂T` applied and transposed, differenced-column tests; refused on the cut rule (§4.2) | — |
+| `manta/linearised-solve` | the session's half of §4.3: its linearisation solver, `Run::linearise(snapshot)`, batched directions, the composed acceptance (the solver's half is on `main`) | `session` (the snapshot), `table-derivative` (`∂R/∂T`) |
 | `manta/shape-derivative` | frozen extraction, `E'`, `E'^T`, `I'`, axis limits | `session` |
 | `manta/content-solve` | the content-driven equilibrium: `N_s`, `ω`, `I` knots as border unknowns, content rows, the fixed-point reference | `table-derivative`, `shape-derivative` |
 | `manta/plugin-abi` | MEQ built C++23 with MaNTA's `-march` and `EIGEN_USE_BLAS`, so a C++ plugin can share MaNTA's process | — |
@@ -520,7 +635,16 @@ the integration error, with the equilibrium-solve counts of brief §4.5.
   measured (§4.4).
 * **Coil currents or any equilibrium parameter as an adjoint parameter**:
   MaNTA has no `dR/dparameter` hook at any tier.
-* **A mirror slot list**: waits for PY-5's open-surface geometry.
+* **A mirror slot list.** PY-5 built the geometry a mirror's transport reads
+  (`PYTHON-PLAN.md` PY-5): per open line `V′`, `L_∥`, `B` at the midplane and
+  the throats, the mirror ratios and `dR/dV`, on `ψ_N ∈ [α, 1 − α]`, served by
+  `Run::mirrorSurfacesAt()` and `eq.surfaces()`, and the loose loop reads it.
+  A slot list here needs, beyond it: a MaNTA mirror case to fix the slots
+  against, as D4 does for a tokamak; the session's `Geometry` serving
+  `mirrorSurfacesAt()` on a box run; and, for tier 1, the open-line
+  extraction's shape derivative — §4.5 differentiates the closed surfaces
+  only — beside the band edge's extension map, which PY-5's plan makes
+  linear.
 * **The anisotropic operator** (`(1−Δ)/R`, ANISOTROPY-PLAN): `Δ` reads `B`, so
   the response would have to differentiate it; first versions refuse an
   anisotropic source in a session.

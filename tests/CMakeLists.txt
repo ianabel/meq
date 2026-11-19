@@ -174,6 +174,10 @@ set(MEQ_CONVERGENCE_TESTS
 	RotatingSolovievConvergence
 	RotatingSourceConvergence
 	RotatingNewtonConvergence
+	# MANTA-EQUILIBRIUM-PLAN.md section 4.2: dR/dT, the residual's derivative
+	# in the source's table entries, applied and transposed, every column
+	# against a difference of the assembled residual.
+	TableDerivative
 	# The discrete tangent d psi_h/d lambda against the closed-form d psi/d lambda,
 	# at psi's rates, in L2 and L-infinity.
 	TangentConvergence
