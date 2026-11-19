@@ -46,9 +46,19 @@ The contract that matters most for this plan (brief §3.2):
   latest**: MaNTA keeps the Jacobian build's `Equilibrium` while residuals solve
   newer ones. A snapshot that is a handle onto one live solver returns the wrong
   answer silently.
-* **`G` must be smooth** at relative perturbations of `1e-8` (MaNTA's
-  differenced defaults step there) and **deterministic** given the input and the
-  warm start; a reused MaNTA solver is pinned bit-for-bit to a fresh one.
+* **`G` must be smooth at the step MaNTA differences it at** and
+  **deterministic** given the input and the warm start; a reused MaNTA solver
+  is pinned bit-for-bit to a fresh one. **Smooth is a contract per format.** A
+  difference at step `h` is good to a tolerance `t` of the derivative where
+  the map's noise stays below `h |G′| t`. The noise is the solve's round-off
+  carried to `G`: within `C κ ε |G|`, `ε` the format's unit round-off and `κ`
+  the measured amplification from the solve's trace to `G` (§4.6). MaNTA's
+  differenced defaults step at a relative `1e-8`, which needs double. In a
+  format with unit round-off `ε` the step that balances truncation against
+  that noise is about `√(κε)` — near `1e-3` in single — and the Jacobian it
+  gives is correspondingly cruder. **The analytic response,
+  `applyResponse` and `applyResponseTranspose` (tier 1, §3), has no step and
+  holds in either format**; it is the route being built.
 * MaNTA's defaults already difference `Solve` for both the response and its
   assembled transpose. **Tier 1 runs with no MEQ derivatives at all** once tier 0
   is smooth; MEQ's own response is the speed-up: on MaNTA's native model it cuts
@@ -616,8 +626,10 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
 * **D4. The slot list.** Needs a tokamak transport case on MaNTA's side;
   proposed start: `V'`, `⟨|∇ρ|²⟩`, `⟨|∇ρ|⟩`, `⟨R⁻²⟩`, `⟨|∇ψ|²/R²⟩`, `q`.
   SI, as MEQ is; units go to MaNTA's output strings.
-* **D5. Precision and device.** Double and host only: MaNTA is double, and
-  bit-determinism is a host promise (device parity is to printed digits).
+* **D5. Precision and device.** Double and host: MaNTA is double, and
+  bit-determinism is a host promise (device parity is to printed digits). The
+  smoothness a differenced tier needs is not a reason for double; it is
+  stated per format (§1).
 * **D6. MaNTA's label and RoPP's `∂_t|_ψ`.** RoPP's equations are at fixed `ψ`;
   MaNTA's grid is fixed in `ρ`. On a fixed boundary with `ψ_ax` held (D1) the
   map `ψ ↔ ρ` is constant in time and the frame terms vanish; in general they
