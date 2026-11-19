@@ -16389,11 +16389,11 @@ a `.nc` each way; the resolve pays one solver construction, the solve, and
 nothing else. Mutation: leaving the solver out of `SolvedState`'s swap makes
 the failed-resolve case fail on `psi`, `B_R`, `B_Z` and the densities.
 
-`aChangedTableResolvesWarmToTheColdSolve` bounds the gap and `ψ_ax` at 1e-6,
-MEQ's accuracy, in every build, so it is red in single on the state: `q_h`,
-the gradient recovered from the trace, is 19 times the trace's gap there and
-13 times it in double, so it reads the trace's few-ε floor amplified as double
-reads its own. The single row is `manta/shape-derivative`'s single build,
+`aChangedTableResolvesWarmToTheColdSolve` bounds the gap and `ψ_ax` at 1e-7,
+MEQ's accuracy, in every build, so it is red in single on both, an accuracy
+defect open with the single-parity campaign: `q_h`, the gradient recovered
+from the trace, is 19 times the trace's gap there and 13 times it in double,
+so it reads the trace's few-ε floor amplified as double reads its own. The single row is `manta/shape-derivative`'s single build,
 which carries this code (M-SX-3 there splits the state by block).
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./RunSession`; it
@@ -16448,28 +16448,45 @@ in the density, on the outermost surface — a place between 1e-5 and 1e-4
 of the base where `G` is not smooth.
 
 **The departures** — `G` at `h = j·1e-4`, `j = −10 … 10`, each second
-difference's largest departure from their median, relative to the value:
+difference's largest departure from their least-squares line in `j`, which
+takes the smooth `h³ G‴ j` away, relative to the value:
 
-| | box | TCV |
-|---|---|---|
-| `Omega` | 1.21e-8, `⟨|∇ρ|²⟩`@0.975, `h = 0` | 3.27e-11, `⟨|∇ψ|²/R²⟩`@0.224, `h = −4e-4` |
-| density | 6.42e-9, `⟨|∇ρ|²⟩`@0.975, `h = +1e-4` | 1.10e-10, `⟨|∇ρ|²⟩`@0.975, `h = +9e-4` |
+| | box, double | TCV, double | box, single | TCV, single |
+|---|---|---|---|---|
+| `Omega` | **1.11e-8**, `⟨|∇ρ|²⟩`@0.975, `h = 0` | **2.60e-11**, `⟨|∇ψ|²/R²⟩`@0.224, `h = −4e-4` | 4.37e-5 | 7.25e-5 |
+| density | **5.93e-9**, `⟨|∇ρ|²⟩`@0.975, `h = +1e-4` | **3.24e-11**, `⟨|∇ρ|²⟩`@0.615, `h = +6e-4` | 5.03e-5 | **5.96e-3**, `⟨|∇ρ|²⟩`@0.224 |
 
-Smooth, the second differences are `h² G″` and differ along the scan by
-`h² G‴ Δh`, about 2e-11 of the value for a `G‴/G` of order one, plus the
-noise. The box's two are on its outermost surface, where the central
-differences above do not settle; TCV's are within a decade of the smooth
-size. At the shipped tolerance the box's read the same and TCV's are 2.0e-10
-and 1.1e-10, at the scale of that tolerance's noise. On `manta/session`
-`SessionSmoothness` is this sweep and asserts the noise at the round-off
-tolerance below 1e-12 (met) and the departures below 1e-11 (not met: four
-failures). On `manta/shape-derivative` the sweep is `SessionJumps`', built
-and not registered, and `SessionSmoothness` is the crossing test of M-367.
+Single's noise (two warm starts) is 2.1e-5 on the box and zero on TCV.
 
-**Reproduce.** On `manta/session`, `cd builds/<tree>/tests &&
-MKL_NUM_THREADS=1 ./SessionSmoothness` (the round-off tolerance, ~4 min); the
-shipped-tolerance column is the same binary with its two cases' tolerance list
-set to `{ 1.0e-10 }`.
+**The contract, per format** (`tests/convergence/SessionContract.hpp`): the
+noise below `C κ ε` of the value and a departure below `C′` times that, `ε` the
+format's unit round-off, `C = 32`, `κ = 30` for the geometry (its noise over
+the trace's, 8.9 in double and 29 in single, M-SX-3 on `manta/shape-derivative`)
+and `C′ = 4`: 1.1e-13 and 4.3e-13 in double, 5.7e-5 and 2.3e-4 in single.
+**Double**: the noise passes in all four (≤ 1.8e-14) and every departure fails,
+the box's at 2.6e4 times its bound and TCV's at 60 to 75 times it, and
+TCV's at 2e3 times its own noise — neither the smooth part, which the line
+removes, nor the noise. **Single**: the box's noise
+and departures pass, its `1.1e-8` being 2000 times below single's noise and
+so beyond any format-relative bound there; TCV's density scan fails at 6e-3,
+because in single a warm resolve of a step up to 1e-4 takes no Newton step at
+all, so `G` is a staircase.
+
+**Mutation**, by a temporary hook in the extraction that scales each
+surface's `⟨|∇ψ|²⟩` by `1 + δ s`, `s ∈ [0, 1)` a hash of the surface's node
+elements, so it jumps where a node changes element: `δ = 1e-6` gives
+departures of 4.8e-7 to 9.6e-7 in double, every case red; `δ = 1e-2`,
+4.7e-3 to 1.1e-2 in single, every case red. The noise is unchanged by it.
+
+On `manta/session` `SessionSmoothness` is this sweep. On `manta/shape-derivative`
+the sweep is `SessionJumps`', built and not registered, and
+`SessionSmoothness` is the crossing test of M-367, under the same contract
+(M-SX-3).
+
+**Reproduce.** On `manta/session`, `cd builds/<tree>/tests && MKL_NUM_THREADS=1
+OMP_NUM_THREADS=2 ./SessionSmoothness` (the round-off tolerance, ~4 min), in `builds/double` and
+`builds/single`; the shipped-tolerance noise column is the same binary with
+its two cases' tolerance list set to `{ 1.0e-10 }`.
 
 ### M-SESSION-5
 
