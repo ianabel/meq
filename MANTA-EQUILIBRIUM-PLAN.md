@@ -176,7 +176,7 @@ Each factor is one piece of work:
 | content rows, knot columns | MEQ's `V'⟨n_s⟩`, `V'Jω`, `V'⟨R⁻²⟩I` against MaNTA's, with `N_s`, `ω`, `I` knots as border unknowns | **no**; the q-driven solve does `I` by an outer loop, the midplane gauge has knot columns | `manta/content-solve` (§4.8) |
 | `∂R/∂T` | the residual's derivative in the table entries (values, slopes) — for `T_s`, and as the knot columns of §4.8 | **yes**, on `manta/table-derivative` (§4.2) | `manta/table-derivative` |
 | `J^{-1}` | the bordered solve, caller RHS, at a **retained** linearisation | pieces only | `manta/linearised-solve` |
-| `E'` | directional derivative of the extraction, decisions frozen | **no** | `manta/shape-derivative` |
+| `E'` | directional derivative of the extraction — of one continuous in the state (§4.5) | **no** | `manta/shape-derivative` |
 | `I'` | interpolation in the label, linear given the family | trivial | `manta/shape-derivative` |
 | `J^{-T}` | the transposed bordered solve | **no**, and not in MFEM | §4.4 |
 
@@ -195,27 +195,58 @@ bordered solve already carries them; the response just keeps them.
 
 ## 4. Design, piece by piece
 
-### 4.1 `manta/session` — one live run, re-solved in memory (tier 0's cost)
+### 4.1 `manta/session` — one live run, re-solved in memory (tier 0's cost) — built
 
-A **fourth phase of `meq::Run`**, not a binding over the solver (the PYTHON-PLAN
-rule: a front end, not a second driver): `resolve(profiles, warm)` on a Solved
-run replaces the source's tables through the same refusals `makeSource` applies,
-warm-starts from a **snapshot** (below), solves, and on failure restores the
-snapshot it started from — transactional in memory, as PY-3 is through a file.
-Mesh, spaces, forms, ψ_c and the solver object survive. Adaptivity, the retry
-rung and the Picard ladder rebuild the solver; a session refuses `[adaptivity]`
-(as PY-3 does) and accepts a rebuilt solver on a fallback rung.
+**As built**: `int Run::resolve( ProfileTables, shared_ptr<EquilibriumSnapshot
+const> warm = nullptr )` and `shared_ptr<EquilibriumSnapshot const>
+Run::snapshot()`, a fourth phase of `meq::Run` and not a binding over the
+solver (the PYTHON-PLAN rule: a front end, not a second driver). The tables
+replace the slots they name through `buildSources()` — the factories and
+refusals `configure()` uses, factored out so the two cannot drift — and the run
+solves again through the whole solve phase (ladder, retry rung, support
+sweeps), warm from `warm` or from its own state: the `.nc` restart's fields,
+seeded in `makeSolverBody` ahead of every other start. Mesh, spaces, `ψ_c`
+(adopted from the last solver) and the configuration survive.
 
-**The snapshot** (`meq::EquilibriumSnapshot`, a value): the ψ/q/ψ̂ BlockVector,
-the border values, the axis (point and element), the boundary-flux point, the
-exterior coefficients, the extracted family, and the frozen extraction
-decisions of §4.5. ~1–2 MB at 46,000 trace DOFs. It is what MaNTA's opaque
-`Equilibrium` holds, and what `warm` hands back.
+**The answer is a function of `( tables, warm )` and of nothing the run
+holds** — MaNTA's determinism contract (a reused model pinned bit-for-bit to a
+fresh one) — **and as much as that allows persists.** Measured (M-SESSION-5):
+a solver's construction costs nothing; what a fresh one pays is `buildForms()`
+and the trace analysis, 10–20% of a solve. What a solve leaves for the next —
+the located axis (which seeds the next axis search and moves the answer by
+4.7e-14 when kept), the plasma fill's seed and mask, the current scale, the
+X-point — is history, and is reset (`resetSolveHistory()`). So from the second
+resolve on the first solver is the **spare**, the previous state's solver,
+re-bound to the new sources by `replaceSource()`, reset, re-seeded, with
+PARDISO's analysis kept: a fresh solver to the bit (`SolverReuse`,
+`RunSession`). Two solvers, because the current one is what a failed resolve
+is restored to. **Not persisted, as choices for the user**: UMFPACK's analysis
+(its symbolic step reads the values, so keeping it would tie an answer to an
+earlier Jacobian), and a run with an X-point unknown (no reseed for it yet).
+A 0.1% `Omega` step on `rotating-normalised` resolves in 0.25–0.30 s against
+PY-3's 0.44–0.48 s (→ M-SESSION-3). **Transactional** by swapping
+every member the solve phase assigns aside (`SolvedState`) and back on failure.
+Refused with the run untouched: `[adaptivity]`, a box support (`R_midplane`
+tables are iterated across solves), `[inverse]` (shared coil set), a Device
+(D5).
 
-Acceptance: a `resolve` of unchanged tables is the answer in zero Newton steps
-and the same bits; a `resolve` matches a fresh run on the same tables to the
-convergence tolerance; a failed `resolve` leaves `dataset()` byte-identical;
-cost per warm small-change `resolve` measured against PY-3's.
+**The snapshot** (`meq::EquilibriumSnapshot`, MFEM-free, a value): session
+id and sequence, the tables it was solved at, `( q, ψ, ψ̂ )`, the exterior
+coefficients, `ψ_ax`, `ψ_bnd` and whether it is an unknown, the located axis,
+the X-point, the `I_p` scale, the free currents, the q-driven loop's `g²`
+at its knots, the Newton count, and the family at `[output]`'s options
+(`snapshot()` extracts it once per state). It carries no extraction
+decisions, and none is carried from one snapshot to the next: the geometry is a
+function of the tables alone (§4.5). §4.3 needs from it the state, the border
+values and the tables, all of which are there.
+
+**Acceptance, met** (`RunSession`, M-SESSION-3): an unchanged resolve is the
+answer in zero Newton steps and the same bits; a changed table resolves warm to
+the cold solve of the same tables, 1.5e-14 of the state apart in 4 steps
+against 6; a resolve is the file restart of the same tables **to the bit**; a
+failed resolve leaves the restart file byte for byte as it was (mutation:
+dropping the solver from `SolvedState` is caught); the same tables from the
+same warm start give the same bits whatever the run held between.
 
 ### 4.2 `manta/table-derivative` — `∂R/∂T`
 
@@ -388,28 +419,119 @@ swapped in `DarcyHybridization` — an upstream request to MFEM HDG dev — plus
 the transposed border corner. Only gradients through transients need it.
 Requested when tier 1's forward response is measured, not before.
 
-### 4.5 `manta/shape-derivative` — `E'`, with the decisions frozen
+### 4.5 `manta/shape-derivative` — an extraction continuous in the state, then `E'`
 
-**Differentiate the algorithm that ships, not the continuum formula.** The
-node positions come from roots of ψ* while `|∇ψ|` comes from `q*`, so the
-continuum shape derivative is not the derivative of what MEQ computes. The
-discrete one is local:
+**What makes `G` jump is measured** (→ M-364, `SessionJumps` and
+`SessionSmoothness`'s decision report): **a flux-surface node crossing an
+element face.** The extraction roots `ψ*` along fixed rays from the axis and
+weights each node by `1/(R|q*|)`; both fields are element-wise polynomials, so
+when a node's root slides across a face it lands on the neighbour's polynomial,
+and its position (by the `ψ*` jump over `|∇ψ|`) and its weight (by the `q*`
+jump) change discontinuously. Every jump above the noise in the scans coincides
+with a node of that surface changing element at that step, or is the echo of
+one at the next; in no scan did the axis element, a band face or a
+band mask change, and the ray Newton's stopping test, which changes iteration
+counts at dozens of nodes, makes no jump above the noise. Per crossing the
+jump falls with the mesh — about `h^{3.4}` at `k = 2`, the `q*` jump — while
+crossings come faster as `1/h`.
 
-* ray root: `δρ_j = (δc − δψ*(x_j) − ∇ψ*·δx_ax) / (R q*·u_j)`;
-* weights `w_j = 2π R_j s_j Δθ / (R_j |q*_j|)` through `δx_j`, `δq*(x_j)`,
-  `∇q*(x_j)·δx_j` and the arc element;
-* axis: `δx_ax = −(∇q_h)^{-1} δq_h(x_ax)`; `δc` from the border (§3);
-* `δψ*`, `δq*` from `δx` through the post-processing (`Reconstruct`), which is
-  linear in the HDG state.
+**THE FIX IS SELF-CONSISTENT, NOT FROZEN.** Nothing about one equilibrium's
+extraction is carried to the next: the geometry is a function of the solved
+state, and so of the tables, whatever warm start reached it. Which
+continuous extraction was the user's choice (§5, D9: A). The candidates, as
+they were costed against M-364:
 
-**Freezing** is the same work and is also what makes tier 0 smooth: record,
-per node, the element, the band/extension mask and its foot face, and per
-equilibrium the axis element and the boundary-flux point; evaluate the frozen
-element's polynomial (extended past its face where the node sits in a jump).
-A `Solve` warm from a snapshot reuses that snapshot's decisions where they
-still bracket the root and re-decides only where they do not — deterministic
-given input and warm start, which is MaNTA's contract. The ray Newton runs to
-round-off rather than to a tolerance, so its stopping test is not in `G`.
+| | `G` | band, axis, `ψ_bnd` | accuracy | cost to run | cost to build | `E'` |
+|---|---|---|---|---|---|---|
+| **A. A continuous reconstruction**: `ψ*` and `q*` averaged into `H¹` (nodal averaging, MFEM's `ProjectDiscCoefficient`, or a mass-matrix projection), and the existing rays run on it | **continuous**; a kink where a node crosses a face (`∇ψ̃` jumps), so a straddled difference is off by the kink, bounded and ~`1/N_θ` of the gradient jump | the band's nearest-face choice still switches between faces, so the extension must be blended across neighbouring faces; the axis as the root of the continuous `q̃` | the averaging moves a value by at most the face jumps, which are the fields' own orders (`k+2`, `k+1`); every extraction output moves at the discretisation level | one projection per state, linear and `O(dofs)`; extraction unchanged | small: two `H¹` fields after `postProcess()` and `ContourTracer( ψ̃, q̃ )`, which exists; the band blend is the larger part | the old ray-root formula on `ψ̃`, `q̃`, composed with the averaging (linear) and `Reconstruct` |
+| **B. The trace `ψ̂`** | **still jumps**: `ψ̂` is per face and broken at vertices, so a level-set point jumps as it passes one; and there is no single-valued flux on the skeleton but the normal `q̂·n`, so the weight comes from `q_h` again | — | the curve between face points is interpolated, losing order | — | — | — **Not a fix; recorded so it is not re-proposed** |
+| **C. Per-element level-set integrals** (the coarea formula on the broken field): `V′ = Σ_e ∫_{ψ*_e = c, x∈e} 2πR dl/|∇ψ*_e|`, every element's own arc, no choice at all — `V′(c)` is then `d/dc` of the volume `∫_{ψ*>c} 2πR dA`, which is continuous in the state | **continuous**; a kink only where an arc's end passes a mesh vertex | the band integrated per nearest-face region, whose boundaries are fixed geometry, keeps it continuous but needs arcs clipped at those boundaries; the axis potential as `max ψ*`, which is continuous | `k+1` from the weight, as now; Gauss on each smooth arc piece is not floored by the DG jump the periodic trapezoid meets (IN-1's 1.2e-9) | arcs in the ~`perimeter/h` crossed elements, comparable to the rays | the largest: a new extraction (edge roots, arc parametrisation, several arcs or a tangency in one element, band regions) on triangles, where MFEM's cut rules do not go (`CLAUDE_DECLINED.md`, *Cut quadrature*); `R(θ)`, `z(θ)` for the file still from rays | per-element: interior terms plus face-end terms; its transpose a scatter |
+| **D. Accept it as discretisation error** | **jumps**, by a per-crossing amount converging at about `h^{3.4}` (`k = 2`) | unchanged | unchanged | a straddled column's median error at 1e-4 needs about five more uniform levels on TCV at `k = 2` (×700 elements) or two to three at `k = 3` (×20–60), while the straddle rate doubles each level and the worst crossing is 10–60× the median | none | — |
+| **E. A smooth partition of unity across faces**: each point's value a blend of the neighbouring elements' polynomials (extended) with weights smooth in the distance to their faces | **smooth**, no kinks | as A, the band blended the same way; axis as the root of the blended `q` | the blend differs from either side by the jump; its gradient carries jump/width | 2–6 element evaluations near a face or vertex | moderate; only worth it if a kink matters, which a bounded difference error says it does not | the blend's derivative, linear |
+
+**Two measures, and they are different.** MEQ owes `G` to about 1e-6, no
+better. Every jump measured is at or below that on a mesh good to 1e-6 — the
+box's 1.3e-5 is on a 768-element `k = 2` mesh that is not, and TCV's are
+1e-8 and below — so as an *accuracy* the jumps are already paid for. They
+matter only because MaNTA's difference divides them by its 1.5e-8 step. So
+each candidate is read twice:
+
+| | `G`'s accuracy against 1e-6 | what a 1.5e-8 difference amplifies |
+|---|---|---|
+| now | at the field's `k+1`; the jumps sit inside it | jumps: a straddled column off by 0.07–160× its derivative (median, M-364), worst 4–6000× |
+| A | unchanged in order; values move by at most the face jumps (≤ 5e-8 on TCV), inside 1e-6 | kinks only: the straddled column off by the kink in `G'`, estimated at the `q*` jump (1e-4 relative, M-308b) over `N_θ = 128`, ~1e-6 of the derivative — **an estimate, not measured** |
+| B | worse (interpolated between face points) | jumps at vertex passages; not a fix |
+| C | `k+1`, as now | kinks at vertex passages, of the same estimated size as A's |
+| D | unchanged | jumps, falling `h^{3.4}`; on TCV at `k = 3` still a median 0.07 and a worst 3.8 of the derivative |
+| E | the blend moves values by the jump and gradients by jump/width, both inside 1e-6 | nothing: `G` smooth |
+
+A crossing's straddle rate per MaNTA column, at its 1.5e-8 step, all 24
+surfaces read and `Omega` moved, is 4e-4 to 1.3e-3 per column on these meshes:
+at that rate, of 512 read columns (§4.4), a third to a half of all Jacobian
+builds would carry one column wrong by O(0.1)–O(1000). The same mechanism is M-308b's step in the q-driven map; a
+continuous extraction removes that too.
+
+**Candidate A holds up** (→ M-365, measured on a prototype at
+`aa5adcb`). The user asked that the continuous field use the trace `ψ̂` as
+well as `ψ*` and `q*`; what is built:
+
+* **`ψ̃` ∈ H¹ of degree `k+2`, the moment interpolant.** Vertex values are the
+  mean of `ψ*` over the elements there. On each interior edge the `P_k` moments
+  equal `ψ̂`'s — exactly the `k+1` edge dofs a degree-`k+2` edge has beside its
+  two vertices, which is why the degree is one above `ψ*`'s: `ψ̃`'s trace then
+  projects onto `ψ̂`, the HDG solve's single-valued face unknown, and on no
+  lower degree can every interior edge carry all of `ψ̂`. On boundary edges
+  `ψ*`'s own trace (one side, so no choice; on `Γ_h` the trace unknown is a
+  pinned zero, not `ψ̂`). In each cell `ψ*`'s `P_{k−1}` moments, which is the
+  interior dofs' count. Unisolvent, reproduces `P_{k+2}`, and continuous by
+  construction; every choice is a mean or a moment, none a side.
+* **`q̃` ∈ [H¹]² of `q*`'s degree `k+1`**, the same interpolant: vertex means,
+  edge `P_{k−1}` moments of the two sides' mean trace, cell `P_{k−2}` moments.
+  The weight needs a continuous flux as much as the root needs a continuous
+  potential; `∇ψ̃` is not one (its normal component jumps).
+
+Measured on M-364's cases: a 1.5e-8 central difference straddling a
+bisected crossing is off by 2e-6 to 2.5e-5 of the derivative, the noise floor
+there, where the shipped extraction is off by 7e-3 to 690; `G` by A and by the
+shipped extraction differ by less than either differs from a finer mesh, and
+A's error against that mesh matches the shipped one's within 1.4×. **So A's
+kink is below what a 1.5e-8 difference can see, and E's smoothness buys
+nothing measurable**: A over E. `ψ̂` against the control that takes the edges
+from `ψ*`'s mean trace: the same `G` to the digits that matter.
+
+**The production form, built** (→ M-367):
+
+1. `src/meq/ContinuousField.{hpp,cpp}`: the moment interpolant and the two
+   fields. `GradShafranovSolver::continuousPotential()` and
+   `continuousFlux()` build them on first use after `postProcess()` and hold
+   them until the next solve or post-processing. Vertices, then edges, then
+   cells, each dof written by one entity and the vertex means summed in
+   element order, so the threaded build is the serial one bit for bit.
+2. `Potential::Continuous` is `ContourTracer`'s default and the only pair a
+   run extracts with — `_surfaces.nc`, the q-driven loop (M-308b's step is a
+   face crossing, which no longer moves its map) and the session.
+   `PostProcessed` and `Raw` stay as the controls `FluxSurfaceConvergence`
+   pairs.
+3. **The axis and level stay the solve's located axis.** `q̃`'s root, with
+   `ψ̃` there, moves the labels by the axis's own error and buys no
+   smoothness on the measured cases (M-366): no axis element changes
+   along any scan.
+4. The band's nearest-face choice is left unblended; `SessionJumps` is the
+   by-hand study that would catch it switching.
+5. The regression values that moved are re-measured in M-367.
+   `SessionSmoothness` is green: across the bisected crossing `G` moves by
+   2.4e-14 where it moved 4.65e-7.
+6. `Run::familyFrom()` is gone.
+7. `E'` follows: `δψ̃` is the same interpolant of `δψ*` (`Reconstruct`,
+   linear) and `δψ̂` (part of the state), so the ray-root formula applies with
+   `ψ̃`, `q̃` and their exact gradients.
+
+**Differentiate the algorithm that ships, not the continuum formula** — that
+stands, whichever row is chosen. The node positions come from roots of the
+potential while `|∇ψ|` comes from the flux, so the continuum shape derivative is
+not the derivative of what MEQ computes; `E'` is the discrete one, built after
+the choice, and the ray Newton (or the arc root) runs to round-off so that its
+stopping test is not in `G`.
 
 **The ends.** Axis limits from the axis Hessian (`axisShapeFromHessian`):
 `V' → 4π² R_ax / √det H`, `⟨R⁻²⟩ → R_ax⁻²`, `⟨|∇ψ|⟩ ~ √Ψ_N → 0`,
@@ -418,19 +540,64 @@ round-off rather than to a tolerance, so its stopping test is not in `G`.
 refusal past `outerCut`; a coupled case sets MaNTA's `UpperBoundary` inside it
 (§5, D1).
 
-Acceptance: `E'` against a central difference of a **frozen** extraction to
-the difference's truncation; `E'^T` by the dot-product test; frozen against
-free extraction identical where no decision changes; the smoothness test
-(§4.6) passing on the diverted and limited examples.
+Acceptance: `SessionSmoothness` green — no jump above the noise — on the
+continuous extraction, with no decision carried between states; `E'` against a
+central difference of the same extraction to the difference's truncation, with
+the step kept off a kink; `E'^T` by the dot-product test; each mutation-tested.
 
 ### 4.6 The smoothness measurement — first, before any derivative
 
 Before building `∂R/∂T`, `J^{-1}` and `E'`, measure `G` as it is: perturb a
 table entry at relative steps `10^{-4} … 10^{-10}`, difference the geometry, and
 plot the error of the difference against the step. A smooth `G` gives the
-`h` / `h²` and round-off V; a piecewise one plateaus. That decides how much of
-§4.5's freezing tier 0 needs, and it is the test every later branch keeps. It
-belongs on `manta/session`, as a convergence test over the session.
+`h` / `h²` and round-off V; a piecewise one plateaus. That decides whether
+tier 0 needs a different extraction (§4.5), and it is the test every later
+branch keeps. It belongs on `manta/session`, as a convergence test over the
+session.
+
+**Measured on `manta/session`** (`SessionSmoothness`, → M-SESSION-4): `Omega`
+scaled, and one density knot moved, by `±h` through `resolve()` warm from one
+snapshot, on `rotating-normalised` (768 elements) and on `fixed-d-tcv`'s MXH
+boundary with the same rotating source (3993 elements, curved, the band);
+`V′_ρ`, `⟨|∇ρ|²⟩`, `⟨R⁻²⟩`, `⟨|∇ψ|²/R²⟩` on the innermost, middle and
+outermost surfaces, and `ψ_ax`. Three findings, each deciding something:
+
+1. **A session must converge to round-off, not to a tolerance.** At the
+   shipped `NewtonRelativeTolerance = 1e-10` the same tables from two warm
+   starts differ by up to 4.1e-11 (the box) — at MaNTA's 1e-8 step, 4e-3 of
+   noise — and a perturbation below ~1e-9 takes no Newton step at all, so `G`
+   is flat there and its difference is exactly zero. Below ten eps the solve
+   stops at its round-off floor (M-306): the noise falls to ≤ 1.8e-14 and the
+   difference at `h = 1e-8` is good to 4e-6 to 2.4e-5 of the derivative. The
+   adapter's `setTolerances` should ask for that, whatever MaNTA passes.
+2. **Away from the box's outermost surface `G` is smooth**: the central
+   difference settles by `h = 1e-5` to 5e-8 – 2.4e-7 and then grows as `ε/h`
+   with `ε ≈ 1e-13`.
+3. **`G` does not jump where a node crosses a face, and on the box's
+   outermost surface it is still not smooth.** On the shipped `ψ*` and `q*`
+   each jump was a ray node crossing an element face onto the neighbour's
+   polynomial (M-364); the extraction roots the continuous `ψ̃` instead
+   (§4.5, M-365), and `SessionSmoothness` here asserts `G` continuous across a
+   crossing it finds and bisects — green (M-367). **Trimmed to the box**,
+   because what it needs is a crossing it is sure to see: a scan that happens
+   to straddle none passes whatever the extraction does. It steps `Omega`
+   until a node changes element (the per-node elements the family records),
+   bisects to a 1e-9 interval and asserts `G` continuous across it, beside the
+   noise floor from two warm starts — 15–30 s. The long sweep, on the box and
+   on TCV's band and curved boundary, is `SessionJumps`' here and
+   `SessionSmoothness`' on `manta/session` (M-SESSION-4): on the continuous
+   extraction `⟨|∇ρ|²⟩`@0.975 still departs from a smooth function by 1.2e-8
+   (`Omega`) and 6.4e-9 (the density) of its value between tables 1e-4 apart,
+   and `V′_ρ`@0.975's central difference moves 7.4e-4 between `h = 1e-5` and
+   `1e-4` and settles below — a place between 1e-5 and 1e-4 of the base where
+   `G` is not smooth though it is continuous. On TCV the departures are 3.3e-11
+   and 1.1e-10, within a decade of a smooth `G`'s. What makes the box's is
+   open; a step that straddles it is wrong by the departure over the step.
+   **Nothing is frozen to remove it** (decided 2026-11-07: everything is
+   solved self-consistently).
+   Fixed boundary has no support change and no X-point; the boundary-flux
+   point is not measured here (tables feed only `RotatingSource`, and no
+   free-boundary rotating case ships).
 
 ### 4.7 `manta/adapter` — the `EquilibriumModel`
 
@@ -527,6 +694,15 @@ faces — the knot layout MaNTA found necessary for the theta pinch (brief §7.4
 with one slope condition per cell to close a C¹ table. **The knot count and its
 closure are to be measured, not assumed** (first experiment on this branch).
 
+**The `q` rows and the held `ψ_ax` (D1).** With `ψ_ax` held, the axis row is
+one condition more than the `I` knots can carry beside a `q` row per face.
+Decided 2026-11-07: `q`'s overall scale `s` floats (`q = s q_target`) and the
+axis row closes it. Measured on the fitted q-driven map, that square system is
+as near-singular as the free problem (M-353), where the axis row in place of
+one `q` condition is well conditioned; D1 has the numbers and the question is
+back with the user. Whichever closes it, measure the bordered Jacobian's
+conditioning here before building on it.
+
 **What it needs.** The knot columns are `∂R/∂(knot)` for `N_s`, `ω` and `I`
 inside `RotatingSource` — `manta/table-derivative`'s work, with `ω` entering the
 exponent and `φ₀` through quasineutrality. The rows' derivative in `ψ` and the
@@ -559,11 +735,60 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
   boundary, and MaNTA's frame terms vanish by construction (D6). A floating
   scale `α` beside a held `ψ_ax` would make the bordered Jacobian singular or
   nearly so, and imply `⟨E·B⟩ ∝ α̇/α`, outside RoPP's ordering — so there is
-  none. **First check on `manta/session`**: the torus is not the cylinder, and
-  MEQ's q-driven solve fits all of `g²` including its edge value and converges
-  today — measure whether its outer Jacobian is near-singular along this
-  continuum and what pins it (`ToroidalFieldGuess`, the polynomial degree). Free boundary, where `ψ_bnd` moves too,
-  comes after.
+  none. Free boundary, where `ψ_bnd` moves too, comes after.
+
+  **The torus check (→ M-353).** The continuum
+  is there in the torus too — it is VMEC's statement that `p(s)`, `ι(s)` and
+  the boundary need `PHIEDGE` beside them, and with `q(Ψ_N)` fixed
+  `Φ_edge = 2π (ψ_ax − ψ_bnd) ∫q dΨ_N`, so the free scalar is `ψ_ax` — and
+  **MEQ's q-driven solve today, `ψ_ax` free, is pinned on it only by the
+  truncation of `g²` to a polynomial.** Measured on `SafetyFactorSolver`'s
+  fixture (`SafetyFactorScale`):
+  * `ψ_ax` free, `G′ − I` at the answer has exactly one near-null direction,
+    and it is the scale: `δψ_ax/ψ_ax = 0.53 δc₀/c₀` (`c₀ = g²` at the edge), i.e. `g ∝ ψ_ax`;
+    `σ_min/σ_max` (in an orthonormal basis of the fit's space) 9.6e-5, 4.2e-5,
+    1.1e-6, ~1e-6 at degrees 2 to 5.
+  * Holding `ψ_ax` 10% off the reference, a q-driven fixed point exists to a
+    least-squares residual that falls with the degree of `g²` — 3.5e-3, 3.8e-3,
+    4.3e-4, 1.2e-4 at degrees 2 to 5 — and does **not** fall with the mesh
+    (1.85e-3, 1.83e-3, 1.85e-3 at 5% on `n = 12, 24, 48`). So neither the
+    torus nor the discretisation pins the scale; the representation does.
+  * `examples/q-driven.toml` converges, and to the same `ψ_ax` from
+    `ToroidalFieldGuess` 1.6, 2.2 and 3.0 at every degree, only because its
+    target was built from an exactly quadratic `g²`: the reference is then an
+    exact fixed point at every degree ≥ 2 (degrees 2 and 4 agree to 1.6e-5 in
+    `ψ_ax`). Posed on `fixed-d-tcv`'s boundary with a measured `q` (not
+    polynomial in `g²`), the loop **fails**: 145 map evaluations, the line
+    search stopped at 0.067, outer conditioning 3.4e-8.
+
+  **So holding `ψ_ax` is right, and it does what it is for**: held, the
+  smallest singular value of the (fit + axis row) system is 0.53 against 2.4e-3
+  free at degree 2 — 220× — and a floating `α` beside it is near-singular
+  (`σ_min/σ_max` 4e-4 to 1e-6). With `ψ_ax` held the system has one row more
+  than unknowns: the `q` rows alone are near-degenerate in exactly one
+  direction (`σ_min/σ_max` 1e-3 to 3e-5 at degrees 2 to 5, the cylinder's free
+  axis datum), and the axis row removes it.
+
+  **Decided 2026-11-07: with `ψ_ax` held, `q`'s overall scale floats as one
+  unknown — `q = s q_target`, its shape held — and the axis row closes it, so
+  the system is square** (the stance of `92c0056`, before `e53c118` fixed `q`
+  fully). **Measured, and it does not hold up** (M-353): `s` beside a held
+  `ψ_ax` is a continuum again — any `q` profile has a member at every `ψ_ax`,
+  so `s` is free exactly as `α` is. The square system's `σ_min` is 9.7e-3 at
+  degree 2 and 1.8e-4 at degree 4 (ratio 5.8e-4 and 6.9e-6), no better than
+  the free problem's 2.4e-3 and 1.2e-4, and its root moves `q` by −3% and
+  +16%. **What does make it square and well conditioned is the axis row in
+  place of one `q` condition**: in place of the fit's highest row, `σ_min` is
+  0.513 and 0.0226 — least squares' own, to three digits, 200× the free
+  problem — and in place of `y₀` it is exactly singular (`c₀` enters no solve).
+  **This contradicts the decision and goes back to the user** before §4.8
+  builds on either: the measured alternative is `q` imposed on all but one
+  condition (for knots on MaNTA's faces, the one at the axis limit, where the
+  cylinder's free datum `B_z(0)` sits), `q` fully fixed.
+
+  **The shipped q-driven driver does not hold `ψ_ax`** (decided 2026-11-07):
+  the pure q-solve, `ψ_ax` free, is to be fixed instead, by one more scalar
+  input; main's `TODO` names the candidates (`fix/q-driven-band`).
 * **D2. Route.** Python adapter first (§4.7); the C++ plugin kept possible by making MEQ's build ABI-compatible with MaNTA's (C++23, a concrete `-march`, `EIGEN_USE_BLAS`), investigated on `manta/plugin-abi`.
 * **D3. The input map — settled by RoPP.** MaNTA evolves the conserved `V'⟨n_s⟩`,
   `(3/2)V'⟨n_s⟩T_s` and `V'Jω` (§1.1), so MEQ takes `T_s` pointwise and the rest
@@ -602,6 +827,13 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
   is the coupling's default and nothing else's**: MEQ's own `PolynomialDegree`
   default, in `[discretisation]`, is unchanged, and so is every shipped
   example.
+* **D9. Which continuous extraction — decided: A, built.** `G` jumped where a
+  surface node crossed an element face (M-364). The user chose A — a
+  continuous `H¹` reconstruction from `ψ*`, `ψ̂` and `q*` under the existing
+  rays — and it is the only extraction (`_surfaces.nc`, the q-driven loop, the
+  session): it removes the jump to the noise and keeps `G`'s accuracy
+  (M-365, M-367), so E is not needed. The axis stays the solve's
+  (M-366). `E'` follows (§4.5).
 
 ## 6. The branches
 
@@ -614,7 +846,7 @@ rebases). `manta/design` holds this plan and is where the pieces meet.
 | `manta/session` | `Run::resolve`, `EquilibriumSnapshot`, transactional in memory; the smoothness measurement (§4.6) | — |
 | `manta/table-derivative` | `∂R/∂T` applied and transposed, differenced-column tests; refused on the cut rule (§4.2) | — |
 | `manta/linearised-solve` | the session's half of §4.3: its linearisation solver, `Run::linearise(snapshot)`, batched directions, the composed acceptance (the solver's half is on `main`) | `session` (the snapshot), `table-derivative` (`∂R/∂T`) |
-| `manta/shape-derivative` | frozen extraction, `E'`, `E'^T`, `I'`, axis limits | `session` |
+| `manta/shape-derivative` | `E'`, `E'^T`, `I'`, axis limits on the continuous extraction (§4.5; what makes `G` jump, M-364, and the continuous `ψ̃` and `q̃`, M-365 to M-367, are on `main`) | `session` |
 | `manta/content-solve` | the content-driven equilibrium: `N_s`, `ω`, `I` knots as border unknowns, content rows, the fixed-point reference | `table-derivative`, `shape-derivative` |
 | `manta/plugin-abi` | MEQ built C++23 with MaNTA's `-march` and `EIGEN_USE_BLAS`, so a C++ plugin can share MaNTA's process | — |
 | `manta/adapter` | `meq.Session` binding, the Python `EquilibriumModel`, `Π`, the coupled acceptance runs | all |

@@ -367,8 +367,9 @@ that on every evaluation.
 **ON `ψ̃` AND `q̃`, BECAUSE THE MAP MUST BE SMOOTH IN THE FIELD.** `ψ*` and
 `q*` jump across every element face, so a family traced on them jumps as a
 node changes element (→ **[M-308b](MEASUREMENTS.md#m-308b)**,
-**[M-364](MEASUREMENTS.md#m-364)**); the loop and `_surfaces.nc` extract on the
-continuous pair (`src/meq/ContinuousField.hpp`), which is linear in the state,
+**[M-364](MEASUREMENTS.md#m-364)**); the loop, `_surfaces.nc` and the session
+(`Run::resolve()`, `manta/*`) extract on the continuous pair
+(`src/meq/ContinuousField.hpp`), which is linear in the state,
 so a tangent's fields are the tangent's own
 (→ **[M-365](MEASUREMENTS.md#m-365)**, **[M-367](MEASUREMENTS.md#m-367)**).
 
