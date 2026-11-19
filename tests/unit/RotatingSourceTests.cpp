@@ -2591,8 +2591,7 @@ BOOST_AUTO_TEST_CASE( eachTableEntrysDerivativeIsTheDifferenceOfF )
 								std::vector<double> shifted = entries;
 								shifted[ e ] += by;
 								auto copy = tables;
-								copy[ t ] = std::make_shared<meq::SplineProfile const>(
-									tables[ t ]->withEntries( shifted ) );
+								copy[ t ] = tables[ t ]->withEntries( shifted );
 								return build( copy )->f( radius, 0.0, psi );
 							};
 							auto central = [ & ]( double step )

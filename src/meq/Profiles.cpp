@@ -510,7 +510,7 @@ namespace meq
 		return out;
 	}
 
-	SplineProfile SplineProfile::withEntries( std::vector<double> const &entries ) const
+	std::vector<Knot> SplineProfile::knotsWithEntries( std::vector<double> const &entries ) const
 	{
 		if ( entries.size() != entryCount() )
 			throw std::invalid_argument( "meq::SplineProfile::withEntries: "
@@ -522,7 +522,12 @@ namespace meq
 			data[ i ].value = entries[ 2*i ];
 			data[ i ].derivative = entries[ 2*i + 1 ];
 		}
-		return SplineProfile( std::move( data ) );
+		return data;
+	}
+
+	std::shared_ptr<SplineProfile const> SplineProfile::withEntries( std::vector<double> const &entries ) const
+	{
+		return std::make_shared<SplineProfile const>( knotsWithEntries( entries ) );
 	}
 
 	void endPieceCurvature( Knot const &a, Knot const &b, bool atRight, double &second, double &third )
@@ -638,6 +643,93 @@ namespace meq
 
 	void EndPieceSplineProfile::tableReach( double, double, TableReach & ) const
 	{
+	}
+
+	namespace
+	{
+		/*
+		 * endPieceCurvature()'s second and third derivatives as linear
+		 * functions of the end interval's entries ( a, a', b, b' ): their
+		 * coefficients, with s = ( b - a )/delta read through.
+		 */
+		void endPieceCurvatureWeights( double delta, bool atRight, double ( &second )[ 4 ],
+		                               double ( &third )[ 4 ] )
+		{
+			double const d2 = delta*delta;
+			if ( atRight )
+			{
+				// ( 2 a' + 4 b' - 6 s )/delta
+				second[ 0 ] = 6.0/d2;
+				second[ 1 ] = 2.0/delta;
+				second[ 2 ] = -6.0/d2;
+				second[ 3 ] = 4.0/delta;
+			}
+			else
+			{
+				// ( 6 s - 4 a' - 2 b' )/delta
+				second[ 0 ] = -6.0/d2;
+				second[ 1 ] = -4.0/delta;
+				second[ 2 ] = 6.0/d2;
+				second[ 3 ] = -2.0/delta;
+			}
+			// 6 ( a' + b' - 2 s )/delta^2
+			third[ 0 ] = 12.0/( d2*delta );
+			third[ 1 ] = 6.0/d2;
+			third[ 2 ] = -12.0/( d2*delta );
+			third[ 3 ] = 6.0/d2;
+		}
+	}
+
+	void EndPieceSplineProfile::tableWeights( double psi, SplineProfile const &table,
+	                                          double valueScale, double slopeScale,
+	                                          TableWeights &out ) const
+	{
+		if ( &table != this )
+			return;
+
+		/*
+		 * operator()'s and prime()'s branches, in their order. Past an end the
+		 * Taylor polynomial about the end knot e,
+		 *   value f_e + d ( f_e' + d ( c/2 + d j/6 ) ),  slope f_e' + d ( c + d j/2 ),
+		 * c and j endPieceCurvature()'s, each linear in the end interval's four
+		 * entries; past the right limit L, value( L ) + ( psi - L ) slope( L )
+		 * and slope( L ).
+		 */
+		std::vector<Knot> const &k = knots();
+		std::size_t const n = k.size();
+		bool const left = psi < k[ 0 ].psi;
+		bool const beyond = !left && psi > rightLimitValue;
+		if ( !left && !beyond && !( psi > k[ n - 1 ].psi ) )
+		{
+			SplineProfile::tableWeights( psi, table, valueScale, slopeScale, out );
+			return;
+		}
+
+		// The end interval's first entry, and which of its knots is the end.
+		std::size_t const first = left ? 0 : 2*( n - 2 );
+		std::size_t const end = left ? 0 : 2;
+		Knot const &e = left ? k[ 0 ] : k[ n - 1 ];
+		double const delta = k[ left ? 1 : n - 1 ].psi - k[ left ? 0 : n - 2 ].psi;
+		double second[ 4 ], third[ 4 ];
+		endPieceCurvatureWeights( delta, !left, second, third );
+
+		double const d = ( beyond ? rightLimitValue : psi ) - e.psi;
+		double const past = beyond ? psi - rightLimitValue : 0.0;
+		for ( std::size_t i = 0; i < 4; ++i )
+		{
+			double const isValue = i == end ? 1.0 : 0.0;
+			double const isSlope = i == end + 1 ? 1.0 : 0.0;
+			double const slope = isSlope + d*( second[ i ] + 0.5*d*third[ i ] );
+			double const value = isValue + d*( isSlope + d*( 0.5*second[ i ] + d*third[ i ]/6.0 ) )
+			                     + past*slope;
+			out.add( first + i, valueScale*value, slopeScale*slope );
+		}
+	}
+
+	std::shared_ptr<SplineProfile const> EndPieceSplineProfile::withEntries(
+		std::vector<double> const &entries ) const
+	{
+		return std::make_shared<EndPieceSplineProfile const>( knotsWithEntries( entries ), rightLimitValue );
 	}
 
 	void SplineProfile::tableReach( double low, double high, TableReach &out ) const
