@@ -470,29 +470,26 @@ outermost surfaces, and `ψ_ax`. Three findings, each deciding something:
 
 1. **A session must converge to round-off, not to a tolerance.** At the
    shipped `NewtonRelativeTolerance = 1e-10` the same tables from two warm
-   starts differ by up to 2.8e-11 (TCV) — at MaNTA's 1e-8 step, 3e-3 of
+   starts differ by up to 4.1e-11 (the box) — at MaNTA's 1e-8 step, 4e-3 of
    noise — and a perturbation below ~1e-9 takes no Newton step at all, so `G`
    is flat there and its difference is exactly zero. Below ten eps the solve
-   stops at its round-off floor (M-306): the noise falls to ≤ 2.6e-14 and the
-   difference at `h = 1e-8` is good to 6e-6 to 5e-5 of the derivative. The
+   stops at its round-off floor (M-306): the noise falls to ≤ 1.8e-14 and the
+   difference at `h = 1e-8` is good to 4e-6 to 2.4e-5 of the derivative. The
    adapter's `setTolerances` should ask for that, whatever MaNTA passes.
-2. **Away from a decision, `G` is smooth**: the central difference settles
-   between `h = 1e-5` and `1e-7` to 3e-8 – 3e-7 and then grows as
-   `ε/h` with `ε ≈ 1e-13`.
-3. **`G` jumps, and a step that straddles a jump is wrong by the jump over the
-   step.** On the rectangle the outermost surface's `⟨|∇ρ|²⟩` and `V′_ρ` jump
-   by 1.3e-5 of their value within `±1e-3` of the base in both inputs (the
-   difference at `h = 1e-3, 1e-4` is 12–16% off); on TCV the jumps are
-   1.5e-8 of the value (the innermost surface's `⟨|∇ψ|²/R²⟩`), and the base sits within 1e-5 of one (the
-   difference at `h = 1e-5` is 3.4e-3 off, at `1e-4` and `1e-6` it is not).
-   Their size follows the mesh — consistent with M-308b's mechanism, a ray
-   node crossing an element face onto the other element's `ψ*` and `q*` —
-   and at MaNTA's 1.5e-8 step a 1e-8 jump is an O(1) error in the column it
-   straddles. **Nothing is frozen to remove them** (decided 2026-11-07:
-   everything is solved self-consistently): the open question is what makes
-   the extraction continuous in the state, which `manta/shape-derivative` is
-   measuring. `SessionSmoothness` asserts a jump below the noise and is red
-   until then.
+2. **Away from the box's outermost surface `G` is smooth**: the central
+   difference settles by `h = 1e-5` to 5e-8 – 2.4e-7 and then grows as `ε/h`
+   with `ε ≈ 1e-13`.
+3. **On the box's outermost surface it is not.** The extraction roots the
+   continuous `ψ̃` (M-365), and still `⟨|∇ρ|²⟩`@0.975 departs from a smooth
+   function by 1.2e-8 (`Omega`) and 6.4e-9 (the density) of its value between
+   tables 1e-4 apart, and `V′_ρ`@0.975's central difference moves 7.4e-4
+   between `h = 1e-5` and `1e-4` and settles below — a place between 1e-5
+   and 1e-4 of the base where `G` is not smooth. On TCV the departures are
+   3.3e-11 and 1.1e-10, within a decade of a smooth `G`'s. What makes the
+   box's is open; a step that straddles it is wrong by the departure over the
+   step. **Nothing is frozen to remove it** (decided 2026-11-07: everything
+   is solved self-consistently). `SessionSmoothness` asserts the departure
+   below 1e-11 and is red on all four.
    Fixed boundary has no support change and no X-point; those decisions are
    not measured here (tables feed only `RotatingSource`, and no free-boundary
    rotating case ships).
