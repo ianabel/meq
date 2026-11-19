@@ -578,23 +578,31 @@ outermost surfaces, and `ψ_ax`. Three findings, each deciding something:
    each jump was a ray node crossing an element face onto the neighbour's
    polynomial (M-364); the extraction roots the continuous `ψ̃` instead
    (§4.5, M-365), and `SessionSmoothness` here asserts `G` continuous across a
-   crossing it finds and bisects — green (M-367). **Trimmed to the box**,
-   because what it needs is a crossing it is sure to see: a scan that happens
-   to straddle none passes whatever the extraction does. It steps `Omega`
-   until a node changes element (the per-node elements the family records),
-   bisects to a 1e-9 interval and asserts `G` continuous across it, beside the
-   noise floor from two warm starts — 15–30 s. The long sweep, on the box and
-   on TCV's band and curved boundary, is `SessionJumps`' here and
-   `SessionSmoothness`' on `manta/session` (M-SESSION-4): on the continuous
-   extraction `⟨|∇ρ|²⟩`@0.975 still departs from a smooth function by 1.2e-8
-   (`Omega`) and 6.4e-9 (the density) of its value between tables 1e-4 apart,
-   and `V′_ρ`@0.975's central difference moves 7.4e-4 between `h = 1e-5` and
+   crossing it finds and bisects (M-367). **Trimmed to the box**, because
+   what it needs is a crossing it is sure to see: a scan that happens to
+   straddle none passes whatever the extraction does. It steps `Omega` until a
+   node changes element (the per-node elements the family records), bisects
+   to a 1e-9 interval and asserts `G` continuous across it, beside the noise
+   from two warm starts — 15–30 s. The long sweep, on the box and on TCV's
+   band and curved boundary, is `SessionJumps`' here and `SessionSmoothness`'
+   on `manta/session` (M-SESSION-4): on the continuous extraction
+   `⟨|∇ρ|²⟩`@0.975 still departs from a smooth function by 1.1e-8 (`Omega`)
+   and 5.9e-9 (the density) of its value between tables 1e-4 apart, and
+   `V′_ρ`@0.975's central difference moves 7.4e-4 between `h = 1e-5` and
    `1e-4` and settles below — a place between 1e-5 and 1e-4 of the base where
-   `G` is not smooth though it is continuous. On TCV the departures are 3.3e-11
-   and 1.1e-10, within a decade of a smooth `G`'s. What makes the box's is
-   open; a step that straddles it is wrong by the departure over the step.
-   **Nothing is frozen to remove it** (decided 2026-11-07: everything is
-   solved self-consistently).
+   `G` is not smooth though it is continuous. TCV departs by 2.6e-11 and
+   3.2e-11, 2e3 times its noise. What makes either is open; a step that
+   straddles it is wrong by the departure over the step. **Nothing is frozen
+   to remove it** (decided 2026-11-07: everything is solved
+   self-consistently).
+4. **The contract is per format** (§1, `SessionContract.hpp`): the noise
+   below `C κ ε` and a departure below `C′` times that, the same expression
+   in both builds. The crossing test passes in both (M-SX-3), and an injected
+   jump fails it in both. The sweep fails all four departures in double;
+   single passes the box, whose `1.1e-8` is 2000 times below single's noise
+   and so beyond any bound a single build can assert, and fails TCV's density
+   scan at 6e-3: in single a warm resolve of a step up to 1e-4 takes no Newton
+   step, so `G` is a staircase there (M-SESSION-4).
    Fixed boundary has no support change and no X-point; the boundary-flux
    point is not measured here (tables feed only `RotatingSource`, and no
    free-boundary rotating case ships).

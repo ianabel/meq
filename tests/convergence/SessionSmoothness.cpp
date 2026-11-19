@@ -13,6 +13,7 @@
 #include "meq/Run.hpp"
 
 #include "SessionCases.hpp"
+#include "SessionContract.hpp"
 #include "SourceTree.hpp"
 
 /*
@@ -28,8 +29,8 @@
  * until some node of some surface changes element (FluxSurface::elements),
  * the step is bisected on that node's element to 1e-9, and G on that surface
  * must not jump across it -- its change there, less the smooth change, below
- * 1e-11 of its value. And the same tables from two warm starts must agree to
- * 1e-12.
+ * what the format's noise can make. And the same tables from two warm starts
+ * must agree to the format's noise (SessionContract.hpp).
  *
  * On rotating-normalised's box alone, about a minute. fixed-d-tcv's MXH
  * boundary, its band and the long sweep M-SESSION-4 was taken from are
@@ -126,23 +127,26 @@ BOOST_AUTO_TEST_CASE( theGeometryIsContinuousWhereANodeCrossesAFace )
 	std::printf( "  their states by block, each of its own max: trace %.3e, psi_h %.3e, q_h %.3e\n",
 	             traceGap, potentialGap, fluxGap );
 	/*
-	 * MaNTA'S CONTRACT, AT ITS STEP: a central difference at a relative 1e-8
-	 * good to 1e-4 of the derivative wants the map's noise below 1e-12 of its
-	 * value -- two warm starts reaching the same tables to round-off, in the
-	 * trace the solve converges and in the geometry it is read as. The same
-	 * bound in every build. In single it is red: the trace's floor there is a
-	 * few eps, 1.2e-7 each, and the geometry reads it amplified, as double's
-	 * geometry reads its own trace's (M-SX-3). The coupling is double (the
-	 * plan's D5).
+	 * THE CONTRACT IN THE FORMAT'S OWN UNITS (SessionContract.hpp): two warm
+	 * starts reach the same tables to C kappa eps, the trace with kappa one
+	 * and the geometry with the measured amplification from the trace -- a
+	 * resolve converged to round-off. In double that is MaNTA's step of 1e-8;
+	 * in single a step near 1e-3 (the plan's section 1).
 	 */
-	BOOST_TEST( traceGap < 1.0e-12,
+	namespace contract = meq::test::session;
+	double const traceNoise = contract::noiseBound( contract::traceAmplification );
+	double const geometryNoise = contract::noiseBound( contract::geometryAmplification );
+	std::printf( "  the format's bounds: trace %.2e, geometry %.2e, a jump %.2e; amplification "
+	             "measured here %.1f (q_h) and %.1f (the geometry)\n", traceNoise, geometryNoise,
+	             contract::jumpBound(), fluxGap/traceGap, floor/traceGap );
+	BOOST_TEST( traceGap < traceNoise,
 		"the same tables solved from two warm starts differ by " << traceGap
-		<< " of the trace's max" );
-	BOOST_TEST( floor < 1.0e-12,
-		"the same tables solved from two warm starts differ by " << floor << " of the value, so "
-		"a difference at MaNTA's 1e-8 step carries " << floor/1.0e-8 << " of noise. A session must "
-		"converge to round-off, not to a relative tolerance (NewtonRelativeTolerance below ten eps "
-		"stops at the round-off floor, M-306). Their states differ by: trace " << traceGap
+		<< " of the trace's max, above the format's " << traceNoise << " (C eps)" );
+	BOOST_TEST( floor < geometryNoise,
+		"the same tables solved from two warm starts differ by " << floor << " of the value, "
+		"above the format's " << geometryNoise << " (C kappa eps). A session must converge to "
+		"round-off, not to a relative tolerance (NewtonRelativeTolerance below ten eps stops at "
+		"the round-off floor, M-306). Their states differ by: trace " << traceGap
 		<< ", psi_h " << potentialGap << ", q_h " << fluxGap << ", each of its own max (M-SX-3)" );
 
 	// A CROSSING: Omega stepped by 1e-4 until a node changes element. The box
@@ -204,11 +208,11 @@ BOOST_AUTO_TEST_CASE( theGeometryIsContinuousWhereANodeCrossesAFace )
 	std::printf( "  surface %zu's node %zu crosses from element %d to %d between Omega x ( 1 %+.10e ) "
 	             "and ( 1 %+.10e ); across it G moves by %.2e of %s beyond its smooth change\n",
 	             surface, node, leftElement, rightElement, lo, hi, jump, quantityName( worst ) );
-	// CONTINUOUS at MaNTA's contract: across the crossing G moves, beyond its
-	// smooth change, by less than 1e-11 of its value, in every build. In
-	// single it is red, the move there being the two solves' noise, which the
-	// bounds above put at 2.1e-5 (M-SX-3).
-	BOOST_TEST( jump < 1.0e-11,
+	// CONTINUOUS: across the crossing G moves, beyond its smooth change, by
+	// no more than the format's noise can make, C' C kappa eps. A jump from a
+	// decision does not scale with the format: the extraction on psi* and q*
+	// jumped by 4.65e-7 at this crossing (M-367).
+	BOOST_TEST( jump < contract::jumpBound(),
 		"G jumps by " << jump << " of " << quantityName( worst ) << " on surface " << surface
 		<< " where its node " << node << " crosses from element " << leftElement << " to "
 		<< rightElement << ", within 1e-9 of Omega; the map's noise is " << floor
