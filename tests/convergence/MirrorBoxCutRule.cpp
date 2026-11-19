@@ -1281,83 +1281,52 @@ BOOST_AUTO_TEST_CASE( aTransientDoublyCutElementIsMeasured )
 			}
 }
 
-/// THE THROAT IS MESH-ALIGNED WHERE THE PLASMA MEETS IT (the user's second
-/// assumption): an element straddling |z| = z_edge that the plasma reaches
-/// is refused at the solve's first residual, naming it
-/// (meq::ThroatStraddledError), and one beyond the plasma's reach is not --
-/// a mirror's mesh aligns the plane over the plasma's box and not to the
-/// wall. The alignment tolerance is a parameter, read off its derived default
-/// on a mesh whose throat vertices sit 3e-10 off the plane.
-BOOST_AUTO_TEST_CASE( aThroatThePlasmaMeetsOffTheMeshsFacesIsRefused )
+/// THE BOX'S ENDS ARE MESH-ALIGNED (the user's second assumption): beside the
+/// cut rule a mesh with ANY element straddling the plane |z| = z_edge is
+/// refused, naming it, wherever the plasma is; an aligned mesh is accepted;
+/// and the alignment tolerance is a parameter, read off its derived default
+/// on a mesh whose end vertices sit 3e-10 off the plane. (Ends the generator
+/// fits to the field are faces by construction, read by element:
+/// RotatingMirror and the driver.)
+BOOST_AUTO_TEST_CASE( aMeshStraddlingTheBoxsEndIsRefused )
 {
 	TwoLabelEdge const eq = fixtureOf( 0 );
 	double const sigma = -1.0;
-	mfem::FunctionCoefficient exact( [ &eq, sigma ]( mfem::Vector const &x ) { return sigma*eq.psi( x( 0 ), x( 1 ) ); } );
-	// The refusal's message, or empty where the solve ran past the first
-	// residual without one.
-	auto attempt = [ & ]( mfem::Mesh &mesh, double edge, std::optional< double > tolerance,
-	                      std::vector< int > *named = nullptr ) -> std::string
+	auto attempt = [ & ]( mfem::Mesh &mesh, double edge, std::optional< double > tolerance ) -> std::string
 	{
 		BoxEdgeSource source( eq, sigma, edge );
 		meq::GradShafranovSolver solver( mesh, 1 );
 		solver.setSource( source, sigma*eq.innerLabel() );
-		solver.setAxisFluxPoint( electrodeR( eq ), electrodeZ( eq ) );
-		solver.setBoundaryFluxPoint( limiterR( eq ), limiterZ( eq ) );
-		solver.setBoundaryFluxInitial( 0.0 );
-		solver.setBoundaryData( exact );
-		solver.setInitialGuess( exact );
 		meq::CutPlasmaEdge settings;
 		settings.enabled = true;
 		settings.throatAlignmentTolerance = tolerance;
-		solver.setCutPlasmaEdge( settings );
-		solver.setNewtonControl( 1.0e-10, 1.0e-12, 3 );
 		try
 		{
-			solver.solve();
+			solver.setCutPlasmaEdge( settings );
 		}
-		catch ( meq::ThroatStraddledError const &refused )
+		catch ( std::invalid_argument const &refused )
 		{
-			if ( named )
-				*named = refused.elements();
 			return refused.what();
-		}
-		catch ( std::exception const & )
-		{
 		}
 		return {};
 	};
 	{
-		// n = 10's lines are z = 0.2 and 0.3 about the throat at 0.25, which
-		// the annulus (|z - 0.013| < 0.3) reaches.
-		mfem::Mesh straddling = meq::tests::makeMesh( box, 10 );
-		std::vector< int > named;
-		std::string const refused = attempt( straddling, 0.25, std::nullopt, &named );
-		std::printf( "  n = 10, throat 0.25: %s\n", refused.c_str() );
-		BOOST_TEST( !named.empty(), "a throat the plasma meets off the mesh's faces is accepted" );
-		for ( int e : named )
+		// n = 10's lines are z = 0.2 and 0.3 about the end at 0.25, which the
+		// annulus reaches, and 0.4 and 0.5 about 0.45, which it does not:
+		// refused either way.
+		for ( double edge : { 0.25, 0.45 } )
 		{
-			mfem::Array< int > vertices;
-			straddling.GetElementVertices( e, vertices );
-			double low = 1.0e30, high = -1.0e30;
-			for ( int v = 0; v < vertices.Size(); ++v )
-			{
-				low = std::min( low, std::abs( static_cast< double >( straddling.GetVertex( vertices[ v ] )[ 1 ] ) ) );
-				high = std::max( high, std::abs( static_cast< double >( straddling.GetVertex( vertices[ v ] )[ 1 ] ) ) );
-			}
-			BOOST_TEST( ( low < 0.25 && high > 0.25 ), "element " << e << " is named and does not straddle the throat" );
+			mfem::Mesh straddling = meq::tests::makeMesh( box, 10 );
+			std::string const refused = attempt( straddling, edge, std::nullopt );
+			std::printf( "  n = 10, end %.2f: %s\n", edge, refused.c_str() );
+			BOOST_TEST( refused.find( "straddle" ) != std::string::npos,
+			            "a mesh straddling the box's end at " << edge << " is accepted" );
 		}
-	}
-	{
-		// The same mesh with the throat at 0.45, between 0.4 and 0.5: its
-		// straddling elements are beyond the plasma.
-		mfem::Mesh beyond = meq::tests::makeMesh( box, 10 );
-		std::string const refused = attempt( beyond, 0.45, std::nullopt );
-		BOOST_TEST( refused.empty(), "a throat straddled only beyond the plasma is refused: " << refused );
 	}
 	{
 		mfem::Mesh aligned = meq::tests::makeMesh( box, 16 );
 		std::string const refused = attempt( aligned, 0.25, std::nullopt );
-		BOOST_TEST( refused.empty(), "an aligned throat the plasma meets is refused: " << refused );
+		BOOST_TEST( refused.empty(), "an aligned end is refused: " << refused );
 	}
 	{
 		mfem::Mesh nudged = meq::tests::makeMesh( box, 16 );
@@ -1373,7 +1342,7 @@ BOOST_AUTO_TEST_CASE( aThroatThePlasmaMeetsOffTheMeshsFacesIsRefused )
 		std::printf( "  nudged 3e-10: at the derived tolerance %.1e %s; at 1e-6 %s\n",
 		             meq::throatAlignmentTolerance( meq::CutPlasmaEdge{} ),
 		             atDefault.empty() ? "accepted" : "refused", loosened.empty() ? "accepted" : "refused" );
-		BOOST_TEST( !atDefault.empty(), "a throat 3e-10 off the mesh's plane passes the derived tolerance" );
+		BOOST_TEST( !atDefault.empty(), "an end 3e-10 off the mesh's plane passes the derived tolerance" );
 		BOOST_TEST( loosened.empty(), "the alignment tolerance is not read: 1e-6 still refuses: " << loosened );
 	}
 }

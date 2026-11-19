@@ -1308,6 +1308,7 @@ namespace meq
 			/// runs at all.
 			void setPlasmaSupportShape( PlasmaSupportShape shape,
 			                            double axialEdge = 0.0 ) override;
+			void setAxialBoundByElement( bool byElement ) override;
 
 			/// FORWARDED, AND FOR THE REASON setPlasmaSupport() IS. The plasma
 			/// term is evaluated through the wrapped source, so it is that

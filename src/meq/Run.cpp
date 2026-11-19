@@ -1834,6 +1834,21 @@ int meq::Run::Impl::configure()
 		// device face route declines that slot: under a Device the whole
 		// residual and gradient would run on one host core (DEVICE-PLAN.md
 		// section 8). Refused rather than run there.
+		// THE CUT RULE HAS NO DEVICE ROUTE (EDGE-NEWTON-PLAN.md CE-6): its cut
+		// elements are host loops. Refused, never switched off by the device:
+		// the two rules are two discretisations, and a device run that quietly
+		// changed which one would part from the host's answer.
+		if ( namedDevice && config->getDiscretisation().cutRule )
+		{
+			std::fprintf( stderr,
+				"MEQ: [discretisation] CutRule = true is not solved under --device:\n"
+				"     the exact cut rule at the plasma edge has no device route until\n"
+				"     EDGE-NEWTON-PLAN.md CE-6, and a box support (SupportShape =\n"
+				"     \"box\") defaults to it. To run this case on the device, set\n"
+				"     [discretisation] CutRule = false.\n" );
+			return ConfigurationError;
+		}
+
 		if ( namedDevice && config->getDiscretisation().tauFollowsReaction > 0.0 )
 		{
 			std::fprintf( stderr,
@@ -2066,6 +2081,12 @@ int meq::Run::Impl::configure()
 				normalised->setPlasmaSupportShape(
 					supportShapeOf( config->getSource().supportShape ),
 					config->getSource().axialEdge );
+				// A BOX WHOSE ENDS THE GENERATOR FITTED TO THE FIELD is bounded
+				// axially by element, the elements beyond its ends excluded on
+				// the solver below, and not by the plane |z| = AxialEdge
+				// (EDGE-NEWTON-PLAN.md section 1.9, assumption 2).
+				if ( meq::boxEndsFitted( *config ) )
+					normalised->setAxialBoundByElement( true );
 			}
 
 			source = normalised;
@@ -3367,13 +3388,15 @@ int meq::Run::Impl::setUp()
 			                      config->getDiscretisation().tauFloorRadius );
 		if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
 			fresh->setTauFollowsReaction( config->getDiscretisation().tauFollowsReaction );
-		// [discretisation.cut]: the cut rule's parameters, recorded and not
-		// switched on -- the driver reaches the cut rule at EDGE-NEWTON-PLAN.md
-		// CE-5 -- so a value the rule cannot build is refused here, by the
-		// solver, and nothing else moves.
+		// [discretisation] CutRule and [discretisation.cut]: the exact cut
+		// rule at the plasma edge, true by default beside a box support
+		// (EDGE-NEWTON-PLAN.md CE-8) and refused elsewhere until CE-5, and
+		// its parameters, so a value the rule cannot build is refused here,
+		// by the solver.
 		{
 			meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
 			meq::CutPlasmaEdge cut = fresh->cutPlasmaEdge();
+			cut.enabled = discretisation.cutRule;
 			cut.interfaceOrder = discretisation.cutInterfaceOrder;
 			cut.volumeDegree = discretisation.cutVolumeDegree;
 			cut.maximumDepth = discretisation.cutMaximumDepth;
@@ -3531,6 +3554,32 @@ int meq::Run::Impl::setUp()
 			std::printf( "MEQ: %d of %d elements are excluded from the plasma by "
 			             "attribute\n",
 			             fresh->excludedElementCount(), mesh.GetNE() );
+		}
+
+		/*
+		 * A MIRROR BOX'S ENDS, FITTED TO THE FIELD: the generator tagged the
+		 * vacuum beyond them meq::beyondThroatAttribute, and the source's
+		 * axial bound is those elements (setAxialBoundByElement() above). A
+		 * mesh without the tag is not the one [mesh.generate] describes, and
+		 * the box would have no axial end: refused.
+		 */
+		if ( meq::boxEndsFitted( *config ) )
+		{
+			mfem::Array< int > beyond;
+			beyond.Append( meq::beyondThroatAttribute );
+			fresh->setPlasmaExclusion( beyond );
+			if ( fresh->excludedElementCount() == 0 )
+			{
+				std::fflush( stdout );
+				std::fprintf( stderr,
+					"MEQ: the mesh carries no element of attribute %d, the vacuum beyond\n"
+					"     the box's ends, so the box would have no axial end. It is a\n"
+					"     build product of [mesh.generate]: remake it with meq-run.\n"
+					"     Nothing has been written.\n", meq::beyondThroatAttribute );
+				throw RunExit{ ConfigurationError };
+			}
+			std::printf( "MEQ: the box's ends are the mesh's, fitted to the field: %d of %d elements "
+			             "lie beyond them\n", fresh->excludedElementCount(), mesh.GetNE() );
 		}
 
 
@@ -5339,6 +5388,21 @@ int meq::Run::Impl::solve()
 			 * one. So the first failure is reported as it is. MEASUREMENTS.md
 			 * M-277.
 			 */
+			/*
+			 * AN ELEMENT BOTH OF THE BOX'S LABELS CUT is not integrated
+			 * (EDGE-NEWTON-PLAN.md section 1.9): the solve names it, and
+			 * the cure is resolution there.
+			 */
+			if ( auto const *doubly = dynamic_cast< meq::DoublyCutElementsError const * >( &firstAttempt ) )
+			{
+				std::fprintf( stderr,
+					"MEQ: %zu element(s) are cut by both of the box's labels, which the\n"
+					"     cut rule does not integrate: %s\n"
+					"     Refine there: a smaller [mesh.generate] PlasmaSize, or a mesh\n"
+					"     resolving the plasma's width.\n",
+					doubly->elements().size(), firstAttempt.what() );
+				return SolveFailed;
+			}
 			if ( normalised && config->getSource().supportIsBox() )
 			{
 				std::fprintf( stderr,
@@ -6689,8 +6753,11 @@ int meq::Run::Impl::solve()
 				if ( throat.applies )
 				{
 					std::printf( "     the throat's source: mu0 a abs( j_phi )/B %.3e at ( %.4f, %.4f ) on %d faces "
-					             "(B %.4e, a %.4e, abs( F )/R %.4e)\n", throat.ratio, throat.radius, throat.z,
-					             throat.faces, throat.field, throat.lengthScale, throat.current );
+					             "(B %.4e, a %.4e, abs( F )/R %.4e); B against the ends' normal: largest "
+					             "%.4f deg, mean %.4f deg, and where the plasma crosses %.4f and %.4f deg\n",
+					             throat.ratio, throat.radius, throat.z, throat.faces, throat.field,
+					             throat.lengthScale, throat.current, throat.maxAngle, throat.meanAngle,
+					             throat.maxAnglePlasma, throat.meanAnglePlasma );
 					if ( throat.warned )
 					{
 						std::fflush( stdout );

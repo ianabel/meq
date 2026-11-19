@@ -2867,8 +2867,9 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAFollowingTauOnADevice )
 }
 
 /*
- * [discretisation.cut] REACHES THE SOLVER. The driver does not switch the cut
- * rule on (EDGE-NEWTON-PLAN.md CE-5), so the keys move no answer; what shows
+ * [discretisation.cut] REACHES THE SOLVER. Off a box the driver does not
+ * switch the cut rule on (EDGE-NEWTON-PLAN.md CE-5), so on this file the keys
+ * move no answer; what shows
  * they are read is the PAIRING: an interface order meq::CutRule cannot build
  * (17, above its 16) is refused by the solver, exit 1, while the same file
  * with every key at a value the rule takes solves, exit 0. A driver that
@@ -2895,7 +2896,7 @@ BOOST_AUTO_TEST_CASE( theDriverHandsTheCutRulesParametersToTheSolver )
 	            "[discretisation.cut] to the solver" );
 	BOOST_TEST( runWith( "InterfaceOrder = 6\nVolumeDegree = 2\nMaximumDepth = 12\nInterfaceTolerance = 1e-10\n" ) == 0,
 	            "[discretisation.cut] at values the rule takes must solve: the keys are not to move the answer "
-	            "while the driver does not switch the cut rule on" );
+	            "while the cut rule is off" );
 	std::remove( "driver-acceptance-cut.toml" );
 }
 

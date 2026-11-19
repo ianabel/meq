@@ -1766,6 +1766,12 @@ namespace meq
 		NormalisedSource::setPlasmaSupport( confined );
 	}
 
+	void CoilAugmentedNormalisedSource::setAxialBoundByElement( bool byElement )
+	{
+		plasmaSource->setAxialBoundByElement( byElement );
+		NormalisedSource::setAxialBoundByElement( byElement );
+	}
+
 	void CoilAugmentedNormalisedSource::setPlasmaSupportShape(
 		PlasmaSupportShape shape, double axialEdge )
 	{

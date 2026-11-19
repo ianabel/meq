@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <numbers>
 #include <array>
 #include <chrono>
 #include <ctime>
@@ -959,14 +960,18 @@ namespace
 
 		/*
 		 * A BOX'S THROAT, BY MEMBERSHIP (EDGE-NEWTON-PLAN.md section 1.9, the
-		 * user's second assumption): the plane |z| = z_edge is a set of faces,
-		 * so an element is inside or outside the box axially as a whole, read
-		 * at its centroid. The solver refuses a mesh with an element
-		 * straddling the plane (GradShafranovSolver::checkCutPlasmaEdge()), so
-		 * the centroid speaks for every point.
+		 * user's second assumption): the box's ends are sets of faces, so an
+		 * element is inside or outside the box axially as a whole. Ends that
+		 * are the plane |z| = z_edge are read here, at the centroid, the
+		 * solver refusing a mesh with an element straddling the plane
+		 * (GradShafranovSolver::checkCutPlasmaEdge()); ends the generator
+		 * fitted to the field are read by the element mask, the elements
+		 * beyond them excluded (setAxialBoundByElement()).
 		 */
 		axialMembership.clear();
-		if ( boxSupport() )
+		// Under a box whose ends are the mesh's the element mask is the
+		// membership (NormalisedSource::setAxialBoundByElement()).
+		if ( boxSupport() && !normalised->axialBoundByElement() )
 		{
 			double const edge = normalised->plasmaSupportAxialEdge();
 			mfem::Mesh *mesh = space.GetMesh();
@@ -979,10 +984,6 @@ namespace
 				map.Transform( mfem::Geometries.GetCenter( mesh->GetElementBaseGeometry( e ) ), centre );
 				axialMembership[ static_cast< std::size_t >( e ) ] = std::abs( centre( 1 ) ) <= edge ? 1 : -1;
 			}
-			// An element straddling the plane is 0: refused wherever the
-			// plasma reaches it (certifyBox()).
-			for ( int e : throatStraddlers( *mesh, edge, throatAlignmentTolerance( cutEdge ? *cutEdge : CutPlasmaEdge{} ) ) )
-				axialMembership[ static_cast< std::size_t >( e ) ] = 0;
 		}
 	}
 
@@ -1233,7 +1234,7 @@ namespace
 		signed char const membership
 			= element >= 0 && static_cast< std::size_t >( element ) < axialMembership.size()
 			  ? axialMembership[ static_cast< std::size_t >( element ) ] : 1;
-		if ( membership < 0 )
+		if ( membership < 0 || ( element >= 0 && !elementCarriesPlasma( element ) ) )
 			return clear( CutClass::Outside );
 
 		double const boundary = normalised->supportBoundary();
@@ -1262,16 +1263,6 @@ namespace
 		CutClass const innerClass = table.rule->classify( innerCoefficients.data() );
 		if ( innerClass == CutClass::Outside )
 			return clear( CutClass::Outside );
-		// AN ELEMENT STRADDLING THE THROAT THAT THE PLASMA REACHES is
-		// refused as a doubly cut one is: the plane would cut it, and the
-		// throat is read by membership. Outside the plasma it is Outside above,
-		// and both sides of the plane read F_out there.
-		if ( membership == 0 )
-		{
-			if ( doublyCut )
-				*doublyCut = true;
-			return clear( CutClass::Inside );
-		}
 		if ( outer == CutClass::Inside && innerClass == CutClass::Inside )
 			return clear( CutClass::Inside );
 		if ( outer == CutClass::Cut && innerClass == CutClass::Cut )
@@ -4470,13 +4461,11 @@ namespace
 
 	namespace
 	{
-		/// The rejected elements of @a state, split: [ 0 ] doubly cut, [ 1 ]
-		/// straddling the throat where the plasma reaches.
-		std::array< std::vector< int >, 2 > rejectedElements( SourceIntegrator const &integrator,
-		                                                      mfem::FiniteElementSpace const &space,
-		                                                      mfem::Vector const &state, int potentialStart )
+		/// The elements both of a box's labels cut at @a state, ascending.
+		std::vector< int > doublyCutOf( SourceIntegrator const &integrator, mfem::FiniteElementSpace const &space,
+		                                mfem::Vector const &state, int potentialStart )
 		{
-			std::array< std::vector< int >, 2 > out;
+			std::vector< int > out;
 			if ( !integrator.cutRuleApplies() || !integrator.boxSupport() )
 				return out;
 			int const elements = space.GetNE();
@@ -4492,9 +4481,9 @@ namespace
 					mfem::Vector elfun( dofs.Size() );
 					for ( int i = 0; i < dofs.Size(); ++i )
 						elfun( i ) = state( potentialStart + dofs[ i ] );
-					bool rejected = false;
-					integrator.classifyElement( *space.GetFE( e ), elfun, e, &rejected );
-					flags[ static_cast< std::size_t >( e ) ] = rejected ? 1 : 0;
+					bool doubly = false;
+					integrator.classifyElement( *space.GetFE( e ), elfun, e, &doubly );
+					flags[ static_cast< std::size_t >( e ) ] = doubly ? 1 : 0;
 				}
 				catch ( ... )
 				{
@@ -4507,14 +4496,9 @@ namespace
 			}
 			if ( failure )
 				std::rethrow_exception( failure );
-			std::vector< signed char > const &membership = integrator.throatMembership();
 			for ( int e = 0; e < elements; ++e )
 				if ( flags[ static_cast< std::size_t >( e ) ] )
-				{
-					bool const straddles = static_cast< std::size_t >( e ) < membership.size()
-					                       && membership[ static_cast< std::size_t >( e ) ] == 0;
-					out[ straddles ? 1 : 0 ].push_back( e );
-				}
+					out.push_back( e );
 			return out;
 		}
 	}
@@ -4526,15 +4510,7 @@ namespace
 		// TODO(CE-6): K1, the classification kernel; the cut path is refused
 		// under a Device until it lands, so this host loop is never one.
 		countedHostRead( state, __LINE__ );
-		return rejectedElements( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] )[ 0 ];
-	}
-
-	std::vector< int > GradShafranovSolver::straddledThroatElements( mfem::Vector const &state ) const
-	{
-		if ( sourceIntegrator == nullptr || potentialFes == nullptr )
-			return {};
-		countedHostRead( state, __LINE__ );
-		return rejectedElements( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] )[ 1 ];
+		return doublyCutOf( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] );
 	}
 
 	int GradShafranovSolver::doublyCutEvaluations() const
@@ -4615,14 +4591,33 @@ namespace
 					"meq::GradShafranovSolver::setCutPlasmaEdge: this source does not admit "
 					"the cut rule (NormalisedSource::admitsCutEdge())" );
 			/*
-			 * BESIDE A BOX, THE THROAT'S PLANE IS MESH-ALIGNED WHERE THE PLASMA
-			 * MEETS IT (EDGE-NEWTON-PLAN.md section 1.9, the user's second
-			 * assumption): the cut rule reads an element's place against
-			 * |z| = z_edge by membership, so an element straddling the plane
-			 * is refused, by name, at the first residual whose plasma reaches
-			 * it (certifyBox(), ThroatStraddledError). Beyond the plasma's
-			 * reach a straddling element is Outside either way.
+			 * BESIDE A BOX, ITS ENDS ARE MESH-ALIGNED (EDGE-NEWTON-PLAN.md
+			 * section 1.9, the user's second assumption). Ends the generator
+			 * fitted to the field are element faces by construction, and read
+			 * by the element mask. Ends that are the plane |z| = z_edge are read
+			 * by element membership too, so a mesh with ANY element straddling
+			 * the plane is refused, naming it.
 			 */
+			if ( source->plasmaSupportShape() == PlasmaSupportShape::Box && !source->axialBoundByElement()
+			     && potentialFes )
+			{
+				std::vector< int > const straddling
+					= throatStraddlers( *potentialFes->GetMesh(), source->plasmaSupportAxialEdge(),
+					                    throatAlignmentTolerance( cutPlasmaEdgeChoice ) );
+				if ( !straddling.empty() )
+				{
+					std::string named;
+					for ( std::size_t i = 0; i < straddling.size() && i < 8; ++i )
+						named += ( i ? ", " : "" ) + std::to_string( straddling[ i ] );
+					throw std::invalid_argument(
+						"meq::GradShafranovSolver::setCutPlasmaEdge: the box's end |z| = "
+						+ std::to_string( source->plasmaSupportAxialEdge() ) + " is not mesh-aligned: "
+						+ std::to_string( straddling.size() ) + " element(s) straddle it (" + named
+						+ ( straddling.size() > 8 ? ", ..." : "" ) + "). The cut rule beside a box reads its "
+						"ends by element membership; mesh them as faces ([mesh.generate] AlignPlasma, "
+						"EDGE-NEWTON-PLAN.md section 1.9)" );
+				}
+			}
 		}
 		if ( potentialFes )
 			for ( int e = 0; e < potentialFes->GetNE(); ++e )
@@ -8478,6 +8473,22 @@ namespace
 		 * box's closed edge -- the interior limit of the jump -- and not one
 		 * rounding either side of it.
 		 */
+		/*
+		 * ENDS FITTED TO THE FIELD ARE THE MESH'S FACES, not the plane: the
+		 * cutoff is read on them, from the box's side, as checkThroatSource()
+		 * reads its ratio.
+		 */
+		if ( normalisedSource->axialBoundByElement() )
+		{
+			ThroatSourceCheck const ends = checkThroatSource( potentialGf, fluxGf, 1.0 );
+			result.atCutoff = ends.maxCurrent;
+			result.cutoffR = ends.maxCurrentR;
+			result.cutoffZ = ends.maxCurrentZ;
+			result.cutoffSamples = ends.points;
+			result.relative = result.peak > 0.0 ? result.atCutoff/result.peak : 0.0;
+			return result;
+		}
+
 		mfem::Vector lower, upper;
 		mesh.GetBoundingBox( lower, upper );
 		if ( !( upper( 0 ) > lower( 0 ) ) )
@@ -8544,10 +8555,16 @@ namespace
 			return result;
 
 		/*
-		 * THE THROAT'S FACES: each mesh face both of whose vertices lie on
-		 * |z| = z_edge, on one side of z = 0, to the alignment tolerance in
-		 * the face's own length. Read from the element on the box's side,
-		 * |z| <= z_edge at its centroid, at a Gauss rule of degree 2k + 2.
+		 * THE BOX'S END FACES. Ends fitted to the field
+		 * (NormalisedSource::axialBoundByElement()): each interior face between
+		 * an element the plasma mask holds and one it excludes. Ends that are
+		 * the plane: each face both of whose vertices lie on |z| = z_edge, on
+		 * one side of z = 0, to the alignment tolerance in the face's own
+		 * length. Read from the element on the box's side at a Gauss rule of
+		 * degree 2k + 2.
+		 *
+		 * THE ANGLE between B and the face's normal at each point, the measure
+		 * of how squarely the field crosses the end.
 		 *
 		 * mu0 a |j_phi|/B = |F_p|/( R |grad B| ), with B = |q|, q the solved
 		 * flux plus the conductors' (CriticalPoints' convention), and
@@ -8561,42 +8578,65 @@ namespace
 		ConductorField const *conductors = conductorField();
 		countedHostRead( potentialField, __LINE__ );
 		countedHostRead( fluxField, __LINE__ );
+		bool const byElement = normalisedSource->axialBoundByElement();
 		mfem::Array< int > vertices;
 		mfem::Vector q( 2 );
+		mfem::Vector normal( 2 );
 		mfem::DenseMatrix gradient;
+		double angleSum = 0.0;
+		double plasmaAngleSum = 0.0;
 		for ( int f = 0; f < mesh.GetNumFaces(); ++f )
 		{
 			mesh.GetFaceVertices( f, vertices );
 			if ( vertices.Size() != 2 )
 				continue;
-			mfem::real_t const *a = mesh.GetVertex( vertices[ 0 ] );
-			mfem::real_t const *b = mesh.GetVertex( vertices[ 1 ] );
-			double const length = std::hypot( static_cast< double >( a[ 0 ] - b[ 0 ] ),
-			                                   static_cast< double >( a[ 1 ] - b[ 1 ] ) );
-			if ( !( std::abs( std::abs( static_cast< double >( a[ 1 ] ) ) - edge ) <= tolerance*length
-			        && std::abs( std::abs( static_cast< double >( b[ 1 ] ) ) - edge ) <= tolerance*length
-			        && a[ 1 ]*b[ 1 ] > 0 ) )
-				continue;
+			if ( !byElement )
+			{
+				mfem::real_t const *a = mesh.GetVertex( vertices[ 0 ] );
+				mfem::real_t const *b = mesh.GetVertex( vertices[ 1 ] );
+				double const length = std::hypot( static_cast< double >( a[ 0 ] - b[ 0 ] ),
+				                                   static_cast< double >( a[ 1 ] - b[ 1 ] ) );
+				if ( !( std::abs( std::abs( static_cast< double >( a[ 1 ] ) ) - edge ) <= tolerance*length
+				        && std::abs( std::abs( static_cast< double >( b[ 1 ] ) ) - edge ) <= tolerance*length
+				        && a[ 1 ]*b[ 1 ] > 0 ) )
+					continue;
+			}
 			mfem::FaceElementTransformations *face = mesh.GetFaceElementTransformations( f );
 			if ( face == nullptr )
 				continue;
 			// The element on the box's side.
 			int side = 0;
-			for ( int which : { 1, 2 } )
+			if ( byElement )
 			{
-				int const element = which == 1 ? face->Elem1No : face->Elem2No;
-				if ( element < 0 )
+				if ( face->Elem2No < 0 || elementInPlasma( face->Elem1No ) == elementInPlasma( face->Elem2No ) )
 					continue;
-				mfem::IsoparametricTransformation map;
-				mesh.GetElementTransformation( element, &map );
-				mfem::Vector centre;
-				map.Transform( mfem::Geometries.GetCenter( mesh.GetElementBaseGeometry( element ) ), centre );
-				if ( std::abs( centre( 1 ) ) <= edge )
-					side = which;
+				side = elementInPlasma( face->Elem1No ) ? 1 : 2;
 			}
+			else
+				for ( int which : { 1, 2 } )
+				{
+					int const element = which == 1 ? face->Elem1No : face->Elem2No;
+					if ( element < 0 )
+						continue;
+					mfem::IsoparametricTransformation map;
+					mesh.GetElementTransformation( element, &map );
+					mfem::Vector centre;
+					map.Transform( mfem::Geometries.GetCenter( mesh.GetElementBaseGeometry( element ) ), centre );
+					if ( std::abs( centre( 1 ) ) <= edge )
+						side = which;
+				}
 			if ( side == 0 )
 				continue;
 			++result.faces;
+			ThroatSourceCheck::FaceAngle faceAngle;
+			{
+				mfem::IntegrationPoint middle;
+				middle.x = 0.5;
+				mfem::Vector centre;
+				face->Face->Transform( middle, centre );
+				faceAngle.radius = centre( 0 );
+				faceAngle.z = centre( 1 );
+			}
 			int const element = side == 1 ? face->Elem1No : face->Elem2No;
 			mfem::IsoparametricTransformation map;
 			mesh.GetElementTransformation( element, &map );
@@ -8614,7 +8654,11 @@ namespace
 				double const radius = point( 0 );
 				if ( !( radius > 0.0 ) )
 					continue;
-				double const z = point( 1 ) < 0.0 ? -edge : edge;
+				// The plane's closed edge, or the point itself on fitted ends,
+				// where the source reads no z.
+				double const z = byElement ? point( 1 ) : point( 1 ) < 0.0 ? -edge : edge;
+				face->Face->SetIntPoint( &ip );
+				mfem::CalcOrtho( face->Face->Jacobian(), normal );
 				double psi = potentialField.GetValue( map, at );
 				fluxField.GetVectorValue( map, at, q );
 				fluxField.GetVectorGradient( map, gradient );
@@ -8640,11 +8684,30 @@ namespace
 				}
 				++result.points;
 				double const field = std::hypot( qR, qZ );
+				// B = ( -q_z, q_R ), and its angle with the face's normal.
+				double const along = std::abs( -qZ*normal( 0 ) + qR*normal( 1 ) )
+				                     /( field*std::hypot( normal( 0 ), normal( 1 ) ) );
+				double const angle = field > 0.0 ? std::acos( std::min( 1.0, along ) )*180.0/std::numbers::pi : 0.0;
+				result.maxAngle = std::max( result.maxAngle, angle );
+				faceAngle.angle = std::max( faceAngle.angle, angle );
+				angleSum += angle;
+				if ( normalisedSource->insidePlasma( radius, z, psi ) )
+				{
+					result.maxAnglePlasma = std::max( result.maxAnglePlasma, angle );
+					plasmaAngleSum += angle;
+					++result.plasmaPoints;
+				}
 				// grad |q| = ( grad q )^T q/|q|; gXY is d q_X/d Y.
 				double const dR = field > 0.0 ? ( gRR*qR + gZR*qZ )/field : 0.0;
 				double const dZ = field > 0.0 ? ( gRZ*qR + gZZ*qZ )/field : 0.0;
 				double const gradientB = std::hypot( dR, dZ );
 				double const current = std::abs( normalisedSource->scaledF( radius, z, psi ) )/radius;
+				if ( current > result.maxCurrent )
+				{
+					result.maxCurrent = current;
+					result.maxCurrentR = radius;
+					result.maxCurrentZ = point( 1 );
+				}
 				double const ratio = current == 0.0 ? 0.0
 				                     : gradientB > 0.0 ? current/gradientB
 				                                       : std::numeric_limits< double >::infinity();
@@ -8658,8 +8721,11 @@ namespace
 					result.current = current;
 				}
 			}
+			result.faceAngles.push_back( faceAngle );
 		}
 		result.applies = result.faces > 0;
+		result.meanAngle = result.points > 0 ? angleSum/result.points : 0.0;
+		result.meanAnglePlasma = result.plasmaPoints > 0 ? plasmaAngleSum/result.plasmaPoints : 0.0;
 		result.warned = result.ratio > warningRatio;
 		return result;
 	}
@@ -13309,6 +13375,11 @@ namespace
 			},
 			[ & ]( double radius, double z, double psi )
 			{
+				// Beyond Gamma there are no elements to bound a box whose ends
+				// are the mesh's, so its axial bound there is the plane its
+				// ends start on (NormalisedSource::setAxialBoundByElement()).
+				if ( plasma.axialBoundByElement() && !( std::abs( z ) <= plasma.plasmaSupportAxialEdge() ) )
+					return 0.0;
 				try
 				{
 					return plasma.scaledF( radius, z, psi );
@@ -18379,24 +18450,7 @@ namespace
 			 */
 			if ( cutPlasmaEdgeChoice.enabled && sourceIntegrator != nullptr )
 			{
-				countedHostRead( state, __LINE__ );
-				std::array< std::vector< int >, 2 > const rejected
-					= rejectedElements( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] );
-				std::vector< int > const &doubly = rejected[ 0 ];
-				std::vector< int > const &straddling = rejected[ 1 ];
-				if ( !straddling.empty() )
-				{
-					std::string named;
-					for ( std::size_t i = 0; i < straddling.size() && i < 8; ++i )
-						named += ( i ? ", " : "" ) + std::to_string( straddling[ i ] );
-					throw ThroatStraddledError(
-						"meq::GradShafranovSolver::solve: the box's throat |z| = "
-						+ std::to_string( normalisedSource ? normalisedSource->plasmaSupportAxialEdge() : 0.0 )
-						+ " is not mesh-aligned where the plasma meets it: " + std::to_string( straddling.size() )
-						+ " element(s) straddle it (" + named + ( straddling.size() > 8 ? ", ..." : "" )
-						+ "). The cut rule beside a box reads the throat by element membership; mesh the plane "
-						"as faces ([mesh.generate] AlignPlasma, EDGE-NEWTON-PLAN.md section 1.9)", straddling );
-				}
+				std::vector< int > const doubly = doublyCutElements( state );
 				if ( !doubly.empty() )
 				{
 					++doublyCutEvaluationCount;
@@ -23765,10 +23819,6 @@ namespace
 					// doublyCutStops).
 					if ( cutPlasmaEdgeChoice.doublyCutStops
 					     && dynamic_cast< DoublyCutElementsError const * >( &broke ) != nullptr )
-						throw;
-					// A throat the plasma meets off the mesh's faces is the
-					// configuration's, at every trial.
-					if ( dynamic_cast< ThroatStraddledError const * >( &broke ) != nullptr )
 						throw;
 					// A normalisation the source will not accept -- psi_ax through
 					// zero, most often -- is a step that left the branch. Reject

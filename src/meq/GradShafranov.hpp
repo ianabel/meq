@@ -1139,33 +1139,6 @@ namespace meq
 	};
 
 	/**
-	 * ELEMENTS STRADDLING A BOX'S THROAT THAT THE PLASMA REACHES, refused
-	 * (EDGE-NEWTON-PLAN.md section 1.9, the user's second assumption): the
-	 * cut rule reads the plane |z| = z_edge by element membership, so where
-	 * the plasma meets it the mesh must carry it as faces. Refinement does not
-	 * put a plane on faces, so this is a configuration's error, not the
-	 * adaptive loop's: thrown by the bordered solve at the first residual that
-	 * meets one, at every step and trial, naming the elements.
-	 */
-	class ThroatStraddledError : public std::invalid_argument
-	{
-		public:
-			ThroatStraddledError( std::string const &message, std::vector< int > elementsIn )
-				: std::invalid_argument( message ), elementList( std::move( elementsIn ) )
-			{
-			}
-
-			/// The mesh elements straddling the throat, ascending.
-			std::vector< int > const &elements() const
-			{
-				return elementList;
-			}
-
-		private:
-			std::vector< int > elementList;
-	};
-
-	/**
 	 * EDGE-NEWTON-PLAN.md SECTION 1.6's SPLIT OF THE X-POINT ELEMENT. Near a
 	 * tracked saddle { Psi > 0 } is two opposite sectors, the core and the
 	 * private flux region, and the element holding x_X holds both; the plasma
@@ -3938,11 +3911,6 @@ namespace meq
 			 */
 			std::vector< int > doublyCutElements( mfem::Vector const &state ) const;
 
-			/// The elements straddling a box's throat that the plasma reaches
-			/// at @a state, refused as ThroatStraddledError. Empty off a box or
-			/// with the cut rule off. Host loop, as doublyCutElements().
-			std::vector< int > straddledThroatElements( mfem::Vector const &state ) const;
-
 			/// The last bordered solve's residual evaluations that met a doubly
 			/// cut element, and every element met, ascending: the measurement of
 			/// a transient one under CutPlasmaEdge::doublyCutStops = false.
@@ -6688,7 +6656,10 @@ namespace meq
 			 */
 			struct ThroatSourceCheck
 			{
-				/// A box support whose throat lies in the mesh as faces.
+				/// A box support whose ends lie in the mesh as faces: the plane
+				/// |z| = z_edge, or under NormalisedSource::
+				/// setAxialBoundByElement() the faces between the elements the
+				/// plasma mask holds and those it excludes.
 				bool applies = false;
 				/// The source's z_edge.
 				double axialEdge = 0.0;
@@ -6707,6 +6678,27 @@ namespace meq
 				double field = 0.0;
 				double lengthScale = 0.0;
 				double current = 0.0;
+				/// The angle, degrees, between B and the end faces' normal: the
+				/// largest and the mean over the points read.
+				double maxAngle = 0.0;
+				double meanAngle = 0.0;
+				/// The same over the points the plasma crosses, 0 < Psi <= 1:
+				/// where the end's fit to the field matters.
+				double maxAnglePlasma = 0.0;
+				double meanAnglePlasma = 0.0;
+				int plasmaPoints = 0;
+				/// The largest mu0 |j_phi| = |F_p|/R on the end faces, and where.
+				double maxCurrent = 0.0;
+				double maxCurrentR = 0.0;
+				double maxCurrentZ = 0.0;
+				/// Per face: its midpoint and the largest angle on it, degrees.
+				struct FaceAngle
+				{
+					double radius = 0.0;
+					double z = 0.0;
+					double angle = 0.0;
+				};
+				std::vector< FaceAngle > faceAngles;
 				/// The threshold it was judged against, and whether it is over.
 				double warningRatio = 0.0;
 				bool warned = false;

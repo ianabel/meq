@@ -57,6 +57,7 @@ set(MEQ_UNIT_TESTS
 	SourceTests
 	SourceFactoryTests
 	SourceViewTests
+	ThroatPolygonTests
 	WarmStartTests
 	ZernikeTests)
 

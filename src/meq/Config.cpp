@@ -1880,7 +1880,7 @@ namespace meq
 		{
 			Table discretisation( document, "discretisation", sourceName, true );
 			discretisation.rejectUnknownKeys( { "PolynomialDegree", "Tau", "TauScaling", "TauFloorRadius",
-			                                     "TauFollowsReaction", "cut" } );
+			                                     "TauFollowsReaction", "CutRule", "cut" } );
 
 			discretisationOptions.polynomialDegree = discretisation.getInteger( "PolynomialDegree" );
 			if ( discretisationOptions.polynomialDegree < 0 )
@@ -2205,6 +2205,22 @@ namespace meq
 					discretisation.fail( "TauFollowsReaction", "means nothing beside a Solov'ev source, "
 					                     "whose F does not depend on psi: there is no reaction to follow" );
 			}
+
+			/*
+			 * `CutRule` -- THE PLASMA EDGE INTEGRATED EXACTLY (EDGE-NEWTON-PLAN.md,
+			 * meq::CutPlasmaEdge), or on the fixed rule with the pointwise gate.
+			 * A DISCRETISATION CHOICE, NOT A SOLVER KNOB: both are discretisations
+			 * of one equilibrium, 1.5e-07 of psi_inner apart on geq's mirror
+			 * (M-476). True by default beside a box support (CE-8), false
+			 * everywhere else; true beside a one-sided support waits for the
+			 * driver with no sweeps (CE-5), and is refused until then.
+			 */
+			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", box );
+			if ( discretisationOptions.cutRule && !box )
+				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, which the driver runs "
+				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
+				                     "one-sided one: that is EDGE-NEWTON-PLAN.md CE-5, the driver with no sweeps. "
+				                     "Remove the key" );
 
 			// [discretisation.cut]: the exact cut rule's orders, depth and
 			// tolerance, each absent for derived (meq::CutPlasmaEdge). Ranges
