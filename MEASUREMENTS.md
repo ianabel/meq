@@ -22193,10 +22193,9 @@ precision at double's standard*).
 
 ### M-479
 
-**q_h IN SINGLE IS THE TRACE'S ROUNDING DIFFERENTIATED: WITH THE TRACE AT
-0.43 eps AND AN EXACT LOCAL RECOVERY, q_h's NOISE IS 16 TIMES THAT, 8.5e-7 OF
-ITS LARGEST VALUE; NO WORKING-PRECISION TRACE SOLVE CAN GO UNDER IT, AND 1e-7
-NEEDS THE TRACE CARRIED BEYOND ONE real_t.** `RecoveryPrecision`, `n16k2`, at
+**q_h RECOVERED IN SINGLE IS THE TRACE'S ROUNDING DIFFERENTIATED: WITH THE
+TRACE AT 0.43 eps AND AN EXACT LOCAL RECOVERY, q_h's NOISE IS 16 TIMES THAT,
+8.5e-7 OF ITS LARGEST VALUE, AND NO real_t TRACE SOLVE GOES UNDER IT.** `RecoveryPrecision`, `n16k2`, at
 `a5ddce6`, `builds/parity-single` (host, local refinement on, `OMP = 2`,
 `MKL = 1`); M-371's noise measure: 21 states 1e-5 apart in the box's source
 mix, sigma the second differences' root mean square over sqrt( 6 ), of the
@@ -22228,14 +22227,130 @@ So, separated:
   `n = 16`, `k = 3` (M-379's row (d)). It is conditioning, not a cancellation
   in how `q_h` is formed.
 
-Hence the floor of `q_h` in single is about `0.43 eps x L/h`, 6e-7 to 1.7e-6
-on these meshes, whatever the trace solve. To reach 1e-7 the recovery must be
-fed a trace that carries more than one `real_t` of information, for instance
-a float-float pair `( hi, lo )` refined against a residual formed by a
-compensated dot product (TwoProduct by FMA, Dot2), with the local recovery
-reading both halves. That reaches the trace solve, the trace's storage, the
-local recovery (MFEM's `DarcyHybridization`) and their batched device routes:
-not a spot fix (`TODO`, *Single precision at double's standard*).
+Hence the floor of `q_h` RECOVERED FROM A real_t TRACE is about
+`0.43 eps x L/h`, 6e-7 to 1.7e-6 on these meshes, whatever the trace solve.
+Two routes go under it, and neither is a spot fix (`TODO`, *Single precision
+at double's standard*): feed the recovery a trace carried as a float-float
+pair `( hi, lo )`; or refine the whole state ( q, psi, psihat ) against a
+residual evaluated without round-off, so that `q_h` is an unknown held to its
+own ulps rather than a derivative of the trace's -- M-481 measures that a
+float state against an exact residual holds `psi_ax` within two ulps. Both
+reach MFEM's `DarcyHybridization` and its batched device routes.
+
+### M-480
+
+**A WARM RESOLVE AFTER A SMALL TABLE STEP TOOK NO STEP IN SINGLE, AND ITS
+FIRST STEP CRAWLED IN BOTH BUILDS: THE ROUND-OFF STOP ACCEPTED ANY START
+UNDER ITS TEN-eps GATE, AND ON A WHOLE-ITERATE RESTART THE LOCATED AXIS'S
+ROW WAS EMPTY AT ITERATION 0.** `fixed-d-tcv` (16406 elements, `k = 2`,
+`psi_ax` on the located axis), solved cold, then `p'` scaled by `1 + h` and
+restarted from the cold `.nc` (`[initialguess]`, the exact restart);
+`psi_ax` read from the `.nc` at full precision, `MKL = 1`, `OMP = 4`,
+`builds/parity-{single,double}`.
+
+| h | single, `cec7500` | double, `cec7500` | single, fixed | double, fixed |
+|---|---|---|---|---|
+| 1e-6 | 0 steps, `d` 0 | 2 steps (first at 1/256) | 0 steps, `d` 0 | 1 step, `d/h` 3.5472e-3 |
+| 1e-5 | 0 steps, `d` 0 | 2 steps | 0 steps, `d` 0 | 1 step, 3.5472e-3 |
+| 1e-4 | 0 steps, `d` 0 | 3 steps (first at 1/256), 3.5472e-3 | 1 step, 3.5502e-3 | 2 steps, 3.5472e-3 |
+| 2e-4 | 0 steps, `d` 0 | 3 steps, 3.5472e-3 | 1 step, 3.5486e-3 | 2 steps, 3.5472e-3 |
+
+`d` is the move of `psi_ax` = 1.7557e-02; `d/h` 3.55e-3 is 2e-4 of `psi_ax`
+per unit `h`, so h = 1e-4 moves it 2e-5 of itself.
+
+**Two defects.**
+
+1. *The gate.* `convergedAtRoundOff()` accepted an iterate under
+   `newtonTolerance()`'s ten eps with no step if it was the FIRST (M-305's
+   restart rule). In single that gate is 1.2e-6 absolute, and the warm
+   start's residual at h = 1e-4 is 3.8e-8. Now a bordered solve that starts
+   under the gate evaluates its full first step, as the line search does,
+   and keeps it if it halves the merit; one that does not is put back and the
+   start is the answer, so a restart at its own answer still reproduces it to
+   the bit (M-305; `OutputConversion`'s `theNetCDFRestartsAtTheAnswer` green
+   in both builds). The plain Newton path, with no line search to evaluate
+   the step, keeps a first iterate only within 4 f.
+2. *The first warm step.* On a whole-iterate restart the cold reference's
+   evaluation leaves `constraintLocated` false, so iteration 0's axis row is
+   empty and the step moves the field with `psi_ax` held (the decoupled first
+   step the comment beside `target` records): the full step put the axis
+   constraint at 5.6e-6 against a residual of 3.7e-8 (`dS` 1.4e-17, the peak
+   moving 5.6e-6), and the line search cut it to 1/256. A cold start keeps
+   that step, for the branch reason recorded there; a whole-iterate restart is
+   an answer, so the flag and `argDof` are now put back on the iterate before
+   the first step. Double's warm resolves then take one or two full steps,
+   quadratically. (Making the first step's normalisation column the assembled
+   one that every later step uses was tried first and changed nothing.)
+
+**What the put-back costs in single.** Where the input's change is under
+about twice the residual's floor the first step does not halve the merit
+and the start is kept: at h = 1e-5 single's warm start is 7.0e-9 against a
+floor of 5.9e-9, and `psi_ax` keeps its old value where double moves it
+3.5e-8, 2e-6 of itself. Keeping the first step whatever it does to the merit
+(scratch) recovers the move to the floor's noise at every h, and costs the
+bitwise restart:
+
+| h | 0 | 1e-7 | 1e-6 | 1e-5 | 1e-4 |
+|---|---|---|---|---|---|
+| single, first step kept: `d` | 3.0e-10 | 6.5e-10 | 3.88e-09 | 3.58e-08 | 3.55e-07 |
+| double: `d` | 0 | 3.5e-10 | 3.55e-09 | 3.55e-08 | 3.55e-07 |
+
+The restart at its own answer then moves `psi_ax` by 1.7e-8 of itself in
+one step. Which of the two single wants -- the restart's bitwise
+reproduction or a sub-floor input change carried -- is the user's decision
+(`TODO`, *Single precision at double's standard*).
+
+**Asserted**: `OutputConversion`'s
+`aWarmResolveMovesTheAnswerLinearlyInATableStep`, `fixed-h-circular`, `p'`
+scaled by `1 + 1e-4` and `1 + 2e-4`: each warm resolve takes a step, `psi_ax`
+moves 1.6436e-06 and 3.2758e-06 in single (ratio 1.9930) against 1.6333e-06
+and 3.2665e-06 in double (1.99998), the bound a ratio within 2% of 2 and a
+move over 1e-7 of `psi_ax`, the same in both builds. With main's
+start-under-the-gate rule restored the case reads 0 steps and a move of 0 in
+single, and fails.
+
+### M-481
+
+**THE LIMITED TOKAMAK'S SINGLE GAP IS THE RESIDUAL'S EVALUATION ROUND-OFF,
+NOT ITS STATE'S, AND NOT THE AXIS ROW: A FIXED PERTURBATION OF THE FLUX
+BLOCK MOVES psi_ax THE SAME UNDER EVERY AXIS CONSTRAINT, AND DOUBLE'S
+RESIDUAL ON A STATE ROUNDED TO FLOAT EVERY ITERATION HOLDS psi_ax WITHIN TWO
+OF ITS FLOAT ULPS.** `builds/parity-double` at the branch head, scratch
+hooks in the bordered loop (not committed), `examples/limited-tokamak.toml`
+with absolute inputs, `MKL = 1`, `OMP = 4`. M-478's noise was re-drawn at
+every residual evaluation; here one fixed vector of norm 1e-8 is added to
+the flux block's 32020 entries at every evaluation, so the solve converges to
+the root of `F + n` and the move is the bordered Jacobian's response:
+
+| axis constraint | `psi_ax`, unperturbed | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|---|
+| located (the default) | 9.4844038004e-02 | +5.1e-07 | -4.6e-07 | -1.38e-06 |
+| a prescribed point at the located axis | 9.4843968469e-02 | +5.0e-07 | -4.6e-07 | -1.38e-06 |
+| the nodal maximum | 9.4753453213e-02 | +4.8e-07 | -4.8e-07 | -1.44e-06 |
+
+So the response is the same under all three, 5e-6 to 1.5e-5 of `psi_ax` per
+1e-8 of residual, with the profile scale moving three times as far: it is
+not the located axis reading `q_h`. (M-478's re-drawn noise read 40 times
+less under the nodal maximum; with the perturbation fixed that difference is
+gone, so it was the noisy iteration's path.) A random flux-block residual
+enters through its divergence as a current perturbation, roughly `L/h` times
+a smooth one, and the current's own sensitivity (M-478: 1.4 per unit) does
+the rest. The case without `PlasmaCurrent` lands on another equilibrium for
+one seed and crawls 203 steps for another, so the scale border's share is
+not separated here.
+
+**The state is not the limit.** Double's residual, evaluated on a state
+whose every entry and label is rounded to float at the head of each Newton
+iteration, keeps `psi_ax` between 9.484402835e-02 and 9.484405071e-02 over
+iterations 387 to 400 (it never meets a stop made for unrounded states),
+against double's 9.484403800e-02: within two float ulps of `psi_ax`, 1.6e-7.
+Real single sits 1.7e-4 away. So the amplified error is the ROUND-OFF OF
+EVALUATING the residual, not the rounding of the iterate: a residual
+evaluated without its round-off -- error-free products (TwoProduct by FMA)
+and compensated sums (Dot2) in the element-local residual, or the classic
+iterative refinement with an accurate residual -- would put a float state
+within its own ulps, whatever the conditioning. The element-local residual
+is MFEM's (`DarcyHybridization`, the NPC operator, host and batched).
 
 ### M-482
 

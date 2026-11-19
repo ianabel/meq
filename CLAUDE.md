@@ -237,10 +237,15 @@ lands 1.7e-4 from double's cold, the flux block's residual noise amplified
 `MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
 `B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
 `k = 1` rates and `V′` gap hold at 1e-6 in both builds
-(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h`'s floor in single is the trace's
-rounding differentiated, 16× its 0.43ε at `n = 16`, which no working-precision
-trace solve goes under (→ **[M-479](MEASUREMENTS.md#m-479)**): what reaches
-1e-7 is the user's decision (`TODO`, *Single precision at double's standard*).
+(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h` recovered from a `real_t` trace has a
+floor of the trace's rounding differentiated, 16× its 0.43ε at `n = 16`
+(→ **[M-479](MEASUREMENTS.md#m-479)**), and the limited tokamak's gap is the
+residual's evaluation round-off amplified, not its state's: double's residual
+on a float-rounded state holds `psi_ax` within two ulps
+(→ **[M-481](MEASUREMENTS.md#m-481)**). Under the filament split the mirrors
+already meet 1e-7 in the total field (→ **[M-482](MEASUREMENTS.md#m-482)**).
+What reaches 1e-7 for the tokamaks is the user's decision (`TODO`, *Single
+precision at double's standard*).
 `SafetyFactorSolver`'s round trip (5.9e-7 against 1e-7, its `cuda` arm
 1.3e-7) and `QDrivenCurvedBoundary` (converged, `g²` 1.1e-5 against 2.4e-6)
 read the map's own floor.

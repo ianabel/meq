@@ -394,6 +394,98 @@ BOOST_AUTO_TEST_CASE( theNetCDFRestartsAtTheAnswer )
 // sweep's move alone is a coin toss -- measured in single, the restart moved
 // 3.8e-07 against a last sweep of 8.0e-08 and a 64 eps of 6.3e-07. In double
 // the last sweep moved no printed digit, and nor does the restart.
+/*
+ * A WARM RESOLVE AFTER A SMALL TABLE STEP MOVES THE ANSWER LINEARLY IN THE
+ * STEP, IN BOTH BUILDS. p' scaled by 1 + h, h = 1e-4 and 2e-4, each restarted
+ * from the unscaled answer's .nc: each takes a Newton step, psi_ax moves by
+ * more than the format could hide, and the two moves are in the ratio 2. In
+ * single the round-off stop's gate is ten eps, 1.2e-6, and a warm start under
+ * it took no step at all however far the input had moved -- fixed-d-tcv's
+ * psi_ax kept its old value to every digit at h = 1e-4, where double moves it
+ * 2e-5 -- and on the located axis the first warm step crawled at 1/256 with
+ * psi_ax held (MEASUREMENTS.md M-480).
+ */
+BOOST_AUTO_TEST_CASE( aWarmResolveMovesTheAnswerLinearlyInATableStep )
+{
+	std::string const directory = fresh( "warm-step" );
+	std::string const here = std::filesystem::absolute( directory ).string();
+	BOOST_TEST_REQUIRE( runIn( directory, std::string( driver() ) + " "
+	                           + meq::test::sourcePath( "examples/fixed-h-circular.toml" ) )
+	                    == 0, slurp( directory + "/log" ) );
+	auto psiAxis = [ & ]( std::string const &stem )
+	{
+		std::smatch match;
+		std::string const text = header( directory + "/" + stem + ".nc" );
+		BOOST_TEST_REQUIRE( std::regex_search( text, match,
+			std::regex( ":psi_axis = ([-+0-9.eE]+)" ) ), text );
+		return std::stod( match[ 1 ] );
+	};
+	double const base = psiAxis( "fixed-h-circular" );
+
+	static double scale;
+	static std::string table, stem;
+	auto resolve = [ & ]( double h )
+	{
+		// p' scaled by 1 + h: every column after the abscissa.
+		std::istringstream in( slurp( meq::test::sourcePath(
+			"examples/fixed-h-circular-pprime.dat" ) ) );
+		std::ostringstream out;
+		out.precision( 17 );
+		for ( std::string line; std::getline( in, line ); )
+		{
+			std::istringstream fields( line );
+			std::vector<double> values;
+			for ( double v; fields >> v; )
+				values.push_back( v );
+			if ( line.empty() || line[ 0 ] == '#' || values.size() < 2 )
+			{
+				out << line << "\n";
+				continue;
+			}
+			out << values[ 0 ];
+			for ( std::size_t i = 1; i < values.size(); ++i )
+				out << " " << values[ i ]*( 1.0 + h );
+			out << "\n";
+		}
+		scale = h;
+		stem = "warm-" + std::to_string( static_cast<int>( std::lround( h*1.0e5 ) ) );
+		table = here + "/" + stem + "-pprime.dat";
+		std::ofstream( table ) << out.str();
+		std::string const config = variant( directory, "fixed-h-circular", stem,
+			[]( std::string const &text )
+			{
+				std::string t = std::regex_replace( text,
+					std::regex( "\nPPrimeFile = \"[^\"]*\"" ), "\nPPrimeFile = \"" + table + "\"" );
+				t = std::regex_replace( t,
+					std::regex( "\n\\[initialguess\\]\n(?:[A-Za-z]+ = [^\n]*\n)+" ), "\n" );
+				t = std::regex_replace( t, std::regex( "\n\\[source\\]\n" ),
+					"\n[initialguess]\nType = \"gridfunction\"\nFile = \""
+					+ std::filesystem::absolute( "output-conversion/warm-step/fixed-h-circular.nc" ).string()
+					+ "\"\n\n[source]\n" );
+				return std::regex_replace( t, std::regex( "Prefix = \"[^\"]*\"" ),
+				                           "Prefix = \"" + stem + "\"" );
+			} );
+		BOOST_TEST_REQUIRE( runIn( directory, std::string( driver() ) + " " + config ) == 0,
+		                    slurp( directory + "/log" ) );
+		std::string const log = slurp( directory + "/log" );
+		BOOST_TEST( log.find( "an exact restart" ) != std::string::npos, log );
+		BOOST_TEST( newtonSteps( log ) > 0,
+		            "p' scaled by 1 + " << h << " and restarted from the unscaled answer took "
+		            << newtonSteps( log ) << " Newton steps (MEASUREMENTS.md M-480):\n" << log );
+		return psiAxis( stem ) - base;
+	};
+	double const one = resolve( 1.0e-4 );
+	double const two = resolve( 2.0e-4 );
+	std::printf( "  warm resolve after p' x ( 1 + h ): psi_ax %.12e; h = 1e-4 moves it %.6e, "
+	             "2e-4 %.6e, ratio %.6f\n", base, one, two, two/one );
+	// 1e-4 of p' moves this psi_ax by about 1e-6 of itself in double; a
+	// resolve that kept the old answer moves it by nothing.
+	BOOST_TEST( std::abs( one ) > 1.0e-7*std::abs( base ),
+	            "h = 1e-4 moved psi_ax by " << one << " of " << base );
+	BOOST_TEST( std::abs( two/one - 2.0 ) < 0.02,
+	            "the warm resolve's move is not linear in the table step: " << two/one );
+}
+
 BOOST_AUTO_TEST_CASE( theRestartCarriesTheWholeState )
 {
 	struct Case { char const *example; int most; };

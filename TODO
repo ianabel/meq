@@ -195,29 +195,36 @@ Branch single-parity. The census of every format-dependent site is the
 helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
 
-  THE DECISION IN FRONT OF THE USER (M-478, M-479). q_h's floor needs the
-  trace carried beyond one real_t, which is more than a limited spot; the
-  limited tokamak's gap is a second measurement whose remedy is not yet
-  separated from that one:
-  - q_h's floor is the trace's rounding differentiated. On the linear path
-    the trace is already at 0.43 eps (its own half-ulp), and with an exact
-    local recovery q_h's noise is 16x that, 8.5e-7, growing as n (13x to
-    34x); the shipped refined recovery adds 1.3x. No working-precision
-    trace solve, stopping test or compensated residual goes under it. 1e-7
-    wants a float-float trace (hi, lo) refined against a compensated residual
-    (TwoProduct by FMA, Dot2), read by the local recovery: the trace solve,
-    its storage, MFEM's DarcyHybridization recovery, and their batched
-    device routes (CUDA has FMA). On a Newton path the solve may also stop
-    above 0.43 eps (4.9e-7 on manta/session's warm-against-cold case); a
-    better stop buys that factor and no more.
-  - The limited tokamak (M-478): psi_ax
-    is 1.7e-4 from double's in single (scale 4.9e-4), and the amplifier is the
-    flux block of the field residual: noise of norm 1e-7 there moves
-    double's answer by up to 1.2e-4, anywhere on the mesh; in the potential
-    or trace block by 1e-6 to 3e-6. The continuous problem is not sensitive
-    (an input perturbed by 1e-6 moves psi_ax 1.2e-6 to 1.4e-6). Whether a
-    float-float trace alone closes it is not measured. Until decided, the
-    driver items below stand.
+  THE DECISIONS IN FRONT OF THE USER (M-478 to M-482).
+  - WHERE THE ERROR COMES FROM. On the limited tokamak single's psi_ax is
+    1.7e-4 from double's. It is the ROUND-OFF OF EVALUATING the residual,
+    not the rounding of the state and not the axis row: a fixed flux-block
+    perturbation of norm 1e-8 moves psi_ax 5e-6 to 1.5e-5 alike under the
+    located axis, a prescribed point and the nodal maximum, and double's
+    residual on a state rounded to float every iteration holds psi_ax within
+    two float ulps (1.6e-7) (M-481). q_h recovered from a real_t trace has a
+    floor of 0.43 eps x L/h, 16x at n = 16 (M-479).
+  - THE TWO ROUTES. (a) A residual evaluated without its round-off --
+    error-free products (TwoProduct by FMA, CUDA has it) and compensated sums
+    (Dot2) in the element-local residual -- with the whole state ( q, psi,
+    psihat ) refined against it, so q_h is an unknown held to its own ulps.
+    (b) A float-float trace (hi, lo) fed to the recovery. Both reach MFEM's
+    DarcyHybridization (the NPC residual and the recovery) and their batched
+    device routes, so either is an upstream request, not a spot fix here.
+  - THE SCOPE. Under the filament split the mirrors already meet 1e-7 in the
+    total field: B 1.2e-7 / 5.1e-8 at worst outside the coil packs, rms
+    3.6e-9, psi_ax 1.8e-8 and 1.5e-8, |psi_p|/|psi| 6e-4 and 2e-4. The
+    limited tokamak with the same split (|psi_p|/|psi| 0.41) misses: B
+    8.8e-6, psi_ax 1.2e-5 (M-482). The routes are for the tokamaks.
+  - A WARM RESOLVE'S SUB-FLOOR INPUT CHANGE (M-480). A bordered solve that
+    starts under the round-off gate now tries its first step and keeps it if
+    it halves the merit, so a restart at its own answer still reproduces it
+    to the bit. Where the input's change is under about twice the floor the
+    step is put back: fixed-d-tcv at p' x ( 1 + 1e-5 ) keeps psi_ax where
+    double moves it 2e-6 of itself. Keeping the first step whatever it does
+    carries the change to the floor's noise at every h (3.58e-8 against
+    3.55e-8 at 1e-5) and moves a restart at its own answer by 1.7e-8 in one
+    step. Which one single wants is the user's call.
   The extraction and flux-surface floors (ExtractionContinuity,
   FluxSurfaceConvergence) are to be checked against the trace's gap before
   any fix at the extraction: the session case reads the trace's gap

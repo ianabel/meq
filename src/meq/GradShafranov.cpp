@@ -3075,11 +3075,15 @@ namespace
 		{
 			if ( !( norm <= gate ) )
 				return false;
-			// A solve that STARTS under the gate takes no step: a restart at
-			// its own answer is the case, and it must reproduce that answer
-			// exactly rather than move it by a step of noise (M-305).
+			// A solve that STARTS under the gate takes no step only AT THE
+			// FLOOR: a restart at its own answer is the case, and it must
+			// reproduce that answer exactly rather than move it by a step of
+			// noise (M-305). A restart whose input has changed starts above
+			// the floor and takes the step its residual calls for, however far
+			// under the gate: single's ten eps is 1.2e-6, and a warm resolve
+			// after a table step of 1e-4 starts at 3.7e-8 (M-480).
 			if ( previous < 0.0 )
-				return true;
+				return norm <= 4.0*ulp;
 			// Within four ulps' worth of residual: at the floor, no step needed
 			// to show it. Under the gate only, so where the ulp is inflated --
 			// a discontinuous source, an ulp moving a quadrature point across
@@ -3179,7 +3183,7 @@ namespace
 				{
 					if ( !isFinal )
 						history.push_back( norm );
-					if ( roundOffGate > 0.0 && !isFinal && it > 0
+					if ( roundOffGate > 0.0 && !isFinal
 					     && static_cast<double>( norm ) <= roundOffGate )
 						lastResidual = r;
 					stage( "newton.residual", it, r );
@@ -3217,14 +3221,13 @@ namespace
 						double const previous =
 							history.size() >= 2 ? history[ history.size() - 2 ] : -1.0;
 						// The ulp's worth of residual, only where it can decide:
-						// under the gate and after a step. lastResidual is F( x )
+						// under the gate, the first iterate included (M-480). lastResidual is F( x )
 						// at this iterate, less a right hand side that is zero on
 						// this path; the perturbed evaluation is on the operator
 						// INSIDE the component refresh, so on the support F( x )
 						// was taken on.
 						double ulp = 0.0;
-						if ( value <= roundOffGate && previous >= 0.0
-						     && ulpOperator != nullptr )
+						if ( value <= roundOffGate && ulpOperator != nullptr )
 						{
 							perturbByOneUlp( x, perturbed );
 							mfem::Vector shifted( lastResidual.Size() );
@@ -20480,7 +20483,22 @@ namespace
 		 * with a first-step accident. What it costs meanwhile is that no clean
 		 * Newton ORDER can be read off a history whose first step used a
 		 * different Jacobian from the rest.
+		 *
+		 * **A WHOLE-ITERATE RESTART IS RE-ESTABLISHED, AND A COLD START IS
+		 * NOT.** setInitialState()'s iterate is an equilibrium's answer, so the
+		 * branch question above does not arise, and there the decoupled first
+		 * step is wrong in a way that matters: the residual is the input's
+		 * small change, and a step that moves the field with psi_ax held put
+		 * the axis row 5.6e-6 out on fixed-d-tcv with p' scaled by 1 + 1e-4,
+		 * against a residual of 3.7e-8, so the line search cut it to 1/256 and
+		 * in single the round-off stop accepted that crawl (MEASUREMENTS.md
+		 * M-480). The flag and argDof are put back on the iterate here.
 		 */
+		if ( stateGivenThisSolve && hasNormalisation )
+		{
+			peak = peakAt( unknown, s, &argElement, &argDof );
+			constraint = s - peak;
+		}
 
 		double const target = std::max( newtonAbsoluteTolerance,
 		                                newtonRelativeTolerance*reference );
@@ -20729,6 +20747,19 @@ namespace
 			std::max( newtonTolerance( newtonAbsoluteTolerance ),
 			          newtonTolerance( newtonRelativeTolerance )*reference );
 		bool stoppedAtRoundOff = false;
+		/*
+		 * A SOLVE THAT STARTS UNDER THE GATE TRIES ITS FIRST STEP AND KEEPS IT
+		 * ONLY IF IT HALVES THE MERIT. The first iterate is not judged by f:
+		 * on fixed-d-tcv in single a warm resolve after p' scaled by 1 + 1e-4
+		 * starts at 3.8e-8, under 4 f, and its answer moves by 2e-5 relative
+		 * (MEASUREMENTS.md M-480). So the full step is evaluated, as the line
+		 * search does, and one that does not halve the merit is put back: the
+		 * start was at the floor, and a restart at its own answer reproduces it
+		 * exactly (M-305). In double the gate is the request, a start under it
+		 * has met the request, and none of this runs.
+		 */
+		bool startedUnderGate = false;
+		bool stopAtStart = false;
 		auto roundOffMet = [ & ]( double current ) -> bool
 		{
 			if ( !linearisationChoiceValue.isNewton() )
@@ -20741,6 +20772,11 @@ namespace
 			// Newton's -- every warm sweep was one Picard step (M-306).
 			std::size_t const length = newtonResidualHistory.size();
 			double const previous = length >= 2 ? newtonResidualHistory[ length - 2 ] : -1.0;
+			if ( previous < 0.0 )
+			{
+				startedUnderGate = current <= roundOffGate;
+				return false;
+			}
 			/*
 			 * THE ULP'S WORTH OF RESIDUAL ON EVERY UNKNOWN: the field block by
 			 * one ulp of each entry, and the labels psi_ax and psi_bnd and the
@@ -20786,6 +20822,16 @@ namespace
 		for ( int iteration = 0; iteration <= newtonMaxIterations*phaseCount;
 		      ++iteration, ++phaseIteration )
 		{
+			// The first step was tried and put back (startedUnderGate): the
+			// starting iterate is the answer, with no step counted.
+			if ( stopAtStart )
+			{
+				stoppedAtRoundOff = true;
+				inverseTargetsMetValue = true;
+				converged = true;
+				break;
+			}
+
 			if ( linearisationChoiceValue.isPicard() )
 				borderedPicardIterationCount = phaseIteration;
 
@@ -23294,6 +23340,14 @@ namespace
 					           && trialMerit <= penaltyMerit
 					                            + 1.0e-4*damping*penaltySlope
 					           && penaltySlope < 0.0;
+				if ( startedUnderGate && iteration == 0 && trial == 0
+				     && !( trialMerit <= 0.5*( inverseSolve ? penaltyMerit : norm ) ) )
+				{
+					stopAtStart = true;
+					accepted = false;
+					bestDamping = 0.0;
+					break;
+				}
 				if ( accepted )
 				{
 					borderStepHistory.back().damping = damping;
@@ -23317,7 +23371,7 @@ namespace
 
 			if ( !accepted )
 			{
-				if ( bestDamping == 0.0 )
+				if ( bestDamping == 0.0 && !stopAtStart )
 				{
 					/*
 					 * A PICARD PHASE HANDS OFF HERE RATHER THAN FAILING, and
