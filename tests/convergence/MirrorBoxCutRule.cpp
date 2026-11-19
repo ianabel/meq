@@ -50,6 +50,7 @@
 #include "mfem.hpp"
 
 #include "ConvergenceHarness.hpp"
+#include "RoundOffFloor.hpp"
 #include "analytic/TwoLabelEdge.hpp"
 #include "meq/CutRule.hpp"
 #include "meq/GradShafranov.hpp"
@@ -296,6 +297,10 @@ namespace
 		/// [0] the outer's and [1] the inner's edge term off.
 		std::array< double, 2 > worst{ 0.0, 0.0 };
 		std::array< std::array< double, 2 >, 2 > worstOff{};
+		/// The Richardson difference's own remainder on the same elements and
+		/// directions: the combination at the step against the one at half
+		/// of it. Reads no Jacobian.
+		std::array< double, 2 > truncation{ 0.0, 0.0 };
 	};
 
 	LabelElementCheck checkElements( int j, int k, int n, double sigma )
@@ -365,13 +370,20 @@ namespace
 			{
 				mfem::Vector d;
 				directionOf( trial + e, el.GetDof(), 0, el.GetDof(), d );
-				mfem::Vector fine, coarse;
+				mfem::Vector fine, coarse, finer;
 				difference( el, tr, elfun, d, step, fine );
 				difference( el, tr, elfun, d, 2.0*step, coarse );
+				difference( el, tr, elfun, d, 0.5*step, finer );
 				mfem::Vector derivative( fine );
 				derivative *= 4.0/3.0;
 				derivative.Add( -1.0/3.0, coarse );
+				mfem::Vector halved( finer );
+				halved *= 4.0/3.0;
+				halved.Add( -1.0/3.0, fine );
 				double const scale = jac.FNorm();
+				halved -= derivative;
+				check.truncation[ static_cast< std::size_t >( label ) ] = std::max(
+					check.truncation[ static_cast< std::size_t >( label ) ], halved.Norml2()/scale );
 				auto miss = [ & ]( mfem::DenseMatrix const &j )
 				{
 					mfem::Vector applied( el.GetDof() );
@@ -395,6 +407,14 @@ namespace
 /// label's elements and nowhere else.
 BOOST_AUTO_TEST_CASE( eachLabelsCutElementsJacobianIsTheDerivativeOfItsResidual )
 {
+	// IN SINGLE THE BOUND IS THE INSTRUMENT'S, as CutSourceJacobian's is by
+	// the user's decision (M-431): the larger of the double tolerance and the
+	// Richardson difference's error at its step, from its remainder measured
+	// in this run on the same elements and directions, single's step being
+	// eps^(1/4)/2 of the label.
+	// The remainder reads no Jacobian, so it cannot hide a wrong one, and
+	// each label's edge-off control is held to ten times the bound.
+	bool const single = sizeof( mfem::real_t ) != sizeof( double );
 	double const tolerance = meq::tests::jacobianDifferenceTolerance( 1.0e-8 );
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
@@ -403,20 +423,25 @@ BOOST_AUTO_TEST_CASE( eachLabelsCutElementsJacobianIsTheDerivativeOfItsResidual 
 			for ( int label : { 0, 1 } )
 			{
 				std::size_t const l = static_cast< std::size_t >( label );
+				// The remainder is the combination at the step less the one at
+				// half of it; with the combination's error O( step^4 ) that is
+				// 15/16 of its error at the step.
+				double const bound = single ? std::max( tolerance, check.truncation[ l ]*16.0/15.0 ) : tolerance;
 				std::printf( "  sigma %+.0f, k = %d, %s: %d cut elements, worst %.3e; outer label's edge off %.3e, "
-				             "inner's off %.3e (%d doubly cut)\n", sigma, k, labelName( label ), check.cut[ l ],
-				             check.worst[ l ], check.worstOff[ l ][ 0 ], check.worstOff[ l ][ 1 ], check.doublyCut );
+				             "inner's off %.3e (%d doubly cut); the difference's remainder %.3e, the bound %.3e\n",
+				             sigma, k, labelName( label ), check.cut[ l ], check.worst[ l ], check.worstOff[ l ][ 0 ],
+				             check.worstOff[ l ][ 1 ], check.doublyCut, check.truncation[ l ], bound );
 				std::fflush( stdout );
 				BOOST_TEST( check.cut[ l ] > 10, labelName( label ) << " cuts too few elements to test anything" );
-				BOOST_TEST( check.worst[ l ] < tolerance,
+				BOOST_TEST( check.worst[ l ] < bound,
 				            "sigma " << sigma << ", k = " << k << ": an element " << labelName( label )
 				            << " cuts has a Jacobian " << check.worst[ l ] << " from a central difference of its "
-				            "residual, against " << tolerance << ". Its edge term reads that label's [F] and sign "
+				            "residual, against " << bound << ". Its edge term reads that label's [F] and sign "
 				            "(EDGE-NEWTON-PLAN.md section 1.9)" );
-				BOOST_TEST( check.worstOff[ l ][ l ] > 10.0*tolerance,
+				BOOST_TEST( check.worstOff[ l ][ l ] > 10.0*bound,
 				            "sigma " << sigma << ", k = " << k << ": with " << labelName( label ) << "'s edge term off "
 				            "the check on its elements reads " << check.worstOff[ l ][ l ] << ": it cannot see it" );
-				BOOST_TEST( check.worstOff[ l ][ 1 - l ] < tolerance,
+				BOOST_TEST( check.worstOff[ l ][ 1 - l ] < bound,
 				            "sigma " << sigma << ", k = " << k << ": the other label's edge term off moved the "
 				            "Jacobian of an element " << labelName( label ) << " cuts, to " << check.worstOff[ l ][ 1 - l ] );
 			}
@@ -1329,21 +1354,27 @@ BOOST_AUTO_TEST_CASE( aMeshStraddlingTheBoxsEndIsRefused )
 		BOOST_TEST( refused.empty(), "an aligned end is refused: " << refused );
 	}
 	{
+		// Nudged by ten times the derived tolerance of an element side,
+		// which the derived tolerance of the element's diameter refuses and
+		// a hundred times it accepts: both read off the precision.
+		double const derived = meq::throatAlignmentTolerance( meq::CutPlasmaEdge{} );
+		double const side = ( box.zMax - box.zMin )/16.0;
+		double const nudge = 10.0*derived*side;
 		mfem::Mesh nudged = meq::tests::makeMesh( box, 16 );
 		for ( int v = 0; v < nudged.GetNV(); ++v )
 		{
 			mfem::real_t *x = nudged.GetVertex( v );
 			if ( std::abs( std::abs( x[ 1 ] ) - 0.25 ) < 1.0e-12 )
-				x[ 1 ] += 3.0e-10;
+				x[ 1 ] += static_cast< mfem::real_t >( nudge );
 		}
 		mfem::Mesh second( nudged );
 		std::string const atDefault = attempt( nudged, 0.25, std::nullopt );
-		std::string const loosened = attempt( second, 0.25, 1.0e-6 );
-		std::printf( "  nudged 3e-10: at the derived tolerance %.1e %s; at 1e-6 %s\n",
-		             meq::throatAlignmentTolerance( meq::CutPlasmaEdge{} ),
+		std::string const loosened = attempt( second, 0.25, 100.0*derived );
+		std::printf( "  nudged %.1e: at the derived tolerance %.1e %s; at a hundred times it %s\n", nudge, derived,
 		             atDefault.empty() ? "accepted" : "refused", loosened.empty() ? "accepted" : "refused" );
-		BOOST_TEST( !atDefault.empty(), "an end 3e-10 off the mesh's plane passes the derived tolerance" );
-		BOOST_TEST( loosened.empty(), "the alignment tolerance is not read: 1e-6 still refuses: " << loosened );
+		BOOST_TEST( !atDefault.empty(), "an end " << nudge << " off the mesh's plane passes the derived tolerance" );
+		BOOST_TEST( loosened.empty(), "the alignment tolerance is not read: " << 100.0*derived << " still refuses: "
+		            << loosened );
 	}
 }
 
@@ -1431,8 +1462,16 @@ BOOST_AUTO_TEST_CASE( theThroatsSourceRatioIsTheClosedFormAndItsWarningAParamete
 		BOOST_TEST( check.faces == 2*n );
 		BOOST_TEST( std::abs( std::abs( check.z ) - edge ) < 1.0e-12, "the reported point is off the throat" );
 		BOOST_TEST( check.ratio > 0.0, "the throat in the annulus reads no current" );
-		BOOST_TEST( std::abs( check.field - there.field ) <= 1.0e-12*there.field, "B is not the closed form's" );
-		BOOST_TEST( std::abs( check.lengthScale - there.length ) <= 1.0e-10*there.length,
+		// B is q, held exactly by the k = 2 space to its coefficients'
+		// round-off; a reads grad q, the element polynomial's derivative, whose
+		// round-off is eps |q|/h, so its relative floor carries a/h.
+		double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+		double const side = box.width()/n;
+		BOOST_TEST( std::abs( check.field - there.field )
+		            <= meq::tests::scalarAgreementFloor( 1.0e-12*there.field, there.field ),
+		            "B is " << check.field << " against the closed form's " << there.field );
+		BOOST_TEST( std::abs( check.lengthScale - there.length )
+		            <= std::max( 1.0e-10, 64.0*eps*( 1.0 + there.length/side ) )*there.length,
 		            "a = |B|/|grad B| is " << check.lengthScale << " against the closed form's " << there.length );
 		BOOST_TEST( std::abs( check.ratio - largest ) <= 2.0*differences.back()*largest + 1.0e-12*largest,
 		            "the largest reading is not where the closed form's is" );

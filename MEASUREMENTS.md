@@ -22110,7 +22110,14 @@ alike to every printed digit:
 | 2 | 5.0e-09 | 2.3 | 9.1e-11 | 0.89 |
 | 3 | 1.8e-09 | 1.0 | 1.1e-10 | 0.70 |
 
-The other label's edge off moves neither column to the bit.
+The other label's edge off moves neither column to the bit. In single, at
+single's Richardson step (eps^(1/4)/2 of the label), each element's miss is
+the difference's own error: 8.5e-02, 1.1e-01, 7.3e-02 on `ψ_bnd`'s elements
+and 1.0e-02, 7.3e-03, 1.4e-03 on `ψ_inner`'s at `k = 1, 2, 3`, against
+remainders (the combination at the step less the one at half of it) of
+1.4e-01, 1.1e-01, 8.4e-02 and 1.0e-02, 7.4e-03, 1.3e-03, the bound being
+16/15 of the remainder, as CutSourceJacobian's is by the user's decision
+(M-431); each label's edge-off control reads 1.0 to 3.2 and 0.70 to 0.99.
 
 Assembled, `-J^{-1}` of the NPC residual's central difference against the
 direction, worst of four, at steps 8e-3 and 2e-3 of `T`, no element changing
@@ -22226,9 +22233,11 @@ Alignment. With the end at 0.25, inside the annulus's reach, `n = 10`
 (mesh lines at 0.2 and 0.3) is refused at `setCutPlasmaEdge()`, the 40
 elements straddling the plane counted and the first eight named; with the
 end at 0.45, straddled only beyond the plasma, it is refused the same way,
-40 elements; `n = 16`, aligned, solves. End vertices moved 3e-10 off the
-plane are refused at the derived tolerance, 1.0e-12 of the element's
-diameter, and accepted at 1e-6. A generated mirror mesh has no plane end:
+40 elements; `n = 16`, aligned, solves. End vertices moved ten times the
+derived tolerance of an element's side off the plane are refused at the
+derived tolerance of its diameter and accepted at a hundred times it: a
+nudge of 6.2e-13 at a derived tolerance of 1.0e-12 of the diameter in
+double, 4.8e-06 at 7.6e-06 in single. A generated mirror mesh has no plane end:
 its ends are fitted to the field (M-490).
 
 Ratio, `μ₀ a |j_φ|/B` on the throat's faces with the throat moved to 0.25,
