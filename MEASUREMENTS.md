@@ -22560,6 +22560,38 @@ full steps. The tangent solve that measures the step refuses a bordered
 solve, so the full-Newton reading above is the fixed-label case's only.
 
 
+### M-497
+
+**THE SHIPPED MIRROR UNDER [adaptivity] DOES NOT DELIVER ITS LABELS TO 1e-07
+BY A TARGET IN eta: AT k = 4, `ψ_inner` STAYS 1.0e-05 OFF FOR SEVEN CYCLES
+WHILE eta FALLS 25 TIMES, AND THE RATIO OF THE LABELS' ERROR TO eta MOVES
+TWENTY-FOLD WITH THE DEGREE. UNIFORM k = 4 AT PlasmaSize 0.05 IS THE
+CHEAPEST 1e-07.** Worktree `ce8`, double, `examples/mirror-rotating.toml`
+through `meq-run` with `[adaptivity] Enabled`, Doerfler 0.5, `TargetError`
+1e-12 so the cycle count stops it; the labels relative to `k = 4` at
+PlasmaSize 0.025 uniform (`ψ_inner` 5.548241584098e-03, `ψ_bnd`
+6.529883122475e-02; `k = 3` at 0.025 agrees to 2.8e-08 and 6.4e-08):
+
+| run | cycles | elements | final eta | `ψ_inner` | `ψ_bnd` |
+|---|---|---|---|---|---|
+| `k = 2` adaptive | 10 | 7387 | 6.7e-05 | +2.4e-06 | +1.2e-07 |
+| `k = 3` adaptive | 10 | 5563 | 3.5e-05 | +3.2e-07 | −1.4e-07 |
+| `k = 4` adaptive | 5 | 1801 | 2.7e-04 | −1.0e-05 | −4.0e-08 |
+| `k = 4` adaptive | 6 | 2098 | 1.7e-04 | −1.0e-05 | −7.9e-09 |
+| `k = 4` adaptive | 7 | 2454 | 9.4e-05 | −1.0e-05 | +1.2e-08 |
+| `k = 4` adaptive | 10 | 4521 | 2.1e-05 | −3.6e-08 | −4.8e-09 |
+| `k = 4` uniform, PlasmaSize 0.05 | 1 | 3295 | | −3.9e-08 | −6.5e-09 |
+| `k = 3` uniform, PlasmaSize 0.025 | 1 | 10638 | | +2.8e-08 | +6.4e-08 |
+| `k = 2` uniform, PlasmaSize 0.025 | 1 | 10638 | | −5.0e-07 | −2.2e-07 |
+
+`ψ_inner` is the flux at the electrode, `( 0.1, 0 )`, and the estimator
+marks the plasma's current peak (M-494): the electrode's element is refined
+only after the seventh cycle. Wall times, on an unloaded machine: `k = 2`
+ten cycles 76 s, `k = 3` ten 209 s, `k = 4` ten 530 s, against uniform
+`k = 4` at 0.05 58 s and at 0.025 71 s. (The `k = 4` five-to-seven-cycle
+runs ran at a load near 30, so their times, 268 to 713 s, are not
+comparable.) The examples are unchanged pending the decision.
+
 ### M-520
 
 **THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND
