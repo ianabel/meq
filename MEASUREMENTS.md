@@ -16378,6 +16378,7 @@ ratio, not the seconds:
 |---|---|
 | unchanged tables, warm from the run's own state | 0 Newton steps; state, `ψ_ax` and every surface's `V'` the same bits |
 | `Omega` 10% up, warm, against a cold solve of the same tables | 1.5e-14 of the state's max apart, `ψ_ax` 2.6e-16; 4 Newton steps against 6 |
+| the same in single (`install-single`, the host routes) | **9.3e-6** of the state's max (`q_h`'s; the trace 4.9e-7 of its own, 4ε), `ψ_ax` 1.8e-7; 3 against 5 |
 | the same resolve against a new run restarted from the `.nc` with the same tables | the same bits, state and `ψ_ax`; the same step count |
 | `Omega` at 3e6, which does not solve | exit 2; `snapshot()` and `dataset()` the same objects; the restart file written after it equal to the one before, every variable byte for byte |
 | tables A, then B, then A warm from the first state | the same bits as the first A |
@@ -16387,6 +16388,13 @@ The file restart pays a whole `prepare()` — configuration, mesh, spaces — an
 a `.nc` each way; the resolve pays one solver construction, the solve, and
 nothing else. Mutation: leaving the solver out of `SolvedState`'s swap makes
 the failed-resolve case fail on `psi`, `B_R`, `B_Z` and the densities.
+
+`aChangedTableResolvesWarmToTheColdSolve` bounds the gap and `ψ_ax` at 1e-6,
+MEQ's accuracy, in every build, so it is red in single on the state: `q_h`,
+the gradient recovered from the trace, is 19 times the trace's gap there and
+13 times it in double, so it reads the trace's few-ε floor amplified as double
+reads its own. The single row is `manta/shape-derivative`'s single build,
+which carries this code (M-SX-3 there splits the state by block).
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./RunSession`; it
 writes `RunSession-files/` in its working directory.
