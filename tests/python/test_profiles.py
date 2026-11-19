@@ -330,11 +330,15 @@ def test_a_mirror_in_R_midplane_is_held_through_its_crossing(mirror_from_file, m
     """A table in R_midplane is mapped into Psi through the crossing of the
     last answer, held for the solve. Before any solve there is none, and it is
     refused. After the solve from the files, the four profiles re-expressed in
-    R through its crossing re-solve to that answer in at most one Newton step,
-    and again in none. With Omega 10% up in R, each re-solve moves the crossing
-    and the next solve follows it: the steps between successive answers shrink
-    by more than ten each time, to rounding -- the held map is a fixed-point
-    iteration, and on this mirror it contracts."""
+    R through its crossing re-solve, twice, to that answer to 1e-11 of
+    max |psi|. With Omega 10% up in R, each re-solve moves the crossing and the
+    next solve follows it: the steps between successive answers shrink by more
+    than ten each time, to rounding -- the held map is a fixed-point iteration,
+    and on this mirror it contracts. What is asserted is the iteration's
+    accuracy and contraction, not how many Newton steps a re-solve takes: the
+    second re-solve's first residual sits within a decade of the round-off
+    tolerance and takes a step or none by the mesh (M-493). An unchanged
+    re-solve taking none, bit for bit, is the restart's test, not this one."""
     where = with_mesh_of(mirror_from_file, "mirror/R_midplane")
     monkeypatch.chdir(where)
     slots = mirror_slots()
@@ -365,12 +369,11 @@ def test_a_mirror_in_R_midplane_is_held_through_its_crossing(mirror_from_file, m
 
     for slot, name in slots.items():
         eq.set_profile(slot, in_r(crossing, name))
-    for allowed in (1, 0):
+    for _ in range(2):
         now, steps = solved(eq)
         gap = numpy.max(numpy.abs(now - reference)) / scale
         print(f"\n  in R through its own crossing: {gap:.2e} of max |psi|, Newton {steps}")
         assert gap < 1e-11
-        assert steps <= allowed
 
     eq.set_profile("Omega", in_r(crossing, slots["Omega"], scale=1.1))
     last, _ = solved(eq)
