@@ -254,11 +254,12 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( aConstructionPastItsBoundOverflows, Real, Scalars
 	BOOST_TEST( meq::cutRuleClassify( deeper.tables(), single.data() ) == -1 );
 }
 
-BOOST_AUTO_TEST_CASE( theDerivedPointBoundIsFourCutLeaves )
+BOOST_AUTO_TEST_CASE( theDerivedPointBoundIsATangencyToTheDepthCap )
 {
-	BOOST_TEST( meq::cutDevicePointBound( std::nullopt, 24 ) == 8*24*24 );
-	BOOST_TEST( meq::cutDevicePointBound( 1000, 24 ) == 1000 );
-	BOOST_CHECK_THROW( meq::cutDevicePointBound( 24*24 - 1, 24 ), std::invalid_argument );
+	BOOST_TEST( meq::cutDevicePointBound( std::nullopt, 24, 9 ) == 36*9*24*24 );
+	BOOST_TEST( meq::cutDevicePointBound( std::nullopt, 24, 0 ) == 36*24*24 );
+	BOOST_TEST( meq::cutDevicePointBound( 1000, 24, 9 ) == 1000 );
+	BOOST_CHECK_THROW( meq::cutDevicePointBound( 24*24 - 1, 24, 9 ), std::invalid_argument );
 }
 
 // ---------------------------------------------------------------------------
@@ -390,7 +391,7 @@ BOOST_AUTO_TEST_CASE( theKernelsCertifyAndBuildTheHostsRules, *meq::tests::requi
 		BumpCase c( k );
 		CutRule< mfem::real_t > const rule( k, derived< mfem::real_t >( k ) );
 		meq::DeviceCutRoute route;
-		int const bound = meq::cutDevicePointBound( std::nullopt, rule.options().gaussPoints );
+		int const bound = meq::cutDevicePointBound( std::nullopt, rule.options().gaussPoints, rule.options().maximumDepth );
 		BOOST_TEST_REQUIRE( route.prepare( c.space, rule, {}, bound ) );
 		BOOST_TEST_REQUIRE( route.locate( c.psi, 0, c.component, {}, 0.0, 1.0,
 		                                  []( int, mfem::Vector const & ) { return false; } ) );
@@ -474,7 +475,7 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 		BOOST_TEST_REQUIRE( rule != nullptr );
 		meq::DeviceCutRoute route;
 		BOOST_TEST_REQUIRE( route.prepare( c.space, *rule, {},
-		                                   meq::cutDevicePointBound( std::nullopt, rule->options().gaussPoints ) ) );
+		                                   meq::cutDevicePointBound( std::nullopt, rule->options().gaussPoints, rule->options().maximumDepth ) ) );
 		BOOST_TEST_REQUIRE( route.locate( c.psi, 0, c.component, {}, source.supportBoundary(), 1.0,
 		                                  []( int, mfem::Vector const & ) { return false; } ) );
 

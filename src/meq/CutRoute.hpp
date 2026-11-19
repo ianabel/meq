@@ -352,6 +352,10 @@ namespace meq
 			/// over the route's life.
 			int hostClassifiedCount() const;
 			long hostClassifiedTotal() const;
+			/// The most volume points one element's rule carried, over the
+			/// route's life, among the elements K3 built: what a point bound
+			/// is measured against.
+			int largestPoints() const;
 
 			/**
 			 * K4: @a quantity on every listed element, into @a out --
@@ -438,6 +442,7 @@ namespace meq
 			std::vector< int > hostList;
 			int overflows = 0;
 			long overflowSum = 0;
+			int largest = 0;
 			int hostCut = 0;
 			long hostCutSum = 0;
 			mfem::Array< CutLeaf< mfem::real_t > > leaves;
@@ -455,12 +460,12 @@ namespace meq
 
 	/**
 	 * THE DEVICE'S POINT BOUND PER CUT ELEMENT, derived where @a requested
-	 * is unset: the volume points of an element refined once with every
-	 * child cut, four cut leaves of two sub-elements of p^2 points each,
-	 * 8 p^2 for @a gaussPoints p (CutPlasmaEdge::devicePointBound). K3's
-	 * leaf capacity is the bound over p^2, every leaf carrying at least p^2.
+	 * is unset: a tangency followed to the depth cap @a maximumDepth, about
+	 * eighteen leaves a level of at most 2 p^2 points each, 36 d p^2 for
+	 * @a gaussPoints p (CutPlasmaEdge::devicePointBound). K3's leaf capacity
+	 * is the bound over p^2, every leaf carrying at least p^2.
 	 */
-	int cutDevicePointBound( std::optional< int > const &requested, int gaussPoints );
+	int cutDevicePointBound( std::optional< int > const &requested, int gaussPoints, int maximumDepth );
 
 	/// The kernel halves, in CutRouteDevice.cpp; false without a device
 	/// language. See AxisSearch.hpp for why the split.
@@ -476,7 +481,7 @@ namespace meq
 	bool cutLeavesKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &coefficients,
 	                      mfem::Array< int > const &list, int built, int capacity, int pointBound,
 	                      mfem::Array< CutLeaf< mfem::real_t > > &leaves, mfem::Array< CutElementRecord > &records,
-	                      mfem::Array< int > &pointCounts, int &overflows );
+	                      mfem::Array< int > &pointCounts, int &overflows, int &largest );
 	bool cutOffsetsKernel( mfem::Array< int > const &pointCounts, int built, mfem::Array< int > &pointOffsets,
 	                       int totals[ 3 ] );
 	bool cutExpandKernel( CutTables< mfem::real_t > const &tables, mfem::Array< CutLeaf< mfem::real_t > > const &leaves,

@@ -1085,8 +1085,8 @@ namespace meq
 		/// The device's bound on one cut element's volume points
 		/// (EDGE-NEWTON-PLAN.md section 5.3's K3): an element whose rule
 		/// needs more is built on the host, counted and printed. Unset is
-		/// derived, eight times the rule's p^2: an element refined once with
-		/// every child cut (meq::cutDevicePointBound()).
+		/// derived, 36 d p^2 for the rule's depth cap d and p: a tangency
+		/// followed to the cap (meq::cutDevicePointBound()).
 		std::optional< int > devicePointBound;
 	};
 
@@ -3891,6 +3891,9 @@ namespace meq
 			long cutDeviceEvaluations() const;
 			long cutDeviceOverflows() const;
 			long cutHostClassified() const;
+			/// The most volume points one cut element's rule carried on the
+			/// device (DeviceCutRoute::largestPoints()).
+			int cutDeviceLargestPoints() const;
 			/// The route itself, for CutRouteTests and the parity cases.
 			DeviceCutRoute const &cutDeviceRoute() const;
 			/// Every cut element's terms from the host's own element assembly,

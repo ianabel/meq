@@ -101,7 +101,7 @@ namespace meq
 	bool cutLeavesKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &coefficients,
 	                      mfem::Array< int > const &list, int built, int capacity, int pointBound,
 	                      mfem::Array< CutLeaf< mfem::real_t > > &leaves, mfem::Array< CutElementRecord > &records,
-	                      mfem::Array< int > &pointCounts, int &overflows )
+	                      mfem::Array< int > &pointCounts, int &overflows, int &largest )
 	{
 		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || built <= 0 )
 			return false;
@@ -139,6 +139,17 @@ namespace meq
 		              },
 		              mfem::SumReducer< int >{}, true, work );
 		overflows = total;
+		int most = 0;
+		mfem::Array< int > maxWork;
+		mfem::reduce( built, most,
+		              [ = ] MFEM_HOST_DEVICE ( int k, int &r )
+		              {
+		                      int const points = recordRead[ k ].overflow != 0 ? 0
+		                                         : recordRead[ k ].inside + recordRead[ k ].outside;
+		                      r = points > r ? points : r;
+		              },
+		              mfem::MaxReducer< int >{}, true, maxWork );
+		largest = most;
 		return true;
 	}
 
@@ -466,7 +477,7 @@ namespace meq
 
 	bool cutLeavesKernel( CutTables< mfem::real_t > const &, mfem::Vector const &, mfem::Array< int > const &, int,
 	                      int, int, mfem::Array< CutLeaf< mfem::real_t > > &, mfem::Array< CutElementRecord > &,
-	                      mfem::Array< int > &, int & )
+	                      mfem::Array< int > &, int &, int & )
 	{
 		return false;
 	}

@@ -4410,7 +4410,8 @@ namespace
 			= sourceIntegrator->cutRuleOf( potentialFes->GetFE( 0 )->GetOrder() );
 		if ( !rule )
 			return false;
-		int const bound = cutDevicePointBound( cutPlasmaEdgeChoice.devicePointBound, rule->options().gaussPoints );
+		int const bound = cutDevicePointBound( cutPlasmaEdgeChoice.devicePointBound, rule->options().gaussPoints,
+		                                       rule->options().maximumDepth );
 		return cutRoute.prepare( *potentialFes, *rule, sourceIntegrator->conductorInterpolantCoefficients(), bound,
 		                         coordinates.get() );
 	}
@@ -4580,6 +4581,11 @@ namespace
 	long GradShafranovSolver::cutHostClassified() const
 	{
 		return cutRoute.hostClassifiedTotal();
+	}
+
+	int GradShafranovSolver::cutDeviceLargestPoints() const
+	{
+		return cutRoute.largestPoints();
 	}
 
 	DeviceCutRoute const &GradShafranovSolver::cutDeviceRoute() const

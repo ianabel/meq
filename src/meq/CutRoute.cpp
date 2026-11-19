@@ -3,6 +3,7 @@
 #include "Crossings.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 /*
@@ -13,7 +14,7 @@
 
 namespace meq
 {
-	int cutDevicePointBound( std::optional< int > const &requested, int gaussPoints )
+	int cutDevicePointBound( std::optional< int > const &requested, int gaussPoints, int maximumDepth )
 	{
 		if ( requested )
 		{
@@ -24,9 +25,16 @@ namespace meq
 				                             + " volume points; every cut element would be built on the host" );
 			return *requested;
 		}
-		// Four cut leaves of two sub-elements of p^2 points: an element refined
-		// once with every child cut.
-		return 8*gaussPoints*gaussPoints;
+		/*
+		 * A TANGENCY FOLLOWED TO THE DEPTH CAP (CutRule.hpp, R3): the
+		 * refinement follows the tangency only, about eighteen leaves a level
+		 * (EDGE-NEWTON-PLAN.md section 4.3), each at most a cut leaf's two
+		 * sub-elements of p^2 points. A limited plasma touches its limiter
+		 * tangentially, so the shipped limited machine meets one at every
+		 * evaluation (MEASUREMENTS.md M-511).
+		 */
+		long const bound = 36L*std::max( 1, maximumDepth )*gaussPoints*gaussPoints;
+		return static_cast< int >( std::min< long >( bound, std::numeric_limits< int >::max() ) );
 	}
 
 	bool DeviceCutRoute::prepare( mfem::FiniteElementSpace &potential, CutRule< mfem::real_t > const &rule,
@@ -262,14 +270,16 @@ namespace meq
 			return false;
 
 		// K3: the rules, unless every term is the host's.
+		int largestHere = 0;
 		leaves.SetSize( std::max( 1, listed*capacity ) );
 		records.SetSize( std::max( 1, listed ) );
 		pointCounts.SetSize( std::max( 1, 3*listed ) );
 		overflows = 0;
 		if ( listed > 0 && !hostTermsOnly
 		     && !cutLeavesKernel( tables, coefficients, deviceList, listed, capacity, bound, leaves, records,
-		                          pointCounts, overflows ) )
+		                          pointCounts, overflows, largestHere ) )
 			return false;
+		largest = std::max( largest, largestHere );
 
 		/*
 		 * THE HOST'S SHARE, COUNTED: elements K3 overflowed, whose counts it
@@ -459,6 +469,11 @@ namespace meq
 	void DeviceCutRoute::setHostTerms( bool all )
 	{
 		hostTermsOnly = all;
+	}
+
+	int DeviceCutRoute::largestPoints() const
+	{
+		return largest;
 	}
 
 	int DeviceCutRoute::dofsPerElement() const
