@@ -800,7 +800,9 @@ namespace meq
 		/// threshold above which the throat's source ratio
 		/// mu0 a |j_phi|/B on its faces is warned of (EDGE-NEWTON-PLAN.md
 		/// section 1.9, the third assumption). Absent is the solver's default,
-		/// GradShafranovSolver::ThroatSourceCheck::defaultWarningRatio.
+		/// GradShafranovSolver::ThroatSourceCheck::defaultWarningRatio, 0.1:
+		/// the user's chosen modelling tolerance, not derived, to be tightened
+		/// once real mirror runs exist.
 		std::optional< double > throatWarningRatio;
 
 		/// Whether the support is a mirror's box. Every driver branch that is

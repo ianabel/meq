@@ -590,7 +590,9 @@ under a Solov'ev source is an unknown key, not an ignored one.
        field's own scale. The box's edges end on the throat as if
        :math:`\nabla \times B \approx 0` there, and the run warns when the
        ratio exceeds this threshold. A modelling tolerance, not a numerical
-       one: set it to what your problem can bear.
+       one, and not derived: 0.1 is the user's chosen default, to be
+       tightened once real mirror runs show what a throat carries. Set it to
+       what your problem can bear.
 
 .. note::
 

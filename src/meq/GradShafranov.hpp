@@ -6702,10 +6702,10 @@ namespace meq
 				/// The threshold it was judged against, and whether it is over.
 				double warningRatio = 0.0;
 				bool warned = false;
-				/// The default threshold: a tenth, the ratio at which the
-				/// dropped term is an order below the field's own -- a
-				/// modelling tolerance, not a numerical one, and the user's to
-				/// change.
+				/// The default threshold, a tenth: the user's chosen modelling
+				/// tolerance, not a numerical one and not derived, to be
+				/// tightened once real mirror runs show what a throat carries
+				/// (TODO, FIRST). `[source] ThroatWarningRatio` sets it.
 				static constexpr double defaultWarningRatio = 0.1;
 			};
 

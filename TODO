@@ -35,8 +35,10 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     k = 2, inside what re-meshing at 0.095 and 0.105 moves either, and
     2.5e-07 at 0.05; in the library at k = 3, level 0, 6.1e-06 against the
     plane mesh's own refinement move of 2.4e-07. Not diagnosed.
-  - [source] ThroatWarningRatio's default, 0.1, is a modelling tolerance
-    awaiting the user's number (the shipped mirror reads 0.076).
+  - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
+    0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
+    fine, once we have some actual runs we can tighten it"); the shipped
+    mirror reads 0.076, geq's shape cases 0.052 to 0.082 (M-490).
   - THEN geq's GF1 untapered and the shape cases with non-zero edge values
     against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
     each code's front end, at the floor M-342's tapered race reaches.

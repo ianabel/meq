@@ -517,8 +517,9 @@ rule unchanged:
    reports `μ₀ a max|j_φ| / B` on the throat's faces, with `a = |B|/|∇B|`
    there (`GradShafranovSolver::checkThroatSource()`, the closed form's to
    1e-10 in `B` and `a`, → **[M-475](MEASUREMENTS.md#m-475)**), and warns
-   above `[source] ThroatWarningRatio`, 0.1 by default, a modelling tolerance
-   the user sets.
+   above `[source] ThroatWarningRatio`, 0.1 by default: the user's chosen
+   modelling tolerance, not derived, to be tightened from real mirror runs
+   (`TODO`, FIRST).
 
 **Built and measured (CE-8).** Each label's edge term reads its own `[F]`
 (`NormalisedSource::edgeJump()`, `innerEdgeJump()`) and sign, `s` at `ψ_bnd`

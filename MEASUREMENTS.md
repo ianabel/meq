@@ -22246,7 +22246,8 @@ projection. On the fixture's own `q` at `k = 2`, `∇q`'s interpolation error
 is O(1) through `n = 64` on the margin-0.5 fixture (`c G''''` about 2e5):
 `a` reads 0.55 to 1.7 against the closed form's 0.25 to 1.4, so a ratio
 pinned on that field pins the interpolation and not the check. The warning flips either side of the
-reading; the default threshold is 0.1.
+reading; the default threshold, 0.1, is the user's chosen modelling
+tolerance, to be tightened from real mirror runs.
 
 ### M-476
 
