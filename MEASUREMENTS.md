@@ -22088,3 +22088,57 @@ at most 372 228 points an element. With the guard off the affine state is
 cut in 11 of 13 elements in both builds, up to 2.2e7 points an element in
 single and 3.8e7 in double, where `k = 3` at `1e5 ε` then exceeds an 8 GB
 address-space limit.
+
+### M-520
+
+**THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND
+MEQ'S SINGLE-PRECISION CUDA LADDER BESIDE THEM.** geq is 5 to 10 times
+faster than on the direct boundary at the same accuracy, so MEQ's lead to a
+target falls from M-336's 13 to 49 times to 0.6 to 8 times. On this card,
+MEQ's single CUDA ladder sits between its own one-thread and eight-thread host
+runs.
+
+**Setup.** `race_geq.py --case <shape> --mirrorgs` at its defaults, the case
+scripts on `freeBoundaryHagenow` (24bb449). geq `044bd08`, freegs4e
+`fix/hagenow-on-boundary` `939a499`, mirrorgs `51fe388`, MEQ
+`install/double` and `install/single` at `d1302af`. skew, double and flattop
+ran 2026-11-17, quartic and gf1 2026-11-19, every run after the race's idle
+wait. The CUDA ladder is `--meq-device cuda --meq-build single --geq ""` on an
+RTX 2070 SUPER, one host thread, the reference host double at L2 `k = 4`. No
+CUDA double MFEM is installed, so there is no double device arm.
+
+**Time to accuracy at 8 threads**, wall seconds, geq/MEQ:
+
+| case | 1e-04 | 1e-05 | 1e-06 | 1e-07 |
+|---|---|---|---|---|
+| skew | 1.00 / 0.41 = 2.5 | 1.00 / 0.52 = 1.9 | 1.00 / 0.73 = 1.4 | 1.49 / 0.99 = 1.5 |
+| double | 1.00 / 0.41 = 2.5 | 1.00 / 0.41 = 2.5 | 1.48 / 0.73 = 2.0 | 1.48 / 2.30 = **0.6** |
+| flattop | 1.64 / 0.44 = 3.8 | 4.56 / 0.56 = 8.1 | 4.56 / 1.66 = 2.7 | 22.45 / 3.40 = 6.6 |
+| quartic | 1.45 / 0.38 = 3.8 | 1.45 / 0.38 = 3.8 | 1.45 / 0.71 = 2.0 | 3.98 / 2.18 = 1.8 |
+| gf1 | 2.15 / 0.77 = 2.8 | 7.19 / 3.48 = 2.1 | 35.08 / 13.55 = 2.6 | neither within the ladder |
+
+GF1 now solves at 65² in geq and mirrorgs, where it failed on the direct
+boundary (M-342); its error there is 8.1e-4. mirrorgs, on the 1 cm offset
+boundary, stops falling at 4.6e-6 (quartic) and 1.6e-4 (gf1), its floor.
+
+**MEQ host against MEQ single CUDA**, the cheapest run reaching each target,
+wall seconds:
+
+| case | target | host, 1 thread | host, 8 threads | cuda single |
+|---|---|---|---|---|
+| skew | 1e-06 | 1.79 | 0.73 | 1.92 |
+| skew | 1e-07 | 2.63 | 0.99 | 2.35 |
+| double | 1e-07 | 6.71 | 2.30 | 4.86 |
+| flattop | 1e-06 | 4.57 | 1.66 | 3.14 |
+| flattop | 1e-07 | 10.81 | 3.40 | 10.11 (L2 `k = 2`) |
+| quartic | 1e-07 | 6.54 | 2.18 | 4.80 |
+| gf1 | 1e-05 | 12.16 | 3.48 | 6.73 |
+| gf1 | 1e-06 | 49.06 | 13.55 | 24.98 |
+
+Single on the card reaches 1e-07 on four cases. On skew its L2 `k = 4` reads
+2.9e-07 where L0 `k = 4` read 9.9e-08: single's floor at the finest rungs.
+This card's FP64 is 1/32 of its FP32 and the device runs one host thread, so
+these are statements about this card.
+
+**Reproduce.** `runs/geq-benchmark/race/wait-and-race.sh` and `cuda-race.sh`;
+each case's `race.md` and `race.json` under `runs/geq-benchmark/race/`.
