@@ -457,8 +457,10 @@ binary and the module cannot disagree.
 
 **The definitions** (the user's, 2026-11-13, except where marked):
 
-* **A field line runs between the throat planes**, `|z| = AxialEdge`, which
-  are mesh-aligned and fixed, so they add no end terms.
+* **A field line runs between the box's ends**: the planes `|z| = AxialEdge`,
+  or the polygons a box's ends are fitted to the field as (`EDGE-NEWTON-PLAN.md`
+  §1.9), mesh-aligned and fixed either way, so they add no end terms to
+  `V'`; `V` carries each end's `π ∫ R² dz` from the axis to the line.
 * **Lines are served on `ψ_N ∈ [α, 1 − α]` only**, `ψ_N = 0` at the inner
   label: `[output] MirrorBandEdge` is `α`, default 0.05, and
   `MirrorLineCount` the count, derived by default as `k + 1` lines per
