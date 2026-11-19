@@ -12732,6 +12732,11 @@ namespace
 		return plasmaComponentMask.holds( element );
 	}
 
+	bool GradShafranovSolver::elementExcluded( int element ) const
+	{
+		return plasmaComponentMask.isExcluded( element );
+	}
+
 	void GradShafranovSolver::setPlasmaExclusion( mfem::Array< int > const &attributes )
 	{
 		for ( int i = 0; i < attributes.Size(); ++i )

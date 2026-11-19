@@ -3592,6 +3592,11 @@ namespace meq
 			/// tests it unconditionally.
 			bool elementInPlasma( int element ) const;
 
+			/// True where setPlasmaExclusion() keeps the source off @a element
+			/// (its attribute is named there): a statement about the device,
+			/// independent of any fill. False when nothing is excluded.
+			bool elementExcluded( int element ) const;
+
 			/// One quadrature point as elementMaterials() classified it: where
 			/// it is, its `ip.weight * |J|`, the TOTAL flux it was judged at
 			/// (`psi_h + psi_c`), and the material-table row it went to.

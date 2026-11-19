@@ -157,7 +157,19 @@ namespace meq
 		 *
 		 * conductorPsi() is EXACTLY ZERO with no conductor field, so every
 		 * other configuration sums the same numbers it always did.
+		 *
+		 * AND F IS ZERO WHERE THE SOLVE EXCLUDES THE ELEMENT
+		 * (setPlasmaExclusion()), because the solve's source is: a mirror
+		 * box's ends fitted to the field bound it by element, and the
+		 * pointwise F runs on along the flux tube beyond them. Read pointwise
+		 * there, eta_1 measured the source the solve does not have: on the
+		 * shipped mirror at k = 2, eta read 6.0e-02 against 7.1e-03 with the
+		 * exclusion read, and stopped falling under adaptive refinement, the
+		 * effectivity index 105 to 996 against 13 (RotatingMirror's
+		 * theEstimatorTracksTheErrorOnTheAdaptiveMirror).
 		 */
+		if ( source && solver->elementExcluded( tr.ElementNo ) )
+			return 0.0;
 		if ( source )
 			return source->f( radius, z, psi + solver->conductorPsi( radius, z ) );
 		return sourceCoeff->Eval( tr, ip );
