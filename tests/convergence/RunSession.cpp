@@ -175,12 +175,12 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 	             "psi_ax %.3e apart; Newton %d against %d\n", gap,
 	             std::abs( warm->psiAxis - reference->psiAxis )/std::abs( reference->psiAxis ),
 	             warm->newtonIterations, reference->newtonIterations );
-	// THE WARM RESOLVE IS THE COLD SOLVE TO MEQ's ACCURACY, 1e-6 of the
+	// THE WARM RESOLVE IS THE COLD SOLVE TO MEQ's ACCURACY, 1e-7 of the
 	// state's largest value and of psi_ax, in every build: what a warm start
 	// may not cost. Double reads 1e-14 here; single reads psi_ax to a few eps
 	// and the state, which is q_h's, about 80 eps (M-SESSION-3).
-	BOOST_TEST( gap < 1.0e-6, "warm and cold differ by " << gap << " of the state's max" );
-	BOOST_TEST( std::abs( warm->psiAxis - reference->psiAxis ) < 1.0e-6*std::abs( reference->psiAxis ) );
+	BOOST_TEST( gap < 1.0e-7, "warm and cold differ by " << gap << " of the state's max" );
+	BOOST_TEST( std::abs( warm->psiAxis - reference->psiAxis ) < 1.0e-7*std::abs( reference->psiAxis ) );
 	BOOST_TEST( warm->newtonIterations < reference->newtonIterations,
 		"the warm resolve took no fewer Newton steps than the cold solve" );
 	BOOST_TEST( ( warm->profiles.count( "Omega" ) == 1 ) );
