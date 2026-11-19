@@ -22419,8 +22419,8 @@ mirror with ends deliberately tilted and bent (`vacuum/theLinesEndOnTheBoxsFitte
 (1.3e-07, 8.4e-09, 2.9e-09); V' against the Richardson difference of V,
 the ends' caps in V, 6.3e-06, 3.0e-07, 3.9e-09; and dR/dV at fixed s
 against the difference of R across lines, 1.0e-04, 5.8e-06, 1.3e-06
-relative, rate 3.13. Without the caps V' and the difference of V part by
-2.9e-03 at every level.
+relative, rate 3.13. With V left without the caps, that dR/dV comparison
+(at a Richardson spacing of 0.05) read 2.9e-03 at every level.
 
 ### M-493
 
