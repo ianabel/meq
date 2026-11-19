@@ -136,7 +136,7 @@ namespace meq
 			{
 				mfem::real_t low = std::numeric_limits<mfem::real_t>::infinity();
 				mfem::real_t high = -low;
-				if ( in.flags[ e ] != 0 )
+				if ( in.flags[ e ] != 0 && ( in.cut == nullptr || in.cut[ e ] == 0 ) )
 					for ( int q = 0; q < in.quadPoints; ++q )
 					{
 						int const at = e*in.quadPoints + q;
@@ -155,7 +155,7 @@ namespace meq
 		{
 			mfem::real_t a = mfem::real_t( 0 );
 			mfem::real_t b = mfem::real_t( 0 );
-			if ( in.flags[ e ] != 0 )
+			if ( in.flags[ e ] != 0 && ( in.cut == nullptr || in.cut[ e ] == 0 ) )
 			{
 				for ( int q = 0; q < in.quadPoints; ++q )
 				{
@@ -193,7 +193,7 @@ namespace meq
 		 */
 		mfem::forall( in.elements, [ = ] MFEM_HOST_DEVICE ( int e )
 		{
-			if ( in.flags[ e ] == 0 )
+			if ( in.flags[ e ] == 0 || ( in.cut != nullptr && in.cut[ e ] != 0 ) )
 				return;
 			for ( int q = 0; q < in.quadPoints; ++q )
 			{

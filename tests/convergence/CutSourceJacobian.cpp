@@ -26,7 +26,7 @@
 //     unset, each read when set, and a value the rule cannot take refused.
 //     Everything above runs at the derived construction (EDGE-NEWTON-PLAN.md
 //     section 4.5), and at it the element check is red in single (M-429).
-//   * THE REFUSALS: a Device (CE-6 is the device route), the conductor split,
+//   * THE REFUSALS: a Device where CE-6's route cannot run, the conductor split,
 //     a reaction-following tau, a box support, a source that does not admit
 //     it.
 
@@ -1010,9 +1010,11 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 	}
 }
 
-/// UNDER A DEVICE IT IS REFUSED, LOUDLY: the cut elements are a host loop
-/// until CE-6's kernels. LAST IN THE FILE, since a Device is configured once
-/// per process and stays.
+/// UNDER A DEVICE IT IS REFUSED WHERE ITS DEVICE ROUTE CANNOT TAKE IT,
+/// LOUDLY: here a source with no POD form (a PowerProfile), whose elements
+/// would be the element loop's on one host core, and in a build without
+/// device kernels any source (CE-6, meq::DeviceCutRoute). LAST IN THE FILE,
+/// since a Device is configured once per process and stays.
 BOOST_AUTO_TEST_CASE( underADeviceTheCutRuleIsRefused )
 {
 	mfem::Device device( "debug" );

@@ -62,10 +62,46 @@ namespace meq
 
 	class Source;
 
+	/**
+	 * WHAT THE OPERATOR ASKS ITS OWNER AT EACH EVALUATION, beside the source:
+	 * the linearisation's weight on the reaction, and the exact cut rule's
+	 * split (EDGE-NEWTON-PLAN.md section 5.2). meq::GradShafranovSolver
+	 * implements it; an operator without one integrates every element on the
+	 * uniform route with the exact derivative, as before.
+	 */
+	class DeviceSourceHooks
+	{
+		public:
+			virtual ~DeviceSourceHooks() = default;
+
+			/// theta on the reaction's Jacobian: 1 for Newton, 0 under
+			/// FieldLinearisation::Picard, a policy's blend between.
+			virtual mfem::real_t reactionWeight() const = 0;
+
+			/**
+			 * THE CUT ELEMENTS AT THE LOCAL POTENTIAL @a potential: false where
+			 * the cut rule is not in force. Otherwise @a elements, the
+			 * per-element @a flags the integrand reads (non-zero: return zero
+			 * there) and @a terms -- the residual's potential rows, or with
+			 * @a gradient the potential blocks -- for upstream's additive
+			 * element-local term, all device-valid and owned by the hooks
+			 * until finished().
+			 */
+			virtual bool cutTerms( bool gradient, mfem::Vector const &potential,
+			                       mfem::Array<int> const *&elements, int const *&flags,
+			                       mfem::Vector const *&terms ) = 0;
+
+			/// The evaluation cutTerms() served is over.
+			virtual void finished() = 0;
+	};
+
 	/// What the integrand needs besides the live source, all of it fixed for
 	/// the operator's lifetime. Pointers are BORROWED and must outlive it.
 	struct DeviceIntegrandInputs
 	{
+		/// The owner's per-evaluation answers; null is none.
+		DeviceSourceHooks *hooks = nullptr;
+
 		/// The live source, re-read per residual for the moving scalars.
 		Source const *source = nullptr;
 

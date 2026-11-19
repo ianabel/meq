@@ -39,6 +39,7 @@ set(MEQ_UNIT_TESTS
 	ConductorFieldTests
 	ConductorStoreTests
 	ConfigTests
+	CutRouteTests
 	CutRuleTests
 	ExteriorDtNTests
 	FluxFamilyTests
@@ -258,6 +259,11 @@ set(MEQ_CONVERGENCE_TESTS
 	# residual at j = 0 with the borders' edge parts off as the control; and
 	# Newton's order per component on bordered solves.
 	CutBorderJacobian
+	# EDGE-NEWTON-PLAN.md CE-6: the cut rule under a Device against the host,
+	# on printed digits, and upstream's additive element-local term against
+	# the serial element loop. Its plain run is the cpu reference and asserts
+	# nothing; the debug and cuda arms below are the test.
+	CutRouteParity
 	SimplexCutRule
 	# The compressed border rows and the threaded plasma loops, one case each
 	# sharing a fixture. The first compresses the eleven border rows that walked the whole
@@ -423,6 +429,37 @@ if(TARGET PlasmaConnectivity)
 			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
 	endforeach()
 	unset(_fold_devices)
+endif()
+
+# THE CUT RULE'S DEVICE ROUTE: CutRouteTests' kernel cases under a Device,
+# K1 to K4 against the host's certificate, rules and integrator. `debug` is
+# host arithmetic through the device memory model; `cuda` is the card. On a
+# build without device kernels both skip loudly; the host cases run in the
+# plain test.
+if(TARGET CutRouteTests)
+	set(_cut_devices debug)
+	if(MFEM_USE_CUDA)
+		list(APPEND _cut_devices cuda)
+	endif()
+	foreach(_device IN LISTS _cut_devices)
+		add_test(NAME CutRouteTests_${_device} COMMAND CutRouteTests)
+		set_tests_properties(CutRouteTests_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endforeach()
+	unset(_cut_devices)
+endif()
+
+if(TARGET CutRouteParity)
+	set(_cut_devices debug)
+	if(MFEM_USE_CUDA)
+		list(APPEND _cut_devices cuda)
+	endif()
+	foreach(_device IN LISTS _cut_devices)
+		add_test(NAME CutRouteParity_${_device} COMMAND CutRouteParity)
+		set_tests_properties(CutRouteParity_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endforeach()
+	unset(_cut_devices)
 endif()
 
 # THE WARM START AND THE GUESS SEED THREADED UNDER A DEVICE: WarmStartTests'

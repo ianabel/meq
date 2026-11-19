@@ -520,23 +520,21 @@ namespace meq
 	}
 
 	/**
-	 * `F( R, z, psi )`.
-	 *
-	 * THE ONE EXPRESSION OF THE PHYSICS. meq::NormalisedMHDSource::f() calls
-	 * this; it does not reimplement it.
+	 * `F` AS IF THE POINT WERE INSIDE THE PLASMA: the support's gate not
+	 * applied, meq::NormalisedSource::fInsidePlasma()'s plasma term, which is
+	 * what a cut rule's inside points read (EDGE-NEWTON-PLAN.md section 5.1,
+	 * K4). sourceF() is this behind the gate, so the two are one expression.
 	 */
-	MFEM_HOST_DEVICE inline mfem::real_t sourceF( SourceView const &view,
-	                                              KnotView const *knots,
-	                                              mfem::real_t radius,
-	                                              mfem::real_t z,
-	                                              mfem::real_t psi )
+	MFEM_HOST_DEVICE inline mfem::real_t sourceFInside( SourceView const &view,
+	                                                    KnotView const *knots,
+	                                                    mfem::real_t radius,
+	                                                    mfem::real_t z,
+	                                                    mfem::real_t psi )
 	{
+		(void)z;
 		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
 			return -( ( mfem::real_t( 1 ) - view.solovievA )*radius*radius
 			          + view.solovievA );
-
-		if ( !insidePlasmaValue( view, z, psi ) )
-			return mfem::real_t( 0 );
 
 		mfem::real_t const span = view.psiAxis - view.psiBoundary;
 		mfem::real_t const psiN = ( psi - view.psiBoundary )/span;
@@ -549,6 +547,40 @@ namespace meq
 	}
 
 	/**
+	 * `F( R, z, psi )`: sourceFInside() behind the support's gate.
+	 *
+	 * THE ONE EXPRESSION OF THE PHYSICS. meq::NormalisedMHDSource::f() calls
+	 * this; it does not reimplement it.
+	 */
+	MFEM_HOST_DEVICE inline mfem::real_t sourceF( SourceView const &view,
+	                                              KnotView const *knots,
+	                                              mfem::real_t radius,
+	                                              mfem::real_t z,
+	                                              mfem::real_t psi )
+	{
+		if ( view.kind != static_cast<int>( SourceKind::Soloviev )
+		     && !insidePlasmaValue( view, z, psi ) )
+			return mfem::real_t( 0 );
+		return sourceFInside( view, knots, radius, z, psi );
+	}
+
+	/**
+	 * `[F]`, THE PLASMA TERM'S JUMP ACROSS AN EDGE AT THE LABEL @a label:
+	 * sourceFInside() there, a coil term cancelling out of it, which is
+	 * meq::NormalisedSource::edgeJump() at `label = supportBoundary()`. The
+	 * label is the caller's because the element says which one cuts it
+	 * (EDGE-NEWTON-PLAN.md section 1.9).
+	 */
+	MFEM_HOST_DEVICE inline mfem::real_t sourceEdgeJump( SourceView const &view,
+	                                                     KnotView const *knots,
+	                                                     mfem::real_t radius,
+	                                                     mfem::real_t z,
+	                                                     mfem::real_t label )
+	{
+		return sourceFInside( view, knots, radius, z, label );
+	}
+
+	/**
 	 * `dF/dpsi` at the same point.
 	 *
 	 * ONE FACTOR OF 1/span FOR THE PROFILE ARGUMENT AND ONE ALREADY IN F, so
@@ -558,16 +590,14 @@ namespace meq
 	 * is a Jacobian that is merely scaled, and *A wrong Jacobian is invisible
 	 * to a convergence table*.
 	 */
-	MFEM_HOST_DEVICE inline mfem::real_t sourceDFdPsi( SourceView const &view,
-	                                                   KnotView const *knots,
-	                                                   mfem::real_t radius,
-	                                                   mfem::real_t z,
-	                                                   mfem::real_t psi )
+	MFEM_HOST_DEVICE inline mfem::real_t sourceDFdPsiInside( SourceView const &view,
+	                                                         KnotView const *knots,
+	                                                         mfem::real_t radius,
+	                                                         mfem::real_t z,
+	                                                         mfem::real_t psi )
 	{
+		(void)z;
 		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
-			return mfem::real_t( 0 );
-
-		if ( !insidePlasmaValue( view, z, psi ) )
 			return mfem::real_t( 0 );
 
 		mfem::real_t const span = view.psiAxis - view.psiBoundary;
@@ -578,6 +608,20 @@ namespace meq
 		            *evaluateProfilePrime( view.pPrime, knots, psiN )
 		          + evaluateProfilePrime( view.ggPrime, knots, psiN ) )
 		       /( span*span );
+	}
+
+	/// `dF/dpsi`: sourceDFdPsiInside() behind the support's gate.
+	MFEM_HOST_DEVICE inline mfem::real_t sourceDFdPsi( SourceView const &view,
+	                                                   KnotView const *knots,
+	                                                   mfem::real_t radius,
+	                                                   mfem::real_t z,
+	                                                   mfem::real_t psi )
+	{
+		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
+			return mfem::real_t( 0 );
+		if ( !insidePlasmaValue( view, z, psi ) )
+			return mfem::real_t( 0 );
+		return sourceDFdPsiInside( view, knots, radius, z, psi );
 	}
 
 	/**
@@ -595,16 +639,15 @@ namespace meq
 	 * Solov'ev has no normalisation and is answered with zeros; the host has no
 	 * NormalisedSource to ask in that case, so a caller never reaches it.
 	 */
-	MFEM_HOST_DEVICE inline void sourceNormalisationDerivatives(
+	MFEM_HOST_DEVICE inline void sourceNormalisationDerivativesInside(
 		SourceView const &view, KnotView const *knots,
 		mfem::real_t radius, mfem::real_t z, mfem::real_t psi,
 		mfem::real_t &dFdAxis, mfem::real_t &dFdBoundary )
 	{
+		(void)z;
 		dFdAxis = mfem::real_t( 0 );
 		dFdBoundary = mfem::real_t( 0 );
 		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
-			return;
-		if ( !insidePlasmaValue( view, z, psi ) )
 			return;
 
 		mfem::real_t const span = view.psiAxis - view.psiBoundary;
@@ -620,6 +663,21 @@ namespace meq
 		dFdAxis = -view.currentScale*( gPrime*psiN + g )/( span*span );
 		dFdBoundary = view.currentScale*( gPrime*( psiN - mfem::real_t( 1 ) ) + g )
 		              /( span*span );
+	}
+
+	/// The two derivatives behind the support's gate: zero outside it.
+	MFEM_HOST_DEVICE inline void sourceNormalisationDerivatives(
+		SourceView const &view, KnotView const *knots,
+		mfem::real_t radius, mfem::real_t z, mfem::real_t psi,
+		mfem::real_t &dFdAxis, mfem::real_t &dFdBoundary )
+	{
+		dFdAxis = mfem::real_t( 0 );
+		dFdBoundary = mfem::real_t( 0 );
+		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
+			return;
+		if ( !insidePlasmaValue( view, z, psi ) )
+			return;
+		sourceNormalisationDerivativesInside( view, knots, radius, z, psi, dFdAxis, dFdBoundary );
 	}
 
 	/**

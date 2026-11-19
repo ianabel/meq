@@ -204,6 +204,46 @@ namespace meq
 	int cutGaussPoints( int volumeDegree, int interfaceOrder );
 
 	/**
+	 * THE CONSTRUCTION'S FIXED TABLES AND PARAMETERS AS PLAIN POINTERS: what
+	 * meq::CutRule::tables() hands out and what EDGE-NEWTON-PLAN.md section
+	 * 5.3's K3 copies to the device (meq::DeviceCutRoute), so that the device's
+	 * rule is built from the same numbers in the same order as build()'s
+	 * (src/meq/CutKernels.hpp). Host pointers into the CutRule, valid for its
+	 * lifetime. Every table is at the Gauss points, `rows = p^2` per
+	 * sub-element; the layouts are CutRule's private members'.
+	 *
+	 * No default member initialisers: a device copy of it must be trivial.
+	 */
+	template< typename Real >
+	struct CutTables
+	{
+		int degree;                   ///< n
+		int count;                    ///< ( n+1 )( n+2 )/2
+		int order;                    ///< m
+		int gauss;                    ///< p
+		int rows;                     ///< p^2
+		int maximumDepth;             ///< R3
+		Real vertexSnap;              ///< R1
+		Real chordFloor;              ///< R1
+		Real interfaceTolerance;      ///< R5
+		int checkInterface;           ///< whether R5's tolerance is finite
+		Real const *latticeInverse;   ///< count x count
+		Real const *curveValue;       ///< p x ( m + 1 )
+		Real const *curveDerivative;  ///< p x ( m + 1 )
+		Real const *curveWeight;      ///< p
+		Real const *trianglePosition; ///< rows x ( m + 2 )
+		Real const *triangleDa;
+		Real const *triangleDb;
+		Real const *triangleWeight;   ///< rows
+		Real const *quadPosition;     ///< rows x ( m + 3 )
+		Real const *quadDa;
+		Real const *quadDb;
+		Real const *quadWeight;       ///< rows
+		Real const *fullA;            ///< rows
+		Real const *fullB;            ///< rows
+	};
+
+	/**
 	 * Fries & Omerovic's rule for one polynomial degree. Construct once per
 	 * degree; build() and classify() are then reentrant.
 	 */
@@ -242,6 +282,10 @@ namespace meq
 			/// The certificate and the rules. The inside and outside rules
 			/// tile the triangle whatever the classification.
 			CutClass build( Real const *coefficients, CutQuadrature< Real > &out ) const;
+
+			/// The fixed tables and parameters, as host pointers into this
+			/// rule: what the device's construction reads (CutTables).
+			CutTables< Real > tables() const;
 
 		private:
 			struct Child

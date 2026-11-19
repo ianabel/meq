@@ -1,0 +1,604 @@
+// The exact cut rule's device route, src/meq/CutRoute and CutKernels.hpp:
+// EDGE-NEWTON-PLAN.md section 5.3's K1 to K4, stage CE-6.
+//
+// What is asserted:
+//
+//   * K3 ON THE HOST: meq::cutRuleLeaves() and meq::cutLeafPoint() -- the
+//     device's construction, called as host functions -- give meq::CutRule::
+//     build()'s certificate, counts and points TO THE BIT, in double and in
+//     single, on every configuration CutRuleTests builds and on cut
+//     polynomials of degree 1 to 4 at the derived construction. They are
+//     build()'s arithmetic in build()'s order, so nothing less is right.
+//   * K1 ON THE HOST: meq::cutRuleClassify() is CutRule::classify().
+//   * THE BOUND: a construction past the leaf capacity or the point bound
+//     says OVERFLOW, and the derived bound is what CutRoute.hpp says.
+//   * THE KERNELS (a CUDA build; skipped loudly without one): K1 and K2's
+//     list against the host's certificate on every element of a mesh, K3's
+//     points against build() to the bit, and K4's rows, blocks and border
+//     parts against SourceIntegrator's own host loops on the same cut
+//     elements.
+
+#define BOOST_TEST_MODULE CutRouteTests
+#include <boost/test/unit_test.hpp>
+#include <boost/mpl/list.hpp>
+
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include "meq/CutKernels.hpp"
+#include "meq/CutRoute.hpp"
+#include "meq/CutRule.hpp"
+
+#include "DeviceKernels.hpp"
+
+using meq::CutClass;
+using meq::CutQuadrature;
+using meq::CutRule;
+using meq::CutRuleOptions;
+
+namespace
+{
+	using Scalars = boost::mpl::list< double, float >;
+
+	/// Bernstein coefficients of @a f on the reference triangle, from its
+	/// values at the rule's lattice, rounded once.
+	template< typename Real >
+	std::vector< Real > coefficientsOf( CutRule< Real > const &rule, std::function< double( double, double ) > const &f )
+	{
+		int const count = rule.coefficientCount();
+		std::vector< Real > values( static_cast< std::size_t >( count ) );
+		std::vector< Real > coefficients( static_cast< std::size_t >( count ) );
+		for ( int k = 0; k < count; ++k )
+		{
+			Real a = 0;
+			Real b = 0;
+			rule.latticePoint( k, a, b );
+			values[ static_cast< std::size_t >( k ) ] = static_cast< Real >( f( a, b ) );
+		}
+		rule.bernsteinFromLattice( values.data(), coefficients.data() );
+		return coefficients;
+	}
+
+	/// The discs of CutRuleTests' configurations, as level sets.
+	struct Disc
+	{
+		char const *name;
+		double cx, cy, r;
+	};
+
+	template< typename Real >
+	std::vector< Disc > discs()
+	{
+		double const depth = std::max( 1.0e-6, 1.0e4*static_cast< double >( std::numeric_limits< Real >::epsilon() ) );
+		return { { "one-signed inside", 0.3, 0.3, 2.0 },
+		         { "one-signed outside", 3.0, 3.0, 0.5 },
+		         { "single cut", 0.0, 0.0, 0.6 },
+		         { "single cut, off-centre", 0.55, 0.4, 0.37 },
+		         { "through a vertex", 0.5, -0.2, std::sqrt( 0.29 ) },
+		         { "tangent to an edge", 0.375, 0.25, 0.25 },
+		         { "closed curve", 0.3, 0.3, 0.04 },
+		         { "pocket", 0.5, -( 0.3 - depth ), 0.3 } };
+	}
+
+	/// A cut polynomial of degree @a n: a tilted plane through the triangle,
+	/// bent by every monomial up to n with deterministic small weights.
+	std::function< double( double, double ) > bentPlane( int n, int trial )
+	{
+		return [ n, trial ]( double x, double y )
+		{
+			double value = 0.37 + 0.11*trial - 0.9*x - 0.6*y;
+			for ( int a = 0; a <= n; ++a )
+				for ( int b = 0; a + b <= n; ++b )
+					if ( a + b >= 2 )
+						value += 0.3*std::cos( 1.7*a + 2.3*b + 0.9*trial )*std::pow( x, a )*std::pow( y, b );
+			return value;
+		};
+	}
+
+	/// The device's construction, run on the host, expanded into a
+	/// CutQuadrature in build()'s order.
+	template< typename Real >
+	meq::CutElementRecord deviceRule( CutRule< Real > const &rule, std::vector< Real > const &coefficients,
+	                                  int capacity, int pointBound, CutQuadrature< Real > &q )
+	{
+		meq::CutTables< Real > const t = rule.tables();
+		std::vector< meq::CutLeaf< Real > > leaves( static_cast< std::size_t >( capacity ) );
+		meq::CutElementRecord record{};
+		meq::cutRuleLeaves( t, coefficients.data(), leaves.data(), capacity, pointBound, record );
+		q.inside.assign( static_cast< std::size_t >( record.inside ), {} );
+		q.outside.assign( static_cast< std::size_t >( record.outside ), {} );
+		q.surface.assign( static_cast< std::size_t >( record.surface ), {} );
+		q.classification = static_cast< CutClass >( record.classification );
+		if ( record.overflow )
+			return record;
+		for ( int l = 0; l < record.leaves; ++l )
+		{
+			meq::CutLeaf< Real > const &leaf = leaves[ static_cast< std::size_t >( l ) ];
+			for ( int index = 0; index < meq::cutLeafPointCount( t, leaf ); ++index )
+			{
+				int side = 0, at = 0;
+				Real x = 0, y = 0, w = 0, nx = 0, ny = 0;
+				meq::cutLeafPoint( t, leaf, index, side, at, x, y, w, nx, ny );
+				std::size_t const k = static_cast< std::size_t >( at );
+				if ( side == static_cast< int >( meq::CutRuleSide::Inside ) )
+					q.inside[ k ] = { x, y, w };
+				else if ( side == static_cast< int >( meq::CutRuleSide::Outside ) )
+					q.outside[ k ] = { x, y, w };
+				else
+					q.surface[ k ] = { x, y, w, nx, ny };
+			}
+		}
+		return record;
+	}
+
+	/// build() and the device's construction, held to each other to the bit.
+	template< typename Real >
+	void requireTheSameRule( CutRule< Real > const &rule, std::vector< Real > const &coefficients,
+	                         std::string const &name )
+	{
+		CutQuadrature< Real > host;
+		CutClass const certificate = rule.build( coefficients.data(), host );
+		CutQuadrature< Real > device;
+		meq::CutElementRecord const record = deviceRule( rule, coefficients, 4096, 1 << 30, device );
+		BOOST_TEST_CONTEXT( name << ", degree " << rule.degree() << ", m " << rule.options().interfaceOrder
+		                         << ", p " << rule.options().gaussPoints )
+		{
+			BOOST_TEST_REQUIRE( record.overflow == 0 );
+			BOOST_TEST( record.classification == static_cast< int >( certificate ) );
+			BOOST_TEST( static_cast< int >( rule.classify( coefficients.data() ) )
+			            == meq::cutRuleClassify( rule.tables(), coefficients.data() ) );
+			BOOST_TEST( record.levelSetEvaluations == host.counts.levelSetEvaluations );
+			BOOST_TEST( record.subdivisions == host.counts.subdivisions );
+			BOOST_TEST( record.deepest == host.counts.deepest );
+			BOOST_TEST( record.capped == host.counts.capped );
+			BOOST_TEST( record.cutLeaves == host.counts.cutLeaves );
+			BOOST_TEST( record.uncutLeaves == host.counts.uncutLeaves );
+			BOOST_TEST( record.snappedCorners == host.counts.snappedCorners );
+			BOOST_TEST( record.snappedEdges == host.counts.snappedEdges );
+			BOOST_TEST( record.interfaceRefinements == host.counts.interfaceRefinements );
+			BOOST_TEST_REQUIRE( device.inside.size() == host.inside.size() );
+			BOOST_TEST_REQUIRE( device.outside.size() == host.outside.size() );
+			BOOST_TEST_REQUIRE( device.surface.size() == host.surface.size() );
+			int mismatched = 0;
+			for ( std::size_t i = 0; i < host.inside.size(); ++i )
+				mismatched += !( host.inside[ i ].x == device.inside[ i ].x && host.inside[ i ].y == device.inside[ i ].y
+				                 && host.inside[ i ].weight == device.inside[ i ].weight );
+			for ( std::size_t i = 0; i < host.outside.size(); ++i )
+				mismatched += !( host.outside[ i ].x == device.outside[ i ].x
+				                 && host.outside[ i ].y == device.outside[ i ].y
+				                 && host.outside[ i ].weight == device.outside[ i ].weight );
+			for ( std::size_t i = 0; i < host.surface.size(); ++i )
+				mismatched += !( host.surface[ i ].x == device.surface[ i ].x
+				                 && host.surface[ i ].y == device.surface[ i ].y
+				                 && host.surface[ i ].weight == device.surface[ i ].weight
+				                 && host.surface[ i ].normalX == device.surface[ i ].normalX
+				                 && host.surface[ i ].normalY == device.surface[ i ].normalY );
+			BOOST_TEST( mismatched == 0, mismatched << " points differ from build()'s" );
+		}
+	}
+
+	/// The derived construction at degree @a k (meq::cutRuleOptions()'s,
+	/// at extraOrder 4): m = 2k + 4, p for the volume degree 2k + 4.
+	template< typename Real >
+	CutRuleOptions< Real > derived( int k )
+	{
+		CutRuleOptions< Real > options = CutRuleOptions< Real >::defaults();
+		options.interfaceOrder = 2*k + 4;
+		options.gaussPoints = meq::cutGaussPoints( 2*k + 4, 2*k + 4 );
+		return options;
+	}
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE( theDevicesConstructionIsBuildsOnEveryConfiguration, Real, Scalars )
+{
+	CutRule< Real > const rule( 2 );
+	for ( Disc const &disc : discs< Real >() )
+	{
+		std::vector< Real > const coefficients = coefficientsOf< Real >( rule, [ & ]( double x, double y )
+		{
+			return disc.r*disc.r - ( x - disc.cx )*( x - disc.cx ) - ( y - disc.cy )*( y - disc.cy );
+		} );
+		requireTheSameRule( rule, coefficients, disc.name );
+	}
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE( theDevicesConstructionIsBuildsAtTheDerivedConstruction, Real, Scalars )
+{
+	for ( int k = 1; k <= 4; ++k )
+	{
+		CutRule< Real > const rule( k, derived< Real >( k ) );
+		for ( int trial = 0; trial < 4; ++trial )
+			requireTheSameRule( rule, coefficientsOf< Real >( rule, bentPlane( k, trial ) ),
+			                    "bent plane " + std::to_string( trial ) );
+		// A closed curve, which only R2's refinement finds.
+		requireTheSameRule( rule, coefficientsOf< Real >( rule, []( double x, double y )
+		{
+			return 0.05*0.05 - ( x - 0.3 )*( x - 0.3 ) - ( y - 0.31 )*( y - 0.31 );
+		} ), "closed curve" );
+	}
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE( aConstructionPastItsBoundOverflows, Real, Scalars )
+{
+	CutRule< Real > const rule( 2 );
+	int const rows = rule.options().gaussPoints*rule.options().gaussPoints;
+	// The closed curve refines: one leaf is not room for it.
+	std::vector< Real > const closed = coefficientsOf< Real >( rule, []( double x, double y )
+	{
+		return 0.04*0.04 - ( x - 0.3 )*( x - 0.3 ) - ( y - 0.3 )*( y - 0.3 );
+	} );
+	CutQuadrature< Real > q;
+	BOOST_TEST( deviceRule( rule, closed, 1, 1 << 30, q ).overflow == 1 );
+	// A straight cut, with no Bernstein coefficient exactly zero (which
+	// Descartes' rule refuses, and the refinement takes), is one leaf of 2 p^2
+	// volume points, the interface element exact: under that, overflow.
+	std::vector< Real > const single = coefficientsOf< Real >( rule, []( double x, double y )
+	{
+		return 0.45 - x - 0.8*y;
+	} );
+	meq::CutElementRecord const free = deviceRule( rule, single, 16, 1 << 30, q );
+	BOOST_TEST_REQUIRE( free.leaves == 1, "the straight cut took " << free.leaves << " leaves, "
+	                    << free.inside + free.outside << " volume points, " << free.interfaceRefinements
+	                    << " interface refinements, " << free.subdivisions << " subdivisions" );
+	BOOST_TEST( deviceRule( rule, single, 16, 2*rows - 1, q ).overflow == 1 );
+	BOOST_TEST( deviceRule( rule, single, 16, 2*rows, q ).overflow == 0 );
+	// A rule whose depth is past the device's stack builds nothing there.
+	CutRuleOptions< Real > deep = CutRuleOptions< Real >::defaults();
+	deep.maximumDepth = meq::cutStackDepth + 1;
+	CutRule< Real > const deeper( 2, deep );
+	BOOST_TEST( deviceRule( deeper, single, 16, 1 << 30, q ).overflow == 1 );
+	BOOST_TEST( meq::cutRuleClassify( deeper.tables(), single.data() ) == -1 );
+}
+
+BOOST_AUTO_TEST_CASE( theDerivedPointBoundIsFourCutLeaves )
+{
+	BOOST_TEST( meq::cutDevicePointBound( std::nullopt, 24 ) == 8*24*24 );
+	BOOST_TEST( meq::cutDevicePointBound( 1000, 24 ) == 1000 );
+	BOOST_CHECK_THROW( meq::cutDevicePointBound( 24*24 - 1, 24 ), std::invalid_argument );
+}
+
+// ---------------------------------------------------------------------------
+// THE KERNELS, under the Device MEQ_TEST_DEVICE configures (CMakeLists.txt
+// registers a `debug` and a `cuda` arm). Each case needs device kernels and a
+// Device, and says so where it has neither.
+// ---------------------------------------------------------------------------
+
+#include "meq/GradShafranov.hpp"
+#include "meq/Profiles.hpp"
+#include "meq/Source.hpp"
+#include "meq/SourceView.hpp"
+
+#include <cstdlib>
+#include <memory>
+
+namespace
+{
+	struct DeviceFromEnvironment
+	{
+		DeviceFromEnvironment()
+		{
+			if ( char const *const requested = std::getenv( "MEQ_TEST_DEVICE" ) )
+				device = std::make_unique< mfem::Device >( requested );
+		}
+		std::unique_ptr< mfem::Device > device;
+	};
+
+	bool deviceConfigured( char const *name )
+	{
+		if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			return true;
+		std::printf( "\n  %s: SKIPPED -- no Device configured; MEQ_TEST_DEVICE=debug or cuda runs it\n", name );
+		return false;
+	}
+
+	/// The tilted, off-centre bump of CutSourceJacobian: its level zero a
+	/// closed curve of radius about 0.3 inside the box [ 0.5, 1.5 ] x
+	/// [ -0.5, 0.5 ], cutting elements in every orientation.
+	double bumpState( double radius, double z )
+	{
+		double const dr = radius - 1.03;
+		double const dz = z - 0.02;
+		return 1.0 - ( dr*dr + 1.3*dz*dz )/( 0.3*0.3 ) + 0.2*( radius - 1.0 )*z;
+	}
+
+	mfem::Mesh boxMesh( int n )
+	{
+		mfem::Mesh mesh = mfem::Mesh::MakeCartesian2D( n, n, mfem::Element::TRIANGLE, true, 1.0, 1.0 );
+		for ( int v = 0; v < mesh.GetNV(); ++v )
+		{
+			mfem::real_t *const x = mesh.GetVertex( v );
+			x[ 0 ] += mfem::real_t( 0.5 );
+			x[ 1 ] -= mfem::real_t( 0.5 );
+		}
+		return mesh;
+	}
+
+	/// The host's certificate coefficients, as SourceIntegrator::certify()
+	/// forms them, at label 0 and sign +1.
+	std::vector< mfem::real_t > hostCoefficients( CutRule< mfem::real_t > const &rule, mfem::FiniteElement const &el,
+	                                             mfem::Vector const &elfun )
+	{
+		int const count = rule.coefficientCount();
+		int const dof = el.GetDof();
+		std::vector< mfem::real_t > values( static_cast< std::size_t >( count ) );
+		std::vector< mfem::real_t > coefficients( static_cast< std::size_t >( count ) );
+		mfem::Vector shape( dof );
+		mfem::IntegrationPoint ip;
+		for ( int q = 0; q < count; ++q )
+		{
+			mfem::real_t x = 0, y = 0;
+			rule.latticePoint( q, x, y );
+			ip.Set2( x, y );
+			el.CalcShape( ip, shape );
+			mfem::real_t psi = 0;
+			for ( int i = 0; i < dof; ++i )
+				psi += shape( i )*elfun( i );
+			values[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( 1.0*( psi - 0.0 ) );
+		}
+		rule.bernsteinFromLattice( values.data(), coefficients.data() );
+		return coefficients;
+	}
+
+	struct BumpCase
+	{
+		mfem::Mesh mesh;
+		mfem::L2_FECollection collection;
+		mfem::FiniteElementSpace space;
+		mfem::GridFunction psi;
+		mfem::Array< int > component;
+
+		explicit BumpCase( int degree, int n = 8 )
+			: mesh( boxMesh( n ) ), collection( degree, 2 ), space( &mesh, &collection ), psi( &space )
+		{
+			mfem::FunctionCoefficient bump( []( mfem::Vector const &x ) { return bumpState( x( 0 ), x( 1 ) ); } );
+			psi.ProjectCoefficient( bump );
+			component.SetSize( mesh.GetNE() );
+			component.HostWrite();
+			for ( int e = 0; e < mesh.GetNE(); ++e )
+				component[ e ] = 1;
+		}
+
+		mfem::Vector elementState( int e )
+		{
+			mfem::Array< int > dofs;
+			space.GetElementVDofs( e, dofs );
+			mfem::Vector elfun;
+			psi.HostRead();
+			psi.GetSubVector( dofs, elfun );
+			return elfun;
+		}
+	};
+}
+
+BOOST_TEST_GLOBAL_FIXTURE( DeviceFromEnvironment );
+
+/// K1 AND K2 LIST THE ELEMENTS THE HOST CERTIFIES CUT, AND K3 BUILDS THEIR
+/// RULES TO THE BIT: on a mesh of the bump at k = 1, 2, 3, the device's list
+/// against CutRule::classify() on every element, the device's points against
+/// CutRule::build() on every listed one, at the derived construction. And no
+/// element overflows the derived point bound.
+BOOST_AUTO_TEST_CASE( theKernelsCertifyAndBuildTheHostsRules, *meq::tests::requiresDeviceKernels() )
+{
+	if ( !deviceConfigured( "theKernelsCertifyAndBuildTheHostsRules" ) )
+		return;
+	for ( int k = 1; k <= 3; ++k )
+	{
+		BumpCase c( k );
+		CutRule< mfem::real_t > const rule( k, derived< mfem::real_t >( k ) );
+		meq::DeviceCutRoute route;
+		int const bound = meq::cutDevicePointBound( std::nullopt, rule.options().gaussPoints );
+		BOOST_TEST_REQUIRE( route.prepare( c.space, rule, {}, bound ) );
+		BOOST_TEST_REQUIRE( route.locate( c.psi, 0, c.component, {}, 0.0, 1.0,
+		                                  []( int, mfem::Vector const & ) { return false; } ) );
+		std::vector< int > hostCut;
+		for ( int e = 0; e < c.mesh.GetNE(); ++e )
+		{
+			std::vector< mfem::real_t > const coefficients
+				= hostCoefficients( rule, *c.space.GetFE( e ), c.elementState( e ) );
+			if ( rule.classify( coefficients.data() ) == CutClass::Cut )
+				hostCut.push_back( e );
+		}
+		mfem::Array< int > const &listed = route.elements();
+		int const *const listHost = listed.HostRead();
+		std::vector< int > const deviceCut( listHost, listHost + listed.Size() );
+		BOOST_TEST( deviceCut == hostCut, "k = " << k << ": the device lists " << deviceCut.size()
+		            << " cut elements and the host certifies " << hostCut.size() );
+		BOOST_TEST( route.overflowCount() == 0 );
+		int mismatched = 0;
+		for ( std::size_t i = 0; i < deviceCut.size() && deviceCut == hostCut; ++i )
+		{
+			int const e = deviceCut[ i ];
+			std::vector< mfem::real_t > const coefficients
+				= hostCoefficients( rule, *c.space.GetFE( e ), c.elementState( e ) );
+			CutQuadrature< mfem::real_t > host;
+			rule.build( coefficients.data(), host );
+			CutQuadrature< mfem::real_t > device;
+			meq::CutElementRecord record{};
+			route.hostRule( static_cast< int >( i ), device, record );
+			bool same = record.overflow == 0 && device.inside.size() == host.inside.size()
+			            && device.outside.size() == host.outside.size()
+			            && device.surface.size() == host.surface.size()
+			            && record.subdivisions == host.counts.subdivisions
+			            && record.levelSetEvaluations == host.counts.levelSetEvaluations;
+			for ( std::size_t q = 0; same && q < host.inside.size(); ++q )
+				same = host.inside[ q ].x == device.inside[ q ].x && host.inside[ q ].y == device.inside[ q ].y
+				       && host.inside[ q ].weight == device.inside[ q ].weight;
+			for ( std::size_t q = 0; same && q < host.outside.size(); ++q )
+				same = host.outside[ q ].x == device.outside[ q ].x && host.outside[ q ].y == device.outside[ q ].y
+				       && host.outside[ q ].weight == device.outside[ q ].weight;
+			for ( std::size_t q = 0; same && q < host.surface.size(); ++q )
+				same = host.surface[ q ].x == device.surface[ q ].x && host.surface[ q ].y == device.surface[ q ].y
+				       && host.surface[ q ].weight == device.surface[ q ].weight
+				       && host.surface[ q ].normalX == device.surface[ q ].normalX
+				       && host.surface[ q ].normalY == device.surface[ q ].normalY;
+			mismatched += same ? 0 : 1;
+		}
+		std::printf( "  k = %d: %zu cut elements of %d, K3 overflow %d, %d rules not build()'s to the bit\n", k,
+		             deviceCut.size(), c.mesh.GetNE(), route.overflowCount(), mismatched );
+		BOOST_TEST( mismatched == 0 );
+	}
+}
+
+/// K4 IS THE INTEGRATOR'S HOST LOOP ON EVERY CUT ELEMENT: the residual's rows
+/// (SourceIntegrator::AssembleElementVector()), the potential block with J^Gamma
+/// (AssembleElementGrad()), and each border quantity's rows and total
+/// (integrateCutBorder() with the host loops' integrands and edges), on the
+/// bump at j = 0 -- constant profiles, so the source jumps at the edge and
+/// every edge part is live -- at k = 1, 2, 3. Held per element to 64 eps of
+/// the element's largest entry: the device evaluates its shapes through
+/// meq::DeviceTriangleBasis and its map through meq::AffineTriangle, which
+/// differ from CalcShape() and Transform() in the last bits, and each sum is
+/// compensated on both sides.
+BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests::requiresDeviceKernels() )
+{
+	if ( !deviceConfigured( "theCutSourceIsTheIntegratorsOnEveryCutElement" ) )
+		return;
+	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+	for ( int k = 1; k <= 3; ++k )
+	{
+		BumpCase c( k );
+		meq::NormalisedMHDSource source( std::make_shared< meq::ConstantProfile const >( 0.8 ),
+		                                 std::make_shared< meq::ConstantProfile const >( 0.5 ), 1.0, 1.0 );
+		source.setNormalisation( 1.0, 0.0 );
+		source.setPlasmaSupport( true );
+		meq::CutPlasmaEdge settings;
+		settings.enabled = true;
+		meq::SourceIntegrator integrator( source );
+		integrator.setCutPlasmaEdge( &settings );
+		integrator.buildCutTables( c.space );
+		std::shared_ptr< CutRule< mfem::real_t > const > const rule = integrator.cutRuleOf( k );
+		BOOST_TEST_REQUIRE( rule != nullptr );
+		meq::DeviceCutRoute route;
+		BOOST_TEST_REQUIRE( route.prepare( c.space, *rule, {},
+		                                   meq::cutDevicePointBound( std::nullopt, rule->options().gaussPoints ) ) );
+		BOOST_TEST_REQUIRE( route.locate( c.psi, 0, c.component, {}, source.supportBoundary(), 1.0,
+		                                  []( int, mfem::Vector const & ) { return false; } ) );
+
+		meq::CutSourcePhysics physics{};
+		std::vector< meq::KnotView > knotList;
+		BOOST_TEST_REQUIRE( meq::makePlasmaSourceView( source, physics.source, knotList ) );
+		mfem::Array< meq::KnotView > knots( std::max< int >( 1, static_cast< int >( knotList.size() ) ) );
+		knots.HostWrite();
+		for ( std::size_t i = 0; i < knotList.size(); ++i )
+			knots[ static_cast< int >( i ) ] = knotList[ i ];
+		mfem::Array< meq::CoilView > coils( 1 );
+		coils.HostWrite();
+		coils[ 0 ] = meq::CoilView{};
+		physics.knots = knots.Read();
+		physics.coils = coils.Read();
+		physics.coilCount = 0;
+		physics.permeability = 1;
+		physics.reaction = 1;
+		physics.edge = 1;
+		physics.scale = 1;
+
+		mfem::Array< int > const &listed = route.elements();
+		int const *const listHost = listed.HostRead();
+		int const dof = c.space.GetFE( 0 )->GetDof();
+		meq::CutHostTerm const noHost = []( int, mfem::Vector const &, mfem::Vector & ) {};
+		auto const jump = std::function< double( double, double ) >( [ & ]( double r, double z )
+		{
+			return source.edgeJump( r, z );
+		} );
+		auto const negativeJump = std::function< double( double, double ) >( [ & ]( double r, double z )
+		{
+			return -source.edgeJump( r, z );
+		} );
+		auto const derivative = [ & ]( double r, double z, double psi, bool axis )
+		{
+			double a = 0.0, b = 0.0;
+			source.normalisationDerivativesInsidePlasma( r, z, psi, a, b );
+			return axis ? a : b;
+		};
+		struct Quantity
+		{
+			meq::CutQuantity quantity;
+			char const *name;
+			std::function< double( double, double, double ) > inside;
+			std::function< double( double, double ) > const *edge;
+		};
+		std::vector< Quantity > const quantities = {
+			{ meq::CutQuantity::Residual, "residual", {}, nullptr },
+			{ meq::CutQuantity::Jacobian, "jacobian", {}, nullptr },
+			{ meq::CutQuantity::AxisColumn, "psi_ax column",
+			  [ & ]( double r, double z, double p ) { return -derivative( r, z, p, true ); }, nullptr },
+			{ meq::CutQuantity::BoundaryColumn, "psi_bnd column",
+			  [ & ]( double r, double z, double p ) { return -derivative( r, z, p, false ); }, &jump },
+			{ meq::CutQuantity::CurrentColumn, "current column",
+			  [ & ]( double r, double z, double p ) { return -source.scaledFInsidePlasma( r, z, p ); }, nullptr },
+			{ meq::CutQuantity::CurrentRow, "current row",
+			  [ & ]( double r, double z, double p ) { return source.scaledDFdPsiInsidePlasma( r, z, p ); }, &jump },
+			{ meq::CutQuantity::CornerAxis, "corner, psi_ax",
+			  [ & ]( double r, double z, double p ) { return derivative( r, z, p, true ); }, nullptr },
+			{ meq::CutQuantity::CornerBoundary, "corner, psi_bnd",
+			  [ & ]( double r, double z, double p ) { return derivative( r, z, p, false ); }, &negativeJump },
+			{ meq::CutQuantity::Current, "current",
+			  [ & ]( double r, double z, double p ) { return source.fInsidePlasma( r, z, p ); }, nullptr } };
+		for ( Quantity const &q : quantities )
+		{
+			bool const block = meq::cutQuantityIsBlock( q.quantity );
+			mfem::Vector out;
+			mfem::Vector totals;
+			BOOST_TEST_REQUIRE( route.integrate( q.quantity, physics, c.psi, 0, out, block ? nullptr : &totals,
+			                                     noHost ) );
+			mfem::real_t const *const outHost = out.HostRead();
+			mfem::real_t const *const totalHost = block ? nullptr : totals.HostRead();
+			double worst = 0.0;
+			for ( int i = 0; i < listed.Size(); ++i )
+			{
+				int const e = listHost[ i ];
+				mfem::Vector const elfun = c.elementState( e );
+				mfem::IsoparametricTransformation tr;
+				c.mesh.GetElementTransformation( e, &tr );
+				mfem::FiniteElement const &fe = *c.space.GetFE( e );
+				std::vector< double > reference;
+				if ( q.quantity == meq::CutQuantity::Residual )
+				{
+					mfem::Vector rows;
+					integrator.AssembleElementVector( fe, tr, elfun, rows );
+					for ( int j = 0; j < dof; ++j )
+						reference.push_back( rows( j ) );
+				}
+				else if ( block )
+				{
+					mfem::DenseMatrix elmat;
+					integrator.AssembleElementGrad( fe, tr, elfun, elmat );
+					for ( int j = 0; j < dof*dof; ++j )
+						reference.push_back( elmat.GetData()[ j ] );
+				}
+				else
+				{
+					CutQuadrature< mfem::real_t > rule;
+					integrator.cutElement( fe, elfun, rule, e );
+					mfem::Vector local( dof );
+					local = 0.0;
+					double total = 0.0;
+					integrator.integrateCutBorder( fe, tr, elfun, rule, q.inside, q.edge, local, total );
+					for ( int j = 0; j < dof; ++j )
+						reference.push_back( local( j ) );
+					reference.push_back( total );
+				}
+				int const width = block ? dof*dof : dof;
+				double scale = 0.0;
+				for ( double v : reference )
+					scale = std::max( scale, std::abs( v ) );
+				double difference = 0.0;
+				for ( int j = 0; j < width; ++j )
+					difference = std::max( difference, std::abs( reference[ static_cast< std::size_t >( j ) ]
+					                                             - static_cast< double >( outHost[ i*width + j ] ) ) );
+				if ( !block && q.quantity != meq::CutQuantity::Residual )
+					difference = std::max( difference, std::abs( reference.back()
+					                                             - static_cast< double >( totalHost[ i ] ) ) );
+				if ( scale > 0.0 )
+					worst = std::max( worst, difference/scale );
+			}
+			std::printf( "  k = %d, %-16s on %d cut elements: worst %.2f eps of the element's largest entry\n", k,
+			             q.name, listed.Size(), worst/eps );
+			BOOST_TEST( worst <= 64.0*eps, "k = " << k << ", " << q.name << ": " << worst/eps << " eps" );
+		}
+	}
+}

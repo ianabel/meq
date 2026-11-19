@@ -1161,6 +1161,37 @@ namespace meq
 		return run( coefficients, &out );
 	}
 
+	template< typename Real >
+	CutTables< Real > CutRule< Real >::tables() const
+	{
+		CutTables< Real > t{};
+		t.degree = n;
+		t.count = count;
+		t.order = m;
+		t.gauss = p;
+		t.rows = triangleRows;
+		t.maximumDepth = settings.maximumDepth;
+		t.vertexSnap = settings.vertexSnap;
+		t.chordFloor = settings.chordFloor;
+		t.interfaceTolerance = settings.interfaceTolerance;
+		t.checkInterface = std::isfinite( settings.interfaceTolerance ) ? 1 : 0;
+		t.latticeInverse = latticeInverse.data();
+		t.curveValue = curveValue.data();
+		t.curveDerivative = curveDerivative.data();
+		t.curveWeight = curveWeight.data();
+		t.trianglePosition = trianglePosition.data();
+		t.triangleDa = triangleDa.data();
+		t.triangleDb = triangleDb.data();
+		t.triangleWeight = triangleWeight.data();
+		t.quadPosition = quadPosition.data();
+		t.quadDa = quadDa.data();
+		t.quadDb = quadDb.data();
+		t.quadWeight = quadWeight.data();
+		t.fullA = fullA.data();
+		t.fullB = fullB.data();
+		return t;
+	}
+
 	template struct CutRuleOptions< double >;
 	template struct CutRuleOptions< float >;
 	template class CutRule< double >;

@@ -32,7 +32,7 @@ namespace meq
 				                   mfem::real_t permeabilityIn,
 				                   DeviceConstants const &constantsIn )
 					: mfem::DarcyNPCOperator( hybridization, offsetsIn, loadIn ),
-					  hyb( &hybridization ), load( &loadIn ),
+					  hyb( &hybridization ), load( &loadIn ), hooks( inputs.hooks ),
 					  source( inputs.source ), permeability( permeabilityIn ),
 					  cached( view ), constants( &constantsIn )
 				{
@@ -83,11 +83,16 @@ namespace meq
 					mfem::real_t permeability;
 					int coilCount;
 					bool hasShift;
+					/// The cut rule's elements, carried by the additive term;
+					/// null is none.
+					int const *cut;
 
 					MFEM_HOST_DEVICE mfem::real_t operator()(
 						int element, int point, mfem::real_t radius,
 						mfem::real_t z, mfem::real_t u ) const
 					{
+						if ( cut != nullptr && cut[ element ] != 0 )
+							return mfem::real_t( 0 );
 						mfem::real_t const psi = hasShift
 							? u + shift[ shiftOffsets[ element ] + point ] : u;
 
@@ -113,11 +118,16 @@ namespace meq
 					int const *shiftOffsets;
 					mfem::real_t const *shift;
 					bool hasShift;
+					int const *cut;
+					/// theta: 1 is the exact derivative, to the bit.
+					mfem::real_t reaction;
 
 					MFEM_HOST_DEVICE mfem::real_t operator()(
 						int element, int point, mfem::real_t radius,
 						mfem::real_t z, mfem::real_t u ) const
 					{
+						if ( cut != nullptr && cut[ element ] != 0 )
+							return mfem::real_t( 0 );
 						// **THE COILS CONTRIBUTE EXACTLY ZERO HERE**, which is
 						// CoilAugmentedNormalisedSource::dFdPsi()'s own
 						// definition: a coil current is amperes and depends on
@@ -128,8 +138,12 @@ namespace meq
 
 						mfem::real_t const psi = hasShift
 							? u + shift[ shiftOffsets[ element ] + point ] : u;
-						return -sourceDFdPsi( view, knots, radius, z, psi )
-						       /radius;
+						mfem::real_t const slope = sourceDFdPsi( view, knots, radius, z, psi );
+						// SourceIntegrator::AssembleElementGrad()'s theta,
+						// which is zero under Picard.
+						if ( reaction == mfem::real_t( 1 ) )
+							return -slope/radius;
+						return -reaction*slope/radius;
 					}
 				};
 
@@ -159,7 +173,7 @@ namespace meq
 					}
 				}
 
-				ResidualIntegrand residualIntegrand() const
+				ResidualIntegrand residualIntegrand( int const *cut ) const
 				{
 					refresh();
 					// Counted, not bare: these are phase B's payload being
@@ -173,10 +187,10 @@ namespace meq
 						countedDeviceRead( constants->offsetsOfShift, __LINE__ ),
 						countedDeviceRead( constants->shift, __LINE__ ),
 						permeability, constants->coilCount,
-						constants->shiftCount > 0 };
+						constants->shiftCount > 0, cut };
 				}
 
-				GradientIntegrand gradientIntegrand() const
+				GradientIntegrand gradientIntegrand( int const *cut ) const
 				{
 					refresh();
 					return GradientIntegrand{
@@ -185,8 +199,20 @@ namespace meq
 						countedDeviceRead( constants->flags, __LINE__ ),
 						countedDeviceRead( constants->offsetsOfShift, __LINE__ ),
 						countedDeviceRead( constants->shift, __LINE__ ),
-						constants->shiftCount > 0 };
+						constants->shiftCount > 0, cut,
+						hooks != nullptr ? hooks->reactionWeight() : mfem::real_t( 1 ) };
 				}
+
+				/// finished() however the evaluation leaves.
+				struct Finish
+				{
+					DeviceSourceHooks *hooks;
+					~Finish()
+					{
+						if ( hooks != nullptr )
+							hooks->finished();
+					}
+				};
 
 				void Mult( mfem::Vector const &x, mfem::Vector &y ) const override
 				{
@@ -310,8 +336,25 @@ namespace meq
 					rTr.UseDevice( true );
 					rTr.Write();
 
-					hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
-					                  residualIntegrand() );
+					/*
+					 * THE EXACT CUT RULE'S SPLIT (EDGE-NEWTON-PLAN.md section
+					 * 5.2): the integrand returns zero on the cut elements, and
+					 * their rows, integrated on their own rules, are upstream's
+					 * additive element-local term.
+					 */
+					mfem::Array<int> const *cutElements = nullptr;
+					int const *cut = nullptr;
+					mfem::Vector const *cutRows = nullptr;
+					if ( hooks != nullptr
+					     && hooks->cutTerms( false, xLoc.GetBlock( 1 ), cutElements, cut, cutRows ) )
+					{
+						Finish const finish{ hooks };
+						hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
+						                  residualIntegrand( cut ), *cutElements, *cutRows );
+					}
+					else
+						hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
+						                  residualIntegrand( nullptr ) );
 
 					yb.GetBlock( 0 ) = rLoc.GetBlock( 0 );
 					yb.GetBlock( 1 ) = rLoc.GetBlock( 1 );
@@ -391,8 +434,22 @@ namespace meq
 					 */
 					xLoc.SyncFromBlocks();
 
-					mfem::Operator &s = hyb->NPCGradient(
-						xLoc, xb.GetBlock( 2 ), gradientIntegrand() );
+					// The split, as Mult() takes it: the blocks of the cut
+					// elements' term, added before D is factored.
+					mfem::Array<int> const *cutElements = nullptr;
+					int const *cut = nullptr;
+					mfem::Vector const *cutBlocks = nullptr;
+					mfem::Operator *gradient = nullptr;
+					if ( hooks != nullptr
+					     && hooks->cutTerms( true, xLoc.GetBlock( 1 ), cutElements, cut, cutBlocks ) )
+					{
+						Finish const finish{ hooks };
+						gradient = &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( cut ),
+						                              *cutElements, *cutBlocks );
+					}
+					else
+						gradient = &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( nullptr ) );
+					mfem::Operator &s = *gradient;
 					jacobian.reset( new Jacobian( *hyb, s, offsets, locOffsets ) );
 					return *jacobian;
 				}
@@ -403,6 +460,8 @@ namespace meq
 
 				mfem::DarcyHybridization *hyb;
 				mfem::BlockVector const *load;
+				/// The owner's per-evaluation answers, borrowed; may be null.
+				DeviceSourceHooks *hooks;
 				Source const *source;
 				mfem::real_t permeability;
 

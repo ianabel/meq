@@ -218,6 +218,11 @@ namespace meq
 		return true;
 	}
 
+	void DevicePlasmaLoops::exclude( mfem::Array<int> const *cutFlags ) const
+	{
+		excluded = cutFlags;
+	}
+
 	PlasmaLoopView DevicePlasmaLoops::view( PlasmaQuantity quantity,
 	                                        SourceView const &source,
 	                                        DeviceConstants const &constants,
@@ -229,6 +234,7 @@ namespace meq
 		inputs.source = source;
 		inputs.knots = constants.knots.Read();
 		inputs.flags = constants.flags.Read();
+		inputs.cut = excluded != nullptr && excluded->Size() == elements ? excluded->Read() : nullptr;
 		inputs.shiftOffsets = constants.offsetsOfShift.Read();
 		inputs.shift = constants.shift.Read();
 		inputs.hasShift = constants.shiftCount > 0 ? 1 : 0;

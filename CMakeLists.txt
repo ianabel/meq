@@ -315,6 +315,8 @@ set(MEQ_CORE_SOURCES
 	src/meq/ContinuousField.cpp
 	src/meq/ContinuousFieldDevice.cpp
 	src/meq/CriticalPoints.cpp
+	src/meq/CutRoute.cpp
+	src/meq/CutRouteDevice.cpp
 	src/meq/CutRule.cpp
 	src/meq/Estimator.cpp
 	src/meq/Crossings.cpp
@@ -374,6 +376,8 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/ContinuousFieldDevice.cpp
 	src/meq/CriticalPoints.cpp
 	src/meq/Crossings.cpp
+	src/meq/CutRoute.cpp
+	src/meq/CutRouteDevice.cpp
 	src/meq/DeviceNPCDevice.cpp
 	src/meq/AxisSearch.cpp
 	src/meq/AxisSearchDevice.cpp
@@ -771,6 +775,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 				LANGUAGE CUDA
 				COMPILE_OPTIONS "--expt-extended-lambda;--expt-relaxed-constexpr")
 		set_source_files_properties(
+			src/meq/CutRouteDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp
@@ -778,6 +783,9 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			PROPERTIES
 				LANGUAGE CUDA
 				COMPILE_OPTIONS "--expt-extended-lambda;--expt-relaxed-constexpr;-fmad=false")
+		# CutRouteDevice.cpp takes it because K1 and K3 are meq::CutRule's own
+		# arithmetic, held to the host's certificate and points to the bit
+		# (CutRouteTests), and K4's sums are ordered for DeviceRows' contract.
 		# ContinuousFieldDevice.cpp takes it too: its one kernel is the host
 		# route's loop over meq::LinearBlocks, operation for operation, and its
 		# acceptance under `debug` is equality to the bit (M-385). So does
@@ -819,6 +827,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		list(APPEND MEQ_CORE_SOURCES_DEVICE_LANGUAGE
 			src/meq/AxisSearchDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp
+			src/meq/CutRouteDevice.cpp
 			src/meq/DeviceNPCDevice.cpp
 			src/meq/DeviceQuadratureDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
@@ -840,7 +849,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			"meq: ${_meq_device_file_count} sources compile as CUDA, arch ${_meq_cuda_arch}")
 	elseif(MFEM_FOUND AND MFEM_USE_HIP)
 		enable_language(HIP)
-		# THE SAME NINE, AND THE LIST IS SHARED WITH THE CUDA ARM RATHER THAN
+		# THE SAME TEN, AND THE LIST IS SHARED WITH THE CUDA ARM RATHER THAN
 		# RESTATED. This arm carried two of them for as long as there were two,
 		# and a device file added to the CUDA branch did not reach it -- which
 		# is not a slow path but a COMPILE ERROR, mfem::forall's static_assert
@@ -851,6 +860,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		set(MEQ_CORE_SOURCES_DEVICE_LANGUAGE
 			src/meq/AxisSearchDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp
+			src/meq/CutRouteDevice.cpp
 			src/meq/DeviceNPCDevice.cpp
 			src/meq/DeviceQuadratureDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
@@ -868,6 +878,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		# arm is -- cuDSS restricts MEQ to CUDA today -- so it is written to
 		# follow the CUDA arm's decisions rather than to be discovered later.
 		set_source_files_properties(
+			src/meq/CutRouteDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp
