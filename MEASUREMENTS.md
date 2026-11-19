@@ -22089,6 +22089,45 @@ cut in 11 of 13 elements in both builds, up to 2.2e7 points an element in
 single and 3.8e7 in double, where `k = 3` at `1e5 ε` then exceeds an 8 GB
 address-space limit.
 
+### M-477
+
+**THE CONTOUR TRACER STOPPED AT TEN eps OF THE WHOLE MESH'S FLUX, NOT AT
+THE POINT'S FLOOR: ON A MIRROR'S EXACT FIELD THAT PUT R AND Z 5.6e-6 OFF IN
+SINGLE AND dR/dV 2.0e-5. WITH THE FLOORED TARGET AS A GATE AND A STEP THAT
+FAILS TO HALVE THE RESIDUAL AS THE STOP, THEY READ 4.2e-8 AND 6.0e-7.**
+`MirrorGeometry`, `cec7500` against `3a077c9`, `builds/parity-single` (CUDA
+build, host route), `MKL = 1`. The exact field: geq's packs' coil field
+interpolated at degree 4 on `h = 0.02`, five lines, RMS relative error
+against the traced coil field:
+
+| | `V'` | `L_par` | `R_max` | `R_min` | ratio | `R, Z` | `B` | `dR/dV` | `V` |
+|---|---|---|---|---|---|---|---|---|---|
+| symmetric, `cec7500` | 4.70e-07 | 2.16e-07 | 1.79e-06 | 3.65e-06 | 5.5e-09 | 5.57e-06 | 3.84e-07 | 2.00e-05 | 1.90e-06 |
+| symmetric, the corrector's target x 1e-6 (scratch) | 1.77e-07 | 1.26e-07 | 7.0e-08 | 6.2e-08 | 5.6e-09 | 4.11e-08 | 6.6e-09 | 4.72e-07 | 3.44e-08 |
+| symmetric, `3a077c9` | 1.77e-07 | 1.26e-07 | 7.3e-08 | 4.6e-08 | 6.2e-09 | 4.17e-08 | 6.9e-09 | 5.98e-07 | 3.29e-08 |
+| asymmetric, `cec7500` | 4.14e-07 | 2.44e-07 | 2.65e-06 | 1.25e-05 | 5.5e-09 | 6.65e-06 | 4.63e-07 | 2.41e-05 | 1.55e-06 |
+| asymmetric, `3a077c9` | 1.76e-07 | 1.26e-07 | 7.7e-08 | 3.6e-08 | 5.6e-09 | 3.42e-08 | 5.7e-09 | 3.67e-07 | 5.50e-08 |
+
+**The amplifier.** `ContourTracer::correct()` and `fitByAngle()`'s ray
+Newton stopped at `tolerance x potentialScale()`, the request floored at ten
+eps of the LARGEST flux on the mesh. A mirror's lines sit 10 to 40 times
+under the box's largest flux, so in single the stop was 1e-5 to 5e-5 of the
+line's own flux, where the evaluation is good to eps of the local flux.
+Making the corrector's target a millionth as large (scratch) takes every
+column to the floor; the round-off stop does the same without a scale: under
+the floored target a step that fails to halve the residual is the floor, as
+in `GradShafranovSolver::newtonStoppedAtRoundOff()`. In double the request is
+the gate, so the double path is bit for bit unchanged.
+
+**What it does not reach.** The solved field's family at `k >= 2`: the
+vacuum ladder at `3a077c9` in single reads `L_par` 1.2e-07, `R_max` 2.4e-07
+and `dR/dV` 1.7e-06 at `k = 2`, level 2, and `B` 6.9e-06 against double's
+3.7e-06, so ten of the `k = 2` and `k = 3` rates and three of the asymmetric
+ones fall short of `k + 1 - 0.3`. `B` and `dR/dV` are read from `q_h`
+(`solver->flux()`), whose floor in single M-479 measures on the box; on the
+mirror it is not separated here. The exact-field cases, the `k = 1` rates and the
+`V'` gap (5.8e-07 at level 2) hold in both builds at 1e-6.
+
 ### M-478
 
 **THE LIMITED TOKAMAK'S `psi_ax` IN SINGLE IS 1.7e-4 FROM DOUBLE'S, AND THE
