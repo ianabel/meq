@@ -22413,7 +22413,14 @@ the median, points on its Hermite cubic at equal parameter:
 The mode counts still differ between levels (64 and 128), and no longer
 matter: no count rings. The lines end on the fitted ends themselves
 (`MirrorGeometryOptions::lowerEnd`, `upperEnd`), which moves no rate by
-itself (`Z` 1.38 with the ends and the sparse samples).
+itself (`Z` 1.38 with the ends and the sparse samples). On MR-3's vacuum
+mirror with ends deliberately tilted and bent (`vacuum/theLinesEndOnTheBoxsFittedEnds`,
+`k = 2`, levels 0 to 2): every throat node on its end to the line's own fit
+(1.3e-07, 8.4e-09, 2.9e-09); V' against the Richardson difference of V,
+the ends' caps in V, 6.3e-06, 3.0e-07, 3.9e-09; and dR/dV at fixed s
+against the difference of R across lines, 1.0e-04, 5.8e-06, 1.3e-06
+relative, rate 3.13. Without the caps V' and the difference of V part by
+2.9e-03 at every level.
 
 ### M-493
 
