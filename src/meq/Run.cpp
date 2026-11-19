@@ -25,6 +25,7 @@
 #include "meq/Field.hpp"
 #include "meq/FluxExtraction.hpp"
 #include "meq/FluxFamily.hpp"
+#include "meq/CutRule.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Inverse.hpp"
 #include "meq/LevelSet.hpp"
@@ -4067,6 +4068,19 @@ int meq::Run::Impl::solve()
 		return finder.checkAxis( solved.psiAxis(), solved.psiBoundary() );
 	};
 
+	/*
+	 * AN ELEMENT BOTH OF A BOX'S LABELS CUT IS REJECTED FOR REFINEMENT
+	 * (EDGE-NEWTON-PLAN.md section 1.9, assumption 1): under [adaptivity] the
+	 * named elements are refined and the cycle is solved again from its own
+	 * initial state -- the cold start on the first, the previous cycle's
+	 * answer after -- on the refined mesh. The rounds a cycle may take are
+	 * the cut rule's own depth, CutRuleOptions::defaults().maximumDepth: an
+	 * element halved that often is the rule's round-off floor, and two labels
+	 * still in it meet.
+	 */
+	int doublyCutRounds = 0;
+	int const doublyCutRoundLimit = meq::CutRuleOptions< mfem::real_t >::defaults().maximumDepth;
+
 	for ( int cycle = 0; cycle < maxCycles; ++cycle )
 	{
 		// The curved adaptive path rebuilds D_h's dependants every cycle. The
@@ -5395,12 +5409,45 @@ int meq::Run::Impl::solve()
 			 */
 			if ( auto const *doubly = dynamic_cast< meq::DoublyCutElementsError const * >( &firstAttempt ) )
 			{
+				if ( adapt.enabled && doublyCutRounds < doublyCutRoundLimit )
+				{
+					++doublyCutRounds;
+					mfem::Array<int> named;
+					for ( int const element : doubly->elements() )
+						named.Append( element );
+					std::printf( "MEQ: cycle %d: %d element(s) are cut by both of the box's labels;\n"
+					             "     refined, round %d of at most %d, and the cycle solved again\n"
+					             "     from its own initial state\n",
+					             cycle, named.Size(), doublyCutRounds, doublyCutRoundLimit );
+					solver.reset();
+					path.reset();
+					gammaHMarker = nullptr;
+					try
+					{
+						if ( domain )
+							domain->refine( named );
+						else
+							solveMesh->GeneralRefinement( named );
+					}
+					catch ( std::exception const &error )
+					{
+						std::fprintf( stderr, "MEQ: the elements both labels cut could not be refined: %s\n",
+						              error.what() );
+						return SolveFailed;
+					}
+					--cycle;
+					continue;
+				}
 				std::fprintf( stderr,
 					"MEQ: %zu element(s) are cut by both of the box's labels, which the\n"
 					"     cut rule does not integrate: %s\n"
-					"     Refine there: a smaller [mesh.generate] PlasmaSize, or a mesh\n"
-					"     resolving the plasma's width.\n",
-					doubly->elements().size(), firstAttempt.what() );
+					"     %s\n",
+					doubly->elements().size(), firstAttempt.what(),
+					adapt.enabled
+						? "They were refined as deep as the cut rule refines, and two labels\n"
+						  "     still meet in them."
+						: "Refine there: [adaptivity] refines them and solves again, or a\n"
+						  "     smaller [mesh.generate] PlasmaSize resolves the plasma's width." );
 				return SolveFailed;
 			}
 			if ( normalised && config->getSource().supportIsBox() )
@@ -5758,6 +5805,8 @@ int meq::Run::Impl::solve()
 			             "eta = %.4e, so there is nothing to refine\n", record.eta );
 			break;
 		}
+
+		doublyCutRounds = 0;
 
 		/*
 		 * THIS CYCLE'S ANSWER IS COPIED OUT BEFORE ANYTHING IS DESTROYED, so the
@@ -7296,6 +7345,15 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
+	// THE ENDS THE SOLVE HAS: a box's ends fitted to the field are the
+	// polygons its mesh carries and its source is bounded by, so the lines
+	// end on them, not on the planes |z| = AxialEdge.
+	if ( meq::boxEndsFitted( *config ) )
+	{
+		std::vector<meq::ThroatPolygon> const ends = meq::throatPolygonsOf( *config );
+		options.lowerEnd = meq::MirrorEnd{ ends[ 0 ].radius, ends[ 0 ].z };
+		options.upperEnd = meq::MirrorEnd{ ends[ 1 ].radius, ends[ 1 ].z };
+	}
 
 	meq::MirrorField const field = [ this ]( std::vector<double> const &radius,
 	                                         std::vector<double> const &z,

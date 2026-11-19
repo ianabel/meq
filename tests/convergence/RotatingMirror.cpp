@@ -3050,6 +3050,47 @@ BOOST_AUTO_TEST_SUITE_END()
 BOOST_AUTO_TEST_SUITE( adaptive )
 
 /*
+ * AN ELEMENT BOTH LABELS CUT IS REJECTED FOR REFINEMENT (EDGE-NEWTON-PLAN.md
+ * section 1.9, assumption 1). The shipped mirror at PlasmaSize 0.2, where
+ * the first solve meets elements both labels cut: without [adaptivity] the
+ * run exits 2 naming them and saying [adaptivity] refines them; with it, the
+ * loop refines the named elements, solves the cycle again from its own
+ * initial state, and converges -- to the shipped answer within what the
+ * size halving moves it.
+ */
+BOOST_AUTO_TEST_CASE( theAdaptiveLoopRefinesWhatBothLabelsCut )
+{
+	std::vector<std::pair<std::string, std::string>> const coarse =
+		{ { "File = ", "File = \"mirror-doubly.msh\"" }, { "PlasmaSize = ", "PlasmaSize = 0.2" } };
+	DriverRun const stopped = runVariant( "mirror-doubly-stopped", coarse );
+	std::printf( "\n  THE MIRROR AT PlasmaSize 0.2: without [adaptivity] exit %d\n", stopped.status );
+	BOOST_TEST( stopped.status == 2, "the run meeting elements both labels cut exits " << stopped.status
+	            << ":\n" << stopped.log );
+	BOOST_TEST( says( stopped.log, "cut by both of the box's labels" ), stopped.log );
+	BOOST_TEST( says( stopped.log, "[adaptivity] refines them" ), stopped.log );
+
+	DriverRun const refined = runVariant( "mirror-doubly-refined", coarse,
+	                                      "[adaptivity]\nEnabled = true\nMaxIterations = 1\n\n" );
+	BOOST_TEST_REQUIRE( refined.status == 0, "the adaptive run exits " << refined.status << ":\n" << refined.log );
+	int rounds = 0;
+	for ( std::size_t at = refined.log.find( "refined, round " ); at != std::string::npos;
+	      at = refined.log.find( "refined, round ", at + 1 ) )
+		++rounds;
+	double const inner = numberAfter( refined.log, "     psi_inner = " );
+	double const shipped = numberAfter( shippedDriverRun().log, "     psi_inner = " );
+	std::printf( "    with [adaptivity], one cycle: %d round(s) of refining the doubly cut elements; psi_inner "
+	             "%.6e against the shipped %.6e\n", rounds, inner, shipped );
+	std::fflush( stdout );
+	BOOST_TEST( rounds >= 1, "the adaptive run did not meet a doubly cut element, so nothing is tested" );
+	BOOST_TEST( says( refined.log, "converged in " ) );
+	// The shipped mirror's own psi_inner is 2.2e-05 of the converged one
+	// (M-494); a mesh twice as coarse, refined only where both labels met,
+	// is held to five times that.
+	BOOST_TEST( std::abs( inner - shipped ) < 1.0e-4*std::abs( shipped ),
+	            "psi_inner " << inner << " against the shipped " << shipped );
+}
+
+/*
  * THE ESTIMATOR, JUDGED ON THE MIRROR: eta AGAINST THE TRUE ERROR, CYCLE BY
  * CYCLE, THROUGH THE DRIVER.
  *

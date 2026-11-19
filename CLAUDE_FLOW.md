@@ -211,7 +211,8 @@ open*.
 `GradShafranovSolver::setCutPlasmaEdge()` read both labels as edges, each
 with its own `[F]` and border edge part, `ψ_inner`'s in the axis slot; an
 element both labels cut stops the solve by name
-(`meq::DoublyCutElementsError`, the driver's exit 2). The box's ends are
+(`meq::DoublyCutElementsError`), and under `[adaptivity]` the loop refines it
+and solves the cycle again (the driver's exit 2 without). The box's ends are
 meshed fitted to the field: `meq --mesh-command` emits each end as a polygon
 on the field-perpendicular line through the throat (`meq::throatPolygon()`,
 halfdisc.py's `--throat-polygon`), the vacuum beyond them is element
