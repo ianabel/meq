@@ -230,16 +230,20 @@ branch control for a cold diverted solve is what fixes them
 (→ **[M-455](MEASUREMENTS.md#m-455)**), and in single the split's case is
 the only one of these four that runs, the other three in double only; a
 single build adds `DriverAcceptance`, whose
-`aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
-(→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
-`MirrorGeometry`, whose open-line tracer floors
-positions near 5e-6 relative in single even on the exact field, so the vacuum
-`k = 1` rates, the `V′` gap and both exact-field cases, symmetric and
-asymmetric, miss with no floor approved
-(→ **[M-444](MEASUREMENTS.md#m-444)**, `PYTHON-PLAN.md` PY-5, the user's decision).
-`SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
-it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
-the evaluation's own floor: the map's q is 1.5e-6 from double's.
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung` reads cycle 1 at 16 steps
+against 9 and `psi_ax` 3.8e-3 from double's: the limited tokamak in single
+lands 1.7e-4 from double's cold, the flux block's residual noise amplified
+(→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
+`MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
+`B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
+`k = 1` rates and `V′` gap hold at 1e-6 in both builds
+(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h`'s floor in single is the trace's
+rounding differentiated, 16× its 0.43ε at `n = 16`, which no working-precision
+trace solve goes under (→ **[M-479](MEASUREMENTS.md#m-479)**): what reaches
+1e-7 is the user's decision (`TODO`, *Single precision at double's standard*).
+`SafetyFactorSolver`'s round trip (5.9e-7 against 1e-7, its `cuda` arm
+1.3e-7) and `QDrivenCurvedBoundary` (converged, `g²` 1.1e-5 against 2.4e-6)
+read the map's own floor.
 `QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
 over nine `gg′` draws, 45ε at worst, and `DriverAcceptance`'s
 `theDriverSolvesForTheToroidalField` reads 11ε to 21ε by the take; both pass
