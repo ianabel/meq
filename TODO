@@ -18,31 +18,28 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   Run.cpp), so CE-8 is the easier route to a j = 0 equilibrium the driver
   runs, and geq's own profiles do not vanish at the labels (gf1.py, THE
   TAPER).
-  BUILT AND MEASURED (section 1.9, M-472 to M-476, M-490, M-491): both labels'
-  edge terms and border edge parts, the doubly cut element stopped by name,
-  the box's ends fitted to the field and read by element, the throat's
-  source ratio and the field's angle to the ends reported, the rotating
-  source on the cut rule in either gauge, and the driver running the cut
-  rule beside a box by default ([discretisation] CutRule), refused under
-  --device until CE-6. MirrorBoxCutRule, ThroatPolygonTests and
-  RotatingMirror are the acceptance.
-  - A DOUBLY CUT ELEMENT ENDS A DRIVER RUN (exit 2, naming it). The
-    adaptive loop does not yet refine it: the first cycle that stops has no
-    answer to carry into the next, so the loop needs a cycle that refines
-    without one.
-  - AT THE SHIPPED SIZE THE FITTED ENDS' MESH IS THE LESS ACCURATE IN
-    psi_bnd (M-490): 3.9e-05 from the plane-ended mesh's at PlasmaSize 0.1,
-    k = 2, inside what re-meshing at 0.095 and 0.105 moves either, and
-    2.5e-07 at 0.05; in the library at k = 3, level 0, 6.1e-06 against the
-    plane mesh's own refinement move of 2.4e-07. Not diagnosed.
-  - MirrorGeometry IS RED ON THE FITTED ENDS (M-492): the field lines' node
-    Z converges at 1.41 under uniform refinement where the plane-ended mesh
-    gives 4.48, on either rule; differences 8.4e-09 relative, under the
-    1e-7 MEQ needs. Not diagnosed.
-  - PythonProfiles IS RED ON THE FITTED ENDS (M-493): a held-crossing
-    re-solve starts at 4.5e-14 where the plane-ended mesh starts at 4.9e-15,
-    and takes one step where the test allows none; the answer is 1e-12 from
-    the reference either way. Not diagnosed.
+  BUILT AND MEASURED (section 1.9, M-472 to M-476, M-490 to M-495): both
+  labels' edge terms and border edge parts, the doubly cut element named and,
+  under [adaptivity], refined and the cycle solved again, the box's ends
+  fitted to the field and read by element, the mirror family's lines ending
+  on them, the throat's source ratio and the field's angle to the ends
+  reported, the rotating source on the cut rule in either gauge, and the
+  driver running the cut rule beside a box by default ([discretisation]
+  CutRule), refused under --device until CE-6. MirrorBoxCutRule,
+  ThroatPolygonTests, MirrorGeometry and RotatingMirror are the acceptance.
+  - THE SHIPPED MIRROR'S RESOLUTION, THE USER'S CHOICE: at k = 2, PlasmaSize
+    0.1 its labels are good to 6e-04 in psi_bnd (2e-05 in psi_inner), at one
+    mesh realisation of a pre-asymptotic resolution; 1e-7 needs k = 4 at
+    PlasmaSize 0.05 (58 s against 6.8 s) or k = 3 at 0.025 (75 s). The
+    estimator refines the plasma's current peak at the midplane, not the
+    ends (M-494).
+  - PythonProfiles's held-crossing case asserts the second held re-solve
+    takes no step: its first residual is a mesh realisation's, 4.9e-15 to
+    1.2e-13 over six shipped-mirror meshes of either end shape against the
+    example's absolute tolerance 1e-14, so it takes one on four of the six,
+    two plane-ended; the third takes none on all six, and the restarted
+    state is its own fixed point to 2e-16 (M-493). Red on ce8's mesh; the
+    assertion is the user's to decide.
   - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
     0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
     fine, once we have some actual runs we can tighten it"); the shipped

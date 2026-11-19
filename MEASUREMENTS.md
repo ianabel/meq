@@ -22382,43 +22382,123 @@ and CE-6.
 
 ### M-492
 
-**ON THE FITTED-ENDS MESH THE FIELD LINES' NODE `Z` CONVERGES AT 1.41 UNDER
-UNIFORM REFINEMENT, AGAINST 4.48 ON THE PLANE-ENDED MESH; EVERY OTHER
-QUANTITY OF THE FAMILY STAYS ABOVE 3.1. THE RULE DOES NOT MOVE IT. NOT
-DIAGNOSED.** `MirrorGeometry`'s `driver/theShippedMirrorsFamilyConvergesUnderHAndK`
-(red on `ce8`), reproduced through `meq --mesh-ready` on the shipped mirror's
-mesh, `k = 2`, levels 1 to 3 of uniform refinement, five lines at 17 nodes,
-the RMS difference between levels over the largest value:
+**A MIRROR LINE'S FIT IS SAMPLED NO SPARSER THAN ITS TRACE'S MEDIAN SPACING,
+AND ITS NODES THEN CONVERGE AT THE FIELD'S RATE: `Z` AT 4.22 ON THE
+FITTED-ENDS MESH, WHERE SPARSE SAMPLES NEAR THE THROATS GAVE 1.38.**
+`MirrorGeometry`'s `driver/theShippedMirrorsFamilyConvergesUnderHAndK`,
+reproduced through `meq --mesh-ready` on the shipped mirror's mesh, `k = 2`,
+levels 1 to 3 of uniform refinement, five lines at 17 nodes, the RMS
+difference between levels over the largest value, worktree `ce8`, double.
 
-| mesh, rule | `Z`, levels 1–2 | 2–3 | rate | `V_prime` rate | `B` rate |
-|---|---|---|---|---|---|
-| fitted, cut (`ce8`) | 2.22e-08 | 8.36e-09 | 1.41 | 3.72 | 3.30 |
-| fitted, fixed (`ce8`) | 2.23e-08 | 8.36e-09 | 1.41 | 3.72 | 3.30 |
-| plane, fixed (`main`) | 2.06e-08 | 9.21e-10 | 4.48 | 4.63 | 3.53 |
+The trace steps long where a line is straight, towards the throats: its last
+segments run 1.2e-02, where 6220 points over the line's length average
+5e-04. A Chebyshev fit of the
+mode count the line needs rings between sparse samples there, the doubling
+ladder (MirrorExtraction.cpp) rejects it on its Hermite-midpoint distance,
+and the count it settles on then turns on the mesh. On the fitted-ends mesh
+two lines took 32 modes at level 2 and 64 at level 3 (64 at level 2 reached
+4.0e-07 and 1.5e-06, the first's worst at the last segment's midpoint,
+against 32's 8.4e-08 and 2.5e-07), and node `Z` moved between levels by that switch: with the
+count held at 64 the level 2-3 difference is 9.4e-10, the plane-ended
+mesh's 9.2e-10. The rule does not move it (cut and fixed alike).
 
-The level 2–3 difference sits on the lines at `Ψ` 0.725 and 0.275, up to
-5.3e-08 m at a node, where the other three lines move under 6e-10 m. The
-lines' own fit distances are alike on the two meshes (2.6e-07 and 2.2e-08 m
-at worst at levels 2 and 3 on the plane, 2.6e-07 and 2.1e-08 fitted), so
-the fit is not what differs. Every difference is under the 1e-07 MEQ
-needs.
+The fit's samples are now the traced points and, on each segment longer than
+the median, points on its Hermite cubic at equal parameter:
+
+| samples | `Z`, levels 1–2 | 2–3 | rate | slowest other rate |
+|---|---|---|---|---|
+| the traced points | 2.20e-08 | 8.45e-09 | 1.38 | 3.10 (`mirror_ratio_lower`) |
+| to the median spacing | 1.83e-08 | 9.84e-10 | 4.22 | 3.10 (`mirror_ratio_lower`) |
+
+The mode counts still differ between levels (64 and 128), and no longer
+matter: no count rings. The lines end on the fitted ends themselves
+(`MirrorGeometryOptions::lowerEnd`, `upperEnd`), which moves no rate by
+itself (`Z` 1.38 with the ends and the sparse samples).
 
 ### M-493
 
-**ON THE FITTED-ENDS MESH A HELD-CROSSING RE-SOLVE OF THE SHIPPED MIRROR
-STARTS AT A RESIDUAL OF 4.5e-14, AGAINST 4.9e-15 ON THE PLANE-ENDED MESH,
-AND TAKES ONE NEWTON STEP WHERE THE PLANE TAKES NONE; THE ANSWER IS 1e-12
-FROM THE REFERENCE EITHER WAY. NOT DIAGNOSED.** `PythonProfiles`'s
-`test_a_mirror_in_R_midplane_is_held_through_its_crossing` (red on `ce8`):
-the four profiles re-expressed in `R_midplane` through the answer's own
-crossing, solved twice; the second solve's first residual and steps:
+**THE HELD-CROSSING RE-SOLVE'S SECOND STEP COUNT IS A MESH REALISATION'S, ON
+EITHER END SHAPE: ITS FIRST RESIDUAL READS 4.9e-15 TO 1.2e-13 OVER SIX
+SHIPPED-MIRROR MESHES AGAINST AN ABSOLUTE TOLERANCE OF 1e-14, AND THE
+RESTARTED STATE IS ITS OWN FIXED POINT TO 2e-16 ON ALL OF THEM.**
+`PythonProfiles`'s `test_a_mirror_in_R_midplane_is_held_through_its_crossing`
+(red on `ce8`), reproduced through the Python module: the shipped mirror
+solved, re-solved unchanged, then its four profiles re-expressed in
+`R_midplane` through the answer's crossing and solved three times, each
+solve holding the last answer's crossing. First residuals, and the largest
+move of the crossing's knots between the first two held solves:
 
-| mesh, rule | second re-solve: first residual | steps | gap to the reference |
-|---|---|---|---|
-| plane, fixed (`main`) | 4.92e-15 | 0 | 1.28e-12 |
-| fitted, fixed (`ce8`) | 4.48e-14 | 1 | 9.71e-13 |
-| fitted, cut (`ce8`) | 6.57e-14 | 1 | 1.08e-12 |
+| mesh | unchanged re-solve | held 1 | held 2 | held 3 | crossing move, held 1 |
+|---|---|---|---|---|---|
+| plane, PlasmaSize 0.1 (`main`'s shipped) | 2.3e-16 | 1.7e-11 | 4.9e-15 | 4.9e-15 | 6.3e-14 |
+| plane, 0.095 | | 1.3e-11 | 1.2e-13 | 2.8e-15 | 7.9e-13 |
+| plane, 0.105 | | 5.4e-12 | 6.8e-14 | 3.1e-15 | 6.2e-13 |
+| fitted, 0.1 (`ce8`'s shipped) | 1.8e-16 | 2.1e-11 | 6.6e-14 | 2.5e-15 | 3.8e-13 |
+| fitted, 0.095 | | 3.4e-12 | 3.4e-14 | 2.6e-15 | 2.3e-13 |
+| fitted, 0.105 | | 3.6e-12 | 5.4e-15 | 5.4e-15 | 6.3e-14 |
 
-The first re-solve takes one step on all three (first residuals 1.7e-11 to
-2.1e-11). The ends, not the rule, part the second re-solve.
+The shipped example's `NewtonAbsoluteTolerance` is 1e-14, so a second held
+solve takes a step on four of the six meshes, two of them plane-ended, and
+none on two, one of each; the third takes none on all six. Nothing is
+recomputed differently on a restart: the unchanged re-solve starts at the
+converged residual. The second solve's residual is the first held solve's
+move of the crossing -- the R tables' Hermite composition through it --
+fed back once, and the held map contracts the crossing's move by 0.01 to
+0.03 a solve. The crossing's knot slopes, exact derivatives of the
+integrated midplane flux, jump where element faces cross z = 0 (against a
+central difference of the knots: 5.1e-03 at most on `ce8`'s mesh, 3.6e-04 on
+`main`'s); whether that sets the first move's size is not measured. The
+test's "and again in none" holds on the meshes whose first held solve moves
+the crossing by about 6e-14, and not on those where it moves 2e-13 or more.
+
+### M-494
+
+**THE SHIPPED MIRROR'S LABELS AT ITS SHIPPED RESOLUTION ARE GOOD TO 6e-04 IN
+`ψ_bnd`, AT ONE MESH REALISATION OF A PRE-ASYMPTOTIC RESOLUTION; 1e-07 NEEDS
+`k = 4` AT PlasmaSize 0.05, OR `k = 3` AT 0.025.** Worktree `ce8`, double,
+`examples/mirror-rotating.toml` through `meq-run` on its fitted ends and the
+cut rule, varied in PolynomialDegree and PlasmaSize only; the labels
+relative to `k = 3` at PlasmaSize 0.025 (`ψ_inner` 5.548241741714e-03,
+`ψ_bnd` 6.529883541532e-02), with the wall time:
+
+| `k` | PlasmaSize | elements | `ψ_inner` | `ψ_bnd` | wall |
+|---|---|---|---|---|---|
+| 2 | 0.1 (shipped) | 1163 | −2.2e-05 | −6.4e-04 | 6.8 s |
+| 2 | 0.05 | 3295 | −1.4e-05 | −4.3e-06 | |
+| 2 | 0.025 | 10638 | −5.3e-07 | −2.8e-07 | 31.6 s |
+| 3 | 0.1 | 1163 | −4.4e-06 | +9.5e-05 | |
+| 3 | 0.05 | 3295 | −7.7e-07 | −3.2e-07 | 27.9 s |
+| 4 | 0.1 | 1163 | −1.4e-05 | +5.4e-06 | |
+| 4 | 0.05 | 3295 | −6.8e-08 | −7.1e-08 | 58.0 s |
+
+`k = 4` at 0.05 and `k = 3` at 0.025 agree to 7e-08, the reference's own
+resolution. At PlasmaSize 0.1 every `k` is outside the asymptotic range:
+`ψ_bnd` falls 150 times from 0.1 to 0.05 at `k = 2`.
+
+WHERE, at `k = 2`. The shipped mesh re-meshed with one region at 0.05,
+nothing else changed, `ψ_bnd` relative to the `k = 4`, 0.05 answer: the
+ends (`|z|` 1.1 to 1.5) +9.8e-07, the midplane (`|z| < 0.4`) +1.0e-05, the
+middle (`|z|` 0.4 to 1.1) −8.1e-06, unrefined −6.4e-04. Every re-mesh
+removes most of it, as M-490's scatter does, so one realisation each does
+not single out a region. The estimator does: one adaptive cycle on the
+shipped mesh refines 64 elements of the box, all but two at `R` 0.18 to
+0.34, `|z| < 0.45`, where the rotating plasma's current peaks (`|F|/R`
+largest at `( 0.27, 0.05 )`), and takes `ψ_bnd` to −2.2e-05. Element quality
+in the box is the plane-ended mesh's: least angle 38.6° against 40.3°, mean
+55.3° on both. Not changed here: the shipped example's resolution is a cost
+choice (`TODO`, FIRST).
+
+### M-495
+
+**AN ELEMENT BOTH LABELS CUT, REFINED BY THE ADAPTIVE LOOP: THE SHIPPED
+MIRROR AT PlasmaSize 0.2 MEETS SIX, ONE ROUND REFINES THEM, AND THE CYCLE
+CONVERGES 9e-06 OF `ψ_inner` FROM THE SHIPPED ANSWER.** `RotatingMirror`'s
+`adaptive/theAdaptiveLoopRefinesWhatBothLabelsCut`, worktree `ce8`, double,
+`examples/mirror-rotating.toml` at PlasmaSize 0.2 through `meq-run`. Without
+`[adaptivity]` the first residual meets six elements both labels cut (at 0.3,
+twelve; at 0.4, sixteen) and the run exits 2 naming them. With it, one
+cycle: the named elements refined, the cycle solved again from its cold
+start, converged, `ψ_inner` 5.548172e-03 against the shipped 5.548122e-03 at
+PlasmaSize 0.1 and the converged 5.548242e-03 (M-494). The rounds a cycle may
+take are the cut rule's depth, 24 in double.
 
