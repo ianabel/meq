@@ -46,9 +46,19 @@ The contract that matters most for this plan (brief §3.2):
   latest**: MaNTA keeps the Jacobian build's `Equilibrium` while residuals solve
   newer ones. A snapshot that is a handle onto one live solver returns the wrong
   answer silently.
-* **`G` must be smooth** at relative perturbations of `1e-8` (MaNTA's
-  differenced defaults step there) and **deterministic** given the input and the
-  warm start; a reused MaNTA solver is pinned bit-for-bit to a fresh one.
+* **`G` must be smooth at the step MaNTA differences it at** and
+  **deterministic** given the input and the warm start; a reused MaNTA solver
+  is pinned bit-for-bit to a fresh one. **Smooth is a contract per format.** A
+  difference at step `h` is good to a tolerance `t` of the derivative where
+  the map's noise stays below `h |G′| t`. The noise is the solve's round-off
+  carried to `G`: within `C κ ε |G|`, `ε` the format's unit round-off and `κ`
+  the measured amplification from the solve's trace to `G` (§4.6). MaNTA's
+  differenced defaults step at a relative `1e-8`, which needs double. In a
+  format with unit round-off `ε` the step that balances truncation against
+  that noise is about `√(κε)` — near `1e-3` in single — and the Jacobian it
+  gives is correspondingly cruder. **The analytic response,
+  `applyResponse` and `applyResponseTranspose` (tier 1, §3), has no step and
+  holds in either format**; it is the route being built.
 * MaNTA's defaults already difference `Solve` for both the response and its
   assembled transpose. **Tier 1 runs with no MEQ derivatives at all** once tier 0
   is smooth; MEQ's own response is the speed-up: on MaNTA's native model it cuts
@@ -69,7 +79,7 @@ gyrokinetics for rotating tokamak plasmas*, Rep. Prog. Phys. 76 (2013) 116201
 | (166) particles | `Ñ_s = V' ⟨n_s⟩` | `N_s`, the Boltzmann prefactor: `N_s = ⟨n_s⟩ / ⟨exp(m_s ω² R²/2T_s − Z_s e φ₀/T_s)⟩` (172), with `φ₀` from quasineutrality (97) |
 | (194) energy | `W_s = (3/2) V' ⟨n_s⟩ T_s` | `T_s = (2/3) W_s / Ñ_s` — **`V'` cancels; node-local** |
 | (179) angular momentum | `L = V' J ω`, `J = Σ_s m_s ⟨n_s R²⟩` (180) | `ω = L / (V' J)` |
-| (143) the field | `q(ψ)`, evolving on the resistive time | `I(ψ)` from `q = V' I ⟨R⁻²⟩ / 4π²` (142) |
+| (143) the field | `q(ψ)`: **fixed first**, given once per run; later evolved by (143) | `I(ψ)` from `q = V' I ⟨R⁻²⟩ / 4π²` (142) |
 
 and `ψ(R, z)` follows **instantaneously** from the generalised Grad–Shafranov
 equation (RoPP (136), MEQ's `RotatingSource`) — RoPP §7.3's closing sentence. So
@@ -90,10 +100,12 @@ exactly tiers 0 and 1; nothing needs MaNTA's tier 2.
    right-hand sides — and in `T_s`'s table. `∂R/∂p` is then trivial for the
    contents; the work moves into the rows' derivative in `ψ`, which is the
    shape derivative of §4.5 applied to content integrals.
-3. **The energy equation needs the geometry's time derivative.** The
-   compressional heating `P_comp = T_s ⟨n_s ∇·(∂_tψ ∇ψ/|∇ψ|²)⟩` (200), the
-   flux-surface motion in `Γ_s` (167) and the potential-energy exchange (201)
-   read `V_ψ = −∂_tψ ∇ψ/|∇ψ|²`. At tiers 0/1 the geometry is `G(p(t), t)`, so
+3. **The energy equation needs the geometry's time derivative — only there.**
+   The fluxes do not: in RoPP's evaluated forms (170), (196) the `n ∂_tψ` of
+   (167) has cancelled against the inductive `E×B` drift. At `ω = 0` the one
+   term is the compressional heating (200), in `ρ`
+   `V'_ρ P_comp = −(2/3) W_s ∂_t ln V'_ρ` with `ψ_ax` held (the write-up's
+   (ρ30)); with rotation, the potential-energy exchange (201)–(203) adds more. At tiers 0/1 the geometry is `G(p(t), t)`, so
    **`ġ = G'(p) ṗ + ∂_t G` — MEQ's own response along MaNTA's `ṗ`.** The response
    is therefore not only a speed-up: it is how these terms can be computed at
    all without differencing in time. MaNTA hands a model no `ṗ` and a case no
@@ -431,7 +443,7 @@ over the region between two level sets. A volume integral cut by a level set is
 smoother in `ψ` than a surface average (its derivative is one surface integral,
 §4.5's machinery applied once per face), and it is what is conserved. So: one
 row per species per MaNTA cell for particles, one per cell for angular
-momentum, and `q` at the faces for the field; knots of `N_s`, `ω` on MaNTA's
+momentum, and `q` at the faces for the field (fixed per run at first, D3); knots of `N_s`, `ω` on MaNTA's
 faces — the knot layout MaNTA found necessary for the theta pinch (brief §7.4) —
 with one slope condition per cell to close a C¹ table. **The knot count and its
 closure are to be measured, not assumed** (first experiment on this branch).
@@ -449,30 +461,54 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
 
 ## 5. Decisions for the user
 
-* **D1. The label and the domain.** Recommend `sqrt_psi_n` (MEQ's ρ): fixed
-  under the solve, bounded `∂g/∂ρ` at the axis where `∂g/∂Ψ_N ~ 1/√Ψ_N`, and the
-  abscissa MEQ's tables already take at third order. `ρ_tor` is usual for
-  tokamak transport but moves with `q(ψ)` and is not one of MEQ's abscissae.
-  Domain `[0, ρ_max]` with `ρ_max ≤ outerCut` — the axis served by its limits,
-  the edge kept inside the extraction's range.
+* **D1. The label and the domain — decided 2026-11-06: `x = ρ = √Ψ_N`, fixed
+  boundary first.** `ρ` is fixed under the solve, `∂g/∂ρ` is bounded at the axis
+  where `∂g/∂Ψ_N ~ 1/√Ψ_N`, and MEQ's tables take it at third order. **Fixed
+  boundary makes the normalisation a constant at the edge**: `ψ_bnd` is the
+  Dirichlet value, so `ρ = 1` is `Γ` itself for all time, and the outer end is
+  the boundary — no separatrix, no band. Extraction at `ρ = 1` traces `Γ`
+  rather than refusing (the family's `outerCut < 1` is a free-boundary guard; a
+  fixed-boundary run can lift it). **At the axis it is constant only to the
+  extent `ψ_ax` is**: `ψ_ax` is an unknown of MEQ's solve (`PsiAxis` is a
+  starting guess). **With `q(ρ)` and `Γ` fixed, the pressure does not set the
+  scale**: in a cylinder the fixed-boundary q-driven equilibrium at the same
+  `p(ψ_N)` and `q(ψ_N)` exists for a continuum of central fields (force balance
+  is first order in `B_z²` with a free constant — the write-up's §7), so one
+  scalar must be prescribed (Grad–Hogan). **Decided 2026-11-06: hold `ψ_ax`,
+  with `q` fully fixed** (`α = 1`). The located-axis row pins `ψ` at the axis to
+  the held value; `ρ`'s normalisation is then constant at both ends on a fixed
+  boundary, and MaNTA's frame terms vanish by construction (D6). A floating
+  scale `α` beside a held `ψ_ax` would make the bordered Jacobian singular or
+  nearly so, and imply `⟨E·B⟩ ∝ α̇/α`, outside RoPP's ordering — so there is
+  none. **First check on `manta/session`**: the torus is not the cylinder, and
+  MEQ's q-driven solve fits all of `g²` including its edge value and converges
+  today — measure whether its outer Jacobian is near-singular along this
+  continuum and what pins it (`ToroidalFieldGuess`, the polynomial degree). Free boundary, where `ψ_bnd` moves too,
+  comes after.
 * **D2. Route.** Python adapter first (§4.7); the C++ plugin kept possible by making MEQ's build ABI-compatible with MaNTA's (C++23, a concrete `-march`, `EIGEN_USE_BLAS`), investigated on `manta/plugin-abi`.
 * **D3. The input map — settled by RoPP.** MaNTA evolves the conserved `V'⟨n_s⟩`,
   `(3/2)V'⟨n_s⟩T_s` and `V'Jω` (§1.1), so MEQ takes `T_s` pointwise and the rest
-  as contents through §4.8's content-driven solve. Still to agree with the
-  tokamak case's author: whether `q` (143) is evolved, or frozen over a run
-  shorter than the resistive time — in which case MEQ takes `q` once and the
-  `I` rows are the q-driven solve's.
+  as contents through §4.8's content-driven solve. **`q` is fixed first**
+  (decided 2026-11-06): one `q(ρ)` per run, from the run's configuration, so
+  the `I` rows are the q-driven solve's with a constant right-hand side and `q`
+  is not in `p` — no `dq` column in the response, nothing for MaNTA to hand
+  over. **Later**, MaNTA evolves `q` by RoPP (143); the same rows then take their
+  right-hand side from `p`, and the response gains that column with no change to
+  `J`. Building the rows with `q` as a right-hand side from the start keeps
+  that step small.
 * **D4. The slot list.** Needs a tokamak transport case on MaNTA's side;
   proposed start: `V'`, `⟨|∇ρ|²⟩`, `⟨|∇ρ|⟩`, `⟨R⁻²⟩`, `⟨|∇ψ|²/R²⟩`, `q`.
   SI, as MEQ is; units go to MaNTA's output strings.
-* **D5. Precision and device.** Double and host only: MaNTA is double, and
-  bit-determinism is a host promise (device parity is to printed digits).
+* **D5. Precision and device.** Double and host: MaNTA is double, and
+  bit-determinism is a host promise (device parity is to printed digits). The
+  smoothness a differenced tier needs is not a reason for double; it is
+  stated per format (§1).
 * **D6. MaNTA's label and RoPP's `∂_t|_ψ`.** RoPP's equations are at fixed `ψ`;
-  MaNTA's grid is fixed in its `x`. With `x = ρ` (D1), the label moves through
-  `ψ` as `ψ_ax`, `ψ_bnd` change, and the transport case carries frame terms in
-  `ψ̇_ax`, `ψ̇_bnd` — scalars MEQ's response supplies along `ṗ` (D7). Which `x`
-  makes those terms cheapest is the transport case's call; MEQ serves any of its
-  fixed abscissae.
+  MaNTA's grid is fixed in `ρ`. On a fixed boundary with `ψ_ax` held (D1) the
+  map `ψ ↔ ρ` is constant in time and the frame terms vanish; in general they
+  are in `ψ̇_ax` and, on a free boundary, `ψ̇_bnd`. The transformation of RoPP's
+  equations to `ρ` with both varying, and the route from fixed to free boundary,
+  is written up separately (an artifact, 2026-11-06).
 * **D7. Geometry time derivatives — a request to MaNTA.** `P_comp`, `Γ_s`'s
   flux-surface motion and `P_pot` need `V_ψ`, i.e. `∂_t` of the geometry at fixed
   label (§1.1, consequence 3). At tiers 0/1 that is `G'(p) ṗ + ∂_t G`: MaNTA would
