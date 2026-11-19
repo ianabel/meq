@@ -328,6 +328,19 @@ set(MEQ_CONVERGENCE_TESTS
 	# The q-driven loop on a curved fixed boundary, whose outer surfaces lie in
 	# the band: a round trip on a Miller boundary.
 	QDrivenCurvedBoundary
+	# MANTA-EQUILIBRIUM-PLAN.md section 4.1: meq::Run::resolve() and
+	# meq::EquilibriumSnapshot -- the session a transport code re-solves in
+	# memory, transactional and deterministic given its warm start.
+	RunSession
+	# A reused GradShafranovSolver -- replaceSource(), resetSolveHistory(), the
+	# trace analysis kept -- is a fresh one to the bit: what lets the session
+	# keep its spare solver's forms (M-SESSION-5).
+	SolverReuse
+	# MANTA-EQUILIBRIUM-PLAN.md sections 4.5 and 4.6: whether the geometry MaNTA
+	# reads is continuous in the tables where a flux-surface node crosses an
+	# element face -- one crossing found and bisected on the box, about a
+	# minute -- and the session's noise across warm starts.
+	SessionSmoothness
 	# The q-driven loop on a free plasma edge, limited and diverted: psi_bnd and
 	# the X-point as borders of the tangent, against re-solved differences, and
 	# a round trip on each.
@@ -452,6 +465,21 @@ if(TARGET NewtonConvergence AND MFEM_USE_CUDA)
 		        --run_test=everyNonlinearPathReachesTheSameExactSolution)
 	set_tests_properties(NewtonConvergencePaths_cuda PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
+endif()
+
+# SessionJumps: ExtractionJumps' picture through the session -- what makes
+# the geometry MaNTA reads jump as a table moves, on the box and on TCV, and
+# how the jump scales with the mesh (MEASUREMENTS.md M-364, M-365, M-366,
+# taken under its former name, ExtractionJumps). BUILT BUT NOT REGISTERED: it
+# asserts nothing, and each case is a measurement of minutes, run one at a
+# time with --run_test=<case> and MKL_NUM_THREADS=1. SessionSmoothness is the
+# assertion it serves.
+list(FIND MEQ_CORE_SOURCES_PRESENT "src/meq/GradShafranov.cpp" _solver_index)
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/SessionJumps.cpp")
+	add_executable(SessionJumps "convergence/SessionJumps.cpp")
+	target_include_directories(SessionJumps PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(SessionJumps PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework)
 endif()
 
 # THE RETAINED LINEARISATION AND THE FLUX-SURFACE EXTRACTION UNDER A DEVICE.
@@ -738,6 +766,12 @@ endif()
 # unresolvable against a 5% end-to-end scatter.
 if(TARGET meq_core AND NOT _solver_index EQUAL -1
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/NewtonStepProfile.cpp")
+	# Where a session's resolve spends its time, leg by leg, against the file
+	# restart: MANTA-EQUILIBRIUM-PLAN.md section 4.1.
+	add_executable(SessionCost "performance/SessionCost.cpp")
+	target_include_directories(SessionCost PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(SessionCost PRIVATE ${MEQ_TEST_CORE})
+
 	add_executable(NewtonStepProfile "performance/NewtonStepProfile.cpp")
 	target_include_directories(NewtonStepProfile PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(NewtonStepProfile PRIVATE ${MEQ_TEST_CORE})
