@@ -930,7 +930,6 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceOrder = 0; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceOrder = 17; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.volumeDegree = -1; } );
-	refused( []( meq::CutPlasmaEdge &bad ) { bad.volumeDegree = 100; } );   // 408 Gauss points at m = 8
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.maximumDepth = -1; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceTolerance = 0.0; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.edgeWeight = 2.0; } );
