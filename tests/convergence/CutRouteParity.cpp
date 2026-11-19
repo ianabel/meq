@@ -336,7 +336,8 @@ BOOST_AUTO_TEST_CASE( theCutRuleSolvesAsOnTheHost )
 		BOOST_TEST( o.line == host[ i ], "the device's printed digits differ from the host's. In single the limited "
 		            "machine's psi_bnd differs in its seventh digit and the j = 0 box stops a Newton step apart at "
 		            "the same field, the host's own element terms through the hook as much as K4's: the round-off "
-		            "of evaluating the residual (MEASUREMENTS.md M-481); TODO, SINGLE PRECISION AT DOUBLE'S "
+		            "of evaluating the residual (MEASUREMENTS.md M-481), which also sends the diverted fixture, "
+		            "branch-sensitive in single, to the relocation cap (M-514); TODO, SINGLE PRECISION AT DOUBLE'S "
 		            "STANDARD, route (a), is what fixes it" );
 		BOOST_TEST( o.evaluations > 0, o.line << ": the cut rule's device route was not taken" );
 		BOOST_TEST( o.overflows == 0, o.line << ": K3 overflowed " << o.overflows
