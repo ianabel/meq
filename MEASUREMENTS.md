@@ -22151,3 +22151,49 @@ inside the element-local recovery and its residual (MFEM's
 `DarcyHybridization`), on the host and the batched device routes: a
 mixed-precision residual with refinement, not a spot fix (`TODO`, *Single
 precision at double's standard*).
+
+### M-479
+
+**q_h IN SINGLE IS THE TRACE'S ROUNDING DIFFERENTIATED: WITH THE TRACE AT
+0.43 eps AND AN EXACT LOCAL RECOVERY, q_h's NOISE IS 16 TIMES THAT, 8.5e-7 OF
+ITS LARGEST VALUE; NO WORKING-PRECISION TRACE SOLVE CAN GO UNDER IT, AND 1e-7
+NEEDS THE TRACE CARRIED BEYOND ONE real_t.** `RecoveryPrecision`, `n16k2`, at
+`a5ddce6`, `builds/parity-single` (host, local refinement on, `OMP = 2`,
+`MKL = 1`); M-371's noise measure: 21 states 1e-5 apart in the box's source
+mix, sigma the second differences' root mean square over sqrt( 6 ), of the
+field's largest value, root mean square / worst.
+
+| | `psi_h` | `q_h` | of the trace's rms |
+|---|---|---|---|
+| the trace | 5.18e-08 / 1.53e-07 (0.43 / 1.28 eps) | | |
+| (a) as shipped, refined recovery | 6.59e-08 / 1.85e-07 | 1.07e-06 / 4.90e-06 | 1x, 21x |
+| (b) local system solved in double from the float data | 5.52e-08 / 1.70e-07 | 8.45e-07 / 4.67e-06 | 1x, 16x |
+| (b), the trace's noise only | 5.41e-08 / 1.60e-07 | 8.45e-07 / 4.67e-06 | 1x, 16x |
+| (b), the load's noise only | 1.03e-08 / 2.51e-08 | 2.00e-09 / 6.21e-09 | 0x, 0x |
+| (d) one refinement pass, residual in double | 5.52e-08 / 1.70e-07 | 8.45e-07 / 4.67e-06 | 1x, 16x |
+| (c) one refinement pass, residual in real_t | 1.02e-07 / 2.97e-07 | 1.44e-06 / 5.66e-06 | 2x, 28x |
+
+So, separated:
+
+- **The trace solve is at its rounding.** 0.43 eps rms on the linear path
+  (PARDISO), which is a stored `real_t` trace's own half-ulp: a better
+  stopping test, refinement or a compensated residual cannot make a `real_t`
+  trace quieter. On a Newton path a solve can stop above it (the coordinator's
+  session case reads 4.9e-7 between a warm and a cold solve); there a better
+  stop buys at most the factor down to this row.
+- **The recovery adds 1.3x.** As shipped `q_h` is 21x the trace against 16x
+  for an exact local solve; the refined recovery is within that of exact.
+- **The 16x is differentiation.** `q_h` is a gradient of what the trace
+  fixes, and the trace's noise alone reproduces all of it, the load's none.
+  It grows as `n`: 13x, 16x, 34x at `n = 12, 16, 32`, `k = 2`, and 24x at
+  `n = 16`, `k = 3` (M-379's row (d)). It is conditioning, not a cancellation
+  in how `q_h` is formed.
+
+Hence the floor of `q_h` in single is about `0.43 eps x L/h`, 6e-7 to 1.7e-6
+on these meshes, whatever the trace solve. To reach 1e-7 the recovery must be
+fed a trace that carries more than one `real_t` of information, for instance
+a float-float pair `( hi, lo )` refined against a residual formed by a
+compensated dot product (TwoProduct by FMA, Dot2), with the local recovery
+reading both halves. That reaches the trace solve, the trace's storage, the
+local recovery (MFEM's `DarcyHybridization`) and their batched device routes:
+not a spot fix (`TODO`, *Single precision at double's standard*).
