@@ -982,10 +982,12 @@ built once per space (`SourceIntegrator::buildCutTables()`). The fill of
 §2.1 reads the same certificate from the same state at CE-5.
 
 **The switch is `GradShafranovSolver::setCutPlasmaEdge( enabled, θ_Γ )`**,
-off by default and reached by nothing in the driver. It is refused under a
-Device until CE-6, beside `setTauFollowsReaction()`, whose face term reads `∂F/∂ψ` with
-no reading of a cut element, beside a box support until CE-8 (§1.9), and for a source that
-does not admit it. Beside a normalisation border it runs with every border's
+off by default and reached by nothing in the driver. It is refused beside
+`setTauFollowsReaction()`, whose face term reads `∂F/∂ψ` with no reading of a
+cut element, beside a box support until CE-8 (§1.9), and for a source that
+does not admit it; under a Device it is refused where §5.3's route cannot
+take it: a build without device kernels, a source with no POD form, a degree
+above `meq::DeviceTriangleBasis`'s 4, a depth cap above the device's stack. Beside a normalisation border it runs with every border's
 edge part (§1.5), and beside the conductor split on `ψ_p,h + I_r ψ_c` (§1.2).
 
 * **`AssembleElementVector()`**: an uncut element as today. A cut element
@@ -1001,9 +1003,10 @@ edge part (§1.5), and beside the conductor split on `ψ_p,h + I_r ψ_c` (§1.2)
   forwarded by `CoilAugmentedNormalisedSource`, the forwarding obligation
   every other support method carries. `NormalisedMHDSource` implements them;
   `NormalisedRotatingSource` does not yet, and the switch refuses it.
-  `SourceTests` pins the jump against a one-sided limit. `SourceView` and
-  `sourceF()` get their POD counterparts with K4 at CE-6, the first reader on
-  a device, and `SourceViewTests` pins them to the bit there.
+  `SourceTests` pins the jump against a one-sided limit. `SourceView`'s
+  counterparts are `sourceFInside()`, `sourceDFdPsiInside()`,
+  `sourceNormalisationDerivativesInside()` and `sourceEdgeJump()`, the gated
+  `sourceF()` and its kin written over them, which K4 reads.
 
 **Every consumer that integrates over the plasma reads the same rule**, or it
 integrates a different plasma. Each reads it through
@@ -1027,8 +1030,13 @@ delivered current, the plasma's area and `η₁` at `j = 0` against closed forms
 (→ **[M-435](MEASUREMENTS.md#m-435)**). `CutBorderJacobian` checks every
 border column and row against a central difference of the bordered residual
 at `j = 0`, and a delivered `Ω_p` integral's edge part against its own
-(→ **[M-438](MEASUREMENTS.md#m-438)**). Every new loop over cut elements
-is on the host, refused under a Device, and marked `TODO(CE-6)`.
+(→ **[M-438](MEASUREMENTS.md#m-438)**). Under a Device the residual, the
+Jacobian, the borders' columns and rows, the delivered current and the
+certificates take §5.3's route; the consumers that have no device quantity
+yet -- the q-driven integrals and rows, the retained linearisation's source
+term, a policy's stiffness -- refuse under a Device by name
+(`refuseCutOnDevice()`), and the post-solve ones (`η₁`, the element regions,
+`Run.cpp`'s current) are host loops, each marked `TODO(CE-6)`.
 
 ### 5.2 The batched NPC route: a cut/uncut split
 
@@ -1062,22 +1070,30 @@ is not asked here.
 ### 5.3 The device kernels
 
 Each field-sized loop gets a device route; porting is pre-approved, and the
-order is `mfem` abstraction, then CUB, then a manual kernel. Each kernel's
-parity test against its host loop is part of CE-6.
+order is `mfem` abstraction, then CUB, then a manual kernel. They are
+`meq::DeviceCutRoute` (`CutRoute.{hpp,cpp}`, the launches in
+`CutRouteDevice.cpp`, K3's arithmetic in `CutKernels.hpp`), which
+`meq::SolverSourceHooks` drives at each evaluation of the Newton operator,
+and each kernel's parity against its host loop is `CutRouteTests`. **K3 and
+K4 take the level set as input per element** -- the Bernstein coefficients
+of `s( ψ_h − label )`, the label and its sign -- so CE-8's two labels change
+K1 alone.
 
 | kernel | loop | route |
 |---|---|---|
-| K1. classification | every element: the Bernstein transform of `s( ψ_h − ψ_b )` and the certificate | `mfem::forall`, one thread per element; the transform is a per-degree constant uploaded with `meq::DeviceConstants` |
-| K2. the cut list | compaction of K1's flags | an `mfem` scan if one exists by then, otherwise CUB `DeviceSelect` |
-| K3. rule construction | every cut element: crossings, interface nodes, sub-elements, R5's check | one thread per cut element. Bounded work: fixed `m`, the subdivision depth capped, a fixed upper bound of points per element. An element that overflows the bound is flagged, counted and built on the host, and the count is printed, never silent |
-| K4. the cut source | every cut element: the residual vector, the potential block with `J^Γ`, the edge parts of the `ψ_b` column, the current row and the q-driven rows | one block per cut element; written into the arrays §5.2's hook takes. The border sums keep the bit-identity contract `meq::DeviceRows` makes (`CLAUDE.md`, *preferring a maintained library*) |
+| K1. classification | every element: the Bernstein transform of `s( ψ_h − ψ_b )` and the certificate | `mfem::forall`, one thread per element, `SourceIntegrator::certify()`'s arithmetic (the level set formed in double as the host forms it) and `CutRule::classify()`'s, to the bit; the lattice shapes uploaded once. **One label: the placeholder until CE-8** makes it two. The X-point's patch is host-classified, counted |
+| K2. the cut list | compaction of K1's flags | `mfem::CopyFlagged` (MFEM's `general/scan.hpp`, CUB beneath it) |
+| K3. rule construction | every cut element: crossings, interface nodes, sub-elements, R5's check | `meq::cutRuleLeaves()`, one thread per cut element: `CutRule::build()`'s refinement on `CutRule::tables()`, operation for operation, recording leaves and checking R5 and the Jacobians at the points without storing them; then `meq::cutLeafPoint()`, one thread per leaf, regenerates the points into ragged arrays offset by `mfem::InclusiveScan`. Bounded: `m` and the depth the rule's, the stack `meq::cutStackDepth` levels, the volume points per element `CutPlasmaEdge::devicePointBound` (derived `36 d p²`, a tangency followed to the depth cap `d`, which a limited plasma's limiter contact is: 83 `p²` on the shipped machine, → **[M-511](MEASUREMENTS.md#m-511)**), the leaves that over `p²`. An element past any bound is flagged, built and integrated on the host, and counted (`GradShafranovSolver::cutDeviceOverflows()`) |
+| K4. the cut source | every cut element: the residual vector, the potential block with `J^Γ`, the edge parts of the `ψ_b` column, the current's column and row, the corner, the delivered current | a coefficient per point (`meq::cutPointCoefficient()`, one thread per point), then one thread per output entry summing its element's points in the host's order, Neumaier-compensated as `SourceIntegrator`'s sums are: `meq::DeviceRows`' ordered single-thread contract, no reassociating reduction. The rows and blocks go to §5.2's hook; a border's rows are scattered into its column after the plasma loops skip the cut elements (`DevicePlasmaLoops::exclude()`). **The q-driven rows are not yet a quantity**, and refuse under a Device |
 | K5. the component fill | every element, now at every evaluation and never frozen | **not new to this plan**: the live fill already runs per evaluation on an unfrozen solve, and its device route is `DEVICE-PLAN.md`'s. This plan makes it the production path, so it moves up that plan's list |
 | the conductor interpolant `I_r ψ_c` | every element near the plasma, once per mesh | host setup, which `CLAUDE.md` exempts |
 
-**Until CE-6 the cut elements are a host loop under a Device**, which the
-rule forbids in production. So CE-5 and CE-6 merge to `main` together. On the
-branch between them, `--device` beside `ConfineToPlasma` is refused, and the
-refusal says why.
+**What stays on the host under a Device is counted and printed**: K3's
+overflow and the X-point's patch, whose split and anchored polar rules
+(`certifySplit()`, `certifyPolar()`) are not ported, are built and
+integrated by the host's own element assembly and added through the same
+hook (`cutHostClassified()`). CE-5 and CE-6 merge to `main` together; the
+driver's `--device` beside `ConfineToPlasma` waits for both.
 
 ## 6. What is deleted, and which reds move
 
@@ -1164,7 +1180,7 @@ per component (§3).
 | **CE-3** | **The bordered columns.** The `ψ_b` column's and the current row's edge parts; the q-driven rows'; the X-point split and its two columns; the graded X-point surface rule; the conductor interpolant `I_r ψ_c` | Each against a central difference of the bordered residual at `j = 0` (`BorderJacobian`'s pattern), with an edge-off control. M-422 re-measured on a solved diverted state: the X-point element's entries, the cancellation's digits, the graded rule's convergence. The X-point columns' share of the step, which decides whether they are assembled. `I_r ψ_c` against the exact `ψ_c` at the rule's points, at the `r` that reaches the floor. `HighBetaConvergence` and the FB-1 cases unchanged to every printed digit, since they have no cut. **Measured** (`CutBorderJacobian`, → **[M-438](MEASUREMENTS.md#m-438)** to **[M-440](MEASUREMENTS.md#m-440)**): every column and row the borders carry — `ψ_ax`'s and `ψ_b`'s columns, the current's column, row and corner, and a delivered `Ω_p` integral's row — is the bordered residual's derivative to 7e-12 to 6e-09 at `j = 0`, `k = 1, 2, 3`, the step's square, and misses by 1.9e-02 to 1.6 without its edge part (`CutPlasmaEdge::borderEdgeWeight = 0`). Newton on a bordered `j = 0` solve (`ψ_ax` located, `ψ_b` at a point, the current prescribed) is quadratic in the field block and the current row, pair orders 1.97 to 2.04, and without the borders' edge parts linear, the current row contracting by 0.64, 1.02 and 0.45 a step at `k = 1, 2, 3`. The X-point split is built and the diverted machine solves on the cut rule with the support live, quadratic in every component, at XP-3's answer to 3e-07 of `ψ_ax` given the driver's relocation cap; its X-point element's edge integral is 97 times a cut element's median, the grading changes it in no digit, and its two columns are 1e-15 of `ψ_b`'s. **The conductor interpolant** `I_r ψ_c` is built at `r = k` (derived; `1 ≤ r ≤ k`, `r > k` refused) and converges at `r+1` at the rule's points; the split solves on the cut rule, quadratically, at the unsplit answer (→ **[M-442](MEASUREMENTS.md#m-442)**). **The diverted machine at `j = 0`** solves by continuation in a pedestal, superlinearly; its X-point columns, 3e-4 of `ψ_b`'s, are built and exact and **are not assembled by default**; it does not converge under refinement, and the cut rule's cold `j ≥ 1` solve fails once the mesh is refined, on main too: both are red in `CutBorderJacobian` (→ **[M-443](MEASUREMENTS.md#m-443)**). The machine has three discrete equilibria at `j ≥ 1`, each converging with `h`, and which one a cold solve reaches depends on the mesh, the seed and `ψ_b`'s start (→ **[M-449](MEASUREMENTS.md#m-449)**); the `j = 0` stage sits 0.002 to 0.004 below a fold of its branch, and another branch at the same pedestal converges under refinement at order 3 (→ **[M-450](MEASUREMENTS.md#m-450)**). A prescribed current the plasma term cannot tell from zero is refused (→ **[M-441](MEASUREMENTS.md#m-441)**) |
 | **CE-4** | **The semismooth maxima.** The limiter contact's tie rule; limited against diverted as a max, with the configuration accepting both keys; the axis maximum as a candidate | A limiter case and a diverted case each solved with both bounding borders present, reaching the single-border answer to the printed digit. A configuration swept across the switch (a coil current ramped) staying one solve, with the branch flip counted. **The axis maximum against the located axis** on `HighBetaConvergence`, `XPointBorder`, `QDrivenConsistency`'s box and the machine fixtures: `ψ_ax` apart, at what order under refinement, Newton counts. Its hazards each a case: a conductor O-point excluded, and the `R = 0` layer on FB-A's half-disc |
 | **CE-5** | **The driver with no sweeps**: the freeze deleted; §2.5's safeguard; §3.1's hook with the `Newton` and `BorderedPicardThenNewton` policies | **Every shipped `examples/*.toml`** through `meq` and `meq-run` against main: `ψ_ax`, `ψ_bnd`, exit code, Newton steps (main's summed over sweeps), decision flips and holds, wall time. A row that converges on both is within main's own discretisation error, read as main against one refinement up. A row that moves further is a **branch change** (FB-R): investigated against `freegs4e` before it is accepted. No row exits worse. `XPointBorder` green on the field block's order. The `BorderedPicardThenNewton` policy reproduces `theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNewton` to every printed digit. The `Newton` policy reproduces the plain loop bit for bit |
-| **CE-6** | **The device route**: K1–K4, §5.2's upstream hook | `DeviceParity` on printed digits for a confined limited case, a diverted case and a `j = 0` case, in `builds/single`'s `cuda` and `debug` arms; a parity unit case per kernel against its host loop; K3's overflow count printed and zero on the shipped meshes. Then `--device` with `ConfineToPlasma` is allowed |
+| **CE-6** | **The device route**: K1–K4, §5.2's upstream hook | `DeviceParity` on printed digits for a confined limited case, a diverted case and a `j = 0` case, in `builds/single`'s `cuda` and `debug` arms; a parity unit case per kernel against its host loop; K3's overflow count printed and zero on the shipped meshes. Then `--device` with `ConfineToPlasma` is allowed. **Measured, single, the driver not yet reaching the cut rule, so at the library** (`CutRouteParity`, `CutRouteTests`): K1's list and K3's rules are the host's to the bit on `debug` and the card, K4 within 18 ε of each element's largest entry (→ **[M-510](MEASUREMENTS.md#m-510)**); K3 overflows nothing on the shipped machine at the derived bound (→ **[M-511](MEASUREMENTS.md#m-511)**); the hook's residual is the serial element loop's to 17 ε. Printed-digit parity is **not met in single**: the limited machine agrees in Newton steps and differs in `ψ_bnd`'s seventh digit, the host's own element terms through the hook as much as K4's; the `j = 0` box reaches the same field a step sooner; the diverted fixture fails under a Device on the fixed rule too (→ **[M-513](MEASUREMENTS.md#m-513)**, `TODO`). The q-driven rows, the X-point's patch and K1's second label (CE-8) are open |
 | **CE-7** | **A `j = 0` machine case against `../../freegs4e`**, at its tip, commits recorded | FB-6's limited circular machine with a profile that does not vanish at the edge, each code through its own front end, in the same mode (forward, the coil currents given). Agreement at the floor FB-6 reaches at `j ≥ 1` (→ **[M-02](MEASUREMENTS.md#m-02)**). MEQ's own refinement converging at `min( k+1, 2.5 )` in `ψ` |
 | **CE-8** | **The mirror's box at `j = 0`** (§1.9): both labels' edge terms and their borders' edge parts, the doubly cut element's rejection for refinement, the throat's alignment check and source ratio; the cut rule allowed beside a box support. Needs of CE-5 only the driver running the cut rule beside a box, which has no sweeps and no branch question, so it goes before CE-5's diverted cases (`TODO`, FIRST); independent of CE-4, CE-6 and CE-7 | On a manufactured two-label fixture whose source jumps at both labels: the element and assembled Jacobian against a central difference of the residual at `j = 0`, in double, with an edge-off control per label; Newton quadratic per component; `ψ_h` at `min( k+1, j+1.5 )`. A coarse mesh with a doubly cut element: the element named, refined, and the refined solve converging; a transient doubly cut element's handling measured. A mesh straddling the throat refused. The throat ratio printed, and its warning tested off the default threshold. Then **geq's GF1 untapered**, and the shape cases with edge values that make `[F]` non-zero, each code through its own front end at geq's tip, commits recorded, in the mode geq solves in: agreement at the floor the tapered race reaches (→ **[M-342](MEASUREMENTS.md#m-342)**), and MEQ's own refinement at `min( k+1, 1.5 )` in `ψ_h` |
 

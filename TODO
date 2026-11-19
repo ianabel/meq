@@ -187,6 +187,65 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     item under *The bordered cut rule*).
 
 ================================================================================
+The cut rule's device route: what CE-6 has not ported (EDGE-NEWTON-PLAN.md 5.3)
+Raised 2026-11-18.
+================================================================================
+
+  WHAT IS ON THE DEVICE (meq::DeviceCutRoute, CLAUDE_DEVICE.md): K1's
+  certificate, K2's list, K3's rule construction and K4's source for the
+  Newton operator's residual and Jacobian through upstream's additive
+  element-local term, the borders' columns and rows, the corner, the
+  delivered current and the policy's certificates. What is not, each refused
+  under a Device by name (GradShafranovSolver::refuseCutOnDevice()) or a host
+  loop counted and printed:
+  - K1 HAS ONE LABEL, A PLACEHOLDER. CE-8's box adds psi_inner beside psi_bnd
+    and decides per element which label cuts it; K3 and K4 already read the
+    level set per element (the Bernstein coefficients, the label, the sign),
+    so only DeviceCutRoute::locate()'s one-label fill changes. Mirrors under
+    a Device stay refused until the box path is complete (the user's
+    decision).
+  - THE q-DRIVEN ROWS AND INTEGRALS (integratePsiIntegrand(),
+    assemblePsiIntegrandColumn(), assemblePsiIntegrandEdge(),
+    addSourceColumns() for the retained linearisation's source term): no
+    CutQuantity yet, refused under a Device on the cut rule. K4's pattern
+    takes them -- a PsiIntegrandView coefficient per point and the edge's
+    g( 0+ ) part -- and their device forms must then exclude the cut
+    elements as the plasma loops do.
+  - A POLICY'S STIFFNESS (stiffnessShares()), refused likewise; no shipped
+    policy asks for it.
+  - THE X-POINT'S PATCH: certifySplit()'s and certifyPolar()'s rules and the
+    anchored integrands (the Taylor-moved shapes, the jump at the point's own
+    flux) are built and integrated on the host, a handful of elements per
+    evaluation, counted (cutHostClassified()). Porting is K3 on the split's
+    two pieces and the polar rule's Duffy map.
+  - THE POST-SOLVE CONSUMERS: the estimator's eta_1 (Estimator.cpp), the
+    element regions' fractions (elementMaterials()) and Run.cpp's
+    plasmaCurrentOf() build each cut element's rule on the host, once per
+    solve; TODO(CE-6) marks each.
+  - THE DIVERTED LIBRARY FIXTURE FAILS UNDER A DEVICE IN SINGLE, ON THE FIXED
+    RULE TOO. tests/convergence/DivertedMachine.hpp's machine with
+    setXPointBoundary() and the 0.1 m relocation cap, solved by
+    CutRouteParity's diverted case with MEQ_CUT_PARITY_FIXED_RULE: the host
+    (single) converges in 32 steps, and under `debug` and `cuda` the bordered
+    step ends at the relocation cap, with the batched routes or the solver's
+    own, the cut route nowhere on the path. On the cut rule likewise (the
+    host converges in 15). Not measured on main; the driver's
+    diverted-tokamak under DeviceParity is a different path (sweeps).
+  - THE j = 0 BOX STALLS ON THE HOST (M-512): CutRouteParity's fixed-label
+    box at n = 16 with psi_b = 0.05, 0.10, 0.15 holds a flat residual for its
+    last 8 of 40 steps, in double with no Device; n = 16 at 0.02 and n = 12
+    at 0.02 and 0.05 converge quadratically. A crawl is a defect report.
+  - SINGLE PRECISION'S FLOOR IS ABOVE PRINTED DIGITS ON THE LIMITED MACHINE:
+    host and card agree on Newton steps (23) and differ in psi_bnd's seventh
+    digit, the host's own element terms through the hook as much as K4's
+    (M-513), so the cut route is not the spread; where the single solve
+    loses those digits is open.
+  - A DOUBLE-PRECISION CUDA BUILD was not built for CE-6 (the trees were
+    builds/single's and builds/double's configurations); its debug and
+    cuda arms of CutRouteTests and CutRouteParity are the first thing to run
+    on one.
+
+================================================================================
 Read p'(psi) and FF'(psi) from NetCDF, including MaNTA output
 Raised 2026-08-24.
 ================================================================================

@@ -506,7 +506,7 @@ cannot be built beside `MFEM_PRECISION = single`; its simplex path splits every
 triangle into **three** quads; and MFEM's device findpts is gated on
 `tensor_product_only`, so MEQ's triangles can never reach it
 → **[M-175](MEASUREMENTS.md#m-175)**. **The device half is MEQ's own,
-`PointLocatorDevice.cpp`, one of the nine `*Device.cpp` files in `src/meq` a
+`PointLocatorDevice.cpp`, one of the ten `*Device.cpp` files in `src/meq` a
 device compiler owns** (`CLAUDE.md`, *Layout*), because `mfem::forall`
 `static_assert`s under `g++`; CMake marks that set and reads the architecture
 out of MFEM's `config.mk` rather than guessing. Each compiles to a **host stub**

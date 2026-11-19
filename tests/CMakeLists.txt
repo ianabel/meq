@@ -449,17 +449,19 @@ if(TARGET CutRouteTests)
 	unset(_cut_devices)
 endif()
 
+# The `debug` arm takes the j = 0 box alone beside the hook case: under it the
+# shipped machine's limited solve took 4234 s, K3 following the limiter's
+# tangency on one host core at every evaluation (MEASUREMENTS.md M-513). The
+# card takes all three cases.
 if(TARGET CutRouteParity)
-	set(_cut_devices debug)
+	add_test(NAME CutRouteParity_debug COMMAND CutRouteParity)
+	set_tests_properties(CutRouteParity_debug PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=debug;MEQ_CUT_PARITY_ONLY=j0")
 	if(MFEM_USE_CUDA)
-		list(APPEND _cut_devices cuda)
+		add_test(NAME CutRouteParity_cuda COMMAND CutRouteParity)
+		set_tests_properties(CutRouteParity_cuda PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
 	endif()
-	foreach(_device IN LISTS _cut_devices)
-		add_test(NAME CutRouteParity_${_device} COMMAND CutRouteParity)
-		set_tests_properties(CutRouteParity_${_device} PROPERTIES
-			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
-	endforeach()
-	unset(_cut_devices)
 endif()
 
 # THE WARM START AND THE GUESS SEED THREADED UNDER A DEVICE: WarmStartTests'

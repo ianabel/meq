@@ -22088,3 +22088,128 @@ at most 372 228 points an element. With the guard off the affine state is
 cut in 11 of 13 elements in both builds, up to 2.2e7 points an element in
 single and 3.8e7 in double, where `k = 3` at `1e5 ε` then exceeds an 8 GB
 address-space limit.
+
+### M-510
+
+**THE CUT RULE'S DEVICE KERNELS ARE THE HOST'S: K1'S LIST AND K3'S RULES TO
+THE BIT, K4 WITHIN 18 ε OF EACH ELEMENT'S LARGEST ENTRY.** `CutRouteTests`
+at `ce6`, `builds/ce6-single` (CUDA, single) and `builds/ce6-double` (host,
+double), `meq-integration` as installed in both. The bump of
+`CutSourceJacobian` (a tilted closed curve of radius about 0.3) on an 8 × 8
+box of 128 triangles, the derived construction (`m = 2k + 4`, volume degree
+`2k + 4`), the derived point bound.
+
+K1 and K2 against `CutRule::classify()` on every element, K3 against
+`CutRule::build()` on every cut one, points, weights and normals compared
+with `==`:
+
+| `k` | cut elements | K3 overflow | rules not `build()`'s to the bit, `debug` | `cuda` |
+|---|---|---|---|---|
+| 1 | 33 of 128 | 0 | 0 | 0 |
+| 2 | 31 of 128 | 0 | 0 | 0 |
+| 3 | 31 of 128 | 0 | 0 | 0 |
+
+The same construction called as host functions (`cutRuleLeaves()`,
+`cutLeafPoint()`) gives `build()`'s certificate, its nine counts and its
+points to the bit on every configuration `CutRuleTests` builds and on cut
+polynomials of degree 1 to 4, in double and in single (both builds).
+
+K4 against `SourceIntegrator`'s host loops on the same cut elements --
+`AssembleElementVector()`, `AssembleElementGrad()` and `integrateCutBorder()`
+with each border's integrand and edge -- at `j = 0` (constant `p'` and
+`g g'`, so every edge part is live), the worst difference over the cut
+elements in units of single's `ε` times the element's largest entry, `cuda`
+and `debug` alike to every printed digit:
+
+| `k` | residual | Jacobian | `ψ_ax` column | `ψ_bnd` column | current column | current row | corner `ψ_ax` | corner `ψ_bnd` | current |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0.91 | 1.54 | 0.91 | 2.47 | 0.91 | 1.80 | 0.91 | 2.47 | 0.91 |
+| 2 | 1.87 | 9.96 | 1.05 | 10.93 | 1.05 | 9.97 | 1.05 | 10.93 | 1.05 |
+| 3 | 3.58 | 16.91 | 2.65 | 17.81 | 2.65 | 16.67 | 2.65 | 17.81 | 2.65 |
+
+The quantities with an edge part read 2 to 7 times those without: the edge
+divides by `|∇ψ_h|`, which the device forms from `meq::DeviceTriangleBasis`'s
+monomials where the host differentiates `CalcDShape()`. The case asserts
+64 ε.
+
+### M-511
+
+**A LIMITED PLASMA'S CUT ELEMENT AT ITS LIMITER IS A TANGENCY, AND K3 FOLLOWS
+IT TO THE DEPTH CAP: 83 p² VOLUME POINTS IN ONE ELEMENT ON THE SHIPPED
+MACHINE.** `CutRouteParity`'s cases at `ce6`, `builds/ce6-single` (CUDA,
+single, depth cap 9), `cuda` arm, the machine of
+`examples/diverted-tokamak.toml` on its shipped mesh at `k = 2` (`p = 40`,
+`p² = 1600`), with the point bound lifted (`CutPlasmaEdge::devicePointBound`
+10⁷) and K3's largest element recorded (`cutDeviceLargestPoints()`):
+
+| case | cut elements at the answer | most volume points in one element | K3 overflow at 8 p² | at 36 d p² |
+|---|---|---|---|---|
+| limited at its limiter point | 211 | 132 800 (83 p²) | 107 | 0 |
+| diverted, the X-point element host-built | 213 | 43 200 (27 p²) | 43 | 0 |
+
+The overflow counts sum over the solve's evaluations. A bound of four cut
+leaves, `8 p²`, an element refined once with every child cut, is too small
+for a limited plasma, whose edge touches the limiter tangentially; the
+derived bound is a tangency followed to the cap, about eighteen leaves a
+level of at most `2 p²` each (EDGE-NEWTON-PLAN.md section 4.3, R3), `36 d p²`:
+`324 p²` in single, `864 p²` in double, 3.9 times the measured worst in
+single.
+
+### M-512
+
+**THE j = 0 BOX AT FIXED LABELS IS A KNIFE EDGE ON THE HOST.**
+`CutRouteParity`'s `j = 0` case (LimiterCurve's box, zero boundary data,
+`p' = 0.45`, `g g' = 0.30`, `μ₀ = 1`, confined, `ψ_ax = 0.30` and `ψ_b`
+fixed, `k = 2`), `builds/ce6-double`, no Device, Newton capped at 40:
+
+| `n` | `ψ_b` | outcome | Newton | cut elements | last residuals |
+|---|---|---|---|---|---|
+| 12 | 0.02 | converged | 8 | 84 | 4.4e-08, 2.3e-13, 1.3e-16 |
+| 12 | 0.05 | converged | 11 | 74 | 1.1e-07, 2.6e-11, 1.3e-16 |
+| 12 | 0.10 | stalls | 40 | 41 | 2.74e-02 for 8 steps |
+| 12 | 0.15 | stalls | 40 | 48 | 5.2e-02 for 8 steps |
+| 16 | 0.02 | converged | 11 | 112 | 2.8e-08, 2.3e-11, 1.3e-16 |
+| 16 | 0.05 | stalls | 40 | 98 | 9.5e-06 for 8 steps |
+| 16 | 0.10 | stalls | 40 | 69 | 1.7e-02 for 8 steps |
+| 16 | 0.15 | stalls | 40 | 61 | 3.9e-02 for 8 steps |
+
+With the labels bordered the same box stalls too (a plateau at 3.8e-03 at
+`j = 1` and 2.1e-02 at `j = 0`, `n = 24`). The parity case takes `n = 16`,
+`ψ_b = 0.02`.
+
+### M-513
+
+**UNDER A DEVICE THE CUT RULE'S SOLVES REACH THE HOST'S ANSWER TO SINGLE'S
+FLOOR, NOT TO EVERY PRINTED DIGIT; THE HOOK REPRODUCES THE ELEMENT LOOP'S
+RESIDUAL TO 17 ε.** `CutRouteParity` at `ce6`, `builds/ce6-single` (CUDA,
+single), each arm against a child process with no Device on the same
+binary. The limited and diverted cases are the machine of
+`examples/diverted-tokamak.toml` on its shipped mesh at `k = 2`; the `j = 0`
+case is M-512's box at `n = 16`, `ψ_b = 0.02`.
+
+Under `debug` the limited machine converges in 23 steps to 8.486288e-02,
+3.229754e-02 with no fault, in 4234 s: K3 follows the limiter's tangency on
+one host core at every evaluation.
+
+| case | host | `cuda` | route evaluations, K3 overflow, host-classified |
+|---|---|---|---|
+| limited | 23 steps, `ψ_ax` 8.486283e-02, `ψ_bnd` 3.229749e-02 | 23 steps, 8.486285e-02, 3.229757e-02 | 143, 0, 0 |
+| diverted | 15 steps, 8.486740e-02, 3.231017e-02 | **fails**: the bordered step at the relocation cap after 41 | 272, 0, 409 |
+| `j = 0` | 11 steps, `max ψ_h` 1.709485e-01 | 10 steps, 1.709485e-01 | 29, 0, 0 |
+
+The limited machine's spread is single's floor, not the route: on the card
+with the host's own element terms through the hook it reads 8.486283e-02,
+3.229752e-02, and with K4 on the solver's own (unbatched) routes 8.486281e-02,
+3.229751e-02. Every arm's last residual is 1.0e-07 to 1.2e-07. The diverted
+machine fails under `debug` and `cuda` on the FIXED rule too, with the
+batched routes or the solver's own (the host converges in 32 steps), so the
+cut route is not on its failing path (`TODO`).
+
+Upstream's hook against the serial element loop, on the `j = 0` answer with
+112 of 512 elements cut, each unknown scaled by `1 + 0.05 sin( 0.37 i )`: the
+Newton operator's residual through the batched route and the hook differs
+from the stock operator's element loop by 17.31 ε of its largest entry, with
+the cut terms from K4 and from the host's own element assembly alike. Solved
+from the guess, D factored with the hook's blocks: K4's blocks and the host's
+on the batched route reach the same field to every printed digit in 10
+steps, and the element loop with the hook's host path in 9.
