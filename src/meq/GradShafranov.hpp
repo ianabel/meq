@@ -3820,9 +3820,13 @@ namespace meq
 			 * loop, its linearisation chosen per step by setLinearisationPolicy()'s
 			 * policy, under Globalisation::None or BorderedPicardThenNewton.
 			 *
-			 * **REFUSED UNDER A DEVICE**: the cut elements are a host loop, and
-			 * a host loop under a Device is a loop that should be a kernel.
-			 * CE-6 is the device route (K1 to K4 of the plan's section 5.3).
+			 * **UNDER A DEVICE THE CUT ELEMENTS ARE meq::DeviceCutRoute'S**
+			 * (EDGE-NEWTON-PLAN.md section 5.3), and the rule is refused where
+			 * that route cannot take it: a build without device kernels, a
+			 * source with no POD form, a degree above 4, a depth cap above the
+			 * device's stack; the consumers with no device quantity yet refuse
+			 * when they are reached (the q-driven rows and integrals, the
+			 * retained linearisation's source term, a policy's stiffness).
 			 * Beside the conductor split the level set is psi_p,h + I_r psi_c,
 			 * the conductor flux's interpolant (EDGE-NEWTON-PLAN.md section
 			 * 1.2, SourceIntegrator::buildConductorInterpolant()). Refused
@@ -5925,8 +5929,8 @@ namespace meq
 			 * the cut elements' potential dofs, and into @a againstBoundary its
 			 * psi_bnd corner, the sum's negative. The interior part is the
 			 * slope integrand's column, assemblePsiIntegrandColumn(). Zero
-			 * where the cut rule is not in force. Host only, and the cut rule
-			 * is refused under a Device.
+			 * where the cut rule is not in force. Host only: refused under a
+			 * Device on the cut rule until its device quantity lands.
 			 */
 			void assemblePsiIntegrandEdge( mfem::Vector const &state, PsiIntegrand const &f,
 			                               mfem::Vector &out, double &againstBoundary ) const;

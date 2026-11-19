@@ -497,7 +497,6 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 		physics.scale = 1;
 
 		mfem::Array< int > const &listed = route.elements();
-		int const *const listHost = listed.HostRead();
 		int const dof = c.space.GetFE( 0 )->GetDof();
 		meq::CutHostTerm const noHost = []( int, mfem::Vector const &, mfem::Vector & ) {};
 		auto const jump = std::function< double( double, double ) >( [ & ]( double r, double z )
@@ -545,6 +544,9 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 			mfem::Vector totals;
 			BOOST_TEST_REQUIRE( route.integrate( q.quantity, physics, c.psi, 0, out, block ? nullptr : &totals,
 			                                     noHost ) );
+			// After the launch: a device read re-protects the host page under
+			// `debug` until the next HostRead().
+			int const *const listHost = listed.HostRead();
 			mfem::real_t const *const outHost = out.HostRead();
 			mfem::real_t const *const totalHost = block ? nullptr : totals.HostRead();
 			double worst = 0.0;
