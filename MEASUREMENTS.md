@@ -22248,12 +22248,12 @@ restarted from the cold `.nc` (`[initialguess]`, the exact restart);
 `psi_ax` read from the `.nc` at full precision, `MKL = 1`, `OMP = 4`,
 `builds/parity-{single,double}`.
 
-| h | single, `cec7500` | double, `cec7500` | single, fixed | double, fixed |
+| h | single, `cec7500` | single, fixed | double, both | double, first step coupled (scratch) |
 |---|---|---|---|---|
-| 1e-6 | 0 steps, `d` 0 | 2 steps (first at 1/256) | 0 steps, `d` 0 | 1 step, `d/h` 3.5472e-3 |
-| 1e-5 | 0 steps, `d` 0 | 2 steps | 0 steps, `d` 0 | 1 step, 3.5472e-3 |
-| 1e-4 | 0 steps, `d` 0 | 3 steps (first at 1/256), 3.5472e-3 | 1 step, 3.5502e-3 | 2 steps, 3.5472e-3 |
-| 2e-4 | 0 steps, `d` 0 | 3 steps, 3.5472e-3 | 1 step, 3.5486e-3 | 2 steps, 3.5472e-3 |
+| 1e-6 | 0 steps, `d` 0 | 0 steps, `d` 0 | 2 steps (first at 1/256), `d/h` 3.5472e-3 | 1 step, 3.5472e-3 |
+| 1e-5 | 0 steps, `d` 0 | 0 steps, `d` 0 | 2 steps (first at 1/256), 3.5472e-3 | 1 step, 3.5472e-3 |
+| 1e-4 | 0 steps, `d` 0 | 1 step, 3.5502e-3 | 3 steps (first at 1/256), 3.5472e-3 | 2 steps, 3.5472e-3 |
+| 2e-4 | 0 steps, `d` 0 | 1 step, 3.5486e-3 | 3 steps (first at 1/256), 3.5472e-3 | 2 steps, 3.5472e-3 |
 
 `d` is the move of `psi_ax` = 1.7557e-02; `d/h` 3.55e-3 is 2e-4 of `psi_ax`
 per unit `h`, so h = 1e-4 moves it 2e-5 of itself.
@@ -22270,17 +22270,23 @@ per unit `h`, so h = 1e-4 moves it 2e-5 of itself.
    the bit (M-305; `OutputConversion`'s `theNetCDFRestartsAtTheAnswer` green
    in both builds). The plain Newton path, with no line search to evaluate
    the step, keeps a first iterate only within 4 f.
-2. *The first warm step.* On a whole-iterate restart the cold reference's
-   evaluation leaves `constraintLocated` false, so iteration 0's axis row is
-   empty and the step moves the field with `psi_ax` held (the decoupled first
-   step the comment beside `target` records): the full step put the axis
+2. *The first warm step.* The cold reference's evaluation leaves
+   `constraintLocated` false, so iteration 0's axis row is empty and the step
+   moves the field with `psi_ax` held (the decoupled first step the comment
+   beside `target` records): on the warm start the full step put the axis
    constraint at 5.6e-6 against a residual of 3.7e-8 (`dS` 1.4e-17, the peak
-   moving 5.6e-6), and the line search cut it to 1/256. A cold start keeps
-   that step, for the branch reason recorded there; a whole-iterate restart is
-   an answer, so the flag and `argDof` are now put back on the iterate before
-   the first step. Double's warm resolves then take one or two full steps,
-   quadratically. (Making the first step's normalisation column the assembled
-   one that every later step uses was tried first and changed nothing.)
+   moving 5.6e-6), and the line search cut it to 1/256. In single that crawl
+   failed to halve the merit and was put back. A start under the gate is now
+   re-established on the iterate before its first step. Doing it for every
+   `setInitialState()` start (scratch, the last column) gives double's warm
+   resolves one or two full steps, but it also coupled the X-point fixtures'
+   start from their pinned pre-solve, another problem's answer, and
+   `LinearisedSolve`'s `theXPointBorderIsInTheTangent` then failed to converge
+   under `debug` in single and landed 2e3 away on the host -- the branch
+   question the comment records. So double's warm first step still crawls at
+   1/256 before converging quadratically: open (`TODO`). (Making the first
+   step's normalisation column the assembled one that every later step uses
+   was tried first and changed nothing.)
 
 **What the put-back costs in single.** Where the input's change is under
 about twice the residual's floor the first step does not halve the merit

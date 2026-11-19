@@ -225,6 +225,15 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     carries the change to the floor's noise at every h (3.58e-8 against
     3.55e-8 at 1e-5) and moves a restart at its own answer by 1.7e-8 in one
     step. Which one single wants is the user's call.
+  OPEN, NOT A DECISION: A WARM RESOLVE'S FIRST STEP CRAWLS IN DOUBLE (M-480).
+  The axis row is empty at iteration 0 of every bordered solve on the
+  located path, so a warm resolve's first step moves the field with psi_ax
+  held and the line search cuts it to 1/256; it then converges
+  quadratically. Re-establishing the row for every setInitialState() start
+  couples the X-point fixtures' start from their pinned pre-solve too and
+  sends LinearisedSolve's X-point tangent elsewhere, so it is done only for
+  a start under the round-off gate (single's warm resolves). What tells an
+  answer's neighbour from another problem's answer in double is not built.
   The extraction and flux-surface floors (ExtractionContinuity,
   FluxSurfaceConvergence) are to be checked against the trace's gap before
   any fix at the extraction: the session case reads the trace's gap

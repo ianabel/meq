@@ -20483,22 +20483,13 @@ namespace
 		 * with a first-step accident. What it costs meanwhile is that no clean
 		 * Newton ORDER can be read off a history whose first step used a
 		 * different Jacobian from the rest.
+
 		 *
-		 * **A WHOLE-ITERATE RESTART IS RE-ESTABLISHED, AND A COLD START IS
-		 * NOT.** setInitialState()'s iterate is an equilibrium's answer, so the
-		 * branch question above does not arise, and there the decoupled first
-		 * step is wrong in a way that matters: the residual is the input's
-		 * small change, and a step that moves the field with psi_ax held put
-		 * the axis row 5.6e-6 out on fixed-d-tcv with p' scaled by 1 + 1e-4,
-		 * against a residual of 3.7e-8, so the line search cut it to 1/256 and
-		 * in single the round-off stop accepted that crawl (MEASUREMENTS.md
-		 * M-480). The flag and argDof are put back on the iterate here.
+		 * **A START UNDER THE ROUND-OFF GATE IS RE-ESTABLISHED** before its
+		 * first step: see startedUnderGate below. Any other start, a
+		 * setInitialState() from another problem's answer included, keeps the
+		 * decoupled first step.
 		 */
-		if ( stateGivenThisSolve && hasNormalisation )
-		{
-			peak = peakAt( unknown, s, &argElement, &argDof );
-			constraint = s - peak;
-		}
 
 		double const target = std::max( newtonAbsoluteTolerance,
 		                                newtonRelativeTolerance*reference );
@@ -20959,6 +20950,24 @@ namespace
 					converged = true;
 					break;
 				}
+			}
+			/*
+			 * A START UNDER THE GATE IS AN ANSWER'S NEIGHBOUR, so the branch
+			 * question the comment beside `target` keeps the decoupled first
+			 * step for does not arise, and there that step is wrong in a way
+			 * that matters: the residual is the input's small change, and a
+			 * step that moves the field with psi_ax held put the axis row 5.6e-6
+			 * out on fixed-d-tcv with p' scaled by 1 + 1e-4, against a residual
+			 * of 3.7e-8, so the line search cut it to 1/256 and the round-off
+			 * stop took the crawl (MEASUREMENTS.md M-480). The flag and argDof
+			 * are put back on the iterate before the step is built. A start
+			 * from another problem's answer -- the X-point fixtures' pinned
+			 * pre-solve -- is not under the gate and keeps the decoupled step.
+			 */
+			if ( iteration == 0 && startedUnderGate && hasNormalisation )
+			{
+				peak = peakAt( unknown, s, &argElement, &argDof );
+				constraint = s - peak;
 			}
 			if ( !std::isfinite( norm ) )
 				break;
