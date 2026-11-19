@@ -22406,3 +22406,30 @@ tokamak with the same split misses by 80x in `B` and carries M-478's
 `psi_ax` gap. That sets the scope of the two-float trace in front of the
 user (`TODO`, *Single precision at double's standard*): the tokamaks, not
 the mirrors.
+
+### M-483
+
+**ExtractionContinuity's SINGLE RED READS TWO SOLVES' psi_h GAP AMPLIFIED BY
+THE EXTRACTION, NOT A JUMP AND NOT THE RECOVERY.** `ExtractionContinuity`'s
+`theNoiseBetweenNeighbouringStates` (disabled, an instrument), at `8ae52f4`,
+`builds/parity-single`, host, `MKL = 1`, `OMP = 2`: the box at `n = 12`,
+`k = 2`, two solves 1e-9 apart in the source mix A where no node changes
+element, the case's own metric over every surface and quantity:
+
+| A | `psi_h` apart, of its largest | the family moves |
+|---|---|---|
+| 0.300 | 0 | 0 |
+| 0.305 | 4.32e-08 | 8.42e-08 |
+| 0.310 | 5.76e-08 | 1.52e-06 |
+| 0.315 | 0 | 0 |
+
+At 0.300 and 0.315 the two sources round to the same float and the solves
+are identical: 1e-9 of A is under single's resolution of the source, so in
+single the case's bisection to an interval of 1e-9 compares two roundings,
+not two states. Where they differ, `psi_h` is 0.36 to 0.48 eps apart, the
+trace's own noise (M-479), and the family 2 to 26 times that. The crossing
+the case asserts on (A in [ 0.3025509205, 0.3025509214 ]) reads 8.18e-06, five
+times the worst control. So the floor is the solves' gap amplified by the
+extraction, as on the session tests; the recovery is refined and is not in
+it. What closes it is the decision's route (a), a state held to its ulps,
+or a statement of continuity at a step single resolves (`TODO`).

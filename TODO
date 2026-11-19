@@ -240,10 +240,13 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   sends LinearisedSolve's X-point tangent elsewhere, so it is done only for
   a start under the round-off gate (single's warm resolves). What tells an
   answer's neighbour from another problem's answer in double is not built.
-  The extraction and flux-surface floors (ExtractionContinuity,
-  FluxSurfaceConvergence) are to be checked against the trace's gap before
-  any fix at the extraction: the session case reads the trace's gap
-  amplified downstream, not the recovery.
+  THE EXTRACTION'S FLOOR IS THE SOLVES' GAP AMPLIFIED (M-483).
+  ExtractionContinuity's control: two solves 1e-9 apart in A with no node
+  crossing differ in psi_h by 0.36 to 0.48 eps and move the family 2 to 26
+  times that (1.5e-6 at worst); the crossing reads 8.2e-6. And 1e-9 of A is
+  under single's resolution of the source. Restate the case at a step
+  single resolves once route (a) is decided; FluxSurfaceConvergence's 20 eps
+  sites are to be checked the same way.
 
   THE REDS (both suites at the branch head, M-477 in):
   Double's reds are CLAUDE.md's list (XPointBorder, CutBorderJacobian,
