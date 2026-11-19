@@ -46,9 +46,19 @@ The contract that matters most for this plan (brief §3.2):
   latest**: MaNTA keeps the Jacobian build's `Equilibrium` while residuals solve
   newer ones. A snapshot that is a handle onto one live solver returns the wrong
   answer silently.
-* **`G` must be smooth** at relative perturbations of `1e-8` (MaNTA's
-  differenced defaults step there) and **deterministic** given the input and the
-  warm start; a reused MaNTA solver is pinned bit-for-bit to a fresh one.
+* **`G` must be smooth at the step MaNTA differences it at** and
+  **deterministic** given the input and the warm start; a reused MaNTA solver
+  is pinned bit-for-bit to a fresh one. **Smooth is a contract per format.** A
+  difference at step `h` is good to a tolerance `t` of the derivative where
+  the map's noise stays below `h |G′| t`. The noise is the solve's round-off
+  carried to `G`: within `C κ ε |G|`, `ε` the format's unit round-off and `κ`
+  the measured amplification from the solve's trace to `G` (§4.6). MaNTA's
+  differenced defaults step at a relative `1e-8`, which needs double. In a
+  format with unit round-off `ε` the step that balances truncation against
+  that noise is about `√(κε)` — near `1e-3` in single — and the Jacobian it
+  gives is correspondingly cruder. **The analytic response,
+  `applyResponse` and `applyResponseTranspose` (tier 1, §3), has no step and
+  holds in either format**; it is the route being built.
 * MaNTA's defaults already difference `Solve` for both the response and its
   assembled transpose. **Tier 1 runs with no MEQ derivatives at all** once tier 0
   is smooth; MEQ's own response is the speed-up: on MaNTA's native model it cuts
@@ -479,17 +489,24 @@ outermost surfaces, and `ψ_ax`. Three findings, each deciding something:
 2. **Away from the box's outermost surface `G` is smooth**: the central
    difference settles by `h = 1e-5` to 5e-8 – 2.4e-7 and then grows as `ε/h`
    with `ε ≈ 1e-13`.
-3. **On the box's outermost surface it is not.** The extraction roots the
-   continuous `ψ̃` (M-365), and still `⟨|∇ρ|²⟩`@0.975 departs from a smooth
-   function by 1.2e-8 (`Omega`) and 6.4e-9 (the density) of its value between
-   tables 1e-4 apart, and `V′_ρ`@0.975's central difference moves 7.4e-4
-   between `h = 1e-5` and `1e-4` and settles below — a place between 1e-5
-   and 1e-4 of the base where `G` is not smooth. On TCV the departures are
-   3.3e-11 and 1.1e-10, within a decade of a smooth `G`'s. What makes the
-   box's is open; a step that straddles it is wrong by the departure over the
+3. **On the box's outermost surface it is not, nor quite on TCV.** The
+   extraction roots the continuous `ψ̃` (M-365), and still `⟨|∇ρ|²⟩`@0.975
+   departs from a smooth function by 1.1e-8 (`Omega`) and 5.9e-9 (the
+   density) of its value between tables 1e-4 apart, and `V′_ρ`@0.975's
+   central difference moves 7.4e-4 between `h = 1e-5` and `1e-4` and settles
+   below — a place between 1e-5 and 1e-4 of the base where `G` is not
+   smooth. TCV departs by 2.6e-11 and 3.2e-11, 2e3 times its noise. What makes
+   either is open; a step that straddles it is wrong by the departure over the
    step. **Nothing is frozen to remove it** (decided 2026-11-07: everything
-   is solved self-consistently). `SessionSmoothness` asserts the departure
-   below 1e-11 and is red on all four.
+   is solved self-consistently).
+4. **The contract is per format** (§1, `SessionContract.hpp`): the noise
+   below `C κ ε` and a departure below `C′` times that, the same expression
+   in both builds. Double fails all four departures, as above. Single passes
+   the box, whose `1.1e-8` is 2000 times below single's noise and so beyond
+   any bound a single build can assert, and fails TCV's density scan at 6e-3:
+   in single a warm resolve of a step up to 1e-4 takes no Newton step, so `G`
+   is a staircase there (M-SESSION-4). An injected jump of `1e-6` is red in
+   double and one of `1e-2` in single.
    Fixed boundary has no support change and no X-point; those decisions are
    not measured here (tables feed only `RotatingSource`, and no free-boundary
    rotating case ships).
@@ -698,8 +715,10 @@ two species and `ω` on 32 cells is ~100 knots plus `q`'s ~33, batched through
 * **D4. The slot list.** Needs a tokamak transport case on MaNTA's side;
   proposed start: `V'`, `⟨|∇ρ|²⟩`, `⟨|∇ρ|⟩`, `⟨R⁻²⟩`, `⟨|∇ψ|²/R²⟩`, `q`.
   SI, as MEQ is; units go to MaNTA's output strings.
-* **D5. Precision and device.** Double and host only: MaNTA is double, and
-  bit-determinism is a host promise (device parity is to printed digits).
+* **D5. Precision and device.** Double and host: MaNTA is double, and
+  bit-determinism is a host promise (device parity is to printed digits). The
+  smoothness a differenced tier needs is not a reason for double; it is
+  stated per format (§1).
 * **D6. MaNTA's label and RoPP's `∂_t|_ψ`.** RoPP's equations are at fixed `ψ`;
   MaNTA's grid is fixed in `ρ`. On a fixed boundary with `ψ_ax` held (D1) the
   map `ψ ↔ ρ` is constant in time and the frame terms vanish; in general they
