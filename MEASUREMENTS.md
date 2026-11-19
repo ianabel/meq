@@ -16394,8 +16394,9 @@ writes `RunSession-files/` in its working directory.
 ### M-SESSION-4
 
 **Is the geometry MaNTA reads a smooth function of the tables?**
-`SessionSmoothness` and its longer first sweep, `manta/session`, double,
-`OMP_NUM_THREADS=2 MKL_NUM_THREADS=1`. Two cases, both `RotatingSource`
+`SessionSmoothness`, `manta/session` with `main` `6b9b65b` merged (the
+extraction roots the continuous `ψ̃`, M-365), double,
+`OMP_NUM_THREADS=4 MKL_NUM_THREADS=1`. Two cases, both `RotatingSource`
 (rotating-normalised's species, `Omega = 4e5`, `GGPrime` constant, the D
 density as a table): `rotating-normalised`'s box (768 elements, `k = 2`) and
 `fixed-d-tcv`'s MXH boundary at `RefinementLevels = 1` (3993 elements,
@@ -16409,52 +16410,55 @@ relative difference over the outputs:
 
 | | `NewtonRelativeTolerance = 1e-10` (shipped) | `1e-16` (round-off floor, M-306) |
 |---|---|---|
-| box, `Omega` | 2.1e-14 | 2.1e-14 |
-| box, density | 1.1e-14 | 1.1e-14 |
-| TCV, `Omega` | **2.8e-11** | 2.6e-14 |
-| TCV, density | 9.6e-15 | 9.6e-15 |
+| box, `Omega` | **4.1e-11** | 4.9e-15 |
+| box, density | **4.1e-11** | 1.8e-14 |
+| TCV, `Omega` | **2.8e-11** | 1.5e-14 |
+| TCV, density | 4.7e-15 | 4.7e-15 |
 
-At 1e-10 the steps below ~1e-9 take no Newton step (box `h = 1e-10`: 0
-steps; TCV `h = 1e-9`: 1 step, `ψ_ax` unchanged; `h = 1e-10`: 0) and the
-difference is exactly zero; at 1e-16 they take two and it is not.
+At 1e-10 the steps below ~1e-9 take no Newton step (box `h = 1e-10`, TCV
+`Omega` `h = 1e-9` and `1e-10`, TCV density `h = 1e-10`: 0 steps), so the
+difference there is exactly zero; at 1e-16 they take two and it is not.
 
 **The central difference** — `max |D(h) − D(10h)|/|D|` over the outputs, and
-which, round-off tolerance:
+which, at the round-off tolerance:
 
 | h | box `Omega` | box density | TCV `Omega` | TCV density |
 |---|---|---|---|---|
-| 1e-3 | 1.3e-1 `V′_ρ`@0.975 | 2.5e-2 `⟨R⁻²⟩`@0.975 | 7.5e-3 `⟨|∇ψ|²/R²⟩`@0.975 | 3.8e-4 `⟨|∇ρ|²⟩`@0.224 |
-| 1e-4 | 1.6e-1 `V′_ρ`@0.975 | 2.7e-2 `⟨R⁻²⟩`@0.975 | 7.5e-4 `⟨|∇ρ|²⟩`@0.224 | 3.4e-4 `⟨|∇ρ|²⟩`@0.224 |
-| 1e-5 | 3.2e-8 | 1.3e-8 | 8.6e-4 `⟨|∇ρ|²⟩`@0.224 | **3.4e-3** `⟨|∇ρ|²⟩`@0.224 |
-| 1e-6 | 6.8e-8 | 1.5e-7 | 1.5e-7 | **3.7e-3** `⟨|∇ρ|²⟩`@0.224 |
-| 1e-7 | 2.0e-6 | 7.9e-7 | 1.0e-6 | 2.8e-7 |
-| 1e-8 | 7.2e-6 | 2.0e-5 | 5.6e-5 | 6.0e-6 |
-| 1e-9 | 1.5e-4 | 6.1e-5 | 5.5e-4 | 8.7e-5 |
-| 1e-10 | 9.6e-4 | 1.9e-3 | 4.0e-3 | 8.4e-4 |
+| 1e-3 | 2.1e-4 `⟨|∇ρ|²⟩`@0.224 | 2.5e-4 `⟨|∇ρ|²⟩`@0.224 | 4.8e-4 `⟨|∇ρ|²⟩`@0.975 | 3.3e-4 `⟨|∇ρ|²⟩`@0.224 |
+| 1e-4 | 3.4e-4 `V′_ρ`@0.975 | 6.6e-5 `⟨R⁻²⟩`@0.975 | 1.1e-5 `⟨|∇ψ|²/R²⟩`@0.975 | 3.3e-6 `⟨|∇ρ|²⟩`@0.224 |
+| 1e-5 | **7.4e-4** `V′_ρ`@0.975 | **3.3e-5** `⟨R⁻²⟩`@0.975 | 1.5e-7 | 1.3e-7 |
+| 1e-6 | 5.0e-8 | 6.0e-8 | 2.4e-7 | 2.3e-7 |
+| 1e-7 | 3.0e-6 | 4.5e-7 | 5.2e-6 | 4.2e-7 |
+| 1e-8 | 5.7e-6 | 1.1e-5 | 2.4e-5 | 3.6e-6 |
+| 1e-9 | 9.0e-5 | 2.2e-4 | 2.3e-4 | 1.2e-5 |
+| 1e-10 | 7.3e-4 | 9.0e-4 | 3.5e-3 | 7.7e-4 |
 
-The TCV density column's 1e-5 row is the base sitting within 1e-5 of a jump:
-`D(1e-5)` is 3.4e-3 off both `D(1e-4)` and `D(1e-6)`, which agree to 4e-4. Below
-`1e-6` every column grows as `ε/h`, `ε ≈ 1e-13`.
+On TCV the difference settles by `h = 1e-5` and grows as `ε/h` below `1e-6`,
+`ε ≈ 1e-13`. **On the box it does not settle above `h = 1e-5`**: `D(1e-5)`
+agrees with `D(1e-6)` to 5e-8 and is 7.4e-4 off `D(1e-4)` in `Omega`, 3.3e-5
+in the density, on the outermost surface — a place between 1e-5 and 1e-4
+of the base where `G` is not smooth.
 
-**The jumps** — `G` at `h = j·1e-4`, `j = −10 … 10`, each second difference's
-largest departure from their median, relative to the value:
+**The departures** — `G` at `h = j·1e-4`, `j = −10 … 10`, each second
+difference's largest departure from their median, relative to the value:
 
 | | box | TCV |
 |---|---|---|
-| `Omega` | 1.31e-5, `⟨|∇ρ|²⟩`@0.975, `h = −1e-4` | 1.52e-8, `⟨|∇ψ|²/R²⟩`@0.224, `h = 0` |
-| density | 1.30e-5, `⟨|∇ρ|²⟩`@0.975, `h = +3e-4` | 1.52e-8, `⟨|∇ψ|²/R²⟩`@0.224, `h = 0` |
+| `Omega` | 1.21e-8, `⟨|∇ρ|²⟩`@0.975, `h = 0` | 3.27e-11, `⟨|∇ψ|²/R²⟩`@0.224, `h = −4e-4` |
+| density | 6.42e-9, `⟨|∇ρ|²⟩`@0.975, `h = +1e-4` | 1.10e-10, `⟨|∇ρ|²⟩`@0.975, `h = +9e-4` |
 
-Smooth, the departure is `h³ G‴` ~ 1e-12 plus the noise. TCV's two are one
-jump, 1.517e-8 and 1.516e-8: the same decision on the innermost surface,
-crossed within 1e-4 of the base by either input. The box's jumps sit
-on its outermost surface and are a thousand times the TCV mesh's, which is
-five times finer and curved — the size of the discretisation's DG jumps, as
-M-308b's face crossing would give. `SessionSmoothness` asserts the noise below
-1e-12 (met at round-off) and the jumps below 1e-11 (not met: four failures).
+Smooth, the second differences are `h² G″` and differ along the scan by
+`h² G‴ Δh`, about 2e-11 of the value for a `G‴/G` of order one, plus the
+noise. The box's two are on its outermost surface, where the central
+differences above do not settle; TCV's are within a decade of the smooth
+size. At the shipped tolerance the box's read the same and TCV's are 2.0e-10
+and 1.1e-10, at the scale of that tolerance's noise. `SessionSmoothness` asserts the noise at the round-off
+tolerance below 1e-12 (met) and the departures below 1e-11 (not met: four
+failures).
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./SessionSmoothness`
-(round-off tolerance only, ~10 min); the shipped-tolerance columns are the
-first sweep's, `runs/manta-session/smooth.log`, `smooth3.log`.
+(the round-off tolerance, ~4 min); the shipped-tolerance column is the same
+binary with its two cases' tolerance list set to `{ 1.0e-10 }`.
 
 ### M-SESSION-5
 

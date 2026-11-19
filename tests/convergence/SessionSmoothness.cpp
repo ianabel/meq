@@ -313,12 +313,12 @@ namespace
 				"round-off, not to a relative tolerance (NewtonRelativeTolerance below ten "
 				"eps stops at the round-off floor, M-306)." );
 			BOOST_TEST( r.spike < 1.0e-11,
-				r.name << ": G jumps by " << r.spike << " of " << r.spikeOutput
-				<< " between two tables 1e-4 apart -- a discrete decision in the solve or "
-				"the extraction changing with the input. A step straddling it is wrong by "
-				"the jump over the step. Open: the extraction must be continuous in the "
-				"state, and what makes these jumps is being measured on "
-				"manta/shape-derivative (MANTA-EQUILIBRIUM-PLAN.md section 4.6)." );
+				r.name << ": G departs from a smooth function by " << r.spike << " of "
+				<< r.spikeOutput << " between tables 1e-4 apart (a second difference off "
+				"their median), so a central difference whose step straddles the place is "
+				"wrong by the departure over the step (M-SESSION-4). The extraction roots "
+				"the continuous psi~ (M-365), so this is not the face crossing's jump in "
+				"psi*; what makes it is open (MANTA-EQUILIBRIUM-PLAN.md section 4.6)." );
 		}
 		results.clear();
 	}
@@ -328,9 +328,9 @@ BOOST_AUTO_TEST_CASE( theRectangleIsSmoothInItsTables )
 {
 	std::string const path = meq::test::sourcePath( "examples/rotating-normalised.toml" );
 	// TO ROUND-OFF, as a session serving MaNTA solves: at the shipped 1e-10
-	// the noise across warm starts is 2.8e-11 on the machine below, and a
-	// perturbation under ~1e-9 takes no Newton step at all, so G is flat
-	// there (M-SESSION-4).
+	// the noise across warm starts is 4.1e-11 on the box, and a perturbation
+	// under ~1e-9 takes no Newton step at all, so G is flat there
+	// (M-SESSION-4).
 	for ( double tolerance : { 1.0e-16 } )
 	{
 		auto run = solvedRun( path, adapted( meq::test::shippedConfig(
