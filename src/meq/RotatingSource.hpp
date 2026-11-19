@@ -483,6 +483,54 @@ namespace meq
 			/// of f() over a Mach sweep in RotatingSourceTests.
 			double dFdPsi( double radius, double z, double psi ) const override;
 
+			/**
+			 * dF/d( VALUE ) AND dF/d( SLOPE ) OF EVERY PROFILE AT ( R, psi ),
+			 * the others held: what F's dependence on its tables is made of
+			 * (MANTA-EQUILIBRIUM-PLAN.md section 4.2). F reads each profile
+			 * through its value and slope at psi -- doublePrime() enters
+			 * dFdPsi() only -- so these and Profile::tableWeights() are the
+			 * whole of dF/d( table entry ).
+			 *
+			 * EXACT, BY FORWARD-MODE AUTOMATIC DIFFERENTIATION OF THE SAME
+			 * CODE f() RUNS: the closures and pressureFrom() are templates on
+			 * the scalar, instantiated on double for f() and on Eigen's
+			 * AutoDiffScalar here, so there is one expression of F and not a
+			 * hand-derived second one to keep in step with it. The root
+			 * find's potential is differentiated implicitly through (97) --
+			 * one Newton step's worth of tangent at the converged root, the
+			 * root itself untouched -- exactly as dPotentialDPsi() is.
+			 *
+			 * The neutralising species' density is a combination of the
+			 * others' (neutralisingDensity()), and its entry here is its own
+			 * profile's; Profile::tableWeights() carries it on to the tables
+			 * it is made of.
+			 */
+			struct ProfileSensitivity
+			{
+				std::array<double, maxSpecies> temperatureValue{};
+				std::array<double, maxSpecies> temperatureSlope{};
+				std::array<double, maxSpecies> densityValue{};
+				std::array<double, maxSpecies> densitySlope{};
+				double omegaValue = 0.0;
+				double omegaSlope = 0.0;
+				/// One: g g' enters F added.
+				double ggPrimeValue = 0.0;
+			};
+			ProfileSensitivity profileDerivatives( double radius, double psi ) const;
+
+			/// profileDerivatives() at ( R, psi ), times @a scale, through
+			/// each profile's tableWeights() at psi: appended to @a out. What
+			/// tableDerivatives() here and meq::NormalisedRotatingSource's are.
+			void appendTableDerivativesAt( double radius, double psi, double scale,
+			                               std::vector<SplineProfile const *> const &tables,
+			                               std::vector<TableDerivative> &out ) const;
+
+			bool tableDerivatives( double radius, double z, double psi,
+			                       std::vector<SplineProfile const *> const &tables,
+			                       std::vector<TableDerivative> &out ) const override;
+			/// Each species' temperature then density, then omega, then g g'.
+			void profileTables( std::vector<SplineProfile const *> &out ) const override;
+
 			/// Every species' temperature and density, omega and g g'.
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
@@ -548,19 +596,47 @@ namespace meq
 			// stack. f() and dFdPsi() are called at every quadrature point of
 			// every element of every residual evaluation, so this allocates
 			// nothing and holds no state between calls.
-			struct State
+			//
+			// A TEMPLATE ON THE SCALAR, double for f() and dFdPsi() and a
+			// forward-mode dual for profileDerivatives(), so both run one
+			// expression of F.
+			template <typename T>
+			struct StateOf
 			{
-				double potential;             // e phi_0
-				double potentialPrime;        // and its two psi-derivatives
-				double potentialDoublePrime;
-				std::array<double, maxSpecies> exponent;          // A_s of (96)
-				std::array<double, maxSpecies> exponentPrime;     // dA_s/dpsi
-				std::array<double, maxSpecies> exponentDoublePrime;
+				T potential;             // e phi_0
+				T potentialPrime;        // and its two psi-derivatives
+				T potentialDoublePrime;
+				std::array<T, maxSpecies> exponent;          // A_s of (96)
+				std::array<T, maxSpecies> exponentPrime;     // dA_s/dpsi
+				std::array<T, maxSpecies> exponentDoublePrime;
 			};
+			using State = StateOf<double>;
+
+			// Every profile's three levels at one psi: what the closures and
+			// the pressure read, and nothing else. Defined in the .cpp.
+			template <typename T>
+			struct Samples;
+			Samples<double> sampleAt( double psi ) const;
 
 			State stateAt( double radius, double psi ) const;
 			State closedFormState( double radius, double psi ) const;
 			State rootFindState( double radius, double psi ) const;
+
+			template <typename T>
+			StateOf<T> closedFormFrom( Samples<T> const & x, double radius, double psi ) const;
+			// The root find proper, in double: e phi_0, and the shifted
+			// n_s0 exp( A_s - top ) at it with the shift `top`.
+			double rootFindPotential( Samples<double> const & x, double h, double psi,
+				std::array<double, maxSpecies> & shifted, double & top ) const;
+			// Everything after it: phi_0's derivatives and the exponents,
+			// from the root y and the shifted densities there.
+			template <typename T>
+			StateOf<T> rootFindFrom( Samples<T> const & x, T const & y,
+				std::array<T, maxSpecies> const & shifted, double h, double hPrime,
+				double hDoublePrime ) const;
+			template <typename T>
+			void pressureFromSamples( StateOf<T> const & state, Samples<T> const & x,
+				T & p, T & pPrime, T & pDoublePrime ) const;
 
 			// ( R^2 - R_*^2 )/2 and its two psi-derivatives at fixed R, R_* the
 			// gauge's radius: the constant R_ref, whose derivatives vanish, or
@@ -655,6 +731,16 @@ namespace meq
 			/// @throws std::logic_error under Gauge::FixedRadius.
 			bool crossingDerivatives( double radius, double z, double psi,
 			                          double &dFdW, double &dFdWPrime ) const override;
+
+			/// RotatingSource::profileDerivatives() at Psi, times the scale
+			/// and over the span as f() is, through each profile's table
+			/// weights at Psi; zero outside the plasma. Profiles in psi
+			/// (setProfilesInFlux()) reach their tables at psi through
+			/// meq::FluxTableProfile, which carries its own span factors.
+			bool tableDerivatives( double radius, double z, double psi,
+			                       std::vector<SplineProfile const *> const &tables,
+			                       std::vector<TableDerivative> &out ) const override;
+			void profileTables( std::vector<SplineProfile const *> &out ) const override;
 
 			/// The source underneath's, over the Psi of [ psiLow, psiHigh ].
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
