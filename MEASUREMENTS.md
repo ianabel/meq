@@ -22203,9 +22203,8 @@ The limited machine's spread is single's floor, not the route: on the card
 with the host's own element terms through the hook it reads 8.486283e-02,
 3.229752e-02, and with K4 on the solver's own (unbatched) routes 8.486281e-02,
 3.229751e-02. Every arm's last residual is 1.0e-07 to 1.2e-07. The diverted
-machine fails under `debug` and `cuda` on the FIXED rule too, with the
-batched routes or the solver's own (the host converges in 32 steps), so the
-cut route is not on its failing path (`TODO`).
+machine's failure is single's residual round-off on a branch-sensitive
+solve (→ **[M-514](MEASUREMENTS.md#m-514)**).
 
 Upstream's hook against the serial element loop, on the `j = 0` answer with
 112 of 512 elements cut, each unknown scaled by `1 + 0.05 sin( 0.37 i )`: the
@@ -22217,3 +22216,33 @@ the hook's blocks: K4's blocks and the host's on the batched route, and the
 element loop with the hook's host path, reach the same field to every
 printed digit, in 10, 10 and 9 steps on the card and 9, 8 and 11 under
 `debug` -- the last step landing on single's floor.
+
+### M-514
+
+**THE DIVERTED LIBRARY FIXTURE'S DEVICE FAILURE IS SINGLE'S RESIDUAL ROUND-OFF
+ON A BRANCH-SENSITIVE SOLVE, NOT A DEVICE DEFECT.** `CutRouteParity`'s
+diverted case at `ce6` (setXPointBoundary() 0.05 m off freegs4e's X-point,
+the 0.1 m relocation cap), `builds/ce6-double` and `builds/ce6-single`.
+
+On the cut rule, no Device, under M-186's perturbations:
+
+| build | OMP, MKL threads | outcome | Newton | `ψ_ax` | axis R |
+|---|---|---|---|---|---|
+| double | 1,1 / 1,4 / 4,1 / 4,4 | converged | 17 | 8.266114e-02 | 1.350443 |
+| single | 1,1 / 4,1 | converged | 15 | 8.486740e-02 | 1.419804 |
+| single | 1,4 / 4,4 | converged | 16 | 8.486735e-02 | 1.419802 |
+
+Single's host lands on another equilibrium than double's, the limited
+machine's answer (M-513). On the FIXED rule the same fixture fails on the
+host in double at one thread (79 steps, the relocation cap), so the fixed
+rule is no control for it.
+
+Stage checksums (`MEQ_STAGE_CHECKSUM`), single, the host against `debug` on
+the solver's own routes, the cut rule off: every stage's input
+(`border.residualIn`, `border.state`) is the host's to the bit and every
+flag honest (`H+D-` against `H-D+`); the first residual differs by 1.9e-8
+of its norm, the device integrand evaluating F in `real_t` where
+`SourceIntegrator` evaluates it in double, and the difference grows step by
+step (states 6e-7, 4e-6, 3e-6, 1.3e-4 apart) until a line search parts
+them. Under `debug` and `cuda`, with the batched routes or without, the
+bordered step then ends at the relocation cap.

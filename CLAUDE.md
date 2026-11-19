@@ -233,8 +233,11 @@ single build adds `CutRouteParity`'s `theCutRuleSolvesAsOnTheHost` in both
 device arms: the cut rule under a Device reaches the host's answer to
 single's floor and not to every printed digit (the limited machine's
 `ψ_bnd` in its seventh digit, the `j = 0` box a Newton step apart), and the
-diverted library fixture fails under any Device on the fixed rule as well
-(→ **[M-513](MEASUREMENTS.md#m-513)**, `TODO`); and `DriverAcceptance`, whose
+diverted library fixture, on which single's host already takes another
+branch than double's, ends at the relocation cap under a Device: the
+residual's round-off, M-481's
+(→ **[M-513](MEASUREMENTS.md#m-513)**, **[M-514](MEASUREMENTS.md#m-514)**,
+`TODO`); and `DriverAcceptance`, whose
 `aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
 (→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
 `MirrorGeometry`, whose open-line tracer floors

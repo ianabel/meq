@@ -222,15 +222,17 @@ Raised 2026-11-18.
     element regions' fractions (elementMaterials()) and Run.cpp's
     plasmaCurrentOf() build each cut element's rule on the host, once per
     solve; TODO(CE-6) marks each.
-  - THE DIVERTED LIBRARY FIXTURE FAILS UNDER A DEVICE IN SINGLE, ON THE FIXED
-    RULE TOO. tests/convergence/DivertedMachine.hpp's machine with
-    setXPointBoundary() and the 0.1 m relocation cap, solved by
-    CutRouteParity's diverted case with MEQ_CUT_PARITY_FIXED_RULE: the host
-    (single) converges in 32 steps, and under `debug` and `cuda` the bordered
-    step ends at the relocation cap, with the batched routes or the solver's
-    own, the cut route nowhere on the path. On the cut rule likewise (the
-    host converges in 15). Not measured on main; the driver's
-    diverted-tokamak under DeviceParity is a different path (sweeps).
+  - THE DIVERTED LIBRARY FIXTURE IN SINGLE IS BRANCH-SENSITIVE (M-514).
+    CutRouteParity's diverted case on the cut rule converges on the host in
+    double to freegs4e's branch (17 steps under every thread perturbation)
+    and in single to the limited machine's answer; under a Device in single
+    it ends at the relocation cap. The device's first residual is the
+    host's to 1.9e-8 from identical input, the integrand's F in real_t
+    against the host's double: M-481's residual round-off, whose fix is
+    SINGLE PRECISION AT DOUBLE'S STANDARD's route (a) (or F promoted to
+    double in the device integrand, a decision for the user). On the fixed
+    rule the fixture fails on the host in double at one thread, so it is no
+    control.
   - THE j = 0 BOX STALLS ON THE HOST (M-512): CutRouteParity's fixed-label
     box at n = 16 with psi_b = 0.05, 0.10, 0.15 holds a flat residual for its
     last 8 of 40 steps, in double with no Device; n = 16 at 0.02 and n = 12
