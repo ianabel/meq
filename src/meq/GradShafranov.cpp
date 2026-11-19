@@ -706,6 +706,12 @@ namespace
 	{
 	}
 
+	void SourceIntegrator::rebind( Source const &sourceIn )
+	{
+		source = &sourceIn;
+		normalised = dynamic_cast< NormalisedSource const * >( &sourceIn );
+	}
+
 	void SourceIntegrator::setFieldLinearisation( FieldLinearisation const *choice )
 	{
 		fieldLinearisation = choice;
@@ -5926,6 +5932,69 @@ namespace
 	void GradShafranovSolver::setTraceSolverStatistics( bool on )
 	{
 		traceSolverStatisticsValue = on;
+	}
+
+	void GradShafranovSolver::resetSolveHistory()
+	{
+		currentScaleValue = 1.0;
+		axisLocatedValue = false;
+		plasmaSeedElement = -1;
+		plasmaComponentMask.clear();
+		xPointRValue = xPointSeedRValue;
+		xPointZValue = xPointSeedZValue;
+	}
+
+	void GradShafranovSolver::replaceSource( NormalisedSource &fIn, double psiAxisGuessIn )
+	{
+		if ( !built )
+		{
+			setSource( fIn, psiAxisGuessIn );
+			return;
+		}
+		if ( !normalisedSource )
+			throw std::logic_error( "meq::GradShafranovSolver::replaceSource: this solver's source "
+			                        "is not normalised, so a normalised one is another problem" );
+		if ( !std::isfinite( psiAxisGuessIn ) || psiAxisGuessIn == 0.0 )
+			throw std::invalid_argument( "meq::GradShafranovSolver::replaceSource: the psi_ax guess "
+			                             "must be finite and non-zero" );
+		nonlinearSource = &fIn;
+		normalisedSource = &fIn;
+		if ( sourceIntegrator )
+			sourceIntegrator->rebind( fIn );
+		psiAxisValue = psiAxisGuessIn;
+		normalisationResidualValue = 0.0;
+		resetSolveHistory();
+		// The run's profile is a new problem's too.
+		runProfile = StepProfile{};
+	}
+
+	void GradShafranovSolver::replaceSource( Source const &fIn )
+	{
+		if ( !built )
+		{
+			setSource( fIn );
+			return;
+		}
+		if ( normalisedSource || !nonlinearSource )
+			throw std::logic_error( "meq::GradShafranovSolver::replaceSource: this solver's source "
+			                        "is not a plain psi-dependent one" );
+		nonlinearSource = &fIn;
+		if ( sourceIntegrator )
+			sourceIntegrator->rebind( fIn );
+		resetSolveHistory();
+		runProfile = StepProfile{};
+	}
+
+	void GradShafranovSolver::setTraceAnalysisRetained( bool retained )
+	{
+		traceAnalysisRetainedValue = retained;
+		if ( !retained )
+			retainedTraceSolver.reset();
+	}
+
+	bool GradShafranovSolver::traceAnalysisRetained() const
+	{
+		return traceAnalysisRetainedValue;
 	}
 
 	bool GradShafranovSolver::traceSolverStatistics() const
@@ -20487,11 +20556,17 @@ namespace
 		newtonTargetValue = target;
 
 		// The sparsity of the trace system does not change between Newton steps
-		// and this object outlives the loop, so the analysis is done once.
+		// and this object outlives the loop, so the analysis is done once --
+		// and, under setTraceAnalysisRetained(), across solves as well.
 		std::unique_ptr<mfem::Solver> const linearOwned =
-			makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-			                 traceRefinementCapValue );
-		mfem::Solver &linear = *linearOwned;
+			traceAnalysisRetainedValue && retainedTraceSolver ? nullptr
+			: makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
+			                   traceRefinementCapValue );
+		if ( traceAnalysisRetainedValue && !retainedTraceSolver )
+			retainedTraceSolver = makeTraceSolver( traceSolverChoice, true,
+			                                       traceSolverStatisticsValue,
+			                                       traceRefinementCapValue );
+		mfem::Solver &linear = traceAnalysisRetainedValue ? *retainedTraceSolver : *linearOwned;
 
 		// Under NPC the border is solved against the FULL Jacobian, and A^-1 is
 		// the hybridized elimination -- reduce to the trace, solve there with

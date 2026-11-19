@@ -795,6 +795,7 @@ struct meq::Run::Impl
 	std::string sessionRefusal() const;
 	/// The solved state as a snapshot, without its family.
 	std::shared_ptr<meq::EquilibriumSnapshot> captureState() const;
+	void seedFromSession( meq::GradShafranovSolver &solverIn );
 	int resolve( meq::ProfileTables const &tables,
 	             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm );
 	/// This run's identity, which its snapshots carry, and how many solves
@@ -809,6 +810,32 @@ struct meq::Run::Impl
 	std::shared_ptr<meq::EquilibriumSnapshot const> sessionWarm;
 	std::unique_ptr<mfem::GridFunction> sessionGuess;
 	meq::GradShafranovSolver const *cacheDonor = nullptr;
+	/*
+	 * THE SPARE SOLVER: the solver of the state before the current one, kept
+	 * after a resolve for the next, with the sources it still points at. Its
+	 * mesh, spaces, assembled forms, psi_c and -- under PARDISO -- the trace
+	 * solver's symbolic analysis are history-free and are what a resolve
+	 * reuses; what a solve leaves that the next would read is reset
+	 * (GradShafranovSolver::resetSolveHistory()), so the answer stays the fresh
+	 * solver's, to the bit (M-SESSION-5). Two solvers rather than one, because
+	 * the current one is what a failed resolve is restored to.
+	 */
+	std::unique_ptr<meq::GradShafranovSolver> spareSolver;
+	struct SpareSources
+	{
+		std::shared_ptr<meq::Source const> source;
+		std::shared_ptr<meq::NormalisedSource> normalised;
+		std::shared_ptr<meq::Source const> plasmaSource;
+		std::shared_ptr<meq::NormalisedMHDSource> toroidalDriven;
+	} spareSources;
+	/// While a resolve solves: the spare, for its first solver to take.
+	std::unique_ptr<meq::GradShafranovSolver> reusable;
+	/// Whether a spare may be reused here: nothing the reuse has not been
+	/// measured on -- an X-point's unknowns have no reseed.
+	bool solverReusable() const
+	{
+		return !config->getBoundary().xpoint.given;
+	}
 	static std::uint64_t nextSessionId()
 	{
 		static std::atomic<std::uint64_t> counter{ 0 };
@@ -1087,6 +1114,10 @@ namespace
 		std::shared_ptr<meq::EquilibriumSnapshot const> currentSnapshot;
 		std::uint64_t sequence = 0;
 		std::vector<double> clocks;
+		std::chrono::steady_clock::time_point started{};
+		double startedCpu = 0.0;
+		double setupSeconds = 0.0;
+		double setupCpuSeconds = 0.0;
 
 		static std::vector<double *> clocksOf( Impl &impl )
 		{
@@ -1147,6 +1178,10 @@ namespace
 			swap( writtenMirror, impl.writtenMirror );
 			swap( currentSnapshot, impl.currentSnapshot );
 			swap( sequence, impl.sequence );
+			swap( started, impl.started );
+			swap( startedCpu, impl.startedCpu );
+			swap( setupSeconds, impl.setupSeconds );
+			swap( setupCpuSeconds, impl.setupCpuSeconds );
 			std::vector<double *> const live = clocksOf( impl );
 			clocks.resize( live.size(), 0.0 );
 			for ( std::size_t i = 0; i < live.size(); ++i )
@@ -1225,6 +1260,45 @@ int meq::Run::solve()
 	if ( code == Solved )
 		impl->sequence = 1;
 	return code;
+}
+
+/*
+ * A RESOLVE'S START: THE WHOLE ITERATE OF ITS WARM SNAPSHOT, as the exact
+ * restart takes it from a .nc -- psi_h for the guess, ( q, psi, psihat ) and
+ * the exterior coefficients over it, psi_bnd where it is an unknown, and the
+ * first plasma fill seeded at the snapshot's axis -- so a resolve of
+ * unchanged tables starts AT its answer. Every solver a resolve builds or
+ * reuses starts here, the retry rung's included: a second attempt starts
+ * where the first did.
+ */
+void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
+{
+	mfem::Vector state( static_cast<int>( sessionWarm->state.size() ) );
+	for ( int i = 0; i < state.Size(); ++i )
+		state( i ) = static_cast<mfem::real_t>(
+			sessionWarm->state[ static_cast<std::size_t>( i ) ] );
+	sessionGuess = std::make_unique<mfem::GridFunction>( solverIn.potential().FESpace() );
+	int const fluxSize = solverIn.flux().Size();
+	if ( state.Size() < fluxSize + sessionGuess->Size() )
+		throw std::invalid_argument( "meq::Run::resolve(): the warm snapshot's state "
+		                             "does not fit this run's spaces" );
+	for ( int i = 0; i < sessionGuess->Size(); ++i )
+		( *sessionGuess )( i ) = state( fluxSize + i );
+	solverIn.setInitialGuess( *sessionGuess );
+	solverIn.setInitialState( state, sessionWarm->exteriorCoefficients );
+	if ( sessionWarm->psiBoundaryIsUnknown )
+		solverIn.setBoundaryFluxInitial( sessionWarm->psiBoundary );
+	if ( sessionWarm->axisLocated )
+	{
+		try
+		{
+			solverIn.setPlasmaAxisSeed( sessionWarm->axisR, sessionWarm->axisZ );
+		}
+		catch ( std::runtime_error const & )
+		{
+			// As on the restart route: the fill's own fallback.
+		}
+	}
 }
 
 std::string meq::Run::Impl::sessionRefusal() const
@@ -1313,6 +1387,10 @@ int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
 		}
 	} transaction( *this );
 	sequence = transaction.saved.sequence;
+	// The phase clocks start now: a resolve has no setup, and the solve phase's
+	// wall is read against `started`.
+	started = std::chrono::steady_clock::now();
+	startedCpu = cpuNow();
 
 	profiles = transaction.saved.profiles;
 	for ( auto const &entry : tables )
@@ -1349,10 +1427,25 @@ int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
 
 	sessionWarm = start;
 	cacheDonor = transaction.saved.solver.get();
+	if ( solverReusable() )
+		reusable = std::move( spareSolver );
 	int const code = solve();
 	if ( code != nextPhase )
+	{
+		// The failed attempt's solver goes with the transaction; a spare
+		// the attempt never reached stays the spare.
+		if ( reusable )
+			spareSolver = std::move( reusable );
 		return code;
+	}
 
+	// The state this resolve replaced: its solver is the next spare, with the
+	// sources it points at.
+	spareSolver = std::move( transaction.saved.solver );
+	spareSources = SpareSources{ transaction.saved.source, transaction.saved.normalised,
+	                             transaction.saved.plasmaSource,
+	                             transaction.saved.toroidalDriven };
+	reusable.reset();
 	++sequence;
 	transaction.committed = true;
 	return nextPhase;
@@ -3702,6 +3795,31 @@ int meq::Run::Impl::setUp()
 				std::chrono::steady_clock::now().time_since_epoch() ).count(),
 			cpuNow() };
 
+		/*
+		 * A RESOLVE'S FIRST SOLVER IS THE SPARE, WHERE THERE IS ONE: configured
+		 * by this lambda for this run already, so only what changes is set --
+		 * the source, rebound by replaceSource(), which resets what the last
+		 * solve left (GradShafranovSolver::resetSolveHistory()), the support
+		 * unfrozen as a fresh solver's is, and the seeds, below, as on a fresh
+		 * solver. The fallback rungs, which build their own, never reach here
+		 * with one.
+		 */
+		if ( reusable && firstCycle && bordered && sessionWarm )
+		{
+			std::unique_ptr<meq::GradShafranovSolver> reused = std::move( reusable );
+			if ( normalised )
+				reused->replaceSource( *normalised, psiAxisGuess );
+			else
+				reused->replaceSource( *source );
+			reused->setPlasmaSupportFrozen( false );
+			if ( traceSolver == TS::Pardiso )
+				reused->setTraceAnalysisRetained( true );
+			if ( normalised && config->getSource().plasmaCurrent() != 0.0 && profileScaleSeed )
+				reused->setPlasmaCurrentScaleInitial( *profileScaleSeed );
+			seedFromSession( *reused );
+			return reused;
+		}
+
 		auto fresh = std::make_unique<meq::GradShafranovSolver>(
 			mesh, config->getDiscretisation().polynomialDegree,
 			config->getDiscretisation().tau );
@@ -4021,42 +4139,7 @@ int meq::Run::Impl::setUp()
 
 		if ( sessionWarm && firstCycle )
 		{
-			/*
-			 * A RESOLVE'S START: THE WHOLE ITERATE OF ITS WARM SNAPSHOT, as the
-			 * exact restart below takes it from a .nc -- psi_h for the guess,
-			 * ( q, psi, psihat ) and the exterior coefficients over it, psi_bnd
-			 * where it is an unknown, and the first plasma fill seeded at the
-			 * snapshot's axis -- so a resolve of unchanged tables starts AT its
-			 * answer. Every solver the resolve builds starts here, the retry
-			 * rung's included: a second attempt starts where the first did.
-			 */
-			mfem::Vector state( static_cast<int>( sessionWarm->state.size() ) );
-			for ( int i = 0; i < state.Size(); ++i )
-				state( i ) = static_cast<mfem::real_t>(
-					sessionWarm->state[ static_cast<std::size_t>( i ) ] );
-			sessionGuess = std::make_unique<mfem::GridFunction>(
-				fresh->potential().FESpace() );
-			int const fluxSize = fresh->flux().Size();
-			if ( state.Size() < fluxSize + sessionGuess->Size() )
-				throw std::invalid_argument( "meq::Run::resolve(): the warm snapshot's state "
-				                             "does not fit this run's spaces" );
-			for ( int i = 0; i < sessionGuess->Size(); ++i )
-				( *sessionGuess )( i ) = state( fluxSize + i );
-			fresh->setInitialGuess( *sessionGuess );
-			fresh->setInitialState( state, sessionWarm->exteriorCoefficients );
-			if ( sessionWarm->psiBoundaryIsUnknown )
-				fresh->setBoundaryFluxInitial( sessionWarm->psiBoundary );
-			if ( sessionWarm->axisLocated )
-			{
-				try
-				{
-					fresh->setPlasmaAxisSeed( sessionWarm->axisR, sessionWarm->axisZ );
-				}
-				catch ( std::runtime_error const & )
-				{
-					// As on the restart route: the fill's own fallback.
-				}
-			}
+			seedFromSession( *fresh );
 
 			// psi_c AS THE LAST SOLVER HELD IT, on the same mesh: a rebuild
 			// would change no number and cost the run's most expensive

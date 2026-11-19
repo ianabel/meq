@@ -246,6 +246,35 @@ BOOST_AUTO_TEST_CASE( aResolveIsTheFileRestartToTheBit )
 	BOOST_TEST( a->newtonIterations == b->newtonIterations );
 }
 
+/*
+ * AND STILL WHEN THE RESOLVE REUSES A SOLVER. From the second resolve on, the
+ * first solver of each is the spare -- the solver of the state before --
+ * re-bound and reset (Run::Impl::spareSolver): its forms, psi_c and trace
+ * analysis are kept and nothing it last solved may reach the answer. Three
+ * resolves through other tables first, so the one compared runs on a solver
+ * that has solved twice.
+ */
+BOOST_AUTO_TEST_CASE( aResolveOnAReusedSolverIsTheFileRestartToTheBit )
+{
+	meq::ProfileTables const faster = { { "Omega", omega( 4.4e5 ) } };
+
+	auto session = solved( rotating );
+	for ( double value : { 3.8e5, 4.2e5, 3.9e5 } )
+		BOOST_TEST_REQUIRE( session->resolve( { { "Omega", omega( value ) } } ) == meq::Solved );
+	BOOST_TEST_REQUIRE( session->writeRestart( stem( "reused-from" ) ) == meq::Solved );
+	BOOST_TEST_REQUIRE( session->resolve( faster ) == meq::Solved );
+
+	auto restarted = solved( rotating, faster, stem( "reused-from" ) + ".nc" );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const a = session->snapshot();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const b = restarted->snapshot();
+	BOOST_TEST( sameBits( a->state, b->state ),
+		"a resolve on a reused solver and the file restart differ by "
+		<< relativeGap( a->state, b->state ) << " of the state: something the reused "
+		"solver last solved reached this answer (GradShafranovSolver::resetSolveHistory())" );
+	BOOST_TEST( a->psiAxis == b->psiAxis );
+	BOOST_TEST( a->newtonIterations == b->newtonIterations );
+}
+
 BOOST_AUTO_TEST_CASE( aFailedResolveLeavesTheRunAsItWas )
 {
 	auto run = solved( rotating );
@@ -267,6 +296,17 @@ BOOST_AUTO_TEST_CASE( aFailedResolveLeavesTheRunAsItWas )
 	// And it resolves again from there.
 	BOOST_TEST_REQUIRE( run->resolve( { { "Omega", omega( 4.4e5 ) } } ) == meq::Solved );
 	BOOST_TEST( run->snapshot()->sequence == before->sequence + 1 );
+
+	// AND A FAILURE ON A REUSED SOLVER, the spare now being the first state's:
+	// the run is the 4.4e5 state, byte for byte, afterwards.
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "before-reused" ) ) == meq::Solved );
+	std::shared_ptr<meq::Dataset const> const second = run->dataset();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const held = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( { { "Omega", omega( 3.0e6 ) } } ) == meq::SolveFailed );
+	BOOST_TEST( run->snapshot() == held );
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "after-reused" ) ) == meq::Solved );
+	requireSameDataset( *second, *run->dataset() );
+	BOOST_TEST_REQUIRE( run->resolve( { { "Omega", omega( 4.0e5 ) } } ) == meq::Solved );
 }
 
 BOOST_AUTO_TEST_CASE( theAnswerDependsOnTheTablesAndTheWarmStartAlone )
