@@ -35,6 +35,14 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     k = 2, inside what re-meshing at 0.095 and 0.105 moves either, and
     2.5e-07 at 0.05; in the library at k = 3, level 0, 6.1e-06 against the
     plane mesh's own refinement move of 2.4e-07. Not diagnosed.
+  - MirrorGeometry IS RED ON THE FITTED ENDS (M-492): the field lines' node
+    Z converges at 1.41 under uniform refinement where the plane-ended mesh
+    gives 4.48, on either rule; differences 8.4e-09 relative, under the
+    1e-7 MEQ needs. Not diagnosed.
+  - PythonProfiles IS RED ON THE FITTED ENDS (M-493): a held-crossing
+    re-solve starts at 4.5e-14 where the plane-ended mesh starts at 4.9e-15,
+    and takes one step where the test allows none; the answer is 1e-12 from
+    the reference either way. Not diagnosed.
   - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
     0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
     fine, once we have some actual runs we can tighten it"); the shipped

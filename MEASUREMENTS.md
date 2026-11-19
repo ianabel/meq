@@ -22380,3 +22380,45 @@ each (`driver/theShippedMirrorSolvesThroughTheDriver`). Under
 `--device debug` the unset key is refused, exit 1, naming `CutRule = false`
 and CE-6.
 
+### M-492
+
+**ON THE FITTED-ENDS MESH THE FIELD LINES' NODE `Z` CONVERGES AT 1.41 UNDER
+UNIFORM REFINEMENT, AGAINST 4.48 ON THE PLANE-ENDED MESH; EVERY OTHER
+QUANTITY OF THE FAMILY STAYS ABOVE 3.1. THE RULE DOES NOT MOVE IT. NOT
+DIAGNOSED.** `MirrorGeometry`'s `driver/theShippedMirrorsFamilyConvergesUnderHAndK`
+(red on `ce8`), reproduced through `meq --mesh-ready` on the shipped mirror's
+mesh, `k = 2`, levels 1 to 3 of uniform refinement, five lines at 17 nodes,
+the RMS difference between levels over the largest value:
+
+| mesh, rule | `Z`, levels 1–2 | 2–3 | rate | `V_prime` rate | `B` rate |
+|---|---|---|---|---|---|
+| fitted, cut (`ce8`) | 2.22e-08 | 8.36e-09 | 1.41 | 3.72 | 3.30 |
+| fitted, fixed (`ce8`) | 2.23e-08 | 8.36e-09 | 1.41 | 3.72 | 3.30 |
+| plane, fixed (`main`) | 2.06e-08 | 9.21e-10 | 4.48 | 4.63 | 3.53 |
+
+The level 2–3 difference sits on the lines at `Ψ` 0.725 and 0.275, up to
+5.3e-08 m at a node, where the other three lines move under 6e-10 m. The
+lines' own fit distances are alike on the two meshes (2.6e-07 and 2.2e-08 m
+at worst at levels 2 and 3 on the plane, 2.6e-07 and 2.1e-08 fitted), so
+the fit is not what differs. Every difference is under the 1e-07 MEQ
+needs.
+
+### M-493
+
+**ON THE FITTED-ENDS MESH A HELD-CROSSING RE-SOLVE OF THE SHIPPED MIRROR
+STARTS AT A RESIDUAL OF 4.5e-14, AGAINST 4.9e-15 ON THE PLANE-ENDED MESH,
+AND TAKES ONE NEWTON STEP WHERE THE PLANE TAKES NONE; THE ANSWER IS 1e-12
+FROM THE REFERENCE EITHER WAY. NOT DIAGNOSED.** `PythonProfiles`'s
+`test_a_mirror_in_R_midplane_is_held_through_its_crossing` (red on `ce8`):
+the four profiles re-expressed in `R_midplane` through the answer's own
+crossing, solved twice; the second solve's first residual and steps:
+
+| mesh, rule | second re-solve: first residual | steps | gap to the reference |
+|---|---|---|---|
+| plane, fixed (`main`) | 4.92e-15 | 0 | 1.28e-12 |
+| fitted, fixed (`ce8`) | 4.48e-14 | 1 | 9.71e-13 |
+| fitted, cut (`ce8`) | 6.57e-14 | 1 | 1.08e-12 |
+
+The first re-solve takes one step on all three (first residuals 1.7e-11 to
+2.1e-11). The ends, not the rule, part the second re-solve.
+
