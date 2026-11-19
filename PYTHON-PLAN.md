@@ -147,7 +147,7 @@ Each stage ends at a measured, asserted result, as every stage here does.
 | PY-3 | repeated solves: warm, frozen mesh, transactional failure | the three properties below, asserted — **done**, adaptive configurations solving once |
 | PY-4 | results in memory: scalars, `grid()`, `psi`/`B` at points, `surfaces()` | equal to the `.nc` and `_surfaces.nc` the same run writes — **done** |
 | PY-5 | a mirror's transport geometry | against a traced coil field, a finite difference, and under `h` and `k` — **done** |
-| PY-6 | MEQ and MaNTA in one process, then the first outer loop | each code's answer in the joint process equals its answer alone |
+| PY-6 | MEQ and MaNTA in one process, then the first outer loop | each code's answer in the joint process equals its answer alone — **met**; the loop runs from MaNTA's side (`mirror-physics/tools/gf1_meq_loop.py`), MEQ's linear edge extension open |
 
 **PY-0: `meq::Run`.** The four phases are methods of a private
 `meq::Run::Impl` in `src/meq/Run.cpp` — `configure()`, `setUp()`, `solve()`
@@ -586,8 +586,9 @@ serve both codes**: MEQ's pair, `cuda-install` and oneAPI, which MaNTA's
 `build/mkl-cuda` links. What MEQ builds, so that a mismatch can never be
 silent:
 
-* **At configure**, `-DMEQ_MANTA_PREFIX=` reads that MaNTA's `manta.pc` and
-  fails if its SUNDIALS or MKL is not the one MEQ resolved, naming both.
+* **At configure**, not built on main: `manta/plugin-abi` reads MaNTA's
+  `manta.pc` (`MEQ_MANTA_PC`) and adopts or warns on its compile options; a
+  check that its SUNDIALS and MKL are the ones MEQ resolved is still to add.
 * **At import**, `meq` reads `/proc/self/maps`, and a library already mapped
   under the name of one the module links, from another file, refuses the
   import, naming both files; one that arrives after the import is warned
@@ -656,7 +657,10 @@ labels.
 
 ## Deliberately not in it
 
-* **Derivatives of any kind.** That is the point of the loose coupling.
+* **Derivatives.** This loop is derivative-free by design: it is the reference
+  the tight coupling is validated against, so the two must not share derivative
+  code. The tight coupling carries derivatives through Python too, as operators
+  (`MANTA-EQUILIBRIUM-PLAN.md` on `manta/design`, its route D2).
 * **Releasing the GIL**, until someone does the audit MaNTA's comment asks for.
 * **Interrupting a solve with Ctrl-C.** It would need a per-Newton-step hook
   in the solver calling `PyErr_CheckSignals()`. Worth adding if a solve long

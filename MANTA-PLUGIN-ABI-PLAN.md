@@ -31,7 +31,7 @@ absent because the comparison tree was configured `MEQ_PYTHON=OFF`).
 **MEQ is C++23 on every build, host and device**, as MaNTA is; it is
 not an option. **MEQ needed no source change.** Every target — `meq_core`, `meq`,
 `meq-convert`, every test — builds at `-std=c++23` under g++ 15 with no error
-and no new warning, and the seven `*Device.cpp` files build under nvcc 13.4 at
+and no new warning, and the nine `*Device.cpp` files build under nvcc 13.4 at
 `-std=c++23`. toml11 at C++23 warns `-Wdeprecated-literal-operator`, silenced
 in MEQ because it is an `-isystem` path; MFEM's headers are silent.
 
@@ -101,7 +101,7 @@ it; not sharing the symbols is the other.
   by LTO; a non-LTO MaNTA would export those too.)
 
 `MEQ_SHARED_LIBRARY` builds `libmeq.so` with a version script that exports
-`meq::` (1419 symbols) and makes everything else local, so MEQ's Eigen, toml11,
+`meq::` (1760 symbols) and makes everything else local, so MEQ's Eigen, toml11,
 Boost and MFEM are bound inside it and neither hazard can reach them. The
 adapter is then the only unit that needs MaNTA's flags. `meq/Run.hpp` reaches
 only the standard library (`string`, `vector`, `variant`, `optional`,
