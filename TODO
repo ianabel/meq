@@ -216,15 +216,21 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     3.6e-9, psi_ax 1.8e-8 and 1.5e-8, |psi_p|/|psi| 6e-4 and 2e-4. The
     limited tokamak with the same split (|psi_p|/|psi| 0.41) misses: B
     8.8e-6, psi_ax 1.2e-5 (M-482). The routes are for the tokamaks.
-  - A WARM RESOLVE'S SUB-FLOOR INPUT CHANGE (M-480). A bordered solve that
-    starts under the round-off gate now tries its first step and keeps it if
-    it halves the merit, so a restart at its own answer still reproduces it
-    to the bit. Where the input's change is under about twice the floor the
+  - A WARM RESOLVE'S SUB-FLOOR INPUT CHANGE (M-480). A bordered solve from
+    a whole iterate that starts under the round-off gate now tries its first
+    step and keeps it if it halves the merit, so a restart at its own answer
+    still reproduces it to the bit. Where the input's change is under about twice the floor the
     step is put back: fixed-d-tcv at p' x ( 1 + 1e-5 ) keeps psi_ax where
     double moves it 2e-6 of itself. Keeping the first step whatever it does
     carries the change to the floor's noise at every h (3.58e-8 against
     3.55e-8 at 1e-5) and moves a restart at its own answer by 1.7e-8 in one
     step. Which one single wants is the user's call.
+  OPEN, NOT A DECISION: THE PLAIN NEWTON PATH STILL TAKES NO STEP FROM A
+  START UNDER THE GATE (M-480). Trying the first step from every such start
+  took steps of noise where the ulp measure does not see the floor
+  (ConductorSubtraction's zero remainder: f 7e-17 against a start of
+  6e-10), so only the bordered path's whole-iterate restart tries it. The
+  plain path has no line search to try a step and put it back.
   OPEN, NOT A DECISION: A WARM RESOLVE'S FIRST STEP CRAWLS IN DOUBLE (M-480).
   The axis row is empty at iteration 0 of every bordered solve on the
   located path, so a warm resolve's first step moves the field with psi_ax

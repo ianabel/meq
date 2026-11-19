@@ -3075,15 +3075,13 @@ namespace
 		{
 			if ( !( norm <= gate ) )
 				return false;
-			// A solve that STARTS under the gate takes no step only AT THE
-			// FLOOR: a restart at its own answer is the case, and it must
-			// reproduce that answer exactly rather than move it by a step of
-			// noise (M-305). A restart whose input has changed starts above
-			// the floor and takes the step its residual calls for, however far
-			// under the gate: single's ten eps is 1.2e-6, and a warm resolve
-			// after a table step of 1e-4 starts at 3.7e-8 (M-480).
+			// A solve that STARTS under the gate takes no step: a restart at
+			// its own answer is the case, and it must reproduce that answer
+			// exactly rather than move it by a step of noise (M-305). The
+			// bordered path's whole-iterate restart tries its first step
+			// instead (startedUnderGate, M-480).
 			if ( previous < 0.0 )
-				return norm <= 4.0*ulp;
+				return true;
 			// Within four ulps' worth of residual: at the floor, no step needed
 			// to show it. Under the gate only, so where the ulp is inflated --
 			// a discontinuous source, an ulp moving a quadrature point across
@@ -3183,7 +3181,7 @@ namespace
 				{
 					if ( !isFinal )
 						history.push_back( norm );
-					if ( roundOffGate > 0.0 && !isFinal
+					if ( roundOffGate > 0.0 && !isFinal && it > 0
 					     && static_cast<double>( norm ) <= roundOffGate )
 						lastResidual = r;
 					stage( "newton.residual", it, r );
@@ -3221,13 +3219,14 @@ namespace
 						double const previous =
 							history.size() >= 2 ? history[ history.size() - 2 ] : -1.0;
 						// The ulp's worth of residual, only where it can decide:
-						// under the gate, the first iterate included (M-480). lastResidual is F( x )
+						// under the gate and after a step. lastResidual is F( x )
 						// at this iterate, less a right hand side that is zero on
 						// this path; the perturbed evaluation is on the operator
 						// INSIDE the component refresh, so on the support F( x )
 						// was taken on.
 						double ulp = 0.0;
-						if ( value <= roundOffGate && ulpOperator != nullptr )
+						if ( value <= roundOffGate && previous >= 0.0
+						     && ulpOperator != nullptr )
 						{
 							perturbByOneUlp( x, perturbed );
 							mfem::Vector shifted( lastResidual.Size() );
@@ -20483,12 +20482,11 @@ namespace
 		 * with a first-step accident. What it costs meanwhile is that no clean
 		 * Newton ORDER can be read off a history whose first step used a
 		 * different Jacobian from the rest.
-
 		 *
-		 * **A START UNDER THE ROUND-OFF GATE IS RE-ESTABLISHED** before its
-		 * first step: see startedUnderGate below. Any other start, a
-		 * setInitialState() from another problem's answer included, keeps the
-		 * decoupled first step.
+		 * **A WHOLE-ITERATE RESTART UNDER THE ROUND-OFF GATE IS
+		 * RE-ESTABLISHED** before its first step: see startedUnderGate below.
+		 * Any other start, a setInitialState() from another problem's answer
+		 * included, keeps the decoupled first step.
 		 */
 
 		double const target = std::max( newtonAbsoluteTolerance,
@@ -20739,8 +20737,8 @@ namespace
 			          newtonTolerance( newtonRelativeTolerance )*reference );
 		bool stoppedAtRoundOff = false;
 		/*
-		 * A SOLVE THAT STARTS UNDER THE GATE TRIES ITS FIRST STEP AND KEEPS IT
-		 * ONLY IF IT HALVES THE MERIT. The first iterate is not judged by f:
+		 * A WHOLE-ITERATE RESTART THAT STARTS UNDER THE GATE TRIES ITS FIRST
+		 * STEP AND KEEPS IT ONLY IF IT HALVES THE MERIT. It is not judged by f:
 		 * on fixed-d-tcv in single a warm resolve after p' scaled by 1 + 1e-4
 		 * starts at 3.8e-8, under 4 f, and its answer moves by 2e-5 relative
 		 * (MEASUREMENTS.md M-480). So the full step is evaluated, as the line
@@ -20763,11 +20761,6 @@ namespace
 			// Newton's -- every warm sweep was one Picard step (M-306).
 			std::size_t const length = newtonResidualHistory.size();
 			double const previous = length >= 2 ? newtonResidualHistory[ length - 2 ] : -1.0;
-			if ( previous < 0.0 )
-			{
-				startedUnderGate = current <= roundOffGate;
-				return false;
-			}
 			/*
 			 * THE ULP'S WORTH OF RESIDUAL ON EVERY UNKNOWN: the field block by
 			 * one ulp of each entry, and the labels psi_ax and psi_bnd and the
@@ -20779,6 +20772,18 @@ namespace
 			 * would differ by a support and not by an ulp. The labels are put
 			 * back as fieldResidual() left them.
 			 */
+			// A WHOLE-ITERATE RESTART UNDER THE GATE tries its first step and
+			// keeps it only if it halves the merit (startedUnderGate, M-480): a
+			// front end's warm resolve whose input has moved. Every other start
+			// under the gate is the round-off stop's, which takes no step. The
+			// ulp's worth of residual does not separate the two: it reads 1e-16
+			// on ConductorSubtraction's zero remainder, whose start is 6e-10,
+			// and the rotating mirror's floor is 3 to 12 of it (M-306).
+			if ( previous < 0.0 && stateGivenThisSolve && current <= roundOffGate )
+			{
+				startedUnderGate = true;
+				return false;
+			}
 			double ulp = 0.0;
 			if ( current <= roundOffGate && previous >= 0.0 )
 			{

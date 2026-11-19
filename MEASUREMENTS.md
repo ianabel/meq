@@ -22264,12 +22264,32 @@ per unit `h`, so h = 1e-4 moves it 2e-5 of itself.
    `newtonTolerance()`'s ten eps with no step if it was the FIRST (M-305's
    restart rule). In single that gate is 1.2e-6 absolute, and the warm
    start's residual at h = 1e-4 is 3.8e-8. Now a bordered solve that starts
-   under the gate evaluates its full first step, as the line search does,
-   and keeps it if it halves the merit; one that does not is put back and the
-   start is the answer, so a restart at its own answer still reproduces it to
-   the bit (M-305; `OutputConversion`'s `theNetCDFRestartsAtTheAnswer` green
-   in both builds). The plain Newton path, with no line search to evaluate
-   the step, keeps a first iterate only within 4 f.
+   from a whole iterate (`setInitialState()`: the `.nc` restart, a front
+   end's warm resolve, the q-driven loop's inner solves) under the gate
+   evaluates its full first step, as the line search does, and keeps it if it
+   halves the merit; one that does not is put back and the start is the
+   answer, so a restart at its own answer still reproduces it to the bit
+   (M-305; `OutputConversion`'s `theNetCDFRestartsAtTheAnswer` green in both
+   builds). The ulp measure f does not separate a moved input from the
+   floor, so it is not the test: fixed-d-tcv's start at h = 1e-4 reads
+   3.87 f (f = 9.69e-9, the floor 0.61 f), so "within 4 f" holds it, and on
+   `ConductorSubtraction`'s zero remainder f reads 7e-17 against a start of
+   6e-10. Trying the first step from EVERY start under the gate, the plain
+   Newton path's included, took steps of noise there: the zero remainder
+   left zero (`theRemainderOfAVacuumFilamentIsZero` red in single), so the
+   plain path keeps the round-off stop's first-iterate rule (`TODO`).
+   `RotatingMirror`'s outer loop restarts each inner solve from the last
+   one's whole iterate, so it takes the new rule: its table now contracts
+   linearly to about 1e-9 m (0.018, 0.016, 0.018 on geq's two species; 0.18
+   at 2e19) and then moves by single's floor, 4e-10 to 3e-9 m a step, where
+   before it stopped short once the table's pull was under ten eps and
+   landed 2.4e-04 of the plasma's flux from the bordered answer at 2e19. The
+   case asked the table to settle under 1e-12 m and skipped its landing in
+   single; it now settles at 1e-8 m, 1e-7 of the table's radii, and asserts
+   the landing under 1e-4, in both builds: single settles in 4, 5 and 9 outer
+   steps (double 4, 5, 9) and lands 1.4e-05, 7.0e-05 and 1.3e-05 of the
+   plasma's flux from the bordered answer (double 1.1e-05, 8.2e-07,
+   3.3e-06).
 2. *The first warm step.* The cold reference's evaluation leaves
    `constraintLocated` false, so iteration 0's axis row is empty and the step
    moves the field with `psi_ax` held (the decoupled first step the comment

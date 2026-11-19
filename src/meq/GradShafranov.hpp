@@ -7279,13 +7279,15 @@ namespace meq
 			 *   - the last step failed to halve it, which a Newton step above
 			 *     the floor does not do; or the budget is spent.
 			 *
-			 * f is taken only under the gate, one or two residual evaluations
-			 * a solve. A solve that STARTS under the gate takes no step only
-			 * if it starts within 4 f, so a restart at its own answer
-			 * reproduces it exactly (M-305) while a restart whose input moved
-			 * takes the step its residual calls for (M-480); a Newton phase
-			 * handed such an iterate by a bordered Picard phase has not started
-			 * there, and takes its steps.
+			 * f is taken only under the gate and after a step, one or two
+			 * residual evaluations a solve. A solve that STARTS under the gate
+			 * takes no step, so a restart at its own answer reproduces it
+			 * exactly (M-305) -- except a bordered solve from a whole iterate
+			 * (setInitialState()), which tries its first step and keeps it only
+			 * if it halves the merit, so a front end's warm resolve whose input
+			 * moved under the gate takes the step it calls for (M-480). A Newton
+			 * phase handed such an iterate by a bordered Picard phase has not
+			 * started there, and takes its steps.
 			 *
 			 * **WHY BOTH.** The floors the gate stood in for as a stop are not
 			 * one number: over the single suite they run from 0.07 to 4.2 eps
