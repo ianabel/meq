@@ -14,6 +14,7 @@
 #include "meq/EquilibriumSnapshot.hpp"
 #include "meq/Run.hpp"
 
+#include "SessionContract.hpp"
 #include "SourceTree.hpp"
 
 /*
@@ -219,10 +220,12 @@ namespace
 
 		/*
 		 * THE FINE SCAN: G at h = j * 1e-4, j = -10 ... 10, and its second
-		 * differences. Smooth, those are all h^2 G'' -- 1e-8 of G'', the same
-		 * along the scan to h^3 G''' -- plus the noise; a jump J between two
+		 * differences. Smooth, those are h^2 G'' -- 1e-8 of G'' -- changing
+		 * along the scan as h^3 G''' j, plus the noise; a jump J between two
 		 * samples puts +J and -J into two neighbouring ones. So the spike is
-		 * each second difference's departure from their median.
+		 * each second difference's departure from their least-squares line in
+		 * j, which takes the smooth h^3 G''' away and leaves the noise, h^4 G''''
+		 * and any jump.
 		 */
 		double const spacing = 1.0e-4;
 		std::vector<Output> scan;
@@ -237,19 +240,33 @@ namespace
 			for ( std::size_t j = 1; j + 1 < scan.size(); ++j )
 				second.push_back( ( scan[ j + 1 ].values[ k ] - 2.0*scan[ j ].values[ k ]
 				                    + scan[ j - 1 ].values[ k ] )/std::abs( g0.values[ k ] ) );
-			std::vector<double> sorted = second;
-			std::nth_element( sorted.begin(), sorted.begin() + sorted.size()/2, sorted.end() );
-			double const median = sorted[ sorted.size()/2 ];
+			// The line a + b x through ( x_j, second_j ), x_j centred on zero.
+			double const count = static_cast<double>( second.size() );
+			double const centre = 0.5*( count - 1.0 );
+			double mean = 0.0, slopeTop = 0.0, slopeBottom = 0.0;
+			for ( double d : second )
+				mean += d/count;
 			for ( std::size_t j = 0; j < second.size(); ++j )
-				if ( std::abs( second[ j ] - median ) > spike )
+			{
+				double const x = static_cast<double>( j ) - centre;
+				slopeTop += x*( second[ j ] - mean );
+				slopeBottom += x*x;
+			}
+			double const slope = slopeTop/slopeBottom;
+			for ( std::size_t j = 0; j < second.size(); ++j )
+			{
+				double const departure = std::abs( second[ j ] - mean
+				                                   - slope*( static_cast<double>( j ) - centre ) );
+				if ( departure > spike )
 				{
-					spike = std::abs( second[ j ] - median );
+					spike = departure;
 					spikeOutput = k;
 					spikeAt = static_cast<int>( j + 1 ) - 10;
 				}
+			}
 		}
 		std::printf( "    fine scan over +-1e-3: the largest departure of a second difference "
-		             "from their median is %.2e of the value, %s at h = %+.0e\n", spike,
+		             "from their line is %.2e of the value, %s at h = %+.0e\n", spike,
 		             g0.names[ spikeOutput ].c_str(), spikeAt*spacing );
 		results.push_back( Result{ name, floor, spike, g0.names[ spikeOutput ], differences } );
 
@@ -296,29 +313,33 @@ namespace
 namespace
 {
 	/*
-	 * WHAT IS WANTED, which is what MaNTA's contract says: at its relative step
-	 * of 1e-8, G differenced to better than 1e-4 of the derivative. That needs
-	 * the map's noise below 1e-12 of its value -- a resolve converged to
-	 * round-off, not to a tolerance, whatever warm start it had -- and no jump
-	 * anywhere a step could straddle one: the scan's spike at the noise.
+	 * WHAT IS WANTED, the contract in the format's own units
+	 * (SessionContract.hpp): the map's noise -- the same tables from two warm
+	 * starts -- below C kappa eps of the value, a resolve converged to
+	 * round-off and not to a tolerance; and no departure from a smooth G
+	 * larger than the noise can make, C' times that. In double that is MaNTA's
+	 * step of 1e-8; in single a step near 1e-3.
 	 */
 	void requireSmooth()
 	{
+		double const noise = meq::test::session::noiseBound( meq::test::session::geometryAmplification );
+		double const departure = meq::test::session::jumpBound();
 		for ( Result const &r : results )
 		{
-			BOOST_TEST( r.floor < 1.0e-12,
+			BOOST_TEST( r.floor < noise,
 				r.name << ": the same tables solved from two warm starts differ "
-				"by " << r.floor << " of the value, so a difference at MaNTA's 1e-8 step "
-				"carries " << r.floor/1.0e-8 << " of noise. A session must converge to "
-				"round-off, not to a relative tolerance (NewtonRelativeTolerance below ten "
-				"eps stops at the round-off floor, M-306)." );
-			BOOST_TEST( r.spike < 1.0e-11,
+				"by " << r.floor << " of the value, above the format's noise bound " << noise
+				<< " (C kappa eps). A session must converge to round-off, not to a relative "
+				"tolerance (NewtonRelativeTolerance below ten eps stops at the round-off floor, "
+				"M-306)." );
+			BOOST_TEST( r.spike < departure,
 				r.name << ": G departs from a smooth function by " << r.spike << " of "
 				<< r.spikeOutput << " between tables 1e-4 apart (a second difference off "
-				"their median), so a central difference whose step straddles the place is "
-				"wrong by the departure over the step (M-SESSION-4). The extraction roots "
-				"the continuous psi~ (M-365), so this is not the face crossing's jump in "
-				"psi*; what makes it is open (MANTA-EQUILIBRIUM-PLAN.md section 4.6)." );
+				"their line), above the " << departure << " the format's noise can make, so "
+				"a central difference whose step straddles the place is wrong by the departure "
+				"over the step (M-SESSION-4). The extraction roots the continuous psi~ (M-365), "
+				"so this is not the face crossing's jump in psi*; what makes it is open "
+				"(MANTA-EQUILIBRIUM-PLAN.md section 4.6)." );
 		}
 		results.clear();
 	}
