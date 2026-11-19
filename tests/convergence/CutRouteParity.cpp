@@ -333,7 +333,11 @@ BOOST_AUTO_TEST_CASE( theCutRuleSolvesAsOnTheHost )
 		std::printf( "    host   %s\n    device %s\n           route evaluations %ld, K3 overflow %ld, "
 		             "host-classified %ld, most volume points in one element %d\n", host[ i ].c_str(),
 		             o.line.c_str(), o.evaluations, o.overflows, o.hostClassified, o.largestPoints );
-		BOOST_TEST( o.line == host[ i ], "the device's printed digits differ from the host's" );
+		BOOST_TEST( o.line == host[ i ], "the device's printed digits differ from the host's. In single the limited "
+		            "machine's psi_bnd differs in its seventh digit and the j = 0 box stops a Newton step apart at "
+		            "the same field, the host's own element terms through the hook as much as K4's: the round-off "
+		            "of evaluating the residual (MEASUREMENTS.md M-481); TODO, SINGLE PRECISION AT DOUBLE'S "
+		            "STANDARD, route (a), is what fixes it" );
 		BOOST_TEST( o.evaluations > 0, o.line << ": the cut rule's device route was not taken" );
 		BOOST_TEST( o.overflows == 0, o.line << ": K3 overflowed " << o.overflows
 		            << " cut elements on a shipped mesh at the derived point bound" );

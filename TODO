@@ -238,8 +238,9 @@ Raised 2026-11-18.
   - SINGLE PRECISION'S FLOOR IS ABOVE PRINTED DIGITS ON THE LIMITED MACHINE:
     host and card agree on Newton steps (23) and differ in psi_bnd's seventh
     digit, the host's own element terms through the hook as much as K4's
-    (M-513), so the cut route is not the spread; where the single solve
-    loses those digits is open.
+    (M-513), so the cut route is not the spread: it is the round-off of
+    evaluating the residual (M-481), whose fix is SINGLE PRECISION AT
+    DOUBLE'S STANDARD's route (a).
   - A DOUBLE-PRECISION CUDA BUILD was not built for CE-6 (the trees were
     builds/single's and builds/double's configurations); its debug and
     cuda arms of CutRouteTests and CutRouteParity are the first thing to run
