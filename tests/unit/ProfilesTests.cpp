@@ -1122,14 +1122,14 @@ BOOST_AUTO_TEST_CASE( aSplineProfileIsLinearInItsEntriesExactly )
 {
 	auto const table = std::make_shared<meq::SplineProfile const>( wavyKnots() );
 	std::vector<double> const delta = deltaFor( table->entryCount(), 0.3 );
-	meq::SplineProfile const moved = table->withEntries( plus( table->entries(), delta ) );
+	auto const moved = table->withEntries( plus( table->entries(), delta ) );
 
 	double worst = 0.0;
 	for ( double x : { -0.2, 0.0, 0.05, 0.13, 0.2, 0.31, 0.4999, 0.5, 0.66, 0.72, 0.9, 1.0, 1.3 } )
 	{
 		auto const [ value, slope ] = predicted( *table, x, *table, delta );
-		double const dv = moved( x ) - ( *table )( x );
-		double const ds = moved.prime( x ) - table->prime( x );
+		double const dv = ( *moved )( x ) - ( *table )( x );
+		double const ds = moved->prime( x ) - table->prime( x );
 		worst = std::max( { worst, std::abs( dv - value ), std::abs( ds - slope ) } );
 		BOOST_TEST( std::abs( dv - value ) < 1.0e-14, "value at x = " << x << ": " << dv << " against " << value );
 		BOOST_TEST( std::abs( ds - slope ) < 1.0e-13, "slope at x = " << x << ": " << ds << " against " << slope );
@@ -1149,12 +1149,54 @@ BOOST_AUTO_TEST_CASE( aSplineProfileIsLinearInItsEntriesExactly )
 	BOOST_CHECK_THROW( table->withEntries( std::vector<double>( 3, 0.0 ) ), std::invalid_argument );
 }
 
+/*
+ * meq::EndPieceSplineProfile -- the q-driven solve's g g' -- is evaluated past
+ * its end knots by the end interval's Taylor polynomial and past its right
+ * limit by that polynomial's tangent line, not by SplineProfile's flattening
+ * continuation, so its weights are its own. The same exact check at a point
+ * in every branch: left of the first knot, inside, on both end knots, between
+ * the last knot and the right limit, on the limit and past it. And a moved
+ * table is still an end-piece profile with the same limit, or the check would
+ * be comparing the weights with a different function.
+ */
+BOOST_AUTO_TEST_CASE( anEndPieceSplineProfileIsLinearInItsEntriesThroughItsEndPieces )
+{
+	double const limit = 1.2;
+	auto const table = std::make_shared<meq::EndPieceSplineProfile const>( wavyKnots(), limit );
+	std::vector<double> const delta = deltaFor( table->entryCount(), 0.7 );
+	auto const moved = table->withEntries( plus( table->entries(), delta ) );
+	auto const kept = std::dynamic_pointer_cast<meq::EndPieceSplineProfile const>( moved );
+	BOOST_REQUIRE_MESSAGE( kept, "withEntries() of an EndPieceSplineProfile made another kind of profile" );
+	BOOST_TEST( kept->rightLimit() == limit );
+
+	double worst = 0.0;
+	for ( double x : { -0.3, -0.05, 0.0, 0.2, 0.5, 1.0, 1.05, 1.2, 1.25, 1.6 } )
+	{
+		auto const [ value, slope ] = predicted( *table, x, *table, delta );
+		double const dv = ( *moved )( x ) - ( *table )( x );
+		double const ds = moved->prime( x ) - table->prime( x );
+		// The end pieces' cubic terms reach entries with weights of tens, so
+		// the round-off is relative to the change's own size.
+		double const scale = 1.0 + std::abs( dv ) + std::abs( ds );
+		worst = std::max( { worst, std::abs( dv - value )/scale, std::abs( ds - slope )/scale } );
+		BOOST_TEST( std::abs( dv - value ) < 1.0e-13*scale, "value at x = " << x << ": " << dv
+		            << " against the weights' " << value );
+		BOOST_TEST( std::abs( ds - slope ) < 1.0e-13*scale, "slope at x = " << x << ": " << ds
+		            << " against the weights' " << slope );
+	}
+	std::printf( "  EndPieceSplineProfile weights against a moved table: worst %.2e\n", worst );
+
+	meq::EndPieceSplineProfile const twin( wavyKnots(), limit );
+	meq::TableWeights none;
+	table->tableWeights( -0.3, twin, 1.0, 1.0, none );
+	BOOST_TEST( none.size() == 0u );
+}
+
 BOOST_AUTO_TEST_CASE( theWrappersCarryTheirTableOn )
 {
 	auto const table = std::make_shared<meq::SplineProfile const>( wavyKnots() );
 	std::vector<double> const delta = deltaFor( table->entryCount(), 1.1 );
-	auto const moved = std::make_shared<meq::SplineProfile const>(
-		table->withEntries( plus( table->entries(), delta ) ) );
+	auto const moved = table->withEntries( plus( table->entries(), delta ) );
 
 	auto labels = std::make_shared<meq::FluxLabels>();
 	labels->axis = 0.8;

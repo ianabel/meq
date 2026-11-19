@@ -477,10 +477,15 @@ namespace meq
 			/// 2i + 1 its slope.
 			std::vector<double> entries() const;
 
-			/// The same knots with these entries. @throws std::invalid_argument
-			///         for a count that is not entryCount(), or a non-finite
-			///         entry.
-			SplineProfile withEntries( std::vector<double> const &entries ) const;
+			/**
+			 * The same knots with these entries, as a profile of THIS ONE'S
+			 * KIND: a meq::EndPieceSplineProfile's comes back with its end
+			 * pieces and its right limit, so a table moved by its entries is
+			 * evaluated as the one tableWeights() differentiates.
+			 * @throws std::invalid_argument for a count that is not
+			 *         entryCount(), or a non-finite entry.
+			 */
+			virtual std::shared_ptr<SplineProfile const> withEntries( std::vector<double> const &entries ) const;
 
 			/// Write the table in the format fromStream() reads, at enough
 			/// precision to round-trip a double exactly, terminated by a blank
@@ -542,6 +547,12 @@ namespace meq
 			/// Throws std::out_of_range if i >= numIntervals().
 			HermiteCubicSpline intervalAt( std::size_t i ) const;
 
+		protected:
+			/// knots() with @a entries in place of their values and slopes.
+			/// @throws std::invalid_argument for a count that is not
+			///         entryCount().
+			std::vector<Knot> knotsWithEntries( std::vector<double> const &entries ) const;
+
 		private:
 			// Index of the interval containing psi, clamped into
 			// [ 0, numIntervals() - 1 ] for a psi outside the table.
@@ -593,6 +604,23 @@ namespace meq
 
 			/// Nothing: the end pieces are the function, not a continuation.
 			void tableReach( double low, double high, TableReach &out ) const override;
+
+			/**
+			 * d(value)/d(entry) and d(prime)/d(entry) of WHAT THIS PROFILE
+			 * EVALUATES, branch for branch: inside the knots SplineProfile's
+			 * interval weights; past an end knot the end piece's Taylor
+			 * polynomial, whose coefficients endPieceCurvature() makes from
+			 * the end interval's four entries; past the right limit the
+			 * tangent line there. SplineProfile's own weights describe its
+			 * flattening continuation past the ends, which this profile does
+			 * not evaluate.
+			 */
+			void tableWeights( double psi, SplineProfile const &table,
+			                   double valueScale, double slopeScale,
+			                   TableWeights &out ) const override;
+
+			/// An EndPieceSplineProfile, with this one's right limit.
+			std::shared_ptr<SplineProfile const> withEntries( std::vector<double> const &entries ) const override;
 
 		private:
 			double rightLimitValue;

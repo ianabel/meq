@@ -25,7 +25,10 @@
  * rotating source, tables in psi, plain Newton), and one with the bordered
  * Newton -- psi_ax an unknown -- for the rotating source in normalised flux
  * (two species by the closed form, three by the root find) and for the MHD
- * source whose g g' table is what the q-driven solve replaces.
+ * source whose g g' table is what the q-driven solve replaces -- once as a
+ * plain table and once as the loop's own meq::EndPieceSplineProfile, read
+ * through its end pieces between its outermost knots and the edge and the
+ * axis.
  *
  * WHAT THE CONTROL IS. Each column is differenced by Richardson's
  * ( 4 D( h/2 ) - D( h ) )/3 at h = 1e-4 of the entry: F is linear in a density
@@ -55,6 +58,7 @@
 #include "mfem.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/RotatingSource.hpp"
+#include "meq/SafetyFactor.hpp"
 #include "meq/Source.hpp"
 #include "convergence/ConvergenceHarness.hpp"
 
@@ -286,7 +290,7 @@ namespace
 		{
 			std::vector<double> shifted = entries;
 			shifted[ entry ] += by;
-			return residualWith( c, which, std::make_shared<meq::SplineProfile const>( table.withEntries( shifted ) ) );
+			return residualWith( c, which, table.withEntries( shifted ) );
 		};
 		auto central = [ & ]( double step )
 		{
@@ -500,21 +504,23 @@ BOOST_AUTO_TEST_CASE( aSqrtPsiNTablesColumnsComeThroughItsEntryMap )
 }
 
 /*
- * WHAT THE SUPPORT'S GATE AND THE TABLE'S CLAMP DO TO dR/dT.
+ * WHAT THE SUPPORT'S GATE AND THE TABLE'S CONTINUATION DO TO dR/dT.
  *
  * At a FIXED state neither moves with a table: the gate (F = 0 where
- * Psi <= 0, setPlasmaSupport()) reads psi and the labels, and the clamp
- * (a SplineProfile holds its end value, slope zero, beyond its knots) reads
- * the argument. So dR/dT there is the exact linear map it is with the gate
- * off, and the columns are checked to the same bound with it on.
+ * Psi <= 0, setPlasmaSupport()) reads psi and the labels, and the
+ * continuation (a SplineProfile carries its end value and slope on past its
+ * knots and tapers flat, M-360) reads the argument. So dR/dT there is the
+ * exact linear map it is with the gate off, and the columns are checked to
+ * the same bound with it on.
  *
- * AS A FUNCTION OF THE STATE it is not smooth, and this case measures by how
- * much: the columns of the ion density's EDGE entries -- the value and the
- * slope at Psi = 0, rho = 1 -- at the converged state and at the state with
- * psi_h lowered by eps ( psi_ax - psi_bnd ), which carries every quadrature
- * point's Psi down by eps. A point that crosses Psi = 0 drops out of the gate's
- * column whole, and out of the clamp's slope column, where prime() jumps from
- * the interval's slope to zero; a smooth column moves by O( eps ). The margin
+ * AS A FUNCTION OF THE STATE the gate makes it not smooth, and this case
+ * measures by how much: the columns of the ion density's EDGE entries -- the
+ * value and the slope at Psi = 0, rho = 1 -- and g g''s value there, at the
+ * converged state and at the state with psi_h lowered by eps ( psi_ax -
+ * psi_bnd ), which carries every quadrature point's Psi down by eps. A point
+ * that crosses Psi = 0 drops out of the gate's column whole; across the
+ * table's end the continuation keeps value and slope continuous, so without
+ * the gate the columns move by O( eps ) through a crossing too. The margin
  * -- the least Psi any quadrature point reads -- is how far the state can move
  * before the first crossing. MEASUREMENTS.md M-TABLEDERIV-2.
  */
@@ -694,8 +700,7 @@ BOOST_AUTO_TEST_CASE( theDifferenceConvergesToTheColumnAtTheOrderItShould )
 			{
 				std::vector<double> shifted = entries;
 				shifted[ probe.entry ] += by;
-				return residualWith( c, probe.table,
-				                     std::make_shared<meq::SplineProfile const>( table.withEntries( shifted ) ) );
+				return residualWith( c, probe.table, table.withEntries( shifted ) );
 			};
 			mfem::Vector d = moved( h );
 			d -= moved( -h );
@@ -716,4 +721,75 @@ BOOST_AUTO_TEST_CASE( theDifferenceConvergesToTheColumnAtTheOrderItShould )
 		}
 	}
 	std::fflush( stdout );
+}
+
+/*
+ * THE q-DRIVEN SOLVE'S g g' -- meq::ToroidalFieldSpline::ggPrime(), the
+ * EndPieceSplineProfile the loop installs (NormalisedMHDSource::setGGPrime())
+ * -- whose knots are the family's labels, inside ( 0, 1 ) in Psi_N, so the
+ * plasma between the outermost knot and the edge and between the innermost
+ * knot and the axis is read through its END PIECES, and past the axis
+ * ( Psi > 1, a located axis's overshoot ) through the right end piece's
+ * tangent line. Its columns and their transpose are held to the residual as
+ * the other cases' are, with the moved table an end-piece profile like the
+ * one evaluated (SplineProfile::withEntries() keeps the kind); the quadrature
+ * points in each branch are counted, and both end pieces must be read, or the
+ * case would not test them.
+ */
+BOOST_AUTO_TEST_CASE( theQDrivenGGPrimesColumnsHoldThroughItsEndPieces )
+{
+	Case c;
+	c.name = "bordered, MHD, the q-driven g g' (end pieces)";
+	meq::ToroidalFieldSpline spline( { 0.2, 0.35, 0.5, 0.65, 0.8 } );
+	std::vector<double> values;
+	for ( double label : spline.labels() )
+	{
+		// g^2 in the source's Psi = 1 - Psi_N: g g' = 0.2 + 0.1 Psi + 0.15 Psi^2.
+		double const psi = 1.0 - label;
+		values.push_back( 1.0 + 0.4*psi + 0.1*psi*psi + 0.1*psi*psi*psi );
+	}
+	spline.setValues( values );
+	auto const ggPrime = std::dynamic_pointer_cast<meq::EndPieceSplineProfile const>( spline.ggPrime() );
+	BOOST_REQUIRE_MESSAGE( ggPrime, "ToroidalFieldSpline::ggPrime() is no longer an EndPieceSplineProfile" );
+	BOOST_TEST( ggPrime->rightLimit() == 1.0 );
+
+	c.profiles.push_back( swappable( polynomialTable( meq::ProfileAbscissa::Psi, 0.0, 1.0, 6, 0.3, 0.3, 0.1 ) ) );
+	c.profiles.push_back( std::make_shared<SwappableProfile>( ggPrime ) );
+	auto source = std::make_shared<meq::NormalisedMHDSource>( c.profiles[ 0 ], c.profiles[ 1 ], 0.3, 1.0 );
+	c.source = source;
+	solve( c, source.get(), 0.3, 8, 2 );
+	requireConverged( c );
+
+	// Where the source's quadrature points read g g'.
+	double const first = ggPrime->knots().front().psi;
+	double const last = ggPrime->knots().back().psi;
+	int below = 0, inside = 0, above = 0, beyond = 0;
+	{
+		mfem::GridFunction const &psi = c.solver->potential();
+		mfem::FiniteElementSpace const &space = *psi.FESpace();
+		mfem::Mesh &mesh = *space.GetMesh();
+		double const axis = c.solver->psiAxis();
+		double const boundary = c.solver->psiBoundary();
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::FiniteElement const &el = *space.GetFE( e );
+			mfem::IntegrationRule const &ir = mfem::IntRules.Get( el.GetGeomType(),
+				2*el.GetOrder() + tr.OrderW() + c.solver->sourceQuadratureOrder() );
+			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			{
+				double const x = ( psi.GetValue( e, ir.IntPoint( i ) ) - boundary )/( axis - boundary );
+				( x < first ? below : x > 1.0 ? beyond : x > last ? above : inside ) += 1;
+			}
+		}
+	}
+	std::printf( "  g g' knots in Psi [ %.3f, %.3f ], right limit 1: quadrature points below %d, "
+	             "inside %d, between the last knot and the limit %d, past it %d\n",
+	             first, last, below, inside, above, beyond );
+	BOOST_TEST_REQUIRE( below > 0, "no quadrature point reads the left end piece" );
+	BOOST_TEST_REQUIRE( above > 0, "no quadrature point reads the right end piece" );
+
+	checkColumns( c );
+	checkTranspose( c, 41u );
 }
