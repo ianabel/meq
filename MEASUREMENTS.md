@@ -16001,38 +16001,49 @@ for the profile, the check and L0 `k = 1`'s element runs;
 
 **dR/dT, THE FIELD RESIDUAL'S DERIVATIVE IN THE SOURCE'S TABLE ENTRIES, IS
 EXACT: EVERY COLUMN AGREES WITH A RICHARDSON DIFFERENCE OF THE ASSEMBLED
-RESIDUAL TO 1.5e-08 OR BETTER, AND THE TRANSPOSE WITH THE FORWARD TO 2e-16,
-WITHOUT A BORDER AND UNDER THE BORDERED NEWTON.** MANTA-EQUILIBRIUM-PLAN.md
-§4.2; `tests/convergence/TableDerivative.cpp`.
+RESIDUAL TO 2.0e-08 OR BETTER, AND THE TRANSPOSE WITH THE FORWARD TO 2e-16,
+WITHOUT A BORDER, UNDER THE BORDERED NEWTON, AND THROUGH THE q-DRIVEN `g g′`'S
+END PIECES.** MANTA-EQUILIBRIUM-PLAN.md §4.2;
+`tests/convergence/TableDerivative.cpp`.
 
 **The cases.** The standard box, `k = 2`, `ψ = 0` on `Γ`, normalised units,
-each solved to `‖R‖ ≤ 1.1e-15`; every column of every table at the converged
+each solved to `‖R‖ ≤ 3.4e-15`; every column of every table at the converged
 state, one entry at a time, against `(4 D(h/2) − D(h))/3` of
-`evaluateResidual()` at `h = 1e-4 (1 + |entry|)`; the transpose by
+`evaluateResidual()` at `h = 1e-4 (1 + |entry|)`, the moved table the same
+kind of profile as the one evaluated (`withEntries()`); the transpose by
 `⟨w, A v⟩ = ⟨Aᵀw, v⟩` on three random pairs, relative to `Σ|wᵢ (Av)ᵢ|`.
 
 | case | tables | entries | largest column | worst column error | transpose |
 |---|---|---|---|---|---|
 | fixed boundary, no border: `RotatingSource`, tables in `psi`, `n = 8` | 5 | 70 | 7.05 | 1.7e-09 | 1.8e-16 |
-| bordered: rotating, 2 species (closed form), `sqrt_psi_n`, `n = 8` | 5 | 78 | 2.69 | 1.3e-08 | 1.6e-16 |
-| bordered: rotating, 3 species (root find), `sqrt_psi_n`, `n = 6` | 7 | 110 | 4.02 | 1.5e-08 | 1.4e-16 |
-| bordered: MHD, `p′` and `gg′` tables in `Psi`, `n = 8` | 2 | 28 | 0.088 | 2.8e-10 | 9.6e-17 |
+| bordered: rotating, 2 species (closed form), `sqrt_psi_n`, `n = 8` | 5 | 78 | 2.69 | 2.0e-08 | 1.2e-16 |
+| bordered: rotating, 3 species (root find), `sqrt_psi_n`, `n = 6` | 7 | 110 | 4.01 | 1.2e-08 | 8.3e-17 |
+| bordered: MHD, `p′` and `gg′` tables in `Psi`, `n = 8` | 2 | 28 | 0.088 | 2.9e-10 | 7.4e-17 |
+| bordered: MHD, `gg′` the q-driven loop's (`ToroidalFieldSpline::ggPrime()`, knots at `Psi` 0.2 to 0.8, right limit 1), `n = 8` | 2 | 24 | 0.522 | 2.8e-10 | 3.0e-17 |
 
-The worst entries are the `sqrt_psi_n` continuation knot's (`Psi = 1.5`),
-read only by the few quadrature points with `Psi ∈ (1, 1.000055]`: a column
-of 1e-6 of the largest, where the error is round-off over that floor. The
-ion density in `sqrt_psi_n` through `tableEntryMap()`, against the table
-moved and re-knotted by `profileFromTable()`: 5.5e-12.
+In the q-driven case 568 of the source's quadrature points read `g g′`'s left
+end piece (`Psi` below 0.2) and 309 its right one (0.8 to 1); none is past the
+right limit. **Mutation**: `EndPieceSplineProfile` made to report
+`SplineProfile`'s weights, the flattening continuation's, past its ends --
+the weights it inherits without its own override: this case's `g g′` columns miss their
+controls by up to 31 relative (eight failures), while the dot test still
+passes (5.4e-17), the forward and the transpose reading the same wrong weights;
+and `ProfilesTests`' `anEndPieceSplineProfileIsLinearInItsEntriesThroughItsEndPieces`,
+which holds the weights to a moved profile at a point in every branch, fails
+in value and slope at each of its six points past an end, the right limit's
+tangent line included (twelve failures, worst 0.88). The ion density in
+`sqrt_psi_n` through `tableEntryMap()`, against the table moved and re-knotted
+by `profileFromTable()`: 5.2e-12.
 
 **The control is a derivative.** Plain central differences of two entries
 against their columns, two species bordered:
 
 | entry | `h` = 1e-2 | 1e-3 | 1e-4 | 1e-5 | 1e-6 |
 |---|---|---|---|---|---|
-| ion density, knot 2 | 1.37e-15 | 8.91e-15 | 1.38e-13 | 1.28e-12 | 8.40e-12 |
-| ion density slope, knot 2 | 1.56e-14 | 1.57e-13 | 1.50e-12 | 1.52e-11 | 1.47e-10 |
-| ion temperature, knot 2 | 8.62e-06 | 8.62e-08 | 8.62e-10 | 1.52e-11 | 9.56e-11 |
-| ion temperature, knot 5 | 1.73e-06 | 1.73e-08 | 1.73e-10 | 6.47e-12 | 3.05e-11 |
+| ion density, knot 2 | 1.20e-15 | 8.35e-15 | 1.40e-13 | 1.30e-12 | 8.36e-12 |
+| ion density slope, knot 2 | 1.53e-14 | 1.65e-13 | 1.52e-12 | 1.50e-11 | 1.44e-10 |
+| ion temperature, knot 2 | 8.58e-06 | 8.58e-08 | 8.58e-10 | 1.42e-11 | 9.19e-11 |
+| ion temperature, knot 5 | 1.73e-06 | 1.73e-08 | 1.73e-10 | 6.69e-12 | 3.90e-11 |
 
 `F` is linear in a density table at two species, so its difference is exact
 at every step and only round-off (`ε/h`) grows; in a temperature the error
@@ -16054,216 +16065,45 @@ overwrite rather than add reads 9.0e-02 in the dot test.
 
 ### M-TABLEDERIV-2
 
-**THE SUPPORT'S GATE AND A TABLE'S CLAMP LEAVE dR/dT EXACT AT A FIXED STATE
-AND MAKE IT DISCONTINUOUS IN THE STATE, ONE QUADRATURE POINT AT A TIME: A
-POINT CROSSING `Psi = 0` MOVES THE EDGE COLUMNS IT FEEDS BY ~0.6% EACH, WHERE
-A SMOOTH MOVE OF THE SAME SIZE MOVES THEM BY 1e-04. ON A FIXED BOUNDARY AT
-`n = 8, k = 2`, 22 QUADRATURE POINTS ALREADY SIT AT `Psi < 0` (TO −0.059)
-BESIDE THE OUTBOARD WALL, SO THE CLAMP IS VISITED WITHOUT ANY SUPPORT.**
-`TableDerivative`'s `theSupportsGateLeavesTheColumnsExactAtAFixedState`.
+**THE SUPPORT'S GATE LEAVES dR/dT EXACT AT A FIXED STATE AND MAKES IT
+DISCONTINUOUS IN THE STATE, ONE QUADRATURE POINT AT A TIME; A TABLE'S
+CONTINUATION PAST ITS END DOES NOT.** `TableDerivative`'s
+`theSupportsGateLeavesTheColumnsExactAtAFixedState`, two species bordered,
+`n = 8`, `k = 2`.
 
-At a fixed state neither decision moves with a table — the gate (`F = 0`
-where `Psi ≤ 0`, `setPlasmaSupport()`) reads `ψ` and the labels, the clamp (a
-`SplineProfile` holds its end value with zero slope past its knots) reads
-the argument — so with the gate switched on at the converged two-species
-state every column agrees with its control exactly as it does without it
-(1.3e-08, [M-TABLEDERIV-1](#m-tablederiv-1)).
+At a fixed state the gate (`F = 0` where `Psi ≤ 0`, `setPlasmaSupport()`)
+reads `ψ` and the labels, not a table, so with it switched on at the converged
+state every column agrees with its control exactly as without it (2.0e-08,
+[M-TABLEDERIV-1](#m-tablederiv-1)). The state's quadrature points read `Psi`
+from 2.4e-04 to 1.000055: none is at or below the edge.
 
-In the state they are steps. The columns of three edge entries — the ion
-density's value and slope at `Psi = 0` (`ρ = 1`) and `gg′`'s value there —
-at `ψ_h` lowered by `ε (ψ_ax − ψ_bnd)`, as `‖A(ε) − A(0)‖/‖A(0)‖`, with the
+In the state the gate is a step. The columns of three edge entries — the ion
+density's value and slope at `Psi = 0` (`ρ = 1`) and `gg′`'s value there — at
+`ψ_h` lowered by `ε (ψ_ax − ψ_bnd)`, as `‖A(ε) − A(0)‖/‖A(0)‖`, with the
 quadrature points that cross `Psi = 0`:
 
-| `ε` | crossing | `n` edge value | `n` edge slope | `gg′` edge value, clamp | `gg′` edge value, gate |
-|---|---|---|---|---|---|
-| 1e-2 | 72 | 7.07e-02 | 2.53e-01 | 9.28e-02 | 2.64e-01 |
-| 1e-3 | 10 | 7.17e-03 | **6.16e-02** | 9.44e-03 | **5.47e-02** |
-| 1e-4 | 0 | 7.26e-04 | 2.31e-03 | 9.46e-04 | 9.54e-04 |
-| 1e-6 | 0 | 7.26e-06 | 2.31e-05 | 9.46e-06 | 9.54e-06 |
-| 1e-8 | 0 | 7.26e-08 | 2.31e-07 | 9.46e-08 | 9.54e-08 |
+| `ε` | crossing | `n` edge value, continuation | `n` edge slope, continuation | `gg′` edge value, continuation | `n` edge slope, gate | `gg′` edge value, gate |
+|---|---|---|---|---|---|---|
+| 1e-2 | 92 | 7.67e-02 | 1.92e-01 | 9.28e-02 | 2.41e-01 | 2.68e-01 |
+| 1e-3 | 12 | 8.05e-03 | 2.14e-02 | 9.45e-03 | **5.25e-02** | **6.57e-02** |
+| 1e-4 | 0 | 8.03e-04 | 2.15e-03 | 9.46e-04 | 2.15e-03 | 9.46e-04 |
+| 1e-6 | 0 | 8.03e-06 | 2.15e-05 | 9.47e-06 | 2.15e-05 | 9.47e-06 |
+| 1e-8 | 0 | 8.03e-08 | 2.15e-07 | 9.47e-08 | 2.15e-07 | 9.47e-08 |
 
-(The `n` columns are the same under the gate and the clamp: past `Psi = 0`
-the clamped slopes zero `p′`, so `dF/dn` vanishes there either way.) With no
-crossing every column moves linearly, 7.3, 23 and 9.5 per unit `ε`. A
-crossing adds a step: **the clamp's** on every slope entry at the edge knot
-(`prime()` drops from the interval's to zero), ~6e-03 of the column per
-point; **the gate's** on every entry `F` reads at the edge, `gg′`'s value
-included, ~5e-03 per point. The margin — the least positive `Psi` a
-quadrature point reads — is above 1e-4 here, so MaNTA's 1e-8 relative steps
-cross nothing on this state; the 22 points below zero are `ψ_h`'s undershoot
-next to `Γ` and fall with the mesh.
+Without the gate every column moves linearly, 8.0, 21.5 and 9.5 per unit `ε`,
+through the crossings too: past its end a table continues from its end value
+and slope (M-360), so the slope's weight is continuous across the end. With
+the gate a crossing adds a step on every entry `F` reads at the edge — at
+`ε = 1e-3`, 12 points take the slope column 2.4× and `gg′`'s 7× past their
+linear change. The margin — the least positive `Psi` a quadrature point
+reads, 2.4e-04 here — is how far the state can move before the first
+crossing, so MaNTA's 1e-8 relative steps cross nothing on this state.
 
 **What follows.** `G` stays smooth at MaNTA's steps only where no point sits
-within a step of `Psi = 0`; a limited or diverted support cuts elements, so
-some point always does, and the edge entries' columns jump there. The jump
-vanishes for the gate exactly when `F` vanishes at the edge (the support's
-precondition), and for the clamp when the edge slopes do — so a table
-MaNTA hands MEQ in `ρ` should carry `n′ = T′ = ω′ = 0` at `ρ = 1` or MEQ
-should continue it past the edge rather than clamp it.
-
-### M-TABLEDERIV-3
-
-**THE DISCRETE TANGENT `δψ_h = ∂ψ_h/∂λ` CONVERGES TO THE EXACT `∂ψ/∂λ` AT
-`ψ`'S OWN RATES — `k + 1` IN `ψ` AND `q`, `k + 2` IN THE POST-PROCESSED `ψ*`,
-IN L2 AND IN L∞ — OVER `k = 1…4`, WITH ERRORS 0.4–1.6× `ψ`'S.** Kaltsas &
-Throumoulopoulos's exponential similarity solution, `F = f₀e^{nψ}(1 + εR²)`,
-differentiated in the exponent `n`, which `F` reads inside its
-nonlinearity. `tests/convergence/TangentConvergence.cpp`.
-
-`δx = −J⁻¹ (∂R/∂λ)` at the converged state (`solveTangent()`, `J` the NPC
-Newton matrix, the datum's derivative lifted onto the Dirichlet trace dofs),
-`∂R/∂λ` from `assembleSourceDerivative()` with `∂F/∂n = ψF`. The exact tangent
-is `(−ψ + 1/n − 2s tanh s/n)/n`, its gradient
-`−(√c/2) sech²(s)(s/n)∇ζ`. That closed form agrees with central differences of
-the fixture in `n` to 1.3e-11, and it satisfies the linearised equation
-`−Δ*δψ − nFδψ = ψF` to 1.9e-08 by differences of `Δ*`. The tangent agrees
-with a Richardson difference of two solves converged to round-off at `n ± h`
-(`k = 2`, 8 cells a side), over the whole state, to **3.7e-11**.
-
-Errors and observed rates, `ψ_h` above `δψ_h`, standard box, `ψ` its exact
-value on `Γ`; L∞ is the maximum over a `2k + 6` rule's points, componentwise
-for `q`:
-
-| `k` | `h` | `ψ` L2 | `ψ` max | `q` L2 | `q` max | `ψ*` L2 | `ψ*` max |
-|---|---|---|---|---|---|---|---|
-| 1 | 0.025 | 1.10e-04 (2.01) | 5.77e-04 (1.99) | 2.31e-04 (2.00) | 1.35e-03 (1.95) | 9.26e-07 (2.98) | 5.56e-06 (2.97) |
-| 1, δ | 0.025 | 4.87e-05 (2.03) | 2.56e-04 (2.01) | 1.13e-04 (2.01) | 7.68e-04 (1.96) | 4.87e-07 (3.01) | 3.82e-06 (2.97) |
-| 2 | 0.025 | 8.63e-07 (3.01) | 6.57e-06 (3.00) | 2.00e-06 (3.00) | 1.46e-05 (2.99) | 6.37e-09 (4.00) | 4.80e-08 (3.96) |
-| 2, δ | 0.025 | 7.91e-07 (3.01) | 6.27e-06 (3.00) | 1.89e-06 (3.00) | 1.70e-05 (3.00) | 5.49e-09 (4.00) | 4.44e-08 (3.96) |
-| 3 | 0.025 | 1.00e-08 (4.00) | 1.19e-07 (3.97) | 2.45e-08 (4.00) | 2.49e-07 (3.96) | 6.11e-11 (5.00) | 6.16e-10 (4.96) |
-| 3, δ | 0.025 | 1.25e-08 (4.01) | 1.51e-07 (3.99) | 3.10e-08 (4.00) | 3.25e-07 (3.96) | 7.56e-11 (4.99) | 8.12e-10 (4.95) |
-| 4 | 0.025 | 1.20e-10 (5.00) | 1.70e-09 (4.97) | 3.10e-10 (5.00) | 3.89e-09 (4.97) | 6.29e-13 (6.00) | 7.31e-12 (5.95) |
-| 4, δ | 0.025 | 1.92e-10 (5.00) | 2.78e-09 (4.98) | 4.92e-10 (5.00) | 6.34e-09 (4.94) | 1.00e-12 (5.99) | 1.13e-11 (5.94) |
-
-(Rate on the finest pair, 16 → 32 cells; the test prints all four meshes.)
-Every pair from 4 cells on is at `k + 1 ± 0.15` in L2 for both. The coarsest
-pair is pre-asymptotic in the maximum **for `ψ` as much as for `δψ`**: 3.81
-and 3.56 at `k = 3`, 4.66 and 4.62 at `k = 4`. So L∞ is asserted from the
-second pair on, at `k + 1 − 0.2` (`k + 2 − 0.2` for `ψ*`).
-
-**Does it reach 1e-6 in L∞, and where.** These are maximum errors relative to
-`max|∂ψ/∂n|` = 0.154. The 64- and 128-cell rows come from the measurement-only
-case `whereTheTangentReachesOneInAMillion`, run once:
-
-| `k` | 4 cells | 8 | 16 | 32 | 64 | 128 |
-|---|---|---|---|---|---|---|
-| 1 | 1.1e-01 | 2.7e-02 | 6.7e-03 | 1.7e-03 | 4.1e-04 | 1.0e-04 |
-| 2 | 2.0e-02 | 2.6e-03 | 3.3e-04 | 4.1e-05 | 5.1e-06 | **6.3e-07** |
-| 3 | 2.8e-03 | 2.4e-04 | 1.6e-05 | **9.8e-07** | | |
-| 4 | 4.3e-04 | 1.7e-05 | **5.7e-07** | | | |
-
-**1e-6 is reached at `k = 4` on 16 cells, `k = 3` on 32 and `k = 2` on
-about 100.** `k = 1` would need about 1,300 cells a side at its measured rate
-of 2.00. The rate holds at `k + 1` all the way down. The suite's ladder stops
-there: `k = 4` at 16 cells and the others at 32. Under a load of 30 the case
-runs in 43 s; the finer rows are measurement only.
-
-**The sanity rung.** `∂ψ/∂f₀ = −1/(nf₀)` is a constant, and the discrete
-tangent reproduces it to 1.4e-14–2.6e-13, at `k = 1, 3` and 4 and 16 cells.
-The diffusion of a constant vanishes, and `−nF_h c = F_h/f₀` pointwise at
-any `ψ_h`.
-
-**Mutations.** A 5% error in `∂F/∂ψ` reaches only the Jacobian. Newton
-still reaches the same `ψ_h`, linearly. The tangent then misses the
-two-solve difference by 1.5e-02 and plateaus at 5.7e-04 from 8 cells on
-(rate 0.00): 16 failures. A tangent solve that hands the datum's derivative
-to the Dirichlet rows rather than lifting it misses by 1.7 relative. Newton's
-step is zero on those dofs, so a right-hand side there is discarded.
-
-**Reproduce.** `cd builds/<tree>/tests && OMP_NUM_THREADS=2 MKL_NUM_THREADS=1
-./TangentConvergence` (the suite's cases). The three measurement-only cases
-are disabled in the suite and run by name with `--run_test=`:
-`whereTheTangentReachesOneInAMillion`,
-`aClampInsideTheDomainCostsTheTangentItsRate` (M-TABLEDERIV-4) and
-`theTangentsErrorConstantGrowsAsTheOperatorNearsSingularity`
-(M-TABLEDERIV-5).
-
-### M-TABLEDERIV-4
-
-**WHERE `∂F/∂ψ` JUMPS — A `p′` TABLE CLAMPED INSIDE THE DOMAIN — `ψ_h` KEEPS
-ITS RATE AND ITS TANGENT LOSES IT. AT `k = 3` THE TANGENT'S L2 ERROR IS 75×
-THE CONTROL'S ON 32 CELLS, CONVERGING AT 1.7 AND 1.25 WHERE THE CONTROL'S DOES
-AT 3.24.** `TangentConvergence`'s `aClampInsideTheDomainCostsTheTangentItsRate`
-(measurement only, run once by name).
-
-An `MHDSource` (`μ₀ = 1`), `p′ = 0.5 + 2ψ`, `gg′ = 0.1`, `ψ = 0` on the box,
-with `∂F/∂ψ = 2R² ≤ 3.9`, clear of the operator's least eigenvalue (23.1,
-[M-TABLEDERIV-5](#m-tablederiv-5)). In the clamped arm the table ends at
-`ψ_c` = half the peak, so `F` is continuous and `∂F/∂ψ` jumps from `2R²` to 0
-across `ψ = ψ_c`. The control continues the same knots past the peak. The
-derivative is along the table itself (every entry in proportion). There is
-no closed form, so this is self-convergence against 64 cells on 4000 Halton
-points. On a rectangle with `ψ = 0` the control's own rate is capped by the
-corners (CLAUDE_HDGGS.md).
-
-| `k` | arm | `ψ` L2, 16 → 32 cells | rate | `δψ` L2 | rate | `δψ` max | rate |
-|---|---|---|---|---|---|---|---|
-| 1 | control | 2.01e-05 | 2.08 | 2.00e-05 | 2.09 | 1.51e-04 | 2.05 |
-| 1 | clamped | 1.97e-05 | 2.08 | 1.95e-05 | 2.03 | 1.65e-04 | 1.87 |
-| 2 | control | 3.41e-07 | 2.91 | 3.32e-07 | 2.93 | 9.54e-06 | 2.26 |
-| 2 | clamped | 3.62e-07 | 2.85 | **2.66e-06** | **1.55** | 4.96e-05 | 1.74 |
-| 3 | control | 2.23e-08 | 3.21 | 1.95e-08 | 3.24 | 7.76e-07 | 2.85 |
-| 3 | clamped | 3.67e-08 | 2.91 | **1.45e-06** | **1.25** | 3.48e-05 | 0.80 |
-
-The control's tangent tracks its solution's rate at every `k`, and that is
-asserted. The clamped tangent's error stops falling with `k`, at about 1.5
-in L2: a coefficient jump the discrete tangent places at `ψ_h = ψ_c` and not
-at `ψ = ψ_c`, inside elements. It is invisible at `k = 1`, where `h²` is the
-larger error. **A single knot's entry is a resolution question and not a
-clamp one.** The value at knot 2 has a Hermite basis on a band of `ψ` a
-fraction of a cell wide beside the wall. In either arm its tangent converges
-at ~1 (0.3–1.5 per pair) until the cells are narrower than the band. That is
-why the case differentiates along the table.
-
-### M-TABLEDERIV-5
-
-**NEAR SINGULARITY THE TANGENT'S ERROR GROWS AS `1/σ`, `E₀ + C/δ` WITH `δ`
-THE RELATIVE DISTANCE TO THE LINEARISED OPERATOR'S LEAST EIGENVALUE. THE
-AMPLIFICATION OF THE MAXIMUM ERROR IS 25× AT `δ = 1e-4` ON 8 CELLS AND 5.7×
-ON 16, BECAUSE THE RESIDUE `C` FALLS AS ABOUT `h⁵` WHILE `E₀` FALLS AS `h³`.** `TangentConvergence`'s
-`theTangentsErrorConstantGrowsAsTheOperatorNearsSingularity` (measurement
-only, run once by name).
-
-`F = μψ + λg`, `g = −Δ*φ − μφ` for `φ = sin(a(R − R₀)) sin(b(z − z₀))`
-(zero on `Γ`), so `ψ = λφ` exactly and the exact tangent in `λ` is `φ` for
-every `μ`. The discrete one solves `(A_h − μ)δψ_h = g_h`. `μ_1,h`, the least
-eigenvalue on 8 cells at `k = 2`, is the pole of the error's projection on
-`φ`. That projection's sign flips at its zero as well as at its pole, so the
-pole is fitted from three points (on 8 cells the flip is at 23.074862588 and
-the pole at 23.074977827). `σ_min ∝ δ = 1 − μ/μ_1,h`.
-
-On 8 cells and on 16 cells, `k = 2`. The poles are at 23.074977827 and
-23.075295774. The amplification is the maximum error over its value at
-`μ = 0`:
-
-| `δ` | 8 cells: L2 | max | L2 × `δ` | amplification | 16 cells: L2 | max | L2 × `δ` | amplification |
-|---|---|---|---|---|---|---|---|---|
-| 1 | 6.96e-04 | 5.14e-03 | 6.96e-04 | 1.00 | 8.79e-05 | 6.76e-04 | 8.79e-05 | 1.00 |
-| 1e-1 | 8.04e-04 | 6.10e-03 | 8.04e-05 | 1.19 | 9.39e-05 | 7.34e-04 | 9.39e-06 | 1.09 |
-| 1e-2 | 1.03e-03 | 6.21e-03 | 1.03e-05 | 1.21 | 9.63e-05 | 7.40e-04 | 9.63e-07 | 1.09 |
-| 1e-3 | 6.37e-03 | 1.39e-02 | 6.37e-06 | 2.70 | 2.05e-04 | 7.38e-04 | 2.05e-07 | 1.09 |
-| 1e-4 | 6.32e-02 | 1.30e-01 | 6.32e-06 | 25.4 | 1.82e-03 | 3.85e-03 | 1.82e-07 | 5.69 |
-| 1e-5 | 6.32e-01 | 1.30 | 6.32e-06 | 253 | 1.82e-02 | 3.75e-02 | 1.82e-07 | 55.5 |
-| 1e-6 | Newton fails | | | | 1.82e-01 | 3.74e-01 | 1.82e-07 | 554 |
-| 1e-7 | | | | | Newton fails | | | |
-
-The error is `E₀ + C/δ`: the consistency error `E₀` far away, then the
-residue `C` of the least mode amplified by `1/σ`. **`C` falls 35× from 8
-cells to 16 (about `h⁵`) where `E₀` falls 8× (`h³`).** The eigenvalue is
-superconvergent, so the amplified share shrinks faster than the error it is
-added to. The amplification doubles at `δ ≈ 2.5e-3` on 8 cells and
-`δ ≈ 2e-4` on 16. **Against the 1e-6 target** (the maximum relative to
-`max|φ| = 1`): the amplified share in the maximum is `3.7e-7/δ` on 16 cells,
-so it alone exceeds 1e-6 inside `δ ≈ 0.4`, beneath an `E₀` of 6.8e-4 that is
-already far above the target. On a mesh that reaches 1e-6 far from the fold,
-`C/E₀` falling as `h²` would put the doubling near `δ ≈ 1e-5`. That is an
-extrapolation from two meshes, not a measurement. The equilibrium solve,
-which is as singular, fails at `δ = 1e-6` on 8 cells and `1e-7` on 16.
-
-**What follows for MaNTA.** Near a fold the derivative's error is amplified
-past its discretisation error by `1 + (C/E₀)/δ`. The onset moves toward the
-fold as the mesh refines, because the eigenvalue converges faster than the
-solution does.
+within a step of `Psi = 0` under a support; a limited or diverted support cuts
+elements, so some point always does, and the edge entries' columns jump
+there. The jump vanishes when `F` vanishes at the edge, the support's
+precondition.
 
 ### M-350
 

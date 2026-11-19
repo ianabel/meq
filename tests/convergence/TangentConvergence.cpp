@@ -26,7 +26,7 @@
  *     and d psi/d f0 = -1/( n f0 ), a constant the discrete tangent must
  *     reproduce to round-off, as the sanity rung;
  *   * where the conditions fail: a source whose dF/dpsi JUMPS -- a table
- *     ending inside the domain, M-TABLEDERIV-4 and M-360 -- by
+ *     ending inside the domain, M-360 -- by
  *     self-convergence, there being no closed form; and a linearised
  *     operator near-singular, the error's constant against 1/sigma.
  *
@@ -602,7 +602,7 @@ BOOST_AUTO_TEST_CASE( theTangentErrorByRefinementPass, * boost::unit_test::disab
 
 /*
  * WHERE dF/dpsi IS NOT LIPSCHITZ: A TABLE CLAMPED INSIDE THE DOMAIN.
- * M-TABLEDERIV-4.
+ * M-360.
  *
  * An MHDSource whose p' is a table in psi that ENDS at psi_c, half the
  * solution's peak. Held at its end value with zero slope -- the clamp
@@ -641,7 +641,7 @@ namespace
 	/*
 	 * THE CLAMP SplineProfile DOES NOT DO, for the arm that measures it: the
 	 * end value held, no slope, and the table weights of that -- what the
-	 * profile read past its end before the continuation (M-TABLEDERIV-4).
+	 * profile read past its end before the continuation (M-360).
 	 */
 	class ClampedProfile : public meq::Profile
 	{
@@ -936,7 +936,7 @@ BOOST_AUTO_TEST_CASE( aClampInsideTheDomainCostsTheTangentItsRate, * boost::unit
 			BOOST_TEST( previous[ 2 ] < 1.0e-2*std::abs( *std::max_element( refDpsi.begin(), refDpsi.end() ) ) );
 			// And where the source is smooth, at the solution's own rate,
 			// whatever caps that rate on this rectangle (the corner). The
-			// clamped arm's rate is the measurement, M-TABLEDERIV-4, and is
+			// clamped arm's rate is the measurement, M-360, and is
 			// not asserted: a jump in dF/dpsi is the problem's, not MEQ's.
 			if ( arm == Arm::Continued )
 				BOOST_TEST( lastRate[ 2 ] >= lastRate[ 0 ] - 0.2, "k = " << order << ": the control's "
