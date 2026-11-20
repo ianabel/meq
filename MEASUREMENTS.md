@@ -23226,7 +23226,7 @@ APART, RELATIVE, WITH THE BATCHED RESIDUAL AND GRADIENT TAKEN BESIDE THE LIVE
 FACE CONSTRAINT. UNDER CUDA THE ELEMENT LOOP ITSELF DOES NOT CONVERGE, SO THE
 CARD'S PARITY IS NOT MEASURED.** `FollowingTauSeam`, DEVICE-PLAN.md §8.
 
-**Setup.** Branch `mfem-replies` at `b0452cf`, MFEM `meq-integration`
+**Setup.** Branch `mfem-replies` at `3762606`, MFEM `meq-integration`
 `c9b561fdc1`. PlasmaConnectivity's confined eigenproblem: a NormalisedMHD
 source, `p'` a Hermite spline quadratic in `Ψ_N`, `ψ_ax` bordered, `k = 2` on
 an 8 × 16 triangulation of `[0.6, 1.4] × [−0.8, 0.8]`, from a bump at 0.2, `τ`
@@ -23243,8 +23243,9 @@ coefficient.
 | single, `debug` | 4 | 4 | 1.6e-07 (max 8.9e-08) | seam, residual and gradient batched, device integrand | 2.5e-03 |
 | single, `cuda` | fails | 4 | — | seam, residual and gradient batched, device integrand | — |
 
-`ψ_ax`, single `debug`: 2.151910916e-01 on the loop, 2.151910873e-01 on the
-seam. **The bound is the 5e-7 every final quantity is held to, and the binding
+`ψ_ax` in single: 2.151910800e-01 on the host's loop; under `debug`
+2.151910916e-01 on the loop and 2.151910873e-01 on the seam; under `cuda`
+2.151910970e-01 on the seam, 7.9e-08 relative from the host's loop. **The bound is the 5e-7 every final quantity is held to, and the binding
 branch moves `ψ_h` 1.6e4 times it.** The cuda loop is the defect in `TODO`,
 *A stabilisation that follows the reaction*: a bordered step finds no damping
 with a finite residual on MFEM's element loop under CUDA, where the same
