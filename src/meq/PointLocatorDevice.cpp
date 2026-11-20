@@ -26,6 +26,13 @@
  *   device for a mesh with any curved or degenerate element rather than
  *   splitting one query across two locators.
  *
+ * WHAT IT DOES DO IS ANSWER AS THE HOST LOOP ANSWERS, THE SNAP INCLUDED: the
+ * same inside tolerance (locatorInsideTolerance()), the same candidates in
+ * the same ring and bin order, ranked by the same physical miss
+ * (clampToReference(), affineMissSquared()) and capped at the same bin. A
+ * kernel that found only interior points left every point a hair outside the
+ * mesh a miss under a Device and a snap on the host.
+ *
  * THE ARITHMETIC IS NOT REPEATED HERE. locateAffine() is in the header,
  * MFEM_HOST_DEVICE, POD in and POD out, and is compiled twice -- once by g++
  * into the host loop and once by nvcc into the kernel below. That is the only
@@ -92,7 +99,9 @@ namespace meq
 		auto *d_reference   = referenceBuf.Write();
 		auto *d_distance    = distanceBuf.Write();
 
-		constexpr mfem::real_t tolerance = 1.0e-8;
+		// The host loop's numbers, from the header both read.
+		mfem::real_t const tolerance = locatorInsideTolerance();
+		mfem::real_t const reach = dR > dZ ? dR : dZ;
 		int const maxRing = binsR > binsZ ? binsR : binsZ;
 
 		/*
@@ -115,6 +124,12 @@ namespace meq
 
 			int found = -1;
 			mfem::real_t foundXi = 0.0, foundEta = 0.0;
+
+			// THE SNAP, as the host loop takes it: every element visited
+			// before an inside one is a candidate, ranked by the squared
+			// physical miss of its clamped point, the first kept on a tie.
+			int candidate = -1;
+			mfem::real_t best = 0.0, snapXi = 0.0, snapEta = 0.0;
 
 			for ( int ring = 0; ring <= maxRing && found < 0; ++ring )
 			{
@@ -143,15 +158,39 @@ namespace meq
 								foundEta = eta;
 								break;
 							}
+							clampToReference( xi, eta );
+							mfem::real_t const miss =
+								affineMissSquared( d_maps[ e ], xi, eta, r, z );
+							if ( candidate < 0 || miss < best )
+							{
+								candidate = e;
+								best = miss;
+								snapXi = xi;
+								snapEta = eta;
+							}
 						}
 					}
 			}
 
+			mfem::real_t moved = 0.0;
+			unsigned int answer = found < 0 ? 2u : 0u;
+			if ( found < 0 && candidate >= 0 )
+			{
+				moved = sqrt( best );
+				if ( moved <= reach )
+				{
+					found = candidate;
+					foundXi = snapXi;
+					foundEta = snapEta;
+					answer = 1u;
+				}
+			}
+
 			d_element[ p ] = found;
-			d_code[ p ] = found < 0 ? 2u : 0u;
-			d_reference[ 2*p ]     = foundXi;
-			d_reference[ 2*p + 1 ] = foundEta;
-			d_distance[ p ] = 0.0;
+			d_code[ p ] = answer;
+			d_reference[ 2*p ]     = found < 0 ? mfem::real_t( 0.0 ) : foundXi;
+			d_reference[ 2*p + 1 ] = found < 0 ? mfem::real_t( 0.0 ) : foundEta;
+			d_distance[ p ] = answer == 1u ? moved : mfem::real_t( 0.0 );
 		} );
 
 		/*

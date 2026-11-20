@@ -4577,6 +4577,15 @@ BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_els
 		            != std::string::npos, source.name );
 		BOOST_TEST( refusedKey( withDiscretisation( box, "CutRule = 1\n" ) ) == "discretisation.CutRule",
 		            source.name << ": a number is not a boolean" );
+
+		// The following tau beside the cut rule: refused at the box's
+		// default and by name, and read beside CutRule = false.
+		BOOST_TEST( refusedKey( withDiscretisation( box, "TauFollowsReaction = 10\n" ) )
+		            == "discretisation.TauFollowsReaction", source.name );
+		BOOST_TEST( refusalMessage( withDiscretisation( box, "TauFollowsReaction = 10\n" ) ).find( "CutRule = false" )
+		            != std::string::npos, source.name );
+		BOOST_TEST( parse( withDiscretisation( box, "CutRule = false\nTauFollowsReaction = 10\n" ) )
+		            .getDiscretisation().tauFollowsReaction == 10.0, source.name );
 	}
 	for ( char const * name : { "mirror-rotating.toml", "mirror-three-species.toml" } )
 		BOOST_TEST( meq::Configuration( ( examplesDirectory() / name ).string() ).getDiscretisation().cutRule, name );

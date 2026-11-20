@@ -15750,128 +15750,109 @@ and `tauprobe.patch`, the probe as a diff against `756fb6d`.
 
 ### M-348
 
-**THE PROTOTYPE `τ` THAT FOLLOWS THE REACTION (`[discretisation]
-TauFollowsReaction = θ`, branch `tau-follows-reaction`), ON TOP OF THE BOX
-DEFAULT `τ₀ = 3`. AT `θ = 10` IT SOLVES ALL ELEVEN GF1 RACE RUNGS FROM THE
-VACUUM, IN 7–8 NEWTON STEPS (9 ON L0 `k = 1`), WHERE THE DEFAULT SOLVES THREE.
-IT LEAVES A RESOLVED ANSWER WHERE THE DEFAULT PUTS IT: THE L2 `k = 4` REFERENCE
-MOVES BY 3.2e-09, AGAINST 2.1e-07 FOR A GLOBAL `τ₀ = 30`. ON THE THREE-SPECIES
-MIRROR IT LIFTS THE MIDPLANE GAUGE'S COARSE-MESH CEILING FROM 1e20 TO PAST
-4e20, AND IT DOES NOT LIFT THE VACUUM-MIDPLANE GAUGE'S OWN FOLD. `θ = 2` IS
-TOO SMALL; `θ = 4` MISSES ONE GF1 RUNG. IT COSTS 8–14× A PLAIN `τ` SOLVE,
-NEARLY ALL OF IT THE DIFFERENCED GAUGE COLUMNS.** `TODO`, *A stabilisation that
-follows the reaction*, posed it from [M-347](#m-347).
+**THE `τ` THAT FOLLOWS THE REACTION (`[discretisation] TauFollowsReaction =
+θ`), ON TOP OF THE BOX DEFAULT `τ₀ = 3`, ON THE FIXED RULE (`CutRule =
+false`, WHICH THE KEY NEEDS). AT `θ = 10` IT SOLVES ALL ELEVEN GF1 RACE RUNGS
+FROM THE VACUUM, IN 7–8 NEWTON STEPS (12 ON L0 `k = 1`), WHERE THE DEFAULT
+SOLVES TWO. IT LEAVES A RESOLVED ANSWER WHERE THE DEFAULT PUTS IT: THE L2
+`k = 4` REFERENCE MOVES BY 7.9e-09, AGAINST 5.0e-07 FOR A GLOBAL `τ₀ = 30`. ON
+THE THREE-SPECIES MIRROR IT LIFTS THE MIDPLANE GAUGE'S COARSE-MESH CEILING
+FROM 4e20 TO 8e20, AND IT DOES NOT LIFT THE VACUUM-MIDPLANE GAUGE'S OWN FOLD.
+`θ = 2` LIFTS NEITHER; `θ = 4` LIFTS THE MIRROR'S AND MISSES TWO GF1 RUNGS.
+THE RESCUED SOLVES CRAWL: 12–16 STEPS ON GF1 L0 `k = 1` AND ON THE MIRROR AT
+8e20, AND 15 FOR THE DEFAULT ITSELF AT 4e20.** `TODO`, *A stabilisation that
+follows the reaction*, posed it from [M-347](#m-347); its cost and its `θ`
+bracket are [M-349](#m-349).
 
-**The prototype.** `τ(x, ψ) = max(τ_b(x), θ |K|/((k + 1)|∂K|) c⁺)` at every
-face point, `τ_b = 3/max(R, 0.1 m)`, `c = (1/R) ∂F/∂ψ` at the iterate's own
-`ψ` there (`ψ_c` added, zero off the fill), `|K|/|∂K|` the side's element
-from its vertices. `EvalGrad` carries `dτ/dψ` from a central difference of
-`dFdPsi()`. The face constraint takes MFEM's live non-linear route. The
-normalisation column and the bordered midplane gauge's columns are
-differenced, because the analytic ones are the domain term's alone. Without
-the gauge's, GF1 L0 `k = 2` at `θ = 50` contracts linearly, by about 40 a
-step, from 1e-3 to 1e-13 in 11 steps; with them, 7 steps, the tail at order
-1.4–2.3. The ψ* reconstruction refuses a state-dependent `τ`, so `τ` is
-frozen there at the solved `ψ_h`, read on the side's own element: the
-converged `τ` exactly.
+**The stabilisation.** `τ(x, ψ) = max(τ_b(x), θ |K|/((k + 1)|∂K|) c⁺)` at
+every face point the face integrators visit, boundary faces included,
+`τ_b = 3/max(R, 0.1 m)`, `c = (1/R) ∂F/∂ψ` at the iterate's own `ψ` there
+(`ψ_c` added, zero off the fill), `|K|/|∂K|` the side's element from its
+vertices. `EvalGrad` carries `dτ/dψ` from a central difference of
+`dFdPsi()`. The face constraint takes MFEM's live non-linear route, and every
+border column `F` reads takes the face term directly ([M-349](#m-349)). The ψ*
+reconstruction refuses a state-dependent `τ`, so `τ` is frozen there at the
+solved `ψ_h`, read on the side's own element: the converged `τ` exactly. The
+key is refused beside the exact cut rule, the box's default, whose cut
+elements the face term has no reading of; every run here sets `CutRule =
+false`, the control columns included.
 
-**Setup.** Tables 1 and 2 are the merged code on MFEM `meq-integration`
-`880626e` (`install/double` at `fdc7aed`, double), its border columns assembled
-directly as [M-349](#m-349) built them; the cost in 4 is the prototype's,
-`install/tau-proto` on `a143457`, whose columns are differenced. **On the MFEM
-before `880626e` the plain `τ₀ = 3` and `τ₀ = 30` columns and every mirror cell
-read the same to the printed digit, and only the following `τ`'s moved**: its
-`k = 1` errors 10–17% higher, and L0 `k = 1` at `θ = 10` in 11 steps.
-`880626e` stops MFEM dropping the boundary list under the live face
-constraint, which only the following `τ` takes. GF1 as M-347, through
-`race_geq.py`'s `meq_config()` and `run_meq()`, with `TauScaling =
-"diffusion"`, `Tau = 3.0`, `TauFollowsReaction = θ`, cold, 3 threads, five
-sweeps at once on sixteen. Errors are `ψ` against PLAIN
-`τ₀ = 3`'s L2 `k = 4` reference, one reference for every column, on the race's
-65 × 65 nodes less the corners. The three-species mirror is
-`examples/mirror-three-species.toml`, level 0, `k = 2` as shipped, its
-`5e18` peak scaled by `DensityScale = s` on both tabled densities, cold,
-through `meq-run`, 2 threads.
+**Setup.** Branch `mfem-replies` at `3b7a58c` (main at `b926cea` merged),
+double, MFEM `meq-integration` `c9b561fdc1` (both installs). GF1 as M-347,
+through `race_geq.py`'s `meq_config()` and `run_meq()` with the case's
+`Tau = 30.0` replaced by `Tau = τ₀`, `CutRule = false` and, for a following
+column, `TauFollowsReaction = θ` (`TauScaling = "diffusion"` as shipped),
+cold, 3 threads, two sweeps at once. Every column on one mesh, the race's
+generated one with the box's ends fitted to the field (identical files).
+Errors are `ψ` against PLAIN `τ₀ = 3`'s L2 `k = 4` reference, one reference
+for every column, on the race's 65 × 65 nodes less the corners. The
+three-species mirror is `examples/mirror-three-species.toml`, level 0,
+`k = 2` as shipped, its `5e18` peak scaled by `DensityScale = s` on both
+tabled densities, `CutRule = false`, cold, through `meq-run`, 2 threads.
 
 **1. GF1.** Newton steps, and the max error:
 
-| rung | `τ₀ = 3` | `τ₀ = 30` | `θ = 4` | `θ = 10` |
-|---|---|---|---|---|
-| L0 `k = 1` | fails | 9, 5.96e-04 | 10, 1.21e-03 | 9, 1.34e-03 |
-| L0 `k = 2` | fails | 7, 6.43e-05 | fails | 8, 1.91e-04 |
-| L0 `k = 3` | fails | 7, 3.52e-05 | 7, 7.49e-05 | 7, 4.35e-05 |
-| L0 `k = 4` | fails | 7, 1.33e-05 | 7, 2.05e-05 | 7, 1.71e-05 |
-| L1 `k = 1` | fails | 7, 1.25e-04 | 8, 2.36e-04 | 7, 2.00e-04 |
-| L1 `k = 2` | fails | 7, 1.92e-05 | 7, 5.64e-05 | 7, 2.99e-05 |
-| L1 `k = 3` | fails | 7, 2.17e-06 | 7, 7.92e-06 | 7, 5.16e-06 |
-| L1 `k = 4` | 7, 2.03e-06 | 7, 1.53e-06 | 7, 1.84e-06 | 7, 1.70e-06 |
-| L2 `k = 1` | fails | 7, 4.07e-05 | 7, 9.48e-05 | 7, 6.52e-05 |
-| L2 `k = 2` | 7, 7.52e-06 | 7, 1.63e-06 | 7, 7.20e-06 | 7, 6.64e-06 |
-| L2 `k = 3` | 7, 4.19e-07 | 7, 3.76e-07 | 7, 4.13e-07 | 7, 4.10e-07 |
+| rung | `τ₀ = 3` | `τ₀ = 30` | `θ = 2` | `θ = 4` | `θ = 10` |
+|---|---|---|---|---|---|
+| L0 `k = 1` | fails | 9, 1.22e-03 | 16, 2.99e-03 | fails | 12, 2.65e-03 |
+| L0 `k = 2` | fails | 8, 3.54e-04 | fails | fails | 8, 2.49e-04 |
+| L0 `k = 3` | fails | 7, 8.28e-05 | 11, 6.25e-04 | 8, 1.54e-04 | 7, 1.03e-04 |
+| L0 `k = 4` | fails | 7, 2.24e-05 | 7, 4.99e-05 | 7, 2.78e-05 | 7, 1.84e-05 |
+| L1 `k = 1` | fails | 11, 2.14e-04 | 12, 5.60e-04 | 9, 3.56e-04 | 8, 2.42e-04 |
+| L1 `k = 2` | fails | 7, 6.22e-05 | fails | 7, 5.41e-05 | 7, 5.82e-05 |
+| L1 `k = 3` | 11, 6.12e-04 | 7, 1.05e-05 | 7, 1.59e-05 | 7, 1.23e-05 | 7, 1.11e-05 |
+| L1 `k = 4` | fails | 7, 2.59e-06 | 7, 3.08e-06 | 7, 2.98e-06 | 7, 2.70e-06 |
+| L2 `k = 1` | fails | 7, 2.11e-05 | 7, 9.26e-05 | 7, 6.65e-05 | 7, 4.61e-05 |
+| L2 `k = 2` | fails | 7, 3.83e-06 | 7, 3.78e-06 | 7, 1.95e-06 | 7, 1.94e-06 |
+| L2 `k = 3` | 7, 8.20e-07 | 7, 3.06e-07 | 7, 8.20e-07 | 7, 8.04e-07 | 7, 7.69e-07 |
 
-Each following-`τ` reference against plain `τ₀ = 3`'s: 2.47e-10 at `θ = 4`,
-3.15e-09 at `θ = 10`; `τ₀ = 30`'s is 2.05e-07. At `θ = 2`, L0 `k = 2` fails as
-at the default.
+Each following-`τ` reference against plain `τ₀ = 3`'s: 1.4e-15 at `θ = 2`,
+1.71e-09 at `θ = 4`, 7.88e-09 at `θ = 10`; `τ₀ = 30`'s is 5.03e-07.
 
-* **Where the default already solves, the following `τ` keeps the default's
-  answer** — L1 `k = 4`, L2 `k = 2` and `k = 3` within 16% of `τ₀ = 3`'s error —
-  and on the reference to 3e-9: `τ` rises only in the elements that need it.
-* **Where it rescues a rung, its answer is up to 3× less accurate than a global
-  `τ₀ = 30`'s** (L0 `k = 2` 1.9e-4 against 6.4e-5; L1 `k = 3` 5.2e-6 against
-  2.2e-6). GF1's `ψ_h` improves with `τ` everywhere (M-345), and a `τ` raised
-  only where it must be buys less of that. L2 `k = 2` shows it on a rung both
-  solve: 6.6e-6 against 1.6e-6.
+* **The default solves two rungs, and one of them is not the resolved
+  answer**: L1 `k = 3` converges in 11 steps to an error of 6.1e-4, 58× the
+  following `τ`'s on the same rung — a different discrete solution, not
+  measured further.
+* **Where the following `τ` solves, it keeps the default's answer to the
+  reference's resolution** — L2 `k = 3` within 7% of `τ₀ = 3`'s error, and
+  the references 8e-9 apart: `τ` rises only in the elements that need it.
+  `τ₀ = 30` moves the reference by 5e-7.
+* **On the coarse rungs a global `τ₀ = 30` and `θ = 10` are within a factor
+  of 2 either way** (L0 `k = 2` 3.5e-4 against 2.5e-4; L2 `k = 1` 2.1e-5
+  against 4.6e-5).
 
-**2. The three-species mirror.** Newton steps, or ✗:
+**2. The three-species mirror.** Newton steps, or ✗ (exit 2):
 
-| gauge, `s` | 4 | 8 | 10 | 20 | 40 | 80 |
-|---|---|---|---|---|---|---|
-| midplane, default | 3 | 4 | 4 | 4 | ✗ | ✗ |
-| midplane, `θ = 2` | 3 | 4 | 4 | 4 | ✗ | ✗ |
-| midplane, `θ = 4` | | | | | 6 | ✗ |
-| midplane, `θ = 10` | | | | | 5 | 8 |
-| midplane, `τ₀ = 30` | | | | | 5 | 7 |
-| vacuum-midplane, default | 3 | ✗ | ✗ | ✗ | ✗ | ✗ |
-| vacuum-midplane, `θ = 2` | 3 | ✗ | ✗ | ✗ | ✗ | ✗ |
-| vacuum-midplane, `θ = 10` | | 5 | ✗ | ✗ | | |
-| vacuum-midplane, `τ₀ = 30` | | 5 | ✗ | | | |
+| gauge, `s` | 4 | 8 | 10 | 20 | 40 | 80 | 160 | 320 |
+|---|---|---|---|---|---|---|---|---|
+| midplane, default | 3 | 3 | 4 | 4 | 5 | 15 | ✗ | |
+| midplane, `θ = 2` | 3 | 3 | 4 | 4 | 5 | 7 | ✗ | |
+| midplane, `θ = 4` | | | | | 5 | 7 | 13 | |
+| midplane, `θ = 10` | | | | | 5 | 7 | 13 | ✗ |
+| midplane, `τ₀ = 30` | | | | | 5 | 7 | 12 | ✗ |
+| vacuum-midplane, default | 3 | 5 | ✗ | ✗ | ✗ | ✗ | | |
+| vacuum-midplane, `θ = 2` | 3 | 5 | ✗ | ✗ | ✗ | ✗ | | |
+| vacuum-midplane, `θ = 10` | | 5 | ✗ | ✗ | | | | |
+| vacuum-midplane, `τ₀ = 30` | | 5 | ✗ | | | | | |
 
 `s = 8` is 4.0e19 and `s = 10` 5.0e19, either side of the vacuum-midplane
-gauge's own fold near 4.16e19 ([M-291](#m-291), [M-294](#m-294)). **The
-following `τ` reaches 4.0e19 there from the vacuum, as `τ₀ = 30` does, and
-neither produces an answer past the fold.** In the midplane gauge every
-ceiling met is `τ`'s, and `θ = 10` and `τ₀ = 30` lift it alike.
+gauge's own fold near 4.16e19 ([M-291](#m-291), [M-294](#m-294)): **every
+column reaches 4.0e19 and none produces an answer past the fold.** In the
+midplane gauge the default's ceiling is between 4e20 and 8e20, reached in 15
+steps; `θ ≥ 4` and `τ₀ = 30` lift it alike past 8e20, at 12–13 steps, and
+neither reaches 1.6e21.
 
-**3. θ.** `θ = 2` lifts nothing on either case, `θ = 4` all but one rung and
-one density, `θ = 10` everything tried. M-347's 1.6× was a margin on the
-answer's element-largest `c`; the prototype samples `c` at face points, which
-under-read an element's interior where the plasma peaks, and the fold arrives
-before the smooth reaction meets `λ_min` (CLAUDE_HDGGS.md). `θ` between 4 and
-10 was not bracketed further.
-
-**4. What it costs.** Wall against plain `τ₀ = 30` on the same rung: 8× to 14×
-(L0 `k = 1` 21.4 s against 1.5 s, L2 `k = 3` 374 s against 34 s), at different
-thread counts and loads, so a ratio only. `--profile` on GF1 L0 `k = 2`,
-4 threads: 14.9 s against 1.1 s, 92% of it residuals, 565 against 19 — two per
-knot per Newton step for the differenced gauge columns, 2 × 33 × 8 — each
-4.4× a plain residual's for the live face path. Assembled directly, the
-columns' face term takes it to 1.55× → **[M-349](#m-349)**.
-
-**Reproduce.** `runs/tau-refresh/`: `t3/`, `t30/`, `gf1-th4/`, `gf1-th10/`
-(`runs/gf1-tau/gf1_tau_sweep.py OUT τ₀ 3 θ double`), `compare.py` for table 1,
-`mirror.sh` and `mirror2.sh` for table 2. The prototype's: `runs/gf1-tau/`
-(`f3-th4/`, `f3-th10/`, `dbg/` for the profile) and `runs/tau-proto/three/`.
+**Reproduce.** `runs/replies/`: `gf1_all.sh PREFIX OUT` (`gf1_tau_sweep.py
+OUT PREFIX τ₀ θ THREADS` per column, into `gf1-2/t3`, `t30`, `th2`, `th4`,
+`th6`, `th8`, `th10`) and `mirror_sweep.py` (into `mirror-2/`), against the
+branch's binary at `prefix-d2/`.
 
 ### M-349
 
-**THE FOLLOWING `τ`'S BORDER COLUMNS TAKE THE FACE TERM DIRECTLY, AND THE
-COST FALLS FROM 18× TO 1.55× A PLAIN `τ₀ = 30` SOLVE ON GF1 L0 `k = 2`, WITH
-EVERY NEWTON STEP AND ERROR OF [M-348](#m-348)'s `θ = 10` SWEEP REPRODUCED TO
-THE PRINTED DIGIT. `θ` IS BRACKETED: FACE-POINT SAMPLING NEEDS `6 < θ ≤ 8`,
-SET BY THE THREE-SPECIES MIRROR AT ×80 (GF1 SOLVES EVERY RUNG AT `θ = 6`).
-SAMPLING `c` AS THE ELEMENT'S INTERIOR MAXIMUM INSTEAD NEEDS `2 < θ ≤ 4` THERE,
-AND `θ = 2` ON TEN OF GF1'S ELEVEN RUNGS — BUT ITS JACOBIAN CANNOT BE MADE
-EXACT THROUGH MFEM'S STABILISATION HOOK, AND IT TAKES UP TO 30 STEPS.**
+**THE FOLLOWING `τ`'S BORDER COLUMNS TAKE THE FACE TERM DIRECTLY, AND A SOLVE
+COSTS ABOUT 1.4× A PLAIN `τ₀ = 30` SOLVE ON GF1 L0 `k = 2`. `θ` IS BRACKETED:
+`6 < θ ≤ 8`, SET BY GF1'S L0 `k = 2`; THE THREE-SPECIES MIRROR AT ×160 NEEDS
+ONLY `2 < θ ≤ 4`.**
 
 **The columns.** Every border unknown `p` that `F` reads moves `τ` through `c`,
 so its column gains the face term `HDGDiffusionIntegrator::AssembleHDGFaceVector()`
@@ -15884,118 +15865,69 @@ differenced in `ψ` at the point (`addReactionFaceColumns()`). It serves the
 bordered gauge's knots, `ψ_ax`/`ψ_inner`, `ψ_bnd` and the current scale. `ψ_c`
 is cached at the face points as it is at the element points.
 
-**The check.** At `bc22331`, `MEQ_CHECK_REACTION_COLUMNS=1` assembled the
-differenced columns beside the direct ones at every step and printed the worst
-difference over the worst differenced entry. The standing control is
-`BorderColumn::Differenced`, which differences the gauge's knots too, in
-`RotatingMirror`'s `aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic`:
-the same merits to the printed digit and answers 3.2e-16 apart, the last
-triple at order 1.9; with the gauge columns' face term removed the order reads
-1.007 and the control parts. On GF1 L0 `k = 2` at `θ = 10`, all eight steps:
+**The check.** `BorderColumn::Differenced`, which differences every border
+column, the gauge's knots included, is the standing control, in
+`RotatingMirror`'s `aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic`
+(three species at 2e20, level 0, midplane gauge, `θ = 10`; the fixture's own
+mesh): the direct and the differenced columns take the same five steps, every
+merit equal to the printed digit (1.33e+00, 1.87e-02, 2.15e-03, 3.42e-05,
+4.75e-08, 1.98e-13), and land 2.8e-16 apart. **With the gauge columns' face term removed**
+(`addReactionFaceGaugeColumns()` returning at once, at `2344141` on MFEM
+`c42697513b`), the same solve takes eight steps, its tail contracting by about
+60 a step (1.37e-04, 4.31e-06, 7.12e-08, 1.10e-09, 1.86e-11, 3.05e-13), the
+last triple at order 1.007, and the case fails both its quadratic tail and its
+control.
 
-* the gauge columns: the potential block at 1.8e-10/1.1 to 1.3e-9/2.6, and the
-  trace block zero on the first step and 4.8e-10/1.4 to 1.1e-9/1.7 after. The
-  trace block with its sign
-  flipped reads 2× its size, so the trace rows' sign is MFEM's;
-* the `ψ_bnd` column: 7.4e-8/2.5 to 7.6e-6/2.8 on seven steps; 2.7e-2/2.0 on
-  the second. The second step is NOT explained. A difference straddling a
-  kink — `max(τ_b, ·)` at a face point, or an element entering the fill — is
-  the hypothesis, unmeasured.
+**The cost.** `--profile`, GF1 L0 `k = 2`, `θ = 10` over `τ₀ = 3`, against
+plain `τ₀ = 30` on the same rung, 4 threads, three alternating takes each with
+the machine at a load of 15–18 on sixteen cores, so a ratio only; medians:
 
-**The cost.** `--profile`, GF1 L0 `k = 2`, `θ = 10` over `τ₀ = 3`, 4 threads,
-the machine otherwise idle, against plain `τ₀ = 30` on the same rung (7 steps;
-0.84 s of solve, 19 residuals at 5.7 ms):
+| | Newton | solve | residuals | per residual | border assembly |
+|---|---|---|---|---|---|
+| `τ₀ = 30` | 8 | 3.43 s | 21 | 30 ms | 0.38 s |
+| `θ = 10` | 8 | 4.77 s | 21 | 55 ms | 1.34 s |
 
-| | solve | residuals | residual | border assembly |
-|---|---|---|---|---|
-| M-348, columns differenced | 14.6 s | 565 | 13.7 s | |
-| the gauge's face term direct | 2.38 s | 53 | 1.36 s | |
-| and `ψ_bnd`, `ψ_inner`, the scale | 2.04 s | 21 | 0.50 s | 1.16 s |
-| and `ψ_c` cached at face points | 1.30 s | 21 | 0.27 s | 0.44 s |
-
-`perf` before the face cache had the filament sum (`geometricKernel`,
-Carlson's `R_D`, `filamentPsi`, `requireFinite`) at a fifth of the run.
-What is left is a residual 2.2× a plain one's, on MFEM's host face loop
-under the live face constraint, and the serial face loops of the columns.
-Across the sweep, under load, the 11 rungs run 1.3×–2.0× `τ₀ = 30`'s wall.
+What the following `τ` adds is a residual 1.8× a plain one's, on MFEM's host
+element loop under the live face constraint, and the serial face loops of the
+border columns.
 
 **`θ`, face-point sampling** (exact Jacobian). GF1, all 11 rungs, steps and the
 max error against plain `τ₀ = 3`'s L2 `k = 4`, as M-348:
 
-| rung | `τ₀ = 30` | `θ = 6` | `θ = 10` |
-|---|---|---|---|
-| L0 `k = 1` | 9, 5.96e-04 | 10, 1.24e-03 | 9, 1.34e-03 |
-| L0 `k = 2` | 7, 6.43e-05 | 8, 4.50e-04 | 8, 1.91e-04 |
-| L0 `k = 3` | 7, 3.52e-05 | 7, 5.20e-05 | 7, 4.35e-05 |
-| L0 `k = 4` | 7, 1.33e-05 | 7, 1.85e-05 | 7, 1.71e-05 |
-| L1 `k = 1` | 7, 1.25e-04 | 7, 1.98e-04 | 7, 2.00e-04 |
-| L1 `k = 2` | 7, 1.92e-05 | 7, 4.11e-05 | 7, 2.99e-05 |
-| L1 `k = 3` | 7, 2.17e-06 | 7, 6.40e-06 | 7, 5.16e-06 |
-| L1 `k = 4` | 7, 1.53e-06 | 7, 1.74e-06 | 7, 1.70e-06 |
-| L2 `k = 1` | 7, 4.07e-05 | 7, 7.91e-05 | 7, 6.52e-05 |
-| L2 `k = 2` | 7, 1.63e-06 | 7, 6.92e-06 | 7, 6.64e-06 |
-| L2 `k = 3` | 7, 3.76e-07 | 7, 4.12e-07 | 7, 4.10e-07 |
+| rung | `τ₀ = 30` | `θ = 6` | `θ = 8` | `θ = 10` |
+|---|---|---|---|---|
+| L0 `k = 1` | 9, 1.22e-03 | 16, 2.49e-03 | 10, 1.77e-03 | 12, 2.65e-03 |
+| L0 `k = 2` | 8, 3.54e-04 | fails | 9, 3.22e-04 | 8, 2.49e-04 |
+| L0 `k = 3` | 7, 8.28e-05 | 7, 1.21e-04 | 7, 1.09e-04 | 7, 1.03e-04 |
+| L0 `k = 4` | 7, 2.24e-05 | 7, 2.24e-05 | 7, 1.99e-05 | 7, 1.84e-05 |
+| L1 `k = 1` | 11, 2.14e-04 | 8, 2.89e-04 | 8, 2.57e-04 | 8, 2.42e-04 |
+| L1 `k = 2` | 7, 6.22e-05 | 7, 5.64e-05 | 7, 5.73e-05 | 7, 5.82e-05 |
+| L1 `k = 3` | 7, 1.05e-05 | 7, 1.17e-05 | 7, 1.14e-05 | 7, 1.11e-05 |
+| L1 `k = 4` | 7, 2.59e-06 | 7, 2.84e-06 | 7, 2.75e-06 | 7, 2.70e-06 |
+| L2 `k = 1` | 7, 2.11e-05 | 7, 5.44e-05 | 7, 4.89e-05 | 7, 4.61e-05 |
+| L2 `k = 2` | 7, 3.83e-06 | 7, 1.63e-06 | 7, 1.79e-06 | 7, 1.94e-06 |
+| L2 `k = 3` | 7, 3.06e-07 | 7, 7.86e-07 | 7, 7.76e-07 | 7, 7.69e-07 |
 
-Both face-point tables are on M-348's build (`fdc7aed`, MFEM `880626e`), so
-the `θ = 10` column is M-348's. At `bc22331`, on the earlier MFEM, the direct
-columns reproduced the differenced prototype's every step and error to the
-printed digit.
-References against `τ₀ = 3`'s:
-8.2e-10 at `θ = 6`, 3.2e-9 at `θ = 10`. The three-species mirror, level 0, cold,
+References against `τ₀ = 3`'s: 4.91e-9 at `θ = 6`, 6.79e-9 at `θ = 8`,
+7.88e-9 at `θ = 10`. The three-species mirror, midplane gauge, level 0, cold,
 2 threads:
 
-| gauge, `s` | 40 | 80 | 160 |
+| `s` | 40 | 80 | 160 |
 |---|---|---|---|
-| midplane, `θ = 4` (M-348) | 6 | ✗ | |
-| midplane, `θ = 6` | 6 | ✗ | |
-| midplane, `θ = 8` | | 8 | |
-| midplane, `θ = 10` | 5 | 8 | ✗ |
-| midplane, `τ₀ = 30` | 5 | 7 | ✗ |
+| `θ = 2` (M-348) | 5 | 7 | ✗ |
+| `θ = 4` (M-348) | 5 | 7 | 13 |
+| `θ = 6` | 5 | 7 | 13 |
+| `θ = 8` | | 7 | 12 |
 
-and in the vacuum-midplane gauge `θ = 6` reaches `s = 8` (4.0e19, 6 steps) and
-fails at `s = 10` (5.0e19), its own fold as before. **On GF1 a smaller `θ`
-costs accuracy**, since `τ` buys accuracy there everywhere (M-345): `θ` is set
-by the fold, and the three-species mirror puts it above 6.
+and in the vacuum-midplane gauge `θ = 6` reaches `s = 8` (4.0e19, 5 steps) and
+fails at `s = 10` (5.0e19), its own fold. **The mirror needs `θ > 2` at ×160;
+GF1 needs `θ > 6`**, at L0 `k = 2`, where `θ = 6` fails and `θ = 8` solves in
+nine steps. Above the bracket a larger `θ` changes GF1's error by under 30%
+either way.
 
-**`θ`, element sampling** (`MEQ_TAU_ELEMENT_SAMPLE=1` at `bc22331`, an
-experiment, since removed from the tree). `c` is
-the element's largest over its source quadrature points at the state of each
-residual — M-347's reading — so `τ` is non-local in the element and
-`EvalGrad()` has no slot for its derivative: the Jacobian and the face columns
-omit it, and Newton is not quadratic. GF1:
-
-| rung | `θ = 2` | `θ = 4` |
-|---|---|---|
-| L0 `k = 1` | fails | fails |
-| L0 `k = 2` | 28, 1.54e-04 | 14, 1.05e-04 |
-| L0 `k = 3` | 26, 6.67e-05 | 11, 3.66e-05 |
-| L0 `k = 4` | 16, 1.77e-05 | 11, 1.40e-05 |
-| L1 `k = 1` | 27, 3.35e-04 | 24, 2.49e-04 |
-| L1 `k = 2` | 16, 7.93e-05 | 12, 4.36e-05 |
-| L1 `k = 3` | 9, 9.84e-06 | 9, 6.04e-06 |
-| L1 `k = 4` | 8, 1.98e-06 | 8, 1.80e-06 |
-| L2 `k = 1` | 30, 1.33e-04 | 15, 9.44e-05 |
-| L2 `k = 2` | 9, 7.54e-06 | 10, 7.16e-06 |
-| L2 `k = 3` | 7, 4.21e-07 | 7, 4.17e-07 |
-
-References against `τ₀ = 3`'s: 5.4e-12 and 2.7e-10. L0 `k = 1` converges at
-`θ = 10` (22 steps) and `θ = 20` (20) — M-347's exception again, its one
-element's interior peak 7× its neighbours'. The three-species mirror:
-midplane `s = 40` at `θ = 2` (19 steps), `s = 80` fails at `θ = 2` and
-converges at `θ = 4` (16), `s = 160` fails at `θ = 4`; vacuum-midplane `s = 8`
-converges at `θ = 2` (17) and `s = 10` fails at `θ = 2` and `θ = 4`. **The
-interior sample needs a `θ` 2–3× smaller, nearer M-347's 1.6, and leaves the
-answer nearer the default's; it does not reach a fold the face sample
-misses, and it would need MFEM to carry a per-element rank-one derivative.
-Dropped on these numbers.**
-
-**Reproduce.** The face-point tables: `runs/tau-refresh/` (`gf1-th6/`,
-`gf1-th10/`, `t30/`, `mirror/`), as M-348's. The rest: `install/tau-direct` and
-`install/tau-elem`, the branch at `bc22331`. `runs/gf1-tau/`: `d3-th10/`, `d3-th6/` (`gf1_tau_sweep.py OUT 3
-3 θ <install/tau-direct>`), `e3-th2/`, `e3-th4/` (the same with
-`MEQ_TAU_ELEMENT_SAMPLE=1` and `install/tau-elem`), `compare2.py`; `direct/`
-for the profile, the check and L0 `k = 1`'s element runs;
-`runs/tau-proto/three2/`, `three3/` (`run.sh`) for the mirror.
+**Reproduce.** As M-348, with M-348's build; the profile from
+`runs/replies/prof2/{th10,t30}/` (`meq --mesh-ready --profile L0k2.toml`, the
+sweep's own configurations).
 
 ### M-350
 
@@ -23285,6 +23217,46 @@ and three examples that converge on main exit 2.
 **Reproduce.** `runs/nmt/`: `probe-nmt.cpp` and `build-probe.sh` (the boxes,
 `-DNMT_DIAG` for each step's `Θ`), `examples.py`, `halfdisc-ref/`; the
 variants' switches are `nmt-with-diag.patch`.
+
+### M-540
+
+**THE FOLLOWING `τ` ON UPSTREAM'S DEVICE SEAM REPRODUCES MFEM'S ELEMENT LOOP:
+UNDER `Device("debug")` IN SINGLE THE SAME FOUR NEWTON STEPS AND `ψ_h` 1.6e-07
+APART, RELATIVE, WITH THE BATCHED RESIDUAL AND GRADIENT TAKEN BESIDE THE LIVE
+FACE CONSTRAINT. UNDER CUDA THE ELEMENT LOOP ITSELF DOES NOT CONVERGE, SO THE
+CARD'S PARITY IS NOT MEASURED.** `FollowingTauSeam`, DEVICE-PLAN.md §8.
+
+**Setup.** Branch `mfem-replies` at `3762606`, MFEM `meq-integration`
+`c9b561fdc1`. PlasmaConnectivity's confined eigenproblem: a NormalisedMHD
+source, `p'` a Hermite spline quadratic in `Ψ_N`, `ψ_ax` bordered, `k = 2` on
+an 8 × 16 triangulation of `[0.6, 1.4] × [−0.8, 0.8]`, from a bump at 0.2, `τ`
+constant 1 and `θ = 50` over it, `AssemblyMode::Batched`. The element loop is
+`setFaceTauSeam( false )`, the one difference; the control without the
+following `τ` shows the branch binds. Relative is `|Δψ_h|₂/|ψ_h|₂` over every
+coefficient.
+
+| build, arm | loop | seam | seam against loop | routes on the seam | following against not |
+|---|---|---|---|---|---|
+| double, host | 5 | 5 | 0 | element loop (no device operator) | 2.2e-03 |
+| double, `debug` | 5 | 5 | 0 | element loop (host stubs) | 2.2e-03 |
+| single, host | 4 | 4 | 0 | element loop (no device operator) | 2.2e-03 |
+| single, `debug` | 4 | 4 | 1.6e-07 (max 8.9e-08) | seam, residual and gradient batched, device integrand | 2.5e-03 |
+| single, `cuda` | fails | 4 | — | seam, residual and gradient batched, device integrand | — |
+
+`ψ_ax` in single: 2.151910800e-01 on the host's loop; under `debug`
+2.151910916e-01 on the loop and 2.151910873e-01 on the seam; under `cuda`
+2.151910970e-01 on the seam, 7.9e-08 relative from the host's loop. **The bound is the 5e-7 every final quantity is held to, and the binding
+branch moves `ψ_h` 1.6e4 times it.** The cuda loop is the defect in `TODO`,
+*A stabilisation that follows the reaction*: a bordered step finds no damping
+with a finite residual on MFEM's element loop under CUDA, where the same
+route converges on the host and under `debug`.
+
+**What it does not cover.** The border columns' face term and the frozen
+reconstruction `τ` stay host loops on every arm, and a rotating source has no
+device integrand; the driver's refusal stands on those.
+
+**Reproduce.** `FollowingTauSeam`, `FollowingTauSeam_debug`,
+`FollowingTauSeam_cuda` in each build.
 
 ### M-541
 

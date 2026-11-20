@@ -5313,8 +5313,8 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixAreQuadraticUnderTheBorderedGauge )
  * face term of every border column. THE CONTROL IS THE DIFFERENCED COLUMNS
  * (BorderColumn::Differenced, knots included), which carry the face term with
  * no code of their own: the same answer, and the same merits step by step.
- * Without the gauge columns' face term M-348 measured a linear tail, about 40
- * a step, which fails both.
+ * Without the gauge columns' face term the tail is linear, about 60 a step at
+ * order 1.007, which fails both (M-349).
  */
 BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic )
 {
@@ -5344,7 +5344,7 @@ BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadrati
 	std::string why;
 	if ( tailIsReadable( history ) )
 		BOOST_TEST( quadraticTail( history, why ), why << "the following tau's Jacobian is not "
-			"the residual's: a border column without its face term is the measured cause (M-348)" );
+			"the residual's: a border column without its face term is the measured cause (M-349)" );
 	BOOST_TEST( stepsOf( *following ) <= 8 );
 
 	Options d = f;

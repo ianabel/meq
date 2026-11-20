@@ -384,9 +384,11 @@ are read at.
        :math:`\tau` follows the solve and Newton stays quadratic. Where the
        reaction is weak :math:`\tau` is :math:`\tau_b` exactly. It changes
        the discretisation where it binds, so the answer at a fixed mesh.
-       Refused if not positive, beside a Solov'ev source (no reaction), and
-       under ``--device``, where it would take the solve off every device
-       route. See :ref:`formulation-tau`.
+       Refused if not positive, beside a Solov'ev source (no reaction),
+       beside ``CutRule = true`` — the default beside a box support, so a
+       mirror that wants it sets ``CutRule = false`` — since its face term
+       has no reading of a cut element, and under ``--device``, where parts
+       of the solve would run as host loops. See :ref:`formulation-tau`.
    * - ``CutRule``
      - ``true`` beside a box support; ``false`` otherwise
      - Whether the plasma's edge is integrated **exactly**, on each element

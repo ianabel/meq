@@ -1975,10 +1975,11 @@ int meq::Run::Impl::configure()
 		}
 
 		// A tau THAT FOLLOWS THE REACTION is state dependent, which puts the
-		// face constraint on MFEM's live non-linear slot, and every batched and
-		// device face route declines that slot: under a Device the whole
-		// residual and gradient would run on one host core (DEVICE-PLAN.md
-		// section 8). Refused rather than run there.
+		// face constraint on MFEM's live non-linear slot. Its residual and
+		// gradient take upstream's device seam where the device integrand
+		// does; its border columns' face term, the frozen tau of the
+		// reconstruction and a rotating source's residual are host loops
+		// (DEVICE-PLAN.md section 8). Refused rather than run there.
 		// THE CUT RULE HAS NO DEVICE ROUTE (EDGE-NEWTON-PLAN.md CE-6): its cut
 		// elements are host loops. Refused, never switched off by the device:
 		// the two rules are two discretisations, and a device run that quietly
@@ -1998,8 +1999,9 @@ int meq::Run::Impl::configure()
 		{
 			std::fprintf( stderr,
 				"MEQ: [discretisation] TauFollowsReaction is not solved under\n"
-				"     --device: a state-dependent tau takes the face terms off\n"
-				"     every device route, so the solve would run on one host\n"
+				"     --device: a state-dependent tau leaves its border columns,\n"
+				"     the reconstruction and a rotating source's residual as\n"
+				"     host loops, so part of the solve would run on one host\n"
 				"     core. Run it on the host, or use a constant Tau.\n" );
 			return ConfigurationError;
 		}
