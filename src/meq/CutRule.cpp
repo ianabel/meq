@@ -945,6 +945,60 @@ namespace meq
 	}
 
 	template< typename Real >
+	void CutRule< Real >::snapLevelSet( Real *c, Real snap, CutRuleCounts &counts ) const
+	{
+		int const corners[ 3 ] = { indexOf( n, 0, 0 ), indexOf( n, n, 0 ), indexOf( n, 0, n ) };
+		// Against the child's own scale: deep in a refinement every
+		// coefficient is small against the root's, and a small closed curve
+		// there is R2's, not an edge on the level set.
+		Real local = 0;
+		for ( int k = 0; k < count; ++k )
+			local = std::max( local, std::abs( c[ k ] ) );
+		Real const edgeSnap = settings.vertexSnap*local;
+		auto edgeIndex = [ & ]( int side, int t )
+		{
+			return side == 0 ? indexOf( n, n - t, t ) : ( side == 1 ? indexOf( n, 0, n - t ) : indexOf( n, t, 0 ) );
+		};
+		std::array< bool, 3 > whole{ false, false, false };
+		for ( int side = 0; side < 3; ++side )
+		{
+			whole[ static_cast< std::size_t >( side ) ] = true;
+			for ( int t = 0; t <= n && whole[ static_cast< std::size_t >( side ) ]; ++t )
+				whole[ static_cast< std::size_t >( side ) ] = std::abs( c[ edgeIndex( side, t ) ] ) <= edgeSnap;
+		}
+		if ( whole[ 0 ] || whole[ 1 ] || whole[ 2 ] )
+		{
+			// The edge has no area: it takes the sign the rest of the child
+			// has where that is one sign, so the child is one-signed and not
+			// a sliver; outside where the rest is mixed.
+			std::vector< bool > onEdge( static_cast< std::size_t >( count ), false );
+			for ( int side = 0; side < 3; ++side )
+				if ( whole[ static_cast< std::size_t >( side ) ] )
+					for ( int t = 0; t <= n; ++t )
+						onEdge[ static_cast< std::size_t >( edgeIndex( side, t ) ) ] = true;
+			bool restPositive = true;
+			bool any = false;
+			for ( int k = 0; k < count; ++k )
+				if ( !onEdge[ static_cast< std::size_t >( k ) ] )
+				{
+					any = true;
+					restPositive = restPositive && c[ k ] > Real( 0 );
+				}
+			Real const value = any && restPositive ? Real( 2 )*std::max( snap, edgeSnap ) : -snap;
+			for ( int k = 0; k < count; ++k )
+				if ( onEdge[ static_cast< std::size_t >( k ) ] )
+					c[ k ] = value;
+			++counts.snappedEdges;
+		}
+		for ( int corner : corners )
+			if ( std::abs( c[ corner ] ) <= snap )
+			{
+				c[ corner ] = -snap;
+				++counts.snappedCorners;
+			}
+	}
+
+	template< typename Real >
 	CutClass CutRule< Real >::run( Real const *coefficients, CutQuadrature< Real > *out ) const
 	{
 		std::array< Real, maximumCoefficients > root;
@@ -985,59 +1039,9 @@ namespace meq
 		 * and is outside otherwise -- measured against the child's own
 		 * coefficients, since a small closed curve deep in a refinement is
 		 * small against the root's everywhere. An edge with any coefficient
-		 * off zero is left alone: a tangency is R3's.
+		 * off zero is left alone: a tangency is R3's. snapLevelSet().
 		 */
-		auto snapCorners = [ & ]( Real *c )
-		{
-			// Against the child's own scale: deep in a refinement every
-			// coefficient is small against the root's, and a small closed curve
-			// there is R2's, not an edge on the level set.
-			Real local = 0;
-			for ( int k = 0; k < count; ++k )
-				local = std::max( local, std::abs( c[ k ] ) );
-			Real const edgeSnap = settings.vertexSnap*local;
-			auto edgeIndex = [ & ]( int side, int t )
-			{
-				return side == 0 ? indexOf( n, n - t, t ) : ( side == 1 ? indexOf( n, 0, n - t ) : indexOf( n, t, 0 ) );
-			};
-			std::array< bool, 3 > whole{ false, false, false };
-			for ( int side = 0; side < 3; ++side )
-			{
-				whole[ static_cast< std::size_t >( side ) ] = true;
-				for ( int t = 0; t <= n && whole[ static_cast< std::size_t >( side ) ]; ++t )
-					whole[ static_cast< std::size_t >( side ) ] = std::abs( c[ edgeIndex( side, t ) ] ) <= edgeSnap;
-			}
-			if ( whole[ 0 ] || whole[ 1 ] || whole[ 2 ] )
-			{
-				// The edge has no area: it takes the sign the rest of the child
-				// has where that is one sign, so the child is one-signed and not
-				// a sliver; outside where the rest is mixed.
-				std::vector< bool > onEdge( static_cast< std::size_t >( count ), false );
-				for ( int side = 0; side < 3; ++side )
-					if ( whole[ static_cast< std::size_t >( side ) ] )
-						for ( int t = 0; t <= n; ++t )
-							onEdge[ static_cast< std::size_t >( edgeIndex( side, t ) ) ] = true;
-				bool restPositive = true;
-				bool any = false;
-				for ( int k = 0; k < count; ++k )
-					if ( !onEdge[ static_cast< std::size_t >( k ) ] )
-					{
-						any = true;
-						restPositive = restPositive && c[ k ] > Real( 0 );
-					}
-				Real const value = any && restPositive ? Real( 2 )*std::max( snap, edgeSnap ) : -snap;
-				for ( int k = 0; k < count; ++k )
-					if ( onEdge[ static_cast< std::size_t >( k ) ] )
-						c[ k ] = value;
-				++counts.snappedEdges;
-			}
-			for ( int corner : corners )
-				if ( std::abs( c[ corner ] ) <= snap )
-				{
-					c[ corner ] = -snap;
-					++counts.snappedCorners;
-				}
-		};
+		auto snapCorners = [ & ]( Real *c ) { snapLevelSet( c, snap, counts ); };
 		snapCorners( root.data() );
 
 		bool anyInside = false;
@@ -1146,6 +1150,97 @@ namespace meq
 			out->classification = classification;
 		}
 		return classification;
+	}
+
+	template< typename Real >
+	int CutRule< Real >::boundaryCrossings( Real const *coefficients ) const
+	{
+		/*
+		 * THE SIGN CHANGES ALONG EACH EDGE, from the edge's own Bernstein
+		 * coefficients after R1, as run() sees the element: Descartes' rule
+		 * in Bernstein form bounds the roots in ( 0, 1 ) by the coefficients'
+		 * sign changes with the same parity, so none is none and one is
+		 * exactly one; more is halved by de Casteljau until each piece says
+		 * none or one, or is shorter than chordFloor, where the change between
+		 * its ends decides (two crossings closer than the floor are no cut,
+		 * R1). "Positive" is > 0 throughout, so a zero is outside, as a
+		 * snapped corner is.
+		 */
+		std::array< Real, maximumCoefficients > root;
+		std::copy( coefficients, coefficients + count, root.begin() );
+		Real scale = 0;
+		for ( int k = 0; k < count; ++k )
+		{
+			if ( !std::isfinite( root[ static_cast< std::size_t >( k ) ] ) )
+				return 0;
+			scale = std::max( scale, std::abs( root[ static_cast< std::size_t >( k ) ] ) );
+		}
+		if ( !( scale > Real( 0 ) ) )
+			return 0;
+		CutRuleCounts unused;
+		snapLevelSet( root.data(), settings.vertexSnap*scale, unused );
+
+		struct Piece
+		{
+			std::array< Real, maximumDegree + 1 > c;
+			Real length;
+		};
+		auto changes = [ & ]( Real const *c )
+		{
+			int v = 0;
+			for ( int q = 1; q <= n; ++q )
+				if ( ( c[ q ] > Real( 0 ) ) != ( c[ q - 1 ] > Real( 0 ) ) )
+					++v;
+			return v;
+		};
+		int total = 0;
+		int const from[ 3 ] = { 0, 1, 2 };
+		int const to[ 3 ] = { 1, 2, 0 };
+		std::vector< Piece > stack;
+		for ( int side = 0; side < 3; ++side )
+		{
+			Piece whole;
+			whole.length = Real( 1 );
+			edgeOf( root.data(), n, from[ side ], to[ side ], whole.c.data() );
+			stack.assign( 1, whole );
+			while ( !stack.empty() )
+			{
+				Piece const piece = stack.back();
+				stack.pop_back();
+				int const v = changes( piece.c.data() );
+				if ( v <= 1 )
+				{
+					total += v;
+					continue;
+				}
+				if ( piece.length < settings.chordFloor )
+				{
+					total += ( piece.c[ 0 ] > Real( 0 ) ) != ( piece.c[ static_cast< std::size_t >( n ) ] > Real( 0 ) )
+					         ? 1 : 0;
+					continue;
+				}
+				// de Casteljau at one half: the left half's coefficients are
+				// the triangle's left side, the right half's its right side.
+				Piece left;
+				Piece right;
+				left.length = right.length = Real( 0.5 )*piece.length;
+				std::array< Real, maximumDegree + 1 > work = piece.c;
+				left.c[ 0 ] = work[ 0 ];
+				right.c[ static_cast< std::size_t >( n ) ] = work[ static_cast< std::size_t >( n ) ];
+				for ( int level = 1; level <= n; ++level )
+				{
+					for ( int q = 0; q + level <= n; ++q )
+						work[ static_cast< std::size_t >( q ) ]
+							= Real( 0.5 )*( work[ static_cast< std::size_t >( q ) ]
+							                + work[ static_cast< std::size_t >( q + 1 ) ] );
+					left.c[ static_cast< std::size_t >( level ) ] = work[ 0 ];
+					right.c[ static_cast< std::size_t >( n - level ) ] = work[ static_cast< std::size_t >( n - level ) ];
+				}
+				stack.push_back( left );
+				stack.push_back( right );
+			}
+		}
+		return total;
 	}
 
 	template< typename Real >

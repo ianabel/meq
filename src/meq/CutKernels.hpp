@@ -954,6 +954,99 @@ namespace meq
 		return static_cast< int >( anyInside ? CutClass::Inside : CutClass::Outside );
 	}
 
+	/// The pieces cutBoundaryCrossings() may hold at once: a halving to
+	/// CutRuleOptions::chordFloor is 33 levels deep at double's derived floor
+	/// (sqrt( eps )/100) and 19 at single's, and a depth-first walk holds one
+	/// more piece than its depth.
+	int constexpr cutCrossingStack = 64;
+
+	/**
+	 * CutRule::boundaryCrossings(), operation for operation: the sign changes
+	 * along each edge after R1's snap, Descartes' rule in Bernstein form on
+	 * each piece and de Casteljau's halving where it says more than one, to a
+	 * piece shorter than chordFloor, where the change between its ends
+	 * decides. -1 where the walk outgrows cutCrossingStack, which the caller
+	 * counts on the host.
+	 */
+	template< typename Real >
+	MFEM_HOST_DEVICE inline int cutBoundaryCrossings( CutTables< Real > const &t, Real const *coefficients )
+	{
+		using namespace cutkernel;
+		int const n = t.degree;
+		int const count = t.count;
+		if ( n > cutMaximumDegree )
+			return -1;
+		Real root[ cutMaximumCoefficients ];
+		Real scale = 0;
+		for ( int k = 0; k < count; ++k )
+		{
+			root[ k ] = coefficients[ k ];
+			if ( !finite( root[ k ] ) )
+				return 0;
+			scale = larger( scale, absolute( root[ k ] ) );
+		}
+		if ( !( scale > Real( 0 ) ) )
+			return 0;
+		CutElementRecord unused{};
+		snapCorners( t, root, t.vertexSnap*scale, unused );
+
+		struct Piece
+		{
+			Real c[ cutMaximumDegree + 1 ];
+			Real length;
+		};
+		Piece stack[ cutCrossingStack ];
+		int total = 0;
+		int const from[ 3 ] = { 0, 1, 2 };
+		int const to[ 3 ] = { 1, 2, 0 };
+		for ( int side = 0; side < 3; ++side )
+		{
+			int top = 0;
+			stack[ 0 ].length = Real( 1 );
+			edgeOf( root, n, from[ side ], to[ side ], stack[ 0 ].c );
+			top = 1;
+			while ( top > 0 )
+			{
+				Piece const piece = stack[ --top ];
+				int v = 0;
+				for ( int q = 1; q <= n; ++q )
+					if ( ( piece.c[ q ] > Real( 0 ) ) != ( piece.c[ q - 1 ] > Real( 0 ) ) )
+						++v;
+				if ( v <= 1 )
+				{
+					total += v;
+					continue;
+				}
+				if ( piece.length < t.chordFloor )
+				{
+					total += ( piece.c[ 0 ] > Real( 0 ) ) != ( piece.c[ n ] > Real( 0 ) ) ? 1 : 0;
+					continue;
+				}
+				if ( top + 2 > cutCrossingStack )
+					return -1;
+				// de Casteljau at one half, left then right, as the host
+				// pushes them.
+				Piece &left = stack[ top ];
+				Piece &right = stack[ top + 1 ];
+				left.length = right.length = Real( 0.5 )*piece.length;
+				Real work[ cutMaximumDegree + 1 ];
+				for ( int q = 0; q <= n; ++q )
+					work[ q ] = piece.c[ q ];
+				left.c[ 0 ] = work[ 0 ];
+				right.c[ n ] = work[ n ];
+				for ( int level = 1; level <= n; ++level )
+				{
+					for ( int q = 0; q + level <= n; ++q )
+						work[ q ] = Real( 0.5 )*( work[ q ] + work[ q + 1 ] );
+					left.c[ level ] = work[ 0 ];
+					right.c[ n - level ] = work[ n - level ];
+				}
+				top += 2;
+			}
+		}
+		return total;
+	}
+
 	/// Which of a leaf's rules point @a index is in, and where in it.
 	enum class CutRuleSide : int
 	{

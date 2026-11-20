@@ -1147,6 +1147,71 @@ namespace
 		return certify( el, elfun, nullptr, element, doublyCut );
 	}
 
+	int SourceIntegrator::labelCrossings( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+	                                      int element ) const
+	{
+		if ( !cutRuleApplies() || patchEntry( element ) != nullptr )
+			return 0;
+		CutTable const *table = nullptr;
+		for ( CutTable const &candidate : cutTables )
+			if ( candidate.element == &el )
+				table = &candidate;
+		CutTable local;
+		if ( table == nullptr )
+		{
+			local.element = &el;
+			local.degree = el.GetOrder();
+			local.rule = std::make_shared< CutRule< mfem::real_t > const >(
+				local.degree, cutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, local.degree, extraOrder ) );
+			local.latticeShape = latticeShapesOf( el, *local.rule );
+			table = &local;
+		}
+		bool const box = boxSupport();
+		if ( box )
+		{
+			signed char const membership
+				= element >= 0 && static_cast< std::size_t >( element ) < axialMembership.size()
+				  ? axialMembership[ static_cast< std::size_t >( element ) ] : 1;
+			if ( membership < 0 || ( element >= 0 && !elementCarriesPlasma( element ) ) )
+				return 0;
+		}
+		thread_local mfem::Vector shifted;
+		mfem::Vector const &field = levelSetField( element, elfun, shifted );
+		double const boundary = normalised->supportBoundary();
+		double const inner = normalised->supportAxis();
+		double const sign = inner - boundary > 0.0 ? 1.0 : -1.0;
+		int const dof = el.GetDof();
+		int const count = table->rule->coefficientCount();
+		std::array< mfem::real_t, 128 > outerValues{};
+		std::array< mfem::real_t, 128 > innerValues{};
+		std::array< mfem::real_t, 128 > outerCoefficients{};
+		std::array< mfem::real_t, 128 > innerCoefficients{};
+		mfem::real_t const *const u = field.GetData();
+		for ( int q = 0; q < count; ++q )
+		{
+			mfem::real_t psi = 0;
+			for ( int i = 0; i < dof; ++i )
+				psi += table->latticeShape[ static_cast< std::size_t >( q*dof + i ) ]*u[ i ];
+			outerValues[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( sign*( psi - boundary ) );
+			innerValues[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( sign*( inner - psi ) );
+		}
+		CutRule< mfem::real_t > const &rule = *table->rule;
+		rule.bernsteinFromLattice( outerValues.data(), outerCoefficients.data() );
+		CutClass const outer = rule.classify( outerCoefficients.data() );
+		if ( !box )
+			return outer == CutClass::Cut ? rule.boundaryCrossings( outerCoefficients.data() ) : 0;
+		rule.bernsteinFromLattice( innerValues.data(), innerCoefficients.data() );
+		CutClass const innerClass = rule.classify( innerCoefficients.data() );
+		if ( outer == CutClass::Outside || innerClass == CutClass::Outside )
+			return 0;
+		int crossings = 0;
+		if ( outer == CutClass::Cut )
+			crossings = std::max( crossings, rule.boundaryCrossings( outerCoefficients.data() ) );
+		if ( innerClass == CutClass::Cut )
+			crossings = std::max( crossings, rule.boundaryCrossings( innerCoefficients.data() ) );
+		return crossings;
+	}
+
 	void SourceIntegrator::setXPointSplit( XPointSplit const *split )
 	{
 		xPointSplit = split;
@@ -4991,6 +5056,75 @@ namespace
 		}
 	}
 
+	namespace
+	{
+		/// The elements whose cutting label crosses their boundary four times or
+		/// more at @a state, ascending.
+		std::vector< int > multiArcOf( SourceIntegrator const &integrator, mfem::FiniteElementSpace const &space,
+		                               mfem::Vector const &state, int potentialStart )
+		{
+			std::vector< int > out;
+			if ( !integrator.cutRuleApplies() )
+				return out;
+			int const elements = space.GetNE();
+			std::vector< char > flags( static_cast< std::size_t >( elements ), 0 );
+			std::exception_ptr failure;
+			MEQ_OMP_ELEMENT_LOOP
+			for ( int e = 0; e < elements; ++e )
+			{
+				try
+				{
+					mfem::Array< int > dofs;
+					space.GetElementVDofs( e, dofs );
+					mfem::Vector elfun( dofs.Size() );
+					for ( int i = 0; i < dofs.Size(); ++i )
+						elfun( i ) = state( potentialStart + dofs[ i ] );
+					flags[ static_cast< std::size_t >( e ) ]
+						= integrator.labelCrossings( *space.GetFE( e ), elfun, e ) > 2 ? 1 : 0;
+				}
+				catch ( ... )
+				{
+					MEQ_OMP( critical( meqMultiArcLoop ) )
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+			for ( int e = 0; e < elements; ++e )
+				if ( flags[ static_cast< std::size_t >( e ) ] )
+					out.push_back( e );
+			return out;
+		}
+	}
+
+	std::vector< int > GradShafranovSolver::multiArcElements( mfem::Vector const &state ) const
+	{
+		if ( sourceIntegrator == nullptr || potentialFes == nullptr )
+			return {};
+		/*
+		 * UNDER A DEVICE, K1 COUNTS THE CROSSINGS beside its classification
+		 * (DeviceCutRoute::multiArc()), labelCrossings()'s to the element, and
+		 * only the indices cross; beside a box on the fill's flags, which
+		 * labelCrossings() reads there.
+		 */
+		if ( sourceIntegrator->cutRuleApplies() && cutRouteReady() )
+		{
+			CutLabels labels{};
+			mfem::Array< int > const *membership = nullptr;
+			std::vector< int > patch;
+			std::vector< int > out;
+			if ( cutLabels( labels, membership, patch )
+			     && cutRoute.multiArc( state, blockOffsets[ 1 ], labels.box ? &npcConstants.flags : nullptr,
+			                           membership, patch, labels, out ) )
+				return out;
+		}
+		countedHostRead( state, __LINE__ );
+		return multiArcOf( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] );
+	}
+
 	std::vector< int > GradShafranovSolver::doublyCutElements( mfem::Vector const &state ) const
 	{
 		if ( sourceIntegrator == nullptr || potentialFes == nullptr )
@@ -5013,6 +5147,16 @@ namespace
 		}
 		countedHostRead( state, __LINE__ );
 		return doublyCutOf( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] );
+	}
+
+	int GradShafranovSolver::multiArcEvaluations() const
+	{
+		return multiArcEvaluationCount;
+	}
+
+	std::vector< int > const &GradShafranovSolver::multiArcSeen() const
+	{
+		return multiArcSeenValue;
 	}
 
 	int GradShafranovSolver::doublyCutEvaluations() const
@@ -17654,6 +17798,8 @@ namespace
 		// section 1.9), counted afresh.
 		doublyCutEvaluationCount = 0;
 		doublyCutSeenValue.clear();
+		multiArcEvaluationCount = 0;
+		multiArcSeenValue.clear();
 		/*
 		 * TWO OF THE SEVEN ARE REACHABLE HERE, AND THE OTHER FIVE CANNOT BE.
 		 *
@@ -19227,6 +19373,15 @@ namespace
 						+ " element(s) are cut by both of the box's labels (" + named
 						+ ( doubly.size() > 8 ? ", ..." : "" ) + "), which the cut rule does not integrate; "
 						"refine them (EDGE-NEWTON-PLAN.md section 1.9)", doubly );
+				}
+				std::vector< int > const multiArc = multiArcElements( state );
+				if ( !multiArc.empty() )
+				{
+					++multiArcEvaluationCount;
+					std::vector< int > merged;
+					std::set_union( multiArcSeenValue.begin(), multiArcSeenValue.end(), multiArc.begin(),
+					                multiArc.end(), std::back_inserter( merged ) );
+					multiArcSeenValue = std::move( merged );
 				}
 			}
 			{
@@ -25130,6 +25285,32 @@ namespace
 
 		longestCrawlValue = longestCrawl;
 		newtonStoppedAtRoundOffValue = converged && stoppedAtRoundOff;
+		/*
+		 * AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC WHERE THE LOOP
+		 * STOPPED WITHOUT CONVERGING is refused, at the labels just restored
+		 * (EDGE-NEWTON-PLAN.md section 1.9): there the damped loop crawls, the
+		 * element's own equations near a fold, and refined, the solve converges
+		 * quadratically. One met on the way is not, and neither is one at a
+		 * root the loop converged to: the diverted machine's beside its saddle
+		 * converges in six steps (MEASUREMENTS.md M-550).
+		 */
+		if ( !converged && cutPlasmaEdgeChoice.enabled && cutPlasmaEdgeChoice.multiArcStops
+		     && sourceIntegrator != nullptr )
+		{
+			std::vector< int > const multiArc = multiArcElements( unknown );
+			if ( !multiArc.empty() )
+			{
+				std::string named;
+				for ( std::size_t i = 0; i < multiArc.size() && i < 8; ++i )
+					named += ( i ? ", " : "" ) + std::to_string( multiArc[ i ] );
+				throw MultiArcElementsError(
+					"meq::GradShafranovSolver::solve: " + std::to_string( multiArc.size() )
+					+ " element(s) are cut by one label into more than one arc (" + named
+					+ ( multiArc.size() > 8 ? ", ..." : "" ) + ") where the Newton stopped without "
+					"converging, which is where it crawls; refine them (EDGE-NEWTON-PLAN.md section 1.9)",
+					multiArc );
+			}
+		}
 		if ( stalled )
 			throw std::runtime_error( "meq::GradShafranovSolver::solve: the bordered Newton has stopped moving: "
 			                          + std::to_string( crawlSteps ) + " steps in a row took less than 1/64 of the "

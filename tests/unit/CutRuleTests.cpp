@@ -859,6 +859,46 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theDepthCapStopsATangencyAtACostLinearInTheCap, R
 	BOOST_TEST( perLevelHigh <= 1.5*perLevelLow + 1.0 );
 }
 
+/// THE BOUNDARY CROSSINGS ARE COUNTED EXACTLY, from the Bernstein form
+/// (EDGE-NEWTON-PLAN.md section 1.9): a straight cut crosses twice; a circle
+/// about ( 0.25, 0.25 ) of radius 0.3, which misses vertex 0 and the
+/// hypotenuse, crosses each leg twice -- two arcs, one round the far side and
+/// one sliver at vertex 0 -- at every degree that represents it; a closed
+/// curve inside crosses nowhere; a vertex on the level set is outside (R1);
+/// a level set along an edge is no crossing. The count is what
+/// GradShafranovSolver::multiArcElements() names an element by.
+BOOST_AUTO_TEST_CASE_TEMPLATE( theBoundaryCrossingsAreCountedExactly, Real, Scalars )
+{
+	for ( int degree : { 1, 2, 3, 4 } )
+	{
+		CutRule< Real > const rule( degree );
+		auto count = [ & ]( std::function< double( double, double ) > const &f )
+		{
+			std::vector< Real > const c = coefficientsOf< Real >( rule, f );
+			return rule.boundaryCrossings( c.data() );
+		};
+		BOOST_TEST( count( []( double x, double y ) { return 0.4 - x - 0.5*y; } ) == 2, "degree " << degree );
+		BOOST_TEST( count( []( double x, double y ) { return x + y + 2.0; } ) == 0, "degree " << degree );
+		BOOST_TEST( count( []( double x, double y ) { return y - 0.5*x; } ) == 2, "degree " << degree );
+		BOOST_TEST( count( []( double, double y ) { return y*( 2.0 - y ); } ) == 0, "degree " << degree );
+		if ( degree < 2 )
+			continue;
+		auto circle = []( double cx, double cy, double r, double sign )
+		{
+			return [ = ]( double x, double y ) { return sign*( r*r - ( x - cx )*( x - cx ) - ( y - cy )*( y - cy ) ); };
+		};
+		BOOST_TEST( count( circle( 0.25, 0.25, 0.3, 1.0 ) ) == 4, "degree " << degree );
+		BOOST_TEST( count( circle( 0.25, 0.25, 0.3, -1.0 ) ) == 4, "degree " << degree );
+		BOOST_TEST( count( circle( 0.3, 0.3, 0.1, 1.0 ) ) == 0, "degree " << degree );
+		// Four crossings of one leg, which Descartes' rule alone cannot
+		// separate: a quartic whose middle pair is 0.1 apart.
+		if ( degree >= 4 )
+			BOOST_TEST( count( []( double x, double y )
+			                   { return y - 4.0e-4 + ( x - 0.15 )*( x - 0.35 )*( x - 0.55 )*( x - 0.75 ); } ) == 4,
+			            "degree " << degree );
+	}
+}
+
 /// R1 ON A WHOLE EDGE: a level set vanishing along an element's edge -- psi_h
 /// = psi_b on a Dirichlet edge, from a projected start -- has that edge's
 /// coefficients zero in every child touching it. The edge has no area, so it

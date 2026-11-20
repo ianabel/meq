@@ -566,6 +566,61 @@ BOOST_AUTO_TEST_CASE( theKernelsCertifyBothOfABoxsLabels, *meq::tests::requiresD
 	BOOST_TEST( throatOutside > 0 );
 }
 
+/// K1 COUNTS THE CROSSINGS AS THE HOST DOES: the elements whose cutting
+/// label crosses their boundary more than twice (DeviceCutRoute::multiArc())
+/// against SourceIntegrator::labelCrossings() above 2 on every element, on a
+/// saddle whose zero set is two crossing lines -- the element holding the
+/// crossing is cut into two arcs -- one-sided, and boxed between psi_bnd = 0
+/// and psi_inner = 0.05 with the throat at the plane |z| = 0.25, at k = 2, 3.
+BOOST_AUTO_TEST_CASE( theKernelsCountTheCrossingsAsTheHostDoes, *meq::tests::requiresDeviceKernels() )
+{
+	if ( !deviceConfigured( "theKernelsCountTheCrossingsAsTheHostDoes" ) )
+		return;
+	int found = 0;
+	for ( bool const box : { false, true } )
+		for ( int k = 2; k <= 3; ++k )
+		{
+			BumpCase c( k );
+			mfem::FunctionCoefficient saddle( []( mfem::Vector const &x )
+			{
+				return 4.0*( x( 0 ) - 1.03 )*( x( 1 ) - 0.02 ) + 0.3*( x( 0 ) - 1.03 )*( x( 0 ) - 1.03 );
+			} );
+			c.psi.ProjectCoefficient( saddle );
+			meq::NormalisedMHDSource source( std::make_shared< meq::ConstantProfile const >( 0.8 ),
+			                                 std::make_shared< meq::ConstantProfile const >( 0.5 ), 1.0, 1.0 );
+			source.setNormalisation( box ? 0.05 : 1.0, 0.0 );
+			source.setPlasmaSupport( true );
+			if ( box )
+				source.setPlasmaSupportShape( meq::PlasmaSupportShape::Box, 0.25 );
+			meq::CutPlasmaEdge settings;
+			settings.enabled = true;
+			meq::SourceIntegrator integrator( source );
+			integrator.setCutPlasmaEdge( &settings );
+			integrator.buildCutTables( c.space );
+			std::shared_ptr< CutRule< mfem::real_t > const > const rule = integrator.cutRuleOf( k );
+			BOOST_TEST_REQUIRE( rule != nullptr );
+			mfem::Array< int > const membership = membershipOf( integrator );
+			meq::DeviceCutRoute route;
+			BOOST_TEST_REQUIRE( route.prepare( c.space, *rule, {},
+			                                   meq::cutDevicePointBound( std::nullopt, rule->options().gaussPoints,
+			                                                             rule->options().maximumDepth ) ) );
+			std::vector< int > device;
+			BOOST_TEST_REQUIRE( route.multiArc( c.psi, 0, box ? &c.component : nullptr, box ? &membership : nullptr,
+			                                    {}, labelsOf( source ), device ) );
+			std::vector< int > host;
+			for ( int e = 0; e < c.mesh.GetNE(); ++e )
+				if ( integrator.labelCrossings( *c.space.GetFE( e ), c.elementState( e ), e ) > 2 )
+					host.push_back( e );
+			found += static_cast< int >( host.size() );
+			std::printf( "  %s, k = %d: %zu elements cut into more than one arc on the host, %zu on the device\n",
+			             box ? "box" : "one-sided", k, host.size(), device.size() );
+			BOOST_TEST( device == host, ( box ? "box" : "one-sided" ) << ", k = " << k << ": the device lists "
+			            << device.size() << " multi-arc elements and the host " << host.size() );
+		}
+	// The fixture exercises what it claims to.
+	BOOST_TEST( found > 0 );
+}
+
 /// K4 IS THE INTEGRATOR'S HOST LOOP ON EVERY CUT ELEMENT: the residual's rows
 /// (SourceIntegrator::AssembleElementVector()), the potential block with J^Gamma
 /// (AssembleElementGrad()), and each border quantity's rows and total

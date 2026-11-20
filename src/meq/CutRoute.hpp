@@ -398,6 +398,21 @@ namespace meq
 			                mfem::Array< int > const *membership, CutLabels const &labels, std::vector< int > &out );
 
 			/**
+			 * K1 ON EVERY CANDIDATE WITH THE CROSSINGS COUNTED: the elements
+			 * whose cutting label crosses their boundary more than twice --
+			 * SourceIntegrator::labelCrossings() above 2, element for element
+			 * (cutBoundaryCrossings()) -- ascending, in @a out. @a component
+			 * null reads every element, as labelCrossings() does beside a
+			 * one-sided support; @a hostClassified's elements count none, as
+			 * the X-point's patch does there. False, nothing listed, where an
+			 * element's walk outgrows cutCrossingStack. Touches nothing
+			 * locate() built.
+			 */
+			bool multiArc( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const *component,
+			               mfem::Array< int > const *membership, std::vector< int > const &hostClassified,
+			               CutLabels const &labels, std::vector< int > &out );
+
+			/**
 			 * K1 ON EVERY ELEMENT, its certificate kept where it is computed:
 			 * how many differ from the last call's (@a changed), unless
 			 * @a fresh. @a hostClassified's elements are Cut, as the X-point's
@@ -493,7 +508,7 @@ namespace meq
 			/// and doublyCut().
 			bool classifyEvery( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const &component,
 			                    mfem::Array< int > const *membership, std::vector< int > const &hostClassified,
-			                    CutLabels const &labels );
+			                    CutLabels const &labels, bool crossings = false );
 
 			// certificateChanges()'s and doublyCut()'s own.
 			mfem::Array< int > everyElement;
@@ -506,6 +521,8 @@ namespace meq
 			mfem::Vector certificateSigns;
 			mfem::Array< int > certificateKinds;
 			mfem::Array< int > certificateDoubly;
+			mfem::Array< int > certificateMultiArc;
+			mfem::Array< int > certificateCrossingOverflow;
 
 			// Per locate().
 			mfem::Array< int > candidates;
@@ -555,7 +572,8 @@ namespace meq
 	                        mfem::Vector const *interpolant, mfem::Array< int > const &candidates, int elements,
 	                        int dofs, CutLabels const &labelsIn, mfem::Vector &coefficients,
 	                        mfem::Array< int > &classes, mfem::Array< int > &flags, mfem::Array< SourceReal > &labels,
-	                        mfem::Vector &signs, mfem::Array< int > &labelKinds, mfem::Array< int > &doubly );
+	                        mfem::Vector &signs, mfem::Array< int > &labelKinds, mfem::Array< int > &doubly,
+	                        mfem::Array< int > *multiArc = nullptr, mfem::Array< int > *crossingOverflow = nullptr );
 	/// mfem::CopyFlagged of @a indices where @a flags: the cut list.
 	bool cutSelectKernel( mfem::Array< int > const &indices, mfem::Array< int > const &flags,
 	                      mfem::Array< int > &out, mfem::Array< int > &selectedCount, int &selected );

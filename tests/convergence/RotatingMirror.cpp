@@ -3054,7 +3054,9 @@ BOOST_AUTO_TEST_SUITE( adaptive )
 
 /*
  * AN ELEMENT BOTH LABELS CUT IS REJECTED FOR REFINEMENT (EDGE-NEWTON-PLAN.md
- * section 1.9, assumption 1). The shipped mirror at PlasmaSize 0.2, where
+ * section 1.9, assumption 1), through the branch an element one label cuts
+ * into more than one arc takes too: no mirror measured ends on one (M-550),
+ * so this case carries the shared branch. The shipped mirror at PlasmaSize 0.2, where
  * the first solve meets elements both labels cut: without [adaptivity] the
  * run exits 2 naming them and saying [adaptivity] refines them; with it, the
  * loop refines the named elements, solves the cycle again from its own
@@ -3071,6 +3073,10 @@ BOOST_AUTO_TEST_CASE( theAdaptiveLoopRefinesWhatBothLabelsCut )
 	            << ":\n" << stopped.log );
 	BOOST_TEST( says( stopped.log, "cut by both of the box's labels" ), stopped.log );
 	BOOST_TEST( says( stopped.log, "[adaptivity] refines them" ), stopped.log );
+	// How to enable it, and which elements: the exit 2 every refused cut
+	// element shares (meq::RefusedCutElementsError, a multi-arc element's too).
+	BOOST_TEST( says( stopped.log, "Enabled = true under [adaptivity]" ), stopped.log );
+	BOOST_TEST( says( stopped.log, "which the cut rule refuses:" ), stopped.log );
 
 	DriverRun const refined = runVariant( "mirror-doubly-refined", coarse,
 	                                      "[adaptivity]\nEnabled = true\nMaxIterations = 1\n\n" );

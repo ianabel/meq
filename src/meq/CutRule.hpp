@@ -293,6 +293,26 @@ namespace meq
 			/// rule: what the device's construction reads (CutTables).
 			CutTables< Real > tables() const;
 
+			/**
+			 * HOW MANY TIMES THE POLYNOMIAL CHANGES SIGN ALONG THE TRIANGLE'S
+			 * BOUNDARY, exactly, from the Bernstein form: each edge's own
+			 * coefficients, after R1's snapping (a corner within the snap is
+			 * outside, an edge on the level set takes the rest's sign), by
+			 * Descartes' rule in Bernstein form -- no sign change is no
+			 * crossing, one is exactly one -- and de Casteljau's halving where
+			 * it says more, to a piece shorter than `chordFloor`, where the
+			 * sign change between the piece's ends decides, as R1 decides two
+			 * crossings closer than the floor are no cut. Positive means
+			 * strictly positive, insidePlasma()'s > 0. Always even.
+			 *
+			 * Half of it is the number of arcs of the zero set that reach the
+			 * boundary. At degree 2 that is every arc: a conic's only closed
+			 * component is an ellipse, which then has no other, so a cut
+			 * element with no crossing is one closed arc. At degree 3 and
+			 * above an oval beside an arc is not counted.
+			 */
+			int boundaryCrossings( Real const *coefficients ) const;
+
 		private:
 			struct Child
 			{
@@ -327,6 +347,8 @@ namespace meq
 			std::vector< Real > fullB;
 
 			CutClass run( Real const *coefficients, CutQuadrature< Real > *out ) const;
+			/// R1 on one child's coefficients, @a snap the root's corner snap.
+			void snapLevelSet( Real *c, Real snap, CutRuleCounts &counts ) const;
 			void childCoefficients( Real const *root, Child const &child, Real *into ) const;
 			bool construct( Real const *root, Real const *local, Child const &child,
 			                CutQuadrature< Real > &out ) const;

@@ -397,7 +397,8 @@ namespace meq
 
 	bool DeviceCutRoute::classifyEvery( mfem::Vector const &potential, int potentialStart,
 	                                    mfem::Array< int > const &component, mfem::Array< int > const *membership,
-	                                    std::vector< int > const &hostClassified, CutLabels const &cutLabels )
+	                                    std::vector< int > const &hostClassified, CutLabels const &cutLabels,
+	                                    bool crossings )
 	{
 		if ( !ready || component.Size() != elementCount
 		     || ( membership != nullptr && membership->Size() != elementCount ) )
@@ -417,11 +418,18 @@ namespace meq
 		certificateSigns.UseDevice( true );
 		certificateKinds.SetSize( elementCount );
 		certificateDoubly.SetSize( elementCount );
+		if ( crossings )
+		{
+			certificateMultiArc.SetSize( elementCount );
+			certificateCrossingOverflow.SetSize( elementCount );
+		}
 		return cutCandidatesKernel( component, membership, patch, elementCount, certificateCandidates )
 		       && cutClassifyKernel( deviceTables(), latticeShape, elementDofs, potential, potentialStart,
 		                             hasInterpolant ? &interpolantData : nullptr, certificateCandidates, elementCount,
 		                             dofs, cutLabels, certificateCoefficients, certificates, certificateFlags,
-		                             certificateLabels, certificateSigns, certificateKinds, certificateDoubly );
+		                             certificateLabels, certificateSigns, certificateKinds, certificateDoubly,
+		                             crossings ? &certificateMultiArc : nullptr,
+		                             crossings ? &certificateCrossingOverflow : nullptr );
 	}
 
 	bool DeviceCutRoute::certificateChanges( mfem::Vector const &potential, int potentialStart,
@@ -438,6 +446,30 @@ namespace meq
 			fresh = true;
 		}
 		return cutCertificatesKernel( certificates, previousCertificates, fresh, changed );
+	}
+
+	bool DeviceCutRoute::multiArc( mfem::Vector const &potential, int potentialStart,
+	                               mfem::Array< int > const *component, mfem::Array< int > const *membership,
+	                               std::vector< int > const &hostClassified, CutLabels const &cutLabels,
+	                               std::vector< int > &out )
+	{
+		out.clear();
+		if ( !classifyEvery( potential, potentialStart, component ? *component : everyElement, membership,
+		                     hostClassified, cutLabels, true ) )
+			return false;
+		mfem::Array< int > listed;
+		mfem::Array< int > listedCount;
+		int found = 0;
+		if ( !cutSelectKernel( indices, certificateCrossingOverflow, listed, listedCount, found ) || found > 0 )
+			return false;
+		if ( !cutSelectKernel( indices, certificateMultiArc, listed, listedCount, found ) )
+			return false;
+		if ( found == 0 )
+			return true;
+		countedHostRead( listed, __LINE__ );
+		int const *const host = listed.HostRead();
+		out.assign( host, host + found );
+		return true;
 	}
 
 	bool DeviceCutRoute::doublyCut( mfem::Vector const &potential, int potentialStart,

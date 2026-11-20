@@ -25,7 +25,8 @@ namespace meq
 	                        mfem::Vector const *interpolant, mfem::Array< int > const &candidates, int elements,
 	                        int dofs, CutLabels const &labelsIn, mfem::Vector &coefficients,
 	                        mfem::Array< int > &classes, mfem::Array< int > &flags, mfem::Array< SourceReal > &labels,
-	                        mfem::Vector &signs, mfem::Array< int > &labelKinds, mfem::Array< int > &doubly )
+	                        mfem::Vector &signs, mfem::Array< int > &labelKinds, mfem::Array< int > &doubly,
+	                        mfem::Array< int > *multiArc, mfem::Array< int > *crossingOverflow )
 	{
 		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || elements <= 0 )
 			return false;
@@ -42,6 +43,8 @@ namespace meq
 		auto *signOut = signs.Write();
 		auto *kindOut = labelKinds.Write();
 		auto *doublyOut = doubly.Write();
+		auto *multiOut = multiArc ? multiArc->Write() : nullptr;
+		auto *overflowOut = crossingOverflow ? crossingOverflow->Write() : nullptr;
 		int const count = t.count;
 		double const outer = labelsIn.outer;
 		double const inner = labelsIn.inner;
@@ -59,7 +62,11 @@ namespace meq
 		 * the outer label first: Outside by either label is Outside, inside
 		 * both Inside, cut by one Cut on that label's coefficients, label and
 		 * sign (-s for the inner), and cut by both DOUBLY CUT, Inside and
-		 * not listed, as certifyBox() calls it.
+		 * not listed, as certifyBox() calls it. With @a multiArc, each label's
+		 * boundary crossings where it cuts, the larger of the two, as
+		 * SourceIntegrator::labelCrossings() counts them (cutBoundaryCrossings()),
+		 * flagged above two, and a walk that outgrew its stack flagged in
+		 * @a crossingOverflow.
 		 */
 		mfem::forall( elements, [ = ] MFEM_HOST_DEVICE ( int e )
 		{
@@ -68,6 +75,20 @@ namespace meq
 			kindOut[ e ] = 0;
 			doublyOut[ e ] = 0;
 			flag[ e ] = 0;
+			if ( multiOut )
+			{
+				multiOut[ e ] = 0;
+				overflowOut[ e ] = 0;
+			}
+			// labelCrossings()'s count, flagged where it reads more than one
+			// arc; a walk past the stack is the host's, flagged apart.
+			auto crossingsOf = [ & ]( mfem::real_t const *coefficientsOf, int &most )
+			{
+				int const c = cutBoundaryCrossings( t, coefficientsOf );
+				if ( c < 0 )
+					overflowOut[ e ] = 1;
+				most = c > most ? c : most;
+			};
 			if ( candidate[ e ] != 1 )
 			{
 				cls[ e ] = -1 - candidate[ e ];
@@ -97,6 +118,12 @@ namespace meq
 			{
 				cls[ e ] = outerClass;
 				flag[ e ] = outerClass == cut ? 1 : 0;
+				if ( multiOut && outerClass == cut )
+				{
+					int most = 0;
+					crossingsOf( own, most );
+					multiOut[ e ] = most > 2 ? 1 : 0;
+				}
 				return;
 			}
 			if ( outerClass == outsideClass )
@@ -113,6 +140,15 @@ namespace meq
 			{
 				cls[ e ] = outsideClass;
 				return;
+			}
+			if ( multiOut )
+			{
+				int most = 0;
+				if ( outerClass == cut )
+					crossingsOf( own, most );
+				if ( innerClass == cut )
+					crossingsOf( innerCoefficients, most );
+				multiOut[ e ] = most > 2 ? 1 : 0;
 			}
 			if ( outerClass == insideClass && innerClass == insideClass )
 			{
@@ -526,7 +562,8 @@ namespace meq
 	bool cutClassifyKernel( CutTables< mfem::real_t > const &, mfem::Vector const &, mfem::Array< int > const &,
 	                        mfem::Vector const &, int, mfem::Vector const *, mfem::Array< int > const &, int, int,
 	                        CutLabels const &, mfem::Vector &, mfem::Array< int > &, mfem::Array< int > &,
-	                        mfem::Array< SourceReal > &, mfem::Vector &, mfem::Array< int > &, mfem::Array< int > & )
+	                        mfem::Array< SourceReal > &, mfem::Vector &, mfem::Array< int > &, mfem::Array< int > &,
+	                        mfem::Array< int > *, mfem::Array< int > * )
 	{
 		return false;
 	}
