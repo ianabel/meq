@@ -112,12 +112,33 @@ python3 tools/mesh/halfdisc.py --rho 3.4 --size 0.4 \
 ```
 
 and `theAlignedCutoffKeepsTheOrder` there measures the same ladder with the
-fragmentation dropped and nothing else changed.
+fragmentation dropped and nothing else changed. `meq --mesh-command` no
+longer emits it for a box: it fits the ends to the field instead, below.
 
 The box must lie inside the arc and clear of every conductor — a piece of it
 inside a coil would be told a coil by its centre of mass — and under
 `--symmetric` it is geometry, so it must be symmetric about `z = 0`. Each is
 refused rather than resolved.
+
+## `--throat-polygon`, a mirror box's end fitted to the field
+
+`--throat-polygon R0 Z0 R1 Z1 ...`, at most twice, one per end, makes the end
+of a mirror's box a polygon of element faces rather than the plane
+`|z| = z_edge`, so the field crosses it as nearly normally as straight faces
+allow (`EDGE-NEWTON-PLAN.md` §1.9, assumption 2). The vertices are
+`meq::throatPolygon()`'s: on the field-perpendicular line through the throat
+`( 0, ±z_edge )`, followed across the box's radial reach and straight beyond
+it, a vertex per element of the local size and more where the line turns.
+`meq --mesh-command` emits one per end when `AlignPlasma` is set beside a
+box, and then no `--align-plasma`.
+
+The first vertex must be on the axis, `R` must increase along it, and the
+last must lie on the arc, where it is snapped to the arc's radius: **the arc
+does not move**, so every node stays inside the semicircle that closes the
+exterior problem. The vacuum surfaces beyond the ends take element attribute
+40 (`BEYOND_THROAT_ATTRIBUTE`, `meq::beyondThroatAttribute`), which the run
+keeps the box's source off by element. Refused beside `--align-plasma` or
+`--symmetric`, and as a third polygon.
 
 ## `--align-coil`, a conductor as geometry only
 

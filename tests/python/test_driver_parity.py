@@ -26,7 +26,7 @@ import meq
 import netCDF4
 import pytest
 
-from harness import (EXAMPLES, compare, fresh, run_binary, run_module)
+from harness import (EXAMPLES, FIXTURES, compare, fresh, run_binary, run_module)
 
 # ---- the binary and the module, file for file ----------------------------------
 
@@ -41,7 +41,8 @@ FILE_CASES = [
 
 @pytest.mark.parametrize("name,generated", FILE_CASES, ids=[c[0] for c in FILE_CASES])
 def test_the_module_writes_what_meq_writes(name, generated):
-    toml = EXAMPLES / f"{name}.toml"
+    # The mirror at the suite's resolution (tests/data), the shipped problem.
+    toml = (FIXTURES if name.startswith("mirror-") else EXAMPLES) / f"{name}.toml"
     binary_dir = fresh(f"{name}/meq")
     module_dir = fresh(f"{name}/module")
 

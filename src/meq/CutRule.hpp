@@ -160,6 +160,13 @@ namespace meq
 		std::vector< CutVolumePoint< Real > > outside;
 		std::vector< CutSurfacePoint< Real > > surface;
 		CutRuleCounts counts;
+		/// Which of its caller's level sets the rules were built on. CutRule
+		/// neither reads nor writes it; meq::SourceIntegrator sets it, 0 for
+		/// the support's edge psi_bnd and 1 for a box's inner label psi_inner
+		/// (EDGE-NEWTON-PLAN.md section 1.9), so that the edge term and the
+		/// borders' edge parts read the jump and the sign of the label that
+		/// cuts the element.
+		int levelSet = 0;
 	};
 
 	/**
@@ -213,8 +220,7 @@ namespace meq
 		public:
 			/// @throws std::invalid_argument for a degree outside [ 1, 12 ],
 			///         an interface order outside [ 1, 16 ], a Gauss count
-			///         outside [ 1, 160 ] (the derived construction at k = 6) or
-			///         a negative depth.
+			///         below 1 or a negative depth.
 			explicit CutRule( int degree,
 			                  CutRuleOptions< Real > const &options = CutRuleOptions< Real >::defaults() );
 

@@ -427,11 +427,19 @@ namespace meq
 		// setTauFollowsReaction(), > 0, or absent for off. PROTOTYPE.
 		double tauFollowsReaction = 0.0;
 
+		// CutRule: the exact cut rule at the plasma edge (meq::CutPlasmaEdge),
+		// or the fixed rule with the pointwise gate. Resolved at parse: true
+		// beside a box support unless the key says false, and false
+		// elsewhere, where true is refused until EDGE-NEWTON-PLAN.md CE-5. A
+		// discretisation choice, not a solver knob (CLAUDE_DRIVER.md, *The two
+		// performance keys*). Refused under a Device until CE-6 (Run.cpp).
+		bool cutRule = false;
+
 		// [discretisation.cut]: the exact cut rule's parameters, meq::
 		// CutPlasmaEdge's (EDGE-NEWTON-PLAN.md section 4.5), each absent for
 		// derived. The driver hands them to GradShafranovSolver::
-		// setCutPlasmaEdge() and does not switch the cut rule on (that is
-		// CE-5), so they reach the solver's settings and no answer.
+		// setCutPlasmaEdge() beside CutRule, which says whether the rule is
+		// on: they move the answer only where it is.
 		//   InterfaceOrder     m, >= 1; derived 2k + the source rule's extra
 		//                      order, the volume degree's
 		//   VolumeDegree       the volume rules' exactness degree, >= 0;
@@ -787,6 +795,15 @@ namespace meq
 		 */
 		PlasmaSupportShapeType supportShape = PlasmaSupportShapeType::OneSided;
 		double axialEdge = 0.0;
+
+		/// `[source] ThroatWarningRatio`, beside a box only, > 0: the
+		/// threshold above which the throat's source ratio
+		/// mu0 a |j_phi|/B on its faces is warned of (EDGE-NEWTON-PLAN.md
+		/// section 1.9, the third assumption). Absent is the solver's default,
+		/// GradShafranovSolver::ThroatSourceCheck::defaultWarningRatio, 0.1:
+		/// the user's chosen modelling tolerance, not derived, to be tightened
+		/// once real mirror runs exist.
+		std::optional< double > throatWarningRatio;
 
 		/// Whether the support is a mirror's box. Every driver branch that is
 		/// different on a mirror asks this rather than comparing the enum.

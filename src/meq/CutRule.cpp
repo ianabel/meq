@@ -26,7 +26,6 @@ namespace meq
 		constexpr int maximumDegree = 12;
 		constexpr int maximumCoefficients = ( maximumDegree + 1 )*( maximumDegree + 2 )/2;
 		constexpr int maximumOrder = 16;
-		constexpr int maximumGauss = 160;
 
 		int indexOf( int d, int j, int l )
 		{
@@ -299,8 +298,12 @@ namespace meq
 			throw std::invalid_argument( "meq::CutRule: the degree must be in [ 1, 12 ]" );
 		if ( m < 1 || m > maximumOrder )
 			throw std::invalid_argument( "meq::CutRule: the interface order must be in [ 1, 16 ]" );
-		if ( p < 1 || p > maximumGauss )
-			throw std::invalid_argument( "meq::CutRule: the Gauss count must be in [ 1, 160 ]" );
+		// NO UPPER BOUND: gaussLegendre() builds any count, and the derived
+		// count, cutGaussPoints() of the volume degree and the interface
+		// order, grows with both -- past 160 already at k = 4 on Duffy's
+		// polar rule beside a mirror's box.
+		if ( p < 1 )
+			throw std::invalid_argument( "meq::CutRule: the Gauss count must be at least 1" );
 		if ( settings.maximumDepth < 0 )
 			throw std::invalid_argument( "meq::CutRule: the depth cap must not be negative" );
 
