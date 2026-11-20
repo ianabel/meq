@@ -31,6 +31,8 @@
 #include "RotatingSource.hpp"
 
 #include <algorithm>
+#include <iterator>
+#include <numbers>
 #include <array>
 #include <chrono>
 #include <ctime>
@@ -729,8 +731,32 @@ namespace
 	bool SourceIntegrator::cutRuleApplies() const
 	{
 		return cutEdge != nullptr && cutEdge->enabled && normalised != nullptr
-		       && normalised->plasmaSupport()
-		       && normalised->plasmaSupportShape() == PlasmaSupportShape::OneSided;
+		       && normalised->plasmaSupport();
+	}
+
+	bool SourceIntegrator::boxSupport() const
+	{
+		return normalised != nullptr && normalised->plasmaSupportShape() == PlasmaSupportShape::Box;
+	}
+
+	std::vector< signed char > const &SourceIntegrator::throatMembership() const
+	{
+		return axialMembership;
+	}
+
+	double SourceIntegrator::edgeSignOf( CutQuadrature< mfem::real_t > const &rule ) const
+	{
+		return rule.levelSet == 1 ? -edgeSign() : edgeSign();
+	}
+
+	double SourceIntegrator::edgeJumpOf( CutQuadrature< mfem::real_t > const &rule, double radius, double z ) const
+	{
+		return rule.levelSet == 1 ? normalised->innerEdgeJump( radius, z ) : normalised->edgeJump( radius, z );
+	}
+
+	double SourceIntegrator::labelWeightOf( CutQuadrature< mfem::real_t > const &rule ) const
+	{
+		return rule.levelSet == 1 ? cutEdge->innerLabelEdgeWeight : cutEdge->outerLabelEdgeWeight;
 	}
 
 	namespace
@@ -808,6 +834,48 @@ namespace
 				}
 			}
 		}
+	}
+
+	double throatAlignmentTolerance( CutPlasmaEdge const &settings )
+	{
+		// R5's floor (CutRuleOptions::defaults()), the precision a mesh's own
+		// coordinates are written to, unless set.
+		return settings.throatAlignmentTolerance.value_or(
+			std::max( 1.0e-12, 64.0*static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) ) );
+	}
+
+	std::vector< int > throatStraddlers( mfem::Mesh &mesh, double axialEdge, double tolerance )
+	{
+		/*
+		 * EVERY ELEMENT WITH POINTS ON BOTH SIDES OF |z| = z_edge, each side
+		 * farther than tolerance times the element's diameter from the plane:
+		 * read at a refined lattice of each element (level 4), so a curved
+		 * element's bulge is seen, and its vertices.
+		 */
+		std::vector< int > straddling;
+		if ( !std::isfinite( axialEdge ) )
+			return straddling;
+		mfem::IsoparametricTransformation map;
+		mfem::DenseMatrix points;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mesh.GetElementTransformation( e, &map );
+			mfem::RefinedGeometry const *refined
+				= mfem::GlobGeometryRefiner.Refine( mesh.GetElementBaseGeometry( e ), 4 );
+			map.Transform( refined->RefPts, points );
+			double const size = mesh.GetElementSize( e, 1 );
+			double above = -std::numeric_limits< double >::infinity();
+			double below = std::numeric_limits< double >::infinity();
+			for ( int i = 0; i < points.Width(); ++i )
+			{
+				double const offset = std::abs( points( 1, i ) ) - axialEdge;
+				above = std::max( above, offset );
+				below = std::min( below, offset );
+			}
+			if ( above > tolerance*size && below < -tolerance*size )
+				straddling.push_back( e );
+		}
+		return straddling;
 	}
 
 	CutRuleOptions< mfem::real_t > cutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder )
@@ -889,6 +957,34 @@ namespace
 			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule, polar } );
 		}
 		buildConductorInterpolant( space );
+
+		/*
+		 * A BOX'S THROAT, BY MEMBERSHIP (EDGE-NEWTON-PLAN.md section 1.9, the
+		 * user's second assumption): the box's ends are sets of faces, so an
+		 * element is inside or outside the box axially as a whole. Ends that
+		 * are the plane |z| = z_edge are read here, at the centroid, the
+		 * solver refusing a mesh with an element straddling the plane
+		 * (GradShafranovSolver::checkCutPlasmaEdge()); ends the generator
+		 * fitted to the field are read by the element mask, the elements
+		 * beyond them excluded (setAxialBoundByElement()).
+		 */
+		axialMembership.clear();
+		// Under a box whose ends are the mesh's the element mask is the
+		// membership (NormalisedSource::setAxialBoundByElement()).
+		if ( boxSupport() && !normalised->axialBoundByElement() )
+		{
+			double const edge = normalised->plasmaSupportAxialEdge();
+			mfem::Mesh *mesh = space.GetMesh();
+			axialMembership.resize( static_cast< std::size_t >( space.GetNE() ) );
+			for ( int e = 0; e < space.GetNE(); ++e )
+			{
+				mfem::IsoparametricTransformation map;
+				mesh->GetElementTransformation( e, &map );
+				mfem::Vector centre;
+				map.Transform( mfem::Geometries.GetCenter( mesh->GetElementBaseGeometry( e ) ), centre );
+				axialMembership[ static_cast< std::size_t >( e ) ] = std::abs( centre( 1 ) ) <= edge ? 1 : -1;
+			}
+		}
 	}
 
 	void SourceIntegrator::buildConductorInterpolant( mfem::FiniteElementSpace const &space )
@@ -994,11 +1090,13 @@ namespace
 	}
 
 	CutClass SourceIntegrator::classifyElement( mfem::FiniteElement const &el,
-	                                            mfem::Vector const &elfun, int element ) const
+	                                            mfem::Vector const &elfun, int element, bool *doublyCut ) const
 	{
+		if ( doublyCut )
+			*doublyCut = false;
 		if ( !cutRuleApplies() )
 			return CutClass::Inside;
-		return certify( el, elfun, nullptr, element );
+		return certify( el, elfun, nullptr, element, doublyCut );
 	}
 
 	void SourceIntegrator::setXPointSplit( XPointSplit const *split )
@@ -1008,7 +1106,7 @@ namespace
 
 	CutClass SourceIntegrator::certify( mfem::FiniteElement const &el,
 	                                    mfem::Vector const &elfun,
-	                                    CutQuadrature< mfem::real_t > *rule, int element ) const
+	                                    CutQuadrature< mfem::real_t > *rule, int element, bool *doublyCut ) const
 	{
 		/*
 		 * THE LEVEL SET IS THE ELEMENT'S OWN psi_h, s( psi_h|_K - psi_b ), in
@@ -1037,6 +1135,10 @@ namespace
 		// psi_p,h + I_r psi_c under the conductor split, psi_h otherwise.
 		thread_local mfem::Vector shifted;
 		mfem::Vector const &field = levelSetField( element, elfun, shifted );
+		if ( rule )
+			rule->levelSet = 0;
+		if ( boxSupport() )
+			return certifyBox( el, field, *table, rule, element, doublyCut );
 		double const boundary = normalised->supportBoundary();
 		double const sign = normalised->supportAxis() - boundary > 0.0 ? 1.0 : -1.0;
 		if ( XPointSplit::PatchElement const *const entry = patchEntry( element ) )
@@ -1095,6 +1197,87 @@ namespace
 			return certified;
 		}
 		return table->rule->build( coefficients.data(), *rule );
+	}
+
+	CutClass SourceIntegrator::certifyBox( mfem::FiniteElement const &el, mfem::Vector const &field,
+	                                       CutTable const &table, CutQuadrature< mfem::real_t > *rule, int element,
+	                                       bool *doublyCut ) const
+	{
+		/*
+		 * THE BOX'S PLASMA LIES BETWEEN TWO LABELS AND INSIDE THE THROAT
+		 * (EDGE-NEWTON-PLAN.md section 1.9). Each label is a level set of the
+		 * element's own psi_h, positive on the plasma's side,
+		 *
+		 *     outer   s( psi_h - psi_bnd )      Psi > 0
+		 *     inner   s( psi_inner - psi_h )    Psi <= 1
+		 *
+		 * s the span's sign, each certified in Bernstein form as the
+		 * one-sided support's edge is. The throat by membership, since its
+		 * plane is a set of faces. An element outside the throat or wholly
+		 * beyond either label is Outside; inside both, Inside; cut by one
+		 * label and inside the other, Cut, its rule built on that label and
+		 * levelSet naming it; CUT BY BOTH, not integrated: *doublyCut is set
+		 * and the class is Inside, the fixed rule's pointwise gate, which a
+		 * solve never keeps (CutPlasmaEdge::doublyCutStops).
+		 */
+		auto clear = [ & ]( CutClass certified )
+		{
+			if ( rule )
+			{
+				rule->inside.clear();
+				rule->outside.clear();
+				rule->surface.clear();
+				rule->classification = certified;
+			}
+			return certified;
+		};
+		signed char const membership
+			= element >= 0 && static_cast< std::size_t >( element ) < axialMembership.size()
+			  ? axialMembership[ static_cast< std::size_t >( element ) ] : 1;
+		if ( membership < 0 || ( element >= 0 && !elementCarriesPlasma( element ) ) )
+			return clear( CutClass::Outside );
+
+		double const boundary = normalised->supportBoundary();
+		double const inner = normalised->supportAxis();
+		double const sign = inner - boundary > 0.0 ? 1.0 : -1.0;
+		int const dof = el.GetDof();
+		int const count = table.rule->coefficientCount();
+		std::array< mfem::real_t, 128 > outerValues{};
+		std::array< mfem::real_t, 128 > innerValues{};
+		std::array< mfem::real_t, 128 > outerCoefficients{};
+		std::array< mfem::real_t, 128 > innerCoefficients{};
+		mfem::real_t const *const u = field.GetData();
+		for ( int q = 0; q < count; ++q )
+		{
+			mfem::real_t psi = 0;
+			for ( int i = 0; i < dof; ++i )
+				psi += table.latticeShape[ static_cast< std::size_t >( q*dof + i ) ]*u[ i ];
+			outerValues[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( sign*( psi - boundary ) );
+			innerValues[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( sign*( inner - psi ) );
+		}
+		table.rule->bernsteinFromLattice( outerValues.data(), outerCoefficients.data() );
+		table.rule->bernsteinFromLattice( innerValues.data(), innerCoefficients.data() );
+		CutClass const outer = table.rule->classify( outerCoefficients.data() );
+		if ( outer == CutClass::Outside )
+			return clear( CutClass::Outside );
+		CutClass const innerClass = table.rule->classify( innerCoefficients.data() );
+		if ( innerClass == CutClass::Outside )
+			return clear( CutClass::Outside );
+		if ( outer == CutClass::Inside && innerClass == CutClass::Inside )
+			return clear( CutClass::Inside );
+		if ( outer == CutClass::Cut && innerClass == CutClass::Cut )
+		{
+			if ( doublyCut )
+				*doublyCut = true;
+			return clear( CutClass::Inside );
+		}
+		if ( rule == nullptr )
+			return CutClass::Cut;
+		bool const innerCut = innerClass == CutClass::Cut;
+		CutClass const built = table.rule->build( innerCut ? innerCoefficients.data() : outerCoefficients.data(),
+		                                          *rule );
+		rule->levelSet = innerCut ? 1 : 0;
+		return built;
 	}
 
 	std::vector< XPointSplit::PatchElement > xPointPatchOf( mfem::Mesh &mesh, mfem::Table const *vertexElements,
@@ -2108,10 +2291,13 @@ namespace
 				addVector( -p.weight*tr.Weight()*outside/point( 0 ) );
 			}
 
-		double const edgeWeight = cutEdge->edgeWeight*( linearisationChoice ? linearisationChoice->edge : 1.0 );
+		// theta_Gamma, and the per-label control of the label that cuts the
+		// element; beside a box the sign and the jump are that label's too.
+		double const edgeWeight = cutEdge->edgeWeight*( linearisationChoice ? linearisationChoice->edge : 1.0 )
+		                          *labelWeightOf( rule );
 		if ( elmat && edgeWeight != 0.0 )
 		{
-			double const sign = normalised->supportAxis() - normalised->supportBoundary() > 0.0 ? 1.0 : -1.0;
+			double const sign = edgeSignOf( rule );
 			mfem::DenseMatrix dshape( dof, 2 );
 			mfem::Vector moved( dof );
 			for ( auto const &p : rule.surface )
@@ -2124,7 +2310,7 @@ namespace
 				double const jump = anchored
 				                    ? normalised->fInsidePlasma( radius, point( 1 ), shape*elfun )
 				                      - normalised->fOutsidePlasma( radius, point( 1 ) )
-				                    : normalised->edgeJump( radius, point( 1 ) );
+				                    : edgeJumpOf( rule, radius, point( 1 ) );
 				if ( jump == 0.0 )
 					continue;
 				el.CalcDShape( ip, dshape );
@@ -2180,11 +2366,11 @@ namespace
 		 * on the X-point's anchored patch v less its Taylor part at x_X, over
 		 * |grad Lambda|, [F] at the point's own flux, as there.
 		 */
-		double const edgeWeight = weight*cutEdge->edgeWeight;
+		double const edgeWeight = weight*cutEdge->edgeWeight*labelWeightOf( rule );
 		if ( edgeWeight == 0.0 )
 			return;
 		int const dof = el.GetDof();
-		double const sign = normalised->supportAxis() - normalised->supportBoundary() > 0.0 ? 1.0 : -1.0;
+		double const sign = edgeSignOf( rule );
 		mfem::Vector shape( dof );
 		mfem::DenseMatrix dshape( dof, 2 );
 		mfem::IntegrationPoint ip;
@@ -2199,7 +2385,7 @@ namespace
 			double const jump = anchored
 			                    ? normalised->fInsidePlasma( radius, point( 1 ), shape*elfun )
 			                      - normalised->fOutsidePlasma( radius, point( 1 ) )
-			                    : normalised->edgeJump( radius, point( 1 ) );
+			                    : edgeJumpOf( rule, radius, point( 1 ) );
 			if ( jump == 0.0 )
 				continue;
 			el.CalcDShape( ip, dshape );
@@ -2236,7 +2422,8 @@ namespace
 	                                           std::function< double( double, double, double ) > const &inside,
 	                                           std::function< double( double, double ) > const *edge,
 	                                           mfem::Vector &local, double &total,
-	                                           std::function< double( double, double, double ) > const *edgeAlongDofs ) const
+	                                           std::function< double( double, double, double ) > const *edgeAlongDofs,
+	                                           std::function< double( double, double ) > const *innerEdge ) const
 	{
 		// The level set's own field, psi_p,h + I_r psi_c under the conductor
 		// split, at every point and gradient below.
@@ -2281,8 +2468,13 @@ namespace
 			if ( value != 0.0 )
 				add( p.weight*tr.Weight()*value/point( 0 ) );
 		}
-		double const weight = edge && ( !anchored || edgeAlongDofs ) ? edgeSign()*edgeWeight()*cutEdge->borderEdgeWeight
-		                                                              : 0.0;
+		// The jump at the label that cuts the element: beside a box, the
+		// inner label's where psi_inner does (EDGE-NEWTON-PLAN.md section 1.9).
+		if ( rule.levelSet == 1 )
+			edge = innerEdge;
+		double const weight = edge && ( !anchored || edgeAlongDofs )
+		                      ? edgeSignOf( rule )*edgeWeight()*cutEdge->borderEdgeWeight*labelWeightOf( rule )
+		                      : 0.0;
 		if ( weight != 0.0 )
 		{
 			mfem::DenseMatrix dshape( dof, 2 );
@@ -2552,7 +2744,7 @@ namespace
 			}
 			double const gradient = std::sqrt( gx*gx + gy*gy );
 			if ( gradient > 0.0 )
-				largest = std::max( largest, std::abs( normalised->edgeJump( point( 0 ), point( 1 ) ) )*size/gradient );
+				largest = std::max( largest, std::abs( edgeJumpOf( rule, point( 0 ), point( 1 ) ) )*size/gradient );
 		}
 		return largest;
 	}
@@ -4277,6 +4469,70 @@ namespace
 		return linearisationChoiceValue;
 	}
 
+	namespace
+	{
+		/// The elements both of a box's labels cut at @a state, ascending.
+		std::vector< int > doublyCutOf( SourceIntegrator const &integrator, mfem::FiniteElementSpace const &space,
+		                                mfem::Vector const &state, int potentialStart )
+		{
+			std::vector< int > out;
+			if ( !integrator.cutRuleApplies() || !integrator.boxSupport() )
+				return out;
+			int const elements = space.GetNE();
+			std::vector< char > flags( static_cast< std::size_t >( elements ), 0 );
+			std::exception_ptr failure;
+			MEQ_OMP_ELEMENT_LOOP
+			for ( int e = 0; e < elements; ++e )
+			{
+				try
+				{
+					mfem::Array< int > dofs;
+					space.GetElementVDofs( e, dofs );
+					mfem::Vector elfun( dofs.Size() );
+					for ( int i = 0; i < dofs.Size(); ++i )
+						elfun( i ) = state( potentialStart + dofs[ i ] );
+					bool doubly = false;
+					integrator.classifyElement( *space.GetFE( e ), elfun, e, &doubly );
+					flags[ static_cast< std::size_t >( e ) ] = doubly ? 1 : 0;
+				}
+				catch ( ... )
+				{
+					MEQ_OMP( critical( meqDoublyCutLoop ) )
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+			for ( int e = 0; e < elements; ++e )
+				if ( flags[ static_cast< std::size_t >( e ) ] )
+					out.push_back( e );
+			return out;
+		}
+	}
+
+	std::vector< int > GradShafranovSolver::doublyCutElements( mfem::Vector const &state ) const
+	{
+		if ( sourceIntegrator == nullptr || potentialFes == nullptr )
+			return {};
+		// TODO(CE-6): K1, the classification kernel; the cut path is refused
+		// under a Device until it lands, so this host loop is never one.
+		countedHostRead( state, __LINE__ );
+		return doublyCutOf( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] );
+	}
+
+	int GradShafranovSolver::doublyCutEvaluations() const
+	{
+		return doublyCutEvaluationCount;
+	}
+
+	std::vector< int > const &GradShafranovSolver::doublyCutSeen() const
+	{
+		return doublyCutSeenValue;
+	}
+
 	int GradShafranovSolver::cutCertificates( mfem::Vector const &state, std::vector< signed char > &certificates ) const
 	{
 		// TODO(CE-6): K1, the classification kernel; the cut path is refused
@@ -4344,11 +4600,34 @@ namespace
 				throw std::logic_error(
 					"meq::GradShafranovSolver::setCutPlasmaEdge: this source does not admit "
 					"the cut rule (NormalisedSource::admitsCutEdge())" );
-			if ( source->plasmaSupportShape() != PlasmaSupportShape::OneSided )
-				throw std::logic_error(
-					"meq::GradShafranovSolver::setCutPlasmaEdge: refused beside a box "
-					"support. Two level sets in one element are outside Fries & "
-					"Omerovic's setting (EDGE-NEWTON-PLAN.md section 8)" );
+			/*
+			 * BESIDE A BOX, ITS ENDS ARE MESH-ALIGNED (EDGE-NEWTON-PLAN.md
+			 * section 1.9, the user's second assumption). Ends the generator
+			 * fitted to the field are element faces by construction, and read
+			 * by the element mask. Ends that are the plane |z| = z_edge are read
+			 * by element membership too, so a mesh with ANY element straddling
+			 * the plane is refused, naming it.
+			 */
+			if ( source->plasmaSupportShape() == PlasmaSupportShape::Box && !source->axialBoundByElement()
+			     && potentialFes )
+			{
+				std::vector< int > const straddling
+					= throatStraddlers( *potentialFes->GetMesh(), source->plasmaSupportAxialEdge(),
+					                    throatAlignmentTolerance( cutPlasmaEdgeChoice ) );
+				if ( !straddling.empty() )
+				{
+					std::string named;
+					for ( std::size_t i = 0; i < straddling.size() && i < 8; ++i )
+						named += ( i ? ", " : "" ) + std::to_string( straddling[ i ] );
+					throw std::invalid_argument(
+						"meq::GradShafranovSolver::setCutPlasmaEdge: the box's end |z| = "
+						+ std::to_string( source->plasmaSupportAxialEdge() ) + " is not mesh-aligned: "
+						+ std::to_string( straddling.size() ) + " element(s) straddle it (" + named
+						+ ( straddling.size() > 8 ? ", ..." : "" ) + "). The cut rule beside a box reads its "
+						"ends by element membership; mesh them as faces ([mesh.generate] AlignPlasma, "
+						"EDGE-NEWTON-PLAN.md section 1.9)" );
+				}
+			}
 		}
 		if ( potentialFes )
 			for ( int e = 0; e < potentialFes->GetNE(); ++e )
@@ -8230,6 +8509,22 @@ namespace
 		 * box's closed edge -- the interior limit of the jump -- and not one
 		 * rounding either side of it.
 		 */
+		/*
+		 * ENDS FITTED TO THE FIELD ARE THE MESH'S FACES, not the plane: the
+		 * cutoff is read on them, from the box's side, as checkThroatSource()
+		 * reads its ratio.
+		 */
+		if ( normalisedSource->axialBoundByElement() )
+		{
+			ThroatSourceCheck const ends = checkThroatSource( potentialGf, fluxGf, 1.0 );
+			result.atCutoff = ends.maxCurrent;
+			result.cutoffR = ends.maxCurrentR;
+			result.cutoffZ = ends.maxCurrentZ;
+			result.cutoffSamples = ends.points;
+			result.relative = result.peak > 0.0 ? result.atCutoff/result.peak : 0.0;
+			return result;
+		}
+
 		mfem::Vector lower, upper;
 		mesh.GetBoundingBox( lower, upper );
 		if ( !( upper( 0 ) > lower( 0 ) ) )
@@ -8269,6 +8564,205 @@ namespace
 		}
 
 		result.relative = result.peak > 0.0 ? result.atCutoff/result.peak : 0.0;
+		return result;
+	}
+
+	GradShafranovSolver::ThroatSourceCheck
+	GradShafranovSolver::checkThroatSource( double warningRatio ) const
+	{
+		return checkThroatSource( potentialGf, fluxGf, warningRatio );
+	}
+
+	GradShafranovSolver::ThroatSourceCheck
+	GradShafranovSolver::checkThroatSource( mfem::GridFunction const &potentialField,
+	                                        mfem::GridFunction const &fluxField, double warningRatio ) const
+	{
+		if ( !( warningRatio > 0.0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::checkThroatSource: the warning threshold must be "
+			                             "positive" );
+		ThroatSourceCheck result;
+		result.warningRatio = warningRatio;
+		if ( normalisedSource == nullptr || !normalisedSource->plasmaSupport()
+		     || normalisedSource->plasmaSupportShape() != PlasmaSupportShape::Box || potentialFes == nullptr )
+			return result;
+		double const edge = normalisedSource->plasmaSupportAxialEdge();
+		result.axialEdge = edge;
+		if ( !std::isfinite( edge ) )
+			return result;
+
+		/*
+		 * THE BOX'S END FACES. Ends fitted to the field
+		 * (NormalisedSource::axialBoundByElement()): each interior face between
+		 * an element the plasma mask holds and one it excludes. Ends that are
+		 * the plane: each face both of whose vertices lie on |z| = z_edge, on
+		 * one side of z = 0, to the alignment tolerance in the face's own
+		 * length. Read from the element on the box's side at a Gauss rule of
+		 * degree 2k + 2.
+		 *
+		 * THE ANGLE between B and the face's normal at each point, the measure
+		 * of how squarely the field crosses the end.
+		 *
+		 * mu0 a |j_phi|/B = |F_p|/( R |grad B| ), with B = |q|, q the solved
+		 * flux plus the conductors' (CriticalPoints' convention), and
+		 * grad |q| = ( grad q )^T q/|q|, grad q_h the element polynomial's
+		 * and grad q_c a central difference of the closed form. F_p at the
+		 * box's closed edge, z clamped to +-z_edge, as checkAxialCutoff()
+		 * reads it.
+		 */
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		double const tolerance = throatAlignmentTolerance( cutPlasmaEdgeChoice );
+		ConductorField const *conductors = conductorField();
+		countedHostRead( potentialField, __LINE__ );
+		countedHostRead( fluxField, __LINE__ );
+		bool const byElement = normalisedSource->axialBoundByElement();
+		mfem::Array< int > vertices;
+		mfem::Vector q( 2 );
+		mfem::Vector normal( 2 );
+		mfem::DenseMatrix gradient;
+		double angleSum = 0.0;
+		double plasmaAngleSum = 0.0;
+		for ( int f = 0; f < mesh.GetNumFaces(); ++f )
+		{
+			mesh.GetFaceVertices( f, vertices );
+			if ( vertices.Size() != 2 )
+				continue;
+			if ( !byElement )
+			{
+				mfem::real_t const *a = mesh.GetVertex( vertices[ 0 ] );
+				mfem::real_t const *b = mesh.GetVertex( vertices[ 1 ] );
+				double const length = std::hypot( static_cast< double >( a[ 0 ] - b[ 0 ] ),
+				                                   static_cast< double >( a[ 1 ] - b[ 1 ] ) );
+				if ( !( std::abs( std::abs( static_cast< double >( a[ 1 ] ) ) - edge ) <= tolerance*length
+				        && std::abs( std::abs( static_cast< double >( b[ 1 ] ) ) - edge ) <= tolerance*length
+				        && a[ 1 ]*b[ 1 ] > 0 ) )
+					continue;
+			}
+			mfem::FaceElementTransformations *face = mesh.GetFaceElementTransformations( f );
+			if ( face == nullptr )
+				continue;
+			// The element on the box's side.
+			int side = 0;
+			if ( byElement )
+			{
+				if ( face->Elem2No < 0 || elementInPlasma( face->Elem1No ) == elementInPlasma( face->Elem2No ) )
+					continue;
+				side = elementInPlasma( face->Elem1No ) ? 1 : 2;
+			}
+			else
+				for ( int which : { 1, 2 } )
+				{
+					int const element = which == 1 ? face->Elem1No : face->Elem2No;
+					if ( element < 0 )
+						continue;
+					mfem::IsoparametricTransformation map;
+					mesh.GetElementTransformation( element, &map );
+					mfem::Vector centre;
+					map.Transform( mfem::Geometries.GetCenter( mesh.GetElementBaseGeometry( element ) ), centre );
+					if ( std::abs( centre( 1 ) ) <= edge )
+						side = which;
+				}
+			if ( side == 0 )
+				continue;
+			++result.faces;
+			ThroatSourceCheck::FaceAngle faceAngle;
+			{
+				mfem::IntegrationPoint middle;
+				middle.x = 0.5;
+				mfem::Vector centre;
+				face->Face->Transform( middle, centre );
+				faceAngle.radius = centre( 0 );
+				faceAngle.z = centre( 1 );
+			}
+			int const element = side == 1 ? face->Elem1No : face->Elem2No;
+			mfem::IsoparametricTransformation map;
+			mesh.GetElementTransformation( element, &map );
+			int const order = 2*potentialFes->GetFE( element )->GetOrder() + 2;
+			mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT, order );
+			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			{
+				mfem::IntegrationPoint const &ip = rule.IntPoint( i );
+				face->SetAllIntPoints( &ip );
+				mfem::IntegrationPoint const &at = side == 1 ? face->GetElement1IntPoint()
+				                                             : face->GetElement2IntPoint();
+				map.SetIntPoint( &at );
+				mfem::Vector point;
+				map.Transform( at, point );
+				double const radius = point( 0 );
+				if ( !( radius > 0.0 ) )
+					continue;
+				// The plane's closed edge, or the point itself on fitted ends,
+				// where the source reads no z.
+				double const z = byElement ? point( 1 ) : point( 1 ) < 0.0 ? -edge : edge;
+				face->Face->SetIntPoint( &ip );
+				mfem::CalcOrtho( face->Face->Jacobian(), normal );
+				double psi = potentialField.GetValue( map, at );
+				fluxField.GetVectorValue( map, at, q );
+				fluxField.GetVectorGradient( map, gradient );
+				double qR = q( 0 ), qZ = q( 1 );
+				double gRR = gradient( 0, 0 ), gRZ = gradient( 0, 1 ), gZR = gradient( 1, 0 ), gZZ = gradient( 1, 1 );
+				if ( conductors )
+				{
+					psi += conductors->psi( radius, point( 1 ) );
+					double cR = 0.0, cZ = 0.0;
+					conductors->flux( radius, point( 1 ), cR, cZ );
+					qR += cR;
+					qZ += cZ;
+					double const step = 1.0e-6*std::max( 1.0, std::abs( radius ) );
+					double pR = 0.0, pZ = 0.0, mR = 0.0, mZ = 0.0;
+					conductors->flux( radius + step, point( 1 ), pR, pZ );
+					conductors->flux( radius - step, point( 1 ), mR, mZ );
+					gRR += ( pR - mR )/( 2.0*step );
+					gZR += ( pZ - mZ )/( 2.0*step );
+					conductors->flux( radius, point( 1 ) + step, pR, pZ );
+					conductors->flux( radius, point( 1 ) - step, mR, mZ );
+					gRZ += ( pR - mR )/( 2.0*step );
+					gZZ += ( pZ - mZ )/( 2.0*step );
+				}
+				++result.points;
+				double const field = std::hypot( qR, qZ );
+				// B = ( -q_z, q_R ), and its angle with the face's normal.
+				double const along = std::abs( -qZ*normal( 0 ) + qR*normal( 1 ) )
+				                     /( field*std::hypot( normal( 0 ), normal( 1 ) ) );
+				double const angle = field > 0.0 ? std::acos( std::min( 1.0, along ) )*180.0/std::numbers::pi : 0.0;
+				result.maxAngle = std::max( result.maxAngle, angle );
+				faceAngle.angle = std::max( faceAngle.angle, angle );
+				angleSum += angle;
+				if ( normalisedSource->insidePlasma( radius, z, psi ) )
+				{
+					result.maxAnglePlasma = std::max( result.maxAnglePlasma, angle );
+					plasmaAngleSum += angle;
+					++result.plasmaPoints;
+				}
+				// grad |q| = ( grad q )^T q/|q|; gXY is d q_X/d Y.
+				double const dR = field > 0.0 ? ( gRR*qR + gZR*qZ )/field : 0.0;
+				double const dZ = field > 0.0 ? ( gRZ*qR + gZZ*qZ )/field : 0.0;
+				double const gradientB = std::hypot( dR, dZ );
+				double const current = std::abs( normalisedSource->scaledF( radius, z, psi ) )/radius;
+				if ( current > result.maxCurrent )
+				{
+					result.maxCurrent = current;
+					result.maxCurrentR = radius;
+					result.maxCurrentZ = point( 1 );
+				}
+				double const ratio = current == 0.0 ? 0.0
+				                     : gradientB > 0.0 ? current/gradientB
+				                                       : std::numeric_limits< double >::infinity();
+				if ( ratio > result.ratio || result.points == 1 )
+				{
+					result.ratio = ratio;
+					result.radius = radius;
+					result.z = point( 1 );
+					result.field = field;
+					result.lengthScale = gradientB > 0.0 ? field/gradientB : std::numeric_limits< double >::infinity();
+					result.current = current;
+				}
+			}
+			result.faceAngles.push_back( faceAngle );
+		}
+		result.applies = result.faces > 0;
+		result.meanAngle = result.points > 0 ? angleSum/result.points : 0.0;
+		result.meanAnglePlasma = result.plasmaPoints > 0 ? plasmaAngleSum/result.plasmaPoints : 0.0;
+		result.warned = result.ratio > warningRatio;
 		return result;
 	}
 
@@ -10605,6 +11099,12 @@ namespace
 		againstBoundary = 0.0;
 		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() )
 			return;
+		// A box's inner label is a second edge, and this row's part there and
+		// its psi_inner corner are not built: refused, not left out.
+		if ( sourceIntegrator->boxSupport() )
+			throw std::logic_error( "meq::GradShafranovSolver::assemblePsiIntegrandEdge: a delivered Omega_p "
+			                        "integral's edge part at a box's inner label is not built (EDGE-NEWTON-PLAN.md "
+			                        "section 1.9)" );
 		PsiIntegrandView view{};
 		std::vector<KnotView> knots;
 		if ( !integrandView( f, view, knots ) )
@@ -12276,6 +12776,11 @@ namespace
 		return plasmaComponentMask.holds( element );
 	}
 
+	bool GradShafranovSolver::elementExcluded( int element ) const
+	{
+		return plasmaComponentMask.isExcluded( element );
+	}
+
 	void GradShafranovSolver::setPlasmaExclusion( mfem::Array< int > const &attributes )
 	{
 		for ( int i = 0; i < attributes.Size(); ++i )
@@ -12919,6 +13424,11 @@ namespace
 			},
 			[ & ]( double radius, double z, double psi )
 			{
+				// Beyond Gamma there are no elements to bound a box whose ends
+				// are the mesh's, so its axial bound there is the plane its
+				// ends start on (NormalisedSource::setAxialBoundByElement()).
+				if ( plasma.axialBoundByElement() && !( std::abs( z ) <= plasma.plasmaSupportAxialEdge() ) )
+					return 0.0;
 				try
 				{
 					return plasma.scaledF( radius, z, psi );
@@ -13574,6 +14084,13 @@ namespace
 						{
 							return -normalisedSource->edgeJump( radius, z );
 						};
+						// Beside a box psi_inner moves the inner edge, and its
+						// corner gains that edge's part as psi_bnd's gains the
+						// outer's (EDGE-NEWTON-PLAN.md section 1.9).
+						std::function< double( double, double ) > const innerJump = [ this ]( double radius, double z )
+						{
+							return -normalisedSource->innerEdgeJump( radius, z );
+						};
 						for ( bool const againstTheAxis : { true, false } )
 							sourceIntegrator->integrateCutBorder( el, scratch, elfun, cut,
 								[ this, againstTheAxis ]( double radius, double z, double psi )
@@ -13584,7 +14101,8 @@ namespace
 									                                                        dFdBoundary );
 									return againstTheAxis ? dFdAxis : dFdBoundary;
 								}, againstTheAxis ? nullptr : &jump, local,
-								againstTheAxis ? axisTotal : boundaryTotal );
+								againstTheAxis ? axisTotal : boundaryTotal, nullptr,
+								againstTheAxis ? &innerJump : nullptr );
 						perElementAxis[ static_cast<std::size_t>( e ) ] = axisTotal;
 						perElementBoundary[ static_cast<std::size_t>( e ) ] = boundaryTotal;
 						continue;
@@ -13779,6 +14297,11 @@ namespace
 						{
 							return normalisedSource->edgeJump( radius, z );
 						};
+						// Beside a box, at the inner label where it cuts.
+						std::function< double( double, double ) > const innerJump = [ this ]( double radius, double z )
+						{
+							return normalisedSource->innerEdgeJump( radius, z );
+						};
 						// On the X-point's anchored patch the plasma term's jump
 						// at the edge point's own flux.
 						std::function< double( double, double, double ) > const jumpAt =
@@ -13790,7 +14313,7 @@ namespace
 							[ this ]( double radius, double z, double psi )
 							{
 								return normalisedSource->scaledDFdPsiInsidePlasma( radius, z, psi );
-							}, &jump, local, total, &jumpAt );
+							}, &jump, local, total, &jumpAt, &innerJump );
 						for ( int j = 0; j < dof; ++j )
 							out( potentialStart + dofs[ j ] ) += local( j );
 						continue;
@@ -14436,6 +14959,52 @@ namespace
 				potentialFes->GetElementDofs( e, dofs, doftrans );
 				int const dof = el.GetDof();
 				shape.SetSize( dof );
+
+				/*
+				 * ON THE RESIDUAL'S RULE where it certifies the element cut:
+				 * the crossing derivatives at the inside points, ungated. The
+				 * knots move no edge, so there is no edge part
+				 * (EDGE-NEWTON-PLAN.md section 1.5). TODO(CE-6): K4.
+				 */
+				{
+					mfem::Vector elfun;
+					CutQuadrature< mfem::real_t > cut;
+					if ( borderCutElement( state, e, dofs, elfun, cut ) )
+					{
+						mfem::Vector const levelSet = cutRuleField( e, elfun );
+						mfem::IntegrationPoint at;
+						for ( auto const &p : cut.inside )
+						{
+							at.Set2( p.x, p.y );
+							tr.SetIntPoint( &at );
+							el.CalcShape( at, shape );
+							tr.Transform( at, point );
+							double const radius = point( 0 );
+							double const psi = shape*levelSet;
+							double dFdW = 0.0, dFdWPrime = 0.0;
+							if ( !normalisedSource->crossingDerivativesInsidePlasma( radius, point( 1 ), psi, dFdW,
+							                                                         dFdWPrime ) )
+							{
+								MEQ_OMP( atomic write )
+								refused = 1;
+								break;
+							}
+							basis.basis( ( psi - boundary )/span, phi.data(), phiPrime.data(), nullptr );
+							double const weight = p.weight*tr.Weight();
+							for ( std::size_t k = 0; k < knots; ++k )
+							{
+								double const derivative = ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*crossings[ k ];
+								if ( derivative == 0.0 )
+									continue;
+								double const factor = -weight*derivative/radius;
+								mfem::Vector &column = out[ k ];
+								for ( int j = 0; j < dof; ++j )
+									column( potentialStart + dofs[ j ] ) += factor*shape( j );
+							}
+						}
+						continue;
+					}
+				}
 
 				// SourceIntegrator's rule, for assembleNormalisationColumn()'s
 				// reason: the column of the ASSEMBLED residual.
@@ -16254,8 +16823,10 @@ namespace
 				 * ON THE RESIDUAL'S RULE where it certifies the element cut:
 				 * -w ( dF/ds )/R at the inside points, ungated, and for psi_bnd
 				 * the edge's part, c^Gamma_i = + s int [F] phi_i/( R |grad psi_h| ),
-				 * the edge moving outward as psi_bnd falls; psi_ax moves no edge
-				 * (EDGE-NEWTON-PLAN.md sections 1.4 and 1.5).
+				 * the edge moving outward as psi_bnd falls; a tokamak's psi_ax
+				 * moves no edge, and a box's psi_inner, in the same slot, moves
+				 * the inner one, - s int [F]_inner phi_i/( R |grad psi_h| )
+				 * (EDGE-NEWTON-PLAN.md sections 1.4, 1.5 and 1.9).
 				 * TODO(CE-6): K4; the cut path is host-only until then.
 				 */
 				{
@@ -16270,6 +16841,13 @@ namespace
 						{
 							return normalisedSource->edgeJump( radius, z );
 						};
+						// Beside a box psi_inner, the axis slot, moves the inner
+						// edge: its column gains that edge's c^Gamma, with the
+						// inner label's sign (EDGE-NEWTON-PLAN.md section 1.9).
+						std::function< double( double, double ) > const innerJump = [ this ]( double radius, double z )
+						{
+							return normalisedSource->innerEdgeJump( radius, z );
+						};
 						sourceIntegrator->integrateCutBorder( el, tr, elfun, cut,
 							[ this, axis ]( double radius, double z, double psi )
 							{
@@ -16278,7 +16856,7 @@ namespace
 								normalisedSource->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis,
 								                                                        dFdBoundary );
 								return -( axis ? dFdAxis : dFdBoundary );
-							}, axis ? nullptr : &jump, local, total );
+							}, axis ? nullptr : &jump, local, total, nullptr, axis ? &innerJump : nullptr );
 						for ( int j = 0; j < dof; ++j )
 							out( potentialStart + dofs[ j ] ) += local( j );
 						continue;
@@ -16365,6 +16943,10 @@ namespace
 
 	void GradShafranovSolver::solveWithNormalisation()
 	{
+		// The doubly cut elements this solve meets (EDGE-NEWTON-PLAN.md
+		// section 1.9), counted afresh.
+		doublyCutEvaluationCount = 0;
+		doublyCutSeenValue.clear();
 		/*
 		 * TWO OF THE SEVEN ARE REACHABLE HERE, AND THE OTHER FIVE CANNOT BE.
 		 *
@@ -17908,6 +18490,33 @@ namespace
 		{
 			if ( normalisedSource )
 				normalisedSource->setNormalisation( normalisation, sB );
+			/*
+			 * AN ELEMENT BOTH OF A BOX'S LABELS CUT IS NOT INTEGRATED
+			 * (EDGE-NEWTON-PLAN.md section 1.9): asked at every residual, at the
+			 * labels just set, and refused by name. At a trial step the line
+			 * search below rethrows it unless CutPlasmaEdge::doublyCutStops is
+			 * off, when it rejects the trial as a step that broke the topology.
+			 */
+			if ( cutPlasmaEdgeChoice.enabled && sourceIntegrator != nullptr )
+			{
+				std::vector< int > const doubly = doublyCutElements( state );
+				if ( !doubly.empty() )
+				{
+					++doublyCutEvaluationCount;
+					std::vector< int > merged;
+					std::set_union( doublyCutSeenValue.begin(), doublyCutSeenValue.end(), doubly.begin(),
+					                doubly.end(), std::back_inserter( merged ) );
+					doublyCutSeenValue = std::move( merged );
+					std::string named;
+					for ( std::size_t i = 0; i < doubly.size() && i < 8; ++i )
+						named += ( i ? ", " : "" ) + std::to_string( doubly[ i ] );
+					throw DoublyCutElementsError(
+						"meq::GradShafranovSolver::solve: " + std::to_string( doubly.size() )
+						+ " element(s) are cut by both of the box's labels (" + named
+						+ ( doubly.size() > 8 ? ", ..." : "" ) + "), which the cut rule does not integrate; "
+						"refine them (EDGE-NEWTON-PLAN.md section 1.9)", doubly );
+				}
+			}
 			{
 				// XP-1, and AFTER the normalisation is set: the fill's candidate
 				// test is on Psi, so a mask built before setNormalisation()
@@ -23300,6 +23909,12 @@ namespace
 				}
 				catch ( std::exception const &broke )
 				{
+					// A doubly cut element stops the solve, naming it, unless
+					// the diagnostic damps through it (CutPlasmaEdge::
+					// doublyCutStops).
+					if ( cutPlasmaEdgeChoice.doublyCutStops
+					     && dynamic_cast< DoublyCutElementsError const * >( &broke ) != nullptr )
+						throw;
 					// A normalisation the source will not accept -- psi_ax through
 					// zero, most often -- is a step that left the branch. Reject
 					// it like any other non-improving step rather than letting it

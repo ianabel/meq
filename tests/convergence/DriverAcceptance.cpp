@@ -2875,8 +2875,9 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAFollowingTauOnADevice )
 }
 
 /*
- * [discretisation.cut] REACHES THE SOLVER. The driver does not switch the cut
- * rule on (EDGE-NEWTON-PLAN.md CE-5), so the keys move no answer; what shows
+ * [discretisation.cut] REACHES THE SOLVER. Off a box the driver does not
+ * switch the cut rule on (EDGE-NEWTON-PLAN.md CE-5), so on this file the keys
+ * move no answer; what shows
  * they are read is the PAIRING: an interface order meq::CutRule cannot build
  * (17, above its 16) is refused by the solver, exit 1, while the same file
  * with every key at a value the rule takes solves, exit 0. A driver that
@@ -2903,7 +2904,7 @@ BOOST_AUTO_TEST_CASE( theDriverHandsTheCutRulesParametersToTheSolver )
 	            "[discretisation.cut] to the solver" );
 	BOOST_TEST( runWith( "InterfaceOrder = 6\nVolumeDegree = 2\nMaximumDepth = 12\nInterfaceTolerance = 1e-10\n" ) == 0,
 	            "[discretisation.cut] at values the rule takes must solve: the keys are not to move the answer "
-	            "while the driver does not switch the cut rule on" );
+	            "while the cut rule is off" );
 	std::remove( "driver-acceptance-cut.toml" );
 }
 
@@ -6001,11 +6002,11 @@ BOOST_AUTO_TEST_CASE( theFileSaysWhatEachElementIsMadeOf )
 	{
 		int status = -1;
 		std::string const log = captureStdout(
-			std::string( wrapper() ) + " " + sourcePath( "examples/mirror-rotating.toml" ) + formats,
+			std::string( wrapper() ) + " " + sourcePath( "tests/data/mirror-rotating.toml" ) + formats,
 			&status );
 		BOOST_TEST_REQUIRE( status == 0,
 		                    "the wrapper exited " << status << " on "
-		                    "examples/mirror-rotating.toml. Its stdout was:\n" << log );
+		                    "tests/data/mirror-rotating.toml. Its stdout was:\n" << log );
 
 		double const unaligned = std::nan( "" );
 		ElementTables const tables = checkElementTables(
@@ -6050,7 +6051,7 @@ BOOST_AUTO_TEST_CASE( everyAdaptiveFrameSaysWhatEachElementIsMadeOf )
 	std::string const stem = "driver-acceptance-mirror-adaptive";
 	std::string const config = stem + ".toml";
 	{
-		std::string text = shippedConfig( "examples/mirror-rotating.toml" );
+		std::string text = shippedConfig( "tests/data/mirror-rotating.toml" );
 		std::string const prefix = "Prefix = \"mirror-rotating\"";
 		std::size_t const at = text.find( prefix );
 		BOOST_TEST_REQUIRE( at != std::string::npos );

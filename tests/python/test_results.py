@@ -20,7 +20,7 @@ import netCDF4
 import numpy
 import pytest
 
-from harness import EXAMPLES, STAMPS, fresh, run_binary
+from harness import EXAMPLES, FIXTURES, STAMPS, fresh, run_binary
 
 CASE = "rotating-normalised"
 TOML = str(EXAMPLES / f"{CASE}.toml")
@@ -124,7 +124,7 @@ def test_the_answer_in_memory_is_the_file(where):
 def mirror_mesh():
     """mirror-rotating's mesh, made once by meq-run."""
     made = fresh("mirror/mesh")
-    assert run_binary(EXAMPLES / "mirror-rotating.toml", made, wrapper=True) == 0
+    assert run_binary(FIXTURES / "mirror-rotating.toml", made, wrapper=True) == 0
     return made
 
 
@@ -139,7 +139,7 @@ def test_a_mirror_in_memory_is_its_file(where, mirror_mesh):
     besides: the same, after write() this time."""
     here = where("mirror/module")
     with_mesh(mirror_mesh, here)
-    eq = meq.Equilibrium(str(EXAMPLES / "mirror-rotating.toml"), mesh_ready=True)
+    eq = meq.Equilibrium(str(FIXTURES / "mirror-rotating.toml"), mesh_ready=True)
     eq.solve()
     assert eq.write()
     memory = eq.dataset()
@@ -338,7 +338,7 @@ MIRROR_LABELS = ("Psi", "psi_n", "sqrt_psi_n", "psi", "R_midplane", "V")
 
 def mirror_tables(**output):
     """mirror-rotating's tables, with [output] FluxSurfaces and `output`."""
-    tables = tomllib.loads((EXAMPLES / "mirror-rotating.toml").read_text())
+    tables = tomllib.loads((FIXTURES / "mirror-rotating.toml").read_text())
     tables["output"]["FluxSurfaces"] = True
     tables["output"].update(output)
     return tables
@@ -356,7 +356,7 @@ def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
     eq = meq.Equilibrium.from_dict(mirror_tables(MirrorLineCount=7, MirrorNodeCount=9,
                                                  MirrorBandEdge=0.1,
                                                  MirrorStatusTolerance=0.01),
-                                   base_dir=str(EXAMPLES), mesh_ready=True)
+                                   base_dir=str(FIXTURES), mesh_ready=True)
     eq.solve()
     memory = eq.surfaces()
     assert eq.write()
@@ -387,7 +387,7 @@ def test_the_mirror_defaults_are_derived(where, mirror_mesh):
     modes, and delta 1e-3."""
     here = where("surfaces/mirror-defaults")
     with_mesh(mirror_mesh, here)
-    eq = meq.Equilibrium.from_dict(mirror_tables(), base_dir=str(EXAMPLES), mesh_ready=True)
+    eq = meq.Equilibrium.from_dict(mirror_tables(), base_dir=str(FIXTURES), mesh_ready=True)
     eq.solve()
     mirror = eq.surfaces()["groups"]["mirror"]
     variables = mirror["variables"]
@@ -406,7 +406,7 @@ def test_a_mirrors_lines_at_labels_are_the_familys(where, mirror_mesh):
     here = where("surfaces/mirror-labels")
     with_mesh(mirror_mesh, here)
     eq = meq.Equilibrium.from_dict(mirror_tables(MirrorLineCount=6),
-                                   base_dir=str(EXAMPLES), mesh_ready=True)
+                                   base_dir=str(FIXTURES), mesh_ready=True)
     eq.solve()
     mirror = eq.surfaces()["groups"]["mirror"]["variables"]
     for label in MIRROR_LABELS:

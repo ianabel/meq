@@ -7,8 +7,10 @@
  *
  * THE BUILD, PER LINE. The line's midplane crossing is rooted on z = 0 inside
  * the caller's bracket; ContourTracer::traceOpen() traces it both ways from
- * there under an axial window at the throats (setAxialWindow()); each end is
- * clipped onto its plane by a Newton in R on the level set itself; and the
+ * there under an axial window holding the throats (setAxialWindow()); each
+ * end is clipped onto the box's end -- the plane |z| = AxialEdge, or the
+ * polygon a box's ends fitted to the field are -- by a Newton in R along the
+ * end on the level set itself; and the
  * clipped points are fitted by meq::fitOpenSurface() twice -- first against
  * the trace's own Hermite arc length, then against the arc length of that
  * fit, so that the parameter of the second is the curve's normalised arc
@@ -35,11 +37,12 @@
  * and c an arc length per unit psi, the arc length from the lower throat
  * moves by E( l ) + c( l ) - c( 0 ), E( l ) the integral of - N . kappa
  * along the line -- the stretch of arc length under the normal displacement.
- * THREE POINTS ARE PINNED TO THEIR PLANES, not two: each throat to its
- * |z| = AxialEdge, and the point s = 0 to z = 0, since s = 0 is the midplane
- * on every line. Each pin is N_z + c t_z = 0, so with
- * c_e = - N_z/t_z at the lower throat, the midplane and the upper throat
- * (e = 0, m, L), and E_m = E( l_0 ), E_L = E( L ),
+ * THREE POINTS ARE PINNED, not two: each throat to its end, and the point
+ * s = 0 to z = 0, since s = 0 is the midplane on every line. Each pin keeps
+ * the point on its curve, of normal n -- ( 0, 1 ) on a plane, ( - g', 1 ) on
+ * an end z = g( R ) -- so it is ( N + c t ) . n = 0, and with
+ * c_e = - ( N . n )/( t . n ) at the lower throat, the midplane and the
+ * upper throat (e = 0, m, L), and E_m = E( l_0 ), E_L = E( L ),
  *
  *     s <= 0:  c = c_0 - E( l ) + ( 1 + s )( E_m + c_m - c_0 ),
  *     s >= 0:  c = c_m - ( E( l ) - E_m ) + s ( E_L - E_m + c_L - c_m ),
@@ -53,6 +56,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "MirrorGeometry.hpp"
@@ -68,11 +72,29 @@ namespace meq
 	                                        std::vector<double> &bR,
 	                                        std::vector<double> &bZ )>;
 
+	/// A box's end as a polygon in ( R, z ), R increasing from the axis: the
+	/// end is z = g( R ), linear between vertices and held level beyond the
+	/// last (meq::ThroatPolygon's vertices, as the mesh's ends are).
+	struct MirrorEnd
+	{
+		std::vector<double> radius;
+		std::vector<double> z;
+	};
+
 	/// What to build. A zero count or tolerance is DERIVED, as each says.
 	struct MirrorGeometryOptions
 	{
 		/// The throat, |z| = axialEdge. Required, positive.
 		double axialEdge = 0.0;
+
+		/// THE ENDS THE LINES RUN BETWEEN. Empty: the planes z = -+axialEdge.
+		/// Given: the box's ends fitted to the field, the polygons the mesh
+		/// carries as element faces and the solve bounds its source by
+		/// (meq::throatPolygonsOf()), each starting on the axis at
+		/// z = -+axialEdge. A line is clipped onto its end, and each throat
+		/// node is pinned to its end in dR/dV.
+		std::optional<MirrorEnd> lowerEnd;
+		std::optional<MirrorEnd> upperEnd;
 
 		/// alpha: the lines span psi_N in [ alpha, 1 - alpha ]. In ( 0, 1/2 ).
 		double bandEdge = 0.05;

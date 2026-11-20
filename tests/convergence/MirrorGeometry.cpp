@@ -708,6 +708,107 @@ BOOST_AUTO_TEST_CASE( theVolumeDerivativeIsTheDifferenceOfTheVolume )
 		"V' and the difference of V meet at " << overall << " under h, against k+1" );
 }
 
+/*
+ * THE LINES END ON A BOX'S FITTED ENDS (EDGE-NEWTON-PLAN.md section 1.9,
+ * assumption 2): each end a polygon z = g( R ) rather than the plane, here
+ * tilted and bent on purpose -- the lower rising, the upper rising then
+ * falling -- so that the end's slope is not zero where any line meets it.
+ * Each throat node lies on its end to the line's own fit, and V' is the
+ * difference of V, the ends' caps in V, and dR/dV at fixed s, the
+ * throats pinned to their ends by ( N + c t ) . n = 0, n = ( - g', 1 ), is
+ * the Richardson-extrapolated central difference of R across lines at the
+ * same s, at every node; the gap falls under h.
+ */
+BOOST_AUTO_TEST_CASE( theLinesEndOnTheBoxsFittedEnds )
+{
+	int const order = 2;
+	// Half the V' case's spacing: at 0.05 the extrapolation's own
+	// truncation reads 1.1e-05 in dR/dV, on the plane as on these ends.
+	double const delta = 0.025;
+	meq::MirrorEnd lower{ { 0.0, 0.1, 0.25, 1.0 }, { -vacuumThroat, -1.39, -1.37, -1.33 } };
+	meq::MirrorEnd upper{ { 0.0, 0.08, 0.2, 1.0 }, { vacuumThroat, 1.41, 1.395, 1.38 } };
+	auto height = []( meq::MirrorEnd const &end, double radius )
+	{
+		std::size_t i = 1;
+		while ( i + 1 < end.radius.size() && end.radius[ i ] < radius )
+			++i;
+		double const slope = ( end.z[ i ] - end.z[ i - 1 ] )/( end.radius[ i ] - end.radius[ i - 1 ] );
+		return end.z[ i - 1 ] + slope*( radius - end.radius[ i - 1 ] );
+	};
+	std::printf( "\n  PY-5 on fitted ends: dR/dV against the central difference of R at fixed s, k = %d\n",
+	             order );
+	std::vector<double> gaps;
+	for ( int level = 0; level < 3; ++level )
+	{
+		Solved const solved = solveVacuum( level, order );
+		auto family = [ & ]( double step )
+		{
+			meq::MirrorGeometryOptions options;
+			options.axialEdge = vacuumThroat;
+			options.lines = 3;
+			options.nodes = 9;
+			options.bandEdge = 0.5 - step;
+			options.lowerEnd = lower;
+			options.upperEnd = upper;
+			return vacuumFamily( solved, order, options );
+		};
+		meq::MirrorGeometry const one = family( delta );
+		meq::MirrorGeometry const two = family( 2.0*delta );
+		// On its end to the line's own fit: the nodes are the fit's, whose
+		// worst distance from the traced points, the clipped ends among
+		// them, is the line's fitDistance.
+		// A point d from the clipped end is at most ( 1 + |g'| ) d from the
+		// end in z.
+		double steepest = 0.0;
+		for ( meq::MirrorEnd const *end : { &lower, &upper } )
+			for ( std::size_t i = 1; i < end->radius.size(); ++i )
+				steepest = std::max( steepest, std::abs( ( end->z[ i ] - end->z[ i - 1 ] )
+				                                         /( end->radius[ i ] - end->radius[ i - 1 ] ) ) );
+		double offEnd = 0.0;
+		for ( meq::MirrorGeometry const *f : { &one, &two } )
+			for ( meq::MirrorFieldLine const &line : f->lines )
+			{
+				double const off = std::max( std::abs( line.z.front() - height( lower, line.radius.front() ) ),
+				                             std::abs( line.z.back() - height( upper, line.radius.back() ) ) );
+				offEnd = std::max( offEnd, off );
+				BOOST_TEST( off <= ( 1.0 + steepest )*line.fitDistance, "a throat node is " << off
+				            << " off its end, against the fit's distance from its points " << line.fitDistance );
+			}
+		double worst = 0.0, worstEnds = 0.0, scale = 0.0;
+		for ( std::size_t j = 0; j < one.s.size(); ++j )
+		{
+			auto difference = [ j ]( meq::MirrorGeometry const &f )
+			{
+				return ( f.lines[ 2 ].radius[ j ] - f.lines[ 0 ].radius[ j ] )
+				       /( f.lines[ 2 ].volume - f.lines[ 0 ].volume );
+			};
+			double const extrapolated = ( 4.0*difference( one ) - difference( two ) )/3.0;
+			double const gap = std::abs( extrapolated - one.lines[ 1 ].dRdV[ j ] );
+			scale = std::max( scale, std::abs( one.lines[ 1 ].dRdV[ j ] ) );
+			worst = std::max( worst, gap );
+			if ( j == 0 || j + 1 == one.s.size() )
+				worstEnds = std::max( worstEnds, gap );
+		}
+		// V' against the difference of V, the caps in V.
+		auto volumeDifference = []( meq::MirrorGeometry const &f )
+		{
+			return ( f.lines[ 2 ].volume - f.lines[ 0 ].volume )/( f.lines[ 2 ].psi - f.lines[ 0 ].psi );
+		};
+		double const vPrime = one.lines[ 1 ].vPrime;
+		double const vGap = std::abs( ( 4.0*volumeDifference( one ) - volumeDifference( two ) )/3.0 - vPrime )
+		                    /std::abs( vPrime );
+		gaps.push_back( std::max( worst/scale, vGap ) );
+		std::printf( "    level %d: throat nodes on their ends to %.1e; V' against the difference of V %.3e; "
+		             "dR/dV against the difference, worst %.3e relative, at the throats %.3e\n", level,
+		             offEnd, vGap, worst/scale, worstEnds/scale );
+	}
+	double const overall = meq::tests::rate( gaps.front(), gaps.back(), 4.0 );
+	std::printf( "    rate %.3f\n", overall );
+	std::fflush( stdout );
+	BOOST_TEST( gaps.back() < 1.0e-4, "V' or dR/dV and its difference part by " << gaps.back() );
+	BOOST_TEST( gaps.back() < gaps.front(), "the gap does not fall under h" );
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 // ===========================================================================
@@ -1151,7 +1252,7 @@ namespace
 	std::string mirrorVariant( int order, int levels, std::string const &prefix,
 	                           std::string const &output )
 	{
-		std::string text = meq::test::shippedConfig( "examples/mirror-rotating.toml" );
+		std::string text = meq::test::shippedConfig( "tests/data/mirror-rotating.toml" );
 		auto replace = [ &text ]( std::string const &from, std::string const &to )
 		{
 			std::size_t const at = text.find( from );

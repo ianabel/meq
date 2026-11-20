@@ -957,8 +957,10 @@ A mirror's open field lines
 
 A box mirror (``[source] SupportShape = "box"``) has no closed surface and no
 magnetic axis: every level of :math:`\psi` between the inner label and
-:math:`\psi_{\mathrm{bnd}}` is a field line running from one throat plane,
-:math:`z = -\text{AxialEdge}`, to the other. There ``FluxSurfaces`` writes those
+:math:`\psi_{\mathrm{bnd}}` is a field line running from one end of the box to
+the other: the plane :math:`z = \mp\text{AxialEdge}`, or, with ``[mesh.generate]
+AlignPlasma``, the polygon each end is fitted to the field as, the boundary the
+mesh and the solve have. There ``FluxSurfaces`` writes those
 lines, on :math:`\psi_N \in [\alpha, 1 - \alpha]`, :math:`\psi_N = 0` at the
 inner label, into the group ``mirror`` of ``<stem>_surfaces.nc``; the root group
 carries the run's provenance. ``MirrorLineCount``, ``MirrorNodeCount``,
@@ -989,13 +991,15 @@ so their count is odd:
    * - ``R``, ``Z``, ``B``, ``dR_dV`` (``line, s``)
      - The line, :math:`|B|` on it, and :math:`\partial R/\partial V` at fixed
        :math:`s`: the line's normal displacement per unit volume and the slide
-       along it that keeps both throats on their planes, the node
+       along it that keeps both throats on their ends, the node
        :math:`s = 0` on the midplane, and each half's normalised arc length
        where it was.
    * - ``V(line)``, ``V_prime(line)``
      - The volume between the inner label's line and this one, inside the
-       throats: :math:`\pi \int R^2 \, \mathrm{d}Z` along each, since the
-       throat planes add nothing. :math:`V' = \mathrm{d}V/\mathrm{d}\psi`,
+       ends: :math:`\pi \oint R^2 \, \mathrm{d}Z` round each line's region,
+       the line's :math:`\pi \int R^2 \, \mathrm{d}Z` and each end's from the
+       axis to the line, which a plane end makes zero.
+       :math:`V' = \mathrm{d}V/\mathrm{d}\psi`,
        which with :math:`g = 0` is :math:`2\pi\int \mathrm{d}l/B`, signed so
        that :math:`V` grows towards :math:`\psi_{\mathrm{bnd}}`.
    * - ``L_parallel``, ``L_parallel_lower``, ``L_parallel_upper``, ``R_max``,
