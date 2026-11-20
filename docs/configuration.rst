@@ -1034,8 +1034,10 @@ since that is an ellipse.
        that a single-precision state is held to its own rounding instead of to
        the round-off of evaluating the residual, which a free-boundary problem
        can amplify a thousandfold. Where both settings converge it moves the
-       answer only at round-off level; it costs, by an amount to be measured
-       once it is available. **Refused until the MFEM it is built against has**
+       answer only at round-off level; it costs -- MFEM's estimate is four to
+       six times the flops on the products it compensates, less in wall-clock
+       on the memory-bound batched kernels -- by an amount to be measured once
+       it is available. **Refused until the MFEM it is built against has**
        ``DarcyHybridization::SetCompensatedResidual()``, which MEQ has asked
        for and which has not landed.
    * - ``TraceSolver``

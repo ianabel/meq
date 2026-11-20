@@ -189,8 +189,11 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
 ================================================================================
 SINGLE PRECISION AT DOUBLE'S STANDARD
 Raised 2026-11-18, the user's rule: every test runs in single exactly as it
-does in double, same cases, same bounds; no final quantity needs better than
-1e-7, so a fix is compensated summation or promotion at the amplifier only.
+does in double, same cases, same bounds. Since 2026-11-19 no final quantity
+needs better than 5e-7, so that a run can stay wholly in single (half the GPU
+memory, a run inside one GPU): a fix is compensated working-precision
+arithmetic at the amplifier, and promotion to double only where nothing else
+works.
 Branch single-parity. The census of every format-dependent site is the
 helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
@@ -201,14 +204,25 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   double's residual on a state rounded to float every iteration holds psi_ax
   within two float ulps (M-481). q_h recovered from a real_t trace has a
   floor of 0.43 eps x L/h (M-479). Under the filament split the mirrors
-  already meet 1e-7 in the total field; the tokamaks do not (M-482).
+  already meet 5e-7 in the total field; the tokamaks do not (M-482).
+  - ARM B (M-485): the flux block's stored blocks rounded to float in double
+    move psi_ax 2.8e-7, single 1.7e-4, so the evaluation round-off
+    dominates and compensation alone meets 5e-7; no double-word blocks.
   - Asked of MFEM: ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md,
     DarcyHybridization's residual and element-local recovery with
     error-free products and compensated sums, host and batched, switchable,
     off by default. When SetCompensatedResidual() is in both installs:
     measure its cost, run the request's acceptance on MEQ's side (the
-    limited tokamak within 1e-7 of double), and take the driver reds below
+    limited tokamak within 5e-7 of double), and take the driver reds below
     off the list as they close.
+  - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
+    once the switch lands (a pure-single pathway): SourceIntegrator's F and
+    psi at the quadrature point (the Source hierarchy is double); the
+    plasma current's per-element partials (assemblePlasmaCurrent(), the
+    ResidentIterate loops); the q-driven contractions (doubleDotKernel);
+    M-385's interpolant quadratures; the estimator's sums; MFEM's local
+    refinement residual and reconstruction load; and the device F in double
+    CE-6 is making for decision E.
   - MEQ's side: [solver] CompensatedResidual, refused until then. MEQ's own
     source sums compensated the same way (TwoProduct and Neumaier in
     SourceIntegrator, scratch) moved the limited tokamak's gap from 1.71e-4
@@ -245,7 +259,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     exits 2); theRetryRungClosesAStalledFirstAttempt (machine-d-tcv-shaped
     exits 2).
   - SafetyFactorSolver theLoopRecoversTheFieldItsTargetWasBuiltFrom, g^2
-    5.9e-7 against 1e-7 (its cuda arm 1.3e-7); QDrivenCurvedBoundary 1.1e-5
+    5.9e-7 against 5e-7 (its cuda arm 1.3e-7 meets it); QDrivenCurvedBoundary 1.1e-5
     against 2.4e-6; QDrivenConsistency's limited box exits 2 (M-414).
   - MirrorGeometry: the solved family's k = 2 and k = 3 rates (ten vacuum,
     three asymmetric), where B and dR/dV meet q_h's floor (M-477).
@@ -304,7 +318,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     42 sites over 18 files), discretisationPoints, checkCeilings'
     roundOffFloor, FieldConvergence's own; ContinuousFieldConvergence's two
     cases and CriticalPointConvergence theXPointConvergesAtTheFluxesOwnOrder
-    skip silently. The rule: trim each ladder to errors that 1e-7 needs, in
+    skip silently. The rule: trim each ladder to errors that 5e-7 needs, in
     both builds, and assert the rate there.
   - Gates (aboveTheFormatsFloor, clearOfContaminant, stationaryPosition
     IsMeasurable, driftIsMeasurable, iterationCountIsComparable,
@@ -782,8 +796,8 @@ Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-4
     (whose axis row also misses the conductors' root and gradients) and the
     device routes. A refusing fallback and an outer trust radius were
     measured against it first and are withdrawn until the axis is unique.
-  * SafetyFactorSolver's round trip, 5.9e-7 against 1e-7 (its cuda arm
-    1.3e-7), and
+  * SafetyFactorSolver's round trip, 5.9e-7 against 5e-7 (its cuda arm
+    meets it at 1.3e-7), and
   * QDrivenCurvedBoundary, which converges with no refusal but recovers g^2
     to 1.1e-5 against 2.4e-6.
   The tracer's round-off stop (M-477) took them from 1.0e-6 and 1.5e-5; the
