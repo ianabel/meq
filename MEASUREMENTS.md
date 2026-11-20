@@ -23257,3 +23257,291 @@ device integrand; the driver's refusal stands on those.
 
 **Reproduce.** `FollowingTauSeam`, `FollowingTauSeam_debug`,
 `FollowingTauSeam_cuda` in each build.
+
+### M-541
+
+**THE POLAR CUT RULE'S ROUND-OFF GUARD, NOT ITS EVALUATION, COSTS SINGLE
+THE PATCH'S AREA: THE GUARD CHARGES THE ANCHOR'S VALUE AND GRADIENT NOISE,
+WHICH IS AFFINE AND WHICH P NEVER SEES, TIMES SHAPES EXTRAPOLATED TO THE
+RAY'S FAR SAMPLES.** `CutBorderJacobian`'s
+`thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder`, the
+anchored column (the patch's area error, m^2), scratch switches in
+`certifyPolar()` and `anchorPatch()` (not committed),
+`builds/parity-{single,double}`.
+
+| k = 3 | n = 8 | 16 | 32 | 64 |
+|---|---|---|---|---|
+| double (M-471) | 4.0798e-04 | 2.3754e-05 | 1.1443e-06 | 4.1100e-08 |
+| single (M-471) | 4.0616e-04 | 2.8241e-05 | 4.0666e-05 | 2.4242e-05 |
+| single, T summed compensated from psi_bnd (TwoProduct, TwoSum) | 4.0881e-04 | 2.3561e-05 | 3.6758e-05 | 2.3566e-05 |
+| and the guard's noise without the anchor's value and gradient terms | 4.0881e-04 | 2.3561e-05 | 1.3075e-06 | 1.0790e-06 |
+| and the guard off | 4.0881e-04 | 2.3561e-05 | 1.3075e-06 | 1.0790e-06 |
+
+1. *psi_bnd's cancellation is not the amplifier.* Forming each
+   coefficient's distance from psi_bnd exactly and summing T with error-free
+   products and a compensated sum left single at 3.7e-5 and 2.4e-5 on the
+   two finest meshes (M-471's run was at an older head, so the coarse
+   levels' small differences are not attributed). Double is unchanged to
+   every digit. M-471 had already ruled out the stored field and the stored
+   Lambda, each rounded to float in double. The compensated evaluation is
+   not committed: it is not the amplifier. The rows below are on top of it.
+2. *The guard is.* 24 of 860 halves are zeroed in single, the zeroed
+   halves' T 8e-5 to 1e-4 against a bound of 3.7e-3 to 4.5e-3. Split, the
+   bound is all `carried`, sum |phi_i| noise_i: the samples at t in [-1, 0]
+   lie through x_X on the far side, up to ( -2.7, 3.8 ) in the element's
+   reference coordinates, where |phi_i| reaches 393, and anchorPatch()'s
+   per-coefficient noise reaches 3.6e-4, most of it the value's and the
+   gradient's at x_X along the node's offset. That part is an affine
+   function of the node, so it moves T by an affine function, which the
+   ray's u^0 and u^1 coefficients carry and P drops. Without it, k = 3
+   reads what the guard off reads.
+3. *But the affine-state check needs a guard.* With that noise dropped, or
+   with an honest storage-only noise, or with the guard tested on the
+   samples less their fitted affine part, `theAnchoredCutReadsARoundOff
+   RemainderAsNoLevelSet` fails in single (3 to 23 elements by case): an
+   affine state's computed T is then above the bound, the extrapolated
+   shapes' own rounding uncounted.
+4. *And the guard off still floors.* 1.31e-6 and 1.08e-6 at n = 32 and 64,
+   order 0.28, against double's 4.80: the remaining floor is the samples'
+   noise through the same far-side shapes.
+
+So the fix is the guard's and the samples' together: samples placed in the
+fan triangle (t in [0, 1]) rather than through x_X, the guard asked of P's
+part of the samples, and a bound that counts the shapes' rounding where
+they are evaluated. Open (`TODO`).
+
+### M-542
+
+**A WARM RESOLVE'S FIRST STEP NO LONGER CRAWLS IN DOUBLE: A GIVEN START
+WHOSE AXIS ROW ALREADY MEETS THE REQUEST IS RE-ESTABLISHED ON THE ITERATE,
+AND THE X-POINT FIXTURES' START FROM ANOTHER PROBLEM'S ANSWER IS NOT.**
+M-480 left it open: iteration 0's axis row is empty on the located path, so
+a warm resolve's first step moved the field with `psi_ax` held and the line
+search cut it to 1/256. `fixed-d-tcv` (`k = 2`, located axis), solved cold,
+`p'` scaled by `1 + h` and restarted from the cold `.nc`, double, `MKL = 1`,
+`OMP = 4`; a scratch build of the branch head with a print at iteration 0.
+
+**What tells the two starts apart**, read at iteration 0 (`s - peak` is the
+axis row on the iterate, before the cold reference's evaluation empties it):
+
+| start | `‖r_0‖` | cold reference | ratio | `s - peak` |
+|---|---|---|---|---|
+| warm, h = 1e-6 | 3.709e-10 | 1.903e-03 | 1.9e-07 | -1.4e-17 |
+| warm, h = 1e-4 | 3.709e-08 | 1.903e-03 | 1.9e-05 | -1.4e-17 |
+| `LinearisedSolve` X-point tangent, from the pinned pre-solve (five runs) | 1.27 | 3.31 | 0.38 | -8.8e-02 |
+
+So the rule is the request's own: a given start whose axis row, weighted as
+the merit weighs it, is within the Newton target was solved with this
+constraint, and the decoupled step's one job (`psi_ax <- max psi_h`) is
+done. No new tolerance.
+
+**Warm resolves**, Newton history (`d` the move of `psi_ax` = 1.7557e-02):
+
+| h | before: steps, history | after: steps, history | `d/h`, both |
+|---|---|---|---|
+| 0 | 0 | 0 | |
+| 1e-6 | 2: 3.709e-10, 3.702e-10, 6.5e-15 | 1: 3.709e-10, 6.5e-15 | 3.5472e-3 |
+| 1e-5 | 2 (first at 1/256) | 1: 3.709e-09, 6.6e-14 | 3.5472e-3 |
+| 1e-4 | 3: 3.709e-08, 3.702e-08, 7.8e-13, 9.9e-18 | 2: 3.709e-08, 7.9e-13, 1.0e-17 | 3.5472e-3 |
+| 2e-4 | 3 | 2: 7.418e-08, 2.1e-12, 1.0e-17 | 3.5472e-3 |
+| 1e-2 | | 2: 3.709e-06, 4.1e-09, 5.1e-15 | 3.5437e-3 |
+
+Same answers to every printed digit, and quadratic from the first step.
+`LinearisedSolve` passes whole with the rule (its X-point tangent keeps the
+decoupled first step). The natural-monotonicity branch head (`8da1abf`,
+M-530) was measured first on the same runs and does not close the crawl:
+2 steps at h = 1e-6 and 1e-5, 3 at 1e-4 and 2e-4, the first at 1/256 each.
+
+**But a start that meets its axis row can still be far.** Both suites at
+the branch head with the rule as first built found `InnerSolveStall`'s
+`aWarmSolveReachesWhatContinuationReaches` (g g' sharpened at the innermost
+knot by 1.003, 1.939 on the axis) red in double: the warm bordered Newton,
+coupled from its neighbour's equilibrium, did not converge in 60 steps; with
+the rule off it converges in 9. So the coupled first step is taken only
+where the line search takes it whole, and otherwise the iterate is put back
+and the decoupled step taken from it. With that, `InnerSolveStall` converges
+in 9, `LinearisedSolve` is green, and the warm resolves above read the same
+steps, histories and digits.
+
+**Asserted** in `OutputConversion`'s
+`aWarmResolveMovesTheAnswerLinearlyInATableStep` (`fixed-h-circular`,
+h = 1e-5 and 2e-5): the first step either is the last or halves the
+residual. At h = 2e-5 double reads 9.91e-08, 7.36e-12, 2.90e-17 and single
+1.006e-07, 1.70e-08 (one step, the round-off stop's); the moves' ratio is
+1.999998 in double and 1.930 in single. With the rule off the first step
+there reads 4.95e-08 to 4.9e-08 at h = 1e-5 and the case is red.
+
+### M-543
+
+**THE FINITE-DIFFERENCE JACOBIAN CHECKS AND THE NEWTON SWEEPS, ONE
+INSTRUMENT AND ONE BOUND IN BOTH BUILDS: A CENTRAL DIFFERENCE AT 1e-5 OF A
+real_t RESIDUAL READS ITS ROUNDING OVER THE STEP, 2e-3 TO 0.2 IN SINGLE;
+RICHARDSON AT A STEP THE CUT RULE ALLOWS, AND SWEEP WINDOWS SINGLE CAN READ,
+MAKE SIX OF NINE GREEN.** `single-jacobian-checks` (6252361, 5a9bf2f,
+6a18332), MFEM installs refreshed and the builds clean. Steps are chosen
+where no element changes its cut within them in either build; differences
+are taken along the step actually stored.
+
+| case | instrument, bound | double, before / after | single, before / after | mutation |
+|---|---|---|---|---|
+| border columns and rows | Richardson 1e-2 (psi_ax, scale); central 3e-4 (psi_bnd, direction) at a label free of cut changes (0.3; 0.305 at k = 2); corner over \|psi_ax corner\|; 1e-3 | 5.9e-9 / 1.3e-6 | 5.7e-2 / 9.3e-5 | 1.98e-2 to 1.58, >= 19.8x the bound |
+| X-point columns | Richardson 1e-3 m; 1e-3 | 5.2e-10 / 2.1e-7 | 5.7e-3 / 5.9e-6 | control 11 to 18 |
+| per-component Newton sweep | windows 3e-2 to 6e-3 (field), 1e-2 to 1e-3 (current) | orders 1.96 to 2.08 | none readable / 1.96 to 2.08 | edge parts off: 0.90 to 1.25 |
+| the element Jacobian (CutSourceJacobian) | Richardson 1e-2; 3e-4 | 1e-11 / 9.3e-5 | 6.5e-5 / 9.6e-5 | 0.61 to 0.95 |
+| PlasmaEdge's sweeps and the split | windows 3e-3 to 3e-4 (j = 0), 1e-2 to 1e-3 (j = 1) | within 0.06 of 2 | none readable / within 0.06 of 2 | fixed rule 0.29 to 0.61 from 2 |
+| patch residual derivatives | Richardson 1e-4 (dofs), 1e-2 (psi_bnd), central 1e-4 (x_X); 1e-3 | 5.9e-7 / 1.4e-5 | O(1) / 1.2e-2 to 9.7: **red** | |
+| delivered integral's edge part | central 1e-3, now with a cut-change check; 1e-3 | 1e-8 / 1.4e-7 | 0.17 / 2.7e-3 at k = 3: **red** (two cut changes at every step) | 1.00 |
+| assembled NPC Jacobian | central 1e-4 (1e-3 changes cuts in double); 1e-3 | 1.1e-8 | 0.55 to 5.7: **red** | 0.41 to 0.58 in double, noise in single |
+
+The x_X mapping check reads 2.6e-7 m in single and 6.7e-16 m in double
+against 5e-7 |x_X|. Single's assembled border corner and delivered
+derivative sit 1.1e-4 to 2.5e-4 relative from double's; not chased. The
+three reds: the patch's residual carries noise far above the format's at
+every step to 1e-2 (M-541's guard is the candidate); k = 3's delivered
+integral changes two cuts at every step from 1e-3 to 3e-2; and the assembled
+check reads the residual's rounding through the trace system's conditioning
+at the largest step double allows, the fixed rule at j = 1 reading the same.
+
+### M-544
+
+**THE DISC STUDY'S HIGHER INTERFACE ORDERS ARE HYPER-RESOLVED: m = 4 MEETS
+5e-7 ON THE COARSEST MESH, AND SINGLE'S LADDER IS ITS SUMS' FLOOR FROM
+THERE.** `SimplexCutRule`'s `theDiscConvergesAtTheInterfaceElementsOrder`,
+relative area / arc errors, `builds/parity-{double,single}`:
+
+| m | n | double | single |
+|---|---|---|---|
+| 2 | 8 | 5.73e-05 / 2.43e-04 | 5.73e-05 / 2.43e-04 |
+| 2 | 16 | 4.32e-06 / 1.32e-05 | 4.31e-06 / 1.32e-05 |
+| 2 | 32 | 2.12e-07 / 6.30e-07 | 2.09e-07 / 6.26e-07 |
+| 4 | 8 | 3.38e-08 / 1.37e-07 | 4.83e-08 / 4.29e-08 |
+| 4 | 16 | 2.61e-10 / 1.69e-09 | 1.38e-08 / 1.61e-07 |
+| 4 | 32 | 4.01e-13 / 3.86e-13 | 6.94e-09 / 1.75e-07 |
+| 6 | 8 | 4.73e-11 / 1.87e-09 | 6.73e-09 / 9.76e-09 |
+| 6 | 16 | 4.59e-14 / 1.13e-12 | 2.86e-09 / 7.60e-09 |
+| 6 | 32 | 3.93e-16 / 3.53e-16 | 1.38e-09 / 2.87e-08 |
+
+The m = 2 orders read 3.73 and 4.35 (area) in both builds. At m = 4 and 6
+double's orders, 5.4 to 12, are read below 1e-7, and single's are its floor.
+So the order is asserted at m = 2 and m = 4 and 6 are asserted within 5e-7
+on every mesh, in both builds; an interface treated at m = 2 reads 5.7e-5 at
+n = 8.
+
+### M-545
+
+**MFEM's COMPENSATED RESIDUAL, ON THE CARD: THE LIMITED TOKAMAK'S SINGLE
+psi_ax MOVES FROM 1.20e-4 OF DOUBLE'S TO 1.08e-4, SO ACCEPTANCE (1) IS NOT
+MET; IT COSTS NOTHING MEASURABLE; AND IT REACHES ONLY THE CUDA ROUTE.**
+`meq-integration` `90bece5eac` in both installs, `builds/parity-{single,double}`
+rebuilt clean, `examples/limited-tokamak.toml`, `MKL = 1`, `OMP = 4`, RTX 2070
+SUPER; `runs/single-parity/compensated/accept.py`.
+
+Double, host: `psi_ax` = 9.484403800416e-02, 10 Newton steps (the same with
+`--device cpu`). Single under `--device cuda`, five runs each way, `[solver]
+CompensatedResidual` off and on (each 9 steps):
+
+| run | off: `psi_ax` | on: `psi_ax` | off / on: solve, s |
+|---|---|---|---|
+| 1 | 9.483335587e-02 | 9.483407811e-02 | 1.120 / 1.126 |
+| 2 | 9.483293180e-02 | 9.483343815e-02 | 1.363 / 1.184 |
+| 3 | 9.483054151e-02 | 9.483352741e-02 | 1.205 / 1.228 |
+| 4 | 9.483142607e-02 | 9.483404602e-02 | 1.037 / 0.984 |
+| 5 | 9.483509221e-02 | 9.483396412e-02 | 0.971 / 1.027 |
+| mean, from double | -1.20e-4 | -1.08e-4 | 1.139 / 1.110 |
+| spread | 4.8e-5 | 6.9e-6 | |
+
+1. *The gap stays.* Compensating MFEM's rows takes 1e-5 of the 1.2e-4 off
+   and narrows the run-to-run spread sevenfold; what is left is not MFEM's.
+   Both stop at a residual of 5.5e-8 to 7.3e-8 (2.2e-7 to 3.0e-7 of the
+   first), under the four-ulp rule. With that rule switched off (scratch)
+   the compensated run takes a tenth step from 7.30e-08 to 5.45e-08 and
+   stops on the halving rule, at 9.483296e-02: the floor is the residual's,
+   not the stop's. MFEM's reply names the next piece: MEQ's integrand,
+   summed plainly before MFEM's fold, and with it MEQ's own evaluation of
+   F at the quadrature points and the border rows. M-484's scratch
+   compensation of MEQ's source sums moved the host gap 1.71e-4 to 1.42e-4.
+2. *Single under CUDA does not repeat to the digit.* Off, `psi_ax` spreads
+   4.8e-5 over five runs; on, 6.9e-6. MFEM's compensated scatter repeats to
+   the bit (its reply), so the rest is MEQ's or the trace solver's.
+3. *The cost is under this card's run-to-run noise:* 1.139 s against 1.110 s
+   mean solve, each over five runs that spread 0.4 s.
+4. *Only the CUDA route.* On the host, and under `--device cpu`, in both
+   builds, MFEM aborts at the first residual ("this NPC residual takes the
+   element loop, which it does not compensate"), since MEQ's source rule is
+   chosen per element and only its device integrand takes the batched
+   caller-integrand route; `AssemblyMode` and `LocalFactorMode` "batched"
+   do not change that. So the driver refuses the key without `--device
+   cuda` and the solver throws where the element loop would run.
+
+### M-547
+
+**SINGLE's LIMITED-TOKAMAK GAP IS THE FLUX EQUATION's B AND C ASSEMBLED IN
+FLOAT: INDEPENDENT ERRORS OF c ULPS ON THEIR ENTRIES MOVE psi_ax BY 2.2e-5 c,
+SO SINGLE's 1.0e-4 TO 1.4e-4 IS c OF ABOUT 5; MEQ's OWN EVALUATION ROUNDED
+TO FLOAT MOVES IT 3.9e-8.** `builds/r5-double` (scratch switches, not
+committed), `examples/limited-tokamak.toml`, double 9.484403800416e-02;
+NewtonRelativeTolerance 1e-8 (3e-8 for the current row) for the rounded
+arms, which floor above 1e-10.
+
+**Arm C, MEQ's evaluation, each output rounded to float:**
+
+| rounded | psi_ax from double |
+|---|---|
+| nothing, at 1e-8 | +2.0e-9 |
+| psi at the quadrature point | -1.9e-8 |
+| F/R at the quadrature point | -1.0e-9 |
+| the element vector | +3.0e-9 |
+| the located peak | -2.6e-8 |
+| the limiter's flux | +9.0e-10 |
+| the plasma current (at 3e-8) | +2.6e-9 |
+| all six (at 3e-8) | +3.9e-8 |
+
+**Arm D, the mesh's vertices rounded to float:** -3.05e-6. An input
+difference: single solves on that mesh, so the comparison for 5e-7 is
+against double on the rounded mesh.
+
+**Restarted from double's answer**, single goes back to -1.13e-4 (switch on)
+and -1.22e-4 (off): its root is biased, not its stop.
+
+**Arm B', relative noise of c u (u = eps_float/2) on every entry of `B`'s
+element matrices (`VectorDivergenceIntegrator`) and `C`'s face matrices
+(`NormalTraceJumpIntegrator`), independent between them:**
+
+| | c = 1 | 4 | 16 | 64 |
+|---|---|---|---|---|
+| B alone | +1.25e-5 | | | |
+| C alone | +9.3e-6 | | | |
+| both | +2.18e-5 | +8.74e-5 | +3.50e-4 | +1.40e-3 |
+
+Linear in c. M-485's Arm B rounded both from ONE double assembly and moved
+psi_ax 2.8e-7, because the rounding errors of related entries are
+correlated; assembled in float, each block is its own quadrature over float
+shapes and geometry, and its few-ulp errors are independent. So
+compensating the residual (M-545) cannot close the gap: the matrices it
+evaluates with are the inconsistent ones. Asked of MFEM
+(`../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md`, Request 1): B
+and C assembled to their correctly rounded `real_t` values, which is Arm B's
+state, 2.8e-7.
+
+### M-546
+
+**SINGLE UNDER CUDA DID NOT REPEAT BECAUSE cuDSS DOES NOT; RUN DETERMINISTIC,
+ONE COLUMN A SOLVE, IT REPEATS TO THE BIT, AT A COST UNDER THE RUN-TO-RUN
+NOISE.** `examples/limited-tokamak.toml`, `--device cuda`, single, `MKL = 1`,
+`OMP = 4`, RTX 2070 SUPER. With `MEQ_STAGE_CHECKSUM`, two runs agree on every
+stage up to the 26th of 324, the first `border.column`: the trace solve's
+output, from inputs identical to the bit. Under the same device with
+`TraceSolver = "pardiso"` two runs agree on all 324. cuDSS 0.8.0 is
+deterministic only in its deterministic mode, which it supports for one
+right-hand side; MEQ solves `N + 4` columns on one factorisation. So the
+trace solver now runs deterministic and walks the columns one `Mult()` at a
+time (`ColumnwiseCuDSS`).
+
+| | `psi_ax`, five runs | solve, mean of five, s |
+|---|---|---|
+| blocked, switch off (M-545) | 9.48305e-02 to 9.48351e-02, spread 4.8e-5 | 0.972 |
+| column by column, switch off | 9.483040451475e-02 every run | 0.987 |
+| column by column, switch on | 9.483432414599e-02 every run (three) | |
+
+The timings are interleaved pairs on a loaded machine (load 9 to 15); the
+difference, 1.5 %, is inside their spread. `DeviceParity` passes with it.

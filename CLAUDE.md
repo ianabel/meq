@@ -264,7 +264,13 @@ round-off, requested of MFEM
 CompensatedResidual` is refused until it lands (`TODO`, *Single precision at
 double's standard*). A restart whose inputs' fingerprint matches the file's
 is exact, and any other takes its first step, so a warm resolve registers a
-change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**).
+change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**). A
+given start whose axis row already meets the request is an answer's
+neighbour and its first step is coupled wherever the line search takes it
+whole, so a warm resolve converges quadratically from it in both builds; a
+start from another problem's answer, or a neighbour whose coupled step
+would be damped, keeps the decoupled first step
+(→ **[M-542](MEASUREMENTS.md#m-542)**).
 `SafetyFactorSolver`'s round trip (5.9e-7 against 5e-7; its `cuda` arm
 meets it at 1.3e-7) and `QDrivenCurvedBoundary` (converged, `g²` 1.1e-5 against 2.4e-6)
 read the map's own floor.
@@ -299,7 +305,15 @@ axis carried into the family's label and divided by the innermost `Ψ_N`
 default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
-**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). The anisotropic suites are qualified
+**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). `MirrorBoxCutRule` is red in single on
+four cases: its assembled Jacobian and its per-component Newton sweep read
+the residual's evaluation round-off through a 1e-5 difference and a
+1e4 eps floor (→ **[M-481](MEASUREMENTS.md#m-481)**; the instrument
+**[M-543](MEASUREMENTS.md#m-543)** restated for `CutBorderJacobian` is not yet
+applied there), its border columns carry the cut geometry's own 64 eps root
+tolerance as a step-independent part (→ **[M-425](MEASUREMENTS.md#m-425)**), and its
+throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
+`TODO`). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its

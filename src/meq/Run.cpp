@@ -2416,18 +2416,12 @@ int meq::Run::Impl::configure()
 	 * memory and about which route the library takes; this one is about a
 	 * vendor library actually executing, and the masks are different questions.
 	 *
-	 * **AND IT COSTS THE INSTRUMENT, DELIBERATELY AND WITH THE BASELINE
-	 * ALREADY BANKED.** cuDSS 0.8.0 leaves `CUDSS_CONFIG_DETERMINISTIC_MODE` at
-	 * 0 and is nondeterministic run to run at up to 3.6e-15 for 16 columns, and
-	 * `SetDeterministic( true )` is supported for ONE right-hand side only --
-	 * refusing MEQ's `N + 4` with `CUDSS_STATUS_NOT_SUPPORTED`, so the one
-	 * configuration MEQ would want determinism in is the one where it cannot
-	 * have it. *"`--device cuda` reproduces `--device cpu` to every printed
-	 * digit"* -- the instrument that root-caused M-79, M-130, M-187 and M-206
-	 * -- ends here. It is spent rather than lost: every exact arm was pinned
-	 * first, `DeviceParity`'s CUDA arm last of all ([M-228](../MEASUREMENTS.md)),
-	 * so the exact baseline is in the history and a later disagreement can be
-	 * compared against it.
+	 * **AND IT REPRODUCES TO THE BIT.** cuDSS 0.8.0 is deterministic only in
+	 * its deterministic mode, which it supports for one right-hand side, so
+	 * the trace solver walks MEQ's N + 4 columns one solve at a time on one
+	 * factorisation (ColumnwiseCuDSS, MEASUREMENTS.md M-546): five runs of the
+	 * limited tokamak in single read the same digits, where the blocked solve
+	 * spread psi_ax by 4.8e-5.
 	 *
 	 * Inherited only. A file naming a trace solver gets the one it named, on a
 	 * device as anywhere else -- *an inherited default has to be honourable in
@@ -2451,6 +2445,23 @@ int meq::Run::Impl::configure()
 			"     DarcyHybridization::SetCompensatedResidual(), which this MFEM\n"
 			"     does not have: it is requested upstream and has not landed.\n"
 			"     Take the key out, or build against an MFEM that has it.\n" );
+		return ConfigurationError;
+	}
+	// AND ONLY UNDER A CUDA DEVICE. MFEM compensates its BATCHED residual
+	// routes and aborts on the element loop rather than not compensating;
+	// MEQ's source takes the batched caller-integrand route only through its
+	// device integrand, so on the host every NPC residual is the element loop
+	// (its rule is chosen per element, sourceRuleIsExplicit()). Measured: the
+	// limited tokamak with the key on aborts at its first residual on the host
+	// and under --device cpu, in both builds (MEASUREMENTS.md M-545).
+	if ( config->getSolver().compensatedResidual && !onCuda )
+	{
+		std::fprintf( stderr,
+			"MEQ: [solver] CompensatedResidual = true applies to MFEM's batched\n"
+			"     residual, which MEQ's source takes only under a CUDA device\n"
+			"     (--device cuda). On the host every residual is MFEM's element\n"
+			"     loop, which the compensation does not reach. Take the key out,\n"
+			"     or run under --device cuda.\n" );
 		return ConfigurationError;
 	}
 
@@ -2591,18 +2602,6 @@ int meq::Run::Impl::configure()
 	 * and not about the solver: a caller who has already asked for one on the
 	 * command line is not in that case at all, and gets cuDSS.
 	 *
-	 * AND IT IS WITHHELD FROM THE FILE FOR A SECOND REASON THAT SURVIVES
-	 * RESIDENCY. cuDSS 0.8.0 leaves CUDSS_CONFIG_DETERMINISTIC_MODE at 0 and
-	 * has no usable switch at MEQ's column count -- SetDeterministic( true )
-	 * is supported for one right-hand side only, and MEQ's bordered step is
-	 * N + 4 columns through ArrayMult -- so the same matrix and the same
-	 * right-hand sides differ run to run at 6.7e-16 to 3.6e-15. That destroys
-	 * "--device cuda reproduces --device cpu to every printed digit", which is
-	 * the instrument that root-caused M-79, M-130 and M-187, and it is why
-	 * DEVICE-PLAN.md section 3.5 orders cuDSS strictly last among the
-	 * residency items. A key in a shipped example would make a run silently
-	 * irreproducible; a flag on the command line is somebody choosing that.
-	 *
 	 * THERE IS ALSO AN IMMEDIATE FAILURE, and it is what made the refusal
 	 * urgent rather than merely principled. Without a Device, CuDSSSolver does
 	 * not fall back: it reads its matrix through SparseMatrix::ReadI/ReadJ/
@@ -2655,11 +2654,6 @@ int meq::Run::Impl::configure()
 			"     system across the bus once per iteration to accelerate a leg\n"
 			"     worth about a fifth of a step. Asking for the device makes\n"
 			"     the rest of the solve resident with it.\n"
-			"\n"
-			"     cuDSS is also nondeterministic run to run at MEQ's column\n"
-			"     count, so a run that takes it cannot be reproduced digit for\n"
-			"     digit. That is a reasonable thing to choose on a command\n"
-			"     line and not a reasonable thing to inherit from a file.\n"
 			"\n"
 			"     Without --device this would not fall back either: CuDSSSolver\n"
 			"     reads host pointers through the device-aware accessors and\n"

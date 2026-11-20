@@ -348,6 +348,53 @@ namespace
 
 
 
+#ifdef MFEM_USE_CUDSS
+	/*
+	 * cuDSS, REPRODUCIBLE: deterministic mode, and every right-hand side its
+	 * own solve. cuDSS 0.8.0 reassociates run to run (6.7e-16 to 3.6e-15 a
+	 * solve in double) unless CUDSS_CONFIG_DETERMINISTIC_MODE is on, and with
+	 * it on it refuses more than one right-hand side, so ArrayMult() walks the
+	 * columns one Mult() at a time on the one factorisation. In single the
+	 * noise is eps-sized per solve and the limited tokamak amplified it to a
+	 * 4.8e-5 spread in psi_ax over five identical runs; PARDISO under the
+	 * same device repeated to the bit, and so does this (MEASUREMENTS.md
+	 * M-546).
+	 */
+	class ColumnwiseCuDSS : public mfem::Solver
+	{
+		public:
+			explicit ColumnwiseCuDSS( std::unique_ptr<mfem::CuDSSSolver> solverIn )
+				: inner( std::move( solverIn ) ) {}
+
+			void SetOperator( // NOLINT(readability-identifier-naming)
+				mfem::Operator const &op ) override
+			{
+				inner->SetOperator( op );
+				height = inner->Height();
+				width = inner->Width();
+			}
+
+			void Mult( mfem::Vector const &b, // NOLINT(readability-identifier-naming)
+			           mfem::Vector &x ) const override
+			{
+				inner->iterative_mode = iterative_mode;
+				inner->Mult( b, x );
+			}
+
+			void ArrayMult( // NOLINT(readability-identifier-naming)
+				mfem::Array<mfem::Vector const *> const &b,
+				mfem::Array<mfem::Vector *> &x ) const override
+			{
+				inner->iterative_mode = iterative_mode;
+				for ( int i = 0; i < b.Size(); ++i )
+					inner->Mult( *b[ i ], *x[ i ] );
+			}
+
+		private:
+			std::unique_ptr<mfem::CuDSSSolver> inner;
+	};
+#endif
+
 	/*
 	 * Build the chosen direct solver, configured as MEQ wants it.
 	 *
@@ -423,7 +470,8 @@ namespace
 				// the first SetOperator -- it verifies against its own null handle.
 				if ( reuseSymbolic )
 					solver->SetReorderingReuse( true );
-				return solver;
+				solver->SetDeterministic( true );
+				return std::make_unique<ColumnwiseCuDSS>( std::move( solver ) );
 #else
 				break;
 #endif
@@ -15730,6 +15778,11 @@ namespace
 				return device;
 			}
 		}
+		if ( compensatedResidualValue )
+			throw std::logic_error( "meq::GradShafranovSolver: setCompensatedResidual( true ) applies to MFEM's batched "
+				"residual, which this source takes only through MEQ's device integrand (a CUDA "
+				"Device and a POD source); here the residual is MFEM's element loop, which the "
+				"compensation does not reach (MEASUREMENTS.md M-545)" );
 		return std::make_unique<mfem::DarcyNPCOperator>( hyb, blockOffsets, darcyRhs );
 	}
 
@@ -17292,6 +17345,11 @@ namespace
 			}
 
 			deviceIntegrandInUse = false;
+			if ( compensatedResidualValue )
+				throw std::logic_error( "meq::GradShafranovSolver: setCompensatedResidual( true ) applies to MFEM's batched "
+					"residual, which this source takes only through MEQ's device integrand (a CUDA "
+					"Device and a POD source); here the residual is MFEM's element loop, which the "
+					"compensation does not reach (MEASUREMENTS.md M-545)" );
 			return std::make_unique<mfem::DarcyNPCOperator>(
 				hyb, blockOffsets, darcyRhs );
 		};
@@ -21249,10 +21307,12 @@ namespace
 		 * Newton ORDER can be read off a history whose first step used a
 		 * different Jacobian from the rest.
 		 *
-		 * **A WHOLE-ITERATE RESTART UNDER THE ROUND-OFF GATE IS
-		 * RE-ESTABLISHED** before its first step: see startedUnderGate below.
-		 * Any other start, a setInitialState() from another problem's answer
-		 * included, keeps the decoupled first step.
+		 * **A GIVEN START THAT IS AN ANSWER'S NEIGHBOUR IS RE-ESTABLISHED**
+		 * before its first step: one under the round-off gate, or one whose
+		 * axis row already meets the request and whose coupled step the line
+		 * search takes whole (see firstStep below). A cold start, a
+		 * setInitialState() from another problem's answer, and a neighbour
+		 * whose coupled step would be damped keep the decoupled first step.
 		 */
 
 		double const target = std::max( newtonAbsoluteTolerance,
@@ -21579,6 +21639,16 @@ namespace
 		};
 
 		bool converged = false;
+		// A neighbour's coupled first step, and the decoupled one it stands
+		// in for, to go back to when the line search will not take it whole.
+		bool neighbourCoupled = false;
+		bool neighbourDeclined = false;
+		double decoupledPeak = 0.0;
+		double decoupledConstraint = 0.0;
+		int decoupledElement = -1;
+		int decoupledDof = -1;
+		bool decoupledLocated = false;
+		int decoupledSeed = -1;
 		for ( int iteration = 0; iteration <= newtonMaxIterations*phaseCount;
 		      ++iteration, ++phaseIteration )
 		{
@@ -21711,22 +21781,50 @@ namespace
 				}
 			}
 			/*
-			 * A START UNDER THE GATE IS AN ANSWER'S NEIGHBOUR, so the branch
-			 * question the comment beside `target` keeps the decoupled first
-			 * step for does not arise, and there that step is wrong in a way
-			 * that matters: the residual is the input's small change, and a
-			 * step that moves the field with psi_ax held put the axis row 5.6e-6
-			 * out on fixed-d-tcv with p' scaled by 1 + 1e-4, against a residual
-			 * of 3.7e-8, so the line search cut it to 1/256 and the round-off
-			 * stop took the crawl (MEASUREMENTS.md M-480). The flag and argDof
-			 * are put back on the iterate before the step is built. A start
-			 * from another problem's answer -- the X-point fixtures' pinned
-			 * pre-solve -- is not under the gate and keeps the decoupled step.
+			 * A GIVEN START THAT IS AN ANSWER'S NEIGHBOUR takes its first step
+			 * COUPLED, re-established on the iterate, wherever the line search
+			 * takes that step whole. Decoupled -- psi_ax held while the field
+			 * moves -- a warm resolve's first step put the axis row 5.6e-6 out
+			 * on fixed-d-tcv with p' scaled by 1 + 1e-4, against a residual of
+			 * 3.7e-8, and the line search cut it to 1/256 (MEASUREMENTS.md
+			 * M-480).
+			 *
+			 * A NEIGHBOUR is a start under the round-off gate, always coupled,
+			 * or a given start whose axis row already meets the request,
+			 * |s - peak| gamma <= target: it was solved with this constraint,
+			 * so the decoupled step's one job, psi_ax <- max psi_h, is done.
+			 * Measured, s - peak reads 1.4e-17 on those warm resolves, and
+			 * 8.8e-2 at the X-point fixtures' start from their pinned
+			 * pre-solve, another problem's answer.
+			 *
+			 * AND ONLY IF THE LINE SEARCH TAKES IT WHOLE. A start can meet its
+			 * axis row and still be far: InnerSolveStall's warm solve, g g'
+			 * sharpened at the innermost knot, does not converge in 60 steps
+			 * coupled from its neighbour's equilibrium and does in 9 decoupled.
+			 * So a coupled first step that Armijo would damp is put back and
+			 * the decoupled step is taken from the same iterate: one extra
+			 * trace solve where it falls back, and the first step is then the
+			 * conservative one that the comment beside `target` keeps (M-542).
 			 */
-			if ( iteration == 0 && startedUnderGate && hasNormalisation )
+		firstStep:
+			neighbourCoupled = false;
+			if ( iteration == 0 && hasNormalisation && startedUnderGate )
 			{
 				peak = peakAt( unknown, s, &argElement, &argDof );
 				constraint = s - peak;
+			}
+			else if ( iteration == 0 && hasNormalisation && stateGivenThisSolve && !neighbourDeclined
+			          && gamma*std::abs( constraint ) <= target )
+			{
+				decoupledPeak = peak;
+				decoupledConstraint = constraint;
+				decoupledElement = argElement;
+				decoupledDof = argDof;
+				decoupledLocated = constraintLocated;
+				decoupledSeed = plasmaSeedElement;
+				peak = peakAt( unknown, s, &argElement, &argDof );
+				constraint = s - peak;
+				neighbourCoupled = true;
 			}
 			if ( !std::isfinite( norm ) )
 				break;
@@ -24120,6 +24218,13 @@ namespace
 				if ( startedUnderGate && iteration == 0 && trial == 0
 				     && std::isfinite( trialMerit ) )
 					accepted = true;
+				// A neighbour's coupled first step that is not taken whole is
+				// not damped: it is replaced by the decoupled one (firstStep).
+				if ( neighbourCoupled && iteration == 0 && trial == 0 && !accepted )
+				{
+					neighbourDeclined = true;
+					break;
+				}
 				if ( accepted )
 				{
 					borderStepHistory.back().damping = damping;
@@ -24141,6 +24246,58 @@ namespace
 					damping *= 0.5;
 			}
 
+			if ( neighbourDeclined && neighbourCoupled )
+			{
+				// Back to the iterate as the trial found it, every border
+				// unknown with it, and to the decoupled axis row.
+				for ( int mode = 0; mode < nModes; ++mode )
+					exteriorCoefficientValues[ static_cast<std::size_t>( mode ) ] =
+						savedCoefficients[ static_cast<std::size_t>( mode ) ];
+				if ( nModes > 0 )
+					moveExteriorLoad();
+				unknown = savedState;
+				s = savedS;
+				if ( boundaryFluxIsUnknown )
+					sB = savedB;
+				if ( currentIsUnknown )
+				{
+					sL = savedL;
+					if ( normalisedSource )
+						normalisedSource->setCurrentScale( sL );
+				}
+				if ( nFree > 0 )
+				{
+					for ( int k = 0; k < nFree; ++k )
+						freeCircuitCurrentValues[ static_cast<std::size_t>( k ) ] =
+							savedCurrents[ static_cast<std::size_t>( k ) ];
+					applyFreeCircuitCurrents();
+				}
+				applyGauge( 0.0 );
+				if ( xPointIsUnknown )
+				{
+					xR = savedXr;
+					xZ = savedXz;
+				}
+				peak = hasNormalisation ? peakAt( unknown, s, &argElement, &argDof ) : 0.0;
+				refreshLimiterContact( unknown );
+				refreshXPoint( unknown );
+				refreshXPointSplit();
+				constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
+				if ( currentIsUnknown )
+					constraintL = assemblePlasmaCurrent( unknown ) - targetMuZeroCurrent;
+				fieldResidual( unknown, s, residual );
+				transmissionAll( unknown, transmission );
+				targetsAll( unknown, targetValues );
+				if ( gaugeBordered )
+					gaugeAll( unknown, gaugeConstraint );
+				peak = decoupledPeak;
+				constraint = decoupledConstraint;
+				argElement = decoupledElement;
+				argDof = decoupledDof;
+				constraintLocated = decoupledLocated;
+				plasmaSeedElement = decoupledSeed;
+				goto firstStep;
+			}
 			if ( !accepted )
 			{
 				if ( bestDamping == 0.0 )
