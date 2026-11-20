@@ -407,7 +407,7 @@ namespace meq
 		if ( !makePlasmaSourceView( source, view, knotList ) )
 			return false;
 		std::vector<CoilView> coilList;
-		mfem::real_t permeability = 0.0;
+		SourceReal permeability = 0.0;
 		if ( !makeCoilViews( source, coilList, permeability ) )
 			return false;
 

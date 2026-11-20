@@ -4448,7 +4448,7 @@ namespace
 		if ( !makePlasmaSourceView( *nonlinearSource, physics.source, knots ) )
 			throw std::logic_error( "meq::GradShafranovSolver: the cut rule's device route needs the source's POD form" );
 		std::vector< CoilView > coils;
-		mfem::real_t permeability = 0;
+		SourceReal permeability = 0;
 		makeCoilViews( *nonlinearSource, coils, permeability );
 		physics.knots = npcConstants.knots.Read();
 		physics.coils = npcConstants.coils.Read();
@@ -4678,7 +4678,7 @@ namespace
 				SourceView view{};
 				std::vector< KnotView > knots;
 				std::vector< CoilView > coils;
-				mfem::real_t permeability = 0;
+				SourceReal permeability = 0;
 				if ( !makePlasmaSourceView( *nonlinearSource, view, knots )
 				     || !makeCoilViews( *nonlinearSource, coils, permeability ) )
 					throw std::logic_error(
@@ -12109,7 +12109,7 @@ namespace
 		SourceView view{};
 		std::vector<KnotView> knots;
 		std::vector<CoilView> coils;
-		mfem::real_t permeability = 0;
+		SourceReal permeability = 0;
 		if ( !makePlasmaSourceView( *nonlinearSource, view, knots )
 		     || !makeCoilViews( *nonlinearSource, coils, permeability ) )
 			return;

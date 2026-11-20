@@ -504,7 +504,7 @@ namespace meq
 	bool axisSourceScanKernel( SourceView const &view,
 	                           mfem::Array<KnotView> const &knots,
 	                           mfem::Array<CoilView> const &coils, int coilCount,
-	                           mfem::real_t permeability,
+	                           SourceReal permeability,
 	                           mfem::Array<AffineTriangle> const &maps,
 	                           mfem::Vector const &nodeXi,
 	                           mfem::Vector const &nodeEta,

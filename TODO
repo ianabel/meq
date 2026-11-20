@@ -227,12 +227,13 @@ Raised 2026-11-18.
     double to freegs4e's branch (17 steps under every thread perturbation)
     and in single to the limited machine's answer; under a Device in single
     it ends at the relocation cap. The device's first residual is the
-    host's to 1.9e-8 from identical input, the integrand's F in real_t
-    against the host's double: M-481's residual round-off, whose fix is
-    SINGLE PRECISION AT DOUBLE'S STANDARD's route (a) (or F promoted to
-    double in the device integrand, a decision for the user). On the fixed
-    rule the fixture fails on the host in double at one thread, so it is no
-    control.
+    host's to 2.3e-8 from identical input with F and dF/dpsi in double on
+    both (meq::SourceReal): what differs is each route's real_t geometry
+    and sums, R and the weight from the coordinate field's factors against
+    the host transformation's. M-481's class; SINGLE PRECISION AT DOUBLE'S
+    STANDARD's route (a), compensated residual evaluation, is the fix. On
+    the fixed rule the fixture fails on the host in double at one thread,
+    so it is no control.
   - THE j = 0 BOX STALLS ON THE HOST (M-512): CutRouteParity's fixed-label
     box at n = 16 with psi_b = 0.05, 0.10, 0.15 holds a flat residual for its
     last 8 of 40 steps, in double with no Device; n = 16 at 0.02 and n = 12

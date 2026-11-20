@@ -103,7 +103,7 @@ namespace meq
 		KnotView const *knots;
 		CoilView const *coils;
 		int coilCount;
-		mfem::real_t permeability;
+		SourceReal permeability;
 		mfem::real_t reaction;
 		mfem::real_t edge;
 		mfem::real_t scale;
@@ -188,6 +188,12 @@ namespace meq
 	                                                          mfem::real_t xi, mfem::real_t eta,
 	                                                          mfem::real_t weight )
 	{
+		/*
+		 * THE SOURCE AND THE POINT'S COEFFICIENT IN DOUBLE, rounded to real_t
+		 * once, as SourceIntegrator forms -w F/R and integrateCutBorder()
+		 * forms w g/R (meq::SourceReal, M-514); the point, its potential and
+		 * the gradient stay real_t, as the host's are.
+		 */
 		CutSourcePhysics const &f = in.physics;
 		AffineTriangle const &map = in.maps[ element ];
 		mfem::real_t radius = 0;
@@ -196,40 +202,45 @@ namespace meq
 		mfem::real_t coefficients[ triangleBasisMaxDofs ];
 		cutFieldCoefficients( in, element, coefficients );
 		int const quantity = in.quantity;
+		SourceReal const r = radius;
 
 		if ( side == static_cast< int >( CutRuleSide::Outside ) )
 		{
 			if ( quantity != static_cast< int >( CutQuantity::Residual ) )
 				return 0;
-			mfem::real_t const outside = coilF( f.coils, f.coilCount, f.permeability, radius, z );
-			if ( outside == mfem::real_t( 0 ) )
+			SourceReal const outside = coilF( f.coils, f.coilCount, f.permeability, radius, z );
+			if ( outside == SourceReal( 0 ) )
 				return 0;
-			return -weight*map.determinant*outside/radius;
+			return static_cast< mfem::real_t >( -SourceReal( weight )*SourceReal( map.determinant )*outside/r );
 		}
 
 		if ( side == static_cast< int >( CutRuleSide::Inside ) )
 		{
-			mfem::real_t psi = 0;
-			evaluateTriangleBasis( in.basis.degree, coefficients, xi, eta, psi, nullptr, nullptr );
-			mfem::real_t const w = weight*map.determinant;
+			mfem::real_t psiValue = 0;
+			evaluateTriangleBasis( in.basis.degree, coefficients, xi, eta, psiValue, nullptr, nullptr );
+			SourceReal const psi = psiValue;
+			SourceReal const w = SourceReal( weight )*SourceReal( map.determinant );
+			SourceReal value = 0;
 			switch ( quantity )
 			{
 				case static_cast< int >( CutQuantity::Residual ):
 				{
-					mfem::real_t const inside = sourceFInside( f.source, f.knots, radius, z, psi )
-					                            + coilF( f.coils, f.coilCount, f.permeability, radius, z );
-					return -w*inside/radius;
+					SourceReal const inside = sourceFInside( f.source, f.knots, radius, z, psi )
+					                          + coilF( f.coils, f.coilCount, f.permeability, radius, z );
+					value = -w*inside/r;
+					break;
 				}
 				case static_cast< int >( CutQuantity::Jacobian ):
-					return -f.reaction*w*sourceDFdPsiInside( f.source, f.knots, radius, z, psi )/radius;
+					value = -SourceReal( f.reaction )*w*sourceDFdPsiInside( f.source, f.knots, radius, z, psi )/r;
+					break;
 				case static_cast< int >( CutQuantity::AxisColumn ):
 				case static_cast< int >( CutQuantity::BoundaryColumn ):
 				case static_cast< int >( CutQuantity::CornerAxis ):
 				case static_cast< int >( CutQuantity::CornerBoundary ):
 				{
-					mfem::real_t dAxis = 0, dBoundary = 0;
+					SourceReal dAxis = 0, dBoundary = 0;
 					sourceNormalisationDerivativesInside( f.source, f.knots, radius, z, psi, dAxis, dBoundary );
-					mfem::real_t g = 0;
+					SourceReal g = 0;
 					if ( quantity == static_cast< int >( CutQuantity::AxisColumn ) )
 						g = -dAxis;
 					else if ( quantity == static_cast< int >( CutQuantity::BoundaryColumn ) )
@@ -238,21 +249,26 @@ namespace meq
 						g = dAxis;
 					else
 						g = dBoundary;
-					return w*g/radius;
+					value = w*g/r;
+					break;
 				}
 				case static_cast< int >( CutQuantity::CurrentColumn ):
-					return w*( -sourceFInside( f.source, f.knots, radius, z, psi )/f.scale )/radius;
+					value = w*( -sourceFInside( f.source, f.knots, radius, z, psi )/SourceReal( f.scale ) )/r;
+					break;
 				case static_cast< int >( CutQuantity::CurrentRow ):
-					return w*sourceDFdPsiInside( f.source, f.knots, radius, z, psi )/radius;
+					value = w*sourceDFdPsiInside( f.source, f.knots, radius, z, psi )/r;
+					break;
 				case static_cast< int >( CutQuantity::Current ):
-					return w*sourceFInside( f.source, f.knots, radius, z, psi )/radius;
+					value = w*sourceFInside( f.source, f.knots, radius, z, psi )/r;
+					break;
 				default:
 					return 0;
 			}
+			return static_cast< mfem::real_t >( value );
 		}
 
 		// The surface rule: the edge's part, on the quantities that carry one.
-		mfem::real_t direction = 0;
+		SourceReal direction = 0;
 		switch ( quantity )
 		{
 			case static_cast< int >( CutQuantity::Jacobian ):
@@ -270,14 +286,15 @@ namespace meq
 		}
 		if ( f.edge == mfem::real_t( 0 ) )
 			return 0;
-		mfem::real_t const jump = sourceEdgeJump( f.source, f.knots, radius, z, in.labels[ element ] );
-		if ( jump == mfem::real_t( 0 ) )
+		SourceReal const jump = sourceEdgeJump( f.source, f.knots, radius, z, in.labels[ element ] );
+		if ( jump == SourceReal( 0 ) )
 			return 0;
 		mfem::real_t value = 0, gx = 0, gy = 0;
 		evaluateTriangleBasis( in.basis.degree, coefficients, xi, eta, value, &gx, &gy );
-		mfem::real_t const gradient = std::sqrt( gx*gx + gy*gy );
-		mfem::real_t const determinant = map.determinant < mfem::real_t( 0 ) ? -map.determinant : map.determinant;
-		return direction*in.signs[ element ]*f.edge*jump*determinant*weight/( radius*gradient );
+		SourceReal const gradient = std::sqrt( SourceReal( gx )*SourceReal( gx ) + SourceReal( gy )*SourceReal( gy ) );
+		SourceReal const determinant = map.determinant < mfem::real_t( 0 ) ? -map.determinant : map.determinant;
+		return static_cast< mfem::real_t >( direction*SourceReal( in.signs[ element ] )*SourceReal( f.edge )*jump
+		                                    *determinant*SourceReal( weight )/( r*gradient ) );
 	}
 
 	/**

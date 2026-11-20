@@ -264,7 +264,14 @@ are these:
   which are the half carrying the physics.
 * **`meq::ResidentIterate`** holds the iterate's other readers, each
   reproducing its host loop to the bit.
-* **`meq::SourceView`** is the POD form of the source.
+* **`meq::SourceView`** is the POD form of the source, **held and evaluated
+  in double** (`meq::SourceReal`) as `meq::Source` and `meq::Profile` are:
+  every device evaluation of F and `dF/dψ` -- the NPC integrands, K4, the
+  plasma loops, the axis scan -- is the host's arithmetic, rounded to
+  `real_t` once per point where `SourceIntegrator` rounds. In double it is
+  `real_t` and nothing moves; in single it costs FP64 on the card and does
+  not by itself bring a device solve onto the host's path, the routes' own
+  `real_t` geometry differing at the same order (→ **[M-514](MEASUREMENTS.md#m-514)**).
 * **`meq::DeviceRows`** is the bordered rows' mirror.
 * **`meq::PsiIntegrand`** is a function of the normalised flux as data: the
   delivered toroidal flux's integrand and the `q`-driven pin rows' functions

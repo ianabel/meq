@@ -22220,7 +22220,8 @@ printed digit, in 10, 10 and 9 steps on the card and 9, 8 and 11 under
 ### M-514
 
 **THE DIVERTED LIBRARY FIXTURE'S DEVICE FAILURE IS SINGLE'S RESIDUAL ROUND-OFF
-ON A BRANCH-SENSITIVE SOLVE, NOT A DEVICE DEFECT.** `CutRouteParity`'s
+ON A BRANCH-SENSITIVE SOLVE, NOT A DEVICE DEFECT, AND THE SOURCE IN DOUBLE
+DOES NOT REMOVE IT.** `CutRouteParity`'s
 diverted case at `ce6` (setXPointBoundary() 0.05 m off freegs4e's X-point,
 the 0.1 m relocation cap), `builds/ce6-double` and `builds/ce6-single`.
 
@@ -22246,3 +22247,18 @@ of its norm, the device integrand evaluating F in `real_t` where
 step (states 6e-7, 4e-6, 3e-6, 1.3e-4 apart) until a line search parts
 them. Under `debug` and `cuda`, with the batched routes or without, the
 bordered step then ends at the relocation cap.
+
+The POD source is now held and evaluated in double on the device
+(`meq::SourceReal`), F and `dF/dψ` rounded to `real_t` once per point as
+`SourceIntegrator` rounds them (the user's decision). Measured after it, the
+same comparison: the first residual differs from the host's by 2.3e-8 of
+its norm (1.9e-8 before), from the same input bits, so the source's
+precision was not the dominant difference; what stays is each route's own
+`real_t` geometry and sums, `R` and the weight from the coordinate field's
+geometric factors against the host transformation's. The diverted case
+still ends at the relocation cap on the card (39 steps), the limited
+machine's `ψ_bnd` moves to 3.229753e-02 against the host's 3.229749e-02
+(3.229757e-02 before), and the hook's residual reads 23.08 ε of the element
+loop's. **FP64's cost on this card, evidence and not a timing**: the
+limited machine's 23-step solve 50 to 52 s before, 57 s after, on the `cuda`
+arm, on a machine shared with other builds.

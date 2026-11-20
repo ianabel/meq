@@ -20,19 +20,19 @@ namespace meq
 		/// factor would be quietly off by the inner one.
 		bool viewOfProfile( Profile const &profile, ProfileView &view,
 		                    std::vector<KnotView> &knots,
-		                    mfem::real_t scale = mfem::real_t( 1 ) )
+		                    SourceReal scale = SourceReal( 1 ) )
 		{
 			if ( auto const *scaled = dynamic_cast<ScaledProfile const *>( &profile ) )
 				return viewOfProfile( scaled->unscaled(), view, knots,
-				                      scale*static_cast<mfem::real_t>( scaled->scale() ) );
+				                      scale*static_cast<SourceReal>( scaled->scale() ) );
 
 			if ( auto const *constant = dynamic_cast<ConstantProfile const *>( &profile ) )
 			{
 				view.kind = static_cast<int>( ProfileKind::Constant );
 				view.limited = 0;
-				view.rightLimit = mfem::real_t( 0 );
+				view.rightLimit = SourceReal( 0 );
 				view.scale = scale;
-				view.constantValue = static_cast<mfem::real_t>( constant->value() );
+				view.constantValue = static_cast<SourceReal>( constant->value() );
 				view.offset = 0;
 				view.count = 0;
 				return true;
@@ -49,16 +49,16 @@ namespace meq
 				auto const *carried = dynamic_cast<EndPieceSplineProfile const *>( spline );
 				view.kind = static_cast<int>( carried != nullptr ? ProfileKind::EndPieceSpline : ProfileKind::Spline );
 				view.limited = carried != nullptr && std::isfinite( carried->rightLimit() ) ? 1 : 0;
-				view.rightLimit = view.limited ? static_cast<mfem::real_t>( carried->rightLimit() ) : mfem::real_t( 0 );
+				view.rightLimit = view.limited ? static_cast<SourceReal>( carried->rightLimit() ) : SourceReal( 0 );
 				view.scale = scale;
-				view.constantValue = mfem::real_t( 0 );
+				view.constantValue = SourceReal( 0 );
 				view.offset = static_cast<int>( knots.size() );
 				view.count = static_cast<int>( data.size() );
 				for ( Knot const &k : data )
 					knots.push_back( KnotView{
-						static_cast<mfem::real_t>( k.psi ),
-						static_cast<mfem::real_t>( k.value ),
-						static_cast<mfem::real_t>( k.derivative ) } );
+						static_cast<SourceReal>( k.psi ),
+						static_cast<SourceReal>( k.value ),
+						static_cast<SourceReal>( k.derivative ) } );
 
 				/*
 				 * UNIFORMITY IS MEASURED FROM THE STORED ABSCISSAE, NOT
@@ -78,8 +78,8 @@ namespace meq
 				 * performance hint whose failure mode is performance.
 				 */
 				view.uniform = 0;
-				view.firstKnot = static_cast<mfem::real_t>( data.front().psi );
-				view.inverseSpacing = mfem::real_t( 1 );
+				view.firstKnot = static_cast<SourceReal>( data.front().psi );
+				view.inverseSpacing = SourceReal( 1 );
 				if ( data.size() >= 2 )
 				{
 					double const h = data[ 1 ].psi - data[ 0 ].psi;
@@ -93,7 +93,7 @@ namespace meq
 					if ( uniform )
 					{
 						view.uniform = 1;
-						view.inverseSpacing = static_cast<mfem::real_t>( 1.0/h );
+						view.inverseSpacing = static_cast<SourceReal>( 1.0/h );
 					}
 				}
 				return true;
@@ -114,7 +114,7 @@ namespace meq
 		if ( auto const *soloviev = dynamic_cast<SolovievSource const *>( &source ) )
 		{
 			view.kind = static_cast<int>( SourceKind::Soloviev );
-			view.solovievA = static_cast<mfem::real_t>( soloviev->a() );
+			view.solovievA = static_cast<SourceReal>( soloviev->a() );
 			return true;
 		}
 
@@ -134,25 +134,25 @@ namespace meq
 		 */
 
 		view.kind = static_cast<int>( SourceKind::NormalisedMHD );
-		view.permeability = static_cast<mfem::real_t>( mhd->mu0() );
-		view.psiAxis = static_cast<mfem::real_t>( mhd->normalisation() );
-		view.psiBoundary = static_cast<mfem::real_t>( mhd->boundaryNormalisation() );
-		view.currentScale = static_cast<mfem::real_t>( mhd->currentScale() );
+		view.permeability = static_cast<SourceReal>( mhd->mu0() );
+		view.psiAxis = static_cast<SourceReal>( mhd->normalisation() );
+		view.psiBoundary = static_cast<SourceReal>( mhd->boundaryNormalisation() );
+		view.currentScale = static_cast<SourceReal>( mhd->currentScale() );
 		view.confineToPlasma = mhd->plasmaSupport() ? 1 : 0;
-		view.supportAxis = static_cast<mfem::real_t>( mhd->supportAxis() );
-		view.supportBoundary = static_cast<mfem::real_t>( mhd->supportBoundary() );
+		view.supportAxis = static_cast<SourceReal>( mhd->supportAxis() );
+		view.supportBoundary = static_cast<SourceReal>( mhd->supportBoundary() );
 		view.supportShape = static_cast<int>( mhd->plasmaSupportShape() );
-		view.axialEdge = static_cast<mfem::real_t>( mhd->plasmaSupportAxialEdge() );
+		view.axialEdge = static_cast<SourceReal>( mhd->plasmaSupportAxialEdge() );
 
 		return viewOfProfile( mhd->pPrime(), view.pPrime, knots )
 		       && viewOfProfile( mhd->ggPrime(), view.ggPrime, knots );
 	}
 
 	bool makeCoilViews( Source const &source, std::vector<CoilView> &coils,
-	                    mfem::real_t &permeability )
+	                    SourceReal &permeability )
 	{
 		coils.clear();
-		permeability = mfem::real_t( 0 );
+		permeability = SourceReal( 0 );
 
 		/*
 		 * ASKED OF meq::Source RATHER THAN OF A WRAPPER TYPE. `conductors()`
@@ -165,17 +165,17 @@ namespace meq
 		if ( set == nullptr )
 			return true;   // no conductors: an empty list, not a refusal
 
-		permeability = static_cast<mfem::real_t>( set->mu0() );
+		permeability = static_cast<SourceReal>( set->mu0() );
 		coils.reserve( set->size() );
 		for ( std::size_t i = 0; i < set->size(); ++i )
 		{
 			Coil const &c = set->coil( i );
 			coils.push_back( CoilView{
-				static_cast<mfem::real_t>( c.minRadius() ),
-				static_cast<mfem::real_t>( c.maxRadius() ),
-				static_cast<mfem::real_t>( c.zMin() ),
-				static_cast<mfem::real_t>( c.zMax() ),
-				static_cast<mfem::real_t>( c.currentDensity() ) } );
+				static_cast<SourceReal>( c.minRadius() ),
+				static_cast<SourceReal>( c.maxRadius() ),
+				static_cast<SourceReal>( c.zMin() ),
+				static_cast<SourceReal>( c.zMax() ),
+				static_cast<SourceReal>( c.currentDensity() ) } );
 		}
 		return true;
 	}

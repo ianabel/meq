@@ -46,7 +46,7 @@ namespace meq
 				case static_cast<int>( PlasmaQuantity::NormalisationCorner ):
 				{
 					// w = ip.weight*Weight()/R; w*dAxis and w*dBoundary.
-					mfem::real_t dAxis = 0, dBoundary = 0;
+					SourceReal dAxis = 0, dBoundary = 0;
 					sourceNormalisationDerivatives( in.source, in.knots, radius, z,
 					                                psi, dAxis, dBoundary );
 					mfem::real_t const w = pointWeight/radius;
@@ -74,7 +74,7 @@ namespace meq
 				case static_cast<int>( PlasmaQuantity::BoundaryColumn ):
 				{
 					// -weight*derivative/radius, weight = ip.weight*Weight().
-					mfem::real_t dAxis = 0, dBoundary = 0;
+					SourceReal dAxis = 0, dBoundary = 0;
 					sourceNormalisationDerivatives( in.source, in.knots, radius, z,
 					                                psi, dAxis, dBoundary );
 					mfem::real_t const derivative =
@@ -486,7 +486,7 @@ namespace meq
 	bool axisSourceScanKernel( SourceView const &view,
 	                           mfem::Array<KnotView> const &knots,
 	                           mfem::Array<CoilView> const &coils, int coilCount,
-	                           mfem::real_t permeability,
+	                           SourceReal permeability,
 	                           mfem::Array<AffineTriangle> const &maps,
 	                           mfem::Vector const &nodeXi,
 	                           mfem::Vector const &nodeEta,
@@ -503,7 +503,7 @@ namespace meq
 		auto *d_axis = onAxis.Write();
 		SourceView const source = view;
 		int const count = coilCount;
-		mfem::real_t const mu = permeability;
+		SourceReal const mu = permeability;
 		int const nn = nodes;
 
 		mfem::forall( elements, [ = ] MFEM_HOST_DEVICE ( int e )

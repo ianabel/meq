@@ -29,7 +29,7 @@ namespace meq
 				                   mfem::BlockVector const &loadIn,
 				                   DeviceIntegrandInputs const &inputs,
 				                   SourceView const &view,
-				                   mfem::real_t permeabilityIn,
+				                   SourceReal permeabilityIn,
 				                   DeviceConstants const &constantsIn )
 					: mfem::DarcyNPCOperator( hybridization, offsetsIn, loadIn ),
 					  hyb( &hybridization ), load( &loadIn ), hooks( inputs.hooks ),
@@ -80,7 +80,7 @@ namespace meq
 					int const *flags;
 					int const *shiftOffsets;
 					mfem::real_t const *shift;
-					mfem::real_t permeability;
+					SourceReal permeability;
 					int coilCount;
 					bool hasShift;
 					/// The cut rule's elements, carried by the additive term;
@@ -93,20 +93,26 @@ namespace meq
 					{
 						if ( cut != nullptr && cut[ element ] != 0 )
 							return mfem::real_t( 0 );
-						mfem::real_t const psi = hasShift
-							? u + shift[ shiftOffsets[ element ] + point ] : u;
+						/*
+						 * IN DOUBLE, AS SourceIntegrator EVALUATES IT: the flux
+						 * with psi_c, the source and the division by R, rounded
+						 * to real_t once (meq::SourceReal, M-514).
+						 */
+						SourceReal const psi = hasShift
+							? SourceReal( u ) + SourceReal( shift[ shiftOffsets[ element ] + point ] )
+							: SourceReal( u );
 
 						// ( plasma, gated by the element flag ) + coil. One
 						// expression for sourceValue()'s two branches; the gate
 						// is the only difference between them.
-						mfem::real_t total =
+						SourceReal total =
 							coilF( coils, coilCount, permeability, radius, z );
 						if ( flags[ element ] != 0 )
 							total += sourceF( view, knots, radius, z, psi );
 
 						// The weight and the basis contraction are upstream's,
 						// so this returns the integrand and nothing else.
-						return -total/radius;
+						return static_cast<mfem::real_t>( -total/SourceReal( radius ) );
 					}
 				};
 
@@ -136,14 +142,15 @@ namespace meq
 						if ( flags[ element ] == 0 )
 							return mfem::real_t( 0 );
 
-						mfem::real_t const psi = hasShift
-							? u + shift[ shiftOffsets[ element ] + point ] : u;
-						mfem::real_t const slope = sourceDFdPsi( view, knots, radius, z, psi );
+						SourceReal const psi = hasShift
+							? SourceReal( u ) + SourceReal( shift[ shiftOffsets[ element ] + point ] )
+							: SourceReal( u );
+						SourceReal const slope = sourceDFdPsi( view, knots, radius, z, psi );
 						// SourceIntegrator::AssembleElementGrad()'s theta,
-						// which is zero under Picard.
+						// which is zero under Picard; in double, rounded once.
 						if ( reaction == mfem::real_t( 1 ) )
-							return -slope/radius;
-						return -reaction*slope/radius;
+							return static_cast<mfem::real_t>( -slope/SourceReal( radius ) );
+						return static_cast<mfem::real_t>( -SourceReal( reaction )*slope/SourceReal( radius ) );
 					}
 				};
 
@@ -463,7 +470,7 @@ namespace meq
 				/// The owner's per-evaluation answers, borrowed; may be null.
 				DeviceSourceHooks *hooks;
 				Source const *source;
-				mfem::real_t permeability;
+				SourceReal permeability;
 
 				mfem::Array<int> offsets, locOffsets;
 
@@ -497,7 +504,7 @@ namespace meq
 			return nullptr;
 
 		std::vector<CoilView> coilList;
-		mfem::real_t permeability = 0;
+		SourceReal permeability = 0;
 		if ( !makeCoilViews( *inputs.source, coilList, permeability ) )
 			return nullptr;
 
