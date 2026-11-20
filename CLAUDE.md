@@ -262,9 +262,11 @@ double's standard*). A restart whose inputs' fingerprint matches the file's
 is exact, and any other takes its first step, so a warm resolve registers a
 change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**). A
 given start whose axis row already meets the request is an answer's
-neighbour and its first step is coupled, so a warm resolve converges
-quadratically from it in both builds; a start from another problem's answer
-keeps the decoupled first step (→ **[M-542](MEASUREMENTS.md#m-542)**).
+neighbour and its first step is coupled wherever the line search takes it
+whole, so a warm resolve converges quadratically from it in both builds; a
+start from another problem's answer, or a neighbour whose coupled step
+would be damped, keeps the decoupled first step
+(→ **[M-542](MEASUREMENTS.md#m-542)**).
 `SafetyFactorSolver`'s round trip (5.9e-7 against 5e-7; its `cuda` arm
 meets it at 1.3e-7) and `QDrivenCurvedBoundary` (converged, `g²` 1.1e-5 against 2.4e-6)
 read the map's own floor.

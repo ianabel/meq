@@ -23380,12 +23380,24 @@ decoupled first step). The natural-monotonicity branch head (`8da1abf`,
 M-530) was measured first on the same runs and does not close the crawl:
 2 steps at h = 1e-6 and 1e-5, 3 at 1e-4 and 2e-4, the first at 1/256 each.
 
+**But a start that meets its axis row can still be far.** Both suites at
+the branch head with the rule as first built found `InnerSolveStall`'s
+`aWarmSolveReachesWhatContinuationReaches` (g g' sharpened at the innermost
+knot by 1.003, 1.939 on the axis) red in double: the warm bordered Newton,
+coupled from its neighbour's equilibrium, did not converge in 60 steps; with
+the rule off it converges in 9. So the coupled first step is taken only
+where the line search takes it whole, and otherwise the iterate is put back
+and the decoupled step taken from it. With that, `InnerSolveStall` converges
+in 9, `LinearisedSolve` is green, and the warm resolves above read the same
+steps, histories and digits.
+
 **Asserted** in `OutputConversion`'s
 `aWarmResolveMovesTheAnswerLinearlyInATableStep` (`fixed-h-circular`,
 h = 1e-5 and 2e-5): the first step either is the last or halves the
 residual. At h = 2e-5 double reads 9.91e-08, 7.36e-12, 2.90e-17 and single
 1.006e-07, 1.70e-08 (one step, the round-off stop's); the moves' ratio is
-1.999998 in double and 1.930 in single.
+1.999998 in double and 1.930 in single. With the rule off the first step
+there reads 4.95e-08 to 4.9e-08 at h = 1e-5 and the case is red.
 
 ### M-544
 

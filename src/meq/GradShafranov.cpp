@@ -21146,9 +21146,10 @@ namespace
 		 *
 		 * **A GIVEN START THAT IS AN ANSWER'S NEIGHBOUR IS RE-ESTABLISHED**
 		 * before its first step: one under the round-off gate, or one whose
-		 * axis row already meets the request (see below). A cold start, and a
-		 * setInitialState() from another problem's answer, keep the decoupled
-		 * first step.
+		 * axis row already meets the request and whose coupled step the line
+		 * search takes whole (see firstStep below). A cold start, a
+		 * setInitialState() from another problem's answer, and a neighbour
+		 * whose coupled step would be damped keep the decoupled first step.
 		 */
 
 		double const target = std::max( newtonAbsoluteTolerance,
@@ -21475,6 +21476,16 @@ namespace
 		};
 
 		bool converged = false;
+		// A neighbour's coupled first step, and the decoupled one it stands
+		// in for, to go back to when the line search will not take it whole.
+		bool neighbourCoupled = false;
+		bool neighbourDeclined = false;
+		double decoupledPeak = 0.0;
+		double decoupledConstraint = 0.0;
+		int decoupledElement = -1;
+		int decoupledDof = -1;
+		bool decoupledLocated = false;
+		int decoupledSeed = -1;
 		for ( int iteration = 0; iteration <= newtonMaxIterations*phaseCount;
 		      ++iteration, ++phaseIteration )
 		{
@@ -21607,31 +21618,50 @@ namespace
 				}
 			}
 			/*
-			 * A GIVEN START THAT IS AN ANSWER'S NEIGHBOUR is re-established on
-			 * the iterate, so the branch question the comment beside `target`
-			 * keeps the decoupled first step for does not arise, and there
-			 * that step is wrong in a way that matters: the residual is the
-			 * input's small change, and a step that moves the field with
-			 * psi_ax held put the axis row 5.6e-6 out on fixed-d-tcv with p'
-			 * scaled by 1 + 1e-4, against a residual of 3.7e-8, so the line
-			 * search cut it to 1/256 (MEASUREMENTS.md M-480). The flag and
-			 * argDof are put back on the iterate before the step is built.
+			 * A GIVEN START THAT IS AN ANSWER'S NEIGHBOUR takes its first step
+			 * COUPLED, re-established on the iterate, wherever the line search
+			 * takes that step whole. Decoupled -- psi_ax held while the field
+			 * moves -- a warm resolve's first step put the axis row 5.6e-6 out
+			 * on fixed-d-tcv with p' scaled by 1 + 1e-4, against a residual of
+			 * 3.7e-8, and the line search cut it to 1/256 (MEASUREMENTS.md
+			 * M-480).
 			 *
-			 * A NEIGHBOUR is a start under the round-off gate, or a given
-			 * start whose axis row already meets the request, |s - peak|
-			 * gamma <= target: it was solved with this constraint, so the
-			 * decoupled step's one job, psi_ax <- max psi_h, is done, and what
-			 * is left of it is a Newton step with the axis column dropped.
-			 * Measured, s - peak there reads 1.4e-17, and at the X-point
-			 * fixtures' start from their pinned pre-solve, another problem's
-			 * answer, 8.8e-2: that one keeps the decoupled step (M-542).
+			 * A NEIGHBOUR is a start under the round-off gate, always coupled,
+			 * or a given start whose axis row already meets the request,
+			 * |s - peak| gamma <= target: it was solved with this constraint,
+			 * so the decoupled step's one job, psi_ax <- max psi_h, is done.
+			 * Measured, s - peak reads 1.4e-17 on those warm resolves, and
+			 * 8.8e-2 at the X-point fixtures' start from their pinned
+			 * pre-solve, another problem's answer.
+			 *
+			 * AND ONLY IF THE LINE SEARCH TAKES IT WHOLE. A start can meet its
+			 * axis row and still be far: InnerSolveStall's warm solve, g g'
+			 * sharpened at the innermost knot, does not converge in 60 steps
+			 * coupled from its neighbour's equilibrium and does in 9 decoupled.
+			 * So a coupled first step that Armijo would damp is put back and
+			 * the decoupled step is taken from the same iterate: one extra
+			 * trace solve where it falls back, and the first step is then the
+			 * conservative one that the comment beside `target` keeps (M-542).
 			 */
-			if ( iteration == 0 && hasNormalisation
-			     && ( startedUnderGate
-			          || ( stateGivenThisSolve && gamma*std::abs( constraint ) <= target ) ) )
+		firstStep:
+			neighbourCoupled = false;
+			if ( iteration == 0 && hasNormalisation && startedUnderGate )
 			{
 				peak = peakAt( unknown, s, &argElement, &argDof );
 				constraint = s - peak;
+			}
+			else if ( iteration == 0 && hasNormalisation && stateGivenThisSolve && !neighbourDeclined
+			          && gamma*std::abs( constraint ) <= target )
+			{
+				decoupledPeak = peak;
+				decoupledConstraint = constraint;
+				decoupledElement = argElement;
+				decoupledDof = argDof;
+				decoupledLocated = constraintLocated;
+				decoupledSeed = plasmaSeedElement;
+				peak = peakAt( unknown, s, &argElement, &argDof );
+				constraint = s - peak;
+				neighbourCoupled = true;
 			}
 			if ( !std::isfinite( norm ) )
 				break;
@@ -24025,6 +24055,13 @@ namespace
 				if ( startedUnderGate && iteration == 0 && trial == 0
 				     && std::isfinite( trialMerit ) )
 					accepted = true;
+				// A neighbour's coupled first step that is not taken whole is
+				// not damped: it is replaced by the decoupled one (firstStep).
+				if ( neighbourCoupled && iteration == 0 && trial == 0 && !accepted )
+				{
+					neighbourDeclined = true;
+					break;
+				}
 				if ( accepted )
 				{
 					borderStepHistory.back().damping = damping;
@@ -24046,6 +24083,58 @@ namespace
 					damping *= 0.5;
 			}
 
+			if ( neighbourDeclined && neighbourCoupled )
+			{
+				// Back to the iterate as the trial found it, every border
+				// unknown with it, and to the decoupled axis row.
+				for ( int mode = 0; mode < nModes; ++mode )
+					exteriorCoefficientValues[ static_cast<std::size_t>( mode ) ] =
+						savedCoefficients[ static_cast<std::size_t>( mode ) ];
+				if ( nModes > 0 )
+					moveExteriorLoad();
+				unknown = savedState;
+				s = savedS;
+				if ( boundaryFluxIsUnknown )
+					sB = savedB;
+				if ( currentIsUnknown )
+				{
+					sL = savedL;
+					if ( normalisedSource )
+						normalisedSource->setCurrentScale( sL );
+				}
+				if ( nFree > 0 )
+				{
+					for ( int k = 0; k < nFree; ++k )
+						freeCircuitCurrentValues[ static_cast<std::size_t>( k ) ] =
+							savedCurrents[ static_cast<std::size_t>( k ) ];
+					applyFreeCircuitCurrents();
+				}
+				applyGauge( 0.0 );
+				if ( xPointIsUnknown )
+				{
+					xR = savedXr;
+					xZ = savedXz;
+				}
+				peak = hasNormalisation ? peakAt( unknown, s, &argElement, &argDof ) : 0.0;
+				refreshLimiterContact( unknown );
+				refreshXPoint( unknown );
+				refreshXPointSplit();
+				constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
+				if ( currentIsUnknown )
+					constraintL = assemblePlasmaCurrent( unknown ) - targetMuZeroCurrent;
+				fieldResidual( unknown, s, residual );
+				transmissionAll( unknown, transmission );
+				targetsAll( unknown, targetValues );
+				if ( gaugeBordered )
+					gaugeAll( unknown, gaugeConstraint );
+				peak = decoupledPeak;
+				constraint = decoupledConstraint;
+				argElement = decoupledElement;
+				argDof = decoupledDof;
+				constraintLocated = decoupledLocated;
+				plasmaSeedElement = decoupledSeed;
+				goto firstStep;
+			}
 			if ( !accepted )
 			{
 				if ( bestDamping == 0.0 )
