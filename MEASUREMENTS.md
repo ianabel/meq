@@ -23545,3 +23545,29 @@ time (`ColumnwiseCuDSS`).
 
 The timings are interleaved pairs on a loaded machine (load 9 to 15); the
 difference, 1.5 %, is inside their spread. `DeviceParity` passes with it.
+
+### M-549
+
+**ACCEPTANCE (3), q_h's FLOOR ON THE NPC ROUTE: WITH THE SWITCH ON IT IS
+THE TRACE's OWN, 9.6e-7 rms (8 eps) OF ITS LARGEST VALUE, AGAINST 2.9e-6
+OFF; NO DIFFERENTIATION FACTOR, WHERE THE LINEAR PATH's RECOVERY CARRIES 16.**
+M-371's measure on a non-linear problem: `examples/limited-tokamak.toml`
+solved cold 21 times with `p'` scaled by `1 + j 1e-5`, `j = -10..10`; sigma
+the second differences' root mean square over the dofs, over sqrt( 6 ), of
+the field's largest value, root mean square / worst dof. Single under
+`--device cuda` with deterministic cuDSS (M-546), `builds/parity-single` at
+`455a17f`; `runs/single-parity/qfloor/qfloor.py`.
+
+| | `q_h` (flux) | `psi_h` | trace |
+|---|---|---|---|
+| double | 1.1e-12 / 1.6e-11 | 8.3e-13 / 5.3e-12 | 8.2e-13 / 5.3e-12 |
+| single, switch off | 2.93e-6 / 3.08e-5 | 2.59e-6 / 1.26e-5 | 2.53e-6 / 1.26e-5 |
+| single, switch on | 9.63e-7 / 9.18e-6 | 9.46e-7 / 4.16e-6 | 9.25e-7 / 4.17e-6 |
+
+Double's row is its Newton stop (relative 1e-10), not its round-off. Where
+`q` is a Newton unknown, `q_h` carries the trace's noise and no more: the
+16x of M-479 is the linear path's recovery differentiating the trace. The
+compensated residual takes all three down threefold, to 8 eps. The local
+matrices do not depend on the scale of `p'`, so B and C's float-assembly
+bias (M-547) is the same in every state and cancels in a second difference:
+this is the evaluation's noise, not the root's bias.
