@@ -20525,10 +20525,11 @@ namespace
 		 * Newton ORDER can be read off a history whose first step used a
 		 * different Jacobian from the rest.
 		 *
-		 * **A WHOLE-ITERATE RESTART UNDER THE ROUND-OFF GATE IS
-		 * RE-ESTABLISHED** before its first step: see startedUnderGate below.
-		 * Any other start, a setInitialState() from another problem's answer
-		 * included, keeps the decoupled first step.
+		 * **A GIVEN START THAT IS AN ANSWER'S NEIGHBOUR IS RE-ESTABLISHED**
+		 * before its first step: one under the round-off gate, or one whose
+		 * axis row already meets the request (see below). A cold start, and a
+		 * setInitialState() from another problem's answer, keep the decoupled
+		 * first step.
 		 */
 
 		double const target = std::max( newtonAbsoluteTolerance,
@@ -20987,19 +20988,28 @@ namespace
 				}
 			}
 			/*
-			 * A START UNDER THE GATE IS AN ANSWER'S NEIGHBOUR, so the branch
-			 * question the comment beside `target` keeps the decoupled first
-			 * step for does not arise, and there that step is wrong in a way
-			 * that matters: the residual is the input's small change, and a
-			 * step that moves the field with psi_ax held put the axis row 5.6e-6
-			 * out on fixed-d-tcv with p' scaled by 1 + 1e-4, against a residual
-			 * of 3.7e-8, so the line search cut it to 1/256 and the round-off
-			 * stop took the crawl (MEASUREMENTS.md M-480). The flag and argDof
-			 * are put back on the iterate before the step is built. A start
-			 * from another problem's answer -- the X-point fixtures' pinned
-			 * pre-solve -- is not under the gate and keeps the decoupled step.
+			 * A GIVEN START THAT IS AN ANSWER'S NEIGHBOUR is re-established on
+			 * the iterate, so the branch question the comment beside `target`
+			 * keeps the decoupled first step for does not arise, and there
+			 * that step is wrong in a way that matters: the residual is the
+			 * input's small change, and a step that moves the field with
+			 * psi_ax held put the axis row 5.6e-6 out on fixed-d-tcv with p'
+			 * scaled by 1 + 1e-4, against a residual of 3.7e-8, so the line
+			 * search cut it to 1/256 (MEASUREMENTS.md M-480). The flag and
+			 * argDof are put back on the iterate before the step is built.
+			 *
+			 * A NEIGHBOUR is a start under the round-off gate, or a given
+			 * start whose axis row already meets the request, |s - peak|
+			 * gamma <= target: it was solved with this constraint, so the
+			 * decoupled step's one job, psi_ax <- max psi_h, is done, and what
+			 * is left of it is a Newton step with the axis column dropped.
+			 * Measured, s - peak there reads 1.4e-17, and at the X-point
+			 * fixtures' start from their pinned pre-solve, another problem's
+			 * answer, 8.8e-2: that one keeps the decoupled step (M-542).
 			 */
-			if ( iteration == 0 && startedUnderGate && hasNormalisation )
+			if ( iteration == 0 && hasNormalisation
+			     && ( startedUnderGate
+			          || ( stateGivenThisSolve && gamma*std::abs( constraint ) <= target ) ) )
 			{
 				peak = peakAt( unknown, s, &argElement, &argDof );
 				constraint = s - peak;
