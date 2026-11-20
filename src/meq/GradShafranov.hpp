@@ -5852,6 +5852,17 @@ namespace meq
 			void setDevicePointRoutes( bool allowed );
 
 			/**
+			 * WHETHER setTauFollowsReaction()'S FACE STABILISATION MAY TAKE
+			 * UPSTREAM'S DEVICE SEAM under a Device whose device integrand is
+			 * in use: the residual and the gradient then evaluate it on the
+			 * device through meq::DeviceFaceTauInputs, batched with the live
+			 * face constraint admitted. On by default; off is MFEM's element
+			 * loop on the stabilisation's host Eval() and EvalGrad(), kept for
+			 * the test that compares the two (FollowingTauSeam).
+			 */
+			void setFaceTauSeam( bool allowed );
+
+			/**
 			 * `int_Omega_h f( Psi )/R dA`, @a f a PsiIntegrand, by
 			 * integrateOverDomain()'s rule and domain: every element, `psi_h`
 			 * alone, `R > 0`. One partial per element summed in element order
@@ -7909,6 +7920,8 @@ namespace meq
 			mutable long faceTauShiftSequence = -1;
 			mutable int faceTauShiftElements = -1;
 			mutable int faceTauPointsPerPair = 0;
+			/// setFaceTauSeam().
+			bool faceTauSeamAllowed = true;
 
 			/// Freeze that wrapper at @a psi, or thaw it with null; a no-op
 			/// without one. postProcess()'s, around Reconstruct().

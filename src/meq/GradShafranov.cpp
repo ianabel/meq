@@ -3915,8 +3915,8 @@ namespace
 				/*
 				 * psi_c AT EVERY FACE POINT THE FACE INTEGRATORS VISIT, once per
 				 * mesh, as SourceIntegrator::buildConductorCache() holds it at
-				 * the element points: uncached, the filament sum at face points
-				 * was a quarter of a GF1 run (M-348). Keyed by element and the
+				 * the element points: uncached, the filament sum would run at
+				 * every face point of every residual. Keyed by element and the
 				 * point's reference coordinates, which MFEM's face loop computes
 				 * by the same FaceElementTransformations call this does.
 				 */
@@ -10424,6 +10424,11 @@ namespace
 		return assemblePlasmaCurrent( solution );
 	}
 
+	void GradShafranovSolver::setFaceTauSeam( bool allowed )
+	{
+		faceTauSeamAllowed = allowed;
+	}
+
 	void GradShafranovSolver::setDevicePointRoutes( bool allowed )
 	{
 		devicePointRoutesAllowed = allowed;
@@ -11779,7 +11784,7 @@ namespace
 		 */
 		// Only where a device operator can be built to take it: the table is
 		// a filament sum at every face point, wasted on a host run.
-		if ( reactionStabilization && darcy && darcy->GetHybridization()
+		if ( faceTauSeamAllowed && reactionStabilization && darcy && darcy->GetHybridization()
 		     && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) && deviceKernelsBuilt() )
 		{
 			auto const &following =
@@ -14114,7 +14119,8 @@ namespace
 		 * integrand is in use and the inputs carried one; the predicates are
 		 * then upstream's with the live face constraint admitted.
 		 */
-		if ( !deviceIntegrandInUse || !reactionStabilization || !darcy || !darcy->GetHybridization() )
+		if ( !faceTauSeamAllowed || !deviceIntegrandInUse || !reactionStabilization || !darcy
+		     || !darcy->GetHybridization() )
 			return false;
 		auto const &following =
 			static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
@@ -14662,8 +14668,8 @@ namespace
 		 *
 		 * the domain column's own integrand differentiated in psi -- by a
 		 * central difference at the point, which costs two calls of it rather
-		 * than two residuals per column. Checked against the differenced
-		 * columns to 1e-9 relative (MEASUREMENTS.md M-348). Serial: the trace
+		 * than two residuals per column. BorderColumn::Differenced is the
+		 * standing control (MEASUREMENTS.md M-349). Serial: the trace
 		 * rows are shared between a face's two sides.
 		 */
 		std::vector<double> gPlus( count ), gMinus( count );

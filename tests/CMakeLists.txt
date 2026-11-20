@@ -430,7 +430,7 @@ if(TARGET PlasmaConnectivity)
 endif()
 
 # THE FOLLOWING TAU ON THE DEVICE SEAM: FollowingTauSeam under an mfem::Device,
-# where AssemblyMode::Batched hands the face tau to upstream's batched residual
+# where the seam hands the face tau to upstream's batched residual
 # and gradient; the case asserts the routes were taken where kernels are built.
 if(TARGET FollowingTauSeam)
 	set(_seam_devices debug)

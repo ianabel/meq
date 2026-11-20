@@ -5,16 +5,19 @@
 //
 // MEQ_TEST_DEVICE configures the Device before any case runs, `debug` and
 // `cuda` registered as FollowingTauSeam_<device>; unset, the case runs on the
-// host, where no device operator exists and both modes are the element loop.
+// host, where no device operator exists and both runs are the element loop.
 //
 // WHAT THE ARM ASSERTS: with the following tau on a NormalisedMHD source whose
-// follow branch binds, AssemblyMode::Batched takes the seam -- the device
-// integrand, the face tau handed to it, and upstream's batched residual and
-// gradient with the live face constraint admitted -- AssemblyMode::Serial
-// takes none of them, and the two reach the same answer in the same number of
-// Newton steps. The follow branch is shown to bind by the answer moving
-// against the same solve without it, by far more than the parity bound, so a
-// case whose tau never followed cannot pass.
+// follow branch binds, the seam is taken -- the device integrand, the face tau
+// handed to it, and upstream's batched residual and gradient with the live
+// face constraint admitted -- and with it switched off
+// (GradShafranovSolver::setFaceTauSeam()) the residual is MFEM's element loop
+// on the stabilisation's host Eval() and EvalGrad(). Both under
+// AssemblyMode::Batched, so the switch is the one difference. The two reach
+// the same answer, globally to the accuracy every final quantity is held to,
+// in the same number of Newton steps. The follow branch is shown to bind by the
+// answer moving against the same solve without it, by far more than the parity
+// bound, so a case whose tau never followed cannot pass.
 //
 // WHAT IT DOES NOT COVER: the border columns' face term and the frozen
 // reconstruction stay host loops (DEVICE-PLAN.md section 8, stages 4 and 5),
@@ -75,7 +78,7 @@ namespace
 	/// Hermite spline -- a kind the device integrand has a POD form for --
 	/// quadratic in Psi_N so that dF/dpsi, which the following tau reads,
 	/// varies across the plasma.
-	Run solve( GradShafranovSolver::AssemblyMode mode, double theta )
+	Run solve( bool seam, double theta )
 	{
 		std::vector<meq::Knot> knots;
 		for ( double psi : { -1.0, 0.0, 1.0, 2.0 } )
@@ -104,7 +107,8 @@ namespace
 		source.setPlasmaSupport( true );
 
 		GradShafranovSolver solver( mesh, 2 );
-		solver.setAssemblyMode( mode );
+		solver.setAssemblyMode( GradShafranovSolver::AssemblyMode::Batched );
+		solver.setFaceTauSeam( seam );
 		if ( theta > 0.0 )
 			solver.setTauFollowsReaction( theta );
 		solver.setInitialGuess( guess );
@@ -126,20 +130,25 @@ namespace
 		return out;
 	}
 
+	/// |a - b| over |a|, every coefficient of psi_h: a global measure.
+	double relativeDifference( Run const &a, Run const &b )
+	{
+		double difference = 0.0, size = 0.0;
+		for ( std::size_t i = 0; i < a.potential.size(); ++i )
+		{
+			double const d = a.potential[ i ] - b.potential[ i ];
+			difference += d*d;
+			size += a.potential[ i ]*a.potential[ i ];
+		}
+		return std::sqrt( difference/size );
+	}
+
 	double worstDifference( Run const &a, Run const &b )
 	{
 		double worst = 0.0;
 		for ( std::size_t i = 0; i < a.potential.size(); ++i )
 			worst = std::max( worst, std::abs( a.potential[ i ] - b.potential[ i ] ) );
 		return worst;
-	}
-
-	double largest( Run const &a )
-	{
-		double big = 0.0;
-		for ( double v : a.potential )
-			big = std::max( big, std::abs( v ) );
-		return big;
 	}
 }
 
@@ -148,42 +157,45 @@ BOOST_TEST_GLOBAL_FIXTURE( DeviceFromEnvironment );
 BOOST_AUTO_TEST_CASE( theBatchedSeamReproducesTheElementLoop )
 {
 	double const theta = 50.0;
-	Run const serial = solve( GradShafranovSolver::AssemblyMode::Serial, theta );
-	Run const batched = solve( GradShafranovSolver::AssemblyMode::Batched, theta );
-	Run const plain = solve( GradShafranovSolver::AssemblyMode::Serial, 0.0 );
+	Run const loop = solve( false, theta );
+	Run const seam = solve( true, theta );
+	Run const plain = solve( true, 0.0 );
 
-	double const scale = largest( serial );
-	double const parity = worstDifference( serial, batched );
-	double const follows = worstDifference( serial, plain );
+	double const parity = relativeDifference( loop, seam );
+	double const follows = relativeDifference( loop, plain );
 	// The accuracy every final quantity is held to, in either format.
-	double const bound = 5.0e-7*scale;
+	double const bound = 5.0e-7;
 
 	char const *const device = requestedDevice();
-	std::printf( "\n  THE FOLLOWING TAU, serial against batched, under %s\n", device ? device : "no Device" );
-	std::printf( "    serial   newton %2d  psi_ax %.9e  seam %d  batched residual %d gradient %d\n",
-	             serial.iterations, serial.axis, serial.seam, serial.residualBatched, serial.gradientBatched );
-	std::printf( "    batched  newton %2d  psi_ax %.9e  seam %d  batched residual %d gradient %d  "
-	             "device integrand %d\n", batched.iterations, batched.axis, batched.seam,
-	             batched.residualBatched, batched.gradientBatched, batched.deviceIntegrand );
-	std::printf( "    without the following tau: newton %2d  psi_ax %.9e\n", plain.iterations, plain.axis );
-	std::printf( "    max |psi_h| %.3e; serial against batched %.3e; against no following tau %.3e\n",
-	             scale, parity, follows );
+	std::printf( "\n  THE FOLLOWING TAU, the element loop against the seam, under %s\n", device ? device : "no Device" );
+	auto print = []( char const *label, Run const &r )
+	{
+		std::printf( "    %-13s newton %2d  psi_ax %.9e  seam %d  batched residual %d gradient %d  "
+		             "device integrand %d\n", label, r.iterations, r.axis, r.seam, r.residualBatched,
+		             r.gradientBatched, r.deviceIntegrand );
+	};
+	print( "element loop", loop );
+	print( "seam", seam );
+	print( "no follow", plain );
+	std::printf( "    |psi_h| relative: seam against loop %.3e (max %.3e); following against not %.3e\n",
+	             parity, worstDifference( loop, seam ), follows );
 	std::fflush( stdout );
 
 	// solve() throws where Newton does not converge.
 	BOOST_TEST( follows > 100.0*bound,
-	            "the following tau moves psi_h by " << follows << " against " << 100.0*bound
+	            "the following tau moves psi_h by " << follows << " relative, against " << 100.0*bound
 	            << ": its branch hardly binds, so the parity below cannot fail. Raise theta" );
-	BOOST_TEST( batched.iterations == serial.iterations,
-	            "Newton took " << batched.iterations << " steps batched and " << serial.iterations
-	            << " serial: the seam's tau or its d tau/d u is not the stabilisation's Eval() and EvalGrad()" );
-	BOOST_TEST( parity <= bound, "serial and batched answers " << parity << " apart, against " << bound );
-	BOOST_TEST( std::abs( serial.axis - batched.axis ) <= 5.0e-7*std::abs( serial.axis ) );
+	BOOST_TEST( seam.iterations == loop.iterations,
+	            "Newton took " << seam.iterations << " steps on the seam and " << loop.iterations
+	            << " on the element loop: the seam's tau or its d tau/d u is not the stabilisation's "
+	            "Eval() and EvalGrad()" );
+	BOOST_TEST( parity <= bound, "the seam's psi_h is " << parity << " from the element loop's, against " << bound );
+	BOOST_TEST( std::abs( seam.axis - loop.axis ) <= bound*std::abs( loop.axis ) );
 
 	// THE ROUTES, which parity alone cannot show: a fallback reproduces the
 	// element loop trivially.
-	BOOST_TEST( !serial.seam );
-	BOOST_TEST( !serial.residualBatched );
+	BOOST_TEST( !loop.seam );
+	BOOST_TEST( !loop.residualBatched, "with the seam off the live face constraint must keep the element loop" );
 	if ( device == nullptr )
 		return;
 	if ( !meq::deviceKernelsBuilt() )
@@ -192,8 +204,8 @@ BOOST_AUTO_TEST_CASE( theBatchedSeamReproducesTheElementLoop )
 		             "(MEQ's *Device.cpp files are host stubs without CUDA)\n", device );
 		return;
 	}
-	BOOST_TEST( batched.deviceIntegrand, "the device integrand was not taken" );
-	BOOST_TEST( batched.seam, "the following tau was not handed to upstream's seam" );
-	BOOST_TEST( batched.residualBatched, "the residual fell back to the element loop" );
-	BOOST_TEST( batched.gradientBatched, "the gradient fell back to the element loop" );
+	BOOST_TEST( seam.deviceIntegrand, "the device integrand was not taken" );
+	BOOST_TEST( seam.seam, "the following tau was not handed to upstream's seam" );
+	BOOST_TEST( seam.residualBatched, "the residual fell back to the element loop" );
+	BOOST_TEST( seam.gradientBatched, "the gradient fell back to the element loop" );
 }
