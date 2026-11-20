@@ -390,8 +390,8 @@ failure into a wrong answer. A mirror's labels start at the starting state's
 flux at ``[boundary.electrode]`` and ``[boundary.limiter]``, so the start is
 moved only by an ``[initialguess]``; ``[source] PsiAxis`` is refused beside the
 box. **An element both of a box's labels cut** is not integrated by the exact
-cut rule, **and one that a label cuts into more than one arc** at the state
-the solve ends on is refused, since the Newton crawls there: under
+cut rule, **and one that a label cuts into more than one arc** where the
+solve stopped without converging is refused, since the Newton crawls there: under
 ``[adaptivity]`` the loop refines the elements it names and solves the cycle
 again from that cycle's own start, as deep as the cut rule refines; without it
 the run exits 2 naming them.

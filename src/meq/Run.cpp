@@ -5627,8 +5627,9 @@ int meq::Run::Impl::solve()
 						             "     still meet in them."
 						           : "They were refined as deep as the cut rule refines, and one label\n"
 						             "     still cuts them more than once." )
-						: "Refine there: [adaptivity] Enabled = true refines them and solves\n"
-						  "     again, or a smaller [mesh.generate] PlasmaSize resolves the plasma." );
+						: "Refine there: [adaptivity] refines them and solves again (set\n"
+						  "     Enabled = true under [adaptivity]), or a smaller [mesh.generate]\n"
+						  "     PlasmaSize resolves the plasma there." );
 				return SolveFailed;
 			}
 			if ( normalised && config->getSource().supportIsBox() )

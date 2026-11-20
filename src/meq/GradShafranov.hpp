@@ -1031,14 +1031,15 @@ namespace meq
 		bool doublyCutStops = true;
 		/// AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC (its label crossing
 		/// its boundary four times or more,
-		/// GradShafranovSolver::multiArcElements()) at the state the solve
-		/// ends on -- its root, or the iterate a failed solve stopped at -- is
-		/// refused: true, the default, throws meq::MultiArcElementsError
-		/// naming the elements, for the adaptive loop to refine. One met on the
-		/// way is counted (multiArcEvaluations(), multiArcSeen()) and damped
-		/// through: a cold start's first iterate can carry them at every
-		/// refinement, so stopping there never ends (MEASUREMENTS.md M-550).
-		/// false is the diagnostic that only counts.
+		/// GradShafranovSolver::multiArcElements()) at the iterate a solve
+		/// stopped at without converging is refused: true, the default,
+		/// throws meq::MultiArcElementsError naming the elements, for the
+		/// adaptive loop to refine. One met on the way is counted
+		/// (multiArcEvaluations(), multiArcSeen()) and damped through: a cold
+		/// start's first iterate can carry them at every refinement, so
+		/// stopping there never ends; one at a root the solve converged to is
+		/// accepted (MEASUREMENTS.md M-550). false is the diagnostic that only
+		/// counts.
 		bool multiArcStops = true;
 		/// THE THROAT'S ALIGNMENT (the user's second assumption): an element
 		/// with points on both sides of |z| = z_edge farther than this from
@@ -1148,12 +1149,12 @@ namespace meq
 	};
 
 	/**
-	 * ELEMENTS ONE LABEL CUTS INTO MORE THAN ONE ARC AT THE STATE A SOLVE ENDS
-	 * ON (EDGE-NEWTON-PLAN.md section 1.9, CutPlasmaEdge::multiArcStops): the
-	 * root, or the iterate a failed solve stopped at. Such an element's own
-	 * equations nearly fold, and the damped Newton crawls there; refined, the
-	 * solve converges quadratically (MEASUREMENTS.md M-550). Named for the
-	 * adaptive loop to refine.
+	 * ELEMENTS ONE LABEL CUTS INTO MORE THAN ONE ARC AT THE ITERATE A SOLVE
+	 * STOPPED AT WITHOUT CONVERGING (EDGE-NEWTON-PLAN.md section 1.9,
+	 * CutPlasmaEdge::multiArcStops). Such an element's own equations nearly
+	 * fold, and the damped Newton crawls there; refined, the solve converges
+	 * quadratically (MEASUREMENTS.md M-550). Named for the adaptive loop to
+	 * refine.
 	 */
 	class MultiArcElementsError : public RefusedCutElementsError
 	{

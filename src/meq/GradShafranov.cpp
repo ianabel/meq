@@ -24460,14 +24460,16 @@ namespace
 		longestCrawlValue = longestCrawl;
 		newtonStoppedAtRoundOffValue = converged && stoppedAtRoundOff;
 		/*
-		 * AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC AT THE STATE THE
-		 * LOOP ENDS ON is refused, at the labels just restored (EDGE-NEWTON-PLAN.md
-		 * section 1.9): at a root it is the discrete answer's own, and at a
-		 * stall it is where the damped loop crawls, its equations near a fold.
-		 * Refined, the solve converges quadratically. One met on the way is not
-		 * (MEASUREMENTS.md M-550).
+		 * AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC WHERE THE LOOP
+		 * STOPPED WITHOUT CONVERGING is refused, at the labels just restored
+		 * (EDGE-NEWTON-PLAN.md section 1.9): there the damped loop crawls, the
+		 * element's own equations near a fold, and refined, the solve converges
+		 * quadratically. One met on the way is not, and neither is one at a
+		 * root the loop converged to: the diverted machine's beside its saddle
+		 * converges in six steps (MEASUREMENTS.md M-550).
 		 */
-		if ( cutPlasmaEdgeChoice.enabled && cutPlasmaEdgeChoice.multiArcStops && sourceIntegrator != nullptr )
+		if ( !converged && cutPlasmaEdgeChoice.enabled && cutPlasmaEdgeChoice.multiArcStops
+		     && sourceIntegrator != nullptr )
 		{
 			std::vector< int > const multiArc = multiArcElements( unknown );
 			if ( !multiArc.empty() )
@@ -24478,9 +24480,9 @@ namespace
 				throw MultiArcElementsError(
 					"meq::GradShafranovSolver::solve: " + std::to_string( multiArc.size() )
 					+ " element(s) are cut by one label into more than one arc (" + named
-					+ ( multiArc.size() > 8 ? ", ..." : "" ) + ") at the state the Newton "
-					+ ( converged ? "converged to" : "stopped at" )
-					+ "; refine them (EDGE-NEWTON-PLAN.md section 1.9)", multiArc );
+					+ ( multiArc.size() > 8 ? ", ..." : "" ) + ") where the Newton stopped without "
+					"converging, which is where it crawls; refine them (EDGE-NEWTON-PLAN.md section 1.9)",
+					multiArc );
 			}
 		}
 		if ( stalled )

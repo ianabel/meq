@@ -23329,13 +23329,24 @@ named set grows along a line from ( 0.68, 0.38 ) to ( 0.76, 0.49 ): 12, 4, 4,
 14, 21, 31, 67, 101, 179, 329 elements named, 512 to 5290 elements in ten
 rounds. That first iterate is rough at the element scale (`ψ_h` −0.066 at a
 boundary vertex where the guess is 0), so its multi-arc elements are not the
-answer's. Hence the rule: a multi-arc element is refused at the state the
-solve ends on, its root or its stall, and counted on the way
-(`CutPlasmaEdge::multiArcStops`).
+answer's. Nor is a root's to be refused: refused at a converged root too,
+`CutBorderJacobian`'s diverted machine at `j = 0`, pedestal 0.040 on the
+X-point's patch, converges in six steps to a root with one element (2595)
+crossed four times beside its saddle, and is refused. Hence the rule: a
+multi-arc element is refused where the solve stops without converging, and
+counted on the way (`CutPlasmaEdge::multiArcStops`).
+
+The shipped mirror through the driver (`examples/mirror-rotating.toml`,
+`meq-run`, no `[adaptivity]`): at PlasmaSize 0.1 it converges in 3 steps at
+`k = 2, 3, 4` with no multi-arc element at its root; at 0.2 and 0.3 the
+first residual meets elements both labels cut (6 and 12) and the run exits 2
+on those first. So no mirror measured ends on a multi-arc element, and the
+driver's branch for one is the doubly cut element's (`RotatingMirror`'s
+`theAdaptiveLoopRefinesWhatBothLabelsCut`).
 
 Not covered: a closed curve beside an arc at `k ≥ 3` (the boundary count
-does not see it); the shipped mirrors (`k = 2`, run through `RotatingMirror`
-and `DriverAcceptance`); the stalls at `n = 32` and 64, which are M-551's.
+does not see it); a driver run that ends on a multi-arc element; the stalls
+at `n = 32` and 64, which are M-551's.
 
 ### M-551
 

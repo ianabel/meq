@@ -493,12 +493,14 @@ rule unchanged:
    own equations nearly fold and the damped loop crawls there; refined once,
    the `j = 0` box converges quadratically with no crawl, and no finer root
    has one, so the shape is under-resolution
-   (→ **[M-550](MEASUREMENTS.md#m-550)**). **It is refused at the state the
-   solve ends on, its root or its stall, not at the first residual that
-   meets one**, by measurement: the bordered loop's first iterate carries
-   multi-arc elements at every refinement, and refining what it meets grows
-   the named set without end. One met on the way is counted
-   (`multiArcEvaluations()`, `multiArcSeen()`) and damped through.
+   (→ **[M-550](MEASUREMENTS.md#m-550)**). **It is refused where the solve
+   stops without converging, not at the first residual that meets one and
+   not at a root**, by measurement: the bordered loop's first iterate
+   carries multi-arc elements at every refinement, and refining what it
+   meets grows the named set without end; and the diverted machine at `j = 0`
+   converges in six steps to a root with one beside its saddle. One met on
+   the way is counted (`multiArcEvaluations()`, `multiArcSeen()`) and damped
+   through.
    `meq::MultiArcElementsError` names them; it and `DoublyCutElementsError`
    are `meq::RefusedCutElementsError`s, which the driver's adaptive loop
    refines and solves again, and which without `[adaptivity]` exit 2 naming
