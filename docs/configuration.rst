@@ -384,9 +384,11 @@ are read at.
        :math:`\tau` follows the solve and Newton stays quadratic. Where the
        reaction is weak :math:`\tau` is :math:`\tau_b` exactly. It changes
        the discretisation where it binds, so the answer at a fixed mesh.
-       Refused if not positive, beside a Solov'ev source (no reaction), and
-       under ``--device``, where it would take the solve off every device
-       route. See :ref:`formulation-tau`.
+       Refused if not positive, beside a Solov'ev source (no reaction),
+       beside ``CutRule = true`` — the default beside a box support, so a
+       mirror that wants it sets ``CutRule = false`` — since its face term
+       has no reading of a cut element, and under ``--device``, where parts
+       of the solve would run as host loops. See :ref:`formulation-tau`.
    * - ``CutRule``
      - ``true`` beside a box support; ``false`` otherwise
      - Whether the plasma's edge is integrated **exactly**, on each element
@@ -1072,17 +1074,16 @@ since that is an ellipse.
        and ``"threaded"`` is refused under ``--device`` above one thread.
    * - ``CompensatedResidual``
      - ``false``
-     - Evaluate the residual, and the element-local recovery it rests on,
-       with error-free products and compensated sums in working precision, so
-       that a single-precision state is held to its own rounding instead of to
-       the round-off of evaluating the residual, which a free-boundary problem
-       can amplify a thousandfold. Where both settings converge it moves the
-       answer only at round-off level; it costs -- MFEM's estimate is four to
-       six times the flops on the products it compensates, less in wall-clock
-       on the memory-bound batched kernels -- by an amount to be measured once
-       it is available. **Refused until the MFEM it is built against has**
-       ``DarcyHybridization::SetCompensatedResidual()``, which MEQ has asked
-       for and which has not landed.
+     - Evaluate MFEM's residual, and the element-local recovery it rests on,
+       with error-free products and compensated sums in working precision
+       (``DarcyHybridization::SetCompensatedResidual()``). It reaches MFEM's
+       batched residual, which MEQ takes only under ``--device cuda``, so it
+       needs that flag and is refused without it: on the host the residual is
+       MFEM's element loop, which the compensation does not reach. On the
+       card its cost is below run-to-run noise. It does not yet bring single
+       precision to double's answer: on the limited tokamak it moves
+       :math:`\psi_{ax}` from 1.20e-4 of double's to 1.08e-4, the rest being
+       MEQ's own evaluation. Refused, too, by an MFEM without the method.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the

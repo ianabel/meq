@@ -188,7 +188,9 @@ From the project directory, `..`:
 
 ```sh
 git -C source submodule update --init --recursive     # extern/toml11
-cmake -S source -B builds/double -DMFEM_DIR=$PWD/../mfem/install-nocuda
+cmake -S source -B builds/double -DMFEM_DIR=$PWD/../mfem/install-nocuda \
+      -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache       # every tree; worktrees share objects
 cmake --build builds/double -j6
 cmake --install builds/double                         # -> install/double
 cd builds/double && OMP_NUM_THREADS=4 ctest -j4
@@ -253,7 +255,11 @@ lands 1.7e-4 from double's cold, the flux block's residual noise amplified
 `MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
 `B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
 `k = 1` rates and `V′` gap hold at 1e-6 in both builds
-(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h` recovered from a `real_t` trace has a
+(→ **[M-477](MEASUREMENTS.md#m-477)**). The CUDA build adds
+`FollowingTauSeam_cuda`: MFEM's element loop on the following `τ`, the
+device operator's fallback, does not converge under CUDA, so the seam's
+parity on the card is unmeasured (→ **[M-540](MEASUREMENTS.md#m-540)**,
+`TODO`, *A stabilisation that follows the reaction*). `q_h` recovered from a `real_t` trace has a
 floor of the trace's rounding differentiated, 16× its 0.43ε at `n = 16`
 (→ **[M-479](MEASUREMENTS.md#m-479)**), and the limited tokamak's gap is the
 residual's evaluation round-off amplified, not its state's: double's residual
@@ -268,7 +274,13 @@ round-off, requested of MFEM
 CompensatedResidual` is refused until it lands (`TODO`, *Single precision at
 double's standard*). A restart whose inputs' fingerprint matches the file's
 is exact, and any other takes its first step, so a warm resolve registers a
-change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**).
+change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**). A
+given start whose axis row already meets the request is an answer's
+neighbour and its first step is coupled wherever the line search takes it
+whole, so a warm resolve converges quadratically from it in both builds; a
+start from another problem's answer, or a neighbour whose coupled step
+would be damped, keeps the decoupled first step
+(→ **[M-542](MEASUREMENTS.md#m-542)**).
 `SafetyFactorSolver`'s round trip (5.9e-7 against 5e-7; its `cuda` arm
 meets it at 1.3e-7) and `QDrivenCurvedBoundary` (converged, `g²` 1.1e-5 against 2.4e-6)
 read the map's own floor.
@@ -303,7 +315,15 @@ axis carried into the family's label and divided by the innermost `Ψ_N`
 default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
-**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). The anisotropic suites are qualified
+**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). `MirrorBoxCutRule` is red in single on
+four cases: its assembled Jacobian and its per-component Newton sweep read
+the residual's evaluation round-off through a 1e-5 difference and a
+1e4 eps floor (→ **[M-481](MEASUREMENTS.md#m-481)**; the instrument
+**[M-543](MEASUREMENTS.md#m-543)** restated for `CutBorderJacobian` is not yet
+applied there), its border columns carry the cut geometry's own 64 eps root
+tolerance as a step-independent part (→ **[M-425](MEASUREMENTS.md#m-425)**), and its
+throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
+`TODO`). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its
@@ -427,7 +447,7 @@ the zero axis spread must not move.
 
 **MEQ links `../../mfem/install-nocuda` (`builds/double`) and
 `../../mfem/install-single` (`builds/single`)**: MFEM 4.10.1 built from branch
-**`meq-integration`** in `../../mfem/mfem-src`, a local merge of nineteen branches
+**`meq-integration`** in `../../mfem/mfem-src`, a local merge of twenty branches
 that exists only to be built against — never pushed, refreshed by merging the
 upstream tips (the upstream session merges into it too), tagged before a
 re-creation. `mfem/master` will not do.
@@ -516,7 +536,8 @@ The checklist; the measurement and the story of each is in the file named.
 * **`Mesh::FindPoints` is not reentrant and is `O(elements × points)`.**
 * **`TransformBack()` clamps an outside point onto the element** (its default
   solver is `NewtonElementProject`), so an overshoot read off the reference
-  coordinates is zero. Use an unprojected `InverseElementTransformation`.
+  coordinates is zero. Use an unprojected `InverseElementTransformation`, or,
+  as `meq::PointLocator`'s snap does, rank by the physical miss `|pt − T(ip)|`.
 * **A `SubMesh` keeps a pointer to its parent**; anything returning one must
   outlive the parent.
 * **A decorator that overrides `Mult()` and not `ArrayMult()` silently
@@ -546,8 +567,10 @@ The checklist; the measurement and the story of each is in the file named.
   `τ₀` in m⁻¹ there and a constant in m⁻² elsewhere (M-294).
   **`TauFollowsReaction = θ` makes `τ` a function of the state**, raised only
   where the reaction would fold an element, with an exact Jacobian; off by
-  default, **host only and refused under `--device`**, because the live face
-  constraint takes every batched route away (M-348, M-349, DEVICE-PLAN.md §8).
+  default, **refused under `--device`**: its residual and gradient take
+  upstream's seam (M-540), but its border columns, its frozen reconstruction
+  `τ` and a rotating source's residual are host loops (M-348, M-349,
+  DEVICE-PLAN.md §8).
 * **`TauScaling = "diffusion"` is `τ₀/max(R, R_f)`, and `R_f ≤ 0` is
   refused**: an unbounded `τ₀/R` costs `q` half an order on any mesh touching
   `R = 0`, since the face rule makes `τ h` constant there, and gives `τ ~ 1e18`

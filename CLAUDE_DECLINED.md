@@ -105,10 +105,6 @@ has changed** — a new library, mesh or case can move a cost.
 
 ## Device and single precision
 
-* **cuDSS determinism: SetDeterministic and per-column Mult** — declined.
-  cuDSS's deterministic mode supports one right-hand side only, where MEQ's
-  bordered step solves `N + 4` at once, and per-column solves give up the
-  batching the device route exists for.
 * **A looser `VertexConePath` path tolerance in single precision
   (`meq::pathTolerance()`)** — reverted. Every value loose enough to help moves
   an answer.
@@ -311,6 +307,12 @@ has changed** — a new library, mesh or case can move a cost.
   mirror** — declined. `ReferenceRadius` already minimises the range, and
   RoPP's gauge is a surface average of the unknown on every surface where the
   midplane gauge needs one crossing.
+* **The following `τ` sampled as the element's interior maximum of `c`** —
+  declined. The maximum is non-local in the element, so
+  `HDGStabilization::EvalGrad()` has no slot for its derivative: the Jacobian
+  and the border columns omit it and Newton is not quadratic. MFEM would have
+  to carry a per-element rank-one derivative. `TauFollowsReaction` samples `c`
+  at each face point instead.
 
 ## Interpolatory HDG
 

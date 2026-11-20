@@ -29,9 +29,11 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   (below), and cuDSS as the trace solver under CUDA. Threaded assembly is refused above one thread, and
   `TraceSolver = "cudss"` is refused without a Device.
 * **`[discretisation] TauFollowsReaction` is refused under `--device`.** A
-  state-dependent `τ` puts the face constraint on MFEM's live non-linear slot,
-  which every batched and device face route declines, so the solve would run
-  on one host core. `DEVICE-PLAN.md` §8 has the port and its upstream request.
+  state-dependent `τ` puts the face constraint on MFEM's live non-linear slot.
+  The residual and the gradient take upstream's seam wherever the device
+  integrand does (M-540); the border columns' face term, the frozen `τ` of the
+  reconstruction and every `RotatingSource` residual are still host loops.
+  `DEVICE-PLAN.md` §8 has the rest of the port.
 * **The exact cut rule runs under a Device on `meq::DeviceCutRoute`**
   (`EDGE-NEWTON-PLAN.md` §5.3): K1's certificate -- beside a box against
   both labels and the throat, as `certifyBox()` orders them, the doubly cut
@@ -676,12 +678,13 @@ answer.
 
 ## cuDSS
 
-**cuDSS 0.8.0 is nondeterministic run to run, with no usable switch at MEQ's
-`N + 4` columns.** `CUDSS_CONFIG_DETERMINISTIC_MODE` defaults to 0. With the
-same matrix, the same right-hand sides and a fresh handle, 4 of 4 repeats
-differ: 6.7e-16, 1.8e-15 and 3.6e-15 at `K = 1, 4, 16`.
-→ **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *cuDSS determinism:
-SetDeterministic and per-column Mult*.
+**cuDSS runs deterministic, one right-hand side a solve.** cuDSS 0.8.0
+reassociates run to run unless `CUDSS_CONFIG_DETERMINISTIC_MODE` is on (6.7e-16,
+1.8e-15 and 3.6e-15 at `K = 1, 4, 16` in double), and with it on it refuses more
+than one right-hand side. So `ColumnwiseCuDSS` walks the bordered step's `N + 4`
+columns one `Mult()` at a time on the one factorisation. In single the
+blocked solve spread the limited tokamak's `psi_ax` by 4.8e-5 over five runs;
+column by column it repeats to the bit (→ **[M-546](MEASUREMENTS.md#m-546)**).
 
 **MEQ is clear of the two wrong-answer traps, checked rather than assumed**:
 * `CUDSS_MTYPE_SYMMETRIC`, under which the deterministic switch returns an
@@ -697,16 +700,8 @@ whenever `Backend::CUDA_MASK` is allowed and the file named no trace solver.
 keys beside it rightly use `DEVICE_MASK`, being about memory and routes rather
 than a vendor library.
 
-**The parity instrument survives cuDSS.**
-* The bordered constraint is genuinely nondeterministic: `-6.465e-12`, then
-  `-6.466e-12`.
-* Over eight repeats, every field `DeviceParity` compares is identical: 2 Newton
-  steps, `psi_ax = 3.759851e-01`, `psi_bnd = 7.081394e-02`, and the X-point at
-  `( 1.200929, -0.999491 )`.
-* The driver prints seven figures of a quantity perturbed at the fifteenth. So
-  the exact assertion stays exact, resting on printed precision rather than on
-  determinism. **If it ever flickers, widen it to the measured spread**, not
-  to a convenient tolerance.
+**The parity instrument survives cuDSS**: a run repeats to the bit, and
+`DeviceParity` passes with the column-by-column solve.
 
 **`TraceSolver = "cudss"` without a Device is refused, and the reason is
 measured.**

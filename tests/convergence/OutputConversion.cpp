@@ -121,6 +121,27 @@ namespace
 		return -1;
 	}
 
+	/// The residual history a driver log prints under "it  ||r||", in order.
+	std::vector<double> newtonHistory( std::string const &log )
+	{
+		std::vector<double> out;
+		std::size_t const at = log.find( "||r||/||r_0||" );
+		if ( at == std::string::npos )
+			return out;
+		std::regex const row( "^ +[0-9]+ +([-+0-9.eE]+) +[-+0-9.eE]+" );
+		std::istringstream in( log.substr( at ) );
+		std::string line;
+		std::getline( in, line );
+		while ( std::getline( in, line ) )
+		{
+			std::smatch m;
+			if ( !std::regex_search( line, m, row ) )
+				break;
+			out.push_back( std::stod( m[ 1 ] ) );
+		}
+		return out;
+	}
+
 	/// Newton steps over a whole run: the sum of the support sweeps' `its`
 	/// where the run swept, which is what a restart is meant to save, and the
 	/// single solve's count where it did not.
@@ -479,6 +500,17 @@ BOOST_AUTO_TEST_CASE( aWarmResolveMovesTheAnswerLinearlyInATableStep )
 		BOOST_TEST( newtonSteps( log ) > 0,
 		            "p' scaled by 1 + " << h << " and restarted from the unscaled answer took "
 		            << newtonSteps( log ) << " Newton steps (MEASUREMENTS.md M-480):\n" << log );
+		// AND THE FIRST STEP DOES NOT CRAWL: the answer's neighbour is inside
+		// Newton's quadratic region, so the first step either is the last or
+		// takes the residual down by Newton's factor. Decoupled from psi_ax
+		// at iteration 0 it was cut to 1/256 and moved the residual by 1e-4
+		// of itself (M-480, M-542). Halving is the line search's own test.
+		std::vector<double> const history = newtonHistory( log );
+		BOOST_TEST_REQUIRE( history.size() >= 2, log );
+		BOOST_TEST( ( history.size() == 2 || history[ 1 ] < 0.5*history[ 0 ] ),
+		            "p' scaled by 1 + " << h << ": the warm resolve's first step took the residual from "
+		            << history[ 0 ] << " to " << history[ 1 ] << " and was not the last, a crawl "
+		            "(MEASUREMENTS.md M-542):\n" << log );
 		return psiAxis( stem ) - base;
 	};
 	double const one = resolve( 1.0e-5 );

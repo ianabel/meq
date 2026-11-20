@@ -1683,28 +1683,23 @@ BOOST_AUTO_TEST_CASE( theCutRuleConvergesAtJZeroAtEveryDegreeAndMesh )
  * orders say little (1.2 to 1.8 on either rule). Here the converged discrete
  * solution is perturbed by eps along a fixed direction and ONE step taken:
  * quadratic convergence is e_1 = C e_0^2 with C constant as eps falls, and the
- * order is read between each pair of neighbouring eps above the floor.
+ * order is read between each pair of neighbouring eps.
  *
  * THE CONTROL IS THE FIXED RULE AT j = 1, whose Jacobian jumps as quadrature
  * points cross the edge: its C is not constant, and the sweep must see that.
  */
 BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
 {
-	// From 3e-3 down, the quadratic regime: above it the first step at j = 0
-	// is not yet in it (pair orders 1.0 to 1.25 between 3e-2 and 1e-2, and
-	// 1.77 between 1e-2 and 3e-3 at k = 3; M-433).
-	std::vector< double > const sizes = { 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5 };
-	// e_1 above the floor: a hundred times the residual's round-off on its own
-	// scale, the cold solve's first merit, so the order read is not the
-	// round-off's. In single that floor is above every e_1 but the largest
-	// perturbation's, and the order cannot be read off it: the sweep runs in
-	// double only, as CutSourceJacobian's assembled check does (M-425).
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the order sweep runs in double only; single's floor is above e_1 (M-433)\n" );
-		return;
-	}
-	double const floorFactor = 100.0*std::numeric_limits< mfem::real_t >::epsilon();
+	// ONE SET OF PERTURBATIONS PER j, THE SAME IN BOTH BUILDS (M-543), and
+	// every pair read. e_1 has a floor of 1.1e-7 in single, the residual's
+	// evaluation round-off, against cold merits of 0.16 to 0.18. At j = 0 the
+	// first step is quadratic from 3e-3 down (1.77 between 1e-2 and 3e-3 at
+	// k = 3, M-433), and e_1 is 7e-7 at 3e-4. At j = 1 the constant is a
+	// tenth of j = 0's, so e_1 meets single's floor sooner -- 3e-4
+	// reads 1.35 to 1.54 in single against 2.00 in double -- and it reads
+	// 1e-2 down to 1e-3, where the fixed rule's points crossing the edge show.
+	std::vector< double > const sizesAt[ 2 ] = { { 3e-3, 1e-3, 6e-4, 3e-4 }, { 1e-2, 6e-3, 3e-3, 2e-3, 1e-3 } };
+	double const bound = 0.2;
 	for ( int j : { 0, 1 } )
 		for ( int k : { 1, 2, 3 } )
 		{
@@ -1723,10 +1718,9 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
 				solver.setBoundaryData( psiCoeff );
 				solver.setCutPlasmaEdge( onCut );
 				solver.solve();
-				double const scale = solver.newtonResiduals().front();
 				mfem::Vector const converged( solver.state() );
 				int const traceStart = converged.Size() - solver.reducedSolution().Size();
-				for ( double eps : sizes )
+				for ( double eps : sizesAt[ j ] )
 				{
 					mfem::Vector start( converged );
 					for ( int i = 0; i < traceStart; ++i )
@@ -1743,7 +1737,7 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
 						// expected end.
 					}
 					std::vector< double > const &history = solver.newtonResiduals();
-					if ( history.size() >= 2 && history[ 1 ] > floorFactor*scale )
+					if ( history.size() >= 2 )
 						( onCut ? cut : fixed ).emplace_back( history[ 0 ], history[ 1 ] );
 				}
 			}
@@ -1767,17 +1761,19 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
 				return worst;
 			};
 			double const cutWorst = worstDeviation( cut, "cut", j, k );
-			BOOST_TEST( cut.size() >= 4, "j = " << j << ", k = " << k << ": too few steps above the floor to read an order" );
-			BOOST_TEST( cutWorst < 0.2,
+			BOOST_TEST( cut.size() == sizesAt[ j ].size(), "j = " << j << ", k = " << k << ": a perturbation's step did not run" );
+			BOOST_TEST( cutWorst < bound,
 			            "j = " << j << ", k = " << k << ": Newton's order on the cut rule strays " << cutWorst
 			            << " from 2 between neighbouring perturbations. The cut rule's residual is C^1 with a "
 			            "Lipschitz Jacobian at every j, and its Jacobian is the residual's derivative (CE-1)" );
 			if ( j == 1 )
 			{
+				// The control fails the cut rule's bound: 0.29 to 0.62 from 2
+				// in both builds, against the cut rule's 0.02 to 0.06.
 				double const fixedWorst = worstDeviation( fixed, "fixed", j, k );
-				BOOST_TEST( fixedWorst > cutWorst,
+				BOOST_TEST( fixedWorst > bound,
 				            "j = 1, k = " << k << ": the fixed rule's Newton order strays " << fixedWorst
-				            << " from 2, no more than the cut rule's " << cutWorst << ": the sweep cannot see a "
+				            << " from 2, within the cut rule's bound " << bound << ": the sweep cannot see a "
 				            "Jacobian that jumps as points cross the edge, so it cannot see one that does not" );
 			}
 		}
@@ -2138,7 +2134,7 @@ namespace
 	/// e_0 and e_1 of one Newton step from the split's converged state on the
 	/// cut rule, n = 16, perturbed by each of @a sizes along a fixed direction
 	/// in the flux and potential blocks, newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne's
-	/// sweep; the pairs whose e_1 is above a hundred epsilon of the cold merit.
+	/// sweep at its perturbations.
 	std::vector< std::pair< double, double > > splitOrderSweep( MovingPlasmaEdge const &eq, int k,
 	                                                            std::vector< double > const &sizes )
 	{
@@ -2152,8 +2148,6 @@ namespace
 		solver.setConductorField( conductors );
 		solver.setCutPlasmaEdge( true );
 		solver.solve();
-		double const scale = solver.newtonResiduals().front();
-		double const floorFactor = 100.0*std::numeric_limits< mfem::real_t >::epsilon();
 		mfem::Vector const converged( solver.state() );
 		int const traceStart = converged.Size() - solver.reducedSolution().Size();
 		std::vector< std::pair< double, double > > pairs;
@@ -2173,7 +2167,7 @@ namespace
 				// One step and no target: "did not converge" is the expected end.
 			}
 			std::vector< double > const &history = solver.newtonResiduals();
-			if ( history.size() >= 2 && history[ 1 ] > floorFactor*scale )
+			if ( history.size() >= 2 )
 				pairs.emplace_back( history[ 0 ], history[ 1 ] );
 		}
 		return pairs;
@@ -2357,7 +2351,7 @@ BOOST_AUTO_TEST_CASE( aConductorInterpolantAboveTheElementsDegreeIsRefused )
  *     target;
  *   * Newton's order is 2 on the split, read from the converged state
  *     perturbed and one step taken (newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne's
- *     sweep), in double only as that one is.
+ *     sweep), in both builds as that one is.
  */
 BOOST_AUTO_TEST_CASE( theConductorSplitSolvesOnTheCutRule )
 {
@@ -2438,17 +2432,14 @@ BOOST_AUTO_TEST_CASE( theConductorSplitSolvesOnTheCutRule )
 			std::fflush( stdout );
 		}
 
-	// Newton's order on the split, double only (M-433's reason).
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the order sweep runs in double only; single's floor is above e_1 (M-433)\n" );
-		return;
-	}
-	std::vector< double > const sizes = { 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5 };
+	// Newton's order on the split, at newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne's
+	// perturbations, the same in both builds: within 0.06 of 2 in single at
+	// every j and k (M-543), as on the cut rule alone.
+	std::vector< double > const sizesAt[ 2 ] = { { 3e-3, 1e-3, 6e-4, 3e-4 }, { 1e-2, 6e-3, 3e-3, 2e-3, 1e-3 } };
 	for ( int j : { 0, 1 } )
 		for ( int k : { 1, 2, 3 } )
 		{
-			std::vector< std::pair< double, double > > const pairs = splitOrderSweep( cutFixture( j ), k, sizes );
+			std::vector< std::pair< double, double > > const pairs = splitOrderSweep( cutFixture( j ), k, sizesAt[ j ] );
 			std::printf( "    the split, j = %d, k = %d: e_1/e_0^2", j, k );
 			for ( auto const &step : pairs )
 				std::printf( " %.3e", step.second/( step.first*step.first ) );
@@ -2463,8 +2454,8 @@ BOOST_AUTO_TEST_CASE( theConductorSplitSolvesOnTheCutRule )
 			}
 			std::printf( "\n" );
 			std::fflush( stdout );
-			BOOST_TEST( pairs.size() >= 4, "j = " << j << ", k = " << k << ": too few steps above the floor to read "
-			            "an order on the split" );
+			BOOST_TEST( pairs.size() == sizesAt[ j ].size(), "j = " << j << ", k = " << k << ": a perturbation's step "
+			            "did not run on the split" );
 			BOOST_TEST( worst < 0.2, "j = " << j << ", k = " << k << ": Newton's order on the split strays " << worst
 			            << " from 2. The level set is psi_p,h + I_r psi_c, a constant shift of the potential, so the "
 			            "Jacobian is the cut rule's, which is the residual's derivative" );

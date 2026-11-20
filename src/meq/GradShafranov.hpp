@@ -2633,6 +2633,12 @@ namespace meq
 			/// predicates public, and it applies to MEQ's half the same way.
 			bool deviceIntegrandTaken() const;
 
+			/// Whether that operator hands upstream's seam setTauFollowsReaction()'s
+			/// face stabilisation (DeviceFaceTauInputs), so that the two
+			/// predicates above are asked with the live face constraint
+			/// admitted. False without the following tau.
+			bool faceTauSeamInUse() const;
+
 			/**
 			 * Whether the bordered fill's row contractions ran on the device.
 			 *
@@ -3923,7 +3929,7 @@ namespace meq
 			 * |dK|/|K| (CLAUDE_HDGGS.md, M-287, M-347) then holds with margin
 			 * theta wherever the reaction would otherwise fold an element, and
 			 * tau is tau_b exactly where it would not. theta is set by the
-			 * fold: 6 < theta <= 8 on the three-species mirror (M-349).
+			 * fold: 6 < theta <= 8 on GF1's L0 k = 2 (M-349).
 			 *
 			 * The Jacobian is exact: EvalGrad() carries dtau/dpsi, and every
 			 * border column F reads -- psi_ax, psi_bnd, the current scale, the
@@ -5074,17 +5080,22 @@ namespace meq
 			 * THE RESIDUAL WITHOUT ITS ROUND-OFF: MFEM's DarcyHybridization
 			 * residual and element-local recovery evaluated with error-free
 			 * products (TwoProduct by FMA) and compensated sums (Dot2), in
-			 * working precision, so that a real_t state is held to its own
-			 * ulps whatever the conditioning (MEASUREMENTS.md M-481; the
-			 * request is ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md).
-			 * Off by default: it costs, and where both settings converge it
-			 * moves the answer only at round-off level. Its cost is to be
-			 * measured once it lands.
+			 * working precision (MEASUREMENTS.md M-481; MFEM's
+			 * DarcyHybridization::SetCompensatedResidual()). Off by default.
+			 *
+			 * **IT REACHES MFEM's BATCHED RESIDUAL ONLY**, which MEQ's source
+			 * takes through its device integrand: a CUDA Device and a POD
+			 * source. On the host the residual is MFEM's element loop, which
+			 * MFEM aborts under the switch rather than leave uncompensated, so
+			 * a solve asked for it there throws std::logic_error at its first
+			 * residual and the driver refuses the key without --device cuda.
+			 * And it does not yet close single's gap: the limited tokamak
+			 * under CUDA moves from 1.2e-4 of double's psi_ax to 1.1e-4
+			 * (M-545), so the remaining evaluation round-off is MEQ's own.
 			 *
 			 * Available only when MFEM's SetCompensatedResidual() is in the
 			 * install (compensatedResidualAvailable()); asked for without it,
-			 * setCompensatedResidual( true ) throws std::logic_error and the
-			 * driver refuses [solver] CompensatedResidual with that said.
+			 * setCompensatedResidual( true ) throws std::logic_error.
 			 */
 			static bool compensatedResidualAvailable();
 			void setCompensatedResidual( bool on );
@@ -5166,10 +5177,8 @@ namespace meq
 				/// a foregone one, and `src/meq/Run.cpp` still refuses this choice
 				/// from a config file ALONE: a file naming it would configure a
 				/// device on the strength of a solver name, asking for none of
-				/// the batched routes above, and cuDSS is additionally
-				/// nondeterministic run to run at MEQ's column count -- which
-				/// costs the digit-for-digit agreement with the host that every
-				/// device defect in this project was found with. With
+				/// the batched routes above. It runs deterministic, one
+				/// column a solve, so a run repeats to the bit (M-546). With
 				/// `--device` on the command line it is honoured. The library
 				/// keeps it unconditionally, so that correctness on the device
 				/// path can be checked at all.
@@ -6076,6 +6085,17 @@ namespace meq
 			 * kept for the tests that compare the two.
 			 */
 			void setDevicePointRoutes( bool allowed );
+
+			/**
+			 * WHETHER setTauFollowsReaction()'S FACE STABILISATION MAY TAKE
+			 * UPSTREAM'S DEVICE SEAM under a Device whose device integrand is
+			 * in use: the residual and the gradient then evaluate it on the
+			 * device through meq::DeviceFaceTauInputs, batched with the live
+			 * face constraint admitted. On by default; off is MFEM's element
+			 * loop on the stabilisation's host Eval() and EvalGrad(), kept for
+			 * the test that compares the two (FollowingTauSeam).
+			 */
+			void setFaceTauSeam( bool allowed );
 
 			/**
 			 * `int_Omega_h f( Psi )/R dA`, @a f a PsiIntegrand, by
@@ -8206,6 +8226,16 @@ namespace meq
 			/// setTauFollowsReaction(): theta, and the wrapper it installs.
 			double reactionTheta = 0.0;
 			std::unique_ptr<mfem::HDGStabilization> reactionStabilization;
+
+			/// psi_c at the device seam's face points, in its ( pair, point )
+			/// order, for the mesh named by the two keys: deviceIntegrandInputs()
+			/// fills it once per mesh. Empty without a conductor split.
+			mutable std::vector<double> faceTauShift;
+			mutable long faceTauShiftSequence = -1;
+			mutable int faceTauShiftElements = -1;
+			mutable int faceTauPointsPerPair = 0;
+			/// setFaceTauSeam().
+			bool faceTauSeamAllowed = true;
 
 			/// Freeze that wrapper at @a psi, or thaw it with null; a no-op
 			/// without one. postProcess()'s, around Reconstruct().
