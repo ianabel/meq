@@ -22443,3 +22443,36 @@ lands at `psi_ax` 9.4830542989e-02 against 9.4827779834e-02 without, double's
 answer moves with its start (M-478). The amplified block is the flux block,
 MFEM's (M-481), so MEQ's sums are left as they are and the switch waits on
 MFEM's residual (`TODO`).
+
+### M-485
+
+**ARM B: THE FLUX BLOCK'S STORED BLOCKS ROUNDED TO FLOAT MOVE THE LIMITED
+TOKAMAK'S psi_ax 2.8e-7 IN DOUBLE, AGAINST SINGLE'S 1.7e-4, SO THE
+EVALUATION ROUND-OFF DOMINATES; BUT `B` AND `C` ROUNDED ALONE MOVE IT 3e-6
+EACH, AND IT IS THEIR CANCELLATION THAT LEAVES 2.8e-7.** MFEM's reply to the
+compensated-residual request asked this. `8372233` plus a scratch wrapper
+(not committed) that rounds the wrapped integrator's every element or face
+matrix to float as it is assembled; `builds/parity-double`,
+`examples/limited-tokamak.toml` with `[solver] AssemblyMode`,
+`LocalFactorMode` and `TraceAssemblyMode` all "serial", so every block goes
+through its integrator; `MKL = 1`, `OMP = 4`.
+
+| rounded to float | `psi_ax` | relative to plain double |
+|---|---|---|
+| nothing | 9.484403800416e-02 | |
+| `A`, the flux mass | 9.484403435110e-02 | -3.9e-8 |
+| `B`, `( psi, div v )` | 9.484374747129e-02 | -3.1e-6 |
+| `B`'s two DG normal-trace face terms | 9.484403800416e-02 | 0: not called by the hybridized assembly |
+| `C`, `NormalTraceJumpIntegrator`'s `< psihat, v.n >` | 9.484435883244e-02 | +3.4e-6 |
+| all four | 9.484406464526e-02 | +2.8e-7 |
+| single (M-478) | 9.482778e-02 | -1.7e-4 |
+
+Every run takes 10 Newton steps to a profile scale of 1.001241. So the
+blocks' own rounding, which compensation cannot touch, is 600 times smaller
+than what single carries: what MFEM is asked for, a compensated residual,
+is the fix, and with the target at 5e-7 no double-word blocks are needed. The
+split says the flux equation's consistency between `( psi, div v )` and
+`< psihat, v.n >` is the sensitive part: either rounded alone moves the
+answer 3e-6, both rounded from one assembly 2.8e-7. The potential block's
+face terms are the non-linear form's, evaluated at the state, so they are
+evaluation round-off and are not in this measurement.
