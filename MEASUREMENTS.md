@@ -23220,13 +23220,13 @@ variants' switches are `nmt-with-diag.patch`.
 
 ### M-540
 
-**THE FOLLOWING `τ` ON UPSTREAM'S DEVICE SEAM REPRODUCES MFEM'S ELEMENT LOOP:
-UNDER `Device("debug")` IN SINGLE THE SAME FOUR NEWTON STEPS AND `ψ_h` 1.6e-07
-APART, RELATIVE, WITH THE BATCHED RESIDUAL AND GRADIENT TAKEN BESIDE THE LIVE
-FACE CONSTRAINT. UNDER CUDA THE ELEMENT LOOP ITSELF DOES NOT CONVERGE, SO THE
-CARD'S PARITY IS NOT MEASURED.** `FollowingTauSeam`, DEVICE-PLAN.md §8.
+**THE FOLLOWING `τ` ON UPSTREAM'S DEVICE SEAM REPRODUCES MFEM'S ELEMENT LOOP
+UNDER `Device("debug")` AND UNDER CUDA, IN SINGLE: THE SAME FOUR NEWTON STEPS,
+EVERY MERIT ABOVE THE FORMAT'S FLOOR WITHIN A PART IN A THOUSAND, AND `ψ_h`
+1.6e-07 AND 1.8e-07 APART, RELATIVE, WITH THE BATCHED RESIDUAL AND GRADIENT
+TAKEN BESIDE THE LIVE FACE CONSTRAINT.** `FollowingTauSeam`, DEVICE-PLAN.md §8.
 
-**Setup.** Branch `mfem-replies` at `3762606`, MFEM `meq-integration`
+**Setup.** Branch `device-fallback` at `737fa33`, MFEM `meq-integration`
 `c9b561fdc1`. PlasmaConnectivity's confined eigenproblem: a NormalisedMHD
 source, `p'` a Hermite spline quadratic in `Ψ_N`, `ψ_ax` bordered, `k = 2` on
 an 8 × 16 triangulation of `[0.6, 1.4] × [−0.8, 0.8]`, from a bump at 0.2, `τ`
@@ -23241,15 +23241,17 @@ coefficient.
 | double, `debug` | 5 | 5 | 0 | element loop (host stubs) | 2.2e-03 |
 | single, host | 4 | 4 | 0 | element loop (no device operator) | 2.2e-03 |
 | single, `debug` | 4 | 4 | 1.6e-07 (max 8.9e-08) | seam, residual and gradient batched, device integrand | 2.5e-03 |
-| single, `cuda` | fails | 4 | — | seam, residual and gradient batched, device integrand | — |
+| single, `cuda` | 4 | 4 | 1.8e-07 (max 8.9e-08) | seam, residual and gradient batched, device integrand | 2.5e-03 |
 
-`ψ_ax` in single: 2.151910800e-01 on the host's loop; under `debug`
-2.151910916e-01 on the loop and 2.151910873e-01 on the seam; under `cuda`
-2.151910970e-01 on the seam, 7.9e-08 relative from the host's loop. **The bound is the 5e-7 every final quantity is held to, and the binding
-branch moves `ψ_h` 1.6e4 times it.** The cuda loop is the defect in `TODO`,
-*A stabilisation that follows the reaction*: a bordered step finds no damping
-with a finite residual on MFEM's element loop under CUDA, where the same
-route converges on the host and under `debug`.
+The merits, single: the element loop 7.904e-02, 2.741e-02, 1.794e-03,
+4.187e-05 under `debug` and the seam 7.904e-02, 2.741e-02, 1.794e-03,
+4.185e-05; under `cuda` the third digits agree to the last. **The bound is the
+5e-7 every final quantity is held to, and the binding branch moves `ψ_h` 1.6e4
+times it.** The seam differences `dF/dψ` for `dτ/dψ` at `cbrt( FLT_EPSILON )`
+relative in single and the host's 1e-6 in double: at 1e-6 in single the
+difference is round-off and the seam's first step left the loop's by 1.2%.
+With `dτ/dψ` deleted the merits at steps 1–3 sit 2% apart and the case fails,
+where the step count, four either way, could not tell.
 
 **What it does not cover.** The border columns' face term and the frozen
 reconstruction `τ` stay host loops on every arm, and a rotating source has no
@@ -23257,6 +23259,32 @@ device integrand; the driver's refusal stands on those.
 
 **Reproduce.** `FollowingTauSeam`, `FollowingTauSeam_debug`,
 `FollowingTauSeam_cuda` in each build.
+
+### M-561
+
+**UNDER CUDA, MFEM'S ELEMENT LOOP BEHIND MEQ'S DEVICE OPERATOR ADDED ITS ROWS
+ONTO UNINITIALISED HOST MEMORY.** The fallback `meq::DeviceNPCOperator` takes
+for any residual the batched route declines. Its `rLoc` blocks, as a fresh
+`Update()` leaves them, said "host valid"; `NPCResidualStart()` zeroes the
+base on the device; `MultNL()` adds each element's rows into the blocks on the
+host, so onto whatever the host pages held. The stage checksums found it, on
+`FollowingTauSeam` with the seam off, first residual:
+
+| stage | `debug` | `cuda` |
+|---|---|---|
+| `npc.x0`, `npc.x1`, `npc.xTrace` (inputs) | one hash each | the same hashes |
+| `npc.rTrace` | 1.007e-02 | 1.007e-02, the same hash |
+| `npc.r0` (flux rows), flags `H+D-` | 1.95e-02 | 5.76e+20 |
+| `npc.r1` (potential rows), flags `H+D-` | 7.59e-02 | 3.56e+20 |
+
+Under `debug` the host pages are fresh zero-filled mappings, so the same
+defect computed the right numbers. `rLoc.SyncToBlocks()` after its `Write()`
+carries the base's flags down to the blocks, and the `cuda` loop converges in
+the seam's four steps (M-540). After a call the batched route declined, the
+residual's buffers are also made afresh, which a second `debug` call needed.
+
+**Reproduce.** `MEQ_STAGE_CHECKSUM=1 MEQ_TEST_DEVICE=cuda FollowingTauSeam`
+against `debug`, the `npc.*` stages.
 
 ### M-560
 

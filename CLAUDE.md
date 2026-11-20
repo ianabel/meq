@@ -245,11 +245,7 @@ lands 1.7e-4 from double's cold, the flux block's residual noise amplified
 `MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
 `B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
 `k = 1` rates and `V′` gap hold at 1e-6 in both builds
-(→ **[M-477](MEASUREMENTS.md#m-477)**). The CUDA build adds
-`FollowingTauSeam_cuda`: MFEM's element loop on the following `τ`, the
-device operator's fallback, does not converge under CUDA, so the seam's
-parity on the card is unmeasured (→ **[M-540](MEASUREMENTS.md#m-540)**,
-`TODO`, *A stabilisation that follows the reaction*). `q_h` recovered from a `real_t` trace has a
+(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h` recovered from a `real_t` trace has a
 floor of the trace's rounding differentiated, 16× its 0.43ε at `n = 16`
 (→ **[M-479](MEASUREMENTS.md#m-479)**), and the limited tokamak's gap is the
 residual's evaluation round-off amplified, not its state's: double's residual
