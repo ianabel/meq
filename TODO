@@ -304,6 +304,20 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     of the samples; a bound counting the shapes' rounding where they are
     evaluated; theAnchoredCutReadsARoundOffRemainderAsNoLevelSet must stay
     green. Then the case is one bound in both builds with no skip.
+    ON HOLD (2026-11-20), where it stands, k = 3, single, the patch's area
+    at n = 32 / 64 (double 1.14e-6 / 4.1e-8), scratch switches in wt-r5:
+    samples on t in [0, 1] and T compensated from psi_bnd, 1.37e-6 /
+    2.36e-5 (n = 32 fixed; the guard still zeroes halves at 64); the
+    guard's noise without the affine part, 1.31e-6 / 1.08e-6, but the
+    remainder case then fails (25 errors in single, 3 in double with the
+    half ray); the guard off, the same 1.08e-6 at n = 64. Ruled out as the
+    n = 64 floor's amplifier: the stored field and Lambda (M-471), psi_bnd's
+    cancellation (M-541), the samples' placement, the cut rule's
+    precision-derived parameters (depth 9, R5 64 eps, R1's snap and chord
+    floor, set to single's in double: no change), and the reference area
+    (cut at k = 4 on its own polynomial; the anchored cut at k = 4 gives
+    the same digits in double and is itself guarded in single). Unmeasured:
+    the cut rule's own arithmetic in real_t on P's values.
     PlasmaEdgeConvergence and AnisotropicMirror as in double.
   XPointBorder is green in single only because its bootstrap tail order is
   skipped there.
