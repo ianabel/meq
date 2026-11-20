@@ -835,9 +835,11 @@ per-point host loop inside the solve, which the refusal exists to prevent:
 * **A `Δ` that reads `ψ`, `Ψ` or `B`, or any `Δ` beside a conductor field**,
   is a flux law, `mfem::MixedConductionNLFIntegrator` over
   `AnisotropicFluxLaw`. Beside the source's non-linear potential mass that is
-  `LocalOpType::FullNL`, whose element-local Newton is MFEM's host element
-  loop: a `LocalNLOperator`, a `NewtonSolver` and a dense LU per element per
-  residual and gradient, the law a host virtual called at every point. Every
+  `LocalOpType::FullNL`, whose residual and gradient (`AtFields`,
+  `GradAtFields`) run in MFEM's host element loop, the law a host virtual
+  called at every point. No element-local Newton runs in MEQ's NPC solves:
+  `MultInvNL()` is called zero times per solve, `Reconstruct()` being the
+  post-processing. Every
   caller-integrand and condensation route declines, and the batched
   `Reconstruct()` evaluates the frozen law per point on the host.
 

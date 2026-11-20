@@ -2081,8 +2081,8 @@ BOOST_AUTO_TEST_CASE( aFieldModelsRefusals )
 /// per-point host loop inside the solve: a position Delta's flux mass weight
 /// is a host coefficient, which upstream's batched element mass evaluates per
 /// point on the host, and a Delta that reads psi or B is a flux law, which
-/// puts the local operator on FullNL, whose element-local Newton is MFEM's
-/// host element loop with the law a host virtual. Each of the four kinds is
+/// puts the local operator on FullNL, whose residual and gradient run in
+/// MFEM's host element loop with the law a host virtual. Each of the four kinds is
 /// asked: the position model on the linear path, and the flux, normalised-flux
 /// and field models on the non-linear one. Skipped loudly with no Device.
 BOOST_AUTO_TEST_CASE( anAnisotropyIsRefusedUnderADevice )
