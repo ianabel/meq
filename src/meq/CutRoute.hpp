@@ -107,6 +107,23 @@ namespace meq
 		mfem::real_t reaction;
 		mfem::real_t edge;
 		mfem::real_t scale;
+		/// CutPlasmaEdge::outerLabelEdgeWeight and innerLabelEdgeWeight: the
+		/// per-label control on each label's edge part.
+		mfem::real_t outerWeight;
+		mfem::real_t innerWeight;
+	};
+
+	/**
+	 * THE LABELS AN ELEMENT MAY BE CUT BY (EDGE-NEWTON-PLAN.md section 1.9):
+	 * the outer label s( psi_h - psi_bnd ) always, and beside a box the inner
+	 * s( psi_inner - psi_h ), s the span's sign. Plain data for K1.
+	 */
+	struct CutLabels
+	{
+		double outer;  ///< psi_bnd, NormalisedSource::supportBoundary()
+		double inner;  ///< psi_inner, NormalisedSource::supportAxis()
+		double sign;   ///< s
+		int box;       ///< whether the inner label is an edge
 	};
 
 	/**
@@ -123,8 +140,9 @@ namespace meq
 		mfem::real_t const *state;  ///< the potential, at potentialStart
 		int potentialStart;
 		mfem::real_t const *interpolant; ///< I_r psi_c's e*nd + j, or null
-		mfem::real_t const *labels;      ///< per element
-		mfem::real_t const *signs;       ///< per element
+		SourceReal const *labels;        ///< per element: the cutting label's flux
+		mfem::real_t const *signs;       ///< per element: s outer, -s inner
+		int const *labelKinds;           ///< per element: 0 outer, 1 inner
 		int dofs;
 	};
 
@@ -267,7 +285,14 @@ namespace meq
 			return static_cast< mfem::real_t >( value );
 		}
 
-		// The surface rule: the edge's part, on the quantities that carry one.
+		/*
+		 * The surface rule: the edge's part, on the quantities that carry one,
+		 * at the label that cuts the element (EDGE-NEWTON-PLAN.md sections 1.5
+		 * and 1.9): psi_bnd's column and corner take the outer edge, the
+		 * psi_ax slot -- a box's psi_inner -- the inner one, the residual's
+		 * Jacobian and the current's row both; each label's control weight.
+		 */
+		bool const inner = in.labelKinds[ element ] == 1;
 		SourceReal direction = 0;
 		switch ( quantity )
 		{
@@ -275,15 +300,26 @@ namespace meq
 				direction = -1;
 				break;
 			case static_cast< int >( CutQuantity::BoundaryColumn ):
+				direction = inner ? 0 : 1;
+				break;
+			case static_cast< int >( CutQuantity::AxisColumn ):
+				direction = inner ? 1 : 0;
+				break;
 			case static_cast< int >( CutQuantity::CurrentRow ):
 				direction = 1;
 				break;
+			case static_cast< int >( CutQuantity::CornerAxis ):
+				direction = inner ? -1 : 0;
+				break;
 			case static_cast< int >( CutQuantity::CornerBoundary ):
-				direction = -1;
+				direction = inner ? 0 : -1;
 				break;
 			default:
 				return 0;
 		}
+		if ( direction == SourceReal( 0 ) )
+			return 0;
+		direction *= SourceReal( inner ? f.innerWeight : f.outerWeight );
 		if ( f.edge == mfem::real_t( 0 ) )
 			return 0;
 		SourceReal const jump = sourceEdgeJump( f.source, f.knots, radius, z, in.labels[ element ] );
@@ -333,27 +369,45 @@ namespace meq
 			bool prepared() const;
 
 			/**
-			 * K1 (one label: the placeholder until CE-8), K2 and K3 at the
-			 * potential @a potential from @a potentialStart. An element is a
-			 * candidate where @a component (device, per element: XP-1's fill)
-			 * is non-zero; one in @a hostClassified is certified on the host
-			 * by @a isHostCut instead (the X-point's patch). @a label and
-			 * @a sign are psi_b and s. Overflow elements keep their slots in
-			 * the device's list and take host terms; host-cut ones -- where
-			 * @a isHostCut says so -- are listed after them.
+			 * K1, K2 AND K3 at the potential @a potential from @a potentialStart.
+			 * An element is a candidate where @a component (device, per
+			 * element: XP-1's fill) is non-zero and, beside a box whose ends
+			 * are planes, @a membership (per element, the throat's: SourceIntegrator::
+			 * throatMembership()) is not negative; one in @a hostClassified is
+			 * certified on the host by @a isHostCut instead (the X-point's
+			 * patch). K1 certifies each candidate against @a labels as
+			 * SourceIntegrator::certify() and certifyBox() do: cut by one
+			 * label, its rule built on that label; by both, doubly cut, Inside
+			 * and not listed (doublyCut()). Overflow elements keep their slots
+			 * in the device's list and take host terms; host-cut ones are
+			 * listed after them.
 			 */
 			bool locate( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const &component,
-			             std::vector< int > const &hostClassified, double label, double sign,
+			             mfem::Array< int > const *membership, std::vector< int > const &hostClassified,
+			             CutLabels const &labels,
 			             std::function< bool( int element, mfem::Vector const &elfun ) > const &isHostCut );
+
+			/**
+			 * K1 ON EVERY CANDIDATE, as locate() takes them: the elements both
+			 * of a box's labels cut, ascending, in @a out -- what
+			 * SourceIntegrator::classifyElement() flags, to the element. Only
+			 * the count crosses unless there are any. Touches nothing locate()
+			 * built.
+			 */
+			bool doublyCut( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const &component,
+			                mfem::Array< int > const *membership, CutLabels const &labels, std::vector< int > &out );
 
 			/**
 			 * K1 ON EVERY ELEMENT, its certificate kept where it is computed:
 			 * how many differ from the last call's (@a changed), unless
 			 * @a fresh. @a hostClassified's elements are Cut, as the X-point's
-			 * split always calls them. Touches nothing locate() built.
+			 * split always calls them. @a component null reads every element,
+			 * as SourceIntegrator::certify() does; beside a box it is the
+			 * fill's, which certifyBox() reads. Touches nothing locate() built.
 			 */
 			bool certificateChanges( mfem::Vector const &potential, int potentialStart,
-			                         std::vector< int > const &hostClassified, double label, double sign, bool fresh,
+			                         mfem::Array< int > const *component, mfem::Array< int > const *membership,
+			                         std::vector< int > const &hostClassified, CutLabels const &labels, bool fresh,
 			                         int &changed );
 
 			/// Every listed element: device-built first, then host ones.
@@ -435,23 +489,33 @@ namespace meq
 			bool hasInterpolant = false;
 			mfem::Array< int > indices;
 
-			// certificateChanges()'s own.
+			/// K1 into the certificate buffers below, for certificateChanges()
+			/// and doublyCut().
+			bool classifyEvery( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const &component,
+			                    mfem::Array< int > const *membership, std::vector< int > const &hostClassified,
+			                    CutLabels const &labels );
+
+			// certificateChanges()'s and doublyCut()'s own.
 			mfem::Array< int > everyElement;
 			mfem::Array< int > certificateCandidates;
 			mfem::Array< int > certificates;
 			mfem::Array< int > previousCertificates;
 			mfem::Array< int > certificateFlags;
 			mfem::Vector certificateCoefficients;
-			mfem::Vector certificateLabels;
+			mfem::Array< SourceReal > certificateLabels;
 			mfem::Vector certificateSigns;
+			mfem::Array< int > certificateKinds;
+			mfem::Array< int > certificateDoubly;
 
 			// Per locate().
 			mfem::Array< int > candidates;
 			mfem::Array< int > classes;
 			mfem::Array< int > flags;
 			mfem::Vector coefficients;
-			mfem::Vector labels;
+			mfem::Array< SourceReal > labels;
 			mfem::Vector signs;
+			mfem::Array< int > labelKinds;
+			mfem::Array< int > doubly;
 			mfem::Array< int > deviceList;
 			mfem::Array< int > selected;
 			mfem::Array< int > list;
@@ -489,9 +553,9 @@ namespace meq
 	bool cutClassifyKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &latticeShape,
 	                        mfem::Array< int > const &elementDofs, mfem::Vector const &potential, int potentialStart,
 	                        mfem::Vector const *interpolant, mfem::Array< int > const &candidates, int elements,
-	                        int dofs, double label, double sign, mfem::Vector &coefficients,
-	                        mfem::Array< int > &classes, mfem::Array< int > &flags, mfem::Vector &labels,
-	                        mfem::Vector &signs );
+	                        int dofs, CutLabels const &labelsIn, mfem::Vector &coefficients,
+	                        mfem::Array< int > &classes, mfem::Array< int > &flags, mfem::Array< SourceReal > &labels,
+	                        mfem::Vector &signs, mfem::Array< int > &labelKinds, mfem::Array< int > &doubly );
 	/// mfem::CopyFlagged of @a indices where @a flags: the cut list.
 	bool cutSelectKernel( mfem::Array< int > const &indices, mfem::Array< int > const &flags,
 	                      mfem::Array< int > &out, mfem::Array< int > &selectedCount, int &selected );
@@ -517,10 +581,11 @@ namespace meq
 	                           mfem::Vector const &rows, int start, mfem::Vector &out );
 	bool cutScatterTotalsKernel( mfem::Array< int > const &list, mfem::Vector const &totals,
 	                             mfem::Vector &perElement );
-	/// candidates[ e ] = component[ e ] != 0, and 2 at @a hostClassified's
-	/// elements where it is non-zero.
-	bool cutCandidatesKernel( mfem::Array< int > const &component, mfem::Array< int > const &hostClassified,
-	                          int elements, mfem::Array< int > &candidates );
+	/// candidates[ e ] = component[ e ] != 0 and membership[ e ] >= 0 (no
+	/// membership: every element), and 2 at @a hostClassified's elements
+	/// where that holds.
+	bool cutCandidatesKernel( mfem::Array< int > const &component, mfem::Array< int > const *membership,
+	                          mfem::Array< int > const &hostClassified, int elements, mfem::Array< int > &candidates );
 	/// The number of @a certificates (host-classified read as Cut) that
 	/// differ from @a previous, which takes them.
 	bool cutCertificatesKernel( mfem::Array< int > const &certificates, mfem::Array< int > &previous, bool fresh,

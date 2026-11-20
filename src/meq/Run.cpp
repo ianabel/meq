@@ -1974,26 +1974,39 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE CUT RULE UNDER A DEVICE IS meq::DeviceCutRoute's
+		// (EDGE-NEWTON-PLAN.md CE-6), on an mhd source's device form, one-sided
+		// or boxed. What still reads the cut elements in a host loop is refused
+		// here, never switched off by the device: the two rules are two
+		// discretisations, and a device run that quietly changed which one
+		// would part from the host's answer.
+		if ( namedDevice && config->getDiscretisation().cutRule )
+		{
+			char const *hostOnly = nullptr;
+			if ( config->getSource().type != meq::SourceType::MHD )
+				hostOnly = "this source has no device form (meq::makePlasmaSourceView()),\n"
+				           "     so every element, cut or not, would be the element loop's\n"
+				           "     on one host core";
+			else if ( !config->getSource().getMHD().safetyFactorFile.empty() )
+				hostOnly = "a target q (SafetyFactorFile) reads the cut elements' flux\n"
+				           "     integrals in host loops";
+			if ( hostOnly != nullptr )
+			{
+				std::fprintf( stderr,
+					"MEQ: [discretisation] CutRule = true is not solved under --device\n"
+					"     here: %s, until its device route lands\n"
+					"     (EDGE-NEWTON-PLAN.md CE-6). A box support (SupportShape =\n"
+					"     \"box\") defaults to the cut rule. To run this case on the\n"
+					"     device, set [discretisation] CutRule = false.\n", hostOnly );
+				return ConfigurationError;
+			}
+		}
+
 		// A tau THAT FOLLOWS THE REACTION is state dependent, which puts the
 		// face constraint on MFEM's live non-linear slot, and every batched and
 		// device face route declines that slot: under a Device the whole
 		// residual and gradient would run on one host core (DEVICE-PLAN.md
 		// section 8). Refused rather than run there.
-		// THE CUT RULE HAS NO DEVICE ROUTE (EDGE-NEWTON-PLAN.md CE-6): its cut
-		// elements are host loops. Refused, never switched off by the device:
-		// the two rules are two discretisations, and a device run that quietly
-		// changed which one would part from the host's answer.
-		if ( namedDevice && config->getDiscretisation().cutRule )
-		{
-			std::fprintf( stderr,
-				"MEQ: [discretisation] CutRule = true is not solved under --device:\n"
-				"     the exact cut rule at the plasma edge has no device route until\n"
-				"     EDGE-NEWTON-PLAN.md CE-6, and a box support (SupportShape =\n"
-				"     \"box\") defaults to it. To run this case on the device, set\n"
-				"     [discretisation] CutRule = false.\n" );
-			return ConfigurationError;
-		}
-
 		if ( namedDevice && config->getDiscretisation().tauFollowsReaction > 0.0 )
 		{
 			std::fprintf( stderr,
@@ -6176,6 +6189,14 @@ int meq::Run::Impl::solve()
 		             last.iterations, last.elements,
 		             config->getDiscretisation().polynomialDegree,
 		             last.globalised ? viaRung( last ) : "" );
+		// THE CUT RULE'S HOST SHARE UNDER A DEVICE, PRINTED: the elements K3
+		// overflowed and the X-point's patch, each built on the host
+		// (EDGE-NEWTON-PLAN.md section 5.3). Silent off the device route.
+		if ( solver && solver->cutDeviceEvaluations() > 0 )
+			std::printf( "MEQ: the cut rule on the device: %ld evaluations; %ld cut-element builds on the "
+			             "host past K3's bound, %ld on the X-point's patch; at most %d points on one element\n",
+			             solver->cutDeviceEvaluations(), solver->cutDeviceOverflows(),
+			             solver->cutHostClassified(), solver->cutDeviceLargestPoints() );
 
 		/*
 		 * BOTH NUMBERS, BECAUSE THEY HAVE DIFFERENT UNITS AND EITHER CAN BE

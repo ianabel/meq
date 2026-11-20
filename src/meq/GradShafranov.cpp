@@ -4310,7 +4310,10 @@ namespace
 		{
 			checkCutPlasmaEdge();
 			if ( built && sourceIntegrator )
+			{
 				sourceIntegrator->buildCutTables( *potentialFes );
+				cutThroat.SetSize( 0 );
+			}
 		}
 		cutPlasmaEdgeChoice.enabled = enabled;
 		cutPlasmaEdgeChoice.edgeWeight = edgeWeight;
@@ -4360,7 +4363,10 @@ namespace
 				throw;
 			}
 			if ( built && sourceIntegrator )
+			{
 				sourceIntegrator->buildCutTables( *potentialFes );
+				cutThroat.SetSize( 0 );
+			}
 		}
 	}
 
@@ -4618,14 +4624,45 @@ namespace
 		                         coordinates.get() );
 	}
 
-	bool GradShafranovSolver::locateCut( mfem::Vector const &potential, int start ) const
+	bool GradShafranovSolver::cutLabels( CutLabels &labels, mfem::Array< int > const *&membership,
+	                                     std::vector< int > &patch ) const
 	{
 		auto const *source = dynamic_cast< NormalisedSource const * >( nonlinearSource );
-		if ( source == nullptr )
+		if ( source == nullptr || npcConstants.flags.Size() != potentialFes->GetNE() )
 			return false;
+		labels.outer = source->supportBoundary();
+		labels.inner = source->supportAxis();
+		labels.sign = labels.inner - labels.outer > 0.0 ? 1.0 : -1.0;
+		labels.box = sourceIntegrator->boxSupport() ? 1 : 0;
+		/*
+		 * A BOX'S THROAT (EDGE-NEWTON-PLAN.md section 1.9): ends the generator
+		 * fitted to the field are the element mask's -- the elements beyond
+		 * them carry beyondThroatAttribute() and setPlasmaExclusion() keeps
+		 * them out of the fill, so the component flags already say so -- and
+		 * ends that are planes are SourceIntegrator::throatMembership(),
+		 * uploaded once per mesh.
+		 */
+		patch.clear();
+		membership = nullptr;
+		if ( labels.box )
+		{
+			std::vector< signed char > const &throat = sourceIntegrator->throatMembership();
+			if ( !throat.empty() )
+			{
+				if ( cutThroat.Size() != static_cast< int >( throat.size() ) )
+				{
+					cutThroat.SetSize( static_cast< int >( throat.size() ) );
+					int *const out = cutThroat.HostWrite();
+					for ( std::size_t e = 0; e < throat.size(); ++e )
+						out[ e ] = throat[ e ];
+					cutThroat.Read();
+				}
+				membership = &cutThroat;
+			}
+			return true;
+		}
 		// The X-point's patch: its split and anchored rules are the host's
 		// (SourceIntegrator::certifySplit(), certifyPolar()), counted.
-		std::vector< int > patch;
 		if ( xPointSplitValue.element >= 0 )
 		{
 			if ( xPointSplitValue.patch.empty() )
@@ -4633,14 +4670,22 @@ namespace
 			for ( XPointSplit::PatchElement const &entry : xPointSplitValue.patch )
 				patch.push_back( entry.element );
 		}
-		double const boundary = source->supportBoundary();
-		double const sign = source->supportAxis() - boundary > 0.0 ? 1.0 : -1.0;
+		return true;
+	}
+
+	bool GradShafranovSolver::locateCut( mfem::Vector const &potential, int start ) const
+	{
+		CutLabels labels{};
+		mfem::Array< int > const *membership = nullptr;
+		std::vector< int > patch;
+		if ( !cutLabels( labels, membership, patch ) )
+			return false;
 		auto const hostCut = [ this ]( int element, mfem::Vector const &elfun )
 		{
 			CutQuadrature< mfem::real_t > rule;
 			return elementInPlasma( element ) && cutRuleAt( element, elfun, rule );
 		};
-		return cutRoute.locate( potential, start, npcConstants.flags, patch, boundary, sign, hostCut );
+		return cutRoute.locate( potential, start, npcConstants.flags, membership, patch, labels, hostCut );
 	}
 
 	CutSourcePhysics GradShafranovSolver::cutPhysics( bool border, double scale ) const
@@ -4663,6 +4708,8 @@ namespace
 		physics.edge = static_cast< mfem::real_t >(
 			border ? sourceIntegrator->edgeWeight()*cutPlasmaEdgeChoice.borderEdgeWeight : edge );
 		physics.scale = static_cast< mfem::real_t >( scale );
+		physics.outerWeight = static_cast< mfem::real_t >( cutPlasmaEdgeChoice.outerLabelEdgeWeight );
+		physics.innerWeight = static_cast< mfem::real_t >( cutPlasmaEdgeChoice.innerLabelEdgeWeight );
 		return physics;
 	}
 
@@ -4695,6 +4742,17 @@ namespace
 		{
 			return plasma->scaledFInsidePlasma( radius, z, psi );
 		};
+		// Beside a box, the inner label's, as the host loops pass it: psi_ax's
+		// column and corner and the current's row (EDGE-NEWTON-PLAN.md
+		// section 1.9).
+		std::function< double( double, double ) > const innerJump = [ plasma ]( double radius, double z )
+		{
+			return plasma->innerEdgeJump( radius, z );
+		};
+		std::function< double( double, double ) > const negativeInnerJump = [ plasma ]( double radius, double z )
+		{
+			return -plasma->innerEdgeJump( radius, z );
+		};
 		auto const derivative = [ plasma ]( double radius, double z, double psi, bool axis )
 		{
 			double dFdAxis = 0.0;
@@ -4705,10 +4763,12 @@ namespace
 		std::function< double( double, double, double ) > inside;
 		std::function< double( double, double ) > const *edge = nullptr;
 		std::function< double( double, double, double ) > const *along = nullptr;
+		std::function< double( double, double ) > const *innerEdge = nullptr;
 		switch ( quantity )
 		{
 			case CutQuantity::AxisColumn:
 				inside = [ & ]( double r, double z, double psi ) { return -derivative( r, z, psi, true ); };
+				innerEdge = &innerJump;
 				break;
 			case CutQuantity::BoundaryColumn:
 				inside = [ & ]( double r, double z, double psi ) { return -derivative( r, z, psi, false ); };
@@ -4727,9 +4787,11 @@ namespace
 				};
 				edge = &jump;
 				along = &jumpAt;
+				innerEdge = &innerJump;
 				break;
 			case CutQuantity::CornerAxis:
 				inside = [ & ]( double r, double z, double psi ) { return derivative( r, z, psi, true ); };
+				innerEdge = &negativeInnerJump;
 				break;
 			case CutQuantity::CornerBoundary:
 				inside = [ & ]( double r, double z, double psi ) { return derivative( r, z, psi, false ); };
@@ -4747,7 +4809,8 @@ namespace
 		mfem::Vector local( dof );
 		local = 0.0;
 		double total = 0.0;
-		sourceIntegrator->integrateCutBorder( el, transformation, elfun, cut, inside, edge, local, total, along );
+		sourceIntegrator->integrateCutBorder( el, transformation, elfun, cut, inside, edge, local, total, along,
+		                                      innerEdge );
 		for ( int j = 0; j < dof; ++j )
 			out( j ) = local( j );
 		out( dof ) = total;
@@ -4848,8 +4911,22 @@ namespace
 	{
 		if ( sourceIntegrator == nullptr || potentialFes == nullptr )
 			return {};
-		// TODO(CE-6): K1, the classification kernel; the cut path is refused
-		// under a Device until it lands, so this host loop is never one.
+		/*
+		 * UNDER A DEVICE, K1 ON EVERY CANDIDATE: both labels' certificates
+		 * where they are computed, SourceIntegrator::certifyBox()'s to the bit,
+		 * and only the doubly cut elements' indices cross, where there are
+		 * any.
+		 */
+		if ( sourceIntegrator->cutRuleApplies() && sourceIntegrator->boxSupport() && cutRouteReady() )
+		{
+			CutLabels labels{};
+			mfem::Array< int > const *membership = nullptr;
+			std::vector< int > patch;
+			std::vector< int > out;
+			if ( cutLabels( labels, membership, patch )
+			     && cutRoute.doublyCut( state, blockOffsets[ 1 ], npcConstants.flags, membership, labels, out ) )
+				return out;
+		}
 		countedHostRead( state, __LINE__ );
 		return doublyCutOf( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] );
 	}
@@ -4872,24 +4949,18 @@ namespace
 		 * certifySplit() and certifyPolar() always call it, and the changes
 		 * counted where the certificates live. Only the count crosses.
 		 */
-		if ( cutRouteReady() )
+		CutLabels labels{};
+		mfem::Array< int > const *membership = nullptr;
+		std::vector< int > patch;
+		if ( cutRouteReady() && cutLabels( labels, membership, patch ) )
 		{
-			auto const *source = dynamic_cast< NormalisedSource const * >( nonlinearSource );
-			std::vector< int > patch;
-			if ( xPointSplitValue.element >= 0 )
-			{
-				if ( xPointSplitValue.patch.empty() )
-					patch.push_back( xPointSplitValue.element );
-				for ( XPointSplit::PatchElement const &entry : xPointSplitValue.patch )
-					patch.push_back( entry.element );
-			}
-			double const boundary = source->supportBoundary();
-			double const sign = source->supportAxis() - boundary > 0.0 ? 1.0 : -1.0;
 			int const elements = potentialFes->GetNE();
 			bool const fresh = static_cast< int >( certificates.size() ) != elements;
 			certificates.resize( static_cast< std::size_t >( elements ), -1 );
 			int changed = 0;
-			if ( cutRoute.certificateChanges( state, blockOffsets[ 1 ], patch, boundary, sign, fresh, changed ) )
+			// Beside a box the fill's flags, which certifyBox() reads.
+			if ( cutRoute.certificateChanges( state, blockOffsets[ 1 ], labels.box ? &npcConstants.flags : nullptr,
+			                                  membership, patch, labels, fresh, changed ) )
 				return changed;
 		}
 		countedHostRead( state, __LINE__ );
@@ -4927,9 +4998,10 @@ namespace
 		 * loop, which under a Device is a loop that should be a kernel: a
 		 * build without device kernels (MEQ's *Device.cpp files host stubs),
 		 * and a source with no POD form, for which every element is the
-		 * element loop's. A box support is refused below whatever the Device,
-		 * until CE-8. The consumers with no device route yet refuse when they
-		 * are reached (refuseCutOnDevice()).
+		 * element loop's. A box takes the same route, K1 certifying both of
+		 * its labels and the throat (DeviceCutRoute::locate()). The consumers
+		 * with no device route yet refuse when they are reached
+		 * (refuseCutOnDevice()).
 		 */
 		if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
 		{
@@ -10211,6 +10283,7 @@ namespace
 			{
 				checkCutPlasmaEdge();
 				sourceTerm->buildCutTables( *potentialFes );
+				cutThroat.SetSize( 0 );
 			}
 			potentialMass->AddDomainIntegrator( sourceTerm );
 			potentialMass->AddInteriorFaceIntegrator( interior );

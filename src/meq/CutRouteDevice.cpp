@@ -23,9 +23,9 @@ namespace meq
 	bool cutClassifyKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &latticeShape,
 	                        mfem::Array< int > const &elementDofs, mfem::Vector const &potential, int potentialStart,
 	                        mfem::Vector const *interpolant, mfem::Array< int > const &candidates, int elements,
-	                        int dofs, double label, double sign, mfem::Vector &coefficients,
-	                        mfem::Array< int > &classes, mfem::Array< int > &flags, mfem::Vector &labels,
-	                        mfem::Vector &signs )
+	                        int dofs, CutLabels const &labelsIn, mfem::Vector &coefficients,
+	                        mfem::Array< int > &classes, mfem::Array< int > &flags, mfem::Array< SourceReal > &labels,
+	                        mfem::Vector &signs, mfem::Array< int > &labelKinds, mfem::Array< int > &doubly )
 	{
 		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || elements <= 0 )
 			return false;
@@ -40,18 +40,33 @@ namespace meq
 		auto *flag = flags.Write();
 		auto *labelOut = labels.Write();
 		auto *signOut = signs.Write();
+		auto *kindOut = labelKinds.Write();
+		auto *doublyOut = doubly.Write();
 		int const count = t.count;
+		double const outer = labelsIn.outer;
+		double const inner = labelsIn.inner;
+		double const sign = labelsIn.sign;
+		bool const box = labelsIn.box != 0;
+		int const cut = static_cast< int >( CutClass::Cut );
+		int const insideClass = static_cast< int >( CutClass::Inside );
+		int const outsideClass = static_cast< int >( CutClass::Outside );
 		/*
-		 * SourceIntegrator::certify()'s arithmetic, operation for operation:
-		 * the lattice values summed from zero in dof order in real_t, the
-		 * level set s( psi - psi_b ) formed in DOUBLE as the host forms it
-		 * (psi promoted, the label and the sign doubles) and rounded once, the
-		 * Bernstein transform, and CutRule::classify().
+		 * SourceIntegrator::certify()'s and certifyBox()'s arithmetic,
+		 * operation for operation: the lattice values summed from zero in dof
+		 * order in real_t, each label's level set formed in DOUBLE as the host
+		 * forms it (psi promoted, the labels and the sign doubles) and rounded
+		 * once, the Bernstein transform, and CutRule::classify(). Beside a box
+		 * the outer label first: Outside by either label is Outside, inside
+		 * both Inside, cut by one Cut on that label's coefficients, label and
+		 * sign (-s for the inner), and cut by both DOUBLY CUT, Inside and
+		 * not listed, as certifyBox() calls it.
 		 */
 		mfem::forall( elements, [ = ] MFEM_HOST_DEVICE ( int e )
 		{
-			labelOut[ e ] = static_cast< mfem::real_t >( label );
+			labelOut[ e ] = outer;
 			signOut[ e ] = static_cast< mfem::real_t >( sign );
+			kindOut[ e ] = 0;
+			doublyOut[ e ] = 0;
 			flag[ e ] = 0;
 			if ( candidate[ e ] != 1 )
 			{
@@ -65,18 +80,61 @@ namespace meq
 				if ( shift )
 					u[ i ] = u[ i ] + shift[ e*dofs + i ];
 			}
+			mfem::real_t psi[ triangleBasisMaxDofs ];
 			mfem::real_t values[ triangleBasisMaxDofs ];
 			for ( int q = 0; q < count; ++q )
 			{
-				mfem::real_t psi = 0;
+				mfem::real_t sum = 0;
 				for ( int i = 0; i < dofs; ++i )
-					psi += shape[ q*dofs + i ]*u[ i ];
-				values[ q ] = static_cast< mfem::real_t >( sign*( static_cast< double >( psi ) - label ) );
+					sum += shape[ q*dofs + i ]*u[ i ];
+				psi[ q ] = sum;
+				values[ q ] = static_cast< mfem::real_t >( sign*( static_cast< double >( sum ) - outer ) );
 			}
-			cutBernstein( t, values, coefficient + e*count );
-			int const certificate = cutRuleClassify( t, coefficient + e*count );
-			cls[ e ] = certificate;
-			flag[ e ] = certificate == static_cast< int >( CutClass::Cut ) ? 1 : 0;
+			mfem::real_t *const own = coefficient + e*count;
+			cutBernstein( t, values, own );
+			int const outerClass = cutRuleClassify( t, own );
+			if ( !box )
+			{
+				cls[ e ] = outerClass;
+				flag[ e ] = outerClass == cut ? 1 : 0;
+				return;
+			}
+			if ( outerClass == outsideClass )
+			{
+				cls[ e ] = outsideClass;
+				return;
+			}
+			for ( int q = 0; q < count; ++q )
+				values[ q ] = static_cast< mfem::real_t >( sign*( inner - static_cast< double >( psi[ q ] ) ) );
+			mfem::real_t innerCoefficients[ triangleBasisMaxDofs ];
+			cutBernstein( t, values, innerCoefficients );
+			int const innerClass = cutRuleClassify( t, innerCoefficients );
+			if ( innerClass == outsideClass )
+			{
+				cls[ e ] = outsideClass;
+				return;
+			}
+			if ( outerClass == insideClass && innerClass == insideClass )
+			{
+				cls[ e ] = insideClass;
+				return;
+			}
+			if ( outerClass == cut && innerClass == cut )
+			{
+				doublyOut[ e ] = 1;
+				cls[ e ] = insideClass;
+				return;
+			}
+			if ( innerClass == cut )
+			{
+				for ( int q = 0; q < count; ++q )
+					own[ q ] = innerCoefficients[ q ];
+				labelOut[ e ] = inner;
+				signOut[ e ] = static_cast< mfem::real_t >( -sign );
+				kindOut[ e ] = 1;
+			}
+			cls[ e ] = cut;
+			flag[ e ] = 1;
 		} );
 		return true;
 	}
@@ -384,14 +442,18 @@ namespace meq
 		return true;
 	}
 
-	bool cutCandidatesKernel( mfem::Array< int > const &component, mfem::Array< int > const &hostClassified,
-	                          int elements, mfem::Array< int > &candidates )
+	bool cutCandidatesKernel( mfem::Array< int > const &component, mfem::Array< int > const *membership,
+	                          mfem::Array< int > const &hostClassified, int elements, mfem::Array< int > &candidates )
 	{
 		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
 			return false;
 		auto const *flag = component.Read();
+		auto const *throat = membership ? membership->Read() : nullptr;
 		auto *candidate = candidates.Write();
-		mfem::forall( elements, [ = ] MFEM_HOST_DEVICE ( int e ) { candidate[ e ] = flag[ e ] != 0 ? 1 : 0; } );
+		mfem::forall( elements, [ = ] MFEM_HOST_DEVICE ( int e )
+		{
+			candidate[ e ] = flag[ e ] != 0 && ( throat == nullptr || throat[ e ] >= 0 ) ? 1 : 0;
+		} );
 		if ( hostClassified.Size() > 0 )
 		{
 			auto const *host = hostClassified.Read();
@@ -463,8 +525,8 @@ namespace meq
 
 	bool cutClassifyKernel( CutTables< mfem::real_t > const &, mfem::Vector const &, mfem::Array< int > const &,
 	                        mfem::Vector const &, int, mfem::Vector const *, mfem::Array< int > const &, int, int,
-	                        double, double, mfem::Vector &, mfem::Array< int > &, mfem::Array< int > &,
-	                        mfem::Vector &, mfem::Vector & )
+	                        CutLabels const &, mfem::Vector &, mfem::Array< int > &, mfem::Array< int > &,
+	                        mfem::Array< SourceReal > &, mfem::Vector &, mfem::Array< int > &, mfem::Array< int > & )
 	{
 		return false;
 	}
@@ -524,7 +586,8 @@ namespace meq
 		return false;
 	}
 
-	bool cutCandidatesKernel( mfem::Array< int > const &, mfem::Array< int > const &, int, mfem::Array< int > & )
+	bool cutCandidatesKernel( mfem::Array< int > const &, mfem::Array< int > const *, mfem::Array< int > const &, int,
+	                          mfem::Array< int > & )
 	{
 		return false;
 	}

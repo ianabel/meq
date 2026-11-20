@@ -233,10 +233,12 @@ namespace meq
 	}
 
 	bool DeviceCutRoute::locate( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const &component,
-	                             std::vector< int > const &hostClassified, double label, double sign,
+	                             mfem::Array< int > const *membership, std::vector< int > const &hostClassified,
+	                             CutLabels const &cutLabels,
 	                             std::function< bool( int, mfem::Vector const & ) > const &isHostCut )
 	{
-		if ( !ready || component.Size() != elementCount )
+		if ( !ready || component.Size() != elementCount
+		     || ( membership != nullptr && membership->Size() != elementCount ) )
 			return false;
 		CutTables< mfem::real_t > const tables = deviceTables();
 		{
@@ -246,22 +248,23 @@ namespace meq
 				patch[ static_cast< int >( k ) ] = hostClassified[ k ];
 			patch.SetSize( static_cast< int >( hostClassified.size() ) );
 			candidates.SetSize( elementCount );
-			if ( !cutCandidatesKernel( component, patch, elementCount, candidates ) )
+			if ( !cutCandidatesKernel( component, membership, patch, elementCount, candidates ) )
 				return false;
 		}
 
-		// K1: the certificate on every element, and the per-element label.
+		// K1: the certificate on every element, and the label that cuts it.
 		coefficients.SetSize( elementCount*count );
 		coefficients.UseDevice( true );
 		classes.SetSize( elementCount );
 		flags.SetSize( elementCount );
 		labels.SetSize( elementCount );
-		labels.UseDevice( true );
 		signs.SetSize( elementCount );
 		signs.UseDevice( true );
+		labelKinds.SetSize( elementCount );
+		doubly.SetSize( elementCount );
 		if ( !cutClassifyKernel( tables, latticeShape, elementDofs, potential, potentialStart,
-		                         hasInterpolant ? &interpolantData : nullptr, candidates, elementCount, dofs, label,
-		                         sign, coefficients, classes, flags, labels, signs ) )
+		                         hasInterpolant ? &interpolantData : nullptr, candidates, elementCount, dofs, cutLabels,
+		                         coefficients, classes, flags, labels, signs, labelKinds, doubly ) )
 			return false;
 
 		// K2: the device's cut list.
@@ -392,11 +395,12 @@ namespace meq
 		return true;
 	}
 
-	bool DeviceCutRoute::certificateChanges( mfem::Vector const &potential, int potentialStart,
-	                                         std::vector< int > const &hostClassified, double label, double sign,
-	                                         bool fresh, int &changed )
+	bool DeviceCutRoute::classifyEvery( mfem::Vector const &potential, int potentialStart,
+	                                    mfem::Array< int > const &component, mfem::Array< int > const *membership,
+	                                    std::vector< int > const &hostClassified, CutLabels const &cutLabels )
 	{
-		if ( !ready )
+		if ( !ready || component.Size() != elementCount
+		     || ( membership != nullptr && membership->Size() != elementCount ) )
 			return false;
 		mfem::Array< int > patch( std::max( 1, static_cast< int >( hostClassified.size() ) ) );
 		patch.HostWrite();
@@ -409,14 +413,24 @@ namespace meq
 		certificates.SetSize( elementCount );
 		certificateFlags.SetSize( elementCount );
 		certificateLabels.SetSize( elementCount );
-		certificateLabels.UseDevice( true );
 		certificateSigns.SetSize( elementCount );
 		certificateSigns.UseDevice( true );
-		if ( !cutCandidatesKernel( everyElement, patch, elementCount, certificateCandidates )
-		     || !cutClassifyKernel( deviceTables(), latticeShape, elementDofs, potential, potentialStart,
-		                            hasInterpolant ? &interpolantData : nullptr, certificateCandidates, elementCount,
-		                            dofs, label, sign, certificateCoefficients, certificates, certificateFlags,
-		                            certificateLabels, certificateSigns ) )
+		certificateKinds.SetSize( elementCount );
+		certificateDoubly.SetSize( elementCount );
+		return cutCandidatesKernel( component, membership, patch, elementCount, certificateCandidates )
+		       && cutClassifyKernel( deviceTables(), latticeShape, elementDofs, potential, potentialStart,
+		                             hasInterpolant ? &interpolantData : nullptr, certificateCandidates, elementCount,
+		                             dofs, cutLabels, certificateCoefficients, certificates, certificateFlags,
+		                             certificateLabels, certificateSigns, certificateKinds, certificateDoubly );
+	}
+
+	bool DeviceCutRoute::certificateChanges( mfem::Vector const &potential, int potentialStart,
+	                                         mfem::Array< int > const *component, mfem::Array< int > const *membership,
+	                                         std::vector< int > const &hostClassified, CutLabels const &cutLabels,
+	                                         bool fresh, int &changed )
+	{
+		if ( !classifyEvery( potential, potentialStart, component ? *component : everyElement, membership,
+		                     hostClassified, cutLabels ) )
 			return false;
 		if ( previousCertificates.Size() != elementCount )
 		{
@@ -424,6 +438,26 @@ namespace meq
 			fresh = true;
 		}
 		return cutCertificatesKernel( certificates, previousCertificates, fresh, changed );
+	}
+
+	bool DeviceCutRoute::doublyCut( mfem::Vector const &potential, int potentialStart,
+	                                mfem::Array< int > const &component, mfem::Array< int > const *membership,
+	                                CutLabels const &cutLabels, std::vector< int > &out )
+	{
+		out.clear();
+		if ( !classifyEvery( potential, potentialStart, component, membership, {}, cutLabels ) )
+			return false;
+		mfem::Array< int > listed;
+		mfem::Array< int > listedCount;
+		int found = 0;
+		if ( !cutSelectKernel( indices, certificateDoubly, listed, listedCount, found ) )
+			return false;
+		if ( found == 0 )
+			return true;
+		countedHostRead( listed, __LINE__ );
+		int const *const host = listed.HostRead();
+		out.assign( host, host + found );
+		return true;
 	}
 
 	mfem::Array< int > const &DeviceCutRoute::elements() const
@@ -500,6 +534,7 @@ namespace meq
 		in.interpolant = hasInterpolant ? interpolantData.Read() : nullptr;
 		in.labels = labels.Read();
 		in.signs = signs.Read();
+		in.labelKinds = labelKinds.Read();
 		in.dofs = dofs;
 		return in;
 	}

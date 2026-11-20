@@ -4002,8 +4002,9 @@ namespace meq
 			 * cut rule off. The bordered solve asks at every residual it
 			 * evaluates and stops, or under the diagnostic
 			 * CutPlasmaEdge::doublyCutStops = false rejects the trial, where
-			 * this is not empty. Threaded host loop; the cut rule is refused
-			 * under a Device. TODO(CE-6): K1.
+			 * this is not empty. Under a Device K1 on every candidate
+			 * (DeviceCutRoute::doublyCut()), only the indices crossing;
+			 * otherwise a threaded host loop.
 			 */
 			std::vector< int > doublyCutElements( mfem::Vector const &state ) const;
 
@@ -8762,8 +8763,18 @@ namespace meq
 			/// Device: a consumer with no device route on the cut rule.
 			void refuseCutOnDevice( char const *where ) const;
 
-			/// K1 to K3 at the potential @a potential from @a start, for the
-			/// one-sided support's label; the X-point's patch host-classified.
+			/// The labels K1 certifies against at the current normalisation:
+			/// psi_bnd, and beside a box psi_inner, with the throat's
+			/// membership where its ends are planes (@a membership, else
+			/// null) and the X-point's patch, host-classified (@a patch).
+			/// False without a NormalisedSource or the device's fill flags.
+			bool cutLabels( CutLabels &labels, mfem::Array< int > const *&membership,
+			                std::vector< int > &patch ) const;
+			/// SourceIntegrator::throatMembership() on the device, per mesh.
+			mutable mfem::Array< int > cutThroat;
+
+			/// K1 to K3 at the potential @a potential from @a start, against
+			/// cutLabels().
 			bool locateCut( mfem::Vector const &potential, int start ) const;
 
 			/// K4's physics: the POD source and coils at the current labels,
