@@ -265,8 +265,31 @@ namespace meq
 						constants->shiftCount > 0 };
 				}
 
+				/*
+				 * AFTER A CALL THE BATCHED ROUTE DECLINED, THE LOCAL RESIDUAL
+				 * IS MADE AFRESH. Upstream's element loop (MultNL()) writes
+				 * the blocks of rLoc and the alias of rTr on the HOST, so their
+				 * bases go on believing the device copy they were last told of
+				 * is current: under Device( "debug" ) the next residual's
+				 * `r = 0` in NPCResidualStart() then writes a protected page
+				 * and faults, and under CUDA it is a stale copy. The fallback
+				 * runs one host core anyway, so a fresh allocation there costs
+				 * nothing that matters; the batched route keeps its buffers.
+				 * xLoc is only read there, and the gradient's operator may hold
+				 * it, so it stays.
+				 */
+				void renewAfterFallback() const
+				{
+					if ( !fellBack )
+						return;
+					rLoc.Destroy();
+					rTr.Destroy();
+					fellBack = false;
+				}
+
 				void Mult( mfem::Vector const &x, mfem::Vector &y ) const override
 				{
+					renewAfterFallback();
 					mfem::BlockVector const xb(
 						const_cast<mfem::Vector &>( x ), offsets );
 					/*
@@ -396,6 +419,7 @@ namespace meq
 					else
 						hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
 						                  residualIntegrand() );
+					fellBack = fellBack || !hyb->CanBatchNonlinearResidual( faceTauIn.active );
 
 					yb.GetBlock( 0 ) = rLoc.GetBlock( 0 );
 					yb.GetBlock( 1 ) = rLoc.GetBlock( 1 );
@@ -428,6 +452,7 @@ namespace meq
 
 				mfem::Operator &GetGradient( mfem::Vector const &x ) const override
 				{
+					renewAfterFallback();
 					mfem::BlockVector const xb(
 						const_cast<mfem::Vector &>( x ), offsets );
 
@@ -478,6 +503,7 @@ namespace meq
 					mfem::Operator &s = faceTauIn.active
 						? hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand(), faceTau() )
 						: hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand() );
+					fellBack = fellBack || !hyb->CanBatchNonlinearGradient( faceTauIn.active );
 					jacobian.reset( new Jacobian( *hyb, s, offsets, locOffsets ) );
 					return *jacobian;
 				}
@@ -503,6 +529,8 @@ namespace meq
 				mutable mfem::BlockVector xLoc, rLoc;
 				mutable mfem::Vector rTr;
 				mutable std::unique_ptr<Jacobian> jacobian;
+				/// The last residual or gradient took upstream's element loop.
+				mutable bool fellBack = false;
 		};
 
 	}

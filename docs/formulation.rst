@@ -243,7 +243,8 @@ does, and MEQ carries its derivative into every block and border column of
 the Jacobian, so Newton is quadratic. Where the reaction is weak — the
 vacuum, the edge — it is :math:`\tau_b` exactly. It does not lift a fold the
 posed problem has of its own. The margin is set by the fold: on MEQ's
-three-species mirror it is above 6. It is off by default, and host only.
+three-species mirror it is above 6. It is off by default, host only, and
+refused beside the exact cut rule, so a mirror running it sets ``CutRule = false``.
 Measure the margin and the accuracy on your own problem before relying on
 it; the figures are in ``MEASUREMENTS.md``.
 
