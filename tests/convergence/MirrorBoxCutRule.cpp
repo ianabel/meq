@@ -613,14 +613,14 @@ BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeAtBothLabels )
 			            "Jacobian misses by " << checks[ 1 ].worst << ", and the difference moves by only " << instrument
 			            << " between the steps: the miss is not the difference's, so a term is missing. In single, if "
 			            "the edge-off controls also fail, the difference is under the residual's evaluation round-off "
-			            "(M-481 on branch single-parity; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
+			            "(M-481; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
 			for ( int label : { 0, 1 } )
 			{
 				std::size_t const l = static_cast< std::size_t >( label );
 				BOOST_TEST( checks[ 1 ].worstOff[ l ] > 10.0*instrument, "sigma " << sigma << ", k = " << k << ": with "
 				            << labelName( label ) << "'s edge term off the miss, " << checks[ 1 ].worstOff[ l ]
 				            << ", is within ten times the difference's own error, " << instrument << ". In single that "
-				            "is the residual's evaluation round-off (M-481 on branch single-parity; TODO, SINGLE "
+				            "is the residual's evaluation round-off (M-481; TODO, SINGLE "
 				            "PRECISION AT DOUBLE'S STANDARD)" );
 			}
 		}
@@ -1055,8 +1055,7 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticPerComponentWithBothLabelsEdges )
 				std::printf( "; label rows after the step <= %.2e\n", rows );
 				std::fflush( stdout );
 				BOOST_TEST( pairs.size() >= 3, "too few steps above the floor, 1e4 eps e_0/epsilon, to read an order. "
-				            "In single that floor is the residual's evaluation round-off (M-481 on branch "
-				            "single-parity; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
+				            "In single that floor is the residual's evaluation round-off (M-481; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
 				BOOST_TEST( worst < 0.2, "sigma " << sigma << ", k = " << k << ", " << name << ": Newton's order "
 				            "in the field block strays " << worst << " from " << ( control < 0 ? 2 : 1 ) );
 			}
@@ -1481,13 +1480,12 @@ BOOST_AUTO_TEST_CASE( theThroatsSourceRatioIsTheClosedFormAndItsWarningAParamete
 		// real_t coefficients, so their rounding reaches it times a/h.
 		BOOST_TEST( std::abs( check.field - there.field ) <= 5.0e-7*there.field,
 		            "B is " << check.field << " against the closed form's " << there.field << ". In single B is |q| "
-		            "of q's float coefficients: the flux's representation floor, MEQ-wide, as q_h's is (M-479 on "
-		            "branch single-parity; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
+		            "of q's float coefficients: the flux's representation floor, MEQ-wide, as q_h's is (M-479; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
 		BOOST_TEST( std::abs( check.lengthScale - there.length ) <= 5.0e-7*there.length,
 		            "a = |B|/|grad B| is " << check.lengthScale << " against the closed form's " << there.length
 		            << ". In single grad q is the derivative of q's float coefficients, their rounding times a/h ("
 		            << there.length*n/box.width() << " here): the flux's representation floor, MEQ-wide, as q_h's is "
-		            "(M-479 on branch single-parity; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
+		            "(M-479; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
 		BOOST_TEST( std::abs( check.ratio - largest ) <= 2.0*differences.back()*largest + 1.0e-12*largest,
 		            "the largest reading is not where the closed form's is" );
 		// The warning, either side of the reading, and the default's value.
