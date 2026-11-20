@@ -23036,6 +23036,119 @@ So the refined reconstruction reaches the trace's own noise, which is what
 was asked; the factor read depends on whether the measure is the root mean
 square or the worst dof, and upstream's 14 to 19 sits between the two.
 
+### M-499
+
+**THE `j = 0` BOX'S CURVATURE LIVES IN ONE ELEMENT WHOSE OWN `ψ_h` CROSSES
+THE LABEL FOUR TIMES -- TWO EDGE ARCS IN ONE ELEMENT -- AND THE DAMPED LOOP
+STALLS WHERE THAT ELEMENT'S EQUATIONS NEARLY FOLD: THE TANGENT AMPLIFIES A
+RESIDUAL ON ITS DOFS 6.1e3 TIMES AT THE STALL AGAINST 3.0e2 AT THE ROOT.
+THE RESIDUAL, ITS DERIVATIVE AND THE RULE ARE RIGHT; THE ROOT ITSELF HAS
+THE TWO-ARC ELEMENT, AND FULL NEWTON STEPS REACH IT.** Worktree `ce8`,
+double, no Device. M-496's fixed-label case (standard box, zero boundary
+data, constant p' 0.45 and g g' 0.30, confined, `ψ_ax` 0.30, `k = 2`, the
+0.30 sine bump) at `n = 16`, `ψ_b` 0.05, and M-496's bordered case
+(`ψ_ax` located, `ψ_bnd` at the contact `( 1.3, 0 )`) at `n = 12`. M-452's
+reading: `R( x + t d ) − ( 1 − t ) R( x )` per element, flux and potential
+dofs, over `t²`, along `d = −J⁻¹R` at the stall. The probe is
+`runs/ce8/curv/probe-curv.cpp`, outside the tree.
+
+Fixed label, `n = 16`, `ψ_b` 0.05 (`|| R ||` 9.75e-06, `|d|` 4.6e-02):
+
+| element | centre | curvature / `t²` at `t` 1e-2, 1e-3 | share of `|| R ||` | max `|d_ψ|` | crossings of `ψ_h = ψ_b` |
+|---|---|---|---|---|---|
+| 423 | ( 0.783, 0.400 ) | 4.35e-03, 4.85e-03 | 9.750e-06 | 1.99e-02 | four: edge 0 twice, edges 1 and 2 |
+| 421 | ( 0.733, 0.400 ) | 4.8e-06 | 2.0e-08 | 1.05e-03 | two |
+| 422 | ( 0.767, 0.425 ) | 9.9e-07 | 2.7e-09 | 8.4e-04 | two |
+| 388 | ( 0.717, 0.350 ) | 3.1e-07 | 1.4e-09 | 4.5e-04 | two |
+
+The trace block's share is 1e-10. The median element's `max |d_ψ|` is
+6.3e-06. Element 423 is cut, its inside fraction 0.92, `ψ_h` 0.0445 to
+0.0648. On its cut `|∇ψ_h|` is 0.34 to 0.73, so it is not a flat edge
+(M-452's X-point tail). At the crossings `|∂ψ/∂s| / |∇ψ|` is 0.22, 0.37,
+0.99 and 0.80, so no crossing is tangent.
+
+Its `ψ_h`, a quadratic in the reference coordinates, is concave. Its
+Hessian eigenvalues are −6.4e-04 and −0.106, so the element is nearly a
+ridge, with its maximum off the element. The level set therefore leaves
+two outside pieces: one at vertex 0, and a sliver at vertex 1, where the
+crossings fall at 0.963 on edge 0 and 0.028 on edge 1. Every other
+element in the top twelve crosses twice.
+
+The tangent's gain (`max ||J⁻¹ e_i||` over an element's potential dofs) at
+the stall:
+
+| element | gain at the stall | gain at the root |
+|---|---|---|
+| 423 | 6.14e+03 | 3.02e+02 |
+| neighbour 421 | 7.49e+02 | 3.28e+02 |
+| uncut element 200 | 1.10e+02 | 1.10e+02 |
+
+The stall is 1.57e-02 from the root, and 423's own dofs are up to 5.5e-03
+off on values near 0.05.
+
+Full Newton steps from the stall: 9.75e-06, 3.78e-04, 4.27e-05, 2.99e-06,
+8.48e-08, 1.35e-10, 1.17e-15. The first step overshoots in 423: its
+Hessian goes to −1.2e-02 and −0.23. The iteration then settles on
+−1.5e-02 and −0.13. AT THE ROOT 423 STILL CROSSES FOUR TIMES: edge 0 at
+0.345 and 0.785, edge 1 at 0.175, edge 2 at 0.757. So the two-arc element
+belongs to the discrete answer, not only to the path.
+
+Full Newton steps from the solver's first iterate, nothing damped:
+
+| `ψ_b` | `|| R ||` per step | outcome |
+|---|---|---|
+| 0.05 | 2.90e-02, 6.24e-02, 4.73e-02, 8.18e-03, ..., 1.37e-11, 1.26e-16 | ten steps |
+| 0.10 | ... | 1e-19 in fourteen |
+| 0.15 | ... | 1e-19 in four |
+
+At 0.10 and 0.15 the residual reaches exactly the level only `ψ ≡ 0`
+reaches. Which root those are is not checked.
+
+Bordered, `n = 12`, with the labels frozen where the loop stalled
+(`ψ_ax` 0.26298, `ψ_bnd` 0.13287): a fixed-label solver at those labels
+reproduces the bordered residual's field rows exactly (`|r_f − r_b|` 0).
+Its `|| R ||` is 2.84e-04 and its `|d|` 1.46.
+
+| element | centre | curvature / `t²` | share of `|| R ||` | max `|d_ψ|` |
+|---|---|---|---|---|
+| 174 | ( 0.822, 0.167 ) | 0.10 | 2.815e-04 | 0.276 |
+| 64 | | 2.9e-03 | | |
+| 200 | | | 3.4e-05 | |
+
+For comparison, the median element's `max |d_ψ|` is 5.8e-03.
+
+Element 174 again crosses four times: edge 0 twice, edges 1 and 2. Its
+`ψ_h` has a minimum INSIDE the element, at reference `( 0.10, 0.71 )`,
+0.021 below the label. That is a pit whose level set is an ellipse cut by
+the element's edges. Along the step the pit becomes a saddle.
+
+So in both boxes the crawl is one element whose cut has two arcs. The
+damped iterate stalls where that element's own equations are near a fold.
+There a step small enough for Armijo on `|| R ||` changes nothing, and the
+full step, which the element needs, raises `|| R ||` by its curvature.
+
+The residual is not wrong: its derivative is the tangent's to `t²`
+(M-496). The rule integrates the two-arc element by its subdivision, the
+documented route for an edge cut twice.
+
+Closing the crawl needs one of two choices:
+- **An acceptance test other than Armijo on `|| R ||`** (M-530 declined
+  Deuflhard's).
+- **A support that an element's own interior modes cannot fold**, such as
+  the edge read from a continuous field (the trace, or `ψ*`) instead of
+  the element's own `ψ_h`. That changes the discretisation, the k+1 rate
+  included, and is unmeasured.
+
+Both are design decisions.
+
+Not covered:
+- whether the root's two-arc element is a resolved feature of the exact
+  support or an under-resolution of it (no finer mesh was read);
+- the bordered box at `n = 24`;
+- the bordered box's own step, since the tangent refuses a border. Its
+  frozen-label step omits the labels' columns;
+- undamped steps on the bordered box.
+
 ### M-520
 
 **THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND
