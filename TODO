@@ -2179,9 +2179,12 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
   * THE RESCUED SOLVES CRAWL: 12 and 16 steps on GF1 L0 k = 1 at theta = 10
     and 6, 12-13 on the mirror at 8e20, and the DEFAULT itself takes 15 at
     4e20 (M-348). Crawling is a defect report, unlocated;
-  * the default's GF1 L1 k = 3 converges, in 11 steps, to a solution 6.1e-4
-    from the resolved answer, 58x the following tau's error there: a second
-    discrete solution, not examined;
+  * THE DEFAULT REPORTS A WRONG ROOT ON GF1 L1 k = 3 (M-560): at tau0 = 3
+    the resolved branch has folded (it ends between tau0 = 3.3 and 3.2), and
+    Newton from the vacuum converges in 11 steps to a spurious branch 6.1e-4
+    away, psi_inner 1.2% off, with no warning. A run must refuse or warn
+    where its answer sits past the element criterion, or the following tau
+    must be the box default -- the design decision this item closes on;
   * no case checks GF1's psi_bnd column face term against its difference:
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's

@@ -23257,3 +23257,35 @@ device integrand; the driver's refusal stands on those.
 
 **Reproduce.** `FollowingTauSeam`, `FollowingTauSeam_debug`,
 `FollowingTauSeam_cuda` in each build.
+
+### M-560
+
+**THE DEFAULT'S GF1 L1 `k = 3` IS A WRONG ROOT: AT `τ₀ = 3` THE RESOLVED
+BRANCH NO LONGER EXISTS, AND NEWTON FROM THE VACUUM LANDS ON A SPURIOUS ONE,
+6.1e-04 FROM THE RESOLVED ANSWER WITH `ψ_inner` 1.2% AND `ψ_bnd` 0.6% OFF.**
+Continued in `τ₀` on the same mesh, each solve warm from the one before
+([initialguess] `Type = "gridfunction"`), the resolved branch runs from
+`τ₀ = 30` down to 3.3 and folds before 3.2; the branch the cold `τ₀ = 3` solve
+finds runs up from 3 to 5 and folds before 6. Between 3.3 and 5 both exist.
+Started from the following `τ`'s answer (`θ = 10`), the `τ₀ = 3` Newton
+stalls with its merit near 1.7e-05 and exits 2: there is no root near the
+resolved answer.
+
+| branch, `τ₀` | 3 | 3.2 | 3.3 | 3.5 | 4 | 5 | 6 | 30 |
+|---|---|---|---|---|---|---|---|---|
+| resolved, from 30 down | — | fails | 2.70e-05 | 2.23e-05 | 1.75e-05 | 1.38e-05 | 1.23e-05 | 1.05e-05 |
+| spurious, from 3 up | 6.12e-04 | 7.13e-04 | | 8.75e-04 | 1.12e-03 | 1.75e-03 | fails | |
+
+Max error on the race grid against plain `τ₀ = 3`'s L2 `k = 4`, as M-348.
+`ψ_inner` on the resolved branch 3.788387e-03 to 3.789120e-03, on the
+spurious one 3.833644e-03 to 3.868049e-03. The spurious branch's error grows
+with `τ₀` and its error is global: 72% of the race grid's nodes are off by
+more than 1e-5, with a peak of 6.1e-4 at `R = 0.29`, `z = −0.09`. **The
+default does not fail on this rung; it reports a wrong equilibrium in 11
+steps.** It is the default's element fold ([M-345](#m-345), [M-347](#m-347)),
+which the following `τ` lifts (M-348).
+
+**Setup.** Branch `device-fallback` at `d46efee`, double, MFEM
+`meq-integration` `c9b561fdc1`; GF1's L1 `k = 3` configuration from M-348's
+sweep (`CutRule = false`), 4 threads. **Reproduce.** `runs/fallback/l1k3/`:
+`c<τ₀>.toml` (down from 30) and `u<τ₀>.toml` (up from `t3.nc`).
