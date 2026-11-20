@@ -232,15 +232,6 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     fingerprint matches the file's takes no step and reproduces the state
     to the bit; any other whole-iterate restart takes its first step and
     keeps it.
-  OPEN, NOT A DECISION: A WARM RESOLVE'S FIRST STEP CRAWLS IN DOUBLE (M-480).
-  The axis row is empty at iteration 0 of every bordered solve on the
-  located path, so a warm resolve's first step moves the field with psi_ax
-  held and the line search cuts it to 1/256; it then converges
-  quadratically. Re-establishing the row for every setInitialState() start
-  couples the X-point fixtures' start from their pinned pre-solve too and
-  sends LinearisedSolve's X-point tangent elsewhere, so it is done only for
-  a start under the round-off gate (single's warm resolves). What tells an
-  answer's neighbour from another problem's answer in double is not built.
   THE EXTRACTION'S FLOOR IS THE SOLVES' GAP AMPLIFIED (M-483).
   ExtractionContinuity's control: two solves 1e-9 apart in A with no node
   crossing differ in psi_h by 0.36 to 0.48 eps and move the family 2 to 26
@@ -267,7 +258,15 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     against max( 1e-11, 20 eps ).
   - CutBorderJacobian's split case (red in both) and
     thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder's k = 3
-    skip (M-471); PlasmaEdgeConvergence and AnisotropicMirror as in double.
+    skip (M-471). The amplifier is certifyPolar()'s guard (M-541): it charges
+    anchorPatch()'s value and gradient noise, which is affine and which P
+    drops, through shapes extrapolated to the ray's far samples (|phi| to
+    393). The fix is the samples' and the guard's together: samples in the
+    fan triangle, t in [0, 1], not through x_X; the guard asked of P's part
+    of the samples; a bound counting the shapes' rounding where they are
+    evaluated; theAnchoredCutReadsARoundOffRemainderAsNoLevelSet must stay
+    green. Then the case is one bound in both builds with no skip.
+    PlasmaEdgeConvergence and AnisotropicMirror as in double.
   XPointBorder is green in single only because its bootstrap tail order is
   skipped there.
 
@@ -279,24 +278,16 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     hyper-resolved; restate at what the claim needs, both builds.
   - FluxSurfaceConvergence's 20 eps sites.
 
-  CASES THAT RUN IN DOUBLE ONLY (sizeof( real_t ) != sizeof( double ),
-  early return): CutBorderJacobian's theBorderColumnsAndRowsAreTheBordered
-  ResidualsDerivatives, newtonIsQuadraticInEachComponentWithTheBordersEdge
-  Parts, theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit's tail
-  orders, theXPointColumnsAreTheDerivativesInTheDividingLine,
-  thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives,
-  theDeliveredIntegralsEdgePartIsItsDerivative, theDivertedMachineAtJZero
-  SolvesOnTheCutRule, theDivertedMachineAtJZeroConvergesUnderRefinement,
-  theDivertedMachineSolvesColdOnTheCutRuleOnceRefined,
-  theBorderedStepMovesTheFieldAlongTheXPointsColumns,
-  theAnchoredPatchIsThePlasmasByItsGeometry; CutSourceJacobian's
-  theAssembledJacobianIsTheDerivativeOfTheAssembledResidual;
-  PlasmaEdgeConvergence's newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne and
-  theConductorSplitSolvesOnTheCutRule; SimplexCutRule's
-  theDiscConvergesAtTheInterfaceElementsOrder; and per k,
-  thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder (M-471).
-  The three cold-start diverted cases are red in both builds for CE-5's
-  reason and must run, red for the same reason, in single.
+  THE FORMERLY DOUBLE-ONLY CASES run in both builds. Single's reds among
+  them: the finite-difference Jacobian checks (CutBorderJacobian's border,
+  X-point, patch and delivered-integral columns; CutSourceJacobian's
+  assembled check) and the Newton-order sweeps (CutBorderJacobian,
+  PlasmaEdgeConvergence's cut-rule and conductor-split sweeps), whose
+  instrument divides a real_t residual's rounding by a 1e-5 step and reads
+  2e-3 to 0.2 where double reads 1e-7 -- being restated, one instrument and
+  one bound in both builds, on branch single-jacobian-checks; and the
+  polar patch case above. The three cold-start diverted cases are red in
+  both builds for CE-5's reason.
 
   SINGLE-ONLY SKIPS AND NOT-POSED RETURNS:
   - DriverAcceptance theProfileScaleCrossesEachAdaptiveCycle (not posed).

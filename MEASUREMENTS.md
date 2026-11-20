@@ -22551,3 +22551,129 @@ these are statements about this card.
 
 **Reproduce.** `runs/geq-benchmark/race/wait-and-race.sh` and `cuda-race.sh`;
 each case's `race.md` and `race.json` under `runs/geq-benchmark/race/`.
+
+### M-541
+
+**THE POLAR CUT RULE'S ROUND-OFF GUARD, NOT ITS EVALUATION, COSTS SINGLE
+THE PATCH'S AREA: THE GUARD CHARGES THE ANCHOR'S VALUE AND GRADIENT NOISE,
+WHICH IS AFFINE AND WHICH P NEVER SEES, TIMES SHAPES EXTRAPOLATED TO THE
+RAY'S FAR SAMPLES.** `CutBorderJacobian`'s
+`thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder`, the
+anchored column (the patch's area error, m^2), scratch switches in
+`certifyPolar()` and `anchorPatch()` (not committed),
+`builds/parity-{single,double}`.
+
+| k = 3 | n = 8 | 16 | 32 | 64 |
+|---|---|---|---|---|
+| double (M-471) | 4.0798e-04 | 2.3754e-05 | 1.1443e-06 | 4.1100e-08 |
+| single (M-471) | 4.0616e-04 | 2.8241e-05 | 4.0666e-05 | 2.4242e-05 |
+| single, T summed compensated from psi_bnd (TwoProduct, TwoSum) | 4.0881e-04 | 2.3561e-05 | 3.6758e-05 | 2.3566e-05 |
+| and the guard's noise without the anchor's value and gradient terms | 4.0881e-04 | 2.3561e-05 | 1.3075e-06 | 1.0790e-06 |
+| and the guard off | 4.0881e-04 | 2.3561e-05 | 1.3075e-06 | 1.0790e-06 |
+
+1. *psi_bnd's cancellation is not the amplifier.* Forming each
+   coefficient's distance from psi_bnd exactly and summing T with error-free
+   products and a compensated sum left single at 3.7e-5 and 2.4e-5 on the
+   two finest meshes (M-471's run was at an older head, so the coarse
+   levels' small differences are not attributed). Double is unchanged to
+   every digit. M-471 had already ruled out the stored field and the stored
+   Lambda, each rounded to float in double. The compensated evaluation is
+   not committed: it is not the amplifier. The rows below are on top of it.
+2. *The guard is.* 24 of 860 halves are zeroed in single, the zeroed
+   halves' T 8e-5 to 1e-4 against a bound of 3.7e-3 to 4.5e-3. Split, the
+   bound is all `carried`, sum |phi_i| noise_i: the samples at t in [-1, 0]
+   lie through x_X on the far side, up to ( -2.7, 3.8 ) in the element's
+   reference coordinates, where |phi_i| reaches 393, and anchorPatch()'s
+   per-coefficient noise reaches 3.6e-4, most of it the value's and the
+   gradient's at x_X along the node's offset. That part is an affine
+   function of the node, so it moves T by an affine function, which the
+   ray's u^0 and u^1 coefficients carry and P drops. Without it, k = 3
+   reads what the guard off reads.
+3. *But the affine-state check needs a guard.* With that noise dropped, or
+   with an honest storage-only noise, or with the guard tested on the
+   samples less their fitted affine part, `theAnchoredCutReadsARoundOff
+   RemainderAsNoLevelSet` fails in single (3 to 23 elements by case): an
+   affine state's computed T is then above the bound, the extrapolated
+   shapes' own rounding uncounted.
+4. *And the guard off still floors.* 1.31e-6 and 1.08e-6 at n = 32 and 64,
+   order 0.28, against double's 4.80: the remaining floor is the samples'
+   noise through the same far-side shapes.
+
+So the fix is the guard's and the samples' together: samples placed in the
+fan triangle (t in [0, 1]) rather than through x_X, the guard asked of P's
+part of the samples, and a bound that counts the shapes' rounding where
+they are evaluated. Open (`TODO`).
+
+### M-542
+
+**A WARM RESOLVE'S FIRST STEP NO LONGER CRAWLS IN DOUBLE: A GIVEN START
+WHOSE AXIS ROW ALREADY MEETS THE REQUEST IS RE-ESTABLISHED ON THE ITERATE,
+AND THE X-POINT FIXTURES' START FROM ANOTHER PROBLEM'S ANSWER IS NOT.**
+M-480 left it open: iteration 0's axis row is empty on the located path, so
+a warm resolve's first step moved the field with `psi_ax` held and the line
+search cut it to 1/256. `fixed-d-tcv` (`k = 2`, located axis), solved cold,
+`p'` scaled by `1 + h` and restarted from the cold `.nc`, double, `MKL = 1`,
+`OMP = 4`; a scratch build of the branch head with a print at iteration 0.
+
+**What tells the two starts apart**, read at iteration 0 (`s - peak` is the
+axis row on the iterate, before the cold reference's evaluation empties it):
+
+| start | `‖r_0‖` | cold reference | ratio | `s - peak` |
+|---|---|---|---|---|
+| warm, h = 1e-6 | 3.709e-10 | 1.903e-03 | 1.9e-07 | -1.4e-17 |
+| warm, h = 1e-4 | 3.709e-08 | 1.903e-03 | 1.9e-05 | -1.4e-17 |
+| `LinearisedSolve` X-point tangent, from the pinned pre-solve (five runs) | 1.27 | 3.31 | 0.38 | -8.8e-02 |
+
+So the rule is the request's own: a given start whose axis row, weighted as
+the merit weighs it, is within the Newton target was solved with this
+constraint, and the decoupled step's one job (`psi_ax <- max psi_h`) is
+done. No new tolerance.
+
+**Warm resolves**, Newton history (`d` the move of `psi_ax` = 1.7557e-02):
+
+| h | before: steps, history | after: steps, history | `d/h`, both |
+|---|---|---|---|
+| 0 | 0 | 0 | |
+| 1e-6 | 2: 3.709e-10, 3.702e-10, 6.5e-15 | 1: 3.709e-10, 6.5e-15 | 3.5472e-3 |
+| 1e-5 | 2 (first at 1/256) | 1: 3.709e-09, 6.6e-14 | 3.5472e-3 |
+| 1e-4 | 3: 3.709e-08, 3.702e-08, 7.8e-13, 9.9e-18 | 2: 3.709e-08, 7.9e-13, 1.0e-17 | 3.5472e-3 |
+| 2e-4 | 3 | 2: 7.418e-08, 2.1e-12, 1.0e-17 | 3.5472e-3 |
+| 1e-2 | | 2: 3.709e-06, 4.1e-09, 5.1e-15 | 3.5437e-3 |
+
+Same answers to every printed digit, and quadratic from the first step.
+`LinearisedSolve` passes whole with the rule (its X-point tangent keeps the
+decoupled first step). The natural-monotonicity branch head (`8da1abf`,
+M-530) was measured first on the same runs and does not close the crawl:
+2 steps at h = 1e-6 and 1e-5, 3 at 1e-4 and 2e-4, the first at 1/256 each.
+
+**Asserted** in `OutputConversion`'s
+`aWarmResolveMovesTheAnswerLinearlyInATableStep` (`fixed-h-circular`,
+h = 1e-5 and 2e-5): the first step either is the last or halves the
+residual. At h = 2e-5 double reads 9.91e-08, 7.36e-12, 2.90e-17 and single
+1.006e-07, 1.70e-08 (one step, the round-off stop's); the moves' ratio is
+1.999998 in double and 1.930 in single.
+
+### M-544
+
+**THE DISC STUDY'S HIGHER INTERFACE ORDERS ARE HYPER-RESOLVED: m = 4 MEETS
+5e-7 ON THE COARSEST MESH, AND SINGLE'S LADDER IS ITS SUMS' FLOOR FROM
+THERE.** `SimplexCutRule`'s `theDiscConvergesAtTheInterfaceElementsOrder`,
+relative area / arc errors, `builds/parity-{double,single}`:
+
+| m | n | double | single |
+|---|---|---|---|
+| 2 | 8 | 5.73e-05 / 2.43e-04 | 5.73e-05 / 2.43e-04 |
+| 2 | 16 | 4.32e-06 / 1.32e-05 | 4.31e-06 / 1.32e-05 |
+| 2 | 32 | 2.12e-07 / 6.30e-07 | 2.09e-07 / 6.26e-07 |
+| 4 | 8 | 3.38e-08 / 1.37e-07 | 4.83e-08 / 4.29e-08 |
+| 4 | 16 | 2.61e-10 / 1.69e-09 | 1.38e-08 / 1.61e-07 |
+| 4 | 32 | 4.01e-13 / 3.86e-13 | 6.94e-09 / 1.75e-07 |
+| 6 | 8 | 4.73e-11 / 1.87e-09 | 6.73e-09 / 9.76e-09 |
+| 6 | 16 | 4.59e-14 / 1.13e-12 | 2.86e-09 / 7.60e-09 |
+| 6 | 32 | 3.93e-16 / 3.53e-16 | 1.38e-09 / 2.87e-08 |
+
+The m = 2 orders read 3.73 and 4.35 (area) in both builds. At m = 4 and 6
+double's orders, 5.4 to 12, are read below 1e-7, and single's are its floor.
+So the order is asserted at m = 2 and m = 4 and 6 are asserted within 5e-7
+on every mesh, in both builds; an interface treated at m = 2 reads 5.7e-5 at
+n = 8.
