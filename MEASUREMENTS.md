@@ -23500,3 +23500,53 @@ CompensatedResidual` off and on (each 9 steps):
    caller-integrand route; `AssemblyMode` and `LocalFactorMode` "batched"
    do not change that. So the driver refuses the key without `--device
    cuda` and the solver throws where the element loop would run.
+
+### M-547
+
+**SINGLE's LIMITED-TOKAMAK GAP IS THE FLUX EQUATION's B AND C ASSEMBLED IN
+FLOAT: INDEPENDENT ERRORS OF c ULPS ON THEIR ENTRIES MOVE psi_ax BY 2.2e-5 c,
+SO SINGLE's 1.0e-4 TO 1.4e-4 IS c OF ABOUT 5; MEQ's OWN EVALUATION ROUNDED
+TO FLOAT MOVES IT 3.9e-8.** `builds/r5-double` (scratch switches, not
+committed), `examples/limited-tokamak.toml`, double 9.484403800416e-02;
+NewtonRelativeTolerance 1e-8 (3e-8 for the current row) for the rounded
+arms, which floor above 1e-10.
+
+**Arm C, MEQ's evaluation, each output rounded to float:**
+
+| rounded | psi_ax from double |
+|---|---|
+| nothing, at 1e-8 | +2.0e-9 |
+| psi at the quadrature point | -1.9e-8 |
+| F/R at the quadrature point | -1.0e-9 |
+| the element vector | +3.0e-9 |
+| the located peak | -2.6e-8 |
+| the limiter's flux | +9.0e-10 |
+| the plasma current (at 3e-8) | +2.6e-9 |
+| all six (at 3e-8) | +3.9e-8 |
+
+**Arm D, the mesh's vertices rounded to float:** -3.05e-6. An input
+difference: single solves on that mesh, so the comparison for 5e-7 is
+against double on the rounded mesh.
+
+**Restarted from double's answer**, single goes back to -1.13e-4 (switch on)
+and -1.22e-4 (off): its root is biased, not its stop.
+
+**Arm B', relative noise of c u (u = eps_float/2) on every entry of `B`'s
+element matrices (`VectorDivergenceIntegrator`) and `C`'s face matrices
+(`NormalTraceJumpIntegrator`), independent between them:**
+
+| | c = 1 | 4 | 16 | 64 |
+|---|---|---|---|---|
+| B alone | +1.25e-5 | | | |
+| C alone | +9.3e-6 | | | |
+| both | +2.18e-5 | +8.74e-5 | +3.50e-4 | +1.40e-3 |
+
+Linear in c. M-485's Arm B rounded both from ONE double assembly and moved
+psi_ax 2.8e-7, because the rounding errors of related entries are
+correlated; assembled in float, each block is its own quadrature over float
+shapes and geometry, and its few-ulp errors are independent. So
+compensating the residual (M-545) cannot close the gap: the matrices it
+evaluates with are the inconsistent ones. Asked of MFEM
+(`../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md`, Request 1): B
+and C assembled to their correctly rounded `real_t` values, which is Arm B's
+state, 2.8e-7.
