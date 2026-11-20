@@ -33,7 +33,9 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   which every batched and device face route declines, so the solve would run
   on one host core. `DEVICE-PLAN.md` §8 has the port and its upstream request.
 * **The exact cut rule runs under a Device on `meq::DeviceCutRoute`**
-  (`EDGE-NEWTON-PLAN.md` §5.3): K1's certificate, K2's list
+  (`EDGE-NEWTON-PLAN.md` §5.3): K1's certificate -- beside a box against
+  both labels and the throat, as `certifyBox()` orders them, the doubly cut
+  elements named from the device (`DeviceCutRoute::doublyCut()`) -- K2's list
   (`mfem::CopyFlagged`), K3's rule construction and K4's source on the
   device, into upstream's additive element-local term
   (`DarcyHybridization::NPCResidual()`/`NPCGradient()` with an element list)
@@ -44,8 +46,10 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   arithmetic and give its certificate and points **to the bit**, on `debug`
   and on the card. K3 is bounded; what it overflows, and the X-point's
   patch, are built and integrated on the host and counted
-  (`cutDeviceOverflows()`, `cutHostClassified()`). Refused under a Device:
-  a build without kernels, a source with no POD form, a degree above 4, and
+  (`cutDeviceOverflows()`, `cutHostClassified()`), and the driver prints both
+  after a device run (→ **[M-515](MEASUREMENTS.md#m-515)**). Refused under a
+  Device: a build without kernels, a source with no POD form (the driver
+  refuses a rotating mirror on the cut rule by name), a degree above 4, and
   the consumers with no device quantity yet (`refuseCutOnDevice()`: the
   q-driven integrals and rows, the retained linearisation's source term, a
   policy's stiffness). The operator's Jacobian integrand reads the

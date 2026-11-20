@@ -23323,6 +23323,58 @@ loop's. **FP64's cost on this card, evidence and not a timing**: the
 limited machine's 23-step solve 50 to 52 s before, 57 s after, on the `cuda`
 arm, on a machine shared with other builds.
 
+### M-515
+
+**THE BOX ON THE EXACT CUT RULE RUNS ON THE DEVICE: K1 CERTIFIES BOTH OF ITS
+LABELS AND THE THROAT AS THE HOST DOES, TO THE BIT, AND THE DRIVER'S MIRROR
+REPRODUCES THE HOST ON `debug` AND THE CARD.** `ce6` after merging `main` at
+`b926cea`, `builds/ce6-single` (CUDA, `MFEM_PRECISION = single`, MFEM at
+`meq-integration` 90bece5eac), RTX 2070 SUPER as correctness evidence only.
+
+`CutRouteTests`' `theKernelsCertifyBothOfABoxsLabels`, the bump boxed between
+`ψ_bnd = 0` and `ψ_inner = 0.6`, `n = 8`, against
+`SourceIntegrator::classifyElement()` and `cutElement()` on every element, on
+the card (`debug` passes the same assertions):
+
+| `k` | throat | cut | on the inner label | doubly cut | K3 overflow | rules not the host's to the bit |
+|---|---|---|---|---|---|---|
+| 1 | beyond the mesh | 39 | 14 | 8 | 0 | 0 |
+| 1 | the plane `\|z\| = 0.25` | 30 | 14 | 8 | 0 | 0 |
+| 2 | beyond the mesh | 36 | 12 | 7 | 0 | 0 |
+| 2 | the plane | 31 | 12 | 7 | 0 | 0 |
+| 3 | beyond the mesh | 36 | 12 | 7 | 0 | 0 |
+| 3 | the plane | 31 | 12 | 7 | 0 | 0 |
+
+The doubly cut elements `DeviceCutRoute::doublyCut()` lists are the host's
+flags, element for element. K4 on the same box with the label weights off
+their defaults (outer 0.75, inner 0.5), against `integrateCutBorder()` with
+the host loops' inner edges, worst per element in ε of its largest entry at
+`k = 1, 2, 3`: the residual 0.98, 1.95, 3.93; the Jacobian with `J^Γ` 3.88,
+23.66, 25.82; `ψ_ax`'s column and corner (the inner edge) 6.77, 18.19, 27.49;
+`ψ_bnd`'s 2.84, 12.00, 19.99; the current's row 4.25, 17.98, 22.22; against
+64 ε. Not measured: a control with the inner edge removed from K4.
+
+The driver, the test file's mirror at `k = 2`, PlasmaSize 0.1, its source
+replaced by the mhd source on the limited tokamak's tables at a tenth of
+their amplitude (`DeviceParity`'s `mirror-rotating` case and
+`RotatingMirror`'s `theMhdBoxOnTheCutRuleOnTheCardIsTheHosts`), the throat
+fitted and read by element tag:
+
+| arm | Newton | `ψ_inner` | `ψ_bnd` | cut route evaluations | host builds |
+|---|---|---|---|---|---|
+| `cpu` | 3 | 4.604601e-03 | 6.358563e-02 | -- | -- |
+| `debug` | 3 | 4.604601e-03 | 6.358563e-02 | 20 | 0 |
+| `cuda` | 3 | 4.604602e-03 | 6.358563e-02 | 20 | 0 |
+| `cuda`, routes forced | 3 | 4.604602e-03 | 6.358563e-02 | 20 | 0 |
+
+The card's `ψ_inner` is one in the seventh printed digit off the host's,
+single's printed-digit floor; `ψ_h` is 3.4e-08 apart over 6978 dofs (1.3e-05
+of its largest, 2.7e-03, a remainder beside the filaments' flux) and `q_h`
+5.0e-07 of 0.24. The largest cut element carries 16000 volume points, inside
+the derived bound, and none overflows. At the tables' own amplitude the
+first step's trial cuts element 164 by both labels: the host and the card
+name it alike and exit 2.
+
 ### M-520
 
 **THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND
