@@ -3179,7 +3179,9 @@ namespace meq
 			/**
 			 * THE NEXT setInitialState() IS THIS PROBLEM'S OWN ANSWER: the
 			 * inputs that produced the state are the ones this solve will use
-			 * (meq::Run compares the .nc's `input_fingerprint`). Consumed by
+			 * (meq::Run compares the .nc's `input_fingerprint`), or the solve
+			 * continues a loop whose own test decides when its change has
+			 * stopped mattering (LabelReading::PostProcessed). Consumed by
 			 * the next solve, as the state is. A start under the round-off gate
 			 * then takes no step and reproduces the state to the bit. Without
 			 * it a whole-iterate start is taken to answer CHANGED inputs, and

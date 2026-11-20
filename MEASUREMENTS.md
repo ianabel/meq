@@ -22263,33 +22263,14 @@ per unit `h`, so h = 1e-4 moves it 2e-5 of itself.
 1. *The gate.* `convergedAtRoundOff()` accepted an iterate under
    `newtonTolerance()`'s ten eps with no step if it was the FIRST (M-305's
    restart rule). In single that gate is 1.2e-6 absolute, and the warm
-   start's residual at h = 1e-4 is 3.8e-8. Now a bordered solve that starts
-   from a whole iterate (`setInitialState()`: the `.nc` restart, a front
-   end's warm resolve, the q-driven loop's inner solves) under the gate
-   evaluates its full first step, as the line search does, and keeps it if it
-   halves the merit; one that does not is put back and the start is the
-   answer, so a restart at its own answer still reproduces it to the bit
-   (M-305; `OutputConversion`'s `theNetCDFRestartsAtTheAnswer` green in both
-   builds). The ulp measure f does not separate a moved input from the
-   floor, so it is not the test: fixed-d-tcv's start at h = 1e-4 reads
-   3.87 f (f = 9.69e-9, the floor 0.61 f), so "within 4 f" holds it, and on
-   `ConductorSubtraction`'s zero remainder f reads 7e-17 against a start of
-   6e-10. Trying the first step from EVERY start under the gate, the plain
-   Newton path's included, took steps of noise there: the zero remainder
-   left zero (`theRemainderOfAVacuumFilamentIsZero` red in single), so the
-   plain path keeps the round-off stop's first-iterate rule (`TODO`).
-   `RotatingMirror`'s outer loop restarts each inner solve from the last
-   one's whole iterate, so it takes the new rule: its table now contracts
-   linearly to about 1e-9 m (0.018, 0.016, 0.018 on geq's two species; 0.18
-   at 2e19) and then moves by single's floor, 4e-10 to 3e-9 m a step, where
-   before it stopped short once the table's pull was under ten eps and
-   landed 2.4e-04 of the plasma's flux from the bordered answer at 2e19. The
-   case asked the table to settle under 1e-12 m and skipped its landing in
-   single; it now settles at 1e-8 m, 1e-7 of the table's radii, and asserts
-   the landing under 1e-4, in both builds: single settles in 4, 5 and 9 outer
-   steps (double 4, 5, 9) and lands 1.4e-05, 7.0e-05 and 1.3e-05 of the
-   plasma's flux from the bordered answer (double 1.1e-05, 8.2e-07,
-   3.3e-06).
+   start's residual at h = 1e-4 is 3.8e-8. The residual cannot say whether
+   the inputs moved -- fixed-d-tcv's start at h = 1e-4 reads 3.87 f (f, the
+   ulp measure, 9.69e-9; the floor 0.61 f), and at h = 1e-5 7.0e-9 against a
+   floor of 5.9e-9 -- and a rule that judged the first step by the merit put
+   sub-floor changes back while one that took it from every start under the
+   gate took steps of noise where the floor is not f's (`ConductorSubtraction`'s
+   zero remainder: f 7e-17 against a start of 6e-10). So the INPUTS say it:
+   M-484.
 2. *The first warm step.* The cold reference's evaluation leaves
    `constraintLocated` false, so iteration 0's axis row is empty and the step
    moves the field with `psi_ax` held (the decoupled first step the comment
@@ -22308,32 +22289,17 @@ per unit `h`, so h = 1e-4 moves it 2e-5 of itself.
    step's normalisation column the assembled one that every later step uses
    was tried first and changed nothing.)
 
-**What the put-back costs in single.** Where the input's change is under
-about twice the residual's floor the first step does not halve the merit
-and the start is kept: at h = 1e-5 single's warm start is 7.0e-9 against a
-floor of 5.9e-9, and `psi_ax` keeps its old value where double moves it
-3.5e-8, 2e-6 of itself. Keeping the first step whatever it does to the merit
-(scratch) recovers the move to the floor's noise at every h, and costs the
-bitwise restart:
+**The first step kept** (scratch, before M-484's rule): taken from every
+warm start whatever it does to the merit, it carries the change to the
+floor's noise at every h, and moves a restart at its own answer by 1.7e-8 of
+`psi_ax` in one step:
 
 | h | 0 | 1e-7 | 1e-6 | 1e-5 | 1e-4 |
 |---|---|---|---|---|---|
 | single, first step kept: `d` | 3.0e-10 | 6.5e-10 | 3.88e-09 | 3.58e-08 | 3.55e-07 |
 | double: `d` | 0 | 3.5e-10 | 3.55e-09 | 3.55e-08 | 3.55e-07 |
 
-The restart at its own answer then moves `psi_ax` by 1.7e-8 of itself in
-one step. Which of the two single wants -- the restart's bitwise
-reproduction or a sub-floor input change carried -- is the user's decision
-(`TODO`, *Single precision at double's standard*).
-
-**Asserted**: `OutputConversion`'s
-`aWarmResolveMovesTheAnswerLinearlyInATableStep`, `fixed-h-circular`, `p'`
-scaled by `1 + 1e-4` and `1 + 2e-4`: each warm resolve takes a step, `psi_ax`
-moves 1.6436e-06 and 3.2758e-06 in single (ratio 1.9930) against 1.6333e-06
-and 3.2665e-06 in double (1.99998), the bound a ratio within 2% of 2 and a
-move over 1e-7 of `psi_ax`, the same in both builds. With main's
-start-under-the-gate rule restored the case reads 0 steps and a move of 0 in
-single, and fails.
+**Asserted** in M-484.
 
 ### M-481
 
@@ -22433,3 +22399,47 @@ times the worst control. So the floor is the solves' gap amplified by the
 extraction, as on the session tests; the recovery is refined and is not in
 it. What closes it is the decision's route (a), a state held to its ulps,
 or a statement of continuity at a step single resolves (`TODO`).
+
+### M-484
+
+**THE INPUTS DECIDE A RESTART: A MATCHING FINGERPRINT IS EXACT, ANYTHING ELSE
+TAKES ITS FIRST STEP, AND IN SINGLE A TABLE STEP OF 1e-5 NOW REGISTERS.
+MEQ's OWN SOURCE SUMS, COMPENSATED, DO NOT MOVE THE LIMITED TOKAMAK'S GAP.**
+`365c04f`, `builds/parity-{single,double}`.
+
+**The rule.** The `.nc` carries `input_fingerprint`: two FNV-1a digests over
+the configuration's values ([output] and [initialguess] left out, a `*File`
+key by its file's bytes, floats by `%a`), every table handed in through
+`RunOptions::profiles`, the held crossing, and the precision. A restart whose
+fingerprint matches calls `setInitialStateExact()`: a start under the
+round-off gate takes no step. Any other whole-iterate start -- a changed
+input, a file without a fingerprint, a `setInitialState()` from code -- takes
+its first step and keeps it: on the bordered path the full step whatever the
+line search says, on the plain path past the round-off stop. In double the
+gate is the request, so a start under it has met the request and none of
+this runs. The label-reading loop's passes (`LabelReading::PostProcessed`)
+continue under the old rule: taken as changed restarts, every pass in single
+took a step of noise and the correction never settled at 1e-12 of the span
+(`AnisotropicConvergence`'s `labelsReadFromPsiStarGivePsiStarItsOrder`,
+passes 8, 3, 5, 2 and then no settling in 12).
+
+**Asserted, both builds** (`OutputConversion`):
+`theNetCDFRestartsAtTheAnswer`, the fingerprint matched, 0 steps and the
+restarted files byte for byte the answer's; `aWarmResolveMovesTheAnswerLinearlyInATableStep`,
+`fixed-h-circular`, `p'` scaled by `1 + 1e-5` and `1 + 2e-5`: single moves
+`psi_ax` 1.747736e-07 and 3.373522e-07 (ratio 1.930), against which the case
+asks a step, a move over 1e-6 of `psi_ax` and a ratio within 10% of 2; the
+10% is single's own distance from double's answer here, 1.4e-7 of `psi_ax`,
+which a changed restart's first step from the floor moves it by (both moves
+sit about 1.1e-8 over double's slope). `MirrorSupport`'s re-solve declares
+its own answer exact and still takes 0 steps; a seed left unconsumed starts
+it above the gate, where an exact restart is solved as any other.
+
+**MEQ's own residual sums.** `SourceIntegrator`'s uncut-element load with
+TwoProduct (one `fma`) and Neumaier per entry, and `psi_h` at the quadrature
+point by Dot2, all in `real_t` (scratch, host): the limited tokamak in single
+lands at `psi_ax` 9.4830542989e-02 against 9.4827779834e-02 without, double's
+9.4844038004e-02 -- the gap 1.42e-4 against 1.71e-4, inside the 7e-5 single's
+answer moves with its start (M-478). The amplified block is the flux block,
+MFEM's (M-481), so MEQ's sums are left as they are and the switch waits on
+MFEM's residual (`TODO`).

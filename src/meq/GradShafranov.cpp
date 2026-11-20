@@ -23814,6 +23814,14 @@ namespace
 			boundaryLabelCorrectionValue = boundaryCorrection;
 
 			setInitialState( state(), exteriorCoefficients() );
+			// A CONTINUATION, NOT A FRONT END'S RESTART: the pass's own answer
+			// under a corrected label, whose settle test above is what decides
+			// when the correction has stopped mattering. Taken as a changed
+			// restart, every pass in single took a step of noise from the
+			// floor and the correction never settled at 1e-12 of the span
+			// (AnisotropicConvergence's labelsReadFromPsiStarGivePsiStarItsOrder;
+			// MEASUREMENTS.md M-484), so it keeps the round-off stop's rule.
+			setInitialStateExact();
 			setAxisFluxInitial( psiAxis() );
 			if ( boundaryFluxIsUnknown )
 				setBoundaryFluxInitial( psiBoundary() );
