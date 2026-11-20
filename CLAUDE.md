@@ -244,8 +244,13 @@ residual's evaluation round-off amplified, not its state's: double's residual
 on a float-rounded state holds `psi_ax` within two ulps
 (→ **[M-481](MEASUREMENTS.md#m-481)**). Under the filament split the mirrors
 already meet 1e-7 in the total field (→ **[M-482](MEASUREMENTS.md#m-482)**).
-What reaches 1e-7 for the tokamaks is the user's decision (`TODO`, *Single
-precision at double's standard*).
+What reaches 1e-7 for the tokamaks is a residual evaluated without its
+round-off, requested of MFEM
+(`../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md`); `[solver]
+CompensatedResidual` is refused until it lands (`TODO`, *Single precision at
+double's standard*). A restart whose inputs' fingerprint matches the file's
+is exact, and any other takes its first step, so a warm resolve registers a
+change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**).
 `SafetyFactorSolver`'s round trip (5.9e-7 against 1e-7, its `cuda` arm
 1.3e-7) and `QDrivenCurvedBoundary` (converged, `g²` 1.1e-5 against 2.4e-6)
 read the map's own floor.
