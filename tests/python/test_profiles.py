@@ -97,7 +97,10 @@ def test_a_table_of_a_files_own_knots_is_the_file(unscaled):
     config, (x, f, d) = unscaled
     from_file = solve("own/file", config)
     from_table = solve("own/table", config, {SLOT: (x, f, d, "Psi")})
-    compare(from_file, from_table, CASE, skip={"profile_tables"})
+    # The two arms pose one problem in two forms, and input_fingerprint hashes
+    # the form: a *File key's bytes, a table's knots (Run.cpp's
+    # inputFingerprint()). It differs by design, as profile_tables does.
+    compare(from_file, from_table, CASE, skip={"profile_tables", "input_fingerprint"})
     with netCDF4.Dataset(from_table / f"{CASE}.nc") as nc:
         assert nc.getncattr("profile_tables") == f"{SLOT} (Psi, {len(x)} knots)"
     with netCDF4.Dataset(from_file / f"{CASE}.nc") as nc:
