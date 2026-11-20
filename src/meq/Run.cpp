@@ -3897,8 +3897,10 @@ int meq::Run::Impl::setUp()
 			fresh->setInitialGuess( *carried );
 
 			std::printf( "MEQ: warm start from the previous cycle: %d of %d nodes "
-			             "interpolated, %d fell outside it\n",
-			             transfer.queried() - missed, transfer.queried(), missed );
+			             "interpolated, %d fell outside it; the farthest snapped onto it "
+			             "moved %.3e m\n",
+			             transfer.queried() - missed, transfer.queried(), missed,
+			             transfer.worstDistance() );
 		}
 		else if ( config->getInitialGuess().type == meq::InitialGuessType::Ramp
 		          || config->getInitialGuess().type == meq::InitialGuessType::Bump
