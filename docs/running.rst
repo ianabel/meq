@@ -303,13 +303,16 @@ a plasma that contains the symmetry axis
    one value, and not a device name. If a dipole or a mirror is what you meant,
    set ``GGPrime`` to zero and the run proceeds.
 
-the exact cut rule under ``--device``
+the exact cut rule under ``--device``, on a source with no device form
    ``[discretisation] CutRule = true`` — a mirror's default — integrates the
-   plasma's edge exactly on host loops that have no device route yet. A run
-   under ``--device`` with it on is refused, naming the key: it is never
-   switched off for you, because the two rules are two discretisations and a
-   device run that quietly took the other would no longer reproduce the host.
-   Set ``CutRule = false`` to run a mirror on the device.
+   plasma's edge exactly, and on the device it does so for an ``"mhd"``
+   source. The rotating source has no device form, so a rotating mirror on
+   the exact rule under ``--device`` is refused, naming the key; so is a
+   target :math:`q` (``SafetyFactorFile``), whose flux integrals read the cut
+   elements on the host. The rule is never switched off for you, because the
+   two rules are two discretisations and a device run that quietly took the
+   other would no longer reproduce the host. Set ``CutRule = false`` to run
+   such a case on the device.
 
 a source that does not vanish on the symmetry axis
    :math:`F/R` is :math:`\mu_0 j_\phi`, so a domain reaching :math:`R = 0`

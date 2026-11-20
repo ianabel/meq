@@ -3410,18 +3410,17 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorOnEitherRuleIsOneEquilibrium )
 }
 
 /*
- * THE CUT RULE UNDER A DEVICE IS REFUSED, NOT SWITCHED OFF. A box support
- * defaults to [discretisation] CutRule = true, and the cut rule has no device
- * route until EDGE-NEWTON-PLAN.md CE-6, so the shipped mirror under --device is
- * a configuration error naming the key, CE-6 and the lever; with the key false
- * it is not refused (the card case below runs it). `debug` names a device on
- * every build, so this runs everywhere.
+ * THE CUT RULE UNDER A DEVICE IS meq::DeviceCutRoute's, ON A SOURCE WITH A
+ * DEVICE FORM, AND REFUSED -- NOT SWITCHED OFF -- ON ONE WITHOUT. A box
+ * support defaults to [discretisation] CutRule = true, and the rotating
+ * source has no device form (meq::makePlasmaSourceView()), so the shipped
+ * mirror under --device is a configuration error naming the key, CE-6 and
+ * the lever, unset and set; with the key false it is not refused (the card
+ * case below runs it), nor is the mhd box on the cut rule (the one after).
+ * `debug` names a device on every build, so this runs everywhere.
  */
 BOOST_AUTO_TEST_CASE( theCutRuleUnderADeviceIsRefusedByName )
 {
-	// On both source types a box can carry, with the key unset (a box's
-	// default) and set: each a configuration error naming the lever and CE-6,
-	// before a mesh exists.
 	auto refusedUnderTheDevice = []( DriverRun const &run, char const *what )
 	{
 		std::printf( "\n  THE CUT RULE UNDER --device debug, %s: exit %d\n", what, run.status );
@@ -3430,6 +3429,8 @@ BOOST_AUTO_TEST_CASE( theCutRuleUnderADeviceIsRefusedByName )
 		BOOST_TEST( says( run.log, "CutRule = false" ), what << ": the refusal does not name the lever:\n"
 		            << run.log );
 		BOOST_TEST( says( run.log, "CE-6" ), what << ": the refusal does not name CE-6:\n" << run.log );
+		BOOST_TEST( says( run.log, "no device form" ), what << ": the refusal does not say what is host-only:\n"
+		            << run.log );
 	};
 	std::vector<std::pair<std::string, std::string>> const unset =
 		{ { "File = ", "File = \"mirror-device-refused.msh\"" } };
@@ -3440,30 +3441,135 @@ BOOST_AUTO_TEST_CASE( theCutRuleUnderADeviceIsRefusedByName )
 		  { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = true" } };
 	refusedUnderTheDevice( runVariant( "mirror-device-refused-set", set, "", "--device debug", "OMP_NUM_THREADS=1" ),
 	                       "the rotating box, CutRule = true" );
-
-	// The mhd source on the same box: the shipped file's [source] and its
-	// species replaced by a normalised mhd source on the limited tokamak's
-	// tables.
-	std::string const path = configureMirror( "mirror-device-refused-mhd", "", unset );
-	std::string text = readText( path );
-	std::size_t const from = text.find( "\n[source]\n" );
-	std::size_t const to = text.find( "\n[boundary]\n" );
-	BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
-	text.replace( from + 1, to - from,
-		"[source]\nType = \"mhd\"\nPPrimeFile = \""
-		+ meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
-		+ meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"
-		"ConfineToPlasma = true\nSupportShape = \"box\"\nAxialEdge = 1.5\n\n" );
-	{
-		std::ofstream out( path );
-		out << text;
-	}
-	DriverRun mhd;
-	mhd.status = runLogged( "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " " + path
-	                        + " --device debug", std::string( driverScratch ) + "/mirror-device-refused-mhd.log" );
-	mhd.log = readText( std::string( driverScratch ) + "/mirror-device-refused-mhd.log" );
-	refusedUnderTheDevice( mhd, "the mhd box, CutRule unset" );
 }
+
+#ifdef MFEM_USE_CUDA
+namespace
+{
+	/// The test file's mirror with its [source] and species replaced by a
+	/// normalised mhd source on the limited tokamak's tables, on the same
+	/// box: p' and gg' go as Psi^2, so F jumps at the inner label and not at
+	/// the outer. The rotating source has no device form; this one does.
+	DriverRun runMhdMirror( std::string const &prefix, std::vector<std::pair<std::string, std::string>> const &lines,
+	                        std::string const &arguments, std::string const &environment )
+	{
+		std::string const path = configureMirror( prefix, "", lines );
+		std::string text = readText( path );
+		std::size_t const from = text.find( "\n[source]\n" );
+		std::size_t const to = text.find( "\n[boundary]\n" );
+		BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
+		text.replace( from + 1, to - from,
+			"[source]\nType = \"mhd\"\nPPrimeFile = \""
+			+ meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
+			+ meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"
+			"ConfineToPlasma = true\nSupportShape = \"box\"\nAxialEdge = 1.5\n\n" );
+		{
+			std::ofstream out( path );
+			out << text;
+		}
+		DriverRun out;
+		out.stem = std::string( driverScratch ) + "/" + prefix;
+		out.status = runLogged( environment + " MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " " + path
+		                        + " --gf " + arguments, out.stem + ".log" );
+		out.log = readText( out.stem + ".log" );
+		return out;
+	}
+
+	/// The card's run against the host's, dof for dof: the bound and its
+	/// reasons are theShippedMirrorOnTheCardIsTheHosts's, below.
+	void theCardIsTheHosts( char const *what, DriverRun const &host, DriverRun const &card )
+	{
+		BOOST_TEST_REQUIRE( host.status == 0,
+			what << " under --device cpu exited " << host.status << ":\n" << host.log );
+		BOOST_TEST_REQUIRE( card.status == 0,
+			what << " exits " << card.status << " under --device cuda and 0 on the "
+			"host:\n" << card.log );
+
+		StoredAnswer const onHost = readAnswer( host.stem );
+		StoredAnswer const onCard = readAnswer( card.stem );
+		BOOST_TEST_REQUIRE( onHost.mesh->GetNE() == onCard.mesh->GetNE() );
+		BOOST_TEST_REQUIRE( onHost.psi->Size() == onCard.psi->Size() );
+		double worst = 0.0;
+		double largest = 0.0;
+		for ( int i = 0; i < onHost.psi->Size(); ++i )
+		{
+			worst = std::max( worst, static_cast<double>(
+				std::abs( ( *onCard.psi )( i ) - ( *onHost.psi )( i ) ) ) );
+			largest = std::max( largest, static_cast<double>( std::abs( ( *onHost.psi )( i ) ) ) );
+		}
+		double fluxWorst = 0.0;
+		double fluxLargest = 0.0;
+		for ( int i = 0; i < onHost.flux->Size(); ++i )
+		{
+			fluxWorst = std::max( fluxWorst, static_cast<double>(
+				std::abs( ( *onCard.flux )( i ) - ( *onHost.flux )( i ) ) ) );
+			fluxLargest = std::max( fluxLargest,
+			                        static_cast<double>( std::abs( ( *onHost.flux )( i ) ) ) );
+		}
+		int const hostSteps = static_cast<int>( numberAfter( host.log, "converged in " ) );
+		int const cardSteps = static_cast<int>( numberAfter( card.log, "converged in " ) );
+		double const hostAxis = numberAfter( host.log, "     psi_inner = " );
+		double const cardAxis = numberAfter( card.log, "     psi_inner = " );
+
+		std::printf( "\n  %s ON THE CARD against --device cpu, %d elements, one host "
+		             "thread each\n", what, onHost.mesh->GetNE() );
+		std::printf( "    psi_h: %.3e over %d dofs, %.3e of max |psi_h| %.3e\n", worst,
+		             onHost.psi->Size(), worst/largest, largest );
+		std::printf( "    q_h:   %.3e over %d dofs, %.3e of max |q_h| %.3e\n", fluxWorst,
+		             onHost.flux->Size(), fluxWorst/fluxLargest, fluxLargest );
+		std::printf( "    Newton %d on the host, %d on the card; psi_inner printed %.6e and %.6e\n",
+		             hostSteps, cardSteps, hostAxis, cardAxis );
+		std::fflush( stdout );
+
+		double bound = meq::tests::scalarAgreementFloor( 1.0e-12*largest, largest );
+		double fluxBound = meq::tests::scalarAgreementFloor( 1.0e-12*fluxLargest, fluxLargest );
+#ifdef MFEM_USE_SINGLE
+		// Two factorisations' round-off in single, against each field's own size.
+		// Measured: q_h 3.05e-07 of a largest 5.0e-02, about 50 eps, where 64 eps is
+		// scalarAgreementFloor()'s; psi_h is bounded below by the physical flux.
+		bound = std::max( bound, meq::tests::roundOffFloor( largest ) );
+		fluxBound = std::max( fluxBound, meq::tests::roundOffFloor( fluxLargest ) );
+		// AND psi_h IS A REMAINDER, SO ITS ROUND-OFF IS THE PHYSICAL FLUX'S. The
+		// conductors are out of the mesh, psi_h = psi - psi_c is about 1e-3 at its
+		// largest, and the terms it is made from are the size of psi, 1.73. On a
+		// card-against-host pair the physical flux differs by 1.2e-07, which is
+		// 0.6 eps of it, and psi_h by up to 1.1e-07, which against psi_h's own size
+		// is 550 to 900 eps and failed one run in three against the floor above.
+		if ( onHost.total )
+		{
+			double totalLargest = 0.0;
+			for ( int i = 0; i < onHost.total->Size(); ++i )
+				totalLargest = std::max( totalLargest,
+				                         static_cast<double>( std::abs( ( *onHost.total )( i ) ) ) );
+			bound = std::max( bound, meq::tests::scalarAgreementFloor( 0.0, totalLargest ) );
+		}
+#endif
+		BOOST_TEST( worst < bound,
+			what << ": psi_h under --device cuda differs from the host's by " << worst << " of a "
+			"largest " << largest << ", above round-off in two factorisations. Walk it "
+			"with MEQ_STAGE_CHECKSUM=1 on both arms and diff: the first stage that "
+			"disagrees names it (CLAUDE_DEVICE.md)" );
+		BOOST_TEST( fluxWorst < fluxBound,
+			what << ": q_h under --device cuda differs from the host's by " << fluxWorst
+			<< " of a largest " << fluxLargest );
+		BOOST_TEST( cardSteps == hostSteps,
+			what << ": " << cardSteps << " Newton steps on the card against " << hostSteps << " on the "
+			"host -- the answer may be right and the work is not (MEASUREMENTS.md M-187)" );
+	}
+
+	/// Whether MFEM configured the card, said loudly where it did not.
+	bool cardConfigured( char const *what, DriverRun const &card )
+	{
+		if ( says( card.log, "Device configuration: cuda" ) )
+			return true;
+		std::printf( "\n  %s ON THE CARD: SKIPPED -- built with CUDA, no device "
+		             "configured (exit %d)\n", what, card.status );
+		BOOST_TEST_MESSAGE( "  *** SKIPPED: built with CUDA, and MFEM configured no "
+		                    "cuda device on this machine" );
+		return false;
+	}
+}
+#endif
 
 BOOST_AUTO_TEST_CASE( theShippedMirrorOnTheCardIsTheHosts )
 {
@@ -3474,100 +3580,51 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorOnTheCardIsTheHosts )
 #else
 	// Its own mesh, as the adaptive suite has, so the three ctests on this
 	// file never generate one at once. And the fixed rule on both arms: the
-	// cut rule has no device route until EDGE-NEWTON-PLAN.md CE-6, so a box
-	// under --device is refused with its default, and the user's lever is
-	// [discretisation] CutRule = false.
+	// rotating source has no device form, so a box on the cut rule under
+	// --device is refused for it, and the user's lever is [discretisation]
+	// CutRule = false.
 	std::vector<std::pair<std::string, std::string>> const lines =
 		{ { "File = ", "File = \"mirror-device.msh\"" },
 		  { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = false" } };
 	DriverRun const host = runVariant( "mirror-device-cpu", lines, "", "--device cpu",
 	                                   "OMP_NUM_THREADS=1" );
-	BOOST_TEST_REQUIRE( host.status == 0,
-		"the mirror under --device cpu exited " << host.status << ":\n" << host.log );
 	DriverRun const card = runVariant( "mirror-device-cuda", lines, "", "--device cuda",
 	                                   "OMP_NUM_THREADS=1" );
-	if ( !says( card.log, "Device configuration: cuda" ) )
-	{
-		std::printf( "\n  THE MIRROR ON THE CARD: SKIPPED -- built with CUDA, no device "
-		             "configured (exit %d)\n", card.status );
-		BOOST_TEST_MESSAGE( "  *** SKIPPED: built with CUDA, and MFEM configured no "
-		                    "cuda device on this machine" );
+	if ( !cardConfigured( "THE MIRROR", card ) )
 		return;
-	}
-	BOOST_TEST_REQUIRE( card.status == 0,
-		"the mirror exits " << card.status << " under --device cuda and 0 on the "
-		"host:\n" << card.log );
-
-	StoredAnswer const onHost = readAnswer( host.stem );
-	StoredAnswer const onCard = readAnswer( card.stem );
-	BOOST_TEST_REQUIRE( onHost.mesh->GetNE() == onCard.mesh->GetNE() );
-	BOOST_TEST_REQUIRE( onHost.psi->Size() == onCard.psi->Size() );
-	double worst = 0.0;
-	double largest = 0.0;
-	for ( int i = 0; i < onHost.psi->Size(); ++i )
-	{
-		worst = std::max( worst, static_cast<double>(
-			std::abs( ( *onCard.psi )( i ) - ( *onHost.psi )( i ) ) ) );
-		largest = std::max( largest, static_cast<double>( std::abs( ( *onHost.psi )( i ) ) ) );
-	}
-	double fluxWorst = 0.0;
-	double fluxLargest = 0.0;
-	for ( int i = 0; i < onHost.flux->Size(); ++i )
-	{
-		fluxWorst = std::max( fluxWorst, static_cast<double>(
-			std::abs( ( *onCard.flux )( i ) - ( *onHost.flux )( i ) ) ) );
-		fluxLargest = std::max( fluxLargest,
-		                        static_cast<double>( std::abs( ( *onHost.flux )( i ) ) ) );
-	}
-	int const hostSteps = static_cast<int>( numberAfter( host.log, "converged in " ) );
-	int const cardSteps = static_cast<int>( numberAfter( card.log, "converged in " ) );
-	double const hostAxis = numberAfter( host.log, "     psi_inner = " );
-	double const cardAxis = numberAfter( card.log, "     psi_inner = " );
-
-	std::printf( "\n  THE MIRROR ON THE CARD against --device cpu, %d elements, one host "
-	             "thread each\n", onHost.mesh->GetNE() );
-	std::printf( "    psi_h: %.3e over %d dofs, %.3e of max |psi_h| %.3e\n", worst,
-	             onHost.psi->Size(), worst/largest, largest );
-	std::printf( "    q_h:   %.3e over %d dofs, %.3e of max |q_h| %.3e\n", fluxWorst,
-	             onHost.flux->Size(), fluxWorst/fluxLargest, fluxLargest );
-	std::printf( "    Newton %d on the host, %d on the card; psi_inner printed %.6e and %.6e\n",
-	             hostSteps, cardSteps, hostAxis, cardAxis );
-	std::fflush( stdout );
-
-	double bound = meq::tests::scalarAgreementFloor( 1.0e-12*largest, largest );
-	double fluxBound = meq::tests::scalarAgreementFloor( 1.0e-12*fluxLargest, fluxLargest );
-#ifdef MFEM_USE_SINGLE
-	// Two factorisations' round-off in single, against each field's own size.
-	// Measured: q_h 3.05e-07 of a largest 5.0e-02, about 50 eps, where 64 eps is
-	// scalarAgreementFloor()'s; psi_h is bounded below by the physical flux.
-	bound = std::max( bound, meq::tests::roundOffFloor( largest ) );
-	fluxBound = std::max( fluxBound, meq::tests::roundOffFloor( fluxLargest ) );
-	// AND psi_h IS A REMAINDER, SO ITS ROUND-OFF IS THE PHYSICAL FLUX'S. The
-	// conductors are out of the mesh, psi_h = psi - psi_c is about 1e-3 at its
-	// largest, and the terms it is made from are the size of psi, 1.73. On a
-	// card-against-host pair the physical flux differs by 1.2e-07, which is
-	// 0.6 eps of it, and psi_h by up to 1.1e-07, which against psi_h's own size
-	// is 550 to 900 eps and failed one run in three against the floor above.
-	if ( onHost.total )
-	{
-		double totalLargest = 0.0;
-		for ( int i = 0; i < onHost.total->Size(); ++i )
-			totalLargest = std::max( totalLargest,
-			                         static_cast<double>( std::abs( ( *onHost.total )( i ) ) ) );
-		bound = std::max( bound, meq::tests::scalarAgreementFloor( 0.0, totalLargest ) );
-	}
+	theCardIsTheHosts( "THE MIRROR", host, card );
 #endif
-	BOOST_TEST( worst < bound,
-		"psi_h under --device cuda differs from the host's by " << worst << " of a "
-		"largest " << largest << ", above round-off in two factorisations. Walk it "
-		"with MEQ_STAGE_CHECKSUM=1 on both arms and diff: the first stage that "
-		"disagrees names it (CLAUDE_DEVICE.md)" );
-	BOOST_TEST( fluxWorst < fluxBound,
-		"q_h under --device cuda differs from the host's by " << fluxWorst
-		<< " of a largest " << fluxLargest );
-	BOOST_TEST( cardSteps == hostSteps,
-		cardSteps << " Newton steps on the card against " << hostSteps << " on the "
-		"host -- the answer may be right and the work is not (MEASUREMENTS.md M-187)" );
+}
+
+/*
+ * AND THE BOX ON THE EXACT CUT RULE ON THE CARD IS THE HOST'S, the same
+ * comparison: [discretisation] CutRule = true on an mhd box, whose source has
+ * a device form, so the card takes meq::DeviceCutRoute -- both labels' K1, the
+ * per-label edges in K4, the doubly cut element asked of the device, the
+ * fitted throat by element tag -- where the host takes the integrator's
+ * element loop (EDGE-NEWTON-PLAN.md CE-6). The driver prints the route's host
+ * share, which is asserted zero here: no K3 overflow and no X-point patch on
+ * a mirror.
+ */
+BOOST_AUTO_TEST_CASE( theMhdBoxOnTheCutRuleOnTheCardIsTheHosts )
+{
+#ifndef MFEM_USE_CUDA
+	BOOST_TEST_MESSAGE( "  *** SKIPPED: this build has no CUDA" );
+	std::printf( "\n  THE MHD BOX ON THE CUT RULE ON THE CARD: SKIPPED -- this build has no CUDA\n" );
+	return;
+#else
+	std::vector<std::pair<std::string, std::string>> const lines =
+		{ { "File = ", "File = \"mirror-device-cut.msh\"" },
+		  { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = true" } };
+	DriverRun const host = runMhdMirror( "mirror-device-cut-cpu", lines, "--device cpu", "OMP_NUM_THREADS=1" );
+	DriverRun const card = runMhdMirror( "mirror-device-cut-cuda", lines, "--device cuda", "OMP_NUM_THREADS=1" );
+	if ( !cardConfigured( "THE MHD BOX ON THE CUT RULE", card ) )
+		return;
+	theCardIsTheHosts( "THE MHD BOX ON THE CUT RULE", host, card );
+	BOOST_TEST( says( card.log, "MEQ: the cut rule on the device: " ),
+	            "the card's run did not take the cut rule's device route:\n" << card.log );
+	BOOST_TEST( says( card.log, " 0 cut-element builds on the host past K3's bound, 0 on the X-point's patch" ),
+	            "the card built cut elements on the host:\n" << card.log );
 #endif
 }
 

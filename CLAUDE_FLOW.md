@@ -222,8 +222,10 @@ mesh whose ends are the plane is refused if any element straddles it.
 `NormalisedRotatingSource` admits the cut rule in either gauge, and the
 midplane gauge's knot columns read it
 (→ [M-472](MEASUREMENTS.md#m-472) to [M-476](MEASUREMENTS.md#m-476),
-[M-490](MEASUREMENTS.md#m-490)). Under `--device` the cut rule is refused by
-name until CE-6; a mirror runs there with `CutRule = false`. Every box run
+[M-490](MEASUREMENTS.md#m-490)). Under `--device` the cut rule is
+`meq::DeviceCutRoute`'s for an mhd box, both labels and the fitted throat
+included (CE-6); a rotating mirror, whose source has no device form, is
+refused there by name and runs with `CutRule = false`. Every box run
 prints the throat's `μ₀ a |j_φ|/B` and the field's angle to the ends, and
 warns above `[source] ThroatWarningRatio`.
 

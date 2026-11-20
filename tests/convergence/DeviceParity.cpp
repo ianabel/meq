@@ -116,6 +116,11 @@ namespace
 		/// (meq::test::shippedConfig()); see the moving-support case for why
 		/// one exists. An edit whose key is missing throws.
 		std::vector<std::pair<char const *, char const *>> edits = {};
+		/// Whole tables replaced: each named header (as written, e.g.
+		/// `[source]`) and every line up to the next header give way to the
+		/// text, or are removed where it is empty; every occurrence of an
+		/// array table. A header that is missing throws, as an edit does.
+		std::vector<std::pair<std::string, std::string>> tables = {};
 	};
 
 	/// The file to hand the driver: the shipped one, or a copy in the scratch
@@ -133,7 +138,7 @@ namespace
 	{
 		std::string const relative = "examples/" + std::string( which.stem ) + ".toml";
 		std::string const shipped = meq::test::sourcePath( relative );
-		if ( which.edits.empty() && !which.meshReady )
+		if ( which.edits.empty() && which.tables.empty() && !which.meshReady )
 			return shipped;
 
 		static std::map<std::string, std::string> prepared;
@@ -142,20 +147,37 @@ namespace
 			return found->second;
 
 		std::string const copy = std::string( scratch() ) + "/" + which.stem
-		                         + ( which.edits.empty() ? std::string()
-		                                                 : std::string( "-edited" ) )
+		                         + ( which.edits.empty() && which.tables.empty()
+		                                 ? std::string() : std::string( "-edited" ) )
 		                         + ".toml";
 		std::istringstream in( meq::test::shippedConfig( relative ) );
 		std::ostringstream text;
 		std::string line;
 		std::string table;
 		std::vector<bool> applied( which.edits.size(), false );
+		std::vector<bool> replaced( which.tables.size(), false );
 		bool redirected = false;
+		bool skipping = false;
 		while ( std::getline( in, line ) )
 		{
 			std::size_t const first = line.find_first_not_of( " \t" );
 			if ( first != std::string::npos && line[ first ] == '[' )
+			{
 				table = line.substr( first );
+				std::size_t const last = table.find_last_not_of( " \t\r" );
+				table = table.substr( 0, last + 1 );
+				skipping = false;
+				for ( std::size_t t = 0; t < which.tables.size() && !skipping; ++t )
+					if ( table == which.tables[ t ].first )
+					{
+						skipping = true;
+						replaced[ t ] = true;
+						if ( !which.tables[ t ].second.empty() )
+							text << which.tables[ t ].second << '\n';
+					}
+			}
+			if ( skipping )
+				continue;
 			bool edited = false;
 			for ( std::size_t e = 0; e < which.edits.size() && !edited; ++e )
 			{
@@ -184,6 +206,9 @@ namespace
 					shipped + " has no " + which.edits[ e ].first + " line to edit, so "
 					"this case would run the shipped configuration and test nothing "
 					"it was added for" );
+		for ( std::size_t t = 0; t < which.tables.size(); ++t )
+			if ( !replaced[ t ] )
+				throw std::runtime_error( shipped + " has no " + which.tables[ t ].first + " table to replace" );
 		if ( which.meshReady && !redirected )
 			throw std::runtime_error( shipped + " has no [mesh] File line to redirect" );
 		{
@@ -223,6 +248,9 @@ namespace
 		int status = -1;
 		double seconds = 0.0;
 		std::string psiAxis;
+		/// A box's inner label, psi_inner, where a mirror prints it in
+		/// psi_ax's place.
+		std::string psiInner;
 		std::string psiBoundary;
 		std::string xPoint;
 		/// The Newton iterations of the run's last solve -- "converged in N
@@ -341,6 +369,7 @@ namespace
 
 		std::string const text = slurp( log );
 		run.psiAxis = after( text, "psi_ax = " );
+		run.psiInner = after( text, "psi_inner = " );
 		run.psiBoundary = after( text, "psi_bnd = " );
 		run.xPoint = after( text, "at the X-point ( " );
 		run.newton = after( text, "converged in " );
@@ -429,7 +458,30 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 {
 	std::system( ( "mkdir -p " + std::string( scratch() ) ).c_str() );
 
-	Case const cases[] = { rectangle, diiid, moving, surfaces, qDriven };
+	/*
+	 * A BOX ON THE EXACT CUT RULE, WHICH NO TOKAMAK REACHES: both of a box's
+	 * labels cut elements, each an edge with its own jump and its own border
+	 * parts, the doubly cut element asked for at every residual, and the
+	 * throat's fitted ends read by element tag (meq::beyondThroatAttribute())
+	 * -- meq::DeviceCutRoute's two-label K1 and per-label K4
+	 * (EDGE-NEWTON-PLAN.md CE-6). The shipped mirror's source is rotating,
+	 * which has no device form and is refused there, so its [source] becomes
+	 * the mhd source on the limited tokamak's tables on the same box: p' and
+	 * gg' go as Psi^2, so F jumps at the inner label and is continuous at the
+	 * outer. At PlasmaSize 0.1, since `debug` is the expensive arm.
+	 */
+	Case const mirror
+		{ "mirror-rotating", true,
+		  "a box on the exact cut rule, both labels' edges -- CE-6's case", true,
+		  { { "PlasmaSize", "PlasmaSize = 0.1" } },
+		  { { "[source]",
+		      "[source]\nType = \"mhd\"\nPPrimeFile = \""
+		          + meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
+		          + meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"
+		          "ConfineToPlasma = true\nSupportShape = \"box\"\nAxialEdge = 1.5\n" },
+		    { "[[source.species]]", "" } } };
+
+	Case const cases[] = { rectangle, diiid, moving, surfaces, qDriven, mirror };
 
 	std::printf( "\n  A DEVICE CHANGES NEITHER THE ANSWER NOR THE WORK\n" );
 	std::printf( "    %-18s %-8s %6s %8s %16s %10s %12s\n",
@@ -464,8 +516,8 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 			std::printf( "    %-18s %-8s %6d %8.1f %16s %10s %12s\n",
 			             which.stem, pair.first, pair.second->status,
 			             pair.second->seconds,
-			             pair.second->psiAxis.empty()
-			                 ? "-" : pair.second->psiAxis.c_str(),
+			             !pair.second->psiAxis.empty() ? pair.second->psiAxis.c_str()
+			             : !pair.second->psiInner.empty() ? pair.second->psiInner.c_str() : "-",
 			             pair.second->newton.empty()
 			                 ? "-" : pair.second->newton.c_str(),
 			             pair.second->outer.empty()
@@ -569,6 +621,10 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 		            std::string( which.stem ) + ": psi_ax is "
 		                + device.psiAxis + " under a device against "
 		                + host.psiAxis + " on the host" );
+		BOOST_TEST( printedDigitsAgree( device.psiInner, host.psiInner ),
+		            std::string( which.stem ) + ": psi_inner is "
+		                + device.psiInner + " under a device against "
+		                + host.psiInner + " on the host" );
 		BOOST_TEST( printedDigitsAgree( device.psiBoundary, host.psiBoundary ),
 		            std::string( which.stem ) + ": psi_bnd is "
 		                + device.psiBoundary + " against " + host.psiBoundary );
@@ -629,6 +685,10 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 		                  "q-driven a factor of two (MEASUREMENTS.md M-206). "
 		                  "Walk it with MEQ_STAGE_CHECKSUM=1 on both arms and "
 		                  "diff: the first stage that disagrees names it" );
+		BOOST_TEST( printedDigitsAgree( card.psiInner, host.psiInner ),
+		            std::string( which.stem ) + ": psi_inner is "
+		                + card.psiInner + " under CUDA against "
+		                + host.psiInner + " on the host" );
 		BOOST_TEST( printedDigitsAgree( card.psiBoundary, host.psiBoundary ),
 		            std::string( which.stem ) + ": psi_bnd is "
 		                + card.psiBoundary + " under CUDA against "
@@ -684,6 +744,10 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 		                  "route reproduces a host loop operation for operation "
 		                  "on host-computed radii and weights; a digit here is a "
 		                  "kernel that does not" );
+		BOOST_TEST( printedDigitsAgree( forced.psiInner, host.psiInner ),
+		            std::string( which.stem ) + ": psi_inner is "
+		                + forced.psiInner + " with the device routes forced "
+		                  "against " + host.psiInner );
 		BOOST_TEST( printedDigitsAgree( forced.psiBoundary, host.psiBoundary ),
 		            std::string( which.stem ) + ": psi_bnd is "
 		                + forced.psiBoundary + " with the device routes forced "

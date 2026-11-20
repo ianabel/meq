@@ -548,8 +548,8 @@ it in three quadratic steps, 2.5e-09 of `ψ_inner` from the fixed rule's
 answer, its profiles vanishing at both labels
 (→ **[M-476](MEASUREMENTS.md#m-476)**). The driver runs it:
 `[discretisation] CutRule`, true by default beside a box, refused elsewhere
-until CE-5 and under `--device` until CE-6, where a mirror runs with
-`CutRule = false`; the mirror at `k = 2`, PlasmaSize 0.1 on either rule is one equilibrium,
+until CE-5, and under `--device` on the cut rule's device route (CE-6) for an
+mhd box, refused for a rotating one, whose source has no device form; the mirror at `k = 2`, PlasmaSize 0.1 on either rule is one equilibrium,
 the rules 6.4e-08 apart in `ψ_inner` where halving PlasmaSize moves it
 1.1e-07 (→ **[M-491](MEASUREMENTS.md#m-491)**). Under `[adaptivity]` the loop
 refines a doubly cut element and solves the cycle again from its own
