@@ -4269,6 +4269,139 @@ namespace
 		};
 	}
 
+	namespace
+	{
+		bool borderLocaliseWanted()
+		{
+			static bool const wanted = std::getenv( "MEQ_BORDER_LOCALISE" ) != nullptr;
+			return wanted;
+		}
+	}
+
+	void GradShafranovSolver::localiseBorderStep( char const *what, int iteration, double damping,
+	                                              mfem::Vector const &state, mfem::Vector const &r,
+	                                              mfem::Vector const *r0 ) const
+	{
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		mfem::FiniteElementSpace const &fluxSpace = *fluxFes;
+		mfem::real_t const *rr = r.HostRead();
+		mfem::real_t const *r0r = r0 ? r0->HostRead() : nullptr;
+		double const a = damping;
+		auto entry = [ & ]( int i )
+		{
+			double const v = rr[ i ] - ( r0r ? ( 1.0 - a )*r0r[ i ] : 0.0 );
+			return v;
+		};
+		int const ne = mesh.GetNE();
+		std::vector<double> perElement( static_cast<std::size_t>( ne ), 0.0 );
+		mfem::Array<int> dofs;
+		double total = 0.0;
+		for ( int e = 0; e < ne; ++e )
+		{
+			double sum = 0.0;
+			fluxSpace.GetElementVDofs( e, dofs );
+			for ( int d : dofs )
+			{
+				double const v = entry( blockOffsets[ 0 ] + ( d >= 0 ? d : -1 - d ) );
+				sum += v*v;
+			}
+			potentialFes->GetElementVDofs( e, dofs );
+			for ( int d : dofs )
+			{
+				double const v = entry( blockOffsets[ 1 ] + ( d >= 0 ? d : -1 - d ) );
+				sum += v*v;
+			}
+			perElement[ static_cast<std::size_t>( e ) ] = sum;
+			total += sum;
+		}
+		double trace = 0.0;
+		for ( int i = blockOffsets[ 2 ]; i < blockOffsets[ 3 ]; ++i )
+		{
+			double const v = entry( i );
+			trace += v*v;
+		}
+		std::vector<int> order( static_cast<std::size_t>( ne ) );
+		for ( int e = 0; e < ne; ++e )
+			order[ static_cast<std::size_t>( e ) ] = e;
+		int const top = std::min( 4, ne );
+		std::partial_sort( order.begin(), order.begin() + top, order.end(), [ & ]( int x, int y )
+			{ return perElement[ static_cast<std::size_t>( x ) ] > perElement[ static_cast<std::size_t>( y ) ]; } );
+
+		// The criterion at the state: c_K over the element's points, and
+		// lambda_K from the face integrators' own tau around it.
+		mfem::real_t const *sr = state.HostRead();
+		mfem::GridFunction psi( potentialFes.get(), const_cast<mfem::real_t *>( sr ) + blockOffsets[ 1 ] );
+		mfem::HDGStabilization const *stab = reactionStabilization
+			? reactionStabilization.get()
+			: ( tauScalingChoice == TauScaling::Diffusion
+			    ? static_cast<mfem::HDGStabilization const *>( &scaledStabilization )
+			    : static_cast<mfem::HDGStabilization const *>( &stabilization ) );
+		int const order2 = 2*potentialFes->GetMaxElementOrder() + 2;
+		auto criterion = [ & ]( int e, double &c, double &lambda, double &rc, double &zc )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::IntegrationRule const &ir = mfem::IntRules.Get( tr.GetGeometryType(), order2 );
+			c = 0.0;
+			double area = 0.0;
+			rc = zc = 0.0;
+			mfem::Vector x( 2 );
+			for ( int q = 0; q < ir.GetNPoints(); ++q )
+			{
+				tr.SetIntPoint( &ir.IntPoint( q ) );
+				tr.Transform( ir.IntPoint( q ), x );
+				double const w = ir.IntPoint( q ).weight*tr.Weight();
+				area += w;
+				rc += w*x( 0 );
+				zc += w*x( 1 );
+				double const shift = conductorFieldSet ? conductorFieldSet->psi( x( 0 ), x( 1 ) ) : 0.0;
+				double const u = psi.GetValue( tr, ir.IntPoint( q ) );
+				double const reaction = sourceIntegrator
+					? sourceIntegrator->reactionAtTotal( e, x( 0 ), x( 1 ), u + shift, nullptr ) : 0.0;
+				c = std::max( c, reaction );
+			}
+			rc /= area;
+			zc /= area;
+			mfem::Array<int> faces, orientation;
+			mesh.GetElementEdges( e, faces, orientation );
+			double boundaryIntegral = 0.0;
+			for ( int f : faces )
+			{
+				mfem::FaceElementTransformations faceTr;
+				mfem::IsoparametricTransformation e1, e2;
+				mesh.GetFaceElementTransformations( f, faceTr, e1, e2 );
+				bool const second = faceTr.Elem2No == e;
+				mfem::ElementTransformation &side = second ? *faceTr.Elem2 : *faceTr.Elem1;
+				mfem::IntegrationRule const &fir = mfem::IntRules.Get( faceTr.GetGeometryType(), order2 );
+				for ( int q = 0; q < fir.GetNPoints(); ++q )
+				{
+					faceTr.SetAllIntPoints( &fir.IntPoint( q ) );
+					mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
+					                                           : faceTr.GetElement1IntPoint();
+					side.SetIntPoint( &eip );
+					double const u = psi.GetValue( side, eip );
+					double const tau = stab->Eval( 0.0, 0.0, u, u, side );
+					boundaryIntegral += fir.IntPoint( q ).weight*faceTr.Weight()*tau;
+				}
+			}
+			lambda = ( potentialFes->GetMaxElementOrder() + 1 )*boundaryIntegral/area;
+		};
+
+		std::printf( "MEQ-LOCALISE it %2d %-4s a %.3e |v| %.3e trace %.3e", iteration, what, a,
+		             std::sqrt( total + trace ), std::sqrt( trace ) );
+		for ( int k = 0; k < top; ++k )
+		{
+			int const e = order[ static_cast<std::size_t>( k ) ];
+			double c = 0.0, lambda = 0.0, rc = 0.0, zc = 0.0;
+			criterion( e, c, lambda, rc, zc );
+			std::printf( " | e%d (%.3f,%.3f) %.2f c/l %.3f", e, rc, zc,
+			             total + trace > 0.0 ? perElement[ static_cast<std::size_t>( e ) ]/( total + trace ) : 0.0,
+			             lambda > 0.0 ? c/lambda : 0.0 );
+		}
+		std::printf( "\n" );
+		std::fflush( stdout );
+	}
+
 	void GradShafranovSolver::freezeReactionStabilisation( mfem::GridFunction const *psi )
 	{
 		if ( reactionStabilization )
@@ -21609,6 +21742,12 @@ namespace
 
 				BorderStep record;
 				record.fieldNorm = residual.Norml2();
+				if ( borderLocaliseWanted() )
+				{
+					localiseResidual = residual;
+					localiseResidual.HostReadWrite();
+					localiseBorderStep( "R0", iteration, 0.0, unknown, localiseResidual, nullptr );
+				}
 				record.axis = gamma*constraint;
 				record.boundary = gamma*constraintB;
 				record.current = gamma*constraintL;
@@ -24005,6 +24144,9 @@ namespace
 								"no plasma current -- the support emptied" );
 					}
 					fieldResidual( unknown, s, residual );
+					if ( borderLocaliseWanted() )
+						localiseBorderStep( "miss", newtonIterationCount, damping, unknown, residual,
+						                    &localiseResidual );
 					transmissionAll( unknown, transmission );
 					targetsAll( unknown, targetValues );
 					if ( gaugeBordered )

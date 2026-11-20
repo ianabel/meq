@@ -8141,6 +8141,31 @@ namespace meq
 			/// without one. postProcess()'s, around Reconstruct().
 			void freezeReactionStabilisation( mfem::GridFunction const *psi );
 
+			/**
+			 * THE BORDERED STEP, LOCALISED BY ELEMENT: a diagnostic, printed
+			 * only under the environment variable MEQ_BORDER_LOCALISE, as the
+			 * stage checksums print only under MEQ_STAGE_CHECKSUM.
+			 *
+			 * At the step's start @a r is the field residual R0 and
+			 * @a r0 null; at each trial of the line search @a r is R( a ) at
+			 * damping @a damping and @a r0 is R0, and what is localised is
+			 * Newton's miss R( a ) - ( 1 - a ) R0, which falls as a^2 where the
+			 * Jacobian is the residual's derivative. Each element is the flux
+			 * and potential rows of its own dofs; the trace rows are printed
+			 * as one figure. The largest elements are named with their
+			 * centroid, their share of the whole, and the element criterion
+			 * c_K/lambda_K at @a state: c_K the largest (1/R) dF/dpsi over the
+			 * element, lambda_K = ( k + 1 ) int_dK tau ds/|K| with the tau
+			 * the face integrators hold (MEASUREMENTS.md M-347; the element
+			 * folds where the ratio reaches one).
+			 */
+			void localiseBorderStep( char const *what, int iteration, double damping,
+			                         mfem::Vector const &state, mfem::Vector const &r,
+			                         mfem::Vector const *r0 ) const;
+
+			/// R0 for localiseBorderStep(), kept from the step's start.
+			mutable mfem::Vector localiseResidual;
+
 			/// The flux law of a Delta that reads psi, or of any Delta beside
 			/// setConductorField(): R/( 1 - Delta ), its psi-derivative, and the
 			/// conductors' load. Owned here because the integrator holds it by
