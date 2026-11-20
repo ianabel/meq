@@ -22631,6 +22631,16 @@ refinement up (`NR` 64, `NZ` 128) main reads 1.014726e-01 and the branch
 apart. So the acceptance changes which equilibrium a shipped example reports,
 and three examples that converge on main exit 2.
 
-**Reproduce.** `runs/nmt/`: `probe-nmt.cpp` and `build-probe.sh` (the boxes,
+**Merged with single-parity's restarts (`0c7201a`), on M-480's warm
+resolves** of `fixed-d-tcv` (`p′` scaled by `1 + h`, restarted from the cold
+`.nc`). The kept first step of a changed restart under the gate overrides the
+test as it overrides Armijo: in single both builds take one step to the same
+`ψ_ax` and residuals (1.755729661e-02 at `h` = 1e-4, 3.755e-08 to 6.363e-09).
+In double the start is above the gate and the test does not close the first
+step's crawl: 2 and 3 steps at `h` = 1e-6 and 1e-4 on both, each with a
+1-step crawl, the first step leaving the residual at 3.7085e-08 (main
+3.7020e-08) from 3.7089e-08, the same `ψ_ax` (1.755729549e-02).
+
+**Reproduce.** `runs/nmt/`: `warm/warm.py`, `probe-nmt.cpp` and `build-probe.sh` (the boxes,
 `-DNMT_DIAG` for each step's `Θ`), `examples.py`, `halfdisc-ref/`; the
 variants' switches are `nmt-with-diag.patch`.
