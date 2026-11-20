@@ -365,6 +365,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/StoredEquilibrium.cpp
 	src/meq/SurfaceAverage.cpp
 	src/meq/SurfaceFit.cpp
+	src/meq/ThroatPolygon.cpp
 	src/meq/WarmStart.cpp
 	src/meq/Zernike.cpp)
 
@@ -612,6 +613,21 @@ if(MEQ_CORE_SOURCES_PRESENT)
 	# Eigen::setNbThreads(), which is process-global state a library has no
 	# business setting on its caller's behalf.
 	target_compile_definitions(meq_core_objects PRIVATE EIGEN_DONT_PARALLELIZE)
+
+	# UPSTREAM'S COMPENSATED RESIDUAL, [solver] CompensatedResidual. LANDED
+	# MEANS THE SYMBOL IS IN THE INSTALL'S HEADER (CLAUDE.md), so it is read
+	# there and nowhere else: until it is, the key is refused at run time with
+	# that said. The request is ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md.
+	set(_meq_darcy_hyb "${MFEM_DIR}/include/mfem/fem/darcy/darcyhybridization.hpp")
+	set(MEQ_MFEM_HAS_COMPENSATED_RESIDUAL OFF)
+	if(EXISTS "${_meq_darcy_hyb}")
+		file(STRINGS "${_meq_darcy_hyb}" _meq_compensated REGEX "SetCompensatedResidual")
+		if(_meq_compensated)
+			set(MEQ_MFEM_HAS_COMPENSATED_RESIDUAL ON)
+			target_compile_definitions(meq_core_objects PUBLIC MEQ_MFEM_HAS_COMPENSATED_RESIDUAL)
+		endif()
+	endif()
+	message(STATUS "meq: MFEM's compensated residual (SetCompensatedResidual): ${MEQ_MFEM_HAS_COMPENSATED_RESIDUAL}")
 
 	# Both src/ and src/meq/ are on the include path, so a header can be
 	# reached either as "Config.hpp" (which is how the existing sources

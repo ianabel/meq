@@ -135,8 +135,12 @@ namespace meq
 			double level = 0.0;
 			double psiN = 0.0;
 			double seedR = 0.0;
-			double lowR = 0.0;      ///< the clipped point on z = -a
-			double highR = 0.0;     ///< the clipped point on z = +a
+			double lowR = 0.0;      ///< the clipped point on the lower end
+			double highR = 0.0;     ///< the clipped point on the upper end
+			double lowZ = 0.0;      ///< its z: -a on the plane
+			double highZ = 0.0;
+			double lowSlope = 0.0;  ///< dz/dR of the end there: 0 on the plane
+			double highSlope = 0.0;
 			OpenSurfaceFit fit;     ///< in sigma, the normalised arc length
 			std::vector<double> s;  ///< the traced points' sigma, the panels
 			double sMidplane = 0.0; ///< sigma_0, where the fit's Z vanishes
@@ -224,31 +228,92 @@ namespace meq
 			return radius;
 		}
 
-		/// The R on the plane z = @a plane where psi = level, between two
-		/// traced points straddling it: Newton in R from their chord.
-		double planeRoot( ContourTracer const &tracer, double level, double plane,
-		                  ContourPoint const &outside, ContourPoint const &inside, double psiN )
+		/// One end of the box: the plane z = plane, or a polygon z = g( R ).
+		struct End
 		{
-			double const fraction = ( plane - inside.z )/( outside.z - inside.z );
+			MirrorEnd const *polygon = nullptr;
+			double plane = 0.0;
+
+			/// The end's height g( R ) and its slope dg/dR: linear between
+			/// vertices, level beyond the last.
+			double height( double radius, double &slope ) const
+			{
+				slope = 0.0;
+				if ( polygon == nullptr )
+					return plane;
+				std::vector<double> const &r = polygon->radius;
+				std::vector<double> const &z = polygon->z;
+				if ( radius >= r.back() )
+					return z.back();
+				std::size_t i = static_cast<std::size_t>(
+					std::upper_bound( r.begin(), r.end(), radius ) - r.begin() );
+				i = std::clamp<std::size_t>( i, 1, r.size() - 1 );
+				slope = ( z[ i ] - z[ i - 1 ] )/( r[ i ] - r[ i - 1 ] );
+				return z[ i - 1 ] + slope*( radius - r[ i - 1 ] );
+			}
+
+			/// int_0^radius R^2 g'( R ) dR: what the end adds to pi oint R^2 dz
+			/// round the region between the axis, a line and the ends. Zero
+			/// on the plane.
+			double cap( double radius ) const
+			{
+				if ( polygon == nullptr )
+					return 0.0;
+				std::vector<double> const &r = polygon->radius;
+				std::vector<double> const &z = polygon->z;
+				double sum = 0.0;
+				for ( std::size_t i = 1; i < r.size() && r[ i - 1 ] < radius; ++i )
+				{
+					double const b = std::min( r[ i ], radius );
+					double const slope = ( z[ i ] - z[ i - 1 ] )/( r[ i ] - r[ i - 1 ] );
+					sum += slope*( b*b*b - r[ i - 1 ]*r[ i - 1 ]*r[ i - 1 ] )/3.0;
+				}
+				return sum;
+			}
+
+			/// z less the end's height: of the sign of the end's own z
+			/// beyond it.
+			double beyond( double radius, double z ) const
+			{
+				double slope = 0.0;
+				double const offset = z - height( radius, slope );
+				return plane < 0.0 ? -offset : offset;
+			}
+		};
+
+		/// The point on @a end where psi = level, between two traced points
+		/// straddling it: Newton in R along the end, psi( R, g( R ) ), from
+		/// their chord. @a z and @a slope are the end's height and slope there.
+		double endRoot( ContourTracer const &tracer, double level, End const &end,
+		                ContourPoint const &outside, ContourPoint const &inside, double psiN,
+		                double &z, double &slope )
+		{
+			double const dOut = end.beyond( outside.radius, outside.z );
+			double const dIn = end.beyond( inside.radius, inside.z );
+			double const fraction = dOut != dIn ? dIn/( dIn - dOut ) : 0.5;
 			double radius = inside.radius + fraction*( outside.radius - inside.radius );
 			double const reach = std::hypot( outside.radius - inside.radius, outside.z - inside.z );
 			int hint = inside.element;
 			double psi = 0.0, qR = 0.0, qZ = 0.0;
 			for ( int iteration = 0; iteration < 60; ++iteration )
 			{
-				if ( !tracer.sampleAt( radius, plane, psi, qR, qZ, hint ) )
+				z = end.height( radius, slope );
+				if ( !tracer.sampleAt( radius, z, psi, qR, qZ, hint ) )
 					throw std::runtime_error( "meq::extractMirrorGeometry: " + lineName( psiN )
-					                          + " meets z = " + number( plane ) + " outside the mesh" );
-				double const slope = radius*qR;
-				if ( !( slope != 0.0 ) )
+					                          + " meets its end at ( " + number( radius ) + ", "
+					                          + number( z ) + " ), outside the mesh" );
+				// d psi/dR along the end: R ( q_R + q_Z g' ).
+				double const derivative = radius*( qR + qZ*slope );
+				if ( !( derivative != 0.0 ) )
 					throw std::runtime_error( "meq::extractMirrorGeometry: " + lineName( psiN )
-					                          + " runs along the throat plane z = " + number( plane ) );
-				double step = ( psi - level )/slope;
+					                          + " runs along its end at z = " + number( z ) );
+				double step = ( psi - level )/derivative;
 				step = std::clamp( step, -reach, reach );
 				radius -= step;
 				if ( std::abs( step ) <= 4.0*std::numeric_limits<double>::epsilon()*std::abs( radius ) )
 					break;
 			}
+			z = end.height( radius, slope );
 			return radius;
 		}
 
@@ -312,20 +377,32 @@ namespace meq
 				}
 			}
 			double const a = options.axialEdge;
-			if ( !( points.front().z < -a ) || !( points.back().z > a ) || points.size() < 4 )
+			End const lower{ options.lowerEnd ? &*options.lowerEnd : nullptr, -a };
+			End const upper{ options.upperEnd ? &*options.upperEnd : nullptr, a };
+			if ( !( lower.beyond( points.front().radius, points.front().z ) > 0.0 )
+			     || !( upper.beyond( points.back().radius, points.back().z ) > 0.0 ) || points.size() < 4 )
 				throw std::runtime_error(
 					"meq::extractMirrorGeometry: " + lineName( psiN ) + " does not run from one "
 					"throat to the other: from its crossing at R = " + number( out.seedR )
 					+ " it leaves the box at z = " + number( points.front().z ) + " and z = "
 					+ number( points.back().z ) + ", where the throats are z = -+"
-					+ number( a ) );
+					+ number( a ) + ( options.lowerEnd || options.upperEnd ? " on the axis" : "" ) );
+			// The trace runs to the axial window, which holds both ends: every
+			// point but the last beyond each end is dropped, so that the first
+			// and last segments straddle the ends.
+			while ( points.size() > 4 && lower.beyond( points[ 1 ].radius, points[ 1 ].z ) > 0.0 )
+				points.erase( points.begin() );
+			while ( points.size() > 4
+			        && upper.beyond( points[ points.size() - 2 ].radius, points[ points.size() - 2 ].z ) > 0.0 )
+				points.pop_back();
 
-			// THE CLIP: each end onto its plane, on the level set itself.
-			out.lowR = planeRoot( tracer, level, -a, points[ 0 ], points[ 1 ], psiN );
+			// THE CLIP: each end onto its end, on the level set itself.
+			out.lowR = endRoot( tracer, level, lower, points[ 0 ], points[ 1 ], psiN, out.lowZ, out.lowSlope );
 			std::size_t const last = points.size() - 1;
-			out.highR = planeRoot( tracer, level, a, points[ last ], points[ last - 1 ], psiN );
-			points.front() = pointAt( tracer, out.lowR, -a, points[ 1 ] );
-			points.back() = pointAt( tracer, out.highR, a, points[ last - 1 ] );
+			out.highR = endRoot( tracer, level, upper, points[ last ], points[ last - 1 ], psiN, out.highZ,
+			                     out.highSlope );
+			points.front() = pointAt( tracer, out.lowR, out.lowZ, points[ 1 ] );
+			points.back() = pointAt( tracer, out.highR, out.highZ, points[ last - 1 ] );
 			// A clipped end that lands exactly on its neighbour leaves a
 			// segment of no length, which the fit refuses: drop the neighbour.
 			if ( points[ 1 ].radius == points[ 0 ].radius && points[ 1 ].z == points[ 0 ].z )
@@ -334,42 +411,82 @@ namespace meq
 			     && points[ points.size() - 2 ].z == points.back().z )
 				points.erase( points.end() - 2 );
 
-			// The trace's Hermite arc length, segment by segment.
-			std::size_t const n = points.size();
+			/*
+			 * THE FIT'S SAMPLES: the traced points, and between them, where a
+			 * segment is longer than the trace's median segment, points on its
+			 * Hermite cubic at equal parameter spacing, so that no stretch of
+			 * the line is sampled more sparsely than the trace resolves it.
+			 * The trace steps long where the line is straight -- towards the
+			 * throats -- and that is exactly where Chebyshev modes are most
+			 * closely spaced: on sparse samples a fit of the mode count the
+			 * line needs rings between them, the ladder below rejects it, and
+			 * which count it settles on then turns on the mesh (M-492). Each
+			 * sample is ( segment, t ), its R, z and Hermite arc length.
+			 */
 			mfem::IntegrationRule const &rule = gauss( quadrature );
-			std::vector<double> hermite( n, 0.0 ), radius( n ), z( n );
-			for ( std::size_t i = 0; i < n; ++i )
+			std::size_t const segments = points.size() - 1;
+			auto partialLength = [ & ]( std::size_t segment, double t )
 			{
-				radius[ i ] = points[ i ].radius;
-				z[ i ] = points[ i ].z;
-				if ( i == 0 )
-					continue;
 				double length = 0.0;
 				for ( int g = 0; g < rule.GetNPoints(); ++g )
 				{
 					double dr = 0.0, dz = 0.0;
-					contour.tangentOnSegment( i - 1, rule.IntPoint( g ).x, dr, dz );
-					length += rule.IntPoint( g ).weight*std::hypot( dr, dz );
+					contour.tangentOnSegment( segment, t*rule.IntPoint( g ).x, dr, dz );
+					length += t*rule.IntPoint( g ).weight*std::hypot( dr, dz );
 				}
-				hermite[ i ] = hermite[ i - 1 ] + length;
+				return length;
+			};
+			// The trace's own spacing: the median of its segments' lengths.
+			std::vector<double> lengths( segments );
+			for ( std::size_t i = 0; i < segments; ++i )
+				lengths[ i ] = partialLength( i, 1.0 );
+			std::vector<double> sorted = lengths;
+			std::nth_element( sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>( segments/2 ), sorted.end() );
+			double const spacing = sorted[ segments/2 ];
+			std::vector<std::size_t> sampleSegment;
+			std::vector<double> sampleT, hermite, radius, z;
+			sampleSegment.push_back( 0 );
+			sampleT.push_back( 0.0 );
+			hermite.push_back( 0.0 );
+			radius.push_back( points[ 0 ].radius );
+			z.push_back( points[ 0 ].z );
+			for ( std::size_t i = 0; i < segments; ++i )
+			{
+				std::size_t const pieces = spacing > 0.0
+					? std::max<std::size_t>( 1, static_cast<std::size_t>( std::ceil( lengths[ i ]/spacing ) ) )
+					: 1;
+				for ( std::size_t j = 1; j <= pieces; ++j )
+				{
+					double const t = static_cast<double>( j )/static_cast<double>( pieces );
+					double r = 0.0, height = 0.0;
+					if ( j == pieces )
+					{
+						r = points[ i + 1 ].radius;
+						height = points[ i + 1 ].z;
+					}
+					else
+						contour.pointOnSegment( i, t, r, height );
+					sampleSegment.push_back( i );
+					sampleT.push_back( t );
+					hermite.push_back( hermite[ hermite.size() - j ] + partialLength( i, t ) );
+					radius.push_back( r );
+					z.push_back( height );
+				}
 			}
+			std::size_t const n = hermite.size();
 
 			// THE FIT IS JUDGED OFF ITS SAMPLES TOO: at the trace's own Hermite
-			// midpoint of every segment, which a fit that has started to
-			// oscillate between the traced points misses even where it passes
-			// through them.
+			// midpoint between every two samples, which a fit that has started
+			// to oscillate between them misses even where it passes through
+			// them.
 			std::vector<double> middleR( n - 1 ), middleZ( n - 1 ), middleAt( n - 1 );
 			for ( std::size_t i = 1; i < n; ++i )
 			{
-				contour.pointOnSegment( i - 1, 0.5, middleR[ i - 1 ], middleZ[ i - 1 ] );
-				double half = 0.0;
-				for ( int g = 0; g < rule.GetNPoints(); ++g )
-				{
-					double dr = 0.0, dz = 0.0;
-					contour.tangentOnSegment( i - 1, 0.5*rule.IntPoint( g ).x, dr, dz );
-					half += 0.5*rule.IntPoint( g ).weight*std::hypot( dr, dz );
-				}
-				middleAt[ i - 1 ] = hermite[ i - 1 ] + half;
+				std::size_t const segment = sampleSegment[ i ];
+				double const from = sampleSegment[ i - 1 ] == segment ? sampleT[ i - 1 ] : 0.0;
+				double const middle = 0.5*( from + sampleT[ i ] );
+				contour.pointOnSegment( segment, middle, middleR[ i - 1 ], middleZ[ i - 1 ] );
+				middleAt[ i - 1 ] = hermite[ i ] - partialLength( segment, sampleT[ i ] ) + partialLength( segment, middle );
 			}
 			auto distance = [ & ]( OpenSurfaceFit const &fit, std::vector<double> const &abscissa,
 			                       std::vector<double> const &middle )
@@ -381,7 +498,8 @@ namespace meq
 					evaluateOpenSurface( fit, 2.0*( middle[ i ] - abscissa.front() )
 					                          /( abscissa.back() - abscissa.front() ) - 1.0,
 					                     r, height );
-					worst = std::max( worst, std::hypot( r - middleR[ i ], height - middleZ[ i ] ) );
+					double const d = std::hypot( r - middleR[ i ], height - middleZ[ i ] );
+					worst = std::max( worst, d );
 				}
 				return worst;
 			};
@@ -469,9 +587,17 @@ namespace meq
 			return out;
 		}
 
-		/// The volume of revolution under a line, pi int R^2 dZ, panelled on
-		/// its own trace.
-		double lineVolume( Traced const &line, int quadrature )
+		/// The volume between the axis, a line and the box's ends: by Green,
+		/// pi oint R^2 dz round that region -- the line's pi int R^2 dz,
+		/// panelled on its own trace, and each end's from the axis to the
+		/// line's end on the fit (End::cap(); zero on a plane). On fitted
+		/// ends the caps are what make dV/dpsi = V' = 2 pi int dl/B hold.
+		double endCaps( Traced const &line, End const &lower, End const &upper )
+		{
+			return lower.cap( curveAt( line.fit, 0.0 ).r ) - upper.cap( curveAt( line.fit, 1.0 ).r );
+		}
+
+		double lineVolume( Traced const &line, int quadrature, End const &lower, End const &upper )
 		{
 			mfem::IntegrationRule const &rule = gauss( quadrature );
 			double volume = 0.0;
@@ -485,7 +611,7 @@ namespace meq
 					volume += rule.IntPoint( g ).weight*width*p.r*p.r*p.zS;
 				}
 			}
-			return pi*volume;
+			return pi*( volume + endCaps( line, lower, upper ) );
 		}
 	}
 
@@ -523,8 +649,31 @@ namespace meq
 			throw std::invalid_argument( "meq::extractMirrorGeometry: psi_inner equals psi_bnd, so "
 			                             "there is no span to label lines by" );
 
+		// THE ENDS, and an axial window that holds both.
+		double window = options.axialEdge;
+		for ( std::optional<MirrorEnd> const *end : { &options.lowerEnd, &options.upperEnd } )
+		{
+			if ( !end->has_value() )
+				continue;
+			MirrorEnd const &e = **end;
+			bool const isLower = end == &options.lowerEnd;
+			bool valid = e.radius.size() >= 2 && e.radius.size() == e.z.size() && e.radius.front() == 0.0;
+			for ( std::size_t i = 0; valid && i < e.radius.size(); ++i )
+				valid = std::isfinite( e.radius[ i ] ) && std::isfinite( e.z[ i ] )
+				        && ( isLower ? e.z[ i ] < 0.0 : e.z[ i ] > 0.0 )
+				        && ( i == 0 || e.radius[ i ] > e.radius[ i - 1 ] );
+			if ( !valid )
+				throw std::invalid_argument( std::string( "meq::extractMirrorGeometry: the " )
+				                             + ( isLower ? "lower" : "upper" ) + " end is not a "
+				                             "polygon from the axis, R = 0, with R increasing and "
+				                             "z on its own side of the midplane" );
+			for ( double const z : e.z )
+				window = std::max( window, std::abs( z ) );
+		}
 		ContourTracer tracer( tracerIn );
-		tracer.setAxialWindow( options.axialEdge );
+		tracer.setAxialWindow( window );
+		End const lowerEnd{ options.lowerEnd ? &*options.lowerEnd : nullptr, -options.axialEdge };
+		End const upperEnd{ options.upperEnd ? &*options.upperEnd : nullptr, options.axialEdge };
 
 		int const quadrature = options.quadraturePoints > 0
 			? options.quadraturePoints : mirrorQuadraturePoints( options.polynomialDegree );
@@ -565,7 +714,7 @@ namespace meq
 		family.statusThreshold = options.statusTolerance;
 		{
 			Traced const inner = traceLine( tracer, psiInner, 0.0, options, slack, quadrature );
-			family.innerVolumeOffset = lineVolume( inner, quadrature );
+			family.innerVolumeOffset = lineVolume( inner, quadrature, lowerEnd, upperEnd );
 		}
 
 		std::size_t nodes = options.nodes;
@@ -647,8 +796,8 @@ namespace meq
 			}
 			o.ends = radius.size();
 			add( line.seedR, 0.0 );
-			add( line.lowR, -options.axialEdge );
-			add( line.highR, options.axialEdge );
+			add( line.lowR, line.lowZ );
+			add( line.highR, line.highZ );
 		}
 		std::vector<double> bR, bZ;
 		field( radius, z, bR, bZ );
@@ -742,7 +891,7 @@ namespace meq
 				stretchAt[ i + 1 ] = stretchAt[ i ] + e;
 			}
 			out.vPrime = sign*2.0*pi*inverseField;
-			out.volume = pi*volume - family.innerVolumeOffset;
+			out.volume = pi*( volume + endCaps( line, lowerEnd, upperEnd ) ) - family.innerVolumeOffset;
 
 			// R_max and R_min: the ends, and Newton on R_s = 0 from the best
 			// panel point.
@@ -798,19 +947,22 @@ namespace meq
 				}
 				stretchAtNode[ j ] = e;
 			}
-			// c_e = - N_z/t_z at each pinned point: the throats from B at the
-			// clipped ends, the midplane from B at the rooted crossing, each
-			// with the fit's tangent there.
-			auto pin = [ & ]( std::size_t at, double sigma )
+			// c_e = - ( N . n )/( t . n ) at each pinned point, n the normal of
+			// the curve it is pinned to, ( - g', 1 ): the throats from B at the
+			// clipped ends on their ends, the midplane from B at the rooted
+			// crossing on z = 0, each with the fit's tangent there. On a plane
+			// end this is - N_z/t_z.
+			auto pin = [ & ]( std::size_t at, double sigma, double endSlope )
 			{
 				double nR = 0.0, nZ = 0.0;
 				normal( at, nR, nZ );
 				CurvePoint const p = curveAt( line.fit, sigma );
-				return -nZ*std::hypot( p.rS, p.zS )/p.zS;
+				double const normalR = -endSlope;
+				return -( nR*normalR + nZ )*std::hypot( p.rS, p.zS )/( p.rS*normalR + p.zS );
 			};
-			double const c0 = pin( o.ends + 1, 0.0 );
-			double const cM = pin( o.ends, line.sMidplane );
-			double const cL = pin( o.ends + 2, 1.0 );
+			double const c0 = pin( o.ends + 1, 0.0, line.lowSlope );
+			double const cM = pin( o.ends, line.sMidplane, 0.0 );
+			double const cL = pin( o.ends + 2, 1.0, line.highSlope );
 			double const eM = stretchAtNode[ midplaneNode ];
 			double const eL = stretchAt.back();
 			out.radius.resize( nodes );

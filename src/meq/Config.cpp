@@ -924,6 +924,8 @@ namespace meq
 					source.fail( "SupportShape", "shapes the PLASMA SUPPORT, which is decided on the normalised flux Psi; without Normalised = true there is no Psi and no support" );
 				if ( edgeGiven )
 					source.fail( "AxialEdge", "is the axial end of a SupportShape = \"box\" support, and a source that is not Normalised has no support at all" );
+				if ( source.has( "ThroatWarningRatio" ) )
+					source.fail( "ThroatWarningRatio", "judges the source on a box's throat, and a source that is not Normalised has no support at all" );
 				return;
 			}
 
@@ -942,6 +944,8 @@ namespace meq
 				// number nothing reads.
 				if ( edgeGiven )
 					source.fail( "AxialEdge", "is the axial end of a box support and means nothing without SupportShape = \"box\"; the one-sided support is Psi > 0 alone" );
+				if ( source.has( "ThroatWarningRatio" ) )
+					source.fail( "ThroatWarningRatio", "judges the source on a box's throat, |z| = AxialEdge, and means nothing without SupportShape = \"box\"" );
 				return;
 			}
 
@@ -957,6 +961,15 @@ namespace meq
 			options.axialEdge = source.getFloat( "AxialEdge" );
 			if ( !( options.axialEdge > 0.0 ) || !std::isfinite( options.axialEdge ) )
 				source.fail( "AxialEdge", "must be finite and positive: it is the throat, in metres from z = 0" );
+			// The threshold of the throat's source ratio, mu0 a |j_phi|/B on
+			// its faces (EDGE-NEWTON-PLAN.md section 1.9): a parameter, absent
+			// for the solver's default.
+			if ( source.has( "ThroatWarningRatio" ) )
+			{
+				options.throatWarningRatio = source.getFloat( "ThroatWarningRatio" );
+				if ( !( *options.throatWarningRatio > 0.0 ) || !std::isfinite( *options.throatWarningRatio ) )
+					source.fail( "ThroatWarningRatio", "must be finite and positive: it is the ratio mu0 a |j_phi|/B on the throat's faces above which the run warns" );
+			}
 
 			// THE BOX'S UPPER BOUND, Psi <= 1, IS A RING CUT OFF A TOKAMAK'S
 			// CORE: psi_h overshoots a located psi_ax by a discretisation error.
@@ -1867,7 +1880,7 @@ namespace meq
 		{
 			Table discretisation( document, "discretisation", sourceName, true );
 			discretisation.rejectUnknownKeys( { "PolynomialDegree", "Tau", "TauScaling", "TauFloorRadius",
-			                                     "TauFollowsReaction", "cut" } );
+			                                     "TauFollowsReaction", "CutRule", "cut" } );
 
 			discretisationOptions.polynomialDegree = discretisation.getInteger( "PolynomialDegree" );
 			if ( discretisationOptions.polynomialDegree < 0 )
@@ -1900,7 +1913,7 @@ namespace meq
 					                            "ToroidalFieldGuess", "R0B0", "ToroidalFlux",
 					                            "Normalised", "PsiAxis", "ConfineToPlasma", "PlasmaCurrent",
 					                            "ExcludeAttributes", "axis", "SupportShape", "AxialEdge",
-					                            "ProfileFile" } );
+					                            "ThroatWarningRatio", "ProfileFile" } );
 					refuseReservedProfileFile( source );
 					// The "mhd" source has no constant form for either profile,
 					// so it reads both files directly and does not go through
@@ -1945,7 +1958,7 @@ namespace meq
 					                            "GGPrimeVariable", "GGPrimeFit",
 					                            "ReferenceRadius", "Mu0", "Normalised", "PsiAxis",
 					                            "ConfineToPlasma", "ExcludeAttributes", "PlasmaCurrent", "ProfileFile",
-					                            "axis", "SupportShape", "AxialEdge", "Gauge" } );
+					                            "axis", "SupportShape", "AxialEdge", "ThroatWarningRatio", "Gauge" } );
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 
@@ -2192,6 +2205,22 @@ namespace meq
 					discretisation.fail( "TauFollowsReaction", "means nothing beside a Solov'ev source, "
 					                     "whose F does not depend on psi: there is no reaction to follow" );
 			}
+
+			/*
+			 * `CutRule` -- THE PLASMA EDGE INTEGRATED EXACTLY (EDGE-NEWTON-PLAN.md,
+			 * meq::CutPlasmaEdge), or on the fixed rule with the pointwise gate.
+			 * A DISCRETISATION CHOICE, NOT A SOLVER KNOB: both are discretisations
+			 * of one equilibrium, 1.5e-07 of psi_inner apart on geq's mirror
+			 * (M-476). True by default beside a box support (CE-8), false
+			 * everywhere else; true beside a one-sided support waits for the
+			 * driver with no sweeps (CE-5), and is refused until then.
+			 */
+			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", box );
+			if ( discretisationOptions.cutRule && !box )
+				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, which the driver runs "
+				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
+				                     "one-sided one: that is EDGE-NEWTON-PLAN.md CE-5, the driver with no sweeps. "
+				                     "Remove the key" );
 
 			// [discretisation.cut]: the exact cut rule's orders, depth and
 			// tolerance, each absent for derived (meq::CutPlasmaEdge). Ranges
@@ -2602,11 +2631,13 @@ namespace meq
 			                            "PlasmaSupportSweeps", "XPointMeritWeight", "LineSearchMerit",
 			                            			                            "AssemblyMode",
 			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver",
-			                            "LinearMaxIterations", "LinearTolerance" } );
+			                            "LinearMaxIterations", "LinearTolerance",
+			                            "CompensatedResidual" } );
 
 			solverOptions.newtonMaxIterations = solver.getIntegerOr( "NewtonMaxIterations", solverOptions.newtonMaxIterations );
 			solverOptions.newtonRelativeTolerance = solver.getFloatOr( "NewtonRelativeTolerance", solverOptions.newtonRelativeTolerance );
 			solverOptions.newtonAbsoluteTolerance = solver.getFloatOr( "NewtonAbsoluteTolerance", solverOptions.newtonAbsoluteTolerance );
+			solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual", false );
 			refuseIterativeSolverKeys( solver );
 
 			// PlasmaSupportSweeps -- the support's own outer loop. See

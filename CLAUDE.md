@@ -104,6 +104,14 @@ solutions `max ψ_h` 1.0% apart (→ **[M-26](MEASUREMENTS.md#m-26)**; `CLAUDE_H
 *Should `PicardThenNewton` simply be the default?*). No test prints the
 comparison on the current Picard map (M-303). A key
 that silently changes which equilibrium is reported is not a performance key.
+**`[discretisation] CutRule` is a discretisation choice, not a solver knob**:
+the exact cut rule at the plasma edge and the fixed rule are two
+discretisations of one equilibrium, 6.4e-08 of `ψ_inner` apart on the
+mirror at `k = 2`, PlasmaSize 0.1, where halving `PlasmaSize` moves it 1.1e-07
+(→ **[M-491](MEASUREMENTS.md#m-491)**). True by default beside a box
+support, refused elsewhere until CE-5, and refused under `--device` until
+CE-6, where a mirror runs with `CutRule = false` (`CLAUDE_DRIVER.md`, *The two
+performance keys*).
 
 **The device path reproduces the host.** Under `--device cuda` the production
 cases match `--device cpu` to every printed digit, upstream's four
@@ -144,7 +152,7 @@ the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
 | toroidal flow | FL-0 to FL-8, **done** | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
 | solution inversion | IN-A to IN-P, **done** | `docs/flux_surfaces.rst`, `docs/surface_geometry.rst`, `CLAUDE_INVERSION.md` |
 | free boundary | FB-A to FB-7 done or answered, FB-6 met, XP-0 to XP-4 done — MEQ reproduces `freegs4e`'s diverted equilibrium | `docs/free_boundary.rst`, `CLAUDE_FB.md` |
-| rotating mirror | MR-0 to MR-5 and both midplane gauges done — every free-boundary mirror run reports the fraction of `∫|F|/R` its answer puts beyond `Γ` and warns above 1e-4, exactly zero on both shipped examples (M-310); MEQ solves geq's rotating mirror and agrees with it to geq's own resolution in either gauge (M-261 to M-263, M-278); `examples/mirror-rotating.toml` runs it through the driver (M-264) with the inner label `ψ_inner` at the limiting electrode, `[boundary.electrode]`, started like `ψ_bnd` at the starting state's flux at its point (so `PsiAxis` and `[source.axis]` are refused beside the box), adaptively under a judged estimator (M-279), on the card (M-280), and with no retry rung beside the box (M-277); `examples/mirror-three-species.toml` solves e, D and C⁶⁺ at `M = 6` in the midplane gauge (M-278), quadratic with `R₀` at 32 knots as border unknowns (M-283, M-284); `Gauge = "vacuum-midplane"` pins the potential on the vacuum's crossing, quadratic with an exact Jacobian (M-281), and the `.nc` carries the true-midplane densities (M-282). A box support defaults to `τ = 3/max(R, 0.1 m)` (`meq::MirrorStabilisation`, M-293): the three-species ceiling at constant `τ = 1` was the stabilisation's fold inside one element (M-291), and under the default 2e19 converges on level 0 in both midplane gauges and 5e19 in the midplane gauge, asserted; only the vacuum-midplane gauge has a fold of its own, near 4.16e19 (M-294). Under `--device` both gauges reproduce the host (M-318). Open: `TODO`, *The free-boundary mirror: what is still open* | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
+| rotating mirror | MR-0 to MR-5 and both midplane gauges done — every free-boundary mirror run reports the fraction of `∫|F|/R` its answer puts beyond `Γ` and warns above 1e-4, exactly zero on both shipped examples (M-310); MEQ solves geq's rotating mirror and agrees with it to geq's own resolution in either gauge (M-261 to M-263, M-278); `examples/mirror-rotating.toml` runs it through the driver (M-264) with the inner label `ψ_inner` at the limiting electrode, `[boundary.electrode]`, started like `ψ_bnd` at the starting state's flux at its point (so `PsiAxis` and `[source.axis]` are refused beside the box), adaptively under a judged estimator (M-279), on the card (M-280), and with no retry rung beside the box (M-277); `examples/mirror-three-species.toml` solves e, D and C⁶⁺ at `M = 6` in the midplane gauge (M-278), quadratic with `R₀` at 32 knots as border unknowns (M-283, M-284); `Gauge = "vacuum-midplane"` pins the potential on the vacuum's crossing, quadratic with an exact Jacobian (M-281), and the `.nc` carries the true-midplane densities (M-282). A box support defaults to `τ = 3/max(R, 0.1 m)` (`meq::MirrorStabilisation`, M-293): the three-species ceiling at constant `τ = 1` was the stabilisation's fold inside one element (M-291), and under the default 2e19 converges on level 0 in both midplane gauges and 5e19 in the midplane gauge, asserted; only the vacuum-midplane gauge has a fold of its own, near 4.16e19 (M-294). Under `--device` both gauges reproduce the host (M-318). A box runs on the exact cut rule at `j = 0` by default (`[discretisation] CutRule`, CE-8, M-472 to M-476, M-491), its ends meshed fitted to the field (M-490), and `CutRule = false` under `--device` until CE-6. Open: `TODO`, *The free-boundary mirror: what is still open* | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
 | element regions | ER-0 to ER-3 done — each element's material fractions, the material, circuit and permeability curve tables in the `.nc`, VTK cell data and the `node_material` grid mask, classified by the solver's own source predicate (M-267, M-270) | `docs/output.rst`, `CLAUDE_DRIVER.md` |
 | conductors out of the mesh | CS-0 to CS-C done — `[conductors] Model` takes the coils out of the mesh as `ψ = ψ_c + ψ_p`, `ψ_c` exact, as rectangles or filaments, with the meshed coil the default and the split's cross-check (M-143 to M-145, M-147 to M-150); on a machine the filament model reproduces `freegs4e`'s point-filament DIII-D below M-111's floor (M-154); `ψ_c` and `q_c` cached at the solver's own points. Open: a shipped MAST-U filament case (`TODO`) | `docs/conductors.rst`, `CLAUDE_FB.md` |
 | inverse solve | IV-0 to IV-6 done — coil currents are border unknowns, `[inverse]` runs through the driver and exits 4 on a best fit (M-250, M-252, M-253) | `INVERSE-AND-RECONSTRUCTION-PLAN.md`, `CLAUDE_FB.md` |
@@ -238,16 +246,32 @@ branch than double's, ends at the relocation cap under a Device: the
 residual's round-off, M-481's
 (→ **[M-513](MEASUREMENTS.md#m-513)**, **[M-514](MEASUREMENTS.md#m-514)**,
 `TODO`); and `DriverAcceptance`, whose
-`aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
-(→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
-`MirrorGeometry`, whose open-line tracer floors
-positions near 5e-6 relative in single even on the exact field, so the vacuum
-`k = 1` rates, the `V′` gap and both exact-field cases, symmetric and
-asymmetric, miss with no floor approved
-(→ **[M-444](MEASUREMENTS.md#m-444)**, `PYTHON-PLAN.md` PY-5, the user's decision).
-`SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
-it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
-the evaluation's own floor: the map's q is 1.5e-6 from double's.
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung` reads cycle 1 at 16 steps
+against 9 and `psi_ax` 3.8e-3 from double's: the limited tokamak in single
+lands 1.7e-4 from double's cold, the flux block's residual noise amplified
+(→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
+`MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
+`B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
+`k = 1` rates and `V′` gap hold at 1e-6 in both builds
+(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h` recovered from a `real_t` trace has a
+floor of the trace's rounding differentiated, 16× its 0.43ε at `n = 16`
+(→ **[M-479](MEASUREMENTS.md#m-479)**), and the limited tokamak's gap is the
+residual's evaluation round-off amplified, not its state's: double's residual
+on a float-rounded state holds `psi_ax` within two ulps
+(→ **[M-481](MEASUREMENTS.md#m-481)**). Under the filament split the mirrors
+already meet 5e-7 in the total field (→ **[M-482](MEASUREMENTS.md#m-482)**),
+the target for every final quantity in both builds, so that a run can stay
+wholly in single. What reaches 5e-7 for the tokamaks is a residual evaluated
+without its
+round-off, requested of MFEM
+(`../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md`); `[solver]
+CompensatedResidual` is refused until it lands (`TODO`, *Single precision at
+double's standard*). A restart whose inputs' fingerprint matches the file's
+is exact, and any other takes its first step, so a warm resolve registers a
+change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**).
+`SafetyFactorSolver`'s round trip (5.9e-7 against 5e-7; its `cuda` arm
+meets it at 1.3e-7) and `QDrivenCurvedBoundary` (converged, `g²` 1.1e-5 against 2.4e-6)
+read the map's own floor.
 `QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
 over nine `gg′` draws, 45ε at worst, and `DriverAcceptance`'s
 `theDriverSolvesForTheToroidalField` reads 11ε to 21ε by the take; both pass

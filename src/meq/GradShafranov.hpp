@@ -1009,6 +1009,35 @@ namespace meq
 		double xPointColumnWeight = 0.0;
 
 		/*
+		 * A BOX SUPPORT'S TWO LABELS (EDGE-NEWTON-PLAN.md section 1.9): the
+		 * plasma lies between psi_bnd, the outer label, and psi_inner, the
+		 * inner, and each is an edge with its own jump, its own J^Gamma and
+		 * its own border's edge part. A one-sided support has the outer
+		 * label alone.
+		 */
+		/// A weight on the outer label's edge term and its borders' edge
+		/// parts, beside edgeWeight's: 1 is the derivative, 0 the control
+		/// that leaves that label's edge out and keeps the other's.
+		double outerLabelEdgeWeight = 1.0;
+		/// The same on a box's inner label, psi_inner.
+		double innerLabelEdgeWeight = 1.0;
+		/// AN ELEMENT BOTH LABELS CUT is not integrated (the user's first
+		/// assumption): true, the default, stops the solve at the first
+		/// residual that meets one, naming the elements
+		/// (meq::DoublyCutElementsError), for the adaptive loop to refine.
+		/// false is the DIAGNOSTIC that measures a transient one: a trial
+		/// state that meets one is rejected by the line search like any
+		/// other step that broke the topology, and the solve is damped
+		/// through it; a state the loop starts from still stops it.
+		bool doublyCutStops = true;
+		/// THE THROAT'S ALIGNMENT (the user's second assumption): an element
+		/// with points on both sides of |z| = z_edge farther than this from
+		/// the plane, in units of the element's diameter, straddles it and
+		/// the mesh is refused. Derived: max( 1e-12, 64 epsilon ), R5's
+		/// floor, the precision a mesh's own vertices are written to.
+		std::optional< double > throatAlignmentTolerance;
+
+		/*
 		 * THE RULE'S ORDERS, DEPTH AND TOLERANCE (EDGE-NEWTON-PLAN.md section
 		 * 4.5): every one a parameter, and unset means derived, each from the
 		 * source named. meq::cutRuleOptions() resolves them per element degree.
@@ -1091,6 +1120,32 @@ namespace meq
 	};
 
 	/**
+	 * ELEMENTS BOTH OF A BOX'S LABELS CUT, refused rather than integrated
+	 * (EDGE-NEWTON-PLAN.md section 1.9, the user's first assumption): two
+	 * level sets in one element are a multi-component domain Fries &
+	 * Omerovic do not publish on triangles. Thrown by the bordered solve at
+	 * the first residual that meets one (CutPlasmaEdge::doublyCutStops), with
+	 * the mesh elements named, so that an adaptive loop refines them.
+	 */
+	class DoublyCutElementsError : public std::runtime_error
+	{
+		public:
+			DoublyCutElementsError( std::string const &message, std::vector< int > elementsIn )
+				: std::runtime_error( message ), elementList( std::move( elementsIn ) )
+			{
+			}
+
+			/// The mesh elements both labels cut, ascending.
+			std::vector< int > const &elements() const
+			{
+				return elementList;
+			}
+
+		private:
+			std::vector< int > elementList;
+	};
+
+	/**
 	 * EDGE-NEWTON-PLAN.md SECTION 1.6's SPLIT OF THE X-POINT ELEMENT. Near a
 	 * tracked saddle { Psi > 0 } is two opposite sectors, the core and the
 	 * private flux region, and the element holding x_X holds both; the plasma
@@ -1165,6 +1220,14 @@ namespace meq
 	 * every guard as cutRuleOptions() derives them.
 	 */
 	CutRuleOptions< mfem::real_t > polarCutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder );
+
+	/// CutPlasmaEdge::throatAlignmentTolerance, or its derived default.
+	double throatAlignmentTolerance( CutPlasmaEdge const &settings );
+
+	/// The elements of @a mesh with points on both sides of |z| = @a axialEdge
+	/// farther than @a tolerance times their diameter from it: what a box's
+	/// mesh-aligned throat refuses (EDGE-NEWTON-PLAN.md section 1.9).
+	std::vector< int > throatStraddlers( mfem::Mesh &mesh, double axialEdge, double tolerance );
 
 	class SourceIntegrator : public mfem::NonlinearFormIntegrator
 	{
@@ -1355,8 +1418,13 @@ namespace meq
 			/// cutElement()'s certificate alone, with no rule built: inside,
 			/// outside or cut, from the same Bernstein form. Outside the cut
 			/// rule's reach (cutRuleApplies() false) every element is Inside.
+			/// @a doublyCut, where given, is set when both of a box's labels
+			/// cut the element (EDGE-NEWTON-PLAN.md section 1.9): that element
+			/// is not integrated on the cut rule, and both this and
+			/// cutElement() call it Inside, the fixed rule's pointwise gate.
 			CutClass classifyElement( mfem::FiniteElement const &el,
-			                          mfem::Vector const &elfun, int element = -1 ) const;
+			                          mfem::Vector const &elfun, int element = -1,
+			                          bool *doublyCut = nullptr ) const;
 
 			/// The X-point element's split, borrowed like the cut rule's
 			/// settings; null, or a negative element, is none.
@@ -1439,7 +1507,17 @@ namespace meq
 			                         std::function< double( double, double ) > const *edge,
 			                         mfem::Vector &local, double &total,
 			                         std::function< double( double, double, double ) > const *edgeAlongDofs
-			                         = nullptr ) const;
+			                         = nullptr,
+			                         std::function< double( double, double ) > const *innerEdge = nullptr ) const;
+			/*
+			 * BESIDE A BOX (EDGE-NEWTON-PLAN.md section 1.9) an element is cut
+			 * by one label or the other: @a edge is the integrand's jump at the
+			 * outer label, read where psi_bnd cuts the element, and
+			 * @a innerEdge its jump at the inner label, read where psi_inner
+			 * does, with that label's sign (edgeSignOf()). Null is no edge
+			 * part at that label: a column against psi_bnd moves no inner
+			 * edge, and one against psi_inner no outer edge.
+			 */
 
 			/// theta_Gamma in force: CutPlasmaEdge::edgeWeight times the
 			/// step's LinearisationChoice::edge, which J^Gamma and every border's
@@ -1449,6 +1527,29 @@ namespace meq
 			/// s, the sign of the span the support's test multiplies by: the
 			/// edge moves outward at s( dpsi_h - dpsi_b )/|grad psi_h|.
 			double edgeSign() const;
+
+			/// The edge's sign for the label that cuts @a rule's element: s
+			/// at the outer label, psi_bnd, where the edge moves outward at
+			/// s( dpsi_h - dpsi_bnd )/|grad psi_h|, and -s at a box's inner
+			/// label, where it moves outward at -s( dpsi_h - dpsi_inner )/|grad psi_h|.
+			double edgeSignOf( CutQuadrature< mfem::real_t > const &rule ) const;
+
+			/// [F] at the label that cuts @a rule's element: edgeJump() or
+			/// innerEdgeJump().
+			double edgeJumpOf( CutQuadrature< mfem::real_t > const &rule, double radius, double z ) const;
+
+			/// The per-label control weight of the label that cuts @a rule's
+			/// element (CutPlasmaEdge::outerLabelEdgeWeight,
+			/// CutPlasmaEdge::innerLabelEdgeWeight).
+			double labelWeightOf( CutQuadrature< mfem::real_t > const &rule ) const;
+
+			/// Whether the source's support is a box (two labels and a throat).
+			bool boxSupport() const;
+
+			/// Each element's place against the box's throat, |z| <= z_edge,
+			/// by membership (the throat's plane is mesh-aligned): +1 inside,
+			/// -1 outside, from buildCutTables(); empty off a box.
+			std::vector< signed char > const &throatMembership() const;
 
 			/**
 			 * THE X-POINT'S TWO COLUMNS ON ITS ELEMENT (EDGE-NEWTON-PLAN.md
@@ -1596,8 +1697,18 @@ namespace meq
 
 			/// cutElement() and classifyElement(): the certificate, and the
 			/// rule when @a rule is not null.
+			/// buildCutTables()'s throat membership, per mesh element.
+			std::vector< signed char > axialMembership;
+
+			/// certify() beside a box: the element against both labels and
+			/// the throat, the rule built on the one label that cuts it.
+			CutClass certifyBox( mfem::FiniteElement const &el, mfem::Vector const &field,
+			                     CutTable const &table, CutQuadrature< mfem::real_t > *rule, int element,
+			                     bool *doublyCut ) const;
+
 			CutClass certify( mfem::FiniteElement const &el, mfem::Vector const &elfun,
-			                  CutQuadrature< mfem::real_t > *rule, int element = -1 ) const;
+			                  CutQuadrature< mfem::real_t > *rule, int element = -1,
+			                  bool *doublyCut = nullptr ) const;
 
 			/// certify() on an element of the X-point's patch: the core's side
 			/// of the dividing line @a line, graded towards x_X, each
@@ -3247,6 +3358,22 @@ namespace meq
 			void setInitialState( mfem::Vector const &state,
 			                      std::vector<double> const &exteriorCoefficients );
 
+			/**
+			 * THE NEXT setInitialState() IS THIS PROBLEM'S OWN ANSWER: the
+			 * inputs that produced the state are the ones this solve will use
+			 * (meq::Run compares the .nc's `input_fingerprint`), or the solve
+			 * continues a loop whose own test decides when its change has
+			 * stopped mattering (LabelReading::PostProcessed). Consumed by
+			 * the next solve, as the state is. A start under the round-off gate
+			 * then takes no step and reproduces the state to the bit. Without
+			 * it a whole-iterate start is taken to answer CHANGED inputs, and
+			 * one under the gate takes its first step and keeps it, so a change
+			 * of any size registers in single as in double (MEASUREMENTS.md
+			 * M-480). A start above the gate is solved as any other, so a state
+			 * that is not the answer is not taken for one.
+			 */
+			void setInitialStateExact();
+
 			/// The whole iterate ( q, psi, psihat ) after solve(), for
 			/// setInitialState() on another solver over the same mesh.
 			mfem::Vector const &state() const;
@@ -3551,6 +3678,11 @@ namespace meq
 			/// granularity. Always true when no fill is live, so the assembly
 			/// tests it unconditionally.
 			bool elementInPlasma( int element ) const;
+
+			/// True where setPlasmaExclusion() keeps the source off @a element
+			/// (its attribute is named there): a statement about the device,
+			/// independent of any fill. False when nothing is excluded.
+			bool elementExcluded( int element ) const;
 
 			/// One quadrature point as elementMaterials() classified it: where
 			/// it is, its `ip.weight * |J|`, the TOTAL flux it was judged at
@@ -3861,6 +3993,25 @@ namespace meq
 
 			/// setCutPlasmaEdge()'s settings.
 			CutPlasmaEdge const &cutPlasmaEdge() const;
+
+			/**
+			 * THE ELEMENTS BOTH OF A BOX'S LABELS CUT AT @a state (a whole
+			 * state(), its potential block read), at the labels the source
+			 * holds: what the cut rule refuses to integrate
+			 * (EDGE-NEWTON-PLAN.md section 1.9). Empty off a box, or with the
+			 * cut rule off. The bordered solve asks at every residual it
+			 * evaluates and stops, or under the diagnostic
+			 * CutPlasmaEdge::doublyCutStops = false rejects the trial, where
+			 * this is not empty. Threaded host loop; the cut rule is refused
+			 * under a Device. TODO(CE-6): K1.
+			 */
+			std::vector< int > doublyCutElements( mfem::Vector const &state ) const;
+
+			/// The last bordered solve's residual evaluations that met a doubly
+			/// cut element, and every element met, ascending: the measurement of
+			/// a transient one under CutPlasmaEdge::doublyCutStops = false.
+			int doublyCutEvaluations() const;
+			std::vector< int > const &doublyCutSeen() const;
 
 			/// The X-point element's split the cut rule reads
 			/// (EDGE-NEWTON-PLAN.md section 1.6), as the bordered loop last
@@ -4917,6 +5068,26 @@ namespace meq
 			/// OMP_NUM_THREADS=1 answers true, because that is a run-time
 			/// configuration and not a capability.
 			static bool assemblyModeAvailable( AssemblyMode choice );
+
+			/**
+			 * THE RESIDUAL WITHOUT ITS ROUND-OFF: MFEM's DarcyHybridization
+			 * residual and element-local recovery evaluated with error-free
+			 * products (TwoProduct by FMA) and compensated sums (Dot2), in
+			 * working precision, so that a real_t state is held to its own
+			 * ulps whatever the conditioning (MEASUREMENTS.md M-481; the
+			 * request is ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md).
+			 * Off by default: it costs, and where both settings converge it
+			 * moves the answer only at round-off level. Its cost is to be
+			 * measured once it lands.
+			 *
+			 * Available only when MFEM's SetCompensatedResidual() is in the
+			 * install (compensatedResidualAvailable()); asked for without it,
+			 * setCompensatedResidual( true ) throws std::logic_error and the
+			 * driver refuses [solver] CompensatedResidual with that said.
+			 */
+			static bool compensatedResidualAvailable();
+			void setCompensatedResidual( bool on );
+			bool compensatedResidual() const;
 
 			/// Which direct solver factorises the hybridized trace system.
 			///
@@ -6612,6 +6783,85 @@ namespace meq
 			AxialCutoffCheck checkAxialCutoff( int samples = 513 ) const;
 
 			/**
+			 * **THE THROAT'S SOURCE AGAINST THE FIELD'S OWN SCALE**
+			 * (EDGE-NEWTON-PLAN.md section 1.9, the user's third assumption):
+			 * the box's edges end on the throat's plane with no corner term,
+			 * and the source's truncation there is not differentiated, which
+			 * holds where Ampere's law at the throat is curl B ~ 0,
+			 * |j_phi| << B/( mu0 a ). Reported on every box run and warned
+			 * above a threshold that is a parameter.
+			 */
+			struct ThroatSourceCheck
+			{
+				/// A box support whose ends lie in the mesh as faces: the plane
+				/// |z| = z_edge, or under NormalisedSource::
+				/// setAxialBoundByElement() the faces between the elements the
+				/// plasma mask holds and those it excludes.
+				bool applies = false;
+				/// The source's z_edge.
+				double axialEdge = 0.0;
+				/// The mesh faces on |z| = z_edge, and the points read on them.
+				int faces = 0;
+				int points = 0;
+				/// The largest mu0 a |j_phi|/B over those points, read on the
+				/// box's side of each face: a = |B|/|grad B|, B the poloidal
+				/// field |grad psi|/R (the whole field where g = 0, as on a
+				/// mirror), mu0 j_phi = F/R the plasma term alone (scaledF()).
+				/// Infinite where |grad B| is zero under a current.
+				double ratio = 0.0;
+				/// Where, and the three numbers there.
+				double radius = 0.0;
+				double z = 0.0;
+				double field = 0.0;
+				double lengthScale = 0.0;
+				double current = 0.0;
+				/// The angle, degrees, between B and the end faces' normal: the
+				/// largest and the mean over the points read.
+				double maxAngle = 0.0;
+				double meanAngle = 0.0;
+				/// The same over the points the plasma crosses, 0 < Psi <= 1:
+				/// where the end's fit to the field matters.
+				double maxAnglePlasma = 0.0;
+				double meanAnglePlasma = 0.0;
+				int plasmaPoints = 0;
+				/// The largest mu0 |j_phi| = |F_p|/R on the end faces, and where.
+				double maxCurrent = 0.0;
+				double maxCurrentR = 0.0;
+				double maxCurrentZ = 0.0;
+				/// Per face: its midpoint and the largest angle on it, degrees.
+				struct FaceAngle
+				{
+					double radius = 0.0;
+					double z = 0.0;
+					double angle = 0.0;
+				};
+				std::vector< FaceAngle > faceAngles;
+				/// The threshold it was judged against, and whether it is over.
+				double warningRatio = 0.0;
+				bool warned = false;
+				/// The default threshold, a tenth: the user's chosen modelling
+				/// tolerance, not a numerical one and not derived, to be
+				/// tightened once real mirror runs show what a throat carries
+				/// (TODO, FIRST). `[source] ThroatWarningRatio` sets it.
+				static constexpr double defaultWarningRatio = 0.1;
+			};
+
+			/**
+			 * Evaluate the above at the current iterate, after solve(), on
+			 * the throat's faces at a Gauss rule of degree 2k + 2 each.
+			 * @param warningRatio the threshold, positive.
+			 * @throws std::invalid_argument for a threshold that is not positive.
+			 */
+			ThroatSourceCheck checkThroatSource(
+				double warningRatio = ThroatSourceCheck::defaultWarningRatio ) const;
+
+			/// The same on fields of this solver's spaces that the caller
+			/// holds, @a potential psi_h (the remainder under the conductor
+			/// split) and @a flux q_h: what a test pins against a closed form.
+			ThroatSourceCheck checkThroatSource( mfem::GridFunction const &potential, mfem::GridFunction const &flux,
+			                                     double warningRatio ) const;
+
+			/**
 			 * **THE FRACTION OF THE SOURCE THE ANSWER WOULD PUT OUTSIDE `Gamma`**
 			 * -- MR-0's diagnostic, the mirror's analogue of
 			 * checkAxisSource(): one-sided, a positive detection is the finding.
@@ -7378,8 +7628,12 @@ namespace meq
 			 * f is taken only under the gate and after a step, one or two
 			 * residual evaluations a solve. A solve that STARTS under the gate
 			 * takes no step, so a restart at its own answer reproduces it
-			 * exactly (M-305); a Newton phase handed such an iterate by a
-			 * bordered Picard phase has not started there, and takes its steps.
+			 * exactly (M-305) -- except a bordered solve from a whole iterate
+			 * (setInitialState()), which tries its first step and keeps it only
+			 * if it halves the merit, so a front end's warm resolve whose input
+			 * moved under the gate takes the step it calls for (M-480). A Newton
+			 * phase handed such an iterate by a bordered Picard phase has not
+			 * started there, and takes its steps.
 			 *
 			 * **WHY BOTH.** The floors the gate stood in for as a stop are not
 			 * one number: over the single suite they run from 0.07 to 4.2 eps
@@ -8264,6 +8518,8 @@ namespace meq
 			mfem::Vector initialStateValue;
 			std::vector<double> initialStateCoefficients;
 			bool initialStateGiven = false;
+			/// setInitialStateExact(), consumed with the state.
+			bool initialStateExact = false;
 
 			/// setLimiterConstraint().
 			LimiterConstraint limiterConstraintChoice = LimiterConstraint::ExactPoint;
@@ -8461,6 +8717,9 @@ namespace meq
 
 			/// setCutPlasmaEdge(); borrowed by the source integrator.
 			CutPlasmaEdge cutPlasmaEdgeChoice;
+			/// doublyCutEvaluations() and doublyCutSeen().
+			int doublyCutEvaluationCount = 0;
+			std::vector< int > doublyCutSeenValue;
 
 			/// setLinearisationPolicy(); borrowed, null for setGlobalisation()'s.
 			LinearisationPolicy *linearisationPolicyValue = nullptr;
@@ -8584,6 +8843,8 @@ namespace meq
 			/// Whether this solve() was handed setInitialState()'s iterate: its
 			/// preparations after the first must apply it too. See solve().
 			bool stateGivenThisSolve = false;
+			/// setInitialStateExact() for this solve.
+			bool stateExactThisSolve = false;
 
 			/// Extra quadrature order for meq::SourceIntegrator; see
 			/// setSourceQuadratureOrder().
@@ -9025,6 +9286,8 @@ namespace meq
 			LocalFactorMode localFactorChoice = LocalFactorMode::Serial;
 			TraceAssemblyMode traceAssemblyChoice = TraceAssemblyMode::Batched;
 			bool localRefinementValue = true;
+			/// setCompensatedResidual().
+			bool compensatedResidualValue = false;
 
 			bool deviceIntegrandInUse = false;
 

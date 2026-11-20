@@ -58,6 +58,7 @@ set(MEQ_UNIT_TESTS
 	SourceTests
 	SourceFactoryTests
 	SourceViewTests
+	ThroatPolygonTests
 	WarmStartTests
 	ZernikeTests)
 
@@ -264,6 +265,12 @@ set(MEQ_CONVERGENCE_TESTS
 	# the serial element loop. Its plain run is the cpu reference and asserts
 	# nothing; the debug and cuda arms below are the test.
 	CutRouteParity
+	# EDGE-NEWTON-PLAN.md CE-8: the mirror's box on the cut rule at j = 0 --
+	# both labels' edge terms and border edge parts against central
+	# differences with an edge-off control per label, Newton per component,
+	# psi_h's order, the doubly cut element named and refined, and the
+	# throat's alignment and source ratio.
+	MirrorBoxCutRule
 	SimplexCutRule
 	# The compressed border rows and the threaded plasma loops, one case each
 	# sharing a fixture. The first compresses the eleven border rows that walked the whole

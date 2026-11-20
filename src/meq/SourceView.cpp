@@ -4,6 +4,7 @@
 #include "Profiles.hpp"
 
 #include <cmath>
+#include <limits>
 
 namespace meq
 {
@@ -142,7 +143,11 @@ namespace meq
 		view.supportAxis = static_cast<SourceReal>( mhd->supportAxis() );
 		view.supportBoundary = static_cast<SourceReal>( mhd->supportBoundary() );
 		view.supportShape = static_cast<int>( mhd->plasmaSupportShape() );
-		view.axialEdge = static_cast<SourceReal>( mhd->plasmaSupportAxialEdge() );
+		// A box whose ends are the mesh's carries no pointwise axial bound:
+		// the element mask the kernels read is it.
+		view.axialEdge = static_cast<SourceReal>( mhd->axialBoundByElement()
+		                                             ? std::numeric_limits<double>::infinity()
+		                                             : mhd->plasmaSupportAxialEdge() );
 
 		return viewOfProfile( mhd->pPrime(), view.pPrime, knots )
 		       && viewOfProfile( mhd->ggPrime(), view.ggPrime, knots );

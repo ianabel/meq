@@ -36,6 +36,7 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "meq/CutRule.hpp"
@@ -347,6 +348,46 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theGaussCountIntegratesTheVolumeDegreeExactly, Re
 					            "m = " << m << ", q = " << q << ", x^" << a << " y^" << b );
 				}
 		}
+}
+
+/// THE GAUSS COUNT HAS NO CAP: Duffy's polar rule beside a mirror's box
+/// derives more than 160 points per direction at k = 4, which the rule once
+/// refused. Here 164, from volume degree 80 through order-4 maps: the rule
+/// builds, and the two sides of a curved cut still tile the triangle exactly
+/// for monomials up to that degree. (The interface order is held at 4: at
+/// the ceiling, 16, this cut misses the tolerance already at 48 points, so
+/// that map, not the count, would be what was read.)
+BOOST_AUTO_TEST_CASE_TEMPLATE( theGaussCountHasNoCap, Real, Scalars )
+{
+	int const m = 4;
+	int const q = 80;
+	int const points = meq::cutGaussPoints( q, m );
+	BOOST_TEST_REQUIRE( points > 160 );
+	double const eps = epsilonOf< Real >();
+	auto f = []( double x, double y )
+	{ return 0.05 - ( x - 0.3 )*( x - 0.3 ) - 0.5*( y - 0.4 )*( y - 0.4 ) + 0.8*x*y*( x - 0.2 ); };
+	CutRuleOptions< Real > options = CutRuleOptions< Real >::defaults();
+	options.interfaceOrder = m;
+	options.gaussPoints = points;
+	options.interfaceTolerance = std::numeric_limits< Real >::infinity();
+	CutRule< Real > const rule( 3, options );
+	CutQuadrature< Real > out;
+	std::vector< Real > const c = coefficientsOf< Real >( rule, f );
+	BOOST_TEST_REQUIRE( ( rule.build( c.data(), out ) == CutClass::Cut ) );
+	int const leaves = out.counts.uncutLeaves + out.counts.cutLeaves + out.counts.capped;
+	std::vector< std::pair< int, int > > const monomials = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 7, 6 }, { 40, 40 },
+	                                                          { 80, 0 }, { 0, 80 } };
+	for ( auto const &[ a, b ] : monomials )
+	{
+		double const whole = monomialOnTriangle( a, b );
+		double const sum = integrate( out.inside, a, b ) + integrate( out.outside, a, b );
+		// A point's round-off in x or y reaches x^a y^b multiplied by the
+		// degree, a + b: the tolerance carries that amplification.
+		double const amplification = std::max( 1, a + b );
+		BOOST_TEST( std::abs( sum - whole )
+		            < 100.0*eps*std::sqrt( static_cast< double >( leaves ) )*amplification*whole,
+		            points << " points, x^" << a << " y^" << b << ": " << sum << " against " << whole );
+	}
 }
 
 /// The Bernstein form is what the certificate reads, so it is checked first:

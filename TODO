@@ -18,21 +18,51 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   Run.cpp), so CE-8 is the easier route to a j = 0 equilibrium the driver
   runs, and geq's own profiles do not vanish at the labels (gf1.py, THE
   TAPER).
-  WHAT CE-8 IS (section 1.9, under the user's three assumptions): both
-  labels' edge terms, psi_inner's and psi_bnd's border edge parts, an
-  element both labels cut rejected for refinement, the throat's plane
-  mesh-aligned and checked, the throat's source ratio reported and its
-  warning a parameter, and the cut rule allowed beside a box support.
-  ITS DEPENDENCY ON CE-5 IS ONLY THE DRIVER RUNNING THE CUT RULE BESIDE A
-  BOX, which needs no sweeps deleted (the box has none) and none of the
-  diverted machine's branch control. Order: the library pieces on CE-8's
-  manufactured two-label fixture (Jacobian against a central difference at
-  j = 0 with an edge-off control per label, Newton quadratic, psi_h at
-  min( k+1, j+1.5 )); the doubly cut element and the throat; then the
-  driver beside a box; then geq's GF1 untapered and the shape cases with
-  non-zero edge values against geq at its tip (freegs4e on
-  fix/hagenow-on-boundary, its von Hagenow boundary consistent), through
-  each code's front end, at the floor M-342's tapered race reaches.
+  BUILT AND MEASURED (section 1.9, M-472 to M-476, M-490 to M-495): both
+  labels' edge terms and border edge parts, the doubly cut element named and,
+  under [adaptivity], refined and the cycle solved again, the box's ends
+  fitted to the field and read by element, the mirror family's lines ending
+  on them, the throat's source ratio and the field's angle to the ends
+  reported, the rotating source on the cut rule in either gauge, and the
+  driver running the cut rule beside a box by default ([discretisation]
+  CutRule), refused under --device until CE-6. MirrorBoxCutRule,
+  ThroatPolygonTests, MirrorGeometry and RotatingMirror are the acceptance.
+  - FIX ADAPTIVITY ON THE MIRROR CONFIGURATION (the user's request; M-497).
+    The residual estimator refines the plasma's current peak and does not
+    track the labels' error: at k = 4, psi_inner at the electrode point
+    stays 1e-5 off for seven cycles while eta falls 25-fold; the
+    label-error-to-eta ratio spreads twenty-fold across k = 2 to 4; and
+    adaptive k = 4 takes nine times uniform k = 4 at PlasmaSize 0.05 to reach
+    the labels' 5e-7. So the shipped mirrors are uniform at their cheapest
+    5e-7 resolution (k = 2 at PlasmaSize 0.02; three species k = 2 at 0.035,
+    M-498). The candidate fix
+    is a goal-oriented, dual-weighted residual estimator for the label
+    functionals, psi_inner and psi_bnd at their points. Not built.
+  - THE j = 0 BOX CRAWLS ON THE CUT RULE, AND THE CURVATURE IS ONE ELEMENT
+    WHOSE OWN psi_h CROSSES THE LABEL FOUR TIMES (M-496, M-499, M-530; ce6's
+    M-512): in the fixed-label box (n = 16, psi_b 0.05) element 423 holds
+    all of || R || and all the curvature, and the tangent amplifies its
+    dofs 6.1e3 times at the stall against 3.0e2 at the root -- the damped
+    loop stalls where that element's equations nearly fold. The bordered box
+    (n = 12) is the same: element 174, an in-element pit of psi_h below the
+    label. The residual and the rule are right, the root keeps the two-arc
+    element, and undamped Newton reaches it in ten steps from the first
+    iterate. The natural monotonicity test closes neither (M-530, declined).
+    Closing it is the user's decision: another acceptance test, or a support
+    an element's interior modes cannot fold (the edge read from the trace or
+    psi*, a change of discretisation).
+  - THE CUT RULE'S GEOMETRY IN SINGLE: R5 locates the interface to 64 eps,
+    7.6e-06, and MirrorBoxCutRule's border pieces read 5e-05 to 6e-04 in
+    single against 1e-10 in double; promoting CutRule's geometry to double
+    in a single build is the candidate, and it touches CE-6's device
+    kernels.
+  - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
+    0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
+    fine, once we have some actual runs we can tighten it"); the shipped
+    mirror reads 0.076, geq's shape cases 0.052 to 0.082 (M-490).
+  - THEN geq's GF1 untapered and the shape cases with non-zero edge values
+    against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
+    each code's front end, at the floor M-342's tapered race reaches.
 
 ================================================================================
 SECOND: the diverted machine at j = 0 does not converge under refinement
@@ -248,6 +278,171 @@ Raised 2026-11-18.
     builds/single's and builds/double's configurations); its debug and
     cuda arms of CutRouteTests and CutRouteParity are the first thing to run
     on one.
+
+================================================================================
+SINGLE PRECISION AT DOUBLE'S STANDARD
+Raised 2026-11-18, the user's rule: every test runs in single exactly as it
+does in double, same cases, same bounds. Since 2026-11-19 no final quantity
+needs better than 5e-7, so that a run can stay wholly in single (half the GPU
+memory, a run inside one GPU): a fix is compensated working-precision
+arithmetic at the amplifier, and promotion to double only where nothing else
+works.
+Branch single-parity. The census of every format-dependent site is the
+helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
+================================================================================
+
+  ROUTE (a), DECIDED 2026-11-19 (M-478 to M-484). On the limited tokamak
+  single's psi_ax is 1.7e-4 from double's, and the cause is the ROUND-OFF OF
+  EVALUATING the residual, not the state's rounding and not the axis row:
+  double's residual on a state rounded to float every iteration holds psi_ax
+  within two float ulps (M-481). q_h recovered from a real_t trace has a
+  floor of 0.43 eps x L/h (M-479). Under the filament split the mirrors
+  already meet 5e-7 in the total field; the tokamaks do not (M-482).
+  - ARM B (M-485): the flux block's stored blocks rounded to float in double
+    move psi_ax 2.8e-7, single 1.7e-4, so the evaluation round-off
+    dominates and compensation alone meets 5e-7; no double-word blocks.
+  - Asked of MFEM: ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md,
+    DarcyHybridization's residual and element-local recovery with
+    error-free products and compensated sums, host and batched, switchable,
+    off by default. When SetCompensatedResidual() is in both installs:
+    measure its cost, run the request's acceptance on MEQ's side (the
+    limited tokamak within 5e-7 of double), and take the driver reds below
+    off the list as they close.
+  - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
+    once the switch lands (a pure-single pathway): SourceIntegrator's F and
+    psi at the quadrature point (the Source hierarchy is double); the
+    plasma current's per-element partials (assemblePlasmaCurrent(), the
+    ResidentIterate loops); the q-driven contractions (doubleDotKernel);
+    M-385's interpolant quadratures; the estimator's sums; MFEM's local
+    refinement residual and reconstruction load; and the device F in double
+    CE-6 is making for decision E.
+  - MEQ's side: [solver] CompensatedResidual, refused until then. MEQ's own
+    source sums compensated the same way (TwoProduct and Neumaier in
+    SourceIntegrator, scratch) moved the limited tokamak's gap from 1.71e-4
+    to 1.42e-4, inside the 7e-5 its answer moves with its start (M-484), so
+    they are not compensated: the amplified block is MFEM's.
+  - A WARM RESOLVE (DECIDED, DONE, M-480, M-484): a restart whose inputs'
+    fingerprint matches the file's takes no step and reproduces the state
+    to the bit; any other whole-iterate restart takes its first step and
+    keeps it.
+  OPEN, NOT A DECISION: A WARM RESOLVE'S FIRST STEP CRAWLS IN DOUBLE (M-480).
+  The axis row is empty at iteration 0 of every bordered solve on the
+  located path, so a warm resolve's first step moves the field with psi_ax
+  held and the line search cuts it to 1/256; it then converges
+  quadratically. Re-establishing the row for every setInitialState() start
+  couples the X-point fixtures' start from their pinned pre-solve too and
+  sends LinearisedSolve's X-point tangent elsewhere, so it is done only for
+  a start under the round-off gate (single's warm resolves). What tells an
+  answer's neighbour from another problem's answer in double is not built.
+  THE EXTRACTION'S FLOOR IS THE SOLVES' GAP AMPLIFIED (M-483).
+  ExtractionContinuity's control: two solves 1e-9 apart in A with no node
+  crossing differ in psi_h by 0.36 to 0.48 eps and move the family 2 to 26
+  times that (1.5e-6 at worst); the crossing reads 8.2e-6. And 1e-9 of A is
+  under single's resolution of the source. Restate the case at a step
+  single resolves once route (a) is decided; FluxSurfaceConvergence's 20 eps
+  sites are to be checked the same way.
+
+  THE REDS (both suites at the branch head, M-477 in):
+  Double's reds are CLAUDE.md's list (XPointBorder, CutBorderJacobian,
+  PlasmaEdgeConvergence, AnisotropicMirror). Single adds, with what it
+  misses by:
+  - DriverAcceptance: aWarmAdaptiveCycleConvergesOnTheNewtonRung (cycle 1
+    16 steps against 9; psi_ax 3.8e-3 from double's, bound 2.5e-4, M-478);
+    theProfileScaleCrossesEachAdaptiveCycle (scale-gauge-adaptive-doubled
+    exits 2); theRetryRungClosesAStalledFirstAttempt (machine-d-tcv-shaped
+    exits 2).
+  - SafetyFactorSolver theLoopRecoversTheFieldItsTargetWasBuiltFrom, g^2
+    5.9e-7 against 5e-7 (its cuda arm 1.3e-7 meets it); QDrivenCurvedBoundary 1.1e-5
+    against 2.4e-6; QDrivenConsistency's limited box exits 2 (M-414).
+  - MirrorGeometry: the solved family's k = 2 and k = 3 rates (ten vacuum,
+    three asymmetric), where B and dR/dV meet q_h's floor (M-477).
+  - ExtractionContinuity theFamilyIsContinuousWhereANodeCrossesAFace, 8.2e-6
+    against max( 1e-11, 20 eps ).
+  - CutBorderJacobian's split case (red in both) and
+    thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder's k = 3
+    skip (M-471); PlasmaEdgeConvergence and AnisotropicMirror as in double.
+  XPointBorder is green in single only because its bootstrap tail order is
+  skipped there.
+
+  APPROVED SINGLE FLOORS, each to become double's bound:
+  - DriverAcceptance theDriverSolvesForTheToroidalField, max( 1e-7, 50 eps ).
+  - QDrivenScalePin theThreePinsReturnOneEquilibrium, max( 1e-6, 50 eps ).
+  - QDrivenCurvedBoundary, max( 1e-7, 20 eps ).
+  - ExtractionContinuity, max( 1e-11, 20 eps ): the bound itself asks 1e-11,
+    hyper-resolved; restate at what the claim needs, both builds.
+  - FluxSurfaceConvergence's 20 eps sites.
+
+  CASES THAT RUN IN DOUBLE ONLY (sizeof( real_t ) != sizeof( double ),
+  early return): CutBorderJacobian's theBorderColumnsAndRowsAreTheBordered
+  ResidualsDerivatives, newtonIsQuadraticInEachComponentWithTheBordersEdge
+  Parts, theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit's tail
+  orders, theXPointColumnsAreTheDerivativesInTheDividingLine,
+  thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives,
+  theDeliveredIntegralsEdgePartIsItsDerivative, theDivertedMachineAtJZero
+  SolvesOnTheCutRule, theDivertedMachineAtJZeroConvergesUnderRefinement,
+  theDivertedMachineSolvesColdOnTheCutRuleOnceRefined,
+  theBorderedStepMovesTheFieldAlongTheXPointsColumns,
+  theAnchoredPatchIsThePlasmasByItsGeometry; CutSourceJacobian's
+  theAssembledJacobianIsTheDerivativeOfTheAssembledResidual;
+  PlasmaEdgeConvergence's newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne and
+  theConductorSplitSolvesOnTheCutRule; SimplexCutRule's
+  theDiscConvergesAtTheInterfaceElementsOrder; and per k,
+  thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder (M-471).
+  The three cold-start diverted cases are red in both builds for CE-5's
+  reason and must run, red for the same reason, in single.
+
+  SINGLE-ONLY SKIPS AND NOT-POSED RETURNS:
+  - DriverAcceptance theProfileScaleCrossesEachAdaptiveCycle (not posed).
+  - RotatingMirror theStoppingTargetIsNotLooseAgainstThePlasmasOwnFlux
+    (whole case), theOuterLoopOnTheCurveIsLinear's landing, and its twelve
+    "under this build's floor" gates (M-272).
+  - Tangent-against-solves: LinearisedSolve theBorderedTangentIsADifference
+    OfTwoConvergedSolves and bordersAgainstSolves, TangentConvergence
+    theTangentIsADifferenceOfTwoConvergedSolves, QDrivenFreeEdge
+    tangentAgainstSolves, SafetyFactorSolver theTangentJacobianIsThe
+    DifferencedOne; shape against differences: QDrivenFreeEdge
+    shapeAgainstDifferences, SafetyFactorSolver theShapeDerivativeIsThe
+    DifferencedExtraction; QDrivenFreeEdge roundTrip's 1e-7 (printed only).
+  - Newton orders: bestNewtonOrder's newtonOrderNotice (13 cases),
+    AnisotropicConvergence's cold order, XPointBorder's bootstrap order,
+    PrescribedAxisPoint's tail, VaryingCentrifugalConvergence
+    aPerturbedJacobianCostsNewtonItsOrderAndNotItsAnswer.
+  - Rates: rateIsMeasurable / rateOfOrderIsMeasurable (k >= 2 in single,
+    42 sites over 18 files), discretisationPoints, checkCeilings'
+    roundOffFloor, FieldConvergence's own; ContinuousFieldConvergence's two
+    cases and CriticalPointConvergence theXPointConvergesAtTheFluxesOwnOrder
+    skip silently. The rule: trim each ladder to errors that 5e-7 needs, in
+    both builds, and assert the rate there.
+  - Gates (aboveTheFormatsFloor, clearOfContaminant, stationaryPosition
+    IsMeasurable, driftIsMeasurable, iterationCountIsComparable,
+    estimatorDescentIsMeasurable): AnisotropicMirror, FluxGridConvergence,
+    WarmStartConvergence, FluxSurfaceConvergence, OutputConvergence,
+    SurfaceAverageConvergence, NewtonConvergence, LimiterCurve,
+    PedestalConvergence, EstimatorConvergence, DriverAcceptance's eta
+    descent, RotatingMirror, SolverContract, InnerSolveStall.
+  - ConvergenceHarness checkSelfOrderAgainst tolerates one dropout in
+    single (M-222); MirrorMachine.hpp and AnisotropicMirror pass
+    setNewtonControl( 1e-12, 64 eps, 30 ) in single only.
+
+  PER-FORMAT FLOORS (tests/convergence/RoundOffFloor.hpp; call sites):
+  scalarAgreementFloor 93, exactAgreementFloor 50, roundOffFloor 23,
+  convergedResidualFloor 9, differencedAgreementFloor 8, oneExactStep
+  ReachedTheFloor 6, rootedPositionFloor 6, rootResidualFloor 5,
+  averagedMetricFloor 4, tracedPositionFloor 3, quadraticOrderThreshold 3,
+  achievedToleranceFloor 2, affineStepDrop 2, stationaryPositionFloor 2,
+  borderedConstraintFloor 1, residualEstimatorFloor 1; the harness's
+  jacobianDifferenceStep and jacobianDifferenceTolerance; meq::
+  newtonTolerance() in 16 test bounds; and the raw eps bounds in
+  PrescribedAxisPoint, PlasmaConnectivity, PlasmaEdgeConvergence,
+  TangentConvergence, RotatingMirror, AnisotropicMirror, LinearisedSolve,
+  XPointBorder's jitterBound, CutSourceJacobian's step and depth. Each
+  becomes one bound both builds meet, or is closed at its amplifier. The
+  header goes when nothing uses it.
+
+  ORDER: the driver's exits and crawls (on the decision above), then the
+  q-driven family, the extraction and flux-surface floors, the cut rule's
+  polar guard, then the skips and floors above. manta/* is another
+  agent's.
 
 ================================================================================
 Read p'(psi) and FF'(psi) from NetCDF, including MaNTA output
@@ -694,13 +889,13 @@ Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-4
     (whose axis row also misses the conductors' root and gradients) and the
     device routes. A refusing fallback and an outer trust radius were
     measured against it first and are withdrawn until the axis is unique.
-  * SafetyFactorSolver's round trip, 1.0e-6 against 1e-7, and
+  * SafetyFactorSolver's round trip, 5.9e-7 against 5e-7 (its cuda arm
+    meets it at 1.3e-7), and
   * QDrivenCurvedBoundary, which converges with no refusal but recovers g^2
-    to 1.5e-5 against 2.4e-6.
-  The last two are the evaluation's own floor: the single map's q is 1.5e-6
-  from double's at the closed form, the curved loop closes at a misfit of
-  2.6e-6 against an exact target, and the recovered g^2 cannot be nearer
-  than that through the conditioning.
+    to 1.1e-5 against 2.4e-6.
+  The tracer's round-off stop (M-477) took them from 1.0e-6 and 1.5e-5; the
+  host loop now stops at a misfit of 8.4e-6. What is left is not separated
+  from q_h's floor (M-479).
 
   The tracer's bracket: ContourTracer::fitByAngle fails to bracket a level
   where the contour bulges past the chord between two traced points.
@@ -973,7 +1168,8 @@ Raised 2026-08-25.
 
   REFUSED UNDER A DEVICE (M-470, DEVICE-PLAN.md section 10). Every kind of
   Delta: a position Delta's flux-mass weight is a host coefficient, and a
-  flux law is FullNL, whose element-local Newton is MFEM's host element loop.
+  flux law is FullNL, whose residual and gradient run in MFEM's host element
+  loop.
   The port waits on two upstream seams (mfem-hdg-dev's
   HDG-FLUX-LAW-DEVICE-FROM-MEQ.md) and on Delta as device data, which waits
   on the library having Delta models of its own (AN-6f). Under --device
@@ -1747,7 +1943,7 @@ Raised 2026-11-07.
 
 ================================================================================
 Left open by the single-precision round (MEASUREMENTS.md M-301 to M-312)
-Raised 2026-10-22. Each item is measured; the adaptive crawl in item 3 and
+Raised 2026-10-22. Each item is measured; the adaptive run in item 3 and
 TCV shaped's branch in item 5 each take a suite case red, in single.
 ================================================================================
 
@@ -1808,17 +2004,12 @@ TCV shaped's branch in item 5 each take a suite case red, in single.
        floor too.  A gate that follows the problem's own scale would reach
        these, and the scale measured over the suite spreads 0.02 to 13 eps,
        which is why the gate is a fixed ten eps today.
-     - AND IT COSTS AN ADAPTIVE FREE-BOUNDARY RUN ITS ANSWER IN SINGLE (M-312).
-       limited-tokamak with [adaptivity]: cycle 0 converges in 9 steps, and
-       cycle 1's bordered Newton, warm from cycle 0 on 1737 elements, stalls
-       at about 1.8e-06, fifteen eps, so the stall limit hands it to the
-       retry rung, which crawls 238 steps (314 with the I_p scale carried)
-       to psi_ax 9.4707e-02 (9.4809e-02) against double's 9.4831e-02, with
-       psi_ax - max psi_h at 2.4e-07.  Double takes 8 steps.  So
-       theProfileScaleCrossesEachAdaptiveCycle is not posed in single, and
-       DriverAcceptance's aWarmAdaptiveCycleConvergesOnTheNewtonRung is red
-       there until a warm cycle converges on the Newton rung in no more steps
-       than the cold one, to within 2.5e-04 of double's psi_ax.
+     - AN ADAPTIVE FREE-BOUNDARY RUN IN SINGLE (M-478). limited-tokamak
+       with [adaptivity]: cycles take 9, 16 and 7 Newton steps against
+       double's 10, 7 and 7, on the Newton rung, and end at psi_ax
+       9.447249e-02 against 9.483095e-02. The cold run alone is 1.7e-4 from
+       double's, the flux block's residual noise amplified; the adaptive
+       cases wait on SINGLE PRECISION AT DOUBLE'S STANDARD's decision.
 
   4. THE FOLD'S kappa IS A FIXED MULTIPLE, AND ITS WINDOW MOVES WITH THE
      MESH.  setBorderFolding() derives the window (M-311a): low edge
