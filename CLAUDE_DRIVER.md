@@ -490,7 +490,7 @@ equilibrium is reported is not a performance key.
 beside `PolynomialDegree` and `Tau` and not beside the performance keys. The
 exact cut rule at the plasma edge (`EDGE-NEWTON-PLAN.md`) and the fixed rule
 with the pointwise gate are two discretisations of one equilibrium, converging
-to it together: on the shipped mirror they are 6.4e-08 of `ψ_inner` and
+to it together: on the mirror at `k = 2`, PlasmaSize 0.1 they are 6.4e-08 of `ψ_inner` and
 5.3e-07 of `ψ_bnd` apart (→ **[M-491](MEASUREMENTS.md#m-491)**), inside
 what halving `PlasmaSize` moves each, 1.1e-07 and 4.2e-05,
 which `RotatingMirror`'s `theShippedMirrorOnEitherRuleIsOneEquilibrium`

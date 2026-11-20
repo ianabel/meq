@@ -1256,7 +1256,7 @@ namespace
 	std::string mirrorVariant( int order, int levels, std::string const &prefix,
 	                           std::string const &output )
 	{
-		std::string text = meq::test::shippedConfig( "examples/mirror-rotating.toml" );
+		std::string text = meq::test::shippedConfig( "tests/data/mirror-rotating.toml" );
 		auto replace = [ &text ]( std::string const &from, std::string const &to )
 		{
 			std::size_t const at = text.find( from );

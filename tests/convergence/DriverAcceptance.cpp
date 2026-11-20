@@ -5994,11 +5994,11 @@ BOOST_AUTO_TEST_CASE( theFileSaysWhatEachElementIsMadeOf )
 	{
 		int status = -1;
 		std::string const log = captureStdout(
-			std::string( wrapper() ) + " " + sourcePath( "examples/mirror-rotating.toml" ) + formats,
+			std::string( wrapper() ) + " " + sourcePath( "tests/data/mirror-rotating.toml" ) + formats,
 			&status );
 		BOOST_TEST_REQUIRE( status == 0,
 		                    "the wrapper exited " << status << " on "
-		                    "examples/mirror-rotating.toml. Its stdout was:\n" << log );
+		                    "tests/data/mirror-rotating.toml. Its stdout was:\n" << log );
 
 		double const unaligned = std::nan( "" );
 		ElementTables const tables = checkElementTables(
@@ -6043,7 +6043,7 @@ BOOST_AUTO_TEST_CASE( everyAdaptiveFrameSaysWhatEachElementIsMadeOf )
 	std::string const stem = "driver-acceptance-mirror-adaptive";
 	std::string const config = stem + ".toml";
 	{
-		std::string text = shippedConfig( "examples/mirror-rotating.toml" );
+		std::string text = shippedConfig( "tests/data/mirror-rotating.toml" );
 		std::string const prefix = "Prefix = \"mirror-rotating\"";
 		std::size_t const at = text.find( prefix );
 		BOOST_TEST_REQUIRE( at != std::string::npos );

@@ -106,8 +106,8 @@ comparison on the current Picard map (M-303). A key
 that silently changes which equilibrium is reported is not a performance key.
 **`[discretisation] CutRule` is a discretisation choice, not a solver knob**:
 the exact cut rule at the plasma edge and the fixed rule are two
-discretisations of one equilibrium, 6.4e-08 of `ψ_inner` apart on the shipped
-mirror, where halving `PlasmaSize` moves it 1.1e-07
+discretisations of one equilibrium, 6.4e-08 of `ψ_inner` apart on the
+mirror at `k = 2`, PlasmaSize 0.1, where halving `PlasmaSize` moves it 1.1e-07
 (→ **[M-491](MEASUREMENTS.md#m-491)**). True by default beside a box
 support, refused elsewhere until CE-5, and refused under `--device` until
 CE-6, where a mirror runs with `CutRule = false` (`CLAUDE_DRIVER.md`, *The two

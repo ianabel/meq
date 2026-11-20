@@ -22592,6 +22592,31 @@ ten cycles 76 s, `k = 3` ten 209 s, `k = 4` ten 530 s, against uniform
 runs ran at a load near 30, so their times, 268 to 713 s, are not
 comparable.) The examples are unchanged pending the decision.
 
+### M-498
+
+**THE SHIPPED THREE-SPECIES MIRROR REACHES 1e-07 IN ITS LABELS AT k = 3,
+PlasmaSize 0.025; AT 0.05, k = 3 AND k = 4 READ 9.8e-08 AND 1.1e-07, AT THE
+REFERENCE'S OWN RESOLUTION.** Worktree `ce8`, double,
+`examples/mirror-three-species.toml` through `meq-run`, uniform, varied in
+PolynomialDegree and PlasmaSize only, the labels relative to `k = 4` at
+PlasmaSize 0.025 (`ψ_inner` 5.591541691553e-03, `ψ_bnd` 6.584059871995e-02),
+with the wall time at four threads on a machine loaded near 18 (so the times
+read high against M-494's):
+
+| `k` | PlasmaSize | elements | `ψ_inner` | `ψ_bnd` | wall |
+|---|---|---|---|---|---|
+| 2 | 0.1 (the suite's) | 1163 | +1.2e-05 | −9.4e-05 | 13.5 s |
+| 2 | 0.05 | 3295 | −8.2e-07 | −2.6e-07 | 19.2 s |
+| 3 | 0.05 | 3295 | +9.8e-08 | −1.2e-08 | 37.3 s |
+| 4 | 0.05 | 3295 | −1.1e-07 | +5.8e-09 | 80.2 s |
+| 2 | 0.025 | 10638 | +2.5e-07 | −1.9e-08 | 48.0 s |
+| 3 | 0.025 (shipped) | 10638 | +1.6e-08 | +1.6e-08 | 103.0 s |
+| 4 | 0.025 (reference) | 10638 | | | 193.7 s |
+
+`k = 3` and `k = 4` at 0.025 agree to 1.6e-08, the reference's resolution;
+at 0.05 `ψ_inner` sits at 1e-07 on both degrees, inside that, so the
+shipped example takes 0.025, the cheapest setting with a margin.
+
 ### M-520
 
 **THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND

@@ -252,7 +252,9 @@ fixed-radius statement of the same plasma, as the test suite's mirror cases are.
 
 ``examples/mirror-three-species.toml`` is the worked example: electrons,
 deuterons and carbon at Mach 6 on the mirror of :ref:`rotation-mirror`, with
-densities that fall to a millionth of their peak at the labels.
+densities that fall to a millionth of their peak at the labels. At ``k = 3``
+and ``PlasmaSize`` 0.025 its labels are within 2e-8 of a refined reference
+(``MEASUREMENTS.md`` M-498).
 
 .. code-block:: sh
 
@@ -517,7 +519,16 @@ file:
 It is ``geq``'s machine and ``geq``'s problem — two coil packs carried as twenty
 point filaments, electrons and deuterons in rigid rotation — which the test
 suite also poses through the library and compares with the binary's answer
-degree of freedom for degree of freedom.
+degree of freedom for degree of freedom, at its own coarser resolution.
+
+**The file's resolution is the 1e-7 one.** At ``k = 4`` and ``PlasmaSize``
+0.05 both labels are within 4e-8 of a refined reference, in about a minute
+on four threads; at ``k = 2`` and 0.1, where the test suite runs it, they are
+2e-5 and 6e-4 off, a resolution not yet in the asymptotic range
+(``MEASUREMENTS.md`` M-494). ``[adaptivity]`` gets there only at ``k = 4``
+and nine times slower: its estimator refines the current peak at the
+midplane, while ``ψ_inner`` is read at the electrode, which it reaches only
+after seven cycles (M-497).
 
 Nothing in the rotating source changes for a mirror. What changes is how the
 free-boundary problem is posed, since every free-boundary default — a magnetic

@@ -22,7 +22,7 @@ import netCDF4
 import numpy
 import pytest
 
-from harness import EXAMPLES, compare, fresh, run_binary, run_module
+from harness import EXAMPLES, FIXTURES, compare, fresh, run_binary, run_module
 
 CASE = "rotating-normalised"
 SLOT = "species.D.Density"
@@ -211,7 +211,7 @@ def newton_steps(report):
     return int(found.group(1))
 
 
-MIRROR = EXAMPLES / "mirror-rotating.toml"
+MIRROR = FIXTURES / "mirror-rotating.toml"
 
 
 @pytest.fixture(scope="module")
@@ -255,7 +255,7 @@ def test_a_mirror_in_psi_is_the_mirror(mirror_from_file):
     span = axis - boundary
 
     def in_psi(name):
-        x, f, d = read_table(EXAMPLES / name)
+        x, f, d = read_table(FIXTURES / name)
         knots = sorted(zip((boundary + span*a for a in x), f, (c/span for c in d)))
         return [k[0] for k in knots], [k[1] for k in knots], [k[2] for k in knots]
 
@@ -289,7 +289,7 @@ def test_a_table_in_psi_refuses_a_midplane_gauge():
     done = subprocess.run(
         [sys.executable, "-c",
          "import meq\n"
-         f"meq.Equilibrium({str(EXAMPLES / 'mirror-three-species.toml')!r}, mesh_ready=True,"
+         f"meq.Equilibrium({str(FIXTURES / 'mirror-three-species.toml')!r}, mesh_ready=True,"
          f" profiles={{'Omega': {flat}}})\n"],
         cwd=where, capture_output=True, text=True)
     assert done.returncode != 0
@@ -314,7 +314,7 @@ def hermite(x, f, d, at):
 def in_r(crossing, name, scale=1.0):
     """A profile file's knots in Psi re-expressed in R through `crossing`, its
     own knots mapped and its slopes divided by dR/dPsi there, `scale` times."""
-    x, f, d = read_table(EXAMPLES / name)
+    x, f, d = read_table(FIXTURES / name)
     knots = []
     for a, b, c in zip(x, f, d):
         if 0.0 <= a <= 1.0:

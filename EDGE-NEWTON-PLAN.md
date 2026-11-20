@@ -508,13 +508,13 @@ rule unchanged:
    what re-meshing moves them, and one refinement down the two ends agree to
    1.3e-07 in `ψ_bnd` (→ **[M-490](MEASUREMENTS.md#m-490)**,
    **[M-475](MEASUREMENTS.md#m-475)**). **The straight run beyond the
-   plasma's reach meets the field at up to 20° on the shipped mirror, and
+   plasma's reach meets the field at up to 20° on the mirror at PlasmaSize 0.1, and
    nothing reads it**: no source lies there; the solve reads the ends only
    as element membership; the residual estimator reads `F` as zero on the
    elements beyond them; the throat's ratio reads `F`, zero there, and its
    angle over all end faces is a report beside the angle where the plasma
    crosses; and the mirror family's lines end on the followed part (on the
-   shipped mirror at `R` 0.07 to 0.18, against `PlasmaRMax` 0.75), the
+   mirror at `R` 0.07 to 0.18, against `PlasmaRMax` 0.75), the
    polygons themselves (`MirrorGeometryOptions::lowerEnd`, `upperEnd`), so
    its volumes carry each end's `π ∫ R² dz` from the axis to the line.
 3. **The source at the throat is negligible.** The plasma current there is
@@ -549,7 +549,7 @@ answer, its profiles vanishing at both labels
 (→ **[M-476](MEASUREMENTS.md#m-476)**). The driver runs it:
 `[discretisation] CutRule`, true by default beside a box, refused elsewhere
 until CE-5 and under `--device` until CE-6, where a mirror runs with
-`CutRule = false`; the shipped mirror on either rule is one equilibrium,
+`CutRule = false`; the mirror at `k = 2`, PlasmaSize 0.1 on either rule is one equilibrium,
 the rules 6.4e-08 apart in `ψ_inner` where halving PlasmaSize moves it
 1.1e-07 (→ **[M-491](MEASUREMENTS.md#m-491)**). Under `[adaptivity]` the loop
 refines a doubly cut element and solves the cycle again from its own

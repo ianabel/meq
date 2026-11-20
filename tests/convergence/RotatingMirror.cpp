@@ -2089,9 +2089,11 @@ BOOST_AUTO_TEST_SUITE_END()
  *
  * examples/mirror-rotating.toml is what a user runs, and what rots about an
  * example is the FILE -- a key renamed, a table's path, a default moved -- so
- * this runs that file through meq-run, exactly as a user would, with only its
- * output redirected (MachineFixedBoundary's text substitution), and holds the
- * answer against the library solving geq's problem.
+ * this runs that file, at the suite's resolution (tests/data/mirror-rotating.toml,
+ * held to the shipped one but for PolynomialDegree and PlasmaSize by
+ * ConfigTests), through meq-run, exactly as a user would, with only its output
+ * redirected (MachineFixedBoundary's text substitution), and holds the answer
+ * against the library solving geq's problem.
  *
  * THE LIBRARY SIDE IS BUILT FROM THE REFERENCE, NOT FROM THE TOML: the
  * species, tables, R_ref, labels, edge, filaments, Gamma and N are
@@ -2106,7 +2108,7 @@ BOOST_AUTO_TEST_SUITE_END()
  */
 namespace
 {
-	std::string const mirrorExample = meq::test::sourcePath( "examples/mirror-rotating.toml" );
+	std::string const mirrorExample = meq::test::sourcePath( "tests/data/mirror-rotating.toml" );
 	/// The example GENERATES its mesh, and a generated [mesh] File is the run's
 	/// product, so meq-run writes it relative to the working directory -- the
 	/// build tree -- where the library side reads it back.
@@ -2142,7 +2144,7 @@ namespace
 	                             std::vector<std::pair<std::string, std::string>> const &lines = {},
 	                             std::string const &tables = "" )
 	{
-		std::string text = meq::test::shippedConfig( "examples/mirror-rotating.toml" );
+		std::string text = meq::test::shippedConfig( "tests/data/mirror-rotating.toml" );
 		BOOST_TEST_REQUIRE( !text.empty(), mirrorExample << " is missing or empty" );
 
 		auto replaceLine = [ &text ]( std::string const &key, std::string const &line )
@@ -2737,7 +2739,8 @@ BOOST_AUTO_TEST_CASE( aMirrorWhoseFirstAttemptFailsIsNotRetried )
  * THE TRUE MIDPLANE IN THE .nc, AND THAT IT POSES THE PLASMA AGAIN.
  * [M-282](MEASUREMENTS.md#m-282).
  *
- * examples/mirror-three-species.toml through meq-run three ways, on one
+ * examples/mirror-three-species.toml, at the suite's resolution
+ * (tests/data/mirror-three-species.toml), through meq-run three ways, on one
  * generated mesh:
  *
  *   1. AS SHIPPED, in the midplane gauge: the .nc's midplane_n_* -- the
@@ -2759,7 +2762,7 @@ BOOST_AUTO_TEST_CASE( aMirrorWhoseFirstAttemptFailsIsNotRetried )
  */
 namespace
 {
-	char const *const threeSpeciesExample = "examples/mirror-three-species.toml";
+	char const *const threeSpeciesExample = "tests/data/mirror-three-species.toml";
 
 	/// The values of one variable out of an `ncdump -v` dump.
 	std::vector<double> dumpedValues( std::string const &text, std::string const &name )

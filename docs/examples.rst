@@ -91,7 +91,9 @@ is found from any working directory:
        support cut off at the throat, ``geq``'s twenty coil filaments
        subtracted, and the mesh aligned to the cutoff by ``[mesh.generate]``.
        Its profile tables are ``geq``'s reference, named in place under
-       ``tools/geq-benchmark/reference/rotating/`` in the source tree. Run it with
+       ``tools/geq-benchmark/reference/rotating/`` in the source tree. At
+       ``k = 4`` and ``PlasmaSize`` 0.05 its labels are good to 4e-8, in
+       about a minute (``MEASUREMENTS.md`` M-494, M-497). Run it with
        ``meq-run``;
        :ref:`rotation-mirror`.
    * - ``fixed-h-circular.toml``, ``fixed-a-testtokamak.toml``,

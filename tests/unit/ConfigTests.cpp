@@ -4329,6 +4329,52 @@ namespace
 
 BOOST_AUTO_TEST_SUITE( mirror_keys )
 
+/// THE SUITE'S MIRRORS ARE THE SHIPPED ONES AT THE SUITE'S RESOLUTION.
+/// tests/data/mirror-*.toml are what every test that runs a mirror reads, at
+/// k = 2 and PlasmaSize 0.1; the shipped examples reach 1e-7 in their labels
+/// at a higher degree and a finer PlasmaSize (M-494, M-497). Comments aside,
+/// with each data path written from its own directory, the two differ in
+/// PolynomialDegree and PlasmaSize and in nothing else.
+BOOST_AUTO_TEST_CASE( the_fixture_mirrors_are_the_shipped_ones_but_for_resolution )
+{
+	auto lines = []( std::string const & relative, bool fixture )
+	{
+		std::ifstream file( meq::test::sourcePath( relative ) );
+		BOOST_TEST_REQUIRE( static_cast< bool >( file ), relative );
+		std::vector< std::string > out;
+		std::string line;
+		while ( std::getline( file, line ) )
+		{
+			if ( line.empty() || line[ 0 ] == '#' || line.rfind( "PolynomialDegree = ", 0 ) == 0
+			     || line.rfind( "PlasmaSize = ", 0 ) == 0 )
+				continue;
+			if ( fixture )
+			{
+				for ( std::string const from : { std::string( "\"../../tools/" ), std::string( "\"../../examples/" ) } )
+				{
+					std::size_t const at = line.find( from );
+					if ( at != std::string::npos )
+						line.replace( at, from.size(), from == "\"../../tools/" ? "\"../tools/" : "\"" );
+				}
+			}
+			out.push_back( line );
+		}
+		return out;
+	};
+	for ( char const * name : { "mirror-rotating.toml", "mirror-three-species.toml" } )
+	{
+		std::vector< std::string > const shipped = lines( std::string( "examples/" ) + name, false );
+		std::vector< std::string > const fixture = lines( std::string( "tests/data/" ) + name, true );
+		BOOST_TEST( shipped.size() == fixture.size(), name );
+		for ( std::size_t i = 0; i < std::min( shipped.size(), fixture.size() ); ++i )
+			BOOST_TEST( shipped[ i ] == fixture[ i ], name << ": the fixture has drifted from the shipped file" );
+		meq::Configuration const s( meq::test::sourcePath( std::string( "examples/" ) + name ) );
+		meq::Configuration const f( meq::test::sourcePath( std::string( "tests/data/" ) + name ) );
+		BOOST_TEST( f.getDiscretisation().polynomialDegree == 2, name );
+		BOOST_TEST( s.getDiscretisation().polynomialDegree >= f.getDiscretisation().polynomialDegree, name );
+	}
+}
+
 /// THE SHIPPED MIRROR PARSES TO THE PROBLEM IT CLAIMS TO POSE, and the two new
 /// numbers accept an integer node -- the asFloat() trap, which is what a user
 /// writing `AxialEdge = 2` meets first.

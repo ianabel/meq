@@ -63,11 +63,16 @@ PlasmaRMin = 0.0
 PlasmaRMax = 0.75
 PlasmaZMin = -1.5
 PlasmaZMax = 1.5
-PlasmaSize = 0.1
+PlasmaSize = 0.05
 AlignPlasma = true
 
+# THE RESOLUTION IS THE 1e-7 ONE: k = 4 at PlasmaSize 0.05 puts both labels
+# within 4e-8 of a refined reference, in about a minute on four threads;
+# k = 2 at 0.1 is 2e-5 and 6e-4 off (MEASUREMENTS.md M-494, M-497).
+# [adaptivity] does not get there cheaper: its estimator refines the
+# current peak and not the labels (TODO, FIRST).
 [discretisation]
-PolynomialDegree = 2
+PolynomialDegree = 4
 # No Tau: beside SupportShape = "box" the HDG stabilisation defaults to the
 # mirror's, tau = 3/max( R, 0.1 m ) -- TauScaling = "diffusion", Tau = 3.0,
 # TauFloorRadius = 0.1 -- where every other run keeps the constant tau = 1.
