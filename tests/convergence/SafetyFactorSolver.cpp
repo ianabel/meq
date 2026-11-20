@@ -211,14 +211,14 @@ BOOST_AUTO_TEST_CASE( theLoopRecoversTheFieldItsTargetWasBuiltFrom )
 		worst = std::max( worst, std::abs( result.x[ i ] - exact )/exact );
 	}
 	std::printf( "    worst |g^2/g^2_exact - 1| at the knots %.3e\n", worst );
-	BOOST_TEST( worst < 1.0e-7,
+	// 5e-7, the target for a final quantity in both builds (TODO, *Single
+	// precision at double's standard*).
+	BOOST_TEST( worst < 5.0e-7,
 		"the loop did not recover the closed form its target was measured from: "
-		<< worst << " at worst (in single this is red at 1.0e-6, a deliberate red: the map's own q at "
-		"the closed form is 1.5e-6 from double's there, so the g^2 recovered from it cannot be nearer; "
-		"TODO, \"The q-driven solve in single precision\"; MEASUREMENTS.md M-408). The target is exact "
-		"at every knot and the spline "
+		<< worst << " at worst. The target is exact at every knot and the spline "
 		"represents the closed form exactly, so a converged loop that lands away "
-		"from it converged to the wrong fixed point" );
+		"from it converged to the wrong fixed point; in single the map's own q at "
+		"the closed form is the floor (TODO, \"The q-driven solve in single precision\")" );
 	BOOST_TEST( result.iterations <= 10,
 		"the loop took " << result.iterations << " iterations: a crawl that "
 		"converges is a defect report, and the Jacobian is meant to be exact" );

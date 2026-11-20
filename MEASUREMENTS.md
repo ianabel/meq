@@ -22627,6 +22627,415 @@ other; M-494's unloaded `k = 4` at 0.05 took 58 s.
 The rotating mirror's `k = 3` at 0.04 is as cheap, within the batch's
 noise, with `ψ_inner` 2.5e-07 off.
 
+### M-477
+
+**THE CONTOUR TRACER STOPPED AT TEN eps OF THE WHOLE MESH'S FLUX, NOT AT
+THE POINT'S FLOOR: ON A MIRROR'S EXACT FIELD THAT PUT R AND Z 5.6e-6 OFF IN
+SINGLE AND dR/dV 2.0e-5. WITH THE FLOORED TARGET AS A GATE AND A STEP THAT
+FAILS TO HALVE THE RESIDUAL AS THE STOP, THEY READ 4.2e-8 AND 6.0e-7.**
+`MirrorGeometry`, `cec7500` against `3a077c9`, `builds/parity-single` (CUDA
+build, host route), `MKL = 1`. The exact field: geq's packs' coil field
+interpolated at degree 4 on `h = 0.02`, five lines, RMS relative error
+against the traced coil field:
+
+| | `V'` | `L_par` | `R_max` | `R_min` | ratio | `R, Z` | `B` | `dR/dV` | `V` |
+|---|---|---|---|---|---|---|---|---|---|
+| symmetric, `cec7500` | 4.70e-07 | 2.16e-07 | 1.79e-06 | 3.65e-06 | 5.5e-09 | 5.57e-06 | 3.84e-07 | 2.00e-05 | 1.90e-06 |
+| symmetric, the corrector's target x 1e-6 (scratch) | 1.77e-07 | 1.26e-07 | 7.0e-08 | 6.2e-08 | 5.6e-09 | 4.11e-08 | 6.6e-09 | 4.72e-07 | 3.44e-08 |
+| symmetric, `3a077c9` | 1.77e-07 | 1.26e-07 | 7.3e-08 | 4.6e-08 | 6.2e-09 | 4.17e-08 | 6.9e-09 | 5.98e-07 | 3.29e-08 |
+| asymmetric, `cec7500` | 4.14e-07 | 2.44e-07 | 2.65e-06 | 1.25e-05 | 5.5e-09 | 6.65e-06 | 4.63e-07 | 2.41e-05 | 1.55e-06 |
+| asymmetric, `3a077c9` | 1.76e-07 | 1.26e-07 | 7.7e-08 | 3.6e-08 | 5.6e-09 | 3.42e-08 | 5.7e-09 | 3.67e-07 | 5.50e-08 |
+
+**The amplifier.** `ContourTracer::correct()` and `fitByAngle()`'s ray
+Newton stopped at `tolerance x potentialScale()`, the request floored at ten
+eps of the LARGEST flux on the mesh. A mirror's lines sit 10 to 40 times
+under the box's largest flux, so in single the stop was 1e-5 to 5e-5 of the
+line's own flux, where the evaluation is good to eps of the local flux.
+Making the corrector's target a millionth as large (scratch) takes every
+column to the floor; the round-off stop does the same without a scale: under
+the floored target a step that fails to halve the residual is the floor, as
+in `GradShafranovSolver::newtonStoppedAtRoundOff()`. In double the request is
+the gate, so the double path is bit for bit unchanged.
+
+**What it does not reach.** The solved field's family at `k >= 2`: the
+vacuum ladder at `3a077c9` in single reads `L_par` 1.2e-07, `R_max` 2.4e-07
+and `dR/dV` 1.7e-06 at `k = 2`, level 2, and `B` 6.9e-06 against double's
+3.7e-06, so ten of the `k = 2` and `k = 3` rates and three of the asymmetric
+ones fall short of `k + 1 - 0.3`. `B` and `dR/dV` are read from `q_h`
+(`solver->flux()`), whose floor in single M-479 measures on the box; on the
+mirror it is not separated here. The exact-field cases, the `k = 1` rates and the
+`V'` gap (5.8e-07 at level 2) hold in both builds at 1e-6.
+
+### M-478
+
+**THE LIMITED TOKAMAK'S `psi_ax` IN SINGLE IS 1.7e-4 FROM DOUBLE'S, AND THE
+AMPLIFIER IS THE FLUX BLOCK OF THE FIELD RESIDUAL: NOISE OF SINGLE'S SIZE
+INJECTED THERE MOVES DOUBLE'S ANSWER BY UP TO 1.2e-4, AND THE SAME NOISE IN
+THE POTENTIAL OR TRACE BLOCK BY 1e-6 TO 3e-6.** `cec7500` (with M-477's tracer
+change in some of the runs, which the solve does not read), `builds/parity-{single,double}`, `examples/limited-tokamak.toml`
+with absolute input paths, `MKL = 1`, `OMP = 4`; the injection and the
+per-block print were scratch hooks in the bordered loop's `fieldResidual()`,
+not committed.
+
+**The gap, cold, no adaptivity.** Double: 10 steps, `psi_ax` 9.484404e-02,
+`psi_bnd` 2.782293e-02, profile scale 1.001241. Single: 9 steps, 9.482778e-02
+(1.7e-4), 2.781072e-02 (4.4e-4), 1.000755 (4.9e-4), its last step
+3.44e-06 to 8.88e-08 against double's 3.45e-06 to 2.05e-10. Single's final
+blocks: field 8.7e-08, axis row 1.4e-08, boundary row 4.0e-09, current row
+2.2e-09. Single started at double's answer instead lands at 9.483445e-02 and
+9.483614e-02 (two routes): its answer moves by 7e-5 with its start.
+
+**The continuous problem is not the amplifier.** Double with `PlasmaCurrent`
+raised by 1e-6 moves `psi_ax` by 1.4e-6, `psi_bnd` by 5e-6 and the scale by
+5e-6; one coil's current raised by 1e-6 moves them 1.2e-6, 3.2e-6, 3e-6.
+Double's own answer rounded to float has a field residual of 1.8e-08 (the
+ulp's worth) and one step back to the root.
+
+**Residual noise in double**, uniform, of norm 1e-7 over the block named and
+fresh at every evaluation, the absolute target raised to 4e-7 so that a noisy
+solve can stop:
+
+| noise in | `psi_ax` | steps |
+|---|---|---|
+| none | 9.484404e-02 | 9 |
+| every entry, three seeds | 9.482977e-02, 9.484880e-02, 9.484929e-02 | 10, 10, 204 |
+| flux `q`, two seeds | 9.484073e-02, 9.485620e-02 | 15, 11 |
+| `q_R` only / `q_Z` only | 9.485103e-02 / 9.484023e-02 | 15 / 11 |
+| `q_R` of elements 0-399, 400-799, 800-1199, 1200-1600 | 9.484487e-02, 9.483745e-02, 9.483274e-02, 9.483734e-02 | 207, 10, 7, 18 |
+| potential `psi`, two seeds | 9.484419e-02, 9.484409e-02 | 7, 8 |
+| trace, two seeds | 9.484407e-02, 9.484378e-02 | 9, 9 |
+
+So the sensitivity is to the flux equation's residual, `( R q, v ) - ( psi,
+div v ) + < psihat, v.n >`, anywhere on the mesh, and not to one region. The
+injected noise is uniform, which single's is not (its rounding scales with
+each entry's terms); what this measures is which block an error of single's
+size is amplified from, and by how much, not single's own noise.
+
+**Not the restart.** A restart across formats does not start at the file's
+iterate: the two builds orient 8 of the 1601 elements differently (their local
+`psi` coefficients reorder; element 1345 and a cluster at 547 to 561), so the
+mesh text differs and `psi_bnd` restarts at zero. Every cross-format
+comparison above is by the answers' values, not by restart residuals.
+
+**The adaptive run** (`[adaptivity]`, three Doerfler cycles): double 10, 7, 7
+steps to 9.483095e-02; single 9, 16, 7 to 9.447249e-02 (3.8e-3), every cycle
+on the Newton rung and exit 0. M-312's retry-rung crawl does not occur at
+this commit; `aWarmAdaptiveCycleConvergesOnTheNewtonRung` is red on cycle 1's
+16 steps against 9 and on `psi_ax`.
+
+**What it points at**: the flux block's residual evaluated beyond `real_t`,
+inside the element-local recovery and its residual (MFEM's
+`DarcyHybridization`), on the host and the batched device routes: a
+mixed-precision residual with refinement, not a spot fix (`TODO`, *Single
+precision at double's standard*).
+
+### M-479
+
+**q_h RECOVERED IN SINGLE IS THE TRACE'S ROUNDING DIFFERENTIATED: WITH THE
+TRACE AT 0.43 eps AND AN EXACT LOCAL RECOVERY, q_h's NOISE IS 16 TIMES THAT,
+8.5e-7 OF ITS LARGEST VALUE, AND NO real_t TRACE SOLVE GOES UNDER IT.** `RecoveryPrecision`, `n16k2`, at
+`a5ddce6`, `builds/parity-single` (host, local refinement on, `OMP = 2`,
+`MKL = 1`); M-371's noise measure: 21 states 1e-5 apart in the box's source
+mix, sigma the second differences' root mean square over sqrt( 6 ), of the
+field's largest value, root mean square / worst.
+
+| | `psi_h` | `q_h` | of the trace's rms |
+|---|---|---|---|
+| the trace | 5.18e-08 / 1.53e-07 (0.43 / 1.28 eps) | | |
+| (a) as shipped, refined recovery | 6.59e-08 / 1.85e-07 | 1.07e-06 / 4.90e-06 | 1x, 21x |
+| (b) local system solved in double from the float data | 5.52e-08 / 1.70e-07 | 8.45e-07 / 4.67e-06 | 1x, 16x |
+| (b), the trace's noise only | 5.41e-08 / 1.60e-07 | 8.45e-07 / 4.67e-06 | 1x, 16x |
+| (b), the load's noise only | 1.03e-08 / 2.51e-08 | 2.00e-09 / 6.21e-09 | 0x, 0x |
+| (d) one refinement pass, residual in double | 5.52e-08 / 1.70e-07 | 8.45e-07 / 4.67e-06 | 1x, 16x |
+| (c) one refinement pass, residual in real_t | 1.02e-07 / 2.97e-07 | 1.44e-06 / 5.66e-06 | 2x, 28x |
+
+So, separated:
+
+- **The trace solve is at its rounding.** 0.43 eps rms on the linear path
+  (PARDISO), which is a stored `real_t` trace's own half-ulp: a better
+  stopping test, refinement or a compensated residual cannot make a `real_t`
+  trace quieter. On a Newton path a solve can stop above it (the coordinator's
+  session case reads 4.9e-7 between a warm and a cold solve); there a better
+  stop buys at most the factor down to this row.
+- **The recovery adds 1.3x.** As shipped `q_h` is 21x the trace against 16x
+  for an exact local solve; the refined recovery is within that of exact.
+- **The 16x is differentiation.** `q_h` is a gradient of what the trace
+  fixes, and the trace's noise alone reproduces all of it, the load's none.
+  It grows as `n`: 13x, 16x, 34x at `n = 12, 16, 32`, `k = 2`, and 24x at
+  `n = 16`, `k = 3` (M-379's row (d)). It is conditioning, not a cancellation
+  in how `q_h` is formed.
+
+Hence the floor of `q_h` RECOVERED FROM A real_t TRACE is about
+`0.43 eps x L/h`, 6e-7 to 1.7e-6 on these meshes, whatever the trace solve.
+Two routes go under it, and neither is a spot fix (`TODO`, *Single precision
+at double's standard*): feed the recovery a trace carried as a float-float
+pair `( hi, lo )`; or refine the whole state ( q, psi, psihat ) against a
+residual evaluated without round-off, so that `q_h` is an unknown held to its
+own ulps rather than a derivative of the trace's -- M-481 measures that a
+float state against an exact residual holds `psi_ax` within two ulps. Both
+reach MFEM's `DarcyHybridization` and its batched device routes.
+
+### M-480
+
+**A WARM RESOLVE AFTER A SMALL TABLE STEP TOOK NO STEP IN SINGLE, AND ITS
+FIRST STEP CRAWLED IN BOTH BUILDS: THE ROUND-OFF STOP ACCEPTED ANY START
+UNDER ITS TEN-eps GATE, AND ON A WHOLE-ITERATE RESTART THE LOCATED AXIS'S
+ROW WAS EMPTY AT ITERATION 0.** `fixed-d-tcv` (16406 elements, `k = 2`,
+`psi_ax` on the located axis), solved cold, then `p'` scaled by `1 + h` and
+restarted from the cold `.nc` (`[initialguess]`, the exact restart);
+`psi_ax` read from the `.nc` at full precision, `MKL = 1`, `OMP = 4`,
+`builds/parity-{single,double}`.
+
+| h | single, `cec7500` | single, fixed | double, both | double, first step coupled (scratch) |
+|---|---|---|---|---|
+| 1e-6 | 0 steps, `d` 0 | 0 steps, `d` 0 | 2 steps (first at 1/256), `d/h` 3.5472e-3 | 1 step, 3.5472e-3 |
+| 1e-5 | 0 steps, `d` 0 | 0 steps, `d` 0 | 2 steps (first at 1/256), 3.5472e-3 | 1 step, 3.5472e-3 |
+| 1e-4 | 0 steps, `d` 0 | 1 step, 3.5502e-3 | 3 steps (first at 1/256), 3.5472e-3 | 2 steps, 3.5472e-3 |
+| 2e-4 | 0 steps, `d` 0 | 1 step, 3.5486e-3 | 3 steps (first at 1/256), 3.5472e-3 | 2 steps, 3.5472e-3 |
+
+`d` is the move of `psi_ax` = 1.7557e-02; `d/h` 3.55e-3 is 2e-4 of `psi_ax`
+per unit `h`, so h = 1e-4 moves it 2e-5 of itself.
+
+**Two defects.**
+
+1. *The gate.* `convergedAtRoundOff()` accepted an iterate under
+   `newtonTolerance()`'s ten eps with no step if it was the FIRST (M-305's
+   restart rule). In single that gate is 1.2e-6 absolute, and the warm
+   start's residual at h = 1e-4 is 3.8e-8. The residual cannot say whether
+   the inputs moved -- fixed-d-tcv's start at h = 1e-4 reads 3.87 f (f, the
+   ulp measure, 9.69e-9; the floor 0.61 f), and at h = 1e-5 7.0e-9 against a
+   floor of 5.9e-9 -- and a rule that judged the first step by the merit put
+   sub-floor changes back while one that took it from every start under the
+   gate took steps of noise where the floor is not f's (`ConductorSubtraction`'s
+   zero remainder: f 7e-17 against a start of 6e-10). So the INPUTS say it:
+   M-484.
+2. *The first warm step.* The cold reference's evaluation leaves
+   `constraintLocated` false, so iteration 0's axis row is empty and the step
+   moves the field with `psi_ax` held (the decoupled first step the comment
+   beside `target` records): on the warm start the full step put the axis
+   constraint at 5.6e-6 against a residual of 3.7e-8 (`dS` 1.4e-17, the peak
+   moving 5.6e-6), and the line search cut it to 1/256. In single that crawl
+   failed to halve the merit and was put back. A start under the gate is now
+   re-established on the iterate before its first step. Doing it for every
+   `setInitialState()` start (scratch, the last column) gives double's warm
+   resolves one or two full steps, but it also coupled the X-point fixtures'
+   start from their pinned pre-solve, another problem's answer, and
+   `LinearisedSolve`'s `theXPointBorderIsInTheTangent` then failed to converge
+   under `debug` in single and landed 2e3 away on the host -- the branch
+   question the comment records. So double's warm first step still crawls at
+   1/256 before converging quadratically: open (`TODO`). (Making the first
+   step's normalisation column the assembled one that every later step uses
+   was tried first and changed nothing.)
+
+**The first step kept** (scratch, before M-484's rule): taken from every
+warm start whatever it does to the merit, it carries the change to the
+floor's noise at every h, and moves a restart at its own answer by 1.7e-8 of
+`psi_ax` in one step:
+
+| h | 0 | 1e-7 | 1e-6 | 1e-5 | 1e-4 |
+|---|---|---|---|---|---|
+| single, first step kept: `d` | 3.0e-10 | 6.5e-10 | 3.88e-09 | 3.58e-08 | 3.55e-07 |
+| double: `d` | 0 | 3.5e-10 | 3.55e-09 | 3.55e-08 | 3.55e-07 |
+
+**Asserted** in M-484.
+
+### M-481
+
+**THE LIMITED TOKAMAK'S SINGLE GAP IS THE RESIDUAL'S EVALUATION ROUND-OFF,
+NOT ITS STATE'S, AND NOT THE AXIS ROW: A FIXED PERTURBATION OF THE FLUX
+BLOCK MOVES psi_ax THE SAME UNDER EVERY AXIS CONSTRAINT, AND DOUBLE'S
+RESIDUAL ON A STATE ROUNDED TO FLOAT EVERY ITERATION HOLDS psi_ax WITHIN TWO
+OF ITS FLOAT ULPS.** `builds/parity-double` at the branch head, scratch
+hooks in the bordered loop (not committed), `examples/limited-tokamak.toml`
+with absolute inputs, `MKL = 1`, `OMP = 4`. M-478's noise was re-drawn at
+every residual evaluation; here one fixed vector of norm 1e-8 is added to
+the flux block's 32020 entries at every evaluation, so the solve converges to
+the root of `F + n` and the move is the bordered Jacobian's response:
+
+| axis constraint | `psi_ax`, unperturbed | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|---|
+| located (the default) | 9.4844038004e-02 | +5.1e-07 | -4.6e-07 | -1.38e-06 |
+| a prescribed point at the located axis | 9.4843968469e-02 | +5.0e-07 | -4.6e-07 | -1.38e-06 |
+| the nodal maximum | 9.4753453213e-02 | +4.8e-07 | -4.8e-07 | -1.44e-06 |
+
+So the response is the same under all three, 5e-6 to 1.5e-5 of `psi_ax` per
+1e-8 of residual, with the profile scale moving three times as far: it is
+not the located axis reading `q_h`. (M-478's re-drawn noise read 40 times
+less under the nodal maximum; with the perturbation fixed that difference is
+gone, so it was the noisy iteration's path.) A random flux-block residual
+enters through its divergence as a current perturbation, roughly `L/h` times
+a smooth one, and the current's own sensitivity (M-478: 1.4 per unit) does
+the rest. The case without `PlasmaCurrent` lands on another equilibrium for
+one seed and crawls 203 steps for another, so the scale border's share is
+not separated here.
+
+**The state is not the limit.** Double's residual, evaluated on a state
+whose every entry and label is rounded to float at the head of each Newton
+iteration, keeps `psi_ax` between 9.484402835e-02 and 9.484405071e-02 over
+iterations 387 to 400 (it never meets a stop made for unrounded states),
+against double's 9.484403800e-02: within two float ulps of `psi_ax`, 1.6e-7.
+Real single sits 1.7e-4 away. So the amplified error is the ROUND-OFF OF
+EVALUATING the residual, not the rounding of the iterate: a residual
+evaluated without its round-off -- error-free products (TwoProduct by FMA)
+and compensated sums (Dot2) in the element-local residual, or the classic
+iterative refinement with an accurate residual -- would put a float state
+within its own ulps, whatever the conditioning. The element-local residual
+is MFEM's (`DarcyHybridization`, the NPC operator, host and batched).
+
+### M-482
+
+**UNDER THE FILAMENT SPLIT A MIRROR'S TOTAL FIELD IS AT 1e-7 IN SINGLE
+ALREADY; A TOKAMAK'S IS NOT.** `9de754c` plus the warm-resolve change
+(M-480, which a cold run does not read), `builds/parity-{single,double}`,
+each shipped example through `meq-run` with its inputs made absolute,
+`MKL = 1`, `OMP = 2`. Single against double on the `.nc`'s 129 x 129 grid:
+`B` is the solved remainder's `q_h` plus `psi_c`'s closed form, relative to
+the largest `|B|`; `psi` relative to the largest `|psi|`; `|psi_p|/|psi|` the
+largest remainder coefficient over the largest total flux.
+
+| case | `|psi_p|/|psi|` | `B`, outside the coils: max / rms | `psi`, max | `psi_ax` | `B` in the coil packs, max |
+|---|---|---|---|---|---|
+| `mirror-rotating` | 6e-4 | 1.2e-07 / 3.7e-09 | 1.5e-07 | 1.8e-08 | 4.8e-05 (138 points) |
+| `mirror-three-species` | 2e-4 | 5.1e-08 / 3.5e-09 | 1.5e-07 | 1.5e-08 | 4.8e-05 (138 points) |
+| `limited-tokamak-filament` | 0.41 | 8.8e-06 / 8.2e-07 | 2.5e-05 | 1.2e-05 | 1.9e-05 (56 points) |
+
+On `mirror-rotating` the median grid point reads 1.1e-09 and the 99th
+percentile 5.1e-08; every one of the 76 points over 1e-7 is a coil-pack node
+next to a point filament, inside the conductor, not in the vacuum or the
+plasma. So where the conductors' flux dominates, the trace carries only the
+small remainder and its rounding, M-479's floor, is a rounding of a field a
+thousand times smaller than `B`: the mirrors meet 1e-7 in the total field
+with one `real_t` of trace. Where the plasma's flux dominates, the limited
+tokamak with the same split misses by 80x in `B` and carries M-478's
+`psi_ax` gap. That sets the scope of the two-float trace in front of the
+user (`TODO`, *Single precision at double's standard*): the tokamaks, not
+the mirrors.
+
+### M-483
+
+**ExtractionContinuity's SINGLE RED READS TWO SOLVES' psi_h GAP AMPLIFIED BY
+THE EXTRACTION, NOT A JUMP AND NOT THE RECOVERY.** `ExtractionContinuity`'s
+`theNoiseBetweenNeighbouringStates` (disabled, an instrument), at `8ae52f4`,
+`builds/parity-single`, host, `MKL = 1`, `OMP = 2`: the box at `n = 12`,
+`k = 2`, two solves 1e-9 apart in the source mix A where no node changes
+element, the case's own metric over every surface and quantity:
+
+| A | `psi_h` apart, of its largest | the family moves |
+|---|---|---|
+| 0.300 | 0 | 0 |
+| 0.305 | 4.32e-08 | 8.42e-08 |
+| 0.310 | 5.76e-08 | 1.52e-06 |
+| 0.315 | 0 | 0 |
+
+At 0.300 and 0.315 the two sources round to the same float and the solves
+are identical: 1e-9 of A is under single's resolution of the source, so in
+single the case's bisection to an interval of 1e-9 compares two roundings,
+not two states. Where they differ, `psi_h` is 0.36 to 0.48 eps apart, the
+trace's own noise (M-479), and the family 2 to 26 times that. The crossing
+the case asserts on (A in [ 0.3025509205, 0.3025509214 ]) reads 8.18e-06, five
+times the worst control. So the floor is the solves' gap amplified by the
+extraction, as on the session tests; the recovery is refined and is not in
+it. What closes it is the decision's route (a), a state held to its ulps,
+or a statement of continuity at a step single resolves (`TODO`).
+
+### M-484
+
+**THE INPUTS DECIDE A RESTART: A MATCHING FINGERPRINT IS EXACT, ANYTHING ELSE
+TAKES ITS FIRST STEP, AND IN SINGLE A TABLE STEP OF 1e-5 NOW REGISTERS.
+MEQ's OWN SOURCE SUMS, COMPENSATED, DO NOT MOVE THE LIMITED TOKAMAK'S GAP.**
+`365c04f`, `builds/parity-{single,double}`.
+
+**The rule.** The `.nc` carries `input_fingerprint`: two FNV-1a digests over
+the configuration's values ([output] and [initialguess] left out, a `*File`
+key by its file's bytes, floats by `%a`), every table handed in through
+`RunOptions::profiles`, the held crossing, and the precision. A restart whose
+fingerprint matches calls `setInitialStateExact()`: a start under the
+round-off gate takes no step. Any other whole-iterate start -- a changed
+input, a file without a fingerprint, a `setInitialState()` from code -- takes
+its first step and keeps it: on the bordered path the full step whatever the
+line search says, on the plain path past the round-off stop. In double the
+gate is the request, so a start under it has met the request and none of
+this runs. The label-reading loop's passes (`LabelReading::PostProcessed`)
+continue under the old rule: taken as changed restarts, every pass in single
+took a step of noise and the correction never settled at 1e-12 of the span
+(`AnisotropicConvergence`'s `labelsReadFromPsiStarGivePsiStarItsOrder`,
+passes 8, 3, 5, 2 and then no settling in 12).
+
+**Asserted, both builds** (`OutputConversion`):
+`theNetCDFRestartsAtTheAnswer`, the fingerprint matched, 0 steps and the
+restarted files byte for byte the answer's; `aWarmResolveMovesTheAnswerLinearlyInATableStep`,
+`fixed-h-circular`, `p'` scaled by `1 + 1e-5` and `1 + 2e-5`: single moves
+`psi_ax` 1.747736e-07 and 3.373522e-07 (ratio 1.930), against which the case
+asks a step, a move over 1e-6 of `psi_ax` and a ratio within 10% of 2; the
+10% is single's own distance from double's answer here, 1.4e-7 of `psi_ax`,
+which a changed restart's first step from the floor moves it by (both moves
+sit about 1.1e-8 over double's slope). `MirrorSupport`'s re-solve declares
+its own answer exact and still takes 0 steps; a seed left unconsumed starts
+it above the gate, where an exact restart is solved as any other.
+
+**MEQ's own residual sums.** `SourceIntegrator`'s uncut-element load with
+TwoProduct (one `fma`) and Neumaier per entry, and `psi_h` at the quadrature
+point by Dot2, all in `real_t` (scratch, host): the limited tokamak in single
+lands at `psi_ax` 9.4830542989e-02 against 9.4827779834e-02 without, double's
+9.4844038004e-02 -- the gap 1.42e-4 against 1.71e-4, inside the 7e-5 single's
+answer moves with its start (M-478). The amplified block is the flux block,
+MFEM's (M-481), so MEQ's sums are left as they are and the switch waits on
+MFEM's residual (`TODO`).
+
+### M-485
+
+**ARM B: THE FLUX BLOCK'S STORED BLOCKS ROUNDED TO FLOAT MOVE THE LIMITED
+TOKAMAK'S psi_ax 2.8e-7 IN DOUBLE, AGAINST SINGLE'S 1.7e-4, SO THE
+EVALUATION ROUND-OFF DOMINATES; BUT `B` AND `C` ROUNDED ALONE MOVE IT 3e-6
+EACH, AND IT IS THEIR CANCELLATION THAT LEAVES 2.8e-7.** MFEM's reply to the
+compensated-residual request asked this. `8372233` plus a scratch wrapper
+(not committed) that rounds the wrapped integrator's every element or face
+matrix to float as it is assembled; `builds/parity-double`,
+`examples/limited-tokamak.toml` with `[solver] AssemblyMode`,
+`LocalFactorMode` and `TraceAssemblyMode` all "serial", so every block goes
+through its integrator; `MKL = 1`, `OMP = 4`.
+
+| rounded to float | `psi_ax` | relative to plain double |
+|---|---|---|
+| nothing | 9.484403800416e-02 | |
+| `A`, the flux mass | 9.484403435110e-02 | -3.9e-8 |
+| `B`, `( psi, div v )` | 9.484374747129e-02 | -3.1e-6 |
+| `B`'s two DG normal-trace face terms | 9.484403800416e-02 | 0: not called by the hybridized assembly |
+| `C`, `NormalTraceJumpIntegrator`'s `< psihat, v.n >` | 9.484435883244e-02 | +3.4e-6 |
+| all four | 9.484406464526e-02 | +2.8e-7 |
+| single (M-478) | 9.482778e-02 | -1.7e-4 |
+
+Every run takes 10 Newton steps to a profile scale of 1.001241. So the
+blocks' own rounding, which compensation cannot touch, is 600 times smaller
+than what single carries: what MFEM is asked for, a compensated residual,
+is the fix, and with the target at 5e-7 no double-word blocks are needed. The
+split says the flux equation's consistency between `( psi, div v )` and
+`< psihat, v.n >` is the sensitive part: either rounded alone moves the
+answer 3e-6, both rounded from one assembly 2.8e-7. The potential block's
+face terms are the non-linear form's, evaluated at the state, so they are
+evaluation round-off and are not in this measurement.
+
+### M-486
+
+**THE RECONSTRUCTION HALF OF MFEM's LOCAL REFINEMENT, MEASURED: psi* IN
+SINGLE FALLS 9.4 TO 12.8 TIMES IN ITS RMS NOISE AND 17.5 TO 23.4 TIMES AT ITS
+WORST DOF, TO 1.1 TO 1.2 TIMES THE TRACE's OWN.** Upstream predicted 11 to 16
+and measured 14 to 19 with M-371's measure; MEQ had not measured it.
+`RecoveryPrecision` at `9938055`, `builds/parity-single`, host,
+`MEQ_LOCAL_REFINEMENT` off and on, `MKL = 1`, `OMP = 2`; M-371's sigma, of the
+field's largest value, root mean square / worst dof:
+
+| case | trace | `psi*`, refinement off | `psi*`, on | off/on |
+|---|---|---|---|---|
+| `n12k2` | 4.93e-08 / 1.38e-07 | 5.60e-07 / 3.33e-06 | 5.78e-08 / 1.90e-07 | 9.7 / 17.5 |
+| `n16k2` | 5.18e-08 / 1.53e-07 | 5.52e-07 / 3.71e-06 | 5.88e-08 / 2.08e-07 | 9.4 / 17.8 |
+| `n32k2` | 4.90e-08 / 1.64e-07 | 5.36e-07 / 4.07e-06 | 5.60e-08 / 2.16e-07 | 9.6 / 18.8 |
+| `n16k3` | 4.74e-08 / 1.58e-07 | 7.37e-07 / 6.35e-06 | 5.77e-08 / 2.71e-07 | 12.8 / 23.4 |
+
+So the refined reconstruction reaches the trace's own noise, which is what
+was asked; the factor read depends on whether the measure is the root mean
+square or the worst dof, and upstream's 14 to 19 sits between the two.
+
 ### M-520
 
 **THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND

@@ -3269,7 +3269,9 @@ namespace
 				return false;
 			// A solve that STARTS under the gate takes no step: a restart at
 			// its own answer is the case, and it must reproduce that answer
-			// exactly rather than move it by a step of noise (M-305).
+			// exactly rather than move it by a step of noise (M-305). A
+			// whole-iterate restart whose inputs changed is not asked: it takes
+			// its first step (M-480).
 			if ( previous < 0.0 )
 				return true;
 			// Within four ulps' worth of residual: at the floor, no step needed
@@ -3424,8 +3426,9 @@ namespace
 							shifted -= lastResidual;
 							ulp = shifted.Norml2();
 						}
-						if ( convergedAtRoundOff( value, previous, roundOffGate, ulp,
-						                          it >= maxIterations ) )
+						if ( !( previous < 0.0 && takeFirstStep )
+						     && convergedAtRoundOff( value, previous, roundOffGate, ulp,
+						                             it >= maxIterations ) )
 						{
 							converged = true;
 							stoppedAtRoundOff = true;
@@ -3437,9 +3440,15 @@ namespace
 				/// @param gate          the floored absolute target
 				/// @param relative      the floored relative tolerance, applied
 				///                      to || r_0 || when @a onFirst
+				/// @param takeFirst     a whole-iterate restart whose inputs
+				///                      changed: its first step is taken
+				///                      however far under the gate it starts
+				///                      (M-480)
 				void setRoundOffStop( double gate, double relative, bool onFirst,
-				                      int maxIterationsIn, mfem::Operator const &op )
+				                      int maxIterationsIn, mfem::Operator const &op,
+				                      bool takeFirst )
 				{
+					takeFirstStep = takeFirst;
 					ulpOperator = &op;
 					roundOffGate = gate;
 					gateRelative = relative;
@@ -3483,6 +3492,7 @@ namespace
 				mfem::Vector perturbed;
 				double gateRelative = 0.0;
 				bool gateOnFirst = false;
+				bool takeFirstStep = false;
 				int maxIterations = 0;
 				mfem::Vector lastFinite;
 				int lastFiniteStep = -1;
@@ -5965,6 +5975,32 @@ namespace
 		assemblyModeChoice = choice;
 		built = false;
 		prepared = false;
+	}
+
+	bool GradShafranovSolver::compensatedResidualAvailable()
+	{
+#ifdef MEQ_MFEM_HAS_COMPENSATED_RESIDUAL
+		return true;
+#else
+		return false;
+#endif
+	}
+
+	void GradShafranovSolver::setCompensatedResidual( bool on )
+	{
+		if ( on && !compensatedResidualAvailable() )
+			throw std::logic_error(
+				"meq::GradShafranovSolver::setCompensatedResidual: this MFEM has no "
+				"DarcyHybridization::SetCompensatedResidual(), the compensated residual "
+				"MEQ has asked for (../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md); "
+				"it is refused until that is in the install" );
+		compensatedResidualValue = on;
+		prepared = false;
+	}
+
+	bool GradShafranovSolver::compensatedResidual() const
+	{
+		return compensatedResidualValue;
 	}
 
 	bool GradShafranovSolver::assemblyModeAvailable( AssemblyMode choice )
@@ -10551,6 +10587,9 @@ namespace
 		// when it runs, so postProcess() follows this solve's setting.
 		// setLocalRefinement() has the measurement and what it does not reach.
 		darcy->GetHybridization()->SetLocalRefinement( localRefinementValue );
+#ifdef MEQ_MFEM_HAS_COMPENSATED_RESIDUAL
+		darcy->GetHybridization()->SetCompensatedResidual( compensatedResidualValue );
+#endif
 
 		darcy->FormLinearSystem( essentialFluxTdofs, darcySolution, darcyRhs, reduced,
 		                         traceX, traceB, true );
@@ -11843,6 +11882,11 @@ namespace
 		initialStateCoefficients = exteriorCoefficients;
 		initialStateGiven = true;
 		prepared = false;
+	}
+
+	void GradShafranovSolver::setInitialStateExact()
+	{
+		initialStateExact = true;
 	}
 
 	mfem::Vector const &GradShafranovSolver::state() const
@@ -21089,6 +21133,11 @@ namespace
 		 * with a first-step accident. What it costs meanwhile is that no clean
 		 * Newton ORDER can be read off a history whose first step used a
 		 * different Jacobian from the rest.
+		 *
+		 * **A WHOLE-ITERATE RESTART UNDER THE ROUND-OFF GATE IS
+		 * RE-ESTABLISHED** before its first step: see startedUnderGate below.
+		 * Any other start, a setInitialState() from another problem's answer
+		 * included, keeps the decoupled first step.
 		 */
 
 		double const target = std::max( newtonAbsoluteTolerance,
@@ -21338,6 +21387,20 @@ namespace
 			std::max( newtonTolerance( newtonAbsoluteTolerance ),
 			          newtonTolerance( newtonRelativeTolerance )*reference );
 		bool stoppedAtRoundOff = false;
+		/*
+		 * A WHOLE-ITERATE RESTART WHOSE INPUTS CHANGED TAKES ITS FIRST STEP
+		 * AND KEEPS IT, however far under the gate it starts
+		 * (setInitialState() without setInitialStateExact(); M-480). The
+		 * residual cannot tell a moved input from the floor -- on fixed-d-tcv
+		 * in single a warm resolve after p' x ( 1 + 1e-5 ) starts at 7.0e-9
+		 * against a floor of 5.9e-9, and its answer moves 2e-6 of itself --
+		 * so the inputs say it. A restart whose inputs are the ones its state
+		 * was solved for takes no step and reproduces the state to the bit
+		 * (M-305), and so does any other start under the gate. In double the
+		 * gate is the request, a start under it has met the request, and none
+		 * of this runs.
+		 */
+		bool startedUnderGate = false;
 		auto roundOffMet = [ & ]( double current ) -> bool
 		{
 			if ( !linearisationChoiceValue.isNewton() )
@@ -21361,6 +21424,15 @@ namespace
 			 * would differ by a support and not by an ulp. The labels are put
 			 * back as fieldResidual() left them.
 			 */
+			// A WHOLE-ITERATE RESTART WHOSE INPUTS CHANGED takes its first
+			// step (startedUnderGate, M-480). Every other start under the gate
+			// is the round-off stop's, which takes no step.
+			if ( previous < 0.0 && stateGivenThisSolve && !stateExactThisSolve
+			     && current <= roundOffGate )
+			{
+				startedUnderGate = true;
+				return false;
+			}
 			double ulp = 0.0;
 			if ( current <= roundOffGate && previous >= 0.0 )
 			{
@@ -21522,6 +21594,24 @@ namespace
 					converged = true;
 					break;
 				}
+			}
+			/*
+			 * A START UNDER THE GATE IS AN ANSWER'S NEIGHBOUR, so the branch
+			 * question the comment beside `target` keeps the decoupled first
+			 * step for does not arise, and there that step is wrong in a way
+			 * that matters: the residual is the input's small change, and a
+			 * step that moves the field with psi_ax held put the axis row 5.6e-6
+			 * out on fixed-d-tcv with p' scaled by 1 + 1e-4, against a residual
+			 * of 3.7e-8, so the line search cut it to 1/256 and the round-off
+			 * stop took the crawl (MEASUREMENTS.md M-480). The flag and argDof
+			 * are put back on the iterate before the step is built. A start
+			 * from another problem's answer -- the X-point fixtures' pinned
+			 * pre-solve -- is not under the gate and keeps the decoupled step.
+			 */
+			if ( iteration == 0 && startedUnderGate && hasNormalisation )
+			{
+				peak = peakAt( unknown, s, &argElement, &argDof );
+				constraint = s - peak;
 			}
 			if ( !std::isfinite( norm ) )
 				break;
@@ -23909,6 +23999,12 @@ namespace
 					           && trialMerit <= penaltyMerit
 					                            + 1.0e-4*damping*penaltySlope
 					           && penaltySlope < 0.0;
+				// The changed restart's first step is kept whole: at the
+				// floor its merit need not fall, and Armijo would damp the
+				// input's change away (startedUnderGate).
+				if ( startedUnderGate && iteration == 0 && trial == 0
+				     && std::isfinite( trialMerit ) )
+					accepted = true;
 				if ( accepted )
 				{
 					borderStepHistory.back().damping = damping;
@@ -24333,6 +24429,14 @@ namespace
 			boundaryLabelCorrectionValue = boundaryCorrection;
 
 			setInitialState( state(), exteriorCoefficients() );
+			// A CONTINUATION, NOT A FRONT END'S RESTART: the pass's own answer
+			// under a corrected label, whose settle test above is what decides
+			// when the correction has stopped mattering. Taken as a changed
+			// restart, every pass in single took a step of noise from the
+			// floor and the correction never settled at 1e-12 of the span
+			// (AnisotropicConvergence's labelsReadFromPsiStarGivePsiStarItsOrder;
+			// MEASUREMENTS.md M-484), so it keeps the round-off stop's rule.
+			setInitialStateExact();
 			setAxisFluxInitial( psiAxis() );
 			if ( boundaryFluxIsUnknown )
 				setBoundaryFluxInitial( psiBoundary() );
@@ -24594,7 +24698,9 @@ namespace
 			// Remembered, because the cold reference below prepares twice more
 			// and the second of those is the one Newton starts from.
 			stateGivenThisSolve = initialStateGiven;
+			stateExactThisSolve = initialStateGiven && initialStateExact;
 			initialStateGiven = false;
+			initialStateExact = false;
 		}
 
 		if ( normalisedSource || exteriorCoupling || cutPlasmaEdgeSolve() )
@@ -24988,7 +25094,8 @@ namespace
 					            newtonTolerance( newtonRelativeTolerance )*coldReference )
 					: newtonTolerance( newtonAbsoluteTolerance ),
 					newtonTolerance( newtonRelativeTolerance ), coldReference < 0.0,
-					newtonMaxIterations, timedOperator );
+					newtonMaxIterations, timedOperator,
+					stateGivenThisSolve && !stateExactThisSolve );
 			nonlinear->SetMaxIter( newtonMaxIterations );
 			nonlinear->SetPrintLevel( -1 );
 

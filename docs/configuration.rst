@@ -1069,6 +1069,19 @@ since that is an ellipse.
        kernels sum in an order that can move the last bit against the host
        loops; a run that has to match another to the bit names ``"serial"``,
        and ``"threaded"`` is refused under ``--device`` above one thread.
+   * - ``CompensatedResidual``
+     - ``false``
+     - Evaluate the residual, and the element-local recovery it rests on,
+       with error-free products and compensated sums in working precision, so
+       that a single-precision state is held to its own rounding instead of to
+       the round-off of evaluating the residual, which a free-boundary problem
+       can amplify a thousandfold. Where both settings converge it moves the
+       answer only at round-off level; it costs -- MFEM's estimate is four to
+       six times the flops on the products it compensates, less in wall-clock
+       on the memory-bound batched kernels -- by an amount to be measured once
+       it is available. **Refused until the MFEM it is built against has**
+       ``DarcyHybridization::SetCompensatedResidual()``, which MEQ has asked
+       for and which has not landed.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the

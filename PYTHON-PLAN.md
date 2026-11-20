@@ -559,15 +559,11 @@ the poloidal field, the field only at `g = 0`.
   line count and the node count, and in `MirrorGeometry` every option
   including the modes and the quadrature, are tested off their defaults.
 
-**Open, the user's decision**: `MirrorGeometry` is red in single. The tracer
-places positions near 5.6e-6 relative there even on the exact field, and
-`dR/dV` at 2.0e-5 (2.4e-5 on the asymmetric mirror, `R_min` 1.2e-5 there),
-against the 64ε = 7.6e-6 the exact-field cases allow; the vacuum `k = 1` rates
-for `L_∥`, `R, Z` and `V` read 1.37, 1.62 and 1.66 against 2, and the `V′`
-gap 2.5e-5 at level 2. The asymmetric case's halves, 2.5e-4 and 6.5e-4 of the
-line apart on its first two lines, are also short of a hundred times that
-allowance there. A floor, scaled as `ε ψ_scale/|∇ψ|`, is proposed and not
-approved.
+**Open in single**: `MirrorGeometry`'s exact-field cases, `k = 1` rates and
+`V′` gap hold at 1e-6 in both builds (M-477); its `k ≥ 2` rates on the solved
+field fall short where `B` and `dR/dV`, read from `q_h`, meet single's floor
+(M-479), which waits on the user's decision in `TODO`, *Single precision at
+double's standard*.
 
 **PY-6: two codes in one process, then the loop.** Two hazards, read off
 `ldd`:

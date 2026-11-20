@@ -48,6 +48,7 @@
 #include <cstdio>
 #include <chrono>
 #include <ctime>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -61,6 +62,136 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace
+{
+	/*
+	 * THE INPUTS' FINGERPRINT: a digest of what decides the problem, written
+	 * beside the state (`input_fingerprint`) and compared on a restart, so
+	 * that a restart whose inputs are the ones its state answers takes no
+	 * step and reproduces it to the bit, and any other takes the step its
+	 * change calls for however small (GradShafranovSolver::
+	 * setInitialStateExact(), MEASUREMENTS.md M-480).
+	 *
+	 * Over the configuration's values, tables sorted by key, [output] and
+	 * [initialguess] left out since they decide where an answer goes and
+	 * where the solve starts, not the answer; a key ending in `File` that
+	 * names a readable file by the BYTES of the file, so a table moved or a
+	 * path made absolute is the same input and a table edited is not;
+	 * floating values exactly (`%a`); then every table handed in as
+	 * RunOptions::profiles and the held crossing, knot by knot, and the
+	 * build's precision. Two FNV-1a digests, 32 hex digits.
+	 */
+	struct Digest
+	{
+		std::uint64_t a = 1469598103934665603ULL;
+		std::uint64_t b = 1099511628211ULL ^ 0x9e3779b97f4a7c15ULL;
+		void add( std::string const &text )
+		{
+			for ( unsigned char const c : text )
+			{
+				a = ( a ^ c )*1099511628211ULL;
+				b = ( b ^ c )*0x100000001b3ULL + 0x9e3779b97f4a7c15ULL;
+			}
+		}
+		std::string hex() const
+		{
+			char out[ 33 ];
+			std::snprintf( out, sizeof( out ), "%016llx%016llx",
+			               static_cast<unsigned long long>( a ),
+			               static_cast<unsigned long long>( b ) );
+			return out;
+		}
+	};
+
+	std::string exactNumber( double value )
+	{
+		char out[ 64 ];
+		std::snprintf( out, sizeof( out ), "%a", value );
+		return out;
+	}
+
+	void canonicalValue( toml::value const &value, std::string const &key,
+	                     std::filesystem::path const &base, bool top, std::string &out )
+	{
+		if ( value.is_table() )
+		{
+			std::vector<std::string> keys;
+			for ( auto const &entry : value.as_table() )
+				if ( !top || ( entry.first != "output" && entry.first != "initialguess" ) )
+					keys.push_back( entry.first );
+			std::sort( keys.begin(), keys.end() );
+			out += "{";
+			for ( std::string const &k : keys )
+			{
+				out += k + "=";
+				canonicalValue( value.as_table().at( k ), k, base, false, out );
+				out += ";";
+			}
+			out += "}";
+		}
+		else if ( value.is_array() )
+		{
+			out += "[";
+			for ( toml::value const &element : value.as_array() )
+			{
+				canonicalValue( element, key, base, false, out );
+				out += ",";
+			}
+			out += "]";
+		}
+		else if ( value.is_string() )
+		{
+			std::string const &text = value.as_string();
+			bool const names = key.size() >= 4 && key.compare( key.size() - 4, 4, "File" ) == 0;
+			std::filesystem::path path( text );
+			if ( names && path.is_relative() )
+				path = base/path;
+			std::error_code error;
+			if ( names && std::filesystem::is_regular_file( path, error ) )
+			{
+				std::ifstream file( path, std::ios::binary );
+				Digest bytes;
+				bytes.add( std::string( ( std::istreambuf_iterator<char>( file ) ),
+				                        std::istreambuf_iterator<char>() ) );
+				out += "file:" + bytes.hex();
+			}
+			else
+				out += "\"" + text + "\"";
+		}
+		else if ( value.is_floating() )
+			out += exactNumber( value.as_floating() );
+		else if ( value.is_integer() )
+			out += std::to_string( value.as_integer() );
+		else if ( value.is_boolean() )
+			out += value.as_boolean() ? "true" : "false";
+		else
+			out += toml::format( value );
+	}
+
+	std::string inputFingerprint( toml::value const &document, std::filesystem::path const &base,
+	                              meq::ProfileTables const &profiles,
+	                              std::vector<meq::Knot> const &heldCrossing )
+	{
+		std::string text = std::string( "precision:" ) + meq::realPrecision() + ";";
+		canonicalValue( document, std::string(), base, true, text );
+		for ( auto const &entry : profiles )
+		{
+			text += "table:" + entry.first + ":"
+			        + std::to_string( static_cast<int>( entry.second.abscissa ) ) + ":";
+			for ( meq::Knot const &k : entry.second.knots )
+				text += exactNumber( k.psi ) + "," + exactNumber( k.value ) + ","
+				        + exactNumber( k.derivative ) + ";";
+		}
+		text += "held:";
+		for ( meq::Knot const &k : heldCrossing )
+			text += exactNumber( k.psi ) + "," + exactNumber( k.value ) + ","
+			        + exactNumber( k.derivative ) + ";";
+		Digest digest;
+		digest.add( text );
+		return digest.hex();
+	}
+}
 
 namespace
 {
@@ -855,6 +986,8 @@ struct meq::Run::Impl
 	                  std::vector<double> &bZ );
 	/// writeRestart()'s stem while it writes, and empty otherwise.
 	std::string restartStem;
+	/// inputFingerprint() of this run's inputs, set by prepare().
+	std::string inputDigest;
 	/// The root group of the last .nc the write phase wrote, or null.
 	std::shared_ptr<meq::Dataset const> written;
 	std::string const version;
@@ -1751,6 +1884,17 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE INPUTS' FINGERPRINT, for the .nc and for a restart to compare.
+		{
+			toml::value const document = configText.empty()
+				? meq::Configuration::documentFromFile( argument )
+				: meq::Configuration::documentFromString( configText, argument );
+			std::filesystem::path const base = configText.empty()
+				? std::filesystem::path( argument ).parent_path()
+				: std::filesystem::path( baseDirectory );
+			inputDigest = inputFingerprint( document, base, profiles, heldCrossing );
+		}
+
 		// THE FORMATS BESIDE THE .nc: the file's keys or the command line's,
 		// either one asking being enough. OutputConfig says why both are off.
 		wantGridFunctions = wantGridFunctions || config->getOutput().gridFunctions;
@@ -2293,6 +2437,20 @@ int meq::Run::Impl::configure()
 	if ( onCuda && !config->getSolver().traceSolverWasGiven
 	     && meq::GradShafranovSolver::traceSolverAvailable( TS::cuDSS ) )
 		traceSolver = TS::cuDSS;
+
+	// [solver] CompensatedResidual: asked for, it is refused until MFEM's
+	// SetCompensatedResidual() is in the install, since the half of it that
+	// matters is MFEM's (MEASUREMENTS.md M-481).
+	if ( config->getSolver().compensatedResidual
+	     && !meq::GradShafranovSolver::compensatedResidualAvailable() )
+	{
+		std::fprintf( stderr,
+			"MEQ: [solver] CompensatedResidual = true needs MFEM's\n"
+			"     DarcyHybridization::SetCompensatedResidual(), which this MFEM\n"
+			"     does not have: it is requested upstream and has not landed.\n"
+			"     Take the key out, or build against an MFEM that has it.\n" );
+		return ConfigurationError;
+	}
 
 	if ( !meq::GradShafranovSolver::assemblyModeAvailable( assemblyMode ) )
 	{
@@ -3696,6 +3854,8 @@ int meq::Run::Impl::setUp()
 		// these cannot throw here, and a run that is going to be refused for
 		// its build is refused before it does any work.
 		fresh->setAssemblyMode( assemblyMode );
+		if ( config->getSolver().compensatedResidual )
+			fresh->setCompensatedResidual( true );
 
 		// THE OTHER TWO BATCHED AXES. Separate keys, separate setters: they
 		// have different preconditions, different measured host costs and --
@@ -3798,6 +3958,17 @@ int meq::Run::Impl::setUp()
 							storedGuess->wholeState( state );
 							fresh->setInitialState( state,
 							                        storedGuess->exteriorCoefficients() );
+							// THE SAME INPUTS: the state is this problem's answer,
+							// and a start under the round-off gate takes no step.
+							// Any difference, or a file without a fingerprint, is
+							// a changed input, and its first step is taken
+							// (MEASUREMENTS.md M-480).
+							bool const unchanged = !storedGuess->inputFingerprint().empty()
+							                       && storedGuess->inputFingerprint() == inputDigest;
+							if ( unchanged )
+								fresh->setInitialStateExact();
+							std::printf( "     the inputs %s the ones the file's state answers\n",
+							             unchanged ? "are" : "are not" );
 
 							// AND psi_bnd AT THE FILE'S, ON THIS ROUTE ONLY. A
 							// fresh solver starts it at zero on purpose: a start
@@ -8502,6 +8673,9 @@ int meq::Run::Impl::write()
 				writer.attribute( "input_toml", text );
 				writer.attribute( "input_file", argument );
 			}
+			// What a restart compares to know whether its inputs are the
+			// ones this state answers (inputFingerprint(), M-480).
+			writer.attribute( "input_fingerprint", inputDigest );
 
 			// AND WHERE A RE-SOLVE STARTED: input_toml's [initialguess] is
 			// not what this run read.

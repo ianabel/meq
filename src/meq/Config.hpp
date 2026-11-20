@@ -1488,6 +1488,15 @@ namespace meq
 		// nothing working on every build.
 		AssemblyModeType assemblyMode = AssemblyModeType::Threaded;
 
+		// [solver] CompensatedResidual -- the residual and the element-local
+		// recovery evaluated with error-free products and compensated sums,
+		// in working precision (MEASUREMENTS.md M-481). Off by default: it
+		// costs, and where both settings converge it moves the answer only
+		// at round-off level. Refused until MFEM's SetCompensatedResidual()
+		// is in the install (meq::GradShafranovSolver::
+		// compensatedResidualAvailable()).
+		bool compensatedResidual = false;
+
 	// [solver] LocalFactorMode -- how the element-local blocks are factored.
 	//
 	// A FOURTH AXIS, independent of AssemblyMode, and the one of the batched

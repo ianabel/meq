@@ -5754,6 +5754,14 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		double seconds = 0.0;
 		bool settled = false;
 		std::unique_ptr<MirrorRun> run;
+		/*
+		 * SETTLED AT 1e-8 m, the same in both builds: 1e-7 of the table's
+		 * radii, which run from 0.1 m, is what a final quantity needs. Single
+		 * contracts linearly to about 1e-9 m and then moves by its floor, 4e-10
+		 * to 3e-9 m a step; double contracts on below 1e-12 m. Asked for
+		 * 1e-12 m, single never settled (MEASUREMENTS.md M-480).
+		 */
+		double const settledTable = 1.0e-8;
 		for ( int outer = 0; outer < 25 && !settled; ++outer )
 		{
 			Options step = o;
@@ -5772,7 +5780,7 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 			lastGap = gap;
 			curve = next;
 			previous = std::make_unique<Start>( startOf( *run ) );
-			settled = gap < 1.0e-12;
+			settled = gap < settledTable;
 		}
 		Sampled const outerAnswer = reduce( run, o );
 		Difference const gap = difference( outerAnswer.psiStar, answer.psiStar );
@@ -5789,23 +5797,12 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		BOOST_TEST( ( last > 0.5*first && last < 2.0*first ),
 			c.name << ": the contraction went from " << first << " to " << last << ", so the loop is not linear" );
 		BOOST_TEST( inner > stepsOf( *bordered ) );
-		// IN SINGLE THE LOOP CAN READ SETTLED SHORT OF ITS FIXED POINT. Once
-		// the table's pull on the field is under the inner solve's target, ten
-		// eps, that solve takes no step, its crossings are its start's and the
-		// table stops moving. Measured: at 2e19 the last moving step was
-		// 3.2e-06 m at a contraction of 0.18, which leaves the answer 2.4e-04
-		// of the plasma's flux from the bordered one. Where it stopped so, the
-		// landing is the format's and is skipped loudly; double never takes a
-		// zero step here and asserts it as it stands. M-272.
-		bool stoppedOnTheTarget = false;
-#ifdef MFEM_USE_SINGLE
-		stoppedOnTheTarget = stepsOf( *run ) == 0;
-#endif
-		if ( stoppedOnTheTarget )
-			std::printf( "    *** SKIPPED the landing: the last inner solve took no step, so the "
-			             "loop stopped at this build's target rather than its fixed point. M-272\n" );
-		else
-			BOOST_TEST( gap.max < 1.0e-4*largest( answer.plasma ), c.name );
+		// THE LANDING, in both builds. Each inner solve starts from the last
+		// one's whole iterate, and under the round-off gate it takes the step a
+		// moved table calls for (M-480); before that, single's inner solves took
+		// no step once the table's pull was under ten eps, and the loop stopped
+		// short, 2.4e-04 of the plasma's flux from the bordered answer at 2e19.
+		BOOST_TEST( gap.max < 1.0e-4*largest( answer.plasma ), c.name );
 	}
 }
 
