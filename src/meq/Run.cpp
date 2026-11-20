@@ -2451,6 +2451,23 @@ int meq::Run::Impl::configure()
 			"     Take the key out, or build against an MFEM that has it.\n" );
 		return ConfigurationError;
 	}
+	// AND ONLY UNDER A CUDA DEVICE. MFEM compensates its BATCHED residual
+	// routes and aborts on the element loop rather than not compensating;
+	// MEQ's source takes the batched caller-integrand route only through its
+	// device integrand, so on the host every NPC residual is the element loop
+	// (its rule is chosen per element, sourceRuleIsExplicit()). Measured: the
+	// limited tokamak with the key on aborts at its first residual on the host
+	// and under --device cpu, in both builds (MEASUREMENTS.md M-545).
+	if ( config->getSolver().compensatedResidual && !onCuda )
+	{
+		std::fprintf( stderr,
+			"MEQ: [solver] CompensatedResidual = true applies to MFEM's batched\n"
+			"     residual, which MEQ's source takes only under a CUDA device\n"
+			"     (--device cuda). On the host every residual is MFEM's element\n"
+			"     loop, which the compensation does not reach. Take the key out,\n"
+			"     or run under --device cuda.\n" );
+		return ConfigurationError;
+	}
 
 	if ( !meq::GradShafranovSolver::assemblyModeAvailable( assemblyMode ) )
 	{

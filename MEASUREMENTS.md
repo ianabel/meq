@@ -23411,3 +23411,49 @@ double's orders, 5.4 to 12, are read below 1e-7, and single's are its floor.
 So the order is asserted at m = 2 and m = 4 and 6 are asserted within 5e-7
 on every mesh, in both builds; an interface treated at m = 2 reads 5.7e-5 at
 n = 8.
+
+### M-545
+
+**MFEM's COMPENSATED RESIDUAL, ON THE CARD: THE LIMITED TOKAMAK'S SINGLE
+psi_ax MOVES FROM 1.20e-4 OF DOUBLE'S TO 1.08e-4, SO ACCEPTANCE (1) IS NOT
+MET; IT COSTS NOTHING MEASURABLE; AND IT REACHES ONLY THE CUDA ROUTE.**
+`meq-integration` `90bece5eac` in both installs, `builds/parity-{single,double}`
+rebuilt clean, `examples/limited-tokamak.toml`, `MKL = 1`, `OMP = 4`, RTX 2070
+SUPER; `runs/single-parity/compensated/accept.py`.
+
+Double, host: `psi_ax` = 9.484403800416e-02, 10 Newton steps (the same with
+`--device cpu`). Single under `--device cuda`, five runs each way, `[solver]
+CompensatedResidual` off and on (each 9 steps):
+
+| run | off: `psi_ax` | on: `psi_ax` | off / on: solve, s |
+|---|---|---|---|
+| 1 | 9.483335587e-02 | 9.483407811e-02 | 1.120 / 1.126 |
+| 2 | 9.483293180e-02 | 9.483343815e-02 | 1.363 / 1.184 |
+| 3 | 9.483054151e-02 | 9.483352741e-02 | 1.205 / 1.228 |
+| 4 | 9.483142607e-02 | 9.483404602e-02 | 1.037 / 0.984 |
+| 5 | 9.483509221e-02 | 9.483396412e-02 | 0.971 / 1.027 |
+| mean, from double | -1.20e-4 | -1.08e-4 | 1.139 / 1.110 |
+| spread | 4.8e-5 | 6.9e-6 | |
+
+1. *The gap stays.* Compensating MFEM's rows takes 1e-5 of the 1.2e-4 off
+   and narrows the run-to-run spread sevenfold; what is left is not MFEM's.
+   Both stop at a residual of 5.5e-8 to 7.3e-8 (2.2e-7 to 3.0e-7 of the
+   first), under the four-ulp rule. With that rule switched off (scratch)
+   the compensated run takes a tenth step from 7.30e-08 to 5.45e-08 and
+   stops on the halving rule, at 9.483296e-02: the floor is the residual's,
+   not the stop's. MFEM's reply names the next piece: MEQ's integrand,
+   summed plainly before MFEM's fold, and with it MEQ's own evaluation of
+   F at the quadrature points and the border rows. M-484's scratch
+   compensation of MEQ's source sums moved the host gap 1.71e-4 to 1.42e-4.
+2. *Single under CUDA does not repeat to the digit.* Off, `psi_ax` spreads
+   4.8e-5 over five runs; on, 6.9e-6. MFEM's compensated scatter repeats to
+   the bit (its reply), so the rest is MEQ's or the trace solver's.
+3. *The cost is under this card's run-to-run noise:* 1.139 s against 1.110 s
+   mean solve, each over five runs that spread 0.4 s.
+4. *Only the CUDA route.* On the host, and under `--device cpu`, in both
+   builds, MFEM aborts at the first residual ("this NPC residual takes the
+   element loop, which it does not compensate"), since MEQ's source rule is
+   chosen per element and only its device integrand takes the batched
+   caller-integrand route; `AssemblyMode` and `LocalFactorMode` "batched"
+   do not change that. So the driver refuses the key without `--device
+   cuda` and the solver throws where the element loop would run.

@@ -2632,13 +2632,13 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesASolverItCannotHonour )
 	// DRIVER because it needs an mfem::Device that the driver does not create.
 	// Asserted unconditionally, because the refusal does not depend on whether
 	// this build has cuDSS -- that is the point of it.
-	// CompensatedResidual: refused until MFEM's SetCompensatedResidual() is in
-	// the install, and solved once it is (MEASUREMENTS.md M-481).
+	// CompensatedResidual: refused where MFEM has no SetCompensatedResidual(),
+	// and on the host where it has, since MEQ's residual there is MFEM's
+	// element loop, which aborts under the switch (MEASUREMENTS.md M-545).
 	write( "driver-acceptance-compensated.toml", "CompensatedResidual = true\n" );
-	BOOST_TEST( run( "driver-acceptance-compensated.toml" )
-	            == ( meq::GradShafranovSolver::compensatedResidualAvailable() ? 0 : 1 ),
-	            "[solver] CompensatedResidual = true must exit 1 while MFEM has no "
-	            "SetCompensatedResidual(), and solve once it has" );
+	BOOST_TEST( run( "driver-acceptance-compensated.toml" ) == 1,
+	            "[solver] CompensatedResidual = true must exit 1 on the host: with "
+	            "it, MFEM aborts in the element loop at the first residual" );
 
 	write( "driver-acceptance-cudss.toml", "TraceSolver = \"cudss\"\n" );
 	BOOST_TEST( run( "driver-acceptance-cudss.toml" ) == 1,

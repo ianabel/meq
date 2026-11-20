@@ -15615,6 +15615,11 @@ namespace
 				return device;
 			}
 		}
+		if ( compensatedResidualValue )
+			throw std::logic_error( "meq::GradShafranovSolver: setCompensatedResidual( true ) applies to MFEM's batched "
+				"residual, which this source takes only through MEQ's device integrand (a CUDA "
+				"Device and a POD source); here the residual is MFEM's element loop, which the "
+				"compensation does not reach (MEASUREMENTS.md M-545)" );
 		return std::make_unique<mfem::DarcyNPCOperator>( hyb, blockOffsets, darcyRhs );
 	}
 
@@ -17177,6 +17182,11 @@ namespace
 			}
 
 			deviceIntegrandInUse = false;
+			if ( compensatedResidualValue )
+				throw std::logic_error( "meq::GradShafranovSolver: setCompensatedResidual( true ) applies to MFEM's batched "
+					"residual, which this source takes only through MEQ's device integrand (a CUDA "
+					"Device and a POD source); here the residual is MFEM's element loop, which the "
+					"compensation does not reach (MEASUREMENTS.md M-545)" );
 			return std::make_unique<mfem::DarcyNPCOperator>(
 				hyb, blockOffsets, darcyRhs );
 		};
