@@ -473,7 +473,6 @@ Fetching from the dev tree is reading; everything else is not.
 | **A state-dependent HDG stabilization on the batched non-linear face routes** | **Built upstream at `880626eb32`, both installs carry it; OPEN on MEQ's side.** Built: `HDGNLGradKindOf()` admitting it, the device seam (`HDGStabilization::EvaluatedByCaller()`, `HDGFacePoint`, the `tau` callable to `NPCResidual()`/`NPCGradient()`, `FaceStabilizationPoints()` for the `ψ_c` key), the frozen-data batched `Reconstruct()` (`FreezeFaceStabilization()`), and `NPCFaceStabilizationColumn()` for the border columns. MEQ has not adopted any of it: the driver refuses `TauFollowsReaction` under a Device, and `DEVICE-PLAN.md` §8 is the port. Open upstream: with the face term live, `ComputeH()` downloads E, G and H **once per gradient**, so "no host downloads per Newton step" is not met |
 | **The reconstruction on an element list, and as an element-local operator** | **Built upstream at `577555da02`, both installs carry it; OPEN on MEQ's side.** `DarcyForm::ReconstructElements()`, and `BuildReconstructionOperator()` giving `DarcyReconstructionOperator`: per element `( ψ*, q* ) = R_e x + c_e`, with device `Mult()` and `MultTranspose()`. `R_e` is the frozen-coefficient linearisation, exact where the flux law does not depend on the potential, and an element's reconstruction reads its neighbours. MEQ's use is the continuous axis's derivative, taken up in EDGE-NEWTON-PLAN.md CE-4 |
 | **The simplex cut rule and the caller's element-local term** | **Built upstream, both installs carry them; OPEN on MEQ's side.** `SimplexCutIntegrationRules` (branch `simplex-cut-rules`, merge 18) fails five of CE-0's cases in double and two in single — an island beside a cut lost, an arc of more than a semicircle over its chord accepted, no a-posteriori resolution check — so `meq::CutRule` stays; `SimplexCutRule` is the adoption gate (EDGE-NEWTON-PLAN.md §4.5, → **[M-427](MEASUREMENTS.md#m-427)**); the `NPCResidual()`/`NPCGradient()` overloads taking an element list with its rows and blocks (`71e8d9f0b5`) are CE-6's device route. The batched device form of the rule (the request's item 6) is not asked for yet |
-| **`InverseElementTransformation` leaves the point unwritten when Newton is stuck on the boundary** | **OPEN**, sent as `../../mfem-hdg-dev/doc/INVERSE-TRANSFORM-STUCK-ON-BOUNDARY-FROM-MEQ.md`. `NewtonSolve()` returns Outside at `eltrans.cpp:273` without `ip = xip`; memcheck finds `meq::PointLocator` reading the caller's garbage on the diverted-tokamak warm starts without MEQ's guard. MEQ starts the point at NaN (`845fb36`), which is correct either way; the request is the one line |
 
 **THE BATCHED LOCAL RESIDUAL THAT TAKES A CALLER'S INTEGRAND IS BUILT ON BOTH
 SIDES** → **[M-223](MEASUREMENTS.md#m-223)**. `machine-f-diiid` under
@@ -711,7 +710,13 @@ point outside the mesh. Use an `mfem::InverseElementTransformation` with
 than the verdict alone. Every site does: `locateFieldPoint`, the X-point's own
 search, and `locatePotentialPoint` — which places the limiter contact, `ψ_bnd`'s
 point and the prescribed axis, and whose test is `SolverContract`'s
-outside-the-mesh refusals for `setAxisFluxPoint()`.
+outside-the-mesh refusals for `setAxisFluxPoint()`. **`meq::PointLocator` is
+the one reader of the projected point, on purpose**: an Outside result writes
+where the projected Newton stopped (on every exit, `Transform()`'s contract),
+which is the neighbourhood its snap wants — and it ranks the snap's candidates
+by the physical miss `|pt − T(ip)|` at that point, never by the reference
+coordinates, which read exactly zero on every Outside element
+(`PointLocatorTests`).
 
 **A `BlockVector` size mismatch that no MEQ build catches early.**
 `DarcyHybridization` expects a TWO-block vector (flux, potential), not three

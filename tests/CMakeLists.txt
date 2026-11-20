@@ -49,6 +49,7 @@ set(MEQ_UNIT_TESTS
 	DeviceQuadratureTests
 	DeviceRowsTests
 	PlasmaComponentTests
+	PointLocatorTests
 	ProfilesTests
 	RegularisedLeastSquaresTests
 	ResidentIterateTests
@@ -432,6 +433,15 @@ endif()
 if(TARGET WarmStartTests AND MFEM_USE_CUDA)
 	add_test(NAME WarmStartTests_cuda COMMAND WarmStartTests)
 	set_tests_properties(WarmStartTests_cuda PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
+endif()
+
+# THE WARM START'S LOCATOR UNDER A DEVICE: PointLocatorTests' parity case runs
+# the host loop and then the kernel, under `debug` by default; the cuda arm
+# runs the kernel on the card, where the arithmetic may contract differently.
+if(TARGET PointLocatorTests AND MFEM_USE_CUDA)
+	add_test(NAME PointLocatorTests_cuda COMMAND PointLocatorTests)
+	set_tests_properties(PointLocatorTests_cuda PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
 endif()
 

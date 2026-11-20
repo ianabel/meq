@@ -484,7 +484,8 @@ The checklist; the measurement and the story of each is in the file named.
 * **`Mesh::FindPoints` is not reentrant and is `O(elements × points)`.**
 * **`TransformBack()` clamps an outside point onto the element** (its default
   solver is `NewtonElementProject`), so an overshoot read off the reference
-  coordinates is zero. Use an unprojected `InverseElementTransformation`.
+  coordinates is zero. Use an unprojected `InverseElementTransformation`, or,
+  as `meq::PointLocator`'s snap does, rank by the physical miss `|pt − T(ip)|`.
 * **A `SubMesh` keeps a pointer to its parent**; anything returning one must
   outlive the parent.
 * **A decorator that overrides `Mult()` and not `ArrayMult()` silently
