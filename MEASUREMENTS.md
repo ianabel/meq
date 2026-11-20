@@ -22476,3 +22476,24 @@ split says the flux equation's consistency between `( psi, div v )` and
 answer 3e-6, both rounded from one assembly 2.8e-7. The potential block's
 face terms are the non-linear form's, evaluated at the state, so they are
 evaluation round-off and are not in this measurement.
+
+### M-486
+
+**THE RECONSTRUCTION HALF OF MFEM's LOCAL REFINEMENT, MEASURED: psi* IN
+SINGLE FALLS 9.4 TO 12.8 TIMES IN ITS RMS NOISE AND 17.5 TO 23.4 TIMES AT ITS
+WORST DOF, TO 1.1 TO 1.2 TIMES THE TRACE's OWN.** Upstream predicted 11 to 16
+and measured 14 to 19 with M-371's measure; MEQ had not measured it.
+`RecoveryPrecision` at `9938055`, `builds/parity-single`, host,
+`MEQ_LOCAL_REFINEMENT` off and on, `MKL = 1`, `OMP = 2`; M-371's sigma, of the
+field's largest value, root mean square / worst dof:
+
+| case | trace | `psi*`, refinement off | `psi*`, on | off/on |
+|---|---|---|---|---|
+| `n12k2` | 4.93e-08 / 1.38e-07 | 5.60e-07 / 3.33e-06 | 5.78e-08 / 1.90e-07 | 9.7 / 17.5 |
+| `n16k2` | 5.18e-08 / 1.53e-07 | 5.52e-07 / 3.71e-06 | 5.88e-08 / 2.08e-07 | 9.4 / 17.8 |
+| `n32k2` | 4.90e-08 / 1.64e-07 | 5.36e-07 / 4.07e-06 | 5.60e-08 / 2.16e-07 | 9.6 / 18.8 |
+| `n16k3` | 4.74e-08 / 1.58e-07 | 7.37e-07 / 6.35e-06 | 5.77e-08 / 2.71e-07 | 12.8 / 23.4 |
+
+So the refined reconstruction reaches the trace's own noise, which is what
+was asked; the factor read depends on whether the measure is the root mean
+square or the worst dof, and upstream's 14 to 19 sits between the two.
