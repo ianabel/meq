@@ -2659,11 +2659,11 @@ namespace meq
 			if ( !( solverOptions.xPointMeritWeight > 0.0 ) )
 				solver.fail( "XPointMeritWeight", "must be positive: it multiplies the length R h that converts q into a flux, and zero or negative would make the X-point rows count for nothing or against themselves in the merit" );
 			/*
-			 * `LineSearchMerit` -- WHAT THE ARMIJO BACKTRACKING COMPARES, and
-			 * not what is solved or when it stops. `augmented` is the field
-			 * residual plus every weighted border constraint, which is what MEQ
-			 * has always used; `field` is `|| R ||` alone, which is the only
-			 * part of it the Newton step LINEARISES.
+			 * `LineSearchMerit` -- WHAT A PICARD OR BLENDED STEP'S ARMIJO TEST
+			 * COMPARES, and not what is solved or when it stops; a Newton step
+			 * is judged by the natural monotonicity test and reads neither.
+			 * `augmented` is the field residual plus every weighted border
+			 * constraint; `field` is `|| R ||` alone.
 			 */
 			{
 				std::string const merit =

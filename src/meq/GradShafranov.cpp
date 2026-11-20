@@ -5918,6 +5918,17 @@ namespace
 		return stallStepsValue;
 	}
 
+	void GradShafranovSolver::setMonotonicityControl( MonotonicityControl const &control )
+	{
+		validateMonotonicityControl( control );
+		monotonicityControlValue = control;
+	}
+
+	MonotonicityControl const &GradShafranovSolver::monotonicityControl() const
+	{
+		return monotonicityControlValue;
+	}
+
 	int GradShafranovSolver::longestCrawl() const
 	{
 		return longestCrawlValue;
@@ -20782,6 +20793,25 @@ namespace
 			                            phaseIteration >= newtonMaxIterations );
 		};
 
+		/*
+		 * THE NATURAL MONOTONICITY TEST'S MEMORY BETWEEN STEPS
+		 * (setMonotonicityControl()): the last Newton correction and the
+		 * simplified correction its accepted trial gave, field and border
+		 * apart, for Deuflhard's predictor; and the variables' magnitudes at
+		 * the last iterate, for his scaling, which averages this iterate's
+		 * and the last's. Kept only across a step the test itself accepted:
+		 * a fallback, a Picard step or a handoff starts the next at full
+		 * length.
+		 */
+		MonotonicityControl const monotonicity = monotonicityControlValue;
+		mfem::Vector naturalPreviousField;
+		std::vector<double> naturalPreviousBorder;
+		mfem::Vector naturalAcceptedField;
+		std::vector<double> naturalAcceptedBorder;
+		double naturalPreviousDamping = 1.0;
+		bool naturalHavePrevious = false;
+		std::vector<double> naturalPreviousMagnitudes;
+
 		bool converged = false;
 		for ( int iteration = 0; iteration <= newtonMaxIterations*phaseCount;
 		      ++iteration, ++phaseIteration )
@@ -21619,6 +21649,20 @@ namespace
 				return i >= gaugeBase && i < nBorderTotal;
 			};
 			std::vector<double> step( static_cast<std::size_t>( nBorderTotal ), 0.0 );
+			/*
+			 * THE BORDER'S ELIMINATION, KEPT FOR THE SIMPLIFIED CORRECTION.
+			 * Each branch below that solves the dense corner records the
+			 * factor it used, so the natural monotonicity test applies this
+			 * step's Jacobian, and not the trial's, to a trial's residual.
+			 * `Unavailable` is the inverse corner, which that test does not
+			 * judge.
+			 */
+			enum class KeptElimination { None, Scalar, Folded, Dense, Regularised, Unavailable };
+			KeptElimination keptElimination = nBorderTotal == 0 ? KeptElimination::None
+			                                                    : KeptElimination::Unavailable;
+			double keptScalar = 0.0;
+			double keptFold[ 5 ] = { 0.0, 0.0, 0.0, 0.0, 0.0 };   // a11, a12, a21, a22, determinant
+			mfem::DenseMatrix keptDense, keptGram;
 			// IV-3: the step in each free circuit current, in amperes.
 			std::vector<double> currentStep( static_cast<std::size_t>( nFree ), 0.0 );
 			// Whether this iterate is a least-squares stationary point whose
@@ -22090,6 +22134,14 @@ namespace
 			// ArrayMult on the ordinary path. See the lambda for what it saves.
 			flush();
 
+			// The device route's row table, kept past the braced block below
+			// for the natural monotonicity test's dots: this step's rows,
+			// which a trial's re-decided contact and X-point do not touch.
+			bool keptDeviceDots = false;
+			mfem::Array<RowView> keptRowViews;
+			mfem::Array<int> keptShortIndexTable;
+			mfem::Vector keptShortWeightTable;
+
 			// rowDot() AND THE INVERSE TOGETHER, which is what the class comment
 			// on LegTimer says to do: ( N + 4 ) squared row contractions against
 			// one pair of clock reads. BRACED so the timer ends before the
@@ -22330,6 +22382,15 @@ namespace
 					countedHostRead( dots, __LINE__ );
 			}
 			borderDotsOnDevice = deviceDots;
+			keptDeviceDots = deviceDots;
+			if ( deviceDots )
+			{
+				// Swapped, not copied: the views point into the tables'
+				// device memory, which travels with the swap.
+				keptRowViews.Swap( rowViews );
+				keptShortIndexTable.Swap( shortIndexTable );
+				keptShortWeightTable.Swap( shortWeightTable );
+			}
 
 			// The table's entry for row i against column 0 ( y ) or z_j.
 			auto deviceDot = [ & ]( int i, int column ) -> double
@@ -22583,6 +22644,12 @@ namespace
 				if ( determinant == 0.0 || !std::isfinite( determinant ) )
 					throw std::runtime_error( "meq::GradShafranovSolver::solve: the bordered Jacobian is singular in psi_ax" );
 				step[ 0 ] = ( r1*a22 - a12*r2 )/determinant;
+				keptElimination = KeptElimination::Folded;
+				keptFold[ 0 ] = a11;
+				keptFold[ 1 ] = a12;
+				keptFold[ 2 ] = a21;
+				keptFold[ 3 ] = a22;
+				keptFold[ 4 ] = determinant;
 				double const eta = ( a11*r2 - a21*r1 )/determinant;
 				y.Add( eta, foldSolved );
 
@@ -22604,6 +22671,8 @@ namespace
 				if ( denominator == 0.0 || !std::isfinite( denominator ) )
 					throw std::runtime_error( "meq::GradShafranovSolver::solve: the bordered Jacobian is singular in psi_ax" );
 				step[ 0 ] = ( borderDotY - constraint )/denominator;
+				keptElimination = KeptElimination::Scalar;
+				keptScalar = denominator;
 			}
 			else
 			{
@@ -22812,6 +22881,9 @@ namespace
 
 					mfem::DenseMatrixInverse regularised( gram );
 					regularised.Mult( rhs, solved );
+					keptElimination = KeptElimination::Regularised;
+					keptDense = dense;
+					keptGram = gram;
 
 					/*
 					 * THE CURRENT SENSITIVITY IS TAKEN OFF THE UNREGULARISED
@@ -22861,6 +22933,8 @@ namespace
 				{
 
 				mfem::DenseMatrixInverse inverse( dense );
+				keptElimination = nBorderTotal == 0 ? KeptElimination::None : KeptElimination::Dense;
+				keptDense = dense;
 				inverse.Mult( right, solved );
 				for ( int i = 0; i < nBorderTotal; ++i )
 				{
@@ -23055,9 +23129,308 @@ namespace
 				}
 			}
 
+			/*
+			 * THE NATURAL MONOTONICITY TEST (setMonotonicityControl()),
+			 * Deuflhard 2004 section 3.3: every Newton step of a forward solve
+			 * is judged on the simplified correction J( x )^-1 R( x + lambda dx )
+			 * against the Newton correction dx, both in a norm scaled per
+			 * variable, and never on the merit, whose scaling is the equations'.
+			 *
+			 * The scaling is the reference's: each variable divided by the
+			 * mean of its magnitudes at this iterate and the last. A field
+			 * block's magnitude is its root-mean-square, so the three blocks'
+			 * units cancel; psi_ax, psi_bnd and the exterior coefficients are
+			 * values of the potential and take its scale; the current scale,
+			 * the X-point and the gauge's knots take their own.
+			 */
+			bool const natural = linearisationChoiceValue.isNewton() && !inverseSolve
+			                     && keptElimination != KeptElimination::Unavailable;
+			borderStepHistory.back().natural = natural;
+			auto blockSquares = [ & ]( mfem::Vector const &v, double ( &out )[ 3 ] )
+			{
+				for ( int b = 0; b < 3; ++b )
+				{
+					int const begin = blockOffsets[ b ];
+					int const size = blockOffsets[ b + 1 ] - begin;
+					out[ b ] = 0.0;
+					if ( size <= 0 )
+						continue;
+					mfem::Vector view;
+					view.MakeRef( const_cast< mfem::Vector & >( v ), begin, size );
+					// An alias does not inherit the flag, and the reduction
+					// runs where the data is only when it is set.
+					view.UseDevice( true );
+					out[ b ] = static_cast< double >( view*view );
+				}
+			};
+			// The border's magnitudes that carry their own scale: zero for
+			// the values of the potential, which take the potential's.
+			auto borderMagnitude = [ & ]( int j ) -> double
+			{
+				if ( isGaugeRow( j ) )
+					return std::abs( gaugeR[ static_cast< std::size_t >( j - gaugeBase ) ] );
+				if ( isXPointRow( j ) )
+					return std::hypot( xR, xZ );
+				if ( currentIsUnknown && j == currentIndex )
+					return std::abs( sL );
+				return 0.0;
+			};
+			std::vector<double> naturalScale;
+			mfem::Vector naturalField, naturalBarField, naturalScratch, naturalSolved, naturalRhs;
+			std::vector<double> naturalBarBorder( static_cast< std::size_t >( nBorderTotal ), 0.0 );
+			std::vector<double> naturalScratchBorder( static_cast< std::size_t >( nBorderTotal ), 0.0 );
+			double naturalCorrection = 0.0;
+			auto scaledNorm = [ & ]( mfem::Vector const &field, std::vector<double> const &border ) -> double
+			{
+				double squares[ 3 ];
+				blockSquares( field, squares );
+				double total = 0.0;
+				for ( int b = 0; b < 3; ++b )
+					total += squares[ b ]/( naturalScale[ static_cast< std::size_t >( b ) ]
+					                        *naturalScale[ static_cast< std::size_t >( b ) ] );
+				for ( int j = 0; j < nBorderTotal; ++j )
+				{
+					double const v = border[ static_cast< std::size_t >( j ) ]
+					                 /naturalScale[ static_cast< std::size_t >( 3 + j ) ];
+					total += v*v;
+				}
+				return std::sqrt( total/static_cast< double >( n + nBorderTotal ) );
+			};
+			// The increment a bordered solution makes in the field:
+			// -( solved + sum_j p_j z_j ), as the trials below apply it.
+			auto fieldIncrement = [ & ]( mfem::Vector const &solved, std::vector<double> const &border,
+			                             mfem::Vector &out )
+			{
+				out.SetSize( n );
+				out.UseDevice( true );
+				out = solved;
+				for ( int j = 0; j < nBorderTotal; ++j )
+				{
+					if ( isXPointRow( j ) && !xColumnsLive )
+						continue;
+					out.Add( border[ static_cast< std::size_t >( j ) ], columnZ( j ) );
+				}
+				out.Neg();
+			};
+			// The rows that a trial re-reads -- the limiter contact's and the
+			// X-point's -- as this step's Jacobian had them.
+			mfem::Array<int> const frozenLimiterDofs( limiterDofs );
+			mfem::Vector const frozenLimiterShape( limiterShape );
+			mfem::Array<int> const frozenXFluxDofsR( xFluxDofsR );
+			mfem::Array<int> const frozenXFluxDofsZ( xFluxDofsZ );
+			mfem::Vector const frozenXFluxShape( xFluxShape );
+			if ( natural )
+			{
+				std::vector<double> magnitudes( static_cast< std::size_t >( 3 + nBorderTotal ), 0.0 );
+				{
+					double squares[ 3 ];
+					blockSquares( unknown, squares );
+					for ( int b = 0; b < 3; ++b )
+					{
+						int const size = blockOffsets[ b + 1 ] - blockOffsets[ b ];
+						magnitudes[ static_cast< std::size_t >( b ) ] =
+							size > 0 ? std::sqrt( squares[ b ]/static_cast< double >( size ) ) : 0.0;
+					}
+				}
+				for ( int j = 0; j < nBorderTotal; ++j )
+					magnitudes[ static_cast< std::size_t >( 3 + j ) ] = borderMagnitude( j );
+				bool const havePreviousMagnitudes = naturalPreviousMagnitudes.size() == magnitudes.size();
+				naturalScale.assign( magnitudes.size(), 1.0 );
+				for ( std::size_t v = 0; v < magnitudes.size(); ++v )
+					naturalScale[ v ] = havePreviousMagnitudes
+					                    ? 0.5*( magnitudes[ v ] + naturalPreviousMagnitudes[ v ] )
+					                    : magnitudes[ v ];
+				double const potentialScale = naturalScale[ 1 ] > 0.0 ? naturalScale[ 1 ] : 1.0;
+				for ( int b = 0; b < 3; ++b )
+					if ( !( naturalScale[ static_cast< std::size_t >( b ) ] > 0.0 ) )
+						naturalScale[ static_cast< std::size_t >( b ) ] = potentialScale;
+				for ( int j = 0; j < nBorderTotal; ++j )
+				{
+					double &w = naturalScale[ static_cast< std::size_t >( 3 + j ) ];
+					bool const ownScale = isGaugeRow( j ) || isXPointRow( j )
+					                      || ( currentIsUnknown && j == currentIndex );
+					if ( !ownScale )
+						w = potentialScale;
+					else if ( !( w > 0.0 ) || !std::isfinite( w ) )
+						w = 1.0;
+				}
+				naturalPreviousMagnitudes = magnitudes;
+
+				fieldIncrement( y, step, naturalField );
+				naturalCorrection = scaledNorm( naturalField, step );
+				borderStepHistory.back().correctionNorm = naturalCorrection;
+
+				// The predictor, from the last step the test accepted, both of
+				// its corrections re-measured in this step's scaling.
+				if ( naturalHavePrevious && naturalCorrection > 0.0 && std::isfinite( naturalCorrection ) )
+				{
+					double const previousNorm = scaledNorm( naturalPreviousField, naturalPreviousBorder );
+					double const acceptedNorm = scaledNorm( naturalAcceptedField, naturalAcceptedBorder );
+					naturalScratch.SetSize( n );
+					naturalScratch.UseDevice( true );
+					naturalScratch = naturalAcceptedField;
+					naturalScratch -= naturalField;
+					for ( int j = 0; j < nBorderTotal; ++j )
+						naturalScratchBorder[ static_cast< std::size_t >( j ) ] =
+							naturalAcceptedBorder[ static_cast< std::size_t >( j ) ]
+							- step[ static_cast< std::size_t >( j ) ];
+					double const difference = scaledNorm( naturalScratch, naturalScratchBorder );
+					damping = predictedDamping( monotonicityPredictor( previousNorm, acceptedNorm, difference,
+					                                                   naturalCorrection, naturalPreviousDamping ),
+					                            monotonicity );
+				}
+			}
+			else
+				naturalPreviousMagnitudes.clear();
+			naturalHavePrevious = false;
+			// Whether a trial of this step has been rejected or could not be
+			// evaluated: the reference's condition on lengthening a step.
+			bool naturalReduced = false;
+			double bestTheta = std::numeric_limits<double>::infinity();
+
+			/*
+			 * THE SIMPLIFIED CORRECTION AT THE TRIAL JUST EVALUATED: this
+			 * step's factorisation applied to `residual`, the trial's, through
+			 * the same elimination the direction took and against the rows
+			 * this step's Jacobian had. Returns Theta and leaves the field
+			 * increment in naturalBarField and the border's in
+			 * naturalBarBorder.
+			 *
+			 * A residual evaluated between the gradient and these back-solves
+			 * leaves the factorisation intact (MEASUREMENTS.md M-378, and
+			 * M-530 here: the simplified correction at the iterate itself is
+			 * the Newton correction to the last bit). What it changes is the
+			 * support and the rows' contact and X-point, which the trial is
+			 * meant to re-decide: the rows are swapped back to this step's for
+			 * the dot products, and on the device route they are the table
+			 * built from this step's.
+			 */
+			auto simplifiedCorrection = [ & ]() -> double
+			{
+				naturalSolved.SetSize( n );
+				if ( keptElimination == KeptElimination::Folded )
+				{
+					naturalRhs.SetSize( n );
+					naturalRhs.UseDevice( true );
+					naturalRhs = residual;
+					naturalRhs.Add( constraint, foldE );
+					queue( naturalRhs, naturalSolved );
+				}
+				else
+					queue( residual, naturalSolved );
+				flush();
+
+				mfem::Vector right( std::max( nBorderTotal, 1 ) );
+				right = 0.0;
+				if ( nBorderTotal > 0 )
+				{
+					bool dotted = false;
+					if ( keptDeviceDots )
+					{
+						mfem::Array<mfem::real_t const *> columnPointers;
+						columnPointers.UseDevice( true );
+						columnPointers.Append( naturalSolved.Read() );
+						mfem::Vector barDots;
+						dotted = dotRowsAgainstColumnsOnDevice( keptRowViews, columnPointers, barDots );
+						if ( dotted )
+						{
+							countedHostRead( barDots, __LINE__ );
+							for ( int i = 0; i < nBorderTotal; ++i )
+								right( i ) = barDots( i );
+						}
+					}
+					if ( !dotted )
+					{
+						mfem::Array<int> const trialLimiterDofs( limiterDofs );
+						mfem::Vector const trialLimiterShape( limiterShape );
+						mfem::Array<int> const trialXFluxDofsR( xFluxDofsR );
+						mfem::Array<int> const trialXFluxDofsZ( xFluxDofsZ );
+						mfem::Vector const trialXFluxShape( xFluxShape );
+						frozenLimiterDofs.Copy( limiterDofs );
+						limiterShape = frozenLimiterShape;
+						frozenXFluxDofsR.Copy( xFluxDofsR );
+						frozenXFluxDofsZ.Copy( xFluxDofsZ );
+						xFluxShape = frozenXFluxShape;
+						for ( int i = 0; i < nBorderTotal; ++i )
+							right( i ) = rowDot( i, naturalSolved );
+						trialLimiterDofs.Copy( limiterDofs );
+						limiterShape = trialLimiterShape;
+						trialXFluxDofsR.Copy( xFluxDofsR );
+						trialXFluxDofsZ.Copy( xFluxDofsZ );
+						xFluxShape = trialXFluxShape;
+					}
+					for ( int i = 0; i < nBorderTotal; ++i )
+						right( i ) -= constraintAt( i );
+				}
+
+				std::fill( naturalBarBorder.begin(), naturalBarBorder.end(), 0.0 );
+				switch ( keptElimination )
+				{
+				case KeptElimination::None:
+				case KeptElimination::Unavailable:
+					break;
+				case KeptElimination::Scalar:
+					naturalBarBorder[ 0 ] = right( 0 )/keptScalar;
+					break;
+				case KeptElimination::Folded:
+				{
+					// The fold's 2 x 2, its second row the potential's part of
+					// the axis row off the folded element, as the direction's.
+					mfem::Vector at;
+					entriesAt( naturalSolved, borderDofs, at, __LINE__ );
+					double q = 0.0;
+					for ( int i = 0; i < borderDofs.Size(); ++i )
+					{
+						int const dof = borderDofs[ i ];
+						if ( dof < blockOffsets[ 1 ] || dof >= blockOffsets[ 2 ]
+						     || potentialFes->GetElementForDof( dof - blockOffsets[ 1 ] ) != foldElement )
+							q += border( i )*at( i );
+					}
+					double const r1 = right( 0 );
+					naturalBarBorder[ 0 ] = ( r1*keptFold[ 3 ] - keptFold[ 1 ]*q )/keptFold[ 4 ];
+					double const eta = ( keptFold[ 0 ]*q - keptFold[ 2 ]*r1 )/keptFold[ 4 ];
+					naturalSolved.Add( eta, foldSolved );
+					break;
+				}
+				case KeptElimination::Dense:
+				{
+					mfem::DenseMatrixInverse inverse( keptDense );
+					mfem::Vector solved( nBorderTotal );
+					inverse.Mult( right, solved );
+					for ( int i = 0; i < nBorderTotal; ++i )
+						naturalBarBorder[ static_cast< std::size_t >( i ) ] = solved( i );
+					break;
+				}
+				case KeptElimination::Regularised:
+				{
+					mfem::Vector rhs( nBorderTotal ), solved( nBorderTotal );
+					for ( int i = 0; i < nBorderTotal; ++i )
+					{
+						double total = 0.0;
+						for ( int k = 0; k < nBorderTotal; ++k )
+							total += keptDense( k, i )*right( k );
+						rhs( i ) = total;
+					}
+					mfem::DenseMatrixInverse inverse( keptGram );
+					inverse.Mult( rhs, solved );
+					for ( int i = 0; i < nBorderTotal; ++i )
+						naturalBarBorder[ static_cast< std::size_t >( i ) ] = solved( i );
+					break;
+				}
+				}
+				fieldIncrement( naturalSolved, naturalBarBorder, naturalBarField );
+				return scaledNorm( naturalBarField, naturalBarBorder )/naturalCorrection;
+			};
+
 			int gentleUsed = 0;
 			int const trialBudget = 12 + topologyRetryValue;
-			for ( int trial = 0; trial < trialBudget && !accepted; ++trial )
+			// Each rejection at least halves lambda and a step lengthens only
+			// while nothing is rejected, so the natural test's trials end at
+			// lambda_min; the cap is a backstop against a defect, not a rule.
+			int const naturalTrialCap = 256;
+			bool belowFloor = false;
+			for ( int trial = 0; ( natural ? trial < naturalTrialCap && !belowFloor : trial < trialBudget ) && !accepted;
+			      ++trial )
 			{
 				double trialNorm = std::numeric_limits<double>::infinity();
 				double trialField = std::numeric_limits<double>::infinity();
@@ -23254,7 +23627,46 @@ namespace
 					             + penaltyWeight*std::sqrt( std::max(
 					                   0.0, trialNorm*trialNorm - targets ) );
 				}
-				if ( std::isfinite( trialMerit ) && trialMerit < bestNorm )
+				/*
+				 * A NEWTON STEP OF A FORWARD SOLVE IS JUDGED ON ITS SIMPLIFIED
+				 * CORRECTION, by the natural monotonicity test; see
+				 * setMonotonicityControl(). A trial that threw or whose
+				 * residual is not finite is the reference's failed
+				 * evaluation, and has no Theta.
+				 */
+				double theta = std::numeric_limits<double>::infinity();
+				double corrected = std::numeric_limits<double>::quiet_NaN();
+				if ( natural && !threw && std::isfinite( trialNorm ) )
+				{
+					theta = simplifiedCorrection();
+					if ( std::isfinite( theta ) )
+					{
+						naturalScratch.SetSize( n );
+						naturalScratch.UseDevice( true );
+						naturalScratch = naturalBarField;
+						naturalScratch.Add( -( 1.0 - damping ), naturalField );
+						for ( int j = 0; j < nBorderTotal; ++j )
+							naturalScratchBorder[ static_cast< std::size_t >( j ) ] =
+								naturalBarBorder[ static_cast< std::size_t >( j ) ]
+								- ( 1.0 - damping )*step[ static_cast< std::size_t >( j ) ];
+						corrected = monotonicityCorrector( naturalCorrection, damping,
+						                                   scaledNorm( naturalScratch, naturalScratchBorder ) );
+					}
+					else
+						theta = std::numeric_limits<double>::infinity();
+				}
+				if ( natural )
+					borderStepHistory.back().trialTheta.push_back( theta );
+
+				if ( natural )
+				{
+					if ( theta < bestTheta )
+					{
+						bestTheta = theta;
+						bestDamping = damping;
+					}
+				}
+				else if ( std::isfinite( trialMerit ) && trialMerit < bestNorm )
 				{
 					bestNorm = trialMerit;
 					bestDamping = damping;
@@ -23294,25 +23706,62 @@ namespace
 					           && trialMerit <= penaltyMerit
 					                            + 1.0e-4*damping*penaltySlope
 					           && penaltySlope < 0.0;
+				// The natural test replaces the merit's, and an accepted trial
+				// the corrector says is short is retried longer, while nothing
+				// in this step has been rejected.
+				double longer = 0.0;
+				if ( natural )
+				{
+					accepted = monotonicityPasses( theta, damping, monotonicity );
+					if ( accepted )
+					{
+						longer = increasedDamping( corrected, damping, naturalReduced, monotonicity );
+						if ( longer > 0.0 )
+							accepted = false;
+					}
+				}
 				if ( accepted )
 				{
 					borderStepHistory.back().damping = damping;
 					borderStepHistory.back().trials = trial + 1;
-					borderStepHistory.back().armijo = true;
+					borderStepHistory.back().accepted = true;
 					if ( axisRowChoice == AxisRow::Adaptive && damping == 1.0 && trialNorm <= 0.1*norm )
 						envelopeEngaged = true;
+					if ( natural )
+					{
+						borderStepHistory.back().theta = theta;
+						naturalPreviousField = naturalField;
+						naturalPreviousBorder = step;
+						naturalAcceptedField = naturalBarField;
+						naturalAcceptedBorder = naturalBarBorder;
+						naturalPreviousDamping = damping;
+						naturalHavePrevious = true;
+					}
+					continue;
 				}
 
 				// WHICH RUNG COMES NEXT, decided by HOW this one failed rather
 				// than by the iteration number. See the comment on the loop.
-				if ( threw && gentleUsed < topologyRetryValue )
+				// Under the natural test a failed evaluation is reduced by the
+				// same rungs, a rejected trial by the corrector, and lambda_min
+				// ends the step's trials.
+				double const gentle = ( threw && gentleUsed < topologyRetryValue ) ? 0.75 : 0.5;
+				if ( gentle == 0.75 )
 				{
-					damping *= 0.75;
 					++gentleUsed;
 					++borderStepHistory.back().topologyRetries;
 				}
+				if ( !natural )
+					damping *= gentle;
+				else if ( longer > 0.0 )
+					damping = longer;
 				else
-					damping *= 0.5;
+				{
+					naturalReduced = true;
+					damping = std::isfinite( theta ) ? rejectedDamping( corrected, damping, monotonicity )
+					                                 : failedDamping( gentle, damping, monotonicity );
+					belowFloor = damping < monotonicity.minimumDamping;
+				}
 			}
 
 			if ( !accepted )
@@ -23349,12 +23798,17 @@ namespace
 						  + borderStepHistory.back().lastTrialThrow;
 					throw std::runtime_error( "meq::GradShafranovSolver::solve: no damping of the bordered Newton step gave a finite residual -- " + why );
 				}
-				// The least-bad damping, which is NOT an Armijo step: it is how
-				// the residual rises from one iteration to the next, and the
-				// trace says so rather than leaving a reader to infer it.
+				// The least-bad damping, which the step's test did NOT accept:
+				// the least Theta under the natural test, the least merit
+				// otherwise. It is how the residual rises from one iteration to
+				// the next, and the trace says so rather than leaving a reader
+				// to infer it.
 				borderStepHistory.back().damping = bestDamping;
-				borderStepHistory.back().trials = 12;
-				borderStepHistory.back().armijo = false;
+				borderStepHistory.back().trials =
+					static_cast< int >( borderStepHistory.back().trialNorms.size() );
+				borderStepHistory.back().accepted = false;
+				if ( natural )
+					borderStepHistory.back().theta = bestTheta;
 
 				// EVERY border, or the fallback step puts the fields back on a
 				// damping the exterior coefficients and psi_bnd never received,

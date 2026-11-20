@@ -43,6 +43,7 @@ set(MEQ_UNIT_TESTS
 	ExteriorDtNTests
 	FluxFamilyTests
 	MaterialsTests
+	NaturalMonotonicityTests
 	OutputTests
 	AxisSearchTests
 	DeviceBasisTests

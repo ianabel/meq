@@ -1626,9 +1626,9 @@ namespace meq
 		 */
 		bool upDownSymmetry = false;
 
-		// [solver] LineSearchMerit -- what the Armijo backtracking compares,
-		// and NOT what is solved or when it stops. See
-		// meq::GradShafranovSolver::LineSearchMerit.
+		// [solver] LineSearchMerit -- what a Picard or blended step's Armijo
+		// test compares, and NOT what is solved or when it stops; a Newton
+		// step reads neither. See meq::GradShafranovSolver::LineSearchMerit.
 		LineSearchMeritChoice lineSearchMerit = LineSearchMeritChoice::Augmented;
 
 

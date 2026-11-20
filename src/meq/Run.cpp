@@ -517,16 +517,16 @@ namespace
 	 *
 	 * reportResiduals() above prints || ( R, gamma G ) || as one number, and one
 	 * number cannot say WHICH of six kinds of constraint carries it. These are
-	 * augmentedNorm()'s own terms with their weights applied, so a column that
-	 * dominates is a column the Armijo test is really deciding on -- and `gamma`
-	 * was derived from psi_ax's column alone.
+	 * augmentedNorm()'s own terms with their weights applied, the merit a
+	 * Picard step's Armijo test decides on and convergence is read from --
+	 * and `gamma` was derived from psi_ax's column alone.
 	 *
-	 * `damp` is the step length finally taken and `n` the halvings it cost: a
-	 * full Newton step reads 1.00e+00 at n = 1, and 1/8 or below means the
-	 * direction is being REJECTED rather than the problem being hard. `A` is
-	 * `NO` when Armijo refused and the fallback to the least-bad damping took a
-	 * non-improving step, which is how the residual rises from one row to the
-	 * next. `cos` is BorderStep::residualCollinearity, this iterate's field
+	 * `damp` is the step length finally taken and `n` the trials it cost: a
+	 * full Newton step reads 1.00e+00 at n = 1. `A` is `NO` when the step's
+	 * test refused every trial and the fallback took the least-bad one, which
+	 * is how the residual rises from one row to the next. `theta` is the
+	 * natural monotonicity test's contraction || dxbar || / || dx || at the
+	 * damping taken, `-` on a step it did not judge. `cos` is BorderStep::residualCollinearity, this iterate's field
 	 * residual against the previous one's. A `damp` below 1/64 is a CRAWL,
 	 * which GradShafranovSolver::setStallLimit() counts. `||y||` is the field
 	 * direction, whose finiteness nothing checked.
@@ -540,17 +540,20 @@ namespace
 			return;
 
 		std::printf( "\n   it     ||r||    g*axis     g*bnd     g*Ip"
-		             "   g*ext    g*xpt    g*targ      damp  n   A       cos       ||y||"
+		             "   g*ext    g*xpt    g*targ      damp  n   A     theta       cos       ||y||"
 		             "        X-point\n" );
 		auto const &steps = solver->borderSteps();
 		for ( std::size_t i = 0; i < steps.size(); ++i )
 		{
 			meq::GradShafranovSolver::BorderStep const &b = steps[ i ];
+			char theta[ 16 ] = "-";
+			if ( b.natural )
+				std::snprintf( theta, sizeof theta, "%8.2e", b.theta );
 			std::printf( "  %3zu  %9.3e %9.2e %9.2e %9.2e %8.1e %8.1e %8.1e"
-			             "  %8.2e %2d %4s  %8.5f  %10.3e  ( %7.4f, %7.4f )%s\n",
+			             "  %8.2e %2d %4s  %8s  %8.5f  %10.3e  ( %7.4f, %7.4f )%s\n",
 			             i, b.fieldNorm, b.axis, b.boundary, b.current,
 			             b.exterior, b.xPoint, b.targets, b.damping, b.trials,
-			             b.armijo ? "yes" : "NO", b.residualCollinearity,
+			             b.accepted ? "yes" : "NO", theta, b.residualCollinearity,
 			             b.directionNorm,
 			             b.xR, b.xZ,
 			             b.directionFinite ? "" : "  <- DIRECTION NOT FINITE" );
@@ -3534,8 +3537,9 @@ int meq::Run::Impl::setUp()
 		}
 
 
-		// `[solver] LineSearchMerit` -- which quantity Armijo compares. Not what
-		// is solved and not when it stops.
+		// `[solver] LineSearchMerit` -- which quantity a Picard or blended
+		// step's Armijo test compares. Not what is solved and not when it
+		// stops, and nothing a Newton step reads.
 		fresh->setLineSearchMerit(
 			config->getSolver().lineSearchMerit == meq::LineSearchMeritChoice::Field
 			? meq::GradShafranovSolver::LineSearchMerit::Field

@@ -338,6 +338,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/Materials.cpp
 	src/meq/MirrorExtraction.cpp
 	src/meq/MirrorGeometry.cpp
+	src/meq/NaturalMonotonicity.cpp
 	src/meq/Output.cpp
 	src/meq/PlasmaComponent.cpp
 	src/meq/PointLocator.cpp
@@ -466,6 +467,12 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 # scalar so that one suite runs in double and in single. The element's own
 # polynomial is read off mfem::FiniteElement by SourceIntegrator, which is
 # where MFEM enters. EDGE-NEWTON-PLAN.md section 4.5.
+
+# src/meq/NaturalMonotonicity.cpp is ABSENT from it too: the bordered
+# Newton's step acceptance, Deuflhard's natural monotonicity test with his
+# predictor and corrector for the damping, is norms in and dampings out. The
+# solver owns the vectors and the scaled norm; this owns the rules, so CI gates
+# them on small dense systems.
 
 # src/meq/RegularisedLeastSquares.cpp is ABSENT from it too: the inverse solve's
 # dense corner, INVERSE-AND-RECONSTRUCTION-PLAN.md IV-2, is a least squares of

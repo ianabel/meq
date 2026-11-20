@@ -23,6 +23,7 @@
 #include "DeviceNPC.hpp"
 #include "ExteriorDtN.hpp"
 #include "Materials.hpp"
+#include "NaturalMonotonicity.hpp"
 #include "PlasmaComponent.hpp"
 #include "PointLocator.hpp"
 #include "ResidentIterate.hpp"
@@ -702,7 +703,7 @@ namespace meq
 	 *
 	 * which is `solve the linear problem with the source frozen at the last
 	 * iterate` written as a defect correction. The increment form is used
-	 * because it is what lets the bordered elimination, the Armijo loop and the
+	 * because it is what lets the bordered elimination, the trial loop and the
 	 * augmented norm be reused unchanged; under hybridization applying
 	 * A_lin^-1 is a ComputeH plus a trace solve either way, so it costs nothing
 	 * extra.
@@ -752,8 +753,8 @@ namespace meq
 	 * points are the zeros of the residual for any choice, and a choice that
 	 * is not the exact derivative costs the order and not the answer.
 	 *
-	 * reaction = edge = 1 with slack 0 is Newton, the exact derivative and
-	 * today's Armijo test; reaction = edge = 0 is the bordered Picard's A_lin
+	 * reaction = edge = 1 with slack 0 is Newton, the exact derivative, whose
+	 * steps the natural monotonicity test judges; reaction = edge = 0 is the bordered Picard's A_lin
 	 * (meq::FieldLinearisation::Picard). Anything between is a blend, which no
 	 * shipped policy takes.
 	 */
@@ -767,8 +768,9 @@ namespace meq
 		/// eta >= 0, the nonmonotone allowance of Li & Fukushima's
 		/// derivative-free line search: a trial is accepted where
 		/// m( u + alpha d ) <= ( 1 + eta ) m( u ) - sigma_1 || alpha d ||^2,
-		/// sigma_1 the Armijo constant (meq::armijoConstant). Zero is today's
-		/// Armijo test, to the bit. A Picard or blended direction need not
+		/// sigma_1 the Armijo constant (meq::armijoConstant). Zero is the
+		/// Armijo test, except that zero with reaction = edge = 1 is Newton,
+		/// judged by the natural monotonicity test instead. A Picard or blended direction need not
 		/// descend the merit, which is what the allowance is for; it must be
 		/// summable over the solve, which is the policy's obligation.
 		double slack = 0.0;
@@ -788,10 +790,12 @@ namespace meq
 		bool operator==( LinearisationChoice const & ) const = default;
 	};
 
-	/// The Armijo test's sufficient-decrease constant: the bordered loop's
-	/// m( u + alpha d ) < ( 1 - c alpha ) m( u ), "the mildest useful constant"
-	/// -- what is wanted is a step that does not make things worse, not an
-	/// optimal one -- and Li & Fukushima's sigma_1 under a slack.
+	/// The Armijo test's sufficient-decrease constant, for a Picard or
+	/// blended step of the bordered loop (a Newton step is judged by the
+	/// natural monotonicity test): m( u + alpha d ) < ( 1 - c alpha ) m( u ),
+	/// "the mildest useful constant" -- what is wanted is a step that does not
+	/// make things worse, not an optimal one -- and Li & Fukushima's sigma_1
+	/// under a slack.
 	inline constexpr double armijoConstant = 1.0e-4;
 
 	/**
@@ -824,8 +828,8 @@ namespace meq
 		int sameChoiceSteps = 0;
 		/// setNewtonControl()'s cap on one linearisation's steps.
 		int budget = 0;
-		/// The merit -- the augmented norm the Armijo test and the history
-		/// read -- at this iterate, at the cold iterate (the reference), and
+		/// The merit -- the augmented norm the stopping test, a Picard step's
+		/// Armijo test and the history read -- at this iterate, at the cold iterate (the reference), and
 		/// the solve's target.
 		double merit = 0.0;
 		double reference = 0.0;
@@ -870,8 +874,9 @@ namespace meq
 	 * its failure sites (StepRecord::Site). Whatever it returns, the loop
 	 * guarantees: the step is nonsingular wherever the bordered elimination
 	 * is; the residual, the merit and the decisions do not depend on the
-	 * choice; and acceptance is the Armijo test, or Li & Fukushima's under a
-	 * slack. Convergence is declared on the merit whatever was chosen; the
+	 * choice; and acceptance is the natural monotonicity test on a Newton
+	 * choice, the Armijo test on the merit on any other, or Li & Fukushima's
+	 * under a slack. Convergence is declared on the merit whatever was chosen; the
 	 * round-off stop only under Newton.
 	 */
 	class LinearisationPolicy
@@ -4112,7 +4117,7 @@ namespace meq
 				/// unknown -- the KINSOL ones drive a residual of their own and
 				/// the two Picard ones build no Jacobian to border. This one is
 				/// built the other way round: the border, its elimination, its
-				/// Armijo loop and its augmented norm are untouched, and the
+				/// trial loop and its augmented norm are untouched, and the
 				/// ONLY thing that moves is which linearisation the field block
 				/// of the Jacobian carries. See meq::FieldLinearisation.
 				///
@@ -4330,7 +4335,7 @@ namespace meq
 
 			/**
 			 * RETRY A TRIAL THAT BROKE THE TOPOLOGY AT A SHORTER STEP, before
-			 * handing it to the Armijo ladder. Default 0, which is off.
+			 * reducing it by the acceptance's own rule. Default 0, which is off.
 			 *
 			 * MEQ's line search turns a thrown constraint and an overflowing
 			 * merit into the same infinite trial norm, so both halve and both
@@ -4363,17 +4368,17 @@ namespace meq
 			 * GIVE UP ON A BORDERED NEWTON THAT HAS STOPPED MOVING, rather
 			 * than running it to the iteration cap.
 			 *
-			 * A CRAWL is a step the line search shortened below 1/64 of the
+			 * A CRAWL is a step the acceptance shortened below 1/64 of the
 			 * Newton step. After `steps` of them in a row the bordered Newton
 			 * throws, saying so, and the driver's retry rung takes over at
 			 * once; a bordered Picard phase hands off to Newton instead. Any
 			 * step at 1/64 or longer resets the count.
 			 *
-			 * The step length and not the Armijo test, because DIII-D shaped's
-			 * cold start alternates accepted and refused steps at a damping
-			 * near 1e-3 for 188 steps in a row -- a count of Armijo failures
-			 * never fires on it -- and not the residuals' collinearity, which
-			 * the stall does not need.
+			 * The step length and not a count of refused tests, because a
+			 * crawl can alternate accepted and refused steps -- DIII-D
+			 * shaped's cold start did, at a damping near 1e-3, for 188 steps
+			 * -- and not the residuals' collinearity, which the stall does not
+			 * need.
 			 *
 			 * @param steps consecutive crawls before giving up; zero is off.
 			 *
@@ -4383,6 +4388,34 @@ namespace meq
 
 			/// setStallLimit().
 			int stallLimit() const;
+
+			/**
+			 * THE BORDERED NEWTON'S STEP ACCEPTANCE: Deuflhard's natural
+			 * monotonicity test and his damping rules (meq::MonotonicityControl,
+			 * NaturalMonotonicity.hpp), on every Newton step of the bordered
+			 * loop. A trial `x + lambda dx` is accepted on the simplified
+			 * correction `J( x )^-1 R( x + lambda dx )`, the step's own
+			 * factorisation applied to the trial's residual, measured against
+			 * `dx` in a norm scaled per variable -- each field block by its
+			 * root-mean-square and each border by the field it is a value of
+			 * -- and never on a decrease of the residual, whose scaling is the
+			 * equations' and not the unknowns' (MEASUREMENTS.md M-530).
+			 *
+			 * A Picard or blended linearisation (setLinearisationPolicy())
+			 * and an inverse solve keep their tests on the merit: the first
+			 * has no Newton correction to contract, the second is a least
+			 * squares whose merit is its exact penalty.
+			 *
+			 * A library control and never a TOML key: the defaults are the
+			 * reference's constants, and which root a solve reaches depends
+			 * on them.
+			 *
+			 * @throws std::invalid_argument for a control outside its ranges.
+			 */
+			void setMonotonicityControl( MonotonicityControl const &control );
+
+			/// setMonotonicityControl().
+			MonotonicityControl const &monotonicityControl() const;
 
 			/**
 			 * THE LONGEST RUN OF CRAWLS IN THE LAST BORDERED solve(), whether
@@ -5577,7 +5610,9 @@ namespace meq
 			 */
 			void setXPointMeritWeight( double weight );
 
-			/// What the Armijo backtracking compares.
+			/// What the Armijo test on a Picard or blended step compares. A
+			/// Newton step is judged by the natural monotonicity test
+			/// (setMonotonicityControl()) and reads neither.
 			enum class LineSearchMerit
 			{
 				/// `augmentedNorm` -- the field residual and every border
@@ -5601,9 +5636,8 @@ namespace meq
 				Field
 			};
 
-			/// Which merit the line search compares. `Augmented` by default,
-			/// which is what every measurement before MEASUREMENTS.md M-115 was
-			/// taken with.
+			/// Which merit a Picard or blended step's Armijo test compares.
+			/// `Augmented` by default.
 			void setLineSearchMerit( LineSearchMerit choice );
 
 			/// The choice setLineSearchMerit() last made.
@@ -5618,7 +5652,7 @@ namespace meq
 			 *        setXPointBoundary() was given. Zero, the default, is off.
 			 *
 			 * The rejection is refreshXPoint()'s out-of-the-mesh rejection moved
-			 * inward: the trial throws inside the Armijo loop and is halved, so a
+			 * inward: the trial throws inside the trial loop and is shortened, so a
 			 * step that would relocate the null is shortened until it does not.
 			 * BS-5, MEASUREMENTS.md M-247 and M-248.
 			 *
@@ -6998,13 +7032,15 @@ namespace meq
 			 * perturbation at all), to every exterior transmission residual, and,
 			 * after the further factor xScale = R h, to XP-3's two rows. If the
 			 * merit is dominated by a term whose scale was borrowed from another
-			 * unknown, the Armijo test rejects steps that improve the field and
-			 * the iteration crawls at a damping of 1/8 or 1/512 -- which is a
-			 * property of the RULER and not of the direction.
+			 * unknown, a test on the merit rejects steps that improve the field
+			 * and the iteration crawls at a damping of 1/8 or 1/512 -- which is
+			 * a property of the RULER and not of the direction, and why a Newton
+			 * step is judged by the natural monotonicity test instead
+			 * (setMonotonicityControl()).
 			 *
 			 * So each entry carries the weighted contributions separately, the
-			 * damping that was finally taken, and whether Armijo accepted it or
-			 * the fallback to `bestDamping` did. `directionFinite` is the other
+			 * damping that was finally taken, and whether the step's test
+			 * accepted it or the fallback to `bestDamping` did. `directionFinite` is the other
 			 * half: the bordered SOLUTION is checked for finiteness but the field
 			 * direction `y` and the sensitivity column `z` are not, so a
 			 * non-finite direction reaches the line search and fails all twelve
@@ -7126,10 +7162,27 @@ namespace meq
 				/// How many halvings were tried before one was taken. 1 means
 				/// the full step was accepted.
 				int trials = 0;
-				/// Whether the Armijo test accepted, as against falling back to
-				/// the least-bad damping, which is how a non-improving step is
-				/// taken and how the residual can RISE from step to step.
-				bool armijo = false;
+				/// Whether the step's acceptance test passed -- the natural
+				/// monotonicity test on a Newton step, the merit's test on a
+				/// Picard, blended or inverse one -- as against falling back to
+				/// the least-bad trial, which is how a step that does not
+				/// contract is taken and how the residual can RISE from step
+				/// to step.
+				bool accepted = false;
+				/// Whether the natural monotonicity test judged this step
+				/// (setMonotonicityControl()): a Newton step of a forward solve.
+				bool natural = false;
+				/// || dx ||, the Newton correction in the scaled norm, zero
+				/// where the step was not judged by it.
+				double correctionNorm = 0.0;
+				/// Theta = || dxbar || / || dx || at the damping taken, the
+				/// contraction the test accepted; infinite where no trial
+				/// produced one, zero where the step was not judged by it.
+				double theta = 0.0;
+				/// Theta at every trial, in the order tried, beside trialNorms;
+				/// infinite for a trial that threw or whose residual was not
+				/// finite. Empty where the step was not judged by it.
+				std::vector<double> trialTheta;
 				/// || y || and || z ||, the field direction and the psi_ax
 				/// sensitivity column. Non-finite here means the line search was
 				/// handed a direction it could never damp into usefulness.
@@ -8329,6 +8382,8 @@ namespace meq
 
 			/// setStallLimit(). Zero is off.
 			int stallStepsValue = 0;
+			/// setMonotonicityControl().
+			MonotonicityControl monotonicityControlValue;
 			/// longestCrawl().
 			int longestCrawlValue = 0;
 
