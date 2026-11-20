@@ -8163,8 +8163,10 @@ namespace meq
 			                         mfem::Vector const &state, mfem::Vector const &r,
 			                         mfem::Vector const *r0 ) const;
 
-			/// R0 for localiseBorderStep(), kept from the step's start.
+			/// R0 for localiseBorderStep(), and the state it was taken at,
+			/// kept from the step's start.
 			mutable mfem::Vector localiseResidual;
+			mutable mfem::Vector localiseState;
 
 			/// The flux law of a Delta that reads psi, or of any Delta beside
 			/// setConductorField(): R/( 1 - Delta ), its psi-derivative, and the

@@ -4331,14 +4331,24 @@ namespace
 		// lambda_K from the face integrators' own tau around it.
 		mfem::real_t const *sr = state.HostRead();
 		mfem::GridFunction psi( potentialFes.get(), const_cast<mfem::real_t *>( sr ) + blockOffsets[ 1 ] );
+		// The step's starting state, for the following tau's branch at each
+		// face point: a point whose branch differs between it and the trial
+		// is a kink of max( tau_b, follow ) inside the step.
+		bool const branches = reactionStabilization && r0 != nullptr
+		                      && localiseState.Size() == state.Size();
+		mfem::GridFunction psi0( potentialFes.get(),
+		                         const_cast<mfem::real_t *>( branches ? localiseState.HostRead() : sr )
+		                         + blockOffsets[ 1 ] );
 		mfem::HDGStabilization const *stab = reactionStabilization
 			? reactionStabilization.get()
 			: ( tauScalingChoice == TauScaling::Diffusion
 			    ? static_cast<mfem::HDGStabilization const *>( &scaledStabilization )
 			    : static_cast<mfem::HDGStabilization const *>( &stabilization ) );
 		int const order2 = 2*potentialFes->GetMaxElementOrder() + 2;
+		int switched = 0, facePoints = 0;
 		auto criterion = [ & ]( int e, double &c, double &lambda, double &rc, double &zc )
 		{
+			switched = facePoints = 0;
 			mfem::IsoparametricTransformation tr;
 			mesh.GetElementTransformation( e, &tr );
 			mfem::IntegrationRule const &ir = mfem::IntRules.Get( tr.GetGeometryType(), order2 );
@@ -4381,6 +4391,17 @@ namespace
 					side.SetIntPoint( &eip );
 					double const u = psi.GetValue( side, eip );
 					double const tau = stab->Eval( 0.0, 0.0, u, u, side );
+					if ( branches )
+					{
+						auto const &following =
+							static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
+						double const u0 = psi0.GetValue( side, eip );
+						bool const now = following.followScale( side, u, u ) > 0.0;
+						bool const before = following.followScale( side, u0, u0 ) > 0.0;
+						++facePoints;
+						if ( now != before )
+							++switched;
+					}
 					boundaryIntegral += fir.IntPoint( q ).weight*faceTr.Weight()*tau;
 				}
 			}
@@ -4397,6 +4418,8 @@ namespace
 			std::printf( " | e%d (%.3f,%.3f) %.2f c/l %.3f", e, rc, zc,
 			             total + trace > 0.0 ? perElement[ static_cast<std::size_t>( e ) ]/( total + trace ) : 0.0,
 			             lambda > 0.0 ? c/lambda : 0.0 );
+			if ( branches )
+				std::printf( " sw %d/%d", switched, facePoints );
 		}
 		std::printf( "\n" );
 		std::fflush( stdout );
@@ -21746,6 +21769,8 @@ namespace
 				{
 					localiseResidual = residual;
 					localiseResidual.HostReadWrite();
+					localiseState = unknown;
+					localiseState.HostReadWrite();
 					localiseBorderStep( "R0", iteration, 0.0, unknown, localiseResidual, nullptr );
 				}
 				record.axis = gamma*constraint;
