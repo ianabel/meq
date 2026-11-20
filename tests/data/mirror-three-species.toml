@@ -1,8 +1,8 @@
 # TEST FIXTURE: examples/mirror-three-species.toml at the resolution the suite runs it at,
 # k = 2 and PlasmaSize = 0.1, its data paths relative to here. The shipped
-# example is the same problem at the resolution that reaches 1e-7 in the
-# labels (MEASUREMENTS.md M-494, M-497); ConfigTests holds the two to
-# differing in those two keys and nothing else.
+# example is the same problem at the resolution that reaches 5e-7 in the
+# labels (MEASUREMENTS.md M-498); ConfigTests holds the two to differing in
+# PolynomialDegree and PlasmaSize and nothing else.
 #
 # THREE SPECIES ON A ROTATING MIRROR AT M = 6, IN THE MIDPLANE GAUGE.  One command:
 #

@@ -4331,8 +4331,8 @@ BOOST_AUTO_TEST_SUITE( mirror_keys )
 
 /// THE SUITE'S MIRRORS ARE THE SHIPPED ONES AT THE SUITE'S RESOLUTION.
 /// tests/data/mirror-*.toml are what every test that runs a mirror reads, at
-/// k = 2 and PlasmaSize 0.1; the shipped examples reach 1e-7 in their labels
-/// at a higher degree and a finer PlasmaSize (M-494, M-497). Comments aside,
+/// k = 2 and PlasmaSize 0.1; the shipped examples reach 5e-7 in their labels
+/// at a finer PlasmaSize (M-498). Comments aside,
 /// with each data path written from its own directory, the two differ in
 /// PolynomialDegree and PlasmaSize and in nothing else.
 BOOST_AUTO_TEST_CASE( the_fixture_mirrors_are_the_shipped_ones_but_for_resolution )

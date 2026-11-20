@@ -27,27 +27,15 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   driver running the cut rule beside a box by default ([discretisation]
   CutRule), refused under --device until CE-6. MirrorBoxCutRule,
   ThroatPolygonTests, MirrorGeometry and RotatingMirror are the acceptance.
-  - THE SHIPPED MIRROR'S RESOLUTION, THE USER'S CHOICE: at k = 2, PlasmaSize
-    0.1 its labels are good to 6e-04 in psi_bnd (2e-05 in psi_inner), at one
-    mesh realisation of a pre-asymptotic resolution; 1e-7 needs k = 4 at
-    PlasmaSize 0.05 (58 s against 6.8 s) or k = 3 at 0.025 (75 s). The
-    estimator refines the plasma's current peak at the midplane, not the
-    ends (M-494).
-  - PythonProfiles's held-crossing case asserts the second held re-solve
-    takes no step: its first residual is a mesh realisation's, 4.9e-15 to
-    1.2e-13 over six shipped-mirror meshes of either end shape against the
-    example's absolute tolerance 1e-14, so it takes one on four of the six,
-    two plane-ended; the third takes none on all six, and the restarted
-    state is its own fixed point to 2e-16 (M-493). Red on ce8's mesh; the
-    assertion is the user's to decide.
   - FIX ADAPTIVITY ON THE MIRROR CONFIGURATION (the user's request; M-497).
     The residual estimator refines the plasma's current peak and does not
     track the labels' error: at k = 4, psi_inner at the electrode point
     stays 1e-5 off for seven cycles while eta falls 25-fold; the
     label-error-to-eta ratio spreads twenty-fold across k = 2 to 4; and
     adaptive k = 4 takes nine times uniform k = 4 at PlasmaSize 0.05 to reach
-    1e-7. So the shipped mirrors are uniform at their 1e-7 resolution (k = 4,
-    PlasmaSize 0.05; three species k = 3, 0.025, M-498). The candidate fix
+    the labels' 5e-7. So the shipped mirrors are uniform at their cheapest
+    5e-7 resolution (k = 2 at PlasmaSize 0.02; three species k = 2 at 0.035,
+    M-498). The candidate fix
     is a goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
   - THE BORDERED NEWTON'S LINE SEARCH CRAWLS ON THE j = 0 BOX (M-496, ce6's

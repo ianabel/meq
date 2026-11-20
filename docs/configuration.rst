@@ -300,10 +300,11 @@ with every printed number looking exactly as it should.
 ``examples/diverted-tokamak-generated.toml`` is the worked example for a
 tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
 ``AlignPlasma`` meshes the support's ends fitted to the field. **Its
-``PlasmaSize`` and ``PolynomialDegree`` are the 1e-7 ones**: at ``k = 4`` and
-0.05 both labels sit within 4e-8 of a refined reference, in about a minute on
-four threads, where ``k = 2`` at 0.1 is 2e-5 and 6e-4 off (``MEASUREMENTS.md``
-M-494, M-497); the three-species mirror takes ``k = 3`` at 0.025 (M-498).
+``PlasmaSize`` and ``PolynomialDegree`` are the cheapest that put the labels
+within 5e-7**: at ``k = 2`` and 0.02 both sit within 3e-7 of a refined
+reference, in about forty seconds on four threads, where 0.1 is 2e-5 and
+6e-4 off (``MEASUREMENTS.md`` M-494, M-498); the three-species mirror takes
+0.035 (M-498).
 ``[adaptivity]`` does not reach those labels cheaper on a mirror: its
 estimator refines the plasma's current peak and not the points the labels
 are read at.

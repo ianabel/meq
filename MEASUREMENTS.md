@@ -22590,32 +22590,42 @@ only after the seventh cycle. Wall times, on an unloaded machine: `k = 2`
 ten cycles 76 s, `k = 3` ten 209 s, `k = 4` ten 530 s, against uniform
 `k = 4` at 0.05 58 s and at 0.025 71 s. (The `k = 4` five-to-seven-cycle
 runs ran at a load near 30, so their times, 268 to 713 s, are not
-comparable.) The examples are unchanged pending the decision.
+comparable.) The shipped settings are M-498's.
 
 ### M-498
 
-**THE SHIPPED THREE-SPECIES MIRROR REACHES 1e-07 IN ITS LABELS AT k = 3,
-PlasmaSize 0.025; AT 0.05, k = 3 AND k = 4 READ 9.8e-08 AND 1.1e-07, AT THE
-REFERENCE'S OWN RESOLUTION.** Worktree `ce8`, double,
-`examples/mirror-three-species.toml` through `meq-run`, uniform, varied in
-PolynomialDegree and PlasmaSize only, the labels relative to `k = 4` at
-PlasmaSize 0.025 (`ψ_inner` 5.591541691553e-03, `ψ_bnd` 6.584059871995e-02),
-with the wall time at four threads on a machine loaded near 18 (so the times
-read high against M-494's):
+**THE SHIPPED MIRRORS' CHEAPEST UNIFORM SETTINGS FOR 5e-07 IN THEIR LABELS:
+`k = 2` AT PlasmaSize 0.02 FOR THE ROTATING MIRROR, `k = 2` AT 0.035 FOR
+THREE SPECIES.** Worktree `ce8`, double, each example through `meq-run`,
+uniform, varied in PolynomialDegree and PlasmaSize only; the labels relative
+to `k = 4` at PlasmaSize 0.025 (rotating: `ψ_inner` 5.548241584098e-03,
+`ψ_bnd` 6.529883122475e-02; three species: 5.591541691553e-03,
+6.584059871995e-02; `k = 3` at 0.025 agrees with each to 2.8e-08 to
+6.4e-08 and 1.6e-08). Wall time at four threads, the candidates run in one
+batch beside one other four-thread job, so read the times against each
+other; M-494's unloaded `k = 4` at 0.05 took 58 s.
 
-| `k` | PlasmaSize | elements | `ψ_inner` | `ψ_bnd` | wall |
-|---|---|---|---|---|---|
-| 2 | 0.1 (the suite's) | 1163 | +1.2e-05 | −9.4e-05 | 13.5 s |
-| 2 | 0.05 | 3295 | −8.2e-07 | −2.6e-07 | 19.2 s |
-| 3 | 0.05 | 3295 | +9.8e-08 | −1.2e-08 | 37.3 s |
-| 4 | 0.05 | 3295 | −1.1e-07 | +5.8e-09 | 80.2 s |
-| 2 | 0.025 | 10638 | +2.5e-07 | −1.9e-08 | 48.0 s |
-| 3 | 0.025 (shipped) | 10638 | +1.6e-08 | +1.6e-08 | 103.0 s |
-| 4 | 0.025 (reference) | 10638 | | | 193.7 s |
+| mirror | `k` | PlasmaSize | elements | `ψ_inner` | `ψ_bnd` | wall |
+|---|---|---|---|---|---|---|
+| rotating | 2 | 0.1 (the suite's) | 1163 | −2.2e-05 | −6.4e-04 | |
+| rotating | 2 | 0.025 | 10638 | −5.0e-07 | −2.2e-07 | |
+| rotating | **2** | **0.02 (shipped)** | 15831 | −2.9e-07 | −5.4e-08 | 37.8 s |
+| rotating | 3 | 0.05 | 3295 | −7.4e-07 | −2.6e-07 | |
+| rotating | 3 | 0.04 | 4722 | −2.5e-07 | −7.8e-08 | 40.2 s |
+| rotating | 3 | 0.035 | 5948 | −4.6e-08 | +1.3e-07 | 48.5 s |
+| rotating | 4 | 0.07 | 1966 | −8.8e-07 | +7.0e-07 | 54.8 s |
+| rotating | 4 | 0.05 | 3295 | −3.9e-08 | −6.5e-09 | 49.7 s |
+| three species | 2 | 0.1 (the suite's) | 1163 | +1.2e-05 | −9.4e-05 | |
+| three species | 2 | 0.05 | 3295 | −8.2e-07 | −2.6e-07 | |
+| three species | 2 | 0.04 | 4722 | −6.6e-07 | −3.6e-08 | 37.6 s |
+| three species | **2** | **0.035 (shipped)** | 5948 | −1.3e-07 | +2.6e-07 | 42.0 s |
+| three species | 3 | 0.07 | 1966 | −9.9e-08 | +7.2e-07 | 53.6 s |
+| three species | 3 | 0.05 | 3295 | +9.8e-08 | −1.2e-08 | 64.0 s |
+| three species | 2 | 0.025 | 10638 | +2.5e-07 | −1.9e-08 | |
+| three species | 4 | 0.05 | 3295 | −1.1e-07 | +5.8e-09 | |
 
-`k = 3` and `k = 4` at 0.025 agree to 1.6e-08, the reference's resolution;
-at 0.05 `ψ_inner` sits at 1e-07 on both degrees, inside that, so the
-shipped example takes 0.025, the cheapest setting with a margin.
+The rotating mirror's `k = 3` at 0.04 is as cheap, within the batch's
+noise, with `ψ_inner` 2.5e-07 off.
 
 ### M-520
 

@@ -64,14 +64,14 @@ PlasmaRMin = 0.0
 PlasmaRMax = 0.75
 PlasmaZMin = -1.5
 PlasmaZMax = 1.5
-PlasmaSize = 0.025
+PlasmaSize = 0.035
 AlignPlasma = true
 
-# THE RESOLUTION IS THE 1e-7 ONE: k = 3 at PlasmaSize 0.025 puts both labels
-# within 2e-8 of a refined reference; at 0.05 k = 3 and k = 4 read 9.8e-8
-# and 1.1e-7, at the reference's own resolution (MEASUREMENTS.md M-498).
+# THE RESOLUTION IS THE 5e-7 ONE, THE CHEAPEST THAT REACHES IT: k = 2 at
+# PlasmaSize 0.035 puts both labels within 3e-7 of a refined reference, in
+# about forty seconds on four threads (MEASUREMENTS.md M-498).
 [discretisation]
-PolynomialDegree = 3
+PolynomialDegree = 2
 
 [solver]
 NewtonRelativeTolerance = 1.0e-12
