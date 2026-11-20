@@ -184,8 +184,26 @@ namespace meq
 						{
 							mfem::real_t const magnitude =
 								total < mfem::real_t( 0 ) ? -total : total;
+							/*
+							 * THE HOST'S STEP IN DOUBLE, AND THE FORMAT'S OWN IN
+							 * SINGLE. The host differences dF/dpsi in double at
+							 * 1e-6 relative whatever real_t is; here the
+							 * difference is real_t's, and at 1e-6 of psi in
+							 * single it is round-off: the seam's Newton steps
+							 * then left the element loop's by 1.2% at step one.
+							 * A central difference's best step is the cube root
+							 * of epsilon, 4.9e-3 in single, where the
+							 * truncation is 2.4e-5 relative; in double the
+							 * host's 1e-6 stands, so both routes difference
+							 * alike there.
+							 */
+#ifdef MFEM_USE_SINGLE
+							mfem::real_t const relative = mfem::real_t( 4.9237e-3 );   // cbrt( FLT_EPSILON )
+#else
+							mfem::real_t const relative = mfem::real_t( 1.0e-6 );
+#endif
 							mfem::real_t const step =
-								mfem::real_t( 1.0e-6 )*( magnitude + mfem::real_t( 1.0e-3 ) );
+								relative*( magnitude + mfem::real_t( 1.0e-3 ) );
 							mfem::real_t const dc =
 								( sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total + step )
 								  - sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total - step ) )
