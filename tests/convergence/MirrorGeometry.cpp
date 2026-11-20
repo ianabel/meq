@@ -655,8 +655,6 @@ BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 			                                         std::pow( 2.0, halvings ) );
 			std::printf( " %9.3f", overall );
 			double const wanted = order + 1.0;
-			if ( !meq::tests::rateOfOrderIsMeasurable( wanted ) )
-				continue;
 			BOOST_TEST( overall > wanted - 0.3,
 				"k = " << order << ": " << quantityName[ q ] << " converges on the traced coil "
 				"field at " << overall << " over the ladder against " << wanted );
@@ -706,9 +704,8 @@ BOOST_AUTO_TEST_CASE( theVolumeDerivativeIsTheDifferenceOfTheVolume )
 	double const overall = meq::tests::rate( gaps.front(), gaps.back(), 4.0 );
 	std::printf( "    rate %.3f\n", overall );
 	BOOST_TEST( gaps.back() < 1.0e-5, "V' and the difference of V part by " << gaps.back() );
-	if ( meq::tests::rateOfOrderIsMeasurable( order + 1.0 ) )
-		BOOST_TEST( overall > order + 1.0 - 0.3,
-			"V' and the difference of V meet at " << overall << " under h, against k+1" );
+	BOOST_TEST( overall > order + 1.0 - 0.3,
+		"V' and the difference of V meet at " << overall << " under h, against k+1" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -737,7 +734,7 @@ BOOST_AUTO_TEST_CASE( aMirrorWhoseThroatIsItsPeakSetsNoBit )
 	printHeader();
 	printErrors( "exact field", e );
 	for ( int q = 0; q < Quantities; ++q )
-		BOOST_TEST( e.rms[ q ] < meq::tests::scalarAgreementFloor( 1.0e-6, 1.0 ),
+		BOOST_TEST( e.rms[ q ] < 1.0e-6,
 			quantityName[ q ] << " on the exact field is " << e.rms[ q ]
 			<< " from the traced one, which is no discretisation error" );
 }
@@ -801,7 +798,7 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsSZeroAndEachHalfIsNormalisedByItsOwnLength )
 	options.lines = 5;
 	options.nodes = 17;
 	meq::MirrorGeometry const family = familyOn( *f->tracer, f->field(), exactOrder, options );
-	double const floor = meq::tests::scalarAgreementFloor( 1.0e-6, 1.0 );
+	double const floor = 1.0e-6;
 	BOOST_TEST_REQUIRE( family.s.size() == options.nodes );
 	std::size_t const middle = ( family.s.size() - 1 )/2;
 	BOOST_TEST_REQUIRE( family.s[ middle ] == 0.0 );
@@ -896,8 +893,7 @@ BOOST_AUTO_TEST_CASE( theSolvedAsymmetricFamilyConvergesOnTheTracedField )
 		                                         std::pow( 2.0, halvings ) );
 		std::printf( " %9.3f", overall );
 		double const wanted = order + 1.0;
-		if ( meq::tests::rateOfOrderIsMeasurable( wanted ) )
-			BOOST_TEST( overall > wanted - 0.3,
+		BOOST_TEST( overall > wanted - 0.3,
 				"k = " << order << ": the asymmetric " << quantityName[ q ] << " converges on the "
 				"traced coil field at " << overall << " over the ladder against " << wanted );
 	}
@@ -1021,7 +1017,7 @@ BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 		             "from the default's\n", asked.lines[ l ].normalisedFlux,
 		             asked.lines[ l ].fitDistance, plain.lines[ l ].fitDistance,
 		             plain.lines[ l ].modes, gap );
-		BOOST_TEST( gap < meq::tests::scalarAgreementFloor( 1.0e-6, 1.0 ) );
+		BOOST_TEST( gap < 1.0e-6 );
 	}
 
 	std::unique_ptr<ExactField> const bump = exactField( packsWithMiddle( 0.6 ), exactOrder,
@@ -1296,7 +1292,7 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 				                                      differences.size() - 1 ) ) );
 			std::printf( " %11.3f", rate );
 			double const wanted = std::min( order + 1.0, 3.5 );
-			if ( order == 2 && meq::tests::rateOfOrderIsMeasurable( wanted ) )
+			if ( order == 2 )
 				BOOST_TEST( rate > wanted - 0.3,
 					"k = " << order << ": mirror-rotating's " << name << " converges at " << rate
 					<< " under h against " << wanted );
