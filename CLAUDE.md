@@ -188,7 +188,9 @@ From the project directory, `..`:
 
 ```sh
 git -C source submodule update --init --recursive     # extern/toml11
-cmake -S source -B builds/double -DMFEM_DIR=$PWD/../mfem/install-nocuda
+cmake -S source -B builds/double -DMFEM_DIR=$PWD/../mfem/install-nocuda \
+      -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache       # every tree; worktrees share objects
 cmake --build builds/double -j6
 cmake --install builds/double                         # -> install/double
 cd builds/double && OMP_NUM_THREADS=4 ctest -j4
