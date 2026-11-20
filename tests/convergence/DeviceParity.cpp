@@ -77,6 +77,7 @@
 #include <vector>
 
 #include "SourceTree.hpp"
+#include "meq/SourceView.hpp"
 
 namespace
 {
@@ -121,6 +122,10 @@ namespace
 		/// text, or are removed where it is empty; every occurrence of an
 		/// array table. A header that is missing throws, as an edit does.
 		std::vector<std::pair<std::string, std::string>> tables = {};
+		/// Whether the case needs MEQ's device kernels to run under a Device
+		/// at all: the library refuses it, by design, on a build whose
+		/// *Device.cpp files are host stubs. Skipped loudly there.
+		bool needsKernels = false;
 	};
 
 	/// The file to hand the driver: the shipped one, or a copy in the scratch
@@ -468,7 +473,9 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 	 * which has no device form and is refused there, so its [source] becomes
 	 * the mhd source on the limited tokamak's tables on the same box: p' and
 	 * gg' go as Psi^2, so F jumps at the inner label and is continuous at the
-	 * outer. At PlasmaSize 0.1, since `debug` is the expensive arm.
+	 * outer, scaled by 0.1: at the tables' own amplitude the first step's
+	 * trial cuts an element by both labels. At PlasmaSize 0.1, since `debug`
+	 * is the expensive arm.
 	 */
 	Case const mirror
 		{ "mirror-rotating", true,
@@ -478,8 +485,10 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 		      "[source]\nType = \"mhd\"\nPPrimeFile = \""
 		          + meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
 		          + meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"
-		          "ConfineToPlasma = true\nSupportShape = \"box\"\nAxialEdge = 1.5\n" },
-		    { "[[source.species]]", "" } } };
+		          "PPrimeScale = 0.1\nGGPrimeScale = 0.1\nConfineToPlasma = true\nSupportShape = \"box\"\n"
+		          "AxialEdge = 1.5\n" },
+		    { "[[source.species]]", "" } },
+		  true };
 
 	Case const cases[] = { rectangle, diiid, moving, surfaces, qDriven, mirror };
 
@@ -489,6 +498,14 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 
 	for ( Case const &which : cases )
 	{
+		if ( which.needsKernels && !meq::deviceKernelsBuilt() )
+		{
+			std::printf( "    %-18s %-8s %s\n", which.stem, "all",
+			             "SKIPPED -- this build has no device kernels (MEQ's "
+			             "*Device.cpp files are host stubs), and the library "
+			             "refuses this case under a Device by design" );
+			continue;
+		}
 		Run const host = solve( which, "cpu" );
 		Run const device = which.debugArm ? solve( which, "debug" ) : host;
 

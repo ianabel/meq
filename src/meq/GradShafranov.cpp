@@ -4628,7 +4628,7 @@ namespace
 	                                     std::vector< int > &patch ) const
 	{
 		auto const *source = dynamic_cast< NormalisedSource const * >( nonlinearSource );
-		if ( source == nullptr || npcConstants.flags.Size() != potentialFes->GetNE() )
+		if ( source == nullptr )
 			return false;
 		labels.outer = source->supportBoundary();
 		labels.inner = source->supportAxis();

@@ -3449,7 +3449,9 @@ namespace
 	/// The test file's mirror with its [source] and species replaced by a
 	/// normalised mhd source on the limited tokamak's tables, on the same
 	/// box: p' and gg' go as Psi^2, so F jumps at the inner label and not at
-	/// the outer. The rotating source has no device form; this one does.
+	/// the outer, scaled by 0.1, since at the tables' own amplitude the first
+	/// step's trial cuts an element by both labels. The rotating source has
+	/// no device form; this one does.
 	DriverRun runMhdMirror( std::string const &prefix, std::vector<std::pair<std::string, std::string>> const &lines,
 	                        std::string const &arguments, std::string const &environment )
 	{
@@ -3462,7 +3464,8 @@ namespace
 			"[source]\nType = \"mhd\"\nPPrimeFile = \""
 			+ meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
 			+ meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"
-			"ConfineToPlasma = true\nSupportShape = \"box\"\nAxialEdge = 1.5\n\n" );
+			"PPrimeScale = 0.1\nGGPrimeScale = 0.1\nConfineToPlasma = true\nSupportShape = \"box\"\n"
+			"AxialEdge = 1.5\n\n" );
 		{
 			std::ofstream out( path );
 			out << text;

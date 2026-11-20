@@ -8767,7 +8767,7 @@ namespace meq
 			/// psi_bnd, and beside a box psi_inner, with the throat's
 			/// membership where its ends are planes (@a membership, else
 			/// null) and the X-point's patch, host-classified (@a patch).
-			/// False without a NormalisedSource or the device's fill flags.
+			/// False without a NormalisedSource.
 			bool cutLabels( CutLabels &labels, mfem::Array< int > const *&membership,
 			                std::vector< int > &patch ) const;
 			/// SourceIntegrator::throatMembership() on the device, per mesh.
