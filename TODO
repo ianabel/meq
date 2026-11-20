@@ -316,16 +316,15 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     hyper-resolved; restate at what the claim needs, both builds.
   - FluxSurfaceConvergence's 20 eps sites.
 
-  THE FORMERLY DOUBLE-ONLY CASES run in both builds. Single's reds among
-  them: the finite-difference Jacobian checks (CutBorderJacobian's border,
-  X-point, patch and delivered-integral columns; CutSourceJacobian's
-  assembled check) and the Newton-order sweeps (CutBorderJacobian,
-  PlasmaEdgeConvergence's cut-rule and conductor-split sweeps), whose
-  instrument divides a real_t residual's rounding by a 1e-5 step and reads
-  2e-3 to 0.2 where double reads 1e-7 -- being restated, one instrument and
-  one bound in both builds, on branch single-jacobian-checks; and the
-  polar patch case above. The three cold-start diverted cases are red in
-  both builds for CE-5's reason.
+  THE FORMERLY DOUBLE-ONLY CASES run in both builds, the finite-difference
+  checks and Newton sweeps on one instrument and one bound (M-543). Single's
+  reds among them: thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives
+  (noise far above the format's in the patch's residual; M-541's guard is
+  the candidate), theDeliveredIntegralsEdgePartIsItsDerivative at k = 3 (two
+  cut changes at every step single can read), CutSourceJacobian's assembled
+  check (the residual's rounding through the trace conditioning at the
+  largest step double allows), and the polar patch case above. The three
+  cold-start diverted cases are red in both builds for CE-5's reason.
 
   SINGLE-ONLY SKIPS AND NOT-POSED RETURNS:
   - DriverAcceptance theProfileScaleCrossesEachAdaptiveCycle (not posed).

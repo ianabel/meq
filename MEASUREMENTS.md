@@ -23399,6 +23399,37 @@ residual. At h = 2e-5 double reads 9.91e-08, 7.36e-12, 2.90e-17 and single
 1.999998 in double and 1.930 in single. With the rule off the first step
 there reads 4.95e-08 to 4.9e-08 at h = 1e-5 and the case is red.
 
+### M-543
+
+**THE FINITE-DIFFERENCE JACOBIAN CHECKS AND THE NEWTON SWEEPS, ONE
+INSTRUMENT AND ONE BOUND IN BOTH BUILDS: A CENTRAL DIFFERENCE AT 1e-5 OF A
+real_t RESIDUAL READS ITS ROUNDING OVER THE STEP, 2e-3 TO 0.2 IN SINGLE;
+RICHARDSON AT A STEP THE CUT RULE ALLOWS, AND SWEEP WINDOWS SINGLE CAN READ,
+MAKE SIX OF NINE GREEN.** `single-jacobian-checks` (6252361, 5a9bf2f,
+6a18332), MFEM installs refreshed and the builds clean. Steps are chosen
+where no element changes its cut within them in either build; differences
+are taken along the step actually stored.
+
+| case | instrument, bound | double, before / after | single, before / after | mutation |
+|---|---|---|---|---|
+| border columns and rows | Richardson 1e-2 (psi_ax, scale); central 3e-4 (psi_bnd, direction) at a label free of cut changes (0.3; 0.305 at k = 2); corner over \|psi_ax corner\|; 1e-3 | 5.9e-9 / 1.3e-6 | 5.7e-2 / 9.3e-5 | 1.98e-2 to 1.58, >= 19.8x the bound |
+| X-point columns | Richardson 1e-3 m; 1e-3 | 5.2e-10 / 2.1e-7 | 5.7e-3 / 5.9e-6 | control 11 to 18 |
+| per-component Newton sweep | windows 3e-2 to 6e-3 (field), 1e-2 to 1e-3 (current) | orders 1.96 to 2.08 | none readable / 1.96 to 2.08 | edge parts off: 0.90 to 1.25 |
+| the element Jacobian (CutSourceJacobian) | Richardson 1e-2; 3e-4 | 1e-11 / 9.3e-5 | 6.5e-5 / 9.6e-5 | 0.61 to 0.95 |
+| PlasmaEdge's sweeps and the split | windows 3e-3 to 3e-4 (j = 0), 1e-2 to 1e-3 (j = 1) | within 0.06 of 2 | none readable / within 0.06 of 2 | fixed rule 0.29 to 0.61 from 2 |
+| patch residual derivatives | Richardson 1e-4 (dofs), 1e-2 (psi_bnd), central 1e-4 (x_X); 1e-3 | 5.9e-7 / 1.4e-5 | O(1) / 1.2e-2 to 9.7: **red** | |
+| delivered integral's edge part | central 1e-3, now with a cut-change check; 1e-3 | 1e-8 / 1.4e-7 | 0.17 / 2.7e-3 at k = 3: **red** (two cut changes at every step) | 1.00 |
+| assembled NPC Jacobian | central 1e-4 (1e-3 changes cuts in double); 1e-3 | 1.1e-8 | 0.55 to 5.7: **red** | 0.41 to 0.58 in double, noise in single |
+
+The x_X mapping check reads 2.6e-7 m in single and 6.7e-16 m in double
+against 5e-7 |x_X|. Single's assembled border corner and delivered
+derivative sit 1.1e-4 to 2.5e-4 relative from double's; not chased. The
+three reds: the patch's residual carries noise far above the format's at
+every step to 1e-2 (M-541's guard is the candidate); k = 3's delivered
+integral changes two cuts at every step from 1e-3 to 3e-2; and the assembled
+check reads the residual's rounding through the trace system's conditioning
+at the largest step double allows, the fixed rule at j = 1 reading the same.
+
 ### M-544
 
 **THE DISC STUDY'S HIGHER INTERFACE ORDERS ARE HYPER-RESOLVED: m = 4 MEETS
