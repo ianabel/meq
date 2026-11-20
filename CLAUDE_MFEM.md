@@ -106,7 +106,7 @@ the dev tree deliberately when testing a fix; otherwise leave it alone.
 
 ## `meq-integration`: the branch MEQ builds from, and why it is local only
 
-MEQ needs work from **nineteen branches**, all fetched from `hdgdev`. Several
+MEQ needs work from **twenty branches**, all fetched from `hdgdev`. Several
 are fixes branched off MFEM master rather than the HDG line, and two are merged
 under their local names rather than as `hdgdev/<name>`. See the warning under the
 containment loop for why no check built from this table can find a branch
@@ -133,6 +133,7 @@ missing from it:
 | **`densematrixsvd-ldvt`** | `cee6a378af`: `DenseMatrixSVD` with `jobvt = 'S'` hands LAPACK an `LDVT` equal to `Vt`'s height, rather than writing past its own buffer for a wide matrix. MEQ calls nothing from it, the inverse corner being Eigen's `JacobiSVD`. Merged under its local name, like merge 15 | merge 16 |
 | **`batched-linalg-persistent-pointers`** | **Off MFEM master**, as merges 9 and 15 are. Three changes to `linalg/batched/`: the GPU BLAS and MAGMA `AddMult` take a correct `lda` on a rectangular block under `Op::T` rather than `op(A)`'s shape; `NativeBatchedLinAlg::LUSolve` solves against `x`'s data rather than a `x.Write()` that, on a device, is whatever device memory held; and the GPU BLAS LU keeps its pointer and info arrays between calls. **MEQ reaches it under a Device**: the batched local factorisation is `BatchedLinAlg::LUFactor()` (`GradShafranov.hpp`, `Config.hpp`'s `LocalFactorisation`). Its absence compiles and runs. The listing below finds it; the loop cannot | merge 17 |
 | **`simplex-cut-rules`** | `SimplexCutIntegrationRules` in `fem/intrules_cut.{hpp,cpp}`: Fries & Omerović on triangles, the level set as element dofs, both volume rules and the surface rule from one `GetRules()`, the Bernstein certificate as `Classify()`, and `order`, `interface_order` and `max_depth` as constructor parameters. Five of CE-0's cases fail on it in double (`SimplexCutRule`, → **[M-427](MEASUREMENTS.md#m-427)**), so `meq::CutRule` stays (EDGE-NEWTON-PLAN.md §4.5) | merge 18 |
+| **`inverse-transform-stuck-point`** | Merged under its local name (`2a50e91443`). `InverseElementTransformation` no longer sticks on an element's boundary for a point outside it: an Outside result's reference-space overshoot reads exactly 0, so `meq::PointLocator`'s snap must rank its candidates by the physical miss `|pt − T(ip)|`, not by overshoot (the mfem-replies branch; mfem-hdg-dev's `INVERSE-TRANSFORM-STUCK-ON-BOUNDARY` reply) | local |
 
 **RUN THE CONTAINMENT LOOP AND BELIEVE IT OVER THIS TABLE**, which is a claim
 about someone else's branches and goes stale without MEQ doing anything:
@@ -202,7 +203,9 @@ done
 ```
 
 **Run that last loop.** It is nineteen cheap commands and it is the only thing that
-catches a branch having moved out from under the recipe.
+catches a branch having moved out from under the recipe. The twentieth,
+`inverse-transform-stuck-point`, was merged under its local name and has no
+`hdgdev/` ref to test: check its merge, `2a50e91443`, is an ancestor of `HEAD`.
 
 **AND IT CANNOT CATCH A BRANCH THE RECIPE NEVER NAMED, WHICH IS THE WORSE
 FAILURE.** The loop asks *is each branch I listed contained*, so it is only ever
@@ -254,10 +257,11 @@ absolute timing table wants re-taking afterwards —
 [M-138](MEASUREMENTS.md#m-138)'s budget is absolute; a ratio between two MEQ
 binaries on one library survives.
 
-**BOTH INSTALLS ARE CURRENT** at `meq-integration` `c42697513b`:
+**BOTH INSTALLS ARE CURRENT** at `meq-integration` `c9b561fdc1`:
 `SimplexCutIntegrationRules`, `ReconstructElements()`,
-`BuildReconstructionOperator()` and `HDGFaceColours()` in both installs'
-headers, the nineteen contained.
+`BuildReconstructionOperator()`, `HDGFaceColours()`,
+`DarcyHybridization::SetCompensatedResidual()` and `DarcyForm::Reconstruct()`'s
+device flux-law overload in both installs' headers, the twenty contained.
 
 **THE INSTALL'S `MFEM_GIT_STRING` IS THE CONFIGURE'S, NOT THE BUILD'S.** MFEM's
 CMake runs `git describe` at configure time, so `cmake --build --clean-first`
