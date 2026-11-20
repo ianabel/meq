@@ -23289,3 +23289,30 @@ which the following `τ` lifts (M-348).
 `meq-integration` `c9b561fdc1`; GF1's L1 `k = 3` configuration from M-348's
 sweep (`CutRule = false`), 4 threads. **Reproduce.** `runs/fallback/l1k3/`:
 `c<τ₀>.toml` (down from 30) and `u<τ₀>.toml` (up from `t3.nc`).
+
+### M-562
+
+**THE WARM START'S SNAP DECIDES WHETHER SINGLE'S ADAPTIVE LIMITED-TOKAMAK
+CONVERGES, AND NEITHER REACH TRIED DOES.** `DriverAcceptance`'s
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung`: `examples/limited-tokamak.toml`
+with three Doerfler cycles at 0.6, through `meq`, 4 threads, MFEM
+`c9b561fdc1`. The cycle-to-cycle warm start locates the new mesh's nodes in the
+old one; a node the old mesh does not cover is snapped to its nearest element
+within the reach, or takes the Dirichlet datum.
+
+| locator | reach | cycle 1, nodes missed | cycle 2 | farthest snap | double | single |
+|---|---|---|---|---|---|---|
+| ranked by overshoot (main `f427e5e`) | a bin | 8 | 23 (double) | — | 10 / 7 / 7 | 9 / 16 / 7 |
+| ranked by physical miss | a bin | 1 | 2 | 0.118 m | 10 / 7 / 7, the same answer | cycle 1 crawls, the retry fails |
+| ranked by physical miss | the inside slack, 2^-16 of a bin | 672 | 1248 | 0 | not run | cycle 1 fails |
+
+Newton steps per cycle, or the failure. On the curved path the computational
+domain grows each cycle, so hundreds of nodes lie outside the old mesh; the
+overshoot ranking snapped most of them within a bin onto whichever element
+came first and missed 8, the physical ranking snaps all but one, and a
+round-off reach misses 672. Double converges to one answer either way; single
+converges only on the overshoot ranking's accident.
+
+**Reproduce.** `runs/fallback/adapt/` (`alt.toml`: the example with the
+`[adaptivity]` block `DriverAcceptance` adds; `single/`, `replies-single/`,
+`fix-single/`, `branch-double2/`).
