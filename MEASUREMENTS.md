@@ -23089,3 +23089,86 @@ these are statements about this card.
 
 **Reproduce.** `runs/geq-benchmark/race/wait-and-race.sh` and `cuda-race.sh`;
 each case's `race.md` and `race.json` under `runs/geq-benchmark/race/`.
+
+
+### M-530
+
+**DEUFLHARD'S NATURAL MONOTONICITY TEST AS THE BORDERED LOOP'S STEP
+ACCEPTANCE DOES NOT CLOSE THE `j = 0` BOX'S CRAWL, IN ANY VARIANT, AND IT
+STALLS A BOX CASE AND A SHIPPED EXAMPLE THAT CONVERGE ON MAIN.** Branch
+`natural-monotonicity` at `a0b94e4` against main `a8ee7d1`, double, no
+Device. The test is NLEQ-ERR's (Deuflhard 2004 §3.3, read through ZIB's
+NewtonLib `nleq_err.c`): a Newton trial `x + λΔx` passes when the simplified
+correction `Δx̄ = −J(x)⁻¹F(x + λΔx)`, the step's own factorisation and
+elimination on the trial's residual, has `‖Δx̄‖ ≤ (1 − λ/4)‖Δx‖`, the first
+trial at his predictor, a rejection retried at `min(μ', λ/2)`, `λ_min = 10⁻⁴`,
+each variable scaled by its own size (each field block by its RMS, `ψ_ax`
+and `ψ_bnd` by the potential's). A step no trial passes takes the least
+`‖Δx̄‖`.
+
+**The simplified correction is the step's Jacobian.** Re-solving the
+iterate's own residual after a trial's residual evaluation gives the
+Newton correction back to 1.9e-13 of its largest entry, over 64 steps of
+the box: the factorisation survives a residual evaluation to round-off.
+
+**The boxes** (`runs/nmt/probe-nmt.cpp`): LimiterCurve's standard box, `k = 2`,
+zero boundary data, `p′` 0.45, `g g′` 0.30, confined, the cut rule, Newton
+capped at 40, from the 0.30 sine bump. Fixed labels `ψ_ax` 0.30 and `ψ_b`;
+bordered: `ψ_ax` located, `ψ_bnd` at `(1.3, 0)`. The last merit:
+
+| case | main (Armijo on the merit) | natural monotonicity |
+|---|---|---|
+| fixed, `n` 12, `ψ_b` 0.02 | 8 steps | 12 steps |
+| fixed, `n` 12, `ψ_b` 0.05 | 11 steps | 12 steps |
+| fixed, `n` 16, `ψ_b` 0.02 | 11 steps | **stalls**, 1.7e-04 |
+| fixed, `n` 16, `ψ_b` 0.05 | stalls, 9.5e-06 | stalls, 2.0e-05 |
+| fixed, `n` 12 and 16, `ψ_b` 0.10, 0.15 | stall, 1.7e-02 to 5.2e-02 | stall, 2.9e-02 to 8.4e-02 |
+| bordered, `n` 12 | stalls, 2.4e-04 | stalls, 1.0e-01 |
+| bordered, `n` 24 | stalls, 1.8e-05 | stalls, 4.4e-02 |
+
+At 0.10 and 0.15 the non-trivial branch has ended (ce8's measurement of the
+fixed rule's continuation), so a stall there is not the test's.
+
+**No variant closes them.** With an unscaled `ℓ²` norm over the state, with
+the predictor off (every step's first trial at `λ = 1`), with both, and with
+the standard test `Θ < 1`, the fixed-label box at `n = 16` stalls at
+`ψ_b = 0.02` (1.7e-04 to 4.8e-04) and at 0.05 (8.4e-06 to 4.3e-04), and the
+bordered box with both changes at 6.7e-02 (`n = 12`) and 4.2e-02 (`n = 24`).
+
+**What the test sees: `Θ` does not go to `1 − λ` as `λ → 0`.** On the
+`n = 16`, `ψ_b = 0.02` stall, trials at `λ = 10⁻⁴` read `Θ` 1.00 to 1.03, and
+the scaled Newton correction changes 25-fold between iterates `3×10⁻⁴` of a
+step apart (7.8e-03, then 1.9e-01). For a residual differentiable along the
+step with `J` its derivative, `Θ(λ) = 1 − λ + O(λ²)`. On the bordered box a
+trial whose `‖R‖` rose 12% read `Θ = 53`. So the test accepts only `λ` near
+`λ_min` there, and its predictor starts the next step short. Which of a
+derivative changing inside the step (the cut rule's classification) or a
+near-singular `J` makes `Θ` do this is not measured.
+
+**The shipped examples** (`runs/nmt/examples.py`, every `examples/*.toml`
+through `meq-run`, main and the branch interleaved per example on a loaded
+machine, so wall times are indicative). 33 of 44 converge on both, `ψ_ax`
+within 2.5e-10 of main and Newton counts within one; machine A's two are
+listed for their count. The rest:
+
+| example | main: exit, Newton, `ψ_ax` | natural monotonicity |
+|---|---|---|
+| `free-boundary-halfdisc` | 0, 7, 1.014901e-01 | 0, 15, **9.965081e-02** |
+| `limited-tokamak` | 0, 10 | 0, **205**, same answer to 2.6e-14 |
+| `machine-c-mast` | 0, 2 | **2**: stall limit, then the retry rung fails |
+| `machine-e-diamagnetic` | 0, 3 | **2** |
+| `machine-e-diamagnetic-shaped` | 0, 3 | **2** |
+| `machine-c-mast-shaped` | 2 | 0, 2, 9.0196e-02 (freegs4e 9.0089e-02) |
+| `machine-g-mastu-shaped` | 2 | 0, 3, 9.3535e-02 (freegs4e 9.3639e-02) |
+| `machine-a-testtokamak`, `-shaped` | 0, 2 | 0, 3, `ψ_ax` 2.5e-10 apart |
+
+`machine-b-ffprime`, `-shaped`, `machine-d-tcv` and `manufactured` exit as on
+main (2, 2, 2, 1). **`free-boundary-halfdisc` is another equilibrium**: at one
+refinement up (`NR` 64, `NZ` 128) main reads 1.014726e-01 and the branch
+9.964179e-02, each within 1.8e-04 of its own coarse answer and the two 1.8%
+apart. So the acceptance changes which equilibrium a shipped example reports,
+and three examples that converge on main exit 2.
+
+**Reproduce.** `runs/nmt/`: `probe-nmt.cpp` and `build-probe.sh` (the boxes,
+`-DNMT_DIAG` for each step's `Θ`), `examples.py`, `halfdisc-ref/`; the
+variants' switches are `nmt-with-diag.patch`.

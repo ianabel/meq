@@ -9538,12 +9538,12 @@ namespace
 			// a per-point host loop inside the solve: a position Delta's weight
 			// R/( 1 - Delta ) is a host coefficient, which upstream's batched
 			// element mass weighs per point on the host, and a flux law puts
-			// the local operator on FullNL, whose element-local Newton is
-			// MFEM's host element loop calling AnisotropicFluxLaw at every
-			// point of every element, per residual and per gradient.
+			// the local operator on FullNL, whose residual and gradient
+			// (AtFields, GradAtFields) run in MFEM's host element loop,
+			// calling AnisotropicFluxLaw at every point of every element.
 			// DEVICE-PLAN.md section 10 has what each needs.
 			if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
-				throw std::logic_error( std::string( refusal ) + "under an mfem::Device is not built: a position Delta's weight is a host coefficient, which the batched flux mass would weigh per point on the host, and a Delta that reads psi or B is a flux law, whose element-local Newton (FullNL) is MFEM's host element loop (DEVICE-PLAN.md section 10)" );
+				throw std::logic_error( std::string( refusal ) + "under an mfem::Device is not built: a position Delta's weight is a host coefficient, which the batched flux mass would weigh per point on the host, and a Delta that reads psi or B is a flux law, whose residual and gradient (FullNL) run in MFEM's host element loop (DEVICE-PLAN.md section 10)" );
 
 			if ( !readsTheSolution )
 				checkAnisotropyIsElliptic( nullptr );

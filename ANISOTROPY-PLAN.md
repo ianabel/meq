@@ -729,7 +729,7 @@ limit.
 ## Open
 
 * **`FullNL`'s cost.** Not measured. **Under a Device it runs only on the
-  host**: its element-local Newton is MFEM's host element loop and every
+  host**: its residual and gradient run in MFEM's host element loop and every
   batched non-linear route declines it, so every anisotropy is refused there
   until upstream's seams and MEQ's device `Δ` exist (`DEVICE-PLAN.md` §10,
   → **[M-470](MEASUREMENTS.md#m-470)**).
