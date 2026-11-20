@@ -278,6 +278,20 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   single resolves once route (a) is decided; FluxSurfaceConvergence's 20 eps
   sites are to be checked the same way.
 
+  ROUNDOFFFLOOR.HPP AT 5e-7 IS DEFERRED (the user, 2026-11-20) until MFEM's
+  B and C correctly rounded assembly lands (Request 1 in
+  ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md; M-547). Restated
+  now, most convergence studies would turn red in single on that one cause:
+  SolovievConvergence's single errors GROW with refinement, L2 psi / q at
+  k = 3 1.4e-6 / 8.6e-6 at n = 8 to 1.3e-5 / 7.5e-5 at n = 32 (double 5.5e-10
+  / 8.8e-10), and pass only through rateIsMeasurable() and roundOffFloor()'s
+  2048 eps. Meanwhile only the sites off M-547's path are restated: the
+  bit-identity sites (exactAgreementFloor()'s users; DeviceRows against
+  CompressedRows, whose double storage makes bit-identity unavailable in
+  single, needs CompressedRows in real_t, a production change), the
+  instrument floors (M-543's kind), and the hyper-resolved ladders (M-544's
+  kind).
+
   THE REDS (both suites at the branch head, M-477 in):
   Double's reds are CLAUDE.md's list (XPointBorder, CutBorderJacobian,
   PlasmaEdgeConvergence, AnisotropicMirror). Single adds, with what it
