@@ -23367,8 +23367,23 @@ path ends on whichever near-degenerate element it meets first, so where it
 stalls is the path's, and M-499's element 174 and main's elements 65 and 66
 are the same mechanism.
 
-Not covered: the per-element curvature `R( x + t d ) − ( 1 − t ) R( x )` at
-these stalls (M-452's reading), so that the near-fold is inferred from where
-`|| R ||` sits, not measured; why full Newton stagnates at `n = 64`
-(EDGE-NEWTON-PLAN.md section 1.7 says a switch of configuration is a jump of
-the rule's error, which would do it; unmeasured).
+At `n = 32` M-452's reading, `R( x + t d ) − ( 1 − t ) R( x )` over `t²`
+along `d = −J⁻¹R` at the stall (`|d|` 0.123), puts the curvature in element
+1676 alone: 4.33e-03 and 4.06e-03 at `t` 1e-2 and 1e-3, the next element
+5.4e-06, the trace block 1e-10. Its `max |d_ψ|` is 4.4e-02 on values near
+0.05, the median element's 1.05e-05. Its `ψ_h`, a quadratic in the reference
+coordinates, is a saddle (Hessian eigenvalues 3.07e-02 and −2.12e-02) with
+the critical point inside the element at ( 0.146, 0.681 ), 4.8e-03 below the
+label: the arc is one branch of the hyperbola, crossing edges 1 and 2 at
+0.040 and 0.965, near both ends of edge 0, which it runs beside (6.1e-04
+from the label at vertex 0). The full step makes it an ellipse whose centre
+is off the element. At the root full Newton reaches, no element is
+multi-arc. So the `n = 32` stall is an iterate's element with a spurious
+critical point of its own `ψ_h` near the label, as 423 at `n = 16` (a ridge)
+and M-499's 174 (a pit) are; the exact `ψ` has none there (`|∇ψ_h|` 0.34 to
+0.73 on 423's cut).
+
+Not covered: the per-element curvature at the `n = 64` and bordered stalls;
+why full Newton stagnates at `n = 64` (EDGE-NEWTON-PLAN.md section 1.7 says
+a switch of configuration is a jump of the rule's error, which would do it;
+unmeasured).

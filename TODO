@@ -46,8 +46,11 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     (MultiArcElementsError, section 1.9); refined, n = 16 converges in 12
     quadratic steps. The other two are open: uniform refinement moves the
     stall rather than removing it, and at n = 64 full Newton from the stall
-    stagnates at 2e-08 to 2.6e-07. Not measured: the per-element curvature
-    at those stalls (M-452's reading) and whether the stagnation is a jump of
+    stagnates at 2e-08 to 2.6e-07. At n = 32 the curvature is one
+    element's, whose own psi_h has a saddle inside it 4.8e-03 below the
+    label; the root has none: an iterate's spurious critical point, as the
+    ridge of 423 and M-499's pit are. Not measured: the curvature at the
+    n = 64 and bordered stalls, and whether n = 64's stagnation is a jump of
     the rule's error at a configuration switch (section 1.7). The candidate
     cures are design decisions: an acceptance test other than Armijo on
     || R || (M-530 declined the natural monotonicity test), or the edge read
