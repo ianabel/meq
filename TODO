@@ -2178,7 +2178,24 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
   x160 needs only theta > 2. Open on it:
   * THE RESCUED SOLVES CRAWL: 12 and 16 steps on GF1 L0 k = 1 at theta = 10
     and 6, 12-13 on the mirror at 8e20, and the DEFAULT itself takes 15 at
-    4e20 (M-348). Crawling is a defect report, unlocated;
+    4e20 (M-348). ON HOLD, localised with MEQ_BORDER_LOCALISE (the field
+    residual and Newton's miss R(a) - (1 - a) R0 by element, with the
+    element criterion c/lambda of M-347):
+    - the default at 4e20 is the element fold: from step 2 one element
+      (R 0.238, z 0.025) carries 66-100% of the residual and the miss at
+      c/lambda 4.8 to 1.4e8, step 7's full step all of it; its converged
+      answer still has c/lambda 3.3 there and sits 1.44e-4 from tau0 = 30's,
+      30x the following tau's -- the M-560 picture, unexamined as a root;
+    - the mirror at 8e20 under theta = 10 is curvature: the miss on the
+      midplane elements near R 0.22-0.27 falls faster than a^2, c/lambda
+      0.13-0.2, no element near its fold;
+    - GF1 L0 k = 1 at theta = 6 and 10 is a kink: the miss sits in the
+      elements beside the limiter label and the plasma edge, c/lambda 0.1-0.56,
+      and falls as a (first order) over five halvings before collapsing. The
+      candidates are max( tau_b, follow )'s branch switching inside the step,
+      for which the instrument counts switched face points (written, not
+      run), and the fixed rule's pointwise gate at the edge: tau0 = 30 on
+      GF1 L1 k = 1 takes 11 steps on the fixed rule and 7 on the cut rule;
   * THE DEFAULT REPORTS A WRONG ROOT ON GF1 L1 k = 3 (M-560): at tau0 = 3
     the resolved branch has folded (it ends between tau0 = 3.3 and 3.2), and
     Newton from the vacuum converges in 11 steps to a spurious branch 6.1e-4
