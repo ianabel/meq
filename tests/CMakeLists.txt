@@ -269,6 +269,10 @@ set(MEQ_CONVERGENCE_TESTS
 	# psi_h's order, the doubly cut element named and refined, and the
 	# throat's alignment and source ratio.
 	MirrorBoxCutRule
+	# EDGE-NEWTON-PLAN.md section 1.9: an element one label cuts into more
+	# than one arc at the state the solve ends on, named and refined, and the
+	# refined j = 0 box solve quadratic with no crawl; transients counted.
+	CutRuleMultiArc
 	SimplexCutRule
 	# The compressed border rows and the threaded plasma loops, one case each
 	# sharing a fixture. The first compresses the eleven border rows that walked the whole
