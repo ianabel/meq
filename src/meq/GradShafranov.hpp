@@ -1029,6 +1029,13 @@ namespace meq
 		/// other step that broke the topology, and the solve is damped
 		/// through it; a state the loop starts from still stops it.
 		bool doublyCutStops = true;
+		/// AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC (its label crossing
+		/// its boundary four times or more,
+		/// GradShafranovSolver::multiArcElements()): true stops the solve at
+		/// the first residual that meets one, naming the elements
+		/// (meq::MultiArcElementsError), for the adaptive loop to refine.
+		/// false only counts them (multiArcEvaluations(), multiArcSeen()).
+		bool multiArcStops = false;
 		/// THE THROAT'S ALIGNMENT (the user's second assumption): an element
 		/// with points on both sides of |z| = z_edge farther than this from
 		/// the plane, in units of the element's diameter, straddles it and
@@ -1120,6 +1127,30 @@ namespace meq
 	 * the first residual that meets one (CutPlasmaEdge::doublyCutStops), with
 	 * the mesh elements named, so that an adaptive loop refines them.
 	 */
+	/**
+	 * ELEMENTS ONE LABEL CUTS INTO MORE THAN ONE ARC (EDGE-NEWTON-PLAN.md
+	 * section 1.9): thrown by the bordered solve at the first residual that
+	 * meets one (CutPlasmaEdge::multiArcStops), with the mesh elements named,
+	 * so that an adaptive loop refines them.
+	 */
+	class MultiArcElementsError : public std::runtime_error
+	{
+		public:
+			MultiArcElementsError( std::string const &message, std::vector< int > elementsIn )
+				: std::runtime_error( message ), elementList( std::move( elementsIn ) )
+			{
+			}
+
+			/// The mesh elements one label cuts into several arcs, ascending.
+			std::vector< int > const &elements() const
+			{
+				return elementList;
+			}
+
+		private:
+			std::vector< int > elementList;
+	};
+
 	class DoublyCutElementsError : public std::runtime_error
 	{
 		public:
@@ -1418,6 +1449,19 @@ namespace meq
 			CutClass classifyElement( mfem::FiniteElement const &el,
 			                          mfem::Vector const &elfun, int element = -1,
 			                          bool *doublyCut = nullptr ) const;
+
+			/**
+			 * HOW MANY TIMES THE LABEL THAT CUTS THE ELEMENT CROSSES ITS
+			 * BOUNDARY, from the certificate's own Bernstein form
+			 * (CutRule::boundaryCrossings(), exact): 2 for one arc, 4 or more
+			 * for an element one label cuts into several arcs
+			 * (EDGE-NEWTON-PLAN.md section 1.9). Beside a box, the larger of
+			 * the two labels' counts, each read only where that label cuts the
+			 * element and the other does not put it wholly outside. 0 off the
+			 * cut rule, on an uncut element, and on the X-point's patch, whose
+			 * dividing line's split is the saddle's own four crossings.
+			 */
+			int labelCrossings( mfem::FiniteElement const &el, mfem::Vector const &elfun, int element ) const;
 
 			/// The X-point element's split, borrowed like the cut rule's
 			/// settings; null, or a negative element, is none.
@@ -3932,11 +3976,26 @@ namespace meq
 			 */
 			std::vector< int > doublyCutElements( mfem::Vector const &state ) const;
 
+			/**
+			 * THE ELEMENTS ONE LABEL CUTS INTO MORE THAN ONE ARC AT @a state:
+			 * those whose cutting label crosses their boundary four times or
+			 * more (SourceIntegrator::labelCrossings(), the certificate's own
+			 * Bernstein form, exact), ascending (EDGE-NEWTON-PLAN.md
+			 * section 1.9). Empty with the cut rule off. Threaded host loop;
+			 * TODO(CE-6): K1 counts the crossings beside its classification.
+			 */
+			std::vector< int > multiArcElements( mfem::Vector const &state ) const;
+
 			/// The last bordered solve's residual evaluations that met a doubly
 			/// cut element, and every element met, ascending: the measurement of
 			/// a transient one under CutPlasmaEdge::doublyCutStops = false.
 			int doublyCutEvaluations() const;
 			std::vector< int > const &doublyCutSeen() const;
+
+			/// The last bordered solve's residual evaluations that met an element
+			/// one label cuts into several arcs, and every element met, ascending.
+			int multiArcEvaluations() const;
+			std::vector< int > const &multiArcSeen() const;
 
 			/// The X-point element's split the cut rule reads
 			/// (EDGE-NEWTON-PLAN.md section 1.6), as the bordered loop last
@@ -8624,6 +8683,9 @@ namespace meq
 			/// doublyCutEvaluations() and doublyCutSeen().
 			int doublyCutEvaluationCount = 0;
 			std::vector< int > doublyCutSeenValue;
+			/// multiArcEvaluations() and multiArcSeen().
+			int multiArcEvaluationCount = 0;
+			std::vector< int > multiArcSeenValue;
 
 			/// setLinearisationPolicy(); borrowed, null for setGlobalisation()'s.
 			LinearisationPolicy *linearisationPolicyValue = nullptr;
