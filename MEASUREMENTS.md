@@ -23285,3 +23285,90 @@ and three examples that converge on main exit 2.
 **Reproduce.** `runs/nmt/`: `probe-nmt.cpp` and `build-probe.sh` (the boxes,
 `-DNMT_DIAG` for each step's `Θ`), `examples.py`, `halfdisc-ref/`; the
 variants' switches are `nmt-with-diag.patch`.
+
+### M-550
+
+**THE j = 0 BOX'S TWO-ARC ELEMENT IS UNDER-RESOLUTION: REFINED ONCE OR TWICE,
+THE SOLVE CONVERGES QUADRATICALLY IN 12 STEPS WITH NO CRAWL, AND NO ELEMENT
+OF THE ROOT HAS TWO ARCS. REFINING WHAT THE FIRST RESIDUAL MEETS NEVER
+ENDS: THE COLD START CARRIES MULTI-ARC ELEMENTS AT EVERY REFINEMENT.** Branch
+`two-arc`, double, no Device. M-499's fixed-label case (LimiterCurve's
+standard box, zero boundary data, constant p' 0.45 and g g' 0.30, confined,
+`ψ_ax` 0.30, `ψ_b` 0.05, `k = 2`, from the 0.30 sine bump), Newton capped at
+60. A multi-arc element is one whose label crosses its boundary four times
+or more, counted exactly from the certificate's Bernstein form
+(`CutRule::boundaryCrossings()`). The probe is `runs/twoarc/probe-twoarc.cpp`,
+outside the tree.
+
+| mesh | outcome | longest crawl | multi-arc at the end | max `ψ_h` |
+|---|---|---|---|---|
+| `n = 16` | stalls at 9.4e-06 | 16 | element 423, at ( 0.783, 0.400 ) | 0.1820838022 (its root) |
+| 423 refined once (522 elements) | 12 steps, quadratic | 0 | none | 0.1820922872 |
+| 423 refined twice (570 elements) | 12 steps, quadratic | 0 | none | 0.1820833178 |
+| uniform `n = 32` | stalls at 1.25e-06 | 11 | none | 0.1821217490 (its root) |
+| uniform `n = 64` | stalls at 2.3e-06 | 21 | none | 0.1821294284 |
+
+The refined solves' last residuals: 1.46e-06, 5.45e-09, 5.50e-13, 1.24e-16
+and 1.45e-06, 3.10e-08, 2.50e-11, 1.29e-16. At `n = 16` the stall's `|| R ||`
+is element 423's alone (9.481e-06 of 9.481e-06) and full Newton from the
+stall reaches 1.27e-16 in five steps, 423 still crossed four times there. At
+`n = 32` full Newton from the stall reaches 1.26e-16 in seven steps on a root
+with no multi-arc element. So the two-arc shape is not a feature of the exact
+support: it is gone from every finer root. ψ_h at 51 points against `n = 64`:
+2.50e-03 at `n = 16` refined or not (the three agree to 1e-06), 6.4e-04 at
+`n = 32`.
+
+Along the damped path multi-arc elements come and go: 352 residual
+evaluations met 24 distinct ones at `n = 16`, 44 met 23 at `n = 32`, 36 met
+over 70 at `n = 64`; 6 and 10 on the refined meshes, which converge.
+
+Stopping at the first residual that meets one, as the doubly cut rule does
+(M-474), and refining the named elements: the solve stops at step 0 on every
+round, since the bordered loop's first iterate already has them, and the
+named set grows along a line from ( 0.68, 0.38 ) to ( 0.76, 0.49 ): 12, 4, 4,
+14, 21, 31, 67, 101, 179, 329 elements named, 512 to 5290 elements in ten
+rounds. That first iterate is rough at the element scale (`ψ_h` −0.066 at a
+boundary vertex where the guess is 0), so its multi-arc elements are not the
+answer's. Hence the rule: a multi-arc element is refused at the state the
+solve ends on, its root or its stall, and counted on the way
+(`CutPlasmaEdge::multiArcStops`).
+
+Not covered: a closed curve beside an arc at `k ≥ 3` (the boundary count
+does not see it); the shipped mirrors (`k = 2`, run through `RotatingMirror`
+and `DriverAcceptance`); the stalls at `n = 32` and 64, which are M-551's.
+
+### M-551
+
+**THE j = 0 BOX'S CRAWL IS NOT ONLY THE TWO-ARC ELEMENT: AT n = 32 AND 64 THE
+DAMPED LOOP STALLS ON ONE ELEMENT WHOSE ARC HAS BOTH ENDS ON ONE EDGE, AND
+THE BORDERED BOX ON ONE WHOSE CUT PASSES A VERTEX. UNIFORM REFINEMENT DOES
+NOT REMOVE IT, AND AT n = 64 FULL NEWTON FROM THE STALL DOES NOT CONVERGE.**
+Branch `two-arc`, double, the cases of M-550; the bordered box is M-496's
+(`ψ_ax` located, `ψ_bnd` at `( 1.3, 0 )`, `n = 12`). `|| R ||` per element
+with the labels frozen where the loop stopped, as M-499 read it.
+
+| case | stall `|| R ||` | where | the element's share | its cut |
+|---|---|---|---|---|
+| fixed, `n = 32` | 1.251e-06 | 1676, ( 0.758, 0.400 ) | 1.251e-06 | two crossings, all three vertices above the label (0.0506, 0.0531, 0.0507), mid-edge nodes below: both ends on one edge |
+| fixed, `n = 64` | 2.316e-06 | 6293, ( 0.733, 0.325 ); 6551, ( 0.746, 0.362 ) | 2.10e-06; 9.7e-07 | two crossings; a vertex 1.3e-04 below the label |
+| bordered, `n = 12`, cap 40 | 2.400e-04 | 65, ( 1.178, −0.367 ); 66, ( 1.222, −0.333 ) | 1.87e-04; 1.46e-04 | uncut, a shared vertex 1e-03 below `ψ_bnd` |
+| bordered, `n = 12`, cap 60 | 1.958e-04 | 65; 66 | 1.51e-04; 1.25e-04 | cut, that vertex now 8e-04 above |
+
+Full Newton from the `n = 64` stall: 2.32e-06, 1.22e-04, 1.14e-05, 6.22e-07,
+5.08e-08, then 2.0e-08 to 2.6e-07 for ten more steps without converging.
+
+Each is a configuration of the element's own `ψ_h` next to a change of its
+cut's topology (EDGE-NEWTON-PLAN.md section 1.7): two arcs, an arc about to
+leave an edge, a vertex on the label. On any mesh some element of the edge
+sits near one, so refinement moves the stall rather than removing it.
+Main's bordered stall is not M-499's (labels 0.262805, 0.132771 against
+0.26298, 0.13287 there; M-499 was taken on the `ce8` worktree): the damped
+path ends on whichever near-degenerate element it meets first, so where it
+stalls is the path's, and M-499's element 174 and main's elements 65 and 66
+are the same mechanism.
+
+Not covered: the per-element curvature `R( x + t d ) − ( 1 − t ) R( x )` at
+these stalls (M-452's reading), so that the near-fold is inferred from where
+`|| R ||` sits, not measured; why full Newton stagnates at `n = 64`
+(EDGE-NEWTON-PLAN.md section 1.7 says a switch of configuration is a jump of
+the rule's error, which would do it; unmeasured).

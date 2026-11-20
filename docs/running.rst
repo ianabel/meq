@@ -390,9 +390,11 @@ failure into a wrong answer. A mirror's labels start at the starting state's
 flux at ``[boundary.electrode]`` and ``[boundary.limiter]``, so the start is
 moved only by an ``[initialguess]``; ``[source] PsiAxis`` is refused beside the
 box. **An element both of a box's labels cut** is not integrated by the exact
-cut rule: under ``[adaptivity]`` the loop refines the elements it names and
-solves the cycle again from that cycle's own start, as deep as the cut rule
-refines; without it the run exits 2 naming them.
+cut rule, **and one that a label cuts into more than one arc** at the state
+the solve ends on is refused, since the Newton crawls there: under
+``[adaptivity]`` the loop refines the elements it names and solves the cycle
+again from that cycle's own start, as deep as the cut rule refines; without it
+the run exits 2 naming them.
 
 **Nor does a run driven by** :math:`q(\Psi)` **whose outer loop failed.** The rung would
 re-solve one equilibrium at the toroidal field the loop last tried, which is not

@@ -18655,17 +18655,6 @@ namespace
 					std::set_union( multiArcSeenValue.begin(), multiArcSeenValue.end(), multiArc.begin(),
 					                multiArc.end(), std::back_inserter( merged ) );
 					multiArcSeenValue = std::move( merged );
-					if ( cutPlasmaEdgeChoice.multiArcStops )
-					{
-						std::string named;
-						for ( std::size_t i = 0; i < multiArc.size() && i < 8; ++i )
-							named += ( i ? ", " : "" ) + std::to_string( multiArc[ i ] );
-						throw MultiArcElementsError(
-							"meq::GradShafranovSolver::solve: " + std::to_string( multiArc.size() )
-							+ " element(s) are cut by one label into more than one arc (" + named
-							+ ( multiArc.size() > 8 ? ", ..." : "" ) + "), which the cut rule does not resolve; "
-							"refine them (EDGE-NEWTON-PLAN.md section 1.9)", multiArc );
-					}
 				}
 			}
 			{
@@ -24066,10 +24055,6 @@ namespace
 					if ( cutPlasmaEdgeChoice.doublyCutStops
 					     && dynamic_cast< DoublyCutElementsError const * >( &broke ) != nullptr )
 						throw;
-					// An element one label cuts into several arcs, the same
-					// (CutPlasmaEdge::multiArcStops); only thrown when it stops.
-					if ( dynamic_cast< MultiArcElementsError const * >( &broke ) != nullptr )
-						throw;
 					// A normalisation the source will not accept -- psi_ax through
 					// zero, most often -- is a step that left the branch. Reject
 					// it like any other non-improving step rather than letting it
@@ -24474,6 +24459,30 @@ namespace
 
 		longestCrawlValue = longestCrawl;
 		newtonStoppedAtRoundOffValue = converged && stoppedAtRoundOff;
+		/*
+		 * AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC AT THE STATE THE
+		 * LOOP ENDS ON is refused, at the labels just restored (EDGE-NEWTON-PLAN.md
+		 * section 1.9): at a root it is the discrete answer's own, and at a
+		 * stall it is where the damped loop crawls, its equations near a fold.
+		 * Refined, the solve converges quadratically. One met on the way is not
+		 * (MEASUREMENTS.md M-550).
+		 */
+		if ( cutPlasmaEdgeChoice.enabled && cutPlasmaEdgeChoice.multiArcStops && sourceIntegrator != nullptr )
+		{
+			std::vector< int > const multiArc = multiArcElements( unknown );
+			if ( !multiArc.empty() )
+			{
+				std::string named;
+				for ( std::size_t i = 0; i < multiArc.size() && i < 8; ++i )
+					named += ( i ? ", " : "" ) + std::to_string( multiArc[ i ] );
+				throw MultiArcElementsError(
+					"meq::GradShafranovSolver::solve: " + std::to_string( multiArc.size() )
+					+ " element(s) are cut by one label into more than one arc (" + named
+					+ ( multiArc.size() > 8 ? ", ..." : "" ) + ") at the state the Newton "
+					+ ( converged ? "converged to" : "stopped at" )
+					+ "; refine them (EDGE-NEWTON-PLAN.md section 1.9)", multiArc );
+			}
+		}
 		if ( stalled )
 			throw std::runtime_error( "meq::GradShafranovSolver::solve: the bordered Newton has stopped moving: "
 			                          + std::to_string( crawlSteps ) + " steps in a row took less than 1/64 of the "

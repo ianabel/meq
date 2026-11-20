@@ -1031,11 +1031,15 @@ namespace meq
 		bool doublyCutStops = true;
 		/// AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC (its label crossing
 		/// its boundary four times or more,
-		/// GradShafranovSolver::multiArcElements()): true stops the solve at
-		/// the first residual that meets one, naming the elements
-		/// (meq::MultiArcElementsError), for the adaptive loop to refine.
-		/// false only counts them (multiArcEvaluations(), multiArcSeen()).
-		bool multiArcStops = false;
+		/// GradShafranovSolver::multiArcElements()) at the state the solve
+		/// ends on -- its root, or the iterate a failed solve stopped at -- is
+		/// refused: true, the default, throws meq::MultiArcElementsError
+		/// naming the elements, for the adaptive loop to refine. One met on the
+		/// way is counted (multiArcEvaluations(), multiArcSeen()) and damped
+		/// through: a cold start's first iterate can carry them at every
+		/// refinement, so stopping there never ends (MEASUREMENTS.md M-550).
+		/// false is the diagnostic that only counts.
+		bool multiArcStops = true;
 		/// THE THROAT'S ALIGNMENT (the user's second assumption): an element
 		/// with points on both sides of |z| = z_edge farther than this from
 		/// the plane, in units of the element's diameter, straddles it and
@@ -1120,28 +1124,20 @@ namespace meq
 	};
 
 	/**
-	 * ELEMENTS BOTH OF A BOX'S LABELS CUT, refused rather than integrated
-	 * (EDGE-NEWTON-PLAN.md section 1.9, the user's first assumption): two
-	 * level sets in one element are a multi-component domain Fries &
-	 * Omerovic do not publish on triangles. Thrown by the bordered solve at
-	 * the first residual that meets one (CutPlasmaEdge::doublyCutStops), with
-	 * the mesh elements named, so that an adaptive loop refines them.
+	 * ELEMENTS THE CUT RULE REFUSES, named for refinement: the base of
+	 * DoublyCutElementsError and MultiArcElementsError, so that the driver's
+	 * adaptive loop refines either and solves the cycle again
+	 * (EDGE-NEWTON-PLAN.md section 1.9).
 	 */
-	/**
-	 * ELEMENTS ONE LABEL CUTS INTO MORE THAN ONE ARC (EDGE-NEWTON-PLAN.md
-	 * section 1.9): thrown by the bordered solve at the first residual that
-	 * meets one (CutPlasmaEdge::multiArcStops), with the mesh elements named,
-	 * so that an adaptive loop refines them.
-	 */
-	class MultiArcElementsError : public std::runtime_error
+	class RefusedCutElementsError : public std::runtime_error
 	{
 		public:
-			MultiArcElementsError( std::string const &message, std::vector< int > elementsIn )
+			RefusedCutElementsError( std::string const &message, std::vector< int > elementsIn )
 				: std::runtime_error( message ), elementList( std::move( elementsIn ) )
 			{
 			}
 
-			/// The mesh elements one label cuts into several arcs, ascending.
+			/// The mesh elements refused, ascending.
 			std::vector< int > const &elements() const
 			{
 				return elementList;
@@ -1151,22 +1147,32 @@ namespace meq
 			std::vector< int > elementList;
 	};
 
-	class DoublyCutElementsError : public std::runtime_error
+	/**
+	 * ELEMENTS ONE LABEL CUTS INTO MORE THAN ONE ARC AT THE STATE A SOLVE ENDS
+	 * ON (EDGE-NEWTON-PLAN.md section 1.9, CutPlasmaEdge::multiArcStops): the
+	 * root, or the iterate a failed solve stopped at. Such an element's own
+	 * equations nearly fold, and the damped Newton crawls there; refined, the
+	 * solve converges quadratically (MEASUREMENTS.md M-550). Named for the
+	 * adaptive loop to refine.
+	 */
+	class MultiArcElementsError : public RefusedCutElementsError
 	{
 		public:
-			DoublyCutElementsError( std::string const &message, std::vector< int > elementsIn )
-				: std::runtime_error( message ), elementList( std::move( elementsIn ) )
-			{
-			}
+			using RefusedCutElementsError::RefusedCutElementsError;
+	};
 
-			/// The mesh elements both labels cut, ascending.
-			std::vector< int > const &elements() const
-			{
-				return elementList;
-			}
-
-		private:
-			std::vector< int > elementList;
+	/**
+	 * ELEMENTS BOTH OF A BOX'S LABELS CUT, refused rather than integrated
+	 * (EDGE-NEWTON-PLAN.md section 1.9, the user's first assumption): two
+	 * level sets in one element are a multi-component domain Fries &
+	 * Omerovic do not publish on triangles. Thrown by the bordered solve at
+	 * the first residual that meets one (CutPlasmaEdge::doublyCutStops), with
+	 * the mesh elements named, so that an adaptive loop refines them.
+	 */
+	class DoublyCutElementsError : public RefusedCutElementsError
+	{
+		public:
+			using RefusedCutElementsError::RefusedCutElementsError;
 	};
 
 	/**

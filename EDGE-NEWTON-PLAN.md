@@ -483,6 +483,30 @@ rule unchanged:
    (→ **[M-474](MEASUREMENTS.md#m-474)**).
    `CutPlasmaEdge::doublyCutStops = false` is the diagnostic that damps
    through.
+
+   **An element one label cuts into more than one arc is rejected for
+   refinement too**, wherever the cut rule runs: its label crosses its
+   boundary four times or more, counted exactly from the certificate's own
+   Bernstein form (`CutRule::boundaryCrossings()`, after R1;
+   `SourceIntegrator::labelCrossings()`), and the X-point's patch, whose
+   split is the saddle's own four crossings, is exempt. Such an element's
+   own equations nearly fold and the damped loop crawls there; refined once,
+   the `j = 0` box converges quadratically with no crawl, and no finer root
+   has one, so the shape is under-resolution
+   (→ **[M-550](MEASUREMENTS.md#m-550)**). **It is refused at the state the
+   solve ends on, its root or its stall, not at the first residual that
+   meets one**, by measurement: the bordered loop's first iterate carries
+   multi-arc elements at every refinement, and refining what it meets grows
+   the named set without end. One met on the way is counted
+   (`multiArcEvaluations()`, `multiArcSeen()`) and damped through.
+   `meq::MultiArcElementsError` names them; it and `DoublyCutElementsError`
+   are `meq::RefusedCutElementsError`s, which the driver's adaptive loop
+   refines and solves again, and which without `[adaptivity]` exit 2 naming
+   the elements. `CutPlasmaEdge::multiArcStops = false` is the diagnostic
+   that only counts. At `k ≥ 3` a closed curve beside an arc crosses the
+   boundary twice and is not counted. The crawl has other configurations
+   refinement does not remove, an arc with both ends on one edge and a cut
+   at a vertex (→ **[M-551](MEASUREMENTS.md#m-551)**, `TODO`).
 2. **The box's ends are mesh-aligned, fitted to the field.** Each end is
    a polygon of straight element faces (`[mesh.generate] AlignPlasma` beside
    a box): its vertices on the **field-perpendicular line** through the
@@ -553,8 +577,9 @@ until CE-5 and under `--device` until CE-6, where a mirror runs with
 the rules 6.4e-08 apart in `ψ_inner` where halving PlasmaSize moves it
 1.1e-07 (→ **[M-491](MEASUREMENTS.md#m-491)**). Under `[adaptivity]` the loop
 refines a doubly cut element and solves the cycle again from its own
-initial state (→ **[M-495](MEASUREMENTS.md#m-495)**); without `[adaptivity]`
-a run that meets one exits 2 naming it.
+initial state (→ **[M-495](MEASUREMENTS.md#m-495)**), and an element one
+label cuts into more than one arc the same way; without `[adaptivity]` a run
+that meets either exits 2 naming it.
 
 **A non-zero edge density is a pressure jump at each label**, and the surface
 current that jump implies is dropped by geq's source and by MEQ's truncated

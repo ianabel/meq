@@ -38,19 +38,22 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     M-498). The candidate fix
     is a goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
-  - THE j = 0 BOX CRAWLS ON THE CUT RULE, AND THE CURVATURE IS ONE ELEMENT
-    WHOSE OWN psi_h CROSSES THE LABEL FOUR TIMES (M-496, M-499, M-530; ce6's
-    M-512): in the fixed-label box (n = 16, psi_b 0.05) element 423 holds
-    all of || R || and all the curvature, and the tangent amplifies its
-    dofs 6.1e3 times at the stall against 3.0e2 at the root -- the damped
-    loop stalls where that element's equations nearly fold. The bordered box
-    (n = 12) is the same: element 174, an in-element pit of psi_h below the
-    label. The residual and the rule are right, the root keeps the two-arc
-    element, and undamped Newton reaches it in ten steps from the first
-    iterate. The natural monotonicity test closes neither (M-530, declined).
-    Closing it is the user's decision: another acceptance test, or a support
-    an element's interior modes cannot fold (the edge read from the trace or
-    psi*, a change of discretisation).
+  - THE j = 0 BOX CRAWLS ON THE CUT RULE WHERE ONE ELEMENT'S OWN psi_h SITS
+    NEXT TO A CHANGE OF ITS CUT'S TOPOLOGY (M-499, M-550, M-551): two arcs
+    in one element (n = 16, element 423), an arc with both ends on one edge
+    (n = 32, 64), a cut at a vertex (the bordered box, n = 12). The two-arc
+    element is refused at the state the solve ends on and refined
+    (MultiArcElementsError, section 1.9); refined, n = 16 converges in 12
+    quadratic steps. The other two are open: uniform refinement moves the
+    stall rather than removing it, and at n = 64 full Newton from the stall
+    stagnates at 2e-08 to 2.6e-07. Not measured: the per-element curvature
+    at those stalls (M-452's reading) and whether the stagnation is a jump of
+    the rule's error at a configuration switch (section 1.7). The candidate
+    cures are design decisions: an acceptance test other than Armijo on
+    || R || (M-530 declined the natural monotonicity test), or the edge read
+    from a continuous field (the trace, or psi*), which makes the element's
+    local equations blind to its own cut, a change of discretisation whose
+    k+1 rate is unmeasured.
   - THE CUT RULE'S GEOMETRY IN SINGLE: R5 locates the interface to 64 eps,
     7.6e-06, and MirrorBoxCutRule's border pieces read 5e-05 to 6e-04 in
     single against 1e-10 in double; promoting CutRule's geometry to double

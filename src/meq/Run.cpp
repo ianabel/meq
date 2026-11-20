@@ -4240,17 +4240,17 @@ int meq::Run::Impl::solve()
 	};
 
 	/*
-	 * AN ELEMENT BOTH OF A BOX'S LABELS CUT IS REJECTED FOR REFINEMENT
-	 * (EDGE-NEWTON-PLAN.md section 1.9, assumption 1): under [adaptivity] the
+	 * AN ELEMENT BOTH OF A BOX'S LABELS CUT, OR ONE LABEL CUTS INTO MORE THAN
+	 * ONE ARC, IS REJECTED FOR REFINEMENT (EDGE-NEWTON-PLAN.md section 1.9,
+	 * assumption 1, meq::RefusedCutElementsError): under [adaptivity] the
 	 * named elements are refined and the cycle is solved again from its own
 	 * initial state -- the cold start on the first, the previous cycle's
 	 * answer after -- on the refined mesh. The rounds a cycle may take are
 	 * the cut rule's own depth, CutRuleOptions::defaults().maximumDepth: an
-	 * element halved that often is the rule's round-off floor, and two labels
-	 * still in it meet.
+	 * element halved that often is the rule's round-off floor.
 	 */
-	int doublyCutRounds = 0;
-	int const doublyCutRoundLimit = meq::CutRuleOptions< mfem::real_t >::defaults().maximumDepth;
+	int refusedCutRounds = 0;
+	int const refusedCutRoundLimit = meq::CutRuleOptions< mfem::real_t >::defaults().maximumDepth;
 
 	for ( int cycle = 0; cycle < maxCycles; ++cycle )
 	{
@@ -5574,22 +5574,26 @@ int meq::Run::Impl::solve()
 			 * M-277.
 			 */
 			/*
-			 * AN ELEMENT BOTH OF THE BOX'S LABELS CUT is not integrated
-			 * (EDGE-NEWTON-PLAN.md section 1.9): the solve names it, and
-			 * the cure is resolution there.
+			 * AN ELEMENT BOTH OF THE BOX'S LABELS CUT is not integrated, and
+			 * one that one label cuts into more than one arc at the state the
+			 * solve ends on is refused (EDGE-NEWTON-PLAN.md section 1.9): the
+			 * solve names them, and the cure is resolution there.
 			 */
-			if ( auto const *doubly = dynamic_cast< meq::DoublyCutElementsError const * >( &firstAttempt ) )
+			if ( auto const *refused = dynamic_cast< meq::RefusedCutElementsError const * >( &firstAttempt ) )
 			{
-				if ( adapt.enabled && doublyCutRounds < doublyCutRoundLimit )
+				bool const doubly = dynamic_cast< meq::DoublyCutElementsError const * >( refused ) != nullptr;
+				char const *const what = doubly ? "are cut by both of the box's labels"
+				                                : "are cut by one label into more than one arc";
+				if ( adapt.enabled && refusedCutRounds < refusedCutRoundLimit )
 				{
-					++doublyCutRounds;
+					++refusedCutRounds;
 					mfem::Array<int> named;
-					for ( int const element : doubly->elements() )
+					for ( int const element : refused->elements() )
 						named.Append( element );
-					std::printf( "MEQ: cycle %d: %d element(s) are cut by both of the box's labels;\n"
+					std::printf( "MEQ: cycle %d: %d element(s) %s;\n"
 					             "     refined, round %d of at most %d, and the cycle solved again\n"
 					             "     from its own initial state\n",
-					             cycle, named.Size(), doublyCutRounds, doublyCutRoundLimit );
+					             cycle, named.Size(), what, refusedCutRounds, refusedCutRoundLimit );
 					solver.reset();
 					path.reset();
 					gammaHMarker = nullptr;
@@ -5602,23 +5606,29 @@ int meq::Run::Impl::solve()
 					}
 					catch ( std::exception const &error )
 					{
-						std::fprintf( stderr, "MEQ: the elements both labels cut could not be refined: %s\n",
+						std::fprintf( stderr, "MEQ: the elements the cut rule refused could not be refined: %s\n",
 						              error.what() );
 						return SolveFailed;
 					}
 					--cycle;
 					continue;
 				}
+				std::string named;
+				for ( std::size_t i = 0; i < refused->elements().size(); ++i )
+					named += ( i ? " " : "" ) + std::to_string( refused->elements()[ i ] );
 				std::fprintf( stderr,
-					"MEQ: %zu element(s) are cut by both of the box's labels, which the\n"
-					"     cut rule does not integrate: %s\n"
+					"MEQ: %zu element(s) %s, which the cut rule refuses:\n"
+					"     %s\n"
+					"     %s\n"
 					"     %s\n",
-					doubly->elements().size(), firstAttempt.what(),
+					refused->elements().size(), what, named.c_str(), firstAttempt.what(),
 					adapt.enabled
-						? "They were refined as deep as the cut rule refines, and two labels\n"
-						  "     still meet in them."
-						: "Refine there: [adaptivity] refines them and solves again, or a\n"
-						  "     smaller [mesh.generate] PlasmaSize resolves the plasma's width." );
+						? ( doubly ? "They were refined as deep as the cut rule refines, and two labels\n"
+						             "     still meet in them."
+						           : "They were refined as deep as the cut rule refines, and one label\n"
+						             "     still cuts them more than once." )
+						: "Refine there: [adaptivity] Enabled = true refines them and solves\n"
+						  "     again, or a smaller [mesh.generate] PlasmaSize resolves the plasma." );
 				return SolveFailed;
 			}
 			if ( normalised && config->getSource().supportIsBox() )
@@ -5977,7 +5987,7 @@ int meq::Run::Impl::solve()
 			break;
 		}
 
-		doublyCutRounds = 0;
+		refusedCutRounds = 0;
 
 		/*
 		 * THIS CYCLE'S ANSWER IS COPIED OUT BEFORE ANYTHING IS DESTROYED, so the

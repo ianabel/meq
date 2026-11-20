@@ -399,9 +399,10 @@ are read at.
        ``true`` is refused, for now. **Refused under** ``--device`` when
        ``true``, the box's default included, since the exact rule has no
        device route yet: run a mirror on a device with ``CutRule = false``.
-       An element both labels cut is not integrated: under ``[adaptivity]``
-       the loop refines it and solves the cycle again from the same start;
-       without it the run exits 2 naming it.
+       An element both labels cut is not integrated, and one that a label
+       cuts into more than one arc where the solve ends is refused: under
+       ``[adaptivity]`` the loop refines either and solves the cycle again
+       from the same start; without it the run exits 2 naming the elements.
 
 ``[discretisation.cut]``
 ~~~~~~~~~~~~~~~~~~~~~~~~
