@@ -1699,11 +1699,6 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticOnTheCutRuleAtJZeroAndJOne )
 	// round-off's. In single that floor is above every e_1 but the largest
 	// perturbation's, and the order cannot be read off it: the sweep runs in
 	// double only, as CutSourceJacobian's assembled check does (M-425).
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the order sweep runs in double only; single's floor is above e_1 (M-433)\n" );
-		return;
-	}
 	double const floorFactor = 100.0*std::numeric_limits< mfem::real_t >::epsilon();
 	for ( int j : { 0, 1 } )
 		for ( int k : { 1, 2, 3 } )
@@ -2439,11 +2434,6 @@ BOOST_AUTO_TEST_CASE( theConductorSplitSolvesOnTheCutRule )
 		}
 
 	// Newton's order on the split, double only (M-433's reason).
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the order sweep runs in double only; single's floor is above e_1 (M-433)\n" );
-		return;
-	}
 	std::vector< double > const sizes = { 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5 };
 	for ( int j : { 0, 1 } )
 		for ( int k : { 1, 2, 3 } )

@@ -574,11 +574,6 @@ BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 /// element above.
 BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeOfTheAssembledResidual )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the assembled check runs in double only (M-425)\n" );
-		return;
-	}
 	for ( int k : { 1, 2, 3 } )
 	{
 		AssembledCheck const fixedRule = checkAssembled( 1, k, 8, false );

@@ -50,7 +50,6 @@ namespace
 {
 	double const pi = 3.14159265358979323846;
 	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
-	bool const singlePrecision = sizeof( mfem::real_t ) != sizeof( double );
 	using Function = std::function< double( double, double ) >;
 	using Region = mfem::SimplexCutIntegrationRules::Region;
 
@@ -904,12 +903,6 @@ BOOST_AUTO_TEST_CASE( aVertexOnTheLevelSetIsIntegratedExactly )
 /// on three meshes at m = 2, 4, 6, as CutRuleTests reads them with R5 off.
 BOOST_AUTO_TEST_CASE( theDiscConvergesAtTheInterfaceElementsOrder )
 {
-	if ( singlePrecision )
-	{
-		// As in CutRuleTests: the orders are read above single's floor in no row.
-		std::printf( "  single: the orders are read in double only\n" );
-		return;
-	}
 	Construction const c = derived( 2 );
 	for ( int m : { 2, 4, 6 } )
 	{

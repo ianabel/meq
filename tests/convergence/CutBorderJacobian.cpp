@@ -340,11 +340,6 @@ namespace
 /// switched off fail each that has one.
 BOOST_AUTO_TEST_CASE( theBorderColumnsAndRowsAreTheBorderedResidualsDerivatives )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the bordered difference runs in double only, as CE-1's assembled check does (M-425)\n" );
-		return;
-	}
 	for ( int k : { 1, 2, 3 } )
 	{
 		BorderCheck const check = checkBorders( 0, k, 8 );
@@ -520,11 +515,6 @@ namespace
 /// e_1/e_0 is: linear.
 BOOST_AUTO_TEST_CASE( newtonIsQuadraticInEachComponentWithTheBordersEdgeParts )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the order sweep runs in double only, as CE-2's does (M-433)\n" );
-		return;
-	}
 	using Step = meq::GradShafranovSolver::BorderStep;
 	std::vector< double > const sizes = { 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5 };
 	for ( int k : { 1, 2, 3 } )
@@ -769,11 +759,6 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSp
 	// X-point rows, which then read their pre-asymptotic rows.
 	for ( auto const field : { &Step::fieldNorm, &Step::axis, &Step::boundary, &Step::current, &Step::xPoint } )
 	{
-		if ( sizeof( mfem::real_t ) != sizeof( double ) )
-		{
-			std::printf( "    single: the tail orders are read in double only\n" );
-			break;
-		}
 		std::vector< double > const history = component( run, field );
 		double const floor = 1.0e3*std::numeric_limits< mfem::real_t >::epsilon()*history.front();
 		std::vector< double > above;
@@ -884,11 +869,6 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSp
 /// that cannot see the columns would read a zero column as right).
 BOOST_AUTO_TEST_CASE( theXPointColumnsAreTheDerivativesInTheDividingLine )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the element difference runs in double only, as CE-1's assembled check does (M-425)\n" );
-		return;
-	}
 	for ( int k : { 1, 2, 3 } )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
@@ -1096,11 +1076,6 @@ namespace
 /// check that cannot see them would pass a zero).
 BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the element difference runs in double only, as CE-1's assembled check does (M-425)\n" );
-		return;
-	}
 	struct Case
 	{
 		int k;
@@ -1614,11 +1589,6 @@ BOOST_AUTO_TEST_CASE( theAnchoredCutReadsARoundOffRemainderAsNoLevelSet )
 /// direction in the potential; and without the edge part, the control.
 BOOST_AUTO_TEST_CASE( theDeliveredIntegralsEdgePartIsItsDerivative )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the bordered difference runs in double only, as CE-1's assembled check does (M-425)\n" );
-		return;
-	}
 	for ( int k : { 1, 2, 3 } )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
@@ -1808,13 +1778,6 @@ namespace
 /// j >= 1 solve, ends at the relocation cap (coldStartCause, M-455).
 BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the j = 0 diverted machine runs in double only; its cold j >= 1 stage is "
-		             "theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit's, red in both builds "
-		             "(coldStartCause, M-455)\n" );
-		return;
-	}
 	using Step = meq::GradShafranovSolver::BorderStep;
 	std::printf( "\n  the diverted machine at j = 0, by continuation in the pedestal\n" );
 	JZeroContinuation &continuation = jZeroContinuation();
@@ -1902,11 +1865,6 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 /// TODO, SECOND.
 BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the j = 0 diverted machine runs in double only (M-440)\n" );
-		return;
-	}
 	JZeroContinuation &continuation = jZeroContinuation();
 	BOOST_TEST_REQUIRE( continuation.last != nullptr, "the continuation did not reach its last stage; its first, the "
 	                    "cold j >= 1 solve, fails where " << coldStartCause );
@@ -1979,13 +1937,6 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 /// (M-449). TODO, SECOND.
 BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesColdOnTheCutRuleOnceRefined )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: run in double only; on the shipped mesh the same cold solve is "
-		             "theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit's, red in both builds "
-		             "(coldStartCause, M-455)\n" );
-		return;
-	}
 	meqtest::Machine m = meqtest::buildMachine( 1 );
 	meqtest::completeMachine( m );
 	m.solver->setXPointBoundary( meqtest::referenceXPointR + 0.05, meqtest::referenceXPointZ + 0.05 );
@@ -2228,11 +2179,6 @@ BOOST_AUTO_TEST_CASE( theDivertedMachinesBranchesOnTheCutRule, * boost::unit_tes
 /// direction the 0.05 stage does not converge in 201 steps (M-457).
 BOOST_AUTO_TEST_CASE( theBorderedStepMovesTheFieldAlongTheXPointsColumns )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the j = 0 diverted machine runs in double only (M-440)\n" );
-		return;
-	}
 	meq::CutPlasmaEdge asBuilt;
 	asBuilt.enabled = true;
 	asBuilt.xPointPatchRings = 0;
@@ -2282,11 +2228,6 @@ BOOST_AUTO_TEST_CASE( theBorderedStepMovesTheFieldAlongTheXPointsColumns )
 /// (M-460).
 BOOST_AUTO_TEST_CASE( theAnchoredPatchIsThePlasmasByItsGeometry )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the j = 0 diverted machine runs in double only (M-440)\n" );
-		return;
-	}
 	meq::CutPlasmaEdge asBuilt;
 	asBuilt.enabled = true;
 	asBuilt.xPointPatchRings = 0;
