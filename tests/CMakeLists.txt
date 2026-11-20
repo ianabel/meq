@@ -229,6 +229,9 @@ set(MEQ_CONVERGENCE_TESTS
 	# solved field; the fill itself is MFEM-free and is unit tested as
 	# PlasmaComponentTests.
 	PlasmaConnectivity
+	# setTauFollowsReaction()'s face stabilisation through upstream's device
+	# seam, batched against the element loop; its device arms are below.
+	FollowingTauSeam
 	# MR-1, the solver's half of a mirror's support: XP-1's fill
 	# is OFF under PlasmaSupportShape::Box, asserted against a one-sided control
 	# on the same field, and checkAxialCutoff() reads the current the prescribed
@@ -424,6 +427,22 @@ if(TARGET PlasmaConnectivity)
 			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
 	endforeach()
 	unset(_fold_devices)
+endif()
+
+# THE FOLLOWING TAU ON THE DEVICE SEAM: FollowingTauSeam under an mfem::Device,
+# where AssemblyMode::Batched hands the face tau to upstream's batched residual
+# and gradient; the case asserts the routes were taken where kernels are built.
+if(TARGET FollowingTauSeam)
+	set(_seam_devices debug)
+	if(MFEM_USE_CUDA)
+		list(APPEND _seam_devices cuda)
+	endif()
+	foreach(_device IN LISTS _seam_devices)
+		add_test(NAME FollowingTauSeam_${_device} COMMAND FollowingTauSeam)
+		set_tests_properties(FollowingTauSeam_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endforeach()
+	unset(_seam_devices)
 endif()
 
 # THE WARM START AND THE GUESS SEED THREADED UNDER A DEVICE: WarmStartTests'

@@ -2451,6 +2451,12 @@ namespace meq
 			/// predicates public, and it applies to MEQ's half the same way.
 			bool deviceIntegrandTaken() const;
 
+			/// Whether that operator hands upstream's seam setTauFollowsReaction()'s
+			/// face stabilisation (DeviceFaceTauInputs), so that the two
+			/// predicates above are asked with the live face constraint
+			/// admitted. False without the following tau.
+			bool faceTauSeamInUse() const;
+
 			/**
 			 * Whether the bordered fill's row contractions ran on the device.
 			 *
@@ -7855,6 +7861,14 @@ namespace meq
 			/// setTauFollowsReaction(): theta, and the wrapper it installs.
 			double reactionTheta = 0.0;
 			std::unique_ptr<mfem::HDGStabilization> reactionStabilization;
+
+			/// psi_c at the device seam's face points, in its ( pair, point )
+			/// order, for the mesh named by the two keys: deviceIntegrandInputs()
+			/// fills it once per mesh. Empty without a conductor split.
+			mutable std::vector<double> faceTauShift;
+			mutable long faceTauShiftSequence = -1;
+			mutable int faceTauShiftElements = -1;
+			mutable int faceTauPointsPerPair = 0;
 
 			/// Freeze that wrapper at @a psi, or thaw it with null; a no-op
 			/// without one. postProcess()'s, around Reconstruct().
