@@ -245,7 +245,11 @@ lands 1.7e-4 from double's cold, the flux block's residual noise amplified
 `MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
 `B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
 `k = 1` rates and `V′` gap hold at 1e-6 in both builds
-(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h` recovered from a `real_t` trace has a
+(→ **[M-477](MEASUREMENTS.md#m-477)**). The CUDA build adds
+`FollowingTauSeam_cuda`: MFEM's element loop on the following `τ`, the
+device operator's fallback, does not converge under CUDA, so the seam's
+parity on the card is unmeasured (→ **[M-540](MEASUREMENTS.md#m-540)**,
+`TODO`, *A stabilisation that follows the reaction*). `q_h` recovered from a `real_t` trace has a
 floor of the trace's rounding differentiated, 16× its 0.43ε at `n = 16`
 (→ **[M-479](MEASUREMENTS.md#m-479)**), and the limited tokamak's gap is the
 residual's evaluation round-off amplified, not its state's: double's residual
@@ -508,7 +512,8 @@ The checklist; the measurement and the story of each is in the file named.
 * **`Mesh::FindPoints` is not reentrant and is `O(elements × points)`.**
 * **`TransformBack()` clamps an outside point onto the element** (its default
   solver is `NewtonElementProject`), so an overshoot read off the reference
-  coordinates is zero. Use an unprojected `InverseElementTransformation`.
+  coordinates is zero. Use an unprojected `InverseElementTransformation`, or,
+  as `meq::PointLocator`'s snap does, rank by the physical miss `|pt − T(ip)|`.
 * **A `SubMesh` keeps a pointer to its parent**; anything returning one must
   outlive the parent.
 * **A decorator that overrides `Mult()` and not `ArrayMult()` silently
@@ -538,8 +543,10 @@ The checklist; the measurement and the story of each is in the file named.
   `τ₀` in m⁻¹ there and a constant in m⁻² elsewhere (M-294).
   **`TauFollowsReaction = θ` makes `τ` a function of the state**, raised only
   where the reaction would fold an element, with an exact Jacobian; off by
-  default, **host only and refused under `--device`**, because the live face
-  constraint takes every batched route away (M-348, M-349, DEVICE-PLAN.md §8).
+  default, **refused under `--device`**: its residual and gradient take
+  upstream's seam (M-540), but its border columns, its frozen reconstruction
+  `τ` and a rotating source's residual are host loops (M-348, M-349,
+  DEVICE-PLAN.md §8).
 * **`TauScaling = "diffusion"` is `τ₀/max(R, R_f)`, and `R_f ≤ 0` is
   refused**: an unbounded `τ₀/R` costs `q` half an order on any mesh touching
   `R = 0`, since the face rule makes `τ h` constant there, and gives `τ ~ 1e18`

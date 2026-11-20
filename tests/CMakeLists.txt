@@ -49,6 +49,7 @@ set(MEQ_UNIT_TESTS
 	DeviceQuadratureTests
 	DeviceRowsTests
 	PlasmaComponentTests
+	PointLocatorTests
 	ProfilesTests
 	RegularisedLeastSquaresTests
 	ResidentIterateTests
@@ -229,6 +230,9 @@ set(MEQ_CONVERGENCE_TESTS
 	# solved field; the fill itself is MFEM-free and is unit tested as
 	# PlasmaComponentTests.
 	PlasmaConnectivity
+	# setTauFollowsReaction()'s face stabilisation through upstream's device
+	# seam, batched against the element loop; its device arms are below.
+	FollowingTauSeam
 	# MR-1, the solver's half of a mirror's support: XP-1's fill
 	# is OFF under PlasmaSupportShape::Box, asserted against a one-sided control
 	# on the same field, and checkAxialCutoff() reads the current the prescribed
@@ -432,6 +436,22 @@ if(TARGET PlasmaConnectivity)
 	unset(_fold_devices)
 endif()
 
+# THE FOLLOWING TAU ON THE DEVICE SEAM: FollowingTauSeam under an mfem::Device,
+# where the seam hands the face tau to upstream's batched residual
+# and gradient; the case asserts the routes were taken where kernels are built.
+if(TARGET FollowingTauSeam)
+	set(_seam_devices debug)
+	if(MFEM_USE_CUDA)
+		list(APPEND _seam_devices cuda)
+	endif()
+	foreach(_device IN LISTS _seam_devices)
+		add_test(NAME FollowingTauSeam_${_device} COMMAND FollowingTauSeam)
+		set_tests_properties(FollowingTauSeam_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endforeach()
+	unset(_seam_devices)
+endif()
+
 # THE WARM START AND THE GUESS SEED THREADED UNDER A DEVICE: WarmStartTests'
 # default arm is `debug`, whose registering host memory keeps both on one
 # thread; only `cuda`'s plain host memory lets meq::setupLoopMayThread() thread
@@ -439,6 +459,15 @@ endif()
 if(TARGET WarmStartTests AND MFEM_USE_CUDA)
 	add_test(NAME WarmStartTests_cuda COMMAND WarmStartTests)
 	set_tests_properties(WarmStartTests_cuda PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
+endif()
+
+# THE WARM START'S LOCATOR UNDER A DEVICE: PointLocatorTests' parity case runs
+# the host loop and then the kernel, under `debug` by default; the cuda arm
+# runs the kernel on the card, where the arithmetic may contract differently.
+if(TARGET PointLocatorTests AND MFEM_USE_CUDA)
+	add_test(NAME PointLocatorTests_cuda COMMAND PointLocatorTests)
+	set_tests_properties(PointLocatorTests_cuda PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
 endif()
 

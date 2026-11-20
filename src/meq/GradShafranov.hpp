@@ -2562,6 +2562,12 @@ namespace meq
 			/// predicates public, and it applies to MEQ's half the same way.
 			bool deviceIntegrandTaken() const;
 
+			/// Whether that operator hands upstream's seam setTauFollowsReaction()'s
+			/// face stabilisation (DeviceFaceTauInputs), so that the two
+			/// predicates above are asked with the live face constraint
+			/// admitted. False without the following tau.
+			bool faceTauSeamInUse() const;
+
 			/**
 			 * Whether the bordered fill's row contractions ran on the device.
 			 *
@@ -3852,7 +3858,7 @@ namespace meq
 			 * |dK|/|K| (CLAUDE_HDGGS.md, M-287, M-347) then holds with margin
 			 * theta wherever the reaction would otherwise fold an element, and
 			 * tau is tau_b exactly where it would not. theta is set by the
-			 * fold: 6 < theta <= 8 on the three-species mirror (M-349).
+			 * fold: 6 < theta <= 8 on GF1's L0 k = 2 (M-349).
 			 *
 			 * The Jacobian is exact: EvalGrad() carries dtau/dpsi, and every
 			 * border column F reads -- psi_ax, psi_bnd, the current scale, the
@@ -5979,6 +5985,17 @@ namespace meq
 			 * kept for the tests that compare the two.
 			 */
 			void setDevicePointRoutes( bool allowed );
+
+			/**
+			 * WHETHER setTauFollowsReaction()'S FACE STABILISATION MAY TAKE
+			 * UPSTREAM'S DEVICE SEAM under a Device whose device integrand is
+			 * in use: the residual and the gradient then evaluate it on the
+			 * device through meq::DeviceFaceTauInputs, batched with the live
+			 * face constraint admitted. On by default; off is MFEM's element
+			 * loop on the stabilisation's host Eval() and EvalGrad(), kept for
+			 * the test that compares the two (FollowingTauSeam).
+			 */
+			void setFaceTauSeam( bool allowed );
 
 			/**
 			 * `int_Omega_h f( Psi )/R dA`, @a f a PsiIntegrand, by
@@ -8109,6 +8126,16 @@ namespace meq
 			/// setTauFollowsReaction(): theta, and the wrapper it installs.
 			double reactionTheta = 0.0;
 			std::unique_ptr<mfem::HDGStabilization> reactionStabilization;
+
+			/// psi_c at the device seam's face points, in its ( pair, point )
+			/// order, for the mesh named by the two keys: deviceIntegrandInputs()
+			/// fills it once per mesh. Empty without a conductor split.
+			mutable std::vector<double> faceTauShift;
+			mutable long faceTauShiftSequence = -1;
+			mutable int faceTauShiftElements = -1;
+			mutable int faceTauPointsPerPair = 0;
+			/// setFaceTauSeam().
+			bool faceTauSeamAllowed = true;
 
 			/// Freeze that wrapper at @a psi, or thaw it with null; a no-op
 			/// without one. postProcess()'s, around Reconstruct().

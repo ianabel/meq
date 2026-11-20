@@ -4063,6 +4063,40 @@ namespace
 				                                int degreeIn, std::vector<double> sizeIn )
 					: base( baseIn ), theta( thetaIn ), degree( degreeIn ), size( std::move( sizeIn ) )
 				{
+					floorDescribed = base.GetRule( floorRule );
+				}
+
+				/*
+				 * THE DEVICE SEAM'S PROMISE: meq::DeviceNPCOperator's FaceTau
+				 * (DeviceNPCDevice.cpp) returns exactly Eval() and EvalGrad()
+				 * at every point, from the floor's rule, theta, the degree and
+				 * the two tables describeForDevice() hands it. Made only where
+				 * the floor describes itself as a rule, since a floor that does
+				 * not cannot be evaluated off the host. Eval() and EvalGrad()
+				 * still serve every host route.
+				 */
+				bool EvaluatedByCaller() const override // NOLINT(readability-identifier-naming)
+				{
+					return floorDescribed;
+				}
+
+				/// What FaceTau needs besides psi_c: false where the floor is
+				/// no rule, and nothing is written.
+				bool describeForDevice( DeviceFaceTauInputs &out ) const
+				{
+					if ( !floorDescribed )
+						return false;
+					out.floor = floorRule;
+					out.theta = theta;
+					out.degree = degree;
+					out.size = size.data();
+					out.sizeCount = static_cast<int>( size.size() );
+					return true;
+				}
+
+				ConductorField const *conductorShift() const
+				{
+					return shiftField;
 				}
 
 				void setSource( SourceIntegrator const *sourceIn )
@@ -4073,8 +4107,8 @@ namespace
 				/*
 				 * psi_c AT EVERY FACE POINT THE FACE INTEGRATORS VISIT, once per
 				 * mesh, as SourceIntegrator::buildConductorCache() holds it at
-				 * the element points: uncached, the filament sum at face points
-				 * was a quarter of a GF1 run (M-348). Keyed by element and the
+				 * the element points: uncached, the filament sum would run at
+				 * every face point of every residual. Keyed by element and the
 				 * point's reference coordinates, which MFEM's face loop computes
 				 * by the same FaceElementTransformations call this does.
 				 */
@@ -4222,6 +4256,8 @@ namespace
 				double theta;
 				int degree;
 				std::vector<double> size;
+				mfem::HDGStabilizationRule floorRule{};
+				bool floorDescribed = false;
 				SourceIntegrator const *source = nullptr;
 				mfem::GridFunction const *frozen = nullptr;
 				struct FacePoint
@@ -10882,6 +10918,11 @@ namespace
 		return assemblePlasmaCurrent( solution );
 	}
 
+	void GradShafranovSolver::setFaceTauSeam( bool allowed )
+	{
+		faceTauSeamAllowed = allowed;
+	}
+
 	void GradShafranovSolver::setDevicePointRoutes( bool allowed )
 	{
 		devicePointRoutesAllowed = allowed;
@@ -12233,6 +12274,64 @@ namespace
 				sourceIntegrator->conductorCacheOffsets().data();
 			inputs.conductorValueCount = static_cast<int>(
 				sourceIntegrator->conductorCacheValues().size() );
+		}
+
+		/*
+		 * THE FOLLOWING TAU THROUGH UPSTREAM'S SEAM, where the seam takes the
+		 * problem. psi_c at its face points is keyed on the seam's own
+		 * ( pair, point ) numbering, which is fixed per mesh, so it is filled
+		 * once per mesh -- the host's face cache, in the seam's order.
+		 */
+		// Only where a device operator can be built to take it: the table is
+		// a filament sum at every face point, wasted on a host run.
+		if ( faceTauSeamAllowed && reactionStabilization && darcy && darcy->GetHybridization()
+		     && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) && deviceKernelsBuilt() )
+		{
+			auto const &following =
+				static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
+			mfem::DarcyHybridization const &hyb = *darcy->GetHybridization();
+			DeviceFaceTauInputs tau;
+			if ( following.describeForDevice( tau ) && hyb.CanBatchFaceStabilization() )
+			{
+				mfem::Mesh const &mesh = *potentialFes->GetMesh();
+				if ( faceTauShiftSequence != mesh.GetSequence() || faceTauShiftElements != mesh.GetNE() )
+				{
+					faceTauShift.clear();
+					faceTauPointsPerPair = 0;
+					mfem::Array<int> element, face, active;
+					mfem::Vector coord;
+					int nq = 0;
+					if ( hyb.FaceStabilizationPoints( element, face, active, coord, nq ) )
+					{
+						faceTauPointsPerPair = nq;
+						ConductorField const *conductors = following.conductorShift();
+						if ( conductors != nullptr )
+						{
+							int const dim = mesh.SpaceDimension();
+							mfem::real_t const *x = coord.HostRead();
+							faceTauShift.assign( static_cast<std::size_t>( element.Size() )*nq, 0.0 );
+							for ( int pair = 0; pair < element.Size(); ++pair )
+								if ( active[ pair ] )
+									for ( int q = 0; q < nq; ++q )
+									{
+										int const at = pair*nq + q;
+										faceTauShift[ static_cast<std::size_t>( at ) ] =
+											conductors->psi( x[ dim*at ], x[ dim*at + 1 ] );
+									}
+						}
+					}
+					faceTauShiftSequence = mesh.GetSequence();
+					faceTauShiftElements = mesh.GetNE();
+				}
+				if ( faceTauPointsPerPair > 0 )
+				{
+					tau.active = true;
+					tau.pointsPerPair = faceTauPointsPerPair;
+					tau.shift = faceTauShift.empty() ? nullptr : faceTauShift.data();
+					tau.shiftCount = static_cast<int>( faceTauShift.size() );
+					inputs.faceTau = tau;
+				}
+			}
 		}
 		return inputs;
 	}
@@ -14526,14 +14625,30 @@ namespace
 	{
 		mfem::DarcyHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
-		return h != nullptr && h->CanBatchNonlinearResidual();
+		return h != nullptr && h->CanBatchNonlinearResidual( faceTauSeamInUse() );
 	}
 
 	bool GradShafranovSolver::batchedNonlinearGradientTaken() const
 	{
 		mfem::DarcyHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
-		return h != nullptr && h->CanBatchNonlinearGradient();
+		return h != nullptr && h->CanBatchNonlinearGradient( faceTauSeamInUse() );
+	}
+
+	bool GradShafranovSolver::faceTauSeamInUse() const
+	{
+		/*
+		 * The operator hands the seam its tau exactly when the device
+		 * integrand is in use and the inputs carried one; the predicates are
+		 * then upstream's with the live face constraint admitted.
+		 */
+		if ( !faceTauSeamAllowed || !deviceIntegrandInUse || !reactionStabilization || !darcy
+		     || !darcy->GetHybridization() )
+			return false;
+		auto const &following =
+			static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
+		return following.EvaluatedByCaller() && darcy->GetHybridization()->CanBatchFaceStabilization()
+		       && faceTauPointsPerPair > 0;
 	}
 
 	bool GradShafranovSolver::deviceIntegrandTaken() const
@@ -15122,8 +15237,8 @@ namespace
 		 *
 		 * the domain column's own integrand differentiated in psi -- by a
 		 * central difference at the point, which costs two calls of it rather
-		 * than two residuals per column. Checked against the differenced
-		 * columns to 1e-9 relative (MEASUREMENTS.md M-348). Serial: the trace
+		 * than two residuals per column. BorderColumn::Differenced is the
+		 * standing control (MEASUREMENTS.md M-349). Serial: the trace
 		 * rows are shared between a face's two sides.
 		 */
 		std::vector<double> gPlus( count ), gMinus( count );

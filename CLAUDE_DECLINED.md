@@ -311,6 +311,12 @@ has changed** — a new library, mesh or case can move a cost.
   mirror** — declined. `ReferenceRadius` already minimises the range, and
   RoPP's gauge is a surface average of the unknown on every surface where the
   midplane gauge needs one crossing.
+* **The following `τ` sampled as the element's interior maximum of `c`** —
+  declined. The maximum is non-local in the element, so
+  `HDGStabilization::EvalGrad()` has no slot for its derivative: the Jacobian
+  and the border columns omit it and Newton is not quadratic. MFEM would have
+  to carry a per-element rank-one derivative. `TauFollowsReaction` samples `c`
+  at each face point instead.
 
 ## Interpolatory HDG
 

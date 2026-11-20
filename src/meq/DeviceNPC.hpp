@@ -62,6 +62,35 @@ namespace meq
 
 	class Source;
 
+	/**
+	 * setTauFollowsReaction()'s stabilisation as the device seam takes it:
+	 * `tau = max( floor( x ), theta |K|/|dK|/( k + 1 ) c+ )` at each face
+	 * point, `c = (1/R) dF/dpsi` at the point's own `u + psi_c`, with
+	 * `d tau/d u` the central difference of `dF/dpsi` the host's EvalGrad()
+	 * takes -- exactly what the stabilisation's Eval() and EvalGrad() return,
+	 * which is the promise its EvaluatedByCaller() makes. Inactive unless the
+	 * solver has the stabilisation, its floor describes itself as an
+	 * mfem::HDGStabilizationRule, and upstream's seam takes the problem
+	 * (DarcyHybridization::CanBatchFaceStabilization()).
+	 */
+	struct DeviceFaceTauInputs
+	{
+		bool active = false;
+		/// The floor, tau_b: the stabilisation the following one is raised from.
+		mfem::HDGStabilizationRule floor{};
+		double theta = 0.0;
+		int degree = 0;
+		/// |K|/|dK| per element.
+		double const *size = nullptr;
+		int sizeCount = 0;
+		/// psi_c at every seam point, `( pair, point )` at `pair*pointsPerPair
+		/// + point` (DarcyHybridization::FaceStabilizationPoints()'s
+		/// numbering); empty when no conductor field is split off.
+		double const *shift = nullptr;
+		int shiftCount = 0;
+		int pointsPerPair = 0;
+	};
+
 	/// What the integrand needs besides the live source, all of it fixed for
 	/// the operator's lifetime. Pointers are BORROWED and must outlive it.
 	struct DeviceIntegrandInputs
@@ -81,6 +110,9 @@ namespace meq
 		double const *conductorValues = nullptr;
 		int const *conductorOffsets = nullptr;
 		int conductorValueCount = 0;
+
+		/// The live face stabilisation, when setTauFollowsReaction() is on.
+		DeviceFaceTauInputs faceTau;
 	};
 
 	/**
@@ -123,10 +155,14 @@ namespace meq
 		mfem::Array<int> flags;
 		mfem::Array<int> offsetsOfShift;
 		mfem::Vector shift;
+		/// DeviceFaceTauInputs' two tables, per mesh like the conductor cache.
+		mfem::Vector elementSize;
+		mfem::Vector faceShift;
 
 		int coilCount = 0;
 		int elementCount = 0;
 		int shiftCount = 0;
+		int faceShiftCount = 0;
 
 		/*
 		 * HOST SHADOWS, KEPT ONLY SO refresh() CAN TELL A CHANGED BUFFER FROM
@@ -143,6 +179,8 @@ namespace meq
 		std::vector<int> flagShadow;
 		std::vector<int> offsetShadow;
 		std::vector<double> shiftShadow;
+		std::vector<double> sizeShadow;
+		std::vector<double> faceShiftShadow;
 		bool populated = false;
 
 		/**

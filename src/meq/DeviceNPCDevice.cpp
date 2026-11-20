@@ -34,6 +34,7 @@ namespace meq
 					: mfem::DarcyNPCOperator( hybridization, offsetsIn, loadIn ),
 					  hyb( &hybridization ), load( &loadIn ),
 					  source( inputs.source ), permeability( permeabilityIn ),
+					  faceTauIn( inputs.faceTau ),
 					  cached( view ), constants( &constantsIn )
 				{
 					offsets = offsetsIn;
@@ -134,6 +135,82 @@ namespace meq
 				};
 
 				/*
+				 * setTauFollowsReaction()'S STABILISATION AT ONE SEAM POINT,
+				 * and it must be the stabilisation's own Eval() and EvalGrad()
+				 * (ReactionFollowingStabilization in GradShafranov.cpp) step
+				 * for step: the floor's rule at the point, then the follow
+				 * branch where it exceeds the floor, its slope the same
+				 * central difference of dF/dpsi. The element gate and the R > 0
+				 * test are SourceIntegrator::reactionAtTotal()'s, which
+				 * GradientIntegrand shares. d tau/d uhat is zero: c reads u.
+				 */
+				struct FaceTau
+				{
+					SourceView view;
+					KnotView const *knots;
+					int const *flags;
+					mfem::real_t const *size;
+					mfem::real_t const *shift;
+					mfem::HDGStabilizationRule floor;
+					mfem::real_t theta;
+					int degree;
+					int pointsPerPair;
+					bool hasShift;
+
+					MFEM_HOST_DEVICE mfem::real_t operator()(
+						mfem::HDGFacePoint const &pt, mfem::real_t *d1s,
+						mfem::real_t *d2s ) const
+					{
+						mfem::real_t const tauFloor = floor.Eval( pt.x );
+						if ( d1s != nullptr )
+						{
+							*d1s = mfem::real_t( 0 );
+							*d2s = mfem::real_t( 0 );
+						}
+						mfem::real_t const radius = pt.x[ 0 ];
+						if ( flags[ pt.element ] == 0 || !( radius > mfem::real_t( 0 ) ) )
+							return tauFloor;
+						mfem::real_t const total = hasShift
+							? pt.u + shift[ pt.pair*pointsPerPair + pt.point ] : pt.u;
+						mfem::real_t const c =
+							sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total )/radius;
+						mfem::real_t const scale = theta*size[ pt.element ]/( degree + 1 );
+						mfem::real_t const follow = scale*c;
+						if ( !( follow > tauFloor ) )
+							return tauFloor;
+						if ( d1s != nullptr )
+						{
+							mfem::real_t const magnitude =
+								total < mfem::real_t( 0 ) ? -total : total;
+							mfem::real_t const step =
+								mfem::real_t( 1.0e-6 )*( magnitude + mfem::real_t( 1.0e-3 ) );
+							mfem::real_t const dc =
+								( sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total + step )
+								  - sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total - step ) )
+								/( mfem::real_t( 2 )*step*radius );
+							*d1s = scale*dc;
+						}
+						return follow;
+					}
+				};
+
+				FaceTau faceTau() const
+				{
+					refresh();
+					return FaceTau{
+						cached,
+						countedDeviceRead( constants->knots, __LINE__ ),
+						countedDeviceRead( constants->flags, __LINE__ ),
+						countedDeviceRead( constants->elementSize, __LINE__ ),
+						countedDeviceRead( constants->faceShift, __LINE__ ),
+						faceTauIn.floor,
+						static_cast<mfem::real_t>( faceTauIn.theta ),
+						faceTauIn.degree,
+						faceTauIn.pointsPerPair,
+						constants->faceShiftCount > 0 };
+				}
+
+				/*
 				 * THE VIEW IS REFRESHED ON EVERY CALL, because psi_ax, psi_bnd
 				 * and the current scale are unknowns of the bordered Newton and
 				 * move between residual evaluations inside one step. The knots
@@ -188,8 +265,31 @@ namespace meq
 						constants->shiftCount > 0 };
 				}
 
+				/*
+				 * AFTER A CALL THE BATCHED ROUTE DECLINED, THE LOCAL RESIDUAL
+				 * IS MADE AFRESH. Upstream's element loop (MultNL()) writes
+				 * the blocks of rLoc and the alias of rTr on the HOST, so their
+				 * bases go on believing the device copy they were last told of
+				 * is current: under Device( "debug" ) the next residual's
+				 * `r = 0` in NPCResidualStart() then writes a protected page
+				 * and faults, and under CUDA it is a stale copy. The fallback
+				 * runs one host core anyway, so a fresh allocation there costs
+				 * nothing that matters; the batched route keeps its buffers.
+				 * xLoc is only read there, and the gradient's operator may hold
+				 * it, so it stays.
+				 */
+				void renewAfterFallback() const
+				{
+					if ( !fellBack )
+						return;
+					rLoc.Destroy();
+					rTr.Destroy();
+					fellBack = false;
+				}
+
 				void Mult( mfem::Vector const &x, mfem::Vector &y ) const override
 				{
+					renewAfterFallback();
 					mfem::BlockVector const xb(
 						const_cast<mfem::Vector &>( x ), offsets );
 					/*
@@ -310,8 +410,16 @@ namespace meq
 					rTr.UseDevice( true );
 					rTr.Write();
 
-					hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
-					                  residualIntegrand() );
+					// With the following tau, its face term through the seam
+					// too: upstream then takes the live face constraint on the
+					// batched route rather than the element loop.
+					if ( faceTauIn.active )
+						hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
+						                  residualIntegrand(), faceTau() );
+					else
+						hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
+						                  residualIntegrand() );
+					fellBack = fellBack || !hyb->CanBatchNonlinearResidual( faceTauIn.active );
 
 					yb.GetBlock( 0 ) = rLoc.GetBlock( 0 );
 					yb.GetBlock( 1 ) = rLoc.GetBlock( 1 );
@@ -344,6 +452,7 @@ namespace meq
 
 				mfem::Operator &GetGradient( mfem::Vector const &x ) const override
 				{
+					renewAfterFallback();
 					mfem::BlockVector const xb(
 						const_cast<mfem::Vector &>( x ), offsets );
 
@@ -391,8 +500,10 @@ namespace meq
 					 */
 					xLoc.SyncFromBlocks();
 
-					mfem::Operator &s = hyb->NPCGradient(
-						xLoc, xb.GetBlock( 2 ), gradientIntegrand() );
+					mfem::Operator &s = faceTauIn.active
+						? hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand(), faceTau() )
+						: hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand() );
+					fellBack = fellBack || !hyb->CanBatchNonlinearGradient( faceTauIn.active );
 					jacobian.reset( new Jacobian( *hyb, s, offsets, locOffsets ) );
 					return *jacobian;
 				}
@@ -405,6 +516,8 @@ namespace meq
 				mfem::BlockVector const *load;
 				Source const *source;
 				mfem::real_t permeability;
+				/// The following tau's description; its tables are constants'.
+				DeviceFaceTauInputs faceTauIn;
 
 				mfem::Array<int> offsets, locOffsets;
 
@@ -416,6 +529,8 @@ namespace meq
 				mutable mfem::BlockVector xLoc, rLoc;
 				mutable mfem::Vector rTr;
 				mutable std::unique_ptr<Jacobian> jacobian;
+				/// The last residual or gradient took upstream's element loop.
+				mutable bool fellBack = false;
 		};
 
 	}
@@ -616,6 +731,36 @@ namespace meq
 			shift.UseDevice( true );
 			countedDeviceRead( shift, __LINE__ );
 		}
+
+		/*
+		 * THE FOLLOWING TAU'S TWO TABLES, per mesh as the conductor cache is,
+		 * and refreshed the same way: |K|/|dK| per element, and psi_c at the
+		 * seam's face points.
+		 */
+		auto fill = []( mfem::Vector &buffer, std::vector<double> &shadow,
+		                double const *values, int count )
+		{
+			shadow.clear();
+			if ( values != nullptr && count > 0 )
+				shadow.assign( values, values + count );
+			buffer.SetSize( count > 0 ? count : 1 );
+			buffer.HostWrite();
+			for ( int k = 0; k < count; ++k )
+				buffer( k ) = static_cast<mfem::real_t>( values[ k ] );
+			if ( count <= 0 )
+				buffer( 0 ) = mfem::real_t( 0 );
+			buffer.UseDevice( true );
+			countedDeviceRead( buffer, __LINE__ );
+		};
+		DeviceFaceTauInputs const &tau = inputs.faceTau;
+		int const sizeCount = tau.active ? tau.sizeCount : 0;
+		if ( first || changed( sizeShadow, tau.size,
+		                       static_cast<std::size_t>( sizeCount ) ) )
+			fill( elementSize, sizeShadow, tau.size, sizeCount );
+		faceShiftCount = tau.active ? tau.shiftCount : 0;
+		if ( first || changed( faceShiftShadow, tau.shift,
+		                       static_cast<std::size_t>( faceShiftCount ) ) )
+			fill( faceShift, faceShiftShadow, tau.shift, faceShiftCount );
 
 		populated = true;
 	}
