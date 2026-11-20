@@ -161,6 +161,8 @@ namespace meq
 			axisPointRadius = doubleAttribute( file, "axis_r", path );
 			axisPointHeight = doubleAttribute( file, "axis_z", path );
 		}
+		if ( !file.getAtt( "input_fingerprint" ).isNull() )
+			fingerprint = textAttribute( file, "input_fingerprint", path );
 		boundaryGiven = !file.getAtt( "psi_boundary" ).isNull();
 		if ( boundaryGiven )
 			boundary = doubleAttribute( file, "psi_boundary", path );

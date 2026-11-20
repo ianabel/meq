@@ -505,6 +505,10 @@ BOOST_AUTO_TEST_CASE( theBoundaryFluxSeedIsConsumedByOneSolve )
 
 	mfem::Vector const answer( solver.state() );
 	solver.setInitialState( answer, {} );
+	// The same problem, so the same inputs: the state is its own answer.
+	// Started above the gate -- psi_bnd back at the seed -- it is solved as
+	// any other start, so the test still sees an unconsumed seed.
+	solver.setInitialStateExact();
 	solver.solve();
 	double const secondFirst = solver.newtonResiduals().front();
 	int const secondSteps = solver.newtonIterations();

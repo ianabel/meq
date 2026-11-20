@@ -177,6 +177,37 @@ BOOST_AUTO_TEST_CASE( theFamilyIsContinuousWhereANodeCrossesAFace )
  * solve's own psi_ax -- is SafetyFactorSolver's
  * theReferenceIsAFixedPointOfItsOwnTarget, which no other label passes.
  */
+/*
+ * THE CONTROL FOR THE CASE ABOVE, an instrument and not an assertion: two
+ * states 1e-9 apart in A where NO node changes element, the same jump metric
+ * and the two solves' psi_h apart. If this reads what the crossing reads, the
+ * crossing's number is the two solves' round-off amplified, not a jump.
+ */
+BOOST_AUTO_TEST_CASE( theNoiseBetweenNeighbouringStates, * boost::unit_test::disabled() )
+{
+	for ( double const at : { 0.300, 0.305, 0.310, 0.315 } )
+	{
+		meq::tests::crossing::Solved const one( at, 12, 2 ), two( at + 1.0e-9, 12, 2 );
+		meq::FluxSurfaceFamily const a = one.family( meq::Potential::Continuous );
+		meq::FluxSurfaceFamily const b = two.family( meq::Potential::Continuous );
+		bool crossed = false;
+		double jump = 0.0;
+		for ( std::size_t i = 0; i < a.surfaces.size(); ++i )
+		{
+			for ( std::size_t n = 0; n < a.surfaces[ i ].count(); ++n )
+				crossed = crossed || a.surfaces[ i ].elements[ n ] != b.surfaces[ i ].elements[ n ];
+			std::vector<double> const qa = quantities( a.surfaces[ i ] ), qb = quantities( b.surfaces[ i ] );
+			for ( std::size_t q = 0; q < qa.size(); ++q )
+				jump = std::max( jump, std::abs( qb[ q ] - qa[ q ] )/std::abs( qa[ q ] ) );
+		}
+		mfem::Vector d( one.theSolver().potential() );
+		d -= two.theSolver().potential();
+		std::printf( "  A = %.3f and A + 1e-9: a node crossed %d; the family moves %.2e at worst; "
+		             "psi_h apart %.2e of its largest\n", at, crossed ? 1 : 0, jump,
+		             d.Normlinf()/one.theSolver().potential().Normlinf() );
+	}
+}
+
 BOOST_AUTO_TEST_CASE( theFamilyIsLabelledOnTheFieldItRoots )
 {
 	meq::tests::crossing::Solved s( start, 12, 2 );
