@@ -37,7 +37,7 @@ namespace
 	mfem::Device &deviceOnce()
 	{
 		char const *const requested = std::getenv( "MEQ_TEST_DEVICE" );
-		static mfem::Device device( requested ? requested : "debug" );
+		static mfem::Device device( requested != nullptr && *requested != '\0' ? requested : "debug" );
 		return device;
 	}
 

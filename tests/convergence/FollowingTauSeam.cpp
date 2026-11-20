@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <string>
 #include <vector>
 
 using meq::GradShafranovSolver;
@@ -157,16 +158,42 @@ BOOST_TEST_GLOBAL_FIXTURE( DeviceFromEnvironment );
 BOOST_AUTO_TEST_CASE( theBatchedSeamReproducesTheElementLoop )
 {
 	double const theta = 50.0;
-	Run const loop = solve( false, theta );
+	// THE ELEMENT LOOP UNDER A DEVICE IS ITSELF ASSERTED: it is the fallback
+	// meq::DeviceNPCOperator documents for any call the batched route
+	// declines, so a loop that does not converge is a defect of its own, named
+	// here, and the seam's parity is then not measured.
+	Run loop;
+	std::string loopFailure;
+	try
+	{
+		loop = solve( false, theta );
+	}
+	catch ( std::exception const &e )
+	{
+		loopFailure = e.what();
+	}
 	Run const seam = solve( true, theta );
 	Run const plain = solve( true, 0.0 );
+	char const *const device = requestedDevice();
+	if ( !loopFailure.empty() )
+	{
+		std::printf( "\n  THE FOLLOWING TAU under %s: the element loop fails; the seam takes %d Newton steps "
+		             "to psi_ax %.9e (seam %d, batched residual %d, gradient %d)\n", device ? device : "no Device",
+		             seam.iterations, seam.axis, seam.seam, seam.residualBatched, seam.gradientBatched );
+		std::fflush( stdout );
+		BOOST_ERROR( "MFEM's element loop on the following tau (setFaceTauSeam( false )) under "
+		             << ( device ? device : "no Device" ) << " does not converge: " << loopFailure
+		             << ". It is meq::DeviceNPCOperator's fallback when the batched route declines; "
+		             "the seam's parity cannot be measured until it does (TODO, the following tau)" );
+		BOOST_TEST( seam.seam == ( device != nullptr && meq::deviceKernelsBuilt() ) );
+		return;
+	}
 
 	double const parity = relativeDifference( loop, seam );
 	double const follows = relativeDifference( loop, plain );
 	// The accuracy every final quantity is held to, in either format.
 	double const bound = 5.0e-7;
 
-	char const *const device = requestedDevice();
 	std::printf( "\n  THE FOLLOWING TAU, the element loop against the seam, under %s\n", device ? device : "no Device" );
 	auto print = []( char const *label, Run const &r )
 	{

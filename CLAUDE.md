@@ -539,8 +539,10 @@ The checklist; the measurement and the story of each is in the file named.
   `τ₀` in m⁻¹ there and a constant in m⁻² elsewhere (M-294).
   **`TauFollowsReaction = θ` makes `τ` a function of the state**, raised only
   where the reaction would fold an element, with an exact Jacobian; off by
-  default, **host only and refused under `--device`**, because the live face
-  constraint takes every batched route away (M-348, M-349, DEVICE-PLAN.md §8).
+  default, **refused under `--device`**: its residual and gradient take
+  upstream's seam (M-540), but its border columns, its frozen reconstruction
+  `τ` and a rotating source's residual are host loops (M-348, M-349,
+  DEVICE-PLAN.md §8).
 * **`TauScaling = "diffusion"` is `τ₀/max(R, R_f)`, and `R_f ≤ 0` is
   refused**: an unbounded `τ₀/R` costs `q` half an order on any mesh touching
   `R = 0`, since the face rule makes `τ h` constant there, and gives `τ ~ 1e18`

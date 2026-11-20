@@ -3858,7 +3858,7 @@ namespace meq
 			 * |dK|/|K| (CLAUDE_HDGGS.md, M-287, M-347) then holds with margin
 			 * theta wherever the reaction would otherwise fold an element, and
 			 * tau is tau_b exactly where it would not. theta is set by the
-			 * fold: 6 < theta <= 8 on the three-species mirror (M-349).
+			 * fold: 6 < theta <= 8 on GF1's L0 k = 2 (M-349).
 			 *
 			 * The Jacobian is exact: EvalGrad() carries dtau/dpsi, and every
 			 * border column F reads -- psi_ax, psi_bnd, the current scale, the

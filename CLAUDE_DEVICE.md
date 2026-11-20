@@ -29,9 +29,11 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   (below), and cuDSS as the trace solver under CUDA. Threaded assembly is refused above one thread, and
   `TraceSolver = "cudss"` is refused without a Device.
 * **`[discretisation] TauFollowsReaction` is refused under `--device`.** A
-  state-dependent `τ` puts the face constraint on MFEM's live non-linear slot,
-  which every batched and device face route declines, so the solve would run
-  on one host core. `DEVICE-PLAN.md` §8 has the port and its upstream request.
+  state-dependent `τ` puts the face constraint on MFEM's live non-linear slot.
+  The residual and the gradient take upstream's seam wherever the device
+  integrand does (M-540); the border columns' face term, the frozen `τ` of the
+  reconstruction and every `RotatingSource` residual are still host loops.
+  `DEVICE-PLAN.md` §8 has the rest of the port.
 * **`setAnisotropy()` is refused under any Device**, every kind of `Δ`
   (→ **[M-470](MEASUREMENTS.md#m-470)**). A `Δ` of position puts a host
   coefficient in the flux mass's weight, which upstream's batched element mass
