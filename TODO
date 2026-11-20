@@ -317,7 +317,8 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     floor, set to single's in double: no change), and the reference area
     (cut at k = 4 on its own polynomial; the anchored cut at k = 4 gives
     the same digits in double and is itself guarded in single). Unmeasured:
-    the cut rule's own arithmetic in real_t on P's values.
+    the cut rule's own arithmetic in real_t on P's values. The switches are
+    kept as runs/single-parity/polar-hold-scratch.diff.
     PlasmaEdgeConvergence and AnisotropicMirror as in double.
   XPointBorder is green in single only because its bootstrap tail order is
   skipped there.
