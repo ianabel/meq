@@ -348,6 +348,53 @@ namespace
 
 
 
+#ifdef MFEM_USE_CUDSS
+	/*
+	 * cuDSS, REPRODUCIBLE: deterministic mode, and every right-hand side its
+	 * own solve. cuDSS 0.8.0 reassociates run to run (6.7e-16 to 3.6e-15 a
+	 * solve in double) unless CUDSS_CONFIG_DETERMINISTIC_MODE is on, and with
+	 * it on it refuses more than one right-hand side, so ArrayMult() walks the
+	 * columns one Mult() at a time on the one factorisation. In single the
+	 * noise is eps-sized per solve and the limited tokamak amplified it to a
+	 * 4.8e-5 spread in psi_ax over five identical runs; PARDISO under the
+	 * same device repeated to the bit, and so does this (MEASUREMENTS.md
+	 * M-546).
+	 */
+	class ColumnwiseCuDSS : public mfem::Solver
+	{
+		public:
+			explicit ColumnwiseCuDSS( std::unique_ptr<mfem::CuDSSSolver> solverIn )
+				: inner( std::move( solverIn ) ) {}
+
+			void SetOperator( // NOLINT(readability-identifier-naming)
+				mfem::Operator const &op ) override
+			{
+				inner->SetOperator( op );
+				height = inner->Height();
+				width = inner->Width();
+			}
+
+			void Mult( mfem::Vector const &b, // NOLINT(readability-identifier-naming)
+			           mfem::Vector &x ) const override
+			{
+				inner->iterative_mode = iterative_mode;
+				inner->Mult( b, x );
+			}
+
+			void ArrayMult( // NOLINT(readability-identifier-naming)
+				mfem::Array<mfem::Vector const *> const &b,
+				mfem::Array<mfem::Vector *> &x ) const override
+			{
+				inner->iterative_mode = iterative_mode;
+				for ( int i = 0; i < b.Size(); ++i )
+					inner->Mult( *b[ i ], *x[ i ] );
+			}
+
+		private:
+			std::unique_ptr<mfem::CuDSSSolver> inner;
+	};
+#endif
+
 	/*
 	 * Build the chosen direct solver, configured as MEQ wants it.
 	 *
@@ -423,7 +470,8 @@ namespace
 				// the first SetOperator -- it verifies against its own null handle.
 				if ( reuseSymbolic )
 					solver->SetReorderingReuse( true );
-				return solver;
+				solver->SetDeterministic( true );
+				return std::make_unique<ColumnwiseCuDSS>( std::move( solver ) );
 #else
 				break;
 #endif

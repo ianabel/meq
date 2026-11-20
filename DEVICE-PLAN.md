@@ -484,8 +484,8 @@ element-local residual of item 1, whose acceptance is the rates of §4 stage 3.
 **`TraceSolver = "cudss"` is refused without a Device and is the default with a
 CUDA one.** The refusal is about a partial offload — groups that leave the
 integrators on the host copy the local blocks across per iteration — and a
-resident run has no such copy. A key in a shipped example would make a run
-silently irreproducible; a flag on the command line is somebody choosing that.
+resident run has no such copy. It runs deterministic, one right-hand side a
+solve, so a run repeats to the bit (MEASUREMENTS.md M-546).
 
 **What tightness buys is not defect-finding** — a trusted reference arm finds
 defects — but three other things:

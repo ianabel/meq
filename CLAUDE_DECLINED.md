@@ -105,10 +105,6 @@ has changed** — a new library, mesh or case can move a cost.
 
 ## Device and single precision
 
-* **cuDSS determinism: SetDeterministic and per-column Mult** — declined.
-  cuDSS's deterministic mode supports one right-hand side only, where MEQ's
-  bordered step solves `N + 4` at once, and per-column solves give up the
-  batching the device route exists for.
 * **A looser `VertexConePath` path tolerance in single precision
   (`meq::pathTolerance()`)** — reverted. Every value loose enough to help moves
   an answer.

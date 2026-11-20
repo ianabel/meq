@@ -325,6 +325,15 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   check (the residual's rounding through the trace conditioning at the
   largest step double allows), and the polar patch case above. The three
   cold-start diverted cases are red in both builds for CE-5's reason.
+  MIRRORBOXCUTRULE IS RED IN SINGLE, four cases, and in double green:
+  theAssembledJacobianIsTheDerivativeAtBothLabels and
+  newtonIsQuadraticPerComponentWithBothLabelsEdges (the residual's round-off
+  over a 1e-5 difference, 1e4 eps floor; M-481), bothLabelsBorderColumnsAre
+  TheBorderedResidualsDerivatives (the cut geometry's 64 eps root tolerance,
+  step-independent; M-425), theThroatsSourceRatioIsTheClosedFormAndIts
+  WarningAParameter (B 6.9e-7 and a 1.5e-5 from the closed form: q_h's
+  float floor, M-479). The first three take M-543's instrument (being
+  applied); the throat ratio waits on q_h's floor.
 
   SINGLE-ONLY SKIPS AND NOT-POSED RETURNS:
   - DriverAcceptance theProfileScaleCrossesEachAdaptiveCycle (not posed).

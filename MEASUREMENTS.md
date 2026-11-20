@@ -23522,3 +23522,26 @@ evaluates with are the inconsistent ones. Asked of MFEM
 (`../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md`, Request 1): B
 and C assembled to their correctly rounded `real_t` values, which is Arm B's
 state, 2.8e-7.
+
+### M-546
+
+**SINGLE UNDER CUDA DID NOT REPEAT BECAUSE cuDSS DOES NOT; RUN DETERMINISTIC,
+ONE COLUMN A SOLVE, IT REPEATS TO THE BIT, AT A COST UNDER THE RUN-TO-RUN
+NOISE.** `examples/limited-tokamak.toml`, `--device cuda`, single, `MKL = 1`,
+`OMP = 4`, RTX 2070 SUPER. With `MEQ_STAGE_CHECKSUM`, two runs agree on every
+stage up to the 26th of 324, the first `border.column`: the trace solve's
+output, from inputs identical to the bit. Under the same device with
+`TraceSolver = "pardiso"` two runs agree on all 324. cuDSS 0.8.0 is
+deterministic only in its deterministic mode, which it supports for one
+right-hand side; MEQ solves `N + 4` columns on one factorisation. So the
+trace solver now runs deterministic and walks the columns one `Mult()` at a
+time (`ColumnwiseCuDSS`).
+
+| | `psi_ax`, five runs | solve, mean of five, s |
+|---|---|---|
+| blocked, switch off (M-545) | 9.48305e-02 to 9.48351e-02, spread 4.8e-5 | 0.972 |
+| column by column, switch off | 9.483040451475e-02 every run | 0.987 |
+| column by column, switch on | 9.483432414599e-02 every run (three) | |
+
+The timings are interleaved pairs on a loaded machine (load 9 to 15); the
+difference, 1.5 %, is inside their spread. `DeviceParity` passes with it.

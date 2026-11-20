@@ -5080,10 +5080,8 @@ namespace meq
 				/// a foregone one, and `src/meq/Run.cpp` still refuses this choice
 				/// from a config file ALONE: a file naming it would configure a
 				/// device on the strength of a solver name, asking for none of
-				/// the batched routes above, and cuDSS is additionally
-				/// nondeterministic run to run at MEQ's column count -- which
-				/// costs the digit-for-digit agreement with the host that every
-				/// device defect in this project was found with. With
+				/// the batched routes above. It runs deterministic, one
+				/// column a solve, so a run repeats to the bit (M-546). With
 				/// `--device` on the command line it is honoured. The library
 				/// keeps it unconditionally, so that correctness on the device
 				/// path can be checked at all.
