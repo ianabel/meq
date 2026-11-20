@@ -39,6 +39,7 @@
 #include "meq/Coils.hpp"
 #include "meq/Config.hpp"
 #include "meq/Run.hpp"
+#include "meq/SourceFactory.hpp"
 
 #include <cctype>
 #include <cstdio>
@@ -256,9 +257,29 @@ namespace
 			word( "--plasma-size" ); number( g.plasmaSize );
 			// THE BOX AS GEOMETRY: its edges become element faces, which is
 			// what keeps a mirror's axial cutoff from capping the order.
-			if ( g.alignPlasma )
+			// Beside a box support the ends are instead fitted to the
+			// conductors' field, below, and the rectangle is the size field's
+			// alone.
+			if ( g.alignPlasma && !meq::boxEndsFitted( config ) )
 				word( "--align-plasma" );
 		}
+		/*
+		 * A MIRROR BOX'S ENDS, FITTED TO THE FIELD (EDGE-NEWTON-PLAN.md section
+		 * 1.9, assumption 2): each end a polygon on the field-perpendicular
+		 * line through the throat, from the axis to the arc, every vertex as
+		 * computed (meq::throatPolygonsOf()), so the mesh is stamped with the
+		 * geometry and remade when a coil or the throat moves.
+		 */
+		if ( meq::boxEndsFitted( config ) )
+			for ( meq::ThroatPolygon const &polygon : meq::throatPolygonsOf( config ) )
+			{
+				word( "--throat-polygon" );
+				for ( std::size_t i = 0; i < polygon.radius.size(); ++i )
+				{
+					number( polygon.radius[ i ] );
+					number( polygon.z[ i ] );
+				}
+			}
 		if ( !g.vessel.empty() )
 		{
 			// EVERY NUMBER AS THE PARSER READ IT, which is the same rule the

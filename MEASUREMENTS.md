@@ -22089,6 +22089,544 @@ cut in 11 of 13 elements in both builds, up to 2.2e7 points an element in
 single and 3.8e7 in double, where `k = 3` at `1e5 ε` then exceeds an 8 GB
 address-space limit.
 
+### M-472
+
+**THE BOX'S TWO LABELS ON THE CUT RULE: EVERY JACOBIAN PIECE IS THE RESIDUAL'S
+DERIVATIVE AT `j = 0`, AND EACH LABEL'S EDGE-OFF CONTROL FAILS EXACTLY THE
+PIECES THAT LABEL MOVES.** `MirrorBoxCutRule`, worktree `ce8`, double, on
+`meq::analytic::TwoLabelEdge` (the annulus `0.15 < r < 0.3` about
+`( 1.01, 0.013 )`, `T = 0.0675`, margin `c max|G'| = 0.02`, `c = 338`,
+`[F] = −8 c T² a²`: −2.2 at `ψ_bnd` and −0.55 at `ψ_inner`), the box
+`[0.5, 1.5] × [−0.5, 0.5]` at `n = 16`, throat 0.375. Both orientations of
+the span, `σ = ±1` (−1 a mirror's).
+
+One element, Richardson difference against `AssembleElementGrad()`, worst
+relative to `‖J‖_F`, 64 elements cut at `ψ_bnd` and 34 at `ψ_inner`, `σ = ±1`
+alike to every printed digit:
+
+| `k` | `ψ_bnd`'s elements | outer edge off | `ψ_inner`'s elements | inner edge off |
+|---|---|---|---|---|
+| 1 | 7.9e-10 | 3.2 | 2.4e-11 | 0.99 |
+| 2 | 5.0e-09 | 2.3 | 9.1e-11 | 0.89 |
+| 3 | 1.8e-09 | 1.0 | 1.1e-10 | 0.70 |
+
+The other label's edge off moves neither column to the bit. In single, at
+single's Richardson step (eps^(1/4)/2 of the label), each element's miss is
+the difference's own error: 8.5e-02, 1.1e-01, 7.3e-02 on `ψ_bnd`'s elements
+and 1.0e-02, 7.3e-03, 1.4e-03 on `ψ_inner`'s at `k = 1, 2, 3`, against
+remainders (the combination at the step less the one at half of it) of
+1.4e-01, 1.1e-01, 8.4e-02 and 1.0e-02, 7.4e-03, 1.3e-03. The bound in both
+builds is twice the remainder, which covers the difference's error whether
+truncation or round-off leads (double's misses are 1.0 to 1.07 times its
+remainders); each label's edge-off control reads 1.0 to 3.2 and 0.70 to
+0.99, held to ten times the remainder.
+
+Assembled, `-J^{-1}` of the NPC residual's central difference against the
+direction, worst of four, at steps 8e-3 and 2e-3 of `T`, no element changing
+its cut within either (the perturbation's phase the first of five that
+meets it): the miss falls at order 2.00 at every `k` and `σ`, 7.2e-07 →
+4.5e-08, 1.5e-06 → 9.2e-08, 1.8e-06 → 1.2e-07 at `k = 1, 2, 3` (`σ = +1`),
+and with either label's edge off it stays at 0.15 to 0.20 (outer) and 0.052
+to 0.065 (inner), order 0.00. At 2e-3 and 5e-4 of `T` round-off already
+reads at `k = 3` (orders 1.54 and 1.70); the fixed rule at `j = 1` on this
+fixture is not a floor for it, since it changes the source (`c = 2.7e5` at
+`j = 1`) as well as the rule.
+
+Bordered, central differences of the bordered residual at 1e-6 of `T`, where
+the truncation sits two decades under 1e-7 (it falls as the step's square,
+1.3e-03 to 1.3e-09 on `ψ_bnd`'s column at `k = 3` from 1e-3 to 1e-6 of `T`
+on the margin-0.5 fixture, M-474), `σ = +1` (`σ = −1` within a factor 2 of
+each entry):
+
+| `k` | `ψ_inner` column (inner off) | `ψ_bnd` column (outer off) | current row (outer off, inner off) | `ψ_inner` corner (inner off) | `ψ_bnd` corner (outer off) |
+|---|---|---|---|---|---|
+| 1 | 4.5e-10 (0.93) | 3.8e-10 (0.98) | 1.4e-10 (7.6e-04, 1.6e-02) | 6.4e-10 (0.96) | 1.6e-09 (1.01) |
+| 2 | 4.8e-10 (0.96) | 7.7e-10 (1.00) | 1.9e-10 (2.9e-03, 4.1e-03) | 3.1e-10 (0.97) | 4.3e-09 (1.01) |
+| 3 | 5.0e-10 (1.07) | 8.9e-10 (1.06) | 4.4e-10 (9.5e-03, 8.3e-03) | 2.9e-09 (0.96) | 4.1e-09 (1.01) |
+
+The current column reads 1.4e-09 to 1.7e-09. Each column and corner read with
+the other label's edge off is the on reading to the digit.
+
+### M-473
+
+**NEWTON ON THE BORDERED BOX IS QUADRATIC WITH BOTH LABELS' EDGES AND LINEAR
+WITH EITHER OFF, AND `ψ_h` CONVERGES AT 1.5 FROM COLD IN FOUR STEPS A
+SOLVE.** `MirrorBoxCutRule`, worktree `ce8`, double, `TwoLabelEdge` at
+`j = 0` (M-472's), `ψ_inner` read at an electrode point on the inner label
+and `ψ_bnd` at a limiter point on the outer.
+
+One Newton step from the bordered root at `n = 16` moved by `ε` of `T` along
+a fixed field, the field block's residual: `e₁/e₀²` with both labels'
+edges, and `e₁/e₀` with one off, over `ε` = 3e-4 … 1e-6:
+
+| `k` | `σ` | both: `e₁/e₀²` | orders | outer off: `e₁/e₀` | inner off: `e₁/e₀` |
+|---|---|---|---|---|---|
+| 1 | ±1 | 1.863 at every `ε` | 2.00 | 0.105 | 0.024 |
+| 2 | +1 | 5.378 → 5.394 | 2.00 | 0.162 | 0.036 |
+| 2 | −1 | 5.414 → 5.395 | 2.00 | 0.162 | 0.036 |
+| 3 | +1 | 16.44 → 14.96 | 2.06, 2.01, 2.00, 2.00 | 0.146 | 0.043 |
+| 3 | −1 | 14.22 → 14.94 | 1.97, 1.99, 2.00, 2.00 | 0.146 | 0.043 |
+
+The orders with an edge off read 1.00 throughout. The two label rows are
+point rows, linear in the state, and read 2e-19 to 6e-18 after the step.
+Above 3e-4 the pair orders wander: 3.32 and 2.22 between 3e-3 and 1e-3 at
+`σ = −1`, `k = 2, 3`, and 1.78 between 1e-3 and 3e-4 at `σ = +1`, `k = 3`;
+not diagnosed. The roots converge in four steps from the exact solution.
+
+`ψ_h`'s L2 error against the closed form on a rule exact for both labels,
+the mirror's span, cold (`φ` alone, the labels at their points):
+
+| `k` | `n = 16` | 32 | 64 | 128 | pair rates | sequence |
+|---|---|---|---|---|---|---|
+| 1 | 1.042e-03 | 2.971e-04 | 8.621e-05 | 2.616e-05 | 1.81, 1.78, 1.72 | 1.77 |
+| 2 | 1.847e-04 | 5.812e-05 | 2.116e-05 | 7.375e-06 | 1.67, 1.46, 1.52 | 1.55 |
+| 3 | 9.068e-05 | 3.263e-05 | 1.124e-05 | 3.922e-06 | 1.47, 1.54, 1.52 | 1.51 |
+
+Every solve converges in four steps; none meets a doubly cut element.
+
+### M-474
+
+**AN ELEMENT BOTH LABELS CUT: NAMED, REFINED, AND THE REFINED SOLVE CONVERGES;
+AND NONE IS TRANSIENT. WHERE ONE APPEARS IT IS THE DISCRETE ANSWER'S, AND
+DAMPING THROUGH IT FAILS WHERE STOPPING NAMES IT AT ONCE.**
+`MirrorBoxCutRule`, worktree `ce8`, double, `TwoLabelEdge` at `j = 0`,
+`σ = −1`.
+
+Refinement, an annulus 0.05 wide (`0.25 < r < 0.3`) on `n = 8`, `k = 2`, from
+the exact solution: 10 elements are cut by both labels there. The solve
+stops at its first residual naming 10; the named elements refined (MFEM's
+conforming bisection), 200 elements, it names 17; refined again, 360
+elements, it converges in 6 steps, `ψ_inner` −2.7345e-02 against the exact
+−2.75e-02, `ψ_h`'s error 4.8e-04.
+
+Transients, the annulus `0.15 < r < 0.3`, `k = 1, 2, 3`, from the exact
+solution and cold (`φ` alone, the labels at their points), under the default
+that stops at the first residual meeting a doubly cut element and the
+diagnostic that rejects such a trial in the line search
+(`CutPlasmaEdge::doublyCutStops = false`):
+
+| start | `n` | stops | damped through |
+|---|---|---|---|
+| exact | 8 | stopped at step 0, 2 named | failed in 7 or 8 steps, 46 to 58 evaluations meeting the same 2 elements |
+| exact | 16, 32 | converged in 4 steps, none met | the same |
+| cold | 8 | stopped at step 0, 2 named | failed in 6 to 9 steps, 39 to 67 evaluations meeting the same 2 |
+| cold | 16, 32 | converged in 4 steps, none met | the same |
+
+On `n = 8` the two elements are cut by both labels near the answer itself:
+the line search rejects every trial that reaches them and ends on "no damping
+gave a finite residual". At `n ≥ 16` no residual of any solve meets one.
+
+The same table on the margin-0.5 fixture (`c = 8.4e3`, `dF/dψ` near 2.5e3,
+past the annulus's first eigenvalue), where the bordered solve crawls from
+the exact solution even on the fixed rule at `j = 1` (12 steps, damping down
+to 4.9e-04): at `n = 16` the first full step lands in 43 doubly cut elements
+from the exact solution and 142 cold (`k = 1`), the default stops at step 0,
+and damping through fails after 26 steps from the exact solution and 8 cold
+(`k = 2`). At margins 0.05 and 0.02 the same solve
+takes 11 steps (damping 0.5 on four) and 4 full quadratic steps.
+
+### M-475
+
+**THE THROAT: ANY ELEMENT STRADDLING A PLANE END IS REFUSED, AND ITS SOURCE
+RATIO IS THE CLOSED FORM'S.** `MirrorBoxCutRule`, worktree `ce8`, double,
+`TwoLabelEdge` at `j = 0`, `σ = −1`.
+
+Alignment. With the end at 0.25, inside the annulus's reach, `n = 10`
+(mesh lines at 0.2 and 0.3) is refused at `setCutPlasmaEdge()`, the 40
+elements straddling the plane counted and the first eight named; with the
+end at 0.45, straddled only beyond the plasma, it is refused the same way,
+40 elements; `n = 16`, aligned, solves. End vertices moved ten times the
+derived tolerance of an element's side off the plane are refused at the
+derived tolerance of its diameter and accepted at a hundred times it: a
+nudge of 6.2e-13 at a derived tolerance of 1.0e-12 of the diameter in
+double, 4.8e-06 at 7.6e-06 in single. A generated mirror mesh has no plane end:
+its ends are fitted to the field (M-490).
+
+Ratio, `μ₀ a |j_φ|/B` on the throat's faces with the throat moved to 0.25,
+`ψ` the fixture's projection and `q` a quadratic the `k = 2` flux space
+holds exactly, against the closed form at the point the check reports:
+
+| `n` | faces | ratio | closed form | `B`, `a` against the closed form |
+|---|---|---|---|---|
+| 16 | 32 | 5.29924 | 5.30438 | to 1e-12, 1e-10 |
+| 32 | 64 | 5.82350 | 5.82404 | to 1e-12, 1e-10 |
+| 64 | 128 | 5.640253 | 5.640339 | to 1e-12, 1e-10 |
+
+The difference, 9.7e-04, 9.3e-05, 1.5e-05, is the current read off `ψ`'s
+projection. On the fixture's own `q` at `k = 2`, `∇q`'s interpolation error
+is O(1) through `n = 64` on the margin-0.5 fixture (`c G''''` about 2e5):
+`a` reads 0.55 to 1.7 against the closed form's 0.25 to 1.4, so a ratio
+pinned on that field pins the interpolation and not the check. The warning flips either side of the
+reading; the default threshold, 0.1, is the user's chosen modelling
+tolerance, to be tightened from real mirror runs.
+
+### M-476
+
+**geq's ROTATING MIRROR ON THE CUT RULE, IN THE BORDERED MIDPLANE GAUGE: THREE
+QUADRATIC STEPS, THE KNOT COLUMNS THE CUT RULE'S DERIVATIVE, AND 2.5e-09 OF
+`ψ_inner` FROM THE FIXED RULE'S ANSWER.** `RotatingMirror`'s
+`border/theCrossingColumnsReadTheCutRule`, worktree `ce8`, double, level 0,
+`k = 3`, 16 knots, geq's midplane densities (profiles vanishing at both
+labels, so `[F] = 0` and the rules differ only by the fixed rule's
+quadrature on the cut elements), the box's ends fitted to the field (M-490):
+
+| | merits | `ψ_inner` | `ψ_bnd` |
+|---|---|---|---|
+| cut rule | 5.32e-01, 6.21e-06, 4.41e-10, 2.28e-16 | 5.548248235332e-03 | 6.530534362044e-02 |
+| fixed rule | 5.32e-01, 5.62e-06, 4.39e-10, 2.33e-16 | 5.548245731191e-03 | 6.530531172085e-02 |
+
+`max |ψ_h|` apart 2.0e-06 at the worst dof; where it sits is not measured.
+The knot columns on the cut rule against a central difference of its
+assembled source at three knots: 2.8e-08.
+
+### M-490
+
+**THE MIRROR BOX'S ENDS FITTED TO THE FIELD: WHERE THE PLASMA CROSSES THEM,
+`B` IS 0.03° FROM THEIR NORMAL AGAINST THE PLANE'S 0.1°; THE LABELS MOVE
+INSIDE WHAT RE-MESHING MOVES THEM, AND ONE REFINEMENT DOWN THE TWO ENDS
+AGREE, BUT AT THE SHIPPED SIZE THE FITTED MESH'S `ψ_bnd` IS THE LESS
+ACCURATE.** Worktree `ce8`, double.
+
+The polygon (`ThroatPolygonTests`): on the midplane of two equal coils the
+end is `z = 0` to the bit, 42 vertices out to the arc at 2.0. On a bent end
+(one coil's midplane, a weaker coil off it, followed to `R = 0.4`), 11
+vertices, every face within 6.3e-03 rad of `B` at its vertices against the
+derived face angle 2.5e-02, the end bending to `|z|` 0.018. Off the
+defaults: a fiftieth of the face angle takes 128 vertices, mesh size 0.02
+takes 23 against 0.05's 11, tolerance 1e-3 takes 9 steps against the
+derived 95, and a weak-field fraction of 1.2 holds 19 steps against 0.
+Followed through the far winding the end turns back towards the axis and is
+refused, which is why it follows the field to `PlasmaRMax` only and runs
+straight to the arc beyond.
+
+geq's mirror (`RotatingMirror`'s
+`border/theFittedEndsMoveTheAnswerWithinItsDiscretisation`), `k = 3`, the
+fixed rule, the bordered gauge, the library mesh (plasma size 0.1) with the
+plane `|z| = 1.5` aligned over the box (`R ≤ 0.75`) against ends fitted to
+the filaments' field (`followTo` 0.75), at levels 0 and 1. Angles are
+between `B` and the face's normal at the face rule's points, degrees, over
+all end faces and over the points where the plasma crosses
+(`0 < Ψ ≤ 1`); the ratio is `μ₀ a |j_φ|/B` (§1.9 assumption 3):
+
+| level | ends | faces | all faces, vacuum max / mean | solved max / mean | where the plasma crosses, vacuum | solved | ratio | `ψ_inner` | `ψ_bnd` |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | plane | 16 | 0.296 / 0.182 | 0.294 / 0.181 | 0.098 / 0.068 | 0.091 / 0.066 | 9.58e-02 | 5.548205674505e-03 | 6.529893958449e-02 |
+| 0 | fitted | 32 | 29.68 / 3.42 | 29.67 / 3.41 | 0.027 / 0.016 | 0.028 / 0.017 | 8.25e-02 | 5.548214696221e-03 | 6.530503208716e-02 |
+| 1 | plane | 32 | 0.297 / 0.182 | 0.295 / 0.180 | 0.104 / 0.070 | 0.100 / 0.067 | 9.13e-02 | 5.548240961519e-03 | 6.529870122522e-02 |
+| 1 | fitted | 66 | 24.82 / 3.88 | 24.80 / 3.88 | 0.028 / 0.014 | 0.030 / 0.015 | 9.45e-02 | 5.548240501956e-03 | 6.529883030433e-02 |
+
+The plane's faces are the box's only (`R ≤ 0.75`); the fitted ends' run to
+the arc, and their large angles are on the straight run past 0.75, 29.7° on
+the face at `R = 0.81` and 0.11° on the last followed one. Per face at level
+0, from the axis out: 0.028, 0.022, 0.024, 0.018, 0.011, 0.005, 0.002,
+0.108, then 29.7, 5.3, 1.9, 3.0, 5.0, 8.4, 13.5, 20.2. The plasma moves the
+crossing angle by at most 0.007°. The ratio does not fall with the ends:
+lower at level 0, higher at level 1.
+
+The labels, the ends' move and each mesh's move from level 0 to 1:
+
+| label | ends at level 0 | ends at level 1 | plane, 0 → 1 | fitted, 0 → 1 |
+|---|---|---|---|---|
+| `ψ_inner` | 9.0e-09 | 4.6e-10 | 3.5e-08 | 2.6e-08 |
+| `ψ_bnd` | 6.1e-06 | 1.3e-07 | 2.4e-07 | 6.2e-06 |
+
+At level 1 the ends' move is inside the plane mesh's refinement move; at
+level 0 `ψ_bnd`'s is not, and it is the fitted level-0 mesh's own move to
+level 1: that mesh is the less accurate at the limiter. Not diagnosed.
+
+The shipped mirrors through `meq-run`, `k = 2`, the fixed rule, `main`'s
+binary on the plane-ended mesh (`--align-plasma`) against `ce8`'s on the
+fitted one, each meshed by its own `meq --mesh-command`:
+
+| case | label | plane, PlasmaSize 0.1 | fitted, 0.1 | plane, 0.05 | fitted, 0.05 |
+|---|---|---|---|---|---|
+| rotating | `ψ_inner` | 5.547313e-03 | 5.548058e-03 | 5.548161e-03 | 5.548164e-03 |
+| rotating | `ψ_bnd` | 6.529503e-02 | 6.525637e-02 | 6.529831e-02 | 6.529856e-02 |
+| three species | `ψ_inner` | 5.591601e-03 | 5.591585e-03 | 5.591537e-03 | 5.591537e-03 |
+| three species | `ψ_bnd` | 6.584112e-02 | 6.583415e-02 | 6.584058e-02 | 6.584058e-02 |
+| GF1 tapered | `ψ_inner` | 3.795271e-03 | 3.787630e-03 | 3.791705e-03 | 3.788152e-03 |
+| GF1 tapered | `ψ_bnd` | 5.264934e-02 | 5.265969e-02 | 5.272515e-02 | 5.267486e-02 |
+
+Every run converges, in 3 steps (GF1: 7 on the plane, 8 fitted at 0.1 and 7
+at 0.05). Re-meshed at PlasmaSize 0.095 and 0.105, the rotating case's
+`ψ_bnd` reads 6.529475e-02 and 6.525880e-02 on the plane and 6.530939e-02
+and 6.529939e-02 fitted, a scatter of 3.6e-05 and 5.3e-05 that holds the
+ends' move at 0.1, 3.9e-05; `ψ_inner` scatters by 4.5e-06 and 3.8e-06. At
+0.05 the rotating and three-species ends agree to 2.5e-07 and to the printed
+digit; GF1's `ψ_bnd` still differs by 5.0e-05, inside its own move from 0.1
+to 0.05 on the plane, 7.6e-05.
+
+The shipped rotating mirror on the cut rule (its default): where the plasma
+crosses the ends `B` is 0.028° from the normal at most, 0.017° on average,
+20.0° and 3.25° over all 32 end faces; the throat ratio 7.58e-02. The
+three-species mirror 0.025° and 0.016°, ratio 2.4e-04; GF1 tapered 0.028°
+and 0.018°, ratio 6.1e-03, in 7 steps. geq's shape cases through their own
+`meq.toml` (`tools/geq-benchmark/cases`), on the cut rule: double, flattop,
+quartic and skew each converge in 3 steps, crossing angles 0.026° to 0.029°
+at most and 0.016° to 0.017° on average, ratios 8.2e-02, 5.4e-02, 5.2e-02
+and 6.6e-02. At PlasmaSize 0.05, fixed rule, the rotating mirror's 52 faces
+read 0.019° and 0.009°, ratio 8.0e-02.
+
+### M-491
+
+**THE SHIPPED MIRROR ON EITHER RULE THROUGH THE DRIVER IS ONE EQUILIBRIUM:
+THE RULES 6.4e-08 APART IN `ψ_inner` AND 5.3e-07 IN `ψ_bnd`, WHERE HALVING
+PlasmaSize MOVES THEM 1.1e-07 AND 4.2e-05.** `RotatingMirror`'s
+`device/theShippedMirrorOnEitherRuleIsOneEquilibrium`, worktree `ce8`,
+double, `examples/mirror-rotating.toml` through `meq-run`, `k = 2`, its
+fitted ends (M-490):
+
+| run | steps | `ψ_inner` | `ψ_bnd` | throat ratio |
+|---|---|---|---|---|
+| `CutRule` unset (true) | 3 | 5.548122e-03 | 6.525690e-02 | 7.579e-02 |
+| `CutRule = false` | 3 | 5.548058e-03 | 6.525637e-02 | 7.619e-02 |
+| `CutRule = false`, PlasmaSize 0.05 | 3 | 5.548164e-03 | 6.529856e-02 | 8.040e-02 |
+
+The remainder `ψ_h` differs between the rules by 4.5e-06 at its worst dof,
+3.6e-03 of `max |ψ_h|`, the median element's worst 1.2e-07; the twelve
+worst elements lie inside the box at `R` 0.14 to 0.33, where the labels run
+(whether each is cut is not read). The driver's `ψ_h` on the
+cut rule is the library's on the same mesh to 0 over 6978 dofs, in 3 steps
+each (`driver/theShippedMirrorSolvesThroughTheDriver`). Under
+`--device debug` the unset key is refused, exit 1, naming `CutRule = false`
+and CE-6.
+
+### M-492
+
+**A MIRROR LINE'S FIT IS SAMPLED NO SPARSER THAN ITS TRACE'S MEDIAN SPACING,
+AND ITS NODES THEN CONVERGE AT THE FIELD'S RATE: `Z` AT 4.22 ON THE
+FITTED-ENDS MESH, WHERE SPARSE SAMPLES NEAR THE THROATS GAVE 1.38.**
+`MirrorGeometry`'s `driver/theShippedMirrorsFamilyConvergesUnderHAndK`,
+reproduced through `meq --mesh-ready` on the shipped mirror's mesh, `k = 2`,
+levels 1 to 3 of uniform refinement, five lines at 17 nodes, the RMS
+difference between levels over the largest value, worktree `ce8`, double.
+
+The trace steps long where a line is straight, towards the throats: its last
+segments run 1.2e-02, where 6220 points over the line's length average
+5e-04. A Chebyshev fit of the
+mode count the line needs rings between sparse samples there, the doubling
+ladder (MirrorExtraction.cpp) rejects it on its Hermite-midpoint distance,
+and the count it settles on then turns on the mesh. On the fitted-ends mesh
+two lines took 32 modes at level 2 and 64 at level 3 (64 at level 2 reached
+4.0e-07 and 1.5e-06, the first's worst at the last segment's midpoint,
+against 32's 8.4e-08 and 2.5e-07), and node `Z` moved between levels by that switch: with the
+count held at 64 the level 2-3 difference is 9.4e-10, the plane-ended
+mesh's 9.2e-10. The rule does not move it (cut and fixed alike).
+
+The fit's samples are now the traced points and, on each segment longer than
+the median, points on its Hermite cubic at equal parameter:
+
+| samples | `Z`, levels 1–2 | 2–3 | rate | slowest other rate |
+|---|---|---|---|---|
+| the traced points | 2.20e-08 | 8.45e-09 | 1.38 | 3.10 (`mirror_ratio_lower`) |
+| to the median spacing | 1.83e-08 | 9.84e-10 | 4.22 | 3.10 (`mirror_ratio_lower`) |
+
+The mode counts still differ between levels (64 and 128), and no longer
+matter: no count rings. The lines end on the fitted ends themselves
+(`MirrorGeometryOptions::lowerEnd`, `upperEnd`), which moves no rate by
+itself (`Z` 1.38 with the ends and the sparse samples). On MR-3's vacuum
+mirror with ends deliberately tilted and bent (`vacuum/theLinesEndOnTheBoxsFittedEnds`,
+`k = 2`, levels 0 to 2): every throat node on its end to the line's own fit
+(1.3e-07, 8.4e-09, 2.9e-09); V' against the Richardson difference of V,
+the ends' caps in V, 6.3e-06, 3.0e-07, 3.9e-09; and dR/dV at fixed s
+against the difference of R across lines, 1.0e-04, 5.8e-06, 1.3e-06
+relative, rate 3.13. With V left without the caps, that dR/dV comparison
+(at a Richardson spacing of 0.05) read 2.9e-03 at every level.
+
+### M-493
+
+**THE HELD-CROSSING RE-SOLVE'S SECOND STEP COUNT IS A MESH REALISATION'S, ON
+EITHER END SHAPE: ITS FIRST RESIDUAL READS 4.9e-15 TO 1.2e-13 OVER SIX
+SHIPPED-MIRROR MESHES AGAINST AN ABSOLUTE TOLERANCE OF 1e-14, AND THE
+RESTARTED STATE IS ITS OWN FIXED POINT TO 2e-16 ON ALL OF THEM.**
+`PythonProfiles`'s `test_a_mirror_in_R_midplane_is_held_through_its_crossing`
+(red on `ce8`), reproduced through the Python module: the shipped mirror
+solved, re-solved unchanged, then its four profiles re-expressed in
+`R_midplane` through the answer's crossing and solved three times, each
+solve holding the last answer's crossing. First residuals, and the largest
+move of the crossing's knots between the first two held solves:
+
+| mesh | unchanged re-solve | held 1 | held 2 | held 3 | crossing move, held 1 |
+|---|---|---|---|---|---|
+| plane, PlasmaSize 0.1 (`main`'s shipped) | 2.3e-16 | 1.7e-11 | 4.9e-15 | 4.9e-15 | 6.3e-14 |
+| plane, 0.095 | | 1.3e-11 | 1.2e-13 | 2.8e-15 | 7.9e-13 |
+| plane, 0.105 | | 5.4e-12 | 6.8e-14 | 3.1e-15 | 6.2e-13 |
+| fitted, 0.1 (`ce8`'s shipped) | 1.8e-16 | 2.1e-11 | 6.6e-14 | 2.5e-15 | 3.8e-13 |
+| fitted, 0.095 | | 3.4e-12 | 3.4e-14 | 2.6e-15 | 2.3e-13 |
+| fitted, 0.105 | | 3.6e-12 | 5.4e-15 | 5.4e-15 | 6.3e-14 |
+
+The shipped example's `NewtonAbsoluteTolerance` is 1e-14, so a second held
+solve takes a step on four of the six meshes, two of them plane-ended, and
+none on two, one of each; the third takes none on all six. Nothing is
+recomputed differently on a restart: the unchanged re-solve starts at the
+converged residual. The second solve's residual is the first held solve's
+move of the crossing -- the R tables' Hermite composition through it --
+fed back once, and the held map contracts the crossing's move by 0.01 to
+0.03 a solve. The crossing's knot slopes, exact derivatives of the
+integrated midplane flux, jump where element faces cross z = 0 (against a
+central difference of the knots: 5.1e-03 at most on `ce8`'s mesh, 3.6e-04 on
+`main`'s); whether that sets the first move's size is not measured. The
+test's "and again in none" holds on the meshes whose first held solve moves
+the crossing by about 6e-14, and not on those where it moves 2e-13 or more.
+
+### M-494
+
+**THE SHIPPED MIRROR'S LABELS AT ITS SHIPPED RESOLUTION ARE GOOD TO 6e-04 IN
+`ψ_bnd`, AT ONE MESH REALISATION OF A PRE-ASYMPTOTIC RESOLUTION; 1e-07 NEEDS
+`k = 4` AT PlasmaSize 0.05, OR `k = 3` AT 0.025.** Worktree `ce8`, double,
+`examples/mirror-rotating.toml` through `meq-run` on its fitted ends and the
+cut rule, varied in PolynomialDegree and PlasmaSize only; the labels
+relative to `k = 3` at PlasmaSize 0.025 (`ψ_inner` 5.548241741714e-03,
+`ψ_bnd` 6.529883541532e-02), with the wall time:
+
+| `k` | PlasmaSize | elements | `ψ_inner` | `ψ_bnd` | wall |
+|---|---|---|---|---|---|
+| 2 | 0.1 (shipped) | 1163 | −2.2e-05 | −6.4e-04 | 6.8 s |
+| 2 | 0.05 | 3295 | −1.4e-05 | −4.3e-06 | |
+| 2 | 0.025 | 10638 | −5.3e-07 | −2.8e-07 | 31.6 s |
+| 3 | 0.1 | 1163 | −4.4e-06 | +9.5e-05 | |
+| 3 | 0.05 | 3295 | −7.7e-07 | −3.2e-07 | 27.9 s |
+| 4 | 0.1 | 1163 | −1.4e-05 | +5.4e-06 | |
+| 4 | 0.05 | 3295 | −6.8e-08 | −7.1e-08 | 58.0 s |
+
+`k = 4` at 0.05 and `k = 3` at 0.025 agree to 7e-08, the reference's own
+resolution. At PlasmaSize 0.1 every `k` is outside the asymptotic range:
+`ψ_bnd` falls 150 times from 0.1 to 0.05 at `k = 2`.
+
+WHERE, at `k = 2`. The shipped mesh re-meshed with one region at 0.05,
+nothing else changed, `ψ_bnd` relative to the `k = 4`, 0.05 answer: the
+ends (`|z|` 1.1 to 1.5) +9.8e-07, the midplane (`|z| < 0.4`) +1.0e-05, the
+middle (`|z|` 0.4 to 1.1) −8.1e-06, unrefined −6.4e-04. Every re-mesh
+removes most of it, as M-490's scatter does, so one realisation each does
+not single out a region. The estimator does: one adaptive cycle on the
+shipped mesh refines 64 elements of the box, all but two at `R` 0.18 to
+0.34, `|z| < 0.45`, where the rotating plasma's current peaks (`|F|/R`
+largest at `( 0.27, 0.05 )`), and takes `ψ_bnd` to −2.2e-05. Element quality
+in the box is the plane-ended mesh's: least angle 38.6° against 40.3°, mean
+55.3° on both. Not changed here: the shipped example's resolution is a cost
+choice (`TODO`, FIRST).
+
+### M-495
+
+**AN ELEMENT BOTH LABELS CUT, REFINED BY THE ADAPTIVE LOOP: THE SHIPPED
+MIRROR AT PlasmaSize 0.2 MEETS SIX, ONE ROUND REFINES THEM, AND THE CYCLE
+CONVERGES 9e-06 OF `ψ_inner` FROM THE SHIPPED ANSWER.** `RotatingMirror`'s
+`adaptive/theAdaptiveLoopRefinesWhatBothLabelsCut`, worktree `ce8`, double,
+`examples/mirror-rotating.toml` at PlasmaSize 0.2 through `meq-run`. Without
+`[adaptivity]` the first residual meets six elements both labels cut (at 0.3,
+twelve; at 0.4, sixteen) and the run exits 2 naming them. With it, one
+cycle: the named elements refined, the cycle solved again from its cold
+start, converged, `ψ_inner` 5.548172e-03 against the shipped 5.548122e-03 at
+PlasmaSize 0.1 and the converged 5.548242e-03 (M-494). The rounds a cycle may
+take are the cut rule's depth, 24 in double.
+
+### M-496
+
+**THE j = 0 BOX'S CRAWL ON THE CUT RULE IS THE BORDERED LOOP'S ARMIJO TEST ON
+`|| R ||` REFUSING NEWTON STEPS THAT CONVERGE: FROM THE STALL FULL NEWTON
+STEPS REACH 1e-15 IN SIX, AND AN AFFINE-INVARIANT TEST ACCEPTS A QUARTER
+STEP WHERE `|| R ||` ADMITS ABOUT 1e-3. A ROOT EXISTS: THE FIXED RULE
+CONTINUES THROUGH IT.** Worktree `ce8`, double, no Device. M-512's case
+(branch `ce6`): LimiterCurve's standard box, zero boundary data, constant
+p' 0.45 and g g' 0.30, confined, `ψ_ax` fixed at 0.30, `k = 2`, Newton capped
+at 40, from the 0.30 sine bump.
+
+Reproduced: on the cut rule `n = 12` stalls at `ψ_b` 0.10 and 0.15 (flat at
+2.7e-02 and 5.2e-02), `n = 16` at 0.05, 0.10, 0.15 (flat at 9.8e-06 at
+0.05); the fixed rule converges in every case, at 0.10 and 0.15 to `ψ ≡ 0`.
+Continued in `ψ_b` by 0.005 from 0.02, each solve from the last answer, the
+fixed rule follows the non-trivial branch to 0.08 at `n = 12` and 24 and to
+0.075 at 16 (`max ψ_h` 0.171 rising to 0.185 at 0.065 and turning back);
+the cut rule stops at 0.025 (`n = 12`) and 0.05 (16), and at `n = 24` fails
+at 0.02 from the bump. So it is not where the branch ends.
+
+At `n = 16`, `ψ_b` 0.05, started from the fixed rule's answer, the cut rule
+stalls at `|| R ||` 9.75e-06 with dampings falling to 4.9e-04. There the
+Newton direction `d = −J^{-1} R` (`|d|` 4.6e-02) is the residual's
+derivative: `R( x + t d ) − ( 1 − t ) R( x )` falls as `t²`, 4.9e-03 `t²`
+from `t` 0.1 to 1e-06. But the full step raises `|| R ||` 39 times, a half
+16, a quarter 7, so Armijo on `|| R ||` admits only `t` below about 1e-03.
+Full Newton steps from the stall: 9.75e-06, 3.78e-04, 4.27e-05, 2.99e-06,
+8.48e-08, 1.35e-10, 1.17e-15. Deuflhard's natural monotonicity test,
+`|| J( x )^{-1} R( x + t d ) || ≤ ( 1 − t/2 ) || d ||`, reads 35.2 at `t = 1`,
+9.11 at 0.5 and 0.296 at 0.25: it accepts the quarter step.
+
+The bordered box (M-512's second case: `ψ_ax` located, `ψ_bnd` at a
+prescribed contact at `( 1.3, 0 )`, the same profiles, confined): on the cut
+rule `n = 12` stalls at 2.9e-04 and `n = 24` crawls to 1.5e-04 in 40 steps,
+dampings down to 4.9e-04 in both; the fixed rule converges in 18 and 35
+steps, the latter itself through dampings down to 4.9e-04 before seven
+full steps. The tangent solve that measures the step refuses a bordered
+solve, so the full-Newton reading above is the fixed-label case's only.
+
+
+### M-497
+
+**THE SHIPPED MIRROR UNDER [adaptivity] DOES NOT DELIVER ITS LABELS TO 1e-07
+BY A TARGET IN eta: AT k = 4, `ψ_inner` STAYS 1.0e-05 OFF FOR SEVEN CYCLES
+WHILE eta FALLS 25 TIMES, AND THE RATIO OF THE LABELS' ERROR TO eta MOVES
+TWENTY-FOLD WITH THE DEGREE. UNIFORM k = 4 AT PlasmaSize 0.05 IS THE
+CHEAPEST 1e-07.** Worktree `ce8`, double, `examples/mirror-rotating.toml`
+through `meq-run` with `[adaptivity] Enabled`, Doerfler 0.5, `TargetError`
+1e-12 so the cycle count stops it; the labels relative to `k = 4` at
+PlasmaSize 0.025 uniform (`ψ_inner` 5.548241584098e-03, `ψ_bnd`
+6.529883122475e-02; `k = 3` at 0.025 agrees to 2.8e-08 and 6.4e-08):
+
+| run | cycles | elements | final eta | `ψ_inner` | `ψ_bnd` |
+|---|---|---|---|---|---|
+| `k = 2` adaptive | 10 | 7387 | 6.7e-05 | +2.4e-06 | +1.2e-07 |
+| `k = 3` adaptive | 10 | 5563 | 3.5e-05 | +3.2e-07 | −1.4e-07 |
+| `k = 4` adaptive | 5 | 1801 | 2.7e-04 | −1.0e-05 | −4.0e-08 |
+| `k = 4` adaptive | 6 | 2098 | 1.7e-04 | −1.0e-05 | −7.9e-09 |
+| `k = 4` adaptive | 7 | 2454 | 9.4e-05 | −1.0e-05 | +1.2e-08 |
+| `k = 4` adaptive | 10 | 4521 | 2.1e-05 | −3.6e-08 | −4.8e-09 |
+| `k = 4` uniform, PlasmaSize 0.05 | 1 | 3295 | | −3.9e-08 | −6.5e-09 |
+| `k = 3` uniform, PlasmaSize 0.025 | 1 | 10638 | | +2.8e-08 | +6.4e-08 |
+| `k = 2` uniform, PlasmaSize 0.025 | 1 | 10638 | | −5.0e-07 | −2.2e-07 |
+
+`ψ_inner` is the flux at the electrode, `( 0.1, 0 )`, and the estimator
+marks the plasma's current peak (M-494): the electrode's element is refined
+only after the seventh cycle. Wall times, on an unloaded machine: `k = 2`
+ten cycles 76 s, `k = 3` ten 209 s, `k = 4` ten 530 s, against uniform
+`k = 4` at 0.05 58 s and at 0.025 71 s. (The `k = 4` five-to-seven-cycle
+runs ran at a load near 30, so their times, 268 to 713 s, are not
+comparable.) The shipped settings are M-498's.
+
+### M-498
+
+**THE SHIPPED MIRRORS' CHEAPEST UNIFORM SETTINGS FOR 5e-07 IN THEIR LABELS:
+`k = 2` AT PlasmaSize 0.02 FOR THE ROTATING MIRROR, `k = 2` AT 0.035 FOR
+THREE SPECIES.** Worktree `ce8`, double, each example through `meq-run`,
+uniform, varied in PolynomialDegree and PlasmaSize only; the labels relative
+to `k = 4` at PlasmaSize 0.025 (rotating: `ψ_inner` 5.548241584098e-03,
+`ψ_bnd` 6.529883122475e-02; three species: 5.591541691553e-03,
+6.584059871995e-02; `k = 3` at 0.025 agrees with each to 2.8e-08 to
+6.4e-08 and 1.6e-08). Wall time at four threads, the candidates run in one
+batch beside one other four-thread job, so read the times against each
+other; M-494's unloaded `k = 4` at 0.05 took 58 s.
+
+| mirror | `k` | PlasmaSize | elements | `ψ_inner` | `ψ_bnd` | wall |
+|---|---|---|---|---|---|---|
+| rotating | 2 | 0.1 (the suite's) | 1163 | −2.2e-05 | −6.4e-04 | |
+| rotating | 2 | 0.025 | 10638 | −5.0e-07 | −2.2e-07 | |
+| rotating | **2** | **0.02 (shipped)** | 15831 | −2.9e-07 | −5.4e-08 | 37.8 s |
+| rotating | 3 | 0.05 | 3295 | −7.4e-07 | −2.6e-07 | |
+| rotating | 3 | 0.04 | 4722 | −2.5e-07 | −7.8e-08 | 40.2 s |
+| rotating | 3 | 0.035 | 5948 | −4.6e-08 | +1.3e-07 | 48.5 s |
+| rotating | 4 | 0.07 | 1966 | −8.8e-07 | +7.0e-07 | 54.8 s |
+| rotating | 4 | 0.05 | 3295 | −3.9e-08 | −6.5e-09 | 49.7 s |
+| three species | 2 | 0.1 (the suite's) | 1163 | +1.2e-05 | −9.4e-05 | |
+| three species | 2 | 0.05 | 3295 | −8.2e-07 | −2.6e-07 | |
+| three species | 2 | 0.04 | 4722 | −6.6e-07 | −3.6e-08 | 37.6 s |
+| three species | **2** | **0.035 (shipped)** | 5948 | −1.3e-07 | +2.6e-07 | 42.0 s |
+| three species | 3 | 0.07 | 1966 | −9.9e-08 | +7.2e-07 | 53.6 s |
+| three species | 3 | 0.05 | 3295 | +9.8e-08 | −1.2e-08 | 64.0 s |
+| three species | 2 | 0.025 | 10638 | +2.5e-07 | −1.9e-08 | |
+| three species | 4 | 0.05 | 3295 | −1.1e-07 | +5.8e-09 | |
+
+The rotating mirror's `k = 3` at 0.04 is as cheap, within the batch's
+noise, with `ψ_inner` 2.5e-07 off.
+
 ### M-477
 
 **THE CONTOUR TRACER STOPPED AT TEN eps OF THE WHOLE MESH'S FLUX, NOT AT
@@ -22498,6 +23036,119 @@ So the refined reconstruction reaches the trace's own noise, which is what
 was asked; the factor read depends on whether the measure is the root mean
 square or the worst dof, and upstream's 14 to 19 sits between the two.
 
+### M-499
+
+**THE `j = 0` BOX'S CURVATURE LIVES IN ONE ELEMENT WHOSE OWN `ψ_h` CROSSES
+THE LABEL FOUR TIMES -- TWO EDGE ARCS IN ONE ELEMENT -- AND THE DAMPED LOOP
+STALLS WHERE THAT ELEMENT'S EQUATIONS NEARLY FOLD: THE TANGENT AMPLIFIES A
+RESIDUAL ON ITS DOFS 6.1e3 TIMES AT THE STALL AGAINST 3.0e2 AT THE ROOT.
+THE RESIDUAL, ITS DERIVATIVE AND THE RULE ARE RIGHT; THE ROOT ITSELF HAS
+THE TWO-ARC ELEMENT, AND FULL NEWTON STEPS REACH IT.** Worktree `ce8`,
+double, no Device. M-496's fixed-label case (standard box, zero boundary
+data, constant p' 0.45 and g g' 0.30, confined, `ψ_ax` 0.30, `k = 2`, the
+0.30 sine bump) at `n = 16`, `ψ_b` 0.05, and M-496's bordered case
+(`ψ_ax` located, `ψ_bnd` at the contact `( 1.3, 0 )`) at `n = 12`. M-452's
+reading: `R( x + t d ) − ( 1 − t ) R( x )` per element, flux and potential
+dofs, over `t²`, along `d = −J⁻¹R` at the stall. The probe is
+`runs/ce8/curv/probe-curv.cpp`, outside the tree.
+
+Fixed label, `n = 16`, `ψ_b` 0.05 (`|| R ||` 9.75e-06, `|d|` 4.6e-02):
+
+| element | centre | curvature / `t²` at `t` 1e-2, 1e-3 | share of `|| R ||` | max `|d_ψ|` | crossings of `ψ_h = ψ_b` |
+|---|---|---|---|---|---|
+| 423 | ( 0.783, 0.400 ) | 4.35e-03, 4.85e-03 | 9.750e-06 | 1.99e-02 | four: edge 0 twice, edges 1 and 2 |
+| 421 | ( 0.733, 0.400 ) | 4.8e-06 | 2.0e-08 | 1.05e-03 | two |
+| 422 | ( 0.767, 0.425 ) | 9.9e-07 | 2.7e-09 | 8.4e-04 | two |
+| 388 | ( 0.717, 0.350 ) | 3.1e-07 | 1.4e-09 | 4.5e-04 | two |
+
+The trace block's share is 1e-10. The median element's `max |d_ψ|` is
+6.3e-06. Element 423 is cut, its inside fraction 0.92, `ψ_h` 0.0445 to
+0.0648. On its cut `|∇ψ_h|` is 0.34 to 0.73, so it is not a flat edge
+(M-452's X-point tail). At the crossings `|∂ψ/∂s| / |∇ψ|` is 0.22, 0.37,
+0.99 and 0.80, so no crossing is tangent.
+
+Its `ψ_h`, a quadratic in the reference coordinates, is concave. Its
+Hessian eigenvalues are −6.4e-04 and −0.106, so the element is nearly a
+ridge, with its maximum off the element. The level set therefore leaves
+two outside pieces: one at vertex 0, and a sliver at vertex 1, where the
+crossings fall at 0.963 on edge 0 and 0.028 on edge 1. Every other
+element in the top twelve crosses twice.
+
+The tangent's gain (`max ||J⁻¹ e_i||` over an element's potential dofs) at
+the stall:
+
+| element | gain at the stall | gain at the root |
+|---|---|---|
+| 423 | 6.14e+03 | 3.02e+02 |
+| neighbour 421 | 7.49e+02 | 3.28e+02 |
+| uncut element 200 | 1.10e+02 | 1.10e+02 |
+
+The stall is 1.57e-02 from the root, and 423's own dofs are up to 5.5e-03
+off on values near 0.05.
+
+Full Newton steps from the stall: 9.75e-06, 3.78e-04, 4.27e-05, 2.99e-06,
+8.48e-08, 1.35e-10, 1.17e-15. The first step overshoots in 423: its
+Hessian goes to −1.2e-02 and −0.23. The iteration then settles on
+−1.5e-02 and −0.13. AT THE ROOT 423 STILL CROSSES FOUR TIMES: edge 0 at
+0.345 and 0.785, edge 1 at 0.175, edge 2 at 0.757. So the two-arc element
+belongs to the discrete answer, not only to the path.
+
+Full Newton steps from the solver's first iterate, nothing damped:
+
+| `ψ_b` | `|| R ||` per step | outcome |
+|---|---|---|
+| 0.05 | 2.90e-02, 6.24e-02, 4.73e-02, 8.18e-03, ..., 1.37e-11, 1.26e-16 | ten steps |
+| 0.10 | ... | 1e-19 in fourteen |
+| 0.15 | ... | 1e-19 in four |
+
+At 0.10 and 0.15 the residual reaches exactly the level only `ψ ≡ 0`
+reaches. Which root those are is not checked.
+
+Bordered, `n = 12`, with the labels frozen where the loop stalled
+(`ψ_ax` 0.26298, `ψ_bnd` 0.13287): a fixed-label solver at those labels
+reproduces the bordered residual's field rows exactly (`|r_f − r_b|` 0).
+Its `|| R ||` is 2.84e-04 and its `|d|` 1.46.
+
+| element | centre | curvature / `t²` | share of `|| R ||` | max `|d_ψ|` |
+|---|---|---|---|---|
+| 174 | ( 0.822, 0.167 ) | 0.10 | 2.815e-04 | 0.276 |
+| 64 | | 2.9e-03 | | |
+| 200 | | | 3.4e-05 | |
+
+For comparison, the median element's `max |d_ψ|` is 5.8e-03.
+
+Element 174 again crosses four times: edge 0 twice, edges 1 and 2. Its
+`ψ_h` has a minimum INSIDE the element, at reference `( 0.10, 0.71 )`,
+0.021 below the label. That is a pit whose level set is an ellipse cut by
+the element's edges. Along the step the pit becomes a saddle.
+
+So in both boxes the crawl is one element whose cut has two arcs. The
+damped iterate stalls where that element's own equations are near a fold.
+There a step small enough for Armijo on `|| R ||` changes nothing, and the
+full step, which the element needs, raises `|| R ||` by its curvature.
+
+The residual is not wrong: its derivative is the tangent's to `t²`
+(M-496). The rule integrates the two-arc element by its subdivision, the
+documented route for an edge cut twice.
+
+Closing the crawl needs one of two choices:
+- **An acceptance test other than Armijo on `|| R ||`** (M-530 declined
+  Deuflhard's).
+- **A support that an element's own interior modes cannot fold**, such as
+  the edge read from a continuous field (the trace, or `ψ*`) instead of
+  the element's own `ψ_h`. That changes the discretisation, the k+1 rate
+  included, and is unmeasured.
+
+Both are design decisions.
+
+Not covered:
+- whether the root's two-arc element is a resolved feature of the exact
+  support or an under-resolution of it (no finer mesh was read);
+- the bordered box at `n = 24`;
+- the bordered box's own step, since the tangent refuses a border. Its
+  frozen-label step omits the labels' columns;
+- undamped steps on the bordered box.
+
 ### M-520
 
 **THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND
@@ -22551,6 +23202,89 @@ these are statements about this card.
 
 **Reproduce.** `runs/geq-benchmark/race/wait-and-race.sh` and `cuda-race.sh`;
 each case's `race.md` and `race.json` under `runs/geq-benchmark/race/`.
+
+
+### M-530
+
+**DEUFLHARD'S NATURAL MONOTONICITY TEST AS THE BORDERED LOOP'S STEP
+ACCEPTANCE DOES NOT CLOSE THE `j = 0` BOX'S CRAWL, IN ANY VARIANT, AND IT
+STALLS A BOX CASE AND A SHIPPED EXAMPLE THAT CONVERGE ON MAIN.** Branch
+`natural-monotonicity` at `a0b94e4` against main `a8ee7d1`, double, no
+Device. The test is NLEQ-ERR's (Deuflhard 2004 §3.3, read through ZIB's
+NewtonLib `nleq_err.c`): a Newton trial `x + λΔx` passes when the simplified
+correction `Δx̄ = −J(x)⁻¹F(x + λΔx)`, the step's own factorisation and
+elimination on the trial's residual, has `‖Δx̄‖ ≤ (1 − λ/4)‖Δx‖`, the first
+trial at his predictor, a rejection retried at `min(μ', λ/2)`, `λ_min = 10⁻⁴`,
+each variable scaled by its own size (each field block by its RMS, `ψ_ax`
+and `ψ_bnd` by the potential's). A step no trial passes takes the least
+`‖Δx̄‖`.
+
+**The simplified correction is the step's Jacobian.** Re-solving the
+iterate's own residual after a trial's residual evaluation gives the
+Newton correction back to 1.9e-13 of its largest entry, over 64 steps of
+the box: the factorisation survives a residual evaluation to round-off.
+
+**The boxes** (`runs/nmt/probe-nmt.cpp`): LimiterCurve's standard box, `k = 2`,
+zero boundary data, `p′` 0.45, `g g′` 0.30, confined, the cut rule, Newton
+capped at 40, from the 0.30 sine bump. Fixed labels `ψ_ax` 0.30 and `ψ_b`;
+bordered: `ψ_ax` located, `ψ_bnd` at `(1.3, 0)`. The last merit:
+
+| case | main (Armijo on the merit) | natural monotonicity |
+|---|---|---|
+| fixed, `n` 12, `ψ_b` 0.02 | 8 steps | 12 steps |
+| fixed, `n` 12, `ψ_b` 0.05 | 11 steps | 12 steps |
+| fixed, `n` 16, `ψ_b` 0.02 | 11 steps | **stalls**, 1.7e-04 |
+| fixed, `n` 16, `ψ_b` 0.05 | stalls, 9.5e-06 | stalls, 2.0e-05 |
+| fixed, `n` 12 and 16, `ψ_b` 0.10, 0.15 | stall, 1.7e-02 to 5.2e-02 | stall, 2.9e-02 to 8.4e-02 |
+| bordered, `n` 12 | stalls, 2.4e-04 | stalls, 1.0e-01 |
+| bordered, `n` 24 | stalls, 1.8e-05 | stalls, 4.4e-02 |
+
+At 0.10 and 0.15 the non-trivial branch has ended (ce8's measurement of the
+fixed rule's continuation), so a stall there is not the test's.
+
+**No variant closes them.** With an unscaled `ℓ²` norm over the state, with
+the predictor off (every step's first trial at `λ = 1`), with both, and with
+the standard test `Θ < 1`, the fixed-label box at `n = 16` stalls at
+`ψ_b = 0.02` (1.7e-04 to 4.8e-04) and at 0.05 (8.4e-06 to 4.3e-04), and the
+bordered box with both changes at 6.7e-02 (`n = 12`) and 4.2e-02 (`n = 24`).
+
+**What the test sees: `Θ` does not go to `1 − λ` as `λ → 0`.** On the
+`n = 16`, `ψ_b = 0.02` stall, trials at `λ = 10⁻⁴` read `Θ` 1.00 to 1.03, and
+the scaled Newton correction changes 25-fold between iterates `3×10⁻⁴` of a
+step apart (7.8e-03, then 1.9e-01). For a residual differentiable along the
+step with `J` its derivative, `Θ(λ) = 1 − λ + O(λ²)`. On the bordered box a
+trial whose `‖R‖` rose 12% read `Θ = 53`. So the test accepts only `λ` near
+`λ_min` there, and its predictor starts the next step short. Which of a
+derivative changing inside the step (the cut rule's classification) or a
+near-singular `J` makes `Θ` do this is not measured.
+
+**The shipped examples** (`runs/nmt/examples.py`, every `examples/*.toml`
+through `meq-run`, main and the branch interleaved per example on a loaded
+machine, so wall times are indicative). 33 of 44 converge on both, `ψ_ax`
+within 2.5e-10 of main and Newton counts within one; machine A's two are
+listed for their count. The rest:
+
+| example | main: exit, Newton, `ψ_ax` | natural monotonicity |
+|---|---|---|
+| `free-boundary-halfdisc` | 0, 7, 1.014901e-01 | 0, 15, **9.965081e-02** |
+| `limited-tokamak` | 0, 10 | 0, **205**, same answer to 2.6e-14 |
+| `machine-c-mast` | 0, 2 | **2**: stall limit, then the retry rung fails |
+| `machine-e-diamagnetic` | 0, 3 | **2** |
+| `machine-e-diamagnetic-shaped` | 0, 3 | **2** |
+| `machine-c-mast-shaped` | 2 | 0, 2, 9.0196e-02 (freegs4e 9.0089e-02) |
+| `machine-g-mastu-shaped` | 2 | 0, 3, 9.3535e-02 (freegs4e 9.3639e-02) |
+| `machine-a-testtokamak`, `-shaped` | 0, 2 | 0, 3, `ψ_ax` 2.5e-10 apart |
+
+`machine-b-ffprime`, `-shaped`, `machine-d-tcv` and `manufactured` exit as on
+main (2, 2, 2, 1). **`free-boundary-halfdisc` is another equilibrium**: at one
+refinement up (`NR` 64, `NZ` 128) main reads 1.014726e-01 and the branch
+9.964179e-02, each within 1.8e-04 of its own coarse answer and the two 1.8%
+apart. So the acceptance changes which equilibrium a shipped example reports,
+and three examples that converge on main exit 2.
+
+**Reproduce.** `runs/nmt/`: `probe-nmt.cpp` and `build-probe.sh` (the boxes,
+`-DNMT_DIAG` for each step's `Θ`), `examples.py`, `halfdisc-ref/`; the
+variants' switches are `nmt-with-diag.patch`.
 
 ### M-541
 

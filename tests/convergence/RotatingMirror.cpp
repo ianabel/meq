@@ -340,6 +340,12 @@ namespace
 		/// setAnisotropy()'s Delta, borrowed, which must outlive the run;
 		/// null is the isotropic mirror.
 		meq::Anisotropy const *anisotropy = nullptr;
+		/// The exact cut rule at both labels (EDGE-NEWTON-PLAN.md CE-8).
+		bool cutRule = false;
+		/// The box's ends fitted to the field (PlasmaMesh::fittedEnds) and
+		/// read by element: the elements beyond excluded, the source's
+		/// pointwise axial test off. Its own mesh stem.
+		bool fittedEnds = false;
 	};
 
 	/// Everything one plasma solve aliases, kept alive with it.
@@ -416,7 +422,8 @@ namespace
 			PlasmaMesh plasma;
 			plasma.axialEdge = p.axialEdge;
 			plasma.aligned = o.aligned;
-			run->domain = buildDomain( o.level, o.aligned ? o.stem : o.stem + "Cut",
+			plasma.fittedEnds = o.fittedEnds;
+			run->domain = buildDomain( o.level, o.fittedEnds ? o.stem + "Fitted" : o.aligned ? o.stem : o.stem + "Cut",
 			                           plasma );
 		}
 
@@ -465,6 +472,8 @@ namespace
 				meq::RotatingSource::Closure::Automatic,
 				o.holdCrossing ? meq::RotatingSource::Gauge::FixedCurve : profiles.gauge );
 		run->source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, p.axialEdge );
+		if ( o.fittedEnds )
+			run->source->setAxialBoundByElement( true );
 		if ( o.gaugeCurve )
 			run->source->unnormalised().setMidplaneCrossing( o.gaugeCurve );
 		else if ( o.holdCrossing )
@@ -507,6 +516,16 @@ namespace
 			                         o.maxIterations );
 		if ( o.differencedColumns )
 			solver.setBorderColumn( meq::GradShafranovSolver::BorderColumn::Differenced );
+		if ( o.fittedEnds )
+		{
+			mfem::Array< int > beyond;
+			beyond.Append( meq::beyondThroatAttribute );
+			solver.setPlasmaExclusion( beyond );
+			BOOST_TEST_REQUIRE( solver.excludedElementCount() > 0,
+				"the mesh carries no element beyond the box's fitted ends" );
+		}
+		if ( o.cutRule )
+			solver.setCutPlasmaEdge( true );
 
 		auto const t2 = std::chrono::steady_clock::now();
 		try
@@ -2070,9 +2089,11 @@ BOOST_AUTO_TEST_SUITE_END()
  *
  * examples/mirror-rotating.toml is what a user runs, and what rots about an
  * example is the FILE -- a key renamed, a table's path, a default moved -- so
- * this runs that file through meq-run, exactly as a user would, with only its
- * output redirected (MachineFixedBoundary's text substitution), and holds the
- * answer against the library solving geq's problem.
+ * this runs that file, at the suite's resolution (tests/data/mirror-rotating.toml,
+ * held to the shipped one but for PolynomialDegree and PlasmaSize by
+ * ConfigTests), through meq-run, exactly as a user would, with only its output
+ * redirected (MachineFixedBoundary's text substitution), and holds the answer
+ * against the library solving geq's problem.
  *
  * THE LIBRARY SIDE IS BUILT FROM THE REFERENCE, NOT FROM THE TOML: the
  * species, tables, R_ref, labels, edge, filaments, Gamma and N are
@@ -2087,7 +2108,7 @@ BOOST_AUTO_TEST_SUITE_END()
  */
 namespace
 {
-	std::string const mirrorExample = meq::test::sourcePath( "examples/mirror-rotating.toml" );
+	std::string const mirrorExample = meq::test::sourcePath( "tests/data/mirror-rotating.toml" );
 	/// The example GENERATES its mesh, and a generated [mesh] File is the run's
 	/// product, so meq-run writes it relative to the working directory -- the
 	/// build tree -- where the library side reads it back.
@@ -2123,7 +2144,7 @@ namespace
 	                             std::vector<std::pair<std::string, std::string>> const &lines = {},
 	                             std::string const &tables = "" )
 	{
-		std::string text = meq::test::shippedConfig( "examples/mirror-rotating.toml" );
+		std::string text = meq::test::shippedConfig( "tests/data/mirror-rotating.toml" );
 		BOOST_TEST_REQUIRE( !text.empty(), mirrorExample << " is missing or empty" );
 
 		auto replaceLine = [ &text ]( std::string const &key, std::string const &line )
@@ -2432,8 +2453,9 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 		std::printf( "\n  MR-5: meq --mesh-command %s\n    %s", mirrorExample.c_str(),
 		             command.c_str() );
 		BOOST_TEST_REQUIRE( status == 0, command );
-		BOOST_TEST( says( command, "--align-plasma" ),
-			"the cutoff is not aligned to: the mesh would cut elements across "
+		BOOST_TEST( ( says( command, "--throat-polygon 0 -1.5 " ) && says( command, "--throat-polygon 0 1.5 " )
+		              && !says( command, "--align-plasma" ) ),
+			"the box's ends are not meshed fitted to the field: the mesh would cut elements across "
 			"|z| = AxialEdge, where the source jumps, and cost the order" );
 		BOOST_TEST( says( command, "--plasma 0 -1.5 0.75 3 " ) );
 		BOOST_TEST( says( command, "--rho 3.4 " ) );
@@ -2487,6 +2509,10 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 	o.coldStart = true;
 	o.neutraliseDeuterium = true;
 	o.axisGuess = filamentsAtAxis;
+	// As the driver runs a box: its ends fitted to the field and read by
+	// element, on the exact cut rule ([discretisation] CutRule's default).
+	o.fittedEnds = true;
+	o.cutRule = true;
 	std::unique_ptr<MirrorRun> const library = runMirror( o );
 	printHistory( *library );
 	BOOST_TEST_REQUIRE( library->converged, library->failure );
@@ -2713,7 +2739,8 @@ BOOST_AUTO_TEST_CASE( aMirrorWhoseFirstAttemptFailsIsNotRetried )
  * THE TRUE MIDPLANE IN THE .nc, AND THAT IT POSES THE PLASMA AGAIN.
  * [M-282](MEASUREMENTS.md#m-282).
  *
- * examples/mirror-three-species.toml through meq-run three ways, on one
+ * examples/mirror-three-species.toml, at the suite's resolution
+ * (tests/data/mirror-three-species.toml), through meq-run three ways, on one
  * generated mesh:
  *
  *   1. AS SHIPPED, in the midplane gauge: the .nc's midplane_n_* -- the
@@ -2735,7 +2762,7 @@ BOOST_AUTO_TEST_CASE( aMirrorWhoseFirstAttemptFailsIsNotRetried )
  */
 namespace
 {
-	char const *const threeSpeciesExample = "examples/mirror-three-species.toml";
+	char const *const threeSpeciesExample = "tests/data/mirror-three-species.toml";
 
 	/// The values of one variable out of an `ncdump -v` dump.
 	std::vector<double> dumpedValues( std::string const &text, std::string const &name )
@@ -3026,6 +3053,47 @@ BOOST_AUTO_TEST_SUITE_END()
 BOOST_AUTO_TEST_SUITE( adaptive )
 
 /*
+ * AN ELEMENT BOTH LABELS CUT IS REJECTED FOR REFINEMENT (EDGE-NEWTON-PLAN.md
+ * section 1.9, assumption 1). The shipped mirror at PlasmaSize 0.2, where
+ * the first solve meets elements both labels cut: without [adaptivity] the
+ * run exits 2 naming them and saying [adaptivity] refines them; with it, the
+ * loop refines the named elements, solves the cycle again from its own
+ * initial state, and converges -- to the shipped answer within what the
+ * size halving moves it.
+ */
+BOOST_AUTO_TEST_CASE( theAdaptiveLoopRefinesWhatBothLabelsCut )
+{
+	std::vector<std::pair<std::string, std::string>> const coarse =
+		{ { "File = ", "File = \"mirror-doubly.msh\"" }, { "PlasmaSize = ", "PlasmaSize = 0.2" } };
+	DriverRun const stopped = runVariant( "mirror-doubly-stopped", coarse );
+	std::printf( "\n  THE MIRROR AT PlasmaSize 0.2: without [adaptivity] exit %d\n", stopped.status );
+	BOOST_TEST( stopped.status == 2, "the run meeting elements both labels cut exits " << stopped.status
+	            << ":\n" << stopped.log );
+	BOOST_TEST( says( stopped.log, "cut by both of the box's labels" ), stopped.log );
+	BOOST_TEST( says( stopped.log, "[adaptivity] refines them" ), stopped.log );
+
+	DriverRun const refined = runVariant( "mirror-doubly-refined", coarse,
+	                                      "[adaptivity]\nEnabled = true\nMaxIterations = 1\n\n" );
+	BOOST_TEST_REQUIRE( refined.status == 0, "the adaptive run exits " << refined.status << ":\n" << refined.log );
+	int rounds = 0;
+	for ( std::size_t at = refined.log.find( "refined, round " ); at != std::string::npos;
+	      at = refined.log.find( "refined, round ", at + 1 ) )
+		++rounds;
+	double const inner = numberAfter( refined.log, "     psi_inner = " );
+	double const shipped = numberAfter( shippedDriverRun().log, "     psi_inner = " );
+	std::printf( "    with [adaptivity], one cycle: %d round(s) of refining the doubly cut elements; psi_inner "
+	             "%.6e against the shipped %.6e\n", rounds, inner, shipped );
+	std::fflush( stdout );
+	BOOST_TEST( rounds >= 1, "the adaptive run did not meet a doubly cut element, so nothing is tested" );
+	BOOST_TEST( says( refined.log, "converged in " ) );
+	// The shipped mirror's own psi_inner is 2.2e-05 of the converged one
+	// (M-494); a mesh twice as coarse, refined only where both labels met,
+	// is held to five times that.
+	BOOST_TEST( std::abs( inner - shipped ) < 1.0e-4*std::abs( shipped ),
+	            "psi_inner " << inner << " against the shipped " << shipped );
+}
+
+/*
  * THE ESTIMATOR, JUDGED ON THE MIRROR: eta AGAINST THE TRUE ERROR, CYCLE BY
  * CYCLE, THROUGH THE DRIVER.
  *
@@ -3290,6 +3358,113 @@ BOOST_AUTO_TEST_SUITE( device )
  * configures -- read off MFEM's own `Device configuration:` line, which is
  * DeviceParity's test for the same question.
  */
+/*
+ * THE SHIPPED MIRROR ON EITHER RULE IS ONE EQUILIBRIUM: [discretisation]
+ * CutRule's default, the exact cut rule, against CutRule = false, the fixed
+ * rule with the pointwise gate, on the same mesh, and the gap between them
+ * inside the discretisation's own, read as the move of each label from
+ * PlasmaSize 0.1 to 0.05 on the fixed rule. A discretisation choice, not a
+ * solver knob (CLAUDE_DRIVER.md, *The two performance keys*).
+ */
+BOOST_AUTO_TEST_CASE( theShippedMirrorOnEitherRuleIsOneEquilibrium )
+{
+	struct Solved
+	{
+		DriverRun run;
+		double inner = 0.0;
+		double outer = 0.0;
+	};
+	auto solve = [ & ]( std::string const &prefix, std::vector<std::pair<std::string, std::string>> const &lines )
+	{
+		Solved out;
+		out.run = runVariant( prefix, lines );
+		BOOST_TEST_REQUIRE( out.run.status == 0, prefix << " exited " << out.run.status << ":\n" << out.run.log );
+		out.inner = numberAfter( out.run.log, "     psi_inner = " );
+		out.outer = numberAfter( out.run.log, "     psi_bnd = " );
+		return out;
+	};
+	std::pair<std::string, std::string> const mesh = { "File = ", "File = \"mirror-rules.msh\"" };
+	std::pair<std::string, std::string> const fixed = { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = false" };
+	Solved const cut = solve( "mirror-rule-cut", { mesh } );
+	Solved const plain = solve( "mirror-rule-fixed", { mesh, fixed } );
+	Solved const finer = solve( "mirror-rule-finer", { { "File = ", "File = \"mirror-rules-finer.msh\"" },
+	                                                   { "PlasmaSize = ", "PlasmaSize = 0.05" }, fixed } );
+	// Each label: the two rules on one mesh against halving PlasmaSize on the
+	// fixed rule. And psi_h dof for dof on the one mesh, printed.
+	StoredAnswer const a = readAnswer( cut.run.stem );
+	StoredAnswer const b = readAnswer( plain.run.stem );
+	BOOST_TEST_REQUIRE( a.psi->Size() == b.psi->Size() );
+	double dofs = 0.0;
+	for ( int i = 0; i < a.psi->Size(); ++i )
+		dofs = std::max( dofs, static_cast<double>( std::abs( ( *a.psi )( i ) - ( *b.psi )( i ) ) ) );
+	double const rules[ 2 ] = { std::abs( cut.inner - plain.inner ), std::abs( cut.outer - plain.outer ) };
+	double const sizes[ 2 ] = { std::abs( finer.inner - plain.inner ), std::abs( finer.outer - plain.outer ) };
+	std::printf( "\n  THE SHIPPED MIRROR ON EITHER RULE: psi_inner %.6e (cut) %.6e (fixed) %.6e (fixed, PlasmaSize "
+	             "0.05), psi_bnd %.6e %.6e %.6e; the rules apart %.3e and %.3e, the sizes %.3e and %.3e; psi_h's "
+	             "remainder apart by %.3e at worst over the dofs\n", cut.inner, plain.inner, finer.inner, cut.outer,
+	             plain.outer, finer.outer, rules[ 0 ], rules[ 1 ], sizes[ 0 ], sizes[ 1 ], dofs );
+	std::fflush( stdout );
+	for ( int label : { 0, 1 } )
+		BOOST_TEST( rules[ label ] < sizes[ label ], ( label == 0 ? "psi_inner" : "psi_bnd" ) << ": the two rules "
+		            "are " << rules[ label ] << " apart, more than halving PlasmaSize moves it, " << sizes[ label ] );
+}
+
+/*
+ * THE CUT RULE UNDER A DEVICE IS REFUSED, NOT SWITCHED OFF. A box support
+ * defaults to [discretisation] CutRule = true, and the cut rule has no device
+ * route until EDGE-NEWTON-PLAN.md CE-6, so the shipped mirror under --device is
+ * a configuration error naming the key, CE-6 and the lever; with the key false
+ * it is not refused (the card case below runs it). `debug` names a device on
+ * every build, so this runs everywhere.
+ */
+BOOST_AUTO_TEST_CASE( theCutRuleUnderADeviceIsRefusedByName )
+{
+	// On both source types a box can carry, with the key unset (a box's
+	// default) and set: each a configuration error naming the lever and CE-6,
+	// before a mesh exists.
+	auto refusedUnderTheDevice = []( DriverRun const &run, char const *what )
+	{
+		std::printf( "\n  THE CUT RULE UNDER --device debug, %s: exit %d\n", what, run.status );
+		BOOST_TEST( run.status == 1, what << " under --device debug exits " << run.status
+		            << ", not the configuration error:\n" << run.log );
+		BOOST_TEST( says( run.log, "CutRule = false" ), what << ": the refusal does not name the lever:\n"
+		            << run.log );
+		BOOST_TEST( says( run.log, "CE-6" ), what << ": the refusal does not name CE-6:\n" << run.log );
+	};
+	std::vector<std::pair<std::string, std::string>> const unset =
+		{ { "File = ", "File = \"mirror-device-refused.msh\"" } };
+	refusedUnderTheDevice( runVariant( "mirror-device-refused", unset, "", "--device debug", "OMP_NUM_THREADS=1" ),
+	                       "the rotating box, CutRule unset" );
+	std::vector<std::pair<std::string, std::string>> const set =
+		{ { "File = ", "File = \"mirror-device-refused.msh\"" },
+		  { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = true" } };
+	refusedUnderTheDevice( runVariant( "mirror-device-refused-set", set, "", "--device debug", "OMP_NUM_THREADS=1" ),
+	                       "the rotating box, CutRule = true" );
+
+	// The mhd source on the same box: the shipped file's [source] and its
+	// species replaced by a normalised mhd source on the limited tokamak's
+	// tables.
+	std::string const path = configureMirror( "mirror-device-refused-mhd", "", unset );
+	std::string text = readText( path );
+	std::size_t const from = text.find( "\n[source]\n" );
+	std::size_t const to = text.find( "\n[boundary]\n" );
+	BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
+	text.replace( from + 1, to - from,
+		"[source]\nType = \"mhd\"\nPPrimeFile = \""
+		+ meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
+		+ meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"
+		"ConfineToPlasma = true\nSupportShape = \"box\"\nAxialEdge = 1.5\n\n" );
+	{
+		std::ofstream out( path );
+		out << text;
+	}
+	DriverRun mhd;
+	mhd.status = runLogged( "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " " + path
+	                        + " --device debug", std::string( driverScratch ) + "/mirror-device-refused-mhd.log" );
+	mhd.log = readText( std::string( driverScratch ) + "/mirror-device-refused-mhd.log" );
+	refusedUnderTheDevice( mhd, "the mhd box, CutRule unset" );
+}
+
 BOOST_AUTO_TEST_CASE( theShippedMirrorOnTheCardIsTheHosts )
 {
 #ifndef MFEM_USE_CUDA
@@ -3298,9 +3473,13 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorOnTheCardIsTheHosts )
 	return;
 #else
 	// Its own mesh, as the adaptive suite has, so the three ctests on this
-	// file never generate one at once.
+	// file never generate one at once. And the fixed rule on both arms: the
+	// cut rule has no device route until EDGE-NEWTON-PLAN.md CE-6, so a box
+	// under --device is refused with its default, and the user's lever is
+	// [discretisation] CutRule = false.
 	std::vector<std::pair<std::string, std::string>> const lines =
-		{ { "File = ", "File = \"mirror-device.msh\"" } };
+		{ { "File = ", "File = \"mirror-device.msh\"" },
+		  { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = false" } };
 	DriverRun const host = runVariant( "mirror-device-cpu", lines, "", "--device cpu",
 	                                   "OMP_NUM_THREADS=1" );
 	BOOST_TEST_REQUIRE( host.status == 0,
@@ -4845,6 +5024,152 @@ BOOST_AUTO_TEST_CASE( theCrossingRowsAndColumnsAreTheirOwnDerivatives )
 	else
 		std::printf( "    *** SKIPPED: the knot's step moves the assembled source by less than this "
 		             "build's floor on it, so its central difference reads round-off. M-272\n" );
+}
+
+/*
+ * 1b. THE GAUGE ON THE CUT RULE (EDGE-NEWTON-PLAN.md CE-8): the crossings'
+ * columns read the cut rule's inside points where the residual does, with no
+ * edge part, since the knots move no edge. Against a central difference of
+ * the assembled source on the cut rule, as 1 checks the fixed rule's; and the
+ * bordered solve on the cut rule quadratic, its answer beside the fixed
+ * rule's printed -- geq's profiles vanish at both labels, so the two rules
+ * differ by the fixed rule's quadrature error on the cut elements alone.
+ */
+BOOST_AUTO_TEST_CASE( theCrossingColumnsReadTheCutRule )
+{
+	MirrorProfiles const geq = geqMidplaneProfiles();
+	Options o;
+	o.level = 0;
+	o.order = 3;
+	o.stem = borderStem;
+	o.profiles = &geq;
+	o.gaugeKnots = 16;
+	o.cutRule = true;
+	o.fittedEnds = true;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	printMerits( "the bordered gauge on the cut rule", *run );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	Options f = o;
+	f.cutRule = false;
+	std::unique_ptr<MirrorRun> const fixed = runMirror( f );
+	BOOST_TEST_REQUIRE( fixed->converged, fixed->failure );
+	printMerits( "the bordered gauge on the fixed rule", *fixed );
+	std::printf( "    psi_inner %.12e and %.12e, psi_bnd %.12e and %.12e; max |psi_h| apart %.3e\n",
+	             run->solver->psiAxis(), fixed->solver->psiAxis(), run->solver->psiBoundary(),
+	             fixed->solver->psiBoundary(), maxDifference( *run, *fixed ) );
+	std::string why;
+	if ( tailIsReadable( run->solver->newtonResiduals() ) )
+		BOOST_TEST( quadraticTail( run->solver->newtonResiduals(), why ), why );
+
+	meq::GradShafranovSolver &solver = *run->solver;
+	std::vector<double> const crossings = solver.midplaneGaugeCrossings();
+	mfem::Vector const state = solver.state();
+	auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, crossings.size() );
+	meq::NormalisedRotatingSource &source = *run->source;
+	source.setNormalisation( solver.psiAxis(), solver.psiBoundary() );
+	std::vector<mfem::Vector> columns;
+	BOOST_TEST_REQUIRE( solver.assembleGaugeColumns( state, *basis, crossings, columns ) );
+	double worstColumn = 0.0;
+	bool columnsMeasurable = true;
+	for ( std::size_t k : { std::size_t( 0 ), crossings.size()/2, crossings.size() - 1 } )
+	{
+		double const h = 1.0e-6;
+		std::vector<double> up = crossings, down = crossings;
+		up[ k ] += h;
+		down[ k ] -= h;
+		mfem::Vector plus, minus;
+		source.setMidplaneCrossing( meq::crossingThroughKnots( basis, up ) );
+		solver.assembleCurrentColumn( state, plus );
+		source.setMidplaneCrossing( meq::crossingThroughKnots( basis, down ) );
+		solver.assembleCurrentColumn( state, minus );
+		columnsMeasurable = columnsMeasurable && meq::tests::aboveTheFormatsFloor(
+			2.0*h*static_cast<double>( columns[ k ].Norml2() ), static_cast<double>( plus.Norml2() ) );
+		plus -= minus;
+		plus /= 2.0*h;
+		plus -= columns[ k ];
+		worstColumn = std::max( worstColumn, double( plus.Norml2()/columns[ k ].Norml2() ) );
+	}
+	source.setMidplaneCrossing( meq::crossingThroughKnots( basis, crossings ) );
+	std::printf( "    the columns on the cut rule against a central difference of its assembled source: %.3e\n",
+	             worstColumn );
+	std::fflush( stdout );
+	if ( columnsMeasurable )
+		BOOST_TEST( worstColumn < 1.0e-6 );
+	else
+		std::printf( "    *** SKIPPED: under this build's floor. M-272\n" );
+}
+
+/*
+ * 1c. THE BOX'S ENDS FITTED TO THE FIELD (EDGE-NEWTON-PLAN.md section 1.9,
+ * assumption 2): each end a polygon on the field-perpendicular line through
+ * the throat, from the axis to the arc, and read by element. Against the
+ * plane |z| = z_edge aligned over the plasma's box, on the fixed rule, at
+ * levels 0 and 1, k = 3: the angle between B and the ends' normal, on the
+ * vacuum and on the solved state; the throat's source ratio; and the labels,
+ * which the two ends must carry to one equilibrium: the ends' move falls from
+ * level 0 to level 1, and at level 1 it is inside the plane mesh's own move
+ * from level 0 to level 1 -- the end region carries negligible source by
+ * assumption 3.
+ *
+ * WHAT IT DOES NOT ASSERT: that the move at level 0 is inside that. It is
+ * not: psi_bnd's 6.1e-06 there is the fitted level-0 mesh's own move to
+ * level 1, against the plane mesh's 2.4e-07, so the fitted level-0 mesh is
+ * the less accurate at the limiter. Re-meshed, the shipped mirror's psi_bnd
+ * scatters by as much on either end (M-490).
+ */
+BOOST_AUTO_TEST_CASE( theFittedEndsMoveTheAnswerWithinItsDiscretisation )
+{
+	double labels[ 2 ][ 2 ][ 2 ] = {};  // [ fitted ][ level ][ inner, outer ]
+	for ( int level : { 0, 1 } )
+		for ( bool fitted : { false, true } )
+		{
+			Options o;
+			o.level = level;
+			o.order = 3;
+			o.stem = borderStem;
+			o.fittedEnds = fitted;
+			std::unique_ptr<MirrorRun> const run = runMirror( o );
+			BOOST_TEST_REQUIRE( run->converged, run->failure );
+			meq::GradShafranovSolver &solver = *run->solver;
+			labels[ fitted ][ level ][ 0 ] = solver.psiAxis();
+			labels[ fitted ][ level ][ 1 ] = solver.psiBoundary();
+			mfem::GridFunction zeroPsi( &solver.potentialSpace() ), zeroFlux( &solver.fluxSpace() );
+			zeroPsi = 0.0;
+			zeroFlux = 0.0;
+			meq::GradShafranovSolver::ThroatSourceCheck const vacuum = solver.checkThroatSource( zeroPsi, zeroFlux, 1.0 );
+			meq::GradShafranovSolver::ThroatSourceCheck const solved = solver.checkThroatSource( 1.0 );
+			std::printf( "    level %d, %s ends: %d faces; B against the normal, vacuum max %.4f mean %.4f deg, "
+			             "solved max %.4f mean %.4f deg, where the plasma crosses max %.4f mean %.4f deg (vacuum "
+			             "%.4f, %.4f); throat ratio %.3e at ( %.4f, %.4f ); psi_inner %.12e, psi_bnd %.12e, %d steps\n",
+			             level, fitted ? "fitted" : "plane ", solved.faces, vacuum.maxAngle, vacuum.meanAngle,
+			             solved.maxAngle, solved.meanAngle, solved.maxAnglePlasma, solved.meanAnglePlasma,
+			             vacuum.maxAnglePlasma, vacuum.meanAnglePlasma, solved.ratio, solved.radius, solved.z,
+			             solver.psiAxis(), solver.psiBoundary(), stepsOf( *run ) );
+			if ( fitted && level == 0 )
+			{
+				std::printf( "      per face (R, z, deg), solved:" );
+				for ( auto const &face : solved.faceAngles )
+					std::printf( " (%.3f, %.4f, %.3f)", face.radius, face.z, face.angle );
+				std::printf( "\n" );
+			}
+			std::fflush( stdout );
+			BOOST_TEST( solved.applies );
+		}
+	for ( int label : { 0, 1 } )
+	{
+		char const *const name = label == 0 ? "psi_inner" : "psi_bnd";
+		double const coarse = std::abs( labels[ 1 ][ 0 ][ label ] - labels[ 0 ][ 0 ][ label ] );
+		double const fine = std::abs( labels[ 1 ][ 1 ][ label ] - labels[ 0 ][ 1 ][ label ] );
+		double const plane = std::abs( labels[ 0 ][ 1 ][ label ] - labels[ 0 ][ 0 ][ label ] );
+		double const fitted = std::abs( labels[ 1 ][ 1 ][ label ] - labels[ 1 ][ 0 ][ label ] );
+		std::printf( "    %s: the ends move it %.3e at level 0 and %.3e at level 1; level 0 to 1 moves it %.3e "
+		             "on the plane, %.3e fitted\n", name, coarse, fine, plane, fitted );
+		BOOST_TEST( fine < coarse, name << ": the ends' move does not fall under refinement, " << coarse
+		            << " at level 0 and " << fine << " at level 1" );
+		BOOST_TEST( fine < plane, name << " at level 1: the fitted ends move it " << fine
+		            << ", more than the plane mesh's refinement moves it, " << plane );
+	}
+	std::fflush( stdout );
 }
 
 /*

@@ -363,6 +363,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/StoredEquilibrium.cpp
 	src/meq/SurfaceAverage.cpp
 	src/meq/SurfaceFit.cpp
+	src/meq/ThroatPolygon.cpp
 	src/meq/WarmStart.cpp
 	src/meq/Zernike.cpp)
 

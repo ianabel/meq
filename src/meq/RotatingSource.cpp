@@ -1232,7 +1232,16 @@ namespace meq
 		// vacuum region.
 		if ( !insidePlasma( radius, z, psi ) )
 			return 0.0;
+		return NormalisedRotatingSource::fInsidePlasma( radius, z, psi );
+	}
 
+	bool NormalisedRotatingSource::admitsCutEdge() const
+	{
+		return true;
+	}
+
+	double NormalisedRotatingSource::fInsidePlasma( double radius, double z, double psi ) const
+	{
 		// One factor of 1/psi_ax, because the profiles are functions of Psi and
 		// F is a psi-derivative of what they build.
 		//
@@ -1262,7 +1271,11 @@ namespace meq
 		// for the same reason.
 		if ( !insidePlasma( radius, z, psi ) )
 			return 0.0;
+		return NormalisedRotatingSource::dFdPsiInsidePlasma( radius, z, psi );
+	}
 
+	double NormalisedRotatingSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
+	{
 		// TWO factors, not one: the chain rule supplies a second whenever another
 		// psi-derivative is taken. meq::NormalisedMHDSource carries the same
 		// asymmetry, and RotatingSourceTests checks it against a difference.
@@ -1289,7 +1302,14 @@ namespace meq
 			dFdBoundary = 0.0;
 			return true;
 		}
+		NormalisedRotatingSource::normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+		return true;
+	}
 
+	void NormalisedRotatingSource::normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                     double &dFdAxis,
+	                                                                     double &dFdBoundary ) const
+	{
 		/*
 		 * PROFILES IN psi ITSELF, AND THE LABELS ARE NOT IN F. Every profile
 		 * is g( Psi ) = f( psi_bnd + span Psi ) or a constant, so inner.f() at
@@ -1301,7 +1321,7 @@ namespace meq
 		{
 			dFdAxis = 0.0;
 			dFdBoundary = 0.0;
-			return true;
+			return;
 		}
 
 		/*
@@ -1330,7 +1350,6 @@ namespace meq
 
 		dFdAxis = -currentScale()*( hPrime*psiN + h )/( span*span );
 		dFdBoundary = currentScale()*( hPrime*( psiN - 1.0 ) + h )/( span*span );
-		return true;
 	}
 
 	double NormalisedRotatingSource::potential( double radius, double psi ) const
@@ -1485,7 +1504,16 @@ namespace meq
 		dFdWPrime = 0.0;
 		if ( !insidePlasma( radius, z, psi ) )
 			return true;
+		return NormalisedRotatingSource::crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime );
+	}
 
+	bool NormalisedRotatingSource::crossingDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                double &dFdW, double &dFdWPrime ) const
+	{
+		(void)z;
+		if ( !readsMidplane() )
+			throw std::logic_error( "meq::NormalisedRotatingSource::crossingDerivativesInsidePlasma: this source is in "
+			                        "Gauge::FixedRadius, whose F reads no crossing" );
 		// F = S H( Psi )/span with W a function of Psi, so the span enters
 		// once, as it does in f(): W and W' are the table's at Psi and are
 		// held while they move.

@@ -18,21 +18,51 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   Run.cpp), so CE-8 is the easier route to a j = 0 equilibrium the driver
   runs, and geq's own profiles do not vanish at the labels (gf1.py, THE
   TAPER).
-  WHAT CE-8 IS (section 1.9, under the user's three assumptions): both
-  labels' edge terms, psi_inner's and psi_bnd's border edge parts, an
-  element both labels cut rejected for refinement, the throat's plane
-  mesh-aligned and checked, the throat's source ratio reported and its
-  warning a parameter, and the cut rule allowed beside a box support.
-  ITS DEPENDENCY ON CE-5 IS ONLY THE DRIVER RUNNING THE CUT RULE BESIDE A
-  BOX, which needs no sweeps deleted (the box has none) and none of the
-  diverted machine's branch control. Order: the library pieces on CE-8's
-  manufactured two-label fixture (Jacobian against a central difference at
-  j = 0 with an edge-off control per label, Newton quadratic, psi_h at
-  min( k+1, j+1.5 )); the doubly cut element and the throat; then the
-  driver beside a box; then geq's GF1 untapered and the shape cases with
-  non-zero edge values against geq at its tip (freegs4e on
-  fix/hagenow-on-boundary, its von Hagenow boundary consistent), through
-  each code's front end, at the floor M-342's tapered race reaches.
+  BUILT AND MEASURED (section 1.9, M-472 to M-476, M-490 to M-495): both
+  labels' edge terms and border edge parts, the doubly cut element named and,
+  under [adaptivity], refined and the cycle solved again, the box's ends
+  fitted to the field and read by element, the mirror family's lines ending
+  on them, the throat's source ratio and the field's angle to the ends
+  reported, the rotating source on the cut rule in either gauge, and the
+  driver running the cut rule beside a box by default ([discretisation]
+  CutRule), refused under --device until CE-6. MirrorBoxCutRule,
+  ThroatPolygonTests, MirrorGeometry and RotatingMirror are the acceptance.
+  - FIX ADAPTIVITY ON THE MIRROR CONFIGURATION (the user's request; M-497).
+    The residual estimator refines the plasma's current peak and does not
+    track the labels' error: at k = 4, psi_inner at the electrode point
+    stays 1e-5 off for seven cycles while eta falls 25-fold; the
+    label-error-to-eta ratio spreads twenty-fold across k = 2 to 4; and
+    adaptive k = 4 takes nine times uniform k = 4 at PlasmaSize 0.05 to reach
+    the labels' 5e-7. So the shipped mirrors are uniform at their cheapest
+    5e-7 resolution (k = 2 at PlasmaSize 0.02; three species k = 2 at 0.035,
+    M-498). The candidate fix
+    is a goal-oriented, dual-weighted residual estimator for the label
+    functionals, psi_inner and psi_bnd at their points. Not built.
+  - THE j = 0 BOX CRAWLS ON THE CUT RULE, AND THE CURVATURE IS ONE ELEMENT
+    WHOSE OWN psi_h CROSSES THE LABEL FOUR TIMES (M-496, M-499, M-530; ce6's
+    M-512): in the fixed-label box (n = 16, psi_b 0.05) element 423 holds
+    all of || R || and all the curvature, and the tangent amplifies its
+    dofs 6.1e3 times at the stall against 3.0e2 at the root -- the damped
+    loop stalls where that element's equations nearly fold. The bordered box
+    (n = 12) is the same: element 174, an in-element pit of psi_h below the
+    label. The residual and the rule are right, the root keeps the two-arc
+    element, and undamped Newton reaches it in ten steps from the first
+    iterate. The natural monotonicity test closes neither (M-530, declined).
+    Closing it is the user's decision: another acceptance test, or a support
+    an element's interior modes cannot fold (the edge read from the trace or
+    psi*, a change of discretisation).
+  - THE CUT RULE'S GEOMETRY IN SINGLE: R5 locates the interface to 64 eps,
+    7.6e-06, and MirrorBoxCutRule's border pieces read 5e-05 to 6e-04 in
+    single against 1e-10 in double; promoting CutRule's geometry to double
+    in a single build is the candidate, and it touches CE-6's device
+    kernels.
+  - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
+    0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
+    fine, once we have some actual runs we can tighten it"); the shipped
+    mirror reads 0.076, geq's shape cases 0.052 to 0.082 (M-490).
+  - THEN geq's GF1 untapered and the shape cases with non-zero edge values
+    against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
+    each code's front end, at the floor M-342's tapered race reaches.
 
 ================================================================================
 SECOND: the diverted machine at j = 0 does not converge under refinement
@@ -1066,7 +1096,8 @@ Raised 2026-08-25.
 
   REFUSED UNDER A DEVICE (M-470, DEVICE-PLAN.md section 10). Every kind of
   Delta: a position Delta's flux-mass weight is a host coefficient, and a
-  flux law is FullNL, whose element-local Newton is MFEM's host element loop.
+  flux law is FullNL, whose residual and gradient run in MFEM's host element
+  loop.
   The port waits on two upstream seams (mfem-hdg-dev's
   HDG-FLUX-LAW-DEVICE-FROM-MEQ.md) and on Delta as device data, which waits
   on the library having Delta models of its own (AN-6f). Under --device

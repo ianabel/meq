@@ -925,7 +925,6 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceOrder = 0; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceOrder = 17; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.volumeDegree = -1; } );
-	refused( []( meq::CutPlasmaEdge &bad ) { bad.volumeDegree = 100; } );   // 408 Gauss points at m = 8
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.maximumDepth = -1; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceTolerance = 0.0; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.edgeWeight = 2.0; } );
@@ -957,13 +956,20 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 		solver.setSource( source );
 		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
 	}
-	// A box support.
+	// A box support is taken: its two labels and its ends are CE-8's
+	// (EDGE-NEWTON-PLAN.md section 1.9; MirrorBoxCutRule). Plane ends must
+	// be mesh-aligned: on this 2 x 2 mesh |z| = 0.5 is, and 0.4 is straddled
+	// by every element that reaches it, which is refused.
+	for ( double const end : { 0.5, 0.4 } )
 	{
 		meq::GradShafranovSolver solver( mesh, 1 );
 		auto const source = makeSource( 0 );
-		source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, 0.4 );
+		source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, end );
 		solver.setSource( *source );
-		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
+		if ( end == 0.5 )
+			BOOST_CHECK_NO_THROW( solver.setCutPlasmaEdge( true ) );
+		else
+			BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::invalid_argument );
 	}
 	// The conductor split is taken: its level set is psi_p,h + I_r psi_c
 	// (EDGE-NEWTON-PLAN.md section 1.2; PlasmaEdgeConvergence's

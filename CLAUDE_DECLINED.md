@@ -21,6 +21,12 @@ has changed** — a new library, mesh or case can move a cost.
 * **A backtracking line search on the full residual** — reverted. It makes
   every case worse, the converging ones included: each creeps by about 1% a
   step to the iteration cap.
+* **Deuflhard's natural monotonicity test as the bordered loop's step
+  acceptance** — declined. It closes neither `j = 0` box crawl in any variant
+  (scaled or plain norm, with or without the predictor, restricted or
+  standard), stalls a box case and three shipped examples that converge under
+  Armijo, and moves `free-boundary-halfdisc` to another equilibrium, 1.8%
+  away under refinement (M-530).
 * **Step controls for the unbordered Newton** — none kept. Error-oriented
   damping fails on every mesh; pseudo-transient continuation slows the resolved
   meshes and moves some to another root; a Newton–Picard blend and refusing a
