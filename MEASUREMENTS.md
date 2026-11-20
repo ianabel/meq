@@ -23307,6 +23307,12 @@ the derived bound, and none overflows. At the tables' own amplitude the
 first step's trial cuts element 164 by both labels: the host and the card
 name it alike and exit 2.
 
+The following `τ`'s device seam (M-540), merged beside the cut rule's split,
+evaluates its face `τ` in double as the host's `value()` does (`meq::SourceReal`,
+rounded once): `FollowingTauSeam` under `cuda` reaches `ψ_ax` 2.151910870e-01
+in 4 steps, 3.3e-08 relative from the host loop's 2.151910800e-01 (M-540's
+seam read 7.9e-08 with `τ` in `real_t`); its `debug` arm passes.
+
 ### M-520
 
 **THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND
