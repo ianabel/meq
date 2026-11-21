@@ -23467,8 +23467,8 @@ EVERY MERIT ABOVE THE FORMAT'S FLOOR WITHIN A PART IN A THOUSAND, AND `ψ_h`
 1.6e-07 AND 1.8e-07 APART, RELATIVE, WITH THE BATCHED RESIDUAL AND GRADIENT
 TAKEN BESIDE THE LIVE FACE CONSTRAINT.** `FollowingTauSeam`, DEVICE-PLAN.md §8.
 
-**Setup.** Branch `device-fallback` at `737fa33`, MFEM `meq-integration`
-`c9b561fdc1`. PlasmaConnectivity's confined eigenproblem: a NormalisedMHD
+**Setup.** Branch `device-fallback` at `c7e9138`, MFEM `meq-integration`
+`45f33bf649`. PlasmaConnectivity's confined eigenproblem: a NormalisedMHD
 source, `p'` a Hermite spline quadratic in `Ψ_N`, `ψ_ax` bordered, `k = 2` on
 an 8 × 16 triangulation of `[0.6, 1.4] × [−0.8, 0.8]`, from a bump at 0.2, `τ`
 constant 1 and `θ = 50` over it, `AssemblyMode::Batched`. The element loop is
@@ -23481,12 +23481,12 @@ coefficient.
 | double, host | 5 | 5 | 0 | element loop (no device operator) | 2.2e-03 |
 | double, `debug` | 5 | 5 | 0 | element loop (host stubs) | 2.2e-03 |
 | single, host | 4 | 4 | 0 | element loop (no device operator) | 2.2e-03 |
-| single, `debug` | 4 | 4 | 1.6e-07 (max 8.9e-08) | seam, residual and gradient batched, device integrand | 2.5e-03 |
-| single, `cuda` | 4 | 4 | 1.8e-07 (max 8.9e-08) | seam, residual and gradient batched, device integrand | 2.5e-03 |
+| single, `debug` | 4 | 4 | 1.6e-07 (max 1.0e-07) | seam, residual and gradient batched, device integrand | 2.5e-03 |
+| single, `cuda` | 4 | 4 | 1.7e-07 (max 8.9e-08) | seam, residual and gradient batched, device integrand | 2.5e-03 |
 
 The merits, single: the element loop 7.904e-02, 2.741e-02, 1.794e-03,
 4.187e-05 under `debug` and the seam 7.904e-02, 2.741e-02, 1.794e-03,
-4.185e-05; under `cuda` the third digits agree to the last. **The bound is the
+4.186e-05; under `cuda` 4.184e-05 against 4.182e-05 at the fourth. **The bound is the
 5e-7 every final quantity is held to, and the binding branch moves `ψ_h` 1.6e4
 times it.** The seam differences `dF/dψ` for `dτ/dψ` in double, as the host
 does (`meq::SourceReal`, M-514), at 1e-6 relative; a difference in `real_t`
@@ -23630,7 +23630,8 @@ SINGLE'S ADAPTIVE LIMITED-TOKAMAK STILL EXITS 2, ON CYCLE 2, AND SO IT DOES
 UNDER EVERY HAND-OFF TRIED THAT REACHES DOUBLE'S CYCLE-2 MESH.**
 `DriverAcceptance`'s `aWarmAdaptiveCycleConvergesOnTheNewtonRung`:
 `examples/limited-tokamak.toml` with three Doerfler cycles at 0.6, through
-`meq`, 4 threads, MFEM `c9b561fdc1`.
+`meq`, 4 threads, MFEM `c9b561fdc1` and again at `45f33bf649`, every
+figure below the same at both.
 
 **The band.** On the curved path Gamma_h is inscribed and grows towards Gamma
 each cycle, so the refined mesh has nodes in the band between the old Gamma_h
