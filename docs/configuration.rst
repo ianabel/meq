@@ -1082,14 +1082,21 @@ since that is an ellipse.
      - ``false``
      - Evaluate MFEM's residual, and the element-local recovery it rests on,
        with error-free products and compensated sums in working precision
-       (``DarcyHybridization::SetCompensatedResidual()``). It reaches MFEM's
-       batched residual, which MEQ takes only under ``--device cuda``, so it
-       needs that flag and is refused without it: on the host the residual is
-       MFEM's element loop, which the compensation does not reach. On the
-       card its cost is below run-to-run noise. It does not yet bring single
-       precision to double's answer: on the limited tokamak it moves
-       :math:`\psi_{ax}` from 1.20e-4 of double's to 1.08e-4, the rest being
-       MEQ's own evaluation. Refused, too, by an MFEM without the method.
+       (``DarcyHybridization::SetCompensatedResidual()``): under ``--device
+       cuda`` through MEQ's device integrand, and on the host wherever MFEM's
+       compensated element loop applies (``CanCompensateElementLoop()``);
+       where it does not, the solve stops and says so. Its cost is below
+       run-to-run noise. Off by default.
+   * - ``CompensatedAssembly``
+     - ``false``
+     - Assemble MFEM's flux divergence ``B`` and trace constraint ``C`` from
+       bases, exact monomial integrals and exact geometry, each entry rounded
+       once (``DarcyHybridization::SetCompensatedAssembly()``). In single
+       precision MFEM's own assembly breaks their discrete divergence
+       identity by an element-common half to two ulps, which biases the
+       answer; with this on, the limited tokamak's :math:`\psi_{ax}` comes
+       from 1.7e-4 of double's to 1.35e-5 on the host. Neither switch yet
+       brings single to 5e-7 there. Off by default.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the

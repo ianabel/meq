@@ -14,8 +14,7 @@
 //     off (CutPlasmaEdge::outerLabelEdgeWeight, innerLabelEdgeWeight) fails
 //     on its own elements and leaves the other label's passing.
 //   * ASSEMBLED: the NPC Jacobian through its own factorisation against a
-//     central difference of the NPC residual, at the fixture's floor, with
-//     the control per label.
+//     central difference of the NPC residual, with the control per label.
 //   * THE BORDERS: psi_inner's column (its c^Gamma at the inner label),
 //     psi_bnd's (at the outer), the current row and both corners, against
 //     central differences of the bordered residual; and each label's edge
@@ -36,8 +35,8 @@
 //     both labels, at a throat through the plasma by membership, and beside
 //     the conductor split on psi_p,h + I_r psi_c, against the fixed rule's
 //     reading as the control; the assembled Jacobian and the border columns,
-//     with and without the split, against central differences, each
-//     column's face part held above its bound.
+//     with and without the split, against central differences at the checks'
+//     one step and bound, each column's face part held above the bound.
 
 #define BOOST_TEST_MODULE MirrorBoxCutRule
 #include <boost/test/unit_test.hpp>
@@ -280,9 +279,9 @@ namespace
 		return out;
 	}
 
-	/// Whether @a total is inside the box's labels at @a axis and @a boundary
-	/// by the certificate's own tests: s( psi - psi_bnd ) > 0 for the outer,
-	/// s( psi_inner - psi ) >= 0 for the inner, s the span's sign.
+	/// Whether @a total is inside the box's label @a label at @a axis and
+	/// @a boundary by the certificate's own tests: s( psi - psi_bnd ) > 0 for
+	/// the outer, s( psi_inner - psi ) >= 0 for the inner, s the span's sign.
 	bool insideLabel( int label, double total, double axis, double boundary )
 	{
 		double const sign = axis - boundary > 0.0 ? 1.0 : -1.0;
@@ -290,19 +289,26 @@ namespace
 	}
 
 	/// How many face points change their following tau's reading between
-	/// @a centre and @a other: admitted or not, or on the following branch or
-	/// the floor. Either is a kink of the residual in the state, and a
-	/// central difference straddling one reads it rather than the Jacobian.
-	int readingChanges( std::vector< meq::GradShafranovSolver::FaceReading > const &centre,
-	                    std::vector< meq::GradShafranovSolver::FaceReading > const &other )
+	/// @a centre and @a other: [ 0 ] admitted or not -- a step of c, the
+	/// classification's own derivative -- and [ 1 ] on the following branch
+	/// or the floor, a kink of max( tau_b, follow ).
+	std::array< int, 2 > readingChanges( std::vector< meq::GradShafranovSolver::FaceReading > const &centre,
+	                                     std::vector< meq::GradShafranovSolver::FaceReading > const &other )
 	{
 		BOOST_REQUIRE( centre.size() == other.size() );
-		int changes = 0;
+		std::array< int, 2 > changes{ 0, 0 };
 		for ( std::size_t i = 0; i < centre.size(); ++i )
-			changes += centre[ i ].admitted != other[ i ].admitted || centre[ i ].following != other[ i ].following
-			           ? 1 : 0;
+		{
+			changes[ 0 ] += centre[ i ].admitted != other[ i ].admitted ? 1 : 0;
+			changes[ 1 ] += centre[ i ].following != other[ i ].following ? 1 : 0;
+		}
 		return changes;
 	}
+
+	/// The following tau's margin in its checks below: production's
+	/// suggested theta, 10 (docs/configuration.rst), at which the following
+	/// branch holds on 2 to 6% of the fixture's face points.
+	double const followingTheta = 10.0;
 }
 
 /// THE FIXTURE IS ITS OWN SOLUTION: Delta* psi = -F away from both labels,
@@ -507,23 +513,26 @@ namespace
 	{
 		double worst = 0.0;
 		std::array< double, 2 > worstOff{ 0.0, 0.0 };
-		int classificationChanges = 0;
+		/// Elements whose certificate (class, label, rule) changes within the
+		/// step, and of them those whose class does.
+		int classificationChanges = 0, classChanges = 0;
 		int doublyCut = 0;
 		/// With a following tau: face points whose reading changes within
-		/// the step (readingChanges()), and how many of the centre's face
-		/// points are on the following branch, of how many.
-		int readingChanges = 0;
-		int following = 0;
-		int facePoints = 0;
+		/// the step, admitted [ 0 ] and branch [ 1 ] (readingChanges()), and
+		/// how many of the centre's are on the following branch, of how many.
+		std::array< int, 2 > readingChanges{ 0, 0 };
+		int following = 0, facePoints = 0;
 	};
 
 	/// CutSourceJacobian's assembled check (what production's Newton
 	/// differentiates, the NPC residual, through its own factorisation) on
-	/// the box, with the control per label; with a following tau of margin
-	/// @a theta, and beside the conductor split @a conductors, where given.
-	AssembledCheck checkAssembled( int j, int k, int n, double sigma, bool cutRule, double relativeStep,
-	                               double phase, double theta = 0.0,
-	                               meq::ConductorField const *conductors = nullptr )
+	/// the box, with the control per label: -J^{-1} of the residual's
+	/// central difference at @a relativeStep of T against the direction as
+	/// the step stored it, ( x_+ - x_- )/2 h, worst of four directions.
+	/// With a following tau of margin @a theta and beside the conductor
+	/// split @a conductors, where given.
+	AssembledCheck checkAssembled( int j, int k, int n, double sigma, double relativeStep, double phase,
+	                               double theta = 0.0, meq::ConductorField const *conductors = nullptr )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		TwoLabelEdge const eq = fixtureOf( j );
@@ -538,7 +547,7 @@ namespace
 			solver.setConductorField( *conductors );
 		solver.setBoundaryData( state );
 		solver.setInitialGuess( state );
-		solver.setCutPlasmaEdge( cutRule );
+		solver.setCutPlasmaEdge( true );
 		if ( theta > 0.0 )
 			solver.setTauFollowsReaction( theta );
 		solver.prepare();
@@ -575,27 +584,42 @@ namespace
 		check.facePoints = static_cast< int >( reading.size() );
 		for ( auto const &point : reading )
 			check.following += point.following ? 1 : 0;
+		auto readingMoves = [ & ]( mfem::Vector const &x )
+		{
+			if ( theta <= 0.0 )
+				return;
+			std::array< int, 2 > const moved = readingChanges( reading, solver.followingTauReading( x ) );
+			check.readingChanges[ 0 ] += moved[ 0 ];
+			check.readingChanges[ 1 ] += moved[ 1 ];
+		};
 		std::vector< mfem::Vector > d( directions ), differences( directions );
 		for ( int trial = 0; trial < directions; ++trial )
 		{
-			mfem::Vector &direction = d[ static_cast< std::size_t >( trial ) ];
-			directionOf( trial, size, 0, size, direction, &isEssential );
-			mfem::Vector forward, backward, shifted( at );
-			shifted.Add( step, direction );
-			auto const plus = certificatesOf( certificate, potential, shifted, potentialOffset );
-			check.readingChanges += readingChanges( reading, solver.followingTauReading( shifted ) );
-			solver.evaluateResidual( shifted, forward );
-			shifted = at;
-			shifted.Add( -step, direction );
-			auto const minus = certificatesOf( certificate, potential, shifted, potentialOffset );
-			check.readingChanges += readingChanges( reading, solver.followingTauReading( shifted ) );
-			solver.evaluateResidual( shifted, backward );
+			mfem::Vector unit;
+			directionOf( trial, size, 0, size, unit, &isEssential );
+			mfem::Vector forward, backward, plusState( at ), minusState( at );
+			plusState.Add( step, unit );
+			minusState.Add( -step, unit );
+			auto const plus = certificatesOf( certificate, potential, plusState, potentialOffset );
+			auto const minus = certificatesOf( certificate, potential, minusState, potentialOffset );
 			for ( std::size_t e = 0; e < centre.size(); ++e )
-				check.classificationChanges += ( !( plus[ e ] == centre[ e ] ) || !( minus[ e ] == centre[ e ] ) ) ? 1 : 0;
+			{
+				check.classificationChanges += ( !( plus[ e ] == centre[ e ] ) || !( minus[ e ] == centre[ e ] ) )
+				                               ? 1 : 0;
+				check.classChanges += ( plus[ e ].cls != centre[ e ].cls || minus[ e ].cls != centre[ e ].cls ) ? 1 : 0;
+			}
+			readingMoves( plusState );
+			readingMoves( minusState );
+			solver.evaluateResidual( plusState, forward );
+			solver.evaluateResidual( minusState, backward );
 			mfem::Vector &difference = differences[ static_cast< std::size_t >( trial ) ];
 			difference = forward;
 			difference -= backward;
 			difference /= 2.0*step;
+			mfem::Vector &direction = d[ static_cast< std::size_t >( trial ) ];
+			direction = plusState;
+			direction -= minusState;
+			direction /= 2.0*step;
 		}
 		auto tangentMiss = [ & ]( meq::CutPlasmaEdge const &settings )
 		{
@@ -606,98 +630,74 @@ namespace
 				mfem::Vector tangent;
 				solver.solveTangent( at, differences[ static_cast< std::size_t >( trial ) ], nullptr, tangent, 0 );
 				tangent += d[ static_cast< std::size_t >( trial ) ];
-				worst = std::max( worst, static_cast< double >( tangent.Norml2() ) );
+				worst = std::max( worst, static_cast< double >( tangent.Norml2()/d[ static_cast< std::size_t >(
+					trial ) ].Norml2() ) );
 			}
 			return worst;
 		};
 		meq::CutPlasmaEdge settings = solver.cutPlasmaEdge();
-		if ( cutRule )
-		{
-			meq::CutPlasmaEdge off = settings;
-			off.outerLabelEdgeWeight = 0.0;
-			check.worstOff[ 0 ] = tangentMiss( off );
-			off = settings;
-			off.innerLabelEdgeWeight = 0.0;
-			check.worstOff[ 1 ] = tangentMiss( off );
-		}
+		meq::CutPlasmaEdge off = settings;
+		off.outerLabelEdgeWeight = 0.0;
+		check.worstOff[ 0 ] = tangentMiss( off );
+		off = settings;
+		off.innerLabelEdgeWeight = 0.0;
+		check.worstOff[ 1 ] = tangentMiss( off );
 		check.worst = tangentMiss( settings );
 		return check;
 	}
 }
 
 /// ASSEMBLED, at j = 0 and k = 1, 2, 3, in both orientations: -J^{-1} of the
-/// NPC residual's central difference against the direction, read at two
-/// steps four apart. A JACOBIAN THAT IS THE RESIDUAL'S DERIVATIVE MISSES BY
-/// THE DIFFERENCE'S OWN ERROR, which moves with the step -- sixteen times
-/// larger at four times the step where truncation leads, four times smaller
-/// where round-off does -- and a missing term does not move: so the miss at
-/// the smaller step is held to twice its change between the steps, one
-/// bound in both builds, and with either label's edge term off the miss is
-/// held to ten times above it.
+/// NPC residual's central difference against the direction it was taken
+/// along (checkAssembled()), and with either label's edge term off.
 ///
-/// WHY THE DIFFERENCE'S OWN ERROR AND NOT A FLOOR. CutSourceJacobian holds its check to three
-/// times the fixed rule's at j = 1 on the same fixture; here that comparison
-/// changes the source as well as the rule (the margin sets c, 338 at j = 0
-/// and 2.7e5 at j = 1). The steps here, 8e-3 and 2e-3 of T, are where the
-/// difference's truncation leads: at 2e-3 and 5e-4 round-off already reads
-/// at k = 3 (M-472). THE PRECONDITION: no element changes its cut within
-/// either step, asserted; the perturbation's phase is the first of five that
-/// meets it, and failing all five the steps are halved, since an element on a
-/// vertex within the step reads the rule switching and not the Jacobian.
+/// ONE INSTRUMENT AND ONE BOUND IN BOTH BUILDS (M-548): a central difference
+/// at 3e-2 of T along the step stored, at the perturbation's phase 0.4,
+/// against 1e-3 of |d|; either label's edge term off is held to ten times
+/// the bound. In double the miss is the difference's truncation, 1.0e-5 to
+/// 3.5e-5 (it falls as the step's square, 7.2e-7 to 2.5e-6 at 8e-3), and
+/// the edge terms off read 0.15 to 0.20 (outer) and 0.052 to 0.066 (inner).
+///
+/// SINGLE IS RED, AND THE INSTRUMENT IS WHY: the residual's rounding over the
+/// step, eps |F|/h, through J^{-1}. It falls as the step rises -- 0.17 to
+/// 1.2 at 2e-3, 4.5e-2 to 0.35 at 8e-3, 1.1e-2 to 9.8e-2 at 3e-2, 3.5e-3 to
+/// 2.9e-2 at 1e-1 -- the same at every phase, and the edge terms off are no
+/// different from it until 3e-2. The step stops at 3e-2 because double
+/// changes 23 elements' rule within 1e-1 at k = 2. It is CutSourceJacobian's
+/// assembled red, on the box (M-543).
+///
+/// THE PRECONDITION, ASSERTED: no element changes its class within the step.
+/// An element's rule may change its point count (R5 refining the cut) in
+/// double, by R5's tolerance, 1e-12 of its integral -- 0 to 26 elements do
+/// here -- and single changes none at this step. Both counts are printed.
 BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeAtBothLabels )
 {
+	double const step = 3.0e-2;
+	double const phase = 0.4;
+	double const bound = 1.0e-3;
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
-			AssembledCheck checks[ 2 ];
-			double steps[ 2 ] = { 0.0, 0.0 };
-			double phase = 0.0;
-			bool met = false;
-			// The precondition, relaxed by the perturbation's phase and then by
-			// the steps' scale, never by the bound.
-			for ( double scale : { 1.0, 0.5 } )
-				for ( double candidate : { 0.4, 1.1, 2.3, 3.7, 5.2 } )
-				{
-					if ( met )
-						break;
-					steps[ 0 ] = 8.0e-3*scale;
-					steps[ 1 ] = 2.0e-3*scale;
-					checks[ 0 ] = checkAssembled( 0, k, 16, sigma, true, steps[ 0 ], candidate );
-					checks[ 1 ] = checkAssembled( 0, k, 16, sigma, true, steps[ 1 ], candidate );
-					if ( checks[ 0 ].classificationChanges == 0 && checks[ 1 ].classificationChanges == 0 )
-					{
-						phase = candidate;
-						met = true;
-					}
-				}
-			double const ratio = std::log( steps[ 0 ]/steps[ 1 ] );
-			BOOST_TEST_REQUIRE( met, "sigma " << sigma << ", k = " << k << ": every phase moves an element's cut "
-			                    "within the step" );
-			double const order = std::log( checks[ 0 ].worst/checks[ 1 ].worst )/ratio;
-			double const orderOff[ 2 ] = {
-				std::log( checks[ 0 ].worstOff[ 0 ]/checks[ 1 ].worstOff[ 0 ] )/ratio,
-				std::log( checks[ 0 ].worstOff[ 1 ]/checks[ 1 ].worstOff[ 1 ] )/ratio };
-			std::printf( "  sigma %+.0f, k = %d, phase %.1f: misses %.3e, %.3e at steps %.0e, %.0e of T, order %.2f; "
-			             "outer label's edge off %.3e, %.3e, order %.2f; inner's off %.3e, %.3e, order %.2f\n",
-			             sigma, k, phase, checks[ 0 ].worst, checks[ 1 ].worst, steps[ 0 ], steps[ 1 ], order,
-			             checks[ 0 ].worstOff[ 0 ], checks[ 1 ].worstOff[ 0 ], orderOff[ 0 ], checks[ 0 ].worstOff[ 1 ],
-			             checks[ 1 ].worstOff[ 1 ], orderOff[ 1 ] );
+			AssembledCheck const check = checkAssembled( 0, k, 16, sigma, step, phase );
+			std::printf( "  sigma %+.0f, k = %d: miss %.3e against %.0e; outer label's edge off %.3e, inner's %.3e "
+			             "(%.0f and %.0f times the bound); %d elements change their rule within the step, %d their "
+			             "class\n", sigma, k, check.worst, bound, check.worstOff[ 0 ], check.worstOff[ 1 ],
+			             check.worstOff[ 0 ]/bound, check.worstOff[ 1 ]/bound, check.classificationChanges,
+			             check.classChanges );
 			std::fflush( stdout );
-			double const instrument = std::abs( checks[ 0 ].worst - checks[ 1 ].worst );
-			std::printf( "    the difference's own error, its change between the steps: %.3e\n", instrument );
-			BOOST_TEST( checks[ 1 ].worst <= 2.0*instrument, "sigma " << sigma << ", k = " << k << ": the NPC "
-			            "Jacobian misses by " << checks[ 1 ].worst << ", and the difference moves by only " << instrument
-			            << " between the steps: the miss is not the difference's, so a term is missing. In single, if "
-			            "the edge-off controls also fail, the difference is under the residual's evaluation round-off "
-			            "(M-481; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
+			BOOST_TEST( check.classChanges == 0, "sigma " << sigma << ", k = " << k << ": " << check.classChanges
+			            << " elements change their class within the step, so the difference reads the rule "
+			            "switching and not the Jacobian" );
+			BOOST_TEST( check.worst < bound, "sigma " << sigma << ", k = " << k << ": the NPC Jacobian misses a "
+			            "central difference of the NPC residual by " << check.worst << " of the direction, against "
+			            << bound << ". In single the difference is the residual's rounding over the step through "
+			            "J^{-1} (M-548; CutSourceJacobian's assembled check, M-543)" );
 			for ( int label : { 0, 1 } )
 			{
 				std::size_t const l = static_cast< std::size_t >( label );
-				BOOST_TEST( checks[ 1 ].worstOff[ l ] > 10.0*instrument, "sigma " << sigma << ", k = " << k << ": with "
-				            << labelName( label ) << "'s edge term off the miss, " << checks[ 1 ].worstOff[ l ]
-				            << ", is within ten times the difference's own error, " << instrument << ". In single that "
-				            "is the residual's evaluation round-off (M-481; TODO, SINGLE "
-				            "PRECISION AT DOUBLE'S STANDARD)" );
+				BOOST_TEST( check.worstOff[ l ] > 10.0*bound, "sigma " << sigma << ", k = " << k << ": with "
+				            << labelName( label ) << "'s edge term off the miss is " << check.worstOff[ l ]
+				            << ", within ten times the bound: the check cannot see it" );
 			}
 		}
 }
@@ -708,32 +708,55 @@ namespace
 	{
 		std::array< int, 2 > cut{ 0, 0 };
 		int classificationChanges = 0;
-		/// With a following tau: face points whose reading changes within a
-		/// label's or the scale's step, how many of the centre's are on the
-		/// following branch of how many, and each column's face part -- the
-		/// column less a twin solver's with no following tau at the same
-		/// state -- relative to the column.
-		int readingChanges = 0;
-		int following = 0;
-		int facePoints = 0;
-		double axisFacePart = 0.0, boundaryFacePart = 0.0, currentFacePart = 0.0;
+		/// Of them, the elements whose class changes.
+		int classChanges = 0;
 		double axisColumn = 0.0, boundaryColumn = 0.0, currentColumn = 0.0;
-		double currentRow = 0.0, axisCorner = 0.0, boundaryCorner = 0.0;
+		double axisCorner = 0.0, boundaryCorner = 0.0;
+		/// The current row along a direction over every potential dof, over
+		/// psi_bnd's cut elements' and over psi_inner's.
+		std::array< double, 3 > rows{ 0.0, 0.0, 0.0 };
 		/// [l]: with label l's edge parts off.
-		std::array< double, 2 > axisColumnOff{}, boundaryColumnOff{}, currentRowOff{}, axisCornerOff{},
-			boundaryCornerOff{};
+		std::array< double, 2 > axisColumnOff{}, boundaryColumnOff{}, axisCornerOff{}, boundaryCornerOff{};
+		std::array< std::array< double, 3 >, 2 > rowsOff{};
+		/// The assembled corners and their interior parts.
+		double againstAxis = 0.0, againstBoundary = 0.0, axisScale = 0.0, boundaryScale = 0.0;
+		/// With a following tau: face points whose reading changes within
+		/// the steps, admitted [ 0 ] and branch [ 1 ], how many of the
+		/// centre's are on the following branch of how many, and each
+		/// column's face part -- the column less a twin solver's with no
+		/// following tau at the same state -- relative to the column.
+		std::array< int, 2 > readingChanges{ 0, 0 };
+		int following = 0, facePoints = 0;
+		double axisFacePart = 0.0, boundaryFacePart = 0.0, currentFacePart = 0.0;
 	};
 
-	/// Of T, the smaller of the two steps the border check reads:
-	/// cbrt( eps )/16, 3.8e-07 in double and 3.1e-04 in single, the larger a
-	/// quarter of the central difference's balance of truncation against
-	/// round-off, so that no element changes its cut within either.
-	double const borderStep = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) )/16.0;
+	/*
+	 * THE STEPS OF THE BORDER CHECK, OF T, THE SAME IN BOTH BUILDS (M-548).
+	 * Both labels and a direction in the state move an edge; the scale moves
+	 * none and the residual is linear in it.
+	 *
+	 *   THE LABELS TAKE A CENTRAL DIFFERENCE AT 6e-4. Single's rounding over
+	 *   the step reads 2.4e-3 on the columns at 1e-4 and falls as the step
+	 *   (8.8e-4 at 3e-4); double's truncation rises as its square, 1.6e-4 to
+	 *   1.15e-3 at 1e-3 on psi_bnd's column, 5.4e-5 to 4.1e-4 at 6e-4.
+	 *   Richardson at 6e-4 would need 1.2e-3, where double's truncation is
+	 *   gone but single's rounding is weighted up by 5/3.
+	 *   THE DIRECTIONS TAKE 1e-2: per dof that is 1e-2 T/sqrt( n ), and no
+	 *   element changes its class within it.
+	 *   THE SCALE TAKES 1e-2, exact but for the rounding: single 7.9e-5 to
+	 *   1.0e-4, double 1.5e-13.
+	 */
+	double const labelStep = 6.0e-4;
+	double const directionStep = 1.0e-2;
+	double const scaleStep = 1.0e-2;
 
 	/// CutBorderJacobian's checkBorders() on the box: each column and row
 	/// against a central difference of the bordered residual at the exact
-	/// labels, psi_inner in the axis slot.
-	BorderCheck checkBorders( int k, int n, double sigma, double relativeStep = borderStep, double theta = 0.0,
+	/// labels, psi_inner in the axis slot, at the steps above; directions
+	/// are differenced along the step actually stored.
+	/// With a following tau of margin @a theta and beside the conductor
+	/// split @a conductors, where given.
+	BorderCheck checkBorders( int k, int n, double sigma, double theta = 0.0,
 	                          meq::ConductorField const *conductors = nullptr )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
@@ -806,9 +829,16 @@ namespace
 		{
 			auto const other = certificatesOf( certificate, potential, x, potentialOffset );
 			for ( std::size_t e = 0; e < centre.size(); ++e )
+			{
 				check.classificationChanges += other[ e ] == centre[ e ] ? 0 : 1;
+				check.classChanges += other[ e ].cls == centre[ e ].cls ? 0 : 1;
+			}
 			if ( theta > 0.0 )
-				check.readingChanges += readingChanges( reading, solver.followingTauReading( x ) );
+			{
+				std::array< int, 2 > const moved = readingChanges( reading, solver.followingTauReading( x ) );
+				check.readingChanges[ 0 ] += moved[ 0 ];
+				check.readingChanges[ 1 ] += moved[ 1 ];
+			}
 		};
 		auto relative = [ & ]( mfem::Vector const &assembled, mfem::Vector const &differenced )
 		{
@@ -822,57 +852,107 @@ namespace
 			}
 			return std::sqrt( error/norm );
 		};
-		double const h = relativeStep*eq.innerLabel();
+		double const h = labelStep*eq.innerLabel();
 		mfem::Vector up, down;
-		auto residualDifference = [ & ]( double da, double db, double dc )
+		auto residualDifference = [ & ]( double ua, double ub )
 		{
-			labels( axis + da, boundary + db, scale + dc );
+			auto central = [ & ]( double s )
+			{
+				labels( axis + s*ua, boundary + s*ub, scale );
+				changes( at );
+				solver.evaluateResidual( at, up );
+				labels( axis - s*ua, boundary - s*ub, scale );
+				changes( at );
+				solver.evaluateResidual( at, down );
+				labels( axis, boundary, scale );
+				mfem::Vector difference( up );
+				difference -= down;
+				difference /= 2.0*s;
+				return difference;
+			};
+			return central( h );
+		};
+		mfem::Vector const dAxis = residualDifference( 1.0, 0.0 );
+		mfem::Vector const dBoundary = residualDifference( 0.0, 1.0 );
+		mfem::Vector dScale;
+		{
+			labels( axis, boundary, scale + scaleStep );
 			changes( at );
 			solver.evaluateResidual( at, up );
-			labels( axis - da, boundary - db, scale - dc );
+			labels( axis, boundary, scale - scaleStep );
 			changes( at );
 			solver.evaluateResidual( at, down );
 			labels( axis, boundary, scale );
-			mfem::Vector difference( up );
-			difference -= down;
-			difference /= 2.0*( da + db + dc );
-			return difference;
-		};
-		mfem::Vector const dAxis = residualDifference( h, 0.0, 0.0 );
-		mfem::Vector const dBoundary = residualDifference( 0.0, h, 0.0 );
-		mfem::Vector const dScale = residualDifference( 0.0, 0.0, relativeStep );
-		auto currentDifference = [ & ]( double da, double db )
+			dScale = up;
+			dScale -= down;
+			dScale /= 2.0*scaleStep;
+		}
+		auto currentDifference = [ & ]( double ua, double ub )
 		{
-			labels( axis + da, boundary + db, scale );
+			labels( axis + h*ua, boundary + h*ub, scale );
 			changes( at );
 			double const plus = solver.assemblePlasmaCurrent( at );
-			labels( axis - da, boundary - db, scale );
+			labels( axis - h*ua, boundary - h*ub, scale );
 			changes( at );
 			double const minus = solver.assemblePlasmaCurrent( at );
 			labels( axis, boundary, scale );
-			return ( plus - minus )/( 2.0*( da + db ) );
+			return ( plus - minus )/( 2.0*h );
 		};
-		double const currentAxis = currentDifference( h, 0.0 );
-		double const currentBoundary = currentDifference( 0.0, h );
-		mfem::Vector d;
-		directionOf( 0, size, potentialOffset, potentialEnd, d );
-		double currentAlong = 0.0;
+		double const currentAxis = currentDifference( 1.0, 0.0 );
+		double const currentBoundary = currentDifference( 0.0, 1.0 );
+		/*
+		 * THE CURRENT ROW ALONG THREE DIRECTIONS IN THE POTENTIAL: one over
+		 * every dof, and one per label over the dofs of the elements that
+		 * label cuts, where its edge part lives. Each is differenced along the
+		 * step as stored, at @a directionStep of T.
+		 */
+		std::array< std::vector< int >, 3 > supports;
 		{
-			mfem::Vector shifted( at );
-			shifted.Add( h, d );
-			changes( shifted );
-			double const plus = solver.assemblePlasmaCurrent( shifted );
-			shifted = at;
-			shifted.Add( -h, d );
-			changes( shifted );
-			double const minus = solver.assemblePlasmaCurrent( shifted );
-			currentAlong = ( plus - minus )/( 2.0*h );
+			mfem::Array< int > dofs;
+			for ( int i = potentialOffset; i < potentialEnd; ++i )
+				supports[ 0 ].push_back( i );
+			for ( int e = 0; e < potential.GetNE(); ++e )
+			{
+				Certificate const &c = centre[ static_cast< std::size_t >( e ) ];
+				if ( c.cls != static_cast< int >( meq::CutClass::Cut ) )
+					continue;
+				potential.GetElementVDofs( e, dofs );
+				for ( int i = 0; i < dofs.Size(); ++i )
+					supports[ 1 + static_cast< std::size_t >( c.label ) ].push_back( potentialOffset + dofs[ i ] );
+			}
+		}
+		std::array< mfem::Vector, 3 > d;
+		std::array< double, 3 > currentAlong{ 0.0, 0.0, 0.0 };
+		for ( std::size_t which = 0; which < 3; ++which )
+		{
+			mfem::Vector unit( size );
+			unit = 0.0;
+			for ( int i : supports[ which ] )
+				unit( i ) = which == 0 ? std::cos( 2.3*i ) + 0.5*std::sin( 0.7*i ) : 1.0;
+			unit /= unit.Norml2();
+			double const hd = directionStep*eq.innerLabel();
+			auto central = [ & ]( double s, mfem::Vector &taken )
+			{
+				mfem::Vector plusState( at ), minusState( at );
+				plusState.Add( s, unit );
+				minusState.Add( -s, unit );
+				changes( plusState );
+				changes( minusState );
+				taken = plusState;
+				taken -= minusState;
+				taken /= 2.0*s;
+				return ( solver.assemblePlasmaCurrent( plusState ) - solver.assemblePlasmaCurrent( minusState ) )
+				       /( 2.0*s );
+			};
+			currentAlong[ which ] = central( hd, d[ which ] );
 		}
 
-		double rowScale = 0.0;
+		std::array< double, 3 > rowScale{ 0.0, 0.0, 0.0 };
 		struct Pieces
 		{
-			double axisColumn, boundaryColumn, currentRow, axisCorner, boundaryCorner;
+			double axisColumn, boundaryColumn;
+			std::array< double, 3 > rows;
+			double againstAxis, againstBoundary;
 		};
 		auto assembled = [ & ]( double outerWeight, double innerWeight, bool all ) -> Pieces
 		{
@@ -894,13 +974,18 @@ namespace
 			}
 			mfem::Vector row;
 			solver.assembleCurrentRow( at, row );
-			if ( all )
-				rowScale = row.Norml2();
-			out.currentRow = std::abs( ( row*d ) - currentAlong )/rowScale;
-			double againstAxis = 0.0, againstBoundary = 0.0;
-			solver.assembleCurrentNormalisationCorner( at, againstAxis, againstBoundary );
-			out.axisCorner = std::abs( againstAxis - currentAxis )/std::abs( againstAxis );
-			out.boundaryCorner = std::abs( againstBoundary - currentBoundary )/std::abs( againstBoundary );
+			for ( std::size_t which = 0; which < 3; ++which )
+			{
+				if ( all )
+				{
+					double norm = 0.0;
+					for ( int i : supports[ which ] )
+						norm += row( i )*row( i );
+					rowScale[ which ] = std::sqrt( norm );
+				}
+				out.rows[ which ] = std::abs( ( row*d[ which ] ) - currentAlong[ which ] )/rowScale[ which ];
+			}
+			solver.assembleCurrentNormalisationCorner( at, out.againstAxis, out.againstBoundary );
 			return out;
 		};
 		Pieces const on = assembled( 1.0, 1.0, true );
@@ -931,37 +1016,56 @@ namespace
 			plain.assembleCurrentColumn( at, without );
 			check.currentFacePart = part( followed, without );
 		}
+		Pieces const outerOff = assembled( 0.0, 1.0, false );
+		Pieces const innerOff = assembled( 1.0, 0.0, false );
 		check.axisColumn = on.axisColumn;
 		check.boundaryColumn = on.boundaryColumn;
-		check.currentRow = on.currentRow;
-		check.axisCorner = on.axisCorner;
-		check.boundaryCorner = on.boundaryCorner;
-		for ( int label : { 0, 1 } )
+		check.rows = on.rows;
+		for ( Pieces const *off : { &outerOff, &innerOff } )
 		{
-			Pieces const off = assembled( label == 0 ? 0.0 : 1.0, label == 1 ? 0.0 : 1.0, false );
-			std::size_t const l = static_cast< std::size_t >( label );
-			check.axisColumnOff[ l ] = off.axisColumn;
-			check.boundaryColumnOff[ l ] = off.boundaryColumn;
-			check.currentRowOff[ l ] = off.currentRow;
-			check.axisCornerOff[ l ] = off.axisCorner;
-			check.boundaryCornerOff[ l ] = off.boundaryCorner;
+			std::size_t const l = off == &outerOff ? 0 : 1;
+			check.axisColumnOff[ l ] = off->axisColumn;
+			check.boundaryColumnOff[ l ] = off->boundaryColumn;
+			check.rowsOff[ l ] = off->rows;
 		}
+		/*
+		 * EACH CORNER RELATIVE TO ITS INTERIOR PART, the corner with its own
+		 * label's edge part off: the corner itself is a near-cancellation of
+		 * that part and the edge's (M-548).
+		 */
+		check.axisScale = std::abs( innerOff.againstAxis );
+		check.boundaryScale = std::abs( outerOff.againstBoundary );
+		check.againstAxis = on.againstAxis;
+		check.againstBoundary = on.againstBoundary;
+		check.axisCorner = std::abs( on.againstAxis - currentAxis )/check.axisScale;
+		check.boundaryCorner = std::abs( on.againstBoundary - currentBoundary )/check.boundaryScale;
+		check.axisCornerOff = { std::abs( outerOff.againstAxis - currentAxis )/check.axisScale,
+		                        std::abs( innerOff.againstAxis - currentAxis )/check.axisScale };
+		check.boundaryCornerOff = { std::abs( outerOff.againstBoundary - currentBoundary )/check.boundaryScale,
+		                            std::abs( innerOff.againstBoundary - currentBoundary )/check.boundaryScale };
 		if ( theta > 0.0 )
-			std::printf( "  theta %.1f%s: %d of %d face points following, %d reading changes; the columns' face "
-			             "parts psi_inner %.3e, psi_bnd %.3e, current %.3e\n",
-			             theta, conductors ? ", the conductor split" : "", check.following, check.facePoints,
-			             check.readingChanges, check.axisFacePart, check.boundaryFacePart, check.currentFacePart );
+			std::printf( "  theta %.1f%s: %d of %d face points following, %d change their admission and %d their "
+			             "branch within the steps; the columns' face parts psi_inner %.3e, psi_bnd %.3e, current "
+			             "%.3e\n", theta, conductors ? ", the conductor split" : "", check.following,
+			             check.facePoints, check.readingChanges[ 0 ], check.readingChanges[ 1 ], check.axisFacePart,
+			             check.boundaryFacePart, check.currentFacePart );
 		std::printf( "  sigma %+.0f, k = %d, n = %d: %d elements cut at psi_bnd, %d at psi_inner, %d changes\n"
 		             "    psi_inner column %.3e (outer off %.3e, inner off %.3e)\n"
 		             "    psi_bnd column   %.3e (outer off %.3e, inner off %.3e)\n"
-		             "    current column %.3e; current row %.3e (outer off %.3e, inner off %.3e)\n"
-		             "    corner psi_inner %.3e (outer off %.3e, inner off %.3e); psi_bnd %.3e (outer off %.3e, "
-		             "inner off %.3e)\n",
+		             "    current column %.3e\n"
+		             "    current row over every dof %.3e (outer off %.3e, inner off %.3e)\n"
+		             "    current row over psi_bnd's cut elements %.3e (outer off %.3e, inner off %.3e)\n"
+		             "    current row over psi_inner's cut elements %.3e (outer off %.3e, inner off %.3e)\n"
+		             "    corner psi_inner %.6e, %.3e of its interior part %.6e (outer off %.3e, inner off %.3e)\n"
+		             "    corner psi_bnd %.6e, %.3e of its interior part %.6e (outer off %.3e, inner off %.3e)\n",
 		             sigma, k, n, check.cut[ 0 ], check.cut[ 1 ], check.classificationChanges, check.axisColumn,
 		             check.axisColumnOff[ 0 ], check.axisColumnOff[ 1 ], check.boundaryColumn,
 		             check.boundaryColumnOff[ 0 ], check.boundaryColumnOff[ 1 ], check.currentColumn,
-		             check.currentRow, check.currentRowOff[ 0 ], check.currentRowOff[ 1 ], check.axisCorner,
-		             check.axisCornerOff[ 0 ], check.axisCornerOff[ 1 ], check.boundaryCorner,
+		             check.rows[ 0 ], check.rowsOff[ 0 ][ 0 ], check.rowsOff[ 1 ][ 0 ],
+		             check.rows[ 1 ], check.rowsOff[ 0 ][ 1 ], check.rowsOff[ 1 ][ 1 ],
+		             check.rows[ 2 ], check.rowsOff[ 0 ][ 2 ], check.rowsOff[ 1 ][ 2 ],
+		             check.againstAxis, check.axisCorner, check.axisScale, check.axisCornerOff[ 0 ],
+		             check.axisCornerOff[ 1 ], check.againstBoundary, check.boundaryCorner, check.boundaryScale,
 		             check.boundaryCornerOff[ 0 ], check.boundaryCornerOff[ 1 ] );
 		std::fflush( stdout );
 		return check;
@@ -973,65 +1077,72 @@ namespace
 /// with its c^Gamma at the inner label, psi_bnd's at the outer, the current
 /// row with both, and each corner with its own label's; and each label's edge
 /// parts off fail exactly the pieces that label moves.
+///
+/// ONE INSTRUMENT AND ONE BOUND, 1e-3, IN BOTH BUILDS (M-548), the steps
+/// above. Each label's edge parts off are held to ten times the bound on the
+/// pieces it moves, and the other label's off within it.
+///
+///   THE COLUMNS read single's rounding over the step and double's
+///   truncation: psi_inner's 3.7e-4 to 4.3e-4 in single, 1.4e-5 to 3.9e-5 in
+///   double; psi_bnd's 3.3e-4 to 4.7e-4 in single, 5.4e-5 to 4.1e-4 in
+///   double. Either label's edge part off reads 0.92 to 1.07.
+///   THE CURRENT ROW is read along a direction constant on the potential dofs
+///   of the elements each label cuts, which moves that label's edge
+///   coherently, relative to the row's norm there: along a direction over
+///   every dof the outer label's edge part is 2.3e-4 of the row at k = 1, so
+///   no bound the rounding allows could see it, and on the cut elements it
+///   is 0.52 to 1.37 (the inner's 0.39 to 0.77). The row along every dof is
+///   still held to the bound.
+///   THE CORNERS relative to their interior part, the corner with its own
+///   label's edge part off: each corner is a near-cancellation of that part
+///   and the edge's, -3.56 + 3.61 for psi_bnd's and 0.895 - 0.857 for
+///   psi_inner's at k = 1, so relative to itself the rounding is amplified
+///   up to seventy times. They read 8.5e-8 to 3.2e-6 in single.
+///
+/// THE PRECONDITION, ASSERTED: no element changes its class within a step.
+/// Within the labels' step double changes 3 to 5 elements' rule point count
+/// at k = 2, 3 (R5 refining the cut, by its tolerance, 1e-12 of the
+/// element's integral); single changes none. Both counts are printed.
 BOOST_AUTO_TEST_CASE( bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives )
 {
-	// ONE BOUND IN BOTH BUILDS: each piece read at two steps four apart,
-	// borderStep and four times it. A piece that is the derivative misses by
-	// the difference's error, which moves with the step (sixteen times where
-	// truncation leads, a quarter where round-off does), and by the cut
-	// rule's own error's derivative, which does not -- R5's tolerance, 1e-12
-	// in double, read at 1e-11 to 2e-10 on the current row and the corners --
-	// and a missing part does not move either but is O( 1 ). So each piece's
-	// miss at the smaller step is held to twice its change between the steps
-	// plus the 5e-7 MEQ needs, and each label's edge parts off to ten times
-	// above that.
+	double const bound = 1.0e-3;
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
-			BorderCheck const c = checkBorders( k, 16, sigma, borderStep );
-			BorderCheck const wide = checkBorders( k, 16, sigma, 4.0*borderStep );
-			BOOST_TEST_REQUIRE( ( c.classificationChanges == 0 && wide.classificationChanges == 0 ),
-			                    "an element changes its cut within the step" );
-			BOOST_TEST( ( c.cut[ 0 ] > 10 && c.cut[ 1 ] > 10 ) );
+			BorderCheck const c = checkBorders( k, 16, sigma );
 			std::string const where = "sigma " + std::to_string( static_cast< int >( sigma ) ) + ", k = "
 			                          + std::to_string( k ) + ": ";
-			auto holds = [ & ]( char const *piece, double miss, double wider, double onOff, double otherOff,
-			                    bool otherBlind )
+			std::printf( "    %d elements change their rule within the steps, %d their class\n",
+			             c.classificationChanges, c.classChanges );
+			BOOST_TEST( c.classChanges == 0, where << c.classChanges << " elements change their class within the "
+			            "steps, so the differences read a rule switch and not a derivative" );
+			BOOST_TEST( ( c.cut[ 0 ] > 10 && c.cut[ 1 ] > 10 ) );
+			auto holds = [ & ]( char const *piece, double miss, double ownOff, double otherOff, bool otherBlind )
 			{
-				double const instrument = 2.0*std::abs( wider - miss ) + 5.0e-7;
-				std::printf( "    %s: miss %.3e, the bound %.3e; own edge off %.3e, the other label's off %.3e\n",
-				             piece, miss, instrument, onOff, otherOff );
-				BOOST_TEST( miss <= instrument, where << piece << " misses by " << miss << " against twice the "
-				            "difference's change between the steps and 5e-7, " << instrument << ": a part is missing. "
-				            "In single the step-independent part is the cut rule's own error moving with the "
-				            "interface, which R5 locates to 64 eps, 7.6e-06 (CutRuleOptions::interfaceTolerance): "
-				            "the cut rule's geometry in real_t, open in TODO, FIRST (CE-8)" );
-				BOOST_TEST( onOff > 10.0*instrument, where << piece << " cannot see its own label's edge part: off it "
-				            "misses by " << onOff << " against the difference's own error " << instrument );
+				std::printf( "    %s: miss %.3e against %.0e; own edge off %.3e (%.0f times the bound), the other "
+				             "label's off %.3e\n", piece, miss, bound, ownOff, ownOff/bound, otherOff );
+				BOOST_TEST( miss < bound, where << piece << " misses the bordered residual's derivative by " << miss
+				            << ", against " << bound );
+				BOOST_TEST( ownOff > 10.0*bound, where << piece << " cannot see its own label's edge part: off it "
+				            "misses by " << ownOff << ", within ten times the bound" );
 				if ( otherBlind )
-					BOOST_TEST( otherOff <= instrument, where << piece << " read the other label's edge part: "
-					            << otherOff );
+					BOOST_TEST( otherOff < bound, where << piece << " read the other label's edge part: " << otherOff );
 			};
-			holds( "psi_inner's column", c.axisColumn, wide.axisColumn, c.axisColumnOff[ 1 ], c.axisColumnOff[ 0 ],
-			       true );
-			holds( "psi_bnd's column", c.boundaryColumn, wide.boundaryColumn, c.boundaryColumnOff[ 0 ],
-			       c.boundaryColumnOff[ 1 ], true );
-			holds( "the current row, outer", c.currentRow, wide.currentRow, c.currentRowOff[ 0 ], 0.0, false );
-			holds( "the current row, inner", c.currentRow, wide.currentRow, c.currentRowOff[ 1 ], 0.0, false );
-			holds( "the psi_inner corner", c.axisCorner, wide.axisCorner, c.axisCornerOff[ 1 ], 0.0, false );
-			holds( "the psi_bnd corner", c.boundaryCorner, wide.boundaryCorner, c.boundaryCornerOff[ 0 ], 0.0, false );
-			double const currentInstrument = 2.0*std::abs( wide.currentColumn - c.currentColumn ) + 5.0e-7;
-			BOOST_TEST( c.currentColumn <= currentInstrument, where << "the current column misses by "
-			            << c.currentColumn << " and the difference moves by only " << currentInstrument );
+			holds( "psi_inner's column", c.axisColumn, c.axisColumnOff[ 1 ], c.axisColumnOff[ 0 ], true );
+			holds( "psi_bnd's column", c.boundaryColumn, c.boundaryColumnOff[ 0 ], c.boundaryColumnOff[ 1 ], true );
+			holds( "the current row on psi_bnd's cut elements", c.rows[ 1 ], c.rowsOff[ 0 ][ 1 ], c.rowsOff[ 1 ][ 1 ],
+			       false );
+			holds( "the current row on psi_inner's cut elements", c.rows[ 2 ], c.rowsOff[ 1 ][ 2 ],
+			       c.rowsOff[ 0 ][ 2 ], false );
+			holds( "the psi_inner corner", c.axisCorner, c.axisCornerOff[ 1 ], c.axisCornerOff[ 0 ], true );
+			holds( "the psi_bnd corner", c.boundaryCorner, c.boundaryCornerOff[ 0 ], c.boundaryCornerOff[ 1 ], true );
+			BOOST_TEST( c.rows[ 0 ] < bound, where << "the current row along every dof misses by " << c.rows[ 0 ] );
+			BOOST_TEST( c.currentColumn < bound, where << "the current column misses by " << c.currentColumn );
 		}
 }
 
 namespace
 {
-	/// The following tau's margin on the fixture: setTauFollowsReaction()'s
-	/// theta, at which the following branch carries PROVISIONAL.
-	double const followingTheta = 10.0;
-
 	/// A throat through the plasma: a mesh line of every n = 8 2^l mesh of
 	/// the box that the annulus crosses (|z - z_0| < 0.3), so that face points
 	/// lie on the plane with the plasma's labels admitting them on both sides.
@@ -1203,111 +1314,99 @@ BOOST_AUTO_TEST_CASE( theFollowingTauReadsEachFacePointAsTheCutRuleClassifiesIt 
 }
 
 /// THE FOLLOWING TAU'S ASSEMBLED JACOBIAN IS THE RESIDUAL'S DERIVATIVE ON
-/// THE CUT RULE, theAssembledJacobianIsTheDerivativeAtBothLabels' check with
-/// setTauFollowsReaction() on, and again beside the conductor split: -J^{-1}
-/// of the NPC residual's central difference against the direction, J the
-/// factorised Newton matrix -- EvalGrad()'s dtau/dpsi through c on every
-/// face the following branch holds -- at the same bound, twice the miss's
-/// change between steps four apart. THE PRECONDITION is the original's and
-/// one more: no face point changes its reading within the step, admitted or
-/// not, following or not (readingChanges()), since either is a kink;
-/// relaxed by the perturbation's phase and then the steps' scale, as there.
+/// THE CUT RULE: theAssembledJacobianIsTheDerivativeAtBothLabels' check, its
+/// step, phase and bound, with setTauFollowsReaction() on, and again beside
+/// the conductor split. J is the factorised Newton matrix, which carries
+/// EvalGrad()'s dtau/dpsi through c on every face the following branch
+/// holds; solveTangent() takes it with no refinement pass.
+///
+/// THE PRECONDITION, ASSERTED: no element changes its class and no face
+/// point its admission within the step -- either is the classification's
+/// own step, which the Jacobian does not carry. Face points changing branch,
+/// a kink of max( tau_b, follow ), are printed: the bound sees them.
 /// WHAT IT DOES NOT COVER: it cannot isolate dtau/dpsi from the rest of J;
-/// that is the mutation MEASUREMENTS.md records.
+/// MEASUREMENTS.md M-563 records the mutation that does.
 BOOST_AUTO_TEST_CASE( theFollowingTausAssembledJacobianIsTheDerivativeOnTheCutRule )
 {
+	double const step = 3.0e-2;
+	double const phase = 0.4;
+	double const bound = 1.0e-3;
 	meq::ConductorField const conductors = splitField( 4.0 );
 	for ( meq::ConductorField const *split : { static_cast< meq::ConductorField const * >( nullptr ), &conductors } )
 		for ( double sigma : { 1.0, -1.0 } )
 			for ( int k : { 1, 2, 3 } )
 			{
-				AssembledCheck checks[ 2 ];
-				double steps[ 2 ] = { 0.0, 0.0 };
-				double phase = 0.0;
-				bool met = false;
-				for ( double scale : { 1.0, 0.5, 0.25 } )
-					for ( double candidate : { 0.4, 1.1, 2.3, 3.7, 5.2 } )
-					{
-						if ( met )
-							break;
-						steps[ 0 ] = 8.0e-3*scale;
-						steps[ 1 ] = 2.0e-3*scale;
-						checks[ 0 ] = checkAssembled( 0, k, 16, sigma, true, steps[ 0 ], candidate, followingTheta, split );
-						checks[ 1 ] = checkAssembled( 0, k, 16, sigma, true, steps[ 1 ], candidate, followingTheta, split );
-						if ( checks[ 0 ].classificationChanges == 0 && checks[ 1 ].classificationChanges == 0
-						     && checks[ 0 ].readingChanges == 0 && checks[ 1 ].readingChanges == 0 )
-						{
-							phase = candidate;
-							met = true;
-						}
-					}
-				BOOST_TEST_REQUIRE( met, "sigma " << sigma << ", k = " << k << ": every phase moves an element's cut "
-				                    "or a face point's reading within the step" );
-				double const instrument = std::abs( checks[ 0 ].worst - checks[ 1 ].worst );
-				std::printf( "  sigma %+.0f, k = %d%s, phase %.1f: %d of %d face points following; misses %.3e, %.3e at "
-				             "steps %.0e, %.0e of T; the difference's own error %.3e; outer label's edge off %.3e, "
-				             "inner's off %.3e\n",
-				             sigma, k, split ? ", the conductor split" : "", phase, checks[ 1 ].following,
-				             checks[ 1 ].facePoints, checks[ 0 ].worst, checks[ 1 ].worst, steps[ 0 ], steps[ 1 ],
-				             instrument, checks[ 1 ].worstOff[ 0 ], checks[ 1 ].worstOff[ 1 ] );
+				AssembledCheck const check = checkAssembled( 0, k, 16, sigma, step, phase, followingTheta, split );
+				std::string const where = "sigma " + std::to_string( static_cast< int >( sigma ) ) + ", k = "
+				                          + std::to_string( k ) + ( split ? ", the conductor split" : "" ) + ": ";
+				std::printf( "  %s%d of %d face points following; miss %.3e against %.0e; outer label's edge off "
+				             "%.3e, inner's %.3e; %d elements change their rule within the step, %d their class; %d "
+				             "face points their admission, %d their branch\n", where.c_str(), check.following,
+				             check.facePoints, check.worst, bound, check.worstOff[ 0 ], check.worstOff[ 1 ],
+				             check.classificationChanges, check.classChanges, check.readingChanges[ 0 ],
+				             check.readingChanges[ 1 ] );
 				std::fflush( stdout );
-				BOOST_TEST( checks[ 1 ].following > 0, "no face point is on the following branch" );
-				BOOST_TEST( checks[ 1 ].worst <= 2.0*instrument, "sigma " << sigma << ", k = " << k << ": the NPC "
-				            "Jacobian with the following tau misses by " << checks[ 1 ].worst << ", and the difference "
-				            "moves by only " << instrument << " between the steps: a term is missing" );
+				BOOST_TEST( check.following > 0, where << "no face point is on the following branch" );
+				BOOST_TEST( check.classChanges == 0, where << check.classChanges << " elements change their class "
+				            "within the step" );
+				BOOST_TEST( check.readingChanges[ 0 ] == 0, where << check.readingChanges[ 0 ] << " face points "
+				            "change their admission within the step" );
+				BOOST_TEST( check.worst < bound, where << "the NPC Jacobian with the following tau misses a central "
+				            "difference of the NPC residual by " << check.worst << " of the direction, against "
+				            << bound );
 				for ( int label : { 0, 1 } )
-					BOOST_TEST( checks[ 1 ].worstOff[ static_cast< std::size_t >( label ) ] > 10.0*instrument,
-					            "sigma " << sigma << ", k = " << k << ": with " << labelName( label ) << "'s edge term "
-					            "off the miss is within ten times the difference's own error" );
+					BOOST_TEST( check.worstOff[ static_cast< std::size_t >( label ) ] > 10.0*bound, where << "with "
+					            << labelName( label ) << "'s edge term off the miss is within ten times the bound" );
 			}
 }
 
 /// THE FOLLOWING TAU'S BORDER COLUMNS ARE THE BORDERED RESIDUAL'S DERIVATIVES
-/// ON THE CUT RULE, bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives'
-/// check with setTauFollowsReaction() on, and again beside the conductor
-/// split: psi_inner's and psi_bnd's columns, whose face term reads c's
-/// dependence on each label through the cut rule's reading (the inside
-/// value, on the level set's total), the current column, and the row and
-/// corners, at its bounds. THE POWER: each column's face part -- the column
-/// less a twin's with no following tau at the same state -- is held to ten
-/// times above its bound, so a column without it fails. THE PRECONDITION adds
-/// no face point changing its reading within a label's step to the
-/// original's; the classification's own derivative is a delta on the edge,
-/// which a face point meets only there.
+/// ON THE CUT RULE: bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives'
+/// check, its steps and bound, with setTauFollowsReaction() on, and again
+/// beside the conductor split: psi_inner's and psi_bnd's columns, whose face
+/// term reads c's dependence on each label through the cut rule's reading
+/// (the inside value, on the level set's total), the current column, the
+/// current row and both corners. THE POWER: each column's face part -- the
+/// column less a twin's with no following tau at the same state -- is held
+/// to ten times above the bound, so a column without it fails. THE
+/// PRECONDITION, ASSERTED: no element changes its class and no face point
+/// its admission within a step; the classification's own derivative is a
+/// step of c at the edge, which no face point meets but on a set of states
+/// of measure zero.
 BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDerivatives )
 {
+	double const bound = 1.0e-3;
 	meq::ConductorField const conductors = splitField( 4.0 );
 	for ( meq::ConductorField const *split : { static_cast< meq::ConductorField const * >( nullptr ), &conductors } )
 		for ( double sigma : { 1.0, -1.0 } )
 			for ( int k : { 1, 2, 3 } )
 			{
-				BorderCheck const c = checkBorders( k, 16, sigma, borderStep, followingTheta, split );
-				BorderCheck const wide = checkBorders( k, 16, sigma, 4.0*borderStep, followingTheta, split );
-				BOOST_TEST_REQUIRE( ( c.classificationChanges == 0 && wide.classificationChanges == 0 ),
-				                    "an element changes its cut within the step" );
-				BOOST_TEST_REQUIRE( ( c.readingChanges == 0 && wide.readingChanges == 0 ),
-				                    "a face point changes its following tau's reading within the step" );
-				BOOST_TEST( c.following > 0, "no face point is on the following branch" );
+				BorderCheck const c = checkBorders( k, 16, sigma, followingTheta, split );
 				std::string const where = "sigma " + std::to_string( static_cast< int >( sigma ) ) + ", k = "
 				                          + std::to_string( k ) + ( split ? ", the conductor split" : "" ) + ": ";
-				auto holds = [ & ]( char const *piece, double miss, double wider, double facePart )
+				BOOST_TEST( c.classChanges == 0, where << c.classChanges << " elements change their class within "
+				            "the steps" );
+				BOOST_TEST( c.readingChanges[ 0 ] == 0, where << c.readingChanges[ 0 ] << " face points change "
+				            "their admission within the steps" );
+				BOOST_TEST( c.following > 0, where << "no face point is on the following branch" );
+				auto holds = [ & ]( char const *piece, double miss, double facePart )
 				{
-					double const instrument = 2.0*std::abs( wider - miss ) + 5.0e-7;
-					std::printf( "    %s: miss %.3e, the bound %.3e; its face part %.3e\n", piece, miss, instrument,
+					std::printf( "    %s: miss %.3e against %.0e; its face part %.3e\n", piece, miss, bound,
 					             facePart );
-					BOOST_TEST( miss <= instrument, where << piece << " misses by " << miss << " against twice the "
-					            "difference's change between the steps and 5e-7, " << instrument << ": a part is "
-					            "missing" );
+					BOOST_TEST( miss < bound, where << piece << " misses the bordered residual's derivative by "
+					            << miss << ", against " << bound );
 					if ( facePart >= 0.0 )
-						BOOST_TEST( facePart > 10.0*instrument, where << piece << "'s face part, " << facePart
-						            << ", is within ten times its bound, " << instrument << ": the check cannot see it" );
+						BOOST_TEST( facePart > 10.0*bound, where << piece << "'s face part, " << facePart
+						            << ", is within ten times the bound: the check cannot see it" );
 				};
-				holds( "psi_inner's column", c.axisColumn, wide.axisColumn, c.axisFacePart );
-				holds( "psi_bnd's column", c.boundaryColumn, wide.boundaryColumn, c.boundaryFacePart );
-				holds( "the current column", c.currentColumn, wide.currentColumn, c.currentFacePart );
-				holds( "the current row", c.currentRow, wide.currentRow, -1.0 );
-				holds( "the psi_inner corner", c.axisCorner, wide.axisCorner, -1.0 );
-				holds( "the psi_bnd corner", c.boundaryCorner, wide.boundaryCorner, -1.0 );
+				holds( "psi_inner's column", c.axisColumn, c.axisFacePart );
+				holds( "psi_bnd's column", c.boundaryColumn, c.boundaryFacePart );
+				holds( "the current column", c.currentColumn, c.currentFacePart );
+				holds( "the current row along every dof", c.rows[ 0 ], -1.0 );
+				holds( "the current row on psi_bnd's cut elements", c.rows[ 1 ], -1.0 );
+				holds( "the current row on psi_inner's cut elements", c.rows[ 2 ], -1.0 );
+				holds( "the psi_inner corner", c.axisCorner, -1.0 );
+				holds( "the psi_bnd corner", c.boundaryCorner, -1.0 );
 			}
 }
 
@@ -1334,13 +1433,48 @@ namespace
 		double axis = 0.0, boundary = 0.0;
 	};
 
+	/// The share of the perturbation the elements at the edges take:
+	/// @a edgeWeight on the potential dofs of every element whose exact field
+	/// comes within 5e-2 T of either exact label, 1 on the rest; a
+	/// state-sized vector from @a from.
+	mfem::Vector perturbationWeight( mfem::FiniteElementSpace &potential, int from, int size, TwoLabelEdge const &eq,
+	                                 double sigma, double edgeWeight )
+	{
+		mfem::Vector weight( size );
+		weight = 1.0;
+		mfem::FunctionCoefficient exact( [ &eq, sigma ]( mfem::Vector const &x )
+		{
+			return sigma*eq.psi( x( 0 ), x( 1 ) );
+		} );
+		double const margin = 5.0e-2*eq.innerLabel();
+		mfem::Array< int > dofs;
+		for ( int e = 0; e < potential.GetNE(); ++e )
+		{
+			mfem::FiniteElement const &el = *potential.GetFE( e );
+			mfem::IsoparametricTransformation tr;
+			potential.GetMesh()->GetElementTransformation( e, &tr );
+			mfem::Vector values( el.GetDof() );
+			el.Project( exact, tr, values );
+			double const low = values.Min() - margin, high = values.Max() + margin;
+			bool const near = ( low <= 0.0 && 0.0 <= high )
+			                  || ( low <= sigma*eq.innerLabel() && sigma*eq.innerLabel() <= high );
+			if ( !near )
+				continue;
+			potential.GetElementVDofs( e, dofs );
+			for ( int i = 0; i < dofs.Size(); ++i )
+				weight( from + dofs[ i ] ) = edgeWeight;
+		}
+		return weight;
+	}
+
 	/// The bordered box solve: psi_inner at the electrode, psi_bnd at the
 	/// limiter, each started at @a guess's flux at its point, as the driver
 	/// starts them; the guess either the exact solution or, cold, phi alone.
 	BorderedRun solveBox( mfem::Mesh &mesh, int k, int j, double sigma, bool cold, meq::CutPlasmaEdge settings,
 	                      mfem::Vector const *start = nullptr, int steps = 60, double epsilon = 0.0,
 	                      double startAxis = std::numeric_limits< double >::quiet_NaN(),
-	                      double startBoundary = std::numeric_limits< double >::quiet_NaN() )
+	                      double startBoundary = std::numeric_limits< double >::quiet_NaN(),
+	                      double edgeWeight = 1.0 )
 	{
 		TwoLabelEdge const eq = fixtureOf( j );
 		BoxEdgeSource source( eq, sigma, throat );
@@ -1370,8 +1504,10 @@ namespace
 			mfem::Vector moved( *start );
 			int const from = solver.fluxSpace().GetVSize();
 			int const to = from + solver.potentialSpace().GetVSize();
+			mfem::Vector const weight = perturbationWeight( solver.potentialSpace(), from, moved.Size(), eq, sigma,
+			                                                edgeWeight );
 			for ( int i = from; i < to; ++i )
-				moved( i ) += epsilon*eq.innerLabel()*std::cos( 0.37*i + 0.2 );
+				moved( i ) += epsilon*eq.innerLabel()*std::cos( 0.37*i + 0.2 )*weight( i );
 			solver.setInitialState( moved, {} );
 		}
 		else
@@ -1415,13 +1551,30 @@ namespace
 /// (its J^Gamma and its border's c^Gamma) off, e_1/e_0 is: linear. The two
 /// label rows are point rows, linear in the state, and read round-off after
 /// any step; they are printed.
+///
+/// ONE SWEEP IN BOTH BUILDS, EVERY PAIR READ, NO FLOOR (M-548). Single's
+/// field residual has a floor of 1.2e-7, its evaluation round-off, so a pair
+/// is read only where e_1 is well above it, from about 6e-3 of T up. There
+/// the field moved at full weight changes elements' class within the step
+/// (1 to 3 at k = 2, 3 from 3e-3 up, in both builds) and the order wanders,
+/// 1.16 to 2.30 at sigma = -1, k = 2, the same to two figures in both
+/// builds, as it does in double's own window above 3e-4 (M-473). So the
+/// field is moved at a tenth of the weight on the elements whose exact field
+/// comes within 5e-2 T of either label (perturbationWeight()): the edges move
+/// a tenth as far, no element changes class within 1e-2 (up to three do at
+/// 3e-2, without moving the order), and e_1 at 6e-3 is still 5.9e-7, five
+/// times single's floor. At 3e-2, 1e-2, 6e-3 the orders read 1.93 to 2.04 in
+/// single. The edge parts' control still sees them: with psi_bnd's off
+/// e_1/e_0 is 0.012 to 0.019 and linear throughout; with psi_inner's off the
+/// linear term, 0.0028 to 0.0050, overtakes the quadratic one only within
+/// the window (orders 1.20 to 1.34, then 1.04 to 1.09). So the control is
+/// held to stray from 2 by more than twice the bound, and its last pair to
+/// lie within the bound of 1.
 BOOST_AUTO_TEST_CASE( newtonIsQuadraticPerComponentWithBothLabelsEdges )
 {
-	// From 3e-4 of T down: above it the pair orders wander, 3.32 and 2.22 at
-	// 3e-3 to 1e-3 (the mirror's span, k = 2 and 3) and 1.78 at 1e-3 to 3e-4
-	// (sigma = +1, k = 3), e_1/e_0^2 moving by up to 30% before settling to
-	// three figures (M-473); not diagnosed.
-	std::vector< double > const sizes = { 3e-4, 1e-4, 3e-5, 1e-5, 3e-6, 1e-6 };
+	std::vector< double > const sizes = { 3e-2, 1e-2, 6e-3 };
+	double const edgeWeight = 0.1;
+	double const bound = 0.2;
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
@@ -1439,44 +1592,54 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticPerComponentWithBothLabelsEdges )
 					settings.innerLabelEdgeWeight = 0.0;
 				std::vector< std::pair< double, double > > pairs;
 				double rows = 0.0;
-				double floor = 0.0;
 				for ( double epsilon : sizes )
 				{
 					BorderedRun const run = solveBox( mesh, k, 0, sigma, false, settings, &root.state, 1, epsilon,
-					                                  root.axis, root.boundary );
+					                                  root.axis, root.boundary, edgeWeight );
 					if ( run.steps.size() < 2 )
 						continue;
-					double const e0 = std::abs( run.steps[ 0 ].fieldNorm );
-					double const e1 = std::abs( run.steps[ 1 ].fieldNorm );
+					pairs.emplace_back( std::abs( run.steps[ 0 ].fieldNorm ), std::abs( run.steps[ 1 ].fieldNorm ) );
 					rows = std::max( { rows, std::abs( run.steps[ 1 ].axis ), std::abs( run.steps[ 1 ].boundary ) } );
-					if ( floor == 0.0 )
-						floor = 1.0e4*std::numeric_limits< mfem::real_t >::epsilon()*e0/epsilon;
-					if ( e1 > floor )
-						pairs.emplace_back( e0, e1 );
 				}
 				char const *name = control < 0 ? "both edges" : control == 0 ? "outer off " : "inner off ";
-				std::printf( "    sigma %+.0f, k = %d, %s: e_1/e_0", sigma, k, name );
+				std::printf( "    sigma %+.0f, k = %d, %s: e_1", sigma, k, name );
+				for ( auto const &p : pairs )
+					std::printf( " %.3e", p.second );
+				std::printf( "; e_1/e_0" );
 				for ( auto const &p : pairs )
 					std::printf( " %.3e", p.second/p.first );
 				std::printf( "; e_1/e_0^2" );
 				for ( auto const &p : pairs )
 					std::printf( " %.3e", p.second/( p.first*p.first ) );
-				double worst = 0.0;
+				double fromQuadratic = 0.0, lastFromLinear = 0.0;
 				std::printf( "; orders" );
 				for ( std::size_t i = 1; i < pairs.size(); ++i )
 				{
 					double const order = std::log( pairs[ i - 1 ].second/pairs[ i ].second )
 					                     /std::log( pairs[ i - 1 ].first/pairs[ i ].first );
 					std::printf( " %.2f", order );
-					if ( control < 0 || i + 3 >= pairs.size() )
-						worst = std::max( worst, std::abs( order - ( control < 0 ? 2.0 : 1.0 ) ) );
+					fromQuadratic = std::max( fromQuadratic, std::abs( order - 2.0 ) );
+					lastFromLinear = std::abs( order - 1.0 );
 				}
 				std::printf( "; label rows after the step <= %.2e\n", rows );
 				std::fflush( stdout );
-				BOOST_TEST( pairs.size() >= 3, "too few steps above the floor, 1e4 eps e_0/epsilon, to read an order. "
-				            "In single that floor is the residual's evaluation round-off (M-481; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
-				BOOST_TEST( worst < 0.2, "sigma " << sigma << ", k = " << k << ", " << name << ": Newton's order "
-				            "in the field block strays " << worst << " from " << ( control < 0 ? 2 : 1 ) );
+				BOOST_TEST( pairs.size() == sizes.size(), "sigma " << sigma << ", k = " << k << ", " << name
+				            << ": a perturbation's step did not run" );
+				if ( control < 0 )
+					BOOST_TEST( fromQuadratic < bound, "sigma " << sigma << ", k = " << k << ": with both labels' "
+					            "edge parts Newton's order in the field block strays " << fromQuadratic << " from 2. "
+					            "The edge parts are the bordered residual's derivative (the case above), so the step "
+					            "is Newton's" );
+				else
+				{
+					BOOST_TEST( fromQuadratic > 2.0*bound, "sigma " << sigma << ", k = " << k << ", " << name
+					            << ": the order strays only " << fromQuadratic << " from 2, so the sweep cannot see "
+					            "the edge parts" );
+					BOOST_TEST( lastFromLinear < bound, "sigma " << sigma << ", k = " << k << ", " << name
+					            << ": the last pair's order strays " << lastFromLinear << " from 1. Without a label's "
+					            "edge parts the bordered Jacobian is not the residual's derivative, and Newton is "
+					            "linear" );
+				}
 			}
 		}
 }

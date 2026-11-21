@@ -6980,6 +6980,31 @@ namespace
 		return compensatedResidualValue;
 	}
 
+	bool GradShafranovSolver::compensatedAssemblyAvailable()
+	{
+#ifdef MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY
+		return true;
+#else
+		return false;
+#endif
+	}
+
+	void GradShafranovSolver::setCompensatedAssembly( bool on )
+	{
+		if ( on && !compensatedAssemblyAvailable() )
+			throw std::logic_error(
+				"meq::GradShafranovSolver::setCompensatedAssembly: this MFEM has no "
+				"DarcyHybridization::SetCompensatedAssembly()" );
+		compensatedAssemblyValue = on;
+		built = false;
+		prepared = false;
+	}
+
+	bool GradShafranovSolver::compensatedAssembly() const
+	{
+		return compensatedAssemblyValue;
+	}
+
 	bool GradShafranovSolver::assemblyModeAvailable( AssemblyMode choice )
 	{
 		// Serial always, and Batched always: MFEM's own setter aborts for
@@ -10877,6 +10902,20 @@ namespace
 			mfem::DarcyHybridization::SetDefaultAssemblyMode( previous );
 		}
 		darcy->GetHybridization()->SetEssentialBC( dirichletMarker );
+#ifdef MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY
+		// AFTER EnableHybridization(), which builds C, and BEFORE Assemble(),
+		// after which MFEM aborts: it rebuilds C and builds B by its own
+		// kernels (setCompensatedAssembly(), M-552).
+		if ( compensatedAssemblyValue )
+		{
+			mfem::DarcyHybridization &hybridization = *darcy->GetHybridization();
+			std::string why;
+			if ( !hybridization.CanCompensateAssembly( &why ) )
+				throw std::logic_error( "meq::GradShafranovSolver: setCompensatedAssembly( true ), "
+				                        "and MFEM's CanCompensateAssembly() declines this problem: " + why );
+			hybridization.SetCompensatedAssembly( true );
+		}
+#endif
 
 		/*
 		 * THE PROMISE THAT KEEPS THREADED ASSEMBLY LEGAL, AND IT IS A PROMISE
@@ -17101,6 +17140,22 @@ namespace
 		npc->Mult( state, out );
 	}
 
+	namespace
+	{
+		/// Whether MFEM compensates the element loop for this problem
+		/// (CanCompensateElementLoop()): where it does, the switch needs no
+		/// batched route (M-552); where it does not, MFEM aborts.
+		bool elementLoopCompensable( mfem::DarcyHybridization const &hyb )
+		{
+#ifdef MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP
+			return hyb.CanCompensateElementLoop();
+#else
+			(void)hyb;
+			return false;
+#endif
+		}
+	}
+
 	std::unique_ptr<mfem::DarcyNPCOperator> GradShafranovSolver::newtonOperator( std::vector<int> &flags )
 	{
 		/*
@@ -17121,11 +17176,11 @@ namespace
 				return device;
 			}
 		}
-		if ( compensatedResidualValue )
+		if ( compensatedResidualValue && !elementLoopCompensable( hyb ) )
 			throw std::logic_error( "meq::GradShafranovSolver: setCompensatedResidual( true ) applies to MFEM's batched "
 				"residual, which this source takes only through MEQ's device integrand (a CUDA "
-				"Device and a POD source); here the residual is MFEM's element loop, which the "
-				"compensation does not reach (MEASUREMENTS.md M-545)" );
+				"Device and a POD source) or MFEM's compensated element loop, and MFEM's "
+				"CanCompensateElementLoop() declines this problem (MEASUREMENTS.md M-545, M-552)" );
 		return std::make_unique<mfem::DarcyNPCOperator>( hyb, blockOffsets, darcyRhs );
 	}
 
@@ -18728,11 +18783,11 @@ namespace
 			}
 
 			deviceIntegrandInUse = false;
-			if ( compensatedResidualValue )
+			if ( compensatedResidualValue && !elementLoopCompensable( hyb ) )
 				throw std::logic_error( "meq::GradShafranovSolver: setCompensatedResidual( true ) applies to MFEM's batched "
 					"residual, which this source takes only through MEQ's device integrand (a CUDA "
-					"Device and a POD source); here the residual is MFEM's element loop, which the "
-					"compensation does not reach (MEASUREMENTS.md M-545)" );
+					"Device and a POD source) or MFEM's compensated element loop, and MFEM's "
+					"CanCompensateElementLoop() declines this problem (MEASUREMENTS.md M-545, M-552)" );
 			return std::make_unique<mfem::DarcyNPCOperator>(
 				hyb, blockOffsets, darcyRhs );
 		};

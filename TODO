@@ -322,21 +322,30 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   - ARM B (M-485): the flux block's stored blocks rounded to float in double
     move psi_ax 2.8e-7, single 1.7e-4, so the evaluation round-off
     dominates and compensation alone meets 5e-7; no double-word blocks.
-  - MFEM's SetCompensatedResidual() is in both installs (meq-integration
-    90bece5eac) and [solver] CompensatedResidual reaches it, under --device
-    cuda only: on the host MEQ's residual is MFEM's element loop, which
-    aborts under the switch, so the driver refuses the key there (M-545).
-    ACCEPTANCE (1) IS NOT MET: the limited tokamak under CUDA reads 1.08e-4
-    from double's psi_ax with it, 1.20e-4 without (five runs each), and
-    single under CUDA does not repeat (4.8e-5 spread off, 6.9e-6 on). What
-    is left is MEQ's evaluation: its integrand, summed plainly before
-    MFEM's fold, F at the quadrature points, and the border rows. Next:
-    Arm C in double, MEQ's integrand and border rows rounded to float, as
-    Arm B rounded the blocks; then compensate what it names, or ask MFEM
-    for the pair-returning integrand its reply offers. Acceptance (3),
-    q_h's floor on the NPC route, needs an NPC variant of M-371's measure
-    (RecoveryPrecision's box is linear): not yet run. The default stays
+  - MFEM's SetCompensatedResidual() (batched routes and, where
+    CanCompensateElementLoop() holds, the element loop) and
+    SetCompensatedAssembly() (B and C exact, rounded once) are in both
+    installs (meq-integration 45f33bf649), as [solver] CompensatedResidual
+    and CompensatedAssembly. ACCEPTANCE (1) IS NOT MET (M-552): on the
+    float-rounded mesh single's psi_ax is 1.35e-5 from double's with the
+    assembly alone on the host, 5.3e-5 to 5.9e-5 with both, 1.05e-4 to
+    1.68e-4 with neither. Acceptance (3) is met (M-549). The defaults stay
     off until (1) is met; the decision is the user's.
+  - SINGLE IS NOISE-LIMITED ON THIS CASE, NOT BIASED BY ONE TERM (M-553 to
+    M-555). Neutral perturbations (MKL threads 1/2/4) spread psi_ax by
+    1.7e-5 with both switches on, around -5.7e-5. Forced Newton steps at
+    the floor wander 1e-6 to 2.3e-6 each, at a merit of about 5e-8, almost
+    all of it in the field block. Ruled out: the state's rounding, the
+    stored blocks, B and C, MEQ's source inputs and accumulation, the moving
+    support (frozen support, same wander), and the face shapes and face path
+    (+1.5e-6; without TauFollowsReaction the face term is the frozen
+    two-sided matrix). Unmeasured: A's element-common error, 0.25 eps
+    (MFEM's dump), expected near M-553's 2.6e-7.
+  - NEXT INSTRUMENT, NOT STARTED (parked 2026-11-21 under the rotating
+    mirror focus): bisect the field residual itself. Write single's
+    converged state, evaluate its field residual in a double build, and
+    compare it row block by row block with single's own evaluation, to find
+    which rows carry the 4e-8 evaluation error.
   - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
     once the switch lands (a pure-single pathway): SourceIntegrator's F and
     psi at the quadrature point (the Source hierarchy is double); the
@@ -345,8 +354,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     M-385's interpolant quadratures; the estimator's sums; MFEM's local
     refinement residual and reconstruction load; and the device F in double
     CE-6 is making for decision E.
-  - MEQ's side: [solver] CompensatedResidual, refused until then. MEQ's own
-    source sums compensated the same way (TwoProduct and Neumaier in
+  - MEQ's own source sums compensated the same way (TwoProduct and Neumaier in
     SourceIntegrator, scratch) moved the limited tokamak's gap from 1.71e-4
     to 1.42e-4, inside the 7e-5 its answer moves with its start (M-484), so
     they are not compensated: the amplified block is MFEM's.
@@ -361,6 +369,20 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   under single's resolution of the source. Restate the case at a step
   single resolves once route (a) is decided; FluxSurfaceConvergence's 20 eps
   sites are to be checked the same way.
+
+  ROUNDOFFFLOOR.HPP AT 5e-7 IS DEFERRED (the user, 2026-11-20) until MFEM's
+  B and C correctly rounded assembly lands (Request 1 in
+  ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md; M-547). Restated
+  now, most convergence studies would turn red in single on that one cause:
+  SolovievConvergence's single errors GROW with refinement, L2 psi / q at
+  k = 3 1.4e-6 / 8.6e-6 at n = 8 to 1.3e-5 / 7.5e-5 at n = 32 (double 5.5e-10
+  / 8.8e-10), and pass only through rateIsMeasurable() and roundOffFloor()'s
+  2048 eps. Meanwhile only the sites off M-547's path are restated: the
+  bit-identity sites (exactAgreementFloor()'s users; DeviceRows against
+  CompressedRows, whose double storage makes bit-identity unavailable in
+  single, needs CompressedRows in real_t, a production change), the
+  instrument floors (M-543's kind), and the hyper-resolved ladders (M-544's
+  kind).
 
   THE REDS (both suites at the branch head, M-477 in):
   Double's reds are CLAUDE.md's list (XPointBorder, CutBorderJacobian,
@@ -388,6 +410,21 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     of the samples; a bound counting the shapes' rounding where they are
     evaluated; theAnchoredCutReadsARoundOffRemainderAsNoLevelSet must stay
     green. Then the case is one bound in both builds with no skip.
+    ON HOLD (2026-11-20), where it stands, k = 3, single, the patch's area
+    at n = 32 / 64 (double 1.14e-6 / 4.1e-8), scratch switches in wt-r5:
+    samples on t in [0, 1] and T compensated from psi_bnd, 1.37e-6 /
+    2.36e-5 (n = 32 fixed; the guard still zeroes halves at 64); the
+    guard's noise without the affine part, 1.31e-6 / 1.08e-6, but the
+    remainder case then fails (25 errors in single, 3 in double with the
+    half ray); the guard off, the same 1.08e-6 at n = 64. Ruled out as the
+    n = 64 floor's amplifier: the stored field and Lambda (M-471), psi_bnd's
+    cancellation (M-541), the samples' placement, the cut rule's
+    precision-derived parameters (depth 9, R5 64 eps, R1's snap and chord
+    floor, set to single's in double: no change), and the reference area
+    (cut at k = 4 on its own polynomial; the anchored cut at k = 4 gives
+    the same digits in double and is itself guarded in single). Unmeasured:
+    the cut rule's own arithmetic in real_t on P's values. The switches are
+    kept as runs/single-parity/polar-hold-scratch.diff.
     PlasmaEdgeConvergence and AnisotropicMirror as in double.
   XPointBorder is green in single only because its bootstrap tail order is
   skipped there.
@@ -409,15 +446,13 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   check (the residual's rounding through the trace conditioning at the
   largest step double allows), and the polar patch case above. The three
   cold-start diverted cases are red in both builds for CE-5's reason.
-  MIRRORBOXCUTRULE IS RED IN SINGLE, four cases, and in double green:
-  theAssembledJacobianIsTheDerivativeAtBothLabels and
-  newtonIsQuadraticPerComponentWithBothLabelsEdges (the residual's round-off
-  over a 1e-5 difference, 1e4 eps floor; M-481), bothLabelsBorderColumnsAre
-  TheBorderedResidualsDerivatives (the cut geometry's 64 eps root tolerance,
-  step-independent; M-425), theThroatsSourceRatioIsTheClosedFormAndIts
-  WarningAParameter (B 6.9e-7 and a 1.5e-5 from the closed form: q_h's
-  float floor, M-479). The first three take M-543's instrument (being
-  applied); the throat ratio waits on q_h's floor.
+  MIRRORBOXCUTRULE IS RED IN SINGLE on two cases (M-548):
+  theAssembledJacobianIsTheDerivativeAtBothLabels (the residual's rounding
+  through J^-1 at the largest step double's rule allows, 1.2e-2 to 9.8e-2;
+  M-481), and theThroatsSourceRatioIsTheClosedFormAndItsWarningAParameter
+  (q_h's float floor, M-479). eachLabelsCutElementsJacobianIsTheDerivative
+  OfItsResidual still carries a per-format step and a run-measured bound;
+  single reads 1.9e-3 to 5.5e-3 at a common step of 1e-3 of T.
 
   SINGLE-ONLY SKIPS AND NOT-POSED RETURNS:
   - DriverAcceptance theProfileScaleCrossesEachAdaptiveCycle (not posed).
@@ -1126,6 +1161,15 @@ Raised 2026-11-09.
   * With PlasmaSupportSweeps = 4 the loop's first solve finds no maximum and
     the run exits 2: the frozen support decided from the stored guess does
     not hold the opening equilibrium.
+  * The forward run alone fails the same way. examples/limited-tokamak.toml
+    with PlasmaSupportSweeps = 2, from its shipped guess, exits 2 in double
+    as well as single: the support frozen from the guess leaves a degenerate
+    prescribed current. Started from double's own answer, the same run
+    reproduces that answer to every digit in 3 steps (M-554). So a frozen
+    support decided from a guess does not hold this machine's equilibrium. A
+    fix either decides the support from a state that holds it, or refuses
+    with the reason named, not as a degenerate current. CE-5 deletes the
+    sweeps altogether.
   * Not shipped as a test: the forward run alone is minutes.
 
 ================================================================================
