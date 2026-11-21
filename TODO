@@ -2549,3 +2549,21 @@ Raised 2026-11-09 (MEASUREMENTS.md M-386; DEVICE-PLAN.md section 9).
   Done when each caller carries its integrand as data, and the point route's
   counter (devicePointRoutesTaken() less the device forms') reads zero on the
   shipped examples under --device cuda.
+
+
+================================================================================
+PointLocator::locate() asked once per point faults under the debug Device
+Raised 2026-11-20.
+================================================================================
+
+  In the single (CUDA) build, WarmStartTests' band case, written to ask one
+  PointLocator for one point at a time (an mfem::Vector of two per call),
+  took SIGSEGV inside locateOnDevice() on memory the debug Device had
+  protected, once the binary's earlier cases had configured that Device; run
+  alone, with no Device, it passed. The case now asks once for the whole
+  cloud, as FieldTransfer and GradShafranovSolver's own locator do (each
+  builds a locator and asks it once), so no caller in the tree takes the
+  path. Unlocated: whether it is the second locate() on one locator or the
+  small Vector's memory, and whether under cuda the same calls read stale
+  data instead of faulting. Closes: a PointLocatorTests case asking one
+  locator twice, and once per point, under debug and cuda, green.
