@@ -3077,6 +3077,9 @@ BOOST_AUTO_TEST_CASE( theDriverReachesTheExteriorCoupling )
 
 		meq::NormalisedMHDSource source( pPrime, ggPrime, 0.1, 1.0 );
 		meq::GradShafranovSolver solver( sub, degree, 1.0 );
+		// The example's [discretisation] TauFollowsReaction, before the source
+		// as the driver sets it.
+		solver.setTauFollowsReaction( 10.0 );
 		solver.setInitialGuess( bump );
 		solver.setSource( source, 0.1 );
 		solver.setBoundaryData( zero );
@@ -3907,12 +3910,13 @@ namespace
  * Each cycle after the first starts from the previous cycle's answer
  * interpolated onto a mesh refined in a few places, which is a better start
  * than the cold one, so it may not need more steps than cycle 0 and may not
- * need the retry rung at all. Double takes 12, 8 and 8. In single, cycle 1's
- * bordered Newton stalls -- the stall limit hands it to the retry rung after
- * 8 steps under 1/64 of the Newton step -- and the retry rung's Picard stage
- * runs its 200 iterations without reaching its hand-off tolerance, so the
- * driver exits 2 and this case fails at its status REQUIRE before the step
- * counts and psi_ax below are read. Those stand for a run that does finish:
+ * need the retry rung at all. Double takes 10, 7 and 7. In single, cycle 2's
+ * bordered Newton stalls at 7.0e-2 of its first residual -- the stall limit
+ * hands it to the retry rung after 8 steps under 1/64 of the Newton step --
+ * and the retry rung's Picard stage runs its 200 iterations without reaching
+ * its hand-off tolerance, so the driver exits 2 and this case fails at its
+ * status REQUIRE before the step counts and psi_ax below are read; it does so
+ * under every warm-start hand-off tried (MEASUREMENTS.md M-562). Those stand for a run that does finish:
  * single's own gap to double on this machine, non-adaptive, is 1.3e-04 (M-221's
  * table), and 2.5e-04 is the bound on a crawl's answer. What fixes it is a
  * stop that sees a floor above the round-off gate, or a cycle 1 that does not
@@ -3996,10 +4000,8 @@ BOOST_AUTO_TEST_CASE( theProfileScaleCrossesEachAdaptiveCycle )
 	 * converges on the Newton rung, so a step count is the hand-off's and not
 	 * a fallback's. The table marks a fallback after the count. In SINGLE it
 	 * does not hold, and that is a defect of its own and not this hand-off's:
-	 * cycle 1's bordered Newton stalls at about 1.8e-06, fifteen eps and above
-	 * the round-off stop's ten-eps gate, with the scale reset or carried, and
-	 * the retry rung crawls 238 to 379 steps to a psi_ax 1e-03 from double's
-	 * (MEASUREMENTS.md M-312, TODO), which aWarmAdaptiveCycleConvergesOnTheNewtonRung
+	 * cycle 2's bordered Newton stalls and the retry rung fails (MEASUREMENTS.md
+	 * M-312, M-562, TODO), which aWarmAdaptiveCycleConvergesOnTheNewtonRung
 	 * asserts. So single says so and poses nothing here.
 	 */
 	bool const firstRung = [ & ]
@@ -6153,4 +6155,61 @@ BOOST_AUTO_TEST_CASE( everyAdaptiveFrameSaysWhatEachElementIsMadeOf )
 	for ( char const *suffix : { ".nc", ".mesh", "_psi.gf", "_grad_psi.gf",
 	                             "_psistar.gf", "_psi_total.gf" } )
 		std::remove( ( stem + suffix ).c_str() );
+}
+
+/*
+ * AN ANSWER PAST THE ELEMENT FOLD IS REFUSED, AND THE SAME RUNG ON THE
+ * FOLLOWING TAU IS NOT. GF1's L1 k = 3 at the box default tau0 = 3 (on the
+ * fixed rule, which the following tau needs too) converges to a spurious
+ * equilibrium 6.1e-4 from the resolved answer, with an element past the fold
+ * criterion (MEASUREMENTS.md M-560); the driver must exit 2 and write
+ * nothing. TauFollowsReaction = 10 on the same rung reaches the resolved
+ * answer, and the driver must accept it. Through the wrapper, since the case
+ * carries [mesh.generate].
+ */
+BOOST_AUTO_TEST_CASE( theDriverRefusesAnAnswerPastTheElementFold )
+{
+	std::string const directory = "tools/geq-benchmark/cases/gf1/";
+	std::ifstream in( sourcePath( directory + "meq.toml" ) );
+	std::string const shipped( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
+	BOOST_TEST_REQUIRE( !shipped.empty() );
+	std::string base = shipped;
+	for ( char const *table : { "omega.dat", "T_electron.dat", "T_deuterium.dat", "T_carbon.dat",
+	                            "n_electron.dat", "n_carbon.dat" } )
+	{
+		std::string const from = std::string( "\"" ) + table + "\"";
+		BOOST_TEST_REQUIRE( base.find( from ) != std::string::npos, table );
+		base = replaceAll( base, from, "\"" + sourcePath( directory + table ) + "\"" );
+	}
+	std::string const levels = replaceAll( base, "File = \"mirror-gf1.msh\"",
+	                                       "File = \"driver-acceptance-fold.msh\"\nRefinementLevels = 1" );
+	std::string const degree = replaceAll( levels, "PolynomialDegree = 2", "PolynomialDegree = 3" );
+	BOOST_TEST_REQUIRE( degree != levels );
+
+	auto runWith = [ & ]( std::string const &name, std::string const &stabilisation )
+	{
+		std::string text = replaceAll( degree, "Tau = 30.0", stabilisation );
+		BOOST_TEST_REQUIRE( text != degree, "the [discretisation] Tau substitution matched nothing" );
+		text = replaceAll( text, "Prefix = \"mirror-gf1\"", "Prefix = \"" + name + "\"" );
+		{
+			std::ofstream file( name + ".toml" );
+			file << text;
+		}
+		std::string const command = std::string( wrapper() ) + " " + name + ".toml > " + name + ".log 2>&1";
+		int const status = std::system( command.c_str() );
+		return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
+	};
+
+	int const folded = runWith( "driver-acceptance-fold", "Tau = 3.0\nCutRule = false" );
+	BOOST_TEST( folded == 2, "GF1 L1 k = 3 at the box default exited " << folded << ": its answer has an "
+	            "element past the fold criterion and is a spurious equilibrium (M-560), which the driver "
+	            "must refuse with exit 2" );
+	BOOST_TEST( !std::filesystem::exists( "driver-acceptance-fold.nc" ), "the refused answer was written" );
+
+	int const following = runWith( "driver-acceptance-follow", "Tau = 3.0\nCutRule = false\nTauFollowsReaction = 10.0" );
+	BOOST_TEST( following == 0, "the same rung on TauFollowsReaction = 10 exited " << following
+	            << ": the refusal is broader than the fold" );
+	for ( char const *stem : { "driver-acceptance-fold", "driver-acceptance-follow" } )
+		for ( char const *suffix : { ".toml", ".nc", ".log" } )
+			std::remove( ( std::string( stem ) + suffix ).c_str() );
 }

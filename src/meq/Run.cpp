@@ -1089,6 +1089,20 @@ struct meq::Run::Impl
 	std::unique_ptr<mfem::FiniteElementCollection> previousCollection;
 	std::unique_ptr<mfem::FiniteElementSpace> previousSpace;
 	std::unique_ptr<mfem::GridFunction> previousPotential;
+	/// The previous cycle's q_h on its own mesh, and its transfer path's
+	/// search length, for the warm start's band (FieldTransfer::
+	/// setBandContinuation()); curved runs only.
+	std::unique_ptr<mfem::FiniteElementCollection> previousFluxCollection;
+	std::unique_ptr<mfem::FiniteElementSpace> previousFluxSpace;
+	std::unique_ptr<mfem::GridFunction> previousFlux;
+	double previousSearchLength = 0.0;
+	int previousGammaH = 0;
+	/// The previous mesh's transfer paths, built as the cycle built its own,
+	/// for the band; after previousMesh, so it dies first.
+	std::unique_ptr<mfem::VertexConePath> previousPath;
+	/// The current cycle's transfer-path search length, the extension's own
+	/// transfer distance.
+	double pathSearchLength = 0.0;
 	std::unique_ptr<mfem::GridFunction> carried;
 	std::unique_ptr<mfem::GridFunction> sweepState;
 	int supportSweeps = 0;
@@ -3897,12 +3911,31 @@ int meq::Run::Impl::setUp()
 			meq::FieldTransfer transfer( *previousMesh );
 			carried = std::make_unique<mfem::GridFunction>(
 				fresh->potential().FESpace() );
+			if ( previousFlux )
+			{
+				// THE PATHS THE PREVIOUS CYCLE'S BOUNDARY DATA WAS TRANSFERRED
+				// ALONG: the same family, level set and search on the same mesh,
+				// so the band's value at a node is that extension's at it.
+				previousPath = std::make_unique<mfem::VertexConePath>(
+					*previousMesh, previousGammaH, levelSet.value,
+					previousSearchLength, 16, 3, 32, 1e-13, 100, false, true );
+				previousPath->SetLevelSetGradient( levelSet.gradient );
+				transfer.setBandContinuation( previousFlux.get(), previousPath.get(), previousGammaH );
+			}
 			int const missed = transfer.transfer( *previousPotential, zero, *carried );
 			fresh->setInitialGuess( *carried );
 
 			std::printf( "MEQ: warm start from the previous cycle: %d of %d nodes "
 			             "interpolated, %d fell outside it\n",
 			             transfer.queried() - missed, transfer.queried(), missed );
+			std::vector<double> ratios = transfer.bandRatios();
+			if ( !ratios.empty() )
+			{
+				std::sort( ratios.begin(), ratios.end() );
+				std::printf( "     %zu in the band its Gamma_h left to Gamma, continued with its "
+				             "flux: delta/h median %.3g, largest %.3g\n",
+				             ratios.size(), ratios[ ratios.size()/2 ], ratios.back() );
+			}
 		}
 		else if ( config->getInitialGuess().type == meq::InitialGuessType::Ramp
 		          || config->getInitialGuess().type == meq::InitialGuessType::Bump
@@ -4269,9 +4302,10 @@ int meq::Run::Impl::solve()
 			// graded mesh the coarse part needs the long search and the fine part
 			// is not harmed by being given one; ExtensionConvergence.cpp uses six
 			// h on a uniform mesh, where the two are the same number.
+			pathSearchLength = 12.0*domain->largestElement();
 			path = std::make_unique<mfem::VertexConePath>(
 				domain->computational(), domain->gammaHAttribute(), levelSet.value,
-				12.0*domain->largestElement(), 16, 3, 32, 1e-13, 100, false, true );
+				pathSearchLength, 16, 3, 32, 1e-13, 100, false, true );
 			path->SetLevelSetGradient( levelSet.gradient );
 			widened = path->NumWidened();
 			gammaHMarker = &domain->gammaHMarker();
@@ -6007,6 +6041,9 @@ int meq::Run::Impl::solve()
 		 * and the collection, so replacing either first would leave it pointing
 		 * at freed memory even though nothing reads it in between.
 		 */
+		previousPath.reset();
+		previousFlux.reset();
+		previousFluxSpace.reset();
 		previousPotential.reset();
 		previousSpace.reset();
 		previousMesh.reset();
@@ -6017,6 +6054,22 @@ int meq::Run::Impl::solve()
 			previousMesh.get(), previousCollection.get() );
 		previousPotential = std::make_unique<mfem::GridFunction>( previousSpace.get() );
 		*previousPotential = solver->potential();
+		// q_h too, on the curved path, where the refined mesh has nodes in the
+		// band this one leaves to Gamma: the warm start continues psi across
+		// it with the flux, as the extension carries the datum.
+		if ( domain )
+		{
+			mfem::GridFunction const &flux = solver->flux();
+			previousFluxCollection.reset( mfem::FiniteElementCollection::New(
+				flux.FESpace()->FEColl()->Name() ) );
+			previousFluxSpace = std::make_unique<mfem::FiniteElementSpace>(
+				previousMesh.get(), previousFluxCollection.get(), flux.FESpace()->GetVDim(),
+				flux.FESpace()->GetOrdering() );
+			previousFlux = std::make_unique<mfem::GridFunction>( previousFluxSpace.get() );
+			*previousFlux = flux;
+			previousSearchLength = pathSearchLength;
+			previousGammaH = domain->gammaHAttribute();
+		}
 
 		// EVERYTHING BUILT ON THIS MESH DIES FIRST. See the declarations above.
 		solver.reset();
@@ -7066,6 +7119,78 @@ int meq::Run::Impl::solve()
 		// The deferred one, now that the cause has had its chance.
 		if ( axisRefused )
 			return ConfigurationError;
+
+		/*
+		 * AN ANSWER PAST THE ELEMENT FOLD IS NOT REPORTED. Where an element's
+		 * reaction ( 1/R ) dF/dpsi reaches ( k + 1 ) int_dK tau ds/|K|, its
+		 * local problem is singular, and the discrete equilibrium Newton
+		 * converged to may be a spurious one: GF1's L1 k = 3 at the box
+		 * default lands 6.1e-4 from the resolved answer that way, with no
+		 * other sign (MEASUREMENTS.md M-560). setTauFollowsReaction() keeps
+		 * every element below the criterion, so a run on it is not checked.
+		 */
+		if ( solver->isNonlinear() && !( config->getDiscretisation().tauFollowsReaction > 0.0 ) )
+		{
+			meq::GradShafranovSolver::ElementFold const fold = solver->elementFold();
+			// A DIAGNOSTIC: the local blocks of the elements past the criterion,
+			// MEQ_ELEMENT_SPECTRA set (GradShafranovSolver::elementLocalSpectra()).
+			if ( char const *const wanted = std::getenv( "MEQ_ELEMENT_SPECTRA" );
+			     wanted != nullptr && *wanted != '\0' )
+			{
+				int const ne = fold.elements;
+				meq::GradShafranovSolver::ElementFold const all = solver->elementFold( ne );
+				std::vector<int> flagged;
+				for ( auto const &e : all.worstElements )
+					if ( e.ratio >= 1.0 || flagged.empty() )
+						flagged.push_back( e.element );
+				std::vector<meq::GradShafranovSolver::LocalSpectrum> const spectra =
+					solver->elementLocalSpectra( flagged );
+				int schurIndefinite = 0, potentialIndefinite = 0;
+				double leastSchur = std::numeric_limits<double>::infinity();
+				for ( auto const &s : spectra )
+				{
+					schurIndefinite += s.schurNegative > 0 ? 1 : 0;
+					potentialIndefinite += s.potentialNegative > 0 ? 1 : 0;
+					leastSchur = std::min( leastSchur, s.schurLeast/s.schurLargest );
+				}
+				std::fflush( stdout );
+				std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: %zu elements checked, %d past c/lambda; "
+				              "S = Mp + B Mu^-1 B^T indefinite on %d, least lambda_min/|lambda|_max %.6e; "
+				              "sym( Mp ) indefinite on %d\n",
+				              spectra.size(), fold.past, schurIndefinite, leastSchur, potentialIndefinite );
+				std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA:  elem        R         z    c/lambda   S min/max  S neg   Mp min/max Mp neg  <1,G 1>/|K|\n" );
+				for ( std::size_t i = 0; i < spectra.size(); ++i )
+				{
+					auto const &s = spectra[ i ];
+					std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: %5d %9.4f %9.4f %10.4g %11.4e %5d %12.4e %5d %12.4e\n",
+					              s.element, s.radius, s.z, all.worstElements[ i ].ratio,
+					              s.schurLeast/s.schurLargest, s.schurNegative,
+					              s.potentialLeast/s.potentialLargest, s.potentialNegative,
+					              s.reactionOnConstant );
+				}
+			}
+			if ( fold.past > 0 )
+			{
+				std::fflush( stdout );
+				std::fprintf( stderr,
+					"MEQ: the answer is refused: %d of %d elements are past the element fold\n"
+					"     criterion, ( 1/R ) dF/dpsi >= ( k + 1 ) int_dK tau ds/|K|, the worst at\n",
+					fold.past, fold.elements );
+				for ( auto const &e : fold.worstElements )
+					if ( e.ratio >= 1.0 )
+						std::fprintf( stderr, "       ( R, z ) = ( %.4f, %.4f ), %.3g times the criterion\n",
+						              e.radius, e.z, e.ratio );
+				std::fprintf( stderr,
+					"     Such an element's local problem is singular, and the equilibrium\n"
+					"     converged to may be a SPURIOUS one: on GF1 the box default lands\n"
+					"     6.1e-4 from the resolved answer this way (MEASUREMENTS.md M-560).\n"
+					"     [discretisation] TauFollowsReaction = theta, with theta above about 8\n"
+					"     (M-348, M-349), raises tau where the reaction needs it and solves\n"
+					"     it; beside a box support it needs CutRule = false. A finer mesh or a\n"
+					"     larger Tau also lowers the ratio. Nothing has been written.\n" );
+				return SolveFailed;
+			}
+		}
 
 		if ( adapt.enabled )
 		{

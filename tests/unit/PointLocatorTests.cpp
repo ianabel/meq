@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace
@@ -195,6 +196,31 @@ BOOST_AUTO_TEST_CASE( theCurvedSnapLandsInThePhysicallyNearestElement )
 	expectLandedOnTheNearestPoint( mesh, locator );
 }
 
+// THE SNAP'S REACH IS THE CALLER'S: the point 0.05 m outside, in a mesh whose
+// one bin is 10.6 m wide, snaps at the default reach of a bin and is a miss at
+// a thousandth of one -- on the affine route, the curved route, and (under a
+// Device, in the parity case below) the kernel.
+BOOST_AUTO_TEST_CASE( aPointBeyondTheSnapReachIsAMiss )
+{
+	for ( bool const curved : { false, true } )
+	{
+		mfem::Mesh mesh = twoTriangles();
+		if ( curved )
+			mesh.SetCurvature( 2 );
+		meq::PointLocator locator( mesh );
+		locator.setSnapReach( 1.0e-3 );
+		locator.locate( cloud( { 10.45, 10.5 - 1.0e-6 }, { 0.05, 0.05 } ) );
+		BOOST_TEST( locator.codes()[ 0 ] == 2u, ( curved ? "curved" : "affine" )
+		            << ": a point 0.05 m out snapped with a reach of 0.0106 m" );
+		BOOST_TEST( locator.codes()[ 1 ] != 2u, ( curved ? "curved" : "affine" )
+		            << ": a point 1e-6 m out of element 1 is a miss at a reach of 0.0106 m" );
+	}
+	mfem::Mesh mesh = twoTriangles();
+	meq::PointLocator locator( mesh );
+	BOOST_CHECK_THROW( locator.setSnapReach( 0.0 ), std::invalid_argument );
+	BOOST_CHECK_THROW( locator.setSnapReach( std::numeric_limits<double>::quiet_NaN() ), std::invalid_argument );
+}
+
 // THE DEVICE KERNEL ANSWERS AS THE HOST LOOP: the same codes and elements, and
 // the same reference points and distances to round-off, over interior points,
 // snapped points and misses -- and the wrong-rank point of the first case.
@@ -210,9 +236,10 @@ BOOST_AUTO_TEST_CASE( theDeviceKernelSnapsAsTheHostLoopDoes, *meq::tests::requir
 		mfem::Vector positions;
 	};
 	std::vector<Case> cases;
-	cases.reserve( 2 );   // the locators borrow the meshes
+	cases.reserve( 3 );   // the locators borrow the meshes
 	cases.push_back( { triangulation(), parityCloud() } );
 	cases.push_back( { twoTriangles(), cloud( { 10.45, 5.0, 10.52 }, { 0.05, 5.2, 0.03 } ) } );
+	cases.push_back( { twoTriangles(), cloud( { 10.45, 10.5 - 1.0e-4 }, { 0.05, 0.05 } ) } );
 
 	struct Answer
 	{
@@ -223,6 +250,9 @@ BOOST_AUTO_TEST_CASE( theDeviceKernelSnapsAsTheHostLoopDoes, *meq::tests::requir
 	auto answer = [ & ]( Case &c, bool device )
 	{
 		meq::PointLocator locator( c.mesh );
+		// The third case at a thousandth of a bin: one snap, one miss.
+		if ( &c == &cases.back() )
+			locator.setSnapReach( 1.0e-3 );
 		locator.locate( c.positions );
 		BOOST_TEST_REQUIRE( locator.usedDevice() == device,
 		                    ( device ? "the kernel did not run under the Device" : "the host loop did not run" ) );
@@ -263,6 +293,8 @@ BOOST_AUTO_TEST_CASE( theDeviceKernelSnapsAsTheHostLoopDoes, *meq::tests::requir
 		}
 		// The arms must each be exercised, or the case cannot fail.
 		BOOST_TEST( snapped > 0, "case " << i << ": no point was snapped" );
+		if ( i == 2 )
+			BOOST_TEST( ( missed == 1 && expected.code[ 0 ] == 2u ), "case 2: the point beyond the reach must be the miss" );
 		if ( i == 0 )
 			BOOST_TEST( missed == 2, "case 0: the two far points must be misses" );
 		if ( i == 1 )

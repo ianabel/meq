@@ -106,6 +106,13 @@ namespace meq
 		buildBins();
 	}
 
+	void PointLocator::setSnapReach( double fractionOfBin )
+	{
+		if ( !( fractionOfBin > 0.0 ) || !std::isfinite( fractionOfBin ) )
+			throw std::invalid_argument( "meq::PointLocator::setSnapReach: the fraction must be positive and finite" );
+		snapFraction = fractionOfBin;
+	}
+
 	PointLocator::BinGrid PointLocator::grid() const
 	{
 		BinGrid out{};
@@ -312,7 +319,8 @@ namespace meq
 				rMin, zMin, dR, dZ, binsR, binsZ,
 				positions.GetData(), points,
 				element.GetData(), code.GetData(),
-				reference.GetData(), distance.GetData() );
+				reference.GetData(), distance.GetData(),
+				static_cast<mfem::real_t>( snapFraction )*( dR > dZ ? dR : dZ ) );
 		}
 
 		if ( !deviceUsed )
@@ -609,9 +617,11 @@ namespace meq
 					 * one, however far -- and `misses` would read zero on a
 					 * target that reaches a metre outside the stored mesh. The
 					 * count is what tells a caller their restart quietly became
-					 * a cold start, so the snap is allowed a bin and no more.
+					 * a cold start, so the snap is allowed a bin and no more --
+					 * or less, where the caller says (setSnapReach()).
 					 */
-					mfem::real_t const reach = dR > dZ ? dR : dZ;
+					mfem::real_t const reach =
+						static_cast<mfem::real_t>( snapFraction )*( dR > dZ ? dR : dZ );
 					if ( moved <= reach )
 					{
 						bestElement = bestCandidate;

@@ -388,7 +388,10 @@ are read at.
        beside ``CutRule = true`` — the default beside a box support, so a
        mirror that wants it sets ``CutRule = false`` — since its face term
        has no reading of a cut element, and under ``--device``, where parts
-       of the solve would run as host loops. See :ref:`formulation-tau`.
+       of the solve would run as host loops. Under any fixed :math:`\tau` a
+       converged answer with an element past the fold criterion is refused
+       with exit 2, and this key is the remedy; ``free-boundary-halfdisc.toml``
+       sets it at 10. See :ref:`formulation-tau`.
    * - ``CutRule``
      - ``true`` beside a box support; ``false`` otherwise
      - Whether the plasma's edge is integrated **exactly**, on each element

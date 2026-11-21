@@ -23461,14 +23461,14 @@ variants' switches are `nmt-with-diag.patch`.
 
 ### M-540
 
-**THE FOLLOWING `τ` ON UPSTREAM'S DEVICE SEAM REPRODUCES MFEM'S ELEMENT LOOP:
-UNDER `Device("debug")` IN SINGLE THE SAME FOUR NEWTON STEPS AND `ψ_h` 1.6e-07
-APART, RELATIVE, WITH THE BATCHED RESIDUAL AND GRADIENT TAKEN BESIDE THE LIVE
-FACE CONSTRAINT. UNDER CUDA THE ELEMENT LOOP ITSELF DOES NOT CONVERGE, SO THE
-CARD'S PARITY IS NOT MEASURED.** `FollowingTauSeam`, DEVICE-PLAN.md §8.
+**THE FOLLOWING `τ` ON UPSTREAM'S DEVICE SEAM REPRODUCES MFEM'S ELEMENT LOOP
+UNDER `Device("debug")` AND UNDER CUDA, IN SINGLE: THE SAME FOUR NEWTON STEPS,
+EVERY MERIT ABOVE THE FORMAT'S FLOOR WITHIN A PART IN A THOUSAND, AND `ψ_h`
+1.6e-07 AND 1.8e-07 APART, RELATIVE, WITH THE BATCHED RESIDUAL AND GRADIENT
+TAKEN BESIDE THE LIVE FACE CONSTRAINT.** `FollowingTauSeam`, DEVICE-PLAN.md §8.
 
-**Setup.** Branch `mfem-replies` at `3762606`, MFEM `meq-integration`
-`c9b561fdc1`. PlasmaConnectivity's confined eigenproblem: a NormalisedMHD
+**Setup.** Branch `device-fallback` at `c7e9138`, MFEM `meq-integration`
+`45f33bf649`. PlasmaConnectivity's confined eigenproblem: a NormalisedMHD
 source, `p'` a Hermite spline quadratic in `Ψ_N`, `ψ_ax` bordered, `k = 2` on
 an 8 × 16 triangulation of `[0.6, 1.4] × [−0.8, 0.8]`, from a bump at 0.2, `τ`
 constant 1 and `θ = 50` over it, `AssemblyMode::Batched`. The element loop is
@@ -23481,16 +23481,19 @@ coefficient.
 | double, host | 5 | 5 | 0 | element loop (no device operator) | 2.2e-03 |
 | double, `debug` | 5 | 5 | 0 | element loop (host stubs) | 2.2e-03 |
 | single, host | 4 | 4 | 0 | element loop (no device operator) | 2.2e-03 |
-| single, `debug` | 4 | 4 | 1.6e-07 (max 8.9e-08) | seam, residual and gradient batched, device integrand | 2.5e-03 |
-| single, `cuda` | fails | 4 | — | seam, residual and gradient batched, device integrand | — |
+| single, `debug` | 4 | 4 | 1.6e-07 (max 1.0e-07) | seam, residual and gradient batched, device integrand | 2.5e-03 |
+| single, `cuda` | 4 | 4 | 1.7e-07 (max 8.9e-08) | seam, residual and gradient batched, device integrand | 2.5e-03 |
 
-`ψ_ax` in single: 2.151910800e-01 on the host's loop; under `debug`
-2.151910916e-01 on the loop and 2.151910873e-01 on the seam; under `cuda`
-2.151910970e-01 on the seam, 7.9e-08 relative from the host's loop. **The bound is the 5e-7 every final quantity is held to, and the binding
-branch moves `ψ_h` 1.6e4 times it.** The cuda loop is the defect in `TODO`,
-*A stabilisation that follows the reaction*: a bordered step finds no damping
-with a finite residual on MFEM's element loop under CUDA, where the same
-route converges on the host and under `debug`.
+The merits, single: the element loop 7.904e-02, 2.741e-02, 1.794e-03,
+4.187e-05 under `debug` and the seam 7.904e-02, 2.741e-02, 1.794e-03,
+4.186e-05; under `cuda` 4.184e-05 against 4.182e-05 at the fourth. **The bound is the
+5e-7 every final quantity is held to, and the binding branch moves `ψ_h` 1.6e4
+times it.** The seam differences `dF/dψ` for `dτ/dψ` in double, as the host
+does (`meq::SourceReal`, M-514), at 1e-6 relative; a difference in `real_t`
+at 1e-6 is round-off in single, and with it the seam's first step left the
+loop's by 1.2%.
+With `dτ/dψ` deleted the merits at steps 1–3 sit 2% apart and the case fails,
+where the step count, four either way, could not tell.
 
 **What it does not cover.** The border columns' face term and the frozen
 reconstruction `τ` stay host loops on every arm, and a rotating source has no
@@ -23498,6 +23501,182 @@ device integrand; the driver's refusal stands on those.
 
 **Reproduce.** `FollowingTauSeam`, `FollowingTauSeam_debug`,
 `FollowingTauSeam_cuda` in each build.
+
+### M-561
+
+**UNDER CUDA, MFEM'S ELEMENT LOOP BEHIND MEQ'S DEVICE OPERATOR ADDED ITS ROWS
+ONTO UNINITIALISED HOST MEMORY.** The fallback `meq::DeviceNPCOperator` takes
+for any residual the batched route declines. Its `rLoc` blocks, as a fresh
+`Update()` leaves them, said "host valid"; `NPCResidualStart()` zeroes the
+base on the device; `MultNL()` adds each element's rows into the blocks on the
+host, so onto whatever the host pages held. The stage checksums found it, on
+`FollowingTauSeam` with the seam off, first residual:
+
+| stage | `debug` | `cuda` |
+|---|---|---|
+| `npc.x0`, `npc.x1`, `npc.xTrace` (inputs) | one hash each | the same hashes |
+| `npc.rTrace` | 1.007e-02 | 1.007e-02, the same hash |
+| `npc.r0` (flux rows), flags `H+D-` | 1.95e-02 | 5.76e+20 |
+| `npc.r1` (potential rows), flags `H+D-` | 7.59e-02 | 3.56e+20 |
+
+Under `debug` the host pages are fresh zero-filled mappings, so the same
+defect computed the right numbers. `rLoc.SyncToBlocks()` after its `Write()`
+carries the base's flags down to the blocks, and the `cuda` loop converges in
+the seam's four steps (M-540). After a call the batched route declined, the
+residual's buffers are also made afresh, which a second `debug` call needed.
+
+**Reproduce.** `MEQ_STAGE_CHECKSUM=1 MEQ_TEST_DEVICE=cuda FollowingTauSeam`
+against `debug`, the `npc.*` stages.
+
+### M-560
+
+**THE DEFAULT'S GF1 L1 `k = 3` IS A WRONG ROOT: AT `τ₀ = 3` THE RESOLVED
+BRANCH NO LONGER EXISTS, AND NEWTON FROM THE VACUUM LANDS ON A SPURIOUS ONE,
+6.1e-04 FROM THE RESOLVED ANSWER WITH `ψ_inner` 1.2% AND `ψ_bnd` 0.6% OFF.**
+Continued in `τ₀` on the same mesh, each solve warm from the one before
+([initialguess] `Type = "gridfunction"`), the resolved branch runs from
+`τ₀ = 30` down to 3.3 and folds before 3.2; the branch the cold `τ₀ = 3` solve
+finds runs up from 3 to 5 and folds before 6. Between 3.3 and 5 both exist.
+Started from the following `τ`'s answer (`θ = 10`), the `τ₀ = 3` Newton
+stalls with its merit near 1.7e-05 and exits 2: there is no root near the
+resolved answer.
+
+| branch, `τ₀` | 3 | 3.2 | 3.3 | 3.5 | 4 | 5 | 6 | 30 |
+|---|---|---|---|---|---|---|---|---|
+| resolved, from 30 down | — | fails | 2.70e-05 | 2.23e-05 | 1.75e-05 | 1.38e-05 | 1.23e-05 | 1.05e-05 |
+| spurious, from 3 up | 6.12e-04 | 7.13e-04 | | 8.75e-04 | 1.12e-03 | 1.75e-03 | fails | |
+
+Max error on the race grid against plain `τ₀ = 3`'s L2 `k = 4`, as M-348.
+`ψ_inner` on the resolved branch 3.788387e-03 to 3.789120e-03, on the
+spurious one 3.833644e-03 to 3.868049e-03. The spurious branch's error grows
+with `τ₀` and its error is global: 72% of the race grid's nodes are off by
+more than 1e-5, with a peak of 6.1e-4 at `R = 0.29`, `z = −0.09`. **The
+default does not fail on this rung; it reports a wrong equilibrium in 11
+steps.** It is the default's element fold ([M-345](#m-345), [M-347](#m-347)),
+which the following `τ` lifts (M-348).
+
+**The driver refuses such an answer** (`GradShafranovSolver::elementFold()`,
+exit 2, nothing written, unless the run is on `TauFollowsReaction`):
+
+| run | exit | elements past | worst `c_K/λ_K`, at `( R, z )` | `ψ_ax` printed |
+|---|---|---|---|---|
+| GF1 L1 `k = 3`, `τ₀ = 3`, fixed rule | 2 | 5 of 4760 | 9.94, ( 0.2945, −0.0040 ) | |
+| the same, cut rule (the box default) | 2 | 5 of 4760 | 9.94, ( 0.2945, −0.0040 ) | |
+| the same, `TauFollowsReaction = 10` | 0 | — | — | |
+| GF1 L2 `k = 3` `τ₀ = 3`; L1 `k = 3` and L0 `k = 1` at `τ₀ = 30`; L0 `k = 2` at `θ = 10` | 0 | — | — | |
+| `free-boundary-halfdisc`, at `τ = 1` | **2** | 112 of 2413 | 6.27, ( 0.0177, −0.6552 ) | 1.014901e-01 |
+| the same, `NR` 64, `NZ` 128 | 2 | 224 of 9837 | 6.27, ( 0.0089, 0.6818 ) | 1.014726e-01 |
+| the same, `TauFollowsReaction = 10`, as shipped | 0 | — | — | 1.014904e-01 |
+| the same, `Tau = 10` | 0 | — | — | 1.014911e-01 |
+
+Every other shipped example exits as on main, in both builds
+(`runs/fallback/examples-post-{double,single}`): in double
+`machine-b-ffprime`, `-shaped`, `machine-c-mast-shaped`, `machine-d-tcv` and
+`machine-g-mastu-shaped` 2 and `manufactured` 1, as main's `f427e5e` and
+`ddd2068` read them; single the same but `machine-c-mast` and
+`machine-d-tcv-shaped` 2 and `machine-d-tcv` 0, as main's single `d19686a`
+reads those three. **At `τ = 1` the half-disc is refused and is not a spurious root**: its
+source fills the domain, so on the symmetry axis the reaction is
+`(gg′)′/R`, and the elements past the criterion are the column touching
+`R = 0` at centroid `R = h/3`, in the vacuum, where `c_K ∝ 1/h` and
+`λ_K ∝ 1/h`: the ratio is 6.27 on both meshes and refinement never clears
+it. The following `τ` lands 3e-6 from the refused answer and refining moves
+it 1.7e-4, so the answer is the resolved branch's, and the example runs on
+the following `τ`.
+
+**The local block's definiteness does not separate them either.** At each
+converged answer, every element past `c_K/λ_K` (the worst one where none
+is), the block the static condensation inverts, linearised at the answer
+with `ψ̂` held: DarcyForm's `[ Mu, −Bᵀ; −B, −Mp ]`, `Mu` the solver's flux
+mass (weight `R`), `B` the divergence, `Mp` the source integrator's own
+gradient plus the face `τ` mass. `Mu` is positive definite, so the block is
+singular exactly when `S = Mp + B Mu⁻¹ Bᵀ` is, and its inertia is `Mu`'s
+and `−S`'s. `S`'s least eigenvalue over its largest magnitude, and how many
+are negative, for the worst element; `sym( Mp )`, the criterion's own
+operator, is indefinite on every element checked. `MEQ_ELEMENT_SPECTRA=1`
+prints it (`GradShafranovSolver::elementLocalSpectra()`); the `Γ_h`
+extension's face term on `Mu` is not in it, and none of these elements has
+a `Γ_h` face.
+
+| answer | branch | past `c/λ` | worst `c/λ` | `S` indefinite on | worst `S` min/max, negatives (double) | single |
+|---|---|---|---|---|---|---|
+| `free-boundary-halfdisc`, `NR` 32 | its resolved one | 112 of 2413 | 6.27 | 112 | −1.44e-05, 4 | −1.44e-05, 4 |
+| the same, `NR` 64 | its resolved one | 224 of 9837 | 6.27 | 224 | −3.59e-06, 4 | −3.60e-06, 4 |
+| GF1 L1 `k = 3`, `τ₀ = 3` | spurious | 5 | 9.94 | 3 | −5.04e-03, 4 | −5.04e-03, 4 |
+| the same, `τ₀ = 3.5`, up from 3.2 | spurious | 4 | 13.4 | 3 | −9.14e-03, 3 | did not converge |
+| the same, `τ₀ = 3.5`, down from 4 | resolved | 1 | 1.17 | 0 | +5.42e-04, 0 | +5.42e-04, 0 |
+| the same, `τ₀ = 3.3`, down from 3.5 | resolved | 1 | 1.43 | 0 | +3.06e-04, 0 | **−3.86e-04, 1** (c/λ 2.57) |
+| the same, `τ₀ = 30` | resolved | 0 | < 1 | 0 | +1.59e-02, 0 | +1.59e-02, 0 |
+
+On GF1 in double the sign of `S` parts the two branches where `c/λ ≥ 1`
+does not: the resolved answers at `τ₀ = 3.5` and 3.3 are past the criterion
+on element 991 and refused by it, with `S` definite. But the half-disc's
+axis column, whose answer is the resolved one, has four negative
+eigenvalues on both meshes, as the spurious answer's worst element does,
+and single's `τ₀ = 3.3`, converged 3.3e-5 from double's `ψ_inner`
+(3.788263e-03 against 3.788387e-03) on the branch's last step before its
+fold, is indefinite on element 991. Both formats read the same signs
+elsewhere. Whether an element's block is definite at the answer is not
+whether the answer is spurious.
+
+
+**Setup.** Branch `device-fallback` at `d46efee`, double, MFEM
+`meq-integration` `c9b561fdc1`; GF1's L1 `k = 3` configuration from M-348's
+sweep (`CutRule = false`), 4 threads. **Reproduce.** `runs/fallback/l1k3/`:
+`c<τ₀>.toml` (down from 30) and `u<τ₀>.toml` (up from `t3.nc`).
+
+### M-562
+
+**THE WARM START NOW CONTINUES psi ACROSS THE BAND WITH THE EXTENSION'S OWN
+PATHS, EXACTLY FOR A QUADRATIC FIELD, AT 0.19 h MEDIAN AND 0.71 h AT MOST.
+SINGLE'S ADAPTIVE LIMITED-TOKAMAK STILL EXITS 2, ON CYCLE 2, AND SO IT DOES
+UNDER EVERY HAND-OFF TRIED THAT REACHES DOUBLE'S CYCLE-2 MESH.**
+`DriverAcceptance`'s `aWarmAdaptiveCycleConvergesOnTheNewtonRung`:
+`examples/limited-tokamak.toml` with three Doerfler cycles at 0.6, through
+`meq`, 4 threads, MFEM `c9b561fdc1`; at `45f33bf649` the band's counts,
+its delta/h and single's failing residuals read the same, and double's case
+passes.
+
+**The band.** On the curved path Gamma_h is inscribed and grows towards Gamma
+each cycle, so the refined mesh has nodes in the band between the old Gamma_h
+and Gamma that the old mesh does not cover. `FieldTransfer::
+setBandContinuation()` gives each such node p the value the Cockburn--Solano
+extension would: it finds the old Gamma_h face point x whose `VertexConePath`
+(the previous cycle's own paths: same level set, search length and family)
+passes through p, and sets psi(p) = psi_h(x) + int_x^p grad psi . dl, with
+psi_h read only at x on its cell and q_h extrapolated only along that path.
+A node on no path between the old Gamma_h and Gamma throws a DEFECT naming
+it; the locator's snap is left for round-off only. `WarmStartTests`'
+`theWarmStartContinuesTheFieldAcrossTheBand`, a disc of radius 0.35 in a
+16 x 16 mesh refined once: psi = R^2 z/2 crosses the band to 6.1e-16
+(double) and 4.1e-07 (single, bound 64 eps); the fast field e^(3R) cos 4z to
+6.1e-02 against the naive extrapolation's 5.0e-01 in both.
+
+| hand-off | cycle 1, nodes outside | cycle 2 | cycle-2 mesh | double | single |
+|---|---|---|---|---|---|
+| snap a bin, ranked by overshoot (main `f427e5e`) | 8 | 25 (single), 23 (double) | 1971 (single), 1977 (double) | 10 / 7 / 7 | 9 / 16 / 7 |
+| snap a bin, ranked by physical miss | 1 | 2 | 1977 | 10 / 7 / 7, the same answer | cycle 2 fails |
+| snap 2^-16 of a bin, Dirichlet datum beyond | 672 | 1248 | 1977 | not run | cycle 2 fails |
+| band continuation | 672 continued | 1248 continued | 1977 | 10 / 7 / 7, the same answer | cycle 2 fails |
+
+Newton steps per cycle, or the failure. Band delta/h, |p - x| over the old
+cell's diameter: median 0.188 and largest 0.711 at cycle 1, 0.176 and 0.708
+at cycle 2, the same in both builds. Double prints psi_ax 9.483095e-02 under
+every hand-off.
+
+**Single's failure is the cycle-2 mesh's, not the hand-off's.** Under the
+band its bordered Newton starts at ||r|| 1.11e-01 and stalls at 7.0e-02 of
+it (7.8e-03) after 16 steps; the Picard-then-Newton rung reaches 7.8e-03 of
+r_0 by step 3, then rises slowly and runs its 200 Picard iterations to
+3.1 r_0 without a hand-off. Three hand-offs that differ by 2 to 1248 nodes
+fail the same way on the 1977-element mesh double solves in 7 steps; the one
+single run that passed reached a different mesh, 1971 elements, because the
+overshoot ranking's misses moved cycle 1's answer and Doerfler's marking.
+This is M-312's single crawl; the hand-off is not tuned for it.
+
+**Reproduce.** `runs/fallback/adapt/` (`alt.toml`: the example with the
+`[adaptivity]` block `DriverAcceptance` adds; `single/`, `replies-single/`,
+`fix-single/`, `branch-double2/`, `band-double/`, `band-single/`).
 
 ### M-541
 

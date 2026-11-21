@@ -100,7 +100,11 @@ namespace meq
 		SourceValue = 8,
 		/// Scattered: `-( w W ) dF/dpsi t/R phi_j`, addSourceColumns() with
 		/// dF/dpsi along a direction: `S'( psi ) t` in the applied Jacobian.
-		SourceSlope = 9
+		SourceSlope = 9,
+		/// Per element, ONE extreme: the largest reaction ( 1/R ) dF/dpsi over
+		/// the element's points, zero off the plasma, and never below zero.
+		/// elementFold()'s c_K (MEASUREMENTS.md M-347).
+		ReactionPeak = 10
 	};
 
 	/// Which function of `G = g^2` a PsiIntegrandView is.

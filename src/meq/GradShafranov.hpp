@@ -3681,6 +3681,74 @@ namespace meq
 			 */
 			TableReach sourceTableReach() const;
 
+			/// What elementFold() finds: how many elements are past the fold
+			/// criterion, the worst ratio, and the worst few with where they are.
+			struct ElementFold
+			{
+				int elements = 0;
+				int past = 0;
+				double worst = 0.0;
+				struct Element
+				{
+					int element;
+					double radius, z, ratio;
+				};
+				std::vector<Element> worstElements;
+			};
+
+			/**
+			 * THE ELEMENT FOLD CRITERION ON THE STATE (MEASUREMENTS.md M-347,
+			 * M-560): per element, c_K/lambda_K, with c_K the largest reaction
+			 * ( 1/R ) dF/dpsi over the element's source points and lambda_K =
+			 * ( k + 1 ) int_dK tau ds/|K| with the tau the face integrators
+			 * hold. An element whose reaction reaches lambda_K has folded:
+			 * its local problem is singular there, and an answer with such an
+			 * element may be a spurious equilibrium (M-560's GF1 L1 k = 3).
+			 * setTauFollowsReaction() is the stabilisation that keeps every
+			 * element below it.
+			 *
+			 * c_K by the plasma loops' kernel under a Device (PlasmaQuantity::
+			 * ReactionPeak), the point route for a source with no POD form, and
+			 * the host loop otherwise; lambda_K per mesh on the host where tau
+			 * is state independent, as the mesh's geometry is. After a solve.
+			 *
+			 * @param keep how many of the worst elements to name.
+			 */
+			ElementFold elementFold( int keep = 3 ) const;
+
+			/// One element's local HDG block at the state: elementLocalSpectra().
+			struct LocalSpectrum
+			{
+				int element = -1;
+				double radius = 0.0, z = 0.0;
+				/// S = Mp + B Mu^-1 B^T, the Schur complement on psi of the
+				/// block the static condensation inverts: its least and
+				/// largest eigenvalue and how many are negative.
+				double schurLeast = 0.0, schurLargest = 0.0;
+				int schurNegative = 0;
+				/// The symmetric part of Mp alone, the face tau less the
+				/// reaction: the c_K/lambda_K criterion's own operator.
+				double potentialLeast = 0.0, potentialLargest = 0.0;
+				int potentialNegative = 0;
+				/// psi's constant mode through the reaction block, over its
+				/// mass: the source gradient's sign check, minus c's mean.
+				double reactionOnConstant = 0.0;
+			};
+
+			/**
+			 * A DIAGNOSTIC, NOT A SOLVER PATH: each listed element's local
+			 * block, linearised at the state and with psihat held, as
+			 * DarcyForm assembles it under bsymmetrize, [ Mu, -B^T; -B, -Mp ]
+			 * with Mu the flux mass (the solver's own integrator, weight R),
+			 * B the divergence, and Mp the source integrator's gradient plus
+			 * the face tau mass the HDG face integrators put on the element.
+			 * Mu is positive definite, so the block is nonsingular exactly
+			 * when S = Mp + B Mu^-1 B^T is, and its inertia is Mu's and -S's
+			 * (Haynsworth). The Gamma_h extension's face term on Mu is not
+			 * included. After a solve; host loops, real_t arithmetic.
+			 */
+			std::vector<LocalSpectrum> elementLocalSpectra( std::vector<int> const &elements ) const;
+
 			/// Elements the fill reached: the plasma. Zero when no fill is live.
 			int plasmaComponentElements() const;
 
@@ -8317,6 +8385,11 @@ namespace meq
 			/// psi_c at the device seam's face points, in its ( pair, point )
 			/// order, for the mesh named by the two keys: deviceIntegrandInputs()
 			/// fills it once per mesh. Empty without a conductor split.
+			/// elementFold()'s lambda_K, for the mesh the two keys name; a
+			/// state-dependent tau is recomputed at every call.
+			mutable std::vector<double> foldLambda;
+			mutable long foldLambdaSequence = -1;
+			mutable int foldLambdaElements = -1;
 			mutable std::vector<double> faceTauShift;
 			mutable long faceTauShiftSequence = -1;
 			mutable int faceTauShiftElements = -1;
@@ -8327,6 +8400,33 @@ namespace meq
 			/// Freeze that wrapper at @a psi, or thaw it with null; a no-op
 			/// without one. postProcess()'s, around Reconstruct().
 			void freezeReactionStabilisation( mfem::GridFunction const *psi );
+
+			/**
+			 * THE BORDERED STEP, LOCALISED BY ELEMENT: a diagnostic, printed
+			 * only under the environment variable MEQ_BORDER_LOCALISE, as the
+			 * stage checksums print only under MEQ_STAGE_CHECKSUM.
+			 *
+			 * At the step's start @a r is the field residual R0 and
+			 * @a r0 null; at each trial of the line search @a r is R( a ) at
+			 * damping @a damping and @a r0 is R0, and what is localised is
+			 * Newton's miss R( a ) - ( 1 - a ) R0, which falls as a^2 where the
+			 * Jacobian is the residual's derivative. Each element is the flux
+			 * and potential rows of its own dofs; the trace rows are printed
+			 * as one figure. The largest elements are named with their
+			 * centroid, their share of the whole, and the element criterion
+			 * c_K/lambda_K at @a state: c_K the largest (1/R) dF/dpsi over the
+			 * element, lambda_K = ( k + 1 ) int_dK tau ds/|K| with the tau
+			 * the face integrators hold (MEASUREMENTS.md M-347; the element
+			 * folds where the ratio reaches one).
+			 */
+			void localiseBorderStep( char const *what, int iteration, double damping,
+			                         mfem::Vector const &state, mfem::Vector const &r,
+			                         mfem::Vector const *r0 ) const;
+
+			/// R0 for localiseBorderStep(), and the state it was taken at,
+			/// kept from the step's start.
+			mutable mfem::Vector localiseResidual;
+			mutable mfem::Vector localiseState;
 
 			/// The flux law of a Delta that reads psi, or of any Delta beside
 			/// setConductorField(): R/( 1 - Delta ), its psi-derivative, and the

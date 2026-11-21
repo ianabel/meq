@@ -88,8 +88,8 @@ namespace
 				                     "not set the run up from it (exit code 1); "
 				                     "the reason is on stderr" );
 			case meq::SolveFailed:
-				throw SolveFailure( where + "did not converge (exit code 2); "
-				                    "the reason is on stderr" );
+				throw SolveFailure( where + "did not converge, or refused the answer "
+				                    "it converged to (exit code 2); the reason is on stderr" );
 			case meq::OutputFailed:
 				throw OutputFailure( where + "could not write the output "
 				                     "(exit code 3); the reason is on stderr" );

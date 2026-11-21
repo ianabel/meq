@@ -248,18 +248,16 @@ branch than double's, ends at the relocation cap under a Device: the
 residual's round-off, M-481's
 (→ **[M-513](MEASUREMENTS.md#m-513)**, **[M-514](MEASUREMENTS.md#m-514)**,
 `TODO`); and `DriverAcceptance`, whose
-`aWarmAdaptiveCycleConvergesOnTheNewtonRung` reads cycle 1 at 16 steps
-against 9 and `psi_ax` 3.8e-3 from double's: the limited tokamak in single
-lands 1.7e-4 from double's cold, the flux block's residual noise amplified
-(→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung` exits 2 in single: cycle 2's
+bordered Newton stalls at 7.0e-2 of its first residual on the mesh double
+solves in 7 steps, and the retry rung fails, under every warm-start hand-off
+tried (→ **[M-562](MEASUREMENTS.md#m-562)**, M-312's crawl); the limited
+tokamak in single lands 1.7e-4 from double's cold, the flux block's residual
+noise amplified (→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
 `MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
 `B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
 `k = 1` rates and `V′` gap hold at 1e-6 in both builds
-(→ **[M-477](MEASUREMENTS.md#m-477)**). The CUDA build adds
-`FollowingTauSeam_cuda`: MFEM's element loop on the following `τ`, the
-device operator's fallback, does not converge under CUDA, so the seam's
-parity on the card is unmeasured (→ **[M-540](MEASUREMENTS.md#m-540)**,
-`TODO`, *A stabilisation that follows the reaction*). `q_h` recovered from a `real_t` trace has a
+(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h` recovered from a `real_t` trace has a
 floor of the trace's rounding differentiated, 16× its 0.43ε at `n = 16`
 (→ **[M-479](MEASUREMENTS.md#m-479)**), and the limited tokamak's gap is the
 residual's evaluation round-off amplified, not its state's: double's residual
