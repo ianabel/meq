@@ -7135,6 +7135,43 @@ int meq::Run::Impl::solve()
 		if ( solver->isNonlinear() && !( config->getDiscretisation().tauFollowsReaction > 0.0 ) )
 		{
 			meq::GradShafranovSolver::ElementFold const fold = solver->elementFold();
+			// A DIAGNOSTIC: the local blocks of the elements past the criterion,
+			// MEQ_ELEMENT_SPECTRA set (GradShafranovSolver::elementLocalSpectra()).
+			if ( char const *const wanted = std::getenv( "MEQ_ELEMENT_SPECTRA" );
+			     wanted != nullptr && *wanted != '\0' )
+			{
+				int const ne = fold.elements;
+				meq::GradShafranovSolver::ElementFold const all = solver->elementFold( ne );
+				std::vector<int> flagged;
+				for ( auto const &e : all.worstElements )
+					if ( e.ratio >= 1.0 || flagged.empty() )
+						flagged.push_back( e.element );
+				std::vector<meq::GradShafranovSolver::LocalSpectrum> const spectra =
+					solver->elementLocalSpectra( flagged );
+				int schurIndefinite = 0, potentialIndefinite = 0;
+				double leastSchur = std::numeric_limits<double>::infinity();
+				for ( auto const &s : spectra )
+				{
+					schurIndefinite += s.schurNegative > 0 ? 1 : 0;
+					potentialIndefinite += s.potentialNegative > 0 ? 1 : 0;
+					leastSchur = std::min( leastSchur, s.schurLeast/s.schurLargest );
+				}
+				std::fflush( stdout );
+				std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: %zu elements checked, %d past c/lambda; "
+				              "S = Mp + B Mu^-1 B^T indefinite on %d, least lambda_min/|lambda|_max %.6e; "
+				              "sym( Mp ) indefinite on %d\n",
+				              spectra.size(), fold.past, schurIndefinite, leastSchur, potentialIndefinite );
+				std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA:  elem        R         z    c/lambda   S min/max  S neg   Mp min/max Mp neg  <1,G 1>/|K|\n" );
+				for ( std::size_t i = 0; i < spectra.size(); ++i )
+				{
+					auto const &s = spectra[ i ];
+					std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: %5d %9.4f %9.4f %10.4g %11.4e %5d %12.4e %5d %12.4e\n",
+					              s.element, s.radius, s.z, all.worstElements[ i ].ratio,
+					              s.schurLeast/s.schurLargest, s.schurNegative,
+					              s.potentialLeast/s.potentialLargest, s.potentialNegative,
+					              s.reactionOnConstant );
+				}
+			}
 			if ( fold.past > 0 )
 			{
 				std::fflush( stdout );

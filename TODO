@@ -2283,9 +2283,13 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     free-boundary-halfdisc EXITS 2 ON IT: its domain-filling source puts
     the column of elements on R = 0 past the criterion at 6.27 on every
     mesh (c_K and lambda_K both go as 1/h there), while its answer is the
-    following tau's to 3e-6 (M-560) -- whether the criterion holds on the
-    axis, or the example takes Tau = 10 or the following tau, is the
-    user's decision;
+    following tau's to 3e-6 (M-560), and it refuses GF1's resolved answers
+    at tau0 = 3.5 and 3.3 too (one element at 1.17 and 1.43). The local
+    block's definiteness at the answer does not separate them: the
+    half-disc's axis column is indefinite, four negative eigenvalues of
+    S = Mp + B Mu^-1 B^T on both meshes, as the spurious answer's worst
+    element is (M-560). Whether the example takes Tau = 10 or the
+    following tau is the user's decision;
   * no case checks GF1's psi_bnd column face term against its difference:
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's

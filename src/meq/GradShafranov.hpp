@@ -3716,6 +3716,39 @@ namespace meq
 			 */
 			ElementFold elementFold( int keep = 3 ) const;
 
+			/// One element's local HDG block at the state: elementLocalSpectra().
+			struct LocalSpectrum
+			{
+				int element = -1;
+				double radius = 0.0, z = 0.0;
+				/// S = Mp + B Mu^-1 B^T, the Schur complement on psi of the
+				/// block the static condensation inverts: its least and
+				/// largest eigenvalue and how many are negative.
+				double schurLeast = 0.0, schurLargest = 0.0;
+				int schurNegative = 0;
+				/// The symmetric part of Mp alone, the face tau less the
+				/// reaction: the c_K/lambda_K criterion's own operator.
+				double potentialLeast = 0.0, potentialLargest = 0.0;
+				int potentialNegative = 0;
+				/// psi's constant mode through the reaction block, over its
+				/// mass: the source gradient's sign check, minus c's mean.
+				double reactionOnConstant = 0.0;
+			};
+
+			/**
+			 * A DIAGNOSTIC, NOT A SOLVER PATH: each listed element's local
+			 * block, linearised at the state and with psihat held, as
+			 * DarcyForm assembles it under bsymmetrize, [ Mu, -B^T; -B, -Mp ]
+			 * with Mu the flux mass (the solver's own integrator, weight R),
+			 * B the divergence, and Mp the source integrator's gradient plus
+			 * the face tau mass the HDG face integrators put on the element.
+			 * Mu is positive definite, so the block is nonsingular exactly
+			 * when S = Mp + B Mu^-1 B^T is, and its inertia is Mu's and -S's
+			 * (Haynsworth). The Gamma_h extension's face term on Mu is not
+			 * included. After a solve; host loops, real_t arithmetic.
+			 */
+			std::vector<LocalSpectrum> elementLocalSpectra( std::vector<int> const &elements ) const;
+
 			/// Elements the fill reached: the plasma. Zero when no fill is live.
 			int plasmaComponentElements() const;
 

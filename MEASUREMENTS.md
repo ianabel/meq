@@ -23581,6 +23581,42 @@ it. The following `τ` lands 3e-6 from the refused answer and refining moves
 it 1.7e-4, so the answer is the resolved branch's. Whether the criterion
 holds at an element on the axis is OPEN (`TODO`).
 
+**The local block's definiteness does not separate them either.** At each
+converged answer, every element past `c_K/λ_K` (the worst one where none
+is), the block the static condensation inverts, linearised at the answer
+with `ψ̂` held: DarcyForm's `[ Mu, −Bᵀ; −B, −Mp ]`, `Mu` the solver's flux
+mass (weight `R`), `B` the divergence, `Mp` the source integrator's own
+gradient plus the face `τ` mass. `Mu` is positive definite, so the block is
+singular exactly when `S = Mp + B Mu⁻¹ Bᵀ` is, and its inertia is `Mu`'s
+and `−S`'s. `S`'s least eigenvalue over its largest magnitude, and how many
+are negative, for the worst element; `sym( Mp )`, the criterion's own
+operator, is indefinite on every element checked. `MEQ_ELEMENT_SPECTRA=1`
+prints it (`GradShafranovSolver::elementLocalSpectra()`); the `Γ_h`
+extension's face term on `Mu` is not in it, and none of these elements has
+a `Γ_h` face.
+
+| answer | branch | past `c/λ` | worst `c/λ` | `S` indefinite on | worst `S` min/max, negatives (double) | single |
+|---|---|---|---|---|---|---|
+| `free-boundary-halfdisc`, `NR` 32 | its resolved one | 112 of 2413 | 6.27 | 112 | −1.44e-05, 4 | −1.44e-05, 4 |
+| the same, `NR` 64 | its resolved one | 224 of 9837 | 6.27 | 224 | −3.59e-06, 4 | −3.60e-06, 4 |
+| GF1 L1 `k = 3`, `τ₀ = 3` | spurious | 5 | 9.94 | 3 | −5.04e-03, 4 | −5.04e-03, 4 |
+| the same, `τ₀ = 3.5`, up from 3.2 | spurious | 4 | 13.4 | 3 | −9.14e-03, 3 | did not converge |
+| the same, `τ₀ = 3.5`, down from 4 | resolved | 1 | 1.17 | 0 | +5.42e-04, 0 | +5.42e-04, 0 |
+| the same, `τ₀ = 3.3`, down from 3.5 | resolved | 1 | 1.43 | 0 | +3.06e-04, 0 | **−3.86e-04, 1** (c/λ 2.57) |
+| the same, `τ₀ = 30` | resolved | 0 | < 1 | 0 | +1.59e-02, 0 | +1.59e-02, 0 |
+
+On GF1 in double the sign of `S` parts the two branches where `c/λ ≥ 1`
+does not: the resolved answers at `τ₀ = 3.5` and 3.3 are past the criterion
+on element 991 and refused by it, with `S` definite. But the half-disc's
+axis column, whose answer is the resolved one, has four negative
+eigenvalues on both meshes, as the spurious answer's worst element does,
+and single's `τ₀ = 3.3`, converged 3.3e-5 from double's `ψ_inner`
+(3.788263e-03 against 3.788387e-03) on the branch's last step before its
+fold, is indefinite on element 991. Both formats read the same signs
+elsewhere. Whether an element's block is definite at the answer is not
+whether the answer is spurious.
+
+
 **Setup.** Branch `device-fallback` at `d46efee`, double, MFEM
 `meq-integration` `c9b561fdc1`; GF1's L1 `k = 3` configuration from M-348's
 sweep (`CutRule = false`), 4 threads. **Reproduce.** `runs/fallback/l1k3/`:

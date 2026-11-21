@@ -14179,6 +14179,135 @@ namespace
 		return out;
 	}
 
+	std::vector<GradShafranovSolver::LocalSpectrum> GradShafranovSolver::elementLocalSpectra(
+		std::vector<int> const &elements ) const
+	{
+		std::vector<LocalSpectrum> out;
+		if ( !prepared || !sourceIntegrator || !fluxMassIntegrator || !fluxFes )
+			return out;
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		countedHostRead( solution, __LINE__ );
+		int const potentialStart = blockOffsets[ 1 ];
+		mfem::HDGStabilization const *stab = reactionStabilization
+			? reactionStabilization.get()
+			: ( tauScalingChoice == TauScaling::Diffusion
+			    ? static_cast<mfem::HDGStabilization const *>( &scaledStabilization )
+			    : static_cast<mfem::HDGStabilization const *>( &stabilization ) );
+		mfem::GridFunction psi( potentialFes.get(), solution.GetData() + potentialStart );
+		auto *fluxMass = const_cast<mfem::BilinearFormIntegrator *>( fluxMassIntegrator );
+		mfem::VectorDivergenceIntegrator divergence;
+
+		// Least, largest and the count below zero of a symmetric matrix's
+		// spectrum, from its symmetric part.
+		auto spectrum = []( mfem::DenseMatrix m, double &least, double &largest, int &negative )
+		{
+			m.Symmetrize();
+			mfem::Vector ev;
+			m.Eigenvalues( ev );
+			least = std::numeric_limits<double>::infinity();
+			largest = 0.0;
+			negative = 0;
+			for ( int i = 0; i < ev.Size(); ++i )
+			{
+				least = std::min( least, double( ev( i ) ) );
+				largest = std::max( largest, std::abs( double( ev( i ) ) ) );
+				negative += ev( i ) < 0 ? 1 : 0;
+			}
+		};
+
+		for ( int e : elements )
+		{
+			if ( e < 0 || e >= mesh.GetNE() )
+				continue;
+			LocalSpectrum s;
+			s.element = e;
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::FiniteElement const &pfe = *potentialFes->GetFE( e );
+			mfem::FiniteElement const &ufe = *fluxFes->GetFE( e );
+			mfem::IntegrationPoint centroid;
+			centroid.Init( 0 );
+			centroid.Set2( 1.0/3.0, 1.0/3.0 );
+			if ( tr.GetGeometryType() == mfem::Geometry::SQUARE )
+				centroid.Set2( 0.5, 0.5 );
+			mfem::Vector centre( 2 );
+			tr.Transform( centroid, centre );
+			s.radius = centre( 0 );
+			s.z = centre( 1 );
+
+			mfem::DenseMatrix mu, b, mp;
+			fluxMass->AssembleElementMatrix( ufe, tr, mu );
+			divergence.AssembleElementMatrix2( ufe, pfe, tr, b );
+
+			// The reaction block: the source integrator's own gradient at the
+			// state's element coefficients.
+			mfem::Array<int> dofs;
+			potentialFes->GetElementDofs( e, dofs );
+			mfem::Vector elfun( dofs.Size() );
+			for ( int j = 0; j < dofs.Size(); ++j )
+				elfun( j ) = solution( potentialStart + dofs[ j ] );
+			sourceIntegrator->AssembleElementGrad( pfe, tr, elfun, mp );
+			mfem::DenseMatrix reaction( mp );
+
+			// The face tau mass on the element's own side.
+			int const nd = pfe.GetDof();
+			mfem::Vector shape( nd );
+			int const order = 2*pfe.GetOrder() + 2;
+			mfem::Array<int> faces, orientation;
+			mesh.GetElementEdges( e, faces, orientation );
+			for ( int f : faces )
+			{
+				mfem::FaceElementTransformations faceTr;
+				mfem::IsoparametricTransformation e1, e2;
+				mesh.GetFaceElementTransformations( f, faceTr, e1, e2 );
+				bool const second = faceTr.Elem2No == e;
+				mfem::ElementTransformation &side = second ? *faceTr.Elem2 : *faceTr.Elem1;
+				mfem::IntegrationRule const &fir = mfem::IntRules.Get( faceTr.GetGeometryType(), order );
+				for ( int q = 0; q < fir.GetNPoints(); ++q )
+				{
+					faceTr.SetAllIntPoints( &fir.IntPoint( q ) );
+					mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
+					                                           : faceTr.GetElement1IntPoint();
+					side.SetIntPoint( &eip );
+					double const u = psi.GetValue( side, eip );
+					double const w = fir.IntPoint( q ).weight*faceTr.Weight()
+					                 *stab->Eval( 0.0, 0.0, u, u, side );
+					pfe.CalcShape( eip, shape );
+					mfem::AddMult_a_VVt( mfem::real_t( w ), shape, mp );
+				}
+			}
+
+			// psi's constant mode through the reaction block, over its mass.
+			{
+				mfem::Vector one( nd ), image( nd );
+				mfem::IntegrationRule const &ir = mfem::IntRules.Get( pfe.GetGeomType(), order );
+				double mass = 0.0;
+				for ( int q = 0; q < ir.GetNPoints(); ++q )
+				{
+					tr.SetIntPoint( &ir.IntPoint( q ) );
+					mass += ir.IntPoint( q ).weight*tr.Weight();
+				}
+				// The constant in this basis: its interpolant's coefficients.
+				mfem::ConstantCoefficient unit( 1.0 );
+				pfe.Project( unit, tr, one );
+				reaction.Mult( one, image );
+				s.reactionOnConstant = double( one*image )/mass;
+			}
+
+			spectrum( mp, s.potentialLeast, s.potentialLargest, s.potentialNegative );
+
+			// S = Mp + B Mu^-1 B^T.
+			mfem::DenseMatrixInverse muInverse( mu );
+			mfem::DenseMatrix bt( b, 't' ), solved( bt.Height(), bt.Width() );
+			muInverse.Mult( bt, solved );
+			mfem::DenseMatrix schur( mp );
+			mfem::AddMult( b, solved, schur );
+			spectrum( schur, s.schurLeast, s.schurLargest, s.schurNegative );
+			out.push_back( s );
+		}
+		return out;
+	}
+
 	double GradShafranovSolver::assemblePlasmaCurrent( mfem::Vector const &state ) const
 	{
 		LegTimer const timer( profile.constraintSeconds, profile.constraintCpuSeconds, profile.constraintCalls );
