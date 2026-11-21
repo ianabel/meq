@@ -2632,13 +2632,20 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesASolverItCannotHonour )
 	// DRIVER because it needs an mfem::Device that the driver does not create.
 	// Asserted unconditionally, because the refusal does not depend on whether
 	// this build has cuDSS -- that is the point of it.
-	// CompensatedResidual: refused where MFEM has no SetCompensatedResidual(),
-	// and on the host where it has, since MEQ's residual there is MFEM's
-	// element loop, which aborts under the switch (MEASUREMENTS.md M-545).
+	// CompensatedResidual and CompensatedAssembly: refused where MFEM has no
+	// SetCompensatedResidual() / SetCompensatedAssembly(), and solved where it
+	// has, on the host as on a device: MFEM compensates the element loop
+	// where CanCompensateElementLoop() holds (MEASUREMENTS.md M-552).
 	write( "driver-acceptance-compensated.toml", "CompensatedResidual = true\n" );
-	BOOST_TEST( run( "driver-acceptance-compensated.toml" ) == 1,
-	            "[solver] CompensatedResidual = true must exit 1 on the host: with "
-	            "it, MFEM aborts in the element loop at the first residual" );
+	BOOST_TEST( run( "driver-acceptance-compensated.toml" )
+	            == ( meq::GradShafranovSolver::compensatedResidualAvailable() ? 0 : 1 ),
+	            "[solver] CompensatedResidual = true must exit 1 where MFEM has no "
+	            "SetCompensatedResidual(), and solve where it has" );
+	write( "driver-acceptance-compensated-assembly.toml", "CompensatedAssembly = true\n" );
+	BOOST_TEST( run( "driver-acceptance-compensated-assembly.toml" )
+	            == ( meq::GradShafranovSolver::compensatedAssemblyAvailable() ? 0 : 1 ),
+	            "[solver] CompensatedAssembly = true must exit 1 where MFEM has no "
+	            "SetCompensatedAssembly(), and solve where it has" );
 
 	write( "driver-acceptance-cudss.toml", "TraceSolver = \"cudss\"\n" );
 	BOOST_TEST( run( "driver-acceptance-cudss.toml" ) == 1,

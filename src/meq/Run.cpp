@@ -2460,21 +2460,16 @@ int meq::Run::Impl::configure()
 			"     Take the key out, or build against an MFEM that has it.\n" );
 		return ConfigurationError;
 	}
-	// AND ONLY UNDER A CUDA DEVICE. MFEM compensates its BATCHED residual
-	// routes and aborts on the element loop rather than not compensating;
-	// MEQ's source takes the batched caller-integrand route only through its
-	// device integrand, so on the host every NPC residual is the element loop
-	// (its rule is chosen per element, sourceRuleIsExplicit()). Measured: the
-	// limited tokamak with the key on aborts at its first residual on the host
-	// and under --device cpu, in both builds (MEASUREMENTS.md M-545).
-	if ( config->getSolver().compensatedResidual && !onCuda )
+	// [solver] CompensatedAssembly, refused the same way where MFEM has no
+	// SetCompensatedAssembly().
+	if ( config->getSolver().compensatedAssembly
+	     && !meq::GradShafranovSolver::compensatedAssemblyAvailable() )
 	{
 		std::fprintf( stderr,
-			"MEQ: [solver] CompensatedResidual = true applies to MFEM's batched\n"
-			"     residual, which MEQ's source takes only under a CUDA device\n"
-			"     (--device cuda). On the host every residual is MFEM's element\n"
-			"     loop, which the compensation does not reach. Take the key out,\n"
-			"     or run under --device cuda.\n" );
+			"MEQ: [solver] CompensatedAssembly = true needs MFEM's\n"
+			"     DarcyHybridization::SetCompensatedAssembly(), which this MFEM\n"
+			"     does not have. Take the key out, or build against an MFEM\n"
+			"     that has it.\n" );
 		return ConfigurationError;
 	}
 
@@ -3865,6 +3860,8 @@ int meq::Run::Impl::setUp()
 		fresh->setAssemblyMode( assemblyMode );
 		if ( config->getSolver().compensatedResidual )
 			fresh->setCompensatedResidual( true );
+		if ( config->getSolver().compensatedAssembly )
+			fresh->setCompensatedAssembly( true );
 
 		// THE OTHER TWO BATCHED AXES. Separate keys, separate setters: they
 		// have different preconditions, different measured host costs and --

@@ -23899,3 +23899,204 @@ Not covered: the per-element curvature at the `n = 64` and bordered stalls;
 why full Newton stagnates at `n = 64` (EDGE-NEWTON-PLAN.md section 1.7 says
 a switch of configuration is a jump of the rule's error, which would do it;
 unmeasured).
+
+### M-548
+
+**MIRRORBOXCUTRULE's JACOBIAN CHECKS AND NEWTON SWEEP ON ONE INSTRUMENT IN
+BOTH BUILDS (M-543's approach): THE BORDER COLUMNS AND THE SWEEP GREEN IN
+BOTH, THE ASSEMBLED NPC JACOBIAN GREEN IN DOUBLE AND RED IN SINGLE.**
+`single-mirrorbox-checks` (1b5a6d6, e70c20a, ef42ff4, dfd2ec6), test files
+only, `nice 19`, the MirrorBoxCutRule target only.
+
+| case | instrument, bound | double after | single after | mutation, margin |
+|---|---|---|---|---|
+| border columns, rows, corners | labels' central difference at 6e-4 of T, scale 1e-2, the current row along a direction constant on each label's cut-element dofs at 1e-2 of T; corners over their interior part; 1e-3 | 4.2e-8 to 4.1e-4 | 8.5e-8 to 4.7e-4 (2.1x under at worst) | 0.39 to 1.37, >= 386x |
+| per-component Newton sweep | pairs at 3e-2, 1e-2, 6e-3 of T, the field moved at weight 0.1 near the labels; each order within 0.2 of 2 | 1.98 to 2.05 | 1.93 to 2.04 | edge off: 1.00 to 1.34, >= 0.91 from 2 |
+| assembled NPC Jacobian | -J^-1 of a central difference at 3e-2 of T, along the stored step; 1e-3 | 1.0e-5 to 3.5e-5 | 1.2e-2 to 9.8e-2: **red** | edge off 0.052 to 0.215, 52 to 215x |
+
+Single's border columns fall as 1/step (2.4e-3 at 1e-4 of T, 3.9e-4 at
+6e-4); no step-independent part from the 64-eps root tolerance was found.
+The assembled check's single miss falls as 1/step (0.17 to 1.2 at 2e-3, 3.5e-3
+to 2.9e-2 at 1e-1) and double changes 23 to 76 elements' rule at 1e-1, so no
+common step makes it green: the residual's rounding through J^-1 (M-481).
+Both preconditions assert class changes only: double's R5 changes elements'
+point counts at every useful step (integral moved by its 1e-12 tolerance).
+eachLabelsCutElementsJacobianIsTheDerivativeOfItsResidual keeps its
+per-format step and run-measured bound: single reads 1.9e-3 to 5.5e-3 on
+psi_bnd's elements at 1e-3 of T, worse above.
+
+### M-549
+
+**ACCEPTANCE (3), q_h's FLOOR ON THE NPC ROUTE: WITH THE SWITCH ON IT IS
+THE TRACE's OWN, 9.6e-7 rms (8 eps) OF ITS LARGEST VALUE, AGAINST 2.9e-6
+OFF; NO DIFFERENTIATION FACTOR, WHERE THE LINEAR PATH's RECOVERY CARRIES 16.**
+M-371's measure on a non-linear problem: `examples/limited-tokamak.toml`
+solved cold 21 times with `p'` scaled by `1 + j 1e-5`, `j = -10..10`; sigma
+the second differences' root mean square over the dofs, over sqrt( 6 ), of
+the field's largest value, root mean square / worst dof. Single under
+`--device cuda` with deterministic cuDSS (M-546), `builds/parity-single` at
+`455a17f`; `runs/single-parity/qfloor/qfloor.py`.
+
+| | `q_h` (flux) | `psi_h` | trace |
+|---|---|---|---|
+| double | 1.1e-12 / 1.6e-11 | 8.3e-13 / 5.3e-12 | 8.2e-13 / 5.3e-12 |
+| single, switch off | 2.93e-6 / 3.08e-5 | 2.59e-6 / 1.26e-5 | 2.53e-6 / 1.26e-5 |
+| single, switch on | 9.63e-7 / 9.18e-6 | 9.46e-7 / 4.16e-6 | 9.25e-7 / 4.17e-6 |
+
+Double's row is its Newton stop (relative 1e-10), not its round-off. Where
+`q` is a Newton unknown, `q_h` carries the trace's noise and no more: the
+16x of M-479 is the linear path's recovery differentiating the trace. The
+compensated residual takes all three down threefold, to 8 eps. The local
+matrices do not depend on the scale of `p'`, so B and C's float-assembly
+bias (M-547) is the same in every state and cancels in a second difference:
+this is the evaluation's noise, not the root's bias.
+
+### M-552
+
+**ACCEPTANCE (1) WITH BOTH OF MFEM's ANSWERS: B AND C ASSEMBLED EXACTLY
+(`SetCompensatedAssembly()`) TAKE THE LIMITED TOKAMAK's SINGLE psi_ax FROM
+1.7e-4 TO 1.35e-5 OF DOUBLE's ON THE HOST, AND WITH THE COMPENSATED RESIDUAL
+BESIDE THEM 5.3e-5 TO 5.9e-5; 5e-7 IS NOT MET.** `meq-integration`
+`45f33bf649`, both builds rebuilt clean; `examples/limited-tokamak.toml` on
+its mesh with every vertex rounded to float (so the input rounding, M-547's
+Arm D, is out of the comparison), `MKL = 1`, `OMP = 4`, `nice 19`; single
+under `--device cuda` (deterministic cuDSS, M-546) and `--device cpu` (MFEM's
+compensated element loop, `CanCompensateElementLoop()` yes).
+`runs/single-parity/compensated/accept.py`, `MEQ_MESH`.
+
+Double on the rounded mesh: `psi_ax` 9.484374876349e-02, 10 steps; with both
+switches on, the same to every digit.
+
+| single | `CompensatedResidual` | `CompensatedAssembly` | `psi_ax` | from double |
+|---|---|---|---|---|
+| cuda | off | off | 9.483376632e-02 | -1.05e-4 |
+| cuda | off | on | 9.483752140e-02 | -6.57e-5 |
+| cuda | on | off | 9.483329137e-02 | -1.10e-4 |
+| cuda | on | on | 9.483869468e-02 | -5.33e-5 |
+| cpu | off | off | 9.482777983e-02 | -1.68e-4 |
+| cpu | off | on | 9.484246528e-02 | -1.35e-5 |
+| cpu | on | off | 9.483405981e-02 | -1.02e-4 |
+| cpu | on | on | 9.483814141e-02 | -5.91e-5 |
+
+Every run takes 9 steps; solve time is unchanged by either switch (1.2 to
+1.4 s under cuda, 3.8 to 4.4 s on the host). The assembly takes the bias
+down by 1.6x (cuda) to 12x (host, residual off), but the two do not add:
+on the host the residual's switch, on top of the assembly's, moves psi_ax
+back by 4.6e-5. So at least one more term of 1e-5 to 1e-4 is left, and the
+residual's compensation exposes it rather than causing it. MFEM's next
+suspects are the other float-assembled blocks, the flux mass A and the
+potential face terms. The switches reach MEQ's driver as `[solver]
+CompensatedResidual`, now on the host wherever MFEM compensates the element
+loop, and its sibling `[solver] CompensatedAssembly`.
+
+### M-553
+
+**ARM B' ON THE FLUX MASS A AND THE POTENTIAL FACE TERMS: ONE ULP OF
+INDEPENDENT NOISE MOVES psi_ax 2.6e-7 (A) AND 1.2e-6 (THE FACES), AGAINST B
+AND C's 2.2e-5 (M-547).** The double reference and mesh of M-552; scratch
+wrappers around `VectorMassIntegrator` (A's element matrices) and
+`HDGDiffusionIntegrator` (the potential face matrices, both sides and the
+two-sided form), relative noise of c u (u = eps_float/2) per entry,
+deterministic per element or face and entry, not committed
+(`runs/single-parity/armb-af-scratch.diff`).
+
+| perturbed | psi_ax from double |
+|---|---|
+| A, c = 1 | +2.57e-7 |
+| faces, c = 1 | -1.15e-6 |
+| both, c = 1 | -8.96e-7 |
+| both, c = 4 | -3.58e-6 |
+
+So independent rounding-sized noise on A or the faces cannot leave the
+1.35e-5 to 5.9e-5 of M-552; it would take c of 10 to 50. MFEM's own dump
+showed that single's B error was mostly element-common (the float bases and
+rules), which independent noise underestimates, so the faces' and the
+source quadrature's element-common error in single is the next thing to
+measure, from the float-built bases they share with B before MFEM's
+exact kernels.
+
+### M-554
+
+**SINGLE's LIMITED-TOKAMAK psi_ax IS NOISE-LIMITED AT 1e-5 TO 1e-4, AND
+NEITHER THE SOURCE's QUADRATURE NOR THE MOVING SUPPORT IS WHY: AT THE FLOOR
+THE FIELD BLOCK's RESIDUAL, 4.2e-8 TO 5.2e-8 WITH BOTH OF MFEM's SWITCHES
+ON, STILL MOVES psi_ax 1e-6 A STEP.** M-552's reference and float-rounded
+mesh (double 9.484374876349e-02); scratch hooks, not committed
+(`runs/single-parity/source-instrument-scratch.diff`); `nice 19`.
+
+**Single's source inputs in double arithmetic.** The rule (25 points) and
+its shapes there, dumped from the single build in float and substituted in
+double's source and its Jacobian, with R and det J rounded to float:
+
+| substituted | psi_ax from double |
+|---|---|
+| rule (points, weights) | -1.3e-8 |
+| shapes | +9.2e-8 |
+| geometry (R, det J) | +3.2e-8 |
+| all three | +1.15e-7 |
+
+**Single's spread under a neutral perturbation** (`MKL_NUM_THREADS` 1, 2, 4:
+PARDISO reassociating the Newton step), host:
+
+| | psi_ax from double, MKL 1 / 2 / 4 | spread |
+|---|---|---|
+| switches off | -5.2e-5 / -1.13e-4 / -7.0e-5 | 6.1e-5 |
+| both on | -4.7e-5 / -6.0e-5 / -6.4e-5 | 1.7e-5 |
+
+Changing one product in the host source from float to double
+(`ip.weight*tr.Weight()`) moves single from -1.68e-4 to -5.2e-5, and summing
+the source and psi in double gives -7.7e-5: changes of that size move the
+answer within the spread, so M-552's switch-by-switch figures are draws from
+it.
+
+**At the floor** (scratch: the round-off stop made to wait for psi_ax to
+stop moving), both switches on, host: each further step moves psi_ax by up
+to 1.5e-6 (1.6e-5 of itself) while the merit holds at 4.3e-8 to 5.5e-8, the
+field block 4.2e-8 to 5.2e-8 of it and the border rows about 1e-8. A
+residual made of the state's own rounding would move psi_ax a few ulps
+(M-481), so the field block's residual still carries an evaluation error
+along the ill-conditioned direction. Summing the source in double does not
+change it.
+
+**Not the moving support.** This case's source is continuous at the edge
+(p' and g g' are both c Psi^2, so F and dF/dpsi vanish there), and it
+integrates the support pointwise (`CutRule` is refused beside a one-sided
+support until CE-5). Frozen at double's answer (`PlasmaSupportSweeps = 2`,
+restarted from double's `.nc`; double reproduces itself to every digit in
+3 steps), single reads -6.8e-5 / -5.2e-5 / -5.9e-5 at MKL 1 / 2 / 4 and
+wanders 1e-6 a step at the floor, as with the support moving (-6.6e-5 /
+-5.1e-5 / -5.0e-5 from the same start).
+
+### M-555
+
+**THE POTENTIAL FACE TERM WITH SINGLE's FLOAT SHAPES MOVES psi_ax 1.5e-6, NOT
+THE 5e-5 BIAS; AND ON THIS CASE THE RESIDUAL's FACE TERM IS THE FROZEN
+TWO-SIDED FACE MATRIX, NOT THE LIVE FACE VECTOR.** MFEM's A-and-face dump
+(their reply to M-553/M-554) named the live `HDGDiffusionIntegrator` face
+residual. M-554's reference and float-rounded mesh (double
+9.484374876349e-02); scratch hooks, not committed
+(`runs/single-parity/face-shape-scratch.diff`): a wrapper around
+`HDGDiffusionIntegrator` that hands its face methods proxy elements whose
+`CalcShape()` returns single's float values, tabulated by the single build
+at the very points the double build evaluates (36 of them: 27 on the
+triangle's edges, 9 on the segment), `nice 19`.
+
+**Which face method reaches the root** (double, each result x1.001):
+
+| scaled | psi_ax from double |
+|---|---|
+| `AssembleHDGFaceVector()`, the live face vector | 0 (called once in the run) |
+| `AssembleHDGFaceMatrix( side, ... )`, one side | 0 |
+| `AssembleHDGFaceMatrix( trace, e1, e2, ... )`, both sides | -2.45e-7 |
+
+So without `TauFollowsReaction` the potential face term is the frozen
+bilinear one, assembled once from the two-sided face matrices, and its
+product is compensated by MFEM's residual (MFEM's element-loop reply).
+
+**Single's float shapes in the face methods:** +1.54e-6. The triangle's
+shapes at its edge points take the substitution everywhere; the segment's
+at the two-sided matrices' five points do not (a size mismatch in the
+scratch wrapper's lookup), so this is a lower bound on the segment's share
+and the whole of the triangle's. Against single's bias of 5e-5 and its
+1e-6-a-step wander at the floor (M-554), the face shapes are not the cause:
+a fixed perturbation of 1.5e-6, neither the bias nor the wander.

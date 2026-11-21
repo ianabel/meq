@@ -1499,6 +1499,16 @@ namespace meq
 		// compensatedResidualAvailable()).
 		bool compensatedResidual = false;
 
+		// [solver] CompensatedAssembly -- MFEM's B ( psi, div v ) and C
+		// < psihat, v.n > built from bases, exact monomial integrals and exact
+		// geometry in double-word real_t, each entry rounded once
+		// (DarcyHybridization::SetCompensatedAssembly()). Off by default. A
+		// sibling of CompensatedResidual rather than the same key: it acts
+		// once per assembly, not per residual, it has its own coverage
+		// (CanCompensateAssembly()), and the two are measured apart
+		// (MEASUREMENTS.md M-547, M-552).
+		bool compensatedAssembly = false;
+
 	// [solver] LocalFactorMode -- how the element-local blocks are factored.
 	//
 	// A FOURTH AXIS, independent of AssemblyMode, and the one of the batched

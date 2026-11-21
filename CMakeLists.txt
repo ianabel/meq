@@ -628,6 +628,25 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		endif()
 	endif()
 	message(STATUS "meq: MFEM's compensated residual (SetCompensatedResidual): ${MEQ_MFEM_HAS_COMPENSATED_RESIDUAL}")
+	# AND ITS SIBLINGS, read the same way: the element loop compensated
+	# (CanCompensateElementLoop()) and B and C assembled exactly, rounded once
+	# (SetCompensatedAssembly(), [solver] CompensatedAssembly).
+	set(MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP OFF)
+	set(MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY OFF)
+	if(EXISTS "${_meq_darcy_hyb}")
+		file(STRINGS "${_meq_darcy_hyb}" _meq_loop REGEX "CanCompensateElementLoop")
+		if(_meq_loop)
+			set(MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP ON)
+			target_compile_definitions(meq_core_objects PUBLIC MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP)
+		endif()
+		file(STRINGS "${_meq_darcy_hyb}" _meq_assembly REGEX "SetCompensatedAssembly")
+		if(_meq_assembly)
+			set(MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY ON)
+			target_compile_definitions(meq_core_objects PUBLIC MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY)
+		endif()
+	endif()
+	message(STATUS "meq: MFEM's compensated element loop (CanCompensateElementLoop): ${MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP}")
+	message(STATUS "meq: MFEM's compensated assembly (SetCompensatedAssembly): ${MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY}")
 
 	# Both src/ and src/meq/ are on the include path, so a header can be
 	# reached either as "Config.hpp" (which is how the existing sources
