@@ -4329,6 +4329,52 @@ namespace
 
 BOOST_AUTO_TEST_SUITE( mirror_keys )
 
+/// THE SUITE'S MIRRORS ARE THE SHIPPED ONES AT THE SUITE'S RESOLUTION.
+/// tests/data/mirror-*.toml are what every test that runs a mirror reads, at
+/// k = 2 and PlasmaSize 0.1; the shipped examples reach 5e-7 in their labels
+/// at a finer PlasmaSize (M-498). Comments aside,
+/// with each data path written from its own directory, the two differ in
+/// PolynomialDegree and PlasmaSize and in nothing else.
+BOOST_AUTO_TEST_CASE( the_fixture_mirrors_are_the_shipped_ones_but_for_resolution )
+{
+	auto lines = []( std::string const & relative, bool fixture )
+	{
+		std::ifstream file( meq::test::sourcePath( relative ) );
+		BOOST_TEST_REQUIRE( static_cast< bool >( file ), relative );
+		std::vector< std::string > out;
+		std::string line;
+		while ( std::getline( file, line ) )
+		{
+			if ( line.empty() || line[ 0 ] == '#' || line.rfind( "PolynomialDegree = ", 0 ) == 0
+			     || line.rfind( "PlasmaSize = ", 0 ) == 0 )
+				continue;
+			if ( fixture )
+			{
+				for ( std::string const from : { std::string( "\"../../tools/" ), std::string( "\"../../examples/" ) } )
+				{
+					std::size_t const at = line.find( from );
+					if ( at != std::string::npos )
+						line.replace( at, from.size(), from == "\"../../tools/" ? "\"../tools/" : "\"" );
+				}
+			}
+			out.push_back( line );
+		}
+		return out;
+	};
+	for ( char const * name : { "mirror-rotating.toml", "mirror-three-species.toml" } )
+	{
+		std::vector< std::string > const shipped = lines( std::string( "examples/" ) + name, false );
+		std::vector< std::string > const fixture = lines( std::string( "tests/data/" ) + name, true );
+		BOOST_TEST( shipped.size() == fixture.size(), name );
+		for ( std::size_t i = 0; i < std::min( shipped.size(), fixture.size() ); ++i )
+			BOOST_TEST( shipped[ i ] == fixture[ i ], name << ": the fixture has drifted from the shipped file" );
+		meq::Configuration const s( meq::test::sourcePath( std::string( "examples/" ) + name ) );
+		meq::Configuration const f( meq::test::sourcePath( std::string( "tests/data/" ) + name ) );
+		BOOST_TEST( f.getDiscretisation().polynomialDegree == 2, name );
+		BOOST_TEST( s.getDiscretisation().polynomialDegree >= f.getDiscretisation().polynomialDegree, name );
+	}
+}
+
 /// THE SHIPPED MIRROR PARSES TO THE PROBLEM IT CLAIMS TO POSE, and the two new
 /// numbers accept an integer node -- the asFloat() trap, which is what a user
 /// writing `AxialEdge = 2` meets first.
@@ -4386,6 +4432,11 @@ BOOST_AUTO_TEST_CASE( a_mirror_parses )
 		BOOST_TEST( c.getSource().axialEdge == 2.0, source.name );
 		BOOST_TEST( c.getSource().axisPoint.radius == 1.0, source.name );
 		BOOST_TEST( c.getSource().axisPoint.z == 0.0, source.name );
+		BOOST_TEST( !c.getSource().throatWarningRatio, source.name );
+		// The throat's warning threshold, an integer node read as a number.
+		meq::Configuration const t = parse( source.build( integers + "ThroatWarningRatio = 1\n",
+			"\n[boundary.electrode]\nR = 1\nZ = 0\n" + limiterTable ) );
+		BOOST_TEST( t.getSource().throatWarningRatio.value_or( 0.0 ) == 1.0, source.name );
 	}
 
 	// "one-sided" spelled out is the default, and parses beside nothing else.
@@ -4491,6 +4542,55 @@ BOOST_AUTO_TEST_CASE( a_box_support_defaults_to_the_mirrors_stabilisation )
 	}
 }
 
+/// [discretisation] CutRule: the exact cut rule at the plasma edge, TRUE BY
+/// DEFAULT BESIDE A BOX SUPPORT and false beside a one-sided one, where true
+/// is refused, naming EDGE-NEWTON-PLAN.md CE-5, until the driver runs with no
+/// sweeps. Each on both source types that carry a support, for the reserved-key
+/// trap's reason. The shipped mirrors take the default. (Its refusal under
+/// --device is the driver's: RotatingMirror's device suite.)
+BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_elsewhere )
+{
+	auto withDiscretisation = []( std::string text, std::string const & lines )
+	{
+		std::string const degree = "PolynomialDegree = 2\n";
+		std::size_t const at = text.find( degree );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		text.insert( at + degree.size(), lines );
+		return text;
+	};
+	std::string const oneSided = "Normalised = true\nPsiAxis = 1.0\n";
+	for ( NamedBuilder const & source : normalisedSources() )
+	{
+		std::string const box = source.build( boxScalars, electrodeTable + limiterTable );
+		BOOST_TEST( parse( box ).getDiscretisation().cutRule, source.name << ": a box's default" );
+		BOOST_TEST( parse( withDiscretisation( box, "CutRule = true\n" ) ).getDiscretisation().cutRule, source.name );
+		BOOST_TEST( !parse( withDiscretisation( box, "CutRule = false\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+
+		std::string const tokamak = source.build( oneSided, "" );
+		BOOST_TEST( !parse( tokamak ).getDiscretisation().cutRule, source.name << ": a one-sided default" );
+		BOOST_TEST( !parse( withDiscretisation( tokamak, "CutRule = false\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+		BOOST_TEST( refusedKey( withDiscretisation( tokamak, "CutRule = true\n" ) ) == "discretisation.CutRule",
+		            source.name );
+		BOOST_TEST( refusalMessage( withDiscretisation( tokamak, "CutRule = true\n" ) ).find( "CE-5" )
+		            != std::string::npos, source.name );
+		BOOST_TEST( refusedKey( withDiscretisation( box, "CutRule = 1\n" ) ) == "discretisation.CutRule",
+		            source.name << ": a number is not a boolean" );
+
+		// The following tau beside the cut rule: refused at the box's
+		// default and by name, and read beside CutRule = false.
+		BOOST_TEST( refusedKey( withDiscretisation( box, "TauFollowsReaction = 10\n" ) )
+		            == "discretisation.TauFollowsReaction", source.name );
+		BOOST_TEST( refusalMessage( withDiscretisation( box, "TauFollowsReaction = 10\n" ) ).find( "CutRule = false" )
+		            != std::string::npos, source.name );
+		BOOST_TEST( parse( withDiscretisation( box, "CutRule = false\nTauFollowsReaction = 10\n" ) )
+		            .getDiscretisation().tauFollowsReaction == 10.0, source.name );
+	}
+	for ( char const * name : { "mirror-rotating.toml", "mirror-three-species.toml" } )
+		BOOST_TEST( meq::Configuration( ( examplesDirectory() / name ).string() ).getDiscretisation().cutRule, name );
+}
+
 /// EVERY MIRROR KEY IS REFUSED, WITH ITS OWN KEY NAMED, ON BOTH SOURCE TYPES
 /// THAT CAN CARRY IT -- the pairing, not the refusal, is the assertion -- and
 /// is an unknown key on the two that cannot.
@@ -4523,6 +4623,13 @@ BOOST_AUTO_TEST_CASE( the_mirror_keys_are_refused_on_every_source_that_could_car
 		{ "AxialEdge = inf", boxed + "AxialEdge = inf\n", electrodeTable, "source.AxialEdge" },
 		{ "AxialEdge without box", normalisedOnly + "ConfineToPlasma = true\nAxialEdge = 1.5\n",
 		  axisTable, "source.AxialEdge" },
+		{ "ThroatWarningRatio without Normalised", "ThroatWarningRatio = 0.1\n", "", "source.ThroatWarningRatio" },
+		{ "ThroatWarningRatio without box", normalisedOnly + "ConfineToPlasma = true\nThroatWarningRatio = 0.1\n",
+		  axisTable, "source.ThroatWarningRatio" },
+		{ "ThroatWarningRatio = 0", boxScalars + "ThroatWarningRatio = 0\n", electrodeTable + limiterTable,
+		  "source.ThroatWarningRatio" },
+		{ "ThroatWarningRatio = -1", boxScalars + "ThroatWarningRatio = -1\n", electrodeTable + limiterTable,
+		  "source.ThroatWarningRatio" },
 		{ "a misspelt SupportShape",
 		  normalisedOnly + "ConfineToPlasma = true\nSupportShape = \"Box\"\n", "",
 		  "source.SupportShape" },

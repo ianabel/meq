@@ -1,0 +1,616 @@
+#ifndef MEQ_CUTROUTE_HPP
+#define MEQ_CUTROUTE_HPP
+
+#include "CutKernels.hpp"
+#include "CutRule.hpp"
+#include "DeviceBasis.hpp"
+#include "SourceView.hpp"
+
+#include "mfem.hpp"
+
+#include <functional>
+#include <optional>
+#include <vector>
+
+/**
+ * @file
+ *
+ * THE EXACT CUT RULE'S DEVICE ROUTE: EDGE-NEWTON-PLAN.md SECTION 5.3's K1 TO
+ * K4 AND SECTION 5.2's SPLIT.
+ *
+ * The uniform batched route keeps every element the certificate calls uncut;
+ * its integrand returns zero on the cut ones (cutFlags()). Those are
+ * integrated here, on their own ragged rules, into one potential-row vector
+ * and one potential block each, which upstream's additive element-local term
+ * (DarcyHybridization::NPCResidual()/NPCGradient() with an element list) adds
+ * before NonlinearResidualFinish() and before D is factored. A border's
+ * column or row takes the same split: the plasma loops skip a cut element and
+ * this adds its share.
+ *
+ *   * K1, THE CERTIFICATE, is a PLACEHOLDER with ONE label: every element's
+ *     Bernstein form of s( psi_h - psi_b ) and CutRule::classify() on it, to
+ *     the bit of the host's. EDGE-NEWTON-PLAN.md CE-8 makes the label per
+ *     element (the mirror's box: psi_inner beside psi_bnd), so what K3 and K4
+ *     read is already per element -- the Bernstein coefficients, the label
+ *     and its sign -- and only locate()'s one-label fill is replaced then.
+ *   * K2, THE LIST, is mfem::CopyFlagged: the elements K1 calls cut.
+ *   * K3, THE RULE, is meq::cutRuleLeaves() (CutKernels.hpp), one thread per
+ *     cut element, and the point expansion one thread per leaf. BOUNDED: an
+ *     element past the stack, the leaf capacity or the point bound is
+ *     flagged, built on the host by meq::CutRule, and counted
+ *     (overflowCount()); its owner prints the count.
+ *   * K4, THE SOURCE, is a coefficient per point (one thread per point,
+ *     cutPointCoefficient()) and then, per cut element, one thread per output
+ *     entry summing its element's points IN THE HOST'S ORDER, Neumaier-
+ *     compensated as SourceIntegrator's CompensatedSum is: the ordered,
+ *     single-thread sum meq::DeviceRows' contract asks of a border's sums,
+ *     and no reassociating reduction anywhere.
+ *
+ * What is left on the host, counted: the elements K3 overflows, and every
+ * element the caller marks host-classified -- the X-point's patch, whose
+ * split and anchored rules (SourceIntegrator::certifySplit(),
+ * certifyPolar()) are not ported. Their terms come from the caller's host
+ * functions (HostTerm) and are added into their slots on the device.
+ */
+
+namespace meq
+{
+	/// Which term K4 integrates on the cut elements' rules.
+	enum class CutQuantity : int
+	{
+		/// The residual's potential rows: -w ( F_in + coil )/R phi_i over the
+		/// inside rule, -w coil/R phi_i over the outside rule.
+		Residual = 0,
+		/// The potential block: -theta w dF/dpsi_in/R phi_i phi_j inside, and
+		/// J^Gamma, -s theta_Gamma [F] |det J| w/( R |grad psi_h| ) phi_i phi_j,
+		/// on the surface rule.
+		Jacobian = 1,
+		/// psi_ax's column: -w dF/dpsi_ax/R phi_i inside; no edge.
+		AxisColumn = 2,
+		/// psi_bnd's column: -w dF/dpsi_bnd/R phi_i inside, and the edge's
+		/// + s theta_Gamma beta [F] |det J| w/( R |grad psi_h| ) phi_i.
+		BoundaryColumn = 3,
+		/// The current scale's column: -w ( F_p/scale )/R phi_i; no edge.
+		CurrentColumn = 4,
+		/// The current's row: w dF_p/dpsi/R phi_i and the edge's [F] part.
+		CurrentRow = 5,
+		/// The corner's two totals: w dF/dpsi_ax/R, no edge ...
+		CornerAxis = 6,
+		/// ... and w dF/dpsi_bnd/R with the edge's -[F] part.
+		CornerBoundary = 7,
+		/// The delivered current: w F_p/R; no edge.
+		Current = 8
+	};
+
+	/// Whether @a quantity is a block (nd x nd per element) rather than a
+	/// row (nd per element, and a total).
+	inline bool cutQuantityIsBlock( CutQuantity quantity )
+	{
+		return quantity == CutQuantity::Jacobian;
+	}
+
+	/**
+	 * K4's PHYSICS AND WEIGHTS, as plain data a kernel captures: the POD
+	 * source and its coils, the linearisation's theta, the edge's
+	 * theta_Gamma (CutPlasmaEdge::edgeWeight times the step's
+	 * LinearisationChoice::edge, times CutPlasmaEdge::borderEdgeWeight on a
+	 * border), and the current scale a CurrentColumn divides by. Pointers
+	 * are device pointers. No default member initialisers.
+	 */
+	struct CutSourcePhysics
+	{
+		SourceView source;
+		KnotView const *knots;
+		CoilView const *coils;
+		int coilCount;
+		SourceReal permeability;
+		mfem::real_t reaction;
+		mfem::real_t edge;
+		mfem::real_t scale;
+		/// CutPlasmaEdge::outerLabelEdgeWeight and innerLabelEdgeWeight: the
+		/// per-label control on each label's edge part.
+		mfem::real_t outerWeight;
+		mfem::real_t innerWeight;
+	};
+
+	/**
+	 * THE LABELS AN ELEMENT MAY BE CUT BY (EDGE-NEWTON-PLAN.md section 1.9):
+	 * the outer label s( psi_h - psi_bnd ) always, and beside a box the inner
+	 * s( psi_inner - psi_h ), s the span's sign. Plain data for K1.
+	 */
+	struct CutLabels
+	{
+		double outer;  ///< psi_bnd, NormalisedSource::supportBoundary()
+		double inner;  ///< psi_inner, NormalisedSource::supportAxis()
+		double sign;   ///< s
+		int box;       ///< whether the inner label is an edge
+	};
+
+	/**
+	 * Everything one point's coefficient needs: the physics, the element's
+	 * map and level-set field, and the point. No default member initialisers.
+	 */
+	struct CutPointInputs
+	{
+		CutSourcePhysics physics;
+		int quantity;
+		TriangleBasisView basis;
+		AffineTriangle const *maps;
+		int const *elementDofs;     ///< e*nd + j
+		mfem::real_t const *state;  ///< the potential, at potentialStart
+		int potentialStart;
+		mfem::real_t const *interpolant; ///< I_r psi_c's e*nd + j, or null
+		SourceReal const *labels;        ///< per element: the cutting label's flux
+		mfem::real_t const *signs;       ///< per element: s outer, -s inner
+		int const *labelKinds;           ///< per element: 0 outer, 1 inner
+		int dofs;
+	};
+
+	/// The element's level-set field's monomial coefficients: its potential
+	/// dofs, plus I_r psi_c's under the conductor split (levelSetField()).
+	MFEM_HOST_DEVICE inline void cutFieldCoefficients( CutPointInputs const &in, int element,
+	                                                   mfem::real_t *coefficients )
+	{
+		mfem::real_t u[ triangleBasisMaxDofs ];
+		for ( int j = 0; j < in.dofs; ++j )
+		{
+			u[ j ] = in.state[ in.potentialStart + in.elementDofs[ element*in.dofs + j ] ];
+			if ( in.interpolant )
+				u[ j ] = u[ j ] + in.interpolant[ element*in.dofs + j ];
+		}
+		triangleBasisCoefficients( in.basis, u, coefficients );
+	}
+
+	/**
+	 * THE SHAPE FUNCTIONS AT ( xi, eta ): phi_i = sum_b change[ b ][ i ]
+	 * m_b( xi, eta ), m_b the barycentric monomials in evaluateTriangleBasis()'s
+	 * order, so that sum_i u_i phi_i is that function's value.
+	 */
+	MFEM_HOST_DEVICE inline void cutShapes( TriangleBasisView const &basis, mfem::real_t xi, mfem::real_t eta,
+	                                        mfem::real_t *phi )
+	{
+		int const degree = basis.degree;
+		mfem::real_t const lambda0 = mfem::real_t( 1 ) - xi - eta;
+		mfem::real_t p0[ triangleBasisMaxDegree + 1 ];
+		mfem::real_t p1[ triangleBasisMaxDegree + 1 ];
+		mfem::real_t p2[ triangleBasisMaxDegree + 1 ];
+		p0[ 0 ] = 1;
+		p1[ 0 ] = 1;
+		p2[ 0 ] = 1;
+		for ( int e = 1; e <= degree; ++e )
+		{
+			p0[ e ] = p0[ e - 1 ]*lambda0;
+			p1[ e ] = p1[ e - 1 ]*xi;
+			p2[ e ] = p2[ e - 1 ]*eta;
+		}
+		for ( int i = 0; i < basis.dofs; ++i )
+			phi[ i ] = 0;
+		int at = 0;
+		for ( int j = 0; j <= degree; ++j )
+			for ( int k = 0; k <= degree - j; ++k, ++at )
+			{
+				mfem::real_t const monomial = p0[ degree - j - k ]*p1[ j ]*p2[ k ];
+				for ( int i = 0; i < basis.dofs; ++i )
+					phi[ i ] += basis.change[ at*basis.dofs + i ]*monomial;
+			}
+	}
+
+	/**
+	 * K4'S COEFFICIENT AT ONE POINT of a cut element's rule: what multiplies
+	 * phi_i (or phi_i phi_j) there, in the host consumer's expression and
+	 * order (SourceIntegrator::assembleCutElement() and integrateCutBorder()).
+	 * @a side is a meq::CutRuleSide; ( xi, eta ) the point and @a weight its
+	 * reference weight. Zero where the quantity has no term on that side.
+	 */
+	MFEM_HOST_DEVICE inline mfem::real_t cutPointCoefficient( CutPointInputs const &in, int element, int side,
+	                                                          mfem::real_t xi, mfem::real_t eta,
+	                                                          mfem::real_t weight )
+	{
+		/*
+		 * THE SOURCE AND THE POINT'S COEFFICIENT IN DOUBLE, rounded to real_t
+		 * once, as SourceIntegrator forms -w F/R and integrateCutBorder()
+		 * forms w g/R (meq::SourceReal, M-514); the point, its potential and
+		 * the gradient stay real_t, as the host's are.
+		 */
+		CutSourcePhysics const &f = in.physics;
+		AffineTriangle const &map = in.maps[ element ];
+		mfem::real_t radius = 0;
+		mfem::real_t z = 0;
+		affineTransform( map, xi, eta, radius, z );
+		mfem::real_t coefficients[ triangleBasisMaxDofs ];
+		cutFieldCoefficients( in, element, coefficients );
+		int const quantity = in.quantity;
+		SourceReal const r = radius;
+
+		if ( side == static_cast< int >( CutRuleSide::Outside ) )
+		{
+			if ( quantity != static_cast< int >( CutQuantity::Residual ) )
+				return 0;
+			SourceReal const outside = coilF( f.coils, f.coilCount, f.permeability, radius, z );
+			if ( outside == SourceReal( 0 ) )
+				return 0;
+			return static_cast< mfem::real_t >( -SourceReal( weight )*SourceReal( map.determinant )*outside/r );
+		}
+
+		if ( side == static_cast< int >( CutRuleSide::Inside ) )
+		{
+			mfem::real_t psiValue = 0;
+			evaluateTriangleBasis( in.basis.degree, coefficients, xi, eta, psiValue, nullptr, nullptr );
+			SourceReal const psi = psiValue;
+			SourceReal const w = SourceReal( weight )*SourceReal( map.determinant );
+			SourceReal value = 0;
+			switch ( quantity )
+			{
+				case static_cast< int >( CutQuantity::Residual ):
+				{
+					SourceReal const inside = sourceFInside( f.source, f.knots, radius, z, psi )
+					                          + coilF( f.coils, f.coilCount, f.permeability, radius, z );
+					value = -w*inside/r;
+					break;
+				}
+				case static_cast< int >( CutQuantity::Jacobian ):
+					value = -SourceReal( f.reaction )*w*sourceDFdPsiInside( f.source, f.knots, radius, z, psi )/r;
+					break;
+				case static_cast< int >( CutQuantity::AxisColumn ):
+				case static_cast< int >( CutQuantity::BoundaryColumn ):
+				case static_cast< int >( CutQuantity::CornerAxis ):
+				case static_cast< int >( CutQuantity::CornerBoundary ):
+				{
+					SourceReal dAxis = 0, dBoundary = 0;
+					sourceNormalisationDerivativesInside( f.source, f.knots, radius, z, psi, dAxis, dBoundary );
+					SourceReal g = 0;
+					if ( quantity == static_cast< int >( CutQuantity::AxisColumn ) )
+						g = -dAxis;
+					else if ( quantity == static_cast< int >( CutQuantity::BoundaryColumn ) )
+						g = -dBoundary;
+					else if ( quantity == static_cast< int >( CutQuantity::CornerAxis ) )
+						g = dAxis;
+					else
+						g = dBoundary;
+					value = w*g/r;
+					break;
+				}
+				case static_cast< int >( CutQuantity::CurrentColumn ):
+					value = w*( -sourceFInside( f.source, f.knots, radius, z, psi )/SourceReal( f.scale ) )/r;
+					break;
+				case static_cast< int >( CutQuantity::CurrentRow ):
+					value = w*sourceDFdPsiInside( f.source, f.knots, radius, z, psi )/r;
+					break;
+				case static_cast< int >( CutQuantity::Current ):
+					value = w*sourceFInside( f.source, f.knots, radius, z, psi )/r;
+					break;
+				default:
+					return 0;
+			}
+			return static_cast< mfem::real_t >( value );
+		}
+
+		/*
+		 * The surface rule: the edge's part, on the quantities that carry one,
+		 * at the label that cuts the element (EDGE-NEWTON-PLAN.md sections 1.5
+		 * and 1.9): psi_bnd's column and corner take the outer edge, the
+		 * psi_ax slot -- a box's psi_inner -- the inner one, the residual's
+		 * Jacobian and the current's row both; each label's control weight.
+		 */
+		bool const inner = in.labelKinds[ element ] == 1;
+		SourceReal direction = 0;
+		switch ( quantity )
+		{
+			case static_cast< int >( CutQuantity::Jacobian ):
+				direction = -1;
+				break;
+			case static_cast< int >( CutQuantity::BoundaryColumn ):
+				direction = inner ? 0 : 1;
+				break;
+			case static_cast< int >( CutQuantity::AxisColumn ):
+				direction = inner ? 1 : 0;
+				break;
+			case static_cast< int >( CutQuantity::CurrentRow ):
+				direction = 1;
+				break;
+			case static_cast< int >( CutQuantity::CornerAxis ):
+				direction = inner ? -1 : 0;
+				break;
+			case static_cast< int >( CutQuantity::CornerBoundary ):
+				direction = inner ? 0 : -1;
+				break;
+			default:
+				return 0;
+		}
+		if ( direction == SourceReal( 0 ) )
+			return 0;
+		direction *= SourceReal( inner ? f.innerWeight : f.outerWeight );
+		if ( f.edge == mfem::real_t( 0 ) )
+			return 0;
+		SourceReal const jump = sourceEdgeJump( f.source, f.knots, radius, z, in.labels[ element ] );
+		if ( jump == SourceReal( 0 ) )
+			return 0;
+		mfem::real_t value = 0, gx = 0, gy = 0;
+		evaluateTriangleBasis( in.basis.degree, coefficients, xi, eta, value, &gx, &gy );
+		SourceReal const gradient = std::sqrt( SourceReal( gx )*SourceReal( gx ) + SourceReal( gy )*SourceReal( gy ) );
+		SourceReal const determinant = map.determinant < mfem::real_t( 0 ) ? -map.determinant : map.determinant;
+		return static_cast< mfem::real_t >( direction*SourceReal( in.signs[ element ] )*SourceReal( f.edge )*jump
+		                                    *determinant*SourceReal( weight )/( r*gradient ) );
+	}
+
+	/**
+	 * A cut element's term, computed on the host: what the caller supplies
+	 * for every element the route did not build -- K3's overflow and the
+	 * host-classified ones. @a elfun is the element's potential dofs (the
+	 * level-set field's own, I_r psi_c not added); @a out is sized nd + 1
+	 * (the rows, then the total) for a row quantity and nd^2 (column-major)
+	 * for the block.
+	 */
+	using CutHostTerm = std::function< void( int element, mfem::Vector const &elfun, mfem::Vector &out ) >;
+
+	/**
+	 * The route: phase B once per space and rule, locate() once per state,
+	 * integrate() once per term. Every buffer it hands out is left
+	 * DEVICE-VALID. A host build has no kernels, so prepare() refuses and the
+	 * caller keeps the host loops.
+	 */
+	class DeviceCutRoute
+	{
+		public:
+			/**
+			 * Phase B: the rule's tables, the lattice shapes, the change of
+			 * basis, the element maps and dofs, and I_r psi_c's coefficients
+			 * (@a interpolant, element-contiguous, empty without the split).
+			 * @a pointBound caps the volume points one element may carry on
+			 * the device (cutDevicePointBound()).
+			 * @return false, having kept nothing, without device kernels, on a
+			 *         space that is not one scalar L2 triangle element of degree
+			 *         1 to 4, or on a mesh with a curved or degenerate element.
+			 */
+			bool prepare( mfem::FiniteElementSpace &potential, CutRule< mfem::real_t > const &rule,
+			              std::vector< double > const &interpolant, int pointBound,
+			              CoordinateField *coordinates = nullptr );
+
+			bool prepared() const;
+
+			/**
+			 * K1, K2 AND K3 at the potential @a potential from @a potentialStart.
+			 * An element is a candidate where @a component (device, per
+			 * element: XP-1's fill) is non-zero and, beside a box whose ends
+			 * are planes, @a membership (per element, the throat's: SourceIntegrator::
+			 * throatMembership()) is not negative; one in @a hostClassified is
+			 * certified on the host by @a isHostCut instead (the X-point's
+			 * patch). K1 certifies each candidate against @a labels as
+			 * SourceIntegrator::certify() and certifyBox() do: cut by one
+			 * label, its rule built on that label; by both, doubly cut, Inside
+			 * and not listed (doublyCut()). Overflow elements keep their slots
+			 * in the device's list and take host terms; host-cut ones are
+			 * listed after them.
+			 */
+			bool locate( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const &component,
+			             mfem::Array< int > const *membership, std::vector< int > const &hostClassified,
+			             CutLabels const &labels,
+			             std::function< bool( int element, mfem::Vector const &elfun ) > const &isHostCut );
+
+			/**
+			 * K1 ON EVERY CANDIDATE, as locate() takes them: the elements both
+			 * of a box's labels cut, ascending, in @a out -- what
+			 * SourceIntegrator::classifyElement() flags, to the element. Only
+			 * the count crosses unless there are any. Touches nothing locate()
+			 * built.
+			 */
+			bool doublyCut( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const &component,
+			                mfem::Array< int > const *membership, CutLabels const &labels, std::vector< int > &out );
+
+			/**
+			 * K1 ON EVERY CANDIDATE WITH THE CROSSINGS COUNTED: the elements
+			 * whose cutting label crosses their boundary more than twice --
+			 * SourceIntegrator::labelCrossings() above 2, element for element
+			 * (cutBoundaryCrossings()) -- ascending, in @a out. @a component
+			 * null reads every element, as labelCrossings() does beside a
+			 * one-sided support; @a hostClassified's elements count none, as
+			 * the X-point's patch does there. False, nothing listed, where an
+			 * element's walk outgrows cutCrossingStack. Touches nothing
+			 * locate() built.
+			 */
+			bool multiArc( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const *component,
+			               mfem::Array< int > const *membership, std::vector< int > const &hostClassified,
+			               CutLabels const &labels, std::vector< int > &out );
+
+			/**
+			 * K1 ON EVERY ELEMENT, its certificate kept where it is computed:
+			 * how many differ from the last call's (@a changed), unless
+			 * @a fresh. @a hostClassified's elements are Cut, as the X-point's
+			 * split always calls them. @a component null reads every element,
+			 * as SourceIntegrator::certify() does; beside a box it is the
+			 * fill's, which certifyBox() reads. Touches nothing locate() built.
+			 */
+			bool certificateChanges( mfem::Vector const &potential, int potentialStart,
+			                         mfem::Array< int > const *component, mfem::Array< int > const *membership,
+			                         std::vector< int > const &hostClassified, CutLabels const &labels, bool fresh,
+			                         int &changed );
+
+			/// Every listed element: device-built first, then host ones.
+			mfem::Array< int > const &elements() const;
+			/// Per element, non-zero on every listed one.
+			mfem::Array< int > const &cutFlags() const;
+			int deviceCount() const;
+			std::vector< int > const &hostElements() const;
+			/// K3's overflow at the last locate(), and over the route's life.
+			int overflowCount() const;
+			long overflowTotal() const;
+			/// Host-classified elements found cut at the last locate(), and
+			/// over the route's life.
+			int hostClassifiedCount() const;
+			long hostClassifiedTotal() const;
+			/// The most volume points one element's rule carried, over the
+			/// route's life, among the elements K3 built: what a point bound
+			/// is measured against.
+			int largestPoints() const;
+
+			/**
+			 * K4: @a quantity on every listed element, into @a out --
+			 * `elements().Size() * nd` rows (and @a totals, one per element)
+			 * for a row quantity, `elements().Size() * nd * nd` for the block,
+			 * column-major per element. Host elements' terms from @a host.
+			 */
+			bool integrate( CutQuantity quantity, CutSourcePhysics const &physics, mfem::Vector const &potential,
+			                int potentialStart, mfem::Vector &out, mfem::Vector *totals,
+			                CutHostTerm const &host );
+
+			/**
+			 * The rule K3 built for listed device element @a index, its points
+			 * in build()'s order, brought to the host: CutRouteTests' parity
+			 * instrument against meq::CutRule::build(). Not for production.
+			 */
+			void hostRule( int index, CutQuadrature< mfem::real_t > &rule, CutElementRecord &record ) const;
+
+			/// `out[ start + dof_j( e ) ] += rows[ k*nd + j ]` over the list.
+			bool scatterRows( mfem::Vector const &rows, int start, mfem::Vector &out ) const;
+			/// `perElement[ elements[ k ] ] = totals[ k ]` over the list.
+			bool scatterTotals( mfem::Vector const &totals, mfem::Vector &perElement ) const;
+
+			/**
+			 * EVERY CUT ELEMENT'S TERMS FROM THE HOST, K3 and K4 not run: the
+			 * caller's HostTerm on each listed element, added through the same
+			 * slots. Off by default; the parity instrument that separates the
+			 * hook from the kernels (CutRouteTests).
+			 */
+			void setHostTerms( bool all );
+
+			int dofsPerElement() const;
+			int pointBound() const;
+
+		private:
+			CutTables< mfem::real_t > deviceTables() const;
+			CutPointInputs pointInputs( CutQuantity quantity, CutSourcePhysics const &physics,
+			                            mfem::Vector const &potential, int potentialStart ) const;
+			/// The listed host element @a k's potential dofs, brought down.
+			void hostElementDofs( mfem::Vector const &potential, int potentialStart, std::vector< int > const &which,
+			                      std::vector< mfem::Vector > &elfuns ) const;
+
+			bool ready = false;
+			bool hostTermsOnly = false;
+			mfem::FiniteElementSpace const *space = nullptr;
+			long sequence = -1;
+			int elementCount = 0;
+			int dofs = 0;
+			int count = 0;
+			int bound = 0;
+			int capacity = 0;
+			CutTables< mfem::real_t > hostTables{};
+			mfem::Vector tableData;
+			std::vector< int > tableOffsets;
+			mfem::Vector latticeShape;
+			mfem::Array< int > elementDofs;
+			mfem::Array< AffineTriangle > maps;
+			DeviceTriangleBasis basis;
+			mfem::Vector interpolantData;
+			bool hasInterpolant = false;
+			mfem::Array< int > indices;
+
+			/// K1 into the certificate buffers below, for certificateChanges()
+			/// and doublyCut().
+			bool classifyEvery( mfem::Vector const &potential, int potentialStart, mfem::Array< int > const &component,
+			                    mfem::Array< int > const *membership, std::vector< int > const &hostClassified,
+			                    CutLabels const &labels, bool crossings = false );
+
+			// certificateChanges()'s and doublyCut()'s own.
+			mfem::Array< int > everyElement;
+			mfem::Array< int > certificateCandidates;
+			mfem::Array< int > certificates;
+			mfem::Array< int > previousCertificates;
+			mfem::Array< int > certificateFlags;
+			mfem::Vector certificateCoefficients;
+			mfem::Array< SourceReal > certificateLabels;
+			mfem::Vector certificateSigns;
+			mfem::Array< int > certificateKinds;
+			mfem::Array< int > certificateDoubly;
+			mfem::Array< int > certificateMultiArc;
+			mfem::Array< int > certificateCrossingOverflow;
+
+			// Per locate().
+			mfem::Array< int > candidates;
+			mfem::Array< int > classes;
+			mfem::Array< int > flags;
+			mfem::Vector coefficients;
+			mfem::Array< SourceReal > labels;
+			mfem::Vector signs;
+			mfem::Array< int > labelKinds;
+			mfem::Array< int > doubly;
+			mfem::Array< int > deviceList;
+			mfem::Array< int > selected;
+			mfem::Array< int > list;
+			int built = 0;
+			std::vector< int > hostList;
+			int overflows = 0;
+			long overflowSum = 0;
+			int largest = 0;
+			int hostCut = 0;
+			long hostCutSum = 0;
+			mfem::Array< CutLeaf< mfem::real_t > > leaves;
+			mfem::Array< CutElementRecord > records;
+			mfem::Array< int > pointCounts;   // 3 x built: inside, outside, surface
+			mfem::Array< int > pointOffsets;  // 3 x ( built + 1 )
+			int totals[ 3 ] = { 0, 0, 0 };
+			mfem::Vector pointX[ 3 ];
+			mfem::Vector pointY[ 3 ];
+			mfem::Vector pointW[ 3 ];
+			mfem::Vector pointCoefficient[ 3 ];
+			mfem::Vector hostTerms;
+			mfem::Array< int > hostSlots;
+	};
+
+	/**
+	 * THE DEVICE'S POINT BOUND PER CUT ELEMENT, derived where @a requested
+	 * is unset: a tangency followed to the depth cap @a maximumDepth, about
+	 * eighteen leaves a level of at most 2 p^2 points each, 36 d p^2 for
+	 * @a gaussPoints p (CutPlasmaEdge::devicePointBound). K3's leaf capacity
+	 * is the bound over p^2, every leaf carrying at least p^2.
+	 */
+	int cutDevicePointBound( std::optional< int > const &requested, int gaussPoints, int maximumDepth );
+
+	/// The kernel halves, in CutRouteDevice.cpp; false without a device
+	/// language. See AxisSearch.hpp for why the split.
+	bool cutClassifyKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &latticeShape,
+	                        mfem::Array< int > const &elementDofs, mfem::Vector const &potential, int potentialStart,
+	                        mfem::Vector const *interpolant, mfem::Array< int > const &candidates, int elements,
+	                        int dofs, CutLabels const &labelsIn, mfem::Vector &coefficients,
+	                        mfem::Array< int > &classes, mfem::Array< int > &flags, mfem::Array< SourceReal > &labels,
+	                        mfem::Vector &signs, mfem::Array< int > &labelKinds, mfem::Array< int > &doubly,
+	                        mfem::Array< int > *multiArc = nullptr, mfem::Array< int > *crossingOverflow = nullptr );
+	/// mfem::CopyFlagged of @a indices where @a flags: the cut list.
+	bool cutSelectKernel( mfem::Array< int > const &indices, mfem::Array< int > const &flags,
+	                      mfem::Array< int > &out, mfem::Array< int > &selectedCount, int &selected );
+	bool cutLeavesKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &coefficients,
+	                      mfem::Array< int > const &list, int built, int capacity, int pointBound,
+	                      mfem::Array< CutLeaf< mfem::real_t > > &leaves, mfem::Array< CutElementRecord > &records,
+	                      mfem::Array< int > &pointCounts, int &overflows, int &largest );
+	bool cutOffsetsKernel( mfem::Array< int > const &pointCounts, int built, mfem::Array< int > &pointOffsets,
+	                       int totals[ 3 ] );
+	bool cutExpandKernel( CutTables< mfem::real_t > const &tables, mfem::Array< CutLeaf< mfem::real_t > > const &leaves,
+	                      mfem::Array< CutElementRecord > const &records, mfem::Array< int > const &pointOffsets,
+	                      int built, int capacity, mfem::Vector *x, mfem::Vector *y, mfem::Vector *w );
+	bool cutCoefficientKernel( CutPointInputs const &inputs, mfem::Array< int > const &list,
+	                           mfem::Array< int > const &pointOffsets, int built, int side, int points,
+	                           mfem::Vector const &x, mfem::Vector const &y, mfem::Vector const &w,
+	                           mfem::Vector &coefficient );
+	bool cutSumKernel( TriangleBasisView const &basis, mfem::Array< int > const &pointOffsets, int built,
+	                   int listed, bool block, int quantity, mfem::Vector const *x, mfem::Vector const *y,
+	                   mfem::Vector const *coefficient, mfem::Vector &out, mfem::Vector *totals );
+	bool cutAddSlotsKernel( mfem::Vector const &terms, mfem::Array< int > const &slots, int width, int totalWidth,
+	                        mfem::Vector &out, mfem::Vector *totals );
+	bool cutScatterRowsKernel( mfem::Array< int > const &list, mfem::Array< int > const &elementDofs, int dofs,
+	                           mfem::Vector const &rows, int start, mfem::Vector &out );
+	bool cutScatterTotalsKernel( mfem::Array< int > const &list, mfem::Vector const &totals,
+	                             mfem::Vector &perElement );
+	/// candidates[ e ] = component[ e ] != 0 and membership[ e ] >= 0 (no
+	/// membership: every element), and 2 at @a hostClassified's elements
+	/// where that holds.
+	bool cutCandidatesKernel( mfem::Array< int > const &component, mfem::Array< int > const *membership,
+	                          mfem::Array< int > const &hostClassified, int elements, mfem::Array< int > &candidates );
+	/// The number of @a certificates (host-classified read as Cut) that
+	/// differ from @a previous, which takes them.
+	bool cutCertificatesKernel( mfem::Array< int > const &certificates, mfem::Array< int > &previous, bool fresh,
+	                            int &changed );
+	bool cutSetFlagsKernel( mfem::Array< int > const &which, mfem::Array< int > &flags );
+	bool cutGatherDofsKernel( mfem::Array< int > const &which, mfem::Array< int > const &elementDofs, int dofs,
+	                          mfem::Vector const &potential, int potentialStart, mfem::Vector &out );
+}
+
+#endif

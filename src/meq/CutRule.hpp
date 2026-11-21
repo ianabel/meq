@@ -160,6 +160,13 @@ namespace meq
 		std::vector< CutVolumePoint< Real > > outside;
 		std::vector< CutSurfacePoint< Real > > surface;
 		CutRuleCounts counts;
+		/// Which of its caller's level sets the rules were built on. CutRule
+		/// neither reads nor writes it; meq::SourceIntegrator sets it, 0 for
+		/// the support's edge psi_bnd and 1 for a box's inner label psi_inner
+		/// (EDGE-NEWTON-PLAN.md section 1.9), so that the edge term and the
+		/// borders' edge parts read the jump and the sign of the label that
+		/// cuts the element.
+		int levelSet = 0;
 	};
 
 	/**
@@ -204,6 +211,46 @@ namespace meq
 	int cutGaussPoints( int volumeDegree, int interfaceOrder );
 
 	/**
+	 * THE CONSTRUCTION'S FIXED TABLES AND PARAMETERS AS PLAIN POINTERS: what
+	 * meq::CutRule::tables() hands out and what EDGE-NEWTON-PLAN.md section
+	 * 5.3's K3 copies to the device (meq::DeviceCutRoute), so that the device's
+	 * rule is built from the same numbers in the same order as build()'s
+	 * (src/meq/CutKernels.hpp). Host pointers into the CutRule, valid for its
+	 * lifetime. Every table is at the Gauss points, `rows = p^2` per
+	 * sub-element; the layouts are CutRule's private members'.
+	 *
+	 * No default member initialisers: a device copy of it must be trivial.
+	 */
+	template< typename Real >
+	struct CutTables
+	{
+		int degree;                   ///< n
+		int count;                    ///< ( n+1 )( n+2 )/2
+		int order;                    ///< m
+		int gauss;                    ///< p
+		int rows;                     ///< p^2
+		int maximumDepth;             ///< R3
+		Real vertexSnap;              ///< R1
+		Real chordFloor;              ///< R1
+		Real interfaceTolerance;      ///< R5
+		int checkInterface;           ///< whether R5's tolerance is finite
+		Real const *latticeInverse;   ///< count x count
+		Real const *curveValue;       ///< p x ( m + 1 )
+		Real const *curveDerivative;  ///< p x ( m + 1 )
+		Real const *curveWeight;      ///< p
+		Real const *trianglePosition; ///< rows x ( m + 2 )
+		Real const *triangleDa;
+		Real const *triangleDb;
+		Real const *triangleWeight;   ///< rows
+		Real const *quadPosition;     ///< rows x ( m + 3 )
+		Real const *quadDa;
+		Real const *quadDb;
+		Real const *quadWeight;       ///< rows
+		Real const *fullA;            ///< rows
+		Real const *fullB;            ///< rows
+	};
+
+	/**
 	 * Fries & Omerovic's rule for one polynomial degree. Construct once per
 	 * degree; build() and classify() are then reentrant.
 	 */
@@ -213,8 +260,7 @@ namespace meq
 		public:
 			/// @throws std::invalid_argument for a degree outside [ 1, 12 ],
 			///         an interface order outside [ 1, 16 ], a Gauss count
-			///         outside [ 1, 160 ] (the derived construction at k = 6) or
-			///         a negative depth.
+			///         below 1 or a negative depth.
 			explicit CutRule( int degree,
 			                  CutRuleOptions< Real > const &options = CutRuleOptions< Real >::defaults() );
 
@@ -242,6 +288,30 @@ namespace meq
 			/// The certificate and the rules. The inside and outside rules
 			/// tile the triangle whatever the classification.
 			CutClass build( Real const *coefficients, CutQuadrature< Real > &out ) const;
+
+			/// The fixed tables and parameters, as host pointers into this
+			/// rule: what the device's construction reads (CutTables).
+			CutTables< Real > tables() const;
+
+			/**
+			 * HOW MANY TIMES THE POLYNOMIAL CHANGES SIGN ALONG THE TRIANGLE'S
+			 * BOUNDARY, exactly, from the Bernstein form: each edge's own
+			 * coefficients, after R1's snapping (a corner within the snap is
+			 * outside, an edge on the level set takes the rest's sign), by
+			 * Descartes' rule in Bernstein form -- no sign change is no
+			 * crossing, one is exactly one -- and de Casteljau's halving where
+			 * it says more, to a piece shorter than `chordFloor`, where the
+			 * sign change between the piece's ends decides, as R1 decides two
+			 * crossings closer than the floor are no cut. Positive means
+			 * strictly positive, insidePlasma()'s > 0. Always even.
+			 *
+			 * Half of it is the number of arcs of the zero set that reach the
+			 * boundary. At degree 2 that is every arc: a conic's only closed
+			 * component is an ellipse, which then has no other, so a cut
+			 * element with no crossing is one closed arc. At degree 3 and
+			 * above an oval beside an arc is not counted.
+			 */
+			int boundaryCrossings( Real const *coefficients ) const;
 
 		private:
 			struct Child
@@ -277,6 +347,8 @@ namespace meq
 			std::vector< Real > fullB;
 
 			CutClass run( Real const *coefficients, CutQuadrature< Real > *out ) const;
+			/// R1 on one child's coefficients, @a snap the root's corner snap.
+			void snapLevelSet( Real *c, Real snap, CutRuleCounts &counts ) const;
 			void childCoefficients( Real const *root, Child const &child, Real *into ) const;
 			bool construct( Real const *root, Real const *local, Child const &child,
 			                CutQuadrature< Real > &out ) const;
