@@ -1114,6 +1114,15 @@ Raised 2026-11-09.
   * With PlasmaSupportSweeps = 4 the loop's first solve finds no maximum and
     the run exits 2: the frozen support decided from the stored guess does
     not hold the opening equilibrium.
+  * The forward run alone fails the same way. examples/limited-tokamak.toml
+    with PlasmaSupportSweeps = 2, from its shipped guess, exits 2 in double
+    as well as single: the support frozen from the guess leaves a degenerate
+    prescribed current. Started from double's own answer, the same run
+    reproduces that answer to every digit in 3 steps (M-554). So a frozen
+    support decided from a guess does not hold this machine's equilibrium. A
+    fix either decides the support from a state that holds it, or refuses
+    with the reason named, not as a degenerate current. CE-5 deletes the
+    sweeps altogether.
   * Not shipped as a test: the forward run alone is minutes.
 
 ================================================================================
