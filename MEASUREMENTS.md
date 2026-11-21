@@ -24066,3 +24066,37 @@ restarted from double's `.nc`; double reproduces itself to every digit in
 3 steps), single reads -6.8e-5 / -5.2e-5 / -5.9e-5 at MKL 1 / 2 / 4 and
 wanders 1e-6 a step at the floor, as with the support moving (-6.6e-5 /
 -5.1e-5 / -5.0e-5 from the same start).
+
+### M-555
+
+**THE POTENTIAL FACE TERM WITH SINGLE's FLOAT SHAPES MOVES psi_ax 1.5e-6, NOT
+THE 5e-5 BIAS; AND ON THIS CASE THE RESIDUAL's FACE TERM IS THE FROZEN
+TWO-SIDED FACE MATRIX, NOT THE LIVE FACE VECTOR.** MFEM's A-and-face dump
+(their reply to M-553/M-554) named the live `HDGDiffusionIntegrator` face
+residual. M-554's reference and float-rounded mesh (double
+9.484374876349e-02); scratch hooks, not committed
+(`runs/single-parity/face-shape-scratch.diff`): a wrapper around
+`HDGDiffusionIntegrator` that hands its face methods proxy elements whose
+`CalcShape()` returns single's float values, tabulated by the single build
+at the very points the double build evaluates (36 of them: 27 on the
+triangle's edges, 9 on the segment), `nice 19`.
+
+**Which face method reaches the root** (double, each result x1.001):
+
+| scaled | psi_ax from double |
+|---|---|
+| `AssembleHDGFaceVector()`, the live face vector | 0 (called once in the run) |
+| `AssembleHDGFaceMatrix( side, ... )`, one side | 0 |
+| `AssembleHDGFaceMatrix( trace, e1, e2, ... )`, both sides | -2.45e-7 |
+
+So without `TauFollowsReaction` the potential face term is the frozen
+bilinear one, assembled once from the two-sided face matrices, and its
+product is compensated by MFEM's residual (MFEM's element-loop reply).
+
+**Single's float shapes in the face methods:** +1.54e-6. The triangle's
+shapes at its edge points take the substitution everywhere; the segment's
+at the two-sided matrices' five points do not (a size mismatch in the
+scratch wrapper's lookup), so this is a lower bound on the segment's share
+and the whole of the triangle's. Against single's bias of 5e-5 and its
+1e-6-a-step wander at the floor (M-554), the face shapes are not the cause:
+a fixed perturbation of 1.5e-6, neither the bias nor the wander.
