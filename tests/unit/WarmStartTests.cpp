@@ -416,12 +416,14 @@ namespace
 		if ( ratios )
 			*ratios = transfer.bandRatios();
 
-		// Which target nodes the source covers, by the source's own locator.
-		meq::PointLocator covered( source );
-		BandErrors out;
-		carried.HostRead();
-		if ( naive )
-			*naive = 0.0;
+		// Which target nodes the source covers, by the source's own locator:
+		// every node in one query, as FieldTransfer asks it.
+		struct Node
+		{
+			int dof;
+			double r, z;
+		};
+		std::vector<Node> nodes;
 		for ( int e = 0; e < target.GetNE(); ++e )
 		{
 			mfem::FiniteElement const &el = *targetSpace.GetFE( e );
@@ -433,29 +435,47 @@ namespace
 			{
 				mfem::Vector x( 2 );
 				tr.Transform( el.GetNodes().IntPoint( j ), x );
-				mfem::Vector at( 2 );
-				at( 0 ) = x( 0 );
-				at( 1 ) = x( 1 );
-				covered.locate( at );
-				bool const band = covered.codes()[ 0 ] != 0u;
-				double const error = std::abs( carried( dofs[ j ] ) - field.psi( x( 0 ), x( 1 ) ) );
-				( band ? out.band : out.inside ) = std::max( band ? out.band : out.inside, error );
-				out.bandNodes += band ? 1 : 0;
+				nodes.push_back( { dofs[ j ], double( x( 0 ) ), double( x( 1 ) ) } );
+			}
+		}
+		int const count = static_cast<int>( nodes.size() );
+		mfem::Vector positions( 2*count );
+		for ( int n = 0; n < count; ++n )
+		{
+			positions( n ) = nodes[ static_cast<std::size_t>( n ) ].r;
+			positions( count + n ) = nodes[ static_cast<std::size_t>( n ) ].z;
+		}
+		meq::PointLocator covered( source );
+		covered.locate( positions );
 
-				// The control: psi_h's own polynomial evaluated at the band
-				// node, from the nearest cell -- what the continuation exists
-				// not to do.
-				if ( band && naive && covered.elements()[ 0 ] >= 0 )
-				{
-					int const cell = covered.elements()[ 0 ];
-					mfem::IsoparametricTransformation cellTr;
-					source.GetElementTransformation( cell, &cellTr );
-					mfem::ElementExtension extender;
-					extender.SetElement( cellTr );
-					mfem::IntegrationPoint eip;
-					if ( extender.TransformBack( x, eip ) )
-						*naive = std::max( *naive, std::abs( psi.GetValue( cell, eip ) - field.psi( x( 0 ), x( 1 ) ) ) );
-				}
+		BandErrors out;
+		carried.HostRead();
+		psi.HostRead();
+		if ( naive )
+			*naive = 0.0;
+		for ( int n = 0; n < count; ++n )
+		{
+			Node const &node = nodes[ static_cast<std::size_t>( n ) ];
+			bool const band = covered.codes()[ n ] != 0u;
+			double const error = std::abs( carried( node.dof ) - field.psi( node.r, node.z ) );
+			( band ? out.band : out.inside ) = std::max( band ? out.band : out.inside, error );
+			out.bandNodes += band ? 1 : 0;
+
+			// The control: psi_h's own polynomial evaluated at the band node,
+			// from the nearest cell -- what the continuation exists not to do.
+			int const cell = covered.elements()[ n ];
+			if ( band && naive && cell >= 0 )
+			{
+				mfem::IsoparametricTransformation cellTr;
+				source.GetElementTransformation( cell, &cellTr );
+				mfem::ElementExtension extender;
+				extender.SetElement( cellTr );
+				mfem::IntegrationPoint eip;
+				mfem::Vector x( 2 );
+				x( 0 ) = node.r;
+				x( 1 ) = node.z;
+				if ( extender.TransformBack( x, eip ) )
+					*naive = std::max( *naive, std::abs( psi.GetValue( cell, eip ) - field.psi( node.r, node.z ) ) );
 			}
 		}
 		return out;
