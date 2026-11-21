@@ -317,9 +317,23 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     and CompensatedAssembly. ACCEPTANCE (1) IS NOT MET (M-552): on the
     float-rounded mesh single's psi_ax is 1.35e-5 from double's with the
     assembly alone on the host, 5.3e-5 to 5.9e-5 with both, 1.05e-4 to
-    1.68e-4 with neither. Next: Arm B' on the flux mass A and the potential
-    face terms, MFEM's next suspects. Acceptance (3) is met (M-549). The
-    defaults stay off until (1) is met; the decision is the user's.
+    1.68e-4 with neither. Acceptance (3) is met (M-549). The defaults stay
+    off until (1) is met; the decision is the user's.
+  - SINGLE IS NOISE-LIMITED ON THIS CASE, NOT BIASED BY ONE TERM (M-553 to
+    M-555). Neutral perturbations (MKL threads 1/2/4) spread psi_ax by
+    1.7e-5 with both switches on, around -5.7e-5. Forced Newton steps at
+    the floor wander 1e-6 to 2.3e-6 each, at a merit of about 5e-8, almost
+    all of it in the field block. Ruled out: the state's rounding, the
+    stored blocks, B and C, MEQ's source inputs and accumulation, the moving
+    support (frozen support, same wander), and the face shapes and face path
+    (+1.5e-6; without TauFollowsReaction the face term is the frozen
+    two-sided matrix). Unmeasured: A's element-common error, 0.25 eps
+    (MFEM's dump), expected near M-553's 2.6e-7.
+  - NEXT INSTRUMENT, NOT STARTED (parked 2026-11-21 under the rotating
+    mirror focus): bisect the field residual itself. Write single's
+    converged state, evaluate its field residual in a double build, and
+    compare it row block by row block with single's own evaluation, to find
+    which rows carry the 4e-8 evaluation error.
   - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
     once the switch lands (a pure-single pathway): SourceIntegrator's F and
     psi at the quadrature point (the Source hierarchy is double); the
@@ -328,8 +342,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     M-385's interpolant quadratures; the estimator's sums; MFEM's local
     refinement residual and reconstruction load; and the device F in double
     CE-6 is making for decision E.
-  - MEQ's side: [solver] CompensatedResidual, refused until then. MEQ's own
-    source sums compensated the same way (TwoProduct and Neumaier in
+  - MEQ's own source sums compensated the same way (TwoProduct and Neumaier in
     SourceIntegrator, scratch) moved the limited tokamak's gap from 1.71e-4
     to 1.42e-4, inside the 7e-5 its answer moves with its start (M-484), so
     they are not compensated: the amplified block is MFEM's.
