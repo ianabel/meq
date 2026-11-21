@@ -2074,13 +2074,15 @@ namespace meq
 		// plus one. MirrorNodeCount: s nodes per line, odd, Chebyshev-Gauss-
 		// Lobatto on each half of s in [ -1, 1 ]; 0 derives 2 M - 1, M the
 		// largest mode count of any line's fit. MirrorBandEdge: alpha, the
-		// lines spanning psi_N in [ alpha, 1 - alpha ], MaNTA's band
-		// (PYTHON-PLAN.md, The edge). MirrorStatusTolerance: delta, in
+		// band psi_N in [ alpha, 1 - alpha ] MaNTA solves on, one value both
+		// codes read (PYTHON-PLAN.md, The edge): the lines span it, the edge
+		// ratios are read at its edges, and band tables run across it;
+		// meq::mirrorBandEdgeDefault says why its default is what it is. MirrorStatusTolerance: delta, in
 		// [ 0, 1 ): a status bit is set where its ratio of field strengths is
 		// below 1 - delta, each line's B fit's residual a floor under it.
 		int mirrorLineCount = 0;
 		int mirrorNodeCount = 0;
-		double mirrorBandEdge = 0.05;
+		double mirrorBandEdge = mirrorBandEdgeDefault;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.

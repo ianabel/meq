@@ -80,6 +80,21 @@ def with_mesh(made, here):
             (here / one.name).write_bytes(one.read_bytes())
 
 
+# ---- a float from a dict ----------------------------------------------------------
+
+def test_a_dicts_floats_reach_the_run_to_the_bit(where_mesh):
+    """from_dict() writes the document as text: a float reaches the run with
+    every digit, here alpha at a value six significant figures cannot hold,
+    as the .nc's band_edge reads it back."""
+    here = where_mesh("band/digits")
+    cfg = tomllib.loads(MIRROR.read_text())
+    alpha = 0.07123456789012345
+    cfg["output"]["MirrorBandEdge"] = alpha
+    eq = meq.Equilibrium.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
+    eq.solve()
+    assert eq.attributes()["band_edge"] == alpha
+
+
 # ---- the operator ---------------------------------------------------------------
 
 def random_band(rng, alpha, n=17):
@@ -178,8 +193,8 @@ def test_every_rotating_box_reports_its_edge_ratios_and_warns_above_the_threshol
     assert all(0.0 <= r <= 1.0 for r in ratios)
     largest = max(ratios)
     assert largest > 0.0
-    below = run_mirror(where_mesh("band/warned"), "{}", f"BandEdgeWarningRatio={0.5 * largest!r}")
-    above = run_mirror(where_mesh("band/quiet"), "{}", f"BandEdgeWarningRatio={2.0 * largest!r}")
+    below = run_mirror(where_mesh("band/warned"), "{}", f"BandEdgeWarningRatio={float(0.5 * largest)!r}")
+    above = run_mirror(where_mesh("band/quiet"), "{}", f"BandEdgeWarningRatio={float(2.0 * largest)!r}")
     assert "MEQ: warning: at the band edges" in below
     assert "MEQ: warning: at the band edges" not in above
 

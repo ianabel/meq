@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <system_error>
@@ -124,8 +125,15 @@ namespace
 			return toml::value( py::cast<bool>( obj ) );
 		if ( py::isinstance<py::int_>( obj ) )
 			return toml::value( py::cast<std::int64_t>( obj ) );
+		// EVERY DIGIT: from_dict() formats the document as text, and toml11
+		// writes a float at the stream's default six significant figures
+		// unless the value carries a precision, which would hand the run a
+		// coil current or a label radius rounded. max_digits10 round-trips a
+		// double exactly.
 		if ( py::isinstance<py::float_>( obj ) )
-			return toml::value( py::cast<double>( obj ) );
+			return toml::value( py::cast<double>( obj ),
+			                    toml::floating_format_info{ toml::floating_format::defaultfloat,
+			                                                std::numeric_limits<double>::max_digits10, "" } );
 		if ( py::isinstance<py::str>( obj ) )
 			return toml::value( py::cast<std::string>( obj ) );
 

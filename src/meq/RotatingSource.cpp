@@ -505,6 +505,74 @@ namespace meq
 		return state;
 	}
 
+	namespace
+	{
+		/*
+		 * EVERY DENSITY ZERO AT ONCE: a plasma edge where the profiles vanish
+		 * together -- the box's precondition at its labels, and what
+		 * meq::BandEdgeExtension's densities do there, which the cut rule reads
+		 * exactly on the label. (97) is then 0 = 0 and the root find 0/0. Its
+		 * limit is the root for the LEADING TAYLOR COEFFICIENTS: with n_s0 ~
+		 * c_s t^q, (97) divided by t^q is Sum_s Z_s ( n_s0/t^q ) e^A_s = 0, so
+		 * the closure runs on n_s0/t^q, whose value and slope are n^( q )/q!
+		 * and n^( q + 1 )/( q + 1 )!. A profile carries two derivatives, so at
+		 * q = 1 the root and its slope are exact and the curvature drops n''',
+		 * and at q = 2 the root is exact; both enter F and its derivatives only
+		 * beside a zero density, the slope at q = 1 aside.
+		 *
+		 * Replaces @a value and @a slope by the leading coefficients, up to a
+		 * common sign, and zeroes @a curvature, and returns true, where they
+		 * are a plasma: one sign, and some nonzero of each charge sign, which
+		 * is what the root find needs. False otherwise -- vanishing to third order, or a
+		 * second derivative that is only a table's rounding (a Hermite cubic
+		 * from a double zero has a curvature there of rounding size and either
+		 * sign) -- and then every term of F and its derivatives carries a zero
+		 * density, so the potential is not read.
+		 */
+		bool leadingCoefficients( std::vector<Species> const &species, std::array<double, maxSpecies> &value,
+		                          std::array<double, maxSpecies> &slope, std::array<double, maxSpecies> &curvature )
+		{
+			std::size_t const n = species.size();
+			bool firstZero = true;
+			for ( std::size_t s = 0; s < n; ++s )
+				firstZero = firstZero && slope[ s ] == 0.0;
+			std::array<double, maxSpecies> lead{}, next{};
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				lead[ s ] = firstZero ? 0.5*curvature[ s ] : slope[ s ];
+				next[ s ] = firstZero ? 0.0 : 0.5*curvature[ s ];
+			}
+			// The root reads only their ratios, so a common sign is free: on
+			// the side of decreasing psi, Psi = 1's, odd orders' are negative.
+			bool nonPositive = true;
+			for ( std::size_t s = 0; s < n; ++s )
+				nonPositive = nonPositive && lead[ s ] <= 0.0;
+			if ( nonPositive )
+				for ( std::size_t s = 0; s < n; ++s )
+				{
+					lead[ s ] = -lead[ s ];
+					next[ s ] = -next[ s ];
+				}
+			bool positive = false, negative = false;
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				if ( lead[ s ] < 0.0 )
+					return false;
+				positive = positive || ( lead[ s ] > 0.0 && species[ s ].charge > 0.0 );
+				negative = negative || ( lead[ s ] > 0.0 && species[ s ].charge < 0.0 );
+			}
+			if ( !positive || !negative )
+				return false;
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				value[ s ] = lead[ s ];
+				slope[ s ] = next[ s ];
+				curvature[ s ] = 0.0;
+			}
+			return true;
+		}
+	}
+
 	RotatingSource::State RotatingSource::rootFindState( double radius, double psi ) const
 	{
 		// The general closure. (97) is transcendental for three or more species,
@@ -549,55 +617,18 @@ namespace meq
 		double const wPrime = 2.0*w0*wPrime0;
 		double const wDoublePrime = 2.0*( wPrime0*wPrime0 + w0*wDoublePrime0 );
 
-		/*
-		 * EVERY DENSITY ZERO AT ONCE: a plasma edge where the profiles vanish
-		 * together, which is the box's precondition at its labels and what
-		 * meq::BandEdgeExtension's densities do there -- and the cut rule
-		 * reads F exactly on the label. (97) is then 0 = 0 and the root find
-		 * below 0/0. Its limit is the root for the LEADING TAYLOR
-		 * COEFFICIENTS: with n_s0 ~ c_s t^q in t = psi - psi_edge, (97)
-		 * divided by t^q is Sum_s Z_s ( n_s0/t^q ) e^A_s = 0, so the closure
-		 * runs on n_s0/t^q, whose value and slope are n^( q )/q! and
-		 * n^( q + 1 )/( q + 1 )!. A profile carries two derivatives, so at
-		 * q = 1 the root and its slope are exact and the curvature drops
-		 * n''', and at q = 2 the root is exact; both enter F and its
-		 * derivative only beside a zero density, the slope at q = 1 aside.
-		 * Vanishing to third order or more, every term of F, dF/dpsi and
-		 * the label derivatives carries a zero density, and the potential
-		 * is not read: zero.
-		 */
+		// EVERY DENSITY ZERO AT ONCE: the closure's limit on the leading
+		// Taylor coefficients, leadingCoefficients() says why.
 		bool allZero = true;
 		for ( std::size_t s = 0; s < n; ++s )
 			allZero = allZero && nRef[ s ] == 0.0;
-		if ( allZero )
+		if ( allZero && !leadingCoefficients( speciesData, nRef, nRefPrime, nRefDoublePrime ) )
 		{
-			bool firstZero = true, secondZero = true;
-			for ( std::size_t s = 0; s < n; ++s )
-			{
-				firstZero = firstZero && nRefPrime[ s ] == 0.0;
-				secondZero = secondZero && nRefDoublePrime[ s ] == 0.0;
-			}
-			if ( firstZero && secondZero )
-			{
-				State edge{};
-				for ( std::size_t s = 0; s < n; ++s )
-					edge.exponent[ s ] = speciesData[ s ].mass*w*h/t[ s ];
-				return edge;
-			}
-			for ( std::size_t s = 0; s < n; ++s )
-			{
-				if ( !firstZero )
-				{
-					nRef[ s ] = nRefPrime[ s ];
-					nRefPrime[ s ] = 0.5*nRefDoublePrime[ s ];
-				}
-				else
-				{
-					nRef[ s ] = 0.5*nRefDoublePrime[ s ];
-					nRefPrime[ s ] = 0.0;
-				}
-				nRefDoublePrime[ s ] = 0.0;
-			}
+			// Vanishing to third order or more, or to a second order that is
+			// a table's rounding: every term of F carries a zero density and
+			// the potential is not read. Zero exponents, so that a centrifugal
+			// one cannot overflow into infinity times zero.
+			return State{};
 		}
 
 		// The centrifugal half of the exponent, which does not move during the
@@ -995,6 +1026,30 @@ namespace meq
 			 * n_s = n_s0 e^A_s, so a common factor cancels from every ratio.
 			 */
 			std::array<double, maxSpecies> e{}, b{}, nRef{}, nRefPrime{}, t{}, tPrime{}, beta{};
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				nRef[ s ] = ( *speciesData[ s ].density )( psi );
+				nRefPrime[ s ] = speciesData[ s ].density->prime( psi );
+			}
+			// EVERY DENSITY ZERO AT ONCE, rootFindState()'s limit: every ratio
+			// below is taken on the leading Taylor coefficients, n_s0/t^q, and
+			// where the densities vanish to third order every term of p_h
+			// carries a zero and the ratios are not read.
+			bool allZero = true;
+			for ( std::size_t s = 0; s < n; ++s )
+				allZero = allZero && nRef[ s ] == 0.0;
+			if ( allZero )
+			{
+				std::array<double, maxSpecies> second{};
+				for ( std::size_t s = 0; s < n; ++s )
+					second[ s ] = speciesData[ s ].density->doublePrime( psi );
+				if ( !leadingCoefficients( speciesData, nRef, nRefPrime, second ) )
+				{
+					dFdW = 0.0;
+					dFdWPrime = 0.0;
+					return;
+				}
+			}
 			double denom = 0.0, yH = 0.0;
 			for ( std::size_t s = 0; s < n; ++s )
 			{
@@ -1002,8 +1057,6 @@ namespace meq
 				double const m = speciesData[ s ].mass;
 				t[ s ] = ( *speciesData[ s ].temperature )( psi );
 				tPrime[ s ] = speciesData[ s ].temperature->prime( psi );
-				nRef[ s ] = ( *speciesData[ s ].density )( psi );
-				nRefPrime[ s ] = speciesData[ s ].density->prime( psi );
 				e[ s ] = std::exp( state.exponent[ s ] );
 				beta[ s ] = wPrime/t[ s ] - w*tPrime[ s ]/( t[ s ]*t[ s ] );
 				b[ s ] = state.exponentPrime[ s ] + z*state.potentialPrime/t[ s ];

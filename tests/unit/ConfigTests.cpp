@@ -2910,7 +2910,7 @@ BOOST_AUTO_TEST_CASE( the_flux_surface_output_is_off_by_default_and_its_cut_is_v
 
 /// [output] MirrorLineCount, MirrorNodeCount, MirrorBandEdge and
 /// MirrorStatusTolerance: a mirror's open field lines (PYTHON-PLAN.md, PY-5).
-/// Their defaults derive (0), are MaNTA's band (0.05) or the user's delta
+/// Their defaults derive (0), are MaNTA's band (0.08) or the user's delta
 /// (1e-3); each is validated whether or not the file is written, and each is
 /// refused off a box.
 BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
@@ -2924,7 +2924,7 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	Configuration const plain = parse( minimal() );
 	BOOST_TEST( plain.getOutput().mirrorLineCount == 0 );
 	BOOST_TEST( plain.getOutput().mirrorNodeCount == 0 );
-	BOOST_TEST( plain.getOutput().mirrorBandEdge == 0.05 );
+	BOOST_TEST( plain.getOutput().mirrorBandEdge == 0.08 );
 	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == 1.0e-3 );
 	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == meq::mirrorStatusThresholdDefault );
 
