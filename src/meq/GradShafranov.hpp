@@ -5151,15 +5151,18 @@ namespace meq
 			 * working precision (MEASUREMENTS.md M-481; MFEM's
 			 * DarcyHybridization::SetCompensatedResidual()). Off by default.
 			 *
-			 * **IT REACHES MFEM's BATCHED RESIDUAL ONLY**, which MEQ's source
-			 * takes through its device integrand: a CUDA Device and a POD
-			 * source. On the host the residual is MFEM's element loop, which
-			 * MFEM aborts under the switch rather than leave uncompensated, so
-			 * a solve asked for it there throws std::logic_error at its first
-			 * residual and the driver refuses the key without --device cuda.
-			 * And it does not yet close single's gap: the limited tokamak
-			 * under CUDA moves from 1.2e-4 of double's psi_ax to 1.1e-4
-			 * (M-545), so the remaining evaluation round-off is MEQ's own.
+			 * **IT REACHES MFEM's BATCHED RESIDUAL, AND THE ELEMENT LOOP WHERE
+			 * MFEM COMPENSATES IT** (CanCompensateElementLoop()). MEQ's source
+			 * takes the batched caller-integrand route through its device
+			 * integrand (a CUDA Device and a POD source); every other residual
+			 * is MFEM's element loop, which MFEM compensates where its
+			 * predicate holds and aborts under the switch where it does not, so
+			 * a solve the predicate declines throws std::logic_error at its
+			 * first residual. With a live face constraint (TauFollowsReaction)
+			 * the element loop compensates the flux row only (MFEM's reply).
+			 * The switch alone does not close single's gap: the limited
+			 * tokamak moves from 1.2e-4 of double's psi_ax to 1.1e-4 (M-545);
+			 * B and C's assembly is the rest (setCompensatedAssembly()).
 			 *
 			 * Available only when MFEM's SetCompensatedResidual() is in the
 			 * install (compensatedResidualAvailable()); asked for without it,
@@ -5168,6 +5171,22 @@ namespace meq
 			static bool compensatedResidualAvailable();
 			void setCompensatedResidual( bool on );
 			bool compensatedResidual() const;
+
+			/**
+			 * B and C ASSEMBLED EXACTLY, ROUNDED ONCE: MFEM's
+			 * DarcyHybridization::SetCompensatedAssembly(), the flux
+			 * divergence ( psi, div v ) and the trace constraint
+			 * < psihat, v.n > built from bases, exact monomial integrals and
+			 * exact geometry in double-word real_t. In single, MFEM's own
+			 * assembly breaks their discrete divergence identity by an
+			 * element-common 0.5 to 2 eps, which the flux equation amplifies
+			 * into a biased root (MEASUREMENTS.md M-547). Off by default.
+			 * Where MFEM's CanCompensateAssembly() declines a problem, the
+			 * solve throws std::logic_error naming why.
+			 */
+			static bool compensatedAssemblyAvailable();
+			void setCompensatedAssembly( bool on );
+			bool compensatedAssembly() const;
 
 			/// Which direct solver factorises the hybridized trace system.
 			///
@@ -9400,6 +9419,8 @@ namespace meq
 			bool localRefinementValue = true;
 			/// setCompensatedResidual().
 			bool compensatedResidualValue = false;
+			/// setCompensatedAssembly().
+			bool compensatedAssemblyValue = false;
 
 			bool deviceIntegrandInUse = false;
 

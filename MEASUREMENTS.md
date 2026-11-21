@@ -23925,3 +23925,41 @@ compensated residual takes all three down threefold, to 8 eps. The local
 matrices do not depend on the scale of `p'`, so B and C's float-assembly
 bias (M-547) is the same in every state and cancels in a second difference:
 this is the evaluation's noise, not the root's bias.
+
+### M-552
+
+**ACCEPTANCE (1) WITH BOTH OF MFEM's ANSWERS: B AND C ASSEMBLED EXACTLY
+(`SetCompensatedAssembly()`) TAKE THE LIMITED TOKAMAK's SINGLE psi_ax FROM
+1.7e-4 TO 1.35e-5 OF DOUBLE's ON THE HOST, AND WITH THE COMPENSATED RESIDUAL
+BESIDE THEM 5.3e-5 TO 5.9e-5; 5e-7 IS NOT MET.** `meq-integration`
+`45f33bf649`, both builds rebuilt clean; `examples/limited-tokamak.toml` on
+its mesh with every vertex rounded to float (so the input rounding, M-547's
+Arm D, is out of the comparison), `MKL = 1`, `OMP = 4`, `nice 19`; single
+under `--device cuda` (deterministic cuDSS, M-546) and `--device cpu` (MFEM's
+compensated element loop, `CanCompensateElementLoop()` yes).
+`runs/single-parity/compensated/accept.py`, `MEQ_MESH`.
+
+Double on the rounded mesh: `psi_ax` 9.484374876349e-02, 10 steps; with both
+switches on, the same to every digit.
+
+| single | `CompensatedResidual` | `CompensatedAssembly` | `psi_ax` | from double |
+|---|---|---|---|---|
+| cuda | off | off | 9.483376632e-02 | -1.05e-4 |
+| cuda | off | on | 9.483752140e-02 | -6.57e-5 |
+| cuda | on | off | 9.483329137e-02 | -1.10e-4 |
+| cuda | on | on | 9.483869468e-02 | -5.33e-5 |
+| cpu | off | off | 9.482777983e-02 | -1.68e-4 |
+| cpu | off | on | 9.484246528e-02 | -1.35e-5 |
+| cpu | on | off | 9.483405981e-02 | -1.02e-4 |
+| cpu | on | on | 9.483814141e-02 | -5.91e-5 |
+
+Every run takes 9 steps; solve time is unchanged by either switch (1.2 to
+1.4 s under cuda, 3.8 to 4.4 s on the host). The assembly takes the bias
+down by 1.6x (cuda) to 12x (host, residual off), but the two do not add:
+on the host the residual's switch, on top of the assembly's, moves psi_ax
+back by 4.6e-5. So at least one more term of 1e-5 to 1e-4 is left, and the
+residual's compensation exposes it rather than causing it. MFEM's next
+suspects are the other float-assembled blocks, the flux mass A and the
+potential face terms. The switches reach MEQ's driver as `[solver]
+CompensatedResidual`, now on the host wherever MFEM compensates the element
+loop, and its sibling `[solver] CompensatedAssembly`.

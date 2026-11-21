@@ -310,21 +310,16 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   - ARM B (M-485): the flux block's stored blocks rounded to float in double
     move psi_ax 2.8e-7, single 1.7e-4, so the evaluation round-off
     dominates and compensation alone meets 5e-7; no double-word blocks.
-  - MFEM's SetCompensatedResidual() is in both installs (meq-integration
-    90bece5eac) and [solver] CompensatedResidual reaches it, under --device
-    cuda only: on the host MEQ's residual is MFEM's element loop, which
-    aborts under the switch, so the driver refuses the key there (M-545).
-    ACCEPTANCE (1) IS NOT MET: the limited tokamak under CUDA reads 1.08e-4
-    from double's psi_ax with it, 1.20e-4 without (five runs each), and
-    single under CUDA does not repeat (4.8e-5 spread off, 6.9e-6 on). What
-    is left is MEQ's evaluation: its integrand, summed plainly before
-    MFEM's fold, F at the quadrature points, and the border rows. Next:
-    Arm C in double, MEQ's integrand and border rows rounded to float, as
-    Arm B rounded the blocks; then compensate what it names, or ask MFEM
-    for the pair-returning integrand its reply offers. Acceptance (3),
-    q_h's floor on the NPC route, needs an NPC variant of M-371's measure
-    (RecoveryPrecision's box is linear): not yet run. The default stays
-    off until (1) is met; the decision is the user's.
+  - MFEM's SetCompensatedResidual() (batched routes and, where
+    CanCompensateElementLoop() holds, the element loop) and
+    SetCompensatedAssembly() (B and C exact, rounded once) are in both
+    installs (meq-integration 45f33bf649), as [solver] CompensatedResidual
+    and CompensatedAssembly. ACCEPTANCE (1) IS NOT MET (M-552): on the
+    float-rounded mesh single's psi_ax is 1.35e-5 from double's with the
+    assembly alone on the host, 5.3e-5 to 5.9e-5 with both, 1.05e-4 to
+    1.68e-4 with neither. Next: Arm B' on the flux mass A and the potential
+    face terms, MFEM's next suspects. Acceptance (3) is met (M-549). The
+    defaults stay off until (1) is met; the decision is the user's.
   - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
     once the switch lands (a pure-single pathway): SourceIntegrator's F and
     psi at the quadrature point (the Source hierarchy is double); the
