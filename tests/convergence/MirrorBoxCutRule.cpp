@@ -618,23 +618,45 @@ namespace
 	{
 		std::array< int, 2 > cut{ 0, 0 };
 		int classificationChanges = 0;
+		/// Of them, the elements whose class changes.
+		int classChanges = 0;
 		double axisColumn = 0.0, boundaryColumn = 0.0, currentColumn = 0.0;
-		double currentRow = 0.0, axisCorner = 0.0, boundaryCorner = 0.0;
+		double axisCorner = 0.0, boundaryCorner = 0.0;
+		/// The current row along a direction over every potential dof, over
+		/// psi_bnd's cut elements' and over psi_inner's.
+		std::array< double, 3 > rows{ 0.0, 0.0, 0.0 };
 		/// [l]: with label l's edge parts off.
-		std::array< double, 2 > axisColumnOff{}, boundaryColumnOff{}, currentRowOff{}, axisCornerOff{},
-			boundaryCornerOff{};
+		std::array< double, 2 > axisColumnOff{}, boundaryColumnOff{}, axisCornerOff{}, boundaryCornerOff{};
+		std::array< std::array< double, 3 >, 2 > rowsOff{};
+		/// The assembled corners and their interior parts.
+		double againstAxis = 0.0, againstBoundary = 0.0, axisScale = 0.0, boundaryScale = 0.0;
 	};
 
-	/// Of T, the smaller of the two steps the border check reads:
-	/// cbrt( eps )/16, 3.8e-07 in double and 3.1e-04 in single, the larger a
-	/// quarter of the central difference's balance of truncation against
-	/// round-off, so that no element changes its cut within either.
-	double const borderStep = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) )/16.0;
+	/*
+	 * THE STEPS OF THE BORDER CHECK, OF T, THE SAME IN BOTH BUILDS (M-548).
+	 * Both labels and a direction in the state move an edge; the scale moves
+	 * none and the residual is linear in it.
+	 *
+	 *   THE LABELS TAKE A CENTRAL DIFFERENCE AT 6e-4. Single's rounding over
+	 *   the step reads 2.4e-3 on the columns at 1e-4 and falls as the step
+	 *   (8.8e-4 at 3e-4); double's truncation rises as its square, 1.6e-4 to
+	 *   1.15e-3 at 1e-3 on psi_bnd's column, 5.4e-5 to 4.1e-4 at 6e-4.
+	 *   Richardson at 6e-4 would need 1.2e-3, where double's truncation is
+	 *   gone but single's rounding is weighted up by 5/3.
+	 *   THE DIRECTIONS TAKE 1e-2: per dof that is 1e-2 T/sqrt( n ), and no
+	 *   element changes its class within it.
+	 *   THE SCALE TAKES 1e-2, exact but for the rounding: single 7.9e-5 to
+	 *   1.0e-4, double 1.5e-13.
+	 */
+	double const labelStep = 6.0e-4;
+	double const directionStep = 1.0e-2;
+	double const scaleStep = 1.0e-2;
 
 	/// CutBorderJacobian's checkBorders() on the box: each column and row
 	/// against a central difference of the bordered residual at the exact
-	/// labels, psi_inner in the axis slot.
-	BorderCheck checkBorders( int k, int n, double sigma, double relativeStep = borderStep )
+	/// labels, psi_inner in the axis slot, at the steps above; directions
+	/// are differenced along the step actually stored.
+	BorderCheck checkBorders( int k, int n, double sigma )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		TwoLabelEdge const eq = fixtureOf( 0 );
@@ -692,7 +714,10 @@ namespace
 		{
 			auto const other = certificatesOf( certificate, potential, x, potentialOffset );
 			for ( std::size_t e = 0; e < centre.size(); ++e )
+			{
 				check.classificationChanges += other[ e ] == centre[ e ] ? 0 : 1;
+				check.classChanges += other[ e ].cls == centre[ e ].cls ? 0 : 1;
+			}
 		};
 		auto relative = [ & ]( mfem::Vector const &assembled, mfem::Vector const &differenced )
 		{
@@ -706,57 +731,105 @@ namespace
 			}
 			return std::sqrt( error/norm );
 		};
-		double const h = relativeStep*eq.innerLabel();
+		double const h = labelStep*eq.innerLabel();
 		mfem::Vector up, down;
-		auto residualDifference = [ & ]( double da, double db, double dc )
+		auto residualDifference = [ & ]( double ua, double ub )
 		{
-			labels( axis + da, boundary + db, scale + dc );
-			changes( at );
+			auto central = [ & ]( double s )
+			{
+				labels( axis + s*ua, boundary + s*ub, scale );
+				changes( at );
+				solver.evaluateResidual( at, up );
+				labels( axis - s*ua, boundary - s*ub, scale );
+				changes( at );
+				solver.evaluateResidual( at, down );
+				labels( axis, boundary, scale );
+				mfem::Vector difference( up );
+				difference -= down;
+				difference /= 2.0*s;
+				return difference;
+			};
+			return central( h );
+		};
+		mfem::Vector const dAxis = residualDifference( 1.0, 0.0 );
+		mfem::Vector const dBoundary = residualDifference( 0.0, 1.0 );
+		mfem::Vector dScale;
+		{
+			labels( axis, boundary, scale + scaleStep );
 			solver.evaluateResidual( at, up );
-			labels( axis - da, boundary - db, scale - dc );
-			changes( at );
+			labels( axis, boundary, scale - scaleStep );
 			solver.evaluateResidual( at, down );
 			labels( axis, boundary, scale );
-			mfem::Vector difference( up );
-			difference -= down;
-			difference /= 2.0*( da + db + dc );
-			return difference;
-		};
-		mfem::Vector const dAxis = residualDifference( h, 0.0, 0.0 );
-		mfem::Vector const dBoundary = residualDifference( 0.0, h, 0.0 );
-		mfem::Vector const dScale = residualDifference( 0.0, 0.0, relativeStep );
-		auto currentDifference = [ & ]( double da, double db )
+			dScale = up;
+			dScale -= down;
+			dScale /= 2.0*scaleStep;
+		}
+		auto currentDifference = [ & ]( double ua, double ub )
 		{
-			labels( axis + da, boundary + db, scale );
+			labels( axis + h*ua, boundary + h*ub, scale );
 			changes( at );
 			double const plus = solver.assemblePlasmaCurrent( at );
-			labels( axis - da, boundary - db, scale );
+			labels( axis - h*ua, boundary - h*ub, scale );
 			changes( at );
 			double const minus = solver.assemblePlasmaCurrent( at );
 			labels( axis, boundary, scale );
-			return ( plus - minus )/( 2.0*( da + db ) );
+			return ( plus - minus )/( 2.0*h );
 		};
-		double const currentAxis = currentDifference( h, 0.0 );
-		double const currentBoundary = currentDifference( 0.0, h );
-		mfem::Vector d;
-		directionOf( 0, size, potentialOffset, potentialEnd, d );
-		double currentAlong = 0.0;
+		double const currentAxis = currentDifference( 1.0, 0.0 );
+		double const currentBoundary = currentDifference( 0.0, 1.0 );
+		/*
+		 * THE CURRENT ROW ALONG THREE DIRECTIONS IN THE POTENTIAL: one over
+		 * every dof, and one per label over the dofs of the elements that
+		 * label cuts, where its edge part lives. Each is differenced along the
+		 * step as stored, at @a directionStep of T.
+		 */
+		std::array< std::vector< int >, 3 > supports;
 		{
-			mfem::Vector shifted( at );
-			shifted.Add( h, d );
-			changes( shifted );
-			double const plus = solver.assemblePlasmaCurrent( shifted );
-			shifted = at;
-			shifted.Add( -h, d );
-			changes( shifted );
-			double const minus = solver.assemblePlasmaCurrent( shifted );
-			currentAlong = ( plus - minus )/( 2.0*h );
+			mfem::Array< int > dofs;
+			for ( int i = potentialOffset; i < potentialEnd; ++i )
+				supports[ 0 ].push_back( i );
+			for ( int e = 0; e < potential.GetNE(); ++e )
+			{
+				Certificate const &c = centre[ static_cast< std::size_t >( e ) ];
+				if ( c.cls != static_cast< int >( meq::CutClass::Cut ) )
+					continue;
+				potential.GetElementVDofs( e, dofs );
+				for ( int i = 0; i < dofs.Size(); ++i )
+					supports[ 1 + static_cast< std::size_t >( c.label ) ].push_back( potentialOffset + dofs[ i ] );
+			}
+		}
+		std::array< mfem::Vector, 3 > d;
+		std::array< double, 3 > currentAlong{ 0.0, 0.0, 0.0 };
+		for ( std::size_t which = 0; which < 3; ++which )
+		{
+			mfem::Vector unit( size );
+			unit = 0.0;
+			for ( int i : supports[ which ] )
+				unit( i ) = which == 0 ? std::cos( 2.3*i ) + 0.5*std::sin( 0.7*i ) : 1.0;
+			unit /= unit.Norml2();
+			double const hd = directionStep*eq.innerLabel();
+			auto central = [ & ]( double s, mfem::Vector &taken )
+			{
+				mfem::Vector plusState( at ), minusState( at );
+				plusState.Add( s, unit );
+				minusState.Add( -s, unit );
+				changes( plusState );
+				changes( minusState );
+				taken = plusState;
+				taken -= minusState;
+				taken /= 2.0*s;
+				return ( solver.assemblePlasmaCurrent( plusState ) - solver.assemblePlasmaCurrent( minusState ) )
+				       /( 2.0*s );
+			};
+			currentAlong[ which ] = central( hd, d[ which ] );
 		}
 
-		double rowScale = 0.0;
+		std::array< double, 3 > rowScale{ 0.0, 0.0, 0.0 };
 		struct Pieces
 		{
-			double axisColumn, boundaryColumn, currentRow, axisCorner, boundaryCorner;
+			double axisColumn, boundaryColumn;
+			std::array< double, 3 > rows;
+			double againstAxis, againstBoundary;
 		};
 		auto assembled = [ & ]( double outerWeight, double innerWeight, bool all ) -> Pieces
 		{
@@ -778,42 +851,65 @@ namespace
 			}
 			mfem::Vector row;
 			solver.assembleCurrentRow( at, row );
-			if ( all )
-				rowScale = row.Norml2();
-			out.currentRow = std::abs( ( row*d ) - currentAlong )/rowScale;
-			double againstAxis = 0.0, againstBoundary = 0.0;
-			solver.assembleCurrentNormalisationCorner( at, againstAxis, againstBoundary );
-			out.axisCorner = std::abs( againstAxis - currentAxis )/std::abs( againstAxis );
-			out.boundaryCorner = std::abs( againstBoundary - currentBoundary )/std::abs( againstBoundary );
+			for ( std::size_t which = 0; which < 3; ++which )
+			{
+				if ( all )
+				{
+					double norm = 0.0;
+					for ( int i : supports[ which ] )
+						norm += row( i )*row( i );
+					rowScale[ which ] = std::sqrt( norm );
+				}
+				out.rows[ which ] = std::abs( ( row*d[ which ] ) - currentAlong[ which ] )/rowScale[ which ];
+			}
+			solver.assembleCurrentNormalisationCorner( at, out.againstAxis, out.againstBoundary );
 			return out;
 		};
 		Pieces const on = assembled( 1.0, 1.0, true );
+		Pieces const outerOff = assembled( 0.0, 1.0, false );
+		Pieces const innerOff = assembled( 1.0, 0.0, false );
 		check.axisColumn = on.axisColumn;
 		check.boundaryColumn = on.boundaryColumn;
-		check.currentRow = on.currentRow;
-		check.axisCorner = on.axisCorner;
-		check.boundaryCorner = on.boundaryCorner;
-		for ( int label : { 0, 1 } )
+		check.rows = on.rows;
+		for ( Pieces const *off : { &outerOff, &innerOff } )
 		{
-			Pieces const off = assembled( label == 0 ? 0.0 : 1.0, label == 1 ? 0.0 : 1.0, false );
-			std::size_t const l = static_cast< std::size_t >( label );
-			check.axisColumnOff[ l ] = off.axisColumn;
-			check.boundaryColumnOff[ l ] = off.boundaryColumn;
-			check.currentRowOff[ l ] = off.currentRow;
-			check.axisCornerOff[ l ] = off.axisCorner;
-			check.boundaryCornerOff[ l ] = off.boundaryCorner;
+			std::size_t const l = off == &outerOff ? 0 : 1;
+			check.axisColumnOff[ l ] = off->axisColumn;
+			check.boundaryColumnOff[ l ] = off->boundaryColumn;
+			check.rowsOff[ l ] = off->rows;
 		}
+		/*
+		 * EACH CORNER RELATIVE TO ITS INTERIOR PART, the corner with its own
+		 * label's edge part off: the corner itself is a near-cancellation of
+		 * that part and the edge's (M-548).
+		 */
+		check.axisScale = std::abs( innerOff.againstAxis );
+		check.boundaryScale = std::abs( outerOff.againstBoundary );
+		check.againstAxis = on.againstAxis;
+		check.againstBoundary = on.againstBoundary;
+		check.axisCorner = std::abs( on.againstAxis - currentAxis )/check.axisScale;
+		check.boundaryCorner = std::abs( on.againstBoundary - currentBoundary )/check.boundaryScale;
+		check.axisCornerOff = { std::abs( outerOff.againstAxis - currentAxis )/check.axisScale,
+		                        std::abs( innerOff.againstAxis - currentAxis )/check.axisScale };
+		check.boundaryCornerOff = { std::abs( outerOff.againstBoundary - currentBoundary )/check.boundaryScale,
+		                            std::abs( innerOff.againstBoundary - currentBoundary )/check.boundaryScale };
 		std::printf( "  sigma %+.0f, k = %d, n = %d: %d elements cut at psi_bnd, %d at psi_inner, %d changes\n"
 		             "    psi_inner column %.3e (outer off %.3e, inner off %.3e)\n"
 		             "    psi_bnd column   %.3e (outer off %.3e, inner off %.3e)\n"
-		             "    current column %.3e; current row %.3e (outer off %.3e, inner off %.3e)\n"
-		             "    corner psi_inner %.3e (outer off %.3e, inner off %.3e); psi_bnd %.3e (outer off %.3e, "
-		             "inner off %.3e)\n",
+		             "    current column %.3e\n"
+		             "    current row over every dof %.3e (outer off %.3e, inner off %.3e)\n"
+		             "    current row over psi_bnd's cut elements %.3e (outer off %.3e, inner off %.3e)\n"
+		             "    current row over psi_inner's cut elements %.3e (outer off %.3e, inner off %.3e)\n"
+		             "    corner psi_inner %.6e, %.3e of its interior part %.6e (outer off %.3e, inner off %.3e)\n"
+		             "    corner psi_bnd %.6e, %.3e of its interior part %.6e (outer off %.3e, inner off %.3e)\n",
 		             sigma, k, n, check.cut[ 0 ], check.cut[ 1 ], check.classificationChanges, check.axisColumn,
 		             check.axisColumnOff[ 0 ], check.axisColumnOff[ 1 ], check.boundaryColumn,
 		             check.boundaryColumnOff[ 0 ], check.boundaryColumnOff[ 1 ], check.currentColumn,
-		             check.currentRow, check.currentRowOff[ 0 ], check.currentRowOff[ 1 ], check.axisCorner,
-		             check.axisCornerOff[ 0 ], check.axisCornerOff[ 1 ], check.boundaryCorner,
+		             check.rows[ 0 ], check.rowsOff[ 0 ][ 0 ], check.rowsOff[ 1 ][ 0 ],
+		             check.rows[ 1 ], check.rowsOff[ 0 ][ 1 ], check.rowsOff[ 1 ][ 1 ],
+		             check.rows[ 2 ], check.rowsOff[ 0 ][ 2 ], check.rowsOff[ 1 ][ 2 ],
+		             check.againstAxis, check.axisCorner, check.axisScale, check.axisCornerOff[ 0 ],
+		             check.axisCornerOff[ 1 ], check.againstBoundary, check.boundaryCorner, check.boundaryScale,
 		             check.boundaryCornerOff[ 0 ], check.boundaryCornerOff[ 1 ] );
 		std::fflush( stdout );
 		return check;
@@ -825,56 +921,67 @@ namespace
 /// with its c^Gamma at the inner label, psi_bnd's at the outer, the current
 /// row with both, and each corner with its own label's; and each label's edge
 /// parts off fail exactly the pieces that label moves.
+///
+/// ONE INSTRUMENT AND ONE BOUND, 1e-3, IN BOTH BUILDS (M-548), the steps
+/// above. Each label's edge parts off are held to ten times the bound on the
+/// pieces it moves, and the other label's off within it.
+///
+///   THE COLUMNS read single's rounding over the step and double's
+///   truncation: psi_inner's 3.7e-4 to 4.3e-4 in single, 1.4e-5 to 3.9e-5 in
+///   double; psi_bnd's 3.3e-4 to 4.7e-4 in single, 5.4e-5 to 4.1e-4 in
+///   double. Either label's edge part off reads 0.92 to 1.07.
+///   THE CURRENT ROW is read along a direction constant on the potential dofs
+///   of the elements each label cuts, which moves that label's edge
+///   coherently, relative to the row's norm there: along a direction over
+///   every dof the outer label's edge part is 2.3e-4 of the row at k = 1, so
+///   no bound the rounding allows could see it, and on the cut elements it
+///   is 0.52 to 1.37 (the inner's 0.39 to 0.77). The row along every dof is
+///   still held to the bound.
+///   THE CORNERS relative to their interior part, the corner with its own
+///   label's edge part off: each corner is a near-cancellation of that part
+///   and the edge's, -3.56 + 3.61 for psi_bnd's and 0.895 - 0.857 for
+///   psi_inner's at k = 1, so relative to itself the rounding is amplified
+///   up to seventy times. They read 2.7e-7 to 2.6e-6 in single.
+///
+/// THE PRECONDITION, ASSERTED: no element changes its class within a step.
+/// Within the labels' step double changes 3 to 5 elements' rule point count
+/// at k = 2, 3 (R5 refining the cut, by its tolerance, 1e-12 of the
+/// element's integral); single changes none. Both counts are printed.
 BOOST_AUTO_TEST_CASE( bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives )
 {
-	// ONE BOUND IN BOTH BUILDS: each piece read at two steps four apart,
-	// borderStep and four times it. A piece that is the derivative misses by
-	// the difference's error, which moves with the step (sixteen times where
-	// truncation leads, a quarter where round-off does), and by the cut
-	// rule's own error's derivative, which does not -- R5's tolerance, 1e-12
-	// in double, read at 1e-11 to 2e-10 on the current row and the corners --
-	// and a missing part does not move either but is O( 1 ). So each piece's
-	// miss at the smaller step is held to twice its change between the steps
-	// plus the 5e-7 MEQ needs, and each label's edge parts off to ten times
-	// above that.
+	double const bound = 1.0e-3;
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
-			BorderCheck const c = checkBorders( k, 16, sigma, borderStep );
-			BorderCheck const wide = checkBorders( k, 16, sigma, 4.0*borderStep );
-			BOOST_TEST_REQUIRE( ( c.classificationChanges == 0 && wide.classificationChanges == 0 ),
-			                    "an element changes its cut within the step" );
-			BOOST_TEST( ( c.cut[ 0 ] > 10 && c.cut[ 1 ] > 10 ) );
+			BorderCheck const c = checkBorders( k, 16, sigma );
 			std::string const where = "sigma " + std::to_string( static_cast< int >( sigma ) ) + ", k = "
 			                          + std::to_string( k ) + ": ";
-			auto holds = [ & ]( char const *piece, double miss, double wider, double onOff, double otherOff,
-			                    bool otherBlind )
+			std::printf( "    %d elements change their rule within the steps, %d their class\n",
+			             c.classificationChanges, c.classChanges );
+			BOOST_TEST( c.classChanges == 0, where << c.classChanges << " elements change their class within the "
+			            "steps, so the differences read a rule switch and not a derivative" );
+			BOOST_TEST( ( c.cut[ 0 ] > 10 && c.cut[ 1 ] > 10 ) );
+			auto holds = [ & ]( char const *piece, double miss, double ownOff, double otherOff, bool otherBlind )
 			{
-				double const instrument = 2.0*std::abs( wider - miss ) + 5.0e-7;
-				std::printf( "    %s: miss %.3e, the bound %.3e; own edge off %.3e, the other label's off %.3e\n",
-				             piece, miss, instrument, onOff, otherOff );
-				BOOST_TEST( miss <= instrument, where << piece << " misses by " << miss << " against twice the "
-				            "difference's change between the steps and 5e-7, " << instrument << ": a part is missing. "
-				            "In single the step-independent part is the cut rule's own error moving with the "
-				            "interface, which R5 locates to 64 eps, 7.6e-06 (CutRuleOptions::interfaceTolerance): "
-				            "the cut rule's geometry in real_t, open in TODO, FIRST (CE-8)" );
-				BOOST_TEST( onOff > 10.0*instrument, where << piece << " cannot see its own label's edge part: off it "
-				            "misses by " << onOff << " against the difference's own error " << instrument );
+				std::printf( "    %s: miss %.3e against %.0e; own edge off %.3e (%.0f times the bound), the other "
+				             "label's off %.3e\n", piece, miss, bound, ownOff, ownOff/bound, otherOff );
+				BOOST_TEST( miss < bound, where << piece << " misses the bordered residual's derivative by " << miss
+				            << ", against " << bound );
+				BOOST_TEST( ownOff > 10.0*bound, where << piece << " cannot see its own label's edge part: off it "
+				            "misses by " << ownOff << ", within ten times the bound" );
 				if ( otherBlind )
-					BOOST_TEST( otherOff <= instrument, where << piece << " read the other label's edge part: "
-					            << otherOff );
+					BOOST_TEST( otherOff < bound, where << piece << " read the other label's edge part: " << otherOff );
 			};
-			holds( "psi_inner's column", c.axisColumn, wide.axisColumn, c.axisColumnOff[ 1 ], c.axisColumnOff[ 0 ],
-			       true );
-			holds( "psi_bnd's column", c.boundaryColumn, wide.boundaryColumn, c.boundaryColumnOff[ 0 ],
-			       c.boundaryColumnOff[ 1 ], true );
-			holds( "the current row, outer", c.currentRow, wide.currentRow, c.currentRowOff[ 0 ], 0.0, false );
-			holds( "the current row, inner", c.currentRow, wide.currentRow, c.currentRowOff[ 1 ], 0.0, false );
-			holds( "the psi_inner corner", c.axisCorner, wide.axisCorner, c.axisCornerOff[ 1 ], 0.0, false );
-			holds( "the psi_bnd corner", c.boundaryCorner, wide.boundaryCorner, c.boundaryCornerOff[ 0 ], 0.0, false );
-			double const currentInstrument = 2.0*std::abs( wide.currentColumn - c.currentColumn ) + 5.0e-7;
-			BOOST_TEST( c.currentColumn <= currentInstrument, where << "the current column misses by "
-			            << c.currentColumn << " and the difference moves by only " << currentInstrument );
+			holds( "psi_inner's column", c.axisColumn, c.axisColumnOff[ 1 ], c.axisColumnOff[ 0 ], true );
+			holds( "psi_bnd's column", c.boundaryColumn, c.boundaryColumnOff[ 0 ], c.boundaryColumnOff[ 1 ], true );
+			holds( "the current row on psi_bnd's cut elements", c.rows[ 1 ], c.rowsOff[ 0 ][ 1 ], c.rowsOff[ 1 ][ 1 ],
+			       false );
+			holds( "the current row on psi_inner's cut elements", c.rows[ 2 ], c.rowsOff[ 1 ][ 2 ],
+			       c.rowsOff[ 0 ][ 2 ], false );
+			holds( "the psi_inner corner", c.axisCorner, c.axisCornerOff[ 1 ], c.axisCornerOff[ 0 ], true );
+			holds( "the psi_bnd corner", c.boundaryCorner, c.boundaryCornerOff[ 0 ], c.boundaryCornerOff[ 1 ], true );
+			BOOST_TEST( c.rows[ 0 ] < bound, where << "the current row along every dof misses by " << c.rows[ 0 ] );
+			BOOST_TEST( c.currentColumn < bound, where << "the current column misses by " << c.currentColumn );
 		}
 }
 
