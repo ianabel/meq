@@ -248,10 +248,12 @@ branch than double's, ends at the relocation cap under a Device: the
 residual's round-off, M-481's
 (→ **[M-513](MEASUREMENTS.md#m-513)**, **[M-514](MEASUREMENTS.md#m-514)**,
 `TODO`); and `DriverAcceptance`, whose
-`aWarmAdaptiveCycleConvergesOnTheNewtonRung` reads cycle 1 at 16 steps
-against 9 and `psi_ax` 3.8e-3 from double's: the limited tokamak in single
-lands 1.7e-4 from double's cold, the flux block's residual noise amplified
-(→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung` exits 2 in single: cycle 2's
+bordered Newton stalls at 7.0e-2 of its first residual on the mesh double
+solves in 7 steps, and the retry rung fails, under every warm-start hand-off
+tried (→ **[M-562](MEASUREMENTS.md#m-562)**, M-312's crawl); the limited
+tokamak in single lands 1.7e-4 from double's cold, the flux block's residual
+noise amplified (→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
 `MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
 `B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
 `k = 1` rates and `V′` gap hold at 1e-6 in both builds

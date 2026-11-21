@@ -548,10 +548,19 @@ start in two places:
   it is every coefficient rather than an interpolation.
 * **Adaptive cycles after the first start from the previous cycle**
   interpolated onto the refined mesh, rather than cold — which would throw away
-  a converged answer at every refinement. The Dirichlet datum is the fallback
-  at nodes the coarse mesh does not cover — and on the curved path there really
-  are such nodes, since the computational domain grows as it refines: measured,
-  48 and 360 of them on `miller-adaptive`. The border's scalars come with it:
+  a converged answer at every refinement. On the curved path the inscribed
+  `Γ_h` grows towards `Γ` as it refines, so the refined mesh has nodes in the
+  band the coarse one leaves to `Γ`, 672 and 1248 of them on an adaptive
+  `limited-tokamak`. Each takes the Cockburn–Solano extension's continuation
+  (`FieldTransfer::setBandContinuation()`): `ψ_h` at the old `Γ_h` point whose
+  `VertexConePath` passes through it, plus the line integral of `q_h` along
+  that path, so `ψ_h` is read only on its cell and `q_h` is extrapolated only
+  along the extension's own transfer. The run prints `δ/h`; a node on no path
+  between the old `Γ_h` and `Γ` is a defect upstream and throws. The locator's
+  snap is for round-off only; the Dirichlet datum is the fallback for a
+  stored guess on another mesh (→ **[M-562](MEASUREMENTS.md#m-562)**). The
+  continuation is a host loop under a Device, the warm start's exception
+  (`CLAUDE.md`, *Status*). The border's scalars come with it:
   `psi_ax`, the X-point, the free currents and the I_p profile scale, each
   through a seed `makeSolver()` reads; `psi_bnd` starts afresh.
 
