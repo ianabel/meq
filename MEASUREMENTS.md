@@ -24014,3 +24014,55 @@ rules), which independent noise underestimates, so the faces' and the
 source quadrature's element-common error in single is the next thing to
 measure, from the float-built bases they share with B before MFEM's
 exact kernels.
+
+### M-554
+
+**SINGLE's LIMITED-TOKAMAK psi_ax IS NOISE-LIMITED AT 1e-5 TO 1e-4, AND
+NEITHER THE SOURCE's QUADRATURE NOR THE MOVING SUPPORT IS WHY: AT THE FLOOR
+THE FIELD BLOCK's RESIDUAL, 4.2e-8 TO 5.2e-8 WITH BOTH OF MFEM's SWITCHES
+ON, STILL MOVES psi_ax 1e-6 A STEP.** M-552's reference and float-rounded
+mesh (double 9.484374876349e-02); scratch hooks, not committed
+(`runs/single-parity/source-instrument-scratch.diff`); `nice 19`.
+
+**Single's source inputs in double arithmetic.** The rule (25 points) and
+its shapes there, dumped from the single build in float and substituted in
+double's source and its Jacobian, with R and det J rounded to float:
+
+| substituted | psi_ax from double |
+|---|---|
+| rule (points, weights) | -1.3e-8 |
+| shapes | +9.2e-8 |
+| geometry (R, det J) | +3.2e-8 |
+| all three | +1.15e-7 |
+
+**Single's spread under a neutral perturbation** (`MKL_NUM_THREADS` 1, 2, 4:
+PARDISO reassociating the Newton step), host:
+
+| | psi_ax from double, MKL 1 / 2 / 4 | spread |
+|---|---|---|
+| switches off | -5.2e-5 / -1.13e-4 / -7.0e-5 | 6.1e-5 |
+| both on | -4.7e-5 / -6.0e-5 / -6.4e-5 | 1.7e-5 |
+
+Changing one product in the host source from float to double
+(`ip.weight*tr.Weight()`) moves single from -1.68e-4 to -5.2e-5, and summing
+the source and psi in double gives -7.7e-5: changes of that size move the
+answer within the spread, so M-552's switch-by-switch figures are draws from
+it.
+
+**At the floor** (scratch: the round-off stop made to wait for psi_ax to
+stop moving), both switches on, host: each further step moves psi_ax by up
+to 1.5e-6 (1.6e-5 of itself) while the merit holds at 4.3e-8 to 5.5e-8, the
+field block 4.2e-8 to 5.2e-8 of it and the border rows about 1e-8. A
+residual made of the state's own rounding would move psi_ax a few ulps
+(M-481), so the field block's residual still carries an evaluation error
+along the ill-conditioned direction. Summing the source in double does not
+change it.
+
+**Not the moving support.** This case's source is continuous at the edge
+(p' and g g' are both c Psi^2, so F and dF/dpsi vanish there), and it
+integrates the support pointwise (`CutRule` is refused beside a one-sided
+support until CE-5). Frozen at double's answer (`PlasmaSupportSweeps = 2`,
+restarted from double's `.nc`; double reproduces itself to every digit in
+3 steps), single reads -6.8e-5 / -5.2e-5 / -5.9e-5 at MKL 1 / 2 / 4 and
+wanders 1e-6 a step at the floor, as with the support moving (-6.6e-5 /
+-5.1e-5 / -5.0e-5 from the same start).
