@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <string>
 #include <vector>
@@ -14,6 +16,7 @@
 #include "meq/EquilibriumSnapshot.hpp"
 #include "meq/Run.hpp"
 
+#include "SessionCases.hpp"
 #include "SessionContract.hpp"
 #include "SourceTree.hpp"
 
@@ -141,6 +144,21 @@ namespace
 
 	using Perturbed = std::function<meq::ProfileTables( double )>;
 
+	using Reader = std::function<Output( meq::EquilibriumSnapshot const & )>;
+
+	/// An extraction's discrete decisions on a state, per line, so that a
+	/// departure can be laid beside them: empty where none is read.
+	using DecisionReader = std::function<std::vector<double>( meq::EquilibriumSnapshot const & )>;
+
+	/// The line an output is of: the digits after its '@', or none.
+	std::optional<std::size_t> lineOf( std::string const &name )
+	{
+		std::size_t const at = name.find( '@' );
+		if ( at == std::string::npos )
+			return std::nullopt;
+		return static_cast<std::size_t>( std::stoul( name.substr( at + 1 ) ) );
+	}
+
 	struct Result
 	{
 		std::string name;
@@ -148,12 +166,29 @@ namespace
 		double spike;
 		std::string spikeOutput;
 		std::vector<std::vector<double>> differences;
+		/// Per output: its name, the noise across warm starts and the fine
+		/// scan's departure, each relative to the value.
+		std::vector<std::string> names;
+		std::vector<double> floors;
+		std::vector<double> spikes;
+		/// The fine scan's departure split by whether a decision of the
+		/// output's line (any line, for an output of none) changed across the
+		/// three states its second difference reads, and how many of the
+		/// scan's steps changed one.
+		std::vector<double> spikesWithChange;
+		std::vector<double> spikesWithout;
+		std::size_t decisionChanges = 0;
 	};
 	std::vector<Result> results;
 
+	/// The steps differenced, largest first.
+	std::vector<double> const steps = { 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 1e-10 };
+
 	/// The table of differences for one input, and the floor: what it prints
-	/// is MEASUREMENTS.md's M-SESSION-4.
-	void measure( char const *name, meq::Run &run, Perturbed const &tables )
+	/// is MEASUREMENTS.md's M-SESSION-4, and on the mirror its M-number of
+	/// MC-2.
+	void measure( char const *name, meq::Run &run, Perturbed const &tables,
+	              Reader const &read = geometry, DecisionReader const &decide = {} )
 	{
 		auto at = [ & ]( double h, std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
 		{
@@ -163,19 +198,20 @@ namespace
 
 		// The base is the tables at h = 0, solved as every perturbed state is.
 		std::shared_ptr<meq::EquilibriumSnapshot const> const base = at( 0.0, run.snapshot() );
-		Output const g0 = geometry( *base );
+		Output const g0 = read( *base );
 
 		// THE FLOOR: the base tables, solved warm from the base and from a
 		// state one 1e-4 step away.
 		std::shared_ptr<meq::EquilibriumSnapshot const> const away = at( 1.0e-4, base );
-		Output const fromBase = geometry( *at( 0.0, base ) );
-		Output const fromAway = geometry( *at( 0.0, away ) );
+		Output const fromBase = read( *at( 0.0, base ) );
+		Output const fromAway = read( *at( 0.0, away ) );
 		double floor = 0.0;
+		std::vector<double> floors( g0.values.size(), 0.0 );
 		for ( std::size_t k = 0; k < g0.values.size(); ++k )
 		{
 			BOOST_TEST( fromBase.values[ k ] == g0.values[ k ] );
-			floor = std::max( floor, std::abs( fromAway.values[ k ] - fromBase.values[ k ] )
-			                         /std::abs( g0.values[ k ] ) );
+			floors[ k ] = std::abs( fromAway.values[ k ] - fromBase.values[ k ] )/std::abs( g0.values[ k ] );
+			floor = std::max( floor, floors[ k ] );
 		}
 
 		std::printf( "\n  %s\n", name );
@@ -184,14 +220,13 @@ namespace
 		std::printf( "    %8s %12s %12s %12s  %s\n", "h", "max |dD|/|D|",
 		             "worst", "Newton +/-", "|D| at the worst" );
 
-		std::vector<double> const steps = { 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 1e-10 };
 		std::vector<std::vector<double>> differences;
 		for ( double h : steps )
 		{
 			std::shared_ptr<meq::EquilibriumSnapshot const> const plus = at( h, base );
 			std::shared_ptr<meq::EquilibriumSnapshot const> const minus = at( -h, base );
-			Output const up = geometry( *plus );
-			Output const down = geometry( *minus );
+			Output const up = read( *plus );
+			Output const down = read( *minus );
 			std::vector<double> d( g0.values.size() );
 			for ( std::size_t k = 0; k < d.size(); ++k )
 				d[ k ] = ( up.values[ k ] - down.values[ k ] )/( 2.0*h );
@@ -213,10 +248,13 @@ namespace
 			             plus->newtonIterations, minus->newtonIterations, d[ which ] );
 			differences.push_back( d );
 		}
-		std::printf( "    the derivative at h = 1e-4, by output:\n" );
-		for ( std::size_t k = 0; k < g0.values.size(); ++k )
-			std::printf( "      %-26s %14.6e  (value %.6e)\n", g0.names[ k ].c_str(),
-			             differences[ 2 ][ k ], g0.values[ k ] );
+		if ( g0.values.size() <= 32 )
+		{
+			std::printf( "    the derivative at h = 1e-4, by output:\n" );
+			for ( std::size_t k = 0; k < g0.values.size(); ++k )
+				std::printf( "      %-26s %14.6e  (value %.6e)\n", g0.names[ k ].c_str(),
+				             differences[ 2 ][ k ], g0.values[ k ] );
+		}
 
 		/*
 		 * THE FINE SCAN: G at h = j * 1e-4, j = -10 ... 10, and its second
@@ -229,9 +267,30 @@ namespace
 		 */
 		double const spacing = 1.0e-4;
 		std::vector<Output> scan;
+		std::vector<std::vector<double>> decided;
 		for ( int j = -10; j <= 10; ++j )
-			scan.push_back( geometry( *at( j*spacing, base ) ) );
+		{
+			std::shared_ptr<meq::EquilibriumSnapshot const> const state = at( j*spacing, base );
+			scan.push_back( read( *state ) );
+			if ( decide )
+				decided.push_back( decide( *state ) );
+		}
+		// Whether line l's decisions differ between scan states a and b.
+		auto changed = [ & ]( std::size_t a, std::size_t b, std::optional<std::size_t> line )
+		{
+			if ( decided.empty() )
+				return false;
+			if ( line )
+				return decided[ a ][ *line ] != decided[ b ][ *line ];
+			return decided[ a ] != decided[ b ];
+		};
+		std::size_t decisionChanges = 0;
+		for ( std::size_t j = 1; j < decided.size(); ++j )
+			decisionChanges += decided[ j ] != decided[ j - 1 ] ? 1 : 0;
 		double spike = 0.0;
+		std::vector<double> spikes( g0.values.size(), 0.0 );
+		std::vector<double> spikesWithChange( g0.values.size(), 0.0 );
+		std::vector<double> spikesWithout( g0.values.size(), 0.0 );
 		std::size_t spikeOutput = 0;
 		int spikeAt = 0;
 		for ( std::size_t k = 0; k < g0.values.size(); ++k )
@@ -257,6 +316,11 @@ namespace
 			{
 				double const departure = std::abs( second[ j ] - mean
 				                                   - slope*( static_cast<double>( j ) - centre ) );
+				spikes[ k ] = std::max( spikes[ k ], departure );
+				std::optional<std::size_t> const line = lineOf( g0.names[ k ] );
+				double &split = changed( j, j + 1, line ) || changed( j + 1, j + 2, line )
+				                ? spikesWithChange[ k ] : spikesWithout[ k ];
+				split = std::max( split, departure );
 				if ( departure > spike )
 				{
 					spike = departure;
@@ -268,7 +332,11 @@ namespace
 		std::printf( "    fine scan over +-1e-3: the largest departure of a second difference "
 		             "from their line is %.2e of the value, %s at h = %+.0e\n", spike,
 		             g0.names[ spikeOutput ].c_str(), spikeAt*spacing );
-		results.push_back( Result{ name, floor, spike, g0.names[ spikeOutput ], differences } );
+		if ( decide )
+			std::printf( "    the extraction's decisions changed on %zu of the scan's %zu steps\n",
+			             decisionChanges, decided.size() - 1 );
+		results.push_back( Result{ name, floor, spike, g0.names[ spikeOutput ], differences, g0.names,
+		                           floors, spikes, spikesWithChange, spikesWithout, decisionChanges } );
 
 		// Back to the base, so the next input starts where this one did.
 		BOOST_TEST_REQUIRE( run.resolve( tables( 0.0 ), base ) == meq::Solved );
@@ -320,7 +388,9 @@ namespace
 	 * larger than the noise can make, C' times that. In double that is MaNTA's
 	 * step of 1e-8; in single a step near 1e-3.
 	 */
-	void requireSmooth()
+	void requireSmooth( std::string const &open =
+		"M-SESSION-4. The extraction roots the continuous psi~ (M-365), so this is not the face crossing's jump "
+		"in psi*; what makes it is open (MANTA-EQUILIBRIUM-PLAN.md section 4.6)." )
 	{
 		double const noise = meq::test::session::noiseBound( meq::test::session::geometryAmplification );
 		double const departure = meq::test::session::jumpBound();
@@ -337,9 +407,7 @@ namespace
 				<< r.spikeOutput << " between tables 1e-4 apart (a second difference off "
 				"their line), above the " << departure << " the format's noise can make, so "
 				"a central difference whose step straddles the place is wrong by the departure "
-				"over the step (M-SESSION-4). The extraction roots the continuous psi~ (M-365), "
-				"so this is not the face crossing's jump in psi*; what makes it is open "
-				"(MANTA-EQUILIBRIUM-PLAN.md section 4.6)." );
+				"over the step. " << open );
 		}
 		results.clear();
 	}
@@ -381,3 +449,196 @@ BOOST_AUTO_TEST_CASE( theShapedMachineIsSmoothInItsTables )
 		results.clear();
 	}
 }
+
+// ===========================================================================
+// THE ROTATING MIRROR'S OPEN FIELD LINES: MC-2 (MANTA-EQUILIBRIUM-PLAN.md
+// section 8.4).
+// ===========================================================================
+
+#ifdef MEQ_RUN_PATH
+
+namespace
+{
+	/// The band edge both codes read (DM1): the fixture's [output]
+	/// MirrorBandEdge.
+	double const mirrorAlpha = 0.05;
+
+	/// MaNTA's label points on its x in [ 0, 1 ], affine onto psi_n in
+	/// [ alpha, 1 - alpha ] with both ends exact: four cells' faces and two
+	/// Gauss points in each.
+	std::vector<double> mirrorLabels()
+	{
+		std::vector<double> x;
+		double const g = 0.5/std::sqrt( 3.0 );
+		for ( int cell = 0; cell < 4; ++cell )
+		{
+			x.push_back( 0.25*cell );
+			x.push_back( 0.25*( cell + 0.5 - g ) );
+			x.push_back( 0.25*( cell + 0.5 + g ) );
+		}
+		x.push_back( 1.0 );
+		std::vector<double> out;
+		for ( double const v : x )
+			out.push_back( ( 1.0 - v )*mirrorAlpha + v*( 1.0 - mirrorAlpha ) );
+		return out;
+	}
+
+	/*
+	 * EVERY DM4 SLOT, per line at the session's labels: psi; V' = dV/dpsi;
+	 * R and B at the midplane, and dR/dx there (dR/dV at s = 0 times V' times
+	 * dpsi/dx); B and R at each throat; each half's L_par; B and R at every s
+	 * node. Beside them dpsi/dx = ( 1 - 2 alpha )( psi_bnd - psi_inner ), and
+	 * the two labels, which are the solve's and not the extraction's: a
+	 * departure in them is the solve's, one in B_j alone is B's read off q_h.
+	 * Each named `<slot>@<line>` or `<slot>@<line>.<node>`.
+	 */
+	Output dm4Slots( meq::EquilibriumSnapshot const &snapshot )
+	{
+		Output out;
+		BOOST_TEST_REQUIRE( snapshot.mirror );
+		meq::MirrorGeometry const &family = *snapshot.mirror;
+		double const dPsiDx = ( 1.0 - 2.0*family.bandEdge )*( family.psiBoundary - family.psiInner );
+		auto add = [ & ]( std::string const &name, double value )
+		{
+			out.names.push_back( name );
+			out.values.push_back( value );
+		};
+		add( "psi_inner", snapshot.psiInner );
+		add( "psi_bnd", snapshot.psiBoundary );
+		add( "dpsi_dx", dPsiDx );
+		std::size_t const middle = ( family.s.size() - 1 )/2;
+		for ( std::size_t l = 0; l < family.lines.size(); ++l )
+		{
+			meq::MirrorFieldLine const &line = family.lines[ l ];
+			std::string const at = "@" + std::to_string( l );
+			add( "psi" + at, line.psi );
+			add( "Vprime" + at, line.vPrime );
+			add( "R_mid" + at, line.rMidplane );
+			add( "B_mid" + at, line.bMidplane );
+			add( "dR_mid_dx" + at, line.dRdV[ middle ]*line.vPrime*dPsiDx );
+			add( "B_throat_lower" + at, line.bThroatLower );
+			add( "B_throat_upper" + at, line.bThroatUpper );
+			add( "R_throat_lower" + at, line.radius.front() );
+			add( "R_throat_upper" + at, line.radius.back() );
+			add( "L_par_lower" + at, line.lengthLower );
+			add( "L_par_upper" + at, line.lengthUpper );
+			for ( std::size_t j = 0; j < line.field.size(); ++j )
+			{
+				add( "B_j" + at + "." + std::to_string( j ), line.field[ j ] );
+				add( "R_j" + at + "." + std::to_string( j ), line.radius[ j ] );
+			}
+		}
+		return out;
+	}
+
+	/// Each line's traced point count: the tracer's adaptive steps.
+	std::vector<double> tracedPoints( meq::EquilibriumSnapshot const &snapshot )
+	{
+		std::vector<double> out;
+		for ( meq::MirrorFieldLine const &line : snapshot.mirror->lines )
+			out.push_back( static_cast<double>( line.tracedPoints ) );
+		return out;
+	}
+
+	/// The slot a name is of: what precedes its '@'.
+	std::string slotOf( std::string const &name )
+	{
+		return name.substr( 0, name.find( '@' ) );
+	}
+
+	/*
+	 * BY SLOT, what the contract reads: the noise across warm starts and the
+	 * fine scan's departure from smooth, each the worst over the slot's
+	 * outputs relative to the value; and the central difference at MaNTA's
+	 * step h = 1e-8 against the settled one at h = 1e-5, as the worst
+	 * |D(1e-8) - D(1e-5)| over the slot's largest |D(1e-5)| (what a Jacobian
+	 * column of that slot is off by), and over each output's own |D(1e-5)|
+	 * where that is at least a hundredth of the slot's largest (a derivative
+	 * near zero has no relative error to speak of). The departure is also
+	 * split by whether the line's traced point count -- the tracer's adaptive
+	 * steps, the one decision the session does not freeze -- changed in the
+	 * second difference's window ("decided") or not ("not"). MEASUREMENTS.md
+	 * M-SESSION-8.
+	 */
+	void printBySlot( Result const &r )
+	{
+		struct Worst
+		{
+			double noise = 0.0, departure = 0.0, scale = 0.0, gap = 0.0, own = 0.0, with = 0.0,
+			       without = 0.0;
+		};
+		std::vector<std::string> order;
+		std::map<std::string, Worst> worst;
+		std::size_t const settled = 3, manta = 6;   // h = 1e-5 and 1e-8 in `steps`
+		for ( std::size_t k = 0; k < r.names.size(); ++k )
+		{
+			std::string const slot = slotOf( r.names[ k ] );
+			if ( worst.count( slot ) == 0 )
+				order.push_back( slot );
+			Worst &w = worst[ slot ];
+			w.noise = std::max( w.noise, r.floors[ k ] );
+			w.departure = std::max( w.departure, r.spikes[ k ] );
+			w.with = std::max( w.with, r.spikesWithChange[ k ] );
+			w.without = std::max( w.without, r.spikesWithout[ k ] );
+			w.scale = std::max( w.scale, std::abs( r.differences[ settled ][ k ] ) );
+			w.gap = std::max( w.gap, std::abs( r.differences[ manta ][ k ] - r.differences[ settled ][ k ] ) );
+		}
+		for ( std::size_t k = 0; k < r.names.size(); ++k )
+		{
+			Worst &w = worst[ slotOf( r.names[ k ] ) ];
+			double const d = std::abs( r.differences[ settled ][ k ] );
+			if ( d > 0.0 && d >= 1.0e-2*w.scale )
+				w.own = std::max( w.own, std::abs( r.differences[ manta ][ k ]
+				                                   - r.differences[ settled ][ k ] )/d );
+		}
+		std::printf( "    by slot, worst over its outputs: %-4s %10s %10s %10s %10s %12s %12s\n", "", "noise",
+		             "departure", "decided", "not", "D8-D5/slot", "D8-D5/own" );
+		for ( std::string const &slot : order )
+		{
+			Worst const &w = worst[ slot ];
+			std::printf( "      %-34s %10.2e %10.2e %10.2e %10.2e %12.2e %12.2e\n", slot.c_str(), w.noise,
+			             w.departure, w.with, w.without, w.scale > 0.0 ? w.gap/w.scale : 0.0, w.own );
+		}
+	}
+}
+
+/*
+ * MC-2: IS THE MIRROR'S GEOMETRY A SMOOTH FUNCTION OF ITS TABLES? On the
+ * shipped mirror at the suite's resolution (tests/data/mirror-rotating.toml),
+ * k = 3 -- the coupling's degree, D8 -- on the cut rule, the session's lines
+ * at MaNTA's labels with their decisions frozen (MC-1), its Newton to
+ * round-off; each of its four tables scaled by 1 + h through the session.
+ * What it says decides whether B on the lines needs D9's continuous
+ * reconstruction: B is read from q_h, which jumps at element faces.
+ */
+BOOST_AUTO_TEST_CASE( theMirrorIsSmoothInItsTables )
+{
+	using namespace meq::test::session;
+	meq::RunOptions options = mirrorOptions( mirrorText( 3, true, 1.0e-16, 1.0e-16 ) );
+	options.mirrorDecisions.lines = mirrorLabels();
+	auto run = std::make_unique<meq::Run>( options );
+	BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
+	BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
+	std::size_t const before = results.size();
+	for ( std::string const &slot : mirrorSlots() )
+	{
+		measure( ( "the rotating mirror, k = 3, cut rule: " + slot + " scaled by 1 + h" ).c_str(),
+		         *run, [ slot ]( double h ) { return mirrorTables( slot, 1.0 + h ); }, dm4Slots,
+		         tracedPoints );
+		printBySlot( results.back() );
+	}
+	BOOST_TEST( results.size() == before + mirrorSlots().size() );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const last = run->snapshot();
+	std::size_t held = 0;
+	for ( meq::MirrorFieldLine const &line : last->mirror->lines )
+		held += line.modesHold ? 1 : 0;
+	std::printf( "\n  the frozen mode counts' ladder holds at %zu of %zu lines at the end\n", held,
+	             last->mirror->lines.size() );
+	requireSmooth( "On the open lines the labels, R_mid, B_mid and the throats' B are smooth to the "
+	               "noise and the departure is in the fitted line -- R_j, V', L_par, R_throat, and B_j "
+	               "at the fit's nodes -- with no mode count or traced point count changing "
+	               "(M-SESSION-8): what makes it is open, and it is MC-6's to freeze or make "
+	               "continuous (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-2)." );
+}
+
+#endif
