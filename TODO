@@ -300,6 +300,18 @@ Branch single-parity. The census of every format-dependent site is the
 helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
 
+  * THE EXTERIOR COUPLING IN SINGLE (raised 2026-11-21; parked under the
+    rotating-mirror focus). DriverAcceptance's
+    theDriverRefinesOverAnExteriorCoupling, free-boundary-halfdisc with four
+    Doerfler cycles at 0.6: double's eta falls 4.48e-4, 2.59e-4, 2.25e-4,
+    1.77e-4 while single's RISES, 1.60e-3, 4.03e-3, 9.97e-3, 2.65e-2, and
+    the case passes in both. theDriverReachesTheExteriorCoupling's driver
+    against its library solve reads 0 in double and 1.3e-5 relative in
+    single (psi_ax 1.014904193e-01 and 1.014904455e-01). Both are the case
+    passing where single is not double's standard. Closes: single's eta
+    falling as double's does, and the driver against the library at
+    single's 5e-7.
+
   ROUTE (a), DECIDED 2026-11-19 (M-478 to M-484). On the limited tokamak
   single's psi_ax is 1.7e-4 from double's, and the cause is the ROUND-OFF OF
   EVALUATING the residual, not the state's rounding and not the axis row:
