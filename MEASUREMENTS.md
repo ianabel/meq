@@ -23963,3 +23963,29 @@ suspects are the other float-assembled blocks, the flux mass A and the
 potential face terms. The switches reach MEQ's driver as `[solver]
 CompensatedResidual`, now on the host wherever MFEM compensates the element
 loop, and its sibling `[solver] CompensatedAssembly`.
+
+### M-553
+
+**ARM B' ON THE FLUX MASS A AND THE POTENTIAL FACE TERMS: ONE ULP OF
+INDEPENDENT NOISE MOVES psi_ax 2.6e-7 (A) AND 1.2e-6 (THE FACES), AGAINST B
+AND C's 2.2e-5 (M-547).** The double reference and mesh of M-552; scratch
+wrappers around `VectorMassIntegrator` (A's element matrices) and
+`HDGDiffusionIntegrator` (the potential face matrices, both sides and the
+two-sided form), relative noise of c u (u = eps_float/2) per entry,
+deterministic per element or face and entry, not committed
+(`runs/single-parity/armb-af-scratch.diff`).
+
+| perturbed | psi_ax from double |
+|---|---|
+| A, c = 1 | +2.57e-7 |
+| faces, c = 1 | -1.15e-6 |
+| both, c = 1 | -8.96e-7 |
+| both, c = 4 | -3.58e-6 |
+
+So independent rounding-sized noise on A or the faces cannot leave the
+1.35e-5 to 5.9e-5 of M-552; it would take c of 10 to 50. MFEM's own dump
+showed that single's B error was mostly element-common (the float bases and
+rules), which independent noise underestimates, so the faces' and the
+source quadrature's element-common error in single is the next thing to
+measure, from the float-built bases they share with B before MFEM's
+exact kernels.
