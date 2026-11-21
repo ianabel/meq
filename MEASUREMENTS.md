@@ -23630,8 +23630,9 @@ SINGLE'S ADAPTIVE LIMITED-TOKAMAK STILL EXITS 2, ON CYCLE 2, AND SO IT DOES
 UNDER EVERY HAND-OFF TRIED THAT REACHES DOUBLE'S CYCLE-2 MESH.**
 `DriverAcceptance`'s `aWarmAdaptiveCycleConvergesOnTheNewtonRung`:
 `examples/limited-tokamak.toml` with three Doerfler cycles at 0.6, through
-`meq`, 4 threads, MFEM `c9b561fdc1` and again at `45f33bf649`, every
-figure below the same at both.
+`meq`, 4 threads, MFEM `c9b561fdc1`; at `45f33bf649` the band's counts,
+its delta/h and single's failing residuals read the same, and double's case
+passes.
 
 **The band.** On the curved path Gamma_h is inscribed and grows towards Gamma
 each cycle, so the refined mesh has nodes in the band between the old Gamma_h
