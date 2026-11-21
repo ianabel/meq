@@ -23900,6 +23900,31 @@ why full Newton stagnates at `n = 64` (EDGE-NEWTON-PLAN.md section 1.7 says
 a switch of configuration is a jump of the rule's error, which would do it;
 unmeasured).
 
+### M-548
+
+**MIRRORBOXCUTRULE's JACOBIAN CHECKS AND NEWTON SWEEP ON ONE INSTRUMENT IN
+BOTH BUILDS (M-543's approach): THE BORDER COLUMNS AND THE SWEEP GREEN IN
+BOTH, THE ASSEMBLED NPC JACOBIAN GREEN IN DOUBLE AND RED IN SINGLE.**
+`single-mirrorbox-checks` (1b5a6d6, e70c20a, ef42ff4, dfd2ec6), test files
+only, `nice 19`, the MirrorBoxCutRule target only.
+
+| case | instrument, bound | double after | single after | mutation, margin |
+|---|---|---|---|---|
+| border columns, rows, corners | labels' central difference at 6e-4 of T, scale 1e-2, the current row along a direction constant on each label's cut-element dofs at 1e-2 of T; corners over their interior part; 1e-3 | 4.2e-8 to 4.1e-4 | 8.5e-8 to 4.7e-4 (2.1x under at worst) | 0.39 to 1.37, >= 386x |
+| per-component Newton sweep | pairs at 3e-2, 1e-2, 6e-3 of T, the field moved at weight 0.1 near the labels; each order within 0.2 of 2 | 1.98 to 2.05 | 1.93 to 2.04 | edge off: 1.00 to 1.34, >= 0.91 from 2 |
+| assembled NPC Jacobian | -J^-1 of a central difference at 3e-2 of T, along the stored step; 1e-3 | 1.0e-5 to 3.5e-5 | 1.2e-2 to 9.8e-2: **red** | edge off 0.052 to 0.215, 52 to 215x |
+
+Single's border columns fall as 1/step (2.4e-3 at 1e-4 of T, 3.9e-4 at
+6e-4); no step-independent part from the 64-eps root tolerance was found.
+The assembled check's single miss falls as 1/step (0.17 to 1.2 at 2e-3, 3.5e-3
+to 2.9e-2 at 1e-1) and double changes 23 to 76 elements' rule at 1e-1, so no
+common step makes it green: the residual's rounding through J^-1 (M-481).
+Both preconditions assert class changes only: double's R5 changes elements'
+point counts at every useful step (integral moved by its 1e-12 tolerance).
+eachLabelsCutElementsJacobianIsTheDerivativeOfItsResidual keeps its
+per-format step and run-measured bound: single reads 1.9e-3 to 5.5e-3 on
+psi_bnd's elements at 1e-3 of T, worse above.
+
 ### M-549
 
 **ACCEPTANCE (3), q_h's FLOOR ON THE NPC ROUTE: WITH THE SWITCH ON IT IS
