@@ -25,6 +25,7 @@
 #include "meq/Field.hpp"
 #include "meq/FluxExtraction.hpp"
 #include "meq/FluxFamily.hpp"
+#include "meq/CutRule.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Inverse.hpp"
 #include "meq/LevelSet.hpp"
@@ -48,6 +49,7 @@
 #include <cstdio>
 #include <chrono>
 #include <ctime>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -61,6 +63,136 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace
+{
+	/*
+	 * THE INPUTS' FINGERPRINT: a digest of what decides the problem, written
+	 * beside the state (`input_fingerprint`) and compared on a restart, so
+	 * that a restart whose inputs are the ones its state answers takes no
+	 * step and reproduces it to the bit, and any other takes the step its
+	 * change calls for however small (GradShafranovSolver::
+	 * setInitialStateExact(), MEASUREMENTS.md M-480).
+	 *
+	 * Over the configuration's values, tables sorted by key, [output] and
+	 * [initialguess] left out since they decide where an answer goes and
+	 * where the solve starts, not the answer; a key ending in `File` that
+	 * names a readable file by the BYTES of the file, so a table moved or a
+	 * path made absolute is the same input and a table edited is not;
+	 * floating values exactly (`%a`); then every table handed in as
+	 * RunOptions::profiles and the held crossing, knot by knot, and the
+	 * build's precision. Two FNV-1a digests, 32 hex digits.
+	 */
+	struct Digest
+	{
+		std::uint64_t a = 1469598103934665603ULL;
+		std::uint64_t b = 1099511628211ULL ^ 0x9e3779b97f4a7c15ULL;
+		void add( std::string const &text )
+		{
+			for ( unsigned char const c : text )
+			{
+				a = ( a ^ c )*1099511628211ULL;
+				b = ( b ^ c )*0x100000001b3ULL + 0x9e3779b97f4a7c15ULL;
+			}
+		}
+		std::string hex() const
+		{
+			char out[ 33 ];
+			std::snprintf( out, sizeof( out ), "%016llx%016llx",
+			               static_cast<unsigned long long>( a ),
+			               static_cast<unsigned long long>( b ) );
+			return out;
+		}
+	};
+
+	std::string exactNumber( double value )
+	{
+		char out[ 64 ];
+		std::snprintf( out, sizeof( out ), "%a", value );
+		return out;
+	}
+
+	void canonicalValue( toml::value const &value, std::string const &key,
+	                     std::filesystem::path const &base, bool top, std::string &out )
+	{
+		if ( value.is_table() )
+		{
+			std::vector<std::string> keys;
+			for ( auto const &entry : value.as_table() )
+				if ( !top || ( entry.first != "output" && entry.first != "initialguess" ) )
+					keys.push_back( entry.first );
+			std::sort( keys.begin(), keys.end() );
+			out += "{";
+			for ( std::string const &k : keys )
+			{
+				out += k + "=";
+				canonicalValue( value.as_table().at( k ), k, base, false, out );
+				out += ";";
+			}
+			out += "}";
+		}
+		else if ( value.is_array() )
+		{
+			out += "[";
+			for ( toml::value const &element : value.as_array() )
+			{
+				canonicalValue( element, key, base, false, out );
+				out += ",";
+			}
+			out += "]";
+		}
+		else if ( value.is_string() )
+		{
+			std::string const &text = value.as_string();
+			bool const names = key.size() >= 4 && key.compare( key.size() - 4, 4, "File" ) == 0;
+			std::filesystem::path path( text );
+			if ( names && path.is_relative() )
+				path = base/path;
+			std::error_code error;
+			if ( names && std::filesystem::is_regular_file( path, error ) )
+			{
+				std::ifstream file( path, std::ios::binary );
+				Digest bytes;
+				bytes.add( std::string( ( std::istreambuf_iterator<char>( file ) ),
+				                        std::istreambuf_iterator<char>() ) );
+				out += "file:" + bytes.hex();
+			}
+			else
+				out += "\"" + text + "\"";
+		}
+		else if ( value.is_floating() )
+			out += exactNumber( value.as_floating() );
+		else if ( value.is_integer() )
+			out += std::to_string( value.as_integer() );
+		else if ( value.is_boolean() )
+			out += value.as_boolean() ? "true" : "false";
+		else
+			out += toml::format( value );
+	}
+
+	std::string inputFingerprint( toml::value const &document, std::filesystem::path const &base,
+	                              meq::ProfileTables const &profiles,
+	                              std::vector<meq::Knot> const &heldCrossing )
+	{
+		std::string text = std::string( "precision:" ) + meq::realPrecision() + ";";
+		canonicalValue( document, std::string(), base, true, text );
+		for ( auto const &entry : profiles )
+		{
+			text += "table:" + entry.first + ":"
+			        + std::to_string( static_cast<int>( entry.second.abscissa ) ) + ":";
+			for ( meq::Knot const &k : entry.second.knots )
+				text += exactNumber( k.psi ) + "," + exactNumber( k.value ) + ","
+				        + exactNumber( k.derivative ) + ";";
+		}
+		text += "held:";
+		for ( meq::Knot const &k : heldCrossing )
+			text += exactNumber( k.psi ) + "," + exactNumber( k.value ) + ","
+			        + exactNumber( k.derivative ) + ";";
+		Digest digest;
+		digest.add( text );
+		return digest.hex();
+	}
+}
 
 namespace
 {
@@ -908,6 +1040,8 @@ struct meq::Run::Impl
 	                  std::vector<double> &bZ );
 	/// writeRestart()'s stem while it writes, and empty otherwise.
 	std::string restartStem;
+	/// inputFingerprint() of this run's inputs, set by prepare().
+	std::string inputDigest;
 	/// The root group of the last .nc the write phase wrote, or null.
 	std::shared_ptr<meq::Dataset const> written;
 	std::string const version;
@@ -1838,6 +1972,12 @@ void meq::Run::Impl::buildSources()
 			normalised->setPlasmaSupportShape(
 				supportShapeOf( config->getSource().supportShape ),
 				config->getSource().axialEdge );
+			// A BOX WHOSE ENDS THE GENERATOR FITTED TO THE FIELD is bounded
+			// axially by element, the elements beyond its ends excluded on
+			// the solver below, and not by the plane |z| = AxialEdge
+			// (EDGE-NEWTON-PLAN.md section 1.9, assumption 2).
+			if ( meq::boxEndsFitted( *config ) )
+				normalised->setAxialBoundByElement( true );
 		}
 
 		source = normalised;
@@ -2289,6 +2429,17 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE INPUTS' FINGERPRINT, for the .nc and for a restart to compare.
+		{
+			toml::value const document = configText.empty()
+				? meq::Configuration::documentFromFile( argument )
+				: meq::Configuration::documentFromString( configText, argument );
+			std::filesystem::path const base = configText.empty()
+				? std::filesystem::path( argument ).parent_path()
+				: std::filesystem::path( baseDirectory );
+			inputDigest = inputFingerprint( document, base, profiles, heldCrossing );
+		}
+
 		// THE FORMATS BESIDE THE .nc: the file's keys or the command line's,
 		// either one asking being enough. OutputConfig says why both are off.
 		wantGridFunctions = wantGridFunctions || config->getOutput().gridFunctions;
@@ -2368,17 +2519,47 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE CUT RULE UNDER A DEVICE IS meq::DeviceCutRoute's
+		// (EDGE-NEWTON-PLAN.md CE-6), on an mhd source's device form, one-sided
+		// or boxed. What still reads the cut elements in a host loop is refused
+		// here, never switched off by the device: the two rules are two
+		// discretisations, and a device run that quietly changed which one
+		// would part from the host's answer.
+		if ( namedDevice && config->getDiscretisation().cutRule )
+		{
+			char const *hostOnly = nullptr;
+			if ( config->getSource().type != meq::SourceType::MHD )
+				hostOnly = "this source has no device form (meq::makePlasmaSourceView()),\n"
+				           "     so every element, cut or not, would be the element loop's\n"
+				           "     on one host core";
+			else if ( !config->getSource().getMHD().safetyFactorFile.empty() )
+				hostOnly = "a target q (SafetyFactorFile) reads the cut elements' flux\n"
+				           "     integrals in host loops";
+			if ( hostOnly != nullptr )
+			{
+				std::fprintf( stderr,
+					"MEQ: [discretisation] CutRule = true is not solved under --device\n"
+					"     here: %s, until its device route lands\n"
+					"     (EDGE-NEWTON-PLAN.md CE-6). A box support (SupportShape =\n"
+					"     \"box\") defaults to the cut rule. To run this case on the\n"
+					"     device, set [discretisation] CutRule = false.\n", hostOnly );
+				return ConfigurationError;
+			}
+		}
+
 		// A tau THAT FOLLOWS THE REACTION is state dependent, which puts the
-		// face constraint on MFEM's live non-linear slot, and every batched and
-		// device face route declines that slot: under a Device the whole
-		// residual and gradient would run on one host core (DEVICE-PLAN.md
-		// section 8). Refused rather than run there.
+		// face constraint on MFEM's live non-linear slot. Its residual and
+		// gradient take upstream's device seam where the device integrand
+		// does; its border columns' face term, the frozen tau of the
+		// reconstruction and a rotating source's residual are host loops
+		// (DEVICE-PLAN.md section 8). Refused rather than run there.
 		if ( namedDevice && config->getDiscretisation().tauFollowsReaction > 0.0 )
 		{
 			std::fprintf( stderr,
 				"MEQ: [discretisation] TauFollowsReaction is not solved under\n"
-				"     --device: a state-dependent tau takes the face terms off\n"
-				"     every device route, so the solve would run on one host\n"
+				"     --device: a state-dependent tau leaves its border columns,\n"
+				"     the reconstruction and a rotating source's residual as\n"
+				"     host loops, so part of the solve would run on one host\n"
 				"     core. Run it on the host, or use a constant Tau.\n" );
 			return ConfigurationError;
 		}
@@ -2689,18 +2870,12 @@ int meq::Run::Impl::configure()
 	 * memory and about which route the library takes; this one is about a
 	 * vendor library actually executing, and the masks are different questions.
 	 *
-	 * **AND IT COSTS THE INSTRUMENT, DELIBERATELY AND WITH THE BASELINE
-	 * ALREADY BANKED.** cuDSS 0.8.0 leaves `CUDSS_CONFIG_DETERMINISTIC_MODE` at
-	 * 0 and is nondeterministic run to run at up to 3.6e-15 for 16 columns, and
-	 * `SetDeterministic( true )` is supported for ONE right-hand side only --
-	 * refusing MEQ's `N + 4` with `CUDSS_STATUS_NOT_SUPPORTED`, so the one
-	 * configuration MEQ would want determinism in is the one where it cannot
-	 * have it. *"`--device cuda` reproduces `--device cpu` to every printed
-	 * digit"* -- the instrument that root-caused M-79, M-130, M-187 and M-206
-	 * -- ends here. It is spent rather than lost: every exact arm was pinned
-	 * first, `DeviceParity`'s CUDA arm last of all ([M-228](../MEASUREMENTS.md)),
-	 * so the exact baseline is in the history and a later disagreement can be
-	 * compared against it.
+	 * **AND IT REPRODUCES TO THE BIT.** cuDSS 0.8.0 is deterministic only in
+	 * its deterministic mode, which it supports for one right-hand side, so
+	 * the trace solver walks MEQ's N + 4 columns one solve at a time on one
+	 * factorisation (ColumnwiseCuDSS, MEASUREMENTS.md M-546): five runs of the
+	 * limited tokamak in single read the same digits, where the blocked solve
+	 * spread psi_ax by 4.8e-5.
 	 *
 	 * Inherited only. A file naming a trace solver gets the one it named, on a
 	 * device as anywhere else -- *an inherited default has to be honourable in
@@ -2712,6 +2887,32 @@ int meq::Run::Impl::configure()
 	if ( onCuda && !config->getSolver().traceSolverWasGiven
 	     && meq::GradShafranovSolver::traceSolverAvailable( TS::cuDSS ) )
 		traceSolver = TS::cuDSS;
+
+	// [solver] CompensatedResidual: asked for, it is refused until MFEM's
+	// SetCompensatedResidual() is in the install, since the half of it that
+	// matters is MFEM's (MEASUREMENTS.md M-481).
+	if ( config->getSolver().compensatedResidual
+	     && !meq::GradShafranovSolver::compensatedResidualAvailable() )
+	{
+		std::fprintf( stderr,
+			"MEQ: [solver] CompensatedResidual = true needs MFEM's\n"
+			"     DarcyHybridization::SetCompensatedResidual(), which this MFEM\n"
+			"     does not have: it is requested upstream and has not landed.\n"
+			"     Take the key out, or build against an MFEM that has it.\n" );
+		return ConfigurationError;
+	}
+	// [solver] CompensatedAssembly, refused the same way where MFEM has no
+	// SetCompensatedAssembly().
+	if ( config->getSolver().compensatedAssembly
+	     && !meq::GradShafranovSolver::compensatedAssemblyAvailable() )
+	{
+		std::fprintf( stderr,
+			"MEQ: [solver] CompensatedAssembly = true needs MFEM's\n"
+			"     DarcyHybridization::SetCompensatedAssembly(), which this MFEM\n"
+			"     does not have. Take the key out, or build against an MFEM\n"
+			"     that has it.\n" );
+		return ConfigurationError;
+	}
 
 	if ( !meq::GradShafranovSolver::assemblyModeAvailable( assemblyMode ) )
 	{
@@ -2850,18 +3051,6 @@ int meq::Run::Impl::configure()
 	 * and not about the solver: a caller who has already asked for one on the
 	 * command line is not in that case at all, and gets cuDSS.
 	 *
-	 * AND IT IS WITHHELD FROM THE FILE FOR A SECOND REASON THAT SURVIVES
-	 * RESIDENCY. cuDSS 0.8.0 leaves CUDSS_CONFIG_DETERMINISTIC_MODE at 0 and
-	 * has no usable switch at MEQ's column count -- SetDeterministic( true )
-	 * is supported for one right-hand side only, and MEQ's bordered step is
-	 * N + 4 columns through ArrayMult -- so the same matrix and the same
-	 * right-hand sides differ run to run at 6.7e-16 to 3.6e-15. That destroys
-	 * "--device cuda reproduces --device cpu to every printed digit", which is
-	 * the instrument that root-caused M-79, M-130 and M-187, and it is why
-	 * DEVICE-PLAN.md section 3.5 orders cuDSS strictly last among the
-	 * residency items. A key in a shipped example would make a run silently
-	 * irreproducible; a flag on the command line is somebody choosing that.
-	 *
 	 * THERE IS ALSO AN IMMEDIATE FAILURE, and it is what made the refusal
 	 * urgent rather than merely principled. Without a Device, CuDSSSolver does
 	 * not fall back: it reads its matrix through SparseMatrix::ReadI/ReadJ/
@@ -2914,11 +3103,6 @@ int meq::Run::Impl::configure()
 			"     system across the bus once per iteration to accelerate a leg\n"
 			"     worth about a fifth of a step. Asking for the device makes\n"
 			"     the rest of the solve resident with it.\n"
-			"\n"
-			"     cuDSS is also nondeterministic run to run at MEQ's column\n"
-			"     count, so a run that takes it cannot be reproduced digit for\n"
-			"     digit. That is a reasonable thing to choose on a command\n"
-			"     line and not a reasonable thing to inherit from a file.\n"
 			"\n"
 			"     Without --device this would not fall back either: CuDSSSolver\n"
 			"     reads host pointers through the device-aware accessors and\n"
@@ -3833,13 +4017,15 @@ int meq::Run::Impl::setUp()
 			                      config->getDiscretisation().tauFloorRadius );
 		if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
 			fresh->setTauFollowsReaction( config->getDiscretisation().tauFollowsReaction );
-		// [discretisation.cut]: the cut rule's parameters, recorded and not
-		// switched on -- the driver reaches the cut rule at EDGE-NEWTON-PLAN.md
-		// CE-5 -- so a value the rule cannot build is refused here, by the
-		// solver, and nothing else moves.
+		// [discretisation] CutRule and [discretisation.cut]: the exact cut
+		// rule at the plasma edge, true by default beside a box support
+		// (EDGE-NEWTON-PLAN.md CE-8) and refused elsewhere until CE-5, and
+		// its parameters, so a value the rule cannot build is refused here,
+		// by the solver.
 		{
 			meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
 			meq::CutPlasmaEdge cut = fresh->cutPlasmaEdge();
+			cut.enabled = discretisation.cutRule;
 			cut.interfaceOrder = discretisation.cutInterfaceOrder;
 			cut.volumeDegree = discretisation.cutVolumeDegree;
 			cut.maximumDepth = discretisation.cutMaximumDepth;
@@ -3999,6 +4185,32 @@ int meq::Run::Impl::setUp()
 			             fresh->excludedElementCount(), mesh.GetNE() );
 		}
 
+		/*
+		 * A MIRROR BOX'S ENDS, FITTED TO THE FIELD: the generator tagged the
+		 * vacuum beyond them meq::beyondThroatAttribute, and the source's
+		 * axial bound is those elements (setAxialBoundByElement() above). A
+		 * mesh without the tag is not the one [mesh.generate] describes, and
+		 * the box would have no axial end: refused.
+		 */
+		if ( meq::boxEndsFitted( *config ) )
+		{
+			mfem::Array< int > beyond;
+			beyond.Append( meq::beyondThroatAttribute );
+			fresh->setPlasmaExclusion( beyond );
+			if ( fresh->excludedElementCount() == 0 )
+			{
+				std::fflush( stdout );
+				std::fprintf( stderr,
+					"MEQ: the mesh carries no element of attribute %d, the vacuum beyond\n"
+					"     the box's ends, so the box would have no axial end. It is a\n"
+					"     build product of [mesh.generate]: remake it with meq-run.\n"
+					"     Nothing has been written.\n", meq::beyondThroatAttribute );
+				throw RunExit{ ConfigurationError };
+			}
+			std::printf( "MEQ: the box's ends are the mesh's, fitted to the field: %d of %d elements "
+			             "lie beyond them\n", fresh->excludedElementCount(), mesh.GetNE() );
+		}
+
 
 		// `[solver] LineSearchMerit` -- which quantity Armijo compares. Not what
 		// is solved and not when it stops.
@@ -4112,6 +4324,10 @@ int meq::Run::Impl::setUp()
 		// these cannot throw here, and a run that is going to be refused for
 		// its build is refused before it does any work.
 		fresh->setAssemblyMode( assemblyMode );
+		if ( config->getSolver().compensatedResidual )
+			fresh->setCompensatedResidual( true );
+		if ( config->getSolver().compensatedAssembly )
+			fresh->setCompensatedAssembly( true );
 
 		// THE OTHER TWO BATCHED AXES. Separate keys, separate setters: they
 		// have different preconditions, different measured host costs and --
@@ -4227,6 +4443,17 @@ int meq::Run::Impl::setUp()
 							storedGuess->wholeState( state );
 							fresh->setInitialState( state,
 							                        storedGuess->exteriorCoefficients() );
+							// THE SAME INPUTS: the state is this problem's answer,
+							// and a start under the round-off gate takes no step.
+							// Any difference, or a file without a fingerprint, is
+							// a changed input, and its first step is taken
+							// (MEASUREMENTS.md M-480).
+							bool const unchanged = !storedGuess->inputFingerprint().empty()
+							                       && storedGuess->inputFingerprint() == inputDigest;
+							if ( unchanged )
+								fresh->setInitialStateExact();
+							std::printf( "     the inputs %s the ones the file's state answers\n",
+							             unchanged ? "are" : "are not" );
 
 							// AND psi_bnd AT THE FILE'S, ON THIS ROUTE ONLY. A
 							// fresh solver starts it at zero on purpose: a start
@@ -4496,6 +4723,19 @@ int meq::Run::Impl::solve()
 				} );
 		return finder.checkAxis( solved.psiAxis(), solved.psiBoundary() );
 	};
+
+	/*
+	 * AN ELEMENT BOTH OF A BOX'S LABELS CUT, OR ONE LABEL CUTS INTO MORE THAN
+	 * ONE ARC, IS REJECTED FOR REFINEMENT (EDGE-NEWTON-PLAN.md section 1.9,
+	 * assumption 1, meq::RefusedCutElementsError): under [adaptivity] the
+	 * named elements are refined and the cycle is solved again from its own
+	 * initial state -- the cold start on the first, the previous cycle's
+	 * answer after -- on the refined mesh. The rounds a cycle may take are
+	 * the cut rule's own depth, CutRuleOptions::defaults().maximumDepth: an
+	 * element halved that often is the rule's round-off floor.
+	 */
+	int refusedCutRounds = 0;
+	int const refusedCutRoundLimit = meq::CutRuleOptions< mfem::real_t >::defaults().maximumDepth;
 
 	for ( int cycle = 0; cycle < maxCycles; ++cycle )
 	{
@@ -5818,6 +6058,65 @@ int meq::Run::Impl::solve()
 			 * one. So the first failure is reported as it is. MEASUREMENTS.md
 			 * M-277.
 			 */
+			/*
+			 * AN ELEMENT BOTH OF THE BOX'S LABELS CUT is not integrated, and
+			 * one that one label cuts into more than one arc at the state the
+			 * solve ends on is refused (EDGE-NEWTON-PLAN.md section 1.9): the
+			 * solve names them, and the cure is resolution there.
+			 */
+			if ( auto const *refused = dynamic_cast< meq::RefusedCutElementsError const * >( &firstAttempt ) )
+			{
+				bool const doubly = dynamic_cast< meq::DoublyCutElementsError const * >( refused ) != nullptr;
+				char const *const what = doubly ? "are cut by both of the box's labels"
+				                                : "are cut by one label into more than one arc";
+				if ( adapt.enabled && refusedCutRounds < refusedCutRoundLimit )
+				{
+					++refusedCutRounds;
+					mfem::Array<int> named;
+					for ( int const element : refused->elements() )
+						named.Append( element );
+					std::printf( "MEQ: cycle %d: %d element(s) %s;\n"
+					             "     refined, round %d of at most %d, and the cycle solved again\n"
+					             "     from its own initial state\n",
+					             cycle, named.Size(), what, refusedCutRounds, refusedCutRoundLimit );
+					solver.reset();
+					path.reset();
+					gammaHMarker = nullptr;
+					try
+					{
+						if ( domain )
+							domain->refine( named );
+						else
+							solveMesh->GeneralRefinement( named );
+					}
+					catch ( std::exception const &error )
+					{
+						std::fprintf( stderr, "MEQ: the elements the cut rule refused could not be refined: %s\n",
+						              error.what() );
+						return SolveFailed;
+					}
+					--cycle;
+					continue;
+				}
+				std::string named;
+				for ( std::size_t i = 0; i < refused->elements().size(); ++i )
+					named += ( i ? " " : "" ) + std::to_string( refused->elements()[ i ] );
+				std::fprintf( stderr,
+					"MEQ: %zu element(s) %s, which the cut rule refuses:\n"
+					"     %s\n"
+					"     %s\n"
+					"     %s\n",
+					refused->elements().size(), what, named.c_str(), firstAttempt.what(),
+					adapt.enabled
+						? ( doubly ? "They were refined as deep as the cut rule refines, and two labels\n"
+						             "     still meet in them."
+						           : "They were refined as deep as the cut rule refines, and one label\n"
+						             "     still cuts them more than once." )
+						: "Refine there: [adaptivity] refines them and solves again (set\n"
+						  "     Enabled = true under [adaptivity]), or a smaller [mesh.generate]\n"
+						  "     PlasmaSize resolves the plasma there." );
+				return SolveFailed;
+			}
 			if ( normalised && config->getSource().supportIsBox() )
 			{
 				std::fprintf( stderr,
@@ -6174,6 +6473,8 @@ int meq::Run::Impl::solve()
 			break;
 		}
 
+		refusedCutRounds = 0;
+
 		/*
 		 * THIS CYCLE'S ANSWER IS COPIED OUT BEFORE ANYTHING IS DESTROYED, so the
 		 * next cycle can start from it. On the fitted path solveMesh is refined
@@ -6371,6 +6672,14 @@ int meq::Run::Impl::solve()
 		             last.iterations, last.elements,
 		             config->getDiscretisation().polynomialDegree,
 		             last.globalised ? viaRung( last ) : "" );
+		// THE CUT RULE'S HOST SHARE UNDER A DEVICE, PRINTED: the elements K3
+		// overflowed and the X-point's patch, each built on the host
+		// (EDGE-NEWTON-PLAN.md section 5.3). Silent off the device route.
+		if ( solver && solver->cutDeviceEvaluations() > 0 )
+			std::printf( "MEQ: the cut rule on the device: %ld evaluations; %ld cut-element builds on the "
+			             "host past K3's bound, %ld on the X-point's patch; at most %d points on one element\n",
+			             solver->cutDeviceEvaluations(), solver->cutDeviceOverflows(),
+			             solver->cutHostClassified(), solver->cutDeviceLargestPoints() );
 
 		/*
 		 * BOTH NUMBERS, BECAUSE THEY HAVE DIFFERENT UNITS AND EITHER CAN BE
@@ -7155,6 +7464,40 @@ int meq::Run::Impl::solve()
 			std::printf( "     the plasma support holds %d of %d potential nodes\n",
 			             supportNodes.inside, supportNodes.total );
 			/*
+			 * THE THROAT'S SOURCE AGAINST THE FIELD'S OWN SCALE
+			 * (EDGE-NEWTON-PLAN.md section 1.9, the third assumption): the
+			 * box's edges end on the throat's faces with no corner term, which
+			 * holds where mu0 a |j_phi|/B << 1 there. Printed on every box run,
+			 * warned above [source] ThroatWarningRatio or the solver's default.
+			 */
+			{
+				meq::GradShafranovSolver::ThroatSourceCheck const throat
+					= solver->checkThroatSource( config->getSource().throatWarningRatio.value_or(
+						meq::GradShafranovSolver::ThroatSourceCheck::defaultWarningRatio ) );
+				if ( throat.applies )
+				{
+					std::printf( "     the throat's source: mu0 a abs( j_phi )/B %.3e at ( %.4f, %.4f ) on %d faces "
+					             "(B %.4e, a %.4e, abs( F )/R %.4e); B against the ends' normal: largest "
+					             "%.4f deg, mean %.4f deg, and where the plasma crosses %.4f and %.4f deg\n",
+					             throat.ratio, throat.radius, throat.z, throat.faces, throat.field,
+					             throat.lengthScale, throat.current, throat.maxAngle, throat.meanAngle,
+					             throat.maxAnglePlasma, throat.meanAnglePlasma );
+					if ( throat.warned )
+					{
+						std::fflush( stdout );
+						std::fprintf( stderr,
+							"MEQ: warning: the plasma current on the box's throat is %.3e of the field's own\n"
+							"     scale, mu0 a abs( j_phi )/B, above ThroatWarningRatio %.3e. The box's edges\n"
+							"     end on the throat with no corner term, which assumes curl B ~ 0 there\n"
+							"     (EDGE-NEWTON-PLAN.md section 1.9): move [source] AxialEdge out, or read\n"
+							"     the answer near the throat with that in mind.\n",
+							throat.ratio, throat.warningRatio );
+					}
+				}
+				else
+					std::printf( "     the throat's source: no mesh faces on abs( z ) = %g\n", throat.axialEdge );
+			}
+			/*
 			 * MR-0's DIAGNOSTIC: the source the answer puts beyond Gamma, where
 			 * the DtN assumes none. A warning and not a refusal: the answer is
 			 * the posed problem's, and it is Gamma's placement that is wrong.
@@ -7677,6 +8020,15 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
+	// THE ENDS THE SOLVE HAS: a box's ends fitted to the field are the
+	// polygons its mesh carries and its source is bounded by, so the lines
+	// end on them, not on the planes |z| = AxialEdge.
+	if ( meq::boxEndsFitted( *config ) )
+	{
+		std::vector<meq::ThroatPolygon> const ends = meq::throatPolygonsOf( *config );
+		options.lowerEnd = meq::MirrorEnd{ ends[ 0 ].radius, ends[ 0 ].z };
+		options.upperEnd = meq::MirrorEnd{ ends[ 1 ].radius, ends[ 1 ].z };
+	}
 
 	meq::MirrorField const field = [ this ]( std::vector<double> const &radius,
 	                                         std::vector<double> const &z,
@@ -8825,6 +9177,9 @@ int meq::Run::Impl::write()
 				writer.attribute( "input_toml", text );
 				writer.attribute( "input_file", argument );
 			}
+			// What a restart compares to know whether its inputs are the
+			// ones this state answers (inputFingerprint(), M-480).
+			writer.attribute( "input_fingerprint", inputDigest );
 
 			// AND WHERE A RE-SOLVE STARTED: input_toml's [initialguess] is
 			// not what this run read.

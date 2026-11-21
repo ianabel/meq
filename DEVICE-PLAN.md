@@ -484,8 +484,8 @@ element-local residual of item 1, whose acceptance is the rates of §4 stage 3.
 **`TraceSolver = "cudss"` is refused without a Device and is the default with a
 CUDA one.** The refusal is about a partial offload — groups that leave the
 integrators on the host copy the local blocks across per iteration — and a
-resident run has no such copy. A key in a shipped example would make a run
-silently irreproducible; a flag on the command line is somebody choosing that.
+resident run has no such copy. It runs deterministic, one right-hand side a
+solve, so a run repeats to the bit (MEASUREMENTS.md M-546).
 
 **What tightness buys is not defect-finding** — a trusted reference arm finds
 defects — but three other things:
@@ -707,40 +707,49 @@ stopped at the same tolerance:
 
 ## 8. A stabilisation that follows the reaction
 
-**`[discretisation] TauFollowsReaction` is host only, and the driver refuses it
-under `--device`** ([M-348](MEASUREMENTS.md#m-348),
-[M-349](MEASUREMENTS.md#m-349)). It makes `τ` a function of the state, so
-`IsConstant()` is false, `AssembleHDGFaceMatrix()` refuses it, and the face
-constraint goes on `DarcyForm::FaceConstraintMode::Live`'s non-linear slot.
-Without the port, every batched predicate the device solve rests on refuses that
-slot — the caller-integrand residual and gradient, the condensation cache, the
-batched linear and NL face routes, and the batched `Reconstruct()` — and the
-residual, gradient and reconstruction run in MFEM's host element loop on one
-core. **Until the port lands the following `τ` cannot be the box default**: a
-default that takes the device solve to one host core breaks this file's
-acceptance.
+**`[discretisation] TauFollowsReaction` is refused under `--device`**
+([M-348](MEASUREMENTS.md#m-348), [M-349](MEASUREMENTS.md#m-349)). It makes `τ`
+a function of the state, so `IsConstant()` is false, `AssembleHDGFaceMatrix()`
+refuses it, and the face constraint goes on
+`DarcyForm::FaceConstraintMode::Live`'s non-linear slot. **The residual and the
+gradient take upstream's seam** wherever MEQ's device integrand does — a
+`NormalisedMHD` source, plain or coil-augmented: `ReactionFollowingStabilization`
+says `EvaluatedByCaller()` where its floor is an `HDGStabilizationRule`, and
+`meq::DeviceNPCOperator` hands `NPCResidual()` and `NPCGradient()` a `FaceTau`
+callable that is its `Eval()` and `EvalGrad()` step for step, with `|K|/|∂K|`
+and `ψ_c` at the seam's face points in `DeviceConstants`
+(`meq::DeviceFaceTauInputs`). `FollowingTauSeam` asserts the batched residual
+and gradient taken with the live face constraint admitted, and the answer and
+the Newton count of MFEM's element loop (`setFaceTauSeam( false )`), under
+`debug` and `cuda` → [M-540](MEASUREMENTS.md#m-540). **What still runs on one
+host core under a Device, and is why the refusal stands:** the border columns'
+face term (`addReactionFaceColumns()`), the frozen `τ` the reconstruction
+reads (`freeze()`, through the per-element route), and the whole residual for
+`RotatingSource`, which has no device integrand with or without `τ` and is
+every case the following `τ` was made for (GF1, the three-species mirror).
+**Until those land the following `τ` cannot be the box default**: a default
+that takes the device solve to one host core breaks this file's acceptance.
 
-**Upstream's half is installed** (`880626eb32`, both installs;
-`CLAUDE_MFEM.md`): `HDGNLGradKindOf()` admits a state-dependent stabilisation;
-the device seam is `HDGStabilization::EvaluatedByCaller()`, `HDGFacePoint`, a
-`tau` callable to `NPCResidual()` / `NPCGradient()`, and
-`FaceStabilizationPoints()` for the `ψ_c` key; `FreezeFaceStabilization()` gives
-the batched `Reconstruct()` the converged `τ` as data; and
-`NPCFaceStabilizationColumn()` serves the border columns. **Left upstream**:
-with the face term live, `ComputeH()` downloads E, G and H once per gradient.
+**Upstream's half is installed** (both installs; `CLAUDE_MFEM.md`):
+`HDGNLGradKindOf()` admits a state-dependent stabilisation; the seam is
+`HDGStabilization::EvaluatedByCaller()`, `HDGFacePoint`, a `tau` callable to
+`NPCResidual()` / `NPCGradient()`, and `FaceStabilizationPoints()` for the `ψ_c`
+key; `FreezeFaceStabilization()` gives the batched `Reconstruct()` the
+converged `τ` as data; and `NPCFaceStabilizationColumn()` serves the border
+columns. **Left upstream**: with the face term live, `ComputeH()` downloads E,
+G and H once per gradient.
 
-**MEQ's half is open:**
+**MEQ's half that is open:**
 
-* an analytic `∂²F/∂ψ²`, host and POD, pinned by `SourceViewTests` (the host
-  path differences `dFdPsi()`);
-* the `τ` kernel in `DeviceNPCDevice.cpp`, adding no device file;
-* `|K|/|∂K|` in `DeviceConstants`;
-* `ψ_c` at face points on the device (the host caches it);
-* the mixed second derivatives for the border columns;
-* for `RotatingSource`, which has no device integrand with or without `τ` and
-  is every case the following `τ` was made for (GF1, the three-species mirror),
-  a host-filled table threaded on plain host memory as `setupLoopMayThread()`
-  allows, uploaded once per evaluation, until a device root find exists.
+* an analytic `∂²F/∂ψ²`, host and POD, pinned by `SourceViewTests`: both
+  routes difference `dFdPsi()` at a step of `1e-6 (|ψ| + 1e-3)`, which in
+  single leaves `dτ/dψ` a few digits;
+* the border columns through `NPCFaceStabilizationColumn()`, with the mixed
+  second derivatives on the device;
+* the reconstruction through `FreezeFaceStabilization()`;
+* for `RotatingSource`, a host-filled table threaded on plain host memory as
+  `setupLoopMayThread()` allows, uploaded once per evaluation, until a device
+  root find exists.
 
 **Declined:** a lagged `τ`, which is linear convergence by construction, and a
 `τ` frozen per sweep, since the fold is inside Newton's own path from the vacuum
@@ -752,21 +761,18 @@ with the face term live, `ComputeH()` downloads E, G and H once per gradient.
    `∂²F/∂ψ²`'s difference; `RotatingMirror`'s
    `aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic` asserts the
    quadratic tail where the follow branch binds.
-1. The key under `--device debug` and `cuda`, reproducing `cpu`, with a
-   `--profile` line per refused predicate. `FrozenTau`'s `GridFunction` read in
-   `postProcess()` is expected to need `ψ_h` host-valid (inferred).
-2. Upstream's host weights with the `forall` contraction:
-   `AssemblyMode = "serial"` against `"batched"` on printed digits.
-3. Device weights and MEQ's kernel: parity, the routes asserted taken, and
-   phase-C downloads at zero.
-4. The border columns on the device.
-5. `RotatingSource`.
-
-**Parity.** A `DeviceParity` arm on a `NormalisedMHD` case where the follow
-branch provably binds — the run prints on how many face points `τ` follows, or
-the arm cannot fail — with Newton counts as well as digits; the three-species
-mirror at `θ = 10`, `s = 40`, `cpu` against `cuda`; and the `--profile` route
-lines under `cuda`, since parity alone passes on host fallbacks.
+1. The residual and the gradient on the seam: **done** for the device
+   integrand's sources (M-540). Phase-C downloads are not zero: E, G and H per
+   gradient, upstream's.
+2. The border columns on the device.
+3. The frozen `τ` as the batched reconstruction's data.
+4. `RotatingSource`.
+5. The key under `--device debug` and `cuda`, reproducing `cpu`, once 2 to 4
+   land: a `DeviceParity` arm on a `NormalisedMHD` case where the follow
+   branch provably binds, with Newton counts as well as digits; the
+   three-species mirror at `θ = 10`, `s = 40`, `cpu` against `cuda`; and the
+   `--profile` route lines under `cuda`, since parity alone passes on host
+   fallbacks.
 
 ## 9. The accuracy pieces and the device
 
@@ -835,9 +841,11 @@ per-point host loop inside the solve, which the refusal exists to prevent:
 * **A `Δ` that reads `ψ`, `Ψ` or `B`, or any `Δ` beside a conductor field**,
   is a flux law, `mfem::MixedConductionNLFIntegrator` over
   `AnisotropicFluxLaw`. Beside the source's non-linear potential mass that is
-  `LocalOpType::FullNL`, whose element-local Newton is MFEM's host element
-  loop: a `LocalNLOperator`, a `NewtonSolver` and a dense LU per element per
-  residual and gradient, the law a host virtual called at every point. Every
+  `LocalOpType::FullNL`, whose residual and gradient (`AtFields`,
+  `GradAtFields`) run in MFEM's host element loop, the law a host virtual
+  called at every point. No element-local Newton runs in MEQ's NPC solves:
+  `MultInvNL()` is called zero times per solve, `Reconstruct()` being the
+  post-processing. Every
   caller-integrand and condensation route declines, and the batched
   `Reconstruct()` evaluates the frozen law per point on the host.
 

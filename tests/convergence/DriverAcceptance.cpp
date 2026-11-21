@@ -2632,6 +2632,21 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesASolverItCannotHonour )
 	// DRIVER because it needs an mfem::Device that the driver does not create.
 	// Asserted unconditionally, because the refusal does not depend on whether
 	// this build has cuDSS -- that is the point of it.
+	// CompensatedResidual and CompensatedAssembly: refused where MFEM has no
+	// SetCompensatedResidual() / SetCompensatedAssembly(), and solved where it
+	// has, on the host as on a device: MFEM compensates the element loop
+	// where CanCompensateElementLoop() holds (MEASUREMENTS.md M-552).
+	write( "driver-acceptance-compensated.toml", "CompensatedResidual = true\n" );
+	BOOST_TEST( run( "driver-acceptance-compensated.toml" )
+	            == ( meq::GradShafranovSolver::compensatedResidualAvailable() ? 0 : 1 ),
+	            "[solver] CompensatedResidual = true must exit 1 where MFEM has no "
+	            "SetCompensatedResidual(), and solve where it has" );
+	write( "driver-acceptance-compensated-assembly.toml", "CompensatedAssembly = true\n" );
+	BOOST_TEST( run( "driver-acceptance-compensated-assembly.toml" )
+	            == ( meq::GradShafranovSolver::compensatedAssemblyAvailable() ? 0 : 1 ),
+	            "[solver] CompensatedAssembly = true must exit 1 where MFEM has no "
+	            "SetCompensatedAssembly(), and solve where it has" );
+
 	write( "driver-acceptance-cudss.toml", "TraceSolver = \"cudss\"\n" );
 	BOOST_TEST( run( "driver-acceptance-cudss.toml" ) == 1,
 	            "TraceSolver = \"cudss\" must exit 1 from the driver. If this "
@@ -2830,10 +2845,11 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesThreadedAssemblyOnADevice )
 
 /*
  * [discretisation] TauFollowsReaction UNDER A DEVICE IS REFUSED, AND ON THE
- * HOST IT RUNS. A state-dependent tau puts the face constraint on MFEM's live
- * non-linear slot, which every batched and device face route declines, so
- * under --device the solve would run on one host core (DEVICE-PLAN.md section
- * 8). Asserted on the PAIRING, as theDriverRefusesThreadedAssemblyOnADevice
+ * HOST IT RUNS. Its residual and gradient take upstream's device seam, but its
+ * border columns' face term, the frozen tau of the reconstruction and a
+ * rotating source's residual are host loops, so under --device part of the
+ * solve would run on one host core (DEVICE-PLAN.md section 8). Asserted on the
+ * PAIRING, as theDriverRefusesThreadedAssemblyOnADevice
  * is, so a driver refusing the key everywhere fails too; the host cell is also
  * the key's one run through the driver on the plain, unbordered Newton.
  */
@@ -2858,8 +2874,8 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAFollowingTauOnADevice )
 		return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
 	};
 	BOOST_TEST( runWith( "--device debug" ) == 1,
-	            "TauFollowsReaction under --device must exit 1: accepted, the solve "
-	            "would run on one host core under the Device" );
+	            "TauFollowsReaction under --device must exit 1: accepted, part of the "
+	            "solve would run on one host core under the Device" );
 	BOOST_TEST( runWith( "" ) == 0,
 	            "TauFollowsReaction on the host must solve, or the refusal is broader "
 	            "than the reason for it" );
@@ -2867,8 +2883,9 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAFollowingTauOnADevice )
 }
 
 /*
- * [discretisation.cut] REACHES THE SOLVER. The driver does not switch the cut
- * rule on (EDGE-NEWTON-PLAN.md CE-5), so the keys move no answer; what shows
+ * [discretisation.cut] REACHES THE SOLVER. Off a box the driver does not
+ * switch the cut rule on (EDGE-NEWTON-PLAN.md CE-5), so on this file the keys
+ * move no answer; what shows
  * they are read is the PAIRING: an interface order meq::CutRule cannot build
  * (17, above its 16) is refused by the solver, exit 1, while the same file
  * with every key at a value the rule takes solves, exit 0. A driver that
@@ -2895,7 +2912,7 @@ BOOST_AUTO_TEST_CASE( theDriverHandsTheCutRulesParametersToTheSolver )
 	            "[discretisation.cut] to the solver" );
 	BOOST_TEST( runWith( "InterfaceOrder = 6\nVolumeDegree = 2\nMaximumDepth = 12\nInterfaceTolerance = 1e-10\n" ) == 0,
 	            "[discretisation.cut] at values the rule takes must solve: the keys are not to move the answer "
-	            "while the driver does not switch the cut rule on" );
+	            "while the cut rule is off" );
 	std::remove( "driver-acceptance-cut.toml" );
 }
 
@@ -5993,11 +6010,11 @@ BOOST_AUTO_TEST_CASE( theFileSaysWhatEachElementIsMadeOf )
 	{
 		int status = -1;
 		std::string const log = captureStdout(
-			std::string( wrapper() ) + " " + sourcePath( "examples/mirror-rotating.toml" ) + formats,
+			std::string( wrapper() ) + " " + sourcePath( "tests/data/mirror-rotating.toml" ) + formats,
 			&status );
 		BOOST_TEST_REQUIRE( status == 0,
 		                    "the wrapper exited " << status << " on "
-		                    "examples/mirror-rotating.toml. Its stdout was:\n" << log );
+		                    "tests/data/mirror-rotating.toml. Its stdout was:\n" << log );
 
 		double const unaligned = std::nan( "" );
 		ElementTables const tables = checkElementTables(
@@ -6042,7 +6059,7 @@ BOOST_AUTO_TEST_CASE( everyAdaptiveFrameSaysWhatEachElementIsMadeOf )
 	std::string const stem = "driver-acceptance-mirror-adaptive";
 	std::string const config = stem + ".toml";
 	{
-		std::string text = shippedConfig( "examples/mirror-rotating.toml" );
+		std::string text = shippedConfig( "tests/data/mirror-rotating.toml" );
 		std::string const prefix = "Prefix = \"mirror-rotating\"";
 		std::size_t const at = text.find( prefix );
 		BOOST_TEST_REQUIRE( at != std::string::npos );

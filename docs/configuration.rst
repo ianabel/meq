@@ -249,14 +249,20 @@ with every printed number looking exactly as it should.
    * - ``AlignPlasma``
      - ``false``
      - **Fragment the** ``Plasma*`` **box into the geometry**, so its four edges
-       are element faces and uniform refinement keeps them so. This is what a
-       mirror's ``[source] SupportShape = "box"`` wants: the source is cut off
-       at :math:`|z| =` ``AxialEdge``, where it jumps, and a jump across a line
-       that cuts elements costs a full order of convergence. Requires the
+       are element faces and uniform refinement keeps them so. Requires the
        ``Plasma*`` box, inside the disc, and under ``Symmetric`` symmetric about
        :math:`z = 0` — aligned, the box is geometry rather than a size field.
-       With ``SupportShape = "box"`` it is **required**, and ``PlasmaZMin`` and
-       ``PlasmaZMax`` must be exactly ``-AxialEdge`` and ``AxialEdge``.
+       **Beside a mirror's** ``[source] SupportShape = "box"`` it is
+       **required**, ``PlasmaZMin`` and ``PlasmaZMax`` must be exactly
+       ``-AxialEdge`` and ``AxialEdge``, and it aligns the support's **ends**
+       instead of the rectangle: each end is a polygon of straight element
+       faces on the **field-perpendicular line** through the throat
+       :math:`(0, \pm` ``AxialEdge`` :math:`)`, from the axis out to the arc,
+       along the ``[[coils]]``' vacuum field, so that the field crosses the end
+       as nearly normally as straight faces allow. Its vertices sit on that
+       line, one per element of the local size, more where it bends; the
+       vacuum beyond the ends is element attribute 40, and the plasma's source
+       is kept off it by element. The rectangle remains the refined region.
    * - ``AlignConductors``
      - ``false``
      - **Fragment the** ``[[coils]]`` **rectangles into the geometry as
@@ -293,7 +299,15 @@ with every printed number looking exactly as it should.
 
 ``examples/diverted-tokamak-generated.toml`` is the worked example for a
 tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
-``AlignPlasma`` box is the support's axial cutoff.
+``AlignPlasma`` meshes the support's ends fitted to the field. **Its
+``PlasmaSize`` and ``PolynomialDegree`` are the cheapest that put the labels
+within 5e-7**: at ``k = 2`` and 0.02 both sit within 3e-7 of a refined
+reference, in about forty seconds on four threads, where 0.1 is 2e-5 and
+6e-4 off (``MEASUREMENTS.md`` M-494, M-498); the three-species mirror takes
+0.035 (M-498).
+``[adaptivity]`` does not reach those labels cheaper on a mirror: its
+estimator refines the plasma's current peak and not the points the labels
+are read at.
 
 .. warning::
 
@@ -370,9 +384,29 @@ tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
        :math:`\tau` follows the solve and Newton stays quadratic. Where the
        reaction is weak :math:`\tau` is :math:`\tau_b` exactly. It changes
        the discretisation where it binds, so the answer at a fixed mesh.
-       Refused if not positive, beside a Solov'ev source (no reaction), and
-       under ``--device``, where it would take the solve off every device
-       route. See :ref:`formulation-tau`.
+       Refused if not positive, beside a Solov'ev source (no reaction),
+       beside ``CutRule = true`` — the default beside a box support, so a
+       mirror that wants it sets ``CutRule = false`` — since its face term
+       has no reading of a cut element, and under ``--device``, where parts
+       of the solve would run as host loops. See :ref:`formulation-tau`.
+   * - ``CutRule``
+     - ``true`` beside a box support; ``false`` otherwise
+     - Whether the plasma's edge is integrated **exactly**, on each element
+       the edge cuts, or on the element's fixed quadrature rule with the
+       source switched off point by point. A discretisation choice: the two
+       are discretisations of the same equilibrium and converge to it
+       together, the exact rule at the edge's own rate where the source jumps
+       there. Beside ``[source] SupportShape = "box"`` it defaults to
+       ``true``, both of the box's labels edges; beside a one-sided support
+       ``true`` is refused, for now. Under ``--device`` the exact rule runs
+       on the device for an ``"mhd"`` source; ``true`` is **refused** there
+       for a rotating source, which has no device form, and beside
+       ``SafetyFactorFile``: run those on a device with ``CutRule = false``.
+       An element both labels cut is not integrated, and one that a label
+       cuts into more than one arc where the solve stops unconverged is
+       refused: under ``[adaptivity]`` the loop refines either and solves the
+       cycle again from the same start; without it the run exits 2 naming the
+       elements.
 
 ``[discretisation.cut]``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -380,11 +414,10 @@ tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
 The parameters of the exact cut rule at the plasma edge, which integrates the
 source over the plasma's part of each element the edge
 :math:`\psi_h = \psi_{\mathrm{bnd}}` cuts, the edge read from the element's own
-:math:`\psi_h`. **The driver does not switch the cut rule on**: it is a
-library capability (``GradShafranovSolver::setCutPlasmaEdge()``) until the
-driver reaches it, and these keys set the rule the solver holds, so they change
-no answer a run gives. A value the rule cannot build is refused when the solver
-is made. Each key is optional, and an absent one is derived as its row says.
+:math:`\psi_h`. ``[discretisation] CutRule`` says whether the rule is on; these
+keys set the rule the solver holds, and move an answer only where it is. A
+value the rule cannot build is refused when the solver is made. Each key is
+optional, and an absent one is derived as its row says.
 
 .. list-table::
    :header-rows: 1
@@ -563,6 +596,17 @@ under a Solov'ev source is an unknown key, not an ignored one.
      - **Required with** ``SupportShape = "box"``, **refused otherwise.** The
        throat, in metres from :math:`z = 0`: a prescribed cutoff of the
        support, finite and positive.
+   * - ``ThroatWarningRatio``
+     - 0.1
+     - Beside ``SupportShape = "box"`` only, positive. Every box run prints
+       :math:`\mu_0 a |j_\phi| / B` on the throat's faces,
+       :math:`a = |B|/|\nabla B|`: the plasma current there against the
+       field's own scale. The box's edges end on the throat as if
+       :math:`\nabla \times B \approx 0` there, and the run warns when the
+       ratio exceeds this threshold. A modelling tolerance, not a numerical
+       one, and not derived: 0.1 is the user's chosen default, to be
+       tightened once real mirror runs show what a throat carries. Set it to
+       what your problem can bear.
 
 .. note::
 
@@ -807,7 +851,10 @@ where current still flows at the throat it is a jump in :math:`F`. Every mirror
 run reports the current density on the cutoff beside the peak (``axial
 cutoff``, and ``axial_cutoff_relative`` in the ``.nc``); no threshold is
 calibrated to refuse on. With ``[mesh.generate]`` the cutoff is aligned to,
-by ``AlignPlasma``.
+by ``AlignPlasma``: each end is a polygon of element faces on the
+field-perpendicular line through the throat, out to the arc, so the field
+crosses it nearly normally, and the run reports the angle between the field and
+the ends' normal beside the throat's source ratio.
 
 **The exterior must carry no current.** ``[boundary.exterior]`` represents
 everything beyond :math:`\Gamma` by current-free modes, so a free-boundary
@@ -1027,6 +1074,25 @@ since that is an ellipse.
        kernels sum in an order that can move the last bit against the host
        loops; a run that has to match another to the bit names ``"serial"``,
        and ``"threaded"`` is refused under ``--device`` above one thread.
+   * - ``CompensatedResidual``
+     - ``false``
+     - Evaluate MFEM's residual, and the element-local recovery it rests on,
+       with error-free products and compensated sums in working precision
+       (``DarcyHybridization::SetCompensatedResidual()``): under ``--device
+       cuda`` through MEQ's device integrand, and on the host wherever MFEM's
+       compensated element loop applies (``CanCompensateElementLoop()``);
+       where it does not, the solve stops and says so. Its cost is below
+       run-to-run noise. Off by default.
+   * - ``CompensatedAssembly``
+     - ``false``
+     - Assemble MFEM's flux divergence ``B`` and trace constraint ``C`` from
+       bases, exact monomial integrals and exact geometry, each entry rounded
+       once (``DarcyHybridization::SetCompensatedAssembly()``). In single
+       precision MFEM's own assembly breaks their discrete divergence
+       identity by an element-common half to two ulps, which biases the
+       answer; with this on, the limited tokamak's :math:`\psi_{ax}` comes
+       from 1.7e-4 of double's to 1.35e-5 on the host. Neither switch yet
+       brings single to 5e-7 there. Off by default.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the

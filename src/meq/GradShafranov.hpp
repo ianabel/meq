@@ -15,6 +15,7 @@
 #include "Anisotropy.hpp"
 #include "Coils.hpp"
 #include "ConductorStore.hpp"
+#include "CutRoute.hpp"
 #include "CutRule.hpp"
 // Phase B's payload is a member, so its definition has to be visible here.
 // It is MFEM types and PODs only -- no device language -- so a host build
@@ -1008,6 +1009,47 @@ namespace meq
 		double xPointColumnWeight = 0.0;
 
 		/*
+		 * A BOX SUPPORT'S TWO LABELS (EDGE-NEWTON-PLAN.md section 1.9): the
+		 * plasma lies between psi_bnd, the outer label, and psi_inner, the
+		 * inner, and each is an edge with its own jump, its own J^Gamma and
+		 * its own border's edge part. A one-sided support has the outer
+		 * label alone.
+		 */
+		/// A weight on the outer label's edge term and its borders' edge
+		/// parts, beside edgeWeight's: 1 is the derivative, 0 the control
+		/// that leaves that label's edge out and keeps the other's.
+		double outerLabelEdgeWeight = 1.0;
+		/// The same on a box's inner label, psi_inner.
+		double innerLabelEdgeWeight = 1.0;
+		/// AN ELEMENT BOTH LABELS CUT is not integrated (the user's first
+		/// assumption): true, the default, stops the solve at the first
+		/// residual that meets one, naming the elements
+		/// (meq::DoublyCutElementsError), for the adaptive loop to refine.
+		/// false is the DIAGNOSTIC that measures a transient one: a trial
+		/// state that meets one is rejected by the line search like any
+		/// other step that broke the topology, and the solve is damped
+		/// through it; a state the loop starts from still stops it.
+		bool doublyCutStops = true;
+		/// AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC (its label crossing
+		/// its boundary four times or more,
+		/// GradShafranovSolver::multiArcElements()) at the iterate a solve
+		/// stopped at without converging is refused: true, the default,
+		/// throws meq::MultiArcElementsError naming the elements, for the
+		/// adaptive loop to refine. One met on the way is counted
+		/// (multiArcEvaluations(), multiArcSeen()) and damped through: a cold
+		/// start's first iterate can carry them at every refinement, so
+		/// stopping there never ends; one at a root the solve converged to is
+		/// accepted (MEASUREMENTS.md M-550). false is the diagnostic that only
+		/// counts.
+		bool multiArcStops = true;
+		/// THE THROAT'S ALIGNMENT (the user's second assumption): an element
+		/// with points on both sides of |z| = z_edge farther than this from
+		/// the plane, in units of the element's diameter, straddles it and
+		/// the mesh is refused. Derived: max( 1e-12, 64 epsilon ), R5's
+		/// floor, the precision a mesh's own vertices are written to.
+		std::optional< double > throatAlignmentTolerance;
+
+		/*
 		 * THE RULE'S ORDERS, DEPTH AND TOLERANCE (EDGE-NEWTON-PLAN.md section
 		 * 4.5): every one a parameter, and unset means derived, each from the
 		 * source named. meq::cutRuleOptions() resolves them per element degree.
@@ -1081,6 +1123,64 @@ namespace meq
 		/// patch cut on its own psi_h, graded on the X-point element, with
 		/// the dividing line's split.
 		bool xPointAnchor = true;
+		/// The device's bound on one cut element's volume points
+		/// (EDGE-NEWTON-PLAN.md section 5.3's K3): an element whose rule
+		/// needs more is built on the host, counted and printed. Unset is
+		/// derived, 36 d p^2 for the rule's depth cap d and p: a tangency
+		/// followed to the cap (meq::cutDevicePointBound()).
+		std::optional< int > devicePointBound;
+	};
+
+	/**
+	 * ELEMENTS THE CUT RULE REFUSES, named for refinement: the base of
+	 * DoublyCutElementsError and MultiArcElementsError, so that the driver's
+	 * adaptive loop refines either and solves the cycle again
+	 * (EDGE-NEWTON-PLAN.md section 1.9).
+	 */
+	class RefusedCutElementsError : public std::runtime_error
+	{
+		public:
+			RefusedCutElementsError( std::string const &message, std::vector< int > elementsIn )
+				: std::runtime_error( message ), elementList( std::move( elementsIn ) )
+			{
+			}
+
+			/// The mesh elements refused, ascending.
+			std::vector< int > const &elements() const
+			{
+				return elementList;
+			}
+
+		private:
+			std::vector< int > elementList;
+	};
+
+	/**
+	 * ELEMENTS ONE LABEL CUTS INTO MORE THAN ONE ARC AT THE ITERATE A SOLVE
+	 * STOPPED AT WITHOUT CONVERGING (EDGE-NEWTON-PLAN.md section 1.9,
+	 * CutPlasmaEdge::multiArcStops). Such an element's own equations nearly
+	 * fold, and the damped Newton crawls there; refined, the solve converges
+	 * quadratically (MEASUREMENTS.md M-550). Named for the adaptive loop to
+	 * refine.
+	 */
+	class MultiArcElementsError : public RefusedCutElementsError
+	{
+		public:
+			using RefusedCutElementsError::RefusedCutElementsError;
+	};
+
+	/**
+	 * ELEMENTS BOTH OF A BOX'S LABELS CUT, refused rather than integrated
+	 * (EDGE-NEWTON-PLAN.md section 1.9, the user's first assumption): two
+	 * level sets in one element are a multi-component domain Fries &
+	 * Omerovic do not publish on triangles. Thrown by the bordered solve at
+	 * the first residual that meets one (CutPlasmaEdge::doublyCutStops), with
+	 * the mesh elements named, so that an adaptive loop refines them.
+	 */
+	class DoublyCutElementsError : public RefusedCutElementsError
+	{
+		public:
+			using RefusedCutElementsError::RefusedCutElementsError;
 	};
 
 	/**
@@ -1158,6 +1258,14 @@ namespace meq
 	 * every guard as cutRuleOptions() derives them.
 	 */
 	CutRuleOptions< mfem::real_t > polarCutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder );
+
+	/// CutPlasmaEdge::throatAlignmentTolerance, or its derived default.
+	double throatAlignmentTolerance( CutPlasmaEdge const &settings );
+
+	/// The elements of @a mesh with points on both sides of |z| = @a axialEdge
+	/// farther than @a tolerance times their diameter from it: what a box's
+	/// mesh-aligned throat refuses (EDGE-NEWTON-PLAN.md section 1.9).
+	std::vector< int > throatStraddlers( mfem::Mesh &mesh, double axialEdge, double tolerance );
 
 	class SourceIntegrator : public mfem::NonlinearFormIntegrator
 	{
@@ -1353,12 +1461,59 @@ namespace meq
 			/// cutElement()'s certificate alone, with no rule built: inside,
 			/// outside or cut, from the same Bernstein form. Outside the cut
 			/// rule's reach (cutRuleApplies() false) every element is Inside.
+			/// @a doublyCut, where given, is set when both of a box's labels
+			/// cut the element (EDGE-NEWTON-PLAN.md section 1.9): that element
+			/// is not integrated on the cut rule, and both this and
+			/// cutElement() call it Inside, the fixed rule's pointwise gate.
 			CutClass classifyElement( mfem::FiniteElement const &el,
-			                          mfem::Vector const &elfun, int element = -1 ) const;
+			                          mfem::Vector const &elfun, int element = -1,
+			                          bool *doublyCut = nullptr ) const;
+
+			/**
+			 * HOW MANY TIMES THE LABEL THAT CUTS THE ELEMENT CROSSES ITS
+			 * BOUNDARY, from the certificate's own Bernstein form
+			 * (CutRule::boundaryCrossings(), exact): 2 for one arc, 4 or more
+			 * for an element one label cuts into several arcs
+			 * (EDGE-NEWTON-PLAN.md section 1.9). Beside a box, the larger of
+			 * the two labels' counts, each read only where that label cuts the
+			 * element and the other does not put it wholly outside. 0 off the
+			 * cut rule, on an uncut element, and on the X-point's patch, whose
+			 * dividing line's split is the saddle's own four crossings.
+			 */
+			int labelCrossings( mfem::FiniteElement const &el, mfem::Vector const &elfun, int element ) const;
 
 			/// The X-point element's split, borrowed like the cut rule's
 			/// settings; null, or a negative element, is none.
 			void setXPointSplit( XPointSplit const *split );
+
+			/**
+			 * THE CUT ELEMENTS ANOTHER ROUTE INTEGRATES (EDGE-NEWTON-PLAN.md
+			 * section 5.2): per element, non-zero where upstream's additive
+			 * element-local term carries the element's source, so that this
+			 * integrator leaves it out -- AssembleElementVector() and
+			 * AssembleElementGrad() return zero there -- as the device
+			 * integrand does. Borrowed, read through HostRead(); null, the
+			 * default, is none and leaves this class bit-unchanged. Set only
+			 * for the duration of one NPC residual or gradient, by
+			 * meq::DeviceSourceHooks.
+			 */
+			void setExternalCutFlags( mfem::Array< int > const *flags );
+
+			/// The patch's entry for mesh element @a element, or null: whether
+			/// it takes the X-point's split rather than its own certificate.
+			bool onXPointPatch( int element ) const;
+
+			/// theta and theta_Gamma in force on the Jacobian: both zero under
+			/// FieldLinearisation::Picard, where AssembleElementGrad() adds
+			/// nothing; LinearisationChoice::reaction and edgeWeight() otherwise.
+			void jacobianWeights( double &reaction, double &edge ) const;
+
+			/// The cut rule buildCutTables() built at degree @a degree, or null.
+			std::shared_ptr< CutRule< mfem::real_t > const > cutRuleOf( int degree ) const;
+
+			/// buildConductorInterpolant()'s coefficients, element-contiguous
+			/// in each element's dof order; empty without the split.
+			std::vector< double > const &conductorInterpolantCoefficients() const;
 
 			/// Whether the cut rule is in force for this integrator's source:
 			/// switched on, a confined normalised source, a one-sided support.
@@ -1408,7 +1563,17 @@ namespace meq
 			                         std::function< double( double, double ) > const *edge,
 			                         mfem::Vector &local, double &total,
 			                         std::function< double( double, double, double ) > const *edgeAlongDofs
-			                         = nullptr ) const;
+			                         = nullptr,
+			                         std::function< double( double, double ) > const *innerEdge = nullptr ) const;
+			/*
+			 * BESIDE A BOX (EDGE-NEWTON-PLAN.md section 1.9) an element is cut
+			 * by one label or the other: @a edge is the integrand's jump at the
+			 * outer label, read where psi_bnd cuts the element, and
+			 * @a innerEdge its jump at the inner label, read where psi_inner
+			 * does, with that label's sign (edgeSignOf()). Null is no edge
+			 * part at that label: a column against psi_bnd moves no inner
+			 * edge, and one against psi_inner no outer edge.
+			 */
 
 			/// theta_Gamma in force: CutPlasmaEdge::edgeWeight times the
 			/// step's LinearisationChoice::edge, which J^Gamma and every border's
@@ -1418,6 +1583,29 @@ namespace meq
 			/// s, the sign of the span the support's test multiplies by: the
 			/// edge moves outward at s( dpsi_h - dpsi_b )/|grad psi_h|.
 			double edgeSign() const;
+
+			/// The edge's sign for the label that cuts @a rule's element: s
+			/// at the outer label, psi_bnd, where the edge moves outward at
+			/// s( dpsi_h - dpsi_bnd )/|grad psi_h|, and -s at a box's inner
+			/// label, where it moves outward at -s( dpsi_h - dpsi_inner )/|grad psi_h|.
+			double edgeSignOf( CutQuadrature< mfem::real_t > const &rule ) const;
+
+			/// [F] at the label that cuts @a rule's element: edgeJump() or
+			/// innerEdgeJump().
+			double edgeJumpOf( CutQuadrature< mfem::real_t > const &rule, double radius, double z ) const;
+
+			/// The per-label control weight of the label that cuts @a rule's
+			/// element (CutPlasmaEdge::outerLabelEdgeWeight,
+			/// CutPlasmaEdge::innerLabelEdgeWeight).
+			double labelWeightOf( CutQuadrature< mfem::real_t > const &rule ) const;
+
+			/// Whether the source's support is a box (two labels and a throat).
+			bool boxSupport() const;
+
+			/// Each element's place against the box's throat, |z| <= z_edge,
+			/// by membership (the throat's plane is mesh-aligned): +1 inside,
+			/// -1 outside, from buildCutTables(); empty off a box.
+			std::vector< signed char > const &throatMembership() const;
 
 			/**
 			 * THE X-POINT'S TWO COLUMNS ON ITS ELEMENT (EDGE-NEWTON-PLAN.md
@@ -1565,8 +1753,18 @@ namespace meq
 
 			/// cutElement() and classifyElement(): the certificate, and the
 			/// rule when @a rule is not null.
+			/// buildCutTables()'s throat membership, per mesh element.
+			std::vector< signed char > axialMembership;
+
+			/// certify() beside a box: the element against both labels and
+			/// the throat, the rule built on the one label that cuts it.
+			CutClass certifyBox( mfem::FiniteElement const &el, mfem::Vector const &field,
+			                     CutTable const &table, CutQuadrature< mfem::real_t > *rule, int element,
+			                     bool *doublyCut ) const;
+
 			CutClass certify( mfem::FiniteElement const &el, mfem::Vector const &elfun,
-			                  CutQuadrature< mfem::real_t > *rule, int element = -1 ) const;
+			                  CutQuadrature< mfem::real_t > *rule, int element = -1,
+			                  bool *doublyCut = nullptr ) const;
 
 			/// certify() on an element of the X-point's patch: the core's side
 			/// of the dividing line @a line, graded towards x_X, each
@@ -1605,6 +1803,12 @@ namespace meq
 
 			/// setXPointSplit(). Borrowed; null is none.
 			XPointSplit const *xPointSplit = nullptr;
+
+			/// setExternalCutFlags(). Borrowed; null is none.
+			mfem::Array< int > const *externalCut = nullptr;
+
+			/// Whether setExternalCutFlags() names @a element.
+			bool externallyCut( int element ) const;
 
 			/// The patch's entry for mesh element @a element, or null: the
 			/// split's patch, or the X-point element alone where it is empty.
@@ -1723,8 +1927,37 @@ namespace meq
 	 * knob for that and no Neumann path to get wrong. setExtension() chooses HOW
 	 * the condition is imposed on an attribute, never whether.
 	 */
+	class GradShafranovSolver;
+
+	/**
+	 * THE SOLVER'S ANSWERS TO ITS DEVICE OPERATOR at each evaluation
+	 * (meq::DeviceSourceHooks): theta on the reaction as the source
+	 * integrator reads it, and the exact cut rule's split on
+	 * meq::DeviceCutRoute -- K1 to K4 at the operator's own potential, the
+	 * host's share counted (EDGE-NEWTON-PLAN.md sections 5.2 and 5.3).
+	 */
+	class SolverSourceHooks : public DeviceSourceHooks
+	{
+		public:
+			explicit SolverSourceHooks( GradShafranovSolver &solverIn )
+				: solver( &solverIn )
+			{
+			}
+
+			mfem::real_t reactionWeight() const override;
+			bool cutTerms( bool gradient, mfem::Vector const &potential, mfem::Array<int> const *&elements,
+			               int const *&flags, mfem::Vector const *&terms ) override;
+			void finished() override;
+
+		private:
+			GradShafranovSolver *solver;
+			mfem::Vector termData;
+	};
+
 	class GradShafranovSolver
 	{
+		friend class SolverSourceHooks;
+
 		public:
 			/// @param meshIn   the computational domain. Borrowed, and R > 0 is
 			///                 required everywhere on it -- the operator carries a
@@ -2456,6 +2689,12 @@ namespace meq
 			/// predicates public, and it applies to MEQ's half the same way.
 			bool deviceIntegrandTaken() const;
 
+			/// Whether that operator hands upstream's seam setTauFollowsReaction()'s
+			/// face stabilisation (DeviceFaceTauInputs), so that the two
+			/// predicates above are asked with the live face constraint
+			/// admitted. False without the following tau.
+			bool faceTauSeamInUse() const;
+
 			/**
 			 * Whether the bordered fill's row contractions ran on the device.
 			 *
@@ -3181,6 +3420,22 @@ namespace meq
 			void setInitialState( mfem::Vector const &state,
 			                      std::vector<double> const &exteriorCoefficients );
 
+			/**
+			 * THE NEXT setInitialState() IS THIS PROBLEM'S OWN ANSWER: the
+			 * inputs that produced the state are the ones this solve will use
+			 * (meq::Run compares the .nc's `input_fingerprint`), or the solve
+			 * continues a loop whose own test decides when its change has
+			 * stopped mattering (LabelReading::PostProcessed). Consumed by
+			 * the next solve, as the state is. A start under the round-off gate
+			 * then takes no step and reproduces the state to the bit. Without
+			 * it a whole-iterate start is taken to answer CHANGED inputs, and
+			 * one under the gate takes its first step and keeps it, so a change
+			 * of any size registers in single as in double (MEASUREMENTS.md
+			 * M-480). A start above the gate is solved as any other, so a state
+			 * that is not the answer is not taken for one.
+			 */
+			void setInitialStateExact();
+
 			/// The whole iterate ( q, psi, psihat ) after solve(), for
 			/// setInitialState() on another solver over the same mesh.
 			mfem::Vector const &state() const;
@@ -3486,6 +3741,11 @@ namespace meq
 			/// tests it unconditionally.
 			bool elementInPlasma( int element ) const;
 
+			/// True where setPlasmaExclusion() keeps the source off @a element
+			/// (its attribute is named there): a statement about the device,
+			/// independent of any fill. False when nothing is excluded.
+			bool elementExcluded( int element ) const;
+
 			/// One quadrature point as elementMaterials() classified it: where
 			/// it is, its `ip.weight * |J|`, the TOTAL flux it was judged at
 			/// (`psi_h + psi_c`), and the material-table row it went to.
@@ -3725,7 +3985,7 @@ namespace meq
 			 * |dK|/|K| (CLAUDE_HDGGS.md, M-287, M-347) then holds with margin
 			 * theta wherever the reaction would otherwise fold an element, and
 			 * tau is tau_b exactly where it would not. theta is set by the
-			 * fold: 6 < theta <= 8 on the three-species mirror (M-349).
+			 * fold: 6 < theta <= 8 on GF1's L0 k = 2 (M-349).
 			 *
 			 * The Jacobian is exact: EvalGrad() carries dtau/dpsi, and every
 			 * border column F reads -- psi_ax, psi_bnd, the current scale, the
@@ -3754,9 +4014,13 @@ namespace meq
 			 * loop, its linearisation chosen per step by setLinearisationPolicy()'s
 			 * policy, under Globalisation::None or BorderedPicardThenNewton.
 			 *
-			 * **REFUSED UNDER A DEVICE**: the cut elements are a host loop, and
-			 * a host loop under a Device is a loop that should be a kernel.
-			 * CE-6 is the device route (K1 to K4 of the plan's section 5.3).
+			 * **UNDER A DEVICE THE CUT ELEMENTS ARE meq::DeviceCutRoute'S**
+			 * (EDGE-NEWTON-PLAN.md section 5.3), and the rule is refused where
+			 * that route cannot take it: a build without device kernels, a
+			 * source with no POD form, a degree above 4, a depth cap above the
+			 * device's stack; the consumers with no device quantity yet refuse
+			 * when they are reached (the q-driven rows and integrals, the
+			 * retained linearisation's source term, a policy's stiffness).
 			 * Beside the conductor split the level set is psi_p,h + I_r psi_c,
 			 * the conductor flux's interpolant (EDGE-NEWTON-PLAN.md section
 			 * 1.2, SourceIntegrator::buildConductorInterpolant()). Refused
@@ -3792,6 +4056,43 @@ namespace meq
 			/// setCutPlasmaEdge()'s settings.
 			CutPlasmaEdge const &cutPlasmaEdge() const;
 
+			/**
+			 * THE ELEMENTS BOTH OF A BOX'S LABELS CUT AT @a state (a whole
+			 * state(), its potential block read), at the labels the source
+			 * holds: what the cut rule refuses to integrate
+			 * (EDGE-NEWTON-PLAN.md section 1.9). Empty off a box, or with the
+			 * cut rule off. The bordered solve asks at every residual it
+			 * evaluates and stops, or under the diagnostic
+			 * CutPlasmaEdge::doublyCutStops = false rejects the trial, where
+			 * this is not empty. Under a Device K1 on every candidate
+			 * (DeviceCutRoute::doublyCut()), only the indices crossing;
+			 * otherwise a threaded host loop.
+			 */
+			std::vector< int > doublyCutElements( mfem::Vector const &state ) const;
+
+			/**
+			 * THE ELEMENTS ONE LABEL CUTS INTO MORE THAN ONE ARC AT @a state:
+			 * those whose cutting label crosses their boundary four times or
+			 * more (SourceIntegrator::labelCrossings(), the certificate's own
+			 * Bernstein form, exact), ascending (EDGE-NEWTON-PLAN.md
+			 * section 1.9). Empty with the cut rule off. Under a Device K1
+			 * counts the crossings beside its classification
+			 * (DeviceCutRoute::multiArc()), only the indices crossing;
+			 * otherwise a threaded host loop.
+			 */
+			std::vector< int > multiArcElements( mfem::Vector const &state ) const;
+
+			/// The last bordered solve's residual evaluations that met a doubly
+			/// cut element, and every element met, ascending: the measurement of
+			/// a transient one under CutPlasmaEdge::doublyCutStops = false.
+			int doublyCutEvaluations() const;
+			std::vector< int > const &doublyCutSeen() const;
+
+			/// The last bordered solve's residual evaluations that met an element
+			/// one label cuts into several arcs, and every element met, ascending.
+			int multiArcEvaluations() const;
+			std::vector< int > const &multiArcSeen() const;
+
 			/// The X-point element's split the cut rule reads
 			/// (EDGE-NEWTON-PLAN.md section 1.6), as the bordered loop last
 			/// set it: at the X-point of the last state it evaluated, and none
@@ -3805,10 +4106,31 @@ namespace meq
 			 * reference coordinates, where the cut rule is in force and certifies
 			 * @a element cut at the element potential @a elfun; false otherwise,
 			 * where the consumer's fixed rule and the source's gate agree with
-			 * the certificate. Reentrant; host only, and the cut rule is refused
-			 * under a Device. Valid once the forms are built.
+			 * the certificate. Reentrant; host only: under a Device the
+			 * solve's consumers take meq::DeviceCutRoute instead. Valid once
+			 * the forms are built.
 			 */
 			bool cutRuleAt( int element, mfem::Vector const &elfun, CutQuadrature< mfem::real_t > &rule ) const;
+
+			/**
+			 * THE CUT RULE'S DEVICE ROUTE, AS COUNTED (EDGE-NEWTON-PLAN.md
+			 * section 5.3): how many evaluations it served, and over its life
+			 * how many cut elements K3 overflowed and how many the host
+			 * classified (the X-point's patch) -- each of those built and
+			 * integrated on the host. Zero without a Device.
+			 */
+			long cutDeviceEvaluations() const;
+			long cutDeviceOverflows() const;
+			long cutHostClassified() const;
+			/// The most volume points one cut element's rule carried on the
+			/// device (DeviceCutRoute::largestPoints()).
+			int cutDeviceLargestPoints() const;
+			/// The route itself, for CutRouteTests and the parity cases.
+			DeviceCutRoute const &cutDeviceRoute() const;
+			/// Every cut element's terms from the host's own element assembly,
+			/// through the same hook (DeviceCutRoute::setHostTerms()): the
+			/// instrument that separates upstream's hook from K3 and K4.
+			void setCutHostTerms( bool all );
 
 			/// The field a cut element's points read: @a elfun, the element's
 			/// potential, plus the conductor flux's interpolant I_r psi_c there
@@ -4827,6 +5149,50 @@ namespace meq
 			/// configuration and not a capability.
 			static bool assemblyModeAvailable( AssemblyMode choice );
 
+			/**
+			 * THE RESIDUAL WITHOUT ITS ROUND-OFF: MFEM's DarcyHybridization
+			 * residual and element-local recovery evaluated with error-free
+			 * products (TwoProduct by FMA) and compensated sums (Dot2), in
+			 * working precision (MEASUREMENTS.md M-481; MFEM's
+			 * DarcyHybridization::SetCompensatedResidual()). Off by default.
+			 *
+			 * **IT REACHES MFEM's BATCHED RESIDUAL, AND THE ELEMENT LOOP WHERE
+			 * MFEM COMPENSATES IT** (CanCompensateElementLoop()). MEQ's source
+			 * takes the batched caller-integrand route through its device
+			 * integrand (a CUDA Device and a POD source); every other residual
+			 * is MFEM's element loop, which MFEM compensates where its
+			 * predicate holds and aborts under the switch where it does not, so
+			 * a solve the predicate declines throws std::logic_error at its
+			 * first residual. With a live face constraint (TauFollowsReaction)
+			 * the element loop compensates the flux row only (MFEM's reply).
+			 * The switch alone does not close single's gap: the limited
+			 * tokamak moves from 1.2e-4 of double's psi_ax to 1.1e-4 (M-545);
+			 * B and C's assembly is the rest (setCompensatedAssembly()).
+			 *
+			 * Available only when MFEM's SetCompensatedResidual() is in the
+			 * install (compensatedResidualAvailable()); asked for without it,
+			 * setCompensatedResidual( true ) throws std::logic_error.
+			 */
+			static bool compensatedResidualAvailable();
+			void setCompensatedResidual( bool on );
+			bool compensatedResidual() const;
+
+			/**
+			 * B and C ASSEMBLED EXACTLY, ROUNDED ONCE: MFEM's
+			 * DarcyHybridization::SetCompensatedAssembly(), the flux
+			 * divergence ( psi, div v ) and the trace constraint
+			 * < psihat, v.n > built from bases, exact monomial integrals and
+			 * exact geometry in double-word real_t. In single, MFEM's own
+			 * assembly breaks their discrete divergence identity by an
+			 * element-common 0.5 to 2 eps, which the flux equation amplifies
+			 * into a biased root (MEASUREMENTS.md M-547). Off by default.
+			 * Where MFEM's CanCompensateAssembly() declines a problem, the
+			 * solve throws std::logic_error naming why.
+			 */
+			static bool compensatedAssemblyAvailable();
+			void setCompensatedAssembly( bool on );
+			bool compensatedAssembly() const;
+
 			/// Which direct solver factorises the hybridized trace system.
 			///
 			/// All three reach the same answer -- asserted, not assumed:
@@ -4903,10 +5269,8 @@ namespace meq
 				/// a foregone one, and `src/meq/Run.cpp` still refuses this choice
 				/// from a config file ALONE: a file naming it would configure a
 				/// device on the strength of a solver name, asking for none of
-				/// the batched routes above, and cuDSS is additionally
-				/// nondeterministic run to run at MEQ's column count -- which
-				/// costs the digit-for-digit agreement with the host that every
-				/// device defect in this project was found with. With
+				/// the batched routes above. It runs deterministic, one
+				/// column a solve, so a run repeats to the bit (M-546). With
 				/// `--device` on the command line it is honoured. The library
 				/// keeps it unconditionally, so that correctness on the device
 				/// path can be checked at all.
@@ -5854,6 +6218,17 @@ namespace meq
 			void setDevicePointRoutes( bool allowed );
 
 			/**
+			 * WHETHER setTauFollowsReaction()'S FACE STABILISATION MAY TAKE
+			 * UPSTREAM'S DEVICE SEAM under a Device whose device integrand is
+			 * in use: the residual and the gradient then evaluate it on the
+			 * device through meq::DeviceFaceTauInputs, batched with the live
+			 * face constraint admitted. On by default; off is MFEM's element
+			 * loop on the stabilisation's host Eval() and EvalGrad(), kept for
+			 * the test that compares the two (FollowingTauSeam).
+			 */
+			void setFaceTauSeam( bool allowed );
+
+			/**
 			 * `int_Omega_h f( Psi )/R dA`, @a f a PsiIntegrand, by
 			 * integrateOverDomain()'s rule and domain: every element, `psi_h`
 			 * alone, `R > 0`. One partial per element summed in element order
@@ -5880,8 +6255,8 @@ namespace meq
 			 * the cut elements' potential dofs, and into @a againstBoundary its
 			 * psi_bnd corner, the sum's negative. The interior part is the
 			 * slope integrand's column, assemblePsiIntegrandColumn(). Zero
-			 * where the cut rule is not in force. Host only, and the cut rule
-			 * is refused under a Device.
+			 * where the cut rule is not in force. Host only: refused under a
+			 * Device on the cut rule until its device quantity lands.
 			 */
 			void assemblePsiIntegrandEdge( mfem::Vector const &state, PsiIntegrand const &f,
 			                               mfem::Vector &out, double &againstBoundary ) const;
@@ -6558,6 +6933,85 @@ namespace meq
 			 * @throws std::logic_error if prepare() has not run.
 			 */
 			AxialCutoffCheck checkAxialCutoff( int samples = 513 ) const;
+
+			/**
+			 * **THE THROAT'S SOURCE AGAINST THE FIELD'S OWN SCALE**
+			 * (EDGE-NEWTON-PLAN.md section 1.9, the user's third assumption):
+			 * the box's edges end on the throat's plane with no corner term,
+			 * and the source's truncation there is not differentiated, which
+			 * holds where Ampere's law at the throat is curl B ~ 0,
+			 * |j_phi| << B/( mu0 a ). Reported on every box run and warned
+			 * above a threshold that is a parameter.
+			 */
+			struct ThroatSourceCheck
+			{
+				/// A box support whose ends lie in the mesh as faces: the plane
+				/// |z| = z_edge, or under NormalisedSource::
+				/// setAxialBoundByElement() the faces between the elements the
+				/// plasma mask holds and those it excludes.
+				bool applies = false;
+				/// The source's z_edge.
+				double axialEdge = 0.0;
+				/// The mesh faces on |z| = z_edge, and the points read on them.
+				int faces = 0;
+				int points = 0;
+				/// The largest mu0 a |j_phi|/B over those points, read on the
+				/// box's side of each face: a = |B|/|grad B|, B the poloidal
+				/// field |grad psi|/R (the whole field where g = 0, as on a
+				/// mirror), mu0 j_phi = F/R the plasma term alone (scaledF()).
+				/// Infinite where |grad B| is zero under a current.
+				double ratio = 0.0;
+				/// Where, and the three numbers there.
+				double radius = 0.0;
+				double z = 0.0;
+				double field = 0.0;
+				double lengthScale = 0.0;
+				double current = 0.0;
+				/// The angle, degrees, between B and the end faces' normal: the
+				/// largest and the mean over the points read.
+				double maxAngle = 0.0;
+				double meanAngle = 0.0;
+				/// The same over the points the plasma crosses, 0 < Psi <= 1:
+				/// where the end's fit to the field matters.
+				double maxAnglePlasma = 0.0;
+				double meanAnglePlasma = 0.0;
+				int plasmaPoints = 0;
+				/// The largest mu0 |j_phi| = |F_p|/R on the end faces, and where.
+				double maxCurrent = 0.0;
+				double maxCurrentR = 0.0;
+				double maxCurrentZ = 0.0;
+				/// Per face: its midpoint and the largest angle on it, degrees.
+				struct FaceAngle
+				{
+					double radius = 0.0;
+					double z = 0.0;
+					double angle = 0.0;
+				};
+				std::vector< FaceAngle > faceAngles;
+				/// The threshold it was judged against, and whether it is over.
+				double warningRatio = 0.0;
+				bool warned = false;
+				/// The default threshold, a tenth: the user's chosen modelling
+				/// tolerance, not a numerical one and not derived, to be
+				/// tightened once real mirror runs show what a throat carries
+				/// (TODO, FIRST). `[source] ThroatWarningRatio` sets it.
+				static constexpr double defaultWarningRatio = 0.1;
+			};
+
+			/**
+			 * Evaluate the above at the current iterate, after solve(), on
+			 * the throat's faces at a Gauss rule of degree 2k + 2 each.
+			 * @param warningRatio the threshold, positive.
+			 * @throws std::invalid_argument for a threshold that is not positive.
+			 */
+			ThroatSourceCheck checkThroatSource(
+				double warningRatio = ThroatSourceCheck::defaultWarningRatio ) const;
+
+			/// The same on fields of this solver's spaces that the caller
+			/// holds, @a potential psi_h (the remainder under the conductor
+			/// split) and @a flux q_h: what a test pins against a closed form.
+			ThroatSourceCheck checkThroatSource( mfem::GridFunction const &potential, mfem::GridFunction const &flux,
+			                                     double warningRatio ) const;
 
 			/**
 			 * **THE FRACTION OF THE SOURCE THE ANSWER WOULD PUT OUTSIDE `Gamma`**
@@ -7326,8 +7780,12 @@ namespace meq
 			 * f is taken only under the gate and after a step, one or two
 			 * residual evaluations a solve. A solve that STARTS under the gate
 			 * takes no step, so a restart at its own answer reproduces it
-			 * exactly (M-305); a Newton phase handed such an iterate by a
-			 * bordered Picard phase has not started there, and takes its steps.
+			 * exactly (M-305) -- except a bordered solve from a whole iterate
+			 * (setInitialState()), which tries its first step and keeps it only
+			 * if it halves the merit, so a front end's warm resolve whose input
+			 * moved under the gate takes the step it calls for (M-480). A Newton
+			 * phase handed such an iterate by a bordered Picard phase has not
+			 * started there, and takes its steps.
 			 *
 			 * **WHY BOTH.** The floors the gate stood in for as a stop are not
 			 * one number: over the single suite they run from 0.07 to 4.2 eps
@@ -7900,6 +8358,16 @@ namespace meq
 			double reactionTheta = 0.0;
 			std::unique_ptr<mfem::HDGStabilization> reactionStabilization;
 
+			/// psi_c at the device seam's face points, in its ( pair, point )
+			/// order, for the mesh named by the two keys: deviceIntegrandInputs()
+			/// fills it once per mesh. Empty without a conductor split.
+			mutable std::vector<double> faceTauShift;
+			mutable long faceTauShiftSequence = -1;
+			mutable int faceTauShiftElements = -1;
+			mutable int faceTauPointsPerPair = 0;
+			/// setFaceTauSeam().
+			bool faceTauSeamAllowed = true;
+
 			/// Freeze that wrapper at @a psi, or thaw it with null; a no-op
 			/// without one. postProcess()'s, around Reconstruct().
 			void freezeReactionStabilisation( mfem::GridFunction const *psi );
@@ -8212,6 +8680,8 @@ namespace meq
 			mfem::Vector initialStateValue;
 			std::vector<double> initialStateCoefficients;
 			bool initialStateGiven = false;
+			/// setInitialStateExact(), consumed with the state.
+			bool initialStateExact = false;
 
 			/// setLimiterConstraint().
 			LimiterConstraint limiterConstraintChoice = LimiterConstraint::ExactPoint;
@@ -8411,6 +8881,12 @@ namespace meq
 
 			/// setCutPlasmaEdge(); borrowed by the source integrator.
 			CutPlasmaEdge cutPlasmaEdgeChoice;
+			/// doublyCutEvaluations() and doublyCutSeen().
+			int doublyCutEvaluationCount = 0;
+			std::vector< int > doublyCutSeenValue;
+			/// multiArcEvaluations() and multiArcSeen().
+			int multiArcEvaluationCount = 0;
+			std::vector< int > multiArcSeenValue;
 
 			/// setLinearisationPolicy(); borrowed, null for setGlobalisation()'s.
 			LinearisationPolicy *linearisationPolicyValue = nullptr;
@@ -8426,11 +8902,67 @@ namespace meq
 			 * THE CUT RULE'S CERTIFICATE OF EVERY ELEMENT AT @a state, into
 			 * @a certificates (inside, outside, cut, as CutClass), and the
 			 * number that differ from what @a certificates held -- the decision
-			 * flips a meq::LinearisationPolicy reads. A host loop on the cut
-			 * path, which is refused under a Device.
-			 * TODO(CE-6): K1's classification kernel.
+			 * flips a meq::LinearisationPolicy reads. Under a Device, K1 on
+			 * meq::DeviceCutRoute, the certificates kept there and only the
+			 * count brought back (@a certificates then only sized).
 			 */
 			int cutCertificates( mfem::Vector const &state, std::vector< signed char > &certificates ) const;
+
+			/*
+			 * THE EXACT CUT RULE'S DEVICE ROUTE (EDGE-NEWTON-PLAN.md section
+			 * 5.3): prepared lazily for the built space, and located at each
+			 * state a term is wanted at. Mutable for the plasma loops' reason:
+			 * a cache of constants of the mesh and of the last state's rules,
+			 * which the const border assemblies fill.
+			 */
+			mutable DeviceCutRoute cutRoute;
+			mutable SolverSourceHooks sourceHooks{ *this };
+			mutable mfem::Vector cutRows;
+			mutable mfem::Vector cutTotals;
+			mutable long cutRouteEvaluations = 0;
+
+			/// Whether the cut rule is in force under a Device with its route
+			/// prepared for the built space.
+			bool cutRouteReady() const;
+
+			/// Throws, naming @a where, where the cut rule is in force under a
+			/// Device: a consumer with no device route on the cut rule.
+			void refuseCutOnDevice( char const *where ) const;
+
+			/// The labels K1 certifies against at the current normalisation:
+			/// psi_bnd, and beside a box psi_inner, with the throat's
+			/// membership where its ends are planes (@a membership, else
+			/// null) and the X-point's patch, host-classified (@a patch).
+			/// False without a NormalisedSource.
+			bool cutLabels( CutLabels &labels, mfem::Array< int > const *&membership,
+			                std::vector< int > &patch ) const;
+			/// SourceIntegrator::throatMembership() on the device, per mesh.
+			mutable mfem::Array< int > cutThroat;
+
+			/// K1 to K3 at the potential @a potential from @a start, against
+			/// cutLabels().
+			bool locateCut( mfem::Vector const &potential, int start ) const;
+
+			/// K4's physics: the POD source and coils at the current labels,
+			/// and the weights: a border's ( @a border ) theta_Gamma times
+			/// CutPlasmaEdge::borderEdgeWeight, or the Jacobian's theta and
+			/// theta_Gamma; @a scale the current column's divisor.
+			CutSourcePhysics cutPhysics( bool border, double scale ) const;
+
+			/// One cut element's share of border quantity @a quantity on the
+			/// host -- integrateCutBorder() as the host loop calls it --
+			/// into @a out (nd rows, then the total).
+			void hostCutBorder( CutQuantity quantity, int element, mfem::Vector const &elfun, double scale,
+			                    mfem::Vector &out ) const;
+
+			/**
+			 * A BORDER'S CUT ELEMENTS ON THE DEVICE, at the state cutRoute was
+			 * last located at (locateCut()): their rows scattered into
+			 * @a column, or their totals into @a perElement. The plasma loops
+			 * left them out (DevicePlasmaLoops::exclude()).
+			 */
+			bool addCutBorder( CutQuantity quantity, mfem::Vector const &state, double scale, mfem::Vector *column,
+			                   mfem::Vector *perElement ) const;
 
 			/// The X-point element's split, set by the bordered loop at each
 			/// X-point it locates; borrowed by the source integrator.
@@ -8488,6 +9020,8 @@ namespace meq
 			/// Whether this solve() was handed setInitialState()'s iterate: its
 			/// preparations after the first must apply it too. See solve().
 			bool stateGivenThisSolve = false;
+			/// setInitialStateExact() for this solve.
+			bool stateExactThisSolve = false;
 
 			/// Extra quadrature order for meq::SourceIntegrator; see
 			/// setSourceQuadratureOrder().
@@ -8929,6 +9463,10 @@ namespace meq
 			LocalFactorMode localFactorChoice = LocalFactorMode::Serial;
 			TraceAssemblyMode traceAssemblyChoice = TraceAssemblyMode::Batched;
 			bool localRefinementValue = true;
+			/// setCompensatedResidual().
+			bool compensatedResidualValue = false;
+			/// setCompensatedAssembly().
+			bool compensatedAssemblyValue = false;
 
 			bool deviceIntegrandInUse = false;
 

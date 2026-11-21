@@ -65,7 +65,9 @@ namespace meq
 	 *
 	 * `inverse` is the 2x2 inverse of the affine map's Jacobian and `originR`,
 	 * `originZ` its first vertex, so a physical point maps to reference
-	 * coordinates by one subtraction and one 2x2 multiply. `affine` is false
+	 * coordinates by one subtraction and one 2x2 multiply. `jacobian` is the
+	 * map itself, row major, which takes a snapped reference point back to
+	 * the physical point it stands for. `affine` is false
 	 * for a curved element or a degenerate one, and such an element is skipped
 	 * by the kernel and left to the host's Newton route.
 	 */
@@ -83,6 +85,7 @@ namespace meq
 		mfem::real_t originR;
 		mfem::real_t originZ;
 		mfem::real_t inverse[ 4 ];
+		mfem::real_t jacobian[ 4 ];
 		bool affine;
 	};
 
@@ -91,10 +94,11 @@ namespace meq
 	 * how far outside the reference triangle they fall.
 	 *
 	 * Returns the overshoot: zero or less when the point is inside, and
-	 * otherwise the largest violation of the three barycentric constraints, so
-	 * a caller comparing overshoots across candidates picks the element the
-	 * point is least outside. That is what makes a point on a shared face land
-	 * in one of its two elements rather than in neither.
+	 * otherwise the largest violation of the three barycentric constraints.
+	 * Compared with locatorInsideTolerance() it decides INSIDE, which is what
+	 * makes a point on a shared face land in one of its two elements rather
+	 * than in neither. It does not rank the snap's candidates:
+	 * affineMissSquared() does, for the reason given there.
 	 *
 	 * MFEM_HOST_DEVICE, POD only, no MFEM object: this is the one expression of
 	 * the arithmetic and both the host loop and the device kernel call it.
@@ -114,6 +118,67 @@ namespace meq
 		mfem::real_t const c = xi + eta - mfem::real_t( 1.0 );
 		mfem::real_t worst = a > b ? a : b;
 		return worst > c ? worst : c;
+	}
+
+	/**
+	 * The slack within which locateAffine()'s overshoot still counts as
+	 * inside, on both routes: Geometry::CheckPoint()'s own 1e-8, or 128
+	 * epsilon where that is larger -- the slack of a barycentric coordinate
+	 * out of a 2x2 solve. In double 128 epsilon is 2.8e-14 and the 1e-8
+	 * stands; in single it is 2^-16, since a bare 1e-8 is below FP32's
+	 * epsilon and rejects points genuinely inside (PointLocator.cpp has the
+	 * measurement). A constant per format, written out, so that the device
+	 * kernel reads the same number without a host-only numeric_limits.
+	 */
+	MFEM_HOST_DEVICE inline mfem::real_t locatorInsideTolerance()
+	{
+#ifdef MFEM_USE_SINGLE
+		return mfem::real_t( 1.52587890625e-05 );   // 128 FLT_EPSILON = 2^-16
+#else
+		return mfem::real_t( 1.0e-8 );
+#endif
+	}
+
+	/**
+	 * Clamp a reference point onto the reference triangle: negative
+	 * coordinates to zero, then a sum above one scaled back to one. The snap
+	 * reports this point, and ranks its candidates by how far it lies from
+	 * the point asked for.
+	 */
+	MFEM_HOST_DEVICE inline void clampToReference( mfem::real_t &xi, mfem::real_t &eta )
+	{
+		xi  = xi  < mfem::real_t( 0.0 ) ? mfem::real_t( 0.0 ) : xi;
+		eta = eta < mfem::real_t( 0.0 ) ? mfem::real_t( 0.0 ) : eta;
+		mfem::real_t const sum = xi + eta;
+		if ( sum > mfem::real_t( 1.0 ) )
+		{
+			xi  /= sum;
+			eta /= sum;
+		}
+	}
+
+	/**
+	 * THE SNAP'S MEASURE: the squared PHYSICAL distance from ( @a r, @a z ) to
+	 * the image under @a map of the reference point ( @a xi, @a eta ) -- the
+	 * point the snap would report, mapped forward. On a curved element the
+	 * host takes the same measure through the element transformation.
+	 *
+	 * A reference-space overshoot cannot rank candidates. On an affine
+	 * element it is in units of that element's own size, so a large element
+	 * a long way off can overshoot less than a small one nearby; on a curved
+	 * one MFEM's projected Newton writes a point of the CLOSED reference
+	 * element on every Outside result, so the overshoot is exactly zero for
+	 * every candidate however far away it is, and a strict `<` keeps the first
+	 * in bin order. The physical miss is the quantity the inverse
+	 * transformation itself stops on, and it orders both.
+	 */
+	MFEM_HOST_DEVICE inline mfem::real_t affineMissSquared( ElementMap const &map,
+	                                                        mfem::real_t xi, mfem::real_t eta,
+	                                                        mfem::real_t r, mfem::real_t z )
+	{
+		mfem::real_t const dr = map.originR + map.jacobian[ 0 ]*xi + map.jacobian[ 1 ]*eta - r;
+		mfem::real_t const dz = map.originZ + map.jacobian[ 2 ]*xi + map.jacobian[ 3 ]*eta - z;
+		return dr*dr + dz*dz;
 	}
 
 	/**
@@ -155,6 +220,10 @@ namespace meq
 
 			/// How far each point moved to land in its element; 0 when interior.
 			mfem::Vector const &distances() const { return distance; }
+
+			/// Each point's reference coordinates in its element, two per
+			/// point; the clamped point for a snapped one, zero for a miss.
+			mfem::Vector const &references() const { return reference; }
 
 			/// The element each point landed in, or -1.
 			mfem::Array<int> const &elements() const { return element; }
@@ -228,7 +297,10 @@ namespace meq
 	 *
 	 * Returns false when there is no device path to take -- no mfem::Device
 	 * configured, or MEQ built without the CUDA translation unit -- and the
-	 * caller then runs the host loop. It handles AFFINE elements only; a mesh
+	 * caller then runs the host loop. It answers as the host loop does on an
+	 * affine mesh, the snap included: the same inside tolerance, the same
+	 * candidates in the same order, ranked by the same physical miss and
+	 * capped at the same bin. It handles AFFINE elements only; a mesh
 	 * with any curved element is refused here and located on the host, because
 	 * the curved route is an mfem::ElementTransformation Newton and that is not
 	 * a device object.

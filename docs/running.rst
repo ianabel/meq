@@ -260,7 +260,7 @@ polynomial degree, or supplying an initial guess.
 What MEQ refuses rather than approximates
 -----------------------------------------
 
-Four things the driver could do approximately and declines to. Each exits 1
+Five things the driver could do approximately and declines to. Each exits 1
 with an explanation.
 
 ``[boundary] Type = "exact"``
@@ -302,6 +302,17 @@ a plasma that contains the symmetry axis
    :math:`g g' \equiv 0`, checked across a spread of :math:`\Psi` rather than at
    one value, and not a device name. If a dipole or a mirror is what you meant,
    set ``GGPrime`` to zero and the run proceeds.
+
+the exact cut rule under ``--device``, on a source with no device form
+   ``[discretisation] CutRule = true`` — a mirror's default — integrates the
+   plasma's edge exactly, and on the device it does so for an ``"mhd"``
+   source. The rotating source has no device form, so a rotating mirror on
+   the exact rule under ``--device`` is refused, naming the key; so is a
+   target :math:`q` (``SafetyFactorFile``), whose flux integrals read the cut
+   elements on the host. The rule is never switched off for you, because the
+   two rules are two discretisations and a device run that quietly took the
+   other would no longer reproduce the host. Set ``CutRule = false`` to run
+   such a case on the device.
 
 a source that does not vanish on the symmetry axis
    :math:`F/R` is :math:`\mu_0 j_\phi`, so a domain reaching :math:`R = 0`
@@ -381,7 +392,12 @@ but to a different equilibrium from some of them, so a retry there would turn a
 failure into a wrong answer. A mirror's labels start at the starting state's
 flux at ``[boundary.electrode]`` and ``[boundary.limiter]``, so the start is
 moved only by an ``[initialguess]``; ``[source] PsiAxis`` is refused beside the
-box.
+box. **An element both of a box's labels cut** is not integrated by the exact
+cut rule, **and one that a label cuts into more than one arc** where the
+solve stopped without converging is refused, since the Newton crawls there: under
+``[adaptivity]`` the loop refines the elements it names and solves the cycle
+again from that cycle's own start, as deep as the cut rule refines; without it
+the run exits 2 naming them.
 
 **Nor does a run driven by** :math:`q(\Psi)` **whose outer loop failed.** The rung would
 re-solve one equilibrium at the toroidal field the loop last tried, which is not

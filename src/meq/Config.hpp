@@ -427,11 +427,21 @@ namespace meq
 		// setTauFollowsReaction(), > 0, or absent for off. PROTOTYPE.
 		double tauFollowsReaction = 0.0;
 
+		// CutRule: the exact cut rule at the plasma edge (meq::CutPlasmaEdge),
+		// or the fixed rule with the pointwise gate. Resolved at parse: true
+		// beside a box support unless the key says false, and false
+		// elsewhere, where true is refused until EDGE-NEWTON-PLAN.md CE-5. A
+		// discretisation choice, not a solver knob (CLAUDE_DRIVER.md, *The two
+		// performance keys*). Under a Device it is meq::DeviceCutRoute's for an
+		// mhd source; refused there for a source with no device form and beside
+		// a target q (Run.cpp).
+		bool cutRule = false;
+
 		// [discretisation.cut]: the exact cut rule's parameters, meq::
 		// CutPlasmaEdge's (EDGE-NEWTON-PLAN.md section 4.5), each absent for
 		// derived. The driver hands them to GradShafranovSolver::
-		// setCutPlasmaEdge() and does not switch the cut rule on (that is
-		// CE-5), so they reach the solver's settings and no answer.
+		// setCutPlasmaEdge() beside CutRule, which says whether the rule is
+		// on: they move the answer only where it is.
 		//   InterfaceOrder     m, >= 1; derived 2k + the source rule's extra
 		//                      order, the volume degree's
 		//   VolumeDegree       the volume rules' exactness degree, >= 0;
@@ -787,6 +797,15 @@ namespace meq
 		 */
 		PlasmaSupportShapeType supportShape = PlasmaSupportShapeType::OneSided;
 		double axialEdge = 0.0;
+
+		/// `[source] ThroatWarningRatio`, beside a box only, > 0: the
+		/// threshold above which the throat's source ratio
+		/// mu0 a |j_phi|/B on its faces is warned of (EDGE-NEWTON-PLAN.md
+		/// section 1.9, the third assumption). Absent is the solver's default,
+		/// GradShafranovSolver::ThroatSourceCheck::defaultWarningRatio, 0.1:
+		/// the user's chosen modelling tolerance, not derived, to be tightened
+		/// once real mirror runs exist.
+		std::optional< double > throatWarningRatio;
 
 		/// Whether the support is a mirror's box. Every driver branch that is
 		/// different on a mirror asks this rather than comparing the enum.
@@ -1470,6 +1489,25 @@ namespace meq
 		// to Serial when the answer is no, which is what keeps a file that says
 		// nothing working on every build.
 		AssemblyModeType assemblyMode = AssemblyModeType::Threaded;
+
+		// [solver] CompensatedResidual -- the residual and the element-local
+		// recovery evaluated with error-free products and compensated sums,
+		// in working precision (MEASUREMENTS.md M-481). Off by default: it
+		// costs, and where both settings converge it moves the answer only
+		// at round-off level. Refused until MFEM's SetCompensatedResidual()
+		// is in the install (meq::GradShafranovSolver::
+		// compensatedResidualAvailable()).
+		bool compensatedResidual = false;
+
+		// [solver] CompensatedAssembly -- MFEM's B ( psi, div v ) and C
+		// < psihat, v.n > built from bases, exact monomial integrals and exact
+		// geometry in double-word real_t, each entry rounded once
+		// (DarcyHybridization::SetCompensatedAssembly()). Off by default. A
+		// sibling of CompensatedResidual rather than the same key: it acts
+		// once per assembly, not per residual, it has its own coverage
+		// (CanCompensateAssembly()), and the two are measured apart
+		// (MEASUREMENTS.md M-547, M-552).
+		bool compensatedAssembly = false;
 
 	// [solver] LocalFactorMode -- how the element-local blocks are factored.
 	//
