@@ -398,12 +398,15 @@ are read at.
        together, the exact rule at the edge's own rate where the source jumps
        there. Beside ``[source] SupportShape = "box"`` it defaults to
        ``true``, both of the box's labels edges; beside a one-sided support
-       ``true`` is refused, for now. **Refused under** ``--device`` when
-       ``true``, the box's default included, since the exact rule has no
-       device route yet: run a mirror on a device with ``CutRule = false``.
-       An element both labels cut is not integrated: under ``[adaptivity]``
-       the loop refines it and solves the cycle again from the same start;
-       without it the run exits 2 naming it.
+       ``true`` is refused, for now. Under ``--device`` the exact rule runs
+       on the device for an ``"mhd"`` source; ``true`` is **refused** there
+       for a rotating source, which has no device form, and beside
+       ``SafetyFactorFile``: run those on a device with ``CutRule = false``.
+       An element both labels cut is not integrated, and one that a label
+       cuts into more than one arc where the solve stops unconverged is
+       refused: under ``[adaptivity]`` the loop refines either and solves the
+       cycle again from the same start; without it the run exits 2 naming the
+       elements.
 
 ``[discretisation.cut]``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1073,17 +1076,16 @@ since that is an ellipse.
        and ``"threaded"`` is refused under ``--device`` above one thread.
    * - ``CompensatedResidual``
      - ``false``
-     - Evaluate the residual, and the element-local recovery it rests on,
-       with error-free products and compensated sums in working precision, so
-       that a single-precision state is held to its own rounding instead of to
-       the round-off of evaluating the residual, which a free-boundary problem
-       can amplify a thousandfold. Where both settings converge it moves the
-       answer only at round-off level; it costs -- MFEM's estimate is four to
-       six times the flops on the products it compensates, less in wall-clock
-       on the memory-bound batched kernels -- by an amount to be measured once
-       it is available. **Refused until the MFEM it is built against has**
-       ``DarcyHybridization::SetCompensatedResidual()``, which MEQ has asked
-       for and which has not landed.
+     - Evaluate MFEM's residual, and the element-local recovery it rests on,
+       with error-free products and compensated sums in working precision
+       (``DarcyHybridization::SetCompensatedResidual()``). It reaches MFEM's
+       batched residual, which MEQ takes only under ``--device cuda``, so it
+       needs that flag and is refused without it: on the host the residual is
+       MFEM's element loop, which the compensation does not reach. On the
+       card its cost is below run-to-run noise. It does not yet bring single
+       precision to double's answer: on the limited tokamak it moves
+       :math:`\psi_{ax}` from 1.20e-4 of double's to 1.08e-4, the rest being
+       MEQ's own evaluation. Refused, too, by an MFEM without the method.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the

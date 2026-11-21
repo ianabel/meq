@@ -348,6 +348,53 @@ namespace
 
 
 
+#ifdef MFEM_USE_CUDSS
+	/*
+	 * cuDSS, REPRODUCIBLE: deterministic mode, and every right-hand side its
+	 * own solve. cuDSS 0.8.0 reassociates run to run (6.7e-16 to 3.6e-15 a
+	 * solve in double) unless CUDSS_CONFIG_DETERMINISTIC_MODE is on, and with
+	 * it on it refuses more than one right-hand side, so ArrayMult() walks the
+	 * columns one Mult() at a time on the one factorisation. In single the
+	 * noise is eps-sized per solve and the limited tokamak amplified it to a
+	 * 4.8e-5 spread in psi_ax over five identical runs; PARDISO under the
+	 * same device repeated to the bit, and so does this (MEASUREMENTS.md
+	 * M-546).
+	 */
+	class ColumnwiseCuDSS : public mfem::Solver
+	{
+		public:
+			explicit ColumnwiseCuDSS( std::unique_ptr<mfem::CuDSSSolver> solverIn )
+				: inner( std::move( solverIn ) ) {}
+
+			void SetOperator( // NOLINT(readability-identifier-naming)
+				mfem::Operator const &op ) override
+			{
+				inner->SetOperator( op );
+				height = inner->Height();
+				width = inner->Width();
+			}
+
+			void Mult( mfem::Vector const &b, // NOLINT(readability-identifier-naming)
+			           mfem::Vector &x ) const override
+			{
+				inner->iterative_mode = iterative_mode;
+				inner->Mult( b, x );
+			}
+
+			void ArrayMult( // NOLINT(readability-identifier-naming)
+				mfem::Array<mfem::Vector const *> const &b,
+				mfem::Array<mfem::Vector *> &x ) const override
+			{
+				inner->iterative_mode = iterative_mode;
+				for ( int i = 0; i < b.Size(); ++i )
+					inner->Mult( *b[ i ], *x[ i ] );
+			}
+
+		private:
+			std::unique_ptr<mfem::CuDSSSolver> inner;
+	};
+#endif
+
 	/*
 	 * Build the chosen direct solver, configured as MEQ wants it.
 	 *
@@ -423,7 +470,8 @@ namespace
 				// the first SetOperator -- it verifies against its own null handle.
 				if ( reuseSymbolic )
 					solver->SetReorderingReuse( true );
-				return solver;
+				solver->SetDeterministic( true );
+				return std::make_unique<ColumnwiseCuDSS>( std::move( solver ) );
 #else
 				break;
 #endif
@@ -1099,9 +1147,115 @@ namespace
 		return certify( el, elfun, nullptr, element, doublyCut );
 	}
 
+	int SourceIntegrator::labelCrossings( mfem::FiniteElement const &el, mfem::Vector const &elfun,
+	                                      int element ) const
+	{
+		if ( !cutRuleApplies() || patchEntry( element ) != nullptr )
+			return 0;
+		CutTable const *table = nullptr;
+		for ( CutTable const &candidate : cutTables )
+			if ( candidate.element == &el )
+				table = &candidate;
+		CutTable local;
+		if ( table == nullptr )
+		{
+			local.element = &el;
+			local.degree = el.GetOrder();
+			local.rule = std::make_shared< CutRule< mfem::real_t > const >(
+				local.degree, cutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, local.degree, extraOrder ) );
+			local.latticeShape = latticeShapesOf( el, *local.rule );
+			table = &local;
+		}
+		bool const box = boxSupport();
+		if ( box )
+		{
+			signed char const membership
+				= element >= 0 && static_cast< std::size_t >( element ) < axialMembership.size()
+				  ? axialMembership[ static_cast< std::size_t >( element ) ] : 1;
+			if ( membership < 0 || ( element >= 0 && !elementCarriesPlasma( element ) ) )
+				return 0;
+		}
+		thread_local mfem::Vector shifted;
+		mfem::Vector const &field = levelSetField( element, elfun, shifted );
+		double const boundary = normalised->supportBoundary();
+		double const inner = normalised->supportAxis();
+		double const sign = inner - boundary > 0.0 ? 1.0 : -1.0;
+		int const dof = el.GetDof();
+		int const count = table->rule->coefficientCount();
+		std::array< mfem::real_t, 128 > outerValues{};
+		std::array< mfem::real_t, 128 > innerValues{};
+		std::array< mfem::real_t, 128 > outerCoefficients{};
+		std::array< mfem::real_t, 128 > innerCoefficients{};
+		mfem::real_t const *const u = field.GetData();
+		for ( int q = 0; q < count; ++q )
+		{
+			mfem::real_t psi = 0;
+			for ( int i = 0; i < dof; ++i )
+				psi += table->latticeShape[ static_cast< std::size_t >( q*dof + i ) ]*u[ i ];
+			outerValues[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( sign*( psi - boundary ) );
+			innerValues[ static_cast< std::size_t >( q ) ] = static_cast< mfem::real_t >( sign*( inner - psi ) );
+		}
+		CutRule< mfem::real_t > const &rule = *table->rule;
+		rule.bernsteinFromLattice( outerValues.data(), outerCoefficients.data() );
+		CutClass const outer = rule.classify( outerCoefficients.data() );
+		if ( !box )
+			return outer == CutClass::Cut ? rule.boundaryCrossings( outerCoefficients.data() ) : 0;
+		rule.bernsteinFromLattice( innerValues.data(), innerCoefficients.data() );
+		CutClass const innerClass = rule.classify( innerCoefficients.data() );
+		if ( outer == CutClass::Outside || innerClass == CutClass::Outside )
+			return 0;
+		int crossings = 0;
+		if ( outer == CutClass::Cut )
+			crossings = std::max( crossings, rule.boundaryCrossings( outerCoefficients.data() ) );
+		if ( innerClass == CutClass::Cut )
+			crossings = std::max( crossings, rule.boundaryCrossings( innerCoefficients.data() ) );
+		return crossings;
+	}
+
 	void SourceIntegrator::setXPointSplit( XPointSplit const *split )
 	{
 		xPointSplit = split;
+	}
+
+	void SourceIntegrator::setExternalCutFlags( mfem::Array< int > const *flags )
+	{
+		externalCut = flags;
+	}
+
+	bool SourceIntegrator::externallyCut( int element ) const
+	{
+		return externalCut != nullptr && element >= 0 && element < externalCut->Size()
+		       && externalCut->HostRead()[ element ] != 0;
+	}
+
+	bool SourceIntegrator::onXPointPatch( int element ) const
+	{
+		return patchEntry( element ) != nullptr;
+	}
+
+	void SourceIntegrator::jacobianWeights( double &reaction, double &edge ) const
+	{
+		if ( fieldLinearisation && *fieldLinearisation == FieldLinearisation::Picard )
+		{
+			reaction = 0.0;
+			edge = 0.0;
+			return;
+		}
+		reaction = linearisationChoice ? linearisationChoice->reaction : 1.0;
+		edge = cutEdge ? edgeWeight() : 0.0;
+	}
+
+	std::shared_ptr< CutRule< mfem::real_t > const > SourceIntegrator::cutRuleOf( int degree ) const
+	{
+		for ( CutTable const &table : cutTables )
+			if ( table.degree == degree )
+				return table.rule;
+		return nullptr;
+	}
+
+	std::vector< double > const &SourceIntegrator::conductorInterpolantCoefficients() const
+	{
+		return interpolantCoefficients;
 	}
 
 	CutClass SourceIntegrator::certify( mfem::FiniteElement const &el,
@@ -3096,6 +3250,10 @@ namespace
 		elvect.SetSize( dof );
 		elvect = 0.0;
 
+		// Carried by upstream's additive element-local term instead.
+		if ( externallyCut( tr.ElementNo ) )
+			return;
+
 		/*
 		 * THE CUT RULE, on an element of the plasma's component the
 		 * certificate calls cut. Off -- the default -- this is one branch on a
@@ -3174,6 +3332,10 @@ namespace
 		 */
 		if ( fieldLinearisation
 		     && *fieldLinearisation == FieldLinearisation::Picard )
+			return;
+
+		// Carried by upstream's additive element-local term instead.
+		if ( externallyCut( tr.ElementNo ) )
 			return;
 
 		// The cut rule, as AssembleElementVector() takes it: the same
@@ -4453,7 +4615,10 @@ namespace
 		{
 			checkCutPlasmaEdge();
 			if ( built && sourceIntegrator )
+			{
 				sourceIntegrator->buildCutTables( *potentialFes );
+				cutThroat.SetSize( 0 );
+			}
 		}
 		cutPlasmaEdgeChoice.enabled = enabled;
 		cutPlasmaEdgeChoice.edgeWeight = edgeWeight;
@@ -4503,7 +4668,10 @@ namespace
 				throw;
 			}
 			if ( built && sourceIntegrator )
+			{
 				sourceIntegrator->buildCutTables( *potentialFes );
+				cutThroat.SetSize( 0 );
+			}
 		}
 	}
 
@@ -4661,6 +4829,345 @@ namespace
 		return linearisationChoiceValue;
 	}
 
+	mfem::real_t SolverSourceHooks::reactionWeight() const
+	{
+		if ( solver->sourceIntegrator == nullptr )
+			return mfem::real_t( 1 );
+		double reaction = 1.0;
+		double edge = 0.0;
+		solver->sourceIntegrator->jacobianWeights( reaction, edge );
+		return static_cast< mfem::real_t >( reaction );
+	}
+
+	bool SolverSourceHooks::cutTerms( bool gradient, mfem::Vector const &potential, mfem::Array<int> const *&elements,
+	                                  int const *&flags, mfem::Vector const *&terms )
+	{
+		GradShafranovSolver &s = *solver;
+		if ( s.sourceIntegrator == nullptr || !s.sourceIntegrator->cutRuleApplies() )
+			return false;
+		/*
+		 * IN FORCE AND NOT AVAILABLE IS AN ERROR, NEVER A FALL-THROUGH: the
+		 * uniform route would integrate the cut elements on the fixed rule
+		 * behind the gate, which is the discontinuous residual the cut rule
+		 * exists to remove, and nothing would say so. checkCutPlasmaEdge()
+		 * refuses every configuration that reaches here.
+		 */
+		if ( !s.cutRouteReady() || !s.locateCut( potential, 0 ) )
+			throw std::logic_error( "meq::SolverSourceHooks: the cut rule is in force under a Device and its device "
+			                        "route (EDGE-NEWTON-PLAN.md section 5.3) cannot take this space or source" );
+		mfem::Mesh &mesh = *s.potentialFes->GetMesh();
+		int const dof = s.cutRoute.dofsPerElement();
+		/*
+		 * THE HOST'S SHARE -- K3's overflow and the X-point's patch -- is the
+		 * integrator's own element assembly on that element, exactly what the
+		 * element loop would have added there.
+		 */
+		CutHostTerm const host = [ & ]( int element, mfem::Vector const &elfun, mfem::Vector &out )
+		{
+			mfem::IsoparametricTransformation transformation;
+			mesh.GetElementTransformation( element, &transformation );
+			mfem::FiniteElement const &fe = *s.potentialFes->GetFE( element );
+			if ( gradient )
+			{
+				mfem::DenseMatrix block;
+				s.sourceIntegrator->AssembleElementGrad( fe, transformation, elfun, block );
+				for ( int i = 0; i < dof*dof; ++i )
+					out( i ) = block.GetData()[ i ];
+				return;
+			}
+			mfem::Vector rows;
+			s.sourceIntegrator->AssembleElementVector( fe, transformation, elfun, rows );
+			for ( int i = 0; i < dof; ++i )
+				out( i ) = rows( i );
+		};
+		if ( !s.cutRoute.integrate( gradient ? CutQuantity::Jacobian : CutQuantity::Residual, s.cutPhysics( false, 1.0 ),
+		                            potential, 0, termData, nullptr, host ) )
+			throw std::logic_error( "meq::SolverSourceHooks: K4 refused on a route that located its cut elements" );
+		s.sourceIntegrator->setExternalCutFlags( &s.cutRoute.cutFlags() );
+		elements = &s.cutRoute.elements();
+		flags = s.cutRoute.cutFlags().Read();
+		terms = &termData;
+		++s.cutRouteEvaluations;
+		return true;
+	}
+
+	void SolverSourceHooks::finished()
+	{
+		if ( solver->sourceIntegrator != nullptr )
+			solver->sourceIntegrator->setExternalCutFlags( nullptr );
+	}
+
+	void GradShafranovSolver::refuseCutOnDevice( char const *where ) const
+	{
+		/*
+		 * A CONSUMER OF THE CUT RULE WITH NO DEVICE QUANTITY YET: the q-driven
+		 * integrals and rows and a policy's stiffness read the cut elements in
+		 * a host loop, and their device forms do not read the cut rule at all.
+		 * Refused, by name, rather than run on one host core or on the fixed
+		 * rule's plasma (EDGE-NEWTON-PLAN.md CE-6; TODO).
+		 */
+		if ( sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies()
+		     && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			throw std::logic_error( std::string( "meq::GradShafranovSolver::" ) + where
+			                        + ": refused under a Device on the cut rule. This consumer reads the cut "
+			                          "elements in a host loop until its device route lands (EDGE-NEWTON-PLAN.md, "
+			                          "CE-6), and a host loop under a Device is a loop that should be a kernel" );
+	}
+
+	bool GradShafranovSolver::cutRouteReady() const
+	{
+		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() || !potentialFes
+		     || potentialFes->GetNE() == 0 || !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			return false;
+		std::shared_ptr< CutRule< mfem::real_t > const > const rule
+			= sourceIntegrator->cutRuleOf( potentialFes->GetFE( 0 )->GetOrder() );
+		if ( !rule )
+			return false;
+		int const bound = cutDevicePointBound( cutPlasmaEdgeChoice.devicePointBound, rule->options().gaussPoints,
+		                                       rule->options().maximumDepth );
+		return cutRoute.prepare( *potentialFes, *rule, sourceIntegrator->conductorInterpolantCoefficients(), bound,
+		                         coordinates.get() );
+	}
+
+	bool GradShafranovSolver::cutLabels( CutLabels &labels, mfem::Array< int > const *&membership,
+	                                     std::vector< int > &patch ) const
+	{
+		auto const *source = dynamic_cast< NormalisedSource const * >( nonlinearSource );
+		if ( source == nullptr )
+			return false;
+		labels.outer = source->supportBoundary();
+		labels.inner = source->supportAxis();
+		labels.sign = labels.inner - labels.outer > 0.0 ? 1.0 : -1.0;
+		labels.box = sourceIntegrator->boxSupport() ? 1 : 0;
+		/*
+		 * A BOX'S THROAT (EDGE-NEWTON-PLAN.md section 1.9): ends the generator
+		 * fitted to the field are the element mask's -- the elements beyond
+		 * them carry beyondThroatAttribute() and setPlasmaExclusion() keeps
+		 * them out of the fill, so the component flags already say so -- and
+		 * ends that are planes are SourceIntegrator::throatMembership(),
+		 * uploaded once per mesh.
+		 */
+		patch.clear();
+		membership = nullptr;
+		if ( labels.box )
+		{
+			std::vector< signed char > const &throat = sourceIntegrator->throatMembership();
+			if ( !throat.empty() )
+			{
+				if ( cutThroat.Size() != static_cast< int >( throat.size() ) )
+				{
+					cutThroat.SetSize( static_cast< int >( throat.size() ) );
+					int *const out = cutThroat.HostWrite();
+					for ( std::size_t e = 0; e < throat.size(); ++e )
+						out[ e ] = throat[ e ];
+					cutThroat.Read();
+				}
+				membership = &cutThroat;
+			}
+			return true;
+		}
+		// The X-point's patch: its split and anchored rules are the host's
+		// (SourceIntegrator::certifySplit(), certifyPolar()), counted.
+		if ( xPointSplitValue.element >= 0 )
+		{
+			if ( xPointSplitValue.patch.empty() )
+				patch.push_back( xPointSplitValue.element );
+			for ( XPointSplit::PatchElement const &entry : xPointSplitValue.patch )
+				patch.push_back( entry.element );
+		}
+		return true;
+	}
+
+	bool GradShafranovSolver::locateCut( mfem::Vector const &potential, int start ) const
+	{
+		CutLabels labels{};
+		mfem::Array< int > const *membership = nullptr;
+		std::vector< int > patch;
+		if ( !cutLabels( labels, membership, patch ) )
+			return false;
+		auto const hostCut = [ this ]( int element, mfem::Vector const &elfun )
+		{
+			CutQuadrature< mfem::real_t > rule;
+			return elementInPlasma( element ) && cutRuleAt( element, elfun, rule );
+		};
+		return cutRoute.locate( potential, start, npcConstants.flags, membership, patch, labels, hostCut );
+	}
+
+	CutSourcePhysics GradShafranovSolver::cutPhysics( bool border, double scale ) const
+	{
+		CutSourcePhysics physics{};
+		std::vector< KnotView > knots;
+		if ( !makePlasmaSourceView( *nonlinearSource, physics.source, knots ) )
+			throw std::logic_error( "meq::GradShafranovSolver: the cut rule's device route needs the source's POD form" );
+		std::vector< CoilView > coils;
+		SourceReal permeability = 0;
+		makeCoilViews( *nonlinearSource, coils, permeability );
+		physics.knots = npcConstants.knots.Read();
+		physics.coils = npcConstants.coils.Read();
+		physics.coilCount = npcConstants.coilCount;
+		physics.permeability = permeability;
+		double reaction = 1.0;
+		double edge = 0.0;
+		sourceIntegrator->jacobianWeights( reaction, edge );
+		physics.reaction = static_cast< mfem::real_t >( reaction );
+		physics.edge = static_cast< mfem::real_t >(
+			border ? sourceIntegrator->edgeWeight()*cutPlasmaEdgeChoice.borderEdgeWeight : edge );
+		physics.scale = static_cast< mfem::real_t >( scale );
+		physics.outerWeight = static_cast< mfem::real_t >( cutPlasmaEdgeChoice.outerLabelEdgeWeight );
+		physics.innerWeight = static_cast< mfem::real_t >( cutPlasmaEdgeChoice.innerLabelEdgeWeight );
+		return physics;
+	}
+
+	void GradShafranovSolver::hostCutBorder( CutQuantity quantity, int element, mfem::Vector const &elfun, double scale,
+	                                         mfem::Vector &out ) const
+	{
+		/*
+		 * THE HOST LOOPS' OWN CALL ON ONE ELEMENT: integrateCutBorder() with
+		 * the integrand and edge each border function hands it, so a host
+		 * element's share on the device route is the host loop's share.
+		 */
+		int const dof = elfun.Size();
+		out = 0.0;
+		CutQuadrature< mfem::real_t > cut;
+		if ( !cutRuleAt( element, elfun, cut ) )
+			return;
+		mfem::IsoparametricTransformation transformation;
+		potentialFes->GetMesh()->GetElementTransformation( element, &transformation );
+		mfem::FiniteElement const &el = *potentialFes->GetFE( element );
+		NormalisedSource const *const plasma = quantity == CutQuantity::Current ? plasmaSource() : normalisedSource;
+		std::function< double( double, double ) > const jump = [ plasma ]( double radius, double z )
+		{
+			return plasma->edgeJump( radius, z );
+		};
+		std::function< double( double, double ) > const negativeJump = [ plasma ]( double radius, double z )
+		{
+			return -plasma->edgeJump( radius, z );
+		};
+		std::function< double( double, double, double ) > const jumpAt = [ plasma ]( double radius, double z, double psi )
+		{
+			return plasma->scaledFInsidePlasma( radius, z, psi );
+		};
+		// Beside a box, the inner label's, as the host loops pass it: psi_ax's
+		// column and corner and the current's row (EDGE-NEWTON-PLAN.md
+		// section 1.9).
+		std::function< double( double, double ) > const innerJump = [ plasma ]( double radius, double z )
+		{
+			return plasma->innerEdgeJump( radius, z );
+		};
+		std::function< double( double, double ) > const negativeInnerJump = [ plasma ]( double radius, double z )
+		{
+			return -plasma->innerEdgeJump( radius, z );
+		};
+		auto const derivative = [ plasma ]( double radius, double z, double psi, bool axis )
+		{
+			double dFdAxis = 0.0;
+			double dFdBoundary = 0.0;
+			plasma->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+			return axis ? dFdAxis : dFdBoundary;
+		};
+		std::function< double( double, double, double ) > inside;
+		std::function< double( double, double ) > const *edge = nullptr;
+		std::function< double( double, double, double ) > const *along = nullptr;
+		std::function< double( double, double ) > const *innerEdge = nullptr;
+		switch ( quantity )
+		{
+			case CutQuantity::AxisColumn:
+				inside = [ & ]( double r, double z, double psi ) { return -derivative( r, z, psi, true ); };
+				innerEdge = &innerJump;
+				break;
+			case CutQuantity::BoundaryColumn:
+				inside = [ & ]( double r, double z, double psi ) { return -derivative( r, z, psi, false ); };
+				edge = &jump;
+				break;
+			case CutQuantity::CurrentColumn:
+				inside = [ plasma, scale ]( double r, double z, double psi )
+				{
+					return -plasma->scaledFInsidePlasma( r, z, psi )/scale;
+				};
+				break;
+			case CutQuantity::CurrentRow:
+				inside = [ plasma ]( double r, double z, double psi )
+				{
+					return plasma->scaledDFdPsiInsidePlasma( r, z, psi );
+				};
+				edge = &jump;
+				along = &jumpAt;
+				innerEdge = &innerJump;
+				break;
+			case CutQuantity::CornerAxis:
+				inside = [ & ]( double r, double z, double psi ) { return derivative( r, z, psi, true ); };
+				innerEdge = &negativeInnerJump;
+				break;
+			case CutQuantity::CornerBoundary:
+				inside = [ & ]( double r, double z, double psi ) { return derivative( r, z, psi, false ); };
+				edge = &negativeJump;
+				break;
+			case CutQuantity::Current:
+				inside = [ plasma ]( double r, double z, double psi )
+				{
+					return plasma->fInsidePlasma( r, z, psi ) - plasma->fOutsidePlasma( r, z );
+				};
+				break;
+			default:
+				throw std::logic_error( "meq::GradShafranovSolver::hostCutBorder: not a border quantity" );
+		}
+		mfem::Vector local( dof );
+		local = 0.0;
+		double total = 0.0;
+		sourceIntegrator->integrateCutBorder( el, transformation, elfun, cut, inside, edge, local, total, along,
+		                                      innerEdge );
+		for ( int j = 0; j < dof; ++j )
+			out( j ) = local( j );
+		out( dof ) = total;
+	}
+
+	bool GradShafranovSolver::addCutBorder( CutQuantity quantity, mfem::Vector const &state, double scale,
+	                                        mfem::Vector *column, mfem::Vector *perElement ) const
+	{
+		CutHostTerm const host = [ & ]( int element, mfem::Vector const &elfun, mfem::Vector &out )
+		{
+			hostCutBorder( quantity, element, elfun, scale, out );
+		};
+		if ( !cutRoute.integrate( quantity, cutPhysics( true, scale ), state, blockOffsets[ 1 ], cutRows, &cutTotals,
+		                          host ) )
+			return false;
+		if ( column != nullptr && !cutRoute.scatterRows( cutRows, blockOffsets[ 1 ], *column ) )
+			return false;
+		if ( perElement != nullptr && !cutRoute.scatterTotals( cutTotals, *perElement ) )
+			return false;
+		return true;
+	}
+
+	long GradShafranovSolver::cutDeviceEvaluations() const
+	{
+		return cutRouteEvaluations;
+	}
+
+	long GradShafranovSolver::cutDeviceOverflows() const
+	{
+		return cutRoute.overflowTotal();
+	}
+
+	long GradShafranovSolver::cutHostClassified() const
+	{
+		return cutRoute.hostClassifiedTotal();
+	}
+
+	int GradShafranovSolver::cutDeviceLargestPoints() const
+	{
+		return cutRoute.largestPoints();
+	}
+
+	DeviceCutRoute const &GradShafranovSolver::cutDeviceRoute() const
+	{
+		return cutRoute;
+	}
+
+	void GradShafranovSolver::setCutHostTerms( bool all )
+	{
+		cutRoute.setHostTerms( all );
+	}
+
 	namespace
 	{
 		/// The elements both of a box's labels cut at @a state, ascending.
@@ -4705,14 +5212,107 @@ namespace
 		}
 	}
 
+	namespace
+	{
+		/// The elements whose cutting label crosses their boundary four times or
+		/// more at @a state, ascending.
+		std::vector< int > multiArcOf( SourceIntegrator const &integrator, mfem::FiniteElementSpace const &space,
+		                               mfem::Vector const &state, int potentialStart )
+		{
+			std::vector< int > out;
+			if ( !integrator.cutRuleApplies() )
+				return out;
+			int const elements = space.GetNE();
+			std::vector< char > flags( static_cast< std::size_t >( elements ), 0 );
+			std::exception_ptr failure;
+			MEQ_OMP_ELEMENT_LOOP
+			for ( int e = 0; e < elements; ++e )
+			{
+				try
+				{
+					mfem::Array< int > dofs;
+					space.GetElementVDofs( e, dofs );
+					mfem::Vector elfun( dofs.Size() );
+					for ( int i = 0; i < dofs.Size(); ++i )
+						elfun( i ) = state( potentialStart + dofs[ i ] );
+					flags[ static_cast< std::size_t >( e ) ]
+						= integrator.labelCrossings( *space.GetFE( e ), elfun, e ) > 2 ? 1 : 0;
+				}
+				catch ( ... )
+				{
+					MEQ_OMP( critical( meqMultiArcLoop ) )
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+			for ( int e = 0; e < elements; ++e )
+				if ( flags[ static_cast< std::size_t >( e ) ] )
+					out.push_back( e );
+			return out;
+		}
+	}
+
+	std::vector< int > GradShafranovSolver::multiArcElements( mfem::Vector const &state ) const
+	{
+		if ( sourceIntegrator == nullptr || potentialFes == nullptr )
+			return {};
+		/*
+		 * UNDER A DEVICE, K1 COUNTS THE CROSSINGS beside its classification
+		 * (DeviceCutRoute::multiArc()), labelCrossings()'s to the element, and
+		 * only the indices cross; beside a box on the fill's flags, which
+		 * labelCrossings() reads there.
+		 */
+		if ( sourceIntegrator->cutRuleApplies() && cutRouteReady() )
+		{
+			CutLabels labels{};
+			mfem::Array< int > const *membership = nullptr;
+			std::vector< int > patch;
+			std::vector< int > out;
+			if ( cutLabels( labels, membership, patch )
+			     && cutRoute.multiArc( state, blockOffsets[ 1 ], labels.box ? &npcConstants.flags : nullptr,
+			                           membership, patch, labels, out ) )
+				return out;
+		}
+		countedHostRead( state, __LINE__ );
+		return multiArcOf( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] );
+	}
+
 	std::vector< int > GradShafranovSolver::doublyCutElements( mfem::Vector const &state ) const
 	{
 		if ( sourceIntegrator == nullptr || potentialFes == nullptr )
 			return {};
-		// TODO(CE-6): K1, the classification kernel; the cut path is refused
-		// under a Device until it lands, so this host loop is never one.
+		/*
+		 * UNDER A DEVICE, K1 ON EVERY CANDIDATE: both labels' certificates
+		 * where they are computed, SourceIntegrator::certifyBox()'s to the bit,
+		 * and only the doubly cut elements' indices cross, where there are
+		 * any.
+		 */
+		if ( sourceIntegrator->cutRuleApplies() && sourceIntegrator->boxSupport() && cutRouteReady() )
+		{
+			CutLabels labels{};
+			mfem::Array< int > const *membership = nullptr;
+			std::vector< int > patch;
+			std::vector< int > out;
+			if ( cutLabels( labels, membership, patch )
+			     && cutRoute.doublyCut( state, blockOffsets[ 1 ], npcConstants.flags, membership, labels, out ) )
+				return out;
+		}
 		countedHostRead( state, __LINE__ );
 		return doublyCutOf( *sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ] );
+	}
+
+	int GradShafranovSolver::multiArcEvaluations() const
+	{
+		return multiArcEvaluationCount;
+	}
+
+	std::vector< int > const &GradShafranovSolver::multiArcSeen() const
+	{
+		return multiArcSeenValue;
 	}
 
 	int GradShafranovSolver::doublyCutEvaluations() const
@@ -4727,8 +5327,26 @@ namespace
 
 	int GradShafranovSolver::cutCertificates( mfem::Vector const &state, std::vector< signed char > &certificates ) const
 	{
-		// TODO(CE-6): K1, the classification kernel; the cut path is refused
-		// under a Device until it lands, so this host loop is never one.
+		/*
+		 * UNDER A DEVICE, K1 ON EVERY ELEMENT: the certificate is SourceIntegrator::
+		 * classifyElement()'s to the bit, the X-point's patch Cut as
+		 * certifySplit() and certifyPolar() always call it, and the changes
+		 * counted where the certificates live. Only the count crosses.
+		 */
+		CutLabels labels{};
+		mfem::Array< int > const *membership = nullptr;
+		std::vector< int > patch;
+		if ( cutRouteReady() && cutLabels( labels, membership, patch ) )
+		{
+			int const elements = potentialFes->GetNE();
+			bool const fresh = static_cast< int >( certificates.size() ) != elements;
+			certificates.resize( static_cast< std::size_t >( elements ), -1 );
+			int changed = 0;
+			// Beside a box the fill's flags, which certifyBox() reads.
+			if ( cutRoute.certificateChanges( state, blockOffsets[ 1 ], labels.box ? &npcConstants.flags : nullptr,
+			                                  membership, patch, labels, fresh, changed ) )
+				return changed;
+		}
 		countedHostRead( state, __LINE__ );
 		int const elements = potentialFes->GetNE();
 		int const potentialStart = blockOffsets[ 1 ];
@@ -4756,22 +5374,54 @@ namespace
 	void GradShafranovSolver::checkCutPlasmaEdge() const
 	{
 		/*
-		 * UNDER A DEVICE THE CUT ELEMENTS WOULD BE A HOST LOOP, and under a
-		 * Device nothing should run on one host core. Refused rather than
-		 * run slowly and silently.
-		 *
-		 * TODO(CE-6): the device route -- EDGE-NEWTON-PLAN.md section 5.3's
-		 * K1 (classification), K2 (the cut list), K3 (rule construction) and
-		 * K4 (the cut source), and section 5.2's additive element-local hook
-		 * upstream -- lands with CE-6, and this refusal goes with it. CE-5
-		 * and CE-6 merge together for that reason.
+		 * UNDER A DEVICE THE CUT ELEMENTS ARE meq::DeviceCutRoute's
+		 * (EDGE-NEWTON-PLAN.md section 5.3): K1 to K4 in the Newton operator
+		 * through upstream's additive element-local term, the borders' and
+		 * the delivered current's device routes, and the certificates. What
+		 * cannot take that route is refused here rather than run as a host
+		 * loop, which under a Device is a loop that should be a kernel: a
+		 * build without device kernels (MEQ's *Device.cpp files host stubs),
+		 * and a source with no POD form, for which every element is the
+		 * element loop's. A box takes the same route, K1 certifying both of
+		 * its labels and the throat (DeviceCutRoute::locate()). The consumers
+		 * with no device route yet refuse when they are reached
+		 * (refuseCutOnDevice()).
 		 */
 		if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
-			throw std::logic_error(
-				"meq::GradShafranovSolver::setCutPlasmaEdge: refused under a Device. The "
-				"cut elements are a host loop until the device route lands "
-				"(EDGE-NEWTON-PLAN.md, CE-6), and a host loop under a Device is a loop "
-				"that should be a kernel" );
+		{
+			if ( !deviceKernelsBuilt() )
+				throw std::logic_error(
+					"meq::GradShafranovSolver::setCutPlasmaEdge: refused under a Device in a build without "
+					"device kernels. The cut elements' device route (EDGE-NEWTON-PLAN.md, CE-6) is MEQ's "
+					"*Device.cpp kernels, host stubs here, and a host loop under a Device is a loop that "
+					"should be a kernel" );
+			if ( nonlinearSource != nullptr )
+			{
+				SourceView view{};
+				std::vector< KnotView > knots;
+				std::vector< CoilView > coils;
+				SourceReal permeability = 0;
+				if ( !makePlasmaSourceView( *nonlinearSource, view, knots )
+				     || !makeCoilViews( *nonlinearSource, coils, permeability ) )
+					throw std::logic_error(
+						"meq::GradShafranovSolver::setCutPlasmaEdge: refused under a Device for a source with no "
+						"POD form (meq::makePlasmaSourceView()): its elements, cut or not, would be the element "
+						"loop's on one host core (EDGE-NEWTON-PLAN.md, CE-6)" );
+			}
+			if ( potentialFes )
+				for ( int e = 0; e < potentialFes->GetNE(); ++e )
+					if ( potentialFes->GetFE( e )->GetOrder() > triangleBasisMaxDegree )
+						throw std::logic_error(
+							"meq::GradShafranovSolver::setCutPlasmaEdge: refused under a Device above degree "
+							+ std::to_string( triangleBasisMaxDegree ) + ", meq::DeviceTriangleBasis's measured "
+							"ceiling, which the cut elements' device route evaluates its shapes with "
+							"(EDGE-NEWTON-PLAN.md, CE-6)" );
+			if ( cutPlasmaEdgeChoice.maximumDepth && *cutPlasmaEdgeChoice.maximumDepth > cutStackDepth )
+				throw std::logic_error(
+					"meq::GradShafranovSolver::setCutPlasmaEdge: refused under a Device with a depth cap above "
+					+ std::to_string( cutStackDepth ) + ", the device's refinement stack (meq::cutStackDepth): "
+					"every cut element would be built on the host (EDGE-NEWTON-PLAN.md, CE-6)" );
+		}
 		/*
 		 * THE BORDERS: psi_ax's and psi_bnd's columns and the prescribed
 		 * current's column, row and corner read the cut rule with their edge
@@ -10017,6 +10667,7 @@ namespace
 			{
 				checkCutPlasmaEdge();
 				sourceTerm->buildCutTables( *potentialFes );
+				cutThroat.SetSize( 0 );
 			}
 			potentialMass->AddDomainIntegrator( sourceTerm );
 			potentialMass->AddInteriorFaceIntegrator( interior );
@@ -11058,9 +11709,20 @@ namespace
 		{
 			SourceView view{};
 			mfem::Vector perElement;
-			if ( plasmaLoopsAvailable( view )
-			     && plasmaLoops.integrate( PlasmaQuantity::Current, view, npcConstants, solution,
-			                               blockOffsets[ 1 ], perElement, nullptr ) )
+			// On the cut rule, the cut elements on their rules
+			// (meq::DeviceCutRoute), as assemblePlasmaCurrent() takes them.
+			bool const cut = cutRouteReady();
+			bool taken = false;
+			if ( plasmaLoopsAvailable( view ) && ( !cut || locateCut( solution, blockOffsets[ 1 ] ) ) )
+			{
+				plasmaLoops.exclude( cut ? &cutRoute.cutFlags() : nullptr );
+				taken = plasmaLoops.integrate( PlasmaQuantity::Current, view, npcConstants, solution,
+				                               blockOffsets[ 1 ], perElement, nullptr );
+				plasmaLoops.exclude( nullptr );
+				if ( taken && cut )
+					taken = addCutBorder( CutQuantity::Current, solution, 1.0, nullptr, &perElement );
+			}
+			if ( taken )
 			{
 				++devicePointRoutesCount;
 				countedHostRead( perElement, __LINE__ );
@@ -11116,6 +11778,7 @@ namespace
 
 	double GradShafranovSolver::integratePsiIntegrand( PsiIntegrand const &f ) const
 	{
+		refuseCutOnDevice( "integratePsiIntegrand" );
 		PsiIntegrandView view{};
 		std::vector<KnotView> knots;
 		if ( !integrandView( f, view, knots ) )
@@ -11222,6 +11885,7 @@ namespace
 	void GradShafranovSolver::assemblePsiIntegrandColumn( mfem::Vector const &state, PsiIntegrand const &f,
 	                                                      mfem::Vector &out )
 	{
+		refuseCutOnDevice( "assemblePsiIntegrandColumn" );
 		if ( !prepared || !darcy || !nonlinearSource )
 			throw std::logic_error( "meq::GradShafranovSolver::assemblePsiIntegrandColumn: there is no "
 			                        "solve to differentiate at yet" );
@@ -11278,6 +11942,7 @@ namespace
 	void GradShafranovSolver::assemblePsiIntegrandEdge( mfem::Vector const &state, PsiIntegrand const &f,
 	                                                    mfem::Vector &out, double &againstBoundary ) const
 	{
+		refuseCutOnDevice( "assemblePsiIntegrandEdge" );
 		/*
 		 * THE EDGE'S PART OF int_{Omega_p} f( Psi )/R's DERIVATIVE: the edge
 		 * moves outward at V_n = s( dpsi_h - dpsi_b )/|grad psi_h|, so the
@@ -12412,6 +13077,7 @@ namespace
 	{
 		DeviceIntegrandInputs inputs;
 		inputs.source = nonlinearSource;
+		inputs.hooks = &sourceHooks;
 
 		int const elementTotal = potentialFes ? potentialFes->GetNE() : 0;
 		flags.assign( static_cast<std::size_t>( elementTotal ), 1 );
@@ -12507,7 +13173,7 @@ namespace
 		SourceView view{};
 		std::vector<KnotView> knots;
 		std::vector<CoilView> coils;
-		mfem::real_t permeability = 0;
+		SourceReal permeability = 0;
 		if ( !makePlasmaSourceView( *nonlinearSource, view, knots )
 		     || !makeCoilViews( *nonlinearSource, coils, permeability ) )
 			return;
@@ -13539,11 +14205,20 @@ namespace
 		if ( normalisedSource != nullptr && iterateIsResident( state ) )
 		{
 			SourceView view{};
-			if ( plasmaLoopsAvailable( view )
-			     && plasmaLoops.integrate( PlasmaQuantity::Current, view,
-			                               npcConstants, state,
-			                               blockOffsets[ 1 ], plasmaLoopFirst,
-			                               nullptr ) )
+			bool const cut = cutRouteReady();
+			bool taken = false;
+			if ( plasmaLoopsAvailable( view ) && ( !cut || locateCut( state, blockOffsets[ 1 ] ) ) )
+			{
+				plasmaLoops.exclude( cut ? &cutRoute.cutFlags() : nullptr );
+				taken = plasmaLoops.integrate( PlasmaQuantity::Current, view,
+				                               npcConstants, state,
+				                               blockOffsets[ 1 ], plasmaLoopFirst,
+				                               nullptr );
+				plasmaLoops.exclude( nullptr );
+				if ( taken && cut )
+					taken = addCutBorder( CutQuantity::Current, state, 1.0, nullptr, &plasmaLoopFirst );
+			}
+			if ( taken )
 			{
 				++iterateDeviceTaken;
 				countedHostRead( plasmaLoopFirst, __LINE__ );
@@ -13671,7 +14346,8 @@ namespace
 				 * ON THE RESIDUAL'S RULE where it certifies the element cut: the
 				 * plasma term at the inside points, ungated -- the inside value
 				 * less what survives outside, which is a coil term or nothing.
-				 * TODO(CE-6): K3 and K4; the cut path is host-only until then.
+				 * The resident iterate's route is meq::DeviceCutRoute's
+				 * CutQuantity::Current (assemblePlasmaCurrent()).
 				 */
 				mfem::Vector elfun( dof );
 				for ( int j = 0; j < dof; ++j )
@@ -14187,13 +14863,22 @@ namespace
 		if ( iterateIsResident( state ) && !reactionStabilization )
 		{
 			SourceView view{};
-			if ( plasmaLoopsAvailable( view )
-			     && plasmaLoops.scatter( PlasmaQuantity::CurrentColumn, view,
-			                             npcConstants, state, blockOffsets[ 1 ],
-			                             static_cast<mfem::real_t>( scale ), out ) )
+			bool const cut = cutRouteReady();
+			if ( plasmaLoopsAvailable( view ) && ( !cut || locateCut( state, blockOffsets[ 1 ] ) ) )
 			{
-				++iterateDeviceTaken;
-				return;
+				plasmaLoops.exclude( cut ? &cutRoute.cutFlags() : nullptr );
+				bool taken = plasmaLoops.scatter( PlasmaQuantity::CurrentColumn, view,
+				                                  npcConstants, state, blockOffsets[ 1 ],
+				                                  static_cast<mfem::real_t>( scale ), out );
+				plasmaLoops.exclude( nullptr );
+				if ( taken && cut )
+					taken = addCutBorder( CutQuantity::CurrentColumn, state, scale, &out, nullptr );
+				if ( taken )
+				{
+					++iterateDeviceTaken;
+					return;
+				}
+				zeroOnHost( out );
 			}
 			++iterateDeviceDeclined;
 		}
@@ -14253,7 +14938,8 @@ namespace
 				 * ON THE RESIDUAL'S RULE where it certifies the element cut:
 				 * -w ( F/scale )/R at the inside points, ungated. The scale moves
 				 * no edge, so there is no edge part (EDGE-NEWTON-PLAN.md
-				 * section 1.5). TODO(CE-6): K4.
+				 * section 1.5). The resident iterate's route is
+				 * meq::DeviceCutRoute's CutQuantity::CurrentColumn.
 				 */
 				{
 					mfem::Vector elfun;
@@ -14412,11 +15098,21 @@ namespace
 		if ( iterateIsResident( state ) )
 		{
 			SourceView view{};
-			if ( plasmaLoopsAvailable( view )
-			     && plasmaLoops.integrate( PlasmaQuantity::NormalisationCorner,
-			                               view, npcConstants, state,
-			                               blockOffsets[ 1 ], plasmaLoopFirst,
-			                               &plasmaLoopSecond ) )
+			bool const cut = cutRouteReady();
+			bool taken = false;
+			if ( plasmaLoopsAvailable( view ) && ( !cut || locateCut( state, blockOffsets[ 1 ] ) ) )
+			{
+				plasmaLoops.exclude( cut ? &cutRoute.cutFlags() : nullptr );
+				taken = plasmaLoops.integrate( PlasmaQuantity::NormalisationCorner,
+				                               view, npcConstants, state,
+				                               blockOffsets[ 1 ], plasmaLoopFirst,
+				                               &plasmaLoopSecond );
+				plasmaLoops.exclude( nullptr );
+				if ( taken && cut )
+					taken = addCutBorder( CutQuantity::CornerAxis, state, 1.0, nullptr, &plasmaLoopFirst )
+					        && addCutBorder( CutQuantity::CornerBoundary, state, 1.0, nullptr, &plasmaLoopSecond );
+			}
+			if ( taken )
 			{
 				++iterateDeviceTaken;
 				countedHostRead( plasmaLoopFirst, __LINE__ );
@@ -14487,7 +15183,8 @@ namespace
 				 * normalisation derivatives at the inside points, ungated, and
 				 * against psi_bnd the edge's part, - s int [F_p]/( R |grad psi_h| ),
 				 * the delivered current growing as the edge moves out
-				 * (EDGE-NEWTON-PLAN.md section 1.5). TODO(CE-6): K4.
+				 * (EDGE-NEWTON-PLAN.md section 1.5). The resident iterate's route
+				 * is meq::DeviceCutRoute's CornerAxis and CornerBoundary.
 				 */
 				{
 					mfem::Vector elfun;
@@ -14647,10 +15344,19 @@ namespace
 		if ( iterateIsResident( state ) )
 		{
 			SourceView view{};
-			if ( plasmaLoopsAvailable( view )
-			     && plasmaLoops.scatter( PlasmaQuantity::CurrentRow, view,
-			                             npcConstants, state, potentialStart,
-			                             1.0, out ) )
+			bool const cut = cutRouteReady();
+			bool taken = false;
+			if ( plasmaLoopsAvailable( view ) && ( !cut || locateCut( state, potentialStart ) ) )
+			{
+				plasmaLoops.exclude( cut ? &cutRoute.cutFlags() : nullptr );
+				taken = plasmaLoops.scatter( PlasmaQuantity::CurrentRow, view,
+				                             npcConstants, state, potentialStart,
+				                             1.0, out );
+				plasmaLoops.exclude( nullptr );
+				if ( taken && cut )
+					taken = addCutBorder( CutQuantity::CurrentRow, state, 1.0, &out, nullptr );
+			}
+			if ( taken )
 			{
 				++iterateDeviceTaken;
 				if ( support )
@@ -14701,7 +15407,8 @@ namespace
 				 * grows as psi_h rises at the edge and moves it out
 				 * (EDGE-NEWTON-PLAN.md section 1.5). Without it Newton on a
 				 * prescribed current goes linear, as without the corner.
-				 * TODO(CE-6): K4.
+				 * The resident iterate's route is meq::DeviceCutRoute's
+				 * CutQuantity::CurrentRow.
 				 */
 				{
 					mfem::Vector elfun;
@@ -15643,6 +16350,7 @@ namespace
 
 	void GradShafranovSolver::stiffnessShares( mfem::Vector const &state, double &reaction, double &edge ) const
 	{
+		refuseCutOnDevice( "stiffnessShares" );
 		/*
 		 * THE REACTION AGAINST THE DIFFUSION ON EACH ELEMENT'S OWN SCALE: the
 		 * field block's diffusion is O( 1/R ) an element and the reaction's
@@ -15748,6 +16456,16 @@ namespace
 		CutReading const *cut ) const
 	{
 		bool const cutRule = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		/*
+		 * UNDER A DEVICE THESE COLUMNS' CUT ELEMENTS WOULD BE A HOST LOOP: the
+		 * retained linearisation's source term and the q-driven rows have no
+		 * meq::DeviceCutRoute quantity yet (TODO, CE-6's second half).
+		 */
+		if ( cutRule && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			throw std::logic_error( "meq::GradShafranovSolver::addSourceColumns: refused under a Device on the cut "
+			                        "rule. The retained linearisation's source term and the q-driven rows read the "
+			                        "cut elements in a host loop until their device route lands (EDGE-NEWTON-PLAN.md, "
+			                        "CE-6), and a host loop under a Device is a loop that should be a kernel" );
 		if ( cutRule && cut == nullptr )
 			throw std::logic_error( "meq::GradShafranovSolver::addSourceColumns: the cut rule is in force and this "
 			                        "consumer has no reading of a cut element; it would integrate the fixed rule's "
@@ -16049,6 +16767,11 @@ namespace
 				return device;
 			}
 		}
+		if ( compensatedResidualValue )
+			throw std::logic_error( "meq::GradShafranovSolver: setCompensatedResidual( true ) applies to MFEM's batched "
+				"residual, which this source takes only through MEQ's device integrand (a CUDA "
+				"Device and a POD source); here the residual is MFEM's element loop, which the "
+				"compensation does not reach (MEASUREMENTS.md M-545)" );
 		return std::make_unique<mfem::DarcyNPCOperator>( hyb, blockOffsets, darcyRhs );
 	}
 
@@ -17179,15 +17902,27 @@ namespace
 		if ( iterateIsResident( state ) && !reactionStabilization )
 		{
 			SourceView view{};
+			// On the cut rule the plasma loops leave the cut elements to
+			// meq::DeviceCutRoute, which adds their share with its edge part.
+			bool const cut = cutRouteReady();
 			if ( plasmaLoopsAvailable( view )
 			     && view.kind == static_cast<int>( SourceKind::NormalisedMHD )
-			     && plasmaLoops.scatter( axis ? PlasmaQuantity::AxisColumn
-			                                  : PlasmaQuantity::BoundaryColumn,
-			                             view, npcConstants, state,
-			                             blockOffsets[ 1 ], 1.0, out ) )
+			     && ( !cut || locateCut( state, blockOffsets[ 1 ] ) ) )
 			{
-				++iterateDeviceTaken;
-				return true;
+				plasmaLoops.exclude( cut ? &cutRoute.cutFlags() : nullptr );
+				bool taken = plasmaLoops.scatter( axis ? PlasmaQuantity::AxisColumn
+				                                       : PlasmaQuantity::BoundaryColumn,
+				                                  view, npcConstants, state,
+				                                  blockOffsets[ 1 ], 1.0, out );
+				plasmaLoops.exclude( nullptr );
+				if ( taken && cut )
+					taken = addCutBorder( axis ? CutQuantity::AxisColumn : CutQuantity::BoundaryColumn, state, 1.0,
+					                      &out, nullptr );
+				if ( taken )
+				{
+					++iterateDeviceTaken;
+					return true;
+				}
 			}
 			++iterateDeviceDeclined;
 		}
@@ -17260,8 +17995,9 @@ namespace
 				 * the edge moving outward as psi_bnd falls; a tokamak's psi_ax
 				 * moves no edge, and a box's psi_inner, in the same slot, moves
 				 * the inner one, - s int [F]_inner phi_i/( R |grad psi_h| )
-				 * (EDGE-NEWTON-PLAN.md sections 1.4, 1.5 and 1.9).
-				 * TODO(CE-6): K4; the cut path is host-only until then.
+				 * (EDGE-NEWTON-PLAN.md sections 1.4, 1.5 and 1.9). The resident
+				 * iterate's route is meq::DeviceCutRoute's AxisColumn and
+				 * BoundaryColumn.
 				 */
 				{
 					mfem::Vector elfun;
@@ -17381,6 +18117,8 @@ namespace
 		// section 1.9), counted afresh.
 		doublyCutEvaluationCount = 0;
 		doublyCutSeenValue.clear();
+		multiArcEvaluationCount = 0;
+		multiArcSeenValue.clear();
 		/*
 		 * TWO OF THE SEVEN ARE REACHABLE HERE, AND THE OTHER FIVE CANNOT BE.
 		 *
@@ -17611,6 +18349,11 @@ namespace
 			}
 
 			deviceIntegrandInUse = false;
+			if ( compensatedResidualValue )
+				throw std::logic_error( "meq::GradShafranovSolver: setCompensatedResidual( true ) applies to MFEM's batched "
+					"residual, which this source takes only through MEQ's device integrand (a CUDA "
+					"Device and a POD source); here the residual is MFEM's element loop, which the "
+					"compensation does not reach (MEASUREMENTS.md M-545)" );
 			return std::make_unique<mfem::DarcyNPCOperator>(
 				hyb, blockOffsets, darcyRhs );
 		};
@@ -18949,6 +19692,15 @@ namespace
 						+ " element(s) are cut by both of the box's labels (" + named
 						+ ( doubly.size() > 8 ? ", ..." : "" ) + "), which the cut rule does not integrate; "
 						"refine them (EDGE-NEWTON-PLAN.md section 1.9)", doubly );
+				}
+				std::vector< int > const multiArc = multiArcElements( state );
+				if ( !multiArc.empty() )
+				{
+					++multiArcEvaluationCount;
+					std::vector< int > merged;
+					std::set_union( multiArcSeenValue.begin(), multiArcSeenValue.end(), multiArc.begin(),
+					                multiArc.end(), std::back_inserter( merged ) );
+					multiArcSeenValue = std::move( merged );
 				}
 			}
 			{
@@ -21568,10 +22320,12 @@ namespace
 		 * Newton ORDER can be read off a history whose first step used a
 		 * different Jacobian from the rest.
 		 *
-		 * **A WHOLE-ITERATE RESTART UNDER THE ROUND-OFF GATE IS
-		 * RE-ESTABLISHED** before its first step: see startedUnderGate below.
-		 * Any other start, a setInitialState() from another problem's answer
-		 * included, keeps the decoupled first step.
+		 * **A GIVEN START THAT IS AN ANSWER'S NEIGHBOUR IS RE-ESTABLISHED**
+		 * before its first step: one under the round-off gate, or one whose
+		 * axis row already meets the request and whose coupled step the line
+		 * search takes whole (see firstStep below). A cold start, a
+		 * setInitialState() from another problem's answer, and a neighbour
+		 * whose coupled step would be damped keep the decoupled first step.
 		 */
 
 		double const target = std::max( newtonAbsoluteTolerance,
@@ -21898,6 +22652,16 @@ namespace
 		};
 
 		bool converged = false;
+		// A neighbour's coupled first step, and the decoupled one it stands
+		// in for, to go back to when the line search will not take it whole.
+		bool neighbourCoupled = false;
+		bool neighbourDeclined = false;
+		double decoupledPeak = 0.0;
+		double decoupledConstraint = 0.0;
+		int decoupledElement = -1;
+		int decoupledDof = -1;
+		bool decoupledLocated = false;
+		int decoupledSeed = -1;
 		for ( int iteration = 0; iteration <= newtonMaxIterations*phaseCount;
 		      ++iteration, ++phaseIteration )
 		{
@@ -22038,22 +22802,50 @@ namespace
 				}
 			}
 			/*
-			 * A START UNDER THE GATE IS AN ANSWER'S NEIGHBOUR, so the branch
-			 * question the comment beside `target` keeps the decoupled first
-			 * step for does not arise, and there that step is wrong in a way
-			 * that matters: the residual is the input's small change, and a
-			 * step that moves the field with psi_ax held put the axis row 5.6e-6
-			 * out on fixed-d-tcv with p' scaled by 1 + 1e-4, against a residual
-			 * of 3.7e-8, so the line search cut it to 1/256 and the round-off
-			 * stop took the crawl (MEASUREMENTS.md M-480). The flag and argDof
-			 * are put back on the iterate before the step is built. A start
-			 * from another problem's answer -- the X-point fixtures' pinned
-			 * pre-solve -- is not under the gate and keeps the decoupled step.
+			 * A GIVEN START THAT IS AN ANSWER'S NEIGHBOUR takes its first step
+			 * COUPLED, re-established on the iterate, wherever the line search
+			 * takes that step whole. Decoupled -- psi_ax held while the field
+			 * moves -- a warm resolve's first step put the axis row 5.6e-6 out
+			 * on fixed-d-tcv with p' scaled by 1 + 1e-4, against a residual of
+			 * 3.7e-8, and the line search cut it to 1/256 (MEASUREMENTS.md
+			 * M-480).
+			 *
+			 * A NEIGHBOUR is a start under the round-off gate, always coupled,
+			 * or a given start whose axis row already meets the request,
+			 * |s - peak| gamma <= target: it was solved with this constraint,
+			 * so the decoupled step's one job, psi_ax <- max psi_h, is done.
+			 * Measured, s - peak reads 1.4e-17 on those warm resolves, and
+			 * 8.8e-2 at the X-point fixtures' start from their pinned
+			 * pre-solve, another problem's answer.
+			 *
+			 * AND ONLY IF THE LINE SEARCH TAKES IT WHOLE. A start can meet its
+			 * axis row and still be far: InnerSolveStall's warm solve, g g'
+			 * sharpened at the innermost knot, does not converge in 60 steps
+			 * coupled from its neighbour's equilibrium and does in 9 decoupled.
+			 * So a coupled first step that Armijo would damp is put back and
+			 * the decoupled step is taken from the same iterate: one extra
+			 * trace solve where it falls back, and the first step is then the
+			 * conservative one that the comment beside `target` keeps (M-542).
 			 */
-			if ( iteration == 0 && startedUnderGate && hasNormalisation )
+		firstStep:
+			neighbourCoupled = false;
+			if ( iteration == 0 && hasNormalisation && startedUnderGate )
 			{
 				peak = peakAt( unknown, s, &argElement, &argDof );
 				constraint = s - peak;
+			}
+			else if ( iteration == 0 && hasNormalisation && stateGivenThisSolve && !neighbourDeclined
+			          && gamma*std::abs( constraint ) <= target )
+			{
+				decoupledPeak = peak;
+				decoupledConstraint = constraint;
+				decoupledElement = argElement;
+				decoupledDof = argDof;
+				decoupledLocated = constraintLocated;
+				decoupledSeed = plasmaSeedElement;
+				peak = peakAt( unknown, s, &argElement, &argDof );
+				constraint = s - peak;
+				neighbourCoupled = true;
 			}
 			if ( !std::isfinite( norm ) )
 				break;
@@ -24450,6 +25242,13 @@ namespace
 				if ( startedUnderGate && iteration == 0 && trial == 0
 				     && std::isfinite( trialMerit ) )
 					accepted = true;
+				// A neighbour's coupled first step that is not taken whole is
+				// not damped: it is replaced by the decoupled one (firstStep).
+				if ( neighbourCoupled && iteration == 0 && trial == 0 && !accepted )
+				{
+					neighbourDeclined = true;
+					break;
+				}
 				if ( accepted )
 				{
 					borderStepHistory.back().damping = damping;
@@ -24471,6 +25270,58 @@ namespace
 					damping *= 0.5;
 			}
 
+			if ( neighbourDeclined && neighbourCoupled )
+			{
+				// Back to the iterate as the trial found it, every border
+				// unknown with it, and to the decoupled axis row.
+				for ( int mode = 0; mode < nModes; ++mode )
+					exteriorCoefficientValues[ static_cast<std::size_t>( mode ) ] =
+						savedCoefficients[ static_cast<std::size_t>( mode ) ];
+				if ( nModes > 0 )
+					moveExteriorLoad();
+				unknown = savedState;
+				s = savedS;
+				if ( boundaryFluxIsUnknown )
+					sB = savedB;
+				if ( currentIsUnknown )
+				{
+					sL = savedL;
+					if ( normalisedSource )
+						normalisedSource->setCurrentScale( sL );
+				}
+				if ( nFree > 0 )
+				{
+					for ( int k = 0; k < nFree; ++k )
+						freeCircuitCurrentValues[ static_cast<std::size_t>( k ) ] =
+							savedCurrents[ static_cast<std::size_t>( k ) ];
+					applyFreeCircuitCurrents();
+				}
+				applyGauge( 0.0 );
+				if ( xPointIsUnknown )
+				{
+					xR = savedXr;
+					xZ = savedXz;
+				}
+				peak = hasNormalisation ? peakAt( unknown, s, &argElement, &argDof ) : 0.0;
+				refreshLimiterContact( unknown );
+				refreshXPoint( unknown );
+				refreshXPointSplit();
+				constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
+				if ( currentIsUnknown )
+					constraintL = assemblePlasmaCurrent( unknown ) - targetMuZeroCurrent;
+				fieldResidual( unknown, s, residual );
+				transmissionAll( unknown, transmission );
+				targetsAll( unknown, targetValues );
+				if ( gaugeBordered )
+					gaugeAll( unknown, gaugeConstraint );
+				peak = decoupledPeak;
+				constraint = decoupledConstraint;
+				argElement = decoupledElement;
+				argDof = decoupledDof;
+				constraintLocated = decoupledLocated;
+				plasmaSeedElement = decoupledSeed;
+				goto firstStep;
+			}
 			if ( !accepted )
 			{
 				if ( bestDamping == 0.0 )
@@ -24764,6 +25615,32 @@ namespace
 
 		longestCrawlValue = longestCrawl;
 		newtonStoppedAtRoundOffValue = converged && stoppedAtRoundOff;
+		/*
+		 * AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC WHERE THE LOOP
+		 * STOPPED WITHOUT CONVERGING is refused, at the labels just restored
+		 * (EDGE-NEWTON-PLAN.md section 1.9): there the damped loop crawls, the
+		 * element's own equations near a fold, and refined, the solve converges
+		 * quadratically. One met on the way is not, and neither is one at a
+		 * root the loop converged to: the diverted machine's beside its saddle
+		 * converges in six steps (MEASUREMENTS.md M-550).
+		 */
+		if ( !converged && cutPlasmaEdgeChoice.enabled && cutPlasmaEdgeChoice.multiArcStops
+		     && sourceIntegrator != nullptr )
+		{
+			std::vector< int > const multiArc = multiArcElements( unknown );
+			if ( !multiArc.empty() )
+			{
+				std::string named;
+				for ( std::size_t i = 0; i < multiArc.size() && i < 8; ++i )
+					named += ( i ? ", " : "" ) + std::to_string( multiArc[ i ] );
+				throw MultiArcElementsError(
+					"meq::GradShafranovSolver::solve: " + std::to_string( multiArc.size() )
+					+ " element(s) are cut by one label into more than one arc (" + named
+					+ ( multiArc.size() > 8 ? ", ..." : "" ) + ") where the Newton stopped without "
+					"converging, which is where it crawls; refine them (EDGE-NEWTON-PLAN.md section 1.9)",
+					multiArc );
+			}
+		}
 		if ( stalled )
 			throw std::runtime_error( "meq::GradShafranovSolver::solve: the bordered Newton has stopped moving: "
 			                          + std::to_string( crawlSteps ) + " steps in a row took less than 1/64 of the "

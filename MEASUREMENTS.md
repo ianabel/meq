@@ -23081,6 +23081,247 @@ Not covered:
   frozen-label step omits the labels' columns;
 - undamped steps on the bordered box.
 
+### M-510
+
+**THE CUT RULE'S DEVICE KERNELS ARE THE HOST'S: K1'S LIST AND K3'S RULES TO
+THE BIT, K4 WITHIN 18 ε OF EACH ELEMENT'S LARGEST ENTRY.** `CutRouteTests`
+at `ce6`, `builds/ce6-single` (CUDA, single) and `builds/ce6-double` (host,
+double), `meq-integration` as installed in both. The bump of
+`CutSourceJacobian` (a tilted closed curve of radius about 0.3) on an 8 × 8
+box of 128 triangles, the derived construction (`m = 2k + 4`, volume degree
+`2k + 4`), the derived point bound.
+
+K1 and K2 against `CutRule::classify()` on every element, K3 against
+`CutRule::build()` on every cut one, points, weights and normals compared
+with `==`:
+
+| `k` | cut elements | K3 overflow | rules not `build()`'s to the bit, `debug` | `cuda` |
+|---|---|---|---|---|
+| 1 | 33 of 128 | 0 | 0 | 0 |
+| 2 | 31 of 128 | 0 | 0 | 0 |
+| 3 | 31 of 128 | 0 | 0 | 0 |
+
+The same construction called as host functions (`cutRuleLeaves()`,
+`cutLeafPoint()`) gives `build()`'s certificate, its nine counts and its
+points to the bit on every configuration `CutRuleTests` builds and on cut
+polynomials of degree 1 to 4, in double and in single (both builds).
+
+K4 against `SourceIntegrator`'s host loops on the same cut elements --
+`AssembleElementVector()`, `AssembleElementGrad()` and `integrateCutBorder()`
+with each border's integrand and edge -- at `j = 0` (constant `p'` and
+`g g'`, so every edge part is live), the worst difference over the cut
+elements in units of single's `ε` times the element's largest entry, `cuda`
+and `debug` alike to every printed digit:
+
+| `k` | residual | Jacobian | `ψ_ax` column | `ψ_bnd` column | current column | current row | corner `ψ_ax` | corner `ψ_bnd` | current |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0.91 | 1.54 | 0.91 | 2.47 | 0.91 | 1.80 | 0.91 | 2.47 | 0.91 |
+| 2 | 1.87 | 9.96 | 1.05 | 10.93 | 1.05 | 9.97 | 1.05 | 10.93 | 1.05 |
+| 3 | 3.58 | 16.91 | 2.65 | 17.81 | 2.65 | 16.67 | 2.65 | 17.81 | 2.65 |
+
+The quantities with an edge part read 2 to 7 times those without: the edge
+divides by `|∇ψ_h|`, which the device forms from `meq::DeviceTriangleBasis`'s
+monomials where the host differentiates `CalcDShape()`. The case asserts
+64 ε.
+
+### M-511
+
+**A LIMITED PLASMA'S CUT ELEMENT AT ITS LIMITER IS A TANGENCY, AND K3 FOLLOWS
+IT TO THE DEPTH CAP: 83 p² VOLUME POINTS IN ONE ELEMENT ON THE SHIPPED
+MACHINE.** `CutRouteParity`'s cases at `ce6`, `builds/ce6-single` (CUDA,
+single, depth cap 9), `cuda` arm, the machine of
+`examples/diverted-tokamak.toml` on its shipped mesh at `k = 2` (`p = 40`,
+`p² = 1600`), with the point bound lifted (`CutPlasmaEdge::devicePointBound`
+10⁷) and K3's largest element recorded (`cutDeviceLargestPoints()`):
+
+| case | cut elements at the answer | most volume points in one element | K3 overflow at 8 p² | at 36 d p² |
+|---|---|---|---|---|
+| limited at its limiter point | 211 | 132 800 (83 p²) | 107 | 0 |
+| diverted, the X-point element host-built | 213 | 43 200 (27 p²) | 43 | 0 |
+
+The overflow counts sum over the solve's evaluations. A bound of four cut
+leaves, `8 p²`, an element refined once with every child cut, is too small
+for a limited plasma, whose edge touches the limiter tangentially; the
+derived bound is a tangency followed to the cap, about eighteen leaves a
+level of at most `2 p²` each (EDGE-NEWTON-PLAN.md section 4.3, R3), `36 d p²`:
+`324 p²` in single, `864 p²` in double, 3.9 times the measured worst in
+single.
+
+### M-512
+
+**THE j = 0 BOX AT FIXED LABELS IS A KNIFE EDGE ON THE HOST.**
+`CutRouteParity`'s `j = 0` case (LimiterCurve's box, zero boundary data,
+`p' = 0.45`, `g g' = 0.30`, `μ₀ = 1`, confined, `ψ_ax = 0.30` and `ψ_b`
+fixed, `k = 2`), `builds/ce6-double`, no Device, Newton capped at 40:
+
+| `n` | `ψ_b` | outcome | Newton | cut elements | last residuals |
+|---|---|---|---|---|---|
+| 12 | 0.02 | converged | 8 | 84 | 4.4e-08, 2.3e-13, 1.3e-16 |
+| 12 | 0.05 | converged | 11 | 74 | 1.1e-07, 2.6e-11, 1.3e-16 |
+| 12 | 0.10 | stalls | 40 | 41 | 2.74e-02 for 8 steps |
+| 12 | 0.15 | stalls | 40 | 48 | 5.2e-02 for 8 steps |
+| 16 | 0.02 | converged | 11 | 112 | 2.8e-08, 2.3e-11, 1.3e-16 |
+| 16 | 0.05 | stalls | 40 | 98 | 9.5e-06 for 8 steps |
+| 16 | 0.10 | stalls | 40 | 69 | 1.7e-02 for 8 steps |
+| 16 | 0.15 | stalls | 40 | 61 | 3.9e-02 for 8 steps |
+
+With the labels bordered the same box stalls too (a plateau at 3.8e-03 at
+`j = 1` and 2.1e-02 at `j = 0`, `n = 24`). The parity case takes `n = 16`,
+`ψ_b = 0.02`.
+
+### M-513
+
+**UNDER A DEVICE THE CUT RULE'S SOLVES REACH THE HOST'S ANSWER TO SINGLE'S
+FLOOR, NOT TO EVERY PRINTED DIGIT; THE HOOK REPRODUCES THE ELEMENT LOOP'S
+RESIDUAL TO 17 ε.** `CutRouteParity` at `ce6`, `builds/ce6-single` (CUDA,
+single), each arm against a child process with no Device on the same
+binary. The limited and diverted cases are the machine of
+`examples/diverted-tokamak.toml` on its shipped mesh at `k = 2`; the `j = 0`
+case is M-512's box at `n = 16`, `ψ_b = 0.02`.
+
+Under `debug`, no fault anywhere: the limited machine converges in 23 steps
+to 8.486288e-02, 3.229754e-02, in 4114 to 4234 s, K3 following the
+limiter's tangency on one host core at every evaluation; the diverted
+fixture fails as on the card, after 88 steps; the `j = 0` box converges in 9
+steps to the host's field to every printed digit.
+
+| case | host | `cuda` | route evaluations, K3 overflow, host-classified |
+|---|---|---|---|
+| limited | 23 steps, `ψ_ax` 8.486283e-02, `ψ_bnd` 3.229749e-02 | 23 steps, 8.486285e-02, 3.229757e-02 | 143, 0, 0 |
+| diverted | 15 steps, 8.486740e-02, 3.231017e-02 | **fails**: the bordered step at the relocation cap after 41 | 272, 0, 409 |
+| `j = 0` | 11 steps, `max ψ_h` 1.709485e-01 | 10 steps, 1.709485e-01 | 29, 0, 0 |
+
+The limited machine's spread is single's floor, not the route: on the card
+with the host's own element terms through the hook it reads 8.486283e-02,
+3.229752e-02, and with K4 on the solver's own (unbatched) routes 8.486281e-02,
+3.229751e-02. Every arm's last residual is 1.0e-07 to 1.2e-07. The diverted
+machine's failure is single's residual round-off on a branch-sensitive
+solve (→ **[M-514](MEASUREMENTS.md#m-514)**).
+
+Upstream's hook against the serial element loop, on the `j = 0` answer with
+112 of 512 elements cut, each unknown scaled by `1 + 0.05 sin( 0.37 i )`: the
+Newton operator's residual through the batched route and the hook differs
+from the stock operator's element loop by 17.31 ε of its largest entry on
+the card and 6.49 ε under `debug`, with the cut terms from K4 and from the
+host's own element assembly alike. Solved from the guess, D factored with
+the hook's blocks: K4's blocks and the host's on the batched route, and the
+element loop with the hook's host path, reach the same field to every
+printed digit, in 10, 10 and 9 steps on the card and 9, 8 and 11 under
+`debug` -- the last step landing on single's floor.
+
+### M-514
+
+**THE DIVERTED LIBRARY FIXTURE'S DEVICE FAILURE IS SINGLE'S RESIDUAL ROUND-OFF
+ON A BRANCH-SENSITIVE SOLVE, NOT A DEVICE DEFECT, AND THE SOURCE IN DOUBLE
+DOES NOT REMOVE IT.** `CutRouteParity`'s
+diverted case at `ce6` (setXPointBoundary() 0.05 m off freegs4e's X-point,
+the 0.1 m relocation cap), `builds/ce6-double` and `builds/ce6-single`.
+
+On the cut rule, no Device, under M-186's perturbations:
+
+| build | OMP, MKL threads | outcome | Newton | `ψ_ax` | axis R |
+|---|---|---|---|---|---|
+| double | 1,1 / 1,4 / 4,1 / 4,4 | converged | 17 | 8.266114e-02 | 1.350443 |
+| single | 1,1 / 4,1 | converged | 15 | 8.486740e-02 | 1.419804 |
+| single | 1,4 / 4,4 | converged | 16 | 8.486735e-02 | 1.419802 |
+
+Single's host lands on another equilibrium than double's, the limited
+machine's answer (M-513). On the FIXED rule the same fixture fails on the
+host in double at one thread (79 steps, the relocation cap), so the fixed
+rule is no control for it.
+
+Stage checksums (`MEQ_STAGE_CHECKSUM`), single, the host against `debug` on
+the solver's own routes, the cut rule off: every stage's input
+(`border.residualIn`, `border.state`) is the host's to the bit and every
+flag honest (`H+D-` against `H-D+`); the first residual differs by 1.9e-8
+of its norm, the device integrand evaluating F in `real_t` where
+`SourceIntegrator` evaluates it in double, and the difference grows step by
+step (states 6e-7, 4e-6, 3e-6, 1.3e-4 apart) until a line search parts
+them. Under `debug` and `cuda`, with the batched routes or without, the
+bordered step then ends at the relocation cap.
+
+The POD source is now held and evaluated in double on the device
+(`meq::SourceReal`), F and `dF/dψ` rounded to `real_t` once per point as
+`SourceIntegrator` rounds them (the user's decision). Measured after it, the
+same comparison: the first residual differs from the host's by 2.3e-8 of
+its norm (1.9e-8 before), from the same input bits, so the source's
+precision was not the dominant difference; what stays is each route's own
+`real_t` geometry and sums, `R` and the weight from the coordinate field's
+geometric factors against the host transformation's. The diverted case
+still ends at the relocation cap on the card (39 steps), the limited
+machine's `ψ_bnd` moves to 3.229753e-02 against the host's 3.229749e-02
+(3.229757e-02 before), and the hook's residual reads 23.08 ε of the element
+loop's. **FP64's cost on this card, evidence and not a timing**: the
+limited machine's 23-step solve 50 to 52 s before, 57 s after, on the `cuda`
+arm, on a machine shared with other builds.
+
+### M-515
+
+**THE BOX ON THE EXACT CUT RULE RUNS ON THE DEVICE: K1 CERTIFIES BOTH OF ITS
+LABELS AND THE THROAT AS THE HOST DOES, TO THE BIT, AND THE DRIVER'S MIRROR
+REPRODUCES THE HOST ON `debug` AND THE CARD.** `ce6` after merging `main` at
+`b926cea`, `builds/ce6-single` (CUDA, `MFEM_PRECISION = single`, MFEM at
+`meq-integration` 90bece5eac), RTX 2070 SUPER as correctness evidence only.
+
+`CutRouteTests`' `theKernelsCertifyBothOfABoxsLabels`, the bump boxed between
+`ψ_bnd = 0` and `ψ_inner = 0.6`, `n = 8`, against
+`SourceIntegrator::classifyElement()` and `cutElement()` on every element, on
+the card (`debug` passes the same assertions):
+
+| `k` | throat | cut | on the inner label | doubly cut | K3 overflow | rules not the host's to the bit |
+|---|---|---|---|---|---|---|
+| 1 | beyond the mesh | 39 | 14 | 8 | 0 | 0 |
+| 1 | the plane `\|z\| = 0.25` | 30 | 14 | 8 | 0 | 0 |
+| 2 | beyond the mesh | 36 | 12 | 7 | 0 | 0 |
+| 2 | the plane | 31 | 12 | 7 | 0 | 0 |
+| 3 | beyond the mesh | 36 | 12 | 7 | 0 | 0 |
+| 3 | the plane | 31 | 12 | 7 | 0 | 0 |
+
+The doubly cut elements `DeviceCutRoute::doublyCut()` lists are the host's
+flags, element for element. K4 on the same box with the label weights off
+their defaults (outer 0.75, inner 0.5), against `integrateCutBorder()` with
+the host loops' inner edges, worst per element in ε of its largest entry at
+`k = 1, 2, 3`: the residual 0.98, 1.95, 3.93; the Jacobian with `J^Γ` 3.88,
+23.66, 25.82; `ψ_ax`'s column and corner (the inner edge) 6.77, 18.19, 27.49;
+`ψ_bnd`'s 2.84, 12.00, 19.99; the current's row 4.25, 17.98, 22.22; against
+64 ε. Not measured: a control with the inner edge removed from K4.
+
+The driver, the test file's mirror at `k = 2`, PlasmaSize 0.1, its source
+replaced by the mhd source on the limited tokamak's tables at a tenth of
+their amplitude (`DeviceParity`'s `mirror-rotating` case and
+`RotatingMirror`'s `theMhdBoxOnTheCutRuleOnTheCardIsTheHosts`), the throat
+fitted and read by element tag:
+
+| arm | Newton | `ψ_inner` | `ψ_bnd` | cut route evaluations | host builds |
+|---|---|---|---|---|---|
+| `cpu` | 3 | 4.604601e-03 | 6.358563e-02 | -- | -- |
+| `debug` | 3 | 4.604601e-03 | 6.358563e-02 | 20 | 0 |
+| `cuda` | 3 | 4.604602e-03 | 6.358563e-02 | 20 | 0 |
+| `cuda`, routes forced | 3 | 4.604602e-03 | 6.358563e-02 | 20 | 0 |
+
+The card's `ψ_inner` is one in the seventh printed digit off the host's,
+single's printed-digit floor; `ψ_h` is 3.4e-08 apart over 6978 dofs (1.3e-05
+of its largest, 2.7e-03, a remainder beside the filaments' flux) and `q_h`
+5.0e-07 of 0.24. The largest cut element carries 16000 volume points, inside
+the derived bound, and none overflows. At the tables' own amplitude the
+first step's trial cuts element 164 by both labels: the host and the card
+name it alike and exit 2.
+
+The following `τ`'s device seam (M-540), merged beside the cut rule's split,
+evaluates its face `τ` in double as the host's `value()` does (`meq::SourceReal`,
+rounded once): `FollowingTauSeam` under `cuda` reaches `ψ_ax` 2.151910870e-01
+in 4 steps, 3.3e-08 relative from the host loop's 2.151910800e-01 (M-540's
+seam read 7.9e-08 with `τ` in `real_t`); its `debug` arm passes.
+
+The multi-arc check (M-550), asked at every residual, is K1's too: each
+cutting label's boundary crossings counted on the device as
+`CutRule::boundaryCrossings()` counts them (`cutBoundaryCrossings()`,
+`DeviceCutRoute::multiArc()`). On a saddle whose zero set is two crossing
+lines, `CutRouteTests`' `theKernelsCountTheCrossingsAsTheHostDoes` lists the
+same 2 elements as `SourceIntegrator::labelCrossings()` above 2 at `k = 2, 3`,
+one-sided and boxed, on the card and on `debug`; after `main`'s refactor of
+R1's snap the box's rules are still the host's to the bit.
+
 ### M-520
 
 **THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND
@@ -23247,9 +23488,10 @@ The merits, single: the element loop 7.904e-02, 2.741e-02, 1.794e-03,
 4.187e-05 under `debug` and the seam 7.904e-02, 2.741e-02, 1.794e-03,
 4.185e-05; under `cuda` the third digits agree to the last. **The bound is the
 5e-7 every final quantity is held to, and the binding branch moves `ψ_h` 1.6e4
-times it.** The seam differences `dF/dψ` for `dτ/dψ` at `cbrt( FLT_EPSILON )`
-relative in single and the host's 1e-6 in double: at 1e-6 in single the
-difference is round-off and the seam's first step left the loop's by 1.2%.
+times it.** The seam differences `dF/dψ` for `dτ/dψ` in double, as the host
+does (`meq::SourceReal`, M-514), at 1e-6 relative; a difference in `real_t`
+at 1e-6 is round-off in single, and with it the seam's first step left the
+loop's by 1.2%.
 With `dτ/dψ` deleted the merits at steps 1–3 sit 2% apart and the case fails,
 where the step count, four either way, could not tell.
 
@@ -23368,3 +23610,404 @@ This is M-312's single crawl; the hand-off is not tuned for it.
 **Reproduce.** `runs/fallback/adapt/` (`alt.toml`: the example with the
 `[adaptivity]` block `DriverAcceptance` adds; `single/`, `replies-single/`,
 `fix-single/`, `branch-double2/`, `band-double/`, `band-single/`).
+
+### M-541
+
+**THE POLAR CUT RULE'S ROUND-OFF GUARD, NOT ITS EVALUATION, COSTS SINGLE
+THE PATCH'S AREA: THE GUARD CHARGES THE ANCHOR'S VALUE AND GRADIENT NOISE,
+WHICH IS AFFINE AND WHICH P NEVER SEES, TIMES SHAPES EXTRAPOLATED TO THE
+RAY'S FAR SAMPLES.** `CutBorderJacobian`'s
+`thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder`, the
+anchored column (the patch's area error, m^2), scratch switches in
+`certifyPolar()` and `anchorPatch()` (not committed),
+`builds/parity-{single,double}`.
+
+| k = 3 | n = 8 | 16 | 32 | 64 |
+|---|---|---|---|---|
+| double (M-471) | 4.0798e-04 | 2.3754e-05 | 1.1443e-06 | 4.1100e-08 |
+| single (M-471) | 4.0616e-04 | 2.8241e-05 | 4.0666e-05 | 2.4242e-05 |
+| single, T summed compensated from psi_bnd (TwoProduct, TwoSum) | 4.0881e-04 | 2.3561e-05 | 3.6758e-05 | 2.3566e-05 |
+| and the guard's noise without the anchor's value and gradient terms | 4.0881e-04 | 2.3561e-05 | 1.3075e-06 | 1.0790e-06 |
+| and the guard off | 4.0881e-04 | 2.3561e-05 | 1.3075e-06 | 1.0790e-06 |
+
+1. *psi_bnd's cancellation is not the amplifier.* Forming each
+   coefficient's distance from psi_bnd exactly and summing T with error-free
+   products and a compensated sum left single at 3.7e-5 and 2.4e-5 on the
+   two finest meshes (M-471's run was at an older head, so the coarse
+   levels' small differences are not attributed). Double is unchanged to
+   every digit. M-471 had already ruled out the stored field and the stored
+   Lambda, each rounded to float in double. The compensated evaluation is
+   not committed: it is not the amplifier. The rows below are on top of it.
+2. *The guard is.* 24 of 860 halves are zeroed in single, the zeroed
+   halves' T 8e-5 to 1e-4 against a bound of 3.7e-3 to 4.5e-3. Split, the
+   bound is all `carried`, sum |phi_i| noise_i: the samples at t in [-1, 0]
+   lie through x_X on the far side, up to ( -2.7, 3.8 ) in the element's
+   reference coordinates, where |phi_i| reaches 393, and anchorPatch()'s
+   per-coefficient noise reaches 3.6e-4, most of it the value's and the
+   gradient's at x_X along the node's offset. That part is an affine
+   function of the node, so it moves T by an affine function, which the
+   ray's u^0 and u^1 coefficients carry and P drops. Without it, k = 3
+   reads what the guard off reads.
+3. *But the affine-state check needs a guard.* With that noise dropped, or
+   with an honest storage-only noise, or with the guard tested on the
+   samples less their fitted affine part, `theAnchoredCutReadsARoundOff
+   RemainderAsNoLevelSet` fails in single (3 to 23 elements by case): an
+   affine state's computed T is then above the bound, the extrapolated
+   shapes' own rounding uncounted.
+4. *And the guard off still floors.* 1.31e-6 and 1.08e-6 at n = 32 and 64,
+   order 0.28, against double's 4.80: the remaining floor is the samples'
+   noise through the same far-side shapes.
+
+So the fix is the guard's and the samples' together: samples placed in the
+fan triangle (t in [0, 1]) rather than through x_X, the guard asked of P's
+part of the samples, and a bound that counts the shapes' rounding where
+they are evaluated. Open (`TODO`).
+
+### M-542
+
+**A WARM RESOLVE'S FIRST STEP NO LONGER CRAWLS IN DOUBLE: A GIVEN START
+WHOSE AXIS ROW ALREADY MEETS THE REQUEST IS RE-ESTABLISHED ON THE ITERATE,
+AND THE X-POINT FIXTURES' START FROM ANOTHER PROBLEM'S ANSWER IS NOT.**
+M-480 left it open: iteration 0's axis row is empty on the located path, so
+a warm resolve's first step moved the field with `psi_ax` held and the line
+search cut it to 1/256. `fixed-d-tcv` (`k = 2`, located axis), solved cold,
+`p'` scaled by `1 + h` and restarted from the cold `.nc`, double, `MKL = 1`,
+`OMP = 4`; a scratch build of the branch head with a print at iteration 0.
+
+**What tells the two starts apart**, read at iteration 0 (`s - peak` is the
+axis row on the iterate, before the cold reference's evaluation empties it):
+
+| start | `‖r_0‖` | cold reference | ratio | `s - peak` |
+|---|---|---|---|---|
+| warm, h = 1e-6 | 3.709e-10 | 1.903e-03 | 1.9e-07 | -1.4e-17 |
+| warm, h = 1e-4 | 3.709e-08 | 1.903e-03 | 1.9e-05 | -1.4e-17 |
+| `LinearisedSolve` X-point tangent, from the pinned pre-solve (five runs) | 1.27 | 3.31 | 0.38 | -8.8e-02 |
+
+So the rule is the request's own: a given start whose axis row, weighted as
+the merit weighs it, is within the Newton target was solved with this
+constraint, and the decoupled step's one job (`psi_ax <- max psi_h`) is
+done. No new tolerance.
+
+**Warm resolves**, Newton history (`d` the move of `psi_ax` = 1.7557e-02):
+
+| h | before: steps, history | after: steps, history | `d/h`, both |
+|---|---|---|---|
+| 0 | 0 | 0 | |
+| 1e-6 | 2: 3.709e-10, 3.702e-10, 6.5e-15 | 1: 3.709e-10, 6.5e-15 | 3.5472e-3 |
+| 1e-5 | 2 (first at 1/256) | 1: 3.709e-09, 6.6e-14 | 3.5472e-3 |
+| 1e-4 | 3: 3.709e-08, 3.702e-08, 7.8e-13, 9.9e-18 | 2: 3.709e-08, 7.9e-13, 1.0e-17 | 3.5472e-3 |
+| 2e-4 | 3 | 2: 7.418e-08, 2.1e-12, 1.0e-17 | 3.5472e-3 |
+| 1e-2 | | 2: 3.709e-06, 4.1e-09, 5.1e-15 | 3.5437e-3 |
+
+Same answers to every printed digit, and quadratic from the first step.
+`LinearisedSolve` passes whole with the rule (its X-point tangent keeps the
+decoupled first step). The natural-monotonicity branch head (`8da1abf`,
+M-530) was measured first on the same runs and does not close the crawl:
+2 steps at h = 1e-6 and 1e-5, 3 at 1e-4 and 2e-4, the first at 1/256 each.
+
+**But a start that meets its axis row can still be far.** Both suites at
+the branch head with the rule as first built found `InnerSolveStall`'s
+`aWarmSolveReachesWhatContinuationReaches` (g g' sharpened at the innermost
+knot by 1.003, 1.939 on the axis) red in double: the warm bordered Newton,
+coupled from its neighbour's equilibrium, did not converge in 60 steps; with
+the rule off it converges in 9. So the coupled first step is taken only
+where the line search takes it whole, and otherwise the iterate is put back
+and the decoupled step taken from it. With that, `InnerSolveStall` converges
+in 9, `LinearisedSolve` is green, and the warm resolves above read the same
+steps, histories and digits.
+
+**Asserted** in `OutputConversion`'s
+`aWarmResolveMovesTheAnswerLinearlyInATableStep` (`fixed-h-circular`,
+h = 1e-5 and 2e-5): the first step either is the last or halves the
+residual. At h = 2e-5 double reads 9.91e-08, 7.36e-12, 2.90e-17 and single
+1.006e-07, 1.70e-08 (one step, the round-off stop's); the moves' ratio is
+1.999998 in double and 1.930 in single. With the rule off the first step
+there reads 4.95e-08 to 4.9e-08 at h = 1e-5 and the case is red.
+
+### M-543
+
+**THE FINITE-DIFFERENCE JACOBIAN CHECKS AND THE NEWTON SWEEPS, ONE
+INSTRUMENT AND ONE BOUND IN BOTH BUILDS: A CENTRAL DIFFERENCE AT 1e-5 OF A
+real_t RESIDUAL READS ITS ROUNDING OVER THE STEP, 2e-3 TO 0.2 IN SINGLE;
+RICHARDSON AT A STEP THE CUT RULE ALLOWS, AND SWEEP WINDOWS SINGLE CAN READ,
+MAKE SIX OF NINE GREEN.** `single-jacobian-checks` (6252361, 5a9bf2f,
+6a18332), MFEM installs refreshed and the builds clean. Steps are chosen
+where no element changes its cut within them in either build; differences
+are taken along the step actually stored.
+
+| case | instrument, bound | double, before / after | single, before / after | mutation |
+|---|---|---|---|---|
+| border columns and rows | Richardson 1e-2 (psi_ax, scale); central 3e-4 (psi_bnd, direction) at a label free of cut changes (0.3; 0.305 at k = 2); corner over \|psi_ax corner\|; 1e-3 | 5.9e-9 / 1.3e-6 | 5.7e-2 / 9.3e-5 | 1.98e-2 to 1.58, >= 19.8x the bound |
+| X-point columns | Richardson 1e-3 m; 1e-3 | 5.2e-10 / 2.1e-7 | 5.7e-3 / 5.9e-6 | control 11 to 18 |
+| per-component Newton sweep | windows 3e-2 to 6e-3 (field), 1e-2 to 1e-3 (current) | orders 1.96 to 2.08 | none readable / 1.96 to 2.08 | edge parts off: 0.90 to 1.25 |
+| the element Jacobian (CutSourceJacobian) | Richardson 1e-2; 3e-4 | 1e-11 / 9.3e-5 | 6.5e-5 / 9.6e-5 | 0.61 to 0.95 |
+| PlasmaEdge's sweeps and the split | windows 3e-3 to 3e-4 (j = 0), 1e-2 to 1e-3 (j = 1) | within 0.06 of 2 | none readable / within 0.06 of 2 | fixed rule 0.29 to 0.61 from 2 |
+| patch residual derivatives | Richardson 1e-4 (dofs), 1e-2 (psi_bnd), central 1e-4 (x_X); 1e-3 | 5.9e-7 / 1.4e-5 | O(1) / 1.2e-2 to 9.7: **red** | |
+| delivered integral's edge part | central 1e-3, now with a cut-change check; 1e-3 | 1e-8 / 1.4e-7 | 0.17 / 2.7e-3 at k = 3: **red** (two cut changes at every step) | 1.00 |
+| assembled NPC Jacobian | central 1e-4 (1e-3 changes cuts in double); 1e-3 | 1.1e-8 | 0.55 to 5.7: **red** | 0.41 to 0.58 in double, noise in single |
+
+The x_X mapping check reads 2.6e-7 m in single and 6.7e-16 m in double
+against 5e-7 |x_X|. Single's assembled border corner and delivered
+derivative sit 1.1e-4 to 2.5e-4 relative from double's; not chased. The
+three reds: the patch's residual carries noise far above the format's at
+every step to 1e-2 (M-541's guard is the candidate); k = 3's delivered
+integral changes two cuts at every step from 1e-3 to 3e-2; and the assembled
+check reads the residual's rounding through the trace system's conditioning
+at the largest step double allows, the fixed rule at j = 1 reading the same.
+
+### M-544
+
+**THE DISC STUDY'S HIGHER INTERFACE ORDERS ARE HYPER-RESOLVED: m = 4 MEETS
+5e-7 ON THE COARSEST MESH, AND SINGLE'S LADDER IS ITS SUMS' FLOOR FROM
+THERE.** `SimplexCutRule`'s `theDiscConvergesAtTheInterfaceElementsOrder`,
+relative area / arc errors, `builds/parity-{double,single}`:
+
+| m | n | double | single |
+|---|---|---|---|
+| 2 | 8 | 5.73e-05 / 2.43e-04 | 5.73e-05 / 2.43e-04 |
+| 2 | 16 | 4.32e-06 / 1.32e-05 | 4.31e-06 / 1.32e-05 |
+| 2 | 32 | 2.12e-07 / 6.30e-07 | 2.09e-07 / 6.26e-07 |
+| 4 | 8 | 3.38e-08 / 1.37e-07 | 4.83e-08 / 4.29e-08 |
+| 4 | 16 | 2.61e-10 / 1.69e-09 | 1.38e-08 / 1.61e-07 |
+| 4 | 32 | 4.01e-13 / 3.86e-13 | 6.94e-09 / 1.75e-07 |
+| 6 | 8 | 4.73e-11 / 1.87e-09 | 6.73e-09 / 9.76e-09 |
+| 6 | 16 | 4.59e-14 / 1.13e-12 | 2.86e-09 / 7.60e-09 |
+| 6 | 32 | 3.93e-16 / 3.53e-16 | 1.38e-09 / 2.87e-08 |
+
+The m = 2 orders read 3.73 and 4.35 (area) in both builds. At m = 4 and 6
+double's orders, 5.4 to 12, are read below 1e-7, and single's are its floor.
+So the order is asserted at m = 2 and m = 4 and 6 are asserted within 5e-7
+on every mesh, in both builds; an interface treated at m = 2 reads 5.7e-5 at
+n = 8.
+
+### M-545
+
+**MFEM's COMPENSATED RESIDUAL, ON THE CARD: THE LIMITED TOKAMAK'S SINGLE
+psi_ax MOVES FROM 1.20e-4 OF DOUBLE'S TO 1.08e-4, SO ACCEPTANCE (1) IS NOT
+MET; IT COSTS NOTHING MEASURABLE; AND IT REACHES ONLY THE CUDA ROUTE.**
+`meq-integration` `90bece5eac` in both installs, `builds/parity-{single,double}`
+rebuilt clean, `examples/limited-tokamak.toml`, `MKL = 1`, `OMP = 4`, RTX 2070
+SUPER; `runs/single-parity/compensated/accept.py`.
+
+Double, host: `psi_ax` = 9.484403800416e-02, 10 Newton steps (the same with
+`--device cpu`). Single under `--device cuda`, five runs each way, `[solver]
+CompensatedResidual` off and on (each 9 steps):
+
+| run | off: `psi_ax` | on: `psi_ax` | off / on: solve, s |
+|---|---|---|---|
+| 1 | 9.483335587e-02 | 9.483407811e-02 | 1.120 / 1.126 |
+| 2 | 9.483293180e-02 | 9.483343815e-02 | 1.363 / 1.184 |
+| 3 | 9.483054151e-02 | 9.483352741e-02 | 1.205 / 1.228 |
+| 4 | 9.483142607e-02 | 9.483404602e-02 | 1.037 / 0.984 |
+| 5 | 9.483509221e-02 | 9.483396412e-02 | 0.971 / 1.027 |
+| mean, from double | -1.20e-4 | -1.08e-4 | 1.139 / 1.110 |
+| spread | 4.8e-5 | 6.9e-6 | |
+
+1. *The gap stays.* Compensating MFEM's rows takes 1e-5 of the 1.2e-4 off
+   and narrows the run-to-run spread sevenfold; what is left is not MFEM's.
+   Both stop at a residual of 5.5e-8 to 7.3e-8 (2.2e-7 to 3.0e-7 of the
+   first), under the four-ulp rule. With that rule switched off (scratch)
+   the compensated run takes a tenth step from 7.30e-08 to 5.45e-08 and
+   stops on the halving rule, at 9.483296e-02: the floor is the residual's,
+   not the stop's. MFEM's reply names the next piece: MEQ's integrand,
+   summed plainly before MFEM's fold, and with it MEQ's own evaluation of
+   F at the quadrature points and the border rows. M-484's scratch
+   compensation of MEQ's source sums moved the host gap 1.71e-4 to 1.42e-4.
+2. *Single under CUDA does not repeat to the digit.* Off, `psi_ax` spreads
+   4.8e-5 over five runs; on, 6.9e-6. MFEM's compensated scatter repeats to
+   the bit (its reply), so the rest is MEQ's or the trace solver's.
+3. *The cost is under this card's run-to-run noise:* 1.139 s against 1.110 s
+   mean solve, each over five runs that spread 0.4 s.
+4. *Only the CUDA route.* On the host, and under `--device cpu`, in both
+   builds, MFEM aborts at the first residual ("this NPC residual takes the
+   element loop, which it does not compensate"), since MEQ's source rule is
+   chosen per element and only its device integrand takes the batched
+   caller-integrand route; `AssemblyMode` and `LocalFactorMode` "batched"
+   do not change that. So the driver refuses the key without `--device
+   cuda` and the solver throws where the element loop would run.
+
+### M-547
+
+**SINGLE's LIMITED-TOKAMAK GAP IS THE FLUX EQUATION's B AND C ASSEMBLED IN
+FLOAT: INDEPENDENT ERRORS OF c ULPS ON THEIR ENTRIES MOVE psi_ax BY 2.2e-5 c,
+SO SINGLE's 1.0e-4 TO 1.4e-4 IS c OF ABOUT 5; MEQ's OWN EVALUATION ROUNDED
+TO FLOAT MOVES IT 3.9e-8.** `builds/r5-double` (scratch switches, not
+committed), `examples/limited-tokamak.toml`, double 9.484403800416e-02;
+NewtonRelativeTolerance 1e-8 (3e-8 for the current row) for the rounded
+arms, which floor above 1e-10.
+
+**Arm C, MEQ's evaluation, each output rounded to float:**
+
+| rounded | psi_ax from double |
+|---|---|
+| nothing, at 1e-8 | +2.0e-9 |
+| psi at the quadrature point | -1.9e-8 |
+| F/R at the quadrature point | -1.0e-9 |
+| the element vector | +3.0e-9 |
+| the located peak | -2.6e-8 |
+| the limiter's flux | +9.0e-10 |
+| the plasma current (at 3e-8) | +2.6e-9 |
+| all six (at 3e-8) | +3.9e-8 |
+
+**Arm D, the mesh's vertices rounded to float:** -3.05e-6. An input
+difference: single solves on that mesh, so the comparison for 5e-7 is
+against double on the rounded mesh.
+
+**Restarted from double's answer**, single goes back to -1.13e-4 (switch on)
+and -1.22e-4 (off): its root is biased, not its stop.
+
+**Arm B', relative noise of c u (u = eps_float/2) on every entry of `B`'s
+element matrices (`VectorDivergenceIntegrator`) and `C`'s face matrices
+(`NormalTraceJumpIntegrator`), independent between them:**
+
+| | c = 1 | 4 | 16 | 64 |
+|---|---|---|---|---|
+| B alone | +1.25e-5 | | | |
+| C alone | +9.3e-6 | | | |
+| both | +2.18e-5 | +8.74e-5 | +3.50e-4 | +1.40e-3 |
+
+Linear in c. M-485's Arm B rounded both from ONE double assembly and moved
+psi_ax 2.8e-7, because the rounding errors of related entries are
+correlated; assembled in float, each block is its own quadrature over float
+shapes and geometry, and its few-ulp errors are independent. So
+compensating the residual (M-545) cannot close the gap: the matrices it
+evaluates with are the inconsistent ones. Asked of MFEM
+(`../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md`, Request 1): B
+and C assembled to their correctly rounded `real_t` values, which is Arm B's
+state, 2.8e-7.
+
+### M-546
+
+**SINGLE UNDER CUDA DID NOT REPEAT BECAUSE cuDSS DOES NOT; RUN DETERMINISTIC,
+ONE COLUMN A SOLVE, IT REPEATS TO THE BIT, AT A COST UNDER THE RUN-TO-RUN
+NOISE.** `examples/limited-tokamak.toml`, `--device cuda`, single, `MKL = 1`,
+`OMP = 4`, RTX 2070 SUPER. With `MEQ_STAGE_CHECKSUM`, two runs agree on every
+stage up to the 26th of 324, the first `border.column`: the trace solve's
+output, from inputs identical to the bit. Under the same device with
+`TraceSolver = "pardiso"` two runs agree on all 324. cuDSS 0.8.0 is
+deterministic only in its deterministic mode, which it supports for one
+right-hand side; MEQ solves `N + 4` columns on one factorisation. So the
+trace solver now runs deterministic and walks the columns one `Mult()` at a
+time (`ColumnwiseCuDSS`).
+
+| | `psi_ax`, five runs | solve, mean of five, s |
+|---|---|---|
+| blocked, switch off (M-545) | 9.48305e-02 to 9.48351e-02, spread 4.8e-5 | 0.972 |
+| column by column, switch off | 9.483040451475e-02 every run | 0.987 |
+| column by column, switch on | 9.483432414599e-02 every run (three) | |
+
+The timings are interleaved pairs on a loaded machine (load 9 to 15); the
+difference, 1.5 %, is inside their spread. `DeviceParity` passes with it.
+
+### M-550
+
+**THE j = 0 BOX'S TWO-ARC ELEMENT IS UNDER-RESOLUTION: REFINED ONCE OR TWICE,
+THE SOLVE CONVERGES QUADRATICALLY IN 12 STEPS WITH NO CRAWL, AND NO ELEMENT
+OF THE ROOT HAS TWO ARCS. REFINING WHAT THE FIRST RESIDUAL MEETS NEVER
+ENDS: THE COLD START CARRIES MULTI-ARC ELEMENTS AT EVERY REFINEMENT.** Branch
+`two-arc`, double, no Device. M-499's fixed-label case (LimiterCurve's
+standard box, zero boundary data, constant p' 0.45 and g g' 0.30, confined,
+`ψ_ax` 0.30, `ψ_b` 0.05, `k = 2`, from the 0.30 sine bump), Newton capped at
+60. A multi-arc element is one whose label crosses its boundary four times
+or more, counted exactly from the certificate's Bernstein form
+(`CutRule::boundaryCrossings()`). The probe is `runs/twoarc/probe-twoarc.cpp`,
+outside the tree.
+
+| mesh | outcome | longest crawl | multi-arc at the end | max `ψ_h` |
+|---|---|---|---|---|
+| `n = 16` | stalls at 9.4e-06 | 16 | element 423, at ( 0.783, 0.400 ) | 0.1820838022 (its root) |
+| 423 refined once (522 elements) | 12 steps, quadratic | 0 | none | 0.1820922872 |
+| 423 refined twice (570 elements) | 12 steps, quadratic | 0 | none | 0.1820833178 |
+| uniform `n = 32` | stalls at 1.25e-06 | 11 | none | 0.1821217490 (its root) |
+| uniform `n = 64` | stalls at 2.3e-06 | 21 | none | 0.1821294284 |
+
+The refined solves' last residuals: 1.46e-06, 5.45e-09, 5.50e-13, 1.24e-16
+and 1.45e-06, 3.10e-08, 2.50e-11, 1.29e-16. At `n = 16` the stall's `|| R ||`
+is element 423's alone (9.481e-06 of 9.481e-06) and full Newton from the
+stall reaches 1.27e-16 in five steps, 423 still crossed four times there. At
+`n = 32` full Newton from the stall reaches 1.26e-16 in seven steps on a root
+with no multi-arc element. So the two-arc shape is not a feature of the exact
+support: it is gone from every finer root. ψ_h at 51 points against `n = 64`:
+2.50e-03 at `n = 16` refined or not (the three agree to 1e-06), 6.4e-04 at
+`n = 32`.
+
+Along the damped path multi-arc elements come and go: 352 residual
+evaluations met 24 distinct ones at `n = 16`, 44 met 23 at `n = 32`, 36 met
+over 70 at `n = 64`; 6 and 10 on the refined meshes, which converge.
+
+Stopping at the first residual that meets one, as the doubly cut rule does
+(M-474), and refining the named elements: the solve stops at step 0 on every
+round, since the bordered loop's first iterate already has them, and the
+named set grows along a line from ( 0.68, 0.38 ) to ( 0.76, 0.49 ): 12, 4, 4,
+14, 21, 31, 67, 101, 179, 329 elements named, 512 to 5290 elements in ten
+rounds. That first iterate is rough at the element scale (`ψ_h` −0.066 at a
+boundary vertex where the guess is 0), so its multi-arc elements are not the
+answer's. Nor is a root's to be refused: refused at a converged root too,
+`CutBorderJacobian`'s diverted machine at `j = 0`, pedestal 0.040 on the
+X-point's patch, converges in six steps to a root with one element (2595)
+crossed four times beside its saddle, and is refused. Hence the rule: a
+multi-arc element is refused where the solve stops without converging, and
+counted on the way (`CutPlasmaEdge::multiArcStops`).
+
+The shipped mirror through the driver (`examples/mirror-rotating.toml`,
+`meq-run`, no `[adaptivity]`): at PlasmaSize 0.1 it converges in 3 steps at
+`k = 2, 3, 4` with no multi-arc element at its root; at 0.2 and 0.3 the
+first residual meets elements both labels cut (6 and 12) and the run exits 2
+on those first. So no mirror measured ends on a multi-arc element, and the
+driver's branch for one is the doubly cut element's (`RotatingMirror`'s
+`theAdaptiveLoopRefinesWhatBothLabelsCut`).
+
+Not covered: a closed curve beside an arc at `k ≥ 3` (the boundary count
+does not see it); a driver run that ends on a multi-arc element; the stalls
+at `n = 32` and 64, which are M-551's.
+
+### M-551
+
+**THE j = 0 BOX'S CRAWL IS NOT ONLY THE TWO-ARC ELEMENT: AT n = 32 AND 64 THE
+DAMPED LOOP STALLS ON ONE ELEMENT WHOSE ARC HAS BOTH ENDS ON ONE EDGE, AND
+THE BORDERED BOX ON ONE WHOSE CUT PASSES A VERTEX. UNIFORM REFINEMENT DOES
+NOT REMOVE IT, AND AT n = 64 FULL NEWTON FROM THE STALL DOES NOT CONVERGE.**
+Branch `two-arc`, double, the cases of M-550; the bordered box is M-496's
+(`ψ_ax` located, `ψ_bnd` at `( 1.3, 0 )`, `n = 12`). `|| R ||` per element
+with the labels frozen where the loop stopped, as M-499 read it.
+
+| case | stall `|| R ||` | where | the element's share | its cut |
+|---|---|---|---|---|
+| fixed, `n = 32` | 1.251e-06 | 1676, ( 0.758, 0.400 ) | 1.251e-06 | two crossings, all three vertices above the label (0.0506, 0.0531, 0.0507), mid-edge nodes below: both ends on one edge |
+| fixed, `n = 64` | 2.316e-06 | 6293, ( 0.733, 0.325 ); 6551, ( 0.746, 0.362 ) | 2.10e-06; 9.7e-07 | two crossings; a vertex 1.3e-04 below the label |
+| bordered, `n = 12`, cap 40 | 2.400e-04 | 65, ( 1.178, −0.367 ); 66, ( 1.222, −0.333 ) | 1.87e-04; 1.46e-04 | uncut, a shared vertex 1e-03 below `ψ_bnd` |
+| bordered, `n = 12`, cap 60 | 1.958e-04 | 65; 66 | 1.51e-04; 1.25e-04 | cut, that vertex now 8e-04 above |
+
+Full Newton from the `n = 64` stall: 2.32e-06, 1.22e-04, 1.14e-05, 6.22e-07,
+5.08e-08, then 2.0e-08 to 2.6e-07 for ten more steps without converging.
+
+Each is a configuration of the element's own `ψ_h` next to a change of its
+cut's topology (EDGE-NEWTON-PLAN.md section 1.7): two arcs, an arc about to
+leave an edge, a vertex on the label. On any mesh some element of the edge
+sits near one, so refinement moves the stall rather than removing it.
+Main's bordered stall is not M-499's (labels 0.262805, 0.132771 against
+0.26298, 0.13287 there; M-499 was taken on the `ce8` worktree): the damped
+path ends on whichever near-degenerate element it meets first, so where it
+stalls is the path's, and M-499's element 174 and main's elements 65 and 66
+are the same mechanism.
+
+At `n = 32` M-452's reading, `R( x + t d ) − ( 1 − t ) R( x )` over `t²`
+along `d = −J⁻¹R` at the stall (`|d|` 0.123), puts the curvature in element
+1676 alone: 4.33e-03 and 4.06e-03 at `t` 1e-2 and 1e-3, the next element
+5.4e-06, the trace block 1e-10. Its `max |d_ψ|` is 4.4e-02 on values near
+0.05, the median element's 1.05e-05. Its `ψ_h`, a quadratic in the reference
+coordinates, is a saddle (Hessian eigenvalues 3.07e-02 and −2.12e-02) with
+the critical point inside the element at ( 0.146, 0.681 ), 4.8e-03 below the
+label: the arc is one branch of the hyperbola, crossing edges 1 and 2 at
+0.040 and 0.965, near both ends of edge 0, which it runs beside (6.1e-04
+from the label at vertex 0). The full step makes it an ellipse whose centre
+is off the element. At the root full Newton reaches, no element is
+multi-arc. So the `n = 32` stall is an iterate's element with a spurious
+critical point of its own `ψ_h` near the label, as 423 at `n = 16` (a ridge)
+and M-499's 174 (a pit) are; the exact `ψ` has none there (`|∇ψ_h|` 0.34 to
+0.73 on 423's cut).
+
+Not covered: the per-element curvature at the `n = 64` and bordered stalls;
+why full Newton stagnates at `n = 64` (EDGE-NEWTON-PLAN.md section 1.7 says
+a switch of configuration is a jump of the rule's error, which would do it;
+unmeasured).

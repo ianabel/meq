@@ -202,6 +202,10 @@ namespace meq
 		KnotView const *knots;
 		/// XP-1's per-element flag; zero skips the element whole.
 		int const *flags;
+		/// The exact cut rule's elements, integrated on their own rules
+		/// (meq::DeviceCutRoute); non-zero skips the element whole. Null is
+		/// none.
+		int const *cut;
 		/// `psi_c` per quadrature point, `shift[ shiftOffsets[ e ] + q ]`.
 		int const *shiftOffsets;
 		mfem::real_t const *shift;
@@ -327,6 +331,10 @@ namespace meq
 			bool scatterPointFactors( mfem::Vector const &factors, int potentialStart,
 			                          mfem::Vector &out ) const;
 
+			/// The cut elements the next launches leave to meq::DeviceCutRoute,
+			/// borrowed (DeviceCutRoute::cutFlags()); null is none.
+			void exclude( mfem::Array<int> const *cutFlags ) const;
+
 			bool pointValues( mfem::Vector const &potential, int potentialStart,
 			                  mfem::Vector &psi, mfem::Vector const *&radiusOut,
 			                  mfem::Vector const *&zOut,
@@ -354,6 +362,7 @@ namespace meq
 			mfem::Vector z;
 			mfem::Vector weight;
 			mfem::Array<int> elementDofs;
+			mutable mfem::Array<int> const *excluded = nullptr;
 	};
 
 	/**
@@ -499,7 +508,7 @@ namespace meq
 	bool axisSourceScanKernel( SourceView const &view,
 	                           mfem::Array<KnotView> const &knots,
 	                           mfem::Array<CoilView> const &coils, int coilCount,
-	                           mfem::real_t permeability,
+	                           SourceReal permeability,
 	                           mfem::Array<AffineTriangle> const &maps,
 	                           mfem::Vector const &nodeXi,
 	                           mfem::Vector const &nodeEta,

@@ -503,11 +503,14 @@ what halving `PlasmaSize` moves each, 1.1e-07 and 4.2e-05,
 which `RotatingMirror`'s `theShippedMirrorOnEitherRuleIsOneEquilibrium`
 asserts. It does not pick a root or a globalisation. It defaults to `true`
 beside a box support (CE-8) and `false` elsewhere, where `true` is refused
-until the driver runs with no sweeps (CE-5). **Under `--device` a `true` —
-the box's default included — is refused**, naming the key and CE-6, the cut
-rule's device route; it is never switched off by the device, since that would
-part a device run from the host's answer. A mirror runs on the GPU with
-`CutRule = false`.
+until the driver runs with no sweeps (CE-5). **Under `--device` a `true` runs
+on the cut rule's device route (CE-6) for an `mhd` source, and is refused**,
+naming the key and CE-6, where a consumer is still host-only: a rotating
+source, which has no device form, and a target q (`SafetyFactorFile`). It is
+never switched off by the device, since that would part a device run from the
+host's answer; a rotating mirror runs on the GPU with `CutRule = false`. A
+device run on the cut rule prints the route's host share — K3's overflow and
+the X-point's patch — beside the Newton count.
 
 Two asymmetries in how the pair is handled, both deliberate. A wrong
 **spelling** fails at parse (`Config` is MFEM-free and can only check the
@@ -529,7 +532,7 @@ cannot be built beside `MFEM_PRECISION = single`; its simplex path splits every
 triangle into **three** quads; and MFEM's device findpts is gated on
 `tensor_product_only`, so MEQ's triangles can never reach it
 → **[M-175](MEASUREMENTS.md#m-175)**. **The device half is MEQ's own,
-`PointLocatorDevice.cpp`, one of the nine `*Device.cpp` files in `src/meq` a
+`PointLocatorDevice.cpp`, one of the ten `*Device.cpp` files in `src/meq` a
 device compiler owns** (`CLAUDE.md`, *Layout*), because `mfem::forall`
 `static_assert`s under `g++`; CMake marks that set and reads the architecture
 out of MFEM's `config.mk` rather than guessing. Each compiles to a **host stub**

@@ -31,10 +31,10 @@ namespace meq
 				                   mfem::BlockVector const &loadIn,
 				                   DeviceIntegrandInputs const &inputs,
 				                   SourceView const &view,
-				                   mfem::real_t permeabilityIn,
+				                   SourceReal permeabilityIn,
 				                   DeviceConstants const &constantsIn )
 					: mfem::DarcyNPCOperator( hybridization, offsetsIn, loadIn ),
-					  hyb( &hybridization ), load( &loadIn ),
+					  hyb( &hybridization ), load( &loadIn ), hooks( inputs.hooks ),
 					  source( inputs.source ), permeability( permeabilityIn ),
 					  faceTauIn( inputs.faceTau ),
 					  cached( view ), constants( &constantsIn )
@@ -83,28 +83,39 @@ namespace meq
 					int const *flags;
 					int const *shiftOffsets;
 					mfem::real_t const *shift;
-					mfem::real_t permeability;
+					SourceReal permeability;
 					int coilCount;
 					bool hasShift;
+					/// The cut rule's elements, carried by the additive term;
+					/// null is none.
+					int const *cut;
 
 					MFEM_HOST_DEVICE mfem::real_t operator()(
 						int element, int point, mfem::real_t radius,
 						mfem::real_t z, mfem::real_t u ) const
 					{
-						mfem::real_t const psi = hasShift
-							? u + shift[ shiftOffsets[ element ] + point ] : u;
+						if ( cut != nullptr && cut[ element ] != 0 )
+							return mfem::real_t( 0 );
+						/*
+						 * IN DOUBLE, AS SourceIntegrator EVALUATES IT: the flux
+						 * with psi_c, the source and the division by R, rounded
+						 * to real_t once (meq::SourceReal, M-514).
+						 */
+						SourceReal const psi = hasShift
+							? SourceReal( u ) + SourceReal( shift[ shiftOffsets[ element ] + point ] )
+							: SourceReal( u );
 
 						// ( plasma, gated by the element flag ) + coil. One
 						// expression for sourceValue()'s two branches; the gate
 						// is the only difference between them.
-						mfem::real_t total =
+						SourceReal total =
 							coilF( coils, coilCount, permeability, radius, z );
 						if ( flags[ element ] != 0 )
 							total += sourceF( view, knots, radius, z, psi );
 
 						// The weight and the basis contraction are upstream's,
 						// so this returns the integrand and nothing else.
-						return -total/radius;
+						return static_cast<mfem::real_t>( -total/SourceReal( radius ) );
 					}
 				};
 
@@ -116,11 +127,16 @@ namespace meq
 					int const *shiftOffsets;
 					mfem::real_t const *shift;
 					bool hasShift;
+					int const *cut;
+					/// theta: 1 is the exact derivative, to the bit.
+					mfem::real_t reaction;
 
 					MFEM_HOST_DEVICE mfem::real_t operator()(
 						int element, int point, mfem::real_t radius,
 						mfem::real_t z, mfem::real_t u ) const
 					{
+						if ( cut != nullptr && cut[ element ] != 0 )
+							return mfem::real_t( 0 );
 						// **THE COILS CONTRIBUTE EXACTLY ZERO HERE**, which is
 						// CoilAugmentedNormalisedSource::dFdPsi()'s own
 						// definition: a coil current is amperes and depends on
@@ -129,10 +145,15 @@ namespace meq
 						if ( flags[ element ] == 0 )
 							return mfem::real_t( 0 );
 
-						mfem::real_t const psi = hasShift
-							? u + shift[ shiftOffsets[ element ] + point ] : u;
-						return -sourceDFdPsi( view, knots, radius, z, psi )
-						       /radius;
+						SourceReal const psi = hasShift
+							? SourceReal( u ) + SourceReal( shift[ shiftOffsets[ element ] + point ] )
+							: SourceReal( u );
+						SourceReal const slope = sourceDFdPsi( view, knots, radius, z, psi );
+						// SourceIntegrator::AssembleElementGrad()'s theta,
+						// which is zero under Picard; in double, rounded once.
+						if ( reaction == mfem::real_t( 1 ) )
+							return static_cast<mfem::real_t>( -slope/SourceReal( radius ) );
+						return static_cast<mfem::real_t>( -SourceReal( reaction )*slope/SourceReal( radius ) );
 					}
 				};
 
@@ -154,11 +175,17 @@ namespace meq
 					mfem::real_t const *size;
 					mfem::real_t const *shift;
 					mfem::HDGStabilizationRule floor;
-					mfem::real_t theta;
+					SourceReal theta;
 					int degree;
 					int pointsPerPair;
 					bool hasShift;
 
+					/*
+					 * IN DOUBLE, AS THE HOST'S value() AND reactionAtTotal()
+					 * EVALUATE IT (meq::SourceReal): the total flux, c, the
+					 * follow branch and its central difference, rounded to
+					 * real_t once where they are returned.
+					 */
 					MFEM_HOST_DEVICE mfem::real_t operator()(
 						mfem::HDGFacePoint const &pt, mfem::real_t *d1s,
 						mfem::real_t *d2s ) const
@@ -172,45 +199,26 @@ namespace meq
 						mfem::real_t const radius = pt.x[ 0 ];
 						if ( flags[ pt.element ] == 0 || !( radius > mfem::real_t( 0 ) ) )
 							return tauFloor;
-						mfem::real_t const total = hasShift
-							? pt.u + shift[ pt.pair*pointsPerPair + pt.point ] : pt.u;
-						mfem::real_t const c =
-							sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total )/radius;
-						mfem::real_t const scale = theta*size[ pt.element ]/( degree + 1 );
-						mfem::real_t const follow = scale*c;
-						if ( !( follow > tauFloor ) )
+						SourceReal const total = hasShift
+							? SourceReal( pt.u ) + SourceReal( shift[ pt.pair*pointsPerPair + pt.point ] )
+							: SourceReal( pt.u );
+						SourceReal const r = radius;
+						SourceReal const c = sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total )/r;
+						SourceReal const scale = theta*SourceReal( size[ pt.element ] )/( degree + 1 );
+						SourceReal const follow = scale*c;
+						if ( !( follow > SourceReal( tauFloor ) ) )
 							return tauFloor;
 						if ( d1s != nullptr )
 						{
-							mfem::real_t const magnitude =
-								total < mfem::real_t( 0 ) ? -total : total;
-							/*
-							 * THE HOST'S STEP IN DOUBLE, AND THE FORMAT'S OWN IN
-							 * SINGLE. The host differences dF/dpsi in double at
-							 * 1e-6 relative whatever real_t is; here the
-							 * difference is real_t's, and at 1e-6 of psi in
-							 * single it is round-off: the seam's Newton steps
-							 * then left the element loop's by 1.2% at step one.
-							 * A central difference's best step is the cube root
-							 * of epsilon, 4.9e-3 in single, where the
-							 * truncation is 2.4e-5 relative; in double the
-							 * host's 1e-6 stands, so both routes difference
-							 * alike there.
-							 */
-#ifdef MFEM_USE_SINGLE
-							mfem::real_t const relative = mfem::real_t( 4.9237e-3 );   // cbrt( FLT_EPSILON )
-#else
-							mfem::real_t const relative = mfem::real_t( 1.0e-6 );
-#endif
-							mfem::real_t const step =
-								relative*( magnitude + mfem::real_t( 1.0e-3 ) );
-							mfem::real_t const dc =
+							SourceReal const magnitude = total < SourceReal( 0 ) ? -total : total;
+							SourceReal const step = SourceReal( 1.0e-6 )*( magnitude + SourceReal( 1.0e-3 ) );
+							SourceReal const dc =
 								( sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total + step )
 								  - sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total - step ) )
-								/( mfem::real_t( 2 )*step*radius );
-							*d1s = scale*dc;
+								/( SourceReal( 2 )*step*r );
+							*d1s = static_cast<mfem::real_t>( scale*dc );
 						}
-						return follow;
+						return static_cast<mfem::real_t>( follow );
 					}
 				};
 
@@ -224,7 +232,7 @@ namespace meq
 						countedDeviceRead( constants->elementSize, __LINE__ ),
 						countedDeviceRead( constants->faceShift, __LINE__ ),
 						faceTauIn.floor,
-						static_cast<mfem::real_t>( faceTauIn.theta ),
+						static_cast<SourceReal>( faceTauIn.theta ),
 						faceTauIn.degree,
 						faceTauIn.pointsPerPair,
 						constants->faceShiftCount > 0 };
@@ -256,7 +264,7 @@ namespace meq
 					}
 				}
 
-				ResidualIntegrand residualIntegrand() const
+				ResidualIntegrand residualIntegrand( int const *cut ) const
 				{
 					refresh();
 					// Counted, not bare: these are phase B's payload being
@@ -270,10 +278,10 @@ namespace meq
 						countedDeviceRead( constants->offsetsOfShift, __LINE__ ),
 						countedDeviceRead( constants->shift, __LINE__ ),
 						permeability, constants->coilCount,
-						constants->shiftCount > 0 };
+						constants->shiftCount > 0, cut };
 				}
 
-				GradientIntegrand gradientIntegrand() const
+				GradientIntegrand gradientIntegrand( int const *cut ) const
 				{
 					refresh();
 					return GradientIntegrand{
@@ -282,8 +290,20 @@ namespace meq
 						countedDeviceRead( constants->flags, __LINE__ ),
 						countedDeviceRead( constants->offsetsOfShift, __LINE__ ),
 						countedDeviceRead( constants->shift, __LINE__ ),
-						constants->shiftCount > 0 };
+						constants->shiftCount > 0, cut,
+						hooks != nullptr ? hooks->reactionWeight() : mfem::real_t( 1 ) };
 				}
+
+				/// finished() however the evaluation leaves.
+				struct Finish
+				{
+					DeviceSourceHooks *hooks;
+					~Finish()
+					{
+						if ( hooks != nullptr )
+							hooks->finished();
+					}
+				};
 
 				/*
 				 * AFTER A CALL THE BATCHED ROUTE DECLINED, THE LOCAL RESIDUAL
@@ -447,15 +467,35 @@ namespace meq
 					rTr.UseDevice( true );
 					rTr.Write();
 
-					// With the following tau, its face term through the seam
-					// too: upstream then takes the live face constraint on the
-					// batched route rather than the element loop.
-					if ( faceTauIn.active )
+					/*
+					 * THE EXACT CUT RULE'S SPLIT (EDGE-NEWTON-PLAN.md section
+					 * 5.2): the integrand returns zero on the cut elements, and
+					 * their rows, integrated on their own rules, are upstream's
+					 * additive element-local term. With the following tau, its
+					 * face term through the seam too: upstream then takes the
+					 * live face constraint on the batched route rather than the
+					 * element loop.
+					 */
+					mfem::Array<int> const *cutElements = nullptr;
+					int const *cut = nullptr;
+					mfem::Vector const *cutRows = nullptr;
+					if ( hooks != nullptr
+					     && hooks->cutTerms( false, xLoc.GetBlock( 1 ), cutElements, cut, cutRows ) )
+					{
+						Finish const finish{ hooks };
+						if ( faceTauIn.active )
+							hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
+							                  residualIntegrand( cut ), faceTau(), *cutElements, *cutRows );
+						else
+							hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
+							                  residualIntegrand( cut ), *cutElements, *cutRows );
+					}
+					else if ( faceTauIn.active )
 						hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
-						                  residualIntegrand(), faceTau() );
+						                  residualIntegrand( nullptr ), faceTau() );
 					else
 						hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
-						                  residualIntegrand() );
+						                  residualIntegrand( nullptr ) );
 					fellBack = fellBack || !hyb->CanBatchNonlinearResidual( faceTauIn.active );
 					// THE RESIDUAL'S PIECES, as the call left them: which
 					// route wrote which buffer, and whether its flags say so.
@@ -548,10 +588,28 @@ namespace meq
 					 */
 					xLoc.SyncFromBlocks();
 
-					mfem::Operator &s = faceTauIn.active
-						? hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand(), faceTau() )
-						: hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand() );
+					// The split, as Mult() takes it: the blocks of the cut
+					// elements' term, added before D is factored.
+					mfem::Array<int> const *cutElements = nullptr;
+					int const *cut = nullptr;
+					mfem::Vector const *cutBlocks = nullptr;
+					mfem::Operator *gradient = nullptr;
+					if ( hooks != nullptr
+					     && hooks->cutTerms( true, xLoc.GetBlock( 1 ), cutElements, cut, cutBlocks ) )
+					{
+						Finish const finish{ hooks };
+						gradient = faceTauIn.active
+							? &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( cut ), faceTau(),
+							                     *cutElements, *cutBlocks )
+							: &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( cut ),
+							                     *cutElements, *cutBlocks );
+					}
+					else
+						gradient = faceTauIn.active
+							? &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( nullptr ), faceTau() )
+							: &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( nullptr ) );
 					fellBack = fellBack || !hyb->CanBatchNonlinearGradient( faceTauIn.active );
+					mfem::Operator &s = *gradient;
 					jacobian.reset( new Jacobian( *hyb, s, offsets, locOffsets ) );
 					return *jacobian;
 				}
@@ -562,8 +620,10 @@ namespace meq
 
 				mfem::DarcyHybridization *hyb;
 				mfem::BlockVector const *load;
+				/// The owner's per-evaluation answers, borrowed; may be null.
+				DeviceSourceHooks *hooks;
 				Source const *source;
-				mfem::real_t permeability;
+				SourceReal permeability;
 				/// The following tau's description; its tables are constants'.
 				DeviceFaceTauInputs faceTauIn;
 
@@ -601,7 +661,7 @@ namespace meq
 			return nullptr;
 
 		std::vector<CoilView> coilList;
-		mfem::real_t permeability = 0;
+		SourceReal permeability = 0;
 		if ( !makeCoilViews( *inputs.source, coilList, permeability ) )
 			return nullptr;
 

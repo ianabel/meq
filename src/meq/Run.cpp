@@ -1988,27 +1988,40 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE CUT RULE UNDER A DEVICE IS meq::DeviceCutRoute's
+		// (EDGE-NEWTON-PLAN.md CE-6), on an mhd source's device form, one-sided
+		// or boxed. What still reads the cut elements in a host loop is refused
+		// here, never switched off by the device: the two rules are two
+		// discretisations, and a device run that quietly changed which one
+		// would part from the host's answer.
+		if ( namedDevice && config->getDiscretisation().cutRule )
+		{
+			char const *hostOnly = nullptr;
+			if ( config->getSource().type != meq::SourceType::MHD )
+				hostOnly = "this source has no device form (meq::makePlasmaSourceView()),\n"
+				           "     so every element, cut or not, would be the element loop's\n"
+				           "     on one host core";
+			else if ( !config->getSource().getMHD().safetyFactorFile.empty() )
+				hostOnly = "a target q (SafetyFactorFile) reads the cut elements' flux\n"
+				           "     integrals in host loops";
+			if ( hostOnly != nullptr )
+			{
+				std::fprintf( stderr,
+					"MEQ: [discretisation] CutRule = true is not solved under --device\n"
+					"     here: %s, until its device route lands\n"
+					"     (EDGE-NEWTON-PLAN.md CE-6). A box support (SupportShape =\n"
+					"     \"box\") defaults to the cut rule. To run this case on the\n"
+					"     device, set [discretisation] CutRule = false.\n", hostOnly );
+				return ConfigurationError;
+			}
+		}
+
 		// A tau THAT FOLLOWS THE REACTION is state dependent, which puts the
 		// face constraint on MFEM's live non-linear slot. Its residual and
 		// gradient take upstream's device seam where the device integrand
 		// does; its border columns' face term, the frozen tau of the
 		// reconstruction and a rotating source's residual are host loops
 		// (DEVICE-PLAN.md section 8). Refused rather than run there.
-		// THE CUT RULE HAS NO DEVICE ROUTE (EDGE-NEWTON-PLAN.md CE-6): its cut
-		// elements are host loops. Refused, never switched off by the device:
-		// the two rules are two discretisations, and a device run that quietly
-		// changed which one would part from the host's answer.
-		if ( namedDevice && config->getDiscretisation().cutRule )
-		{
-			std::fprintf( stderr,
-				"MEQ: [discretisation] CutRule = true is not solved under --device:\n"
-				"     the exact cut rule at the plasma edge has no device route until\n"
-				"     EDGE-NEWTON-PLAN.md CE-6, and a box support (SupportShape =\n"
-				"     \"box\") defaults to it. To run this case on the device, set\n"
-				"     [discretisation] CutRule = false.\n" );
-			return ConfigurationError;
-		}
-
 		if ( namedDevice && config->getDiscretisation().tauFollowsReaction > 0.0 )
 		{
 			std::fprintf( stderr,
@@ -2430,18 +2443,12 @@ int meq::Run::Impl::configure()
 	 * memory and about which route the library takes; this one is about a
 	 * vendor library actually executing, and the masks are different questions.
 	 *
-	 * **AND IT COSTS THE INSTRUMENT, DELIBERATELY AND WITH THE BASELINE
-	 * ALREADY BANKED.** cuDSS 0.8.0 leaves `CUDSS_CONFIG_DETERMINISTIC_MODE` at
-	 * 0 and is nondeterministic run to run at up to 3.6e-15 for 16 columns, and
-	 * `SetDeterministic( true )` is supported for ONE right-hand side only --
-	 * refusing MEQ's `N + 4` with `CUDSS_STATUS_NOT_SUPPORTED`, so the one
-	 * configuration MEQ would want determinism in is the one where it cannot
-	 * have it. *"`--device cuda` reproduces `--device cpu` to every printed
-	 * digit"* -- the instrument that root-caused M-79, M-130, M-187 and M-206
-	 * -- ends here. It is spent rather than lost: every exact arm was pinned
-	 * first, `DeviceParity`'s CUDA arm last of all ([M-228](../MEASUREMENTS.md)),
-	 * so the exact baseline is in the history and a later disagreement can be
-	 * compared against it.
+	 * **AND IT REPRODUCES TO THE BIT.** cuDSS 0.8.0 is deterministic only in
+	 * its deterministic mode, which it supports for one right-hand side, so
+	 * the trace solver walks MEQ's N + 4 columns one solve at a time on one
+	 * factorisation (ColumnwiseCuDSS, MEASUREMENTS.md M-546): five runs of the
+	 * limited tokamak in single read the same digits, where the blocked solve
+	 * spread psi_ax by 4.8e-5.
 	 *
 	 * Inherited only. A file naming a trace solver gets the one it named, on a
 	 * device as anywhere else -- *an inherited default has to be honourable in
@@ -2465,6 +2472,23 @@ int meq::Run::Impl::configure()
 			"     DarcyHybridization::SetCompensatedResidual(), which this MFEM\n"
 			"     does not have: it is requested upstream and has not landed.\n"
 			"     Take the key out, or build against an MFEM that has it.\n" );
+		return ConfigurationError;
+	}
+	// AND ONLY UNDER A CUDA DEVICE. MFEM compensates its BATCHED residual
+	// routes and aborts on the element loop rather than not compensating;
+	// MEQ's source takes the batched caller-integrand route only through its
+	// device integrand, so on the host every NPC residual is the element loop
+	// (its rule is chosen per element, sourceRuleIsExplicit()). Measured: the
+	// limited tokamak with the key on aborts at its first residual on the host
+	// and under --device cpu, in both builds (MEASUREMENTS.md M-545).
+	if ( config->getSolver().compensatedResidual && !onCuda )
+	{
+		std::fprintf( stderr,
+			"MEQ: [solver] CompensatedResidual = true applies to MFEM's batched\n"
+			"     residual, which MEQ's source takes only under a CUDA device\n"
+			"     (--device cuda). On the host every residual is MFEM's element\n"
+			"     loop, which the compensation does not reach. Take the key out,\n"
+			"     or run under --device cuda.\n" );
 		return ConfigurationError;
 	}
 
@@ -2605,18 +2629,6 @@ int meq::Run::Impl::configure()
 	 * and not about the solver: a caller who has already asked for one on the
 	 * command line is not in that case at all, and gets cuDSS.
 	 *
-	 * AND IT IS WITHHELD FROM THE FILE FOR A SECOND REASON THAT SURVIVES
-	 * RESIDENCY. cuDSS 0.8.0 leaves CUDSS_CONFIG_DETERMINISTIC_MODE at 0 and
-	 * has no usable switch at MEQ's column count -- SetDeterministic( true )
-	 * is supported for one right-hand side only, and MEQ's bordered step is
-	 * N + 4 columns through ArrayMult -- so the same matrix and the same
-	 * right-hand sides differ run to run at 6.7e-16 to 3.6e-15. That destroys
-	 * "--device cuda reproduces --device cpu to every printed digit", which is
-	 * the instrument that root-caused M-79, M-130 and M-187, and it is why
-	 * DEVICE-PLAN.md section 3.5 orders cuDSS strictly last among the
-	 * residency items. A key in a shipped example would make a run silently
-	 * irreproducible; a flag on the command line is somebody choosing that.
-	 *
 	 * THERE IS ALSO AN IMMEDIATE FAILURE, and it is what made the refusal
 	 * urgent rather than merely principled. Without a Device, CuDSSSolver does
 	 * not fall back: it reads its matrix through SparseMatrix::ReadI/ReadJ/
@@ -2669,11 +2681,6 @@ int meq::Run::Impl::configure()
 			"     system across the bus once per iteration to accelerate a leg\n"
 			"     worth about a fifth of a step. Asking for the device makes\n"
 			"     the rest of the solve resident with it.\n"
-			"\n"
-			"     cuDSS is also nondeterministic run to run at MEQ's column\n"
-			"     count, so a run that takes it cannot be reproduced digit for\n"
-			"     digit. That is a reasonable thing to choose on a command\n"
-			"     line and not a reasonable thing to inherit from a file.\n"
 			"\n"
 			"     Without --device this would not fall back either: CuDSSSolver\n"
 			"     reads host pointers through the device-aware accessors and\n"
@@ -4275,17 +4282,17 @@ int meq::Run::Impl::solve()
 	};
 
 	/*
-	 * AN ELEMENT BOTH OF A BOX'S LABELS CUT IS REJECTED FOR REFINEMENT
-	 * (EDGE-NEWTON-PLAN.md section 1.9, assumption 1): under [adaptivity] the
+	 * AN ELEMENT BOTH OF A BOX'S LABELS CUT, OR ONE LABEL CUTS INTO MORE THAN
+	 * ONE ARC, IS REJECTED FOR REFINEMENT (EDGE-NEWTON-PLAN.md section 1.9,
+	 * assumption 1, meq::RefusedCutElementsError): under [adaptivity] the
 	 * named elements are refined and the cycle is solved again from its own
 	 * initial state -- the cold start on the first, the previous cycle's
 	 * answer after -- on the refined mesh. The rounds a cycle may take are
 	 * the cut rule's own depth, CutRuleOptions::defaults().maximumDepth: an
-	 * element halved that often is the rule's round-off floor, and two labels
-	 * still in it meet.
+	 * element halved that often is the rule's round-off floor.
 	 */
-	int doublyCutRounds = 0;
-	int const doublyCutRoundLimit = meq::CutRuleOptions< mfem::real_t >::defaults().maximumDepth;
+	int refusedCutRounds = 0;
+	int const refusedCutRoundLimit = meq::CutRuleOptions< mfem::real_t >::defaults().maximumDepth;
 
 	for ( int cycle = 0; cycle < maxCycles; ++cycle )
 	{
@@ -5610,22 +5617,26 @@ int meq::Run::Impl::solve()
 			 * M-277.
 			 */
 			/*
-			 * AN ELEMENT BOTH OF THE BOX'S LABELS CUT is not integrated
-			 * (EDGE-NEWTON-PLAN.md section 1.9): the solve names it, and
-			 * the cure is resolution there.
+			 * AN ELEMENT BOTH OF THE BOX'S LABELS CUT is not integrated, and
+			 * one that one label cuts into more than one arc at the state the
+			 * solve ends on is refused (EDGE-NEWTON-PLAN.md section 1.9): the
+			 * solve names them, and the cure is resolution there.
 			 */
-			if ( auto const *doubly = dynamic_cast< meq::DoublyCutElementsError const * >( &firstAttempt ) )
+			if ( auto const *refused = dynamic_cast< meq::RefusedCutElementsError const * >( &firstAttempt ) )
 			{
-				if ( adapt.enabled && doublyCutRounds < doublyCutRoundLimit )
+				bool const doubly = dynamic_cast< meq::DoublyCutElementsError const * >( refused ) != nullptr;
+				char const *const what = doubly ? "are cut by both of the box's labels"
+				                                : "are cut by one label into more than one arc";
+				if ( adapt.enabled && refusedCutRounds < refusedCutRoundLimit )
 				{
-					++doublyCutRounds;
+					++refusedCutRounds;
 					mfem::Array<int> named;
-					for ( int const element : doubly->elements() )
+					for ( int const element : refused->elements() )
 						named.Append( element );
-					std::printf( "MEQ: cycle %d: %d element(s) are cut by both of the box's labels;\n"
+					std::printf( "MEQ: cycle %d: %d element(s) %s;\n"
 					             "     refined, round %d of at most %d, and the cycle solved again\n"
 					             "     from its own initial state\n",
-					             cycle, named.Size(), doublyCutRounds, doublyCutRoundLimit );
+					             cycle, named.Size(), what, refusedCutRounds, refusedCutRoundLimit );
 					solver.reset();
 					path.reset();
 					gammaHMarker = nullptr;
@@ -5638,23 +5649,30 @@ int meq::Run::Impl::solve()
 					}
 					catch ( std::exception const &error )
 					{
-						std::fprintf( stderr, "MEQ: the elements both labels cut could not be refined: %s\n",
+						std::fprintf( stderr, "MEQ: the elements the cut rule refused could not be refined: %s\n",
 						              error.what() );
 						return SolveFailed;
 					}
 					--cycle;
 					continue;
 				}
+				std::string named;
+				for ( std::size_t i = 0; i < refused->elements().size(); ++i )
+					named += ( i ? " " : "" ) + std::to_string( refused->elements()[ i ] );
 				std::fprintf( stderr,
-					"MEQ: %zu element(s) are cut by both of the box's labels, which the\n"
-					"     cut rule does not integrate: %s\n"
+					"MEQ: %zu element(s) %s, which the cut rule refuses:\n"
+					"     %s\n"
+					"     %s\n"
 					"     %s\n",
-					doubly->elements().size(), firstAttempt.what(),
+					refused->elements().size(), what, named.c_str(), firstAttempt.what(),
 					adapt.enabled
-						? "They were refined as deep as the cut rule refines, and two labels\n"
-						  "     still meet in them."
-						: "Refine there: [adaptivity] refines them and solves again, or a\n"
-						  "     smaller [mesh.generate] PlasmaSize resolves the plasma's width." );
+						? ( doubly ? "They were refined as deep as the cut rule refines, and two labels\n"
+						             "     still meet in them."
+						           : "They were refined as deep as the cut rule refines, and one label\n"
+						             "     still cuts them more than once." )
+						: "Refine there: [adaptivity] refines them and solves again (set\n"
+						  "     Enabled = true under [adaptivity]), or a smaller [mesh.generate]\n"
+						  "     PlasmaSize resolves the plasma there." );
 				return SolveFailed;
 			}
 			if ( normalised && config->getSource().supportIsBox() )
@@ -6013,7 +6031,7 @@ int meq::Run::Impl::solve()
 			break;
 		}
 
-		doublyCutRounds = 0;
+		refusedCutRounds = 0;
 
 		/*
 		 * THIS CYCLE'S ANSWER IS COPIED OUT BEFORE ANYTHING IS DESTROYED, so the
@@ -6231,6 +6249,14 @@ int meq::Run::Impl::solve()
 		             last.iterations, last.elements,
 		             config->getDiscretisation().polynomialDegree,
 		             last.globalised ? viaRung( last ) : "" );
+		// THE CUT RULE'S HOST SHARE UNDER A DEVICE, PRINTED: the elements K3
+		// overflowed and the X-point's patch, each built on the host
+		// (EDGE-NEWTON-PLAN.md section 5.3). Silent off the device route.
+		if ( solver && solver->cutDeviceEvaluations() > 0 )
+			std::printf( "MEQ: the cut rule on the device: %ld evaluations; %ld cut-element builds on the "
+			             "host past K3's bound, %ld on the X-point's patch; at most %d points on one element\n",
+			             solver->cutDeviceEvaluations(), solver->cutDeviceOverflows(),
+			             solver->cutHostClassified(), solver->cutDeviceLargestPoints() );
 
 		/*
 		 * BOTH NUMBERS, BECAUSE THEY HAVE DIFFERENT UNITS AND EITHER CAN BE
