@@ -71,7 +71,7 @@ economic case is sum factorisation and MEQ is triangles. What the flag enables
 is `BatchedLinAlg`'s `gpu_blas` backend and `CuDSSSolver`; **MFEM's batched
 element and face kernels**, which are reached through `AssemblyMode`,
 `LocalFactorMode` and `TraceAssemblyMode` and **are** the device route; and
-**MEQ's own device translation units** — the nine `*Device.cpp` files in
+**MEQ's own device translation units** — the ten `*Device.cpp` files in
 `src/meq` (`CLAUDE.md`, *Layout*), which CMake hands to `nvcc` at the
 architecture it reads out of `config.mk`, and which hold every `mfem::forall`
 launch in `src/meq`. Without CUDA those compile to host stubs and the build is host-only and

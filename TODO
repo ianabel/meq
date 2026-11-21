@@ -25,7 +25,7 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   on them, the throat's source ratio and the field's angle to the ends
   reported, the rotating source on the cut rule in either gauge, and the
   driver running the cut rule beside a box by default ([discretisation]
-  CutRule), refused under --device until CE-6. MirrorBoxCutRule,
+  CutRule), on the device for an mhd box (CE-6). MirrorBoxCutRule,
   ThroatPolygonTests, MirrorGeometry and RotatingMirror are the acceptance.
   - FIX ADAPTIVITY ON THE MIRROR CONFIGURATION (the user's request; M-497).
     The residual estimator refines the plasma's current peak and does not
@@ -38,19 +38,29 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     M-498). The candidate fix
     is a goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
-  - THE j = 0 BOX CRAWLS ON THE CUT RULE, AND THE CURVATURE IS ONE ELEMENT
-    WHOSE OWN psi_h CROSSES THE LABEL FOUR TIMES (M-496, M-499, M-530; ce6's
-    M-512): in the fixed-label box (n = 16, psi_b 0.05) element 423 holds
-    all of || R || and all the curvature, and the tangent amplifies its
-    dofs 6.1e3 times at the stall against 3.0e2 at the root -- the damped
-    loop stalls where that element's equations nearly fold. The bordered box
-    (n = 12) is the same: element 174, an in-element pit of psi_h below the
-    label. The residual and the rule are right, the root keeps the two-arc
-    element, and undamped Newton reaches it in ten steps from the first
-    iterate. The natural monotonicity test closes neither (M-530, declined).
-    Closing it is the user's decision: another acceptance test, or a support
-    an element's interior modes cannot fold (the edge read from the trace or
-    psi*, a change of discretisation).
+  - HELD (the user, 2026-11-20): THE j = 0 BOX CRAWLS ON THE CUT RULE WHERE ONE ELEMENT'S OWN psi_h SITS
+    NEXT TO A CHANGE OF ITS CUT'S TOPOLOGY (M-499, M-550, M-551): two arcs
+    in one element (n = 16, element 423), an arc with both ends on one edge
+    (n = 32, 64), a cut at a vertex (the bordered box, n = 12). The two-arc
+    element is refused where the solve stops without converging and refined
+    (MultiArcElementsError, section 1.9); refined, n = 16 converges in 12
+    quadratic steps. The other two are open: uniform refinement moves the
+    stall rather than removing it, and at n = 64 full Newton from the stall
+    stagnates at 2e-08 to 2.6e-07. At n = 32 the curvature is one
+    element's, whose own psi_h has a saddle inside it 4.8e-03 below the
+    label; the root has none: an iterate's spurious critical point, as the
+    ridge of 423 and M-499's pit are. Not measured: the curvature at the
+    n = 64 and bordered stalls, and whether n = 64's stagnation is a jump of
+    the rule's error at a configuration switch (section 1.7). The candidate
+    cures are design decisions: an acceptance test other than Armijo on
+    || R || (M-530 declined the natural monotonicity test), or the edge read
+    from a continuous field (the trace, or psi*), which makes the element's
+    local equations blind to its own cut, a change of discretisation whose
+    k+1 rate is unmeasured. NEXT, when released: M-452's curvature at the
+    bordered n = 12 stall (elements 65, 66, a vertex 1e-03 from psi_bnd) and
+    at n = 64; whether n = 64's full Newton stagnates on a configuration
+    switch; then the choice above, which is the user's. The probe is
+    runs/twoarc/probe-twoarc.cpp (MODE, N, STRATEGY, ANALYSE, FULL).
   - THE CUT RULE'S GEOMETRY IN SINGLE: R5 locates the interface to 64 eps,
     7.6e-06, and MirrorBoxCutRule's border pieces read 5e-05 to 6e-04 in
     single against 1e-10 in double; promoting CutRule's geometry to double
@@ -215,6 +225,68 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     lands on B. Nothing reaches 0.2. Open: a solve parked at a fold or
     chattering on the support should fail by name (the fold half is M-441's
     item under *The bordered cut rule*).
+
+================================================================================
+The cut rule's device route: what CE-6 has not ported (EDGE-NEWTON-PLAN.md 5.3)
+Raised 2026-11-18.
+================================================================================
+
+  WHAT IS ON THE DEVICE (meq::DeviceCutRoute, CLAUDE_DEVICE.md): K1's
+  certificate, K2's list, K3's rule construction and K4's source for the
+  Newton operator's residual and Jacobian through upstream's additive
+  element-local term, the borders' columns and rows, the corner, the
+  delivered current and the policy's certificates. What is not, each refused
+  under a Device by name (GradShafranovSolver::refuseCutOnDevice()) or a host
+  loop counted and printed:
+  - THE ROTATING SOURCE HAS NO DEVICE FORM (makePlasmaSourceView()), so a
+    rotating mirror on the cut rule is refused under --device by the driver
+    and runs there with CutRule = false; an mhd box takes the route. The
+    port is a SourceKind for meq::RotatingSource, whose species balance
+    closes by a root find.
+  - THE q-DRIVEN ROWS AND INTEGRALS (integratePsiIntegrand(),
+    assemblePsiIntegrandColumn(), assemblePsiIntegrandEdge(),
+    addSourceColumns() for the retained linearisation's source term): no
+    CutQuantity yet, refused under a Device on the cut rule. K4's pattern
+    takes them -- a PsiIntegrandView coefficient per point and the edge's
+    g( 0+ ) part -- and their device forms must then exclude the cut
+    elements as the plasma loops do.
+  - A POLICY'S STIFFNESS (stiffnessShares()), refused likewise; no shipped
+    policy asks for it.
+  - THE X-POINT'S PATCH: certifySplit()'s and certifyPolar()'s rules and the
+    anchored integrands (the Taylor-moved shapes, the jump at the point's own
+    flux) are built and integrated on the host, a handful of elements per
+    evaluation, counted (cutHostClassified()). Porting is K3 on the split's
+    two pieces and the polar rule's Duffy map.
+  - THE POST-SOLVE CONSUMERS: the estimator's eta_1 (Estimator.cpp), the
+    element regions' fractions (elementMaterials()) and Run.cpp's
+    plasmaCurrentOf() build each cut element's rule on the host, once per
+    solve; TODO(CE-6) marks each.
+  - THE DIVERTED LIBRARY FIXTURE IN SINGLE IS BRANCH-SENSITIVE (M-514).
+    CutRouteParity's diverted case on the cut rule converges on the host in
+    double to freegs4e's branch (17 steps under every thread perturbation)
+    and in single to the limited machine's answer; under a Device in single
+    it ends at the relocation cap. The device's first residual is the
+    host's to 2.3e-8 from identical input with F and dF/dpsi in double on
+    both (meq::SourceReal): what differs is each route's real_t geometry
+    and sums, R and the weight from the coordinate field's factors against
+    the host transformation's. M-481's class; SINGLE PRECISION AT DOUBLE'S
+    STANDARD's route (a), compensated residual evaluation, is the fix. On
+    the fixed rule the fixture fails on the host in double at one thread,
+    so it is no control.
+  - THE j = 0 BOX STALLS ON THE HOST (M-512): CutRouteParity's fixed-label
+    box at n = 16 with psi_b = 0.05, 0.10, 0.15 holds a flat residual for its
+    last 8 of 40 steps, in double with no Device; n = 16 at 0.02 and n = 12
+    at 0.02 and 0.05 converge quadratically. A crawl is a defect report.
+  - SINGLE PRECISION'S FLOOR IS ABOVE PRINTED DIGITS ON THE LIMITED MACHINE:
+    host and card agree on Newton steps (23) and differ in psi_bnd's seventh
+    digit, the host's own element terms through the hook as much as K4's
+    (M-513), so the cut route is not the spread: it is the round-off of
+    evaluating the residual (M-481), whose fix is SINGLE PRECISION AT
+    DOUBLE'S STANDARD's route (a).
+  - A DOUBLE-PRECISION CUDA BUILD was not built for CE-6 (the trees were
+    builds/single's and builds/double's configurations); its debug and
+    cuda arms of CutRouteTests and CutRouteParity are the first thing to run
+    on one.
 
 ================================================================================
 SINGLE PRECISION AT DOUBLE'S STANDARD

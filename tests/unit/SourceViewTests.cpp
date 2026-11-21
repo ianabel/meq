@@ -77,120 +77,34 @@ namespace
 	}
 
 	/*
-	 * THE CONTRACT, AND WHY IT IS NOT LITERALLY `==` IN EVERY BUILD.
-	 *
-	 * The file comment's justification for bit-equality is that the two
-	 * expressions "evaluate the same arithmetic in the same order on the same
-	 * DOUBLES". Under `MFEM_PRECISION = single` that premise is false: the POD
-	 * side returns `mfem::real_t`, so it rounds to `float` at every step, while
-	 * `meq::Source` stays `double` -- *Layout* keeps it free of MFEM on purpose.
-	 * The two are then genuinely different computations and no edit to either
-	 * can make them agree to the bit.
-	 *
-	 * **WHAT THE FILE EXISTS TO CATCH SURVIVES THAT INTACT.** A dropped `mu0`,
-	 * an `R` where an `R^2` belongs, a span squared where it should be linear,
-	 * an interval picked on the wrong side of a knot -- every one of those is an
-	 * `O( 1 )` RELATIVE difference. The format's is `O( eps )`: measured over
-	 * this sweep the worst disagreement is **0.54 of one eps** ( 0.276799977
-	 * against 0.27679999999999993 ).
-	 *
-	 * So `exactAgreementFloor()` returns **exactly zero in double** -- where
-	 * this stays the bit-equality it always was -- and 64 eps of the value in
-	 * single, which is 118x the worst measured and five orders below the
-	 * smallest defect this file is for. M-219.
+	 * THE CONTRACT IS `==` IN EVERY BUILD. The POD holds the source in double
+	 * and evaluates it there (meq::SourceReal), as meq::Source does, so the
+	 * two evaluate the same arithmetic in the same order on the same doubles
+	 * under MFEM_PRECISION = single as well: its knots, its coil edges and its
+	 * labels are the profile's own, and a point on a knot or a coil edge is
+	 * one point to both (M-514). A dropped `mu0`, an `R` for an `R^2`, a span
+	 * squared where it should be linear, an interval on the wrong side of a
+	 * knot are all `O( 1 )` relative differences; equality sees each.
 	 */
-	/*
-	 * BOTH ROUTES MUST BE ASKED AT THE SAME ABSCISSA, AND IN SINGLE THAT IS NOT
-	 * AUTOMATIC. `meq::sourceF` takes `mfem::real_t`, so a `double` psi is
-	 * rounded on the way in; `meq::Source::f` takes it as written. When the
-	 * sweep lands ON A KNOT -- which this file chooses deliberately, because
-	 * interval selection is a binary search on one side and `std::upper_bound`
-	 * on the other -- that rounding can put the two on OPPOSITE SIDES of the
-	 * abscissa, and a profile with a flat segment meeting a rising one has a
-	 * genuine kink there. The derivative then differs by the size of the kink,
-	 * which is `O( 1 )` and looks exactly like the defect this file hunts.
-	 *
-	 * Measured: every `dF/dpsi` comparison at `Psi = 0.25` and no other.
-	 *
-	 * So the abscissa is rounded to `real_t` ONCE and both routes are handed
-	 * that value. This is M-189's rule -- *where a caller computes one quantity
-	 * two ways and compares them, both sides must be given the same step* --
-	 * applied to the point rather than to a step. It is a no-op in double,
-	 * where `real_t` IS `double`. M-219.
-	 */
-	double sameAbscissa( double psi )
-	{
-		return static_cast<double>( static_cast<mfem::real_t>( psi ) );
-	}
-
 	bool agrees( double pod, double reference )
 	{
-		return std::abs( pod - reference )
-		       <= meq::tests::exactAgreementFloor( reference );
+		return pod == reference;
 	}
 
-	/*
-	 * AND NEAR A KNOT THE DERIVATIVE IS NOT COMPARABLE POINTWISE IN A SINGLE
-	 * BUILD, WHICH IS A PROPERTY OF THE POD AND NOT OF THE TEST.
-	 *
-	 * `meq::KnotView::psi` is `mfem::real_t` while `meq::Profile`'s abscissae
-	 * are `double` -- the MFEM-free seam again -- so under
-	 * `MFEM_PRECISION = single` the interval BOUNDARY itself moves by up to one
-	 * `float` ulp. Rounding the sweep point to `real_t` does not help; the two
-	 * sides are measuring from different knots.
-	 *
-	 * **AND `dF/dpsi` IS STEEP THERE, WHICH IS THE WHOLE REASON THIS FILE
-	 * SAMPLES ON KNOTS.** Probed at the failing point, `psi = 0.13750000`:
-	 *
-	 *     four ulps below   0
-	 *     the POD           3.8925e-05
-	 *     the profile       1.1122e-05
-	 *     four ulps above   2.0352e-03
-	 *
-	 * The two do not disagree about the FUNCTION; they are evaluating a rapidly
-	 * varying one a few ulps apart, and every value between 0 and 2e-03 is a
-	 * value it legitimately takes there. A pointwise comparison of that is not
-	 * well posed in this format however either side is written.
-	 *
-	 * **SO THE POD MUST LIE IN THE RANGE THE REFERENCE TAKES WITHIN A FEW ULPS
-	 * OF THE SAME ABSCISSA**, which is the strongest statement the format
-	 * supports and keeps every defect this file hunts: a dropped `mu0` is a
-	 * factor of 1.3e-06, an `R` for an `R^2` a factor of `R`, and neither lands
-	 * inside a bracket spanning one knot. In double the two knots are
-	 * identical, the direct comparison passes, and the bracket is never
-	 * reached.
-	 *
-	 * **AND THE SAME THING HAPPENS ONE LEVEL UP, AT A COIL EDGE.** This file's
-	 * coils are `[ 1.85, 2.15 ]` and `[ 1.90, 2.20 ]` and its sweep visits
-	 * `R = 2.20` on purpose, because -- in its own words -- *"meq::Coil::
-	 * contains() is closed and a half-open POD would differ"*. Under single the
-	 * edge itself is a `real_t`, so the two routes compare against bounds an
-	 * ulp apart and the POD reports **-9.2153** where the reference reports
-	 * **0**: not a rounding difference but the whole coil term, switched on or
-	 * off by which side of its own edge the point fell. The bracket covers that
-	 * too, and a genuinely wrong coil term is outside it at every radius rather
-	 * than at one. M-219.
-	 */
+	/// The abscissa both routes are asked at: the same double.
+	double sameAbscissa( double psi )
+	{
+		return psi;
+	}
+
+	/// agrees() at @a psi, the reference @a at evaluated there: kept as the
+	/// sweep's one entry for the derivative near a knot, where both routes
+	/// now read the same knot.
 	template<typename Evaluate>
 	bool agreesNearABoundary( double pod, double psi, Evaluate &&at )
 	{
-		if ( agrees( pod, at( psi ) ) )
-			return true;
-
-		double const ulp = ( std::abs( psi ) + 1.0 )
-		                   *static_cast<double>(
-			                   std::numeric_limits<mfem::real_t>::epsilon() );
-		double lo = at( psi ), hi = lo;
-		for ( double const shift : { -4.0, -1.0, 1.0, 4.0 } )
-		{
-			double const v = at( psi + shift*ulp );
-			lo = std::min( lo, v );
-			hi = std::max( hi, v );
-		}
-		double const slack = meq::tests::exactAgreementFloor( hi - lo );
-		return pod >= lo - slack && pod <= hi + slack;
+		return agrees( pod, at( psi ) );
 	}
-
 
 }
 
@@ -296,7 +210,7 @@ BOOST_AUTO_TEST_CASE( theViewReproducesTheMirrorBoxOnAllThreeSides )
 	BOOST_TEST_REQUIRE( meq::makeSourceView( source, view, knots ) );
 	BOOST_TEST( view.confineToPlasma == 1 );
 	BOOST_TEST( view.supportShape == static_cast<int>( meq::PlasmaSupportShape::Box ) );
-	BOOST_TEST( view.axialEdge == static_cast<mfem::real_t>( zEdge ) );
+	BOOST_TEST( view.axialEdge == zEdge );
 
 	int inside = 0, innerSide = 0, outerSide = 0, beyondThroat = 0;
 	for ( double const z : { 0.0, 0.3, -zEdge, zEdge, 0.61, -2.0 } )
@@ -318,7 +232,7 @@ BOOST_AUTO_TEST_CASE( theViewReproducesTheMirrorBoxOnAllThreeSides )
 			double hostAxis = 0.0, hostBoundary = 0.0;
 			BOOST_TEST_REQUIRE( source.normalisationDerivatives(
 				1.3, z, psi, hostAxis, hostBoundary ) );
-			mfem::real_t viewAxis = 0, viewBoundary = 0;
+			meq::SourceReal viewAxis = 0, viewBoundary = 0;
 			meq::sourceNormalisationDerivatives( view, knots.data(), 1.3, z, psi,
 			                                     viewAxis, viewBoundary );
 			BOOST_TEST( agreesNearABoundary( viewAxis, psi,
@@ -665,7 +579,7 @@ BOOST_AUTO_TEST_CASE( thePodReproducesTheResidualIntegrandThroughACoilWrapper )
 	BOOST_TEST_REQUIRE( meq::makePlasmaSourceView( wrapped, view, knots ) );
 
 	std::vector<meq::CoilView> coilViews;
-	mfem::real_t mu0 = 0;
+	meq::SourceReal mu0 = 0;
 	BOOST_TEST_REQUIRE( meq::makeCoilViews( wrapped, coilViews, mu0 ) );
 	BOOST_TEST_REQUIRE( coilViews.size() == 2u );
 
