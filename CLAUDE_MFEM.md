@@ -257,11 +257,13 @@ absolute timing table wants re-taking afterwards —
 [M-138](MEASUREMENTS.md#m-138)'s budget is absolute; a ratio between two MEQ
 binaries on one library survives.
 
-**BOTH INSTALLS ARE CURRENT** at `meq-integration` `c9b561fdc1`:
+**BOTH INSTALLS ARE CURRENT** at `meq-integration` `45f33bf649`:
 `SimplexCutIntegrationRules`, `ReconstructElements()`,
 `BuildReconstructionOperator()`, `HDGFaceColours()`,
-`DarcyHybridization::SetCompensatedResidual()` and `DarcyForm::Reconstruct()`'s
-device flux-law overload in both installs' headers, the twenty contained.
+`DarcyHybridization::SetCompensatedResidual()`, `SetCompensatedAssembly()`,
+`CanCompensateAssembly()` and `CanCompensateElementLoop()`, and
+`DarcyForm::Reconstruct()`'s device flux-law overload in both installs'
+headers, the twenty contained.
 
 **THE INSTALL'S `MFEM_GIT_STRING` IS THE CONFIGURE'S, NOT THE BUILD'S.** MFEM's
 CMake runs `git describe` at configure time, so `cmake --build --clean-first`
