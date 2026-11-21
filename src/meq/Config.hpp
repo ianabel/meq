@@ -807,6 +807,28 @@ namespace meq
 		/// once real mirror runs exist.
 		std::optional< double > throatWarningRatio;
 
+		/**
+		 * A ROTATING BOX'S BAND-EDGE EXTENSION (PYTHON-PLAN.md PY-6, *The
+		 * edge*; meq::BandEdgeExtension), applied to the band tables a front
+		 * end hands in on psi_N in [ alpha, 1 - alpha ], alpha
+		 * `[output] MirrorBandEdge`, and the report every rotating box solve
+		 * makes of the edge ratios n_s( alpha )/n_s,peak and
+		 * F( alpha )/F_peak. Beside a rotating box only.
+		 *
+		 * `BandEdgeOrder` j >= 0, F ~ t^j at each label and each density
+		 * ~ t^( j + 1 ); absent derives it as the polynomial degree k, the
+		 * smallest that leaves the label at the design orders.
+		 * `BandEdgeSmoothness`, 1 or 2, the join's C^n at the band edge.
+		 * `BandEdgeIntervals` >= 1, the Hermite intervals on each side; 0
+		 * derives it (meq::bandEdgeIntervals()). `BandEdgeWarningRatio` > 0,
+		 * the edge ratio above which the run warns; absent is
+		 * meq::bandEdgeWarningRatioDefault's.
+		 */
+		std::optional< int > bandEdgeOrder;
+		int bandEdgeSmoothness = 1;
+		int bandEdgeIntervals = 0;
+		std::optional< double > bandEdgeWarningRatio;
+
 		/// Whether the support is a mirror's box. Every driver branch that is
 		/// different on a mirror asks this rather than comparing the enum.
 		bool supportIsBox() const

@@ -4823,6 +4823,73 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		"\n[boundary.xpoint]\nR = 0.5\nZ = -1.0\n[solver]\nTopologyRetry = 1\n" ) ).empty() );
 }
 
+/// `[source] BandEdge*`: A ROTATING BOX'S BAND-EDGE EXTENSION (PYTHON-PLAN.md
+/// PY-6). Their defaults -- the edge order absent, for the run to derive as
+/// k; C^1; the interval count derived; the warning threshold absent -- each
+/// off its default, integer nodes read as numbers; and every refusal: beside
+/// anything but a box, an order below zero, a smoothness other than 1 or 2,
+/// a negative interval count, a threshold that is not positive, and the keys
+/// on the mhd source, which takes no tables.
+BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
+{
+	std::string const box = electrodeTable + limiterTable;
+	{
+		meq::SourceConfig const d = parse( rotatingSource( boxScalars, box ) ).getSource();
+		BOOST_TEST( !d.bandEdgeOrder );
+		BOOST_TEST( d.bandEdgeSmoothness == 1 );
+		BOOST_TEST( d.bandEdgeIntervals == 0 );
+		BOOST_TEST( !d.bandEdgeWarningRatio );
+	}
+	{
+		meq::SourceConfig const c = parse( rotatingSource( boxScalars
+			+ "BandEdgeOrder = 0\nBandEdgeSmoothness = 2\nBandEdgeIntervals = 7\nBandEdgeWarningRatio = 1\n",
+			box ) ).getSource();
+		BOOST_TEST( c.bandEdgeOrder.value_or( -1 ) == 0 );
+		BOOST_TEST( c.bandEdgeSmoothness == 2 );
+		BOOST_TEST( c.bandEdgeIntervals == 7 );
+		BOOST_TEST( c.bandEdgeWarningRatio.value_or( 0.0 ) == 1.0 );
+	}
+
+	struct Refusal
+	{
+		char const * what;
+		std::string text;
+		char const * key;
+	};
+	std::string const oneSided = "Normalised = true\nPsiAxis = 1.0\nConfineToPlasma = true\n";
+	std::vector< Refusal > const refusals = {
+		{ "BandEdgeOrder without the box", rotatingSource( oneSided + "BandEdgeOrder = 2\n", "" ),
+		  "source.BandEdgeOrder" },
+		{ "BandEdgeSmoothness without the box", rotatingSource( oneSided + "BandEdgeSmoothness = 1\n", "" ),
+		  "source.BandEdgeSmoothness" },
+		{ "BandEdgeIntervals without the box", rotatingSource( oneSided + "BandEdgeIntervals = 4\n", "" ),
+		  "source.BandEdgeIntervals" },
+		{ "BandEdgeWarningRatio without the box", rotatingSource( oneSided + "BandEdgeWarningRatio = 0.1\n", "" ),
+		  "source.BandEdgeWarningRatio" },
+		{ "BandEdgeOrder = -1", rotatingSource( boxScalars + "BandEdgeOrder = -1\n", box ), "source.BandEdgeOrder" },
+		{ "BandEdgeSmoothness = 0", rotatingSource( boxScalars + "BandEdgeSmoothness = 0\n", box ),
+		  "source.BandEdgeSmoothness" },
+		{ "BandEdgeSmoothness = 3", rotatingSource( boxScalars + "BandEdgeSmoothness = 3\n", box ),
+		  "source.BandEdgeSmoothness" },
+		{ "BandEdgeIntervals = -1", rotatingSource( boxScalars + "BandEdgeIntervals = -1\n", box ),
+		  "source.BandEdgeIntervals" },
+		{ "BandEdgeWarningRatio = 0", rotatingSource( boxScalars + "BandEdgeWarningRatio = 0\n", box ),
+		  "source.BandEdgeWarningRatio" },
+		{ "BandEdgeWarningRatio = inf", rotatingSource( boxScalars + "BandEdgeWarningRatio = inf\n", box ),
+		  "source.BandEdgeWarningRatio" } };
+	for ( Refusal const & r : refusals )
+	{
+		std::string const key = refusedKey( r.text );
+		BOOST_TEST( key == r.key, r.what << ": refused at '" << key << "' where the refusal belongs at '"
+		            << r.key << "'" << ( key.empty() ? " -- it PARSED" : "" ) );
+	}
+	// The mhd source takes no tables, so no band: each key is unknown there.
+	for ( NamedBuilder const & source : normalisedSources() )
+		if ( std::string( source.name ) != "rotating" )
+			BOOST_TEST( refusedKey( source.build( boxScalars + "BandEdgeOrder = 2\n", box ) ) == "source.BandEdgeOrder",
+			            source.name );
+}
+
 /// `[source] Gauge`: THE MIDPLANE GAUGE IS A MIRROR'S, AND EVERYWHERE ELSE IT IS
 /// REFUSED BY NAME. It parses on the boxed rotating
 /// source and carries no radius; it is refused beside a ReferenceRadius it

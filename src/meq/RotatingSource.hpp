@@ -449,6 +449,29 @@ namespace meq
 			 */
 			LabelCheck labelCheck( std::shared_ptr<Profile const> curve ) const;
 
+			/**
+			 * |F|/R ALONG A CURVE, at ( R_g( x ), 0, x ): its peak over
+			 * x in [ 0, 1 ], on @a samples equal steps and at @a at, and its
+			 * value at each of @a at. |F|/R is mu0 |j_phi|, as labelCheck()
+			 * reads it. What the band-edge report reads at x = alpha and
+			 * 1 - alpha on the solved midplane crossing (meq::Run,
+			 * PYTHON-PLAN.md PY-6).
+			 *
+			 * In every gauge: Gauge::FixedRadius reads no curve and is
+			 * evaluated as it stands; the crossing gauges on a copy carrying
+			 * @a curve, as labelCheck() does.
+			 *
+			 * @throws std::invalid_argument for a null curve or fewer than two
+			 *         samples.
+			 */
+			struct CurveReading
+			{
+				double peak = 0.0;
+				std::vector<double> values;
+			};
+			CurveReading sourceAlong( std::shared_ptr<Profile const> curve, std::vector<double> const &at,
+			                          int samples = 1024 ) const;
+
 			/// The table setMidplaneCrossing() last gave, or null.
 			Profile const *midplaneCrossing() const;
 

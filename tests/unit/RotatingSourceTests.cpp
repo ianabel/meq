@@ -736,6 +736,70 @@ BOOST_AUTO_TEST_CASE( dFdPsiAgreesWithACentralDifferenceForThreeSpecies )
 	}
 }
 
+/// EVERY DENSITY ZERO AT ONCE, as at a label where a profile set vanishes --
+/// the box's precondition, and meq::BandEdgeExtension's densities. Three
+/// species, the general closure, each density c_s psi^q g_s( psi ): at psi = 0
+/// (97) is 0 = 0, and the closure takes its limit, the root of the leading
+/// coefficients. F and dF/dpsi there are finite and the limits of their values
+/// beside it, at q = 1, where F stands at the label, and at q = 2, where it
+/// vanishes; and at q = 3, where every term of the plasma's is zero.
+BOOST_AUTO_TEST_CASE( theClosureTakesItsLimitWhereEveryDensityVanishes )
+{
+	for ( int q : { 1, 2, 3 } )
+	{
+		auto power = [ q ]( double c, double a )
+		{
+			// c psi^q ( 1 + a psi ), with its two derivatives.
+			return analytic(
+				[ = ]( double psi ) { return c*std::pow( psi, q )*( 1.0 + a*psi ); },
+				[ = ]( double psi ) { return c*( q*std::pow( psi, q - 1 )*( 1.0 + a*psi ) + a*std::pow( psi, q ) ); },
+				[ = ]( double psi )
+				{
+					return c*( q*( q - 1.0 )*( q >= 2 ? std::pow( psi, q - 2 ) : 0.0 )*( 1.0 + a*psi )
+					           + 2.0*q*a*std::pow( psi, q - 1 ) );
+				} );
+		};
+		std::vector<meq::Species> species( 3 );
+		species[ 0 ].mass = deuteronMass;
+		species[ 0 ].charge = 1.0;
+		species[ 0 ].temperature = ionTemperatureProfile();
+		species[ 0 ].density = power( 4.0e19, 0.7 );
+		species[ 1 ].mass = 6.0*deuteronMass;
+		species[ 1 ].charge = 6.0;
+		species[ 1 ].temperature = analytic( carbonTemperature, carbonTemperaturePrime, carbonTemperatureDoublePrime );
+		species[ 1 ].density = power( 2.0e18, -0.4 );
+		species[ 2 ].mass = electronMass;
+		species[ 2 ].charge = -1.0;
+		species[ 2 ].temperature = electronTemperatureProfile();
+		species[ 2 ].density = meq::neutralisingDensity( species, 2 );
+		meq::RotatingSource const source( species, rotationProfile(), ggPrimeProfile(), referenceRadius );
+
+		for ( double radius : testRadii )
+		{
+			double const f0 = source.f( radius, 0.0, 0.0 );
+			double const d0 = source.dFdPsi( radius, 0.0, 0.0 );
+			BOOST_TEST_REQUIRE( ( std::isfinite( f0 ) && std::isfinite( d0 ) ),
+				"q = " << q << ", R = " << radius << ": F " << f0 << ", dF/dpsi " << d0 );
+			// The scale: F and its slope a little way in.
+			double const scale = std::fabs( source.f( radius, 0.0, 0.05 ) ) + 0.05*std::fabs( source.dFdPsi( radius, 0.0, 0.05 ) );
+			double const h = 1.0e-6;
+			// Continuity of F and of dF/dpsi into psi = 0, to O( h ).
+			BOOST_TEST( std::fabs( f0 - source.f( radius, 0.0, h ) ) <= 1.0e-4*scale,
+				"q = " << q << ", R = " << radius << ": F( 0 ) " << f0 << " against F( h ) " << source.f( radius, 0.0, h ) );
+			BOOST_TEST( std::fabs( d0 - source.dFdPsi( radius, 0.0, h ) )*0.05 <= 1.0e-4*scale,
+				"q = " << q << ", R = " << radius << ": dF/dpsi( 0 ) " << d0 << " against "
+				<< source.dFdPsi( radius, 0.0, h ) );
+			// The plasma's part vanishes with the densities' first
+			// derivatives, and g g' is what is left.
+			if ( q >= 2 )
+				BOOST_TEST( f0 == ( *ggPrimeProfile() )( 0.0 ) );
+			if ( q == 1 )
+				BOOST_TEST( std::fabs( source.potential( radius, 0.0 ) - source.potential( radius, h ) )
+				            <= 1.0e-4*std::max( keV, std::fabs( source.potential( radius, 0.05 ) ) ) );
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE( theHeavyImpurityIsCentrifugallyEnriched )
 {
 	// The physics the whole exercise is for, and a control on the sign of phi_0:

@@ -549,6 +549,57 @@ namespace meq
 		double const wPrime = 2.0*w0*wPrime0;
 		double const wDoublePrime = 2.0*( wPrime0*wPrime0 + w0*wDoublePrime0 );
 
+		/*
+		 * EVERY DENSITY ZERO AT ONCE: a plasma edge where the profiles vanish
+		 * together, which is the box's precondition at its labels and what
+		 * meq::BandEdgeExtension's densities do there -- and the cut rule
+		 * reads F exactly on the label. (97) is then 0 = 0 and the root find
+		 * below 0/0. Its limit is the root for the LEADING TAYLOR
+		 * COEFFICIENTS: with n_s0 ~ c_s t^q in t = psi - psi_edge, (97)
+		 * divided by t^q is Sum_s Z_s ( n_s0/t^q ) e^A_s = 0, so the closure
+		 * runs on n_s0/t^q, whose value and slope are n^( q )/q! and
+		 * n^( q + 1 )/( q + 1 )!. A profile carries two derivatives, so at
+		 * q = 1 the root and its slope are exact and the curvature drops
+		 * n''', and at q = 2 the root is exact; both enter F and its
+		 * derivative only beside a zero density, the slope at q = 1 aside.
+		 * Vanishing to third order or more, every term of F, dF/dpsi and
+		 * the label derivatives carries a zero density, and the potential
+		 * is not read: zero.
+		 */
+		bool allZero = true;
+		for ( std::size_t s = 0; s < n; ++s )
+			allZero = allZero && nRef[ s ] == 0.0;
+		if ( allZero )
+		{
+			bool firstZero = true, secondZero = true;
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				firstZero = firstZero && nRefPrime[ s ] == 0.0;
+				secondZero = secondZero && nRefDoublePrime[ s ] == 0.0;
+			}
+			if ( firstZero && secondZero )
+			{
+				State edge{};
+				for ( std::size_t s = 0; s < n; ++s )
+					edge.exponent[ s ] = speciesData[ s ].mass*w*h/t[ s ];
+				return edge;
+			}
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				if ( !firstZero )
+				{
+					nRef[ s ] = nRefPrime[ s ];
+					nRefPrime[ s ] = 0.5*nRefDoublePrime[ s ];
+				}
+				else
+				{
+					nRef[ s ] = 0.5*nRefDoublePrime[ s ];
+					nRefPrime[ s ] = 0.0;
+				}
+				nRefDoublePrime[ s ] = 0.0;
+			}
+		}
+
 		// The centrifugal half of the exponent, which does not move during the
 		// solve, and the value of Sum_s Z_s n_s at a trial potential. Evaluated
 		// with the largest exponent factored out, so that a high Mach number
@@ -844,6 +895,34 @@ namespace meq
 			}
 		out.relative = out.peak > 0.0 ? out.worst/out.peak
 		                              : ( out.worst > 0.0 ? std::numeric_limits<double>::infinity() : 0.0 );
+		return out;
+	}
+
+	RotatingSource::CurveReading RotatingSource::sourceAlong( std::shared_ptr<Profile const> curve,
+	                                                          std::vector<double> const &at, int samples ) const
+	{
+		if ( !curve )
+			throw std::invalid_argument( "meq::RotatingSource::sourceAlong: the curve must not be null" );
+		if ( samples < 2 )
+			throw std::invalid_argument( "meq::RotatingSource::sourceAlong: the peak needs at least two samples" );
+
+		RotatingSource probe( *this );
+		if ( gaugeChoice != Gauge::FixedRadius )
+			probe.midplaneTable = curve;
+		auto reading = [ & ]( double x )
+		{
+			double const radius = ( *curve )( x );
+			return radius > 0.0 ? std::fabs( probe.f( radius, 0.0, x ) )/radius : 0.0;
+		};
+
+		CurveReading out;
+		for ( int i = 0; i <= samples; ++i )
+			out.peak = std::max( out.peak, reading( static_cast<double>( i )/samples ) );
+		for ( double x : at )
+		{
+			out.values.push_back( reading( x ) );
+			out.peak = std::max( out.peak, out.values.back() );
+		}
 		return out;
 	}
 
