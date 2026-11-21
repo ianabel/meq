@@ -913,7 +913,8 @@ at `21235d6`.
   **Isotropic and moments only**: the pickup distribution `f_p( E, μ )` is a
   design note (`notes/2026-11-18-pickup-kinetics-interface.md`) with no code.
 * **Its own line solve** (`field_line.solve_line`) derives `ω`, the midplane
-  densities and `φ( l )` from the contents and each line's `B( l )`, `R( l )`.
+  densities and `φ( l )` from the contents and each line's `B( l )`, `R( l )`;
+  it is the coupling's closure, and MEQ does no line solve of its own (DM3).
 * **Its label** is the normalised volume on `[0, 1]`, its ends at fixed
   midplane radii (`Rmin`, `Rmax`; GF1's 0.10 and 0.30 m).
 * **Its geometry** is a `FieldLineTable`, swapped by `set_field()`, read by
@@ -968,8 +969,9 @@ profile to the labels (`PYTHON-PLAN.md`, *The edge*).
 
 ### 8.3 Decisions
 
-DM1, DM2, DM3 and DM5 are the user's, decided 2026-11-21. DM4 was not put to
-the user; it is the default the stages build on until the user says otherwise.
+DM1, DM2, DM3 and DM5 are the user's, decided 2026-11-21, DM3 with the
+refinements below. DM4 was not put to the user; it is the default the stages
+build on until the user says otherwise. DM6 is open.
 
 **DM1. The label and its band — decided 2026-11-21: MaNTA's `x` affine in
 `ψ_N` on `[α, 1 − α]`, one `α` both codes read.** `ψ_N` is linear in `ψ`,
@@ -994,26 +996,67 @@ transient with D7.
 the content-driven solve. The interface accepts anisotropy (a per-surface
 `f_s`) from the start, but initial testing uses the isotropic interface.
 Wherever a data type or signature carries MaNTA's state into MEQ, it is shaped
-so `f_s` fits without a signature change.** Isotropic, `Π` is
-`T_i = (2/3) E_i / Σ_i n_i`, `T_e = (2/3) E_e / Σ_i Z_i n_i`, node-local
-quotients of contents (`V′` cancels); the ion contents and `L` the right-hand
-sides of content rows; the `N_s` and `ω` knots border unknowns; the electrons
-the neutralising species. The loop's pointwise tables are its line solve's
-outputs on the previous geometry, so with them `G` is not a function of `p`,
-which §1's contract requires; with contents it is, and the response is one
-`J`. A per-surface `f_s` (`ANISOTROPY-PLAN.md` AN-7) enters as one more member
-of the state MaNTA hands over, beside the moments it then supplies; until AN-7
-a session refuses an anisotropic state by name. Two parts of this decision:
+so `f_s` fits without a signature change.** The user refined it the same day,
+in two parts:
 
-* **The gauge: the fixed radius** (`ReferenceRadius`). With `N_s` solved from
-  contents the gauge only parametrises it, and `linearise()` refuses the
-  midplane gauge; a session refuses it by name (MC-0). Midplane densities can
-  be slots.
-* **Whose closure.** *Recommended, not yet put to the user: MaNTA keeps its
-  line solve* (it needs `φ( l )`), and at a converged coupled state its `ω`
-  and midplane densities agree with MEQ's to the discretisation error,
-  asserted; a disagreement is a closure mismatch to settle with MaNTA (shared
-  `T_i`, the electrons).
+* **The content is `f_s` plus a sum of analytic Maxwellians, per species.**
+  Each species' distribution is a numerical part `f_s` and any number of
+  analytic Maxwellians, each given by its own parameters on the surfaces —
+  density, temperature, and the rotation's drift where it applies. **An
+  isotropic case is this interface with `f_s = 0`**, not a separate one: one
+  Maxwellian per species and an empty numerical part. Only `f_s = 0` is
+  tested until AN-7 (`ANISOTROPY-PLAN.md`); a numerical part, or more than
+  one Maxwellian of a species, is refused by name until MEQ's source reads
+  it. On `manta/session` the type is `meq::SessionInput`
+  (`src/meq/SessionInput.hpp`).
+* **MaNTA's line solve is the closure, and MEQ does none of its own.** It
+  finds `φ( l )` along each line, `ω` and the midplane densities from the
+  contents and each line's geometry; in tier 1 it sits inside MaNTA's
+  residual at the current geometry, so `φ` is part of MaNTA's state and a
+  legitimate input to MEQ. **MEQ evaluates its source from the contents, `φ`
+  and `ω` directly**; quasineutrality is MaNTA's, asserted at convergence and
+  not solved by MEQ. The response then owes `∂R/∂φ` beside `∂R/∂(contents)`;
+  MaNTA carries its line solve's dependence on the geometry. How `φ( l )` is
+  parametrised on MEQ's moving geometry is open (DM6).
+
+Isotropic, `Π` is `T_i = (2/3) E_i / Σ_i n_i`, `T_e = (2/3) E_e / Σ_i Z_i n_i`,
+node-local quotients of contents (`V′` cancels). The loop's pointwise tables
+are its line solve's outputs on the previous geometry, so with them `G` is
+not a function of `p`, which §1's contract requires; with contents, `φ` and
+`ω` as MaNTA's state it is, and the response is one `J`.
+
+* **The gauge: the fixed radius** (`ReferenceRadius`). With `φ` given the
+  gauge only fixes where `φ`'s constant is read; `linearise()` refuses the
+  midplane gauge, and a session refuses it by name (MC-0). Midplane densities
+  can be slots.
+* **What remains of the content rows** (MC-7). With `φ` and `ω` given, a
+  species' density along a line is its reference density times a known
+  factor, `n_s = N_s( ψ ) exp( −( Z_s e φ − m_s ω² R²/2 )/T_s )` for each
+  Maxwellian, so the content of a line, `∫ n_s dl/B`, is linear in `N_s`:
+  **`N_s` follows explicitly per line** — content over the line's
+  `∫ exp( … ) dl/B` — and the midplane densities with it, with no Newton of
+  their own; **`ω` is an input and no border unknown**. Where MaNTA's
+  contents are cell integrals between faces rather than per line, `N_s` on a
+  cell is a few knots fixed by a small linear system per evaluation, still
+  explicit in the state. Either way `N_s` depends on the geometry, so it sits
+  inside the source's evaluation, and its `ψ`-derivative (the tube integrals'
+  domain derivative, the cut rule's) is in the one bordered Newton's
+  Jacobian; the border unknowns are `ψ_inner` and `ψ_bnd` alone.
+
+**DM6. How `φ( l )` is parametrised on MEQ's geometry — open; a design point
+for the user.** `φ` must stay a function on MEQ's geometry while `ψ` moves,
+and the arc length along a line changes with the solve. Three candidates:
+
+| | the derivative | the throat |
+|---|---|---|
+| **`( ψ_N, B/B_mid )`** — MaNTA's natural variable for mirror-trapped particles | `B` is read from `q_h`, which jumps at element faces (MC-2), so `φ` at fixed `B/B_mid` inherits the jumps, and moving `ψ` moves the point through `δq` as well as `δψ` | **not a coordinate there on GF1**: `B`'s maximum sits a short way inside the throat plane, `B_throat/B_max` within a few 1e-4 of one (M-446), so `B/B_mid` folds near each end and names two points; each half needs its own branch, and the range `[ 1, R_m ]` moves with the mirror ratio |
+| **`( ψ_N, s )`** — each half's normalised arc length, `s = 0` the midplane and `±1` the throats: the coordinate of DM4's nodes | the point at fixed `s` moves by the extraction's own fixed-`s` displacement, which MEQ already computes (`dR/dV` at fixed `s`, `MirrorExtraction.hpp`) and which MC-6's `E'` differentiates anyway | fixed domain `[ −1, 1 ]` on any end shape, plane or fitted polygon; the throats and the midplane pinned; `φ` at the CGL nodes shares DM4's slot layout |
+| **`( ψ_N, z )`** | the simplest: at fixed `z` a point moves in `R` only, `δR = −δψ/∂_R ψ` | on fitted ends (GF1's, `AlignPlasma`) the end is `z = g( R )`, so each line's `z` range moves with `ψ` and adds end terms; on plane ends it is fixed |
+
+*Recommended: `( ψ_N, s )`.* Its domain does not move on GF1's fitted ends,
+it is single-valued where `B/B_mid` folds, and its derivative is one MEQ
+builds for MC-6 regardless; MaNTA's line solve already integrates in `s`
+(`dl_j = L_half w_j`, DM4), so `φ_j` at the CGL nodes is what it has.
 
 **DM4. The slot list — the default, not put to the user: what
 `FieldLineTable` carries, by name, per line at MaNTA's fixed label points**:
@@ -1045,7 +1088,7 @@ to MC-4; MaNTA's run as a function of its state needs MC-7.
 | **MC-4** | **`meq.Session`**: `resolve`, `snapshot`, geometry on a snapshot, the extension | The module against `meq::Run` to the bit (`PythonDriverParity`'s pattern); one loose-loop iterate replayed through `resolve` equal to `set_profile` and `solve()` at a printed cost ratio. **Tier 0 on the mirror**: MaNTA's loop can move onto it |
 | **MC-5** | **`∂R/∂T` and `J^{-1}` on the box**: `requireTableDerivative()` reads cut elements through a `CutReading` with no edge term; §4.3's session half | `TableDerivative`'s differenced columns on the mirror box at `j = 0` and `j ≥ 1` on the cut rule, the transpose to round-off; a `LinearisedSolve` box case, the retained tangent with both label rows against two converged session solves at `ψ`'s rates (M-373, M-375's pattern); `linearisedInverseNorm()` along GF1's density ramp (DM5) |
 | **MC-6** | **`E'` on the open lines** (`manta/shape-derivative`): the derivative of `extractMirrorGeometry()` with MC-1's decisions frozen — the crossing's root, each node's position and `B_j` through `δψ*`, `δq*`, the halves' lengths, `V′`; the ends are fixed planes, so no end term | `E'` against a central difference of a frozen extraction to its truncation; `E'^T` by the dot-product test; frozen equal to free where no decision changes; `G′ dp` composed with MC-5 against MC-2's differenced `G` |
-| **MC-7** | **The content-driven solve on the mirror** (`manta/content-solve`, §4.8): per ion species per MaNTA cell the particle content, per cell `L`, as volume integrals between level sets and the box's ends (the tube contents, weight `dl/B`); `N_s` and `ω` knots on MaNTA's faces as border unknowns; the fixed-point reference. Rows as the amount inside a face, so each meets one level set beside the labels'; their `ψ`-derivative is the cut rule's domain derivative (CE-1, CE-8) | §4.8's: the knot count and closure measured; the contents reproduced to Newton's tolerance, Newton quadratic; the monolithic solve at the fixed-point reference to its outer tolerance; DM3's closure agreement. An element two rows' levels cut, measured as CE-8 measures its doubly cut element |
+| **MC-7** | **The content-driven solve on the mirror** (`manta/content-solve`, §4.8), shrunk by DM3: MEQ's source from the contents, `φ` (DM6's parametrisation) and `ω`, each species' `N_s` explicit per line (or per cell by a small linear system) inside the source's evaluation, so the border unknowns are `ψ_inner` and `ψ_bnd` alone; the tube contents' weight `dl/B` and their `ψ`-derivative the cut rule's domain derivative (CE-1, CE-8); `∂R/∂φ` beside `∂R/∂(contents)` | the contents reproduced to Newton's tolerance, Newton quadratic; `N_s` and the midplane densities against a direct quadrature of each line; `∂R/∂φ` and `∂R/∂(contents)` against central differences; quasineutrality of MaNTA's `φ` asserted at a converged coupled state; an element two levels cut, measured as CE-8 measures its doubly cut element |
 | **MC-8** | **The adapter on `MirrorPlasma`** (`manta/adapter`): the Python `EquilibriumModel` with DM4's slots and DM3's `Π`; on MaNTA's side the case declares its slots and takes DM1's `x` (a request to its owner) | §6's coupled acceptance on DM5's point: tier 0, tier 1 differenced and tier 1 MEQ's own reach one steady state to the integration error, with the equilibrium-solve counts; the loose loop's fixed point (PY-6) the reference where it converges |
 
 **Deferred under the mirror focus**, being the tokamak's: CE-2 to CE-5 and
