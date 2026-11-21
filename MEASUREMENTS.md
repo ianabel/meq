@@ -23555,6 +23555,32 @@ default does not fail on this rung; it reports a wrong equilibrium in 11
 steps.** It is the default's element fold ([M-345](#m-345), [M-347](#m-347)),
 which the following `τ` lifts (M-348).
 
+**The driver refuses such an answer** (`GradShafranovSolver::elementFold()`,
+exit 2, nothing written, unless the run is on `TauFollowsReaction`):
+
+| run | exit | elements past | worst `c_K/λ_K`, at `( R, z )` | `ψ_ax` printed |
+|---|---|---|---|---|
+| GF1 L1 `k = 3`, `τ₀ = 3`, fixed rule | 2 | 5 of 4760 | 9.94, ( 0.2945, −0.0040 ) | |
+| the same, cut rule (the box default) | 2 | 5 of 4760 | 9.94, ( 0.2945, −0.0040 ) | |
+| the same, `TauFollowsReaction = 10` | 0 | — | — | |
+| GF1 L2 `k = 3` `τ₀ = 3`; L1 `k = 3` and L0 `k = 1` at `τ₀ = 30`; L0 `k = 2` at `θ = 10` | 0 | — | — | |
+| `free-boundary-halfdisc`, shipped | **2** | 112 of 2413 | 6.27, ( 0.0177, −0.6552 ) | 1.014901e-01 |
+| the same, `NR` 64, `NZ` 128 | 2 | 224 of 9837 | 6.27, ( 0.0089, 0.6818 ) | 1.014726e-01 |
+| the same, `TauFollowsReaction = 10` | 0 | — | — | 1.014904e-01 |
+| the same, `Tau = 10` | 0 | — | — | 1.014911e-01 |
+
+Every other shipped example exits as on main (`runs/fallback/examples-pre-double`;
+`machine-b-ffprime`, `-shaped`, `machine-c-mast-shaped`, `machine-d-tcv` and
+`machine-g-mastu-shaped` 2, `manufactured` 1, on main's `f427e5e` and
+`ddd2068` too). **The half-disc is refused and is not a spurious root**: its
+source fills the domain, so on the symmetry axis the reaction is
+`(gg′)′/R`, and the elements past the criterion are the column touching
+`R = 0` at centroid `R = h/3`, in the vacuum, where `c_K ∝ 1/h` and
+`λ_K ∝ 1/h`: the ratio is 6.27 on both meshes and refinement never clears
+it. The following `τ` lands 3e-6 from the refused answer and refining moves
+it 1.7e-4, so the answer is the resolved branch's. Whether the criterion
+holds at an element on the axis is OPEN (`TODO`).
+
 **Setup.** Branch `device-fallback` at `d46efee`, double, MFEM
 `meq-integration` `c9b561fdc1`; GF1's L1 `k = 3` configuration from M-348's
 sweep (`CutRule = false`), 4 threads. **Reproduce.** `runs/fallback/l1k3/`:
