@@ -13350,6 +13350,169 @@ namespace
 		return out;
 	}
 
+	GradShafranovSolver::ElementFold GradShafranovSolver::elementFold( int keep ) const
+	{
+		ElementFold out;
+		if ( !prepared || !nonlinearSource || !sourceIntegrator )
+			return out;
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const ne = mesh.GetNE();
+		out.elements = ne;
+
+		// c_K: the kernel under a Device, the point route for a source with
+		// no POD form, the host loop otherwise -- sourceTableReach()'s three.
+		std::vector<double> peak( static_cast<std::size_t>( ne ), 0.0 );
+		bool done = false;
+		if ( devicePointRoutesAllowed && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+		{
+			SourceView view{};
+			mfem::Vector peaks;
+			if ( plasmaLoopsAvailable( view )
+			     && plasmaLoops.integrate( PlasmaQuantity::ReactionPeak, view, npcConstants, solution,
+			                               blockOffsets[ 1 ], peaks, nullptr ) )
+			{
+				++devicePointRoutesCount;
+				mfem::real_t const *const p = peaks.HostRead();
+				for ( int e = 0; e < ne; ++e )
+					peak[ static_cast<std::size_t>( e ) ] = static_cast<double>( p[ e ] );
+				done = true;
+			}
+		}
+		if ( !done && pointRouteOpen() )
+		{
+			mfem::Vector psiAt;
+			mfem::Vector const *radiusAt = nullptr;
+			mfem::Vector const *zAt = nullptr;
+			mfem::Vector const *weightAt = nullptr;
+			int perElement = 0;
+			if ( plasmaLoops.pointValues( solution, blockOffsets[ 1 ], psiAt, radiusAt, zAt, weightAt,
+			                              perElement ) )
+			{
+				++devicePointRoutesCount;
+				mfem::real_t const *const psiHost = psiAt.HostRead();
+				mfem::real_t const *const radiusHost = radiusAt->HostRead();
+				mfem::real_t const *const zHost = zAt->HostRead();
+				for ( int e = 0; e < ne; ++e )
+					for ( int i = 0; i < perElement; ++i )
+					{
+						int const at = e*perElement + i;
+						double const total = psiHost[ at ] + conductorPsiAtQuadrature( e, i );
+						peak[ static_cast<std::size_t>( e ) ] = std::max( peak[ static_cast<std::size_t>( e ) ],
+							sourceIntegrator->reactionAtTotal( e, radiusHost[ at ], zHost[ at ], total, nullptr ) );
+					}
+				done = true;
+			}
+		}
+		countedHostRead( solution, __LINE__ );
+		int const potentialStart = blockOffsets[ 1 ];
+		mfem::IsoparametricTransformation tr;
+		mfem::Array<int> dofs;
+		mfem::Vector shape, point;
+		if ( !done )
+			for ( int e = 0; e < ne; ++e )
+			{
+				mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+				mesh.GetElementTransformation( e, &tr );
+				potentialFes->GetElementDofs( e, dofs );
+				shape.SetSize( el.GetDof() );
+				mfem::IntegrationRule const &ir = sourceRule( el, tr, sourceQuadratureExtra );
+				for ( int i = 0; i < ir.GetNPoints(); ++i )
+				{
+					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+					tr.SetIntPoint( &ip );
+					el.CalcShape( ip, shape );
+					double psi = 0.0;
+					for ( int j = 0; j < el.GetDof(); ++j )
+						psi += shape( j )*solution( potentialStart + dofs[ j ] );
+					psi += conductorPsiAtQuadrature( e, i );
+					tr.Transform( ip, point );
+					peak[ static_cast<std::size_t>( e ) ] = std::max( peak[ static_cast<std::size_t>( e ) ],
+						sourceIntegrator->reactionAtTotal( e, point( 0 ), point( 1 ), psi, nullptr ) );
+				}
+			}
+
+		// lambda_K = ( k + 1 ) int_dK tau ds/|K|, the tau the face integrators
+		// hold: per mesh where it reads no state, as the geometry is.
+		mfem::HDGStabilization const *stab = reactionStabilization
+			? reactionStabilization.get()
+			: ( tauScalingChoice == TauScaling::Diffusion
+			    ? static_cast<mfem::HDGStabilization const *>( &scaledStabilization )
+			    : static_cast<mfem::HDGStabilization const *>( &stabilization ) );
+		bool const fresh = reactionStabilization || foldLambdaSequence != mesh.GetSequence()
+		                   || foldLambdaElements != ne;
+		if ( fresh )
+		{
+			foldLambda.assign( static_cast<std::size_t>( ne ), 0.0 );
+			mfem::GridFunction psi( potentialFes.get(), solution.GetData() + potentialStart );
+			int const order = 2*potentialFes->GetMaxElementOrder() + 2;
+			for ( int e = 0; e < ne; ++e )
+			{
+				mesh.GetElementTransformation( e, &tr );
+				double area = 0.0;
+				mfem::IntegrationRule const &ir = mfem::IntRules.Get( tr.GetGeometryType(), order );
+				for ( int q = 0; q < ir.GetNPoints(); ++q )
+				{
+					tr.SetIntPoint( &ir.IntPoint( q ) );
+					area += ir.IntPoint( q ).weight*tr.Weight();
+				}
+				mfem::Array<int> faces, orientation;
+				mesh.GetElementEdges( e, faces, orientation );
+				double boundaryIntegral = 0.0;
+				for ( int f : faces )
+				{
+					mfem::FaceElementTransformations faceTr;
+					mfem::IsoparametricTransformation e1, e2;
+					mesh.GetFaceElementTransformations( f, faceTr, e1, e2 );
+					bool const second = faceTr.Elem2No == e;
+					mfem::ElementTransformation &side = second ? *faceTr.Elem2 : *faceTr.Elem1;
+					mfem::IntegrationRule const &fir = mfem::IntRules.Get( faceTr.GetGeometryType(), order );
+					for ( int q = 0; q < fir.GetNPoints(); ++q )
+					{
+						faceTr.SetAllIntPoints( &fir.IntPoint( q ) );
+						mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
+						                                           : faceTr.GetElement1IntPoint();
+						side.SetIntPoint( &eip );
+						double const u = psi.GetValue( side, eip );
+						boundaryIntegral += fir.IntPoint( q ).weight*faceTr.Weight()
+						                    *stab->Eval( 0.0, 0.0, u, u, side );
+					}
+				}
+				foldLambda[ static_cast<std::size_t>( e ) ] =
+					( potentialFes->GetMaxElementOrder() + 1 )*boundaryIntegral/area;
+			}
+			foldLambdaSequence = mesh.GetSequence();
+			foldLambdaElements = ne;
+		}
+
+		std::vector<std::pair<double, int>> ratios;
+		for ( int e = 0; e < ne; ++e )
+		{
+			double const lambda = foldLambda[ static_cast<std::size_t>( e ) ];
+			double const ratio = lambda > 0.0 ? peak[ static_cast<std::size_t>( e ) ]/lambda : 0.0;
+			if ( ratio >= 1.0 )
+				++out.past;
+			out.worst = std::max( out.worst, ratio );
+			ratios.emplace_back( ratio, e );
+		}
+		int const named = std::min( keep, ne );
+		std::partial_sort( ratios.begin(), ratios.begin() + named, ratios.end(),
+		                   []( auto const &a, auto const &b ) { return a.first > b.first; } );
+		for ( int k = 0; k < named; ++k )
+		{
+			int const e = ratios[ static_cast<std::size_t>( k ) ].second;
+			mfem::Vector centre( 2 );
+			mesh.GetElementTransformation( e, &tr );
+			mfem::IntegrationPoint centroid;
+			centroid.Init( 0 );
+			centroid.Set2( 1.0/3.0, 1.0/3.0 );
+			if ( tr.GetGeometryType() == mfem::Geometry::SQUARE )
+				centroid.Set2( 0.5, 0.5 );
+			tr.Transform( centroid, centre );
+			out.worstElements.push_back( { e, centre( 0 ), centre( 1 ), ratios[ static_cast<std::size_t>( k ) ].first } );
+		}
+		return out;
+	}
+
 	double GradShafranovSolver::assemblePlasmaCurrent( mfem::Vector const &state ) const
 	{
 		LegTimer const timer( profile.constraintSeconds, profile.constraintCpuSeconds, profile.constraintCalls );

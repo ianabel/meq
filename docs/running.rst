@@ -231,6 +231,8 @@ Exit codes
        failure is diagnosable rather than merely reported. A
        :math:`q`-driven run whose outer loop did not converge exits 2 too,
        with no fallback and nothing written (:ref:`configuration-q-driven`).
+       So does a converged answer with an element past the element fold
+       criterion (below), with nothing written.
    * - ``3``
      - output failed
      - The equilibrium was computed and something went wrong writing it — most
@@ -325,6 +327,19 @@ a source that does not vanish on the symmetry axis
    current, or give a ``GGPrime`` that vanishes for :math:`\Psi \le 0`. This
    one cannot be checked before the solve, because
    :math:`\psi_{\mathrm{bnd}}` is an unknown of it.
+
+an answer with an element past the fold criterion
+   Where an element's reaction :math:`c = (1/R)\,\partial F/\partial\psi`
+   reaches :math:`(k+1)\int_{\partial K}\tau\,ds/|K|`, the element's local
+   problem is singular, and the equilibrium Newton converged to may be a
+   spurious one: a resolved answer exists only on a finer mesh or a larger
+   :math:`\tau`, and the run reports another, with no other sign. MEQ checks
+   every element of the converged answer and exits **2**, writing nothing,
+   naming how many elements are past the criterion and where the worst are.
+   ``[discretisation] TauFollowsReaction`` (:ref:`formulation-tau`) raises
+   :math:`\tau` exactly where the reaction needs it and solves such a case; a
+   run on it is not checked. A finer mesh or a larger ``Tau`` also lowers the
+   ratio. The Python front end raises ``meq.SolveError``.
 
 **A prescribed** :math:`\psi_{\mathrm{ax}}` **is not checked as an axis.** With
 ``[source.axis]``, or a mirror's ``[boundary.electrode]``, the label is the flux

@@ -7097,6 +7097,41 @@ int meq::Run::Impl::solve()
 		if ( axisRefused )
 			return ConfigurationError;
 
+		/*
+		 * AN ANSWER PAST THE ELEMENT FOLD IS NOT REPORTED. Where an element's
+		 * reaction ( 1/R ) dF/dpsi reaches ( k + 1 ) int_dK tau ds/|K|, its
+		 * local problem is singular, and the discrete equilibrium Newton
+		 * converged to may be a spurious one: GF1's L1 k = 3 at the box
+		 * default lands 6.1e-4 from the resolved answer that way, with no
+		 * other sign (MEASUREMENTS.md M-560). setTauFollowsReaction() keeps
+		 * every element below the criterion, so a run on it is not checked.
+		 */
+		if ( solver->isNonlinear() && !( config->getDiscretisation().tauFollowsReaction > 0.0 ) )
+		{
+			meq::GradShafranovSolver::ElementFold const fold = solver->elementFold();
+			if ( fold.past > 0 )
+			{
+				std::fflush( stdout );
+				std::fprintf( stderr,
+					"MEQ: the answer is refused: %d of %d elements are past the element fold\n"
+					"     criterion, ( 1/R ) dF/dpsi >= ( k + 1 ) int_dK tau ds/|K|, the worst at\n",
+					fold.past, fold.elements );
+				for ( auto const &e : fold.worstElements )
+					if ( e.ratio >= 1.0 )
+						std::fprintf( stderr, "       ( R, z ) = ( %.4f, %.4f ), %.3g times the criterion\n",
+						              e.radius, e.z, e.ratio );
+				std::fprintf( stderr,
+					"     Such an element's local problem is singular, and the equilibrium\n"
+					"     converged to may be a SPURIOUS one: on GF1 the box default lands\n"
+					"     6.1e-4 from the resolved answer this way (MEASUREMENTS.md M-560).\n"
+					"     [discretisation] TauFollowsReaction = theta, with theta above about 8\n"
+					"     (M-348, M-349), raises tau where the reaction needs it and solves\n"
+					"     it; beside a box support it needs CutRule = false. A finer mesh or a\n"
+					"     larger Tau also lowers the ratio. Nothing has been written.\n" );
+				return SolveFailed;
+			}
+		}
+
 		if ( adapt.enabled )
 		{
 			std::printf( "\n  the adaptive loop: %s marking at %.2f\n",

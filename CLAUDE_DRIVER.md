@@ -367,6 +367,13 @@ that is an infinite current density on `R = 0`. The source one is **ordered
 first**, because a bad `ψ_ax` is its consequence and the `ψ_ax` message's advice
 (look at the guess, look at the mesh) is wrong when the pole is the cause. Both
 exit 1 and write nothing; `docs/running.rst`'s gloss on code 1 covers them.
+**An answer with an element past the fold criterion** — `( 1/R ) ∂F/∂ψ ≥
+( k + 1 ) ∫_∂K τ ds/|K|` anywhere, `GradShafranovSolver::elementFold()` — exits
+**2** and writes nothing, unless the run is on `TauFollowsReaction`, which keeps
+every element below it: the converged equilibrium may be a spurious one, as
+GF1's L1 `k = 3` at the box default is (→ **[M-560](MEASUREMENTS.md#m-560)**).
+`c_K` is the plasma loops' `ReactionPeak` kernel under a Device, the point route
+for a source with no POD form, and the host loop otherwise; `λ_K` is per mesh.
 
 **A MIRROR GOES THROUGH THE SAME DRIVER, AND FIVE TOKAMAK ASSUMPTIONS ARE
 BRANCHED OR REFUSED BESIDE IT** (MR-5, `CLAUDE_FLOW.md`,

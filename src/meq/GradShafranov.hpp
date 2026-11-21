@@ -3559,6 +3559,41 @@ namespace meq
 			 */
 			TableReach sourceTableReach() const;
 
+			/// What elementFold() finds: how many elements are past the fold
+			/// criterion, the worst ratio, and the worst few with where they are.
+			struct ElementFold
+			{
+				int elements = 0;
+				int past = 0;
+				double worst = 0.0;
+				struct Element
+				{
+					int element;
+					double radius, z, ratio;
+				};
+				std::vector<Element> worstElements;
+			};
+
+			/**
+			 * THE ELEMENT FOLD CRITERION ON THE STATE (MEASUREMENTS.md M-347,
+			 * M-560): per element, c_K/lambda_K, with c_K the largest reaction
+			 * ( 1/R ) dF/dpsi over the element's source points and lambda_K =
+			 * ( k + 1 ) int_dK tau ds/|K| with the tau the face integrators
+			 * hold. An element whose reaction reaches lambda_K has folded:
+			 * its local problem is singular there, and an answer with such an
+			 * element may be a spurious equilibrium (M-560's GF1 L1 k = 3).
+			 * setTauFollowsReaction() is the stabilisation that keeps every
+			 * element below it.
+			 *
+			 * c_K by the plasma loops' kernel under a Device (PlasmaQuantity::
+			 * ReactionPeak), the point route for a source with no POD form, and
+			 * the host loop otherwise; lambda_K per mesh on the host where tau
+			 * is state independent, as the mesh's geometry is. After a solve.
+			 *
+			 * @param keep how many of the worst elements to name.
+			 */
+			ElementFold elementFold( int keep = 3 ) const;
+
 			/// Elements the fill reached: the plasma. Zero when no fill is live.
 			int plasmaComponentElements() const;
 
@@ -8130,6 +8165,11 @@ namespace meq
 			/// psi_c at the device seam's face points, in its ( pair, point )
 			/// order, for the mesh named by the two keys: deviceIntegrandInputs()
 			/// fills it once per mesh. Empty without a conductor split.
+			/// elementFold()'s lambda_K, for the mesh the two keys name; a
+			/// state-dependent tau is recomputed at every call.
+			mutable std::vector<double> foldLambda;
+			mutable long foldLambdaSequence = -1;
+			mutable int foldLambdaElements = -1;
 			mutable std::vector<double> faceTauShift;
 			mutable long faceTauShiftSequence = -1;
 			mutable int faceTauShiftElements = -1;

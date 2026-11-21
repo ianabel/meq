@@ -2196,25 +2196,17 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
       for which the instrument counts switched face points (written, not
       run), and the fixed rule's pointwise gate at the edge: tau0 = 30 on
       GF1 L1 k = 1 takes 11 steps on the fixed rule and 7 on the cut rule;
-  * THE DEFAULT REPORTS A WRONG ROOT ON GF1 L1 k = 3 (M-560): at tau0 = 3
-    the resolved branch has folded (it ends between tau0 = 3.3 and 3.2), and
-    Newton from the vacuum converges in 11 steps to a spurious branch 6.1e-4
-    away, psi_inner 1.2% off, with no warning. A run must refuse or warn
-    where its answer sits past the element criterion, or the following tau
-    must be the box default -- the design decision this item closes on;
+  * DECIDED (the user): an answer past the element fold criterion is
+    refused, exit 2 and nothing written, unless the run is on the
+    following tau -- GF1 L1 k = 3 at tau0 = 3 is a spurious root past it
+    (M-560). OPEN: making the following tau the box default, blocked on its
+    device route and on the cut rule;
   * no case checks GF1's psi_bnd column face term against its difference:
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's
     host element loop, and the columns' face loops are serial;
   * THE CUT RULE: the face term has no reading of a cut element, so the key
     is refused beside CutRule = true, the box's default;
-  * UNDER CUDA THE ELEMENT LOOP ON THE FOLLOWING TAU DOES NOT CONVERGE
-    (FollowingTauSeam_cuda, setFaceTauSeam( false )): a bordered Newton step
-    finds no damping that gives a finite residual, where the same route under
-    debug and on the host converges in the seam's step count. It is
-    meq::DeviceNPCOperator's fallback for any call the batched route
-    declines, so the defect is the fallback's under CUDA, unlocated; the
-    seam's own cuda parity waits on it (M-540);
   * THE DEVICE, which is why it cannot become the box default yet. The
     residual and gradient take upstream's seam wherever MEQ's device
     integrand does (M-540); the border columns' face term, the frozen tau of
