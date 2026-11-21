@@ -26,11 +26,17 @@
 #include "meq/Profiles.hpp"
 #include "meq/Source.hpp"
 #include "meq/Threading.hpp"
+#include "meq/Estimator.hpp"
 #include "meq/WarmStart.hpp"
 
 #include "mfem.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <vector>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -322,4 +328,180 @@ BOOST_AUTO_TEST_CASE( aThreadedGuessSeedIsTheSerialOneAndMfemsBitForBit )
 
 	// And it is a seed: the guess is not zero, so neither is its flux.
 	BOOST_TEST( serial.flux.Normlinf() > 0.1 );
+}
+
+namespace
+{
+	/// psi and q = ( 1/R ) grad_bar psi, the pair the warm start's band
+	/// continuation integrates.
+	struct BandField
+	{
+		std::function<double( double, double )> psi;
+		std::function<void( double, double, double &, double & )> q;
+	};
+
+	/// The largest error over the target's nodes the source mesh does not
+	/// cover, and over those it does.
+	struct BandErrors
+	{
+		double band = 0.0;
+		double inside = 0.0;
+		int bandNodes = 0;
+	};
+
+	/*
+	 * A CURVED DOMAIN AND ONE REFINEMENT OF IT, as an adaptive cycle has: the
+	 * disc of radius 0.35 about ( 1.5, 0 ) cut out of a 16 x 16 triangulation
+	 * of [ 1, 2 ] x [ -0.5, 0.5 ] by meq::AdaptiveDomain, the source its first
+	 * computational mesh and the target the one after refining every element
+	 * -- whose Gamma_h lies nearer Gamma, so it has nodes the source does not
+	 * cover, in the band. The transfer paths are built on the source exactly
+	 * as the driver builds them (Run.cpp), the level set's gradient included.
+	 */
+	BandErrors bandErrors( BandField const &field, int psiOrder, int fluxOrder,
+	                       std::vector<double> *ratios = nullptr, double *naive = nullptr )
+	{
+		mfem::Mesh background = mfem::Mesh::MakeCartesian2D( 16, 16, mfem::Element::TRIANGLE, false, 1.0, 1.0 );
+		for ( int v = 0; v < background.GetNV(); ++v )
+		{
+			background.GetVertex( v )[ 0 ] += 1.0;
+			background.GetVertex( v )[ 1 ] -= 0.5;
+		}
+		double const centre = 1.5, radius = 0.35;
+		mfem::PositionFunction const phi = [ = ]( mfem::Vector const &x )
+		{ return std::hypot( x( 0 ) - centre, x( 1 ) ) - radius; };
+		mfem::VectorPositionFunction const gradPhi = [ = ]( mfem::Vector const &x, mfem::Vector &g )
+		{
+			double const d = std::hypot( x( 0 ) - centre, x( 1 ) );
+			g( 0 ) = ( x( 0 ) - centre )/d;
+			g( 1 ) = x( 1 )/d;
+		};
+		meq::AdaptiveDomain domain( background, phi );
+		mfem::Mesh source( domain.computational() );
+		int const gammaH = domain.gammaHAttribute();
+		double const search = 12.0*domain.largestElement();
+		mfem::Array<int> every( domain.computational().GetNE() );
+		for ( int e = 0; e < every.Size(); ++e )
+			every[ e ] = e;
+		domain.refine( every );
+		mfem::Mesh &target = domain.computational();
+
+		mfem::L2_FECollection psiCollection( psiOrder, 2 );
+		mfem::L2_FECollection fluxCollection( fluxOrder, 2 );
+		mfem::FiniteElementSpace psiSpace( &source, &psiCollection );
+		mfem::FiniteElementSpace fluxSpace( &source, &fluxCollection, 2 );
+		mfem::GridFunction psi( &psiSpace ), flux( &fluxSpace );
+		mfem::FunctionCoefficient psiCoefficient( [ & ]( mfem::Vector const &x )
+		                                          { return field.psi( x( 0 ), x( 1 ) ); } );
+		mfem::VectorFunctionCoefficient fluxCoefficient( 2, [ & ]( mfem::Vector const &x, mfem::Vector &out )
+		{
+			double qr = 0.0, qz = 0.0;
+			field.q( x( 0 ), x( 1 ), qr, qz );
+			out( 0 ) = qr;
+			out( 1 ) = qz;
+		} );
+		psi.ProjectCoefficient( psiCoefficient );
+		flux.ProjectCoefficient( fluxCoefficient );
+
+		mfem::L2_FECollection targetCollection( psiOrder, 2 );
+		mfem::FiniteElementSpace targetSpace( &target, &targetCollection );
+		mfem::GridFunction carried( &targetSpace );
+		mfem::ConstantCoefficient zero( 0.0 );
+
+		meq::FieldTransfer transfer( source );
+		mfem::VertexConePath path( source, gammaH, phi, search, 16, 3, 32, 1e-13, 100, false, false );
+		path.SetLevelSetGradient( gradPhi );
+		transfer.setBandContinuation( &flux, &path, gammaH );
+		BOOST_TEST_REQUIRE( transfer.transfer( psi, zero, carried ) == 0 );
+		if ( ratios )
+			*ratios = transfer.bandRatios();
+
+		// Which target nodes the source covers, by the source's own locator.
+		meq::PointLocator covered( source );
+		BandErrors out;
+		carried.HostRead();
+		if ( naive )
+			*naive = 0.0;
+		for ( int e = 0; e < target.GetNE(); ++e )
+		{
+			mfem::FiniteElement const &el = *targetSpace.GetFE( e );
+			mfem::IsoparametricTransformation tr;
+			target.GetElementTransformation( e, &tr );
+			mfem::Array<int> dofs;
+			targetSpace.GetElementDofs( e, dofs );
+			for ( int j = 0; j < el.GetDof(); ++j )
+			{
+				mfem::Vector x( 2 );
+				tr.Transform( el.GetNodes().IntPoint( j ), x );
+				mfem::Vector at( 2 );
+				at( 0 ) = x( 0 );
+				at( 1 ) = x( 1 );
+				covered.locate( at );
+				bool const band = covered.codes()[ 0 ] != 0u;
+				double const error = std::abs( carried( dofs[ j ] ) - field.psi( x( 0 ), x( 1 ) ) );
+				( band ? out.band : out.inside ) = std::max( band ? out.band : out.inside, error );
+				out.bandNodes += band ? 1 : 0;
+
+				// The control: psi_h's own polynomial evaluated at the band
+				// node, from the nearest cell -- what the continuation exists
+				// not to do.
+				if ( band && naive && covered.elements()[ 0 ] >= 0 )
+				{
+					int const cell = covered.elements()[ 0 ];
+					mfem::IsoparametricTransformation cellTr;
+					source.GetElementTransformation( cell, &cellTr );
+					mfem::ElementExtension extender;
+					extender.SetElement( cellTr );
+					mfem::IntegrationPoint eip;
+					if ( extender.TransformBack( x, eip ) )
+						*naive = std::max( *naive, std::abs( psi.GetValue( cell, eip ) - field.psi( x( 0 ), x( 1 ) ) ) );
+				}
+			}
+		}
+		return out;
+	}
+}
+
+// THE BAND, CONTINUED BY THE EXTENSION: a node of the refined mesh the
+// previous one does not cover takes psi_h at the foot of its transfer path on
+// the previous Gamma_h plus the line integral of R q_h along that path. On a
+// field the two spaces represent exactly the band is exact to round-off; on
+// one whose polynomial grows fast outside its cell the band's error stays at
+// the extension's own size, where reading psi_h's polynomial outside the cell
+// does not.
+BOOST_AUTO_TEST_CASE( theWarmStartContinuesTheFieldAcrossTheBand )
+{
+	// psi = R^2 z/2: grad_bar psi = ( R z, R^2/2 ), q = ( z, R/2 ), both
+	// polynomials the spaces hold.
+	BandField const exact{
+		[]( double r, double z ) { return 0.5*r*r*z; },
+		[]( double r, double z, double &qr, double &qz ) { qr = z; qz = 0.5*r; } };
+	std::vector<double> ratios;
+	BandErrors const e = bandErrors( exact, 3, 1, &ratios );
+	std::sort( ratios.begin(), ratios.end() );
+	std::printf( "\n  THE BAND: an exactly representable field, %d band nodes, %zu continued, delta/h "
+	             "median %.3g, largest %.3g: band %.3e, inside %.3e\n", e.bandNodes, ratios.size(),
+	             ratios.empty() ? 0.0 : ratios[ ratios.size()/2 ], ratios.empty() ? 0.0 : ratios.back(),
+	             e.band, e.inside );
+	BOOST_TEST_REQUIRE( e.bandNodes > 0, "the refined mesh has no node the source does not cover" );
+	BOOST_TEST( !ratios.empty(), "no node took the band continuation" );
+	double const roundOff = 64.0*std::numeric_limits<mfem::real_t>::epsilon();
+	BOOST_TEST( e.inside <= roundOff, "inside the source " << e.inside );
+	BOOST_TEST( e.band <= roundOff, "the band continuation of an exact field is off by " << e.band );
+
+	// psi = exp( 3 R ) cos( 4 z ): every degree present, growing fast away
+	// from a cell. q = grad_bar psi/R.
+	BandField const fast{
+		[]( double r, double z ) { return std::exp( 3.0*r )*std::cos( 4.0*z ); },
+		[]( double r, double z, double &qr, double &qz )
+		{
+			qr = 3.0*std::exp( 3.0*r )*std::cos( 4.0*z )/r;
+			qz = -4.0*std::exp( 3.0*r )*std::sin( 4.0*z )/r;
+		} };
+	double naive = 0.0;
+	BandErrors const f = bandErrors( fast, 2, 2, nullptr, &naive );
+	std::printf( "  a fast-growing field, degree 2: band %.3e, inside %.3e, psi_h's polynomial "
+	             "outside its cell %.3e\n", f.band, f.inside, naive );
+	BOOST_TEST( f.band < naive, "the continuation " << f.band << " is no better than reading psi_h's "
+	            "polynomial outside its cell, " << naive );
 }

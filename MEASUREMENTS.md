@@ -23320,27 +23320,51 @@ sweep (`CutRule = false`), 4 threads. **Reproduce.** `runs/fallback/l1k3/`:
 
 ### M-562
 
-**THE WARM START'S SNAP DECIDES WHETHER SINGLE'S ADAPTIVE LIMITED-TOKAMAK
-CONVERGES, AND NEITHER REACH TRIED DOES.** `DriverAcceptance`'s
-`aWarmAdaptiveCycleConvergesOnTheNewtonRung`: `examples/limited-tokamak.toml`
-with three Doerfler cycles at 0.6, through `meq`, 4 threads, MFEM
-`c9b561fdc1`. The cycle-to-cycle warm start locates the new mesh's nodes in the
-old one; a node the old mesh does not cover is snapped to its nearest element
-within the reach, or takes the Dirichlet datum.
+**THE WARM START NOW CONTINUES psi ACROSS THE BAND WITH THE EXTENSION'S OWN
+PATHS, EXACTLY FOR A QUADRATIC FIELD, AT 0.19 h MEDIAN AND 0.71 h AT MOST.
+SINGLE'S ADAPTIVE LIMITED-TOKAMAK STILL EXITS 2, ON CYCLE 2, AND SO IT DOES
+UNDER EVERY HAND-OFF TRIED THAT REACHES DOUBLE'S CYCLE-2 MESH.**
+`DriverAcceptance`'s `aWarmAdaptiveCycleConvergesOnTheNewtonRung`:
+`examples/limited-tokamak.toml` with three Doerfler cycles at 0.6, through
+`meq`, 4 threads, MFEM `c9b561fdc1`.
 
-| locator | reach | cycle 1, nodes missed | cycle 2 | farthest snap | double | single |
-|---|---|---|---|---|---|---|
-| ranked by overshoot (main `f427e5e`) | a bin | 8 | 23 (double) | — | 10 / 7 / 7 | 9 / 16 / 7 |
-| ranked by physical miss | a bin | 1 | 2 | 0.118 m | 10 / 7 / 7, the same answer | cycle 1 crawls, the retry fails |
-| ranked by physical miss | the inside slack, 2^-16 of a bin | 672 | 1248 | 0 | not run | cycle 1 fails |
+**The band.** On the curved path Gamma_h is inscribed and grows towards Gamma
+each cycle, so the refined mesh has nodes in the band between the old Gamma_h
+and Gamma that the old mesh does not cover. `FieldTransfer::
+setBandContinuation()` gives each such node p the value the Cockburn--Solano
+extension would: it finds the old Gamma_h face point x whose `VertexConePath`
+(the previous cycle's own paths: same level set, search length and family)
+passes through p, and sets psi(p) = psi_h(x) + int_x^p grad psi . dl, with
+psi_h read only at x on its cell and q_h extrapolated only along that path.
+A node on no path between the old Gamma_h and Gamma throws a DEFECT naming
+it; the locator's snap is left for round-off only. `WarmStartTests`'
+`theWarmStartContinuesTheFieldAcrossTheBand`, a disc of radius 0.35 in a
+16 x 16 mesh refined once: psi = R^2 z/2 crosses the band to 6.1e-16
+(double) and 4.1e-07 (single, bound 64 eps); the fast field e^(3R) cos 4z to
+6.1e-02 against the naive extrapolation's 5.0e-01 in both.
 
-Newton steps per cycle, or the failure. On the curved path the computational
-domain grows each cycle, so hundreds of nodes lie outside the old mesh; the
-overshoot ranking snapped most of them within a bin onto whichever element
-came first and missed 8, the physical ranking snaps all but one, and a
-round-off reach misses 672. Double converges to one answer either way; single
-converges only on the overshoot ranking's accident.
+| hand-off | cycle 1, nodes outside | cycle 2 | cycle-2 mesh | double | single |
+|---|---|---|---|---|---|
+| snap a bin, ranked by overshoot (main `f427e5e`) | 8 | 25 (single), 23 (double) | 1971 (single), 1977 (double) | 10 / 7 / 7 | 9 / 16 / 7 |
+| snap a bin, ranked by physical miss | 1 | 2 | 1977 | 10 / 7 / 7, the same answer | cycle 2 fails |
+| snap 2^-16 of a bin, Dirichlet datum beyond | 672 | 1248 | 1977 | not run | cycle 2 fails |
+| band continuation | 672 continued | 1248 continued | 1977 | 10 / 7 / 7, the same answer | cycle 2 fails |
+
+Newton steps per cycle, or the failure. Band delta/h, |p - x| over the old
+cell's diameter: median 0.188 and largest 0.711 at cycle 1, 0.176 and 0.708
+at cycle 2, the same in both builds. Double prints psi_ax 9.483095e-02 under
+every hand-off.
+
+**Single's failure is the cycle-2 mesh's, not the hand-off's.** Under the
+band its bordered Newton starts at ||r|| 1.11e-01 and stalls at 7.0e-02 of
+it (7.8e-03) after 16 steps; the Picard-then-Newton rung reaches 7.8e-03 of
+r_0 by step 3, then rises slowly and runs its 200 Picard iterations to
+3.1 r_0 without a hand-off. Three hand-offs that differ by 2 to 1248 nodes
+fail the same way on the 1977-element mesh double solves in 7 steps; the one
+single run that passed reached a different mesh, 1971 elements, because the
+overshoot ranking's misses moved cycle 1's answer and Doerfler's marking.
+This is M-312's single crawl; the hand-off is not tuned for it.
 
 **Reproduce.** `runs/fallback/adapt/` (`alt.toml`: the example with the
 `[adaptivity]` block `DriverAcceptance` adds; `single/`, `replies-single/`,
-`fix-single/`, `branch-double2/`).
+`fix-single/`, `branch-double2/`, `band-double/`, `band-single/`).
