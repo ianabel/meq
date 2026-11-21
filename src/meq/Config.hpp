@@ -432,7 +432,9 @@ namespace meq
 		// beside a box support unless the key says false, and false
 		// elsewhere, where true is refused until EDGE-NEWTON-PLAN.md CE-5. A
 		// discretisation choice, not a solver knob (CLAUDE_DRIVER.md, *The two
-		// performance keys*). Refused under a Device until CE-6 (Run.cpp).
+		// performance keys*). Under a Device it is meq::DeviceCutRoute's for an
+		// mhd source; refused there for a source with no device form and beside
+		// a target q (Run.cpp).
 		bool cutRule = false;
 
 		// [discretisation.cut]: the exact cut rule's parameters, meq::

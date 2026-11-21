@@ -34,6 +34,29 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   integrand does (M-540); the border columns' face term, the frozen `τ` of the
   reconstruction and every `RotatingSource` residual are still host loops.
   `DEVICE-PLAN.md` §8 has the rest of the port.
+* **The exact cut rule runs under a Device on `meq::DeviceCutRoute`**
+  (`EDGE-NEWTON-PLAN.md` §5.3): K1's certificate -- beside a box against
+  both labels and the throat, as `certifyBox()` orders them, the doubly cut
+  elements named from the device (`DeviceCutRoute::doublyCut()`) -- K2's list
+  (`mfem::CopyFlagged`), K3's rule construction and K4's source on the
+  device, into upstream's additive element-local term
+  (`DarcyHybridization::NPCResidual()`/`NPCGradient()` with an element list)
+  while the uniform batched integrand returns zero on the cut elements.
+  `meq::SolverSourceHooks` drives it at every evaluation of the Newton
+  operator, and the borders' columns and rows and the delivered current
+  take it where the iterate is resident. K1 and K3 are `meq::CutRule`'s own
+  arithmetic and give its certificate and points **to the bit**, on `debug`
+  and on the card. K3 is bounded; what it overflows, and the X-point's
+  patch, are built and integrated on the host and counted
+  (`cutDeviceOverflows()`, `cutHostClassified()`), and the driver prints both
+  after a device run (→ **[M-515](MEASUREMENTS.md#m-515)**). Refused under a
+  Device: a build without kernels, a source with no POD form (the driver
+  refuses a rotating mirror on the cut rule by name), a degree above 4, and
+  the consumers with no device quantity yet (`refuseCutOnDevice()`: the
+  q-driven integrals and rows, the retained linearisation's source term, a
+  policy's stiffness). The operator's Jacobian integrand reads the
+  linearisation's `θ` there too, zero under Picard, as
+  `SourceIntegrator::AssembleElementGrad()` does.
 * **`setAnisotropy()` is refused under any Device**, every kind of `Δ`
   (→ **[M-470](MEASUREMENTS.md#m-470)**). A `Δ` of position puts a host
   coefficient in the flux mass's weight, which upstream's batched element mass
@@ -88,7 +111,7 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   its outputs and its index arrays alike, through `HostRead()`,
   `HostReadWrite()`, `HostWrite()` or `countedHostRead()`, never raw. Every
   device route can refuse: on a documented refusal in a CUDA build, and every
-  time where the nine `*Device.cpp` files are host stubs. The loop it falls
+  time where the ten `*Device.cpp` files are host stubs. The loop it falls
   back to runs under the same Device, so a dof array an MFEM operation read on
   the device is as protected as a vector (`entriesAt()`). **And a column an
   upstream route read on the device through an alias is handed back** with
@@ -227,12 +250,13 @@ invisible to the others. Reach for them in this order.
 
 ## Where the device code lives
 
-**Nine files in `src/meq` are compiled by `nvcc`** — `PointLocatorDevice.cpp`,
+**Ten files in `src/meq` are compiled by `nvcc`** — `PointLocatorDevice.cpp`,
 `SourceViewDevice.cpp`, `DeviceNPCDevice.cpp`, `DeviceQuadratureDevice.cpp`,
 `DeviceRowsDevice.cpp`, `AxisSearchDevice.cpp`, `ResidentIterateDevice.cpp`,
-`ContinuousFieldDevice.cpp` and `SafetyFactorShapeDevice.cpp` (the q-driven
+`ContinuousFieldDevice.cpp`, `SafetyFactorShapeDevice.cpp` (the q-driven
 shape derivative's per-node sums, `shapeEntry()` shared with the host loop,
-M-411).
+M-411) and `CutRouteDevice.cpp` (the exact cut rule's K1 to K4, without FMA
+contraction).
 They hold every `mfem::forall` launch in the tree, because `mfem::forall`
 `static_assert`s under `g++`. CMake reads the architecture out of MFEM's
 `config.mk`. Without CUDA each compiles to a host stub. The non-device halves
@@ -246,7 +270,14 @@ are these:
   which are the half carrying the physics.
 * **`meq::ResidentIterate`** holds the iterate's other readers, each
   reproducing its host loop to the bit.
-* **`meq::SourceView`** is the POD form of the source.
+* **`meq::SourceView`** is the POD form of the source, **held and evaluated
+  in double** (`meq::SourceReal`) as `meq::Source` and `meq::Profile` are:
+  every device evaluation of F and `dF/dψ` -- the NPC integrands, K4, the
+  plasma loops, the axis scan -- is the host's arithmetic, rounded to
+  `real_t` once per point where `SourceIntegrator` rounds. In double it is
+  `real_t` and nothing moves; in single it costs FP64 on the card and does
+  not by itself bring a device solve onto the host's path, the routes' own
+  `real_t` geometry differing at the same order (→ **[M-514](MEASUREMENTS.md#m-514)**).
 * **`meq::DeviceRows`** is the bordered rows' mirror.
 * **`meq::PsiIntegrand`** is a function of the normalised flux as data: the
   delivered toroidal flux's integrand and the `q`-driven pin rows' functions
@@ -259,6 +290,8 @@ are these:
   spaces and kept as blocks, applied by one kernel per stage
   (→ **[M-385](MEASUREMENTS.md#m-385)**).
 * **`meq::DeviceConstants`** holds the per-mesh constants.
+* **`meq::DeviceCutRoute`** (`CutRoute.{hpp,cpp}`, its arithmetic in
+  `CutKernels.hpp`) is the exact cut rule under a Device, below.
 * **`Crossings`** and **`StageChecksum`** are the two instruments above, and
   neither is part of the solve.
 
@@ -732,7 +765,7 @@ rather than line number, because line numbers go stale by hundreds of lines.
 | `mfem::TransposeIntegrator( mfem::DGNormalTraceIntegrator )` | flux divergence, interior + boundary faces — `buildForms()` | irrelevant: under hybridization these are never assembled. They are MARKERS (`CLAUDE_MFEM.md`, *A trap in that table*) |
 | `mfem::NormalTraceJumpIntegrator` | the hybridization constraint, handed to `EnableHybridization()` | `AssembleEAInteriorFaces` **only**: no `AddMultPA`, nothing for boundary faces |
 | **`mfem::HDGDiffusionIntegrator`** | potential mass, interior **and** boundary faces — `buildForms()` | **none** |
-| **`meq::SourceIntegrator`** | potential mass NON-LINEAR form, domain — `buildForms()` | **none, and it is the one MEQ owns** |
+| **`meq::SourceIntegrator`** | potential mass NON-LINEAR form, domain — `buildForms()` | **the batched caller-integrand route** (`DeviceNPCDevice.cpp`), and on the exact cut rule the cut elements on `meq::DeviceCutRoute` through upstream's additive element-local term |
 | **`mfem::HDGExtensionIntegrator`** | flux mass, boundary faces, curved and free-boundary only — `buildForms()` | **needs no kernel of its own**: `AssembleFluxMassBdrMatricesBatched()` batches the scatter and only checks the element block's size. Agrees to **8.65e-15** → **[M-185](MEASUREMENTS.md#m-185)** |
 | `mfem::VectorMassIntegrator( R/(1 − Δ) )`, a `ProductCoefficient` | flux mass, domain, under a `Δ` of position — `buildForms()` | **weights on the host**: `HDGCoefficientOnDevice()` takes no product, so `HDGElementMassBatched()` evaluates it per point. Refused under a Device (M-470) |
 | **`mfem::MixedConductionNLFIntegrator( AnisotropicFluxLaw )`** | block non-linear form, under a `Δ` that reads `ψ`, `Ψ` or `B` or beside a conductor field — `buildForms()` | **none**: `FullNL`'s residual and gradient run in the host element loop, and `HDGMixedConductionResidualCanBatch()` refuses any law but `LinearDiffusionFlux`. Refused under a Device (M-470) |

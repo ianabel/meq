@@ -398,9 +398,10 @@ are read at.
        together, the exact rule at the edge's own rate where the source jumps
        there. Beside ``[source] SupportShape = "box"`` it defaults to
        ``true``, both of the box's labels edges; beside a one-sided support
-       ``true`` is refused, for now. **Refused under** ``--device`` when
-       ``true``, the box's default included, since the exact rule has no
-       device route yet: run a mirror on a device with ``CutRule = false``.
+       ``true`` is refused, for now. Under ``--device`` the exact rule runs
+       on the device for an ``"mhd"`` source; ``true`` is **refused** there
+       for a rotating source, which has no device form, and beside
+       ``SafetyFactorFile``: run those on a device with ``CutRule = false``.
        An element both labels cut is not integrated, and one that a label
        cuts into more than one arc where the solve stops unconverged is
        refused: under ``[adaptivity]`` the loop refines either and solves the
