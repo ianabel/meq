@@ -4,19 +4,19 @@
 // THE PROBLEM is GF1 (tools/geq-benchmark/cases/gf1, gf1.py's docstring):
 // the rotating source in the midplane gauge, three species, on the box, on
 // the exact cut rule (the box's default), at k = 2 on the case's own mesh --
-// a working point that converges from the vacuum. Its tables, 1025 knots
-// uniform in Psi, are the reference: the plasma solved with every profile on
-// [ 0, 1 ] as the case gives it.
+// a working point that converges from the vacuum. Its tables are 1025 knots
+// uniform in Psi.
 //
-// EACH alpha hands the same tables over on the band psi_N in [ alpha,
+// EACH alpha hands the case's tables over on the band psi_N in [ alpha,
 // 1 - alpha ] alone, as MaNTA would, at the tables' own knots -- alpha a
-// multiple of their spacing, 1/1024, so the band is the reference's profile
-// unchanged and the only difference between the runs is the extension beyond
-// it (meq::RunOptions::bandProfiles, through meq::Run as the Python module
-// runs it).
+// multiple of their spacing, 1/1024, so the band is the case's profile
+// unchanged -- through meq::RunOptions::bandProfiles, as the Python module
+// runs it; and EACH IS COMPARED WITH ITS CONTROL, the case's own tables on
+// all of [ 0, 1 ] at the same MirrorBandEdge, so that the extension beyond
+// the band is the only difference between the two.
 //
 // WHAT MOVES, on a fixed interior band psi_N in [ 0.15, 0.85 ] inside every
-// alpha's, each against the reference, as the largest relative change:
+// alpha's, as the largest change relative to the control's largest value:
 //
 //   profiles  the true-midplane density of each species at fixed midplane
 //             radii, n_s( R, 0 ), the closure's at the solved psi;
@@ -128,7 +128,7 @@ namespace
 		char number[ 64 ];
 		std::snprintf( number, sizeof number, "%.17g", alpha );
 		replace( "\nPrefix = \"mirror-gf1\"\n",
-		         "\nPrefix = \"" + prefix + "\"\nFluxSurfaces = true\nMirrorLineCount = 9\n"
+		         "\nPrefix = \"" + prefix + "\"\nFluxSurfaces = true\nMirrorLineCount = 17\n"
 		         "MirrorNodeCount = 33\nMirrorBandEdge = " + number + "\n", false );
 		if ( band )
 			replace( "TemperatureScale = 1.602176634e-19\n", "", true );
@@ -203,6 +203,10 @@ namespace
 	};
 
 	double const bandLow = 0.15, bandHigh = 0.85;
+
+	/// C, the multiple of the edge ratio the key results may move by: the
+	/// largest over the sweep is 8.2e-3, at alpha = 123/1024 (M-570).
+	double const bandEdgeSweepMultiple = 1.0e-2;
 	int const lineCount = 12;
 
 	/// Solve one configuration with these tables, and read it. Empty
@@ -399,19 +403,10 @@ BOOST_AUTO_TEST_CASE( theKeyResultsMoveByAMeasuredMultipleOfTheEdgeRatios )
 	for ( Slot const &s : slots )
 		files[ s.slot ] = readTable( s.file );
 
-	// The midplane radii the profiles and the field are read at: the
-	// reference's own crossings of the interior band, fixed for the sweep.
+	// The midplane radii the profiles and the field are read at: the first
+	// control's own crossings of the interior band, fixed for the sweep.
 	std::vector<double> radii;
-	Reading reference;
-	reference = solveAndRead( "reference", 0.05, meq::ProfileTables(), meq::BandProfiles(), radii );
 
-	std::vector<int> const steps = { 20, 41, 61, 82, 102, 123 };  // alpha = m/1024
-	std::map<std::string, double> worstMultiple;
-	std::printf( "  %8s %10s", "alpha", "r" );
-	for ( auto const &q : reference.groups )
-		std::printf( " %12.12s", q.first.c_str() );
-	std::printf( "\n" );
-	std::vector<std::pair<double, std::map<std::string, double>>> rows, offDefault;
 	// The case's tables on the band [ m/1024, 1 - m/1024 ], at their own knots.
 	auto bandsAt = [ & ]( int m )
 	{
@@ -435,50 +430,99 @@ BOOST_AUTO_TEST_CASE( theKeyResultsMoveByAMeasuredMultipleOfTheEdgeRatios )
 		return bands;
 	};
 
+	/*
+	 * EACH alpha AGAINST ITS OWN CONTROL: the case's own tables, no band
+	 * table, solved at the same MirrorBandEdge. The two runs' line families
+	 * then span one [ alpha, 1 - alpha ] and are read at the interior band
+	 * through the same interpolation, which on this mesh is not negligible --
+	 * B is read from q_h, which jumps at element faces, so two families over
+	 * different bands disagree by about 1e-3 with nothing moved (M-570) --
+	 * and the extension is the only difference.
+	 */
+	std::vector<int> const steps = { 20, 41, 61, 82, 102, 123 };  // alpha = m/1024
+	std::map<std::string, double> worstMultiple;
+	std::map<std::string, std::string> groupOf;
+	bool headed = false;
+	auto row = [ & ]( std::string const &label, Reading const &band, Reading const &control )
+	{
+		std::map<std::string, double> const d = changes( band, control );
+		if ( !headed )
+		{
+			std::printf( "  %10s %10s", "alpha", "r" );
+			for ( auto const &q : control.groups )
+				std::printf( " %12.12s", q.first.c_str() );
+			std::printf( "\n" );
+			headed = true;
+			groupOf = control.groupOf;
+		}
+		std::printf( "  %10s %10.3e", label.c_str(), band.edgeRatio );
+		for ( auto const &q : d )
+			std::printf( " %12.3e", q.second );
+		std::printf( "\n  %10s %10s", "", "x r" );
+		for ( auto const &q : d )
+			std::printf( " %12.3e", q.second/band.edgeRatio );
+		std::printf( "\n" );
+		std::fflush( stdout );
+		return d;
+	};
+
+	std::vector<std::pair<double, std::map<std::string, double>>> rows;
+	std::map<int, Reading> controls;
 	for ( int m : steps )
 	{
 		double const alpha = m/1024.0;
-		meq::BandProfiles const bands = bandsAt( m );
-		char prefix[ 32 ];
-		std::snprintf( prefix, sizeof prefix, "alpha%03d", m );
-		Reading const r = solveAndRead( prefix, alpha, meq::ProfileTables(), bands, radii );
-		std::map<std::string, double> const d = changes( r, reference );
-		std::printf( "  %8.5f %10.3e", alpha, r.edgeRatio );
+		char name[ 32 ];
+		std::snprintf( name, sizeof name, "control%03d", m );
+		controls[ m ] = solveAndRead( name, alpha, meq::ProfileTables(), meq::BandProfiles(), radii );
+		std::snprintf( name, sizeof name, "alpha%03d", m );
+		Reading const band = solveAndRead( name, alpha, meq::ProfileTables(), bandsAt( m ), radii );
+		char label[ 32 ];
+		std::snprintf( label, sizeof label, "%.5f", alpha );
+		std::map<std::string, double> const d = row( label, band, controls[ m ] );
 		for ( auto const &q : d )
-			std::printf( " %12.3e", q.second );
-		std::printf( "\n  %8s %10s", "", "x r" );
-		for ( auto const &q : d )
-		{
-			double const multiple = q.second/r.edgeRatio;
-			std::printf( " %12.3e", multiple );
-			worstMultiple[ q.first ] = std::max( worstMultiple[ q.first ], multiple );
-		}
-		std::printf( "\n" );
-		std::fflush( stdout );
-		rows.push_back( { r.edgeRatio, d } );
+			worstMultiple[ q.first ] = std::max( worstMultiple[ q.first ], q.second/band.edgeRatio );
+		rows.push_back( { band.edgeRatio, d } );
 	}
 
 	// THE EXTENSION'S PARAMETERS OFF THEIR DEFAULTS, through the solve, at
 	// alpha = 82/1024: the edge order j = 3 against the default k = 2, and a
-	// C^2 join against C^1. Each solves, and moves the answer by the same
-	// measure of r as the default does.
+	// C^2 join against C^1, each against the same control.
+	std::vector<std::pair<double, std::map<std::string, double>>> offDefault;
 	for ( std::string const keys : { std::string( "BandEdgeOrder = 3\n" ), std::string( "BandEdgeSmoothness = 2\n" ) } )
 	{
 		int const m = 82;
-		Reading const r = solveAndRead( keys[ 8 ] == 'O' ? "order3" : "smooth2", m/1024.0, meq::ProfileTables(),
-		                                bandsAt( m ), radii, keys );
-		std::map<std::string, double> const d = changes( r, reference );
-		std::printf( "  %8.5f %10.3e", m/1024.0, r.edgeRatio );
-		for ( auto const &q : d )
-			std::printf( " %12.3e", q.second );
-		std::printf( "   %s", keys.c_str() );
-		offDefault.push_back( { r.edgeRatio, d } );
+		bool const order = keys.find( "Order" ) != std::string::npos;
+		Reading const band = solveAndRead( order ? "order3" : "smooth2", m/1024.0, meq::ProfileTables(),
+		                                   bandsAt( m ), radii, keys );
+		std::map<std::string, double> const d = row( order ? "j = 3" : "C^2", band, controls[ m ] );
+		offDefault.push_back( { band.edgeRatio, d } );
 	}
 
-	std::printf( "  largest multiple of r by group:" );
+	/*
+	 * THE BOUND, the same in both builds: each quantity's change at most
+	 * C r + 1e-6, C the measured multiple with room (M-570) and 1e-6 two
+	 * runs' worth of MEQ's 5e-7 accuracy target for a final quantity, below
+	 * which a difference between two solves is not a claim either build
+	 * makes.
+	 */
+	double const multiple = bandEdgeSweepMultiple;
+	double const resolution = 2.0*5.0e-7;
+	auto bounded = [ & ]( std::string const &label, double r, std::map<std::string, double> const &d )
+	{
+		for ( auto const &q : d )
+			BOOST_TEST( q.second <= multiple*r + resolution,
+				label << ": " << q.first << " moves by " << q.second << " at the edge ratio " << r
+				<< ", above " << multiple << " r + " << resolution );
+	};
+	for ( std::size_t i = 0; i < rows.size(); ++i )
+		bounded( "alpha = " + std::to_string( steps[ i ] ) + "/1024", rows[ i ].first, rows[ i ].second );
+	bounded( "j = 3", offDefault[ 0 ].first, offDefault[ 0 ].second );
+	bounded( "C^2", offDefault[ 1 ].first, offDefault[ 1 ].second );
+
 	std::map<std::string, double> byGroup;
 	for ( auto const &q : worstMultiple )
-		byGroup[ reference.groupOf.at( q.first ) ] = std::max( byGroup[ reference.groupOf.at( q.first ) ], q.second );
+		byGroup[ groupOf.at( q.first ) ] = std::max( byGroup[ groupOf.at( q.first ) ], q.second );
+	std::printf( "  largest multiple of r by group:" );
 	for ( auto const &g : byGroup )
 		std::printf( " %s %.3e;", g.first.c_str(), g.second );
 	std::printf( "\n" );

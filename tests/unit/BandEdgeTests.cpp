@@ -399,3 +399,53 @@ BOOST_AUTO_TEST_CASE( theDerivedIntervalCounts )
 	BOOST_TEST( meq::bandEdgeIntervals( meq::BandEdgeKind::Vanishing, 2, 1, meq::bandEdgeTolerance/16.0 )
 	            >= 2*meq::bandEdgeIntervals( meq::BandEdgeKind::Vanishing, 2, 1 ) - 1 );
 }
+
+/// Every refusal of the operator's own: a band profile that is not one, a
+/// direction or a cotangent on the wrong knots, a table of more than one
+/// component, and the interval count's arguments.
+BOOST_AUTO_TEST_CASE( theOperatorRefusesWhatItCannotMap )
+{
+	std::mt19937 random( 9 );
+	meq::BandEdgeExtension const e( options( 0.05, 2, 1 ), meq::BandEdgeKind::Vanishing );
+	meq::BandProfile const b = band( 0.05, 9, 1, random, 0.0 );
+
+	meq::BandProfile bad = b;
+	bad.width = 0;
+	BOOST_CHECK_THROW( e.apply( bad ), std::invalid_argument );
+	bad = b;
+	bad.value.pop_back();
+	BOOST_CHECK_THROW( e.apply( bad ), std::invalid_argument );
+	bad = b;
+	bad.x[ 3 ] = bad.x[ 2 ];
+	BOOST_CHECK_THROW( e.apply( bad ), std::invalid_argument );
+	bad = b;
+	bad.derivative[ 4 ] = std::numeric_limits<double>::quiet_NaN();
+	BOOST_CHECK_THROW( e.apply( bad ), std::invalid_argument );
+	bad = b;
+	bad.x.resize( 1 );
+	bad.value.resize( 1 );
+	bad.derivative.resize( 1 );
+	BOOST_CHECK_THROW( e.apply( bad ), std::invalid_argument );
+
+	meq::BandProfile shifted = b;
+	shifted.x[ 4 ] += 1.0e-3;
+	BOOST_CHECK_THROW( e.derivative( b, shifted ), std::invalid_argument );
+	meq::BandProfile wide = band( 0.05, 9, 2, random, 0.0 );
+	BOOST_CHECK_THROW( e.derivative( b, wide ), std::invalid_argument );
+	BOOST_CHECK_THROW( e.table( wide ), std::invalid_argument );
+
+	meq::BandProfile cotangent = e.apply( b );
+	cotangent.value.pop_back();
+	BOOST_CHECK_THROW( e.transpose( b, cotangent ), std::invalid_argument );
+	BOOST_CHECK_THROW( e.transpose( b, b ), std::invalid_argument );
+
+	BOOST_CHECK_THROW( meq::bandEdgeIntervals( meq::BandEdgeKind::Vanishing, 2, 1, 0.0 ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::bandEdgeIntervals( meq::BandEdgeKind::Vanishing, -1, 1 ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::bandEdgeIntervals( meq::BandEdgeKind::Vanishing, 2, 0 ), std::invalid_argument );
+
+	// A held temperature whose edge value is zero has no sign to keep.
+	meq::BandEdgeExtension const held( options( 0.05, 2, 1 ), meq::BandEdgeKind::Held );
+	meq::BandProfile cold = b;
+	cold.value.front() = 0.0;
+	BOOST_CHECK_THROW( held.extend( cold ), std::invalid_argument );
+}

@@ -163,8 +163,12 @@ namespace meq
 
 	/// The edge ratio, n_s( alpha )/n_s,peak or F( alpha )/F_peak, above
 	/// which a rotating box's solve warns, absent `[source]
-	/// BandEdgeWarningRatio`.
-	inline constexpr double bandEdgeWarningRatioDefault = 0.05;
+	/// BandEdgeWarningRatio`: where the extension starts to show at MEQ's
+	/// accuracy. On GF1 the key results -- the profiles at fixed radii,
+	/// PY-5's geometry, the midplane field and the tube contents -- move by
+	/// MEQ's 5e-7 target for a final quantity at an edge ratio of 8.3e-3
+	/// (MEASUREMENTS.md M-570), rounded down here.
+	inline constexpr double bandEdgeWarningRatioDefault = 8.0e-3;
 
 	/// The extension's parameters. `alpha` and `edgeOrder` have no default
 	/// here: alpha is the coupling's, `[output] MirrorBandEdge`, and j's

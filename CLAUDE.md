@@ -320,7 +320,12 @@ two cases: its assembled Jacobian reads the residual's evaluation round-off
 through `J⁻¹` at the largest step the cut rule allows
 (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`). The anisotropic suites are qualified
+`TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
+bound is tightest: carbon's tube content moves 3.9e-5 between two single
+solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
+from double's in `ψ_inner` and 5.4e-5 in the carbon density
+(→ **[M-570](MEASUREMENTS.md#m-570)**, `TODO`, *Single precision at
+double's standard*). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its
