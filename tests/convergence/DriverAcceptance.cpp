@@ -6159,8 +6159,8 @@ BOOST_AUTO_TEST_CASE( everyAdaptiveFrameSaysWhatEachElementIsMadeOf )
 
 /*
  * AN ANSWER PAST THE ELEMENT FOLD IS REFUSED, AND THE SAME RUNG ON THE
- * FOLLOWING TAU IS NOT. GF1's L1 k = 3 at the box default tau0 = 3 (on the
- * fixed rule, which the following tau needs too) converges to a spurious
+ * FOLLOWING TAU IS NOT. GF1's L1 k = 3 at the box default, tau0 = 3 on the
+ * exact cut rule, converges to a spurious
  * equilibrium 6.1e-4 from the resolved answer, with an element past the fold
  * criterion (MEASUREMENTS.md M-560); the driver must exit 2 and write
  * nothing. TauFollowsReaction = 10 on the same rung reaches the resolved
@@ -6200,13 +6200,13 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAnAnswerPastTheElementFold )
 		return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
 	};
 
-	int const folded = runWith( "driver-acceptance-fold", "Tau = 3.0\nCutRule = false" );
+	int const folded = runWith( "driver-acceptance-fold", "Tau = 3.0" );
 	BOOST_TEST( folded == 2, "GF1 L1 k = 3 at the box default exited " << folded << ": its answer has an "
 	            "element past the fold criterion and is a spurious equilibrium (M-560), which the driver "
 	            "must refuse with exit 2" );
 	BOOST_TEST( !std::filesystem::exists( "driver-acceptance-fold.nc" ), "the refused answer was written" );
 
-	int const following = runWith( "driver-acceptance-follow", "Tau = 3.0\nCutRule = false\nTauFollowsReaction = 10.0" );
+	int const following = runWith( "driver-acceptance-follow", "Tau = 3.0\nTauFollowsReaction = 10.0" );
 	BOOST_TEST( following == 0, "the same rung on TauFollowsReaction = 10 exited " << following
 	            << ": the refusal is broader than the fold" );
 	for ( char const *stem : { "driver-acceptance-fold", "driver-acceptance-follow" } )

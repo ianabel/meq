@@ -314,10 +314,15 @@ default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
 **[M-390](MEASUREMENTS.md#m-390)**, `TODO`). `MirrorBoxCutRule` is red in single on
-two cases: its assembled Jacobian reads the residual's evaluation round-off
-through `J⁻¹` at the largest step the cut rule allows
-(→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**), and its
+three cases: its assembled Jacobian and the following `τ`'s read the
+residual's evaluation round-off through `J⁻¹` at the largest step the cut
+rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
+**[M-563](MEASUREMENTS.md#m-563)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
+`TODO`). `RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
+is red in both builds: the assembled and differenced columns reach the same
+answer, but their merits part by 1.5e-5 of the merit at step 2 where the fixed
+rule's agree to every digit, not localised (→ **[M-563](MEASUREMENTS.md#m-563)**,
 `TODO`). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve

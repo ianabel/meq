@@ -24279,3 +24279,83 @@ scratch wrapper's lookup), so this is a lower bound on the segment's share
 and the whole of the triangle's. Against single's bias of 5e-5 and its
 1e-6-a-step wander at the floor (M-554), the face shapes are not the cause:
 a fixed perturbation of 1.5e-6, neither the bias nor the wander.
+
+### M-563
+
+**THE FOLLOWING `τ` ON THE EXACT CUT RULE: EVERY FACE POINT READS `c` AS THE
+CERTIFICATE CLASSIFIES IT, THE JACOBIAN AND THE BORDER COLUMNS ARE THE
+RESIDUAL'S DERIVATIVES WHERE `c` VANISHES AT THE LABELS, AND GF1's L1 `k = 3`
+AT `τ₀ = 3` LANDS ON THE RESOLVED BRANCH ON THE BOX DEFAULT.** Beside the cut
+rule the face term reads `c` at `ψ_p,h + I_r ψ_c` by the side's own element,
+gated by `SourceIntegrator::cutAdmits()` (the certificate's label tests, the
+throat by membership) with `dFdPsiInsidePlasma()` where it admits; the border
+columns' face part reads the inside values at the same total.
+
+`MirrorBoxCutRule`, `theFollowingTauReadsEachFacePointAsTheCutRuleClassifiesIt`
+(`θ = 10`, `n = 16`, `k = 1, 2, 3`, both orientations): 0 face points against
+the certificate and 0 read with `c ≠ 0` outside it, in both builds, on 3072 to
+6144 face points of which 565 to 1279 are admitted and 138 to 257 follow. The
+fixed rule's reading would differ at 20, 31, 43 points (`k = 1, 2, 3`) by the
+plane at a throat through the plasma (`z_edge = 0.25`), and at 2 to 6 points
+by the exact `ψ_c` beside the split at `r = 1`. The face total is the level
+set's to 3.3e-15 of `T` in double and 1.7e-7 to 3.1e-7 in single.
+
+The derivative checks, at the M-548 instruments' steps and bound (1e-3), at
+`j = 2`, `θ = 10`, the first perturbation phase with no face point changing
+branch within the step:
+
+| | double | single |
+|---|---|---|
+| assembled `J`, `−J⁻¹ ΔR/Δx + d` (and beside the split) | 1.4e-6 to 4.8e-6 | 1.0e-2 to 1.2e-1 (red: M-548's rounding through `J⁻¹`) |
+| `ψ_inner`'s column (face part 4.8e-3 to 8.0e-3, 0.29 at `k = 1`) | 4.8e-6 to 5.5e-6 | 2.9e-4 to 3.3e-4 |
+| `ψ_bnd`'s column (face part 8.0e-3 to 1.5e-2, 0.53 at `k = 1`) | 4.7e-6 to 5.7e-6 | 2.7e-4 to 3.2e-4 |
+| current column at a scale step of 3e-3 (face part 1.1e-2 to 0.47) | 2.3e-12 to 1.2e-10 | 2.5e-4 to 3.1e-4 |
+| current row, corners | ≤ 4.2e-6 | ≤ 4.8e-5 |
+
+The labels' pieces meet the precondition on 4 of 6 cases (never at `k = 1`,
+where one to three face points switch branch within 6e-4 of `T` at every one
+of twelve phases); the current column on 6 of 6. **The mutation**: `EvalGrad()`
+with `dτ/dψ` dropped under the cut reading moves the assembled miss in double
+to 4.6e-2 to 5.6e-2 (`k = 1`), 2.0e-3 to 2.1e-3 (`k = 2`) and 1.3e-3 to 1.4e-3
+(`k = 3`), all past the bound, the last by 1.3×.
+
+**AT `j = 0` THE FOLLOWING `τ` STEPS AT THE EDGE.** Where `c` does not vanish
+at a label and the following branch holds there, `τ` steps between its
+following value and the floor as a face point crosses the label, so the
+residual steps in the state and the labels. On the fixture at `j = 0`, `k = 1`,
+`σ = +1`, six face points crossing within 3e-2 of `T` give an assembled miss of
+0.57 of the direction, against 9.2e-6 at `σ = −1` where none crosses; the
+border check at `j = 0` reads `ψ_bnd`'s column 0.03 to 5.2 off with 5 to 15
+crossings. The fixed rule's reading has the same step.
+
+**`RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic` IS RED.**
+The three-species mirror at 2e20, level 0, `k = 2`, midplane gauge, on the cut
+rule: quadratic, 5 steps, and the assembled and the differenced columns land
+1.1e-15 apart, but their merits part from step 2 (2.044456e-03 against
+2.044426e-03, then 4.4076e-05 against 4.4081e-05, 4.2696e-08 against
+4.2709e-08; single 2.0445e-03 against 2.0722e-03); the bound is 1e-6 of the
+merit. The fixed rule's twin agrees to every printed digit; on the cut rule
+the two agree at 2e19 with and without the following `τ`, and part at 1e20.
+Not localised: the fixture's label and current columns agree to 5e-6; the
+gauge knots' face part on the cut reading has no direct check.
+
+| run (`--mesh-ready`, `TauFollowsReaction = 10`, cut rule) | double: steps, `ψ_inner`, worst `c/λ` | single |
+|---|---|---|
+| GF1 L1 `k = 3`, `τ₀ = 3` | 7, 3.788833e-03, 0.304 | 6, 3.788839e-03, 0.304 |
+| the same, no following `τ` | 11, 3.833746e-03, exit 2 (5 past) | 10, 3.833692e-03, exit 2 |
+| GF1 L1 `k = 3`, `τ₀ = 30` | 7, 3.789205e-03, 0.094 | 5, 3.789211e-03, 0.094 |
+| GF1 as shipped (L0 `k = 2`, `τ₀ = 30`) | 7, 3.795700e-03, 0.175 | 6, 3.795715e-03, 0.175 |
+| the same, no following `τ` | 7, 3.787049e-03 | 6, 3.787073e-03 |
+| `mirror-rotating.toml` | 2, 5.548240e-03, 0.015 | 3, 5.548240e-03, 0.015 |
+| `mirror-three-species.toml` | 3, 5.591541e-03, 0.012 | 3, 5.591541e-03, 0.012 |
+
+GF1's resolved branch at L1 `k = 3` is 3.788387e-03 to 3.789120e-03, its
+spurious one 3.833644e-03 to 3.868049e-03 (M-560). Both shipped mirrors read
+the same `ψ_inner` with and without the following `τ`, which does not bind
+there. Single's last steps sit at its floor (4e-8 of the first merit).
+
+**Setup.** Branch `device-fallback` after the merge of main `6a03361`, MFEM
+`meq-integration` `e7e73032d3`, 4 threads. **Reproduce.**
+`runs/fallback/cutfollow/`: `t3f`, `t3`, `t30f`, `t30`, `gf1-th{0,10}`,
+`mirror-*-th{0,10}` and the `-s` single twins; `MirrorBoxCutRule` and
+`RotatingMirror` by case name.

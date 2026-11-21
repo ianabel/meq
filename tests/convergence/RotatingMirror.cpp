@@ -5386,9 +5386,9 @@ namespace
 {
 	/// Case 5's runs on @a cutRule: the following tau from the vacuum,
 	/// quadratic, and the differenced columns' control on the same answer
-	/// step by step; with @a control, the mirror's stabilisation alone first,
+	/// step by step; with @a foldControl, the mirror's stabilisation alone first,
 	/// which must fold.
-	void followingTauIsQuadratic( bool cutRule, bool control )
+	void followingTauIsQuadratic( bool cutRule, bool foldControl )
 	{
 		double const peak = 2.0e20;
 		MirrorProfiles const three = threeSpecies( peak );
@@ -5404,7 +5404,7 @@ namespace
 		             peak, cutRule ? "cut" : "fixed" );
 
 		// The control first: the mirror's stabilisation alone folds here.
-		if ( control )
+		if ( foldControl )
 		{
 			std::unique_ptr<MirrorRun> const plain = runMirror( b );
 			std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );

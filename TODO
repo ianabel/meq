@@ -2300,8 +2300,9 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     say so by name rather than stall.
 
   THE FOLLOWING TAU (M-348, M-349), [discretisation] TauFollowsReaction =
-  theta, off by default and refused beside the exact cut rule (so a mirror
-  sets CutRule = false): c at the iterate's own psi at each face point,
+  theta, off by default, on either rule -- beside the exact cut rule each
+  face point reads c as the rule classifies it (M-563): c at the iterate's
+  own psi at each face point,
   so tau follows Newton's path, with an exact Jacobian -- EvalGrad's
   dtau/dpsi, and every border column's face term assembled directly. At
   theta = 10 over the box default it solves all eleven GF1 rungs from the
@@ -2338,9 +2339,7 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     criterion at tau = 1 on every mesh (c_K and lambda_K both 1/h there).
     The criterion refuses resolved answers too (GF1 at tau0 = 3.5 and 3.3),
     and the local block's definiteness does not separate them (M-560).
-    NEXT, in order: (1) the cut rule's reading of a cut element for the
-    face term, below; (2) TauFollowsReaction = 10 the HOST default, boxes
-    included, with --device keeping a fixed tau and the refusal until
+    NEXT: TauFollowsReaction = 10 the HOST default, boxes included, with --device keeping a fixed tau and the refusal until
     DEVICE-PLAN.md section 8's stages 2-5 land. theta = 10 is an empirical
     margin, the user's documented exception to derived defaults: the bound
     c_K/lambda_K <= ( c_K/cbar_dK )/theta holds by construction only where
@@ -2353,8 +2352,24 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's
     host element loop, and the columns' face loops are serial;
-  * THE CUT RULE: the face term has no reading of a cut element, so the key
-    is refused beside CutRule = true, the box's default;
+  * AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL (M-563): where c does not
+    vanish at the label and the following branch holds, tau steps between
+    the following value and the floor as a face point crosses it, on either
+    rule, so the residual steps in the state and the labels -- the jump the
+    cut rule removes from the volume. A design decision for the user: what
+    tau reads at a face point beside the edge. The derivative checks run at
+    j = 2 meanwhile;
+  * THE CUT-RULE TWIN OF THE QUADRATIC CHECK IS RED (M-563): RotatingMirror's
+    aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic lands the assembled
+    and differenced columns on one answer, but their merits part by 1.5e-5
+    of the merit at step 2 (single 1.4e-2), where the fixed rule's agree to
+    every digit; agreeing at 2e19 and parting at 1e20. Not localised: next
+    is the gauge knots' face column on the cut reading against its
+    difference, which no check reads directly;
+  * THE CUT RULE BESIDE THE X-POINT BORDER: the face term reads each element
+    by its own level set and the cut rule reads the X-point's patch by its
+    dividing line, so setXPointBoundary() and setCutPlasmaEdge() refuse the
+    following tau there; the driver runs the cut rule only beside a box;
   * THE DEVICE, which is why it cannot become the box default yet. The
     residual and gradient take upstream's seam wherever MEQ's device
     integrand does (M-540); the border columns' face term, the frozen tau of
