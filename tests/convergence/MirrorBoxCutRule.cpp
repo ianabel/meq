@@ -14,8 +14,7 @@
 //     off (CutPlasmaEdge::outerLabelEdgeWeight, innerLabelEdgeWeight) fails
 //     on its own elements and leaves the other label's passing.
 //   * ASSEMBLED: the NPC Jacobian through its own factorisation against a
-//     central difference of the NPC residual, at the fixture's floor, with
-//     the control per label.
+//     central difference of the NPC residual, with the control per label.
 //   * THE BORDERS: psi_inner's column (its c^Gamma at the inner label),
 //     psi_bnd's (at the outer), the current row and both corners, against
 //     central differences of the bordered residual; and each label's edge
@@ -451,15 +450,18 @@ namespace
 	{
 		double worst = 0.0;
 		std::array< double, 2 > worstOff{ 0.0, 0.0 };
-		int classificationChanges = 0;
+		/// Elements whose certificate (class, label, rule) changes within the
+		/// step, and of them those whose class does.
+		int classificationChanges = 0, classChanges = 0;
 		int doublyCut = 0;
 	};
 
 	/// CutSourceJacobian's assembled check (what production's Newton
 	/// differentiates, the NPC residual, through its own factorisation) on
-	/// the box, with the control per label.
-	AssembledCheck checkAssembled( int j, int k, int n, double sigma, bool cutRule, double relativeStep,
-	                               double phase )
+	/// the box, with the control per label: -J^{-1} of the residual's
+	/// central difference at @a relativeStep of T against the direction as
+	/// the step stored it, ( x_+ - x_- )/2 h, worst of four directions.
+	AssembledCheck checkAssembled( int j, int k, int n, double sigma, double relativeStep, double phase )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		TwoLabelEdge const eq = fixtureOf( j );
@@ -472,7 +474,7 @@ namespace
 		solver.setSource( source );
 		solver.setBoundaryData( state );
 		solver.setInitialGuess( state );
-		solver.setCutPlasmaEdge( cutRule );
+		solver.setCutPlasmaEdge( true );
 		solver.prepare();
 
 		mfem::Vector at( solver.state() );
@@ -504,22 +506,29 @@ namespace
 		std::vector< mfem::Vector > d( directions ), differences( directions );
 		for ( int trial = 0; trial < directions; ++trial )
 		{
-			mfem::Vector &direction = d[ static_cast< std::size_t >( trial ) ];
-			directionOf( trial, size, 0, size, direction, &isEssential );
-			mfem::Vector forward, backward, shifted( at );
-			shifted.Add( step, direction );
-			auto const plus = certificatesOf( certificate, potential, shifted, potentialOffset );
-			solver.evaluateResidual( shifted, forward );
-			shifted = at;
-			shifted.Add( -step, direction );
-			auto const minus = certificatesOf( certificate, potential, shifted, potentialOffset );
-			solver.evaluateResidual( shifted, backward );
+			mfem::Vector unit;
+			directionOf( trial, size, 0, size, unit, &isEssential );
+			mfem::Vector forward, backward, plusState( at ), minusState( at );
+			plusState.Add( step, unit );
+			minusState.Add( -step, unit );
+			auto const plus = certificatesOf( certificate, potential, plusState, potentialOffset );
+			auto const minus = certificatesOf( certificate, potential, minusState, potentialOffset );
 			for ( std::size_t e = 0; e < centre.size(); ++e )
-				check.classificationChanges += ( !( plus[ e ] == centre[ e ] ) || !( minus[ e ] == centre[ e ] ) ) ? 1 : 0;
+			{
+				check.classificationChanges += ( !( plus[ e ] == centre[ e ] ) || !( minus[ e ] == centre[ e ] ) )
+				                               ? 1 : 0;
+				check.classChanges += ( plus[ e ].cls != centre[ e ].cls || minus[ e ].cls != centre[ e ].cls ) ? 1 : 0;
+			}
+			solver.evaluateResidual( plusState, forward );
+			solver.evaluateResidual( minusState, backward );
 			mfem::Vector &difference = differences[ static_cast< std::size_t >( trial ) ];
 			difference = forward;
 			difference -= backward;
 			difference /= 2.0*step;
+			mfem::Vector &direction = d[ static_cast< std::size_t >( trial ) ];
+			direction = plusState;
+			direction -= minusState;
+			direction /= 2.0*step;
 		}
 		auto tangentMiss = [ & ]( meq::CutPlasmaEdge const &settings )
 		{
@@ -530,98 +539,75 @@ namespace
 				mfem::Vector tangent;
 				solver.solveTangent( at, differences[ static_cast< std::size_t >( trial ) ], nullptr, tangent, 0 );
 				tangent += d[ static_cast< std::size_t >( trial ) ];
-				worst = std::max( worst, static_cast< double >( tangent.Norml2() ) );
+				worst = std::max( worst, static_cast< double >( tangent.Norml2()/d[ static_cast< std::size_t >(
+					trial ) ].Norml2() ) );
 			}
 			return worst;
 		};
 		meq::CutPlasmaEdge settings = solver.cutPlasmaEdge();
-		if ( cutRule )
-		{
-			meq::CutPlasmaEdge off = settings;
-			off.outerLabelEdgeWeight = 0.0;
-			check.worstOff[ 0 ] = tangentMiss( off );
-			off = settings;
-			off.innerLabelEdgeWeight = 0.0;
-			check.worstOff[ 1 ] = tangentMiss( off );
-		}
+		meq::CutPlasmaEdge off = settings;
+		off.outerLabelEdgeWeight = 0.0;
+		check.worstOff[ 0 ] = tangentMiss( off );
+		off = settings;
+		off.innerLabelEdgeWeight = 0.0;
+		check.worstOff[ 1 ] = tangentMiss( off );
 		check.worst = tangentMiss( settings );
 		return check;
 	}
 }
 
 /// ASSEMBLED, at j = 0 and k = 1, 2, 3, in both orientations: -J^{-1} of the
-/// NPC residual's central difference against the direction, read at two
-/// steps four apart. A JACOBIAN THAT IS THE RESIDUAL'S DERIVATIVE MISSES BY
-/// THE DIFFERENCE'S OWN ERROR, which moves with the step -- sixteen times
-/// larger at four times the step where truncation leads, four times smaller
-/// where round-off does -- and a missing term does not move: so the miss at
-/// the smaller step is held to twice its change between the steps, one
-/// bound in both builds, and with either label's edge term off the miss is
-/// held to ten times above it.
+/// NPC residual's central difference against the direction it was taken
+/// along (checkAssembled()), and with either label's edge term off.
 ///
-/// WHY THE DIFFERENCE'S OWN ERROR AND NOT A FLOOR. CutSourceJacobian holds its check to three
-/// times the fixed rule's at j = 1 on the same fixture; here that comparison
-/// changes the source as well as the rule (the margin sets c, 338 at j = 0
-/// and 2.7e5 at j = 1). The steps here, 8e-3 and 2e-3 of T, are where the
-/// difference's truncation leads: at 2e-3 and 5e-4 round-off already reads
-/// at k = 3 (M-472). THE PRECONDITION: no element changes its cut within
-/// either step, asserted; the perturbation's phase is the first of five that
-/// meets it, and failing all five the steps are halved, since an element on a
-/// vertex within the step reads the rule switching and not the Jacobian.
+/// ONE INSTRUMENT AND ONE BOUND IN BOTH BUILDS (M-548): a central difference
+/// at 3e-2 of T along the step stored, at the perturbation's phase 0.4,
+/// against 1e-3 of |d|; either label's edge term off is held to ten times
+/// the bound. In double the miss is the difference's truncation, 1.0e-5 at
+/// k = 1 and 2.1e-5 at k = 2 (it falls as the step's square, 7.2e-7 and
+/// 1.5e-6 at 8e-3), and the edge terms off read 0.15 to 0.20 (outer) and
+/// 0.053 to 0.066 (inner).
+///
+/// SINGLE IS RED, AND THE INSTRUMENT IS WHY: the residual's rounding over the
+/// step, eps |F|/h, through J^{-1}. It falls as the step rises -- 0.17 to
+/// 1.2 at 2e-3, 4.5e-2 to 0.35 at 8e-3, 1.1e-2 to 9.8e-2 at 3e-2, 3.5e-3 to
+/// 2.9e-2 at 1e-1 -- the same at every phase, and the edge terms off are no
+/// different from it until 3e-2. The step stops at 3e-2 because double
+/// changes 23 elements' rule within 1e-1 at k = 2. It is CutSourceJacobian's
+/// assembled red, on the box (M-543).
+///
+/// THE PRECONDITION, ASSERTED: no element changes its class within the step.
+/// An element's rule may change its point count (R5 refining the cut) in
+/// double, by R5's tolerance, 1e-12 of its integral; single changes none at
+/// this step. Both counts are printed.
 BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeAtBothLabels )
 {
+	double const step = 3.0e-2;
+	double const phase = 0.4;
+	double const bound = 1.0e-3;
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
-			AssembledCheck checks[ 2 ];
-			double steps[ 2 ] = { 0.0, 0.0 };
-			double phase = 0.0;
-			bool met = false;
-			// The precondition, relaxed by the perturbation's phase and then by
-			// the steps' scale, never by the bound.
-			for ( double scale : { 1.0, 0.5 } )
-				for ( double candidate : { 0.4, 1.1, 2.3, 3.7, 5.2 } )
-				{
-					if ( met )
-						break;
-					steps[ 0 ] = 8.0e-3*scale;
-					steps[ 1 ] = 2.0e-3*scale;
-					checks[ 0 ] = checkAssembled( 0, k, 16, sigma, true, steps[ 0 ], candidate );
-					checks[ 1 ] = checkAssembled( 0, k, 16, sigma, true, steps[ 1 ], candidate );
-					if ( checks[ 0 ].classificationChanges == 0 && checks[ 1 ].classificationChanges == 0 )
-					{
-						phase = candidate;
-						met = true;
-					}
-				}
-			double const ratio = std::log( steps[ 0 ]/steps[ 1 ] );
-			BOOST_TEST_REQUIRE( met, "sigma " << sigma << ", k = " << k << ": every phase moves an element's cut "
-			                    "within the step" );
-			double const order = std::log( checks[ 0 ].worst/checks[ 1 ].worst )/ratio;
-			double const orderOff[ 2 ] = {
-				std::log( checks[ 0 ].worstOff[ 0 ]/checks[ 1 ].worstOff[ 0 ] )/ratio,
-				std::log( checks[ 0 ].worstOff[ 1 ]/checks[ 1 ].worstOff[ 1 ] )/ratio };
-			std::printf( "  sigma %+.0f, k = %d, phase %.1f: misses %.3e, %.3e at steps %.0e, %.0e of T, order %.2f; "
-			             "outer label's edge off %.3e, %.3e, order %.2f; inner's off %.3e, %.3e, order %.2f\n",
-			             sigma, k, phase, checks[ 0 ].worst, checks[ 1 ].worst, steps[ 0 ], steps[ 1 ], order,
-			             checks[ 0 ].worstOff[ 0 ], checks[ 1 ].worstOff[ 0 ], orderOff[ 0 ], checks[ 0 ].worstOff[ 1 ],
-			             checks[ 1 ].worstOff[ 1 ], orderOff[ 1 ] );
+			AssembledCheck const check = checkAssembled( 0, k, 16, sigma, step, phase );
+			std::printf( "  sigma %+.0f, k = %d: miss %.3e against %.0e; outer label's edge off %.3e, inner's %.3e "
+			             "(%.0f and %.0f times the bound); %d elements change their rule within the step, %d their "
+			             "class\n", sigma, k, check.worst, bound, check.worstOff[ 0 ], check.worstOff[ 1 ],
+			             check.worstOff[ 0 ]/bound, check.worstOff[ 1 ]/bound, check.classificationChanges,
+			             check.classChanges );
 			std::fflush( stdout );
-			double const instrument = std::abs( checks[ 0 ].worst - checks[ 1 ].worst );
-			std::printf( "    the difference's own error, its change between the steps: %.3e\n", instrument );
-			BOOST_TEST( checks[ 1 ].worst <= 2.0*instrument, "sigma " << sigma << ", k = " << k << ": the NPC "
-			            "Jacobian misses by " << checks[ 1 ].worst << ", and the difference moves by only " << instrument
-			            << " between the steps: the miss is not the difference's, so a term is missing. In single, if "
-			            "the edge-off controls also fail, the difference is under the residual's evaluation round-off "
-			            "(M-481; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
+			BOOST_TEST( check.classChanges == 0, "sigma " << sigma << ", k = " << k << ": " << check.classChanges
+			            << " elements change their class within the step, so the difference reads the rule "
+			            "switching and not the Jacobian" );
+			BOOST_TEST( check.worst < bound, "sigma " << sigma << ", k = " << k << ": the NPC Jacobian misses a "
+			            "central difference of the NPC residual by " << check.worst << " of the direction, against "
+			            << bound << ". In single the difference is the residual's rounding over the step through "
+			            "J^{-1} (M-548; CutSourceJacobian's assembled check, M-543)" );
 			for ( int label : { 0, 1 } )
 			{
 				std::size_t const l = static_cast< std::size_t >( label );
-				BOOST_TEST( checks[ 1 ].worstOff[ l ] > 10.0*instrument, "sigma " << sigma << ", k = " << k << ": with "
-				            << labelName( label ) << "'s edge term off the miss, " << checks[ 1 ].worstOff[ l ]
-				            << ", is within ten times the difference's own error, " << instrument << ". In single that "
-				            "is the residual's evaluation round-off (M-481; TODO, SINGLE "
-				            "PRECISION AT DOUBLE'S STANDARD)" );
+				BOOST_TEST( check.worstOff[ l ] > 10.0*bound, "sigma " << sigma << ", k = " << k << ": with "
+				            << labelName( label ) << "'s edge term off the miss is " << check.worstOff[ l ]
+				            << ", within ten times the bound: the check cannot see it" );
 			}
 		}
 }
