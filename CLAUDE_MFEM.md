@@ -12,7 +12,7 @@
 
 | | |
 |---|---|
-| `MFEM_USE_SUNDIALS` | KINSol, so `KINSolver(KIN_LINESEARCH)` is reachable. **`../../sundials/cuda-install` on the CUDA install**, `../../sundials/install` on `install-nocuda` — see the CUDA row |
+| `MFEM_USE_SUNDIALS` | KINSol, so `KINSolver(KIN_LINESEARCH)` is reachable. **`../../sundials/cuda-single-install` on the CUDA install**, `../../sundials/install` on `install-nocuda` — see the CUDA row |
 | `MFEM_USE_GSLIB` | `FindPointsGSLIB`; gslib v1.0.9 built alongside at `../../mfem/gslib` |
 | `MFEM_USE_SUITESPARSE` | UMFPACK, the direct solver MEQ's own solver runs on. **`../../suitesparse/install`, not Debian's** — v7.12.2, the same version Debian ships, built against oneAPI MKL. Debian's carried a `NEEDED` on `libblas.so.3` -> `libmkl_rt.so`; see `CLAUDE_HDGGS.md`, *PARDISO and the MKL link line* |
 | `MFEM_USE_MKL_PARDISO` | `PardisoSolver`, oneAPI MKL 2026.1, **on the threaded `mkl_gnu_thread` layer**. Resolving it to Debian's `mkl_sequential` instead is a bigger deal than it sounds — see *Rebuilding MFEM* below |
@@ -31,8 +31,9 @@
   with `MFEM_USE_CUDA=TRUE requires SUNDIALS to be built with CUDA support`,
   testing `SUNDIALS_NVECTOR_CUDA`. MEQ cannot drop SUNDIALS — `KINSolver` backs
   `AndersonPicard` and `PicardThenNewton` — so the answer is a second SUNDIALS.
-  `../../sundials/cuda-install` is 7.5.0 configured `-DENABLE_CUDA=ON
-  -DCMAKE_CUDA_ARCHITECTURES=75`, otherwise matching `../../sundials/install`.
+  `../../sundials/cuda-single-install` is 7.8.0 configured `-DENABLE_CUDA=ON
+  -DCMAKE_CUDA_ARCHITECTURES=75`, in single precision, and is not the CPU
+  install's version (7.9.0).
 * **`MFEM_ENABLE_TESTING` is ON.** A serial CUDA build generates because the
   device test loops in `examples/CMakeLists.txt` and
   `examples/sundials/CMakeLists.txt` guard the parallel branch with
@@ -257,7 +258,7 @@ absolute timing table wants re-taking afterwards —
 [M-138](MEASUREMENTS.md#m-138)'s budget is absolute; a ratio between two MEQ
 binaries on one library survives.
 
-**BOTH INSTALLS ARE CURRENT** at `meq-integration` `45f33bf649`:
+**BOTH INSTALLS ARE CURRENT** at `meq-integration` `e7e73032d3`, `install-nocuda` built against SUNDIALS 7.9.0 (`../../sundials/install`) and `install-single` against SUNDIALS 7.8.0 (`../../sundials/cuda-single-install`):
 `SimplexCutIntegrationRules`, `ReconstructElements()`,
 `BuildReconstructionOperator()`, `HDGFaceColours()`,
 `DarcyHybridization::SetCompensatedResidual()`, `SetCompensatedAssembly()`,
