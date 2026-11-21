@@ -563,10 +563,9 @@ namespace
 /// ONE INSTRUMENT AND ONE BOUND IN BOTH BUILDS (M-548): a central difference
 /// at 3e-2 of T along the step stored, at the perturbation's phase 0.4,
 /// against 1e-3 of |d|; either label's edge term off is held to ten times
-/// the bound. In double the miss is the difference's truncation, 1.0e-5 at
-/// k = 1 and 2.1e-5 at k = 2 (it falls as the step's square, 7.2e-7 and
-/// 1.5e-6 at 8e-3), and the edge terms off read 0.15 to 0.20 (outer) and
-/// 0.053 to 0.066 (inner).
+/// the bound. In double the miss is the difference's truncation, 1.0e-5 to
+/// 3.5e-5 (it falls as the step's square, 7.2e-7 to 2.5e-6 at 8e-3), and
+/// the edge terms off read 0.15 to 0.20 (outer) and 0.052 to 0.066 (inner).
 ///
 /// SINGLE IS RED, AND THE INSTRUMENT IS WHY: the residual's rounding over the
 /// step, eps |F|/h, through J^{-1}. It falls as the step rises -- 0.17 to
@@ -578,8 +577,8 @@ namespace
 ///
 /// THE PRECONDITION, ASSERTED: no element changes its class within the step.
 /// An element's rule may change its point count (R5 refining the cut) in
-/// double, by R5's tolerance, 1e-12 of its integral; single changes none at
-/// this step. Both counts are printed.
+/// double, by R5's tolerance, 1e-12 of its integral -- 0 to 26 elements do
+/// here -- and single changes none at this step. Both counts are printed.
 BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeAtBothLabels )
 {
 	double const step = 3.0e-2;
@@ -941,7 +940,7 @@ namespace
 ///   label's edge part off: each corner is a near-cancellation of that part
 ///   and the edge's, -3.56 + 3.61 for psi_bnd's and 0.895 - 0.857 for
 ///   psi_inner's at k = 1, so relative to itself the rounding is amplified
-///   up to seventy times. They read 2.7e-7 to 2.6e-6 in single.
+///   up to seventy times. They read 8.5e-8 to 3.2e-6 in single.
 ///
 /// THE PRECONDITION, ASSERTED: no element changes its class within a step.
 /// Within the labels' step double changes 3 to 5 elements' rule point count
