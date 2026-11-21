@@ -4578,12 +4578,11 @@ BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_els
 		BOOST_TEST( refusedKey( withDiscretisation( box, "CutRule = 1\n" ) ) == "discretisation.CutRule",
 		            source.name << ": a number is not a boolean" );
 
-		// The following tau beside the cut rule: refused at the box's
-		// default and by name, and read beside CutRule = false.
-		BOOST_TEST( refusedKey( withDiscretisation( box, "TauFollowsReaction = 10\n" ) )
-		            == "discretisation.TauFollowsReaction", source.name );
-		BOOST_TEST( refusalMessage( withDiscretisation( box, "TauFollowsReaction = 10\n" ) ).find( "CutRule = false" )
-		            != std::string::npos, source.name );
+		// The following tau beside the cut rule: read at the box's default,
+		// which it leaves on, and beside CutRule = false.
+		Configuration const following = parse( withDiscretisation( box, "TauFollowsReaction = 10\n" ) );
+		BOOST_TEST( following.getDiscretisation().tauFollowsReaction == 10.0, source.name );
+		BOOST_TEST( following.getDiscretisation().cutRule, source.name );
 		BOOST_TEST( parse( withDiscretisation( box, "CutRule = false\nTauFollowsReaction = 10\n" ) )
 		            .getDiscretisation().tauFollowsReaction == 10.0, source.name );
 	}

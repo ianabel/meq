@@ -384,11 +384,12 @@ are read at.
        :math:`\tau` follows the solve and Newton stays quadratic. Where the
        reaction is weak :math:`\tau` is :math:`\tau_b` exactly. It changes
        the discretisation where it binds, so the answer at a fixed mesh.
-       Refused if not positive, beside a Solov'ev source (no reaction),
-       beside ``CutRule = true`` — the default beside a box support, so a
-       mirror that wants it sets ``CutRule = false`` — since its face term
-       has no reading of a cut element, and under ``--device``, where parts
-       of the solve would run as host loops. Under any fixed :math:`\tau` a
+       Beside ``CutRule = true``, the default beside a box support, each
+       face point reads :math:`c` as the cut rule classifies that point, so
+       :math:`c` is zero on the part of a cut element outside the plasma, at
+       both of a box's labels and at its throat. Refused if not positive,
+       beside a Solov'ev source (no reaction), and under ``--device``, where
+       parts of the solve would run as host loops. Under any fixed :math:`\tau` a
        converged answer with an element past the fold criterion is refused
        with exit 2, and this key is the remedy; ``free-boundary-halfdisc.toml``
        sets it at 10. See :ref:`formulation-tau`.

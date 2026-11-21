@@ -7132,13 +7132,28 @@ int meq::Run::Impl::solve()
 		 * other sign (MEASUREMENTS.md M-560). setTauFollowsReaction() keeps
 		 * every element below the criterion, so a run on it is not checked.
 		 */
-		if ( solver->isNonlinear() && !( config->getDiscretisation().tauFollowsReaction > 0.0 ) )
+		char const *const spectraWanted = std::getenv( "MEQ_ELEMENT_SPECTRA" );
+		bool const spectra = spectraWanted != nullptr && *spectraWanted != '\0';
+		bool const followingTau = config->getDiscretisation().tauFollowsReaction > 0.0;
+		// A DIAGNOSTIC on a following run: the criterion's worst element,
+		// which the following tau is meant to keep below one.
+		if ( solver->isNonlinear() && followingTau && spectra )
+		{
+			meq::GradShafranovSolver::ElementFold const fold = solver->elementFold( 1 );
+			std::fflush( stdout );
+			std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: following tau, %d of %d elements past c/lambda, the worst "
+			              "%.6e", fold.past, fold.elements, fold.worst );
+			if ( !fold.worstElements.empty() )
+				std::fprintf( stderr, " at ( R, z ) = ( %.4f, %.4f )", fold.worstElements.front().radius,
+				              fold.worstElements.front().z );
+			std::fprintf( stderr, "\n" );
+		}
+		if ( solver->isNonlinear() && !followingTau )
 		{
 			meq::GradShafranovSolver::ElementFold const fold = solver->elementFold();
 			// A DIAGNOSTIC: the local blocks of the elements past the criterion,
 			// MEQ_ELEMENT_SPECTRA set (GradShafranovSolver::elementLocalSpectra()).
-			if ( char const *const wanted = std::getenv( "MEQ_ELEMENT_SPECTRA" );
-			     wanted != nullptr && *wanted != '\0' )
+			if ( spectra )
 			{
 				int const ne = fold.elements;
 				meq::GradShafranovSolver::ElementFold const all = solver->elementFold( ne );
@@ -7189,8 +7204,8 @@ int meq::Run::Impl::solve()
 					"     6.1e-4 from the resolved answer this way (MEASUREMENTS.md M-560).\n"
 					"     [discretisation] TauFollowsReaction = theta, with theta above about 8\n"
 					"     (M-348, M-349), raises tau where the reaction needs it and solves\n"
-					"     it; beside a box support it needs CutRule = false. A finer mesh or a\n"
-					"     larger Tau also lowers the ratio. Nothing has been written.\n" );
+					"     it. A finer mesh or a larger Tau also lowers the ratio. Nothing has\n"
+					"     been written.\n" );
 				return SolveFailed;
 			}
 		}

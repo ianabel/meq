@@ -564,7 +564,9 @@ The checklist; the measurement and the story of each is in the file named.
   beside a box a `Tau` with no `TauScaling` is refused, since it would be
   `τ₀` in m⁻¹ there and a constant in m⁻² elsewhere (M-294).
   **`TauFollowsReaction = θ` makes `τ` a function of the state**, raised only
-  where the reaction would fold an element, with an exact Jacobian; off by
+  where the reaction would fold an element, with an exact Jacobian; beside
+  the exact cut rule each face point reads `c` as the rule classifies it
+  (`SourceIntegrator::cutAdmits()`, M-563); off by
   default, **refused under `--device`**: its residual and gradient take
   upstream's seam (M-540), but its border columns, its frozen reconstruction
   `τ` and a rotating source's residual are host loops (M-348, M-349,

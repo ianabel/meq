@@ -26,9 +26,12 @@
 //     unset, each read when set, and a value the rule cannot take refused.
 //     Everything above runs at the derived construction (EDGE-NEWTON-PLAN.md
 //     section 4.5).
-//   * THE REFUSALS: a Device where CE-6's route cannot run, the conductor split,
-//     a reaction-following tau, a box support, a source that does not admit
-//     it.
+//   * WHAT IT TAKES AND WHAT IT REFUSES: the conductor split, a box support on
+//     mesh-aligned ends, a normalisation border and a reaction-following tau,
+//     the last switched on before the rule or after it, are taken; a source
+//     that does not admit it, a box's plane end straddled by an element, the
+//     reaction-following tau beside the X-point border, and a Device where
+//     CE-6's route cannot run, are refused.
 
 #define BOOST_TEST_MODULE CutSourceJacobian
 #include <boost/test/unit_test.hpp>
@@ -973,8 +976,10 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 		BOOST_CHECK_NO_THROW( solver.setCutPlasmaEdge( true ) );
 	}
 	// A normalisation border is taken: its columns and rows carry their edge
-	// parts (CE-3, CutBorderJacobian). A reaction-following tau is not: its
-	// face term reads dF/dpsi with no reading of a cut element.
+	// parts (CE-3, CutBorderJacobian). So is a reaction-following tau, whose
+	// face term reads each face point by the cut rule's classification of it
+	// (MirrorBoxCutRule's following-tau cases), set before the rule or after
+	// it, and so through the forms' build either way.
 	{
 		meq::GradShafranovSolver solver( mesh, 1 );
 		auto const source = makeSource( 0 );
@@ -986,10 +991,10 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 		auto const source = makeSource( 0 );
 		solver.setSource( *source, 1.0 );
 		solver.setTauFollowsReaction( 2.0 );
-		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
+		BOOST_CHECK_NO_THROW( solver.setCutPlasmaEdge( true ) );
+		solver.setBoundaryData( state );
+		BOOST_CHECK_NO_THROW( solver.prepare() );
 	}
-	// And switched on first, the reaction-following tau refused when the
-	// forms are built.
 	{
 		meq::GradShafranovSolver solver( mesh, 1 );
 		auto const source = makeSource( 0 );
@@ -997,7 +1002,25 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 		solver.setSource( *source, 1.0 );
 		solver.setTauFollowsReaction( 2.0 );
 		solver.setBoundaryData( state );
-		BOOST_CHECK_THROW( solver.prepare(), std::logic_error );
+		BOOST_CHECK_NO_THROW( solver.prepare() );
+	}
+	// Except beside the X-point border, whose patch the cut rule reads by its
+	// dividing line and the face term does not: refused whichever comes last.
+	{
+		meq::GradShafranovSolver solver( mesh, 1 );
+		auto const source = makeSource( 0 );
+		solver.setSource( *source, 1.0 );
+		solver.setTauFollowsReaction( 2.0 );
+		solver.setCutPlasmaEdge( true );
+		BOOST_CHECK_THROW( solver.setXPointBoundary( 1.0, 0.0 ), std::logic_error );
+	}
+	{
+		meq::GradShafranovSolver solver( mesh, 1 );
+		auto const source = makeSource( 0 );
+		solver.setSource( *source, 1.0 );
+		solver.setTauFollowsReaction( 2.0 );
+		solver.setXPointBoundary( 1.0, 0.0 );
+		BOOST_CHECK_THROW( solver.setCutPlasmaEdge( true ), std::logic_error );
 	}
 }
 
@@ -1025,6 +1048,27 @@ BOOST_AUTO_TEST_CASE( underADeviceTheCutRuleIsRefused )
 		BOOST_TEST( message.find( "CE-6" ) != std::string::npos, "the refusal does not name CE-6: " << message );
 	}
 	BOOST_TEST( !solver.cutPlasmaEdge().enabled );
+
+	// And beside a reaction-following tau, on a source the route can take:
+	// the face term's reading of the cut rule is a host loop over the faces.
+	// A build without device kernels refuses it first, for that reason.
+	meq::GradShafranovSolver following( mesh, 1 );
+	meq::NormalisedMHDSource pod( std::make_shared< meq::ConstantProfile >( 1.0 ),
+	                              std::make_shared< meq::ConstantProfile >( 0.5 ), 1.0 );
+	following.setSource( pod, 1.0 );
+	following.setTauFollowsReaction( 2.0 );
+	try
+	{
+		following.setCutPlasmaEdge( true );
+		BOOST_ERROR( "the cut rule was switched on under a Device beside a reaction-following tau" );
+	}
+	catch ( std::logic_error const &refusal )
+	{
+		std::string const message = refusal.what();
+		BOOST_TEST( ( message.find( "setTauFollowsReaction" ) != std::string::npos
+		              || message.find( "without device kernels" ) != std::string::npos ),
+		            "the refusal names neither the following tau nor the build: " << message );
+	}
 }
 
 

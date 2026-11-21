@@ -5382,68 +5382,99 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixAreQuadraticUnderTheBorderedGauge )
  * Without the gauge columns' face term the tail is linear, about 60 a step at
  * order 1.007, which fails both (M-349).
  */
+namespace
+{
+	/// Case 5's runs on @a cutRule: the following tau from the vacuum,
+	/// quadratic, and the differenced columns' control on the same answer
+	/// step by step; with @a control, the mirror's stabilisation alone first,
+	/// which must fold.
+	void followingTauIsQuadratic( bool cutRule, bool control )
+	{
+		double const peak = 2.0e20;
+		MirrorProfiles const three = threeSpecies( peak );
+		Options b;
+		b.level = 0;
+		b.order = 2;
+		b.stem = borderStem;
+		b.profiles = &three;
+		b.gaugeKnots = borderKnots;
+		b.cutRule = cutRule;
+		b.fittedEnds = cutRule;
+		std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum, on the %s rule\n",
+		             peak, cutRule ? "cut" : "fixed" );
+
+		// The control first: the mirror's stabilisation alone folds here.
+		if ( control )
+		{
+			std::unique_ptr<MirrorRun> const plain = runMirror( b );
+			std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );
+			BOOST_TEST( !plain->converged, "the mirror's stabilisation converges at " << peak
+				<< ", so this case does not exercise a following tau" );
+		}
+
+		Options f = b;
+		f.tauFollowsReaction = 10.0;
+		std::unique_ptr<MirrorRun> const following = runMirror( f );
+		BOOST_TEST_REQUIRE( following->converged, "theta = 10 over the mirror's stabilisation does not "
+			"lift the element fold at " << peak << ": " << following->failure );
+		printMerits( "theta = 10", *following );
+		std::vector<double> const &history = following->solver->newtonResiduals();
+		std::string why;
+		if ( tailIsReadable( history ) )
+			BOOST_TEST( quadraticTail( history, why ), why << "the following tau's Jacobian is not "
+				"the residual's: a border column without its face term is the measured cause (M-349)" );
+		BOOST_TEST( stepsOf( *following ) <= 8 );
+
+		Options d = f;
+		d.differencedColumns = true;
+		std::unique_ptr<MirrorRun> const differenced = runMirror( d );
+		BOOST_TEST_REQUIRE( differenced->converged, differenced->failure );
+		printMerits( "theta = 10, columns differenced", *differenced );
+		double const lands = maxDifference( *differenced, *following );
+		std::printf( "    the two answers %.3e apart\n", lands );
+		std::fflush( stdout );
+		landsOnTheAnswer( lands, *following, "the differenced columns" );
+		std::vector<double> const above = meq::tests::aboveTheFloor( history );
+		std::vector<double> const &control = differenced->solver->newtonResiduals();
+		BOOST_TEST_REQUIRE( meq::tests::aboveTheFloor( control ).size() == above.size() );
+		double const differencedFloor = meq::tests::differencedAgreementFloor( 0.0 );
+		for ( std::size_t i = 0; i < above.size(); ++i )
+		{
+			// A merit at the format's own floor measures the format, not the
+			// columns: in single the last step lands near eps of the first merit
+			// and the two routes read 8.5e-8 and 1.4e-7 there. True in double
+			// unconditionally, so nothing the double build asserts moves (M-220).
+			if ( !meq::tests::aboveTheFormatsFloor( history[ i ], history.front() ) )
+			{
+				std::printf( "    *** SKIPPED: step %zu's merit %.3e is under this build's floor. "
+				             "M-272\n", i, history[ i ] );
+				continue;
+			}
+			BOOST_TEST( std::abs( control[ i ] - history[ i ] )
+			            <= 1.0e-6*history[ i ] + 1.0e-15*history.front()
+			               + ( i > 0 ? differencedFloor*history[ i - 1 ] : 0.0 ),
+				"step " << i << ": the differenced columns' merit " << control[ i ]
+				<< " against the assembled " << history[ i ] );
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic )
 {
-	double const peak = 2.0e20;
-	MirrorProfiles const three = threeSpecies( peak );
-	Options b;
-	b.level = 0;
-	b.order = 2;
-	b.stem = borderStem;
-	b.profiles = &three;
-	b.gaugeKnots = borderKnots;
-	std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum\n", peak );
+	followingTauIsQuadratic( false, true );
+}
 
-	// The control first: the mirror's stabilisation alone folds here.
-	std::unique_ptr<MirrorRun> const plain = runMirror( b );
-	std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );
-	BOOST_TEST( !plain->converged, "the mirror's stabilisation converges at " << peak
-		<< ", so this case does not exercise a following tau" );
-
-	Options f = b;
-	f.tauFollowsReaction = 10.0;
-	std::unique_ptr<MirrorRun> const following = runMirror( f );
-	BOOST_TEST_REQUIRE( following->converged, "theta = 10 over the mirror's stabilisation does not "
-		"lift the element fold at " << peak << ": " << following->failure );
-	printMerits( "theta = 10", *following );
-	std::vector<double> const &history = following->solver->newtonResiduals();
-	std::string why;
-	if ( tailIsReadable( history ) )
-		BOOST_TEST( quadraticTail( history, why ), why << "the following tau's Jacobian is not "
-			"the residual's: a border column without its face term is the measured cause (M-349)" );
-	BOOST_TEST( stepsOf( *following ) <= 8 );
-
-	Options d = f;
-	d.differencedColumns = true;
-	std::unique_ptr<MirrorRun> const differenced = runMirror( d );
-	BOOST_TEST_REQUIRE( differenced->converged, differenced->failure );
-	printMerits( "theta = 10, columns differenced", *differenced );
-	double const lands = maxDifference( *differenced, *following );
-	std::printf( "    the two answers %.3e apart\n", lands );
-	std::fflush( stdout );
-	landsOnTheAnswer( lands, *following, "the differenced columns" );
-	std::vector<double> const above = meq::tests::aboveTheFloor( history );
-	std::vector<double> const &control = differenced->solver->newtonResiduals();
-	BOOST_TEST_REQUIRE( meq::tests::aboveTheFloor( control ).size() == above.size() );
-	double const differencedFloor = meq::tests::differencedAgreementFloor( 0.0 );
-	for ( std::size_t i = 0; i < above.size(); ++i )
-	{
-		// A merit at the format's own floor measures the format, not the
-		// columns: in single the last step lands near eps of the first merit
-		// and the two routes read 8.5e-8 and 1.4e-7 there. True in double
-		// unconditionally, so nothing the double build asserts moves (M-220).
-		if ( !meq::tests::aboveTheFormatsFloor( history[ i ], history.front() ) )
-		{
-			std::printf( "    *** SKIPPED: step %zu's merit %.3e is under this build's floor. "
-			             "M-272\n", i, history[ i ] );
-			continue;
-		}
-		BOOST_TEST( std::abs( control[ i ] - history[ i ] )
-		            <= 1.0e-6*history[ i ] + 1.0e-15*history.front()
-		               + ( i > 0 ? differencedFloor*history[ i - 1 ] : 0.0 ),
-			"step " << i << ": the differenced columns' merit " << control[ i ]
-			<< " against the assembled " << history[ i ] );
-	}
+/*
+ * 5b. AND ON THE CUT RULE, the box's default (M-563): the same runs, the face
+ * term reading c as the cut rule classifies each face point and its border
+ * columns' face term on the cut rule's inside values. Quadratic, and the
+ * differenced columns land on the same answer step by step. The fixed rule's
+ * control is the case above's: which stabilisation folds here is not what
+ * this case is about.
+ */
+BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic )
+{
+	followingTauIsQuadratic( true, false );
 }
 
 /*

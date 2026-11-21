@@ -721,7 +721,13 @@ and `ψ_c` at the seam's face points in `DeviceConstants`
 (`meq::DeviceFaceTauInputs`). `FollowingTauSeam` asserts the batched residual
 and gradient taken with the live face constraint admitted, and the answer and
 the Newton count of MFEM's element loop (`setFaceTauSeam( false )`), under
-`debug` and `cuda` → [M-540](MEASUREMENTS.md#m-540). **What still runs on one
+`debug` and `cuda` → [M-540](MEASUREMENTS.md#m-540). **Beside the exact cut
+rule** the face term reads `c` as the rule classifies each face point, on
+`ψ_p,h + I_r ψ_c` with the certificate's tests and the throat by membership
+(`ReactionFollowingStabilization::cutReading()`), which `FaceTau` does not
+carry: `EvaluatedByCaller()` declines there, and `setCutPlasmaEdge()` refuses
+the pair under a Device. Its device route is `FaceTau` given that total and
+those tests at the seam's points. **What still runs on one
 host core under a Device, and is why the refusal stands:** the border columns'
 face term (`addReactionFaceColumns()`), the frozen `τ` the reconstruction
 reads (`freeze()`, through the per-element route), and the whole residual for
