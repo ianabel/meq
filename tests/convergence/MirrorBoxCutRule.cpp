@@ -1008,13 +1008,48 @@ namespace
 		double axis = 0.0, boundary = 0.0;
 	};
 
+	/// The share of the perturbation the elements at the edges take:
+	/// @a edgeWeight on the potential dofs of every element whose exact field
+	/// comes within 5e-2 T of either exact label, 1 on the rest; a
+	/// state-sized vector from @a from.
+	mfem::Vector perturbationWeight( mfem::FiniteElementSpace &potential, int from, int size, TwoLabelEdge const &eq,
+	                                 double sigma, double edgeWeight )
+	{
+		mfem::Vector weight( size );
+		weight = 1.0;
+		mfem::FunctionCoefficient exact( [ &eq, sigma ]( mfem::Vector const &x )
+		{
+			return sigma*eq.psi( x( 0 ), x( 1 ) );
+		} );
+		double const margin = 5.0e-2*eq.innerLabel();
+		mfem::Array< int > dofs;
+		for ( int e = 0; e < potential.GetNE(); ++e )
+		{
+			mfem::FiniteElement const &el = *potential.GetFE( e );
+			mfem::IsoparametricTransformation tr;
+			potential.GetMesh()->GetElementTransformation( e, &tr );
+			mfem::Vector values( el.GetDof() );
+			el.Project( exact, tr, values );
+			double const low = values.Min() - margin, high = values.Max() + margin;
+			bool const near = ( low <= 0.0 && 0.0 <= high )
+			                  || ( low <= sigma*eq.innerLabel() && sigma*eq.innerLabel() <= high );
+			if ( !near )
+				continue;
+			potential.GetElementVDofs( e, dofs );
+			for ( int i = 0; i < dofs.Size(); ++i )
+				weight( from + dofs[ i ] ) = edgeWeight;
+		}
+		return weight;
+	}
+
 	/// The bordered box solve: psi_inner at the electrode, psi_bnd at the
 	/// limiter, each started at @a guess's flux at its point, as the driver
 	/// starts them; the guess either the exact solution or, cold, phi alone.
 	BorderedRun solveBox( mfem::Mesh &mesh, int k, int j, double sigma, bool cold, meq::CutPlasmaEdge settings,
 	                      mfem::Vector const *start = nullptr, int steps = 60, double epsilon = 0.0,
 	                      double startAxis = std::numeric_limits< double >::quiet_NaN(),
-	                      double startBoundary = std::numeric_limits< double >::quiet_NaN() )
+	                      double startBoundary = std::numeric_limits< double >::quiet_NaN(),
+	                      double edgeWeight = 1.0 )
 	{
 		TwoLabelEdge const eq = fixtureOf( j );
 		BoxEdgeSource source( eq, sigma, throat );
@@ -1044,8 +1079,10 @@ namespace
 			mfem::Vector moved( *start );
 			int const from = solver.fluxSpace().GetVSize();
 			int const to = from + solver.potentialSpace().GetVSize();
+			mfem::Vector const weight = perturbationWeight( solver.potentialSpace(), from, moved.Size(), eq, sigma,
+			                                                edgeWeight );
 			for ( int i = from; i < to; ++i )
-				moved( i ) += epsilon*eq.innerLabel()*std::cos( 0.37*i + 0.2 );
+				moved( i ) += epsilon*eq.innerLabel()*std::cos( 0.37*i + 0.2 )*weight( i );
 			solver.setInitialState( moved, {} );
 		}
 		else
@@ -1089,13 +1126,30 @@ namespace
 /// (its J^Gamma and its border's c^Gamma) off, e_1/e_0 is: linear. The two
 /// label rows are point rows, linear in the state, and read round-off after
 /// any step; they are printed.
+///
+/// ONE SWEEP IN BOTH BUILDS, EVERY PAIR READ, NO FLOOR (M-548). Single's
+/// field residual has a floor of 1.2e-7, its evaluation round-off, so a pair
+/// is read only where e_1 is well above it, from about 6e-3 of T up. There
+/// the field moved at full weight changes elements' class within the step
+/// (1 to 3 at k = 2, 3 from 3e-3 up, in both builds) and the order wanders,
+/// 1.16 to 2.30 at sigma = -1, k = 2, the same to two figures in both
+/// builds, as it does in double's own window above 3e-4 (M-473). So the
+/// field is moved at a tenth of the weight on the elements whose exact field
+/// comes within 5e-2 T of either label (perturbationWeight()): the edges move
+/// a tenth as far, no element changes class within 1e-2 (up to three do at
+/// 3e-2, without moving the order), and e_1 at 6e-3 is still 5.9e-7, five
+/// times single's floor. At 3e-2, 1e-2, 6e-3 the orders read 1.93 to 2.04 in
+/// single. The edge parts' control still sees them: with psi_bnd's off
+/// e_1/e_0 is 0.012 to 0.019 and linear throughout; with psi_inner's off the
+/// linear term, 0.0028 to 0.0050, overtakes the quadratic one only within
+/// the window (orders 1.20 to 1.34, then 1.04 to 1.09). So the control is
+/// held to stray from 2 by more than twice the bound, and its last pair to
+/// lie within the bound of 1.
 BOOST_AUTO_TEST_CASE( newtonIsQuadraticPerComponentWithBothLabelsEdges )
 {
-	// From 3e-4 of T down: above it the pair orders wander, 3.32 and 2.22 at
-	// 3e-3 to 1e-3 (the mirror's span, k = 2 and 3) and 1.78 at 1e-3 to 3e-4
-	// (sigma = +1, k = 3), e_1/e_0^2 moving by up to 30% before settling to
-	// three figures (M-473); not diagnosed.
-	std::vector< double > const sizes = { 3e-4, 1e-4, 3e-5, 1e-5, 3e-6, 1e-6 };
+	std::vector< double > const sizes = { 3e-2, 1e-2, 6e-3 };
+	double const edgeWeight = 0.1;
+	double const bound = 0.2;
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
@@ -1113,44 +1167,54 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticPerComponentWithBothLabelsEdges )
 					settings.innerLabelEdgeWeight = 0.0;
 				std::vector< std::pair< double, double > > pairs;
 				double rows = 0.0;
-				double floor = 0.0;
 				for ( double epsilon : sizes )
 				{
 					BorderedRun const run = solveBox( mesh, k, 0, sigma, false, settings, &root.state, 1, epsilon,
-					                                  root.axis, root.boundary );
+					                                  root.axis, root.boundary, edgeWeight );
 					if ( run.steps.size() < 2 )
 						continue;
-					double const e0 = std::abs( run.steps[ 0 ].fieldNorm );
-					double const e1 = std::abs( run.steps[ 1 ].fieldNorm );
+					pairs.emplace_back( std::abs( run.steps[ 0 ].fieldNorm ), std::abs( run.steps[ 1 ].fieldNorm ) );
 					rows = std::max( { rows, std::abs( run.steps[ 1 ].axis ), std::abs( run.steps[ 1 ].boundary ) } );
-					if ( floor == 0.0 )
-						floor = 1.0e4*std::numeric_limits< mfem::real_t >::epsilon()*e0/epsilon;
-					if ( e1 > floor )
-						pairs.emplace_back( e0, e1 );
 				}
 				char const *name = control < 0 ? "both edges" : control == 0 ? "outer off " : "inner off ";
-				std::printf( "    sigma %+.0f, k = %d, %s: e_1/e_0", sigma, k, name );
+				std::printf( "    sigma %+.0f, k = %d, %s: e_1", sigma, k, name );
+				for ( auto const &p : pairs )
+					std::printf( " %.3e", p.second );
+				std::printf( "; e_1/e_0" );
 				for ( auto const &p : pairs )
 					std::printf( " %.3e", p.second/p.first );
 				std::printf( "; e_1/e_0^2" );
 				for ( auto const &p : pairs )
 					std::printf( " %.3e", p.second/( p.first*p.first ) );
-				double worst = 0.0;
+				double fromQuadratic = 0.0, lastFromLinear = 0.0;
 				std::printf( "; orders" );
 				for ( std::size_t i = 1; i < pairs.size(); ++i )
 				{
 					double const order = std::log( pairs[ i - 1 ].second/pairs[ i ].second )
 					                     /std::log( pairs[ i - 1 ].first/pairs[ i ].first );
 					std::printf( " %.2f", order );
-					if ( control < 0 || i + 3 >= pairs.size() )
-						worst = std::max( worst, std::abs( order - ( control < 0 ? 2.0 : 1.0 ) ) );
+					fromQuadratic = std::max( fromQuadratic, std::abs( order - 2.0 ) );
+					lastFromLinear = std::abs( order - 1.0 );
 				}
 				std::printf( "; label rows after the step <= %.2e\n", rows );
 				std::fflush( stdout );
-				BOOST_TEST( pairs.size() >= 3, "too few steps above the floor, 1e4 eps e_0/epsilon, to read an order. "
-				            "In single that floor is the residual's evaluation round-off (M-481; TODO, SINGLE PRECISION AT DOUBLE'S STANDARD)" );
-				BOOST_TEST( worst < 0.2, "sigma " << sigma << ", k = " << k << ", " << name << ": Newton's order "
-				            "in the field block strays " << worst << " from " << ( control < 0 ? 2 : 1 ) );
+				BOOST_TEST( pairs.size() == sizes.size(), "sigma " << sigma << ", k = " << k << ", " << name
+				            << ": a perturbation's step did not run" );
+				if ( control < 0 )
+					BOOST_TEST( fromQuadratic < bound, "sigma " << sigma << ", k = " << k << ": with both labels' "
+					            "edge parts Newton's order in the field block strays " << fromQuadratic << " from 2. "
+					            "The edge parts are the bordered residual's derivative (the case above), so the step "
+					            "is Newton's" );
+				else
+				{
+					BOOST_TEST( fromQuadratic > 2.0*bound, "sigma " << sigma << ", k = " << k << ", " << name
+					            << ": the order strays only " << fromQuadratic << " from 2, so the sweep cannot see "
+					            "the edge parts" );
+					BOOST_TEST( lastFromLinear < bound, "sigma " << sigma << ", k = " << k << ", " << name
+					            << ": the last pair's order strays " << lastFromLinear << " from 1. Without a label's "
+					            "edge parts the bordered Jacobian is not the residual's derivative, and Newton is "
+					            "linear" );
+				}
 			}
 		}
 }
