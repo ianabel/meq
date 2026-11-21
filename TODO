@@ -7,6 +7,29 @@ is known and the open questions are named.
 
 
 ================================================================================
+The mirror's open lines are not smooth in the tables (MC-2), and the cut rule
+is most of a box resolve's cost
+Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8).
+================================================================================
+
+  WHAT IS ESTABLISHED. SessionSmoothness' theMirrorIsSmoothInItsTables, the
+  mirror at k = 3 on the cut rule with MC-1's frozen decisions: between
+  tables 1e-4 apart the fitted line departs from smooth by 2e-8 (R_j) to
+  6e-8 (V') of the value, five orders above the contract's 4.3e-13, in all
+  four table kinds; R_j's noise across warm starts is 1.8e-13 against 1.07e-13.
+  The labels, R_mid, B_mid and the throats' B are smooth to ~1e-15, no mode
+  count or traced point count changes on any scan step, and the departure
+  happens with neither. So it is in the line's fit, not in the solve, not in
+  B's read at a fixed exact point, and not in a frozen decision.
+  WHAT IS NOT KNOWN. Which part of the fit: the tracer's step positions, its
+  corrector's stopping test (a relative target, M-218), or fitOpenSurface()'s
+  least squares. The instrument is the scan with each candidate held fixed in
+  turn. MC-6's E' differentiates whatever is left, so it is settled first.
+  THE COST. A warm 0.1% resolve on the mirror takes 8.8x the fixed rule's
+  time at k = 2 and 19x at k = 3 on the cut rule, at the same two Newton
+  steps (M-SESSION-6); where the cut rule's time goes is not measured.
+
+================================================================================
 FIRST: the mirror's box on the cut rule at j = 0 (EDGE-NEWTON-PLAN.md CE-8)
 Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
 ================================================================================

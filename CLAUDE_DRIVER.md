@@ -135,9 +135,27 @@ because the current one is what a failed resolve is restored to. **It is transac
 every member a solve phase assigns is swapped aside by `SolvedState` and
 swapped back unless the solve succeeds, so a failed resolve leaves the restart
 file byte for byte as it was — a member added to `Impl` that `solve()`
-assigns belongs in `SolvedState`, or that test is what fails. Refused with the
-run untouched: `[adaptivity]`, a box support, `[inverse]`, a Device
-(→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
+assigns belongs in `SolvedState`, or that test is what fails. **The
+snapshot carries the inputs' fingerprint**, so a resolve at the inputs it
+answers takes no step and any other takes its first (M-480's rule, as the
+`.nc` restart reads it). Refused with the run untouched: `[adaptivity]`, an
+`R_midplane` table (a crossing held for one solve and iterated across
+solves), the midplane gauge (`MANTA-EQUILIBRIUM-PLAN.md`, DM3), `[inverse]`,
+a Device (→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
+
+**A box mirror resolves** with both labels border unknowns of the one Newton,
+started at the snapshot's `ψ_inner` and `ψ_bnd` exactly rather than re-read
+at their points, and its open field lines are extracted at decisions frozen
+for the run (`meq::MirrorDecisions`, `RunOptions::mirrorDecisions`): the
+lines at the `ψ_N` a transport code asks for, the node count, and each
+line's mode count, completed by the first extraction and kept by every later
+one, `fluxSurfaces()`, `mirrorSurfacesAt()` and `snapshot()` alike; where the
+ladder would now choose another count the line says so
+(`MirrorFieldLine::modesHold`) and the frozen one is served
+(→ **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**,
+**[M-SESSION-7](MEASUREMENTS.md#m-session-7)**). `resolve()` takes a
+`meq::SessionInput`, the moments as tables today, an aggregate so that a
+per-surface `f_s` joins it without a signature change (DM3).
 
 **The VTK is written high-order deliberately**, and it is the one thing in that
 row that can be silently wrong: VTK's native cells are linear, so the default
