@@ -23313,6 +23313,15 @@ rounded once): `FollowingTauSeam` under `cuda` reaches `ψ_ax` 2.151910870e-01
 in 4 steps, 3.3e-08 relative from the host loop's 2.151910800e-01 (M-540's
 seam read 7.9e-08 with `τ` in `real_t`); its `debug` arm passes.
 
+The multi-arc check (M-550), asked at every residual, is K1's too: each
+cutting label's boundary crossings counted on the device as
+`CutRule::boundaryCrossings()` counts them (`cutBoundaryCrossings()`,
+`DeviceCutRoute::multiArc()`). On a saddle whose zero set is two crossing
+lines, `CutRouteTests`' `theKernelsCountTheCrossingsAsTheHostDoes` lists the
+same 2 elements as `SourceIntegrator::labelCrossings()` above 2 at `k = 2, 3`,
+one-sided and boxed, on the card and on `debug`; after `main`'s refactor of
+R1's snap the box's rules are still the host's to the bit.
+
 ### M-520
 
 **THE FIVE geq RACES WITH geq ON freegs4e'S FIXED VON HAGENOW BOUNDARY, AND
