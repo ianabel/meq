@@ -3070,6 +3070,9 @@ BOOST_AUTO_TEST_CASE( theDriverReachesTheExteriorCoupling )
 
 		meq::NormalisedMHDSource source( pPrime, ggPrime, 0.1, 1.0 );
 		meq::GradShafranovSolver solver( sub, degree, 1.0 );
+		// The example's [discretisation] TauFollowsReaction, before the source
+		// as the driver sets it.
+		solver.setTauFollowsReaction( 10.0 );
 		solver.setInitialGuess( bump );
 		solver.setSource( source, 0.1 );
 		solver.setBoundaryData( zero );
