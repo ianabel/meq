@@ -322,8 +322,9 @@ throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
 `TODO`). `RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
 is red in both builds: the assembled and differenced columns reach the same
 answer, but their merits part by 1.5e-5 of the merit at step 2 where the fixed
-rule's agree to every digit, not localised (→ **[M-563](MEASUREMENTS.md#m-563)**,
-`TODO`). The anisotropic suites are qualified
+rule's agree to every digit; at 1e20 they part on the cut rule without the
+following `τ` too, so the cut rule's border columns are where it lives
+(→ **[M-563](MEASUREMENTS.md#m-563)**, `TODO`). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its

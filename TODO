@@ -2359,13 +2359,17 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     cut rule removes from the volume. A design decision for the user: what
     tau reads at a face point beside the edge. The derivative checks run at
     j = 2 meanwhile;
-  * THE CUT-RULE TWIN OF THE QUADRATIC CHECK IS RED (M-563): RotatingMirror's
+  * THE CUT-RULE TWIN OF THE QUADRATIC CHECK IS RED, AND THE CAUSE IS THE
+    CUT RULE'S, NOT THE FOLLOWING TAU'S (M-563): RotatingMirror's
     aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic lands the assembled
     and differenced columns on one answer, but their merits part by 1.5e-5
     of the merit at step 2 (single 1.4e-2), where the fixed rule's agree to
-    every digit; agreeing at 2e19 and parting at 1e20. Not localised: next
-    is the gauge knots' face column on the cut reading against its
-    difference, which no check reads directly;
+    every digit. On the three-species mirror at 1e20, cut rule, NO following
+    tau, they part too: steps 3 and 4, 2.4752030e-08 against 2.4753197e-08
+    and 4.38e-14 against 4.87e-14, 2e-8 to 2e-7 of the step before's merit,
+    the same size as with the following tau; at 2e19 both agree. Open: which
+    of the cut rule's border columns (labels, gauge knots) misses its
+    difference there, column by column;
   * THE CUT RULE BESIDE THE X-POINT BORDER: the face term reads each element
     by its own level set and the cut rule reads the X-point's patch by its
     dividing line, so setXPointBoundary() and setCutPlasmaEdge() refuse the

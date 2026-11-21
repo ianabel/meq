@@ -24335,9 +24335,14 @@ rule: quadratic, 5 steps, and the assembled and the differenced columns land
 2.044426e-03, then 4.4076e-05 against 4.4081e-05, 4.2696e-08 against
 4.2709e-08; single 2.0445e-03 against 2.0722e-03); the bound is 1e-6 of the
 merit. The fixed rule's twin agrees to every printed digit; on the cut rule
-the two agree at 2e19 with and without the following `τ`, and part at 1e20.
-Not localised: the fixture's label and current columns agree to 5e-6; the
-gauge knots' face part on the cut reading has no direct check.
+the two agree at 2e19 with and without the following `τ`. **At 1e20 they part
+without the following `τ` too**, so the parting predates it: on the cut rule
+alone the merits agree at step 2 and part at step 3 (2.4752030e-08 against
+2.4753197e-08) and 4 (4.38e-14 against 4.87e-14); with the following `τ` at
+1e20 they part from step 2 (5.6279104e-05 against 5.6278658e-05, then
+5.3401944e-08 against 5.3403602e-08). Measured against the step before,
+each difference is 2e-8 to 2e-7 of that merit in either run. Not localised
+to a column.
 
 | run (`--mesh-ready`, `TauFollowsReaction = 10`, cut rule) | double: steps, `ψ_inner`, worst `c/λ` | single |
 |---|---|---|
