@@ -23569,10 +23569,13 @@ exit 2, nothing written, unless the run is on `TauFollowsReaction`):
 | the same, `TauFollowsReaction = 10` | 0 | — | — | 1.014904e-01 |
 | the same, `Tau = 10` | 0 | — | — | 1.014911e-01 |
 
-Every other shipped example exits as on main (`runs/fallback/examples-pre-double`;
+Every other shipped example exits as on main, in both builds
+(`runs/fallback/examples-post-{double,single}`): in double
 `machine-b-ffprime`, `-shaped`, `machine-c-mast-shaped`, `machine-d-tcv` and
-`machine-g-mastu-shaped` 2, `manufactured` 1, on main's `f427e5e` and
-`ddd2068` too). **The half-disc is refused and is not a spurious root**: its
+`machine-g-mastu-shaped` 2 and `manufactured` 1, as main's `f427e5e` and
+`ddd2068` read them; single the same but `machine-c-mast` and
+`machine-d-tcv-shaped` 2 and `machine-d-tcv` 0, as main's single `d19686a`
+reads those three. **The half-disc is refused and is not a spurious root**: its
 source fills the domain, so on the symmetry axis the reaction is
 `(gg′)′/R`, and the elements past the criterion are the column touching
 `R = 0` at centroid `R = h/3`, in the vacuum, where `c_K ∝ 1/h` and
