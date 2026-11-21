@@ -170,12 +170,22 @@ namespace
 			out += toml::format( value );
 	}
 
-	std::string inputFingerprint( toml::value const &document, std::filesystem::path const &base,
-	                              meq::ProfileTables const &profiles,
-	                              std::vector<meq::Knot> const &heldCrossing )
+	/// The configuration's half of inputFingerprint(): the precision and the
+	/// canonical document, files it names read through `base`. A session keeps
+	/// it, since the document is fixed for the run and only its tables move.
+	std::string documentFingerprintText( toml::value const &document,
+	                                     std::filesystem::path const &base )
 	{
 		std::string text = std::string( "precision:" ) + meq::realPrecision() + ";";
 		canonicalValue( document, std::string(), base, true, text );
+		return text;
+	}
+
+	/// The digest of a run's inputs: the document's text from
+	/// documentFingerprintText(), the tables and the held crossing.
+	std::string inputFingerprint( std::string text, meq::ProfileTables const &profiles,
+	                              std::vector<meq::Knot> const &heldCrossing )
+	{
 		for ( auto const &entry : profiles )
 		{
 			text += "table:" + entry.first + ":"
@@ -903,6 +913,7 @@ struct meq::Run::Impl
 		  profiles( options.profiles ),
 		  restartFrom( options.restartFrom ),
 		  heldCrossing( options.heldCrossing ),
+		  mirrorDecisions( options.mirrorDecisions ),
 		  version( options.version ),
 		  deviceName( options.deviceName ),
 		  deviceGiven( options.deviceGiven ),
@@ -923,13 +934,27 @@ struct meq::Run::Impl
 
 	// ---- the session: Run::resolve() and Run::snapshot() ----------------
 	void buildSources();
-	/// Why this run cannot be re-solved in memory, as a message, or empty.
-	std::string sessionRefusal() const;
+	/// Why this run cannot be re-solved in memory at @a incoming beside the
+	/// tables it holds, as a message, or empty.
+	std::string sessionRefusal( meq::SessionInput const &incoming ) const;
 	/// The solved state as a snapshot, without its family.
 	std::shared_ptr<meq::EquilibriumSnapshot> captureState() const;
 	void seedFromSession( meq::GradShafranovSolver &solverIn );
-	int resolve( meq::ProfileTables const &tables,
+	int resolve( meq::SessionInput const &input,
 	             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm );
+	/*
+	 * BESIDE A BOX, THE MIRROR EXTRACTION'S DECISIONS, FROZEN FOR THE RUN
+	 * (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): RunOptions'
+	 * mirrorDecisions, completed by the first extraction -- its lines, node
+	 * count and each line's modes -- and every later extraction, a resolve's
+	 * included, takes them. A run property, not a state's, so a failed
+	 * resolve does not restore it: it was decided by an extraction that
+	 * succeeded.
+	 */
+	meq::MirrorDecisions mirrorDecisions;
+	/// The open field lines of the solved state at mirrorDecisions, which
+	/// it completes on the first call.
+	meq::MirrorGeometry extractMirror();
 	/// This run's identity, which its snapshots carry, and how many solves
 	/// it has completed.
 	std::uint64_t const sessionId = nextSessionId();
@@ -1040,8 +1065,12 @@ struct meq::Run::Impl
 	                  std::vector<double> &bZ );
 	/// writeRestart()'s stem while it writes, and empty otherwise.
 	std::string restartStem;
-	/// inputFingerprint() of this run's inputs, set by prepare().
+	/// inputFingerprint() of this run's inputs, set by prepare() and by every
+	/// resolve(), whose tables are inputs: a .nc written after a resolve says
+	/// which tables its state answers.
 	std::string inputDigest;
+	/// documentFingerprintText() of the configuration, set by prepare().
+	std::string inputDocumentText;
 	/// The root group of the last .nc the write phase wrote, or null.
 	std::shared_ptr<meq::Dataset const> written;
 	std::string const version;
@@ -1202,6 +1231,7 @@ namespace
 	struct SolvedState
 	{
 		meq::ProfileTables profiles;
+		std::string inputDigest;
 		std::shared_ptr<meq::Source const> source;
 		std::shared_ptr<meq::NormalisedSource> normalised;
 		std::shared_ptr<meq::Source const> plasmaSource;
@@ -1267,6 +1297,7 @@ namespace
 		{
 			using std::swap;
 			swap( profiles, impl.profiles );
+			swap( inputDigest, impl.inputDigest );
 			swap( source, impl.source );
 			swap( normalised, impl.normalised );
 			swap( plasmaSource, impl.plasmaSource );
@@ -1418,8 +1449,19 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 		( *sessionGuess )( i ) = state( fluxSize + i );
 	solverIn.setInitialGuess( *sessionGuess );
 	solverIn.setInitialState( state, sessionWarm->exteriorCoefficients );
+	// THE SAME INPUTS, AS THE .nc RESTART READS ITS FINGERPRINT: the state is
+	// this problem's answer, and a start under the round-off gate takes no
+	// step. Any other is a changed input, and its first step is taken
+	// (M-480), so a change of any size registers.
+	if ( !sessionWarm->inputFingerprint.empty() && sessionWarm->inputFingerprint == inputDigest )
+		solverIn.setInitialStateExact();
 	if ( sessionWarm->psiBoundaryIsUnknown )
 		solverIn.setBoundaryFluxInitial( sessionWarm->psiBoundary );
+	// A box's inner label at the warm state's, exactly, as psi_bnd: not
+	// re-read off the state at the electrode, which a point evaluation
+	// returns to round-off and not to the bit.
+	if ( sessionWarm->hasPsiInner )
+		solverIn.setAxisFluxInitial( sessionWarm->psiInner );
 	if ( sessionWarm->axisLocated )
 	{
 		try
@@ -1433,14 +1475,50 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 	}
 }
 
-std::string meq::Run::Impl::sessionRefusal() const
+std::string meq::Run::Impl::sessionRefusal( meq::SessionInput const &incoming ) const
 {
 	if ( adapt.enabled )
 		return "[adaptivity] rebuilds the mesh every cycle, so there is no mesh\n"
 		       "     a re-solve could restart its state on";
-	if ( config->getSource().supportIsBox() )
-		return "a mirror's box support iterates its R_midplane tables and labels\n"
-		       "     across solves, which a session does not carry";
+	/*
+	 * AN R_midplane TABLE, BY NAME: it is mapped into Psi through a crossing
+	 * held for one solve, the last answer's, and a front end iterates that map
+	 * across solves (PY-2b) -- an outer loop a session does not carry. The
+	 * box's labels and every gauge's knots are border unknowns of the one
+	 * bordered Newton, and are not refused.
+	 */
+	auto midplaneTable = [ & ]( meq::ProfileTables const &tables ) -> std::string
+	{
+		for ( auto const &entry : tables )
+			if ( entry.second.abscissa == meq::ProfileAbscissa::RMidplane )
+				return entry.first;
+		return {};
+	};
+	std::string slot = midplaneTable( incoming.profiles );
+	if ( slot.empty() )
+		for ( auto const &entry : profiles )
+			if ( incoming.profiles.count( entry.first ) == 0
+			     && entry.second.abscissa == meq::ProfileAbscissa::RMidplane )
+				slot = entry.first;
+	if ( !slot.empty() )
+		return "the table for \"" + slot + "\" is in R_midplane, mapped into Psi\n"
+		       "     through a midplane crossing held for one solve and iterated\n"
+		       "     across solves, which a session does not carry. Hand it in\n"
+		       "     psi_n, the session's label (MANTA-EQUILIBRIUM-PLAN.md, DM1)";
+	/*
+	 * THE MIDPLANE GAUGE, BY NAME (MANTA-EQUILIBRIUM-PLAN.md, DM3): its
+	 * densities are stated where each surface crosses z = 0, crossings the
+	 * solve moves, and the coupling's linearisation refuses it
+	 * (GradShafranovSolver::linearise()). The session's gauge is the fixed
+	 * radius; the vacuum's midplane is fixed by the coils, which a session
+	 * holds, and is not refused.
+	 */
+	if ( config->getSource().type == meq::SourceType::Rotating
+	     && config->getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane )
+		return "[source] Gauge = \"midplane\" states its densities at the crossings\n"
+		       "     the solve moves, and a session's gauge is the fixed radius\n"
+		       "     (MANTA-EQUILIBRIUM-PLAN.md, DM3): set ReferenceRadius, or\n"
+		       "     Gauge = \"vacuum-midplane\"";
 	if ( !freeCircuits.empty() )
 		return "an [inverse] solve moves the coil set's currents, which every\n"
 		       "     solver of the run shares";
@@ -1456,11 +1534,20 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 	out->session = sessionId;
 	out->sequence = sequence;
 	out->profiles = profiles;
+	out->inputFingerprint = inputDigest;
 	mfem::Vector const &state = solver->state();
 	out->state.assign( state.HostRead(), state.HostRead() + state.Size() );
 	out->exteriorCoefficients = solver->exteriorCoefficients();
 	if ( normalised && !config->getSource().supportIsBox() )
 		out->psiAxis = solver->psiAxis();
+	// A box's inner label, at the electrode: the normalisation's inner value.
+	out->hasPsiInner = normalised && config->getSource().supportIsBox();
+	if ( out->hasPsiInner )
+	{
+		out->psiInner = solver->psiAxis();
+		out->electrodeR = config->getSource().axisPoint.radius;
+		out->electrodeZ = config->getSource().axisPoint.z;
+	}
 	out->psiBoundary = solver->psiBoundary();
 	out->psiBoundaryIsUnknown = config->getBoundary().limiter.given
 	                            || solver->xPointIsAnUnknown();
@@ -1486,11 +1573,21 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 		out->gSquaredKnots = toroidalField->labels();
 		out->gSquaredValues = toroidalField->values();
 	}
+	{
+		std::vector<double> const &crossings = solver->midplaneGaugeCrossings();
+		if ( !crossings.empty() )
+		{
+			meq::CardinalSpline const basis( 0.0, 1.0, crossings.size() );
+			for ( std::size_t k = 0; k < crossings.size(); ++k )
+				out->midplaneGaugeKnots.push_back( basis.knot( k ) );
+			out->midplaneGaugeCrossings = crossings;
+		}
+	}
 	out->newtonIterations = solver->newtonIterations();
 	return out;
 }
 
-int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
+int meq::Run::Impl::resolve( meq::SessionInput const &input,
                              std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
 {
 	// THE STATE TO START FROM, captured before anything is taken aside: the
@@ -1523,8 +1620,11 @@ int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
 	startedCpu = cpuNow();
 
 	profiles = transaction.saved.profiles;
-	for ( auto const &entry : tables )
+	for ( auto const &entry : input.profiles )
 		profiles[ entry.first ] = entry.second;
+	// The tables are inputs: what this state answers is the configuration at
+	// these tables, and a .nc written from it says so (M-480's comparison).
+	inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing );
 	try
 	{
 		buildSources();
@@ -1581,7 +1681,81 @@ int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
 	return nextPhase;
 }
 
-int meq::Run::resolve( ProfileTables const &tables,
+namespace
+{
+	/*
+	 * THE CONTENT AS THE TABLES MEQ's SOURCE READS (MANTA-EQUILIBRIUM-PLAN.md,
+	 * DM3): each species' one Maxwellian into its Density and Temperature
+	 * slots, the rotation into Omega, beside `profiles`. What the source does
+	 * not read yet -- a numerical part, a second Maxwellian, species rotating
+	 * differently -- and a slot stated twice are refused, by name, as
+	 * @a refusal, with no tables returned.
+	 */
+	meq::ProfileTables momentTables( meq::SessionInput const &input, std::string &refusal )
+	{
+		meq::ProfileTables out = input.profiles;
+		auto state = [ & ]( std::string const &slot, meq::ProfileTable const &table )
+		{
+			if ( table.knots.empty() || !refusal.empty() )
+				return;
+			if ( out.count( slot ) != 0 )
+			{
+				refusal = "\"" + slot + "\" is stated twice, by a table and by a species' "
+				          "Maxwellian";
+				return;
+			}
+			out[ slot ] = table;
+		};
+		meq::ProfileTable const *rotation = nullptr;
+		std::string rotating;
+		for ( auto const &entry : input.species )
+		{
+			std::string const &name = entry.first;
+			meq::SpeciesContent const &content = entry.second;
+			if ( !content.numerical.empty() )
+				refusal = "species \"" + name + "\" has a numerical part f_s, which MEQ's source "
+				          "does not read until ANISOTROPY-PLAN.md AN-7; the isotropic content is "
+				          "f_s = 0";
+			else if ( content.maxwellians.size() != 1 )
+				refusal = "species \"" + name + "\" is a sum of "
+				          + std::to_string( content.maxwellians.size() ) + " Maxwellians, and MEQ's "
+				          "source reads one a species until it reads the sum";
+			if ( !refusal.empty() )
+				return {};
+			meq::AnalyticMaxwellian const &maxwellian = content.maxwellians.front();
+			state( "species." + name + ".Density", maxwellian.density );
+			state( "species." + name + ".Temperature", maxwellian.temperature );
+			if ( !maxwellian.rotation.knots.empty() )
+			{
+				if ( rotation == nullptr )
+				{
+					rotation = &maxwellian.rotation;
+					rotating = name;
+				}
+				else if ( rotation->abscissa != maxwellian.rotation.abscissa
+				          || rotation->knots.size() != maxwellian.rotation.knots.size()
+				          || !std::equal( rotation->knots.begin(), rotation->knots.end(),
+				                          maxwellian.rotation.knots.begin(),
+				                          []( meq::Knot const &a, meq::Knot const &b )
+				                          {
+					                          return a.psi == b.psi && a.value == b.value
+					                                 && a.derivative == b.derivative;
+				                          } ) )
+					refusal = "species \"" + rotating + "\" and \"" + name + "\" rotate differently, "
+					          "and MEQ's rotating source has one omega for every species";
+			}
+			if ( !refusal.empty() )
+				return {};
+		}
+		if ( rotation != nullptr )
+			state( "Omega", *rotation );
+		if ( !refusal.empty() )
+			return {};
+		return out;
+	}
+}
+
+int meq::Run::resolve( SessionInput const &given,
                        std::shared_ptr<EquilibriumSnapshot const> const &warm )
 {
 	if ( stage != Stage::Solved && stage != Stage::Written )
@@ -1590,14 +1764,22 @@ int meq::Run::resolve( ProfileTables const &tables,
 	if ( warm && warm->session != impl->sessionId )
 		throw std::invalid_argument( "meq::Run::resolve(): that snapshot is another run's; "
 		                             "its state is numbered by that run's mesh" );
-	std::string const refusal = impl->sessionRefusal();
+	std::string contentRefusal;
+	SessionInput const input( momentTables( given, contentRefusal ) );
+	if ( !contentRefusal.empty() )
+	{
+		std::fprintf( stderr, "MEQ: this content cannot be resolved: %s.\n"
+		                      "     Its solved state is unchanged.\n", contentRefusal.c_str() );
+		return ConfigurationError;
+	}
+	std::string const refusal = impl->sessionRefusal( input );
 	if ( !refusal.empty() )
 	{
 		std::fprintf( stderr, "MEQ: this run cannot be re-solved in memory: %s.\n"
 		                      "     Its solved state is unchanged.\n", refusal.c_str() );
 		return ConfigurationError;
 	}
-	int const code = runPhase( [ & ]() { return impl->resolve( tables, warm ); } );
+	int const code = runPhase( [ & ]() { return impl->resolve( input, warm ); } );
 	if ( code == Solved )
 		stage = Stage::Solved;
 	return code;
@@ -1610,7 +1792,18 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 	if ( !impl->currentSnapshot )
 	{
 		std::shared_ptr<meq::EquilibriumSnapshot> const taken = impl->captureState();
-		if ( !impl->config->getSource().supportIsBox() )
+		if ( impl->config->getSource().supportIsBox() )
+		{
+			// THE FAMILY fluxSurfaces() SERVES, where this state has one,
+			// and otherwise extracted at the same frozen decisions: the same
+			// bits either way.
+			impl->ensurePostProcessed();
+			taken->mirror = impl->writtenMirror
+				? impl->writtenMirror
+				: std::make_shared<meq::MirrorGeometry const>( impl->extractMirror() );
+			taken->mirrorDecisions = impl->mirrorDecisions;
+		}
+		else
 		{
 			impl->ensurePostProcessed();
 			meq::OutputConfig const &output = impl->config->getOutput();
@@ -2429,6 +2622,40 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE MIRROR EXTRACTION'S GIVEN DECISIONS, checked before any work:
+		// a box's, on its band, each count meq::extractMirrorGeometry() takes.
+		if ( !mirrorDecisions.lines.empty() || mirrorDecisions.nodes != 0
+		     || !mirrorDecisions.modes.empty() )
+		{
+			double const alpha = config->getOutput().mirrorBandEdge;
+			std::vector<double> const &lines = mirrorDecisions.lines;
+			char const *refusal = nullptr;
+			if ( !config->getSource().supportIsBox() )
+				refusal = "they are a box mirror's open field lines, and this support is not a box";
+			else if ( lines.size() == 1 )
+				refusal = "a family has at least two lines";
+			else if ( mirrorDecisions.nodes != 0
+			          && ( mirrorDecisions.nodes < 3 || mirrorDecisions.nodes % 2 == 0 ) )
+				refusal = "the node count is odd and at least 3, or 0 to derive it";
+			else if ( !mirrorDecisions.modes.empty()
+			          && ( lines.empty() || mirrorDecisions.modes.size() != lines.size() ) )
+				refusal = "mode counts are given one per given line";
+			for ( std::size_t i = 0; refusal == nullptr && i < lines.size(); ++i )
+				if ( !( lines[ i ] >= alpha && lines[ i ] <= 1.0 - alpha )
+				     || ( i > 0 && !( lines[ i ] > lines[ i - 1 ] ) ) )
+					refusal = "the lines' psi_n are strictly ascending in the band [ alpha, 1 - alpha ],\n"
+					          "     alpha [output] MirrorBandEdge";
+			for ( std::size_t const modes : mirrorDecisions.modes )
+				if ( refusal == nullptr && modes == 0 )
+					refusal = "a given mode count is at least 1";
+			if ( refusal != nullptr )
+			{
+				std::fprintf( stderr, "MEQ: the mirror extraction's decisions handed in are refused: %s.\n",
+				              refusal );
+				return ConfigurationError;
+			}
+		}
+
 		// THE INPUTS' FINGERPRINT, for the .nc and for a restart to compare.
 		{
 			toml::value const document = configText.empty()
@@ -2437,7 +2664,8 @@ int meq::Run::Impl::configure()
 			std::filesystem::path const base = configText.empty()
 				? std::filesystem::path( argument ).parent_path()
 				: std::filesystem::path( baseDirectory );
-			inputDigest = inputFingerprint( document, base, profiles, heldCrossing );
+			inputDocumentText = documentFingerprintText( document, base );
+			inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing );
 		}
 
 		// THE FORMATS BESIDE THE .nc: the file's keys or the command line's,
@@ -4578,7 +4806,10 @@ int meq::Run::Impl::setUp()
 		 * this replaces. On an adaptive cycle it is the previous answer, and
 		 * the state read here is that answer transferred.
 		 */
-		if ( bordered && normalised && config->getSource().supportIsBox() )
+		// A SESSION'S RESOLVE STARTS BOTH LABELS AT ITS WARM SNAPSHOT'S,
+		// seedFromSession() above, and not at the state's flux re-read here.
+		if ( bordered && normalised && config->getSource().supportIsBox()
+		     && !( sessionWarm && firstCycle ) )
 		{
 			fresh->prepare();
 			meq::LimiterConfig const &outer = config->getBoundary().limiter;
@@ -7972,12 +8203,12 @@ meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &fil
 }
 
 /*
- * A BOX MIRROR'S _surfaces.nc, PY-5: its open field lines on psi_N in
- * [ alpha, 1 - alpha ], traced on the pair the closed family traces
+ * A BOX MIRROR'S OPEN FIELD LINES, PY-5: on psi_N in [ alpha, 1 - alpha ] at
+ * the run's mirrorDecisions, traced on the pair the closed family traces
  * (extractFamily()'s tracer, the band included), with B read by eq.at()'s
  * own sampling (samplesAt()), from the solve's two labels.
  */
-meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file )
+meq::MirrorGeometry meq::Run::Impl::extractMirror()
 {
 	meq::OutputConfig const &output = config->getOutput();
 	meq::SourceConfig const &source = config->getSource();
@@ -8020,6 +8251,13 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
+	// THE SESSION'S DECISIONS: what is decided is taken, and what is not is
+	// derived now and frozen below.
+	options.lineLabels = mirrorDecisions.lines;
+	if ( mirrorDecisions.nodes != 0 )
+		options.nodes = mirrorDecisions.nodes;
+	options.lineModes = mirrorDecisions.modes;
+	options.innerModes = mirrorDecisions.innerModes;
 	// THE ENDS THE SOLVE HAS: a box's ends fitted to the field are the
 	// polygons its mesh carries and its source is bounded by, so the lines
 	// end on them, not on the planes |z| = AxialEdge.
@@ -8038,8 +8276,32 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 		bR = found.bR;
 		bZ = found.bZ;
 	};
-	meq::MirrorGeometry const family = meq::extractMirrorGeometry(
+	meq::MirrorGeometry family = meq::extractMirrorGeometry(
 		tracer, field, solver->psiAxis(), solver->psiBoundary(), options );
+	if ( !mirrorDecisions.complete() )
+		mirrorDecisions = family.decisions();
+
+	// A FROZEN MODE COUNT THE LADDER WOULD NOT CHOOSE AGAIN is served -- a
+	// count re-derived mid-session would be a jump in the geometry -- and
+	// said, once per extraction: MirrorFieldLine::modesHold reads it per line.
+	std::size_t moved = family.innerModesHold ? 0 : 1;
+	for ( meq::MirrorFieldLine const &line : family.lines )
+		moved += line.modesHold ? 0 : 1;
+	if ( moved > 0 )
+		std::fprintf( stderr, "MEQ: warning: on %zu of %zu mirror lines (the inner label's among them)\n"
+		              "     the fit's ladder would now choose another mode count than the session\n"
+		              "     froze; the frozen counts are kept\n",
+		              moved, family.lines.size() + 1 );
+	return family;
+}
+
+/*
+ * A BOX MIRROR'S _surfaces.nc, PY-5: extractMirror()'s family, written.
+ */
+meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file )
+{
+	meq::SourceConfig const &source = config->getSource();
+	meq::MirrorGeometry const family = extractMirror();
 
 	meq::MirrorGeometryWriter surfaces( file, family );
 	surfaces.attribute( "title", "MEQ flux-surface geometry" );

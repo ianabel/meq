@@ -416,6 +416,17 @@ foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 	endif()
 endforeach()
 
+# The session's mirror cases (RunSession's suite `mirror`, SessionSmoothness's
+# mirror arm) run tests/data/mirror-rotating.toml on meq-run's mesh, made once,
+# so they are compiled in where the wrapper is built.
+foreach(_session IN ITEMS RunSession SessionSmoothness)
+	if(TARGET ${_session} AND TARGET meq)
+		target_compile_definitions(${_session} PRIVATE
+			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+		add_dependencies(${_session} meq)
+	endif()
+endforeach()
+
 # SafetyFactorScale reads its Jacobians' singular values with Eigen, which
 # meq_core requires anyway.
 if(TARGET SafetyFactorScale)

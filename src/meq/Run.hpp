@@ -26,6 +26,7 @@
 #include "Dataset.hpp"
 #include "EquilibriumSnapshot.hpp"
 #include "Profiles.hpp"
+#include "SessionInput.hpp"
 
 namespace meq
 {
@@ -85,6 +86,18 @@ namespace meq
 		/// answer's (Run::midplaneCrossing()). Empty refuses such a table.
 		std::vector<Knot> heldCrossing;
 
+		/// BESIDE A BOX, THE MIRROR EXTRACTION'S DECISIONS
+		/// (meq::MirrorDecisions): the psi_N of the lines a transport code
+		/// reads, and where a fresh run is to reproduce a session's geometry
+		/// bit for bit, its node count and each line's modes (a snapshot's
+		/// `mirrorDecisions`). What is left empty is derived by the first
+		/// extraction and frozen for the run -- every later extraction, a
+		/// resolve's included, takes the same lines, nodes and modes. The
+		/// lines must lie in [ alpha, 1 - alpha ], alpha [output]
+		/// MirrorBandEdge, exactly: a transport code's x in [ 0, 1 ] maps
+		/// there as ( 1 - x ) alpha + x ( 1 - alpha ), whose ends are the
+		/// band's to the bit. Refused off a box.
+		MirrorDecisions mirrorDecisions;
 
 		/// MEQ_VERSION of the front end's build, which the files written carry.
 		/// The front end's because the commit is stamped into the binary at
@@ -284,23 +297,32 @@ namespace meq
 			 * On success the run holds the new state, write() may be called
 			 * again, and dataset() keeps what the last write wrote until then.
 			 *
+			 * BESIDE A BOX both labels, psi_inner at the electrode and psi_bnd
+			 * at the limiter, are border unknowns of the one bordered Newton,
+			 * started at the warm snapshot's; the coils are held.
+			 *
 			 * REFUSED, as ConfigurationError with the run untouched, where a
 			 * re-solve cannot restart on the state it holds: [adaptivity],
-			 * whose mesh is the loop's; a mirror's box, whose R_midplane
-			 * tables are iterated across solves; [inverse], whose coil set is
-			 * shared state; and an mfem::Device, since a session is MaNTA's and
-			 * MaNTA is double and host (the plan's D5).
+			 * whose mesh is the loop's; an R_midplane table, mapped through a
+			 * crossing held for one solve and iterated across solves (PY-2b);
+			 * the midplane gauge, whose densities are stated at the crossings
+			 * the solve moves (MANTA-EQUILIBRIUM-PLAN.md, DM3: a session's
+			 * gauge is the fixed radius); [inverse], whose coil set is shared
+			 * state; and an mfem::Device, since a session is MaNTA's and MaNTA
+			 * is double and host (the plan's D5).
 			 *
 			 * @throws std::logic_error before a successful solve.
 			 * @throws std::invalid_argument for a snapshot of another run.
 			 */
-			int resolve( ProfileTables const &tables,
+			int resolve( SessionInput const &input,
 			             std::shared_ptr<EquilibriumSnapshot const> const &warm = nullptr );
 
 			/**
 			 * THE SOLVED STATE AS A VALUE: meq::EquilibriumSnapshot, with its
 			 * flux-surface family extracted at [output]'s FluxSurfaceCount,
-			 * FluxAngleCount and cuts (none on a box support). The same object
+			 * FluxAngleCount and cuts -- beside a box, the mirror's open field
+			 * lines at the run's frozen meq::MirrorDecisions, the family
+			 * fluxSurfaces() and mirrorSurfacesAt() serve. The same object
 			 * until the next successful resolve(), and never changed by one.
 			 * @throws std::logic_error before a successful solve.
 			 * @throws std::runtime_error where the extraction fails.

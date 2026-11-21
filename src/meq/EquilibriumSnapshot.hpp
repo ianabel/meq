@@ -26,9 +26,11 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "FluxFamily.hpp"
+#include "MirrorGeometry.hpp"
 #include "Profiles.hpp"
 
 namespace meq
@@ -48,6 +50,11 @@ namespace meq
 		/// files: meq::RunOptions::profiles and every resolve() since.
 		ProfileTables profiles;
 
+		/// The digest of the inputs it answers, the configuration and the
+		/// tables, as the .nc's `input_fingerprint`: a resolve warm from it
+		/// at the same inputs is the exact restart and takes no step.
+		std::string inputFingerprint;
+
 		/// GradShafranovSolver::state(): ( q, psi, psihat ), exactly.
 		std::vector<double> state;
 
@@ -56,8 +63,21 @@ namespace meq
 		std::vector<double> exteriorCoefficients;
 
 		/// The normalisation, psi_ax and psi_bnd, as the solve closed them.
+		/// psi_ax is a tokamak's, and zero beside a box, whose inner label
+		/// is psiInner.
 		double psiAxis = 0.0;
 		double psiBoundary = 0.0;
+
+		/// A BOX MIRROR'S INNER LABEL, psi_inner: the flux at the limiting
+		/// electrode, [boundary.electrode] R, Z, a border unknown of every
+		/// box solve beside psi_bnd. Where the run has it, a resolve warm
+		/// from this snapshot starts it here
+		/// (GradShafranovSolver::setAxisFluxInitial()), as psi_bnd starts at
+		/// psiBoundary.
+		bool hasPsiInner = false;
+		double psiInner = 0.0;
+		double electrodeR = 0.0;
+		double electrodeZ = 0.0;
 
 		/// Whether psi_bnd is an unknown of the solve -- a limiter or an
 		/// X-point -- and so a seed a restart carries, as the .nc's
@@ -82,6 +102,15 @@ namespace meq
 		std::vector<double> gSquaredKnots;
 		std::vector<double> gSquaredValues;
 
+		/// THE MIDPLANE GAUGE'S KNOTS, where the run is in it ([source]
+		/// Gauge = "midplane"): R_0 at each knot, border unknowns of its
+		/// Newton (GradShafranovSolver::midplaneGaugeCrossings()), at
+		/// Psi = midplaneGaugeKnots. Empty in every other gauge. A session
+		/// refuses the gauge (MANTA-EQUILIBRIUM-PLAN.md, DM3); the knots are
+		/// carried so that the snapshot is the whole border state.
+		std::vector<double> midplaneGaugeKnots;
+		std::vector<double> midplaneGaugeCrossings;
+
 		/// The Newton steps the solve that produced it took: zero for a
 		/// resolve that started at its answer.
 		int newtonIterations = 0;
@@ -91,6 +120,19 @@ namespace meq
 		/// until meq::Run::snapshot() has extracted it, and on a box support,
 		/// which has no closed surfaces.
 		std::shared_ptr<FluxSurfaceFamily const> family;
+
+		/// BESIDE A BOX, THE MIRROR'S OPEN FIELD LINES in its place, at the
+		/// session's frozen decisions (`mirrorDecisions`): its lines at the
+		/// session's psi_N, each with the node count and mode count every
+		/// snapshot of the session shares (MANTA-EQUILIBRIUM-PLAN.md section
+		/// 8.4, MC-1). Null until meq::Run::snapshot() has extracted it, and
+		/// off a box.
+		std::shared_ptr<MirrorGeometry const> mirror;
+
+		/// The decisions `mirror` was extracted at, which a fresh run handed
+		/// them (meq::RunOptions::mirrorDecisions) extracts at too: what pins
+		/// a fresh run's geometry to a session's, bit for bit.
+		MirrorDecisions mirrorDecisions;
 	};
 }
 

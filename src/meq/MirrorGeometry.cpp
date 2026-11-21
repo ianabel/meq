@@ -108,6 +108,19 @@ namespace meq
 		}
 	}
 
+	MirrorDecisions MirrorGeometry::decisions() const
+	{
+		MirrorDecisions out;
+		out.nodes = s.size();
+		out.innerModes = innerModes;
+		for ( MirrorFieldLine const &line : lines )
+		{
+			out.lines.push_back( line.normalisedFlux );
+			out.modes.push_back( line.modes );
+		}
+		return out;
+	}
+
 	bool MirrorGeometry::covers( double value, MirrorLabel which ) const
 	{
 		if ( lines.empty() )

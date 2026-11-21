@@ -145,6 +145,14 @@ namespace meq
 		/// distance from the traced points (m), the worst | psi - level | of
 		/// the trace, and the worst residual of B's fit (T).
 		std::size_t modes = 0;
+		/// Whether the fit's doubling ladder, run on this state, chooses
+		/// `modes` again: read where a session froze the count
+		/// (MirrorDecisions::modes), and true wherever the count was not
+		/// frozen.
+		bool modesHold = true;
+		/// How many traced points the fit is made through: the tracer's
+		/// adaptive steps, a discrete decision of every extraction.
+		std::size_t tracedPoints = 0;
 		double fitDistance = 0.0;
 		double worstResidual = 0.0;
 		double fieldFitResidual = 0.0;
@@ -202,6 +210,41 @@ namespace meq
 	inline constexpr char const *mirrorNodeName = "s";
 
 	/**
+	 * THE EXTRACTION'S DISCRETE DECISIONS, which a session freezes
+	 * (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): which lines, how many s
+	 * nodes, and each line's Chebyshev mode count, the inner label's own line's
+	 * (where V is measured from) among them. Each is otherwise derived
+	 * from the field -- the line count from the band's width in elements,
+	 * the node count from the largest mode count, each mode count by the fit's
+	 * doubling ladder -- and a derived count that changes between two
+	 * neighbouring states is a jump in the geometry. Frozen, a slot list of a
+	 * fixed length (`nodes`) is MaNTA's to read, and the lines sit at the
+	 * label points MaNTA asks for (`lines`), so no interpolation across lines
+	 * is between them.
+	 *
+	 * An empty field is not yet decided: the extraction derives it.
+	 */
+	struct MirrorDecisions
+	{
+		/// psi_N of each line, ascending, in [ alpha, 1 - alpha ].
+		std::vector<double> lines;
+		/// s nodes per line, odd and at least 3; 0 derives it.
+		std::size_t nodes = 0;
+		/// Each line's Chebyshev modes, one per entry of `lines`; empty
+		/// derives each by the ladder.
+		std::vector<std::size_t> modes;
+		/// The inner label's own line's modes, the line V is measured from;
+		/// 0 derives it.
+		std::size_t innerModes = 0;
+
+		/// Whether every field is decided.
+		bool complete() const
+		{
+			return !lines.empty() && nodes != 0 && modes.size() == lines.size() && innerModes != 0;
+		}
+	};
+
+	/**
 	 * THE FAMILY: lines at ascending psi_N in [ alpha, 1 - alpha ], every one
 	 * carrying its values at the same s nodes.
 	 */
@@ -213,8 +256,12 @@ namespace meq
 		double bandEdge = 0.0;     ///< alpha
 		double statusThreshold = 0.0;  ///< delta
 
-		/// The inner label's own line: where V is measured from.
+		/// The inner label's own line: where V is measured from, its
+		/// Chebyshev modes, and whether its ladder chooses them
+		/// (MirrorFieldLine::modesHold).
 		double innerVolumeOffset = 0.0;
+		std::size_t innerModes = 0;
+		bool innerModesHold = true;
 
 		/// s at the nodes, ascending in [ -1, 1 ]: mirrorNodes().
 		std::vector<double> s;
@@ -222,6 +269,10 @@ namespace meq
 		std::vector<MirrorFieldLine> lines;
 
 		std::size_t size() const { return lines.size(); }
+
+		/// The decisions this family was extracted at, every field decided:
+		/// its lines' psi_N, its node count and each line's modes.
+		MirrorDecisions decisions() const;
 
 		/// A line's value of @a label.
 		static double label( MirrorFieldLine const &line, MirrorLabel label );

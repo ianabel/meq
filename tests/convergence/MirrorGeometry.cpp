@@ -1295,6 +1295,13 @@ namespace
  * (M-262), and at k = 3, whose differences are under MEQ's 1e-6 from level 1
  * on and pass through cancellations there, R_min's and V's (M-446).
  *
+ * THROUGH THE SNAPSHOT (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): each
+ * run is handed the five labels as a session's decided lines, and the family
+ * is read from meq::Run::snapshot() first, extracted there at the decisions it
+ * then freezes; the file fluxSurfaces() writes afterwards is a second
+ * extraction at the same decisions, and is asserted equal to the snapshot's
+ * to the bit. The rates are the snapshot's.
+ *
  * THE STATUS CODES ARE THE SAME AT EVERY LEVEL, AND NONE IS SET. The throat
  * is the packs' centre plane, and B's maximum along a line sits a small
  * distance inside it, B_throat/B_max within a few 1e-4 of one: under the
@@ -1334,20 +1341,46 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 				"FluxSurfaces = true\nMirrorLineCount = 5\nMirrorNodeCount = 17\n" );
 			options.meshReady = true;
 			options.version = "MirrorGeometry";
+			options.mirrorDecisions.lines = { 0.05, 0.275, 0.5, 0.725, 0.95 };
 			meq::Run run( options );
 			BOOST_TEST_REQUIRE( run.prepare() == 0 );
 			BOOST_TEST_REQUIRE( run.solve() == 0, prefix << " did not solve" );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const snapshot = run.snapshot();
+			BOOST_TEST_REQUIRE( snapshot->mirror );
+			meq::MirrorGeometry const &family = *snapshot->mirror;
+			BOOST_TEST_REQUIRE( family.lines.size() == 5u );
+			BOOST_TEST( family.s.size() == 17u );
+			std::map<std::string, std::vector<double>> values;
+			for ( meq::MirrorLineColumn const &line : meq::mirrorLineColumns() )
+				for ( meq::MirrorFieldLine const &each : family.lines )
+					values[ line.name ].push_back( line.of( each ) );
+			for ( meq::MirrorNodeColumn const &node : meq::mirrorNodeColumns() )
+				for ( meq::MirrorFieldLine const &each : family.lines )
+					values[ node.name ].insert( values[ node.name ].end(), ( each.*node.member ).begin(),
+					                            ( each.*node.member ).end() );
+			std::vector<double> status;
+			for ( meq::MirrorFieldLine const &each : family.lines )
+				status.push_back( each.status );
+
+			// The file: a second extraction at the frozen decisions.
 			std::shared_ptr<meq::Dataset const> const file =
 				run.fluxSurfaces( std::string( scratch ) + "/" + prefix + "_surfaces.nc" );
 			meq::Dataset const *group = file->group( meq::mirrorGroupName );
 			BOOST_TEST_REQUIRE( group != nullptr );
-			std::map<std::string, std::vector<double>> values;
 			for ( char const *name : lineNames )
-				values[ name ] = column( *group, name );
+				BOOST_TEST( column( *group, name ) == values.at( name ),
+					prefix << ": the file's " << name << " is not the snapshot's" );
 			for ( char const *name : nodeNames )
-				values[ name ] = column( *group, name );
-			statuses.push_back( column( *group, meq::mirrorStatusName ) );
-			ladder.push_back( values );
+				BOOST_TEST( column( *group, name ) == values.at( name ),
+					prefix << ": the file's " << name << " is not the snapshot's" );
+			BOOST_TEST( column( *group, meq::mirrorStatusName ) == status );
+			statuses.push_back( status );
+			std::map<std::string, std::vector<double>> kept;
+			for ( char const *name : lineNames )
+				kept[ name ] = values.at( name );
+			for ( char const *name : nodeNames )
+				kept[ name ] = values.at( name );
+			ladder.push_back( kept );
 		}
 
 		std::printf( "    k = %d %14s", order, "" );

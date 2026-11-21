@@ -112,6 +112,20 @@ namespace meq
 		/// band spans on the midplane, plus one -- the family resolving what
 		/// the discretisation does.
 		std::size_t lines = 0;
+		/// THE LINES AT GIVEN LABELS: psi_N of each, strictly ascending in
+		/// [ alpha, 1 - alpha ], in place of `lines` evenly spaced -- a
+		/// transport code's own label points (MirrorDecisions::lines). At
+		/// least two; empty takes `lines`.
+		std::vector<double> lineLabels;
+		/// EACH LINE'S MODE COUNT, given: one per line, in place of `modes`
+		/// and of each line's ladder (MirrorDecisions::modes). Each line
+		/// still runs its ladder, and records whether it would choose the
+		/// count it is given (MirrorFieldLine::modesHold). Empty takes
+		/// `modes`.
+		std::vector<std::size_t> lineModes;
+		/// The inner label's own line's mode count, given, the line V is
+		/// measured from (MirrorDecisions::innerModes); 0 takes `modes`.
+		std::size_t innerModes = 0;
 
 		/// s nodes per line, odd: Chebyshev-Gauss-Lobatto points on each
 		/// half, sharing s = 0 (meq::mirrorNodes()). Derived: 2 M - 1, M the

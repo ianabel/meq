@@ -146,6 +146,8 @@ namespace meq
 			double sMidplane = 0.0; ///< sigma_0, where the fit's Z vanishes
 			double worstResidual = 0.0;
 			double nominalStep = 0.0;
+			bool modesHold = true;  ///< MirrorFieldLine::modesHold
+			std::size_t points = 0; ///< MirrorFieldLine::tracedPoints
 		};
 
 		/// The R on z = 0 in [ low, high ] where psi = level: bracketed
@@ -348,9 +350,13 @@ namespace meq
 			return mfem::IntRules.Get( mfem::Geometry::SEGMENT, 2*points - 1 );
 		}
 
-		/// Trace, clip and fit the line at @a level.
+		/// One line traced, clipped and fitted, at @a givenModes Chebyshev
+		/// modes, or by the doubling ladder where it is zero; with
+		/// @a checkLadder, whether the ladder would choose the given count
+		/// (Traced::modesHold).
 		Traced traceLine( ContourTracer const &tracer, double level, double psiN,
-		                  MirrorGeometryOptions const &options, double slack, int quadrature )
+		                  MirrorGeometryOptions const &options, double slack, int quadrature,
+		                  std::size_t givenModes, bool checkLadder = false )
 		{
 			Traced out;
 			out.level = level;
@@ -474,6 +480,7 @@ namespace meq
 				}
 			}
 			std::size_t const n = hermite.size();
+			out.points = n;
 
 			// THE FIT IS JUDGED OFF ITS SAMPLES TOO: at the trace's own Hermite
 			// midpoint between every two samples, which a fit that has started
@@ -509,21 +516,13 @@ namespace meq
 			{
 				return fitOpenSurface( abscissa, radius, z, modes );
 			};
-			OpenSurfaceFit first;
-			if ( options.modes > 0 )
-			{
-				if ( options.modes > n )
-					throw std::invalid_argument(
-						"meq::extractMirrorGeometry: " + std::to_string( options.modes )
-						+ " modes asked of " + lineName( psiN ) + ", which has "
-						+ std::to_string( n ) + " traced points" );
-				first = fitAt( hermite, options.modes );
-			}
-			else
+			// THE DOUBLING LADDER: from four modes, doubling while the fit's
+			// distance halves; the last rung taken where it still improves.
+			auto ladder = [ & ]()
 			{
 				std::size_t modes = 4;
-				first = fitAt( hermite, std::min( modes, n ) );
-				double best = distance( first, hermite, middleAt );
+				OpenSurfaceFit chosen = fitAt( hermite, std::min( modes, n ) );
+				double best = distance( chosen, hermite, middleAt );
 				for ( modes *= 2; modes <= n; modes *= 2 )
 				{
 					OpenSurfaceFit const next = fitAt( hermite, modes );
@@ -531,13 +530,35 @@ namespace meq
 					bool const halved = reached <= 0.5*best;
 					if ( reached < best )
 					{
-						first = next;
+						chosen = next;
 						best = reached;
 					}
 					if ( !halved )
 						break;
 				}
+				return chosen;
+			};
+			OpenSurfaceFit first;
+			if ( givenModes > 0 )
+			{
+				if ( givenModes > n )
+					throw std::invalid_argument(
+						"meq::extractMirrorGeometry: " + std::to_string( givenModes )
+						+ " modes asked of " + lineName( psiN ) + ", which has "
+						+ std::to_string( n ) + " traced points" );
+				// A FROZEN COUNT IS CHECKED AGAINST THE LADDER ON THIS STATE:
+				// it holds where the ladder would choose it again.
+				if ( checkLadder )
+				{
+					OpenSurfaceFit const chosen = ladder();
+					out.modesHold = chosen.modes() == givenModes;
+					first = out.modesHold ? chosen : fitAt( hermite, givenModes );
+				}
+				else
+					first = fitAt( hermite, givenModes );
 			}
+			else
+				first = ladder();
 
 			// THE SECOND FIT, IN THE FIRST FIT'S OWN ARC LENGTH.
 			std::vector<double> arc( n, 0.0 );
@@ -641,6 +662,31 @@ namespace meq
 			                             + " nodes asked, and the count is 0, which derives it, "
 			                             "or odd and at least 3: Chebyshev-Gauss-Lobatto points "
 			                             "on each half of the line, sharing s = 0" );
+		if ( !options.lineLabels.empty() )
+		{
+			bool valid = options.lineLabels.size() >= 2;
+			for ( std::size_t i = 0; valid && i < options.lineLabels.size(); ++i )
+				valid = options.lineLabels[ i ] >= options.bandEdge
+				        && options.lineLabels[ i ] <= 1.0 - options.bandEdge
+				        && ( i == 0 || options.lineLabels[ i ] > options.lineLabels[ i - 1 ] );
+			if ( !valid )
+				throw std::invalid_argument( "meq::extractMirrorGeometry: the given line labels must "
+				                             "be at least two, strictly ascending in psi_N, and in "
+				                             "the band [ alpha, 1 - alpha ]" );
+			if ( !options.lineModes.empty() && options.lineModes.size() != options.lineLabels.size() )
+				throw std::invalid_argument( "meq::extractMirrorGeometry: "
+					+ std::to_string( options.lineModes.size() ) + " mode counts for "
+					+ std::to_string( options.lineLabels.size() ) + " given lines" );
+		}
+		else if ( !options.lineModes.empty() && options.lines != 0
+		          && options.lineModes.size() != options.lines )
+			throw std::invalid_argument( "meq::extractMirrorGeometry: "
+				+ std::to_string( options.lineModes.size() ) + " mode counts for "
+				+ std::to_string( options.lines ) + " lines" );
+		for ( std::size_t const modes : options.lineModes )
+			if ( modes == 0 )
+				throw std::invalid_argument( "meq::extractMirrorGeometry: a given line's mode count "
+				                             "is zero; leave lineModes empty to derive them" );
 		if ( !( options.statusTolerance >= 0.0 && options.statusTolerance < 1.0 ) )
 			throw std::invalid_argument( "meq::extractMirrorGeometry: the status threshold delta "
 			                             "must be in [ 0, 1 ): a bit is set where a ratio of two "
@@ -683,27 +729,63 @@ namespace meq
 		auto levelAt = [ & ]( double psiN ) { return psiInner + psiN*span; };
 		double const alpha = options.bandEdge;
 
-		// PHASE 1: every line traced, clipped and fitted; the band's two edges
-		// first, since the derived line count reads them.
-		Traced const lowEdge = traceLine( tracer, levelAt( alpha ), alpha, options, slack, quadrature );
-		Traced const highEdge = traceLine( tracer, levelAt( 1.0 - alpha ), 1.0 - alpha, options,
-		                                   slack, quadrature );
-		std::size_t count = options.lines;
-		if ( count == 0 )
+		// THE MODES OF LINE i: given per line, given for all, or the ladder's.
+		auto modesOf = [ & ]( std::size_t i )
 		{
-			double const h = 2.0*std::min( lowEdge.nominalStep, highEdge.nominalStep );
-			double const width = std::abs( highEdge.seedR - lowEdge.seedR );
-			count = static_cast<std::size_t>( options.polynomialDegree + 1 )
-			        *static_cast<std::size_t>( std::max( 1.0, std::ceil( width/h ) ) ) + 1;
+			return options.lineModes.empty() ? options.modes : options.lineModes[ i ];
+		};
+		bool const frozen = !options.lineModes.empty();
+
+		// PHASE 1: every line traced, clipped and fitted. At given labels,
+		// each at its own; otherwise the band's two edges first, since the
+		// derived line count reads them.
+		std::vector<Traced> traced;
+		std::size_t count = options.lineLabels.size();
+		if ( count > 0 )
+		{
+			traced.resize( count );
+			for ( std::size_t i = 0; i < count; ++i )
+				traced[ i ] = traceLine( tracer, levelAt( options.lineLabels[ i ] ),
+				                         options.lineLabels[ i ], options, slack, quadrature,
+				                         modesOf( i ), frozen );
 		}
-		std::vector<Traced> traced( count );
-		traced.front() = lowEdge;
-		traced.back() = highEdge;
-		for ( std::size_t i = 1; i + 1 < count; ++i )
+		else
 		{
-			double const psiN = alpha + ( 1.0 - 2.0*alpha )*static_cast<double>( i )
-			                            /static_cast<double>( count - 1 );
-			traced[ i ] = traceLine( tracer, levelAt( psiN ), psiN, options, slack, quadrature );
+			count = options.lines;
+			Traced const lowEdge = traceLine( tracer, levelAt( alpha ), alpha, options, slack,
+			                                  quadrature, modesOf( 0 ), frozen );
+			if ( count == 0 )
+			{
+				Traced const probe = traceLine( tracer, levelAt( 1.0 - alpha ), 1.0 - alpha,
+				                                options, slack, quadrature, options.modes );
+				double const h = 2.0*std::min( lowEdge.nominalStep, probe.nominalStep );
+				double const width = std::abs( probe.seedR - lowEdge.seedR );
+				count = static_cast<std::size_t>( options.polynomialDegree + 1 )
+				        *static_cast<std::size_t>( std::max( 1.0, std::ceil( width/h ) ) ) + 1;
+				if ( !options.lineModes.empty() && options.lineModes.size() != count )
+					throw std::invalid_argument( "meq::extractMirrorGeometry: "
+						+ std::to_string( options.lineModes.size() ) + " mode counts for "
+						+ std::to_string( count ) + " derived lines" );
+				traced.resize( count );
+				traced.back() = options.lineModes.empty()
+					? probe
+					: traceLine( tracer, levelAt( 1.0 - alpha ), 1.0 - alpha, options, slack,
+					             quadrature, modesOf( count - 1 ), frozen );
+			}
+			else
+			{
+				traced.resize( count );
+				traced.back() = traceLine( tracer, levelAt( 1.0 - alpha ), 1.0 - alpha, options,
+				                           slack, quadrature, modesOf( count - 1 ), frozen );
+			}
+			traced.front() = lowEdge;
+			for ( std::size_t i = 1; i + 1 < count; ++i )
+			{
+				double const psiN = alpha + ( 1.0 - 2.0*alpha )*static_cast<double>( i )
+				                            /static_cast<double>( count - 1 );
+				traced[ i ] = traceLine( tracer, levelAt( psiN ), psiN, options, slack, quadrature,
+				                         modesOf( i ), frozen );
+			}
 		}
 
 		MirrorGeometry family;
@@ -713,8 +795,12 @@ namespace meq
 		family.bandEdge = alpha;
 		family.statusThreshold = options.statusTolerance;
 		{
-			Traced const inner = traceLine( tracer, psiInner, 0.0, options, slack, quadrature );
+			Traced const inner = traceLine( tracer, psiInner, 0.0, options, slack, quadrature,
+			                                options.innerModes > 0 ? options.innerModes : options.modes,
+			                                options.innerModes > 0 );
 			family.innerVolumeOffset = lineVolume( inner, quadrature, lowerEnd, upperEnd );
+			family.innerModes = inner.fit.modes();
+			family.innerModesHold = inner.modesHold;
 		}
 
 		std::size_t nodes = options.nodes;
@@ -826,6 +912,8 @@ namespace meq
 			out.lengthLower = line.sMidplane*line.fit.length;
 			out.lengthUpper = line.fit.length - out.lengthLower;
 			out.modes = line.fit.modes();
+			out.modesHold = line.modesHold;
+			out.tracedPoints = line.points;
 			out.fitDistance = line.fit.worstDistance;
 			out.worstResidual = line.worstResidual;
 
