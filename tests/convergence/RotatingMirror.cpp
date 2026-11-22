@@ -73,6 +73,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -80,6 +81,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -5382,68 +5384,242 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixAreQuadraticUnderTheBorderedGauge )
  * Without the gauge columns' face term the tail is linear, about 60 a step at
  * order 1.007, which fails both (M-349).
  */
+namespace
+{
+	/// Case 5's runs on @a cutRule: the following tau from the vacuum,
+	/// quadratic, and the differenced columns' control on the same answer
+	/// step by step; with @a foldControl, the mirror's stabilisation alone first,
+	/// which must fold.
+	void followingTauIsQuadratic( bool cutRule, bool foldControl )
+	{
+		double const peak = 2.0e20;
+		MirrorProfiles const three = threeSpecies( peak );
+		Options b;
+		b.level = 0;
+		b.order = 2;
+		b.stem = borderStem;
+		b.profiles = &three;
+		b.gaugeKnots = borderKnots;
+		b.cutRule = cutRule;
+		b.fittedEnds = cutRule;
+		std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum, on the %s rule\n",
+		             peak, cutRule ? "cut" : "fixed" );
+
+		// The control first: the mirror's stabilisation alone folds here.
+		if ( foldControl )
+		{
+			std::unique_ptr<MirrorRun> const plain = runMirror( b );
+			std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );
+			BOOST_TEST( !plain->converged, "the mirror's stabilisation converges at " << peak
+				<< ", so this case does not exercise a following tau" );
+		}
+
+		Options f = b;
+		f.tauFollowsReaction = 10.0;
+		std::unique_ptr<MirrorRun> const following = runMirror( f );
+		BOOST_TEST_REQUIRE( following->converged, "theta = 10 over the mirror's stabilisation does not "
+			"lift the element fold at " << peak << ": " << following->failure );
+		printMerits( "theta = 10", *following );
+		std::vector<double> const &history = following->solver->newtonResiduals();
+		std::string why;
+		if ( tailIsReadable( history ) )
+			BOOST_TEST( quadraticTail( history, why ), why << "the following tau's Jacobian is not "
+				"the residual's: a border column without its face term is the measured cause (M-349)" );
+		BOOST_TEST( stepsOf( *following ) <= 8 );
+
+		Options d = f;
+		d.differencedColumns = true;
+		std::unique_ptr<MirrorRun> const differenced = runMirror( d );
+		BOOST_TEST_REQUIRE( differenced->converged, differenced->failure );
+		printMerits( "theta = 10, columns differenced", *differenced );
+		double const lands = maxDifference( *differenced, *following );
+		std::printf( "    the two answers %.3e apart\n", lands );
+		std::fflush( stdout );
+		landsOnTheAnswer( lands, *following, "the differenced columns" );
+		std::vector<double> const above = meq::tests::aboveTheFloor( history );
+		std::vector<double> const &control = differenced->solver->newtonResiduals();
+		BOOST_TEST_REQUIRE( meq::tests::aboveTheFloor( control ).size() == above.size() );
+		double const differencedFloor = meq::tests::differencedAgreementFloor( 0.0 );
+		for ( std::size_t i = 0; i < above.size(); ++i )
+		{
+			// A merit at the format's own floor measures the format, not the
+			// columns: in single the last step lands near eps of the first merit
+			// and the two routes read 8.5e-8 and 1.4e-7 there. True in double
+			// unconditionally, so nothing the double build asserts moves (M-220).
+			if ( !meq::tests::aboveTheFormatsFloor( history[ i ], history.front() ) )
+			{
+				std::printf( "    *** SKIPPED: step %zu's merit %.3e is under this build's floor. "
+				             "M-272\n", i, history[ i ] );
+				continue;
+			}
+			BOOST_TEST( std::abs( control[ i ] - history[ i ] )
+			            <= 1.0e-6*history[ i ] + 1.0e-15*history.front()
+			               + ( i > 0 ? differencedFloor*history[ i - 1 ] : 0.0 ),
+				"step " << i << ": the differenced columns' merit " << control[ i ]
+				<< " against the assembled " << history[ i ] );
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic )
 {
-	double const peak = 2.0e20;
-	MirrorProfiles const three = threeSpecies( peak );
-	Options b;
-	b.level = 0;
-	b.order = 2;
-	b.stem = borderStem;
-	b.profiles = &three;
-	b.gaugeKnots = borderKnots;
-	std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum\n", peak );
+	followingTauIsQuadratic( false, true );
+}
 
-	// The control first: the mirror's stabilisation alone folds here.
-	std::unique_ptr<MirrorRun> const plain = runMirror( b );
-	std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );
-	BOOST_TEST( !plain->converged, "the mirror's stabilisation converges at " << peak
-		<< ", so this case does not exercise a following tau" );
+/*
+ * 5b. AND ON THE CUT RULE, the box's default (M-563): the same runs, the face
+ * term reading c as the cut rule classifies each face point and its border
+ * columns' face term on the cut rule's inside values. Quadratic, and the
+ * differenced columns land on the same answer step by step. The fixed rule's
+ * control is the case above's: which stabilisation folds here is not what
+ * this case is about.
+ */
+BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic )
+{
+	followingTauIsQuadratic( true, false );
+}
 
-	Options f = b;
-	f.tauFollowsReaction = 10.0;
-	std::unique_ptr<MirrorRun> const following = runMirror( f );
-	BOOST_TEST_REQUIRE( following->converged, "theta = 10 over the mirror's stabilisation does not "
-		"lift the element fold at " << peak << ": " << following->failure );
-	printMerits( "theta = 10", *following );
-	std::vector<double> const &history = following->solver->newtonResiduals();
-	std::string why;
-	if ( tailIsReadable( history ) )
-		BOOST_TEST( quadraticTail( history, why ), why << "the following tau's Jacobian is not "
-			"the residual's: a border column without its face term is the measured cause (M-349)" );
-	BOOST_TEST( stepsOf( *following ) <= 8 );
-
-	Options d = f;
-	d.differencedColumns = true;
-	std::unique_ptr<MirrorRun> const differenced = runMirror( d );
-	BOOST_TEST_REQUIRE( differenced->converged, differenced->failure );
-	printMerits( "theta = 10, columns differenced", *differenced );
-	double const lands = maxDifference( *differenced, *following );
-	std::printf( "    the two answers %.3e apart\n", lands );
-	std::fflush( stdout );
-	landsOnTheAnswer( lands, *following, "the differenced columns" );
-	std::vector<double> const above = meq::tests::aboveTheFloor( history );
-	std::vector<double> const &control = differenced->solver->newtonResiduals();
-	BOOST_TEST_REQUIRE( meq::tests::aboveTheFloor( control ).size() == above.size() );
-	double const differencedFloor = meq::tests::differencedAgreementFloor( 0.0 );
-	for ( std::size_t i = 0; i < above.size(); ++i )
+/*
+ * 5c. EVERY BORDER COLUMN BorderColumn::Differenced REPLACES IS THE
+ * RESIDUAL'S DERIVATIVE, column by column: psi_inner's, psi_bnd's and four
+ * gauge knots', assembled at the three-species mirror's answer at 1e20 (level
+ * 0, k = 2, the midplane gauge), against a ladder of central differences of
+ * the residual in that unknown alone. Those columns are all the two routes of
+ * case 5 differ in -- the rows and corners are one code, the exterior
+ * columns a closed form neither rule reads -- so a column that misses here
+ * is what parts their merits. On the fixed rule, and on the cut rule with
+ * and without the following tau.
+ *
+ * THE BOUND IS THE LADDER'S OWN: the column must lie within the spread of
+ * the differences about the middle step h, |D( h ) - D( 4h )| +
+ * |D( h ) - D( h/4 )|, relative to the column -- the first truncation, the
+ * second the residual's rounding over the step -- with h = eps^( 1/3 ) of
+ * the unknown, the step that balances the two. Nothing is chosen, and each
+ * build reads what its own floor resolves.
+ *
+ * RED ON THE CUT RULE (M-572): psi_inner's and psi_bnd's columns there take
+ * the edge's part as the derivative of the exactly integrated plasma
+ * (Reynolds' transport theorem on the surface rule), and the residual
+ * integrates it on the cut rule's quadrature, whose error moves with the
+ * labels. The miss is that error's derivative, falls as the rule's volume
+ * degree and interface order rise, and is nil on the uncut elements and on
+ * the knots, which move no edge.
+ */
+namespace
+{
+	struct ColumnMiss
 	{
-		// A merit at the format's own floor measures the format, not the
-		// columns: in single the last step lands near eps of the first merit
-		// and the two routes read 8.5e-8 and 1.4e-7 there. True in double
-		// unconditionally, so nothing the double build asserts moves (M-220).
-		if ( !meq::tests::aboveTheFormatsFloor( history[ i ], history.front() ) )
+		std::string name;
+		double miss = 0.0, spread = 0.0;
+	};
+
+	std::vector<ColumnMiss> columnsAgainstTheLadder( bool cutRule, double theta )
+	{
+		MirrorProfiles const three = threeSpecies( 1.0e20 );
+		Options b;
+		b.level = 0;
+		b.order = 2;
+		b.stem = borderStem;
+		b.profiles = &three;
+		b.gaugeKnots = borderKnots;
+		b.cutRule = cutRule;
+		b.fittedEnds = cutRule;
+		b.tauFollowsReaction = theta;
+		std::unique_ptr<MirrorRun> const run = runMirror( b );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		meq::GradShafranovSolver &solver = *run->solver;
+		meq::NormalisedRotatingSource &source = *run->source;
+		mfem::Vector const state = solver.state();
+		double const axis = solver.psiAxis(), boundary = solver.psiBoundary();
+		std::vector<double> const crossings = solver.midplaneGaugeCrossings();
+		auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, crossings.size() );
+		auto install = [ & ]( double a, double bnd, std::vector<double> const &r )
 		{
-			std::printf( "    *** SKIPPED: step %zu's merit %.3e is under this build's floor. "
-			             "M-272\n", i, history[ i ] );
-			continue;
-		}
-		BOOST_TEST( std::abs( control[ i ] - history[ i ] )
-		            <= 1.0e-6*history[ i ] + 1.0e-15*history.front()
-		               + ( i > 0 ? differencedFloor*history[ i - 1 ] : 0.0 ),
-			"step " << i << ": the differenced columns' merit " << control[ i ]
-			<< " against the assembled " << history[ i ] );
+			source.setNormalisation( a, bnd );
+			source.setMidplaneCrossing( meq::crossingThroughKnots( basis, r ) );
+		};
+		double const balance = std::cbrt( static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
+
+		std::vector<ColumnMiss> out;
+		auto ladder = [ & ]( std::string const &name, mfem::Vector const &analytic, double h,
+		                     std::function<void( double )> const &move )
+		{
+			std::array<mfem::Vector, 3> d;
+			std::array<double, 3> const steps{ 4.0*h, h, 0.25*h };
+			for ( std::size_t i = 0; i < steps.size(); ++i )
+			{
+				mfem::Vector down;
+				move( steps[ i ] );
+				solver.evaluateResidual( state, d[ i ] );
+				move( -steps[ i ] );
+				solver.evaluateResidual( state, down );
+				d[ i ] -= down;
+				d[ i ] /= 2.0*steps[ i ];
+			}
+			move( 0.0 );
+			double const norm = analytic.Norml2();
+			mfem::Vector miss( analytic ), coarse( d[ 1 ] ), fine( d[ 1 ] );
+			miss -= d[ 1 ];
+			coarse -= d[ 0 ];
+			fine -= d[ 2 ];
+			ColumnMiss c;
+			c.name = name;
+			c.miss = miss.Norml2()/norm;
+			c.spread = ( coarse.Norml2() + fine.Norml2() )/norm;
+			out.push_back( c );
+		};
+
+		mfem::Vector column;
+		install( axis, boundary, crossings );
+		BOOST_TEST_REQUIRE( solver.assembleNormalisationColumn( state, true, column ) );
+		ladder( "psi_inner's column", column, balance*std::abs( axis ),
+		        [ & ]( double h ) { install( axis + h, boundary, crossings ); } );
+		BOOST_TEST_REQUIRE( solver.assembleNormalisationColumn( state, false, column ) );
+		ladder( "psi_bnd's column", column, balance*std::abs( axis ),
+		        [ & ]( double h ) { install( axis, boundary + h, crossings ); } );
+		std::vector<mfem::Vector> columns;
+		BOOST_TEST_REQUIRE( solver.assembleGaugeColumns( state, *basis, crossings, columns ) );
+		if ( theta > 0.0 )
+			BOOST_TEST_REQUIRE( solver.addReactionFaceGaugeColumns( state, *basis, crossings, columns ) );
+		std::size_t const knots = crossings.size();
+		for ( std::size_t k : { std::size_t( 1 ), knots/4, knots/2, knots - 1 } )
+			ladder( "knot " + std::to_string( k ) + "'s column", columns[ k ],
+			        balance*std::max( crossings[ k ], 1.0e-2 ), [ & ]( double h )
+				{
+					std::vector<double> r = crossings;
+					r[ k ] += h;
+					install( axis, boundary, r );
+				} );
+
+		std::printf( "\n  THE BORDER COLUMNS AGAINST THE RESIDUAL'S DIFFERENCES, three species at 1e20, level 0, "
+		             "k = 2, the %s rule, theta = %.0f\n", cutRule ? "cut" : "fixed", theta );
+		for ( ColumnMiss const &c : out )
+			std::printf( "    %-22s miss %.3e of the column, the ladder's spread %.3e\n", c.name.c_str(), c.miss,
+			             c.spread );
+		std::fflush( stdout );
+		return out;
 	}
+
+	void eachColumnIsItsDerivative( bool cutRule, double theta )
+	{
+		for ( ColumnMiss const &c : columnsAgainstTheLadder( cutRule, theta ) )
+			BOOST_TEST( c.miss <= c.spread, ( cutRule ? "the cut rule" : "the fixed rule" ) << ", theta = " << theta
+			            << ": " << c.name << " misses the residual's derivative by " << c.miss << " of itself, "
+			            "outside the differences' own spread " << c.spread << ( cutRule ? "; on the cut rule a "
+			            "label's edge part is the exactly integrated plasma's derivative, not the cut rule's "
+			            "quadrature's (M-572)" : "" ) );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( eachBorderColumnIsTheResidualsDerivativeOnTheFixedRule )
+{
+	eachColumnIsItsDerivative( false, 0.0 );
+}
+
+BOOST_AUTO_TEST_CASE( eachBorderColumnIsTheResidualsDerivativeOnTheCutRule )
+{
+	eachColumnIsItsDerivative( true, 0.0 );
+	eachColumnIsItsDerivative( true, 10.0 );
 }
 
 /*

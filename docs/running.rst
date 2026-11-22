@@ -339,9 +339,11 @@ an answer with an element past the fold criterion
    :math:`\tau`, and the run reports another, with no other sign. MEQ checks
    every element of the converged answer and exits **2**, writing nothing,
    naming how many elements are past the criterion and where the worst are.
-   ``[discretisation] TauFollowsReaction`` (:ref:`formulation-tau`) raises
-   :math:`\tau` exactly where the reaction needs it and solves such a case; a
-   run on it is not checked. A finer mesh or a larger ``Tau`` also lowers the
+   It is asked only of a fixed :math:`\tau` — a file that sets ``Tau``, or a
+   run under ``--device`` or driven by :math:`q` — since the host's default,
+   ``[discretisation] TauFollowsReaction`` = 10 (:ref:`formulation-tau`),
+   raises :math:`\tau` exactly where the reaction needs it and solves such a
+   case; a run on it is not checked. A finer mesh or a larger ``Tau`` also lowers the
    ratio. The Python front end raises ``meq.SolveError``.
 
 **A prescribed** :math:`\psi_{\mathrm{ax}}` **is not checked as an axis.** With

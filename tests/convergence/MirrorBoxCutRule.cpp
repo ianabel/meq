@@ -30,6 +30,13 @@
 //     straddling it refused, the alignment tolerance read off its default;
 //     the source ratio mu0 a |j_phi|/B on its faces against the closed form,
 //     its warning off the default threshold.
+//   * A TAU THAT FOLLOWS THE REACTION (setTauFollowsReaction()) on the cut
+//     rule: every face point reads c as the certificate classifies it, at
+//     both labels, at a throat through the plasma by membership, and beside
+//     the conductor split on psi_p,h + I_r psi_c, against the fixed rule's
+//     reading as the control; the assembled Jacobian and the border columns,
+//     with and without the split, against central differences at the checks'
+//     one step and bound, each column's face part held above the bound.
 
 #define BOOST_TEST_MODULE MirrorBoxCutRule
 #include <boost/test/unit_test.hpp>
@@ -51,6 +58,7 @@
 #include "ConvergenceHarness.hpp"
 #include "RoundOffFloor.hpp"
 #include "analytic/TwoLabelEdge.hpp"
+#include "meq/ConductorField.hpp"
 #include "meq/CutRule.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Profiles.hpp"
@@ -246,6 +254,76 @@ namespace
 		}
 		return out;
 	}
+
+	/**
+	 * THE CONDUCTOR SPLIT ON THE FIXTURE: one filament outside the box, its
+	 * current set so that psi_c spans @a fraction of T over the box, and the
+	 * solved remainder psi_p = sigma psi - psi_c, so the total -- what the
+	 * source and the edges read -- is the fixture's.
+	 */
+	meq::ConductorField splitField( double fraction )
+	{
+		meq::ConductorField unit;
+		unit.add( meq::CurrentFilament( 1.05, 0.56, 1.0 ) );
+		double low = std::numeric_limits< double >::infinity(), high = -low;
+		for ( int i = 0; i <= 20; ++i )
+			for ( int l = 0; l <= 20; ++l )
+			{
+				double const value = unit.psi( box.minRadius + box.width()*i/20.0,
+				                               box.zMin + ( box.zMax - box.zMin )*l/20.0 );
+				low = std::min( low, value );
+				high = std::max( high, value );
+			}
+		meq::ConductorField out;
+		out.add( meq::CurrentFilament( 1.05, 0.56, fraction*fixtureOf( 0 ).innerLabel()/( high - low ) ) );
+		return out;
+	}
+
+	/// Whether @a total is inside the box's label @a label at @a axis and
+	/// @a boundary by the certificate's own tests: s( psi - psi_bnd ) > 0 for
+	/// the outer, s( psi_inner - psi ) >= 0 for the inner, s the span's sign.
+	bool insideLabel( int label, double total, double axis, double boundary )
+	{
+		double const sign = axis - boundary > 0.0 ? 1.0 : -1.0;
+		return label == 0 ? sign*( total - boundary ) > 0.0 : sign*( axis - total ) >= 0.0;
+	}
+
+	/// How many face points change their following tau's reading between
+	/// @a centre and @a other: [ 0 ] admitted or not -- a step of c, the
+	/// classification's own derivative -- and [ 1 ] on the following branch
+	/// or the floor, a kink of max( tau_b, follow ).
+	std::array< int, 2 > readingChanges( std::vector< meq::GradShafranovSolver::FaceReading > const &centre,
+	                                     std::vector< meq::GradShafranovSolver::FaceReading > const &other )
+	{
+		BOOST_REQUIRE( centre.size() == other.size() );
+		std::array< int, 2 > changes{ 0, 0 };
+		for ( std::size_t i = 0; i < centre.size(); ++i )
+		{
+			changes[ 0 ] += centre[ i ].admitted != other[ i ].admitted ? 1 : 0;
+			changes[ 1 ] += centre[ i ].following != other[ i ].following ? 1 : 0;
+		}
+		return changes;
+	}
+
+	/// The following tau's margin in its checks below: production's
+	/// suggested theta, 10 (docs/configuration.rst), at which the following
+	/// branch holds on 2 to 6% of the fixture's face points.
+	double const followingTheta = 10.0;
+
+	/*
+	 * THE FOLLOWING TAU'S DERIVATIVE CHECKS ARE AT j = 2, where c vanishes at
+	 * both labels, so tau is continuous as a face point crosses one. At
+	 * j <= 1 c is not zero at a label, and where the following branch holds
+	 * there tau steps between the following value and the floor as a face
+	 * point crosses it: the residual itself steps, and a central difference
+	 * straddling it reads the step, 0.57 of the direction at j = 0, k = 1
+	 * with six face points crossing in the step, against 9.2e-6 where none
+	 * does (MEASUREMENTS.md M-563). The state's perturbation is the original
+	 * checks', and the phases are tried in turn for the precondition.
+	 */
+	int const followingOrder = 2;
+	double const followingAmplitude = 1.0e-3;
+	std::array< double, 12 > const followingPhases{ 0.4, 1.1, 2.3, 3.7, 5.2, 0.9, 2.9, 4.4, 1.5, 3.3, 4.8, 5.8 };
 }
 
 /// THE FIXTURE IS ITS OWN SOLUTION: Delta* psi = -F away from both labels,
@@ -454,6 +532,11 @@ namespace
 		/// step, and of them those whose class does.
 		int classificationChanges = 0, classChanges = 0;
 		int doublyCut = 0;
+		/// With a following tau: face points whose reading changes within
+		/// the step, admitted [ 0 ] and branch [ 1 ] (readingChanges()), and
+		/// how many of the centre's are on the following branch, of how many.
+		std::array< int, 2 > readingChanges{ 0, 0 };
+		int following = 0, facePoints = 0;
 	};
 
 	/// CutSourceJacobian's assembled check (what production's Newton
@@ -461,20 +544,28 @@ namespace
 	/// the box, with the control per label: -J^{-1} of the residual's
 	/// central difference at @a relativeStep of T against the direction as
 	/// the step stored it, ( x_+ - x_- )/2 h, worst of four directions.
-	AssembledCheck checkAssembled( int j, int k, int n, double sigma, double relativeStep, double phase )
+	/// With a following tau of margin @a theta and beside the conductor
+	/// split @a conductors, where given.
+	AssembledCheck checkAssembled( int j, int k, int n, double sigma, double relativeStep, double phase,
+	                               double theta = 0.0, meq::ConductorField const *conductors = nullptr,
+	                               double amplitude = 1.0e-3 )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		TwoLabelEdge const eq = fixtureOf( j );
 		BoxEdgeSource source( eq, sigma, throat );
-		mfem::FunctionCoefficient state( [ &eq, sigma ]( mfem::Vector const &x )
+		mfem::FunctionCoefficient state( [ &eq, sigma, conductors ]( mfem::Vector const &x )
 		{
-			return sigma*eq.psi( x( 0 ), x( 1 ) );
+			return sigma*eq.psi( x( 0 ), x( 1 ) ) - ( conductors ? conductors->psi( x( 0 ), x( 1 ) ) : 0.0 );
 		} );
 		meq::GradShafranovSolver solver( mesh, k );
 		solver.setSource( source );
+		if ( conductors )
+			solver.setConductorField( *conductors );
 		solver.setBoundaryData( state );
 		solver.setInitialGuess( state );
 		solver.setCutPlasmaEdge( true );
+		if ( theta > 0.0 )
+			solver.setTauFollowsReaction( theta );
 		solver.prepare();
 
 		mfem::Vector at( solver.state() );
@@ -484,7 +575,7 @@ namespace
 		mfem::Array< int > const &essential = solver.essentialTraceDofs();
 		for ( int i = 0; i < essential.Size(); ++i )
 			isEssential[ static_cast< std::size_t >( traceOffset + essential[ i ] ) ] = true;
-		double const perturbation = 1.0e-3*eq.innerLabel();
+		double const perturbation = amplitude*eq.innerLabel();
 		for ( int i = 0; i < size; ++i )
 			if ( !isEssential[ static_cast< std::size_t >( i ) ] )
 				at( i ) += perturbation*std::sin( 1.7*i + phase );
@@ -497,12 +588,26 @@ namespace
 		classifier.enabled = true;
 		meq::SourceIntegrator certificate( source );
 		certificate.setCutPlasmaEdge( &classifier );
+		if ( conductors )
+			certificate.setConductorField( conductors );
 		certificate.buildCutTables( potential );
 
 		AssembledCheck check;
 		auto const centre = certificatesOf( certificate, potential, at, potentialOffset );
 		for ( auto const &c : centre )
 			check.doublyCut += c.doublyCut ? 1 : 0;
+		auto const reading = solver.followingTauReading( at );
+		check.facePoints = static_cast< int >( reading.size() );
+		for ( auto const &point : reading )
+			check.following += point.following ? 1 : 0;
+		auto readingMoves = [ & ]( mfem::Vector const &x )
+		{
+			if ( theta <= 0.0 )
+				return;
+			std::array< int, 2 > const moved = readingChanges( reading, solver.followingTauReading( x ) );
+			check.readingChanges[ 0 ] += moved[ 0 ];
+			check.readingChanges[ 1 ] += moved[ 1 ];
+		};
 		std::vector< mfem::Vector > d( directions ), differences( directions );
 		for ( int trial = 0; trial < directions; ++trial )
 		{
@@ -519,6 +624,8 @@ namespace
 				                               ? 1 : 0;
 				check.classChanges += ( plus[ e ].cls != centre[ e ].cls || minus[ e ].cls != centre[ e ].cls ) ? 1 : 0;
 			}
+			readingMoves( plusState );
+			readingMoves( minusState );
 			solver.evaluateResidual( plusState, forward );
 			solver.evaluateResidual( minusState, backward );
 			mfem::Vector &difference = differences[ static_cast< std::size_t >( trial ) ];
@@ -629,6 +736,17 @@ namespace
 		std::array< std::array< double, 3 >, 2 > rowsOff{};
 		/// The assembled corners and their interior parts.
 		double againstAxis = 0.0, againstBoundary = 0.0, axisScale = 0.0, boundaryScale = 0.0;
+		/// With a following tau: face points whose reading changes within
+		/// the steps, admitted [ 0 ] and branch [ 1 ], how many of the
+		/// centre's are on the following branch of how many, and each
+		/// column's face part -- the column less a twin solver's with no
+		/// following tau at the same state -- relative to the column.
+		std::array< int, 2 > readingChanges{ 0, 0 };
+		/// Face points changing branch within the scale's step alone, which
+		/// the current column reads; the counts above are the labels' steps'.
+		int scaleBranchChanges = 0;
+		int following = 0, facePoints = 0;
+		double axisFacePart = 0.0, boundaryFacePart = 0.0, currentFacePart = 0.0;
 	};
 
 	/*
@@ -655,25 +773,38 @@ namespace
 	/// against a central difference of the bordered residual at the exact
 	/// labels, psi_inner in the axis slot, at the steps above; directions
 	/// are differenced along the step actually stored.
-	BorderCheck checkBorders( int k, int n, double sigma )
+	/// With a following tau of margin @a theta and beside the conductor
+	/// split @a conductors, where given, at vanishing order @a j, the
+	/// state perturbed by @a amplitude of T at @a phase.
+	BorderCheck checkBorders( int k, int n, double sigma, double theta = 0.0,
+	                          meq::ConductorField const *conductors = nullptr, int j = 0,
+	                          double amplitude = 1.0e-3, double phase = 0.4, double currentScaleStep = scaleStep )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
-		TwoLabelEdge const eq = fixtureOf( 0 );
+		TwoLabelEdge const eq = fixtureOf( j );
 		BoxEdgeSource source( eq, sigma, throat );
-		mfem::FunctionCoefficient state( [ &eq, sigma ]( mfem::Vector const &x )
+		mfem::FunctionCoefficient state( [ &eq, sigma, conductors ]( mfem::Vector const &x )
 		{
-			return sigma*eq.psi( x( 0 ), x( 1 ) );
+			return sigma*eq.psi( x( 0 ), x( 1 ) ) - ( conductors ? conductors->psi( x( 0 ), x( 1 ) ) : 0.0 );
 		} );
+		auto pose = [ & ]( meq::GradShafranovSolver &solver, double margin )
+		{
+			solver.setSource( source, sigma*eq.innerLabel() );
+			solver.setAxisFluxPoint( electrodeR( eq ), electrodeZ( eq ) );
+			solver.setBoundaryFluxPoint( limiterR( eq ), limiterZ( eq ) );
+			solver.setBoundaryFluxInitial( 0.0 );
+			solver.setPlasmaCurrent( 1.0 );
+			if ( conductors )
+				solver.setConductorField( *conductors );
+			solver.setBoundaryData( state );
+			solver.setInitialGuess( state );
+			solver.setCutPlasmaEdge( true );
+			if ( margin > 0.0 )
+				solver.setTauFollowsReaction( margin );
+			solver.prepare();
+		};
 		meq::GradShafranovSolver solver( mesh, k );
-		solver.setSource( source, sigma*eq.innerLabel() );
-		solver.setAxisFluxPoint( electrodeR( eq ), electrodeZ( eq ) );
-		solver.setBoundaryFluxPoint( limiterR( eq ), limiterZ( eq ) );
-		solver.setBoundaryFluxInitial( 0.0 );
-		solver.setPlasmaCurrent( 1.0 );
-		solver.setBoundaryData( state );
-		solver.setInitialGuess( state );
-		solver.setCutPlasmaEdge( true );
-		solver.prepare();
+		pose( solver, theta );
 
 		double const axis = sigma*eq.innerLabel();
 		double const boundary = 0.0;
@@ -694,13 +825,15 @@ namespace
 			isEssential[ static_cast< std::size_t >( traceOffset + essential[ i ] ) ] = true;
 		for ( int i = 0; i < size; ++i )
 			if ( !isEssential[ static_cast< std::size_t >( i ) ] )
-				at( i ) += 1.0e-3*eq.innerLabel()*std::sin( 1.7*i + 0.4 );
+				at( i ) += amplitude*eq.innerLabel()*std::sin( 1.7*i + phase );
 
 		mfem::FiniteElementSpace &potential = solver.potentialSpace();
 		meq::CutPlasmaEdge classifier;
 		classifier.enabled = true;
 		meq::SourceIntegrator certificate( source );
 		certificate.setCutPlasmaEdge( &classifier );
+		if ( conductors )
+			certificate.setConductorField( conductors );
 		certificate.buildCutTables( potential );
 
 		BorderCheck check;
@@ -709,6 +842,14 @@ namespace
 		for ( auto const &c : centre )
 			if ( c.cls == static_cast< int >( meq::CutClass::Cut ) )
 				++check.cut[ static_cast< std::size_t >( c.label ) ];
+		auto const reading = solver.followingTauReading( at );
+		check.facePoints = static_cast< int >( reading.size() );
+		for ( auto const &point : reading )
+			check.following += point.following ? 1 : 0;
+		// The face term's reading counts within the labels' steps, and apart
+		// within the scale's; the current, which the directions' steps
+		// difference, reads no tau. 0 labels, 1 the scale, -1 neither.
+		int faceStep = 0;
 		auto changes = [ & ]( mfem::Vector const &x )
 		{
 			auto const other = certificatesOf( certificate, potential, x, potentialOffset );
@@ -717,12 +858,25 @@ namespace
 				check.classificationChanges += other[ e ] == centre[ e ] ? 0 : 1;
 				check.classChanges += other[ e ].cls == centre[ e ].cls ? 0 : 1;
 			}
+			if ( theta > 0.0 && faceStep >= 0 )
+			{
+				std::array< int, 2 > const moved = readingChanges( reading, solver.followingTauReading( x ) );
+				if ( faceStep == 0 )
+				{
+					check.readingChanges[ 0 ] += moved[ 0 ];
+					check.readingChanges[ 1 ] += moved[ 1 ];
+				}
+				else
+					check.scaleBranchChanges += moved[ 1 ];
+			}
 		};
+		// The potential and trace rows: a column's domain part is on the
+		// first, and the following tau's face part on both.
 		auto relative = [ & ]( mfem::Vector const &assembled, mfem::Vector const &differenced )
 		{
 			double error = 0.0;
 			double norm = 0.0;
-			for ( int i = potentialOffset; i < potentialEnd; ++i )
+			for ( int i = potentialOffset; i < size; ++i )
 			{
 				double const e = assembled( i ) - differenced( i );
 				error += e*e;
@@ -753,16 +907,20 @@ namespace
 		mfem::Vector const dAxis = residualDifference( 1.0, 0.0 );
 		mfem::Vector const dBoundary = residualDifference( 0.0, 1.0 );
 		mfem::Vector dScale;
+		faceStep = 1;
 		{
-			labels( axis, boundary, scale + scaleStep );
+			labels( axis, boundary, scale + currentScaleStep );
+			changes( at );
 			solver.evaluateResidual( at, up );
-			labels( axis, boundary, scale - scaleStep );
+			labels( axis, boundary, scale - currentScaleStep );
+			changes( at );
 			solver.evaluateResidual( at, down );
 			labels( axis, boundary, scale );
 			dScale = up;
 			dScale -= down;
-			dScale /= 2.0*scaleStep;
+			dScale /= 2.0*currentScaleStep;
 		}
+		faceStep = -1;
 		auto currentDifference = [ & ]( double ua, double ub )
 		{
 			labels( axis + h*ua, boundary + h*ub, scale );
@@ -865,6 +1023,33 @@ namespace
 			return out;
 		};
 		Pieces const on = assembled( 1.0, 1.0, true );
+		if ( theta > 0.0 )
+		{
+			// The face part: the same columns on a twin with no following tau.
+			meq::GradShafranovSolver plain( mesh, k );
+			pose( plain, 0.0 );
+			labels( axis, boundary, scale );
+			mfem::Vector followed, without;
+			auto part = [ & ]( mfem::Vector const &a, mfem::Vector const &b )
+			{
+				double difference = 0.0, norm = 0.0;
+				for ( int i = potentialOffset; i < potentialEnd; ++i )
+				{
+					difference += ( a( i ) - b( i ) )*( a( i ) - b( i ) );
+					norm += a( i )*a( i );
+				}
+				return std::sqrt( difference/norm );
+			};
+			for ( bool axisSlot : { true, false } )
+			{
+				BOOST_REQUIRE( solver.assembleNormalisationColumn( at, axisSlot, followed ) );
+				BOOST_REQUIRE( plain.assembleNormalisationColumn( at, axisSlot, without ) );
+				( axisSlot ? check.axisFacePart : check.boundaryFacePart ) = part( followed, without );
+			}
+			solver.assembleCurrentColumn( at, followed );
+			plain.assembleCurrentColumn( at, without );
+			check.currentFacePart = part( followed, without );
+		}
 		Pieces const outerOff = assembled( 0.0, 1.0, false );
 		Pieces const innerOff = assembled( 1.0, 0.0, false );
 		check.axisColumn = on.axisColumn;
@@ -892,6 +1077,13 @@ namespace
 		                        std::abs( innerOff.againstAxis - currentAxis )/check.axisScale };
 		check.boundaryCornerOff = { std::abs( outerOff.againstBoundary - currentBoundary )/check.boundaryScale,
 		                            std::abs( innerOff.againstBoundary - currentBoundary )/check.boundaryScale };
+		if ( theta > 0.0 )
+			std::printf( "  theta %.1f%s: %d of %d face points following, %d change their admission and %d their "
+			             "branch within the labels' steps, %d their branch within the scale's; the columns' face "
+			             "parts psi_inner %.3e, psi_bnd %.3e, current %.3e\n", theta,
+			             conductors ? ", the conductor split" : "", check.following, check.facePoints,
+			             check.readingChanges[ 0 ], check.readingChanges[ 1 ], check.scaleBranchChanges,
+			             check.axisFacePart, check.boundaryFacePart, check.currentFacePart );
 		std::printf( "  sigma %+.0f, k = %d, n = %d: %d elements cut at psi_bnd, %d at psi_inner, %d changes\n"
 		             "    psi_inner column %.3e (outer off %.3e, inner off %.3e)\n"
 		             "    psi_bnd column   %.3e (outer off %.3e, inner off %.3e)\n"
@@ -982,6 +1174,335 @@ BOOST_AUTO_TEST_CASE( bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives 
 			BOOST_TEST( c.rows[ 0 ] < bound, where << "the current row along every dof misses by " << c.rows[ 0 ] );
 			BOOST_TEST( c.currentColumn < bound, where << "the current column misses by " << c.currentColumn );
 		}
+}
+
+namespace
+{
+	/// A throat through the plasma: a mesh line of every n = 8 2^l mesh of
+	/// the box that the annulus crosses (|z - z_0| < 0.3), so that face points
+	/// lie on the plane with the plasma's labels admitting them on both sides.
+	double const throatThroughPlasma = 0.25;
+
+	struct ReadingCheck
+	{
+		int points = 0, admitted = 0, following = 0, doublyCut = 0;
+		/// Face points read in, or out, against the certificate's
+		/// classification of the point, and points read with c != 0 that the
+		/// certificate puts outside.
+		int mismatches = 0, readOutside = 0;
+		/// The largest |total - ( psi_p,h + I_r psi_c )| over the points,
+		/// relative to T: the face term's total against the level set's.
+		double totalMiss = 0.0;
+		/// Where the fixed rule's reading -- the exact psi_c, the plane
+		/// |z| <= z_edge -- classifies a point otherwise than the cut rule:
+		/// by the throat, and by the conductor flux.
+		int throatDisagrees = 0, exactDisagrees = 0;
+	};
+
+	/// followingTauReading() at a perturbed fixture state against the
+	/// certificate's classification of each face point: an element Outside
+	/// or Inside is that at every point, a cut one is its cutting label's side
+	/// read on psi_p,h + I_r psi_c by its own shapes, a doubly cut one both
+	/// labels' sides.
+	ReadingCheck checkReading( int k, int n, double sigma, double throatAt, meq::ConductorField const *conductors,
+	                           int interpolantDegree )
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
+		TwoLabelEdge const eq = fixtureOf( 0 );
+		BoxEdgeSource source( eq, sigma, throatAt );
+		mfem::FunctionCoefficient state( [ &eq, sigma, conductors ]( mfem::Vector const &x )
+		{
+			return sigma*eq.psi( x( 0 ), x( 1 ) ) - ( conductors ? conductors->psi( x( 0 ), x( 1 ) ) : 0.0 );
+		} );
+		meq::CutPlasmaEdge on;
+		on.enabled = true;
+		if ( conductors )
+			on.conductorInterpolantDegree = interpolantDegree;
+		meq::GradShafranovSolver solver( mesh, k );
+		solver.setSource( source );
+		if ( conductors )
+			solver.setConductorField( *conductors );
+		solver.setBoundaryData( state );
+		solver.setInitialGuess( state );
+		solver.setCutPlasmaEdge( on );
+		solver.setTauFollowsReaction( followingTheta );
+		solver.prepare();
+
+		mfem::Vector at( solver.state() );
+		int const size = at.Size();
+		int const traceOffset = size - solver.reducedSolution().Size();
+		std::vector< bool > isEssential( static_cast< std::size_t >( size ), false );
+		mfem::Array< int > const &essential = solver.essentialTraceDofs();
+		for ( int i = 0; i < essential.Size(); ++i )
+			isEssential[ static_cast< std::size_t >( traceOffset + essential[ i ] ) ] = true;
+		for ( int i = 0; i < size; ++i )
+			if ( !isEssential[ static_cast< std::size_t >( i ) ] )
+				at( i ) += 1.0e-3*eq.innerLabel()*std::sin( 1.7*i + 0.4 );
+
+		mfem::FiniteElementSpace &potential = solver.potentialSpace();
+		int const potentialOffset = solver.fluxSpace().GetVSize();
+		meq::CutPlasmaEdge classifier = on;
+		meq::SourceIntegrator certificate( source );
+		certificate.setCutPlasmaEdge( &classifier );
+		if ( conductors )
+			certificate.setConductorField( conductors );
+		certificate.buildCutTables( potential );
+		auto const certificates = certificatesOf( certificate, potential, at, potentialOffset );
+
+		double const axis = source.normalisation();
+		double const boundary = source.boundaryNormalisation();
+		ReadingCheck check;
+		for ( auto const &c : certificates )
+			check.doublyCut += c.doublyCut ? 1 : 0;
+		mfem::Array< int > dofs;
+		mfem::Vector shape, centre;
+		for ( auto const &point : solver.followingTauReading( at ) )
+		{
+			++check.points;
+			check.admitted += point.admitted ? 1 : 0;
+			check.following += point.following ? 1 : 0;
+			int const e = point.element;
+			mfem::FiniteElement const &el = *potential.GetFE( e );
+			potential.GetElementVDofs( e, dofs );
+			std::vector< double > const shift = certificate.conductorInterpolant( e );
+			mfem::IntegrationPoint ip;
+			ip.Set2( point.x, point.y );
+			shape.SetSize( el.GetDof() );
+			el.CalcShape( ip, shape );
+			double level = 0.0;
+			for ( int i = 0; i < dofs.Size(); ++i )
+				level += shape( i )*( at( potentialOffset + dofs[ i ] )
+				                      + ( shift.empty() ? 0.0 : shift[ static_cast< std::size_t >( i ) ] ) );
+			check.totalMiss = std::max( check.totalMiss, std::abs( point.total - level )/eq.innerLabel() );
+
+			Certificate const &c = certificates[ static_cast< std::size_t >( e ) ];
+			bool expected = false;
+			if ( c.cls == static_cast< int >( meq::CutClass::Cut ) )
+				expected = insideLabel( c.label, level, axis, boundary );
+			else if ( c.cls == static_cast< int >( meq::CutClass::Inside ) )
+				expected = !c.doublyCut || ( insideLabel( 0, level, axis, boundary )
+				                             && insideLabel( 1, level, axis, boundary ) );
+			check.mismatches += point.admitted != expected ? 1 : 0;
+			check.readOutside += !expected && point.reaction != 0.0 ? 1 : 0;
+
+			// The fixed rule's reading of the same point, by its two parts.
+			mfem::IsoparametricTransformation map;
+			mesh.GetElementTransformation( e, &map );
+			map.Transform( mfem::Geometries.GetCenter( mesh.GetElementBaseGeometry( e ) ), centre );
+			bool const member = std::abs( centre( 1 ) ) <= throatAt;
+			bool const plane = std::abs( point.z ) <= throatAt;
+			bool const labelsOnLevel = insideLabel( 0, level, axis, boundary ) && insideLabel( 1, level, axis, boundary );
+			double const exactTotal = point.psi + ( conductors ? conductors->psi( point.radius, point.z ) : 0.0 );
+			bool const labelsOnExact = insideLabel( 0, exactTotal, axis, boundary )
+			                           && insideLabel( 1, exactTotal, axis, boundary );
+			check.throatDisagrees += labelsOnLevel && plane != member ? 1 : 0;
+			check.exactDisagrees += member && labelsOnExact != labelsOnLevel ? 1 : 0;
+		}
+		std::printf( "  sigma %+.0f, k = %d, n = %d, throat %.3f%s: %d face points, %d admitted, %d following, %d "
+		             "doubly cut elements; %d against the certificate, %d read outside it; total against the level "
+		             "set %.3e of T; the fixed rule's reading differs at %d by the throat, %d by psi_c\n",
+		             sigma, k, n, throatAt, conductors ? ", the conductor split" : "", check.points, check.admitted,
+		             check.following, check.doublyCut, check.mismatches, check.readOutside, check.totalMiss,
+		             check.throatDisagrees, check.exactDisagrees );
+		std::fflush( stdout );
+		return check;
+	}
+}
+
+/// THE FOLLOWING TAU READS EACH FACE POINT AS THE CUT RULE CLASSIFIES IT, at
+/// k = 1, 2, 3 in both orientations: c is read, and read non-zero, exactly
+/// where the certificate puts the point inside -- each side of a face by its
+/// own element, at both labels, at the throat by the element's membership,
+/// and beside the conductor split on psi_p,h + I_r psi_c. THE CONTROL IS THE
+/// FIXED RULE'S READING, the exact psi_c and the plane |z| <= z_edge: the
+/// throat through the plasma and the split at r = 1 each put face points
+/// where it reads otherwise, counted and required, so a reading that fell
+/// back to it fails. The total the face term reads is the level set's to
+/// the format's round-off.
+BOOST_AUTO_TEST_CASE( theFollowingTauReadsEachFacePointAsTheCutRuleClassifiesIt )
+{
+	meq::ConductorField const conductors = splitField( 4.0 );
+	double const roundOff = 1.0e3*static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+	for ( double sigma : { 1.0, -1.0 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			ReadingCheck const plain = checkReading( k, 16, sigma, throat, nullptr, 0 );
+			ReadingCheck const throated = checkReading( k, 16, sigma, throatThroughPlasma, nullptr, 0 );
+			ReadingCheck const split = checkReading( k, 16, sigma, throat, &conductors, 1 );
+			std::string const where = "sigma " + std::to_string( static_cast< int >( sigma ) ) + ", k = "
+			                          + std::to_string( k ) + ": ";
+			for ( ReadingCheck const *c : { &plain, &throated, &split } )
+			{
+				BOOST_TEST( c->mismatches == 0, where << c->mismatches << " face points read in or out against the "
+				            "cut rule's classification of them (SourceIntegrator::cutAdmits())" );
+				BOOST_TEST( c->readOutside == 0, where << c->readOutside << " face points read c != 0 where the "
+				            "certificate puts them outside the plasma" );
+				BOOST_TEST( c->totalMiss <= roundOff, where << "the face term's total is " << c->totalMiss
+				            << " of T from the level set's, psi_p,h + I_r psi_c" );
+				BOOST_TEST( c->following > 0, where << "no face point is on the following branch" );
+			}
+			BOOST_TEST( throated.throatDisagrees > 0, where << "no face point on the throat's plane, so the check "
+			            "cannot tell membership from the plane" );
+			BOOST_TEST( split.exactDisagrees > 0, where << "no face point between the exact psi_c's edge and "
+			            "I_1 psi_c's, so the check cannot tell the two apart" );
+		}
+}
+
+/// THE FOLLOWING TAU'S ASSEMBLED JACOBIAN IS THE RESIDUAL'S DERIVATIVE ON
+/// THE CUT RULE: theAssembledJacobianIsTheDerivativeAtBothLabels' check, its
+/// step and bound, with setTauFollowsReaction() on, at j = 2
+/// (followingOrder), and again beside the conductor split. J is the factorised Newton matrix, which carries
+/// EvalGrad()'s dtau/dpsi through c on every face the following branch
+/// holds; solveTangent() takes it with no refinement pass.
+///
+/// THE PRECONDITION, ASSERTED: no element changes its class, and no face
+/// point its branch, within the step: the kink of max( tau_b, follow ), which
+/// no derivative carries. A face point changing its admission changes tau
+/// only if it follows on one side, and c is zero outside, so it changes its
+/// branch too; one that stays on the floor does not move tau, and is printed
+/// only. Relaxed by the perturbation's phase, the first of followingPhases
+/// that meets it, never by the step or the bound.
+/// WHAT IT DOES NOT COVER: it cannot isolate dtau/dpsi from the rest of J;
+/// MEASUREMENTS.md M-563 records the mutation that does.
+BOOST_AUTO_TEST_CASE( theFollowingTausAssembledJacobianIsTheDerivativeOnTheCutRule )
+{
+	double const step = 3.0e-2;
+	double const bound = 1.0e-3;
+	meq::ConductorField const conductors = splitField( 4.0 );
+	for ( meq::ConductorField const *split : { static_cast< meq::ConductorField const * >( nullptr ), &conductors } )
+		for ( double sigma : { 1.0, -1.0 } )
+			for ( int k : { 1, 2, 3 } )
+			{
+				// The precondition relaxed by the perturbation's phase, the
+				// first that meets it, never by the step or the bound.
+				AssembledCheck check;
+				double phase = 0.0;
+				bool met = false;
+				for ( double candidate : followingPhases )
+				{
+					check = checkAssembled( followingOrder, k, 16, sigma, step, candidate, followingTheta, split,
+					                        followingAmplitude );
+					phase = candidate;
+					met = check.classChanges == 0 && check.readingChanges[ 1 ] == 0;
+					if ( met )
+						break;
+				}
+				std::string const where = "sigma " + std::to_string( static_cast< int >( sigma ) ) + ", k = "
+				                          + std::to_string( k ) + ( split ? ", the conductor split" : "" ) + ": ";
+				std::printf( "  %sphase %.1f: %d of %d face points following; miss %.3e against %.0e; %d elements "
+				             "change their rule within the step, %d their class; %d face points their admission, %d "
+				             "their branch\n", where.c_str(), phase, check.following, check.facePoints, check.worst,
+				             bound, check.classificationChanges, check.classChanges, check.readingChanges[ 0 ],
+				             check.readingChanges[ 1 ] );
+				std::fflush( stdout );
+				BOOST_TEST( met, where << "every phase moves an element's class or a face point's reading within "
+				            "the step" );
+				if ( !met )
+					continue;
+				BOOST_TEST( check.following > 0, where << "no face point is on the following branch" );
+				BOOST_TEST( check.worst < bound, where << "the NPC Jacobian with the following tau misses a central "
+				            "difference of the NPC residual by " << check.worst << " of the direction, against "
+				            << bound );
+			}
+}
+
+/// THE FOLLOWING TAU'S BORDER COLUMNS ARE THE BORDERED RESIDUAL'S DERIVATIVES
+/// ON THE CUT RULE: bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives'
+/// check, its label steps and bound, with setTauFollowsReaction() on, at
+/// j = 2 (followingOrder): psi_inner's and psi_bnd's columns, whose face term reads c's dependence on each label
+/// through the cut rule's reading (the inside value, on the level set's
+/// total), the current column, the current row and both corners. THE POWER: each column's face part -- the
+/// column less a twin's with no following tau at the same state -- less the
+/// column's miss is held above the bound, since a column without the part
+/// would miss by at least that, so it would fail. THE PRECONDITION is the
+/// assembled check's, within the labels' steps for their pieces and within
+/// the scale's for the current column, each relaxed by the phase on its own;
+/// a case with no phase meeting it is skipped, and a majority must meet it.
+/// The conductor split's face reading is the assembled check's and the
+/// reading check's, so it is not repeated here.
+BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDerivatives )
+{
+	double const bound = 1.0e-3;
+	/*
+	 * THE SCALE'S STEP IS 3e-3, NOT 1e-2: c is linear in the scale, so a step
+	 * moves every face point's c by its own fraction and switches the branch of
+	 * those within it of the floor. Single's rounding over the step, 7.9e-5 to
+	 * 1.0e-4 at 1e-2, falls as the step: 3.3e-4 at most here.
+	 */
+	double const currentScaleStep = 3.0e-3;
+	meq::ConductorField const *const split = nullptr;
+	int cases = 0, labelsMet = 0, scaleMet = 0;
+	for ( double sigma : { 1.0, -1.0 } )
+		for ( int k : { 1, 2, 3 } )
+		{
+			++cases;
+			// The labels' pieces and the current column each take the first
+			// phase meeting their own steps' precondition.
+			std::optional< BorderCheck > labelled, scaled;
+			double labelPhase = 0.0, scalePhase = 0.0;
+			for ( double candidate : followingPhases )
+			{
+				if ( labelled && scaled )
+					break;
+				BorderCheck const c = checkBorders( k, 16, sigma, followingTheta, split, followingOrder,
+				                                    followingAmplitude, candidate, currentScaleStep );
+				if ( !labelled && c.classChanges == 0 && c.readingChanges[ 1 ] == 0 )
+				{
+					labelled = c;
+					labelPhase = candidate;
+				}
+				if ( !scaled && c.classChanges == 0 && c.scaleBranchChanges == 0 )
+				{
+					scaled = c;
+					scalePhase = candidate;
+				}
+			}
+			std::string const where = "sigma " + std::to_string( static_cast< int >( sigma ) ) + ", k = "
+			                          + std::to_string( k ) + ( split ? ", the conductor split" : "" ) + ": ";
+			std::printf( "    %sthe labels' pieces at phase %.1f, the current column at phase %.1f\n",
+			             where.c_str(), labelled ? labelPhase : -1.0, scaled ? scalePhase : -1.0 );
+			labelsMet += labelled ? 1 : 0;
+			scaleMet += scaled ? 1 : 0;
+			if ( !labelled )
+				std::printf( "    *** SKIPPED: %severy phase moves a face point's branch within the labels' steps\n",
+				             where.c_str() );
+			if ( !scaled )
+				std::printf( "    *** SKIPPED: %severy phase moves a face point's branch within the scale's step\n",
+				             where.c_str() );
+			auto holds = [ & ]( char const *piece, double miss, double facePart )
+			{
+				std::printf( "    %s: miss %.3e against %.0e; its face part %.3e\n", piece, miss, bound,
+				             facePart );
+				BOOST_TEST( miss < bound, where << piece << " misses the bordered residual's derivative by "
+				            << miss << ", against " << bound );
+				// Without its face part the column would miss by at least
+				// the part less this miss, which must fail the bound.
+				if ( facePart >= 0.0 )
+					BOOST_TEST( facePart - miss > bound, where << piece << "'s face part, " << facePart
+					            << ", less its miss is within the bound: a column without it would pass" );
+			};
+			if ( scaled )
+			{
+				BOOST_TEST( scaled->following > 0, where << "no face point is on the following branch" );
+				holds( "the current column", scaled->currentColumn, scaled->currentFacePart );
+			}
+			if ( !labelled )
+				continue;
+			BorderCheck const &c = *labelled;
+			holds( "psi_inner's column", c.axisColumn, c.axisFacePart );
+			holds( "psi_bnd's column", c.boundaryColumn, c.boundaryFacePart );
+			holds( "the current row along every dof", c.rows[ 0 ], -1.0 );
+			holds( "the current row on psi_bnd's cut elements", c.rows[ 1 ], -1.0 );
+			holds( "the current row on psi_inner's cut elements", c.rows[ 2 ], -1.0 );
+			holds( "the psi_inner corner", c.axisCorner, -1.0 );
+			holds( "the psi_bnd corner", c.boundaryCorner, -1.0 );
+		}
+	std::printf( "  the labels' pieces checked on %d of %d cases, the current column on %d\n", labelsMet, cases,
+	             scaleMet );
+	BOOST_TEST( 2*labelsMet > cases, "the labels' steps move a face point's branch at every phase on " << cases - labelsMet
+	            << " of " << cases << " cases: the precondition holds on no majority" );
+	BOOST_TEST( 2*scaleMet > cases, "the scale's step moves a face point's branch at every phase on " << cases - scaleMet
+	            << " of " << cases << " cases: the precondition holds on no majority" );
 }
 
 namespace

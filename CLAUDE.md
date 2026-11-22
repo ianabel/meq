@@ -314,11 +314,20 @@ default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
 **[M-390](MEASUREMENTS.md#m-390)**, `TODO`). `MirrorBoxCutRule` is red in single on
-two cases: its assembled Jacobian reads the residual's evaluation round-off
-through `J⁻¹` at the largest step the cut rule allows
-(→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**), and its
+three cases: its assembled Jacobian and the following `τ`'s read the
+residual's evaluation round-off through `J⁻¹` at the largest step the cut
+rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
+**[M-563](MEASUREMENTS.md#m-563)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
+`TODO`). `RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
+is red in both builds, and `eachBorderColumnIsTheResidualsDerivativeOnTheCutRule`
+in double: on the cut rule `ψ_inner`'s and `ψ_bnd`'s columns take the edge
+part as the exactly integrated plasma's derivative, and the residual sums
+over inside points that move with the labels, so the columns miss its
+derivative by the rule's quadrature error's, 3.3e-7 and 7.9e-7 of the column
+on the three-species mirror, which parts the two routes' merits; the fix is
+a design decision (→ **[M-563](MEASUREMENTS.md#m-563)**,
+**[M-572](MEASUREMENTS.md#m-572)**, `TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
 bound is tightest: carbon's tube content moves 3.9e-5 between two single
 solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
 from double's in `ψ_inner` and 5.4e-5 in the carbon density
@@ -566,11 +575,18 @@ The checklist; the measurement and the story of each is in the file named.
   beside a box a `Tau` with no `TauScaling` is refused, since it would be
   `τ₀` in m⁻¹ there and a constant in m⁻² elsewhere (M-294).
   **`TauFollowsReaction = θ` makes `τ` a function of the state**, raised only
-  where the reaction would fold an element, with an exact Jacobian; off by
-  default, **refused under `--device`**: its residual and gradient take
-  upstream's seam (M-540), but its border columns, its frozen reconstruction
-  `τ` and a rotating source's residual are host loops (M-348, M-349,
-  DEVICE-PLAN.md §8).
+  where the reaction would fold an element, with an exact Jacobian; beside
+  the exact cut rule each face point reads `c` as the rule classifies it
+  (`SourceIntegrator::cutAdmits()`, M-563). **It is the HOST's default at
+  `θ = 10`** wherever the file sets no `Tau`, `TauScaling` or
+  `TauFloorRadius` (`Run::Impl::followingTheta()`; an empirical margin, the
+  user's exception to derived defaults, M-348, M-349, M-564), and not beside
+  a Solov'ev source or a target `q`; **under `--device`, `cpu` included, the
+  default is the fixed `τ` and the key is refused**: its residual and
+  gradient take upstream's seam (M-540), but its border columns, its frozen
+  reconstruction `τ` and a rotating source's residual are host loops
+  (DEVICE-PLAN.md §8). So host and device defaults differ, and a parity
+  comparison sets `Tau` or runs every arm under `--device`.
 * **`TauScaling = "diffusion"` is `τ₀/max(R, R_f)`, and `R_f ≤ 0` is
   refused**: an unbounded `τ₀/R` costs `q` half an order on any mesh touching
   `R = 0`, since the face rule makes `τ h` constant there, and gives `τ ~ 1e18`

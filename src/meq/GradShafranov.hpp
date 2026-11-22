@@ -1689,6 +1689,39 @@ namespace meq
 			double reactionAtTotal( int element, double radius, double z, double total,
 			                        double *dReaction = nullptr ) const;
 
+			/// I_r psi_c at @a ip of @a element by @a el's own shapes: the
+			/// conductor part of levelSetField() at a point, zero without the
+			/// split. With the element's psi_p,h there it is the level set's
+			/// total, which the cut rule classifies.
+			double levelSetShiftAt( int element, mfem::FiniteElement const &el,
+			                        mfem::IntegrationPoint const &ip ) const;
+
+			/**
+			 * THE CUT RULE'S CLASSIFICATION OF ONE POINT of @a element whose
+			 * level-set total -- psi_p,h + I_r psi_c, levelSetShiftAt() -- is
+			 * @a total: the certificate's own tests read pointwise. Off the
+			 * fill, and beside a box off the throat by the element's
+			 * membership, outside; then s( psi - psi_bnd ) > 0, and beside a
+			 * box s( psi_inner - psi ) >= 0 too, s the span's sign, at the
+			 * support's labels (supportBoundary(), supportAxis()). On an
+			 * element the certificate calls Inside or Outside this is that
+			 * class at every point, since it certifies the polynomial's sign;
+			 * on a cut element it is the side of the cutting label the point
+			 * lies on; on a doubly cut one, which no solve keeps, both
+			 * labels' sides. The X-point's patch is not read
+			 * (GradShafranovSolver refuses the pair it would need).
+			 */
+			bool cutAdmits( int element, double total ) const;
+
+			/// reaction() as the cut rule reads it: ( 1/R ) times
+			/// NormalisedSource::dFdPsiInsidePlasma() at the level-set total
+			/// @a total where cutAdmits(), zero elsewhere. dc/dpsi by the
+			/// same central difference, of the ungated value. What
+			/// setTauFollowsReaction()'s face term reads where the cut rule
+			/// applies.
+			double reactionAtCut( int element, double radius, double z, double total,
+			                      double *dReaction = nullptr ) const;
+
 		private:
 			mfem::IntegrationRule const &rule( mfem::FiniteElement const &el,
 			                                   mfem::ElementTransformation &tr ) const;
@@ -3458,8 +3491,10 @@ namespace meq
 			 * dF/dp at a point: -w ( dF/dp )/R against the potential shape
 			 * functions by meq::SourceIntegrator's rule, into a state-sized
 			 * @a out. @a dFdp is called from the element loop's threads, with
-			 * the total flux, and must be reentrant. Refuses a
-			 * reaction-following tau and an anisotropy.
+			 * the total flux, and must be reentrant. Beside a
+			 * reaction-following tau it adds the face term's share, tau
+			 * reading dF/dpsi (addReactionFaceColumns()). Refuses an
+			 * anisotropy.
 			 *
 			 * @param inside  on the cut rule, dF/dp at a cut element's inside
 			 *                points with the support's gate not applied, as
@@ -3467,6 +3502,7 @@ namespace meq
 			 *                the plasma is taken not to read p. Without it the
 			 *                cut rule is refused (addSourceColumns()). A
 			 *                parameter moves no edge, so there is no edge part.
+			 *                The face term reads it at an admitted face point.
 			 */
 			void assembleSourceDerivative( mfem::Vector const &state,
 			                               std::function<double( double, double, double )> const &dFdp,
@@ -3480,8 +3516,9 @@ namespace meq
 			 * span` inside the plasma and zero outside. On the device under one,
 			 * by the source's own kernel with p' zero and gg' the direction,
 			 * where the source and @a direction have POD forms (a Hermite
-			 * SplineProfile: ToroidalFieldSpline's cardinal directions are);
-			 * the host loop otherwise, through the same function. M-409.
+			 * SplineProfile: ToroidalFieldSpline's cardinal directions are)
+			 * and no reaction-following tau adds its face term; the host loop
+			 * otherwise, through the same function. M-409.
 			 * @throws std::logic_error for another source.
 			 */
 			void assembleGGPrimeDerivative( mfem::Vector const &state, Profile const &direction,
@@ -3519,8 +3556,8 @@ namespace meq
 			 * linearise() at @a state and linearisedTangent() with no border,
 			 * so it is refined as that is and leaves the linearisation held.
 			 * It refuses a normalised source (psi_ax an unknown), an exterior
-			 * coupling, the free currents and a reaction-following tau, which
-			 * take the bordered linearisedTangent().
+			 * coupling and the free currents, which take the bordered
+			 * linearisedTangent().
 			 */
 			void solveTangent( mfem::Vector const &state, mfem::Vector const &dRdp,
 			                   mfem::Coefficient *boundaryDerivative, mfem::Vector &out,
@@ -3590,9 +3627,14 @@ namespace meq
 			 * Newton's blocks throughout; linearisedLayout() says which ds is
 			 * which.
 			 *
+			 * A REACTION-FOLLOWING tau IS CARRIED: the factorised gradient
+			 * holds its face term, the label columns theirs
+			 * (addReactionFaceColumns()), and the refinement's applied J
+			 * subtracts its non-affine part (applyRetainedJacobian()).
+			 *
 			 * Refused, with the reason: a prescribed current, the free
-			 * circuit currents, an inverse solve, the bordered midplane gauge,
-			 * a reaction-following tau and an anisotropy.
+			 * circuit currents, an inverse solve, the bordered midplane gauge
+			 * and an anisotropy.
 			 */
 			void linearise( mfem::Vector const &state );
 
@@ -3720,6 +3762,37 @@ namespace meq
 			 * @param keep how many of the worst elements to name.
 			 */
 			ElementFold elementFold( int keep = 3 ) const;
+
+			/// One face point of followingTauReading(): one side of a face.
+			struct FaceReading
+			{
+				int element = -1;
+				/// The point in the side's element's reference coordinates,
+				/// and in ( R, z ).
+				double x = 0.0, y = 0.0, radius = 0.0, z = 0.0;
+				/// The side's psi_h there, and the total the face term reads c
+				/// at: psi_h + I_r psi_c where the cut rule applies, psi_h +
+				/// psi_c otherwise.
+				double psi = 0.0, total = 0.0;
+				/// c = ( 1/R ) dF/dpsi as the face term reads it.
+				double reaction = 0.0;
+				/// Whether c is read at the point at all: the cut rule's
+				/// classification where it applies
+				/// (SourceIntegrator::cutAdmits()), c != 0 otherwise.
+				bool admitted = false;
+				/// Whether tau is on its following branch there, not the floor.
+				bool following = false;
+			};
+
+			/**
+			 * setTauFollowsReaction()'s FACE TERM AS IT READS @a state, at
+			 * every point of every face the face integrators visit, each side
+			 * of an interior face by its own element. An instrument: what a
+			 * test checks the reading's classification against, and the
+			 * branch each point is on, whose switching within a difference's
+			 * step is a kink. Empty without a following tau. After prepare().
+			 */
+			std::vector<FaceReading> followingTauReading( mfem::Vector const &state ) const;
 
 			/// One element's local HDG block at the state: elementLocalSpectra().
 			struct LocalSpectrum
@@ -9301,8 +9374,10 @@ namespace meq
 			                          mfem::Vector &dx, std::vector<double> &ds ) const;
 
 			/// J @a t at the held state, APPLIED -- the residual's affine part
-			/// differenced and the source's dF/dpsi along @a t -- and not
-			/// through the factors: what refinement corrects against.
+			/// differenced and the source's dF/dpsi along @a t, and beside a
+			/// reaction-following tau its face term's derivative
+			/// (addReactionFaceExcess()) -- and not through the factors: what
+			/// refinement corrects against.
 			void applyRetainedJacobian( mfem::Vector const &t, mfem::Vector &out ) const;
 
 			/// Newton's operator as a step builds it: the device integrand's
@@ -9342,6 +9417,19 @@ namespace meq
 			bool addReactionFaceColumns( mfem::Vector const &state, std::size_t count,
 			                             std::function<bool( double, double, double, double * )> const &derivative,
 			                             std::vector<mfem::Vector *> const &out ) const;
+
+			/**
+			 * UNDER setTauFollowsReaction(), THE FACE TERM LESS ITS FLOOR,
+			 * N( x ) = sum |J_f| w ( tau - tau_b )( u - uhat ) against the
+			 * side's phi_i and the face's mu_i, added to @a out -- or, with
+			 * @a along = t, N'( x ) t, d tau/d psi from EvalGrad(). tau_b is
+			 * state independent, so the residual less the source and N is
+			 * affine: applyRetainedJacobian()'s premise. HDGDiffusionIntegrator::
+			 * AssembleHDGFaceVector()'s rule and weight; essential rows are
+			 * the caller's.
+			 */
+			void addReactionFaceExcess( mfem::Vector const &state, mfem::Vector const *along,
+			                            mfem::Vector &out ) const;
 
 			/// addReactionFaceColumns() for the gauge's knots.
 			bool addReactionFaceGaugeColumns( mfem::Vector const &state,

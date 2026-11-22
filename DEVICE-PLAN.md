@@ -721,14 +721,24 @@ and `ψ_c` at the seam's face points in `DeviceConstants`
 (`meq::DeviceFaceTauInputs`). `FollowingTauSeam` asserts the batched residual
 and gradient taken with the live face constraint admitted, and the answer and
 the Newton count of MFEM's element loop (`setFaceTauSeam( false )`), under
-`debug` and `cuda` → [M-540](MEASUREMENTS.md#m-540). **What still runs on one
+`debug` and `cuda` → [M-540](MEASUREMENTS.md#m-540). **Beside the exact cut
+rule** the face term reads `c` as the rule classifies each face point, on
+`ψ_p,h + I_r ψ_c` with the certificate's tests and the throat by membership
+(`ReactionFollowingStabilization::cutReading()`), which `FaceTau` does not
+carry: `EvaluatedByCaller()` declines there, and `setCutPlasmaEdge()` refuses
+the pair under a Device. Its device route is `FaceTau` given that total and
+those tests at the seam's points. **What still runs on one
 host core under a Device, and is why the refusal stands:** the border columns'
-face term (`addReactionFaceColumns()`), the frozen `τ` the reconstruction
+face term (`addReactionFaceColumns()`), the retained linearisation's applied
+`J`, which subtracts the face term's non-affine part
+(`addReactionFaceExcess()`), the frozen `τ` the reconstruction
 reads (`freeze()`, through the per-element route), and the whole residual for
 `RotatingSource`, which has no device integrand with or without `τ` and is
 every case the following `τ` was made for (GF1, the three-species mirror).
-**Until those land the following `τ` cannot be the box default**: a default
-that takes the device solve to one host core breaks this file's acceptance.
+**Until those land the following `τ` is the host's default only**: with no
+`Tau` key a host run takes `θ = 10` and a run under `--device` the fixed `τ`,
+since a default that took the device solve to one host core would break this
+file's acceptance.
 
 **Upstream's half is installed** (both installs; `CLAUDE_MFEM.md`):
 `HDGNLGradKindOf()` admits a state-dependent stabilisation; the seam is

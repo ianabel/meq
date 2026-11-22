@@ -2196,6 +2196,8 @@ namespace meq
 			Table discretisation( document, "discretisation", sourceName, true );
 			bool const box = sourceOptions.supportIsBox();
 			bool const scalingGiven = discretisation.has( "TauScaling" );
+			discretisationOptions.tauGiven = scalingGiven || discretisation.has( "Tau" )
+			                                 || discretisation.has( "TauFloorRadius" );
 			std::string const scaling = discretisation.getStringOr( "TauScaling",
 				box ? "diffusion" : "constant" );
 			if ( scaling == "constant" )
@@ -2247,6 +2249,12 @@ namespace meq
 				if ( sourceOptions.type == SourceType::Soloviev )
 					discretisation.fail( "TauFollowsReaction", "means nothing beside a Solov'ev source, "
 					                     "whose F does not depend on psi: there is no reaction to follow" );
+				if ( sourceOptions.type == SourceType::MHD && !sourceOptions.getMHD().safetyFactorFile.empty() )
+					discretisation.fail( "TauFollowsReaction", "is refused beside a target q ([source] "
+					                     "SafetyFactorFile): the q-driven loop differentiates q along a "
+					                     "tangent's psi* (GradShafranovSolver::reconstructFields()), and the "
+					                     "reconstruction holds tau at the solved psi_h, so a tangent's psi* "
+					                     "would miss tau's own derivative" );
 			}
 
 			/*
@@ -2264,13 +2272,6 @@ namespace meq
 				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
 				                     "one-sided one: that is EDGE-NEWTON-PLAN.md CE-5, the driver with no sweeps. "
 				                     "Remove the key" );
-			// The solver refuses the pair (setCutPlasmaEdge()); refused here,
-			// by key, so that a box's DEFAULT is named as what the key meets.
-			if ( discretisationOptions.cutRule && discretisationOptions.tauFollowsReaction > 0.0 )
-				discretisation.fail( "TauFollowsReaction", "is refused beside the exact cut rule, CutRule = true, "
-				                     "which is the default beside a box support: its face term reads dF/dpsi at "
-				                     "face points with no reading of a cut element. Set CutRule = false to run it" );
-
 			// [discretisation.cut]: the exact cut rule's orders, depth and
 			// tolerance, each absent for derived (meq::CutPlasmaEdge). Ranges
 			// that are the rule's own -- m above 16, a Gauss count it cannot
