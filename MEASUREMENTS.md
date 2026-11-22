@@ -16610,6 +16610,54 @@ against 2.3e-4, the departure `B_j`'s at that noise.
 --run_test=<case>`: `theMirrorIsSmoothInItsTables`, `theTracedLinesDepartFromSmooth`,
 `theLinesOnTheContinuousFluxAreSmooth` (about 45 minutes each at load ~10).
 
+### M-SESSION-9
+
+**B on GF1's lines and midplane against refinement: what M-570's 1e-3 between
+two families is.** `BandEdgeSweep`'s instruments, run by name, GF1
+(`tools/geq-benchmark/cases/gf1`, k as given, its mesh uniformly refined),
+double, `manta/session` at `711f9a1`. **Two families of 65 lines** over
+`[ 0.05, 0.95 ]` and `[ 0.120, 0.880 ]` on one state, read at 12 Gauss labels
+on `[ 0.15, 0.85 ]` by the family's monotone cubic, their largest difference
+against the quantity's largest value (`theFamiliesDisagreeByTheFieldsFaceJumps`);
+**the midplane**: `B_Z` on `z = ±1e-9` at 100001 radii across the interior
+band's crossing -- the two sides' difference (a face along `z = 0`) and the
+largest second difference along each side (a face crossing the midplane between
+two samples), against max `|B_Z|` -- and `B_Z` at 41 fixed radii and the two
+labels against the finest run (`theMidplaneFieldAgainstRefinement`):
+
+| `k`, level (elements) | families: `B_mid` | `B( ψ, s )` | `V′` | `R_mid` | `q_h` across `z = 0` | `q_h`'s face jump along `z = 0` | `B_Z` at fixed radii vs `k = 3`, level 1 | `ψ_inner`, `ψ_bnd` vs the same |
+|---|---|---|---|---|---|---|---|---|
+| 2, 0 (1163) | 1.3e-3 | 6.6e-4 | 2.7e-5 | 8.6e-6 | 1.1e-9 | 7.9e-3 | 3.9e-2 | 5.7e-4, 6.1e-4 |
+| 2, 1 (4760) | 1.5e-4 | 2.4e-4 | 1.7e-5 | 1.1e-6 | 3.8e-10 | 2.1e-2 | 2.3e-2 | 7.3e-4, 6.7e-4 |
+| 2, 2 (19161) | 1.0e-4 | 1.5e-4 | 1.8e-5 | 9.3e-7 | 2.1e-10 | 1.1e-3 | 4.4e-3 | 8.0e-5, 9.1e-5 |
+| 3, 0 (1163) | 2.0e-4 | 2.0e-4 | 2.0e-5 | 4.2e-6 | 3.4e-10 | 1.1e-2 | 1.5e-2 | 9.1e-4, 9.4e-4 |
+| 3, 1 (4760) | 3.2e-5 | 2.8e-5 | 1.9e-5 | 7.3e-7 | 3.1e-10 | 4.9e-3 | -- | -- |
+
+**What the 1e-3 is.** No face lies along the midplane (the two sides agree to
+the offset's 1e-9), so the spikes along it are faces crossing it, and `q_h`
+jumps there by 1e-3 to 2e-2 of max `|B_Z|`. `B_mid` per line is `q_h` read at
+the line's crossing, a function of `ψ_N` with those jumps in it; two families'
+lines sit at different `ψ_N`, and the cubic across them interpolates the jumps
+differently -- 1.3e-3 apart at the shipped resolution. `V′`, an integral along
+the line, and `R_mid`, a root of the continuous `ψ̃`, show the interpolation
+alone: `V′` 2e-5 at every level (65 lines, the cubic's own error), `R_mid`
+falling to 7e-7. So the families' difference in `B` is `q_h`'s face jumps,
+through the extraction's reading of `B` at a point and the cubic across lines.
+
+**And `B` is no better than that, on GF1 at the shipped resolution.** The
+face jumps are `q_h`'s own error made visible: `B_Z` at fixed midplane radii
+moves 3.9e-2 between the shipped mesh at `k = 2` and `k = 3` on one
+refinement, and the labels 6e-4. Neither the jumps nor the labels fall at a
+rate over these levels -- the labels move 5.7e-4, 7.3e-4, 8.0e-5 at `k = 2`,
+levels 0 to 2 -- so GF1 is not in the asymptotic range here, and 5e-7 in its
+final quantities is several refinements away; the shipped mirror reaches it at
+`PlasmaSize` 0.02 (M-494, M-498). D9's continuous `B` would remove the jumps
+from the lines' reading, not the error they measure.
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./BandEdgeSweep
+--run_test=theFamiliesDisagreeByTheFieldsFaceJumps` (8.8 h at load ~15) and
+`--run_test=theMidplaneFieldAgainstRefinement` (about 1 h).
+
 ### M-354
 
 Two measurements made when the suite was cut to the rungs that carry its
