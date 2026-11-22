@@ -1078,12 +1078,16 @@ built once per space (`SourceIntegrator::buildCutTables()`). The fill of
 §2.1 reads the same certificate from the same state at CE-5.
 
 **The switch is `GradShafranovSolver::setCutPlasmaEdge( enabled, θ_Γ )`**,
-off by default and reached by nothing in the driver. It is refused beside
-`setTauFollowsReaction()`, whose face term reads `∂F/∂ψ` with no reading of a
-cut element, and for a source that does not admit it; under a Device it is
+off by default; the driver switches it on beside a box support
+(`[discretisation] CutRule`, CE-8). Beside
+`setTauFollowsReaction()` the face term reads `∂F/∂ψ` at each face point as
+the certificate classifies it (`SourceIntegrator::cutAdmits()`, M-563), and
+the pair is refused beside the X-point border, whose patch that reading does
+not split. It is refused for a source that does not admit it; under a Device it is
 refused where §5.3's route cannot take it: a build without device kernels, a
 source with no POD form, a degree above `meq::DeviceTriangleBasis`'s 4, a
-depth cap above the device's stack. Beside a normalisation border it runs
+depth cap above the device's stack, and beside the following tau, whose face
+reading is a host loop. Beside a normalisation border it runs
 with every border's edge part (§1.5), beside the conductor split on
 `ψ_p,h + I_r ψ_c` (§1.2), and beside a box support on both labels, the
 throat read by membership (§1.9).

@@ -424,8 +424,32 @@ namespace meq
 		double tauFloorRadius = MirrorStabilisation::floorRadius;
 
 		// TauFollowsReaction: theta in GradShafranovSolver::
-		// setTauFollowsReaction(), > 0, or absent for off. PROTOTYPE.
+		// setTauFollowsReaction(), > 0, as the file gives it, or 0 where the
+		// key is absent. What a run takes is the driver's to resolve
+		// (meq::Run): absent, the host's default is the following tau at
+		// defaultTauFollowsReaction unless the file fixes tau (tauGiven), the
+		// run is under --device, the source is Solov'ev or the run is
+		// q-driven.
 		double tauFollowsReaction = 0.0;
+
+		// Whether the file fixes tau: Tau, TauScaling or TauFloorRadius
+		// given. A fixed tau is the user's, and the host's following-tau
+		// default does not override it.
+		bool tauGiven = false;
+
+		/*
+		 * THE HOST'S DEFAULT MARGIN, theta = 10: AN EMPIRICAL MARGIN, THE
+		 * USER'S DOCUMENTED EXCEPTION TO DERIVED DEFAULTS. The following tau
+		 * gives lambda_K = ( k + 1 ) int_dK tau ds/|K| >= theta cbar_dK, cbar_dK
+		 * the mean reaction over the element's faces, so c_K/lambda_K <=
+		 * ( c_K/cbar_dK )/theta: below the fold by construction wherever theta
+		 * exceeds how far c peaks inside an element above its faces, which no
+		 * constant bounds. What solves is set by the fold instead: GF1's L0
+		 * k = 2 needs 6 < theta <= 8, the three-species mirror theta > 2, and
+		 * theta = 10 solves all eleven GF1 rungs from the vacuum
+		 * (MEASUREMENTS.md M-348, M-349).
+		 */
+		static constexpr double defaultTauFollowsReaction = 10.0;
 
 		// CutRule: the exact cut rule at the plasma edge (meq::CutPlasmaEdge),
 		// or the fixed rule with the pointwise gate. Resolved at parse: true
