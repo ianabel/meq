@@ -2153,6 +2153,8 @@ namespace meq
 			Table discretisation( document, "discretisation", sourceName, true );
 			bool const box = sourceOptions.supportIsBox();
 			bool const scalingGiven = discretisation.has( "TauScaling" );
+			discretisationOptions.tauGiven = scalingGiven || discretisation.has( "Tau" )
+			                                 || discretisation.has( "TauFloorRadius" );
 			std::string const scaling = discretisation.getStringOr( "TauScaling",
 				box ? "diffusion" : "constant" );
 			if ( scaling == "constant" )
@@ -2204,6 +2206,11 @@ namespace meq
 				if ( sourceOptions.type == SourceType::Soloviev )
 					discretisation.fail( "TauFollowsReaction", "means nothing beside a Solov'ev source, "
 					                     "whose F does not depend on psi: there is no reaction to follow" );
+				if ( sourceOptions.type == SourceType::MHD && !sourceOptions.getMHD().safetyFactorFile.empty() )
+					discretisation.fail( "TauFollowsReaction", "is refused beside a target q ([source] "
+					                     "SafetyFactorFile): the q-driven loop's Jacobian is the retained "
+					                     "linearisation with its borders, which does not carry the following "
+					                     "tau's face term (GradShafranovSolver::linearise())" );
 			}
 
 			/*

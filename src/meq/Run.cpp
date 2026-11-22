@@ -918,6 +918,21 @@ struct meq::Run::Impl
 	int configure();
 	int setUp();
 	int solve();
+
+	/*
+	 * THE MARGIN THIS RUN'S TAU FOLLOWS THE REACTION BY, or 0 for a fixed tau.
+	 * The file's TauFollowsReaction where it gives one. Absent, the HOST'S
+	 * DEFAULT is the following tau at DiscretisationConfig::
+	 * defaultTauFollowsReaction, and a fixed tau wherever the file fixes tau
+	 * (Tau, TauScaling or TauFloorRadius), under --device (any, cpu included,
+	 * so a parity run compares one discretisation: the following tau's
+	 * border columns, frozen reconstruction tau and a rotating source's
+	 * residual are host loops, DEVICE-PLAN.md section 8), beside a Solov'ev
+	 * source (no reaction) and in a q-driven run (its retained linearisation
+	 * does not carry the face term). A fixed tau's answer is checked against
+	 * the element fold criterion and refused past it (MEASUREMENTS.md M-560).
+	 */
+	double followingTheta() const;
 	int write();
 
 	// The process's choices, RunOptions'.
@@ -2754,6 +2769,18 @@ int meq::Run::Impl::configure()
 	return nextPhase;
 }
 
+double meq::Run::Impl::followingTheta() const
+{
+	meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
+	if ( discretisation.tauFollowsReaction > 0.0 )
+		return discretisation.tauFollowsReaction;
+	meq::SourceConfig const &source = config->getSource();
+	if ( discretisation.tauGiven || deviceGiven || source.type == meq::SourceType::Soloviev
+	     || ( source.type == meq::SourceType::MHD && !source.getMHD().safetyFactorFile.empty() ) )
+		return 0.0;
+	return meq::DiscretisationConfig::defaultTauFollowsReaction;
+}
+
 int meq::Run::Impl::setUp()
 {
 	// ---- set the run up ------------------------------------------------
@@ -3563,8 +3590,8 @@ int meq::Run::Impl::setUp()
 		if ( config->getDiscretisation().tauScaling == meq::TauScalingType::Diffusion )
 			fresh->setTauScaling( meq::GradShafranovSolver::TauScaling::Diffusion,
 			                      config->getDiscretisation().tauFloorRadius );
-		if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
-			fresh->setTauFollowsReaction( config->getDiscretisation().tauFollowsReaction );
+		if ( followingTheta() > 0.0 )
+			fresh->setTauFollowsReaction( followingTheta() );
 		// [discretisation] CutRule and [discretisation.cut]: the exact cut
 		// rule at the plasma edge, true by default beside a box support
 		// (EDGE-NEWTON-PLAN.md CE-8) and refused elsewhere until CE-5, and
@@ -6167,9 +6194,10 @@ int meq::Run::Impl::solve()
 			std::printf( "MEQ: the HDG stabilisation is tau = %g/max( R, %g m )\n",
 			             config->getDiscretisation().tau,
 			             config->getDiscretisation().tauFloorRadius );
-		if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
-			std::printf( "MEQ: tau follows the reaction, max( tau_b, %g |K|/( ( k + 1 )|dK| ) (1/R) dF/dpsi )\n",
-			             config->getDiscretisation().tauFollowsReaction );
+		if ( followingTheta() > 0.0 )
+			std::printf( "MEQ: tau follows the reaction, max( tau_b, %g |K|/( ( k + 1 )|dK| ) (1/R) dF/dpsi )%s\n",
+			             followingTheta(),
+			             config->getDiscretisation().tauFollowsReaction > 0.0 ? "" : ", the host's default" );
 
 		if ( config->getSource().supportIsBox() )
 			std::printf( "MEQ: the plasma support is the BOX 0 < Psi <= 1, "
@@ -7131,7 +7159,7 @@ int meq::Run::Impl::solve()
 		 */
 		char const *const spectraWanted = std::getenv( "MEQ_ELEMENT_SPECTRA" );
 		bool const spectra = spectraWanted != nullptr && *spectraWanted != '\0';
-		bool const followingTau = config->getDiscretisation().tauFollowsReaction > 0.0;
+		bool const followingTau = followingTheta() > 0.0;
 		// A DIAGNOSTIC on a following run: the criterion's worst element,
 		// which the following tau is meant to keep below one.
 		if ( solver->isNonlinear() && followingTau && spectra )
@@ -7197,12 +7225,18 @@ int meq::Run::Impl::solve()
 						              e.radius, e.z, e.ratio );
 				std::fprintf( stderr,
 					"     Such an element's local problem is singular, and the equilibrium\n"
-					"     converged to may be a SPURIOUS one: on GF1 the box default lands\n"
+					"     converged to may be a SPURIOUS one: GF1 at a fixed tau0 = 3 lands\n"
 					"     6.1e-4 from the resolved answer this way (MEASUREMENTS.md M-560).\n"
-					"     [discretisation] TauFollowsReaction = theta, with theta above about 8\n"
-					"     (M-348, M-349), raises tau where the reaction needs it and solves\n"
-					"     it. A finer mesh or a larger Tau also lowers the ratio. Nothing has\n"
-					"     been written.\n" );
+					"     This run's tau is fixed%s. [discretisation]\n"
+					"     TauFollowsReaction = theta raises tau where the reaction needs it\n"
+					"     and keeps every element below the criterion: the host's default,\n"
+					"     theta = %g, with no Tau key in the file (M-348, M-349). A finer\n"
+					"     mesh or a larger Tau also lowers the ratio. Nothing has been\n"
+					"     written.\n",
+					config->getDiscretisation().tauGiven ? " (the file sets Tau)"
+					: deviceGiven ? " (under --device the following tau is not solved)"
+					: " (a q-driven run does not take the following tau)",
+					meq::DiscretisationConfig::defaultTauFollowsReaction );
 				return SolveFailed;
 			}
 		}

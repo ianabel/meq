@@ -251,7 +251,11 @@ exceeds how far :math:`c` peaks inside the element above its faces. The margin
 that solves is set by the fold instead: on the GF1 benchmark it is above 6.
 **Under a fixed** :math:`\tau` **a converged answer with an element past the
 criterion is refused** (:doc:`running`); the following :math:`\tau` is not
-checked. It is off by default and host only. Beside the exact cut rule
+checked. **It is the host's default**, at :math:`\theta = 10`, wherever the
+file sets no ``Tau`` key: an empirical margin, above the fold on every case
+measured, and not one the bound above derives, since nothing bounds how far
+:math:`c` peaks inside an element. Under ``--device`` the default is the fixed
+:math:`\tau`, because parts of its solve are still host loops there. Beside the exact cut rule
 :math:`c` at a face point is read as the rule classifies that point: on the
 level set the rule cuts — :math:`\psi_h`, plus the conductor flux's
 interpolant under the conductor split — by the element on that side of the

@@ -6158,6 +6158,64 @@ BOOST_AUTO_TEST_CASE( everyAdaptiveFrameSaysWhatEachElementIsMadeOf )
 }
 
 /*
+ * THE HOST'S DEFAULT TAU FOLLOWS THE REACTION, AT theta = 10, AND THE FILE
+ * OVERRIDES IT. limited-tokamak, whose answer the following tau moves (it
+ * binds there, M-564): with no Tau key the run takes theta = 10 and says so,
+ * to the same digits as the key at 10; the key at 8, off the default, is
+ * read and moves the answer; a fixed Tau and --device each give the fixed tau
+ * and print no following tau. DiscretisationConfig::defaultTauFollowsReaction
+ * is the number, an empirical margin (M-348, M-349).
+ */
+BOOST_AUTO_TEST_CASE( theHostsDefaultTauFollowsTheReaction )
+{
+	std::string const shipped = shippedConfig( "examples/limited-tokamak.toml" );
+	BOOST_TEST_REQUIRE( shipped.find( "[discretisation]\nPolynomialDegree = 3\n" ) != std::string::npos );
+	BOOST_TEST_REQUIRE( shipped.find( "\nTau" ) == std::string::npos, "the example sets tau itself" );
+	struct Outcome
+	{
+		int status = -1;
+		std::string psiAxis;
+		bool following = false, saidDefault = false;
+		std::string text;
+	};
+	auto solve = [ & ]( std::string const &name, std::string const &key, std::string const &extra )
+	{
+		std::string text = replaceAll( shipped, "[discretisation]\nPolynomialDegree = 3\n",
+		                               "[discretisation]\nPolynomialDegree = 3\n" + key );
+		text = replaceAll( text, "Prefix = \"limited-tokamak\"", "Prefix = \"" + name + "\"" );
+		std::ofstream( name + ".toml" ) << text;
+		Outcome out;
+		out.text = driverLog( std::string( driver() ) + " " + name + ".toml " + extra, out.status );
+		out.psiAxis = summaryPsiAxis( out.text );
+		out.following = out.text.find( "MEQ: tau follows the reaction" ) != std::string::npos;
+		out.saidDefault = out.text.find( "the host's default" ) != std::string::npos;
+		std::remove( ( name + ".toml" ).c_str() );
+		std::remove( ( name + ".nc" ).c_str() );
+		return out;
+	};
+	Outcome const byDefault = solve( "driver-acceptance-tau-default", "", "" );
+	Outcome const atTen = solve( "driver-acceptance-tau-ten", "TauFollowsReaction = 10.0\n", "" );
+	Outcome const atEight = solve( "driver-acceptance-tau-eight", "TauFollowsReaction = 8.0\n", "" );
+	Outcome const fixed = solve( "driver-acceptance-tau-fixed", "Tau = 1.0\n", "" );
+	Outcome const device = solve( "driver-acceptance-tau-device", "", "--device debug" );
+	std::printf( "\n  THE HOST'S DEFAULT TAU: psi_ax default %s, theta = 10 %s, theta = 8 %s, fixed tau = 1 %s, "
+	             "--device debug %s\n", byDefault.psiAxis.c_str(), atTen.psiAxis.c_str(), atEight.psiAxis.c_str(),
+	             fixed.psiAxis.c_str(), device.psiAxis.c_str() );
+	for ( Outcome const *o : { &byDefault, &atTen, &atEight, &fixed, &device } )
+		BOOST_TEST_REQUIRE( ( o->status == 0 && !o->psiAxis.empty() ), "a run exited " << o->status << ":\n" << o->text );
+	BOOST_TEST( byDefault.following, "with no Tau key the host run did not take the following tau" );
+	BOOST_TEST( byDefault.saidDefault, "the run did not say the following tau was the host's default" );
+	BOOST_TEST( atTen.following );
+	BOOST_TEST( !atTen.saidDefault, "the key at 10 was reported as the default" );
+	BOOST_TEST( byDefault.psiAxis == atTen.psiAxis, "the default is not theta = 10" );
+	BOOST_TEST( atEight.text.find( "max( tau_b, 8 " ) != std::string::npos, "the key at 8 was not read" );
+	BOOST_TEST( atEight.psiAxis != atTen.psiAxis, "theta = 8 and 10 give one answer, so the case cannot see the margin" );
+	BOOST_TEST( !fixed.following, "a fixed Tau in the file took the following tau" );
+	BOOST_TEST( fixed.psiAxis != byDefault.psiAxis, "the following tau does not bind on this case" );
+	BOOST_TEST( !device.following, "under --device the run took the following tau" );
+}
+
+/*
  * AN ANSWER PAST THE ELEMENT FOLD IS REFUSED, AND THE SAME RUNG ON THE
  * FOLLOWING TAU IS NOT. GF1's L1 k = 3 at the box default, tau0 = 3 on the
  * exact cut rule, converges to a spurious

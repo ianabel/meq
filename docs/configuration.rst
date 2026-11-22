@@ -374,7 +374,9 @@ are read at.
        constant :math:`\tau` never reads :math:`R`. It matters only where the
        mesh comes within :math:`R_f` of the axis. See :ref:`formulation-tau`.
    * - ``TauFollowsReaction``
-     - off
+     - 10 on the host when the file sets no ``Tau``, ``TauScaling`` or
+       ``TauFloorRadius``; off under ``--device``, beside a Solov'ev
+       source and in a :math:`q`-driven run
      - A margin :math:`\theta > 0` that raises :math:`\tau` where the
        source's reaction :math:`c = (1/R)\,\partial F/\partial\psi` would
        otherwise make one element's local problem singular:
@@ -388,11 +390,18 @@ are read at.
        face point reads :math:`c` as the cut rule classifies that point, so
        :math:`c` is zero on the part of a cut element outside the plasma, at
        both of a box's labels and at its throat. Refused if not positive,
-       beside a Solov'ev source (no reaction), and under ``--device``, where
-       parts of the solve would run as host loops. Under any fixed :math:`\tau` a
-       converged answer with an element past the fold criterion is refused
-       with exit 2, and this key is the remedy; ``free-boundary-halfdisc.toml``
-       sets it at 10. See :ref:`formulation-tau`.
+       beside a Solov'ev source (no reaction), beside ``SafetyFactorFile``
+       (the :math:`q`-driven loop's Jacobian does not carry its face term),
+       and under ``--device``, where parts of the solve would run as host
+       loops. **So the host and the device defaults differ**: a run with no
+       ``Tau`` key takes :math:`\theta = 10` on the host and the fixed
+       :math:`\tau` under ``--device``, and the two answers differ wherever
+       the following :math:`\tau` binds; a comparison of host against device
+       sets ``Tau``, or runs both under ``--device`` (``--device cpu``
+       included). The 10 is an empirical margin, not a derived one: see
+       :ref:`formulation-tau`. Under any fixed :math:`\tau` a converged answer
+       with an element past the fold criterion is refused with exit 2, and
+       this key is the remedy.
    * - ``CutRule``
      - ``true`` beside a box support; ``false`` otherwise
      - Whether the plasma's edge is integrated **exactly**, on each element

@@ -2300,7 +2300,7 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     say so by name rather than stall.
 
   THE FOLLOWING TAU (M-348, M-349), [discretisation] TauFollowsReaction =
-  theta, off by default, on either rule -- beside the exact cut rule each
+  theta, the host's default at 10 with no Tau key, on either rule -- beside the exact cut rule each
   face point reads c as the rule classifies it (M-563): c at the iterate's
   own psi at each face point,
   so tau follows Newton's path, with an exact Jacobian -- EvalGrad's
@@ -2339,15 +2339,40 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     criterion at tau = 1 on every mesh (c_K and lambda_K both 1/h there).
     The criterion refuses resolved answers too (GF1 at tau0 = 3.5 and 3.3),
     and the local block's definiteness does not separate them (M-560).
-    NEXT: TauFollowsReaction = 10 the HOST default, boxes included, with --device keeping a fixed tau and the refusal until
-    DEVICE-PLAN.md section 8's stages 2-5 land. theta = 10 is an empirical
-    margin, the user's documented exception to derived defaults: the bound
-    c_K/lambda_K <= ( c_K/cbar_dK )/theta holds by construction only where
-    theta exceeds how far c peaks inside an element above its faces, and
-    what solves is set by the fold (6 < theta <= 8 on GF1 L0 k = 2, theta > 2
-    on the three-species mirror; M-348, M-349). At theta = 10 machine-c-mast,
-    machine-d-tcv-shaped and q-driven exit 2 where they pass on a fixed tau;
-    they keep an explicit Tau until that is diagnosed;
+    TauFollowsReaction = 10 IS THE HOST'S DEFAULT, boxes included, wherever
+    the file sets no Tau key (Run::Impl::followingTheta(), M-564); --device
+    keeps a fixed tau and the refusal until DEVICE-PLAN.md section 8's
+    stages 2-5 land, as do a Solov'ev source and a q-driven run, beside
+    whose target q the key is refused (the loop's retained linearisation,
+    with its borders, does not carry the face term). theta = 10 is an
+    empirical margin, the user's documented exception to derived defaults:
+    the bound c_K/lambda_K <= ( c_K/cbar_dK )/theta holds by construction
+    only where theta exceeds how far c peaks inside an element above its
+    faces, and what solves is set by the fold (6 < theta <= 8 on GF1 L0
+    k = 2, theta > 2 on the three-species mirror; M-348, M-349);
+  * WHERE THE BRANCH STANDS (device-fallback, 2026-11-21, paused):
+    step 2, the cut rule's reading for the following tau, is committed
+    (3e13923, bee3ebb; M-563), with two questions for the user open: what
+    tau reads beside a label at j = 0, and whether solveTangent()/
+    linearise() keep accepting the following tau with no border. Step 3,
+    the host default, is committed with M-564: the double tree passes
+    DriverAcceptance, DeviceParity, the Python suites, OutputConversion,
+    MachineFixedBoundary, ElementRegions, InverseSolve, MirrorGeometry and
+    the RotatingMirror driver cases; single adds only its known reds
+    (aWarmAdaptiveCycle..., theProfileScaleCrossesEachAdaptiveCycle,
+    theRetryRungClosesAStalledFirstAttempt, MirrorGeometry). Both trees,
+    builds/replies-{double,single}, are built at MFEM e7e73032d3 for meq,
+    meq-convert, _meq (double) and the targets above. NEXT: the merge gate
+    on this branch;
+  * THE FOLLOWING TAU ON THREE SHIPPED TOKAMAKS (waits under the mirror
+    focus): machine-c-mast and machine-d-tcv-shaped solve on the constant
+    tau = 1 and exit 2 at theta = 10 in double -- the bordered Newton stalls
+    and the retry rung ends on the X-point's relocation cap (0.1225 m) --
+    and machine-d-tcv, which exits 2 in double either way, solves in single
+    on the constant tau and exits 2 on the following one (Newton 154 steps,
+    then the retry rung finds no damping). All three set Tau = 1.0
+    (tools/freegs4e-benchmark/make_diverted_case.py writes it). Closes: why
+    the following tau fails them, and the key off;
   * no case checks GF1's psi_bnd column face term against its difference:
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's
@@ -2374,7 +2399,7 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     by its own level set and the cut rule reads the X-point's patch by its
     dividing line, so setXPointBoundary() and setCutPlasmaEdge() refuse the
     following tau there; the driver runs the cut rule only beside a box;
-  * THE DEVICE, which is why it cannot become the box default yet. The
+  * THE DEVICE, which is why it is the host's default only. The
     residual and gradient take upstream's seam wherever MEQ's device
     integrand does (M-540); the border columns' face term, the frozen tau of
     the reconstruction, and every RotatingSource residual -- every case the

@@ -845,11 +845,12 @@ BOOST_AUTO_TEST_CASE( tau_floor_radius_defaults_and_is_refused_beside_a_constant
 			[]( ConfigError const & e ) { return e.getKey() == "discretisation.TauFloorRadius"; } );
 }
 
-/// [discretisation] TauFollowsReaction: absent is off, so every file written
-/// before the key means what it meant; a positive margin theta is read as
-/// given; anything else is refused by name, and so is the key beside a
-/// Solov'ev source, whose F has no reaction to follow and which would
-/// otherwise accept it and do nothing.
+/// [discretisation] TauFollowsReaction: absent reads 0, and the driver
+/// resolves what the run takes (the host's default, meq::Run); a positive
+/// margin theta is read as given; anything else is refused by name, and so is
+/// the key beside a Solov'ev source, whose F has no reaction to follow and
+/// which would otherwise accept it and do nothing. Whether the file fixes tau
+/// is read too, since the default yields to it.
 BOOST_AUTO_TEST_CASE( tau_follows_reaction_is_off_unless_given_and_refused_where_it_means_nothing )
 {
 	auto withMargin = []( std::string const & line, std::string const & source )
@@ -883,6 +884,15 @@ BOOST_AUTO_TEST_CASE( tau_follows_reaction_is_off_unless_given_and_refused_where
 			[]( ConfigError const & e ) { return e.getKey() == "discretisation.TauFollowsReaction"; } );
 	BOOST_CHECK_EXCEPTION( parse( withMargin( "TauFollowsReaction = 10\n", soloviev ) ), ConfigError,
 		[]( ConfigError const & e ) { return e.getKey() == "discretisation.TauFollowsReaction"; } );
+
+	// WHETHER THE FILE FIXES TAU, which the driver's following-tau default
+	// yields to (meq::Run): any of the three tau keys, and not the margin.
+	BOOST_TEST( !parse( withMargin( "", mhd ) ).getDiscretisation().tauGiven );
+	BOOST_TEST( !parse( withMargin( "TauFollowsReaction = 10\n", mhd ) ).getDiscretisation().tauGiven );
+	for ( std::string const fixing : { "Tau = 2.0\n", "TauScaling = \"constant\"\n",
+	                                   "TauScaling = \"diffusion\"\nTauFloorRadius = 0.2\n" } )
+		BOOST_TEST( parse( withMargin( fixing, mhd ) ).getDiscretisation().tauGiven, fixing );
+	BOOST_TEST( meq::DiscretisationConfig::defaultTauFollowsReaction == 10.0 );
 }
 
 /// [discretisation.cut]: the exact cut rule's orders, depth and tolerance
@@ -2967,6 +2977,14 @@ BOOST_AUTO_TEST_CASE( the_safety_factor_target_replaces_the_toroidal_field_table
 		"ToroidalFieldGuess = 2.2\nToroidalFlux = 0.5\n";
 
 	Configuration const good = parse( mhd( driven ) );
+	// AND THE FOLLOWING TAU IS REFUSED BESIDE IT: the loop's Jacobian, the
+	// retained linearisation with its borders, does not carry its face term.
+	{
+		std::string text = mhd( driven );
+		std::string const degree = "PolynomialDegree = 2\n";
+		text.insert( text.find( degree ) + degree.size(), "TauFollowsReaction = 10\n" );
+		refuses( text, "discretisation.TauFollowsReaction" );
+	}
 	BOOST_TEST( good.getSource().getMHD().safetyFactorFile
 	            == exampleData( "q-driven-q.dat" ) );
 	BOOST_TEST( good.getSource().getMHD().toroidalFieldGuess == 2.2 );

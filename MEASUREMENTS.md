@@ -24364,3 +24364,51 @@ there. Single's last steps sit at its floor (4e-8 of the first merit).
 `runs/fallback/cutfollow/`: `t3f`, `t3`, `t30f`, `t30`, `gf1-th{0,10}`,
 `mirror-*-th{0,10}` and the `-s` single twins; `MirrorBoxCutRule` and
 `RotatingMirror` by case name.
+
+### M-564
+
+**THE HOST'S DEFAULT TAU FOLLOWS THE REACTION AT theta = 10, AND WHERE IT
+MOVES A SHIPPED ANSWER IT MOVES IT BY LESS THAN ONE REFINEMENT DOES, AND NOT
+AT ALL ONE REFINEMENT UP.** `Run::Impl::followingTheta()`: with no `Tau`,
+`TauScaling` or `TauFloorRadius` key a host run takes
+`TauFollowsReaction = 10`; a fixed `tau` under `--device` (any, `cpu`
+included), beside a Solov'ev source and in a q-driven run.
+
+| example | `psi_ax`, fixed `tau = 1` | following, `theta = 10` | shift | one refinement up, fixed against following |
+|---|---|---|---|---|
+| `limited-tokamak` | 9.484404e-02 | 9.483209e-02 | 1.3e-04 | 9.482652e-02, 9.482644e-02 |
+| `fixed-h-circular` | 6.353706e-02 | 6.354024e-02 | 5.0e-05 | 6.354579e-02, the same |
+| `machine-e-diamagnetic` | 8.368934e-02 | 8.369145e-02 | 2.5e-05 | 8.374156e-02, the same |
+| `machine-a-testtokamak` | 8.068135e-02 | 8.068041e-02 | 1.2e-05 | 8.057786e-02, the same |
+| `limited-tokamak-filament-curve` | 9.273893e-02 | 9.273847e-02 | 5.0e-06 | |
+| `free-boundary-halfdisc` | 1.014901e-01 | 1.014904e-01 | 3.0e-06 | (M-560) |
+| `limited-tokamak-filament` | 9.309079e-02 | 9.309100e-02 | 2.3e-06 | |
+| `diverted-tokamak` (all three), `machine-g-mastu` | | | 1.2e-07 to 2.3e-07 | |
+| the `fixed-*` rest, `machine-f-diiid` (all four), `mastu-nke`, `limiter-halfdisc`, both mirrors | | | 0 to the printed digit | |
+
+One refinement is `[mesh] RefinementLevels = 1`. Each shift is smaller than
+what one refinement moves the fixed-`tau` answer (limited-tokamak 1.75e-05
+absolute against 1.2e-05; fixed-h-circular 8.7e-06 against 3.2e-06;
+machine-e 5.2e-05 against 2.1e-06; machine-a 1.0e-04 against 9.4e-07), and
+one level up it is 8e-08 on the limited tokamak and nothing on the other
+three: the following branch stops binding once the mesh carries the
+reaction. So the shift is the coarse mesh's discretisation error, not a
+change of answer.
+
+**Exit codes against main, both builds** (`runs/fallback/examples-s3-{double,single}`):
+every shipped example exits as on main but `free-boundary-halfdisc`, now 0.
+Three examples exit 2 on the following tau where they solve on the fixed
+one -- `machine-c-mast` and `machine-d-tcv-shaped` in double, `machine-d-tcv`
+in single -- and set `Tau = 1.0` (`TODO`); `q-driven` sets `Tau` already and
+a target `q` refuses the key. `DeviceParity` passes, every arm under
+`--device`.
+
+**Setup.** Branch `device-fallback` at `bee3ebb` plus this change, MFEM
+`meq-integration` `e7e73032d3`, 4 threads, double. **Reproduce.**
+`runs/fallback/refine-double/` (`refine.py`: each example at levels 0 and 1,
+`Tau = 1.0` added or not); `DriverAcceptance`'s
+`theHostsDefaultTauFollowsTheReaction`, which reads the limited tokamak at
+9.483209e-02 by default and at `theta = 10`, 9.483254e-02 at `theta = 8`,
+9.484404e-02 at a fixed `tau` and under `--device debug`; with the default
+mutated away (`followingTheta()` returning 0 for an absent key) it fails
+four of its assertions.

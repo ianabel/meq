@@ -733,8 +733,10 @@ face term (`addReactionFaceColumns()`), the frozen `τ` the reconstruction
 reads (`freeze()`, through the per-element route), and the whole residual for
 `RotatingSource`, which has no device integrand with or without `τ` and is
 every case the following `τ` was made for (GF1, the three-species mirror).
-**Until those land the following `τ` cannot be the box default**: a default
-that takes the device solve to one host core breaks this file's acceptance.
+**Until those land the following `τ` is the host's default only**: with no
+`Tau` key a host run takes `θ = 10` and a run under `--device` the fixed `τ`,
+since a default that took the device solve to one host core would break this
+file's acceptance.
 
 **Upstream's half is installed** (both installs; `CLAUDE_MFEM.md`):
 `HDGNLGradKindOf()` admits a state-dependent stabilisation; the seam is
