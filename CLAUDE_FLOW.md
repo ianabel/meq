@@ -72,6 +72,12 @@ species need no root find at all** — (97) is linear in `φ₀` after logs, giv
 with the electron mass kept. **Three or more species are handled by the root
 find**, `Closure::Automatic` picks between the two, and the ceiling is
 `meq::maxSpecies = 8`, enforced at parse rather than at construction.
+**Where every density vanishes at once** — a label where the profiles vanish
+together, the box's precondition and `meq::BandEdgeExtension`'s densities,
+which the cut rule reads exactly on the label — (97) is `0 = 0` and the root
+find would be `0/0`; it runs instead on the leading Taylor coefficients,
+`n_s/t^q`, whose root is the limit (`theClosureTakesItsLimitWhereEveryDensityVanishes`).
+The closed form reads no density and has no such point.
 
 **A ROTATING SOURCE NEEDS `meq::Profile`'S THIRD DERIVATIVE LEVEL.**
 `MHDSource` stores the *products* `p′` and `g g′`, so `F` is one evaluation and

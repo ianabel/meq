@@ -173,44 +173,62 @@ what makes $\partial(\int u)/\partial u_j = w_j$ exactly, which is what
 
 ### The distribution function MEQ receives, for an anisotropic mirror
 
-*This subsection is MEQ's request, not MaNTA's description.*
+*This subsection is MEQ's request, not MaNTA's description; the content is
+the user's decision of 2026-11-21.*
 
 For an anisotropic mirror, MaNTA evolves each species' $n_s$ and
-$U_s = \int \mathrm{d}^3v \, (m_s v^2/2) f_s$. On each flux surface it calls a
-Fokker–Planck solver whose solution carries both, and **it passes MEQ that
-distribution function, in its invariants**: $f_s(\psi, E, \mu)$, or
-$f_s(P_\phi, E, \mu)$ with $P_\phi$ the canonical toroidal angular momentum,
-proportional to $\psi$ when $\rho/a$ is small. MEQ does not take moment
-tables along the line. It maps $f_s$ along each field line by conservation of
-$E$ and $\mu$, and takes its moments at its own iterate's $|B|$ and $\phi$
-(`ANISOTROPY-PLAN.md`, AN-7).
+$U_s = \int \mathrm{d}^3v \, (m_s v^2/2) f_s$. **What MEQ accepts per
+species is a numerical $f_s$ plus a sum of analytic Maxwellians**, each given
+by its density, temperature and, where it applies, rotation drift; an
+isotropic case passes $f_s = 0$. MaNTA's Fokker–Planck solver supplies $f_s$
+in its invariants, $f_s(\psi, E, \mu)$, or $f_s(P_\phi, E, \mu)$ with
+$P_\phi$ the canonical toroidal angular momentum, proportional to $\psi$ when
+$\rho/a$ is small. MEQ does not take moment tables along the line. It maps
+$f_s$ along each field line by conservation of $E$ and $\mu$, and takes its
+moments at its own iterate's $|B|$ and at the potential MaNTA hands over
+(`ANISOTROPY-PLAN.md`, AN-7). **MaNTA hands MEQ $\phi(l)$ along each field
+line**, so MEQ does no line solve in the tight coupling.
 
-What MEQ needs with it:
+What MEQ needs with $f_s$:
 
 * **$\partial f_s/\partial\psi$ at fixed $(E, \mu)$**, or enough surfaces to
   differentiate across. The equilibrium's source cannot be formed without it.
 * **The $(E, \mu)$ grid and its quadrature weights**, by the rule above: MEQ
   integrates on MaNTA's weights and not on a rule of its own.
 * **Which species are kinetic** and which stay Boltzmann.
-* **The accessible region's bound**: each surface's throat $B_\max$ and the
-  potential the solve assumed there.
+* **The accessible region's bound**: each surface's throat $B_\max$.
 
 ### The mirror's domain: $[\alpha, 1 - \alpha]$
 
-*MEQ's request, and the user's decision of 2026-11-13.*
+*MEQ's request, and the user's decisions of 2026-11-13 (the band) and
+2026-11-21 (what crosses it).*
 
-A mirror case in MaNTA solves on $\psi_N \in [\alpha, 1 - \alpha]$, with
-$\alpha$ small and configurable (default 0.05). Its boundary conditions are
-chosen so that $n_s(\alpha)/n_{s,\mathrm{peak}}$ and $F(\alpha)/F_\mathrm{peak}$
-are small at both ends. MEQ extends each profile from the band's edges to the
-labels, matching MaNTA's value and slope there, with each density vanishing at
-its label (`PYTHON-PLAN.md`, *The edge*). MEQ serves geometry and contents on
+A mirror case in MaNTA solves on $\psi_N \in [\alpha, 1 - \alpha]$, $\psi_N$
+affine in MaNTA's label, with one $\alpha$ both codes read: MaNTA passes it as
+`[output] MirrorBandEdge`, default 0.08 (the value MaNTA's GF1 loop runs), and MEQ reports the $\alpha$
+it used (`band_edge`). Its boundary conditions are chosen so that
+$n_s(\alpha)/n_{s,\mathrm{peak}}$ and $F(\alpha)/F_\mathrm{peak}$ are small at
+both ends; MEQ reports both on every solve and warns above
+`[source] BandEdgeWarningRatio`. MEQ serves geometry and contents on
 $[\alpha, 1 - \alpha]$ only.
 
-**The extension is a linear map of MaNTA's band-edge values and slopes**, so
-the field model's derivative with respect to MaNTA's state is exact through
-it, and its transpose is the map's transpose. Both the loose loop and the tight
-coupling use the same map.
+**MEQ extends each quantity from the band's edges to the labels by one linear
+map** (`meq::BandEdgeExtension`, `meq.BandExtension`; `PYTHON-PLAN.md`,
+*The edge*): the identity on the band, and outside it a fixed combination of
+the edge's value and slope. Each density vanishes at its label as
+$t^{j+1}$, so $F$ does as $t^j$, $j$ by default MEQ's polynomial degree; each
+temperature and the rotation are held, flat at the label. The map acts per
+component of a per-surface block, so every quantity MaNTA hands over takes it
+unchanged: per species the parameter profiles of its analytic Maxwellians
+(density, temperature, rotation drift), the numerical part $f_s$, vanishing
+like the density it carries, and the potential $\phi(l)$ along each line,
+held. MEQ's source reads the Maxwellians' profiles today; $f_s$ and $\phi$
+have the map's slots and no source's yet.
+
+**The map is linear**, so the field model's derivative with respect to MaNTA's
+state is exact through it and its transpose is the map's transpose,
+`BandExtension.transpose()`. The loose loop and the tight coupling use the
+same map: the loop hands over `meq.BandTable`s and MEQ extends them.
 
 ---
 

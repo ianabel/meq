@@ -24412,3 +24412,105 @@ a target `q` refuses the key. `DeviceParity` passes, every arm under
 9.484404e-02 at a fixed `tau` and under `--device debug`; with the default
 mutated away (`followingTheta()` returning 0 for an absent key) it fails
 four of its assertions.
+
+## MEQ's band-edge extension (PY-6)
+
+`meq::BandEdgeExtension` and its acceptance (`PYTHON-PLAN.md`, PY-6, *The
+edge*). Branch `py6-band-edge`.
+
+### M-570
+
+**ON GF1 THE KEY RESULTS MOVE WITH alpha BY AT MOST 8.2e-3 TIMES THE EDGE
+RATIO, AND BY MEQ's 5e-7 ACCURACY TARGET AT AN EDGE RATIO OF 8.3e-3.**
+`BandEdgeSweep`: GF1 (`tools/geq-benchmark/cases/gf1`; rotating source,
+midplane gauge, three species, the box on the exact cut rule, `k = 2`,
+`PlasmaSize` 0.1). Each `alpha = m/1024` hands the case's tables over on
+`[ alpha, 1 - alpha ]` at their own knots as `meq::RunOptions::bandProfiles`
+(edge order `j = k = 2`, C^1), against its **control**, the case's own
+tables on `[ 0, 1 ]` at the same `MirrorBandEdge`, so that the extension is
+the only difference. Each column is the largest change over its group on the
+interior band `psi_N in [ 0.15, 0.85 ]`, relative to the control's largest
+value: **profiles** each species' true-midplane density at 41 fixed radii,
+**geometry** PY-5's `V'`, `L_par`, `B` at the midplane and throats, `R_max`
+and `R`, `B` at 33 nodes on lines at 12 Gauss labels, **field** `B_Z` on
+`z = 0` at the same radii, **contents** each species' tube content
+`int dpsi 2 pi int n dl/B` and the angular momentum. `r` is the run's own
+largest edge ratio (`band_edge_*`). Double, branch `py6-band-edge`,
+`runs/band-edge/sweep-double-m570.log`.
+
+| `alpha` | `r` | profiles | geometry | field | contents | largest / `r` |
+|---|---|---|---|---|---|---|
+| 20/1024 | 3.04e-03 | 7.2e-08 | 8.5e-08 | 5.4e-09 | 6.6e-08 | 2.8e-05 |
+| 41/1024 | 2.26e-02 | 2.9e-06 | 2.2e-07 | 2.0e-07 | 2.3e-06 | 1.3e-04 |
+| 61/1024 | 5.97e-02 | 1.6e-05 | 2.1e-06 | 1.5e-06 | 1.3e-05 | 2.7e-04 |
+| 82/1024 | 1.04e-01 | 1.4e-05 | 7.7e-06 | 2.8e-06 | 9.2e-06 | 1.4e-04 |
+| 102/1024 | 1.35e-01 | 4.1e-05 | 9.9e-05 | 1.1e-04 | 7.0e-05 | 8.2e-04 |
+| 123/1024 | 1.65e-01 | 6.1e-04 | 1.3e-03 | 5.3e-04 | 6.8e-04 | 8.2e-03 |
+| 82/1024, `j = 3` | 1.04e-01 | 2.4e-04 | 2.3e-04 | 6.5e-05 | 1.6e-04 | 2.3e-03 |
+| 82/1024, C^2 | 1.04e-01 | 4.8e-05 | 2.8e-05 | 9.0e-06 | 3.7e-05 | 4.6e-04 |
+
+The movement is superlinear in `r` -- `r^1.77` between the two smallest
+`alpha` -- and steepens once the band edge passes the case's own taper at
+`psi_N = 0.1`, where the extension replaces profile that was not small.
+Off their defaults, `j = 3` moves the answer 17 times as far as `j = 2` and
+the C^2 join 3.4 times as far as C^1, at the same `alpha`. `BandEdgeSweep`
+asserts every row at `C r + 1e-6`, `C = 1e-2`, the same in both builds, red
+in single at its smallest `alpha` (below); the warning
+default `meq::bandEdgeWarningRatioDefault`, 8e-3, is the edge ratio at which
+the largest change reaches 5e-7, interpolated in `log r` between the two
+smallest rows (8.3e-3), rounded down.
+
+**In single** (`runs/band-edge/sweep-single-m570.log`), from `alpha = 41/1024`
+on every row is double's to its own noise, and every row is within the
+bound but one: at `alpha = 20/1024` carbon's tube content moves 3.9e-05 (and
+its density at fixed radii 1.0e-05), against `1e-2 r + 1e-6 = 3.1e-05`, where
+double moves 6.6e-08. That is single's GF1, not the extension: single's
+control against double's, the same run in the two builds, reads 6.5e-06 in
+`psi_inner`, 3.7e-06 in `psi_bnd`, 1.05e-05 in `B_Z` and 5.4e-05 in the
+true-midplane carbon density, and two single solves disagree by part of
+that. **One reading differs between the builds above the noise**: `B( psi, s )`
+at `alpha = 123/1024` moves 1.35e-03 in double and 1.4e-04 in single, every
+other quantity of that row agreeing to its second figure; without it that
+row's largest multiple is 4.1e-03 rather than 8.2e-03. Not attributed: `B` at
+a node is read from `q_h`, which jumps at element faces, and a node that
+changes element between the control and the band run would read such a
+jump -- `MANTA-EQUILIBRIUM-PLAN.md` MC-2's question.
+
+**Why each `alpha` has its own control.** The case's own tables at
+`MirrorBandEdge = 123/1024` against them at 0.05, nothing else changed, read
+6.6e-04 in `B( psi, s )`, 1.3e-03 in `B` at the midplane, 2.7e-05 in `V'`
+and up to 8.9e-04 in the contents, with 65 lines a family, and exactly zero
+in the profiles and the field at fixed radii: two families of lines over
+different bands, read at the same labels by the family's monotone cubic, see
+`B` -- read from `q_h`, which jumps at element faces -- at different faces.
+The extension's effect is below that floor at every `alpha` above, so the
+comparison is made between families over one band.
+
+### M-571
+
+**THE TABULATED EXTENSION AND ITS DERIVED INTERVAL COUNTS.** Each side's
+extension is tabulated as Hermite knots at equal steps in `t`; where it is a
+cubic or less one interval is exact, and otherwise the count is the fewest
+whose cubics hold each shape function within 5e-7 of the edge datum it
+multiplies, measured on 64 points an interval (`meq::bandEdgeIntervals()`).
+`BandEdgeTests`' `theTabulatedExtensionHoldsThePolynomial` reads the
+`SplineProfile` the source reads against the closed form on 2001 points a
+side, a Gaussian band at `alpha = 0.06`; `theDerivedIntervalCounts` prints the
+counts. Double.
+
+| a density, edge order `j` | intervals at C^1 | worst / ( `|v| + |w|` ) | intervals at C^2 | worst / ( `|v| + |w| + |kappa|` ) |
+|---|---|---|---|---|
+| 0 | 1 | 6.3e-16 | 1 | 1.0e-15 |
+| 1 | 1 | 7.0e-16 | 25 | 1.5e-7 |
+| 2 | 34 | 1.8e-7 | 50 | 1.7e-7 |
+| 3 | 37 | 2.2e-7 | 49 | 1.8e-7 |
+| 4 | 49 | 2.0e-7 | 60 | 1.8e-7 |
+
+A held profile (a temperature, omega) is a quadratic at C^1 and a cubic at
+C^2: one interval, 3.9e-16 and 1.1e-15. From `j = 2` the first knot off the
+label carries the slope `3 f/( t D )`, which keeps the cubic from the label's
+double zero non-negative where `t^p`'s own Hermite cubic,
+`h^p tau^2 ( ( 3 - p ) + ( p - 2 ) tau )`, is not; at `j = 1`, C^2 (`p = 2`,
+degree 4) the plain cubic is non-negative and the slope is the polynomial's,
+which is why that row needs 25 intervals and not the 1334 the substituted
+slope's `O( h^2 )` error would.

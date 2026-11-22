@@ -29,6 +29,7 @@
 
 #include "meq_version.hpp"
 
+#include "meq/BandEdge.hpp"
 #include "meq/BuildInfo.hpp"
 #include "meq/Run.hpp"
 
@@ -36,6 +37,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <system_error>
@@ -123,8 +125,15 @@ namespace
 			return toml::value( py::cast<bool>( obj ) );
 		if ( py::isinstance<py::int_>( obj ) )
 			return toml::value( py::cast<std::int64_t>( obj ) );
+		// EVERY DIGIT: from_dict() formats the document as text, and toml11
+		// writes a float at the stream's default six significant figures
+		// unless the value carries a precision, which would hand the run a
+		// coil current or a label radius rounded. max_digits10 round-trips a
+		// double exactly.
 		if ( py::isinstance<py::float_>( obj ) )
-			return toml::value( py::cast<double>( obj ) );
+			return toml::value( py::cast<double>( obj ),
+			                    toml::floating_format_info{ toml::floating_format::defaultfloat,
+			                                                std::numeric_limits<double>::max_digits10, "" } );
 		if ( py::isinstance<py::str>( obj ) )
 			return toml::value( py::cast<std::string>( obj ) );
 
@@ -159,12 +168,60 @@ namespace
 	/// command line sets, less the device. mfem::Device is process-wide and
 	/// configured once, so it is not an argument of one equilibrium among
 	/// several in a process.
+	/// A BandTable's array as BandProfile's row-major block: shape ( n, ) is
+	/// one component a knot, ( n, m ) m of them -- a per-surface block,
+	/// MEQ's request for a distribution function on a fixed ( E, mu ) grid
+	/// (the user's decision DM3), which the map takes at any width.
+	std::vector<double> block( py::handle values, std::size_t knots, std::size_t &width, char const *name )
+	{
+		py::array_t<double, py::array::c_style | py::array::forcecast> const a
+			= py::array_t<double, py::array::c_style | py::array::forcecast>::ensure( values );
+		if ( !a )
+			throw py::value_error( std::string( "meq.BandTable: " ) + name + " is not an array of numbers" );
+		std::size_t const columns = a.ndim() == 1 ? 1 : ( a.ndim() == 2 ? static_cast<std::size_t>( a.shape( 1 ) ) : 0 );
+		if ( columns == 0 || static_cast<std::size_t>( a.shape( 0 ) ) != knots )
+			throw py::value_error( std::string( "meq.BandTable: " ) + name + " must be shaped ( "
+			                       + std::to_string( knots ) + ", ) or ( " + std::to_string( knots )
+			                       + ", m ), one row a knot" );
+		if ( width != 0 && columns != width )
+			throw py::value_error( "meq.BandTable: value and derivative must have one shape" );
+		width = columns;
+		return std::vector<double>( a.data(), a.data() + a.size() );
+	}
+
+	/// A BandProfile's block back as numpy, ( n, ) at width 1.
+	py::array_t<double> blockArray( std::vector<double> const &values, meq::BandProfile const &band )
+	{
+		std::vector<py::ssize_t> shape = { static_cast<py::ssize_t>( band.size() ) };
+		if ( band.width != 1 )
+			shape.push_back( static_cast<py::ssize_t>( band.width ) );
+		py::array_t<double> out( shape );
+		std::copy( values.begin(), values.end(), out.mutable_data() );
+		return out;
+	}
+
+	/// The constructors' `profiles`: slot to meq.Table, or to meq.BandTable,
+	/// which the run extends to the labels (meq::RunOptions::bandProfiles).
+	void splitProfiles( py::dict const &profiles, meq::ProfileTables &tables, meq::BandProfiles &bands )
+	{
+		for ( auto const &item : profiles )
+		{
+			std::string const slot = py::cast<std::string>( item.first );
+			if ( py::isinstance<meq::BandProfile>( item.second ) )
+				bands[ slot ] = py::cast<meq::BandProfile>( item.second );
+			else if ( py::isinstance<meq::ProfileTable>( item.second ) )
+				tables[ slot ] = py::cast<meq::ProfileTable>( item.second );
+			else
+				throw py::type_error( "meq: profiles[\"" + slot + "\"] must be a meq.Table or a meq.BandTable" );
+		}
+	}
+
 	meq::RunOptions optionsFrom( bool meshReady, bool gridFunctions, bool vtk,
-	                             bool profile, meq::ProfileTables const &profiles )
+	                             bool profile, py::dict const &profiles )
 	{
 		meq::RunOptions options;
 		options.version = MEQ_VERSION;
-		options.profiles = profiles;
+		splitProfiles( profiles, options.profiles, options.bandProfiles );
 		options.meshReady = meshReady;
 		options.wantGridFunctions = gridFunctions;
 		options.wantVtk = vtk;
@@ -211,7 +268,16 @@ namespace
 			/// where the source is built, as at construction.
 			void setProfile( std::string const &slot, meq::ProfileTable const &table )
 			{
+				options.bandProfiles.erase( slot );
 				options.profiles[ slot ] = table;
+				profilesChanged = true;
+			}
+
+			/// A band table, which the run extends to the labels.
+			void setBandProfile( std::string const &slot, meq::BandProfile const &band )
+			{
+				options.profiles.erase( slot );
+				options.bandProfiles[ slot ] = band;
 				profilesChanged = true;
 			}
 
@@ -617,10 +683,117 @@ PYBIND11_MODULE( _meq, m )
 		                 + meq::profileAbscissaName( t.abscissa ) + "\")";
 		      } );
 
+	/*
+	 * A PROFILE ON THE BAND psi_N IN [ alpha, 1 - alpha ] ALONE, as MaNTA
+	 * hands one over (PYTHON-PLAN.md PY-6, *The edge*), which MEQ extends to
+	 * the labels: in place of a meq.Table in `profiles` or set_profile(), the
+	 * run extends it with alpha [output] MirrorBandEdge and [source]'s
+	 * BandEdge* keys. Always in psi_N, the abscissa DM1 makes MaNTA's affine
+	 * one.
+	 */
+	py::class_<meq::BandProfile>( m, "BandTable",
+		"A profile on the band psi_N in [alpha, 1 - alpha] alone: knots psi_n, "
+		"and the value and its derivative in psi_n there, each shaped (n,) or, "
+		"a block of m components a knot (a distribution on a fixed grid), "
+		"(n, m). Given as a profile, MEQ extends it to the labels "
+		"(meq.BandExtension), alpha being [output] MirrorBandEdge; its first "
+		"knot must be alpha and its last 1 - alpha." )
+		.def( py::init( []( std::vector<double> const &x, py::handle value, py::handle derivative )
+		      {
+		          meq::BandProfile band;
+		          band.x = x;
+		          band.width = 0;
+		          band.value = block( value, x.size(), band.width, "value" );
+		          band.derivative = block( derivative, x.size(), band.width, "derivative" );
+		          try
+		          {
+		              band.check( "meq.BandTable" );
+		          }
+		          catch ( std::invalid_argument const &error )
+		          {
+		              throw py::value_error( error.what() );
+		          }
+		          return band;
+		      } ),
+		      py::arg( "psi_n" ), py::arg( "value" ), py::arg( "derivative" ) )
+		.def_property_readonly( "x", []( meq::BandProfile const &b ) { return b.x; } )
+		.def_property_readonly( "width", []( meq::BandProfile const &b ) { return b.width; } )
+		.def_property_readonly( "value", []( meq::BandProfile const &b ) { return blockArray( b.value, b ); } )
+		.def_property_readonly( "derivative",
+		      []( meq::BandProfile const &b ) { return blockArray( b.derivative, b ); } )
+		.def( "__repr__", []( meq::BandProfile const &b )
+		      {
+		          return "meq.BandTable(" + std::to_string( b.size() ) + " knots of "
+		                 + std::to_string( b.width ) + ", psi_n " + std::to_string( b.x.front() ) + " to "
+		                 + std::to_string( b.x.back() ) + ")";
+		      } );
+
+	/*
+	 * THE EXTENSION AS AN OPERATOR, for a coupling that carries a
+	 * linearisation through it: apply() is the linear map, derivative() its
+	 * action on a direction, transpose() its adjoint. The run applies the
+	 * same map to a BandTable given as a profile.
+	 */
+	py::class_<meq::BandEdgeExtension>( m, "BandExtension",
+		"MEQ's linear extension of a profile from the band psi_N in [alpha, "
+		"1 - alpha] to the labels 0 and 1 (PYTHON-PLAN.md PY-6). kind is "
+		"'vanishing' (a density: zero at each label as t^(order + 1)) or "
+		"'held' (a temperature or omega: flat at each label). order is j, the "
+		"source's edge order (F ~ t^j); smoothness 1 or 2 is the join's C^n at "
+		"the band edge; intervals 0 derives the Hermite intervals a side. The "
+		"run's own is the one [source]'s BandEdge* keys and the degree make." )
+		.def( py::init( []( double alpha, std::string const &kind, int order, int smoothness, int intervals )
+		      {
+		          meq::BandEdgeOptions options;
+		          options.alpha = alpha;
+		          options.edgeOrder = order;
+		          options.smoothness = smoothness;
+		          options.intervals = intervals;
+		          if ( kind != "vanishing" && kind != "held" )
+		              throw py::value_error( "meq.BandExtension: kind is 'vanishing' or 'held', not '" + kind + "'" );
+		          try
+		          {
+		              return meq::BandEdgeExtension( options, kind == "vanishing" ? meq::BandEdgeKind::Vanishing
+		                                                                          : meq::BandEdgeKind::Held );
+		          }
+		          catch ( std::invalid_argument const &error )
+		          {
+		              throw py::value_error( error.what() );
+		          }
+		      } ),
+		      py::arg( "alpha" ), py::arg( "kind" ), py::kw_only(), py::arg( "order" ),
+		      py::arg( "smoothness" ) = 1, py::arg( "intervals" ) = 0 )
+		.def_static( "kind_of_slot", []( std::string const &slot )
+		      {
+		          return meq::bandEdgeKindOfSlot( slot ) == meq::BandEdgeKind::Vanishing ? "vanishing" : "held";
+		      },
+		      py::arg( "slot" ), "The kind a slot takes: a Density or a Distribution vanishes; a "
+		      "Temperature, Omega or the Potential is held." )
+		.def_static( "sign_free", &meq::bandEdgeSignFree, py::arg( "slot" ),
+		      "Whether the slot's extension may change sign: Omega and the Potential." )
+		.def_property_readonly( "alpha", []( meq::BandEdgeExtension const &e ) { return e.options().alpha; } )
+		.def_property_readonly( "order", []( meq::BandEdgeExtension const &e ) { return e.options().edgeOrder; } )
+		.def_property_readonly( "smoothness",
+		      []( meq::BandEdgeExtension const &e ) { return e.options().smoothness; } )
+		.def_property_readonly( "intervals", &meq::BandEdgeExtension::intervals )
+		.def_property_readonly( "kind", []( meq::BandEdgeExtension const &e )
+		      { return e.kind() == meq::BandEdgeKind::Vanishing ? "vanishing" : "held"; } )
+		.def( "apply", &meq::BandEdgeExtension::apply, py::arg( "band" ),
+		      "The map: the band as knots on [0, 1], the band's own unchanged. Linear, unchecked." )
+		.def( "extend", &meq::BandEdgeExtension::extend, py::arg( "band" ), py::arg( "sign_free" ) = false,
+		      "apply() with the sign checked as the source will read it: a vanishing profile stays "
+		      "non-negative, a held one keeps its edge's sign unless sign_free (omega)." )
+		.def( "derivative", &meq::BandEdgeExtension::derivative, py::arg( "band" ), py::arg( "direction" ),
+		      "The derivative at band in direction, on band's knots: apply(direction)." )
+		.def( "transpose", &meq::BandEdgeExtension::transpose, py::arg( "band" ), py::arg( "cotangent" ),
+		      "The adjoint: a cotangent on apply(band)'s knots, carried to band's." )
+		.def( "table", &meq::BandEdgeExtension::table, py::arg( "band" ), py::arg( "sign_free" ) = false,
+		      "extend() as a meq.Table in psi_n, for a band of width 1." );
+
 	py::class_<Equilibrium>( m, "Equilibrium" )
 		.def( py::init( []( std::string const &path, bool meshReady,
 		                    bool gridFunctions, bool vtk, bool profile,
-		                    meq::ProfileTables const &profiles )
+		                    py::dict const &profiles )
 		      {
 		          meq::RunOptions options
 		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles );
@@ -630,17 +803,19 @@ PYBIND11_MODULE( _meq, m )
 		      py::arg( "path" ), py::kw_only(),
 		      py::arg( "mesh_ready" ) = false, py::arg( "grid_functions" ) = false,
 		      py::arg( "vtk" ) = false, py::arg( "profile" ) = false,
-		      py::arg( "profiles" ) = meq::ProfileTables(),
+		      py::arg( "profiles" ) = py::dict(),
 		      "Read a configuration file and set the run up, as `meq path` "
 		      "does before it solves. `profiles` maps a slot -- \"Omega\", "
 		      "\"GGPrime\", \"species.<Name>.Density\" or "
 		      "\"species.<Name>.Temperature\", a rotating source's -- to a "
-		      "meq.Table that replaces the profile the configuration gives it. "
-		      "Raises meq.ConfigError where meq exits 1." )
+		      "meq.Table that replaces the profile the configuration gives it, or "
+		      "to a meq.BandTable on psi_N in [alpha, 1 - alpha], which the run "
+		      "extends to the labels first. Raises meq.ConfigError where meq "
+		      "exits 1." )
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir,
 		          std::string const &name, bool meshReady, bool gridFunctions,
-		          bool vtk, bool profile, meq::ProfileTables const &profiles )
+		          bool vtk, bool profile, py::dict const &profiles )
 		      {
 		          meq::RunOptions options
 		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles );
@@ -653,7 +828,7 @@ PYBIND11_MODULE( _meq, m )
 		      py::arg( "name" ) = "<dict>",
 		      py::arg( "mesh_ready" ) = false, py::arg( "grid_functions" ) = false,
 		      py::arg( "vtk" ) = false, py::arg( "profile" ) = false,
-		      py::arg( "profiles" ) = meq::ProfileTables(),
+		      py::arg( "profiles" ) = py::dict(),
 		      "The same from a dict of the TOML's tables. Relative input paths "
 		      "resolve against base_dir, as a file's do against its own "
 		      "directory; empty leaves them relative to the working directory. "
@@ -758,6 +933,8 @@ PYBIND11_MODULE( _meq, m )
 		.def( "set_profile", &Equilibrium::setProfile, py::arg( "slot" ), py::arg( "table" ),
 		      "Replace one profile, as the constructors' `profiles` does, from "
 		      "the next solve() on." )
+		.def( "set_profile", &Equilibrium::setBandProfile, py::arg( "slot" ), py::arg( "table" ),
+		      "The same from a meq.BandTable, extended to the labels by the run." )
 		.def( "solve", &Equilibrium::solve,
 		      "Solve, and refine if the configuration asks. Raises "
 		      "meq.SolveError where meq exits 2. AGAIN after set_profile(): a "

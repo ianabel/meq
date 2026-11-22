@@ -395,6 +395,19 @@ namespace
 		std::printf( "   status mismatches\n" );
 	}
 
+	/// THE BAND M-444 TO M-447 WERE MEASURED ON, alpha = 0.05, given rather
+	/// than taken from meq::mirrorBandEdgeDefault, so that the measurements
+	/// stand whatever the coupling's default; theDefaultsAreDerived reads the
+	/// default itself.
+	double const measuredBandEdge = 0.05;
+
+	meq::MirrorGeometryOptions measuredOptions()
+	{
+		meq::MirrorGeometryOptions options;
+		options.bandEdge = measuredBandEdge;
+		return options;
+	}
+
 	/// Labels at the electrode's and the limiter's points, in the tracer's
 	/// own field, and the midplane bracket between them.
 	meq::MirrorGeometry familyOn( meq::ContourTracer const &tracer, meq::MirrorField const &field,
@@ -613,7 +626,7 @@ BOOST_AUTO_TEST_SUITE( vacuum )
  */
 BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 {
-	meq::MirrorGeometryOptions options;
+	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 5;
 	options.nodes = 17;
@@ -682,7 +695,7 @@ BOOST_AUTO_TEST_CASE( theVolumeDerivativeIsTheDifferenceOfTheVolume )
 		Solved const solved = solveVacuum( level, order );
 		auto difference = [ & ]( double step, double &vPrime )
 		{
-			meq::MirrorGeometryOptions options;
+			meq::MirrorGeometryOptions options = measuredOptions();
 			options.axialEdge = vacuumThroat;
 			options.lines = 3;
 			options.bandEdge = 0.5 - step;
@@ -743,7 +756,7 @@ BOOST_AUTO_TEST_CASE( theLinesEndOnTheBoxsFittedEnds )
 		Solved const solved = solveVacuum( level, order );
 		auto family = [ & ]( double step )
 		{
-			meq::MirrorGeometryOptions options;
+			meq::MirrorGeometryOptions options = measuredOptions();
 			options.axialEdge = vacuumThroat;
 			options.lines = 3;
 			options.nodes = 9;
@@ -822,7 +835,7 @@ BOOST_AUTO_TEST_SUITE( status )
 BOOST_AUTO_TEST_CASE( aMirrorWhoseThroatIsItsPeakSetsNoBit )
 {
 	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, exactSize );
-	meq::MirrorGeometryOptions options;
+	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 5;
 	meq::MirrorGeometry const family = familyOn( *f->tracer, f->field(), exactOrder, options );
@@ -845,7 +858,7 @@ BOOST_AUTO_TEST_CASE( aThroatBeyondThePeakSetsTheMaximumBit )
 {
 	double const throat = 1.8;
 	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, exactSize );
-	meq::MirrorGeometryOptions options;
+	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = throat;
 	options.lines = 5;
 	meq::MirrorGeometry const family = familyOn( *f->tracer, f->field(), exactOrder, options );
@@ -858,7 +871,7 @@ BOOST_AUTO_TEST_CASE( aBumpAtTheMidplaneSetsTheMinimumBit )
 {
 	std::unique_ptr<ExactField> const f = exactField( packsWithMiddle( 0.6 ), exactOrder,
 	                                                  exactSize );
-	meq::MirrorGeometryOptions options;
+	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 5;
 	meq::MirrorGeometry const family = familyOn( *f->tracer, f->field(), exactOrder, options );
@@ -894,7 +907,7 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsSZeroAndEachHalfIsNormalisedByItsOwnLength )
 {
 	std::unique_ptr<ExactField> const f = exactField( unequalPacks( upperPackFraction ),
 	                                                  exactOrder, exactSize );
-	meq::MirrorGeometryOptions options;
+	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 5;
 	options.nodes = 17;
@@ -957,7 +970,7 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsSZeroAndEachHalfIsNormalisedByItsOwnLength )
 BOOST_AUTO_TEST_CASE( theSolvedAsymmetricFamilyConvergesOnTheTracedField )
 {
 	int const order = 2;
-	meq::MirrorGeometryOptions options;
+	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 5;
 	options.nodes = 17;
@@ -1011,7 +1024,7 @@ BOOST_AUTO_TEST_SUITE_END()
 BOOST_AUTO_TEST_SUITE( options )
 
 /*
- * THE DEFAULTS ARE DERIVED AS THEY SAY. alpha is MaNTA's 0.05; the nodes are
+ * THE DEFAULTS ARE DERIVED AS THEY SAY. alpha is MaNTA's (meq::mirrorBandEdgeDefault); the nodes are
  * 2 M - 1, M the largest mode count of any line's fit, at Chebyshev-Gauss-
  * Lobatto points on each half of [ -1, 1 ]; delta is the user's 1e-3, and each
  * line's threshold delta or its B fit's worst residual relative to B at the
@@ -1030,9 +1043,9 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 	std::printf( "\n  PY-5: derived line counts %zu at k = 2 and %zu at k = 4, %zu and %zu nodes\n",
 	             two.size(), four.size(), two.s.size(), four.s.size() );
 
-	BOOST_TEST( two.bandEdge == 0.05 );
-	BOOST_TEST( two.lines.front().normalisedFlux == 0.05 );
-	BOOST_TEST( std::abs( two.lines.back().normalisedFlux - 0.95 ) < 1.0e-15 );
+	BOOST_TEST( two.bandEdge == meq::mirrorBandEdgeDefault );
+	BOOST_TEST( two.lines.front().normalisedFlux == meq::mirrorBandEdgeDefault );
+	BOOST_TEST( std::abs( two.lines.back().normalisedFlux - ( 1.0 - meq::mirrorBandEdgeDefault ) ) < 1.0e-15 );
 	BOOST_TEST_REQUIRE( two.size() > 2 );
 	BOOST_TEST( ( two.size() - 1 )*5 == ( four.size() - 1 )*3,
 		"the line counts less one, " << two.size() - 1 << " and " << four.size() - 1
@@ -1079,7 +1092,7 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 {
 	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, exactSize );
-	meq::MirrorGeometryOptions options;
+	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 4;
 	options.bandEdge = 0.2;
@@ -1262,7 +1275,8 @@ namespace
 		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( order ) + "\n" );
 		replace( "\n[mesh]\n", "\n[mesh]\nRefinementLevels = " + std::to_string( levels ) + "\n" );
 		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( scratch ) + "\"\n" );
-		replace( "\nPrefix = \"mirror-rotating\"\n", "\nPrefix = \"" + prefix + "\"\n" + output );
+		replace( "\nPrefix = \"mirror-rotating\"\n", "\nPrefix = \"" + prefix + "\"\n" + output
+		         + "MirrorBandEdge = 0.05\n" );
 		return text;
 	}
 

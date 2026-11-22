@@ -346,6 +346,13 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     converged state, evaluate its field residual in a double build, and
     compare it row block by row block with single's own evaluation, to find
     which rows carry the 4e-8 evaluation error.
+  - GF1 IS ABOVE 5e-7 IN SINGLE (M-570), where M-482 has the shipped mirrors
+    at it: at k = 2, PlasmaSize 0.1, three species at GF1's pressure,
+    single's psi_inner is 6.5e-6 from double's, psi_bnd 3.7e-6, B_Z 1.05e-5
+    and the true-midplane carbon density 5.4e-5. BandEdgeSweep reads it as a
+    red at its smallest alpha: carbon's tube content moves 3.9e-5 between two
+    single solves, against the bound 3.1e-5 double meets with 7e-8.
+    Unmeasured: whether CompensatedResidual moves it.
   - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
     once the switch lands (a pure-single pathway): SourceIntegrator's F and
     psi at the quadrature point (the Source hierarchy is double); the
@@ -2405,6 +2412,12 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     the reconstruction, and every RotatingSource residual -- every case the
     following tau was made for -- are still host loops, so the driver
     refuses the key under --device. DEVICE-PLAN.md section 8 has the rest.
+    At meq-integration 33fe4a5e4e (not yet in the installs) upstream's
+    BuildFaceStabTables has a device route, which MEQ's seam reaches only
+    if HDGDiffusionIntegrator's radius is a GridFunctionCoefficient of the
+    degree-1 coordinate field (component 1), as the flux mass's is. Today it
+    is radiusCoefficient, a FunctionCoefficient, which keeps the tables on
+    a host loop once per mesh. Switch it at the next refresh.
 
   WHAT CLOSES IT. A run at a pressure no case was swept for -- GF1 at the box
   default with the formula in place of tau0 = 30 -- solving from the vacuum

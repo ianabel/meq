@@ -904,6 +904,46 @@ namespace meq
 		}
 
 		/*
+		 * A ROTATING BOX'S BAND-EDGE KEYS (SourceConfig::bandEdgeOrder). Read
+		 * after readSupportShape(): each one beside anything but a box would
+		 * be accepted and read by nothing.
+		 */
+		void readBandEdge( Table const & source, SourceConfig & options )
+		{
+			char const * const keys[] = { "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
+			                              "BandEdgeWarningRatio" };
+			if ( !options.supportIsBox() )
+			{
+				for ( char const * key : keys )
+					if ( source.has( key ) )
+						source.fail( key, "sets a mirror's band-edge extension, from psi_N in [ alpha, 1 - alpha ] "
+						             "to the two labels, and only a SupportShape = \"box\" plasma has two labels" );
+				return;
+			}
+			if ( source.has( "BandEdgeOrder" ) )
+			{
+				options.bandEdgeOrder = source.getInteger( "BandEdgeOrder" );
+				if ( *options.bandEdgeOrder < 0 )
+					source.fail( "BandEdgeOrder", "must be at least 0: it is j, F ~ t^j at each label and each "
+					             "density ~ t^( j + 1 ); leave it out for the polynomial degree k" );
+			}
+			options.bandEdgeSmoothness = source.getIntegerOr( "BandEdgeSmoothness", options.bandEdgeSmoothness );
+			if ( options.bandEdgeSmoothness != 1 && options.bandEdgeSmoothness != 2 )
+				source.fail( "BandEdgeSmoothness", "must be 1 or 2: the join at the band edge is C^1 or C^2, and "
+				             "every table is a C^1 Hermite cubic, so C^0 could not be what the source reads" );
+			options.bandEdgeIntervals = source.getIntegerOr( "BandEdgeIntervals", options.bandEdgeIntervals );
+			if ( options.bandEdgeIntervals < 0 )
+				source.fail( "BandEdgeIntervals", "must be at least 1, or 0 to derive it" );
+			if ( source.has( "BandEdgeWarningRatio" ) )
+			{
+				options.bandEdgeWarningRatio = source.getFloat( "BandEdgeWarningRatio" );
+				if ( !( *options.bandEdgeWarningRatio > 0.0 ) || !std::isfinite( *options.bandEdgeWarningRatio ) )
+					source.fail( "BandEdgeWarningRatio", "must be finite and positive: it is the edge ratio, "
+					             "n_s( alpha )/n_s,peak or F( alpha )/F_peak, above which the run warns" );
+			}
+		}
+
+		/*
 		 * `[source] SupportShape` and `AxialEdge` -- THE SHAPE OF THE PLASMA
 		 * SUPPORT. See SourceConfig::supportShape.
 		 *
@@ -1958,7 +1998,9 @@ namespace meq
 					                            "GGPrimeVariable", "GGPrimeFit",
 					                            "ReferenceRadius", "Mu0", "Normalised", "PsiAxis",
 					                            "ConfineToPlasma", "ExcludeAttributes", "PlasmaCurrent", "ProfileFile",
-					                            "axis", "SupportShape", "AxialEdge", "ThroatWarningRatio", "Gauge" } );
+					                            "axis", "SupportShape", "AxialEdge", "ThroatWarningRatio", "Gauge",
+					                            "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
+					                            "BandEdgeWarningRatio" } );
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 
@@ -2007,6 +2049,7 @@ namespace meq
 					readAxisPoint( source, sourceName, parameters.normalised, sourceOptions.axisPoint );
 					readSupportShape( source, parameters.normalised, parameters.confineToPlasma,
 					                  false, parameters.plasmaCurrent, sourceOptions );
+					readBandEdge( source, sourceOptions );
 
 					// THE MIDPLANE GAUGE IS A MIRROR'S, and both refusals say why.
 					// Its crossings are re-tabulated once per Newton iteration of
