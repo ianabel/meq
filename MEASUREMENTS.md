@@ -24341,8 +24341,8 @@ alone the merits agree at step 2 and part at step 3 (2.4752030e-08 against
 2.4753197e-08) and 4 (4.38e-14 against 4.87e-14); with the following `τ` at
 1e20 they part from step 2 (5.6279104e-05 against 5.6278658e-05, then
 5.3401944e-08 against 5.3403602e-08). Measured against the step before,
-each difference is 2e-8 to 2e-7 of that merit in either run. Not localised
-to a column.
+each difference is 2e-8 to 2e-7 of that merit in either run. The cause is
+`ψ_inner`'s and `ψ_bnd`'s columns on the cut rule (M-572).
 
 | run (`--mesh-ready`, `TauFollowsReaction = 10`, cut rule) | double: steps, `ψ_inner`, worst `c/λ` | single |
 |---|---|---|
@@ -24514,3 +24514,134 @@ double zero non-negative where `t^p`'s own Hermite cubic,
 degree 4) the plain cubic is non-negative and the slope is the polynomial's,
 which is why that row needs 25 intervals and not the 1334 the substituted
 slope's `O( h^2 )` error would.
+
+### M-572
+
+**ON THE CUT RULE psi_inner's AND psi_bnd's COLUMNS ARE THE DERIVATIVE OF THE
+EXACTLY INTEGRATED PLASMA, NOT OF THE CUT RULE'S QUADRATURE, AND THAT IS WHAT
+PARTS `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`'s MERITS.** The
+three-species mirror at 1e20, level 0, `k = 2`, the midplane gauge (32
+knots), the cut rule, no following `tau`, at its converged answer. Each
+assembled column `A` against central differences `D( h )` of the residual in
+that unknown alone (`RotatingMirror`, `border/`), relative to `|A|`, double:
+
+| column | `h` | `|A - D( h )|` | `|D( 4h ) - D( h )|` |
+|---|---|---|---|
+| `psi_inner` | 7.8e-7 | 3.28e-7 | 5.9e-7 |
+| | 1.9e-7 | 3.33e-7 | 3.6e-8 |
+| | 4.9e-8 | 3.334e-7 | 2.2e-9 |
+| | 1.2e-8 | 3.334e-7 | 1.9e-10 |
+| `psi_bnd` | 1.9e-7 | 7.87e-7 | 2.1e-8 |
+| | 4.9e-8 | 7.880e-7 | 1.3e-9 |
+| | 1.2e-8 | 7.879e-7 | 2.1e-10 |
+| knots 2 to 17 | 3e-7 to 1.4e-6 | 1.5e-10 to 2.2e-7 | above the miss at every step |
+
+The differences converge and the label columns stay apart from them by a
+constant; the knots, which move no edge, meet theirs. Split by element at
+`h = 4.9e-8`: on the uncut elements the miss is 1.7e-10 (`psi_inner`) and
+1.8e-9 (`psi_bnd`) of `|A|`, on the cut elements 3.3e-7 and 7.9e-7. The
+edge part (the column with `borderEdgeWeight = 0` subtracted) is 8.2e-7 and
+6.5e-7 of `|A|`, and the miss is not along it (its projection on the edge
+part is 0.095 and -0.066 of the edge part), so the edge part's formula is
+not what misses. **It falls as the rule's orders rise** (`CutPlasmaEdge::
+volumeDegree` `q`, `interfaceOrder` `m`; derived 8 and 8 at `k = 2`):
+
+| `( q, m )` | `psi_inner` | `psi_bnd` |
+|---|---|---|
+| ( 8, 8 ) | 3.3e-7 | 7.9e-7 |
+| ( 10, 8 ) | 1.8e-7 | 8.2e-7 |
+| ( 14, 8 ) | 7.6e-8 | 8.7e-7 |
+| ( 8, 12 ) | 7.3e-8 | 7.2e-7 |
+| ( 8, 16 ) | 3.9e-8 | 3.0e-7 |
+| ( 14, 16 ) | 2.4e-8 | 6.0e-8 |
+| ( 20, 16 ) | 8.1e-9 | 6.2e-8 |
+| ( 26, 16 ) | 1.8e-9 | 2.1e-8 |
+
+So the miss is the derivative of the cut rule's own quadrature error: the
+residual sums `F` over inside points that move with the labels, and the
+columns take that sum's derivative as Reynolds' transport theorem gives it
+for the exact integral -- the inside points' `dF/ds` plus the surface rule's
+`[F] V_n` -- which the rule's derivative equals only to the rule's accuracy.
+On the fixed rule the points do not move and the columns are exact.
+
+**It is what parts the merits.** The assembled and the differenced columns
+(`BorderColumn::Differenced`, which differences exactly these columns and the
+exterior's, a closed form neither rule reads; the rows and corners are one
+code) on the same solve, each difference relative to the merit before:
+
+| step | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| merit, derived rule | 3.07e-3 | 5.30e-5 | 2.48e-8 | 4.4e-14 |
+| apart, derived rule | 6.3e-11 | 1.5e-8 | 2.2e-8 | 2.0e-7 |
+| apart, `( q, m ) = ( 20, 16 )` | 6.3e-11 | 3.9e-10 | 4.7e-9 | 4.0e-8 |
+
+At `( 20, 16 )` the case is still red: step 3 parts by 2.5e-13 against its
+bound 2.6e-14.
+
+`eachBorderColumnIsTheResidualsDerivativeOnTheCutRule` asserts each column
+within its ladder's spread `|D( h ) - D( 4h )| + |D( h ) - D( h/4 )|`,
+`h = eps^(1/3)` of the unknown (no tolerance is chosen):
+
+| rule, `theta` | `psi_inner` | `psi_bnd` | knots 1, 8, 16, 31 (spread) |
+|---|---|---|---|
+| fixed, 0 | 1.2e-10 (1.4e-9) | 1.0e-10 (8.6e-10) | 3.9e-8, 1.3e-8, 2.9e-9, 1.5e-7 (6.2e-7, 2.0e-7, 4.6e-8, 6.7e-7) |
+| cut, 0 | **3.33e-7** (1.0e-9) | **7.88e-7** (1.0e-9) | 6.2e-7, 4.3e-8, 3.5e-9, 3.8e-7 (9.9e-6, 6.8e-7, 5.5e-8, 1.9e-6) |
+| cut, 10 | **1.45e-7** (1.3e-9) | **5.69e-7** (1.0e-9) | 5.2e-7, 4.7e-8, 1.1e-8, 7.4e-7 (8.2e-6, 7.6e-7, 1.7e-7, 3.1e-6) |
+
+Red in double on the cut rule's label columns, both `theta`; in single every
+column passes, its spreads 4.1e-4 to 4.6e1 (below). **The mutation**: the
+knot columns without `dF/dW'`'s term on the fixed rule miss by 0.47 to 2.1
+against spreads of 8.7e-8 to 1.3e-6, all four failing.
+
+**What this does not cover.** The state Jacobian's edge term `J^Gamma`
+(`SourceIntegrator::assembleCutElement()`), the current row and column's and
+the corners' edge parts take the same transport form, so they carry the same
+kind of miss; the merits comparison cannot see them, both routes sharing
+them, and no check here measures them. In single the ladder's spread is
+1e-3 to 4e1 of the column, round-off over the step, and the check cannot
+see a miss of 1e-6.
+
+**Setup.** Branch `device-fallback` at `b6ea0c8` plus this change, MFEM
+`meq-integration` `e7e73032d3`, 4 threads. **Reproduce.** `RotatingMirror`
+by case name; the order sweep and the merits at `( 20, 16 )` were a
+diagnostic setting `CutPlasmaEdge::volumeDegree` and `interfaceOrder` on the
+solved mirror and on the two routes' runs.
+
+### M-573
+
+**THE RETAINED LINEARISATION CARRIES THE FOLLOWING `tau` WITH ITS BORDERS.**
+`GradShafranovSolver::linearise()` takes a reaction-following `tau` beside
+`psi_ax`, `psi_bnd`, the X-point and the exterior modes: the factorised
+gradient holds the face term, the label columns theirs
+(`addReactionFaceColumns()`), `assembleSourceDerivative()` its share of
+`dR/dp`, and `applyRetainedJacobian()` subtracts the face term's part above
+the floor, `N( x )`, from the residual it differences and adds `N'( x ) t`
+(`addReactionFaceExcess()`), so its premise -- the residual less the source
+and `N` is affine -- holds. `LinearisedSolve`'s
+`aTauThatFollowsTheReactionIsInTheBorderedTangent`: the manufactured
+normalised source, `k = 2`, nine cells, `psi_bnd` at a limiter point,
+`theta = 50` (861 of 1458 face points follow); the bordered tangent in
+`lambda`, refined, against the Richardson difference of two solves
+converged to round-off, bound 1e-8 as its fixed-`tau` twins':
+
+| | state | `d psi_ax` | `d psi_bnd` |
+|---|---|---|---|
+| double | 5.6e-12 | 6.1e-14 | 9.8e-14 |
+| single | 2.5e-3 (not asserted: the reference's own floor, as the twins') | 2.5e-5 | 4.2e-5 |
+| double, `N'( x ) t` dropped | 6.4e-4 | 4.0e-6 | 2.8e-5 |
+| double, `N` not subtracted | 2.8e-4 | 1.1e-6 | 2.8e-7 |
+| double, `dR/d lambda` without its face term | 8.4e-4 | 7.3e-6 | 1.3e-5 |
+| double, the label columns without theirs | 8.5e-4 | 7.3e-6 | 1.3e-5 |
+
+Every mutation fails both assertions. `MirrorBoxCutRule`'s border-column
+checks now read the trace rows too, where the face part lands, and pass in
+both builds at their bound (1e-3), as M-563's figures: at `theta = 10` the
+label columns 4.7e-6 to 5.7e-6 in double and 2.8e-4 to 3.3e-4 in single,
+the current column 3.3e-12 to 1.5e-10 and 2.2e-4 to 3.1e-4.
+
+**The q-driven loop stays refused.** It differentiates `q` along a tangent's
+`psi*` (`reconstructFields()`), and the reconstruction holds `tau` at the
+solved `psi_h`, so of a tangent it misses `tau`'s own derivative.
+
+**Setup.** As M-572. **Reproduce.** `LinearisedSolve`, `MirrorBoxCutRule` by
+case name.

@@ -320,11 +320,14 @@ rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m
 **[M-563](MEASUREMENTS.md#m-563)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
 `TODO`). `RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
-is red in both builds: the assembled and differenced columns reach the same
-answer, but their merits part by 1.5e-5 of the merit at step 2 where the fixed
-rule's agree to every digit; at 1e20 they part on the cut rule without the
-following `τ` too, so the cut rule's border columns are where it lives
-(→ **[M-563](MEASUREMENTS.md#m-563)**, `TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
+is red in both builds, and `eachBorderColumnIsTheResidualsDerivativeOnTheCutRule`
+in double: on the cut rule `ψ_inner`'s and `ψ_bnd`'s columns take the edge
+part as the exactly integrated plasma's derivative, and the residual sums
+over inside points that move with the labels, so the columns miss its
+derivative by the rule's quadrature error's, 3.3e-7 and 7.9e-7 of the column
+on the three-species mirror, which parts the two routes' merits; the fix is
+a design decision (→ **[M-563](MEASUREMENTS.md#m-563)**,
+**[M-572](MEASUREMENTS.md#m-572)**, `TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
 bound is tightest: carbon's tube content moves 3.9e-5 between two single
 solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
 from double's in `ψ_inner` and 5.4e-5 in the carbon density
