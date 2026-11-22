@@ -1309,8 +1309,9 @@ if(MEQ_CORE_SOURCES_PRESENT AND CMAKE_EXPORT_COMPILE_COMMANDS)
 endif()
 
 # ---------------------------------------------------------------------------
-# PythonDriverParity, PythonProfiles, PythonResolve, PythonResults and
-# PythonBandEdge -- the Python module (PY-1 to PY-4, and PY-6's extension)
+# PythonDriverParity, PythonProfiles, PythonResolve, PythonResults,
+# PythonBandEdge and PythonSession -- the Python module (PY-1 to PY-4, PY-6's
+# extension, and MC-4's session)
 # ---------------------------------------------------------------------------
 #
 # pytest under the interpreter the module was built for, with this build's
@@ -1336,7 +1337,11 @@ if(TARGET _meq)
 	add_test(NAME PythonBandEdge
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
 			"${CMAKE_SOURCE_DIR}/tests/python/test_band_edge.py")
-	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandEdge PROPERTIES
+	# PythonSession: meq.Session, one live run re-solved in memory (MC-4).
+	add_test(NAME PythonSession
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+			"${CMAKE_SOURCE_DIR}/tests/python/test_session.py")
+	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandEdge PythonSession PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 else()
 	message(STATUS "meq: PythonDriverParity not registered (no Python module in this build)")

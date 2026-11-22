@@ -31,7 +31,9 @@
 
 #include "meq/BandEdge.hpp"
 #include "meq/BuildInfo.hpp"
+#include "meq/MirrorGeometry.hpp"
 #include "meq/Run.hpp"
+#include "meq/SessionInput.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -480,6 +482,128 @@ namespace
 				return scratch;
 			}
 	};
+}
+
+namespace
+{
+	/// A snapshot as Python holds it: the value meq::Run::snapshot() returned,
+	/// shared, so no later resolve() changes it.
+	struct Snapshot
+	{
+		std::shared_ptr<meq::EquilibriumSnapshot const> held;
+	};
+
+	/**
+	 * A SESSION: ONE LIVE meq::Run, RE-SOLVED IN MEMORY (MANTA-EQUILIBRIUM-
+	 * PLAN.md section 4.1 and section 8.4, MC-4). Constructed, it prepares and
+	 * solves; resolve() replaces tables and solves again warm, on the run's own
+	 * mesh, forms and solver, transactionally -- a resolve that fails leaves the
+	 * session as it was. A snapshot() is a value: its state, labels and, beside
+	 * a box, its open field lines at the session's frozen decisions.
+	 */
+	class Session
+	{
+		public:
+			explicit Session( meq::RunOptions const &options )
+				: run( std::make_unique<meq::Run>( options ) )
+			{
+				flushPython();
+				raiseFor( run->prepare(), "Session" );
+				raiseFor( run->solve(), "Session" );
+			}
+
+			void resolve( meq::SessionInput const &input, std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
+			{
+				flushPython();
+				int code = meq::Solved;
+				try
+				{
+					code = run->resolve( input, warm );
+				}
+				catch ( std::invalid_argument const &error )
+				{
+					throw ConfigFailure( std::string( "meq: " ) + error.what() );
+				}
+				raiseFor( code, "resolve" );
+			}
+
+			std::shared_ptr<meq::EquilibriumSnapshot const> snapshot()
+			{
+				try
+				{
+					return run->snapshot();
+				}
+				catch ( std::runtime_error const &error )
+				{
+					throw Failure( std::string( "meq: no geometry for this state: " ) + error.what() );
+				}
+			}
+
+			bool write()
+			{
+				flushPython();
+				int const code = run->write();
+				raiseFor( code, "write" );
+				return code == meq::Solved;
+			}
+
+		private:
+			std::unique_ptr<meq::Run> run;
+	};
+
+	/// A meq.BandTable from a dict entry, or none.
+	meq::BandProfile bandOrEmpty( py::dict const &from, char const *key )
+	{
+		if ( !from.contains( key ) || from[ key ].is_none() )
+			return {};
+		return py::cast<meq::BandProfile>( from[ key ] );
+	}
+
+	/*
+	 * resolve()'s arguments as a meq::SessionInput: `profiles` as the
+	 * constructors take them, `species` as {name: {"maxwellians": [{"density",
+	 * "temperature", "rotation"}, ...], "numerical": {"energy",
+	 * "magnetic_moment", "values"}}} with every profile a meq.BandTable on the
+	 * band, and `potential` as ( s, meq.BandTable ) -- the content of DM3, its
+	 * parts the run cannot read yet refused there by name.
+	 */
+	meq::SessionInput sessionInput( py::dict const &profiles, py::object const &species,
+	                                py::object const &potential )
+	{
+		meq::SessionInput input;
+		splitProfiles( profiles, input.profiles, input.bandProfiles );
+		if ( !species.is_none() )
+			for ( auto const &item : py::cast<py::dict>( species ) )
+			{
+				std::string const name = py::cast<std::string>( item.first );
+				py::dict const content = py::cast<py::dict>( item.second );
+				meq::SpeciesContent &out = input.species[ name ];
+				if ( content.contains( "maxwellians" ) )
+					for ( py::handle one : py::cast<py::list>( content[ "maxwellians" ] ) )
+					{
+						py::dict const m = py::cast<py::dict>( one );
+						meq::AnalyticMaxwellian maxwellian;
+						maxwellian.density = bandOrEmpty( m, "density" );
+						maxwellian.temperature = bandOrEmpty( m, "temperature" );
+						maxwellian.rotation = bandOrEmpty( m, "rotation" );
+						out.maxwellians.push_back( maxwellian );
+					}
+				if ( content.contains( "numerical" ) && !content[ "numerical" ].is_none() )
+				{
+					py::dict const f = py::cast<py::dict>( content[ "numerical" ] );
+					out.numerical.energy = py::cast<std::vector<double>>( f[ "energy" ] );
+					out.numerical.magneticMoment = py::cast<std::vector<double>>( f[ "magnetic_moment" ] );
+					out.numerical.values = py::cast<meq::BandProfile>( f[ "values" ] );
+				}
+			}
+		if ( !potential.is_none() )
+		{
+			py::tuple const pair = py::cast<py::tuple>( potential );
+			input.potential.s = py::cast<std::vector<double>>( pair[ 0 ] );
+			input.potential.values = py::cast<meq::BandProfile>( pair[ 1 ] );
+		}
+		return input;
+	}
 }
 
 namespace
@@ -945,4 +1069,131 @@ PYBIND11_MODULE( _meq, m )
 		      "Write what [output] and the options ask for. False where an "
 		      "inverse solve met its targets only at a best fit (meq's exit "
 		      "code 4); raises meq.OutputError where meq exits 3." );
+
+	py::class_<Snapshot>( m, "Snapshot",
+		"One converged state of a meq.Session, by value: what MaNTA's opaque "
+		"Equilibrium holds. No later resolve() changes it." )
+		.def_property_readonly( "sequence", []( Snapshot const &s ) { return s.held->sequence; },
+		      "Which of its session's solves it is, from one." )
+		.def_property_readonly( "newton_iterations", []( Snapshot const &s ) { return s.held->newtonIterations; } )
+		.def_property_readonly( "psi_inner", []( Snapshot const &s ) -> py::object
+		      {
+		          return s.held->hasPsiInner ? py::cast( s.held->psiInner ) : py::none();
+		      },
+		      "A box mirror's inner label, the flux at the electrode; None off a box." )
+		.def_property_readonly( "psi_boundary", []( Snapshot const &s ) { return s.held->psiBoundary; } )
+		.def_property_readonly( "psi_axis", []( Snapshot const &s ) { return s.held->psiAxis; },
+		      "A tokamak's psi_ax; 0 beside a box, whose inner label is psi_inner." )
+		.def_property_readonly( "input_fingerprint", []( Snapshot const &s ) { return s.held->inputFingerprint; },
+		      "The digest of the configuration and tables the state answers." )
+		.def_property_readonly( "state", []( Snapshot const &s )
+		      {
+		          return numbers( s.held->state, { static_cast<py::ssize_t>( s.held->state.size() ) } );
+		      },
+		      "( q, psi, psihat ), the solver's whole iterate, a copy." )
+		.def_property_readonly( "blocks", []( Snapshot const &s )
+		      {
+		          return py::make_tuple( s.held->fluxSize, s.held->potentialSize,
+		                                 s.held->state.size() - s.held->fluxSize - s.held->potentialSize );
+		      },
+		      "The sizes of state's q, psi and psihat blocks." )
+		.def( "lines", []( Snapshot const &s )
+		      {
+		          if ( !s.held->mirror )
+		              throw ConfigFailure( "meq: this snapshot has no open field lines: its support is not a box" );
+		          meq::MirrorGeometry const &family = *s.held->mirror;
+		          py::ssize_t const count = static_cast<py::ssize_t>( family.lines.size() );
+		          py::ssize_t const nodes = static_cast<py::ssize_t>( family.s.size() );
+		          py::dict out;
+		          out[ "s" ] = numbers( family.s, { nodes } );
+		          for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
+		          {
+		              std::vector<double> values;
+		              for ( meq::MirrorFieldLine const &line : family.lines )
+		                  values.push_back( column.of( line ) );
+		              out[ py::str( column.name ) ] = numbers( values, { count } );
+		          }
+		          for ( meq::MirrorNodeColumn const &column : meq::mirrorNodeColumns() )
+		          {
+		              std::vector<double> values;
+		              for ( meq::MirrorFieldLine const &line : family.lines )
+		                  values.insert( values.end(), ( line.*column.member ).begin(), ( line.*column.member ).end() );
+		              out[ py::str( column.name ) ] = numbers( values, { count, nodes } );
+		          }
+		          return out;
+		      },
+		      "A box mirror's open field lines at the session's own labels, under "
+		      "the _surfaces.nc's names: each per-line column shaped (lines,), R, Z, "
+		      "B and dR_dV shaped (lines, s), and s. No interpolation: the lines are "
+		      "at the psi_n the session was given (mirror_lines), or the ones its "
+		      "first extraction decided." )
+		.def( "decisions", []( Snapshot const &s )
+		      {
+		          py::dict out;
+		          out[ "psi_n" ] = s.held->mirrorDecisions.lines;
+		          out[ "nodes" ] = s.held->mirrorDecisions.nodes;
+		          out[ "modes" ] = s.held->mirrorDecisions.modes;
+		          out[ "inner_modes" ] = s.held->mirrorDecisions.innerModes;
+		          return out;
+		      },
+		      "The extraction's decisions the lines were read at, frozen for the "
+		      "session: the lines' psi_n, the node count and each line's modes." );
+
+	py::class_<Session>( m, "Session",
+		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
+		.def( py::init( []( std::string const &path, bool meshReady, py::dict const &profiles,
+		                    py::object const &mirrorLines )
+		      {
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
+		          options.configPath = path;
+		          if ( !mirrorLines.is_none() )
+		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
+		          return std::make_unique<Session>( options );
+		      } ),
+		      py::arg( "path" ), py::kw_only(), py::arg( "mesh_ready" ) = false,
+		      py::arg( "profiles" ) = py::dict(), py::arg( "mirror_lines" ) = py::none(),
+		      "Read a configuration, set the run up and solve it, as "
+		      "meq.Equilibrium(path).solve() does. `profiles` as Equilibrium's. "
+		      "`mirror_lines`, beside a box: the psi_n of the lines a transport "
+		      "code reads, in [alpha, 1 - alpha], frozen for the session with the "
+		      "rest of the extraction's decisions. Raises meq.ConfigError where "
+		      "meq exits 1 and meq.SolveError where it exits 2." )
+		.def_static( "from_dict",
+		      []( py::dict const &config, std::string const &baseDir, std::string const &name,
+		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines )
+		      {
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
+		          options.configPath = name;
+		          options.configText = toml::format( tomlFromPy( config ) );
+		          options.baseDirectory = baseDir;
+		          if ( !mirrorLines.is_none() )
+		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
+		          return std::make_unique<Session>( options );
+		      },
+		      py::arg( "config" ), py::kw_only(), py::arg( "base_dir" ) = "", py::arg( "name" ) = "<dict>",
+		      py::arg( "mesh_ready" ) = false, py::arg( "profiles" ) = py::dict(),
+		      py::arg( "mirror_lines" ) = py::none(),
+		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict." )
+		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
+		                     py::object const &potential, py::object const &warm )
+		      {
+		          std::shared_ptr<meq::EquilibriumSnapshot const> start;
+		          if ( !warm.is_none() )
+		              start = py::cast<Snapshot const &>( warm ).held;
+		          self.resolve( sessionInput( profiles, species, potential ), start );
+		      },
+		      py::kw_only(), py::arg( "profiles" ) = py::dict(), py::arg( "species" ) = py::none(),
+		      py::arg( "potential" ) = py::none(), py::arg( "warm" ) = py::none(),
+		      "Solve again with these tables, warm from `warm` (a Snapshot of this "
+		      "session) or the state the session holds. `profiles` maps slots to "
+		      "meq.Table or meq.BandTable, the rest standing as they were; "
+		      "`species` is the content -- {name: {'maxwellians': [{'density', "
+		      "'temperature', 'rotation'}], 'numerical': {...}}}, each profile a "
+		      "meq.BandTable -- and `potential` ( s, BandTable ), phi( psi_N, s ); "
+		      "what MEQ's source cannot read yet is refused. A resolve that fails "
+		      "leaves the session as it was." )
+		.def( "snapshot", []( Session &self ) { return Snapshot{ self.snapshot() }; },
+		      "The solved state as a meq.Snapshot, the same until the next resolve()." )
+		.def( "write", &Session::write,
+		      "Write what [output] asks for, for the state the session holds." );
 }
