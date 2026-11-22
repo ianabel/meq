@@ -5,6 +5,8 @@
 
 #include "mfem.hpp"
 
+#include <vector>
+
 /*
  * Carrying a solved potential onto a different mesh, at the order it was
  * computed with.
@@ -92,6 +94,45 @@ namespace meq
 			              mfem::Coefficient &fallback,
 			              mfem::GridFunction &target );
 
+			/**
+			 * CONTINUE THE SOURCE INTO THE BAND BETWEEN ITS Gamma_h AND Gamma
+			 * BY THE EXTENSION ITSELF. A curved run's Gamma_h is inscribed in
+			 * Gamma and moves towards it as the mesh refines, so a refined mesh
+			 * has nodes the previous one does not cover, every one of them
+			 * between the previous Gamma_h and Gamma -- the region the
+			 * extension already crosses to write the boundary data. Each such
+			 * node p is found on its transfer path: the face of Gamma_h and the
+			 * point x on it whose path x -> a( x ) of @a path (the family the
+			 * boundary data was transferred along) passes through p. Then
+			 *
+			 *     psi( p ) = psi_h( x ) + int_x^p grad_bar psi . dl,
+			 *
+			 * psi_h read AT x on the face's own cell and never beyond it, and
+			 * grad_bar psi = R q_h from that cell's flux polynomial along the
+			 * path's own segment -- mfem::PathIntegral on mfem::ElementExtension,
+			 * the lift the extension takes, with meq::ContourTracer's sign
+			 * (C u = -R q). So the warm start's value at p is the boundary
+			 * extension evaluated there.
+			 *
+			 * A NODE ON NO PATH IS A DEFECT: it is not between the previous
+			 * Gamma_h and Gamma, so something upstream is wrong. It throws
+			 * std::runtime_error naming the node.
+			 *
+			 * @param flux   q_h on the source mesh, MEQ's sign
+			 *               (GradShafranovSolver::flux()). Borrowed; null turns
+			 *               the continuation off, and uncovered nodes take the
+			 *               snap or the fallback as before.
+			 * @param path   the transfer path family, built on the source mesh
+			 *               as the run built its own. Borrowed.
+			 * @param gammaH the boundary attribute of Gamma_h on the source mesh.
+			 */
+			void setBandContinuation( mfem::GridFunction const *flux, mfem::TransferPath const *path,
+			                          int gammaH );
+
+			/// Nodes the last transfer() continued into the band, and the
+			/// segment length of each over its cell's size, delta/h.
+			std::vector<double> const &bandRatios() const;
+
 			/// Nodes outside the source mesh on the last transfer().
 			int missed() const;
 
@@ -119,6 +160,17 @@ namespace meq
 			int misses;
 			int points;
 			double worstDist;
+			/// setBandContinuation()'s path search and line integral, on every
+			/// point not inside a cell; throws for a point on no path.
+			void continueIntoBand( mfem::GridFunction const &source, mfem::Vector const &positions,
+			                       mfem::Vector &values );
+
+			mfem::GridFunction const *bandFlux = nullptr;
+			mfem::TransferPath const *bandPath = nullptr;
+			int bandGammaH = 0;
+			std::vector<double> ratios;
+			/// Per point of the last transfer(): continued into the band.
+			std::vector<char> continued;
 	};
 
 }

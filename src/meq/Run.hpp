@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "BandEdge.hpp"
 #include "Dataset.hpp"
 #include "EquilibriumSnapshot.hpp"
 #include "Profiles.hpp"
@@ -71,6 +72,15 @@ namespace meq
 		/// by slot: meq::makeSource()'s `tables`. The .nc lists them as
 		/// `profile_tables`.
 		ProfileTables profiles;
+
+		/// Profiles on the band psi_N in [ alpha, 1 - alpha ] alone, by slot,
+		/// as a mirror's transport code hands them over (PYTHON-PLAN.md PY-6,
+		/// *The edge*): the run extends each to [ 0, 1 ] by
+		/// meq::BandEdgeExtension, alpha `[output] MirrorBandEdge` and the
+		/// rest `[source]`'s BandEdge* keys, and the source reads the result
+		/// as it reads `profiles`. A rotating box's only; a slot in both maps
+		/// is refused.
+		BandProfiles bandProfiles;
 
 		/// A .nc a previous run of this configuration wrote, to start from in
 		/// place of the configuration's [initialguess]: on the same mesh that

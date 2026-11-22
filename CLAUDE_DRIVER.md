@@ -412,6 +412,13 @@ that is an infinite current density on `R = 0`. The source one is **ordered
 first**, because a bad `ψ_ax` is its consequence and the `ψ_ax` message's advice
 (look at the guess, look at the mesh) is wrong when the pole is the cause. Both
 exit 1 and write nothing; `docs/running.rst`'s gloss on code 1 covers them.
+**An answer with an element past the fold criterion** — `( 1/R ) ∂F/∂ψ ≥
+( k + 1 ) ∫_∂K τ ds/|K|` anywhere, `GradShafranovSolver::elementFold()` — exits
+**2** and writes nothing, unless the run is on `TauFollowsReaction`, which keeps
+every element below it: the converged equilibrium may be a spurious one, as
+GF1's L1 `k = 3` at the box default is (→ **[M-560](MEASUREMENTS.md#m-560)**).
+`c_K` is the plasma loops' `ReactionPeak` kernel under a Device, the point route
+for a source with no POD form, and the host loop otherwise; `λ_K` is per mesh.
 
 **A MIRROR GOES THROUGH THE SAME DRIVER, AND FIVE TOKAMAK ASSUMPTIONS ARE
 BRANCHED OR REFUSED BESIDE IT** (MR-5, `CLAUDE_FLOW.md`,
@@ -586,10 +593,19 @@ start in two places:
   it is every coefficient rather than an interpolation.
 * **Adaptive cycles after the first start from the previous cycle**
   interpolated onto the refined mesh, rather than cold — which would throw away
-  a converged answer at every refinement. The Dirichlet datum is the fallback
-  at nodes the coarse mesh does not cover — and on the curved path there really
-  are such nodes, since the computational domain grows as it refines: measured,
-  48 and 360 of them on `miller-adaptive`. The border's scalars come with it:
+  a converged answer at every refinement. On the curved path the inscribed
+  `Γ_h` grows towards `Γ` as it refines, so the refined mesh has nodes in the
+  band the coarse one leaves to `Γ`, 672 and 1248 of them on an adaptive
+  `limited-tokamak`. Each takes the Cockburn–Solano extension's continuation
+  (`FieldTransfer::setBandContinuation()`): `ψ_h` at the old `Γ_h` point whose
+  `VertexConePath` passes through it, plus the line integral of `q_h` along
+  that path, so `ψ_h` is read only on its cell and `q_h` is extrapolated only
+  along the extension's own transfer. The run prints `δ/h`; a node on no path
+  between the old `Γ_h` and `Γ` is a defect upstream and throws. The locator's
+  snap is for round-off only; the Dirichlet datum is the fallback for a
+  stored guess on another mesh (→ **[M-562](MEASUREMENTS.md#m-562)**). The
+  continuation is a host loop under a Device, the warm start's exception
+  (`CLAUDE.md`, *Status*). The border's scalars come with it:
   `psi_ax`, the X-point, the free currents and the I_p profile scale, each
   through a seed `makeSolver()` reads; `psi_bnd` starts afresh.
 

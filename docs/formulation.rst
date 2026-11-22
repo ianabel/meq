@@ -242,8 +242,16 @@ depends on the solution, as Nguyen, Peraire and Cockburn's :math:`s(u, \hat u)`
 does, and MEQ carries its derivative into every block and border column of
 the Jacobian, so Newton is quadratic. Where the reaction is weak — the
 vacuum, the edge — it is :math:`\tau_b` exactly. It does not lift a fold the
-posed problem has of its own. The margin is set by the fold: on the GF1
-benchmark it is above 6. It is off by default, host only, and
+posed problem has of its own. On the faces of an element it gives
+:math:`(k+1)\int_{\partial K}\tau\,ds/|K| \ge \theta\,\bar c_{\partial K}`,
+:math:`\bar c_{\partial K}` the mean of :math:`c` over them, so the element's
+ratio to the criterion is at most :math:`(c_K/\bar c_{\partial K})/\theta`,
+:math:`c_K` the largest :math:`c` in it: below one wherever :math:`\theta`
+exceeds how far :math:`c` peaks inside the element above its faces. The margin
+that solves is set by the fold instead: on the GF1 benchmark it is above 6.
+**Under a fixed** :math:`\tau` **a converged answer with an element past the
+criterion is refused** (:doc:`running`); the following :math:`\tau` is not
+checked. It is off by default, host only, and
 refused beside the exact cut rule, so a mirror running it sets ``CutRule = false``.
 Measure the margin and the accuracy on your own problem before relying on
 it; the figures are in ``MEASUREMENTS.md``.

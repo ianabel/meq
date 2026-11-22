@@ -344,6 +344,22 @@ A magnetic mirror's run (``[source] SupportShape = "box"``) also carries:
        exterior coupling is exact only where the fraction is zero, and the run
        warns above :math:`10^{-4}`. The cure is a ``[boundary.exterior]
        Radius`` beyond the plasma
+   * - ``band_edge``, ``band_edge_order``, ``band_edge_smoothness``,
+       ``band_tables``
+     - a rotating box only: :math:`\alpha` (``[output] MirrorBandEdge``), the
+       band-edge extension's edge order :math:`j` and its join's smoothness,
+       and, where profiles came as band tables, each slot with its kind, its
+       knots and the extension's intervals a side
+       (:ref:`configuration-band-edge`)
+   * - ``band_edge_density_ratio_inner_<species>``,
+       ``band_edge_density_ratio_outer_<species>``,
+       ``band_edge_source_ratio_inner``, ``band_edge_source_ratio_outer``,
+       ``band_edge_warning_ratio``
+     - a rotating box only: at the band's edges on the solved midplane,
+       :math:`\psi_N = \alpha` (inner) and :math:`1 - \alpha` (outer), each
+       species' true-midplane density and :math:`|F|/R` (:math:`\mu_0
+       j_\phi`) against their peaks over :math:`[0, 1]`, and the threshold the
+       run warned above
 
 .. _output-midplane:
 

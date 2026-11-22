@@ -357,6 +357,13 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     converged state, evaluate its field residual in a double build, and
     compare it row block by row block with single's own evaluation, to find
     which rows carry the 4e-8 evaluation error.
+  - GF1 IS ABOVE 5e-7 IN SINGLE (M-570), where M-482 has the shipped mirrors
+    at it: at k = 2, PlasmaSize 0.1, three species at GF1's pressure,
+    single's psi_inner is 6.5e-6 from double's, psi_bnd 3.7e-6, B_Z 1.05e-5
+    and the true-midplane carbon density 5.4e-5. BandEdgeSweep reads it as a
+    red at its smallest alpha: carbon's tube content moves 3.9e-5 between two
+    single solves, against the bound 3.1e-5 double meets with 7e-8.
+    Unmeasured: whether CompensatedResidual moves it.
   - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
     once the switch lands (a pure-single pathway): SourceIntegrator's F and
     psi at the quadrature point (the Source hierarchy is double); the
@@ -2324,23 +2331,48 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
   x160 needs only theta > 2. Open on it:
   * THE RESCUED SOLVES CRAWL: 12 and 16 steps on GF1 L0 k = 1 at theta = 10
     and 6, 12-13 on the mirror at 8e20, and the DEFAULT itself takes 15 at
-    4e20 (M-348). Crawling is a defect report, unlocated;
-  * the default's GF1 L1 k = 3 converges, in 11 steps, to a solution 6.1e-4
-    from the resolved answer, 58x the following tau's error there: a second
-    discrete solution, not examined;
+    4e20 (M-348). ON HOLD, localised with MEQ_BORDER_LOCALISE (the field
+    residual and Newton's miss R(a) - (1 - a) R0 by element, with the
+    element criterion c/lambda of M-347):
+    - the default at 4e20 is the element fold: from step 2 one element
+      (R 0.238, z 0.025) carries 66-100% of the residual and the miss at
+      c/lambda 4.8 to 1.4e8, step 7's full step all of it; its converged
+      answer still has c/lambda 3.3 there and sits 1.44e-4 from tau0 = 30's,
+      30x the following tau's -- the M-560 picture, unexamined as a root;
+    - the mirror at 8e20 under theta = 10 is curvature: the miss on the
+      midplane elements near R 0.22-0.27 falls faster than a^2, c/lambda
+      0.13-0.2, no element near its fold;
+    - GF1 L0 k = 1 at theta = 6 and 10 is a kink: the miss sits in the
+      elements beside the limiter label and the plasma edge, c/lambda 0.1-0.56,
+      and falls as a (first order) over five halvings before collapsing. The
+      candidates are max( tau_b, follow )'s branch switching inside the step,
+      for which the instrument counts switched face points (written, not
+      run), and the fixed rule's pointwise gate at the edge: tau0 = 30 on
+      GF1 L1 k = 1 takes 11 steps on the fixed rule and 7 on the cut rule;
+  * DECIDED (the user): an answer past the element fold criterion is
+    refused, exit 2 and nothing written, under any fixed tau; the
+    following tau is exempt (M-560). free-boundary-halfdisc runs on
+    TauFollowsReaction = 10, its axis column being 6.27 past the
+    criterion at tau = 1 on every mesh (c_K and lambda_K both 1/h there).
+    The criterion refuses resolved answers too (GF1 at tau0 = 3.5 and 3.3),
+    and the local block's definiteness does not separate them (M-560).
+    NEXT, in order: (1) the cut rule's reading of a cut element for the
+    face term, below; (2) TauFollowsReaction = 10 the HOST default, boxes
+    included, with --device keeping a fixed tau and the refusal until
+    DEVICE-PLAN.md section 8's stages 2-5 land. theta = 10 is an empirical
+    margin, the user's documented exception to derived defaults: the bound
+    c_K/lambda_K <= ( c_K/cbar_dK )/theta holds by construction only where
+    theta exceeds how far c peaks inside an element above its faces, and
+    what solves is set by the fold (6 < theta <= 8 on GF1 L0 k = 2, theta > 2
+    on the three-species mirror; M-348, M-349). At theta = 10 machine-c-mast,
+    machine-d-tcv-shaped and q-driven exit 2 where they pass on a fixed tau;
+    they keep an explicit Tau until that is diagnosed;
   * no case checks GF1's psi_bnd column face term against its difference:
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's
     host element loop, and the columns' face loops are serial;
   * THE CUT RULE: the face term has no reading of a cut element, so the key
     is refused beside CutRule = true, the box's default;
-  * UNDER CUDA THE ELEMENT LOOP ON THE FOLLOWING TAU DOES NOT CONVERGE
-    (FollowingTauSeam_cuda, setFaceTauSeam( false )): a bordered Newton step
-    finds no damping that gives a finite residual, where the same route under
-    debug and on the host converges in the seam's step count. It is
-    meq::DeviceNPCOperator's fallback for any call the batched route
-    declines, so the defect is the fallback's under CUDA, unlocated; the
-    seam's own cuda parity waits on it (M-540);
   * THE DEVICE, which is why it cannot become the box default yet. The
     residual and gradient take upstream's seam wherever MEQ's device
     integrand does (M-540); the border columns' face term, the frozen tau of
@@ -2594,3 +2626,21 @@ Raised 2026-11-09 (MEASUREMENTS.md M-386; DEVICE-PLAN.md section 9).
   Done when each caller carries its integrand as data, and the point route's
   counter (devicePointRoutesTaken() less the device forms') reads zero on the
   shipped examples under --device cuda.
+
+
+================================================================================
+PointLocator::locate() asked once per point faults under the debug Device
+Raised 2026-11-20.
+================================================================================
+
+  In the single (CUDA) build, WarmStartTests' band case, written to ask one
+  PointLocator for one point at a time (an mfem::Vector of two per call),
+  took SIGSEGV inside locateOnDevice() on memory the debug Device had
+  protected, once the binary's earlier cases had configured that Device; run
+  alone, with no Device, it passed. The case now asks once for the whole
+  cloud, as FieldTransfer and GradShafranovSolver's own locator do (each
+  builds a locator and asks it once), so no caller in the tree takes the
+  path. Unlocated: whether it is the second locate() on one locator or the
+  small Vector's memory, and whether under cuda the same calls read stale
+  data instead of faulting. Closes: a PointLocatorTests case asking one
+  locator twice, and once per point, under debug and cuda, green.

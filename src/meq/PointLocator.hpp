@@ -235,6 +235,20 @@ namespace meq
 			bool usedDevice() const { return deviceUsed; }
 
 			/**
+			 * HOW FAR THE SNAP MAY MOVE A POINT, as a fraction of the bin's
+			 * larger side; 1, a whole bin, by default. A point whose nearest
+			 * element is farther than that is a miss (code 2).
+			 *
+			 * Measured on adaptive limited-tokamak's cycle-to-cycle warm start
+			 * (MEASUREMENTS.md M-562): at a whole bin one node snaps 0.12 m and
+			 * single's next cycle crawls; at the inside test's slack 672 nodes
+			 * the stored mesh does not cover take the datum, and it crawls too.
+			 *
+			 * @throws std::invalid_argument unless positive and finite.
+			 */
+			void setSnapReach( double fractionOfBin );
+
+			/**
 			 * The bin grid itself, for a caller that wants a spatial
 			 * NEIGHBOURHOOD rather than the element containing a point.
 			 *
@@ -280,6 +294,7 @@ namespace meq
 			mfem::real_t rMin = 0.0, zMin = 0.0, dR = 1.0, dZ = 1.0;
 			int binsR = 1, binsZ = 1;
 			bool anyCurved = false;
+			double snapFraction = 1.0;
 
 			// Results of the last locate().
 			mfem::Array<int> element;
@@ -312,7 +327,8 @@ namespace meq
 	                     int binsR, int binsZ,
 	                     mfem::real_t const *positions, int points,
 	                     int *element, unsigned int *code,
-	                     mfem::real_t *reference, mfem::real_t *distance );
+	                     mfem::real_t *reference, mfem::real_t *distance,
+	                     mfem::real_t reach );
 
 }
 

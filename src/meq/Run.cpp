@@ -12,6 +12,7 @@
 #include "mfem.hpp"
 
 
+#include "meq/BandEdge.hpp"
 #include "meq/BoundaryShape.hpp"
 #include "meq/BuildInfo.hpp"
 #include "meq/Coils.hpp"
@@ -43,6 +44,7 @@
 #include "meq/WarmStart.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -168,6 +170,66 @@ namespace
 			out += value.as_boolean() ? "true" : "false";
 		else
 			out += toml::format( value );
+	}
+
+	/**
+	 * THE BAND TABLES EXTENDED TO THE LABELS (PYTHON-PLAN.md PY-6, *The
+	 * edge*): each of @a bands by meq::BandEdgeExtension at alpha
+	 * `[output] MirrorBandEdge` and `[source]`'s BandEdge* keys, the edge
+	 * order derived as the polynomial degree, into @a tables, which the
+	 * source then reads like any other. A rotating box's only, since only a
+	 * box has two labels and only a rotating source takes tables; a slot in
+	 * both maps is refused rather than one of the two silently winning.
+	 * Returns the extension's options for the report, and in @a summary
+	 * each slot with its kind and the interval count in force.
+	 *
+	 * @throws std::invalid_argument for any of those, or as the extension
+	 *         refuses a band, naming the slot.
+	 */
+	meq::BandEdgeOptions extendBandTables( meq::Configuration const &config,
+	                                       meq::BandProfiles const &bands,
+	                                       meq::ProfileTables &tables, std::string &summary )
+	{
+		summary.clear();
+		meq::SourceConfig const &source = config.getSource();
+		meq::BandEdgeOptions options;
+		options.alpha = config.getOutput().mirrorBandEdge;
+		options.edgeOrder = source.bandEdgeOrder.value_or( config.getDiscretisation().polynomialDegree );
+		options.smoothness = source.bandEdgeSmoothness;
+		options.intervals = source.bandEdgeIntervals;
+		if ( bands.empty() )
+			return options;
+
+		if ( source.type != meq::SourceType::Rotating || !source.supportIsBox() )
+			throw std::invalid_argument(
+				"band tables -- profiles on psi_N in [ alpha, 1 - alpha ], extended by MEQ to the "
+				"labels -- are a rotating mirror's: they need [source] Type = \"rotating\" and "
+				"SupportShape = \"box\", whose two labels the extension reaches" );
+		for ( auto const &entry : bands )
+		{
+			if ( tables.count( entry.first ) )
+				throw std::invalid_argument( "the slot \"" + entry.first + "\" is given both as a table and as a "
+				                             "band table: give one" );
+			try
+			{
+				meq::BandEdgeKind const kind = meq::bandEdgeKindOfSlot( entry.first );
+				if ( !meq::bandEdgeSlotIsRead( entry.first ) )
+					throw std::invalid_argument( "no source reads this slot yet: the band-edge map takes it "
+					                             "(meq::bandEdgeKindOfSlot()), and the rotating source reads "
+					                             "the Maxwellians' density, temperature and Omega" );
+				meq::BandEdgeExtension const extension( options, kind );
+				tables[ entry.first ] = extension.table( entry.second, meq::bandEdgeSignFree( entry.first ) );
+				summary += ( summary.empty() ? "" : "; " ) + entry.first + " ("
+				           + ( kind == meq::BandEdgeKind::Vanishing ? "vanishing" : "held" ) + ", "
+				           + std::to_string( entry.second.size() ) + " knots, "
+				           + std::to_string( extension.intervals() ) + " intervals a side)";
+			}
+			catch ( std::invalid_argument const &error )
+			{
+				throw std::invalid_argument( "the band table for \"" + entry.first + "\": " + error.what() );
+			}
+		}
+		return options;
 	}
 
 	/// The configuration's half of inputFingerprint(): the precision and the
@@ -911,6 +973,7 @@ struct meq::Run::Impl
 		  configText( options.configText ),
 		  baseDirectory( options.baseDirectory ),
 		  profiles( options.profiles ),
+		  bandProfiles( options.bandProfiles ),
 		  restartFrom( options.restartFrom ),
 		  heldCrossing( options.heldCrossing ),
 		  mirrorDecisions( options.mirrorDecisions ),
@@ -1003,7 +1066,14 @@ struct meq::Run::Impl
 	std::string const argument;
 	std::string const configText;
 	std::string const baseDirectory;
+	// options.profiles, and after configure() the band tables extended into
+	// it (extendBandTables()): what the source reads.
 	meq::ProfileTables profiles;
+	meq::BandProfiles const bandProfiles;
+	// The extension in force, and each band table's slot and kind, for the
+	// report and the .nc.
+	meq::BandEdgeOptions bandEdge;
+	std::string bandSummary;
 	std::string const restartFrom;
 	std::vector<meq::Knot> const heldCrossing;
 
@@ -1016,6 +1086,27 @@ struct meq::Run::Impl
 	}
 
 	std::vector<meq::Knot> answerCrossing();
+
+	/**
+	 * THE BAND EDGES ON THE ANSWER (PYTHON-PLAN.md PY-6): each species'
+	 * density and |F|/R where the band's edge surfaces, psi_N = alpha and
+	 * 1 - alpha, cross z = 0, each against its own peak along the solved
+	 * midplane crossing over [ 0, 1 ]. The densities are the true-midplane
+	 * ones the .nc writes (meq::densityOnCurve()), whatever the gauge; |F|/R
+	 * is mu0 |j_phi|, as RotatingSource::labelCheck() reads it. Inner is
+	 * psi_N = alpha, beside the electrode's label.
+	 */
+	struct BandEdgeRatios
+	{
+		bool applies = false;
+		std::vector<std::string> species;
+		std::vector<std::array<double, 2>> density;
+		std::array<double, 2> source{};
+		double warningRatio = meq::bandEdgeWarningRatioDefault;
+		double largest = 0.0;
+	};
+	BandEdgeRatios bandEdgeRatios();
+	BandEdgeRatios bandEdgeReport;
 	void ensurePostProcessed();
 
 	/*
@@ -1172,6 +1263,20 @@ struct meq::Run::Impl
 	std::unique_ptr<mfem::FiniteElementCollection> previousCollection;
 	std::unique_ptr<mfem::FiniteElementSpace> previousSpace;
 	std::unique_ptr<mfem::GridFunction> previousPotential;
+	/// The previous cycle's q_h on its own mesh, and its transfer path's
+	/// search length, for the warm start's band (FieldTransfer::
+	/// setBandContinuation()); curved runs only.
+	std::unique_ptr<mfem::FiniteElementCollection> previousFluxCollection;
+	std::unique_ptr<mfem::FiniteElementSpace> previousFluxSpace;
+	std::unique_ptr<mfem::GridFunction> previousFlux;
+	double previousSearchLength = 0.0;
+	int previousGammaH = 0;
+	/// The previous mesh's transfer paths, built as the cycle built its own,
+	/// for the band; after previousMesh, so it dies first.
+	std::unique_ptr<mfem::VertexConePath> previousPath;
+	/// The current cycle's transfer-path search length, the extension's own
+	/// transfer distance.
+	double pathSearchLength = 0.0;
 	std::unique_ptr<mfem::GridFunction> carried;
 	std::unique_ptr<mfem::GridFunction> sweepState;
 	int supportSweeps = 0;
@@ -1831,6 +1936,49 @@ meq::Run::Impl::ScaleOfAnswer meq::Run::Impl::scaleOfAnswer() const
 double meq::Run::Impl::deliveredToroidalFlux( meq::ToroidalFieldSpline const &field ) const
 {
 	return meq::deliveredToroidalFlux( *solver, field, targetSign( *safetyFactorTarget ) );
+}
+
+meq::Run::Impl::BandEdgeRatios meq::Run::Impl::bandEdgeRatios()
+{
+	BandEdgeRatios out;
+	meq::NormalisedRotatingSource const *scaled = dynamic_cast<meq::NormalisedRotatingSource const *>(
+		plasmaSource ? plasmaSource.get() : source.get() );
+	if ( !scaled || !config->getSource().supportIsBox() )
+		return out;
+
+	// Psi = 1 - psi_N: the inner band edge, psi_N = alpha, is Psi = 1 - alpha.
+	double const alpha = config->getOutput().mirrorBandEdge;
+	std::vector<double> const at = { 1.0 - alpha, alpha };
+	auto const curve = std::make_shared<meq::SplineProfile const>( answerCrossing() );
+	meq::RotatingSource const &rotating = scaled->unnormalised();
+
+	out.applies = true;
+	out.warningRatio = config->getSource().bandEdgeWarningRatio.value_or( meq::bandEdgeWarningRatioDefault );
+	int const samples = 1024;
+	for ( std::size_t sp = 0; sp < rotating.species().size(); ++sp )
+	{
+		std::shared_ptr<meq::SplineProfile const> const density = meq::densityOnCurve( rotating, sp, *curve );
+		double peak = 0.0;
+		for ( int i = 0; i <= samples; ++i )
+			peak = std::max( peak, std::fabs( ( *density )( static_cast<double>( i )/samples ) ) );
+		std::array<double, 2> ratio{};
+		for ( int side = 0; side < 2; ++side )
+		{
+			double const value = std::fabs( ( *density )( at[ side ] ) );
+			peak = std::max( peak, value );
+			ratio[ side ] = value;
+		}
+		for ( double &r : ratio )
+			r = peak > 0.0 ? r/peak : 0.0;
+		out.species.push_back( config->getSource().getRotating().species[ sp ].name );
+		out.density.push_back( ratio );
+		out.largest = std::max( { out.largest, ratio[ 0 ], ratio[ 1 ] } );
+	}
+	meq::RotatingSource::CurveReading const f = rotating.sourceAlong( curve, at, samples );
+	for ( int side = 0; side < 2; ++side )
+		out.source[ side ] = f.peak > 0.0 ? f.values[ side ]/f.peak : 0.0;
+	out.largest = std::max( { out.largest, out.source[ 0 ], out.source[ 1 ] } );
+	return out;
 }
 
 std::vector<meq::Knot> meq::Run::Impl::answerCrossing()
@@ -2641,10 +2789,11 @@ int meq::Run::Impl::configure()
 			          && ( lines.empty() || mirrorDecisions.modes.size() != lines.size() ) )
 				refusal = "mode counts are given one per given line";
 			for ( std::size_t i = 0; refusal == nullptr && i < lines.size(); ++i )
-				if ( !( lines[ i ] >= alpha && lines[ i ] <= 1.0 - alpha )
+				if ( !( lines[ i ] >= alpha - meq::bandEdgeAbscissaTolerance
+				        && lines[ i ] <= 1.0 - alpha + meq::bandEdgeAbscissaTolerance )
 				     || ( i > 0 && !( lines[ i ] > lines[ i - 1 ] ) ) )
 					refusal = "the lines' psi_n are strictly ascending in the band [ alpha, 1 - alpha ],\n"
-					          "     alpha [output] MirrorBandEdge";
+					          "     alpha [output] MirrorBandEdge, to bandEdgeAbscissaTolerance";
 			for ( std::size_t const modes : mirrorDecisions.modes )
 				if ( refusal == nullptr && modes == 0 )
 					refusal = "a given mode count is at least 1";
@@ -2655,6 +2804,16 @@ int meq::Run::Impl::configure()
 				return ConfigurationError;
 			}
 		}
+
+		// THE BAND TABLES, EXTENDED TO THE LABELS before anything reads the
+		// profiles -- the fingerprint included, which then covers what the
+		// source reads.
+		bandEdge = extendBandTables( *config, bandProfiles, profiles, bandSummary );
+		if ( !bandProfiles.empty() )
+			std::printf( "     band tables extended from psi_N in [ %g, %g ] to the labels at edge order "
+			             "j = %d, C^%d: %s\n",
+			             bandEdge.alpha, 1.0 - bandEdge.alpha, bandEdge.edgeOrder, bandEdge.smoothness,
+			             bandSummary.c_str() );
 
 		// THE INPUTS' FINGERPRINT, for the .nc and for a restart to compare.
 		{
@@ -4604,12 +4763,31 @@ int meq::Run::Impl::setUp()
 			meq::FieldTransfer transfer( *previousMesh );
 			carried = std::make_unique<mfem::GridFunction>(
 				fresh->potential().FESpace() );
+			if ( previousFlux )
+			{
+				// THE PATHS THE PREVIOUS CYCLE'S BOUNDARY DATA WAS TRANSFERRED
+				// ALONG: the same family, level set and search on the same mesh,
+				// so the band's value at a node is that extension's at it.
+				previousPath = std::make_unique<mfem::VertexConePath>(
+					*previousMesh, previousGammaH, levelSet.value,
+					previousSearchLength, 16, 3, 32, 1e-13, 100, false, true );
+				previousPath->SetLevelSetGradient( levelSet.gradient );
+				transfer.setBandContinuation( previousFlux.get(), previousPath.get(), previousGammaH );
+			}
 			int const missed = transfer.transfer( *previousPotential, zero, *carried );
 			fresh->setInitialGuess( *carried );
 
 			std::printf( "MEQ: warm start from the previous cycle: %d of %d nodes "
 			             "interpolated, %d fell outside it\n",
 			             transfer.queried() - missed, transfer.queried(), missed );
+			std::vector<double> ratios = transfer.bandRatios();
+			if ( !ratios.empty() )
+			{
+				std::sort( ratios.begin(), ratios.end() );
+				std::printf( "     %zu in the band its Gamma_h left to Gamma, continued with its "
+				             "flux: delta/h median %.3g, largest %.3g\n",
+				             ratios.size(), ratios[ ratios.size()/2 ], ratios.back() );
+			}
 		}
 		else if ( config->getInitialGuess().type == meq::InitialGuessType::Ramp
 		          || config->getInitialGuess().type == meq::InitialGuessType::Bump
@@ -4979,9 +5157,10 @@ int meq::Run::Impl::solve()
 			// graded mesh the coarse part needs the long search and the fine part
 			// is not harmed by being given one; ExtensionConvergence.cpp uses six
 			// h on a uniform mesh, where the two are the same number.
+			pathSearchLength = 12.0*domain->largestElement();
 			path = std::make_unique<mfem::VertexConePath>(
 				domain->computational(), domain->gammaHAttribute(), levelSet.value,
-				12.0*domain->largestElement(), 16, 3, 32, 1e-13, 100, false, true );
+				pathSearchLength, 16, 3, 32, 1e-13, 100, false, true );
 			path->SetLevelSetGradient( levelSet.gradient );
 			widened = path->NumWidened();
 			gammaHMarker = &domain->gammaHMarker();
@@ -6717,6 +6896,9 @@ int meq::Run::Impl::solve()
 		 * and the collection, so replacing either first would leave it pointing
 		 * at freed memory even though nothing reads it in between.
 		 */
+		previousPath.reset();
+		previousFlux.reset();
+		previousFluxSpace.reset();
 		previousPotential.reset();
 		previousSpace.reset();
 		previousMesh.reset();
@@ -6727,6 +6909,22 @@ int meq::Run::Impl::solve()
 			previousMesh.get(), previousCollection.get() );
 		previousPotential = std::make_unique<mfem::GridFunction>( previousSpace.get() );
 		*previousPotential = solver->potential();
+		// q_h too, on the curved path, where the refined mesh has nodes in the
+		// band this one leaves to Gamma: the warm start continues psi across
+		// it with the flux, as the extension carries the datum.
+		if ( domain )
+		{
+			mfem::GridFunction const &flux = solver->flux();
+			previousFluxCollection.reset( mfem::FiniteElementCollection::New(
+				flux.FESpace()->FEColl()->Name() ) );
+			previousFluxSpace = std::make_unique<mfem::FiniteElementSpace>(
+				previousMesh.get(), previousFluxCollection.get(), flux.FESpace()->GetVDim(),
+				flux.FESpace()->GetOrdering() );
+			previousFlux = std::make_unique<mfem::GridFunction>( previousFluxSpace.get() );
+			*previousFlux = flux;
+			previousSearchLength = pathSearchLength;
+			previousGammaH = domain->gammaHAttribute();
+		}
 
 		// EVERYTHING BUILT ON THIS MESH DIES FIRST. See the declarations above.
 		solver.reset();
@@ -7760,6 +7958,50 @@ int meq::Run::Impl::solve()
 						exteriorSource.reach );
 				}
 			}
+			/*
+			 * THE BAND EDGES (PYTHON-PLAN.md PY-6): the extension from the band
+			 * to the labels is an invention, kept controllable by reporting
+			 * how much of the profile it carries, on every rotating box.
+			 * Small ratios are a requirement on the transport code's boundary
+			 * conditions, so above the threshold it is a warning, not a
+			 * refusal.
+			 */
+			if ( config->getSource().type == meq::SourceType::Rotating )
+			{
+				try
+				{
+					bandEdgeReport = bandEdgeRatios();
+				}
+				catch ( std::runtime_error const &folded )
+				{
+					bandEdgeReport = BandEdgeRatios();
+					std::fflush( stdout );
+					std::fprintf( stderr, "MEQ: warning: the solved midplane has no crossing table, so the "
+					              "band edges are not reported: %s\n", folded.what() );
+				}
+				if ( bandEdgeReport.applies )
+				{
+					double const alpha = config->getOutput().mirrorBandEdge;
+					std::printf( "     band edges psi_N = %g and %g, against each peak on the solved midplane:",
+					             alpha, 1.0 - alpha );
+					for ( std::size_t sp = 0; sp < bandEdgeReport.species.size(); ++sp )
+						std::printf( " n_%s %.3e, %.3e;", bandEdgeReport.species[ sp ].c_str(),
+						             bandEdgeReport.density[ sp ][ 0 ], bandEdgeReport.density[ sp ][ 1 ] );
+					std::printf( " abs( F )/R %.3e, %.3e\n", bandEdgeReport.source[ 0 ],
+					             bandEdgeReport.source[ 1 ] );
+					if ( bandEdgeReport.largest > bandEdgeReport.warningRatio )
+					{
+						std::fflush( stdout );
+						std::fprintf( stderr,
+							"MEQ: warning: at the band edges psi_N = %g and %g the profiles stand at up to\n"
+							"     %.3e of their peaks, above BandEdgeWarningRatio %.3e: the extension\n"
+							"     from the band to the labels carries that much of the plasma, and it\n"
+							"     is an invention (PYTHON-PLAN.md PY-6). Let the profiles fall further\n"
+							"     towards the band's edges, or move [output] MirrorBandEdge in.\n",
+							alpha, 1.0 - alpha, bandEdgeReport.largest, bandEdgeReport.warningRatio );
+					}
+				}
+			}
 			if ( supportNodes.inside == 0 )
 			{
 				std::fflush( stdout );
@@ -7776,6 +8018,78 @@ int meq::Run::Impl::solve()
 		// The deferred one, now that the cause has had its chance.
 		if ( axisRefused )
 			return ConfigurationError;
+
+		/*
+		 * AN ANSWER PAST THE ELEMENT FOLD IS NOT REPORTED. Where an element's
+		 * reaction ( 1/R ) dF/dpsi reaches ( k + 1 ) int_dK tau ds/|K|, its
+		 * local problem is singular, and the discrete equilibrium Newton
+		 * converged to may be a spurious one: GF1's L1 k = 3 at the box
+		 * default lands 6.1e-4 from the resolved answer that way, with no
+		 * other sign (MEASUREMENTS.md M-560). setTauFollowsReaction() keeps
+		 * every element below the criterion, so a run on it is not checked.
+		 */
+		if ( solver->isNonlinear() && !( config->getDiscretisation().tauFollowsReaction > 0.0 ) )
+		{
+			meq::GradShafranovSolver::ElementFold const fold = solver->elementFold();
+			// A DIAGNOSTIC: the local blocks of the elements past the criterion,
+			// MEQ_ELEMENT_SPECTRA set (GradShafranovSolver::elementLocalSpectra()).
+			if ( char const *const wanted = std::getenv( "MEQ_ELEMENT_SPECTRA" );
+			     wanted != nullptr && *wanted != '\0' )
+			{
+				int const ne = fold.elements;
+				meq::GradShafranovSolver::ElementFold const all = solver->elementFold( ne );
+				std::vector<int> flagged;
+				for ( auto const &e : all.worstElements )
+					if ( e.ratio >= 1.0 || flagged.empty() )
+						flagged.push_back( e.element );
+				std::vector<meq::GradShafranovSolver::LocalSpectrum> const spectra =
+					solver->elementLocalSpectra( flagged );
+				int schurIndefinite = 0, potentialIndefinite = 0;
+				double leastSchur = std::numeric_limits<double>::infinity();
+				for ( auto const &s : spectra )
+				{
+					schurIndefinite += s.schurNegative > 0 ? 1 : 0;
+					potentialIndefinite += s.potentialNegative > 0 ? 1 : 0;
+					leastSchur = std::min( leastSchur, s.schurLeast/s.schurLargest );
+				}
+				std::fflush( stdout );
+				std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: %zu elements checked, %d past c/lambda; "
+				              "S = Mp + B Mu^-1 B^T indefinite on %d, least lambda_min/|lambda|_max %.6e; "
+				              "sym( Mp ) indefinite on %d\n",
+				              spectra.size(), fold.past, schurIndefinite, leastSchur, potentialIndefinite );
+				std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA:  elem        R         z    c/lambda   S min/max  S neg   Mp min/max Mp neg  <1,G 1>/|K|\n" );
+				for ( std::size_t i = 0; i < spectra.size(); ++i )
+				{
+					auto const &s = spectra[ i ];
+					std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: %5d %9.4f %9.4f %10.4g %11.4e %5d %12.4e %5d %12.4e\n",
+					              s.element, s.radius, s.z, all.worstElements[ i ].ratio,
+					              s.schurLeast/s.schurLargest, s.schurNegative,
+					              s.potentialLeast/s.potentialLargest, s.potentialNegative,
+					              s.reactionOnConstant );
+				}
+			}
+			if ( fold.past > 0 )
+			{
+				std::fflush( stdout );
+				std::fprintf( stderr,
+					"MEQ: the answer is refused: %d of %d elements are past the element fold\n"
+					"     criterion, ( 1/R ) dF/dpsi >= ( k + 1 ) int_dK tau ds/|K|, the worst at\n",
+					fold.past, fold.elements );
+				for ( auto const &e : fold.worstElements )
+					if ( e.ratio >= 1.0 )
+						std::fprintf( stderr, "       ( R, z ) = ( %.4f, %.4f ), %.3g times the criterion\n",
+						              e.radius, e.z, e.ratio );
+				std::fprintf( stderr,
+					"     Such an element's local problem is singular, and the equilibrium\n"
+					"     converged to may be a SPURIOUS one: on GF1 the box default lands\n"
+					"     6.1e-4 from the resolved answer this way (MEASUREMENTS.md M-560).\n"
+					"     [discretisation] TauFollowsReaction = theta, with theta above about 8\n"
+					"     (M-348, M-349), raises tau where the reaction needs it and solves\n"
+					"     it; beside a box support it needs CutRule = false. A finer mesh or a\n"
+					"     larger Tau also lowers the ratio. Nothing has been written.\n" );
+				return SolveFailed;
+			}
+		}
 
 		if ( adapt.enabled )
 		{
@@ -8936,6 +9250,28 @@ int meq::Run::Impl::write()
 				writer.attribute( "axial_cutoff_value", axialCutoff.atCutoff );
 				writer.attribute( "axial_cutoff_relative", axialCutoff.relative );
 				writer.attribute( "axial_cutoff_samples", axialCutoff.cutoffSamples );
+			}
+			// THE BAND (PYTHON-PLAN.md PY-6): alpha, the extension that made
+			// any band tables whole, and the edge ratios on the answer.
+			if ( config->getSource().type == meq::SourceType::Rotating )
+			{
+				writer.attribute( "band_edge", config->getOutput().mirrorBandEdge );
+				writer.attribute( "band_edge_order", bandEdge.edgeOrder );
+				writer.attribute( "band_edge_smoothness", bandEdge.smoothness );
+				if ( !bandSummary.empty() )
+					writer.attribute( "band_tables", bandSummary );
+				if ( bandEdgeReport.applies )
+				{
+					for ( std::size_t sp = 0; sp < bandEdgeReport.species.size(); ++sp )
+					{
+						std::string const name = variableName( bandEdgeReport.species[ sp ] );
+						writer.attribute( "band_edge_density_ratio_inner_" + name, bandEdgeReport.density[ sp ][ 0 ] );
+						writer.attribute( "band_edge_density_ratio_outer_" + name, bandEdgeReport.density[ sp ][ 1 ] );
+					}
+					writer.attribute( "band_edge_source_ratio_inner", bandEdgeReport.source[ 0 ] );
+					writer.attribute( "band_edge_source_ratio_outer", bandEdgeReport.source[ 1 ] );
+					writer.attribute( "band_edge_warning_ratio", bandEdgeReport.warningRatio );
+				}
 			}
 			// MR-0's: int |F|/R beyond Gamma and on D_h, in the same units, and
 			// the fraction outside -- the DtN is exact only where it is zero.

@@ -268,7 +268,7 @@ namespace meq
 			return false;
 		bool const two = quantity == PlasmaQuantity::NormalisationCorner
 		                 || quantity == PlasmaQuantity::TableReach;
-		if ( quantity != PlasmaQuantity::Current && !two )
+		if ( quantity != PlasmaQuantity::Current && quantity != PlasmaQuantity::ReactionPeak && !two )
 			return false;
 		if ( two && second == nullptr )
 			return false;
@@ -308,6 +308,7 @@ namespace meq
 		if ( quantity == PlasmaQuantity::Current
 		     || quantity == PlasmaQuantity::NormalisationCorner
 		     || quantity == PlasmaQuantity::TableReach
+		     || quantity == PlasmaQuantity::ReactionPeak
 		     || quantity == PlasmaQuantity::PsiIntegrandColumn )
 			return false;
 		if ( constants.elementCount != elements )

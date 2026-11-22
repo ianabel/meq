@@ -34,6 +34,7 @@ add_compile_definitions(
 # Each entry is the base name of a file in unit/, and by convention tests the
 # unit of the same name: ConfigTests.cpp tests src/meq/Config.cpp.
 set(MEQ_UNIT_TESTS
+	BandEdgeTests
 	BoundaryShapeTests
 	CoilsTests
 	ConductorFieldTests
@@ -1056,6 +1057,26 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
+# PY-6: MEQ's band-edge extension on GF1 (tools/geq-benchmark/cases/gf1),
+# through meq::Run as the Python module runs it: a sweep of alpha against the
+# case's own tables on [ 0, 1 ], the key results moving by a measured
+# multiple of the edge ratios. Its own mesh, made by meq-run, so it is
+# compiled where the wrapper is built; python3 with gmsh at test time.
+if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/BandEdgeSweep.cpp")
+	add_executable(BandEdgeSweep "convergence/BandEdgeSweep.cpp")
+	target_include_directories(BandEdgeSweep PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(BandEdgeSweep PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(BandEdgeSweep PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_test(NAME BandEdgeSweep COMMAND BandEdgeSweep)
+	set_tests_properties(BandEdgeSweep PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # RotatingMirror is MR-4: VacuumMirror's machine with the
 # rotating plasma in it, both labels pinned at points and the box support, on
 # geq's problem from tools/geq-benchmark/reference/rotating. It shares
@@ -1288,8 +1309,8 @@ if(MEQ_CORE_SOURCES_PRESENT AND CMAKE_EXPORT_COMPILE_COMMANDS)
 endif()
 
 # ---------------------------------------------------------------------------
-# PythonDriverParity, PythonProfiles, PythonResolve and PythonResults -- the
-# Python module (PY-1 to PY-4)
+# PythonDriverParity, PythonProfiles, PythonResolve, PythonResults and
+# PythonBandEdge -- the Python module (PY-1 to PY-4, and PY-6's extension)
 # ---------------------------------------------------------------------------
 #
 # pytest under the interpreter the module was built for, with this build's
@@ -1311,7 +1332,11 @@ if(TARGET _meq)
 	add_test(NAME PythonResults
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
 			"${CMAKE_SOURCE_DIR}/tests/python/test_results.py")
-	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PROPERTIES
+	# PythonBandEdge: a mirror's band tables and MEQ's extension (PY-6).
+	add_test(NAME PythonBandEdge
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+			"${CMAKE_SOURCE_DIR}/tests/python/test_band_edge.py")
+	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandEdge PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 else()
 	message(STATUS "meq: PythonDriverParity not registered (no Python module in this build)")
