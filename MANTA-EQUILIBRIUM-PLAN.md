@@ -961,7 +961,7 @@ profile to the labels (`PYTHON-PLAN.md`, *The edge*).
 | PY-0 to PY-5 | done; PY-5 is the mirror's field-line geometry (M-444 to M-447) | both | — |
 | PY-6, one process | met | both | — |
 | PY-6, the loop | met, run from MaNTA's side | M | it extends the profiles on MaNTA's side |
-| PY-6, MEQ's band-edge extension | **not started**: `[output] MirrorBandEdge` is all of it in `src/` and `python/` | M | the linear map, its edge-ratio report and warning, its derivative and transpose tests, the `α` sweep |
+| PY-6, MEQ's band-edge extension | **on `main`** (`meq::BandEdgeExtension`, `RunOptions::bandProfiles`, `meq.BandExtension`; → **[M-570](MEASUREMENTS.md#m-570)**, **[M-571](MEASUREMENTS.md#m-571)**) | M | applied by `resolve()`, MC-3's session half |
 | PY-6, the configure-time library check | partly: `manta/plugin-abi` reads `manta.pc`; the SUNDIALS and MKL identity check is not built (the import check is) | both | off the Python route's path |
 | CE-0, CE-1 | done | both | — |
 | CE-2 to CE-5, CE-7 | CE-2, CE-3 measured, with reds in `PlasmaEdgeConvergence` and `CutBorderJacobian`; CE-4, CE-5, CE-7 open | T | nothing: a box has no sweeps, X-point or limiter contact, and CE-8 took of CE-5 only the driver beside a box |
@@ -979,9 +979,9 @@ profile to the labels (`PYTHON-PLAN.md`, *The edge*).
 
 ### 8.3 Decisions
 
-DM1, DM2, DM3 and DM5 are the user's, decided 2026-11-21, DM3 with the
+DM1, DM2, DM3, DM5 and DM6 are the user's, decided 2026-11-21, DM3 with the
 refinements below. DM4 was not put to the user; it is the default the stages
-build on until the user says otherwise. DM6 is open.
+build on until the user says otherwise.
 
 **DM1. The label and its band — decided 2026-11-21: MaNTA's `x` affine in
 `ψ_N` on `[α, 1 − α]`, one `α` both codes read.** `ψ_N` is linear in `ψ`,
@@ -991,8 +991,9 @@ build on until the user says otherwise. DM6 is open.
 a cut volume integral each — under every slot; `R_midplane` is a map MEQ holds
 for a solve and iterates across solves (PY-2b), which a session refuses. The
 band's ends sit at fixed `ψ_N`, not at fixed midplane radii, which are moving
-`ψ_N`. The loop uses 0.08 against `MirrorBandEdge`'s 0.05: one value, the
-coupling's parameter.
+`ψ_N`. `α` is `[output] MirrorBandEdge`, default 0.08, the value MaNTA's GF1
+loop runs (`MANTA-COUPLING.md` §3), and a front end's `α + ( 1 − 2α ) x`
+reaches the band's ends to `bandEdgeAbscissaTolerance`.
 
 **DM2. What is held — decided 2026-11-21: the coil currents only; steady state
 first.** `ψ_inner` at the electrode's point (the limiting electrode) and
@@ -1017,8 +1018,12 @@ in two parts:
   Maxwellian per species and an empty numerical part. Only `f_s = 0` is
   tested until AN-7 (`ANISOTROPY-PLAN.md`); a numerical part, or more than
   one Maxwellian of a species, is refused by name until MEQ's source reads
-  it. On `manta/session` the type is `meq::SessionInput`
-  (`src/meq/SessionInput.hpp`).
+  it. **Each crosses the band by MC-3's one linear map**, per component of a
+  per-surface block (`MANTA-COUPLING.md` §3, *The mirror's domain*): a
+  Maxwellian's density vanishing, its temperature and rotation held, `f_s`
+  vanishing with the density it carries (`"species.<Name>.Distribution"`), and
+  `φ` held (`"Potential"`), the slots of `meq::bandEdgeKindOfSlot()`. On
+  `manta/session` the type is `meq::SessionInput` (`src/meq/SessionInput.hpp`).
 * **MaNTA's line solve is the closure, and MEQ does none of its own.** It
   finds `φ( l )` along each line, `ω` and the midplane densities from the
   contents and each line's geometry; in tier 1 it sits inside MaNTA's
@@ -1027,7 +1032,7 @@ in two parts:
   and `ω` directly**; quasineutrality is MaNTA's, asserted at convergence and
   not solved by MEQ. The response then owes `∂R/∂φ` beside `∂R/∂(contents)`;
   MaNTA carries its line solve's dependence on the geometry. How `φ( l )` is
-  parametrised on MEQ's moving geometry is open (DM6).
+  parametrised on MEQ's moving geometry is DM6's: `( ψ_N, s )`.
 
 Isotropic, `Π` is `T_i = (2/3) E_i / Σ_i n_i`, `T_e = (2/3) E_e / Σ_i Z_i n_i`,
 node-local quotients of contents (`V′` cancels). The loop's pointwise tables
@@ -1053,9 +1058,11 @@ not a function of `p`, which §1's contract requires; with contents, `φ` and
   domain derivative, the cut rule's) is in the one bordered Newton's
   Jacobian; the border unknowns are `ψ_inner` and `ψ_bnd` alone.
 
-**DM6. How `φ( l )` is parametrised on MEQ's geometry — open; a design point
-for the user.** `φ` must stay a function on MEQ's geometry while `ψ` moves,
-and the arc length along a line changes with the solve. Three candidates:
+**DM6. How `φ( l )` is parametrised on MEQ's geometry — decided 2026-11-21:
+`φ( ψ_N, s )`, `s` each half's normalised arc length on `[ −1, 1 ]`** — `0` the
+midplane, `±1` the throats, the coordinate of DM4's nodes. `φ` must stay a
+function on MEQ's geometry while `ψ` moves, and the arc length along a line
+changes with the solve. The candidates, as they were weighed:
 
 | | the derivative | the throat |
 |---|---|---|
@@ -1063,10 +1070,12 @@ and the arc length along a line changes with the solve. Three candidates:
 | **`( ψ_N, s )`** — each half's normalised arc length, `s = 0` the midplane and `±1` the throats: the coordinate of DM4's nodes | the point at fixed `s` moves by the extraction's own fixed-`s` displacement, which MEQ already computes (`dR/dV` at fixed `s`, `MirrorExtraction.hpp`) and which MC-6's `E'` differentiates anyway | fixed domain `[ −1, 1 ]` on any end shape, plane or fitted polygon; the throats and the midplane pinned; `φ` at the CGL nodes shares DM4's slot layout |
 | **`( ψ_N, z )`** | the simplest: at fixed `z` a point moves in `R` only, `δR = −δψ/∂_R ψ` | on fitted ends (GF1's, `AlignPlasma`) the end is `z = g( R )`, so each line's `z` range moves with `ψ` and adds end terms; on plane ends it is fixed |
 
-*Recommended: `( ψ_N, s )`.* Its domain does not move on GF1's fitted ends,
-it is single-valued where `B/B_mid` folds, and its derivative is one MEQ
-builds for MC-6 regardless; MaNTA's line solve already integrates in `s`
-(`dl_j = L_half w_j`, DM4), so `φ_j` at the CGL nodes is what it has.
+`( ψ_N, s )`'s domain does not move on GF1's fitted ends, it is single-valued
+where `B/B_mid` folds, and its derivative is one MEQ builds for MC-6
+regardless; MaNTA's line solve already integrates in `s` (`dl_j = L_half w_j`,
+DM4), so `φ_j` at the CGL nodes is what it has. It crosses the band as the
+extension's `"Potential"` slot, held, a block of the line's nodes
+(`meq::bandEdgeKindOfSlot()`).
 
 **DM4. The slot list — the default, not put to the user: what
 `FieldLineTable` carries, by name, per line at MaNTA's fixed label points**:
@@ -1093,7 +1102,7 @@ to MC-4; MaNTA's run as a function of its state needs MC-7.
 |---|---|---|
 | **MC-0** | **A session on a box** (`manta/session`): `sessionRefusal()` refuses only `R_midplane` tables beside a box; the snapshot keeps `ψ_inner` with its point; `seedFromSession()` starts it by `setAxisFluxInitial()`; the midplane gauge refused in a session (DM3) | §4.1's four on `examples/mirror-rotating.toml` at `k = 2, 3`, on the cut rule and off it: a resolve of unchanged tables in zero Newton steps and the same bits; a resolve against a fresh run at MEQ's 5e-7; a failed resolve leaving `dataset()` byte-identical; a warm small-change resolve's cost against `set_profile` and `solve()`, printed. A mirror case in `SessionCases.hpp`, under `RunSession`. **Met** in double (→ **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**); in single the warm-against-cold state is 6e-6 apart, red, the labels within 1.4e-8 |
 | **MC-1** | **The mirror family in the snapshot**, extracted at a label set fixed for the session (MaNTA's nodes and faces, both band ends), `MirrorNodeCount` fixed, each line's mode count kept while the fit's ladder still holds; geometry served from a snapshot; `I` the identity | At the family's labels the snapshot's quantities are the live run's `mirrorSurfacesAt()` to the bit; an older snapshot's geometry unchanged by newer resolves; PY-5's rates re-asserted through the snapshot in `MirrorGeometry` (M-444 to M-447). **Met** in both builds (→ **[M-SESSION-7](MEASUREMENTS.md#m-session-7)**) |
-| **MC-2** | **Smoothness on the mirror** (§4.6): `SessionSmoothness`'s mirror arm | Each table kind (`n_e`, `T_e`, `T_D`, `Ω`) perturbed at relative steps `1e-4 … 1e-10`, every DM4 slot differenced, the V under the per-format contract (§1). Every plateau attributed to a decision — a node crossing an element face (`B` from `q_h`), a mode-count change, a cut element's class — and frozen or made continuous before MC-6. This says whether the lines need D9's continuous reconstruction for `B`. **Measured, red** (→ **[M-SESSION-8](MEASUREMENTS.md#m-session-8)**): the labels, `R_mid`, `B_mid` and the throats' `B` are smooth to the noise; the fitted line departs by 2e-8 to 6e-8 with no mode count or traced point count changing. In these scans no fixed point `B` is read at crossed a face; what makes the departure is open, and D9's question is the user's |
+| **MC-2** | **Smoothness on the mirror** (§4.6): `SessionSmoothness`'s mirror arm | Each table kind (`n_e`, `T_e`, `T_D`, `Ω`) perturbed at relative steps `1e-4 … 1e-10`, every DM4 slot differenced, the V under the per-format contract (§1). Every plateau attributed to a decision — a node crossing an element face (`B` from `q_h`), a mode-count change, a cut element's class — and frozen or made continuous before MC-6. This says whether the lines need D9's continuous reconstruction for `B`. **Measured, red** (→ **[M-SESSION-8](MEASUREMENTS.md#m-session-8)**): the labels, `R_mid`, `B_mid` and the throats' `B` are smooth to the noise; the fitted line departs by 2e-8 to 6e-8 with no mode count or traced point count changing. In these scans no fixed point `B` is read at crossed a face; what makes the departure is open, and D9's question is the user's. **The user (2026-11-21): fix the fit first, re-measure, and revisit D9 for `B` only if `B` still departs after that** |
 | **MC-3** | **MEQ's band-edge extension** (`PYTHON-PLAN.md`, *The edge*), applied by `resolve()` | `PYTHON-PLAN.md`'s: the map's derivative against a central difference to round-off and its transpose by the dot-product test; `j` and the band-edge smoothness off their defaults; the edge ratios reported and the warning tested off its threshold; on an `α` sweep the profiles, PY-5's geometry on a fixed interior band, the midplane field and the delivered contents moving by a measured multiple of the edge ratios |
 | **MC-4** | **`meq.Session`**: `resolve`, `snapshot`, geometry on a snapshot, the extension | The module against `meq::Run` to the bit (`PythonDriverParity`'s pattern); one loose-loop iterate replayed through `resolve` equal to `set_profile` and `solve()` at a printed cost ratio. **Tier 0 on the mirror**: MaNTA's loop can move onto it |
 | **MC-5** | **`∂R/∂T` and `J^{-1}` on the box**: `requireTableDerivative()` reads cut elements through a `CutReading` with no edge term; §4.3's session half | `TableDerivative`'s differenced columns on the mirror box at `j = 0` and `j ≥ 1` on the cut rule, the transpose to round-off; a `LinearisedSolve` box case, the retained tangent with both label rows against two converged session solves at `ψ`'s rates (M-373, M-375's pattern); `linearisedInverseNorm()` along GF1's density ramp (DM5) |

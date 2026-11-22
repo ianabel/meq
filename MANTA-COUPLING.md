@@ -194,7 +194,10 @@ $\rho/a$ is small. MEQ does not take moment tables along the line. It maps
 $f_s$ along each field line by conservation of $E$ and $\mu$, and takes its
 moments at its own iterate's $|B|$ and at the potential MaNTA hands over
 (`ANISOTROPY-PLAN.md`, AN-7). **MaNTA hands MEQ $\phi(l)$ along each field
-line**, so MEQ does no line solve in the tight coupling.
+line**, so MEQ does no line solve in the tight coupling: as $\phi(\psi_N, s)$,
+$s \in [-1, 1]$ each half's normalised arc length, $0$ at the midplane and
+$\pm 1$ at the throats, at the nodes of the geometry MEQ serves
+(`MANTA-EQUILIBRIUM-PLAN.md` §8.3, DM4 and DM6).
 
 What MEQ needs with $f_s$:
 
