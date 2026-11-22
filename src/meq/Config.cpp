@@ -2251,9 +2251,10 @@ namespace meq
 					                     "whose F does not depend on psi: there is no reaction to follow" );
 				if ( sourceOptions.type == SourceType::MHD && !sourceOptions.getMHD().safetyFactorFile.empty() )
 					discretisation.fail( "TauFollowsReaction", "is refused beside a target q ([source] "
-					                     "SafetyFactorFile): the q-driven loop's Jacobian is the retained "
-					                     "linearisation with its borders, which does not carry the following "
-					                     "tau's face term (GradShafranovSolver::linearise())" );
+					                     "SafetyFactorFile): the q-driven loop differentiates q along a "
+					                     "tangent's psi* (GradShafranovSolver::reconstructFields()), and the "
+					                     "reconstruction holds tau at the solved psi_h, so a tangent's psi* "
+					                     "would miss tau's own derivative" );
 			}
 
 			/*

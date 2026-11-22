@@ -3486,8 +3486,10 @@ namespace meq
 			 * dF/dp at a point: -w ( dF/dp )/R against the potential shape
 			 * functions by meq::SourceIntegrator's rule, into a state-sized
 			 * @a out. @a dFdp is called from the element loop's threads, with
-			 * the total flux, and must be reentrant. Refuses a
-			 * reaction-following tau and an anisotropy.
+			 * the total flux, and must be reentrant. Beside a
+			 * reaction-following tau it adds the face term's share, tau
+			 * reading dF/dpsi (addReactionFaceColumns()). Refuses an
+			 * anisotropy.
 			 *
 			 * @param inside  on the cut rule, dF/dp at a cut element's inside
 			 *                points with the support's gate not applied, as
@@ -3495,6 +3497,7 @@ namespace meq
 			 *                the plasma is taken not to read p. Without it the
 			 *                cut rule is refused (addSourceColumns()). A
 			 *                parameter moves no edge, so there is no edge part.
+			 *                The face term reads it at an admitted face point.
 			 */
 			void assembleSourceDerivative( mfem::Vector const &state,
 			                               std::function<double( double, double, double )> const &dFdp,
@@ -3508,8 +3511,9 @@ namespace meq
 			 * span` inside the plasma and zero outside. On the device under one,
 			 * by the source's own kernel with p' zero and gg' the direction,
 			 * where the source and @a direction have POD forms (a Hermite
-			 * SplineProfile: ToroidalFieldSpline's cardinal directions are);
-			 * the host loop otherwise, through the same function. M-409.
+			 * SplineProfile: ToroidalFieldSpline's cardinal directions are)
+			 * and no reaction-following tau adds its face term; the host loop
+			 * otherwise, through the same function. M-409.
 			 * @throws std::logic_error for another source.
 			 */
 			void assembleGGPrimeDerivative( mfem::Vector const &state, Profile const &direction,
@@ -3548,10 +3552,7 @@ namespace meq
 			 * so it is refined as that is and leaves the linearisation held.
 			 * It refuses a normalised source (psi_ax an unknown), an exterior
 			 * coupling and the free currents, which take the bordered
-			 * linearisedTangent(). Beside a reaction-following tau it is
-			 * J^{-1} alone: @a passes zero and @a boundaryDerivative null, or
-			 * refused, since both apply J through applyRetainedJacobian(),
-			 * which that tau's non-linear face term defeats.
+			 * linearisedTangent().
 			 */
 			void solveTangent( mfem::Vector const &state, mfem::Vector const &dRdp,
 			                   mfem::Coefficient *boundaryDerivative, mfem::Vector &out,
@@ -3621,10 +3622,14 @@ namespace meq
 			 * Newton's blocks throughout; linearisedLayout() says which ds is
 			 * which.
 			 *
+			 * A REACTION-FOLLOWING tau IS CARRIED: the factorised gradient
+			 * holds its face term, the label columns theirs
+			 * (addReactionFaceColumns()), and the refinement's applied J
+			 * subtracts its non-affine part (applyRetainedJacobian()).
+			 *
 			 * Refused, with the reason: a prescribed current, the free
 			 * circuit currents, an inverse solve, the bordered midplane gauge
-			 * and an anisotropy; and a reaction-following tau beside any
-			 * border, whose columns here do not carry its face term.
+			 * and an anisotropy.
 			 */
 			void linearise( mfem::Vector const &state );
 
@@ -9323,8 +9328,10 @@ namespace meq
 			                          mfem::Vector &dx, std::vector<double> &ds ) const;
 
 			/// J @a t at the held state, APPLIED -- the residual's affine part
-			/// differenced and the source's dF/dpsi along @a t -- and not
-			/// through the factors: what refinement corrects against.
+			/// differenced and the source's dF/dpsi along @a t, and beside a
+			/// reaction-following tau its face term's derivative
+			/// (addReactionFaceExcess()) -- and not through the factors: what
+			/// refinement corrects against.
 			void applyRetainedJacobian( mfem::Vector const &t, mfem::Vector &out ) const;
 
 			/// Newton's operator as a step builds it: the device integrand's
@@ -9364,6 +9371,19 @@ namespace meq
 			bool addReactionFaceColumns( mfem::Vector const &state, std::size_t count,
 			                             std::function<bool( double, double, double, double * )> const &derivative,
 			                             std::vector<mfem::Vector *> const &out ) const;
+
+			/**
+			 * UNDER setTauFollowsReaction(), THE FACE TERM LESS ITS FLOOR,
+			 * N( x ) = sum |J_f| w ( tau - tau_b )( u - uhat ) against the
+			 * side's phi_i and the face's mu_i, added to @a out -- or, with
+			 * @a along = t, N'( x ) t, d tau/d psi from EvalGrad(). tau_b is
+			 * state independent, so the residual less the source and N is
+			 * affine: applyRetainedJacobian()'s premise. HDGDiffusionIntegrator::
+			 * AssembleHDGFaceVector()'s rule and weight; essential rows are
+			 * the caller's.
+			 */
+			void addReactionFaceExcess( mfem::Vector const &state, mfem::Vector const *along,
+			                            mfem::Vector &out ) const;
 
 			/// addReactionFaceColumns() for the gauge's knots.
 			bool addReactionFaceGaugeColumns( mfem::Vector const &state,

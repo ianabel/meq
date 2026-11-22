@@ -2977,8 +2977,9 @@ BOOST_AUTO_TEST_CASE( the_safety_factor_target_replaces_the_toroidal_field_table
 		"ToroidalFieldGuess = 2.2\nToroidalFlux = 0.5\n";
 
 	Configuration const good = parse( mhd( driven ) );
-	// AND THE FOLLOWING TAU IS REFUSED BESIDE IT: the loop's Jacobian, the
-	// retained linearisation with its borders, does not carry its face term.
+	// AND THE FOLLOWING TAU IS REFUSED BESIDE IT: the loop differentiates q
+	// along a tangent's psi*, and the reconstruction holds tau at the solved
+	// psi_h, so a tangent's psi* would miss tau's own derivative.
 	{
 		std::string text = mhd( driven );
 		std::string const degree = "PolynomialDegree = 2\n";

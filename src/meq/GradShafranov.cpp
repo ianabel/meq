@@ -4486,6 +4486,21 @@ namespace
 					return scale*c > floor ? scale : 0.0;
 				}
 
+				/// tau less its floor at @a tr's point -- zero exactly where
+				/// the floor holds -- and, through @a dTau, d tau/d u there:
+				/// the face term's part that is not affine in the state
+				/// (GradShafranovSolver::addReactionFaceExcess()). Eval()'s
+				/// own value, so the two cancel to the rounding of the sum.
+				double excess( double u, double uhat, mfem::ElementTransformation &tr, double *dTau ) const
+				{
+					double const floor = base.Eval( 0.0, 0.0, u, uhat, tr );
+					double slope = 0.0;
+					double const tau = value( 0.0, 0.0, u, uhat, tr, dTau ? &slope : nullptr );
+					if ( dTau )
+						*dTau = slope;
+					return tau - floor;
+				}
+
 				/// c at a point of @a element whose total (the side's psi plus
 				/// shiftAt()) is @a total: reactionAtCut() under the cut
 				/// rule's reading, reactionAtTotal() otherwise.
@@ -16741,6 +16756,110 @@ namespace
 		return !refused;
 	}
 
+	void GradShafranovSolver::addReactionFaceExcess( mfem::Vector const &state, mfem::Vector const *along,
+	                                                 mfem::Vector &out ) const
+	{
+		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
+		                      profile.borderAssemblyCalls );
+		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
+		countedHostRead( state, __LINE__ );
+		if ( along )
+			countedHostRead( *along, __LINE__ );
+		countedHostReadWrite( out, __LINE__ );
+
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const potentialStart = blockOffsets[ 1 ];
+		int const traceStart = blockOffsets[ 2 ];
+
+		/*
+		 * THE FACE TERM LESS ITS FLOOR, N( x ) = sum w ( tau - tau_b )( u - uhat )
+		 * against phi_i on the side's element rows and mu_i on the face's
+		 * trace rows -- HDGDiffusionIntegrator::AssembleHDGFaceVector()'s sum,
+		 * its rule and its weight w = face_w = |J_f| w_ip, as
+		 * addReactionFaceColumns() reads it -- or, along @a along = t,
+		 *
+		 *     N'( x ) t = sum w [ ( tau - tau_b )( t_u - t_uhat )
+		 *                         + ( d tau/d u ) t_u ( u - uhat ) ].
+		 *
+		 * tau_b is state independent, so R - S - N is affine: what
+		 * applyRetainedJacobian() differences. tau is Eval()'s own
+		 * (ReactionFollowingStabilization::excess()), read at the side's
+		 * transformation as MFEM reads it, so N cancels the residual's
+		 * non-affine part to the rounding of the two sums. Serial: the trace
+		 * rows are shared between a face's two sides.
+		 */
+		mfem::FaceElementTransformations faceTr;
+		mfem::IsoparametricTransformation elem1, elem2;
+		mfem::Array<int> elementDofs, traceDofs;
+		mfem::Vector elementShape, traceShape, normal( mesh.SpaceDimension() );
+
+		auto side = [ & ]( int face, bool second )
+		{
+			mfem::ElementTransformation &tr = second ? *faceTr.Elem2 : *faceTr.Elem1;
+			int const element = second ? faceTr.Elem2No : faceTr.Elem1No;
+			mfem::FiniteElement const &el = *potentialFes->GetFE( element );
+			mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( face );
+			potentialFes->GetElementDofs( element, elementDofs );
+			traceFes->GetFaceDofs( face, traceDofs );
+			elementShape.SetSize( el.GetDof() );
+			traceShape.SetSize( traceEl.GetDof() );
+			mfem::IntegrationRule const &ir = mfem::IntRules.Get(
+				faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
+			for ( int p = 0; p < ir.GetNPoints(); ++p )
+			{
+				mfem::IntegrationPoint const &ip = ir.IntPoint( p );
+				faceTr.SetAllIntPoints( &ip );
+				mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
+				                                           : faceTr.GetElement1IntPoint();
+				el.CalcShape( eip, elementShape );
+				traceEl.CalcShape( ip, traceShape );
+				double u = 0.0, uhat = 0.0, tu = 0.0, tuhat = 0.0;
+				for ( int j = 0; j < elementDofs.Size(); ++j )
+				{
+					u += elementShape( j )*state( potentialStart + elementDofs[ j ] );
+					if ( along )
+						tu += elementShape( j )*( *along )( potentialStart + elementDofs[ j ] );
+				}
+				for ( int j = 0; j < traceDofs.Size(); ++j )
+				{
+					uhat += traceShape( j )*state( traceStart + traceDofs[ j ] );
+					if ( along )
+						tuhat += traceShape( j )*( *along )( traceStart + traceDofs[ j ] );
+				}
+				double dTau = 0.0;
+				double const excess = following.excess( u, uhat, tr, along ? &dTau : nullptr );
+				if ( excess == 0.0 && dTau == 0.0 )
+					continue;
+				mfem::CalcOrtho( faceTr.Jacobian(), normal );
+				double const weight = ip.weight*normal.Norml2();
+				double const factor = along ? weight*( excess*( tu - tuhat ) + dTau*tu*( u - uhat ) )
+				                            : weight*excess*( u - uhat );
+				if ( factor == 0.0 )
+					continue;
+				for ( int j = 0; j < elementDofs.Size(); ++j )
+					out( potentialStart + elementDofs[ j ] ) += factor*elementShape( j );
+				for ( int j = 0; j < traceDofs.Size(); ++j )
+					out( traceStart + traceDofs[ j ] ) += factor*traceShape( j );
+			}
+		};
+
+		for ( int f = 0; f < mesh.GetNumFaces(); ++f )
+		{
+			if ( !mesh.FaceIsInterior( f ) )
+				continue;
+			mesh.GetFaceElementTransformations( f, faceTr, elem1, elem2 );
+			side( f, false );
+			side( f, true );
+		}
+		for ( int be = 0; be < mesh.GetNBE(); ++be )
+		{
+			if ( !fittedMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
+				continue;
+			mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
+			side( mesh.GetBdrElementFaceIndex( be ), false );
+		}
+	}
+
 	void GradShafranovSolver::stiffnessShares( mfem::Vector const &state, double &reaction, double &edge ) const
 	{
 		refuseCutOnDevice( "stiffnessShares" );
@@ -17247,9 +17366,9 @@ namespace
 		if ( mhd == nullptr || static_cast<Source const *>( normalisedSource ) != nonlinearSource )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleGGPrimeDerivative: gg' is a "
 			                        "NormalisedMHDSource's, and this solver's source is not one" );
-		if ( reactionStabilization || anisotropyValue != nullptr )
+		if ( anisotropyValue != nullptr )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleGGPrimeDerivative: refused "
-			                        "beside a reaction-following tau or an anisotropy" );
+			                        "beside an anisotropy" );
 
 		/*
 		 * THE DEVICE ROUTE IS THE SOURCE'S OWN KERNEL ON A SUBSTITUTED VIEW:
@@ -17257,7 +17376,9 @@ namespace
 		 * scale ( mu0 R^2 0 + direction( Psi ) )/span inside the plasma, which
 		 * is ggPrimeDerivative() to the rounding of the zero term.
 		 */
-		if ( linearisedDeviceAllowed && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+		// The kernel holds the domain term only: beside a reaction-following
+		// tau the host loop, which adds the face term's share.
+		if ( linearisedDeviceAllowed && !reactionStabilization && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
 		{
 			SourceView view{};
 			std::vector<KnotView> knots;
@@ -17316,10 +17437,14 @@ namespace
 		if ( !prepared || !darcy || !nonlinearSource )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: there is no "
 			                        "solve to differentiate at yet" );
-		if ( reactionStabilization || anisotropyValue != nullptr )
+		if ( anisotropyValue != nullptr )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: refused "
-			                        "beside a reaction-following tau, whose face term reads "
-			                        "dF/dpsi, or an anisotropy, a law held apart from the source" );
+			                        "beside an anisotropy, a law held apart from the source" );
+		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		if ( reactionStabilization && faceCut && !inside )
+			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: beside a "
+			                        "reaction-following tau on the cut rule the face term reads dF/dp's "
+			                        "inside value at an admitted face point, so @a inside is needed" );
 		out.SetSize( state.Size() );
 		zeroOnHost( out );
 		std::vector<mfem::Vector *> columns{ &out };
@@ -17336,6 +17461,17 @@ namespace
 				g[ 0 ] = dFdp( radius, z, psi );
 				return true;
 			}, columns, nullptr, inside ? &reading : nullptr );
+		// A REACTION-FOLLOWING tau reads dF/dpsi, which moves with p: its face
+		// term's share, from the same integrand, the inside value where the
+		// face term reads the cut rule (addReactionFaceColumns()).
+		if ( reactionStabilization
+		     && !addReactionFaceColumns( state, 1,
+				[ & ]( double radius, double z, double psi, double *g )
+				{
+					g[ 0 ] = faceCut ? inside( radius, z, psi ) : dFdp( radius, z, psi );
+					return true;
+				}, columns ) )
+			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: the face term refused" );
 	}
 
 	void GradShafranovSolver::solveTangent( mfem::Vector const &state, mfem::Vector const &dRdp,
@@ -17349,11 +17485,6 @@ namespace
 			throw std::logic_error( "meq::GradShafranovSolver::solveTangent: the unbordered tangent "
 			                        "only -- a normalised source, an exterior coupling or an inverse "
 			                        "solve takes the bordered linearisation, linearise()" );
-		if ( reactionStabilization && ( passes > 0 || boundaryDerivative != nullptr ) )
-			throw std::logic_error( "meq::GradShafranovSolver::solveTangent: beside a reaction-following "
-			                        "tau only with no refinement pass and no datum: both apply J as the "
-			                        "residual's affine part plus the source's slope (applyRetainedJacobian()), "
-			                        "and a state-dependent tau makes the face term non-linear" );
 		if ( dRdp.Size() != state.Size() )
 			throw std::invalid_argument( "meq::GradShafranovSolver::solveTangent: dR/dp is not state-sized" );
 
@@ -17521,15 +17652,15 @@ namespace
 			                        "carries psi_ax, psi_bnd, the X-point and the exterior modes; a "
 			                        "prescribed current, the free circuit currents, an inverse solve, "
 			                        "the bordered gauge and an anisotropy are refused" );
-		// A reaction-following tau: Newton's own factorised gradient carries
-		// its face term exactly, and nothing else here does -- not the border
-		// columns' assembly below, not applyRetainedJacobian() -- so it is
-		// taken with no border, and the refinement refuses it.
-		if ( reactionStabilization
-		     && ( normalisedSource || boundaryFluxIsUnknown || xPointIsUnknown || exteriorCoupling ) )
-			throw std::logic_error( "meq::GradShafranovSolver::linearise: beside a reaction-following tau "
-			                        "only with no border: the retained borders' columns and the refinement "
-			                        "pass do not carry its face term" );
+		/*
+		 * A REACTION-FOLLOWING tau IS CARRIED THROUGHOUT: Newton's factorised
+		 * gradient holds its face term (EvalGrad()'s d tau/d psi), the label
+		 * columns below hold theirs (assembleNormalisationColumn() adds
+		 * addReactionFaceColumns()'s share), the X-point's columns are zero
+		 * and the exterior modes' load-only, as without it -- tau reads
+		 * neither -- and applyRetainedJacobian() subtracts the face term's
+		 * non-affine part and adds its derivative.
+		 */
 		if ( ( boundaryFluxIsUnknown || xPointIsUnknown ) && !normalisedSource )
 			throw std::logic_error( "meq::GradShafranovSolver::linearise: psi_bnd is an unknown only "
 			                        "beside a normalised source" );
@@ -17578,6 +17709,15 @@ namespace
 			mfem::Vector source;
 			sourceTerm( PlasmaQuantity::SourceValue, state, nullptr, source );
 			held->linearAtState -= source;
+		}
+		// And, beside a reaction-following tau, its face term less the floor.
+		if ( reactionStabilization )
+		{
+			mfem::Vector excess( state.Size() );
+			excess = 0.0;
+			addReactionFaceExcess( state, nullptr, excess );
+			zeroEssentialRows( excess );
+			held->linearAtState -= excess;
 		}
 
 		/*
@@ -18067,12 +18207,14 @@ namespace
 		 * SourceIntegrator's own dF/dpsi, which the factorised gradient
 		 * holds. s puts s t at the state's own size, so the difference is no
 		 * worse conditioned than the residual Newton evaluates.
+		 *
+		 * BESIDE A REACTION-FOLLOWING tau the face term is not affine, so it
+		 * goes with S: N, its part above the floor tau_b, is subtracted from
+		 * both residuals (addReactionFaceExcess(), linearAtState holds N( x )
+		 * already) and N'( x ) t added, with EvalGrad()'s d tau/d psi -- what
+		 * the factorised gradient holds. R - S - N is affine, tau_b being
+		 * state independent.
 		 */
-		if ( reactionStabilization )
-			throw std::logic_error( "meq::GradShafranovSolver::applyRetainedJacobian: refused beside a "
-			                        "reaction-following tau, whose face term is not part of the residual's "
-			                        "affine part: J is applied here as that part's difference plus the "
-			                        "source's slope" );
 		out.SetSize( t.Size() );
 		zeroOnHost( out );
 		double const size = t.Normlinf();
@@ -18089,8 +18231,24 @@ namespace
 			sourceTerm( PlasmaQuantity::SourceValue, moved, nullptr, source );
 			difference -= source;
 		}
+		if ( reactionStabilization )
+		{
+			mfem::Vector excess( t.Size() );
+			excess = 0.0;
+			addReactionFaceExcess( moved, nullptr, excess );
+			zeroEssentialRows( excess );
+			difference -= excess;
+		}
 		difference -= retained->linearAtState;
 		sourceTerm( PlasmaQuantity::SourceSlope, retained->state, &t, out );
+		if ( reactionStabilization )
+		{
+			mfem::Vector slope( t.Size() );
+			slope = 0.0;
+			addReactionFaceExcess( retained->state, &t, slope );
+			zeroEssentialRows( slope );
+			out += slope;
+		}
 		out.Add( 1.0/s, difference );
 	}
 

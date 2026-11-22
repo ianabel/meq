@@ -729,7 +729,9 @@ carry: `EvaluatedByCaller()` declines there, and `setCutPlasmaEdge()` refuses
 the pair under a Device. Its device route is `FaceTau` given that total and
 those tests at the seam's points. **What still runs on one
 host core under a Device, and is why the refusal stands:** the border columns'
-face term (`addReactionFaceColumns()`), the frozen `τ` the reconstruction
+face term (`addReactionFaceColumns()`), the retained linearisation's applied
+`J`, which subtracts the face term's non-affine part
+(`addReactionFaceExcess()`), the frozen `τ` the reconstruction
 reads (`freeze()`, through the per-element route), and the whole residual for
 `RotatingSource`, which has no device integrand with or without `τ` and is
 every case the following `τ` was made for (GF1, the three-species mirror).

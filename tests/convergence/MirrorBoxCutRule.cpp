@@ -870,11 +870,13 @@ namespace
 					check.scaleBranchChanges += moved[ 1 ];
 			}
 		};
+		// The potential and trace rows: a column's domain part is on the
+		// first, and the following tau's face part on both.
 		auto relative = [ & ]( mfem::Vector const &assembled, mfem::Vector const &differenced )
 		{
 			double error = 0.0;
 			double norm = 0.0;
-			for ( int i = potentialOffset; i < potentialEnd; ++i )
+			for ( int i = potentialOffset; i < size; ++i )
 			{
 				double const e = assembled( i ) - differenced( i );
 				error += e*e;
