@@ -153,9 +153,17 @@ one, `fluxSurfaces()`, `mirrorSurfacesAt()` and `snapshot()` alike; where the
 ladder would now choose another count the line says so
 (`MirrorFieldLine::modesHold`) and the frozen one is served
 (→ **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**,
-**[M-SESSION-7](MEASUREMENTS.md#m-session-7)**). `resolve()` takes a
-`meq::SessionInput`, the moments as tables today, an aggregate so that a
-per-surface `f_s` joins it without a signature change (DM3).
+**[M-SESSION-7](MEASUREMENTS.md#m-session-7)**). **Each line's samples are
+frozen too** (`meq::MirrorLineSamples`): the first extraction traces the lines
+and every later one roots the frozen points along their normals on its own
+field, since a fresh trace's curvature- and element-controlled steps make the
+geometry jump with the tables (→ **[M-SESSION-8](MEASUREMENTS.md#m-session-8)**);
+a line whose frozen samples no longer bracket its ends is traced afresh and
+says so (`samplesHold`). `resolve()` takes a `meq::SessionInput`: tables, band
+tables the run extends by its own map (MC-3), and MaNTA's content -- per
+species analytic Maxwellians and a numerical `f_s`, and `φ( ψ_N, s )` -- on
+the band, what the source cannot read yet refused by name (DM3, DM6).
+`meq.Session` is the same from Python (`PythonSession`).
 
 **The VTK is written high-order deliberately**, and it is the one thing in that
 row that can be silently wrong: VTK's native cells are linear, so the default

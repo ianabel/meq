@@ -16490,31 +16490,41 @@ directory under `runs/` (`runs/manta-session/cost/`).
 **A session on the rotating mirror (MC-0).** `RunSession`'s suite `mirror`,
 `tests/data/mirror-rotating.toml` (the shipped mirror at `PlasmaSize` 0.1,
 1163 elements, its four tables handed in, in `psi_n`), `manta/session` at
-`0924ed2` with this work on it, MFEM `meq-integration` `e7e73032d3`,
-`OMP_NUM_THREADS=4 MKL_NUM_THREADS=1`, at load ~20 — read the ratios:
+`711f9a1`, MFEM `meq-integration` `e7e73032d3`,
+`OMP_NUM_THREADS=4 MKL_NUM_THREADS=1`, at load ~10 — read the ratios:
 
 | | `k = 2`, cut rule | `k = 2`, fixed rule | `k = 3`, cut rule | `k = 3`, fixed rule |
 |---|---|---|---|---|
 | unchanged resolve | 0 steps, state, `ψ_inner`, `ψ_bnd` and every open-line column the same bits | the same | the same | the same |
 | `Omega` 1% up, warm against cold, double: state's max, `ψ_inner`, `ψ_bnd` | 4.8e-14, 0, 0 | 7.3e-14, 1.6e-16, 0 | 1.4e-13, 0, 2.1e-16 | 1.0e-13, 1.6e-16, 2.1e-16 |
-| the same, single | **6.4e-6**, 1.2e-8, 8.9e-9 | **6.8e-6**, 1.4e-8, 9.1e-9 | **5.8e-6**, 1.1e-9, 3.1e-9 | **8.4e-6**, 2.2e-9, 2.2e-9 |
+| the same by block, double: `q_h`, `ψ_h`, the trace, each of its own max | 4.8e-14, 1.5e-13, 1.8e-13 | 7.3e-14, 2.2e-13, 2.9e-13 | 1.4e-13, 4.8e-13, 5.1e-13 | 1.0e-13, 7.0e-13, 7.9e-13 |
+| the same, single: state's max, `ψ_inner`, `ψ_bnd` | **6.4e-6**, 1.2e-8, 8.9e-9 | **6.8e-6**, 1.4e-8, 9.1e-9 | **5.8e-6**, 1.1e-9, 3.1e-9 | **8.4e-6**, 2.2e-9, 2.2e-9 |
+| the same by block, single | **6.4e-6**, **4.4e-5**, **5.9e-5** | **6.8e-6**, **4.9e-5**, **6.7e-5** | **5.8e-6**, **2.1e-5**, **2.2e-5** | **8.4e-6**, **5.3e-5**, **6.2e-5** |
 | Newton, warm against cold | 2 against 3 | 2 against 3 | 2 against 3 | 2 against 3 |
 | `n_e` × 40 | exit 2 (18 elements both labels cut, refused); `dataset()` and `snapshot()` the same objects, the restart file written after it equal to the one before byte for byte; resolves after | the same | the same | the same |
-| a 0.1% `Omega` step, double: resolve, file restart, ratio | 2.68 s, 3.06 s, 1.14 | 0.303 s, 0.644 s, 2.12 | 10.07 s, 10.53 s, 1.05 | 0.537 s, 1.10 s, 2.04 |
+| a 0.1% `Omega` step, double: resolve, file restart, ratio | 3.65 s, 3.91 s, 1.07 | 0.547 s, 1.09 s, 1.99 | 8.45 s, 8.94 s, 1.06 | 0.901 s, 1.76 s, 1.96 |
 
 Refused by name with the run untouched: an `R_midplane` table, and the
 midplane gauge (whose snapshot carries its 32 knots); a run's
-`mirrorDecisions` off its band or off a box at `prepare()`. The isotropic
-content (`meq::SessionInput`, one Maxwellian a species, `f_s = 0`) resolves to
-the same bits as the same tables in both builds; a numerical part, two
-Maxwellians, species rotating differently and a slot stated twice are refused.
+`mirrorDecisions` off its band or off a box at `prepare()`. **MC-3 in the
+session** (`k = 2`, fixed rule): the four profiles handed over as band tables
+on `[ 0.08, 0.92 ]` through `resolve()`, against a cold run handed the same,
+5.2e-14 of the state's max in double and 5.8e-6 in single; the same profiles
+as the content (`meq::SessionInput`, one Maxwellian a species, `f_s = 0`)
+resolve to the band tables' bits in both builds; a numerical part, a
+potential, two Maxwellians, species rotating differently and a slot stated
+twice are refused.
 
-**The single row is red**, at MEQ's 5e-7 on the state's maximum, which is
-`q_h`'s: the labels meet it by 35× to 450×. It is the single-parity defect
-M-SESSION-3 reads on the rectangle (9.3e-6 there in the same build), not
-split by block here. **The cut rule is most of a box resolve's cost**: 8.8×
-the fixed rule's at `k = 2` and 19× at `k = 3`, the same two Newton steps, so a
-session saves little against the file restart on it.
+**The single rows are red**, at MEQ's 5e-7 on the state: every block, `q_h`
+at 6e-6 and `ψ_h` and the trace at 2e-5 to 7e-5 of their own largest values,
+where the labels meet it by 35× to 450×. Under the filament split `ψ_h` holds
+the remainder `ψ − ψ_c`, a small part of the total flux the labels read. It
+is the single-precision class M-SESSION-3 reads on the rectangle (9.3e-6 in
+the same build), M-479 and M-481's (`TODO`, *Single precision: a mirror
+session's warm resolve*). **The cut rule is most of a box resolve's cost**:
+6.7× the fixed rule's at `k = 2` and 9.4× at `k = 3` here (8.8× and 19× in a
+take at load ~20), the same two Newton steps, so a session saves little against
+the file restart on it.
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./RunSession
 --run_test=mirror`; the mesh is made once by `meq-run` under
@@ -16525,10 +16535,11 @@ session saves little against the file restart on it.
 **The open field lines in the snapshot, frozen per session (MC-1).** The same
 fixture at `k = 3` on the cut rule, `RunOptions::mirrorDecisions.lines` at
 thirteen `ψ_N`: MaNTA's `x` on four cells' faces and two Gauss points in each,
-mapped `( 1 − x ) α + x ( 1 − α )`, `α = 0.05`. The first extraction decides
-127 nodes and the modes 32 32 64 32 64 64 64 64 64 64 64 64 64; the ladder
-chooses them again on every state measured (13 of 13, and at the end of all
-four MC-2 scans). At those labels the snapshot's every column is
+mapped `α + ( 1 − 2α ) x`, `α = 0.08`, `MirrorBandEdge`'s default. The first
+extraction decides 127 nodes, the modes 32 64 64 64 64 64 64 64 64 64 64 64
+64 and each line's samples; the ladder chooses those modes again on every
+state measured (13 of 13, and at the end of every MC-2 scan), and every frozen
+sample set brackets its line's ends. At those labels the snapshot's every column is
 `mirrorSurfacesAt()`'s to the bit, before and after a resolve; the resolve
 keeps the lines, nodes, modes and the inner line's modes, and leaves the older
 snapshot's lines unchanged; both builds. **PY-5's rates through the
@@ -16542,58 +16553,62 @@ rates to two digits (`V′` 3.95, `R` 5.85) and is green.
 ### M-SESSION-8
 
 **Is the mirror's geometry smooth in its tables? (MC-2.)** `SessionSmoothness`'
-`theMirrorIsSmoothInItsTables`: the fixture at `k = 3` on the cut rule, MC-1's
-thirteen lines and frozen decisions, Newton to round-off; each table scaled by
-`1 + h` through the session, every DM4 slot read (per line `ψ`, `V′`, `R_mid`,
-`B_mid`, `dR_mid/dx`, both throats' `B` and `R`, both halves' `L_∥`, and `B_j`,
-`R_j` at the 127 nodes; `ψ_inner`, `ψ_bnd`, `dψ/dx`). Double; worst over each
-slot's outputs. *noise*: the same tables from two warm starts, relative to the
-value. *departure*: the fine scan's (21 states 1e-4 apart) second differences
-off their line, relative to the value. *D8−D5*: the central difference at
-MaNTA's `h = 1e-8` against the settled one at `1e-5`, over the slot's largest
-derivative:
+`theMirrorIsSmoothInItsTables`: `tests/data/mirror-rotating.toml` at `k = 3`
+on the cut rule, thirteen lines at MaNTA-like labels on `[ α, 1 − α ]`,
+`α = 0.08`, every extraction decision frozen for the session (MC-1) and each
+line's samples with them (`meq::MirrorLineSamples`: the first extraction
+traces, every later one roots the frozen points along their normals), Newton
+to round-off; each of the four tables scaled by `1 + h` through the session,
+every DM4 slot read (per line `ψ`, `V′`, `R_mid`, `B_mid`, `dR_mid/dx`, both
+throats' `B` and `R`, both halves' `L_∥`, `B_j` and `R_j` at the 127 nodes;
+`ψ_inner`, `ψ_bnd`, `dψ/dx`). *Departure*: the fine scan's second differences
+(21 states 1e-4 apart) off their line, the worst over the slot's outputs,
+relative to the value; the contract's bound is 4.3e-13, its noise bound
+1.07e-13. Three arms, double, `manta/session` at `711f9a1`: **traced**, every
+line traced afresh on every state (`MirrorDecisions::retrace`, the extraction
+without a session); **frozen**, the samples frozen, `B` read from `q_h`
+(production); **`q̃`**, frozen and `B` read from the continuous flux `q̃`
+(`fieldFromContinuousFlux`, D9's instrument). Worst over the four tables:
 
-| slot | `Omega` noise / departure / D8−D5 | `n_e` | `T_e` | `T_D` |
-|---|---|---|---|---|
-| `ψ_inner`, `ψ_bnd`, `dψ/dx`, `ψ` | ≤ 3e-16 / ≤ 6e-15 / ≤ 2e-7 | ≤ 3e-16 / ≤ 1e-15 / ≤ 4e-7 | ≤ 2e-16 / ≤ 1e-15 / ≤ 9e-6 | ≤ 3e-16 / ≤ 1e-15 / ≤ 2e-5 |
-| `R_mid`, `B_mid`, `B_throat` | ≤ 5e-16 / ≤ 9e-15 / ≤ 3e-5 | ≤ 4e-16 / ≤ 6e-15 / ≤ 1e-4 | ≤ 5e-16 / ≤ 6e-15 / ≤ 2e-4 | ≤ 6e-16 / ≤ 5e-15 / ≤ 3e-4 |
-| `V′` | 9.3e-15 / **6.4e-8** / 2.8e-5 | 7.3e-15 / **2.5e-8** / 6.7e-5 | 7.1e-15 / 1.6e-9 / 5.6e-4 | 6.8e-15 / 1.6e-9 / 3.7e-4 |
-| `R_throat` | 2.5e-14 / 3.7e-9 / 1.3e-4 | 2.4e-14 / 2.6e-9 / 1.7e-4 | 1.8e-14 / 3.0e-9 / 3.0e-3 | 2.1e-14 / 2.6e-9 / 2.9e-3 |
-| `dR_mid/dx` | 1.7e-14 / 7.9e-10 / 6.7e-6 | 1.8e-14 / 6.1e-10 / 4.0e-5 | 4.5e-15 / 1.8e-10 / 2.9e-5 | 4.0e-15 / 1.2e-10 / 9.8e-5 |
-| `L_∥` per half | 1.6e-14 / 4.7e-11 / 7.3e-3 | 2.3e-14 / 4.7e-11 / 8.4e-3 | 1.6e-14 / 4.8e-11 / 1.1e-1 | 2.1e-14 / 4.8e-11 / 1.5e-1 |
-| `B_j` | 2.6e-14 / 1.2e-9 / 1.3e-4 | 3.6e-14 / 1.2e-9 / 1.7e-4 | 2.6e-14 / 3.4e-10 / 1.6e-3 | 3.0e-14 / 3.4e-10 / 2.1e-3 |
-| `R_j` | **1.8e-13** / **1.8e-8** / 1.0e-4 | **1.8e-13** / **1.8e-8** / 2.3e-3 | 1.8e-14 / **2.3e-8** / 1.1e-3 | 2.1e-14 / **2.3e-8** / 1.1e-2 |
+| slot | traced | frozen | frozen, `B` from `q̃` |
+|---|---|---|---|
+| labels, `ψ`, `dψ/dx`, `R_mid`, `B_mid`, throats' `B` | ≤ 9e-15 | ≤ 9e-15 | ≤ 1e-14 |
+| `R_j` | 9.8e-9 | 4.8e-12 (`Ω`); ≤ 1.9e-13 | 4.8e-12 (`Ω`); ≤ 1.9e-13 |
+| `R_throat` | 1.5e-9 to 3.7e-9 | 9.9e-13 (`Ω`); ≤ 1.1e-13 | 9.9e-13 (`Ω`); ≤ 1.1e-13 |
+| `dR_mid/dx` | 1.5e-10 to 6.4e-10 | 1.5e-12 (`Ω`); ≤ 1.0e-14 | 1.6e-12 (`Ω`); ≤ 1.1e-14 |
+| `B_j` | 1.9e-10 | 1.1e-13 to 2.7e-13 | 1.1e-13 to 3.0e-13 |
+| `L_∥` per half | 2.8e-11 | ≤ 1.1e-13 | ≤ 1.1e-13 |
+| **`V′`** | **1.3e-8 to 2.8e-8** | **1.3e-8 to 2.8e-8** | **3.3e-14 to 5.6e-14; 4.5e-12 (`Ω`)** |
+| noise across warm starts | ≤ 3.1e-14 | ≤ 3.2e-14 | ≤ 3.2e-14 |
 
-Against the contract (§4.6, `SessionContract.hpp`): the noise bound is
-1.07e-13 and the departure bound 4.3e-13. **Red on both**: `R_j`'s noise is
-1.8e-13 on the `Omega` and `n_e` scans, and every scan departs, by 2e-8 to
-6e-8, five orders above the bound.
+No mode count or line's traced point count changed on any arm's 80 steps, and
+the ladder holds on 13 of 13 lines throughout. **What each departure is,
+measured by the arms:**
 
-What the departure is and is not, measured: **not the solve** — the labels
-and `ψ` depart by ≤ 6e-15, so no cut element's class changed in a way the
-labels see; **not a mode count** — frozen, and the ladder holds at 13 of 13 at
-the end; **not the traced point count** — no line's changed on any of the
-scans' 80 steps; **not `B`'s read off `q_h` at a fixed exact point** —
-`B_mid` (at the midplane root) and both throats' `B` (at the clipped end
-points) are smooth to ~1e-15, so over ±1e-3 no such point crossed a face.
-**It is in the fitted line**: `R_j` and `V′` most, `R_throat` and `B_j` at
-the fit's nodes 10–50× less, `L_∥` least. What in the fit makes it — the
-tracer's step positions, its corrector's stopping test, or the fit — is not
-measured. The D8−D5 column is the `ε/h` floor, not the departure: a 1e-8
-difference that straddled a departure would be off by the departure over the
-step, 2e-8/1e-8 of the value, and none measured here did; it reads 1e-4 to
-1e-1 where a slot's derivative is small against its noise (`L_∥` and
-`R_throat` on the temperatures).
+* **The traced line's** is the trace's step positions: freezing the samples
+  takes `R_j` from 9.8e-9 to 1.9e-13 on three tables. Its corrector is not it:
+  the traced points sit on their level to 2.7e-11 of the labels' span, the
+  rooted ones to 2.4e-15, three and seven orders under the departure.
+* **`V′`'s** is `B` read off `q_h` at the line integral's Gauss points: frozen
+  samples leave it at 1.3e-8 to 2.8e-8, and the same scan with `B` from `q̃`
+  takes it to 3.3e-14 to 5.6e-14. `q_h` jumps at element faces, and a Gauss
+  point crossing one reads the jump. `B` at the fixed exact points (`B_mid`,
+  the throats') and at the nodes crossed no face in these scans.
+* **A departure of 1.6e-12 to 4.8e-12 on the `Ω` scan alone**, in `R_j`,
+  `R_throat`, `dR_mid/dx` and (with `q̃`) `V′`, is the same in both frozen
+  arms, so not `B`'s, and is 11× the bound. Not attributed.
 
-**Single passes its own contract** (same case, the CUDA tree's host
-routes): the noise across warm starts is 4.6e-8 to 7.9e-8 against its bound
-5.7e-5, the departure 1.0e-7 to 2.2e-7 against 2.3e-4; every slot, the labels
-included (2e-8 to 5e-8), sits at that noise, which hides double's 2e-8
-departure, and its D8−D5 column (3e-1 to 2e2) is a step below single's noise,
-not a measurement. No decision changed on any of single's scans either.
+**MC-2's acceptance as built, double: red.** The frozen arm, which ships,
+fails on `V′` by five orders, and the `Ω` scan's 4.8e-12 fails beside it. With
+`B` from `q̃` three of the four tables meet the contract and `Ω` fails by 11×.
+D9 for the lines is the user's (MANTA-EQUILIBRIUM-PLAN.md §8.4, MC-2).
+**Single** (the frozen arm, the CUDA tree's host routes) passes its own
+contract: noise 5.3e-8 to 7.9e-8 against 5.7e-5, departure 1.8e-7 to 2.0e-7
+against 2.3e-4, the departure `B_j`'s at that noise.
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./SessionSmoothness
---run_test=theMirrorIsSmoothInItsTables` (about 45 minutes at load ~20).
+--run_test=<case>`: `theMirrorIsSmoothInItsTables`, `theTracedLinesDepartFromSmooth`,
+`theLinesOnTheContinuousFluxAreSmooth` (about 45 minutes each at load ~10).
 
 ### M-354
 

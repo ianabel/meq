@@ -7,69 +7,41 @@ is known and the open questions are named.
 
 
 ================================================================================
-IN PROGRESS on manta/session (paused 2026-11-21): MC-2's fix, the lines' B
-accuracy, MC-0's single red by block
-================================================================================
-
-  BUILT AND COMMITTED. Each line's samples are frozen per session
-  (meq::MirrorLineSamples in MirrorDecisions): the first extraction traces
-  and decides, and every extraction after roots the frozen points along
-  their normals, so the samples are a smooth function of the field.
-  MirrorDecisions::retrace is the instrument without it. resolve() takes
-  meq::SessionInput on the band (BandProfiles: the Maxwellians' profiles, f_s
-  and phi( psi_N, s ) as MC-3's slots) and extends band tables by the run's
-  map (MC-3's session half). The snapshot carries its state's block sizes.
-  FIRST NUMBERS (double, the frozen scan, part of one run): the noise is
-  2.4e-14 to 3.2e-14 (bound 1.07e-13); R_j departs 1.9e-13 to 4.8e-12, R_throat
-  and L_par about 1e-13, B_j 1.1e-13 to 2.7e-13 (all were 1e-11 to 2e-8);
-  V' still departs by 1.3e-8 to 2.8e-8. V' is 2 pi int dl/B on Gauss points,
-  B read from q_h; a point crossing a face reads q_h's jump -- the
-  hypothesis, not yet measured. MC-0 in double by block (Omega 1% up, warm
-  against cold): q_h 4.8e-14 to 1.4e-13, psi_h 1.5e-13 to 7.0e-13, the trace
-  1.8e-13 to 7.9e-13. MC-3 through resolve() against a cold run: 5.2e-14.
-  HALF DONE, IN THE WORKTREE AND NOT COMMITTED: the instrument for D9 on the
-  lines, MirrorDecisions::fieldFromContinuousFlux (B from q~), and
-  SessionSmoothness' theLinesOnTheContinuousFluxAreSmooth; its full edited
-  files are in the scratchpad's m-wip/ (MirrorGeometry.hpp, Run.cpp,
-  SessionSmoothness.cpp). Not compiled yet.
-  TREES. worktrees/build-session-double and build-session-single, both built
-  at this commit against meq-integration e7e73032d3 (RunSession,
-  SessionSmoothness, MirrorGeometry; BandEdgeSweep in double).
-  RUNNING WHEN PAUSED, to completion, logs in the scratchpad: double
-  SessionSmoothness' frozen scan (m-smooth2-double.log), double BandEdgeSweep's
-  theFamiliesDisagreeByTheFieldsFaceJumps (m-jumps-double.log), single
-  RunSession (m-runsession2-single.log). Double RunSession is green at this
-  commit (m-runsession2-double.log). NOT RUN: the retrace scan, MirrorGeometry's
-  driver in either build, single SessionSmoothness.
-  NEXT. Read those logs; run what was not run. Rebuild with the m-wip
-  instrument, run the
-  continuous-field scan, and attribute V' (q_h at the quadrature points, or
-  not); then MC-2's acceptance re-measured and recorded (M-SESSION-8), the
-  B-accuracy instrument's numbers recorded (M-SESSION-9) for the user, and
-  MC-0's single split by block recorded here with the numbers.
-
-================================================================================
-The mirror's open lines are not smooth in the tables (MC-2), and the cut rule
-is most of a box resolve's cost
+The mirror's open lines: V' reads q_h's face jumps (MC-2), and the cut rule is
+most of a box resolve's cost
 Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8).
 ================================================================================
 
-  WHAT IS ESTABLISHED. SessionSmoothness' theMirrorIsSmoothInItsTables, the
-  mirror at k = 3 on the cut rule with MC-1's frozen decisions: between
-  tables 1e-4 apart the fitted line departs from smooth by 2e-8 (R_j) to
-  6e-8 (V') of the value, five orders above the contract's 4.3e-13, in all
-  four table kinds; R_j's noise across warm starts is 1.8e-13 against 1.07e-13.
-  The labels, R_mid, B_mid and the throats' B are smooth to ~1e-15, no mode
-  count or traced point count changes on any scan step, and the departure
-  happens with neither. So it is in the line's fit, not in the solve, not in
-  B's read at a fixed exact point, and not in a frozen decision.
-  WHAT IS NOT KNOWN. Which part of the fit: the tracer's step positions, its
-  corrector's stopping test (a relative target, M-218), or fitOpenSurface()'s
-  least squares. The instrument is the scan with each candidate held fixed in
-  turn. MC-6's E' differentiates whatever is left, so it is settled first.
-  THE COST. A warm 0.1% resolve on the mirror takes 8.8x the fixed rule's
-  time at k = 2 and 19x at k = 3 on the cut rule, at the same two Newton
-  steps (M-SESSION-6); where the cut rule's time goes is not measured.
+  WHAT IS ESTABLISHED. With each line's samples frozen per session and
+  rooted along fixed normals, the extracted lines are smooth to the
+  contract's 4.3e-13 in R_j, R_throat, L_par and B_j on three of the four
+  tables. V' = 2 pi int dl/B still departs by 1.3e-8 to 2.8e-8: it reads B
+  off q_h at its Gauss points, and with B from the continuous flux q~ the
+  same scan takes it to 3.3e-14 to 5.6e-14. So V''s departure is q_h's face
+  jumps, measured; whether the lines read B from q~ is D9 for the lines, the
+  user's (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-2).
+  WHAT IS NOT KNOWN. On the Omega scan alone R_j, R_throat and dR_mid/dx (and
+  V' with q~) depart by 1.6e-12 to 4.8e-12, the same with B from q_h or q~,
+  11x the bound. Its cause is not measured.
+  THE COST. A warm 0.1% resolve on the mirror takes 7x to 9x the fixed rule's
+  time at k = 2 and 9x to 19x at k = 3 on the cut rule, at the same two Newton
+  steps; where the cut rule's time goes is not measured.
+
+================================================================================
+Single precision: a mirror session's warm resolve is 6e-6 from the cold solve
+Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-6).
+================================================================================
+
+  WHAT IS ESTABLISHED. RunSession's mirror suite, Omega 1% up, warm against
+  cold, each block against its own largest value, single: q_h 5.8e-6 to
+  8.4e-6, psi_h 2.1e-5 to 5.3e-5, the trace 2.2e-5 to 6.7e-5, at k = 2 and 3
+  on either rule; psi_inner and psi_bnd 1.1e-9 to 1.4e-8. Double reads 4.8e-14
+  to 7.9e-13 in every block. MC-3's band tables through resolve() against a
+  cold run read 5.8e-6 in single. psi_h holds the remainder psi - psi_c under
+  the filament split, a small part of psi beside the coils', so its relative
+  gap is large where the labels, total flux, meet 5e-7 by 35x to 450x.
+  The same class as M-SESSION-3's rectangle, 9.3e-6, and the
+  single-precision round's (M-479, M-481): the fix belongs there.
 
 ================================================================================
 FIRST: the mirror's box on the cut rule at j = 0 (EDGE-NEWTON-PLAN.md CE-8)
