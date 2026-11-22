@@ -97,7 +97,7 @@ namespace meq
 		std::optional<MirrorEnd> upperEnd;
 
 		/// alpha: the lines span psi_N in [ alpha, 1 - alpha ]. In ( 0, 1/2 ).
-		double bandEdge = 0.05;
+		double bandEdge = mirrorBandEdgeDefault;
 
 		/// The R bracket on z = 0 holding every line's crossing, the inner
 		/// label's included. Required, low < high.

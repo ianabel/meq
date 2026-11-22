@@ -125,6 +125,33 @@ namespace meq
 
 		// By value: every member is a scalar or a device pointer.
 		PlasmaLoopView const in = inputs;
+		if ( in.quantity == static_cast<int>( PlasmaQuantity::ReactionPeak ) )
+		{
+			/*
+			 * THE LARGEST REACTION, NOT A SUM: SourceIntegrator::
+			 * reactionAtTotal()'s ( 1/R ) dF/dpsi at each point, zero off the
+			 * plasma's component or at R <= 0, and the element's largest of
+			 * them, never below zero -- elementFold()'s c_K. A maximum, which
+			 * no order can change.
+			 */
+			mfem::forall( in.elements, [ = ] MFEM_HOST_DEVICE ( int e )
+			{
+				mfem::real_t peak = mfem::real_t( 0 );
+				if ( in.flags[ e ] != 0 )
+					for ( int q = 0; q < in.quadPoints; ++q )
+					{
+						int const at = e*in.quadPoints + q;
+						mfem::real_t const radius = in.radius[ at ];
+						if ( !( radius > mfem::real_t( 0 ) ) )
+							continue;
+						mfem::real_t const reaction =
+							sourceDFdPsi( in.source, in.knots, radius, in.z[ at ], psiAt( in, e, q ) )/radius;
+						peak = reaction > peak ? reaction : peak;
+					}
+				first[ e ] = peak;
+			} );
+			return true;
+		}
 		if ( in.quantity == static_cast<int>( PlasmaQuantity::TableReach ) )
 		{
 			/*

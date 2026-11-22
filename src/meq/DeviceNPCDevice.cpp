@@ -2,6 +2,8 @@
 
 #include "Crossings.hpp"
 #include "Source.hpp"
+#include "StageChecksum.hpp"
+#include "StageChecksumMfem.hpp"
 
 /*
  * THE DEVICE TRANSLATION UNIT FOR MEQ'S NPC OPERATOR.
@@ -433,6 +435,23 @@ namespace meq
 					for ( int b = 0; b < rLoc.NumBlocks(); ++b )
 						rLoc.GetBlock( b ).UseDevice( true );
 					/*
+					 * AND THE BLOCKS TOLD THAT THE DEVICE COPY IS THE LIVE ONE,
+					 * or the element loop accumulates onto host garbage.
+					 * NPCResidualStart()'s `r = 0` zeroes the BASE on the
+					 * device; where the batched route declines, MultNL() then
+					 * adds each element's rows into r's BLOCKS on the host, and
+					 * a block whose flags still say "host valid" -- as the
+					 * blocks a fresh Update() makes do -- is read without the
+					 * zeros being carried down. Under CUDA that is
+					 * uninitialised host memory, 6e20 in the first residual of
+					 * FollowingTauSeam_cuda; under Device( "debug" ) the host
+					 * pages are fresh zero-filled mappings and the defect is
+					 * invisible. The stage checksums found it: identical
+					 * inputs and trace row, flux and potential rows apart
+					 * (MEASUREMENTS.md M-561).
+					 */
+					rLoc.SyncToBlocks();
+					/*
 					 * AND THE TRACE ROW, WHICH IS THE SAME DEFECT ONE ARGUMENT
 					 * OVER. With no prolongation `NPCResidualStart()` makes
 					 * its local trace row an ALIAS of `rTr`, the kernel writes
@@ -478,6 +497,17 @@ namespace meq
 						hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
 						                  residualIntegrand( nullptr ) );
 					fellBack = fellBack || !hyb->CanBatchNonlinearResidual( faceTauIn.active );
+					// THE RESIDUAL'S PIECES, as the call left them: which
+					// route wrote which buffer, and whether its flags say so.
+					if ( stageChecksumWanted() )
+					{
+						stageChecksum( "npc.x0", xLoc.GetBlock( 0 ) );
+						stageChecksum( "npc.x1", xLoc.GetBlock( 1 ) );
+						stageChecksum( "npc.xTrace", xb.GetBlock( 2 ) );
+						stageChecksum( "npc.r0", rLoc.GetBlock( 0 ) );
+						stageChecksum( "npc.r1", rLoc.GetBlock( 1 ) );
+						stageChecksum( "npc.rTrace", rTr );
+					}
 
 					yb.GetBlock( 0 ) = rLoc.GetBlock( 0 );
 					yb.GetBlock( 1 ) = rLoc.GetBlock( 1 );

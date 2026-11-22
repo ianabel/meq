@@ -807,6 +807,28 @@ namespace meq
 		/// once real mirror runs exist.
 		std::optional< double > throatWarningRatio;
 
+		/**
+		 * A ROTATING BOX'S BAND-EDGE EXTENSION (PYTHON-PLAN.md PY-6, *The
+		 * edge*; meq::BandEdgeExtension), applied to the band tables a front
+		 * end hands in on psi_N in [ alpha, 1 - alpha ], alpha
+		 * `[output] MirrorBandEdge`, and the report every rotating box solve
+		 * makes of the edge ratios n_s( alpha )/n_s,peak and
+		 * F( alpha )/F_peak. Beside a rotating box only.
+		 *
+		 * `BandEdgeOrder` j >= 0, F ~ t^j at each label and each density
+		 * ~ t^( j + 1 ); absent derives it as the polynomial degree k, the
+		 * smallest that leaves the label at the design orders.
+		 * `BandEdgeSmoothness`, 1 or 2, the join's C^n at the band edge.
+		 * `BandEdgeIntervals` >= 1, the Hermite intervals on each side; 0
+		 * derives it (meq::bandEdgeIntervals()). `BandEdgeWarningRatio` > 0,
+		 * the edge ratio above which the run warns; absent is
+		 * meq::bandEdgeWarningRatioDefault's.
+		 */
+		std::optional< int > bandEdgeOrder;
+		int bandEdgeSmoothness = 1;
+		int bandEdgeIntervals = 0;
+		std::optional< double > bandEdgeWarningRatio;
+
 		/// Whether the support is a mirror's box. Every driver branch that is
 		/// different on a mirror asks this rather than comparing the enum.
 		bool supportIsBox() const
@@ -1499,6 +1521,16 @@ namespace meq
 		// compensatedResidualAvailable()).
 		bool compensatedResidual = false;
 
+		// [solver] CompensatedAssembly -- MFEM's B ( psi, div v ) and C
+		// < psihat, v.n > built from bases, exact monomial integrals and exact
+		// geometry in double-word real_t, each entry rounded once
+		// (DarcyHybridization::SetCompensatedAssembly()). Off by default. A
+		// sibling of CompensatedResidual rather than the same key: it acts
+		// once per assembly, not per residual, it has its own coverage
+		// (CanCompensateAssembly()), and the two are measured apart
+		// (MEASUREMENTS.md M-547, M-552).
+		bool compensatedAssembly = false;
+
 	// [solver] LocalFactorMode -- how the element-local blocks are factored.
 	//
 	// A FOURTH AXIS, independent of AssemblyMode, and the one of the batched
@@ -2042,13 +2074,15 @@ namespace meq
 		// plus one. MirrorNodeCount: s nodes per line, odd, Chebyshev-Gauss-
 		// Lobatto on each half of s in [ -1, 1 ]; 0 derives 2 M - 1, M the
 		// largest mode count of any line's fit. MirrorBandEdge: alpha, the
-		// lines spanning psi_N in [ alpha, 1 - alpha ], MaNTA's band
-		// (PYTHON-PLAN.md, The edge). MirrorStatusTolerance: delta, in
+		// band psi_N in [ alpha, 1 - alpha ] MaNTA solves on, one value both
+		// codes read (PYTHON-PLAN.md, The edge): the lines span it, the edge
+		// ratios are read at its edges, and band tables run across it;
+		// meq::mirrorBandEdgeDefault says why its default is what it is. MirrorStatusTolerance: delta, in
 		// [ 0, 1 ): a status bit is set where its ratio of field strengths is
 		// below 1 - delta, each line's B fit's residual a floor under it.
 		int mirrorLineCount = 0;
 		int mirrorNodeCount = 0;
-		double mirrorBandEdge = 0.05;
+		double mirrorBandEdge = mirrorBandEdgeDefault;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.

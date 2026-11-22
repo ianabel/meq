@@ -64,7 +64,8 @@ namespace meq
 	                     int binsR, int binsZ,
 	                     mfem::real_t const *positions, int points,
 	                     int *element, unsigned int *code,
-	                     mfem::real_t *reference, mfem::real_t *distance )
+	                     mfem::real_t *reference, mfem::real_t *distance,
+	                     mfem::real_t reach )
 	{
 		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || points == 0
 		     || elements == 0 )
@@ -101,7 +102,6 @@ namespace meq
 
 		// The host loop's numbers, from the header both read.
 		mfem::real_t const tolerance = locatorInsideTolerance();
-		mfem::real_t const reach = dR > dZ ? dR : dZ;
 		int const maxRing = binsR > binsZ ? binsR : binsZ;
 
 		/*
@@ -220,7 +220,7 @@ namespace meq
 	                     int, int,
 	                     mfem::real_t const *, int,
 	                     int *, unsigned int *,
-	                     mfem::real_t *, mfem::real_t * )
+	                     mfem::real_t *, mfem::real_t *, mfem::real_t )
 	{
 		// No CUDA translation unit in this build. The host loop is the whole
 		// implementation and PointLocator::locate() runs it unconditionally.

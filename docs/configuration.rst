@@ -388,7 +388,10 @@ are read at.
        beside ``CutRule = true`` — the default beside a box support, so a
        mirror that wants it sets ``CutRule = false`` — since its face term
        has no reading of a cut element, and under ``--device``, where parts
-       of the solve would run as host loops. See :ref:`formulation-tau`.
+       of the solve would run as host loops. Under any fixed :math:`\tau` a
+       converged answer with an element past the fold criterion is refused
+       with exit 2, and this key is the remedy; ``free-boundary-halfdisc.toml``
+       sets it at 10. See :ref:`formulation-tau`.
    * - ``CutRule``
      - ``true`` beside a box support; ``false`` otherwise
      - Whether the plasma's edge is integrated **exactly**, on each element
@@ -607,6 +610,34 @@ under a Solov'ev source is an unknown key, not an ignored one.
        one, and not derived: 0.1 is the user's chosen default, to be
        tightened once real mirror runs show what a throat carries. Set it to
        what your problem can bear.
+   * - ``BandEdgeOrder``
+     - :math:`k`
+     - A rotating box's only, at least 0. The edge order :math:`j` of the
+       band-edge extension (:ref:`configuration-band-edge`): :math:`F \sim
+       t^j` at each label and each density :math:`\sim t^{j+1}`. Absent, the
+       polynomial degree :math:`k`, the smallest order at which the labels
+       leave :math:`\psi_h`, :math:`q_h` and :math:`\psi^*` at their design
+       rates.
+   * - ``BandEdgeSmoothness``
+     - 1
+     - A rotating box's only: 1 or 2, the extension's join with the band at
+       its edge, :math:`C^1` or :math:`C^2`. A table is a :math:`C^1` Hermite
+       cubic at every knot, so :math:`C^2` at the band edge alone buys
+       nothing; it is there to be measured against.
+   * - ``BandEdgeIntervals``
+     - 0
+     - A rotating box's only: the Hermite intervals each side of the band the
+       extension is tabulated on. ``0`` derives it: one where the extension is
+       a cubic, otherwise the fewest that hold it within :math:`5 \times
+       10^{-7}` of the edge data.
+   * - ``BandEdgeWarningRatio``
+     - 8e-3
+     - A rotating box's only, positive. Every rotating box solve prints each
+       species' density and :math:`|F|/R` at the band edges
+       :math:`\psi_N = \alpha` and :math:`1 - \alpha` against their peaks,
+       and warns when any exceeds this. The default is where, on GF1, the
+       extension starts to move the key results by more than MEQ's accuracy
+       target for a final quantity; measure your own case's.
 
 .. note::
 
@@ -902,6 +933,42 @@ electrode is, so a free starting value could only select a branch, and
 ``[source] PsiAxis`` is refused beside the box. Both midplane gauges are
 accepted under adaptivity and ``--device`` and are not yet measured there.
 
+.. _configuration-band-edge:
+
+A mirror's band and its extension to the labels
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A transport code coupled to a box mirror solves on the band
+:math:`\psi_N \in [\alpha, 1 - \alpha]`, :math:`\psi_N = 0` at the inner
+label, with :math:`\alpha` ``[output] MirrorBandEdge``, one value both codes
+read; the box needs its source on all of :math:`[0, 1]`. From Python a profile
+can come on the band alone, as a ``meq.BandTable`` in place of a ``meq.Table``
+(the ``meq`` module's own documentation), and the run **extends it to the labels by a linear map**:
+the band's knots unchanged, and beyond each edge a fixed combination of the
+edge's value and slope (and at ``BandEdgeSmoothness = 2`` its curvature).
+
+* **A density vanishes at each label** as :math:`t^{j+1}`, :math:`t` the
+  fraction of the way from the label to the band edge, so :math:`F` vanishes
+  as :math:`t^j`: :math:`j` is ``BandEdgeOrder``, by default the polynomial
+  degree. A density whose edge slope is too steep for its value would go
+  negative in the extension and is refused, naming what would fix it.
+* **A temperature and** :math:`\omega` **are held**: each reaches its label
+  with zero slope and does not vanish. A temperature that would change sign is
+  refused; :math:`\omega` may.
+* **The map is linear**, so its derivative is the map itself and its transpose
+  is exact; ``meq.BandExtension`` is the same map as an operator, with
+  ``apply``, ``derivative`` and ``transpose``, for a coupling that carries a
+  linearisation through it.
+
+**The extension is an invention, kept controllable.** Every rotating box solve
+reports, at :math:`\psi_N = \alpha` and :math:`1 - \alpha` on the solved
+midplane, each species' density and :math:`|F|/R` against its own peak
+(``band edges`` on the console, ``band_edge_*`` in the ``.nc``), and warns
+above ``BandEdgeWarningRatio``. Small ratios are a requirement on the transport
+code's boundary conditions, not something MEQ can supply. How much the answer
+moves with :math:`\alpha` is a measured multiple of these ratios on GF1; measure
+your own case's before relying on an :math:`\alpha`.
+
 ``PlasmaCurrent`` — the third border
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -1078,14 +1145,21 @@ since that is an ellipse.
      - ``false``
      - Evaluate MFEM's residual, and the element-local recovery it rests on,
        with error-free products and compensated sums in working precision
-       (``DarcyHybridization::SetCompensatedResidual()``). It reaches MFEM's
-       batched residual, which MEQ takes only under ``--device cuda``, so it
-       needs that flag and is refused without it: on the host the residual is
-       MFEM's element loop, which the compensation does not reach. On the
-       card its cost is below run-to-run noise. It does not yet bring single
-       precision to double's answer: on the limited tokamak it moves
-       :math:`\psi_{ax}` from 1.20e-4 of double's to 1.08e-4, the rest being
-       MEQ's own evaluation. Refused, too, by an MFEM without the method.
+       (``DarcyHybridization::SetCompensatedResidual()``): under ``--device
+       cuda`` through MEQ's device integrand, and on the host wherever MFEM's
+       compensated element loop applies (``CanCompensateElementLoop()``);
+       where it does not, the solve stops and says so. Its cost is below
+       run-to-run noise. Off by default.
+   * - ``CompensatedAssembly``
+     - ``false``
+     - Assemble MFEM's flux divergence ``B`` and trace constraint ``C`` from
+       bases, exact monomial integrals and exact geometry, each entry rounded
+       once (``DarcyHybridization::SetCompensatedAssembly()``). In single
+       precision MFEM's own assembly breaks their discrete divergence
+       identity by an element-common half to two ulps, which biases the
+       answer; with this on, the limited tokamak's :math:`\psi_{ax}` comes
+       from 1.7e-4 of double's to 1.35e-5 on the host. Neither switch yet
+       brings single to 5e-7 there. Off by default.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the
@@ -2104,10 +2178,14 @@ limiter; ``examples/limited-tokamak.toml`` and
        :math:`2M - 1` for :math:`M` the largest mode count of any line's fit,
        so that each half carries :math:`M`. Otherwise odd and at least 3.
    * - ``MirrorBandEdge``
-     - ``0.05``
-     - A box's only: :math:`\alpha`, the lines spanning
-       :math:`\psi_N \in [\alpha, 1 - \alpha]`, strictly inside
-       :math:`(0, 1/2)`.
+     - ``0.08``
+     - A box's only: :math:`\alpha`, strictly inside :math:`(0, 1/2)`, the
+       band :math:`\psi_N \in [\alpha, 1 - \alpha]` the transport code
+       solves on: the lines span it, its edges are where the edge ratios are
+       read, and band tables run from :math:`\alpha` to :math:`1 - \alpha`
+       (:ref:`configuration-band-edge`). :math:`\alpha` is the transport
+       code's, which passes it; the default is the value MaNTA's coupled GF1
+       case runs, so a run that names neither agrees with it.
    * - ``MirrorStatusTolerance``
      - ``1e-3``
      - A box's only: :math:`\delta`, in :math:`[0, 1)`. A line's status bit is

@@ -32,6 +32,8 @@
 #include "meq/Source.hpp"
 #include "meq/SourceView.hpp"
 
+#include "convergence/RoundOffFloor.hpp"
+
 #include "mfem.hpp"
 
 #include <algorithm>
@@ -73,6 +75,7 @@ namespace
 		bool seam = false;
 		bool residualBatched = false;
 		bool gradientBatched = false;
+		std::vector<double> merits;
 	};
 
 	/// The confined eigenproblem of PlasmaConnectivity's fold case, with p' a
@@ -128,6 +131,7 @@ namespace
 		out.seam = solver.faceTauSeamInUse();
 		out.residualBatched = solver.batchedNonlinearResidualTaken();
 		out.gradientBatched = solver.batchedNonlinearGradientTaken();
+		out.merits = solver.newtonResiduals();
 		return out;
 	}
 
@@ -206,6 +210,13 @@ BOOST_AUTO_TEST_CASE( theBatchedSeamReproducesTheElementLoop )
 	print( "no follow", plain );
 	std::printf( "    |psi_h| relative: seam against loop %.3e (max %.3e); following against not %.3e\n",
 	             parity, worstDifference( loop, seam ), follows );
+	std::printf( "    merits, loop:" );
+	for ( double m : loop.merits )
+		std::printf( " %.3e", m );
+	std::printf( "\n    merits, seam:" );
+	for ( double m : seam.merits )
+		std::printf( " %.3e", m );
+	std::printf( "\n" );
 	std::fflush( stdout );
 
 	// solve() throws where Newton does not converge.
@@ -217,6 +228,19 @@ BOOST_AUTO_TEST_CASE( theBatchedSeamReproducesTheElementLoop )
 	            << " on the element loop: the seam's tau or its d tau/d u is not the stabilisation's "
 	            "Eval() and EvalGrad()" );
 	BOOST_TEST( parity <= bound, "the seam's psi_h is " << parity << " from the element loop's, against " << bound );
+
+	// STEP BY STEP, not only the count: both Jacobians are exact, so every
+	// merit above the format's floor agrees to a part in a thousand. A seam
+	// whose d tau/d u is missing takes a different step from the second on.
+	std::size_t const steps = std::min( loop.merits.size(), seam.merits.size() );
+	for ( std::size_t i = 1; i < steps; ++i )
+	{
+		if ( !meq::tests::aboveTheFormatsFloor( loop.merits[ i ], loop.merits.front(), 1.0e3 ) )
+			continue;
+		BOOST_TEST( std::abs( seam.merits[ i ] - loop.merits[ i ] ) <= 1.0e-3*loop.merits[ i ],
+		            "step " << i << ": the seam's merit " << seam.merits[ i ] << " against the element loop's "
+		            << loop.merits[ i ] << " -- the seam's tau or its d tau/d u is not EvalGrad()'s" );
+	}
 	BOOST_TEST( std::abs( seam.axis - loop.axis ) <= bound*std::abs( loop.axis ) );
 
 	// THE ROUTES, which parity alone cannot show: a fallback reproduces the

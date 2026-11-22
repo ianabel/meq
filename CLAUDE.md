@@ -248,18 +248,16 @@ branch than double's, ends at the relocation cap under a Device: the
 residual's round-off, M-481's
 (→ **[M-513](MEASUREMENTS.md#m-513)**, **[M-514](MEASUREMENTS.md#m-514)**,
 `TODO`); and `DriverAcceptance`, whose
-`aWarmAdaptiveCycleConvergesOnTheNewtonRung` reads cycle 1 at 16 steps
-against 9 and `psi_ax` 3.8e-3 from double's: the limited tokamak in single
-lands 1.7e-4 from double's cold, the flux block's residual noise amplified
-(→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung` exits 2 in single: cycle 2's
+bordered Newton stalls at 7.0e-2 of its first residual on the mesh double
+solves in 7 steps, and the retry rung fails, under every warm-start hand-off
+tried (→ **[M-562](MEASUREMENTS.md#m-562)**, M-312's crawl); the limited
+tokamak in single lands 1.7e-4 from double's cold, the flux block's residual
+noise amplified (→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
 `MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
 `B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
 `k = 1` rates and `V′` gap hold at 1e-6 in both builds
-(→ **[M-477](MEASUREMENTS.md#m-477)**). The CUDA build adds
-`FollowingTauSeam_cuda`: MFEM's element loop on the following `τ`, the
-device operator's fallback, does not converge under CUDA, so the seam's
-parity on the card is unmeasured (→ **[M-540](MEASUREMENTS.md#m-540)**,
-`TODO`, *A stabilisation that follows the reaction*). `q_h` recovered from a `real_t` trace has a
+(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h` recovered from a `real_t` trace has a
 floor of the trace's rounding differentiated, 16× its 0.43ε at `n = 16`
 (→ **[M-479](MEASUREMENTS.md#m-479)**), and the limited tokamak's gap is the
 residual's evaluation round-off amplified, not its state's: double's residual
@@ -316,14 +314,16 @@ default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
 **[M-390](MEASUREMENTS.md#m-390)**, `TODO`). `MirrorBoxCutRule` is red in single on
-four cases: its assembled Jacobian and its per-component Newton sweep read
-the residual's evaluation round-off through a 1e-5 difference and a
-1e4 eps floor (→ **[M-481](MEASUREMENTS.md#m-481)**; the instrument
-**[M-543](MEASUREMENTS.md#m-543)** restated for `CutBorderJacobian` is not yet
-applied there), its border columns carry the cut geometry's own 64 eps root
-tolerance as a step-independent part (→ **[M-425](MEASUREMENTS.md#m-425)**), and its
+two cases: its assembled Jacobian reads the residual's evaluation round-off
+through `J⁻¹` at the largest step the cut rule allows
+(→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`). The anisotropic suites are qualified
+`TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
+bound is tightest: carbon's tube content moves 3.9e-5 between two single
+solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
+from double's in `ψ_inner` and 5.4e-5 in the carbon density
+(→ **[M-570](MEASUREMENTS.md#m-570)**, `TODO`, *Single precision at
+double's standard*). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its
