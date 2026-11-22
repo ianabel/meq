@@ -334,6 +334,13 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     converged state, evaluate its field residual in a double build, and
     compare it row block by row block with single's own evaluation, to find
     which rows carry the 4e-8 evaluation error.
+  - GF1 IS ABOVE 5e-7 IN SINGLE (M-570), where M-482 has the shipped mirrors
+    at it: at k = 2, PlasmaSize 0.1, three species at GF1's pressure,
+    single's psi_inner is 6.5e-6 from double's, psi_bnd 3.7e-6, B_Z 1.05e-5
+    and the true-midplane carbon density 5.4e-5. BandEdgeSweep reads it as a
+    red at its smallest alpha: carbon's tube content moves 3.9e-5 between two
+    single solves, against the bound 3.1e-5 double meets with 7e-8.
+    Unmeasured: whether CompensatedResidual moves it.
   - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
     once the switch lands (a pure-single pathway): SourceIntegrator's F and
     psi at the quadrature point (the Source hierarchy is double); the

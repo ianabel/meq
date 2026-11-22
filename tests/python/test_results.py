@@ -382,7 +382,7 @@ def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
 
 
 def test_the_mirror_defaults_are_derived(where, mirror_mesh):
-    """With no Mirror* key: alpha 0.05, the line count ( k + 1 ) per element
+    """With no Mirror* key: alpha 0.08, the line count ( k + 1 ) per element
     the band spans plus one, the node count 2 M - 1 for M the largest fit's
     modes, and delta 1e-3."""
     here = where("surfaces/mirror-defaults")
@@ -391,7 +391,7 @@ def test_the_mirror_defaults_are_derived(where, mirror_mesh):
     eq.solve()
     mirror = eq.surfaces()["groups"]["mirror"]
     variables = mirror["variables"]
-    assert variables["psi_n"]["values"][0] == 0.05
+    assert variables["psi_n"]["values"][0] == 0.08
     lines = mirror["dimensions"]["line"]
     assert lines > 2 and (lines - 1) % 3 == 0, f"{lines} lines at k = 2"
     assert mirror["dimensions"]["s"] == 2 * max(variables["modes"]["values"]) - 1
