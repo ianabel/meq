@@ -151,6 +151,9 @@ namespace meq
 			std::size_t points = 0; ///< MirrorFieldLine::tracedPoints
 			MirrorLineSamples samples;  ///< MirrorFieldLine::samples
 			bool samplesHold = true;    ///< MirrorFieldLine::samplesHold
+			std::vector<int> sampleElements;  ///< MirrorFieldLine's provenance
+			int lowSegment = -1;
+			int highSegment = -1;
 		};
 
 		/// The R on z = 0 in [ low, high ] where psi = level: bracketed
@@ -255,6 +258,20 @@ namespace meq
 				i = std::clamp<std::size_t>( i, 1, r.size() - 1 );
 				slope = ( z[ i ] - z[ i - 1 ] )/( r[ i ] - r[ i - 1 ] );
 				return z[ i - 1 ] + slope*( radius - r[ i - 1 ] );
+			}
+
+			/// The polygon's segment holding @a radius, as height() reads it;
+			/// -1 on a plane.
+			int segment( double radius ) const
+			{
+				if ( polygon == nullptr )
+					return -1;
+				std::vector<double> const &r = polygon->radius;
+				if ( radius >= r.back() )
+					return static_cast<int>( r.size() ) - 1;
+				std::size_t i = static_cast<std::size_t>(
+					std::upper_bound( r.begin(), r.end(), radius ) - r.begin() );
+				return static_cast<int>( std::clamp<std::size_t>( i, 1, r.size() - 1 ) ) - 1;
 			}
 
 			/// int_0^radius R^2 g'( R ) dR: what the end adds to pi oint R^2 dz
@@ -511,6 +528,8 @@ namespace meq
 			                     out.highSlope );
 			points.front() = pointAt( tracer, out.lowR, out.lowZ, points[ 1 ] );
 			points.back() = pointAt( tracer, out.highR, out.highZ, points[ last - 1 ] );
+			out.lowSegment = lower.segment( out.lowR );
+			out.highSegment = upper.segment( out.highR );
 			// A clipped end that lands exactly on its neighbour leaves a
 			// segment of no length, which the fit refuses: drop the neighbour.
 			// That changes the segments, so frozen pieces no longer apply.
@@ -595,6 +614,8 @@ namespace meq
 			}
 			std::size_t const n = hermite.size();
 			out.points = n;
+			for ( ContourPoint const &p : points )
+				out.sampleElements.push_back( p.element );
 
 			// THE FIT IS JUDGED OFF ITS SAMPLES TOO: at the trace's own Hermite
 			// midpoint between every two samples, which a fit that has started
@@ -1038,6 +1059,9 @@ namespace meq
 			out.tracedPoints = line.points;
 			out.samples = line.samples;
 			out.samplesHold = line.samplesHold;
+			out.sampleElements = line.sampleElements;
+			out.lowerEndSegment = line.lowSegment;
+			out.upperEndSegment = line.highSegment;
 			out.fitDistance = line.fit.worstDistance;
 			out.worstResidual = line.worstResidual;
 

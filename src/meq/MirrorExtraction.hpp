@@ -21,9 +21,12 @@
  * the caller names one.
  *
  * EVERY INTEGRAL IS PANELLED ON THE TRACE'S SEGMENTS, each by a Gauss rule:
- * B is read from the caller's MirrorField, which in a run is the sampling
- * eq.at() uses, and that field is discontinuous across element faces, so a
- * global rule would integrate its jumps as though they were the function.
+ * B is read from the caller's MirrorField, which in a run is the continuous
+ * flux q~ the lines are traced on (D9 for the lines), continuous with kinks at
+ * element faces, so the panels' breaks at the trace's points keep a kink off
+ * each rule's interior no better than a global rule would; a field with
+ * jumps, as q_h's sampling is, makes every Gauss point that crosses a face a
+ * jump in the integral (MEASUREMENTS.md M-SESSION-8).
  *
  * THE PARAMETER. The fit's own parameter is sigma, the whole line's
  * normalised arc length in [ 0, 1 ]; the midplane is sigma_0, where the

@@ -193,6 +193,13 @@ namespace meq
 		/// they were used (true wherever none was given).
 		MirrorLineSamples samples;
 		bool samplesHold = true;
+		/// Provenance of the line's remaining discrete choices, for an
+		/// instrument to lay a departure beside: the element each sample was
+		/// read in, and the segment of each end's polygon each clipped end
+		/// lies on (-1 on a plane end).
+		std::vector<int> sampleElements;
+		int lowerEndSegment = -1;
+		int upperEndSegment = -1;
 		double fitDistance = 0.0;
 		double worstResidual = 0.0;
 		double fieldFitResidual = 0.0;
@@ -285,12 +292,12 @@ namespace meq
 		/// never frozen -- the extraction as it is without a session, kept so
 		/// that what freezing them removes can be measured (M-SESSION-8).
 		bool retrace = false;
-		/// AN INSTRUMENT FOR D9 ON THE LINES: B read from the continuous flux
-		/// q~ the lines are traced on, which has no face jumps, in place of
-		/// q_h's sampling (eq.at()'s), which jumps at element faces -- so that
-		/// what of a departure is B's read off q_h can be measured
-		/// (M-SESSION-8). Off in production: D9 for the lines is the user's.
-		bool fieldFromContinuousFlux = false;
+		/// THE CONTROL FOR D9 ON THE LINES: B read from q_h's sampling
+		/// (eq.at()'s), which jumps at element faces, in place of the
+		/// continuous flux q~ the lines are traced on, which a run reads
+		/// (the user's D9, 2026-11-22) -- kept so that what the continuous
+		/// flux removes, and costs, can be measured (M-SESSION-8).
+		bool fieldFromBrokenFlux = false;
 
 		/// Whether every field is decided.
 		bool complete() const

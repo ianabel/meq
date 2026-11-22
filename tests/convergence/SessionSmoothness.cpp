@@ -178,6 +178,8 @@ namespace
 		std::vector<double> spikesWithChange;
 		std::vector<double> spikesWithout;
 		std::size_t decisionChanges = 0;
+		/// What the decision reader read.
+		std::string decisionName = "traced points";
 	};
 	std::vector<Result> results;
 
@@ -188,7 +190,8 @@ namespace
 	/// is MEASUREMENTS.md's M-SESSION-4, and on the mirror its M-number of
 	/// MC-2.
 	void measure( char const *name, meq::Run &run, Perturbed const &tables,
-	              Reader const &read = geometry, DecisionReader const &decide = {} )
+	              Reader const &read = geometry, DecisionReader const &decide = {},
+	              char const *decisionName = "traced points" )
 	{
 		auto at = [ & ]( double h, std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
 		{
@@ -336,7 +339,8 @@ namespace
 			std::printf( "    the extraction's decisions changed on %zu of the scan's %zu steps\n",
 			             decisionChanges, decided.size() - 1 );
 		results.push_back( Result{ name, floor, spike, g0.names[ spikeOutput ], differences, g0.names,
-		                           floors, spikes, spikesWithChange, spikesWithout, decisionChanges } );
+		                           floors, spikes, spikesWithChange, spikesWithout, decisionChanges,
+		                           decisionName } );
 
 		// Back to the base, so the next input starts where this one did.
 		BOOST_TEST_REQUIRE( run.resolve( tables( 0.0 ), base ) == meq::Solved );
@@ -540,6 +544,29 @@ namespace
 		return out;
 	}
 
+	/// Each line's clipped ends' polygon segments, one number a line.
+	std::vector<double> endSegments( meq::EquilibriumSnapshot const &snapshot )
+	{
+		std::vector<double> out;
+		for ( meq::MirrorFieldLine const &line : snapshot.mirror->lines )
+			out.push_back( 100000.0*line.lowerEndSegment + line.upperEndSegment );
+		return out;
+	}
+
+	/// The elements each line's samples were read in, one number a line.
+	std::vector<double> sampleElements( meq::EquilibriumSnapshot const &snapshot )
+	{
+		std::vector<double> out;
+		for ( meq::MirrorFieldLine const &line : snapshot.mirror->lines )
+		{
+			std::size_t code = line.sampleElements.size();
+			for ( int const e : line.sampleElements )
+				code = code*1000003u ^ static_cast<std::size_t>( e + 1 );
+			out.push_back( static_cast<double>( code % 4503599627370496u ) );
+		}
+		return out;
+	}
+
 	/// The slot a name is of: what precedes its '@'.
 	std::string slotOf( std::string const &name )
 	{
@@ -555,9 +582,9 @@ namespace
 	 * column of that slot is off by), and over each output's own |D(1e-5)|
 	 * where that is at least a hundredth of the slot's largest (a derivative
 	 * near zero has no relative error to speak of). The departure is also
-	 * split by whether the line's traced point count -- the tracer's adaptive
-	 * steps, the one decision the session does not freeze -- changed in the
-	 * second difference's window ("decided") or not ("not"). MEASUREMENTS.md
+	 * split by whether one of the line's discrete choices the reader names --
+	 * its traced point count, by default -- changed in the second
+	 * difference's window ("decided") or not ("not"). MEASUREMENTS.md
 	 * M-SESSION-8.
 	 */
 	void printBySlot( Result const &r )
@@ -591,7 +618,9 @@ namespace
 				w.own = std::max( w.own, std::abs( r.differences[ manta ][ k ]
 				                                   - r.differences[ settled ][ k ] )/d );
 		}
-		std::printf( "    by slot, worst over its outputs: %-4s %10s %10s %10s %10s %12s %12s\n", "", "noise",
+		std::printf( "    by slot, worst over its outputs (decided: the line's %s changed in the "
+		             "window, or not):\n", r.decisionName.c_str() );
+		std::printf( "      %-34s %10s %10s %10s %10s %12s %12s\n", "", "noise",
 		             "departure", "decided", "not", "D8-D5/slot", "D8-D5/own" );
 		for ( std::string const &slot : order )
 		{
@@ -633,21 +662,21 @@ namespace
 	 * scaled by 1 + h through the session. @a retrace traces every line afresh
 	 * on every state, the instrument for what freezing the samples removes.
 	 */
-	void scanTheMirror( bool retrace, bool continuousField = false )
+	void scanTheMirror( bool retrace, bool brokenField = false )
 	{
 		using namespace meq::test::session;
 		meq::RunOptions options = mirrorOptions( mirrorText( 3, true, 1.0e-16, 1.0e-16 ) );
 		options.mirrorDecisions.lines = mirrorLabels();
 		options.mirrorDecisions.retrace = retrace;
-		options.mirrorDecisions.fieldFromContinuousFlux = continuousField;
+		options.mirrorDecisions.fieldFromBrokenFlux = brokenField;
 		auto run = std::make_unique<meq::Run>( options );
 		BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
 		BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
 		printLineMeasures( "at the start", *run->snapshot() );
 		std::size_t const before = results.size();
 		char const *how = retrace ? "lines traced on every state"
-		                          : continuousField ? "the session's frozen samples, B from q~"
-		                                            : "the session's frozen samples";
+		                          : brokenField ? "the session's frozen samples, B from q_h"
+		                                        : "the session's frozen samples";
 		for ( std::string const &slot : mirrorSlots() )
 		{
 			measure( ( std::string( "the rotating mirror, k = 3, cut rule, " ) + how + ": " + slot
@@ -664,17 +693,16 @@ namespace
 /*
  * MC-2: IS THE MIRROR'S GEOMETRY A SMOOTH FUNCTION OF ITS TABLES? At frozen
  * decisions -- lines, nodes, modes and the samples each line is fitted
- * through, rooted along fixed normals on every state -- it must be, to the
- * format's contract: MC-6's analytic E' differentiates it. Whether B on the
- * lines also needs D9's continuous reconstruction is what is left of a
- * departure here.
+ * through, rooted along fixed normals on every state -- and B read from the
+ * continuous flux q~ (D9 for the lines), it must be, to the format's
+ * contract: MC-6's analytic E' differentiates it.
  */
 BOOST_AUTO_TEST_CASE( theMirrorIsSmoothInItsTables )
 {
 	scanTheMirror( false );
-	requireSmooth( "The extraction's decisions are frozen, its samples rooted along fixed normals: what "
-	               "still departs is read by slot above (M-SESSION-8; MANTA-EQUILIBRIUM-PLAN.md section "
-	               "8.4, MC-2), and a departure left in B alone is D9's question for the lines." );
+	requireSmooth( "The extraction's decisions are frozen, its samples rooted along fixed normals and B "
+	               "read from q~: what still departs is read by slot above (M-SESSION-8; "
+	               "MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-2)." );
 }
 
 /*
@@ -689,14 +717,39 @@ BOOST_AUTO_TEST_CASE( theTracedLinesDepartFromSmooth, *boost::unit_test::disable
 }
 
 /*
- * THE INSTRUMENT FOR D9 ON THE LINES: the frozen scan with B read from the
- * continuous flux q~ (MirrorDecisions::fieldFromContinuousFlux) in place of
- * q_h, which jumps at element faces. What departs in the frozen scan and not
- * here is B's read off q_h (M-SESSION-8). Run by name.
+ * THE CONTROL FOR D9 ON THE LINES: the frozen scan with B read from q_h
+ * (MirrorDecisions::fieldFromBrokenFlux), which jumps at element faces, in
+ * place of q~. What departs here and not in the asserted scan is B's read off
+ * q_h (M-SESSION-8). Run by name.
  */
-BOOST_AUTO_TEST_CASE( theLinesOnTheContinuousFluxAreSmooth, *boost::unit_test::disabled() )
+BOOST_AUTO_TEST_CASE( theLinesOnTheBrokenFluxDepartFromSmooth, *boost::unit_test::disabled() )
 {
 	scanTheMirror( false, true );
+	results.clear();
+}
+
+/*
+ * THE Omega SCAN'S RESIDUE, LAID BESIDE THE LINES' REMAINING CHOICES
+ * (M-SESSION-8): the asserted scan's Omega table alone, twice, its departure
+ * split by whether each line's clipped ends changed polygon segment, then by
+ * whether any of its samples changed element, in the second difference's
+ * window. Run by name.
+ */
+BOOST_AUTO_TEST_CASE( theOmegaResidueAgainstTheLinesChoices, *boost::unit_test::disabled() )
+{
+	using namespace meq::test::session;
+	meq::RunOptions options = mirrorOptions( mirrorText( 3, true, 1.0e-16, 1.0e-16 ) );
+	options.mirrorDecisions.lines = mirrorLabels();
+	auto run = std::make_unique<meq::Run>( options );
+	BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
+	BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
+	auto omegaScaled = []( double h ) { return mirrorTables( "Omega", 1.0 + h ); };
+	measure( "the rotating mirror, k = 3, cut rule: Omega scaled by 1 + h, against the ends' segments",
+	         *run, omegaScaled, dm4Slots, endSegments, "end polygon segments" );
+	printBySlot( results.back() );
+	measure( "the rotating mirror, k = 3, cut rule: Omega scaled by 1 + h, against the samples' elements",
+	         *run, omegaScaled, dm4Slots, sampleElements, "samples' elements" );
+	printBySlot( results.back() );
 	results.clear();
 }
 

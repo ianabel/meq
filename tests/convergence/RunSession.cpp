@@ -595,6 +595,38 @@ BOOST_AUTO_TEST_CASE( theCostOfAWarmResolveAgainstTheFileRestart )
 	}
 }
 
+/*
+ * WHAT AN EXTRACTION COSTS, B FROM q~ AGAINST q_h (D9 for the lines; MEASURE-
+ * MENTS.md M-SESSION-10): k = 3 on the cut rule, thirteen lines at a
+ * transport code's labels, the decisions frozen by the first; each take an
+ * unchanged resolve and then snapshot(), which extracts the lines, timed.
+ * Printed, not asserted.
+ */
+BOOST_AUTO_TEST_CASE( theCostOfAnExtraction )
+{
+	using Clock = std::chrono::steady_clock;
+	int const takes = 3;
+	std::printf( "\n  THE MIRROR'S EXTRACTION, k = 3, cut rule, 13 lines, mean of %d:", takes );
+	for ( bool const broken : { false, true } )
+	{
+		meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );
+		options.mirrorDecisions.lines = transportLabels( meq::mirrorBandEdgeDefault );
+		options.mirrorDecisions.fieldFromBrokenFlux = broken;
+		auto run = solvedMirror( options );
+		run->snapshot();   // the first extraction decides, and is not timed
+		double seconds = 0.0;
+		for ( int i = 0; i < takes; ++i )
+		{
+			BOOST_TEST_REQUIRE( run->resolve( {} ) == meq::Solved );
+			Clock::time_point const t0 = Clock::now();
+			BOOST_TEST_REQUIRE( run->snapshot()->mirror );
+			seconds += std::chrono::duration<double>( Clock::now() - t0 ).count();
+		}
+		std::printf( " %s %.3f s", broken ? "B from q_h" : "B from q~", seconds/takes );
+	}
+	std::printf( "\n" );
+}
+
 BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefused )
 {
 	auto run = solvedMirror( mirrorOptions( mirrorText( 2, true ) ) );

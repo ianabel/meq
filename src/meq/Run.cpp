@@ -8671,9 +8671,17 @@ meq::MirrorGeometry meq::Run::Impl::extractMirror()
 	                                                  std::vector<double> const &z,
 	                                                  std::vector<double> &bR, std::vector<double> &bZ )
 	{
-		if ( mirrorDecisions.fieldFromContinuousFlux )
+		/*
+		 * B ON THE LINES IS THE CONTINUOUS FLUX q~'s (the user's D9 for the
+		 * lines, 2026-11-22): the pair the lines are traced on, with the
+		 * conductors' field, B_R = -q_Z and B_Z = q_R. q_h jumps at element
+		 * faces, and a line integral whose Gauss points cross one reads the
+		 * jump -- V' departed from a smooth function of the tables by 1e-8
+		 * on it, 5e-14 on q~ (MEASUREMENTS.md M-SESSION-8). q_h's sampling,
+		 * eq.at()'s, is the control (MirrorDecisions::fieldFromBrokenFlux).
+		 */
+		if ( !mirrorDecisions.fieldFromBrokenFlux )
 		{
-			// q~, the tracer's flux with the conductors': B_R = -q_Z, B_Z = q_R.
 			bR.assign( radius.size(), std::numeric_limits<double>::quiet_NaN() );
 			bZ.assign( radius.size(), std::numeric_limits<double>::quiet_NaN() );
 			int hint = -1;
@@ -8701,10 +8709,10 @@ meq::MirrorGeometry meq::Run::Impl::extractMirror()
 	if ( !mirrorDecisions.complete() )
 	{
 		bool const retrace = mirrorDecisions.retrace;
-		bool const continuous = mirrorDecisions.fieldFromContinuousFlux;
+		bool const broken = mirrorDecisions.fieldFromBrokenFlux;
 		mirrorDecisions = family.decisions();
 		mirrorDecisions.retrace = retrace;
-		mirrorDecisions.fieldFromContinuousFlux = continuous;
+		mirrorDecisions.fieldFromBrokenFlux = broken;
 		if ( retrace )
 		{
 			mirrorDecisions.samples.clear();

@@ -1048,9 +1048,13 @@ so their count is odd:
        the traced points, the trace's worst :math:`|\psi_h - c|`, and the worst
        residual of the fit of :math:`B`.
 
-:math:`B` is the poloidal field, read with the sampling ``eq.at()`` uses, and
-it is the whole field only at :math:`g = 0`: a box run with a toroidal field is
-refused. From Python, ``eq.surfaces()`` is the file in memory, its group
+:math:`B` is the poloidal field of the continuous flux the lines are traced
+on, conductors included: the solved flux recovered continuous across element
+faces, so that :math:`V'`, an integral of :math:`1/B` along each line, and
+:math:`B` at the nodes move smoothly with the run's inputs. It differs from the
+sampling ``eq.at()`` uses, which reads the discontinuous solved flux, by that
+flux's own error. It is the whole field only at :math:`g = 0`: a box run with a
+toroidal field is refused. From Python, ``eq.surfaces()`` is the file in memory, its group
 included, and ``eq.surfaces(x, label=...)`` the family at labels of the
 caller's in any of the six, by its monotone cubic across lines; a label
 outside :math:`[\alpha, 1 - \alpha]` is refused, not extrapolated.
