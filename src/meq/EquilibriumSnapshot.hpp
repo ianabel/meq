@@ -55,8 +55,12 @@ namespace meq
 		/// at the same inputs is the exact restart and takes no step.
 		std::string inputFingerprint;
 
-		/// GradShafranovSolver::state(): ( q, psi, psihat ), exactly.
+		/// GradShafranovSolver::state(): ( q, psi, psihat ), exactly, its
+		/// first fluxSize entries q_h's, the next potentialSize psi_h's, and
+		/// the rest the trace psihat's.
 		std::vector<double> state;
+		std::size_t fluxSize = 0;
+		std::size_t potentialSize = 0;
 
 		/// GradShafranovSolver::exteriorCoefficients(); empty on a fixed
 		/// boundary.

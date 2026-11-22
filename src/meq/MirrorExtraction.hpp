@@ -126,6 +126,14 @@ namespace meq
 		/// The inner label's own line's mode count, given, the line V is
 		/// measured from (MirrorDecisions::innerModes); 0 takes `modes`.
 		std::size_t innerModes = 0;
+		/// EACH LINE'S SAMPLES, given (MirrorDecisions::samples): one per
+		/// line, each rooted on this field's level set along its frozen
+		/// normals in place of a fresh trace, and the inner label's line's.
+		/// Where a frozen set no longer brackets its line's ends the line is
+		/// traced afresh and says so (MirrorFieldLine::samplesHold). Empty
+		/// traces every line.
+		std::vector<MirrorLineSamples> lineSamples;
+		MirrorLineSamples innerSamples;
 
 		/// s nodes per line, odd: Chebyshev-Gauss-Lobatto points on each
 		/// half, sharing s = 0 (meq::mirrorNodes()). Derived: 2 M - 1, M the

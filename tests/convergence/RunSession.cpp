@@ -423,10 +423,9 @@ namespace
 	}
 
 	/// A transport code's labels in psi_n: MaNTA's x in [ 0, 1 ], affine onto
-	/// [ alpha, 1 - alpha ] (DM1) -- four cells' faces and two Gauss points
-	/// in each, both band ends among them. Written ( 1 - x ) alpha +
-	/// x ( 1 - alpha ), which puts the ends on the band's exactly, where
-	/// alpha + ( 1 - 2 alpha ) x overshoots 1 - alpha by an ulp.
+	/// [ alpha, 1 - alpha ] (DM1) as alpha + ( 1 - 2 alpha ) x, the band's ends
+	/// reached to bandEdgeAbscissaTolerance -- four cells' faces and two Gauss
+	/// points in each, both band ends among them.
 	std::vector<double> transportLabels( double alpha )
 	{
 		std::vector<double> x;
@@ -440,7 +439,7 @@ namespace
 		x.push_back( 1.0 );
 		std::vector<double> out;
 		for ( double const v : x )
-			out.push_back( ( 1.0 - v )*alpha + v*( 1.0 - alpha ) );
+			out.push_back( alpha + ( 1.0 - 2.0*alpha )*v );
 		return out;
 	}
 }
@@ -494,6 +493,19 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 			std::shared_ptr<meq::EquilibriumSnapshot const> const reference = cold->snapshot();
 
 			double const gap = relativeGap( warm->state, reference->state );
+			// BY BLOCK, each against its own largest value: q_h, psi_h, the trace.
+			auto block = [ & ]( std::size_t from, std::size_t to )
+			{
+				std::vector<double> const a( warm->state.begin() + static_cast<std::ptrdiff_t>( from ),
+				                             warm->state.begin() + static_cast<std::ptrdiff_t>( to ) );
+				std::vector<double> const b( reference->state.begin() + static_cast<std::ptrdiff_t>( from ),
+				                             reference->state.begin() + static_cast<std::ptrdiff_t>( to ) );
+				return relativeGap( a, b );
+			};
+			std::size_t const q = reference->fluxSize, psi = q + reference->potentialSize;
+			std::printf( "    %-22s by block: q_h %.3e, psi_h %.3e, the trace %.3e of its own max\n",
+			             nameOf( v ).c_str(), block( 0, q ), block( q, psi ),
+			             block( psi, reference->state.size() ) );
 			double const inner = std::abs( warm->psiInner - reference->psiInner )/std::abs( reference->psiInner );
 			double const outer = std::abs( warm->psiBoundary - reference->psiBoundary )
 			                     /std::abs( reference->psiBoundary );
@@ -622,54 +634,78 @@ BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefused )
 }
 
 /*
- * THE CONTENT INTERFACE WITH f_s = 0 IS THE TABLES ROUTE (DM3): each species
- * one analytic Maxwellian -- density, temperature, the rotation -- and an
- * empty numerical part resolve to the same bits as the same profiles handed
- * in as tables; what MEQ's source does not read yet is refused by name with
- * the run untouched.
+ * THE CONTENT CROSSES THE BAND BY THE RUN'S OWN MAP, AND WITH f_s = 0 IT IS
+ * THE BAND TABLES ROUTE (DM3, MC-3's session half): MaNTA's profiles on
+ * psi_N in [ alpha, 1 - alpha ] alone, extended by resolve() to the labels,
+ * reach the same state as a fresh run handed the same band tables, to MEQ's
+ * 5e-7; each species one analytic Maxwellian -- density, temperature, the
+ * rotation -- and an empty numerical part resolve to the same bits as the same
+ * profiles handed in as band tables; what MEQ's source does not read yet is
+ * refused by name with the run untouched.
  */
-BOOST_AUTO_TEST_CASE( theIsotropicContentIsTheTablesRoute )
+BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
 {
 	std::string const text = mirrorText( 2, false );
-	meq::ProfileTable const faster = mirrorTable( "Omega", 1.01 );
+	meq::BandProfile const faster = mirrorBand( "Omega", 1.01 );
+	meq::BandProfiles bands;
+	for ( std::string const &slot : mirrorSlots() )
+		bands[ slot ] = slot == "Omega" ? faster : mirrorBand( slot );
 
+	// The band tables through resolve() against a cold run handed them.
 	auto tables = solvedMirror( mirrorOptions( text ) );
-	BOOST_TEST_REQUIRE( tables->resolve( changed() ) == meq::Solved );
+	meq::SessionInput banded;
+	banded.bandProfiles = bands;
+	BOOST_TEST_REQUIRE( tables->resolve( banded ) == meq::Solved );
+	meq::RunOptions coldOptions = mirrorOptions( text );
+	coldOptions.profiles.clear();
+	coldOptions.bandProfiles = bands;
+	auto cold = solvedMirror( coldOptions );
+	double const gap = relativeGap( tables->snapshot()->state, cold->snapshot()->state );
+	std::printf( "\n  MC-3 in the session: band tables through resolve() against a cold run handed "
+	             "them, %.3e of the state's max\n", gap );
+	BOOST_TEST( gap < 5.0e-7, "a resolve's band tables reach a state " << gap << " of the state's max "
+		"from a cold run handed the same band tables" );
+	BOOST_TEST( tables->snapshot()->inputFingerprint == cold->snapshot()->inputFingerprint,
+		"the resolve's extended tables are not the cold run's" );
 
+	// The same profiles as the content.
 	auto content = solvedMirror( mirrorOptions( text ) );
 	meq::SessionInput input;
 	meq::AnalyticMaxwellian electron;
-	electron.density = mirrorTable( "species.electron.Density" );
-	electron.temperature = mirrorTable( "species.electron.Temperature" );
+	electron.density = bands.at( "species.electron.Density" );
+	electron.temperature = bands.at( "species.electron.Temperature" );
 	electron.rotation = faster;
 	meq::AnalyticMaxwellian deuterium;   // neutralising: its density is quasineutrality's
-	deuterium.temperature = mirrorTable( "species.deuterium.Temperature" );
+	deuterium.temperature = bands.at( "species.deuterium.Temperature" );
 	deuterium.rotation = faster;
 	input.species[ "electron" ].maxwellians = { electron };
 	input.species[ "deuterium" ].maxwellians = { deuterium };
-	std::shared_ptr<meq::EquilibriumSnapshot const> const before = content->snapshot();
-	BOOST_TEST_REQUIRE( content->resolve( input, before ) == meq::Solved );
+	BOOST_TEST_REQUIRE( content->resolve( input, content->snapshot() ) == meq::Solved );
 	BOOST_TEST( sameBits( content->snapshot()->state, tables->snapshot()->state ),
-		"the isotropic content and the same tables differ by "
+		"the isotropic content and the same band tables differ by "
 		<< relativeGap( content->snapshot()->state, tables->snapshot()->state ) );
 	BOOST_TEST( content->snapshot()->psiInner == tables->snapshot()->psiInner );
 
 	// Refused by name, the run untouched.
 	std::shared_ptr<meq::EquilibriumSnapshot const> const held = content->snapshot();
 	meq::SessionInput numerical = input;
-	numerical.species[ "electron" ].numerical.surfaces = { 0.1, 0.9 };
-	numerical.species[ "electron" ].numerical.energy = { 1.0 };
-	numerical.species[ "electron" ].numerical.magneticMoment = { 1.0 };
-	numerical.species[ "electron" ].numerical.values = { 1.0, 1.0 };
+	meq::NumericalDistribution &f = numerical.species[ "electron" ].numerical;
+	f.energy = { 1.0 };
+	f.magneticMoment = { 1.0 };
+	f.values = mirrorBand( "species.electron.Density" );
 	BOOST_TEST( content->resolve( numerical ) == meq::ConfigurationError );
+	meq::SessionInput potential = input;
+	potential.potential.s = { 0.0 };
+	potential.potential.values = mirrorBand( "species.electron.Temperature" );
+	BOOST_TEST( content->resolve( potential ) == meq::ConfigurationError );
 	meq::SessionInput twice = input;
 	twice.species[ "electron" ].maxwellians.push_back( electron );
 	BOOST_TEST( content->resolve( twice ) == meq::ConfigurationError );
 	meq::SessionInput differing = input;
-	differing.species[ "deuterium" ].maxwellians.front().rotation = mirrorTable( "Omega", 1.02 );
+	differing.species[ "deuterium" ].maxwellians.front().rotation = mirrorBand( "Omega", 1.02 );
 	BOOST_TEST( content->resolve( differing ) == meq::ConfigurationError );
 	meq::SessionInput doubled = input;
-	doubled.profiles[ "Omega" ] = faster;
+	doubled.profiles[ "Omega" ] = mirrorTable( "Omega", 1.01 );
 	BOOST_TEST( content->resolve( doubled ) == meq::ConfigurationError );
 	BOOST_TEST( content->snapshot() == held );
 }
@@ -682,7 +718,7 @@ BOOST_AUTO_TEST_CASE( theIsotropicContentIsTheTablesRoute )
 BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 {
 	meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );
-	std::vector<double> const labels = transportLabels( 0.05 );
+	std::vector<double> const labels = transportLabels( meq::mirrorBandEdgeDefault );
 	options.mirrorDecisions.lines = labels;
 	auto run = solvedMirror( options );
 

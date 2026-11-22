@@ -24,6 +24,8 @@
 #include <string>
 #include <vector>
 
+#include "meq/BandEdge.hpp"
+#include "meq/MirrorGeometry.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/Run.hpp"
 
@@ -150,6 +152,25 @@ namespace meq::test::session
 			table.knots.push_back( meq::Knot{ 1.0 - knot->psi, factor*knot->value,
 			                                  -factor*knot->derivative } );
 		return table;
+	}
+
+	/// The table for @a slot scaled by @a factor ON THE BAND [ alpha,
+	/// 1 - alpha ] alone, as MaNTA hands a profile over: its value and slope
+	/// in psi_n at @a knots equal steps, the ends on the band's exactly.
+	inline meq::BandProfile mirrorBand( std::string const &slot, double factor = 1.0,
+	                                    double alpha = meq::mirrorBandEdgeDefault, int knots = 129 )
+	{
+		meq::SplineProfile const inPsi = meq::SplineProfile::fromFile( mirrorTableFile( slot ) );
+		meq::BandProfile band;
+		for ( int i = 0; i < knots; ++i )
+		{
+			double const x = i == knots - 1 ? 1.0 - alpha
+			                                : alpha + ( 1.0 - 2.0*alpha )*i/static_cast<double>( knots - 1 );
+			band.x.push_back( x );
+			band.value.push_back( factor*inPsi( 1.0 - x ) );
+			band.derivative.push_back( -factor*inPsi.prime( 1.0 - x ) );
+		}
+		return band;
 	}
 
 	/// All four tables, @a slot's scaled by @a factor.

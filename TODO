@@ -7,6 +7,45 @@ is known and the open questions are named.
 
 
 ================================================================================
+IN PROGRESS on manta/session (paused 2026-11-21): MC-2's fix, the lines' B
+accuracy, MC-0's single red by block
+================================================================================
+
+  BUILT AND COMMITTED. Each line's samples are frozen per session
+  (meq::MirrorLineSamples in MirrorDecisions): the first extraction traces
+  and decides, and every extraction after roots the frozen points along
+  their normals, so the samples are a smooth function of the field.
+  MirrorDecisions::retrace is the instrument without it. resolve() takes
+  meq::SessionInput on the band (BandProfiles: the Maxwellians' profiles, f_s
+  and phi( psi_N, s ) as MC-3's slots) and extends band tables by the run's
+  map (MC-3's session half). The snapshot carries its state's block sizes.
+  FIRST NUMBERS (double, the frozen scan, part of one run): the noise is
+  2.4e-14 to 3.2e-14 (bound 1.07e-13); R_j departs 1.9e-13 to 4.8e-12, R_throat
+  and L_par about 1e-13, B_j 1.1e-13 to 2.7e-13 (all were 1e-11 to 2e-8);
+  V' still departs by 1.3e-8 to 2.8e-8. V' is 2 pi int dl/B on Gauss points,
+  B read from q_h; a point crossing a face reads q_h's jump -- the
+  hypothesis, not yet measured. MC-0 in double by block (Omega 1% up, warm
+  against cold): q_h 4.8e-14 to 1.4e-13, psi_h 1.5e-13 to 7.0e-13, the trace
+  1.8e-13 to 7.9e-13. MC-3 through resolve() against a cold run: 5.2e-14.
+  HALF DONE, IN THE WORKTREE AND NOT COMMITTED: the instrument for D9 on the
+  lines, MirrorDecisions::fieldFromContinuousFlux (B from q~), and
+  SessionSmoothness' theLinesOnTheContinuousFluxAreSmooth; its full edited
+  files are in the scratchpad's m-wip/ (MirrorGeometry.hpp, Run.cpp,
+  SessionSmoothness.cpp). Not compiled yet.
+  TREES. worktrees/build-session-double and build-session-single, both built
+  at this commit against meq-integration e7e73032d3 (RunSession,
+  SessionSmoothness, MirrorGeometry; BandEdgeSweep in double).
+  RUNNING WHEN PAUSED, logs in the scratchpad (m-*2-*.log): double
+  SessionSmoothness frozen then retrace; double RunSession (green), then
+  BandEdgeSweep's theFamiliesDisagreeByTheFieldsFaceJumps, then
+  MirrorGeometry's driver; single RunSession, SessionSmoothness, MirrorGeometry.
+  NEXT. Read those logs. Rebuild with the m-wip instrument, run the
+  continuous-field scan, and attribute V' (q_h at the quadrature points, or
+  not); then MC-2's acceptance re-measured and recorded (M-SESSION-8), the
+  B-accuracy instrument's numbers recorded (M-SESSION-9) for the user, and
+  MC-0's single split by block recorded here with the numbers.
+
+================================================================================
 The mirror's open lines are not smooth in the tables (MC-2), and the cut rule
 is most of a box resolve's cost
 Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8).

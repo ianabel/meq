@@ -460,12 +460,12 @@ BOOST_AUTO_TEST_CASE( theShapedMachineIsSmoothInItsTables )
 namespace
 {
 	/// The band edge both codes read (DM1): the fixture's [output]
-	/// MirrorBandEdge.
-	double const mirrorAlpha = 0.05;
+	/// MirrorBandEdge, its default.
+	double const mirrorAlpha = meq::mirrorBandEdgeDefault;
 
 	/// MaNTA's label points on its x in [ 0, 1 ], affine onto psi_n in
-	/// [ alpha, 1 - alpha ] with both ends exact: four cells' faces and two
-	/// Gauss points in each.
+	/// [ alpha, 1 - alpha ] as a front end computes it: four cells' faces and
+	/// two Gauss points in each.
 	std::vector<double> mirrorLabels()
 	{
 		std::vector<double> x;
@@ -479,7 +479,7 @@ namespace
 		x.push_back( 1.0 );
 		std::vector<double> out;
 		for ( double const v : x )
-			out.push_back( ( 1.0 - v )*mirrorAlpha + v*( 1.0 - mirrorAlpha ) );
+			out.push_back( mirrorAlpha + ( 1.0 - 2.0*mirrorAlpha )*v );
 		return out;
 	}
 
@@ -602,43 +602,87 @@ namespace
 	}
 }
 
+namespace
+{
+	/// The lines' own measures on a state: the worst corrector or root
+	/// residual against the labels' span, the worst fit distance against the
+	/// line's length, and how many lines' frozen samples and modes held.
+	void printLineMeasures( char const *when, meq::EquilibriumSnapshot const &snapshot )
+	{
+		meq::MirrorGeometry const &family = *snapshot.mirror;
+		double const span = std::abs( family.psiBoundary - family.psiInner );
+		double residual = 0.0, distance = 0.0;
+		std::size_t samplesHeld = 0, modesHeld = 0;
+		for ( meq::MirrorFieldLine const &line : family.lines )
+		{
+			residual = std::max( residual, line.worstResidual/span );
+			distance = std::max( distance, line.fitDistance/line.length );
+			samplesHeld += line.samplesHold ? 1 : 0;
+			modesHeld += line.modesHold ? 1 : 0;
+		}
+		std::printf( "  %s: the samples' worst residual %.2e of the labels' span, the fit's worst "
+		             "distance from them %.2e of the line's length; frozen samples held on %zu and the "
+		             "modes' ladder on %zu of %zu lines\n", when, residual, distance, samplesHeld,
+		             modesHeld, family.lines.size() );
+	}
+
+	/*
+	 * THE MIRROR'S SCAN: the fixture at k = 3 -- the coupling's degree, D8 --
+	 * on the cut rule, the session's lines at MaNTA's labels with every
+	 * decision frozen (MC-1), its Newton to round-off; each of its four tables
+	 * scaled by 1 + h through the session. @a retrace traces every line afresh
+	 * on every state, the instrument for what freezing the samples removes.
+	 */
+	void scanTheMirror( bool retrace )
+	{
+		using namespace meq::test::session;
+		meq::RunOptions options = mirrorOptions( mirrorText( 3, true, 1.0e-16, 1.0e-16 ) );
+		options.mirrorDecisions.lines = mirrorLabels();
+		options.mirrorDecisions.retrace = retrace;
+		auto run = std::make_unique<meq::Run>( options );
+		BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
+		BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
+		printLineMeasures( "at the start", *run->snapshot() );
+		std::size_t const before = results.size();
+		char const *how = retrace ? "lines traced on every state" : "the session's frozen samples";
+		for ( std::string const &slot : mirrorSlots() )
+		{
+			measure( ( std::string( "the rotating mirror, k = 3, cut rule, " ) + how + ": " + slot
+			           + " scaled by 1 + h" ).c_str(),
+			         *run, [ slot ]( double h ) { return mirrorTables( slot, 1.0 + h ); }, dm4Slots,
+			         tracedPoints );
+			printBySlot( results.back() );
+		}
+		BOOST_TEST( results.size() == before + mirrorSlots().size() );
+		printLineMeasures( "at the end", *run->snapshot() );
+	}
+}
+
 /*
- * MC-2: IS THE MIRROR'S GEOMETRY A SMOOTH FUNCTION OF ITS TABLES? On the
- * shipped mirror at the suite's resolution (tests/data/mirror-rotating.toml),
- * k = 3 -- the coupling's degree, D8 -- on the cut rule, the session's lines
- * at MaNTA's labels with their decisions frozen (MC-1), its Newton to
- * round-off; each of its four tables scaled by 1 + h through the session.
- * What it says decides whether B on the lines needs D9's continuous
- * reconstruction: B is read from q_h, which jumps at element faces.
+ * MC-2: IS THE MIRROR'S GEOMETRY A SMOOTH FUNCTION OF ITS TABLES? At frozen
+ * decisions -- lines, nodes, modes and the samples each line is fitted
+ * through, rooted along fixed normals on every state -- it must be, to the
+ * format's contract: MC-6's analytic E' differentiates it. Whether B on the
+ * lines also needs D9's continuous reconstruction is what is left of a
+ * departure here.
  */
 BOOST_AUTO_TEST_CASE( theMirrorIsSmoothInItsTables )
 {
-	using namespace meq::test::session;
-	meq::RunOptions options = mirrorOptions( mirrorText( 3, true, 1.0e-16, 1.0e-16 ) );
-	options.mirrorDecisions.lines = mirrorLabels();
-	auto run = std::make_unique<meq::Run>( options );
-	BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
-	BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
-	std::size_t const before = results.size();
-	for ( std::string const &slot : mirrorSlots() )
-	{
-		measure( ( "the rotating mirror, k = 3, cut rule: " + slot + " scaled by 1 + h" ).c_str(),
-		         *run, [ slot ]( double h ) { return mirrorTables( slot, 1.0 + h ); }, dm4Slots,
-		         tracedPoints );
-		printBySlot( results.back() );
-	}
-	BOOST_TEST( results.size() == before + mirrorSlots().size() );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const last = run->snapshot();
-	std::size_t held = 0;
-	for ( meq::MirrorFieldLine const &line : last->mirror->lines )
-		held += line.modesHold ? 1 : 0;
-	std::printf( "\n  the frozen mode counts' ladder holds at %zu of %zu lines at the end\n", held,
-	             last->mirror->lines.size() );
-	requireSmooth( "On the open lines the labels, R_mid, B_mid and the throats' B are smooth to the "
-	               "noise and the departure is in the fitted line -- R_j, V', L_par, R_throat, and B_j "
-	               "at the fit's nodes -- with no mode count or traced point count changing "
-	               "(M-SESSION-8): what makes it is open, and it is MC-6's to freeze or make "
-	               "continuous (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-2)." );
+	scanTheMirror( false );
+	requireSmooth( "The extraction's decisions are frozen, its samples rooted along fixed normals: what "
+	               "still departs is read by slot above (M-SESSION-8; MANTA-EQUILIBRIUM-PLAN.md section "
+	               "8.4, MC-2), and a departure left in B alone is D9's question for the lines." );
+}
+
+/*
+ * THE INSTRUMENT: the same scan with every line traced afresh on every state
+ * (MirrorDecisions::retrace), as the extraction is without a session. Its
+ * departure is what freezing the samples removed (M-SESSION-8). Run by name.
+ */
+BOOST_AUTO_TEST_CASE( theTracedLinesDepartFromSmooth, *boost::unit_test::disabled() )
+{
+	scanTheMirror( true );
+	results.clear();
 }
 
 #endif

@@ -1074,6 +1074,9 @@ struct meq::Run::Impl
 	// report and the .nc.
 	meq::BandEdgeOptions bandEdge;
 	std::string bandSummary;
+	// The band tables the source's profiles were extended from: bandProfiles,
+	// and after each resolve() the slots it handed over on the band.
+	meq::BandProfiles bandsInForce;
 	std::string const restartFrom;
 	std::vector<meq::Knot> const heldCrossing;
 
@@ -1336,6 +1339,8 @@ namespace
 	struct SolvedState
 	{
 		meq::ProfileTables profiles;
+		meq::BandProfiles bandsInForce;
+		std::string bandSummary;
 		std::string inputDigest;
 		std::shared_ptr<meq::Source const> source;
 		std::shared_ptr<meq::NormalisedSource> normalised;
@@ -1402,6 +1407,8 @@ namespace
 		{
 			using std::swap;
 			swap( profiles, impl.profiles );
+			swap( bandsInForce, impl.bandsInForce );
+			swap( bandSummary, impl.bandSummary );
 			swap( inputDigest, impl.inputDigest );
 			swap( source, impl.source );
 			swap( normalised, impl.normalised );
@@ -1642,6 +1649,8 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 	out->inputFingerprint = inputDigest;
 	mfem::Vector const &state = solver->state();
 	out->state.assign( state.HostRead(), state.HostRead() + state.Size() );
+	out->fluxSize = static_cast<std::size_t>( solver->flux().Size() );
+	out->potentialSize = static_cast<std::size_t>( solver->potential().Size() );
 	out->exteriorCoefficients = solver->exteriorCoefficients();
 	if ( normalised && !config->getSource().supportIsBox() )
 		out->psiAxis = solver->psiAxis();
@@ -1724,14 +1733,36 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	started = std::chrono::steady_clock::now();
 	startedCpu = cpuNow();
 
-	profiles = transaction.saved.profiles;
-	for ( auto const &entry : input.profiles )
-		profiles[ entry.first ] = entry.second;
-	// The tables are inputs: what this state answers is the configuration at
-	// these tables, and a .nc written from it says so (M-480's comparison).
-	inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing );
 	try
 	{
+		// THE TABLES: the run's, the slots handed over replacing theirs, and
+		// the band tables extended to the labels by the run's own map (MC-3)
+		// into the slots they name -- a slot handed over both ways refused.
+		for ( auto const &entry : input.bandProfiles )
+			if ( input.profiles.count( entry.first ) != 0 )
+				throw std::invalid_argument( "the slot \"" + entry.first + "\" is given both as a table and "
+				                             "as a band table: give one" );
+		// The band tables in force are re-extended whole, so that the report
+		// and the .nc's `band_tables` name every one.
+		profiles = transaction.saved.profiles;
+		bandsInForce = transaction.saved.bandsInForce;
+		for ( auto const &entry : bandsInForce )
+			profiles.erase( entry.first );
+		for ( auto const &entry : input.profiles )
+		{
+			bandsInForce.erase( entry.first );
+			profiles[ entry.first ] = entry.second;
+		}
+		for ( auto const &entry : input.bandProfiles )
+		{
+			profiles.erase( entry.first );
+			bandsInForce[ entry.first ] = entry.second;
+		}
+		extendBandTables( *config, bandsInForce, profiles, bandSummary );
+		// The tables are inputs: what this state answers is the configuration
+		// at these tables, and a .nc written from it says so (M-480's
+		// comparison).
+		inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing );
 		buildSources();
 	}
 	catch ( std::exception const &error )
@@ -1789,63 +1820,61 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 namespace
 {
 	/*
-	 * THE CONTENT AS THE TABLES MEQ's SOURCE READS (MANTA-EQUILIBRIUM-PLAN.md,
-	 * DM3): each species' one Maxwellian into its Density and Temperature
-	 * slots, the rotation into Omega, beside `profiles`. What the source does
-	 * not read yet -- a numerical part, a second Maxwellian, species rotating
-	 * differently -- and a slot stated twice are refused, by name, as
-	 * @a refusal, with no tables returned.
+	 * THE CONTENT AS THE BAND TABLES MEQ's SOURCE READS (MANTA-EQUILIBRIUM-
+	 * PLAN.md, DM3): each species' one Maxwellian into its Density and
+	 * Temperature slots, the rotation into Omega, beside `bandProfiles`, and
+	 * f_s and phi into the slots MC-3's map has for them ("species.<Name>.
+	 * Distribution", "Potential"), which the run refuses until a source reads
+	 * them. What the source cannot take -- a second Maxwellian, species
+	 * rotating differently -- and a slot stated twice are refused, by name, as
+	 * @a refusal, with no input returned.
 	 */
-	meq::ProfileTables momentTables( meq::SessionInput const &input, std::string &refusal )
+	meq::SessionInput bandContent( meq::SessionInput const &input, std::string &refusal )
 	{
-		meq::ProfileTables out = input.profiles;
-		auto state = [ & ]( std::string const &slot, meq::ProfileTable const &table )
+		meq::SessionInput out;
+		out.profiles = input.profiles;
+		out.bandProfiles = input.bandProfiles;
+		auto state = [ & ]( std::string const &slot, meq::BandProfile const &table )
 		{
-			if ( table.knots.empty() || !refusal.empty() )
+			if ( table.x.empty() || !refusal.empty() )
 				return;
-			if ( out.count( slot ) != 0 )
+			if ( out.bandProfiles.count( slot ) != 0 || out.profiles.count( slot ) != 0 )
 			{
-				refusal = "\"" + slot + "\" is stated twice, by a table and by a species' "
-				          "Maxwellian";
+				refusal = "\"" + slot + "\" is stated twice, by a table and by the content";
 				return;
 			}
-			out[ slot ] = table;
+			out.bandProfiles[ slot ] = table;
 		};
-		meq::ProfileTable const *rotation = nullptr;
+		auto same = []( meq::BandProfile const &a, meq::BandProfile const &b )
+		{
+			return a.x == b.x && a.width == b.width && a.value == b.value && a.derivative == b.derivative;
+		};
+		meq::BandProfile const *rotation = nullptr;
 		std::string rotating;
 		for ( auto const &entry : input.species )
 		{
 			std::string const &name = entry.first;
 			meq::SpeciesContent const &content = entry.second;
-			if ( !content.numerical.empty() )
-				refusal = "species \"" + name + "\" has a numerical part f_s, which MEQ's source "
-				          "does not read until ANISOTROPY-PLAN.md AN-7; the isotropic content is "
-				          "f_s = 0";
-			else if ( content.maxwellians.size() != 1 )
+			if ( content.maxwellians.size() > 1 )
 				refusal = "species \"" + name + "\" is a sum of "
 				          + std::to_string( content.maxwellians.size() ) + " Maxwellians, and MEQ's "
 				          "source reads one a species until it reads the sum";
 			if ( !refusal.empty() )
 				return {};
+			state( "species." + name + ".Distribution", content.numerical.values );
+			if ( content.maxwellians.empty() )
+				continue;
 			meq::AnalyticMaxwellian const &maxwellian = content.maxwellians.front();
 			state( "species." + name + ".Density", maxwellian.density );
 			state( "species." + name + ".Temperature", maxwellian.temperature );
-			if ( !maxwellian.rotation.knots.empty() )
+			if ( !maxwellian.rotation.x.empty() )
 			{
 				if ( rotation == nullptr )
 				{
 					rotation = &maxwellian.rotation;
 					rotating = name;
 				}
-				else if ( rotation->abscissa != maxwellian.rotation.abscissa
-				          || rotation->knots.size() != maxwellian.rotation.knots.size()
-				          || !std::equal( rotation->knots.begin(), rotation->knots.end(),
-				                          maxwellian.rotation.knots.begin(),
-				                          []( meq::Knot const &a, meq::Knot const &b )
-				                          {
-					                          return a.psi == b.psi && a.value == b.value
-					                                 && a.derivative == b.derivative;
-				                          } ) )
+				else if ( !same( *rotation, maxwellian.rotation ) )
 					refusal = "species \"" + rotating + "\" and \"" + name + "\" rotate differently, "
 					          "and MEQ's rotating source has one omega for every species";
 			}
@@ -1854,6 +1883,7 @@ namespace
 		}
 		if ( rotation != nullptr )
 			state( "Omega", *rotation );
+		state( "Potential", input.potential.values );
 		if ( !refusal.empty() )
 			return {};
 		return out;
@@ -1870,7 +1900,7 @@ int meq::Run::resolve( SessionInput const &given,
 		throw std::invalid_argument( "meq::Run::resolve(): that snapshot is another run's; "
 		                             "its state is numbered by that run's mesh" );
 	std::string contentRefusal;
-	SessionInput const input( momentTables( given, contentRefusal ) );
+	SessionInput const input = bandContent( given, contentRefusal );
 	if ( !contentRefusal.empty() )
 	{
 		std::fprintf( stderr, "MEQ: this content cannot be resolved: %s.\n"
@@ -2773,7 +2803,7 @@ int meq::Run::Impl::configure()
 		// THE MIRROR EXTRACTION'S GIVEN DECISIONS, checked before any work:
 		// a box's, on its band, each count meq::extractMirrorGeometry() takes.
 		if ( !mirrorDecisions.lines.empty() || mirrorDecisions.nodes != 0
-		     || !mirrorDecisions.modes.empty() )
+		     || !mirrorDecisions.modes.empty() || !mirrorDecisions.samples.empty() )
 		{
 			double const alpha = config->getOutput().mirrorBandEdge;
 			std::vector<double> const &lines = mirrorDecisions.lines;
@@ -2797,6 +2827,9 @@ int meq::Run::Impl::configure()
 			for ( std::size_t const modes : mirrorDecisions.modes )
 				if ( refusal == nullptr && modes == 0 )
 					refusal = "a given mode count is at least 1";
+			if ( refusal == nullptr && !mirrorDecisions.samples.empty()
+			     && mirrorDecisions.samples.size() != lines.size() )
+				refusal = "frozen samples are given one per given line";
 			if ( refusal != nullptr )
 			{
 				std::fprintf( stderr, "MEQ: the mirror extraction's decisions handed in are refused: %s.\n",
@@ -2809,6 +2842,7 @@ int meq::Run::Impl::configure()
 		// profiles -- the fingerprint included, which then covers what the
 		// source reads.
 		bandEdge = extendBandTables( *config, bandProfiles, profiles, bandSummary );
+		bandsInForce = bandProfiles;
 		if ( !bandProfiles.empty() )
 			std::printf( "     band tables extended from psi_N in [ %g, %g ] to the labels at edge order "
 			             "j = %d, C^%d: %s\n",
@@ -8572,6 +8606,8 @@ meq::MirrorGeometry meq::Run::Impl::extractMirror()
 		options.nodes = mirrorDecisions.nodes;
 	options.lineModes = mirrorDecisions.modes;
 	options.innerModes = mirrorDecisions.innerModes;
+	options.lineSamples = mirrorDecisions.samples;
+	options.innerSamples = mirrorDecisions.innerSamples;
 	// THE ENDS THE SOLVE HAS: a box's ends fitted to the field are the
 	// polygons its mesh carries and its source is bounded by, so the lines
 	// end on them, not on the planes |z| = AxialEdge.
@@ -8592,20 +8628,54 @@ meq::MirrorGeometry meq::Run::Impl::extractMirror()
 	};
 	meq::MirrorGeometry family = meq::extractMirrorGeometry(
 		tracer, field, solver->psiAxis(), solver->psiBoundary(), options );
+	// THE FIRST EXTRACTION DECIDES, AND THE FAMILY SERVED IS THE FROZEN
+	// ONE'S: the lines are traced to decide their samples, and extracted again
+	// through them, so that every family the run serves -- this one and every
+	// resolve's -- is rooted along the same normals.
 	if ( !mirrorDecisions.complete() )
+	{
+		bool const retrace = mirrorDecisions.retrace;
 		mirrorDecisions = family.decisions();
+		mirrorDecisions.retrace = retrace;
+		if ( retrace )
+		{
+			mirrorDecisions.samples.clear();
+			mirrorDecisions.innerSamples = meq::MirrorLineSamples{};
+			return family;
+		}
+		options.lineLabels = mirrorDecisions.lines;
+		options.nodes = mirrorDecisions.nodes;
+		options.lineModes = mirrorDecisions.modes;
+		options.innerModes = mirrorDecisions.innerModes;
+		options.lineSamples = mirrorDecisions.samples;
+		options.innerSamples = mirrorDecisions.innerSamples;
+		family = meq::extractMirrorGeometry( tracer, field, solver->psiAxis(), solver->psiBoundary(),
+		                                     options );
+	}
 
 	// A FROZEN MODE COUNT THE LADDER WOULD NOT CHOOSE AGAIN is served -- a
 	// count re-derived mid-session would be a jump in the geometry -- and
 	// said, once per extraction: MirrorFieldLine::modesHold reads it per line.
 	std::size_t moved = family.innerModesHold ? 0 : 1;
+	std::size_t retraced = family.innerSamplesHold ? 0 : 1;
 	for ( meq::MirrorFieldLine const &line : family.lines )
+	{
 		moved += line.modesHold ? 0 : 1;
+		retraced += line.samplesHold ? 0 : 1;
+	}
 	if ( moved > 0 )
 		std::fprintf( stderr, "MEQ: warning: on %zu of %zu mirror lines (the inner label's among them)\n"
 		              "     the fit's ladder would now choose another mode count than the session\n"
 		              "     froze; the frozen counts are kept\n",
 		              moved, family.lines.size() + 1 );
+	// AND A LINE WHOSE FROZEN SAMPLES NO LONGER BRACKET ITS ENDS is traced
+	// afresh, which is a jump in its geometry: said, and read per line as
+	// MirrorFieldLine::samplesHold.
+	if ( retraced > 0 )
+		std::fprintf( stderr, "MEQ: warning: on %zu of %zu mirror lines (the inner label's among them)\n"
+		              "     the session's frozen samples no longer bracket the line's ends, and the\n"
+		              "     line is traced afresh: its geometry jumps here\n",
+		              retraced, family.lines.size() + 1 );
 	return family;
 }
 

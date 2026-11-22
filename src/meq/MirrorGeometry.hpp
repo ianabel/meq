@@ -119,6 +119,35 @@ namespace meq
 	MirrorLabel mirrorLabelNamed( std::string const &name );
 	char const *mirrorLabelName( MirrorLabel label );
 
+	/**
+	 * THE SAMPLES A LINE IS FITTED THROUGH, as a session freezes them
+	 * (MirrorDecisions::samples): the traced points, the first and last a
+	 * step beyond the line's ends so that they bracket them, each with the
+	 * unit normal along which a later state's level set is rooted and the unit
+	 * tangent that orients it, and how many fit samples each clipped segment
+	 * carries. Rooted along fixed normals, a line's samples are a smooth
+	 * function of the field, where a fresh trace's are not: its curvature-
+	 * and element-controlled steps place them differently on every state
+	 * (MEASUREMENTS.md M-SESSION-8).
+	 */
+	struct MirrorLineSamples
+	{
+		std::vector<double> radius;
+		std::vector<double> z;
+		std::vector<double> normalR;
+		std::vector<double> normalZ;
+		std::vector<double> tangentR;
+		std::vector<double> tangentZ;
+		/// Fit samples per clipped segment: one more segment than there are
+		/// interior points, the clipped ends standing in for the outer two.
+		std::vector<std::size_t> pieces;
+
+		bool empty() const
+		{
+			return radius.empty();
+		}
+	};
+
 	/// One field line between the throats.
 	struct MirrorFieldLine
 	{
@@ -157,9 +186,13 @@ namespace meq
 		/// (MirrorDecisions::modes), and true wherever the count was not
 		/// frozen.
 		bool modesHold = true;
-		/// How many traced points the fit is made through: the tracer's
-		/// adaptive steps, a discrete decision of every extraction.
+		/// How many samples the fit is made through.
 		std::size_t tracedPoints = 0;
+		/// The samples, as MirrorDecisions::samples freezes them; and whether
+		/// frozen ones still bracketed the line's ends on this state, so that
+		/// they were used (true wherever none was given).
+		MirrorLineSamples samples;
+		bool samplesHold = true;
 		double fitDistance = 0.0;
 		double worstResidual = 0.0;
 		double fieldFitResidual = 0.0;
@@ -219,8 +252,9 @@ namespace meq
 	/**
 	 * THE EXTRACTION'S DISCRETE DECISIONS, which a session freezes
 	 * (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): which lines, how many s
-	 * nodes, and each line's Chebyshev mode count, the inner label's own line's
-	 * (where V is measured from) among them. Each is otherwise derived
+	 * nodes, each line's Chebyshev mode count, and the samples each line is
+	 * fitted through (MirrorLineSamples), the inner label's own line's (where V
+	 * is measured from) among them. Each is otherwise derived
 	 * from the field -- the line count from the band's width in elements,
 	 * the node count from the largest mode count, each mode count by the fit's
 	 * doubling ladder -- and a derived count that changes between two
@@ -243,11 +277,20 @@ namespace meq
 		/// The inner label's own line's modes, the line V is measured from;
 		/// 0 derives it.
 		std::size_t innerModes = 0;
+		/// Each line's samples (MirrorLineSamples), one per entry of `lines`,
+		/// and the inner label's line's; empty traces them afresh.
+		std::vector<MirrorLineSamples> samples;
+		MirrorLineSamples innerSamples;
+		/// AN INSTRUMENT: trace every line afresh on every state, its samples
+		/// never frozen -- the extraction as it is without a session, kept so
+		/// that what freezing them removes can be measured (M-SESSION-8).
+		bool retrace = false;
 
 		/// Whether every field is decided.
 		bool complete() const
 		{
-			return !lines.empty() && nodes != 0 && modes.size() == lines.size() && innerModes != 0;
+			return !lines.empty() && nodes != 0 && modes.size() == lines.size() && innerModes != 0
+			       && ( retrace || ( samples.size() == lines.size() && !innerSamples.empty() ) );
 		}
 	};
 
@@ -269,6 +312,8 @@ namespace meq
 		double innerVolumeOffset = 0.0;
 		std::size_t innerModes = 0;
 		bool innerModesHold = true;
+		MirrorLineSamples innerSamples;
+		bool innerSamplesHold = true;
 
 		/// s at the nodes, ascending in [ -1, 1 ]: mirrorNodes().
 		std::vector<double> s;

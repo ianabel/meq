@@ -113,10 +113,12 @@ namespace meq
 		MirrorDecisions out;
 		out.nodes = s.size();
 		out.innerModes = innerModes;
+		out.innerSamples = innerSamples;
 		for ( MirrorFieldLine const &line : lines )
 		{
 			out.lines.push_back( line.normalisedFlux );
 			out.modes.push_back( line.modes );
+			out.samples.push_back( line.samples );
 		}
 		return out;
 	}

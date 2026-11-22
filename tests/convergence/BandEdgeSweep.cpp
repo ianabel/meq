@@ -527,3 +527,131 @@ BOOST_AUTO_TEST_CASE( theKeyResultsMoveByAMeasuredMultipleOfTheEdgeRatios )
 		std::printf( " %s %.3e;", g.first.c_str(), g.second );
 	std::printf( "\n" );
 }
+
+/*
+ * AN INSTRUMENT, RUN BY NAME: WHAT THE ~1e-3 BETWEEN TWO FAMILIES OVER
+ * DIFFERENT BANDS IS (M-570's control-to-control row; MEASUREMENTS.md
+ * M-SESSION-9). GF1 at k = 2 and 3 and uniform refinements of its mesh, each
+ * solved twice -- the same tables, so the same state -- with 65 lines over
+ * [ 0.05, 0.95 ] and over [ 123/1024, 1 - 123/1024 ]. Read, per level:
+ *
+ *   * the two families at 12 Gauss labels on [ 0.15, 0.85 ], by the family's
+ *     monotone cubic across lines: B at the midplane and the throats, B at the
+ *     33 nodes, V', and R at the midplane -- which is a root of the continuous
+ *     psi~, the control for a smooth quantity under the same interpolation;
+ *   * B_Z along z = 0, the field the lines read, on 100001 radii across the
+ *     interior band's crossing: its second differences are h^2 B'' where the
+ *     field is smooth and a face jump where an element face falls between the
+ *     samples, so their largest against max |B_Z| is q_h's largest face jump
+ *     there;
+ *   * B_Z at 41 fixed radii, against the finest run's: q_h's own error.
+ */
+BOOST_AUTO_TEST_CASE( theFamiliesDisagreeByTheFieldsFaceJumps, *boost::unit_test::disabled() )
+{
+	std::filesystem::create_directories( scratch );
+	{
+		std::string const config = std::string( scratch ) + "/mesh.toml";
+		std::ofstream( config ) << configText( "mesh", 0.05, false );
+		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
+		                                  + config + " > " + scratch + "/mesh.log 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make GF1's mesh; see " << scratch << "/mesh.log" );
+	}
+	std::vector<double> labels, weights;
+	gaussLegendre( lineCount, bandLow, bandHigh, labels, weights );
+
+	struct Level
+	{
+		int degree, refinements;
+	};
+	std::vector<Level> const levels = { { 2, 0 }, { 2, 1 }, { 2, 2 }, { 3, 0 }, { 3, 1 } };
+	std::vector<double> radii;           // 41 fixed radii, the first run's crossings
+	double inner = 0.0, outer = 0.0;
+	std::vector<std::vector<double>> fieldAt;
+	std::printf( "\n  GF1: two families of 65 lines over [ 0.05, 0.95 ] and [ 0.120, 0.880 ], one state\n"
+	             "  %-8s %10s %10s %10s %10s %10s %10s\n", "k, level", "B_mid", "B_throat", "B(psi,s)",
+	             "V'", "R_mid", "face jump" );
+	for ( Level const &level : levels )
+	{
+		std::map<std::string, std::vector<double>> family[ 2 ];
+		double jump = 0.0;
+		for ( int which = 0; which < 2; ++which )
+		{
+			double const alpha = which == 0 ? 0.05 : 123.0/1024.0;
+			std::string const prefix = "jumps-k" + std::to_string( level.degree ) + "l"
+			                           + std::to_string( level.refinements ) + ( which ? "b" : "a" );
+			std::string text = configText( prefix, alpha, false );
+			auto replace = [ &text ]( std::string const &from, std::string const &to )
+			{
+				std::size_t const at = text.find( from );
+				BOOST_TEST_REQUIRE( at != std::string::npos, "GF1's configuration has no " << from );
+				text.replace( at, from.size(), to );
+			};
+			replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( level.degree ) + "\n" );
+			replace( "\n[mesh]\n", "\n[mesh]\nRefinementLevels = " + std::to_string( level.refinements ) + "\n" );
+			replace( "MirrorLineCount = 17", "MirrorLineCount = 65" );
+			meq::RunOptions options;
+			options.configPath = prefix + ".toml";
+			options.configText = text;
+			options.meshReady = true;
+			options.version = "BandEdgeSweep";
+			meq::Run run( options );
+			BOOST_TEST_REQUIRE( run.prepare() == 0, prefix << " did not prepare" );
+			BOOST_TEST_REQUIRE( run.solve() == 0, prefix << " did not solve" );
+			std::string const file = std::string( scratch ) + "/" + prefix + "_surfaces.nc";
+			run.fluxSurfaces( file );
+			meq::Run::MirrorSurfaces const lines = run.mirrorSurfacesAt( labels, "psi_n", file );
+			for ( auto const &q : lines.lines )
+				family[ which ][ q.first ] = q.second;
+			for ( auto const &q : lines.nodes )
+				family[ which ][ q.first + "(psi,s)" ] = q.second;
+			if ( which == 1 )
+				continue;
+			if ( radii.empty() )
+			{
+				meq::SplineProfile const crossing( run.midplaneCrossing() );
+				inner = crossing( 1.0 - bandLow );
+				outer = crossing( 1.0 - bandHigh );
+				for ( int i = 0; i <= 40; ++i )
+					radii.push_back( inner + ( outer - inner )*i/40.0 );
+			}
+			fieldAt.push_back( run.sampleAt( radii, std::vector<double>( radii.size(), 0.0 ) ).bZ );
+			std::vector<double> dense;
+			int const samples = 100001;
+			for ( int i = 0; i < samples; ++i )
+				dense.push_back( inner + ( outer - inner )*i/static_cast<double>( samples - 1 ) );
+			std::vector<double> const bZ = run.sampleAt( dense, std::vector<double>( dense.size(), 0.0 ) ).bZ;
+			double scale = 0.0;
+			for ( double const b : bZ )
+				scale = std::max( scale, std::fabs( b ) );
+			for ( std::size_t i = 1; i + 1 < bZ.size(); ++i )
+				jump = std::max( jump, std::fabs( bZ[ i + 1 ] - 2.0*bZ[ i ] + bZ[ i - 1 ] )/scale );
+		}
+		auto gap = [ & ]( std::string const &name )
+		{
+			std::vector<double> const &a = family[ 0 ].at( name );
+			std::vector<double> const &b = family[ 1 ].at( name );
+			double worst = 0.0, scale = 0.0;
+			for ( std::size_t i = 0; i < a.size(); ++i )
+			{
+				worst = std::max( worst, std::fabs( a[ i ] - b[ i ] ) );
+				scale = std::max( scale, std::fabs( b[ i ] ) );
+			}
+			return worst/scale;
+		};
+		std::printf( "  %d, %d     %10.2e %10.2e %10.2e %10.2e %10.2e %10.2e\n", level.degree, level.refinements,
+		             gap( "B_midplane" ), std::max( gap( "B_throat_lower" ), gap( "B_throat_upper" ) ),
+		             gap( "B(psi,s)" ), gap( "V_prime" ), gap( "R_midplane" ), jump );
+		std::fflush( stdout );
+	}
+	std::printf( "  B_Z( R, 0 ) at 41 fixed radii against the finest (k = 3, level 1), relative to its max:\n" );
+	for ( std::size_t l = 0; l + 1 < levels.size(); ++l )
+	{
+		double worst = 0.0, scale = 0.0;
+		for ( std::size_t i = 0; i < radii.size(); ++i )
+		{
+			worst = std::max( worst, std::fabs( fieldAt[ l ][ i ] - fieldAt.back()[ i ] ) );
+			scale = std::max( scale, std::fabs( fieldAt.back()[ i ] ) );
+		}
+		std::printf( "    k = %d, level %d: %.2e\n", levels[ l ].degree, levels[ l ].refinements, worst/scale );
+	}
+}
