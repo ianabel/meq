@@ -35,11 +35,14 @@ accuracy, MC-0's single red by block
   TREES. worktrees/build-session-double and build-session-single, both built
   at this commit against meq-integration e7e73032d3 (RunSession,
   SessionSmoothness, MirrorGeometry; BandEdgeSweep in double).
-  RUNNING WHEN PAUSED, logs in the scratchpad (m-*2-*.log): double
-  SessionSmoothness frozen then retrace; double RunSession (green), then
-  BandEdgeSweep's theFamiliesDisagreeByTheFieldsFaceJumps, then
-  MirrorGeometry's driver; single RunSession, SessionSmoothness, MirrorGeometry.
-  NEXT. Read those logs. Rebuild with the m-wip instrument, run the
+  RUNNING WHEN PAUSED, to completion, logs in the scratchpad: double
+  SessionSmoothness' frozen scan (m-smooth2-double.log), double BandEdgeSweep's
+  theFamiliesDisagreeByTheFieldsFaceJumps (m-jumps-double.log), single
+  RunSession (m-runsession2-single.log). Double RunSession is green at this
+  commit (m-runsession2-double.log). NOT RUN: the retrace scan, MirrorGeometry's
+  driver in either build, single SessionSmoothness.
+  NEXT. Read those logs; run what was not run. Rebuild with the m-wip
+  instrument, run the
   continuous-field scan, and attribute V' (q_h at the quadrature points, or
   not); then MC-2's acceptance re-measured and recorded (M-SESSION-8), the
   B-accuracy instrument's numbers recorded (M-SESSION-9) for the user, and
