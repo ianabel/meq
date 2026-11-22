@@ -285,6 +285,12 @@ namespace meq
 		/// never frozen -- the extraction as it is without a session, kept so
 		/// that what freezing them removes can be measured (M-SESSION-8).
 		bool retrace = false;
+		/// AN INSTRUMENT FOR D9 ON THE LINES: B read from the continuous flux
+		/// q~ the lines are traced on, which has no face jumps, in place of
+		/// q_h's sampling (eq.at()'s), which jumps at element faces -- so that
+		/// what of a departure is B's read off q_h can be measured
+		/// (M-SESSION-8). Off in production: D9 for the lines is the user's.
+		bool fieldFromContinuousFlux = false;
 
 		/// Whether every field is decided.
 		bool complete() const

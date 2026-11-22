@@ -8618,10 +8618,27 @@ meq::MirrorGeometry meq::Run::Impl::extractMirror()
 		options.upperEnd = meq::MirrorEnd{ ends[ 1 ].radius, ends[ 1 ].z };
 	}
 
-	meq::MirrorField const field = [ this ]( std::vector<double> const &radius,
-	                                         std::vector<double> const &z,
-	                                         std::vector<double> &bR, std::vector<double> &bZ )
+	meq::MirrorField const field = [ this, &tracer ]( std::vector<double> const &radius,
+	                                                  std::vector<double> const &z,
+	                                                  std::vector<double> &bR, std::vector<double> &bZ )
 	{
+		if ( mirrorDecisions.fieldFromContinuousFlux )
+		{
+			// q~, the tracer's flux with the conductors': B_R = -q_Z, B_Z = q_R.
+			bR.assign( radius.size(), std::numeric_limits<double>::quiet_NaN() );
+			bZ.assign( radius.size(), std::numeric_limits<double>::quiet_NaN() );
+			int hint = -1;
+			for ( std::size_t i = 0; i < radius.size(); ++i )
+			{
+				double psi = 0.0, qR = 0.0, qZ = 0.0;
+				if ( tracer.sampleAt( radius[ i ], z[ i ], psi, qR, qZ, hint ) )
+				{
+					bR[ i ] = -qZ;
+					bZ[ i ] = qR;
+				}
+			}
+			return;
+		}
 		meq::Run::Samples const found = samplesAt( radius, z );
 		bR = found.bR;
 		bZ = found.bZ;
@@ -8635,8 +8652,10 @@ meq::MirrorGeometry meq::Run::Impl::extractMirror()
 	if ( !mirrorDecisions.complete() )
 	{
 		bool const retrace = mirrorDecisions.retrace;
+		bool const continuous = mirrorDecisions.fieldFromContinuousFlux;
 		mirrorDecisions = family.decisions();
 		mirrorDecisions.retrace = retrace;
+		mirrorDecisions.fieldFromContinuousFlux = continuous;
 		if ( retrace )
 		{
 			mirrorDecisions.samples.clear();

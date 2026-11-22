@@ -655,3 +655,114 @@ BOOST_AUTO_TEST_CASE( theFamiliesDisagreeByTheFieldsFaceJumps, *boost::unit_test
 		std::printf( "    k = %d, level %d: %.2e\n", levels[ l ].degree, levels[ l ].refinements, worst/scale );
 	}
 }
+
+/*
+ * AN INSTRUMENT, RUN BY NAME: q_h ALONG GF1's MIDPLANE AGAINST REFINEMENT
+ * (MEASUREMENTS.md M-SESSION-9). One solve per level, k = 2 and 3. B_Z is
+ * read on z = +-1e-9 at 100001 radii across the interior band's crossing:
+ *
+ *   * across z = 0 -- the two sides' difference, nonzero where an element
+ *     face lies along the midplane and q_h's tangential part jumps across it;
+ *   * along it, on each side -- the second differences, h^2 B'' where the
+ *     field is smooth and a face jump where a face crosses the midplane
+ *     between two samples;
+ *   * at 41 fixed radii, the two sides' mean, against the finest level's;
+ *
+ * each against max |B_Z|; and the two labels, against the finest level's.
+ */
+BOOST_AUTO_TEST_CASE( theMidplaneFieldAgainstRefinement, *boost::unit_test::disabled() )
+{
+	std::filesystem::create_directories( scratch );
+	{
+		std::string const config = std::string( scratch ) + "/mesh.toml";
+		std::ofstream( config ) << configText( "mesh", 0.05, false );
+		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
+		                                  + config + " > " + scratch + "/mesh.log 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make GF1's mesh; see " << scratch << "/mesh.log" );
+	}
+	struct Level
+	{
+		int degree, refinements;
+	};
+	std::vector<Level> const levels = { { 2, 0 }, { 2, 1 }, { 2, 2 }, { 3, 0 }, { 3, 1 } };
+	std::vector<double> radii;
+	double inner = 0.0, outer = 0.0;
+	std::vector<std::vector<double>> fieldAt;
+	std::vector<double> innerLabel, outerLabel;
+	std::printf( "\n  GF1's midplane, B_Z( R, +-1e-9 ) over the interior band's crossing, against max |B_Z|\n"
+	             "  %-8s %12s %12s %10s %14s %14s\n", "k, level", "across z = 0", "along z = 0", "q dofs",
+	             "psi_inner", "psi_bnd" );
+	double const offset = 1.0e-9;
+	for ( Level const &level : levels )
+	{
+		std::string const prefix = "midplane-k" + std::to_string( level.degree ) + "l"
+		                           + std::to_string( level.refinements );
+		std::string text = configText( prefix, 0.05, false );
+		auto replace = [ &text ]( std::string const &from, std::string const &to )
+		{
+			std::size_t const at = text.find( from );
+			BOOST_TEST_REQUIRE( at != std::string::npos, "GF1's configuration has no " << from );
+			text.replace( at, from.size(), to );
+		};
+		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( level.degree ) + "\n" );
+		replace( "\n[mesh]\n", "\n[mesh]\nRefinementLevels = " + std::to_string( level.refinements ) + "\n" );
+		meq::RunOptions options;
+		options.configPath = prefix + ".toml";
+		options.configText = text;
+		options.meshReady = true;
+		options.version = "BandEdgeSweep";
+		meq::Run run( options );
+		BOOST_TEST_REQUIRE( run.prepare() == 0, prefix << " did not prepare" );
+		BOOST_TEST_REQUIRE( run.solve() == 0, prefix << " did not solve" );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const state = run.snapshot();
+		innerLabel.push_back( state->psiInner );
+		outerLabel.push_back( state->psiBoundary );
+		if ( radii.empty() )
+		{
+			meq::SplineProfile const crossing( run.midplaneCrossing() );
+			inner = crossing( 1.0 - bandLow );
+			outer = crossing( 1.0 - bandHigh );
+			for ( int i = 0; i <= 40; ++i )
+				radii.push_back( inner + ( outer - inner )*i/40.0 );
+		}
+		std::vector<double> const above = run.sampleAt( radii, std::vector<double>( radii.size(), offset ) ).bZ;
+		std::vector<double> const below = run.sampleAt( radii, std::vector<double>( radii.size(), -offset ) ).bZ;
+		std::vector<double> mean( radii.size() );
+		for ( std::size_t i = 0; i < radii.size(); ++i )
+			mean[ i ] = 0.5*( above[ i ] + below[ i ] );
+		fieldAt.push_back( mean );
+
+		int const samples = 100001;
+		std::vector<double> dense;
+		for ( int i = 0; i < samples; ++i )
+			dense.push_back( inner + ( outer - inner )*i/static_cast<double>( samples - 1 ) );
+		std::vector<double> const up = run.sampleAt( dense, std::vector<double>( dense.size(), offset ) ).bZ;
+		std::vector<double> const down = run.sampleAt( dense, std::vector<double>( dense.size(), -offset ) ).bZ;
+		double scale = 0.0, across = 0.0, along = 0.0;
+		for ( std::size_t i = 0; i < up.size(); ++i )
+		{
+			scale = std::max( scale, std::fabs( up[ i ] ) );
+			across = std::max( across, std::fabs( up[ i ] - down[ i ] ) );
+		}
+		for ( std::vector<double> const *side : { &up, &down } )
+			for ( std::size_t i = 1; i + 1 < side->size(); ++i )
+				along = std::max( along, std::fabs( ( *side )[ i + 1 ] - 2.0*( *side )[ i ] + ( *side )[ i - 1 ] ) );
+		std::printf( "  %d, %d     %12.2e %12.2e %10zu %14.8e %14.8e\n", level.degree, level.refinements,
+		             across/scale, along/scale, state->fluxSize, state->psiInner, state->psiBoundary );
+		std::fflush( stdout );
+	}
+	std::printf( "  against the finest (k = 3, level 1): B_Z at 41 fixed radii (the two sides' mean), "
+	             "psi_inner, psi_bnd, relative\n" );
+	for ( std::size_t l = 0; l + 1 < levels.size(); ++l )
+	{
+		double worst = 0.0, scale = 0.0;
+		for ( std::size_t i = 0; i < radii.size(); ++i )
+		{
+			worst = std::max( worst, std::fabs( fieldAt[ l ][ i ] - fieldAt.back()[ i ] ) );
+			scale = std::max( scale, std::fabs( fieldAt.back()[ i ] ) );
+		}
+		std::printf( "    k = %d, level %d: %.2e, %.2e, %.2e\n", levels[ l ].degree, levels[ l ].refinements,
+		             worst/scale, std::fabs( innerLabel[ l ] - innerLabel.back() )/std::fabs( innerLabel.back() ),
+		             std::fabs( outerLabel[ l ] - outerLabel.back() )/std::fabs( outerLabel.back() ) );
+	}
+}

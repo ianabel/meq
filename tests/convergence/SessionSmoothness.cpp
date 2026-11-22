@@ -633,18 +633,21 @@ namespace
 	 * scaled by 1 + h through the session. @a retrace traces every line afresh
 	 * on every state, the instrument for what freezing the samples removes.
 	 */
-	void scanTheMirror( bool retrace )
+	void scanTheMirror( bool retrace, bool continuousField = false )
 	{
 		using namespace meq::test::session;
 		meq::RunOptions options = mirrorOptions( mirrorText( 3, true, 1.0e-16, 1.0e-16 ) );
 		options.mirrorDecisions.lines = mirrorLabels();
 		options.mirrorDecisions.retrace = retrace;
+		options.mirrorDecisions.fieldFromContinuousFlux = continuousField;
 		auto run = std::make_unique<meq::Run>( options );
 		BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
 		BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
 		printLineMeasures( "at the start", *run->snapshot() );
 		std::size_t const before = results.size();
-		char const *how = retrace ? "lines traced on every state" : "the session's frozen samples";
+		char const *how = retrace ? "lines traced on every state"
+		                          : continuousField ? "the session's frozen samples, B from q~"
+		                                            : "the session's frozen samples";
 		for ( std::string const &slot : mirrorSlots() )
 		{
 			measure( ( std::string( "the rotating mirror, k = 3, cut rule, " ) + how + ": " + slot
@@ -682,6 +685,18 @@ BOOST_AUTO_TEST_CASE( theMirrorIsSmoothInItsTables )
 BOOST_AUTO_TEST_CASE( theTracedLinesDepartFromSmooth, *boost::unit_test::disabled() )
 {
 	scanTheMirror( true );
+	results.clear();
+}
+
+/*
+ * THE INSTRUMENT FOR D9 ON THE LINES: the frozen scan with B read from the
+ * continuous flux q~ (MirrorDecisions::fieldFromContinuousFlux) in place of
+ * q_h, which jumps at element faces. What departs in the frozen scan and not
+ * here is B's read off q_h (M-SESSION-8). Run by name.
+ */
+BOOST_AUTO_TEST_CASE( theLinesOnTheContinuousFluxAreSmooth, *boost::unit_test::disabled() )
+{
+	scanTheMirror( false, true );
 	results.clear();
 }
 
