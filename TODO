@@ -103,7 +103,7 @@ Raised 2026-11-22, the user: think about how to speed it up. Not started.
     Newton beside the trace, so the reconstruction is part of the solve
     rather than a post-process, and E' differentiates a state variable.
     That removes the Reconstruct() pass and its frozen-tau gap (the same gap
-    that keeps the q-driven loop off the following tau). The price is a
+    that keeps the q-driven loop off the following tau, M-575). The price is a
     larger system. It would not remove the extraction's own root finds and
     fits, so it answers MC-6's derivative more than the cost.
   - IN BETWEEN. Keep the reconstruction a post-process, but update it
@@ -2390,8 +2390,19 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     the face term with every border (M-573), but the loop differentiates q
     along a tangent's psi* (reconstructFields()), and the reconstruction
     holds tau at the solved psi_h, so a tangent's psi* misses tau's own
-    derivative -- what lifts it is the reconstruction's tau-derivative of
-    a tangent, host and POD. theta = 10 is an
+    derivative (M-575, measured by ReconstructionTangent and RotatingMirror
+    case 5d, whose tangent cases are red until it lands). MFEM's
+    Reconstruct() has no way to take d tau: requested as
+    ../mfem-hdg-dev/doc/HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md, a
+    tangent with the caller's d tau at every point either half reads, its
+    flux-law analogue beside it (the field anisotropy's FrozenField has the
+    same gap, and reconstructFields() refuses every flux-law anisotropy).
+    When it lands: reconstructFields() hands it d tau along the state (the
+    face columns' followScale() dc/du) and, for the loop, along the
+    tangent's labels and knot (addReactionFaceColumns()'s integrands), then
+    the Config refusal goes and a q-driven fixture converges on theta = 10;
+    the same reconstruction tangent makes MaNTA's E' (MC-6, D9) exact under
+    the following tau. theta = 10 is an
     empirical margin, the user's documented exception to derived defaults:
     the bound c_K/lambda_K <= ( c_K/cbar_dK )/theta holds by construction
     only where theta exceeds how far c peaks inside an element above its

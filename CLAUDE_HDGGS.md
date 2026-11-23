@@ -442,6 +442,22 @@ And the failure mode is the transferable part: **a per-element defect that a
 global norm cannot see, in a quantity four of the estimator's five terms are
 built on.**
 
+### The reconstruction as a function of the state, and its tangent
+
+**`Reconstruct()` is linear in the state only where nothing it freezes moves
+with the state.** It freezes a reaction-following `τ` at the solved `ψ_h` and
+a flux-law anisotropy at the reconstructed state's own `ψ` (a field
+anisotropy's `B` at the solved `q_h`). `reconstructState( x, ψ*, q*, frozenAt )`
+is the reconstruction as a function of the state, those read at `frozenAt` or
+at `x`; at the solved state it is `postProcess()`'s pair.
+`reconstructFields()`, the tangent the `q`-driven loop reads, is the
+frozen-coefficient map `R(τ₀) δx`, the derivative only at a fixed `τ` and
+beside no flux-law anisotropy: under the following `τ` it misses
+`(∂R/∂τ) δτ`, which MFEM's reconstruction cannot take yet, so it refuses the
+following `τ` and every flux-law anisotropy (→ **[M-575](MEASUREMENTS.md#m-575)**;
+`CLAUDE_MFEM.md`, the open request). `ReconstructionTangent` and
+`RotatingMirror`'s case 5d difference `reconstructState()` against both maps.
+
 ## The NPC port, and its parity gap
 
 **MEQ's only ordering is `NonlinearOrdering::NPC`** — `mfem::DarcyNPCOperator`
