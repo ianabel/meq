@@ -30,6 +30,51 @@ M-SESSION-10).
   measured.
 
 ================================================================================
+GF1 in the fixed-radius gauge: Newton floors at 1e-6, set by R_ref; and the
+coupled runs' resolution ladder
+Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-11, not yet
+written; instruments in tests/convergence/BandEdgeSweep.cpp, disabled, run by
+name). HELD by the user's status review, 2026-11-23: no decision taken.
+================================================================================
+
+  WHAT IS ESTABLISHED. GF1 re-posed in the fixed-radius gauge (its electron
+  and carbon densities read at R_ref off the k = 3 L1 midplane answer,
+  theFixedRadiusAtItsReference) does not converge at R_ref = 0.2: cold, k = 2
+  on the case's mesh, Tau = 30, Newton reaches 9.4e-6 in 7 steps and then
+  floors at 1e-6 to 1.6e-6 for 23 steps with no order; from the reference
+  itself (k = 3 L1, an exact restart) the first residual is 5.3e-5, one step
+  leaves 1.8e-5 and it floors at 6e-7 to 8e-7. The midplane gauge converges
+  in 7 steps cold under either tau and restarts at 1.1e-15.
+  THE FLOOR DOES NOT MOVE WITH: the tables' slopes (analytic for central
+  differences), the reference's resolution (k = 4 L1 for k = 3 L1), the cut
+  rule (the fixed rule floors too, at 6e-6 to 9e-6, where the midplane gauge
+  takes 2 steps), tau (following against 30), or any cut decision (every
+  element's classification and refinement tree fingerprinted at every
+  residual: no change from step 5 on). The pointwise dF/dpsi and the label
+  derivatives match central differences of F to 4e-7 of scale. |F| on the
+  solved state has the same spread in both gauges (median 5e-4, max 4.95);
+  F reaches 1e75 only at ( R, Psi ) the solution never visits.
+  IT MOVES WITH R_ref (theFixedRadiusStallAgainstTheReferenceRadius):
+      R_ref   carbon table spread   first residual at the reference   outcome
+      0.12    1.1e24                6.5e-6                            2 steps, quadratic
+      0.20    8.0e36                5.3e-5                            floors at 6e-7
+      0.30    4.7e64                8.3e31                            fails at once
+  so the gauge's re-referenced centrifugal factor on carbon degrades the
+  tables' representation of the same plasma, and with it Newton.
+  WHAT IS NOT KNOWN. How a fixed representation error floors Newton when the
+  Jacobian is F's own derivative. Whether DM3 should take a reference near the
+  crossings, the vacuum-midplane gauge (unmeasured on GF1 beyond its k = 2 L0
+  start, which refuses doubly cut elements), or the midplane gauge in sessions
+  (linearise()'s refusal: the gauge knots as 32 more borders, the columns
+  already members, the rows to factor out of solve(); scoped in the
+  coordinator's report).
+  THE LADDER (midplane gauge, following tau, cut rule, cold; 12 Gauss lines,
+  33 nodes) solved k = 2 L0 to L2 and k = 3 L0 to L2 in 24.7 to 110.8 s; the
+  slot table against k = 4 L2 is not in, because the extraction's fit takes
+  103 s, 883 s and 1664 s at k = 3 L0, L1, L2 (TODO on main, the extraction's
+  cost). The adaptive rung stops in FieldTransfer (TODO on main).
+
+================================================================================
 Single precision: a mirror session's warm resolve is 6e-6 from the cold solve
 Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-6).
 ================================================================================
