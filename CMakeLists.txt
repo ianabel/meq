@@ -323,6 +323,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/Crossings.cpp
 	src/meq/Dataset.cpp
 	src/meq/DeviceNPCDevice.cpp
+	src/meq/Dual.cpp
 	src/meq/AxisSearch.cpp
 	src/meq/AxisSearchDevice.cpp
 	src/meq/DeviceBasis.cpp
@@ -381,6 +382,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/CutRoute.cpp
 	src/meq/CutRouteDevice.cpp
 	src/meq/DeviceNPCDevice.cpp
+	src/meq/Dual.cpp
 	src/meq/AxisSearch.cpp
 	src/meq/AxisSearchDevice.cpp
 	src/meq/DeviceBasis.cpp

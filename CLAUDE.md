@@ -683,7 +683,11 @@ src/meq/     the library: Run (one run of meq, which every front end
              disk, MFEM-free, a CACHE at the solver's own points -- CS-C);
              DeviceBasis, AxisSearch, ResidentIterate (device routes);
              Crossings, StageChecksum (device instruments, not part of the
-             solve). See CLAUDE_DEVICE.md for the device files.
+             solve). See CLAUDE_DEVICE.md for the device files. Dual
+             (forward-mode derivatives along W directions, host and device,
+             and the implicit-function step for a root or a least-squares
+             fit: a derivative is one Newton step in the dual type from
+             the converged answer, never the iterations differentiated).
 apps/        meq.cpp (the command line: argv, --help, --version,
              --mesh-command and the exit code, over meq::Run),
              meq-convert.cpp (the GLVis and ParaView files from a
