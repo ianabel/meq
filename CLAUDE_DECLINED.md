@@ -105,6 +105,11 @@ has changed** — a new library, mesh or case can move a cost.
 
 ## Device and single precision
 
+* **`mfem::future::dual` as MEQ's dual number** — declined. It mixes a dual
+  with a plain number through `real_t`, so in a single build a
+  `dual<double, ...>` times a double rounds the double to float first;
+  `meq::Dual` takes every mixed operand in its own scalar (`DualTests`,
+  `aPlainOperandKeepsTheDualsOwnPrecision`).
 * **A looser `VertexConePath` path tolerance in single precision
   (`meq::pathTolerance()`)** — reverted. Every value loose enough to help moves
   an answer.

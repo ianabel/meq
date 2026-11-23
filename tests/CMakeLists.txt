@@ -50,6 +50,7 @@ set(MEQ_UNIT_TESTS
 	DeviceBasisTests
 	DeviceQuadratureTests
 	DeviceRowsTests
+	DualTests
 	PlasmaComponentTests
 	PointLocatorTests
 	ProfilesTests
