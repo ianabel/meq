@@ -13,12 +13,13 @@
  *     map is reconstructFields() to the bit, and the difference meets it.
  *   * UNDER A FOLLOWING tau (setTauFollowsReaction()) the frozen map is still
  *     linear -- the control -- and the difference of the reconstruction
- *     itself misses it by tau's own derivative: the measurement.
- *   * AND THE TANGENT THE LOOP READS, reconstructFields(), must be the
- *     derivative under a following tau. It refuses one today: MFEM's
- *     Reconstruct() has no way to take tau's derivative
- *     (../mfem-hdg-dev/doc/HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md). Red
- *     until that lands and MEQ hands it d tau.
+ *     itself misses it by tau's own derivative, printed.
+ *   * AND THE TANGENT THE LOOP READS, reconstructFields(), is the
+ *     derivative under a following tau: MFEM's ReconstructTangent() with
+ *     d tau from MEQ's face-column machinery, along the state and, with the
+ *     tangent's motion of the source (tangentSourceMotion()), along psi_ax
+ *     and the knot's gg' too -- against the difference with the source
+ *     moved with the state.
  */
 #define BOOST_TEST_MODULE ReconstructionTangent
 #include <boost/test/unit_test.hpp>
@@ -44,7 +45,8 @@ namespace
 	double const g0 = 2.2;
 
 	/// The ladder of relative steps, descending.
-	std::vector<double> const ladder{ 1.0e-1, 3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3, 3.0e-4, 1.0e-4 };
+	std::vector<double> const ladder{ 1.0e-1, 3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3, 3.0e-4, 1.0e-4, 3.0e-5, 1.0e-5,
+	                                  3.0e-6, 1.0e-6 };
 
 	std::unique_ptr<mfem::Mesh> boxMesh()
 	{
@@ -129,8 +131,13 @@ namespace
 		return machine;
 	}
 
-	/// theta = 10, the host default: how many face points it raises tau at is
-	/// printed with each case.
+	/*
+	 * theta = 10, THE HOST'S DEFAULT: tau follows at 249 of the 1152 face
+	 * points. Points near the floor's kink are crossed by every step down to
+	 * a few 1e-5 of the state, so the ladder runs to 1e-6, where single's
+	 * round-off is the whole difference: the box resolves tau's derivative in
+	 * double only, and RotatingMirror's case 5d in both (M-575).
+	 */
 	Machine &followingTau()
 	{
 		static Machine machine( 10.0 );
@@ -173,39 +180,14 @@ BOOST_AUTO_TEST_CASE( atAFixedTauTheTangentIsTheReconstructionsDerivative )
 }
 
 /*
- * UNDER A FOLLOWING tau, THE MEASUREMENT: the frozen map is still linear (the
- * control, asserted), and the reconstruction's own difference misses it by
- * tau's derivative (printed: M-575).
- */
-BOOST_AUTO_TEST_CASE( theFrozenMapMissesTheFollowingTausDerivative )
-{
-	Machine &m = followingTau();
-	printFollowing( m );
-	for ( auto &[ name, dx ] : m.directions() )
-	{
-		meq::tests::ReconstructionMiss const miss =
-			meq::tests::measureReconstructionMiss( *m.solver, dx, "following tau, " + name, ladder );
-		meq::tests::ReconstructionRung const &first = miss.rungs.front();
-		for ( int q = 0; q < 4; ++q )
-		{
-			BOOST_TEST( first.control[ q ] < meq::tests::linearDifferenceFloor( first.step ),
-				meq::tests::reconstructedName( q ) << " along " << name << ": the frozen map's own "
-				"difference misses it by " << first.control[ q ] << " at step " << first.step );
-			std::printf( "    %s: the frozen map misses the derivative by %.3e, the ladder's spread %.3e\n",
-			             meq::tests::reconstructedName( q ), miss.miss[ q ], miss.spread[ q ] );
-		}
-	}
-}
-
-/*
  * THE TANGENT THE q-DRIVEN LOOP READS IS THE RECONSTRUCTION'S DERIVATIVE UNDER
  * A FOLLOWING tau: reconstructFields() of a direction against the difference,
- * to the ladder's spread. RED until MFEM's reconstruction takes tau's
- * derivative and reconstructFields() hands it d tau (M-575).
+ * to the ladder's spread (M-575). The labels and the profile held.
  */
 BOOST_AUTO_TEST_CASE( underAFollowingTauTheTangentIsTheReconstructionsDerivative )
 {
 	Machine &m = followingTau();
+	printFollowing( m );
 	for ( auto &[ name, dx ] : m.directions() )
 	{
 		meq::tests::ReconstructedFields tangent;
@@ -215,15 +197,117 @@ BOOST_AUTO_TEST_CASE( underAFollowingTauTheTangentIsTheReconstructionsDerivative
 		}
 		catch ( std::logic_error const &refused )
 		{
-			BOOST_ERROR( "along " << name << ", reconstructFields() refuses the following tau: MFEM's "
-				"Reconstruct() takes no d tau (HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md): " << refused.what() );
+			BOOST_ERROR( "along " << name << ", reconstructFields() refuses the following tau: " << refused.what() );
 			continue;
 		}
 		meq::tests::ReconstructionMiss const miss = meq::tests::measureReconstructionMiss(
 			*m.solver, dx, "following tau, the tangent, " + name, ladder, &tangent );
+		BOOST_TEST_REQUIRE( miss.resolved, "along " << name << " no two neighbouring rungs are free of a kink" );
+		meq::tests::ReconstructionMiss const frozen =
+			meq::tests::measureReconstructionMiss( *m.solver, dx, "following tau, the frozen map, " + name, ladder );
 		for ( int q = 0; q < 4; ++q )
+		{
 			BOOST_TEST( miss.miss[ q ] <= 2.0*miss.spread[ q ], meq::tests::reconstructedName( q ) << " along "
 				<< name << ": the tangent misses the difference by " << miss.miss[ q ] << ", the ladder's spread "
 				<< miss.spread[ q ] );
+			// The frozen map is linear: its own difference meets it.
+			meq::tests::ReconstructionRung const &first = frozen.rungs.front();
+			BOOST_TEST( first.control[ q ] < meq::tests::linearDifferenceFloor( first.step ),
+				meq::tests::reconstructedName( q ) << " along " << name << ": the frozen map's own "
+				"difference misses it by " << first.control[ q ] << " at step " << first.step );
+		}
+		// What the ladder resolves of tau's derivative: printed. RotatingMirror's
+		// case 5d asserts it, where single resolves it too.
+		std::printf( "    along %s the frozen map misses by %.3g times the ladder's spread at most\n", name.c_str(),
+		             meq::tests::resolvedRatio( frozen ) );
+	}
+}
+
+/*
+ * AND THE q-DRIVEN LOOP'S WHOLE TANGENT: knot j's tangent moves the state,
+ * psi_ax (the box's psi_bnd is fixed) and gg' along the knot's cardinal, and
+ * a following tau reads all three. reconstructFields() with
+ * tangentSourceMotion() against the difference of the reconstruction with the
+ * source moved with the state: its normalisation by t d psi_ax and gg' by t
+ * times the cardinal.
+ */
+namespace
+{
+	/// gg' + t direction, exactly, with both derivatives.
+	class Moved : public meq::Profile
+	{
+		public:
+			Moved( std::shared_ptr<meq::Profile const> baseIn, std::shared_ptr<meq::Profile const> directionIn,
+			       double tIn )
+				: base( std::move( baseIn ) ), direction( std::move( directionIn ) ), t( tIn )
+			{
+			}
+			double operator()( double psi ) const override { return ( *base )( psi ) + t*( *direction )( psi ); }
+			double prime( double psi ) const override { return base->prime( psi ) + t*direction->prime( psi ); }
+			double doublePrime( double psi ) const override
+			{
+				return base->doublePrime( psi ) + t*direction->doublePrime( psi );
+			}
+
+		private:
+			std::shared_ptr<meq::Profile const> base, direction;
+			double t;
+	};
+}
+
+BOOST_AUTO_TEST_CASE( theQDrivenTangentCarriesTheFollowingTauThroughItsLabelAndKnot )
+{
+	Machine &m = followingTau();
+	for ( std::size_t j : { std::size_t( 0 ), std::size_t( 3 ) } )
+	{
+		mfem::Vector const state( m.solver->state() );
+		m.solver->linearise( state );
+		meq::GradShafranovSolver::LinearisedBorders const layout = m.solver->linearisedLayout();
+		std::shared_ptr<meq::Profile const> const direction = m.spline.cardinalGGPrime( j );
+		mfem::Vector dRdu, dx;
+		m.solver->assembleGGPrimeDerivative( state, *direction, dRdu );
+		std::vector<double> ds;
+		m.solver->linearisedTangent( dRdu, {}, nullptr, dx, ds );
+		BOOST_TEST_REQUIRE( layout.axis >= 0 );
+		double const dAxis = ds[ static_cast<std::size_t>( layout.axis ) ];
+		double const dBoundary = layout.boundary >= 0 ? ds[ static_cast<std::size_t>( layout.boundary ) ] : 0.0;
+		meq::GradShafranovSolver::SourceMotion const motion =
+			m.solver->tangentSourceMotion( dAxis, dBoundary, direction );
+		BOOST_TEST_REQUIRE( static_cast<bool>( motion ) );
+
+		mfem::GridFunction psiStar( m.solver->postProcessedPotential() ), qStar( m.solver->postProcessedFlux() );
+		m.solver->reconstructFields( dx, psiStar, qStar, motion );
+		meq::tests::ReconstructedFields const tangent =
+			meq::tests::withContinuous( *m.solver, dx, psiStar, qStar );
+		meq::tests::ReconstructedFields const stateOnly = meq::tests::tangentFields( *m.solver, dx );
+
+		double const axis0 = m.source->normalisation();
+		double const boundary0 = m.source->boundaryNormalisation();
+		std::shared_ptr<meq::Profile const> const ggPrime0 = m.spline.ggPrime();
+		double const scale = meq::tests::maxAbs( state )/meq::tests::maxAbs( dx );
+		auto moveSource = [ & ]( double h )
+		{
+			// h is the state's step; the source moves by the same t = h.
+			m.source->setGGPrime( std::make_shared<Moved const>( ggPrime0, direction, h ) );
+			m.source->setNormalisation( axis0 + h*dAxis, boundary0 + h*dBoundary );
+		};
+		std::string const name = "knot " + std::to_string( j ) + ", psi_ax and gg' moved";
+		std::printf( "\n  knot %zu: d psi_ax %.6e, d psi_bnd %.6e, step scale %.3e\n", j, dAxis, dBoundary, scale );
+		meq::tests::ReconstructionMiss const whole = meq::tests::measureReconstructionMiss(
+			*m.solver, dx, "following tau, the whole tangent, " + name, ladder, &tangent, moveSource );
+		meq::tests::ReconstructionMiss const partial = meq::tests::measureReconstructionMiss(
+			*m.solver, dx, "following tau, the state's part alone, " + name, ladder, &stateOnly, moveSource );
+		m.source->setGGPrime( ggPrime0 );
+		m.source->setNormalisation( axis0, boundary0 );
+		BOOST_TEST_REQUIRE( whole.resolved, "along " << name << " no two neighbouring rungs are free of a kink" );
+		for ( int q = 0; q < 4; ++q )
+		{
+			BOOST_TEST( whole.miss[ q ] <= 2.0*whole.spread[ q ], meq::tests::reconstructedName( q ) << " along "
+				<< name << ": the whole tangent misses the difference by " << whole.miss[ q ]
+				<< ", the ladder's spread " << whole.spread[ q ] );
+		}
+		// What the ladder resolves of the source's motion: printed.
+		std::printf( "    along %s the state's part alone misses by %.3g times the ladder's spread at most\n",
+		             name.c_str(), meq::tests::resolvedRatio( partial ) );
 	}
 }

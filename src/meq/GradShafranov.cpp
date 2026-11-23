@@ -4501,6 +4501,43 @@ namespace
 					return tau - floor;
 				}
 
+				/*
+				 * d tau AT @a tr's POINT ALONG A TANGENT: @a u the state's psi
+				 * there (the side's own element), @a du the direction's, and
+				 * @a motion -- dF/dp at fixed psi along what else the tangent
+				 * moves (labels, profile parameters), the inside value where
+				 * the cut rule reads c -- or none. Zero where the floor holds;
+				 * else followScale() times dc/dpsi du, EvalGrad()'s own slope,
+				 * plus ( 1/R ) d/dpsi[ motion ], differenced at the point as
+				 * GradShafranovSolver::addReactionFaceColumns() takes it. What
+				 * the reconstruction's tangent reads (ReactionTangent).
+				 */
+				double tangentAt( mfem::ElementTransformation &tr, double u, double du,
+				                  std::function<double( double, double, double )> const *motion ) const
+				{
+					if ( !source )
+						return 0.0;
+					double const floor = base.Eval( 0.0, 0.0, u, u, tr );
+					mfem::real_t coordinates[ 3 ];
+					mfem::Vector x( coordinates, tr.GetSpaceDim() );
+					tr.Transform( tr.GetIntPoint(), x );
+					double const radius = x( 0 ), z = x( 1 );
+					double const total = u + shiftAt( tr );
+					double dc = 0.0;
+					double const c = reactionAt( tr.ElementNo, radius, z, total, &dc );
+					double const scale = theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
+					if ( !( scale*c > floor ) )
+						return 0.0;
+					double out = scale*dc*du;
+					if ( motion != nullptr && *motion )
+					{
+						double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
+						out += scale*( ( *motion )( radius, z, total + h ) - ( *motion )( radius, z, total - h ) )
+						       /( radius*2.0*h );
+					}
+					return out;
+				}
+
 				/// c at a point of @a element whose total (the side's psi plus
 				/// shiftAt()) is @a total: reactionAtCut() under the cut
 				/// rule's reading, reactionAtTotal() otherwise.
@@ -4565,6 +4602,46 @@ namespace
 				};
 				std::vector<std::vector<FacePoint>> faceShift;
 				ConductorField const *shiftField = nullptr;
+		};
+
+		/*
+		 * A FOLLOWING tau's DERIVATIVE ALONG ONE TANGENT, AS MFEM's
+		 * DarcyForm::ReconstructTangent() TAKES IT on its per-element route:
+		 * Eval() returns d tau at the point, read off the state's psi and the
+		 * direction's on the side's own element, as the frozen tau reads the
+		 * solved psi_h -- the arguments MFEM passes are not the state's
+		 * (ReactionFollowingStabilization::tangentAt()). A function of
+		 * position, so IsConstant().
+		 */
+		class ReactionTangent : public mfem::HDGStabilization
+		{
+			public:
+				ReactionTangent( ReactionFollowingStabilization const &followingIn, mfem::GridFunction const &stateIn,
+				                 mfem::GridFunction const &directionIn,
+				                 std::function<double( double, double, double )> motionIn )
+					: following( followingIn ), state( stateIn ), direction( directionIn ),
+					  motion( std::move( motionIn ) )
+				{
+				}
+
+				bool IsConstant() const override // NOLINT(readability-identifier-naming)
+				{
+					return true;
+				}
+
+				mfem::real_t Eval( mfem::real_t, mfem::real_t, mfem::real_t, mfem::real_t, // NOLINT(readability-identifier-naming)
+				                   mfem::ElementTransformation &tr ) const override
+				{
+					mfem::IntegrationPoint const &ip = tr.GetIntPoint();
+					return following.tangentAt( tr, state.GetValue( tr, ip ), direction.GetValue( tr, ip ),
+					                            &motion );
+				}
+
+			private:
+				ReactionFollowingStabilization const &following;
+				mfem::GridFunction const &state;
+				mfem::GridFunction const &direction;
+				std::function<double( double, double, double )> motion;
 		};
 	}
 
@@ -14372,7 +14449,7 @@ namespace
 	}
 
 	std::vector<GradShafranovSolver::FaceReading> GradShafranovSolver::followingTauReading(
-		mfem::Vector const &state ) const
+		mfem::Vector const &state, int order ) const
 	{
 		std::vector<FaceReading> out;
 		if ( !reactionStabilization || !prepared )
@@ -14399,7 +14476,7 @@ namespace
 			elementShape.SetSize( el.GetDof() );
 			traceShape.SetSize( traceEl.GetDof() );
 			mfem::IntegrationRule const &ir = mfem::IntRules.Get(
-				faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
+				faceTr.GetGeometryType(), order >= 0 ? order : 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
 			for ( int p = 0; p < ir.GetNPoints(); ++p )
 			{
 				mfem::IntegrationPoint const &ip = ir.IntPoint( p );
@@ -17499,45 +17576,122 @@ namespace
 		linearisedTangent( dRdp, {}, boundaryDerivative, out, ds, passes );
 	}
 
-	void GradShafranovSolver::reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into )
+	void GradShafranovSolver::reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into,
+	                                                SourceMotion const &motion )
 	{
 		if ( !postProcessed )
 			throw std::logic_error( "meq::GradShafranovSolver::reconstructPotential: postProcess() "
 			                        "has not run, so the post-processed space is not built" );
-		if ( reactionStabilization || anisotropyIsAFluxLaw() )
-			throw std::logic_error( "meq::GradShafranovSolver::reconstructPotential: refused beside a "
-			                        "reaction-following tau or an anisotropy that is a flux law, which the "
-			                        "reconstruction freezes at a state, so it is not linear in the state "
-			                        "(reconstructState() is the map itself; MEASUREMENTS.md M-575)" );
-		mfem::Vector copy( state );
-		mfem::BlockVector sol;
-		sol.Update( copy, darcy->GetOffsets() );
-		mfem::Vector trace( copy, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
-		mfem::GridFunction totalFlux( totalFluxGf ), enrichedFlux( enrichedFluxGf ),
-			enrichedTrace( enrichedTraceGf );
-		into = postProcessedGf;
-		darcy->Reconstruct( sol, trace, totalFlux, enrichedFlux, into, enrichedTrace );
+		mfem::GridFunction flux( enrichedFluxGf );
+		reconstructFields( state, into, flux, motion );
 	}
 
-	void GradShafranovSolver::reconstructFields( mfem::Vector const &state, mfem::GridFunction &psiStar,
-	                                             mfem::GridFunction &qStar )
+	void GradShafranovSolver::reconstructFields( mfem::Vector const &direction, mfem::GridFunction &psiStar,
+	                                             mfem::GridFunction &qStar, SourceMotion const &motion )
 	{
 		if ( !postProcessed )
 			throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: postProcess() has not run" );
-		if ( reactionStabilization || anisotropyIsAFluxLaw() )
-			throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: refused beside a "
-			                        "reaction-following tau or an anisotropy that is a flux law: the "
-			                        "reconstruction freezes it at a state, and its frozen-coefficient map "
-			                        "misses the coefficient's own derivative (MEASUREMENTS.md M-575)" );
-		mfem::Vector copy( state );
-		mfem::BlockVector sol;
-		sol.Update( copy, darcy->GetOffsets() );
-		mfem::Vector trace( copy, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
+		if ( anisotropyIsAFluxLaw() )
+			throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: refused beside an "
+			                        "anisotropy that is a flux law: the reconstruction freezes it at a "
+			                        "state, and MFEM's reconstruction tangent does not take a flux law's "
+			                        "derivative (MEASUREMENTS.md M-575)" );
+		if ( direction.Size() != blockOffsets[ 3 ] )
+			throw std::invalid_argument( "meq::GradShafranovSolver::reconstructFields: the direction is "
+			                             "not state-sized" );
+		mfem::Vector copy( direction );
+		mfem::BlockVector dsol;
+		dsol.Update( copy, darcy->GetOffsets() );
+		mfem::Vector dtrace( copy, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
 		mfem::GridFunction totalFlux( totalFluxGf ), enrichedTrace( enrichedTraceGf );
 		psiStar = postProcessedGf;
 		qStar = enrichedFluxGf;
-		darcy->Reconstruct( sol, trace, totalFlux, qStar, psiStar, enrichedTrace );
+		if ( !reactionStabilization )
+		{
+			// Linear in the state: the reconstruction of the direction.
+			darcy->Reconstruct( dsol, dtrace, totalFlux, qStar, psiStar, enrichedTrace );
+			qStar.Neg();
+			return;
+		}
+
+		/*
+		 * UNDER A FOLLOWING tau, THE TANGENT: tau frozen at the solved psi_h,
+		 * as postProcess() freezes it, and its derivative along the tangent
+		 * handed to MFEM's per-element ReconstructTangent() as a
+		 * stabilization of its own (ReactionTangent). The state's
+		 * reconstruction, which the call also writes, goes to scratch. The
+		 * batched overload takes d tau from the device seam's callable and
+		 * declines without one, which the cut rule's reading has not
+		 * (ReactionFollowingStabilization::EvaluatedByCaller()); the
+		 * following tau is refused under a Device until it has.
+		 */
+		mfem::Vector base( solution );
+		mfem::BlockVector sol;
+		sol.Update( base, darcy->GetOffsets() );
+		mfem::Vector trace( base, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
+		mfem::real_t const *baseHost = base.HostRead();
+		mfem::real_t const *directionHost = copy.HostRead();
+		mfem::GridFunction psi( potentialFes.get(), const_cast<mfem::real_t *>( baseHost ) + blockOffsets[ 1 ] );
+		mfem::GridFunction dpsi( potentialFes.get(), const_cast<mfem::real_t *>( directionHost ) + blockOffsets[ 1 ] );
+		struct FrozenTau
+		{
+			GradShafranovSolver &solver;
+			FrozenTau( GradShafranovSolver &solverIn, mfem::GridFunction const &psiIn )
+				: solver( solverIn )
+			{
+				solver.freezeReactionStabilisation( &psiIn );
+			}
+			~FrozenTau()
+			{
+				solver.freezeReactionStabilisation( nullptr );
+			}
+			FrozenTau( FrozenTau const & ) = delete;
+			FrozenTau &operator=( FrozenTau const & ) = delete;
+		} const frozenTau( *this, psi );
+		ReactionTangent const dtau( static_cast<ReactionFollowingStabilization const &>( *reactionStabilization ),
+		                            psi, dpsi, motion );
+		mfem::GridFunction stateTotalFlux( totalFluxGf ), stateFlux( enrichedFluxGf ),
+			statePotential( postProcessedGf ), stateTrace( enrichedTraceGf );
+		std::vector<mfem::DarcyTangentDirection> directions( 1 );
+		directions[ 0 ].dsol = &dsol;
+		directions[ 0 ].dsol_r = &dtrace;
+		directions[ 0 ].dut = &totalFlux;
+		directions[ 0 ].du = &qStar;
+		directions[ 0 ].dp = &psiStar;
+		directions[ 0 ].dtr = &enrichedTrace;
+		directions[ 0 ].dtau = &dtau;
+		darcy->ReconstructTangent( sol, trace, stateTotalFlux, stateFlux, statePotential, stateTrace, directions );
 		qStar.Neg();
+	}
+
+	GradShafranovSolver::SourceMotion GradShafranovSolver::tangentSourceMotion(
+		double dAxis, double dBoundary, std::shared_ptr<Profile const> ggPrimeDirection ) const
+	{
+		if ( !reactionStabilization )
+			return {};
+		if ( !normalisedSource )
+			throw std::logic_error( "meq::GradShafranovSolver::tangentSourceMotion: the labels move the "
+			                        "source only through a normalised one" );
+		auto const *mhd = dynamic_cast<NormalisedMHDSource const *>( normalisedSource );
+		if ( ggPrimeDirection && mhd == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::tangentSourceMotion: gg' is a "
+			                        "NormalisedMHDSource's, and this solver's source is not one" );
+		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		NormalisedSource const *source = normalisedSource;
+		return [ source, mhd, faceCut, dAxis, dBoundary, ggPrimeDirection ]( double radius, double z, double psi )
+		{
+			double dFdAxis = 0.0, dFdBoundary = 0.0;
+			if ( faceCut )
+				source->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+			else if ( !source->normalisationDerivatives( radius, z, psi, dFdAxis, dFdBoundary ) )
+				throw std::logic_error( "meq::GradShafranovSolver::tangentSourceMotion: the source supplies "
+				                        "no normalisationDerivatives(), which the label columns read too" );
+			double out = dFdAxis*dAxis + dFdBoundary*dBoundary;
+			if ( ggPrimeDirection )
+				out += faceCut ? mhd->ggPrimeDerivativeInsidePlasma( radius, z, psi, *ggPrimeDirection )
+				               : mhd->ggPrimeDerivative( radius, z, psi, *ggPrimeDirection );
+			return out;
+		};
 	}
 
 	void GradShafranovSolver::reconstructState( mfem::Vector const &state, mfem::GridFunction &psiStar,

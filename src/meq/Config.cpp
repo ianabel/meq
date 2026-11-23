@@ -2249,13 +2249,6 @@ namespace meq
 				if ( sourceOptions.type == SourceType::Soloviev )
 					discretisation.fail( "TauFollowsReaction", "means nothing beside a Solov'ev source, "
 					                     "whose F does not depend on psi: there is no reaction to follow" );
-				if ( sourceOptions.type == SourceType::MHD && !sourceOptions.getMHD().safetyFactorFile.empty() )
-					discretisation.fail( "TauFollowsReaction", "is refused beside a target q ([source] "
-					                     "SafetyFactorFile): the q-driven loop differentiates q along a "
-					                     "tangent's psi* (GradShafranovSolver::reconstructFields()), and the "
-					                     "reconstruction holds tau at the solved psi_h, so a tangent's psi* "
-					                     "would miss tau's own derivative (MEASUREMENTS.md M-575; MFEM's "
-					                     "reconstruction takes no d tau yet). Set Tau instead" );
 			}
 
 			/*

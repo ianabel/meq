@@ -5487,9 +5487,9 @@ BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic )
  * post-processed, and along the state itself the reconstruction's
  * difference against its frozen-coefficient map. The control -- the frozen
  * map is linear -- is asserted; the miss, tau's own derivative, is printed.
- * And the tangent reconstructFields() makes must be the derivative: RED
- * until MFEM's reconstruction takes d tau
- * (HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md).
+ * And the tangent reconstructFields() makes, MFEM's ReconstructTangent() with
+ * d tau read as the cut rule classifies each face point, is the derivative
+ * to the ladder's spread.
  */
 BOOST_AUTO_TEST_CASE( theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule )
 {
@@ -5530,12 +5530,15 @@ BOOST_AUTO_TEST_CASE( theReconstructionsTangentCarriesTheFollowingTauOnTheCutRul
 	}
 	catch ( std::logic_error const &refused )
 	{
-		BOOST_ERROR( "reconstructFields() refuses the following tau: MFEM's Reconstruct() takes no d tau "
-			"(HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md): " << refused.what() );
+		BOOST_ERROR( "reconstructFields() refuses the following tau: " << refused.what() );
 		return;
 	}
 	meq::tests::ReconstructionMiss const carried =
 		meq::tests::measureReconstructionMiss( solver, dx, "the mirror, the tangent", ladder, &tangent );
+	BOOST_TEST_REQUIRE( carried.resolved, "no two neighbouring rungs are free of a kink" );
+	BOOST_TEST( meq::tests::resolvedRatio( miss ) > 10.0, "the frozen map misses by at most "
+		<< meq::tests::resolvedRatio( miss ) << " times the ladder's spread in every quantity, so this ladder "
+		"cannot see tau's derivative" );
 	for ( int q = 0; q < 4; ++q )
 		BOOST_TEST( carried.miss[ q ] <= 2.0*carried.spread[ q ], meq::tests::reconstructedName( q )
 			<< ": the tangent misses the difference by " << carried.miss[ q ] << ", the ladder's spread "

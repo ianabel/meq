@@ -2977,14 +2977,13 @@ BOOST_AUTO_TEST_CASE( the_safety_factor_target_replaces_the_toroidal_field_table
 		"ToroidalFieldGuess = 2.2\nToroidalFlux = 0.5\n";
 
 	Configuration const good = parse( mhd( driven ) );
-	// AND THE FOLLOWING TAU IS REFUSED BESIDE IT: the loop differentiates q
-	// along a tangent's psi*, and the reconstruction holds tau at the solved
-	// psi_h, so a tangent's psi* would miss tau's own derivative.
+	// AND THE FOLLOWING TAU IS TAKEN BESIDE IT: the loop differentiates q
+	// along a tangent's psi*, which carries tau's derivative (M-575).
 	{
 		std::string text = mhd( driven );
 		std::string const degree = "PolynomialDegree = 2\n";
 		text.insert( text.find( degree ) + degree.size(), "TauFollowsReaction = 10\n" );
-		refuses( text, "discretisation.TauFollowsReaction" );
+		BOOST_TEST( parse( text ).getDiscretisation().tauFollowsReaction == 10.0 );
 	}
 	BOOST_TEST( good.getSource().getMHD().safetyFactorFile
 	            == exampleData( "q-driven-q.dat" ) );
