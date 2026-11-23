@@ -963,7 +963,7 @@ profile to the labels (`PYTHON-PLAN.md`, *The edge*).
 | CE-8 | merged (→ **[M-472](MEASUREMENTS.md#m-472)** to **[M-476](MEASUREMENTS.md#m-476)**, **[M-490](MEASUREMENTS.md#m-490)** to **[M-495](MEASUREMENTS.md#m-495)**); open: GF1 untapered against geq | M | the race validates `j = 0` on GF1 and blocks no derivative; wanted before the coupled acceptance on GF1 |
 | `manta/session` | built on closed surfaces: `Run::resolve()`, `EquilibriumSnapshot`, the spare solver, `RunSession`, `SessionSmoothness` | both | **refuses every box**: `Run::Impl::sessionRefusal()` says the box iterates its `R_midplane` tables and labels across solves, true only of `R_midplane` tables (the labels and the gauge's knots are border unknowns of one Newton); `captureState()` keeps `psiAxis` only off a box, so `ψ_inner` is lost, and has no field for the midplane gauge's knots; `snapshot()` extracts no family beside a box; `SessionCases.hpp` has no mirror |
 | `manta/table-derivative` | built: `applyTableDerivative()`, its transpose, `tableEntryOffsets()`, `Source::tableDerivatives()`, `RotatingSource::profileDerivatives()` by forward-mode AD through the root find; `solveTangent()`, `assembleSourceDerivative()` | both | `requireTableDerivative()` **refuses the cut rule**, written before `addSourceColumns()` took a `CutReading`; at fixed `ψ` a table does not move the edge, so the reading is each cut element's interior points and no edge term. Also refuses an anisotropy and a reaction-following `τ`. No case on a box |
-| `manta/linearised-solve` | the solver's half on `main` (`linearise()`, `solveLinearised()`, `linearisedTangent()`, `linearisedInverseNorm()`; → **[M-373](MEASUREMENTS.md#m-373)** to **[M-376](MEASUREMENTS.md#m-376)**); the session's half (§4.3) not built | both | `linearise()` **refuses the midplane gauge** (`readsMidplane()`) and an anisotropy, and needs the exterior's transfer path; `LinearisedSolve` has no case on a box support, the cut rule or the electrode's fixed-point row: **unmeasured, not refused** |
+| `manta/linearised-solve` | the solver's half on `main` (`linearise()`, `solveLinearised()`, `linearisedTangent()`, `linearisedInverseNorm()`; → **[M-373](MEASUREMENTS.md#m-373)** to **[M-376](MEASUREMENTS.md#m-376)**); the session's half (§4.3) not built | both | `linearise()` refuses the midplane gauge (`readsMidplane()`), which DM3 now asks it to carry as the knots' border (under way on `manta/session`), and an anisotropy, and needs the exterior's transfer path; `LinearisedSolve` has no case on a box support, the cut rule or the electrode's fixed-point row: **unmeasured, not refused** |
 | `manta/shape-derivative` | the continuous extraction (D9) is on `main` (M-364, M-365); `E'`, `E'^T` and the axis limits not started | T (closed surfaces) | **the open lines need their own `E'`**: of `meq::extractMirrorGeometry()` — the midplane crossing's root, the clipped ends, the fit, the per-line integrals — with its decisions frozen per session: `MirrorNodeCount`, each line's mode count (the fit's doubling ladder), the line set. `B` is read from `q_h` and jumps at element faces |
 | `manta/content-solve` | **no code**; the branch is the others merged | both | the rows as open-line contents (§8.4, MC-7) |
 | `manta/plugin-abi` | built: opt-in C++23, `-march`, `EIGEN_USE_BLAS`, a hidden `libmeq.so` | both | off the Python route (D2) |
@@ -1034,10 +1034,18 @@ are its line solve's outputs on the previous geometry, so with them `G` is
 not a function of `p`, which §1's contract requires; with contents, `φ` and
 `ω` as MaNTA's state it is, and the response is one `J`.
 
-* **The gauge: the fixed radius** (`ReferenceRadius`). With `φ` given the
-  gauge only fixes where `φ`'s constant is read; `linearise()` refuses the
-  midplane gauge, and a session refuses it by name (MC-0). Midplane densities
-  can be slots.
+* **The gauge: the midplane** (`Gauge = "midplane"`; the user, 2026-11-23).
+  **A fixed `R_ref` need not cut every flux surface**, so the fixed-radius
+  gauge re-references a surface through a Boltzmann factor at a radius it
+  never reaches. On GF1's carbon that factor spreads the re-posed density
+  table over 24 to 64 decades as `R_ref` moves from 0.12 to 0.3 m, and
+  Newton degrades with it: quadratic at 0.12, a floor at 6e-7 at 0.2, no
+  solve at 0.3 (→ **[M-SESSION-11](MEASUREMENTS.md#m-session-11)**). Each
+  line's own midplane crossing is a radius it reaches. So mirrors run in
+  the midplane gauge, its knots `R_0( Ψ )` border unknowns of the one
+  Newton; `linearise()` and a session carry them (MC-0). The fixed radius
+  stays an explicit option, with that caveat. Midplane densities can be
+  slots.
 * **What remains of the content rows** (MC-7). With `φ` and `ω` given, a
   species' density along a line is its reference density times a known
   factor, `n_s = N_s( ψ ) exp( −( Z_s e φ − m_s ω² R²/2 )/T_s )` for each
@@ -1094,7 +1102,7 @@ to MC-4; MaNTA's run as a function of its state needs MC-7.
 
 | | | acceptance |
 |---|---|---|
-| **MC-0** | **A session on a box** (`manta/session`): `sessionRefusal()` refuses only `R_midplane` tables beside a box; the snapshot keeps `ψ_inner` with its point; `seedFromSession()` starts it by `setAxisFluxInitial()`; the midplane gauge refused in a session (DM3) | §4.1's four on `examples/mirror-rotating.toml` at `k = 2, 3`, on the cut rule and off it: a resolve of unchanged tables in zero Newton steps and the same bits; a resolve against a fresh run at MEQ's 5e-7; a failed resolve leaving `dataset()` byte-identical; a warm small-change resolve's cost against `set_profile` and `solve()`, printed. A mirror case in `SessionCases.hpp`, under `RunSession` |
+| **MC-0** | **A session on a box** (`manta/session`): `sessionRefusal()` refuses only `R_midplane` tables beside a box; the snapshot keeps `ψ_inner` with its point; `seedFromSession()` starts it by `setAxisFluxInitial()`; the midplane gauge, DM3's, carried by the session and `linearise()` as the knots' border | §4.1's four on `examples/mirror-rotating.toml` at `k = 2, 3`, on the cut rule and off it: a resolve of unchanged tables in zero Newton steps and the same bits; a resolve against a fresh run at MEQ's 5e-7; a failed resolve leaving `dataset()` byte-identical; a warm small-change resolve's cost against `set_profile` and `solve()`, printed. A mirror case in `SessionCases.hpp`, under `RunSession` |
 | **MC-1** | **The mirror family in the snapshot**, extracted at a label set fixed for the session (MaNTA's nodes and faces, both band ends), `MirrorNodeCount` fixed, each line's mode count kept while the fit's ladder still holds; geometry served from a snapshot; `I` the identity | At the family's labels the snapshot's quantities are the live run's `mirrorSurfacesAt()` to the bit; an older snapshot's geometry unchanged by newer resolves; PY-5's rates re-asserted through the snapshot in `MirrorGeometry` (M-444 to M-447) |
 | **MC-2** | **Smoothness on the mirror** (§4.6): `SessionSmoothness`'s mirror arm | Each table kind (`n_e`, `T_e`, `T_D`, `Ω`) perturbed at relative steps `1e-4 … 1e-10`, every DM4 slot differenced, the V under the per-format contract (§1). Every plateau attributed to a decision — a node crossing an element face (`B` from `q_h`), a mode-count change, a cut element's class — and frozen or made continuous before MC-6. **The user (2026-11-22): the lines read `B` from `q̃` (D9)**; the trace's step positions were the fitted line's departure, and each line's samples are frozen per session |
 | **MC-3** | **MEQ's band-edge extension** (`PYTHON-PLAN.md`, *The edge*), applied by `resolve()` | `PYTHON-PLAN.md`'s: the map's derivative against a central difference to round-off and its transpose by the dot-product test; `j` and the band-edge smoothness off their defaults; the edge ratios reported and the warning tested off its threshold; on an `α` sweep the profiles, PY-5's geometry on a fixed interior band, the midplane field and the delivered contents moving by a measured multiple of the edge ratios |
