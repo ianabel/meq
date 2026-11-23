@@ -757,6 +757,40 @@ namespace meq
 			                                                   double &dFdAxis, double &dFdBoundary ) const;
 
 			/**
+			 * F's DERIVATIVES IN R AND IN z AT FIXED psi, as fInsidePlasma()
+			 * reads F, exactly: what the cut rule's own derivative reads at its
+			 * moving points (meq::SourceIntegrator::ruleMotion(),
+			 * EDGE-NEWTON-PLAN.md section 1.4). Exact because that sum
+			 * cancels down to an interface flux, so an error in them returns
+			 * amplified, about 4e6 times on the three-species mirror
+			 * (MEASUREMENTS.md M-574); every source MEQ ships is a closed form
+			 * or a table with its own derivatives, and SourceTests,
+			 * RotatingSourceTests and CoilsTests hold each against a ladder of
+			 * fourth-order differences.
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+			                                  double &dFdZ ) const;
+
+			/// scaledFInsidePlasma()'s, the plasma term's alone.
+			/// @see fInsidePlasmaSlopes
+			virtual void scaledFInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+			                                        double &dFdZ ) const
+			{
+				fInsidePlasmaSlopes( radius, z, psi, dFdR, dFdZ );
+			}
+
+			/// fOutsidePlasma()'s: zero, as it is, where nothing survives
+			/// outside the plasma.
+			virtual void fOutsidePlasmaSlopes( double radius, double z, double &dFdR, double &dFdZ ) const
+			{
+				(void)radius; (void)z;
+				dFdR = 0.0;
+				dFdZ = 0.0;
+			}
+
+			/**
 			 * dF/d(psi_ax) and dF/d(psi_bnd) AT FIXED psi, analytically.
 			 *
 			 * WHY THIS EXISTS. The bordered Newton's COLUMN is dR/ds, the
@@ -1034,6 +1068,9 @@ namespace meq
 			bool admitsCutEdge() const override;
 			double fInsidePlasma( double radius, double z, double psi ) const override;
 			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
+			/// 2 lambda mu0 R dp/dPsi/span in R, and nothing in z.
+			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+			                          double &dFdZ ) const override;
 
 			/// Analytic, so the bordered Newton need not difference its columns.
 			bool normalisationDerivatives( double radius, double z, double psi,

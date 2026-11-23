@@ -24328,21 +24328,13 @@ residual steps in the state and the labels. On the fixture at `j = 0`, `k = 1`,
 border check at `j = 0` reads `ψ_bnd`'s column 0.03 to 5.2 off with 5 to 15
 crossings. The fixed rule's reading has the same step.
 
-**`RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic` IS RED.**
-The three-species mirror at 2e20, level 0, `k = 2`, midplane gauge, on the cut
-rule: quadratic, 5 steps, and the assembled and the differenced columns land
-1.1e-15 apart, but their merits part from step 2 (2.044456e-03 against
-2.044426e-03, then 4.4076e-05 against 4.4081e-05, 4.2696e-08 against
-4.2709e-08; single 2.0445e-03 against 2.0722e-03); the bound is 1e-6 of the
-merit. The fixed rule's twin agrees to every printed digit; on the cut rule
-the two agree at 2e19 with and without the following `τ`. **At 1e20 they part
-without the following `τ` too**, so the parting predates it: on the cut rule
-alone the merits agree at step 2 and part at step 3 (2.4752030e-08 against
-2.4753197e-08) and 4 (4.38e-14 against 4.87e-14); with the following `τ` at
-1e20 they part from step 2 (5.6279104e-05 against 5.6278658e-05, then
-5.3401944e-08 against 5.3403602e-08). Measured against the step before,
-each difference is 2e-8 to 2e-7 of that merit in either run. The cause is
-`ψ_inner`'s and `ψ_bnd`'s columns on the cut rule (M-572).
+**`RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`.**
+The three-species mirror at 2e20, level 0, `k = 2`, midplane gauge, on the
+cut rule: quadratic, 5 steps, and the assembled and the differenced columns
+land 4.6e-16 apart. On the rule's own derivative the merits agree to 1e-6 of
+the merit plus the differenced control's own difference error at every step
+(M-574); on the transport form they part from step 2 (M-572's columns). The
+fixed rule's twin agrees the same way.
 
 | run (`--mesh-ready`, `TauFollowsReaction = 10`, cut rule) | double: steps, `ψ_inner`, worst `c/λ` | single |
 |---|---|---|
@@ -24517,13 +24509,14 @@ slope's `O( h^2 )` error would.
 
 ### M-572
 
-**ON THE CUT RULE psi_inner's AND psi_bnd's COLUMNS ARE THE DERIVATIVE OF THE
-EXACTLY INTEGRATED PLASMA, NOT OF THE CUT RULE'S QUADRATURE, AND THAT IS WHAT
-PARTS `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`'s MERITS.** The
-three-species mirror at 1e20, level 0, `k = 2`, the midplane gauge (32
-knots), the cut rule, no following `tau`, at its converged answer. Each
-assembled column `A` against central differences `D( h )` of the residual in
-that unknown alone (`RotatingMirror`, `border/`), relative to `|A|`, double:
+**ON THE CUT RULE THE TRANSPORT FORM'S LABEL COLUMNS ARE THE DERIVATIVE OF
+THE EXACTLY INTEGRATED PLASMA, NOT OF THE CUT RULE'S QUADRATURE.** The
+transport form is the control `CutPlasmaEdge::ownDerivative = false` (what
+MEQ assembles is the rule's own derivative, M-574). The three-species mirror
+at 1e20, level 0, `k = 2`, the midplane gauge (32 knots), the cut rule, no
+following `tau`, at its converged answer. Each column `A` on the transport
+form against central differences `D( h )` of the residual in that unknown
+alone (`RotatingMirror`, `border/`), relative to `|A|`, double:
 
 | column | `h` | `|A - D( h )|` | `|D( 4h ) - D( h )|` |
 |---|---|---|---|
@@ -24542,9 +24535,9 @@ constant; the knots, which move no edge, meet theirs. Split by element at
 1.8e-9 (`psi_bnd`) of `|A|`, on the cut elements 3.3e-7 and 7.9e-7. The
 edge part (the column with `borderEdgeWeight = 0` subtracted) is 8.2e-7 and
 6.5e-7 of `|A|`, and the miss is not along it (its projection on the edge
-part is 0.095 and -0.066 of the edge part), so the edge part's formula is
-not what misses. **It falls as the rule's orders rise** (`CutPlasmaEdge::
-volumeDegree` `q`, `interfaceOrder` `m`; derived 8 and 8 at `k = 2`):
+part is 0.095 and -0.066 of the edge part). **It falls as the rule's orders
+rise** (`CutPlasmaEdge::volumeDegree` `q`, `interfaceOrder` `m`; derived 8
+and 8 at `k = 2`):
 
 | `( q, m )` | `psi_inner` | `psi_bnd` |
 |---|---|---|
@@ -24557,55 +24550,30 @@ volumeDegree` `q`, `interfaceOrder` `m`; derived 8 and 8 at `k = 2`):
 | ( 20, 16 ) | 8.1e-9 | 6.2e-8 |
 | ( 26, 16 ) | 1.8e-9 | 2.1e-8 |
 
-So the miss is the derivative of the cut rule's own quadrature error: the
-residual sums `F` over inside points that move with the labels, and the
-columns take that sum's derivative as Reynolds' transport theorem gives it
-for the exact integral -- the inside points' `dF/ds` plus the surface rule's
-`[F] V_n` -- which the rule's derivative equals only to the rule's accuracy.
-On the fixed rule the points do not move and the columns are exact.
-
-**It is what parts the merits.** The assembled and the differenced columns
-(`BorderColumn::Differenced`, which differences exactly these columns and the
-exterior's, a closed form neither rule reads; the rows and corners are one
-code) on the same solve, each difference relative to the merit before:
-
-| step | 1 | 2 | 3 | 4 |
-|---|---|---|---|---|
-| merit, derived rule | 3.07e-3 | 5.30e-5 | 2.48e-8 | 4.4e-14 |
-| apart, derived rule | 6.3e-11 | 1.5e-8 | 2.2e-8 | 2.0e-7 |
-| apart, `( q, m ) = ( 20, 16 )` | 6.3e-11 | 3.9e-10 | 4.7e-9 | 4.0e-8 |
-
-At `( 20, 16 )` the case is still red: step 3 parts by 2.5e-13 against its
-bound 2.6e-14.
-
-`eachBorderColumnIsTheResidualsDerivativeOnTheCutRule` asserts each column
-within its ladder's spread `|D( h ) - D( 4h )| + |D( h ) - D( h/4 )|`,
-`h = eps^(1/3)` of the unknown (no tolerance is chosen):
+So the transport form misses the derivative of the cut rule's own quadrature
+error: the residual sums `F` over inside points that move with the labels,
+and the transport form takes that sum's derivative as Reynolds' theorem gives
+it for the exact integral -- the inside points' `dF/ds` plus the surface
+rule's `[F] V_n` -- which the rule's derivative equals only to the rule's
+accuracy. On the fixed rule the points do not move and the columns are
+exact: `eachBorderColumnIsTheResidualsDerivativeOnTheFixedRule`, within the
+ladder's spread `|D( h ) - D( 4h )| + |D( h ) - D( h/4 )|`, `h = eps^(1/3)`
+of the unknown:
 
 | rule, `theta` | `psi_inner` | `psi_bnd` | knots 1, 8, 16, 31 (spread) |
 |---|---|---|---|
 | fixed, 0 | 1.2e-10 (1.4e-9) | 1.0e-10 (8.6e-10) | 3.9e-8, 1.3e-8, 2.9e-9, 1.5e-7 (6.2e-7, 2.0e-7, 4.6e-8, 6.7e-7) |
-| cut, 0 | **3.33e-7** (1.0e-9) | **7.88e-7** (1.0e-9) | 6.2e-7, 4.3e-8, 3.5e-9, 3.8e-7 (9.9e-6, 6.8e-7, 5.5e-8, 1.9e-6) |
-| cut, 10 | **1.45e-7** (1.3e-9) | **5.69e-7** (1.0e-9) | 5.2e-7, 4.7e-8, 1.1e-8, 7.4e-7 (8.2e-6, 7.6e-7, 1.7e-7, 3.1e-6) |
+| cut, transport form, 0 | 3.33e-7 (1.0e-9) | 7.88e-7 (1.0e-9) | as M-574's |
+| cut, transport form, 10 | 1.45e-7 (1.3e-9) | 5.69e-7 (1.0e-9) | as M-574's |
 
-Red in double on the cut rule's label columns, both `theta`; in single every
-column passes, its spreads 4.1e-4 to 4.6e1 (below). **The mutation**: the
-knot columns without `dF/dW'`'s term on the fixed rule miss by 0.47 to 2.1
-against spreads of 8.7e-8 to 1.3e-6, all four failing.
-
-**What this does not cover.** The state Jacobian's edge term `J^Gamma`
-(`SourceIntegrator::assembleCutElement()`), the current row and column's and
-the corners' edge parts take the same transport form, so they carry the same
-kind of miss; the merits comparison cannot see them, both routes sharing
-them, and no check here measures them. In single the ladder's spread is
-1e-3 to 4e1 of the column, round-off over the step, and the check cannot
-see a miss of 1e-6.
+In single every column passes on either form, its spreads 4.1e-4 to 4.6e1.
+**The mutation**: the knot columns without `dF/dW'`'s term on the fixed rule
+miss by 0.47 to 2.1 against spreads of 8.7e-8 to 1.3e-6, all four failing.
 
 **Setup.** Branch `device-fallback` at `b6ea0c8` plus this change, MFEM
 `meq-integration` `e7e73032d3`, 4 threads. **Reproduce.** `RotatingMirror`
-by case name; the order sweep and the merits at `( 20, 16 )` were a
-diagnostic setting `CutPlasmaEdge::volumeDegree` and `interfaceOrder` on the
-solved mirror and on the two routes' runs.
+by case name; the order sweep was a diagnostic setting
+`CutPlasmaEdge::volumeDegree` and `interfaceOrder` on the solved mirror.
 
 ### M-573
 
@@ -24645,6 +24613,230 @@ solved `psi_h`, so of a tangent it misses `tau`'s own derivative.
 
 **Setup.** As M-572. **Reproduce.** `LinearisedSolve`, `MirrorBoxCutRule` by
 case name.
+
+### M-574
+
+**ON THE CUT RULE EVERY EDGE PART IS THE RULE'S OWN DERIVATIVE, AND EACH
+MEETS ITS LADDER.** The residual and the delivered current sum over the cut
+rule's inside and outside points, and every point and weight moves with the
+level set. `CutRule::build()` with its motion carries, for each point,
+`d x`, `d y` and `d w` against each Bernstein coefficient (the crossings and
+interface nodes by the implicit function theorem on the root polynomial, the
+sub-elements' points and weights through the maps that place them), and
+`SourceIntegrator::ruleMotion()` differentiates the sum through them,
+`sum_q [ d w_q G( x_q ) + w_q grad G( x_q ) . d x_q ]`, chained to the dofs and
+the labels by `levelSetJacobian()`: `J^Gamma`, the Jacobian-vector product's
+edge term, `psi_inner`'s and `psi_bnd`'s columns, the current row, both
+corners and a delivered integral's edge. `CutPlasmaEdge::ownDerivative =
+false` is the control, the transport form (M-572).
+
+**The rule's motion against its own points** (`CutRuleTests`,
+`theRulesMotionIsTheDerivativeOfItsPointsAndWeights`), along one direction
+in the coefficients, against the ladder `|D( h ) - D( 4h )| + |D( h ) -
+D( h/4 )|`, `h = eps^( 1/3 )` of the coefficients, on every configuration
+whose construction keeps its points through `4h`:
+
+| | measured configurations | motion against the rule's differences | the ladder's spread |
+|---|---|---|---|
+| double | 7 of 11 | 2.3e-10 to 9.3e-7 | 4.0e-9 to 1.5e-5 |
+| single | 4 of 11 | 3.7e-5 to 3.5e-4 | 5.0e-4 to 1.5e-3 |
+
+and two closed forms: the two sides' weight motions cancel to `100 eps` of
+their size on every cut configuration, and a disc's `d area/d r^2` is the
+exact arc inside the triangle over `2r`, to 5.1e-14 to 2.3e-11 in double and
+1.6e-7 to 2.3e-5 in single (3.0e-7 and 7.4e-3 at the tangency, whose capped
+children do not move).
+
+**THE THREE-SPECIES MIRROR** (`RotatingMirror` case 5c, M-572's case: 1e20,
+level 0, `k = 2`, midplane gauge), double, each column and the cut elements'
+`J^Gamma` (three directions per element, one element at a time) against its
+ladder; the transport form beside it:
+
+| `theta` | piece | own derivative | transport form | the ladder's spread |
+|---|---|---|---|---|
+| 0 | `psi_inner`'s column | 1.0e-10 | 3.33e-7 | 1.0e-9 |
+| | `psi_bnd`'s column | 1.3e-10 | 7.88e-7 | 1.0e-9 |
+| | `J^Gamma` on `psi_bnd`'s 102 cut elements | 1.1e-7 | 3.0e-6 | 4.7e-7 |
+| | `J^Gamma` on `psi_inner`'s 95 | 6.1e-8 | 6.1e-8 | 3.7e-7 |
+| 10 | `psi_inner`'s column | 1.5e-10 | 1.45e-7 | 1.4e-9 |
+| | `psi_bnd`'s column | 1.8e-10 | 5.69e-7 | 1.2e-9 |
+| | `J^Gamma` on `psi_bnd`'s 101 | 2.2e-7 | 2.4e-6 | 9.4e-7 |
+| | `J^Gamma` on `psi_inner`'s 95 | 5.9e-8 | 5.9e-8 | 2.6e-7 |
+
+The knots' columns are unmoved (no edge). Single: every piece within its
+spread, the spreads 3e-4 to 5e-3 on the label columns and 0.2 to 0.3 on
+`J^Gamma`, which resolve neither form.
+
+**THE BOX** (`MirrorBoxCutRule`, `everyEdgePartIsTheCutRulesOwnDerivative`,
+M-548's two-label fixture at `j = 0`, `k = 2`, `n = 16`, both orientations),
+on each cut element, against a ladder of an instrument in double in either
+build: the element's residual rows and delivered current summed on the cut
+rule built in double (`SourceIntegrator::ruleInDouble()`), on the element's
+affine map and nodal basis in double, the step `eps^( 1/3 )` of `T` in
+double. At the centre the instrument meets the residual's and the current's
+own sums to 2.3e-16 to 3.0e-15 in double and 3.6e-8 to 4.0e-7 in single.
+Differencing the working precision's own sums instead leaves single's
+spreads at 1.4e-3 to 4.4e-2 of the pieces, the rounding returned amplified
+by the edge part's cancellation, within which the transport form's miss
+cannot be seen. At the derived orders `( 8, 8 )` this fixture's `F` is
+integrated so nearly exactly that the transport form agrees with the own
+derivative to four figures, both within the ladder. At orders `( 2, 2 )`,
+R5 off, the rule's own error is large and moves; double, the two
+orientations:
+
+| piece | own derivative | transport form | the ladder's spread |
+|---|---|---|---|
+| `psi_inner`'s column | 3.5e-9 to 3.6e-9 | 1.3e-2 to 1.6e-2 | 5.5e-8 to 5.8e-8 |
+| `psi_bnd`'s column | 2.6e-8 to 2.9e-8 | 5.2e-3 to 7.2e-3 | 4.2e-7 to 4.6e-7 |
+| the `psi_inner` corner | 6.8e-10 to 7.1e-10 | 4.7e-3 to 5.6e-3 | 1.07e-8 to 1.12e-8 |
+| the `psi_bnd` corner | 2.1e-8 to 2.3e-8 | 1.1e-3 to 1.4e-3 | 3.4e-7 to 3.7e-7 |
+| the current row, `psi_bnd`'s cut elements | 3.0e-9 to 3.3e-9 | 8.9e-4 to 1.2e-3 | 4.8e-8 to 5.2e-8 |
+| the current row, `psi_inner`'s | 1.4e-10 | 5.1e-3 to 6.2e-3 | 2.1e-9 to 2.2e-9 |
+| `J^Gamma`, `psi_bnd`'s cut elements | 5.1e-9 to 6.1e-9 | 1.5e-2 | 8.1e-8 to 9.7e-8 |
+| `J^Gamma`, `psi_inner`'s | 1.8e-9 to 2.0e-9 | 3.7e-2 to 3.9e-2 | 2.9e-8 to 3.2e-8 |
+
+Every cut element holds its rule through the ladder in both builds, and in
+single the spreads and the transport form's misses are double's to two
+figures. The own derivative is held to the spread plus the product's own
+evaluation in its working precision, `C u ||block||` per element, `u`
+`real_t`'s epsilon and `C = n + 2 d + 8` its operation count: the `n` rule
+points summed, `psi_h` and each shape a `d`-term dot product, and the eight
+roundings of a motion term. In single the own derivative misses by 4.9e-8 to
+2.5e-7 at the derived orders and 4.2e-7 to 2.0e-6 at `( 2, 2 )`, the
+product's float evaluation (on `J`, 4.8e-8 to 4.4e-7 in the interior term on
+the float-built rule and 1.5e-7 to 2.0e-6 in the edge part's sums on float
+shapes, a diagnostic on the `J^Gamma` pieces), against `C u` terms of 3.8e-4
+to 8.9e-4 at the derived orders, whose rules have thousands of points, and
+6.2e-6 to 1.4e-5 at `( 2, 2 )`; in double the term is 1.2e-14 to 8.6e-12.
+At the derived orders each piece is also held to 5e-7 of itself, what a
+Jacobian keeping Newton converging to a 5e-7 answer needs, and meets it in
+both builds; `( 2, 2 )`, an order no run takes, is held to the bound alone,
+and there the transport form misses by more than ten times it on every
+piece in both builds. Green in both.
+
+Every edge part the transport form takes carried the rule's own error's
+derivative; on the mirror at the derived orders the ladder resolves it on
+the label columns and on `psi_bnd`'s `J^Gamma`, and on the box at `( 2, 2 )`
+on every piece. The product's edge term (`addEdgeProduct()`) on
+`J^Gamma`'s elements reads `J^Gamma`'s misses exactly. The current column
+has no edge part.
+
+**`F`'S `R` AND `z` DERIVATIVES ARE THE SOURCE'S OWN, EXACT, AND THE SUM IS
+TAKEN IN DOUBLE.** Every point of a sub-element moves with the interface, so
+the motion is a small interface flux assembled from volume terms of the
+integrand's full size, and an error in `grad F` returns amplified, about
+4e6 times on the three-species mirror: a second-order difference at
+`eps^( 1/3 )` of the coordinates (1e-8 of `dF/dR`, the density varying on
+1e-2 m at `R ~ 0.3 m`) left `psi_bnd`'s column 1.8e-8 off against a spread of
+1.05e-9, its worst elements' edge parts 2% off; a fourth-order difference at
+its own balance, `eps^( 1/5 )`, 1.7e-6. So every source supplies them
+(`NormalisedSource::fInsidePlasmaSlopes()`, `scaledFInsidePlasmaSlopes()`,
+`fOutsidePlasmaSlopes()`): the MHD source's closed form, the rotating
+source's centrifugal balance `dp/dR = R omega^2 rho` differentiated in `psi`
+(`RotatingSource::fSlopes()`), the coil term's `mu0 j_phi`. Each is held to a
+ladder of fourth-order differences (`tests/unit/SlopeLadder.hpp`, step
+`( 16 eps )^( 1/5 )` of the coordinate, bound the ladder's spread plus the
+stencil's own rounding), relative to `max( |dF/dR|, |F|/R )`:
+
+| source | worst miss | widest spread |
+|---|---|---|
+| two species, fixed radius | 1.8e-10 | 2.9e-9 |
+| three species, fixed radius | 3.3e-9 | 5.2e-8 |
+| two species, midplane gauge | 4.2e-10 | 6.6e-9 |
+| three species, midplane gauge | 3.0e-7 | 4.8e-6 |
+
+the normalised rotating source, the MHD source and the coil-augmented
+wrapper (inside a coil and outside it) each within their spreads, identical
+in both builds. **The mutation**: the rotating slope without `omega^2 rho'`
+misses by 0.27 to 41 against spreads of at most 1.9e-4, 180 checks failing.
+In single the same cancellation made the rule's motion in float useless:
+`CutRuleMultiArc`'s refined round failed after 40 steps where the transport
+form converged in 11; on the construction rebuilt in double wherever it
+places the same points (`CutTable::exact`) it converges in 8.
+
+**THE COST PER CUT ELEMENT, host**, best of three passes over the cut
+elements, the gradient on the rule's own derivative against the transport
+form's, as ratios (a shared machine):
+
+| | the fourth-order difference | the sources' exact slopes |
+|---|---|---|
+| three-species mirror, double, ( 8, 8 ) | 14 to 16 | 4.0 to 4.1 |
+| three-species mirror, single | 11 to 16 | |
+| box, double, ( 8, 8 ) | 9 to 13 | 3.6 to 3.8 |
+| box, double, ( 2, 2 ) | 6 to 8 | 2.2 to 3.9 |
+| box, single, ( 8, 8 ) | | 3.1 to 3.3 |
+
+the gradient now taking `F`, `dF/dpsi` and the slopes once a point, beside
+the motion's sums.
+
+**`RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
+compares the assembled run with the differenced control down to the
+control's own difference error**, measured by moving the control's steps
+(`setDifferencedColumnSteps()`) down to a quarter and a sixteenth of their
+derived values, `|c( 1 ) - c( 1/4 )| + |c( 1 ) - c( 1/16 )|` at each step,
+beside the merit's own evaluation, 16 eps of the first merit; the moved
+controls are asserted to converge, and at least two Newton steps to be
+compared. Double, the cut rule:
+
+| step | assembled | differenced | apart | 1e-6 of the merit plus the floor |
+|---|---|---|---|---|
+| 1 | 1.7465402e-02 | 1.7465402e-02 | 2.5e-10 | 1.8e-8 |
+| 2 | 2.0444548e-03 | 2.0444548e-03 | 1.9e-11 | 2.1e-9 |
+| 3 | 4.4076350e-05 | 4.4076337e-05 | 1.3e-11 | 7.4e-11 |
+| 4 | 4.2698343e-08 | 4.2698478e-08 | 1.36e-13 | 3.4e-13 |
+| 5 | 3.2639e-14 | 3.2610e-14 | 2.9e-17 | 4.7e-15 |
+
+green, quadratic (`1.32 1.75e-2 2.04e-3 4.41e-5 4.27e-8 3.26e-14`), every
+moved control on the same merits; the fixed rule's twin the same. Single,
+the cut rule, green, steps 1 to 3 compared:
+
+| step | assembled | differenced | apart | 1e-6 of the merit plus the floor |
+|---|---|---|---|---|
+| 1 | 1.7465188e-02 | 1.7309557e-02 | 1.6e-4 | 3.1e-4 |
+| 2 | 2.0445144e-03 | 2.0720986e-03 | 2.8e-5 | 5.6e-5 |
+| 3 | 4.4070802e-05 | 4.7725602e-05 | 3.7e-6 | 7.7e-6 |
+| 4 | 6.80e-08 | 1.07e-07 | 3.9e-8 | under the floor, 2.6e-6 |
+
+the fixed rule's likewise (steps 1 to 3; 1.8e-4, 9.8e-6 and 6.8e-8 apart
+against 3.6e-4, 2.0e-5 and 3.6e-6). Moved up instead, to four times its
+steps (3.2e-2 of a label in single), the control does not converge on the
+cut rule: its Newton stops with an element in more than one arc.
+
+**What this does not cover.** The X-point's patch (split and anchored)
+keeps the transport form, and so does the device route (K3, K4), whose
+parity is printed digits. Single's ladders resolve neither form on the
+mirror. The motion beside an R1-snapped corner is the unsnapped
+polynomial's. A delivered integral's edge (`meq::PsiIntegrand`) takes its
+`psi`-derivative by a central difference: no integrand carries it. In single
+`CutRouteTests`' device arms compare K4's Jacobian, on the transport form,
+with the host's own derivative and read 330 to 543 eps against 64 at
+`k = 2, 3`.
+
+**Mutations** (double, rebuilt clean after each). The interface nodes'
+motion without the chord normal's own (`s dN`) misses the rule's
+differences by 2.6e-4 to 1.7e-3 in double and 1.4e-2 to 8.5e-2 in single,
+against spreads of at most 1.5e-5 and 1.5e-3: every measured configuration
+fails. The motion sum without `1/R`'s derivative misses `psi_inner`'s and
+`psi_bnd`'s columns on the mirror by 9.8e-4 and 6.2e-3 against spreads of
+1.1e-9 and 1.3e-9, `psi_bnd`'s `J^Gamma` by 2.1e-3 against 5.2e-7, and on
+the box, against its instrument in double, every piece at both orders by
+1.1e-2 to 0.37 against spreads of at most 5.0e-7, 40 checks failing.
+
+**`CutSourceJacobian` at `j >= 1`**, where `[F] = 0`: the transport form's
+edge term is nothing, to the bit, on every element and assembled; the rule's
+own is its quadrature error's derivative, 8.2e-15 to 5.0e-13 of `J` on the
+cut elements in double and 7.0e-8 to 5.5e-6 in single, the single sum's
+rounding; every element check holds its bound (3e-4) in both builds, single's
+assembled check red as M-543 records (0.78, 2.6, 5.7 at `k = 1, 2, 3`).
+
+**Setup.** Branch `device-fallback`, 4 threads: the box and the quadratic
+case at `40721b5` plus this change against MFEM `meq-integration`
+`964b9394c4`, built clean; the rest at `acafa04` against `e7e73032d3`. **Reproduce.** `CutRuleTests`,
+`RotatingMirror` (`border/eachBorderColumnIsTheResidualsDerivativeOnTheCutRule`,
+`aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`), `MirrorBoxCutRule`
+(`everyEdgePartIsTheCutRulesOwnDerivative`), `CutRuleMultiArc`,
+`SourceTests`, `RotatingSourceTests`, `CoilsTests` by case name; the
+per-element and stencil studies were diagnostics on case 5c's state.
 
 ### M-575
 

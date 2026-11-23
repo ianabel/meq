@@ -316,6 +316,9 @@ namespace
 		/// The border columns differenced rather than analytic, the control
 		/// that sees what the analytic columns leave out.
 		bool differencedColumns = false;
+		/// setDifferencedColumnSteps(): the control's steps, both labels'
+		/// and knots', as a multiple of their derived values.
+		double differencedStepScale = 1.0;
 		/// setMidplaneGaugeKnots(), the midplane gauge's knots; zero keeps
 		/// the solver's own count.
 		int gaugeKnots = 0;
@@ -519,7 +522,10 @@ namespace
 			solver.setNewtonControl( o.relativeTolerance, o.absoluteTolerance,
 			                         o.maxIterations );
 		if ( o.differencedColumns )
+		{
 			solver.setBorderColumn( meq::GradShafranovSolver::BorderColumn::Differenced );
+			solver.setDifferencedColumnSteps( o.differencedStepScale, o.differencedStepScale );
+		}
 		if ( o.fittedEnds )
 		{
 			mfem::Array< int > beyond;
@@ -5382,7 +5388,22 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixAreQuadraticUnderTheBorderedGauge )
  * QUADRATIC, because the Jacobian is exact: EvalGrad()'s dtau/dpsi and the
  * face term of every border column. THE CONTROL IS THE DIFFERENCED COLUMNS
  * (BorderColumn::Differenced, knots included), which carry the face term with
- * no code of their own: the same answer, and the same merits step by step.
+ * no code of their own: the same answer, and the same merits step by step,
+ * down to THE CONTROL'S OWN DIFFERENCE ERROR, MEASURED BY MOVING ITS STEPS
+ * DOWN: the control run again at a quarter and a sixteenth of its steps
+ * (setDifferencedColumnSteps()), and at each step the floor |c( 1 ) -
+ * c( 1/4 )| + |c( 1 ) - c( 1/16 )| of its merits, beside the merit's own
+ * evaluation, 16 eps of the first merit (aboveTheFormatsFloor()'s measured
+ * constant). Below its step a difference's truncation falls and its rounding
+ * rises, so either way the moved runs read the control's own error. A step
+ * up is past what single bears, whose label step is already 8e-3 of the
+ * label: at four times it the cut rule's control stops unconverged with an
+ * element in more than one arc. The moved controls are asserted to
+ * converge. Each merit agrees with the control's to
+ * 1e-6 of itself plus that floor, a merit under the floor is not compared,
+ * and at least the first two Newton steps are compared: the start is the
+ * same state in every run, and two steps are the first that show the
+ * contraction. One test and one bound in both builds.
  * Without the gauge columns' face term the tail is linear, about 60 a step at
  * order 1.007, which fails both (M-349).
  */
@@ -5438,28 +5459,69 @@ namespace
 		std::printf( "    the two answers %.3e apart\n", lands );
 		std::fflush( stdout );
 		landsOnTheAnswer( lands, *following, "the differenced columns" );
-		std::vector<double> const above = meq::tests::aboveTheFloor( history );
-		std::vector<double> const &control = differenced->solver->newtonResiduals();
-		BOOST_TEST_REQUIRE( meq::tests::aboveTheFloor( control ).size() == above.size() );
-		double const differencedFloor = meq::tests::differencedAgreementFloor( 0.0 );
-		for ( std::size_t i = 0; i < above.size(); ++i )
+
+		// The control's own difference error: its merits at a quarter and a
+		// sixteenth of its steps, each of which must converge.
+		std::array<std::unique_ptr<MirrorRun>, 2> moved;
+		std::array<double, 2> const scales{ 0.25, 0.0625 };
+		bool movedConverged = true;
+		for ( std::size_t m = 0; m < moved.size(); ++m )
 		{
-			// A merit at the format's own floor measures the format, not the
-			// columns: in single the last step lands near eps of the first merit
-			// and the two routes read 8.5e-8 and 1.4e-7 there. True in double
-			// unconditionally, so nothing the double build asserts moves (M-220).
-			if ( !meq::tests::aboveTheFormatsFloor( history[ i ], history.front() ) )
+			Options e = d;
+			e.differencedStepScale = scales[ m ];
+			moved[ m ] = runMirror( e );
+			std::string const label = "columns differenced, steps x " + std::to_string( scales[ m ] );
+			BOOST_TEST( moved[ m ]->converged, "the control at " << scales[ m ] << " of its steps does not "
+				"converge, so it measures no floor: " << moved[ m ]->failure );
+			if ( !moved[ m ]->converged )
 			{
-				std::printf( "    *** SKIPPED: step %zu's merit %.3e is under this build's floor. "
-				             "M-272\n", i, history[ i ] );
+				movedConverged = false;
 				continue;
 			}
-			BOOST_TEST( std::abs( control[ i ] - history[ i ] )
-			            <= 1.0e-6*history[ i ] + 1.0e-15*history.front()
-			               + ( i > 0 ? differencedFloor*history[ i - 1 ] : 0.0 ),
-				"step " << i << ": the differenced columns' merit " << control[ i ]
-				<< " against the assembled " << history[ i ] );
+			printMerits( label.c_str(), *moved[ m ] );
 		}
+
+		std::vector<double> const &control = differenced->solver->newtonResiduals();
+		// A merit's own evaluation: aboveTheFormatsFloor()'s measured 16 eps
+		// of the first merit, the same formula in both builds.
+		double const evaluation = 16.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() )
+		                          *history.front();
+		int compared = 0;
+		for ( std::size_t i = 0; i < history.size() && i < control.size(); ++i )
+		{
+			double floor = evaluation;
+			bool measured = movedConverged;
+			for ( auto const &run : moved )
+			{
+				if ( !measured )
+					break;
+				std::vector<double> const &other = run->solver->newtonResiduals();
+				if ( i >= other.size() )
+				{
+					measured = false;
+					break;
+				}
+				floor += std::abs( control[ i ] - other[ i ] );
+			}
+			double const apart = std::abs( control[ i ] - history[ i ] );
+			std::printf( "    step %zu: assembled %.10e, differenced %.10e, %.3e apart; the floor %.3e, the "
+			             "control's own and the merit's evaluation\n", i, history[ i ], control[ i ], apart, floor );
+			if ( !measured || !( history[ i ] > floor ) )
+			{
+				std::printf( "    *** step %zu is under the control's own floor, or its moved runs did not reach "
+				             "it: not compared\n", i );
+				continue;
+			}
+			if ( i > 0 )
+				++compared;
+			BOOST_TEST( apart <= 1.0e-6*history[ i ] + floor,
+				"step " << i << ": the differenced columns' merit " << control[ i ]
+				<< " against the assembled " << history[ i ] << ", " << apart << " apart against 1e-6 of the "
+				"merit and the floor " << floor << ", the control's own difference error and the merit's evaluation" );
+		}
+		BOOST_TEST( compared >= 2, "only " << compared << " Newton step(s) compared against the control above its "
+			"own floor: the comparison does not reach the contraction" );
+		std::fflush( stdout );
 	}
 }
 
@@ -5563,13 +5625,13 @@ BOOST_AUTO_TEST_CASE( theReconstructionsTangentCarriesTheFollowingTauOnTheCutRul
  * the unknown, the step that balances the two. Nothing is chosen, and each
  * build reads what its own floor resolves.
  *
- * RED ON THE CUT RULE (M-572): psi_inner's and psi_bnd's columns there take
- * the edge's part as the derivative of the exactly integrated plasma
- * (Reynolds' transport theorem on the surface rule), and the residual
- * integrates it on the cut rule's quadrature, whose error moves with the
- * labels. The miss is that error's derivative, falls as the rule's volume
- * degree and interface order rise, and is nil on the uncut elements and on
- * the knots, which move no edge.
+ * ON THE CUT RULE, J^Gamma TOO, one cut element at a time per label, and
+ * every edge part is the rule's own derivative (M-574): the transport form,
+ * printed beside it on J^Gamma (CutPlasmaEdge::ownDerivative false), takes
+ * the edge's part as the exactly integrated plasma's derivative and misses
+ * the derivative of the rule's quadrature error, 3.3e-7 and 7.9e-7 of the
+ * label columns (M-572). The cost of the gradient per cut element on either
+ * form is printed.
  */
 namespace
 {
@@ -5577,6 +5639,9 @@ namespace
 	{
 		std::string name;
 		double miss = 0.0, spread = 0.0;
+		/// On the cut rule's state Jacobian, the transport form's miss beside
+		/// it (CutPlasmaEdge::ownDerivative false); negative where not read.
+		double transport = -1.0;
 	};
 
 	std::vector<ColumnMiss> columnsAgainstTheLadder( bool cutRule, double theta )
@@ -5657,11 +5722,151 @@ namespace
 					install( axis, boundary, r );
 				} );
 
+		/*
+		 * ON THE CUT RULE, J^Gamma TOO: each cut element's Jacobian, one
+		 * element at a time, against the same ladder of its own residual
+		 * along three directions in its dofs, per label, on an integrator
+		 * built as the solver's (the conductor split, the cut rule); and the
+		 * transport form's beside it, printed.
+		 */
+		if ( cutRule )
+		{
+			mfem::FiniteElementSpace &potential = solver.potentialSpace();
+			mfem::Mesh &mesh = *potential.GetMesh();
+			int const offset = solver.fluxSpace().GetVSize();
+			meq::CutPlasmaEdge on = solver.cutPlasmaEdge();
+			meq::CutPlasmaEdge transport = on;
+			transport.ownDerivative = false;
+			meq::SourceIntegrator own( source ), plain( source );
+			own.setCutPlasmaEdge( &on );
+			plain.setCutPlasmaEdge( &transport );
+			for ( meq::SourceIntegrator *integrator : { &own, &plain } )
+			{
+				integrator->setConductorField( &run->filaments );
+				integrator->buildCutTables( potential );
+			}
+			std::array< double, 2 > ownSum{}, plainSum{}, scaleSum{}, coarseSum{}, fineSum{};
+			std::array< int, 2 > elements{ 0, 0 };
+			mfem::Array<int> dofs;
+			for ( int e = 0; e < potential.GetNE(); ++e )
+			{
+				mfem::FiniteElement const &el = *potential.GetFE( e );
+				potential.GetElementVDofs( e, dofs );
+				mfem::Vector elfun( dofs.Size() );
+				for ( int i = 0; i < dofs.Size(); ++i )
+					elfun( i ) = state( offset + dofs[ i ] );
+				meq::CutQuadrature< mfem::real_t > rule;
+				if ( own.cutElement( el, elfun, rule, e ) != meq::CutClass::Cut )
+					continue;
+				std::size_t const l = static_cast<std::size_t>( rule.levelSet );
+				++elements[ l ];
+				mfem::IsoparametricTransformation tr;
+				mesh.GetElementTransformation( e, &tr );
+				mfem::DenseMatrix jacOwn, jacPlain;
+				own.AssembleElementGrad( el, tr, elfun, jacOwn );
+				plain.AssembleElementGrad( el, tr, elfun, jacPlain );
+				double const h = balance*elfun.Normlinf();
+				for ( int trial = 0; trial < 3; ++trial )
+				{
+					mfem::Vector d( el.GetDof() );
+					for ( int i = 0; i < el.GetDof(); ++i )
+						d( i ) = std::cos( 2.3*i + 1.1*( trial + e ) ) + 0.5*std::sin( 0.7*i - 0.3*( trial + e ) );
+					d /= d.Norml2();
+					std::array<mfem::Vector, 3> diff;
+					std::array<double, 3> const steps{ 4.0*h, h, 0.25*h };
+					for ( std::size_t s = 0; s < steps.size(); ++s )
+					{
+						mfem::Vector shifted( elfun ), forward, backward;
+						shifted.Add( steps[ s ], d );
+						own.AssembleElementVector( el, tr, shifted, forward );
+						shifted = elfun;
+						shifted.Add( -steps[ s ], d );
+						own.AssembleElementVector( el, tr, shifted, backward );
+						diff[ s ] = forward;
+						diff[ s ] -= backward;
+						diff[ s ] /= 2.0*steps[ s ];
+					}
+					mfem::Vector a( el.GetDof() ), b( el.GetDof() );
+					jacOwn.Mult( d, a );
+					jacPlain.Mult( d, b );
+					scaleSum[ l ] += a*a;
+					a -= diff[ 1 ];
+					b -= diff[ 1 ];
+					ownSum[ l ] += a*a;
+					plainSum[ l ] += b*b;
+					mfem::Vector coarse( diff[ 1 ] ), fine( diff[ 1 ] );
+					coarse -= diff[ 0 ];
+					fine -= diff[ 2 ];
+					coarseSum[ l ] += coarse*coarse;
+					fineSum[ l ] += fine*fine;
+				}
+			}
+			// THE COST PER CUT ELEMENT, host, printed: the residual and the
+			// gradient on the rule's own derivative and on the transport
+			// form, the best of three passes over the cut elements.
+			{
+				auto pass = [ & ]( auto const &work )
+				{
+					double best = std::numeric_limits<double>::infinity();
+					for ( int repeat = 0; repeat < 3; ++repeat )
+					{
+						auto const start = std::chrono::steady_clock::now();
+						int count = 0;
+						for ( int e = 0; e < potential.GetNE(); ++e )
+						{
+							mfem::FiniteElement const &el = *potential.GetFE( e );
+							potential.GetElementVDofs( e, dofs );
+							mfem::Vector elfun( dofs.Size() );
+							for ( int i = 0; i < dofs.Size(); ++i )
+								elfun( i ) = state( offset + dofs[ i ] );
+							if ( own.classifyElement( el, elfun, e ) != meq::CutClass::Cut )
+								continue;
+							mfem::IsoparametricTransformation tr;
+							mesh.GetElementTransformation( e, &tr );
+							work( el, tr, elfun );
+							++count;
+						}
+						best = std::min( best, std::chrono::duration<double>( std::chrono::steady_clock::now()
+						                                                      - start ).count()/count );
+					}
+					return best;
+				};
+				mfem::Vector vector;
+				mfem::DenseMatrix matrix;
+				double const residual = pass( [ & ]( auto const &el, auto &tr, auto const &elfun )
+					{ own.AssembleElementVector( el, tr, elfun, vector ); } );
+				double const gradientOwn = pass( [ & ]( auto const &el, auto &tr, auto const &elfun )
+					{ own.AssembleElementGrad( el, tr, elfun, matrix ); } );
+				double const gradientTransport = pass( [ & ]( auto const &el, auto &tr, auto const &elfun )
+					{ plain.AssembleElementGrad( el, tr, elfun, matrix ); } );
+				std::printf( "\n  per cut element, host, the three-species source: the residual %.3e s, the gradient "
+				             "on the rule's own derivative %.3e s, on the transport form %.3e s\n", residual,
+				             gradientOwn, gradientTransport );
+			}
+			for ( std::size_t l : { std::size_t( 0 ), std::size_t( 1 ) } )
+			{
+				BOOST_TEST_REQUIRE( elements[ l ] > 0 );
+				double const scale = std::sqrt( scaleSum[ l ] );
+				ColumnMiss c;
+				c.name = std::string( "J^Gamma, " ) + ( l == 0 ? "psi_bnd" : "psi_inner" ) + "'s "
+				         + std::to_string( elements[ l ] );
+				c.miss = std::sqrt( ownSum[ l ] )/scale;
+				c.spread = ( std::sqrt( coarseSum[ l ] ) + std::sqrt( fineSum[ l ] ) )/scale;
+				c.transport = std::sqrt( plainSum[ l ] )/scale;
+				out.push_back( c );
+			}
+		}
+
 		std::printf( "\n  THE BORDER COLUMNS AGAINST THE RESIDUAL'S DIFFERENCES, three species at 1e20, level 0, "
 		             "k = 2, the %s rule, theta = %.0f\n", cutRule ? "cut" : "fixed", theta );
 		for ( ColumnMiss const &c : out )
-			std::printf( "    %-22s miss %.3e of the column, the ladder's spread %.3e\n", c.name.c_str(), c.miss,
+		{
+			std::printf( "    %-22s miss %.3e of the column, the ladder's spread %.3e", c.name.c_str(), c.miss,
 			             c.spread );
+			if ( c.transport >= 0.0 )
+				std::printf( "; the transport form %.3e", c.transport );
+			std::printf( "\n" );
+		}
 		std::fflush( stdout );
 		return out;
 	}
@@ -5671,9 +5876,8 @@ namespace
 		for ( ColumnMiss const &c : columnsAgainstTheLadder( cutRule, theta ) )
 			BOOST_TEST( c.miss <= c.spread, ( cutRule ? "the cut rule" : "the fixed rule" ) << ", theta = " << theta
 			            << ": " << c.name << " misses the residual's derivative by " << c.miss << " of itself, "
-			            "outside the differences' own spread " << c.spread << ( cutRule ? "; on the cut rule a "
-			            "label's edge part is the exactly integrated plasma's derivative, not the cut rule's "
-			            "quadrature's (M-572)" : "" ) );
+			            "outside the differences' own spread " << c.spread << ( cutRule ? "; on the cut rule each "
+			            "edge part is the derivative of the rule's own sum through its moving points (M-574)" : "" ) );
 	}
 }
 

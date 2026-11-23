@@ -203,6 +203,32 @@ no change. A positive edge current is a negative mass, which is the same
 sense as a positive reaction. `[F] = 0` at `j ≥ 1`, and the term vanishes
 there; at `j ≥ 1` the exact rule changes only the interior integral's domain.
 
+**What MEQ assembles is the cut rule's own derivative, not this form.** The
+residual sums over the rule's inside and outside points, and every point and
+weight moves with the level set: the crossings and the interface nodes by the
+implicit function theorem on `φ_L = Σ c_k B_k`, the sub-elements' points and
+weights through the maps that place them (`CutRule::build()` with its motion,
+`CutQuadrature::motionCount`). So the edge term is
+`Σ_q [ δw_q G( x_q ) + w_q ∇G( x_q )·δx_q ]`, `G = |det J| F φ_i/R`, chained to
+the dofs and the labels through the Bernstein coefficients
+(`SourceIntegrator::ruleMotion()`, `levelSetJacobian()`). The transport form
+above is that sum's limit as the rule becomes exact, and differs from it by the
+derivative of the rule's own quadrature error: 3.3e-7 and 7.9e-7 of the label
+columns on the three-species mirror at the derived orders (→
+**[M-572](MEASUREMENTS.md#m-572)**), which the rule's own derivative removes
+(→ **[M-574](MEASUREMENTS.md#m-574)**). `F`'s `R` and `z` derivatives at
+fixed `ψ` are the source's own, exact (`NormalisedSource::
+fInsidePlasmaSlopes()`): the sum is a small interface flux assembled from
+volume terms of `G`'s full size, since every point of a sub-element moves,
+so an error in them returns amplified, and a second-order difference's
+`1e-8` left `ψ_bnd`'s column `1.8e-8` off; for the same reason, below
+double the sum is taken on the construction rebuilt in double wherever it
+places the same points (`CutTable::exact`), the float motion having left a
+refined multi-arc solve unconverged. It costs 2–4 times the transport form's
+gradient per cut element. The X-point's patch (§1.6) and the device route
+(§5.3) keep the transport form, and `CutPlasmaEdge::ownDerivative = false`
+is the control that takes it everywhere.
+
 **At `j ≥ 1` this also makes the Jacobian Lipschitz.** With a fixed rule,
 `∂F/∂ψ` jumps from `F′( 0⁺ )` to zero as a point crosses, so the Jacobian
 jumps and Newton reads 1.7–1.8. Integrated exactly, `∫_{K∩Ω_p} F′ δψ φ` is a
@@ -1096,8 +1122,8 @@ throat read by membership (§1.9).
   sums `−w F φ_i/R` over the inside rule and `−w F_out φ_i/R` over the outside
   rule, with no pointwise gate.
 * **`AssembleElementGrad()`**: the interior term on the inside rule, plus
-  `J^Γ` on the surface rule. Under `θ_Γ < 1` the edge part is scaled, and under
-  Picard both are skipped, as today's early return does.
+  `J^Γ` as the rule's own derivative (§1.4). Under `θ_Γ < 1` the edge part is
+  scaled, and under Picard both are skipped, as today's early return does.
 * **New source methods**: `NormalisedSource::edgeJump( R, z )` returns
   `[F]`, and `fInsidePlasma()` and `dFdPsiInsidePlasma()` are `F` and
   `∂F/∂ψ` with the support's gate not applied, which is what the inside rule
@@ -1124,8 +1150,8 @@ from the element's `ψ_h`:
 | the residual estimator's `η₁` | `F/R + ∇̄·q_h` on the inside and outside rules |
 | the element regions' plasma fractions | the inside rule's share of the element |
 | the driver's own `plasmaCurrentOf()` in `Run.cpp` | the solver's rule, through the solver whose space the field lives on |
-| the analytic `ψ_a` and `ψ_b` columns, the current's column, row and corner | the integrand at the inside points, ungated, and the edge parts of §1.5 on the same surface rule (`SourceIntegrator::integrateCutBorder()`), weighted by `θ_Γ` and `CutPlasmaEdge::borderEdgeWeight`, the control that leaves the borders' alone |
-| the q-driven rows: `assembleGGPrimeDerivative()`, `assemblePsiIntegrandColumn()`, the toroidal flux pin | the columns at the inside points, ungated, with no edge part, since a parameter moves no edge; the flux pin's row gains `assemblePsiIntegrandEdge()`'s, `g( 0 )` on the edge. `addSourceColumns()` refuses a consumer with no cut reading where the rule is in force |
+| the analytic `ψ_a` and `ψ_b` columns, the current's column, row and corner | the integrand at the inside points, ungated, and the edge parts of §1.5 as the rule's own derivative of the integral each differentiates (`SourceIntegrator::integrateCutBorder()`, §1.4), weighted by `θ_Γ` and `CutPlasmaEdge::borderEdgeWeight`, the control that leaves the borders' alone |
+| the q-driven rows: `assembleGGPrimeDerivative()`, `assemblePsiIntegrandColumn()`, the toroidal flux pin | the columns at the inside points, ungated, with no edge part, since a parameter moves no edge; the flux pin's row gains `assemblePsiIntegrandEdge()`'s, the rule's own derivative of `∫ g/R` (§1.4). `addSourceColumns()` refuses a consumer with no cut reading where the rule is in force |
 
 `PlasmaEdgeConvergence`'s `everyPlasmaConsumerReadsTheCutRule` checks the
 delivered current, the plasma's area and `η₁` at `j = 0` against closed forms
