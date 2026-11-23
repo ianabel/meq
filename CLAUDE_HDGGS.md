@@ -450,13 +450,18 @@ a flux-law anisotropy at the reconstructed state's own `ψ` (a field
 anisotropy's `B` at the solved `q_h`). `reconstructState( x, ψ*, q*, frozenAt )`
 is the reconstruction as a function of the state, those read at `frozenAt` or
 at `x`; at the solved state it is `postProcess()`'s pair.
-`reconstructFields()`, the tangent the `q`-driven loop reads, is the
-frozen-coefficient map `R(τ₀) δx`, the derivative only at a fixed `τ` and
-beside no flux-law anisotropy: under the following `τ` it misses
-`(∂R/∂τ) δτ`, which MFEM's reconstruction cannot take yet, so it refuses the
-following `τ` and every flux-law anisotropy (→ **[M-575](MEASUREMENTS.md#m-575)**;
-`CLAUDE_MFEM.md`, the open request). `ReconstructionTangent` and
-`RotatingMirror`'s case 5d difference `reconstructState()` against both maps.
+**`reconstructFields()` is its tangent**: at a fixed `τ` the reconstruction of
+the direction; under the following `τ` MFEM's `ReconstructTangent()` with `τ`
+held at `ψ_h` and `δτ` handed in as a host stabilization
+(`ReactionTangent`): `followScale()·∂c/∂ψ·δψ`, `EvalGrad()`'s own slope,
+plus `(1/R) ∂/∂ψ[motion]` for what else the tangent moves in the source —
+`tangentSourceMotion()`'s `ψ_ax`, `ψ_bnd` and `gg′` direction, the border
+columns' face-term integrands. The frozen-coefficient map
+(`reconstructState( dx, ψ*, q*, &x0 )`) misses that term by 1e-4 to 1e-3 on
+the `q`-driven box and up to 0.4 on the three-species mirror
+(→ **[M-575](MEASUREMENTS.md#m-575)**). **A flux-law anisotropy is refused**:
+its tangent is not built upstream (`CLAUDE_MFEM.md`). `ReconstructionTangent`
+and `RotatingMirror`'s case 5d difference `reconstructState()` against both.
 
 ## The NPC port, and its parity gap
 

@@ -327,12 +327,7 @@ over inside points that move with the labels, so the columns miss its
 derivative by the rule's quadrature error's, 3.3e-7 and 7.9e-7 of the column
 on the three-species mirror, which parts the two routes' merits; the fix is
 a design decision (→ **[M-563](MEASUREMENTS.md#m-563)**,
-**[M-572](MEASUREMENTS.md#m-572)**, `TODO`). `ReconstructionTangent`'s
-`underAFollowingTauTheTangentIsTheReconstructionsDerivative` and
-`RotatingMirror`'s `theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`
-are red in both builds, deliberately: `reconstructFields()` refuses the
-following `τ`, whose derivative MFEM's reconstruction cannot take yet
-(→ **[M-575](MEASUREMENTS.md#m-575)**, `CLAUDE_MFEM.md`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
+**[M-572](MEASUREMENTS.md#m-572)**, `TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
 bound is tightest: carbon's tube content moves 3.9e-5 between two single
 solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
 from double's in `ψ_inner` and 5.4e-5 in the carbon density
@@ -586,12 +581,13 @@ The checklist; the measurement and the story of each is in the file named.
   `θ = 10`** wherever the file sets no `Tau`, `TauScaling` or
   `TauFloorRadius` (`Run::Impl::followingTheta()`; an empirical margin, the
   user's exception to derived defaults, M-348, M-349, M-564), and not beside
-  a Solov'ev source or a target `q`, whose loop reads the reconstruction's
-  tangent, which misses `τ`'s derivative until MFEM's reconstruction takes
-  it (→ **[M-575](MEASUREMENTS.md#m-575)**); **under `--device`, `cpu` included, the
+  a Solov'ev source; a `q`-driven run takes it, its tangents' `ψ*` and `q*`
+  carrying `τ`'s derivative (`reconstructFields()` through MFEM's
+  `ReconstructTangent()`, → **[M-575](MEASUREMENTS.md#m-575)**); **under `--device`, `cpu` included, the
   default is the fixed `τ` and the key is refused**: its residual and
-  gradient take upstream's seam (M-540), but its border columns, its frozen
-  reconstruction `τ` and a rotating source's residual are host loops
+  gradient take upstream's seam (M-540), but its border columns, its
+  reconstruction and the reconstruction's tangent, and a rotating source's
+  residual are host loops
   (DEVICE-PLAN.md §8). So host and device defaults differ, and a parity
   comparison sets `Tau` or runs every arm under `--device`.
 * **`TauScaling = "diffusion"` is `τ₀/max(R, R_f)`, and `R_f ≤ 0` is

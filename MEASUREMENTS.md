@@ -24648,85 +24648,115 @@ case name.
 
 ### M-575
 
-**THE RECONSTRUCTION'S FROZEN-COEFFICIENT MAP MISSES A FOLLOWING `tau`'S
-DERIVATIVE, AND NOTHING ELSE.** `Reconstruct()` freezes a reaction-following
-`tau` at the solved `psi_h`, so of a tangent `dx` it is `R( tau_0 ) dx`, the
-map `reconstructFields()` hands the `q`-driven loop. Against it, along `dx` at
-the solved state `x0`: `D_h`, the central difference of
-`reconstructState()` -- the reconstruction with `tau` read at each perturbed
-state's own `psi` -- and the control `F_h`, the same difference with `tau`
-held at `x0`, on the ladder `h/( |x0|/|dx| )` = 1e-1, 3e-2, ... 1e-4. Each
-figure a dof max relative to `D_h`'s, at the rung the ladder settles at (the
-least change of `D_h` from the rung before, its spread); the control at the
-first rung, where a linear map's difference reads round-off
-(`convergence/ReconstructionMiss.hpp`).
+**THE RECONSTRUCTION'S TANGENT CARRIES A FOLLOWING `tau`'S DERIVATIVE, AND THE
+FROZEN-COEFFICIENT MAP MISSES IT.** `Reconstruct()` freezes a
+reaction-following `tau` at the solved `psi_h`, so of a direction `dx` it is
+the frozen map `R( tau_0 ) dx`. `reconstructFields()` is the tangent: MFEM's
+`ReconstructTangent()` (`meq-integration` `964b9394c4`, per-element route)
+with `d tau` handed in as `ReactionTangent`, `followScale() dc/dpsi dpsi`
+plus `( 1/R ) d/dpsi[ motion ]` for the tangent's motion of the source
+(`tangentSourceMotion()`). Against both, along `dx` at the solved state `x0`,
+`D_h`, the central difference of `reconstructState()` -- the reconstruction
+with `tau` read at each perturbed state's own `psi` -- and the control `F_h`,
+the same difference with `tau` held at `x0` (`convergence/ReconstructionMiss.hpp`).
+Each figure a dof max relative to `D_h`'s, at the rung the ladder settles at:
+of the rungs where neither it nor the rung before switches a face point
+between `tau`'s branches or the cut rule's admission -- read at both rules
+the reconstruction reads `tau` at, the face integrators' and the local
+problems' enriched one-sided `2( k + 1 )` (`followingTauReading( x, order )`)
+-- the least change of `D_h` from the rung before, its spread. A step across
+a kink differences it at first order: on the box at `theta = 10` every step
+down to 1e-4 of the state crosses one, and the tangent then misses `D_h` by
+up to 1e-4 though it is exact. The control is read at the first rung, where a
+linear map's difference reads round-off, against `2048 eps/step` (4.5e-12 in
+double at 0.1, 2.4e-3 in single).
 
 **The `q`-driven box**, `ReconstructionTangent`: QRefiningStudy's 8 x 8 box,
 `k = 2`, the flat `p'` of `examples/q-driven.toml`, `g^2` a six-knot
-`ToroidalFieldSpline`; the directions are the loop's tangents along knots 0
-and 3 (`linearise()`, `assembleGGPrimeDerivative()`,
-`linearisedTangent()`) and the state itself. At `theta = 10`, 249 of 1152
-face points follow.
+`ToroidalFieldSpline`, `theta = 10` (249 of 1152 face points follow); the
+directions are the loop's tangents along knots 0 and 3 (`linearise()`,
+`assembleGGPrimeDerivative()`, `linearisedTangent()`) and the state itself,
+the ladder 1e-1 down to 1e-6. Double:
 
-| `theta`, direction | `psi*` | `q*` | `psi~` | `q~` | spread | control |
+| direction | | `psi*` | `q*` | `psi~` | `q~` | settled at, spread |
 |---|---|---|---|---|---|---|
-| fixed `tau`, knot 0 | 4.3e-13 | 1.6e-13 | 8.7e-14 | 1.0e-13 | 8.6e-14 to 4.3e-13 | 2.8e-14 to 1.6e-13 |
-| fixed `tau`, knot 3 | 2.5e-12 | 2.3e-13 | 5.6e-13 | 1.1e-13 | 1.1e-13 to 2.3e-12 | 2.4e-14 to 3.5e-13 |
-| fixed `tau`, the state | 2.1e-13 | 1.4e-13 | 7.3e-14 | 1.0e-13 | 7.4e-14 to 2.2e-13 | 1.9e-14 to 5.0e-14 |
-| 10, knot 0 | **9.9e-5** | **4.4e-4** | **3.8e-5** | **1.8e-4** | 5.6e-8 to 4.0e-6 | 3.3e-14 to 1.7e-13 |
-| 10, knot 3 | **7.7e-5** | **1.3e-4** | **8.6e-6** | **7.0e-5** | 7.7e-8 to 1.6e-6 | 3.2e-14 to 4.9e-13 |
-| 10, the state | **9.5e-5** | **1.1e-3** | **1.5e-5** | **6.5e-4** | 8.1e-8 to 1.2e-5 | 1.9e-14 to 7.7e-14 |
+| knot 0 | tangent | 9.1e-10 | 4.0e-10 | 2.6e-10 | 2.5e-10 | 1e-5, 2.7e-10 to 8.8e-10 |
+| | frozen map | **9.9e-5** | **4.4e-4** | **3.8e-5** | **1.8e-4** | |
+| knot 3 | tangent | 1.3e-9 | 1.4e-10 | 3.5e-10 | 8.5e-11 | 3e-5, 8.5e-11 to 1.3e-9 |
+| | frozen map | **7.7e-5** | **1.3e-4** | **8.6e-6** | **7.0e-5** | |
+| the state | tangent | 2.3e-9 | 1.4e-9 | 6.1e-10 | 8.2e-10 | 3e-6, 5.3e-10 to 2.3e-9 |
+| | frozen map | **9.5e-5** | **1.1e-3** | **1.5e-5** | **6.5e-4** | |
 
-At a fixed `tau` the frozen map is the reconstruction's derivative to
-round-off, and `reconstructFields()` is it to the bit. Under the following
-`tau` the control still meets the frozen map at round-off at every rung
-(1.7e-11 to 3.7e-10 at the finest), so the frozen map is linear and the miss
--- flat over the ladder, two to three orders above its spread -- is `tau`'s
-own derivative: nothing else moves between `D_h` and `F_h`.
+At a fixed `tau` the tangent is `Reconstruct()` of the direction, the frozen
+map to the bit, and `D_h` meets it at round-off (2.1e-13 to 2.5e-12, settled
+at 3e-2); the frozen map's own difference meets it at 1.9e-14 to 4.9e-13
+under the following `tau` too, so the frozen map's miss is `tau`'s
+derivative alone.
+
+**The whole `q`-driven tangent**: knot `j`'s tangent also moves `psi_ax`
+(the box's `psi_bnd` is fixed) and `gg'` along the knot's cardinal, which the
+difference moves with the state (the source's normalisation by `t d psi_ax`,
+`gg'` by `t` times the cardinal). `reconstructFields()` with
+`tangentSourceMotion( d psi_ax, 0, cardinal )` against it, and the state's
+part alone:
+
+| knot | | `psi*` | `q*` | `psi~` | `q~` | settled at |
+|---|---|---|---|---|---|---|
+| 0 (`d psi_ax` 0.212) | whole tangent | 4.1e-9 | 1.4e-9 | 1.6e-9 | 9.3e-10 | 3e-6 |
+| | the state's part alone | **4.4e-3** | **2.4e-2** | **1.9e-3** | **1.6e-2** | |
+| 3 (`d psi_ax` -0.229) | whole tangent | 4.3e-8 | 4.4e-9 | 1.5e-8 | 2.7e-9 | 1e-6 |
+| | the state's part alone | **1.4e-3** | **1.4e-3** | **3.6e-4** | **8.4e-4** | |
 
 **The three-species mirror on the cut rule**, `RotatingMirror`'s
-`border/theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`: M-563's
-case 5b, e, D and C6+ at `M = 6`, 2e20, level 0, `k = 2`, the midplane gauge
-at 32 knots, fitted ends, `theta = 10`, 88 of 10380 face points following;
-along the state itself.
+`border/theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`: case
+5b's e, D and C6+ at `M = 6`, 2e20, level 0, `k = 2`, the midplane gauge at
+32 knots, fitted ends, `theta = 10`, 88 of 10380 face points following; along
+the state, the ladder 1e-1 down to 1e-4, settled at 1e-4:
 
 | | `psi*` | `q*` | `psi~` | `q~` |
 |---|---|---|---|---|
-| miss | **3.3e-2** | **4.0e-1** | **4.5e-3** | **1.3e-1** |
-| spread, at `h` = 1e-4 | 2.8e-8 | 3.3e-7 | 3.5e-9 | 1.1e-7 |
-| control | 4.5e-14 | 3.1e-14 | 8.1e-15 | 2.4e-14 |
+| tangent, double | 3.5e-9 | 4.1e-8 | 4.4e-10 | 1.3e-8 |
+| frozen map, double | **3.3e-2** | **4.0e-1** | **4.5e-3** | **1.3e-1** |
+| spread, double | 2.8e-8 | 3.3e-7 | 3.5e-9 | 1.1e-7 |
+| tangent, single (at 3e-4) | 2.8e-3 | 3.3e-3 | 9.4e-4 | 1.4e-3 |
+| frozen map, single | **3.3e-2** | **4.0e-1** | **4.4e-3** | **1.3e-1** |
+| spread, single | 3.4e-3 | 3.1e-3 | 1.1e-3 | 1.7e-3 |
 
-The miss is the same at every rung to its spread (3.63e-2 at 1e-1, 3.29e-2
-from 1e-2 on, in `psi*`): a derivative, not a branch switching within the
-step, though only 88 points follow; the rotating source's `c` is steep in
-`psi` where `tau` binds, and `q*` reads it most.
+The rotating source's `c` is steep in `psi` where `tau` binds, and `q*` reads
+`tau`'s derivative most: the frozen map misses 40% of it.
 
-**In single** the same cases read the same misses -- the box 9.3e-5 to
-1.4e-4 in `psi*`, 1.3e-4 to 1.1e-3 in `q*`, 1.7e-5 to 6.6e-5 in `psi~`, 7.0e-5
-to 6.6e-4 in `q~`; the mirror 3.3e-2, 4.0e-1, 4.5e-3, 1.3e-1 -- over spreads
-of 1.4e-5 to 1.8e-4 on the box and 9.4e-5 to 1.8e-3 on the mirror, the
-format's round-off over the step. The controls at the first rung, 5.5e-7 to
-1.9e-5 at a fixed `tau` and 7.7e-7 to 1.8e-5 for the frozen map, sit under
-the bound `2048 eps/step` (2.4e-3; 4.5e-12 in double) in both builds. **So
-in single the box resolves the miss in `q*` and `q~` only**: its `psi*` and
-`psi~` misses are within about twice their spread, and a tangent assertion there
-cannot fail on them; the mirror resolves every quantity.
+**Single.** Every assertion holds in both builds at the same bounds: the
+tangent within twice the spread, the controls under `2048 eps/step`, and on
+the mirror the frozen map's miss above ten times the spread (128 times, in
+`q*`). **But on the box single resolves nothing of `tau`'s derivative**: its
+first kink-free rung is 3e-5 to 1e-6 of the state, where single's
+reconstruction round-off is the whole difference (spread 1.2e-2 to 0.96),
+and the frozen map misses by 1.0 to 1.1 times the spread, as the tangent
+does. The box's tangent assertions cannot fail there; the mirror's can. At
+`theta = 100` (928 of 1152 following) more points sit near the floor, and the
+whole tangent along knot 0 has no two kink-free rungs down to 1e-4.
 
-**What this does not cover.** The labels and the profile parameters are
-held: a `q`-driven tangent moves `psi_ax`, `psi_bnd` and the knot's own
-`gg'`, and `tau` with them, which no difference here takes. The field
-anisotropy's frozen `B` (`postProcess()`'s `FrozenField`) has the same
-structure and is not measured: `reconstructFields()` refuses every flux-law
-anisotropy.
+**The `q`-driven loop on the following `tau`**, `DriverAcceptance`'s
+`aQDrivenRunConvergesOnTheFollowingTau`: `examples/q-driven.toml` with its
+`Tau` key removed takes the host's default, `theta = 10`; forced to 100 it
+moves the delivered toroidal flux from 2.491163073 to 2.491163182 (double).
+Each converges in 6 Gauss-Newton iterations, as the fixed `tau` does, the
+removable residual 1.1, 4.8e-1, 1.6e-1, 2.7e-2, 1.2e-3, 2.3e-6, 8.8e-12 at
+`theta = 100` against 8.6e-12 at the last step on `tau = 1`; in single, 5
+each. The example's reaction is weak there, so this shows the loop runs on
+the following `tau`, not that it needs the derivative: the ladder above is
+that.
 
-**What fixes it** is the reconstruction's `tau`-derivative,
-`( dR/d tau )[ x0 ] d tau`, which MFEM's `Reconstruct()` cannot take:
-requested as `../mfem-hdg-dev/doc/HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md`.
-Until it lands `reconstructFields()` refuses the following `tau`, and both
-cases' tangent assertions (the tangent within twice the ladder's spread of
-`D_h`) are red on the refusal.
+**What this does not cover.** `psi_bnd`'s part of the motion (the box's is
+fixed; `tangentSourceMotion()` takes it through the same
+`normalisationDerivatives()` as `psi_ax`'s); the cut rule's tangent along a
+label or a knot (the mirror case moves the state alone); the batched
+`ReconstructTangent()`, which MEQ does not take (the following `tau` is
+refused under a Device); and the flux-law anisotropy's tangent, which MFEM
+has not built and `reconstructFields()` refuses.
 
 **Setup.** Branch `reconstruct-tau` off `main` `aa36539`, MFEM
-`meq-integration` `e7e73032d3`, 4 threads, `MKL_NUM_THREADS=1`.
+`meq-integration` `964b9394c4`, 4 threads, `MKL_NUM_THREADS=1`.
 **Reproduce.** `ReconstructionTangent`; `RotatingMirror
---run_test=border/theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`.
+--run_test=border/theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`;
+`DriverAcceptance --run_test=aQDrivenRunConvergesOnTheFollowingTau`.

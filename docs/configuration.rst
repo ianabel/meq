@@ -375,8 +375,8 @@ are read at.
        mesh comes within :math:`R_f` of the axis. See :ref:`formulation-tau`.
    * - ``TauFollowsReaction``
      - 10 on the host when the file sets no ``Tau``, ``TauScaling`` or
-       ``TauFloorRadius``; off under ``--device``, beside a Solov'ev
-       source and in a :math:`q`-driven run
+       ``TauFloorRadius``; off under ``--device`` and beside a Solov'ev
+       source
      - A margin :math:`\theta > 0` that raises :math:`\tau` where the
        source's reaction :math:`c = (1/R)\,\partial F/\partial\psi` would
        otherwise make one element's local problem singular:
@@ -389,12 +389,12 @@ are read at.
        Beside ``CutRule = true``, the default beside a box support, each
        face point reads :math:`c` as the cut rule classifies that point, so
        :math:`c` is zero on the part of a cut element outside the plasma, at
-       both of a box's labels and at its throat. Refused if not positive,
-       beside a Solov'ev source (no reaction), beside ``SafetyFactorFile``
-       (the :math:`q`-driven loop differentiates :math:`q` along a tangent's
-       :math:`\psi^*`, and the reconstruction holds :math:`\tau` at the
-       solved :math:`\psi_h`, so that derivative would miss :math:`\tau`'s own),
-       and under ``--device``, where parts of the solve would run as host
+       both of a box's labels and at its throat. A :math:`q`-driven run
+       (``SafetyFactorFile``) takes it too: the loop differentiates :math:`q`
+       along its tangents' :math:`\psi^*` and :math:`q^*`, which carry
+       :math:`\tau`'s own derivative. Refused if not positive, beside a
+       Solov'ev source (no reaction), and under ``--device``, where parts of
+       the solve would run as host
        loops. **So the host and the device defaults differ**: a run with no
        ``Tau`` key takes :math:`\theta = 10` on the host and the fixed
        :math:`\tau` under ``--device``, and the two answers differ wherever

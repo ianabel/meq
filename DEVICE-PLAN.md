@@ -732,7 +732,9 @@ host core under a Device, and is why the refusal stands:** the border columns'
 face term (`addReactionFaceColumns()`), the retained linearisation's applied
 `J`, which subtracts the face term's non-affine part
 (`addReactionFaceExcess()`), the frozen `τ` the reconstruction
-reads (`freeze()`, through the per-element route), and the whole residual for
+reads (`freeze()`, through the per-element route), the reconstruction's
+tangent (`reconstructFields()`, `ReconstructTangent()`'s per-element route with
+`dτ` a host stabilization, M-575), and the whole residual for
 `RotatingSource`, which has no device integrand with or without `τ` and is
 every case the following `τ` was made for (GF1, the three-species mirror).
 **Until those land the following `τ` is the host's default only**: with no
@@ -745,7 +747,9 @@ file's acceptance.
 `HDGStabilization::EvaluatedByCaller()`, `HDGFacePoint`, a `tau` callable to
 `NPCResidual()` / `NPCGradient()`, and `FaceStabilizationPoints()` for the `ψ_c`
 key; `FreezeFaceStabilization()` gives the batched `Reconstruct()` the
-converged `τ` as data; and `NPCFaceStabilizationColumn()` serves the border
+converged `τ` as data; the batched `ReconstructTangent()` forms `dτ` on the
+device from the seam's callable and a caller's `extra( pt, dir )` for the
+labels and parameters; and `NPCFaceStabilizationColumn()` serves the border
 columns. **Left upstream**: with the face term live, `ComputeH()` downloads E,
 G and H once per gradient.
 
@@ -756,7 +760,9 @@ G and H once per gradient.
   single leaves `dτ/dψ` a few digits;
 * the border columns through `NPCFaceStabilizationColumn()`, with the mixed
   second derivatives on the device;
-* the reconstruction through `FreezeFaceStabilization()`;
+* the reconstruction through `FreezeFaceStabilization()`, and its tangent
+  through the batched `ReconstructTangent()`, `extra` the face columns'
+  `( 1/R ) ∂/∂ψ[ ∂F/∂p ]` as a device callable;
 * for `RotatingSource`, a host-filled table threaded on plain host memory as
   `setupLoopMayThread()` allows, uploaded once per evaluation, until a device
   root find exists.
@@ -775,7 +781,8 @@ G and H once per gradient.
    integrand's sources (M-540). Phase-C downloads are not zero: E, G and H per
    gradient, upstream's.
 2. The border columns on the device.
-3. The frozen `τ` as the batched reconstruction's data.
+3. The frozen `τ` as the batched reconstruction's data, and the batched
+   reconstruction tangent.
 4. `RotatingSource`.
 5. The key under `--device debug` and `cuda`, reproducing `cpu`, once 2 to 4
    land: a `DeviceParity` arm on a `NormalisedMHD` case where the follow
