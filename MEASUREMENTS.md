@@ -16714,6 +16714,66 @@ thirteen lines, an unchanged resolve then `snapshot()`, mean of three: 12.8 s
 on `q̃`, 12.6 s on `q_h`. The continuous flux adds 1.6%; the extraction, with
 its post-processing, is the larger part of a resolve on this case.
 
+### M-SESSION-11
+
+**GF1 IN THE FIXED-RADIUS GAUGE: NEWTON DEGRADES WITH THE SPREAD THE GAUGE
+PUTS IN THE CARBON TABLE, AND THE MIDPLANE GAUGE SOLVES; THE COUPLED RUNS'
+LADDER, UNIFORM RUNGS.** `BandEdgeSweep`'s instruments, disabled and run by
+name; GF1 (`tools/geq-benchmark/cases/gf1`), double, `manta/session` at
+`0e8bb22`. The fixed radius poses the same plasma: GF1 solved as it ships
+(midplane gauge, `k = 3`, level 1, `Tau = 30`), its electron and carbon
+densities read at `R_ref` off that answer's closure on the tables' 1025 knots.
+The user's reading (DM3, 2026-11-23): a fixed `R_ref` need not cut every
+surface, so the gauge re-references a surface through a Boltzmann factor at a
+radius it never reaches.
+
+**The gauge x tau cross** (`theCoupledGF1AgainstGaugeAndTau`): `k = 2` on the
+case's mesh (1163 elements), cold, the cut rule.
+
+| gauge | `Tau = 30` | following `τ` |
+|---|---|---|
+| midplane | 7 steps, `ψ_inner` 3.78704892e-03 | 7 steps, 3.79712059e-03 |
+| fixed radius, `R_ref` = 0.2 | floors at 1.0e-6 to 1.6e-6 for 23 steps, exit 2 | two elements cut by both labels at step 2, exit 2 |
+| vacuum midplane, the case's tables | six elements cut by both labels at step 1, exit 2 | the same |
+
+**Against `R_ref`** (`theFixedRadiusStallAgainstTheReferenceRadius`): each
+arm starts from the midplane answer on its own mesh and degree, `Tau = 30`.
+
+| `R_ref` | carbon table, largest over smallest | first residual | outcome |
+|---|---|---|---|
+| 0.12 | 1.1e24 | 6.5e-6 | 2.1e-9, 3.0e-14: two quadratic steps |
+| 0.20 | 8.0e36 | 5.3e-5 | 1.8e-5, then 6e-7 to 8e-7 for 28 steps |
+| 0.30 | 4.7e64 | 8.3e31 | exit 2 at once |
+
+**What does not move the `R_ref` = 0.2 floor**, one thing at a time against
+it: the tables' slopes (the closure's analytic slopes for central
+differences: 1e-6 to 1.9e-6); the answer they are read off (`k = 4` for
+`k = 3`: 9.8e-7 to 1.6e-6); the cut rule (from the answer on the fixed rule
+the fixed radius floors at 6e-6 to 9e-6 where the midplane gauge takes two
+steps, 1.6e-5, 3.9e-9, 1.3e-15); `τ` (the cross); and the cut rule's
+decisions (every element's classification and refinement tree fingerprinted
+at every residual of the stalled solve: none changes from step 5 on). The
+source's pointwise `dF/dψ`, `dF/dψ_inner` and `dF/dψ_bnd` agree with central
+differences of `F` to 4e-7 of their scale over the box; on the solved state
+`|F|` has the same spread in both gauges (median 5.6e-4 and 4.9e-4, largest
+4.95), and the two gauges' `F` part by up to 0.167 (3.4% of the largest) at
+`R` 0.1025, `Ψ` 0.995, beside the electrode. How a representation error
+floors Newton when the Jacobian is `F`'s own derivative is not measured.
+
+**The ladder** (`theCouplingsResolutionLadderInTheMidplaneGauge`): the midplane
+gauge, following `τ`, the cut rule, cold; 12 Gauss lines on the band, 33
+nodes. Solve times under concurrent load, so read the ratios:
+
+| rung | unknowns | solve | extraction |
+|---|---|---|---|
+| `k = 2`, levels 0, 1, 2 | 26277, 107322, 431574 | 24.7, 30.0, 62.3 s | |
+| `k = 3`, levels 0, 1, 2 | 42014, 171656, 690398 | 41.9, 63.8, 110.8 s | 103, 883, 1664 s |
+| `k = 3`, PlasmaSize 0.01 | 57467 elements | 7 Newton steps | over three hours, unfinished |
+
+The extraction's cost is its fit (`TODO` on `main`). The adaptive rung stops in
+`meq::FieldTransfer` at the hand-off to cycle 1 (`TODO` on `main`). The slots
+against `k = 4`, level 2, are not in.
+
 ### M-354
 
 Two measurements made when the suite was cut to the rungs that carry its
