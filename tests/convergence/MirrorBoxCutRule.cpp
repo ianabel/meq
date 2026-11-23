@@ -1212,13 +1212,21 @@ BOOST_AUTO_TEST_CASE( bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives 
  * orientations. And the Jacobian-vector product's edge term
  * (addEdgeProduct()) is J^Gamma applied, to the bit's neighbourhood.
  *
- * THE BOUND IS THE LADDER'S OWN, as RotatingMirror's case 5c: within the
- * spread of the differences about the middle step h, |D( h ) - D( 4h )| +
- * |D( h ) - D( h/4 )|, h = eps^( 1/3 ) of T, the step that balances
- * truncation against rounding; nothing is chosen, and each build reads what
- * its own floor resolves. The transport form beside it (ownDerivative
- * false), printed: the exactly integrated plasma's derivative, which misses
- * the rule's own quadrature error's (M-572).
+ * THE LADDER DIFFERENCES AN INSTRUMENT IN DOUBLE, IN EITHER BUILD: each
+ * cut element's residual rows and delivered current summed on the cut rule
+ * built in double (SourceIntegrator::ruleInDouble()), on the element's map
+ * and nodal basis in double (DoubleTriangle). A difference of the working
+ * precision's own sums returns its rounding amplified by the edge part's
+ * cancellation, which in single leaves the ladder's spread at 1e-2 of the
+ * pieces; the instrument's spread is double's in both builds. The bound is
+ * the ladder's own, as RotatingMirror's case 5c: within the spread of the
+ * differences about the middle step h, |D( h ) - D( 4h )| + |D( h ) -
+ * D( h/4 )|, h = eps^( 1/3 ) of T in double, the step that balances
+ * truncation against the instrument's rounding; nothing is chosen. The
+ * instrument is printed against the residual's and the current's own sums.
+ * The transport form beside it (ownDerivative false): the exactly
+ * integrated plasma's derivative, which misses the rule's own quadrature
+ * error's (M-572).
  *
  * AT THE DERIVED ORDERS this fixture's F is integrated so nearly exactly
  * that the transport form is within the ladder too. AT ORDERS ( 2, 2 ), R5
@@ -1234,8 +1242,11 @@ BOOST_AUTO_TEST_CASE( bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives 
  * leaves the others' differences derivatives; the columns' and the
  * corners' are the labels' moves, the row's and J^Gamma's each element's
  * own directions, the current per element on its own cut rule. The case
- * asserts that the rule holds on most of each piece's elements. One step,
- * eps^( 1/3 ) of T, and one bound, in both builds.
+ * asserts that the rule holds on most of each piece's elements. The pieces
+ * are read on the cut elements, where the rule moves; an uncut element's
+ * column is the fixed rule's (bothLabelsBorderColumnsAreTheBordered-
+ * ResidualsDerivatives). One instrument, one step and one bound, in both
+ * builds.
  */
 namespace
 {
@@ -1246,6 +1257,102 @@ namespace
 		/// The elements (or element directions) whose rule holds through the
 		/// ladder, of how many.
 		int held = 0, total = 0;
+	};
+
+	/**
+	 * AN AFFINE TRIANGLE AND ITS NODAL BASIS, IN DOUBLE IN EITHER BUILD: the
+	 * map from MFEM's reference triangle through the element's three vertices,
+	 * and the Lagrange basis at the element's own nodes (the potential space's
+	 * GaussLobatto L2 basis), its monomial coefficients solved in double. The
+	 * instrument's shapes and points, without the working precision's
+	 * rounding of either.
+	 */
+	struct DoubleTriangle
+	{
+		std::array< double, 2 > origin{};
+		std::array< double, 4 > map{};   // ( dR/dxi, dR/deta, dz/dxi, dz/deta )
+		double determinant = 0.0;
+		std::vector< std::array< int, 2 > > powers;
+		std::vector< double > coefficients;   // L_i = sum_j coefficients[ j*dof + i ] m_j
+
+		DoubleTriangle( mfem::Mesh &mesh, int e, mfem::FiniteElement const &el )
+		{
+			mfem::Array< int > vertices;
+			mesh.GetElementVertices( e, vertices );
+			std::array< std::array< double, 2 >, 3 > v{};
+			for ( int k = 0; k < 3; ++k )
+				for ( int c = 0; c < 2; ++c )
+					v[ static_cast< std::size_t >( k ) ][ static_cast< std::size_t >( c ) ]
+						= static_cast< double >( mesh.GetVertex( vertices[ k ] )[ c ] );
+			origin = v[ 0 ];
+			map = { v[ 1 ][ 0 ] - v[ 0 ][ 0 ], v[ 2 ][ 0 ] - v[ 0 ][ 0 ], v[ 1 ][ 1 ] - v[ 0 ][ 1 ],
+			        v[ 2 ][ 1 ] - v[ 0 ][ 1 ] };
+			determinant = std::abs( map[ 0 ]*map[ 3 ] - map[ 1 ]*map[ 2 ] );
+			int const order = el.GetOrder();
+			for ( int total = 0; total <= order; ++total )
+				for ( int a = total; a >= 0; --a )
+					powers.push_back( { a, total - a } );
+			int const dof = el.GetDof();
+			BOOST_REQUIRE_EQUAL( static_cast< int >( powers.size() ), dof );
+			// V C = I, V_ij = m_j( node_i ), by elimination with partial pivoting.
+			std::vector< double > system( static_cast< std::size_t >( dof*2*dof ), 0.0 );
+			auto entry = [ & ]( int r, int c ) -> double & { return system[ static_cast< std::size_t >( r*2*dof + c ) ]; };
+			mfem::IntegrationRule const &nodes = el.GetNodes();
+			for ( int i = 0; i < dof; ++i )
+			{
+				std::vector< double > m;
+				monomials( static_cast< double >( nodes.IntPoint( i ).x ), static_cast< double >( nodes.IntPoint( i ).y ),
+				           m );
+				for ( int j = 0; j < dof; ++j )
+					entry( i, j ) = m[ static_cast< std::size_t >( j ) ];
+				entry( i, dof + i ) = 1.0;
+			}
+			for ( int c = 0; c < dof; ++c )
+			{
+				int pivot = c;
+				for ( int r = c + 1; r < dof; ++r )
+					if ( std::abs( entry( r, c ) ) > std::abs( entry( pivot, c ) ) )
+						pivot = r;
+				for ( int k = 0; k < 2*dof; ++k )
+					std::swap( entry( c, k ), entry( pivot, k ) );
+				double const diagonal = entry( c, c );
+				for ( int k = 0; k < 2*dof; ++k )
+					entry( c, k ) /= diagonal;
+				for ( int r = 0; r < dof; ++r )
+				{
+					if ( r == c )
+						continue;
+					double const factor = entry( r, c );
+					for ( int k = 0; k < 2*dof; ++k )
+						entry( r, k ) -= factor*entry( c, k );
+				}
+			}
+			coefficients.resize( static_cast< std::size_t >( dof*dof ) );
+			for ( int j = 0; j < dof; ++j )
+				for ( int i = 0; i < dof; ++i )
+					coefficients[ static_cast< std::size_t >( j*dof + i ) ] = entry( j, dof + i );
+		}
+
+		void monomials( double xi, double eta, std::vector< double > &out ) const
+		{
+			out.resize( powers.size() );
+			for ( std::size_t j = 0; j < powers.size(); ++j )
+				out[ j ] = std::pow( xi, powers[ j ][ 0 ] )*std::pow( eta, powers[ j ][ 1 ] );
+		}
+
+		/// The basis at the reference point, and the physical point.
+		void at( double xi, double eta, std::vector< double > &shape, double &radius, double &z ) const
+		{
+			std::vector< double > m;
+			monomials( xi, eta, m );
+			std::size_t const dof = powers.size();
+			shape.assign( dof, 0.0 );
+			for ( std::size_t j = 0; j < dof; ++j )
+				for ( std::size_t i = 0; i < dof; ++i )
+					shape[ i ] += coefficients[ j*dof + i ]*m[ j ];
+			radius = origin[ 0 ] + map[ 0 ]*xi + map[ 1 ]*eta;
+			z = origin[ 1 ] + map[ 2 ]*xi + map[ 3 ]*eta;
+		}
 	};
 
 	/// The pieces at element degree @a k on n x n, orientation @a sigma, the
@@ -1311,8 +1418,9 @@ namespace
 		labels( axis, boundary );
 		auto const centre = certificatesOf( own, potential, at, potentialOffset );
 		int const elements = potential.GetNE();
-		double const h = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) )
-		                 *eq.innerLabel();
+		// The instrument is in double in either build (exactSum() below), so
+		// its step is double's.
+		double const h = std::cbrt( std::numeric_limits< double >::epsilon() )*eq.innerLabel();
 		std::array< double, 3 > const steps{ 4.0*h, h, 0.25*h };
 		auto isCut = [ & ]( int e )
 		{
@@ -1355,7 +1463,8 @@ namespace
 			out.push_back( m );
 		};
 
-		// The element's potential values at a state.
+		// The element's potential values at a state, in the working precision
+		// and in double, and a double state moved along a direction.
 		mfem::Array< int > dofs;
 		auto elementState = [ & ]( mfem::Vector const &x, int e )
 		{
@@ -1364,6 +1473,20 @@ namespace
 			for ( int i = 0; i < dofs.Size(); ++i )
 				elfun( i ) = x( potentialOffset + dofs[ i ] );
 			return elfun;
+		};
+		auto centreValues = [ & ]( int e )
+		{
+			mfem::Vector const elfun = elementState( at, e );
+			std::vector< double > out( static_cast< std::size_t >( elfun.Size() ) );
+			for ( int i = 0; i < elfun.Size(); ++i )
+				out[ static_cast< std::size_t >( i ) ] = static_cast< double >( elfun( i ) );
+			return out;
+		};
+		auto moved = []( std::vector< double > x, double step, mfem::Vector const &direction )
+		{
+			for ( std::size_t i = 0; i < x.size(); ++i )
+				x[ i ] += step*static_cast< double >( direction( static_cast< int >( i ) ) );
+			return x;
 		};
 		// Whether element e's rule at @a elfun is its centre's.
 		auto holds = [ & ]( int e, mfem::Vector const &elfun )
@@ -1378,8 +1501,120 @@ namespace
 			                              && own.labelCrossings( el, elfun, e ) == c.crossings ) );
 		};
 
-		// The delivered current's integrand, and its element sum on the cut
-		// rule (no edge part: its value).
+		/*
+		 * THE INSTRUMENT: element e's residual rows, -w F phi_i/R on the
+		 * inside rule and -w F_out phi_i/R on the outside one, and its
+		 * delivered current, w F_scaled/R inside, at the state @a x and the
+		 * source's present labels, wholly in double in either build: the cut
+		 * rule built in double (SourceIntegrator::ruleInDouble()), the
+		 * element's map and nodal basis in double (DoubleTriangle), the sums
+		 * in double. The sums the residual and the current take, without the
+		 * working precision's rounding, which a difference over the step
+		 * returns amplified by the edge part's cancellation. Not valid where
+		 * the element's rule does not hold its centre's (holds()) or the
+		 * construction in double places other points.
+		 */
+		struct Exact
+		{
+			bool valid = false;
+			std::vector< double > rows;
+			double current = 0.0;
+		};
+		std::vector< std::unique_ptr< DoubleTriangle > > triangles( static_cast< std::size_t >( elements ) );
+		auto triangleOf = [ & ]( int e ) -> DoubleTriangle const &
+		{
+			std::unique_ptr< DoubleTriangle > &t = triangles[ static_cast< std::size_t >( e ) ];
+			if ( !t )
+				t = std::make_unique< DoubleTriangle >( mesh, e, *potential.GetFE( e ) );
+			return *t;
+		};
+		auto exactSum = [ & ]( int e, std::vector< double > const &x )
+		{
+			Exact out;
+			mfem::FiniteElement const &el = *potential.GetFE( e );
+			int const dof = el.GetDof();
+			mfem::Vector elfun( dof );
+			for ( int i = 0; i < dof; ++i )
+				elfun( i ) = static_cast< mfem::real_t >( x[ static_cast< std::size_t >( i ) ] );
+			if ( !holds( e, elfun ) )
+				return out;
+			meq::CutQuadrature< mfem::real_t > rule;
+			own.cutElement( el, elfun, rule, e, true );
+			meq::CutQuadrature< double > exact;
+			if ( !own.ruleInDouble( el, x.data(), rule, exact ) )
+				return out;
+			DoubleTriangle const &triangle = triangleOf( e );
+			std::vector< double > shape;
+			double radius = 0.0, z = 0.0;
+			out.rows.assign( static_cast< std::size_t >( dof ), 0.0 );
+			auto addRows = [ & ]( double a )
+			{
+				for ( std::size_t i = 0; i < shape.size(); ++i )
+					out.rows[ i ] += a*shape[ i ];
+			};
+			for ( auto const &p : exact.inside )
+			{
+				triangle.at( p.x, p.y, shape, radius, z );
+				double const weight = p.weight*triangle.determinant;
+				double psi = 0.0;
+				for ( std::size_t i = 0; i < shape.size(); ++i )
+					psi += shape[ i ]*x[ i ];
+				addRows( -weight*source.fInsidePlasma( radius, z, psi )/radius );
+				out.current += weight*source.scaledFInsidePlasma( radius, z, psi )/radius;
+			}
+			for ( auto const &p : exact.outside )
+			{
+				triangle.at( p.x, p.y, shape, radius, z );
+				addRows( -p.weight*triangle.determinant*source.fOutsidePlasma( radius, z )/radius );
+			}
+			out.valid = true;
+			return out;
+		};
+
+		// The instrument against what the residual and the current sum, at the
+		// centre, printed: the working precision's construction of the rule
+		// is the difference.
+		{
+			double rowsMiss = 0.0, rowsScale = 0.0, currentMiss = 0.0, currentScale = 0.0;
+			std::function< double( double, double, double ) > const plasma = [ &source ]( double r, double z, double psi )
+			{
+				return source.scaledFInsidePlasma( r, z, psi );
+			};
+			for ( int e = 0; e < elements; ++e )
+			{
+				if ( !isCut( e ) )
+					continue;
+				Exact const sum = exactSum( e, centreValues( e ) );
+				if ( !sum.valid )
+					continue;
+				mfem::FiniteElement const &el = *potential.GetFE( e );
+				mfem::IsoparametricTransformation tr;
+				mesh.GetElementTransformation( e, &tr );
+				tr.ElementNo = e;
+				mfem::Vector const elfun = elementState( at, e );
+				mfem::Vector vector;
+				own.AssembleElementVector( el, tr, elfun, vector );
+				for ( int i = 0; i < el.GetDof(); ++i )
+				{
+					double const miss = static_cast< double >( vector( i ) ) - sum.rows[ static_cast< std::size_t >( i ) ];
+					rowsMiss += miss*miss;
+					rowsScale += sum.rows[ static_cast< std::size_t >( i ) ]*sum.rows[ static_cast< std::size_t >( i ) ];
+				}
+				meq::CutQuadrature< mfem::real_t > rule;
+				own.cutElement( el, elfun, rule, e );
+				mfem::Vector local( el.GetDof() );
+				local = 0.0;
+				double total = 0.0;
+				own.integrateCutBorder( el, tr, elfun, rule, plasma, nullptr, local, total );
+				currentMiss += ( total - sum.current )*( total - sum.current );
+				currentScale += sum.current*sum.current;
+			}
+			std::printf( "    the instrument against the residual's own sums on the cut elements: the rows %.3e, the "
+			             "current %.3e\n", std::sqrt( rowsMiss/rowsScale ), std::sqrt( currentMiss/currentScale ) );
+		}
+
+		// The delivered current's integrand, for the corners' rule's own
+		// derivative.
 		meq::CutIntegrand plasmaIntegrand;
 		plasmaIntegrand.inside = [ &source ]( double radius, double z, double psi, double *gradient )
 		{
@@ -1387,59 +1622,10 @@ namespace
 			gradient[ 2 ] = source.scaledDFdPsiInsidePlasma( radius, z, psi );
 			return source.scaledFInsidePlasma( radius, z, psi );
 		};
-		std::function< double( double, double, double ) > const plasmaValue = [ &source ]( double r, double z, double psi )
-		{
-			return source.scaledFInsidePlasma( r, z, psi );
-		};
-		auto elementCurrent = [ & ]( int e, mfem::Vector const &elfun )
-		{
-			mfem::FiniteElement const &el = *potential.GetFE( e );
-			mfem::IsoparametricTransformation tr;
-			mesh.GetElementTransformation( e, &tr );
-			meq::CutQuadrature< mfem::real_t > rule;
-			own.cutElement( el, elfun, rule, e );
-			mfem::Vector local( el.GetDof() );
-			local = 0.0;
-			double total = 0.0;
-			own.integrateCutBorder( el, tr, elfun, rule, plasmaValue, nullptr, local, total );
-			return total;
-		};
 
-		// THE LABELS' COLUMNS AND THE CORNERS, per element.
+		// THE LABELS' COLUMNS AND THE CORNERS, on each cut element.
 		for ( bool axisSlot : { true, false } )
 		{
-			std::vector< bool > held( static_cast< std::size_t >( elements ), true );
-			std::array< mfem::Vector, 3 > d;
-			std::array< std::vector< double >, 3 > corner;
-			for ( std::size_t s = 0; s < steps.size(); ++s )
-			{
-				mfem::Vector up, down;
-				std::vector< double > currentUp( static_cast< std::size_t >( elements ), 0.0 );
-				std::vector< double > currentDown( static_cast< std::size_t >( elements ), 0.0 );
-				for ( double sign : { 1.0, -1.0 } )
-				{
-					labels( axis + ( axisSlot ? sign*steps[ s ] : 0.0 ), boundary + ( axisSlot ? 0.0 : sign*steps[ s ] ) );
-					solver.evaluateResidual( at, sign > 0.0 ? up : down );
-					for ( int e = 0; e < elements; ++e )
-					{
-						mfem::Vector const elfun = elementState( at, e );
-						if ( !holds( e, elfun ) )
-							held[ static_cast< std::size_t >( e ) ] = false;
-						else if ( isCut( e ) )
-							( sign > 0.0 ? currentUp : currentDown )[ static_cast< std::size_t >( e ) ]
-								= elementCurrent( e, elfun );
-					}
-				}
-				labels( axis, boundary );
-				d[ s ] = up;
-				d[ s ] -= down;
-				d[ s ] /= 2.0*steps[ s ];
-				corner[ s ].resize( static_cast< std::size_t >( elements ) );
-				for ( int e = 0; e < elements; ++e )
-					corner[ s ][ static_cast< std::size_t >( e ) ]
-						= ( currentUp[ static_cast< std::size_t >( e ) ] - currentDown[ static_cast< std::size_t >( e ) ] )
-						  /( 2.0*steps[ s ] );
-			}
 			mfem::Vector columnOwn, columnTransport;
 			solver.setCutPlasmaEdge( on );
 			BOOST_REQUIRE( solver.assembleNormalisationColumn( at, axisSlot, columnOwn ) );
@@ -1484,30 +1670,50 @@ namespace
 			Sum column, corners;
 			for ( int e = 0; e < elements; ++e )
 			{
+				if ( !isCut( e ) )
+					continue;
 				++column.total;
-				bool const isHeld = held[ static_cast< std::size_t >( e ) ];
-				if ( isCut( e ) )
-					++corners.total;
+				++corners.total;
+				std::vector< double > const x = centreValues( e );
+				std::array< std::vector< double >, 3 > d;
+				std::array< double, 3 > corner{};
+				bool isHeld = true;
+				for ( std::size_t s = 0; s < steps.size() && isHeld; ++s )
+				{
+					std::array< Exact, 2 > ends;
+					for ( std::size_t end = 0; end < 2; ++end )
+					{
+						double const step = end == 0 ? steps[ s ] : -steps[ s ];
+						labels( axis + ( axisSlot ? step : 0.0 ), boundary + ( axisSlot ? 0.0 : step ) );
+						ends[ end ] = exactSum( e, x );
+					}
+					labels( axis, boundary );
+					isHeld = ends[ 0 ].valid && ends[ 1 ].valid;
+					if ( !isHeld )
+						break;
+					d[ s ].resize( x.size() );
+					for ( std::size_t i = 0; i < x.size(); ++i )
+						d[ s ][ i ] = ( ends[ 0 ].rows[ i ] - ends[ 1 ].rows[ i ] )/( 2.0*steps[ s ] );
+					corner[ s ] = ( ends[ 0 ].current - ends[ 1 ].current )/( 2.0*steps[ s ] );
+				}
 				if ( !isHeld )
 					continue;
 				++column.held;
+				++corners.held;
 				potential.GetElementVDofs( e, dofs );
 				for ( int i = 0; i < dofs.Size(); ++i )
 				{
+					std::size_t const at_ = static_cast< std::size_t >( i );
 					int const row = potentialOffset + dofs[ i ];
-					column.add( columnOwn( row ) - d[ 1 ]( row ), columnTransport( row ) - d[ 1 ]( row ),
-					            columnOwn( row ), d[ 1 ]( row ) - d[ 0 ]( row ), d[ 1 ]( row ) - d[ 2 ]( row ) );
+					column.add( columnOwn( row ) - d[ 1 ][ at_ ], columnTransport( row ) - d[ 1 ][ at_ ], columnOwn( row ),
+					            d[ 1 ][ at_ ] - d[ 0 ][ at_ ], d[ 1 ][ at_ ] - d[ 2 ][ at_ ] );
 				}
-				if ( !isCut( e ) )
-					continue;
-				++corners.held;
-				std::size_t const at_ = static_cast< std::size_t >( e );
 				double const ownValue = cornerOf( own, e );
 				double const transportValue = cornerOf( plain, e );
-				corners.add( ownValue - corner[ 1 ][ at_ ], transportValue - corner[ 1 ][ at_ ], ownValue,
-				             corner[ 1 ][ at_ ] - corner[ 0 ][ at_ ], corner[ 1 ][ at_ ] - corner[ 2 ][ at_ ] );
+				corners.add( ownValue - corner[ 1 ], transportValue - corner[ 1 ], ownValue, corner[ 1 ] - corner[ 0 ],
+				             corner[ 1 ] - corner[ 2 ] );
 			}
-			record( std::string( axisSlot ? "psi_inner" : "psi_bnd" ) + "'s column", column );
+			record( std::string( axisSlot ? "psi_inner" : "psi_bnd" ) + "'s column on the cut elements", column );
 			record( std::string( "the " ) + ( axisSlot ? "psi_inner" : "psi_bnd" ) + " corner", corners );
 		}
 
@@ -1525,19 +1731,19 @@ namespace
 				continue;
 			Sum &sum = rows[ static_cast< std::size_t >( centre[ static_cast< std::size_t >( e ) ].label ) ];
 			++sum.total;
-			mfem::Vector const elfun = elementState( at, e );
-			int const dof = elfun.Size();
+			std::vector< double > const x = centreValues( e );
+			int const dof = static_cast< int >( x.size() );
 			mfem::Vector unit( dof );
 			unit = 1.0/std::sqrt( static_cast< double >( dof ) );
 			bool isHeld = true;
 			std::array< double, 3 > diff{};
-			for ( std::size_t s = 0; s < steps.size(); ++s )
+			for ( std::size_t s = 0; s < steps.size() && isHeld; ++s )
 			{
-				mfem::Vector plus( elfun ), minus( elfun );
-				plus.Add( steps[ s ], unit );
-				minus.Add( -steps[ s ], unit );
-				isHeld = isHeld && holds( e, plus ) && holds( e, minus );
-				diff[ s ] = ( elementCurrent( e, plus ) - elementCurrent( e, minus ) )/( 2.0*steps[ s ] );
+				Exact const plus = exactSum( e, moved( x, steps[ s ], unit ) );
+				Exact const minus = exactSum( e, moved( x, -steps[ s ], unit ) );
+				isHeld = plus.valid && minus.valid;
+				if ( isHeld )
+					diff[ s ] = ( plus.current - minus.current )/( 2.0*steps[ s ] );
 			}
 			if ( !isHeld )
 				continue;
@@ -1571,6 +1777,7 @@ namespace
 			mesh.GetElementTransformation( e, &tr );
 			tr.ElementNo = e;
 			mfem::Vector const elfun = elementState( at, e );
+			std::vector< double > const x = centreValues( e );
 			mfem::DenseMatrix jacOwn, jacTransport, jacNoEdge;
 			own.AssembleElementGrad( el, tr, elfun, jacOwn );
 			plain.AssembleElementGrad( el, tr, elfun, jacTransport );
@@ -1583,19 +1790,18 @@ namespace
 				++products[ l ].total;
 				mfem::Vector direction;
 				directionOf( trial + e, el.GetDof(), 0, el.GetDof(), direction );
-				std::array< mfem::Vector, 3 > d;
+				std::array< std::vector< double >, 3 > d;
 				bool isHeld = true;
-				for ( std::size_t s = 0; s < steps.size(); ++s )
+				for ( std::size_t s = 0; s < steps.size() && isHeld; ++s )
 				{
-					mfem::Vector plus( elfun ), minus( elfun ), forward, backward;
-					plus.Add( steps[ s ], direction );
-					minus.Add( -steps[ s ], direction );
-					isHeld = isHeld && holds( e, plus ) && holds( e, minus );
-					own.AssembleElementVector( el, tr, plus, forward );
-					own.AssembleElementVector( el, tr, minus, backward );
-					d[ s ] = forward;
-					d[ s ] -= backward;
-					d[ s ] /= 2.0*steps[ s ];
+					Exact const forward = exactSum( e, moved( x, steps[ s ], direction ) );
+					Exact const backward = exactSum( e, moved( x, -steps[ s ], direction ) );
+					isHeld = forward.valid && backward.valid;
+					if ( !isHeld )
+						break;
+					d[ s ].resize( x.size() );
+					for ( std::size_t i = 0; i < x.size(); ++i )
+						d[ s ][ i ] = ( forward.rows[ i ] - backward.rows[ i ] )/( 2.0*steps[ s ] );
 				}
 				if ( !isHeld )
 					continue;
@@ -1608,10 +1814,11 @@ namespace
 				own.addEdgeProduct( el, tr, elfun, rule, direction, 1.0, product );
 				for ( int i = 0; i < el.GetDof(); ++i )
 				{
-					jacobians[ l ].add( applied( i ) - d[ 1 ]( i ), appliedTransport( i ) - d[ 1 ]( i ), applied( i ),
-					                    d[ 1 ]( i ) - d[ 0 ]( i ), d[ 1 ]( i ) - d[ 2 ]( i ) );
-					products[ l ].add( product( i ) - d[ 1 ]( i ), 0.0, applied( i ), d[ 1 ]( i ) - d[ 0 ]( i ),
-					                   d[ 1 ]( i ) - d[ 2 ]( i ) );
+					std::size_t const at_ = static_cast< std::size_t >( i );
+					jacobians[ l ].add( applied( i ) - d[ 1 ][ at_ ], appliedTransport( i ) - d[ 1 ][ at_ ], applied( i ),
+					                    d[ 1 ][ at_ ] - d[ 0 ][ at_ ], d[ 1 ][ at_ ] - d[ 2 ][ at_ ] );
+					products[ l ].add( product( i ) - d[ 1 ][ at_ ], 0.0, applied( i ), d[ 1 ][ at_ ] - d[ 0 ][ at_ ],
+					                   d[ 1 ][ at_ ] - d[ 2 ][ at_ ] );
 				}
 			}
 		}

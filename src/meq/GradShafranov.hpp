@@ -1591,6 +1591,20 @@ namespace meq
 			                 CutIntegrand const &integrand, mfem::DenseMatrix &perCoefficient ) const;
 
 			/**
+			 * THE CUT RULE'S CONSTRUCTION IN DOUBLE, in either build: the
+			 * level set's Bernstein coefficients from @a field, the level
+			 * set's own field at the element's dofs (levelSetField()), and
+			 * the label @a rule's levelSet names at the source's present
+			 * labels, the rule built from them with its motion into @a exact,
+			 * as ruleMotion() takes it below double. False, and @a exact
+			 * unspecified, where the construction does not cut the element or
+			 * places a different number of points on either side than
+			 * @a rule, cutElement()'s rule for the element.
+			 */
+			bool ruleInDouble( mfem::FiniteElement const &el, double const *field,
+			                   CutQuadrature< mfem::real_t > const &rule, CutQuadrature< double > &exact ) const;
+
+			/**
 			 * THE LEVEL SET'S BERNSTEIN COEFFICIENTS AGAINST THE STATE, on an
 			 * element whose @a rule cutElement() built on its own level set:
 			 * @a alongDofs ( count x dof ) d c/d u_j, and @a alongLabel the

@@ -5387,15 +5387,21 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixAreQuadraticUnderTheBorderedGauge )
  * face term of every border column. THE CONTROL IS THE DIFFERENCED COLUMNS
  * (BorderColumn::Differenced, knots included), which carry the face term with
  * no code of their own: the same answer, and the same merits step by step,
- * down to THE CONTROL'S OWN DIFFERENCE ERROR, MEASURED BY MOVING ITS STEPS as
- * a ladder moves a difference: the control run again at four times and a
- * quarter of its steps (setDifferencedColumnSteps()), and at each step the
- * floor |c( 1 ) - c( 4 )| + |c( 1 ) - c( 1/4 )| of its merits, beside the
- * merit's own evaluation, 16 eps of the first merit (aboveTheFormatsFloor()'s
- * measured constant). Each merit agrees with the control's to 1e-6 of itself
- * plus that floor, and a merit under the floor is not compared; a moved
- * control that does not converge measures no floor, and then no step is.
- * One test and one bound in both builds.
+ * down to THE CONTROL'S OWN DIFFERENCE ERROR, MEASURED BY MOVING ITS STEPS
+ * DOWN: the control run again at a quarter and a sixteenth of its steps
+ * (setDifferencedColumnSteps()), and at each step the floor |c( 1 ) -
+ * c( 1/4 )| + |c( 1 ) - c( 1/16 )| of its merits, beside the merit's own
+ * evaluation, 16 eps of the first merit (aboveTheFormatsFloor()'s measured
+ * constant). Below its step a difference's truncation falls and its rounding
+ * rises, so either way the moved runs read the control's own error. A step
+ * up is past what single bears, whose label step is already 8e-3 of the
+ * label: at four times it the cut rule's control stops unconverged with an
+ * element in more than one arc. The moved controls are asserted to
+ * converge. Each merit agrees with the control's to
+ * 1e-6 of itself plus that floor, a merit under the floor is not compared,
+ * and at least the first two Newton steps are compared: the start is the
+ * same state in every run, and two steps are the first that show the
+ * contraction. One test and one bound in both builds.
  * Without the gauge columns' face term the tail is linear, about 60 a step at
  * order 1.007, which fails both (M-349).
  */
@@ -5452,13 +5458,10 @@ namespace
 		std::fflush( stdout );
 		landsOnTheAnswer( lands, *following, "the differenced columns" );
 
-		// The control's own difference error: its merits at four times and a
-		// quarter of its steps.
-		// A moved control that does not converge measures nothing: its
-		// steps are past what the format's residual bears, and no step is
-		// compared against a floor it cannot give.
+		// The control's own difference error: its merits at a quarter and a
+		// sixteenth of its steps, each of which must converge.
 		std::array<std::unique_ptr<MirrorRun>, 2> moved;
-		std::array<double, 2> const scales{ 4.0, 0.25 };
+		std::array<double, 2> const scales{ 0.25, 0.0625 };
 		bool movedConverged = true;
 		for ( std::size_t m = 0; m < moved.size(); ++m )
 		{
@@ -5466,9 +5469,10 @@ namespace
 			e.differencedStepScale = scales[ m ];
 			moved[ m ] = runMirror( e );
 			std::string const label = "columns differenced, steps x " + std::to_string( scales[ m ] );
+			BOOST_TEST( moved[ m ]->converged, "the control at " << scales[ m ] << " of its steps does not "
+				"converge, so it measures no floor: " << moved[ m ]->failure );
 			if ( !moved[ m ]->converged )
 			{
-				std::printf( "    %-40s fails: %s\n", label.c_str(), moved[ m ]->failure.c_str() );
 				movedConverged = false;
 				continue;
 			}
@@ -5480,6 +5484,7 @@ namespace
 		// of the first merit, the same formula in both builds.
 		double const evaluation = 16.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() )
 		                          *history.front();
+		int compared = 0;
 		for ( std::size_t i = 0; i < history.size() && i < control.size(); ++i )
 		{
 			double floor = evaluation;
@@ -5505,11 +5510,15 @@ namespace
 				             "it: not compared\n", i );
 				continue;
 			}
+			if ( i > 0 )
+				++compared;
 			BOOST_TEST( apart <= 1.0e-6*history[ i ] + floor,
 				"step " << i << ": the differenced columns' merit " << control[ i ]
 				<< " against the assembled " << history[ i ] << ", " << apart << " apart against 1e-6 of the "
 				"merit and the floor " << floor << ", the control's own difference error and the merit's evaluation" );
 		}
+		BOOST_TEST( compared >= 2, "only " << compared << " Newton step(s) compared against the control above its "
+			"own floor: the comparison does not reach the contraction" );
 		std::fflush( stdout );
 	}
 }

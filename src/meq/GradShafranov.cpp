@@ -2833,34 +2833,16 @@ namespace
 		bool exactTaken = false;
 		if constexpr ( !std::is_same_v< mfem::real_t, double > )
 		{
-			CutTable local;
-			CutTable const &table = cutTableOf( el, local );
-			if ( table.exact )
+			std::vector< double > field( static_cast< std::size_t >( dof ) );
+			for ( int i = 0; i < dof; ++i )
+				field[ static_cast< std::size_t >( i ) ] = static_cast< double >( elfun( i ) );
+			CutQuadrature< double > exact;
+			if ( ruleInDouble( el, field.data(), rule, exact ) )
 			{
-				int const coefficients = table.exact->coefficientCount();
-				std::vector< double > values( static_cast< std::size_t >( coefficients ) );
-				std::vector< double > bernstein( static_cast< std::size_t >( coefficients ) );
-				double const sign = edgeSign();
-				for ( int q = 0; q < coefficients; ++q )
-				{
-					double psi = 0.0;
-					for ( int i = 0; i < dof; ++i )
-						psi += static_cast< double >( table.latticeShape[ static_cast< std::size_t >( q*dof + i ) ] )
-						       *static_cast< double >( elfun( i ) );
-					values[ static_cast< std::size_t >( q ) ] = rule.levelSet == 1
-					                                            ? sign*( normalised->supportAxis() - psi )
-					                                            : sign*( psi - normalised->supportBoundary() );
-				}
-				table.exact->bernsteinFromLattice( values.data(), bernstein.data() );
-				CutQuadrature< double > exact;
-				if ( table.exact->build( bernstein.data(), exact, true ) == CutClass::Cut
-				     && exact.inside.size() == rule.inside.size() && exact.outside.size() == rule.outside.size() )
-				{
-					side( exact.inside, exact.insideMotion, true );
-					if ( integrand.outside )
-						side( exact.outside, exact.outsideMotion, false );
-					exactTaken = true;
-				}
+				side( exact.inside, exact.insideMotion, true );
+				if ( integrand.outside )
+					side( exact.outside, exact.outsideMotion, false );
+				exactTaken = true;
 			}
 		}
 		if ( !exactTaken )
@@ -2875,6 +2857,44 @@ namespace
 				std::size_t const at = static_cast< std::size_t >( i*count + k );
 				perCoefficient( i, k ) = sum[ at ] + compensation[ at ];
 			}
+	}
+
+	bool SourceIntegrator::ruleInDouble( mfem::FiniteElement const &el, double const *field,
+	                                     CutQuadrature< mfem::real_t > const &rule, CutQuadrature< double > &exact ) const
+	{
+		CutTable local;
+		CutTable const &table = cutTableOf( el, local );
+		// The working precision's own construction in double, CutTable::exact
+		// below it.
+		auto const pick = [ &table ]( auto const &rule ) -> CutRule< double > const *
+		{
+			if constexpr ( std::is_same_v< std::decay_t< decltype( *rule ) >, CutRule< double > > )
+				return rule.get();
+			else
+				return table.exact.get();
+		};
+		CutRule< double > const *const construction = pick( table.rule );
+		if ( !construction )
+			return false;
+		int const dof = el.GetDof();
+		int const coefficients = construction->coefficientCount();
+		std::vector< double > values( static_cast< std::size_t >( coefficients ) );
+		std::vector< double > bernstein( static_cast< std::size_t >( coefficients ) );
+		double const sign = edgeSign();
+		for ( int q = 0; q < coefficients; ++q )
+		{
+			double psi = 0.0;
+			for ( int i = 0; i < dof; ++i )
+				psi += static_cast< double >( table.latticeShape[ static_cast< std::size_t >( q*dof + i ) ] )
+				       *field[ i ];
+			values[ static_cast< std::size_t >( q ) ] = rule.levelSet == 1
+			                                            ? sign*( normalised->supportAxis() - psi )
+			                                            : sign*( psi - normalised->supportBoundary() );
+		}
+		construction->bernsteinFromLattice( values.data(), bernstein.data() );
+		exact = CutQuadrature< double >();
+		return construction->build( bernstein.data(), exact, true ) == CutClass::Cut
+		       && exact.inside.size() == rule.inside.size() && exact.outside.size() == rule.outside.size();
 	}
 
 	void SourceIntegrator::levelSetJacobian( mfem::FiniteElement const &el, CutQuadrature< mfem::real_t > const &rule,

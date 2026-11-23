@@ -319,11 +319,12 @@ residual's evaluation round-off through `J⁻¹` at the largest step the cut
 rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
 **[M-563](MEASUREMENTS.md#m-563)**), its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`), and `everyEdgePartIsTheCutRulesOwnDerivative`'s control: every
-own-derivative piece holds its ladder in single, but at the rule's orders
-`( 2, 2 )` the ladder's spreads at single's step, 1.4e-3 to 4.4e-2, leave the
-transport form's miss within ten times them (→
-**[M-574](MEASUREMENTS.md#m-574)**). `CutRouteTests`' `debug` and `cuda`
+`TODO`), and `everyEdgePartIsTheCutRulesOwnDerivative`: against its
+instrument in double, whose ladder and control are double's in both builds,
+single's own derivative misses by 4.9e-8 to 2.0e-6 against spreads of 2.1e-9
+to 5.2e-7, the product's float evaluation of the interior term and of the
+motion's sums, for which the bound has no term (→
+**[M-574](MEASUREMENTS.md#m-574)**, `TODO`). `CutRouteTests`' `debug` and `cuda`
 arms are red in single on `theCutSourceIsTheIntegratorsOnEveryCutElement`'s
 Jacobian, 330 to 543 eps against 64: K4 takes the transport form and the
 host the cut rule's own derivative, until K4 carries it (→
