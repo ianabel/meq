@@ -7,25 +7,27 @@ is known and the open questions are named.
 
 
 ================================================================================
-The mirror's open lines: V' reads q_h's face jumps (MC-2), and the cut rule is
-most of a box resolve's cost
-Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8).
+The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the
+cut rule and the extraction are most of a box resolve's cost
+Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8,
+M-SESSION-10).
 ================================================================================
 
-  WHAT IS ESTABLISHED. With each line's samples frozen per session and
-  rooted along fixed normals, the extracted lines are smooth to the
-  contract's 4.3e-13 in R_j, R_throat, L_par and B_j on three of the four
-  tables. V' = 2 pi int dl/B still departs by 1.3e-8 to 2.8e-8: it reads B
-  off q_h at its Gauss points, and with B from the continuous flux q~ the
-  same scan takes it to 3.3e-14 to 5.6e-14. So V''s departure is q_h's face
-  jumps, measured; whether the lines read B from q~ is D9 for the lines, the
-  user's (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-2).
-  WHAT IS NOT KNOWN. On the Omega scan alone R_j, R_throat and dR_mid/dx (and
-  V' with q~) depart by 1.6e-12 to 4.8e-12, the same with B from q_h or q~,
-  11x the bound. Its cause is not measured.
+  WHAT IS ESTABLISHED. With each line's samples frozen per session and B
+  read from q~ (D9 for the lines), the lines meet the smoothness contract
+  (4.3e-13) on three of the mirror's four tables. On the Omega scan R_j,
+  dR_mid/dx, R_throat and B_j depart by up to 4.8e-12 exactly where a
+  sample's root crosses an element face, where psi~ and q~ have a gradient
+  jump: a kink, bounding a straddling column's error at 5e-7 to 5e-5 of its
+  derivative. V' on Omega, 4.5e-12, falls outside those steps.
+  WHAT IS NOT KNOWN. Whether V''s 4.5e-12 is the same kink at its Gauss
+  points; and whether the contract should read a kink, which bounds a
+  difference's error, apart from a jump, which does not.
   THE COST. A warm 0.1% resolve on the mirror takes 7x to 9x the fixed rule's
   time at k = 2 and 9x to 19x at k = 3 on the cut rule, at the same two Newton
-  steps; where the cut rule's time goes is not measured.
+  steps; the snapshot's extraction and post-processing, 12.8 s at k = 3 with
+  13 lines, is more than the resolve's solve. Where either's time goes is not
+  measured.
 
 ================================================================================
 Single precision: a mirror session's warm resolve is 6e-6 from the cold solve
