@@ -34,14 +34,26 @@ namespace meq
 		{
 			Interior,
 			Edge,
-			End
+			End,
+			InterfaceLeft,       ///< X continuous across the interface
+			InterfaceRight,      ///< X_sigma continuous across it
+			EdgeInterfaceRight   ///< on an edge: its flux, and | X_sigma | continuous
 		};
 
-		NodeKind kindOf( std::size_t i, std::size_t j, std::size_t np, std::size_t ns, bool periodic )
+		NodeKind kindOf( std::size_t i, std::size_t j, std::size_t np, std::size_t ns, bool periodic,
+		                 std::vector<std::size_t> const &interfaces )
 		{
 			if ( !periodic && ( j == 0 || j + 1 == ns ) )
 				return NodeKind::End;
-			if ( i == 0 || i + 1 == np )
+			bool const edge = i == 0 || i + 1 == np;
+			for ( std::size_t left : interfaces )
+			{
+				if ( j == left )
+					return NodeKind::InterfaceLeft;
+				if ( j == left + 1 )
+					return edge ? NodeKind::EdgeInterfaceRight : NodeKind::InterfaceRight;
+			}
+			if ( edge )
 				return NodeKind::Edge;
 			return NodeKind::Interior;
 		}
@@ -52,6 +64,7 @@ namespace meq
 		{
 			std::vector<double> nodes;
 			std::vector<T> derivative;
+			std::vector<std::size_t> interfaces;
 			std::size_t size() const { return nodes.size(); }
 		};
 
@@ -61,6 +74,7 @@ namespace meq
 			WorkingAxis<T> out;
 			out.nodes = axis.nodes;
 			out.derivative.assign( axis.derivative.begin(), axis.derivative.end() );
+			out.interfaces = axis.interfaces;
 			return out;
 		}
 
@@ -171,10 +185,10 @@ namespace meq
 			for ( std::size_t i = 0; i < np; ++i )
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
-					NodeKind const kind = kindOf( i, j, np, ns, periodic );
+					NodeKind const kind = kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces );
 					if ( kind == NodeKind::Interior )
 						interior.push_back( i*ns + j );
-					else
+					else if ( kind == NodeKind::Edge || kind == NodeKind::End || kind == NodeKind::EdgeInterfaceRight )
 						onFlux.push_back( i*ns + j );
 				}
 
@@ -288,8 +302,59 @@ namespace meq
 				{
 					std::size_t const node = i*ns + j;
 					double const level = psiAxis.nodes[ i ];
-					switch ( kindOf( i, j, np, ns, periodic ) )
+					switch ( kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces ) )
 					{
+						case NodeKind::InterfaceLeft:
+						{
+							// Position continuous: this node and its partner.
+							residual[ node ] = radius[ node ] - radius[ node + 1 ];
+							residual[ n + node ] = z[ node ] - z[ node + 1 ];
+							if ( jacobian )
+							{
+								entry( node, node ) = T( 1 );
+								entry( node, node + 1 ) = T( -1 );
+								entry( n + node, n + node ) = T( 1 );
+								entry( n + node, n + node + 1 ) = T( -1 );
+							}
+							break;
+						}
+						case NodeKind::InterfaceRight:
+						{
+							// X_sigma continuous: each side by its own domain's row.
+							residual[ node ] = rs[ node - 1 ] - rs[ node ];
+							residual[ n + node ] = zs[ node - 1 ] - zs[ node ];
+							if ( jacobian )
+							{
+								Local<T> cr, cz;
+								cr.rs = T( 1 );
+								cz.zs = T( 1 );
+								addLocal( *jacobian, node, i, j - 1, T( 1 ), cr, psiAxis, sigmaAxis );
+								addLocal( *jacobian, node, i, j, T( -1 ), cr, psiAxis, sigmaAxis );
+								addLocal( *jacobian, n + node, i, j - 1, T( 1 ), cz, psiAxis, sigmaAxis );
+								addLocal( *jacobian, n + node, i, j, T( -1 ), cz, psiAxis, sigmaAxis );
+							}
+							break;
+						}
+						case NodeKind::EdgeInterfaceRight:
+						{
+							// On the edge's contour, and the arc length's speed continuous.
+							residual[ node ] = T( psi[ fluxIndex ] - level );
+							residual[ n + node ] = q[ node - 1 ] - q[ node ];
+							if ( jacobian )
+							{
+								entry( node, node ) = T( psiR[ fluxIndex ] );
+								entry( node, n + node ) = T( psiZ[ fluxIndex ] );
+								Local<T> left, right;
+								left.rs = T( 2 )*rs[ node - 1 ];
+								left.zs = T( 2 )*zs[ node - 1 ];
+								right.rs = T( 2 )*rs[ node ];
+								right.zs = T( 2 )*zs[ node ];
+								addLocal( *jacobian, n + node, i, j - 1, T( 1 ), left, psiAxis, sigmaAxis );
+								addLocal( *jacobian, n + node, i, j, T( -1 ), right, psiAxis, sigmaAxis );
+							}
+							++fluxIndex;
+							break;
+						}
 						case NodeKind::Interior:
 							equilibriumRow( i, j );
 							angleRow( i, j );
@@ -429,7 +494,8 @@ namespace meq
 			double tolerance = options.stepTolerance;
 			if ( tolerance == 0.0 )
 				tolerance = std::max( 1.0e-3*bandAccuracyTarget,
-				                      64.0*static_cast<double>( std::numeric_limits<T>::epsilon() ) );
+				                      64.0*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
+				                                     options.dataEpsilon ) );
 			int const maxIterations = options.maxIterations > 0 ? options.maxIterations : 30;
 			int const maxHalvings = options.maxHalvings > 0 ? options.maxHalvings : 30;
 
@@ -521,7 +587,7 @@ namespace meq
 			// L( psi ): | X_sigma | by Clenshaw-Curtis along each line.
 			std::size_t const np = psiAxis.size();
 			std::size_t const ns = sigmaAxis.size();
-			std::vector<double> const weights = clenshawCurtisWeights( ns );
+			std::vector<double> const weights = bandAxisWeights( sigmaAxisIn );
 			out.length.assign( np, 0.0 );
 			for ( std::size_t i = 0; i < np; ++i )
 				for ( std::size_t j = 0; j < ns; ++j )
@@ -751,21 +817,94 @@ namespace meq
 		return w;
 	}
 
+	void BandAxis::domainOf( double at, std::size_t &first, std::size_t &last ) const
+	{
+		first = 0;
+		last = nodes.size() - 1;
+		bool const ascending = nodes.back() > nodes.front();
+		for ( std::size_t left : interfaces )
+		{
+			bool const beyond = ascending ? at >= nodes[ left ] : at <= nodes[ left ];
+			if ( beyond )
+				first = left + 1;
+			else
+			{
+				last = left;
+				break;
+			}
+		}
+	}
+
 	double chebyshevInterpolate( BandAxis const &axis, std::vector<double> const &values, double at )
 	{
-		std::size_t const count = axis.size();
-		std::size_t const n = count - 1;
+		std::size_t first = 0, last = 0;
+		axis.domainOf( at, first, last );
+		std::size_t const n = last - first;
 		double numerator = 0.0, denominator = 0.0;
-		for ( std::size_t j = 0; j < count; ++j )
+		for ( std::size_t j = 0; j <= n; ++j )
 		{
-			double const gap = at - axis.nodes[ j ];
+			double const gap = at - axis.nodes[ first + j ];
 			if ( gap == 0.0 )
-				return values[ j ];
+				return values[ first + j ];
 			double const w = lobattoWeight( j, n )/gap;
-			numerator += w*values[ j ];
+			numerator += w*values[ first + j ];
 			denominator += w;
 		}
 		return numerator/denominator;
+	}
+
+	BandAxis chebyshevDomainsAxis( std::size_t domains, std::size_t count, double first, double last )
+	{
+		if ( domains == 0 )
+			throw std::invalid_argument( "meq::chebyshevDomainsAxis: at least one domain" );
+		if ( domains == 1 )
+			return chebyshevAxis( count, first, last );
+		BandAxis axis;
+		std::size_t const total = domains*count;
+		axis.derivative.assign( total*total, 0.0 );
+		for ( std::size_t d = 0; d < domains; ++d )
+		{
+			double const a = first + ( last - first )*static_cast<double>( d )/static_cast<double>( domains );
+			double const b = ( d + 1 == domains )
+				? last : first + ( last - first )*static_cast<double>( d + 1 )/static_cast<double>( domains );
+			BandAxis const block = chebyshevAxis( count, a, b );
+			std::size_t const offset = d*count;
+			axis.nodes.insert( axis.nodes.end(), block.nodes.begin(), block.nodes.end() );
+			for ( std::size_t i = 0; i < count; ++i )
+				for ( std::size_t j = 0; j < count; ++j )
+					axis.derivative[ ( offset + i )*total + offset + j ] = block.derivative[ i*count + j ];
+			if ( d + 1 < domains )
+				axis.interfaces.push_back( offset + count - 1 );
+		}
+		return axis;
+	}
+
+	std::vector<double> bandAxisWeights( BandAxis const &axis )
+	{
+		std::vector<double> out( axis.size(), 0.0 );
+		std::size_t first = 0;
+		std::vector<std::size_t> ends = axis.interfaces;
+		ends.push_back( axis.size() - 1 );
+		for ( std::size_t last : ends )
+		{
+			std::vector<double> const w = clenshawCurtisWeights( last - first + 1 );
+			double const half = 0.5*std::abs( axis.nodes[ last ] - axis.nodes[ first ] );
+			for ( std::size_t j = first; j <= last; ++j )
+				out[ j ] = half*w[ j - first ];
+			first = last + 1;
+		}
+		return out;
+	}
+
+	BandAxis inverseBandPsiAxis( InverseBandProblem const &problem, InverseBandOptions const &options )
+	{
+		return chebyshevAxis( options.psiNodes, problem.psiInner, problem.psiOuter );
+	}
+
+	BandAxis inverseBandSigmaAxis( InverseBandOptions const &options )
+	{
+		return chebyshevDomainsAxis( options.sigmaDomains > 0 ? options.sigmaDomains : 1, options.sigmaNodes,
+		                             -1.0, 1.0 );
 	}
 
 	BandEnd polygonEnd( std::vector<double> radius, std::vector<double> z )
@@ -793,6 +932,49 @@ namespace meq
 				std::upper_bound( radius.begin(), radius.end(), r ) - radius.begin() );
 			slope = ( z[ v ] - z[ v - 1 ] )/( radius[ v ] - radius[ v - 1 ] );
 			height = z[ v - 1 ] + slope*( r - radius[ v - 1 ] );
+		};
+	}
+
+	BandEnd splineEnd( std::vector<double> radius, std::vector<double> z )
+	{
+		if ( radius.size() < 3 )
+			return polygonEnd( std::move( radius ), std::move( z ) );
+		polygonEnd( radius, z );   // the same validation
+		// Second derivatives, natural ends: the tridiagonal system by Thomas.
+		std::size_t const n = radius.size();
+		std::vector<double> m( n, 0.0 ), c( n, 0.0 ), d( n, 0.0 );
+		for ( std::size_t i = 1; i + 1 < n; ++i )
+		{
+			double const h0 = radius[ i ] - radius[ i - 1 ], h1 = radius[ i + 1 ] - radius[ i ];
+			double const rhs = 6.0*( ( z[ i + 1 ] - z[ i ] )/h1 - ( z[ i ] - z[ i - 1 ] )/h0 );
+			double const diagonal = 2.0*( h0 + h1 ) - h0*c[ i - 1 ];
+			c[ i ] = h1/diagonal;
+			d[ i ] = ( rhs - h0*d[ i - 1 ] )/diagonal;
+		}
+		for ( std::size_t i = n - 2; i >= 1; --i )
+			m[ i ] = d[ i ] - c[ i ]*m[ i + 1 ];
+		return [ radius = std::move( radius ), z = std::move( z ), m = std::move( m ) ]( double r, double &height,
+		                                                                                     double &slope )
+		{
+			if ( r <= radius.front() )
+			{
+				height = z.front();
+				slope = 0.0;
+				return;
+			}
+			if ( r >= radius.back() )
+			{
+				height = z.back();
+				slope = 0.0;
+				return;
+			}
+			std::size_t const v = static_cast<std::size_t>(
+				std::upper_bound( radius.begin(), radius.end(), r ) - radius.begin() );
+			double const h = radius[ v ] - radius[ v - 1 ];
+			double const a = ( radius[ v ] - r )/h, b = ( r - radius[ v - 1 ] )/h;
+			height = a*z[ v - 1 ] + b*z[ v ] + ( ( a*a*a - a )*m[ v - 1 ] + ( b*b*b - b )*m[ v ] )*h*h/6.0;
+			slope = ( z[ v ] - z[ v - 1 ] )/h
+			        + ( -( 3.0*a*a - 1.0 )*m[ v - 1 ] + ( 3.0*b*b - 1.0 )*m[ v ] )*h/6.0;
 		};
 	}
 
@@ -887,19 +1069,19 @@ namespace meq
 	{
 		if ( options.psiNodes < 3 || options.sigmaNodes < 3 )
 			throw std::invalid_argument( "meq::solveInverseBand: at least three nodes in psi and in sigma" );
-		if ( !( options.stepTolerance >= 0.0 ) || options.maxIterations < 0 || options.maxHalvings < 0 )
+		if ( !( options.stepTolerance >= 0.0 ) || !( options.dataEpsilon >= 0.0 ) || options.maxIterations < 0
+		     || options.maxHalvings < 0 )
 			throw std::invalid_argument( "meq::solveInverseBand: a tolerance or count is negative" );
 		if ( problem.psiInner == problem.psiOuter )
 			throw std::invalid_argument( "meq::solveInverseBand: the band's two edges carry one flux" );
 		if ( !problem.flux || !problem.source || !problem.lowerEnd || !problem.upperEnd )
 			throw std::invalid_argument( "meq::solveInverseBand: the problem lacks its flux, source or an end" );
-		std::size_t const n = options.psiNodes*options.sigmaNodes;
+		BandAxis const psiAxis = inverseBandPsiAxis( problem, options );
+		BandAxis const sigmaAxis = inverseBandSigmaAxis( options );
+		std::size_t const n = psiAxis.size()*sigmaAxis.size();
 		if ( radius.size() != n || z.size() != n )
 			throw std::invalid_argument( "meq::solveInverseBand: the start has " + std::to_string( radius.size() )
-			                             + " nodes, not psiNodes x sigmaNodes = " + std::to_string( n ) );
-
-		BandAxis const psiAxis = chebyshevAxis( options.psiNodes, problem.psiInner, problem.psiOuter );
-		BandAxis const sigmaAxis = chebyshevAxis( options.sigmaNodes, -1.0, 1.0 );
+			                             + " nodes, not psiNodes x sigmaDomains sigmaNodes = " + std::to_string( n ) );
 		if ( options.precision == BandPrecision::Single )
 			return newton<float>( problem, options, psiAxis, sigmaAxis, radius, z );
 		return newton<double>( problem, options, psiAxis, sigmaAxis, radius, z );

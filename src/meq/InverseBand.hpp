@@ -61,13 +61,25 @@ namespace meq
 	/// One direction of the collocation grid: its nodes, ascending in the
 	/// direction's own parameter, and the matrix that differentiates nodal
 	/// values with respect to that parameter (row-major, size x size).
+	///
+	/// AN AXIS MAY BE SPLIT INTO DOMAINS, each its own Chebyshev block: the
+	/// matrix is then block-diagonal, and each interface is a PAIR of nodes at
+	/// one parameter value, the left domain's last and the right's first,
+	/// carrying separate unknowns that the solve patches together (C^1: the
+	/// position and its derivative continuous). @a interfaces holds each
+	/// pair's left index.
 	struct BandAxis
 	{
 		std::vector<double> nodes;
 		std::vector<double> derivative;
 		bool periodic = false;
+		std::vector<std::size_t> interfaces;
 
 		std::size_t size() const { return nodes.size(); }
+
+		/// The node range [ first, last ] of the domain holding @a at
+		/// (an interface value: the right domain's).
+		void domainOf( double at, std::size_t &first, std::size_t &last ) const;
 	};
 
 	/**
@@ -81,6 +93,16 @@ namespace meq
 	 */
 	BandAxis chebyshevAxis( std::size_t count, double first, double last );
 
+	/// @a domains equal domains of @a count CGL nodes each on [ @a first,
+	/// @a last ], interfaces duplicated: domains count nodes in all.
+	/// chebyshevAxis()'s for one domain.
+	/// @throws std::invalid_argument as chebyshevAxis() does, or for no domain.
+	BandAxis chebyshevDomainsAxis( std::size_t domains, std::size_t count, double first, double last );
+
+	/// Weights integrating over the axis's parameter: each domain's
+	/// Clenshaw-Curtis weights, scaled to its length.
+	std::vector<double> bandAxisWeights( BandAxis const &axis );
+
 	/// Chebyshev coefficients, ascending in degree, of the polynomial that
 	/// takes @a values at chebyshevAxis( values.size(), -1, 1 )'s nodes.
 	std::vector<double> chebyshevCoefficients( std::vector<double> const &values );
@@ -89,7 +111,8 @@ namespace meq
 	std::vector<double> clenshawCurtisWeights( std::size_t count );
 
 	/// The polynomial through @a values at @a axis's nodes, at @a at, by the
-	/// barycentric formula on Chebyshev-Gauss-Lobatto nodes.
+	/// barycentric formula on Chebyshev-Gauss-Lobatto nodes: the polynomial of
+	/// the domain holding @a at.
 	double chebyshevInterpolate( BandAxis const &axis, std::vector<double> const &values, double at );
 
 	/// psi_bd and its gradient at points: one call per batch, so that a
@@ -119,6 +142,11 @@ namespace meq
 	/// @throws std::invalid_argument for fewer than one vertex, two lengths,
 	///         or R not strictly ascending.
 	BandEnd polygonEnd( std::vector<double> radius, std::vector<double> z );
+
+	/// The natural cubic spline through a polygon's vertices, R ascending,
+	/// held level beyond the end vertices: a C^2 end through the same points.
+	/// @throws std::invalid_argument as polygonEnd() does.
+	BandEnd splineEnd( std::vector<double> radius, std::vector<double> z );
 
 	/// The condition that fixes sigma along each line. The arc length's is
 	/// the decided one (INVERSE-EQUILIBRIUM-PLAN.md section 2).
@@ -156,14 +184,25 @@ namespace meq
 		std::size_t psiNodes = 0;
 		std::size_t sigmaNodes = 0;
 
+		/// Domains in sigma, each of sigmaNodes nodes, patched C^1 at equal
+		/// spacing: 2 splits at the midplane sigma = 0. Derived: 1, the
+		/// plan's single Chebyshev domain.
+		std::size_t sigmaDomains = 0;
+
 		AngleCondition angleCondition = AngleCondition::ArcLength;
 		BandPrecision precision = BandPrecision::Double;
+
+		/// The relative precision the problem's flux and source are
+		/// evaluated in: a single build's psi~ is float, whatever the
+		/// Newton's own precision. Derived: the working precision's epsilon.
+		double dataEpsilon = 0.0;
 
 		/// Newton stops on a step whose largest coordinate change, relative
 		/// to the band's extent max( |R|, |Z| ), is at most this. Derived:
 		/// a thousandth of the 5e-7 MEQ asks of a final quantity
 		/// (bandAccuracyTarget), so that the iteration is never what limits
-		/// X -- in single precision, the larger of that and 64 epsilon.
+		/// X, or 64 epsilon where the working or the data's precision is
+		/// coarser than that -- a step that small is the data's round-off.
 		double stepTolerance = 0.0;
 
 		/// Newton steps before the solve is refused. Derived: 30, MEQ's own
@@ -214,6 +253,10 @@ namespace meq
 		void at( double psi, double sigma, double &r, double &zOut ) const;
 	};
 
+	/// The axes a solve with @a options uses.
+	BandAxis inverseBandPsiAxis( InverseBandProblem const &problem, InverseBandOptions const &options );
+	BandAxis inverseBandSigmaAxis( InverseBandOptions const &options );
+
 	/// The residual and its Jacobian at a state, for a test to check the
 	/// one against the other. @a residual has 2 N rows, the first and
 	/// second equation of every node in turn (node-major, equation-minor
@@ -251,8 +294,7 @@ namespace meq
 
 	/**
 	 * THE SOLVE, from ( @a radius, @a z ) at the nodes of the axes the
-	 * options name: chebyshevAxis( psiNodes, psiInner, psiOuter ) and
-	 * chebyshevAxis( sigmaNodes, -1, 1 ).
+	 * options name: inverseBandPsiAxis() and inverseBandSigmaAxis().
 	 * @throws std::invalid_argument for an option out of range.
 	 * @throws std::runtime_error, naming it, where D ( psi_b - psi_a ) <= 0
 	 *         at a node of the start or the answer, where every halving of a

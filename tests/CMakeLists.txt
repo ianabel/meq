@@ -1054,6 +1054,24 @@ if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
+# MirrorInverseBand is INVERSE-EQUILIBRIUM-PLAN.md IE-1: a shipped mirror's
+# band as a field-aligned inverse equilibrium through meq::Run::inverseBand(),
+# on meq-run's meshes, as BandEdgeSweep makes GF1's.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/MirrorInverseBand.cpp")
+	add_executable(MirrorInverseBand "convergence/MirrorInverseBand.cpp")
+	target_include_directories(MirrorInverseBand PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(MirrorInverseBand PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(MirrorInverseBand PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_test(NAME MirrorInverseBand COMMAND MirrorInverseBand)
+	set_tests_properties(MirrorInverseBand PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # RotatingMirror is MR-4: VacuumMirror's machine with the
 # rotating plasma in it, both labels pinned at points and the box support, on
 # geq's problem from tools/geq-benchmark/reference/rotating. It shares

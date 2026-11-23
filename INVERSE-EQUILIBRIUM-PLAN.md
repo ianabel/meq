@@ -56,9 +56,10 @@ Then:
 
 The inverse Grad–Shafranov equation, the form of DeLucia (3a), is
 
-    (R/D) [ ∂_ψ( (R_σ² + Z_σ²)/(R D) ) − ∂_σ( (R_σ R_ψ + Z_σ Z_ψ)/(R D) ) ] = F(ψ, R, σ).
+    (R/D) [ ∂_ψ( (R_σ² + Z_σ²)/(R D) ) − ∂_σ( (R_σ R_ψ + Z_σ Z_ψ)/(R D) ) ] = −F(ψ, R, σ).
 
-F is MEQ's source in its sign convention. For the rotating mirror it depends on R
+The bracket is Δ*ψ, and F is MEQ's source in its own sign convention, −Δ*ψ = F
+(`Source.hpp`). For the rotating mirror it depends on R
 through the centrifugal factor, and on σ through MaNTA's φ(ψ_N, s) (DM3), which is
 defined in these very coordinates. Under anisotropy (AN-*), the operator's
 coefficient carries (1 − Δ), as in the real-space form.
@@ -68,30 +69,59 @@ condition, for the two unknowns R and Z. L(ψ) is not an unknown: it is
 `∫ |X_σ| dσ`.
 
 ### Boundary conditions: fixed boundary, all four sides from ψ_h
-- **ψ = ψ_a and ψ = ψ_b:** the node lies on HDG's band-edge contour,
-  `ψ_h(X) = ψ_{a,b}`, and the arc-length condition holds along the edge.
-- **σ = ±1:** the node lies on the throat's end curve (the field-fitted polygon,
-  CE-8), `E_±(X) = 0`, and on its flux surface, `ψ_h(X) = ψ`.
+The boundary flux is ψ̃ + ψ_c: ψ̃ is the continuous flux the extraction roots
+(`ContinuousField.hpp`, degree k + 2), ψ_c the conductors' exact flux under the
+split. Its gradient is ψ̃'s own, not q̃, so the boundary rows' Jacobian is
+exact.
+- **ψ = ψ_a and ψ = ψ_b:** the node lies on the band-edge contour,
+  `ψ̃(X) + ψ_c(X) = ψ_{a,b}`, and the arc-length condition holds along the edge.
+- **σ = ±1:** the node lies on the throat's end curve z = g(R) (the
+  field-fitted polygon, CE-8, or the plane |z| = AxialEdge), and on its flux
+  surface. The corners take the ends' two conditions.
 
-ψ_h enters only on the boundary: four curves, no interior reading. The interior
-is smooth by construction, so no kink of q_h or q̃ reaches a slot.
+The boundary flux enters only on the boundary: four curves, no interior
+reading. The interior is smooth by construction, so no kink of q_h or q̃ reaches
+a slot.
 
 ### Discretisation (the user's choice)
 - **Chebyshev on CGL nodes in σ**, and **Chebyshev in ψ**: collocation, with
-  unknowns R and Z at the tensor nodes. The ψ count and the σ count are
-  parameters with derived defaults, tested off-default (no hard-coded orders).
-- **If Chebyshev in ψ fails** (insufficient smoothness across the band), use
-  high-order elements in ψ with Chebyshev kept in σ.
-- **A first size:** 33 × 65 × 2 ≈ 4.3k unknowns. A dense Newton step is about a
-  second, and the Kronecker structure allows better. Measure before optimising.
+  unknowns R and Z at the tensor nodes (`src/meq/InverseBand.{hpp,cpp}`,
+  `meq::solveInverseBand()`). Each direction is a `BandAxis` (nodes, a
+  differentiation matrix, periodic or not), so the angle's basis is a choice and
+  a periodic one drops the ends' rows (§4).
+- **σ may be split into Chebyshev domains** (`InverseBandOptions::sigmaDomains`,
+  equal domains patched C¹, each interface a pair of nodes whose rows are X and
+  X_σ continuous, or on an edge the flux and |X_σ| continuous). One domain is the
+  default. Two, split at the midplane, put CGL's clustering where GF1's current
+  bends every line, and resolve it where one domain does not (→ **[M-577](MEASUREMENTS.md#m-577)**);
+  their nodes are MaNTA's per half.
+- **The counts are required parameters** of the solve, varied by the studies.
+  Their derived default is IE-2's, from the coefficient tails.
+- **Each Newton step is one dense LU.** An interior equilibrium row couples every
+  unknown, since ∂_ψ acts on a quantity built from X_σ: the Jacobian is 47% full
+  at 33 × 65. Assembly takes 0.18 s there; MKL LAPACK's LU, handed in through
+  `InverseBandOptions::denseSolve`, about 2 s; Eigen's, the MFEM-free default,
+  about 5.6 s (→ **[M-576](MEASUREMENTS.md#m-576)**). The rotating mirror meets
+  HDG's error at 17 × 33, 0.15 s of Newton.
 
 ### The solve
 - **One Newton,** with an exact Jacobian: the collocation equations differentiated
   in R and Z, and F's R-slope exact (`fInsidePlasmaSlopes`). No outer
   metric/flux alternation, unlike all three papers.
-- **Warm start:** ψ_h's contours at the nodes, which are root finds of ψ_h along
-  rays at the σ nodes (no fit). Across a MaNTA session, the previous snapshot's X
-  is the warm start.
+- **Warm start:** the boundary flux's contours at the nodes, from root finds
+  and no fit (`meq::inverseBandWarmStart()`): each line's end nodes along its
+  end curve, each interior node along the horizontal ray at the σ node's own
+  height between its line's ends. From there Newton takes three full steps on
+  the rotating mirror and four on GF1, quadratic. A given start replaces the
+  rays (`Run::InverseBandRequest::startRadius`), which is how a MaNTA session's
+  previous X is used.
+- **D's sign is the map's orientation**, inner edge to outer and lower end to
+  upper: D (ψ_b − ψ_a) > 0 at every node of the start and the answer, or the
+  solve is refused by name. Only a step that would fold the map is damped.
+- **Single precision.** The Newton runs in double in both builds; its working
+  precision is a choice only so that single's floor could be measured (a few ε
+  of the extent, not N²ε, M-576). A single build's ψ̃ is float, and the derived
+  step tolerance is the data's round-off, 64 ε of it (`dataEpsilon`).
 - **The cross-check is built in.** HDG and the inverse solve are two
   discretisations of one equilibrium. In the band their difference is HDG's
   discretisation error, so report it.
@@ -120,8 +150,8 @@ extraction.
 
 | | | acceptance |
 |---|---|---|
-| **IE-0** | Solov'ev or a manufactured X(ψ, σ) in a box: the inverse operator and the collocation | spectral convergence of R, Z against the closed form in both counts; the Jacobian against central differences |
-| **IE-1** | The fixed-boundary solve on a shipped mirror, warm from ψ_h | converges in a few Newton steps; X against ψ_h's contours at HDG's error, converging as HDG refines; spectral convergence in the counts at fixed boundary data |
+| **IE-0** | **done** — a closed form in a box (concentric circles cut by tilted ends, non-orthogonal): the inverse operator and the collocation, `InverseBandTests` | geometric in each count to 1e-12; the value to 1e-10; the Jacobian against a ladder of central differences; single's floor at a few ε (→ **[M-576](MEASUREMENTS.md#m-576)**) |
+| **IE-1** | **done on one σ domain for the rotating mirror and on two for GF1** — the fixed-boundary solve warm from ψ̃, `MirrorInverseBand`, `Run::inverseBand()` | three (GF1: four) quadratic Newton steps; X against ψ̃'s contours at HDG's error, falling at HDG's rate; geometric in the counts at fixed boundary data down to the boundary data's own smoothness. GF1 on one domain is red, `gf1sBandSolvesOnTheDefaultSigmaAxis`, until the σ axis is decided (→ **[M-577](MEASUREMENTS.md#m-577)**) |
 | **IE-2** | The slots, replacing the extraction in the session (MC-1) and in the file output | each slot against the extraction at the extraction's own accuracy, run once as a bespoke cross-check (never the ladder); cost against the extraction on GF1 L0 to L2 and MaNTA's mesh |
 | **IE-3** | Smoothness (MC-2's contract) | noise and departure within contract, with no kink (there is no interior reading of ψ_h) |
 | **IE-4** | E′ and E′ᵀ | against central differences; the dot-product test; cost per direction |
@@ -156,15 +186,25 @@ have settled the method.
 
 ## 5. Open questions, each with the measurement that settles it
 
-- **Is ψ smooth enough across the band for Chebyshev?** IE-1's coefficient decay
-  in ψ answers it; elements are the fallback.
-- **The throat corner.** The ends are polygons (CE-8). A polygon end makes
-  σ = ±1 a piecewise-linear curve, so the corner nodes may cost spectral
-  convergence. Measure it in IE-1. Remedies include a smooth fitted end and
-  graded end nodes.
-- **D's sign and lower bound.** The map must stay one-to-one. Assert D > 0 at
-  every node, and refuse by name if it fails.
+- **The σ axis: one Chebyshev domain or two.** One fails GF1: its current bends
+  every line within a few centimetres of the midplane, Newton does not converge
+  at 33 nodes or fewer, and 65 leave 1.3 mm. Two, split at σ = 0, solve it in
+  four steps to HDG's error from 25 nodes a half, and resolve the rotating
+  mirror as well as one (M-577). **The user's decision**; one domain is the
+  default until it is made.
+- **The throat's corners.** They are ψ's floor: with the polygon ends the ψ
+  counts stall at 5e-8 to 1.5e-7 m (falling as the mesh refines its polygon),
+  10x below the 5e-7 target; with the natural cubic spline through the same
+  vertices (`meq::splineEnd()`) they are geometric to 9e-10 m at 25 nodes, and
+  the gap to ψ̃ does not move (M-577). Whether the band's ends become the spline,
+  which leaves the mesh's faces by the polygon's O(h²), is **the user's
+  decision**; the polygon is the default.
+- **ψ is smooth enough for Chebyshev** in the band: geometric in the interior,
+  the corners the only floor (M-577). Elements in ψ are not needed.
 - **Where the band meets the cut rule.** In the band the inverse solve is
   independent of the cut rule. The labels stay HDG's.
-- **Single precision.** Spectral differentiation amplifies round-off by about the
-  number of nodes squared. Measure IE-0's floor in single before choosing counts.
+- **A device route.** The band is a small dense problem on the host: its LU is
+  LAPACK's, and the boundary flux is read at its boundary nodes (a few hundred
+  points per Newton step, located by `meq::PointLocator`), not over the HDG
+  mesh. Whether a session under a Device wants the LU on it (cuSOLVER) is a
+  timing question for IE-2.

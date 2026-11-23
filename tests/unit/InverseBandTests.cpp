@@ -153,17 +153,18 @@ namespace
 
 	meq::InverseBandSolution solveCircle( CircleBand const &band, std::size_t psiNodes, std::size_t sigmaNodes,
 	                                      meq::BandPrecision precision = meq::BandPrecision::Double,
-	                                      double stepTolerance = 0.0 )
+	                                      double stepTolerance = 0.0, std::size_t sigmaDomains = 0 )
 	{
 		meq::InverseBandProblem const problem = band.problem();
 		meq::InverseBandOptions options;
 		options.psiNodes = psiNodes;
 		options.sigmaNodes = sigmaNodes;
+		options.sigmaDomains = sigmaDomains;
 		options.precision = precision;
 		options.stepTolerance = stepTolerance;
 		std::vector<double> radius, z;
-		meq::inverseBandWarmStart( problem, meq::chebyshevAxis( psiNodes, problem.psiInner, problem.psiOuter ),
-		                           meq::chebyshevAxis( sigmaNodes, -1.0, 1.0 ), rays(), radius, z );
+		meq::inverseBandWarmStart( problem, meq::inverseBandPsiAxis( problem, options ),
+		                           meq::inverseBandSigmaAxis( options ), rays(), radius, z );
 		return meq::solveInverseBand( problem, options, radius, z );
 	}
 }
@@ -217,6 +218,29 @@ BOOST_AUTO_TEST_CASE( theCoefficientsQuadratureAndInterpolationAreExactOnPolynom
 	}
 }
 
+BOOST_AUTO_TEST_CASE( theSplineEndInterpolatesItsVerticesAndIsC2 )
+{
+	std::vector<double> const r{ 0.0, 0.1, 0.25, 0.3, 0.5 };
+	std::vector<double> const z{ 1.5, 1.49, 1.45, 1.44, 1.38 };
+	meq::BandEnd const end = meq::splineEnd( r, z );
+	for ( std::size_t v = 0; v < r.size(); ++v )
+	{
+		double height = 0.0, slope = 0.0;
+		end( r[ v ], height, slope );
+		BOOST_TEST( std::abs( height - z[ v ] ) <= 1.0e-15 );
+	}
+	// Its slope is the derivative of its height, and continuous at a vertex.
+	for ( double at : { 0.05, 0.1, 0.27, 0.4 } )
+	{
+		double h0 = 0.0, s0 = 0.0, hp = 0.0, sp = 0.0, hm = 0.0, sm = 0.0;
+		end( at, h0, s0 );
+		end( at + 1.0e-6, hp, sp );
+		end( at - 1.0e-6, hm, sm );
+		BOOST_TEST( std::abs( ( hp - hm )/2.0e-6 - s0 ) <= 1.0e-8 );
+		BOOST_TEST( std::abs( sp - sm ) <= 1.0e-5 );
+	}
+}
+
 BOOST_AUTO_TEST_CASE( theFixturesSourceIsMinusDeltaStarOfItsFlux )
 {
 	// The sign pin, by central differences of the real-space operator.
@@ -251,14 +275,17 @@ BOOST_AUTO_TEST_CASE( theJacobianIsTheResidualsCentralDifference )
 				band.upperSlope = 0.05;
 			}
 			meq::InverseBandProblem const problem = band.problem();
+			for ( std::size_t domains : { 1u, 2u } ) {
 			meq::BandAxis const psiAxis = meq::chebyshevAxis( counts.first, problem.psiInner, problem.psiOuter );
-			meq::BandAxis const sigmaAxis = meq::chebyshevAxis( counts.second, -1.0, 1.0 );
+			meq::BandAxis const sigmaAxis = meq::chebyshevDomainsAxis( domains, counts.second, -1.0, 1.0 );
 			std::vector<double> radius, z;
 			band.exactAt( psiAxis, sigmaAxis, radius, z );
+			// Off the answer by less than the finest node spacing, so that the
+			// state is a map and not a fold.
 			for ( std::size_t m = 0; m < radius.size(); ++m )
 			{
-				radius[ m ] += 0.01*std::sin( 3.0*double( m ) );
-				z[ m ] += 0.01*std::cos( 5.0*double( m ) );
+				radius[ m ] += 2.0e-3*std::sin( 3.0*double( m ) );
+				z[ m ] += 2.0e-3*std::cos( 5.0*double( m ) );
 			}
 			std::vector<double> residual, jacobian;
 			meq::inverseBandResidual( problem, psiAxis, sigmaAxis, radius, z, residual, &jacobian );
@@ -289,14 +316,15 @@ BOOST_AUTO_TEST_CASE( theJacobianIsTheResidualsCentralDifference )
 						worst = std::max( worst, std::abs( difference - jacobian[ row*size + col ] )/rowScale );
 					}
 				}
-				BOOST_TEST_MESSAGE( "shape " << shape << ", " << counts.first << " x " << counts.second
-				                    << ", h = " << h << ": worst entry against its central difference, "
-				                    << "relative to its row, " << worst );
+				BOOST_TEST_MESSAGE( "shape " << shape << ", " << counts.first << " x " << domains << " x "
+				                    << counts.second << ", h = " << h << ": worst entry against its central "
+				                    << "difference, relative to its row, " << worst );
 				gaps.push_back( worst );
 			}
 			BOOST_TEST( gaps[ 0 ]/gaps[ 1 ] >= 50.0 );
 			BOOST_TEST( gaps[ 1 ]/gaps[ 2 ] >= 50.0 );
 			BOOST_TEST( gaps[ 2 ] <= 1.0e-6 );
+			}
 		}
 }
 
@@ -358,6 +386,32 @@ BOOST_AUTO_TEST_CASE( theAnswerIsTheClosedForm )
 	}
 }
 
+/*
+ * TWO SIGMA DOMAINS, PATCHED C^1 AT THE MIDPLANE: the closed form again, each
+ * half converging geometrically in its own count, the value to 1e-10.
+ */
+BOOST_AUTO_TEST_CASE( twoSigmaDomainsMeetTheClosedForm )
+{
+	CircleBand const band;
+	double previous = 0.0;
+	for ( std::size_t ns : { 5u, 7u, 9u, 11u, 13u } )
+	{
+		meq::InverseBandSolution const s = solveCircle( band, 33, ns, meq::BandPrecision::Double, 0.0, 2 );
+		double const error = errorOf( band, s );
+		BOOST_TEST_MESSAGE( "33 x 2 x " << ns << ": " << error << ", " << s.steps.size() << " steps" );
+		if ( previous > 0.0 )
+			BOOST_TEST( error <= previous/10.0 );
+		previous = error;
+		// L( psi ) is each circle's arc, r ( theta_+ - theta_- ).
+		double const r = std::sqrt( 2.0*s.psiAxis.nodes[ 5 ] );
+		double const arc = r*( band.endAngle( r, band.upperHeight, band.upperSlope )
+		                       - band.endAngle( r, band.lowerHeight, band.lowerSlope ) );
+		if ( ns == 13u )
+			BOOST_TEST( std::abs( s.length[ 5 ] - arc ) <= 1.0e-10*arc );
+	}
+	BOOST_TEST( previous <= 1.0e-9 );
+}
+
 /// From the warm start, Newton is quadratic: each step at most 100 times the
 /// square of the one before, until round-off, and five steps in all.
 BOOST_AUTO_TEST_CASE( newtonIsQuadraticFromTheWarmStart )
@@ -415,6 +469,13 @@ BOOST_AUTO_TEST_CASE( theOptionsTakeEffectAndTheRefusalsNameTheirCause )
 	for ( std::size_t m = 0; m < radius.size(); ++m )
 		apart = std::max( apart, std::hypot( loose.radius[ m ] - tight.radius[ m ], loose.z[ m ] - tight.z[ m ] ) );
 	BOOST_TEST( apart/tight.extent <= 1.0e-4 );
+
+	// Coarse data loosens the derived tolerance to its round-off: 64 x 1e-6.
+	options.dataEpsilon = 1.0e-6;
+	meq::InverseBandSolution const coarseData = meq::solveInverseBand( problem, options, radius, z );
+	BOOST_TEST( coarseData.steps.size() < tight.steps.size() );
+	BOOST_TEST( coarseData.steps.back().step <= 64.0e-6 );
+	options.dataEpsilon = 0.0;
 
 	// A cap below what Newton needs is refused, naming its steps.
 	options.maxIterations = 2;
@@ -488,5 +549,41 @@ BOOST_AUTO_TEST_CASE( printAssemblyCost, *boost::unit_test::disabled() )
 		meq::inverseBandResidual( problem, psiAxis, sigmaAxis, radius, z, residual, &jacobian );
 		double const seconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
 		std::printf( "%zu x %zu: residual and Jacobian %.3f s\n", counts.first, counts.second, seconds );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( printJacobianFill, *boost::unit_test::disabled() )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = band.problem();
+	for ( auto counts : { std::pair<std::size_t, std::size_t>{ 17, 33 }, std::pair<std::size_t, std::size_t>{ 33, 65 } } )
+	{
+		meq::BandAxis const psiAxis = meq::chebyshevAxis( counts.first, problem.psiInner, problem.psiOuter );
+		meq::BandAxis const sigmaAxis = meq::chebyshevAxis( counts.second, -1.0, 1.0 );
+		std::vector<double> radius, z, residual, jacobian;
+		band.exactAt( psiAxis, sigmaAxis, radius, z );
+		meq::inverseBandResidual( problem, psiAxis, sigmaAxis, radius, z, residual, &jacobian );
+		std::size_t const size = residual.size();
+		std::size_t const n = size/2;
+		std::size_t all = 0, equilibrium = 0, equilibriumRows = 0, angle = 0;
+		for ( std::size_t row = 0; row < size; ++row )
+		{
+			std::size_t count = 0;
+			for ( std::size_t col = 0; col < size; ++col )
+				count += jacobian[ row*size + col ] != 0.0 ? 1 : 0;
+			all += count;
+			std::size_t const i = ( row % n )/counts.second, j = ( row % n )%counts.second;
+			bool const interior = i > 0 && i + 1 < counts.first && j > 0 && j + 1 < counts.second;
+			if ( row < n && interior )
+			{
+				equilibrium += count;
+				++equilibriumRows;
+			}
+			if ( row >= n && interior )
+				angle = std::max( angle, count );
+		}
+		std::printf( "%zu x %zu: fill %.3f of %zu^2; an equilibrium row %.0f of %zu entries on average, "
+		             "an angle row at most %zu\n", counts.first, counts.second, double( all )/double( size*size ),
+		             size, double( equilibrium )/double( equilibriumRows ), size, angle );
 	}
 }

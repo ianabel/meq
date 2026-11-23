@@ -25,6 +25,7 @@
 
 #include "BandEdge.hpp"
 #include "Dataset.hpp"
+#include "InverseBand.hpp"
 #include "Profiles.hpp"
 
 namespace meq
@@ -268,6 +269,55 @@ namespace meq
 			/// support midplaneCrossing() answers for. After prepare().
 			/// @throws std::logic_error before it.
 			bool supportIsBox() const;
+
+			/**
+			 * A BOX MIRROR'S BAND AS A FIELD-ALIGNED INVERSE EQUILIBRIUM
+			 * (INVERSE-EQUILIBRIUM-PLAN.md, IE-1): X( psi, sigma ) solved by
+			 * meq::solveInverseBand() on psi_N in [ alpha, 1 - alpha ] of the
+			 * solved state's labels, its four sides read from psi~ + psi_c --
+			 * the continuous flux the extraction roots -- and its ends the
+			 * box's (the polygons where they are fitted to the field, the
+			 * planes |z| = AxialEdge otherwise), warm from psi~'s contours.
+			 * F is the solve's own, scaledFInsidePlasma(), with its exact
+			 * slopes. The extraction is not run.
+			 */
+			struct InverseBandRequest
+			{
+				/// alpha. Zero takes [output] MirrorBandEdge.
+				double bandEdge = 0.0;
+				/// The counts are required; denseSolve, if empty, is LAPACK's.
+				InverseBandOptions options;
+				/// The rays' R bracket. Zeros are derived: up to the outer
+				/// label's midplane crossing, down to a thousandth of it.
+				BandWarmStartOptions warmStart;
+				/// The ends as the natural cubic spline through the polygon's
+				/// vertices, not the polygon: a study of the corners' cost.
+				bool smoothEnds = false;
+				/// A start at the options' nodes, psi-major, in place of the
+				/// rays': a session's previous X. Empty: the rays'.
+				std::vector<double> startRadius, startZ;
+			};
+			struct InverseBandResult
+			{
+				InverseBandSolution solution;
+				double psiInner = 0.0;      ///< the solve's labels
+				double psiBoundary = 0.0;
+				/// The warm start at the nodes.
+				std::vector<double> startRadius, startZ;
+				/// At every node: psi~( X ) - psi, and that over | grad psi~ |,
+				/// the node's distance from psi~'s contour of its level.
+				std::vector<double> fluxGap, normalGap;
+				/// The ends' vertices in R and z, lower then upper.
+				std::vector<double> lowerEndRadius, lowerEndZ, upperEndRadius, upperEndZ;
+				double warmSeconds = 0.0;   ///< the warm start's root finds
+				double solveSeconds = 0.0;  ///< the Newton
+			};
+			/// @throws std::logic_error before a successful solve, or for a
+			///         support that is not a box.
+			/// @throws std::runtime_error for an anisotropic run, whose operator
+			///         carries ( 1 - Delta ), not yet posed here; and as
+			///         meq::solveInverseBand() and meq::inverseBandWarmStart() do.
+			InverseBandResult inverseBand( InverseBandRequest const &request );
 
 		private:
 			struct Impl;

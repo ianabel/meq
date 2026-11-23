@@ -29,6 +29,8 @@
 #include "meq/CutRule.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Inverse.hpp"
+#include "meq/InverseBand.hpp"
+#include "meq/PointLocator.hpp"
 #include "meq/LevelSet.hpp"
 #include "meq/MirrorExtraction.hpp"
 #include "meq/MirrorGeometry.hpp"
@@ -40,6 +42,7 @@
 #include "meq/SafetyFactorTangent.hpp"
 #include "meq/Sampler.hpp"
 #include "meq/SourceFactory.hpp"
+#include "meq/ThroatPolygon.hpp"
 #include "meq/StoredEquilibrium.hpp"
 #include "meq/WarmStart.hpp"
 
@@ -1086,6 +1089,7 @@ struct meq::Run::Impl
 	/// Held as writtenSurfaces, and the family as writtenMirror.
 	meq::MirrorGeometry writeMirrorSurfaces( std::string const &file );
 	std::shared_ptr<meq::MirrorGeometry const> writtenMirror;
+	meq::Run::InverseBandResult inverseBand( meq::Run::InverseBandRequest const &request );
 	meq::Run::Samples samplesAt( std::vector<double> const &radius,
 	                             std::vector<double> const &z );
 	int sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction const &field,
@@ -7946,6 +7950,208 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 	writtenSurfaces = std::make_shared<meq::Dataset const>( surfaces.dataset() );
 	writtenMirror = std::make_shared<meq::MirrorGeometry const>( family );
 	return family;
+}
+
+/*
+ * LAPACK'S LU FOR THE BAND'S NEWTON, the dense J x = b of
+ * meq::InverseBandOptions::denseSolve: MFEM links LAPACK (MFEM_USE_LAPACK),
+ * MKL's on this tree, and J's row-major storage is J transposed in LAPACK's
+ * column-major, so it is factored as it lies and solved transposed.
+ */
+extern "C"
+{
+	void dgetrf_( int *, int *, double *, int *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
+	void dgetrs_( char *, int *, int *, double *, int *, int *, double *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
+}
+
+namespace
+{
+	void lapackDenseSolve( std::size_t size, std::vector<double> &matrix, std::vector<double> &rhs )
+	{
+		int n = static_cast<int>( size );
+		int info = 0;
+		std::vector<int> pivots( size );
+		dgetrf_( &n, &n, matrix.data(), &n, pivots.data(), &info );
+		if ( info != 0 )
+			throw std::runtime_error( "meq::Run::inverseBand(): the band's Newton matrix is singular "
+			                          "(LAPACK dgetrf info " + std::to_string( info ) + ")" );
+		char transposed = 'T';
+		int one = 1;
+		dgetrs_( &transposed, &n, &one, matrix.data(), &n, pivots.data(), rhs.data(), &n, &info );
+		if ( info != 0 )
+			throw std::runtime_error( "meq::Run::inverseBand(): LAPACK dgetrs info " + std::to_string( info ) );
+	}
+}
+
+meq::Run::InverseBandResult meq::Run::inverseBand( InverseBandRequest const &request )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::inverseBand(): there is no solved state" );
+	if ( !impl->config->getSource().supportIsBox() )
+		throw std::logic_error( "meq::Run::inverseBand(): the band is a box mirror's, and this support "
+		                        "is not a box" );
+	return impl->inverseBand( request );
+}
+
+/*
+ * THE BAND'S FOUR SIDES ARE psi~ + psi_c: the continuous flux the extraction
+ * roots (ContinuousField.hpp), with its own gradient -- not q~, which is a
+ * second interpolant -- so the boundary rows' Jacobian is exact. Each batch
+ * of boundary nodes is located once by meq::PointLocator.
+ */
+meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRequest const &request )
+{
+	if ( solver->anisotropy() != nullptr )
+		throw std::runtime_error( "meq::Run::inverseBand(): an anisotropic run's operator carries "
+		                          "( 1 - Delta ), which the band's inverse equation does not yet" );
+	if ( !normalised )
+		throw std::runtime_error( "meq::Run::inverseBand(): the band needs the normalised source the "
+		                          "solve used" );
+	ensurePostProcessed();
+
+	meq::Run::InverseBandResult out;
+	out.psiInner = solver->psiAxis();
+	out.psiBoundary = solver->psiBoundary();
+	double const alpha = request.bandEdge > 0.0 ? request.bandEdge : config->getOutput().mirrorBandEdge;
+	if ( !( alpha > 0.0 && alpha < 0.5 ) )
+		throw std::invalid_argument( "meq::Run::inverseBand(): the band edge must lie in ( 0, 1/2 )" );
+
+	mfem::GridFunction const &potential = solver->continuousPotential();
+	mfem::Mesh &mesh = *potential.FESpace()->GetMesh();
+	meq::ConductorField const *conductors = solver->conductorField();
+	auto locator = std::make_shared<meq::PointLocator>( mesh );
+
+	meq::InverseBandProblem problem;
+	problem.psiInner = out.psiInner + alpha*( out.psiBoundary - out.psiInner );
+	problem.psiOuter = out.psiInner + ( 1.0 - alpha )*( out.psiBoundary - out.psiInner );
+	problem.flux = [ &potential, &mesh, conductors, locator ]( std::vector<double> const &radius,
+	                                                          std::vector<double> const &z,
+	                                                          std::vector<double> &psi,
+	                                                          std::vector<double> &dPsidR,
+	                                                          std::vector<double> &dPsidZ )
+	{
+		std::size_t const count = radius.size();
+		mfem::Vector positions( static_cast<int>( 2*count ) );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			positions( static_cast<int>( m ) ) = static_cast<mfem::real_t>( radius[ m ] );
+			positions( static_cast<int>( count + m ) ) = static_cast<mfem::real_t>( z[ m ] );
+		}
+		locator->locate( positions );
+		psi.resize( count );
+		dPsidR.resize( count );
+		dPsidZ.resize( count );
+		mfem::IsoparametricTransformation transformation;
+		mfem::Vector gradient( 2 );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			int const element = locator->elements()[ static_cast<int>( m ) ];
+			if ( locator->codes()[ static_cast<int>( m ) ] == 2 || element < 0 )
+				throw std::runtime_error( "meq::Run::inverseBand(): the band's node at ( "
+				                          + std::to_string( radius[ m ] ) + ", " + std::to_string( z[ m ] )
+				                          + " ) is outside the mesh" );
+			mfem::IntegrationPoint ip;
+			ip.Set2( locator->references()( static_cast<int>( 2*m ) ),
+			         locator->references()( static_cast<int>( 2*m + 1 ) ) );
+			mesh.GetElementTransformation( element, &transformation );
+			transformation.SetIntPoint( &ip );
+			psi[ m ] = potential.GetValue( transformation, ip );
+			potential.GetGradient( transformation, gradient );
+			dPsidR[ m ] = gradient( 0 );
+			dPsidZ[ m ] = gradient( 1 );
+			if ( conductors )
+			{
+				// grad psi_c = R ( B_Z, -B_R ).
+				double bR = 0.0, bZ = 0.0;
+				conductors->poloidalField( radius[ m ], z[ m ], bR, bZ );
+				psi[ m ] += conductors->psi( radius[ m ], z[ m ] );
+				dPsidR[ m ] += radius[ m ]*bZ;
+				dPsidZ[ m ] -= radius[ m ]*bR;
+			}
+		}
+	};
+	meq::NormalisedSource const *source = normalised.get();
+	problem.source = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
+	                             std::vector<double> const &radius, std::vector<double> const &z,
+	                             std::vector<double> &value, std::vector<double> &dFdR,
+	                             std::vector<double> &dFdZ )
+	{
+		std::size_t const count = radius.size();
+		value.resize( count );
+		dFdR.resize( count );
+		dFdZ.resize( count );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			value[ m ] = source->scaledFInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
+			source->scaledFInsidePlasmaSlopes( radius[ m ], z[ m ], psi[ m ], dFdR[ m ], dFdZ[ m ] );
+		}
+	};
+	double const axialEdge = config->getSource().axialEdge;
+	if ( meq::boxEndsFitted( *config ) )
+	{
+		std::vector<meq::ThroatPolygon> const ends = meq::throatPolygonsOf( *config );
+		out.lowerEndRadius = ends[ 0 ].radius;
+		out.lowerEndZ = ends[ 0 ].z;
+		out.upperEndRadius = ends[ 1 ].radius;
+		out.upperEndZ = ends[ 1 ].z;
+	}
+	else
+	{
+		out.lowerEndRadius = { 0.0 };
+		out.lowerEndZ = { -axialEdge };
+		out.upperEndRadius = { 0.0 };
+		out.upperEndZ = { axialEdge };
+	}
+	problem.lowerEnd = request.smoothEnds ? meq::splineEnd( out.lowerEndRadius, out.lowerEndZ )
+	                                      : meq::polygonEnd( out.lowerEndRadius, out.lowerEndZ );
+	problem.upperEnd = request.smoothEnds ? meq::splineEnd( out.upperEndRadius, out.upperEndZ )
+	                                      : meq::polygonEnd( out.upperEndRadius, out.upperEndZ );
+
+	meq::BandWarmStartOptions rays = request.warmStart;
+	if ( rays.radiusHigh == 0.0 )
+	{
+		for ( meq::Knot const &knot : answerCrossing() )
+			rays.radiusHigh = std::max( rays.radiusHigh, knot.value );
+	}
+	if ( rays.radiusLow == 0.0 )
+		rays.radiusLow = 1.0e-3*rays.radiusHigh;
+
+	meq::InverseBandOptions options = request.options;
+	if ( !options.denseSolve )
+		options.denseSolve = lapackDenseSolve;
+	// psi~ is the build's real_t, and so the boundary rows' precision.
+	if ( options.dataEpsilon == 0.0 )
+		options.dataEpsilon = std::numeric_limits<mfem::real_t>::epsilon();
+	if ( options.psiNodes < 3 || options.sigmaNodes < 3 )
+		throw std::invalid_argument( "meq::Run::inverseBand(): at least three nodes in psi and in sigma" );
+
+	auto const warmStart = std::chrono::steady_clock::now();
+	if ( request.startRadius.empty() )
+		meq::inverseBandWarmStart( problem, meq::inverseBandPsiAxis( problem, options ),
+		                           meq::inverseBandSigmaAxis( options ), rays, out.startRadius, out.startZ );
+	else
+	{
+		out.startRadius = request.startRadius;
+		out.startZ = request.startZ;
+	}
+	auto const solveStart = std::chrono::steady_clock::now();
+	out.solution = meq::solveInverseBand( problem, options, out.startRadius, out.startZ );
+	auto const solveEnd = std::chrono::steady_clock::now();
+	out.warmSeconds = std::chrono::duration<double>( solveStart - warmStart ).count();
+	out.solveSeconds = std::chrono::duration<double>( solveEnd - solveStart ).count();
+
+	// The answer against psi~'s contours, node by node.
+	std::vector<double> psi, dR, dZ;
+	problem.flux( out.solution.radius, out.solution.z, psi, dR, dZ );
+	std::size_t const ns = out.solution.sigmaAxis.size();
+	out.fluxGap.resize( psi.size() );
+	out.normalGap.resize( psi.size() );
+	for ( std::size_t m = 0; m < psi.size(); ++m )
+	{
+		out.fluxGap[ m ] = psi[ m ] - out.solution.psiAxis.nodes[ m/ns ];
+		out.normalGap[ m ] = out.fluxGap[ m ]/std::hypot( dR[ m ], dZ[ m ] );
+	}
+	return out;
 }
 
 int meq::Run::Impl::write()

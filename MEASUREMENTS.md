@@ -24996,3 +24996,86 @@ less than 2x to spare at 65 x 65.
 assemble the residual and its Jacobian, row-major; about 5.6 s for Eigen's
 partial-pivoting LU, which MEQ builds for SSE2 alone; a single-thread MKL
 LAPACK `dgetrf` takes about 2 s (M-577).
+
+### M-577
+
+**A SHIPPED MIRROR'S BAND AS A FIELD-ALIGNED INVERSE EQUILIBRIUM (IE-1).**
+`meq::Run::inverseBand()` on `psi_N` in `[ 0.08, 0.92 ]` of the solved
+labels, its sides read from `psi~ + psi_c` with `psi~`'s own gradient, its
+ends the field-fitted throat polygons, warm from the rays, MKL LAPACK's LU,
+`MirrorInverseBand` (the `print*` cases are the studies). Distances in
+metres; the extent is 1.5 m. "Gap" is the worst node's distance from
+`psi~`'s contour of its level, `( psi~( X ) - psi )/| grad psi~ |`.
+
+**`examples/mirror-rotating.toml`**, `k = 2`, at 17 x 33 and 33 x 65 (psi x
+sigma, one Chebyshev domain in sigma):
+
+| PlasmaSize | HDG solve | Newton steps (of the extent) | gap | 49 against 65 in sigma | 25 against 33 in psi |
+|---|---|---|---|---|---|
+| 0.04 | 23 s | 1.9e-3, 2.1e-6, 1.6e-11 | 1.60e-6 | 1.5e-7 | 1.5e-7 |
+| 0.02 (shipped) | 35 s | 1.9e-3, 2.1e-6, 1.6e-11 | 1.64e-7 | 2.6e-9 | 6.8e-8 |
+| 0.01 | 89 s | 1.9e-3, 2.1e-6, 1.6e-11 | 9.4e-9 | 1.8e-10 | 5.0e-8 |
+| 0.02, `k = 3` | 80 s | 1.9e-3, 2.1e-6, 1.6e-11 | 9.5e-9 | 2.7e-10 | 6.8e-8 |
+
+The gap falls at HDG's rate, 3.3 then 4.1. `D ( psi_b - psi_a )` is in
+`[ 0.108, 0.503 ]`. At the shipped mesh, at fixed boundary data, against 33 x
+65: psi at 9, 13, 17, 21, 25 nodes 9.1e-5, 1.8e-6, 1.6e-7, 7.9e-8, 6.8e-8;
+sigma at 17, 25, 33, 49 nodes 2.5e-5, 9.3e-7, 4.4e-8, 2.6e-9. Sigma's floor
+falls with HDG's mesh: it is the edges' face kinks. Psi's does not, nor with
+`k`, nor with the source's tables at 4x and 16x their knot spacing
+(unchanged to four digits).
+
+**THE THROAT'S CORNERS ARE PSI'S FLOOR.** The ends as the natural cubic
+spline through the same polygon vertices (`meq::splineEnd()`), all else
+unchanged: psi at 17, 21, 25 nodes 1.6e-7, 1.0e-8, 9.0e-10 against 33,
+`Z( psi, -+1 )`'s coefficients to 1e-13 where the polygon's sit at 2e-8 to
+6e-8, and the gap unchanged (1.64e-7). Restricting the polygon's comparison
+to `| sigma | <= 0.8` takes 6.8e-8 only to 5.4e-8: a corner's kink in the end
+data reaches the interior.
+
+Single (`builds/single`, `psi~` in float): two Newton steps, 1.9e-3 and
+2.0e-6, the derived tolerance being 64 epsilon of the float data (the step
+stagnates at 2e-9 of the extent, about 3e-9 m); gap 1.54e-7; the same
+count ladders to three digits.
+
+**GF1** (`gf1.py`'s configuration, `k = 2`, `tau0 = 30`). **One Chebyshev
+domain in sigma fails**: at 33 x 17, 33 x 25 and 33 x 33 Newton wanders for 30
+steps (0.002 to 0.4 of the extent) on every mesh, from the rays and from the
+65-node answer interpolated; at 33 x 65 it converges in five steps, but the
+gap is 2.1e-3, 1.31e-3 and 1.31e-3 at PlasmaSize 0.1, 0.05 and 0.025 -- the
+band's own error, since it does not move with HDG. The middle line's
+curvature is -0.1 to -0.17 1/m except at the midplane, where it is +6.55 at
+`z = 0` and -0.61 at `z = -+0.19`: the current bends every line within a few
+centimetres of `z = 0`, where CGL's spacing is 7 cm at 65 nodes. At 0.05, 17
+x sigma against 17 x 193: 1.3e-3 at 65, 2.4e-4 at 97, 4.1e-5 at 129, the gap
+5.0e-5 at 193.
+
+**Two sigma domains** (`sigmaDomains = 2`, split at `sigma = 0`, patched C^1):
+at 0.05, 17 x 2 x n against 17 x 2 x 97: 2.1e-4, 1.2e-5, 3.2e-6 at 17, 25,
+33 per half, then a 4e-6 to 1e-5 floor; the gap 3.4e-4 at 17 and 4.7e-5 to
+5.3e-5 from 25 per half, the 193-node CGL value; four Newton steps at every
+count. Under refinement, 17 x 2 x 33 and 25 x 2 x 49:
+
+| PlasmaSize | HDG solve | Newton steps | gap, 17 x 2 x 33 | gap, 25 x 2 x 49 | `D ( psi_b - psi_a )` |
+|---|---|---|---|---|---|
+| 0.1 (shipped) | 41 s | 3.2e-3, 4.5e-5, 3.5e-7, 1.8e-11 | 1.18e-3 | 1.11e-3 | [ 0.099, 0.612 ] |
+| 0.05 | 52 s | 3.2e-3, 2.6e-5, 3.1e-9, 2.0e-15 | 5.2e-5 | 4.3e-5 | [ 0.099, 0.617 ] |
+| 0.025 | 112 s | 3.2e-3, 2.4e-5, 3.1e-9, 1.6e-15 | 3.1e-6 | 3.2e-6 | [ 0.099, 0.618 ] |
+
+Single, 17 x 2 x 33 on the shipped mesh: three steps (3.2e-3, 4.5e-5, 3.9e-7,
+the last under the float data's tolerance), gap 1.185e-3 as in double. GF1's
+Newton constant, each step over the square of the last, reads up to 173 on
+this mesh (the rotating mirror's up to 4); `MirrorInverseBand` holds both to
+1000.
+
+The rotating mirror on two domains, against its one-domain 17 x 65: 1.8e-7,
+2.6e-8, 4.0e-9 at 13, 17, 25 per half (one domain: 9.3e-7 at 25, 4.4e-8 at
+33), the gap unchanged.
+
+**COST**, independent of HDG's mesh and `k` but for the rays' point
+location: the rotating mirror at 17 x 33, 0.21 s warm start and 0.15 s of
+Newton; at 33 x 65, 1.2 to 1.7 s and 6.0 to 7.4 s. GF1 at 17 x 2 x 33, 0.34
+to 0.44 s and 1.1 to 1.4 s; at 25 x 2 x 49, 1.0 to 1.3 s and 10 to 11 s. Each
+Newton step is one dense LU: an interior equilibrium row couples every
+unknown (`d_psi` of a quantity built from `X_sigma`), so the Jacobian is 44%
+full at 17 x 33 and 47% at 33 x 65 (`InverseBandTests`' `printJacobianFill`).
