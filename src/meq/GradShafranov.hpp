@@ -3563,7 +3563,7 @@ namespace meq
 			 * ( q, psi, psihat ), into @a into on the post-processed space,
 			 * as postProcess() makes it of the solution. After a
 			 * postProcess(), which builds that space. Refuses what
-			 * solveTangent() refuses, and a field anisotropy.
+			 * reconstructFields() refuses.
 			 */
 			void reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into );
 
@@ -3574,10 +3574,41 @@ namespace meq
 			 * tangent's psi* and q* -- what the q-driven Jacobian
 			 * differences the extraction along (meq::SafetyFactorEquilibrium).
 			 * @a psiStar and @a qStar must be on the post-processed spaces.
-			 * After a postProcess(); refuses what reconstructPotential() does.
+			 * After a postProcess().
+			 *
+			 * REFUSED WHERE THE RECONSTRUCTION FREEZES A COEFFICIENT THAT
+			 * MOVES WITH THE STATE: a reaction-following tau, which it reads
+			 * at the solved psi_h, and an anisotropy that is a flux law, which
+			 * MFEM freezes at the reconstructed state's own psi (so at a
+			 * tangent's) and whose conductor load is an offset a tangent must
+			 * not carry. There the reconstruction is not linear in the state,
+			 * and its frozen-coefficient map misses the coefficient's own
+			 * derivative (MEASUREMENTS.md M-575): reconstructState() is the
+			 * map itself.
 			 */
 			void reconstructFields( mfem::Vector const &state, mfem::GridFunction &psiStar,
 			                        mfem::GridFunction &qStar );
+
+			/**
+			 * psi* AND q* OF @a state AS postProcess() WOULD MAKE THEM WERE
+			 * @a state THE SOLUTION: DarcyForm::Reconstruct() with every
+			 * coefficient it freezes -- a reaction-following tau
+			 * (setTauFollowsReaction()), a field anisotropy's B -- read at
+			 * @a frozenAt, or at @a state itself when that is null. Null makes
+			 * it the reconstruction as a function of the state, nonlinear in it
+			 * where those coefficients move; the solved state makes it the
+			 * frozen-coefficient map, linear in @a state, which is the
+			 * reconstruction's derivative only where nothing frozen moves
+			 * (MEASUREMENTS.md M-575). The source's labels as they stand. Of
+			 * the solved state, either way, it is postProcess()'s pair.
+			 *
+			 * q* in MEQ's sign; @a psiStar and @a qStar on the post-processed
+			 * spaces. After a postProcess(). Refuses @a frozenAt beside an
+			 * anisotropy that is a flux law, which MFEM freezes at @a state's
+			 * own psi whatever this reads.
+			 */
+			void reconstructState( mfem::Vector const &state, mfem::GridFunction &psiStar,
+			                       mfem::GridFunction &qStar, mfem::Vector const *frozenAt = nullptr );
 
 			/**
 			 * J AT A RETAINED LINEARISATION, WITH THE BORDER. Assembles and

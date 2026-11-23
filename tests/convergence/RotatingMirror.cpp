@@ -87,6 +87,7 @@
 #include <map>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -105,6 +106,7 @@
 #include "convergence/ConvergenceHarness.hpp"
 #include "convergence/GeqReference.hpp"
 #include "convergence/MirrorMachine.hpp"
+#include "convergence/ReconstructionMiss.hpp"
 #include "convergence/RoundOffFloor.hpp"
 
 #include "SourceTree.hpp"
@@ -5477,6 +5479,67 @@ BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadrati
 BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic )
 {
 	followingTauIsQuadratic( true, false );
+}
+
+/*
+ * 5d. THE RECONSTRUCTION UNDER THE FOLLOWING tau ON THE CUT RULE (M-575,
+ * convergence/ReconstructionMiss.hpp): case 5b's three-species answer,
+ * post-processed, and along the state itself the reconstruction's
+ * difference against its frozen-coefficient map. The control -- the frozen
+ * map is linear -- is asserted; the miss, tau's own derivative, is printed.
+ * And the tangent reconstructFields() makes must be the derivative: RED
+ * until MFEM's reconstruction takes d tau
+ * (HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md).
+ */
+BOOST_AUTO_TEST_CASE( theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule )
+{
+	MirrorProfiles const three = threeSpecies( 2.0e20 );
+	Options o;
+	o.level = 0;
+	o.order = 2;
+	o.stem = borderStem;
+	o.profiles = &three;
+	o.gaugeKnots = borderKnots;
+	o.cutRule = true;
+	o.fittedEnds = true;
+	o.tauFollowsReaction = 10.0;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	meq::GradShafranovSolver &solver = *run->solver;
+	solver.postProcess();
+	auto const [ following, points ] = meq::tests::followingPoints( solver );
+	std::printf( "\n  THREE SPECIES AT M = 6, 2e20, level 0, k = 2, cut rule, theta = 10: %d of %d face "
+	             "points on the following branch\n", following, points );
+	mfem::Vector const dx( solver.state() );
+	std::vector<double> const ladder{ 1.0e-1, 3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3, 3.0e-4, 1.0e-4 };
+	meq::tests::ReconstructionMiss const miss =
+		meq::tests::measureReconstructionMiss( solver, dx, "the mirror, along the state", ladder );
+	meq::tests::ReconstructionRung const &first = miss.rungs.front();
+	for ( int q = 0; q < 4; ++q )
+	{
+		BOOST_TEST( first.control[ q ] < meq::tests::linearDifferenceFloor( first.step ),
+			meq::tests::reconstructedName( q ) << ": the frozen map's own difference misses it by "
+			<< first.control[ q ] << " at step " << first.step );
+		std::printf( "    %s: the frozen map misses the derivative by %.3e, the ladder's spread %.3e\n",
+		             meq::tests::reconstructedName( q ), miss.miss[ q ], miss.spread[ q ] );
+	}
+	meq::tests::ReconstructedFields tangent;
+	try
+	{
+		tangent = meq::tests::tangentFields( solver, dx );
+	}
+	catch ( std::logic_error const &refused )
+	{
+		BOOST_ERROR( "reconstructFields() refuses the following tau: MFEM's Reconstruct() takes no d tau "
+			"(HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md): " << refused.what() );
+		return;
+	}
+	meq::tests::ReconstructionMiss const carried =
+		meq::tests::measureReconstructionMiss( solver, dx, "the mirror, the tangent", ladder, &tangent );
+	for ( int q = 0; q < 4; ++q )
+		BOOST_TEST( carried.miss[ q ] <= 2.0*carried.spread[ q ], meq::tests::reconstructedName( q )
+			<< ": the tangent misses the difference by " << carried.miss[ q ] << ", the ladder's spread "
+			<< carried.spread[ q ] );
 }
 
 /*

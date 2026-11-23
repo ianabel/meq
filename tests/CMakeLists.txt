@@ -184,6 +184,10 @@ set(MEQ_CONVERGENCE_TESTS
 	# J^{-1} at a retained linearisation with psi_ax's border -- the bordered
 	# tangent, retained to the bit, and 1/sigma_min from it.
 	LinearisedSolve
+	# The reconstruction's tangent against a difference of the reconstruction:
+	# the frozen-coefficient map, and what a following tau's derivative adds
+	# to it (M-575).
+	ReconstructionTangent
 	# The point routes and the integrands as data under a Device (M-386):
 	# each against its host loop. Skips loudly with no Device; the arms below
 	# configure one.

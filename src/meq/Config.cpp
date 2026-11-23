@@ -2254,7 +2254,8 @@ namespace meq
 					                     "SafetyFactorFile): the q-driven loop differentiates q along a "
 					                     "tangent's psi* (GradShafranovSolver::reconstructFields()), and the "
 					                     "reconstruction holds tau at the solved psi_h, so a tangent's psi* "
-					                     "would miss tau's own derivative" );
+					                     "would miss tau's own derivative (MEASUREMENTS.md M-575; MFEM's "
+					                     "reconstruction takes no d tau yet). Set Tau instead" );
 			}
 
 			/*

@@ -17504,10 +17504,11 @@ namespace
 		if ( !postProcessed )
 			throw std::logic_error( "meq::GradShafranovSolver::reconstructPotential: postProcess() "
 			                        "has not run, so the post-processed space is not built" );
-		if ( reactionStabilization || fieldAnisotropyValue != nullptr )
+		if ( reactionStabilization || anisotropyIsAFluxLaw() )
 			throw std::logic_error( "meq::GradShafranovSolver::reconstructPotential: refused beside a "
-			                        "reaction-following tau or a field anisotropy, whose "
-			                        "reconstruction reads the solution's own field" );
+			                        "reaction-following tau or an anisotropy that is a flux law, which the "
+			                        "reconstruction freezes at a state, so it is not linear in the state "
+			                        "(reconstructState() is the map itself; MEASUREMENTS.md M-575)" );
 		mfem::Vector copy( state );
 		mfem::BlockVector sol;
 		sol.Update( copy, darcy->GetOffsets() );
@@ -17523,13 +17524,72 @@ namespace
 	{
 		if ( !postProcessed )
 			throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: postProcess() has not run" );
-		if ( reactionStabilization || fieldAnisotropyValue != nullptr )
+		if ( reactionStabilization || anisotropyIsAFluxLaw() )
 			throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: refused beside a "
-			                        "reaction-following tau or a field anisotropy" );
+			                        "reaction-following tau or an anisotropy that is a flux law: the "
+			                        "reconstruction freezes it at a state, and its frozen-coefficient map "
+			                        "misses the coefficient's own derivative (MEASUREMENTS.md M-575)" );
 		mfem::Vector copy( state );
 		mfem::BlockVector sol;
 		sol.Update( copy, darcy->GetOffsets() );
 		mfem::Vector trace( copy, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
+		mfem::GridFunction totalFlux( totalFluxGf ), enrichedTrace( enrichedTraceGf );
+		psiStar = postProcessedGf;
+		qStar = enrichedFluxGf;
+		darcy->Reconstruct( sol, trace, totalFlux, qStar, psiStar, enrichedTrace );
+		qStar.Neg();
+	}
+
+	void GradShafranovSolver::reconstructState( mfem::Vector const &state, mfem::GridFunction &psiStar,
+	                                            mfem::GridFunction &qStar, mfem::Vector const *frozenAt )
+	{
+		if ( !postProcessed )
+			throw std::logic_error( "meq::GradShafranovSolver::reconstructState: postProcess() has not run" );
+		int const size = blockOffsets[ 3 ];
+		if ( state.Size() != size || ( frozenAt && frozenAt->Size() != size ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::reconstructState: a state is not "
+			                             "state-sized" );
+		if ( frozenAt && anisotropyIsAFluxLaw() )
+			throw std::logic_error( "meq::GradShafranovSolver::reconstructState: a frozen state beside "
+			                        "an anisotropy that is a flux law, which MFEM freezes at the "
+			                        "reconstructed state's own psi whatever this reads" );
+		mfem::Vector copy( state );
+		mfem::BlockVector sol;
+		sol.Update( copy, darcy->GetOffsets() );
+		mfem::Vector trace( copy, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
+
+		/*
+		 * WHAT THE RECONSTRUCTION FREEZES, READ AT @a frozenAt OR AT THE STATE:
+		 * postProcess()'s two freezes, at another state. A raw host view of
+		 * the potential and flux blocks, as postProcess() reads the solution's;
+		 * each is thawed on the way out.
+		 */
+		mfem::Vector const &at = frozenAt ? *frozenAt : copy;
+		mfem::real_t const *atHost = at.HostRead();
+		mfem::GridFunction psi( potentialFes.get(), const_cast<mfem::real_t *>( atHost ) + blockOffsets[ 1 ] );
+		struct Frozen
+		{
+			GradShafranovSolver &solver;
+			Frozen( GradShafranovSolver &solverIn, mfem::GridFunction const &psiIn, mfem::real_t const *flux )
+				: solver( solverIn )
+			{
+				solver.freezeReactionStabilisation( &psiIn );
+				if ( solver.fieldAnisotropyValue != nullptr )
+				{
+					solver.solvedFluxHost = flux;
+					solver.fluxLawReadsTheSolvedFlux = true;
+				}
+			}
+			~Frozen()
+			{
+				solver.freezeReactionStabilisation( nullptr );
+				solver.fluxLawReadsTheSolvedFlux = false;
+				solver.solvedFluxHost = nullptr;
+			}
+			Frozen( Frozen const & ) = delete;
+			Frozen &operator=( Frozen const & ) = delete;
+		} const frozen( *this, psi, atHost + blockOffsets[ 0 ] );
+
 		mfem::GridFunction totalFlux( totalFluxGf ), enrichedTrace( enrichedTraceGf );
 		psiStar = postProcessedGf;
 		qStar = enrichedFluxGf;
