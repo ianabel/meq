@@ -3559,25 +3559,78 @@ namespace meq
 			                   int passes = linearisedRefinementPasses );
 
 			/**
-			 * psi* OF @a state -- DarcyForm::Reconstruct() of an arbitrary
-			 * ( q, psi, psihat ), into @a into on the post-processed space,
-			 * as postProcess() makes it of the solution. After a
-			 * postProcess(), which builds that space. Refuses what
-			 * solveTangent() refuses, and a field anisotropy.
+			 * dF/dp AT FIXED psi ALONG WHAT A TANGENT MOVES IN THE SOURCE
+			 * BESIDE THE STATE -- its labels, its profile's parameters -- at
+			 * ( R, z, psi ): the inside value where the cut rule applies.
+			 * tangentSourceMotion() makes one; empty is none.
 			 */
-			void reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into );
+			using SourceMotion = std::function<double( double, double, double )>;
 
 			/**
-			 * psi* AND q* OF @a state TOGETHER, q* in MEQ's sign as
-			 * postProcessedFlux() is: reconstructPotential() with the flux it
-			 * discards. Linear in the state, so of a tangent it is the
-			 * tangent's psi* and q* -- what the q-driven Jacobian
-			 * differences the extraction along (meq::SafetyFactorEquilibrium).
-			 * @a psiStar and @a qStar must be on the post-processed spaces.
-			 * After a postProcess(); refuses what reconstructPotential() does.
+			 * psi* OF @a state -- reconstructFields()'s potential alone, into
+			 * @a into on the post-processed space. After a postProcess(),
+			 * which builds that space; refuses what reconstructFields()
+			 * refuses.
 			 */
-			void reconstructFields( mfem::Vector const &state, mfem::GridFunction &psiStar,
-			                        mfem::GridFunction &qStar );
+			void reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into,
+			                           SourceMotion const &motion = {} );
+
+			/**
+			 * THE RECONSTRUCTION'S TANGENT AT THE SOLVED STATE ALONG
+			 * @a direction: psi* and q* of it, q* in MEQ's sign as
+			 * postProcessedFlux() is -- what the q-driven Jacobian differences
+			 * the extraction along (meq::SafetyFactorEquilibrium).
+			 * @a psiStar and @a qStar must be on the post-processed spaces.
+			 * After a postProcess().
+			 *
+			 * At a fixed tau the reconstruction is linear in the state, and
+			 * this is DarcyForm::Reconstruct() of @a direction. Under a
+			 * reaction-following tau it is DarcyForm::ReconstructTangent()
+			 * with tau held at the solved psi_h and its derivative along the
+			 * tangent as data: d tau/d psi along @a direction, and
+			 * ( 1/R ) d/dpsi[ @a motion ] for what else the tangent moves
+			 * (MEASUREMENTS.md M-575). @a motion means nothing at a fixed tau.
+			 *
+			 * Refuses an anisotropy that is a flux law: MFEM freezes it at the
+			 * reconstructed state's own psi, and its tangent is not built.
+			 */
+			void reconstructFields( mfem::Vector const &direction, mfem::GridFunction &psiStar,
+			                        mfem::GridFunction &qStar, SourceMotion const &motion = {} );
+
+			/**
+			 * reconstructFields()'s @a motion for a tangent that moves psi_ax
+			 * by @a dAxis, psi_bnd by @a dBoundary and gg' along
+			 * @a ggPrimeDirection (a NormalisedMHDSource's; null for none):
+			 * the normalised source's own derivatives, inside values where the
+			 * cut rule applies, as the border columns' face term reads them.
+			 * Empty without a reaction-following tau, which is the only
+			 * reader; beside one, @throws std::logic_error without a
+			 * normalised source, or with a direction beside a source that is
+			 * not a NormalisedMHDSource.
+			 */
+			SourceMotion tangentSourceMotion( double dAxis, double dBoundary,
+			                                  std::shared_ptr<Profile const> ggPrimeDirection ) const;
+
+			/**
+			 * psi* AND q* OF @a state AS postProcess() WOULD MAKE THEM WERE
+			 * @a state THE SOLUTION: DarcyForm::Reconstruct() with every
+			 * coefficient it freezes -- a reaction-following tau
+			 * (setTauFollowsReaction()), a field anisotropy's B -- read at
+			 * @a frozenAt, or at @a state itself when that is null. Null makes
+			 * it the reconstruction as a function of the state, nonlinear in it
+			 * where those coefficients move; the solved state makes it the
+			 * frozen-coefficient map, linear in @a state, which is the
+			 * reconstruction's derivative only where nothing frozen moves
+			 * (MEASUREMENTS.md M-575). The source's labels as they stand. Of
+			 * the solved state, either way, it is postProcess()'s pair.
+			 *
+			 * q* in MEQ's sign; @a psiStar and @a qStar on the post-processed
+			 * spaces. After a postProcess(). Refuses @a frozenAt beside an
+			 * anisotropy that is a flux law, which MFEM freezes at @a state's
+			 * own psi whatever this reads.
+			 */
+			void reconstructState( mfem::Vector const &state, mfem::GridFunction &psiStar,
+			                       mfem::GridFunction &qStar, mfem::Vector const *frozenAt = nullptr );
 
 			/**
 			 * J AT A RETAINED LINEARISATION, WITH THE BORDER. Assembles and
@@ -3785,9 +3838,12 @@ namespace meq
 			 * of an interior face by its own element. An instrument: what a
 			 * test checks the reading's classification against, and the
 			 * branch each point is on, whose switching within a difference's
-			 * step is a kink. Empty without a following tau. After prepare().
+			 * step is a kink. @a order, where not negative, is the face rule's
+			 * order instead of the integrators' 2 max( k, k ): 2 ( k + 1 ) is
+			 * the reconstruction's one-sided rule on its enriched spaces.
+			 * Empty without a following tau. After prepare().
 			 */
-			std::vector<FaceReading> followingTauReading( mfem::Vector const &state ) const;
+			std::vector<FaceReading> followingTauReading( mfem::Vector const &state, int order = -1 ) const;
 
 			/// One element's local HDG block at the state: elementLocalSpectra().
 			struct LocalSpectrum
