@@ -240,10 +240,29 @@ at every face point, with :math:`\tau_b` the stabilisation above and
 :math:`c` read at the iterate's own :math:`\psi` there. :math:`\tau` then
 depends on the solution, as Nguyen, Peraire and Cockburn's :math:`s(u, \hat u)`
 does, and MEQ carries its derivative into every block and border column of
-the Jacobian, so Newton is quadratic. Where the reaction is weak — the
+the Jacobian, so Newton is quadratic, and into the tangent of the
+reconstruction :math:`\psi^*`, :math:`q^*`, which a :math:`q`-driven run
+differentiates. Where the reaction is weak — the
 vacuum, the edge — it is :math:`\tau_b` exactly. It does not lift a fold the
-posed problem has of its own. The margin is set by the fold: on MEQ's
-three-species mirror it is above 6. It is off by default, and host only.
+posed problem has of its own. On the faces of an element it gives
+:math:`(k+1)\int_{\partial K}\tau\,ds/|K| \ge \theta\,\bar c_{\partial K}`,
+:math:`\bar c_{\partial K}` the mean of :math:`c` over them, so the element's
+ratio to the criterion is at most :math:`(c_K/\bar c_{\partial K})/\theta`,
+:math:`c_K` the largest :math:`c` in it: below one wherever :math:`\theta`
+exceeds how far :math:`c` peaks inside the element above its faces. The margin
+that solves is set by the fold instead: on the GF1 benchmark it is above 6.
+**Under a fixed** :math:`\tau` **a converged answer with an element past the
+criterion is refused** (:doc:`running`); the following :math:`\tau` is not
+checked. **It is the host's default**, at :math:`\theta = 10`, wherever the
+file sets no ``Tau`` key: an empirical margin, above the fold on every case
+measured, and not one the bound above derives, since nothing bounds how far
+:math:`c` peaks inside an element. Under ``--device`` the default is the fixed
+:math:`\tau`, because parts of its solve are still host loops there. Beside the exact cut rule
+:math:`c` at a face point is read as the rule classifies that point: on the
+level set the rule cuts — :math:`\psi_h`, plus the conductor flux's
+interpolant under the conductor split — by the element on that side of the
+face, so it vanishes on the part of a cut element outside the plasma, at both
+of a box's labels and, by the element's membership, at its throat.
 Measure the margin and the accuracy on your own problem before relying on
 it; the figures are in ``MEASUREMENTS.md``.
 

@@ -306,6 +306,7 @@ set_target_properties(toml11::toml11 PROPERTIES
 # offsets and a second set of finite element spaces around what DarcyForm now
 # owns itself. What was left of its job lives on GradShafranovSolver.
 set(MEQ_CORE_SOURCES
+	src/meq/BandEdge.cpp
 	src/meq/BoundaryShape.cpp
 	src/meq/BuildInfo.cpp
 	src/meq/Coils.cpp
@@ -315,11 +316,14 @@ set(MEQ_CORE_SOURCES
 	src/meq/ContinuousField.cpp
 	src/meq/ContinuousFieldDevice.cpp
 	src/meq/CriticalPoints.cpp
+	src/meq/CutRoute.cpp
+	src/meq/CutRouteDevice.cpp
 	src/meq/CutRule.cpp
 	src/meq/Estimator.cpp
 	src/meq/Crossings.cpp
 	src/meq/Dataset.cpp
 	src/meq/DeviceNPCDevice.cpp
+	src/meq/Dual.cpp
 	src/meq/AxisSearch.cpp
 	src/meq/AxisSearchDevice.cpp
 	src/meq/DeviceBasis.cpp
@@ -363,6 +367,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/StoredEquilibrium.cpp
 	src/meq/SurfaceAverage.cpp
 	src/meq/SurfaceFit.cpp
+	src/meq/ThroatPolygon.cpp
 	src/meq/WarmStart.cpp
 	src/meq/Zernike.cpp)
 
@@ -374,7 +379,10 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/ContinuousFieldDevice.cpp
 	src/meq/CriticalPoints.cpp
 	src/meq/Crossings.cpp
+	src/meq/CutRoute.cpp
+	src/meq/CutRouteDevice.cpp
 	src/meq/DeviceNPCDevice.cpp
+	src/meq/Dual.cpp
 	src/meq/AxisSearch.cpp
 	src/meq/AxisSearchDevice.cpp
 	src/meq/DeviceBasis.cpp
@@ -609,6 +617,40 @@ if(MEQ_CORE_SOURCES_PRESENT)
 	# business setting on its caller's behalf.
 	target_compile_definitions(meq_core_objects PRIVATE EIGEN_DONT_PARALLELIZE)
 
+	# UPSTREAM'S COMPENSATED RESIDUAL, [solver] CompensatedResidual. LANDED
+	# MEANS THE SYMBOL IS IN THE INSTALL'S HEADER (CLAUDE.md), so it is read
+	# there and nowhere else: until it is, the key is refused at run time with
+	# that said. The request is ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md.
+	set(_meq_darcy_hyb "${MFEM_DIR}/include/mfem/fem/darcy/darcyhybridization.hpp")
+	set(MEQ_MFEM_HAS_COMPENSATED_RESIDUAL OFF)
+	if(EXISTS "${_meq_darcy_hyb}")
+		file(STRINGS "${_meq_darcy_hyb}" _meq_compensated REGEX "SetCompensatedResidual")
+		if(_meq_compensated)
+			set(MEQ_MFEM_HAS_COMPENSATED_RESIDUAL ON)
+			target_compile_definitions(meq_core_objects PUBLIC MEQ_MFEM_HAS_COMPENSATED_RESIDUAL)
+		endif()
+	endif()
+	message(STATUS "meq: MFEM's compensated residual (SetCompensatedResidual): ${MEQ_MFEM_HAS_COMPENSATED_RESIDUAL}")
+	# AND ITS SIBLINGS, read the same way: the element loop compensated
+	# (CanCompensateElementLoop()) and B and C assembled exactly, rounded once
+	# (SetCompensatedAssembly(), [solver] CompensatedAssembly).
+	set(MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP OFF)
+	set(MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY OFF)
+	if(EXISTS "${_meq_darcy_hyb}")
+		file(STRINGS "${_meq_darcy_hyb}" _meq_loop REGEX "CanCompensateElementLoop")
+		if(_meq_loop)
+			set(MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP ON)
+			target_compile_definitions(meq_core_objects PUBLIC MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP)
+		endif()
+		file(STRINGS "${_meq_darcy_hyb}" _meq_assembly REGEX "SetCompensatedAssembly")
+		if(_meq_assembly)
+			set(MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY ON)
+			target_compile_definitions(meq_core_objects PUBLIC MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY)
+		endif()
+	endif()
+	message(STATUS "meq: MFEM's compensated element loop (CanCompensateElementLoop): ${MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP}")
+	message(STATUS "meq: MFEM's compensated assembly (SetCompensatedAssembly): ${MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY}")
+
 	# Both src/ and src/meq/ are on the include path, so a header can be
 	# reached either as "Config.hpp" (which is how the existing sources
 	# include each other) or as "meq/Config.hpp".
@@ -771,6 +813,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 				LANGUAGE CUDA
 				COMPILE_OPTIONS "--expt-extended-lambda;--expt-relaxed-constexpr")
 		set_source_files_properties(
+			src/meq/CutRouteDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp
@@ -778,6 +821,9 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			PROPERTIES
 				LANGUAGE CUDA
 				COMPILE_OPTIONS "--expt-extended-lambda;--expt-relaxed-constexpr;-fmad=false")
+		# CutRouteDevice.cpp takes it because K1 and K3 are meq::CutRule's own
+		# arithmetic, held to the host's certificate and points to the bit
+		# (CutRouteTests), and K4's sums are ordered for DeviceRows' contract.
 		# ContinuousFieldDevice.cpp takes it too: its one kernel is the host
 		# route's loop over meq::LinearBlocks, operation for operation, and its
 		# acceptance under `debug` is equality to the bit (M-385). So does
@@ -819,6 +865,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		list(APPEND MEQ_CORE_SOURCES_DEVICE_LANGUAGE
 			src/meq/AxisSearchDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp
+			src/meq/CutRouteDevice.cpp
 			src/meq/DeviceNPCDevice.cpp
 			src/meq/DeviceQuadratureDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
@@ -840,7 +887,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 			"meq: ${_meq_device_file_count} sources compile as CUDA, arch ${_meq_cuda_arch}")
 	elseif(MFEM_FOUND AND MFEM_USE_HIP)
 		enable_language(HIP)
-		# THE SAME NINE, AND THE LIST IS SHARED WITH THE CUDA ARM RATHER THAN
+		# THE SAME TEN, AND THE LIST IS SHARED WITH THE CUDA ARM RATHER THAN
 		# RESTATED. This arm carried two of them for as long as there were two,
 		# and a device file added to the CUDA branch did not reach it -- which
 		# is not a slow path but a COMPILE ERROR, mfem::forall's static_assert
@@ -851,6 +898,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		set(MEQ_CORE_SOURCES_DEVICE_LANGUAGE
 			src/meq/AxisSearchDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp
+			src/meq/CutRouteDevice.cpp
 			src/meq/DeviceNPCDevice.cpp
 			src/meq/DeviceQuadratureDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
@@ -868,6 +916,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		# arm is -- cuDSS restricts MEQ to CUDA today -- so it is written to
 		# follow the CUDA arm's decisions rather than to be discovered later.
 		set_source_files_properties(
+			src/meq/CutRouteDevice.cpp
 			src/meq/DeviceRowsDevice.cpp
 			src/meq/ResidentIterateDevice.cpp
 			src/meq/ContinuousFieldDevice.cpp

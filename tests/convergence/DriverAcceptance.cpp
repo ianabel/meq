@@ -2632,6 +2632,21 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesASolverItCannotHonour )
 	// DRIVER because it needs an mfem::Device that the driver does not create.
 	// Asserted unconditionally, because the refusal does not depend on whether
 	// this build has cuDSS -- that is the point of it.
+	// CompensatedResidual and CompensatedAssembly: refused where MFEM has no
+	// SetCompensatedResidual() / SetCompensatedAssembly(), and solved where it
+	// has, on the host as on a device: MFEM compensates the element loop
+	// where CanCompensateElementLoop() holds (MEASUREMENTS.md M-552).
+	write( "driver-acceptance-compensated.toml", "CompensatedResidual = true\n" );
+	BOOST_TEST( run( "driver-acceptance-compensated.toml" )
+	            == ( meq::GradShafranovSolver::compensatedResidualAvailable() ? 0 : 1 ),
+	            "[solver] CompensatedResidual = true must exit 1 where MFEM has no "
+	            "SetCompensatedResidual(), and solve where it has" );
+	write( "driver-acceptance-compensated-assembly.toml", "CompensatedAssembly = true\n" );
+	BOOST_TEST( run( "driver-acceptance-compensated-assembly.toml" )
+	            == ( meq::GradShafranovSolver::compensatedAssemblyAvailable() ? 0 : 1 ),
+	            "[solver] CompensatedAssembly = true must exit 1 where MFEM has no "
+	            "SetCompensatedAssembly(), and solve where it has" );
+
 	write( "driver-acceptance-cudss.toml", "TraceSolver = \"cudss\"\n" );
 	BOOST_TEST( run( "driver-acceptance-cudss.toml" ) == 1,
 	            "TraceSolver = \"cudss\" must exit 1 from the driver. If this "
@@ -2830,10 +2845,11 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesThreadedAssemblyOnADevice )
 
 /*
  * [discretisation] TauFollowsReaction UNDER A DEVICE IS REFUSED, AND ON THE
- * HOST IT RUNS. A state-dependent tau puts the face constraint on MFEM's live
- * non-linear slot, which every batched and device face route declines, so
- * under --device the solve would run on one host core (DEVICE-PLAN.md section
- * 8). Asserted on the PAIRING, as theDriverRefusesThreadedAssemblyOnADevice
+ * HOST IT RUNS. Its residual and gradient take upstream's device seam, but its
+ * border columns' face term, the frozen tau of the reconstruction and a
+ * rotating source's residual are host loops, so under --device part of the
+ * solve would run on one host core (DEVICE-PLAN.md section 8). Asserted on the
+ * PAIRING, as theDriverRefusesThreadedAssemblyOnADevice
  * is, so a driver refusing the key everywhere fails too; the host cell is also
  * the key's one run through the driver on the plain, unbordered Newton.
  */
@@ -2858,8 +2874,8 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAFollowingTauOnADevice )
 		return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
 	};
 	BOOST_TEST( runWith( "--device debug" ) == 1,
-	            "TauFollowsReaction under --device must exit 1: accepted, the solve "
-	            "would run on one host core under the Device" );
+	            "TauFollowsReaction under --device must exit 1: accepted, part of the "
+	            "solve would run on one host core under the Device" );
 	BOOST_TEST( runWith( "" ) == 0,
 	            "TauFollowsReaction on the host must solve, or the refusal is broader "
 	            "than the reason for it" );
@@ -2867,8 +2883,9 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAFollowingTauOnADevice )
 }
 
 /*
- * [discretisation.cut] REACHES THE SOLVER. The driver does not switch the cut
- * rule on (EDGE-NEWTON-PLAN.md CE-5), so the keys move no answer; what shows
+ * [discretisation.cut] REACHES THE SOLVER. Off a box the driver does not
+ * switch the cut rule on (EDGE-NEWTON-PLAN.md CE-5), so on this file the keys
+ * move no answer; what shows
  * they are read is the PAIRING: an interface order meq::CutRule cannot build
  * (17, above its 16) is refused by the solver, exit 1, while the same file
  * with every key at a value the rule takes solves, exit 0. A driver that
@@ -2895,7 +2912,7 @@ BOOST_AUTO_TEST_CASE( theDriverHandsTheCutRulesParametersToTheSolver )
 	            "[discretisation.cut] to the solver" );
 	BOOST_TEST( runWith( "InterfaceOrder = 6\nVolumeDegree = 2\nMaximumDepth = 12\nInterfaceTolerance = 1e-10\n" ) == 0,
 	            "[discretisation.cut] at values the rule takes must solve: the keys are not to move the answer "
-	            "while the driver does not switch the cut rule on" );
+	            "while the cut rule is off" );
 	std::remove( "driver-acceptance-cut.toml" );
 }
 
@@ -3060,6 +3077,9 @@ BOOST_AUTO_TEST_CASE( theDriverReachesTheExteriorCoupling )
 
 		meq::NormalisedMHDSource source( pPrime, ggPrime, 0.1, 1.0 );
 		meq::GradShafranovSolver solver( sub, degree, 1.0 );
+		// The example's [discretisation] TauFollowsReaction, before the source
+		// as the driver sets it.
+		solver.setTauFollowsReaction( 10.0 );
 		solver.setInitialGuess( bump );
 		solver.setSource( source, 0.1 );
 		solver.setBoundaryData( zero );
@@ -3890,12 +3910,13 @@ namespace
  * Each cycle after the first starts from the previous cycle's answer
  * interpolated onto a mesh refined in a few places, which is a better start
  * than the cold one, so it may not need more steps than cycle 0 and may not
- * need the retry rung at all. Double takes 12, 8 and 8. In single, cycle 1's
- * bordered Newton stalls -- the stall limit hands it to the retry rung after
- * 8 steps under 1/64 of the Newton step -- and the retry rung's Picard stage
- * runs its 200 iterations without reaching its hand-off tolerance, so the
- * driver exits 2 and this case fails at its status REQUIRE before the step
- * counts and psi_ax below are read. Those stand for a run that does finish:
+ * need the retry rung at all. Double takes 10, 7 and 7. In single, cycle 2's
+ * bordered Newton stalls at 7.0e-2 of its first residual -- the stall limit
+ * hands it to the retry rung after 8 steps under 1/64 of the Newton step --
+ * and the retry rung's Picard stage runs its 200 iterations without reaching
+ * its hand-off tolerance, so the driver exits 2 and this case fails at its
+ * status REQUIRE before the step counts and psi_ax below are read; it does so
+ * under every warm-start hand-off tried (MEASUREMENTS.md M-562). Those stand for a run that does finish:
  * single's own gap to double on this machine, non-adaptive, is 1.3e-04 (M-221's
  * table), and 2.5e-04 is the bound on a crawl's answer. What fixes it is a
  * stop that sees a floor above the round-off gate, or a cycle 1 that does not
@@ -3979,10 +4000,8 @@ BOOST_AUTO_TEST_CASE( theProfileScaleCrossesEachAdaptiveCycle )
 	 * converges on the Newton rung, so a step count is the hand-off's and not
 	 * a fallback's. The table marks a fallback after the count. In SINGLE it
 	 * does not hold, and that is a defect of its own and not this hand-off's:
-	 * cycle 1's bordered Newton stalls at about 1.8e-06, fifteen eps and above
-	 * the round-off stop's ten-eps gate, with the scale reset or carried, and
-	 * the retry rung crawls 238 to 379 steps to a psi_ax 1e-03 from double's
-	 * (MEASUREMENTS.md M-312, TODO), which aWarmAdaptiveCycleConvergesOnTheNewtonRung
+	 * cycle 2's bordered Newton stalls and the retry rung fails (MEASUREMENTS.md
+	 * M-312, M-562, TODO), which aWarmAdaptiveCycleConvergesOnTheNewtonRung
 	 * asserts. So single says so and poses nothing here.
 	 */
 	bool const firstRung = [ & ]
@@ -4892,6 +4911,76 @@ BOOST_AUTO_TEST_CASE( theDriverFindsTheLimiterContact )
 namespace
 {
 	/*
+ * A q-DRIVEN RUN ON THE FOLLOWING tau. examples/q-driven.toml with its Tau
+ * key removed takes the host's default, theta = 10, and converges. The
+ * example's reaction is weak, so the margin is also forced to theta = 100,
+ * where it moves the delivered toroidal flux in its eighth digit. Its
+ * tangents' psi* and q* carry tau's derivative (MEASUREMENTS.md M-575), and
+ * that run converges as the fixed tau's does: exit 0, the outer loop
+ * converged, in at most one Gauss-Newton iteration more.
+ */
+BOOST_AUTO_TEST_CASE( aQDrivenRunConvergesOnTheFollowingTau )
+{
+	std::string const shipped = shippedConfig( "examples/q-driven.toml" );
+	std::string const fixedKey = "[discretisation]\nPolynomialDegree = 2\nTau = 1.0\n";
+	BOOST_TEST_REQUIRE( shipped.find( fixedKey ) != std::string::npos,
+		"examples/q-driven.toml no longer fixes tau = 1 under [discretisation]" );
+	struct Outcome
+	{
+		int status = -1;
+		int iterations = -1;
+		std::string psiAxis, toroidalFlux, text;
+		bool following = false, converged = false;
+	};
+	auto solve = [ & ]( std::string const &name, std::string const &key )
+	{
+		std::string text = replaceAll( shipped, fixedKey, "[discretisation]\nPolynomialDegree = 2\n" + key );
+		text = replaceAll( text, "Prefix = \"q-driven\"", "Prefix = \"" + name + "\"" );
+		std::ofstream( name + ".toml" ) << text;
+		Outcome out;
+		out.text = driverLog( std::string( driver() ) + " " + name + ".toml", out.status );
+		out.psiAxis = summaryPsiAxis( out.text );
+		// The delivered Phi, which the scale line prints to ten digits.
+		std::size_t const phi = out.text.find( "ToroidalFlux = " );
+		if ( phi != std::string::npos )
+			out.toroidalFlux = out.text.substr( phi + 15, out.text.find( ' ', phi + 15 ) - phi - 15 );
+		out.following = out.text.find( "MEQ: tau follows the reaction" ) != std::string::npos;
+		out.converged = out.text.find( "q-driven outer loop: converged" ) != std::string::npos;
+		std::size_t const at = out.text.find( " Gauss-Newton iterations" );
+		if ( at != std::string::npos )
+		{
+			std::size_t const from = out.text.rfind( ' ', at - 1 ) + 1;
+			out.iterations = std::atoi( out.text.substr( from, at - from ).c_str() );
+		}
+		std::remove( ( name + ".toml" ).c_str() );
+		for ( char const *suffix : { ".nc", "_surfaces.nc" } )
+			std::remove( ( name + suffix ).c_str() );
+		return out;
+	};
+	Outcome const fixed = solve( "driver-acceptance-q-fixed-tau", "Tau = 1.0\n" );
+	Outcome const byDefault = solve( "driver-acceptance-q-default-tau", "" );
+	Outcome const forced = solve( "driver-acceptance-q-forced-tau", "TauFollowsReaction = 100.0\n" );
+	std::printf( "\n  A q-DRIVEN RUN: fixed tau = 1 Phi %s in %d Gauss-Newton iterations; the host's default "
+	             "Phi %s in %d; theta = 100 Phi %s in %d\n", fixed.toroidalFlux.c_str(), fixed.iterations,
+	             byDefault.toroidalFlux.c_str(), byDefault.iterations, forced.toroidalFlux.c_str(),
+	             forced.iterations );
+	for ( Outcome const *o : { &fixed, &byDefault, &forced } )
+		BOOST_TEST_REQUIRE( o->status == 0, "a run exited " << o->status << ":\n" << o->text );
+	BOOST_TEST( !fixed.following );
+	BOOST_TEST( byDefault.following, "with no Tau key the q-driven run did not take the following tau" );
+	BOOST_TEST( byDefault.converged, "the outer loop did not converge on the host's default:\n" << byDefault.text );
+	BOOST_TEST( forced.following );
+	BOOST_TEST( forced.converged, "the outer loop did not converge at theta = 100:\n" << forced.text );
+	BOOST_TEST( forced.iterations >= 0 );
+	BOOST_TEST( forced.iterations <= fixed.iterations + 1, "at theta = 100 the outer loop took "
+		<< forced.iterations << " Gauss-Newton iterations against the fixed tau's " << fixed.iterations
+		<< ": a Jacobian missing tau's derivative crawls" );
+	BOOST_TEST_REQUIRE( !fixed.toroidalFlux.empty() );
+	BOOST_TEST( forced.toroidalFlux != fixed.toroidalFlux, "theta = 100 does not bind on this case, so it "
+		"cannot show the loop runs on the following tau" );
+}
+
+/*
 	 * THE q-DRIVEN EXAMPLE, RUN AT MOST ONCE PER BINARY.
 	 *
 	 * It is about forty seconds -- one equilibrium per map evaluation, and the
@@ -5993,11 +6082,11 @@ BOOST_AUTO_TEST_CASE( theFileSaysWhatEachElementIsMadeOf )
 	{
 		int status = -1;
 		std::string const log = captureStdout(
-			std::string( wrapper() ) + " " + sourcePath( "examples/mirror-rotating.toml" ) + formats,
+			std::string( wrapper() ) + " " + sourcePath( "tests/data/mirror-rotating.toml" ) + formats,
 			&status );
 		BOOST_TEST_REQUIRE( status == 0,
 		                    "the wrapper exited " << status << " on "
-		                    "examples/mirror-rotating.toml. Its stdout was:\n" << log );
+		                    "tests/data/mirror-rotating.toml. Its stdout was:\n" << log );
 
 		double const unaligned = std::nan( "" );
 		ElementTables const tables = checkElementTables(
@@ -6042,7 +6131,7 @@ BOOST_AUTO_TEST_CASE( everyAdaptiveFrameSaysWhatEachElementIsMadeOf )
 	std::string const stem = "driver-acceptance-mirror-adaptive";
 	std::string const config = stem + ".toml";
 	{
-		std::string text = shippedConfig( "examples/mirror-rotating.toml" );
+		std::string text = shippedConfig( "tests/data/mirror-rotating.toml" );
 		std::string const prefix = "Prefix = \"mirror-rotating\"";
 		std::size_t const at = text.find( prefix );
 		BOOST_TEST_REQUIRE( at != std::string::npos );
@@ -6136,4 +6225,119 @@ BOOST_AUTO_TEST_CASE( everyAdaptiveFrameSaysWhatEachElementIsMadeOf )
 	for ( char const *suffix : { ".nc", ".mesh", "_psi.gf", "_grad_psi.gf",
 	                             "_psistar.gf", "_psi_total.gf" } )
 		std::remove( ( stem + suffix ).c_str() );
+}
+
+/*
+ * THE HOST'S DEFAULT TAU FOLLOWS THE REACTION, AT theta = 10, AND THE FILE
+ * OVERRIDES IT. limited-tokamak, whose answer the following tau moves (it
+ * binds there, M-564): with no Tau key the run takes theta = 10 and says so,
+ * to the same digits as the key at 10; the key at 8, off the default, is
+ * read and moves the answer; a fixed Tau and --device each give the fixed tau
+ * and print no following tau. DiscretisationConfig::defaultTauFollowsReaction
+ * is the number, an empirical margin (M-348, M-349).
+ */
+BOOST_AUTO_TEST_CASE( theHostsDefaultTauFollowsTheReaction )
+{
+	std::string const shipped = shippedConfig( "examples/limited-tokamak.toml" );
+	BOOST_TEST_REQUIRE( shipped.find( "[discretisation]\nPolynomialDegree = 3\n" ) != std::string::npos );
+	BOOST_TEST_REQUIRE( shipped.find( "\nTau" ) == std::string::npos, "the example sets tau itself" );
+	struct Outcome
+	{
+		int status = -1;
+		std::string psiAxis;
+		bool following = false, saidDefault = false;
+		std::string text;
+	};
+	auto solve = [ & ]( std::string const &name, std::string const &key, std::string const &extra )
+	{
+		std::string text = replaceAll( shipped, "[discretisation]\nPolynomialDegree = 3\n",
+		                               "[discretisation]\nPolynomialDegree = 3\n" + key );
+		text = replaceAll( text, "Prefix = \"limited-tokamak\"", "Prefix = \"" + name + "\"" );
+		std::ofstream( name + ".toml" ) << text;
+		Outcome out;
+		out.text = driverLog( std::string( driver() ) + " " + name + ".toml " + extra, out.status );
+		out.psiAxis = summaryPsiAxis( out.text );
+		out.following = out.text.find( "MEQ: tau follows the reaction" ) != std::string::npos;
+		out.saidDefault = out.text.find( "the host's default" ) != std::string::npos;
+		std::remove( ( name + ".toml" ).c_str() );
+		std::remove( ( name + ".nc" ).c_str() );
+		return out;
+	};
+	Outcome const byDefault = solve( "driver-acceptance-tau-default", "", "" );
+	Outcome const atTen = solve( "driver-acceptance-tau-ten", "TauFollowsReaction = 10.0\n", "" );
+	Outcome const atEight = solve( "driver-acceptance-tau-eight", "TauFollowsReaction = 8.0\n", "" );
+	Outcome const fixed = solve( "driver-acceptance-tau-fixed", "Tau = 1.0\n", "" );
+	Outcome const device = solve( "driver-acceptance-tau-device", "", "--device debug" );
+	std::printf( "\n  THE HOST'S DEFAULT TAU: psi_ax default %s, theta = 10 %s, theta = 8 %s, fixed tau = 1 %s, "
+	             "--device debug %s\n", byDefault.psiAxis.c_str(), atTen.psiAxis.c_str(), atEight.psiAxis.c_str(),
+	             fixed.psiAxis.c_str(), device.psiAxis.c_str() );
+	for ( Outcome const *o : { &byDefault, &atTen, &atEight, &fixed, &device } )
+		BOOST_TEST_REQUIRE( ( o->status == 0 && !o->psiAxis.empty() ), "a run exited " << o->status << ":\n" << o->text );
+	BOOST_TEST( byDefault.following, "with no Tau key the host run did not take the following tau" );
+	BOOST_TEST( byDefault.saidDefault, "the run did not say the following tau was the host's default" );
+	BOOST_TEST( atTen.following );
+	BOOST_TEST( !atTen.saidDefault, "the key at 10 was reported as the default" );
+	BOOST_TEST( byDefault.psiAxis == atTen.psiAxis, "the default is not theta = 10" );
+	BOOST_TEST( atEight.text.find( "max( tau_b, 8 " ) != std::string::npos, "the key at 8 was not read" );
+	BOOST_TEST( atEight.psiAxis != atTen.psiAxis, "theta = 8 and 10 give one answer, so the case cannot see the margin" );
+	BOOST_TEST( !fixed.following, "a fixed Tau in the file took the following tau" );
+	BOOST_TEST( fixed.psiAxis != byDefault.psiAxis, "the following tau does not bind on this case" );
+	BOOST_TEST( !device.following, "under --device the run took the following tau" );
+}
+
+/*
+ * AN ANSWER PAST THE ELEMENT FOLD IS REFUSED, AND THE SAME RUNG ON THE
+ * FOLLOWING TAU IS NOT. GF1's L1 k = 3 at the box default, tau0 = 3 on the
+ * exact cut rule, converges to a spurious
+ * equilibrium 6.1e-4 from the resolved answer, with an element past the fold
+ * criterion (MEASUREMENTS.md M-560); the driver must exit 2 and write
+ * nothing. TauFollowsReaction = 10 on the same rung reaches the resolved
+ * answer, and the driver must accept it. Through the wrapper, since the case
+ * carries [mesh.generate].
+ */
+BOOST_AUTO_TEST_CASE( theDriverRefusesAnAnswerPastTheElementFold )
+{
+	std::string const directory = "tools/geq-benchmark/cases/gf1/";
+	std::ifstream in( sourcePath( directory + "meq.toml" ) );
+	std::string const shipped( ( std::istreambuf_iterator<char>( in ) ), std::istreambuf_iterator<char>() );
+	BOOST_TEST_REQUIRE( !shipped.empty() );
+	std::string base = shipped;
+	for ( char const *table : { "omega.dat", "T_electron.dat", "T_deuterium.dat", "T_carbon.dat",
+	                            "n_electron.dat", "n_carbon.dat" } )
+	{
+		std::string const from = std::string( "\"" ) + table + "\"";
+		BOOST_TEST_REQUIRE( base.find( from ) != std::string::npos, table );
+		base = replaceAll( base, from, "\"" + sourcePath( directory + table ) + "\"" );
+	}
+	std::string const levels = replaceAll( base, "File = \"mirror-gf1.msh\"",
+	                                       "File = \"driver-acceptance-fold.msh\"\nRefinementLevels = 1" );
+	std::string const degree = replaceAll( levels, "PolynomialDegree = 2", "PolynomialDegree = 3" );
+	BOOST_TEST_REQUIRE( degree != levels );
+
+	auto runWith = [ & ]( std::string const &name, std::string const &stabilisation )
+	{
+		std::string text = replaceAll( degree, "Tau = 30.0", stabilisation );
+		BOOST_TEST_REQUIRE( text != degree, "the [discretisation] Tau substitution matched nothing" );
+		text = replaceAll( text, "Prefix = \"mirror-gf1\"", "Prefix = \"" + name + "\"" );
+		{
+			std::ofstream file( name + ".toml" );
+			file << text;
+		}
+		std::string const command = std::string( wrapper() ) + " " + name + ".toml > " + name + ".log 2>&1";
+		int const status = std::system( command.c_str() );
+		return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
+	};
+
+	int const folded = runWith( "driver-acceptance-fold", "Tau = 3.0" );
+	BOOST_TEST( folded == 2, "GF1 L1 k = 3 at the box default exited " << folded << ": its answer has an "
+	            "element past the fold criterion and is a spurious equilibrium (M-560), which the driver "
+	            "must refuse with exit 2" );
+	BOOST_TEST( !std::filesystem::exists( "driver-acceptance-fold.nc" ), "the refused answer was written" );
+
+	int const following = runWith( "driver-acceptance-follow", "Tau = 3.0\nTauFollowsReaction = 10.0" );
+	BOOST_TEST( following == 0, "the same rung on TauFollowsReaction = 10 exited " << following
+	            << ": the refusal is broader than the fold" );
+	for ( char const *stem : { "driver-acceptance-fold", "driver-acceptance-follow" } )
+		for ( char const *suffix : { ".toml", ".nc", ".log" } )
+			std::remove( ( std::string( stem ) + suffix ).c_str() );
 }

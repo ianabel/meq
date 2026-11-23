@@ -1377,6 +1377,16 @@ namespace meq
 		return permeability*radius*density;
 	}
 
+	void CoilSet::fSlopes( double radius, double z, double &dFdR, double &dFdZ ) const
+	{
+		double density = 0.0;
+		for ( Coil const &c : coilList )
+			if ( c.contains( radius, z ) )
+				density += c.currentDensity();
+		dFdR = permeability*density;
+		dFdZ = 0.0;
+	}
+
 	double CoilSet::totalCurrent() const
 	{
 		double sum = 0.0;
@@ -1766,6 +1776,12 @@ namespace meq
 		NormalisedSource::setPlasmaSupport( confined );
 	}
 
+	void CoilAugmentedNormalisedSource::setAxialBoundByElement( bool byElement )
+	{
+		plasmaSource->setAxialBoundByElement( byElement );
+		NormalisedSource::setAxialBoundByElement( byElement );
+	}
+
 	void CoilAugmentedNormalisedSource::setPlasmaSupportShape(
 		PlasmaSupportShape shape, double axialEdge )
 	{
@@ -1824,6 +1840,11 @@ namespace meq
 		return plasmaSource->edgeJump( radius, z );
 	}
 
+	double CoilAugmentedNormalisedSource::innerEdgeJump( double radius, double z ) const
+	{
+		return plasmaSource->innerEdgeJump( radius, z );
+	}
+
 	double CoilAugmentedNormalisedSource::scaledFInsidePlasma( double radius, double z, double psi ) const
 	{
 		return plasmaSource->scaledFInsidePlasma( radius, z, psi );
@@ -1839,6 +1860,28 @@ namespace meq
 	                                                                         double &dFdBoundary ) const
 	{
 		plasmaSource->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+	}
+
+	void CoilAugmentedNormalisedSource::fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+	                                                         double &dFdZ ) const
+	{
+		double coilR = 0.0, coilZ = 0.0;
+		plasmaSource->fInsidePlasmaSlopes( radius, z, psi, dFdR, dFdZ );
+		coilSet->fSlopes( radius, z, coilR, coilZ );
+		dFdR += coilR;
+		dFdZ += coilZ;
+	}
+
+	void CoilAugmentedNormalisedSource::scaledFInsidePlasmaSlopes( double radius, double z, double psi,
+	                                                               double &dFdR, double &dFdZ ) const
+	{
+		plasmaSource->scaledFInsidePlasmaSlopes( radius, z, psi, dFdR, dFdZ );
+	}
+
+	void CoilAugmentedNormalisedSource::fOutsidePlasmaSlopes( double radius, double z, double &dFdR,
+	                                                          double &dFdZ ) const
+	{
+		coilSet->fSlopes( radius, z, dFdR, dFdZ );
 	}
 
 	CoilSet const * CoilAugmentedNormalisedSource::conductors() const
@@ -1885,6 +1928,12 @@ namespace meq
 	void CoilAugmentedNormalisedSource::profileTables( std::vector<SplineProfile const *> &out ) const
 	{
 		plasmaSource->profileTables( out );
+	}
+
+	bool CoilAugmentedNormalisedSource::crossingDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                     double &dFdW, double &dFdWPrime ) const
+	{
+		return plasmaSource->crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime );
 	}
 
 	void CoilAugmentedNormalisedSource::tableReach( double psiLow, double psiHigh, TableReach &out ) const

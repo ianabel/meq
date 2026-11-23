@@ -904,6 +904,46 @@ namespace meq
 		}
 
 		/*
+		 * A ROTATING BOX'S BAND-EDGE KEYS (SourceConfig::bandEdgeOrder). Read
+		 * after readSupportShape(): each one beside anything but a box would
+		 * be accepted and read by nothing.
+		 */
+		void readBandEdge( Table const & source, SourceConfig & options )
+		{
+			char const * const keys[] = { "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
+			                              "BandEdgeWarningRatio" };
+			if ( !options.supportIsBox() )
+			{
+				for ( char const * key : keys )
+					if ( source.has( key ) )
+						source.fail( key, "sets a mirror's band-edge extension, from psi_N in [ alpha, 1 - alpha ] "
+						             "to the two labels, and only a SupportShape = \"box\" plasma has two labels" );
+				return;
+			}
+			if ( source.has( "BandEdgeOrder" ) )
+			{
+				options.bandEdgeOrder = source.getInteger( "BandEdgeOrder" );
+				if ( *options.bandEdgeOrder < 0 )
+					source.fail( "BandEdgeOrder", "must be at least 0: it is j, F ~ t^j at each label and each "
+					             "density ~ t^( j + 1 ); leave it out for the polynomial degree k" );
+			}
+			options.bandEdgeSmoothness = source.getIntegerOr( "BandEdgeSmoothness", options.bandEdgeSmoothness );
+			if ( options.bandEdgeSmoothness != 1 && options.bandEdgeSmoothness != 2 )
+				source.fail( "BandEdgeSmoothness", "must be 1 or 2: the join at the band edge is C^1 or C^2, and "
+				             "every table is a C^1 Hermite cubic, so C^0 could not be what the source reads" );
+			options.bandEdgeIntervals = source.getIntegerOr( "BandEdgeIntervals", options.bandEdgeIntervals );
+			if ( options.bandEdgeIntervals < 0 )
+				source.fail( "BandEdgeIntervals", "must be at least 1, or 0 to derive it" );
+			if ( source.has( "BandEdgeWarningRatio" ) )
+			{
+				options.bandEdgeWarningRatio = source.getFloat( "BandEdgeWarningRatio" );
+				if ( !( *options.bandEdgeWarningRatio > 0.0 ) || !std::isfinite( *options.bandEdgeWarningRatio ) )
+					source.fail( "BandEdgeWarningRatio", "must be finite and positive: it is the edge ratio, "
+					             "n_s( alpha )/n_s,peak or F( alpha )/F_peak, above which the run warns" );
+			}
+		}
+
+		/*
 		 * `[source] SupportShape` and `AxialEdge` -- THE SHAPE OF THE PLASMA
 		 * SUPPORT. See SourceConfig::supportShape.
 		 *
@@ -924,6 +964,8 @@ namespace meq
 					source.fail( "SupportShape", "shapes the PLASMA SUPPORT, which is decided on the normalised flux Psi; without Normalised = true there is no Psi and no support" );
 				if ( edgeGiven )
 					source.fail( "AxialEdge", "is the axial end of a SupportShape = \"box\" support, and a source that is not Normalised has no support at all" );
+				if ( source.has( "ThroatWarningRatio" ) )
+					source.fail( "ThroatWarningRatio", "judges the source on a box's throat, and a source that is not Normalised has no support at all" );
 				return;
 			}
 
@@ -942,6 +984,8 @@ namespace meq
 				// number nothing reads.
 				if ( edgeGiven )
 					source.fail( "AxialEdge", "is the axial end of a box support and means nothing without SupportShape = \"box\"; the one-sided support is Psi > 0 alone" );
+				if ( source.has( "ThroatWarningRatio" ) )
+					source.fail( "ThroatWarningRatio", "judges the source on a box's throat, |z| = AxialEdge, and means nothing without SupportShape = \"box\"" );
 				return;
 			}
 
@@ -957,6 +1001,15 @@ namespace meq
 			options.axialEdge = source.getFloat( "AxialEdge" );
 			if ( !( options.axialEdge > 0.0 ) || !std::isfinite( options.axialEdge ) )
 				source.fail( "AxialEdge", "must be finite and positive: it is the throat, in metres from z = 0" );
+			// The threshold of the throat's source ratio, mu0 a |j_phi|/B on
+			// its faces (EDGE-NEWTON-PLAN.md section 1.9): a parameter, absent
+			// for the solver's default.
+			if ( source.has( "ThroatWarningRatio" ) )
+			{
+				options.throatWarningRatio = source.getFloat( "ThroatWarningRatio" );
+				if ( !( *options.throatWarningRatio > 0.0 ) || !std::isfinite( *options.throatWarningRatio ) )
+					source.fail( "ThroatWarningRatio", "must be finite and positive: it is the ratio mu0 a |j_phi|/B on the throat's faces above which the run warns" );
+			}
 
 			// THE BOX'S UPPER BOUND, Psi <= 1, IS A RING CUT OFF A TOKAMAK'S
 			// CORE: psi_h overshoots a located psi_ax by a discretisation error.
@@ -1867,7 +1920,7 @@ namespace meq
 		{
 			Table discretisation( document, "discretisation", sourceName, true );
 			discretisation.rejectUnknownKeys( { "PolynomialDegree", "Tau", "TauScaling", "TauFloorRadius",
-			                                     "TauFollowsReaction", "cut" } );
+			                                     "TauFollowsReaction", "CutRule", "cut" } );
 
 			discretisationOptions.polynomialDegree = discretisation.getInteger( "PolynomialDegree" );
 			if ( discretisationOptions.polynomialDegree < 0 )
@@ -1900,7 +1953,7 @@ namespace meq
 					                            "ToroidalFieldGuess", "R0B0", "ToroidalFlux",
 					                            "Normalised", "PsiAxis", "ConfineToPlasma", "PlasmaCurrent",
 					                            "ExcludeAttributes", "axis", "SupportShape", "AxialEdge",
-					                            "ProfileFile" } );
+					                            "ThroatWarningRatio", "ProfileFile" } );
 					refuseReservedProfileFile( source );
 					// The "mhd" source has no constant form for either profile,
 					// so it reads both files directly and does not go through
@@ -1945,7 +1998,9 @@ namespace meq
 					                            "GGPrimeVariable", "GGPrimeFit",
 					                            "ReferenceRadius", "Mu0", "Normalised", "PsiAxis",
 					                            "ConfineToPlasma", "ExcludeAttributes", "PlasmaCurrent", "ProfileFile",
-					                            "axis", "SupportShape", "AxialEdge", "Gauge" } );
+					                            "axis", "SupportShape", "AxialEdge", "ThroatWarningRatio", "Gauge",
+					                            "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
+					                            "BandEdgeWarningRatio" } );
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 
@@ -1994,6 +2049,7 @@ namespace meq
 					readAxisPoint( source, sourceName, parameters.normalised, sourceOptions.axisPoint );
 					readSupportShape( source, parameters.normalised, parameters.confineToPlasma,
 					                  false, parameters.plasmaCurrent, sourceOptions );
+					readBandEdge( source, sourceOptions );
 
 					// THE MIDPLANE GAUGE IS A MIRROR'S, and both refusals say why.
 					// Its crossings are re-tabulated once per Newton iteration of
@@ -2140,6 +2196,8 @@ namespace meq
 			Table discretisation( document, "discretisation", sourceName, true );
 			bool const box = sourceOptions.supportIsBox();
 			bool const scalingGiven = discretisation.has( "TauScaling" );
+			discretisationOptions.tauGiven = scalingGiven || discretisation.has( "Tau" )
+			                                 || discretisation.has( "TauFloorRadius" );
 			std::string const scaling = discretisation.getStringOr( "TauScaling",
 				box ? "diffusion" : "constant" );
 			if ( scaling == "constant" )
@@ -2193,6 +2251,21 @@ namespace meq
 					                     "whose F does not depend on psi: there is no reaction to follow" );
 			}
 
+			/*
+			 * `CutRule` -- THE PLASMA EDGE INTEGRATED EXACTLY (EDGE-NEWTON-PLAN.md,
+			 * meq::CutPlasmaEdge), or on the fixed rule with the pointwise gate.
+			 * A DISCRETISATION CHOICE, NOT A SOLVER KNOB: both are discretisations
+			 * of one equilibrium, 1.5e-07 of psi_inner apart on geq's mirror
+			 * (M-476). True by default beside a box support (CE-8), false
+			 * everywhere else; true beside a one-sided support waits for the
+			 * driver with no sweeps (CE-5), and is refused until then.
+			 */
+			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", box );
+			if ( discretisationOptions.cutRule && !box )
+				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, which the driver runs "
+				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
+				                     "one-sided one: that is EDGE-NEWTON-PLAN.md CE-5, the driver with no sweeps. "
+				                     "Remove the key" );
 			// [discretisation.cut]: the exact cut rule's orders, depth and
 			// tolerance, each absent for derived (meq::CutPlasmaEdge). Ranges
 			// that are the rule's own -- m above 16, a Gauss count it cannot
@@ -2602,11 +2675,14 @@ namespace meq
 			                            "PlasmaSupportSweeps", "XPointMeritWeight", "LineSearchMerit",
 			                            			                            "AssemblyMode",
 			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver",
-			                            "LinearMaxIterations", "LinearTolerance" } );
+			                            "LinearMaxIterations", "LinearTolerance",
+			                            "CompensatedResidual", "CompensatedAssembly" } );
 
 			solverOptions.newtonMaxIterations = solver.getIntegerOr( "NewtonMaxIterations", solverOptions.newtonMaxIterations );
 			solverOptions.newtonRelativeTolerance = solver.getFloatOr( "NewtonRelativeTolerance", solverOptions.newtonRelativeTolerance );
 			solverOptions.newtonAbsoluteTolerance = solver.getFloatOr( "NewtonAbsoluteTolerance", solverOptions.newtonAbsoluteTolerance );
+			solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual", false );
+			solverOptions.compensatedAssembly = solver.getBooleanOr( "CompensatedAssembly", false );
 			refuseIterativeSolverKeys( solver );
 
 			// PlasmaSupportSweeps -- the support's own outer loop. See

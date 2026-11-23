@@ -139,6 +139,15 @@ namespace meq
 			"the cut rule at the plasma edge (admitsCutEdge() is false)" );
 	}
 
+	void NormalisedSource::fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+	                                            double &dFdZ ) const
+	{
+		(void)radius; (void)z; (void)psi; (void)dFdR; (void)dFdZ;
+		throw std::logic_error(
+			"meq::NormalisedSource::fInsidePlasmaSlopes: this source does not admit the cut rule at the "
+			"plasma edge (admitsCutEdge() is false)" );
+	}
+
 	void NormalisedSource::normalisationDerivativesInsidePlasma( double radius, double z, double psi,
 	                                                            double &dFdAxis, double &dFdBoundary ) const
 	{
@@ -221,6 +230,16 @@ namespace meq
 		return currentScale()
 		       *( permeability*radius*radius*( *pPrimeProfile )( psiN ) + ( *ggPrimeProfile )( psiN ) )
 		       /span;
+	}
+
+	void NormalisedMHDSource::fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+	                                               double &dFdZ ) const
+	{
+		(void)z;
+		double const span = psiAxisValue - psiBoundaryValue;
+		double const psiN = ( psi - psiBoundaryValue )/span;
+		dFdR = currentScale()*2.0*permeability*radius*( *pPrimeProfile )( psiN )/span;
+		dFdZ = 0.0;
 	}
 
 	double NormalisedMHDSource::dFdPsi( double radius, double z, double psi ) const

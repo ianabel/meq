@@ -69,6 +69,14 @@ NZ = 64
 # ( 32, 3 ) is the cell where BOTH arms converge comfortably under both trace
 # assembly modes; a luckier degree-2 cell would be luck, not conditioning.
 PolynomialDegree = 3
+# THE FOLLOWING TAU, theta = 10. The source fills the domain, so on the symmetry
+# axis its reaction ( 1/R ) dF/dpsi goes as ( gg' )'/R: the column of elements
+# touching R = 0 sits 6.27 times past the element fold criterion at the
+# constant tau = 1 on every mesh, since c_K and the criterion both go as 1/h
+# there, and the driver refuses an answer past it under a fixed tau. tau
+# raised by the reaction keeps every element below it (MEASUREMENTS.md M-560);
+# the answer moves 3e-6 in psi_ax, against 1.7e-4 for one refinement.
+TauFollowsReaction = 10.0
 
 [solver]
 NewtonMaxIterations = 150

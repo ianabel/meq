@@ -935,6 +935,10 @@ namespace meq
 			 */
 			double f( double radius, double z ) const;
 
+			/// f()'s slopes: mu0 j_phi in R inside a coil, nothing in z, and
+			/// nothing outside; a coil edge, where f() steps, is no point's.
+			void fSlopes( double radius, double z, double &dFdR, double &dFdZ ) const;
+
 			/// The signed sum of the coil currents, in amperes.
 			///
 			/// This is the number FB-2 checks the outward flux against.
@@ -1308,6 +1312,7 @@ namespace meq
 			/// runs at all.
 			void setPlasmaSupportShape( PlasmaSupportShape shape,
 			                            double axialEdge = 0.0 ) override;
+			void setAxialBoundByElement( bool byElement ) override;
 
 			/// FORWARDED, AND FOR THE REASON setPlasmaSupport() IS. The plasma
 			/// term is evaluated through the wrapped source, so it is that
@@ -1339,12 +1344,21 @@ namespace meq
 			double fInsidePlasma( double radius, double z, double psi ) const override;
 			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
 			double edgeJump( double radius, double z ) const override;
+			double innerEdgeJump( double radius, double z ) const override;
 			/// And the borders' three, the plasma term's alone, as scaledF()
 			/// and normalisationDerivatives() are.
 			double scaledFInsidePlasma( double radius, double z, double psi ) const override;
 			double scaledDFdPsiInsidePlasma( double radius, double z, double psi ) const override;
 			void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
 			                                           double &dFdAxis, double &dFdBoundary ) const override;
+			/// The slopes the same way: the wrapped source's plus the coil
+			/// term's inside, the wrapped source's scaled, the coil term's
+			/// outside.
+			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+			                          double &dFdZ ) const override;
+			void scaledFInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+			                                double &dFdZ ) const override;
+			void fOutsidePlasmaSlopes( double radius, double z, double &dFdR, double &dFdZ ) const override;
 
 			/// FORWARDED, AND FOR THE SAME REASON setPlasmaSupport() IS. The
 			/// normalisations belong to the profiles, which belong to the
@@ -1378,6 +1392,8 @@ namespace meq
 			void setMidplaneCrossing( std::shared_ptr<Profile const> crossing ) override;
 			bool crossingDerivatives( double radius, double z, double psi,
 			                          double &dFdW, double &dFdWPrime ) const override;
+			bool crossingDerivativesInsidePlasma( double radius, double z, double psi,
+			                                      double &dFdW, double &dFdWPrime ) const override;
 
 			/// The wrapped source's: a coil's current is amperes and reads
 			/// no table.
