@@ -36,6 +36,7 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "meq/CutRule.hpp"
@@ -347,6 +348,46 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theGaussCountIntegratesTheVolumeDegreeExactly, Re
 					            "m = " << m << ", q = " << q << ", x^" << a << " y^" << b );
 				}
 		}
+}
+
+/// THE GAUSS COUNT HAS NO CAP: Duffy's polar rule beside a mirror's box
+/// derives more than 160 points per direction at k = 4, which the rule once
+/// refused. Here 164, from volume degree 80 through order-4 maps: the rule
+/// builds, and the two sides of a curved cut still tile the triangle exactly
+/// for monomials up to that degree. (The interface order is held at 4: at
+/// the ceiling, 16, this cut misses the tolerance already at 48 points, so
+/// that map, not the count, would be what was read.)
+BOOST_AUTO_TEST_CASE_TEMPLATE( theGaussCountHasNoCap, Real, Scalars )
+{
+	int const m = 4;
+	int const q = 80;
+	int const points = meq::cutGaussPoints( q, m );
+	BOOST_TEST_REQUIRE( points > 160 );
+	double const eps = epsilonOf< Real >();
+	auto f = []( double x, double y )
+	{ return 0.05 - ( x - 0.3 )*( x - 0.3 ) - 0.5*( y - 0.4 )*( y - 0.4 ) + 0.8*x*y*( x - 0.2 ); };
+	CutRuleOptions< Real > options = CutRuleOptions< Real >::defaults();
+	options.interfaceOrder = m;
+	options.gaussPoints = points;
+	options.interfaceTolerance = std::numeric_limits< Real >::infinity();
+	CutRule< Real > const rule( 3, options );
+	CutQuadrature< Real > out;
+	std::vector< Real > const c = coefficientsOf< Real >( rule, f );
+	BOOST_TEST_REQUIRE( ( rule.build( c.data(), out ) == CutClass::Cut ) );
+	int const leaves = out.counts.uncutLeaves + out.counts.cutLeaves + out.counts.capped;
+	std::vector< std::pair< int, int > > const monomials = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 7, 6 }, { 40, 40 },
+	                                                          { 80, 0 }, { 0, 80 } };
+	for ( auto const &[ a, b ] : monomials )
+	{
+		double const whole = monomialOnTriangle( a, b );
+		double const sum = integrate( out.inside, a, b ) + integrate( out.outside, a, b );
+		// A point's round-off in x or y reaches x^a y^b multiplied by the
+		// degree, a + b: the tolerance carries that amplification.
+		double const amplification = std::max( 1, a + b );
+		BOOST_TEST( std::abs( sum - whole )
+		            < 100.0*eps*std::sqrt( static_cast< double >( leaves ) )*amplification*whole,
+		            points << " points, x^" << a << " y^" << b << ": " << sum << " against " << whole );
+	}
 }
 
 /// The Bernstein form is what the certificate reads, so it is checked first:
@@ -816,6 +857,46 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theDepthCapStopsATangencyAtACostLinearInTheCap, R
 	double const perLevelLow = ( leaves[ 1 ] - leaves[ 0 ] )/third;
 	double const perLevelHigh = ( leaves[ 2 ] - leaves[ 1 ] )/third;
 	BOOST_TEST( perLevelHigh <= 1.5*perLevelLow + 1.0 );
+}
+
+/// THE BOUNDARY CROSSINGS ARE COUNTED EXACTLY, from the Bernstein form
+/// (EDGE-NEWTON-PLAN.md section 1.9): a straight cut crosses twice; a circle
+/// about ( 0.25, 0.25 ) of radius 0.3, which misses vertex 0 and the
+/// hypotenuse, crosses each leg twice -- two arcs, one round the far side and
+/// one sliver at vertex 0 -- at every degree that represents it; a closed
+/// curve inside crosses nowhere; a vertex on the level set is outside (R1);
+/// a level set along an edge is no crossing. The count is what
+/// GradShafranovSolver::multiArcElements() names an element by.
+BOOST_AUTO_TEST_CASE_TEMPLATE( theBoundaryCrossingsAreCountedExactly, Real, Scalars )
+{
+	for ( int degree : { 1, 2, 3, 4 } )
+	{
+		CutRule< Real > const rule( degree );
+		auto count = [ & ]( std::function< double( double, double ) > const &f )
+		{
+			std::vector< Real > const c = coefficientsOf< Real >( rule, f );
+			return rule.boundaryCrossings( c.data() );
+		};
+		BOOST_TEST( count( []( double x, double y ) { return 0.4 - x - 0.5*y; } ) == 2, "degree " << degree );
+		BOOST_TEST( count( []( double x, double y ) { return x + y + 2.0; } ) == 0, "degree " << degree );
+		BOOST_TEST( count( []( double x, double y ) { return y - 0.5*x; } ) == 2, "degree " << degree );
+		BOOST_TEST( count( []( double, double y ) { return y*( 2.0 - y ); } ) == 0, "degree " << degree );
+		if ( degree < 2 )
+			continue;
+		auto circle = []( double cx, double cy, double r, double sign )
+		{
+			return [ = ]( double x, double y ) { return sign*( r*r - ( x - cx )*( x - cx ) - ( y - cy )*( y - cy ) ); };
+		};
+		BOOST_TEST( count( circle( 0.25, 0.25, 0.3, 1.0 ) ) == 4, "degree " << degree );
+		BOOST_TEST( count( circle( 0.25, 0.25, 0.3, -1.0 ) ) == 4, "degree " << degree );
+		BOOST_TEST( count( circle( 0.3, 0.3, 0.1, 1.0 ) ) == 0, "degree " << degree );
+		// Four crossings of one leg, which Descartes' rule alone cannot
+		// separate: a quartic whose middle pair is 0.1 apart.
+		if ( degree >= 4 )
+			BOOST_TEST( count( []( double x, double y )
+			                   { return y - 4.0e-4 + ( x - 0.15 )*( x - 0.35 )*( x - 0.55 )*( x - 0.75 ); } ) == 4,
+			            "degree " << degree );
+	}
 }
 
 /// R1 ON A WHOLE EDGE: a level set vanishing along an element's edge -- psi_h

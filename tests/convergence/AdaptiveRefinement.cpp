@@ -922,6 +922,61 @@ BOOST_AUTO_TEST_CASE( theAdaptiveLoopRunsOnTheCurvedBoundary )
 		            << " elements, which is uniform refinement" );
 }
 
+/// THE BACKGROUND'S MATERIAL ATTRIBUTES SURVIVE EVERY CUT. A generated mesh
+/// carries its regions as attributes -- a mirror box's vacuum beyond its
+/// fitted ends is what the solve keeps the source off -- and the cut marks
+/// T_h with an attribute of its own. Each element of T_h, and of the
+/// background, must come out with its region's attribute, read off its centre
+/// against the line the region was set by, after the first cut and after
+/// every refinement (whose children take their parent's).
+BOOST_AUTO_TEST_CASE( theBackgroundsMaterialAttributesSurviveEveryCut )
+{
+	// A grid line of makeBackground()'s 2n rows, so no element straddles it
+	// and every child lies on its parent's side.
+	double const line = 0.5*( boxZMin + boxZMax );
+	auto regionOf = [ line ]( mfem::Mesh &mesh, int e )
+	{
+		mfem::Vector centre;
+		mfem::ElementTransformation *map = mesh.GetElementTransformation( e );
+		map->Transform( mfem::Geometries.GetCenter( mesh.GetElementBaseGeometry( e ) ), centre );
+		return centre( 1 ) > line ? 40 : 7;
+	};
+	auto mismatches = [ & ]( mfem::Mesh &mesh )
+	{
+		int wrong = 0;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+			wrong += mesh.GetAttribute( e ) != regionOf( mesh, e ) ? 1 : 0;
+		return wrong;
+	};
+
+	mfem::Mesh background = makeBackground( 8 );
+	for ( int e = 0; e < background.GetNE(); ++e )
+		background.SetAttribute( e, regionOf( background, e ) );
+	background.SetAttributes();
+	BOOST_TEST_REQUIRE( mismatches( background ) == 0 );
+
+	meq::AdaptiveDomain domain( background, levelSet );
+	for ( int cycle = 0; cycle <= 2; ++cycle )
+	{
+		mfem::Mesh &computational = domain.computational();
+		int above = 0;
+		for ( int e = 0; e < computational.GetNE(); ++e )
+			above += computational.GetAttribute( e ) == 40 ? 1 : 0;
+		std::printf( "  cycle %d: %d elements of T_h, %d above the line, %d carrying the wrong attribute\n",
+		             cycle, computational.GetNE(), above, mismatches( computational ) );
+		BOOST_TEST( above > 0, "the line does not cross T_h, so nothing is tested" );
+		BOOST_TEST( above < computational.GetNE() );
+		BOOST_TEST( mismatches( computational ) == 0, "cycle " << cycle );
+		if ( cycle == 2 )
+			break;
+		mfem::Array<int> marked;
+		markAlongGammaH( computational, domain.gammaHAttribute(), marked );
+		BOOST_TEST_REQUIRE( marked.Size() > 0 );
+		domain.refine( marked );
+	}
+	std::fflush( stdout );
+}
+
 /// The two marking strategies pull in opposite directions as gamma grows, which
 /// is section 3.2's own description and is easy to get backwards. Asserted on the
 /// real indicator rather than a made-up one, because the statement is about how

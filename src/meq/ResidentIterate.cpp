@@ -218,6 +218,11 @@ namespace meq
 		return true;
 	}
 
+	void DevicePlasmaLoops::exclude( mfem::Array<int> const *cutFlags ) const
+	{
+		excluded = cutFlags;
+	}
+
 	PlasmaLoopView DevicePlasmaLoops::view( PlasmaQuantity quantity,
 	                                        SourceView const &source,
 	                                        DeviceConstants const &constants,
@@ -229,6 +234,7 @@ namespace meq
 		inputs.source = source;
 		inputs.knots = constants.knots.Read();
 		inputs.flags = constants.flags.Read();
+		inputs.cut = excluded != nullptr && excluded->Size() == elements ? excluded->Read() : nullptr;
 		inputs.shiftOffsets = constants.offsetsOfShift.Read();
 		inputs.shift = constants.shift.Read();
 		inputs.hasShift = constants.shiftCount > 0 ? 1 : 0;
@@ -262,7 +268,7 @@ namespace meq
 			return false;
 		bool const two = quantity == PlasmaQuantity::NormalisationCorner
 		                 || quantity == PlasmaQuantity::TableReach;
-		if ( quantity != PlasmaQuantity::Current && !two )
+		if ( quantity != PlasmaQuantity::Current && quantity != PlasmaQuantity::ReactionPeak && !two )
 			return false;
 		if ( two && second == nullptr )
 			return false;
@@ -302,6 +308,7 @@ namespace meq
 		if ( quantity == PlasmaQuantity::Current
 		     || quantity == PlasmaQuantity::NormalisationCorner
 		     || quantity == PlasmaQuantity::TableReach
+		     || quantity == PlasmaQuantity::ReactionPeak
 		     || quantity == PlasmaQuantity::PsiIntegrandColumn )
 			return false;
 		if ( constants.elementCount != elements )
@@ -401,7 +408,7 @@ namespace meq
 		if ( !makePlasmaSourceView( source, view, knotList ) )
 			return false;
 		std::vector<CoilView> coilList;
-		mfem::real_t permeability = 0.0;
+		SourceReal permeability = 0.0;
 		if ( !makeCoilViews( source, coilList, permeability ) )
 			return false;
 

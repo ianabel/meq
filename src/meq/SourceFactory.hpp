@@ -19,6 +19,7 @@
 #include "Config.hpp"
 #include "Profiles.hpp"
 #include "Source.hpp"
+#include "ThroatPolygon.hpp"
 
 namespace meq
 {
@@ -144,6 +145,31 @@ namespace meq
 		                    ConductorConfig const &conductors,
 		                    double mu0 = vacuumPermeability,
 		                    std::string const &configFileName = std::string() );
+
+	/**
+	 * WHETHER A CONFIGURATION'S BOX ENDS ARE FITTED TO THE FIELD: a box
+	 * support (`[source] SupportShape = "box"`) meshed by `[mesh.generate]`
+	 * with `AlignPlasma`. Then the generator meshes each end as
+	 * throatPolygonsOf()'s polygon and tags the vacuum beyond it
+	 * meq::beyondThroatAttribute, and the driver keeps the source off those
+	 * elements (EDGE-NEWTON-PLAN.md section 1.9, assumption 2).
+	 */
+	bool boxEndsFitted( Configuration const &config );
+
+	/**
+	 * THE BOX'S TWO END POLYGONS, lower then upper: meq::throatPolygon() from
+	 * ( 0, -AxialEdge ) and ( 0, AxialEdge ) to `[mesh.generate] Radius`,
+	 * along the `[[coils]]`' vacuum field in the configured conductor model
+	 * (the filaments under "filament", the rectangles otherwise), at the
+	 * generator's own sizes: PlasmaSize inside the plasma box, Size beyond.
+	 * The field is followed out to `PlasmaRMax`, unless @a options says
+	 * otherwise, and the end runs straight from there to the arc.
+	 * @throws ConfigError as makeConductorField() does, and
+	 *         std::invalid_argument where boxEndsFitted() is false or the
+	 *         configuration has no conductors to fit to.
+	 */
+	std::vector< ThroatPolygon > throatPolygonsOf( Configuration const &config,
+	                                               ThroatPolygonOptions const &options = {} );
 }
 
 #endif // MEQ_SOURCEFACTORY_HPP

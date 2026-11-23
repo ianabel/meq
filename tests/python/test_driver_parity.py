@@ -26,7 +26,7 @@ import meq
 import netCDF4
 import pytest
 
-from harness import (EXAMPLES, compare, fresh, run_binary, run_module)
+from harness import (EXAMPLES, FIXTURES, SOURCE, compare, fresh, run_binary, run_module)
 
 # ---- the binary and the module, file for file ----------------------------------
 
@@ -41,7 +41,8 @@ FILE_CASES = [
 
 @pytest.mark.parametrize("name,generated", FILE_CASES, ids=[c[0] for c in FILE_CASES])
 def test_the_module_writes_what_meq_writes(name, generated):
-    toml = EXAMPLES / f"{name}.toml"
+    # The mirror at the suite's resolution (tests/data), the shipped problem.
+    toml = (FIXTURES if name.startswith("mirror-") else EXAMPLES) / f"{name}.toml"
     binary_dir = fresh(f"{name}/meq")
     module_dir = fresh(f"{name}/module")
 
@@ -198,6 +199,46 @@ def test_numpy_after_meq_changes_nothing(name):
     finally:
         os.chdir(previous)
     compare(binary_dir, module_dir, name)
+
+
+def test_an_answer_past_the_element_fold_raises_solve_error():
+    """GF1's L1 k = 3 at the box default tau0 = 3 converges to a spurious
+    equilibrium with elements past the fold criterion (MEASUREMENTS.md
+    M-560): meq exits 2 and writes nothing, and the module raises
+    meq.SolveError, refuses to write, and writes nothing. DriverAcceptance's
+    theDriverRefusesAnAnswerPastTheElementFold holds the driver's side and the
+    following tau's acceptance."""
+    case = SOURCE / "tools" / "geq-benchmark" / "cases" / "gf1"
+    text = (case / "meq.toml").read_text()
+    for table in ("omega.dat", "T_electron.dat", "T_deuterium.dat", "T_carbon.dat",
+                  "n_electron.dat", "n_carbon.dat"):
+        assert f'"{table}"' in text, f"gf1's meq.toml no longer names {table}"
+        text = text.replace(f'"{table}"', f'"{case / table}"')
+    for old, new in (('File = "mirror-gf1.msh"', 'File = "fold.msh"\nRefinementLevels = 1'),
+                     ("PolynomialDegree = 2", "PolynomialDegree = 3"),
+                     ("Tau = 30.0", "Tau = 3.0\nCutRule = false"),
+                     ('Prefix = "mirror-gf1"', 'Prefix = "fold"')):
+        assert old in text, f"gf1's meq.toml no longer says {old}"
+        text = text.replace(old, new)
+
+    where = fresh("fold")
+    toml = where / "fold.toml"
+    toml.write_text(text)
+    assert run_binary(toml, where, wrapper=True) == 2
+    assert "past the element fold" in (where / "report.txt").read_text()
+    assert not list(where.glob("*.nc")), "meq wrote a refused answer"
+
+    previous = os.getcwd()
+    os.chdir(where)
+    try:
+        eq = meq.Equilibrium(str(toml), mesh_ready=True)
+        with pytest.raises(meq.SolveError):
+            eq.solve()
+        with pytest.raises(RuntimeError, match="earlier phase"):
+            eq.write()
+    finally:
+        os.chdir(previous)
+    assert not list(where.glob("*.nc")), "the module wrote a refused answer"
 
 
 def test_a_state_is_written_once_and_only_after_a_solve():

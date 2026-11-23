@@ -458,6 +458,28 @@ namespace meq
 			}
 
 			/**
+			 * A BOX WHOSE ENDS ARE THE MESH'S, NOT THE PLANE `|z| = z_edge`
+			 * (EDGE-NEWTON-PLAN.md section 1.9, assumption 2). The generator
+			 * fits each end to the field (meq::throatPolygon()) and tags the
+			 * elements beyond it, and the solver keeps the source off them by
+			 * element (GradShafranovSolver::setPlasmaExclusion()); this switches
+			 * the pointwise `|z| <= z_edge` test off, so the two cannot
+			 * disagree on a point of an element the polygon's faces bound.
+			 * `z_edge` stays the throat on the axis, where both ends start.
+			 * Off by default. Virtual for the reason setPlasmaSupport() is.
+			 */
+			virtual void setAxialBoundByElement( bool byElement )
+			{
+				axialByElement = byElement;
+			}
+
+			/// @see setAxialBoundByElement
+			bool axialBoundByElement() const
+			{
+				return axialByElement;
+			}
+
+			/**
 			 * True where the plasma is, with `Psi` built from the normalisation
 			 * the source currently carries: `Psi > 0` under the default
 			 * PlasmaSupportShape::OneSided, and `0 < Psi <= 1` with
@@ -514,7 +536,7 @@ namespace meq
 
 				// PlasmaSupportShape::Box. A NaN z or Psi fails every
 				// comparison below and is outside, which is the safe side.
-				if ( !( std::abs( z ) <= axialEdgeValue ) )
+				if ( !axialByElement && !( std::abs( z ) <= axialEdgeValue ) )
 					return false;
 				double const normalised = ( psi - boundary )/span;
 				return normalised > 0.0 && normalised <= 1.0;
@@ -690,6 +712,22 @@ namespace meq
 			virtual double edgeJump( double radius, double z ) const
 			{
 				return fInsidePlasma( radius, z, supportBoundary() ) - fOutsidePlasma( radius, z );
+			}
+
+			/**
+			 * `[F]` AT A BOX'S INNER LABEL, `Psi = 1` (PlasmaSupportShape::
+			 * Box): `F` from inside at the inner label's own flux,
+			 * supportAxis(), less fOutsidePlasma(). EDGE-NEWTON-PLAN.md
+			 * section 1.9: the box's plasma lies between two labels, and at
+			 * `j = 0` the source jumps at both, so each is an edge with its
+			 * own jump. Zero where the profiles vanish at `Psi = 1`. A coil
+			 * term cancels out of it, so a wrapper forwards.
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual double innerEdgeJump( double radius, double z ) const
+			{
+				return fInsidePlasma( radius, z, supportAxis() ) - fOutsidePlasma( radius, z );
 			}
 
 			/**
@@ -914,6 +952,18 @@ namespace meq
 				return false;
 			}
 
+			/// crossingDerivatives() with the support's gate not applied: the
+			/// cut rule's inside points (EDGE-NEWTON-PLAN.md section 5.1). The
+			/// knots move no edge, so the gauge's columns have no edge part.
+			/// @return false where crossingDerivatives() would.
+			virtual bool crossingDerivativesInsidePlasma( double radius, double z, double psi,
+			                                              double &dFdW, double &dFdWPrime ) const
+			{
+				(void)radius; (void)z; (void)psi;
+				(void)dFdW; (void)dFdWPrime;
+				return false;
+			}
+
 		private:
 			/// setPlasmaSupport(). Off by default; see it for why.
 			bool confinedToPlasma = false;
@@ -922,6 +972,8 @@ namespace meq
 			/// existing caller takes the branch it always took.
 			PlasmaSupportShape supportShape = PlasmaSupportShape::OneSided;
 			double axialEdgeValue = std::numeric_limits<double>::infinity();
+			/// setAxialBoundByElement().
+			bool axialByElement = false;
 
 			/// freezePlasmaEdge(). Off by default, so every existing solve is
 			/// bit-unchanged.

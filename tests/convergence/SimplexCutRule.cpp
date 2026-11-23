@@ -50,7 +50,6 @@ namespace
 {
 	double const pi = 3.14159265358979323846;
 	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
-	bool const singlePrecision = sizeof( mfem::real_t ) != sizeof( double );
 	using Function = std::function< double( double, double ) >;
 	using Region = mfem::SimplexCutIntegrationRules::Region;
 
@@ -900,16 +899,21 @@ BOOST_AUTO_TEST_CASE( aVertexOnTheLevelSetIsIntegratedExactly )
 	BOOST_TEST( std::abs( weightOf( q.outside ) ) < 50.0*eps );
 }
 
-/// A DISC ON A MESH converging at the interface element's order: orders read
-/// on three meshes at m = 2, 4, 6, as CutRuleTests reads them with R5 off.
+/// A DISC ON A MESH converging at the interface element's order: the order
+/// read on three meshes at m = 2, as CutRuleTests reads it with R5 off, and
+/// m = 4 and 6 within 5e-7 of the disc's area and arc on every mesh.
+///
+/// THE ORDERS AT m = 4 AND 6 ARE HYPER-RESOLVED, so they are not read. Double
+/// reads m = 4 from 3.4e-8 (area) and 1.4e-7 (arc) at n = 8 to 4e-13 at
+/// n = 32, and m = 6 from 4.7e-11 to 4e-16, its orders 5.4 to 12; single
+/// reads the same n = 8 errors and then its sums' floor, 7e-9 to 1.8e-7, so
+/// those orders are the format's. Nothing here needs better than 5e-7, and
+/// m = 4 is already there at n = 8: what the higher interface orders must
+/// show is that they get there, which an interface treated at m = 2 does not
+/// (5.7e-5 at n = 8). The m = 2 ladder, 5.7e-5 to 2.1e-7, carries the order
+/// in both builds (MEASUREMENTS.md M-544).
 BOOST_AUTO_TEST_CASE( theDiscConvergesAtTheInterfaceElementsOrder )
 {
-	if ( singlePrecision )
-	{
-		// As in CutRuleTests: the orders are read above single's floor in no row.
-		std::printf( "  single: the orders are read in double only\n" );
-		return;
-	}
 	Construction const c = derived( 2 );
 	for ( int m : { 2, 4, 6 } )
 	{
@@ -920,8 +924,18 @@ BOOST_AUTO_TEST_CASE( theDiscConvergesAtTheInterfaceElementsOrder )
 			std::printf( "  m = %d, n = %2d: area %.3e, arc %.3e (relative), %d cut\n", m, cells, rows.back().areaError,
 			             rows.back().arcError, rows.back().cutElements );
 		}
-		std::size_t const halvings = m == 6 ? 1 : 2;
-		for ( std::size_t k = 0; k < halvings; ++k )
+		if ( m > 2 )
+		{
+			for ( std::size_t k = 0; k < rows.size(); ++k )
+			{
+				BOOST_TEST( rows[ k ].areaError < 5.0e-7, "m = " << m << ", n = " << ( 8 << k ) << ": the area is "
+				            << rows[ k ].areaError << " from the disc's, relative" );
+				BOOST_TEST( rows[ k ].arcError < 5.0e-7, "m = " << m << ", n = " << ( 8 << k ) << ": the arc is "
+				            << rows[ k ].arcError << " from the disc's, relative" );
+			}
+			continue;
+		}
+		for ( std::size_t k = 0; k + 1 < rows.size(); ++k )
 		{
 			double const areaOrder = std::log2( rows[ k ].areaError/rows[ k + 1 ].areaError );
 			double const arcOrder = std::log2( rows[ k ].arcError/rows[ k + 1 ].arcError );

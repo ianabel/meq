@@ -22,7 +22,7 @@ import netCDF4
 import numpy
 import pytest
 
-from harness import EXAMPLES, compare, fresh, run_binary, run_module
+from harness import EXAMPLES, FIXTURES, compare, fresh, run_binary, run_module
 
 CASE = "rotating-normalised"
 SLOT = "species.D.Density"
@@ -97,7 +97,10 @@ def test_a_table_of_a_files_own_knots_is_the_file(unscaled):
     config, (x, f, d) = unscaled
     from_file = solve("own/file", config)
     from_table = solve("own/table", config, {SLOT: (x, f, d, "Psi")})
-    compare(from_file, from_table, CASE, skip={"profile_tables"})
+    # The two arms pose one problem in two forms, and input_fingerprint hashes
+    # the form: a *File key's bytes, a table's knots (Run.cpp's
+    # inputFingerprint()). It differs by design, as profile_tables does.
+    compare(from_file, from_table, CASE, skip={"profile_tables", "input_fingerprint"})
     with netCDF4.Dataset(from_table / f"{CASE}.nc") as nc:
         assert nc.getncattr("profile_tables") == f"{SLOT} (Psi, {len(x)} knots)"
     with netCDF4.Dataset(from_file / f"{CASE}.nc") as nc:
@@ -211,7 +214,7 @@ def newton_steps(report):
     return int(found.group(1))
 
 
-MIRROR = EXAMPLES / "mirror-rotating.toml"
+MIRROR = FIXTURES / "mirror-rotating.toml"
 
 
 @pytest.fixture(scope="module")
@@ -255,7 +258,7 @@ def test_a_mirror_in_psi_is_the_mirror(mirror_from_file):
     span = axis - boundary
 
     def in_psi(name):
-        x, f, d = read_table(EXAMPLES / name)
+        x, f, d = read_table(FIXTURES / name)
         knots = sorted(zip((boundary + span*a for a in x), f, (c/span for c in d)))
         return [k[0] for k in knots], [k[1] for k in knots], [k[2] for k in knots]
 
@@ -289,7 +292,7 @@ def test_a_table_in_psi_refuses_a_midplane_gauge():
     done = subprocess.run(
         [sys.executable, "-c",
          "import meq\n"
-         f"meq.Equilibrium({str(EXAMPLES / 'mirror-three-species.toml')!r}, mesh_ready=True,"
+         f"meq.Equilibrium({str(FIXTURES / 'mirror-three-species.toml')!r}, mesh_ready=True,"
          f" profiles={{'Omega': {flat}}})\n"],
         cwd=where, capture_output=True, text=True)
     assert done.returncode != 0
@@ -314,7 +317,7 @@ def hermite(x, f, d, at):
 def in_r(crossing, name, scale=1.0):
     """A profile file's knots in Psi re-expressed in R through `crossing`, its
     own knots mapped and its slopes divided by dR/dPsi there, `scale` times."""
-    x, f, d = read_table(EXAMPLES / name)
+    x, f, d = read_table(FIXTURES / name)
     knots = []
     for a, b, c in zip(x, f, d):
         if 0.0 <= a <= 1.0:
@@ -330,11 +333,15 @@ def test_a_mirror_in_R_midplane_is_held_through_its_crossing(mirror_from_file, m
     """A table in R_midplane is mapped into Psi through the crossing of the
     last answer, held for the solve. Before any solve there is none, and it is
     refused. After the solve from the files, the four profiles re-expressed in
-    R through its crossing re-solve to that answer in at most one Newton step,
-    and again in none. With Omega 10% up in R, each re-solve moves the crossing
-    and the next solve follows it: the steps between successive answers shrink
-    by more than ten each time, to rounding -- the held map is a fixed-point
-    iteration, and on this mirror it contracts."""
+    R through its crossing re-solve, twice, to that answer to 1e-11 of
+    max |psi|. With Omega 10% up in R, each re-solve moves the crossing and the
+    next solve follows it: the steps between successive answers shrink by more
+    than ten each time, to rounding -- the held map is a fixed-point iteration,
+    and on this mirror it contracts. What is asserted is the iteration's
+    accuracy and contraction, not how many Newton steps a re-solve takes: the
+    second re-solve's first residual sits within a decade of the round-off
+    tolerance and takes a step or none by the mesh (M-493). An unchanged
+    re-solve taking none, bit for bit, is the restart's test, not this one."""
     where = with_mesh_of(mirror_from_file, "mirror/R_midplane")
     monkeypatch.chdir(where)
     slots = mirror_slots()
@@ -365,12 +372,11 @@ def test_a_mirror_in_R_midplane_is_held_through_its_crossing(mirror_from_file, m
 
     for slot, name in slots.items():
         eq.set_profile(slot, in_r(crossing, name))
-    for allowed in (1, 0):
+    for _ in range(2):
         now, steps = solved(eq)
         gap = numpy.max(numpy.abs(now - reference)) / scale
         print(f"\n  in R through its own crossing: {gap:.2e} of max |psi|, Newton {steps}")
         assert gap < 1e-11
-        assert steps <= allowed
 
     eq.set_profile("Omega", in_r(crossing, slots["Omega"], scale=1.1))
     last, _ = solved(eq)

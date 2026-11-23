@@ -192,6 +192,52 @@ BOOST_AUTO_TEST_CASE( theDeliveredIntegralsAreTheHostLoops, *meq::tests::require
 }
 
 /*
+ * THE ELEMENT FOLD CRITERION: elementFold()'s c_K by the plasma loops'
+ * ReactionPeak kernel against the host loop, on every element -- the ratios
+ * c_K/lambda_K sorted, so a tie between two elements cannot reorder them --
+ * and the device route taken. A maximum of pointwise values, so the two
+ * differ only by the points' psi and geometry, as the integrals above.
+ */
+BOOST_AUTO_TEST_CASE( theElementFoldIsTheHostLoop, *meq::tests::requiresDeviceKernels() )
+{
+	if ( !deviceConfigured( "theElementFoldIsTheHostLoop" ) )
+		return;
+	Solved s( 8 );
+	int const elements = s.mesh.GetNE();
+	auto fold = [ & ]( bool device )
+	{
+		s.solver.setDevicePointRoutes( device );
+		long const before = s.solver.devicePointRoutesTaken();
+		meq::GradShafranovSolver::ElementFold const out = s.solver.elementFold( elements );
+		BOOST_TEST( ( s.solver.devicePointRoutesTaken() > before ) == device,
+		            "the " << ( device ? "device" : "host" ) << " route was not the one taken" );
+		return out;
+	};
+	meq::GradShafranovSolver::ElementFold const host = fold( false );
+	meq::GradShafranovSolver::ElementFold const device = fold( true );
+	s.solver.setDevicePointRoutes( true );
+	BOOST_TEST_REQUIRE( host.worstElements.size() == static_cast<std::size_t>( elements ) );
+	BOOST_TEST_REQUIRE( device.worstElements.size() == static_cast<std::size_t>( elements ) );
+	double worst = 0.0;
+	int reacting = 0;
+	for ( int e = 0; e < elements; ++e )
+	{
+		double const h = host.worstElements[ static_cast<std::size_t>( e ) ].ratio;
+		double const d = device.worstElements[ static_cast<std::size_t>( e ) ].ratio;
+		worst = std::max( worst, std::abs( d - h )/host.worst );
+		reacting += h > 0.0 ? 1 : 0;
+	}
+	std::printf( "\n  the element fold, device against host: worst ratio %.12g against %.12g, "
+	             "%d of %d elements reacting, largest difference %.2e of the worst\n",
+	             device.worst, host.worst, reacting, elements, worst );
+	BOOST_TEST( host.worst > 0.0, "no element reacts: the case compares nothing" );
+	BOOST_TEST( reacting > elements/2 );
+	BOOST_TEST( device.past == host.past );
+	BOOST_TEST( worst <= 64.0*eps, "the device route's c_K/lambda_K differs by " << worst
+	            << " of the worst ratio" );
+}
+
+/*
  * THE INTEGRANDS AS DATA: the delivered flux's g and the three functions of
  * it the q-driven pin rows differentiate into, carried as a polynomial or as
  * a spline's knots (hermiteKnots()), integrated and scattered in the kernel.

@@ -79,11 +79,23 @@ namespace meq
 	/// static_asserts `type T must be trivial` (general/array.hpp:61), so a
 	/// default member initialiser here is a compile error in a device
 	/// translation unit and nowhere else.
+	/**
+	 * THE PRECISION THE POD SOURCE IS HELD AND EVALUATED IN: DOUBLE, as
+	 * meq::Profile and meq::Source are, so that a device evaluation of F and
+	 * dF/dpsi is the host's (meq::SourceIntegrator evaluates them in double
+	 * and rounds the point's term to real_t once). The user's decision
+	 * (MEASUREMENTS.md M-514): in single, F in real_t moved the device's first
+	 * residual 1.9e-8 from the host's and sent a branch-sensitive solve
+	 * elsewhere. Each caller rounds the result to real_t where the host does;
+	 * in a double build this is real_t and nothing moves.
+	 */
+	using SourceReal = double;
+
 	struct KnotView
 	{
-		mfem::real_t psi;
-		mfem::real_t value;
-		mfem::real_t derivative;
+		SourceReal psi;
+		SourceReal value;
+		SourceReal derivative;
 	};
 
 	/// What kind of profile a ProfileView describes.
@@ -106,8 +118,8 @@ namespace meq
 	struct ProfileView
 	{
 		int kind;                  ///< a ProfileKind
-		mfem::real_t scale;        ///< 1 unless a ScaledProfile wrapped it
-		mfem::real_t constantValue;///< Constant only
+		SourceReal scale;        ///< 1 unless a ScaledProfile wrapped it
+		SourceReal constantValue;///< Constant only
 		int offset;                ///< Spline only: first knot
 		int count;                 ///< Spline only: number of knots
 
@@ -129,13 +141,13 @@ namespace meq
 		 * is chosen changes: see profileInterval().
 		 */
 		int uniform;               ///< Spline only: whether the fast index applies
-		mfem::real_t firstKnot;    ///< Spline + uniform: knots[ offset ].psi
-		mfem::real_t inverseSpacing;///< Spline + uniform: 1/h
+		SourceReal firstKnot;    ///< Spline + uniform: knots[ offset ].psi
+		SourceReal inverseSpacing;///< Spline + uniform: 1/h
 		/// EndPieceSpline only: EndPieceSplineProfile::rightLimit(), past which
 		/// the right end piece gives way to its tangent line; whether it is
 		/// finite, so that an infinite one is never formed in real_t.
 		int limited;
-		mfem::real_t rightLimit;
+		SourceReal rightLimit;
 	};
 
 	/// What kind of source a SourceView describes.
@@ -157,11 +169,11 @@ namespace meq
 	struct SourceView
 	{
 		int kind;                      ///< a SourceKind
-		mfem::real_t permeability;     ///< mu_0
-		mfem::real_t psiAxis;          ///< psi_ax, an unknown of the bordered Newton
-		mfem::real_t psiBoundary;      ///< psi_bnd, likewise
-		mfem::real_t currentScale;     ///< the profile scale the I_p border sets
-		mfem::real_t solovievA;        ///< Soloviev only: F = -( ( 1 - a ) R^2 + a )
+		SourceReal permeability;     ///< mu_0
+		SourceReal psiAxis;          ///< psi_ax, an unknown of the bordered Newton
+		SourceReal psiBoundary;      ///< psi_bnd, likewise
+		SourceReal currentScale;     ///< the profile scale the I_p border sets
+		SourceReal solovievA;        ///< Soloviev only: F = -( ( 1 - a ) R^2 + a )
 		/*
 		 * THE SUPPORT BOUNDS ARE SEPARATE FROM psiAxis/psiBoundary AND MUST BE.
 		 * meq::Source::insidePlasma() tests against supportAxis() and
@@ -171,8 +183,8 @@ namespace meq
 		 * support move with every border update -- which is precisely the
 		 * oscillation the freeze exists to stop, and it would do it silently.
 		 */
-		mfem::real_t supportAxis;
-		mfem::real_t supportBoundary;
+		SourceReal supportAxis;
+		SourceReal supportBoundary;
 		int confineToPlasma;           ///< whether insidePlasma() gates the term
 		/*
 		 * THE SUPPORT'S SHAPE, AND IT IS CARRIED RATHER THAN REFUSED.
@@ -185,7 +197,7 @@ namespace meq
 		 * boxed. Zero-initialised by makeSourceView(), which is OneSided.
 		 */
 		int supportShape;              ///< a meq::PlasmaSupportShape
-		mfem::real_t axialEdge;        ///< Box only: the |z| bound
+		SourceReal axialEdge;        ///< Box only: the |z| bound
 		ProfileView pPrime;            ///< p'( Psi )
 		ProfileView ggPrime;           ///< gg'( Psi )
 	};
@@ -206,11 +218,11 @@ namespace meq
 	 */
 	struct CoilView
 	{
-		mfem::real_t minRadius;
-		mfem::real_t maxRadius;
-		mfem::real_t minZ;
-		mfem::real_t maxZ;
-		mfem::real_t currentDensity;
+		SourceReal minRadius;
+		SourceReal maxRadius;
+		SourceReal minZ;
+		SourceReal maxZ;
+		SourceReal currentDensity;
 	};
 
 	/**
@@ -224,12 +236,12 @@ namespace meq
 	 * Exactly zero with @a count zero, which is what keeps a source with no
 	 * conductors bit-identical through this path.
 	 */
-	MFEM_HOST_DEVICE inline mfem::real_t coilF( CoilView const *coils, int count,
-	                                            mfem::real_t permeability,
-	                                            mfem::real_t radius,
-	                                            mfem::real_t z )
+	MFEM_HOST_DEVICE inline SourceReal coilF( CoilView const *coils, int count,
+	                                            SourceReal permeability,
+	                                            SourceReal radius,
+	                                            SourceReal z )
 	{
-		mfem::real_t density = mfem::real_t( 0 );
+		SourceReal density = SourceReal( 0 );
 		for ( int i = 0; i < count; ++i )
 			if ( radius >= coils[ i ].minRadius && radius <= coils[ i ].maxRadius
 			     && z >= coils[ i ].minZ && z <= coils[ i ].maxZ )
@@ -240,28 +252,28 @@ namespace meq
 
 	/// The four Hermite basis functions on [ 0, 1 ], and their derivatives.
 	/// @{
-	MFEM_HOST_DEVICE inline mfem::real_t hermite00( mfem::real_t t )
-	{ return ( mfem::real_t( 1 ) + mfem::real_t( 2 )*t )*( mfem::real_t( 1 ) - t )*( mfem::real_t( 1 ) - t ); }
-	MFEM_HOST_DEVICE inline mfem::real_t hermite10( mfem::real_t t )
-	{ return t*( mfem::real_t( 1 ) - t )*( mfem::real_t( 1 ) - t ); }
-	MFEM_HOST_DEVICE inline mfem::real_t hermite01( mfem::real_t t )
-	{ return t*t*( mfem::real_t( 3 ) - mfem::real_t( 2 )*t ); }
-	MFEM_HOST_DEVICE inline mfem::real_t hermite11( mfem::real_t t )
-	{ return t*t*( t - mfem::real_t( 1 ) ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite00( SourceReal t )
+	{ return ( SourceReal( 1 ) + SourceReal( 2 )*t )*( SourceReal( 1 ) - t )*( SourceReal( 1 ) - t ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite10( SourceReal t )
+	{ return t*( SourceReal( 1 ) - t )*( SourceReal( 1 ) - t ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite01( SourceReal t )
+	{ return t*t*( SourceReal( 3 ) - SourceReal( 2 )*t ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite11( SourceReal t )
+	{ return t*t*( t - SourceReal( 1 ) ); }
 
-	MFEM_HOST_DEVICE inline mfem::real_t hermite00Prime( mfem::real_t t )
-	{ return mfem::real_t( 6 )*t*( t - mfem::real_t( 1 ) ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite00Prime( SourceReal t )
+	{ return SourceReal( 6 )*t*( t - SourceReal( 1 ) ); }
 	/// EXPANDED, AS `Profiles.cpp`'s `h10Prime` WRITES IT. The factored form
 	/// `( 3t - 1 )( t - 1 )` is the same polynomial and a different double:
 	/// measured as a 1-ulp disagreement in every derivative-carrying device
 	/// route against its host loop, while every value-only route agreed to the
 	/// bit. ResidentIterate.hpp.
-	MFEM_HOST_DEVICE inline mfem::real_t hermite10Prime( mfem::real_t t )
-	{ return mfem::real_t( 3 )*t*t - mfem::real_t( 4 )*t + mfem::real_t( 1 ); }
-	MFEM_HOST_DEVICE inline mfem::real_t hermite01Prime( mfem::real_t t )
-	{ return mfem::real_t( 6 )*t*( mfem::real_t( 1 ) - t ); }
-	MFEM_HOST_DEVICE inline mfem::real_t hermite11Prime( mfem::real_t t )
-	{ return t*( mfem::real_t( 3 )*t - mfem::real_t( 2 ) ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite10Prime( SourceReal t )
+	{ return SourceReal( 3 )*t*t - SourceReal( 4 )*t + SourceReal( 1 ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite01Prime( SourceReal t )
+	{ return SourceReal( 6 )*t*( SourceReal( 1 ) - t ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite11Prime( SourceReal t )
+	{ return t*( SourceReal( 3 )*t - SourceReal( 2 ) ); }
 	/// @}
 
 	/**
@@ -277,7 +289,7 @@ namespace meq
 	 */
 	MFEM_HOST_DEVICE inline int profileInterval( ProfileView const &view,
 	                                             KnotView const *knots,
-	                                             int count, mfem::real_t x )
+	                                             int count, SourceReal x )
 	{
 		int interval;
 
@@ -335,41 +347,41 @@ namespace meq
 	 * signed distance @a d and width @a width, the value is f_e + f_e' g and
 	 * the slope f_e' g'.
 	 */
-	MFEM_HOST_DEVICE inline void profileContinuation( mfem::real_t d, mfem::real_t width,
-	                                                  mfem::real_t &g, mfem::real_t &gPrime )
+	MFEM_HOST_DEVICE inline void profileContinuation( SourceReal d, SourceReal width,
+	                                                  SourceReal &g, SourceReal &gPrime )
 	{
-		mfem::real_t const sign = d < mfem::real_t( 0 ) ? mfem::real_t( -1 ) : mfem::real_t( 1 );
-		mfem::real_t const u = ( d < mfem::real_t( 0 ) ? -d : d )/width;
-		if ( u >= mfem::real_t( 1 ) )
+		SourceReal const sign = d < SourceReal( 0 ) ? SourceReal( -1 ) : SourceReal( 1 );
+		SourceReal const u = ( d < SourceReal( 0 ) ? -d : d )/width;
+		if ( u >= SourceReal( 1 ) )
 		{
-			g = mfem::real_t( 0.5 )*sign*width;
-			gPrime = mfem::real_t( 0 );
+			g = SourceReal( 0.5 )*sign*width;
+			gPrime = SourceReal( 0 );
 			return;
 		}
-		g = sign*width*( u - mfem::real_t( 0.5 )*u*u );
-		gPrime = mfem::real_t( 1 ) - u;
+		g = sign*width*( u - SourceReal( 0.5 )*u*u );
+		gPrime = SourceReal( 1 ) - u;
 	}
 
 	/// @a view evaluated at @a x. @a knots is the flat array @a view indexes.
 	/// meq::endPieceCurvature(), to the operation: the end piece's second and
 	/// third derivatives at its outer knot.
 	MFEM_HOST_DEVICE inline void endPieceCurvature( KnotView const &a, KnotView const &b, bool atRight,
-	                                                mfem::real_t &second, mfem::real_t &third )
+	                                                SourceReal &second, SourceReal &third )
 	{
-		mfem::real_t const delta = b.psi - a.psi;
-		mfem::real_t const slope = ( b.value - a.value )/delta;
+		SourceReal const delta = b.psi - a.psi;
+		SourceReal const slope = ( b.value - a.value )/delta;
 		if ( atRight )
-			second = ( mfem::real_t( 2 )*a.derivative + mfem::real_t( 4 )*b.derivative
-			           - mfem::real_t( 6 )*slope )/delta;
+			second = ( SourceReal( 2 )*a.derivative + SourceReal( 4 )*b.derivative
+			           - SourceReal( 6 )*slope )/delta;
 		else
-			second = ( mfem::real_t( 6 )*slope - mfem::real_t( 4 )*a.derivative
-			           - mfem::real_t( 2 )*b.derivative )/delta;
-		third = mfem::real_t( 6 )*( a.derivative + b.derivative - mfem::real_t( 2 )*slope )/( delta*delta );
+			second = ( SourceReal( 6 )*slope - SourceReal( 4 )*a.derivative
+			           - SourceReal( 2 )*b.derivative )/delta;
+		third = SourceReal( 6 )*( a.derivative + b.derivative - SourceReal( 2 )*slope )/( delta*delta );
 	}
 
-	MFEM_HOST_DEVICE inline mfem::real_t evaluateProfile( ProfileView const &view,
+	MFEM_HOST_DEVICE inline SourceReal evaluateProfile( ProfileView const &view,
 	                                                      KnotView const *knots,
-	                                                      mfem::real_t x )
+	                                                      SourceReal x )
 	{
 		if ( view.kind == static_cast<int>( ProfileKind::Constant ) )
 			return view.scale*view.constantValue;
@@ -377,38 +389,38 @@ namespace meq
 		KnotView const *k = knots + view.offset;
 		// The continuation outside, SplineProfile::operator()'s expression to
 		// the operation, so the two agree to the bit.
-		mfem::real_t const width = mfem::real_t( tableContinuationWidth )
+		SourceReal const width = SourceReal( tableContinuationWidth )
 		                           *( k[ view.count - 1 ].psi - k[ 0 ].psi );
 		if ( view.kind == static_cast<int>( ProfileKind::EndPieceSpline ) )
 		{
-			mfem::real_t second = 0, third = 0;
+			SourceReal second = 0, third = 0;
 			int const n = view.count;
 			if ( x < k[ 0 ].psi )
 			{
 				endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
-				mfem::real_t const d = x - k[ 0 ].psi;
+				SourceReal const d = x - k[ 0 ].psi;
 				return view.scale*( k[ 0 ].value + d*( k[ 0 ].derivative
-				                    + d*( mfem::real_t( 0.5 )*second + d*third/mfem::real_t( 6 ) ) ) );
+				                    + d*( SourceReal( 0.5 )*second + d*third/SourceReal( 6 ) ) ) );
 			}
 			if ( view.limited && x > view.rightLimit )
 			{
 				// EndPieceSplineProfile::operator()'s tangent line, to the operation.
 				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
-				mfem::real_t const d = view.rightLimit - k[ n - 1 ].psi;
-				mfem::real_t const value = k[ n - 1 ].value + d*( k[ n - 1 ].derivative
-				                           + d*( mfem::real_t( 0.5 )*second + d*third/mfem::real_t( 6 ) ) );
-				mfem::real_t const slope = k[ n - 1 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third );
+				SourceReal const d = view.rightLimit - k[ n - 1 ].psi;
+				SourceReal const value = k[ n - 1 ].value + d*( k[ n - 1 ].derivative
+				                           + d*( SourceReal( 0.5 )*second + d*third/SourceReal( 6 ) ) );
+				SourceReal const slope = k[ n - 1 ].derivative + d*( second + SourceReal( 0.5 )*d*third );
 				return view.scale*( value + slope*( x - view.rightLimit ) );
 			}
 			if ( x > k[ n - 1 ].psi )
 			{
 				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
-				mfem::real_t const d = x - k[ n - 1 ].psi;
+				SourceReal const d = x - k[ n - 1 ].psi;
 				return view.scale*( k[ n - 1 ].value + d*( k[ n - 1 ].derivative
-				                    + d*( mfem::real_t( 0.5 )*second + d*third/mfem::real_t( 6 ) ) ) );
+				                    + d*( SourceReal( 0.5 )*second + d*third/SourceReal( 6 ) ) ) );
 			}
 		}
-		mfem::real_t g = 0, gPrime = 0;
+		SourceReal g = 0, gPrime = 0;
 		if ( x <= k[ 0 ].psi )
 		{
 			profileContinuation( x - k[ 0 ].psi, width, g, gPrime );
@@ -421,10 +433,10 @@ namespace meq
 		}
 
 		int const i = profileInterval( view, k, view.count, x );
-		mfem::real_t const lo = k[ i ].psi;
-		mfem::real_t const hi = k[ i + 1 ].psi;
-		mfem::real_t const delta = hi - lo;
-		mfem::real_t const t = ( x - lo )/delta;
+		SourceReal const lo = k[ i ].psi;
+		SourceReal const hi = k[ i + 1 ].psi;
+		SourceReal const delta = hi - lo;
+		SourceReal const t = ( x - lo )/delta;
 
 		return view.scale*( k[ i ].value*hermite00( t )
 		                    + k[ i ].derivative*delta*hermite10( t )
@@ -433,43 +445,43 @@ namespace meq
 	}
 
 	/// The derivative of @a view at @a x, with respect to @a x.
-	MFEM_HOST_DEVICE inline mfem::real_t evaluateProfilePrime( ProfileView const &view,
+	MFEM_HOST_DEVICE inline SourceReal evaluateProfilePrime( ProfileView const &view,
 	                                                           KnotView const *knots,
-	                                                           mfem::real_t x )
+	                                                           SourceReal x )
 	{
 		if ( view.kind == static_cast<int>( ProfileKind::Constant ) )
-			return mfem::real_t( 0 );
+			return SourceReal( 0 );
 
 		KnotView const *k = knots + view.offset;
 		// The continuation's slope outside, as SplineProfile::prime().
-		mfem::real_t const width = mfem::real_t( tableContinuationWidth )
+		SourceReal const width = SourceReal( tableContinuationWidth )
 		                           *( k[ view.count - 1 ].psi - k[ 0 ].psi );
 		if ( view.kind == static_cast<int>( ProfileKind::EndPieceSpline ) )
 		{
-			mfem::real_t second = 0, third = 0;
+			SourceReal second = 0, third = 0;
 			int const n = view.count;
 			if ( x < k[ 0 ].psi )
 			{
 				endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
-				mfem::real_t const d = x - k[ 0 ].psi;
-				return view.scale*( k[ 0 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third ) );
+				SourceReal const d = x - k[ 0 ].psi;
+				return view.scale*( k[ 0 ].derivative + d*( second + SourceReal( 0.5 )*d*third ) );
 			}
 			if ( view.limited && x > view.rightLimit )
 			{
 				// EndPieceSplineProfile::prime()'s tangent line, to the operation.
 				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
-				mfem::real_t const d = view.rightLimit - k[ n - 1 ].psi;
-				mfem::real_t const slope = k[ n - 1 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third );
+				SourceReal const d = view.rightLimit - k[ n - 1 ].psi;
+				SourceReal const slope = k[ n - 1 ].derivative + d*( second + SourceReal( 0.5 )*d*third );
 				return view.scale*slope;
 			}
 			if ( x > k[ n - 1 ].psi )
 			{
 				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
-				mfem::real_t const d = x - k[ n - 1 ].psi;
-				return view.scale*( k[ n - 1 ].derivative + d*( second + mfem::real_t( 0.5 )*d*third ) );
+				SourceReal const d = x - k[ n - 1 ].psi;
+				return view.scale*( k[ n - 1 ].derivative + d*( second + SourceReal( 0.5 )*d*third ) );
 			}
 		}
-		mfem::real_t g = 0, gPrime = 0;
+		SourceReal g = 0, gPrime = 0;
 		if ( x < k[ 0 ].psi )
 		{
 			profileContinuation( x - k[ 0 ].psi, width, g, gPrime );
@@ -482,10 +494,10 @@ namespace meq
 		}
 
 		int const i = profileInterval( view, k, view.count, x );
-		mfem::real_t const lo = k[ i ].psi;
-		mfem::real_t const hi = k[ i + 1 ].psi;
-		mfem::real_t const delta = hi - lo;
-		mfem::real_t const t = ( x - lo )/delta;
+		SourceReal const lo = k[ i ].psi;
+		SourceReal const hi = k[ i + 1 ].psi;
+		SourceReal const delta = hi - lo;
+		SourceReal const t = ( x - lo )/delta;
 
 		// The scale AFTER the division: meq::ScaledProfile::prime() is
 		// `scale*inner.prime()`, and the inner derivative already divided.
@@ -502,50 +514,82 @@ namespace meq
 	/// a comparison on psi, and the box's upper bound is on Psi for the same
 	/// reason. `SourceViewTests` holds the two to the bit across both shapes.
 	MFEM_HOST_DEVICE inline bool insidePlasmaValue( SourceView const &view,
-	                                                mfem::real_t z,
-	                                                mfem::real_t psi )
+	                                                SourceReal z,
+	                                                SourceReal psi )
 	{
 		if ( !view.confineToPlasma )
 			return true;
-		mfem::real_t const span = view.supportAxis - view.supportBoundary;
+		SourceReal const span = view.supportAxis - view.supportBoundary;
 		if ( view.supportShape == static_cast<int>( PlasmaSupportShape::OneSided ) )
-			return ( psi - view.supportBoundary )*span > mfem::real_t( 0 );
+			return ( psi - view.supportBoundary )*span > SourceReal( 0 );
 
 		// PlasmaSupportShape::Box.
-		mfem::real_t const height = z < mfem::real_t( 0 ) ? -z : z;
+		SourceReal const height = z < SourceReal( 0 ) ? -z : z;
 		if ( !( height <= view.axialEdge ) )
 			return false;
-		mfem::real_t const normalised = ( psi - view.supportBoundary )/span;
-		return normalised > mfem::real_t( 0 ) && normalised <= mfem::real_t( 1 );
+		SourceReal const normalised = ( psi - view.supportBoundary )/span;
+		return normalised > SourceReal( 0 ) && normalised <= SourceReal( 1 );
 	}
 
 	/**
-	 * `F( R, z, psi )`.
-	 *
-	 * THE ONE EXPRESSION OF THE PHYSICS. meq::NormalisedMHDSource::f() calls
-	 * this; it does not reimplement it.
+	 * `F` AS IF THE POINT WERE INSIDE THE PLASMA: the support's gate not
+	 * applied, meq::NormalisedSource::fInsidePlasma()'s plasma term, which is
+	 * what a cut rule's inside points read (EDGE-NEWTON-PLAN.md section 5.1,
+	 * K4). sourceF() is this behind the gate, so the two are one expression.
 	 */
-	MFEM_HOST_DEVICE inline mfem::real_t sourceF( SourceView const &view,
-	                                              KnotView const *knots,
-	                                              mfem::real_t radius,
-	                                              mfem::real_t z,
-	                                              mfem::real_t psi )
+	MFEM_HOST_DEVICE inline SourceReal sourceFInside( SourceView const &view,
+	                                                    KnotView const *knots,
+	                                                    SourceReal radius,
+	                                                    SourceReal z,
+	                                                    SourceReal psi )
 	{
+		(void)z;
 		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
-			return -( ( mfem::real_t( 1 ) - view.solovievA )*radius*radius
+			return -( ( SourceReal( 1 ) - view.solovievA )*radius*radius
 			          + view.solovievA );
 
-		if ( !insidePlasmaValue( view, z, psi ) )
-			return mfem::real_t( 0 );
-
-		mfem::real_t const span = view.psiAxis - view.psiBoundary;
-		mfem::real_t const psiN = ( psi - view.psiBoundary )/span;
+		SourceReal const span = view.psiAxis - view.psiBoundary;
+		SourceReal const psiN = ( psi - view.psiBoundary )/span;
 
 		return view.currentScale
 		       *( view.permeability*radius*radius
 		            *evaluateProfile( view.pPrime, knots, psiN )
 		          + evaluateProfile( view.ggPrime, knots, psiN ) )
 		       /span;
+	}
+
+	/**
+	 * `F( R, z, psi )`: sourceFInside() behind the support's gate.
+	 *
+	 * THE ONE EXPRESSION OF THE PHYSICS. meq::NormalisedMHDSource::f() calls
+	 * this; it does not reimplement it.
+	 */
+	MFEM_HOST_DEVICE inline SourceReal sourceF( SourceView const &view,
+	                                              KnotView const *knots,
+	                                              SourceReal radius,
+	                                              SourceReal z,
+	                                              SourceReal psi )
+	{
+		if ( view.kind != static_cast<int>( SourceKind::Soloviev )
+		     && !insidePlasmaValue( view, z, psi ) )
+			return SourceReal( 0 );
+		return sourceFInside( view, knots, radius, z, psi );
+	}
+
+	/**
+	 * `[F]`, THE PLASMA TERM'S JUMP ACROSS AN EDGE AT THE LABEL @a label:
+	 * sourceFInside() there, a coil term cancelling out of it, which is
+	 * meq::NormalisedSource::edgeJump() at `label = supportBoundary()`. The
+	 * label is the caller's because the element says which one cuts it
+	 * (EDGE-NEWTON-PLAN.md section 1.9).
+	 */
+	MFEM_HOST_DEVICE inline SourceReal sourceEdgeJump( SourceView const &view,
+	                                                     KnotView const *knots,
+	                                                     SourceReal radius,
+	                                                     SourceReal z,
+	                                                     SourceReal label )
+	{
+		return sourceFInside( view, knots, radius, z, label );
 	}
 
 	/**
@@ -558,26 +602,38 @@ namespace meq
 	 * is a Jacobian that is merely scaled, and *A wrong Jacobian is invisible
 	 * to a convergence table*.
 	 */
-	MFEM_HOST_DEVICE inline mfem::real_t sourceDFdPsi( SourceView const &view,
-	                                                   KnotView const *knots,
-	                                                   mfem::real_t radius,
-	                                                   mfem::real_t z,
-	                                                   mfem::real_t psi )
+	MFEM_HOST_DEVICE inline SourceReal sourceDFdPsiInside( SourceView const &view,
+	                                                         KnotView const *knots,
+	                                                         SourceReal radius,
+	                                                         SourceReal z,
+	                                                         SourceReal psi )
 	{
+		(void)z;
 		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
-			return mfem::real_t( 0 );
+			return SourceReal( 0 );
 
-		if ( !insidePlasmaValue( view, z, psi ) )
-			return mfem::real_t( 0 );
-
-		mfem::real_t const span = view.psiAxis - view.psiBoundary;
-		mfem::real_t const psiN = ( psi - view.psiBoundary )/span;
+		SourceReal const span = view.psiAxis - view.psiBoundary;
+		SourceReal const psiN = ( psi - view.psiBoundary )/span;
 
 		return view.currentScale
 		       *( view.permeability*radius*radius
 		            *evaluateProfilePrime( view.pPrime, knots, psiN )
 		          + evaluateProfilePrime( view.ggPrime, knots, psiN ) )
 		       /( span*span );
+	}
+
+	/// `dF/dpsi`: sourceDFdPsiInside() behind the support's gate.
+	MFEM_HOST_DEVICE inline SourceReal sourceDFdPsi( SourceView const &view,
+	                                                   KnotView const *knots,
+	                                                   SourceReal radius,
+	                                                   SourceReal z,
+	                                                   SourceReal psi )
+	{
+		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
+			return SourceReal( 0 );
+		if ( !insidePlasmaValue( view, z, psi ) )
+			return SourceReal( 0 );
+		return sourceDFdPsiInside( view, knots, radius, z, psi );
 	}
 
 	/**
@@ -595,31 +651,45 @@ namespace meq
 	 * Solov'ev has no normalisation and is answered with zeros; the host has no
 	 * NormalisedSource to ask in that case, so a caller never reaches it.
 	 */
-	MFEM_HOST_DEVICE inline void sourceNormalisationDerivatives(
+	MFEM_HOST_DEVICE inline void sourceNormalisationDerivativesInside(
 		SourceView const &view, KnotView const *knots,
-		mfem::real_t radius, mfem::real_t z, mfem::real_t psi,
-		mfem::real_t &dFdAxis, mfem::real_t &dFdBoundary )
+		SourceReal radius, SourceReal z, SourceReal psi,
+		SourceReal &dFdAxis, SourceReal &dFdBoundary )
 	{
-		dFdAxis = mfem::real_t( 0 );
-		dFdBoundary = mfem::real_t( 0 );
+		(void)z;
+		dFdAxis = SourceReal( 0 );
+		dFdBoundary = SourceReal( 0 );
 		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
 			return;
-		if ( !insidePlasmaValue( view, z, psi ) )
-			return;
 
-		mfem::real_t const span = view.psiAxis - view.psiBoundary;
-		mfem::real_t const psiN = ( psi - view.psiBoundary )/span;
+		SourceReal const span = view.psiAxis - view.psiBoundary;
+		SourceReal const psiN = ( psi - view.psiBoundary )/span;
 
-		mfem::real_t const g = view.permeability*radius*radius
+		SourceReal const g = view.permeability*radius*radius
 		                         *evaluateProfile( view.pPrime, knots, psiN )
 		                       + evaluateProfile( view.ggPrime, knots, psiN );
-		mfem::real_t const gPrime = view.permeability*radius*radius
+		SourceReal const gPrime = view.permeability*radius*radius
 		                              *evaluateProfilePrime( view.pPrime, knots, psiN )
 		                            + evaluateProfilePrime( view.ggPrime, knots, psiN );
 
 		dFdAxis = -view.currentScale*( gPrime*psiN + g )/( span*span );
-		dFdBoundary = view.currentScale*( gPrime*( psiN - mfem::real_t( 1 ) ) + g )
+		dFdBoundary = view.currentScale*( gPrime*( psiN - SourceReal( 1 ) ) + g )
 		              /( span*span );
+	}
+
+	/// The two derivatives behind the support's gate: zero outside it.
+	MFEM_HOST_DEVICE inline void sourceNormalisationDerivatives(
+		SourceView const &view, KnotView const *knots,
+		SourceReal radius, SourceReal z, SourceReal psi,
+		SourceReal &dFdAxis, SourceReal &dFdBoundary )
+	{
+		dFdAxis = SourceReal( 0 );
+		dFdBoundary = SourceReal( 0 );
+		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
+			return;
+		if ( !insidePlasmaValue( view, z, psi ) )
+			return;
+		sourceNormalisationDerivativesInside( view, knots, radius, z, psi, dFdAxis, dFdBoundary );
 	}
 
 	/**
@@ -668,7 +738,9 @@ namespace meq
 	{
 		if ( !inPlasma )
 			return mfem::real_t( 0 );
-		return -weight*sourceF( view, knots, radius, z, psi + psiShift )/radius;
+		return static_cast< mfem::real_t >( -SourceReal( weight )*sourceF( view, knots, radius, z,
+		                                                                  SourceReal( psi ) + SourceReal( psiShift ) )
+		                                    /SourceReal( radius ) );
 	}
 
 	/// The matching Jacobian contribution, `-weight * dF/dpsi / R`, for
@@ -685,7 +757,9 @@ namespace meq
 	{
 		if ( !inPlasma )
 			return mfem::real_t( 0 );
-		return -weight*sourceDFdPsi( view, knots, radius, z, psi + psiShift )/radius;
+		return static_cast< mfem::real_t >( -SourceReal( weight )*sourceDFdPsi( view, knots, radius, z,
+		                                                                       SourceReal( psi ) + SourceReal( psiShift ) )
+		                                    /SourceReal( radius ) );
 	}
 
 	/**
@@ -761,7 +835,7 @@ namespace meq
 	 *         bit-identical.
 	 */
 	bool makeCoilViews( Source const &source, std::vector<CoilView> &coils,
-	                    mfem::real_t &permeability );
+	                    SourceReal &permeability );
 
 	/**
 	 * `F` and `dF/dpsi` at @a count points, on the device.

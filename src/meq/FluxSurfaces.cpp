@@ -343,6 +343,7 @@ namespace meq
 		// it, and this one is overridden -- SolovievGeometryConvergence asks
 		// for 1.0e-13, a hundred times below what a `float` can hold at all.
 		tolerance = newtonTolerance( toleranceIn );
+		requestedTolerance = toleranceIn;
 	}
 
 	void ContourTracer::setMaxCorrectorIterations( int maxIterationsIn )
@@ -1172,8 +1173,8 @@ namespace meq
 		return true;
 	}
 
-	bool ContourTracer::correct( double level, double target, double maxMove,
-	                             double &radius, double &z, int hint,
+	bool ContourTracer::correct( double level, double request, double target,
+	                             double maxMove, double &radius, double &z, int hint,
 	                             FieldSample &sample, int &iterations,
 	                             bool &stalled, int &fallbacks ) const
 	{
@@ -1207,6 +1208,25 @@ namespace meq
 		double const originR = radius;
 		double const originZ = z;
 
+		/*
+		 * THE ROUND-OFF STOP. @a target is the request floored at ten eps of
+		 * the potential's scale over the WHOLE mesh, and in single that floor
+		 * is not the point's: a mirror's lines sit at a flux 10 to 40 times
+		 * under the box's largest, so stopping there put the exact field's
+		 * lines 5.6e-6 off in R and Z and dR/dV 2.0e-5 off, where the
+		 * evaluation itself is good to eps of the LOCAL flux (MEASUREMENTS.md
+		 * M-477). So the floored target is a gate, as in the solver's Newton
+		 * (GradShafranovSolver::newtonStoppedAtRoundOff()): under it a step
+		 * that fails to halve the residual is the floor, and the best iterate
+		 * is accepted as converged. In double @a request is @a target and the
+		 * gate never opens.
+		 */
+		double previous = -1.0;
+		auto atTheFloor = [ & ]( double magnitude )
+		{
+			return magnitude <= target && previous >= 0.0 && magnitude > 0.5*previous;
+		};
+
 		double best = std::numeric_limits<double>::infinity();
 		double bestR = radius;
 		double bestZ = z;
@@ -1223,8 +1243,19 @@ namespace meq
 			hint = sample.element;
 
 			double const residual = level - sample.psi;
-			if ( std::abs( residual ) <= target )
+			if ( std::abs( residual ) <= request )
 				return true;
+			if ( atTheFloor( std::abs( residual ) ) )
+			{
+				if ( std::abs( residual ) > best )
+				{
+					radius = bestR;
+					z = bestZ;
+					sample = bestSample;
+				}
+				return true;
+			}
+			previous = std::abs( residual );
 
 			if ( std::abs( residual ) < best )
 			{
@@ -1268,7 +1299,9 @@ namespace meq
 		radius = bestR;
 		z = bestZ;
 		sample = bestSample;
-		stalled = true;
+		// Under the gate the best iterate is at the floor, not stalled: the
+		// budget or the move limit ended a descent the request is beyond.
+		stalled = !( best <= target && request < target );
 		return true;
 	}
 
@@ -1483,13 +1516,15 @@ namespace meq
 		int iterations = 0;
 		FieldSample sample;
 
-		double const target = tolerance*potentialScale();
+		double const scale = potentialScale();
+		double const target = tolerance*scale;
+		double const request = std::min( requestedTolerance, tolerance )*scale;
 		contour.correctorTarget = target;
 
 		double radius = startR;
 		double z = startZ;
 		bool stalled = false;
-		if ( !correct( level, target, elementSize( seed ), radius, z, seed, sample,
+		if ( !correct( level, request, target, elementSize( seed ), radius, z, seed, sample,
 		               iterations, stalled, fallbacks ) )
 		{
 			std::ostringstream message;
@@ -1608,7 +1643,7 @@ namespace meq
 				FieldSample closing;
 				int closingIterations = 0;
 				bool closingStalled = false;
-				if ( correct( level, target, std::max( along, 1.0e-300 ), closeR,
+				if ( correct( level, request, target, std::max( along, 1.0e-300 ), closeR,
 				              closeZ, here.element, closing, closingIterations,
 				              closingStalled, fallbacks ) )
 				{
@@ -1683,7 +1718,7 @@ namespace meq
 				FieldSample next;
 				int nextIterations = 0;
 				bool nextStalled = false;
-				if ( !correct( level, target, stepLength, nextR, nextZ,
+				if ( !correct( level, request, target, stepLength, nextR, nextZ,
 				               here.element, next, nextIterations, nextStalled,
 				               fallbacks ) )
 				{
@@ -2084,7 +2119,11 @@ namespace meq
 		fit.tracedPoints = contour.points.size();
 		fit.transversality = std::numeric_limits<double>::infinity();
 
-		double const target = tolerance*potentialScale();
+		double const scale = potentialScale();
+		double const target = tolerance*scale;
+		// The unfloored request, and `target` the round-off stop's gate, as
+		// in correct().
+		double const request = std::min( requestedTolerance, tolerance )*scale;
 		int fallbacks = 0;
 		int hint = contour.points.front().element;
 
@@ -2207,17 +2246,29 @@ namespace meq
 			bool converged = false;
 			int iterations = 0;
 
+			// The round-off stop, correct()'s: under the gate a step that
+			// fails to halve the residual is the floor (MEASUREMENTS.md M-477).
+			double previous = -1.0;
+			bool atTheFloor = false;
 			for ( ; iterations < maxCorrectorIterations; ++iterations )
 			{
 				if ( !evaluate( guess, psi, qR, qZ ) )
 					break;
 
 				double const residual = psi - contour.level;
-				if ( std::abs( residual ) <= target )
+				if ( std::abs( residual ) <= request )
 				{
 					converged = true;
 					break;
 				}
+				if ( std::abs( residual ) <= target && previous >= 0.0
+				     && std::abs( residual ) > 0.5*previous )
+				{
+					converged = true;
+					atTheFloor = true;
+					break;
+				}
+				previous = std::abs( residual );
 
 				// The derivative along the ray, POINTWISE FROM q and not
 				// differenced: d psi / d rho = grad_bar( psi ) . u = R ( q . u ).
@@ -2230,6 +2281,23 @@ namespace meq
 				if ( !std::isfinite( next ) || next < bracketLo || next > bracketHi )
 					break;
 				guess = next;
+			}
+
+			// Newton's last iterate may be the step that failed to halve, or
+			// it may have run out or left its bracket under the gate: the best
+			// iterate is the floor's point in each.
+			if ( !converged && haveBest && bestResidual <= target && request < target )
+				converged = atTheFloor = true;
+			if ( atTheFloor )
+			{
+				guess = bestRadius;
+				psi = bestPsi;
+				qR = bestQR;
+				qZ = bestQZ;
+				nodeExtended = bestExtended;
+				nodeDepth = bestDepth;
+				nodeElement = bestElement;
+				nodeFace = bestFace;
 			}
 
 			if ( !converged )

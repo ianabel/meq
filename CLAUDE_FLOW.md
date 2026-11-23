@@ -72,6 +72,12 @@ species need no root find at all** — (97) is linear in `φ₀` after logs, giv
 with the electron mass kept. **Three or more species are handled by the root
 find**, `Closure::Automatic` picks between the two, and the ceiling is
 `meq::maxSpecies = 8`, enforced at parse rather than at construction.
+**Where every density vanishes at once** — a label where the profiles vanish
+together, the box's precondition and `meq::BandEdgeExtension`'s densities,
+which the cut rule reads exactly on the label — (97) is `0 = 0` and the root
+find would be `0/0`; it runs instead on the leading Taylor coefficients,
+`n_s/t^q`, whose root is the limit (`theClosureTakesItsLimitWhereEveryDensityVanishes`).
+The closed form reads no density and has no such point.
 
 **A ROTATING SOURCE NEEDS `meq::Profile`'S THIRD DERIVATIVE LEVEL.**
 `MHDSource` stores the *products* `p′` and `g g′`, so `F` is one evaluation and
@@ -205,6 +211,29 @@ open*.
 | MR-3 | the vacuum mirror through MEQ: geq's packs meshed inside `Γ = 3.0`, `ψ` at `k + 1` against `meq::coilPsi()`, and against geq to geq's own coil model ([M-260](MEASUREMENTS.md#m-260)) | `VacuumMirror`, `MirrorMachine.hpp`, `tools/geq-benchmark/export_vacuum.py` |
 | MR-4 | the free-boundary rotating mirror against geq, in the mode geq solves in. **MR-4a** the reference: direct free boundary, profiles vanishing at the labels at orders 2 and 3, `φ₀` tightened, `N_D` held ([M-261](MEASUREMENTS.md#m-261)); **MR-4b** MEQ converges on it from the vacuum, quadratically, with a negative span; **MR-4c** MEQ against itself in `h` and `k` ([M-262](MEASUREMENTS.md#m-262)); **MR-4d** MEQ against geq at 129², 257² and 513² as a matrix, the difference falling at geq's rate, with shipped geq's bias as the control ([M-263](MEASUREMENTS.md#m-263)) | `RotatingMirror` (`solve`, `resolution`), `tools/geq-benchmark/export_rotating.py` and `reference/rotating/` |
 | MR-5 | the mirror from a file: `[boundary.electrode]` (`ψ_inner`), `SupportShape = "box"`, `AxialEdge`, `AlignPlasma`; the driver reproduces the library to the bit ([M-264](MEASUREMENTS.md#m-264)), adaptively under a judged estimator ([M-279](MEASUREMENTS.md#m-279)), on the card ([M-280](MEASUREMENTS.md#m-280)), and with no retry rung beside the box ([M-277](MEASUREMENTS.md#m-277)) | `examples/mirror-rotating.toml`, `ConfigTests`' `mirror_keys`, `RotatingMirror` (`driver`, `adaptive`, `device`); `CLAUDE_DRIVER.md` |
+
+**THE BOX RUNS ON THE EXACT CUT RULE** (`EDGE-NEWTON-PLAN.md` §1.9, CE-8):
+`[discretisation] CutRule`, true by default beside a box, has
+`GradShafranovSolver::setCutPlasmaEdge()` read both labels as edges, each
+with its own `[F]` and border edge part, `ψ_inner`'s in the axis slot; an
+element both labels cut stops the solve by name
+(`meq::DoublyCutElementsError`), and under `[adaptivity]` the loop refines it
+and solves the cycle again (the driver's exit 2 without). The box's ends are
+meshed fitted to the field: `meq --mesh-command` emits each end as a polygon
+on the field-perpendicular line through the throat (`meq::throatPolygon()`,
+halfdisc.py's `--throat-polygon`), the vacuum beyond them is element
+attribute 40, and the run keeps the source off it by element
+(`setPlasmaExclusion()`, `NormalisedSource::setAxialBoundByElement()`). A
+mesh whose ends are the plane is refused if any element straddles it.
+`NormalisedRotatingSource` admits the cut rule in either gauge, and the
+midplane gauge's knot columns read it
+(→ [M-472](MEASUREMENTS.md#m-472) to [M-476](MEASUREMENTS.md#m-476),
+[M-490](MEASUREMENTS.md#m-490)). Under `--device` the cut rule is
+`meq::DeviceCutRoute`'s for an mhd box, both labels and the fitted throat
+included (CE-6); a rotating mirror, whose source has no device form, is
+refused there by name and runs with `CutRule = false`. Every box run
+prints the throat's `μ₀ a |j_φ|/B` and the field's angle to the ends, and
+warns above `[source] ThroatWarningRatio`.
 
 The two midplane gauges and the mirror's stabilisation carry no stage label:
 `Gauge = "midplane"` ([M-278](MEASUREMENTS.md#m-278),

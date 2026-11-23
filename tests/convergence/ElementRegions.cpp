@@ -967,7 +967,10 @@ BOOST_AUTO_TEST_CASE( alignConductorsCost )
 		{
 			std::string const stem = std::string( MEQ_TEST_OUTPUT_DIR ) + "/er-cost-"
 			                         + ex.name + ( on ? "-on" : "-off" );
-			std::string config = meq::test::shippedConfig( std::string( "examples/" ) + ex.name + ".toml" );
+			// The mirror at the suite's resolution (tests/data), the shipped
+			// example's problem.
+			std::string config = meq::test::shippedConfig(
+				std::string( ex.name == std::string( "mirror-rotating" ) ? "tests/data/" : "examples/" ) + ex.name + ".toml" );
 			// A generated [mesh] File is the run's product and names no directory.
 			std::string const file = std::string( "File = \"" ) + ex.name + ".msh\"";
 			std::size_t const at = config.find( file );

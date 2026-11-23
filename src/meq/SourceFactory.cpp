@@ -748,4 +748,49 @@ namespace meq
 
 		return field;
 	}
+
+	bool boxEndsFitted( Configuration const &config )
+	{
+		MeshGeneratorConfig const &g = config.getMesh().generate;
+		return config.getSource().supportIsBox() && g.given && g.alignPlasma && g.plasmaGiven;
+	}
+
+	std::vector< ThroatPolygon > throatPolygonsOf( Configuration const &config, ThroatPolygonOptions const &options )
+	{
+		if ( !boxEndsFitted( config ) )
+			throw std::invalid_argument( "meq::throatPolygonsOf: the configuration's box ends are not fitted to the "
+			                             "field ([source] SupportShape = \"box\" beside [mesh.generate] AlignPlasma)" );
+		double const mu0 = config.getSource().permeability();
+		std::shared_ptr< ConductorField const > field
+			= makeConductorField( config.getCoils(), config.getConductors(), mu0 );
+		if ( !field )
+		{
+			// Meshed conductors: their rectangles, evaluated, for the field's
+			// direction alone.
+			auto rectangles = std::make_shared< ConductorField >( mu0 );
+			if ( std::shared_ptr< CoilSet > const set = makeCoilSet( config.getCoils(), mu0 ) )
+				for ( Coil const &coil : set->coils() )
+					rectangles->add( coil );
+			field = rectangles;
+		}
+		if ( field->empty() )
+			throw std::invalid_argument( "meq::throatPolygonsOf: a box's ends are fitted to the conductors' field, "
+			                             "and the configuration has no [[coils]]" );
+		MeshGeneratorConfig const &g = config.getMesh().generate;
+		auto size = [ &g ]( double radius, double z )
+		{
+			bool const inside = radius >= g.plasmaRMin && radius <= g.plasmaRMax
+			                    && z >= g.plasmaZMin && z <= g.plasmaZMax;
+			return inside ? g.plasmaSize : g.size;
+		};
+		double const edge = config.getSource().axialEdge;
+		// The field followed across the plasma box, where the plasma crosses
+		// the end, and the end straight beyond it (ThroatPolygonOptions::
+		// followTo).
+		ThroatPolygonOptions followed = options;
+		if ( !followed.followTo )
+			followed.followTo = g.plasmaRMax;
+		return { throatPolygon( *field, -edge, g.radius, size, followed ),
+		         throatPolygon( *field, edge, g.radius, size, followed ) };
+	}
 }

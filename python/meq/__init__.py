@@ -19,6 +19,16 @@ radius at z = 0, mapped through the last answer's crossing
 (`eq.midplane_crossing()`) and so only after a first solve -- and the
 derivative is always given. The .nc lists them as `profile_tables`.
 
+A box mirror's profiles can come on the band psi_N in [alpha, 1 - alpha]
+alone, as a transport code solving there hands them over:
+`meq.BandTable(psi_n, value, derivative)` in place of a meq.Table, which the
+run extends to the labels -- each density vanishing there, each temperature
+and omega held -- by MEQ's linear map, alpha being [output] MirrorBandEdge
+(PYTHON-PLAN.md PY-6). `meq.BandExtension` is that map as an operator, with
+its derivative and transpose, for a coupling that carries a linearisation
+through it. Every rotating box solve reports the edge ratios, n_s(alpha) and
+|F|/R(alpha) against their peaks, in eq.attributes() as band_edge_*.
+
 An Equilibrium solves again after `eq.set_profile(slot, table)`: warm,
 restarted exactly from the last state on the same mesh, and a solve that
 fails leaves it holding the last good state. A configuration with
@@ -105,6 +115,8 @@ if _clashes:
 
 
 from ._meq import (
+    BandExtension,
+    BandTable,
     ConfigError,
     Equilibrium,
     Error,
@@ -116,6 +128,8 @@ from ._meq import (
 )
 
 __all__ = [
+    "BandExtension",
+    "BandTable",
     "ConfigError",
     "Equilibrium",
     "Error",

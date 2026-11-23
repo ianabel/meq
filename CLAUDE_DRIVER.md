@@ -367,6 +367,15 @@ that is an infinite current density on `R = 0`. The source one is **ordered
 first**, because a bad `ψ_ax` is its consequence and the `ψ_ax` message's advice
 (look at the guess, look at the mesh) is wrong when the pole is the cause. Both
 exit 1 and write nothing; `docs/running.rst`'s gloss on code 1 covers them.
+**An answer with an element past the fold criterion** — `( 1/R ) ∂F/∂ψ ≥
+( k + 1 ) ∫_∂K τ ds/|K|` anywhere, `GradShafranovSolver::elementFold()` — exits
+**2** and writes nothing, unless the run is on `TauFollowsReaction`, which keeps
+every element below it and is the host's default at `θ = 10` wherever the file
+sets no `Tau` key (`Run::Impl::followingTheta()`; the fixed `τ` under
+`--device`, beside a Solov'ev source and in a q-driven run): the converged equilibrium may be a spurious one, as
+GF1's L1 `k = 3` at the box default is (→ **[M-560](MEASUREMENTS.md#m-560)**).
+`c_K` is the plasma loops' `ReactionPeak` kernel under a Device, the point route
+for a source with no POD form, and the host loop otherwise; `λ_K` is per mesh.
 
 **A MIRROR GOES THROUGH THE SAME DRIVER, AND FIVE TOKAMAK ASSUMPTIONS ARE
 BRANCHED OR REFUSED BESIDE IT** (MR-5, `CLAUDE_FLOW.md`,
@@ -486,6 +495,25 @@ solutions `max ψ_h` 1.0% apart (→ **[M-26](MEASUREMENTS.md#m-26)**;
 `CLAUDE_HDGGS.md`, *Should `PicardThenNewton` simply be the default?*). A key that silently changes which
 equilibrium is reported is not a performance key.
 
+**`[discretisation] CutRule` IS A DISCRETISATION CHOICE, NOT A SOLVER KNOB**,
+beside `PolynomialDegree` and `Tau` and not beside the performance keys. The
+exact cut rule at the plasma edge (`EDGE-NEWTON-PLAN.md`) and the fixed rule
+with the pointwise gate are two discretisations of one equilibrium, converging
+to it together: on the mirror at `k = 2`, PlasmaSize 0.1 they are 6.4e-08 of `ψ_inner` and
+5.3e-07 of `ψ_bnd` apart (→ **[M-491](MEASUREMENTS.md#m-491)**), inside
+what halving `PlasmaSize` moves each, 1.1e-07 and 4.2e-05,
+which `RotatingMirror`'s `theShippedMirrorOnEitherRuleIsOneEquilibrium`
+asserts. It does not pick a root or a globalisation. It defaults to `true`
+beside a box support (CE-8) and `false` elsewhere, where `true` is refused
+until the driver runs with no sweeps (CE-5). **Under `--device` a `true` runs
+on the cut rule's device route (CE-6) for an `mhd` source, and is refused**,
+naming the key and CE-6, where a consumer is still host-only: a rotating
+source, which has no device form, and a target q (`SafetyFactorFile`). It is
+never switched off by the device, since that would part a device run from the
+host's answer; a rotating mirror runs on the GPU with `CutRule = false`. A
+device run on the cut rule prints the route's host share — K3's overflow and
+the X-point's patch — beside the Newton count.
+
 Two asymmetries in how the pair is handled, both deliberate. A wrong
 **spelling** fails at parse (`Config` is MFEM-free and can only check the
 string); an unavailable **choice** fails at startup (only the linked library
@@ -506,7 +534,7 @@ cannot be built beside `MFEM_PRECISION = single`; its simplex path splits every
 triangle into **three** quads; and MFEM's device findpts is gated on
 `tensor_product_only`, so MEQ's triangles can never reach it
 → **[M-175](MEASUREMENTS.md#m-175)**. **The device half is MEQ's own,
-`PointLocatorDevice.cpp`, one of the nine `*Device.cpp` files in `src/meq` a
+`PointLocatorDevice.cpp`, one of the ten `*Device.cpp` files in `src/meq` a
 device compiler owns** (`CLAUDE.md`, *Layout*), because `mfem::forall`
 `static_assert`s under `g++`; CMake marks that set and reads the architecture
 out of MFEM's `config.mk` rather than guessing. Each compiles to a **host stub**
@@ -522,10 +550,19 @@ start in two places:
   it is every coefficient rather than an interpolation.
 * **Adaptive cycles after the first start from the previous cycle**
   interpolated onto the refined mesh, rather than cold — which would throw away
-  a converged answer at every refinement. The Dirichlet datum is the fallback
-  at nodes the coarse mesh does not cover — and on the curved path there really
-  are such nodes, since the computational domain grows as it refines: measured,
-  48 and 360 of them on `miller-adaptive`. The border's scalars come with it:
+  a converged answer at every refinement. On the curved path the inscribed
+  `Γ_h` grows towards `Γ` as it refines, so the refined mesh has nodes in the
+  band the coarse one leaves to `Γ`, 672 and 1248 of them on an adaptive
+  `limited-tokamak`. Each takes the Cockburn–Solano extension's continuation
+  (`FieldTransfer::setBandContinuation()`): `ψ_h` at the old `Γ_h` point whose
+  `VertexConePath` passes through it, plus the line integral of `q_h` along
+  that path, so `ψ_h` is read only on its cell and `q_h` is extrapolated only
+  along the extension's own transfer. The run prints `δ/h`; a node on no path
+  between the old `Γ_h` and `Γ` is a defect upstream and throws. The locator's
+  snap is for round-off only; the Dirichlet datum is the fallback for a
+  stored guess on another mesh (→ **[M-562](MEASUREMENTS.md#m-562)**). The
+  continuation is a host loop under a Device, the warm start's exception
+  (`CLAUDE.md`, *Status*). The border's scalars come with it:
   `psi_ax`, the X-point, the free currents and the I_p profile scale, each
   through a seed `makeSolver()` reads; `psi_bnd` starts afresh.
 

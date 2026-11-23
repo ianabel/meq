@@ -15,6 +15,9 @@ import numpy
 
 SOURCE = pathlib.Path(os.environ["MEQ_SOURCE_DIR"])
 EXAMPLES = SOURCE / "examples"
+# The shipped examples at the suite's resolution, where it differs
+# (tests/data/mirror-*.toml: the shipped mirrors are k = 4, PlasmaSize 0.05).
+FIXTURES = SOURCE / "tests" / "data"
 DRIVER = os.environ["MEQ_DRIVER_PATH"]
 WRAPPER = os.environ["MEQ_RUN_PATH"]
 WORK = pathlib.Path.cwd()

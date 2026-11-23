@@ -114,6 +114,19 @@ def write_profile(path, psi, value, derivative, what, note):
             f.write("  %+.6f   %+.15e   %+.15e\n" % (p, v, d))
 
 
+# THE CASES THAT KEEP A FIXED TAU.  With no Tau key the driver's host default
+# is the following tau at theta = 10; these three exit 2 on it where they solve
+# on the constant tau = 1, in one build or both (TODO, the following tau on
+# the shipped tokamaks).
+FIXED_TAU = {"machine-c-mast", "machine-d-tcv", "machine-d-tcv-shaped"}
+FIXED_TAU_NOTE = (
+    "# A FIXED TAU, THE CONSTANT 1.0.  Without it the host's default is the",
+    "# following tau at theta = 10, on which this case exits 2 where it solves",
+    "# on the constant tau; that is open in TODO.  A fixed tau's answer is",
+    "# checked against the element fold criterion.",
+)
+
+
 def main():
     npz_path, json_path, outdir, stem = sys.argv[1:5]
     d = np.load(npz_path)
@@ -402,6 +415,10 @@ def write_toml(path, d, j, stem, psi_axis_guess):
     w("")
     w("[discretisation]")
     w("PolynomialDegree = 2")
+    if stem in FIXED_TAU:
+        for line in FIXED_TAU_NOTE:
+            w(line)
+        w("Tau = 1.0")
     w("")
     w("[solver]")
     w("NewtonMaxIterations = 200")

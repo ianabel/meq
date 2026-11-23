@@ -424,14 +424,48 @@ namespace meq
 		double tauFloorRadius = MirrorStabilisation::floorRadius;
 
 		// TauFollowsReaction: theta in GradShafranovSolver::
-		// setTauFollowsReaction(), > 0, or absent for off. PROTOTYPE.
+		// setTauFollowsReaction(), > 0, as the file gives it, or 0 where the
+		// key is absent. What a run takes is the driver's to resolve
+		// (meq::Run): absent, the host's default is the following tau at
+		// defaultTauFollowsReaction unless the file fixes tau (tauGiven), the
+		// run is under --device, the source is Solov'ev or the run is
+		// q-driven.
 		double tauFollowsReaction = 0.0;
+
+		// Whether the file fixes tau: Tau, TauScaling or TauFloorRadius
+		// given. A fixed tau is the user's, and the host's following-tau
+		// default does not override it.
+		bool tauGiven = false;
+
+		/*
+		 * THE HOST'S DEFAULT MARGIN, theta = 10: AN EMPIRICAL MARGIN, THE
+		 * USER'S DOCUMENTED EXCEPTION TO DERIVED DEFAULTS. The following tau
+		 * gives lambda_K = ( k + 1 ) int_dK tau ds/|K| >= theta cbar_dK, cbar_dK
+		 * the mean reaction over the element's faces, so c_K/lambda_K <=
+		 * ( c_K/cbar_dK )/theta: below the fold by construction wherever theta
+		 * exceeds how far c peaks inside an element above its faces, which no
+		 * constant bounds. What solves is set by the fold instead: GF1's L0
+		 * k = 2 needs 6 < theta <= 8, the three-species mirror theta > 2, and
+		 * theta = 10 solves all eleven GF1 rungs from the vacuum
+		 * (MEASUREMENTS.md M-348, M-349).
+		 */
+		static constexpr double defaultTauFollowsReaction = 10.0;
+
+		// CutRule: the exact cut rule at the plasma edge (meq::CutPlasmaEdge),
+		// or the fixed rule with the pointwise gate. Resolved at parse: true
+		// beside a box support unless the key says false, and false
+		// elsewhere, where true is refused until EDGE-NEWTON-PLAN.md CE-5. A
+		// discretisation choice, not a solver knob (CLAUDE_DRIVER.md, *The two
+		// performance keys*). Under a Device it is meq::DeviceCutRoute's for an
+		// mhd source; refused there for a source with no device form and beside
+		// a target q (Run.cpp).
+		bool cutRule = false;
 
 		// [discretisation.cut]: the exact cut rule's parameters, meq::
 		// CutPlasmaEdge's (EDGE-NEWTON-PLAN.md section 4.5), each absent for
 		// derived. The driver hands them to GradShafranovSolver::
-		// setCutPlasmaEdge() and does not switch the cut rule on (that is
-		// CE-5), so they reach the solver's settings and no answer.
+		// setCutPlasmaEdge() beside CutRule, which says whether the rule is
+		// on: they move the answer only where it is.
 		//   InterfaceOrder     m, >= 1; derived 2k + the source rule's extra
 		//                      order, the volume degree's
 		//   VolumeDegree       the volume rules' exactness degree, >= 0;
@@ -787,6 +821,37 @@ namespace meq
 		 */
 		PlasmaSupportShapeType supportShape = PlasmaSupportShapeType::OneSided;
 		double axialEdge = 0.0;
+
+		/// `[source] ThroatWarningRatio`, beside a box only, > 0: the
+		/// threshold above which the throat's source ratio
+		/// mu0 a |j_phi|/B on its faces is warned of (EDGE-NEWTON-PLAN.md
+		/// section 1.9, the third assumption). Absent is the solver's default,
+		/// GradShafranovSolver::ThroatSourceCheck::defaultWarningRatio, 0.1:
+		/// the user's chosen modelling tolerance, not derived, to be tightened
+		/// once real mirror runs exist.
+		std::optional< double > throatWarningRatio;
+
+		/**
+		 * A ROTATING BOX'S BAND-EDGE EXTENSION (PYTHON-PLAN.md PY-6, *The
+		 * edge*; meq::BandEdgeExtension), applied to the band tables a front
+		 * end hands in on psi_N in [ alpha, 1 - alpha ], alpha
+		 * `[output] MirrorBandEdge`, and the report every rotating box solve
+		 * makes of the edge ratios n_s( alpha )/n_s,peak and
+		 * F( alpha )/F_peak. Beside a rotating box only.
+		 *
+		 * `BandEdgeOrder` j >= 0, F ~ t^j at each label and each density
+		 * ~ t^( j + 1 ); absent derives it as the polynomial degree k, the
+		 * smallest that leaves the label at the design orders.
+		 * `BandEdgeSmoothness`, 1 or 2, the join's C^n at the band edge.
+		 * `BandEdgeIntervals` >= 1, the Hermite intervals on each side; 0
+		 * derives it (meq::bandEdgeIntervals()). `BandEdgeWarningRatio` > 0,
+		 * the edge ratio above which the run warns; absent is
+		 * meq::bandEdgeWarningRatioDefault's.
+		 */
+		std::optional< int > bandEdgeOrder;
+		int bandEdgeSmoothness = 1;
+		int bandEdgeIntervals = 0;
+		std::optional< double > bandEdgeWarningRatio;
 
 		/// Whether the support is a mirror's box. Every driver branch that is
 		/// different on a mirror asks this rather than comparing the enum.
@@ -1471,6 +1536,25 @@ namespace meq
 		// nothing working on every build.
 		AssemblyModeType assemblyMode = AssemblyModeType::Threaded;
 
+		// [solver] CompensatedResidual -- the residual and the element-local
+		// recovery evaluated with error-free products and compensated sums,
+		// in working precision (MEASUREMENTS.md M-481). Off by default: it
+		// costs, and where both settings converge it moves the answer only
+		// at round-off level. Refused until MFEM's SetCompensatedResidual()
+		// is in the install (meq::GradShafranovSolver::
+		// compensatedResidualAvailable()).
+		bool compensatedResidual = false;
+
+		// [solver] CompensatedAssembly -- MFEM's B ( psi, div v ) and C
+		// < psihat, v.n > built from bases, exact monomial integrals and exact
+		// geometry in double-word real_t, each entry rounded once
+		// (DarcyHybridization::SetCompensatedAssembly()). Off by default. A
+		// sibling of CompensatedResidual rather than the same key: it acts
+		// once per assembly, not per residual, it has its own coverage
+		// (CanCompensateAssembly()), and the two are measured apart
+		// (MEASUREMENTS.md M-547, M-552).
+		bool compensatedAssembly = false;
+
 	// [solver] LocalFactorMode -- how the element-local blocks are factored.
 	//
 	// A FOURTH AXIS, independent of AssemblyMode, and the one of the batched
@@ -2014,13 +2098,15 @@ namespace meq
 		// plus one. MirrorNodeCount: s nodes per line, odd, Chebyshev-Gauss-
 		// Lobatto on each half of s in [ -1, 1 ]; 0 derives 2 M - 1, M the
 		// largest mode count of any line's fit. MirrorBandEdge: alpha, the
-		// lines spanning psi_N in [ alpha, 1 - alpha ], MaNTA's band
-		// (PYTHON-PLAN.md, The edge). MirrorStatusTolerance: delta, in
+		// band psi_N in [ alpha, 1 - alpha ] MaNTA solves on, one value both
+		// codes read (PYTHON-PLAN.md, The edge): the lines span it, the edge
+		// ratios are read at its edges, and band tables run across it;
+		// meq::mirrorBandEdgeDefault says why its default is what it is. MirrorStatusTolerance: delta, in
 		// [ 0, 1 ): a status bit is set where its ratio of field strengths is
 		// below 1 - delta, each line's B fit's residual a floor under it.
 		int mirrorLineCount = 0;
 		int mirrorNodeCount = 0;
-		double mirrorBandEdge = 0.05;
+		double mirrorBandEdge = mirrorBandEdgeDefault;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.

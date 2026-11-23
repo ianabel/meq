@@ -88,6 +88,13 @@ namespace meq
 	/// default (the user's, PYTHON-PLAN.md PY-5).
 	inline constexpr double mirrorStatusThresholdDefault = 1.0e-3;
 
+	/// alpha's default, the band psi_N in [ alpha, 1 - alpha ] MaNTA solves
+	/// on and the lines span (PYTHON-PLAN.md PY-6, *The edge*): one value
+	/// both codes read, which MaNTA owns and passes. The default is the value
+	/// MaNTA's coupled GF1 case runs, MaNTA being the one producer of band
+	/// tables, so a run that names neither agrees with it.
+	inline constexpr double mirrorBandEdgeDefault = 0.08;
+
 	/// The status bits of a mirror field line. See the file comment.
 	enum MirrorLineStatus : int
 	{

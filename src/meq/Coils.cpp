@@ -1766,6 +1766,12 @@ namespace meq
 		NormalisedSource::setPlasmaSupport( confined );
 	}
 
+	void CoilAugmentedNormalisedSource::setAxialBoundByElement( bool byElement )
+	{
+		plasmaSource->setAxialBoundByElement( byElement );
+		NormalisedSource::setAxialBoundByElement( byElement );
+	}
+
 	void CoilAugmentedNormalisedSource::setPlasmaSupportShape(
 		PlasmaSupportShape shape, double axialEdge )
 	{
@@ -1824,6 +1830,11 @@ namespace meq
 		return plasmaSource->edgeJump( radius, z );
 	}
 
+	double CoilAugmentedNormalisedSource::innerEdgeJump( double radius, double z ) const
+	{
+		return plasmaSource->innerEdgeJump( radius, z );
+	}
+
 	double CoilAugmentedNormalisedSource::scaledFInsidePlasma( double radius, double z, double psi ) const
 	{
 		return plasmaSource->scaledFInsidePlasma( radius, z, psi );
@@ -1873,6 +1884,12 @@ namespace meq
 	                                                         double &dFdW, double &dFdWPrime ) const
 	{
 		return plasmaSource->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime );
+	}
+
+	bool CoilAugmentedNormalisedSource::crossingDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                     double &dFdW, double &dFdWPrime ) const
+	{
+		return plasmaSource->crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime );
 	}
 
 	void CoilAugmentedNormalisedSource::tableReach( double psiLow, double psiHigh, TableReach &out ) const

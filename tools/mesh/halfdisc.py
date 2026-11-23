@@ -248,9 +248,24 @@ LIMITER_ATTRIBUTE = 20
 # case neither can settle: several O-points across a saddle, where connectivity
 # cannot say which of them is the plasma.
 OUTSIDE_VESSEL_ATTRIBUTE = 30
+# The vacuum beyond a mirror box's end polygons, --throat-polygon: the elements
+# the solver keeps the box's source off (meq::beyondThroatAttribute, the same
+# number).
+BEYOND_THROAT_ATTRIBUTE = 40
 
 GAMMA_ATTRIBUTE = 1
 AXIS_ATTRIBUTE = 2
+
+
+def _polygon_height(polygon, R):
+    """An end polygon's z at R, linear between its vertices and held level
+    beyond its last one: meq::aboveThroatPolygon()'s reading."""
+    if R <= polygon[0][0]:
+        return polygon[0][1]
+    for (R0, z0), (R1, z1) in zip(polygon, polygon[1:]):
+        if R <= R1:
+            return z0 + (z1 - z0)*(R - R0)/(R1 - R0)
+    return polygon[-1][1]
 
 
 def _inside_polygon(x, y, polygon):
@@ -573,7 +588,7 @@ def _reflect_msh(path, attributes, tolerance):
 def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
           coil_size=None, transition=None, limiter=None, vessel=None,
           symmetric=False, partner=None, align_plasma=False,
-          align_coils=None):
+          align_coils=None, throat_polygons=None):
     """A half-disc of radius `rho` about the origin, R >= 0, with `coils` a list
     of (Rmin, zmin, width, height) rectangles fragmented into it.
 
@@ -633,6 +648,15 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
     below the midplane is not built at all and a straddling one is clipped --
     and leaves the SIZE FIELD at its full extent, so the half that is meshed
     gets exactly the refinement the caller asked for.
+
+    `throat_polygons` is a list of a mirror box's END POLYGONS, each a list of
+    (R, z) vertices from the axis to the arc, fragmented in as straight edges
+    so that the box's ends are element faces; the vacuum beyond them, away
+    from z = 0, takes attribute 40.  `meq --mesh-command` emits them from
+    meq::throatPolygon(), the field-perpendicular line of the conductors'
+    vacuum field through the throat, so the field crosses the ends as nearly
+    normally as straight faces allow.  The ends are interior edges: no 1-D
+    group, for the module docstring's reason.
 
     Returns a dict of counts, which `main` prints and `--check` re-derives from
     the written file rather than trusting.
@@ -719,8 +743,16 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
             lines = [occ.addLine(points[i], points[(i + 1) % len(points)])
                      for i in range(len(points))]
             tags.append(occ.addPlaneSurface([occ.addCurveLoop(lines)]))
-        if tags:
-            occ.fragment(half, [(2, t) for t in tags])
+        ends = []
+        for polygon in (throat_polygons or []):
+            # THE END AS STRAIGHT EDGES BETWEEN ITS VERTICES, its first on the
+            # axis and its last on the arc, so fragment splits both there and
+            # moves neither.
+            points = [occ.addPoint(R, z, 0) for (R, z) in polygon]
+            ends.extend(occ.addLine(points[i], points[i + 1])
+                        for i in range(len(points) - 1))
+        if tags or ends:
+            occ.fragment(half, [(2, t) for t in tags] + [(1, e) for e in ends])
         occ.synchronize()
 
         surfaces = [(2, t) for _, t in gmsh.model.getEntities(2)]
@@ -782,9 +814,30 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
                         and occ.getMass(2, tag) < 1.05*area):
                     outside_vessel.append(tag)
 
+        # BEYOND THE BOX'S ENDS, told by the centroid's side of each end: the
+        # upper end above it, the lower below.  A conductor keeps its own
+        # attribute, as beyond the vessel.
+        beyond_throat = []
+        if throat_polygons:
+            upper = max(throat_polygons, key=lambda polygon: polygon[0][1])
+            lower = min(throat_polygons, key=lambda polygon: polygon[0][1])
+            for _, tag in surfaces:
+                if (owner[tag] is not None or tag in inside_limiter
+                        or tag in outside_vessel):
+                    continue
+                x, y, _ = occ.getCenterOfMass(2, tag)
+                if (y > _polygon_height(upper, x)
+                        or (lower is not upper and y < _polygon_height(lower, x))):
+                    beyond_throat.append(tag)
+        if beyond_throat:
+            gmsh.model.addPhysicalGroup(2, sorted(beyond_throat),
+                                        BEYOND_THROAT_ATTRIBUTE)
+            gmsh.model.setPhysicalName(2, BEYOND_THROAT_ATTRIBUTE,
+                                       "beyond_throat")
+
         vacuum = sorted(t for t in owner
                         if owner[t] is None and t not in inside_limiter
-                        and t not in outside_vessel)
+                        and t not in outside_vessel and t not in beyond_throat)
         gmsh.model.addPhysicalGroup(2, vacuum, VACUUM_ATTRIBUTE)
         gmsh.model.setPhysicalName(2, VACUUM_ATTRIBUTE, "vacuum")
 
@@ -861,6 +914,8 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
                       arc_curves=len(arc), axis_curves=len(axis),
                       limiter_surfaces=len(inside_limiter),
                       outside_vessel_surfaces=len(outside_vessel),
+                      beyond_throat_surfaces=len(beyond_throat),
+                      throat_edges=len(ends),
                       nodes=len(node_tags), elements=elements,
                       seam_curves=len(seam), seam_nodes=0)
 
@@ -1245,6 +1300,14 @@ def main():
                         "wherever the line cuts elements. The box keeps the "
                         "vacuum attribute and must lie inside the disc, clear "
                         "of every conductor")
+    p.add_argument("--throat-polygon", type=float, nargs="+", action="append",
+                   metavar="R_Z",
+                   help="a mirror box's end, as alternating R and Z from the "
+                        "axis (R = 0 exactly) to the arc, R increasing: "
+                        "fragmented in as straight element faces, the vacuum "
+                        "beyond it taking attribute 40.  meq --mesh-command "
+                        "emits two, fitted to the conductors' field "
+                        "(meq::throatPolygon())")
     p.add_argument("--align-coil", type=float, nargs=4, action="append",
                    metavar=("RMIN", "ZMIN", "WIDTH", "HEIGHT"), default=None,
                    help="a conductor rectangle fragmented in as GEOMETRY ONLY, "
@@ -1361,6 +1424,44 @@ def main():
             p.error("--align-plasma makes the box geometry, so --symmetric "
                     "needs it symmetric about z = 0; z [%g, %g] is not"
                     % (z, z + h))
+
+    throat_polygons = []
+    for numbers in (a.throat_polygon or []):
+        if len(numbers) < 4 or len(numbers) % 2 != 0:
+            p.error("--throat-polygon takes alternating R and Z, at least two "
+                    "vertices; got %d numbers" % len(numbers))
+        polygon = [(numbers[i], numbers[i + 1])
+                   for i in range(0, len(numbers), 2)]
+        # THE AXIS EXACTLY, for the axis's own reason (the module docstring),
+        # and the ARC to the tolerance a vertex is written to, then put on it
+        # exactly, so the arc stays the circle it is.
+        if polygon[0][0] != 0.0:
+            p.error("--throat-polygon starts at R = %r; it starts ON the axis, "
+                    "R = 0 exactly" % polygon[0][0])
+        R1, z1 = polygon[-1]
+        reach = math.hypot(R1, z1)
+        if abs(reach - a.rho) > AXIS_TOLERANCE*max(a.rho, 1.0):
+            p.error("--throat-polygon ends at radius %r, not on the arc at "
+                    "rho = %r" % (reach, a.rho))
+        polygon[-1] = (R1*a.rho/reach, z1*a.rho/reach)
+        for (R0, z0), (R1, z1) in zip(polygon, polygon[1:]):
+            if not R1 > R0:
+                p.error("--throat-polygon's R must increase vertex by vertex; "
+                        "it goes from %r to %r" % (R0, R1))
+        for (R, z) in polygon[1:-1]:
+            if math.hypot(R, z) >= a.rho:
+                p.error("--throat-polygon's vertex ( %r, %r ) is on or outside "
+                        "the arc at rho = %r" % (R, z, a.rho))
+        throat_polygons.append(polygon)
+    if len(throat_polygons) > 2:
+        p.error("a box has two ends, and %d --throat-polygon were given"
+                % len(throat_polygons))
+    if throat_polygons and a.align_plasma:
+        p.error("--throat-polygon is the box's ends, and --align-plasma's "
+                "rectangle would put a second edge beside each; give one")
+    if throat_polygons and a.symmetric:
+        p.error("--throat-polygon beside --symmetric is not built: the ends "
+                "would have to be each other's reflection")
 
     # THE CONDUCTOR ATTRIBUTES RUN 10, 11, ... AND THE OTHER TWO ARE FIXED
     # NUMBERS IN THAT RANGE, so enough conductors collide with them.  The
@@ -1493,13 +1594,18 @@ def main():
     transition = a.transition if a.transition is not None else 4.0 * a.size
     rep = build(a.rho, coils, a.size, a.out, a.order, a.plasma, a.plasma_size,
                 a.coil_size, transition, a.limiter, vessel, a.symmetric,
-                partner, a.align_plasma, align_coils)
+                partner, a.align_plasma, align_coils, throat_polygons)
     print("  %s: %d elements, %d nodes, %d surfaces (%d coil, %d limiter, "
           "%d outside the vessel), %d arc curves, %d axis curves"
           % (a.out, rep["elements"], rep["nodes"], rep["surfaces"],
              rep["coils"], rep["limiter_surfaces"],
              rep["outside_vessel_surfaces"], rep["arc_curves"],
              rep["axis_curves"]))
+    if throat_polygons:
+        print("  the box's ends: %d straight edges from %d polygon(s), %d "
+              "surfaces beyond them at attribute %d"
+              % (rep["throat_edges"], len(throat_polygons),
+                 rep["beyond_throat_surfaces"], BEYOND_THROAT_ATTRIBUTE))
     if a.symmetric:
         print("  reflected about z = 0: %d curves on the seam carry no "
               "physical group, %d nodes are shared by both halves. The "
