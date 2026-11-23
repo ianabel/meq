@@ -16557,58 +16557,67 @@ rates to two digits (`V′` 3.95, `R` 5.85) and is green.
 on the cut rule, thirteen lines at MaNTA-like labels on `[ α, 1 − α ]`,
 `α = 0.08`, every extraction decision frozen for the session (MC-1) and each
 line's samples with them (`meq::MirrorLineSamples`: the first extraction
-traces, every later one roots the frozen points along their normals), Newton
-to round-off; each of the four tables scaled by `1 + h` through the session,
-every DM4 slot read (per line `ψ`, `V′`, `R_mid`, `B_mid`, `dR_mid/dx`, both
-throats' `B` and `R`, both halves' `L_∥`, `B_j` and `R_j` at the 127 nodes;
-`ψ_inner`, `ψ_bnd`, `dψ/dx`). *Departure*: the fine scan's second differences
-(21 states 1e-4 apart) off their line, the worst over the slot's outputs,
-relative to the value; the contract's bound is 4.3e-13, its noise bound
-1.07e-13. Three arms, double, `manta/session` at `711f9a1`: **traced**, every
-line traced afresh on every state (`MirrorDecisions::retrace`, the extraction
-without a session); **frozen**, the samples frozen, `B` read from `q_h`
-(production); **`q̃`**, frozen and `B` read from the continuous flux `q̃`
-(`fieldFromContinuousFlux`, D9's instrument). Worst over the four tables:
+traces, every later one roots the frozen points along their normals), `B`
+from the continuous flux `q̃` (D9 for the lines), Newton to round-off; each of
+the four tables scaled by `1 + h` through the session, every DM4 slot read
+(per line `ψ`, `V′`, `R_mid`, `B_mid`, `dR_mid/dx`, both throats' `B` and `R`,
+both halves' `L_∥`, `B_j` and `R_j` at the 127 nodes; `ψ_inner`, `ψ_bnd`,
+`dψ/dx`). *Departure*: the fine scan's second differences (21 states 1e-4
+apart) off their line, the worst over the slot's outputs, relative to the
+value; the contract's bound is 4.3e-13, its noise bound 1.07e-13. Three arms,
+double, `manta/session` at `3d9779d` (main `acafa04`, the following `τ`, merged;
+on this case it leaves every number where it was): **traced**, every line
+traced afresh on every state, `B` from `q_h` (`MirrorDecisions::retrace`, the
+extraction without a session); **`q_h`**, frozen samples, `B` from `q_h`
+(`fieldFromBrokenFlux`, the control); **`q̃`**, frozen samples, `B` from `q̃`,
+which ships. Worst over the four tables:
 
-| slot | traced | frozen | frozen, `B` from `q̃` |
+| slot | traced, `q_h` | frozen, `q_h` | frozen, `q̃` (ships) |
 |---|---|---|---|
 | labels, `ψ`, `dψ/dx`, `R_mid`, `B_mid`, throats' `B` | ≤ 9e-15 | ≤ 9e-15 | ≤ 1e-14 |
 | `R_j` | 9.8e-9 | 4.8e-12 (`Ω`); ≤ 1.9e-13 | 4.8e-12 (`Ω`); ≤ 1.9e-13 |
-| `R_throat` | 1.5e-9 to 3.7e-9 | 9.9e-13 (`Ω`); ≤ 1.1e-13 | 9.9e-13 (`Ω`); ≤ 1.1e-13 |
+| `R_throat` | 1.5e-9 to 3.7e-9 | 1.0e-12 (`Ω`); ≤ 1.1e-13 | 1.0e-12 (`Ω`); ≤ 9.2e-14 |
 | `dR_mid/dx` | 1.5e-10 to 6.4e-10 | 1.5e-12 (`Ω`); ≤ 1.0e-14 | 1.6e-12 (`Ω`); ≤ 1.1e-14 |
-| `B_j` | 1.9e-10 | 1.1e-13 to 2.7e-13 | 1.1e-13 to 3.0e-13 |
-| `L_∥` per half | 2.8e-11 | ≤ 1.1e-13 | ≤ 1.1e-13 |
-| **`V′`** | **1.3e-8 to 2.8e-8** | **1.3e-8 to 2.8e-8** | **3.3e-14 to 5.6e-14; 4.5e-12 (`Ω`)** |
-| noise across warm starts | ≤ 3.1e-14 | ≤ 3.2e-14 | ≤ 3.2e-14 |
+| `B_j` | 1.9e-10 | 1.1e-13 to 2.7e-13 | 1.2e-13 to 3.0e-13 |
+| `L_∥` per half | 2.8e-11 | ≤ 1.1e-13 | ≤ 9.8e-14 |
+| **`V′`** | **1.3e-8 to 2.8e-8** | **1.3e-8 to 2.8e-8** | **4.1e-14 to 5.3e-14; 4.5e-12 (`Ω`)** |
+| noise across warm starts | ≤ 3.1e-14 | ≤ 4.1e-14 | ≤ 4.1e-14 |
 
-No mode count or line's traced point count changed on any arm's 80 steps, and
-the ladder holds on 13 of 13 lines throughout. **What each departure is,
-measured by the arms:**
+No mode count, traced point count or end segment changed on any arm's 80
+steps, and the ladder holds on 13 of 13 lines throughout. **What each
+departure is, measured by the arms:**
 
 * **The traced line's** is the trace's step positions: freezing the samples
   takes `R_j` from 9.8e-9 to 1.9e-13 on three tables. Its corrector is not it:
   the traced points sit on their level to 2.7e-11 of the labels' span, the
   rooted ones to 2.4e-15, three and seven orders under the departure.
-* **`V′`'s** is `B` read off `q_h` at the line integral's Gauss points: frozen
-  samples leave it at 1.3e-8 to 2.8e-8, and the same scan with `B` from `q̃`
-  takes it to 3.3e-14 to 5.6e-14. `q_h` jumps at element faces, and a Gauss
-  point crossing one reads the jump. `B` at the fixed exact points (`B_mid`,
-  the throats') and at the nodes crossed no face in these scans.
-* **A departure of 1.6e-12 to 4.8e-12 on the `Ω` scan alone**, in `R_j`,
-  `R_throat`, `dR_mid/dx` and (with `q̃`) `V′`, is the same in both frozen
-  arms, so not `B`'s, and is 11× the bound. Not attributed.
+* **`V′`'s on `q_h`** is `B` read at the line integral's Gauss points: `q_h`
+  jumps at element faces and a Gauss point crossing one reads the jump. On
+  `q̃`, continuous, it falls to 5e-14 on three tables.
+* **The `Ω` scan's residue** (`theOmegaResidueAgainstTheLinesChoices`, `q̃`):
+  the samples changed element on 2 of the scan's 20 steps, and the
+  departures of `R_j` (4.8e-12), `dR_mid/dx` (1.6e-12), `R_throat` (1.0e-12)
+  and `B_j` (3.0e-13) are in the second differences across those steps; off
+  them they are 8.5e-13, 2.7e-13, 2.0e-13 and 1.1e-13. A sample whose root
+  crosses an element face meets `ψ̃`'s and `q̃`'s kink there -- both are
+  continuous with a gradient that jumps across faces -- and the root's
+  derivative jumps: a kink in `G`, not a jump. `V′`'s 4.5e-12 on `Ω` falls
+  outside those windows, so it is not the samples'; its Gauss points crossing
+  faces see the same kinks, which this reader does not record -- not
+  measured. No end segment changed. A kink of second difference `D` at a scan
+  spacing of 1e-4 is a jump of about `D/1e-4` in the derivative: 4.8e-8 of the
+  value per unit relative change of the table, against `R_j`'s derivative of
+  1e-3 to 1e-1 of it, so 5e-7 to 5e-5 of a MaNTA column that straddles one.
 
-**MC-2's acceptance as built, double: red.** The frozen arm, which ships,
-fails on `V′` by five orders, and the `Ω` scan's 4.8e-12 fails beside it. With
-`B` from `q̃` three of the four tables meet the contract and `Ω` fails by 11×.
-D9 for the lines is the user's (MANTA-EQUILIBRIUM-PLAN.md §8.4, MC-2).
-**Single** (the frozen arm, the CUDA tree's host routes) passes its own
-contract: noise 5.3e-8 to 7.9e-8 against 5.7e-5, departure 1.8e-7 to 2.0e-7
-against 2.3e-4, the departure `B_j`'s at that noise.
+**MC-2's acceptance, double: red on the `Ω` scan only, by 11×**, on the
+kinks of the continuous reconstruction (D9's option A, §4.5); the other three
+tables meet the contract. **Single** passes its own contract on `q̃`: noise
+3.4e-8 to 6.3e-8 against 5.7e-5, departure 2.7e-7 to 3.0e-7 against 2.3e-4.
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./SessionSmoothness
 --run_test=<case>`: `theMirrorIsSmoothInItsTables`, `theTracedLinesDepartFromSmooth`,
-`theLinesOnTheContinuousFluxAreSmooth` (about 45 minutes each at load ~10).
+`theLinesOnTheBrokenFluxDepartFromSmooth`, `theOmegaResidueAgainstTheLinesChoices`
+(about 45, 45, 45 and 25 minutes at load ~10).
 
 ### M-SESSION-9
 
@@ -16657,6 +16666,53 @@ from the lines' reading, not the error they measure.
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./BandEdgeSweep
 --run_test=theFamiliesDisagreeByTheFieldsFaceJumps` (8.8 h at load ~15) and
 `--run_test=theMidplaneFieldAgainstRefinement` (about 1 h).
+
+### M-SESSION-10
+
+**What D9 for the mirror's lines moves, and what it costs.** The lines read `B`
+from the continuous flux `q̃` (the user's D9, 2026-11-22); `q_h`'s sampling is
+the control. Double, `manta/session` at `3d9779d`, main `acafa04` merged.
+
+**The shift, at discretisation level** (`MirrorGeometry`'s
+`theLinesShiftFromQhToTheContinuousFlux`): PY-5's family on
+`tests/data/mirror-rotating.toml`, five lines, read twice off one solved
+state, RMS relative difference by column; `L_∥`, `R_max`, `V` and `R` read no
+`B` and do not move:
+
+| `k`, level | `V′` | `B_mid` | mirror ratio | `B` at nodes | `dR/dV` |
+|---|---|---|---|---|---|
+| 1, 1 | 6.7e-5 | 2.2e-3 | 2.2e-3 | 1.8e-4 | 3.4e-4 |
+| 1, 2 | 1.4e-5 | 1.2e-4 | 1.3e-4 | 3.0e-5 | 4.9e-5 |
+| 1, 3 | 3.1e-6 | 3.0e-5 | 3.3e-5 | 5.0e-6 | 7.6e-6 |
+| 2, 1 | 7.6e-6 | 1.5e-4 | 1.6e-4 | 2.1e-5 | 3.5e-5 |
+| 2, 2 | 1.8e-6 | 2.9e-5 | 3.3e-5 | 3.5e-6 | 5.5e-6 |
+| 2, 3 | 1.6e-7 | 3.3e-6 | 3.1e-6 | 5.7e-7 | 8.8e-7 |
+| 3, 0 | 2.9e-5 | 2.2e-4 | 2.2e-4 | 4.0e-5 | 7.4e-5 |
+| 3, 1 | 5.0e-6 | 7.2e-5 | 7.6e-5 | 1.0e-5 | 1.8e-5 |
+| 3, 2 | 2.1e-7 | 3.3e-6 | 4.4e-6 | 5.8e-7 | 7.6e-7 |
+
+Each falls with the mesh and sits at or under the driver's own level-to-level
+differences there (`k = 2`, levels 2–3: `V′` 2.6e-6, `B_mid` 1.1e-5, `B`
+1.9e-6). **One reading is at the edge**: the driver's `k = 2` rate for `V′`
+falls from 3.98 on `q_h` to **2.71** on `q̃`, against the asserted
+`min( k + 1, 3.5 ) − 0.3 = 2.7`. `V′` on `q̃` moves 1.7e-5 and 2.6e-6 between
+levels 1–2 and 2–3, on `q_h` 1.6e-5 and 1.0e-6: at level 2 the two reads
+differ by 1.8e-6, more than `q_h`'s own next difference. At `k = 3` the rate
+rises from 2.73 to 3.63, and every other `k = 2` rate stays above 3.1. The
+status codes are clear at every level on either field. Single's driver suite
+is green on `q̃`.
+
+**The band sweep** (`BandEdgeSweep`, M-570's case): every row within its
+bound; the largest multiple of the edge ratio is 4.1e-3 (contents), 3.7e-3
+(profiles), 3.2e-3 (field) and 2.9e-3 (geometry), against M-570's 8.2e-3 on
+`q_h`. `B( ψ, s )` at `α = 123/1024` moves 1.45e-4 where M-570 read 1.35e-3
+in double and 1.4e-4 in single: the two builds' disagreement there was `q_h`'s
+face jumps, and `q̃` removes it.
+
+**The cost** (`RunSession`'s `theCostOfAnExtraction`): `k = 3`, cut rule,
+thirteen lines, an unchanged resolve then `snapshot()`, mean of three: 12.8 s
+on `q̃`, 12.6 s on `q_h`. The continuous flux adds 1.6%; the extraction, with
+its post-processing, is the larger part of a resolve on this case.
 
 ### M-354
 
