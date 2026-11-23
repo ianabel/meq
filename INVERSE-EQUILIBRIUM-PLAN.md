@@ -130,7 +130,31 @@ extraction.
 Every stage runs in both builds, with the same tests and bounds (5e-7 for final
 quantities).
 
-## 4. Open questions, each with the measurement that settles it
+## 4. Tokamaks: the same solve on an annulus (the user, 2026-11-23)
+
+The same inverse solve serves a tokamak's closed surfaces, minus the axis.
+- **The domain is the annulus ψ_N ∈ [0.05, 1].** The inner boundary is the
+  surface at ψ_N = 0.05, found from ψ_h. Near the axis that surface is close to
+  a circle (an ellipse in general).
+- **The axis singularity never enters the solve.** It is the main difficulty in
+  all three papers.
+- **The angle coordinate is periodic.** It takes Fourier modes (as in AXE and
+  VMOMS) in place of Chebyshev. Its condition is a choice of Jacobian, e.g.
+  equal arc or straight field line (DeLucia's 𝒥 ∝ x^m ψ^n, AXE's D = J(ρ)R^l).
+- **The ψ direction** takes Chebyshev, or elements if Chebyshev fails, as for
+  the mirror.
+- **Inside ψ_N = 0.05**, the near-axis quantities come from ψ_h's local
+  expansion, as the located axis gives them today.
+- **Open:** a diverted boundary at ψ_N = 1 has an X-point where |∇ψ| = 0, so
+  the map degenerates there (D → 0). Treat the band as [0.05, 1 − δ], or follow
+  the papers' separatrix treatments (Shumaker's, cited by Hicks, Dory & Holmes).
+  A limited boundary has no such point.
+
+This would replace tracing and contour fitting for tokamaks too (FluxFamily,
+the flux-surface extraction). It waits until the mirror stages, IE-0 to IE-5,
+have settled the method.
+
+## 5. Open questions, each with the measurement that settles it
 
 - **Is ψ smooth enough across the band for Chebyshev?** IE-1's coefficient decay
   in ψ answers it; elements are the fallback.
