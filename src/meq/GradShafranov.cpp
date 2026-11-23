@@ -2409,13 +2409,19 @@ namespace
 		CutIntegrand residualCutIntegrand( NormalisedSource const &source )
 		{
 			CutIntegrand out;
-			out.inside = [ &source ]( double radius, double z, double psi, double *dPsi )
+			out.inside = [ &source ]( double radius, double z, double psi, double *gradient )
 			{
-				*dPsi = -source.dFdPsiInsidePlasma( radius, z, psi );
+				source.fInsidePlasmaSlopes( radius, z, psi, gradient[ 0 ], gradient[ 1 ] );
+				gradient[ 0 ] = -gradient[ 0 ];
+				gradient[ 1 ] = -gradient[ 1 ];
+				gradient[ 2 ] = -source.dFdPsiInsidePlasma( radius, z, psi );
 				return -source.fInsidePlasma( radius, z, psi );
 			};
-			out.outside = [ &source ]( double radius, double z )
+			out.outside = [ &source ]( double radius, double z, double *gradient )
 			{
+				source.fOutsidePlasmaSlopes( radius, z, gradient[ 0 ], gradient[ 1 ] );
+				gradient[ 0 ] = -gradient[ 0 ];
+				gradient[ 1 ] = -gradient[ 1 ];
 				return -source.fOutsidePlasma( radius, z );
 			};
 			return out;
@@ -2427,9 +2433,10 @@ namespace
 		CutIntegrand plasmaCutIntegrand( NormalisedSource const &source )
 		{
 			CutIntegrand out;
-			out.inside = [ &source ]( double radius, double z, double psi, double *dPsi )
+			out.inside = [ &source ]( double radius, double z, double psi, double *gradient )
 			{
-				*dPsi = source.scaledDFdPsiInsidePlasma( radius, z, psi );
+				source.scaledFInsidePlasmaSlopes( radius, z, psi, gradient[ 0 ], gradient[ 1 ] );
+				gradient[ 2 ] = source.scaledDFdPsiInsidePlasma( radius, z, psi );
 				return source.scaledFInsidePlasma( radius, z, psi );
 			};
 			return out;
@@ -2725,27 +2732,6 @@ namespace
 			sum[ at ] = t;
 		};
 		bool const curved = tr.OrderW() > 0;
-		/*
-		 * a's R and z derivatives at fixed psi, which no source carries: the
-		 * five-point central difference, fourth order, at eps^( 1/3 ) of the
-		 * point's coordinates. THE SUM CANCELS: every point of a sub-element
-		 * moves with the interface, so the motion is a small flux through the
-		 * interface assembled from volume terms of the integrand's full size,
-		 * and a relative error in grad a returns amplified by their ratio.
-		 * The integrand varies on a scale L far below the coordinates' -- a
-		 * centrifugal density, L ~ 1e-2 m at R ~ 0.3 m -- so a step balanced
-		 * against the coordinates leaves a truncation ( h/L )^2, 1e-8 with the
-		 * second-order difference, which left psi_bnd's column on the
-		 * three-species mirror 1.8e-8 off, seventeen times its ladder's
-		 * spread; and the fourth order's balance, eps^( 1/5 ) of R, is already
-		 * past L. At eps^( 1/3 ) the fourth order's truncation ( h/L )^4 is
-		 * below its rounding, 1.5 eps L/h, for any L down to 1e-3 R.
-		 */
-		double const balance = std::cbrt( std::numeric_limits< double >::epsilon() );
-		auto slope = [ & ]( auto const &f, double h )
-		{
-			return ( f( -2.0*h ) - 8.0*f( -h ) + 8.0*f( h ) - f( 2.0*h ) )/( 12.0*h );
-		};
 		mfem::Vector shape( dof );
 		mfem::DenseMatrix dshape( dof, 2 );
 		mfem::IntegrationPoint ip;
@@ -2773,28 +2759,21 @@ namespace
 					psiX += dshape( i, 0 )*elfun( i );
 					psiY += dshape( i, 1 )*elfun( i );
 				}
-				// a and its partials; R and z by central differences at fixed psi.
-				double aPsi = 0.0;
-				double a = 0.0, aR = 0.0, aZ = 0.0;
-				// The stencil stays at R > 0.
-				double const stepR = std::min( balance*std::max( std::abs( radius ), std::abs( z ) ), 0.25*radius );
-				double const stepZ = balance*std::max( std::abs( radius ), std::abs( z ) );
+				// a and its exact partials, in R and z at fixed psi and in psi.
+				double gradient[ 3 ] = { 0.0, 0.0, 0.0 };
+				double a = 0.0;
 				if ( inside )
-				{
-					double unused = 0.0;
-					a = integrand.inside( radius, z, psi, &aPsi );
-					aR = slope( [ & ]( double d ) { return integrand.inside( radius + d, z, psi, &unused ); }, stepR );
-					aZ = slope( [ & ]( double d ) { return integrand.inside( radius, z + d, psi, &unused ); }, stepZ );
-				}
+					a = integrand.inside( radius, z, psi, gradient );
 				else
 				{
-					a = integrand.outside( radius, z );
-					aR = slope( [ & ]( double d ) { return integrand.outside( radius + d, z ); }, stepR );
-					aZ = slope( [ & ]( double d ) { return integrand.outside( radius, z + d ); }, stepZ );
+					a = integrand.outside( radius, z, gradient );
 					// Nothing survives out here: the coil term, where there is one.
-					if ( a == 0.0 && aR == 0.0 && aZ == 0.0 )
+					if ( a == 0.0 && gradient[ 0 ] == 0.0 && gradient[ 1 ] == 0.0 )
 						continue;
 				}
+				double const aR = gradient[ 0 ];
+				double const aZ = gradient[ 1 ];
+				double const aPsi = gradient[ 2 ];
 				mfem::DenseMatrix const &jacobian = tr.Jacobian();
 				double const determinant = tr.Weight();
 				double dDeterminant[ 2 ] = { 0.0, 0.0 };
@@ -6291,6 +6270,16 @@ namespace
 	void GradShafranovSolver::setBorderColumn( BorderColumn choice )
 	{
 		borderColumnChoice = choice;
+	}
+
+	void GradShafranovSolver::setDifferencedColumnSteps( double labelScale, double knotScale )
+	{
+		if ( !( labelScale > 0.0 ) || !std::isfinite( labelScale ) || !( knotScale > 0.0 )
+		     || !std::isfinite( knotScale ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setDifferencedColumnSteps: each scale must be "
+			                             "positive and finite" );
+		differencedLabelScale = labelScale;
+		differencedKnotScale = knotScale;
 	}
 
 	void GradShafranovSolver::setNormalisationCoupling( Normalisation choice )
@@ -12591,14 +12580,16 @@ namespace
 		double const psiStep = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) )
 		                       *std::abs( static_cast< double >( view.psiAxis - view.psiBoundary ) );
 		CutIntegrand moved;
-		moved.inside = [ &view, &knots, psiStep ]( double, double, double psi, double *dPsi )
+		moved.inside = [ &view, &knots, psiStep ]( double, double, double psi, double *gradient )
 		{
 			auto at = [ & ]( double value )
 			{
 				return static_cast< double >( psiIntegrand( view, knots.data(), static_cast< mfem::real_t >( value ),
 				                                            false ) );
 			};
-			*dPsi = ( at( psi + psiStep ) - at( psi - psiStep ) )/( 2.0*psiStep );
+			gradient[ 0 ] = 0.0;
+			gradient[ 1 ] = 0.0;
+			gradient[ 2 ] = ( at( psi + psiStep ) - at( psi - psiStep ) )/( 2.0*psiStep );
 			return at( psi );
 		};
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
@@ -22115,9 +22106,9 @@ namespace
 		// there are no element-local solves and so no such noise, and the central
 		// difference is kept anyway: it is the same quantity, measured the same
 		// way, which is what lets the two paths be compared.
-		auto normalisationStep = []( double value )
+		auto normalisationStep = [ this ]( double value )
 		{
-			return normalisationDifferenceStep( value );
+			return differencedLabelScale*normalisationDifferenceStep( value );
 		};
 
 		auto sourceColumn = [ & ]( mfem::Vector const &state, double normalisation,
@@ -24511,7 +24502,7 @@ namespace
 					{
 						std::size_t const at = static_cast<std::size_t>( k );
 						double const saved = gaugeR[ at ];
-						double const h = knotDifferenceStep( saved );
+						double const h = differencedKnotScale*knotDifferenceStep( saved );
 						gaugeR[ at ] = saved + h;
 						installGauge();
 						fieldResidual( unknown, s, gaugeColumns[ at ] );

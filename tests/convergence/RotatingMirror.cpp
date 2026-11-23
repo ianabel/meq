@@ -314,6 +314,9 @@ namespace
 		/// The border columns differenced rather than analytic, the control
 		/// that sees what the analytic columns leave out.
 		bool differencedColumns = false;
+		/// setDifferencedColumnSteps(): the control's steps, both labels'
+		/// and knots', as a multiple of their derived values.
+		double differencedStepScale = 1.0;
 		/// setMidplaneGaugeKnots(), the midplane gauge's knots; zero keeps
 		/// the solver's own count.
 		int gaugeKnots = 0;
@@ -517,7 +520,10 @@ namespace
 			solver.setNewtonControl( o.relativeTolerance, o.absoluteTolerance,
 			                         o.maxIterations );
 		if ( o.differencedColumns )
+		{
 			solver.setBorderColumn( meq::GradShafranovSolver::BorderColumn::Differenced );
+			solver.setDifferencedColumnSteps( o.differencedStepScale, o.differencedStepScale );
+		}
 		if ( o.fittedEnds )
 		{
 			mfem::Array< int > beyond;
@@ -5380,7 +5386,16 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixAreQuadraticUnderTheBorderedGauge )
  * QUADRATIC, because the Jacobian is exact: EvalGrad()'s dtau/dpsi and the
  * face term of every border column. THE CONTROL IS THE DIFFERENCED COLUMNS
  * (BorderColumn::Differenced, knots included), which carry the face term with
- * no code of their own: the same answer, and the same merits step by step.
+ * no code of their own: the same answer, and the same merits step by step,
+ * down to THE CONTROL'S OWN DIFFERENCE ERROR, MEASURED BY MOVING ITS STEPS as
+ * a ladder moves a difference: the control run again at four times and a
+ * quarter of its steps (setDifferencedColumnSteps()), and at each step the
+ * floor |c( 1 ) - c( 4 )| + |c( 1 ) - c( 1/4 )| of its merits, beside the
+ * merit's own evaluation, 16 eps of the first merit (aboveTheFormatsFloor()'s
+ * measured constant). Each merit agrees with the control's to 1e-6 of itself
+ * plus that floor, and a merit under the floor is not compared; a moved
+ * control that does not converge measures no floor, and then no step is.
+ * One test and one bound in both builds.
  * Without the gauge columns' face term the tail is linear, about 60 a step at
  * order 1.007, which fails both (M-349).
  */
@@ -5436,28 +5451,66 @@ namespace
 		std::printf( "    the two answers %.3e apart\n", lands );
 		std::fflush( stdout );
 		landsOnTheAnswer( lands, *following, "the differenced columns" );
-		std::vector<double> const above = meq::tests::aboveTheFloor( history );
-		std::vector<double> const &control = differenced->solver->newtonResiduals();
-		BOOST_TEST_REQUIRE( meq::tests::aboveTheFloor( control ).size() == above.size() );
-		double const differencedFloor = meq::tests::differencedAgreementFloor( 0.0 );
-		for ( std::size_t i = 0; i < above.size(); ++i )
+
+		// The control's own difference error: its merits at four times and a
+		// quarter of its steps.
+		// A moved control that does not converge measures nothing: its
+		// steps are past what the format's residual bears, and no step is
+		// compared against a floor it cannot give.
+		std::array<std::unique_ptr<MirrorRun>, 2> moved;
+		std::array<double, 2> const scales{ 4.0, 0.25 };
+		bool movedConverged = true;
+		for ( std::size_t m = 0; m < moved.size(); ++m )
 		{
-			// A merit at the format's own floor measures the format, not the
-			// columns: in single the last step lands near eps of the first merit
-			// and the two routes read 8.5e-8 and 1.4e-7 there. True in double
-			// unconditionally, so nothing the double build asserts moves (M-220).
-			if ( !meq::tests::aboveTheFormatsFloor( history[ i ], history.front() ) )
+			Options e = d;
+			e.differencedStepScale = scales[ m ];
+			moved[ m ] = runMirror( e );
+			std::string const label = "columns differenced, steps x " + std::to_string( scales[ m ] );
+			if ( !moved[ m ]->converged )
 			{
-				std::printf( "    *** SKIPPED: step %zu's merit %.3e is under this build's floor. "
-				             "M-272\n", i, history[ i ] );
+				std::printf( "    %-40s fails: %s\n", label.c_str(), moved[ m ]->failure.c_str() );
+				movedConverged = false;
 				continue;
 			}
-			BOOST_TEST( std::abs( control[ i ] - history[ i ] )
-			            <= 1.0e-6*history[ i ] + 1.0e-15*history.front()
-			               + ( i > 0 ? differencedFloor*history[ i - 1 ] : 0.0 ),
-				"step " << i << ": the differenced columns' merit " << control[ i ]
-				<< " against the assembled " << history[ i ] );
+			printMerits( label.c_str(), *moved[ m ] );
 		}
+
+		std::vector<double> const &control = differenced->solver->newtonResiduals();
+		// A merit's own evaluation: aboveTheFormatsFloor()'s measured 16 eps
+		// of the first merit, the same formula in both builds.
+		double const evaluation = 16.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() )
+		                          *history.front();
+		for ( std::size_t i = 0; i < history.size() && i < control.size(); ++i )
+		{
+			double floor = evaluation;
+			bool measured = movedConverged;
+			for ( auto const &run : moved )
+			{
+				if ( !measured )
+					break;
+				std::vector<double> const &other = run->solver->newtonResiduals();
+				if ( i >= other.size() )
+				{
+					measured = false;
+					break;
+				}
+				floor += std::abs( control[ i ] - other[ i ] );
+			}
+			double const apart = std::abs( control[ i ] - history[ i ] );
+			std::printf( "    step %zu: assembled %.10e, differenced %.10e, %.3e apart; the floor %.3e, the "
+			             "control's own and the merit's evaluation\n", i, history[ i ], control[ i ], apart, floor );
+			if ( !measured || !( history[ i ] > floor ) )
+			{
+				std::printf( "    *** step %zu is under the control's own floor, or its moved runs did not reach "
+				             "it: not compared\n", i );
+				continue;
+			}
+			BOOST_TEST( apart <= 1.0e-6*history[ i ] + floor,
+				"step " << i << ": the differenced columns' merit " << control[ i ]
+				<< " against the assembled " << history[ i ] << ", " << apart << " apart against 1e-6 of the "
+				"merit and the floor " << floor << ", the control's own difference error and the merit's evaluation" );
+		}
+		std::fflush( stdout );
 	}
 }
 

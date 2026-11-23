@@ -319,20 +319,15 @@ residual's evaluation round-off through `J⁻¹` at the largest step the cut
 rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
 **[M-563](MEASUREMENTS.md#m-563)**), its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`), and `everyEdgePartIsTheCutRulesOwnDerivative`'s ladder at single's
-step changes 30 to 38 elements' rules, and at the rule's orders `( 2, 2 )`
-its spreads, 4e-5 to 0.13, leave the transport form's miss within ten
-times them on every piece, every own-derivative piece within them (→
-**[M-574](MEASUREMENTS.md#m-574)**). `RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
-is red in both builds on its control: on the cut rule every edge part is the
-rule's own derivative, the label columns within their ladder's 1e-9, and the
-assembled run is quadratic, but the differenced columns' merit parts from
-it, by 1.35e-13 at step 4 in double against a bound of 4.4e-14 and moving by
-1e-14 to 5e-14 with the control's own steps, and from step 2 in single,
-where the assembled run reads double's merits: the control's own difference
-error, for which the case's bound has no term (→
-**[M-563](MEASUREMENTS.md#m-563)**, **[M-574](MEASUREMENTS.md#m-574)**,
-`TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
+`TODO`), and `everyEdgePartIsTheCutRulesOwnDerivative`'s control: every
+own-derivative piece holds its ladder in single, but at the rule's orders
+`( 2, 2 )` the ladder's spreads at single's step, 1.4e-3 to 4.4e-2, leave the
+transport form's miss within ten times them (→
+**[M-574](MEASUREMENTS.md#m-574)**). `CutRouteTests`' `debug` and `cuda`
+arms are red in single on `theCutSourceIsTheIntegratorsOnEveryCutElement`'s
+Jacobian, 330 to 543 eps against 64: K4 takes the transport form and the
+host the cut rule's own derivative, until K4 carries it (→
+**[M-574](MEASUREMENTS.md#m-574)**, `TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
 bound is tightest: carbon's tube content moves 3.9e-5 between two single
 solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
 from double's in `ψ_inner` and 5.4e-5 in the carbon density

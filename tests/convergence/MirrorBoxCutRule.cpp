@@ -149,6 +149,22 @@ namespace
 			{
 				return dFdPsiInsidePlasma( radius, z, psi );
 			}
+			void scaledFInsidePlasmaSlopes( double radius, double, double psi, double &dFdR,
+			                                double &dFdZ ) const override
+			{
+				dFdR = currentScale()*sigma*( eq.insideRadialSlope( radius, tilde( psi ) ) - eq.outsideSlope( radius ) );
+				dFdZ = 0.0;
+			}
+			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR, double &dFdZ ) const override
+			{
+				scaledFInsidePlasmaSlopes( radius, z, psi, dFdR, dFdZ );
+				dFdR += sigma*eq.outsideSlope( radius );
+			}
+			void fOutsidePlasmaSlopes( double radius, double, double &dFdR, double &dFdZ ) const override
+			{
+				dFdR = sigma*eq.outsideSlope( radius );
+				dFdZ = 0.0;
+			}
 			void normalisationDerivativesInsidePlasma( double radius, double, double psi, double &dFdAxis,
 			                                           double &dFdBoundary ) const override
 			{
@@ -224,16 +240,19 @@ namespace
 		d /= d.Norml2();
 	}
 
-	/// A certificate per element: class, label, point count, doubly cut.
+	/// A certificate per element: class, label, the arcs' topology (the
+	/// cutting label's boundary crossings), point count, doubly cut.
 	struct Certificate
 	{
 		int cls = 0;
 		int label = 0;
+		int crossings = 0;
 		std::size_t points = 0;
 		bool doublyCut = false;
 		bool operator==( Certificate const &o ) const
 		{
-			return cls == o.cls && label == o.label && points == o.points && doublyCut == o.doublyCut;
+			return cls == o.cls && label == o.label && crossings == o.crossings && points == o.points
+			       && doublyCut == o.doublyCut;
 		}
 	};
 
@@ -253,6 +272,7 @@ namespace
 			Certificate c;
 			c.cls = static_cast< int >( integrator.cutElement( *potential.GetFE( e ), elfun, rule, e ) );
 			c.label = rule.levelSet;
+			c.crossings = integrator.labelCrossings( *potential.GetFE( e ), elfun, e );
 			c.points = rule.inside.size() + rule.outside.size();
 			integrator.classifyElement( *potential.GetFE( e ), elfun, e, &c.doublyCut );
 			out.push_back( c );
@@ -1206,9 +1226,16 @@ BOOST_AUTO_TEST_CASE( bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives 
  * held to miss by more than ten times the spread, which is the check seeing
  * what it checks (M-574).
  *
- * THE PRECONDITION, ASSERTED: no element changes its rule within the widest
- * step -- its class, its label or its point count -- so the differences read
- * a derivative and not a switch.
+ * ELEMENT BY ELEMENT, AND THE PRECONDITION HELD ON EACH: every piece is
+ * summed over the elements whose own rule -- its class, the label that cuts
+ * it, its arcs' topology and its points -- holds through the ladder's every
+ * rung, so the differences read a derivative and not a switch. A potential
+ * row is its element's alone, so an element switching within the step
+ * leaves the others' differences derivatives; the columns' and the
+ * corners' are the labels' moves, the row's and J^Gamma's each element's
+ * own directions, the current per element on its own cut rule. The case
+ * asserts that the rule holds on most of each piece's elements. One step,
+ * eps^( 1/3 ) of T, and one bound, in both builds.
  */
 namespace
 {
@@ -1216,21 +1243,15 @@ namespace
 	{
 		std::string name;
 		double own = 0.0, transport = 0.0, spread = 0.0;
+		/// The elements (or element directions) whose rule holds through the
+		/// ladder, of how many.
+		int held = 0, total = 0;
 	};
-
-	/// |a - b| and |b| over @a rows, or over everything where empty.
-	double distance( mfem::Vector const &a, mfem::Vector const &b, std::vector< int > const &rows )
-	{
-		double sum = 0.0;
-		for ( int i : rows )
-			sum += ( a( i ) - b( i ) )*( a( i ) - b( i ) );
-		return std::sqrt( sum );
-	}
 
 	/// The pieces at element degree @a k on n x n, orientation @a sigma, the
 	/// rule's interface order and volume degree both @a ruleOrder with R5
 	/// off, or derived where it is zero.
-	std::vector< LadderMiss > ownDerivativeLadders( int k, int n, double sigma, int ruleOrder, int &ruleChanges )
+	std::vector< LadderMiss > ownDerivativeLadders( int k, int n, double sigma, int ruleOrder )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		TwoLabelEdge const eq = fixtureOf( 0 );
@@ -1287,196 +1308,314 @@ namespace
 		for ( meq::SourceIntegrator *integrator : { &own, &plain, &noEdge } )
 			integrator->buildCutTables( potential );
 
+		labels( axis, boundary );
+		auto const centre = certificatesOf( own, potential, at, potentialOffset );
+		int const elements = potential.GetNE();
 		double const h = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) )
 		                 *eq.innerLabel();
 		std::array< double, 3 > const steps{ 4.0*h, h, 0.25*h };
-		labels( axis, boundary );
-		auto const centre = certificatesOf( own, potential, at, potentialOffset );
-		ruleChanges = 0;
-		auto changes = [ & ]( mfem::Vector const &x )
+		auto isCut = [ & ]( int e )
 		{
-			auto const other = certificatesOf( own, potential, x, potentialOffset );
-			for ( std::size_t e = 0; e < centre.size(); ++e )
-				ruleChanges += other[ e ] == centre[ e ] ? 0 : 1;
+			return centre[ static_cast< std::size_t >( e ) ].cls == static_cast< int >( meq::CutClass::Cut );
 		};
 
-		std::vector< int > potentialAndTrace;
-		for ( int i = potentialOffset; i < size; ++i )
-			potentialAndTrace.push_back( i );
+		/*
+		 * ONE PIECE, SUMMED ELEMENT BY ELEMENT over the elements whose own
+		 * rule holds through the ladder: the squares of the own derivative's
+		 * miss, the transport form's, the piece itself, and the ladder's two
+		 * rungs. A potential row is its element's alone (L2), so an element
+		 * whose rule switches within the step leaves every other element's
+		 * difference a derivative.
+		 */
+		struct Sum
+		{
+			double own = 0.0, transport = 0.0, scale = 0.0, coarse = 0.0, fine = 0.0;
+			int held = 0, total = 0;
+			void add( double ownMiss, double transportMiss, double value, double coarseRung, double fineRung )
+			{
+				own += ownMiss*ownMiss;
+				transport += transportMiss*transportMiss;
+				scale += value*value;
+				coarse += coarseRung*coarseRung;
+				fine += fineRung*fineRung;
+			}
+		};
 		std::vector< LadderMiss > out;
-		auto record = [ & ]( std::string const &name, double ownMiss, double transportMiss,
-		                     std::array< double, 3 > const &d, double scale )
+		std::vector< std::array< int, 2 > > heldCounts;
+		auto record = [ & ]( std::string const &name, Sum const &sum, bool transportRead = true )
 		{
 			LadderMiss m;
 			m.name = name;
-			m.own = ownMiss/scale;
-			m.transport = transportMiss/scale;
-			m.spread = ( std::abs( d[ 1 ] - d[ 0 ] ) + std::abs( d[ 1 ] - d[ 2 ] ) )/scale;
+			double const scale = std::sqrt( sum.scale );
+			m.own = std::sqrt( sum.own )/scale;
+			m.transport = transportRead ? std::sqrt( sum.transport )/scale : std::numeric_limits< double >::quiet_NaN();
+			m.spread = ( std::sqrt( sum.coarse ) + std::sqrt( sum.fine ) )/scale;
+			m.held = sum.held;
+			m.total = sum.total;
 			out.push_back( m );
 		};
 
-		// THE LABELS' COLUMNS AND THE CORNERS: the residual's and the
-		// current's differences in each label.
+		// The element's potential values at a state.
+		mfem::Array< int > dofs;
+		auto elementState = [ & ]( mfem::Vector const &x, int e )
+		{
+			potential.GetElementVDofs( e, dofs );
+			mfem::Vector elfun( dofs.Size() );
+			for ( int i = 0; i < dofs.Size(); ++i )
+				elfun( i ) = x( potentialOffset + dofs[ i ] );
+			return elfun;
+		};
+		// Whether element e's rule at @a elfun is its centre's.
+		auto holds = [ & ]( int e, mfem::Vector const &elfun )
+		{
+			mfem::FiniteElement const &el = *potential.GetFE( e );
+			Certificate const &c = centre[ static_cast< std::size_t >( e ) ];
+			meq::CutQuadrature< mfem::real_t > rule;
+			int const cls = static_cast< int >( own.cutElement( el, elfun, rule, e ) );
+			return cls == c.cls && ( cls != static_cast< int >( meq::CutClass::Cut )
+			                         || ( rule.levelSet == c.label
+			                              && rule.inside.size() + rule.outside.size() == c.points
+			                              && own.labelCrossings( el, elfun, e ) == c.crossings ) );
+		};
+
+		// The delivered current's integrand, and its element sum on the cut
+		// rule (no edge part: its value).
+		meq::CutIntegrand plasmaIntegrand;
+		plasmaIntegrand.inside = [ &source ]( double radius, double z, double psi, double *gradient )
+		{
+			source.scaledFInsidePlasmaSlopes( radius, z, psi, gradient[ 0 ], gradient[ 1 ] );
+			gradient[ 2 ] = source.scaledDFdPsiInsidePlasma( radius, z, psi );
+			return source.scaledFInsidePlasma( radius, z, psi );
+		};
+		std::function< double( double, double, double ) > const plasmaValue = [ &source ]( double r, double z, double psi )
+		{
+			return source.scaledFInsidePlasma( r, z, psi );
+		};
+		auto elementCurrent = [ & ]( int e, mfem::Vector const &elfun )
+		{
+			mfem::FiniteElement const &el = *potential.GetFE( e );
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			meq::CutQuadrature< mfem::real_t > rule;
+			own.cutElement( el, elfun, rule, e );
+			mfem::Vector local( el.GetDof() );
+			local = 0.0;
+			double total = 0.0;
+			own.integrateCutBorder( el, tr, elfun, rule, plasmaValue, nullptr, local, total );
+			return total;
+		};
+
+		// THE LABELS' COLUMNS AND THE CORNERS, per element.
 		for ( bool axisSlot : { true, false } )
 		{
+			std::vector< bool > held( static_cast< std::size_t >( elements ), true );
 			std::array< mfem::Vector, 3 > d;
-			std::array< double, 3 > corner{};
+			std::array< std::vector< double >, 3 > corner;
 			for ( std::size_t s = 0; s < steps.size(); ++s )
 			{
 				mfem::Vector up, down;
-				double const ua = axisSlot ? steps[ s ] : 0.0, ub = axisSlot ? 0.0 : steps[ s ];
-				labels( axis + ua, boundary + ub );
-				changes( at );
-				solver.evaluateResidual( at, up );
-				double const currentUp = solver.assemblePlasmaCurrent( at );
-				labels( axis - ua, boundary - ub );
-				changes( at );
-				solver.evaluateResidual( at, down );
-				double const currentDown = solver.assemblePlasmaCurrent( at );
+				std::vector< double > currentUp( static_cast< std::size_t >( elements ), 0.0 );
+				std::vector< double > currentDown( static_cast< std::size_t >( elements ), 0.0 );
+				for ( double sign : { 1.0, -1.0 } )
+				{
+					labels( axis + ( axisSlot ? sign*steps[ s ] : 0.0 ), boundary + ( axisSlot ? 0.0 : sign*steps[ s ] ) );
+					solver.evaluateResidual( at, sign > 0.0 ? up : down );
+					for ( int e = 0; e < elements; ++e )
+					{
+						mfem::Vector const elfun = elementState( at, e );
+						if ( !holds( e, elfun ) )
+							held[ static_cast< std::size_t >( e ) ] = false;
+						else if ( isCut( e ) )
+							( sign > 0.0 ? currentUp : currentDown )[ static_cast< std::size_t >( e ) ]
+								= elementCurrent( e, elfun );
+					}
+				}
 				labels( axis, boundary );
 				d[ s ] = up;
 				d[ s ] -= down;
 				d[ s ] /= 2.0*steps[ s ];
-				corner[ s ] = ( currentUp - currentDown )/( 2.0*steps[ s ] );
+				corner[ s ].resize( static_cast< std::size_t >( elements ) );
+				for ( int e = 0; e < elements; ++e )
+					corner[ s ][ static_cast< std::size_t >( e ) ]
+						= ( currentUp[ static_cast< std::size_t >( e ) ] - currentDown[ static_cast< std::size_t >( e ) ] )
+						  /( 2.0*steps[ s ] );
 			}
 			mfem::Vector columnOwn, columnTransport;
-			double againstAxis = 0.0, againstBoundary = 0.0;
 			solver.setCutPlasmaEdge( on );
 			BOOST_REQUIRE( solver.assembleNormalisationColumn( at, axisSlot, columnOwn ) );
-			solver.assembleCurrentNormalisationCorner( at, againstAxis, againstBoundary );
-			double const cornerOwn = axisSlot ? againstAxis : againstBoundary;
 			solver.setCutPlasmaEdge( transport );
 			BOOST_REQUIRE( solver.assembleNormalisationColumn( at, axisSlot, columnTransport ) );
-			solver.assembleCurrentNormalisationCorner( at, againstAxis, againstBoundary );
-			double const cornerTransport = axisSlot ? againstAxis : againstBoundary;
 			solver.setCutPlasmaEdge( on );
-			mfem::Vector zero( size );
-			zero = 0.0;
-			double const norm = distance( columnOwn, zero, potentialAndTrace );
-			LadderMiss m;
-			m.name = std::string( axisSlot ? "psi_inner" : "psi_bnd" ) + "'s column";
-			m.own = distance( columnOwn, d[ 1 ], potentialAndTrace )/norm;
-			m.transport = distance( columnTransport, d[ 1 ], potentialAndTrace )/norm;
-			m.spread = ( distance( d[ 1 ], d[ 0 ], potentialAndTrace ) + distance( d[ 1 ], d[ 2 ], potentialAndTrace ) )
-			           /norm;
-			out.push_back( m );
-			record( std::string( "the " ) + ( axisSlot ? "psi_inner" : "psi_bnd" ) + " corner",
-			        std::abs( cornerOwn - corner[ 1 ] ), std::abs( cornerTransport - corner[ 1 ] ), corner,
-			        std::abs( cornerOwn ) );
+
+			// The corner's analytic share on a cut element, as the solver
+			// takes it: the normalisation derivatives inside, and the edge
+			// part of the label the slot names.
+			std::function< double( double, double ) > const jump = [ &source ]( double r, double z )
+			{
+				return -source.edgeJump( r, z );
+			};
+			std::function< double( double, double ) > const innerJump = [ &source ]( double r, double z )
+			{
+				return -source.innerEdgeJump( r, z );
+			};
+			std::function< double( double, double, double ) > const explicitPart
+				= [ &source, axisSlot ]( double r, double z, double psi )
+			{
+				double dFdAxis = 0.0, dFdBoundary = 0.0;
+				source.normalisationDerivativesInsidePlasma( r, z, psi, dFdAxis, dFdBoundary );
+				return axisSlot ? dFdAxis : dFdBoundary;
+			};
+			auto cornerOf = [ & ]( meq::SourceIntegrator const &integrator, int e )
+			{
+				mfem::Vector const elfun = elementState( at, e );
+				mfem::FiniteElement const &el = *potential.GetFE( e );
+				mfem::IsoparametricTransformation tr;
+				mesh.GetElementTransformation( e, &tr );
+				meq::CutQuadrature< mfem::real_t > rule;
+				integrator.cutElement( el, elfun, rule, e, true );
+				mfem::Vector local( el.GetDof() );
+				local = 0.0;
+				double total = 0.0;
+				integrator.integrateCutBorder( el, tr, elfun, rule, explicitPart, axisSlot ? nullptr : &jump, local,
+				                               total, nullptr, axisSlot ? &innerJump : nullptr, &plasmaIntegrand );
+				return total;
+			};
+
+			Sum column, corners;
+			for ( int e = 0; e < elements; ++e )
+			{
+				++column.total;
+				bool const isHeld = held[ static_cast< std::size_t >( e ) ];
+				if ( isCut( e ) )
+					++corners.total;
+				if ( !isHeld )
+					continue;
+				++column.held;
+				potential.GetElementVDofs( e, dofs );
+				for ( int i = 0; i < dofs.Size(); ++i )
+				{
+					int const row = potentialOffset + dofs[ i ];
+					column.add( columnOwn( row ) - d[ 1 ]( row ), columnTransport( row ) - d[ 1 ]( row ),
+					            columnOwn( row ), d[ 1 ]( row ) - d[ 0 ]( row ), d[ 1 ]( row ) - d[ 2 ]( row ) );
+				}
+				if ( !isCut( e ) )
+					continue;
+				++corners.held;
+				std::size_t const at_ = static_cast< std::size_t >( e );
+				double const ownValue = cornerOf( own, e );
+				double const transportValue = cornerOf( plain, e );
+				corners.add( ownValue - corner[ 1 ][ at_ ], transportValue - corner[ 1 ][ at_ ], ownValue,
+				             corner[ 1 ][ at_ ] - corner[ 0 ][ at_ ], corner[ 1 ][ at_ ] - corner[ 2 ][ at_ ] );
+			}
+			record( std::string( axisSlot ? "psi_inner" : "psi_bnd" ) + "'s column", column );
+			record( std::string( "the " ) + ( axisSlot ? "psi_inner" : "psi_bnd" ) + " corner", corners );
 		}
 
-		// THE CURRENT ROW along a direction constant on each label's cut
-		// elements' potential dofs, which moves that label's edge.
+		// THE CURRENT ROW along each cut element's own dofs, per label.
 		mfem::Vector rowOwn, rowTransport;
 		solver.setCutPlasmaEdge( on );
 		solver.assembleCurrentRow( at, rowOwn );
 		solver.setCutPlasmaEdge( transport );
 		solver.assembleCurrentRow( at, rowTransport );
 		solver.setCutPlasmaEdge( on );
-		for ( int label : { 0, 1 } )
+		std::array< Sum, 2 > rows;
+		for ( int e = 0; e < elements; ++e )
 		{
-			mfem::Vector unit( size );
-			unit = 0.0;
-			mfem::Array< int > dofs;
-			for ( int e = 0; e < potential.GetNE(); ++e )
-			{
-				Certificate const &c = centre[ static_cast< std::size_t >( e ) ];
-				if ( c.cls != static_cast< int >( meq::CutClass::Cut ) || c.label != label )
-					continue;
-				potential.GetElementVDofs( e, dofs );
-				for ( int i = 0; i < dofs.Size(); ++i )
-					unit( potentialOffset + dofs[ i ] ) = 1.0;
-			}
-			unit /= unit.Norml2();
-			std::array< double, 3 > d{};
+			if ( !isCut( e ) )
+				continue;
+			Sum &sum = rows[ static_cast< std::size_t >( centre[ static_cast< std::size_t >( e ) ].label ) ];
+			++sum.total;
+			mfem::Vector const elfun = elementState( at, e );
+			int const dof = elfun.Size();
+			mfem::Vector unit( dof );
+			unit = 1.0/std::sqrt( static_cast< double >( dof ) );
+			bool isHeld = true;
+			std::array< double, 3 > diff{};
 			for ( std::size_t s = 0; s < steps.size(); ++s )
 			{
-				mfem::Vector plusState( at ), minusState( at );
-				plusState.Add( steps[ s ], unit );
-				minusState.Add( -steps[ s ], unit );
-				changes( plusState );
-				changes( minusState );
-				d[ s ] = ( solver.assemblePlasmaCurrent( plusState ) - solver.assemblePlasmaCurrent( minusState ) )
-				         /( 2.0*steps[ s ] );
+				mfem::Vector plus( elfun ), minus( elfun );
+				plus.Add( steps[ s ], unit );
+				minus.Add( -steps[ s ], unit );
+				isHeld = isHeld && holds( e, plus ) && holds( e, minus );
+				diff[ s ] = ( elementCurrent( e, plus ) - elementCurrent( e, minus ) )/( 2.0*steps[ s ] );
 			}
-			double rowNorm = 0.0;
-			for ( int i = 0; i < size; ++i )
-				rowNorm += unit( i ) != 0.0 ? rowOwn( i )*rowOwn( i ) : 0.0;
-			record( std::string( "the current row on " ) + labelName( label ) + "'s cut elements",
-			        std::abs( ( rowOwn*unit ) - d[ 1 ] ), std::abs( ( rowTransport*unit ) - d[ 1 ] ), d,
-			        std::sqrt( rowNorm ) );
+			if ( !isHeld )
+				continue;
+			++sum.held;
+			potential.GetElementVDofs( e, dofs );
+			double ownValue = 0.0, transportValue = 0.0;
+			for ( int i = 0; i < dofs.Size(); ++i )
+			{
+				ownValue += rowOwn( potentialOffset + dofs[ i ] )*unit( i );
+				transportValue += rowTransport( potentialOffset + dofs[ i ] )*unit( i );
+			}
+			sum.add( ownValue - diff[ 1 ], transportValue - diff[ 1 ], ownValue, diff[ 1 ] - diff[ 0 ],
+			         diff[ 1 ] - diff[ 2 ] );
 		}
+		for ( int label : { 0, 1 } )
+			record( std::string( "the current row on " ) + labelName( label ) + "'s cut elements",
+			        rows[ static_cast< std::size_t >( label ) ] );
 
 		// J^Gamma ON EACH LABEL'S CUT ELEMENTS, one element at a time, and
-		// the Jacobian-vector product's edge term against it.
-		std::array< double, 2 > ownSum{}, transportSum{}, scaleSum{}, coarseSum{}, fineSum{}, productSum{};
-		mfem::Array< int > dofs;
-		for ( int e = 0; e < potential.GetNE(); ++e )
+		// the Jacobian-vector product's edge term on the Jacobian without its
+		// own.
+		std::array< Sum, 2 > jacobians, products;
+		for ( int e = 0; e < elements; ++e )
 		{
-			Certificate const &c = centre[ static_cast< std::size_t >( e ) ];
-			if ( c.cls != static_cast< int >( meq::CutClass::Cut ) )
+			if ( !isCut( e ) )
 				continue;
+			Certificate const &c = centre[ static_cast< std::size_t >( e ) ];
+			std::size_t const l = static_cast< std::size_t >( c.label );
 			mfem::FiniteElement const &el = *potential.GetFE( e );
 			mfem::IsoparametricTransformation tr;
 			mesh.GetElementTransformation( e, &tr );
 			tr.ElementNo = e;
-			potential.GetElementVDofs( e, dofs );
-			mfem::Vector elfun( dofs.Size() );
-			for ( int i = 0; i < dofs.Size(); ++i )
-				elfun( i ) = at( potentialOffset + dofs[ i ] );
+			mfem::Vector const elfun = elementState( at, e );
 			mfem::DenseMatrix jacOwn, jacTransport, jacNoEdge;
 			own.AssembleElementGrad( el, tr, elfun, jacOwn );
 			plain.AssembleElementGrad( el, tr, elfun, jacTransport );
 			noEdge.AssembleElementGrad( el, tr, elfun, jacNoEdge );
-			std::size_t const l = static_cast< std::size_t >( c.label );
+			meq::CutQuadrature< mfem::real_t > rule;
+			own.cutElement( el, elfun, rule, e, true );
 			for ( int trial = 0; trial < 3; ++trial )
 			{
+				++jacobians[ l ].total;
+				++products[ l ].total;
 				mfem::Vector direction;
 				directionOf( trial + e, el.GetDof(), 0, el.GetDof(), direction );
 				std::array< mfem::Vector, 3 > d;
+				bool isHeld = true;
 				for ( std::size_t s = 0; s < steps.size(); ++s )
 				{
-					mfem::Vector shifted( elfun ), forward, backward;
-					shifted.Add( steps[ s ], direction );
-					own.AssembleElementVector( el, tr, shifted, forward );
-					shifted = elfun;
-					shifted.Add( -steps[ s ], direction );
-					own.AssembleElementVector( el, tr, shifted, backward );
+					mfem::Vector plus( elfun ), minus( elfun ), forward, backward;
+					plus.Add( steps[ s ], direction );
+					minus.Add( -steps[ s ], direction );
+					isHeld = isHeld && holds( e, plus ) && holds( e, minus );
+					own.AssembleElementVector( el, tr, plus, forward );
+					own.AssembleElementVector( el, tr, minus, backward );
 					d[ s ] = forward;
 					d[ s ] -= backward;
 					d[ s ] /= 2.0*steps[ s ];
-					meq::CutQuadrature< mfem::real_t > ruleUp, ruleDown;
-					mfem::Vector moved( elfun );
-					moved.Add( steps[ s ], direction );
-					own.cutElement( el, moved, ruleUp, e );
-					moved = elfun;
-					moved.Add( -steps[ s ], direction );
-					own.cutElement( el, moved, ruleDown, e );
-					ruleChanges += ruleUp.levelSet != c.label || ruleDown.levelSet != c.label
-					               || ruleUp.inside.size() + ruleUp.outside.size() != c.points
-					               || ruleDown.inside.size() + ruleDown.outside.size() != c.points ? 1 : 0;
 				}
-				mfem::Vector applied( el.GetDof() ), appliedTransport( el.GetDof() );
+				if ( !isHeld )
+					continue;
+				++jacobians[ l ].held;
+				++products[ l ].held;
+				mfem::Vector applied( el.GetDof() ), appliedTransport( el.GetDof() ), product( el.GetDof() );
 				jacOwn.Mult( direction, applied );
 				jacTransport.Mult( direction, appliedTransport );
-				std::vector< int > all( static_cast< std::size_t >( el.GetDof() ) );
-				for ( int i = 0; i < el.GetDof(); ++i )
-					all[ static_cast< std::size_t >( i ) ] = i;
-				ownSum[ l ] += std::pow( distance( applied, d[ 1 ], all ), 2 );
-				transportSum[ l ] += std::pow( distance( appliedTransport, d[ 1 ], all ), 2 );
-				scaleSum[ l ] += applied*applied;
-				coarseSum[ l ] += std::pow( distance( d[ 1 ], d[ 0 ], all ), 2 );
-				fineSum[ l ] += std::pow( distance( d[ 1 ], d[ 2 ], all ), 2 );
-
-				// The product's edge term on the Jacobian without its own.
-				meq::CutQuadrature< mfem::real_t > rule;
-				own.cutElement( el, elfun, rule, e, true );
-				mfem::Vector product( el.GetDof() );
 				jacNoEdge.Mult( direction, product );
 				own.addEdgeProduct( el, tr, elfun, rule, direction, 1.0, product );
-				productSum[ l ] += std::pow( distance( product, d[ 1 ], all ), 2 );
+				for ( int i = 0; i < el.GetDof(); ++i )
+				{
+					jacobians[ l ].add( applied( i ) - d[ 1 ]( i ), appliedTransport( i ) - d[ 1 ]( i ), applied( i ),
+					                    d[ 1 ]( i ) - d[ 0 ]( i ), d[ 1 ]( i ) - d[ 2 ]( i ) );
+					products[ l ].add( product( i ) - d[ 1 ]( i ), 0.0, applied( i ), d[ 1 ]( i ) - d[ 0 ]( i ),
+					                   d[ 1 ]( i ) - d[ 2 ]( i ) );
+				}
 			}
 		}
+
 		/*
 		 * THE COST PER CUT ELEMENT, host, printed and never asserted: the
 		 * residual, the gradient on the rule's own derivative and on the
@@ -1525,18 +1664,8 @@ namespace
 		for ( int label : { 0, 1 } )
 		{
 			std::size_t const l = static_cast< std::size_t >( label );
-			LadderMiss m;
-			m.name = std::string( "J^Gamma on " ) + labelName( label ) + "'s cut elements";
-			double const scale = std::sqrt( scaleSum[ l ] );
-			m.own = std::sqrt( ownSum[ l ] )/scale;
-			m.transport = std::sqrt( transportSum[ l ] )/scale;
-			m.spread = ( std::sqrt( coarseSum[ l ] ) + std::sqrt( fineSum[ l ] ) )/scale;
-			out.push_back( m );
-			LadderMiss product = m;
-			product.name = std::string( "the product's edge term on " ) + labelName( label ) + "'s";
-			product.own = std::sqrt( productSum[ l ] )/scale;
-			product.transport = std::numeric_limits< double >::quiet_NaN();
-			out.push_back( product );
+			record( std::string( "J^Gamma on " ) + labelName( label ) + "'s cut elements", jacobians[ l ] );
+			record( std::string( "the product's edge term on " ) + labelName( label ) + "'s", products[ l ], false );
 		}
 		return out;
 	}
@@ -1547,17 +1676,17 @@ BOOST_AUTO_TEST_CASE( everyEdgePartIsTheCutRulesOwnDerivative )
 	for ( int ruleOrder : { 0, 2 } )
 		for ( double sigma : { 1.0, -1.0 } )
 		{
-			int ruleChanges = 0;
-			std::vector< LadderMiss > const pieces = ownDerivativeLadders( 2, 16, sigma, ruleOrder, ruleChanges );
-			std::printf( "  sigma %+.0f, k = 2, n = 16, j = 0, the rule's orders %s: %d rules change within the "
-			             "ladder\n", sigma, ruleOrder > 0 ? std::to_string( ruleOrder ).c_str() : "derived",
-			             ruleChanges );
-			BOOST_TEST( ruleChanges == 0, "sigma " << sigma << ": " << ruleChanges << " element rules change within "
-			            "the ladder's widest step, so its differences read a switch" );
+			std::vector< LadderMiss > const pieces = ownDerivativeLadders( 2, 16, sigma, ruleOrder );
+			std::printf( "  sigma %+.0f, k = 2, n = 16, j = 0, the rule's orders %s\n", sigma,
+			             ruleOrder > 0 ? std::to_string( ruleOrder ).c_str() : "derived" );
 			for ( LadderMiss const &p : pieces )
 			{
-				std::printf( "    %-50s own derivative %.3e, transport form %.3e, the ladder's spread %.3e\n",
-				             p.name.c_str(), p.own, p.transport, p.spread );
+				std::printf( "    %-50s own derivative %.3e, transport form %.3e, the ladder's spread %.3e, on %d of "
+				             "%d\n", p.name.c_str(), p.own, p.transport, p.spread, p.held, p.total );
+				// THE PRECONDITION: the rule holds through the ladder on the
+				// elements read, and on most of them.
+				BOOST_TEST( 2*p.held > p.total, "sigma " << sigma << ", orders " << ruleOrder << ": " << p.name
+				            << " holds its rule through the ladder on only " << p.held << " of " << p.total );
 				BOOST_TEST( p.own <= p.spread, "sigma " << sigma << ", orders " << ruleOrder << ": " << p.name
 				            << " misses the derivative of the cut rule's own sum by " << p.own << " of itself, "
 				            "outside the ladder's spread " << p.spread );

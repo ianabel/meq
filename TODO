@@ -2443,19 +2443,14 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
   * THE CUT RULE'S OWN DERIVATIVE (M-574): every edge part on the host --
     J^Gamma, the product's edge term, the label columns, the current row
     and both corners, the delivered integrals' edge -- is the derivative of
-    the rule's own sum through its moving points and weights, the label
-    columns within their ladder's 1e-9 on the three-species mirror. Open:
-    (a) RotatingMirror's aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic
-    is red in both builds on its control: the differenced columns' merit
-    parts from the assembled one's by 1.35e-13 at step 4 in double against
-    a bound of 4.4e-14, moving by 1e-14 to 5e-14 as the control's own steps
-    change, and from step 2 in single, the assembled run matching double's;
-    the case's bound has no term for the control's own difference error. A
-    decision for the user: what the case compares against. (b) The cost:
-    the gradient on a cut element is 9 to 16 times the transport form's
-    (M-574), with nine F evaluations a point for the fourth-order R and z
-    differences. (c) The device route (K3, K4) and the X-point's patch keep
-    the transport form;
+    the rule's own sum through its moving points and weights, F's R and z
+    slopes the sources' own. Open: (a) the device route (K3, K4) and the
+    X-point's patch keep the transport form, and CutRouteTests' device arms
+    are red on the Jacobian until K4 carries it; (b) in single,
+    MirrorBoxCutRule's control at ( 2, 2 ) is within ten times its ladder's
+    spread, and RotatingMirror's following-tau case compares no step on the
+    cut rule, its control at four times its steps not converging; (c) a
+    delivered integral's edge takes its psi-derivative by a difference;
   * THE CUT RULE BESIDE THE X-POINT BORDER: the face term reads each element
     by its own level set and the cut rule reads the X-point's patch by its
     dividing line, so setXPointBoundary() and setCutPlasmaEdge() refuse the

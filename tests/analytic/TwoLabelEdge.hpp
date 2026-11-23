@@ -152,6 +152,18 @@ class TwoLabelEdge
 			return dFdt/( 1.0 + amplitude*dG( t, 1 ) );
 		}
 
+		/// d outside/dR, and d inside/dR at fixed psi: inside has R only
+		/// through outside's factor, and neither has z.
+		double outsideSlope( double radius ) const
+		{
+			return -2.0*centreR/( radius*radius );
+		}
+		double insideRadialSlope( double radius, double psiValue ) const
+		{
+			double const t = supportVariable( psiValue );
+			return outsideSlope( radius )*( 1.0 + amplitude*dG( t, 1 ) );
+		}
+
 		/// [F] at psi_bnd and at psi_inner.
 		double outerJump( double radius ) const { return inside( radius, 0.0 ) - outside( radius ); }
 		double innerJump( double radius ) const { return inside( radius, span ) - outside( radius ); }

@@ -217,17 +217,17 @@ derivative of the rule's own quadrature error: 3.3e-7 and 7.9e-7 of the label
 columns on the three-species mirror at the derived orders (→
 **[M-572](MEASUREMENTS.md#m-572)**), which the rule's own derivative removes
 (→ **[M-574](MEASUREMENTS.md#m-574)**). `F`'s `R` and `z` derivatives at
-fixed `ψ`, which no source carries, are a fourth-order central difference: the
-sum is a small interface flux assembled from volume terms of `G`'s full size,
-since every point of a sub-element moves, and a second-order difference's
+fixed `ψ` are the source's own, exact (`NormalisedSource::
+fInsidePlasmaSlopes()`): the sum is a small interface flux assembled from
+volume terms of `G`'s full size, since every point of a sub-element moves,
+so an error in them returns amplified, and a second-order difference's
 `1e-8` left `ψ_bnd`'s column `1.8e-8` off; for the same reason, below
 double the sum is taken on the construction rebuilt in double wherever it
 places the same points (`CutTable::exact`), the float motion having left a
-refined multi-arc solve unconverged. It costs 9–16 times the
-transport form's gradient per cut element, nine `F` evaluations a point. The
-X-point's patch (§1.6) and the device route (§5.3) keep the transport form,
-and `CutPlasmaEdge::ownDerivative = false` is the control that takes it
-everywhere.
+refined multi-arc solve unconverged. It costs 2–4 times the transport form's
+gradient per cut element. The X-point's patch (§1.6) and the device route
+(§5.3) keep the transport form, and `CutPlasmaEdge::ownDerivative = false`
+is the control that takes it everywhere.
 
 **At `j ≥ 1` this also makes the Jacobian Lipschitz.** With a fixed rule,
 `∂F/∂ψ` jumps from `F′( 0⁺ )` to zero as a point crosses, so the Jacobian

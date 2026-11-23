@@ -1153,11 +1153,13 @@ namespace meq
 	 */
 	struct CutIntegrand
 	{
-		/// a at an inside point, psi the level set's total there, and its
-		/// psi-derivative into the last argument.
+		/// a at an inside point ( R, z ), psi the level set's total there,
+		/// and its exact derivatives into the last argument: in R and in z at
+		/// fixed psi, and in psi.
 		std::function< double( double, double, double, double * ) > inside;
-		/// b at an outside point; empty is zero.
-		std::function< double( double, double ) > outside;
+		/// b at an outside point, and its derivatives in R and z into the
+		/// last argument; empty is zero.
+		std::function< double( double, double, double * ) > outside;
 	};
 
 	/**
@@ -1573,11 +1575,11 @@ namespace meq
 			 * row dof the same without phi_i: sum_q [ d w_q G( x_q ) + w_q
 			 * grad G( x_q ) . d x_q ], G = |det J| a phi_i/R in the reference
 			 * coordinates. The state's own motion at fixed points is the
-			 * caller's interior term. a's psi-derivative is @a integrand's;
-			 * its derivatives in R and z at fixed psi, which no source
-			 * carries, are central differences of it at the step that
-			 * balances truncation against rounding, eps^( 1/3 ) of the
-			 * point's coordinates, in double. A curved element's |det J| is
+			 * caller's interior term. a's derivatives, in R and z at fixed psi
+			 * and in psi, are @a integrand's, exact
+			 * (NormalisedSource::fInsidePlasmaSlopes()): the sum cancels down
+			 * to an interface flux, so an error in them returns amplified. A
+			 * curved element's |det J| is
 			 * differentiated through the map's Hessian. BELOW DOUBLE the sum
 			 * is taken on the same construction rebuilt in double, wherever
 			 * it places the same points (CutTable::exact): the sum cancels
@@ -3195,6 +3197,21 @@ namespace meq
 			 * how this project tells a repair from a coincidence.
 			 */
 			void setBorderColumn( BorderColumn choice );
+
+			/**
+			 * THE DIFFERENCED CONTROL'S STEPS, as multiples of their derived
+			 * values: @a labelScale of the labels' (1e-5 of the value in
+			 * double, 8e-3 in single) and @a knotScale of the gauge knots'
+			 * (1e-6 and 1e-4 of the radius). One and one, the default, is the
+			 * control as it ships. What measures the control's own difference
+			 * error: its answer moved with its steps, as a ladder moves a
+			 * difference (RotatingMirror's case 5b). Read only under
+			 * BorderColumn::Differenced.
+			 *
+			 * @throws std::invalid_argument for a scale that is not positive
+			 *         and finite.
+			 */
+			void setDifferencedColumnSteps( double labelScale, double knotScale );
 
 			/// Which coupling solve() will use.
 			Normalisation normalisationCoupling() const;
@@ -8665,6 +8682,9 @@ namespace meq
 			double normalisationResidualValue;
 			Normalisation normalisationChoice;
 			BorderColumn borderColumnChoice;
+			/// setDifferencedColumnSteps().
+			double differencedLabelScale = 1.0;
+			double differencedKnotScale = 1.0;
 			mfem::Coefficient *boundaryData;
 			std::unique_ptr<mfem::Coefficient> potentialRhsCoeff;
 
