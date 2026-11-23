@@ -2461,12 +2461,7 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     the rule's own sum through its moving points and weights, F's R and z
     slopes the sources' own. Open: (a) the device route (K3, K4) and the
     X-point's patch keep the transport form, and CutRouteTests' device arms
-    are red on the Jacobian until K4 carries it; (b) in single,
-    MirrorBoxCutRule's own derivative misses its instrument in double by
-    4.9e-8 to 2.0e-6 of each piece against spreads of 2.1e-9 to 5.2e-7: the
-    product's float evaluation of the interior term on the float-built rule
-    and of the motion's sums on float shapes, for which the bound has no
-    term. Which term, or the evaluation promoted, is a decision; (c) a
+    are red on the Jacobian until K4 carries it; (b) a
     delivered integral's edge takes its psi-derivative by a difference;
   * THE CUT RULE BESIDE THE X-POINT BORDER: the face term reads each element
     by its own level set and the cut rule reads the X-point's patch by its

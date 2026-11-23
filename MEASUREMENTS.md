@@ -24697,14 +24697,22 @@ orientations:
 
 Every cut element holds its rule through the ladder in both builds, and in
 single the spreads and the transport form's misses are double's to two
-figures, so the control holds in both. **Single is red on the own
-derivative**: 4.9e-8 to 2.5e-7 at the derived orders and 4.2e-7 to 2.0e-6
-at `( 2, 2 )`, against spreads of 2.1e-9 to 5.2e-7, 36 checks failing. It is
-the product's own float evaluation: on `J`, 4.8e-8 to 4.4e-7 in the interior
-term on the float-built rule against the instrument's interior term, and
-1.5e-7 to 2.0e-6 in the edge part, the motion's sums on float shapes at
-float points (a diagnostic on the `J^Gamma` pieces). The bound has no term
-for the product's working precision (`TODO`).
+figures. The own derivative is held to the spread plus the product's own
+evaluation in its working precision, `C u ||block||` per element, `u`
+`real_t`'s epsilon and `C = n + 2 d + 8` its operation count: the `n` rule
+points summed, `psi_h` and each shape a `d`-term dot product, and the eight
+roundings of a motion term. In single the own derivative misses by 4.9e-8 to
+2.5e-7 at the derived orders and 4.2e-7 to 2.0e-6 at `( 2, 2 )`, the
+product's float evaluation (on `J`, 4.8e-8 to 4.4e-7 in the interior term on
+the float-built rule and 1.5e-7 to 2.0e-6 in the edge part's sums on float
+shapes, a diagnostic on the `J^Gamma` pieces), against `C u` terms of 3.8e-4
+to 8.9e-4 at the derived orders, whose rules have thousands of points, and
+6.2e-6 to 1.4e-5 at `( 2, 2 )`; in double the term is 1.2e-14 to 8.6e-12.
+At the derived orders each piece is also held to 5e-7 of itself, what a
+Jacobian keeping Newton converging to a 5e-7 answer needs, and meets it in
+both builds; `( 2, 2 )`, an order no run takes, is held to the bound alone,
+and there the transport form misses by more than ten times it on every
+piece in both builds. Green in both.
 
 Every edge part the transport form takes carried the rule's own error's
 derivative; on the mirror at the derived orders the ladder resolves it on

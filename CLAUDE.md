@@ -314,17 +314,12 @@ default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
 **[M-390](MEASUREMENTS.md#m-390)**, `TODO`). `MirrorBoxCutRule` is red in single on
-four cases: its assembled Jacobian and the following `τ`'s read the
+three cases: its assembled Jacobian and the following `τ`'s read the
 residual's evaluation round-off through `J⁻¹` at the largest step the cut
 rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
-**[M-563](MEASUREMENTS.md#m-563)**), its
+**[M-563](MEASUREMENTS.md#m-563)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`), and `everyEdgePartIsTheCutRulesOwnDerivative`: against its
-instrument in double, whose ladder and control are double's in both builds,
-single's own derivative misses by 4.9e-8 to 2.0e-6 against spreads of 2.1e-9
-to 5.2e-7, the product's float evaluation of the interior term and of the
-motion's sums, for which the bound has no term (→
-**[M-574](MEASUREMENTS.md#m-574)**, `TODO`). `CutRouteTests`' `debug` and `cuda`
+`TODO`). `CutRouteTests`' `debug` and `cuda`
 arms are red in single on `theCutSourceIsTheIntegratorsOnEveryCutElement`'s
 Jacobian, 330 to 543 eps against 64: K4 takes the transport form and the
 host the cut rule's own derivative, until K4 carries it (→

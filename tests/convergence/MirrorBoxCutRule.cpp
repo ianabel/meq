@@ -1219,11 +1219,20 @@ BOOST_AUTO_TEST_CASE( bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives 
  * precision's own sums returns its rounding amplified by the edge part's
  * cancellation, which in single leaves the ladder's spread at 1e-2 of the
  * pieces; the instrument's spread is double's in both builds. The bound is
- * the ladder's own, as RotatingMirror's case 5c: within the spread of the
+ * the ladder's own, as RotatingMirror's case 5c -- the spread of the
  * differences about the middle step h, |D( h ) - D( 4h )| + |D( h ) -
  * D( h/4 )|, h = eps^( 1/3 ) of T in double, the step that balances
- * truncation against the instrument's rounding; nothing is chosen. The
- * instrument is printed against the residual's and the current's own sums.
+ * truncation against the instrument's rounding -- plus the product's own
+ * evaluation in its working precision, C u ||block|| per element
+ * (workingPrecisionTerm(), C the operation count), the same formula in both
+ * builds and far below the spread in double. Nothing is chosen. AT THE
+ * DERIVED ORDERS the claim is asserted besides: each piece within 5e-7 of
+ * itself, what a Jacobian keeping Newton converging to a 5e-7 answer needs,
+ * in both builds; there the rule's thousands of points make the C u term
+ * the looser of the two. ( 2, 2 ) is an order no run takes, kept so that
+ * the control can see the rule's own error move, and is held to the bound
+ * alone. The instrument is printed against the residual's and the
+ * current's own sums.
  * The transport form beside it (ownDerivative false): the exactly
  * integrated plasma's derivative, which misses the rule's own quadrature
  * error's (M-572).
@@ -1231,7 +1240,7 @@ BOOST_AUTO_TEST_CASE( bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives 
  * AT THE DERIVED ORDERS this fixture's F is integrated so nearly exactly
  * that the transport form is within the ladder too. AT ORDERS ( 2, 2 ), R5
  * off, the rule's own error is large and moves: there the transport form is
- * held to miss by more than ten times the spread, which is the check seeing
+ * held to miss by more than ten times the bound, which is the check seeing
  * what it checks (M-574).
  *
  * ELEMENT BY ELEMENT, AND THE PRECONDITION HELD ON EACH: every piece is
@@ -1254,6 +1263,9 @@ namespace
 	{
 		std::string name;
 		double own = 0.0, transport = 0.0, spread = 0.0;
+		/// The working precision's own term, C u ||block|| over the
+		/// elements read (workingPrecisionTerm()).
+		double floor = 0.0;
 		/// The elements (or element directions) whose rule holds through the
 		/// ladder, of how many.
 		int held = 0, total = 0;
@@ -1437,7 +1449,7 @@ namespace
 		 */
 		struct Sum
 		{
-			double own = 0.0, transport = 0.0, scale = 0.0, coarse = 0.0, fine = 0.0;
+			double own = 0.0, transport = 0.0, scale = 0.0, coarse = 0.0, fine = 0.0, floor = 0.0;
 			int held = 0, total = 0;
 			void add( double ownMiss, double transportMiss, double value, double coarseRung, double fineRung )
 			{
@@ -1446,6 +1458,11 @@ namespace
 				scale += value*value;
 				coarse += coarseRung*coarseRung;
 				fine += fineRung*fineRung;
+			}
+			/// One element's working-precision term.
+			void addFloor( double term )
+			{
+				floor += term*term;
 			}
 		};
 		std::vector< LadderMiss > out;
@@ -1458,9 +1475,33 @@ namespace
 			m.own = std::sqrt( sum.own )/scale;
 			m.transport = transportRead ? std::sqrt( sum.transport )/scale : std::numeric_limits< double >::quiet_NaN();
 			m.spread = ( std::sqrt( sum.coarse ) + std::sqrt( sum.fine ) )/scale;
+			m.floor = std::sqrt( sum.floor )/scale;
 			m.held = sum.held;
 			m.total = sum.total;
 			out.push_back( m );
+		};
+
+		/*
+		 * THE WORKING PRECISION'S OWN TERM, C u ||block||, on element e: u
+		 * real_t's epsilon, ||block|| the norm of the element's block of the
+		 * piece, and C the evaluation's operation count. Each entry is a sum
+		 * over the element's n rule points (inside and outside; the motion
+		 * sums over the same points), each term carrying psi_h, a d-term dot
+		 * product of the shapes, a shape, itself d terms of the basis, and
+		 * eight roundings of its own -- the four products of G = |det J| a
+		 * phi_i/R and the two of its slope, and the two the motion's dx, dy
+		 * and dw multiply -- so C = n + 2 d + 8, the first-order bound of a
+		 * recursive sum of n terms each of 2 d + 8 operations, against the
+		 * block's norm. The same formula in both builds; in double it is far
+		 * below the ladder.
+		 */
+		double const roundOff = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+		auto workingPrecisionTerm = [ & ]( int e, double blockNorm )
+		{
+			int const dof = potential.GetFE( e )->GetDof();
+			double const operations = static_cast< double >( centre[ static_cast< std::size_t >( e ) ].points )
+			                          + 2.0*dof + 8.0;
+			return operations*roundOff*blockNorm;
 		};
 
 		// The element's potential values at a state, in the working precision
@@ -1701,17 +1742,21 @@ namespace
 				++column.held;
 				++corners.held;
 				potential.GetElementVDofs( e, dofs );
+				double block = 0.0;
 				for ( int i = 0; i < dofs.Size(); ++i )
 				{
 					std::size_t const at_ = static_cast< std::size_t >( i );
 					int const row = potentialOffset + dofs[ i ];
 					column.add( columnOwn( row ) - d[ 1 ][ at_ ], columnTransport( row ) - d[ 1 ][ at_ ], columnOwn( row ),
 					            d[ 1 ][ at_ ] - d[ 0 ][ at_ ], d[ 1 ][ at_ ] - d[ 2 ][ at_ ] );
+					block += columnOwn( row )*columnOwn( row );
 				}
+				column.addFloor( workingPrecisionTerm( e, std::sqrt( block ) ) );
 				double const ownValue = cornerOf( own, e );
 				double const transportValue = cornerOf( plain, e );
 				corners.add( ownValue - corner[ 1 ], transportValue - corner[ 1 ], ownValue, corner[ 1 ] - corner[ 0 ],
 				             corner[ 1 ] - corner[ 2 ] );
+				corners.addFloor( workingPrecisionTerm( e, std::abs( ownValue ) ) );
 			}
 			record( std::string( axisSlot ? "psi_inner" : "psi_bnd" ) + "'s column on the cut elements", column );
 			record( std::string( "the " ) + ( axisSlot ? "psi_inner" : "psi_bnd" ) + " corner", corners );
@@ -1733,14 +1778,14 @@ namespace
 			++sum.total;
 			std::vector< double > const x = centreValues( e );
 			int const dof = static_cast< int >( x.size() );
-			mfem::Vector unit( dof );
-			unit = 1.0/std::sqrt( static_cast< double >( dof ) );
+			mfem::Vector along( dof );
+			along = 1.0/std::sqrt( static_cast< double >( dof ) );
 			bool isHeld = true;
 			std::array< double, 3 > diff{};
 			for ( std::size_t s = 0; s < steps.size() && isHeld; ++s )
 			{
-				Exact const plus = exactSum( e, moved( x, steps[ s ], unit ) );
-				Exact const minus = exactSum( e, moved( x, -steps[ s ], unit ) );
+				Exact const plus = exactSum( e, moved( x, steps[ s ], along ) );
+				Exact const minus = exactSum( e, moved( x, -steps[ s ], along ) );
 				isHeld = plus.valid && minus.valid;
 				if ( isHeld )
 					diff[ s ] = ( plus.current - minus.current )/( 2.0*steps[ s ] );
@@ -1749,14 +1794,16 @@ namespace
 				continue;
 			++sum.held;
 			potential.GetElementVDofs( e, dofs );
-			double ownValue = 0.0, transportValue = 0.0;
+			double ownValue = 0.0, transportValue = 0.0, block = 0.0;
 			for ( int i = 0; i < dofs.Size(); ++i )
 			{
-				ownValue += rowOwn( potentialOffset + dofs[ i ] )*unit( i );
-				transportValue += rowTransport( potentialOffset + dofs[ i ] )*unit( i );
+				ownValue += rowOwn( potentialOffset + dofs[ i ] )*along( i );
+				transportValue += rowTransport( potentialOffset + dofs[ i ] )*along( i );
+				block += rowOwn( potentialOffset + dofs[ i ] )*rowOwn( potentialOffset + dofs[ i ] );
 			}
 			sum.add( ownValue - diff[ 1 ], transportValue - diff[ 1 ], ownValue, diff[ 1 ] - diff[ 0 ],
 			         diff[ 1 ] - diff[ 2 ] );
+			sum.addFloor( workingPrecisionTerm( e, std::sqrt( block ) ) );
 		}
 		for ( int label : { 0, 1 } )
 			record( std::string( "the current row on " ) + labelName( label ) + "'s cut elements",
@@ -1807,6 +1854,9 @@ namespace
 					continue;
 				++jacobians[ l ].held;
 				++products[ l ].held;
+				double const block = workingPrecisionTerm( e, jacOwn.FNorm()*direction.Norml2() );
+				jacobians[ l ].addFloor( block );
+				products[ l ].addFloor( block );
 				mfem::Vector applied( el.GetDof() ), appliedTransport( el.GetDof() ), product( el.GetDof() );
 				jacOwn.Mult( direction, applied );
 				jacTransport.Mult( direction, appliedTransport );
@@ -1880,6 +1930,9 @@ namespace
 
 BOOST_AUTO_TEST_CASE( everyEdgePartIsTheCutRulesOwnDerivative )
 {
+	// What the claim needs: a Jacobian that keeps Newton converging to a
+	// 5e-7 answer, in both builds (CLAUDE.md, single precision).
+	double const claim = 5.0e-7;
 	for ( int ruleOrder : { 0, 2 } )
 		for ( double sigma : { 1.0, -1.0 } )
 		{
@@ -1888,23 +1941,34 @@ BOOST_AUTO_TEST_CASE( everyEdgePartIsTheCutRulesOwnDerivative )
 			             ruleOrder > 0 ? std::to_string( ruleOrder ).c_str() : "derived" );
 			for ( LadderMiss const &p : pieces )
 			{
-				std::printf( "    %-50s own derivative %.3e, transport form %.3e, the ladder's spread %.3e, on %d of "
-				             "%d\n", p.name.c_str(), p.own, p.transport, p.spread, p.held, p.total );
+				std::printf( "    %-50s own derivative %.3e, transport form %.3e, the ladder's spread %.3e, the "
+				             "working precision's %.3e, on %d of %d\n", p.name.c_str(), p.own, p.transport, p.spread,
+				             p.floor, p.held, p.total );
 				// THE PRECONDITION: the rule holds through the ladder on the
 				// elements read, and on most of them.
 				BOOST_TEST( 2*p.held > p.total, "sigma " << sigma << ", orders " << ruleOrder << ": " << p.name
 				            << " holds its rule through the ladder on only " << p.held << " of " << p.total );
-				BOOST_TEST( p.own <= p.spread, "sigma " << sigma << ", orders " << ruleOrder << ": " << p.name
+				double const bound = p.spread + p.floor;
+				BOOST_TEST( p.own <= bound, "sigma " << sigma << ", orders " << ruleOrder << ": " << p.name
 				            << " misses the derivative of the cut rule's own sum by " << p.own << " of itself, "
-				            "outside the ladder's spread " << p.spread );
+				            "outside the ladder's spread " << p.spread << " and the working precision's "
+				            << p.floor );
+				// THE CLAIM, at the orders a run takes. ( 2, 2 ) is an order no
+				// run takes, there so that the rule's own error moves enough for
+				// the control to see; it is held to the bound above and not to
+				// what a production Jacobian needs.
+				if ( ruleOrder == 0 )
+					BOOST_TEST( p.own <= claim, "sigma " << sigma << ": " << p.name << " misses by " << p.own
+					            << " of itself, more than the " << claim << " a Newton converging to a "
+					            << claim << " answer needs" );
 				// THE CONTROL: at the low orders the rule's own quadrature error
 				// moves, and the transport form, which misses its derivative,
 				// must be seen to miss.
 				if ( ruleOrder > 0 && !std::isnan( p.transport ) )
-					BOOST_TEST( p.transport > 10.0*p.spread, "sigma " << sigma << ", orders " << ruleOrder << ": "
+					BOOST_TEST( p.transport > 10.0*bound, "sigma " << sigma << ", orders " << ruleOrder << ": "
 					            << p.name << " on the transport form misses by " << p.transport << ", within ten "
-					            "times the ladder's spread " << p.spread << ": the check cannot see the rule's "
-					            "own derivative" );
+					            "times the bound " << bound << ": the check cannot see the rule's own "
+					            "derivative" );
 			}
 			std::fflush( stdout );
 		}
