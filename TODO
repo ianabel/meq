@@ -2399,27 +2399,27 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     HDGDiffusionIntegrator can carry the rank-one d tau_K/du on the host;
     but on a cut element the plasma part's points are the cut rule's inside
     points, which move with the state, so d tau_K/du needs their
-    derivative, which MEQ has nowhere (the cut rule's own gap below); the
+    derivative, the rule's own (M-574, below); the
     fixed rule's gated points step as the argmax point leaves the plasma;
     and the device seam (FaceTau, upstream's batched face tables) is
     pointwise in tau and d tau/du. The derivative checks run at j = 2
     meanwhile;
-  * ON THE CUT RULE THE LABEL COLUMNS ARE THE EXACT INTEGRAL'S DERIVATIVE,
-    NOT THE RULE'S (M-572): psi_inner's and psi_bnd's columns take the edge
-    part by Reynolds' transport theorem, and the residual sums F over
-    inside points that move with the labels, so the columns miss the
-    residual's derivative by the derivative of the rule's quadrature error:
-    3.3e-7 and 7.9e-7 of the column on the three-species mirror at 1e20,
-    nil on uncut elements and on the gauge knots, falling to 2.4e-8 and
-    6.0e-8 at ( q, m ) = ( 14, 16 ). It parts RotatingMirror's
-    aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic's merits, and
-    eachBorderColumnIsTheResidualsDerivativeOnTheCutRule is red on it. J's
-    edge term, the current row and column's and the corners' take the same
-    form. A design decision for the user: the rule's exact derivative (the
-    inside and surface points differentiated in the level set, e.g. CutRule
-    on a dual number, host and device), or the derived orders raised until
-    the miss is under a stated floor, which narrows it and does not remove
-    it;
+  * THE CUT RULE'S OWN DERIVATIVE (M-574): every edge part on the host --
+    J^Gamma, the product's edge term, the label columns, the current row
+    and both corners, the delivered integrals' edge -- is the derivative of
+    the rule's own sum through its moving points and weights, the label
+    columns within their ladder's 1e-9 on the three-species mirror. Open:
+    (a) RotatingMirror's aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic
+    is red in both builds on its control: the differenced columns' merit
+    parts from the assembled one's by 1.35e-13 at step 4 in double against
+    a bound of 4.4e-14, moving by 1e-14 to 5e-14 as the control's own steps
+    change, and from step 2 in single, the assembled run matching double's;
+    the case's bound has no term for the control's own difference error. A
+    decision for the user: what the case compares against. (b) The cost:
+    the gradient on a cut element is 9 to 16 times the transport form's
+    (M-574), with nine F evaluations a point for the fourth-order R and z
+    differences. (c) The device route (K3, K4) and the X-point's patch keep
+    the transport form;
   * THE CUT RULE BESIDE THE X-POINT BORDER: the face term reads each element
     by its own level set and the cut rule reads the X-point's patch by its
     dividing line, so setXPointBoundary() and setCutPlasmaEdge() refuse the

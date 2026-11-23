@@ -314,20 +314,25 @@ default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
 **[M-390](MEASUREMENTS.md#m-390)**, `TODO`). `MirrorBoxCutRule` is red in single on
-three cases: its assembled Jacobian and the following `τ`'s read the
+four cases: its assembled Jacobian and the following `τ`'s read the
 residual's evaluation round-off through `J⁻¹` at the largest step the cut
 rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
-**[M-563](MEASUREMENTS.md#m-563)**), and its
+**[M-563](MEASUREMENTS.md#m-563)**), its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`). `RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
-is red in both builds, and `eachBorderColumnIsTheResidualsDerivativeOnTheCutRule`
-in double: on the cut rule `ψ_inner`'s and `ψ_bnd`'s columns take the edge
-part as the exactly integrated plasma's derivative, and the residual sums
-over inside points that move with the labels, so the columns miss its
-derivative by the rule's quadrature error's, 3.3e-7 and 7.9e-7 of the column
-on the three-species mirror, which parts the two routes' merits; the fix is
-a design decision (→ **[M-563](MEASUREMENTS.md#m-563)**,
-**[M-572](MEASUREMENTS.md#m-572)**, `TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
+`TODO`), and `everyEdgePartIsTheCutRulesOwnDerivative`'s ladder at single's
+step changes 30 to 38 elements' rules, and at the rule's orders `( 2, 2 )`
+its spreads, 4e-5 to 0.13, leave the transport form's miss within ten
+times them on every piece, every own-derivative piece within them (→
+**[M-574](MEASUREMENTS.md#m-574)**). `RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
+is red in both builds on its control: on the cut rule every edge part is the
+rule's own derivative, the label columns within their ladder's 1e-9, and the
+assembled run is quadratic, but the differenced columns' merit parts from
+it, by 1.35e-13 at step 4 in double against a bound of 4.4e-14 and moving by
+1e-14 to 5e-14 with the control's own steps, and from step 2 in single,
+where the assembled run reads double's merits: the control's own difference
+error, for which the case's bound has no term (→
+**[M-563](MEASUREMENTS.md#m-563)**, **[M-574](MEASUREMENTS.md#m-574)**,
+`TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
 bound is tightest: carbon's tube content moves 3.9e-5 between two single
 solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
 from double's in `ψ_inner` and 5.4e-5 in the carbon density

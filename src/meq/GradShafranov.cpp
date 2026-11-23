@@ -42,6 +42,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <type_traits>
 
 #include <Eigen/Dense>
 #include <iomanip>
@@ -959,6 +960,30 @@ namespace
 		return options;
 	}
 
+	namespace
+	{
+		/// Below double, @a rule's construction in double: the same orders,
+		/// guards and depth, so that it places the same points wherever the
+		/// two precisions take the same decisions. Null in double.
+		std::shared_ptr< CutRule< double > const > exactRuleOf( CutRule< mfem::real_t > const &rule )
+		{
+			if constexpr ( std::is_same_v< mfem::real_t, double > )
+				return nullptr;
+			else
+			{
+				CutRuleOptions< mfem::real_t > const &from = rule.options();
+				CutRuleOptions< double > options;
+				options.interfaceOrder = from.interfaceOrder;
+				options.gaussPoints = from.gaussPoints;
+				options.maximumDepth = from.maximumDepth;
+				options.vertexSnap = static_cast< double >( from.vertexSnap );
+				options.chordFloor = static_cast< double >( from.chordFloor );
+				options.interfaceTolerance = static_cast< double >( from.interfaceTolerance );
+				return std::make_shared< CutRule< double > const >( rule.degree(), options );
+			}
+		}
+	}
+
 	CutRuleOptions< mfem::real_t > polarCutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder )
 	{
 		/*
@@ -1012,7 +1037,13 @@ namespace
 			if ( degree >= 2 && settings.xPointAnchor )
 				polar = std::make_shared< CutRule< mfem::real_t > const >(
 					2*degree - 2, polarCutRuleOptions( settings, degree, extraOrder ) );
-			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule, polar } );
+			std::shared_ptr< CutRule< double > const > exact;
+			for ( CutTable const &table : cutTables )
+				if ( table.rule == rule )
+					exact = table.exact;
+			if ( !exact )
+				exact = exactRuleOf( *rule );
+			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule, polar, exact } );
 		}
 		buildConductorInterpolant( space );
 
@@ -1142,9 +1173,11 @@ namespace
 
 	CutClass SourceIntegrator::cutElement( mfem::FiniteElement const &el,
 	                                       mfem::Vector const &elfun,
-	                                       CutQuadrature< mfem::real_t > &rule, int element ) const
+	                                       CutQuadrature< mfem::real_t > &rule, int element, bool motion ) const
 	{
-		return certify( el, elfun, &rule, element );
+		// Without the motion every consumer takes the transport form.
+		return certify( el, elfun, &rule, element, nullptr,
+		                motion && ( cutEdge == nullptr || cutEdge->ownDerivative ) );
 	}
 
 	CutClass SourceIntegrator::classifyElement( mfem::FiniteElement const &el,
@@ -1268,9 +1301,25 @@ namespace
 		return interpolantCoefficients;
 	}
 
+	SourceIntegrator::CutTable const &SourceIntegrator::cutTableOf( mfem::FiniteElement const &el,
+	                                                               CutTable &local ) const
+	{
+		for ( CutTable const &candidate : cutTables )
+			if ( candidate.element == &el )
+				return candidate;
+		local.element = &el;
+		local.degree = el.GetOrder();
+		local.rule = std::make_shared< CutRule< mfem::real_t > const >(
+			local.degree, cutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, local.degree, extraOrder ) );
+		local.latticeShape = latticeShapesOf( el, *local.rule );
+		local.exact = exactRuleOf( *local.rule );
+		return local;
+	}
+
 	CutClass SourceIntegrator::certify( mfem::FiniteElement const &el,
 	                                    mfem::Vector const &elfun,
-	                                    CutQuadrature< mfem::real_t > *rule, int element, bool *doublyCut ) const
+	                                    CutQuadrature< mfem::real_t > *rule, int element, bool *doublyCut,
+	                                    bool motion ) const
 	{
 		/*
 		 * THE LEVEL SET IS THE ELEMENT'S OWN psi_h, s( psi_h|_K - psi_b ), in
@@ -1280,29 +1329,19 @@ namespace
 		 * The edge is the support test's own, supportBoundary(), with
 		 * s the sign of the span the test multiplies by.
 		 */
-		CutTable const *table = nullptr;
-		for ( CutTable const &candidate : cutTables )
-			if ( candidate.element == &el )
-				table = &candidate;
+		// Not built for this space: correct, and slow.
 		CutTable local;
-		if ( table == nullptr )
-		{
-			// Not built for this space: correct, and slow.
-			local.element = &el;
-			local.degree = el.GetOrder();
-			local.rule = std::make_shared< CutRule< mfem::real_t > const >(
-				local.degree, cutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, local.degree, extraOrder ) );
-			local.latticeShape = latticeShapesOf( el, *local.rule );
-			table = &local;
-		}
+		CutTable const *const table = &cutTableOf( el, local );
 
 		// psi_p,h + I_r psi_c under the conductor split, psi_h otherwise.
 		thread_local mfem::Vector shifted;
 		mfem::Vector const &field = levelSetField( element, elfun, shifted );
 		if ( rule )
 			rule->levelSet = 0;
+		if ( rule )
+			rule->motionCount = 0;
 		if ( boxSupport() )
-			return certifyBox( el, field, *table, rule, element, doublyCut );
+			return certifyBox( el, field, *table, rule, element, doublyCut, motion );
 		double const boundary = normalised->supportBoundary();
 		double const sign = normalised->supportAxis() - boundary > 0.0 ? 1.0 : -1.0;
 		if ( XPointSplit::PatchElement const *const entry = patchEntry( element ) )
@@ -1360,12 +1399,12 @@ namespace
 			rule->classification = certified;
 			return certified;
 		}
-		return table->rule->build( coefficients.data(), *rule );
+		return table->rule->build( coefficients.data(), *rule, motion );
 	}
 
 	CutClass SourceIntegrator::certifyBox( mfem::FiniteElement const &el, mfem::Vector const &field,
 	                                       CutTable const &table, CutQuadrature< mfem::real_t > *rule, int element,
-	                                       bool *doublyCut ) const
+	                                       bool *doublyCut, bool motion ) const
 	{
 		/*
 		 * THE BOX'S PLASMA LIES BETWEEN TWO LABELS AND INSIDE THE THROAT
@@ -1439,7 +1478,7 @@ namespace
 			return CutClass::Cut;
 		bool const innerCut = innerClass == CutClass::Cut;
 		CutClass const built = table.rule->build( innerCut ? innerCoefficients.data() : outerCoefficients.data(),
-		                                          *rule );
+		                                          *rule, motion );
 		rule->levelSet = innerCut ? 1 : 0;
 		return built;
 	}
@@ -2363,6 +2402,40 @@ namespace
 		};
 	}
 
+	namespace
+	{
+		/// The residual's integrand on a cut element, -F inside and -F_out
+		/// outside, for the rule's own motion (SourceIntegrator::ruleMotion()).
+		CutIntegrand residualCutIntegrand( NormalisedSource const &source )
+		{
+			CutIntegrand out;
+			out.inside = [ &source ]( double radius, double z, double psi, double *dPsi )
+			{
+				*dPsi = -source.dFdPsiInsidePlasma( radius, z, psi );
+				return -source.fInsidePlasma( radius, z, psi );
+			};
+			out.outside = [ &source ]( double radius, double z )
+			{
+				return -source.fOutsidePlasma( radius, z );
+			};
+			return out;
+		}
+
+		/// A plasma integral's integrand, the plasma term alone inside and
+		/// nothing outside: the delivered current's, the current row's and
+		/// its corners'.
+		CutIntegrand plasmaCutIntegrand( NormalisedSource const &source )
+		{
+			CutIntegrand out;
+			out.inside = [ &source ]( double radius, double z, double psi, double *dPsi )
+			{
+				*dPsi = source.scaledDFdPsiInsidePlasma( radius, z, psi );
+				return source.scaledFInsidePlasma( radius, z, psi );
+			};
+			return out;
+		}
+	}
+
 	void SourceIntegrator::assembleCutElement( mfem::FiniteElement const &el,
 	                                           mfem::ElementTransformation &tr,
 	                                           mfem::Vector const &elfunIn,
@@ -2459,7 +2532,31 @@ namespace
 		// element; beside a box the sign and the jump are that label's too.
 		double const edgeWeight = cutEdge->edgeWeight*( linearisationChoice ? linearisationChoice->edge : 1.0 )
 		                          *labelWeightOf( rule );
-		if ( elmat && edgeWeight != 0.0 )
+		if ( elmat && edgeWeight != 0.0 && !anchored && rule.motionCount > 0 )
+		{
+			/*
+			 * THE RULE'S OWN DERIVATIVE: the residual's sum through its moving
+			 * points (ruleMotion()), chained to the element's dofs through the
+			 * level set's coefficients, in place of the transport form on the
+			 * surface rule below, which it equals to the rule's accuracy.
+			 */
+			mfem::DenseMatrix moved;
+			mfem::DenseMatrix alongDofs;
+			double alongLabel = 0.0;
+			ruleMotion( el, tr, elfunIn, rule, residualCutIntegrand( *normalised ), moved );
+			levelSetJacobian( el, rule, alongDofs, alongLabel );
+			int const count = rule.motionCount;
+			for ( int j = 0; j < dof; ++j )
+				for ( int i = 0; i < dof; ++i )
+				{
+					double entry = 0.0;
+					for ( int k = 0; k < count; ++k )
+						entry += moved( i, k )*alongDofs( k, j );
+					term[ static_cast< std::size_t >( i + j*dof ) ] = static_cast< mfem::real_t >( edgeWeight*entry );
+				}
+			matrixSum.add( term.data() );
+		}
+		else if ( elmat && edgeWeight != 0.0 )
 		{
 			double const sign = edgeSignOf( rule );
 			mfem::DenseMatrix dshape( dof, 2 );
@@ -2534,6 +2631,28 @@ namespace
 		if ( edgeWeight == 0.0 )
 			return;
 		int const dof = el.GetDof();
+		if ( !anchored && rule.motionCount > 0 )
+		{
+			// The rule's own derivative, as assembleCutElement() assembles it.
+			mfem::DenseMatrix moved;
+			mfem::DenseMatrix alongDofs;
+			double alongLabel = 0.0;
+			ruleMotion( el, tr, elfunIn, rule, residualCutIntegrand( *normalised ), moved );
+			levelSetJacobian( el, rule, alongDofs, alongLabel );
+			int const count = rule.motionCount;
+			std::vector< double > coefficientMotion( static_cast< std::size_t >( count ), 0.0 );
+			for ( int k = 0; k < count; ++k )
+				for ( int j = 0; j < dof; ++j )
+					coefficientMotion[ static_cast< std::size_t >( k ) ] += alongDofs( k, j )*direction( j );
+			for ( int i = 0; i < dof; ++i )
+			{
+				double entry = 0.0;
+				for ( int k = 0; k < count; ++k )
+					entry += moved( i, k )*coefficientMotion[ static_cast< std::size_t >( k ) ];
+				out( i ) += edgeWeight*entry;
+			}
+			return;
+		}
 		double const sign = edgeSignOf( rule );
 		mfem::Vector shape( dof );
 		mfem::DenseMatrix dshape( dof, 2 );
@@ -2571,6 +2690,243 @@ namespace
 		}
 	}
 
+	void SourceIntegrator::ruleMotion( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+	                                   mfem::Vector const &elfunIn, CutQuadrature< mfem::real_t > const &rule,
+	                                   CutIntegrand const &integrand, mfem::DenseMatrix &perCoefficient ) const
+	{
+		/*
+		 * THE DERIVATIVE OF THE SUM THE RESIDUAL TAKES, through its points:
+		 * sum_q w_q G( x_q ), so d/d c_k = sum_q [ d w_q G( x_q ) + w_q grad G( x_q ) . d x_q ]
+		 * in the reference coordinates, G = |det J| a( R, z, psi_h ) phi_i/R
+		 * and
+		 *
+		 *     d G/d xi_a = ( d|det J|/d xi_a a + |det J| ( a_R R_a + a_z z_a + a_psi psi_a ) ) phi_i/R
+		 *                  + |det J| a ( d phi_i/d xi_a/R - phi_i R_a/R^2 ),
+		 *
+		 * R_a and z_a the map's Jacobian, psi_a the level set's reference
+		 * gradient. Summed in double, compensated as the residual's sums are.
+		 */
+		int const dof = el.GetDof();
+		int const count = rule.motionCount;
+		perCoefficient.SetSize( dof + 1, count );
+		perCoefficient = 0.0;
+		if ( count == 0 )
+			return;
+		mfem::Vector shiftedField;
+		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		int const rows = dof + 1;
+		std::vector< double > sum( static_cast< std::size_t >( rows*count ), 0.0 );
+		std::vector< double > compensation( static_cast< std::size_t >( rows*count ), 0.0 );
+		auto accumulate = [ & ]( std::size_t at, double term )
+		{
+			double const t = sum[ at ] + term;
+			compensation[ at ] += std::abs( sum[ at ] ) >= std::abs( term ) ? ( sum[ at ] - t ) + term
+			                                                                 : ( term - t ) + sum[ at ];
+			sum[ at ] = t;
+		};
+		bool const curved = tr.OrderW() > 0;
+		/*
+		 * a's R and z derivatives at fixed psi, which no source carries: the
+		 * five-point central difference, fourth order, at eps^( 1/3 ) of the
+		 * point's coordinates. THE SUM CANCELS: every point of a sub-element
+		 * moves with the interface, so the motion is a small flux through the
+		 * interface assembled from volume terms of the integrand's full size,
+		 * and a relative error in grad a returns amplified by their ratio.
+		 * The integrand varies on a scale L far below the coordinates' -- a
+		 * centrifugal density, L ~ 1e-2 m at R ~ 0.3 m -- so a step balanced
+		 * against the coordinates leaves a truncation ( h/L )^2, 1e-8 with the
+		 * second-order difference, which left psi_bnd's column on the
+		 * three-species mirror 1.8e-8 off, seventeen times its ladder's
+		 * spread; and the fourth order's balance, eps^( 1/5 ) of R, is already
+		 * past L. At eps^( 1/3 ) the fourth order's truncation ( h/L )^4 is
+		 * below its rounding, 1.5 eps L/h, for any L down to 1e-3 R.
+		 */
+		double const balance = std::cbrt( std::numeric_limits< double >::epsilon() );
+		auto slope = [ & ]( auto const &f, double h )
+		{
+			return ( f( -2.0*h ) - 8.0*f( -h ) + 8.0*f( h ) - f( 2.0*h ) )/( 12.0*h );
+		};
+		mfem::Vector shape( dof );
+		mfem::DenseMatrix dshape( dof, 2 );
+		mfem::IntegrationPoint ip;
+		mfem::Vector point;
+		std::vector< double > value( static_cast< std::size_t >( rows ) );
+		std::vector< double > slopeX( static_cast< std::size_t >( rows ) );
+		std::vector< double > slopeY( static_cast< std::size_t >( rows ) );
+
+		auto side = [ & ]( auto const &points, auto const &motion, bool inside )
+		{
+			for ( std::size_t q = 0; q < points.size(); ++q )
+			{
+				auto const &p = points[ q ];
+				ip.Set2( p.x, p.y );
+				tr.SetIntPoint( &ip );
+				tr.Transform( ip, point );
+				double const radius = point( 0 );
+				double const z = point( 1 );
+				el.CalcShape( ip, shape );
+				el.CalcDShape( ip, dshape );
+				double psi = 0.0, psiX = 0.0, psiY = 0.0;
+				for ( int i = 0; i < dof; ++i )
+				{
+					psi += shape( i )*elfun( i );
+					psiX += dshape( i, 0 )*elfun( i );
+					psiY += dshape( i, 1 )*elfun( i );
+				}
+				// a and its partials; R and z by central differences at fixed psi.
+				double aPsi = 0.0;
+				double a = 0.0, aR = 0.0, aZ = 0.0;
+				// The stencil stays at R > 0.
+				double const stepR = std::min( balance*std::max( std::abs( radius ), std::abs( z ) ), 0.25*radius );
+				double const stepZ = balance*std::max( std::abs( radius ), std::abs( z ) );
+				if ( inside )
+				{
+					double unused = 0.0;
+					a = integrand.inside( radius, z, psi, &aPsi );
+					aR = slope( [ & ]( double d ) { return integrand.inside( radius + d, z, psi, &unused ); }, stepR );
+					aZ = slope( [ & ]( double d ) { return integrand.inside( radius, z + d, psi, &unused ); }, stepZ );
+				}
+				else
+				{
+					a = integrand.outside( radius, z );
+					aR = slope( [ & ]( double d ) { return integrand.outside( radius + d, z ); }, stepR );
+					aZ = slope( [ & ]( double d ) { return integrand.outside( radius, z + d ); }, stepZ );
+					// Nothing survives out here: the coil term, where there is one.
+					if ( a == 0.0 && aR == 0.0 && aZ == 0.0 )
+						continue;
+				}
+				mfem::DenseMatrix const &jacobian = tr.Jacobian();
+				double const determinant = tr.Weight();
+				double dDeterminant[ 2 ] = { 0.0, 0.0 };
+				if ( curved )
+				{
+					// d J( r, b )/d xi_a = H( r, ab ), H's columns xx, xy, yy.
+					mfem::DenseMatrix const &hessian = tr.Hessian();
+					for ( int axis = 0; axis < 2; ++axis )
+					{
+						auto d = [ & ]( int r, int b ) { return hessian( r, axis + b ); };
+						dDeterminant[ axis ] = d( 0, 0 )*jacobian( 1, 1 ) + jacobian( 0, 0 )*d( 1, 1 )
+						                       - d( 0, 1 )*jacobian( 1, 0 ) - jacobian( 0, 1 )*d( 1, 0 );
+					}
+				}
+				double const radiusX = jacobian( 0, 0 );
+				double const radiusY = jacobian( 0, 1 );
+				double const base = determinant*a/radius;
+				double const baseX = dDeterminant[ 0 ]*a/radius
+				                     + determinant*( aR*radiusX + aZ*jacobian( 1, 0 ) + aPsi*psiX )/radius
+				                     - determinant*a*radiusX/( radius*radius );
+				double const baseY = dDeterminant[ 1 ]*a/radius
+				                     + determinant*( aR*radiusY + aZ*jacobian( 1, 1 ) + aPsi*psiY )/radius
+				                     - determinant*a*radiusY/( radius*radius );
+				for ( int i = 0; i < dof; ++i )
+				{
+					std::size_t const at = static_cast< std::size_t >( i );
+					value[ at ] = base*shape( i );
+					slopeX[ at ] = baseX*shape( i ) + base*dshape( i, 0 );
+					slopeY[ at ] = baseY*shape( i ) + base*dshape( i, 1 );
+				}
+				value[ static_cast< std::size_t >( dof ) ] = base;
+				slopeX[ static_cast< std::size_t >( dof ) ] = baseX;
+				slopeY[ static_cast< std::size_t >( dof ) ] = baseY;
+				double const weight = p.weight;
+				auto const *const m = motion.data() + 3*count*q;
+				for ( int k = 0; k < count; ++k )
+				{
+					double const dx = m[ k ];
+					double const dy = m[ count + k ];
+					double const dw = m[ 2*count + k ];
+					for ( int i = 0; i < rows; ++i )
+					{
+						std::size_t const at = static_cast< std::size_t >( i );
+						accumulate( static_cast< std::size_t >( i*count + k ),
+						            dw*value[ at ] + weight*( slopeX[ at ]*dx + slopeY[ at ]*dy ) );
+					}
+				}
+			}
+		};
+		/*
+		 * BELOW DOUBLE, ON THE CONSTRUCTION IN DOUBLE (CutTable::exact): the
+		 * level set's coefficients from the same field and labels, the rule
+		 * rebuilt with its motion, and taken wherever it places as many points
+		 * on each side as the working precision's rule; the working
+		 * precision's own motion otherwise.
+		 */
+		bool exactTaken = false;
+		if constexpr ( !std::is_same_v< mfem::real_t, double > )
+		{
+			CutTable local;
+			CutTable const &table = cutTableOf( el, local );
+			if ( table.exact )
+			{
+				int const coefficients = table.exact->coefficientCount();
+				std::vector< double > values( static_cast< std::size_t >( coefficients ) );
+				std::vector< double > bernstein( static_cast< std::size_t >( coefficients ) );
+				double const sign = edgeSign();
+				for ( int q = 0; q < coefficients; ++q )
+				{
+					double psi = 0.0;
+					for ( int i = 0; i < dof; ++i )
+						psi += static_cast< double >( table.latticeShape[ static_cast< std::size_t >( q*dof + i ) ] )
+						       *static_cast< double >( elfun( i ) );
+					values[ static_cast< std::size_t >( q ) ] = rule.levelSet == 1
+					                                            ? sign*( normalised->supportAxis() - psi )
+					                                            : sign*( psi - normalised->supportBoundary() );
+				}
+				table.exact->bernsteinFromLattice( values.data(), bernstein.data() );
+				CutQuadrature< double > exact;
+				if ( table.exact->build( bernstein.data(), exact, true ) == CutClass::Cut
+				     && exact.inside.size() == rule.inside.size() && exact.outside.size() == rule.outside.size() )
+				{
+					side( exact.inside, exact.insideMotion, true );
+					if ( integrand.outside )
+						side( exact.outside, exact.outsideMotion, false );
+					exactTaken = true;
+				}
+			}
+		}
+		if ( !exactTaken )
+		{
+			side( rule.inside, rule.insideMotion, true );
+			if ( integrand.outside )
+				side( rule.outside, rule.outsideMotion, false );
+		}
+		for ( int i = 0; i < rows; ++i )
+			for ( int k = 0; k < count; ++k )
+			{
+				std::size_t const at = static_cast< std::size_t >( i*count + k );
+				perCoefficient( i, k ) = sum[ at ] + compensation[ at ];
+			}
+	}
+
+	void SourceIntegrator::levelSetJacobian( mfem::FiniteElement const &el, CutQuadrature< mfem::real_t > const &rule,
+	                                         mfem::DenseMatrix &alongDofs, double &alongLabel ) const
+	{
+		/*
+		 * c = L^-1 v, v the level set's values at the lattice, v_q =
+		 * s( sum_j S_qj u_j - psi_bnd ) at the outer label and
+		 * s( psi_inner - sum_j S_qj u_j ) at the inner (certify(),
+		 * certifyBox()), S the lattice's shapes: so d c/d u = +-s L^-1 S, and
+		 * every coefficient moves by -+s against the label, L^-1 1 = 1.
+		 */
+		CutTable local;
+		CutTable const &table = cutTableOf( el, local );
+		int const dof = el.GetDof();
+		int const count = table.rule->coefficientCount();
+		double const sign = ( rule.levelSet == 1 ? -1.0 : 1.0 )*edgeSign();
+		alongDofs.SetSize( count, dof );
+		std::vector< mfem::real_t > values( static_cast< std::size_t >( count ) );
+		std::vector< mfem::real_t > coefficients( static_cast< std::size_t >( count ) );
+		for ( int j = 0; j < dof; ++j )
+		{
+			for ( int q = 0; q < count; ++q )
+				values[ static_cast< std::size_t >( q ) ] = table.latticeShape[ static_cast< std::size_t >( q*dof + j ) ];
+			table.rule->bernsteinFromLattice( values.data(), coefficients.data() );
+			for ( int k = 0; k < count; ++k )
+				alongDofs( k, j ) = sign*static_cast< double >( coefficients[ static_cast< std::size_t >( k ) ] );
+		}
+		alongLabel = -sign;
+	}
+
 	double SourceIntegrator::edgeWeight() const
 	{
 		return cutEdge->edgeWeight*( linearisationChoice ? linearisationChoice->edge : 1.0 );
@@ -2587,7 +2943,8 @@ namespace
 	                                           std::function< double( double, double ) > const *edge,
 	                                           mfem::Vector &local, double &total,
 	                                           std::function< double( double, double, double ) > const *edgeAlongDofs,
-	                                           std::function< double( double, double ) > const *innerEdge ) const
+	                                           std::function< double( double, double ) > const *innerEdge,
+	                                           CutIntegrand const *moved, bool movedAlongDofs ) const
 	{
 		// The level set's own field, psi_p,h + I_r psi_c under the conductor
 		// split, at every point and gradient below.
@@ -2639,7 +2996,42 @@ namespace
 		double const weight = edge && ( !anchored || edgeAlongDofs )
 		                      ? edgeSignOf( rule )*edgeWeight()*cutEdge->borderEdgeWeight*labelWeightOf( rule )
 		                      : 0.0;
-		if ( weight != 0.0 )
+		if ( weight != 0.0 && moved != nullptr && !anchored && rule.motionCount > 0 )
+		{
+			/*
+			 * THE RULE'S OWN DERIVATIVE of the integral @a moved names
+			 * (ruleMotion()), along the label that cuts the element or along
+			 * each dof, in place of the transport form below, which it equals
+			 * to the rule's accuracy.
+			 */
+			mfem::DenseMatrix motion;
+			mfem::DenseMatrix alongDofs;
+			double alongLabel = 0.0;
+			ruleMotion( el, tr, elfunIn, rule, *moved, motion );
+			levelSetJacobian( el, rule, alongDofs, alongLabel );
+			double const scale = edgeWeight()*cutEdge->borderEdgeWeight*labelWeightOf( rule );
+			int const count = rule.motionCount;
+			auto labelRate = [ & ]( int row )
+			{
+				double rate = 0.0;
+				for ( int k = 0; k < count; ++k )
+					rate += motion( row, k );
+				return scale*alongLabel*rate;
+			};
+			for ( int i = 0; i < dof; ++i )
+			{
+				double entry = 0.0;
+				if ( movedAlongDofs )
+					for ( int k = 0; k < count; ++k )
+						entry += motion( dof, k )*alongDofs( k, i );
+				term[ static_cast< std::size_t >( i ) ] = static_cast< mfem::real_t >(
+					movedAlongDofs ? scale*entry : labelRate( i ) );
+			}
+			term[ static_cast< std::size_t >( dof ) ] = static_cast< mfem::real_t >(
+				movedAlongDofs ? -labelRate( dof ) : labelRate( dof ) );
+			vectorSum.add( term.data() );
+		}
+		else if ( weight != 0.0 )
 		{
 			mfem::DenseMatrix dshape( dof, 2 );
 			for ( auto const &p : rule.surface )
@@ -3414,7 +3806,7 @@ namespace
 		if ( cutRuleApplies() && elementCarriesPlasma( tr.ElementNo ) )
 		{
 			thread_local CutQuadrature< mfem::real_t > cut;
-			if ( cutElement( el, elfun, cut, tr.ElementNo ) == CutClass::Cut )
+			if ( cutElement( el, elfun, cut, tr.ElementNo, true ) == CutClass::Cut )
 			{
 				assembleCutElement( el, tr, elfun, cut, nullptr, &elmat );
 				return;
@@ -4823,11 +5215,12 @@ namespace
 	}
 
 	bool GradShafranovSolver::cutRuleAt( int element, mfem::Vector const &elfun,
-	                                     CutQuadrature< mfem::real_t > &rule ) const
+	                                     CutQuadrature< mfem::real_t > &rule, bool motion ) const
 	{
 		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() || potentialFes == nullptr )
 			return false;
-		return sourceIntegrator->cutElement( *potentialFes->GetFE( element ), elfun, rule, element ) == CutClass::Cut;
+		return sourceIntegrator->cutElement( *potentialFes->GetFE( element ), elfun, rule, element, motion )
+		       == CutClass::Cut;
 	}
 
 	mfem::Vector GradShafranovSolver::cutRuleField( int element, mfem::Vector const &elfun ) const
@@ -4877,7 +5270,7 @@ namespace
 		elfun.SetSize( dofs.Size() );
 		for ( int j = 0; j < dofs.Size(); ++j )
 			elfun( j ) = state( potentialStart + dofs[ j ] );
-		return cutRuleAt( element, elfun, rule );
+		return cutRuleAt( element, elfun, rule, true );
 	}
 
 	NormalisedSource const *GradShafranovSolver::plasmaSource() const
@@ -5166,7 +5559,7 @@ namespace
 		int const dof = elfun.Size();
 		out = 0.0;
 		CutQuadrature< mfem::real_t > cut;
-		if ( !cutRuleAt( element, elfun, cut ) )
+		if ( !cutRuleAt( element, elfun, cut, true ) )
 			return;
 		mfem::IsoparametricTransformation transformation;
 		potentialFes->GetMesh()->GetElementTransformation( element, &transformation );
@@ -5206,15 +5599,22 @@ namespace
 		std::function< double( double, double ) > const *edge = nullptr;
 		std::function< double( double, double, double ) > const *along = nullptr;
 		std::function< double( double, double ) > const *innerEdge = nullptr;
+		// On the rule's own derivative: the integrand each border differentiates.
+		CutIntegrand const residual = residualCutIntegrand( *plasma );
+		CutIntegrand const current = plasmaCutIntegrand( *plasma );
+		CutIntegrand const *moved = nullptr;
+		bool movedAlongDofs = false;
 		switch ( quantity )
 		{
 			case CutQuantity::AxisColumn:
 				inside = [ & ]( double r, double z, double psi ) { return -derivative( r, z, psi, true ); };
 				innerEdge = &innerJump;
+				moved = &residual;
 				break;
 			case CutQuantity::BoundaryColumn:
 				inside = [ & ]( double r, double z, double psi ) { return -derivative( r, z, psi, false ); };
 				edge = &jump;
+				moved = &residual;
 				break;
 			case CutQuantity::CurrentColumn:
 				inside = [ plasma, scale ]( double r, double z, double psi )
@@ -5230,14 +5630,18 @@ namespace
 				edge = &jump;
 				along = &jumpAt;
 				innerEdge = &innerJump;
+				moved = &current;
+				movedAlongDofs = true;
 				break;
 			case CutQuantity::CornerAxis:
 				inside = [ & ]( double r, double z, double psi ) { return derivative( r, z, psi, true ); };
 				innerEdge = &negativeInnerJump;
+				moved = &current;
 				break;
 			case CutQuantity::CornerBoundary:
 				inside = [ & ]( double r, double z, double psi ) { return derivative( r, z, psi, false ); };
 				edge = &negativeJump;
+				moved = &current;
 				break;
 			case CutQuantity::Current:
 				inside = [ plasma ]( double r, double z, double psi )
@@ -5252,7 +5656,7 @@ namespace
 		local = 0.0;
 		double total = 0.0;
 		sourceIntegrator->integrateCutBorder( el, transformation, elfun, cut, inside, edge, local, total, along,
-		                                      innerEdge );
+		                                      innerEdge, moved, movedAlongDofs );
 		for ( int j = 0; j < dof; ++j )
 			out( j ) = local( j );
 		out( dof ) = total;
@@ -12178,6 +12582,25 @@ namespace
 				return static_cast< double >( psiIntegrand( view, knots.data(), static_cast< mfem::real_t >( psi ),
 				                                            false ) );
 			};
+		/*
+		 * ON THE RULE'S OWN DERIVATIVE the integrand itself, f( Psi ) at the
+		 * inside points as integratePsiIntegrand() reads it there, its
+		 * psi-derivative a central difference at the step that balances the
+		 * working precision's truncation against its rounding.
+		 */
+		double const psiStep = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) )
+		                       *std::abs( static_cast< double >( view.psiAxis - view.psiBoundary ) );
+		CutIntegrand moved;
+		moved.inside = [ &view, &knots, psiStep ]( double, double, double psi, double *dPsi )
+		{
+			auto at = [ & ]( double value )
+			{
+				return static_cast< double >( psiIntegrand( view, knots.data(), static_cast< mfem::real_t >( value ),
+				                                            false ) );
+			};
+			*dPsi = ( at( psi + psiStep ) - at( psi - psiStep ) )/( 2.0*psiStep );
+			return at( psi );
+		};
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
 		int const potentialStart = blockOffsets[ 1 ];
 		for ( int e = 0; e < mesh.GetNE(); ++e )
@@ -12196,7 +12619,7 @@ namespace
 			local = 0.0;
 			double total = 0.0;
 			sourceIntegrator->integrateCutBorder( *potentialFes->GetFE( e ), tr, elfun, cut,
-				[]( double, double, double ) { return 0.0; }, &edge, local, total, &edgeAt );
+				[]( double, double, double ) { return 0.0; }, &edge, local, total, &edgeAt, nullptr, &moved, true );
 			for ( int j = 0; j < dofs.Size(); ++j )
 				out( potentialStart + dofs[ j ] ) += local( j );
 			againstBoundary -= total;
@@ -15606,6 +16029,8 @@ namespace
 						{
 							return -normalisedSource->innerEdgeJump( radius, z );
 						};
+						// On the rule's own derivative, the delivered current's integrand.
+						CutIntegrand const current = plasmaCutIntegrand( *normalisedSource );
 						for ( bool const againstTheAxis : { true, false } )
 							sourceIntegrator->integrateCutBorder( el, scratch, elfun, cut,
 								[ this, againstTheAxis ]( double radius, double z, double psi )
@@ -15617,7 +16042,7 @@ namespace
 									return againstTheAxis ? dFdAxis : dFdBoundary;
 								}, againstTheAxis ? nullptr : &jump, local,
 								againstTheAxis ? axisTotal : boundaryTotal, nullptr,
-								againstTheAxis ? &innerJump : nullptr );
+								againstTheAxis ? &innerJump : nullptr, &current );
 						perElementAxis[ static_cast<std::size_t>( e ) ] = axisTotal;
 						perElementBoundary[ static_cast<std::size_t>( e ) ] = boundaryTotal;
 						continue;
@@ -15834,11 +16259,14 @@ namespace
 							{
 								return normalisedSource->scaledFInsidePlasma( radius, z, psi );
 							};
+						// On the rule's own derivative, the delivered current's
+						// integrand, along each dof.
+						CutIntegrand const current = plasmaCutIntegrand( *normalisedSource );
 						sourceIntegrator->integrateCutBorder( el, scratch, elfun, cut,
 							[ this ]( double radius, double z, double psi )
 							{
 								return normalisedSource->scaledDFdPsiInsidePlasma( radius, z, psi );
-							}, &jump, local, total, &jumpAt, &innerJump );
+							}, &jump, local, total, &jumpAt, &innerJump, &current, true );
 						for ( int j = 0; j < dof; ++j )
 							out( potentialStart + dofs[ j ] ) += local( j );
 						continue;
@@ -17118,7 +17546,7 @@ namespace
 					for ( int j = 0; j < dof; ++j )
 						elfun( j ) = state( potentialStart + dofs[ j ] );
 					CutQuadrature< mfem::real_t > rule;
-					if ( sourceIntegrator->cutElement( el, elfun, rule, e ) == CutClass::Cut )
+					if ( sourceIntegrator->cutElement( el, elfun, rule, e, cut->edge ) == CutClass::Cut )
 					{
 						mfem::Vector const levelSet = cutRuleField( e, elfun );
 						mfem::Vector alongDofs( dof );
@@ -18602,6 +19030,8 @@ namespace
 						{
 							return normalisedSource->innerEdgeJump( radius, z );
 						};
+						// On the rule's own derivative, the residual's integrand.
+						CutIntegrand const residual = residualCutIntegrand( *normalisedSource );
 						sourceIntegrator->integrateCutBorder( el, tr, elfun, cut,
 							[ this, axis ]( double radius, double z, double psi )
 							{
@@ -18610,7 +19040,7 @@ namespace
 								normalisedSource->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis,
 								                                                        dFdBoundary );
 								return -( axis ? dFdAxis : dFdBoundary );
-							}, axis ? nullptr : &jump, local, total, nullptr, axis ? &innerJump : nullptr );
+							}, axis ? nullptr : &jump, local, total, nullptr, axis ? &innerJump : nullptr, &residual );
 						for ( int j = 0; j < dof; ++j )
 							out( potentialStart + dofs[ j ] ) += local( j );
 						continue;
