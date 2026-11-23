@@ -707,12 +707,13 @@ BOOST_AUTO_TEST_CASE( theMirrorIsSmoothInItsTables )
 
 /*
  * THE INSTRUMENT: the same scan with every line traced afresh on every state
- * (MirrorDecisions::retrace), as the extraction is without a session. Its
- * departure is what freezing the samples removed (M-SESSION-8). Run by name.
+ * (MirrorDecisions::retrace) and B from q_h, as the extraction is without a
+ * session and without D9. Its departure is what freezing the samples removed
+ * (M-SESSION-8). Run by name.
  */
 BOOST_AUTO_TEST_CASE( theTracedLinesDepartFromSmooth, *boost::unit_test::disabled() )
 {
-	scanTheMirror( true );
+	scanTheMirror( true, true );
 	results.clear();
 }
 

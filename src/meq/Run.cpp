@@ -4872,7 +4872,12 @@ int meq::Run::Impl::setUp()
 			// of this lambda. A stored file is what the FIRST solve starts from,
 			// and that coarse first solve is the one at risk -- it is what the
 			// ladder below is for.
-			if ( guessMesh->GetNE() == mesh.GetNE() )
+			// THE SAME MESH AT ANOTHER DEGREE is a different discretisation, so
+			// it takes the interpolating route like another mesh: its
+			// coefficients are not this run's.
+			if ( guessMesh->GetNE() == mesh.GetNE()
+			     && guess->FESpace()->GetMaxElementOrder()
+			        == fresh->potential().FESpace()->GetMaxElementOrder() )
 			{
 				// The EXACT restart: same mesh, same degree, every coefficient.
 				fresh->setInitialGuess( *guess );
