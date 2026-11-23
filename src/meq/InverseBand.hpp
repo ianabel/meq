@@ -1,0 +1,277 @@
+#ifndef MEQ_INVERSEBAND_HPP
+#define MEQ_INVERSEBAND_HPP
+
+/*
+ * A MIRROR'S BAND AS A FIELD-ALIGNED INVERSE EQUILIBRIUM.
+ * INVERSE-EQUILIBRIUM-PLAN.md, stages IE-0 and IE-1.
+ *
+ * THE UNKNOWNS are the coordinates X( psi, sigma ) = ( R, Z ) of each point of
+ * the band, at the tensor nodes of a collocation grid: psi itself is the
+ * radial coordinate, on [ psi_a, psi_b ], and sigma in [ -1, 1 ] is each
+ * line's normalised arc length. Each direction is a meq::BandAxis -- its
+ * nodes and their differentiation matrix -- so that the basis is a choice:
+ * Chebyshev-Gauss-Lobatto in both for a mirror's band, and a periodic basis in
+ * sigma would drop the ends' rows and keep everything else.
+ *
+ * THE EQUATIONS, per node, two for the two unknowns. With
+ * D = R_psi Z_sigma - R_sigma Z_psi, and F MEQ's source in its own sign
+ * convention, -Delta* psi = F (Source.hpp):
+ *
+ *   interior   the inverse Grad-Shafranov equation, DeLucia, Jardin & Todd
+ *              (refs/InverseEquilibrium.pdf) eq (3a) in these coordinates,
+ *
+ *                ( R/D ) [ d_psi( ( R_s^2 + Z_s^2 )/( R D ) )
+ *                          - d_sigma( ( R_s R_psi + Z_s Z_psi )/( R D ) ) ] + F = 0,
+ *
+ *              s for sigma, the bracket being Delta* psi; and the angle
+ *              condition, here the arc length's, d_sigma( R_s^2 + Z_s^2 ) = 0;
+ *   edges      psi = psi_a and psi_b, sigma inside: the node is on the
+ *              boundary flux's contour, psi_bd( X ) = psi, and the angle
+ *              condition holds along the edge;
+ *   ends       sigma = -1 and +1, every psi, corners included: the node is on
+ *              its end curve z = g( R ) and on its flux surface,
+ *              psi_bd( X ) = psi.
+ *
+ * THE BOUNDARY FLUX ENTERS ONLY ON THE BOUNDARY: four curves, no interior
+ * reading of a solved field.
+ *
+ * ONE NEWTON, WITH THE EXACT JACOBIAN: the collocation equations
+ * differentiated in every R and Z, F's slopes in R and Z at fixed ( psi,
+ * sigma ) supplied by the source, the boundary flux's gradient by its
+ * sampler. psi is a coordinate, so F's psi-derivative never enters. A step
+ * that would fold the map (D of the wrong sign at a node) is halved, and
+ * nothing else damps it: from the warm start the full step is quadratic.
+ *
+ * D's SIGN IS THE MAP's ORIENTATION: inner edge to outer and lower end to
+ * upper, D ( psi_b - psi_a ) > 0 at every node. A warm start or an answer
+ * with a node of the other sign is refused by name.
+ *
+ * MFEM-FREE ON PURPOSE: the band is a small dense problem in plain doubles.
+ * The working precision is a choice (meq::BandPrecision) so that single's
+ * floor can be measured; a solve's callbacks are double either way.
+ */
+
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace meq
+{
+	/// One direction of the collocation grid: its nodes, ascending in the
+	/// direction's own parameter, and the matrix that differentiates nodal
+	/// values with respect to that parameter (row-major, size x size).
+	struct BandAxis
+	{
+		std::vector<double> nodes;
+		std::vector<double> derivative;
+		bool periodic = false;
+
+		std::size_t size() const { return nodes.size(); }
+	};
+
+	/**
+	 * @a count CHEBYSHEV-GAUSS-LOBATTO NODES mapped affinely onto
+	 * [ @a first, @a last ], first to last -- descending if last < first --
+	 * and the differentiation matrix with respect to that coordinate. The
+	 * nodes are sin( pi ( 2 j - n )/( 2 n ) ), n = count - 1, exactly
+	 * symmetric; the off-diagonal entries take their differences through the
+	 * same identity, and each diagonal is minus its row's sum.
+	 * @throws std::invalid_argument for a count below 2 or first == last.
+	 */
+	BandAxis chebyshevAxis( std::size_t count, double first, double last );
+
+	/// Chebyshev coefficients, ascending in degree, of the polynomial that
+	/// takes @a values at chebyshevAxis( values.size(), -1, 1 )'s nodes.
+	std::vector<double> chebyshevCoefficients( std::vector<double> const &values );
+
+	/// Clenshaw-Curtis weights on chebyshevAxis( count, -1, 1 )'s nodes.
+	std::vector<double> clenshawCurtisWeights( std::size_t count );
+
+	/// The polynomial through @a values at @a axis's nodes, at @a at, by the
+	/// barycentric formula on Chebyshev-Gauss-Lobatto nodes.
+	double chebyshevInterpolate( BandAxis const &axis, std::vector<double> const &values, double at );
+
+	/// psi_bd and its gradient at points: one call per batch, so that a
+	/// sampler can locate the batch at once.
+	using BandFlux = std::function<void( std::vector<double> const &radius,
+	                                     std::vector<double> const &z,
+	                                     std::vector<double> &psi,
+	                                     std::vector<double> &dPsidR,
+	                                     std::vector<double> &dPsidZ )>;
+
+	/// F (-Delta* psi = F) and its slopes in R and z at fixed ( psi, sigma ),
+	/// at nodes.
+	using BandSource = std::function<void( std::vector<double> const &psi,
+	                                       std::vector<double> const &sigma,
+	                                       std::vector<double> const &radius,
+	                                       std::vector<double> const &z,
+	                                       std::vector<double> &value,
+	                                       std::vector<double> &dFdR,
+	                                       std::vector<double> &dFdZ )>;
+
+	/// An end curve z = g( R ): its height and slope at R.
+	using BandEnd = std::function<void( double radius, double &z, double &slope )>;
+
+	/// A polygon end, z linear between vertices, R ascending, held level
+	/// beyond either end vertex (meq::MirrorEnd's and meq::ThroatPolygon's
+	/// convention). At a vertex the slope is the outer segment's.
+	/// @throws std::invalid_argument for fewer than one vertex, two lengths,
+	///         or R not strictly ascending.
+	BandEnd polygonEnd( std::vector<double> radius, std::vector<double> z );
+
+	/// The condition that fixes sigma along each line. The arc length's is
+	/// the decided one (INVERSE-EQUILIBRIUM-PLAN.md section 2).
+	enum class AngleCondition
+	{
+		ArcLength   ///< d_sigma( R_s^2 + Z_s^2 ) = 0: sigma is normalised arc length
+	};
+
+	/// The precision the Newton's linear algebra runs in.
+	enum class BandPrecision
+	{
+		Double,
+		Single
+	};
+
+	struct InverseBandProblem
+	{
+		/// The edges' flux values: psi_a at the inner edge, psi_b at the outer.
+		double psiInner = 0.0;
+		double psiOuter = 0.0;
+
+		BandFlux flux;
+		BandSource source;
+
+		/// The ends at sigma = -1 and +1. Unused on a periodic sigma axis.
+		BandEnd lowerEnd;
+		BandEnd upperEnd;
+	};
+
+	/// What to solve with. A zero is DERIVED, as each says.
+	struct InverseBandOptions
+	{
+		/// Nodes in psi and in sigma, each at least 3. Required: the counts
+		/// are what a convergence study varies.
+		std::size_t psiNodes = 0;
+		std::size_t sigmaNodes = 0;
+
+		AngleCondition angleCondition = AngleCondition::ArcLength;
+		BandPrecision precision = BandPrecision::Double;
+
+		/// Newton stops on a step whose largest coordinate change, relative
+		/// to the band's extent max( |R|, |Z| ), is at most this. Derived:
+		/// a thousandth of the 5e-7 MEQ asks of a final quantity
+		/// (bandAccuracyTarget), so that the iteration is never what limits
+		/// X -- in single precision, the larger of that and 64 epsilon.
+		double stepTolerance = 0.0;
+
+		/// Newton steps before the solve is refused. Derived: 30, MEQ's own
+		/// [solver] NewtonMaxIterations in the shipped examples.
+		int maxIterations = 0;
+
+		/// Halvings of a step before the solve is refused. Derived: 30, a
+		/// step a billionth of Newton's.
+		int maxHalvings = 0;
+
+		/// The double-precision Newton's linear solve, J x = b: @a matrix is
+		/// J, size x size, row-major, and may be overwritten; @a rhs is b on
+		/// entry and x on return. Empty: Eigen's partial-pivoting LU, which
+		/// is what single precision always takes. A caller holding a tuned
+		/// LAPACK hands it in here.
+		std::function<void( std::size_t size, std::vector<double> &matrix, std::vector<double> &rhs )>
+			denseSolve;
+	};
+
+	/// The accuracy MEQ asks of a final quantity, in both builds.
+	inline constexpr double bandAccuracyTarget = 5.0e-7;
+
+	/// One Newton step, as the solve took it.
+	struct InverseBandStep
+	{
+		double residual = 0.0;   ///< the equilibrated residual's max norm before the step
+		double step = 0.0;       ///< the step's max coordinate change, relative to the extent
+		double damping = 1.0;    ///< the fraction of the step taken
+	};
+
+	struct InverseBandSolution
+	{
+		BandAxis psiAxis;
+		BandAxis sigmaAxis;
+
+		/// At the nodes, psi-major: node ( i, j ) is i sigmaAxis.size() + j.
+		std::vector<double> radius;
+		std::vector<double> z;
+		std::vector<double> jacobian;   ///< D at the nodes
+
+		/// L( psi ) at each psi node: the integral of | X_sigma | over sigma.
+		std::vector<double> length;
+
+		std::vector<InverseBandStep> steps;
+		double extent = 0.0;
+
+		/// X at ( psi, sigma ) by the collocation polynomial.
+		void at( double psi, double sigma, double &r, double &zOut ) const;
+	};
+
+	/// The residual and its Jacobian at a state, for a test to check the
+	/// one against the other. @a residual has 2 N rows, the first and
+	/// second equation of every node in turn (node-major, equation-minor
+	/// within each block: rows [ 0, N ) the first, [ N, 2 N ) the second);
+	/// @a jacobian is 2 N x 2 N row-major over the unknowns ( R, then Z ).
+	void inverseBandResidual( InverseBandProblem const &problem, BandAxis const &psiAxis,
+	                          BandAxis const &sigmaAxis, std::vector<double> const &radius,
+	                          std::vector<double> const &z, std::vector<double> &residual,
+	                          std::vector<double> *jacobian = nullptr );
+
+	/// Where each line starts, for the warm start's root finds.
+	struct BandWarmStartOptions
+	{
+		/// The R bracket every ray's root lies in.
+		double radiusLow = 0.0;
+		double radiusHigh = 0.0;
+
+		/// Samples along each ray, the first bracket from radiusLow taken.
+		/// Derived: 2 psiNodes + 1, more than one per line.
+		std::size_t raySamples = 0;
+	};
+
+	/**
+	 * THE WARM START: the boundary flux's contours at the nodes, from root
+	 * finds and no fit. Each line's end nodes are rooted along its end curve,
+	 * psi_bd( R, g( R ) ) = psi; each interior node along the horizontal ray
+	 * z = the Chebyshev point between its line's two end heights, at the
+	 * sigma node's own position.
+	 * @throws std::runtime_error naming the line and node where a ray holds
+	 *         no root in the bracket.
+	 */
+	void inverseBandWarmStart( InverseBandProblem const &problem, BandAxis const &psiAxis,
+	                           BandAxis const &sigmaAxis, BandWarmStartOptions const &options,
+	                           std::vector<double> &radius, std::vector<double> &z );
+
+	/**
+	 * THE SOLVE, from ( @a radius, @a z ) at the nodes of the axes the
+	 * options name: chebyshevAxis( psiNodes, psiInner, psiOuter ) and
+	 * chebyshevAxis( sigmaNodes, -1, 1 ).
+	 * @throws std::invalid_argument for an option out of range.
+	 * @throws std::runtime_error, naming it, where D ( psi_b - psi_a ) <= 0
+	 *         at a node of the start or the answer, where every halving of a
+	 *         step still folds the map, or where the iterations run out.
+	 */
+	InverseBandSolution solveInverseBand( InverseBandProblem const &problem,
+	                                      InverseBandOptions const &options,
+	                                      std::vector<double> radius, std::vector<double> z );
+
+	/// The 2-D Chebyshev coefficients of nodal values on a psi-major grid,
+	/// [ k ][ l ] row-major, k the psi degree.
+	std::vector<double> chebyshevCoefficients2D( std::vector<double> const &values,
+	                                             std::size_t psiNodes, std::size_t sigmaNodes );
+
+	/// Their decay: for each psi degree k, max over l of | c_kl |, and for
+	/// each sigma degree l, max over k.
+	void chebyshevDecay( std::vector<double> const &coefficients, std::size_t psiNodes,
+	                     std::size_t sigmaNodes, std::vector<double> &inPsi,
+	                     std::vector<double> &inSigma );
+}
+
+#endif // MEQ_INVERSEBAND_HPP

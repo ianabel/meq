@@ -44,6 +44,7 @@ set(MEQ_UNIT_TESTS
 	CutRuleTests
 	ExteriorDtNTests
 	FluxFamilyTests
+	InverseBandTests
 	MaterialsTests
 	OutputTests
 	AxisSearchTests

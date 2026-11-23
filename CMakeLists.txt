@@ -339,6 +339,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/FluxSurfaces.cpp
 	src/meq/GradShafranov.cpp
 	src/meq/Inverse.cpp
+	src/meq/InverseBand.cpp
 	src/meq/Materials.cpp
 	src/meq/MirrorExtraction.cpp
 	src/meq/MirrorGeometry.cpp
@@ -590,7 +591,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU,Clang>>:-fno-semantic-interposition>)
 	target_link_libraries(meq_core_objects PUBLIC Boost::headers)
 
-	# PRIVATE: only src/meq/SurfaceFit.cpp includes it and no meq header does,
+	# PRIVATE: only src/meq/SurfaceFit.cpp and src/meq/InverseBand.cpp include it and no meq header does,
 	# so a consumer of meq_core takes on nothing.
 	target_link_libraries(meq_core_objects PRIVATE Eigen3::Eigen)
 

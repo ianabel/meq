@@ -24952,3 +24952,47 @@ has not built and `reconstructFields()` refuses.
 **Reproduce.** `ReconstructionTangent`; `RotatingMirror
 --run_test=border/theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`;
 `DriverAcceptance --run_test=aQDrivenRunConvergesOnTheFollowingTau`.
+
+### M-576
+
+**THE INVERSE BAND'S COLLOCATION AGAINST A CLOSED FORM (IE-0).**
+`meq::solveInverseBand()` (`src/meq/InverseBand.cpp`) on
+`InverseBandTests`' circle family: `psi = ( ( R - 0.2 )^2 + Z^2 )/2`, the band
+`r` in `[ 0.5, 0.9 ]`, cut by the ends `z = -+0.4 +- 0.1 ( R - 0.6 )`, so that
+`F = -( 1 + 0.2/R )` and the exact `X( psi, sigma )` is each circle's arc at
+uniform angle -- not orthogonal, since each line's end angles move with
+`psi`. Warm from the rays (`meq::inverseBandWarmStart()`); the error is the
+worst node's distance from the closed form over the extent `max( |R|, |Z| )`.
+Double, Eigen's LU:
+
+| psi x sigma | error | | psi x sigma | error |
+|---|---|---|---|---|
+| 5 x 25 | 1.1e-03 | | 33 x 5 | 2.0e-04 |
+| 9 x 25 | 4.2e-05 | | 33 x 7 | 1.0e-05 |
+| 13 x 25 | 1.9e-06 | | 33 x 9 | 5.1e-07 |
+| 17 x 25 | 9.7e-08 | | 33 x 11 | 2.7e-08 |
+| 21 x 25 | 5.6e-09 | | 33 x 13 | 1.6e-09 |
+| 25 x 25 | 3.4e-10 | | 33 x 15 | 8.9e-11 |
+| 29 x 25 | 2.1e-11 | | 33 x 17 | 5.3e-12 |
+| 33 x 25 | 1.4e-12 | | 33 x 65 | 1.4e-12 |
+
+Geometric in each count: about 20x per four nodes in `psi`, at the rate of
+the nearest singularity, the lower end's tangency to the circle of
+`psi = 0.096` outside the band; about 20x per two nodes in `sigma`, where the
+map is entire. Newton takes five full steps from the rays at every count,
+2.4e-2, 1.9e-3, 3.2e-5, 2.1e-8, 1.6e-14 of the extent. The Jacobian meets
+the residual's central difference at second order, a hundredfold per decade
+of the step to 1e-9 of its row's largest entry, on both end shapes at an
+odd and an even count.
+
+**SINGLE WORKING PRECISION** (`BandPrecision::Single`, stopped at a step of
+1e-5): the closed form to 2.0e-7 at 17 x 17, 1.9e-7 at 25 x 25, 2.1e-7 at
+33 x 33, 2.6e-7 at 49 x 49 and 3.1e-7 at 65 x 65 -- 1.6 to 2.6 epsilon
+(1.19e-7), growing slowly with the count, not as N^2: the residual's
+differentiated round-off is undone by `J^-1`. Below the 5e-7 MEQ asks, with
+less than 2x to spare at 65 x 65.
+
+**COST** of a Newton step at 33 x 65 (4290 unknowns, a dense LU): 0.18 s to
+assemble the residual and its Jacobian, row-major; about 5.6 s for Eigen's
+partial-pivoting LU, which MEQ builds for SSE2 alone; a single-thread MKL
+LAPACK `dgetrf` takes about 2 s (M-577).
