@@ -38,6 +38,21 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     M-498). The candidate fix
     is a goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
+  - ADAPTIVE GF1 STOPS IN THE WARM TRANSFER (found 2026-11-22, unfixed).
+    REPRODUCER: tools/geq-benchmark/cases/gf1/meq.toml with PolynomialDegree
+    = 3, TauScaling and Tau removed (the host's following tau), and
+    [adaptivity] Enabled = true, MaxIterations = 6, Strategy = "doerfler",
+    Theta = 0.6, TargetError = 1.0e-9; meq-run, the case's own mesh
+    (mirror-gf1.msh, PlasmaSize 0.1, 1163 elements with the filaments out).
+    Cycle 0 solves; the hand-off to cycle 1 (1207 elements) stops with exit 1:
+      meq::FieldTransfer: the node ( 0.001071, 2.833959 ) of the refined mesh
+      is on no transfer path of the previous one, so it is not between the
+      previous Gamma_h and Gamma ... a DEFECT upstream of the warm start
+    Reproduced on install/double (acafa04) and on manta/session. The node is
+    at R = 0.001, z = 2.83, beyond the box's end (|z| <= 1.5, the ends fitted
+    to the field: 290 of 1163 elements beyond them, 318 of 1207 after). Not
+    attributed: whether the refined node is off the previous mesh's own
+    boundary near the axis, or the band paths miss it.
   - HELD (the user, 2026-11-20): THE j = 0 BOX CRAWLS ON THE CUT RULE WHERE ONE ELEMENT'S OWN psi_h SITS
     NEXT TO A CHANGE OF ITS CUT'S TOPOLOGY (M-499, M-550, M-551): two arcs
     in one element (n = 16, element 423), an arc with both ends on one edge
