@@ -743,7 +743,9 @@ namespace meq
 			/// f(), dFdPsi() and normalisationDerivatives() with the support's
 			/// gate not applied, and F's slopes in R and z. The whole of F is
 			/// the plasma term here, so the borders' scaled forms are these, and
-			/// each label's jump is F at that label's flux.
+			/// each label's jump is F at that label's flux. In Gauge::Midplane
+			/// the knot columns read a cut element's inside rule through
+			/// crossingDerivativesInsidePlasma().
 			bool admitsCutEdge() const override;
 			double fInsidePlasma( double radius, double z, double psi ) const override;
 			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
