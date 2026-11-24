@@ -272,10 +272,12 @@ namespace meq
 		int total = 0;
 		mfem::Array< int > work;
 		auto const *recordRead = records.Read();
+		// K3's own overflow; an element the construction in double moved to
+		// the host is counted apart (motionDiffers).
 		mfem::reduce( built, total,
 		              [ = ] MFEM_HOST_DEVICE ( int k, int &r )
 		              {
-		                      r += recordRead[ k ].overflow != 0 ? 1 : 0;
+		                      r += recordRead[ k ].overflow != 0 && recordRead[ k ].motionDiffers == 0 ? 1 : 0;
 		              },
 		              mfem::SumReducer< int >{}, true, work );
 		overflows = total;

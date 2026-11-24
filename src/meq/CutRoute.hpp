@@ -549,9 +549,9 @@ namespace meq
 			mfem::Array< int > const &cutFlags() const;
 			int deviceCount() const;
 			std::vector< int > const &hostElements() const;
-			/// K3's overflow at the last locate(), and over the route's life:
-			/// with the rule's own derivative, the elements whose
-			/// construction in double differs (motionDifferCount()) among them.
+			/// K3's overflow at the last locate(), and over the route's life.
+			/// The elements whose construction in double differs are the
+			/// host's too, and counted apart (motionDifferCount()).
 			int overflowCount() const;
 			long overflowTotal() const;
 			/// Host-classified elements found cut at the last locate(), and
@@ -728,7 +728,7 @@ namespace meq
 	/// K3. With @a motion, the construction in double as well; an element
 	/// whose construction in double does not place the working precision's
 	/// point counts is flagged as overflow, the host's, and counted into
-	/// @a mismatches.
+	/// @a mismatches and not into @a overflows.
 	bool cutLeavesKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &coefficients,
 	                      mfem::Array< int > const &list, int built, int capacity, int pointBound,
 	                      mfem::Array< CutLeaf< mfem::real_t > > &leaves, mfem::Array< CutElementRecord > &records,

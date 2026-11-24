@@ -718,7 +718,7 @@ namespace meq
 
 		// The edge parts on the rule's own derivative, on the device-built
 		// elements; the host's slots take theirs from the host below.
-		if ( physics.ownDerivative != 0 && built > 0 )
+		if ( physics.ownDerivative != 0 && built > 0 && !hostTermsOnly )
 		{
 			if ( !motionLocated )
 				return false;
