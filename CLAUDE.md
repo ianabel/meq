@@ -577,10 +577,13 @@ The checklist; the measurement and the story of each is in the file named.
   `θ = 10`** wherever the file sets no `Tau`, `TauScaling` or
   `TauFloorRadius` (`Run::Impl::followingTheta()`; an empirical margin, the
   user's exception to derived defaults, M-348, M-349, M-564), and not beside
-  a Solov'ev source or a target `q`; **under `--device`, `cpu` included, the
+  a Solov'ev source; a `q`-driven run takes it, its tangents' `ψ*` and `q*`
+  carrying `τ`'s derivative (`reconstructFields()` through MFEM's
+  `ReconstructTangent()`, → **[M-575](MEASUREMENTS.md#m-575)**); **under `--device`, `cpu` included, the
   default is the fixed `τ` and the key is refused**: its residual and
-  gradient take upstream's seam (M-540), but its border columns, its frozen
-  reconstruction `τ` and a rotating source's residual are host loops
+  gradient take upstream's seam (M-540), but its border columns, its
+  reconstruction and the reconstruction's tangent, and a rotating source's
+  residual are host loops
   (DEVICE-PLAN.md §8). So host and device defaults differ, and a parity
   comparison sets `Tau` or runs every arm under `--device`.
 * **`TauScaling = "diffusion"` is `τ₀/max(R, R_f)`, and `R_f ≤ 0` is

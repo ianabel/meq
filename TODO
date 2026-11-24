@@ -38,6 +38,38 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     M-498). The candidate fix
     is a goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
+  - A MIRROR'S FIELD-LINE EXTRACTION COSTS n m^2 IN ITS FIT (found 2026-11-23,
+    unfixed; HELD by the user's status review). GF1, k = 3, midplane gauge,
+    12 lines at 33 nodes (manta/session's BandEdgeSweep ladder, the snapshot
+    timed apart from the solve, under concurrent load):
+      mesh            elements   extraction   samples n per line   modes m
+      PlasmaSize 0.1  1163       103 s        3.8k to 4.6k         128
+      level 1         4652       883 s        7.6k to 9.1k         256
+      level 2         18.6k      1664 s       15.2k to 18.2k       256
+    L0 to L1 is 8.6x (n and m doubled: n m^2 says 8x), L1 to L2 1.9x (n
+    doubled). Every stack sample of the 57,467-element extraction (MaNTA's
+    loop mesh, PlasmaSize 0.01, k = 3), taken under gdb, is in
+    fitOpenSurface()'s Eigen::JacobiSVD, called from MirrorExtraction's
+    traceLine() and its doubling mode ladder; that extraction ran over three
+    hours unfinished. n doubles with each refinement because the fit samples
+    the trace no sparser than its median spacing (M-492) and the trace steps
+    a fraction of an element; m doubles while the fit's midpoint distance
+    halves, which past 128 it still does. main's file extraction runs the
+    same fit, so MaNTA's loop pays it on that mesh (not timed on main's
+    binary). The tracer's FindPoints fallback is not the cost: about 128
+    scans at 1163 elements and under 128 more at 57,467.
+    THE OPTIONS, a design decision:
+    1. Answer-neutral, not linear: fitOnBasis() (open fits use the solution
+       only) on ColPivHouseholderQR in place of JacobiSVD with thin U and V,
+       and the ladder's rungs off one unpivoted QR's leading blocks. Still
+       n m^2; the gain is unmeasured.
+    2. Linear in n, a change of the fit: each rung fitted on the trace's
+       Hermite interpolant at c m points (c about 4), the ladder still judged
+       at every sample's midpoint (O( n m ) by Clenshaw). O( n m + m^3 );
+       M-492's rates and the mirror pins to be re-measured.
+    3. m bounded: the ladder stopped at a derived tolerance (the trace's own
+       accuracy, or a fraction of the 5e-7 target scaled by the line), with
+       2 making the extraction linear in the mesh.
   - ADAPTIVE GF1 STOPS IN THE WARM TRANSFER (found 2026-11-22, unfixed).
     REPRODUCER: tools/geq-benchmark/cases/gf1/meq.toml with PolynomialDegree
     = 3, TauScaling and Tau removed (the host's following tau), and
@@ -117,13 +149,12 @@ Raised 2026-11-22, the user: think about how to speed it up. Not started.
   - CONTINUOUS q AS A NEWTON UNKNOWN. Carry q~ (or psi~) in the bordered
     Newton beside the trace, so the reconstruction is part of the solve
     rather than a post-process, and E' differentiates a state variable.
-    That removes the Reconstruct() pass and its frozen-tau gap (the same gap
-    that keeps the q-driven loop off the following tau). The price is a
+    That removes the Reconstruct() pass. The price is a
     larger system. It would not remove the extraction's own root finds and
     fits, so it answers MC-6's derivative more than the cost.
   - IN BETWEEN. Keep the reconstruction a post-process, but update it
-    incrementally from the Newton step (q~ is linear in psi*, q* at fixed
-    tau), and make the extraction's geometry a Newton-tracked quantity
+    incrementally from the Newton step (the reconstruction's tangent,
+    reconstructFields(), takes the step to first order under either tau), and make the extraction's geometry a Newton-tracked quantity
     updated by its own tangent (E' times the step) with an occasional
     re-root. This is tier 1's machinery (MC-6) used for speed.
  at j = 0 does not converge under refinement
@@ -2400,13 +2431,16 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     TauFollowsReaction = 10 IS THE HOST'S DEFAULT, boxes included, wherever
     the file sets no Tau key (Run::Impl::followingTheta(), M-564); --device
     keeps a fixed tau and the refusal until DEVICE-PLAN.md section 8's
-    stages 2-5 land, as do a Solov'ev source and a q-driven run, beside
-    whose target q the key is refused: the retained linearisation carries
-    the face term with every border (M-573), but the loop differentiates q
-    along a tangent's psi* (reconstructFields()), and the reconstruction
-    holds tau at the solved psi_h, so a tangent's psi* misses tau's own
-    derivative -- what lifts it is the reconstruction's tau-derivative of
-    a tangent, host and POD. theta = 10 is an
+    stages 2-5 land, as does a Solov'ev source. A q-driven run takes it:
+    the retained linearisation carries the face term with every border
+    (M-573), and the tangents' psi* and q* carry tau's derivative along the
+    state, psi_ax, psi_bnd and the knot's gg' (reconstructFields() through
+    MFEM's per-element ReconstructTangent(), M-575; MaNTA's E' (MC-6, D9)
+    reads the same tangent). Open from it: the flux-law anisotropy's
+    tangent, which MFEM deferred (section 5 of
+    ../mfem-hdg-dev/doc/HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md), so
+    reconstructFields() refuses every flux-law anisotropy; and the batched
+    tangent under a Device (DEVICE-PLAN.md section 8). theta = 10 is an
     empirical margin, the user's documented exception to derived defaults:
     the bound c_K/lambda_K <= ( c_K/cbar_dK )/theta holds by construction
     only where theta exceeds how far c peaks inside an element above its
@@ -2470,15 +2504,15 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
   * THE DEVICE, which is why it is the host's default only. The
     residual and gradient take upstream's seam wherever MEQ's device
     integrand does (M-540); the border columns' face term, the frozen tau of
-    the reconstruction, and every RotatingSource residual -- every case the
+    the reconstruction and its tangent, and every RotatingSource residual -- every case the
     following tau was made for -- are still host loops, so the driver
     refuses the key under --device. DEVICE-PLAN.md section 8 has the rest.
-    At meq-integration 33fe4a5e4e (not yet in the installs) upstream's
-    BuildFaceStabTables has a device route, which MEQ's seam reaches only
+    Upstream's BuildFaceStabTables has a device route (both installs, from
+    meq-integration 33fe4a5e4e), which MEQ's seam reaches only
     if HDGDiffusionIntegrator's radius is a GridFunctionCoefficient of the
     degree-1 coordinate field (component 1), as the flux mass's is. Today it
     is radiusCoefficient, a FunctionCoefficient, which keeps the tables on
-    a host loop once per mesh. Switch it at the next refresh.
+    a host loop once per mesh. Switch it.
 
   WHAT CLOSES IT. A run at a pressure no case was swept for -- GF1 at the box
   default with the formula in place of tau0 = 30 -- solving from the vacuum

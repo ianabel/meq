@@ -989,10 +989,11 @@ struct meq::Run::Impl
 	 * defaultTauFollowsReaction, and a fixed tau wherever the file fixes tau
 	 * (Tau, TauScaling or TauFloorRadius), under --device (any, cpu included,
 	 * so a parity run compares one discretisation: the following tau's
-	 * border columns, frozen reconstruction tau and a rotating source's
-	 * residual are host loops, DEVICE-PLAN.md section 8), beside a Solov'ev
-	 * source (no reaction) and in a q-driven run (its retained linearisation
-	 * does not carry the face term). A fixed tau's answer is checked against
+	 * border columns, the reconstruction and its tangent and a rotating
+	 * source's residual are host loops, DEVICE-PLAN.md section 8) and beside a
+	 * Solov'ev source (no reaction). A q-driven run takes it too: its
+	 * tangents' psi* carry tau's derivative (MEASUREMENTS.md M-575). A fixed
+	 * tau's answer is checked against
 	 * the element fold criterion and refused past it (MEASUREMENTS.md M-560).
 	 */
 	double followingTheta() const;
@@ -2178,8 +2179,8 @@ int meq::Run::Impl::configure()
 		// A tau THAT FOLLOWS THE REACTION is state dependent, which puts the
 		// face constraint on MFEM's live non-linear slot. Its residual and
 		// gradient take upstream's device seam where the device integrand
-		// does; its border columns' face term, the frozen tau of the
-		// reconstruction and a rotating source's residual are host loops
+		// does; its border columns' face term, the reconstruction and its
+		// tangent, and a rotating source's residual are host loops
 		// (DEVICE-PLAN.md section 8). Refused rather than run there.
 		if ( namedDevice && config->getDiscretisation().tauFollowsReaction > 0.0 )
 		{
@@ -2919,8 +2920,7 @@ double meq::Run::Impl::followingTheta() const
 	if ( discretisation.tauFollowsReaction > 0.0 )
 		return discretisation.tauFollowsReaction;
 	meq::SourceConfig const &source = config->getSource();
-	if ( discretisation.tauGiven || deviceGiven || source.type == meq::SourceType::Soloviev
-	     || ( source.type == meq::SourceType::MHD && !source.getMHD().safetyFactorFile.empty() ) )
+	if ( discretisation.tauGiven || deviceGiven || source.type == meq::SourceType::Soloviev )
 		return 0.0;
 	return meq::DiscretisationConfig::defaultTauFollowsReaction;
 }

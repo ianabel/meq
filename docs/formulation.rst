@@ -240,7 +240,9 @@ at every face point, with :math:`\tau_b` the stabilisation above and
 :math:`c` read at the iterate's own :math:`\psi` there. :math:`\tau` then
 depends on the solution, as Nguyen, Peraire and Cockburn's :math:`s(u, \hat u)`
 does, and MEQ carries its derivative into every block and border column of
-the Jacobian, so Newton is quadratic. Where the reaction is weak — the
+the Jacobian, so Newton is quadratic, and into the tangent of the
+reconstruction :math:`\psi^*`, :math:`q^*`, which a :math:`q`-driven run
+differentiates. Where the reaction is weak — the
 vacuum, the edge — it is :math:`\tau_b` exactly. It does not lift a fold the
 posed problem has of its own. On the faces of an element it gives
 :math:`(k+1)\int_{\partial K}\tau\,ds/|K| \ge \theta\,\bar c_{\partial K}`,
