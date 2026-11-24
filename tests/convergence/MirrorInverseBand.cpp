@@ -40,7 +40,7 @@ namespace
 
 	/// Newton's constant, each step at most this times the square of the one
 	/// before: measured at most 4 on the rotating mirror and 173 on GF1's
-	/// coarsest mesh (M-577); a linear iteration at a tenth per step would read
+	/// coarsest mesh (M-580); a linear iteration at a tenth per step would read
 	/// 1e5 by its fourth.
 	double const quadraticConstant = 1000.0;
 
@@ -329,7 +329,7 @@ namespace
 
 /*
  * IE-1'S ACCEPTANCE on examples/mirror-rotating.toml as shipped (k = 2,
- * PlasmaSize 0.02), MEASUREMENTS.md M-577:
+ * PlasmaSize 0.02), MEASUREMENTS.md M-580:
  *
  *   - Newton from psi~'s contours: at most three full steps, quadratic (two
  *     in single, where psi~ is float and the derived tolerance its round-off);
@@ -391,7 +391,7 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 
 /*
  * IE-2'S ACCEPTANCE on examples/mirror-rotating.toml as shipped
- * (MEASUREMENTS.md M-578): THE FAMILY THE RUN SERVES IS READ OFF THE BAND.
+ * (MEASUREMENTS.md M-581): THE FAMILY THE RUN SERVES IS READ OFF THE BAND.
  *
  *   - the band's counts derived from its coefficient tails, each rung's
  *     Newton full steps, every node within HDG's error of psi~'s contours;
@@ -463,7 +463,7 @@ namespace
 
 /*
  * GF1 ON THE DEFAULT SIGMA AXIS, TWO DOMAINS SPLIT AT THE MIDPLANE
- * (MEASUREMENTS.md M-577): its midplane current bends every line within a few
+ * (MEASUREMENTS.md M-580): its midplane current bends every line within a few
  * centimetres of z = 0, and the split puts Chebyshev's clustering there (one
  * domain does not resolve it). Newton in four quadratic steps from the rays,
  * D ( psi_b - psi_a ) > 0, and every node within HDG's own error of psi~'s
@@ -495,7 +495,7 @@ BOOST_AUTO_TEST_CASE( gf1sBandSolvesOnTheDefaultSigmaAxis )
  * GF1 AT alpha = 102/1024, WITH ITS COUNTS DERIVED: nine nodes a half hold no
  * discrete solution near the rays' start there (Newton's first step is 0.42 of
  * the extent), so the ladder refines that rung and solves at the next
- * (MEASUREMENTS.md M-578); BandEdgeSweep's control runs it.
+ * (MEASUREMENTS.md M-581); BandEdgeSweep's control runs it.
  */
 BOOST_AUTO_TEST_CASE( gf1sBandSolvesWhereItsFirstRungCannot )
 {

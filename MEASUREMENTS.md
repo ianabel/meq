@@ -24457,7 +24457,7 @@ at 17 x 2 x 17 in both runs, and carbon's content moves 3.2e-3, 1.97e-2 `r`.
 At 33 x 2 x 65 every row is the 33 x 2 x 33 row to its third figure (carbon's
 content at `alpha = 123/1024` 1.555e-3, 9.4e-3 `r`): the band is converged in
 its counts there, and its contents' movement is the equilibria's as the band
-reads them, at GF1's coarsest mesh, where HDG's own error is 1.2e-3 m (M-578).
+reads them, at GF1's coarsest mesh, where HDG's own error is 1.2e-3 m (M-581).
 
 **In single** every row is within the bound, to its noise of double's beyond
 `alpha = 41/1024`: at `alpha = 20/1024` carbon's tube content moves 1.6e-07,
@@ -24941,7 +24941,7 @@ has not built and `reconstructFields()` refuses.
 --run_test=border/theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`;
 `DriverAcceptance --run_test=aQDrivenRunConvergesOnTheFollowingTau`.
 
-### M-576
+### M-579
 
 **THE INVERSE BAND'S COLLOCATION AGAINST A CLOSED FORM (IE-0).**
 `meq::solveInverseBand()` (`src/meq/InverseBand.cpp`) on
@@ -24983,9 +24983,9 @@ less than 2x to spare at 65 x 65.
 **COST** of a Newton step at 33 x 65 (4290 unknowns, a dense LU): 0.18 s to
 assemble the residual and its Jacobian, row-major; about 5.6 s for Eigen's
 partial-pivoting LU, which MEQ builds for SSE2 alone; a single-thread MKL
-LAPACK `dgetrf` takes about 2 s (M-577).
+LAPACK `dgetrf` takes about 2 s (M-580).
 
-### M-577
+### M-580
 
 **A SHIPPED MIRROR'S BAND AS A FIELD-ALIGNED INVERSE EQUILIBRIUM (IE-1).**
 `meq::Run::inverseBand()` on `psi_N` in `[ 0.08, 0.92 ]` of the solved
@@ -25068,7 +25068,7 @@ Newton step is one dense LU: an interior equilibrium row couples every
 unknown (`d_psi` of a quantity built from `X_sigma`), so the Jacobian is 44%
 full at 17 x 33 and 47% at 33 x 65 (`InverseBandTests`' `printJacobianFill`).
 
-### M-578
+### M-581
 
 **THE BAND'S FAMILY AGAINST THE TRACED EXTRACTION, AND ITS COST (IE-2).** The
 run's mirror family read off the band (`meq::inverseBandFamily()`, the counts

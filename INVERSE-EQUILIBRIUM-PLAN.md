@@ -96,7 +96,7 @@ a slot.
   a rotating mirror's current bends every line, as well as at the throats: GF1's
   current bends its lines within a few centimetres of z = 0, which one domain does
   not resolve (Newton does not converge at 33 nodes or fewer, and 65 leave
-  1.3 mm), and two do from 25 nodes a half (→ **[M-577](MEASUREMENTS.md#m-577)**).
+  1.3 mm), and two do from 25 nodes a half (→ **[M-580](MEASUREMENTS.md#m-580)**).
   **σ per half is MaNTA's s (DM6)**: on an up–down symmetric line σ = 0 is the
   midplane and each half's σ its normalised arc length, so the band's nodes on
   each half are MaNTA's CGL nodes; on an asymmetric line each half's own
@@ -116,7 +116,7 @@ a slot.
   under-read the truncation, by 150× in a slot on the closed form. Past that a
   rung refines one direction, the one with the larger tail, since doubling both
   costs the LU 64×. Each is a
-  parameter, tested off-default (→ **[M-578](MEASUREMENTS.md#m-578)**). A
+  parameter, tested off-default (→ **[M-581](MEASUREMENTS.md#m-581)**). A
   session freezes the counts it settled at (`MirrorGeometry::bandPsiNodes`,
   `bandSigmaNodes`, `bandSigmaDomains`).
 - **Each Newton step is one dense LU.** An interior equilibrium row couples every
@@ -124,7 +124,7 @@ a slot.
   at 33 × 65, so a sparse direct solve has no structure to exploit. Assembly
   takes 0.18 s there; MKL LAPACK's LU, handed in through
   `InverseBandOptions::denseSolve`, about 2 s; Eigen's, the MFEM-free default,
-  about 5.6 s (→ **[M-576](MEASUREMENTS.md#m-576)**).
+  about 5.6 s (→ **[M-579](MEASUREMENTS.md#m-579)**).
 
 ### The solve
 - **One Newton,** with an exact Jacobian: the collocation equations differentiated
@@ -142,7 +142,7 @@ a slot.
   solve is refused by name. Only a step that would fold the map is damped.
 - **Single precision.** The Newton runs in double in both builds; its working
   precision is a choice only so that single's floor could be measured (a few ε
-  of the extent, not N²ε, M-576). A single build's ψ̃ is float, and the derived
+  of the extent, not N²ε, M-579). A single build's ψ̃ is float, and the derived
   step tolerance is the data's round-off, 64 ε of it (`dataEpsilon`).
 - **The cross-check is built in.** HDG and the inverse solve are two
   discretisations of one equilibrium. In the band their difference is HDG's
@@ -180,9 +180,9 @@ extraction.
 
 | | | acceptance |
 |---|---|---|
-| **IE-0** | **done** — a closed form in a box (concentric circles cut by tilted ends, non-orthogonal): the inverse operator and the collocation, `InverseBandTests` | geometric in each count to 1e-12; the value to 1e-10; the Jacobian against a ladder of central differences; single's floor at a few ε (→ **[M-576](MEASUREMENTS.md#m-576)**) |
-| **IE-1** | **done on one σ domain for the rotating mirror and on two for GF1** — the fixed-boundary solve warm from ψ̃, `MirrorInverseBand`, `Run::inverseBand()` | three (GF1: four) quadratic Newton steps; X against ψ̃'s contours at HDG's error, falling at HDG's rate; geometric in the counts at fixed boundary data down to the boundary data's own smoothness. GF1 on one domain is red, `gf1sBandSolvesOnTheDefaultSigmaAxis`, until the σ axis is decided (→ **[M-577](MEASUREMENTS.md#m-577)**) |
-| **IE-2** | **done in the file output and `Run::mirrorSurfacesAt()`** — the slots, `meq::inverseBandFamily()`, the counts derived from the tails, `MirrorInverseBand`'s `theMirrorFamilyIsReadOffTheBand`; **the session's swap waits on `manta/session` merging `main`** (below) | each slot against the extraction at the extraction's own accuracy, run once as a bespoke cross-check (never the ladder); cost against the extraction (→ **[M-578](MEASUREMENTS.md#m-578)**) |
+| **IE-0** | **done** — a closed form in a box (concentric circles cut by tilted ends, non-orthogonal): the inverse operator and the collocation, `InverseBandTests` | geometric in each count to 1e-12; the value to 1e-10; the Jacobian against a ladder of central differences; single's floor at a few ε (→ **[M-579](MEASUREMENTS.md#m-579)**) |
+| **IE-1** | **done on one σ domain for the rotating mirror and on two for GF1** — the fixed-boundary solve warm from ψ̃, `MirrorInverseBand`, `Run::inverseBand()` | three (GF1: four) quadratic Newton steps; X against ψ̃'s contours at HDG's error, falling at HDG's rate; geometric in the counts at fixed boundary data down to the boundary data's own smoothness. GF1 on one domain is red, `gf1sBandSolvesOnTheDefaultSigmaAxis`, until the σ axis is decided (→ **[M-580](MEASUREMENTS.md#m-580)**) |
+| **IE-2** | **done in the file output and `Run::mirrorSurfacesAt()`** — the slots, `meq::inverseBandFamily()`, the counts derived from the tails, `MirrorInverseBand`'s `theMirrorFamilyIsReadOffTheBand`; **the session's swap waits on `manta/session` merging `main`** (below) | each slot against the extraction at the extraction's own accuracy, run once as a bespoke cross-check (never the ladder); cost against the extraction (→ **[M-581](MEASUREMENTS.md#m-581)**) |
 | **IE-3** | Smoothness (MC-2's contract) | noise and departure within contract, with no kink (there is no interior reading of ψ_h) |
 | **IE-4** | E′ and E′ᵀ | against central differences; the dot-product test; cost per direction |
 | **IE-5** | Asymmetric lines | σ₀ ≠ 0, MaNTA's per-half s, on an asymmetric fixture |
@@ -234,9 +234,9 @@ have settled the method.
   target and falling as the mesh refines its polygon. The measured alternative
   is the natural cubic spline through the same vertices (`meq::splineEnd()`,
   `Run::InverseBandRequest::smoothEnds`): ψ geometric to 9e-10 m at 25 nodes, the
-  gap to ψ̃ unmoved (M-577). It is revisited only if a slot misses 5e-7.
+  gap to ψ̃ unmoved (M-580). It is revisited only if a slot misses 5e-7.
 - **ψ is smooth enough for Chebyshev** in the band: geometric in the interior,
-  the corners the only floor (M-577). Elements in ψ are not needed.
+  the corners the only floor (M-580). Elements in ψ are not needed.
 - **Where the band meets the cut rule.** In the band the inverse solve is
   independent of the cut rule. The labels stay HDG's.
 - **A device route.** The band is a small dense problem on the host: its LU is

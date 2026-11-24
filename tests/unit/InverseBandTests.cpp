@@ -236,7 +236,7 @@ BOOST_AUTO_TEST_CASE( theJacobianIsTheResidualsCentralDifference )
 
 /*
  * SPECTRAL CONVERGENCE IN EACH COUNT, the other held where its own error is
- * far below: geometric, at the fixture's own rate (MEASUREMENTS.md M-576). In
+ * far below: geometric, at the fixture's own rate (MEASUREMENTS.md M-579). In
  * psi the nearest singularity is the lower end's tangency to the circle of
  * psi = 0.096, outside the band, and the error falls about 20x per four nodes;
  * in sigma the map is entire and it falls about 20x per two.
@@ -334,7 +334,7 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticFromTheWarmStart )
 }
 
 /*
- * SINGLE WORKING PRECISION'S FLOOR (MEASUREMENTS.md M-576): the closed form to
+ * SINGLE WORKING PRECISION'S FLOOR (MEASUREMENTS.md M-579): the closed form to
  * a few epsilon of the extent, not to N^2 epsilon -- the residual's
  * differentiated round-off is undone by J^-1.
  */

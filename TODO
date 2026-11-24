@@ -127,7 +127,7 @@ Raised 2026-11-22, the user; the band replaces it (INVERSE-EQUILIBRIUM-PLAN.md).
 ================================================================================
 
   The run's family is the band's, read off a field-aligned inverse
-  equilibrium (IE-2, M-578): on the shipped rotating mirror 4.9 s where the
+  equilibrium (IE-2, M-581): on the shipped rotating mirror 4.9 s where the
   traced extraction takes 98 s, at the extraction's own accuracy. A
   session's snapshot (manta/session, MC-1) still calls
   meq::extractMirrorGeometry(), 12.8 s on the rotating mirror at k = 3 against
