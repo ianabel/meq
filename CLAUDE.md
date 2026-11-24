@@ -323,12 +323,7 @@ throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
 arms are red in single on `theCutSourceIsTheIntegratorsOnEveryCutElement`'s
 Jacobian, 330 to 543 eps against 64: K4 takes the transport form and the
 host the cut rule's own derivative, until K4 carries it (→
-**[M-574](MEASUREMENTS.md#m-574)**, `TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
-bound is tightest: carbon's tube content moves 3.9e-5 between two single
-solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
-from double's in `ψ_inner` and 5.4e-5 in the carbon density
-(→ **[M-570](MEASUREMENTS.md#m-570)**, `TODO`, *Single precision at
-double's standard*). The anisotropic suites are qualified
+**[M-574](MEASUREMENTS.md#m-574)**, `TODO`). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its

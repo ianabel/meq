@@ -24412,8 +24412,8 @@ edge*). Branch `py6-band-edge`.
 
 ### M-570
 
-**ON GF1 THE KEY RESULTS MOVE WITH alpha BY AT MOST 8.2e-3 TIMES THE EDGE
-RATIO, AND BY MEQ's 5e-7 ACCURACY TARGET AT AN EDGE RATIO OF 8.3e-3.**
+**ON GF1 THE KEY RESULTS MOVE WITH alpha BY AT MOST 9.5e-3 TIMES THE EDGE
+RATIO, AND BY MEQ's 5e-7 ACCURACY TARGET AT AN EDGE RATIO OF ABOUT 8e-3.**
 `BandEdgeSweep`: GF1 (`tools/geq-benchmark/cases/gf1`; rotating source,
 midplane gauge, three species, the box on the exact cut rule, `k = 2`,
 `PlasmaSize` 0.1). Each `alpha = m/1024` hands the case's tables over on
@@ -24424,59 +24424,47 @@ the only difference. Each column is the largest change over its group on the
 interior band `psi_N in [ 0.15, 0.85 ]`, relative to the control's largest
 value: **profiles** each species' true-midplane density at 41 fixed radii,
 **geometry** PY-5's `V'`, `L_par`, `B` at the midplane and throats, `R_max`
-and `R`, `B` at 33 nodes on lines at 12 Gauss labels, **field** `B_Z` on
-`z = 0` at the same radii, **contents** each species' tube content
-`int dpsi 2 pi int n dl/B` and the angular momentum. `r` is the run's own
-largest edge ratio (`band_edge_*`). Double, branch `py6-band-edge`,
-`runs/band-edge/sweep-double-m570.log`.
+and `R`, `B` at 33 nodes on lines at 12 Gauss labels, read off the band at
+counts held across the sweep (`MirrorBandPsiNodes = 33`,
+`MirrorBandSigmaNodes = 33`), **field** `B_Z` on `z = 0` at the same radii,
+**contents** each species' tube content `int dpsi 2 pi int n dl/B` and the
+angular momentum. `r` is the run's own largest edge ratio (`band_edge_*`).
 
 | `alpha` | `r` | profiles | geometry | field | contents | largest / `r` |
 |---|---|---|---|---|---|---|
-| 20/1024 | 3.04e-03 | 7.2e-08 | 8.5e-08 | 5.4e-09 | 6.6e-08 | 2.8e-05 |
-| 41/1024 | 2.26e-02 | 2.9e-06 | 2.2e-07 | 2.0e-07 | 2.3e-06 | 1.3e-04 |
-| 61/1024 | 5.97e-02 | 1.6e-05 | 2.1e-06 | 1.5e-06 | 1.3e-05 | 2.7e-04 |
-| 82/1024 | 1.04e-01 | 1.4e-05 | 7.7e-06 | 2.8e-06 | 9.2e-06 | 1.4e-04 |
-| 102/1024 | 1.35e-01 | 4.1e-05 | 9.9e-05 | 1.1e-04 | 7.0e-05 | 8.2e-04 |
-| 123/1024 | 1.65e-01 | 6.1e-04 | 1.3e-03 | 5.3e-04 | 6.8e-04 | 8.2e-03 |
-| 82/1024, `j = 3` | 1.04e-01 | 2.4e-04 | 2.3e-04 | 6.5e-05 | 1.6e-04 | 2.3e-03 |
-| 82/1024, C^2 | 1.04e-01 | 4.8e-05 | 2.8e-05 | 9.0e-06 | 3.7e-05 | 4.6e-04 |
+| 20/1024 | 3.04e-03 | 7.2e-08 | 7.3e-09 | 5.4e-09 | 8.1e-08 | 2.7e-05 |
+| 41/1024 | 2.26e-02 | 2.9e-06 | 4.1e-07 | 2.0e-07 | 2.3e-06 | 1.3e-04 |
+| 61/1024 | 5.97e-02 | 1.6e-05 | 2.8e-06 | 1.5e-06 | 1.0e-05 | 2.7e-04 |
+| 82/1024 | 1.04e-01 | 1.4e-05 | 8.9e-06 | 2.8e-06 | 1.0e-05 | 1.4e-04 |
+| 102/1024 | 1.35e-01 | 4.1e-05 | 1.0e-04 | 1.1e-04 | 9.7e-05 | 8.2e-04 |
+| 123/1024 | 1.65e-01 | 6.1e-04 | 5.7e-04 | 5.3e-04 | 1.6e-03 | 9.5e-03 |
+| 82/1024, `j = 3` | 1.04e-01 | 2.4e-04 | 6.5e-05 | 6.5e-05 | 1.3e-04 | 2.3e-03 |
+| 82/1024, C^2 | 1.04e-01 | 4.8e-05 | 1.1e-05 | 9.0e-06 | 1.6e-05 | 4.6e-04 |
 
-The movement is superlinear in `r` -- `r^1.77` between the two smallest
-`alpha` -- and steepens once the band edge passes the case's own taper at
-`psi_N = 0.1`, where the extension replaces profile that was not small.
-Off their defaults, `j = 3` moves the answer 17 times as far as `j = 2` and
-the C^2 join 3.4 times as far as C^1, at the same `alpha`. `BandEdgeSweep`
-asserts every row at `C r + 1e-6`, `C = 1e-2`, the same in both builds, red
-in single at its smallest `alpha` (below); the warning
-default `meq::bandEdgeWarningRatioDefault`, 8e-3, is the edge ratio at which
-the largest change reaches 5e-7, interpolated in `log r` between the two
-smallest rows (8.3e-3), rounded down.
+The movement is superlinear in `r` and steepens once the band edge passes the
+case's own taper at `psi_N = 0.1`, where the extension replaces profile that
+was not small. Off their defaults, `j = 3` moves the answer 17 times as far as
+`j = 2` and the C^2 join 3.4 times as far as C^1, at the same `alpha`.
+`BandEdgeSweep` asserts every row at `C r + 1e-6`, `C = 1e-2`, the same in
+both builds; the largest, carbon's tube content at `alpha = 123/1024`, reads
+9.5e-3. The warning default `meq::bandEdgeWarningRatioDefault`, 8e-3, is the
+edge ratio at which the largest change reaches 5e-7, interpolated in `log r`
+between the two smallest rows, rounded down.
 
-**In single** (`runs/band-edge/sweep-single-m570.log`), from `alpha = 41/1024`
-on every row is double's to its own noise, and every row is within the
-bound but one: at `alpha = 20/1024` carbon's tube content moves 3.9e-05 (and
-its density at fixed radii 1.0e-05), against `1e-2 r + 1e-6 = 3.1e-05`, where
-double moves 6.6e-08. That is single's GF1, not the extension: single's
-control against double's, the same run in the two builds, reads 6.5e-06 in
-`psi_inner`, 3.7e-06 in `psi_bnd`, 1.05e-05 in `B_Z` and 5.4e-05 in the
-true-midplane carbon density, and two single solves disagree by part of
-that. **One reading differs between the builds above the noise**: `B( psi, s )`
-at `alpha = 123/1024` moves 1.35e-03 in double and 1.4e-04 in single, every
-other quantity of that row agreeing to its second figure; without it that
-row's largest multiple is 4.1e-03 rather than 8.2e-03. Not attributed: `B` at
-a node is read from `q_h`, which jumps at element faces, and a node that
-changes element between the control and the band run would read such a
-jump -- `MANTA-EQUILIBRIUM-PLAN.md` MC-2's question.
+**The band's counts are held across the sweep** because derived counts can
+differ between neighbouring states: left derived, `alpha = 123/1024` settles
+at 17 x 2 x 17 in both runs, and carbon's content moves 3.2e-3, 1.97e-2 `r`.
+At 33 x 2 x 65 every row is the 33 x 2 x 33 row to its third figure (carbon's
+content at `alpha = 123/1024` 1.555e-3, 9.4e-3 `r`): the band is converged in
+its counts there, and its contents' movement is the equilibria's as the band
+reads them, at GF1's coarsest mesh, where HDG's own error is 1.2e-3 m (M-578).
 
-**Why each `alpha` has its own control.** The case's own tables at
-`MirrorBandEdge = 123/1024` against them at 0.05, nothing else changed, read
-6.6e-04 in `B( psi, s )`, 1.3e-03 in `B` at the midplane, 2.7e-05 in `V'`
-and up to 8.9e-04 in the contents, with 65 lines a family, and exactly zero
-in the profiles and the field at fixed radii: two families of lines over
-different bands, read at the same labels by the family's monotone cubic, see
-`B` -- read from `q_h`, which jumps at element faces -- at different faces.
-The extension's effect is below that floor at every `alpha` above, so the
-comparison is made between families over one band.
+**In single** every row is within the bound, to its noise of double's beyond
+`alpha = 41/1024`: at `alpha = 20/1024` carbon's tube content moves 1.6e-07,
+its density at fixed radii 4.1e-06, against `1e-2 r + 1e-6 = 3.1e-05`. A
+single run repeats to the digit (M-426), and single's GF1 itself sits
+6.5e-06 from double's in `psi_inner` and 5.4e-05 in the true-midplane carbon
+density: the band's contents read those solves' field, not their noise.
 
 ### M-571
 
