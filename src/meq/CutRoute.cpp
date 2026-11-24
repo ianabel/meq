@@ -118,6 +118,46 @@ namespace meq
 			std::copy( parts[ i ].first, parts[ i ].first + parts[ i ].second, data + tableOffsets[ i ] );
 		tableData.Read();
 
+		/*
+		 * THE CONSTRUCTION IN DOUBLE, for the rule's own derivative: the same
+		 * orders, guards and depth (SourceIntegrator's CutTable::exact), its
+		 * tables in the working tables' layout, uploaded once.
+		 */
+		{
+			CutRuleOptions< mfem::real_t > const &from = rule.options();
+			CutRuleOptions< double > options;
+			options.interfaceOrder = from.interfaceOrder;
+			options.gaussPoints = from.gaussPoints;
+			options.maximumDepth = from.maximumDepth;
+			options.vertexSnap = static_cast< double >( from.vertexSnap );
+			options.chordFloor = static_cast< double >( from.chordFloor );
+			options.interfaceTolerance = static_cast< double >( from.interfaceTolerance );
+			motionRule = std::make_shared< CutRule< double > const >( rule.degree(), options );
+			motionHostTables = motionRule->tables();
+			CutTables< double > const &d = motionHostTables;
+			std::vector< std::pair< double const *, int > > const motionParts = {
+				{ d.latticeInverse, count*count },
+				{ d.curveValue, p*( m + 1 ) },
+				{ d.curveDerivative, p*( m + 1 ) },
+				{ d.curveWeight, p },
+				{ d.trianglePosition, rows*( m + 2 ) },
+				{ d.triangleDa, rows*( m + 2 ) },
+				{ d.triangleDb, rows*( m + 2 ) },
+				{ d.triangleWeight, rows },
+				{ d.quadPosition, rows*( m + 3 ) },
+				{ d.quadDa, rows*( m + 3 ) },
+				{ d.quadDb, rows*( m + 3 ) },
+				{ d.quadWeight, rows },
+				{ d.fullA, rows },
+				{ d.fullB, rows } };
+			motionTableData.SetSize( tableOffsets.back() );
+			double *const motionData = motionTableData.HostWrite();
+			for ( std::size_t i = 0; i < motionParts.size(); ++i )
+				std::copy( motionParts[ i ].first, motionParts[ i ].first + motionParts[ i ].second,
+				           motionData + tableOffsets[ i ] );
+			motionTableData.Read();
+		}
+
 		// The lattice shapes: the element's own at the degree-k lattice,
 		// count x dof, as SourceIntegrator's latticeShapesOf() tabulates them.
 		latticeShape.SetSize( count*dofs );
@@ -179,6 +219,37 @@ namespace meq
 	bool DeviceCutRoute::prepared() const
 	{
 		return ready;
+	}
+
+	CutTables< double > DeviceCutRoute::motionTables() const
+	{
+		CutTables< double > t = motionHostTables;
+		double const *const base = motionTableData.Read();
+		t.latticeInverse = base + tableOffsets[ 0 ];
+		t.curveValue = base + tableOffsets[ 1 ];
+		t.curveDerivative = base + tableOffsets[ 2 ];
+		t.curveWeight = base + tableOffsets[ 3 ];
+		t.trianglePosition = base + tableOffsets[ 4 ];
+		t.triangleDa = base + tableOffsets[ 5 ];
+		t.triangleDb = base + tableOffsets[ 6 ];
+		t.triangleWeight = base + tableOffsets[ 7 ];
+		t.quadPosition = base + tableOffsets[ 8 ];
+		t.quadDa = base + tableOffsets[ 9 ];
+		t.quadDb = base + tableOffsets[ 10 ];
+		t.quadWeight = base + tableOffsets[ 11 ];
+		t.fullA = base + tableOffsets[ 12 ];
+		t.fullB = base + tableOffsets[ 13 ];
+		return t;
+	}
+
+	void DeviceCutRoute::setMotion( bool on )
+	{
+		motionWanted = on;
+	}
+
+	int DeviceCutRoute::motionDifferCount() const
+	{
+		return motionDiffers;
 	}
 
 	CutTables< mfem::real_t > DeviceCutRoute::deviceTables() const
@@ -278,9 +349,31 @@ namespace meq
 		records.SetSize( std::max( 1, listed ) );
 		pointCounts.SetSize( std::max( 1, 3*listed ) );
 		overflows = 0;
+		motionDiffers = 0;
+		motionLocated = motionWanted && !hostTermsOnly;
+		CutMotionInputs motion{};
+		if ( motionLocated && listed > 0 )
+		{
+			motionLeaves.SetSize( listed*capacity );
+			motionCurve.SetSize( listed*capacity*cutLeafMotionStride( motionHostTables ) );
+			motionRecords.SetSize( listed );
+			motion.tables = motionTables();
+			motion.latticeShape = latticeShape.Read();
+			motion.elementDofs = elementDofs.Read();
+			motion.state = potential.Read();
+			motion.potentialStart = potentialStart;
+			motion.interpolant = hasInterpolant ? interpolantData.Read() : nullptr;
+			motion.labels = labels.Read();
+			motion.signs = signs.Read();
+			motion.dofs = dofs;
+			motion.leaves = motionLeaves.Write();
+			motion.curve = motionCurve.Write();
+			motion.records = motionRecords.Write();
+		}
 		if ( listed > 0 && !hostTermsOnly
 		     && !cutLeavesKernel( tables, coefficients, deviceList, listed, capacity, bound, leaves, records,
-		                          pointCounts, overflows, largestHere ) )
+		                          pointCounts, overflows, largestHere, motionLocated ? &motion : nullptr,
+		                          motionDiffers ) )
 			return false;
 		largest = std::max( largest, largestHere );
 
@@ -382,8 +475,27 @@ namespace meq
 					v->UseDevice( true );
 				}
 			}
+			CutMotionPoints motionPoints{};
+			if ( motionLocated )
+			{
+				for ( int s = 0; s < 2; ++s )
+				{
+					motionX[ s ].SetSize( std::max( 1, totals[ s ] ) );
+					motionY[ s ].SetSize( std::max( 1, totals[ s ] ) );
+					motionW[ s ].SetSize( std::max( 1, totals[ s ] ) );
+					motionData[ s ].SetSize( std::max( 1, 3*count*totals[ s ] ) );
+					motionPoints.x[ s ] = motionX[ s ].Write();
+					motionPoints.y[ s ] = motionY[ s ].Write();
+					motionPoints.w[ s ] = motionW[ s ].Write();
+					motionPoints.motion[ s ] = motionData[ s ].Write();
+				}
+				motion.tables = motionTables();
+				motion.leaves = motionLeaves.ReadWrite();
+				motion.curve = motionCurve.ReadWrite();
+				motion.records = motionRecords.ReadWrite();
+			}
 			if ( !cutExpandKernel( tables, leaves, records, pointOffsets, listed, capacity, pointX, pointY,
-			                       pointW ) )
+			                       pointW, motionLocated ? &motion : nullptr, motionLocated ? &motionPoints : nullptr ) )
 				return false;
 		}
 		else
@@ -603,6 +715,28 @@ namespace meq
 		if ( !cutSumKernel( basis.view(), pointOffsets, built, listed, block, static_cast< int >( quantity ),
 		                    pointX, pointY, pointCoefficient, out, totalsOut ) )
 			return false;
+
+		// The edge parts on the rule's own derivative, on the device-built
+		// elements; the host's slots take theirs from the host below.
+		if ( physics.ownDerivative != 0 && built > 0 )
+		{
+			if ( !motionLocated )
+				return false;
+			CutMotionView view{};
+			for ( int s = 0; s < 2; ++s )
+			{
+				view.x[ s ] = motionX[ s ].Read();
+				view.y[ s ] = motionY[ s ].Read();
+				view.w[ s ] = motionW[ s ].Read();
+				view.motion[ s ] = motionData[ s ].Read();
+			}
+			view.records = records.Read();
+			view.tables = deviceTables();
+			view.latticeShape = latticeShape.Read();
+			view.count = count;
+			if ( !cutMotionKernel( inputs, view, list, pointOffsets, built, out, totalsOut ) )
+				return false;
+		}
 
 		// The host's share, into its slots.
 		if ( hostSlots.Size() > 0 )
