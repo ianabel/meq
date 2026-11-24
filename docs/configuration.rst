@@ -2180,15 +2180,22 @@ limiter; ``examples/limited-tokamak.toml`` and
      - ``0``
      - Beside ``[source] SupportShape = "box"`` only: the open field lines in
        a mirror's family, evenly spaced in :math:`\psi_N`. ``0`` derives it,
-       :math:`k + 1` lines per element the band spans on the midplane, plus
-       one. Otherwise at least 2. See :ref:`output-mirror-lines`.
+       one per node of the band's expansion in :math:`\psi`, as many as
+       determine it. Otherwise at least 2. See :ref:`output-mirror-lines`.
    * - ``MirrorNodeCount``
      - ``0``
      - A box's only: the nodes in :math:`s \in [-1, 1]` on each line,
        Chebyshev–Gauss–Lobatto points on each half, :math:`[-1, 0]` and
        :math:`[0, 1]`, sharing the midplane :math:`s = 0`. ``0`` derives it,
-       :math:`2M - 1` for :math:`M` the largest mode count of any line's fit,
-       so that each half carries :math:`M`. Otherwise odd and at least 3.
+       :math:`2M - 1` for :math:`M` the band's nodes on each half, so that
+       each half carries the band's own. Otherwise odd and at least 3.
+   * - ``MirrorBandPsiNodes``, ``MirrorBandSigmaNodes``
+     - ``0``
+     - A box's only: the band's own Chebyshev nodes in :math:`\psi` and in
+       :math:`\sigma` on each half (:ref:`output-mirror-lines`). ``0`` derives
+       each from the band's coefficient tails. Given, they hold across runs a
+       comparison of neighbouring states would otherwise see change, as a
+       derived count can between two of them. Otherwise at least 3.
    * - ``MirrorBandEdge``
      - ``0.08``
      - A box's only: :math:`\alpha`, strictly inside :math:`(0, 1/2)`, the
@@ -2202,7 +2209,7 @@ limiter; ``examples/limited-tokamak.toml`` and
      - ``1e-3``
      - A box's only: :math:`\delta`, in :math:`[0, 1)`. A line's status bit is
        set where its ratio of field strengths is below :math:`1 - \delta`,
-       with the worst residual of the line's fit of :math:`B`, relative to
+       with the resolution of :math:`B` along the line, relative to
        :math:`B` at the midplane, as a floor under :math:`\delta`; ``0``
        reads the bits at that floor alone. See :ref:`output-mirror-lines`.
 

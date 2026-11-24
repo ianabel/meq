@@ -107,7 +107,9 @@ namespace
 	}
 
 	/// The case's configuration, its inputs absolute, at the given prefix,
-	/// with the lines written at a node count fixed across the sweep, alpha
+	/// with the lines written at a node count fixed across the sweep, the
+	/// band they are read off at counts fixed too (a derived count can differ
+	/// between two neighbouring states), alpha
 	/// and, for a band run, TemperatureScale taken into the tables.
 	std::string configText( std::string const &prefix, double alpha, bool band,
 	                        std::string const &sourceKeys = std::string() )
@@ -129,7 +131,8 @@ namespace
 		std::snprintf( number, sizeof number, "%.17g", alpha );
 		replace( "\nPrefix = \"mirror-gf1\"\n",
 		         "\nPrefix = \"" + prefix + "\"\nFluxSurfaces = true\nMirrorLineCount = 17\n"
-		         "MirrorNodeCount = 33\nMirrorBandEdge = " + number + "\n", false );
+		         "MirrorNodeCount = 33\nMirrorBandPsiNodes = 33\nMirrorBandSigmaNodes = 33\n"
+		         "MirrorBandEdge = " + number + "\n", false );
 		if ( band )
 			replace( "TemperatureScale = 1.602176634e-19\n", "", true );
 		if ( !sourceKeys.empty() )

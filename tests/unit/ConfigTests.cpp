@@ -2937,9 +2937,12 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	BOOST_TEST( plain.getOutput().mirrorBandEdge == 0.08 );
 	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == 1.0e-3 );
 	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == meq::mirrorStatusThresholdDefault );
+	BOOST_TEST( plain.getOutput().mirrorBandPsiNodes == 0 );
+	BOOST_TEST( plain.getOutput().mirrorBandSigmaNodes == 0 );
 
 	for ( char const * key : { "MirrorLineCount = 7", "MirrorNodeCount = 9",
-	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4" } )
+	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4",
+	                           "MirrorBandPsiNodes = 17", "MirrorBandSigmaNodes = 33" } )
 	{
 		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
 		refuses( minimal() + "\n[output]\n" + key + "\n", "output." + name );
@@ -4794,6 +4797,10 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		{ "MirrorNodeCount = 1", "\n[output]\nMirrorNodeCount = 1\n", "output.MirrorNodeCount" },
 		{ "MirrorNodeCount = 8", "\n[output]\nMirrorNodeCount = 8\n", "output.MirrorNodeCount" },
 		{ "MirrorNodeCount = 3", "\n[output]\nMirrorNodeCount = 3\n", "" },
+		{ "MirrorBandPsiNodes = 17", "\n[output]\nMirrorBandPsiNodes = 17\nMirrorBandSigmaNodes = 33\n", "" },
+		{ "MirrorBandPsiNodes = 2", "\n[output]\nMirrorBandPsiNodes = 2\n", "output.MirrorBandPsiNodes" },
+		{ "MirrorBandSigmaNodes = -1", "\n[output]\nMirrorBandSigmaNodes = -1\n",
+		  "output.MirrorBandSigmaNodes" },
 		{ "MirrorBandEdge = 0.5", "\n[output]\nMirrorBandEdge = 0.5\n", "output.MirrorBandEdge" },
 		{ "MirrorBandEdge = 0", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
 		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",

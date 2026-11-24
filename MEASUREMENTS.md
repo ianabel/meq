@@ -24412,8 +24412,8 @@ edge*). Branch `py6-band-edge`.
 
 ### M-570
 
-**ON GF1 THE KEY RESULTS MOVE WITH alpha BY AT MOST 8.2e-3 TIMES THE EDGE
-RATIO, AND BY MEQ's 5e-7 ACCURACY TARGET AT AN EDGE RATIO OF 8.3e-3.**
+**ON GF1 THE KEY RESULTS MOVE WITH alpha BY AT MOST 9.5e-3 TIMES THE EDGE
+RATIO, AND BY MEQ's 5e-7 ACCURACY TARGET AT AN EDGE RATIO OF ABOUT 8e-3.**
 `BandEdgeSweep`: GF1 (`tools/geq-benchmark/cases/gf1`; rotating source,
 midplane gauge, three species, the box on the exact cut rule, `k = 2`,
 `PlasmaSize` 0.1). Each `alpha = m/1024` hands the case's tables over on
@@ -24424,59 +24424,47 @@ the only difference. Each column is the largest change over its group on the
 interior band `psi_N in [ 0.15, 0.85 ]`, relative to the control's largest
 value: **profiles** each species' true-midplane density at 41 fixed radii,
 **geometry** PY-5's `V'`, `L_par`, `B` at the midplane and throats, `R_max`
-and `R`, `B` at 33 nodes on lines at 12 Gauss labels, **field** `B_Z` on
-`z = 0` at the same radii, **contents** each species' tube content
-`int dpsi 2 pi int n dl/B` and the angular momentum. `r` is the run's own
-largest edge ratio (`band_edge_*`). Double, branch `py6-band-edge`,
-`runs/band-edge/sweep-double-m570.log`.
+and `R`, `B` at 33 nodes on lines at 12 Gauss labels, read off the band at
+counts held across the sweep (`MirrorBandPsiNodes = 33`,
+`MirrorBandSigmaNodes = 33`), **field** `B_Z` on `z = 0` at the same radii,
+**contents** each species' tube content `int dpsi 2 pi int n dl/B` and the
+angular momentum. `r` is the run's own largest edge ratio (`band_edge_*`).
 
 | `alpha` | `r` | profiles | geometry | field | contents | largest / `r` |
 |---|---|---|---|---|---|---|
-| 20/1024 | 3.04e-03 | 7.2e-08 | 8.5e-08 | 5.4e-09 | 6.6e-08 | 2.8e-05 |
-| 41/1024 | 2.26e-02 | 2.9e-06 | 2.2e-07 | 2.0e-07 | 2.3e-06 | 1.3e-04 |
-| 61/1024 | 5.97e-02 | 1.6e-05 | 2.1e-06 | 1.5e-06 | 1.3e-05 | 2.7e-04 |
-| 82/1024 | 1.04e-01 | 1.4e-05 | 7.7e-06 | 2.8e-06 | 9.2e-06 | 1.4e-04 |
-| 102/1024 | 1.35e-01 | 4.1e-05 | 9.9e-05 | 1.1e-04 | 7.0e-05 | 8.2e-04 |
-| 123/1024 | 1.65e-01 | 6.1e-04 | 1.3e-03 | 5.3e-04 | 6.8e-04 | 8.2e-03 |
-| 82/1024, `j = 3` | 1.04e-01 | 2.4e-04 | 2.3e-04 | 6.5e-05 | 1.6e-04 | 2.3e-03 |
-| 82/1024, C^2 | 1.04e-01 | 4.8e-05 | 2.8e-05 | 9.0e-06 | 3.7e-05 | 4.6e-04 |
+| 20/1024 | 3.04e-03 | 7.2e-08 | 7.3e-09 | 5.4e-09 | 8.1e-08 | 2.7e-05 |
+| 41/1024 | 2.26e-02 | 2.9e-06 | 4.1e-07 | 2.0e-07 | 2.3e-06 | 1.3e-04 |
+| 61/1024 | 5.97e-02 | 1.6e-05 | 2.8e-06 | 1.5e-06 | 1.0e-05 | 2.7e-04 |
+| 82/1024 | 1.04e-01 | 1.4e-05 | 8.9e-06 | 2.8e-06 | 1.0e-05 | 1.4e-04 |
+| 102/1024 | 1.35e-01 | 4.1e-05 | 1.0e-04 | 1.1e-04 | 9.7e-05 | 8.2e-04 |
+| 123/1024 | 1.65e-01 | 6.1e-04 | 5.7e-04 | 5.3e-04 | 1.6e-03 | 9.5e-03 |
+| 82/1024, `j = 3` | 1.04e-01 | 2.4e-04 | 6.5e-05 | 6.5e-05 | 1.3e-04 | 2.3e-03 |
+| 82/1024, C^2 | 1.04e-01 | 4.8e-05 | 1.1e-05 | 9.0e-06 | 1.6e-05 | 4.6e-04 |
 
-The movement is superlinear in `r` -- `r^1.77` between the two smallest
-`alpha` -- and steepens once the band edge passes the case's own taper at
-`psi_N = 0.1`, where the extension replaces profile that was not small.
-Off their defaults, `j = 3` moves the answer 17 times as far as `j = 2` and
-the C^2 join 3.4 times as far as C^1, at the same `alpha`. `BandEdgeSweep`
-asserts every row at `C r + 1e-6`, `C = 1e-2`, the same in both builds, red
-in single at its smallest `alpha` (below); the warning
-default `meq::bandEdgeWarningRatioDefault`, 8e-3, is the edge ratio at which
-the largest change reaches 5e-7, interpolated in `log r` between the two
-smallest rows (8.3e-3), rounded down.
+The movement is superlinear in `r` and steepens once the band edge passes the
+case's own taper at `psi_N = 0.1`, where the extension replaces profile that
+was not small. Off their defaults, `j = 3` moves the answer 17 times as far as
+`j = 2` and the C^2 join 3.4 times as far as C^1, at the same `alpha`.
+`BandEdgeSweep` asserts every row at `C r + 1e-6`, `C = 1e-2`, the same in
+both builds; the largest, carbon's tube content at `alpha = 123/1024`, reads
+9.5e-3. The warning default `meq::bandEdgeWarningRatioDefault`, 8e-3, is the
+edge ratio at which the largest change reaches 5e-7, interpolated in `log r`
+between the two smallest rows, rounded down.
 
-**In single** (`runs/band-edge/sweep-single-m570.log`), from `alpha = 41/1024`
-on every row is double's to its own noise, and every row is within the
-bound but one: at `alpha = 20/1024` carbon's tube content moves 3.9e-05 (and
-its density at fixed radii 1.0e-05), against `1e-2 r + 1e-6 = 3.1e-05`, where
-double moves 6.6e-08. That is single's GF1, not the extension: single's
-control against double's, the same run in the two builds, reads 6.5e-06 in
-`psi_inner`, 3.7e-06 in `psi_bnd`, 1.05e-05 in `B_Z` and 5.4e-05 in the
-true-midplane carbon density, and two single solves disagree by part of
-that. **One reading differs between the builds above the noise**: `B( psi, s )`
-at `alpha = 123/1024` moves 1.35e-03 in double and 1.4e-04 in single, every
-other quantity of that row agreeing to its second figure; without it that
-row's largest multiple is 4.1e-03 rather than 8.2e-03. Not attributed: `B` at
-a node is read from `q_h`, which jumps at element faces, and a node that
-changes element between the control and the band run would read such a
-jump -- `MANTA-EQUILIBRIUM-PLAN.md` MC-2's question.
+**The band's counts are held across the sweep** because derived counts can
+differ between neighbouring states: left derived, `alpha = 123/1024` settles
+at 17 x 2 x 17 in both runs, and carbon's content moves 3.2e-3, 1.97e-2 `r`.
+At 33 x 2 x 65 every row is the 33 x 2 x 33 row to its third figure (carbon's
+content at `alpha = 123/1024` 1.555e-3, 9.4e-3 `r`): the band is converged in
+its counts there, and its contents' movement is the equilibria's as the band
+reads them, at GF1's coarsest mesh, where HDG's own error is 1.2e-3 m (M-581).
 
-**Why each `alpha` has its own control.** The case's own tables at
-`MirrorBandEdge = 123/1024` against them at 0.05, nothing else changed, read
-6.6e-04 in `B( psi, s )`, 1.3e-03 in `B` at the midplane, 2.7e-05 in `V'`
-and up to 8.9e-04 in the contents, with 65 lines a family, and exactly zero
-in the profiles and the field at fixed radii: two families of lines over
-different bands, read at the same labels by the family's monotone cubic, see
-`B` -- read from `q_h`, which jumps at element faces -- at different faces.
-The extension's effect is below that floor at every `alpha` above, so the
-comparison is made between families over one band.
+**In single** every row is within the bound, to its noise of double's beyond
+`alpha = 41/1024`: at `alpha = 20/1024` carbon's tube content moves 1.6e-07,
+its density at fixed radii 4.1e-06, against `1e-2 r + 1e-6 = 3.1e-05`. A
+single run repeats to the digit (M-426), and single's GF1 itself sits
+6.5e-06 from double's in `psi_inner` and 5.4e-05 in the true-midplane carbon
+density: the band's contents read those solves' field, not their noise.
 
 ### M-571
 
@@ -25022,3 +25010,193 @@ build, where the construction in double is the working one, has not run.
 `builds/replies-double` (host, double), 4 threads. **Reproduce.**
 `CutRouteTests` and `CutRouteParity` with `MEQ_TEST_DEVICE=cuda` and
 `debug`; `CutRouteTests` on the host in both builds.
+
+### M-579
+
+**THE INVERSE BAND'S COLLOCATION AGAINST A CLOSED FORM (IE-0).**
+`meq::solveInverseBand()` (`src/meq/InverseBand.cpp`) on
+`InverseBandTests`' circle family: `psi = ( ( R - 0.2 )^2 + Z^2 )/2`, the band
+`r` in `[ 0.5, 0.9 ]`, cut by the ends `z = -+0.4 +- 0.1 ( R - 0.6 )`, so that
+`F = -( 1 + 0.2/R )` and the exact `X( psi, sigma )` is each circle's arc at
+uniform angle -- not orthogonal, since each line's end angles move with
+`psi`. Warm from the rays (`meq::inverseBandWarmStart()`); the error is the
+worst node's distance from the closed form over the extent `max( |R|, |Z| )`.
+Double, Eigen's LU:
+
+| psi x sigma | error | | psi x sigma | error |
+|---|---|---|---|---|
+| 5 x 25 | 1.1e-03 | | 33 x 5 | 2.0e-04 |
+| 9 x 25 | 4.2e-05 | | 33 x 7 | 1.0e-05 |
+| 13 x 25 | 1.9e-06 | | 33 x 9 | 5.1e-07 |
+| 17 x 25 | 9.7e-08 | | 33 x 11 | 2.7e-08 |
+| 21 x 25 | 5.6e-09 | | 33 x 13 | 1.6e-09 |
+| 25 x 25 | 3.4e-10 | | 33 x 15 | 8.9e-11 |
+| 29 x 25 | 2.1e-11 | | 33 x 17 | 5.3e-12 |
+| 33 x 25 | 1.4e-12 | | 33 x 65 | 1.4e-12 |
+
+Geometric in each count: about 20x per four nodes in `psi`, at the rate of
+the nearest singularity, the lower end's tangency to the circle of
+`psi = 0.096` outside the band; about 20x per two nodes in `sigma`, where the
+map is entire. Newton takes five full steps from the rays at every count,
+2.4e-2, 1.9e-3, 3.2e-5, 2.1e-8, 1.6e-14 of the extent. The Jacobian meets
+the residual's central difference at second order, a hundredfold per decade
+of the step to 1e-9 of its row's largest entry, on both end shapes at an
+odd and an even count.
+
+**SINGLE WORKING PRECISION** (`BandPrecision::Single`, stopped at a step of
+1e-5): the closed form to 2.0e-7 at 17 x 17, 1.9e-7 at 25 x 25, 2.1e-7 at
+33 x 33, 2.6e-7 at 49 x 49 and 3.1e-7 at 65 x 65 -- 1.6 to 2.6 epsilon
+(1.19e-7), growing slowly with the count, not as N^2: the residual's
+differentiated round-off is undone by `J^-1`. Below the 5e-7 MEQ asks, with
+less than 2x to spare at 65 x 65.
+
+**COST** of a Newton step at 33 x 65 (4290 unknowns, a dense LU): 0.18 s to
+assemble the residual and its Jacobian, row-major; about 5.6 s for Eigen's
+partial-pivoting LU, which MEQ builds for SSE2 alone; a single-thread MKL
+LAPACK `dgetrf` takes about 2 s (M-580).
+
+### M-580
+
+**A SHIPPED MIRROR'S BAND AS A FIELD-ALIGNED INVERSE EQUILIBRIUM (IE-1).**
+`meq::Run::inverseBand()` on `psi_N` in `[ 0.08, 0.92 ]` of the solved
+labels, its sides read from `psi~ + psi_c` with `psi~`'s own gradient, its
+ends the field-fitted throat polygons, warm from the rays, MKL LAPACK's LU,
+`MirrorInverseBand` (the `print*` cases are the studies). Distances in
+metres; the extent is 1.5 m. "Gap" is the worst node's distance from
+`psi~`'s contour of its level, `( psi~( X ) - psi )/| grad psi~ |`.
+
+**`examples/mirror-rotating.toml`**, `k = 2`, at 17 x 33 and 33 x 65 (psi x
+sigma, one Chebyshev domain in sigma):
+
+| PlasmaSize | HDG solve | Newton steps (of the extent) | gap | 49 against 65 in sigma | 25 against 33 in psi |
+|---|---|---|---|---|---|
+| 0.04 | 23 s | 1.9e-3, 2.1e-6, 1.6e-11 | 1.60e-6 | 1.5e-7 | 1.5e-7 |
+| 0.02 (shipped) | 35 s | 1.9e-3, 2.1e-6, 1.6e-11 | 1.64e-7 | 2.6e-9 | 6.8e-8 |
+| 0.01 | 89 s | 1.9e-3, 2.1e-6, 1.6e-11 | 9.4e-9 | 1.8e-10 | 5.0e-8 |
+| 0.02, `k = 3` | 80 s | 1.9e-3, 2.1e-6, 1.6e-11 | 9.5e-9 | 2.7e-10 | 6.8e-8 |
+
+The gap falls at HDG's rate, 3.3 then 4.1. `D ( psi_b - psi_a )` is in
+`[ 0.108, 0.503 ]`. At the shipped mesh, at fixed boundary data, against 33 x
+65: psi at 9, 13, 17, 21, 25 nodes 9.1e-5, 1.8e-6, 1.6e-7, 7.9e-8, 6.8e-8;
+sigma at 17, 25, 33, 49 nodes 2.5e-5, 9.3e-7, 4.4e-8, 2.6e-9. Sigma's floor
+falls with HDG's mesh: it is the edges' face kinks. Psi's does not, nor with
+`k`, nor with the source's tables at 4x and 16x their knot spacing
+(unchanged to four digits).
+
+**THE THROAT'S CORNERS ARE PSI'S FLOOR.** The ends as the natural cubic
+spline through the same polygon vertices (`meq::splineEnd()`), all else
+unchanged: psi at 17, 21, 25 nodes 1.6e-7, 1.0e-8, 9.0e-10 against 33,
+`Z( psi, -+1 )`'s coefficients to 1e-13 where the polygon's sit at 2e-8 to
+6e-8, and the gap unchanged (1.64e-7). Restricting the polygon's comparison
+to `| sigma | <= 0.8` takes 6.8e-8 only to 5.4e-8: a corner's kink in the end
+data reaches the interior.
+
+Single (`builds/single`, `psi~` in float): two Newton steps, 1.9e-3 and
+2.0e-6, the derived tolerance being 64 epsilon of the float data (the step
+stagnates at 2e-9 of the extent, about 3e-9 m); gap 1.54e-7; the same
+count ladders to three digits.
+
+**GF1** (`gf1.py`'s configuration, `k = 2`, `tau0 = 30`). **One Chebyshev
+domain in sigma fails**: at 33 x 17, 33 x 25 and 33 x 33 Newton wanders for 30
+steps (0.002 to 0.4 of the extent) on every mesh, from the rays and from the
+65-node answer interpolated; at 33 x 65 it converges in five steps, but the
+gap is 2.1e-3, 1.31e-3 and 1.31e-3 at PlasmaSize 0.1, 0.05 and 0.025 -- the
+band's own error, since it does not move with HDG. The middle line's
+curvature is -0.1 to -0.17 1/m except at the midplane, where it is +6.55 at
+`z = 0` and -0.61 at `z = -+0.19`: the current bends every line within a few
+centimetres of `z = 0`, where CGL's spacing is 7 cm at 65 nodes. At 0.05, 17
+x sigma against 17 x 193: 1.3e-3 at 65, 2.4e-4 at 97, 4.1e-5 at 129, the gap
+5.0e-5 at 193.
+
+**Two sigma domains** (`sigmaDomains = 2`, split at `sigma = 0`, patched C^1):
+at 0.05, 17 x 2 x n against 17 x 2 x 97: 2.1e-4, 1.2e-5, 3.2e-6 at 17, 25,
+33 per half, then a 4e-6 to 1e-5 floor; the gap 3.4e-4 at 17 and 4.7e-5 to
+5.3e-5 from 25 per half, the 193-node CGL value; four Newton steps at every
+count. Under refinement, 17 x 2 x 33 and 25 x 2 x 49:
+
+| PlasmaSize | HDG solve | Newton steps | gap, 17 x 2 x 33 | gap, 25 x 2 x 49 | `D ( psi_b - psi_a )` |
+|---|---|---|---|---|---|
+| 0.1 (shipped) | 41 s | 3.2e-3, 4.5e-5, 3.5e-7, 1.8e-11 | 1.18e-3 | 1.11e-3 | [ 0.099, 0.612 ] |
+| 0.05 | 52 s | 3.2e-3, 2.6e-5, 3.1e-9, 2.0e-15 | 5.2e-5 | 4.3e-5 | [ 0.099, 0.617 ] |
+| 0.025 | 112 s | 3.2e-3, 2.4e-5, 3.1e-9, 1.6e-15 | 3.1e-6 | 3.2e-6 | [ 0.099, 0.618 ] |
+
+Single, 17 x 2 x 33 on the shipped mesh: three steps (3.2e-3, 4.5e-5, 3.9e-7,
+the last under the float data's tolerance), gap 1.185e-3 as in double. GF1's
+Newton constant, each step over the square of the last, reads up to 173 on
+this mesh (the rotating mirror's up to 4); `MirrorInverseBand` holds both to
+1000.
+
+The rotating mirror on two domains, against its one-domain 17 x 65: 1.8e-7,
+2.6e-8, 4.0e-9 at 13, 17, 25 per half (one domain: 9.3e-7 at 25, 4.4e-8 at
+33), the gap unchanged.
+
+**COST**, independent of HDG's mesh and `k` but for the rays' point
+location: the rotating mirror at 17 x 33, 0.21 s warm start and 0.15 s of
+Newton; at 33 x 65, 1.2 to 1.7 s and 6.0 to 7.4 s. GF1 at 17 x 2 x 33, 0.34
+to 0.44 s and 1.1 to 1.4 s; at 25 x 2 x 49, 1.0 to 1.3 s and 10 to 11 s. Each
+Newton step is one dense LU: an interior equilibrium row couples every
+unknown (`d_psi` of a quantity built from `X_sigma`), so the Jacobian is 44%
+full at 17 x 33 and 47% at 33 x 65 (`InverseBandTests`' `printJacobianFill`).
+
+### M-581
+
+**THE BAND'S FAMILY AGAINST THE TRACED EXTRACTION, AND ITS COST (IE-2).** The
+run's mirror family read off the band (`meq::inverseBandFamily()`, the counts
+derived from the tails), against `meq::extractMirrorGeometry()` on the same
+solved state, at the extraction's own lines (its `psi_N`) and `s` nodes,
+`MirrorInverseBand`'s `printCrossCheck`, run once; worst over the lines and
+nodes, relative to the extraction's largest value.
+
+**`examples/mirror-rotating.toml` as shipped** (`k = 2`, PlasmaSize 0.02): the
+extraction derives 34 lines, 255 nodes and 64 to 128 modes a line; the band
+settles at 33 x 2 x 33 (tails 4.8e-9 and 2.2e-10).
+
+| | band against traced | | band against traced |
+|---|---|---|---|
+| `R_midplane` | 6.3e-8 m (1.9e-7) | node `R` | 4.4e-8 m (1.3e-7) |
+| `V` | 4.7e-8 | node `Z` | 1.0e-7 m (7.0e-8) |
+| `V_prime` | 1.2e-6 | node `B` | 5.0e-5 |
+| `L_parallel` (each half the same) | 6.9e-8 | node `dR_dV` | 9.7e-5 |
+| `R_max`, `R_min` | 5.0e-8, 2.2e-8 | `B_midplane` | 3.8e-5 |
+| the inner label's offset | 3.0e-10 | `B_throat` | 6.9e-6, 1.0e-5 |
+
+The geometry agrees within the extraction's own fit distance, 2.2e-7 m, and
+HDG's error, the band's gap to `psi~`'s contours, 1.2e-7 m. `B` and what is
+read from it agree within the extraction's own `B` fit residual, 2.8e-4 of
+`B_midplane`: the extraction reads `B` from `q_h`'s sampling, which jumps at
+element faces, where the band reads `| grad psi |/R` off its map.
+
+**GF1 as shipped** (`k = 2`, PlasmaSize 0.1) is not a comparison at matched
+accuracy: there HDG's error, the band's gap to `psi~`'s contours, is 1.2e-3 m,
+and the two differ by about it (`R_midplane` 1.1e-3 m, `B_midplane` 4.4e-2),
+since the extraction follows `psi~`'s contours and the band solves the
+equation; the extraction's own fit distance is 1.4e-4 m and its `B` fit
+residual 3.4e-2 of `B_midplane`.
+
+**THE COUNTS AND THE COST**, `printBandCost`: `Run::fluxSurfaces()` timed, the
+band at its derived counts with the inner label's line and the family's
+lines read off it, on four threads with `MKL_NUM_THREADS = 1`, `k = 2`; the
+gap is the band's to `psi~`'s contours, HDG's error.
+
+| case, PlasmaSize | HDG solve | the family | counts settled at | gap |
+|---|---|---|---|---|
+| GF1, 0.1 (shipped) | 25 s | 1.5 s | 17 x 2 x 33 | 1.2e-3 m |
+| GF1, 0.05 | 41 s | 41 s | 33 x 2 x 65 | 3.8e-5 m |
+| GF1, 0.025 | 81 s | 42 s | 33 x 2 x 65 | 3.8e-6 m |
+| rotating, 0.04 | 13 s | 1.2 s | 33 x 2 x 17 | 2.0e-6 m |
+| rotating, 0.02 (shipped) | 20 s | 5.2 s | 33 x 2 x 33 | 1.2e-7 m |
+| rotating, 0.01 | 54 s | 31 s | 65 x 2 x 33 | 1.2e-8 m |
+
+The traced extraction, timed once beside its cross-check: 98 s on the
+rotating mirror at 0.02 (34 lines) and 22 s on GF1 at 0.1 (10 lines), at
+`k = 2`. The band's cost follows its counts and not the HDG mesh: the dense
+LU at 33 x 2 x 65 (8580 unknowns) is most of GF1's at 0.05 and 0.025.
+
+Each ladder's rungs, its first at nine nodes a direction: each direction
+reaches 17 before its tail is read, then one direction a rung, the larger
+tail's, until each tail is below 5e-9, or the gap has held within a quarter
+from the last rung and a direction's tail is below a tenth of it. On GF1 at
+`alpha = 102/1024` the first rung's Newton does not converge from the rays
+(its first step 0.42 of the extent: nine nodes a half hold no discrete
+solution near the start), and the ladder refines that rung and solves at 17 x
+2 x 33 (`gf1sBandSolvesWhereItsFirstRungCannot`).
