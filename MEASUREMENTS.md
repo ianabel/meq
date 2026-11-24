@@ -25079,3 +25079,66 @@ to 0.44 s and 1.1 to 1.4 s; at 25 x 2 x 49, 1.0 to 1.3 s and 10 to 11 s. Each
 Newton step is one dense LU: an interior equilibrium row couples every
 unknown (`d_psi` of a quantity built from `X_sigma`), so the Jacobian is 44%
 full at 17 x 33 and 47% at 33 x 65 (`InverseBandTests`' `printJacobianFill`).
+
+### M-578
+
+**THE BAND'S FAMILY AGAINST THE TRACED EXTRACTION, AND ITS COST (IE-2).** The
+run's mirror family read off the band (`meq::inverseBandFamily()`, the counts
+derived from the tails), against `meq::extractMirrorGeometry()` on the same
+solved state, at the extraction's own lines (its `psi_N`) and `s` nodes,
+`MirrorInverseBand`'s `printCrossCheck`, run once; worst over the lines and
+nodes, relative to the extraction's largest value.
+
+**`examples/mirror-rotating.toml` as shipped** (`k = 2`, PlasmaSize 0.02): the
+extraction derives 34 lines, 255 nodes and 64 to 128 modes a line; the band
+settles at 33 x 2 x 33 (tails 4.8e-9 and 2.2e-10).
+
+| | band against traced | | band against traced |
+|---|---|---|---|
+| `R_midplane` | 6.3e-8 m (1.9e-7) | node `R` | 4.4e-8 m (1.3e-7) |
+| `V` | 4.7e-8 | node `Z` | 1.0e-7 m (7.0e-8) |
+| `V_prime` | 1.2e-6 | node `B` | 5.0e-5 |
+| `L_parallel` (each half the same) | 6.9e-8 | node `dR_dV` | 9.7e-5 |
+| `R_max`, `R_min` | 5.0e-8, 2.2e-8 | `B_midplane` | 3.8e-5 |
+| the inner label's offset | 3.0e-10 | `B_throat` | 6.9e-6, 1.0e-5 |
+
+The geometry agrees within the extraction's own fit distance, 2.2e-7 m, and
+HDG's error, the band's gap to `psi~`'s contours, 1.2e-7 m. `B` and what is
+read from it agree within the extraction's own `B` fit residual, 2.8e-4 of
+`B_midplane`: the extraction reads `B` from `q_h`'s sampling, which jumps at
+element faces, where the band reads `| grad psi |/R` off its map.
+
+**GF1 as shipped** (`k = 2`, PlasmaSize 0.1) is not a comparison at matched
+accuracy: there HDG's error, the band's gap to `psi~`'s contours, is 1.2e-3 m,
+and the two differ by about it (`R_midplane` 1.1e-3 m, `B_midplane` 4.4e-2),
+since the extraction follows `psi~`'s contours and the band solves the
+equation; the extraction's own fit distance is 1.4e-4 m and its `B` fit
+residual 3.4e-2 of `B_midplane`.
+
+**THE COUNTS AND THE COST**, `printBandCost`: `Run::fluxSurfaces()` timed, the
+band at its derived counts with the inner label's line and the family's
+lines read off it, on four threads with `MKL_NUM_THREADS = 1`, `k = 2`; the
+gap is the band's to `psi~`'s contours, HDG's error.
+
+| case, PlasmaSize | HDG solve | the family | counts settled at | gap |
+|---|---|---|---|---|
+| GF1, 0.1 (shipped) | 25 s | 1.5 s | 17 x 2 x 33 | 1.2e-3 m |
+| GF1, 0.05 | 41 s | 41 s | 33 x 2 x 65 | 3.8e-5 m |
+| GF1, 0.025 | 81 s | 42 s | 33 x 2 x 65 | 3.8e-6 m |
+| rotating, 0.04 | 13 s | 1.2 s | 33 x 2 x 17 | 2.0e-6 m |
+| rotating, 0.02 (shipped) | 20 s | 5.2 s | 33 x 2 x 33 | 1.2e-7 m |
+| rotating, 0.01 | 54 s | 31 s | 65 x 2 x 33 | 1.2e-8 m |
+
+The traced extraction, timed once beside its cross-check: 98 s on the
+rotating mirror at 0.02 (34 lines) and 22 s on GF1 at 0.1 (10 lines), at
+`k = 2`. The band's cost follows its counts and not the HDG mesh: the dense
+LU at 33 x 2 x 65 (8580 unknowns) is most of GF1's at 0.05 and 0.025.
+
+Each ladder's rungs, its first at nine nodes a direction: each direction
+reaches 17 before its tail is read, then one direction a rung, the larger
+tail's, until each tail is below 5e-9, or the gap has held within a quarter
+from the last rung and a direction's tail is below a tenth of it. On GF1 at
+`alpha = 102/1024` the first rung's Newton does not converge from the rays
+(its first step 0.42 of the extent: nine nodes a half hold no discrete
+solution near the start), and the ladder refines that rung and solves at 17 x
+2 x 33 (`gf1sBandSolvesWhereItsFirstRungCannot`).

@@ -2088,24 +2088,31 @@ namespace meq
 		double fluxOuterCut = 0.95;
 
 		// BESIDE A BOX SUPPORT -- a mirror -- FluxSurfaces writes the open
-		// field lines between the throats instead, PYTHON-PLAN.md PY-5
-		// (meq::extractMirrorGeometry()), as the group `mirror` of the same
-		// file, and these four size it. The closed family's four sizes are
-		// refused beside a box, and these four beside anything else.
+		// field lines between the throats instead, PYTHON-PLAN.md PY-5, read
+		// off the band solved as a field-aligned inverse equilibrium
+		// (meq::inverseBandFamily(), INVERSE-EQUILIBRIUM-PLAN.md), as the
+		// group `mirror` of the same file, and these four size it. The closed
+		// family's four sizes are refused beside a box, and these four beside
+		// anything else.
 		//
 		// MirrorLineCount: lines, evenly spaced in psi_N; 0, the default,
-		// derives it: ( k + 1 ) per element the band spans on the midplane,
-		// plus one. MirrorNodeCount: s nodes per line, odd, Chebyshev-Gauss-
-		// Lobatto on each half of s in [ -1, 1 ]; 0 derives 2 M - 1, M the
-		// largest mode count of any line's fit. MirrorBandEdge: alpha, the
+		// derives it: the band's psi nodes. MirrorNodeCount: s nodes per
+		// line, odd, Chebyshev-Gauss-Lobatto on each half of s in [ -1, 1 ];
+		// 0 derives 2 M - 1, M the band's sigma nodes a half. MirrorBandEdge: alpha, the
 		// band psi_N in [ alpha, 1 - alpha ] MaNTA solves on, one value both
 		// codes read (PYTHON-PLAN.md, The edge): the lines span it, the edge
 		// ratios are read at its edges, and band tables run across it;
 		// meq::mirrorBandEdgeDefault says why its default is what it is. MirrorStatusTolerance: delta, in
 		// [ 0, 1 ): a status bit is set where its ratio of field strengths is
-		// below 1 - delta, each line's B fit's residual a floor under it.
+		// below 1 - delta, the resolution of B along each line a floor under it.
 		int mirrorLineCount = 0;
 		int mirrorNodeCount = 0;
+		// MirrorBandPsiNodes, MirrorBandSigmaNodes: the band's own counts, in
+		// psi and in sigma a half (meq::InverseBandOptions); 0, the default,
+		// derives each from its coefficient tails. Given, they hold across
+		// runs a comparison of neighbouring states would otherwise see jump.
+		int mirrorBandPsiNodes = 0;
+		int mirrorBandSigmaNodes = 0;
 		double mirrorBandEdge = mirrorBandEdgeDefault;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 

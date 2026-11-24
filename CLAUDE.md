@@ -328,11 +328,7 @@ bound is tightest: carbon's tube content moves 3.9e-5 between two single
 solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
 from double's in `ψ_inner` and 5.4e-5 in the carbon density
 (→ **[M-570](MEASUREMENTS.md#m-570)**, `TODO`, *Single precision at
-double's standard*). `MirrorInverseBand`'s
-`gf1sBandSolvesOnTheDefaultSigmaAxis` is red in both builds until the user
-decides the band's σ axis: GF1's midplane current is not resolved on one
-Chebyshev domain, and is on two (→ **[M-577](MEASUREMENTS.md#m-577)**,
-`INVERSE-EQUILIBRIUM-PLAN.md` §5). The anisotropic suites are qualified
+double's standard*). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its
@@ -681,9 +677,12 @@ src/meq/     the library: Run (one run of meq, which every front end
              Materials (the element material table and
              its record, MFEM-free); CriticalPoints, FluxSurfaces, SurfaceAverage,
              SurfaceFit, Zernike (the inversion); MirrorGeometry (MFEM-free)
-             and MirrorExtraction (a box mirror's field lines, PY-5);
-             InverseBand (MFEM-free: a mirror's band as a field-aligned
-             inverse equilibrium, INVERSE-EQUILIBRIUM-PLAN.md);
+             and MirrorExtraction (a box mirror's field lines traced, PY-5:
+             the band's cross-check, and a session's until its swap);
+             InverseBand and InverseBandFamily (MFEM-free: a mirror's
+             band as a field-aligned inverse equilibrium, and the open
+             field lines the run serves read off it,
+             INVERSE-EQUILIBRIUM-PLAN.md);
              ConductorStore (psi_c on
              disk, MFEM-free, a CACHE at the solver's own points -- CS-C);
              DeviceBasis, AxisSearch, ResidentIterate (device routes);

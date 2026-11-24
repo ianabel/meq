@@ -340,6 +340,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/GradShafranov.cpp
 	src/meq/Inverse.cpp
 	src/meq/InverseBand.cpp
+	src/meq/InverseBandFamily.cpp
 	src/meq/Materials.cpp
 	src/meq/MirrorExtraction.cpp
 	src/meq/MirrorGeometry.cpp

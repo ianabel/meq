@@ -223,6 +223,15 @@ namespace meq
 		/// The inner label's own line: where V is measured from.
 		double innerVolumeOffset = 0.0;
 
+		/// WHERE THE LINES WERE READ OFF A BAND SOLVED AS A FIELD-ALIGNED
+		/// INVERSE EQUILIBRIUM (meq::inverseBandFamily()), its counts: psi
+		/// nodes, sigma nodes a domain, and sigma domains -- what a session
+		/// freezes so that its geometry's discretisation does not move
+		/// between states. Zero for a traced family (meq::extractMirrorGeometry()).
+		std::size_t bandPsiNodes = 0;
+		std::size_t bandSigmaNodes = 0;
+		std::size_t bandSigmaDomains = 0;
+
 		/// s at the nodes, ascending in [ -1, 1 ]: mirrorNodes().
 		std::vector<double> s;
 

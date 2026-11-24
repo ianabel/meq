@@ -15,6 +15,8 @@
 #include "SourceTree.hpp"
 
 #include "meq/InverseBand.hpp"
+#include "meq/InverseBandFamily.hpp"
+#include "meq/MirrorGeometry.hpp"
 #include "meq/Run.hpp"
 
 #include <algorithm>
@@ -192,6 +194,23 @@ namespace
 			}
 		std::printf( "  distance from psi~'s contours: interior %.3e m, every node %.3e m\n", gapInterior, gapAll );
 		std::printf( "  L(psi) from %.6f to %.6f m\n", s.length.front(), s.length.back() );
+		if ( !b.startRadius.empty() )
+		{
+			std::printf( "  the start's worst distance from the answer: " );
+			double worst = 0.0;
+			std::size_t where = 0;
+			for ( std::size_t m = 0; m < b.startRadius.size(); ++m )
+			{
+				double const d = std::hypot( b.startRadius[ m ] - s.radius[ m ], b.startZ[ m ] - s.z[ m ] );
+				if ( d > worst )
+				{
+					worst = d;
+					where = m;
+				}
+			}
+			std::printf( "%.3e m at node ( %zu, %zu ): start ( %.4f, %.4f ), answer ( %.4f, %.4f )\n", worst,
+			             where/ns, where%ns, b.startRadius[ where ], b.startZ[ where ], s.radius[ where ], s.z[ where ] );
+		}
 		// Domain by domain in sigma: each is its own Chebyshev block.
 		std::vector<std::size_t> starts{ 0 };
 		for ( std::size_t left : s.sigmaAxis.interfaces )
@@ -295,7 +314,7 @@ namespace
 		// The end polygons' vertices inside each end's span of the band.
 		for ( int end = 0; end < 2; ++end )
 		{
-			std::vector<double> const &vr = end == 0 ? b.lowerEndRadius : b.upperEndRadius;
+			std::vector<double> const &vr = end == 0 ? b.ends.lowerRadius : b.ends.upperRadius;
 			std::size_t const j = end == 0 ? 0 : ns - 1;
 			double const lo = std::min( s.radius[ j ], s.radius[ ( np - 1 )*ns + j ] );
 			double const hi = std::max( s.radius[ j ], s.radius[ ( np - 1 )*ns + j ] );
@@ -320,13 +339,16 @@ namespace
  *     1.6e-7 and 9.4e-9 m at PlasmaSize 0.04, 0.02, 0.01);
  *   - at fixed boundary data, geometric in each count: tenfold or better per
  *     step of the ladder against the finest, down to where the boundary data
- *     and the source stop being smooth.
+ *     stop being smooth -- psi~'s face kinks on the edges, the throat
+ *     polygon's corners at the ends.
+ *
+ * On the default sigma axis, two domains split at the midplane, from the rays.
  */
 BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 {
 	auto run = solved( rotating );
-	meq::Run::InverseBandResult const b = band( *run, 17, 33 );
-	report( "rotating 17 x 33", b );
+	meq::Run::InverseBandResult const b = band( *run, 17, 17 );
+	report( "rotating 17 x 2 x 17", b );
 
 	std::vector<meq::InverseBandStep> const &steps = b.solution.steps;
 	BOOST_TEST( steps.size() <= 3u );
@@ -344,7 +366,7 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 		gap = std::max( gap, std::abs( g ) );
 	BOOST_TEST( gap <= 3.0e-7 );
 
-	// sigma, psi held at 33, against 33 x 49.
+	// sigma a half, psi held at 33; then psi, sigma held at 25 a half.
 	auto ladder = [ & ]( std::vector<std::pair<std::size_t, std::size_t>> const &counts, double floor )
 	{
 		std::vector<double> r0, z0;
@@ -363,8 +385,70 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 		}
 		BOOST_TEST( previous <= floor );
 	};
-	ladder( { { 33, 17 }, { 33, 25 }, { 33, 33 }, { 33, 49 } }, 1.0e-7 );
-	ladder( { { 9, 49 }, { 13, 49 }, { 17, 49 }, { 33, 49 } }, 3.0e-7 );
+	ladder( { { 33, 9 }, { 33, 13 }, { 33, 17 }, { 33, 25 } }, 1.0e-7 );
+	ladder( { { 9, 25 }, { 13, 25 }, { 17, 25 }, { 33, 25 } }, 3.0e-7 );
+}
+
+/*
+ * IE-2'S ACCEPTANCE on examples/mirror-rotating.toml as shipped
+ * (MEASUREMENTS.md M-578): THE FAMILY THE RUN SERVES IS READ OFF THE BAND.
+ *
+ *   - the band's counts derived from its coefficient tails, each rung's
+ *     Newton full steps, every node within HDG's error of psi~'s contours;
+ *   - every line of the family within that error too, at its own nodes;
+ *   - a line asked for by R_midplane or by V is the line whose R_midplane
+ *     or V that is (bandLabelToPsiN()), its psi_N to 1e-12;
+ *   - z = 0 at s = 0, the halves summing to L_par, V rising across lines.
+ */
+BOOST_AUTO_TEST_CASE( theMirrorFamilyIsReadOffTheBand )
+{
+	auto run = solved( rotating );
+	std::string const file = std::string( scratch ) + "/rotating-ie2_surfaces.nc";
+	meq::Run::MirrorSurfaces const at = run->mirrorSurfacesAt( { 0.1, 0.3, 0.5, 0.7, 0.9 }, "psi_n", file );
+	meq::Run::InverseBandResult const b = run->inverseBand( meq::Run::InverseBandRequest() );
+	for ( meq::InverseBandRung const &rung : b.solution.rungs )
+		BOOST_TEST_MESSAGE( "rung " << rung.psiNodes << " x 2 x " << rung.sigmaNodes << ": tails " << rung.psiTail
+		                    << ", " << rung.sigmaTail << ", " << rung.newtonSteps << " Newton steps" );
+	for ( meq::InverseBandStep const &step : b.solution.steps )
+		BOOST_TEST( step.damping == 1.0 );
+	double gap = 0.0;
+	for ( double g : b.normalGap )
+		gap = std::max( gap, std::abs( g ) );
+	BOOST_TEST( gap <= 3.0e-7 );
+
+	auto column = [ & ]( std::vector<std::pair<std::string, std::vector<double>>> const &columns,
+	                     std::string const &name )
+	{
+		for ( auto const &c : columns )
+			if ( c.first == name )
+				return c.second;
+		BOOST_FAIL( "no column " << name );
+		return std::vector<double>();
+	};
+	std::vector<double> const psiN = column( at.lines, "psi_n" );
+	std::vector<double> const fit = column( at.lines, "fit_distance" );
+	for ( double d : fit )
+		BOOST_TEST( d <= 3.0e-7 );
+	std::vector<double> const length = column( at.lines, "L_parallel" );
+	std::vector<double> const lower = column( at.lines, "L_parallel_lower" );
+	std::vector<double> const upper = column( at.lines, "L_parallel_upper" );
+	std::vector<double> const volume = column( at.lines, "V" );
+	std::vector<double> const z = column( at.nodes, "Z" );
+	std::size_t const nodes = at.s.size();
+	for ( std::size_t k = 0; k < psiN.size(); ++k )
+	{
+		BOOST_TEST( std::abs( lower[ k ] + upper[ k ] - length[ k ] ) <= 1.0e-14*length[ k ] );
+		BOOST_TEST( std::abs( z[ k*nodes + ( nodes - 1 )/2 ] ) <= 1.0e-12 );
+		if ( k > 0 )
+			BOOST_TEST( volume[ k ] > volume[ k - 1 ] );
+	}
+	for ( std::string const label : { "R_midplane", "V" } )
+	{
+		meq::Run::MirrorSurfaces const back = run->mirrorSurfacesAt( column( at.lines, label ), label, file );
+		std::vector<double> const again = column( back.lines, "psi_n" );
+		for ( std::size_t k = 0; k < psiN.size(); ++k )
+			BOOST_TEST( std::abs( again[ k ] - psiN[ k ] ) <= 1.0e-12, label << " at line " << k );
+	}
 }
 
 namespace
@@ -378,16 +462,17 @@ namespace
 }
 
 /*
- * GF1 ON TWO SIGMA DOMAINS (MEASUREMENTS.md M-577): its midplane current bends
- * every line within a few centimetres of z = 0, and the split at sigma = 0
- * puts Chebyshev's clustering there. Newton in four quadratic steps from the
- * rays, D ( psi_b - psi_a ) > 0, and every node within HDG's own error of
- * psi~'s contours: 1.2e-3 m on this mesh, the case's coarsest (5.2e-5 and
- * 3.1e-6 m at PlasmaSize 0.05 and 0.025).
+ * GF1 ON THE DEFAULT SIGMA AXIS, TWO DOMAINS SPLIT AT THE MIDPLANE
+ * (MEASUREMENTS.md M-577): its midplane current bends every line within a few
+ * centimetres of z = 0, and the split puts Chebyshev's clustering there (one
+ * domain does not resolve it). Newton in four quadratic steps from the rays,
+ * D ( psi_b - psi_a ) > 0, and every node within HDG's own error of psi~'s
+ * contours: 1.2e-3 m on this mesh, the case's coarsest (5.2e-5 and 3.1e-6 m
+ * at PlasmaSize 0.05 and 0.025).
  */
-BOOST_AUTO_TEST_CASE( gf1sBandSolvesOnTwoSigmaDomains )
+BOOST_AUTO_TEST_CASE( gf1sBandSolvesOnTheDefaultSigmaAxis )
 {
-	meq::Run::InverseBandResult const b = band( gf1Run(), 17, 33, 2 );
+	meq::Run::InverseBandResult const b = band( gf1Run(), 17, 33 );
 	report( "gf1 17 x 2 x 33", b );
 	std::vector<meq::InverseBandStep> const &steps = b.solution.steps;
 	BOOST_TEST( steps.size() <= 4u );
@@ -407,34 +492,31 @@ BOOST_AUTO_TEST_CASE( gf1sBandSolvesOnTwoSigmaDomains )
 }
 
 /*
- * RED BY DESIGN UNTIL THE USER DECIDES THE SIGMA AXIS (M-577): on the plan's
- * single Chebyshev domain in sigma, GF1's band does not solve at 17 x 33 --
- * Newton wanders at 33 nodes and below, from the rays or from the 65-node
- * answer, and 65 nodes leave 1.3e-3 m against psi~'s contours on every mesh,
- * the band's own error. Two domains (InverseBandOptions::sigmaDomains = 2)
- * resolve it; the default is the user's decision.
+ * GF1 AT alpha = 102/1024, WITH ITS COUNTS DERIVED: nine nodes a half hold no
+ * discrete solution near the rays' start there (Newton's first step is 0.42 of
+ * the extent), so the ladder refines that rung and solves at the next
+ * (MEASUREMENTS.md M-578); BandEdgeSweep's control runs it.
  */
-BOOST_AUTO_TEST_CASE( gf1sBandSolvesOnTheDefaultSigmaAxis )
+BOOST_AUTO_TEST_CASE( gf1sBandSolvesWhereItsFirstRungCannot )
 {
-	bool solves = false;
-	try
-	{
-		band( gf1Run(), 17, 33 );
-		solves = true;
-	}
-	catch ( std::runtime_error const &e )
-	{
-		BOOST_TEST_MESSAGE( e.what() );
-	}
-	BOOST_TEST( solves, "GF1's band does not solve on one Chebyshev domain in sigma at 17 x 33: its midplane "
-	                    "current is narrower than CGL's spacing there; two domains resolve it (M-577), and the "
-	                    "default sigma axis is the user's decision" );
+	meq::Run::InverseBandRequest request;
+	request.bandEdge = 102.0/1024.0;
+	meq::Run::InverseBandResult const b = gf1Run().inverseBand( request );
+	for ( meq::InverseBandRung const &rung : b.solution.rungs )
+		BOOST_TEST_MESSAGE( "rung " << rung.psiNodes << " x 2 x " << rung.sigmaNodes << ": tails " << rung.psiTail
+		                    << ", " << rung.sigmaTail << ", gap " << rung.gap << ", " << rung.newtonSteps << " steps" );
+	BOOST_TEST( std::isinf( b.solution.rungs.front().psiTail ) );
+	BOOST_TEST( b.solution.rungs.front().sigmaNodes == 9u );
+	double gap = 0.0;
+	for ( double g : b.normalGap )
+		gap = std::max( gap, std::abs( g ) );
+	BOOST_TEST( gap <= 1.5e-3 );
 }
 
 BOOST_AUTO_TEST_CASE( printRotatingMirror, *boost::unit_test::disabled() )
 {
 	auto run = solved( rotating );
-	report( "rotating 17 x 33", band( *run, 17, 33 ) );
+	report( "rotating 17 x 33", band( *run, 17, 33, 1 ) );
 
 	// Spectral convergence in the counts at fixed boundary data.
 	std::vector<std::pair<std::size_t, std::size_t>> const counts{ { 9, 17 }, { 13, 25 }, { 17, 33 }, { 25, 49 },
@@ -442,7 +524,7 @@ BOOST_AUTO_TEST_CASE( printRotatingMirror, *boost::unit_test::disabled() )
 	std::vector<std::vector<double>> radii, heights;
 	for ( auto const &c : counts )
 	{
-		meq::Run::InverseBandResult const b = band( *run, c.first, c.second );
+		meq::Run::InverseBandResult const b = band( *run, c.first, c.second, 1 );
 		std::printf( "rotating %zu x %zu: Newton %.2f s, %zu steps\n", c.first, c.second, b.solveSeconds,
 		             b.solution.steps.size() );
 		std::vector<double> r, z;
@@ -458,13 +540,13 @@ BOOST_AUTO_TEST_CASE( printRotatingMirror, *boost::unit_test::disabled() )
 	for ( std::size_t np : { 9u, 13u, 17u, 25u } )
 	{
 		std::vector<double> r, z;
-		sampled( band( *run, np, 65 ), r, z );
+		sampled( band( *run, np, 65, 1 ), r, z );
 		std::printf( "  psi %zu x 65 against 33 x 65: %.3e m\n", np, worstApart( r, z, radii.back(), heights.back() ) );
 	}
 	for ( std::size_t ns : { 17u, 25u, 33u, 49u } )
 	{
 		std::vector<double> r, z;
-		sampled( band( *run, 33, ns ), r, z );
+		sampled( band( *run, 33, ns, 1 ), r, z );
 		std::printf( "  33 x sigma %zu against 33 x 65: %.3e m\n", ns, worstApart( r, z, radii.back(), heights.back() ) );
 	}
 }
@@ -475,7 +557,7 @@ namespace
 	void psiCounts( meq::Run &run, char const *what )
 	{
 		std::vector<double> r0, z0;
-		meq::Run::InverseBandResult const finest = band( run, 33, 65 );
+		meq::Run::InverseBandResult const finest = band( run, 33, 65, 1 );
 		report( ( std::string( what ) + " 33 x 65" ).c_str(), finest );
 		sampled( finest, r0, z0 );
 		auto against = [ & ]( std::size_t np, std::size_t ns )
@@ -483,7 +565,7 @@ namespace
 			try
 			{
 				std::vector<double> r, z;
-				meq::Run::InverseBandResult const b = band( run, np, ns );
+				meq::Run::InverseBandResult const b = band( run, np, ns, 1 );
 				sampled( b, r, z );
 				std::printf( "  %s %zu x %zu against 33 x 65: %.3e m, | sigma | <= 0.8 %.3e m, %zu steps\n", what,
 				             np, ns, worstApart( r, z, r0, z0 ), worstApartInside( r, z, r0, z0 ),
@@ -552,7 +634,7 @@ BOOST_AUTO_TEST_CASE( printRotatingCounts, *boost::unit_test::disabled() )
 BOOST_AUTO_TEST_CASE( printGf1CoarseStart, *boost::unit_test::disabled() )
 {
 	auto run = solved( gf1 );
-	meq::Run::InverseBandResult const finest = band( *run, 33, 65 );
+	meq::Run::InverseBandResult const finest = band( *run, 33, 65, 1 );
 	for ( std::size_t ns : { 17u, 25u } )
 	{
 		meq::Run::InverseBandRequest request;
@@ -586,14 +668,14 @@ BOOST_AUTO_TEST_CASE( printGf1Sigma, *boost::unit_test::disabled() )
 {
 	auto run = solved( gf1, "0.05" );
 	std::vector<double> r0, z0;
-	meq::Run::InverseBandResult const finest = band( *run, 17, 193 );
+	meq::Run::InverseBandResult const finest = band( *run, 17, 193, 1 );
 	report( "gf1 0.05 17 x 193", finest );
 	sampled( finest, r0, z0 );
 	for ( std::size_t ns : { 65u, 97u, 129u } )
 	{
 		try
 		{
-			meq::Run::InverseBandResult const b = band( *run, 17, ns );
+			meq::Run::InverseBandResult const b = band( *run, 17, ns, 1 );
 			std::vector<double> r, z;
 			sampled( b, r, z );
 			double gap = 0.0;
@@ -638,7 +720,7 @@ BOOST_AUTO_TEST_CASE( printGf1Domains, *boost::unit_test::disabled() )
 	// And the rotating mirror, which CGL already resolves, on two domains.
 	auto rot = solved( rotating );
 	std::vector<double> rr0, rz0;
-	sampled( band( *rot, 17, 65 ), rr0, rz0 );
+	sampled( band( *rot, 17, 65, 1 ), rr0, rz0 );
 	for ( std::size_t ns : { 9u, 13u, 17u, 25u, 33u } )
 	{
 		meq::Run::InverseBandResult const b = band( *rot, 17, ns, 2 );
@@ -649,5 +731,142 @@ BOOST_AUTO_TEST_CASE( printGf1Domains, *boost::unit_test::disabled() )
 			gap = std::max( gap, std::abs( g ) );
 		std::printf( "  rotating 17 x 2 x %zu against 17 x 65: %.3e m; gap to psi~ %.3e m; Newton %.2f s\n", ns,
 		             worstApart( r, z, rr0, rz0 ), gap, b.solveSeconds );
+	}
+}
+
+namespace
+{
+	/// The band's family against the traced extraction, slot by slot, at the
+	/// extraction's own lines and nodes, on one solved state; and each one's
+	/// cost (IE-2's cross-check, run once, never a ladder).
+	void crossCheck( meq::Run &run, char const *what )
+	{
+		auto const extractStart = std::chrono::steady_clock::now();
+		meq::MirrorGeometry const traced = run.extractedMirrorGeometry();
+		double const extractSeconds
+			= std::chrono::duration<double>( std::chrono::steady_clock::now() - extractStart ).count();
+
+		auto const bandStart = std::chrono::steady_clock::now();
+		meq::Run::InverseBandResult const b = run.inverseBand( meq::Run::InverseBandRequest() );
+		meq::BandFamilyOptions options;
+		for ( meq::MirrorFieldLine const &line : traced.lines )
+			options.labels.push_back( line.normalisedFlux );
+		options.nodes = traced.s.size();
+		options.statusTolerance = traced.statusThreshold;
+		meq::MirrorGeometry const family = meq::inverseBandFamily( b.solution, b.psiInner, b.psiBoundary, b.bandEdge,
+		                                                          traced.axialEdge, b.innerVolumeOffset, b.ends,
+		                                                          options );
+		double const bandSeconds
+			= std::chrono::duration<double>( std::chrono::steady_clock::now() - bandStart ).count();
+
+		std::printf( "%s: extraction %.2f s (%zu lines, %zu nodes, modes", what, extractSeconds, traced.lines.size(),
+		             traced.s.size() );
+		for ( meq::MirrorFieldLine const &line : traced.lines )
+			std::printf( " %zu", line.modes );
+		std::printf( "); band %.2f s (warm %.2f, Newton %.2f) at", bandSeconds, b.warmSeconds, b.solveSeconds );
+		for ( meq::InverseBandRung const &rung : b.solution.rungs )
+			std::printf( " %zu x 2 x %zu (tails %.1e, %.1e, %zu steps)", rung.psiNodes, rung.sigmaNodes, rung.psiTail,
+			             rung.sigmaTail, rung.newtonSteps );
+		std::printf( "\n  inner volume offset: traced %.10e, band %.10e\n", traced.innerVolumeOffset,
+		             b.innerVolumeOffset );
+
+		// Per column, the worst relative difference over the lines, and the
+		// extraction's own provenance beside it.
+		for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
+		{
+			double worst = 0.0, scale = 0.0;
+			for ( std::size_t k = 0; k < traced.lines.size(); ++k )
+			{
+				worst = std::max( worst, std::abs( column.of( family.lines[ k ] ) - column.of( traced.lines[ k ] ) ) );
+				scale = std::max( scale, std::abs( column.of( traced.lines[ k ] ) ) );
+			}
+			std::printf( "  %-22s worst %.3e (relative %.3e)\n", column.name, worst, scale > 0.0 ? worst/scale : 0.0 );
+		}
+		for ( meq::MirrorNodeColumn const &column : meq::mirrorNodeColumns() )
+		{
+			double worst = 0.0, scale = 0.0;
+			for ( std::size_t k = 0; k < traced.lines.size(); ++k )
+				for ( std::size_t j = 0; j < traced.s.size(); ++j )
+				{
+					double const t = ( traced.lines[ k ].*column.member )[ j ];
+					worst = std::max( worst, std::abs( ( family.lines[ k ].*column.member )[ j ] - t ) );
+					scale = std::max( scale, std::abs( t ) );
+				}
+			std::printf( "  node %-17s worst %.3e (relative %.3e)\n", column.name, worst, worst/scale );
+		}
+		double fit = 0.0, residual = 0.0;
+		for ( meq::MirrorFieldLine const &line : traced.lines )
+		{
+			fit = std::max( fit, line.fitDistance );
+			residual = std::max( residual, line.fieldFitResidual/line.bMidplane );
+		}
+		std::printf( "  the extraction's own: fit distance %.3e m, B fit residual %.3e of B_mid\n", fit, residual );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( printCrossCheck, *boost::unit_test::disabled() )
+{
+	auto rot = solved( rotating );
+	crossCheck( *rot, "rotating" );
+	auto g = solved( gf1 );
+	crossCheck( *g, "gf1" );
+}
+
+/// The family as the run serves it, timed: fluxSurfaces() on each mesh, the
+/// band's counts derived (IE-2's cost; the extraction is not run).
+BOOST_AUTO_TEST_CASE( printBandCost, *boost::unit_test::disabled() )
+{
+	for ( auto const &which : { std::pair<Case const *, std::vector<char const *>>{ &gf1, { "0.1", "0.05", "0.025" } },
+	                            std::pair<Case const *, std::vector<char const *>>{ &rotating,
+	                                                                                 { "0.04", "0.02", "0.01" } } } )
+		for ( char const *size : which.second )
+		{
+			auto run = solved( *which.first, size );
+			std::string const file = std::string( scratch ) + "/" + which.first->name + "-" + size + "-cost_surfaces.nc";
+			auto const start = std::chrono::steady_clock::now();
+			run->fluxSurfaces( file );
+			double const seconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+			meq::Run::InverseBandResult const b = run->inverseBand( meq::Run::InverseBandRequest() );
+			double gap = 0.0;
+			for ( double g : b.normalGap )
+				gap = std::max( gap, std::abs( g ) );
+			std::printf( "%s %s: the family %.2f s; band", which.first->name, size, seconds );
+			for ( meq::InverseBandRung const &rung : b.solution.rungs )
+				std::printf( " %zu x 2 x %zu (tails %.1e, %.1e, gap %.1e, %zu steps)", rung.psiNodes, rung.sigmaNodes,
+				             rung.psiTail, rung.sigmaTail, rung.gap, rung.newtonSteps );
+			std::printf( "; gap %.3e m\n", gap );
+		}
+}
+
+/// GF1's band at alpha = 102/1024, where BandEdgeSweep's control failed on
+/// its first rung from the rays: the start, and each rung's Newton.
+BOOST_AUTO_TEST_CASE( printGf1AtAlpha, *boost::unit_test::disabled() )
+{
+	auto run = solved( gf1 );
+	for ( double alpha : { 82.0/1024.0, 102.0/1024.0, 123.0/1024.0 } )
+	{
+		meq::Run::InverseBandRequest request;
+		request.bandEdge = alpha;
+		request.options.psiNodes = 9;
+		request.options.sigmaNodes = 9;
+		try
+		{
+			meq::Run::InverseBandResult const b = run->inverseBand( request );
+			report( ( "gf1 alpha " + std::to_string( alpha ) ).c_str(), b );
+		}
+		catch ( std::exception const &e )
+		{
+			std::printf( "gf1 alpha %.6f: %s\n", alpha, e.what() );
+		}
+		// The rays' start alone, line by line: R at each sigma node.
+		meq::Run::InverseBandRequest one = request;
+		one.options.maxIterations = 1;
+		try
+		{
+			run->inverseBand( one );
+		}
+		catch ( std::exception const & )
+		{
+		}
 	}
 }

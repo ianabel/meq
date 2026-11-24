@@ -1,0 +1,315 @@
+/*
+ * meq::inverseBandFamily() and the derived counts -- INVERSE-EQUILIBRIUM-PLAN.md
+ * IE-2: every slot of the family read off the band against the circle family's
+ * closed form (analytic/CircleBand.hpp), on its symmetric ends and on tilted
+ * ones whose midplane sits off sigma = 0, and the counts' ladder.
+ *
+ * On a circle of radius r about ( R_c, 0 ) between end angles theta_-+:
+ *
+ *   B = r/R, so B_mid = r/( R_c + r ) and B_throat = r/( R_c + r cos theta_-+ );
+ *   L_par = r ( theta_+ - theta_- ), each half r | theta_-+ |;
+ *   V' = 2 pi int dl/B = 2 pi int R dtheta
+ *      = 2 pi [ R_c ( theta_+ - theta_- ) + r ( sin theta_+ - sin theta_- ) ];
+ *   pi int R^2 dZ = pi [ R_c^2 r sin theta + R_c r^2 ( theta + sin 2 theta/2 )
+ *                        + r^3 ( sin theta - sin^3 theta/3 ) ] between the ends,
+ *   plus each straight end's cap m R_e^3/3;
+ *   s on each half is theta/| theta_-+ |, so R( psi, s ) is closed-form and
+ *   dR/dV at fixed s is its psi-derivative over V'.
+ */
+
+#define BOOST_TEST_MODULE InverseBandFamilyTests
+#include <boost/test/included/unit_test.hpp>
+
+#include <cmath>
+#include <vector>
+
+#include "meq/InverseBand.hpp"
+#include "meq/InverseBandFamily.hpp"
+
+#include "analytic/CircleBand.hpp"
+
+namespace
+{
+	using meq::test::CircleBand;
+	constexpr double pi = 3.14159265358979323846;
+
+	meq::BandWarmStartOptions rays()
+	{
+		meq::BandWarmStartOptions options;
+		options.radiusLow = 0.25;
+		options.radiusHigh = 1.5;
+		return options;
+	}
+
+	CircleBand tilted()
+	{
+		CircleBand band;
+		band.lowerHeight = -0.35;
+		band.lowerSlope = 0.3;
+		band.upperSlope = 0.05;
+		return band;
+	}
+
+	/// The closed form of one line at radius r.
+	struct Exact
+	{
+		double lower, upper;      // the end angles
+		double rMid, bMid, bLower, bUpper, length, lengthLower, lengthUpper, vPrime, volume;
+	};
+
+	Exact exactLine( CircleBand const &band, double r )
+	{
+		Exact e{};
+		e.lower = band.endAngle( r, band.lowerHeight, band.lowerSlope );
+		e.upper = band.endAngle( r, band.upperHeight, band.upperSlope );
+		double const rc = band.centre;
+		e.rMid = rc + r;
+		e.bMid = r/e.rMid;
+		e.bLower = r/( rc + r*std::cos( e.lower ) );
+		e.bUpper = r/( rc + r*std::cos( e.upper ) );
+		e.length = r*( e.upper - e.lower );
+		e.lengthLower = -r*e.lower;
+		e.lengthUpper = r*e.upper;
+		e.vPrime = 2.0*pi*( rc*( e.upper - e.lower ) + r*( std::sin( e.upper ) - std::sin( e.lower ) ) );
+		auto primitive = [ & ]( double t )
+		{
+			double const s = std::sin( t );
+			return rc*rc*r*s + rc*r*r*( t + std::sin( 2.0*t )/2.0 ) + r*r*r*( s - s*s*s/3.0 );
+		};
+		double const rLower = rc + r*std::cos( e.lower ), rUpper = rc + r*std::cos( e.upper );
+		e.volume = pi*( primitive( e.upper ) - primitive( e.lower ) + band.lowerSlope*rLower*rLower*rLower/3.0
+		                - band.upperSlope*rUpper*rUpper*rUpper/3.0 );
+		return e;
+	}
+
+	/// R and Z at ( r, s ), s each half's normalised arc length.
+	void exactAt( CircleBand const &band, double r, double s, double &radius, double &z )
+	{
+		Exact const e = exactLine( band, r );
+		double const theta = s <= 0.0 ? -s*e.lower : s*e.upper;
+		radius = band.centre + r*std::cos( theta );
+		z = r*std::sin( theta );
+	}
+
+	meq::BandEnds endsOf( CircleBand const &band )
+	{
+		meq::BandEnds ends;
+		meq::test::circleEnds( band, ends.lowerRadius, ends.lowerZ, ends.upperRadius, ends.upperZ );
+		return ends;
+	}
+
+	meq::InverseBandSolution solve( CircleBand const &band, std::size_t psiNodes, std::size_t sigmaNodes )
+	{
+		meq::InverseBandOptions options;
+		options.psiNodes = psiNodes;
+		options.sigmaNodes = sigmaNodes;
+		return meq::solveInverseBand( band.problem(), options, rays() );
+	}
+
+	// The labels: psi_N = 0 at r = 0.45, 1 at r = 0.95, so the band r in
+	// [ 0.5, 0.9 ] is psi_N in ( 0, 1 ).
+	double const innerLabel = 0.5*0.45*0.45, outerLabel = 0.5*0.95*0.95;
+}
+
+BOOST_AUTO_TEST_CASE( theClosedFormsVolumeIsTheIntegralOfItsVPrime )
+{
+	// The fixture's own consistency, caps included: dV/dpsi = V', psi = r^2/2.
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+		for ( double r : { 0.55, 0.7, 0.85 } )
+		{
+			double const h = 1.0e-5;
+			double const dVdr = ( exactLine( band, r + h ).volume - exactLine( band, r - h ).volume )/( 2.0*h );
+			BOOST_TEST( std::abs( dVdr/r - exactLine( band, r ).vPrime ) <= 1.0e-8*exactLine( band, r ).vPrime );
+		}
+}
+
+BOOST_AUTO_TEST_CASE( everySlotIsTheClosedForm )
+{
+	// At the counts the tails derive.
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+	{
+		meq::InverseBandSolution const solution = solve( band, 0, 0 );
+		BOOST_TEST_MESSAGE( "derived counts " << solution.psiAxis.size() << " x " << solution.sigmaAxis.size() );
+		meq::BandFamilyOptions options;
+		options.labels = { 0.1, 0.35, 0.6, 0.8 };
+		options.nodes = 17;
+		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0,
+		                                                          endsOf( band ), options );
+		BOOST_TEST( family.lines.size() == 4u );
+		BOOST_TEST( family.s.size() == 17u );
+		double worst = 0.0, worstNode = 0.0, worstSlope = 0.0;
+		for ( meq::MirrorFieldLine const &line : family.lines )
+		{
+			double const r = std::sqrt( 2.0*line.psi );
+			Exact const e = exactLine( band, r );
+			auto relative = [ & ]( double got, double want )
+			{
+				worst = std::max( worst, std::abs( got - want )/std::abs( want ) );
+			};
+			relative( line.rMidplane, e.rMid );
+			relative( line.bMidplane, e.bMid );
+			relative( line.bThroatLower, e.bLower );
+			relative( line.bThroatUpper, e.bUpper );
+			relative( line.length, e.length );
+			relative( line.lengthLower, e.lengthLower );
+			relative( line.lengthUpper, e.lengthUpper );
+			relative( line.vPrime, e.vPrime );
+			relative( line.volume, e.volume );
+			relative( line.rMax, e.rMid );
+			relative( line.rMin, band.centre + r*std::min( std::cos( e.lower ), std::cos( e.upper ) ) );
+			BOOST_TEST( line.status == 0 );
+			for ( std::size_t j = 0; j < family.s.size(); ++j )
+			{
+				double radius = 0.0, z = 0.0;
+				exactAt( band, r, family.s[ j ], radius, z );
+				worstNode = std::max( { worstNode, std::abs( line.radius[ j ] - radius ),
+				                        std::abs( line.z[ j ] - z ) } );
+				double const theta = std::atan2( z, radius - band.centre );
+				worst = std::max( worst, std::abs( line.field[ j ] - r/radius )*radius/r );
+				// dR/dV at fixed s: the closed form's psi-derivative over V'.
+				double const h = 1.0e-6, rPlus = std::sqrt( 2.0*( line.psi + h ) ),
+				             rMinus = std::sqrt( 2.0*( line.psi - h ) );
+				double radiusPlus = 0.0, radiusMinus = 0.0, zz = 0.0;
+				exactAt( band, rPlus, family.s[ j ], radiusPlus, zz );
+				exactAt( band, rMinus, family.s[ j ], radiusMinus, zz );
+				double const dRdV = ( radiusPlus - radiusMinus )/( 2.0*h )/e.vPrime;
+				worstSlope = std::max( worstSlope, std::abs( line.dRdV[ j ] - dRdV )/std::abs( dRdV ) );
+				(void)theta;
+			}
+		}
+		// The ladder's tail tolerance, a hundredth of the 5e-7 target, bounds
+		// every slot, dR/dV, X's psi-derivative, among them.
+		BOOST_TEST_MESSAGE( "worst slot, relative " << worst << "; worst node " << worstNode
+		                    << " m; worst dR/dV, relative " << worstSlope );
+		BOOST_TEST( worst <= 5.0e-9 );
+		BOOST_TEST( worstNode <= 5.0e-9 );
+		BOOST_TEST( worstSlope <= 5.0e-9 );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theFamilysDefaultsAreTheBandsOwnNodes )
+{
+	CircleBand const band;
+	meq::InverseBandSolution const solution = solve( band, 13, 9 );
+	meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0,
+	                                                          endsOf( band ), meq::BandFamilyOptions() );
+	BOOST_TEST( family.lines.size() == 13u );
+	BOOST_TEST( family.s.size() == 17u );
+	// On the symmetric band each half's s nodes are the band's own sigma nodes.
+	for ( std::size_t j = 0; j < 9; ++j )
+		BOOST_TEST( std::abs( family.lines.front().radius[ j ] - solution.radius[ j ] ) <= 1.0e-13 );
+	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0, endsOf( band ),
+	                                           meq::BandFamilyOptions{ { 0.0001 }, 0, 0, 1.0e-3 } ),
+	                   std::invalid_argument );
+}
+
+BOOST_AUTO_TEST_CASE( aLabelOfAnyKindNamesItsLine )
+{
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+	{
+		meq::InverseBandSolution const solution = solve( band, 33, 17 );
+		meq::BandEnds const ends = endsOf( band );
+		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0,
+		                                                          ends, meq::BandFamilyOptions() );
+		double const r = 0.73, psi = 0.5*r*r, psiN = ( psi - innerLabel )/( outerLabel - innerLabel );
+		Exact const e = exactLine( band, r );
+		BOOST_TEST( std::abs( meq::bandLabelToPsiN( solution, family, meq::MirrorLabel::RMidplane, e.rMid, ends )
+		                      - psiN ) <= 1.0e-10 );
+		BOOST_TEST( std::abs( meq::bandLabelToPsiN( solution, family, meq::MirrorLabel::Volume, e.volume, ends )
+		                      - psiN ) <= 1.0e-10 );
+		BOOST_TEST( std::abs( meq::bandLabelToPsiN( solution, family, meq::MirrorLabel::PoloidalFlux, psi, ends )
+		                      - psiN ) <= 1.0e-14 );
+		BOOST_CHECK_THROW( meq::bandLabelToPsiN( solution, family, meq::MirrorLabel::PsiN, 0.999, ends ),
+		                   std::domain_error );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( aLineOfTheBoundaryFluxCarriesItsVolume )
+{
+	// The inner label's offset: its contour by the rays, its volume by the
+	// band's quadrature, parametrisation and all.
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+	{
+		meq::BandAxis const sigmaAxis = meq::chebyshevDomainsAxis( 2, 25, -1.0, 1.0 );
+		std::vector<double> radius, z;
+		meq::inverseBandLine( band.problem(), sigmaAxis, 0.5*0.5*0.5, rays(), radius, z );
+		double const volume = meq::bandLineVolume( sigmaAxis, radius, z, endsOf( band ) );
+		double const exact = exactLine( band, 0.5 ).volume;
+		BOOST_TEST_MESSAGE( "inner label's volume " << volume << " against " << exact );
+		BOOST_TEST( std::abs( volume - exact ) <= 1.0e-10*exact );
+	}
+}
+
+/*
+ * THE COUNTS DERIVED FROM THE TAILS: the ladder climbs until each direction's
+ * tail meets the tolerance, and the answer is the closed form to it.
+ */
+BOOST_AUTO_TEST_CASE( theCountsAreDerivedFromTheTails )
+{
+	CircleBand const band;
+	meq::InverseBandSolution const s = solve( band, 0, 0 );
+	BOOST_TEST( s.rungs.size() >= 2u );
+	for ( meq::InverseBandRung const &rung : s.rungs )
+		BOOST_TEST_MESSAGE( rung.psiNodes << " x 2 x " << rung.sigmaNodes << ": tails " << rung.psiTail << ", "
+		                    << rung.sigmaTail << ", gap " << rung.gap << ", " << rung.newtonSteps << " steps" );
+	meq::InverseBandRung const &last = s.rungs.back();
+	BOOST_TEST( last.psiTail <= 5.0e-9 );
+	BOOST_TEST( last.sigmaTail <= 5.0e-9 );
+	BOOST_TEST( last.psiNodes == s.psiAxis.size() );
+
+	// Off the defaults: a looser tail stops sooner; the cap stops the ladder;
+	// a given count is held.
+	meq::InverseBandOptions options;
+	options.tailTolerance = 1.0e-4;
+	meq::InverseBandSolution const loose = meq::solveInverseBand( band.problem(), options, rays() );
+	BOOST_TEST( loose.rungs.size() < s.rungs.size() );
+	options.tailTolerance = 0.0;
+	options.maxNodes = 9;
+	BOOST_TEST( meq::solveInverseBand( band.problem(), options, rays() ).rungs.size() == 1u );
+	options.maxNodes = 0;
+
+	// Data with an error of their own stop the ladder once the band is
+	// resolved to a tenth of it: the closed form's flux with 1e-3 of the
+	// band's span of a smooth field that is no equilibrium of F added, so
+	// that the band and the flux's contours part by about that much.
+	{
+		meq::InverseBandProblem offset = band.problem();
+		double const amplitude = 1.0e-3*( offset.psiOuter - offset.psiInner );
+		meq::BandFlux const exact = offset.flux;
+		offset.flux = [ exact, amplitude ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                                    std::vector<double> &psi, std::vector<double> &dR, std::vector<double> &dZ )
+		{
+			exact( radius, z, psi, dR, dZ );
+			for ( std::size_t m = 0; m < psi.size(); ++m )
+			{
+				psi[ m ] += amplitude*std::sin( 5.0*radius[ m ] )*std::cos( 3.0*z[ m ] );
+				dR[ m ] += amplitude*5.0*std::cos( 5.0*radius[ m ] )*std::cos( 3.0*z[ m ] );
+				dZ[ m ] -= amplitude*3.0*std::sin( 5.0*radius[ m ] )*std::sin( 3.0*z[ m ] );
+			}
+		};
+		// The tail tolerance out of reach, so that only the data stop it.
+		meq::InverseBandOptions strict;
+		strict.tailTolerance = 1.0e-14;
+		strict.maxNodes = 33;
+		meq::InverseBandSolution const coarse = meq::solveInverseBand( offset, strict, rays() );
+		for ( meq::InverseBandRung const &rung : coarse.rungs )
+			BOOST_TEST_MESSAGE( "offset data: " << rung.psiNodes << " x 2 x " << rung.sigmaNodes << ": tails "
+			                    << rung.psiTail << ", " << rung.sigmaTail << ", gap " << rung.gap );
+		meq::InverseBandRung const &stop = coarse.rungs.back();
+		// Stopped by the data, with a gap that held, below the cap.
+		BOOST_TEST( stop.gap > 1.0e-5 );
+		BOOST_TEST( std::abs( stop.gap - coarse.rungs[ coarse.rungs.size() - 2 ].gap ) <= 0.25*stop.gap );
+		BOOST_TEST( stop.psiNodes < 33u );
+		strict.gapFraction = 1.0e-6;
+		BOOST_TEST( meq::solveInverseBand( offset, strict, rays() ).rungs.size() > coarse.rungs.size() );
+	}
+
+	options.startNodes = 5;
+	options.sigmaNodes = 13;
+	meq::InverseBandSolution const held = meq::solveInverseBand( band.problem(), options, rays() );
+	for ( meq::InverseBandRung const &rung : held.rungs )
+		BOOST_TEST( rung.sigmaNodes == 13u );
+	BOOST_TEST( held.rungs.front().psiNodes == 5u );
+	options.startNodes = 2;
+	BOOST_CHECK_THROW( meq::solveInverseBand( band.problem(), options, rays() ), std::invalid_argument );
+}

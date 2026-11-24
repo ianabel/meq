@@ -122,42 +122,22 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     each code's front end, at the floor M-342's tapered race reaches.
 
 ================================================================================
-The mirror's field-line extraction costs more than the solve it follows
-Raised 2026-11-22, the user: think about how to speed it up. Not started.
+A mirror session's snapshot still traces its field lines
+Raised 2026-11-22, the user; the band replaces it (INVERSE-EQUILIBRIUM-PLAN.md).
 ================================================================================
 
-  WHAT IS MEASURED (manta/session, M-SESSION-8 and its cost row). The
-  rotating mirror at k = 3 on the cut rule, 13 lines: one extraction takes
-  12.8 s reading B from the continuous flux q~ (D9) and 12.6 s on q_h. A
-  resolve's solve takes 8.5 s. MaNTA calls once per step, so in the coupling
-  the extraction, not the equilibrium, sets the cost. Nobody has measured
-  where the 12.8 s goes: reconstructing q~, locating points, the 1-D roots
-  of each frozen sample along its normal, the end clip, the two
-  least-squares fits, V''s panelled quadrature, dR/dV at fixed s.
+  The run's family is the band's, read off a field-aligned inverse
+  equilibrium (IE-2, M-578): on the shipped rotating mirror 4.9 s where the
+  traced extraction takes 98 s, at the extraction's own accuracy. A
+  session's snapshot (manta/session, MC-1) still calls
+  meq::extractMirrorGeometry(), 12.8 s on the rotating mirror at k = 3 against
+  a resolve's 8.5 s. ONE CALL ONCE manta/session MERGES main: the snapshot
+  calls Run::Impl::bandFamily() with its frozen labels and the band's three
+  frozen counts, MirrorDecisions gaining them (INVERSE-EQUILIBRIUM-PLAN.md,
+  section 3, the session's swap). Acceptance: RunSession, SessionSmoothness.
 
-  OPTIONS TO WEIGH, AFTER THAT PROFILE:
-  - PARALLELISM. The lines are independent, and so are the frozen samples on
-    a line: OpenMP over lines and samples, or the device. Under the rule
-    that every dof, element and quadrature loop needs a device route, the
-    sample roots are such a loop.
-  - CHEAPER WORK INSIDE ONE EXTRACTION. Each frozen sample keeps its element
-    from the last state, so the root can start in it and walk to a
-    neighbour only when it crosses a face, with no global point location.
-    Batch the q~ evaluations by element. Re-solve only the samples whose
-    field moved past a tolerance tied to the 5e-7 target? (That last one
-    would cost the smoothness MC-2 just bought; probably not.)
-  - CONTINUOUS q AS A NEWTON UNKNOWN. Carry q~ (or psi~) in the bordered
-    Newton beside the trace, so the reconstruction is part of the solve
-    rather than a post-process, and E' differentiates a state variable.
-    That removes the Reconstruct() pass. The price is a
-    larger system. It would not remove the extraction's own root finds and
-    fits, so it answers MC-6's derivative more than the cost.
-  - IN BETWEEN. Keep the reconstruction a post-process, but update it
-    incrementally from the Newton step (the reconstruction's tangent,
-    reconstructFields(), takes the step to first order under either tau), and make the extraction's geometry a Newton-tracked quantity
-    updated by its own tangent (E' times the step) with an occasional
-    re-root. This is tier 1's machinery (MC-6) used for speed.
- at j = 0 does not converge under refinement
+================================================================================
+SECOND: the diverted machine at j = 0 does not converge under refinement
 Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-452). Before CE-4,
 whose limited-against-diverted max sits on this case (EDGE-NEWTON-PLAN.md
 section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.

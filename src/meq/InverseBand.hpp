@@ -179,14 +179,47 @@ namespace meq
 	/// What to solve with. A zero is DERIVED, as each says.
 	struct InverseBandOptions
 	{
-		/// Nodes in psi and in sigma, each at least 3. Required: the counts
-		/// are what a convergence study varies.
+		/// Nodes in psi, and in sigma per domain, each at least 3. Derived
+		/// (by meq::solveInverseBand( problem, options, rays ) alone) FROM THE
+		/// COEFFICIENT TAILS: each direction's count starts at startNodes and
+		/// goes n -> 2 n - 1, nesting the CGL nodes, warm from the last
+		/// rung, until its tail (bandTails()) is below tailTolerance, or
+		/// stops falling fourfold in a rung -- the boundary data's own
+		/// smoothness reached -- or is resolved past the data's error
+		/// (gapFraction), or the count reaches maxNodes. Every free direction
+		/// reaches its second rung first: a first rung's tail is too few
+		/// coefficients to read. Past that a rung refines one direction, the
+		/// one with the larger tail. A first rung whose Newton fails is too
+		/// coarse to hold the answer: every free direction is refined and it
+		/// is tried again, up to the cap (InverseBandRung records it, with
+		/// infinite tails); a later one that fails leaves the last answer.
 		std::size_t psiNodes = 0;
 		std::size_t sigmaNodes = 0;
 
+		/// The ladder's tail tolerance, relative to the extent. Derived: a
+		/// hundredth of the 5e-7 MEQ asks of a final quantity, since a slot
+		/// differentiates X once.
+		double tailTolerance = 0.0;
+		/// THE DATA'S OWN ERROR AS A FLOOR UNDER IT. A rung's gap -- the
+		/// worst node's distance from the boundary flux's contour of its
+		/// level, over the extent -- is HDG's error once the band is resolved,
+		/// and the band's own truncation while it is not, when it moves with
+		/// the counts. A gap that moved by at most gapHold of itself from the
+		/// last rung's is the data's, and a direction whose tail is below
+		/// gapFraction of it is resolved past what the data can tell: it is
+		/// not refined further. Derived: a tenth, and a quarter.
+		double gapFraction = 0.0;
+		double gapHold = 0.0;
+		/// The ladder's first count. Derived: 9.
+		std::size_t startNodes = 0;
+		/// Its largest. Derived: 65, four rungs from 9.
+		std::size_t maxNodes = 0;
+
 		/// Domains in sigma, each of sigmaNodes nodes, patched C^1 at equal
-		/// spacing: 2 splits at the midplane sigma = 0. Derived: 1, the
-		/// plan's single Chebyshev domain.
+		/// spacing. Derived: 2, split at the midplane sigma = 0 (the user's,
+		/// INVERSE-EQUILIBRIUM-PLAN.md): Chebyshev's clustering where a
+		/// rotating mirror's current bends its lines, and on an up-down
+		/// symmetric line each half's sigma is MaNTA's s (DM6).
 		std::size_t sigmaDomains = 0;
 
 		AngleCondition angleCondition = AngleCondition::ArcLength;
@@ -233,10 +266,26 @@ namespace meq
 		double damping = 1.0;    ///< the fraction of the step taken
 	};
 
+	/// One rung of the counts' ladder.
+	struct InverseBandRung
+	{
+		std::size_t psiNodes = 0;
+		std::size_t sigmaNodes = 0;     ///< per domain
+		double psiTail = 0.0;
+		double sigmaTail = 0.0;
+		/// The worst node's distance from the boundary flux's contour of its
+		/// level, over the extent.
+		double gap = 0.0;
+		std::size_t newtonSteps = 0;
+	};
+
 	struct InverseBandSolution
 	{
 		BandAxis psiAxis;
 		BandAxis sigmaAxis;
+
+		/// The counts' ladder, where they were derived; one rung otherwise.
+		std::vector<InverseBandRung> rungs;
 
 		/// At the nodes, psi-major: node ( i, j ) is i sigmaAxis.size() + j.
 		std::vector<double> radius;
@@ -303,6 +352,26 @@ namespace meq
 	InverseBandSolution solveInverseBand( InverseBandProblem const &problem,
 	                                      InverseBandOptions const &options,
 	                                      std::vector<double> radius, std::vector<double> z );
+
+	/**
+	 * THE SOLVE WITH ITS COUNTS DERIVED where @a options leaves them zero
+	 * (InverseBandOptions::psiNodes), warm from the rays at the first rung's
+	 * counts and from the last rung's answer after.
+	 * @throws as solveInverseBand() and inverseBandWarmStart() do.
+	 */
+	InverseBandSolution solveInverseBand( InverseBandProblem const &problem, InverseBandOptions const &options,
+	                                      BandWarmStartOptions const &rays );
+
+	/// The coefficient tails of a solution, relative to its extent: in psi,
+	/// the largest | c_kl | of R or Z over the top quarter of psi degrees k
+	/// (at least two) and every l; in sigma the same, domain by domain.
+	void bandTails( InverseBandSolution const &solution, double &psiTail, double &sigmaTail );
+
+	/// The boundary flux's contour of @a level at @a sigmaAxis's nodes, by the
+	/// warm start's rays: one line, as inverseBandWarmStart() builds each.
+	void inverseBandLine( InverseBandProblem const &problem, BandAxis const &sigmaAxis, double level,
+	                      BandWarmStartOptions const &options, std::vector<double> &radius,
+	                      std::vector<double> &z );
 
 	/// The 2-D Chebyshev coefficients of nodal values on a psi-major grid,
 	/// [ k ][ l ] row-major, k the psi degree.

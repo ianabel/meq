@@ -32,105 +32,11 @@
 
 #include "meq/InverseBand.hpp"
 
+#include "analytic/CircleBand.hpp"
+
 namespace
 {
-	struct CircleBand
-	{
-		double centre = 0.2;
-		double innerRadius = 0.5;
-		double outerRadius = 0.9;
-		double reference = 0.6;
-		double lowerHeight = -0.4, lowerSlope = 0.1;
-		double upperHeight = 0.4, upperSlope = -0.1;
-
-		double psiOf( double r ) const { return 0.5*r*r; }
-
-		void flux( std::vector<double> const &radius, std::vector<double> const &z,
-		           std::vector<double> &psi, std::vector<double> &dR, std::vector<double> &dZ ) const
-		{
-			psi.resize( radius.size() );
-			dR.resize( radius.size() );
-			dZ.resize( radius.size() );
-			for ( std::size_t m = 0; m < radius.size(); ++m )
-			{
-				double const u = radius[ m ] - centre;
-				psi[ m ] = 0.5*( u*u + z[ m ]*z[ m ] );
-				dR[ m ] = u;
-				dZ[ m ] = z[ m ];
-			}
-		}
-
-		// The end z = h + m ( R - R_ref ) meets the circle of radius r where
-		// u = R - R_c solves ( 1 + m^2 ) u^2 + 2 m c u + c^2 - r^2 = 0,
-		// c = h + m ( R_c - R_ref ): the larger root, the arc right of the centre.
-		double endAngle( double r, double height, double slope ) const
-		{
-			double const c = height + slope*( centre - reference );
-			double const a = 1.0 + slope*slope;
-			double const u = ( -slope*c + std::sqrt( slope*slope*c*c - a*( c*c - r*r ) ) )/a;
-			return std::atan2( c + slope*u, u );
-		}
-
-		void exact( double psi, double sigma, double &radius, double &z ) const
-		{
-			double const r = std::sqrt( 2.0*psi );
-			double const lower = endAngle( r, lowerHeight, lowerSlope );
-			double const upper = endAngle( r, upperHeight, upperSlope );
-			double const theta = 0.5*( upper + lower ) + 0.5*sigma*( upper - lower );
-			radius = centre + r*std::cos( theta );
-			z = r*std::sin( theta );
-		}
-
-		meq::InverseBandProblem problem() const
-		{
-			meq::InverseBandProblem p;
-			p.psiInner = psiOf( innerRadius );
-			p.psiOuter = psiOf( outerRadius );
-			p.flux = [ this ]( std::vector<double> const &radius, std::vector<double> const &z,
-			                   std::vector<double> &psi, std::vector<double> &dR, std::vector<double> &dZ )
-			{
-				flux( radius, z, psi, dR, dZ );
-			};
-			double const rc = centre;
-			p.source = [ rc ]( std::vector<double> const &, std::vector<double> const &,
-			                   std::vector<double> const &radius, std::vector<double> const &,
-			                   std::vector<double> &value, std::vector<double> &dFdR,
-			                   std::vector<double> &dFdZ )
-			{
-				value.resize( radius.size() );
-				dFdR.resize( radius.size() );
-				dFdZ.assign( radius.size(), 0.0 );
-				for ( std::size_t m = 0; m < radius.size(); ++m )
-				{
-					value[ m ] = -( 1.0 + rc/radius[ m ] );
-					dFdR[ m ] = rc/( radius[ m ]*radius[ m ] );
-				}
-			};
-			auto line = []( double h, double m, double ref )
-			{
-				return [ h, m, ref ]( double r, double &height, double &slope )
-				{
-					height = h + m*( r - ref );
-					slope = m;
-				};
-			};
-			p.lowerEnd = line( lowerHeight, lowerSlope, reference );
-			p.upperEnd = line( upperHeight, upperSlope, reference );
-			return p;
-		}
-
-		// The exact map at a solve's nodes.
-		void exactAt( meq::BandAxis const &psiAxis, meq::BandAxis const &sigmaAxis,
-		              std::vector<double> &radius, std::vector<double> &z ) const
-		{
-			std::size_t const ns = sigmaAxis.size();
-			radius.resize( psiAxis.size()*ns );
-			z.resize( psiAxis.size()*ns );
-			for ( std::size_t i = 0; i < psiAxis.size(); ++i )
-				for ( std::size_t j = 0; j < ns; ++j )
-					exact( psiAxis.nodes[ i ], sigmaAxis.nodes[ j ], radius[ i*ns + j ], z[ i*ns + j ] );
-		}
-	};
+	using meq::test::CircleBand;
 
 	meq::BandWarmStartOptions rays()
 	{
@@ -153,7 +59,7 @@ namespace
 
 	meq::InverseBandSolution solveCircle( CircleBand const &band, std::size_t psiNodes, std::size_t sigmaNodes,
 	                                      meq::BandPrecision precision = meq::BandPrecision::Double,
-	                                      double stepTolerance = 0.0, std::size_t sigmaDomains = 0 )
+	                                      double stepTolerance = 0.0, std::size_t sigmaDomains = 1 )
 	{
 		meq::InverseBandProblem const problem = band.problem();
 		meq::InverseBandOptions options;
@@ -449,9 +355,20 @@ BOOST_AUTO_TEST_CASE( theOptionsTakeEffectAndTheRefusalsNameTheirCause )
 {
 	CircleBand const band;
 	meq::InverseBandProblem const problem = band.problem();
+	// The default sigma axis is two domains split at the midplane.
+	{
+		meq::InverseBandOptions defaults;
+		defaults.sigmaNodes = 9;
+		meq::BandAxis const axis = meq::inverseBandSigmaAxis( defaults );
+		BOOST_TEST( axis.interfaces.size() == 1u );
+		BOOST_TEST( axis.size() == 18u );
+		BOOST_TEST( axis.nodes[ 8 ] == 0.0 );
+	}
+
 	meq::InverseBandOptions options;
 	options.psiNodes = 13;
 	options.sigmaNodes = 16;
+	options.sigmaDomains = 1;
 	meq::BandAxis const psiAxis = meq::chebyshevAxis( 13, problem.psiInner, problem.psiOuter );
 	meq::BandAxis const sigmaAxis = meq::chebyshevAxis( 16, -1.0, 1.0 );
 	std::vector<double> radius, z;
