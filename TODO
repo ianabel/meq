@@ -2473,9 +2473,9 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     J^Gamma, the product's edge term, the label columns, the current row
     and both corners, the delivered integrals' edge -- is the derivative of
     the rule's own sum through its moving points and weights, F's R and z
-    slopes the sources' own. Open: (a) the device route (K3, K4) and the
-    X-point's patch keep the transport form, and CutRouteTests' device arms
-    are red on the Jacobian until K4 carries it; (b) a
+    slopes the sources' own; the device route carries it too (K3's
+    construction in double and its motion, K4's motion sums; M-576). Open:
+    (a) the X-point's patch keeps the transport form; (b) a
     delivered integral's edge takes its psi-derivative by a difference;
   * THE CUT RULE BESIDE THE X-POINT BORDER: the face term reads each element
     by its own level set and the cut rule reads the X-point's patch by its

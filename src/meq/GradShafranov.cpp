@@ -5596,6 +5596,7 @@ namespace
 			CutQuadrature< mfem::real_t > rule;
 			return elementInPlasma( element ) && cutRuleAt( element, elfun, rule );
 		};
+		cutRoute.setMotion( cutPlasmaEdgeChoice.ownDerivative );
 		return cutRoute.locate( potential, start, npcConstants.flags, membership, patch, labels, hostCut );
 	}
 
@@ -5621,6 +5622,7 @@ namespace
 		physics.scale = static_cast< mfem::real_t >( scale );
 		physics.outerWeight = static_cast< mfem::real_t >( cutPlasmaEdgeChoice.outerLabelEdgeWeight );
 		physics.innerWeight = static_cast< mfem::real_t >( cutPlasmaEdgeChoice.innerLabelEdgeWeight );
+		physics.ownDerivative = cutPlasmaEdgeChoice.ownDerivative ? 1 : 0;
 		return physics;
 	}
 

@@ -195,12 +195,17 @@ namespace meq
 	bool cutLeavesKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &coefficients,
 	                      mfem::Array< int > const &list, int built, int capacity, int pointBound,
 	                      mfem::Array< CutLeaf< mfem::real_t > > &leaves, mfem::Array< CutElementRecord > &records,
-	                      mfem::Array< int > &pointCounts, int &overflows, int &largest )
+	                      mfem::Array< int > &pointCounts, int &overflows, int &largest,
+	                      CutMotionInputs const *motion, int &mismatches )
 	{
 		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || built <= 0 )
 			return false;
 		CutTables< mfem::real_t > const t = tables;
 		int const count = t.count;
+		bool const withMotion = motion != nullptr;
+		CutMotionInputs const mi = withMotion ? *motion : CutMotionInputs{};
+		int const stride = withMotion ? cutLeafMotionStride( mi.tables ) : 0;
+		int const cut = static_cast< int >( CutClass::Cut );
 		auto const *coefficient = coefficients.Read();
 		auto const *element = list.Read();
 		auto *leaf = leaves.Write();
@@ -217,6 +222,47 @@ namespace meq
 		{
 			CutElementRecord r{};
 			cutRuleLeaves( t, coefficient + element[ k ]*count, leaf + k*capacity, capacity, pointBound, r );
+			if ( withMotion )
+			{
+				/*
+				 * THE CONSTRUCTION IN DOUBLE (SourceIntegrator::ruleInDouble()):
+				 * the level set at the lattice from the element's dofs in
+				 * double, its Bernstein form on the double tables, and the rule
+				 * with its curve motion. Where it does not cut the element or
+				 * places other counts than the working rule's, the element is
+				 * the host's, whose motion falls back as ruleMotion()'s does.
+				 */
+				CutElementRecord moved{};
+				if ( r.overflow == 0 && r.classification == cut )
+				{
+					int const e = element[ k ];
+					int const dofs = mi.dofs;
+					double values[ cutMaximumCoefficients ];
+					double bernstein[ cutMaximumCoefficients ];
+					for ( int q = 0; q < count; ++q )
+					{
+						double psi = 0;
+						for ( int j = 0; j < dofs; ++j )
+						{
+							mfem::real_t u = mi.state[ mi.potentialStart + mi.elementDofs[ e*dofs + j ] ];
+							if ( mi.interpolant )
+								u = u + mi.interpolant[ e*dofs + j ];
+							psi += static_cast< double >( mi.latticeShape[ q*dofs + j ] )*static_cast< double >( u );
+						}
+						values[ q ] = static_cast< double >( mi.signs[ e ] )*( psi - static_cast< double >( mi.labels[ e ] ) );
+					}
+					cutBernstein( mi.tables, values, bernstein );
+					cutRuleLeaves( mi.tables, bernstein, mi.leaves + k*capacity, capacity, pointBound, moved,
+					               mi.curve + k*capacity*stride );
+					if ( moved.overflow != 0 || moved.classification != cut || moved.inside != r.inside
+					     || moved.outside != r.outside )
+					{
+						r.overflow = 1;
+						r.motionDiffers = 1;
+					}
+				}
+				mi.records[ k ] = moved;
+			}
 			record[ k ] = r;
 			bool const keep = r.overflow == 0;
 			counts[ k ] = keep ? r.inside : 0;
@@ -226,13 +272,27 @@ namespace meq
 		int total = 0;
 		mfem::Array< int > work;
 		auto const *recordRead = records.Read();
+		// K3's own overflow; an element the construction in double moved to
+		// the host is counted apart (motionDiffers).
 		mfem::reduce( built, total,
 		              [ = ] MFEM_HOST_DEVICE ( int k, int &r )
 		              {
-		                      r += recordRead[ k ].overflow != 0 ? 1 : 0;
+		                      r += recordRead[ k ].overflow != 0 && recordRead[ k ].motionDiffers == 0 ? 1 : 0;
 		              },
 		              mfem::SumReducer< int >{}, true, work );
 		overflows = total;
+		int differ = 0;
+		if ( withMotion )
+		{
+			mfem::Array< int > differWork;
+			mfem::reduce( built, differ,
+			              [ = ] MFEM_HOST_DEVICE ( int k, int &r )
+			              {
+			                      r += recordRead[ k ].motionDiffers != 0 ? 1 : 0;
+			              },
+			              mfem::SumReducer< int >{}, true, differWork );
+		}
+		mismatches = differ;
 		int most = 0;
 		mfem::Array< int > maxWork;
 		mfem::reduce( built, most,
@@ -270,7 +330,8 @@ namespace meq
 
 	bool cutExpandKernel( CutTables< mfem::real_t > const &tables, mfem::Array< CutLeaf< mfem::real_t > > const &leaves,
 	                      mfem::Array< CutElementRecord > const &records, mfem::Array< int > const &pointOffsets,
-	                      int built, int capacity, mfem::Vector *x, mfem::Vector *y, mfem::Vector *w )
+	                      int built, int capacity, mfem::Vector *x, mfem::Vector *y, mfem::Vector *w,
+	                      CutMotionInputs const *motion, CutMotionPoints const *motionPoints )
 	{
 		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || built <= 0 )
 			return false;
@@ -316,6 +377,243 @@ namespace meq
 				ys[ where ] = b;
 				ws[ where ] = c;
 			}
+		} );
+		if ( !motion || !motionPoints )
+			return true;
+		/*
+		 * THE CONSTRUCTION IN DOUBLE'S POINTS AND MOTION, one thread per
+		 * leaf, at the working rule's offsets: K3 kept only the elements
+		 * whose two constructions place the same counts on each side.
+		 */
+		CutMotionInputs const mi = *motion;
+		CutMotionPoints const mp = *motionPoints;
+		int const stride = cutLeafMotionStride( mi.tables );
+		int const count = mi.tables.count;
+		mfem::forall( built*capacity, [ = ] MFEM_HOST_DEVICE ( int i )
+		{
+			int const k = i/capacity;
+			int const l = i - k*capacity;
+			if ( record[ k ].overflow != 0 || l >= mi.records[ k ].leaves )
+				return;
+			CutLeaf< double > const &one = mi.leaves[ i ];
+			int const points = cutLeafPointCount( mi.tables, one );
+			for ( int index = 0; index < points; ++index )
+			{
+				int side = 0, at = 0;
+				double a = 0, b = 0, c = 0, nx = 0, ny = 0;
+				cutLeafPoint( mi.tables, one, index, side, at, a, b, c, nx, ny );
+				if ( side == static_cast< int >( CutRuleSide::Surface ) )
+					continue;
+				int const where = offsets[ side*( built + 1 ) + k ] + at;
+				mp.x[ side ][ where ] = a;
+				mp.y[ side ][ where ] = b;
+				mp.w[ side ][ where ] = c;
+				double *const into = mp.motion[ side ] + where*3*count;
+				cutLeafPointMotion( mi.tables, one, mi.curve + i*stride, index, into, into + count, into + 2*count );
+			}
+		} );
+		return true;
+	}
+
+	bool cutMotionKernel( CutPointInputs const &inputs, CutMotionView const &motionView, mfem::Array< int > const &list,
+	                      mfem::Array< int > const &pointOffsets, int built, mfem::Vector &out, mfem::Vector *totals )
+	{
+		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || built <= 0 )
+			return false;
+		CutPointInputs const in = inputs;
+		CutMotionView const mv = motionView;
+		int const quantity = in.quantity;
+		int const jacobian = static_cast< int >( CutQuantity::Jacobian );
+		int const axisColumn = static_cast< int >( CutQuantity::AxisColumn );
+		int const boundaryColumn = static_cast< int >( CutQuantity::BoundaryColumn );
+		int const currentRow = static_cast< int >( CutQuantity::CurrentRow );
+		int const cornerAxis = static_cast< int >( CutQuantity::CornerAxis );
+		int const cornerBoundary = static_cast< int >( CutQuantity::CornerBoundary );
+		bool const residual = quantity == jacobian || quantity == axisColumn || quantity == boundaryColumn;
+		bool const plasma = quantity == currentRow || quantity == cornerAxis || quantity == cornerBoundary;
+		// No edge part, or the transport form's: nothing to add.
+		if ( ( !residual && !plasma ) || in.physics.ownDerivative == 0 || in.physics.edge == mfem::real_t( 0 ) )
+			return true;
+		int const dofs = in.dofs;
+		int const count = mv.count;
+		bool const block = quantity == jacobian;
+		auto const *element = list.Read();
+		auto const *offsets = pointOffsets.Read();
+		auto *rows = out.ReadWrite();
+		auto *total = totals ? totals->ReadWrite() : nullptr;
+		/*
+		 * ONE THREAD PER DEVICE-BUILT ELEMENT AND ROW r: the row's sum's
+		 * derivative through the points against each coefficient,
+		 * sum_q [ dw_q G( x_q ) + w_q grad G( x_q ) . dx_q ], G = |det J| a
+		 * phi_r/R (a alone at r = nd), in the reference coordinates, over the
+		 * inside points then the outside ones in build()'s order,
+		 * Neumaier-compensated in double: SourceIntegrator::ruleMotion()'s
+		 * expressions in its order. Then chained, and added once.
+		 */
+		mfem::forall( built*( dofs + 1 ), [ = ] MFEM_HOST_DEVICE ( int index )
+		{
+			int const slot = index/( dofs + 1 );
+			int const r = index - slot*( dofs + 1 );
+			if ( mv.records[ slot ].overflow != 0 )
+				return;
+			int const e = element[ slot ];
+			bool const inner = in.labelKinds[ e ] == 1;
+			// The label whose edge this quantity takes (EDGE-NEWTON-PLAN.md
+			// section 1.9), as integrateCutBorder() reads its edges.
+			bool takes = quantity == jacobian || quantity == currentRow;
+			if ( quantity == boundaryColumn || quantity == cornerBoundary )
+				takes = !inner;
+			if ( quantity == axisColumn || quantity == cornerAxis )
+				takes = inner;
+			if ( !takes || ( block && r == dofs ) || ( quantity == currentRow && r != dofs )
+			     || ( !block && quantity != currentRow && r == dofs && !total ) )
+				return;
+			CutSourcePhysics const &f = in.physics;
+			double const scale = static_cast< double >( f.edge )
+			                     *static_cast< double >( inner ? f.innerWeight : f.outerWeight );
+			if ( scale == 0.0 )
+				return;
+			mfem::real_t u[ triangleBasisMaxDofs ];
+			for ( int j = 0; j < dofs; ++j )
+			{
+				u[ j ] = in.state[ in.potentialStart + in.elementDofs[ e*dofs + j ] ];
+				if ( in.interpolant )
+					u[ j ] = u[ j ] + in.interpolant[ e*dofs + j ];
+			}
+			AffineTriangle const &map = in.maps[ e ];
+			double const radiusX = map.jacobian[ 0 ];
+			double const radiusY = map.jacobian[ 1 ];
+			double const zX = map.jacobian[ 2 ];
+			double const zY = map.jacobian[ 3 ];
+			double const determinant = map.determinant;
+			double sum[ cutMaximumCoefficients ];
+			double compensation[ cutMaximumCoefficients ];
+			for ( int c = 0; c < count; ++c )
+			{
+				sum[ c ] = 0;
+				compensation[ c ] = 0;
+			}
+			for ( int s = 0; s < ( residual ? 2 : 1 ); ++s )
+				for ( int q = offsets[ s*( built + 1 ) + slot ]; q < offsets[ s*( built + 1 ) + slot + 1 ]; ++q )
+				{
+					mfem::real_t const xi = static_cast< mfem::real_t >( mv.x[ s ][ q ] );
+					mfem::real_t const eta = static_cast< mfem::real_t >( mv.y[ s ][ q ] );
+					mfem::real_t phi[ triangleBasisMaxDofs ];
+					mfem::real_t dxi[ triangleBasisMaxDofs ];
+					mfem::real_t deta[ triangleBasisMaxDofs ];
+					cutShapeGradients( in.basis, xi, eta, phi, dxi, deta );
+					mfem::real_t radiusAt = 0, zAt = 0;
+					affineTransform( map, xi, eta, radiusAt, zAt );
+					double const radius = radiusAt;
+					double const z = zAt;
+					double psi = 0, psiX = 0, psiY = 0;
+					for ( int j = 0; j < dofs; ++j )
+					{
+						psi += phi[ j ]*u[ j ];
+						psiX += dxi[ j ]*u[ j ];
+						psiY += deta[ j ]*u[ j ];
+					}
+					// a and its exact partials, in R and z at fixed psi and in psi.
+					double a = 0, aR = 0, aZ = 0, aPsi = 0;
+					if ( s == 0 && residual )
+					{
+						SourceReal dR = 0, dZ = 0;
+						sourceFInsideSlopes( f.source, f.knots, radius, z, psi, dR, dZ );
+						aR = -( dR + coilFSlope( f.coils, f.coilCount, f.permeability, radius, z ) );
+						aZ = -dZ;
+						aPsi = -sourceDFdPsiInside( f.source, f.knots, radius, z, psi );
+						a = -( sourceFInside( f.source, f.knots, radius, z, psi )
+						       + coilF( f.coils, f.coilCount, f.permeability, radius, z ) );
+					}
+					else if ( s == 0 )
+					{
+						SourceReal dR = 0, dZ = 0;
+						sourceFInsideSlopes( f.source, f.knots, radius, z, psi, dR, dZ );
+						aR = dR;
+						aZ = dZ;
+						aPsi = sourceDFdPsiInside( f.source, f.knots, radius, z, psi );
+						a = sourceFInside( f.source, f.knots, radius, z, psi );
+					}
+					else
+					{
+						aR = -coilFSlope( f.coils, f.coilCount, f.permeability, radius, z );
+						a = -coilF( f.coils, f.coilCount, f.permeability, radius, z );
+						if ( a == 0.0 && aR == 0.0 )
+							continue;
+					}
+					double const base = determinant*a/radius;
+					double const baseX = determinant*( aR*radiusX + aZ*zX + aPsi*psiX )/radius
+					                     - determinant*a*radiusX/( radius*radius );
+					double const baseY = determinant*( aR*radiusY + aZ*zY + aPsi*psiY )/radius
+					                     - determinant*a*radiusY/( radius*radius );
+					double value = base, slopeX = baseX, slopeY = baseY;
+					if ( r < dofs )
+					{
+						value = base*phi[ r ];
+						slopeX = baseX*phi[ r ] + base*dxi[ r ];
+						slopeY = baseY*phi[ r ] + base*deta[ r ];
+					}
+					double const weight = mv.w[ s ][ q ];
+					double const *const m = mv.motion[ s ] + q*3*count;
+					for ( int c = 0; c < count; ++c )
+					{
+						double const term = m[ 2*count + c ]*value + weight*( slopeX*m[ c ] + slopeY*m[ count + c ] );
+						double const next = sum[ c ] + term;
+						compensation[ c ] += ( sum[ c ] >= 0 ? sum[ c ] : -sum[ c ] ) >= ( term >= 0 ? term : -term )
+						                     ? ( sum[ c ] - next ) + term : ( term - next ) + sum[ c ];
+						sum[ c ] = next;
+					}
+				}
+			for ( int c = 0; c < count; ++c )
+				sum[ c ] += compensation[ c ];
+
+			// levelSetJacobian(): d c/d u_j = sign L^-1 S_j, d c/d label = -sign.
+			double const sign = static_cast< double >( in.signs[ e ] );
+			auto alongDof = [ & ]( int j, double *into )
+			{
+				mfem::real_t values[ cutMaximumCoefficients ];
+				mfem::real_t coefficients[ cutMaximumCoefficients ];
+				for ( int q = 0; q < count; ++q )
+					values[ q ] = mv.latticeShape[ q*dofs + j ];
+				cutBernstein( mv.tables, values, coefficients );
+				for ( int c = 0; c < count; ++c )
+					into[ c ] = sign*static_cast< double >( coefficients[ c ] );
+			};
+			double rate = 0;
+			for ( int c = 0; c < count; ++c )
+				rate += sum[ c ];
+			double const labelRate = scale*( -sign )*rate;
+			double along[ cutMaximumCoefficients ];
+			if ( block )
+			{
+				for ( int j = 0; j < dofs; ++j )
+				{
+					alongDof( j, along );
+					double entry = 0;
+					for ( int c = 0; c < count; ++c )
+						entry += sum[ c ]*along[ c ];
+					rows[ slot*dofs*dofs + r + j*dofs ] += static_cast< mfem::real_t >( scale*entry );
+				}
+				return;
+			}
+			if ( quantity == currentRow )
+			{
+				for ( int i = 0; i < dofs; ++i )
+				{
+					alongDof( i, along );
+					double entry = 0;
+					for ( int c = 0; c < count; ++c )
+						entry += sum[ c ]*along[ c ];
+					rows[ slot*dofs + i ] += static_cast< mfem::real_t >( scale*entry );
+				}
+				if ( total )
+					total[ slot ] += static_cast< mfem::real_t >( -labelRate );
+				return;
+			}
+			if ( r < dofs )
+				rows[ slot*dofs + r ] += static_cast< mfem::real_t >( labelRate );
+			else
+				total[ slot ] += static_cast< mfem::real_t >( labelRate );
 		} );
 		return true;
 	}
@@ -576,7 +874,7 @@ namespace meq
 
 	bool cutLeavesKernel( CutTables< mfem::real_t > const &, mfem::Vector const &, mfem::Array< int > const &, int,
 	                      int, int, mfem::Array< CutLeaf< mfem::real_t > > &, mfem::Array< CutElementRecord > &,
-	                      mfem::Array< int > &, int &, int & )
+	                      mfem::Array< int > &, int &, int &, CutMotionInputs const *, int & )
 	{
 		return false;
 	}
@@ -588,7 +886,14 @@ namespace meq
 
 	bool cutExpandKernel( CutTables< mfem::real_t > const &, mfem::Array< CutLeaf< mfem::real_t > > const &,
 	                      mfem::Array< CutElementRecord > const &, mfem::Array< int > const &, int, int,
-	                      mfem::Vector *, mfem::Vector *, mfem::Vector * )
+	                      mfem::Vector *, mfem::Vector *, mfem::Vector *, CutMotionInputs const *,
+	                      CutMotionPoints const * )
+	{
+		return false;
+	}
+
+	bool cutMotionKernel( CutPointInputs const &, CutMotionView const &, mfem::Array< int > const &,
+	                      mfem::Array< int > const &, int, mfem::Vector &, mfem::Vector * )
 	{
 		return false;
 	}

@@ -5,10 +5,11 @@
 //
 //   * K3 ON THE HOST: meq::cutRuleLeaves() and meq::cutLeafPoint() -- the
 //     device's construction, called as host functions -- give meq::CutRule::
-//     build()'s certificate, counts and points TO THE BIT, in double and in
-//     single, on every configuration CutRuleTests builds and on cut
-//     polynomials of degree 1 to 4 at the derived construction. They are
-//     build()'s arithmetic in build()'s order, so nothing less is right.
+//     build()'s certificate, counts, points and the points' motion
+//     (meq::cutLeafPointMotion(), the rule's own derivative) TO THE BIT, in
+//     double and in single, on every configuration CutRuleTests builds and
+//     on cut polynomials of degree 1 to 4 at the derived construction. They
+//     are build()'s arithmetic in build()'s order, so nothing less is right.
 //   * K1 ON THE HOST: meq::cutRuleClassify() is CutRule::classify().
 //   * THE BOUND: a construction past the leaf capacity or the point bound
 //     says OVERFLOW, and the derived bound is what CutRoute.hpp says.
@@ -100,18 +101,25 @@ namespace
 	}
 
 	/// The device's construction, run on the host, expanded into a
-	/// CutQuadrature in build()'s order.
+	/// CutQuadrature in build()'s order, with its motion as build()'s
+	/// lays it out (each point's dx, dy and dw against every coefficient).
 	template< typename Real >
 	meq::CutElementRecord deviceRule( CutRule< Real > const &rule, std::vector< Real > const &coefficients,
 	                                  int capacity, int pointBound, CutQuadrature< Real > &q )
 	{
 		meq::CutTables< Real > const t = rule.tables();
 		std::vector< meq::CutLeaf< Real > > leaves( static_cast< std::size_t >( capacity ) );
+		int const stride = meq::cutLeafMotionStride( t );
+		std::vector< Real > motion( static_cast< std::size_t >( capacity*stride ) );
 		meq::CutElementRecord record{};
-		meq::cutRuleLeaves( t, coefficients.data(), leaves.data(), capacity, pointBound, record );
+		meq::cutRuleLeaves( t, coefficients.data(), leaves.data(), capacity, pointBound, record, motion.data() );
+		int const count = t.count;
 		q.inside.assign( static_cast< std::size_t >( record.inside ), {} );
 		q.outside.assign( static_cast< std::size_t >( record.outside ), {} );
 		q.surface.assign( static_cast< std::size_t >( record.surface ), {} );
+		q.insideMotion.assign( static_cast< std::size_t >( 3*count*record.inside ), Real( 0 ) );
+		q.outsideMotion.assign( static_cast< std::size_t >( 3*count*record.outside ), Real( 0 ) );
+		q.motionCount = count;
 		q.classification = static_cast< CutClass >( record.classification );
 		if ( record.overflow )
 			return record;
@@ -130,6 +138,13 @@ namespace
 					q.outside[ k ] = { x, y, w };
 				else
 					q.surface[ k ] = { x, y, w, nx, ny };
+				if ( side == static_cast< int >( meq::CutRuleSide::Surface ) )
+					continue;
+				Real *const into = ( side == static_cast< int >( meq::CutRuleSide::Inside ) ? q.insideMotion
+				                                                                             : q.outsideMotion ).data()
+				                   + 3*count*at;
+				meq::cutLeafPointMotion( t, leaf, motion.data() + l*stride, index, into, into + count,
+				                         into + 2*count );
 			}
 		}
 		return record;
@@ -141,7 +156,7 @@ namespace
 	                         std::string const &name )
 	{
 		CutQuadrature< Real > host;
-		CutClass const certificate = rule.build( coefficients.data(), host );
+		CutClass const certificate = rule.build( coefficients.data(), host, true );
 		CutQuadrature< Real > device;
 		meq::CutElementRecord const record = deviceRule( rule, coefficients, 4096, 1 << 30, device );
 		BOOST_TEST_CONTEXT( name << ", degree " << rule.degree() << ", m " << rule.options().interfaceOrder
@@ -178,6 +193,15 @@ namespace
 				                 && host.surface[ i ].normalX == device.surface[ i ].normalX
 				                 && host.surface[ i ].normalY == device.surface[ i ].normalY );
 			BOOST_TEST( mismatched == 0, mismatched << " points differ from build()'s" );
+			BOOST_TEST_REQUIRE( host.motionCount == device.motionCount );
+			BOOST_TEST_REQUIRE( device.insideMotion.size() == host.insideMotion.size() );
+			BOOST_TEST_REQUIRE( device.outsideMotion.size() == host.outsideMotion.size() );
+			int moved = 0;
+			for ( std::size_t i = 0; i < host.insideMotion.size(); ++i )
+				moved += !( host.insideMotion[ i ] == device.insideMotion[ i ] );
+			for ( std::size_t i = 0; i < host.outsideMotion.size(); ++i )
+				moved += !( host.outsideMotion[ i ] == device.outsideMotion[ i ] );
+			BOOST_TEST( moved == 0, moved << " motion entries differ from build()'s" );
 		}
 	}
 
@@ -624,14 +648,18 @@ BOOST_AUTO_TEST_CASE( theKernelsCountTheCrossingsAsTheHostDoes, *meq::tests::req
 /// K4 IS THE INTEGRATOR'S HOST LOOP ON EVERY CUT ELEMENT: the residual's rows
 /// (SourceIntegrator::AssembleElementVector()), the potential block with J^Gamma
 /// (AssembleElementGrad()), and each border quantity's rows and total
-/// (integrateCutBorder() with the host loops' integrands and edges), on the
-/// bump at j = 0 -- constant profiles, so the source jumps at the edge and
-/// every edge part is live -- at k = 1, 2, 3; one-sided at the default
-/// label weights, and boxed between psi_bnd = 0 and psi_inner = 0.6 with
-/// each label's weight off its default, where psi_ax's column and corner and
-/// the current's row take the inner label's edge (EDGE-NEWTON-PLAN.md section
-/// 1.9) on the elements it cuts. Held per element to 64 eps of
-/// the element's largest entry: the device evaluates its shapes through
+/// (integrateCutBorder() with the host loops' integrands, edges and, on the
+/// rule's own derivative, the integrands each border differentiates, as
+/// GradShafranovSolver::hostCutBorder() passes them), on the bump at j = 0 --
+/// constant profiles, so the source jumps at the edge and every edge part is
+/// live -- at k = 1, 2, 3; one-sided at the default label weights, and boxed
+/// between psi_bnd = 0 and psi_inner = 0.6 with each label's weight off its
+/// default, where psi_ax's column and corner and the current's row take the
+/// inner label's edge (EDGE-NEWTON-PLAN.md section 1.9) on the elements it
+/// cuts; on the rule's own derivative (CutPlasmaEdge::ownDerivative, the
+/// default: K3's construction in double and its motion, cutMotionKernel())
+/// and on the transport form. Held per element to 64 eps of the element's
+/// largest entry: the device evaluates its shapes through
 /// meq::DeviceTriangleBasis and its map through meq::AffineTriangle, which
 /// differ from CalcShape() and Transform() in the last bits, and each sum is
 /// compensated on both sides.
@@ -641,6 +669,7 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 		return;
 	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
 	int innerElements = 0;
+	for ( bool const own : { true, false } )
 	for ( bool const box : { false, true } )
 	for ( int k = 1; k <= 3; ++k )
 	{
@@ -651,6 +680,7 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 		source.setPlasmaSupport( true );
 		meq::CutPlasmaEdge settings;
 		settings.enabled = true;
+		settings.ownDerivative = own;
 		if ( box )
 		{
 			source.setPlasmaSupportShape( meq::PlasmaSupportShape::Box, 10.0 );
@@ -665,6 +695,7 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 		meq::DeviceCutRoute route;
 		BOOST_TEST_REQUIRE( route.prepare( c.space, *rule, {},
 		                                   meq::cutDevicePointBound( std::nullopt, rule->options().gaussPoints, rule->options().maximumDepth ) ) );
+		route.setMotion( own );
 		mfem::Array< int > const membership = membershipOf( integrator );
 		BOOST_TEST_REQUIRE( route.locate( c.psi, 0, c.component, box ? &membership : nullptr, {},
 		                                  labelsOf( source ), []( int, mfem::Vector const & ) { return false; } ) );
@@ -688,6 +719,7 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 		physics.scale = 1;
 		physics.outerWeight = static_cast< mfem::real_t >( settings.outerLabelEdgeWeight );
 		physics.innerWeight = static_cast< mfem::real_t >( settings.innerLabelEdgeWeight );
+		physics.ownDerivative = own ? 1 : 0;
 
 		mfem::Array< int > const &listed = route.elements();
 		int const dof = c.space.GetFE( 0 )->GetDof();
@@ -714,6 +746,32 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 			source.normalisationDerivativesInsidePlasma( r, z, psi, a, b );
 			return axis ? a : b;
 		};
+		// The integrands each border differentiates on the rule's own
+		// derivative, hostCutBorder()'s: the residual's, -F inside and -F_out
+		// outside, and the delivered current's, F_p inside.
+		meq::CutIntegrand residualMoved;
+		residualMoved.inside = [ & ]( double r, double z, double p, double *gradient )
+		{
+			source.fInsidePlasmaSlopes( r, z, p, gradient[ 0 ], gradient[ 1 ] );
+			gradient[ 0 ] = -gradient[ 0 ];
+			gradient[ 1 ] = -gradient[ 1 ];
+			gradient[ 2 ] = -source.dFdPsiInsidePlasma( r, z, p );
+			return -source.fInsidePlasma( r, z, p );
+		};
+		residualMoved.outside = [ & ]( double r, double z, double *gradient )
+		{
+			source.fOutsidePlasmaSlopes( r, z, gradient[ 0 ], gradient[ 1 ] );
+			gradient[ 0 ] = -gradient[ 0 ];
+			gradient[ 1 ] = -gradient[ 1 ];
+			return -source.fOutsidePlasma( r, z );
+		};
+		meq::CutIntegrand currentMoved;
+		currentMoved.inside = [ & ]( double r, double z, double p, double *gradient )
+		{
+			source.scaledFInsidePlasmaSlopes( r, z, p, gradient[ 0 ], gradient[ 1 ] );
+			gradient[ 2 ] = source.scaledDFdPsiInsidePlasma( r, z, p );
+			return source.scaledFInsidePlasma( r, z, p );
+		};
 		struct Quantity
 		{
 			meq::CutQuantity quantity;
@@ -722,29 +780,33 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 			std::function< double( double, double ) > const *edge;
 			// The host loops' inner edge (GradShafranovSolver's border callers).
 			std::function< double( double, double ) > const *innerEdge;
+			meq::CutIntegrand const *moved;
+			bool movedAlongDofs;
 		};
 		std::vector< Quantity > const quantities = {
-			{ meq::CutQuantity::Residual, "residual", {}, nullptr, nullptr },
-			{ meq::CutQuantity::Jacobian, "jacobian", {}, nullptr, nullptr },
+			{ meq::CutQuantity::Residual, "residual", {}, nullptr, nullptr, nullptr, false },
+			{ meq::CutQuantity::Jacobian, "jacobian", {}, nullptr, nullptr, nullptr, false },
 			{ meq::CutQuantity::AxisColumn, "psi_ax column",
-			  [ & ]( double r, double z, double p ) { return -derivative( r, z, p, true ); }, nullptr, &innerJump },
+			  [ & ]( double r, double z, double p ) { return -derivative( r, z, p, true ); }, nullptr, &innerJump,
+			  &residualMoved, false },
 			{ meq::CutQuantity::BoundaryColumn, "psi_bnd column",
-			  [ & ]( double r, double z, double p ) { return -derivative( r, z, p, false ); }, &jump, nullptr },
+			  [ & ]( double r, double z, double p ) { return -derivative( r, z, p, false ); }, &jump, nullptr,
+			  &residualMoved, false },
 			{ meq::CutQuantity::CurrentColumn, "current column",
 			  [ & ]( double r, double z, double p ) { return -source.scaledFInsidePlasma( r, z, p ); }, nullptr,
-			  nullptr },
+			  nullptr, nullptr, false },
 			{ meq::CutQuantity::CurrentRow, "current row",
 			  [ & ]( double r, double z, double p ) { return source.scaledDFdPsiInsidePlasma( r, z, p ); }, &jump,
-			  &innerJump },
+			  &innerJump, &currentMoved, true },
 			{ meq::CutQuantity::CornerAxis, "corner, psi_ax",
 			  [ & ]( double r, double z, double p ) { return derivative( r, z, p, true ); }, nullptr,
-			  &negativeInnerJump },
+			  &negativeInnerJump, &currentMoved, false },
 			{ meq::CutQuantity::CornerBoundary, "corner, psi_bnd",
 			  [ & ]( double r, double z, double p ) { return derivative( r, z, p, false ); }, &negativeJump,
-			  nullptr },
+			  nullptr, &currentMoved, false },
 			{ meq::CutQuantity::Current, "current",
 			  [ & ]( double r, double z, double p ) { return source.fInsidePlasma( r, z, p ); }, nullptr,
-			  nullptr } };
+			  nullptr, nullptr, false } };
 		for ( Quantity const &q : quantities )
 		{
 			bool const block = meq::cutQuantityIsBlock( q.quantity );
@@ -783,12 +845,12 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 				else
 				{
 					CutQuadrature< mfem::real_t > rule;
-					integrator.cutElement( fe, elfun, rule, e );
+					integrator.cutElement( fe, elfun, rule, e, true );
 					mfem::Vector local( dof );
 					local = 0.0;
 					double total = 0.0;
 					integrator.integrateCutBorder( fe, tr, elfun, rule, q.inside, q.edge, local, total, nullptr,
-					                               q.innerEdge );
+					                               q.innerEdge, q.moved, q.movedAlongDofs );
 					for ( int j = 0; j < dof; ++j )
 						reference.push_back( local( j ) );
 					reference.push_back( total );
@@ -807,10 +869,12 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 				if ( scale > 0.0 )
 					worst = std::max( worst, difference/scale );
 			}
-			std::printf( "  %s, k = %d, %-16s on %d cut elements: worst %.2f eps of the element's largest "
-			             "entry\n", box ? "box" : "one-sided", k, q.name, listed.Size(), worst/eps );
-			BOOST_TEST( worst <= 64.0*eps, ( box ? "box" : "one-sided" ) << ", k = " << k << ", " << q.name << ": "
-			            << worst/eps << " eps" );
+			std::printf( "  %s, %s, k = %d, %-16s on %d cut elements (%d the host's in double's construction): "
+			             "worst %.2f eps of the element's largest entry\n", own ? "own derivative" : "transport form",
+			             box ? "box" : "one-sided", k, q.name, listed.Size(), route.motionDifferCount(), worst/eps );
+			BOOST_TEST( worst <= 64.0*eps, ( own ? "own derivative, " : "transport form, " )
+			            << ( box ? "box" : "one-sided" ) << ", k = " << k << ", " << q.name << ": " << worst/eps
+			            << " eps" );
 		}
 		if ( box )
 		{
