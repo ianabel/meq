@@ -242,7 +242,10 @@ the only one of these four that runs, the other three in double only; a
 single build adds `CutRouteParity`'s `theCutRuleSolvesAsOnTheHost` in both
 device arms: the cut rule under a Device reaches the host's answer to
 single's floor and not to every printed digit (the limited machine's
-`ψ_bnd` in its seventh digit, the `j = 0` box a Newton step apart), and the
+`ψ_bnd` in its seventh digit, the `j = 0` box at the host's field in its
+Newton count on `cuda` in two runs of three and in 8 steps against 12 on
+`debug`), the route carrying the cut rule's own derivative
+(→ **[M-576](MEASUREMENTS.md#m-576)**), and the
 diverted library fixture, on which single's host already takes another
 branch than double's, ends at the relocation cap under a Device: the
 residual's round-off, M-481's
@@ -319,11 +322,7 @@ residual's evaluation round-off through `J⁻¹` at the largest step the cut
 rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
 **[M-563](MEASUREMENTS.md#m-563)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`). `CutRouteTests`' `debug` and `cuda`
-arms are red in single on `theCutSourceIsTheIntegratorsOnEveryCutElement`'s
-Jacobian, 330 to 543 eps against 64: K4 takes the transport form and the
-host the cut rule's own derivative, until K4 carries it (→
-**[M-574](MEASUREMENTS.md#m-574)**, `TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
+`TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
 bound is tightest: carbon's tube content moves 3.9e-5 between two single
 solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
 from double's in `ψ_inner` and 5.4e-5 in the carbon density

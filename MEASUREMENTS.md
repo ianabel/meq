@@ -24803,14 +24803,11 @@ steps (3.2e-2 of a label in single), the control does not converge on the
 cut rule: its Newton stops with an element in more than one arc.
 
 **What this does not cover.** The X-point's patch (split and anchored)
-keeps the transport form, and so does the device route (K3, K4), whose
-parity is printed digits. Single's ladders resolve neither form on the
+keeps the transport form. The device route carries the rule's own
+derivative (M-576). Single's ladders resolve neither form on the
 mirror. The motion beside an R1-snapped corner is the unsnapped
 polynomial's. A delivered integral's edge (`meq::PsiIntegrand`) takes its
-`psi`-derivative by a central difference: no integrand carries it. In single
-`CutRouteTests`' device arms compare K4's Jacobian, on the transport form,
-with the host's own derivative and read 330 to 543 eps against 64 at
-`k = 2, 3`.
+`psi`-derivative by a central difference: no integrand carries it.
 
 **Mutations** (double, rebuilt clean after each). The interface nodes'
 motion without the chord normal's own (`s dN`) misses the rule's
@@ -24952,3 +24949,76 @@ has not built and `reconstructFields()` refuses.
 **Reproduce.** `ReconstructionTangent`; `RotatingMirror
 --run_test=border/theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`;
 `DriverAcceptance --run_test=aQDrivenRunConvergesOnTheFollowingTau`.
+
+### M-576
+
+**THE DEVICE ROUTE CARRIES THE CUT RULE'S OWN DERIVATIVE, EACH CUT ELEMENT
+THE HOST'S WITHIN 5.6 ε.** Under `CutPlasmaEdge::ownDerivative`, the
+default, K3 builds each cut element's rule a second time, in double, with
+its interface nodes' motion (`cutkernel::construct()`, `CutRule::
+construct()`'s implicit-function expressions in their order) and each
+point's (`cutLeafPointMotion()`). K4's `cutMotionKernel()` sums each row's
+derivative through the moving points in double, Neumaier-compensated, as
+`SourceIntegrator::ruleMotion()` does, chained to the dofs and the label as
+`levelSetJacobian()` chains it, in place of the surface rule's transport
+form: `J^Gamma`, both label columns, the current row and both corners. An
+element whose construction in double places other point counts than the
+working precision's is built on the host, where `ruleMotion()` takes its
+working-precision motion; it is counted apart from K3's overflow
+(`motionDifferCount()`).
+
+**K3's motion is `build()`'s to the bit**: the construction called as host
+functions gives `build()`'s inside and outside motion, compared with `==`,
+on every configuration `CutRuleTests` builds and on cut polynomials of
+degree 1 to 4 at the derived construction, in double and in single
+(`CutRouteTests`, `theDevicesConstructionIsBuilds...`).
+
+**K4 against `SourceIntegrator`'s host loops** (`CutRouteTests`,
+`theCutSourceIsTheIntegratorsOnEveryCutElement`): M-510's bump at `j = 0`,
+`k = 1, 2, 3`, one-sided and boxed with each label's weight off its
+default; the border references through `cutElement()` with the motion and
+the integrands `GradShafranovSolver::hostCutBorder()` differentiates.
+Single, the worst over the cut elements in `ε` of each element's largest
+entry, `cuda` and `debug` identical to every printed digit, against the
+case's 64 `ε`:
+
+| quantity | own derivative | transport form |
+|---|---|---|
+| the residual | 0.80 to 3.93 | 0.80 to 3.93 |
+| the potential block, `J^Gamma` | 1.73 to 5.58 | 1.53 to 25.8 |
+| `psi_ax`'s column | 0.64 to 2.65 | 0.64 to 27.5 |
+| `psi_bnd`'s column | 1.48 to 3.62 | 2.27 to 20.0 |
+| the current's column | 0.64 to 2.65 | 0.64 to 2.65 |
+| the current's row | 0.76 to 1.05 | 1.96 to 22.2 |
+| the `psi_ax` corner | 0.64 to 2.65 | 0.64 to 27.5 |
+| the `psi_bnd` corner | 1.48 to 3.62 | 2.27 to 20.0 |
+| the current | 0.64 to 2.65 | 0.64 to 2.65 |
+
+No cut element went to the host for its construction in double. **The
+mutation**: `cutMotionKernel()` adding nothing, every edge piece on the
+own derivative misses by 8.4e6 to 3.1e7 `ε` (`J^Gamma`, both columns, the
+current row, both corners; `psi_ax`'s on the box's inner elements), 30
+checks failing, the transport form's arm unmoved.
+
+**The solve** (`CutRouteParity`, single, the library's three fixtures,
+K3's overflow 0 on each):
+
+| fixture | host | `cuda` | `debug` |
+|---|---|---|---|
+| limited | 23 steps, `psi_bnd` 3.229756e-02 | 23 steps, 3.229753e-02 | 23 steps, 3.229751e-02 |
+| `j = 0` box | 12 steps | the host's printed digits in 12 steps in two runs of three, 8 in the third | 8 steps, the same field |
+| diverted | 14 steps | unconverged at the relocation cap, 47 steps | unconverged, 122 steps |
+
+the hook's residual the serial element loop's to 17.3 `ε` (`cuda`) and 5.8
+`ε` (`debug`). Printed-digit parity stays unmet in single for M-513's and
+M-514's reasons, the residual's round-off.
+
+**What this does not cover.** The X-point's patch's elements are the host's
+(`certifySplit()`, `certifyPolar()`), on the transport form. A double CUDA
+build, where the construction in double is the working one, has not run.
+
+**Setup.** Branch `device-fallback` at `138ed7f` plus this change, MFEM
+`meq-integration` `964b9394c4`, `builds/replies-single` (CUDA, single) and
+`builds/replies-double` (host, double), 4 threads. **Reproduce.**
+`CutRouteTests` and `CutRouteParity` with `MEQ_TEST_DEVICE=cuda` and
+`debug`; `CutRouteTests` on the host in both builds.
