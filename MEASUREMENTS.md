@@ -25500,20 +25500,12 @@ levels 1 to 3, against level 3, rates against 3 - 0.3:
 - at level 1, `k = 3` is closer to level 3 than `k = 2` in every quantity
   but one.
 
-**B at the throat nodes is red.**
+**B at the throat nodes** was red off the band's map: 2.7e-6, then 2.0e-6 of
+B against level 3, a rate of 0.43, and the same with the band held at
+65 x 2 x 65. With B from q_h, extrapolated from inside the box, it runs at
+3.9 (M-586).
 
-- **The measurement.** At `s = -+1`, against level 3, B is 2.7e-6 RMS of B at
-  level 1 and 2.0e-6 at level 2: a rate of 0.43. `k = 3` at level 1 is no
-  closer, at 3.7e-6.
-- **Not the band's truncation.** With the band held at 65 x 2 x 65, the worst
-  throat nodes at level 2 are the same: 3.6e-6 and 3.3e-6.
-- **What is not measured.** The ends are the support's cutoff, where F
-  jumps. Whether HDG's psi_h converges slowly there, or the band's reading of
-  it does, is not measured.
-- **The test.** `B_throats` is its own quantity in the case, and its two
-  assertions fail.
-
-**Single: red, and a defect of the band in single.** The band's derived
+**Single, off the band's map** (B from q_h since M-586, which mends B and the ratios): The band's derived
 field quantities stand at 1e-4 to 1e-3 in single, against their double values
 of 1e-6:
 
