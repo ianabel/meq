@@ -282,9 +282,10 @@ whole, so a warm resolve converges quadratically from it in both builds; a
 start from another problem's answer, or a neighbour whose coupled step
 would be damped, keeps the decoupled first step
 (→ **[M-542](MEASUREMENTS.md#m-542)**).
-`SafetyFactorSolver`'s round trip (5.9e-7 against 5e-7; its `cuda` arm
-meets it at 1.3e-7) and `QDrivenCurvedBoundary` (converged, `g²` 1.1e-5 against 2.4e-6)
-read the map's own floor.
+`SafetyFactorSolverDevice_cuda`'s round trip (6.5e-7 against 5e-7, where
+the host's `SafetyFactorSolver` meets it at 3.5e-7) and `QDrivenCurvedBoundary`
+(converged, `g²` 1.1e-5 against 2.4e-6) read the map's own floor (`TODO`,
+*The q-driven solve in single precision*).
 `QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
 over nine `gg′` draws, 45ε at worst, and `DriverAcceptance`'s
 `theDriverSolvesForTheToroidalField` reads 11ε to 21ε by the take; both pass
