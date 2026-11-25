@@ -120,8 +120,8 @@ namespace meq
 	char const *mirrorLabelName( MirrorLabel label );
 
 	/**
-	 * THE SAMPLES A LINE IS FITTED THROUGH, as a session freezes them
-	 * (MirrorDecisions::samples): the traced points, the first and last a
+	 * THE SAMPLES A LINE IS FITTED THROUGH, as the traced extraction
+	 * (meq::extractMirrorGeometry()) freezes them: the traced points, the first and last a
 	 * step beyond the line's ends so that they bracket them, each with the
 	 * unit normal along which a later state's level set is rooted and the unit
 	 * tangent that orients it, and how many fit samples each clipped segment
@@ -182,13 +182,12 @@ namespace meq
 		/// the trace, and the worst residual of B's fit (T).
 		std::size_t modes = 0;
 		/// Whether the fit's doubling ladder, run on this state, chooses
-		/// `modes` again: read where a session froze the count
-		/// (MirrorDecisions::modes), and true wherever the count was not
-		/// frozen.
+		/// `modes` again: read where the count was given, and true
+		/// wherever it was not.
 		bool modesHold = true;
 		/// How many samples the fit is made through.
 		std::size_t tracedPoints = 0;
-		/// The samples, as MirrorDecisions::samples freezes them; and whether
+		/// The samples a traced extraction freezes; and whether
 		/// frozen ones still bracketed the line's ends on this state, so that
 		/// they were used (true wherever none was given).
 		MirrorLineSamples samples;
@@ -257,20 +256,18 @@ namespace meq
 	inline constexpr char const *mirrorNodeName = "s";
 
 	/**
-	 * THE EXTRACTION'S DISCRETE DECISIONS, which a session freezes
+	 * THE MIRROR GEOMETRY'S DISCRETE DECISIONS, which a session freezes
 	 * (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): which lines, how many s
-	 * nodes, each line's Chebyshev mode count, and the samples each line is
-	 * fitted through (MirrorLineSamples), the inner label's own line's (where V
-	 * is measured from) among them. Each is otherwise derived
-	 * from the field -- the line count from the band's width in elements,
-	 * the node count from the largest mode count, each mode count by the fit's
-	 * doubling ladder -- and a derived count that changes between two
-	 * neighbouring states is a jump in the geometry. Frozen, a slot list of a
-	 * fixed length (`nodes`) is MaNTA's to read, and the lines sit at the
-	 * label points MaNTA asks for (`lines`), so no interpolation across lines
-	 * is between them.
+	 * nodes along each, and the counts of the band they are read off
+	 * (meq::inverseBandFamily()). Each is otherwise derived -- the line count
+	 * from [output]'s MirrorLineCount, the band's counts by its refinement
+	 * ladder -- and a derived count that changes between two neighbouring
+	 * states is a jump in the geometry. Frozen, a slot list of a fixed length
+	 * (`nodes`) is MaNTA's to read, and the lines sit at the label points
+	 * MaNTA asks for (`lines`), so no interpolation across lines is between
+	 * them.
 	 *
-	 * An empty field is not yet decided: the extraction derives it.
+	 * An empty field is not yet decided: the first state derives it.
 	 */
 	struct MirrorDecisions
 	{
@@ -278,16 +275,6 @@ namespace meq
 		std::vector<double> lines;
 		/// s nodes per line, odd and at least 3; 0 derives it.
 		std::size_t nodes = 0;
-		/// Each line's Chebyshev modes, one per entry of `lines`; empty
-		/// derives each by the ladder.
-		std::vector<std::size_t> modes;
-		/// The inner label's own line's modes, the line V is measured from;
-		/// 0 derives it.
-		std::size_t innerModes = 0;
-		/// Each line's samples (MirrorLineSamples), one per entry of `lines`,
-		/// and the inner label's line's; empty traces them afresh.
-		std::vector<MirrorLineSamples> samples;
-		MirrorLineSamples innerSamples;
 		/// THE BAND'S COUNTS (meq::inverseBandFamily()): psi nodes, sigma
 		/// nodes a domain and sigma domains of the field-aligned inverse
 		/// equilibrium the lines are read off. 0 derives each, as the
@@ -296,17 +283,6 @@ namespace meq
 		std::size_t bandPsiNodes = 0;
 		std::size_t bandSigmaNodes = 0;
 		std::size_t bandSigmaDomains = 0;
-		/// AN INSTRUMENT: trace every line afresh on every state, its samples
-		/// never frozen -- the extraction as it is without a session, kept so
-		/// that what freezing them removes can be measured (M-SESSION-8).
-		bool retrace = false;
-		/// THE CONTROL FOR D9 ON THE LINES: B read from q_h's sampling
-		/// (eq.at()'s), which jumps at element faces, in place of the
-		/// continuous flux q~ the lines are traced on, which a run reads
-		/// (the user's D9, 2026-11-22) -- kept so that what the continuous
-		/// flux removes, and costs, can be measured (M-SESSION-8).
-		bool fieldFromBrokenFlux = false;
-
 		/// Whether every field the band's family reads is decided: the
 		/// lines, the nodes along them and the band's three counts.
 		bool complete() const

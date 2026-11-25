@@ -117,19 +117,19 @@ namespace meq
 		std::size_t lines = 0;
 		/// THE LINES AT GIVEN LABELS: psi_N of each, strictly ascending in
 		/// [ alpha, 1 - alpha ], in place of `lines` evenly spaced -- a
-		/// transport code's own label points (MirrorDecisions::lines). At
+		/// transport code's own label points. At
 		/// least two; empty takes `lines`.
 		std::vector<double> lineLabels;
 		/// EACH LINE'S MODE COUNT, given: one per line, in place of `modes`
-		/// and of each line's ladder (MirrorDecisions::modes). Each line
+		/// and of each line's ladder. Each line
 		/// still runs its ladder, and records whether it would choose the
 		/// count it is given (MirrorFieldLine::modesHold). Empty takes
 		/// `modes`.
 		std::vector<std::size_t> lineModes;
 		/// The inner label's own line's mode count, given, the line V is
-		/// measured from (MirrorDecisions::innerModes); 0 takes `modes`.
+		/// measured from; 0 takes `modes`.
 		std::size_t innerModes = 0;
-		/// EACH LINE'S SAMPLES, given (MirrorDecisions::samples): one per
+		/// EACH LINE'S SAMPLES, given: one per
 		/// line, each rooted on this field's level set along its frozen
 		/// normals in place of a fresh trace, and the inner label's line's.
 		/// Where a frozen set no longer brackets its line's ends the line is

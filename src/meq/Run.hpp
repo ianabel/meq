@@ -99,13 +99,13 @@ namespace meq
 		/// answer's (Run::midplaneCrossing()). Empty refuses such a table.
 		std::vector<Knot> heldCrossing;
 
-		/// BESIDE A BOX, THE MIRROR EXTRACTION'S DECISIONS
+		/// BESIDE A BOX, THE MIRROR GEOMETRY'S DECISIONS
 		/// (meq::MirrorDecisions): the psi_N of the lines a transport code
 		/// reads, and where a fresh run is to reproduce a session's geometry
-		/// bit for bit, its node count and each line's modes (a snapshot's
-		/// `mirrorDecisions`). What is left empty is derived by the first
-		/// extraction and frozen for the run -- every later extraction, a
-		/// resolve's included, takes the same lines, nodes and modes. The
+		/// bit for bit, its node count and the band's three counts (a
+		/// snapshot's `mirrorDecisions`). What is left empty is derived by
+		/// the first state and frozen for the run -- every later state, a
+		/// resolve's included, takes the same lines, nodes and counts. The
 		/// lines must lie in [ alpha, 1 - alpha ], alpha [output]
 		/// MirrorBandEdge, exactly: a transport code's x in [ 0, 1 ] maps
 		/// there as ( 1 - x ) alpha + x ( 1 - alpha ), whose ends are the

@@ -1126,22 +1126,20 @@ PYBIND11_MODULE( _meq, m )
 		      "the _surfaces.nc's names: each per-line column shaped (lines,), R, Z, "
 		      "B and dR_dV shaped (lines, s), and s. No interpolation: the lines are "
 		      "at the psi_n the session was given (mirror_lines), or the ones its "
-		      "first extraction decided." )
+		      "first state decided." )
 		.def( "decisions", []( Snapshot const &s )
 		      {
 		          py::dict out;
 		          out[ "psi_n" ] = s.held->mirrorDecisions.lines;
 		          out[ "nodes" ] = s.held->mirrorDecisions.nodes;
-		          out[ "modes" ] = s.held->mirrorDecisions.modes;
-		          out[ "inner_modes" ] = s.held->mirrorDecisions.innerModes;
 		          out[ "band_psi_nodes" ] = s.held->mirrorDecisions.bandPsiNodes;
 		          out[ "band_sigma_nodes" ] = s.held->mirrorDecisions.bandSigmaNodes;
 		          out[ "band_sigma_domains" ] = s.held->mirrorDecisions.bandSigmaDomains;
 		          return out;
 		      },
 		      "The decisions the lines were read at, frozen for the session: the "
-		      "lines' psi_n, the node count along them, each line's modes, and the "
-		      "band's three counts (psi nodes, sigma nodes a domain, sigma domains)." )
+		      "lines' psi_n, the node count along them, and the band's three counts "
+		      "(psi nodes, sigma nodes a domain, sigma domains)." )
 		.def_property_readonly( "midplane_gauge_knots", []( Snapshot const &s )
 		      {
 		          return numbers( s.held->midplaneGaugeKnots,

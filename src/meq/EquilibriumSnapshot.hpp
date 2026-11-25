@@ -127,13 +127,13 @@ namespace meq
 
 		/// BESIDE A BOX, THE MIRROR'S OPEN FIELD LINES in its place, at the
 		/// session's frozen decisions (`mirrorDecisions`): its lines at the
-		/// session's psi_N, each with the node count and mode count every
+		/// session's psi_N, each with the node count and band counts every
 		/// snapshot of the session shares (MANTA-EQUILIBRIUM-PLAN.md section
 		/// 8.4, MC-1). Null until meq::Run::snapshot() has extracted it, and
 		/// off a box.
 		std::shared_ptr<MirrorGeometry const> mirror;
 
-		/// The decisions `mirror` was extracted at, which a fresh run handed
+		/// The decisions `mirror` was read at, which a fresh run handed
 		/// them (meq::RunOptions::mirrorDecisions) extracts at too: what pins
 		/// a fresh run's geometry to a session's, bit for bit.
 		MirrorDecisions mirrorDecisions;

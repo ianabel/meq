@@ -596,35 +596,30 @@ BOOST_AUTO_TEST_CASE( theCostOfAWarmResolveAgainstTheFileRestart )
 }
 
 /*
- * WHAT AN EXTRACTION COSTS, B FROM q~ AGAINST q_h (D9 for the lines; MEASURE-
- * MENTS.md M-SESSION-10): k = 3 on the cut rule, thirteen lines at a
- * transport code's labels, the decisions frozen by the first; each take an
- * unchanged resolve and then snapshot(), which extracts the lines, timed.
+ * WHAT READING THE LINES COSTS (MEASUREMENTS.md M-SESSION-10): k = 3 on the
+ * cut rule, thirteen lines at a transport code's labels, the decisions frozen
+ * by the first; each take a resolve of Omega moved a step further and then
+ * snapshot(), which solves the band and reads the lines off it, timed.
  * Printed, not asserted.
  */
-BOOST_AUTO_TEST_CASE( theCostOfAnExtraction )
+BOOST_AUTO_TEST_CASE( theCostOfReadingTheLines )
 {
 	using Clock = std::chrono::steady_clock;
 	int const takes = 3;
-	std::printf( "\n  THE MIRROR'S EXTRACTION, k = 3, cut rule, 13 lines, mean of %d:", takes );
-	for ( bool const broken : { false, true } )
+	meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );
+	options.mirrorDecisions.lines = transportLabels( meq::mirrorBandEdgeDefault );
+	auto run = solvedMirror( options );
+	run->snapshot();   // the first state decides, and is not timed
+	double seconds = 0.0;
+	for ( int i = 0; i < takes; ++i )
 	{
-		meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );
-		options.mirrorDecisions.lines = transportLabels( meq::mirrorBandEdgeDefault );
-		options.mirrorDecisions.fieldFromBrokenFlux = broken;
-		auto run = solvedMirror( options );
-		run->snapshot();   // the first extraction decides, and is not timed
-		double seconds = 0.0;
-		for ( int i = 0; i < takes; ++i )
-		{
-			BOOST_TEST_REQUIRE( run->resolve( {} ) == meq::Solved );
-			Clock::time_point const t0 = Clock::now();
-			BOOST_TEST_REQUIRE( run->snapshot()->mirror );
-			seconds += std::chrono::duration<double>( Clock::now() - t0 ).count();
-		}
-		std::printf( " %s %.3f s", broken ? "B from q_h" : "B from q~", seconds/takes );
+		BOOST_TEST_REQUIRE( run->resolve( { { "Omega", mirrorTable( "Omega", 1.0 + 0.01*( i + 1 ) ) } } ) == meq::Solved );
+		Clock::time_point const t0 = Clock::now();
+		BOOST_TEST_REQUIRE( run->snapshot()->mirror );
+		seconds += std::chrono::duration<double>( Clock::now() - t0 ).count();
 	}
-	std::printf( "\n" );
+	std::printf( "\n  THE MIRROR'S LINES, k = 3, cut rule, 13 lines, mean of %d: %.3f s\n", takes,
+	             seconds/takes );
 }
 
 BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefusedAndItsGaugeIsCarried )
@@ -745,7 +740,7 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
 /*
  * MC-1: THE OPEN FIELD LINES IN THE SNAPSHOT, at a transport code's labels,
  * every decision frozen for the session: the lines at those labels, so no
- * interpolation is between them; the node count; each line's modes.
+ * interpolation is between them; the node count; the band's counts.
  */
 BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 {
@@ -789,9 +784,6 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 	};
 	requireLive( *first, "mirror-live-first" );
 	std::vector<std::vector<double>> const firstColumns = columnsOf( family );
-	std::size_t modesHeld = 0;
-	for ( meq::MirrorFieldLine const &line : family.lines )
-		modesHeld += line.modesHold ? 1 : 0;
 
 	// A RESOLVE: the decisions are the session's, the old snapshot a value.
 	BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
@@ -799,8 +791,9 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 	BOOST_TEST_REQUIRE( second->mirror );
 	BOOST_TEST( second->mirrorDecisions.lines == decided.lines );
 	BOOST_TEST( second->mirrorDecisions.nodes == decided.nodes );
-	BOOST_TEST( second->mirrorDecisions.modes == decided.modes );
-	BOOST_TEST( second->mirrorDecisions.innerModes == decided.innerModes );
+	BOOST_TEST( second->mirrorDecisions.bandPsiNodes == decided.bandPsiNodes );
+	BOOST_TEST( second->mirrorDecisions.bandSigmaNodes == decided.bandSigmaNodes );
+	BOOST_TEST( second->mirrorDecisions.bandSigmaDomains == decided.bandSigmaDomains );
 	std::vector<std::vector<double>> const after = columnsOf( *first->mirror );
 	for ( std::size_t c = 0; c < after.size(); ++c )
 		BOOST_TEST( sameBits( after[ c ], firstColumns[ c ] ), "a resolve changed an older snapshot's lines" );
@@ -811,11 +804,9 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 	BOOST_TEST( anyMoved, "the lines did not move with Omega" );
 	requireLive( *second, "mirror-live-second" );
 
-	std::printf( "\n  MC-1: %zu lines at the transport code's labels, %zu nodes, modes", labels.size(),
-	             decided.nodes );
-	for ( std::size_t const m : decided.modes )
-		std::printf( " %zu", m );
-	std::printf( "; the ladder holds at %zu of %zu after the first solve\n", modesHeld, labels.size() );
+	std::printf( "\n  MC-1: %zu lines at the transport code's labels, %zu nodes, the band's %zu psi nodes "
+	             "and %zu sigma nodes in each of %zu domains\n", labels.size(), decided.nodes,
+	             decided.bandPsiNodes, decided.bandSigmaNodes, decided.bandSigmaDomains );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -1311,10 +1311,10 @@ namespace
  *
  * THROUGH THE SNAPSHOT (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): each
  * run is handed the five labels as a session's decided lines, and the family
- * is read from meq::Run::snapshot() first, extracted there at the decisions it
- * then freezes; the file fluxSurfaces() writes afterwards is a second
- * extraction at the same decisions, and is asserted equal to the snapshot's
- * to the bit. The rates are the snapshot's.
+ * is read from meq::Run::snapshot() first, read off the band at the decisions
+ * it then freezes; the file fluxSurfaces() writes afterwards reads the same
+ * band at the same decisions, and is asserted equal to the snapshot's to the
+ * bit. The rates are the snapshot's.
  *
  * THE STATUS CODES ARE THE SAME AT EVERY LEVEL, AND NONE IS SET. The throat
  * is the packs' centre plane, and B's maximum along a line sits a small
@@ -1376,7 +1376,7 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 			for ( meq::MirrorFieldLine const &each : family.lines )
 				status.push_back( each.status );
 
-			// The file: a second extraction at the frozen decisions.
+			// The file: the same band at the frozen decisions.
 			std::shared_ptr<meq::Dataset const> const file =
 				run.fluxSurfaces( std::string( scratch ) + "/" + prefix + "_surfaces.nc" );
 			meq::Dataset const *group = file->group( meq::mirrorGroupName );
@@ -1462,86 +1462,6 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 			BOOST_TEST( bits == 0.0, "k = " << order << ": a line reads status " << bits
 			            << ", where B_throat/B_max is within delta = 1e-3 of one on every line" );
 	}
-}
-
-/*
- * AN INSTRUMENT, RUN BY NAME: WHAT D9 FOR THE LINES MOVES (MEASUREMENTS.md
- * M-SESSION-10). The driver's family at each level, read twice off one solved
- * state -- B from the continuous flux q~, as a run reads it, and from q_h's
- * sampling, the control (MirrorDecisions::fieldFromBrokenFlux) -- and the RMS
- * relative difference of each column, beside the driver's level-to-level
- * differences, which are the discretisation error it is to be read against.
- */
-BOOST_AUTO_TEST_CASE( theLinesShiftFromQhToTheContinuousFlux, *boost::unit_test::disabled() )
-{
-	std::filesystem::create_directories( scratch );
-	{
-		std::string const config = std::string( scratch ) + "/mesh.toml";
-		std::ofstream( config ) << mirrorVariant( 2, 0, "mesh", "" );
-		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " "
-		                                  + config + " > " + scratch + "/mesh.log 2>&1" ).c_str() );
-		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make mirror-rotating's mesh" );
-	}
-	char const *const names[] = { "V_prime", "L_parallel", "B_midplane", "mirror_ratio_lower",
-	                              "R_max", "V" };
-	char const *const nodeNames[] = { "R", "B", "dR_dV" };
-	std::printf( "\n  PY-5's family, B from q~ against B from q_h on one state: RMS relative difference\n"
-	             "  %-10s", "k, level" );
-	for ( char const *name : names )
-		std::printf( " %12.12s", name );
-	for ( char const *name : nodeNames )
-		std::printf( " %12.12s", name );
-	std::printf( "\n" );
-	int const firstLevel[ 3 ] = { 1, 1, 0 };
-	for ( int order = 1; order <= 3; ++order )
-		for ( int level = firstLevel[ order - 1 ]; level < firstLevel[ order - 1 ] + 3; ++level )
-		{
-			std::map<std::string, std::vector<double>> values[ 2 ];
-			for ( int broken = 0; broken < 2; ++broken )
-			{
-				std::string const prefix = "shift-k" + std::to_string( order ) + "l" + std::to_string( level )
-				                           + ( broken ? "h" : "c" );
-				meq::RunOptions options;
-				options.configPath = prefix + ".toml";
-				options.configText = mirrorVariant( order, level, prefix,
-					"FluxSurfaces = true\nMirrorLineCount = 5\nMirrorNodeCount = 17\n" );
-				options.meshReady = true;
-				options.version = "MirrorGeometry";
-				options.mirrorDecisions.lines = { 0.05, 0.275, 0.5, 0.725, 0.95 };
-				options.mirrorDecisions.fieldFromBrokenFlux = broken == 1;
-				meq::Run run( options );
-				BOOST_TEST_REQUIRE( run.prepare() == 0 );
-				BOOST_TEST_REQUIRE( run.solve() == 0, prefix << " did not solve" );
-				meq::MirrorGeometry const &family = *run.snapshot()->mirror;
-				for ( meq::MirrorLineColumn const &line : meq::mirrorLineColumns() )
-					for ( meq::MirrorFieldLine const &each : family.lines )
-						values[ broken ][ line.name ].push_back( line.of( each ) );
-				for ( meq::MirrorNodeColumn const &node : meq::mirrorNodeColumns() )
-					for ( meq::MirrorFieldLine const &each : family.lines )
-						values[ broken ][ node.name ].insert( values[ broken ][ node.name ].end(),
-						                                      ( each.*node.member ).begin(),
-						                                      ( each.*node.member ).end() );
-			}
-			auto rms = [ & ]( char const *name )
-			{
-				std::vector<double> const &a = values[ 0 ].at( name );
-				std::vector<double> const &b = values[ 1 ].at( name );
-				double sum = 0.0, scale = 0.0;
-				for ( std::size_t i = 0; i < a.size(); ++i )
-				{
-					sum += ( a[ i ] - b[ i ] )*( a[ i ] - b[ i ] );
-					scale = std::max( scale, std::abs( b[ i ] ) );
-				}
-				return std::sqrt( sum/static_cast<double>( a.size() ) )/scale;
-			};
-			std::printf( "  %d, %d      ", order, level );
-			for ( char const *name : names )
-				std::printf( " %12.3e", rms( name ) );
-			for ( char const *name : nodeNames )
-				std::printf( " %12.3e", rms( name ) );
-			std::printf( "\n" );
-			std::fflush( stdout );
-		}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

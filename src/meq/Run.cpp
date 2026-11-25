@@ -1035,9 +1035,6 @@ struct meq::Run::Impl
 	 * succeeded.
 	 */
 	meq::MirrorDecisions mirrorDecisions;
-	/// The open field lines of the solved state at mirrorDecisions, which
-	/// it completes on the first call.
-	meq::MirrorGeometry extractMirror();
 	/// This run's identity, which its snapshots carry, and how many solves
 	/// it has completed.
 	std::uint64_t const sessionId = nextSessionId();
@@ -2870,7 +2867,6 @@ int meq::Run::Impl::configure()
 		// THE MIRROR EXTRACTION'S GIVEN DECISIONS, checked before any work:
 		// a box's, on its band, each count bandFamily() takes.
 		if ( !mirrorDecisions.lines.empty() || mirrorDecisions.nodes != 0
-		     || !mirrorDecisions.modes.empty() || !mirrorDecisions.samples.empty()
 		     || mirrorDecisions.bandPsiNodes != 0 || mirrorDecisions.bandSigmaNodes != 0
 		     || mirrorDecisions.bandSigmaDomains != 0 )
 		{
@@ -2884,21 +2880,12 @@ int meq::Run::Impl::configure()
 			else if ( mirrorDecisions.nodes != 0
 			          && ( mirrorDecisions.nodes < 3 || mirrorDecisions.nodes % 2 == 0 ) )
 				refusal = "the node count is odd and at least 3, or 0 to derive it";
-			else if ( !mirrorDecisions.modes.empty()
-			          && ( lines.empty() || mirrorDecisions.modes.size() != lines.size() ) )
-				refusal = "mode counts are given one per given line";
 			for ( std::size_t i = 0; refusal == nullptr && i < lines.size(); ++i )
 				if ( !( lines[ i ] >= alpha - meq::bandEdgeAbscissaTolerance
 				        && lines[ i ] <= 1.0 - alpha + meq::bandEdgeAbscissaTolerance )
 				     || ( i > 0 && !( lines[ i ] > lines[ i - 1 ] ) ) )
 					refusal = "the lines' psi_n are strictly ascending in the band [ alpha, 1 - alpha ],\n"
 					          "     alpha [output] MirrorBandEdge, to bandEdgeAbscissaTolerance";
-			for ( std::size_t const modes : mirrorDecisions.modes )
-				if ( refusal == nullptr && modes == 0 )
-					refusal = "a given mode count is at least 1";
-			if ( refusal == nullptr && !mirrorDecisions.samples.empty()
-			     && mirrorDecisions.samples.size() != lines.size() )
-				refusal = "frozen samples are given one per given line";
 			if ( refusal != nullptr )
 			{
 				std::fprintf( stderr, "MEQ: the mirror extraction's decisions handed in are refused: %s.\n",
@@ -8692,11 +8679,7 @@ meq::MirrorGeometry meq::Run::Impl::bandMirror()
 	                                         mirrorDecisions.bandSigmaDomains, mirrorDecisions.nodes );
 	if ( !mirrorDecisions.complete() )
 	{
-		bool const retrace = mirrorDecisions.retrace;
-		bool const broken = mirrorDecisions.fieldFromBrokenFlux;
 		mirrorDecisions = family.decisions();
-		mirrorDecisions.retrace = retrace;
-		mirrorDecisions.fieldFromBrokenFlux = broken;
 	}
 	return family;
 }
@@ -9073,162 +9056,6 @@ meq::MirrorGeometry meq::Run::extractedMirrorGeometry()
 	if ( !impl->config->getSource().supportIsBox() )
 		throw std::logic_error( "meq::Run::extractedMirrorGeometry(): the open field lines are a box mirror's" );
 	return impl->extractedMirror();
-}
-
-/*
- * A BOX MIRROR'S OPEN FIELD LINES, PY-5: on psi_N in [ alpha, 1 - alpha ] at
- * the run's mirrorDecisions, traced on the pair the closed family traces
- * (extractFamily()'s tracer, the band included), with B read by eq.at()'s
- * own sampling (samplesAt()), from the solve's two labels.
- */
-meq::MirrorGeometry meq::Run::Impl::extractMirror()
-{
-	meq::OutputConfig const &output = config->getOutput();
-	meq::SourceConfig const &source = config->getSource();
-
-	// B IS THE POLOIDAL FIELD, AND IT IS THE FIELD ONLY AT g = 0: with a
-	// toroidal field | grad psi | is not R B, V' is not 2 pi int dl/B, and
-	// the mirror ratio would need a g no [source] key gives.
-	bool toroidal = toroidalDriven != nullptr;
-	if ( source.type == meq::SourceType::Rotating )
-		toroidal = toroidal || source.getRotating().ggPrime != 0.0
-		           || !source.getRotating().ggPrimeFile.empty();
-	if ( source.type == meq::SourceType::MHD )
-		toroidal = toroidal || !source.getMHD().ggPrimeFile.empty()
-		           || !source.getMHD().safetyFactorFile.empty();
-	if ( toroidal )
-		throw std::runtime_error( "a mirror's field-line geometry reads B as the poloidal field, "
-		                          "which it is only at g = 0, and this run has a toroidal field "
-		                          "(a GGPrime or a SafetyFactorFile)" );
-
-	meq::ContourTracer tracer( *solver );
-	if ( gammaHMarker && path )
-		tracer.setBandExtension( meq::BandExtension::TransferLift, *gammaHMarker, path.get() );
-
-	// The midplane bracket: the answer's own crossing, R_0( Psi ) on [ 0, 1 ].
-	std::vector<meq::Knot> const crossing = answerCrossing();
-	double low = std::numeric_limits<double>::infinity();
-	double high = -std::numeric_limits<double>::infinity();
-	for ( meq::Knot const &knot : crossing )
-	{
-		low = std::min( low, knot.value );
-		high = std::max( high, knot.value );
-	}
-
-	meq::MirrorGeometryOptions options;
-	options.axialEdge = source.axialEdge;
-	options.bandEdge = output.mirrorBandEdge;
-	options.midplaneLow = low;
-	options.midplaneHigh = high;
-	options.polynomialDegree = config->getDiscretisation().polynomialDegree;
-	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
-	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
-	options.statusTolerance = output.mirrorStatusTolerance;
-	// THE SESSION'S DECISIONS: what is decided is taken, and what is not is
-	// derived now and frozen below.
-	options.lineLabels = mirrorDecisions.lines;
-	if ( mirrorDecisions.nodes != 0 )
-		options.nodes = mirrorDecisions.nodes;
-	options.lineModes = mirrorDecisions.modes;
-	options.innerModes = mirrorDecisions.innerModes;
-	options.lineSamples = mirrorDecisions.samples;
-	options.innerSamples = mirrorDecisions.innerSamples;
-	// THE ENDS THE SOLVE HAS: a box's ends fitted to the field are the
-	// polygons its mesh carries and its source is bounded by, so the lines
-	// end on them, not on the planes |z| = AxialEdge.
-	if ( meq::boxEndsFitted( *config ) )
-	{
-		std::vector<meq::ThroatPolygon> const ends = meq::throatPolygonsOf( *config );
-		options.lowerEnd = meq::MirrorEnd{ ends[ 0 ].radius, ends[ 0 ].z };
-		options.upperEnd = meq::MirrorEnd{ ends[ 1 ].radius, ends[ 1 ].z };
-	}
-
-	meq::MirrorField const field = [ this, &tracer ]( std::vector<double> const &radius,
-	                                                  std::vector<double> const &z,
-	                                                  std::vector<double> &bR, std::vector<double> &bZ )
-	{
-		/*
-		 * B ON THE LINES IS THE CONTINUOUS FLUX q~'s (the user's D9 for the
-		 * lines, 2026-11-22): the pair the lines are traced on, with the
-		 * conductors' field, B_R = -q_Z and B_Z = q_R. q_h jumps at element
-		 * faces, and a line integral whose Gauss points cross one reads the
-		 * jump -- V' departed from a smooth function of the tables by 1e-8
-		 * on it, 5e-14 on q~ (MEASUREMENTS.md M-SESSION-8). q_h's sampling,
-		 * eq.at()'s, is the control (MirrorDecisions::fieldFromBrokenFlux).
-		 */
-		if ( !mirrorDecisions.fieldFromBrokenFlux )
-		{
-			bR.assign( radius.size(), std::numeric_limits<double>::quiet_NaN() );
-			bZ.assign( radius.size(), std::numeric_limits<double>::quiet_NaN() );
-			int hint = -1;
-			for ( std::size_t i = 0; i < radius.size(); ++i )
-			{
-				double psi = 0.0, qR = 0.0, qZ = 0.0;
-				if ( tracer.sampleAt( radius[ i ], z[ i ], psi, qR, qZ, hint ) )
-				{
-					bR[ i ] = -qZ;
-					bZ[ i ] = qR;
-				}
-			}
-			return;
-		}
-		meq::Run::Samples const found = samplesAt( radius, z );
-		bR = found.bR;
-		bZ = found.bZ;
-	};
-	meq::MirrorGeometry family = meq::extractMirrorGeometry(
-		tracer, field, solver->psiAxis(), solver->psiBoundary(), options );
-	// THE FIRST EXTRACTION DECIDES, AND THE FAMILY SERVED IS THE FROZEN
-	// ONE'S: the lines are traced to decide their samples, and extracted again
-	// through them, so that every family the run serves -- this one and every
-	// resolve's -- is rooted along the same normals.
-	if ( !mirrorDecisions.complete() )
-	{
-		bool const retrace = mirrorDecisions.retrace;
-		bool const broken = mirrorDecisions.fieldFromBrokenFlux;
-		mirrorDecisions = family.decisions();
-		mirrorDecisions.retrace = retrace;
-		mirrorDecisions.fieldFromBrokenFlux = broken;
-		if ( retrace )
-		{
-			mirrorDecisions.samples.clear();
-			mirrorDecisions.innerSamples = meq::MirrorLineSamples{};
-			return family;
-		}
-		options.lineLabels = mirrorDecisions.lines;
-		options.nodes = mirrorDecisions.nodes;
-		options.lineModes = mirrorDecisions.modes;
-		options.innerModes = mirrorDecisions.innerModes;
-		options.lineSamples = mirrorDecisions.samples;
-		options.innerSamples = mirrorDecisions.innerSamples;
-		family = meq::extractMirrorGeometry( tracer, field, solver->psiAxis(), solver->psiBoundary(),
-		                                     options );
-	}
-
-	// A FROZEN MODE COUNT THE LADDER WOULD NOT CHOOSE AGAIN is served -- a
-	// count re-derived mid-session would be a jump in the geometry -- and
-	// said, once per extraction: MirrorFieldLine::modesHold reads it per line.
-	std::size_t moved = family.innerModesHold ? 0 : 1;
-	std::size_t retraced = family.innerSamplesHold ? 0 : 1;
-	for ( meq::MirrorFieldLine const &line : family.lines )
-	{
-		moved += line.modesHold ? 0 : 1;
-		retraced += line.samplesHold ? 0 : 1;
-	}
-	if ( moved > 0 )
-		std::fprintf( stderr, "MEQ: warning: on %zu of %zu mirror lines (the inner label's among them)\n"
-		              "     the fit's ladder would now choose another mode count than the session\n"
-		              "     froze; the frozen counts are kept\n",
-		              moved, family.lines.size() + 1 );
-	// AND A LINE WHOSE FROZEN SAMPLES NO LONGER BRACKET ITS ENDS is traced
-	// afresh, which is a jump in its geometry: said, and read per line as
-	// MirrorFieldLine::samplesHold.
-	if ( retraced > 0 )
-		std::fprintf( stderr, "MEQ: warning: on %zu of %zu mirror lines (the inner label's among them)\n"
-		              "     the session's frozen samples no longer bracket the line's ends, and the\n"
-		              "     line is traced afresh: its geometry jumps here\n",
-		              retraced, family.lines.size() + 1 );
-	return family;
 }
 
 int meq::Run::Impl::write()

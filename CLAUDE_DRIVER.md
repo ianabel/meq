@@ -140,26 +140,22 @@ snapshot carries the inputs' fingerprint**, so a resolve at the inputs it
 answers takes no step and any other takes its first (M-480's rule, as the
 `.nc` restart reads it). Refused with the run untouched: `[adaptivity]`, an
 `R_midplane` table (a crossing held for one solve and iterated across
-solves), the midplane gauge (`MANTA-EQUILIBRIUM-PLAN.md`, DM3), `[inverse]`,
-a Device (→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
+solves), `[inverse]`, a Device (→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
 
 **A box mirror resolves** with both labels border unknowns of the one Newton,
 started at the snapshot's `ψ_inner` and `ψ_bnd` exactly rather than re-read
-at their points, and its open field lines are extracted at decisions frozen
-for the run (`meq::MirrorDecisions`, `RunOptions::mirrorDecisions`): the
-lines at the `ψ_N` a transport code asks for, the node count, and each
-line's mode count, completed by the first extraction and kept by every later
-one, `fluxSurfaces()`, `mirrorSurfacesAt()` and `snapshot()` alike; where the
-ladder would now choose another count the line says so
-(`MirrorFieldLine::modesHold`) and the frozen one is served
-(→ **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**,
-**[M-SESSION-7](MEASUREMENTS.md#m-session-7)**). **Each line's samples are
-frozen too** (`meq::MirrorLineSamples`): the first extraction traces the lines
-and every later one roots the frozen points along their normals on its own
-field, since a fresh trace's curvature- and element-controlled steps make the
-geometry jump with the tables (→ **[M-SESSION-8](MEASUREMENTS.md#m-session-8)**);
-a line whose frozen samples no longer bracket its ends is traced afresh and
-says so (`samplesHold`). `resolve()` takes a `meq::SessionInput`: tables, band
+at their points, and its open field lines are read off the band
+(`bandFamily()`, `INVERSE-EQUILIBRIUM-PLAN.md`) at decisions frozen for the
+run (`meq::MirrorDecisions`, `RunOptions::mirrorDecisions`): the lines at the
+`ψ_N` a transport code asks for, the node count along them, and the band's
+psi nodes, sigma nodes a domain and sigma domains, completed by the first
+state and kept by every later one, `fluxSurfaces()`, `mirrorSurfacesAt()` and
+`snapshot()` alike (→ **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**,
+**[M-SESSION-7](MEASUREMENTS.md#m-session-7)**). **The band is cached per
+state** (`solvedBand`, a member of `SolvedState`): a resolve that leaves the
+state bit-equal — no Newton step, the same inputs, labels, gauge crossings and
+counts — keeps it and serves the same lines to the bit, and any other resolve
+starts without one. `resolve()` takes a `meq::SessionInput`: tables, band
 tables the run extends by its own map (MC-3), and MaNTA's content -- per
 species analytic Maxwellians and a numerical `f_s`, and `φ( ψ_N, s )` -- on
 the band, what the source cannot read yet refused by name (DM3, DM6).
