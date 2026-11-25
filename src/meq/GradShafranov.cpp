@@ -8478,6 +8478,14 @@ namespace
 
 	void GradShafranovSolver::setExteriorDatum( mfem::PositionFunction g )
 	{
+		std::function<double( mfem::Vector const & )> asDouble;
+		if ( g )
+			asDouble = [ g = std::move( g ) ]( mfem::Vector const &x ) { return static_cast<double>( g( x ) ); };
+		installExteriorDatum( std::move( asDouble ) );
+	}
+
+	void GradShafranovSolver::installExteriorDatum( std::function<double( mfem::Vector const & )> g )
+	{
 		if ( !transferPath )
 			throw std::logic_error(
 				"meq::GradShafranovSolver::setExteriorDatum: there is no Gamma_h "
@@ -8728,7 +8736,7 @@ namespace
 		// coefficients are: setExteriorConductors() may be called after this,
 		// and a snapshot taken here would silently drop them.
 		GradShafranovSolver const *self = this;
-		setExteriorDatum( [ dtn, coefficients, self ]( mfem::Vector const &x )
+		installExteriorDatum( [ dtn, coefficients, self ]( mfem::Vector const &x )
 		{
 			double total = 0.0;
 			int const first = ExteriorDtN::firstMode();
@@ -12044,7 +12052,7 @@ namespace
 		 */
 		if ( exteriorDatumFunction && transferPath )
 		{
-			mfem::PositionFunction g = exteriorDatumFunction;
+			std::function<double( mfem::Vector const & )> const g = exteriorDatumFunction;
 			/*
 			 * CS-3's DIRICHLET HALF: WHAT IS TRANSFERRED IS g - psi_c, BECAUSE
 			 * THE FIELD THIS LOAD DRIVES IS THE REMAINDER.
@@ -12078,8 +12086,10 @@ namespace
 					*transferPath,
 					[ g, self ]( mfem::Vector const &x )
 					{
-						return -( g( x )
-						          - self->conductorPsi( x( 0 ), x( 1 ) ) );
+						// THE REMAINDER IN DOUBLE, ROUNDED ONCE: g is psi on
+						// Gamma and psi_c is of its size, so the difference
+						// is formed before real_t sees it (M-583).
+						return static_cast<mfem::real_t>( -( g( x ) - self->conductorPsi( x( 0 ), x( 1 ) ) ) );
 					} );
 
 			// Whole, every time. See the declaration.
