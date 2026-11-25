@@ -25503,9 +25503,9 @@ levels 1 to 3, against level 3, rates against 3 - 0.3:
 **B at the throat nodes** was red off the band's map: 2.7e-6, then 2.0e-6 of
 B against level 3, a rate of 0.43, and the same with the band held at
 65 x 2 x 65. With B from q_h, extrapolated from inside the box, it runs at
-3.9 (M-586).
+3.9 (M-589).
 
-**Single, off the band's map** (B from q_h since M-586, which mends B and the ratios): The band's derived
+**Single, off the band's map** (B from q_h since M-589, which mends B and the ratios): The band's derived
 field quantities stand at 1e-4 to 1e-3 in single, against their double values
 of 1e-6:
 
@@ -25532,7 +25532,7 @@ of 1e-6:
 MEQ's 5e-7 holds in single only for quantities that do not differentiate the
 map.
 
-### M-586
+### M-589
 
 **THE BAND'S B FROM q_h; WHAT IS SLOW AT THE THROATS; SPLINE ENDS' CAPS.**
 These are `MirrorGeometry`'s converted cases (M-585), run again with B, the

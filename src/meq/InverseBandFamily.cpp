@@ -402,7 +402,7 @@ namespace meq
 				 * q_h is two-valued there: the sampler takes whichever
 				 * element it locates the point in. Beyond the end, outside
 				 * the support, q_h converges at 1.3 to 2.7 against 3.5 to
-				 * 4.8 on the support's side (MEASUREMENTS.md M-586), and
+				 * 4.8 on the support's side (MEASUREMENTS.md M-589), and
 				 * the band lies on that side. So a point at sigma = -+1 is
 				 * read by quadratic extrapolation from three points inside,
 				 * at 1, 2 and 3 times endStep of sigma: in the element on

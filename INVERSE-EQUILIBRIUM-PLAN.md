@@ -163,7 +163,7 @@ points (the user, 2026-11-25):
 - |B_pol| from q_h at each node, B_mid at σ₀, and the throat B extrapolated
   from inside the box. The throat lies on an element face, and q_h beyond it
   converges slower. Off the map, |X_σ|/(R |D|) amplifies the data's
-  round-off by about N²: 1e-4 to 1e-3 in single (→ **[M-586](MEASUREMENTS.md#m-586)**);
+  round-off by about N²: 1e-4 to 1e-3 in single (→ **[M-589](MEASUREMENTS.md#m-589)**);
 - R_mid at σ₀, the throat R at σ = ±1;
 - V′ = dV/dψ = 2π ∫ R |D| dσ (Clenshaw–Curtis);
 - L∥ per half;
@@ -253,7 +253,7 @@ have settled the method.
   the user. The spline has its own floor, two orders milder: its third
   derivative jumps at its vertices. With bent spline ends, V′ against the
   difference of V stops at 1.7e-6, once V's caps are taken on the spline
-  (`BandEnds::smooth`, M-586).
+  (`BandEnds::smooth`, M-589).
 - **ψ is smooth enough for Chebyshev** in the band: geometric in the interior,
   the corners the only floor (M-580). Elements in ψ are not needed.
 - **Where the band meets the cut rule.** In the band the inverse solve is

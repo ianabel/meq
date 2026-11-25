@@ -229,7 +229,7 @@ namespace
 
 	/*
 	 * psi~ AND ITS GRADIENT AT A POINT, IN DOUBLE ARITHMETIC FROM THE FIELD'S
-	 * OWN DOFS (MEASUREMENTS.md M-586). In a single build MFEM evaluates in
+	 * OWN DOFS (MEASUREMENTS.md M-589). In a single build MFEM evaluates in
 	 * float: the point is rounded to float before it is located, the
 	 * reference coordinates are a float Newton's, and the shape functions
 	 * float sums -- each an evaluation noise of float's epsilon that is not

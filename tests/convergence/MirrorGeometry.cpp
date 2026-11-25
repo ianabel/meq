@@ -746,7 +746,7 @@ BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 
 /*
  * THE BAND READS psi~ IN DOUBLE FROM ITS DOFS (meq::inverseBandFlux(),
- * MEASUREMENTS.md M-586): at points over the box, it is MFEM's own
+ * MEASUREMENTS.md M-589): at points over the box, it is MFEM's own
  * evaluation of the solved vacuum's psi~ and gradient to MFEM's arithmetic --
  * 1e-12 of the scale in double; in single, 64 and 1024 epsilon of float for
  * psi~ and its gradient, MFEM's float evaluation's own error -- and along a
@@ -1440,7 +1440,7 @@ namespace
  * two-valued: extrapolated from inside the box, B_throats runs at 3.9. Read
  * on the face itself, the sampler took the element beyond the end for some
  * lines, where q_h converges at 1.3 to 2.7 against 3.5 to 4.8 on the
- * support's side, and the rate fell to 2.4 (MEASUREMENTS.md M-586). The
+ * support's side, and the rate fell to 2.4 (MEASUREMENTS.md M-589). The
  * field a micron either side of the first rung's throat nodes is printed,
  * line by line, with its jump across the end.
  *

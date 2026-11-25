@@ -31,7 +31,7 @@ namespace meq
 	 * meq::PointLocator; the evaluations threaded as the locator's search is
 	 * (meq::setupLoopMayThread()). psi~ is evaluated in double arithmetic
 	 * from its dofs, at the point itself, in either build (MEASUREMENTS.md
-	 * M-586). @a potential and @a conductors must outlive
+	 * M-589). @a potential and @a conductors must outlive
 	 * the callback.
 	 * @throws std::runtime_error from the callback for a point off the mesh.
 	 */
