@@ -16792,18 +16792,17 @@ solves at steps 1e-3 and 2e-3, on the quantities whose rungs agree under 1e-6.
 | | own system (bound) | quantities resolved | worst against the difference |
 |---|---|---|---|
 | double, the mirror's `τ` | 2.9e-18 (2.6e-14) | 35 of 35 | 2.6e-9 (the state) |
-| double, following, `θ` = 1000 | 1.3e-17 (4.6e-14) | 35 of 35 | 3.0e-9 |
+| double, following, `θ` = 1000 | 3.7e-18 (4.6e-14) | 35 of 35 | 3.0e-9 |
 | single, the mirror's `τ` | 1.5e-9 (1.4e-5) | 0 of 35 | — |
-| single, following, `θ` = 1000 | 7.5e-9 (1.7e-1) | 0 of 35 | — |
+| single, following, `θ` = 1000 | 1.7e-9 (2.5e-5) | 0 of 35 | — |
 
 The following branch holds at 211 of 10380 face points at `θ` = 1000 and at
 none at the host's 10. In single a difference of two solves falls only as
 1/step (the labels 1.9e-3 at 2e-3, 8e-5 at 2e-2) and at 2e-2 face points
 change branch within the step (double reads 5e-4 there), so no rung resolves.
-**Open, single:** under the following `τ` the probe of `‖A‖` reads 8.8e3
-where double reads 1.25 (1.25 against 0.70 without it in both), so the
-applied operator differs between the builds there by more than rounding, and
-the bound of part 1 is loose by that factor; not attributed.
+The probe of `‖A‖` reads 1.25 under the following `τ` and 0.70 without it, in
+both builds; the applied operator holds `τ` at its floor at the moved state
+it differences (M-582).
 
 **The cost of the knots** (`theCostOfTheGaugeKnotsInALinearisation`, double,
 26277 unknowns, three takes): `linearise()` 0.65 to 0.71 s with 34 borders in
@@ -25143,10 +25142,10 @@ solved mirror and on the two routes' runs.
 `psi_ax`, `psi_bnd`, the X-point and the exterior modes: the factorised
 gradient holds the face term, the label columns theirs
 (`addReactionFaceColumns()`), `assembleSourceDerivative()` its share of
-`dR/dp`, and `applyRetainedJacobian()` subtracts the face term's part above
-the floor, `N( x )`, from the residual it differences and adds `N'( x ) t`
-(`addReactionFaceExcess()`), so its premise -- the residual less the source
-and `N` is affine -- holds. `LinearisedSolve`'s
+`dR/dp`, and `applyRetainedJacobian()` differences the residual with `tau`
+held at its floor -- the residual less the face term's part above the floor,
+`N( x )` -- and adds `N'( x ) t` (`addReactionFaceExcess()`), so its premise
+-- the residual less the source and `N` is affine -- holds (M-582). `LinearisedSolve`'s
 `aTauThatFollowsTheReactionIsInTheBorderedTangent`: the manufactured
 normalised source, `k = 2`, nine cells, `psi_bnd` at a limiter point,
 `theta = 50` (861 of 1458 face points follow); the bordered tangent in
@@ -25158,7 +25157,7 @@ converged to round-off, bound 1e-8 as its fixed-`tau` twins':
 | double | 5.6e-12 | 6.1e-14 | 9.8e-14 |
 | single | 2.5e-3 (not asserted: the reference's own floor, as the twins') | 2.5e-5 | 4.2e-5 |
 | double, `N'( x ) t` dropped | 6.4e-4 | 4.0e-6 | 2.8e-5 |
-| double, `N` not subtracted | 2.8e-4 | 1.1e-6 | 2.8e-7 |
+| double, `tau` not held at its floor | 2.8e-4 | 1.1e-6 | 2.8e-7 |
 | double, `dR/d lambda` without its face term | 8.4e-4 | 7.3e-6 | 1.3e-5 |
 | double, the label columns without theirs | 8.5e-4 | 7.3e-6 | 1.3e-5 |
 
@@ -25174,3 +25173,80 @@ solved `psi_h`, so of a tangent it misses `tau`'s own derivative.
 
 **Setup.** As M-572. **Reproduce.** `LinearisedSolve`, `MirrorBoxCutRule` by
 case name.
+
+### M-582
+
+**THE RETAINED LINEARISATION'S APPLIED `J` HOLDS `τ` AT ITS FLOOR AT THE
+STATE IT DIFFERENCES; THE FOLLOWING `τ` THERE IS 1e10 WHERE `J t` IS 1e2.**
+`applyRetainedJacobian()` differences the residual less the source between
+the state `x` and `x + s t`, `s t` at `x`'s own size (`s` 1.01e-2 here,
+`‖t‖` 115). Where `c = (1/R) ∂F/∂ψ` reads that moved state it is
+`max( τ_b, θ |K| c⁺/((k+1)|∂K|) )` at states the solve never visits, and the
+face term `N` above the floor, evaluated there and subtracted, cancels only
+to its own rounding. Held at `τ_b` (`FloorHold`), the residuals there are of
+the floor's size, and `N'( x ) t` is added as before. `RotatingMirror`'s
+`midplane/theBorderedOperatorBlockByBlock`, run by name: the three-species
+mirror at `k = 2`, level 0, the cut rule with fitted ends, 26277 unknowns and
+66 borders, at the mirror's `τ`, the host's `θ = 10` and `θ = 1000`, each
+build its own solve.
+
+**Block by block at the solved state, single against double:** the labels
+3e-9 apart and the knots 1e-8; at `θ = 10` and 1000 the face reading's
+`c` 1.0e-6 and 1.5e-6 (largest 71.8 and 71.4 in both), every one of the
+10380 face points admitted and on its branch alike (none follows at
+`θ = 10`, 211 at `θ = 1000`); every border column with its corner 2.3e-5 at
+worst, an exterior mode's, the same at each `θ`. The rows part only at the 32
+knots', by one offset common to all of them (1.26 on a probe whose rows read
+0.3 to 1), the same at every `θ`, from the cut domain (below). The first
+quantity that parts with `θ` is `J v` itself, on the tangent check's four
+probes:
+
+| | `θ = 10` | `θ = 1000` |
+|---|---|---|
+| moved state: largest `c` (face points following) | 2.5e11 to 4.6e12 (97 to 122) | 7.2e11 to 9.6e12 (249 to 259) |
+| `‖N( x + s v )‖` | 5.0e6 to 4.2e7 | 1.5e9 to 1.1e10 |
+| `‖J v‖`, double | 76.6 to 79.5 | 129.7 to 142.8 |
+| `‖J v‖`, single, `τ` not held | 97 to 2990 | 6.1e3 to 1.0e6 |
+| double, not held against held | 7.4e-10 to 6.9e-9 | 5.4e-8 to 8.1e-7 |
+| `‖J v‖`, single, held | 76.7 to 79.7 | 129.6 to 143.0 |
+
+In double the miss is the rounding of `N` at the moved state: `u ‖N‖/s` over
+`‖J v‖` predicts 8.1e-7 for the worst probe, measured 8.1e-7. In single it is
+0.8 to 50 times that prediction, and all of `J v`, and the tangent
+check's probe of `‖A‖` read 8.8e3 for 1.25.
+
+**Held, element by element, single against double**, outside the 300 rows
+where the two builds' operators differ at `θ = 0` (below): 2.3e-7 to 2.6e-7
+at the mirror's `τ`, 2.6e-7 to 1.9e-6 at `θ = 10`, 1.2e-6 to 3.1e-6 at
+`θ = 1000`, where `N'( x ) v` reads the jump `u − û` at the solved state.
+Those 300 rows carry two things the hold does not touch:
+* **the source at the moved state**, the same mechanism: `S( x + s v )`
+  reaches 2e5 where `J v` is 79, and single's `J v` at the mirror's `τ` and at
+  `θ = 10`, two solved states 1e-9 apart, part by 2.1e-2 on that probe (double
+  3.7e-11; `u ‖S‖/s` predicts 1.5e-2 and 2.7e-11), its largest rows off by
+  one or two float ulps of the moved residual there, 1e5, over `s`;
+* **the cut domain**: from the same `.msh`, three boundary faces are
+  essential in one build and not the other (trace dofs 2838-40, 2940-2,
+  2979-81 in double, 2844-6, 2943-5, 2976-8 in single), so the two builds do
+  not solve on the same mesh; where the difference arises is not located.
+
+**The tangent check after it** (`midplane/theGaugeKnotsAreInTheBorderedTangent`
+and `...UnderAFollowingTau`), part 1 against `C u ‖A‖ ‖t‖`:
+
+| | double | single |
+|---|---|---|
+| the mirror's `τ` | 2.9e-18 (2.6e-14), `‖A‖` 0.696 | 1.5e-9 (1.4e-5), `‖A‖` 0.695 |
+| following, `θ = 1000` | 3.7e-18 (4.6e-14), `‖A‖` 1.248 | 1.7e-9 (2.5e-5), `‖A‖` 1.247 |
+| following, `θ = 1000`, `τ` not held | 1.3e-17 (4.6e-14), `‖A‖` 1.25 | 7.5e-9 (1.7e-1), `‖A‖` 8.8e3 |
+
+Part 2 does not move: double 35 of 35 at 2.6e-9 and 3.0e-9; in single the
+state's miss reads 3.6e-3 against the difference with the hold and without
+it. `LinearisedSolve`'s following-`τ` tangent (M-573) reads 5.6e-12 in double
+and 2.5e-3 in single, as before.
+
+**Setup.** `fix/single-following-tau` from `manta/session` at `b2882f3`;
+`builds` double (`install-nocuda`) and single (`install-single`),
+`MKL_NUM_THREADS = 1`, `OMP_NUM_THREADS = 4`. **Reproduce.** `RotatingMirror
+--run_test=midplane/theBorderedOperatorBlockByBlock` writes
+`RotatingMirror-blocks-<θ>-<format>.txt` in the working directory, one per
+arm, to compare across the builds.

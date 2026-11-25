@@ -4614,6 +4614,119 @@ BOOST_AUTO_TEST_CASE( theGaugeKnotsAreInTheBorderedTangentUnderAFollowingTau )
 	gaugeKnotsAgainstSolves( 1000.0, "a tau following the reaction, theta = 1000" );
 }
 
+/*
+ * AN INSTRUMENT, RUN BY NAME: THE BORDERED OPERATOR BLOCK BY BLOCK, written
+ * to RotatingMirror-blocks-<theta>-<format>.txt for a comparison across the
+ * two builds: the face reading at the solved state, every border's column
+ * and corner, the rows and the applied J on the tangent check's own probes,
+ * and the face reading at each probe's moved state.
+ */
+BOOST_AUTO_TEST_CASE( theBorderedOperatorBlockByBlock, *boost::unit_test::disabled() )
+{
+	char const *const format = sizeof( mfem::real_t ) == sizeof( double ) ? "double" : "single";
+	for ( double const theta : { 0.0, 10.0, 1000.0 } )
+	{
+		Options o;
+		o.order = 2;
+		o.level = 0;
+		o.cutRule = true;
+		o.fittedEnds = true;
+		o.relativeTolerance = 1.0e-13;
+		o.absoluteTolerance = 1.0e-15;
+		o.tauFollowsReaction = theta;
+		MirrorProfiles const base = spunBy( 1.0 );
+		o.profiles = &base;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		meq::GradShafranovSolver &solver = *run->solver;
+		std::ostringstream file;
+		file << "RotatingMirror-blocks-" << theta << "-" << format << ".txt";
+		std::FILE *out = std::fopen( file.str().c_str(), "w" );
+		BOOST_TEST_REQUIRE( out != nullptr );
+		std::fprintf( out, "labels %.9e %.9e\n", solver.psiAxis(), solver.psiBoundary() );
+		{
+			mfem::Array<int> const &essential = solver.essentialTraceDofs();
+			std::fprintf( out, "essential %d", essential.Size() );
+			for ( int i = 0; i < essential.Size(); ++i )
+				std::fprintf( out, " %d", essential[ i ] );
+			std::fprintf( out, "\n" );
+		}
+		for ( double k : solver.midplaneGaugeCrossings() )
+			std::fprintf( out, "knot %.9e\n", k );
+		auto reading = [ & ]( mfem::Vector const &state, char const *tag, bool dump )
+		{
+			int following = 0, admitted = 0, points = 0;
+			double largest = 0.0;
+			for ( auto const &point : solver.followingTauReading( state ) )
+			{
+				++points;
+				following += point.following ? 1 : 0;
+				admitted += point.admitted ? 1 : 0;
+				largest = std::max( largest, std::abs( point.reaction ) );
+				if ( dump )
+					std::fprintf( out, "face %d %.9e %.9e %.9e %.9e %d %d\n", point.element, point.x, point.y,
+					              point.total, point.reaction, point.admitted ? 1 : 0, point.following ? 1 : 0 );
+			}
+			std::fprintf( out, "%s points %d admitted %d following %d largest-c %.6e\n", tag, points, admitted,
+			              following, largest );
+			std::printf( "  theta %g %s %s: %d points, %d admitted, %d following, largest c %.6e\n", theta, format,
+			             tag, points, admitted, following, largest );
+		};
+		mfem::Vector const state( solver.state() );
+		if ( theta > 0.0 )
+			reading( state, "state", true );
+		solver.linearise( state );
+		meq::GradShafranovSolver::LinearisedBorders const layout = solver.linearisedLayout();
+		int const n = state.Size();
+		std::size_t const nb = static_cast<std::size_t>( layout.count );
+		mfem::Vector w1( n ), w2( n );
+		for ( int i = 0; i < n; ++i )
+		{
+			w1( i ) = std::cos( 0.113*i + 0.2 );
+			w2( i ) = std::sin( 0.0517*i + 1.1 );
+		}
+		mfem::Vector zero( n ), image;
+		zero = 0.0;
+		std::vector<double> borders;
+		for ( std::size_t j = 0; j < nb; ++j )
+		{
+			std::vector<double> e( nb, 0.0 );
+			e[ j ] = 1.0;
+			solver.applyLinearised( zero, e, image, borders );
+			std::fprintf( out, "column %zu %.9e %.9e %.9e", j, image.Norml2(), image*w1, image*w2 );
+			for ( double b : borders )
+				std::fprintf( out, " %.9e", b );
+			std::fprintf( out, "\n" );
+		}
+		double const stateSize = state.Normlinf();
+		for ( int sample = 0; sample < 4; ++sample )
+		{
+			mfem::Vector v( n );
+			std::vector<double> zeroDs( nb, 0.0 );
+			for ( int i = 0; i < n; ++i )
+				v( i ) = std::sin( 0.731*i + 1.7*sample + 0.3 );
+			solver.applyLinearised( v, zeroDs, image, borders );
+			std::fprintf( out, "probe %d |Jv| %.9e", sample, image.Norml2() );
+			for ( double b : borders )
+				std::fprintf( out, " %.9e", b );
+			std::fprintf( out, "\n" );
+			for ( int i = 0; i < n; ++i )
+				std::fprintf( out, "Jv %d %d %.9e\n", sample, i, image( i ) );
+			std::printf( "  theta %g %s probe %d: |J v| %.6e\n", theta, format, sample, image.Norml2() );
+			if ( theta > 0.0 )
+			{
+				mfem::Vector moved( state );
+				moved.Add( stateSize/v.Normlinf(), v );
+				std::ostringstream tag;
+				tag << "moved" << sample;
+				reading( moved, tag.str().c_str(), false );
+			}
+		}
+		std::fclose( out );
+		std::fflush( stdout );
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 /*

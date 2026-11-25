@@ -4458,6 +4458,19 @@ namespace
 					return frozen != nullptr;
 				}
 
+				/*
+				 * THE FLOOR ALONE, tau_b at every point, while @a on: what the
+				 * retained linearisation evaluates its affine part with
+				 * (GradShafranovSolver::applyRetainedJacobian()). Still
+				 * state dependent to MFEM (IsConstant() is unchanged), so the
+				 * residual's route is the live one, reading Eval() at every
+				 * point.
+				 */
+				void holdAtFloor( bool on )
+				{
+					floorOnly = on;
+				}
+
 				mfem::real_t Eval( mfem::real_t sDiff, mfem::real_t un, mfem::real_t u, // NOLINT(readability-identifier-naming)
 				                   mfem::real_t uhat,
 				                   mfem::ElementTransformation &tr ) const override
@@ -4536,7 +4549,7 @@ namespace
 					double const floor = base.Eval( sDiff, un, u, uhat, tr );
 					if ( dTau )
 						*dTau = 0.0;
-					if ( !source )
+					if ( !source || floorOnly )
 						return floor;
 					mfem::real_t coordinates[ 3 ];
 					mfem::Vector x( coordinates, tr.GetSpaceDim() );
@@ -4565,6 +4578,7 @@ namespace
 				SourceIntegrator const *source = nullptr;
 				mfem::FiniteElementSpace const *potentialSpace = nullptr;
 				mfem::GridFunction const *frozen = nullptr;
+				bool floorOnly = false;
 				struct FacePoint
 				{
 					double x, y, psi;
@@ -4576,6 +4590,28 @@ namespace
 
 	namespace
 	{
+		/// ReactionFollowingStabilization::holdAtFloor() for a scope; a no-op
+		/// on a null stabilisation.
+		class FloorHold
+		{
+			public:
+				explicit FloorHold( mfem::HDGStabilization *stabilisation )
+					: held( static_cast<ReactionFollowingStabilization *>( stabilisation ) )
+				{
+					if ( held )
+						held->holdAtFloor( true );
+				}
+				~FloorHold()
+				{
+					if ( held )
+						held->holdAtFloor( false );
+				}
+				FloorHold( FloorHold const & ) = delete;
+				FloorHold &operator=( FloorHold const & ) = delete;
+			private:
+				ReactionFollowingStabilization *held;
+		};
+
 		bool borderLocaliseWanted()
 		{
 			static bool const wanted = std::getenv( "MEQ_BORDER_LOCALISE" ) != nullptr;
@@ -16859,12 +16895,12 @@ namespace
 		 *     N'( x ) t = sum w [ ( tau - tau_b )( t_u - t_uhat )
 		 *                         + ( d tau/d u ) t_u ( u - uhat ) ].
 		 *
-		 * tau_b is state independent, so R - S - N is affine: what
-		 * applyRetainedJacobian() differences. tau is Eval()'s own
-		 * (ReactionFollowingStabilization::excess()), read at the side's
-		 * transformation as MFEM reads it, so N cancels the residual's
-		 * non-affine part to the rounding of the two sums. Serial: the trace
-		 * rows are shared between a face's two sides.
+		 * tau_b is state independent, so R - S - N is affine; it is what
+		 * the residual is with tau held at its floor, which is how
+		 * applyRetainedJacobian() evaluates it, adding N'( x ) t from here.
+		 * tau is Eval()'s own (ReactionFollowingStabilization::excess()),
+		 * read at the side's transformation as MFEM reads it. Serial: the
+		 * trace rows are shared between a face's two sides.
 		 */
 		mfem::FaceElementTransformations faceTr;
 		mfem::IsoparametricTransformation elem1, elem2;
@@ -17747,8 +17783,8 @@ namespace
 		 * columns below hold theirs (assembleNormalisationColumn() adds
 		 * addReactionFaceColumns()'s share), the X-point's columns are zero
 		 * and the exterior modes' load-only, as without it -- tau reads
-		 * neither -- and applyRetainedJacobian() subtracts the face term's
-		 * non-affine part and adds its derivative.
+		 * neither -- and applyRetainedJacobian() differences residuals with
+		 * tau held at its floor and adds the face term's derivative.
 		 */
 		if ( ( boundaryFluxIsUnknown || xPointIsUnknown ) && !normalisedSource )
 			throw std::logic_error( "meq::GradShafranovSolver::linearise: psi_bnd is an unknown only "
@@ -17779,6 +17815,18 @@ namespace
 			for ( int i = 0; i < essential.Size(); ++i )
 				held->essential[ i ] = blockOffsets[ 2 ] + essential[ i ];
 		}
+		/*
+		 * BESIDE A REACTION-FOLLOWING tau, the residual with tau held at its
+		 * floor first (FloorHold): the affine part's reference, below. Before
+		 * Newton's residual, which the gradient must follow.
+		 */
+		mfem::Vector atFloor;
+		if ( reactionStabilization )
+		{
+			FloorHold const hold( reactionStabilization.get() );
+			atFloor.SetSize( held->npc->Height() );
+			held->npc->Mult( state, atFloor );
+		}
 		mfem::Vector residual( held->npc->Height() );
 		held->npc->Mult( state, residual );
 		held->trace = makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
@@ -17790,23 +17838,15 @@ namespace
 
 		/*
 		 * THE AFFINE PART AT THE STATE, R( x ) - S( x ), S the source term as
-		 * SourceIntegrator assembles it on the plasma's elements: what J's
-		 * apply differences against (applyRetainedJacobian()).
+		 * SourceIntegrator assembles it on the plasma's elements, and beside
+		 * a reaction-following tau R with tau held at its floor tau_b: what
+		 * J's apply differences against (applyRetainedJacobian()).
 		 */
-		held->linearAtState = residual;
+		held->linearAtState = atFloor.Size() > 0 ? atFloor : residual;
 		{
 			mfem::Vector source;
 			sourceTerm( PlasmaQuantity::SourceValue, state, nullptr, source );
 			held->linearAtState -= source;
-		}
-		// And, beside a reaction-following tau, its face term less the floor.
-		if ( reactionStabilization )
-		{
-			mfem::Vector excess( state.Size() );
-			excess = 0.0;
-			addReactionFaceExcess( state, nullptr, excess );
-			zeroEssentialRows( excess );
-			held->linearAtState -= excess;
 		}
 
 		/*
@@ -18345,11 +18385,21 @@ namespace
 		 * worse conditioned than the residual Newton evaluates.
 		 *
 		 * BESIDE A REACTION-FOLLOWING tau the face term is not affine, so it
-		 * goes with S: N, its part above the floor tau_b, is subtracted from
-		 * both residuals (addReactionFaceExcess(), linearAtState holds N( x )
-		 * already) and N'( x ) t added, with EvalGrad()'s d tau/d psi -- what
+		 * goes with S: N, its part above the floor tau_b, is left out of both
+		 * residuals by evaluating them with tau HELD AT tau_b (FloorHold;
+		 * linearAtState is the held residual at x), and N'( x ) t is added
+		 * (addReactionFaceExcess()), with EvalGrad()'s d tau/d psi -- what
 		 * the factorised gradient holds. R - S - N is affine, tau_b being
 		 * state independent.
+		 *
+		 * HELD, NOT EVALUATED AND SUBTRACTED: x + s t is a state at x's own
+		 * distance from it, where c = ( 1/R ) dF/dpsi may be any size -- on
+		 * the rotating mirror up to 1e11 times its largest value at x, so
+		 * the face term there is 1e10 where J t is 1e2 -- and N( x + s t )
+		 * subtracted from the residual cancels it only to the rounding of
+		 * that size: 8e-7 of J t in double and all of it in single, where a
+		 * probe of ||J|| reads 8.8e3 for 1.25 (MEASUREMENTS.md M-582). Held,
+		 * the residuals are of the floor's size, as without a following tau.
 		 */
 		out.SetSize( t.Size() );
 		zeroOnHost( out );
@@ -18361,19 +18411,14 @@ namespace
 		mfem::Vector moved( retained->state );
 		moved.Add( s, t );
 		mfem::Vector difference( t.Size() );
-		retained->npc->Mult( moved, difference );
+		{
+			FloorHold const hold( reactionStabilization.get() );
+			retained->npc->Mult( moved, difference );
+		}
 		{
 			mfem::Vector source;
 			sourceTerm( PlasmaQuantity::SourceValue, moved, nullptr, source );
 			difference -= source;
-		}
-		if ( reactionStabilization )
-		{
-			mfem::Vector excess( t.Size() );
-			excess = 0.0;
-			addReactionFaceExcess( moved, nullptr, excess );
-			zeroEssentialRows( excess );
-			difference -= excess;
 		}
 		difference -= retained->linearAtState;
 		sourceTerm( PlasmaQuantity::SourceSlope, retained->state, &t, out );
