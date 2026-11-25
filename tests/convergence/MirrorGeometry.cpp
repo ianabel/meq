@@ -825,6 +825,60 @@ BOOST_AUTO_TEST_CASE( theBandReadsThePotentialInDouble )
 }
 
 /*
+ * STUDY: the solved vacuum's B on a fixed lattice over the box, written per
+ * build, so that single's q_h can be compared with double's at the same
+ * places (tools: diff the two files). Both routes: the packs meshed (the
+ * family's fixture) and subtracted as psi_c.
+ */
+BOOST_AUTO_TEST_CASE( printVacuumFieldForBuildComparison, *boost::unit_test::disabled() )
+{
+	char const *const build = std::is_same_v<mfem::real_t, float> ? "single" : "double";
+	std::vector<double> radius, z;
+	for ( int i = 0; i <= 20; ++i )
+		for ( int j = 0; j <= 52; ++j )
+		{
+			radius.push_back( 0.12 + 0.21*i/20.0 );
+			z.push_back( -1.3 + 2.6*j/52.0 );
+		}
+	for ( int level = 0; level <= 2; ++level )
+		for ( int route = 0; route < 2; ++route )
+		{
+			std::unique_ptr<Domain> domain = buildDomain( level, meshStem );
+			std::unique_ptr<VacuumSolve> solve;
+			meq::ConductorField conductors( machine().mu0 );
+			if ( route == 0 )
+				solve = solveMeshed( *domain, 2, defaultModes, machineCoils() );
+			else
+			{
+				conductors.add( pack( -1.0 ) );
+				conductors.add( pack( +1.0 ) );
+				conductors.setQuadratureOrder( referenceOrder );
+				solve = solveSubtracted( *domain, 2, defaultModes, conductors );
+			}
+			solve->solver->postProcess();
+			mfem::GridFunction const &q = solve->solver->flux();
+			mfem::GridFunction field( const_cast<mfem::FiniteElementSpace *>( q.FESpace() ) );
+			meq::poloidalField( q, field );
+			meq::GridSampler sampler( *domain->sub, radius, z );
+			std::vector<double> bR, bZ;
+			sampler.sampleComponentWithGradient( field, 0, bR, std::numeric_limits<double>::quiet_NaN() );
+			sampler.sampleComponentWithGradient( field, 1, bZ, std::numeric_limits<double>::quiet_NaN() );
+			std::string const name = std::string( "vacuum-field-" ) + ( route == 0 ? "meshed" : "subtracted" )
+			                         + "-k2l" + std::to_string( level ) + "-" + build + ".txt";
+			std::ofstream out( name );
+			out.precision( 17 );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				double cR = 0.0, cZ = 0.0;
+				if ( route == 1 )
+					conductors.poloidalField( radius[ m ], z[ m ], cR, cZ );
+				out << radius[ m ] << " " << z[ m ] << " " << bR[ m ] + cR << " " << bZ[ m ] + cZ << "\n";
+			}
+			std::printf( "  wrote %s\n", name.c_str() );
+		}
+}
+
+/*
  * V' IS THE DERIVATIVE OF V. Five lines off one band, at psi_N = 1/2,
  * 1/2 -+ delta and 1/2 -+ 2 delta: the Richardson-extrapolated central
  * difference of V( psi ) against V' of the middle line, which is computed
