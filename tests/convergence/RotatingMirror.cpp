@@ -73,6 +73,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -80,11 +81,13 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -103,6 +106,7 @@
 #include "convergence/ConvergenceHarness.hpp"
 #include "convergence/GeqReference.hpp"
 #include "convergence/MirrorMachine.hpp"
+#include "convergence/ReconstructionMiss.hpp"
 #include "convergence/RoundOffFloor.hpp"
 
 #include "SourceTree.hpp"
@@ -312,6 +316,9 @@ namespace
 		/// The border columns differenced rather than analytic, the control
 		/// that sees what the analytic columns leave out.
 		bool differencedColumns = false;
+		/// setDifferencedColumnSteps(): the control's steps, both labels'
+		/// and knots', as a multiple of their derived values.
+		double differencedStepScale = 1.0;
 		/// setMidplaneGaugeKnots(), the midplane gauge's knots; zero keeps
 		/// the solver's own count.
 		int gaugeKnots = 0;
@@ -340,6 +347,12 @@ namespace
 		/// setAnisotropy()'s Delta, borrowed, which must outlive the run;
 		/// null is the isotropic mirror.
 		meq::Anisotropy const *anisotropy = nullptr;
+		/// The exact cut rule at both labels (EDGE-NEWTON-PLAN.md CE-8).
+		bool cutRule = false;
+		/// The box's ends fitted to the field (PlasmaMesh::fittedEnds) and
+		/// read by element: the elements beyond excluded, the source's
+		/// pointwise axial test off. Its own mesh stem.
+		bool fittedEnds = false;
 	};
 
 	/// Everything one plasma solve aliases, kept alive with it.
@@ -416,7 +429,8 @@ namespace
 			PlasmaMesh plasma;
 			plasma.axialEdge = p.axialEdge;
 			plasma.aligned = o.aligned;
-			run->domain = buildDomain( o.level, o.aligned ? o.stem : o.stem + "Cut",
+			plasma.fittedEnds = o.fittedEnds;
+			run->domain = buildDomain( o.level, o.fittedEnds ? o.stem + "Fitted" : o.aligned ? o.stem : o.stem + "Cut",
 			                           plasma );
 		}
 
@@ -465,6 +479,8 @@ namespace
 				meq::RotatingSource::Closure::Automatic,
 				o.holdCrossing ? meq::RotatingSource::Gauge::FixedCurve : profiles.gauge );
 		run->source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, p.axialEdge );
+		if ( o.fittedEnds )
+			run->source->setAxialBoundByElement( true );
 		if ( o.gaugeCurve )
 			run->source->unnormalised().setMidplaneCrossing( o.gaugeCurve );
 		else if ( o.holdCrossing )
@@ -506,7 +522,20 @@ namespace
 			solver.setNewtonControl( o.relativeTolerance, o.absoluteTolerance,
 			                         o.maxIterations );
 		if ( o.differencedColumns )
+		{
 			solver.setBorderColumn( meq::GradShafranovSolver::BorderColumn::Differenced );
+			solver.setDifferencedColumnSteps( o.differencedStepScale, o.differencedStepScale );
+		}
+		if ( o.fittedEnds )
+		{
+			mfem::Array< int > beyond;
+			beyond.Append( meq::beyondThroatAttribute );
+			solver.setPlasmaExclusion( beyond );
+			BOOST_TEST_REQUIRE( solver.excludedElementCount() > 0,
+				"the mesh carries no element beyond the box's fitted ends" );
+		}
+		if ( o.cutRule )
+			solver.setCutPlasmaEdge( true );
 
 		auto const t2 = std::chrono::steady_clock::now();
 		try
@@ -2070,9 +2099,11 @@ BOOST_AUTO_TEST_SUITE_END()
  *
  * examples/mirror-rotating.toml is what a user runs, and what rots about an
  * example is the FILE -- a key renamed, a table's path, a default moved -- so
- * this runs that file through meq-run, exactly as a user would, with only its
- * output redirected (MachineFixedBoundary's text substitution), and holds the
- * answer against the library solving geq's problem.
+ * this runs that file, at the suite's resolution (tests/data/mirror-rotating.toml,
+ * held to the shipped one but for PolynomialDegree and PlasmaSize by
+ * ConfigTests), through meq-run, exactly as a user would, with only its output
+ * redirected (MachineFixedBoundary's text substitution), and holds the answer
+ * against the library solving geq's problem.
  *
  * THE LIBRARY SIDE IS BUILT FROM THE REFERENCE, NOT FROM THE TOML: the
  * species, tables, R_ref, labels, edge, filaments, Gamma and N are
@@ -2087,7 +2118,7 @@ BOOST_AUTO_TEST_SUITE_END()
  */
 namespace
 {
-	std::string const mirrorExample = meq::test::sourcePath( "examples/mirror-rotating.toml" );
+	std::string const mirrorExample = meq::test::sourcePath( "tests/data/mirror-rotating.toml" );
 	/// The example GENERATES its mesh, and a generated [mesh] File is the run's
 	/// product, so meq-run writes it relative to the working directory -- the
 	/// build tree -- where the library side reads it back.
@@ -2123,7 +2154,7 @@ namespace
 	                             std::vector<std::pair<std::string, std::string>> const &lines = {},
 	                             std::string const &tables = "" )
 	{
-		std::string text = meq::test::shippedConfig( "examples/mirror-rotating.toml" );
+		std::string text = meq::test::shippedConfig( "tests/data/mirror-rotating.toml" );
 		BOOST_TEST_REQUIRE( !text.empty(), mirrorExample << " is missing or empty" );
 
 		auto replaceLine = [ &text ]( std::string const &key, std::string const &line )
@@ -2432,8 +2463,9 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 		std::printf( "\n  MR-5: meq --mesh-command %s\n    %s", mirrorExample.c_str(),
 		             command.c_str() );
 		BOOST_TEST_REQUIRE( status == 0, command );
-		BOOST_TEST( says( command, "--align-plasma" ),
-			"the cutoff is not aligned to: the mesh would cut elements across "
+		BOOST_TEST( ( says( command, "--throat-polygon 0 -1.5 " ) && says( command, "--throat-polygon 0 1.5 " )
+		              && !says( command, "--align-plasma" ) ),
+			"the box's ends are not meshed fitted to the field: the mesh would cut elements across "
 			"|z| = AxialEdge, where the source jumps, and cost the order" );
 		BOOST_TEST( says( command, "--plasma 0 -1.5 0.75 3 " ) );
 		BOOST_TEST( says( command, "--rho 3.4 " ) );
@@ -2487,6 +2519,10 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 	o.coldStart = true;
 	o.neutraliseDeuterium = true;
 	o.axisGuess = filamentsAtAxis;
+	// As the driver runs a box: its ends fitted to the field and read by
+	// element, on the exact cut rule ([discretisation] CutRule's default).
+	o.fittedEnds = true;
+	o.cutRule = true;
 	std::unique_ptr<MirrorRun> const library = runMirror( o );
 	printHistory( *library );
 	BOOST_TEST_REQUIRE( library->converged, library->failure );
@@ -2713,7 +2749,8 @@ BOOST_AUTO_TEST_CASE( aMirrorWhoseFirstAttemptFailsIsNotRetried )
  * THE TRUE MIDPLANE IN THE .nc, AND THAT IT POSES THE PLASMA AGAIN.
  * [M-282](MEASUREMENTS.md#m-282).
  *
- * examples/mirror-three-species.toml through meq-run three ways, on one
+ * examples/mirror-three-species.toml, at the suite's resolution
+ * (tests/data/mirror-three-species.toml), through meq-run three ways, on one
  * generated mesh:
  *
  *   1. AS SHIPPED, in the midplane gauge: the .nc's midplane_n_* -- the
@@ -2735,7 +2772,7 @@ BOOST_AUTO_TEST_CASE( aMirrorWhoseFirstAttemptFailsIsNotRetried )
  */
 namespace
 {
-	char const *const threeSpeciesExample = "examples/mirror-three-species.toml";
+	char const *const threeSpeciesExample = "tests/data/mirror-three-species.toml";
 
 	/// The values of one variable out of an `ncdump -v` dump.
 	std::vector<double> dumpedValues( std::string const &text, std::string const &name )
@@ -3026,6 +3063,53 @@ BOOST_AUTO_TEST_SUITE_END()
 BOOST_AUTO_TEST_SUITE( adaptive )
 
 /*
+ * AN ELEMENT BOTH LABELS CUT IS REJECTED FOR REFINEMENT (EDGE-NEWTON-PLAN.md
+ * section 1.9, assumption 1), through the branch an element one label cuts
+ * into more than one arc takes too: no mirror measured ends on one (M-550),
+ * so this case carries the shared branch. The shipped mirror at PlasmaSize 0.2, where
+ * the first solve meets elements both labels cut: without [adaptivity] the
+ * run exits 2 naming them and saying [adaptivity] refines them; with it, the
+ * loop refines the named elements, solves the cycle again from its own
+ * initial state, and converges -- to the shipped answer within what the
+ * size halving moves it.
+ */
+BOOST_AUTO_TEST_CASE( theAdaptiveLoopRefinesWhatBothLabelsCut )
+{
+	std::vector<std::pair<std::string, std::string>> const coarse =
+		{ { "File = ", "File = \"mirror-doubly.msh\"" }, { "PlasmaSize = ", "PlasmaSize = 0.2" } };
+	DriverRun const stopped = runVariant( "mirror-doubly-stopped", coarse );
+	std::printf( "\n  THE MIRROR AT PlasmaSize 0.2: without [adaptivity] exit %d\n", stopped.status );
+	BOOST_TEST( stopped.status == 2, "the run meeting elements both labels cut exits " << stopped.status
+	            << ":\n" << stopped.log );
+	BOOST_TEST( says( stopped.log, "cut by both of the box's labels" ), stopped.log );
+	BOOST_TEST( says( stopped.log, "[adaptivity] refines them" ), stopped.log );
+	// How to enable it, and which elements: the exit 2 every refused cut
+	// element shares (meq::RefusedCutElementsError, a multi-arc element's too).
+	BOOST_TEST( says( stopped.log, "Enabled = true under [adaptivity]" ), stopped.log );
+	BOOST_TEST( says( stopped.log, "which the cut rule refuses:" ), stopped.log );
+
+	DriverRun const refined = runVariant( "mirror-doubly-refined", coarse,
+	                                      "[adaptivity]\nEnabled = true\nMaxIterations = 1\n\n" );
+	BOOST_TEST_REQUIRE( refined.status == 0, "the adaptive run exits " << refined.status << ":\n" << refined.log );
+	int rounds = 0;
+	for ( std::size_t at = refined.log.find( "refined, round " ); at != std::string::npos;
+	      at = refined.log.find( "refined, round ", at + 1 ) )
+		++rounds;
+	double const inner = numberAfter( refined.log, "     psi_inner = " );
+	double const shipped = numberAfter( shippedDriverRun().log, "     psi_inner = " );
+	std::printf( "    with [adaptivity], one cycle: %d round(s) of refining the doubly cut elements; psi_inner "
+	             "%.6e against the shipped %.6e\n", rounds, inner, shipped );
+	std::fflush( stdout );
+	BOOST_TEST( rounds >= 1, "the adaptive run did not meet a doubly cut element, so nothing is tested" );
+	BOOST_TEST( says( refined.log, "converged in " ) );
+	// The shipped mirror's own psi_inner is 2.2e-05 of the converged one
+	// (M-494); a mesh twice as coarse, refined only where both labels met,
+	// is held to five times that.
+	BOOST_TEST( std::abs( inner - shipped ) < 1.0e-4*std::abs( shipped ),
+	            "psi_inner " << inner << " against the shipped " << shipped );
+}
+
+/*
  * THE ESTIMATOR, JUDGED ON THE MIRROR: eta AGAINST THE TRUE ERROR, CYCLE BY
  * CYCLE, THROUGH THE DRIVER.
  *
@@ -3290,6 +3374,222 @@ BOOST_AUTO_TEST_SUITE( device )
  * configures -- read off MFEM's own `Device configuration:` line, which is
  * DeviceParity's test for the same question.
  */
+/*
+ * THE SHIPPED MIRROR ON EITHER RULE IS ONE EQUILIBRIUM: [discretisation]
+ * CutRule's default, the exact cut rule, against CutRule = false, the fixed
+ * rule with the pointwise gate, on the same mesh, and the gap between them
+ * inside the discretisation's own, read as the move of each label from
+ * PlasmaSize 0.1 to 0.05 on the fixed rule. A discretisation choice, not a
+ * solver knob (CLAUDE_DRIVER.md, *The two performance keys*).
+ */
+BOOST_AUTO_TEST_CASE( theShippedMirrorOnEitherRuleIsOneEquilibrium )
+{
+	struct Solved
+	{
+		DriverRun run;
+		double inner = 0.0;
+		double outer = 0.0;
+	};
+	auto solve = [ & ]( std::string const &prefix, std::vector<std::pair<std::string, std::string>> const &lines )
+	{
+		Solved out;
+		out.run = runVariant( prefix, lines );
+		BOOST_TEST_REQUIRE( out.run.status == 0, prefix << " exited " << out.run.status << ":\n" << out.run.log );
+		out.inner = numberAfter( out.run.log, "     psi_inner = " );
+		out.outer = numberAfter( out.run.log, "     psi_bnd = " );
+		return out;
+	};
+	std::pair<std::string, std::string> const mesh = { "File = ", "File = \"mirror-rules.msh\"" };
+	std::pair<std::string, std::string> const fixed = { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = false" };
+	Solved const cut = solve( "mirror-rule-cut", { mesh } );
+	Solved const plain = solve( "mirror-rule-fixed", { mesh, fixed } );
+	Solved const finer = solve( "mirror-rule-finer", { { "File = ", "File = \"mirror-rules-finer.msh\"" },
+	                                                   { "PlasmaSize = ", "PlasmaSize = 0.05" }, fixed } );
+	// Each label: the two rules on one mesh against halving PlasmaSize on the
+	// fixed rule. And psi_h dof for dof on the one mesh, printed.
+	StoredAnswer const a = readAnswer( cut.run.stem );
+	StoredAnswer const b = readAnswer( plain.run.stem );
+	BOOST_TEST_REQUIRE( a.psi->Size() == b.psi->Size() );
+	double dofs = 0.0;
+	for ( int i = 0; i < a.psi->Size(); ++i )
+		dofs = std::max( dofs, static_cast<double>( std::abs( ( *a.psi )( i ) - ( *b.psi )( i ) ) ) );
+	double const rules[ 2 ] = { std::abs( cut.inner - plain.inner ), std::abs( cut.outer - plain.outer ) };
+	double const sizes[ 2 ] = { std::abs( finer.inner - plain.inner ), std::abs( finer.outer - plain.outer ) };
+	std::printf( "\n  THE SHIPPED MIRROR ON EITHER RULE: psi_inner %.6e (cut) %.6e (fixed) %.6e (fixed, PlasmaSize "
+	             "0.05), psi_bnd %.6e %.6e %.6e; the rules apart %.3e and %.3e, the sizes %.3e and %.3e; psi_h's "
+	             "remainder apart by %.3e at worst over the dofs\n", cut.inner, plain.inner, finer.inner, cut.outer,
+	             plain.outer, finer.outer, rules[ 0 ], rules[ 1 ], sizes[ 0 ], sizes[ 1 ], dofs );
+	std::fflush( stdout );
+	for ( int label : { 0, 1 } )
+		BOOST_TEST( rules[ label ] < sizes[ label ], ( label == 0 ? "psi_inner" : "psi_bnd" ) << ": the two rules "
+		            "are " << rules[ label ] << " apart, more than halving PlasmaSize moves it, " << sizes[ label ] );
+}
+
+/*
+ * THE CUT RULE UNDER A DEVICE IS meq::DeviceCutRoute's, ON A SOURCE WITH A
+ * DEVICE FORM, AND REFUSED -- NOT SWITCHED OFF -- ON ONE WITHOUT. A box
+ * support defaults to [discretisation] CutRule = true, and the rotating
+ * source has no device form (meq::makePlasmaSourceView()), so the shipped
+ * mirror under --device is a configuration error naming the key, CE-6 and
+ * the lever, unset and set; with the key false it is not refused (the card
+ * case below runs it), nor is the mhd box on the cut rule (the one after).
+ * `debug` names a device on every build, so this runs everywhere.
+ */
+BOOST_AUTO_TEST_CASE( theCutRuleUnderADeviceIsRefusedByName )
+{
+	auto refusedUnderTheDevice = []( DriverRun const &run, char const *what )
+	{
+		std::printf( "\n  THE CUT RULE UNDER --device debug, %s: exit %d\n", what, run.status );
+		BOOST_TEST( run.status == 1, what << " under --device debug exits " << run.status
+		            << ", not the configuration error:\n" << run.log );
+		BOOST_TEST( says( run.log, "CutRule = false" ), what << ": the refusal does not name the lever:\n"
+		            << run.log );
+		BOOST_TEST( says( run.log, "CE-6" ), what << ": the refusal does not name CE-6:\n" << run.log );
+		BOOST_TEST( says( run.log, "no device form" ), what << ": the refusal does not say what is host-only:\n"
+		            << run.log );
+	};
+	std::vector<std::pair<std::string, std::string>> const unset =
+		{ { "File = ", "File = \"mirror-device-refused.msh\"" } };
+	refusedUnderTheDevice( runVariant( "mirror-device-refused", unset, "", "--device debug", "OMP_NUM_THREADS=1" ),
+	                       "the rotating box, CutRule unset" );
+	std::vector<std::pair<std::string, std::string>> const set =
+		{ { "File = ", "File = \"mirror-device-refused.msh\"" },
+		  { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = true" } };
+	refusedUnderTheDevice( runVariant( "mirror-device-refused-set", set, "", "--device debug", "OMP_NUM_THREADS=1" ),
+	                       "the rotating box, CutRule = true" );
+}
+
+#ifdef MFEM_USE_CUDA
+namespace
+{
+	/// The test file's mirror with its [source] and species replaced by a
+	/// normalised mhd source on the limited tokamak's tables, on the same
+	/// box: p' and gg' go as Psi^2, so F jumps at the inner label and not at
+	/// the outer, scaled by 0.1, since at the tables' own amplitude the first
+	/// step's trial cuts an element by both labels. The rotating source has
+	/// no device form; this one does.
+	DriverRun runMhdMirror( std::string const &prefix, std::vector<std::pair<std::string, std::string>> const &lines,
+	                        std::string const &arguments, std::string const &environment )
+	{
+		std::string const path = configureMirror( prefix, "", lines );
+		std::string text = readText( path );
+		std::size_t const from = text.find( "\n[source]\n" );
+		std::size_t const to = text.find( "\n[boundary]\n" );
+		BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
+		text.replace( from + 1, to - from,
+			"[source]\nType = \"mhd\"\nPPrimeFile = \""
+			+ meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
+			+ meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"
+			"PPrimeScale = 0.1\nGGPrimeScale = 0.1\nConfineToPlasma = true\nSupportShape = \"box\"\n"
+			"AxialEdge = 1.5\n\n" );
+		{
+			std::ofstream out( path );
+			out << text;
+		}
+		DriverRun out;
+		out.stem = std::string( driverScratch ) + "/" + prefix;
+		out.status = runLogged( environment + " MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " " + path
+		                        + " --gf " + arguments, out.stem + ".log" );
+		out.log = readText( out.stem + ".log" );
+		return out;
+	}
+
+	/// The card's run against the host's, dof for dof: the bound and its
+	/// reasons are theShippedMirrorOnTheCardIsTheHosts's, below.
+	void theCardIsTheHosts( char const *what, DriverRun const &host, DriverRun const &card )
+	{
+		BOOST_TEST_REQUIRE( host.status == 0,
+			what << " under --device cpu exited " << host.status << ":\n" << host.log );
+		BOOST_TEST_REQUIRE( card.status == 0,
+			what << " exits " << card.status << " under --device cuda and 0 on the "
+			"host:\n" << card.log );
+
+		StoredAnswer const onHost = readAnswer( host.stem );
+		StoredAnswer const onCard = readAnswer( card.stem );
+		BOOST_TEST_REQUIRE( onHost.mesh->GetNE() == onCard.mesh->GetNE() );
+		BOOST_TEST_REQUIRE( onHost.psi->Size() == onCard.psi->Size() );
+		double worst = 0.0;
+		double largest = 0.0;
+		for ( int i = 0; i < onHost.psi->Size(); ++i )
+		{
+			worst = std::max( worst, static_cast<double>(
+				std::abs( ( *onCard.psi )( i ) - ( *onHost.psi )( i ) ) ) );
+			largest = std::max( largest, static_cast<double>( std::abs( ( *onHost.psi )( i ) ) ) );
+		}
+		double fluxWorst = 0.0;
+		double fluxLargest = 0.0;
+		for ( int i = 0; i < onHost.flux->Size(); ++i )
+		{
+			fluxWorst = std::max( fluxWorst, static_cast<double>(
+				std::abs( ( *onCard.flux )( i ) - ( *onHost.flux )( i ) ) ) );
+			fluxLargest = std::max( fluxLargest,
+			                        static_cast<double>( std::abs( ( *onHost.flux )( i ) ) ) );
+		}
+		int const hostSteps = static_cast<int>( numberAfter( host.log, "converged in " ) );
+		int const cardSteps = static_cast<int>( numberAfter( card.log, "converged in " ) );
+		double const hostAxis = numberAfter( host.log, "     psi_inner = " );
+		double const cardAxis = numberAfter( card.log, "     psi_inner = " );
+
+		std::printf( "\n  %s ON THE CARD against --device cpu, %d elements, one host "
+		             "thread each\n", what, onHost.mesh->GetNE() );
+		std::printf( "    psi_h: %.3e over %d dofs, %.3e of max |psi_h| %.3e\n", worst,
+		             onHost.psi->Size(), worst/largest, largest );
+		std::printf( "    q_h:   %.3e over %d dofs, %.3e of max |q_h| %.3e\n", fluxWorst,
+		             onHost.flux->Size(), fluxWorst/fluxLargest, fluxLargest );
+		std::printf( "    Newton %d on the host, %d on the card; psi_inner printed %.6e and %.6e\n",
+		             hostSteps, cardSteps, hostAxis, cardAxis );
+		std::fflush( stdout );
+
+		double bound = meq::tests::scalarAgreementFloor( 1.0e-12*largest, largest );
+		double fluxBound = meq::tests::scalarAgreementFloor( 1.0e-12*fluxLargest, fluxLargest );
+#ifdef MFEM_USE_SINGLE
+		// Two factorisations' round-off in single, against each field's own size.
+		// Measured: q_h 3.05e-07 of a largest 5.0e-02, about 50 eps, where 64 eps is
+		// scalarAgreementFloor()'s; psi_h is bounded below by the physical flux.
+		bound = std::max( bound, meq::tests::roundOffFloor( largest ) );
+		fluxBound = std::max( fluxBound, meq::tests::roundOffFloor( fluxLargest ) );
+		// AND psi_h IS A REMAINDER, SO ITS ROUND-OFF IS THE PHYSICAL FLUX'S. The
+		// conductors are out of the mesh, psi_h = psi - psi_c is about 1e-3 at its
+		// largest, and the terms it is made from are the size of psi, 1.73. On a
+		// card-against-host pair the physical flux differs by 1.2e-07, which is
+		// 0.6 eps of it, and psi_h by up to 1.1e-07, which against psi_h's own size
+		// is 550 to 900 eps and failed one run in three against the floor above.
+		if ( onHost.total )
+		{
+			double totalLargest = 0.0;
+			for ( int i = 0; i < onHost.total->Size(); ++i )
+				totalLargest = std::max( totalLargest,
+				                         static_cast<double>( std::abs( ( *onHost.total )( i ) ) ) );
+			bound = std::max( bound, meq::tests::scalarAgreementFloor( 0.0, totalLargest ) );
+		}
+#endif
+		BOOST_TEST( worst < bound,
+			what << ": psi_h under --device cuda differs from the host's by " << worst << " of a "
+			"largest " << largest << ", above round-off in two factorisations. Walk it "
+			"with MEQ_STAGE_CHECKSUM=1 on both arms and diff: the first stage that "
+			"disagrees names it (CLAUDE_DEVICE.md)" );
+		BOOST_TEST( fluxWorst < fluxBound,
+			what << ": q_h under --device cuda differs from the host's by " << fluxWorst
+			<< " of a largest " << fluxLargest );
+		BOOST_TEST( cardSteps == hostSteps,
+			what << ": " << cardSteps << " Newton steps on the card against " << hostSteps << " on the "
+			"host -- the answer may be right and the work is not (MEASUREMENTS.md M-187)" );
+	}
+
+	/// Whether MFEM configured the card, said loudly where it did not.
+	bool cardConfigured( char const *what, DriverRun const &card )
+	{
+		if ( says( card.log, "Device configuration: cuda" ) )
+			return true;
+		std::printf( "\n  %s ON THE CARD: SKIPPED -- built with CUDA, no device "
+		             "configured (exit %d)\n", what, card.status );
+		BOOST_TEST_MESSAGE( "  *** SKIPPED: built with CUDA, and MFEM configured no "
+		                    "cuda device on this machine" );
+		return false;
+	}
+}
+#endif
+
 BOOST_AUTO_TEST_CASE( theShippedMirrorOnTheCardIsTheHosts )
 {
 #ifndef MFEM_USE_CUDA
@@ -3298,97 +3598,52 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorOnTheCardIsTheHosts )
 	return;
 #else
 	// Its own mesh, as the adaptive suite has, so the three ctests on this
-	// file never generate one at once.
+	// file never generate one at once. And the fixed rule on both arms: the
+	// rotating source has no device form, so a box on the cut rule under
+	// --device is refused for it, and the user's lever is [discretisation]
+	// CutRule = false.
 	std::vector<std::pair<std::string, std::string>> const lines =
-		{ { "File = ", "File = \"mirror-device.msh\"" } };
+		{ { "File = ", "File = \"mirror-device.msh\"" },
+		  { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = false" } };
 	DriverRun const host = runVariant( "mirror-device-cpu", lines, "", "--device cpu",
 	                                   "OMP_NUM_THREADS=1" );
-	BOOST_TEST_REQUIRE( host.status == 0,
-		"the mirror under --device cpu exited " << host.status << ":\n" << host.log );
 	DriverRun const card = runVariant( "mirror-device-cuda", lines, "", "--device cuda",
 	                                   "OMP_NUM_THREADS=1" );
-	if ( !says( card.log, "Device configuration: cuda" ) )
-	{
-		std::printf( "\n  THE MIRROR ON THE CARD: SKIPPED -- built with CUDA, no device "
-		             "configured (exit %d)\n", card.status );
-		BOOST_TEST_MESSAGE( "  *** SKIPPED: built with CUDA, and MFEM configured no "
-		                    "cuda device on this machine" );
+	if ( !cardConfigured( "THE MIRROR", card ) )
 		return;
-	}
-	BOOST_TEST_REQUIRE( card.status == 0,
-		"the mirror exits " << card.status << " under --device cuda and 0 on the "
-		"host:\n" << card.log );
-
-	StoredAnswer const onHost = readAnswer( host.stem );
-	StoredAnswer const onCard = readAnswer( card.stem );
-	BOOST_TEST_REQUIRE( onHost.mesh->GetNE() == onCard.mesh->GetNE() );
-	BOOST_TEST_REQUIRE( onHost.psi->Size() == onCard.psi->Size() );
-	double worst = 0.0;
-	double largest = 0.0;
-	for ( int i = 0; i < onHost.psi->Size(); ++i )
-	{
-		worst = std::max( worst, static_cast<double>(
-			std::abs( ( *onCard.psi )( i ) - ( *onHost.psi )( i ) ) ) );
-		largest = std::max( largest, static_cast<double>( std::abs( ( *onHost.psi )( i ) ) ) );
-	}
-	double fluxWorst = 0.0;
-	double fluxLargest = 0.0;
-	for ( int i = 0; i < onHost.flux->Size(); ++i )
-	{
-		fluxWorst = std::max( fluxWorst, static_cast<double>(
-			std::abs( ( *onCard.flux )( i ) - ( *onHost.flux )( i ) ) ) );
-		fluxLargest = std::max( fluxLargest,
-		                        static_cast<double>( std::abs( ( *onHost.flux )( i ) ) ) );
-	}
-	int const hostSteps = static_cast<int>( numberAfter( host.log, "converged in " ) );
-	int const cardSteps = static_cast<int>( numberAfter( card.log, "converged in " ) );
-	double const hostAxis = numberAfter( host.log, "     psi_inner = " );
-	double const cardAxis = numberAfter( card.log, "     psi_inner = " );
-
-	std::printf( "\n  THE MIRROR ON THE CARD against --device cpu, %d elements, one host "
-	             "thread each\n", onHost.mesh->GetNE() );
-	std::printf( "    psi_h: %.3e over %d dofs, %.3e of max |psi_h| %.3e\n", worst,
-	             onHost.psi->Size(), worst/largest, largest );
-	std::printf( "    q_h:   %.3e over %d dofs, %.3e of max |q_h| %.3e\n", fluxWorst,
-	             onHost.flux->Size(), fluxWorst/fluxLargest, fluxLargest );
-	std::printf( "    Newton %d on the host, %d on the card; psi_inner printed %.6e and %.6e\n",
-	             hostSteps, cardSteps, hostAxis, cardAxis );
-	std::fflush( stdout );
-
-	double bound = meq::tests::scalarAgreementFloor( 1.0e-12*largest, largest );
-	double fluxBound = meq::tests::scalarAgreementFloor( 1.0e-12*fluxLargest, fluxLargest );
-#ifdef MFEM_USE_SINGLE
-	// Two factorisations' round-off in single, against each field's own size.
-	// Measured: q_h 3.05e-07 of a largest 5.0e-02, about 50 eps, where 64 eps is
-	// scalarAgreementFloor()'s; psi_h is bounded below by the physical flux.
-	bound = std::max( bound, meq::tests::roundOffFloor( largest ) );
-	fluxBound = std::max( fluxBound, meq::tests::roundOffFloor( fluxLargest ) );
-	// AND psi_h IS A REMAINDER, SO ITS ROUND-OFF IS THE PHYSICAL FLUX'S. The
-	// conductors are out of the mesh, psi_h = psi - psi_c is about 1e-3 at its
-	// largest, and the terms it is made from are the size of psi, 1.73. On a
-	// card-against-host pair the physical flux differs by 1.2e-07, which is
-	// 0.6 eps of it, and psi_h by up to 1.1e-07, which against psi_h's own size
-	// is 550 to 900 eps and failed one run in three against the floor above.
-	if ( onHost.total )
-	{
-		double totalLargest = 0.0;
-		for ( int i = 0; i < onHost.total->Size(); ++i )
-			totalLargest = std::max( totalLargest,
-			                         static_cast<double>( std::abs( ( *onHost.total )( i ) ) ) );
-		bound = std::max( bound, meq::tests::scalarAgreementFloor( 0.0, totalLargest ) );
-	}
+	theCardIsTheHosts( "THE MIRROR", host, card );
 #endif
-	BOOST_TEST( worst < bound,
-		"psi_h under --device cuda differs from the host's by " << worst << " of a "
-		"largest " << largest << ", above round-off in two factorisations. Walk it "
-		"with MEQ_STAGE_CHECKSUM=1 on both arms and diff: the first stage that "
-		"disagrees names it (CLAUDE_DEVICE.md)" );
-	BOOST_TEST( fluxWorst < fluxBound,
-		"q_h under --device cuda differs from the host's by " << fluxWorst
-		<< " of a largest " << fluxLargest );
-	BOOST_TEST( cardSteps == hostSteps,
-		cardSteps << " Newton steps on the card against " << hostSteps << " on the "
-		"host -- the answer may be right and the work is not (MEASUREMENTS.md M-187)" );
+}
+
+/*
+ * AND THE BOX ON THE EXACT CUT RULE ON THE CARD IS THE HOST'S, the same
+ * comparison: [discretisation] CutRule = true on an mhd box, whose source has
+ * a device form, so the card takes meq::DeviceCutRoute -- both labels' K1, the
+ * per-label edges in K4, the doubly cut element asked of the device, the
+ * fitted throat by element tag -- where the host takes the integrator's
+ * element loop (EDGE-NEWTON-PLAN.md CE-6). The driver prints the route's host
+ * share, which is asserted zero here: no K3 overflow and no X-point patch on
+ * a mirror.
+ */
+BOOST_AUTO_TEST_CASE( theMhdBoxOnTheCutRuleOnTheCardIsTheHosts )
+{
+#ifndef MFEM_USE_CUDA
+	BOOST_TEST_MESSAGE( "  *** SKIPPED: this build has no CUDA" );
+	std::printf( "\n  THE MHD BOX ON THE CUT RULE ON THE CARD: SKIPPED -- this build has no CUDA\n" );
+	return;
+#else
+	std::vector<std::pair<std::string, std::string>> const lines =
+		{ { "File = ", "File = \"mirror-device-cut.msh\"" },
+		  { "PolynomialDegree = ", "PolynomialDegree = 2\nCutRule = true" } };
+	DriverRun const host = runMhdMirror( "mirror-device-cut-cpu", lines, "--device cpu", "OMP_NUM_THREADS=1" );
+	DriverRun const card = runMhdMirror( "mirror-device-cut-cuda", lines, "--device cuda", "OMP_NUM_THREADS=1" );
+	if ( !cardConfigured( "THE MHD BOX ON THE CUT RULE", card ) )
+		return;
+	theCardIsTheHosts( "THE MHD BOX ON THE CUT RULE", host, card );
+	BOOST_TEST( says( card.log, "MEQ: the cut rule on the device: " ),
+	            "the card's run did not take the cut rule's device route:\n" << card.log );
+	BOOST_TEST( says( card.log, " 0 cut-element builds on the host past K3's bound, 0 on the X-point's patch" ),
+	            "the card built cut elements on the host:\n" << card.log );
 #endif
 }
 
@@ -4037,6 +4292,334 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixSolveInTheMidplaneGauge )
 	BOOST_TEST( carbonDecades > 100.0,
 		"carbon's fixed-radius densities span only 1e" << carbonDecades << ", so this case "
 		"does not exercise what the midplane gauge is for" );
+}
+
+
+namespace
+{
+	/// A profile times a constant: the parameter the midplane gauge's
+	/// tangent is taken in.
+	class ScaledProfile : public meq::Profile
+	{
+		public:
+			ScaledProfile( std::shared_ptr<meq::Profile const> innerIn, double factorIn )
+				: inner( std::move( innerIn ) ), factor( factorIn ) {}
+			double operator()( double psi ) const override { return factor*( *inner )( psi ); }
+			double prime( double psi ) const override { return factor*inner->prime( psi ); }
+			double doublePrime( double psi ) const override { return factor*inner->doublePrime( psi ); }
+		private:
+			std::shared_ptr<meq::Profile const> inner;
+			double factor;
+	};
+
+	/// The three species with omega scaled by @a factor.
+	MirrorProfiles spunBy( double factor )
+	{
+		MirrorProfiles out = threeSpecies();
+		out.omega = std::make_shared<ScaledProfile const>( out.omega, factor );
+		return out;
+	}
+
+	/*
+	 * THE MIDPLANE GAUGE'S KNOTS IN THE BORDERED TANGENT (MANTA-EQUILIBRIUM-
+	 * PLAN.md, DM3): linearise() carries R_0k as the last borders. The tangent
+	 * in omega's scale is checked in two parts, one formula in both builds:
+	 *
+	 *   1. IT SOLVES ITS OWN SYSTEM TO WORKING PRECISION: the bordered
+	 *      operator applied to ( dx, ds ) plus ( dR/dp, 0 ) is under
+	 *      C u ||A|| ||( dx, ds )||, u real_t's epsilon, ||A|| the largest
+	 *      ||A v||/||v|| over a few random v (a lower bound on the norm, so
+	 *      the check is the stricter for it), and C = 1e3: a row of J at
+	 *      k = 2 couples about 10^2 entries -- an element's own dofs and its
+	 *      three faces' traces -- each rounding once in the apply and once in
+	 *      the refinement that produced the tangent.
+	 *   2. J IS THE RESIDUAL'S DERIVATIVE, the knots' block with it: the
+	 *      tangent's dx, d psi_ax, d psi_bnd and every d R_0k against the
+	 *      Richardson difference of two solves converged to round-off,
+	 *      asserted where the difference ladder resolves itself -- its two
+	 *      rungs agreeing under the bound -- and on at least as many
+	 *      quantities as a solve's own rounding, u over the step, lets
+	 *      resolve: all of them in double, none in single, where a solve's
+	 *      difference falls only as 1/step (MEASUREMENTS.md M-SESSION-12).
+	 *
+	 * dR/dp is F's central difference at fixed ( R, z, psi ), the knots and
+	 * the labels, of two sources posed at p +- h on the base's crossing.
+	 */
+	void gaugeKnotsAgainstSolves( double theta, char const *name )
+	{
+		Options o;
+		o.order = 2;
+		o.level = 0;
+		// As the driver runs a box: its ends fitted to the field and read by
+		// element, on the exact cut rule.
+		o.cutRule = true;
+		o.fittedEnds = true;
+		o.relativeTolerance = 1.0e-13;
+		o.absoluteTolerance = 1.0e-15;
+		o.tauFollowsReaction = theta;
+		MirrorProfiles const base = spunBy( 1.0 );
+		o.profiles = &base;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		meq::GradShafranovSolver &solver = *run->solver;
+		if ( theta > 0.0 )
+		{
+			// THE PRECONDITION: the following branch holds at face points of
+			// the solved state, so the face term is in every block.
+			int following = 0, points = 0;
+			for ( auto const &point : solver.followingTauReading( solver.state() ) )
+			{
+				++points;
+				following += point.following ? 1 : 0;
+			}
+			std::printf( "\n  %s: %d of %d face points follow the reaction\n", name, following, points );
+			BOOST_TEST_REQUIRE( following > 0, "theta = " << theta << " binds at no face point, so this case "
+			                    "does not exercise the following tau" );
+		}
+		std::vector<double> const knots = solver.midplaneGaugeCrossings();
+		BOOST_TEST_REQUIRE( knots.size() == static_cast<std::size_t>( meq::GradShafranovSolver::defaultMidplaneGaugeKnots ) );
+
+		// dR/dp, at the base's labels and crossing, before the linearisation:
+		// assembleSourceDerivative() reads no residual, but take it first.
+		double const h = 1.0e-4;
+		auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, knots.size() );
+		std::shared_ptr<meq::Profile const> const crossing = meq::crossingThroughKnots( basis, knots );
+		auto poseAt = [ & ]( double factor )
+		{
+			MirrorProfiles const p = spunBy( factor );
+			auto source = std::make_shared<meq::NormalisedRotatingSource>( p.species, p.omega,
+				std::make_shared<meq::ConstantProfile const>( 0.0 ), p.referenceRadius, solver.psiAxis(),
+				machine().mu0, meq::RotatingSource::Closure::Automatic, p.gauge );
+			source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, problem().axialEdge );
+			// As runMirror() poses the base: the ends read by element.
+			source->setAxialBoundByElement( true );
+			source->setNormalisation( solver.psiAxis(), solver.psiBoundary() );
+			source->setMidplaneCrossing( crossing );
+			return source;
+		};
+		auto const plus = poseAt( 1.0 + h ), minus = poseAt( 1.0 - h );
+		// F's own difference where the support gates it, and the ungated
+		// one at a cut element's inside points, as the residual reads them.
+		auto dFdp = [ &plus, &minus, h ]( double radius, double z, double psi )
+		{
+			return ( plus->f( radius, z, psi ) - minus->f( radius, z, psi ) )/( 2.0*h );
+		};
+		auto inside = [ &plus, &minus, h ]( double radius, double z, double psi )
+		{
+			return ( plus->fInsidePlasma( radius, z, psi ) - minus->fInsidePlasma( radius, z, psi ) )/( 2.0*h );
+		};
+		mfem::Vector dRdp;
+		solver.assembleSourceDerivative( solver.state(), dFdp, dRdp, inside );
+
+		auto const started = std::chrono::steady_clock::now();
+		solver.linearise( solver.state() );
+		double const seconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
+		meq::GradShafranovSolver::LinearisedBorders const layout = solver.linearisedLayout();
+		BOOST_TEST_REQUIRE( layout.gaugeKnots == static_cast<int>( knots.size() ) );
+		BOOST_TEST_REQUIRE( layout.firstGauge + layout.gaugeKnots == layout.count );
+		mfem::Vector dx;
+		std::vector<double> ds;
+		solver.linearisedTangent( dRdp, {}, nullptr, dx, ds );
+
+		// 1. The tangent's own system, to working precision.
+		double const u = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+		double const operationCount = 1.0e3;
+		double operatorNorm = 0.0;
+		// The essential trace rows: where every probe's image is zero, the
+		// operator having none there.
+		std::vector<char> essential( static_cast<std::size_t>( dx.Size() ), 1 );
+		{
+			std::vector<double> zeroDs( ds.size(), 0.0 ), out;
+			mfem::Vector v( dx.Size() ), image;
+			for ( int sample = 0; sample < 4; ++sample )
+			{
+				for ( int i = 0; i < v.Size(); ++i )
+					v( i ) = std::sin( 0.731*i + 1.7*sample + 0.3 );
+				for ( std::size_t j = 0; j < zeroDs.size(); ++j )
+					zeroDs[ j ] = std::cos( 0.37*static_cast<double>( j ) + sample );
+				solver.applyLinearised( v, zeroDs, image, out );
+				for ( int i = 0; i < image.Size(); ++i )
+					if ( image( i ) != 0.0 )
+						essential[ static_cast<std::size_t>( i ) ] = 0;
+				double imageNorm = image.Norml2()*image.Norml2(), argument = v.Norml2()*v.Norml2();
+				for ( std::size_t j = 0; j < out.size(); ++j )
+				{
+					imageNorm += out[ j ]*out[ j ];
+					argument += zeroDs[ j ]*zeroDs[ j ];
+				}
+				operatorNorm = std::max( operatorNorm, std::sqrt( imageNorm/argument ) );
+			}
+		}
+		double ownResidual = 0.0, tangentNorm = dx.Norml2()*dx.Norml2();
+		{
+			mfem::Vector image;
+			std::vector<double> borders;
+			solver.applyLinearised( dx, ds, image, borders );
+			mfem::Vector load( dRdp );
+			// dR/dp's essential trace rows are not the tangent's: the operator
+			// has none there.
+			mfem::Vector applied( image );
+			for ( int i = 0; i < applied.Size(); ++i )
+				if ( essential[ static_cast<std::size_t>( i ) ] )
+					load( i ) = 0.0;
+			applied += load;
+			ownResidual = applied.Norml2()*applied.Norml2();
+			for ( double b : borders )
+				ownResidual += b*b;
+			ownResidual = std::sqrt( ownResidual );
+			for ( double d : ds )
+				tangentNorm += d*d;
+			tangentNorm = std::sqrt( tangentNorm );
+		}
+		double const ownBound = operationCount*u*operatorNorm*tangentNorm;
+
+		/// The state and the borders -- psi_ax, psi_bnd, the knots -- a solve
+		/// at @a factor leaves.
+		auto at = [ & ]( double factor, std::vector<double> &borders )
+		{
+			Options shifted = o;
+			MirrorProfiles const p = spunBy( factor );
+			shifted.profiles = &p;
+			std::unique_ptr<MirrorRun> const r = runMirror( shifted );
+			BOOST_TEST_REQUIRE( r->converged, r->failure );
+			borders = { r->solver->psiAxis(), r->solver->psiBoundary() };
+			for ( double k : r->solver->midplaneGaugeCrossings() )
+				borders.push_back( k );
+			return mfem::Vector( r->solver->state() );
+		};
+		auto central = [ & ]( double step, std::vector<double> &borders )
+		{
+			std::vector<double> up, down;
+			mfem::Vector d = at( 1.0 + step, up );
+			d -= at( 1.0 - step, down );
+			d /= 2.0*step;
+			borders.resize( up.size() );
+			for ( std::size_t i = 0; i < up.size(); ++i )
+				borders[ i ] = ( up[ i ] - down[ i ] )/( 2.0*step );
+			return d;
+		};
+		// THE STEP: small enough that no face point of the following tau
+		// changes branch within it (at 2e-2 the state reads 5e-4 under
+		// theta = 1000 against 9e-9 without), Richardson keeping the
+		// truncation at O( step^4 ). IN SINGLE THE DIFFERENCE OF TWO SOLVES IS
+		// THE REFERENCE'S LIMIT, not the tangent's: the labels read 1.9e-3 at
+		// this step and 8e-5 at ten times it, falling as 1/step
+		// (MEASUREMENTS.md M-SESSION-12).
+		double const step = 2.0e-3;
+		double const bound = 1.0e-6;
+		std::vector<double> half, full;
+		mfem::Vector halfState = central( step/2.0, half );
+		mfem::Vector fullState = central( step, full );
+		mfem::Vector richardson( halfState );
+		richardson *= 4.0;
+		richardson -= fullState;
+		richardson /= 3.0;
+
+		/*
+		 * 2. Each compared quantity -- the state as a whole, each label, each
+		 * knot -- against its difference, where the ladder resolves itself:
+		 * its two rungs, each against the extrapolation, under the bound.
+		 */
+		struct Compared
+		{
+			std::string what;
+			double rungs, apart;
+		};
+		std::vector<Compared> compared;
+		{
+			mfem::Vector rung( halfState );
+			rung -= fullState;
+			mfem::Vector error( richardson );
+			error -= dx;
+			compared.push_back( { "the state", rung.Norml2()/richardson.Norml2(), error.Norml2()/richardson.Norml2() } );
+		}
+		auto reference = [ & ]( std::size_t i ) { return ( 4.0*half[ i ] - full[ i ] )/3.0; };
+		double const labelScale = std::max( std::abs( reference( 0 ) ), std::abs( reference( 1 ) ) );
+		double knotScale = 0.0;
+		for ( std::size_t k = 0; k < knots.size(); ++k )
+			knotScale = std::max( knotScale, std::abs( reference( 2 + k ) ) );
+		auto border = [ & ]( std::string const &what, std::size_t i, double tangent, double scale )
+		{
+			compared.push_back( { what, std::abs( half[ i ] - full[ i ] )/scale,
+			                      std::abs( tangent - reference( i ) )/scale } );
+		};
+		border( "d psi_ax", 0, ds[ static_cast<std::size_t>( layout.axis ) ], labelScale );
+		border( "d psi_bnd", 1, ds[ static_cast<std::size_t>( layout.boundary ) ], labelScale );
+		for ( std::size_t k = 0; k < knots.size(); ++k )
+			border( "d R_0," + std::to_string( k ), 2 + k, ds[ static_cast<std::size_t>( layout.firstGauge ) + k ],
+			        knotScale );
+		// A solve's rounding over the step: what the ladder can resolve at
+		// all. Under the bound by ten, every quantity is owed; over it, none.
+		std::size_t const owed = u/step < 0.1*bound ? compared.size() : 0;
+		std::size_t asserted = 0;
+		double worst = 0.0;
+		for ( Compared const &c : compared )
+			if ( c.rungs < bound )
+			{
+				++asserted;
+				worst = std::max( worst, c.apart );
+				BOOST_TEST( c.apart < bound, name << ": " << c.what << " misses its difference by " << c.apart );
+			}
+
+		std::printf( "\n  THE MIDPLANE GAUGE'S KNOTS IN THE BORDERED TANGENT, %s: %d borders, linearise() %.2f s\n"
+		             "    1. its own system: %.3e against C u ||A|| ||t|| = %.3e (||A|| >= %.3e)\n"
+		             "    2. against two converged solves: %zu of %zu quantities resolved (%zu owed), worst %.3e; "
+		             "the state %.3e (rungs %.1e), d psi_ax %.3e (rungs %.1e), d R_0 up to %.4e\n",
+		             name, layout.count, seconds, ownResidual, ownBound, operatorNorm, asserted, compared.size(), owed,
+		             worst, compared[ 0 ].apart, compared[ 0 ].rungs, compared[ 1 ].apart, compared[ 1 ].rungs,
+		             knotScale );
+		std::fflush( stdout );
+		BOOST_TEST( ownResidual <= ownBound, name << ": the tangent leaves " << ownResidual << " of its own system, "
+		            "over C u ||A|| ||t|| = " << ownBound );
+		BOOST_TEST( asserted >= owed, name << ": the difference ladder resolves " << asserted << " of "
+		            << compared.size() << " quantities where the format's rounding owes " << owed );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theGaugeKnotsAreInTheBorderedTangent )
+{
+	gaugeKnotsAgainstSolves( 0.0, "the mirror's tau" );
+}
+
+/*
+ * AN INSTRUMENT, RUN BY NAME: WHAT THE KNOTS COST A LINEARISATION. linearise()
+ * on the mirror in the fixed-radius gauge (the labels and the exterior modes)
+ * and in the midplane gauge (and the 32 knots), the same mesh, rule and degree,
+ * three takes each.
+ */
+BOOST_AUTO_TEST_CASE( theCostOfTheGaugeKnotsInALinearisation, *boost::unit_test::disabled() )
+{
+	MirrorProfiles const midplaneProfiles = spunBy( 1.0 );
+	for ( bool const midplane : { false, true } )
+	{
+		Options o;
+		o.order = 2;
+		o.level = 0;
+		o.cutRule = true;
+		o.fittedEnds = true;
+		if ( midplane )
+			o.profiles = &midplaneProfiles;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		std::vector<double> seconds;
+		for ( int take = 0; take < 3; ++take )
+		{
+			auto const started = std::chrono::steady_clock::now();
+			run->solver->linearise( run->solver->state() );
+			seconds.push_back( std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count() );
+		}
+		std::printf( "  %-13s %2d borders: linearise() %.3f, %.3f, %.3f s\n",
+		             midplane ? "midplane" : "fixed radius", run->solver->linearisedLayout().count,
+		             seconds[ 0 ], seconds[ 1 ], seconds[ 2 ] );
+		std::fflush( stdout );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theGaugeKnotsAreInTheBorderedTangentUnderAFollowingTau )
+{
+	// The margin at which the following branch holds at the solved state's
+	// face points -- at the host's theta = 10 it holds at none here.
+	gaugeKnotsAgainstSolves( 1000.0, "a tau following the reaction, theta = 1000" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -4848,6 +5431,152 @@ BOOST_AUTO_TEST_CASE( theCrossingRowsAndColumnsAreTheirOwnDerivatives )
 }
 
 /*
+ * 1b. THE GAUGE ON THE CUT RULE (EDGE-NEWTON-PLAN.md CE-8): the crossings'
+ * columns read the cut rule's inside points where the residual does, with no
+ * edge part, since the knots move no edge. Against a central difference of
+ * the assembled source on the cut rule, as 1 checks the fixed rule's; and the
+ * bordered solve on the cut rule quadratic, its answer beside the fixed
+ * rule's printed -- geq's profiles vanish at both labels, so the two rules
+ * differ by the fixed rule's quadrature error on the cut elements alone.
+ */
+BOOST_AUTO_TEST_CASE( theCrossingColumnsReadTheCutRule )
+{
+	MirrorProfiles const geq = geqMidplaneProfiles();
+	Options o;
+	o.level = 0;
+	o.order = 3;
+	o.stem = borderStem;
+	o.profiles = &geq;
+	o.gaugeKnots = 16;
+	o.cutRule = true;
+	o.fittedEnds = true;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	printMerits( "the bordered gauge on the cut rule", *run );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	Options f = o;
+	f.cutRule = false;
+	std::unique_ptr<MirrorRun> const fixed = runMirror( f );
+	BOOST_TEST_REQUIRE( fixed->converged, fixed->failure );
+	printMerits( "the bordered gauge on the fixed rule", *fixed );
+	std::printf( "    psi_inner %.12e and %.12e, psi_bnd %.12e and %.12e; max |psi_h| apart %.3e\n",
+	             run->solver->psiAxis(), fixed->solver->psiAxis(), run->solver->psiBoundary(),
+	             fixed->solver->psiBoundary(), maxDifference( *run, *fixed ) );
+	std::string why;
+	if ( tailIsReadable( run->solver->newtonResiduals() ) )
+		BOOST_TEST( quadraticTail( run->solver->newtonResiduals(), why ), why );
+
+	meq::GradShafranovSolver &solver = *run->solver;
+	std::vector<double> const crossings = solver.midplaneGaugeCrossings();
+	mfem::Vector const state = solver.state();
+	auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, crossings.size() );
+	meq::NormalisedRotatingSource &source = *run->source;
+	source.setNormalisation( solver.psiAxis(), solver.psiBoundary() );
+	std::vector<mfem::Vector> columns;
+	BOOST_TEST_REQUIRE( solver.assembleGaugeColumns( state, *basis, crossings, columns ) );
+	double worstColumn = 0.0;
+	bool columnsMeasurable = true;
+	for ( std::size_t k : { std::size_t( 0 ), crossings.size()/2, crossings.size() - 1 } )
+	{
+		double const h = 1.0e-6;
+		std::vector<double> up = crossings, down = crossings;
+		up[ k ] += h;
+		down[ k ] -= h;
+		mfem::Vector plus, minus;
+		source.setMidplaneCrossing( meq::crossingThroughKnots( basis, up ) );
+		solver.assembleCurrentColumn( state, plus );
+		source.setMidplaneCrossing( meq::crossingThroughKnots( basis, down ) );
+		solver.assembleCurrentColumn( state, minus );
+		columnsMeasurable = columnsMeasurable && meq::tests::aboveTheFormatsFloor(
+			2.0*h*static_cast<double>( columns[ k ].Norml2() ), static_cast<double>( plus.Norml2() ) );
+		plus -= minus;
+		plus /= 2.0*h;
+		plus -= columns[ k ];
+		worstColumn = std::max( worstColumn, double( plus.Norml2()/columns[ k ].Norml2() ) );
+	}
+	source.setMidplaneCrossing( meq::crossingThroughKnots( basis, crossings ) );
+	std::printf( "    the columns on the cut rule against a central difference of its assembled source: %.3e\n",
+	             worstColumn );
+	std::fflush( stdout );
+	if ( columnsMeasurable )
+		BOOST_TEST( worstColumn < 1.0e-6 );
+	else
+		std::printf( "    *** SKIPPED: under this build's floor. M-272\n" );
+}
+
+/*
+ * 1c. THE BOX'S ENDS FITTED TO THE FIELD (EDGE-NEWTON-PLAN.md section 1.9,
+ * assumption 2): each end a polygon on the field-perpendicular line through
+ * the throat, from the axis to the arc, and read by element. Against the
+ * plane |z| = z_edge aligned over the plasma's box, on the fixed rule, at
+ * levels 0 and 1, k = 3: the angle between B and the ends' normal, on the
+ * vacuum and on the solved state; the throat's source ratio; and the labels,
+ * which the two ends must carry to one equilibrium: the ends' move falls from
+ * level 0 to level 1, and at level 1 it is inside the plane mesh's own move
+ * from level 0 to level 1 -- the end region carries negligible source by
+ * assumption 3.
+ *
+ * WHAT IT DOES NOT ASSERT: that the move at level 0 is inside that. It is
+ * not: psi_bnd's 6.1e-06 there is the fitted level-0 mesh's own move to
+ * level 1, against the plane mesh's 2.4e-07, so the fitted level-0 mesh is
+ * the less accurate at the limiter. Re-meshed, the shipped mirror's psi_bnd
+ * scatters by as much on either end (M-490).
+ */
+BOOST_AUTO_TEST_CASE( theFittedEndsMoveTheAnswerWithinItsDiscretisation )
+{
+	double labels[ 2 ][ 2 ][ 2 ] = {};  // [ fitted ][ level ][ inner, outer ]
+	for ( int level : { 0, 1 } )
+		for ( bool fitted : { false, true } )
+		{
+			Options o;
+			o.level = level;
+			o.order = 3;
+			o.stem = borderStem;
+			o.fittedEnds = fitted;
+			std::unique_ptr<MirrorRun> const run = runMirror( o );
+			BOOST_TEST_REQUIRE( run->converged, run->failure );
+			meq::GradShafranovSolver &solver = *run->solver;
+			labels[ fitted ][ level ][ 0 ] = solver.psiAxis();
+			labels[ fitted ][ level ][ 1 ] = solver.psiBoundary();
+			mfem::GridFunction zeroPsi( &solver.potentialSpace() ), zeroFlux( &solver.fluxSpace() );
+			zeroPsi = 0.0;
+			zeroFlux = 0.0;
+			meq::GradShafranovSolver::ThroatSourceCheck const vacuum = solver.checkThroatSource( zeroPsi, zeroFlux, 1.0 );
+			meq::GradShafranovSolver::ThroatSourceCheck const solved = solver.checkThroatSource( 1.0 );
+			std::printf( "    level %d, %s ends: %d faces; B against the normal, vacuum max %.4f mean %.4f deg, "
+			             "solved max %.4f mean %.4f deg, where the plasma crosses max %.4f mean %.4f deg (vacuum "
+			             "%.4f, %.4f); throat ratio %.3e at ( %.4f, %.4f ); psi_inner %.12e, psi_bnd %.12e, %d steps\n",
+			             level, fitted ? "fitted" : "plane ", solved.faces, vacuum.maxAngle, vacuum.meanAngle,
+			             solved.maxAngle, solved.meanAngle, solved.maxAnglePlasma, solved.meanAnglePlasma,
+			             vacuum.maxAnglePlasma, vacuum.meanAnglePlasma, solved.ratio, solved.radius, solved.z,
+			             solver.psiAxis(), solver.psiBoundary(), stepsOf( *run ) );
+			if ( fitted && level == 0 )
+			{
+				std::printf( "      per face (R, z, deg), solved:" );
+				for ( auto const &face : solved.faceAngles )
+					std::printf( " (%.3f, %.4f, %.3f)", face.radius, face.z, face.angle );
+				std::printf( "\n" );
+			}
+			std::fflush( stdout );
+			BOOST_TEST( solved.applies );
+		}
+	for ( int label : { 0, 1 } )
+	{
+		char const *const name = label == 0 ? "psi_inner" : "psi_bnd";
+		double const coarse = std::abs( labels[ 1 ][ 0 ][ label ] - labels[ 0 ][ 0 ][ label ] );
+		double const fine = std::abs( labels[ 1 ][ 1 ][ label ] - labels[ 0 ][ 1 ][ label ] );
+		double const plane = std::abs( labels[ 0 ][ 1 ][ label ] - labels[ 0 ][ 0 ][ label ] );
+		double const fitted = std::abs( labels[ 1 ][ 1 ][ label ] - labels[ 1 ][ 0 ][ label ] );
+		std::printf( "    %s: the ends move it %.3e at level 0 and %.3e at level 1; level 0 to 1 moves it %.3e "
+		             "on the plane, %.3e fitted\n", name, coarse, fine, plane, fitted );
+		BOOST_TEST( fine < coarse, name << ": the ends' move does not fall under refinement, " << coarse
+		            << " at level 0 and " << fine << " at level 1" );
+		BOOST_TEST( fine < plane, name << " at level 1: the fitted ends move it " << fine
+		            << ", more than the plane mesh's refinement moves it, " << plane );
+	}
+	std::fflush( stdout );
+}
+
+/*
  * 2. QUADRATIC, AND FROM ANY NEAR START TO THE SAME ANSWER.
  *
  * geq's two-species plasma at k = 3 on levels 0 and 1: from the vacuum, three
@@ -4987,72 +5716,508 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixAreQuadraticUnderTheBorderedGauge )
  * QUADRATIC, because the Jacobian is exact: EvalGrad()'s dtau/dpsi and the
  * face term of every border column. THE CONTROL IS THE DIFFERENCED COLUMNS
  * (BorderColumn::Differenced, knots included), which carry the face term with
- * no code of their own: the same answer, and the same merits step by step.
- * Without the gauge columns' face term M-348 measured a linear tail, about 40
- * a step, which fails both.
+ * no code of their own: the same answer, and the same merits step by step,
+ * down to THE CONTROL'S OWN DIFFERENCE ERROR, MEASURED BY MOVING ITS STEPS
+ * DOWN: the control run again at a quarter and a sixteenth of its steps
+ * (setDifferencedColumnSteps()), and at each step the floor |c( 1 ) -
+ * c( 1/4 )| + |c( 1 ) - c( 1/16 )| of its merits, beside the merit's own
+ * evaluation, 16 eps of the first merit (aboveTheFormatsFloor()'s measured
+ * constant). Below its step a difference's truncation falls and its rounding
+ * rises, so either way the moved runs read the control's own error. A step
+ * up is past what single bears, whose label step is already 8e-3 of the
+ * label: at four times it the cut rule's control stops unconverged with an
+ * element in more than one arc. The moved controls are asserted to
+ * converge. Each merit agrees with the control's to
+ * 1e-6 of itself plus that floor, a merit under the floor is not compared,
+ * and at least the first two Newton steps are compared: the start is the
+ * same state in every run, and two steps are the first that show the
+ * contraction. One test and one bound in both builds.
+ * Without the gauge columns' face term the tail is linear, about 60 a step at
+ * order 1.007, which fails both (M-349).
  */
+namespace
+{
+	/// Case 5's runs on @a cutRule: the following tau from the vacuum,
+	/// quadratic, and the differenced columns' control on the same answer
+	/// step by step; with @a foldControl, the mirror's stabilisation alone first,
+	/// which must fold.
+	void followingTauIsQuadratic( bool cutRule, bool foldControl )
+	{
+		double const peak = 2.0e20;
+		MirrorProfiles const three = threeSpecies( peak );
+		Options b;
+		b.level = 0;
+		b.order = 2;
+		b.stem = borderStem;
+		b.profiles = &three;
+		b.gaugeKnots = borderKnots;
+		b.cutRule = cutRule;
+		b.fittedEnds = cutRule;
+		std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum, on the %s rule\n",
+		             peak, cutRule ? "cut" : "fixed" );
+
+		// The control first: the mirror's stabilisation alone folds here.
+		if ( foldControl )
+		{
+			std::unique_ptr<MirrorRun> const plain = runMirror( b );
+			std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );
+			BOOST_TEST( !plain->converged, "the mirror's stabilisation converges at " << peak
+				<< ", so this case does not exercise a following tau" );
+		}
+
+		Options f = b;
+		f.tauFollowsReaction = 10.0;
+		std::unique_ptr<MirrorRun> const following = runMirror( f );
+		BOOST_TEST_REQUIRE( following->converged, "theta = 10 over the mirror's stabilisation does not "
+			"lift the element fold at " << peak << ": " << following->failure );
+		printMerits( "theta = 10", *following );
+		std::vector<double> const &history = following->solver->newtonResiduals();
+		std::string why;
+		if ( tailIsReadable( history ) )
+			BOOST_TEST( quadraticTail( history, why ), why << "the following tau's Jacobian is not "
+				"the residual's: a border column without its face term is the measured cause (M-349)" );
+		BOOST_TEST( stepsOf( *following ) <= 8 );
+
+		Options d = f;
+		d.differencedColumns = true;
+		std::unique_ptr<MirrorRun> const differenced = runMirror( d );
+		BOOST_TEST_REQUIRE( differenced->converged, differenced->failure );
+		printMerits( "theta = 10, columns differenced", *differenced );
+		double const lands = maxDifference( *differenced, *following );
+		std::printf( "    the two answers %.3e apart\n", lands );
+		std::fflush( stdout );
+		landsOnTheAnswer( lands, *following, "the differenced columns" );
+
+		// The control's own difference error: its merits at a quarter and a
+		// sixteenth of its steps, each of which must converge.
+		std::array<std::unique_ptr<MirrorRun>, 2> moved;
+		std::array<double, 2> const scales{ 0.25, 0.0625 };
+		bool movedConverged = true;
+		for ( std::size_t m = 0; m < moved.size(); ++m )
+		{
+			Options e = d;
+			e.differencedStepScale = scales[ m ];
+			moved[ m ] = runMirror( e );
+			std::string const label = "columns differenced, steps x " + std::to_string( scales[ m ] );
+			BOOST_TEST( moved[ m ]->converged, "the control at " << scales[ m ] << " of its steps does not "
+				"converge, so it measures no floor: " << moved[ m ]->failure );
+			if ( !moved[ m ]->converged )
+			{
+				movedConverged = false;
+				continue;
+			}
+			printMerits( label.c_str(), *moved[ m ] );
+		}
+
+		std::vector<double> const &control = differenced->solver->newtonResiduals();
+		// A merit's own evaluation: aboveTheFormatsFloor()'s measured 16 eps
+		// of the first merit, the same formula in both builds.
+		double const evaluation = 16.0*static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() )
+		                          *history.front();
+		int compared = 0;
+		for ( std::size_t i = 0; i < history.size() && i < control.size(); ++i )
+		{
+			double floor = evaluation;
+			bool measured = movedConverged;
+			for ( auto const &run : moved )
+			{
+				if ( !measured )
+					break;
+				std::vector<double> const &other = run->solver->newtonResiduals();
+				if ( i >= other.size() )
+				{
+					measured = false;
+					break;
+				}
+				floor += std::abs( control[ i ] - other[ i ] );
+			}
+			double const apart = std::abs( control[ i ] - history[ i ] );
+			std::printf( "    step %zu: assembled %.10e, differenced %.10e, %.3e apart; the floor %.3e, the "
+			             "control's own and the merit's evaluation\n", i, history[ i ], control[ i ], apart, floor );
+			if ( !measured || !( history[ i ] > floor ) )
+			{
+				std::printf( "    *** step %zu is under the control's own floor, or its moved runs did not reach "
+				             "it: not compared\n", i );
+				continue;
+			}
+			if ( i > 0 )
+				++compared;
+			BOOST_TEST( apart <= 1.0e-6*history[ i ] + floor,
+				"step " << i << ": the differenced columns' merit " << control[ i ]
+				<< " against the assembled " << history[ i ] << ", " << apart << " apart against 1e-6 of the "
+				"merit and the floor " << floor << ", the control's own difference error and the merit's evaluation" );
+		}
+		BOOST_TEST( compared >= 2, "only " << compared << " Newton step(s) compared against the control above its "
+			"own floor: the comparison does not reach the contraction" );
+		std::fflush( stdout );
+	}
+}
+
 BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic )
 {
-	double const peak = 2.0e20;
-	MirrorProfiles const three = threeSpecies( peak );
-	Options b;
-	b.level = 0;
-	b.order = 2;
-	b.stem = borderStem;
-	b.profiles = &three;
-	b.gaugeKnots = borderKnots;
-	std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum\n", peak );
+	followingTauIsQuadratic( false, true );
+}
 
-	// The control first: the mirror's stabilisation alone folds here.
-	std::unique_ptr<MirrorRun> const plain = runMirror( b );
-	std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );
-	BOOST_TEST( !plain->converged, "the mirror's stabilisation converges at " << peak
-		<< ", so this case does not exercise a following tau" );
+/*
+ * 5b. AND ON THE CUT RULE, the box's default (M-563): the same runs, the face
+ * term reading c as the cut rule classifies each face point and its border
+ * columns' face term on the cut rule's inside values. Quadratic, and the
+ * differenced columns land on the same answer step by step. The fixed rule's
+ * control is the case above's: which stabilisation folds here is not what
+ * this case is about.
+ */
+BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic )
+{
+	followingTauIsQuadratic( true, false );
+}
 
-	Options f = b;
-	f.tauFollowsReaction = 10.0;
-	std::unique_ptr<MirrorRun> const following = runMirror( f );
-	BOOST_TEST_REQUIRE( following->converged, "theta = 10 over the mirror's stabilisation does not "
-		"lift the element fold at " << peak << ": " << following->failure );
-	printMerits( "theta = 10", *following );
-	std::vector<double> const &history = following->solver->newtonResiduals();
-	std::string why;
-	if ( tailIsReadable( history ) )
-		BOOST_TEST( quadraticTail( history, why ), why << "the following tau's Jacobian is not "
-			"the residual's: a border column without its face term is the measured cause (M-348)" );
-	BOOST_TEST( stepsOf( *following ) <= 8 );
-
-	Options d = f;
-	d.differencedColumns = true;
-	std::unique_ptr<MirrorRun> const differenced = runMirror( d );
-	BOOST_TEST_REQUIRE( differenced->converged, differenced->failure );
-	printMerits( "theta = 10, columns differenced", *differenced );
-	double const lands = maxDifference( *differenced, *following );
-	std::printf( "    the two answers %.3e apart\n", lands );
-	std::fflush( stdout );
-	landsOnTheAnswer( lands, *following, "the differenced columns" );
-	std::vector<double> const above = meq::tests::aboveTheFloor( history );
-	std::vector<double> const &control = differenced->solver->newtonResiduals();
-	BOOST_TEST_REQUIRE( meq::tests::aboveTheFloor( control ).size() == above.size() );
-	double const differencedFloor = meq::tests::differencedAgreementFloor( 0.0 );
-	for ( std::size_t i = 0; i < above.size(); ++i )
+/*
+ * 5d. THE RECONSTRUCTION UNDER THE FOLLOWING tau ON THE CUT RULE (M-575,
+ * convergence/ReconstructionMiss.hpp): case 5b's three-species answer,
+ * post-processed, and along the state itself the reconstruction's
+ * difference against its frozen-coefficient map. The control -- the frozen
+ * map is linear -- is asserted; the miss, tau's own derivative, is printed.
+ * And the tangent reconstructFields() makes, MFEM's ReconstructTangent() with
+ * d tau read as the cut rule classifies each face point, is the derivative
+ * to the ladder's spread.
+ */
+BOOST_AUTO_TEST_CASE( theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule )
+{
+	MirrorProfiles const three = threeSpecies( 2.0e20 );
+	Options o;
+	o.level = 0;
+	o.order = 2;
+	o.stem = borderStem;
+	o.profiles = &three;
+	o.gaugeKnots = borderKnots;
+	o.cutRule = true;
+	o.fittedEnds = true;
+	o.tauFollowsReaction = 10.0;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	meq::GradShafranovSolver &solver = *run->solver;
+	solver.postProcess();
+	auto const [ following, points ] = meq::tests::followingPoints( solver );
+	std::printf( "\n  THREE SPECIES AT M = 6, 2e20, level 0, k = 2, cut rule, theta = 10: %d of %d face "
+	             "points on the following branch\n", following, points );
+	mfem::Vector const dx( solver.state() );
+	std::vector<double> const ladder{ 1.0e-1, 3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3, 3.0e-4, 1.0e-4 };
+	meq::tests::ReconstructionMiss const miss =
+		meq::tests::measureReconstructionMiss( solver, dx, "the mirror, along the state", ladder );
+	meq::tests::ReconstructionRung const &first = miss.rungs.front();
+	for ( int q = 0; q < 4; ++q )
 	{
-		// A merit at the format's own floor measures the format, not the
-		// columns: in single the last step lands near eps of the first merit
-		// and the two routes read 8.5e-8 and 1.4e-7 there. True in double
-		// unconditionally, so nothing the double build asserts moves (M-220).
-		if ( !meq::tests::aboveTheFormatsFloor( history[ i ], history.front() ) )
-		{
-			std::printf( "    *** SKIPPED: step %zu's merit %.3e is under this build's floor. "
-			             "M-272\n", i, history[ i ] );
-			continue;
-		}
-		BOOST_TEST( std::abs( control[ i ] - history[ i ] )
-		            <= 1.0e-6*history[ i ] + 1.0e-15*history.front()
-		               + ( i > 0 ? differencedFloor*history[ i - 1 ] : 0.0 ),
-			"step " << i << ": the differenced columns' merit " << control[ i ]
-			<< " against the assembled " << history[ i ] );
+		BOOST_TEST( first.control[ q ] < meq::tests::linearDifferenceFloor( first.step ),
+			meq::tests::reconstructedName( q ) << ": the frozen map's own difference misses it by "
+			<< first.control[ q ] << " at step " << first.step );
+		std::printf( "    %s: the frozen map misses the derivative by %.3e, the ladder's spread %.3e\n",
+		             meq::tests::reconstructedName( q ), miss.miss[ q ], miss.spread[ q ] );
 	}
+	meq::tests::ReconstructedFields tangent;
+	try
+	{
+		tangent = meq::tests::tangentFields( solver, dx );
+	}
+	catch ( std::logic_error const &refused )
+	{
+		BOOST_ERROR( "reconstructFields() refuses the following tau: " << refused.what() );
+		return;
+	}
+	meq::tests::ReconstructionMiss const carried =
+		meq::tests::measureReconstructionMiss( solver, dx, "the mirror, the tangent", ladder, &tangent );
+	BOOST_TEST_REQUIRE( carried.resolved, "no two neighbouring rungs are free of a kink" );
+	BOOST_TEST( meq::tests::resolvedRatio( miss ) > 10.0, "the frozen map misses by at most "
+		<< meq::tests::resolvedRatio( miss ) << " times the ladder's spread in every quantity, so this ladder "
+		"cannot see tau's derivative" );
+	for ( int q = 0; q < 4; ++q )
+		BOOST_TEST( carried.miss[ q ] <= 2.0*carried.spread[ q ], meq::tests::reconstructedName( q )
+			<< ": the tangent misses the difference by " << carried.miss[ q ] << ", the ladder's spread "
+			<< carried.spread[ q ] );
+}
+
+/*
+ * 5c. EVERY BORDER COLUMN BorderColumn::Differenced REPLACES IS THE
+ * RESIDUAL'S DERIVATIVE, column by column: psi_inner's, psi_bnd's and four
+ * gauge knots', assembled at the three-species mirror's answer at 1e20 (level
+ * 0, k = 2, the midplane gauge), against a ladder of central differences of
+ * the residual in that unknown alone. Those columns are all the two routes of
+ * case 5 differ in -- the rows and corners are one code, the exterior
+ * columns a closed form neither rule reads -- so a column that misses here
+ * is what parts their merits. On the fixed rule, and on the cut rule with
+ * and without the following tau.
+ *
+ * THE BOUND IS THE LADDER'S OWN: the column must lie within the spread of
+ * the differences about the middle step h, |D( h ) - D( 4h )| +
+ * |D( h ) - D( h/4 )|, relative to the column -- the first truncation, the
+ * second the residual's rounding over the step -- with h = eps^( 1/3 ) of
+ * the unknown, the step that balances the two. Nothing is chosen, and each
+ * build reads what its own floor resolves.
+ *
+ * ON THE CUT RULE, J^Gamma TOO, one cut element at a time per label, and
+ * every edge part is the rule's own derivative (M-574): the transport form,
+ * printed beside it on J^Gamma (CutPlasmaEdge::ownDerivative false), takes
+ * the edge's part as the exactly integrated plasma's derivative and misses
+ * the derivative of the rule's quadrature error, 3.3e-7 and 7.9e-7 of the
+ * label columns (M-572). The cost of the gradient per cut element on either
+ * form is printed.
+ */
+namespace
+{
+	struct ColumnMiss
+	{
+		std::string name;
+		double miss = 0.0, spread = 0.0;
+		/// On the cut rule's state Jacobian, the transport form's miss beside
+		/// it (CutPlasmaEdge::ownDerivative false); negative where not read.
+		double transport = -1.0;
+	};
+
+	std::vector<ColumnMiss> columnsAgainstTheLadder( bool cutRule, double theta )
+	{
+		MirrorProfiles const three = threeSpecies( 1.0e20 );
+		Options b;
+		b.level = 0;
+		b.order = 2;
+		b.stem = borderStem;
+		b.profiles = &three;
+		b.gaugeKnots = borderKnots;
+		b.cutRule = cutRule;
+		b.fittedEnds = cutRule;
+		b.tauFollowsReaction = theta;
+		std::unique_ptr<MirrorRun> const run = runMirror( b );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		meq::GradShafranovSolver &solver = *run->solver;
+		meq::NormalisedRotatingSource &source = *run->source;
+		mfem::Vector const state = solver.state();
+		double const axis = solver.psiAxis(), boundary = solver.psiBoundary();
+		std::vector<double> const crossings = solver.midplaneGaugeCrossings();
+		auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, crossings.size() );
+		auto install = [ & ]( double a, double bnd, std::vector<double> const &r )
+		{
+			source.setNormalisation( a, bnd );
+			source.setMidplaneCrossing( meq::crossingThroughKnots( basis, r ) );
+		};
+		double const balance = std::cbrt( static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
+
+		std::vector<ColumnMiss> out;
+		auto ladder = [ & ]( std::string const &name, mfem::Vector const &analytic, double h,
+		                     std::function<void( double )> const &move )
+		{
+			std::array<mfem::Vector, 3> d;
+			std::array<double, 3> const steps{ 4.0*h, h, 0.25*h };
+			for ( std::size_t i = 0; i < steps.size(); ++i )
+			{
+				mfem::Vector down;
+				move( steps[ i ] );
+				solver.evaluateResidual( state, d[ i ] );
+				move( -steps[ i ] );
+				solver.evaluateResidual( state, down );
+				d[ i ] -= down;
+				d[ i ] /= 2.0*steps[ i ];
+			}
+			move( 0.0 );
+			double const norm = analytic.Norml2();
+			mfem::Vector miss( analytic ), coarse( d[ 1 ] ), fine( d[ 1 ] );
+			miss -= d[ 1 ];
+			coarse -= d[ 0 ];
+			fine -= d[ 2 ];
+			ColumnMiss c;
+			c.name = name;
+			c.miss = miss.Norml2()/norm;
+			c.spread = ( coarse.Norml2() + fine.Norml2() )/norm;
+			out.push_back( c );
+		};
+
+		mfem::Vector column;
+		install( axis, boundary, crossings );
+		BOOST_TEST_REQUIRE( solver.assembleNormalisationColumn( state, true, column ) );
+		ladder( "psi_inner's column", column, balance*std::abs( axis ),
+		        [ & ]( double h ) { install( axis + h, boundary, crossings ); } );
+		BOOST_TEST_REQUIRE( solver.assembleNormalisationColumn( state, false, column ) );
+		ladder( "psi_bnd's column", column, balance*std::abs( axis ),
+		        [ & ]( double h ) { install( axis, boundary + h, crossings ); } );
+		std::vector<mfem::Vector> columns;
+		BOOST_TEST_REQUIRE( solver.assembleGaugeColumns( state, *basis, crossings, columns ) );
+		if ( theta > 0.0 )
+			BOOST_TEST_REQUIRE( solver.addReactionFaceGaugeColumns( state, *basis, crossings, columns ) );
+		std::size_t const knots = crossings.size();
+		for ( std::size_t k : { std::size_t( 1 ), knots/4, knots/2, knots - 1 } )
+			ladder( "knot " + std::to_string( k ) + "'s column", columns[ k ],
+			        balance*std::max( crossings[ k ], 1.0e-2 ), [ & ]( double h )
+				{
+					std::vector<double> r = crossings;
+					r[ k ] += h;
+					install( axis, boundary, r );
+				} );
+
+		/*
+		 * ON THE CUT RULE, J^Gamma TOO: each cut element's Jacobian, one
+		 * element at a time, against the same ladder of its own residual
+		 * along three directions in its dofs, per label, on an integrator
+		 * built as the solver's (the conductor split, the cut rule); and the
+		 * transport form's beside it, printed.
+		 */
+		if ( cutRule )
+		{
+			mfem::FiniteElementSpace &potential = solver.potentialSpace();
+			mfem::Mesh &mesh = *potential.GetMesh();
+			int const offset = solver.fluxSpace().GetVSize();
+			meq::CutPlasmaEdge on = solver.cutPlasmaEdge();
+			meq::CutPlasmaEdge transport = on;
+			transport.ownDerivative = false;
+			meq::SourceIntegrator own( source ), plain( source );
+			own.setCutPlasmaEdge( &on );
+			plain.setCutPlasmaEdge( &transport );
+			for ( meq::SourceIntegrator *integrator : { &own, &plain } )
+			{
+				integrator->setConductorField( &run->filaments );
+				integrator->buildCutTables( potential );
+			}
+			std::array< double, 2 > ownSum{}, plainSum{}, scaleSum{}, coarseSum{}, fineSum{};
+			std::array< int, 2 > elements{ 0, 0 };
+			mfem::Array<int> dofs;
+			for ( int e = 0; e < potential.GetNE(); ++e )
+			{
+				mfem::FiniteElement const &el = *potential.GetFE( e );
+				potential.GetElementVDofs( e, dofs );
+				mfem::Vector elfun( dofs.Size() );
+				for ( int i = 0; i < dofs.Size(); ++i )
+					elfun( i ) = state( offset + dofs[ i ] );
+				meq::CutQuadrature< mfem::real_t > rule;
+				if ( own.cutElement( el, elfun, rule, e ) != meq::CutClass::Cut )
+					continue;
+				std::size_t const l = static_cast<std::size_t>( rule.levelSet );
+				++elements[ l ];
+				mfem::IsoparametricTransformation tr;
+				mesh.GetElementTransformation( e, &tr );
+				mfem::DenseMatrix jacOwn, jacPlain;
+				own.AssembleElementGrad( el, tr, elfun, jacOwn );
+				plain.AssembleElementGrad( el, tr, elfun, jacPlain );
+				double const h = balance*elfun.Normlinf();
+				for ( int trial = 0; trial < 3; ++trial )
+				{
+					mfem::Vector d( el.GetDof() );
+					for ( int i = 0; i < el.GetDof(); ++i )
+						d( i ) = std::cos( 2.3*i + 1.1*( trial + e ) ) + 0.5*std::sin( 0.7*i - 0.3*( trial + e ) );
+					d /= d.Norml2();
+					std::array<mfem::Vector, 3> diff;
+					std::array<double, 3> const steps{ 4.0*h, h, 0.25*h };
+					for ( std::size_t s = 0; s < steps.size(); ++s )
+					{
+						mfem::Vector shifted( elfun ), forward, backward;
+						shifted.Add( steps[ s ], d );
+						own.AssembleElementVector( el, tr, shifted, forward );
+						shifted = elfun;
+						shifted.Add( -steps[ s ], d );
+						own.AssembleElementVector( el, tr, shifted, backward );
+						diff[ s ] = forward;
+						diff[ s ] -= backward;
+						diff[ s ] /= 2.0*steps[ s ];
+					}
+					mfem::Vector a( el.GetDof() ), b( el.GetDof() );
+					jacOwn.Mult( d, a );
+					jacPlain.Mult( d, b );
+					scaleSum[ l ] += a*a;
+					a -= diff[ 1 ];
+					b -= diff[ 1 ];
+					ownSum[ l ] += a*a;
+					plainSum[ l ] += b*b;
+					mfem::Vector coarse( diff[ 1 ] ), fine( diff[ 1 ] );
+					coarse -= diff[ 0 ];
+					fine -= diff[ 2 ];
+					coarseSum[ l ] += coarse*coarse;
+					fineSum[ l ] += fine*fine;
+				}
+			}
+			// THE COST PER CUT ELEMENT, host, printed: the residual and the
+			// gradient on the rule's own derivative and on the transport
+			// form, the best of three passes over the cut elements.
+			{
+				auto pass = [ & ]( auto const &work )
+				{
+					double best = std::numeric_limits<double>::infinity();
+					for ( int repeat = 0; repeat < 3; ++repeat )
+					{
+						auto const start = std::chrono::steady_clock::now();
+						int count = 0;
+						for ( int e = 0; e < potential.GetNE(); ++e )
+						{
+							mfem::FiniteElement const &el = *potential.GetFE( e );
+							potential.GetElementVDofs( e, dofs );
+							mfem::Vector elfun( dofs.Size() );
+							for ( int i = 0; i < dofs.Size(); ++i )
+								elfun( i ) = state( offset + dofs[ i ] );
+							if ( own.classifyElement( el, elfun, e ) != meq::CutClass::Cut )
+								continue;
+							mfem::IsoparametricTransformation tr;
+							mesh.GetElementTransformation( e, &tr );
+							work( el, tr, elfun );
+							++count;
+						}
+						best = std::min( best, std::chrono::duration<double>( std::chrono::steady_clock::now()
+						                                                      - start ).count()/count );
+					}
+					return best;
+				};
+				mfem::Vector vector;
+				mfem::DenseMatrix matrix;
+				double const residual = pass( [ & ]( auto const &el, auto &tr, auto const &elfun )
+					{ own.AssembleElementVector( el, tr, elfun, vector ); } );
+				double const gradientOwn = pass( [ & ]( auto const &el, auto &tr, auto const &elfun )
+					{ own.AssembleElementGrad( el, tr, elfun, matrix ); } );
+				double const gradientTransport = pass( [ & ]( auto const &el, auto &tr, auto const &elfun )
+					{ plain.AssembleElementGrad( el, tr, elfun, matrix ); } );
+				std::printf( "\n  per cut element, host, the three-species source: the residual %.3e s, the gradient "
+				             "on the rule's own derivative %.3e s, on the transport form %.3e s\n", residual,
+				             gradientOwn, gradientTransport );
+			}
+			for ( std::size_t l : { std::size_t( 0 ), std::size_t( 1 ) } )
+			{
+				BOOST_TEST_REQUIRE( elements[ l ] > 0 );
+				double const scale = std::sqrt( scaleSum[ l ] );
+				ColumnMiss c;
+				c.name = std::string( "J^Gamma, " ) + ( l == 0 ? "psi_bnd" : "psi_inner" ) + "'s "
+				         + std::to_string( elements[ l ] );
+				c.miss = std::sqrt( ownSum[ l ] )/scale;
+				c.spread = ( std::sqrt( coarseSum[ l ] ) + std::sqrt( fineSum[ l ] ) )/scale;
+				c.transport = std::sqrt( plainSum[ l ] )/scale;
+				out.push_back( c );
+			}
+		}
+
+		std::printf( "\n  THE BORDER COLUMNS AGAINST THE RESIDUAL'S DIFFERENCES, three species at 1e20, level 0, "
+		             "k = 2, the %s rule, theta = %.0f\n", cutRule ? "cut" : "fixed", theta );
+		for ( ColumnMiss const &c : out )
+		{
+			std::printf( "    %-22s miss %.3e of the column, the ladder's spread %.3e", c.name.c_str(), c.miss,
+			             c.spread );
+			if ( c.transport >= 0.0 )
+				std::printf( "; the transport form %.3e", c.transport );
+			std::printf( "\n" );
+		}
+		std::fflush( stdout );
+		return out;
+	}
+
+	void eachColumnIsItsDerivative( bool cutRule, double theta )
+	{
+		for ( ColumnMiss const &c : columnsAgainstTheLadder( cutRule, theta ) )
+			BOOST_TEST( c.miss <= c.spread, ( cutRule ? "the cut rule" : "the fixed rule" ) << ", theta = " << theta
+			            << ": " << c.name << " misses the residual's derivative by " << c.miss << " of itself, "
+			            "outside the differences' own spread " << c.spread << ( cutRule ? "; on the cut rule each "
+			            "edge part is the derivative of the rule's own sum through its moving points (M-574)" : "" ) );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( eachBorderColumnIsTheResidualsDerivativeOnTheFixedRule )
+{
+	eachColumnIsItsDerivative( false, 0.0 );
+}
+
+BOOST_AUTO_TEST_CASE( eachBorderColumnIsTheResidualsDerivativeOnTheCutRule )
+{
+	eachColumnIsItsDerivative( true, 0.0 );
+	eachColumnIsItsDerivative( true, 10.0 );
 }
 
 /*
@@ -5429,6 +6594,14 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		double seconds = 0.0;
 		bool settled = false;
 		std::unique_ptr<MirrorRun> run;
+		/*
+		 * SETTLED AT 1e-8 m, the same in both builds: 1e-7 of the table's
+		 * radii, which run from 0.1 m, is what a final quantity needs. Single
+		 * contracts linearly to about 1e-9 m and then moves by its floor, 4e-10
+		 * to 3e-9 m a step; double contracts on below 1e-12 m. Asked for
+		 * 1e-12 m, single never settled (MEASUREMENTS.md M-480).
+		 */
+		double const settledTable = 1.0e-8;
 		for ( int outer = 0; outer < 25 && !settled; ++outer )
 		{
 			Options step = o;
@@ -5447,7 +6620,7 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 			lastGap = gap;
 			curve = next;
 			previous = std::make_unique<Start>( startOf( *run ) );
-			settled = gap < 1.0e-12;
+			settled = gap < settledTable;
 		}
 		Sampled const outerAnswer = reduce( run, o );
 		Difference const gap = difference( outerAnswer.psiStar, answer.psiStar );
@@ -5464,23 +6637,12 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		BOOST_TEST( ( last > 0.5*first && last < 2.0*first ),
 			c.name << ": the contraction went from " << first << " to " << last << ", so the loop is not linear" );
 		BOOST_TEST( inner > stepsOf( *bordered ) );
-		// IN SINGLE THE LOOP CAN READ SETTLED SHORT OF ITS FIXED POINT. Once
-		// the table's pull on the field is under the inner solve's target, ten
-		// eps, that solve takes no step, its crossings are its start's and the
-		// table stops moving. Measured: at 2e19 the last moving step was
-		// 3.2e-06 m at a contraction of 0.18, which leaves the answer 2.4e-04
-		// of the plasma's flux from the bordered one. Where it stopped so, the
-		// landing is the format's and is skipped loudly; double never takes a
-		// zero step here and asserts it as it stands. M-272.
-		bool stoppedOnTheTarget = false;
-#ifdef MFEM_USE_SINGLE
-		stoppedOnTheTarget = stepsOf( *run ) == 0;
-#endif
-		if ( stoppedOnTheTarget )
-			std::printf( "    *** SKIPPED the landing: the last inner solve took no step, so the "
-			             "loop stopped at this build's target rather than its fixed point. M-272\n" );
-		else
-			BOOST_TEST( gap.max < 1.0e-4*largest( answer.plasma ), c.name );
+		// THE LANDING, in both builds. Each inner solve starts from the last
+		// one's whole iterate, and under the round-off gate it takes the step a
+		// moved table calls for (M-480); before that, single's inner solves took
+		// no step once the table's pull was under ten eps, and the loop stopped
+		// short, 2.4e-04 of the plasma's flux from the bordered answer at 2e19.
+		BOOST_TEST( gap.max < 1.0e-4*largest( answer.plasma ), c.name );
 	}
 }
 

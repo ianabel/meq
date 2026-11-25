@@ -34,21 +34,27 @@ add_compile_definitions(
 # Each entry is the base name of a file in unit/, and by convention tests the
 # unit of the same name: ConfigTests.cpp tests src/meq/Config.cpp.
 set(MEQ_UNIT_TESTS
+	BandEdgeTests
 	BoundaryShapeTests
 	CoilsTests
 	ConductorFieldTests
 	ConductorStoreTests
 	ConfigTests
+	CutRouteTests
 	CutRuleTests
 	ExteriorDtNTests
 	FluxFamilyTests
+	InverseBandTests
+	InverseBandFamilyTests
 	MaterialsTests
 	OutputTests
 	AxisSearchTests
 	DeviceBasisTests
 	DeviceQuadratureTests
 	DeviceRowsTests
+	DualTests
 	PlasmaComponentTests
+	PointLocatorTests
 	ProfilesTests
 	RegularisedLeastSquaresTests
 	ResidentIterateTests
@@ -57,6 +63,7 @@ set(MEQ_UNIT_TESTS
 	SourceTests
 	SourceFactoryTests
 	SourceViewTests
+	ThroatPolygonTests
 	WarmStartTests
 	ZernikeTests)
 
@@ -184,6 +191,10 @@ set(MEQ_CONVERGENCE_TESTS
 	# J^{-1} at a retained linearisation with psi_ax's border -- the bordered
 	# tangent, retained to the bit, and 1/sigma_min from it.
 	LinearisedSolve
+	# The reconstruction's tangent against a difference of the reconstruction:
+	# the frozen-coefficient map, and what a following tau's derivative adds
+	# to it (M-575).
+	ReconstructionTangent
 	# The point routes and the integrands as data under a Device (M-386):
 	# each against its host loop. Skips loudly with no Device; the arms below
 	# configure one.
@@ -232,6 +243,9 @@ set(MEQ_CONVERGENCE_TESTS
 	# solved field; the fill itself is MFEM-free and is unit tested as
 	# PlasmaComponentTests.
 	PlasmaConnectivity
+	# setTauFollowsReaction()'s face stabilisation through upstream's device
+	# seam, batched against the element loop; its device arms are below.
+	FollowingTauSeam
 	# MR-1, the solver's half of a mirror's support: XP-1's fill
 	# is OFF under PlasmaSupportShape::Box, asserted against a one-sided control
 	# on the same field, and checkAxialCutoff() reads the current the prescribed
@@ -262,6 +276,21 @@ set(MEQ_CONVERGENCE_TESTS
 	# residual at j = 0 with the borders' edge parts off as the control; and
 	# Newton's order per component on bordered solves.
 	CutBorderJacobian
+	# EDGE-NEWTON-PLAN.md CE-6: the cut rule under a Device against the host,
+	# on printed digits, and upstream's additive element-local term against
+	# the serial element loop. Its plain run is the cpu reference and asserts
+	# nothing; the debug and cuda arms below are the test.
+	CutRouteParity
+	# EDGE-NEWTON-PLAN.md CE-8: the mirror's box on the cut rule at j = 0 --
+	# both labels' edge terms and border edge parts against central
+	# differences with an edge-off control per label, Newton per component,
+	# psi_h's order, the doubly cut element named and refined, and the
+	# throat's alignment and source ratio.
+	MirrorBoxCutRule
+	# EDGE-NEWTON-PLAN.md section 1.9: an element one label cuts into more
+	# than one arc at the state the solve ends on, named and refined, and the
+	# refined j = 0 box solve quadratic with no crawl; transients counted.
+	CutRuleMultiArc
 	SimplexCutRule
 	# The compressed border rows and the threaded plasma loops, one case each
 	# sharing a fixture. The first compresses the eleven border rows that walked the whole
@@ -399,6 +428,17 @@ foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 	endif()
 endforeach()
 
+# The session's mirror cases (RunSession's suite `mirror`, SessionSmoothness's
+# mirror arm) run tests/data/mirror-rotating.toml on meq-run's mesh, made once,
+# so they are compiled in where the wrapper is built.
+foreach(_session IN ITEMS RunSession SessionSmoothness)
+	if(TARGET ${_session} AND TARGET meq)
+		target_compile_definitions(${_session} PRIVATE
+			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+		add_dependencies(${_session} meq)
+	endif()
+endforeach()
+
 # SafetyFactorScale reads its Jacobians' singular values with Eigen, which
 # meq_core requires anyway.
 if(TARGET SafetyFactorScale)
@@ -441,6 +481,55 @@ if(TARGET PlasmaConnectivity)
 	unset(_fold_devices)
 endif()
 
+# THE CUT RULE'S DEVICE ROUTE: CutRouteTests' kernel cases under a Device,
+# K1 to K4 against the host's certificate, rules and integrator. `debug` is
+# host arithmetic through the device memory model; `cuda` is the card. On a
+# build without device kernels both skip loudly; the host cases run in the
+# plain test.
+if(TARGET CutRouteTests)
+	set(_cut_devices debug)
+	if(MFEM_USE_CUDA)
+		list(APPEND _cut_devices cuda)
+	endif()
+	foreach(_device IN LISTS _cut_devices)
+		add_test(NAME CutRouteTests_${_device} COMMAND CutRouteTests)
+		set_tests_properties(CutRouteTests_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endforeach()
+	unset(_cut_devices)
+endif()
+
+# The `debug` arm takes the j = 0 box alone beside the hook case: under it the
+# shipped machine's limited solve took 4234 s, K3 following the limiter's
+# tangency on one host core at every evaluation (MEASUREMENTS.md M-513). The
+# card takes all three cases.
+if(TARGET CutRouteParity)
+	add_test(NAME CutRouteParity_debug COMMAND CutRouteParity)
+	set_tests_properties(CutRouteParity_debug PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=debug;MEQ_CUT_PARITY_ONLY=j0")
+	if(MFEM_USE_CUDA)
+		add_test(NAME CutRouteParity_cuda COMMAND CutRouteParity)
+		set_tests_properties(CutRouteParity_cuda PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
+	endif()
+endif()
+
+# THE FOLLOWING TAU ON THE DEVICE SEAM: FollowingTauSeam under an mfem::Device,
+# where the seam hands the face tau to upstream's batched residual
+# and gradient; the case asserts the routes were taken where kernels are built.
+if(TARGET FollowingTauSeam)
+	set(_seam_devices debug)
+	if(MFEM_USE_CUDA)
+		list(APPEND _seam_devices cuda)
+	endif()
+	foreach(_device IN LISTS _seam_devices)
+		add_test(NAME FollowingTauSeam_${_device} COMMAND FollowingTauSeam)
+		set_tests_properties(FollowingTauSeam_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endforeach()
+	unset(_seam_devices)
+endif()
+
 # THE WARM START AND THE GUESS SEED THREADED UNDER A DEVICE: WarmStartTests'
 # default arm is `debug`, whose registering host memory keeps both on one
 # thread; only `cuda`'s plain host memory lets meq::setupLoopMayThread() thread
@@ -448,6 +537,15 @@ endif()
 if(TARGET WarmStartTests AND MFEM_USE_CUDA)
 	add_test(NAME WarmStartTests_cuda COMMAND WarmStartTests)
 	set_tests_properties(WarmStartTests_cuda PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
+endif()
+
+# THE WARM START'S LOCATOR UNDER A DEVICE: PointLocatorTests' parity case runs
+# the host loop and then the kernel, under `debug` by default; the cuda arm
+# runs the kernel on the card, where the arithmetic may contract differently.
+if(TARGET PointLocatorTests AND MFEM_USE_CUDA)
+	add_test(NAME PointLocatorTests_cuda COMMAND PointLocatorTests)
+	set_tests_properties(PointLocatorTests_cuda PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
 endif()
 
@@ -970,6 +1068,44 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
+# PY-6: MEQ's band-edge extension on GF1 (tools/geq-benchmark/cases/gf1),
+# through meq::Run as the Python module runs it: a sweep of alpha against the
+# case's own tables on [ 0, 1 ], the key results moving by a measured
+# multiple of the edge ratios. Its own mesh, made by meq-run, so it is
+# compiled where the wrapper is built; python3 with gmsh at test time.
+if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/BandEdgeSweep.cpp")
+	add_executable(BandEdgeSweep "convergence/BandEdgeSweep.cpp")
+	target_include_directories(BandEdgeSweep PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(BandEdgeSweep PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(BandEdgeSweep PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_test(NAME BandEdgeSweep COMMAND BandEdgeSweep)
+	set_tests_properties(BandEdgeSweep PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
+# MirrorInverseBand is INVERSE-EQUILIBRIUM-PLAN.md IE-1: a shipped mirror's
+# band as a field-aligned inverse equilibrium through meq::Run::inverseBand(),
+# on meq-run's meshes, as BandEdgeSweep makes GF1's.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/MirrorInverseBand.cpp")
+	add_executable(MirrorInverseBand "convergence/MirrorInverseBand.cpp")
+	target_include_directories(MirrorInverseBand PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(MirrorInverseBand PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(MirrorInverseBand PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_test(NAME MirrorInverseBand COMMAND MirrorInverseBand)
+	set_tests_properties(MirrorInverseBand PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # RotatingMirror is MR-4: VacuumMirror's machine with the
 # rotating plasma in it, both labels pinned at points and the box support, on
 # geq's problem from tools/geq-benchmark/reference/rotating. It shares
@@ -1202,8 +1338,9 @@ if(MEQ_CORE_SOURCES_PRESENT AND CMAKE_EXPORT_COMPILE_COMMANDS)
 endif()
 
 # ---------------------------------------------------------------------------
-# PythonDriverParity, PythonProfiles, PythonResolve and PythonResults -- the
-# Python module (PY-1 to PY-4)
+# PythonDriverParity, PythonProfiles, PythonResolve, PythonResults,
+# PythonBandEdge and PythonSession -- the Python module (PY-1 to PY-4, PY-6's
+# extension, and MC-4's session)
 # ---------------------------------------------------------------------------
 #
 # pytest under the interpreter the module was built for, with this build's
@@ -1225,7 +1362,15 @@ if(TARGET _meq)
 	add_test(NAME PythonResults
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
 			"${CMAKE_SOURCE_DIR}/tests/python/test_results.py")
-	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PROPERTIES
+	# PythonBandEdge: a mirror's band tables and MEQ's extension (PY-6).
+	add_test(NAME PythonBandEdge
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+			"${CMAKE_SOURCE_DIR}/tests/python/test_band_edge.py")
+	# PythonSession: meq.Session, one live run re-solved in memory (MC-4).
+	add_test(NAME PythonSession
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+			"${CMAKE_SOURCE_DIR}/tests/python/test_session.py")
+	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandEdge PythonSession PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 else()
 	message(STATUS "meq: PythonDriverParity not registered (no Python module in this build)")

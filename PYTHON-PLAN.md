@@ -147,7 +147,7 @@ Each stage ends at a measured, asserted result, as every stage here does.
 | PY-3 | repeated solves: warm, frozen mesh, transactional failure | the three properties below, asserted — **done**, adaptive configurations solving once |
 | PY-4 | results in memory: scalars, `grid()`, `psi`/`B` at points, `surfaces()` | equal to the `.nc` and `_surfaces.nc` the same run writes — **done** |
 | PY-5 | a mirror's transport geometry | against a traced coil field, a finite difference, and under `h` and `k` — **done** |
-| PY-6 | MEQ and MaNTA in one process, then the first outer loop | each code's answer in the joint process equals its answer alone — **met**; the loop runs from MaNTA's side (`mirror-physics/tools/gf1_meq_loop.py`), MEQ's linear edge extension open |
+| PY-6 | MEQ and MaNTA in one process, then the first outer loop | each code's answer in the joint process equals its answer alone — **met**; the loop runs from MaNTA's side (`mirror-physics/tools/gf1_meq_loop.py`); MEQ's band-edge extension built and its acceptance met on GF1 (M-570) |
 
 **PY-0: `meq::Run`.** The four phases are methods of a private
 `meq::Run::Impl` in `src/meq/Run.cpp` — `configure()`, `setUp()`, `solve()`
@@ -457,10 +457,12 @@ binary and the module cannot disagree.
 
 **The definitions** (the user's, 2026-11-13, except where marked):
 
-* **A field line runs between the throat planes**, `|z| = AxialEdge`, which
-  are mesh-aligned and fixed, so they add no end terms.
+* **A field line runs between the box's ends**: the planes `|z| = AxialEdge`,
+  or the polygons a box's ends are fitted to the field as (`EDGE-NEWTON-PLAN.md`
+  §1.9), mesh-aligned and fixed either way, so they add no end terms to
+  `V'`; `V` carries each end's `π ∫ R² dz` from the axis to the line.
 * **Lines are served on `ψ_N ∈ [α, 1 − α]` only**, `ψ_N = 0` at the inner
-  label: `[output] MirrorBandEdge` is `α`, default 0.05, and
+  label: `[output] MirrorBandEdge` is `α`, default 0.08 (PY-6, *The edge*), and
   `MirrorLineCount` the count, derived by default as `k + 1` lines per
   element the band spans on the midplane, plus one.
 * **Every line is parametrised by `s ∈ [−1, 1]`**: −1 at the lower throat, 0
@@ -496,7 +498,19 @@ binary and the module cannot disagree.
   and slide vanish.
 * **The labels**: `Psi`, `psi_n`, `sqrt_psi_n`, `psi`, `R_midplane` and `V`.
 
-**The build** (`meq::extractMirrorGeometry()`, `src/meq/MirrorExtraction.cpp`):
+**The build the run serves** (`Run::fluxSurfaces()`, `Run::mirrorSurfacesAt()`,
+`meq::inverseBandFamily()`): the band `ψ_N ∈ [α, 1 − α]` solved again as a
+field-aligned inverse equilibrium, `X( ψ, σ )` Chebyshev in both, bounded by
+the solved flux on its four sides, and every column algebraic in `X` and its
+derivatives at the line asked for (`INVERSE-EQUILIBRIUM-PLAN.md`, IE-2). Its
+counts are derived from its coefficient tails; `V` is measured from the inner
+label's own line, `ψ̃`'s contour there by the band's rays. A label of any of the
+six is the line at that label, read off the band (`meq::bandLabelToPsiN()`), and
+a family line's own label that line to the bit.
+
+**The traced extraction** (`meq::extractMirrorGeometry()`, `src/meq/MirrorExtraction.cpp`,
+`Run::extractedMirrorGeometry()`), the band's cross-check and a session's
+snapshot geometry until its swap (`MANTA-EQUILIBRIUM-PLAN.md`, MC-1):
 each line's crossing of `z = 0` is rooted inside the solve's own midplane
 crossing; `ContourTracer::traceOpen()` traces it under an axial window at the
 throats (`setAxialWindow()`), each end is clipped onto its plane by Newton on
@@ -509,15 +523,16 @@ doubling ladder's rung after which the fit's worst distance — at the traced
 points and at the trace's Hermite midpoints, which an oscillating fit misses —
 stops halving. Every integral is panelled on the trace's segments, `k + 2`
 Gauss points each, since `B`, read by `eq.at()`'s sampling (`Run::sampleAt()`),
-jumps at element faces. The family's monotone cubic serves any label across
-lines (`meq::monotoneCubicAt()`, `FluxSurfaceFamily::at()`'s), and a label
-outside the lines is refused. `Run::fluxSurfaces()` builds it beside a box and
-`meq::MirrorGeometryWriter` writes it as the group `mirror` of `_surfaces.nc`
-(`meq::Dataset` carries groups), the names defined once
-(`meq::mirrorLineColumns()`, `mirrorNodeColumns()`); `Run::mirrorSurfacesAt()`
-and `eq.surfaces( x, label = … )` serve it. Host post-processing in the write
-phase. A box run with a `GGPrime` or a `SafetyFactorFile` is refused: `B` is
-the poloidal field, the field only at `g = 0`.
+jumps at element faces. Its family's monotone cubic serves any label across
+lines (`MirrorGeometry::at()`).
+
+Either family is written by `meq::MirrorGeometryWriter` as the group `mirror` of
+`_surfaces.nc` (`meq::Dataset` carries groups), the names defined once
+(`meq::mirrorLineColumns()`, `mirrorNodeColumns()`), its attribute `geometry`
+saying which; `eq.surfaces( x, label = … )` serves the run's. A label outside
+the lines is refused. Host post-processing in the write phase. A box run with a
+`GGPrime` or a `SafetyFactorFile` is refused: `B` is the poloidal field, the
+field only at `g = 0`.
 
 **Measured.**
 
@@ -557,15 +572,11 @@ the poloidal field, the field only at `g = 0`.
   line count and the node count, and in `MirrorGeometry` every option
   including the modes and the quadrature, are tested off their defaults.
 
-**Open, the user's decision**: `MirrorGeometry` is red in single. The tracer
-places positions near 5.6e-6 relative there even on the exact field, and
-`dR/dV` at 2.0e-5 (2.4e-5 on the asymmetric mirror, `R_min` 1.2e-5 there),
-against the 64ε = 7.6e-6 the exact-field cases allow; the vacuum `k = 1` rates
-for `L_∥`, `R, Z` and `V` read 1.37, 1.62 and 1.66 against 2, and the `V′`
-gap 2.5e-5 at level 2. The asymmetric case's halves, 2.5e-4 and 6.5e-4 of the
-line apart on its first two lines, are also short of a hundred times that
-allowance there. A floor, scaled as `ε ψ_scale/|∇ψ|`, is proposed and not
-approved.
+**Open in single**: `MirrorGeometry`'s exact-field cases, `k = 1` rates and
+`V′` gap hold at 1e-6 in both builds (M-477); its `k ≥ 2` rates on the solved
+field fall short where `B` and `dR/dV`, read from `q_h`, meet single's floor
+(M-479), which waits on the user's decision in `TODO`, *Single precision at
+double's standard*.
 
 **PY-6: two codes in one process, then the loop.** Two hazards, read off
 `ldd`:
@@ -620,40 +631,77 @@ number is what says whether the loose coupling is a usable workflow, or only
 the validation tool for the tight one.
 
 **The edge: MaNTA on `[α, 1 − α]`, MEQ's extension outside it** (the user's
-decision, 2026-11-13). The box needs the source to vanish at both labels, and
-MaNTA's profiles sit at 1 to 5% of peak there, so MaNTA does not solve to the
-labels.
+decisions of 2026-11-13 and, for what crosses it, 2026-11-21). The box needs
+the source on all of `[0, 1]`, and MaNTA's profiles sit at 1 to 5% of peak at
+its domain's ends, so MaNTA does not solve to the labels. **Built**:
+`meq::BandEdgeExtension` (`src/meq/BandEdge.{hpp,cpp}`, MFEM-free), applied by
+`meq::Run` to `RunOptions::bandProfiles`, and from Python `meq.BandTable` in
+place of a `meq.Table` and `meq.BandExtension` as the operator.
 
-* **MaNTA solves on `ψ_N ∈ [α, 1 − α]`.** `α` is a parameter of the coupling,
-  default 0.05, and never a constant in the code.
-* **MEQ extends each profile from the band's edge to the label.** The
-  extension matches MaNTA's value and slope at `α` and `1 − α`; MaNTA's `q`
-  rows are its solved slopes. Each density vanishes at its label at an edge
-  order `j`, so the source vanishes there and the box's precondition holds
-  exactly, with no residual jump. Temperatures and `ω` are extended smoothly
-  without vanishing, as `gf1.py`'s taper leaves them. `j`, and the
-  extension's smoothness at the band edge, are parameters with derived
-  defaults, tested off-default.
-* **The extension is a linear map** from MaNTA's band-edge values and slopes
-  to the extension's coefficients. So its derivative is exact, and its
-  transpose is its matrix's transpose. That is what lets the tight coupling
-  carry the linearisation through it in both directions: MEQ's tables
-  respond to MaNTA's nodal state by the identity on `[α, 1 − α]` and by this
-  map outside it (`MANTA-COUPLING.md` §3, *The mirror's domain*).
-* **The extension is an invention, kept controllable.** Every solve reports
-  `n_s( α )/n_s,peak` and `F( α )/F_peak` at both band edges, and warns
-  above a threshold that is a parameter. Small ratios are a requirement on
-  MaNTA's boundary conditions, not something MEQ can supply.
+* **MaNTA solves on `ψ_N ∈ [α, 1 − α]`, `ψ_N` affine in its label, one `α`
+  both codes read** (DM1). `α` is `[output] MirrorBandEdge`, which MaNTA
+  passes; MEQ reports the `α` it used (`band_edge`). Its default,
+  `meq::mirrorBandEdgeDefault`, is 0.08: `α` is where MaNTA's domain ends,
+  which MEQ has nothing of its own to derive from, so the default is the
+  value MaNTA's coupled GF1 case runs, and a run that names neither agrees
+  with the one producer of band tables. What any `α` costs is the sweep's
+  measured multiple of its edge ratios, below. A band table must run from `α` to `1 − α`, to
+  1e-12, or it is refused.
+* **One linear map, per quantity, per component.** The identity on the band;
+  outside it a fixed combination of the edge's value, slope and (at
+  `BandEdgeSmoothness = 2`) curvature, tabulated as Hermite knots
+  (→ **[M-571](MEASUREMENTS.md#m-571)**). Each density vanishes at its label
+  as `t^( j + 1 )`, so `F` does as `t^j`: `j` is `BandEdgeOrder`, by default
+  the polynomial degree `k`, the smallest that leaves the label at
+  `EDGE-NEWTON-PLAN.md` §0's design orders. Temperatures and `ω` are held,
+  flat at the label. The join is C^1 by default, a Hermite table being C^1
+  at every knot of its own; C^2 is measured against it. A density the
+  extension would take negative, or a temperature it would take through
+  zero, is refused, naming the fix. **The inputs are per species the
+  analytic Maxwellians' profiles (density, temperature, rotation drift), the
+  numerical part `f_s` and the potential `φ( l )` along each line**: each
+  knot carries a block of components, and the map acts on each alike, so
+  `f_s` (vanishing, like the density it carries) and `φ` (held, sign free)
+  have their slots in `meq::bandEdgeKindOfSlot()` with no change of
+  signature. The run refuses those two until a source reads them; the
+  Maxwellians' profiles are what runs and what is tested.
+* **Its derivative and transpose are operators**: `derivative()` is the map
+  itself, `transpose()` its adjoint applied without forming the matrix.
+* **The extension is an invention, kept controllable.** Every rotating box
+  solve reports each species' true-midplane density and `|F|/R` at both band
+  edges against its peak along the solved midplane crossing
+  (`band_edge_*`), and warns above `[source] BandEdgeWarningRatio`, default
+  8e-3: the edge ratio at which GF1's key results move by MEQ's 5e-7 target
+  for a final quantity, 8.3e-3 rounded down
+  (→ **[M-570](MEASUREMENTS.md#m-570)**). MaNTA's ends at 1 to 5% of peak
+  sit above it. Small ratios are a requirement on MaNTA's
+  boundary conditions, not something MEQ can supply.
+* **Where every density vanishes at once** — on the label, which the cut rule
+  reads exactly — the three-species closure and the midplane gauge's columns
+  take their limit on the densities' leading Taylor coefficients rather than
+  `0/0` (`CLAUDE_FLOW.md`).
 * **PY-5's geometry, and the content comparison, are on `[α, 1 − α]` only.**
 
 **Accepted when**, beside the loop's contraction:
 
 * The extension's derivative matches a central difference to round-off, and
-  its transpose passes the dot-product test.
-* **The key results are nearly independent of `α`.** On a sweep of `α`, the
-  converged profiles and PY-5's geometry on a fixed interior band, and MEQ's
-  midplane field and delivered contents, move by an amount bounded by a
-  measured multiple of the edge ratios.
+  its transpose passes the dot-product test — **met**, `BandEdgeTests` at
+  every edge order 0 to 4 and both smoothnesses, and `PythonBandEdge`
+  through the module; the run's extension of a `meq.BandTable` is the
+  operator's `meq.Table`, to the bit.
+* **The key results are nearly independent of `α`** — **met on GF1**,
+  `BandEdgeSweep`: on a sweep of `α` from 20/1024 to 123/1024, each against
+  the case's own tables at the same `α`, the profiles at fixed radii, PY-5's
+  geometry on `ψ_N ∈ [0.15, 0.85]`, the midplane field and the tube contents
+  move by at most 8.2e-3 times the edge ratio, from 2.8e-5 of it at
+  `r = 3.0e-3` (8.5e-8 at most) to 8.2e-3 at `r = 0.165`; asserted at
+  `1e-2 r + 1e-6` in both builds (→ **[M-570](MEASUREMENTS.md#m-570)**).
+  **Red in single** at `α = 20/1024`, where the bound is tightest: carbon's
+  tube content moves 3.9e-5 between two single solves, single's GF1 being
+  6.5e-6 from double's in `ψ_inner` and 5.4e-5 in the carbon density
+  (`TODO`, *Single precision at double's standard*).
+  The contraction of the loop on MEQ's extension is MaNTA's side's to
+  measure (Open, 2).
 
 ## Deliberately not in it
 
@@ -680,6 +728,9 @@ labels.
    position-independent OpenMP runtime built from GCC's or LLVM's sources,
    linked into the module. Not attempted; `import meq` first is the rule
    until something needs more.
-2. **Which abscissa MaNTA's mirror case uses.** All five are served;
-   `R_midplane` is a held map (PY-2b), so a loop in it iterates the map with
-   its own outer iteration.
+2. **The loop on MEQ's extension.** `gf1_meq_loop.py` extends its profiles
+   itself, at its own `α` beside `MirrorBandEdge`; handing `meq.BandTable`s
+   in `ψ_N` (DM1's abscissa) over at one `α` is MaNTA's side's change.
+3. **`f_s` and `φ( l )` through the extension.** Their slots are the map's
+   (`meq::bandEdgeKindOfSlot()`) and no source reads them yet: `f_s` waits on
+   `ANISOTROPY-PLAN.md` AN-7, `φ` on the tight coupling's line geometry.

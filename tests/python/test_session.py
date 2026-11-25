@@ -1,0 +1,269 @@
+"""PythonSession: meq.Session, one live run re-solved in memory (MC-4).
+
+MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-4: the module's session against the
+library's, and the loose loop's iterate through it. Asserted: a session's
+resolve writes the .nc an Equilibrium's set_profile() and solve() write for
+the same tables, to the bit, on rotating-normalised; on the mirror one loop
+iterate -- every profile handed over as a band table -- through resolve()
+reaches the state set_profile() and solve() reach, to MEQ's 5e-7, at a cost
+printed against it; a Snapshot is a value whose lines are at the session's
+labels; and what a session cannot read is refused with it untouched. In this
+process, which imports meq first (meq/__init__.py).
+"""
+
+import time
+import tomllib
+
+import meq
+
+import numpy
+import pytest
+
+from harness import EXAMPLES, FIXTURES, compare, fresh, run_binary
+
+CASE = "rotating-normalised"
+TOML = str(EXAMPLES / f"{CASE}.toml")
+MIRROR = FIXTURES / "mirror-rotating.toml"
+
+# The attributes that say how a run solved, not what it solved to.
+HOW = {"final_residual", "newton_iterations", "warm_start"}
+
+# The band the loop hands its profiles over on: a knot of the fixture's
+# tables, uniform in Psi at 1/2048, so the band is the file's own knots.
+STEP = 2048
+ALPHA = 164 / STEP
+
+
+def omega(value):
+    return meq.Table([-0.5, 1.5], [value, value], [0.0, 0.0], abscissa="Psi")
+
+
+@pytest.fixture
+def where(monkeypatch):
+    def into(name):
+        path = fresh(name)
+        monkeypatch.chdir(path)
+        return path
+    return into
+
+
+@pytest.fixture(scope="module")
+def mirror_mesh():
+    """mirror-rotating's mesh, made once by meq-run."""
+    made = fresh("session/mesh")
+    assert run_binary(MIRROR, made, wrapper=True) == 0
+    return made
+
+
+def with_mesh(made, here):
+    for one in made.iterdir():
+        if one.suffix in (".msh", ".meq-mesh"):
+            (here / one.name).write_bytes(one.read_bytes())
+
+
+def read_table(path):
+    rows = [line.split()[:3] for line in open(path)
+            if line.strip() and not line.startswith("#")]
+    return numpy.array([[float(t) for t in r] for r in rows])
+
+
+def band_from_file(path, factor=1.0):
+    """The file's knots on psi_N in [ALPHA, 1 - ALPHA], psi_N = 1 - Psi."""
+    k = read_table(path)
+    m = round(ALPHA * STEP)
+    rows = k[m:STEP - m + 1][::-1]
+    x = 1.0 - rows[:, 0]
+    x[0], x[-1] = ALPHA, 1.0 - ALPHA
+    return meq.BandTable(list(x), factor * rows[:, 1], -factor * rows[:, 2])
+
+
+def mirror_config():
+    """The fixture at this band edge, and its slots' band tables."""
+    cfg = tomllib.loads(MIRROR.read_text())
+    cfg["output"]["MirrorBandEdge"] = ALPHA
+    src = cfg["source"]
+    files = {"Omega": FIXTURES / src["OmegaFile"]}
+    for sp in src["species"]:
+        files[f"species.{sp['Name']}.Temperature"] = FIXTURES / sp["TemperatureFile"]
+        if "DensityFile" in sp:
+            files[f"species.{sp['Name']}.Density"] = FIXTURES / sp["DensityFile"]
+    return cfg, files
+
+
+def test_a_resolve_writes_what_set_profile_and_solve_write(where):
+    """rotating-normalised, Omega 10% up: the session's resolve and an
+    Equilibrium's set_profile() and solve() write the same .nc, bit for bit
+    -- both restart exactly from the same state, one in memory and one
+    through a file."""
+    session_dir = where("parity/session")
+    s = meq.Session(TOML)
+    s.resolve(profiles={"Omega": omega(4.4e5)})
+    assert s.write()
+    equilibrium_dir = where("parity/equilibrium")
+    eq = meq.Equilibrium(TOML)
+    eq.solve()
+    eq.set_profile("Omega", omega(4.4e5))
+    eq.solve()
+    assert eq.write()
+    compare(equilibrium_dir, session_dir, CASE, skip=HOW)
+
+
+def test_the_loops_iterate_through_resolve(where, mirror_mesh):
+    """THE LOOSE LOOP ON THE SESSION (tier 0): one iterate hands every
+    profile over as a band table, Omega 1% up. Through resolve() and through
+    set_profile() and solve() it reaches one state -- the labels and B_Z on
+    the grid to MEQ's 5e-7 -- and the cost of each is printed."""
+    cfg, files = mirror_config()
+    bands = {slot: band_from_file(path, 1.01 if slot == "Omega" else 1.0)
+             for slot, path in files.items()}
+    start = {slot: band_from_file(path) for slot, path in files.items()}
+
+    here = where("loop/session")
+    with_mesh(mirror_mesh, here)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, profiles=start)
+    t0 = time.perf_counter()
+    s.resolve(profiles=bands)
+    in_memory = time.perf_counter() - t0
+    assert s.write()
+
+    there = where("loop/equilibrium")
+    with_mesh(mirror_mesh, there)
+    eq = meq.Equilibrium.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, profiles=start)
+    eq.solve()
+    t0 = time.perf_counter()
+    for slot, band in bands.items():
+        eq.set_profile(slot, band)
+    eq.solve()
+    through_file = time.perf_counter() - t0
+    assert eq.write()
+
+    a = s.snapshot()
+    attributes = eq.attributes()
+    inner = abs(a.psi_inner - attributes["psi_axis"]) / abs(attributes["psi_axis"])
+    outer = abs(a.psi_boundary - attributes["psi_boundary"]) / abs(attributes["psi_boundary"])
+    import netCDF4
+    with netCDF4.Dataset(here / "mirror-rotating.nc") as fa, \
+            netCDF4.Dataset(there / "mirror-rotating.nc") as fb:
+        fa.set_auto_mask(False)
+        fb.set_auto_mask(False)
+        inside = numpy.asarray(fb["inside"][...]) == 1
+        ba = numpy.asarray(fa["B_Z"][...])[inside]
+        bb = numpy.asarray(fb["B_Z"][...])[inside]
+    field = numpy.max(numpy.abs(ba - bb)) / numpy.max(numpy.abs(bb))
+    print(f"\n  the loop's iterate: resolve {in_memory:.3f} s, set_profile and solve "
+          f"{through_file:.3f} s, ratio {through_file / in_memory:.2f}; psi_inner "
+          f"{inner:.2e}, psi_bnd {outer:.2e}, B_Z on the grid {field:.2e} apart")
+    assert inner < 5e-7 and outer < 5e-7 and field < 5e-7
+
+
+def test_a_snapshot_is_a_value_at_the_sessions_labels(where, mirror_mesh):
+    """Lines at the psi_n the session was given, the decisions frozen; an
+    older snapshot unchanged by a resolve; the state's blocks its size."""
+    cfg, files = mirror_config()
+    here = where("snapshot")
+    with_mesh(mirror_mesh, here)
+    labels = list(numpy.linspace(ALPHA, 1.0 - ALPHA, 9))
+    labels[-1] = 1.0 - ALPHA
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, mirror_lines=labels)
+    first = s.snapshot()
+    lines = first.lines()
+    assert list(lines["psi_n"]) == labels
+    assert lines["B"].shape == (len(labels), len(lines["s"]))
+    assert sum(first.blocks) == len(first.state)
+    state, field = first.state.copy(), lines["B"].copy()
+    decided = first.decisions()
+
+    s.resolve(profiles={"Omega": band_from_file(files["Omega"], 1.01)})
+    second = s.snapshot()
+    assert second.sequence == first.sequence + 1
+    assert numpy.array_equal(first.state, state)
+    assert numpy.array_equal(first.lines()["B"], field)
+    assert second.decisions() == decided
+    assert not numpy.array_equal(second.lines()["B"], field)
+
+    # Warm from the first: the same tables give the same bits whatever the
+    # session held.
+    s.resolve(profiles={"Omega": band_from_file(files["Omega"], 1.01)}, warm=first)
+    assert numpy.array_equal(s.snapshot().state, second.state)
+
+
+def test_the_midplane_gauge_knots_are_read_and_carried(where, mirror_mesh):
+    """A box mirror runs in the midplane gauge: its knots and the R_0 at each
+    are on the snapshot and the session, and a warm resolve starts from them
+    and answers with them."""
+    cfg, files = mirror_config()
+    # A ReferenceRadius keeps the fixed radius; a box without one is in the
+    # midplane gauge.
+    del cfg["source"]["ReferenceRadius"]
+    here = where("gauge")
+    with_mesh(mirror_mesh, here)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
+    first = s.snapshot()
+    knots, crossings = first.midplane_gauge_knots, first.midplane_gauge_crossings
+    assert knots.ndim == 1 and knots.size >= 2
+    assert crossings.shape == knots.shape
+    assert numpy.all(numpy.diff(knots) > 0.0)
+    assert numpy.all(numpy.isfinite(crossings)) and numpy.all(crossings > 0.0)
+    assert numpy.array_equal(s.midplane_gauge_knots, knots)
+    assert numpy.array_equal(s.midplane_gauge_crossings, crossings)
+
+    # A changed table moves the crossings and leaves the knots, which are the
+    # gauge's own; the snapshot taken before is a value.
+    s.resolve(profiles={"Omega": band_from_file(files["Omega"], 1.01)})
+    second = s.snapshot()
+    assert numpy.array_equal(second.midplane_gauge_knots, knots)
+    assert numpy.array_equal(first.midplane_gauge_knots, knots)
+    assert numpy.array_equal(first.midplane_gauge_crossings, crossings)
+
+    # Warm from the first, the tables as the first had them: the gauge's knots
+    # kept, and the crossings where the first's were.
+    s.resolve(warm=first)
+    third = s.snapshot()
+    assert numpy.array_equal(third.midplane_gauge_knots, knots)
+    assert numpy.allclose(third.midplane_gauge_crossings, crossings, rtol=1e-4, atol=0.0)
+    assert numpy.array_equal(s.midplane_gauge_knots, knots)
+
+
+def test_the_bands_counts_are_decisions(where, mirror_mesh):
+    """The band's three counts are given or derived at the first state, and
+    frozen: every snapshot of the session reports the same."""
+    cfg, files = mirror_config()
+    here = where("band-counts")
+    with_mesh(mirror_mesh, here)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
+    decided = s.snapshot().decisions()
+    for key in ("band_psi_nodes", "band_sigma_nodes", "band_sigma_domains"):
+        assert decided[key] > 0
+    s.resolve(profiles={"Omega": band_from_file(files["Omega"], 1.01)})
+    after = s.snapshot().decisions()
+    assert {k: after[k] for k in decided} == decided
+    # Handed in, they stand.
+    t = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True,
+                              band_psi_nodes=decided["band_psi_nodes"],
+                              band_sigma_nodes=decided["band_sigma_nodes"],
+                              band_sigma_domains=decided["band_sigma_domains"])
+    assert t.snapshot().decisions()["band_psi_nodes"] == decided["band_psi_nodes"]
+
+
+def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
+    """A numerical f_s, a potential, a slot stated twice: meq.ConfigError, the
+    session untouched; and it resolves after."""
+    cfg, files = mirror_config()
+    here = where("refused")
+    with_mesh(mirror_mesh, here)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
+    held = s.snapshot()
+    density = band_from_file(files["species.electron.Density"])
+    with pytest.raises(meq.ConfigError):
+        s.resolve(species={"electron": {"maxwellians": [{"density": density}],
+                                        "numerical": {"energy": [1.0], "magnetic_moment": [1.0],
+                                                      "values": density}}})
+    with pytest.raises(meq.ConfigError):
+        s.resolve(potential=([0.0], density))
+    with pytest.raises(meq.ConfigError):
+        s.resolve(profiles={"species.electron.Density": density},
+                  species={"electron": {"maxwellians": [{"density": density}]}})
+    assert numpy.array_equal(s.snapshot().state, held.state)
+    assert s.snapshot().sequence == held.sequence
+    s.resolve(species={"electron": {"maxwellians": [{"density": density}]}})
+    assert s.snapshot().sequence == held.sequence + 1

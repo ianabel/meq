@@ -87,6 +87,7 @@
 
 #include "meq/Coils.hpp"
 #include "meq/ConductorField.hpp"
+#include "meq/ThroatPolygon.hpp"
 #include "meq/Config.hpp"
 #include "meq/Estimator.hpp"
 #include "meq/ExteriorDtN.hpp"
@@ -258,6 +259,12 @@ namespace mirror
 		/// --align-coil, which is [mesh.generate] AlignConductors: their edges
 		/// on element faces, no attribute, no grading.
 		bool alignConductors = false;
+		/// The box's ends fitted to the field instead of the plane: each a
+		/// polygon on the field-perpendicular line through the throat, along
+		/// geq's filaments, from the axis to the arc (meq::throatPolygon(), as
+		/// the driver's generator makes them), the vacuum beyond tagged
+		/// meq::beyondThroatAttribute. Replaces `aligned`'s rectangle.
+		bool fittedEnds = false;
 	};
 
 	/**
@@ -303,8 +310,8 @@ namespace mirror
 					m.innerRadius, m.centreZ - 0.5*m.length, width, m.length );
 			std::snprintf( geometry, sizeof geometry,
 				"--plasma 0.0 %.17g 0.75 %.17g%s%s", -plasma.axialEdge,
-				2.0*plasma.axialEdge, plasma.aligned ? " --align-plasma" : "",
-				packs );
+				2.0*plasma.axialEdge,
+				plasma.aligned && !plasma.fittedEnds ? " --align-plasma" : "", packs );
 		}
 		else
 			std::snprintf( geometry, sizeof geometry,
@@ -313,14 +320,38 @@ namespace mirror
 				" --plasma 0.0 -1.7 0.75 3.4",
 				m.innerRadius, -m.centreZ - 0.5*m.length, width, m.length,
 				m.innerRadius, m.centreZ - 0.5*m.length, width, m.length );
-		char buffer[ 2048 ];
-		std::snprintf( buffer, sizeof buffer,
-			"python3 %s --rho %.17g --size 0.4 %s --plasma-size 0.1"
-			" --check -o %s > /dev/null",
-			MEQ_HALFDISC_PATH, meshRadius, geometry, out.c_str() );
-		BOOST_TEST_REQUIRE( std::system( buffer ) == 0,
+		std::string ends;
+		if ( plasma.fittedEnds )
+		{
+			meq::ConductorField const field = geqFilaments();
+			double const edge = plasma.axialEdge;
+			auto size = [ edge ]( double radius, double z )
+			{
+				return radius <= 0.75 && std::abs( z ) <= edge ? 0.1 : 0.4;
+			};
+			for ( double start : { -edge, edge } )
+			{
+				meq::ThroatPolygonOptions followed;
+				followed.followTo = 0.75;
+				meq::ThroatPolygon const polygon = meq::throatPolygon( field, start, meshRadius, size, followed );
+				ends += " --throat-polygon";
+				char vertex[ 96 ];
+				for ( std::size_t i = 0; i < polygon.radius.size(); ++i )
+				{
+					std::snprintf( vertex, sizeof vertex, " %.17g %.17g", polygon.radius[ i ], polygon.z[ i ] );
+					ends += vertex;
+				}
+			}
+		}
+		char rho[ 32 ];
+		std::snprintf( rho, sizeof rho, "%.17g", meshRadius );
+		std::string const command = std::string( "python3 " ) + MEQ_HALFDISC_PATH + " --rho " + rho
+			+ " --size 0.4 " + geometry + ends + " --plasma-size 0.1 --check -o " + out + " > /dev/null";
+		std::printf( "    halfdisc: %s\n", command.c_str() );
+		std::fflush( stdout );
+		BOOST_TEST_REQUIRE( std::system( command.c_str() ) == 0,
 			"halfdisc.py failed, so there is no mesh. It needs python3 with "
-			"gmsh; the command was: " << buffer );
+			"gmsh; the command was: " << command );
 		return made.emplace( stem, out ).first->second;
 	}
 
@@ -351,8 +382,9 @@ namespace mirror
 	 * diameter, the level set marked at meq::markingOffset( 1.0, 1.5 ) with one
 	 * extra refinement, and a six-h transfer path -- src/meq/Run.cpp's
 	 * buildSubdomain() and backgroundCellSize() for a [mesh] File. The driver
-	 * also puts the background's material attributes back after the cut, which
-	 * nothing here reads.
+	 * also puts the background's material attributes back after the cut; here
+	 * only the vacuum beyond a box's fitted ends is, which is the one the
+	 * solve reads.
 	 *
 	 * @param path        a half-disc .msh reaching R = 0.
 	 * @param refinements uniform refinements of it.
@@ -375,6 +407,13 @@ namespace mirror
 			*d->background, semicircle, meq::markingOffset( 1.0, 1.5 ), marker,
 			1 ) > 0, "the subdomain inside Gamma is empty" );
 		int const parentBoundaryMax = d->background->bdr_attributes.Max();
+		// THE VACUUM BEYOND A BOX'S FITTED ENDS, kept through the cut as the
+		// driver keeps every material attribute: what the solver excludes the
+		// box's source from (PlasmaMesh::fittedEnds).
+		std::vector<char> beyond( static_cast<std::size_t>( d->background->GetNE() ), 0 );
+		for ( int e = 0; e < d->background->GetNE(); ++e )
+			beyond[ static_cast<std::size_t>( e ) ]
+				= d->background->GetAttribute( e ) == meq::beyondThroatAttribute ? 1 : 0;
 		for ( int e = 0; e < d->background->GetNE(); ++e )
 			d->background->SetAttribute( e, marker[ e ] ? 1 : 2 );
 		d->background->SetAttributes();
@@ -383,6 +422,18 @@ namespace mirror
 		domainAttribute[ 0 ] = 1;
 		d->sub = std::make_unique<mfem::SubMesh>(
 			mfem::SubMesh::CreateFromDomain( *d->background, domainAttribute ) );
+		{
+			mfem::Array<int> const &parent = d->sub->GetParentElementIDMap();
+			bool any = false;
+			for ( int e = 0; e < d->sub->GetNE(); ++e )
+				if ( beyond[ static_cast<std::size_t>( parent[ e ] ) ] )
+				{
+					d->sub->SetAttribute( e, meq::beyondThroatAttribute );
+					any = true;
+				}
+			if ( any )
+				d->sub->SetAttributes();
+		}
 		d->gammaH = d->sub->bdr_attributes.Max();
 		BOOST_TEST_REQUIRE( d->gammaH > parentBoundaryMax,
 			"no boundary was generated cutting at Gamma, so Gamma_h names the "

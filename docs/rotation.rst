@@ -189,7 +189,9 @@ the magnetic axis and not a flux-surface quantity at all.
 The midplane gauge
 ~~~~~~~~~~~~~~~~~~
 
-A mirror takes the other local gauge, ``[source] Gauge = "midplane"``:
+A mirror takes the other local gauge, ``[source] Gauge = "midplane"``, its
+default beside ``SupportShape = "box"`` unless the file gives a
+``ReferenceRadius``:
 
 .. math::
 
@@ -205,8 +207,13 @@ densities to one radius through
 *linear in the species mass*. On a mirror at Mach 6 that factor spans hundreds of
 decades for carbon, past a double's :math:`e^{709.8}`, so a three-species mirror
 at its operating point cannot be written down in the fixed-radius gauge at all.
-Under the midplane gauge the factor is one on every surface by construction, and
-each ``Density`` table spans only the physical density range.
+And a fixed radius need not cut every surface: a surface it misses is
+re-referenced at a radius it never reaches. Short of the overflow the spread
+still costs Newton: GF1's carbon re-posed at 0.12, 0.2 and 0.3 m spans 24, 37
+and 64 decades, and Newton is quadratic, stalls near 1e-6, and fails
+(``MEASUREMENTS.md`` M-SESSION-11). Under the midplane gauge the factor is one
+on every surface by construction, and each ``Density`` table spans only the
+physical density range.
 
 **Why it is a mirror's only.** It is one condition per surface only where
 :math:`\psi` is monotone along :math:`z = 0`. A tokamak's midplane crosses every
@@ -252,7 +259,9 @@ fixed-radius statement of the same plasma, as the test suite's mirror cases are.
 
 ``examples/mirror-three-species.toml`` is the worked example: electrons,
 deuterons and carbon at Mach 6 on the mirror of :ref:`rotation-mirror`, with
-densities that fall to a millionth of their peak at the labels.
+densities that fall to a millionth of their peak at the labels. At ``k = 2``
+and ``PlasmaSize`` 0.035 its labels are within 3e-7 of a refined reference,
+the cheapest setting within 5e-7 (``MEASUREMENTS.md`` M-498).
 
 .. code-block:: sh
 
@@ -517,7 +526,15 @@ file:
 It is ``geq``'s machine and ``geq``'s problem — two coil packs carried as twenty
 point filaments, electrons and deuterons in rigid rotation — which the test
 suite also poses through the library and compares with the binary's answer
-degree of freedom for degree of freedom.
+degree of freedom for degree of freedom, at its own coarser resolution.
+
+**The file's resolution is the cheapest that puts both labels within 5e-7 of
+a refined reference**: ``k = 2`` at ``PlasmaSize`` 0.02, within 3e-7, in about
+forty seconds on four threads (``MEASUREMENTS.md`` M-498); at 0.1, where the
+test suite runs it, they are 2e-5 and 6e-4 off, a resolution not yet in the
+asymptotic range (M-494). ``[adaptivity]`` does not get there cheaper: its
+estimator refines the current peak at the midplane, while ``ψ_inner`` is
+read at the electrode, which it reaches only after seven cycles (M-497).
 
 Nothing in the rotating source changes for a mirror. What changes is how the
 free-boundary problem is posed, since every free-boundary default — a magnetic
@@ -629,8 +646,16 @@ cutoff :math:`|z| \le z_{\mathrm{edge}}` is **prescribed**, at or near the
 throat, and it is a modelling approximation: where current still flows there it
 is a jump in :math:`F`. So the run reports the current density it cuts through
 beside the peak (``axial cutoff`` on the console, ``axial_cutoff_relative`` in
-the ``.nc``), and ``[mesh.generate] AlignPlasma`` puts the cutoff on element
-faces, since a jump across a line that cuts elements costs the order.
+the ``.nc``), and ``[mesh.generate] AlignPlasma`` meshes the cutoff as element
+faces, since a jump across a line that cuts elements costs the order: each end
+a polygon on the field-perpendicular line through the throat, so the field
+crosses it as nearly normally as straight faces allow. It also prints
+:math:`\mu_0 a |j_\phi| / B` on the cutoff's faces, with
+:math:`a = |B|/|\nabla B|`: the plasma current there against the field's own
+scale. The box's edges end on the cutoff as if :math:`\nabla \times B
+\approx 0` there, so the run warns when the ratio exceeds ``[source]
+ThroatWarningRatio``, 0.1 by default: the user's chosen modelling tolerance,
+not derived, to be tightened once real mirror runs exist.
 
 The box is defined pointwise, so it needs no seed and no connected component:
 the element-level fill that keeps a tokamak's support to the component around

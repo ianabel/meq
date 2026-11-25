@@ -104,6 +104,14 @@ solutions `max ψ_h` 1.0% apart (→ **[M-26](MEASUREMENTS.md#m-26)**; `CLAUDE_H
 *Should `PicardThenNewton` simply be the default?*). No test prints the
 comparison on the current Picard map (M-303). A key
 that silently changes which equilibrium is reported is not a performance key.
+**`[discretisation] CutRule` is a discretisation choice, not a solver knob**:
+the exact cut rule at the plasma edge and the fixed rule are two
+discretisations of one equilibrium, 6.4e-08 of `ψ_inner` apart on the
+mirror at `k = 2`, PlasmaSize 0.1, where halving `PlasmaSize` moves it 1.1e-07
+(→ **[M-491](MEASUREMENTS.md#m-491)**). True by default beside a box
+support, refused elsewhere until CE-5; under `--device` it is the cut rule's
+device route for an mhd box (CE-6) and refused for a rotating one, whose
+source has no device form (`CLAUDE_DRIVER.md`, *The two performance keys*).
 
 **The device path reproduces the host.** Under `--device cuda` the production
 cases match `--device cpu` to every printed digit, upstream's four
@@ -144,7 +152,7 @@ the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
 | toroidal flow | FL-0 to FL-8, **done** | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
 | solution inversion | IN-A to IN-P, **done** | `docs/flux_surfaces.rst`, `docs/surface_geometry.rst`, `CLAUDE_INVERSION.md` |
 | free boundary | FB-A to FB-7 done or answered, FB-6 met, XP-0 to XP-4 done — MEQ reproduces `freegs4e`'s diverted equilibrium | `docs/free_boundary.rst`, `CLAUDE_FB.md` |
-| rotating mirror | MR-0 to MR-5 and both midplane gauges done — every free-boundary mirror run reports the fraction of `∫|F|/R` its answer puts beyond `Γ` and warns above 1e-4, exactly zero on both shipped examples (M-310); MEQ solves geq's rotating mirror and agrees with it to geq's own resolution in either gauge (M-261 to M-263, M-278); `examples/mirror-rotating.toml` runs it through the driver (M-264) with the inner label `ψ_inner` at the limiting electrode, `[boundary.electrode]`, started like `ψ_bnd` at the starting state's flux at its point (so `PsiAxis` and `[source.axis]` are refused beside the box), adaptively under a judged estimator (M-279), on the card (M-280), and with no retry rung beside the box (M-277); `examples/mirror-three-species.toml` solves e, D and C⁶⁺ at `M = 6` in the midplane gauge (M-278), quadratic with `R₀` at 32 knots as border unknowns (M-283, M-284); `Gauge = "vacuum-midplane"` pins the potential on the vacuum's crossing, quadratic with an exact Jacobian (M-281), and the `.nc` carries the true-midplane densities (M-282). A box support defaults to `τ = 3/max(R, 0.1 m)` (`meq::MirrorStabilisation`, M-293): the three-species ceiling at constant `τ = 1` was the stabilisation's fold inside one element (M-291), and under the default 2e19 converges on level 0 in both midplane gauges and 5e19 in the midplane gauge, asserted; only the vacuum-midplane gauge has a fold of its own, near 4.16e19 (M-294). Under `--device` both gauges reproduce the host (M-318). Open: `TODO`, *The free-boundary mirror: what is still open* | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
+| rotating mirror | MR-0 to MR-5 and both midplane gauges done — every free-boundary mirror run reports the fraction of `∫|F|/R` its answer puts beyond `Γ` and warns above 1e-4, exactly zero on both shipped examples (M-310); MEQ solves geq's rotating mirror and agrees with it to geq's own resolution in either gauge (M-261 to M-263, M-278); `examples/mirror-rotating.toml` runs it through the driver (M-264) with the inner label `ψ_inner` at the limiting electrode, `[boundary.electrode]`, started like `ψ_bnd` at the starting state's flux at its point (so `PsiAxis` and `[source.axis]` are refused beside the box), adaptively under a judged estimator (M-279), on the card (M-280), and with no retry rung beside the box (M-277); `examples/mirror-three-species.toml` solves e, D and C⁶⁺ at `M = 6` in the midplane gauge (M-278), quadratic with `R₀` at 32 knots as border unknowns (M-283, M-284); `Gauge = "vacuum-midplane"` pins the potential on the vacuum's crossing, quadratic with an exact Jacobian (M-281), and the `.nc` carries the true-midplane densities (M-282). A box support defaults to `τ = 3/max(R, 0.1 m)` (`meq::MirrorStabilisation`, M-293): the three-species ceiling at constant `τ = 1` was the stabilisation's fold inside one element (M-291), and under the default 2e19 converges on level 0 in both midplane gauges and 5e19 in the midplane gauge, asserted; only the vacuum-midplane gauge has a fold of its own, near 4.16e19 (M-294). Under `--device` both gauges reproduce the host (M-318). A box runs on the exact cut rule at `j = 0` by default (`[discretisation] CutRule`, CE-8, M-472 to M-476, M-491), its ends meshed fitted to the field (M-490), and on the device for an mhd box (CE-6); a rotating mirror runs there with `CutRule = false`. Open: `TODO`, *The free-boundary mirror: what is still open* | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
 | element regions | ER-0 to ER-3 done — each element's material fractions, the material, circuit and permeability curve tables in the `.nc`, VTK cell data and the `node_material` grid mask, classified by the solver's own source predicate (M-267, M-270) | `docs/output.rst`, `CLAUDE_DRIVER.md` |
 | conductors out of the mesh | CS-0 to CS-C done — `[conductors] Model` takes the coils out of the mesh as `ψ = ψ_c + ψ_p`, `ψ_c` exact, as rectangles or filaments, with the meshed coil the default and the split's cross-check (M-143 to M-145, M-147 to M-150); on a machine the filament model reproduces `freegs4e`'s point-filament DIII-D below M-111's floor (M-154); `ψ_c` and `q_c` cached at the solver's own points. Open: a shipped MAST-U filament case (`TODO`) | `docs/conductors.rst`, `CLAUDE_FB.md` |
 | inverse solve | IV-0 to IV-6 done — coil currents are border unknowns, `[inverse]` runs through the driver and exits 4 on a best fit (M-250, M-252, M-253) | `INVERSE-AND-RECONSTRUCTION-PLAN.md`, `CLAUDE_FB.md` |
@@ -180,7 +188,9 @@ From the project directory, `..`:
 
 ```sh
 git -C source submodule update --init --recursive     # extern/toml11
-cmake -S source -B builds/double -DMFEM_DIR=$PWD/../mfem/install-nocuda
+cmake -S source -B builds/double -DMFEM_DIR=$PWD/../mfem/install-nocuda \
+      -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache       # every tree; worktrees share objects
 cmake --build builds/double -j6
 cmake --install builds/double                         # -> install/double
 cd builds/double && OMP_NUM_THREADS=4 ctest -j4
@@ -188,7 +198,7 @@ cd builds/double && OMP_NUM_THREADS=4 ctest -j4
 
 **`builds/double` is CPU-only**, against `../../mfem/install-nocuda` (the CUDA
 install's options and commit, less `MFEM_USE_CUDA`/`CUDSS`, PIC, SUNDIALS from
-`../../sundials/install`). Its nine `*Device.cpp` files are host stubs, so its
+`../../sundials/install`). Its ten `*Device.cpp` files are host stubs, so its
 `debug` arms run the **host fallbacks under a Device**, and the device unit
 cases that assert a kernel ran skip loudly (`tests/unit/DeviceKernels.hpp`).
 **`builds/single` is the CUDA build**, `-DMFEM_DIR=$PWD/../mfem/install-single
@@ -229,17 +239,52 @@ path that as built already comes within 0.086 m of the 0.1 m cap: CE-5's
 branch control for a cold diverted solve is what fixes them
 (→ **[M-455](MEASUREMENTS.md#m-455)**), and in single the split's case is
 the only one of these four that runs, the other three in double only; a
-single build adds `DriverAcceptance`, whose
-`aWarmAdaptiveCycleConvergesOnTheNewtonRung` names an adaptive crawl
-(→ **[M-312](MEASUREMENTS.md#m-312)**), three q-driven cases, and
-`MirrorGeometry`, whose open-line tracer floors
-positions near 5e-6 relative in single even on the exact field, so the vacuum
-`k = 1` rates, the `V′` gap and both exact-field cases, symmetric and
-asymmetric, miss with no floor approved
-(→ **[M-444](MEASUREMENTS.md#m-444)**, `PYTHON-PLAN.md` PY-5, the user's decision).
-`SafetyFactorSolver`'s round trip (1.0e-6 against 1e-7, its `cuda` arm with
-it) and `QDrivenCurvedBoundary` (converged, `g²` 1.5e-5 against 2.4e-6) are
-the evaluation's own floor: the map's q is 1.5e-6 from double's.
+single build adds `CutRouteParity`'s `theCutRuleSolvesAsOnTheHost` in both
+device arms: the cut rule under a Device reaches the host's answer to
+single's floor and not to every printed digit (the limited machine's
+`ψ_bnd` in its seventh digit, the `j = 0` box at the host's field in its
+Newton count on `cuda` in two runs of three and in 8 steps against 12 on
+`debug`), the route carrying the cut rule's own derivative
+(→ **[M-576](MEASUREMENTS.md#m-576)**), and the
+diverted library fixture, on which single's host already takes another
+branch than double's, ends at the relocation cap under a Device: the
+residual's round-off, M-481's
+(→ **[M-513](MEASUREMENTS.md#m-513)**, **[M-514](MEASUREMENTS.md#m-514)**,
+`TODO`); and `DriverAcceptance`, whose
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung` exits 2 in single: cycle 2's
+bordered Newton stalls at 7.0e-2 of its first residual on the mesh double
+solves in 7 steps, and the retry rung fails, under every warm-start hand-off
+tried (→ **[M-562](MEASUREMENTS.md#m-562)**, M-312's crawl); the limited
+tokamak in single lands 1.7e-4 from double's cold, the flux block's residual
+noise amplified (→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
+`MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
+`B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
+`k = 1` rates and `V′` gap hold at 1e-6 in both builds
+(→ **[M-477](MEASUREMENTS.md#m-477)**). `q_h` recovered from a `real_t` trace has a
+floor of the trace's rounding differentiated, 16× its 0.43ε at `n = 16`
+(→ **[M-479](MEASUREMENTS.md#m-479)**), and the limited tokamak's gap is the
+residual's evaluation round-off amplified, not its state's: double's residual
+on a float-rounded state holds `psi_ax` within two ulps
+(→ **[M-481](MEASUREMENTS.md#m-481)**). Under the filament split the mirrors
+already meet 5e-7 in the total field (→ **[M-482](MEASUREMENTS.md#m-482)**),
+the target for every final quantity in both builds, so that a run can stay
+wholly in single. What reaches 5e-7 for the tokamaks is a residual evaluated
+without its
+round-off, requested of MFEM
+(`../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md`); `[solver]
+CompensatedResidual` is refused until it lands (`TODO`, *Single precision at
+double's standard*). A restart whose inputs' fingerprint matches the file's
+is exact, and any other takes its first step, so a warm resolve registers a
+change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**). A
+given start whose axis row already meets the request is an answer's
+neighbour and its first step is coupled wherever the line search takes it
+whole, so a warm resolve converges quadratically from it in both builds; a
+start from another problem's answer, or a neighbour whose coupled step
+would be damped, keeps the decoupled first step
+(→ **[M-542](MEASUREMENTS.md#m-542)**).
+`SafetyFactorSolver`'s round trip (5.9e-7 against 5e-7; its `cuda` arm
+meets it at 1.3e-7) and `QDrivenCurvedBoundary` (converged, `g²` 1.1e-5 against 2.4e-6)
+read the map's own floor.
 `QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
 over nine `gg′` draws, 45ε at worst, and `DriverAcceptance`'s
 `theDriverSolvesForTheToroidalField` reads 11ε to 21ε by the take; both pass
@@ -271,7 +316,13 @@ axis carried into the family's label and divided by the innermost `Ψ_N`
 default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
-**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). The anisotropic suites are qualified
+**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). `MirrorBoxCutRule` is red in single on
+three cases: its assembled Jacobian and the following `τ`'s read the
+residual's evaluation round-off through `J⁻¹` at the largest step the cut
+rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
+**[M-563](MEASUREMENTS.md#m-563)**), and its
+throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
+`TODO`). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its
@@ -395,7 +446,7 @@ the zero axis spread must not move.
 
 **MEQ links `../../mfem/install-nocuda` (`builds/double`) and
 `../../mfem/install-single` (`builds/single`)**: MFEM 4.10.1 built from branch
-**`meq-integration`** in `../../mfem/mfem-src`, a local merge of nineteen branches
+**`meq-integration`** in `../../mfem/mfem-src`, a local merge of twenty branches
 that exists only to be built against — never pushed, refreshed by merging the
 upstream tips (the upstream session merges into it too), tagged before a
 re-creation. `mfem/master` will not do.
@@ -484,7 +535,8 @@ The checklist; the measurement and the story of each is in the file named.
 * **`Mesh::FindPoints` is not reentrant and is `O(elements × points)`.**
 * **`TransformBack()` clamps an outside point onto the element** (its default
   solver is `NewtonElementProject`), so an overshoot read off the reference
-  coordinates is zero. Use an unprojected `InverseElementTransformation`.
+  coordinates is zero. Use an unprojected `InverseElementTransformation`, or,
+  as `meq::PointLocator`'s snap does, rank by the physical miss `|pt − T(ip)|`.
 * **A `SubMesh` keeps a pointer to its parent**; anything returning one must
   outlive the parent.
 * **A decorator that overrides `Mult()` and not `ArrayMult()` silently
@@ -513,9 +565,21 @@ The checklist; the measurement and the story of each is in the file named.
   beside a box a `Tau` with no `TauScaling` is refused, since it would be
   `τ₀` in m⁻¹ there and a constant in m⁻² elsewhere (M-294).
   **`TauFollowsReaction = θ` makes `τ` a function of the state**, raised only
-  where the reaction would fold an element, with an exact Jacobian; off by
-  default, **host only and refused under `--device`**, because the live face
-  constraint takes every batched route away (M-348, M-349, DEVICE-PLAN.md §8).
+  where the reaction would fold an element, with an exact Jacobian; beside
+  the exact cut rule each face point reads `c` as the rule classifies it
+  (`SourceIntegrator::cutAdmits()`, M-563). **It is the HOST's default at
+  `θ = 10`** wherever the file sets no `Tau`, `TauScaling` or
+  `TauFloorRadius` (`Run::Impl::followingTheta()`; an empirical margin, the
+  user's exception to derived defaults, M-348, M-349, M-564), and not beside
+  a Solov'ev source; a `q`-driven run takes it, its tangents' `ψ*` and `q*`
+  carrying `τ`'s derivative (`reconstructFields()` through MFEM's
+  `ReconstructTangent()`, → **[M-575](MEASUREMENTS.md#m-575)**); **under `--device`, `cpu` included, the
+  default is the fixed `τ` and the key is refused**: its residual and
+  gradient take upstream's seam (M-540), but its border columns, its
+  reconstruction and the reconstruction's tangent, and a rotating source's
+  residual are host loops
+  (DEVICE-PLAN.md §8). So host and device defaults differ, and a parity
+  comparison sets `Tau` or runs every arm under `--device`.
 * **`TauScaling = "diffusion"` is `τ₀/max(R, R_f)`, and `R_f ≤ 0` is
   refused**: an unbounded `τ₀/R` costs `q` half an order on any mesh touching
   `R = 0`, since the face rule makes `τ h` constant there, and gives `τ ~ 1e18`
@@ -607,12 +671,21 @@ src/meq/     the library: Run (one run of meq, which every front end
              Materials (the element material table and
              its record, MFEM-free); CriticalPoints, FluxSurfaces, SurfaceAverage,
              SurfaceFit, Zernike (the inversion); MirrorGeometry (MFEM-free)
-             and MirrorExtraction (a box mirror's field lines, PY-5);
+             and MirrorExtraction (a box mirror's field lines traced, PY-5:
+             the band's cross-check, and a session's until its swap);
+             InverseBand and InverseBandFamily (MFEM-free: a mirror's
+             band as a field-aligned inverse equilibrium, and the open
+             field lines the run serves read off it,
+             INVERSE-EQUILIBRIUM-PLAN.md);
              ConductorStore (psi_c on
              disk, MFEM-free, a CACHE at the solver's own points -- CS-C);
              DeviceBasis, AxisSearch, ResidentIterate (device routes);
              Crossings, StageChecksum (device instruments, not part of the
-             solve). See CLAUDE_DEVICE.md for the device files.
+             solve). See CLAUDE_DEVICE.md for the device files. Dual
+             (forward-mode derivatives along W directions, host and device,
+             and the implicit-function step for a root or a least-squares
+             fit: a derivative is one Newton step in the dual type from
+             the converged answer, never the iterations differentiated).
 apps/        meq.cpp (the command line: argv, --help, --version,
              --mesh-command and the exit code, over meq::Run),
              meq-convert.cpp (the GLVis and ParaView files from a
@@ -655,7 +728,7 @@ docs/        the Sphinx manual for Read the Docs; docs/manual/ is the older
 refs/        Refs.md is tracked; the PDFs are gitignored, fetch by doi.
 ```
 
-**NINE FILES IN `src/meq` ARE COMPILED BY A DEVICE COMPILER** —
+**TEN FILES IN `src/meq` ARE COMPILED BY A DEVICE COMPILER** —
 `*Device.cpp`, holding every `mfem::forall` in the tree, because `mfem::forall`
 `static_assert`s under `g++`. Without CUDA they are host stubs and the build is
 host-only and correct, which is what CI builds.
@@ -694,7 +767,7 @@ and is wrong") belongs in both.
 `meq_core`, `meq config.toml`. **External names keep their author's
 capitalisation** (`cuDSS`, with a `NOLINT` saying so). Enforced by
 `.clang-tidy`'s `readability-identifier-naming` through the `naming` ctests over
-every file in `src/meq` — except, on a CUDA build only, the nine device files,
+every file in `src/meq` — except, on a CUDA build only, the ten device files,
 because clang-tidy cannot read nvcc's flags; on a host build they are checked
 like everything else.
 

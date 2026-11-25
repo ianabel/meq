@@ -12,6 +12,7 @@
 #include "mfem.hpp"
 
 
+#include "meq/BandEdge.hpp"
 #include "meq/BoundaryShape.hpp"
 #include "meq/BuildInfo.hpp"
 #include "meq/Coils.hpp"
@@ -25,8 +26,12 @@
 #include "meq/Field.hpp"
 #include "meq/FluxExtraction.hpp"
 #include "meq/FluxFamily.hpp"
+#include "meq/CutRule.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Inverse.hpp"
+#include "meq/InverseBand.hpp"
+#include "meq/InverseBandFamily.hpp"
+#include "meq/PointLocator.hpp"
 #include "meq/LevelSet.hpp"
 #include "meq/MirrorExtraction.hpp"
 #include "meq/MirrorGeometry.hpp"
@@ -38,16 +43,19 @@
 #include "meq/SafetyFactorTangent.hpp"
 #include "meq/Sampler.hpp"
 #include "meq/SourceFactory.hpp"
+#include "meq/ThroatPolygon.hpp"
 #include "meq/StoredEquilibrium.hpp"
 #include "meq/WarmStart.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <chrono>
 #include <ctime>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -61,6 +69,206 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace
+{
+	/*
+	 * THE INPUTS' FINGERPRINT: a digest of what decides the problem, written
+	 * beside the state (`input_fingerprint`) and compared on a restart, so
+	 * that a restart whose inputs are the ones its state answers takes no
+	 * step and reproduces it to the bit, and any other takes the step its
+	 * change calls for however small (GradShafranovSolver::
+	 * setInitialStateExact(), MEASUREMENTS.md M-480).
+	 *
+	 * Over the configuration's values, tables sorted by key, [output] and
+	 * [initialguess] left out since they decide where an answer goes and
+	 * where the solve starts, not the answer; a key ending in `File` that
+	 * names a readable file by the BYTES of the file, so a table moved or a
+	 * path made absolute is the same input and a table edited is not;
+	 * floating values exactly (`%a`); then every table handed in as
+	 * RunOptions::profiles and the held crossing, knot by knot, and the
+	 * build's precision. Two FNV-1a digests, 32 hex digits.
+	 */
+	struct Digest
+	{
+		std::uint64_t a = 1469598103934665603ULL;
+		std::uint64_t b = 1099511628211ULL ^ 0x9e3779b97f4a7c15ULL;
+		void add( std::string const &text )
+		{
+			for ( unsigned char const c : text )
+			{
+				a = ( a ^ c )*1099511628211ULL;
+				b = ( b ^ c )*0x100000001b3ULL + 0x9e3779b97f4a7c15ULL;
+			}
+		}
+		std::string hex() const
+		{
+			char out[ 33 ];
+			std::snprintf( out, sizeof( out ), "%016llx%016llx",
+			               static_cast<unsigned long long>( a ),
+			               static_cast<unsigned long long>( b ) );
+			return out;
+		}
+	};
+
+	std::string exactNumber( double value )
+	{
+		char out[ 64 ];
+		std::snprintf( out, sizeof( out ), "%a", value );
+		return out;
+	}
+
+	void canonicalValue( toml::value const &value, std::string const &key,
+	                     std::filesystem::path const &base, bool top, std::string &out )
+	{
+		if ( value.is_table() )
+		{
+			std::vector<std::string> keys;
+			for ( auto const &entry : value.as_table() )
+				if ( !top || ( entry.first != "output" && entry.first != "initialguess" ) )
+					keys.push_back( entry.first );
+			std::sort( keys.begin(), keys.end() );
+			out += "{";
+			for ( std::string const &k : keys )
+			{
+				out += k + "=";
+				canonicalValue( value.as_table().at( k ), k, base, false, out );
+				out += ";";
+			}
+			out += "}";
+		}
+		else if ( value.is_array() )
+		{
+			out += "[";
+			for ( toml::value const &element : value.as_array() )
+			{
+				canonicalValue( element, key, base, false, out );
+				out += ",";
+			}
+			out += "]";
+		}
+		else if ( value.is_string() )
+		{
+			std::string const &text = value.as_string();
+			bool const names = key.size() >= 4 && key.compare( key.size() - 4, 4, "File" ) == 0;
+			std::filesystem::path path( text );
+			if ( names && path.is_relative() )
+				path = base/path;
+			std::error_code error;
+			if ( names && std::filesystem::is_regular_file( path, error ) )
+			{
+				std::ifstream file( path, std::ios::binary );
+				Digest bytes;
+				bytes.add( std::string( ( std::istreambuf_iterator<char>( file ) ),
+				                        std::istreambuf_iterator<char>() ) );
+				out += "file:" + bytes.hex();
+			}
+			else
+				out += "\"" + text + "\"";
+		}
+		else if ( value.is_floating() )
+			out += exactNumber( value.as_floating() );
+		else if ( value.is_integer() )
+			out += std::to_string( value.as_integer() );
+		else if ( value.is_boolean() )
+			out += value.as_boolean() ? "true" : "false";
+		else
+			out += toml::format( value );
+	}
+
+	/**
+	 * THE BAND TABLES EXTENDED TO THE LABELS (PYTHON-PLAN.md PY-6, *The
+	 * edge*): each of @a bands by meq::BandEdgeExtension at alpha
+	 * `[output] MirrorBandEdge` and `[source]`'s BandEdge* keys, the edge
+	 * order derived as the polynomial degree, into @a tables, which the
+	 * source then reads like any other. A rotating box's only, since only a
+	 * box has two labels and only a rotating source takes tables; a slot in
+	 * both maps is refused rather than one of the two silently winning.
+	 * Returns the extension's options for the report, and in @a summary
+	 * each slot with its kind and the interval count in force.
+	 *
+	 * @throws std::invalid_argument for any of those, or as the extension
+	 *         refuses a band, naming the slot.
+	 */
+	meq::BandEdgeOptions extendBandTables( meq::Configuration const &config,
+	                                       meq::BandProfiles const &bands,
+	                                       meq::ProfileTables &tables, std::string &summary )
+	{
+		summary.clear();
+		meq::SourceConfig const &source = config.getSource();
+		meq::BandEdgeOptions options;
+		options.alpha = config.getOutput().mirrorBandEdge;
+		options.edgeOrder = source.bandEdgeOrder.value_or( config.getDiscretisation().polynomialDegree );
+		options.smoothness = source.bandEdgeSmoothness;
+		options.intervals = source.bandEdgeIntervals;
+		if ( bands.empty() )
+			return options;
+
+		if ( source.type != meq::SourceType::Rotating || !source.supportIsBox() )
+			throw std::invalid_argument(
+				"band tables -- profiles on psi_N in [ alpha, 1 - alpha ], extended by MEQ to the "
+				"labels -- are a rotating mirror's: they need [source] Type = \"rotating\" and "
+				"SupportShape = \"box\", whose two labels the extension reaches" );
+		for ( auto const &entry : bands )
+		{
+			if ( tables.count( entry.first ) )
+				throw std::invalid_argument( "the slot \"" + entry.first + "\" is given both as a table and as a "
+				                             "band table: give one" );
+			try
+			{
+				meq::BandEdgeKind const kind = meq::bandEdgeKindOfSlot( entry.first );
+				if ( !meq::bandEdgeSlotIsRead( entry.first ) )
+					throw std::invalid_argument( "no source reads this slot yet: the band-edge map takes it "
+					                             "(meq::bandEdgeKindOfSlot()), and the rotating source reads "
+					                             "the Maxwellians' density, temperature and Omega" );
+				meq::BandEdgeExtension const extension( options, kind );
+				tables[ entry.first ] = extension.table( entry.second, meq::bandEdgeSignFree( entry.first ) );
+				summary += ( summary.empty() ? "" : "; " ) + entry.first + " ("
+				           + ( kind == meq::BandEdgeKind::Vanishing ? "vanishing" : "held" ) + ", "
+				           + std::to_string( entry.second.size() ) + " knots, "
+				           + std::to_string( extension.intervals() ) + " intervals a side)";
+			}
+			catch ( std::invalid_argument const &error )
+			{
+				throw std::invalid_argument( "the band table for \"" + entry.first + "\": " + error.what() );
+			}
+		}
+		return options;
+	}
+
+	/// The configuration's half of inputFingerprint(): the precision and the
+	/// canonical document, files it names read through `base`. A session keeps
+	/// it, since the document is fixed for the run and only its tables move.
+	std::string documentFingerprintText( toml::value const &document,
+	                                     std::filesystem::path const &base )
+	{
+		std::string text = std::string( "precision:" ) + meq::realPrecision() + ";";
+		canonicalValue( document, std::string(), base, true, text );
+		return text;
+	}
+
+	/// The digest of a run's inputs: the document's text from
+	/// documentFingerprintText(), the tables and the held crossing.
+	std::string inputFingerprint( std::string text, meq::ProfileTables const &profiles,
+	                              std::vector<meq::Knot> const &heldCrossing )
+	{
+		for ( auto const &entry : profiles )
+		{
+			text += "table:" + entry.first + ":"
+			        + std::to_string( static_cast<int>( entry.second.abscissa ) ) + ":";
+			for ( meq::Knot const &k : entry.second.knots )
+				text += exactNumber( k.psi ) + "," + exactNumber( k.value ) + ","
+				        + exactNumber( k.derivative ) + ";";
+		}
+		text += "held:";
+		for ( meq::Knot const &k : heldCrossing )
+			text += exactNumber( k.psi ) + "," + exactNumber( k.value ) + ","
+			        + exactNumber( k.derivative ) + ";";
+		Digest digest;
+		digest.add( text );
+		return digest.hex();
+	}
+}
 
 namespace
 {
@@ -769,8 +977,10 @@ struct meq::Run::Impl
 		  configText( options.configText ),
 		  baseDirectory( options.baseDirectory ),
 		  profiles( options.profiles ),
+		  bandProfiles( options.bandProfiles ),
 		  restartFrom( options.restartFrom ),
 		  heldCrossing( options.heldCrossing ),
+		  mirrorDecisions( options.mirrorDecisions ),
 		  version( options.version ),
 		  deviceName( options.deviceName ),
 		  deviceGiven( options.deviceGiven ),
@@ -787,17 +997,44 @@ struct meq::Run::Impl
 	int configure();
 	int setUp();
 	int solve();
+
+	/*
+	 * THE MARGIN THIS RUN'S TAU FOLLOWS THE REACTION BY, or 0 for a fixed tau.
+	 * The file's TauFollowsReaction where it gives one. Absent, the HOST'S
+	 * DEFAULT is the following tau at DiscretisationConfig::
+	 * defaultTauFollowsReaction, and a fixed tau wherever the file fixes tau
+	 * (Tau, TauScaling or TauFloorRadius), under --device (any, cpu included,
+	 * so a parity run compares one discretisation: the following tau's
+	 * border columns, the reconstruction and its tangent and a rotating
+	 * source's residual are host loops, DEVICE-PLAN.md section 8) and beside a
+	 * Solov'ev source (no reaction). A q-driven run takes it too: its
+	 * tangents' psi* carry tau's derivative (MEASUREMENTS.md M-575). A fixed
+	 * tau's answer is checked against
+	 * the element fold criterion and refused past it (MEASUREMENTS.md M-560).
+	 */
+	double followingTheta() const;
 	int write();
 
 	// ---- the session: Run::resolve() and Run::snapshot() ----------------
 	void buildSources();
-	/// Why this run cannot be re-solved in memory, as a message, or empty.
-	std::string sessionRefusal() const;
+	/// Why this run cannot be re-solved in memory at @a incoming beside the
+	/// tables it holds, as a message, or empty.
+	std::string sessionRefusal( meq::SessionInput const &incoming ) const;
 	/// The solved state as a snapshot, without its family.
 	std::shared_ptr<meq::EquilibriumSnapshot> captureState() const;
 	void seedFromSession( meq::GradShafranovSolver &solverIn );
-	int resolve( meq::ProfileTables const &tables,
+	int resolve( meq::SessionInput const &input,
 	             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm );
+	/*
+	 * BESIDE A BOX, THE MIRROR EXTRACTION'S DECISIONS, FROZEN FOR THE RUN
+	 * (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): RunOptions'
+	 * mirrorDecisions, completed by the first extraction -- its lines, node
+	 * count and each line's modes -- and every later extraction, a resolve's
+	 * included, takes them. A run property, not a state's, so a failed
+	 * resolve does not restore it: it was decided by an extraction that
+	 * succeeded.
+	 */
+	meq::MirrorDecisions mirrorDecisions;
 	/// This run's identity, which its snapshots carry, and how many solves
 	/// it has completed.
 	std::uint64_t const sessionId = nextSessionId();
@@ -846,7 +1083,17 @@ struct meq::Run::Impl
 	std::string const argument;
 	std::string const configText;
 	std::string const baseDirectory;
+	// options.profiles, and after configure() the band tables extended into
+	// it (extendBandTables()): what the source reads.
 	meq::ProfileTables profiles;
+	meq::BandProfiles const bandProfiles;
+	// The extension in force, and each band table's slot and kind, for the
+	// report and the .nc.
+	meq::BandEdgeOptions bandEdge;
+	std::string bandSummary;
+	// The band tables the source's profiles were extended from: bandProfiles,
+	// and after each resolve() the slots it handed over on the band.
+	meq::BandProfiles bandsInForce;
 	std::string const restartFrom;
 	std::vector<meq::Knot> const heldCrossing;
 
@@ -859,6 +1106,27 @@ struct meq::Run::Impl
 	}
 
 	std::vector<meq::Knot> answerCrossing();
+
+	/**
+	 * THE BAND EDGES ON THE ANSWER (PYTHON-PLAN.md PY-6): each species'
+	 * density and |F|/R where the band's edge surfaces, psi_N = alpha and
+	 * 1 - alpha, cross z = 0, each against its own peak along the solved
+	 * midplane crossing over [ 0, 1 ]. The densities are the true-midplane
+	 * ones the .nc writes (meq::densityOnCurve()), whatever the gauge; |F|/R
+	 * is mu0 |j_phi|, as RotatingSource::labelCheck() reads it. Inner is
+	 * psi_N = alpha, beside the electrode's label.
+	 */
+	struct BandEdgeRatios
+	{
+		bool applies = false;
+		std::vector<std::string> species;
+		std::vector<std::array<double, 2>> density;
+		std::array<double, 2> source{};
+		double warningRatio = meq::bandEdgeWarningRatioDefault;
+		double largest = 0.0;
+	};
+	BandEdgeRatios bandEdgeRatios();
+	BandEdgeRatios bandEdgeReport;
 	void ensurePostProcessed();
 
 	/*
@@ -901,6 +1169,19 @@ struct meq::Run::Impl
 	/// Held as writtenSurfaces, and the family as writtenMirror.
 	meq::MirrorGeometry writeMirrorSurfaces( std::string const &file );
 	std::shared_ptr<meq::MirrorGeometry const> writtenMirror;
+	meq::Run::InverseBandResult inverseBand( meq::Run::InverseBandRequest const &request );
+	meq::BandFlux bandFlux();
+	meq::InverseBandProblem bandProblem( double alpha, bool smoothEnds, meq::BandEnds &ends,
+	                                     meq::BandWarmStartOptions &rays );
+	/// The band at its derived counts, solved once per state (bandFamily()).
+	std::shared_ptr<meq::Run::InverseBandResult const> solvedBand;
+	meq::MirrorGeometry bandFamily( std::vector<double> const &labels, std::size_t psiNodes = 0,
+	                                std::size_t sigmaNodes = 0, std::size_t sigmaDomains = 0,
+	                                std::size_t lineNodes = 0 );
+	/// The box mirror's open field lines of the solved state at the session's
+	/// decisions, off the band (bandFamily()); freezes what is not decided.
+	meq::MirrorGeometry bandMirror();
+	meq::MirrorGeometry extractedMirror();
 	meq::Run::Samples samplesAt( std::vector<double> const &radius,
 	                             std::vector<double> const &z );
 	int sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction const &field,
@@ -908,6 +1189,12 @@ struct meq::Run::Impl
 	                  std::vector<double> &bZ );
 	/// writeRestart()'s stem while it writes, and empty otherwise.
 	std::string restartStem;
+	/// inputFingerprint() of this run's inputs, set by prepare() and by every
+	/// resolve(), whose tables are inputs: a .nc written after a resolve says
+	/// which tables its state answers.
+	std::string inputDigest;
+	/// documentFingerprintText() of the configuration, set by prepare().
+	std::string inputDocumentText;
 	/// The root group of the last .nc the write phase wrote, or null.
 	std::shared_ptr<meq::Dataset const> written;
 	std::string const version;
@@ -1009,6 +1296,20 @@ struct meq::Run::Impl
 	std::unique_ptr<mfem::FiniteElementCollection> previousCollection;
 	std::unique_ptr<mfem::FiniteElementSpace> previousSpace;
 	std::unique_ptr<mfem::GridFunction> previousPotential;
+	/// The previous cycle's q_h on its own mesh, and its transfer path's
+	/// search length, for the warm start's band (FieldTransfer::
+	/// setBandContinuation()); curved runs only.
+	std::unique_ptr<mfem::FiniteElementCollection> previousFluxCollection;
+	std::unique_ptr<mfem::FiniteElementSpace> previousFluxSpace;
+	std::unique_ptr<mfem::GridFunction> previousFlux;
+	double previousSearchLength = 0.0;
+	int previousGammaH = 0;
+	/// The previous mesh's transfer paths, built as the cycle built its own,
+	/// for the band; after previousMesh, so it dies first.
+	std::unique_ptr<mfem::VertexConePath> previousPath;
+	/// The current cycle's transfer-path search length, the extension's own
+	/// transfer distance.
+	double pathSearchLength = 0.0;
 	std::unique_ptr<mfem::GridFunction> carried;
 	std::unique_ptr<mfem::GridFunction> sweepState;
 	int supportSweeps = 0;
@@ -1068,6 +1369,9 @@ namespace
 	struct SolvedState
 	{
 		meq::ProfileTables profiles;
+		meq::BandProfiles bandsInForce;
+		std::string bandSummary;
+		std::string inputDigest;
 		std::shared_ptr<meq::Source const> source;
 		std::shared_ptr<meq::NormalisedSource> normalised;
 		std::shared_ptr<meq::Source const> plasmaSource;
@@ -1109,6 +1413,9 @@ namespace
 		std::shared_ptr<meq::Dataset const> writtenSurfaces;
 		std::shared_ptr<meq::FluxSurfaceFamily const> writtenFamily;
 		std::shared_ptr<meq::MirrorGeometry const> writtenMirror;
+		/// The band the state's open field lines are read off: a resolve
+		/// starts without one, so a new equilibrium never reads the last's.
+		decltype( Impl::solvedBand ) solvedBand;
 		std::shared_ptr<meq::EquilibriumSnapshot const> currentSnapshot;
 		std::uint64_t sequence = 0;
 		std::vector<double> clocks;
@@ -1133,6 +1440,9 @@ namespace
 		{
 			using std::swap;
 			swap( profiles, impl.profiles );
+			swap( bandsInForce, impl.bandsInForce );
+			swap( bandSummary, impl.bandSummary );
+			swap( inputDigest, impl.inputDigest );
 			swap( source, impl.source );
 			swap( normalised, impl.normalised );
 			swap( plasmaSource, impl.plasmaSource );
@@ -1174,6 +1484,7 @@ namespace
 			swap( writtenSurfaces, impl.writtenSurfaces );
 			swap( writtenFamily, impl.writtenFamily );
 			swap( writtenMirror, impl.writtenMirror );
+			swap( solvedBand, impl.solvedBand );
 			swap( currentSnapshot, impl.currentSnapshot );
 			swap( sequence, impl.sequence );
 			swap( started, impl.started );
@@ -1284,8 +1595,23 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 		( *sessionGuess )( i ) = state( fluxSize + i );
 	solverIn.setInitialGuess( *sessionGuess );
 	solverIn.setInitialState( state, sessionWarm->exteriorCoefficients );
+	// THE SAME INPUTS, AS THE .nc RESTART READS ITS FINGERPRINT: the state is
+	// this problem's answer, and a start under the round-off gate takes no
+	// step. Any other is a changed input, and its first step is taken
+	// (M-480), so a change of any size registers.
+	if ( !sessionWarm->inputFingerprint.empty() && sessionWarm->inputFingerprint == inputDigest )
+		solverIn.setInitialStateExact();
 	if ( sessionWarm->psiBoundaryIsUnknown )
 		solverIn.setBoundaryFluxInitial( sessionWarm->psiBoundary );
+	// A box's inner label at the warm state's, exactly, as psi_bnd: not
+	// re-read off the state at the electrode, which a point evaluation
+	// returns to round-off and not to the bit.
+	if ( sessionWarm->hasPsiInner )
+		solverIn.setAxisFluxInitial( sessionWarm->psiInner );
+	// THE MIDPLANE GAUGE'S KNOTS, verbatim, as the labels: border unknowns of
+	// the same Newton (MANTA-EQUILIBRIUM-PLAN.md, DM3), so an exact restart
+	// is exact in them too. Cleared where the warm state has none.
+	solverIn.setMidplaneGaugeCrossingsInitial( sessionWarm->midplaneGaugeCrossings );
 	if ( sessionWarm->axisLocated )
 	{
 		try
@@ -1299,14 +1625,36 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 	}
 }
 
-std::string meq::Run::Impl::sessionRefusal() const
+std::string meq::Run::Impl::sessionRefusal( meq::SessionInput const &incoming ) const
 {
 	if ( adapt.enabled )
 		return "[adaptivity] rebuilds the mesh every cycle, so there is no mesh\n"
 		       "     a re-solve could restart its state on";
-	if ( config->getSource().supportIsBox() )
-		return "a mirror's box support iterates its R_midplane tables and labels\n"
-		       "     across solves, which a session does not carry";
+	/*
+	 * AN R_midplane TABLE, BY NAME: it is mapped into Psi through a crossing
+	 * held for one solve, the last answer's, and a front end iterates that map
+	 * across solves (PY-2b) -- an outer loop a session does not carry. The
+	 * box's labels and every gauge's knots are border unknowns of the one
+	 * bordered Newton, and are not refused.
+	 */
+	auto midplaneTable = [ & ]( meq::ProfileTables const &tables ) -> std::string
+	{
+		for ( auto const &entry : tables )
+			if ( entry.second.abscissa == meq::ProfileAbscissa::RMidplane )
+				return entry.first;
+		return {};
+	};
+	std::string slot = midplaneTable( incoming.profiles );
+	if ( slot.empty() )
+		for ( auto const &entry : profiles )
+			if ( incoming.profiles.count( entry.first ) == 0
+			     && entry.second.abscissa == meq::ProfileAbscissa::RMidplane )
+				slot = entry.first;
+	if ( !slot.empty() )
+		return "the table for \"" + slot + "\" is in R_midplane, mapped into Psi\n"
+		       "     through a midplane crossing held for one solve and iterated\n"
+		       "     across solves, which a session does not carry. Hand it in\n"
+		       "     psi_n, the session's label (MANTA-EQUILIBRIUM-PLAN.md, DM1)";
 	if ( !freeCircuits.empty() )
 		return "an [inverse] solve moves the coil set's currents, which every\n"
 		       "     solver of the run shares";
@@ -1322,11 +1670,22 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 	out->session = sessionId;
 	out->sequence = sequence;
 	out->profiles = profiles;
+	out->inputFingerprint = inputDigest;
 	mfem::Vector const &state = solver->state();
 	out->state.assign( state.HostRead(), state.HostRead() + state.Size() );
+	out->fluxSize = static_cast<std::size_t>( solver->flux().Size() );
+	out->potentialSize = static_cast<std::size_t>( solver->potential().Size() );
 	out->exteriorCoefficients = solver->exteriorCoefficients();
 	if ( normalised && !config->getSource().supportIsBox() )
 		out->psiAxis = solver->psiAxis();
+	// A box's inner label, at the electrode: the normalisation's inner value.
+	out->hasPsiInner = normalised && config->getSource().supportIsBox();
+	if ( out->hasPsiInner )
+	{
+		out->psiInner = solver->psiAxis();
+		out->electrodeR = config->getSource().axisPoint.radius;
+		out->electrodeZ = config->getSource().axisPoint.z;
+	}
 	out->psiBoundary = solver->psiBoundary();
 	out->psiBoundaryIsUnknown = config->getBoundary().limiter.given
 	                            || solver->xPointIsAnUnknown();
@@ -1352,11 +1711,21 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 		out->gSquaredKnots = toroidalField->labels();
 		out->gSquaredValues = toroidalField->values();
 	}
+	{
+		std::vector<double> const &crossings = solver->midplaneGaugeCrossings();
+		if ( !crossings.empty() )
+		{
+			meq::CardinalSpline const basis( 0.0, 1.0, crossings.size() );
+			for ( std::size_t k = 0; k < crossings.size(); ++k )
+				out->midplaneGaugeKnots.push_back( basis.knot( k ) );
+			out->midplaneGaugeCrossings = crossings;
+		}
+	}
 	out->newtonIterations = solver->newtonIterations();
 	return out;
 }
 
-int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
+int meq::Run::Impl::resolve( meq::SessionInput const &input,
                              std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
 {
 	// THE STATE TO START FROM, captured before anything is taken aside: the
@@ -1388,11 +1757,36 @@ int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
 	started = std::chrono::steady_clock::now();
 	startedCpu = cpuNow();
 
-	profiles = transaction.saved.profiles;
-	for ( auto const &entry : tables )
-		profiles[ entry.first ] = entry.second;
 	try
 	{
+		// THE TABLES: the run's, the slots handed over replacing theirs, and
+		// the band tables extended to the labels by the run's own map (MC-3)
+		// into the slots they name -- a slot handed over both ways refused.
+		for ( auto const &entry : input.bandProfiles )
+			if ( input.profiles.count( entry.first ) != 0 )
+				throw std::invalid_argument( "the slot \"" + entry.first + "\" is given both as a table and "
+				                             "as a band table: give one" );
+		// The band tables in force are re-extended whole, so that the report
+		// and the .nc's `band_tables` name every one.
+		profiles = transaction.saved.profiles;
+		bandsInForce = transaction.saved.bandsInForce;
+		for ( auto const &entry : bandsInForce )
+			profiles.erase( entry.first );
+		for ( auto const &entry : input.profiles )
+		{
+			bandsInForce.erase( entry.first );
+			profiles[ entry.first ] = entry.second;
+		}
+		for ( auto const &entry : input.bandProfiles )
+		{
+			profiles.erase( entry.first );
+			bandsInForce[ entry.first ] = entry.second;
+		}
+		extendBandTables( *config, bandsInForce, profiles, bandSummary );
+		// The tables are inputs: what this state answers is the configuration
+		// at these tables, and a .nc written from it says so (M-480's
+		// comparison).
+		inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing );
 		buildSources();
 	}
 	catch ( std::exception const &error )
@@ -1435,6 +1829,27 @@ int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
 		return code;
 	}
 
+	// THE BAND IS A FUNCTION OF THE STATE AND THE DECISIONS: a resolve that
+	// left the state bit-equal -- no Newton step, the same inputs, the same
+	// psi_inner, psi_boundary, gauge crossings and exterior -- keeps the band
+	// it had, and so serves the same open field lines to the bit. Any other
+	// resolve starts without one.
+	if ( transaction.saved.solvedBand && transaction.saved.solver
+	     && solver->newtonIterations() == 0 && transaction.saved.inputDigest == inputDigest )
+	{
+		meq::GradShafranovSolver const &before = *transaction.saved.solver;
+		mfem::Vector const &a = before.state();
+		mfem::Vector const &b = solver->state();
+		bool const same = a.Size() == b.Size()
+		                  && std::equal( a.HostRead(), a.HostRead() + a.Size(), b.HostRead() )
+		                  && before.psiAxis() == solver->psiAxis()
+		                  && before.psiBoundary() == solver->psiBoundary()
+		                  && before.midplaneGaugeCrossings() == solver->midplaneGaugeCrossings()
+		                  && before.exteriorCoefficients() == solver->exteriorCoefficients();
+		if ( same )
+			solvedBand = transaction.saved.solvedBand;
+	}
+
 	// The state this resolve replaced: its solver is the next spare, with the
 	// sources it points at.
 	spareSolver = std::move( transaction.saved.solver );
@@ -1447,7 +1862,80 @@ int meq::Run::Impl::resolve( meq::ProfileTables const &tables,
 	return nextPhase;
 }
 
-int meq::Run::resolve( ProfileTables const &tables,
+namespace
+{
+	/*
+	 * THE CONTENT AS THE BAND TABLES MEQ's SOURCE READS (MANTA-EQUILIBRIUM-
+	 * PLAN.md, DM3): each species' one Maxwellian into its Density and
+	 * Temperature slots, the rotation into Omega, beside `bandProfiles`, and
+	 * f_s and phi into the slots MC-3's map has for them ("species.<Name>.
+	 * Distribution", "Potential"), which the run refuses until a source reads
+	 * them. What the source cannot take -- a second Maxwellian, species
+	 * rotating differently -- and a slot stated twice are refused, by name, as
+	 * @a refusal, with no input returned.
+	 */
+	meq::SessionInput bandContent( meq::SessionInput const &input, std::string &refusal )
+	{
+		meq::SessionInput out;
+		out.profiles = input.profiles;
+		out.bandProfiles = input.bandProfiles;
+		auto state = [ & ]( std::string const &slot, meq::BandProfile const &table )
+		{
+			if ( table.x.empty() || !refusal.empty() )
+				return;
+			if ( out.bandProfiles.count( slot ) != 0 || out.profiles.count( slot ) != 0 )
+			{
+				refusal = "\"" + slot + "\" is stated twice, by a table and by the content";
+				return;
+			}
+			out.bandProfiles[ slot ] = table;
+		};
+		auto same = []( meq::BandProfile const &a, meq::BandProfile const &b )
+		{
+			return a.x == b.x && a.width == b.width && a.value == b.value && a.derivative == b.derivative;
+		};
+		meq::BandProfile const *rotation = nullptr;
+		std::string rotating;
+		for ( auto const &entry : input.species )
+		{
+			std::string const &name = entry.first;
+			meq::SpeciesContent const &content = entry.second;
+			if ( content.maxwellians.size() > 1 )
+				refusal = "species \"" + name + "\" is a sum of "
+				          + std::to_string( content.maxwellians.size() ) + " Maxwellians, and MEQ's "
+				          "source reads one a species until it reads the sum";
+			if ( !refusal.empty() )
+				return {};
+			state( "species." + name + ".Distribution", content.numerical.values );
+			if ( content.maxwellians.empty() )
+				continue;
+			meq::AnalyticMaxwellian const &maxwellian = content.maxwellians.front();
+			state( "species." + name + ".Density", maxwellian.density );
+			state( "species." + name + ".Temperature", maxwellian.temperature );
+			if ( !maxwellian.rotation.x.empty() )
+			{
+				if ( rotation == nullptr )
+				{
+					rotation = &maxwellian.rotation;
+					rotating = name;
+				}
+				else if ( !same( *rotation, maxwellian.rotation ) )
+					refusal = "species \"" + rotating + "\" and \"" + name + "\" rotate differently, "
+					          "and MEQ's rotating source has one omega for every species";
+			}
+			if ( !refusal.empty() )
+				return {};
+		}
+		if ( rotation != nullptr )
+			state( "Omega", *rotation );
+		state( "Potential", input.potential.values );
+		if ( !refusal.empty() )
+			return {};
+		return out;
+	}
+}
+
+int meq::Run::resolve( SessionInput const &given,
                        std::shared_ptr<EquilibriumSnapshot const> const &warm )
 {
 	if ( stage != Stage::Solved && stage != Stage::Written )
@@ -1456,14 +1944,22 @@ int meq::Run::resolve( ProfileTables const &tables,
 	if ( warm && warm->session != impl->sessionId )
 		throw std::invalid_argument( "meq::Run::resolve(): that snapshot is another run's; "
 		                             "its state is numbered by that run's mesh" );
-	std::string const refusal = impl->sessionRefusal();
+	std::string contentRefusal;
+	SessionInput const input = bandContent( given, contentRefusal );
+	if ( !contentRefusal.empty() )
+	{
+		std::fprintf( stderr, "MEQ: this content cannot be resolved: %s.\n"
+		                      "     Its solved state is unchanged.\n", contentRefusal.c_str() );
+		return ConfigurationError;
+	}
+	std::string const refusal = impl->sessionRefusal( input );
 	if ( !refusal.empty() )
 	{
 		std::fprintf( stderr, "MEQ: this run cannot be re-solved in memory: %s.\n"
 		                      "     Its solved state is unchanged.\n", refusal.c_str() );
 		return ConfigurationError;
 	}
-	int const code = runPhase( [ & ]() { return impl->resolve( tables, warm ); } );
+	int const code = runPhase( [ & ]() { return impl->resolve( input, warm ); } );
 	if ( code == Solved )
 		stage = Stage::Solved;
 	return code;
@@ -1476,7 +1972,18 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 	if ( !impl->currentSnapshot )
 	{
 		std::shared_ptr<meq::EquilibriumSnapshot> const taken = impl->captureState();
-		if ( !impl->config->getSource().supportIsBox() )
+		if ( impl->config->getSource().supportIsBox() )
+		{
+			// THE FAMILY fluxSurfaces() SERVES, where this state has one,
+			// and otherwise extracted at the same frozen decisions: the same
+			// bits either way.
+			impl->ensurePostProcessed();
+			taken->mirror = impl->writtenMirror
+				? impl->writtenMirror
+				: std::make_shared<meq::MirrorGeometry const>( impl->bandMirror() );
+			taken->mirrorDecisions = impl->mirrorDecisions;
+		}
+		else
 		{
 			impl->ensurePostProcessed();
 			meq::OutputConfig const &output = impl->config->getOutput();
@@ -1504,6 +2011,49 @@ meq::Run::Impl::ScaleOfAnswer meq::Run::Impl::scaleOfAnswer() const
 double meq::Run::Impl::deliveredToroidalFlux( meq::ToroidalFieldSpline const &field ) const
 {
 	return meq::deliveredToroidalFlux( *solver, field, targetSign( *safetyFactorTarget ) );
+}
+
+meq::Run::Impl::BandEdgeRatios meq::Run::Impl::bandEdgeRatios()
+{
+	BandEdgeRatios out;
+	meq::NormalisedRotatingSource const *scaled = dynamic_cast<meq::NormalisedRotatingSource const *>(
+		plasmaSource ? plasmaSource.get() : source.get() );
+	if ( !scaled || !config->getSource().supportIsBox() )
+		return out;
+
+	// Psi = 1 - psi_N: the inner band edge, psi_N = alpha, is Psi = 1 - alpha.
+	double const alpha = config->getOutput().mirrorBandEdge;
+	std::vector<double> const at = { 1.0 - alpha, alpha };
+	auto const curve = std::make_shared<meq::SplineProfile const>( answerCrossing() );
+	meq::RotatingSource const &rotating = scaled->unnormalised();
+
+	out.applies = true;
+	out.warningRatio = config->getSource().bandEdgeWarningRatio.value_or( meq::bandEdgeWarningRatioDefault );
+	int const samples = 1024;
+	for ( std::size_t sp = 0; sp < rotating.species().size(); ++sp )
+	{
+		std::shared_ptr<meq::SplineProfile const> const density = meq::densityOnCurve( rotating, sp, *curve );
+		double peak = 0.0;
+		for ( int i = 0; i <= samples; ++i )
+			peak = std::max( peak, std::fabs( ( *density )( static_cast<double>( i )/samples ) ) );
+		std::array<double, 2> ratio{};
+		for ( int side = 0; side < 2; ++side )
+		{
+			double const value = std::fabs( ( *density )( at[ side ] ) );
+			peak = std::max( peak, value );
+			ratio[ side ] = value;
+		}
+		for ( double &r : ratio )
+			r = peak > 0.0 ? r/peak : 0.0;
+		out.species.push_back( config->getSource().getRotating().species[ sp ].name );
+		out.density.push_back( ratio );
+		out.largest = std::max( { out.largest, ratio[ 0 ], ratio[ 1 ] } );
+	}
+	meq::RotatingSource::CurveReading const f = rotating.sourceAlong( curve, at, samples );
+	for ( int side = 0; side < 2; ++side )
+		out.source[ side ] = f.peak > 0.0 ? f.values[ side ]/f.peak : 0.0;
+	out.largest = std::max( { out.largest, out.source[ 0 ], out.source[ 1 ] } );
+	return out;
 }
 
 std::vector<meq::Knot> meq::Run::Impl::answerCrossing()
@@ -1628,23 +2178,42 @@ meq::Run::MirrorSurfaces meq::Run::mirrorSurfacesAt( std::vector<double> const &
 				+ ", " + std::to_string( 1.0 - family.bandEdge )
 				+ " ]: refused, not extrapolated" );
 
+	// EACH LABEL'S OWN LINE, read off the band at its psi_N: no interpolation
+	// across the family's lines.
+	meq::Run::InverseBandResult const &band = *impl->solvedBand;
 	MirrorSurfaces out;
 	out.s = family.s;
+	std::vector<meq::MirrorFieldLine> lines;
+	for ( double const value : labels )
+	{
+		// A family line's own label is that line, to the bit.
+		auto const own = std::find_if( family.lines.begin(), family.lines.end(),
+		                               [ & ]( meq::MirrorFieldLine const &line )
+		                               {
+			                               return meq::MirrorGeometry::label( line, which ) == value;
+		                               } );
+		if ( own != family.lines.end() )
+		{
+			lines.push_back( *own );
+			continue;
+		}
+		double const psiN = meq::bandLabelToPsiN( band.solution, family, which, value, band.ends );
+		meq::MirrorGeometry const one = impl->bandFamily( { psiN }, family.bandPsiNodes, family.bandSigmaNodes,
+		                                                  family.bandSigmaDomains, family.s.size() );
+		lines.push_back( one.lines.front() );
+	}
 	for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
 	{
 		std::vector<double> values;
-		for ( double const value : labels )
-			values.push_back( family.at( value, which, column.of ) );
+		for ( meq::MirrorFieldLine const &line : lines )
+			values.push_back( column.of( line ) );
 		out.lines.emplace_back( column.name, std::move( values ) );
 	}
 	for ( meq::MirrorNodeColumn const &column : meq::mirrorNodeColumns() )
 	{
 		std::vector<double> values;
-		for ( double const value : labels )
-		{
-			std::vector<double> const row = family.nodesAt( value, which, column.member );
-			values.insert( values.end(), row.begin(), row.end() );
-		}
+		for ( meq::MirrorFieldLine const &line : lines )
+			values.insert( values.end(), ( line.*column.member ).begin(), ( line.*column.member ).end() );
 		out.nodes.emplace_back( column.name, std::move( values ) );
 	}
 	return out;
@@ -1838,6 +2407,12 @@ void meq::Run::Impl::buildSources()
 			normalised->setPlasmaSupportShape(
 				supportShapeOf( config->getSource().supportShape ),
 				config->getSource().axialEdge );
+			// A BOX WHOSE ENDS THE GENERATOR FITTED TO THE FIELD is bounded
+			// axially by element, the elements beyond its ends excluded on
+			// the solver below, and not by the plane |z| = AxialEdge
+			// (EDGE-NEWTON-PLAN.md section 1.9, assumption 2).
+			if ( meq::boxEndsFitted( *config ) )
+				normalised->setAxialBoundByElement( true );
 		}
 
 		source = normalised;
@@ -2289,6 +2864,59 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE MIRROR EXTRACTION'S GIVEN DECISIONS, checked before any work:
+		// a box's, on its band, each count bandFamily() takes.
+		if ( !mirrorDecisions.lines.empty() || mirrorDecisions.nodes != 0
+		     || mirrorDecisions.bandPsiNodes != 0 || mirrorDecisions.bandSigmaNodes != 0
+		     || mirrorDecisions.bandSigmaDomains != 0 )
+		{
+			double const alpha = config->getOutput().mirrorBandEdge;
+			std::vector<double> const &lines = mirrorDecisions.lines;
+			char const *refusal = nullptr;
+			if ( !config->getSource().supportIsBox() )
+				refusal = "they are a box mirror's open field lines, and this support is not a box";
+			else if ( lines.size() == 1 )
+				refusal = "a family has at least two lines";
+			else if ( mirrorDecisions.nodes != 0
+			          && ( mirrorDecisions.nodes < 3 || mirrorDecisions.nodes % 2 == 0 ) )
+				refusal = "the node count is odd and at least 3, or 0 to derive it";
+			for ( std::size_t i = 0; refusal == nullptr && i < lines.size(); ++i )
+				if ( !( lines[ i ] >= alpha - meq::bandEdgeAbscissaTolerance
+				        && lines[ i ] <= 1.0 - alpha + meq::bandEdgeAbscissaTolerance )
+				     || ( i > 0 && !( lines[ i ] > lines[ i - 1 ] ) ) )
+					refusal = "the lines' psi_n are strictly ascending in the band [ alpha, 1 - alpha ],\n"
+					          "     alpha [output] MirrorBandEdge, to bandEdgeAbscissaTolerance";
+			if ( refusal != nullptr )
+			{
+				std::fprintf( stderr, "MEQ: the mirror extraction's decisions handed in are refused: %s.\n",
+				              refusal );
+				return ConfigurationError;
+			}
+		}
+
+		// THE BAND TABLES, EXTENDED TO THE LABELS before anything reads the
+		// profiles -- the fingerprint included, which then covers what the
+		// source reads.
+		bandEdge = extendBandTables( *config, bandProfiles, profiles, bandSummary );
+		bandsInForce = bandProfiles;
+		if ( !bandProfiles.empty() )
+			std::printf( "     band tables extended from psi_N in [ %g, %g ] to the labels at edge order "
+			             "j = %d, C^%d: %s\n",
+			             bandEdge.alpha, 1.0 - bandEdge.alpha, bandEdge.edgeOrder, bandEdge.smoothness,
+			             bandSummary.c_str() );
+
+		// THE INPUTS' FINGERPRINT, for the .nc and for a restart to compare.
+		{
+			toml::value const document = configText.empty()
+				? meq::Configuration::documentFromFile( argument )
+				: meq::Configuration::documentFromString( configText, argument );
+			std::filesystem::path const base = configText.empty()
+				? std::filesystem::path( argument ).parent_path()
+				: std::filesystem::path( baseDirectory );
+			inputDocumentText = documentFingerprintText( document, base );
+			inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing );
+		}
+
 		// THE FORMATS BESIDE THE .nc: the file's keys or the command line's,
 		// either one asking being enough. OutputConfig says why both are off.
 		wantGridFunctions = wantGridFunctions || config->getOutput().gridFunctions;
@@ -2368,17 +2996,47 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE CUT RULE UNDER A DEVICE IS meq::DeviceCutRoute's
+		// (EDGE-NEWTON-PLAN.md CE-6), on an mhd source's device form, one-sided
+		// or boxed. What still reads the cut elements in a host loop is refused
+		// here, never switched off by the device: the two rules are two
+		// discretisations, and a device run that quietly changed which one
+		// would part from the host's answer.
+		if ( namedDevice && config->getDiscretisation().cutRule )
+		{
+			char const *hostOnly = nullptr;
+			if ( config->getSource().type != meq::SourceType::MHD )
+				hostOnly = "this source has no device form (meq::makePlasmaSourceView()),\n"
+				           "     so every element, cut or not, would be the element loop's\n"
+				           "     on one host core";
+			else if ( !config->getSource().getMHD().safetyFactorFile.empty() )
+				hostOnly = "a target q (SafetyFactorFile) reads the cut elements' flux\n"
+				           "     integrals in host loops";
+			if ( hostOnly != nullptr )
+			{
+				std::fprintf( stderr,
+					"MEQ: [discretisation] CutRule = true is not solved under --device\n"
+					"     here: %s, until its device route lands\n"
+					"     (EDGE-NEWTON-PLAN.md CE-6). A box support (SupportShape =\n"
+					"     \"box\") defaults to the cut rule. To run this case on the\n"
+					"     device, set [discretisation] CutRule = false.\n", hostOnly );
+				return ConfigurationError;
+			}
+		}
+
 		// A tau THAT FOLLOWS THE REACTION is state dependent, which puts the
-		// face constraint on MFEM's live non-linear slot, and every batched and
-		// device face route declines that slot: under a Device the whole
-		// residual and gradient would run on one host core (DEVICE-PLAN.md
-		// section 8). Refused rather than run there.
+		// face constraint on MFEM's live non-linear slot. Its residual and
+		// gradient take upstream's device seam where the device integrand
+		// does; its border columns' face term, the reconstruction and its
+		// tangent, and a rotating source's residual are host loops
+		// (DEVICE-PLAN.md section 8). Refused rather than run there.
 		if ( namedDevice && config->getDiscretisation().tauFollowsReaction > 0.0 )
 		{
 			std::fprintf( stderr,
 				"MEQ: [discretisation] TauFollowsReaction is not solved under\n"
-				"     --device: a state-dependent tau takes the face terms off\n"
-				"     every device route, so the solve would run on one host\n"
+				"     --device: a state-dependent tau leaves its border columns,\n"
+				"     the reconstruction and a rotating source's residual as\n"
+				"     host loops, so part of the solve would run on one host\n"
 				"     core. Run it on the host, or use a constant Tau.\n" );
 			return ConfigurationError;
 		}
@@ -2689,18 +3347,12 @@ int meq::Run::Impl::configure()
 	 * memory and about which route the library takes; this one is about a
 	 * vendor library actually executing, and the masks are different questions.
 	 *
-	 * **AND IT COSTS THE INSTRUMENT, DELIBERATELY AND WITH THE BASELINE
-	 * ALREADY BANKED.** cuDSS 0.8.0 leaves `CUDSS_CONFIG_DETERMINISTIC_MODE` at
-	 * 0 and is nondeterministic run to run at up to 3.6e-15 for 16 columns, and
-	 * `SetDeterministic( true )` is supported for ONE right-hand side only --
-	 * refusing MEQ's `N + 4` with `CUDSS_STATUS_NOT_SUPPORTED`, so the one
-	 * configuration MEQ would want determinism in is the one where it cannot
-	 * have it. *"`--device cuda` reproduces `--device cpu` to every printed
-	 * digit"* -- the instrument that root-caused M-79, M-130, M-187 and M-206
-	 * -- ends here. It is spent rather than lost: every exact arm was pinned
-	 * first, `DeviceParity`'s CUDA arm last of all ([M-228](../MEASUREMENTS.md)),
-	 * so the exact baseline is in the history and a later disagreement can be
-	 * compared against it.
+	 * **AND IT REPRODUCES TO THE BIT.** cuDSS 0.8.0 is deterministic only in
+	 * its deterministic mode, which it supports for one right-hand side, so
+	 * the trace solver walks MEQ's N + 4 columns one solve at a time on one
+	 * factorisation (ColumnwiseCuDSS, MEASUREMENTS.md M-546): five runs of the
+	 * limited tokamak in single read the same digits, where the blocked solve
+	 * spread psi_ax by 4.8e-5.
 	 *
 	 * Inherited only. A file naming a trace solver gets the one it named, on a
 	 * device as anywhere else -- *an inherited default has to be honourable in
@@ -2712,6 +3364,32 @@ int meq::Run::Impl::configure()
 	if ( onCuda && !config->getSolver().traceSolverWasGiven
 	     && meq::GradShafranovSolver::traceSolverAvailable( TS::cuDSS ) )
 		traceSolver = TS::cuDSS;
+
+	// [solver] CompensatedResidual: asked for, it is refused until MFEM's
+	// SetCompensatedResidual() is in the install, since the half of it that
+	// matters is MFEM's (MEASUREMENTS.md M-481).
+	if ( config->getSolver().compensatedResidual
+	     && !meq::GradShafranovSolver::compensatedResidualAvailable() )
+	{
+		std::fprintf( stderr,
+			"MEQ: [solver] CompensatedResidual = true needs MFEM's\n"
+			"     DarcyHybridization::SetCompensatedResidual(), which this MFEM\n"
+			"     does not have: it is requested upstream and has not landed.\n"
+			"     Take the key out, or build against an MFEM that has it.\n" );
+		return ConfigurationError;
+	}
+	// [solver] CompensatedAssembly, refused the same way where MFEM has no
+	// SetCompensatedAssembly().
+	if ( config->getSolver().compensatedAssembly
+	     && !meq::GradShafranovSolver::compensatedAssemblyAvailable() )
+	{
+		std::fprintf( stderr,
+			"MEQ: [solver] CompensatedAssembly = true needs MFEM's\n"
+			"     DarcyHybridization::SetCompensatedAssembly(), which this MFEM\n"
+			"     does not have. Take the key out, or build against an MFEM\n"
+			"     that has it.\n" );
+		return ConfigurationError;
+	}
 
 	if ( !meq::GradShafranovSolver::assemblyModeAvailable( assemblyMode ) )
 	{
@@ -2850,18 +3528,6 @@ int meq::Run::Impl::configure()
 	 * and not about the solver: a caller who has already asked for one on the
 	 * command line is not in that case at all, and gets cuDSS.
 	 *
-	 * AND IT IS WITHHELD FROM THE FILE FOR A SECOND REASON THAT SURVIVES
-	 * RESIDENCY. cuDSS 0.8.0 leaves CUDSS_CONFIG_DETERMINISTIC_MODE at 0 and
-	 * has no usable switch at MEQ's column count -- SetDeterministic( true )
-	 * is supported for one right-hand side only, and MEQ's bordered step is
-	 * N + 4 columns through ArrayMult -- so the same matrix and the same
-	 * right-hand sides differ run to run at 6.7e-16 to 3.6e-15. That destroys
-	 * "--device cuda reproduces --device cpu to every printed digit", which is
-	 * the instrument that root-caused M-79, M-130 and M-187, and it is why
-	 * DEVICE-PLAN.md section 3.5 orders cuDSS strictly last among the
-	 * residency items. A key in a shipped example would make a run silently
-	 * irreproducible; a flag on the command line is somebody choosing that.
-	 *
 	 * THERE IS ALSO AN IMMEDIATE FAILURE, and it is what made the refusal
 	 * urgent rather than merely principled. Without a Device, CuDSSSolver does
 	 * not fall back: it reads its matrix through SparseMatrix::ReadI/ReadJ/
@@ -2914,11 +3580,6 @@ int meq::Run::Impl::configure()
 			"     system across the bus once per iteration to accelerate a leg\n"
 			"     worth about a fifth of a step. Asking for the device makes\n"
 			"     the rest of the solve resident with it.\n"
-			"\n"
-			"     cuDSS is also nondeterministic run to run at MEQ's column\n"
-			"     count, so a run that takes it cannot be reproduced digit for\n"
-			"     digit. That is a reasonable thing to choose on a command\n"
-			"     line and not a reasonable thing to inherit from a file.\n"
 			"\n"
 			"     Without --device this would not fall back either: CuDSSSolver\n"
 			"     reads host pointers through the device-aware accessors and\n"
@@ -2995,6 +3656,17 @@ int meq::Run::Impl::configure()
 	}
 
 	return nextPhase;
+}
+
+double meq::Run::Impl::followingTheta() const
+{
+	meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
+	if ( discretisation.tauFollowsReaction > 0.0 )
+		return discretisation.tauFollowsReaction;
+	meq::SourceConfig const &source = config->getSource();
+	if ( discretisation.tauGiven || deviceGiven || source.type == meq::SourceType::Soloviev )
+		return 0.0;
+	return meq::DiscretisationConfig::defaultTauFollowsReaction;
 }
 
 int meq::Run::Impl::setUp()
@@ -3831,15 +4503,17 @@ int meq::Run::Impl::setUp()
 		if ( config->getDiscretisation().tauScaling == meq::TauScalingType::Diffusion )
 			fresh->setTauScaling( meq::GradShafranovSolver::TauScaling::Diffusion,
 			                      config->getDiscretisation().tauFloorRadius );
-		if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
-			fresh->setTauFollowsReaction( config->getDiscretisation().tauFollowsReaction );
-		// [discretisation.cut]: the cut rule's parameters, recorded and not
-		// switched on -- the driver reaches the cut rule at EDGE-NEWTON-PLAN.md
-		// CE-5 -- so a value the rule cannot build is refused here, by the
-		// solver, and nothing else moves.
+		if ( followingTheta() > 0.0 )
+			fresh->setTauFollowsReaction( followingTheta() );
+		// [discretisation] CutRule and [discretisation.cut]: the exact cut
+		// rule at the plasma edge, true by default beside a box support
+		// (EDGE-NEWTON-PLAN.md CE-8) and refused elsewhere until CE-5, and
+		// its parameters, so a value the rule cannot build is refused here,
+		// by the solver.
 		{
 			meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
 			meq::CutPlasmaEdge cut = fresh->cutPlasmaEdge();
+			cut.enabled = discretisation.cutRule;
 			cut.interfaceOrder = discretisation.cutInterfaceOrder;
 			cut.volumeDegree = discretisation.cutVolumeDegree;
 			cut.maximumDepth = discretisation.cutMaximumDepth;
@@ -3999,6 +4673,32 @@ int meq::Run::Impl::setUp()
 			             fresh->excludedElementCount(), mesh.GetNE() );
 		}
 
+		/*
+		 * A MIRROR BOX'S ENDS, FITTED TO THE FIELD: the generator tagged the
+		 * vacuum beyond them meq::beyondThroatAttribute, and the source's
+		 * axial bound is those elements (setAxialBoundByElement() above). A
+		 * mesh without the tag is not the one [mesh.generate] describes, and
+		 * the box would have no axial end: refused.
+		 */
+		if ( meq::boxEndsFitted( *config ) )
+		{
+			mfem::Array< int > beyond;
+			beyond.Append( meq::beyondThroatAttribute );
+			fresh->setPlasmaExclusion( beyond );
+			if ( fresh->excludedElementCount() == 0 )
+			{
+				std::fflush( stdout );
+				std::fprintf( stderr,
+					"MEQ: the mesh carries no element of attribute %d, the vacuum beyond\n"
+					"     the box's ends, so the box would have no axial end. It is a\n"
+					"     build product of [mesh.generate]: remake it with meq-run.\n"
+					"     Nothing has been written.\n", meq::beyondThroatAttribute );
+				throw RunExit{ ConfigurationError };
+			}
+			std::printf( "MEQ: the box's ends are the mesh's, fitted to the field: %d of %d elements "
+			             "lie beyond them\n", fresh->excludedElementCount(), mesh.GetNE() );
+		}
+
 
 		// `[solver] LineSearchMerit` -- which quantity Armijo compares. Not what
 		// is solved and not when it stops.
@@ -4112,6 +4812,10 @@ int meq::Run::Impl::setUp()
 		// these cannot throw here, and a run that is going to be refused for
 		// its build is refused before it does any work.
 		fresh->setAssemblyMode( assemblyMode );
+		if ( config->getSolver().compensatedResidual )
+			fresh->setCompensatedResidual( true );
+		if ( config->getSolver().compensatedAssembly )
+			fresh->setCompensatedAssembly( true );
 
 		// THE OTHER TWO BATCHED AXES. Separate keys, separate setters: they
 		// have different preconditions, different measured host costs and --
@@ -4160,12 +4864,31 @@ int meq::Run::Impl::setUp()
 			meq::FieldTransfer transfer( *previousMesh );
 			carried = std::make_unique<mfem::GridFunction>(
 				fresh->potential().FESpace() );
+			if ( previousFlux )
+			{
+				// THE PATHS THE PREVIOUS CYCLE'S BOUNDARY DATA WAS TRANSFERRED
+				// ALONG: the same family, level set and search on the same mesh,
+				// so the band's value at a node is that extension's at it.
+				previousPath = std::make_unique<mfem::VertexConePath>(
+					*previousMesh, previousGammaH, levelSet.value,
+					previousSearchLength, 16, 3, 32, 1e-13, 100, false, true );
+				previousPath->SetLevelSetGradient( levelSet.gradient );
+				transfer.setBandContinuation( previousFlux.get(), previousPath.get(), previousGammaH );
+			}
 			int const missed = transfer.transfer( *previousPotential, zero, *carried );
 			fresh->setInitialGuess( *carried );
 
 			std::printf( "MEQ: warm start from the previous cycle: %d of %d nodes "
 			             "interpolated, %d fell outside it\n",
 			             transfer.queried() - missed, transfer.queried(), missed );
+			std::vector<double> ratios = transfer.bandRatios();
+			if ( !ratios.empty() )
+			{
+				std::sort( ratios.begin(), ratios.end() );
+				std::printf( "     %zu in the band its Gamma_h left to Gamma, continued with its "
+				             "flux: delta/h median %.3g, largest %.3g\n",
+				             ratios.size(), ratios[ ratios.size()/2 ], ratios.back() );
+			}
 		}
 		else if ( config->getInitialGuess().type == meq::InitialGuessType::Ramp
 		          || config->getInitialGuess().type == meq::InitialGuessType::Bump
@@ -4189,7 +4912,12 @@ int meq::Run::Impl::setUp()
 			// of this lambda. A stored file is what the FIRST solve starts from,
 			// and that coarse first solve is the one at risk -- it is what the
 			// ladder below is for.
-			if ( guessMesh->GetNE() == mesh.GetNE() )
+			// THE SAME MESH AT ANOTHER DEGREE is a different discretisation, so
+			// it takes the interpolating route like another mesh: its
+			// coefficients are not this run's.
+			if ( guessMesh->GetNE() == mesh.GetNE()
+			     && guess->FESpace()->GetMaxElementOrder()
+			        == fresh->potential().FESpace()->GetMaxElementOrder() )
 			{
 				// The EXACT restart: same mesh, same degree, every coefficient.
 				fresh->setInitialGuess( *guess );
@@ -4227,6 +4955,17 @@ int meq::Run::Impl::setUp()
 							storedGuess->wholeState( state );
 							fresh->setInitialState( state,
 							                        storedGuess->exteriorCoefficients() );
+							// THE SAME INPUTS: the state is this problem's answer,
+							// and a start under the round-off gate takes no step.
+							// Any difference, or a file without a fingerprint, is
+							// a changed input, and its first step is taken
+							// (MEASUREMENTS.md M-480).
+							bool const unchanged = !storedGuess->inputFingerprint().empty()
+							                       && storedGuess->inputFingerprint() == inputDigest;
+							if ( unchanged )
+								fresh->setInitialStateExact();
+							std::printf( "     the inputs %s the ones the file's state answers\n",
+							             unchanged ? "are" : "are not" );
 
 							// AND psi_bnd AT THE FILE'S, ON THIS ROUTE ONLY. A
 							// fresh solver starts it at zero on purpose: a start
@@ -4351,7 +5090,10 @@ int meq::Run::Impl::setUp()
 		 * this replaces. On an adaptive cycle it is the previous answer, and
 		 * the state read here is that answer transferred.
 		 */
-		if ( bordered && normalised && config->getSource().supportIsBox() )
+		// A SESSION'S RESOLVE STARTS BOTH LABELS AT ITS WARM SNAPSHOT'S,
+		// seedFromSession() above, and not at the state's flux re-read here.
+		if ( bordered && normalised && config->getSource().supportIsBox()
+		     && !( sessionWarm && firstCycle ) )
 		{
 			fresh->prepare();
 			meq::LimiterConfig const &outer = config->getBoundary().limiter;
@@ -4497,6 +5239,19 @@ int meq::Run::Impl::solve()
 		return finder.checkAxis( solved.psiAxis(), solved.psiBoundary() );
 	};
 
+	/*
+	 * AN ELEMENT BOTH OF A BOX'S LABELS CUT, OR ONE LABEL CUTS INTO MORE THAN
+	 * ONE ARC, IS REJECTED FOR REFINEMENT (EDGE-NEWTON-PLAN.md section 1.9,
+	 * assumption 1, meq::RefusedCutElementsError): under [adaptivity] the
+	 * named elements are refined and the cycle is solved again from its own
+	 * initial state -- the cold start on the first, the previous cycle's
+	 * answer after -- on the refined mesh. The rounds a cycle may take are
+	 * the cut rule's own depth, CutRuleOptions::defaults().maximumDepth: an
+	 * element halved that often is the rule's round-off floor.
+	 */
+	int refusedCutRounds = 0;
+	int const refusedCutRoundLimit = meq::CutRuleOptions< mfem::real_t >::defaults().maximumDepth;
+
 	for ( int cycle = 0; cycle < maxCycles; ++cycle )
 	{
 		// The curved adaptive path rebuilds D_h's dependants every cycle. The
@@ -4508,9 +5263,10 @@ int meq::Run::Impl::solve()
 			// graded mesh the coarse part needs the long search and the fine part
 			// is not harmed by being given one; ExtensionConvergence.cpp uses six
 			// h on a uniform mesh, where the two are the same number.
+			pathSearchLength = 12.0*domain->largestElement();
 			path = std::make_unique<mfem::VertexConePath>(
 				domain->computational(), domain->gammaHAttribute(), levelSet.value,
-				12.0*domain->largestElement(), 16, 3, 32, 1e-13, 100, false, true );
+				pathSearchLength, 16, 3, 32, 1e-13, 100, false, true );
 			path->SetLevelSetGradient( levelSet.gradient );
 			widened = path->NumWidened();
 			gammaHMarker = &domain->gammaHMarker();
@@ -5818,6 +6574,65 @@ int meq::Run::Impl::solve()
 			 * one. So the first failure is reported as it is. MEASUREMENTS.md
 			 * M-277.
 			 */
+			/*
+			 * AN ELEMENT BOTH OF THE BOX'S LABELS CUT is not integrated, and
+			 * one that one label cuts into more than one arc at the state the
+			 * solve ends on is refused (EDGE-NEWTON-PLAN.md section 1.9): the
+			 * solve names them, and the cure is resolution there.
+			 */
+			if ( auto const *refused = dynamic_cast< meq::RefusedCutElementsError const * >( &firstAttempt ) )
+			{
+				bool const doubly = dynamic_cast< meq::DoublyCutElementsError const * >( refused ) != nullptr;
+				char const *const what = doubly ? "are cut by both of the box's labels"
+				                                : "are cut by one label into more than one arc";
+				if ( adapt.enabled && refusedCutRounds < refusedCutRoundLimit )
+				{
+					++refusedCutRounds;
+					mfem::Array<int> named;
+					for ( int const element : refused->elements() )
+						named.Append( element );
+					std::printf( "MEQ: cycle %d: %d element(s) %s;\n"
+					             "     refined, round %d of at most %d, and the cycle solved again\n"
+					             "     from its own initial state\n",
+					             cycle, named.Size(), what, refusedCutRounds, refusedCutRoundLimit );
+					solver.reset();
+					path.reset();
+					gammaHMarker = nullptr;
+					try
+					{
+						if ( domain )
+							domain->refine( named );
+						else
+							solveMesh->GeneralRefinement( named );
+					}
+					catch ( std::exception const &error )
+					{
+						std::fprintf( stderr, "MEQ: the elements the cut rule refused could not be refined: %s\n",
+						              error.what() );
+						return SolveFailed;
+					}
+					--cycle;
+					continue;
+				}
+				std::string named;
+				for ( std::size_t i = 0; i < refused->elements().size(); ++i )
+					named += ( i ? " " : "" ) + std::to_string( refused->elements()[ i ] );
+				std::fprintf( stderr,
+					"MEQ: %zu element(s) %s, which the cut rule refuses:\n"
+					"     %s\n"
+					"     %s\n"
+					"     %s\n",
+					refused->elements().size(), what, named.c_str(), firstAttempt.what(),
+					adapt.enabled
+						? ( doubly ? "They were refined as deep as the cut rule refines, and two labels\n"
+						             "     still meet in them."
+						           : "They were refined as deep as the cut rule refines, and one label\n"
+						             "     still cuts them more than once." )
+						: "Refine there: [adaptivity] refines them and solves again (set\n"
+						  "     Enabled = true under [adaptivity]), or a smaller [mesh.generate]\n"
+						  "     PlasmaSize resolves the plasma there." );
+				return SolveFailed;
+			}
 			if ( normalised && config->getSource().supportIsBox() )
 			{
 				std::fprintf( stderr,
@@ -6174,6 +6989,8 @@ int meq::Run::Impl::solve()
 			break;
 		}
 
+		refusedCutRounds = 0;
+
 		/*
 		 * THIS CYCLE'S ANSWER IS COPIED OUT BEFORE ANYTHING IS DESTROYED, so the
 		 * next cycle can start from it. On the fitted path solveMesh is refined
@@ -6185,6 +7002,9 @@ int meq::Run::Impl::solve()
 		 * and the collection, so replacing either first would leave it pointing
 		 * at freed memory even though nothing reads it in between.
 		 */
+		previousPath.reset();
+		previousFlux.reset();
+		previousFluxSpace.reset();
 		previousPotential.reset();
 		previousSpace.reset();
 		previousMesh.reset();
@@ -6195,6 +7015,22 @@ int meq::Run::Impl::solve()
 			previousMesh.get(), previousCollection.get() );
 		previousPotential = std::make_unique<mfem::GridFunction>( previousSpace.get() );
 		*previousPotential = solver->potential();
+		// q_h too, on the curved path, where the refined mesh has nodes in the
+		// band this one leaves to Gamma: the warm start continues psi across
+		// it with the flux, as the extension carries the datum.
+		if ( domain )
+		{
+			mfem::GridFunction const &flux = solver->flux();
+			previousFluxCollection.reset( mfem::FiniteElementCollection::New(
+				flux.FESpace()->FEColl()->Name() ) );
+			previousFluxSpace = std::make_unique<mfem::FiniteElementSpace>(
+				previousMesh.get(), previousFluxCollection.get(), flux.FESpace()->GetVDim(),
+				flux.FESpace()->GetOrdering() );
+			previousFlux = std::make_unique<mfem::GridFunction>( previousFluxSpace.get() );
+			*previousFlux = flux;
+			previousSearchLength = pathSearchLength;
+			previousGammaH = domain->gammaHAttribute();
+		}
 
 		// EVERYTHING BUILT ON THIS MESH DIES FIRST. See the declarations above.
 		solver.reset();
@@ -6292,9 +7128,10 @@ int meq::Run::Impl::solve()
 			std::printf( "MEQ: the HDG stabilisation is tau = %g/max( R, %g m )\n",
 			             config->getDiscretisation().tau,
 			             config->getDiscretisation().tauFloorRadius );
-		if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
-			std::printf( "MEQ: tau follows the reaction, max( tau_b, %g |K|/( ( k + 1 )|dK| ) (1/R) dF/dpsi )\n",
-			             config->getDiscretisation().tauFollowsReaction );
+		if ( followingTheta() > 0.0 )
+			std::printf( "MEQ: tau follows the reaction, max( tau_b, %g |K|/( ( k + 1 )|dK| ) (1/R) dF/dpsi )%s\n",
+			             followingTheta(),
+			             config->getDiscretisation().tauFollowsReaction > 0.0 ? "" : ", the host's default" );
 
 		if ( config->getSource().supportIsBox() )
 			std::printf( "MEQ: the plasma support is the BOX 0 < Psi <= 1, "
@@ -6371,6 +7208,14 @@ int meq::Run::Impl::solve()
 		             last.iterations, last.elements,
 		             config->getDiscretisation().polynomialDegree,
 		             last.globalised ? viaRung( last ) : "" );
+		// THE CUT RULE'S HOST SHARE UNDER A DEVICE, PRINTED: the elements K3
+		// overflowed and the X-point's patch, each built on the host
+		// (EDGE-NEWTON-PLAN.md section 5.3). Silent off the device route.
+		if ( solver && solver->cutDeviceEvaluations() > 0 )
+			std::printf( "MEQ: the cut rule on the device: %ld evaluations; %ld cut-element builds on the "
+			             "host past K3's bound, %ld on the X-point's patch; at most %d points on one element\n",
+			             solver->cutDeviceEvaluations(), solver->cutDeviceOverflows(),
+			             solver->cutHostClassified(), solver->cutDeviceLargestPoints() );
 
 		/*
 		 * BOTH NUMBERS, BECAUSE THEY HAVE DIFFERENT UNITS AND EITHER CAN BE
@@ -7155,6 +8000,40 @@ int meq::Run::Impl::solve()
 			std::printf( "     the plasma support holds %d of %d potential nodes\n",
 			             supportNodes.inside, supportNodes.total );
 			/*
+			 * THE THROAT'S SOURCE AGAINST THE FIELD'S OWN SCALE
+			 * (EDGE-NEWTON-PLAN.md section 1.9, the third assumption): the
+			 * box's edges end on the throat's faces with no corner term, which
+			 * holds where mu0 a |j_phi|/B << 1 there. Printed on every box run,
+			 * warned above [source] ThroatWarningRatio or the solver's default.
+			 */
+			{
+				meq::GradShafranovSolver::ThroatSourceCheck const throat
+					= solver->checkThroatSource( config->getSource().throatWarningRatio.value_or(
+						meq::GradShafranovSolver::ThroatSourceCheck::defaultWarningRatio ) );
+				if ( throat.applies )
+				{
+					std::printf( "     the throat's source: mu0 a abs( j_phi )/B %.3e at ( %.4f, %.4f ) on %d faces "
+					             "(B %.4e, a %.4e, abs( F )/R %.4e); B against the ends' normal: largest "
+					             "%.4f deg, mean %.4f deg, and where the plasma crosses %.4f and %.4f deg\n",
+					             throat.ratio, throat.radius, throat.z, throat.faces, throat.field,
+					             throat.lengthScale, throat.current, throat.maxAngle, throat.meanAngle,
+					             throat.maxAnglePlasma, throat.meanAnglePlasma );
+					if ( throat.warned )
+					{
+						std::fflush( stdout );
+						std::fprintf( stderr,
+							"MEQ: warning: the plasma current on the box's throat is %.3e of the field's own\n"
+							"     scale, mu0 a abs( j_phi )/B, above ThroatWarningRatio %.3e. The box's edges\n"
+							"     end on the throat with no corner term, which assumes curl B ~ 0 there\n"
+							"     (EDGE-NEWTON-PLAN.md section 1.9): move [source] AxialEdge out, or read\n"
+							"     the answer near the throat with that in mind.\n",
+							throat.ratio, throat.warningRatio );
+					}
+				}
+				else
+					std::printf( "     the throat's source: no mesh faces on abs( z ) = %g\n", throat.axialEdge );
+			}
+			/*
 			 * MR-0's DIAGNOSTIC: the source the answer puts beyond Gamma, where
 			 * the DtN assumes none. A warning and not a refusal: the answer is
 			 * the posed problem's, and it is Gamma's placement that is wrong.
@@ -7186,6 +8065,50 @@ int meq::Run::Impl::solve()
 						exteriorSource.reach );
 				}
 			}
+			/*
+			 * THE BAND EDGES (PYTHON-PLAN.md PY-6): the extension from the band
+			 * to the labels is an invention, kept controllable by reporting
+			 * how much of the profile it carries, on every rotating box.
+			 * Small ratios are a requirement on the transport code's boundary
+			 * conditions, so above the threshold it is a warning, not a
+			 * refusal.
+			 */
+			if ( config->getSource().type == meq::SourceType::Rotating )
+			{
+				try
+				{
+					bandEdgeReport = bandEdgeRatios();
+				}
+				catch ( std::runtime_error const &folded )
+				{
+					bandEdgeReport = BandEdgeRatios();
+					std::fflush( stdout );
+					std::fprintf( stderr, "MEQ: warning: the solved midplane has no crossing table, so the "
+					              "band edges are not reported: %s\n", folded.what() );
+				}
+				if ( bandEdgeReport.applies )
+				{
+					double const alpha = config->getOutput().mirrorBandEdge;
+					std::printf( "     band edges psi_N = %g and %g, against each peak on the solved midplane:",
+					             alpha, 1.0 - alpha );
+					for ( std::size_t sp = 0; sp < bandEdgeReport.species.size(); ++sp )
+						std::printf( " n_%s %.3e, %.3e;", bandEdgeReport.species[ sp ].c_str(),
+						             bandEdgeReport.density[ sp ][ 0 ], bandEdgeReport.density[ sp ][ 1 ] );
+					std::printf( " abs( F )/R %.3e, %.3e\n", bandEdgeReport.source[ 0 ],
+					             bandEdgeReport.source[ 1 ] );
+					if ( bandEdgeReport.largest > bandEdgeReport.warningRatio )
+					{
+						std::fflush( stdout );
+						std::fprintf( stderr,
+							"MEQ: warning: at the band edges psi_N = %g and %g the profiles stand at up to\n"
+							"     %.3e of their peaks, above BandEdgeWarningRatio %.3e: the extension\n"
+							"     from the band to the labels carries that much of the plasma, and it\n"
+							"     is an invention (PYTHON-PLAN.md PY-6). Let the profiles fall further\n"
+							"     towards the band's edges, or move [output] MirrorBandEdge in.\n",
+							alpha, 1.0 - alpha, bandEdgeReport.largest, bandEdgeReport.warningRatio );
+					}
+				}
+			}
 			if ( supportNodes.inside == 0 )
 			{
 				std::fflush( stdout );
@@ -7202,6 +8125,99 @@ int meq::Run::Impl::solve()
 		// The deferred one, now that the cause has had its chance.
 		if ( axisRefused )
 			return ConfigurationError;
+
+		/*
+		 * AN ANSWER PAST THE ELEMENT FOLD IS NOT REPORTED. Where an element's
+		 * reaction ( 1/R ) dF/dpsi reaches ( k + 1 ) int_dK tau ds/|K|, its
+		 * local problem is singular, and the discrete equilibrium Newton
+		 * converged to may be a spurious one: GF1's L1 k = 3 at the box
+		 * default lands 6.1e-4 from the resolved answer that way, with no
+		 * other sign (MEASUREMENTS.md M-560). setTauFollowsReaction() keeps
+		 * every element below the criterion, so a run on it is not checked.
+		 */
+		char const *const spectraWanted = std::getenv( "MEQ_ELEMENT_SPECTRA" );
+		bool const spectra = spectraWanted != nullptr && *spectraWanted != '\0';
+		bool const followingTau = followingTheta() > 0.0;
+		// A DIAGNOSTIC on a following run: the criterion's worst element,
+		// which the following tau is meant to keep below one.
+		if ( solver->isNonlinear() && followingTau && spectra )
+		{
+			meq::GradShafranovSolver::ElementFold const fold = solver->elementFold( 1 );
+			std::fflush( stdout );
+			std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: following tau, %d of %d elements past c/lambda, the worst "
+			              "%.6e", fold.past, fold.elements, fold.worst );
+			if ( !fold.worstElements.empty() )
+				std::fprintf( stderr, " at ( R, z ) = ( %.4f, %.4f )", fold.worstElements.front().radius,
+				              fold.worstElements.front().z );
+			std::fprintf( stderr, "\n" );
+		}
+		if ( solver->isNonlinear() && !followingTau )
+		{
+			meq::GradShafranovSolver::ElementFold const fold = solver->elementFold();
+			// A DIAGNOSTIC: the local blocks of the elements past the criterion,
+			// MEQ_ELEMENT_SPECTRA set (GradShafranovSolver::elementLocalSpectra()).
+			if ( spectra )
+			{
+				int const ne = fold.elements;
+				meq::GradShafranovSolver::ElementFold const all = solver->elementFold( ne );
+				std::vector<int> flagged;
+				for ( auto const &e : all.worstElements )
+					if ( e.ratio >= 1.0 || flagged.empty() )
+						flagged.push_back( e.element );
+				std::vector<meq::GradShafranovSolver::LocalSpectrum> const spectra =
+					solver->elementLocalSpectra( flagged );
+				int schurIndefinite = 0, potentialIndefinite = 0;
+				double leastSchur = std::numeric_limits<double>::infinity();
+				for ( auto const &s : spectra )
+				{
+					schurIndefinite += s.schurNegative > 0 ? 1 : 0;
+					potentialIndefinite += s.potentialNegative > 0 ? 1 : 0;
+					leastSchur = std::min( leastSchur, s.schurLeast/s.schurLargest );
+				}
+				std::fflush( stdout );
+				std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: %zu elements checked, %d past c/lambda; "
+				              "S = Mp + B Mu^-1 B^T indefinite on %d, least lambda_min/|lambda|_max %.6e; "
+				              "sym( Mp ) indefinite on %d\n",
+				              spectra.size(), fold.past, schurIndefinite, leastSchur, potentialIndefinite );
+				std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA:  elem        R         z    c/lambda   S min/max  S neg   Mp min/max Mp neg  <1,G 1>/|K|\n" );
+				for ( std::size_t i = 0; i < spectra.size(); ++i )
+				{
+					auto const &s = spectra[ i ];
+					std::fprintf( stderr, "MEQ_ELEMENT_SPECTRA: %5d %9.4f %9.4f %10.4g %11.4e %5d %12.4e %5d %12.4e\n",
+					              s.element, s.radius, s.z, all.worstElements[ i ].ratio,
+					              s.schurLeast/s.schurLargest, s.schurNegative,
+					              s.potentialLeast/s.potentialLargest, s.potentialNegative,
+					              s.reactionOnConstant );
+				}
+			}
+			if ( fold.past > 0 )
+			{
+				std::fflush( stdout );
+				std::fprintf( stderr,
+					"MEQ: the answer is refused: %d of %d elements are past the element fold\n"
+					"     criterion, ( 1/R ) dF/dpsi >= ( k + 1 ) int_dK tau ds/|K|, the worst at\n",
+					fold.past, fold.elements );
+				for ( auto const &e : fold.worstElements )
+					if ( e.ratio >= 1.0 )
+						std::fprintf( stderr, "       ( R, z ) = ( %.4f, %.4f ), %.3g times the criterion\n",
+						              e.radius, e.z, e.ratio );
+				std::fprintf( stderr,
+					"     Such an element's local problem is singular, and the equilibrium\n"
+					"     converged to may be a SPURIOUS one: GF1 at a fixed tau0 = 3 lands\n"
+					"     6.1e-4 from the resolved answer this way (MEASUREMENTS.md M-560).\n"
+					"     This run's tau is fixed%s. [discretisation]\n"
+					"     TauFollowsReaction = theta raises tau where the reaction needs it\n"
+					"     and keeps every element below the criterion: the host's default,\n"
+					"     theta = %g, with no Tau key in the file (M-348, M-349). A finer\n"
+					"     mesh or a larger Tau also lowers the ratio. Nothing has been\n"
+					"     written.\n",
+					config->getDiscretisation().tauGiven ? " (the file sets Tau)"
+					: deviceGiven ? " (under --device the following tau is not solved)"
+					: " (a q-driven run does not take the following tau)",
+					meq::DiscretisationConfig::defaultTauFollowsReaction );
+				return SolveFailed;
+			}
+		}
 
 		if ( adapt.enabled )
 		{
@@ -7629,12 +8645,13 @@ meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &fil
 }
 
 /*
- * A BOX MIRROR'S _surfaces.nc, PY-5: its open field lines on psi_N in
- * [ alpha, 1 - alpha ], traced on the pair the closed family traces
- * (extractFamily()'s tracer, the band included), with B read by eq.at()'s
- * own sampling (samplesAt()), from the solve's two labels.
+ * THE SESSION'S OPEN FIELD LINES: the band's family (bandFamily()) at the
+ * lines and counts the session decided, and at the file's [output] Mirror*
+ * keys where it has not. The first state's lines and counts are frozen into
+ * mirrorDecisions, so that every state the session serves is read off a band
+ * of the same discretisation.
  */
-meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file )
+meq::MirrorGeometry meq::Run::Impl::bandMirror()
 {
 	meq::OutputConfig const &output = config->getOutput();
 	meq::SourceConfig const &source = config->getSource();
@@ -7654,6 +8671,349 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 		                          "which it is only at g = 0, and this run has a toroidal field "
 		                          "(a GGPrime or a SafetyFactorFile)" );
 
+	std::size_t const psiNodes = mirrorDecisions.bandPsiNodes != 0
+		? mirrorDecisions.bandPsiNodes : static_cast<std::size_t>( output.mirrorBandPsiNodes );
+	std::size_t const sigmaNodes = mirrorDecisions.bandSigmaNodes != 0
+		? mirrorDecisions.bandSigmaNodes : static_cast<std::size_t>( output.mirrorBandSigmaNodes );
+	meq::MirrorGeometry family = bandFamily( mirrorDecisions.lines, psiNodes, sigmaNodes,
+	                                         mirrorDecisions.bandSigmaDomains, mirrorDecisions.nodes );
+	if ( !mirrorDecisions.complete() )
+	{
+		// THE FIRST STATE'S COUNTS ARE THE LADDER'S, and the band served is
+		// the one solved AT them, as every later state's is: a band is a
+		// function of the state and the decisions, not of whether its counts
+		// were derived on the way (the two Newton paths end a few round-offs
+		// apart, so the ladder's own answer is not served).
+		mirrorDecisions = family.decisions();
+		solvedBand.reset();
+		family = bandFamily( mirrorDecisions.lines, mirrorDecisions.bandPsiNodes,
+		                     mirrorDecisions.bandSigmaNodes, mirrorDecisions.bandSigmaDomains,
+		                     mirrorDecisions.nodes );
+	}
+	return family;
+}
+
+/*
+ * A BOX MIRROR'S _surfaces.nc, PY-5: its open field lines on psi_N in
+ * [ alpha, 1 - alpha ], read off the band solved as a field-aligned inverse
+ * equilibrium (bandFamily(), INVERSE-EQUILIBRIUM-PLAN.md), from the solve's
+ * two labels.
+ */
+meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file )
+{
+	meq::SourceConfig const &source = config->getSource();
+
+	meq::MirrorGeometry const family = bandMirror();
+
+	meq::MirrorGeometryWriter surfaces( file, family );
+	surfaces.attribute( "title", "MEQ flux-surface geometry" );
+	surfaces.attribute( "meq_version", version );
+	surfaces.attribute( "meq_precision", meq::realPrecision() );
+	surfaces.attribute( "meq_device_backends", meq::deviceBackends() );
+	surfaces.attribute( "config_file", argument );
+	surfaces.attribute( "source_type", sourceTypeName( source.type ) );
+	surfaces.attribute( "polynomial_degree", config->getDiscretisation().polynomialDegree );
+	surfaces.attribute( "potential", "continuous" );
+	if ( conductorField )
+	{
+		surfaces.attribute( "coils", static_cast<int>( conductorField->size() ) );
+		surfaces.attribute( "coil_current", conductorField->totalCurrent() );
+		surfaces.attribute( "conductor_model",
+		                    config->getConductors().model == meq::ConductorModel::Filament
+		                        ? "filament" : "subtracted" );
+	}
+	surfaces.close();
+	writtenSurfaces = std::make_shared<meq::Dataset const>( surfaces.dataset() );
+	writtenMirror = std::make_shared<meq::MirrorGeometry const>( family );
+	return family;
+}
+
+/*
+ * LAPACK'S LU FOR THE BAND'S NEWTON, the dense J x = b of
+ * meq::InverseBandOptions::denseSolve: MFEM links LAPACK (MFEM_USE_LAPACK),
+ * MKL's on this tree, and J's row-major storage is J transposed in LAPACK's
+ * column-major, so it is factored as it lies and solved transposed.
+ */
+extern "C"
+{
+	void dgetrf_( int *, int *, double *, int *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
+	void dgetrs_( char *, int *, int *, double *, int *, int *, double *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
+}
+
+namespace
+{
+	void lapackDenseSolve( std::size_t size, std::vector<double> &matrix, std::vector<double> &rhs )
+	{
+		int n = static_cast<int>( size );
+		int info = 0;
+		std::vector<int> pivots( size );
+		dgetrf_( &n, &n, matrix.data(), &n, pivots.data(), &info );
+		if ( info != 0 )
+			throw std::runtime_error( "meq::Run::inverseBand(): the band's Newton matrix is singular "
+			                          "(LAPACK dgetrf info " + std::to_string( info ) + ")" );
+		char transposed = 'T';
+		int one = 1;
+		dgetrs_( &transposed, &n, &one, matrix.data(), &n, pivots.data(), rhs.data(), &n, &info );
+		if ( info != 0 )
+			throw std::runtime_error( "meq::Run::inverseBand(): LAPACK dgetrs info " + std::to_string( info ) );
+	}
+}
+
+meq::Run::InverseBandResult meq::Run::inverseBand( InverseBandRequest const &request )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::inverseBand(): there is no solved state" );
+	if ( !impl->config->getSource().supportIsBox() )
+		throw std::logic_error( "meq::Run::inverseBand(): the band is a box mirror's, and this support "
+		                        "is not a box" );
+	return impl->inverseBand( request );
+}
+
+/*
+ * THE BAND'S FOUR SIDES ARE psi~ + psi_c: the continuous flux the extraction
+ * roots (ContinuousField.hpp), with its own gradient -- not q~, which is a
+ * second interpolant -- so the boundary rows' Jacobian is exact. Each batch
+ * of boundary nodes is located once by meq::PointLocator.
+ */
+meq::BandFlux meq::Run::Impl::bandFlux()
+{
+	ensurePostProcessed();
+	mfem::GridFunction const *potential = &solver->continuousPotential();
+	mfem::Mesh *mesh = potential->FESpace()->GetMesh();
+	meq::ConductorField const *conductors = solver->conductorField();
+	auto locator = std::make_shared<meq::PointLocator>( *mesh );
+	return [ potential, mesh, conductors, locator ]( std::vector<double> const &radius,
+	                                                 std::vector<double> const &z, std::vector<double> &psi,
+	                                                 std::vector<double> &dPsidR, std::vector<double> &dPsidZ )
+	{
+		std::size_t const count = radius.size();
+		mfem::Vector positions( static_cast<int>( 2*count ) );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			positions( static_cast<int>( m ) ) = static_cast<mfem::real_t>( radius[ m ] );
+			positions( static_cast<int>( count + m ) ) = static_cast<mfem::real_t>( z[ m ] );
+		}
+		locator->locate( positions );
+		psi.resize( count );
+		dPsidR.resize( count );
+		dPsidZ.resize( count );
+		mfem::IsoparametricTransformation transformation;
+		mfem::Vector gradient( 2 );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			int const element = locator->elements()[ static_cast<int>( m ) ];
+			if ( locator->codes()[ static_cast<int>( m ) ] == 2 || element < 0 )
+				throw std::runtime_error( "meq::Run: the band's node at ( " + std::to_string( radius[ m ] ) + ", "
+				                          + std::to_string( z[ m ] ) + " ) is outside the mesh" );
+			mfem::IntegrationPoint ip;
+			ip.Set2( locator->references()( static_cast<int>( 2*m ) ),
+			         locator->references()( static_cast<int>( 2*m + 1 ) ) );
+			mesh->GetElementTransformation( element, &transformation );
+			transformation.SetIntPoint( &ip );
+			psi[ m ] = potential->GetValue( transformation, ip );
+			potential->GetGradient( transformation, gradient );
+			dPsidR[ m ] = gradient( 0 );
+			dPsidZ[ m ] = gradient( 1 );
+			if ( conductors )
+			{
+				// grad psi_c = R ( B_Z, -B_R ).
+				double bR = 0.0, bZ = 0.0;
+				conductors->poloidalField( radius[ m ], z[ m ], bR, bZ );
+				psi[ m ] += conductors->psi( radius[ m ], z[ m ] );
+				dPsidR[ m ] += radius[ m ]*bZ;
+				dPsidZ[ m ] -= radius[ m ]*bR;
+			}
+		}
+	};
+}
+
+/*
+ * THE BAND'S PROBLEM on psi_N in [ alpha, 1 - alpha ] of the solved labels:
+ * its flux bandFlux()'s, F the solve's own scaledFInsidePlasma() with its
+ * exact slopes, its ends the box's (the polygons where they are fitted to
+ * the field, the planes |z| = AxialEdge otherwise), and the rays' bracket.
+ */
+meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, bool smoothEnds, meq::BandEnds &ends,
+                                                     meq::BandWarmStartOptions &rays )
+{
+	if ( solver->anisotropy() != nullptr )
+		throw std::runtime_error( "meq::Run: an anisotropic run's operator carries ( 1 - Delta ), which the "
+		                          "band's inverse equation does not yet" );
+	if ( !normalised )
+		throw std::runtime_error( "meq::Run: the band needs the normalised source the solve used" );
+	if ( !( alpha > 0.0 && alpha < 0.5 ) )
+		throw std::invalid_argument( "meq::Run: the band edge must lie in ( 0, 1/2 )" );
+	double const psiInner = solver->psiAxis(), psiBoundary = solver->psiBoundary();
+	meq::InverseBandProblem problem;
+	problem.psiInner = psiInner + alpha*( psiBoundary - psiInner );
+	problem.psiOuter = psiInner + ( 1.0 - alpha )*( psiBoundary - psiInner );
+	problem.flux = bandFlux();
+	meq::NormalisedSource const *source = normalised.get();
+	problem.source = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
+	                             std::vector<double> const &radius, std::vector<double> const &z,
+	                             std::vector<double> &value, std::vector<double> &dFdR,
+	                             std::vector<double> &dFdZ )
+	{
+		std::size_t const count = radius.size();
+		value.resize( count );
+		dFdR.resize( count );
+		dFdZ.resize( count );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			value[ m ] = source->scaledFInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
+			source->scaledFInsidePlasmaSlopes( radius[ m ], z[ m ], psi[ m ], dFdR[ m ], dFdZ[ m ] );
+		}
+	};
+	double const axialEdge = config->getSource().axialEdge;
+	if ( meq::boxEndsFitted( *config ) )
+	{
+		std::vector<meq::ThroatPolygon> const polygons = meq::throatPolygonsOf( *config );
+		ends.lowerRadius = polygons[ 0 ].radius;
+		ends.lowerZ = polygons[ 0 ].z;
+		ends.upperRadius = polygons[ 1 ].radius;
+		ends.upperZ = polygons[ 1 ].z;
+	}
+	else
+	{
+		ends.lowerRadius = { 0.0 };
+		ends.lowerZ = { -axialEdge };
+		ends.upperRadius = { 0.0 };
+		ends.upperZ = { axialEdge };
+	}
+	problem.lowerEnd = smoothEnds ? meq::splineEnd( ends.lowerRadius, ends.lowerZ )
+	                              : meq::polygonEnd( ends.lowerRadius, ends.lowerZ );
+	problem.upperEnd = smoothEnds ? meq::splineEnd( ends.upperRadius, ends.upperZ )
+	                              : meq::polygonEnd( ends.upperRadius, ends.upperZ );
+	if ( rays.radiusHigh == 0.0 )
+	{
+		for ( meq::Knot const &knot : answerCrossing() )
+			rays.radiusHigh = std::max( rays.radiusHigh, knot.value );
+	}
+	if ( rays.radiusLow == 0.0 )
+		rays.radiusLow = 1.0e-3*rays.radiusHigh;
+	return problem;
+}
+
+meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRequest const &request )
+{
+	meq::Run::InverseBandResult out;
+	out.psiInner = solver->psiAxis();
+	out.psiBoundary = solver->psiBoundary();
+	out.bandEdge = request.bandEdge > 0.0 ? request.bandEdge : config->getOutput().mirrorBandEdge;
+	meq::BandWarmStartOptions rays = request.warmStart;
+	meq::InverseBandProblem const problem = bandProblem( out.bandEdge, request.smoothEnds, out.ends, rays );
+
+	meq::InverseBandOptions options = request.options;
+	if ( !options.denseSolve )
+		options.denseSolve = lapackDenseSolve;
+	// psi~ is the build's real_t, and so the boundary rows' precision.
+	if ( options.dataEpsilon == 0.0 )
+		options.dataEpsilon = std::numeric_limits<mfem::real_t>::epsilon();
+
+	auto const start = std::chrono::steady_clock::now();
+	if ( !request.startRadius.empty() )
+	{
+		out.startRadius = request.startRadius;
+		out.startZ = request.startZ;
+		out.solution = meq::solveInverseBand( problem, options, out.startRadius, out.startZ );
+	}
+	else if ( options.psiNodes == 0 || options.sigmaNodes == 0 )
+		out.solution = meq::solveInverseBand( problem, options, rays );   // the counts' ladder
+	else
+	{
+		meq::inverseBandWarmStart( problem, meq::inverseBandPsiAxis( problem, options ),
+		                           meq::inverseBandSigmaAxis( options ), rays, out.startRadius, out.startZ );
+		out.warmSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+		out.solution = meq::solveInverseBand( problem, options, out.startRadius, out.startZ );
+	}
+	out.solveSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count()
+	                   - out.warmSeconds;
+
+	// The inner label's own line, where V is measured from: psi~'s contour
+	// there by the rays, at the band's sigma nodes.
+	{
+		std::vector<double> radius, z;
+		meq::inverseBandLine( problem, out.solution.sigmaAxis, out.psiInner, rays, radius, z );
+		out.innerVolumeOffset = meq::bandLineVolume( out.solution.sigmaAxis, radius, z, out.ends );
+	}
+
+	// The answer against psi~'s contours, node by node.
+	std::vector<double> psi, dR, dZ;
+	problem.flux( out.solution.radius, out.solution.z, psi, dR, dZ );
+	std::size_t const ns = out.solution.sigmaAxis.size();
+	out.fluxGap.resize( psi.size() );
+	out.normalGap.resize( psi.size() );
+	for ( std::size_t m = 0; m < psi.size(); ++m )
+	{
+		out.fluxGap[ m ] = psi[ m ] - out.solution.psiAxis.nodes[ m/ns ];
+		out.normalGap[ m ] = out.fluxGap[ m ]/std::hypot( dR[ m ], dZ[ m ] );
+	}
+	return out;
+}
+
+/*
+ * THE FAMILY OFF THE BAND at @a labels (psi_N, ascending; empty: the file's
+ * MirrorLineCount evenly spaced): the band solved once per state and kept --
+ * at its derived counts, or at the counts given, which is how a session holds
+ * the ones it froze (MirrorGeometry::bandPsiNodes) -- each line read off it
+ * (meq::inverseBandFamily()), and each line's distance from psi~'s contours at
+ * its own nodes recorded as the extraction recorded its fit's.
+ */
+meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &labels, std::size_t psiNodes,
+                                                std::size_t sigmaNodes, std::size_t sigmaDomains,
+                                                std::size_t lineNodes )
+{
+	meq::OutputConfig const &output = config->getOutput();
+	auto differs = [ & ]( meq::InverseBandSolution const &solution )
+	{
+		std::size_t const domains = solution.sigmaAxis.interfaces.size() + 1;
+		return ( psiNodes != 0 && psiNodes != solution.psiAxis.size() )
+		       || ( sigmaNodes != 0 && sigmaNodes != solution.sigmaAxis.size()/domains )
+		       || ( sigmaDomains != 0 && sigmaDomains != domains );
+	};
+	if ( !solvedBand || differs( solvedBand->solution ) )
+	{
+		meq::Run::InverseBandRequest request;
+		request.options.psiNodes = psiNodes;
+		request.options.sigmaNodes = sigmaNodes;
+		request.options.sigmaDomains = sigmaDomains;
+		solvedBand = std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
+	}
+	meq::Run::InverseBandResult const &band = *solvedBand;
+	meq::BandFamilyOptions options;
+	options.labels = labels;
+	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
+	options.nodes = lineNodes != 0 ? lineNodes : static_cast<std::size_t>( output.mirrorNodeCount );
+	options.statusTolerance = output.mirrorStatusTolerance;
+	meq::MirrorGeometry family = meq::inverseBandFamily( band.solution, band.psiInner, band.psiBoundary,
+	                                                     band.bandEdge, config->getSource().axialEdge,
+	                                                     band.innerVolumeOffset, band.ends, options );
+	meq::BandFlux const flux = bandFlux();
+	for ( meq::MirrorFieldLine &line : family.lines )
+	{
+		std::vector<double> psi, dR, dZ;
+		flux( line.radius, line.z, psi, dR, dZ );
+		for ( std::size_t j = 0; j < psi.size(); ++j )
+		{
+			double const gap = std::abs( psi[ j ] - line.psi );
+			line.worstResidual = std::max( line.worstResidual, gap );
+			line.fitDistance = std::max( line.fitDistance, gap/std::hypot( dR[ j ], dZ[ j ] ) );
+		}
+	}
+	return family;
+}
+
+/*
+ * THE TRACED EXTRACTION (meq::extractMirrorGeometry()) at the file's Mirror*
+ * keys: traced on the pair the closed family traces (the band between Gamma_h
+ * and Gamma included), B read by eq.at()'s own sampling. Not the run's
+ * output: the instrument the band's family is cross-checked against.
+ */
+meq::MirrorGeometry meq::Run::Impl::extractedMirror()
+{
+	meq::OutputConfig const &output = config->getOutput();
+	meq::SourceConfig const &source = config->getSource();
+	ensurePostProcessed();
 	meq::ContourTracer tracer( *solver );
 	if ( gammaHMarker && path )
 		tracer.setBandExtension( meq::BandExtension::TransferLift, *gammaHMarker, path.get() );
@@ -7677,6 +9037,15 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
+	// THE ENDS THE SOLVE HAS: a box's ends fitted to the field are the
+	// polygons its mesh carries and its source is bounded by, so the lines
+	// end on them, not on the planes |z| = AxialEdge.
+	if ( meq::boxEndsFitted( *config ) )
+	{
+		std::vector<meq::ThroatPolygon> const ends = meq::throatPolygonsOf( *config );
+		options.lowerEnd = meq::MirrorEnd{ ends[ 0 ].radius, ends[ 0 ].z };
+		options.upperEnd = meq::MirrorEnd{ ends[ 1 ].radius, ends[ 1 ].z };
+	}
 
 	meq::MirrorField const field = [ this ]( std::vector<double> const &radius,
 	                                         std::vector<double> const &z,
@@ -7686,31 +9055,16 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 		bR = found.bR;
 		bZ = found.bZ;
 	};
-	meq::MirrorGeometry const family = meq::extractMirrorGeometry(
-		tracer, field, solver->psiAxis(), solver->psiBoundary(), options );
+	return meq::extractMirrorGeometry( tracer, field, solver->psiAxis(), solver->psiBoundary(), options );
+}
 
-	meq::MirrorGeometryWriter surfaces( file, family );
-	surfaces.attribute( "title", "MEQ flux-surface geometry" );
-	surfaces.attribute( "meq_version", version );
-	surfaces.attribute( "meq_precision", meq::realPrecision() );
-	surfaces.attribute( "meq_device_backends", meq::deviceBackends() );
-	surfaces.attribute( "config_file", argument );
-	surfaces.attribute( "source_type", sourceTypeName( source.type ) );
-	surfaces.attribute( "polynomial_degree", config->getDiscretisation().polynomialDegree );
-	surfaces.attribute( "potential", "continuous" );
-	surfaces.attribute( "band_extension", gammaHMarker && path ? "transfer lift" : "none (fitted)" );
-	if ( conductorField )
-	{
-		surfaces.attribute( "coils", static_cast<int>( conductorField->size() ) );
-		surfaces.attribute( "coil_current", conductorField->totalCurrent() );
-		surfaces.attribute( "conductor_model",
-		                    config->getConductors().model == meq::ConductorModel::Filament
-		                        ? "filament" : "subtracted" );
-	}
-	surfaces.close();
-	writtenSurfaces = std::make_shared<meq::Dataset const>( surfaces.dataset() );
-	writtenMirror = std::make_shared<meq::MirrorGeometry const>( family );
-	return family;
+meq::MirrorGeometry meq::Run::extractedMirrorGeometry()
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::extractedMirrorGeometry(): there is no solved state" );
+	if ( !impl->config->getSource().supportIsBox() )
+		throw std::logic_error( "meq::Run::extractedMirrorGeometry(): the open field lines are a box mirror's" );
+	return impl->extractedMirror();
 }
 
 int meq::Run::Impl::write()
@@ -8323,6 +9677,28 @@ int meq::Run::Impl::write()
 				writer.attribute( "axial_cutoff_relative", axialCutoff.relative );
 				writer.attribute( "axial_cutoff_samples", axialCutoff.cutoffSamples );
 			}
+			// THE BAND (PYTHON-PLAN.md PY-6): alpha, the extension that made
+			// any band tables whole, and the edge ratios on the answer.
+			if ( config->getSource().type == meq::SourceType::Rotating )
+			{
+				writer.attribute( "band_edge", config->getOutput().mirrorBandEdge );
+				writer.attribute( "band_edge_order", bandEdge.edgeOrder );
+				writer.attribute( "band_edge_smoothness", bandEdge.smoothness );
+				if ( !bandSummary.empty() )
+					writer.attribute( "band_tables", bandSummary );
+				if ( bandEdgeReport.applies )
+				{
+					for ( std::size_t sp = 0; sp < bandEdgeReport.species.size(); ++sp )
+					{
+						std::string const name = variableName( bandEdgeReport.species[ sp ] );
+						writer.attribute( "band_edge_density_ratio_inner_" + name, bandEdgeReport.density[ sp ][ 0 ] );
+						writer.attribute( "band_edge_density_ratio_outer_" + name, bandEdgeReport.density[ sp ][ 1 ] );
+					}
+					writer.attribute( "band_edge_source_ratio_inner", bandEdgeReport.source[ 0 ] );
+					writer.attribute( "band_edge_source_ratio_outer", bandEdgeReport.source[ 1 ] );
+					writer.attribute( "band_edge_warning_ratio", bandEdgeReport.warningRatio );
+				}
+			}
 			// MR-0's: int |F|/R beyond Gamma and on D_h, in the same units, and
 			// the fraction outside -- the DtN is exact only where it is zero.
 			if ( exteriorSource.applies )
@@ -8825,6 +10201,9 @@ int meq::Run::Impl::write()
 				writer.attribute( "input_toml", text );
 				writer.attribute( "input_file", argument );
 			}
+			// What a restart compares to know whether its inputs are the
+			// ones this state answers (inputFingerprint(), M-480).
+			writer.attribute( "input_fingerprint", inputDigest );
 
 			// AND WHERE A RE-SOLVE STARTED: input_toml's [initialguess] is
 			// not what this run read.

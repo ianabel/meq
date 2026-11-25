@@ -19,6 +19,16 @@ radius at z = 0, mapped through the last answer's crossing
 (`eq.midplane_crossing()`) and so only after a first solve -- and the
 derivative is always given. The .nc lists them as `profile_tables`.
 
+A box mirror's profiles can come on the band psi_N in [alpha, 1 - alpha]
+alone, as a transport code solving there hands them over:
+`meq.BandTable(psi_n, value, derivative)` in place of a meq.Table, which the
+run extends to the labels -- each density vanishing there, each temperature
+and omega held -- by MEQ's linear map, alpha being [output] MirrorBandEdge
+(PYTHON-PLAN.md PY-6). `meq.BandExtension` is that map as an operator, with
+its derivative and transpose, for a coupling that carries a linearisation
+through it. Every rotating box solve reports the edge ratios, n_s(alpha) and
+|F|/R(alpha) against their peaks, in eq.attributes() as band_edge_*.
+
 An Equilibrium solves again after `eq.set_profile(slot, table)`: warm,
 restarted exactly from the last state on the same mesh, and a solve that
 fails leaves it holding the last good state. A configuration with
@@ -31,6 +41,20 @@ whole .nc), `eq.at(R, Z)` (psi and B at points, the grid's own sampling) and
 against rho = sqrt(psi_n), or a box mirror's open field lines in its group
 'mirror', served on `label=` any of 'Psi', 'psi_n', 'sqrt_psi_n', 'psi',
 'R_midplane' and 'V').
+
+A session re-solves in memory where an Equilibrium restarts from a file:
+`s = meq.Session(path, mirror_lines=psi_n)` prepares and solves one run;
+`s.resolve(profiles=..., species=..., warm=snapshot)` solves it again warm on
+the same mesh, forms and solver, and leaves it as it was if the solve fails;
+`s.snapshot()` is a meq.Snapshot, a value no later resolve changes -- its
+state, labels and, beside a box, `lines()`, the open field lines at the
+session's own labels with the band's decisions frozen for the session
+(MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-4); a box's midplane gauge
+knots and crossings are `midplane_gauge_knots` and `midplane_gauge_crossings`
+on the snapshot and the session, and a warm resolve starts its knots from
+the snapshot's. `species` is MaNTA's content,
+per species analytic Maxwellians and a numerical part f_s on the band; what
+MEQ's source cannot read yet is refused by name.
 
 A configuration with [mesh.generate] needs its mesh made first, by `meq-run`
 or by the command `meq --mesh-command` prints, and then `mesh_ready=True`, as
@@ -105,10 +129,14 @@ if _clashes:
 
 
 from ._meq import (
+    BandExtension,
+    BandTable,
     ConfigError,
     Equilibrium,
     Error,
     OutputError,
+    Session,
+    Snapshot,
     SolveError,
     Table,
     __version__,
@@ -116,10 +144,14 @@ from ._meq import (
 )
 
 __all__ = [
+    "BandExtension",
+    "BandTable",
     "ConfigError",
     "Equilibrium",
     "Error",
     "OutputError",
+    "Session",
+    "Snapshot",
     "SolveError",
     "Table",
     "__version__",

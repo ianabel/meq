@@ -21,6 +21,12 @@ has changed** — a new library, mesh or case can move a cost.
 * **A backtracking line search on the full residual** — reverted. It makes
   every case worse, the converging ones included: each creeps by about 1% a
   step to the iteration cap.
+* **Deuflhard's natural monotonicity test as the bordered loop's step
+  acceptance** — declined. It closes neither `j = 0` box crawl in any variant
+  (scaled or plain norm, with or without the predictor, restricted or
+  standard), stalls a box case and three shipped examples that converge under
+  Armijo, and moves `free-boundary-halfdisc` to another equilibrium, 1.8%
+  away under refinement (M-530).
 * **Step controls for the unbordered Newton** — none kept. Error-oriented
   damping fails on every mesh; pseudo-transient continuation slows the resolved
   meshes and moves some to another root; a Newton–Picard blend and refusing a
@@ -99,10 +105,11 @@ has changed** — a new library, mesh or case can move a cost.
 
 ## Device and single precision
 
-* **cuDSS determinism: SetDeterministic and per-column Mult** — declined.
-  cuDSS's deterministic mode supports one right-hand side only, where MEQ's
-  bordered step solves `N + 4` at once, and per-column solves give up the
-  batching the device route exists for.
+* **`mfem::future::dual` as MEQ's dual number** — declined. It mixes a dual
+  with a plain number through `real_t`, so in a single build a
+  `dual<double, ...>` times a double rounds the double to float first;
+  `meq::Dual` takes every mixed operand in its own scalar (`DualTests`,
+  `aPlainOperandKeepsTheDualsOwnPrecision`).
 * **A looser `VertexConePath` path tolerance in single precision
   (`meq::pathTolerance()`)** — reverted. Every value loose enough to help moves
   an answer.
@@ -305,6 +312,12 @@ has changed** — a new library, mesh or case can move a cost.
   mirror** — declined. `ReferenceRadius` already minimises the range, and
   RoPP's gauge is a surface average of the unknown on every surface where the
   midplane gauge needs one crossing.
+* **The following `τ` sampled as the element's interior maximum of `c`** —
+  declined. The maximum is non-local in the element, so
+  `HDGStabilization::EvalGrad()` has no slot for its derivative: the Jacobian
+  and the border columns omit it and Newton is not quadratic. MFEM would have
+  to carry a per-element rank-one derivative. `TauFollowsReaction` samples `c`
+  at each face point instead.
 
 ## Interpolatory HDG
 

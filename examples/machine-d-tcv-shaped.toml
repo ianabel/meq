@@ -56,6 +56,11 @@ CoilSize = 0.04
 
 [discretisation]
 PolynomialDegree = 2
+# A FIXED TAU, THE CONSTANT 1.0.  Without it the host's default is the
+# following tau at theta = 10, on which this case exits 2 where it solves
+# on the constant tau; that is open in TODO.  A fixed tau's answer is
+# checked against the element fold criterion.
+Tau = 1.0
 
 [solver]
 NewtonMaxIterations = 200

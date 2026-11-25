@@ -12,7 +12,7 @@
 
 | | |
 |---|---|
-| `MFEM_USE_SUNDIALS` | KINSol, so `KINSolver(KIN_LINESEARCH)` is reachable. **`../../sundials/cuda-install` on the CUDA install**, `../../sundials/install` on `install-nocuda` — see the CUDA row |
+| `MFEM_USE_SUNDIALS` | KINSol, so `KINSolver(KIN_LINESEARCH)` is reachable. **`../../sundials/cuda-single-install` on the CUDA install**, `../../sundials/install` on `install-nocuda` — see the CUDA row |
 | `MFEM_USE_GSLIB` | `FindPointsGSLIB`; gslib v1.0.9 built alongside at `../../mfem/gslib` |
 | `MFEM_USE_SUITESPARSE` | UMFPACK, the direct solver MEQ's own solver runs on. **`../../suitesparse/install`, not Debian's** — v7.12.2, the same version Debian ships, built against oneAPI MKL. Debian's carried a `NEEDED` on `libblas.so.3` -> `libmkl_rt.so`; see `CLAUDE_HDGGS.md`, *PARDISO and the MKL link line* |
 | `MFEM_USE_MKL_PARDISO` | `PardisoSolver`, oneAPI MKL 2026.1, **on the threaded `mkl_gnu_thread` layer**. Resolving it to Debian's `mkl_sequential` instead is a bigger deal than it sounds — see *Rebuilding MFEM* below |
@@ -31,8 +31,9 @@
   with `MFEM_USE_CUDA=TRUE requires SUNDIALS to be built with CUDA support`,
   testing `SUNDIALS_NVECTOR_CUDA`. MEQ cannot drop SUNDIALS — `KINSolver` backs
   `AndersonPicard` and `PicardThenNewton` — so the answer is a second SUNDIALS.
-  `../../sundials/cuda-install` is 7.5.0 configured `-DENABLE_CUDA=ON
-  -DCMAKE_CUDA_ARCHITECTURES=75`, otherwise matching `../../sundials/install`.
+  `../../sundials/cuda-single-install` is 7.8.0 configured `-DENABLE_CUDA=ON
+  -DCMAKE_CUDA_ARCHITECTURES=75`, in single precision, and is not the CPU
+  install's version (7.9.0).
 * **`MFEM_ENABLE_TESTING` is ON.** A serial CUDA build generates because the
   device test loops in `examples/CMakeLists.txt` and
   `examples/sundials/CMakeLists.txt` guard the parallel branch with
@@ -71,7 +72,7 @@ economic case is sum factorisation and MEQ is triangles. What the flag enables
 is `BatchedLinAlg`'s `gpu_blas` backend and `CuDSSSolver`; **MFEM's batched
 element and face kernels**, which are reached through `AssemblyMode`,
 `LocalFactorMode` and `TraceAssemblyMode` and **are** the device route; and
-**MEQ's own device translation units** — the nine `*Device.cpp` files in
+**MEQ's own device translation units** — the ten `*Device.cpp` files in
 `src/meq` (`CLAUDE.md`, *Layout*), which CMake hands to `nvcc` at the
 architecture it reads out of `config.mk`, and which hold every `mfem::forall`
 launch in `src/meq`. Without CUDA those compile to host stubs and the build is host-only and
@@ -106,7 +107,7 @@ the dev tree deliberately when testing a fix; otherwise leave it alone.
 
 ## `meq-integration`: the branch MEQ builds from, and why it is local only
 
-MEQ needs work from **nineteen branches**, all fetched from `hdgdev`. Several
+MEQ needs work from **twenty branches**, all fetched from `hdgdev`. Several
 are fixes branched off MFEM master rather than the HDG line, and two are merged
 under their local names rather than as `hdgdev/<name>`. See the warning under the
 containment loop for why no check built from this table can find a branch
@@ -133,6 +134,7 @@ missing from it:
 | **`densematrixsvd-ldvt`** | `cee6a378af`: `DenseMatrixSVD` with `jobvt = 'S'` hands LAPACK an `LDVT` equal to `Vt`'s height, rather than writing past its own buffer for a wide matrix. MEQ calls nothing from it, the inverse corner being Eigen's `JacobiSVD`. Merged under its local name, like merge 15 | merge 16 |
 | **`batched-linalg-persistent-pointers`** | **Off MFEM master**, as merges 9 and 15 are. Three changes to `linalg/batched/`: the GPU BLAS and MAGMA `AddMult` take a correct `lda` on a rectangular block under `Op::T` rather than `op(A)`'s shape; `NativeBatchedLinAlg::LUSolve` solves against `x`'s data rather than a `x.Write()` that, on a device, is whatever device memory held; and the GPU BLAS LU keeps its pointer and info arrays between calls. **MEQ reaches it under a Device**: the batched local factorisation is `BatchedLinAlg::LUFactor()` (`GradShafranov.hpp`, `Config.hpp`'s `LocalFactorisation`). Its absence compiles and runs. The listing below finds it; the loop cannot | merge 17 |
 | **`simplex-cut-rules`** | `SimplexCutIntegrationRules` in `fem/intrules_cut.{hpp,cpp}`: Fries & Omerović on triangles, the level set as element dofs, both volume rules and the surface rule from one `GetRules()`, the Bernstein certificate as `Classify()`, and `order`, `interface_order` and `max_depth` as constructor parameters. Five of CE-0's cases fail on it in double (`SimplexCutRule`, → **[M-427](MEASUREMENTS.md#m-427)**), so `meq::CutRule` stays (EDGE-NEWTON-PLAN.md §4.5) | merge 18 |
+| **`inverse-transform-stuck-point`** | Merged under its local name (`2a50e91443`). `InverseElementTransformation` no longer sticks on an element's boundary for a point outside it: an Outside result's reference-space overshoot reads exactly 0, so `meq::PointLocator`'s snap must rank its candidates by the physical miss `|pt − T(ip)|`, not by overshoot (the mfem-replies branch; mfem-hdg-dev's `INVERSE-TRANSFORM-STUCK-ON-BOUNDARY` reply) | local |
 
 **RUN THE CONTAINMENT LOOP AND BELIEVE IT OVER THIS TABLE**, which is a claim
 about someone else's branches and goes stale without MEQ doing anything:
@@ -202,7 +204,9 @@ done
 ```
 
 **Run that last loop.** It is nineteen cheap commands and it is the only thing that
-catches a branch having moved out from under the recipe.
+catches a branch having moved out from under the recipe. The twentieth,
+`inverse-transform-stuck-point`, was merged under its local name and has no
+`hdgdev/` ref to test: check its merge, `2a50e91443`, is an ancestor of `HEAD`.
 
 **AND IT CANNOT CATCH A BRANCH THE RECIPE NEVER NAMED, WHICH IS THE WORSE
 FAILURE.** The loop asks *is each branch I listed contained*, so it is only ever
@@ -254,10 +258,15 @@ absolute timing table wants re-taking afterwards —
 [M-138](MEASUREMENTS.md#m-138)'s budget is absolute; a ratio between two MEQ
 binaries on one library survives.
 
-**BOTH INSTALLS ARE CURRENT** at `meq-integration` `c42697513b`:
+**BOTH INSTALLS ARE CURRENT** at `meq-integration` `964b9394c4`, `install-nocuda` built against SUNDIALS 7.9.0 (`../../sundials/install`) and `install-single` against SUNDIALS 7.8.0 (`../../sundials/cuda-single-install`):
 `SimplexCutIntegrationRules`, `ReconstructElements()`,
-`BuildReconstructionOperator()` and `HDGFaceColours()` in both installs'
-headers, the nineteen contained.
+`BuildReconstructionOperator()`, `HDGFaceColours()`,
+`DarcyHybridization::SetCompensatedResidual()`, `SetCompensatedAssembly()`,
+`CanCompensateAssembly()` and `CanCompensateElementLoop()`, and
+`DarcyForm::Reconstruct()`'s device flux-law overload,
+`DarcyForm::ReconstructTangent()` and `DarcyTangentDirection`, and
+`NPCGradient()`'s overload taking `tau` and `dtau` with the per-element
+`tau` gradient, in both installs' headers, the twenty contained.
 
 **THE INSTALL'S `MFEM_GIT_STRING` IS THE CONFIGURE'S, NOT THE BUILD'S.** MFEM's
 CMake runs `git describe` at configure time, so `cmake --build --clean-first`
@@ -470,10 +479,10 @@ Fetching from the dev tree is reading; everything else is not.
 
 | | |
 |---|---|
-| **A state-dependent HDG stabilization on the batched non-linear face routes** | **Built upstream at `880626eb32`, both installs carry it; OPEN on MEQ's side.** Built: `HDGNLGradKindOf()` admitting it, the device seam (`HDGStabilization::EvaluatedByCaller()`, `HDGFacePoint`, the `tau` callable to `NPCResidual()`/`NPCGradient()`, `FaceStabilizationPoints()` for the `ψ_c` key), the frozen-data batched `Reconstruct()` (`FreezeFaceStabilization()`), and `NPCFaceStabilizationColumn()` for the border columns. MEQ has not adopted any of it: the driver refuses `TauFollowsReaction` under a Device, and `DEVICE-PLAN.md` §8 is the port. Open upstream: with the face term live, `ComputeH()` downloads E, G and H **once per gradient**, so "no host downloads per Newton step" is not met |
+| **A state-dependent HDG stabilization on the batched non-linear face routes** | **Built upstream, both installs carry it; MEQ takes the residual and gradient seam.** `ReactionFollowingStabilization` says `EvaluatedByCaller()`, and `meq::DeviceNPCOperator` hands `NPCResidual()`/`NPCGradient()` its `FaceTau` (DEVICE-PLAN.md §8, → **[M-540](MEASUREMENTS.md#m-540)**). The live face constraint keeps the fitted-boundary `HDGDiffusionIntegrator` on a form with no `M_p` (lf `f8bfef50cd`, in both installs: `RotatingMirror`'s following-`τ` merits read 3.42e-05, 4.75e-08, 1.98e-13). OPEN on MEQ's side: `NPCFaceStabilizationColumn()` for the border columns and `FreezeFaceStabilization()` for the reconstruction, so the driver still refuses `TauFollowsReaction` under a Device. Open upstream: with the face term live, `ComputeH()` downloads E, G and H **once per gradient**, so "no host downloads per Newton step" is not met |
+| **The reconstruction's tangent under a state-dependent stabilization** | **Built upstream at `964b9394c4`, both installs carry it; MEQ takes the per-element route.** `DarcyForm::ReconstructTangent()`: per direction `dut = T(τ₀)[δx] + T_τ[x₀] δτ`, `A(τ₀) δy = b − A_τ(δτ) y₀`, `y₀` each element's own local solution. Per-element, `δτ` is a host `HDGStabilization` per direction swapped into every `HDGDiffusionIntegrator` of the constraint (MEQ's `ReactionTangent`, reading the state and the direction itself); batched, `δτ = (∂s/∂u) δu + (∂s/∂û) δû + extra( pt, dir )` on the device from the seam's callable. `reconstructFields()` takes the per-element route (→ **[M-575](MEASUREMENTS.md#m-575)**); the batched one waits on DEVICE-PLAN.md §8. **Open upstream, deferred by the user:** the frozen flux law's tangent (the request's section 5), refused loudly, so MEQ refuses every flux-law anisotropy in `reconstructFields()` |
 | **The reconstruction on an element list, and as an element-local operator** | **Built upstream at `577555da02`, both installs carry it; OPEN on MEQ's side.** `DarcyForm::ReconstructElements()`, and `BuildReconstructionOperator()` giving `DarcyReconstructionOperator`: per element `( ψ*, q* ) = R_e x + c_e`, with device `Mult()` and `MultTranspose()`. `R_e` is the frozen-coefficient linearisation, exact where the flux law does not depend on the potential, and an element's reconstruction reads its neighbours. MEQ's use is the continuous axis's derivative, taken up in EDGE-NEWTON-PLAN.md CE-4 |
 | **The simplex cut rule and the caller's element-local term** | **Built upstream, both installs carry them; OPEN on MEQ's side.** `SimplexCutIntegrationRules` (branch `simplex-cut-rules`, merge 18) fails five of CE-0's cases in double and two in single — an island beside a cut lost, an arc of more than a semicircle over its chord accepted, no a-posteriori resolution check — so `meq::CutRule` stays; `SimplexCutRule` is the adoption gate (EDGE-NEWTON-PLAN.md §4.5, → **[M-427](MEASUREMENTS.md#m-427)**); the `NPCResidual()`/`NPCGradient()` overloads taking an element list with its rows and blocks (`71e8d9f0b5`) are CE-6's device route. The batched device form of the rule (the request's item 6) is not asked for yet |
-| **`InverseElementTransformation` leaves the point unwritten when Newton is stuck on the boundary** | **OPEN**, sent as `../../mfem-hdg-dev/doc/INVERSE-TRANSFORM-STUCK-ON-BOUNDARY-FROM-MEQ.md`. `NewtonSolve()` returns Outside at `eltrans.cpp:273` without `ip = xip`; memcheck finds `meq::PointLocator` reading the caller's garbage on the diverted-tokamak warm starts without MEQ's guard. MEQ starts the point at NaN (`845fb36`), which is correct either way; the request is the one line |
 
 **THE BATCHED LOCAL RESIDUAL THAT TAKES A CALLER'S INTEGRAND IS BUILT ON BOTH
 SIDES** → **[M-223](MEASUREMENTS.md#m-223)**. `machine-f-diiid` under
@@ -711,7 +720,13 @@ point outside the mesh. Use an `mfem::InverseElementTransformation` with
 than the verdict alone. Every site does: `locateFieldPoint`, the X-point's own
 search, and `locatePotentialPoint` — which places the limiter contact, `ψ_bnd`'s
 point and the prescribed axis, and whose test is `SolverContract`'s
-outside-the-mesh refusals for `setAxisFluxPoint()`.
+outside-the-mesh refusals for `setAxisFluxPoint()`. **`meq::PointLocator` is
+the one reader of the projected point, on purpose**: an Outside result writes
+where the projected Newton stopped (on every exit, `Transform()`'s contract),
+which is the neighbourhood its snap wants — and it ranks the snap's candidates
+by the physical miss `|pt − T(ip)|` at that point, never by the reference
+coordinates, which read exactly zero on every Outside element
+(`PointLocatorTests`).
 
 **A `BlockVector` size mismatch that no MEQ build catches early.**
 `DarcyHybridization` expects a TWO-block vector (flux, potential), not three

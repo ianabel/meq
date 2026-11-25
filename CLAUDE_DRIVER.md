@@ -21,7 +21,7 @@ that is not the equilibrium at all but a **reduction** of it:
 | `.nc` | **always.** ψ* and **B** on a uniform `(R, Z)` grid — lossy, the interchange format — and beside it the `mesh` (MFEM's own text, `meq::meshText()`, the bytes `<stem>.mesh` holds), `psi_`, `flux_` and `psistar_coefficients`, and the `[boundary.shape]` curve. So it is the restart, `meq::StoredEquilibrium` reads it back, and `meq-convert` makes the other two rows from it |
 | `.mesh`, `_psi.gf`, `_grad_psi.gf`, `_psistar.gf` | `--gf` or `[output] GridFunctions`. Exact — every P_k coefficient. GLVis, and the `.gf` restart |
 | `<stem>/<stem>.pvd` + `Cycle000000/` | `--vtk` or `[output] VTK`. VTK, **at the degree of the field it draws**, which is `k+1`, the degree of `ψ*`. ParaView, VisIt. `meq::writeEquilibriumVtu()` is the whole stage, bending included, and the driver and `meq-convert` both call it |
-| `_surfaces.nc` | the flux surfaces and the flux-surface averages, against `ρ = √Ψ_N`. **Only with `[output] FluxSurfaces`**, because it costs a trace and a fit per surface and is the one output that can be impossible on a run that solved perfectly well. IN-6, and `CLAUDE_INVERSION.md`. Beside a box support the file's group `mirror` holds the open field lines between the throats instead (`meq::extractMirrorGeometry()`, `meq::MirrorGeometryWriter`, `[output] Mirror*`; `PYTHON-PLAN.md`, PY-5) |
+| `_surfaces.nc` | the flux surfaces and the flux-surface averages, against `ρ = √Ψ_N`. **Only with `[output] FluxSurfaces`**, because it costs a trace and a fit per surface and is the one output that can be impossible on a run that solved perfectly well. IN-6, and `CLAUDE_INVERSION.md`. Beside a box support the file's group `mirror` holds the open field lines between the throats instead, read off the band solved as a field-aligned inverse equilibrium, with no trace or fit (`meq::inverseBandFamily()`, `meq::MirrorGeometryWriter`, `[output] Mirror*`; `INVERSE-EQUILIBRIUM-PLAN.md` IE-2, `PYTHON-PLAN.md` PY-5) |
 
 **AND `meq-run` MAKES THE MESH FIRST, FROM THE SAME FILE.** `[mesh.generate]`
 names a generator and its geometry, and `meq-run config.toml` runs it and
@@ -135,9 +135,31 @@ because the current one is what a failed resolve is restored to. **It is transac
 every member a solve phase assigns is swapped aside by `SolvedState` and
 swapped back unless the solve succeeds, so a failed resolve leaves the restart
 file byte for byte as it was — a member added to `Impl` that `solve()`
-assigns belongs in `SolvedState`, or that test is what fails. Refused with the
-run untouched: `[adaptivity]`, a box support, `[inverse]`, a Device
-(→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
+assigns belongs in `SolvedState`, or that test is what fails. **The
+snapshot carries the inputs' fingerprint**, so a resolve at the inputs it
+answers takes no step and any other takes its first (M-480's rule, as the
+`.nc` restart reads it). Refused with the run untouched: `[adaptivity]`, an
+`R_midplane` table (a crossing held for one solve and iterated across
+solves), `[inverse]`, a Device (→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
+
+**A box mirror resolves** with both labels border unknowns of the one Newton,
+started at the snapshot's `ψ_inner` and `ψ_bnd` exactly rather than re-read
+at their points, and its open field lines are read off the band
+(`bandFamily()`, `INVERSE-EQUILIBRIUM-PLAN.md`) at decisions frozen for the
+run (`meq::MirrorDecisions`, `RunOptions::mirrorDecisions`): the lines at the
+`ψ_N` a transport code asks for, the node count along them, and the band's
+psi nodes, sigma nodes a domain and sigma domains, completed by the first
+state and kept by every later one, `fluxSurfaces()`, `mirrorSurfacesAt()` and
+`snapshot()` alike (→ **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**,
+**[M-SESSION-7](MEASUREMENTS.md#m-session-7)**). **The band is cached per
+state** (`solvedBand`, a member of `SolvedState`): a resolve that leaves the
+state bit-equal — no Newton step, the same inputs, labels, gauge crossings and
+counts — keeps it and serves the same lines to the bit, and any other resolve
+starts without one. `resolve()` takes a `meq::SessionInput`: tables, band
+tables the run extends by its own map (MC-3), and MaNTA's content -- per
+species analytic Maxwellians and a numerical `f_s`, and `φ( ψ_N, s )` -- on
+the band, what the source cannot read yet refused by name (DM3, DM6).
+`meq.Session` is the same from Python (`PythonSession`).
 
 **The VTK is written high-order deliberately**, and it is the one thing in that
 row that can be silently wrong: VTK's native cells are linear, so the default
@@ -394,6 +416,15 @@ that is an infinite current density on `R = 0`. The source one is **ordered
 first**, because a bad `ψ_ax` is its consequence and the `ψ_ax` message's advice
 (look at the guess, look at the mesh) is wrong when the pole is the cause. Both
 exit 1 and write nothing; `docs/running.rst`'s gloss on code 1 covers them.
+**An answer with an element past the fold criterion** — `( 1/R ) ∂F/∂ψ ≥
+( k + 1 ) ∫_∂K τ ds/|K|` anywhere, `GradShafranovSolver::elementFold()` — exits
+**2** and writes nothing, unless the run is on `TauFollowsReaction`, which keeps
+every element below it and is the host's default at `θ = 10` wherever the file
+sets no `Tau` key (`Run::Impl::followingTheta()`; the fixed `τ` under
+`--device`, beside a Solov'ev source and in a q-driven run): the converged equilibrium may be a spurious one, as
+GF1's L1 `k = 3` at the box default is (→ **[M-560](MEASUREMENTS.md#m-560)**).
+`c_K` is the plasma loops' `ReactionPeak` kernel under a Device, the point route
+for a source with no POD form, and the host loop otherwise; `λ_K` is per mesh.
 
 **A MIRROR GOES THROUGH THE SAME DRIVER, AND FIVE TOKAMAK ASSUMPTIONS ARE
 BRANCHED OR REFUSED BESIDE IT** (MR-5, `CLAUDE_FLOW.md`,
@@ -513,6 +544,25 @@ solutions `max ψ_h` 1.0% apart (→ **[M-26](MEASUREMENTS.md#m-26)**;
 `CLAUDE_HDGGS.md`, *Should `PicardThenNewton` simply be the default?*). A key that silently changes which
 equilibrium is reported is not a performance key.
 
+**`[discretisation] CutRule` IS A DISCRETISATION CHOICE, NOT A SOLVER KNOB**,
+beside `PolynomialDegree` and `Tau` and not beside the performance keys. The
+exact cut rule at the plasma edge (`EDGE-NEWTON-PLAN.md`) and the fixed rule
+with the pointwise gate are two discretisations of one equilibrium, converging
+to it together: on the mirror at `k = 2`, PlasmaSize 0.1 they are 6.4e-08 of `ψ_inner` and
+5.3e-07 of `ψ_bnd` apart (→ **[M-491](MEASUREMENTS.md#m-491)**), inside
+what halving `PlasmaSize` moves each, 1.1e-07 and 4.2e-05,
+which `RotatingMirror`'s `theShippedMirrorOnEitherRuleIsOneEquilibrium`
+asserts. It does not pick a root or a globalisation. It defaults to `true`
+beside a box support (CE-8) and `false` elsewhere, where `true` is refused
+until the driver runs with no sweeps (CE-5). **Under `--device` a `true` runs
+on the cut rule's device route (CE-6) for an `mhd` source, and is refused**,
+naming the key and CE-6, where a consumer is still host-only: a rotating
+source, which has no device form, and a target q (`SafetyFactorFile`). It is
+never switched off by the device, since that would part a device run from the
+host's answer; a rotating mirror runs on the GPU with `CutRule = false`. A
+device run on the cut rule prints the route's host share — K3's overflow and
+the X-point's patch — beside the Newton count.
+
 Two asymmetries in how the pair is handled, both deliberate. A wrong
 **spelling** fails at parse (`Config` is MFEM-free and can only check the
 string); an unavailable **choice** fails at startup (only the linked library
@@ -533,7 +583,7 @@ cannot be built beside `MFEM_PRECISION = single`; its simplex path splits every
 triangle into **three** quads; and MFEM's device findpts is gated on
 `tensor_product_only`, so MEQ's triangles can never reach it
 → **[M-175](MEASUREMENTS.md#m-175)**. **The device half is MEQ's own,
-`PointLocatorDevice.cpp`, one of the nine `*Device.cpp` files in `src/meq` a
+`PointLocatorDevice.cpp`, one of the ten `*Device.cpp` files in `src/meq` a
 device compiler owns** (`CLAUDE.md`, *Layout*), because `mfem::forall`
 `static_assert`s under `g++`; CMake marks that set and reads the architecture
 out of MFEM's `config.mk` rather than guessing. Each compiles to a **host stub**
@@ -549,10 +599,19 @@ start in two places:
   it is every coefficient rather than an interpolation.
 * **Adaptive cycles after the first start from the previous cycle**
   interpolated onto the refined mesh, rather than cold — which would throw away
-  a converged answer at every refinement. The Dirichlet datum is the fallback
-  at nodes the coarse mesh does not cover — and on the curved path there really
-  are such nodes, since the computational domain grows as it refines: measured,
-  48 and 360 of them on `miller-adaptive`. The border's scalars come with it:
+  a converged answer at every refinement. On the curved path the inscribed
+  `Γ_h` grows towards `Γ` as it refines, so the refined mesh has nodes in the
+  band the coarse one leaves to `Γ`, 672 and 1248 of them on an adaptive
+  `limited-tokamak`. Each takes the Cockburn–Solano extension's continuation
+  (`FieldTransfer::setBandContinuation()`): `ψ_h` at the old `Γ_h` point whose
+  `VertexConePath` passes through it, plus the line integral of `q_h` along
+  that path, so `ψ_h` is read only on its cell and `q_h` is extrapolated only
+  along the extension's own transfer. The run prints `δ/h`; a node on no path
+  between the old `Γ_h` and `Γ` is a defect upstream and throws. The locator's
+  snap is for round-off only; the Dirichlet datum is the fallback for a
+  stored guess on another mesh (→ **[M-562](MEASUREMENTS.md#m-562)**). The
+  continuation is a host loop under a Device, the warm start's exception
+  (`CLAUDE.md`, *Status*). The border's scalars come with it:
   `psi_ax`, the X-point, the free currents and the I_p profile scale, each
   through a seed `makeSolver()` reads; `psi_bnd` starts afresh.
 
