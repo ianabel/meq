@@ -126,8 +126,59 @@ namespace
 		d /= d.Norml2();
 	}
 
-	/// Each border column and row against its central difference, and the
-	/// same with the borders' edge parts switched off.
+	/// Every element's certificate at a state, under the labels in force on
+	/// the source: its class and its cut rule's volume point count. A
+	/// difference whose step changes either reads the rule switching
+	/// (CutSourceJacobian's theRuleSwitchJumpsByTheFixedRulesError) and not a
+	/// derivative.
+	class CutCertificates
+	{
+		public:
+			using Classes = std::vector< std::pair< int, std::size_t > >;
+
+			CutCertificates( meq::Source const &source, meq::GradShafranovSolver &solver )
+				: integrator( source ), potential( solver.potentialSpace() ), offset( solver.fluxSpace().GetVSize() )
+			{
+				classifier.enabled = true;
+				integrator.setCutPlasmaEdge( &classifier );
+				integrator.buildCutTables( potential );
+			}
+
+			Classes operator()( mfem::Vector const &x )
+			{
+				Classes out;
+				mfem::Array< int > dofs;
+				for ( int e = 0; e < potential.GetNE(); ++e )
+				{
+					potential.GetElementVDofs( e, dofs );
+					mfem::Vector elfun( dofs.Size() );
+					for ( int i = 0; i < dofs.Size(); ++i )
+						elfun( i ) = x( offset + dofs[ i ] );
+					meq::CutQuadrature< mfem::real_t > rule;
+					int const c = static_cast< int >( integrator.cutElement( *potential.GetFE( e ), elfun, rule ) );
+					out.emplace_back( c, rule.inside.size() + rule.outside.size() );
+				}
+				return out;
+			}
+
+			/// The elements whose certificate differs between @a a and @a b.
+			static int changes( Classes const &a, Classes const &b )
+			{
+				int out = 0;
+				for ( std::size_t e = 0; e < a.size(); ++e )
+					out += a[ e ] != b[ e ] ? 1 : 0;
+				return out;
+			}
+
+		private:
+			meq::CutPlasmaEdge classifier;
+			meq::SourceIntegrator integrator;
+			mfem::FiniteElementSpace &potential;
+			int offset;
+	};
+
+	/// Each border column and row against its difference, and the same with
+	/// the borders' edge parts switched off.
 	struct BorderCheck
 	{
 		int cutElements = 0;
@@ -137,12 +188,37 @@ namespace
 		double boundaryColumnOff = 0.0, currentRowOff = 0.0, boundaryCornerOff = 0.0;
 	};
 
-	/// The step of the differences: the edge moves by step/|grad psi_h|, a
-	/// few 1e-5 of the box, and no element changes its cut within it
-	/// (asserted). The truncation is the step's square times the residual's
-	/// third derivative in the label, which the psi_ax column, with no edge
-	/// part, reads as the instrument's floor.
-	double const step = 1.0e-5;
+	/*
+	 * THE DIFFERENCES ARE TWO INSTRUMENTS, ONE PER KIND OF UNKNOWN, THE SAME
+	 * IN BOTH BUILDS (M-543). A central difference of a working-precision
+	 * residual carries a noise of about eps |F|/( h |J d| ): at h = 1e-5 that
+	 * is 1e-2 in single, which no compensation removes, so the step is as
+	 * large as each unknown allows.
+	 *
+	 *   psi_ax AND THE SCALE MOVE NO EDGE (V_n has no d psi_ax; the scale
+	 *   multiplies the source), so no element changes its cut at any step.
+	 *   They take Richardson's ( 4 D( h ) - D( 2 h ) )/3 at h = 1e-2, whose
+	 *   remainder reads 1.7e-7 in both builds on psi_ax's column and corner,
+	 *   and single's noise 3.4e-6 to 8.6e-6 on the columns.
+	 *
+	 *   psi_bnd AND A DIRECTION IN THE STATE MOVE THE EDGE, and the step is
+	 *   capped by the cut: at psi_bnd = 0.3 double changes 1 to 4 elements'
+	 *   cut at k = 2 from a step of 5e-5 up, where single's psi_bnd column
+	 *   reads 1e-3. They take a central difference at 3e-4, on a label where
+	 *   no element changes its cut within it (asserted), where single reads
+	 *   7.4e-5 to 9.3e-5 and double's truncation is at most 1.3e-6;
+	 *   Richardson at the same step reads more in single (9.8e-5 to 1.3e-4),
+	 *   the noise doubled by the coarse step's weight. The direction is
+	 *   differenced along the step actually taken, ( x_+ - x_- )/2 h, since in
+	 *   single the rounding of x + h d is 10% of h d at h = 1e-5.
+	 *
+	 *   THE LABEL IS 0.3, AND 0.305 AT k = 2. Of psi_bnd = 0.28 to 0.32 in
+	 *   steps of 0.005, none is clear of a change within +-3e-4 at every k in
+	 *   double (2 to 4 elements at one k or another); 0.3 is clear at k = 1
+	 *   and 3, and 0.305 at k = 1 and 2, in both builds.
+	 */
+	double const fixedEdgeStep = 1.0e-2;
+	double const movingEdgeStep = 3.0e-4;
 
 	BorderCheck checkBorders( int j, int k, int n )
 	{
@@ -162,7 +238,7 @@ namespace
 		// The labels and scale the checks are taken at, set on the source each
 		// time, since the solver's own iterate does not move here.
 		double const axis = 1.0;
-		double const boundary = 0.3;
+		double const boundary = k == 2 ? 0.305 : 0.3;
 		double const scale = 1.0;
 		auto labels = [ & ]( double a, double b, double c )
 		{
@@ -183,39 +259,15 @@ namespace
 			if ( !isEssential[ static_cast< std::size_t >( i ) ] )
 				at( i ) += 0.01*std::sin( 1.7*i + 0.4 );
 
-		// The certificate of every element, at a state and the labels in force.
-		mfem::FiniteElementSpace &potential = solver.potentialSpace();
-		meq::CutPlasmaEdge classifier;
-		classifier.enabled = true;
-		meq::SourceIntegrator certificate( *source );
-		certificate.setCutPlasmaEdge( &classifier );
-		certificate.buildCutTables( potential );
-		auto classes = [ & ]( mfem::Vector const &x )
-		{
-			std::vector< std::pair< int, std::size_t > > out;
-			mfem::Array< int > dofs;
-			for ( int e = 0; e < mesh.GetNE(); ++e )
-			{
-				potential.GetElementVDofs( e, dofs );
-				mfem::Vector elfun( dofs.Size() );
-				for ( int i = 0; i < dofs.Size(); ++i )
-					elfun( i ) = x( potentialOffset + dofs[ i ] );
-				meq::CutQuadrature< mfem::real_t > rule;
-				int const c = static_cast< int >( certificate.cutElement( *potential.GetFE( e ), elfun, rule ) );
-				out.emplace_back( c, rule.inside.size() + rule.outside.size() );
-			}
-			return out;
-		};
-
+		CutCertificates classes( *source, solver );
 		BorderCheck check;
 		labels( axis, boundary, scale );
 		auto const centre = classes( at );
 		for ( auto const &c : centre )
 			check.cutElements += c.first == static_cast< int >( meq::CutClass::Cut ) ? 1 : 0;
-		auto changes = [ & ]( std::vector< std::pair< int, std::size_t > > const &other )
+		auto changes = [ & ]( CutCertificates::Classes const &other )
 		{
-			for ( std::size_t e = 0; e < centre.size(); ++e )
-				check.classificationChanges += other[ e ] != centre[ e ] ? 1 : 0;
+			check.classificationChanges += CutCertificates::changes( centre, other );
 		};
 
 		// The potential block's distance between two vectors, relative to the
@@ -235,56 +287,73 @@ namespace
 
 		// THE DIFFERENCES, once: of the residual in each label and in the
 		// scale, and of the delivered current in the labels and along a
-		// direction.
+		// direction. psi_bnd moves the edge; psi_ax and the scale do not.
 		mfem::Vector up, down;
-		auto residualDifference = [ & ]( double da, double db, double dc )
+		auto residualDifference = [ & ]( double ua, double ub, double uc )
 		{
-			labels( axis + da, boundary + db, scale + dc );
-			changes( classes( at ) );
-			solver.evaluateResidual( at, up );
-			labels( axis - da, boundary - db, scale - dc );
-			changes( classes( at ) );
-			solver.evaluateResidual( at, down );
-			labels( axis, boundary, scale );
-			mfem::Vector difference( up );
-			difference -= down;
-			difference /= 2.0*step;
-			return difference;
+			auto central = [ & ]( double s )
+			{
+				labels( axis + s*ua, boundary + s*ub, scale + s*uc );
+				changes( classes( at ) );
+				solver.evaluateResidual( at, up );
+				labels( axis - s*ua, boundary - s*ub, scale - s*uc );
+				changes( classes( at ) );
+				solver.evaluateResidual( at, down );
+				labels( axis, boundary, scale );
+				mfem::Vector difference( up );
+				difference -= down;
+				difference /= 2.0*s;
+				return difference;
+			};
+			if ( ub != 0.0 )
+				return central( movingEdgeStep );
+			mfem::Vector out = central( fixedEdgeStep );
+			out *= 4.0/3.0;
+			out.Add( -1.0/3.0, central( 2.0*fixedEdgeStep ) );
+			return out;
 		};
-		mfem::Vector const dAxis = residualDifference( step, 0.0, 0.0 );
-		mfem::Vector const dBoundary = residualDifference( 0.0, step, 0.0 );
-		mfem::Vector const dScale = residualDifference( 0.0, 0.0, step );
+		mfem::Vector const dAxis = residualDifference( 1.0, 0.0, 0.0 );
+		mfem::Vector const dBoundary = residualDifference( 0.0, 1.0, 0.0 );
+		mfem::Vector const dScale = residualDifference( 0.0, 0.0, 1.0 );
 
-		auto currentDifference = [ & ]( double da, double db )
+		auto currentDifference = [ & ]( double ua, double ub )
 		{
-			labels( axis + da, boundary + db, scale );
-			changes( classes( at ) );
-			double const plus = solver.assemblePlasmaCurrent( at );
-			labels( axis - da, boundary - db, scale );
-			changes( classes( at ) );
-			double const minus = solver.assemblePlasmaCurrent( at );
-			labels( axis, boundary, scale );
-			return ( plus - minus )/( 2.0*step );
+			auto central = [ & ]( double s )
+			{
+				labels( axis + s*ua, boundary + s*ub, scale );
+				changes( classes( at ) );
+				double const plus = solver.assemblePlasmaCurrent( at );
+				labels( axis - s*ua, boundary - s*ub, scale );
+				changes( classes( at ) );
+				double const minus = solver.assemblePlasmaCurrent( at );
+				labels( axis, boundary, scale );
+				return ( plus - minus )/( 2.0*s );
+			};
+			return ub != 0.0 ? central( movingEdgeStep )
+			                 : ( 4.0*central( fixedEdgeStep ) - central( 2.0*fixedEdgeStep ) )/3.0;
 		};
-		double const currentAxis = currentDifference( step, 0.0 );
-		double const currentBoundary = currentDifference( 0.0, step );
+		double const currentAxis = currentDifference( 1.0, 0.0 );
+		double const currentBoundary = currentDifference( 0.0, 1.0 );
+		// Along a direction in the potential, d being the step actually taken.
 		mfem::Vector d;
 		directionOf( 0, size, potentialOffset, potentialEnd, d );
 		double currentAlong = 0.0;
 		{
-			mfem::Vector shifted( at );
-			shifted.Add( step, d );
-			changes( classes( shifted ) );
-			double const plus = solver.assemblePlasmaCurrent( shifted );
-			shifted = at;
-			shifted.Add( -step, d );
-			changes( classes( shifted ) );
-			double const minus = solver.assemblePlasmaCurrent( shifted );
-			currentAlong = ( plus - minus )/( 2.0*step );
+			mfem::Vector plusState( at ), minusState( at );
+			plusState.Add( movingEdgeStep, d );
+			minusState.Add( -movingEdgeStep, d );
+			changes( classes( plusState ) );
+			changes( classes( minusState ) );
+			currentAlong = ( solver.assemblePlasmaCurrent( plusState ) - solver.assemblePlasmaCurrent( minusState ) )
+			               /( 2.0*movingEdgeStep );
+			d = plusState;
+			d -= minusState;
+			d /= 2.0*movingEdgeStep;
 		}
 
 		// THE ASSEMBLED PIECES, with the borders' edge parts and without.
 		double rowScale = 0.0;
+		double axisCornerScale = 0.0;
 		auto assembled = [ & ]( double borderWeight, bool all )
 		{
 			meq::CutPlasmaEdge settings = solver.cutPlasmaEdge();
@@ -310,9 +379,21 @@ namespace
 			double const rowError = std::abs( ( row*d ) - currentAlong )/rowScale;
 			double againstAxis = 0.0, againstBoundary = 0.0;
 			solver.assembleCurrentNormalisationCorner( at, againstAxis, againstBoundary );
+			/*
+			 * BOTH CORNERS RELATIVE TO psi_ax's. The psi_bnd corner is an
+			 * interior part that is exactly minus the psi_ax corner, less an
+			 * edge part of nearly the same size -- +11.652 against -11.630 at
+			 * k = 3 -- so relative to itself a difference's noise is
+			 * amplified by the cancellation, 500 times there. Against the
+			 * psi_ax corner, the scale of its parts, the edge part's absence
+			 * still reads 1.00 to 1.11.
+			 */
 			if ( all )
-				check.axisCorner = std::abs( againstAxis - currentAxis )/std::abs( againstAxis );
-			double const cornerError = std::abs( againstBoundary - currentBoundary )/std::abs( againstBoundary );
+			{
+				axisCornerScale = std::abs( againstAxis );
+				check.axisCorner = std::abs( againstAxis - currentAxis )/axisCornerScale;
+			}
+			double const cornerError = std::abs( againstBoundary - currentBoundary )/axisCornerScale;
 			return std::array< double, 3 >{ boundaryColumn, rowError, cornerError };
 		};
 		auto const on = assembled( 1.0, true );
@@ -340,11 +421,6 @@ namespace
 /// switched off fail each that has one.
 BOOST_AUTO_TEST_CASE( theBorderColumnsAndRowsAreTheBorderedResidualsDerivatives )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the bordered difference runs in double only, as CE-1's assembled check does (M-425)\n" );
-		return;
-	}
 	for ( int k : { 1, 2, 3 } )
 	{
 		BorderCheck const check = checkBorders( 0, k, 8 );
@@ -352,10 +428,12 @@ BOOST_AUTO_TEST_CASE( theBorderColumnsAndRowsAreTheBorderedResidualsDerivatives 
 		BOOST_TEST( check.classificationChanges == 0,
 		            "k = " << k << ": " << check.classificationChanges << " elements change their cut within the "
 		            "step, so the differences read a rule switch and not a derivative" );
-		// The differences' truncation: 2e-10 to 6e-9 at a step of 1e-5,
-		// a hundredth of what a step of 1e-4 reads (2e-8 to 9.5e-7), so the
-		// step's square; the edge parts' absence reads 1.9e-02 to 1.6.
-		double const bound = 1.0e-7;
+		// ONE BOUND IN BOTH BUILDS, what the instrument resolves in single
+		// (M-543): single reads 7.4e-5 to 9.3e-5 at worst, double 7.8e-7 to
+		// 1.3e-6. The edge parts' absence reads 1.36 to 1.58 on psi_bnd's
+		// column, 2.0e-2 to 4.7e-2 on the current row and 1.00 to 1.12 on the
+		// psi_bnd corner in both builds, held to ten times the bound.
+		double const bound = 1.0e-3;
 		BOOST_TEST( check.axisColumn < bound, "k = " << k << ": psi_ax's column misses by " << check.axisColumn );
 		BOOST_TEST( check.boundaryColumn < bound, "k = " << k << ": psi_bnd's column misses by " << check.boundaryColumn
 		            << "; its edge part is c^Gamma = + s int [F] phi/( R |grad psi_h| )" );
@@ -365,12 +443,12 @@ BOOST_AUTO_TEST_CASE( theBorderColumnsAndRowsAreTheBorderedResidualsDerivatives 
 		BOOST_TEST( check.axisCorner < bound, "k = " << k << ": the current's psi_ax corner misses by " << check.axisCorner );
 		BOOST_TEST( check.boundaryCorner < bound, "k = " << k << ": the current's psi_bnd corner misses by "
 		            << check.boundaryCorner << "; its edge part is - s int [F_p]/( R |grad psi_h| )" );
-		BOOST_TEST( check.boundaryColumnOff > 1.0e3*bound,
+		BOOST_TEST( check.boundaryColumnOff > 10.0*bound,
 		            "k = " << k << ": psi_bnd's column without its edge part reads " << check.boundaryColumnOff
 		            << ", so the check cannot see the edge part" );
-		BOOST_TEST( check.currentRowOff > 1.0e3*bound,
+		BOOST_TEST( check.currentRowOff > 10.0*bound,
 		            "k = " << k << ": the current row without its edge part reads " << check.currentRowOff );
-		BOOST_TEST( check.boundaryCornerOff > 1.0e3*bound,
+		BOOST_TEST( check.boundaryCornerOff > 10.0*bound,
 		            "k = " << k << ": the psi_bnd corner without its edge part reads " << check.boundaryCornerOff );
 	}
 }
@@ -516,17 +594,27 @@ namespace
 /// moved by epsilon and ONE step taken, the field block's residual and the
 /// current row's read apart (psi_bnd's row is linear in the state, and reads
 /// round-off after any step). With the borders' edge parts, e_1/e_0^2 is
-/// constant as epsilon falls -- quadratic -- in both; without them,
-/// e_1/e_0 is: linear.
+/// constant as epsilon falls -- quadratic -- in both; without them the
+/// current row's e_1/e_0 is: linear.
+///
+/// THE PERTURBATIONS ARE ONE SET PER COMPONENT, THE SAME IN BOTH BUILDS
+/// (M-543), every pair read. The field block's e_1 has a floor of 1.2e-7 in
+/// single, the residual's evaluation round-off, which its e_1 meets near
+/// epsilon = 3e-3 (orders 1.85 to 1.95 there against double's 1.99 to 2.02),
+/// so it reads 3e-2, 1e-2, 6e-3: 1.96 to 2.08 in both builds. The current
+/// row's floor is 5e-10 in single, and its first step is not yet quadratic
+/// at 3e-2 (1.69 at k = 2, 2.26 at k = 3, in both builds), so it reads 1e-2
+/// down to 1e-3: within 0.12 of 2 in both builds; without the edge parts
+/// 0.90 to 1.25, 0.85 at the least from 2. Without the edge parts the field
+/// block keeps its order in these windows -- its linear term, 6e-4 to 1e-3 of
+/// e_0 in double, overtakes the quadratic one only where single's e_1 is at
+/// its floor -- so the current row is the control.
 BOOST_AUTO_TEST_CASE( newtonIsQuadraticInEachComponentWithTheBordersEdgeParts )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the order sweep runs in double only, as CE-2's does (M-433)\n" );
-		return;
-	}
 	using Step = meq::GradShafranovSolver::BorderStep;
-	std::vector< double > const sizes = { 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5 };
+	std::vector< double > const fieldSizes = { 3e-2, 1e-2, 6e-3 };
+	std::vector< double > const currentSizes = { 1e-2, 6e-3, 3e-3, 2e-3, 1e-3 };
+	double const bound = 0.2;
 	for ( int k : { 1, 2, 3 } )
 	{
 		mfem::Mesh mesh = edgeMesh( 16 );
@@ -537,51 +625,58 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticInEachComponentWithTheBordersEdgeParts )
 		for ( double weight : { 1.0, 0.0 } )
 			for ( auto const field : { &Step::fieldNorm, &Step::current } )
 			{
+				bool const isField = field == &Step::fieldNorm;
+				// Without the edge parts the field block is not read (above).
+				if ( weight == 0.0 && isField )
+					continue;
 				std::vector< std::pair< double, double > > pairs;
-				double floor = 0.0;
-				for ( double epsilon : sizes )
+				for ( double epsilon : isField ? fieldSizes : currentSizes )
 				{
 					BorderedRun const run = stepFrom( mesh, k, root, epsilon, weight, 1 );
-					if ( run.steps.size() < 2 )
-						continue;
-					double const e0 = std::abs( run.steps[ 0 ].*field );
-					double const e1 = std::abs( run.steps[ 1 ].*field );
-					if ( floor == 0.0 )
-						floor = 1.0e4*std::numeric_limits< mfem::real_t >::epsilon()*e0/epsilon;
-					if ( e1 > floor )
-						pairs.emplace_back( e0, e1 );
+					if ( run.steps.size() >= 2 )
+						pairs.emplace_back( std::abs( run.steps[ 0 ].*field ), std::abs( run.steps[ 1 ].*field ) );
 				}
 				std::printf( "    k = %d, borders' edge parts %s, %s: e_1/e_0", k, weight == 1.0 ? "on " : "off",
-				             field == &Step::fieldNorm ? "field  " : "current" );
+				             isField ? "field  " : "current" );
 				for ( auto const &p : pairs )
 					std::printf( " %.3e", p.second/p.first );
 				std::printf( "; e_1/e_0^2" );
 				for ( auto const &p : pairs )
 					std::printf( " %.3e", p.second/( p.first*p.first ) );
-				// Every pair with the edge parts; without them, the last three,
-				// since at the largest perturbation the linear term has not
-				// yet overtaken the quadratic one (orders 1.2 to 1.8 there).
-				double worst = 0.0;
+				// From 2 over every pair; without the edge parts also from 1
+				// over the last three, since at the largest perturbation the
+				// linear term has not yet overtaken the quadratic one.
+				double fromQuadratic = 0.0, fromLinear = 0.0;
 				std::printf( "; orders" );
 				for ( std::size_t i = 1; i < pairs.size(); ++i )
 				{
 					double const order = std::log( pairs[ i - 1 ].second/pairs[ i ].second )
 					                     /std::log( pairs[ i - 1 ].first/pairs[ i ].first );
 					std::printf( " %.2f", order );
-					if ( weight == 1.0 || i + 3 >= pairs.size() )
-						worst = std::max( worst, std::abs( order - ( weight == 1.0 ? 2.0 : 1.0 ) ) );
+					fromQuadratic = std::max( fromQuadratic, std::abs( order - 2.0 ) );
+					if ( i + 3 >= pairs.size() )
+						fromLinear = std::max( fromLinear, std::abs( order - 1.0 ) );
 				}
 				std::printf( "\n" );
 				std::fflush( stdout );
-				BOOST_TEST( pairs.size() >= 3, "k = " << k << ": too few steps above the floor to read an order" );
-				BOOST_TEST( worst < 0.2,
-				            "k = " << k << ", the " << ( field == &Step::fieldNorm ? "field block" : "current row" )
-				            << ": with the borders' edge parts " << ( weight == 1.0 ? "on" : "off" )
-				            << ", Newton's order strays " << worst << " from " << ( weight == 1.0 ? 2 : 1 )
-				            << ( weight == 1.0 ? ". The borders' edge parts are the bordered residual's derivative "
-				                                 "(the case above), so the step is Newton's"
-				                               : ". Without the edge parts the bordered Jacobian is not the "
-				                                 "residual's derivative, and Newton is linear" ) );
+				BOOST_TEST( pairs.size() == ( isField ? fieldSizes : currentSizes ).size(),
+				            "k = " << k << ": a perturbation's step did not run" );
+				if ( weight == 1.0 )
+					BOOST_TEST( fromQuadratic < bound,
+					            "k = " << k << ", the " << ( isField ? "field block" : "current row" )
+					            << ": with the borders' edge parts on, Newton's order strays " << fromQuadratic
+					            << " from 2. The borders' edge parts are the bordered residual's derivative (the "
+					            "case above), so the step is Newton's" );
+				else
+				{
+					BOOST_TEST( fromQuadratic > 2.0*bound,
+					            "k = " << k << ": with the borders' edge parts off, the current row's order strays "
+					            "only " << fromQuadratic << " from 2, so the sweep cannot see them" );
+					BOOST_TEST( fromLinear < bound,
+					            "k = " << k << ": with the borders' edge parts off, the current row's order strays "
+					            << fromLinear << " from 1. Without the edge parts the bordered Jacobian is not the "
+					            "residual's derivative, and Newton is linear" );
+				}
 			}
 	}
 }
@@ -764,16 +859,11 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSp
 	                    << coldStartCause );
 
 	// QUADRATIC IN EVERY COMPONENT, read on its best tail order: the orders
-	// of its last three rows above the round-off floor. In double only: in
-	// single the floor is above the quadratic tail of the psi_bnd and
-	// X-point rows, which then read their pre-asymptotic rows.
+	// of its last three rows above the round-off floor, a thousand epsilon of
+	// its first row. A component with fewer than three rows above it is not
+	// asserted, and says so.
 	for ( auto const field : { &Step::fieldNorm, &Step::axis, &Step::boundary, &Step::current, &Step::xPoint } )
 	{
-		if ( sizeof( mfem::real_t ) != sizeof( double ) )
-		{
-			std::printf( "    single: the tail orders are read in double only\n" );
-			break;
-		}
 		std::vector< double > const history = component( run, field );
 		double const floor = 1.0e3*std::numeric_limits< mfem::real_t >::epsilon()*history.front();
 		std::vector< double > above;
@@ -884,11 +974,6 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSp
 /// that cannot see the columns would read a zero column as right).
 BOOST_AUTO_TEST_CASE( theXPointColumnsAreTheDerivativesInTheDividingLine )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the element difference runs in double only, as CE-1's assembled check does (M-425)\n" );
-		return;
-	}
 	for ( int k : { 1, 2, 3 } )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
@@ -968,7 +1053,16 @@ BOOST_AUTO_TEST_CASE( theXPointColumnsAreTheDerivativesInTheDividingLine )
 			}
 			split = base;
 		};
-		double const h = 1.0e-6;
+		/*
+		 * RICHARDSON'S ( 4 D( h ) - D( 2 h ) )/3 AT h = 1e-3 m, AGAINST 1e-3, IN
+		 * BOTH BUILDS (M-543). A central difference at 1e-6 reads 5.2e-10 in
+		 * double and 5.7e-3 in single, the residual's rounding over the step;
+		 * at 1e-3 the step^2 term is 5.1e-4 in both, and Richardson's
+		 * remainder is 2.1e-7 in double, single's noise 5.9e-6. At 3e-3 the
+		 * remainder is 1.7e-5 in both.
+		 */
+		double const h = 1.0e-3;
+		double const bound = 1.0e-3;
 		mfem::DenseMatrix columns;
 		double assembledCurrent[ 2 ] = { 0.0, 0.0 };
 		double length = 0.0;
@@ -980,15 +1074,30 @@ BOOST_AUTO_TEST_CASE( theXPointColumnsAreTheDerivativesInTheDividingLine )
 		evaluate( 0.0, 0.0, centre, centreCurrent, centrePoints );
 		for ( int c = 0; c < 2; ++c )
 		{
-			mfem::Vector plus, minus;
-			double currentPlus = 0.0, currentMinus = 0.0;
-			int pointsPlus = 0, pointsMinus = 0;
-			evaluate( c == 0 ? h : 0.0, c == 1 ? h : 0.0, plus, currentPlus, pointsPlus );
-			evaluate( c == 0 ? -h : 0.0, c == 1 ? -h : 0.0, minus, currentMinus, pointsMinus );
-			mfem::Vector differenced( plus );
-			differenced -= minus;
-			differenced /= 2.0*h;
-			double const currentDifferenced = ( currentPlus - currentMinus )/( 2.0*h );
+			int pointsPlus = centrePoints, pointsMinus = centrePoints;
+			auto central = [ & ]( double s, mfem::Vector &out, double &currentOut )
+			{
+				mfem::Vector plus, minus;
+				double currentPlus = 0.0, currentMinus = 0.0;
+				int pp = 0, pm = 0;
+				evaluate( c == 0 ? s : 0.0, c == 1 ? s : 0.0, plus, currentPlus, pp );
+				evaluate( c == 0 ? -s : 0.0, c == 1 ? -s : 0.0, minus, currentMinus, pm );
+				if ( pp != centrePoints )
+					pointsPlus = pp;
+				if ( pm != centrePoints )
+					pointsMinus = pm;
+				out = plus;
+				out -= minus;
+				out /= 2.0*s;
+				currentOut = ( currentPlus - currentMinus )/( 2.0*s );
+			};
+			mfem::Vector differenced, coarse;
+			double currentDifferenced = 0.0, currentCoarse = 0.0;
+			central( h, differenced, currentDifferenced );
+			central( 2.0*h, coarse, currentCoarse );
+			differenced *= 4.0/3.0;
+			differenced.Add( -1.0/3.0, coarse );
+			currentDifferenced = ( 4.0*currentDifferenced - currentCoarse )/3.0;
 			mfem::Vector column( el.GetDof() );
 			columns.GetColumn( c, column );
 			mfem::Vector error( column );
@@ -1003,9 +1112,9 @@ BOOST_AUTO_TEST_CASE( theXPointColumnsAreTheDerivativesInTheDividingLine )
 			BOOST_TEST( pointsMinus == centrePoints, "k = " << k << ": the split element's rule changed within the step" );
 			BOOST_TEST( differenced.Norml2() > 1.0e-3*centre.Norml2(),
 			            "k = " << k << ": the residual hardly moves with the line, so the check cannot see the column" );
-			BOOST_TEST( columnError < 1.0e-6, "k = " << k << ": XP-3's column in " << ( c == 0 ? "R_X" : "z_X" )
+			BOOST_TEST( columnError < bound, "k = " << k << ": XP-3's column in " << ( c == 0 ? "R_X" : "z_X" )
 			            << " misses the residual's derivative by " << columnError );
-			BOOST_TEST( currentError < 1.0e-6, "k = " << k << ": the current row's entry against "
+			BOOST_TEST( currentError < bound, "k = " << k << ": the current row's entry against "
 			            << ( c == 0 ? "R_X" : "z_X" ) << " misses its derivative by " << currentError );
 		}
 		integrator.setXPointSplit( nullptr );
@@ -1096,11 +1205,6 @@ namespace
 /// check that cannot see them would pass a zero).
 BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the element difference runs in double only, as CE-1's assembled check does (M-425)\n" );
-		return;
-	}
 	struct Case
 	{
 		int k;
@@ -1191,7 +1295,9 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 			at.Set2( entry.x, entry.y );
 			mfem::Vector back;
 			tr.Transform( at, back );
-			BOOST_TEST( std::hypot( back( 0 ) - xR, back( 1 ) - xZ ) < 1.0e-12,
+			// To 5e-7 of |x_X|, what a final quantity needs: single reads
+			// 2.6e-7 m at |x_X| = 1.03 m, double 6.7e-16 m (M-543).
+			BOOST_TEST( std::hypot( back( 0 ) - xR, back( 1 ) - xZ ) < 5.0e-7*std::hypot( xR, xZ ),
 			            "element " << e << ": x_X in its reference coordinates maps to ( " << back( 0 ) << ", "
 			            << back( 1 ) << " )" );
 
@@ -1209,18 +1315,29 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 				return r.inside.size() + r.outside.size() + r.surface.size();
 			};
 			/*
-			 * THE STEPS SIT BETWEEN THE TRUNCATION AND THE ROUND-OFF FLOOR.
-			 * Along the dofs the residual's third derivative carries [F]'s edge
-			 * and the step is 1e-6 of the span. Against psi_bnd and x_X the
-			 * residual moves only through the cut's position, which the rule
-			 * reads from Lambda's values with a round-off of about 1e-11 of the
-			 * residual; at 1e-6 that is up to 5e-6 of the column at k = 3, so
-			 * those take 1e-5, where it is under 6e-7 and the truncation 1e-8
-			 * to 1e-7 (M-456).
+			 * ONE INSTRUMENT PER UNKNOWN AND ONE BOUND, 1e-3, IN BOTH BUILDS
+			 * (M-543). Along the dofs, Richardson's ( 4 D( h ) - D( 2 h ) )/3
+			 * at 1e-4, the largest step at which no element's rule changes in
+			 * either build (at 1e-3 one or six do), along the step actually
+			 * taken: double reads 1.5e-6 at worst. psi_bnd moves no edge on the
+			 * patch, so it takes Richardson at 1e-2: double 1.7e-7. x_X moves
+			 * the split's pieces and R5's refinement of them, which a coarse
+			 * step of 2e-4 already reads (3.9e-4 in double), so it takes a
+			 * central difference at 1e-4: double 1.4e-5, its current 4.9e-7.
+			 *
+			 * SINGLE IS RED, AT THESE STEPS AND AT EVERY OTHER: along the dofs
+			 * 1.2e-2 to 0.35 (the current row 7.3e-3 to 2.6e-2), against
+			 * psi_bnd 2.0e-2 to 8.3e-2, against x_X 0.40 to 1.0 and its current
+			 * 0.23 to 9.7. Of the steps 1e-5 to 1e-2, plain and extrapolated,
+			 * the best one reads 6.3e-2 along the dofs, 6.9e-2 against psi_bnd
+			 * and 0.18 against x_X at its worst element, the error falling as
+			 * the step rises until the rule changes -- a noise in the patch's
+			 * residual far above the format's, which no step removes.
 			 */
-			double const h = 1.0e-6;
-			double const hLabel = 1.0e-5;
-			mfem::Vector residual( dof ), plus( dof ), minus( dof );
+			double const dofStep = 1.0e-4;
+			double const boundaryStep = 1.0e-2;
+			double const xStep = 1.0e-4;
+			mfem::Vector residual( dof );
 			integrator.AssembleElementVector( el, tr, elfun, residual );
 
 			// Along the element's dofs: J^Gamma and the interior, and the
@@ -1228,29 +1345,44 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 			mfem::Vector direction( dof );
 			for ( int i = 0; i < dof; ++i )
 				direction( i ) = std::cos( 0.37*i + 0.2 )*( 1.0 - boundary );
-			mfem::Vector up( elfun ), down( elfun );
-			up.Add( h, direction );
-			down.Add( -h, direction );
-			BOOST_TEST( pointsAt( up ) == points, "element " << e << ": the rule changed within the step" );
-			BOOST_TEST( pointsAt( down ) == points, "element " << e << ": the rule changed within the step" );
-			integrator.AssembleElementVector( el, tr, up, plus );
-			integrator.AssembleElementVector( el, tr, down, minus );
-			mfem::Vector differenced( plus );
-			differenced -= minus;
-			differenced /= 2.0*h;
+			int ruleChanges = 0;
+			auto alongDofs = [ & ]( double s, mfem::Vector &out, double &current, mfem::Vector &applied )
+			{
+				mfem::Vector up( elfun ), down( elfun ), plus( dof ), minus( dof );
+				up.Add( s, direction );
+				down.Add( -s, direction );
+				applied = up;
+				applied -= down;
+				applied /= 2.0*s;
+				ruleChanges += ( pointsAt( up ) != points ? 1 : 0 ) + ( pointsAt( down ) != points ? 1 : 0 );
+				integrator.AssembleElementVector( el, tr, up, plus );
+				integrator.AssembleElementVector( el, tr, down, minus );
+				out = plus;
+				out -= minus;
+				out /= 2.0*s;
+				meq::CutQuadrature< mfem::real_t > ruleUp, ruleDown;
+				integrator.cutElement( el, up, ruleUp, e );
+				integrator.cutElement( el, down, ruleDown, e );
+				current = ( currentOf( el, tr, up, ruleUp ) - currentOf( el, tr, down, ruleDown ) )/( 2.0*s );
+			};
+			mfem::Vector differenced, coarse, applied, appliedCoarse;
+			double currentDifferenced = 0.0, currentCoarse = 0.0;
+			alongDofs( dofStep, differenced, currentDifferenced, applied );
+			alongDofs( 2.0*dofStep, coarse, currentCoarse, appliedCoarse );
+			differenced *= 4.0/3.0;
+			differenced.Add( -1.0/3.0, coarse );
+			currentDifferenced = ( 4.0*currentDifferenced - currentCoarse )/3.0;
+			applied *= 4.0/3.0;
+			applied.Add( -1.0/3.0, appliedCoarse );
+			BOOST_TEST( ruleChanges == 0, "element " << e << ": the rule changed within the step" );
 			mfem::DenseMatrix gradient;
 			integrator.AssembleElementGrad( el, tr, elfun, gradient );
 			mfem::Vector assembled( dof );
-			gradient.Mult( direction, assembled );
+			gradient.Mult( applied, assembled );
 			mfem::Vector error( assembled );
 			error -= differenced;
 			double const fieldError = error.Norml2()/differenced.Norml2();
 
-			meq::CutQuadrature< mfem::real_t > ruleUp, ruleDown;
-			integrator.cutElement( el, up, ruleUp, e );
-			integrator.cutElement( el, down, ruleDown, e );
-			double const currentDifferenced = ( currentOf( el, tr, up, ruleUp ) - currentOf( el, tr, down, ruleDown ) )
-			                                  /( 2.0*h );
 			mfem::Vector currentRow( dof );
 			currentRow = 0.0;
 			double total = 0.0;
@@ -1259,18 +1391,25 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 				{
 					return source->scaledDFdPsiInsidePlasma( radius, z, psi );
 				}, &jump, currentRow, total, &jumpAt );
-			double const currentError = std::abs( ( currentRow*direction ) - currentDifferenced )
+			double const currentError = std::abs( ( currentRow*applied ) - currentDifferenced )
 			                            /std::abs( currentDifferenced );
 
 			// Against psi_bnd: the interior's normalisation alone.
-			source->setNormalisation( axis, boundary + hLabel );
-			integrator.AssembleElementVector( el, tr, elfun, plus );
-			source->setNormalisation( axis, boundary - hLabel );
-			integrator.AssembleElementVector( el, tr, elfun, minus );
-			source->setNormalisation( axis, boundary );
-			mfem::Vector boundaryDifferenced( plus );
-			boundaryDifferenced -= minus;
-			boundaryDifferenced /= 2.0*hLabel;
+			auto againstBoundary = [ & ]( double s )
+			{
+				mfem::Vector plus( dof ), minus( dof );
+				source->setNormalisation( axis, boundary + s );
+				integrator.AssembleElementVector( el, tr, elfun, plus );
+				source->setNormalisation( axis, boundary - s );
+				integrator.AssembleElementVector( el, tr, elfun, minus );
+				source->setNormalisation( axis, boundary );
+				plus -= minus;
+				plus /= 2.0*s;
+				return plus;
+			};
+			mfem::Vector boundaryDifferenced = againstBoundary( boundaryStep );
+			boundaryDifferenced *= 4.0/3.0;
+			boundaryDifferenced.Add( -1.0/3.0, againstBoundary( 2.0*boundaryStep ) );
 			mfem::Vector boundaryColumn( dof );
 			boundaryColumn = 0.0;
 			double boundaryTotal = 0.0;
@@ -1302,27 +1441,36 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 			double worstX = 0.0, worstXCurrent = 0.0, smallestX = 1.0e300;
 			for ( int column = 0; column < 2; ++column )
 			{
-				double const dR = column == 0 ? hLabel : 0.0;
-				double const dz = column == 1 ? hLabel : 0.0;
-				meq::XPointSplit moved = splitAt( mesh, *vertexElements, xElement, xR + dR, xZ + dz, c.rings, true, levels );
-				integrator.setXPointSplit( &moved );
 				// The split's pieces follow the line, and R5's refinement of
 				// them with it: no point count is held fixed against x_X, the
 				// agreement below is the check.
-				integrator.AssembleElementVector( el, tr, elfun, plus );
-				meq::CutQuadrature< mfem::real_t > rulePlus;
-				integrator.cutElement( el, elfun, rulePlus, e );
-				double const currentPlus = currentOf( el, tr, elfun, rulePlus );
-				moved = splitAt( mesh, *vertexElements, xElement, xR - dR, xZ - dz, c.rings, true, levels );
-				integrator.setXPointSplit( &moved );
-				integrator.AssembleElementVector( el, tr, elfun, minus );
-				meq::CutQuadrature< mfem::real_t > ruleMinus;
-				integrator.cutElement( el, elfun, ruleMinus, e );
-				double const currentMinus = currentOf( el, tr, elfun, ruleMinus );
-				integrator.setXPointSplit( &split );
-				mfem::Vector xDifferenced( plus );
-				xDifferenced -= minus;
-				xDifferenced /= 2.0*hLabel;
+				auto againstX = [ & ]( double s, mfem::Vector &out, double &current )
+				{
+					double const dR = column == 0 ? s : 0.0;
+					double const dz = column == 1 ? s : 0.0;
+					mfem::Vector plus( dof ), minus( dof );
+					meq::XPointSplit moved = splitAt( mesh, *vertexElements, xElement, xR + dR, xZ + dz, c.rings, true,
+					                                  levels );
+					integrator.setXPointSplit( &moved );
+					integrator.AssembleElementVector( el, tr, elfun, plus );
+					meq::CutQuadrature< mfem::real_t > rulePlus;
+					integrator.cutElement( el, elfun, rulePlus, e );
+					double const currentPlus = currentOf( el, tr, elfun, rulePlus );
+					moved = splitAt( mesh, *vertexElements, xElement, xR - dR, xZ - dz, c.rings, true, levels );
+					integrator.setXPointSplit( &moved );
+					integrator.AssembleElementVector( el, tr, elfun, minus );
+					meq::CutQuadrature< mfem::real_t > ruleMinus;
+					integrator.cutElement( el, elfun, ruleMinus, e );
+					double const currentMinus = currentOf( el, tr, elfun, ruleMinus );
+					integrator.setXPointSplit( &split );
+					out = plus;
+					out -= minus;
+					out /= 2.0*s;
+					current = ( currentPlus - currentMinus )/( 2.0*s );
+				};
+				mfem::Vector xDifferenced;
+				double xCurrentDifferenced = 0.0;
+				againstX( xStep, xDifferenced, xCurrentDifferenced );
 				mfem::Vector xAssembled( dof );
 				for ( int i = 0; i < dof; ++i )
 					xAssembled( i ) = anchorColumns( i, column ) + lineColumns( i, column );
@@ -1330,7 +1478,6 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 				xError -= xDifferenced;
 				worstX = std::max( worstX, static_cast<double>( xError.Norml2()/xDifferenced.Norml2() ) );
 				smallestX = std::min( smallestX, static_cast<double>( xDifferenced.Norml2()/residual.Norml2() ) );
-				double const xCurrentDifferenced = ( currentPlus - currentMinus )/( 2.0*hLabel );
 				worstXCurrent = std::max( worstXCurrent,
 				                          std::abs( anchorCurrent[ column ] + lineCurrent[ column ] - xCurrentDifferenced )
 				                          /std::abs( xCurrentDifferenced ) );
@@ -1340,16 +1487,17 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 			             rule.surface.size(), rule.inside.size() + rule.outside.size(), fieldError, currentError, boundaryColumnError, worstX, worstXCurrent,
 			             smallestX );
 			std::fflush( stdout );
-			BOOST_TEST( fieldError < 1.0e-6, "k = " << c.k << ", element " << e << ": J^Gamma on the patch misses "
+			double const bound = 1.0e-3;
+			BOOST_TEST( fieldError < bound, "k = " << c.k << ", element " << e << ": J^Gamma on the patch misses "
 			            "the residual's derivative along the dofs by " << fieldError );
-			BOOST_TEST( currentError < 1.0e-6, "k = " << c.k << ", element " << e << ": the current row's edge part "
+			BOOST_TEST( currentError < bound, "k = " << c.k << ", element " << e << ": the current row's edge part "
 			            "on the patch misses its derivative by " << currentError );
-			BOOST_TEST( boundaryColumnError < 1.0e-6, "k = " << c.k << ", element " << e << ": psi_bnd's column on "
+			BOOST_TEST( boundaryColumnError < bound, "k = " << c.k << ", element " << e << ": psi_bnd's column on "
 			            "the patch misses the residual's derivative by " << boundaryColumnError
 			            << "; the patch's edge does not move with psi_bnd" );
-			BOOST_TEST( worstX < 1.0e-6, "k = " << c.k << ", element " << e << ": x_X's columns on the patch miss "
+			BOOST_TEST( worstX < bound, "k = " << c.k << ", element " << e << ": x_X's columns on the patch miss "
 			            "the residual's derivative by " << worstX );
-			BOOST_TEST( worstXCurrent < 1.0e-6, "k = " << c.k << ", element " << e << ": the current row against "
+			BOOST_TEST( worstXCurrent < bound, "k = " << c.k << ", element " << e << ": the current row against "
 			            "x_X misses its derivative by " << worstXCurrent );
 			BOOST_TEST( smallestX > 1.0e-4, "k = " << c.k << ", element " << e << ": the residual hardly moves with "
 			            "x_X, so the check cannot see the columns" );
@@ -1614,11 +1762,6 @@ BOOST_AUTO_TEST_CASE( theAnchoredCutReadsARoundOffRemainderAsNoLevelSet )
 /// direction in the potential; and without the edge part, the control.
 BOOST_AUTO_TEST_CASE( theDeliveredIntegralsEdgePartIsItsDerivative )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the bordered difference runs in double only, as CE-1's assembled check does (M-425)\n" );
-		return;
-	}
 	for ( int k : { 1, 2, 3 } )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
@@ -1656,18 +1799,39 @@ BOOST_AUTO_TEST_CASE( theDeliveredIntegralsEdgePartIsItsDerivative )
 				sum -= column( i );
 			return sum;
 		};
-		mfem::Vector shifted( at );
-		shifted.Add( step, d );
-		double const plus = integral( shifted );
-		shifted = at;
-		shifted.Add( -step, d );
-		double const minus = integral( shifted );
-		double const differenced = ( plus - minus )/( 2.0*step );
+		/*
+		 * A CENTRAL DIFFERENCE AT 1e-3, ALONG THE STEP ACTUALLY TAKEN, WITH NO
+		 * ELEMENT CHANGING ITS CUT WITHIN IT (asserted), against 1e-3 of the
+		 * edge part in both builds (M-543). At 1e-5 single reads 5.7e-2 to
+		 * 0.17, its rounding over the step; 1e-3 is the largest step at which
+		 * no element of double changes its cut (at 3e-3 one does at k = 2),
+		 * where double's truncation is 1.4e-7. Single reads 8.5e-4 and
+		 * 7.3e-4 at k = 1 and 2; at k = 3 two of its elements change their
+		 * cut within the step, as they do at every step from 1e-3 to 3e-2 in
+		 * six directions, and it reads 2.7e-3: red. Without the edge part,
+		 * 1.00 in both builds.
+		 */
+		double const h = 1.0e-3;
+		CutCertificates classes( *source, solver );
+		auto const centre = classes( at );
+		int changes = 0;
+		mfem::Vector plusState( at ), minusState( at );
+		plusState.Add( h, d );
+		minusState.Add( -h, d );
+		changes += CutCertificates::changes( centre, classes( plusState ) );
+		changes += CutCertificates::changes( centre, classes( minusState ) );
+		double const differenced = ( integral( plusState ) - integral( minusState ) )/( 2.0*h );
+		d = plusState;
+		d -= minusState;
+		d /= 2.0*h;
+		BOOST_TEST( changes == 0, "k = " << k << ": " << changes << " elements change their cut within the step, so "
+		            "the difference reads a rule switch and not a derivative" );
 
-		auto assembled = [ & ]( double borderWeight, double &edgePart )
+		auto assembled = [ & ]( double borderWeight, double &edgePart, bool own = true )
 		{
 			meq::CutPlasmaEdge settings = solver.cutPlasmaEdge();
 			settings.borderEdgeWeight = borderWeight;
+			settings.ownDerivative = own;
 			solver.setCutPlasmaEdge( settings );
 			mfem::Vector column, edge;
 			solver.assemblePsiIntegrandColumn( at, slope, column );
@@ -1682,18 +1846,21 @@ BOOST_AUTO_TEST_CASE( theDeliveredIntegralsEdgePartIsItsDerivative )
 			}
 			return interior + edgePart;
 		};
-		double edgeOn = 0.0, edgeOff = 0.0;
-		double const on = assembled( 1.0, edgeOn );
+		double edgeOn = 0.0, edgeOff = 0.0, edgeTransport = 0.0;
+		double const transport = assembled( 1.0, edgeTransport, false );
 		double const off = assembled( 0.0, edgeOff );
+		double const on = assembled( 1.0, edgeOn );
 		double const scale = std::abs( edgeOn );
 		std::printf( "  k = %d: d/du int g/R along a direction, differenced %.10e, assembled %.10e (edge part %.3e); "
-		             "relative %.3e, without the edge part %.3e\n", k, differenced, on, edgeOn,
-		             std::abs( on - differenced )/scale, std::abs( off - differenced )/scale );
+		             "relative %.3e, on the transport form %.3e, without the edge part %.3e; %d changes within the "
+		             "step\n", k, differenced, on, edgeOn, std::abs( on - differenced )/scale,
+		             std::abs( transport - differenced )/scale, std::abs( off - differenced )/scale, changes );
 		std::fflush( stdout );
-		BOOST_TEST( std::abs( on - differenced )/scale < 1.0e-6,
+		double const bound = 1.0e-3;
+		BOOST_TEST( std::abs( on - differenced )/scale < bound,
 		            "k = " << k << ": the delivered integral's derivative misses by "
 		            << std::abs( on - differenced )/scale << " of its edge part" );
-		BOOST_TEST( std::abs( off - differenced )/scale > 0.5,
+		BOOST_TEST( std::abs( off - differenced )/scale > 10.0*bound,
 		            "k = " << k << ": without its edge part the derivative misses by only "
 		            << std::abs( off - differenced )/scale << ", so the check cannot see it" );
 	}
@@ -1808,13 +1975,6 @@ namespace
 /// j >= 1 solve, ends at the relocation cap (coldStartCause, M-455).
 BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the j = 0 diverted machine runs in double only; its cold j >= 1 stage is "
-		             "theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit's, red in both builds "
-		             "(coldStartCause, M-455)\n" );
-		return;
-	}
 	using Step = meq::GradShafranovSolver::BorderStep;
 	std::printf( "\n  the diverted machine at j = 0, by continuation in the pedestal\n" );
 	JZeroContinuation &continuation = jZeroContinuation();
@@ -1902,11 +2062,6 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroSolvesOnTheCutRule )
 /// TODO, SECOND.
 BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the j = 0 diverted machine runs in double only (M-440)\n" );
-		return;
-	}
 	JZeroContinuation &continuation = jZeroContinuation();
 	BOOST_TEST_REQUIRE( continuation.last != nullptr, "the continuation did not reach its last stage; its first, the "
 	                    "cold j >= 1 solve, fails where " << coldStartCause );
@@ -1979,13 +2134,6 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineAtJZeroConvergesUnderRefinement )
 /// (M-449). TODO, SECOND.
 BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesColdOnTheCutRuleOnceRefined )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: run in double only; on the shipped mesh the same cold solve is "
-		             "theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit's, red in both builds "
-		             "(coldStartCause, M-455)\n" );
-		return;
-	}
 	meqtest::Machine m = meqtest::buildMachine( 1 );
 	meqtest::completeMachine( m );
 	m.solver->setXPointBoundary( meqtest::referenceXPointR + 0.05, meqtest::referenceXPointZ + 0.05 );
@@ -2228,11 +2376,6 @@ BOOST_AUTO_TEST_CASE( theDivertedMachinesBranchesOnTheCutRule, * boost::unit_tes
 /// direction the 0.05 stage does not converge in 201 steps (M-457).
 BOOST_AUTO_TEST_CASE( theBorderedStepMovesTheFieldAlongTheXPointsColumns )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the j = 0 diverted machine runs in double only (M-440)\n" );
-		return;
-	}
 	meq::CutPlasmaEdge asBuilt;
 	asBuilt.enabled = true;
 	asBuilt.xPointPatchRings = 0;
@@ -2282,11 +2425,6 @@ BOOST_AUTO_TEST_CASE( theBorderedStepMovesTheFieldAlongTheXPointsColumns )
 /// (M-460).
 BOOST_AUTO_TEST_CASE( theAnchoredPatchIsThePlasmasByItsGeometry )
 {
-	if ( sizeof( mfem::real_t ) != sizeof( double ) )
-	{
-		std::printf( "  single: the j = 0 diverted machine runs in double only (M-440)\n" );
-		return;
-	}
 	meq::CutPlasmaEdge asBuilt;
 	asBuilt.enabled = true;
 	asBuilt.xPointPatchRings = 0;

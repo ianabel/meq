@@ -14,8 +14,11 @@
 #include <utility>
 #include <vector>
 
+#include "meq/BandEdge.hpp"
 #include "meq/RotatingSource.hpp"
 #include "meq/Source.hpp"
+
+#include "SlopeLadder.hpp"
 
 /*
  * Everything about the rotating source that can be asserted without a solver.
@@ -732,6 +735,78 @@ BOOST_AUTO_TEST_CASE( dFdPsiAgreesWithACentralDifferenceForThreeSpecies )
 					<< radius << ", psi = " << psi << ": analytic " << source.dFdPsi( radius, 0.0, psi )
 					<< ", difference " << difference );
 			}
+		}
+	}
+}
+
+/// EVERY DENSITY ZERO AT ONCE, as at a label where a profile set vanishes --
+/// the box's precondition, and meq::BandEdgeExtension's densities. Three
+/// species, the general closure, each density c_s psi^q g_s( psi ): at psi = 0
+/// (97) is 0 = 0, and the closure takes its limit, the root of the leading
+/// coefficients, up to their common sign. F and dF/dpsi there are finite and
+/// the limits of their values beside it, at a label at psi = 0 and at one at
+/// psi = 1, at q = 1, where F stands at the label, at q = 2, where it
+/// vanishes, and at q = 3, where every term of the plasma's is zero.
+BOOST_AUTO_TEST_CASE( theClosureTakesItsLimitWhereEveryDensityVanishes )
+{
+	for ( int side : { 0, 1 } )
+	for ( int q : { 1, 2, 3 } )
+	{
+		// c u^q ( 1 + a u ), u = psi at the label psi = 0 and 1 - psi at
+		// psi = 1, with its two derivatives in psi.
+		double const sign = side == 0 ? 1.0 : -1.0;
+		auto power = [ q, side, sign ]( double c, double a )
+		{
+			auto u = [ side ]( double psi ) { return side == 0 ? psi : 1.0 - psi; };
+			return analytic(
+				[ = ]( double psi ) { return c*std::pow( u( psi ), q )*( 1.0 + a*u( psi ) ); },
+				[ = ]( double psi )
+				{ return sign*c*( q*std::pow( u( psi ), q - 1 )*( 1.0 + a*u( psi ) ) + a*std::pow( u( psi ), q ) ); },
+				[ = ]( double psi )
+				{
+					double const x = u( psi );
+					return c*( q*( q - 1.0 )*( q >= 2 ? std::pow( x, q - 2 ) : 0.0 )*( 1.0 + a*x )
+					           + 2.0*q*a*std::pow( x, q - 1 ) );
+				} );
+		};
+		std::vector<meq::Species> species( 3 );
+		species[ 0 ].mass = deuteronMass;
+		species[ 0 ].charge = 1.0;
+		species[ 0 ].temperature = ionTemperatureProfile();
+		species[ 0 ].density = power( 4.0e19, 0.7 );
+		species[ 1 ].mass = 6.0*deuteronMass;
+		species[ 1 ].charge = 6.0;
+		species[ 1 ].temperature = analytic( carbonTemperature, carbonTemperaturePrime, carbonTemperatureDoublePrime );
+		species[ 1 ].density = power( 2.0e18, -0.4 );
+		species[ 2 ].mass = electronMass;
+		species[ 2 ].charge = -1.0;
+		species[ 2 ].temperature = electronTemperatureProfile();
+		species[ 2 ].density = meq::neutralisingDensity( species, 2 );
+		meq::RotatingSource const source( species, rotationProfile(), ggPrimeProfile(), referenceRadius );
+
+		double const label = side, h = 1.0e-6*sign, in = label + 0.05*sign;
+		for ( double radius : testRadii )
+		{
+			double const f0 = source.f( radius, 0.0, label );
+			double const d0 = source.dFdPsi( radius, 0.0, label );
+			BOOST_TEST_REQUIRE( ( std::isfinite( f0 ) && std::isfinite( d0 ) ),
+				"label " << label << ", q = " << q << ", R = " << radius << ": F " << f0 << ", dF/dpsi " << d0 );
+			// The scale: F and its slope a little way in.
+			double const scale = std::fabs( source.f( radius, 0.0, in ) ) + 0.05*std::fabs( source.dFdPsi( radius, 0.0, in ) );
+			// Continuity of F and of dF/dpsi onto the label, to O( h ).
+			BOOST_TEST( std::fabs( f0 - source.f( radius, 0.0, label + h ) ) <= 1.0e-4*scale,
+				"label " << label << ", q = " << q << ", R = " << radius << ": F " << f0 << " against "
+				<< source.f( radius, 0.0, label + h ) << " beside it" );
+			BOOST_TEST( std::fabs( d0 - source.dFdPsi( radius, 0.0, label + h ) )*0.05 <= 1.0e-4*scale,
+				"label " << label << ", q = " << q << ", R = " << radius << ": dF/dpsi " << d0 << " against "
+				<< source.dFdPsi( radius, 0.0, label + h ) << " beside it" );
+			// The plasma's part vanishes with the densities' first
+			// derivatives, and g g' is what is left.
+			if ( q >= 2 )
+				BOOST_TEST( f0 == ( *ggPrimeProfile() )( label ) );
+			if ( q == 1 )
+				BOOST_TEST( std::fabs( source.potential( radius, label ) - source.potential( radius, label + h ) )
+				            <= 1.0e-4*std::max( keV, std::fabs( source.potential( radius, in ) ) ) );
 		}
 	}
 }
@@ -2020,6 +2095,127 @@ BOOST_AUTO_TEST_CASE( theCrossingEntryPointsRefuseWhereTheyMeanNothing )
 	BOOST_TEST( !mhd.crossingDerivatives( 1.0, 0.0, 0.5, dFdW, dFdWPrime ) );
 }
 
+/// THE SAME ON THE TABLES THE BAND-EDGE EXTENSION WRITES, which the solve
+/// reads: three species' densities extended at the default j = 2 (each ~ t^3
+/// at its label), temperatures and omega held, as Hermite tables in psi_N.
+/// The first knot's cubic from the label's double zero has a curvature there
+/// of rounding's size and either sign, so the order is ambiguous to the
+/// closure; F, dF/dpsi, the label derivatives and the midplane columns at
+/// both labels, gated and inside the plasma, are finite, and on the label
+/// the plasma's F is zero.
+BOOST_AUTO_TEST_CASE( theExtendedTablesAreFiniteOnTheLabels )
+{
+	auto band = [ & ]( std::function<double( double )> f, std::function<double( double )> df, double alpha )
+	{
+		meq::BandProfile b;
+		for ( int i = 0; i <= 64; ++i )
+		{
+			double const x = i == 64 ? 1.0 - alpha : alpha + ( 1.0 - 2.0*alpha )*i/64.0;
+			b.x.push_back( x );
+			b.value.push_back( f( x ) );
+			b.derivative.push_back( df( x ) );
+		}
+		return b;
+	};
+	double const alpha = 0.08;
+	auto extended = [ & ]( std::string const &slot, std::function<double( double )> f,
+	                       std::function<double( double )> df )
+	{
+		meq::BandEdgeOptions o;
+		o.alpha = alpha;
+		o.edgeOrder = 2;
+		meq::BandEdgeExtension const e( o, meq::bandEdgeKindOfSlot( slot ) );
+		return meq::profileFromTable( e.table( band( f, df, alpha ), meq::bandEdgeSignFree( slot ) ) );
+	};
+	// Bell shapes in psi_N, each species its own width.
+	auto bell = [ & ]( double peak, double width )
+	{
+		return std::make_pair( std::function<double( double )>( [ = ]( double x )
+		                       { return peak*std::exp( -( x - 0.5 )*( x - 0.5 )/width ); } ),
+		                       std::function<double( double )>( [ = ]( double x )
+		                       { return -2.0*( x - 0.5 )/width*peak*std::exp( -( x - 0.5 )*( x - 0.5 )/width ); } ) );
+	};
+	auto nD = bell( 4.0e19, 0.08 ), nC = bell( 2.0e18, 0.06 ), tI = bell( 5.0*keV, 0.1 ), tE = bell( 3.0*keV, 0.12 );
+	std::vector<meq::Species> species( 3 );
+	species[ 0 ].mass = deuteronMass;
+	species[ 0 ].charge = 1.0;
+	species[ 0 ].temperature = extended( "species.D.Temperature", tI.first, tI.second );
+	species[ 0 ].density = extended( "species.D.Density", nD.first, nD.second );
+	species[ 1 ].mass = 6.0*deuteronMass;
+	species[ 1 ].charge = 6.0;
+	species[ 1 ].temperature = extended( "species.C.Temperature", tI.first, tI.second );
+	species[ 1 ].density = extended( "species.C.Density", nC.first, nC.second );
+	species[ 2 ].mass = electronMass;
+	species[ 2 ].charge = -1.0;
+	species[ 2 ].temperature = extended( "species.e.Temperature", tE.first, tE.second );
+	species[ 2 ].density = meq::neutralisingDensity( species, 2 );
+	meq::RotatingSource const source = midplaneSource( species, 1.0, crossingProfile() );
+	for ( double psi : { 0.0, 1.0 } )
+		for ( double radius : testRadii )
+		{
+			double dFdW = 0.0, dFdWPrime = 0.0;
+			source.crossingDerivatives( radius, psi, dFdW, dFdWPrime );
+			double const f = source.f( radius, 0.0, psi ), d = source.dFdPsi( radius, 0.0, psi );
+			BOOST_TEST( ( std::isfinite( f ) && std::isfinite( d ) && std::isfinite( dFdW )
+			              && std::isfinite( dFdWPrime ) ),
+				"Psi = " << psi << ", R = " << radius << ": F " << f << ", dF/dpsi " << d << ", dF/dW " << dFdW
+				<< ", dF/dW' " << dFdWPrime );
+			BOOST_TEST( f == ( *ggPrimeProfile() )( psi ) );
+		}
+}
+
+/// THE MIDPLANE GAUGE'S COLUMNS WHERE EVERY DENSITY VANISHES AT ONCE: dF/dW
+/// and dF/dW' at psi = 0 for three species whose densities are c_s psi^q,
+/// the root find's limit as rootFindState() takes it, finite and the limits
+/// of their values beside it, at q = 1, 2 and 3.
+BOOST_AUTO_TEST_CASE( theColumnsTakeTheirLimitWhereEveryDensityVanishes )
+{
+	for ( int q : { 1, 2, 3 } )
+	{
+		auto power = [ q ]( double c, double a )
+		{
+			return analytic(
+				[ = ]( double psi ) { return c*std::pow( psi, q )*( 1.0 + a*psi ); },
+				[ = ]( double psi ) { return c*( q*std::pow( psi, q - 1 )*( 1.0 + a*psi ) + a*std::pow( psi, q ) ); },
+				[ = ]( double psi )
+				{
+					return c*( q*( q - 1.0 )*( q >= 2 ? std::pow( psi, q - 2 ) : 0.0 )*( 1.0 + a*psi )
+					           + 2.0*q*a*std::pow( psi, q - 1 ) );
+				} );
+		};
+		std::vector<meq::Species> species( 3 );
+		species[ 0 ].mass = deuteronMass;
+		species[ 0 ].charge = 1.0;
+		species[ 0 ].temperature = ionTemperatureProfile();
+		species[ 0 ].density = power( 4.0e19, 0.7 );
+		species[ 1 ].mass = 6.0*deuteronMass;
+		species[ 1 ].charge = 6.0;
+		species[ 1 ].temperature = analytic( carbonTemperature, carbonTemperaturePrime, carbonTemperatureDoublePrime );
+		species[ 1 ].density = power( 2.0e18, -0.4 );
+		species[ 2 ].mass = electronMass;
+		species[ 2 ].charge = -1.0;
+		species[ 2 ].temperature = electronTemperatureProfile();
+		species[ 2 ].density = meq::neutralisingDensity( species, 2 );
+		meq::RotatingSource const source = midplaneSource( species, 1.0, crossingProfile() );
+		for ( double radius : testRadii )
+		{
+			double w0 = 0.0, wp0 = 0.0, wh = 0.0, wph = 0.0, wIn = 0.0, wpIn = 0.0;
+			double const h = 1.0e-6;
+			source.crossingDerivatives( radius, 0.0, w0, wp0 );
+			source.crossingDerivatives( radius, h, wh, wph );
+			source.crossingDerivatives( radius, 0.05, wIn, wpIn );
+			BOOST_TEST_REQUIRE( ( std::isfinite( w0 ) && std::isfinite( wp0 )
+			                      && std::isfinite( source.f( radius, 0.0, 0.0 ) )
+			                      && std::isfinite( source.dFdPsi( radius, 0.0, 0.0 ) ) ),
+				"q = " << q << ", R = " << radius << ": dF/dW " << w0 << ", dF/dW' " << wp0 );
+			double const scale = std::fabs( wIn ) + std::fabs( wpIn );
+			BOOST_TEST( std::fabs( w0 - wh ) + std::fabs( wp0 - wph ) <= 1.0e-4*scale,
+				"q = " << q << ", R = " << radius << ": ( " << w0 << ", " << wp0 << " ) at 0 against ( "
+				<< wh << ", " << wph << " ) at " << h );
+		}
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 /*
@@ -2371,4 +2567,75 @@ BOOST_AUTO_TEST_CASE( theRootFindEndsWhenItsBracketDoes )
 			}
 		}
 	BOOST_TEST( balanced >= 6 );
+}
+
+/*
+ * F'S SLOPES IN R AND z AT FIXED psi ARE EXACT (RotatingSource::fSlopes(),
+ * NormalisedSource::fInsidePlasmaSlopes()): what the cut rule's own
+ * derivative reads at its moving points, where an error returns amplified
+ * about 4e6 times (MEASUREMENTS.md M-574). Against a ladder of fourth-order
+ * differences (tests/unit/SlopeLadder.hpp), whose spread is the bound: two
+ * species on the closed form and three on the root find, each at a fixed
+ * radius and on a midplane crossing, and the normalised wrapper in physical
+ * psi with a current scale. F has no z, and dF/dz is zero exactly.
+ */
+BOOST_AUTO_TEST_CASE( theSlopesInRadiusAndZAreFsDerivatives )
+{
+	struct Case
+	{
+		char const *name;
+		meq::RotatingSource source;
+	};
+	std::vector<Case> cases;
+	cases.push_back( { "two species, fixed radius", makeSource() } );
+	cases.push_back( { "three species, fixed radius", makeImpuritySource() } );
+	cases.push_back( { "two species, midplane", midplaneSource( hydrogenicSpecies(), 1.0, crossingProfile() ) } );
+	cases.push_back( { "three species, midplane", midplaneSource( impuritySpecies(), 2.0, crossingProfile() ) } );
+	std::printf( "\n  F'S SLOPES IN R AGAINST A LADDER OF FOURTH-ORDER DIFFERENCES\n" );
+	for ( Case const &c : cases )
+	{
+		double worst = 0.0, widest = 0.0;
+		for ( double radius : testRadii )
+			for ( double psi : testFluxes )
+			{
+				double dR = 0.0, dZ = 0.0;
+				c.source.fSlopes( radius, 0.0, psi, dR, dZ );
+				meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( dR,
+					[ & ]( double d ) { return c.source.f( radius + d, 0.0, psi ); }, radius );
+				meq::tests::SlopeMiss const z = meq::tests::slopeAgainstLadder( dZ,
+					[ & ]( double d ) { return c.source.f( radius, d, psi ); }, radius );
+				double const scale = std::max( std::fabs( dR ), std::fabs( c.source.f( radius, 0.0, psi ) )/radius );
+				worst = std::max( worst, r.miss/scale );
+				widest = std::max( widest, r.spread/scale );
+				BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": dF/dR at R = " << radius << ", psi = " << psi
+				                     << " is " << dR << ", " << r.miss << " from the ladder against its spread "
+				                     << r.spread );
+				BOOST_TEST( dZ == 0.0 );
+				BOOST_TEST( z.miss <= z.spread );
+			}
+		std::printf( "    %-28s worst miss %.3e, widest spread %.3e, of max( |dF/dR|, |F|/R )\n", c.name, worst,
+		             widest );
+	}
+
+	// The normalised wrapper, in physical psi, scaled.
+	for ( double psiAxis : { 0.35, -0.8 } )
+	{
+		meq::NormalisedRotatingSource source( hydrogenicSpecies(), rotationProfile(), ggPrimeProfile(),
+		                                      referenceRadius, psiAxis );
+		source.setCurrentScale( 1.7 );
+		for ( double radius : testRadii )
+			for ( double psiN : testFluxes )
+			{
+				double const psi = psiN*psiAxis;
+				double dR = 0.0, dZ = 0.0;
+				source.fInsidePlasmaSlopes( radius, 0.0, psi, dR, dZ );
+				meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( dR,
+					[ & ]( double d ) { return source.fInsidePlasma( radius + d, 0.0, psi ); }, radius );
+				BOOST_CHECK_MESSAGE( r.miss <= r.spread, "the normalised source at psi_ax = " << psiAxis << ": dF/dR at R = "
+				                     << radius << ", psi = " << psi << " is " << dR << ", " << r.miss
+				                     << " from the ladder against its spread " << r.spread );
+				BOOST_TEST( dZ == 0.0 );
+			}
+	}
+	std::fflush( stdout );
 }

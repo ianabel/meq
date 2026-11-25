@@ -26,7 +26,6 @@ namespace meq
 		constexpr int maximumDegree = 12;
 		constexpr int maximumCoefficients = ( maximumDegree + 1 )*( maximumDegree + 2 )/2;
 		constexpr int maximumOrder = 16;
-		constexpr int maximumGauss = 160;
 
 		int indexOf( int d, int j, int l )
 		{
@@ -175,6 +174,38 @@ namespace meq
 			return w0*c0 + x*c1 + y*c2;
 		}
 
+		/// Every Bernstein basis function of degree @a d at ( x, y ), by
+		/// index( d, j, l ): each coefficient's derivative of the
+		/// polynomial's value there.
+		template< typename Real >
+		void bernsteinValues( int d, Real x, Real y, Real *values )
+		{
+			std::array< Real, maximumDegree + 1 > powersW;
+			std::array< Real, maximumDegree + 1 > powersX;
+			std::array< Real, maximumDegree + 1 > powersY;
+			std::array< Real, maximumDegree + 1 > factorial;
+			Real const w = Real( 1 ) - x - y;
+			powersW[ 0 ] = powersX[ 0 ] = powersY[ 0 ] = factorial[ 0 ] = Real( 1 );
+			for ( int k = 1; k <= d; ++k )
+			{
+				std::size_t const at = static_cast< std::size_t >( k );
+				powersW[ at ] = powersW[ at - 1 ]*w;
+				powersX[ at ] = powersX[ at - 1 ]*x;
+				powersY[ at ] = powersY[ at - 1 ]*y;
+				factorial[ at ] = factorial[ at - 1 ]*Real( k );
+			}
+			for ( int l = 0; l <= d; ++l )
+				for ( int j = 0; j + l <= d; ++j )
+				{
+					std::size_t const i = static_cast< std::size_t >( d - j - l );
+					std::size_t const jj = static_cast< std::size_t >( j );
+					std::size_t const ll = static_cast< std::size_t >( l );
+					values[ indexOf( d, j, l ) ] = factorial[ static_cast< std::size_t >( d ) ]
+					                               /( factorial[ i ]*factorial[ jj ]*factorial[ ll ] )
+					                               *powersW[ i ]*powersX[ jj ]*powersY[ ll ];
+				}
+		}
+
 		/// The coefficients along the edge from vertex @a from to vertex
 		/// @a to, from's end first.
 		template< typename Real >
@@ -299,8 +330,12 @@ namespace meq
 			throw std::invalid_argument( "meq::CutRule: the degree must be in [ 1, 12 ]" );
 		if ( m < 1 || m > maximumOrder )
 			throw std::invalid_argument( "meq::CutRule: the interface order must be in [ 1, 16 ]" );
-		if ( p < 1 || p > maximumGauss )
-			throw std::invalid_argument( "meq::CutRule: the Gauss count must be in [ 1, 160 ]" );
+		// NO UPPER BOUND: gaussLegendre() builds any count, and the derived
+		// count, cutGaussPoints() of the volume degree and the interface
+		// order, grows with both -- past 160 already at k = 4 on Duffy's
+		// polar rule beside a mirror's box.
+		if ( p < 1 )
+			throw std::invalid_argument( "meq::CutRule: the Gauss count must be at least 1" );
 		if ( settings.maximumDepth < 0 )
 			throw std::invalid_argument( "meq::CutRule: the depth cap must not be negative" );
 
@@ -640,6 +675,12 @@ namespace meq
 			into.push_back( { child.x[ 0 ] + ax*a + bx*b, child.y[ 0 ] + ay*a + by*b,
 			                  triangleWeight[ static_cast< std::size_t >( g ) ]*determinant } );
 		}
+		// A child certified one-signed does not move with the polynomial.
+		if ( out.motionCount > 0 )
+		{
+			auto &motion = inside ? out.insideMotion : out.outsideMotion;
+			motion.resize( motion.size() + static_cast< std::size_t >( 3*out.motionCount*triangleRows ), Real( 0 ) );
+		}
 	}
 
 	template< typename Real >
@@ -818,14 +859,149 @@ namespace meq
 		std::size_t const insideBefore = out.inside.size();
 		std::size_t const outsideBefore = out.outside.size();
 		std::size_t const surfaceBefore = out.surface.size();
+		std::size_t const insideMotionBefore = out.insideMotion.size();
+		std::size_t const outsideMotionBefore = out.outsideMotion.size();
 		auto undo = [ & ]()
 		{
 			out.inside.resize( insideBefore );
 			out.outside.resize( outsideBefore );
 			out.surface.resize( surfaceBefore );
+			out.insideMotion.resize( insideMotionBefore );
+			out.outsideMotion.resize( outsideMotionBefore );
 			++out.counts.interfaceRefinements;
 			return false;
 		};
+
+		/*
+		 * THE RULE'S OWN DERIVATIVE (CutQuadrature::motionCount): each
+		 * interface node's motion against each coefficient c_k of the root
+		 * polynomial phi, by the implicit function theorem on the equation
+		 * that placed it. phi is linear in c, d phi/d c_k = B_k, the
+		 * Bernstein basis function, so
+		 *
+		 *   a crossing A = L + t e on the edge e from the lone corner L,
+		 *   phi( A ) = 0:
+		 *       d t = - B( A ) . d c/( grad phi . e );
+		 *   an inner node X = C + s N, C = A + ( i/m ) D, D = B - A, N = perp( D )/|D|
+		 *   the chord's unit normal, phi( X ) = 0:
+		 *       d s = - ( B( X ) . d c + grad phi . ( d C + s d N ) )/( grad phi . N ),
+		 *       d N = ( perp( d D ) - N ( D . d D )/|D| )/|D|,
+		 *
+		 * all in the child's frame, where the gradient is M^T grad phi, M
+		 * the child's map, and each node's motion M d X in the root's. Every
+		 * point and weight of the sub-elements is then a polynomial in the
+		 * nodes, differentiated through the same tables that place it.
+		 */
+		int const motionCount = out.motionCount;
+		std::array< Real, ( maximumOrder + 1 )*maximumCoefficients > curveMotionX{};
+		std::array< Real, ( maximumOrder + 1 )*maximumCoefficients > curveMotionY{};
+		if ( motionCount > 0 )
+		{
+			std::array< Real, maximumCoefficients > basis;
+			// The root polynomial's gradient in the child's frame at a local point.
+			auto localGradient = [ & ]( Real lx, Real ly, Real &gx, Real &gy )
+			{
+				Real rx = 0;
+				Real ry = 0;
+				casteljau( root, n, toRootX( lx, ly ), toRootY( lx, ly ), &rx, &ry );
+				gx = mapAx*rx + mapAy*ry;
+				gy = mapBx*rx + mapBy*ry;
+			};
+			std::array< std::array< Real, maximumCoefficients >, 2 > crossingX{};
+			std::array< std::array< Real, maximumCoefficients >, 2 > crossingY{};
+			auto crossingMotion = [ & ]( Real lx, Real ly, Real ex, Real ey, std::size_t which )
+			{
+				bernsteinValues( n, toRootX( lx, ly ), toRootY( lx, ly ), basis.data() );
+				Real gx = 0;
+				Real gy = 0;
+				localGradient( lx, ly, gx, gy );
+				Real const slope = gx*ex + gy*ey;
+				for ( int k = 0; k < motionCount; ++k )
+				{
+					std::size_t const kk = static_cast< std::size_t >( k );
+					Real const dt = -basis[ kk ]/slope;
+					crossingX[ which ][ kk ] = dt*ex;
+					crossingY[ which ][ kk ] = dt*ey;
+				}
+			};
+			crossingMotion( ax, ay, vx[ i1 ] - vx[ lone ], vy[ i1 ] - vy[ lone ], 0 );
+			crossingMotion( bx, by, vx[ i2 ] - vx[ lone ], vy[ i2 ] - vy[ lone ], 1 );
+			auto store = [ & ]( int node, int k, Real dx, Real dy )
+			{
+				std::size_t const at = static_cast< std::size_t >( node*motionCount + k );
+				curveMotionX[ at ] = mapAx*dx + mapBx*dy;
+				curveMotionY[ at ] = mapAy*dx + mapBy*dy;
+			};
+			for ( int k = 0; k < motionCount; ++k )
+			{
+				std::size_t const kk = static_cast< std::size_t >( k );
+				store( 0, k, crossingX[ 0 ][ kk ], crossingY[ 0 ][ kk ] );
+				store( m, k, crossingX[ 1 ][ kk ], crossingY[ 1 ][ kk ] );
+			}
+			for ( int i = 1; i < m; ++i )
+			{
+				std::size_t const node = static_cast< std::size_t >( i );
+				Real const fraction = Real( i )/Real( m );
+				Real const cx = ax + fraction*chordX;
+				Real const cy = ay + fraction*chordY;
+				Real const s = ( nodeX[ node ] - cx )*normalX + ( nodeY[ node ] - cy )*normalY;
+				bernsteinValues( n, toRootX( nodeX[ node ], nodeY[ node ] ), toRootY( nodeX[ node ], nodeY[ node ] ),
+				                 basis.data() );
+				Real gx = 0;
+				Real gy = 0;
+				localGradient( nodeX[ node ], nodeY[ node ], gx, gy );
+				Real const across = gx*normalX + gy*normalY;
+				for ( int k = 0; k < motionCount; ++k )
+				{
+					std::size_t const kk = static_cast< std::size_t >( k );
+					Real const dDx = crossingX[ 1 ][ kk ] - crossingX[ 0 ][ kk ];
+					Real const dDy = crossingY[ 1 ][ kk ] - crossingY[ 0 ][ kk ];
+					Real const along = ( chordX*dDx + chordY*dDy )/chordLength;
+					Real const dNx = ( -dDy - normalX*along )/chordLength;
+					Real const dNy = ( dDx - normalY*along )/chordLength;
+					Real const dCx = crossingX[ 0 ][ kk ] + fraction*dDx;
+					Real const dCy = crossingY[ 0 ][ kk ] + fraction*dDy;
+					Real const ds = -( basis[ kk ] + gx*( dCx + s*dNx ) + gy*( dCy + s*dNy ) )/across;
+					store( i, k, dCx + ds*normalX + s*dNx, dCy + ds*normalY + s*dNy );
+				}
+			}
+		}
+		// One point's motion from its map's controls: @a position, @a da and
+		// @a db the map's rows at the point, @a control( c ) the interface
+		// node control c is, or -1 for a fixed corner; appended to @a motion.
+		auto pointMotion = [ & ]( Real const *position, Real const *da, Real const *db, int controls,
+		                          auto const &control, Real xa, Real ya, Real xb, Real yb, Real weight,
+		                          std::vector< Real > &motion )
+		{
+			std::size_t const base = motion.size();
+			motion.resize( base + static_cast< std::size_t >( 3*motionCount ), Real( 0 ) );
+			Real *const dx = motion.data() + base;
+			Real *const dy = dx + motionCount;
+			Real *const dw = dy + motionCount;
+			for ( int k = 0; k < motionCount; ++k )
+			{
+				Real px = 0, py = 0, pxa = 0, pya = 0, pxb = 0, pyb = 0;
+				for ( int c = 0; c < controls; ++c )
+				{
+					int const node = control( c );
+					if ( node < 0 )
+						continue;
+					std::size_t const at = static_cast< std::size_t >( node*motionCount + k );
+					Real const mx = curveMotionX[ at ];
+					Real const my = curveMotionY[ at ];
+					px += position[ c ]*mx;
+					py += position[ c ]*my;
+					pxa += da[ c ]*mx;
+					pya += da[ c ]*my;
+					pxb += db[ c ]*mx;
+					pyb += db[ c ]*my;
+				}
+				dx[ k ] = px;
+				dy[ k ] = py;
+				dw[ k ] = weight*( pxa*yb + xa*pyb - pxb*ya - xb*pya );
+			}
+		};
+
 
 		// The surface rule, and R5 on it.
 		bool const checkInterface = std::isfinite( settings.interfaceTolerance );
@@ -888,6 +1064,14 @@ namespace meq
 				if ( !( determinant > Real( 0 ) ) )
 					return undo();
 				into.push_back( { x, y, triangleWeight[ static_cast< std::size_t >( g ) ]*determinant } );
+				if ( motionCount > 0 )
+				{
+					std::size_t const at = static_cast< std::size_t >( g*controls );
+					pointMotion( &trianglePosition[ at ], &triangleDa[ at ], &triangleDb[ at ], controls,
+					             []( int c ) { return c - 1; }, xa, ya, xb, yb,
+					             triangleWeight[ static_cast< std::size_t >( g ) ],
+					             loneInside ? out.insideMotion : out.outsideMotion );
+				}
 			}
 		}
 
@@ -934,11 +1118,73 @@ namespace meq
 				if ( !( determinant > Real( 0 ) ) )
 					return undo();
 				into.push_back( { x, y, quadWeight[ static_cast< std::size_t >( g ) ]*determinant } );
+				if ( motionCount > 0 )
+				{
+					std::size_t const at = static_cast< std::size_t >( g*controls );
+					pointMotion( &quadPosition[ at ], &quadDa[ at ], &quadDb[ at ], controls,
+					             [ this ]( int c ) { return c < 2 ? -1 : m - ( c - 2 ); }, xa, ya, xb, yb,
+					             quadWeight[ static_cast< std::size_t >( g ) ],
+					             loneInside ? out.outsideMotion : out.insideMotion );
+				}
 			}
 		}
 
 		++out.counts.cutLeaves;
 		return true;
+	}
+
+	template< typename Real >
+	void CutRule< Real >::snapLevelSet( Real *c, Real snap, CutRuleCounts &counts ) const
+	{
+		int const corners[ 3 ] = { indexOf( n, 0, 0 ), indexOf( n, n, 0 ), indexOf( n, 0, n ) };
+		// Against the child's own scale: deep in a refinement every
+		// coefficient is small against the root's, and a small closed curve
+		// there is R2's, not an edge on the level set.
+		Real local = 0;
+		for ( int k = 0; k < count; ++k )
+			local = std::max( local, std::abs( c[ k ] ) );
+		Real const edgeSnap = settings.vertexSnap*local;
+		auto edgeIndex = [ & ]( int side, int t )
+		{
+			return side == 0 ? indexOf( n, n - t, t ) : ( side == 1 ? indexOf( n, 0, n - t ) : indexOf( n, t, 0 ) );
+		};
+		std::array< bool, 3 > whole{ false, false, false };
+		for ( int side = 0; side < 3; ++side )
+		{
+			whole[ static_cast< std::size_t >( side ) ] = true;
+			for ( int t = 0; t <= n && whole[ static_cast< std::size_t >( side ) ]; ++t )
+				whole[ static_cast< std::size_t >( side ) ] = std::abs( c[ edgeIndex( side, t ) ] ) <= edgeSnap;
+		}
+		if ( whole[ 0 ] || whole[ 1 ] || whole[ 2 ] )
+		{
+			// The edge has no area: it takes the sign the rest of the child
+			// has where that is one sign, so the child is one-signed and not
+			// a sliver; outside where the rest is mixed.
+			std::vector< bool > onEdge( static_cast< std::size_t >( count ), false );
+			for ( int side = 0; side < 3; ++side )
+				if ( whole[ static_cast< std::size_t >( side ) ] )
+					for ( int t = 0; t <= n; ++t )
+						onEdge[ static_cast< std::size_t >( edgeIndex( side, t ) ) ] = true;
+			bool restPositive = true;
+			bool any = false;
+			for ( int k = 0; k < count; ++k )
+				if ( !onEdge[ static_cast< std::size_t >( k ) ] )
+				{
+					any = true;
+					restPositive = restPositive && c[ k ] > Real( 0 );
+				}
+			Real const value = any && restPositive ? Real( 2 )*std::max( snap, edgeSnap ) : -snap;
+			for ( int k = 0; k < count; ++k )
+				if ( onEdge[ static_cast< std::size_t >( k ) ] )
+					c[ k ] = value;
+			++counts.snappedEdges;
+		}
+		for ( int corner : corners )
+			if ( std::abs( c[ corner ] ) <= snap )
+			{
+				c[ corner ] = -snap;
+				++counts.snappedCorners;
+			}
 	}
 
 	template< typename Real >
@@ -982,59 +1228,9 @@ namespace meq
 		 * and is outside otherwise -- measured against the child's own
 		 * coefficients, since a small closed curve deep in a refinement is
 		 * small against the root's everywhere. An edge with any coefficient
-		 * off zero is left alone: a tangency is R3's.
+		 * off zero is left alone: a tangency is R3's. snapLevelSet().
 		 */
-		auto snapCorners = [ & ]( Real *c )
-		{
-			// Against the child's own scale: deep in a refinement every
-			// coefficient is small against the root's, and a small closed curve
-			// there is R2's, not an edge on the level set.
-			Real local = 0;
-			for ( int k = 0; k < count; ++k )
-				local = std::max( local, std::abs( c[ k ] ) );
-			Real const edgeSnap = settings.vertexSnap*local;
-			auto edgeIndex = [ & ]( int side, int t )
-			{
-				return side == 0 ? indexOf( n, n - t, t ) : ( side == 1 ? indexOf( n, 0, n - t ) : indexOf( n, t, 0 ) );
-			};
-			std::array< bool, 3 > whole{ false, false, false };
-			for ( int side = 0; side < 3; ++side )
-			{
-				whole[ static_cast< std::size_t >( side ) ] = true;
-				for ( int t = 0; t <= n && whole[ static_cast< std::size_t >( side ) ]; ++t )
-					whole[ static_cast< std::size_t >( side ) ] = std::abs( c[ edgeIndex( side, t ) ] ) <= edgeSnap;
-			}
-			if ( whole[ 0 ] || whole[ 1 ] || whole[ 2 ] )
-			{
-				// The edge has no area: it takes the sign the rest of the child
-				// has where that is one sign, so the child is one-signed and not
-				// a sliver; outside where the rest is mixed.
-				std::vector< bool > onEdge( static_cast< std::size_t >( count ), false );
-				for ( int side = 0; side < 3; ++side )
-					if ( whole[ static_cast< std::size_t >( side ) ] )
-						for ( int t = 0; t <= n; ++t )
-							onEdge[ static_cast< std::size_t >( edgeIndex( side, t ) ) ] = true;
-				bool restPositive = true;
-				bool any = false;
-				for ( int k = 0; k < count; ++k )
-					if ( !onEdge[ static_cast< std::size_t >( k ) ] )
-					{
-						any = true;
-						restPositive = restPositive && c[ k ] > Real( 0 );
-					}
-				Real const value = any && restPositive ? Real( 2 )*std::max( snap, edgeSnap ) : -snap;
-				for ( int k = 0; k < count; ++k )
-					if ( onEdge[ static_cast< std::size_t >( k ) ] )
-						c[ k ] = value;
-				++counts.snappedEdges;
-			}
-			for ( int corner : corners )
-				if ( std::abs( c[ corner ] ) <= snap )
-				{
-					c[ corner ] = -snap;
-					++counts.snappedCorners;
-				}
-		};
+		auto snapCorners = [ & ]( Real *c ) { snapLevelSet( c, snap, counts ); };
 		snapCorners( root.data() );
 
 		bool anyInside = false;
@@ -1146,19 +1342,144 @@ namespace meq
 	}
 
 	template< typename Real >
+	int CutRule< Real >::boundaryCrossings( Real const *coefficients ) const
+	{
+		/*
+		 * THE SIGN CHANGES ALONG EACH EDGE, from the edge's own Bernstein
+		 * coefficients after R1, as run() sees the element: Descartes' rule
+		 * in Bernstein form bounds the roots in ( 0, 1 ) by the coefficients'
+		 * sign changes with the same parity, so none is none and one is
+		 * exactly one; more is halved by de Casteljau until each piece says
+		 * none or one, or is shorter than chordFloor, where the change between
+		 * its ends decides (two crossings closer than the floor are no cut,
+		 * R1). "Positive" is > 0 throughout, so a zero is outside, as a
+		 * snapped corner is.
+		 */
+		std::array< Real, maximumCoefficients > root;
+		std::copy( coefficients, coefficients + count, root.begin() );
+		Real scale = 0;
+		for ( int k = 0; k < count; ++k )
+		{
+			if ( !std::isfinite( root[ static_cast< std::size_t >( k ) ] ) )
+				return 0;
+			scale = std::max( scale, std::abs( root[ static_cast< std::size_t >( k ) ] ) );
+		}
+		if ( !( scale > Real( 0 ) ) )
+			return 0;
+		CutRuleCounts unused;
+		snapLevelSet( root.data(), settings.vertexSnap*scale, unused );
+
+		struct Piece
+		{
+			std::array< Real, maximumDegree + 1 > c;
+			Real length;
+		};
+		auto changes = [ & ]( Real const *c )
+		{
+			int v = 0;
+			for ( int q = 1; q <= n; ++q )
+				if ( ( c[ q ] > Real( 0 ) ) != ( c[ q - 1 ] > Real( 0 ) ) )
+					++v;
+			return v;
+		};
+		int total = 0;
+		int const from[ 3 ] = { 0, 1, 2 };
+		int const to[ 3 ] = { 1, 2, 0 };
+		std::vector< Piece > stack;
+		for ( int side = 0; side < 3; ++side )
+		{
+			Piece whole;
+			whole.length = Real( 1 );
+			edgeOf( root.data(), n, from[ side ], to[ side ], whole.c.data() );
+			stack.assign( 1, whole );
+			while ( !stack.empty() )
+			{
+				Piece const piece = stack.back();
+				stack.pop_back();
+				int const v = changes( piece.c.data() );
+				if ( v <= 1 )
+				{
+					total += v;
+					continue;
+				}
+				if ( piece.length < settings.chordFloor )
+				{
+					total += ( piece.c[ 0 ] > Real( 0 ) ) != ( piece.c[ static_cast< std::size_t >( n ) ] > Real( 0 ) )
+					         ? 1 : 0;
+					continue;
+				}
+				// de Casteljau at one half: the left half's coefficients are
+				// the triangle's left side, the right half's its right side.
+				Piece left;
+				Piece right;
+				left.length = right.length = Real( 0.5 )*piece.length;
+				std::array< Real, maximumDegree + 1 > work = piece.c;
+				left.c[ 0 ] = work[ 0 ];
+				right.c[ static_cast< std::size_t >( n ) ] = work[ static_cast< std::size_t >( n ) ];
+				for ( int level = 1; level <= n; ++level )
+				{
+					for ( int q = 0; q + level <= n; ++q )
+						work[ static_cast< std::size_t >( q ) ]
+							= Real( 0.5 )*( work[ static_cast< std::size_t >( q ) ]
+							                + work[ static_cast< std::size_t >( q + 1 ) ] );
+					left.c[ static_cast< std::size_t >( level ) ] = work[ 0 ];
+					right.c[ static_cast< std::size_t >( n - level ) ] = work[ static_cast< std::size_t >( n - level ) ];
+				}
+				stack.push_back( left );
+				stack.push_back( right );
+			}
+		}
+		return total;
+	}
+
+	template< typename Real >
 	CutClass CutRule< Real >::classify( Real const *coefficients ) const
 	{
 		return run( coefficients, nullptr );
 	}
 
 	template< typename Real >
-	CutClass CutRule< Real >::build( Real const *coefficients, CutQuadrature< Real > &out ) const
+	CutClass CutRule< Real >::build( Real const *coefficients, CutQuadrature< Real > &out, bool motion ) const
 	{
 		out.inside.clear();
 		out.outside.clear();
 		out.surface.clear();
+		out.insideMotion.clear();
+		out.outsideMotion.clear();
+		out.motionCount = motion ? count : 0;
 		out.counts = CutRuleCounts();
 		return run( coefficients, &out );
+	}
+
+	template< typename Real >
+	CutTables< Real > CutRule< Real >::tables() const
+	{
+		CutTables< Real > t{};
+		t.degree = n;
+		t.count = count;
+		t.order = m;
+		t.gauss = p;
+		t.rows = triangleRows;
+		t.maximumDepth = settings.maximumDepth;
+		t.vertexSnap = settings.vertexSnap;
+		t.chordFloor = settings.chordFloor;
+		t.interfaceTolerance = settings.interfaceTolerance;
+		t.checkInterface = std::isfinite( settings.interfaceTolerance ) ? 1 : 0;
+		t.latticeInverse = latticeInverse.data();
+		t.curveValue = curveValue.data();
+		t.curveDerivative = curveDerivative.data();
+		t.curveWeight = curveWeight.data();
+		t.trianglePosition = trianglePosition.data();
+		t.triangleDa = triangleDa.data();
+		t.triangleDb = triangleDb.data();
+		t.triangleWeight = triangleWeight.data();
+		t.quadPosition = quadPosition.data();
+		t.quadDa = quadDa.data();
+		t.quadDb = quadDb.data();
+		t.quadWeight = quadWeight.data();
+		t.fullA = fullA.data();
+		t.fullB = fullB.data();
+		return t;
 	}
 
 	template struct CutRuleOptions< double >;

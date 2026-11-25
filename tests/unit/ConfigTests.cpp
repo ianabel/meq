@@ -845,11 +845,12 @@ BOOST_AUTO_TEST_CASE( tau_floor_radius_defaults_and_is_refused_beside_a_constant
 			[]( ConfigError const & e ) { return e.getKey() == "discretisation.TauFloorRadius"; } );
 }
 
-/// [discretisation] TauFollowsReaction: absent is off, so every file written
-/// before the key means what it meant; a positive margin theta is read as
-/// given; anything else is refused by name, and so is the key beside a
-/// Solov'ev source, whose F has no reaction to follow and which would
-/// otherwise accept it and do nothing.
+/// [discretisation] TauFollowsReaction: absent reads 0, and the driver
+/// resolves what the run takes (the host's default, meq::Run); a positive
+/// margin theta is read as given; anything else is refused by name, and so is
+/// the key beside a Solov'ev source, whose F has no reaction to follow and
+/// which would otherwise accept it and do nothing. Whether the file fixes tau
+/// is read too, since the default yields to it.
 BOOST_AUTO_TEST_CASE( tau_follows_reaction_is_off_unless_given_and_refused_where_it_means_nothing )
 {
 	auto withMargin = []( std::string const & line, std::string const & source )
@@ -883,6 +884,15 @@ BOOST_AUTO_TEST_CASE( tau_follows_reaction_is_off_unless_given_and_refused_where
 			[]( ConfigError const & e ) { return e.getKey() == "discretisation.TauFollowsReaction"; } );
 	BOOST_CHECK_EXCEPTION( parse( withMargin( "TauFollowsReaction = 10\n", soloviev ) ), ConfigError,
 		[]( ConfigError const & e ) { return e.getKey() == "discretisation.TauFollowsReaction"; } );
+
+	// WHETHER THE FILE FIXES TAU, which the driver's following-tau default
+	// yields to (meq::Run): any of the three tau keys, and not the margin.
+	BOOST_TEST( !parse( withMargin( "", mhd ) ).getDiscretisation().tauGiven );
+	BOOST_TEST( !parse( withMargin( "TauFollowsReaction = 10\n", mhd ) ).getDiscretisation().tauGiven );
+	for ( std::string const fixing : { "Tau = 2.0\n", "TauScaling = \"constant\"\n",
+	                                   "TauScaling = \"diffusion\"\nTauFloorRadius = 0.2\n" } )
+		BOOST_TEST( parse( withMargin( fixing, mhd ) ).getDiscretisation().tauGiven, fixing );
+	BOOST_TEST( meq::DiscretisationConfig::defaultTauFollowsReaction == 10.0 );
 }
 
 /// [discretisation.cut]: the exact cut rule's orders, depth and tolerance
@@ -2910,7 +2920,7 @@ BOOST_AUTO_TEST_CASE( the_flux_surface_output_is_off_by_default_and_its_cut_is_v
 
 /// [output] MirrorLineCount, MirrorNodeCount, MirrorBandEdge and
 /// MirrorStatusTolerance: a mirror's open field lines (PYTHON-PLAN.md, PY-5).
-/// Their defaults derive (0), are MaNTA's band (0.05) or the user's delta
+/// Their defaults derive (0), are MaNTA's band (0.08) or the user's delta
 /// (1e-3); each is validated whether or not the file is written, and each is
 /// refused off a box.
 BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
@@ -2924,12 +2934,15 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	Configuration const plain = parse( minimal() );
 	BOOST_TEST( plain.getOutput().mirrorLineCount == 0 );
 	BOOST_TEST( plain.getOutput().mirrorNodeCount == 0 );
-	BOOST_TEST( plain.getOutput().mirrorBandEdge == 0.05 );
+	BOOST_TEST( plain.getOutput().mirrorBandEdge == 0.08 );
 	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == 1.0e-3 );
 	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == meq::mirrorStatusThresholdDefault );
+	BOOST_TEST( plain.getOutput().mirrorBandPsiNodes == 0 );
+	BOOST_TEST( plain.getOutput().mirrorBandSigmaNodes == 0 );
 
 	for ( char const * key : { "MirrorLineCount = 7", "MirrorNodeCount = 9",
-	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4" } )
+	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4",
+	                           "MirrorBandPsiNodes = 17", "MirrorBandSigmaNodes = 33" } )
 	{
 		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
 		refuses( minimal() + "\n[output]\n" + key + "\n", "output." + name );
@@ -2967,6 +2980,14 @@ BOOST_AUTO_TEST_CASE( the_safety_factor_target_replaces_the_toroidal_field_table
 		"ToroidalFieldGuess = 2.2\nToroidalFlux = 0.5\n";
 
 	Configuration const good = parse( mhd( driven ) );
+	// AND THE FOLLOWING TAU IS TAKEN BESIDE IT: the loop differentiates q
+	// along a tangent's psi*, which carries tau's derivative (M-575).
+	{
+		std::string text = mhd( driven );
+		std::string const degree = "PolynomialDegree = 2\n";
+		text.insert( text.find( degree ) + degree.size(), "TauFollowsReaction = 10\n" );
+		BOOST_TEST( parse( text ).getDiscretisation().tauFollowsReaction == 10.0 );
+	}
 	BOOST_TEST( good.getSource().getMHD().safetyFactorFile
 	            == exampleData( "q-driven-q.dat" ) );
 	BOOST_TEST( good.getSource().getMHD().toroidalFieldGuess == 2.2 );
@@ -4329,6 +4350,52 @@ namespace
 
 BOOST_AUTO_TEST_SUITE( mirror_keys )
 
+/// THE SUITE'S MIRRORS ARE THE SHIPPED ONES AT THE SUITE'S RESOLUTION.
+/// tests/data/mirror-*.toml are what every test that runs a mirror reads, at
+/// k = 2 and PlasmaSize 0.1; the shipped examples reach 5e-7 in their labels
+/// at a finer PlasmaSize (M-498). Comments aside,
+/// with each data path written from its own directory, the two differ in
+/// PolynomialDegree and PlasmaSize and in nothing else.
+BOOST_AUTO_TEST_CASE( the_fixture_mirrors_are_the_shipped_ones_but_for_resolution )
+{
+	auto lines = []( std::string const & relative, bool fixture )
+	{
+		std::ifstream file( meq::test::sourcePath( relative ) );
+		BOOST_TEST_REQUIRE( static_cast< bool >( file ), relative );
+		std::vector< std::string > out;
+		std::string line;
+		while ( std::getline( file, line ) )
+		{
+			if ( line.empty() || line[ 0 ] == '#' || line.rfind( "PolynomialDegree = ", 0 ) == 0
+			     || line.rfind( "PlasmaSize = ", 0 ) == 0 )
+				continue;
+			if ( fixture )
+			{
+				for ( std::string const from : { std::string( "\"../../tools/" ), std::string( "\"../../examples/" ) } )
+				{
+					std::size_t const at = line.find( from );
+					if ( at != std::string::npos )
+						line.replace( at, from.size(), from == "\"../../tools/" ? "\"../tools/" : "\"" );
+				}
+			}
+			out.push_back( line );
+		}
+		return out;
+	};
+	for ( char const * name : { "mirror-rotating.toml", "mirror-three-species.toml" } )
+	{
+		std::vector< std::string > const shipped = lines( std::string( "examples/" ) + name, false );
+		std::vector< std::string > const fixture = lines( std::string( "tests/data/" ) + name, true );
+		BOOST_TEST( shipped.size() == fixture.size(), name );
+		for ( std::size_t i = 0; i < std::min( shipped.size(), fixture.size() ); ++i )
+			BOOST_TEST( shipped[ i ] == fixture[ i ], name << ": the fixture has drifted from the shipped file" );
+		meq::Configuration const s( meq::test::sourcePath( std::string( "examples/" ) + name ) );
+		meq::Configuration const f( meq::test::sourcePath( std::string( "tests/data/" ) + name ) );
+		BOOST_TEST( f.getDiscretisation().polynomialDegree == 2, name );
+		BOOST_TEST( s.getDiscretisation().polynomialDegree >= f.getDiscretisation().polynomialDegree, name );
+	}
+}
+
 /// THE SHIPPED MIRROR PARSES TO THE PROBLEM IT CLAIMS TO POSE, and the two new
 /// numbers accept an integer node -- the asFloat() trap, which is what a user
 /// writing `AxialEdge = 2` meets first.
@@ -4386,6 +4453,11 @@ BOOST_AUTO_TEST_CASE( a_mirror_parses )
 		BOOST_TEST( c.getSource().axialEdge == 2.0, source.name );
 		BOOST_TEST( c.getSource().axisPoint.radius == 1.0, source.name );
 		BOOST_TEST( c.getSource().axisPoint.z == 0.0, source.name );
+		BOOST_TEST( !c.getSource().throatWarningRatio, source.name );
+		// The throat's warning threshold, an integer node read as a number.
+		meq::Configuration const t = parse( source.build( integers + "ThroatWarningRatio = 1\n",
+			"\n[boundary.electrode]\nR = 1\nZ = 0\n" + limiterTable ) );
+		BOOST_TEST( t.getSource().throatWarningRatio.value_or( 0.0 ) == 1.0, source.name );
 	}
 
 	// "one-sided" spelled out is the default, and parses beside nothing else.
@@ -4491,6 +4563,54 @@ BOOST_AUTO_TEST_CASE( a_box_support_defaults_to_the_mirrors_stabilisation )
 	}
 }
 
+/// [discretisation] CutRule: the exact cut rule at the plasma edge, TRUE BY
+/// DEFAULT BESIDE A BOX SUPPORT and false beside a one-sided one, where true
+/// is refused, naming EDGE-NEWTON-PLAN.md CE-5, until the driver runs with no
+/// sweeps. Each on both source types that carry a support, for the reserved-key
+/// trap's reason. The shipped mirrors take the default. (Its refusal under
+/// --device is the driver's: RotatingMirror's device suite.)
+BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_elsewhere )
+{
+	auto withDiscretisation = []( std::string text, std::string const & lines )
+	{
+		std::string const degree = "PolynomialDegree = 2\n";
+		std::size_t const at = text.find( degree );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		text.insert( at + degree.size(), lines );
+		return text;
+	};
+	std::string const oneSided = "Normalised = true\nPsiAxis = 1.0\n";
+	for ( NamedBuilder const & source : normalisedSources() )
+	{
+		std::string const box = source.build( boxScalars, electrodeTable + limiterTable );
+		BOOST_TEST( parse( box ).getDiscretisation().cutRule, source.name << ": a box's default" );
+		BOOST_TEST( parse( withDiscretisation( box, "CutRule = true\n" ) ).getDiscretisation().cutRule, source.name );
+		BOOST_TEST( !parse( withDiscretisation( box, "CutRule = false\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+
+		std::string const tokamak = source.build( oneSided, "" );
+		BOOST_TEST( !parse( tokamak ).getDiscretisation().cutRule, source.name << ": a one-sided default" );
+		BOOST_TEST( !parse( withDiscretisation( tokamak, "CutRule = false\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+		BOOST_TEST( refusedKey( withDiscretisation( tokamak, "CutRule = true\n" ) ) == "discretisation.CutRule",
+		            source.name );
+		BOOST_TEST( refusalMessage( withDiscretisation( tokamak, "CutRule = true\n" ) ).find( "CE-5" )
+		            != std::string::npos, source.name );
+		BOOST_TEST( refusedKey( withDiscretisation( box, "CutRule = 1\n" ) ) == "discretisation.CutRule",
+		            source.name << ": a number is not a boolean" );
+
+		// The following tau beside the cut rule: read at the box's default,
+		// which it leaves on, and beside CutRule = false.
+		Configuration const following = parse( withDiscretisation( box, "TauFollowsReaction = 10\n" ) );
+		BOOST_TEST( following.getDiscretisation().tauFollowsReaction == 10.0, source.name );
+		BOOST_TEST( following.getDiscretisation().cutRule, source.name );
+		BOOST_TEST( parse( withDiscretisation( box, "CutRule = false\nTauFollowsReaction = 10\n" ) )
+		            .getDiscretisation().tauFollowsReaction == 10.0, source.name );
+	}
+	for ( char const * name : { "mirror-rotating.toml", "mirror-three-species.toml" } )
+		BOOST_TEST( meq::Configuration( ( examplesDirectory() / name ).string() ).getDiscretisation().cutRule, name );
+}
+
 /// EVERY MIRROR KEY IS REFUSED, WITH ITS OWN KEY NAMED, ON BOTH SOURCE TYPES
 /// THAT CAN CARRY IT -- the pairing, not the refusal, is the assertion -- and
 /// is an unknown key on the two that cannot.
@@ -4523,6 +4643,13 @@ BOOST_AUTO_TEST_CASE( the_mirror_keys_are_refused_on_every_source_that_could_car
 		{ "AxialEdge = inf", boxed + "AxialEdge = inf\n", electrodeTable, "source.AxialEdge" },
 		{ "AxialEdge without box", normalisedOnly + "ConfineToPlasma = true\nAxialEdge = 1.5\n",
 		  axisTable, "source.AxialEdge" },
+		{ "ThroatWarningRatio without Normalised", "ThroatWarningRatio = 0.1\n", "", "source.ThroatWarningRatio" },
+		{ "ThroatWarningRatio without box", normalisedOnly + "ConfineToPlasma = true\nThroatWarningRatio = 0.1\n",
+		  axisTable, "source.ThroatWarningRatio" },
+		{ "ThroatWarningRatio = 0", boxScalars + "ThroatWarningRatio = 0\n", electrodeTable + limiterTable,
+		  "source.ThroatWarningRatio" },
+		{ "ThroatWarningRatio = -1", boxScalars + "ThroatWarningRatio = -1\n", electrodeTable + limiterTable,
+		  "source.ThroatWarningRatio" },
 		{ "a misspelt SupportShape",
 		  normalisedOnly + "ConfineToPlasma = true\nSupportShape = \"Box\"\n", "",
 		  "source.SupportShape" },
@@ -4670,6 +4797,10 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		{ "MirrorNodeCount = 1", "\n[output]\nMirrorNodeCount = 1\n", "output.MirrorNodeCount" },
 		{ "MirrorNodeCount = 8", "\n[output]\nMirrorNodeCount = 8\n", "output.MirrorNodeCount" },
 		{ "MirrorNodeCount = 3", "\n[output]\nMirrorNodeCount = 3\n", "" },
+		{ "MirrorBandPsiNodes = 17", "\n[output]\nMirrorBandPsiNodes = 17\nMirrorBandSigmaNodes = 33\n", "" },
+		{ "MirrorBandPsiNodes = 2", "\n[output]\nMirrorBandPsiNodes = 2\n", "output.MirrorBandPsiNodes" },
+		{ "MirrorBandSigmaNodes = -1", "\n[output]\nMirrorBandSigmaNodes = -1\n",
+		  "output.MirrorBandSigmaNodes" },
 		{ "MirrorBandEdge = 0.5", "\n[output]\nMirrorBandEdge = 0.5\n", "output.MirrorBandEdge" },
 		{ "MirrorBandEdge = 0", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
 		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",
@@ -4716,8 +4847,75 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		"\n[boundary.xpoint]\nR = 0.5\nZ = -1.0\n[solver]\nTopologyRetry = 1\n" ) ).empty() );
 }
 
-/// `[source] Gauge`: THE MIDPLANE GAUGE IS A MIRROR'S, AND EVERYWHERE ELSE IT IS
-/// REFUSED BY NAME. It parses on the boxed rotating
+/// `[source] BandEdge*`: A ROTATING BOX'S BAND-EDGE EXTENSION (PYTHON-PLAN.md
+/// PY-6). Their defaults -- the edge order absent, for the run to derive as
+/// k; C^1; the interval count derived; the warning threshold absent -- each
+/// off its default, integer nodes read as numbers; and every refusal: beside
+/// anything but a box, an order below zero, a smoothness other than 1 or 2,
+/// a negative interval count, a threshold that is not positive, and the keys
+/// on the mhd source, which takes no tables.
+BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
+{
+	std::string const box = electrodeTable + limiterTable;
+	{
+		meq::SourceConfig const d = parse( rotatingSource( boxScalars, box ) ).getSource();
+		BOOST_TEST( !d.bandEdgeOrder );
+		BOOST_TEST( d.bandEdgeSmoothness == 1 );
+		BOOST_TEST( d.bandEdgeIntervals == 0 );
+		BOOST_TEST( !d.bandEdgeWarningRatio );
+	}
+	{
+		meq::SourceConfig const c = parse( rotatingSource( boxScalars
+			+ "BandEdgeOrder = 0\nBandEdgeSmoothness = 2\nBandEdgeIntervals = 7\nBandEdgeWarningRatio = 1\n",
+			box ) ).getSource();
+		BOOST_TEST( c.bandEdgeOrder.value_or( -1 ) == 0 );
+		BOOST_TEST( c.bandEdgeSmoothness == 2 );
+		BOOST_TEST( c.bandEdgeIntervals == 7 );
+		BOOST_TEST( c.bandEdgeWarningRatio.value_or( 0.0 ) == 1.0 );
+	}
+
+	struct Refusal
+	{
+		char const * what;
+		std::string text;
+		char const * key;
+	};
+	std::string const oneSided = "Normalised = true\nPsiAxis = 1.0\nConfineToPlasma = true\n";
+	std::vector< Refusal > const refusals = {
+		{ "BandEdgeOrder without the box", rotatingSource( oneSided + "BandEdgeOrder = 2\n", "" ),
+		  "source.BandEdgeOrder" },
+		{ "BandEdgeSmoothness without the box", rotatingSource( oneSided + "BandEdgeSmoothness = 1\n", "" ),
+		  "source.BandEdgeSmoothness" },
+		{ "BandEdgeIntervals without the box", rotatingSource( oneSided + "BandEdgeIntervals = 4\n", "" ),
+		  "source.BandEdgeIntervals" },
+		{ "BandEdgeWarningRatio without the box", rotatingSource( oneSided + "BandEdgeWarningRatio = 0.1\n", "" ),
+		  "source.BandEdgeWarningRatio" },
+		{ "BandEdgeOrder = -1", rotatingSource( boxScalars + "BandEdgeOrder = -1\n", box ), "source.BandEdgeOrder" },
+		{ "BandEdgeSmoothness = 0", rotatingSource( boxScalars + "BandEdgeSmoothness = 0\n", box ),
+		  "source.BandEdgeSmoothness" },
+		{ "BandEdgeSmoothness = 3", rotatingSource( boxScalars + "BandEdgeSmoothness = 3\n", box ),
+		  "source.BandEdgeSmoothness" },
+		{ "BandEdgeIntervals = -1", rotatingSource( boxScalars + "BandEdgeIntervals = -1\n", box ),
+		  "source.BandEdgeIntervals" },
+		{ "BandEdgeWarningRatio = 0", rotatingSource( boxScalars + "BandEdgeWarningRatio = 0\n", box ),
+		  "source.BandEdgeWarningRatio" },
+		{ "BandEdgeWarningRatio = inf", rotatingSource( boxScalars + "BandEdgeWarningRatio = inf\n", box ),
+		  "source.BandEdgeWarningRatio" } };
+	for ( Refusal const & r : refusals )
+	{
+		std::string const key = refusedKey( r.text );
+		BOOST_TEST( key == r.key, r.what << ": refused at '" << key << "' where the refusal belongs at '"
+		            << r.key << "'" << ( key.empty() ? " -- it PARSED" : "" ) );
+	}
+	// The mhd source takes no tables, so no band: each key is unknown there.
+	for ( NamedBuilder const & source : normalisedSources() )
+		if ( std::string( source.name ) != "rotating" )
+			BOOST_TEST( refusedKey( source.build( boxScalars + "BandEdgeOrder = 2\n", box ) ) == "source.BandEdgeOrder",
+			            source.name );
+}
+
+/// `[source] Gauge`: THE MIDPLANE GAUGE IS A MIRROR'S, ITS DEFAULT, AND
+/// EVERYWHERE ELSE IT IS REFUSED BY NAME. It parses on the boxed rotating
 /// source and carries no radius; it is refused beside a ReferenceRadius it
 /// would not read, without Normalised (no bordered Newton to re-tabulate it),
 /// on a one-sided support (a tokamak's, whose midplane crosses every surface
@@ -4732,9 +4930,14 @@ BOOST_AUTO_TEST_CASE( the_midplane_gauge_is_a_mirrors_and_refused_elsewhere )
 		BOOST_TEST( c.getSource().getRotating().referenceRadius == 0.0 );
 	}
 	{
-		// The default, and spelled out.
+		// THE DEFAULT BESIDE A BOX IS THE MIDPLANE (MANTA-EQUILIBRIUM-PLAN.md,
+		// DM3); a ReferenceRadius states the fixed radius; and spelled out.
 		meq::Configuration const d = parse( rotatingSource( boxScalars, electrodeTable + limiterTable ) );
-		BOOST_TEST( ( d.getSource().getRotating().gauge == meq::RotatingGaugeType::FixedRadius ) );
+		BOOST_TEST( ( d.getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane ) );
+		meq::Configuration const f = parse( rotatingSource( boxScalars + "ReferenceRadius = 0.213\n",
+		                                                    electrodeTable + limiterTable ) );
+		BOOST_TEST( ( f.getSource().getRotating().gauge == meq::RotatingGaugeType::FixedRadius ) );
+		BOOST_TEST( f.getSource().getRotating().referenceRadius == 0.213 );
 		meq::Configuration const e = parse( rotatingSource(
 			boxScalars + "Gauge = \"fixed-radius\"\nReferenceRadius = 0.213\n", electrodeTable + limiterTable ) );
 		BOOST_TEST( ( e.getSource().getRotating().gauge == meq::RotatingGaugeType::FixedRadius ) );

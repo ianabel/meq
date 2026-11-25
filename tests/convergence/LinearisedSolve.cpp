@@ -70,6 +70,12 @@ namespace
 {
 	using meq::tests::standardBox;
 
+	/// setTauFollowsReaction()'s margin where a case asks for it: large
+	/// enough that the following branch holds at most of the solved state's
+	/// face points (861 of 1458 on nine cells at k = 2; M-573), so its face
+	/// term is in every block the case checks. Not a production margin.
+	double const followingTheta = 50.0;
+
 	/// phi = sin( a ( R - R_0 ) ) sin( b ( z - z_0 ) ) on the standard box:
 	/// zero on Gamma, one at its centre, and g0 = -Delta* phi.
 	struct Mode
@@ -233,7 +239,8 @@ namespace
 		return mode;
 	}
 
-	std::unique_ptr<Solved> solveManufactured( double lambda, int order, int cells, Edge edge = Edge::Fixed )
+	std::unique_ptr<Solved> solveManufactured( double lambda, int order, int cells, Edge edge = Edge::Fixed,
+	                                           double theta = 0.0 )
 	{
 		auto s = std::make_unique<Solved>();
 		s->mesh = std::make_unique<mfem::Mesh>( meq::tests::makeMesh( standardBox(), cells ) );
@@ -246,6 +253,8 @@ namespace
 		s->guess = std::make_unique<mfem::FunctionCoefficient>(
 			[ mode, lambda ]( mfem::Vector const &x ) { return 0.9*lambda*mode.phi( x( 0 ), x( 1 ) ); } );
 		s->solver = std::make_unique<meq::GradShafranovSolver>( *s->mesh, order );
+		if ( theta > 0.0 )
+			s->solver->setTauFollowsReaction( theta );
 		if ( edge == Edge::Limiter )
 			s->solver->setBoundaryFluxPoint( 1.3, 0.0 );
 		if ( edge == Edge::XPoint )
@@ -272,6 +281,8 @@ namespace
 			double radius = 0.0, z = 0.0;
 			saddleOf( mode, radius, z );
 			meq::GradShafranovSolver pinned( *s->mesh, order );
+			if ( theta > 0.0 )
+				pinned.setTauFollowsReaction( theta );
 			pinned.setBoundaryFluxPoint( radius, z );
 			pinned.setSource( *s->source, 0.9*peak*lambda );
 			pinned.setBoundaryData( *s->zero );
@@ -386,14 +397,29 @@ BOOST_AUTO_TEST_CASE( theBorderedTangentIsADifferenceOfTwoConvergedSolves )
  */
 namespace
 {
-	void bordersAgainstSolves( Edge edge, char const *name )
+	void bordersAgainstSolves( Edge edge, char const *name, double theta = 0.0 )
 	{
 		double const lambda = 0.2;
 		// Nine cells, not eight: on eight the saddle at R = 1 sits on a mesh
 		// line, where q_h jumps across the face and the X-point's Newton
 		// alternates between the two elements' roots and does not converge.
 		int const order = 2, cells = 9;
-		auto base = solveManufactured( lambda, order, cells, edge );
+		auto base = solveManufactured( lambda, order, cells, edge, theta );
+		if ( theta > 0.0 )
+		{
+			// THE PRECONDITION: the following branch holds at face points of
+			// the solved state, so the face term is in every block.
+			int following = 0, points = 0;
+			for ( auto const &point : base->solver->followingTauReading( base->solver->state() ) )
+			{
+				++points;
+				following += point.following ? 1 : 0;
+			}
+			std::printf( "\n  %s, theta = %.0f: %d of %d face points follow the reaction\n", name, theta,
+			             following, points );
+			BOOST_TEST_REQUIRE( following > 0, "theta = " << theta << " binds at no face point, so this case "
+			                    "does not exercise the following tau" );
+		}
 		base->solver->linearise( base->solver->state() );
 		meq::GradShafranovSolver::LinearisedBorders const layout = base->solver->linearisedLayout();
 		BOOST_TEST_REQUIRE( layout.axis == 0 );
@@ -411,7 +437,7 @@ namespace
 		/// The state and the border unknowns, as the solve leaves them.
 		auto at = [ & ]( double by, std::vector<double> &borders )
 		{
-			auto s = solveManufactured( lambda + by, order, cells, edge );
+			auto s = solveManufactured( lambda + by, order, cells, edge, theta );
 			borders = { s->solver->psiAxis(), s->solver->psiBoundary() };
 			if ( edge == Edge::XPoint )
 			{
@@ -467,6 +493,20 @@ namespace
 
 BOOST_AUTO_TEST_CASE( theLimiterBorderIsInTheTangent ) { bordersAgainstSolves( Edge::Limiter, "limiter point" ); }
 BOOST_AUTO_TEST_CASE( theXPointBorderIsInTheTangent ) { bordersAgainstSolves( Edge::XPoint, "X-point" ); }
+
+/*
+ * AND BESIDE A tau THAT FOLLOWS THE REACTION (setTauFollowsReaction()): the
+ * factorised gradient's face term, the label columns' (addReactionFaceColumns()),
+ * dR/d lambda's (assembleSourceDerivative()) and the refinement's applied J,
+ * which differences residuals with the non-linear terms held out and adds
+ * their derivatives (applyRetainedJacobian()),
+ * against the same difference of two converged solves, psi_bnd at the
+ * limiter point.
+ */
+BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionIsInTheBorderedTangent )
+{
+	bordersAgainstSolves( Edge::Limiter, "limiter point, the following tau", followingTheta );
+}
 
 /*
  * setInitialState()'S ITERATE IS THE ONE THE SOLVE STARTS FROM, on any Device:
