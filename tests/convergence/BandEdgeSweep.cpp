@@ -1094,9 +1094,9 @@ static void resolutionLadder( bool const fixedRadius )
 		readings.push_back( r );
 		std::printf( "  %-20s solved in %8.1f s, %9zu unknowns, snapshot (the extraction) %8.1f s\n",
 		             rung.name.c_str(), seconds.back(), dofs.back(), extracting.back() );
-		std::printf( "  %-20s each line's fit samples and modes:", "" );
+		std::printf( "  %-20s each line's band nodes:", "" );
 		for ( meq::MirrorFieldLine const &line : family.lines )
-			std::printf( " %zu/%zu", line.tracedPoints, line.modes );
+			std::printf( " %zu", line.modes );
 		std::printf( "\n" );
 		std::fflush( stdout );
 	}

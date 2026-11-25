@@ -1,5 +1,4 @@
 #include "MirrorExtraction.hpp"
-#include "BandEdge.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -147,13 +146,6 @@ namespace meq
 			double sMidplane = 0.0; ///< sigma_0, where the fit's Z vanishes
 			double worstResidual = 0.0;
 			double nominalStep = 0.0;
-			bool modesHold = true;  ///< MirrorFieldLine::modesHold
-			std::size_t points = 0; ///< MirrorFieldLine::tracedPoints
-			MirrorLineSamples samples;  ///< MirrorFieldLine::samples
-			bool samplesHold = true;    ///< MirrorFieldLine::samplesHold
-			std::vector<int> sampleElements;  ///< MirrorFieldLine's provenance
-			int lowSegment = -1;
-			int highSegment = -1;
 		};
 
 		/// The R on z = 0 in [ low, high ] where psi = level: bracketed
@@ -260,20 +252,6 @@ namespace meq
 				return z[ i - 1 ] + slope*( radius - r[ i - 1 ] );
 			}
 
-			/// The polygon's segment holding @a radius, as height() reads it;
-			/// -1 on a plane.
-			int segment( double radius ) const
-			{
-				if ( polygon == nullptr )
-					return -1;
-				std::vector<double> const &r = polygon->radius;
-				if ( radius >= r.back() )
-					return static_cast<int>( r.size() ) - 1;
-				std::size_t i = static_cast<std::size_t>(
-					std::upper_bound( r.begin(), r.end(), radius ) - r.begin() );
-				return static_cast<int>( std::clamp<std::size_t>( i, 1, r.size() - 1 ) ) - 1;
-			}
-
 			/// int_0^radius R^2 g'( R ) dR: what the end adds to pi oint R^2 dz
 			/// round the region between the axis, a line and the ends. Zero
 			/// on the plane.
@@ -370,53 +348,9 @@ namespace meq
 			return mfem::IntRules.Get( mfem::Geometry::SEGMENT, 2*points - 1 );
 		}
 
-		/*
-		 * A FROZEN SAMPLE ROOTED ON THIS FIELD'S LEVEL SET: Newton on
-		 * psi( x + t n ) = level in t along the fixed normal n, from t = 0, to
-		 * round-off -- d psi/dt = R ( q_R n_R + q_Z n_Z ). By the implicit
-		 * function theorem the root is a smooth function of the field, which a
-		 * fresh trace's points are not. False where the normal leaves the mesh
-		 * or runs along the level set.
-		 */
-		bool rootAlongNormal( ContourTracer const &tracer, double level, double anchorR, double anchorZ,
-		                      double normalR, double normalZ, int &hint, double &radius, double &z,
-		                      double &residual )
-		{
-			double t = 0.0;
-			double psi = 0.0, qR = 0.0, qZ = 0.0;
-			for ( int iteration = 0; iteration < 60; ++iteration )
-			{
-				radius = anchorR + t*normalR;
-				z = anchorZ + t*normalZ;
-				if ( !tracer.sampleAt( radius, z, psi, qR, qZ, hint ) )
-					return false;
-				double const derivative = radius*( qR*normalR + qZ*normalZ );
-				if ( !( derivative != 0.0 ) )
-					return false;
-				double const step = ( psi - level )/derivative;
-				t -= step;
-				if ( std::abs( step ) <= 4.0*std::numeric_limits<double>::epsilon()*std::hypot( radius, z ) )
-					break;
-			}
-			radius = anchorR + t*normalR;
-			z = anchorZ + t*normalZ;
-			if ( !tracer.sampleAt( radius, z, psi, qR, qZ, hint ) )
-				return false;
-			residual = std::abs( psi - level );
-			return true;
-		}
-
-		/// One line traced, clipped and fitted, at @a givenModes Chebyshev
-		/// modes, or by the doubling ladder where it is zero; with
-		/// @a checkLadder, whether the ladder would choose the given count
-		/// (Traced::modesHold). Through @a frozen's samples, rooted on this
-		/// field, where they are given and still bracket the line's ends, and
-		/// traced afresh otherwise; either way the samples used are returned
-		/// in Traced::samples.
+		/// Trace, clip and fit the line at @a level.
 		Traced traceLine( ContourTracer const &tracer, double level, double psiN,
-		                  MirrorGeometryOptions const &options, double slack, int quadrature,
-		                  std::size_t givenModes, bool checkLadder = false,
-		                  MirrorLineSamples const *frozen = nullptr )
+		                  MirrorGeometryOptions const &options, double slack, int quadrature )
 		{
 			Traced out;
 			out.level = level;
@@ -424,73 +358,27 @@ namespace meq
 			out.seedR = midplaneRoot( tracer, level, options.midplaneLow, options.midplaneHigh,
 			                          slack, psiN );
 
+			Contour contour = tracer.traceOpen( level, out.seedR, 0.0 );
+			if ( contour.status != ContourStatus::Open )
+				throw std::runtime_error( "meq::extractMirrorGeometry: " + lineName( psiN )
+				                          + " is not open between the throats: its trace ended "
+				                          + contourStatusName( contour.status ) );
+			out.nominalStep = contour.nominalStep;
+			out.worstResidual = contour.worstResidual;
+
+			std::vector<ContourPoint> &points = contour.points;
+			if ( points.front().z > points.back().z )
+			{
+				std::reverse( points.begin(), points.end() );
+				for ( ContourPoint &p : points )
+				{
+					p.tangentR = -p.tangentR;
+					p.tangentZ = -p.tangentZ;
+				}
+			}
 			double const a = options.axialEdge;
 			End const lower{ options.lowerEnd ? &*options.lowerEnd : nullptr, -a };
 			End const upper{ options.upperEnd ? &*options.upperEnd : nullptr, a };
-
-			Contour contour;
-			std::vector<ContourPoint> &points = contour.points;
-			bool fromFrozen = frozen != nullptr && !frozen->empty();
-			if ( fromFrozen )
-			{
-				// THE FROZEN SAMPLES, each rooted along its normal; kept only
-				// where the first and last still lie beyond the line's ends and
-				// their neighbours inside, so that each end is bracketed.
-				std::size_t const count = frozen->radius.size();
-				int hint = -1;
-				double worst = 0.0;
-				for ( std::size_t i = 0; fromFrozen && i < count; ++i )
-				{
-					double radius = 0.0, z = 0.0, residual = 0.0;
-					fromFrozen = rootAlongNormal( tracer, level, frozen->radius[ i ], frozen->z[ i ],
-					                              frozen->normalR[ i ], frozen->normalZ[ i ], hint, radius, z,
-					                              residual );
-					if ( !fromFrozen )
-						break;
-					worst = std::max( worst, residual );
-					ContourPoint like;
-					like.tangentR = frozen->tangentR[ i ];
-					like.tangentZ = frozen->tangentZ[ i ];
-					like.element = hint;
-					points.push_back( pointAt( tracer, radius, z, like ) );
-					hint = points.back().element;
-				}
-				fromFrozen = fromFrozen && count >= 4 && frozen->pieces.size() + 1 == count
-				             && lower.beyond( points.front().radius, points.front().z ) > 0.0
-				             && !( lower.beyond( points[ 1 ].radius, points[ 1 ].z ) > 0.0 )
-				             && upper.beyond( points.back().radius, points.back().z ) > 0.0
-				             && !( upper.beyond( points[ count - 2 ].radius, points[ count - 2 ].z ) > 0.0 );
-				if ( fromFrozen )
-				{
-					contour.level = level;
-					contour.status = ContourStatus::Open;
-					out.worstResidual = worst;
-				}
-				else
-				{
-					out.samplesHold = false;
-					points.clear();
-				}
-			}
-			if ( !fromFrozen )
-			{
-				contour = tracer.traceOpen( level, out.seedR, 0.0 );
-				if ( contour.status != ContourStatus::Open )
-					throw std::runtime_error( "meq::extractMirrorGeometry: " + lineName( psiN )
-					                          + " is not open between the throats: its trace ended "
-					                          + contourStatusName( contour.status ) );
-				out.nominalStep = contour.nominalStep;
-				out.worstResidual = contour.worstResidual;
-				if ( points.front().z > points.back().z )
-				{
-					std::reverse( points.begin(), points.end() );
-					for ( ContourPoint &p : points )
-					{
-						p.tangentR = -p.tangentR;
-						p.tangentZ = -p.tangentZ;
-					}
-				}
-			}
 			if ( !( lower.beyond( points.front().radius, points.front().z ) > 0.0 )
 			     || !( upper.beyond( points.back().radius, points.back().z ) > 0.0 ) || points.size() < 4 )
 				throw std::runtime_error(
@@ -508,19 +396,6 @@ namespace meq
 			        && upper.beyond( points[ points.size() - 2 ].radius, points[ points.size() - 2 ].z ) > 0.0 )
 				points.pop_back();
 
-			// THE SAMPLES THIS LINE IS FITTED THROUGH, as a session freezes
-			// them: each point, the normal its level set is rooted along, and
-			// its tangent's orientation.
-			for ( ContourPoint const &p : points )
-			{
-				out.samples.radius.push_back( p.radius );
-				out.samples.z.push_back( p.z );
-				out.samples.normalR.push_back( p.tangentZ );
-				out.samples.normalZ.push_back( -p.tangentR );
-				out.samples.tangentR.push_back( p.tangentR );
-				out.samples.tangentZ.push_back( p.tangentZ );
-			}
-
 			// THE CLIP: each end onto its end, on the level set itself.
 			out.lowR = endRoot( tracer, level, lower, points[ 0 ], points[ 1 ], psiN, out.lowZ, out.lowSlope );
 			std::size_t const last = points.size() - 1;
@@ -528,22 +403,13 @@ namespace meq
 			                     out.highSlope );
 			points.front() = pointAt( tracer, out.lowR, out.lowZ, points[ 1 ] );
 			points.back() = pointAt( tracer, out.highR, out.highZ, points[ last - 1 ] );
-			out.lowSegment = lower.segment( out.lowR );
-			out.highSegment = upper.segment( out.highR );
 			// A clipped end that lands exactly on its neighbour leaves a
 			// segment of no length, which the fit refuses: drop the neighbour.
-			// That changes the segments, so frozen pieces no longer apply.
 			if ( points[ 1 ].radius == points[ 0 ].radius && points[ 1 ].z == points[ 0 ].z )
-			{
 				points.erase( points.begin() + 1 );
-				fromFrozen = false;
-			}
 			if ( points[ points.size() - 2 ].radius == points.back().radius
 			     && points[ points.size() - 2 ].z == points.back().z )
-			{
 				points.erase( points.end() - 2 );
-				fromFrozen = false;
-			}
 
 			/*
 			 * THE FIT'S SAMPLES: the traced points, and between them, where a
@@ -586,14 +452,9 @@ namespace meq
 			z.push_back( points[ 0 ].z );
 			for ( std::size_t i = 0; i < segments; ++i )
 			{
-				// THE PIECES: frozen with the samples, or one per median
-				// spacing the segment spans.
-				std::size_t const pieces = fromFrozen && frozen->pieces.size() == segments
-					? frozen->pieces[ i ]
-					: spacing > 0.0
-					  ? std::max<std::size_t>( 1, static_cast<std::size_t>( std::ceil( lengths[ i ]/spacing ) ) )
-					  : 1;
-				out.samples.pieces.push_back( pieces );
+				std::size_t const pieces = spacing > 0.0
+					? std::max<std::size_t>( 1, static_cast<std::size_t>( std::ceil( lengths[ i ]/spacing ) ) )
+					: 1;
 				for ( std::size_t j = 1; j <= pieces; ++j )
 				{
 					double const t = static_cast<double>( j )/static_cast<double>( pieces );
@@ -613,9 +474,6 @@ namespace meq
 				}
 			}
 			std::size_t const n = hermite.size();
-			out.points = n;
-			for ( ContourPoint const &p : points )
-				out.sampleElements.push_back( p.element );
 
 			// THE FIT IS JUDGED OFF ITS SAMPLES TOO: at the trace's own Hermite
 			// midpoint between every two samples, which a fit that has started
@@ -651,13 +509,21 @@ namespace meq
 			{
 				return fitOpenSurface( abscissa, radius, z, modes );
 			};
-			// THE DOUBLING LADDER: from four modes, doubling while the fit's
-			// distance halves; the last rung taken where it still improves.
-			auto ladder = [ & ]()
+			OpenSurfaceFit first;
+			if ( options.modes > 0 )
+			{
+				if ( options.modes > n )
+					throw std::invalid_argument(
+						"meq::extractMirrorGeometry: " + std::to_string( options.modes )
+						+ " modes asked of " + lineName( psiN ) + ", which has "
+						+ std::to_string( n ) + " traced points" );
+				first = fitAt( hermite, options.modes );
+			}
+			else
 			{
 				std::size_t modes = 4;
-				OpenSurfaceFit chosen = fitAt( hermite, std::min( modes, n ) );
-				double best = distance( chosen, hermite, middleAt );
+				first = fitAt( hermite, std::min( modes, n ) );
+				double best = distance( first, hermite, middleAt );
 				for ( modes *= 2; modes <= n; modes *= 2 )
 				{
 					OpenSurfaceFit const next = fitAt( hermite, modes );
@@ -665,35 +531,13 @@ namespace meq
 					bool const halved = reached <= 0.5*best;
 					if ( reached < best )
 					{
-						chosen = next;
+						first = next;
 						best = reached;
 					}
 					if ( !halved )
 						break;
 				}
-				return chosen;
-			};
-			OpenSurfaceFit first;
-			if ( givenModes > 0 )
-			{
-				if ( givenModes > n )
-					throw std::invalid_argument(
-						"meq::extractMirrorGeometry: " + std::to_string( givenModes )
-						+ " modes asked of " + lineName( psiN ) + ", which has "
-						+ std::to_string( n ) + " traced points" );
-				// A FROZEN COUNT IS CHECKED AGAINST THE LADDER ON THIS STATE:
-				// it holds where the ladder would choose it again.
-				if ( checkLadder )
-				{
-					OpenSurfaceFit const chosen = ladder();
-					out.modesHold = chosen.modes() == givenModes;
-					first = out.modesHold ? chosen : fitAt( hermite, givenModes );
-				}
-				else
-					first = fitAt( hermite, givenModes );
 			}
-			else
-				first = ladder();
 
 			// THE SECOND FIT, IN THE FIRST FIT'S OWN ARC LENGTH.
 			std::vector<double> arc( n, 0.0 );
@@ -797,36 +641,6 @@ namespace meq
 			                             + " nodes asked, and the count is 0, which derives it, "
 			                             "or odd and at least 3: Chebyshev-Gauss-Lobatto points "
 			                             "on each half of the line, sharing s = 0" );
-		if ( !options.lineLabels.empty() )
-		{
-			bool valid = options.lineLabels.size() >= 2;
-			for ( std::size_t i = 0; valid && i < options.lineLabels.size(); ++i )
-				valid = options.lineLabels[ i ] >= options.bandEdge - bandEdgeAbscissaTolerance
-				        && options.lineLabels[ i ] <= 1.0 - options.bandEdge + bandEdgeAbscissaTolerance
-				        && ( i == 0 || options.lineLabels[ i ] > options.lineLabels[ i - 1 ] );
-			if ( !valid )
-				throw std::invalid_argument( "meq::extractMirrorGeometry: the given line labels must "
-				                             "be at least two, strictly ascending in psi_N, and in "
-				                             "the band [ alpha, 1 - alpha ]" );
-			if ( !options.lineModes.empty() && options.lineModes.size() != options.lineLabels.size() )
-				throw std::invalid_argument( "meq::extractMirrorGeometry: "
-					+ std::to_string( options.lineModes.size() ) + " mode counts for "
-					+ std::to_string( options.lineLabels.size() ) + " given lines" );
-		}
-		else if ( !options.lineModes.empty() && options.lines != 0
-		          && options.lineModes.size() != options.lines )
-			throw std::invalid_argument( "meq::extractMirrorGeometry: "
-				+ std::to_string( options.lineModes.size() ) + " mode counts for "
-				+ std::to_string( options.lines ) + " lines" );
-		if ( !options.lineSamples.empty() && options.lineSamples.size() != options.lineLabels.size() )
-			throw std::invalid_argument( "meq::extractMirrorGeometry: "
-				+ std::to_string( options.lineSamples.size() ) + " lines' samples for "
-				+ std::to_string( options.lineLabels.size() ) + " given lines: frozen samples go with "
-				"the lines they were traced on" );
-		for ( std::size_t const modes : options.lineModes )
-			if ( modes == 0 )
-				throw std::invalid_argument( "meq::extractMirrorGeometry: a given line's mode count "
-				                             "is zero; leave lineModes empty to derive them" );
 		if ( !( options.statusTolerance >= 0.0 && options.statusTolerance < 1.0 ) )
 			throw std::invalid_argument( "meq::extractMirrorGeometry: the status threshold delta "
 			                             "must be in [ 0, 1 ): a bit is set where a ratio of two "
@@ -869,64 +683,27 @@ namespace meq
 		auto levelAt = [ & ]( double psiN ) { return psiInner + psiN*span; };
 		double const alpha = options.bandEdge;
 
-		// THE MODES OF LINE i: given per line, given for all, or the ladder's.
-		auto modesOf = [ & ]( std::size_t i )
+		// PHASE 1: every line traced, clipped and fitted; the band's two edges
+		// first, since the derived line count reads them.
+		Traced const lowEdge = traceLine( tracer, levelAt( alpha ), alpha, options, slack, quadrature );
+		Traced const highEdge = traceLine( tracer, levelAt( 1.0 - alpha ), 1.0 - alpha, options,
+		                                   slack, quadrature );
+		std::size_t count = options.lines;
+		if ( count == 0 )
 		{
-			return options.lineModes.empty() ? options.modes : options.lineModes[ i ];
-		};
-		bool const frozen = !options.lineModes.empty();
-
-		// PHASE 1: every line traced, clipped and fitted. At given labels,
-		// each at its own; otherwise the band's two edges first, since the
-		// derived line count reads them.
-		std::vector<Traced> traced;
-		std::size_t count = options.lineLabels.size();
-		if ( count > 0 )
-		{
-			traced.resize( count );
-			for ( std::size_t i = 0; i < count; ++i )
-				traced[ i ] = traceLine( tracer, levelAt( options.lineLabels[ i ] ),
-				                         options.lineLabels[ i ], options, slack, quadrature,
-				                         modesOf( i ), frozen,
-				                         options.lineSamples.empty() ? nullptr : &options.lineSamples[ i ] );
+			double const h = 2.0*std::min( lowEdge.nominalStep, highEdge.nominalStep );
+			double const width = std::abs( highEdge.seedR - lowEdge.seedR );
+			count = static_cast<std::size_t>( options.polynomialDegree + 1 )
+			        *static_cast<std::size_t>( std::max( 1.0, std::ceil( width/h ) ) ) + 1;
 		}
-		else
+		std::vector<Traced> traced( count );
+		traced.front() = lowEdge;
+		traced.back() = highEdge;
+		for ( std::size_t i = 1; i + 1 < count; ++i )
 		{
-			count = options.lines;
-			Traced const lowEdge = traceLine( tracer, levelAt( alpha ), alpha, options, slack,
-			                                  quadrature, modesOf( 0 ), frozen );
-			if ( count == 0 )
-			{
-				Traced const probe = traceLine( tracer, levelAt( 1.0 - alpha ), 1.0 - alpha,
-				                                options, slack, quadrature, options.modes );
-				double const h = 2.0*std::min( lowEdge.nominalStep, probe.nominalStep );
-				double const width = std::abs( probe.seedR - lowEdge.seedR );
-				count = static_cast<std::size_t>( options.polynomialDegree + 1 )
-				        *static_cast<std::size_t>( std::max( 1.0, std::ceil( width/h ) ) ) + 1;
-				if ( !options.lineModes.empty() && options.lineModes.size() != count )
-					throw std::invalid_argument( "meq::extractMirrorGeometry: "
-						+ std::to_string( options.lineModes.size() ) + " mode counts for "
-						+ std::to_string( count ) + " derived lines" );
-				traced.resize( count );
-				traced.back() = options.lineModes.empty()
-					? probe
-					: traceLine( tracer, levelAt( 1.0 - alpha ), 1.0 - alpha, options, slack,
-					             quadrature, modesOf( count - 1 ), frozen );
-			}
-			else
-			{
-				traced.resize( count );
-				traced.back() = traceLine( tracer, levelAt( 1.0 - alpha ), 1.0 - alpha, options,
-				                           slack, quadrature, modesOf( count - 1 ), frozen );
-			}
-			traced.front() = lowEdge;
-			for ( std::size_t i = 1; i + 1 < count; ++i )
-			{
-				double const psiN = alpha + ( 1.0 - 2.0*alpha )*static_cast<double>( i )
-				                            /static_cast<double>( count - 1 );
-				traced[ i ] = traceLine( tracer, levelAt( psiN ), psiN, options, slack, quadrature,
-				                         modesOf( i ), frozen );
-			}
+			double const psiN = alpha + ( 1.0 - 2.0*alpha )*static_cast<double>( i )
+			                            /static_cast<double>( count - 1 );
+			traced[ i ] = traceLine( tracer, levelAt( psiN ), psiN, options, slack, quadrature );
 		}
 
 		MirrorGeometry family;
@@ -936,14 +713,8 @@ namespace meq
 		family.bandEdge = alpha;
 		family.statusThreshold = options.statusTolerance;
 		{
-			Traced const inner = traceLine( tracer, psiInner, 0.0, options, slack, quadrature,
-			                                options.innerModes > 0 ? options.innerModes : options.modes,
-			                                options.innerModes > 0, &options.innerSamples );
+			Traced const inner = traceLine( tracer, psiInner, 0.0, options, slack, quadrature );
 			family.innerVolumeOffset = lineVolume( inner, quadrature, lowerEnd, upperEnd );
-			family.innerModes = inner.fit.modes();
-			family.innerModesHold = inner.modesHold;
-			family.innerSamples = inner.samples;
-			family.innerSamplesHold = inner.samplesHold;
 		}
 
 		std::size_t nodes = options.nodes;
@@ -1055,13 +826,6 @@ namespace meq
 			out.lengthLower = line.sMidplane*line.fit.length;
 			out.lengthUpper = line.fit.length - out.lengthLower;
 			out.modes = line.fit.modes();
-			out.modesHold = line.modesHold;
-			out.tracedPoints = line.points;
-			out.samples = line.samples;
-			out.samplesHold = line.samplesHold;
-			out.sampleElements = line.sampleElements;
-			out.lowerEndSegment = line.lowSegment;
-			out.upperEndSegment = line.highSegment;
 			out.fitDistance = line.fit.worstDistance;
 			out.worstResidual = line.worstResidual;
 

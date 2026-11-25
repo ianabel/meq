@@ -21,12 +21,9 @@
  * the caller names one.
  *
  * EVERY INTEGRAL IS PANELLED ON THE TRACE'S SEGMENTS, each by a Gauss rule:
- * B is read from the caller's MirrorField, which in a run is the continuous
- * flux q~ the lines are traced on (D9 for the lines), continuous with kinks at
- * element faces, so the panels' breaks at the trace's points keep a kink off
- * each rule's interior no better than a global rule would; a field with
- * jumps, as q_h's sampling is, makes every Gauss point that crosses a face a
- * jump in the integral (MEASUREMENTS.md M-SESSION-8).
+ * B is read from the caller's MirrorField, which in a run is the sampling
+ * eq.at() uses, and that field is discontinuous across element faces, so a
+ * global rule would integrate its jumps as though they were the function.
  *
  * THE PARAMETER. The fit's own parameter is sigma, the whole line's
  * normalised arc length in [ 0, 1 ]; the midplane is sigma_0, where the
@@ -115,28 +112,6 @@ namespace meq
 		/// band spans on the midplane, plus one -- the family resolving what
 		/// the discretisation does.
 		std::size_t lines = 0;
-		/// THE LINES AT GIVEN LABELS: psi_N of each, strictly ascending in
-		/// [ alpha, 1 - alpha ], in place of `lines` evenly spaced -- a
-		/// transport code's own label points. At
-		/// least two; empty takes `lines`.
-		std::vector<double> lineLabels;
-		/// EACH LINE'S MODE COUNT, given: one per line, in place of `modes`
-		/// and of each line's ladder. Each line
-		/// still runs its ladder, and records whether it would choose the
-		/// count it is given (MirrorFieldLine::modesHold). Empty takes
-		/// `modes`.
-		std::vector<std::size_t> lineModes;
-		/// The inner label's own line's mode count, given, the line V is
-		/// measured from; 0 takes `modes`.
-		std::size_t innerModes = 0;
-		/// EACH LINE'S SAMPLES, given: one per
-		/// line, each rooted on this field's level set along its frozen
-		/// normals in place of a fresh trace, and the inner label's line's.
-		/// Where a frozen set no longer brackets its line's ends the line is
-		/// traced afresh and says so (MirrorFieldLine::samplesHold). Empty
-		/// traces every line.
-		std::vector<MirrorLineSamples> lineSamples;
-		MirrorLineSamples innerSamples;
 
 		/// s nodes per line, odd: Chebyshev-Gauss-Lobatto points on each
 		/// half, sharing s = 0 (meq::mirrorNodes()). Derived: 2 M - 1, M the

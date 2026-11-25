@@ -119,35 +119,6 @@ namespace meq
 	MirrorLabel mirrorLabelNamed( std::string const &name );
 	char const *mirrorLabelName( MirrorLabel label );
 
-	/**
-	 * THE SAMPLES A LINE IS FITTED THROUGH, as the traced extraction
-	 * (meq::extractMirrorGeometry()) freezes them: the traced points, the first and last a
-	 * step beyond the line's ends so that they bracket them, each with the
-	 * unit normal along which a later state's level set is rooted and the unit
-	 * tangent that orients it, and how many fit samples each clipped segment
-	 * carries. Rooted along fixed normals, a line's samples are a smooth
-	 * function of the field, where a fresh trace's are not: its curvature-
-	 * and element-controlled steps place them differently on every state
-	 * (MEASUREMENTS.md M-SESSION-8).
-	 */
-	struct MirrorLineSamples
-	{
-		std::vector<double> radius;
-		std::vector<double> z;
-		std::vector<double> normalR;
-		std::vector<double> normalZ;
-		std::vector<double> tangentR;
-		std::vector<double> tangentZ;
-		/// Fit samples per clipped segment: one more segment than there are
-		/// interior points, the clipped ends standing in for the outer two.
-		std::vector<std::size_t> pieces;
-
-		bool empty() const
-		{
-			return radius.empty();
-		}
-	};
-
 	/// One field line between the throats.
 	struct MirrorFieldLine
 	{
@@ -181,24 +152,6 @@ namespace meq
 		/// distance from the traced points (m), the worst | psi - level | of
 		/// the trace, and the worst residual of B's fit (T).
 		std::size_t modes = 0;
-		/// Whether the fit's doubling ladder, run on this state, chooses
-		/// `modes` again: read where the count was given, and true
-		/// wherever it was not.
-		bool modesHold = true;
-		/// How many samples the fit is made through.
-		std::size_t tracedPoints = 0;
-		/// The samples a traced extraction freezes; and whether
-		/// frozen ones still bracketed the line's ends on this state, so that
-		/// they were used (true wherever none was given).
-		MirrorLineSamples samples;
-		bool samplesHold = true;
-		/// Provenance of the line's remaining discrete choices, for an
-		/// instrument to lay a departure beside: the element each sample was
-		/// read in, and the segment of each end's polygon each clipped end
-		/// lies on (-1 on a plane end).
-		std::vector<int> sampleElements;
-		int lowerEndSegment = -1;
-		int upperEndSegment = -1;
 		double fitDistance = 0.0;
 		double worstResidual = 0.0;
 		double fieldFitResidual = 0.0;
@@ -304,14 +257,8 @@ namespace meq
 		double bandEdge = 0.0;     ///< alpha
 		double statusThreshold = 0.0;  ///< delta
 
-		/// The inner label's own line: where V is measured from, its
-		/// Chebyshev modes, and whether its ladder chooses them
-		/// (MirrorFieldLine::modesHold).
+		/// The inner label's own line: where V is measured from.
 		double innerVolumeOffset = 0.0;
-		std::size_t innerModes = 0;
-		bool innerModesHold = true;
-		MirrorLineSamples innerSamples;
-		bool innerSamplesHold = true;
 
 		/// WHERE THE LINES WERE READ OFF A BAND SOLVED AS A FIELD-ALIGNED
 		/// INVERSE EQUILIBRIUM (meq::inverseBandFamily()), its counts: psi
@@ -329,8 +276,8 @@ namespace meq
 
 		std::size_t size() const { return lines.size(); }
 
-		/// The decisions this family was extracted at, every field decided:
-		/// its lines' psi_N, its node count and each line's modes.
+		/// The decisions this family was read at, every field decided: its
+		/// lines' psi_N, its node count and the band's counts.
 		MirrorDecisions decisions() const;
 
 		/// A line's value of @a label.
