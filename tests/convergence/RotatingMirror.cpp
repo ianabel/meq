@@ -325,6 +325,12 @@ namespace
 		int gaugeKnots = 0;
 		/// A whole state to start from, with no vacuum solve.
 		Start const *start = nullptr;
+		/// Hold @a start: a solve with no step, which evaluates the residual
+		/// at the start -- the source normalised and the midplane crossing
+		/// handed over, as at a solve's first residual -- and stops on its
+		/// budget. The solver then holds that state, for what reads the state
+		/// under this run's own stabilisation (elementFold()).
+		bool holdStart = false;
 		/// The profiles posed on a HELD table, @a heldCrossing or the
 		/// filaments' own crossing -- Gauge::FixedCurve on it, so F is
 		/// pointwise and there are no knots: what the midplane gauge's
@@ -539,6 +545,20 @@ namespace
 			solver.setCutPlasmaEdge( true );
 
 		auto const t2 = std::chrono::steady_clock::now();
+		if ( o.holdStart )
+		{
+			BOOST_TEST_REQUIRE( o.start, "a held run holds a given state" );
+			solver.setNewtonControl( 1.0e-12, 1.0e-14, 0 );
+			try
+			{
+				solver.solve();
+			}
+			catch ( std::exception const &e )
+			{
+				run->failure = e.what();
+			}
+			return run;
+		}
 		try
 		{
 			solver.solve();
@@ -5429,13 +5449,17 @@ namespace
 		std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum, on the %s rule\n",
 		             peak, cutRule ? "cut" : "fixed" );
 
-		// The control first: the mirror's stabilisation alone folds here.
+		// The mirror's stabilisation alone, from the vacuum: printed, not
+		// asserted. Its problem is folded (below), so whether a line-searched
+		// Newton crawls out of it is the posed problem's and not the solver's:
+		// at 27e2015 it stalls at a merit of 4.8e-4 in single and 5.7e-4 in
+		// double, and with the exterior datum read on Gamma (M-586) single's
+		// crawls for twelve damped steps and then converges (M-590).
 		if ( foldControl )
 		{
 			std::unique_ptr<MirrorRun> const plain = runMirror( b );
-			std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );
-			BOOST_TEST( !plain->converged, "the mirror's stabilisation converges at " << peak
-				<< ", so this case does not exercise a following tau" );
+			printMerits( plain->converged ? "tau = 3/max( R, 0.1 m ), converged" : "tau = 3/max( R, 0.1 m ), fails",
+			             *plain );
 		}
 
 		Options f = b;
@@ -5444,6 +5468,52 @@ namespace
 		BOOST_TEST_REQUIRE( following->converged, "theta = 10 over the mirror's stabilisation does not "
 			"lift the element fold at " << peak << ": " << following->failure );
 		printMerits( "theta = 10", *following );
+
+		// THE CONTROL: THE FOLD THE FOLLOWING tau LIFTS, read at one state,
+		// the following tau's answer -- elementFold()'s c_K/lambda_K, the
+		// criterion the driver refuses a fixed tau on. Under the mirror's
+		// stabilisation an element has folded (c_K/lambda_K >= 1); under the
+		// following tau none has. The mirror's stabilisation reads the state
+		// on a solver that holds it (Options::holdStart); the same hold under
+		// the following tau must read what its own solve does, which is what
+		// shows the hold reads the state as a solve does.
+		if ( foldControl )
+		{
+			Start const answer = startOf( *following );
+			Options heldPlain = b;
+			heldPlain.start = &answer;
+			heldPlain.holdStart = true;
+			Options heldFollowing = f;
+			heldFollowing.start = &answer;
+			heldFollowing.holdStart = true;
+			std::unique_ptr<MirrorRun> const plainAt = runMirror( heldPlain );
+			std::unique_ptr<MirrorRun> const followingAt = runMirror( heldFollowing );
+			meq::GradShafranovSolver::ElementFold const folded = plainAt->solver->elementFold();
+			meq::GradShafranovSolver::ElementFold const lifted = following->solver->elementFold();
+			meq::GradShafranovSolver::ElementFold const held = followingAt->solver->elementFold();
+			std::printf( "    at the following tau's answer, c_K/lambda_K: the mirror's stabilisation %.4f, %d of %d "
+			             "elements at or past 1", folded.worst, folded.past, folded.elements );
+			if ( !folded.worstElements.empty() )
+				std::printf( ", the worst at ( %.4f, %.4f )", folded.worstElements.front().radius,
+				             folded.worstElements.front().z );
+			std::printf( "; theta = 10 %.4f solved, %.4f held, %.1e apart\n", lifted.worst, held.worst,
+			             std::abs( held.worst - lifted.worst )/lifted.worst );
+			std::fflush( stdout );
+			// The hold's verdict is the solve's: the same count past the
+			// criterion and the same worst element. Not the same digits: they
+			// part by 8.8e-8 in double and 8.3e-8 in single, not located
+			// (M-590).
+			BOOST_TEST_REQUIRE( !held.worstElements.empty() );
+			BOOST_TEST_REQUIRE( !lifted.worstElements.empty() );
+			BOOST_TEST( ( held.past == lifted.past
+			              && held.worstElements.front().element == lifted.worstElements.front().element ),
+				"a solver holding the answer reads c_K/lambda_K " << held.worst << " where its solve "
+				"reads " << lifted.worst << ", so the hold does not read the state as a solve does" );
+			BOOST_TEST( folded.past > 0, "no element has folded under the mirror's stabilisation at " << peak
+				<< " (worst c_K/lambda_K " << folded.worst << "), so this case does not exercise a following tau" );
+			BOOST_TEST( lifted.past == 0, lifted.past << " elements stay folded under theta = 10 (worst c_K/lambda_K "
+				<< lifted.worst << ")" );
+		}
 		std::vector<double> const &history = following->solver->newtonResiduals();
 		std::string why;
 		if ( tailIsReadable( history ) )

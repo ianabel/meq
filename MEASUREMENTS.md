@@ -25705,3 +25705,39 @@ goes from 6.8e-2 to 1.7e-6. The 1.7e-6 is a floor, and halving delta only
 takes 4.9e-6 to it: the spline's third derivative jumps at the vertices the
 lines meet the ends between. That is the polygon's corner floor, two orders
 milder.
+
+### M-590
+
+**THE FOLLOWING `τ`'s FOLD CONTROL IS THE ELEMENT FOLD ITSELF, NOT A FAILING
+SOLVE.** `border/aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic`
+asked the mirror's stabilisation alone, `τ = 3/max(R, 0.1 m)`, to fail from
+the vacuum on three species at 2e20, `k = 2`, level 0, the fixed rule, so
+that the case exercises a following `τ`. That plain run does not fold
+cleanly: it crawls under the line search and either stalls or gets out.
+
+| build | the plain run from the vacuum |
+|---|---|
+| single, `27e2015` | stalls: merit 4.77e-4 to 4.94e-4 at damping 5e-4 from step 11, fails at step 30 |
+| single, with M-586 | crawls to 2.35e-3 over twelve damped steps, then 3.34e-4, 7.0e-6, 4.2e-8: converges in 15 |
+| double, either | stalls at 5.68e-4 at damping 5e-4, fails at step 30 |
+
+M-586's change to single's load (8e-4 of the remainder's) decides it, so the
+assertion read a line search's luck. The control now reads
+`GradShafranovSolver::elementFold()`, the criterion the driver refuses a fixed
+`τ` on, at one state, the following `τ`'s answer: a solver under the plain
+`τ` holds that state (`Options::holdStart`: a solve with no step, which
+evaluates the residual there and stops on its budget) and reports
+`c_K/λ_K` **1.3388, three of 1175 elements past 1**, the worst at
+`(0.2664, −0.0471)`; under `θ = 10` the solve reports **0.2681, none**. The
+same in both builds to the digits printed. The same hold under the following
+`τ` reads 0.2681, 8.8e-8 (double) and 8.3e-8 (single) from its solve's
+reading, the same count and worst element; the parting is not located. A
+`prepare()` without the stepless solve reads 0.0071 under either `τ`: the
+source is not normalised and the crossing not handed over until the first
+residual. The plain run's outcome is printed, not asserted: its problem is
+folded, so its crawl is the posed problem's.
+
+**Setup.** `fix/single-controls` from `main` at `5a82e9e`, both builds,
+`MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`; the A/B on `main`'s `d1d1f38`
+less `aaf82b0`'s source. **Reproduce.** `RotatingMirror
+--run_test=border/aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic`.
