@@ -121,10 +121,16 @@ a slot.
   `bandSigmaNodes`, `bandSigmaDomains`).
 - **Each Newton step is one dense LU.** An interior equilibrium row couples every
   unknown, since ∂_ψ acts on a quantity built from X_σ: the Jacobian is 47% full
-  at 33 × 65, so a sparse direct solve has no structure to exploit. Assembly
-  takes 0.18 s there; MKL LAPACK's LU, handed in through
-  `InverseBandOptions::denseSolve`, about 2 s; Eigen's, the MFEM-free default,
-  about 5.6 s (→ **[M-579](MEASUREMENTS.md#m-579)**).
+  at 33 × 65, so a sparse direct solve has no structure to exploit. The LU is
+  66% to 90% of a band solve on one thread. It runs on `InverseBandOptions::
+  threads` threads, derived from the OpenMP budget: MKL LAPACK's, handed in
+  through `InverseBandOptions::denseSolver`, on MKL's threads for those calls
+  alone; Eigen's, the MFEM-free default, serial. The assembly and the rows'
+  scaling share the nodes over the same threads, each σ sum over its own
+  domain. The last step's LU is kept with the answer (`InverseBandSolution::
+  solveJacobian()`): a tangent or an implicit-function solve (IE-3) reuses it
+  and factors nothing (→ **[M-579](MEASUREMENTS.md#m-579)**,
+  **[M-582](MEASUREMENTS.md#m-582)**).
 
 ### The solve
 - **One Newton,** with an exact Jacobian: the collocation equations differentiated
@@ -240,7 +246,7 @@ have settled the method.
 - **Where the band meets the cut rule.** In the band the inverse solve is
   independent of the cut rule. The labels stay HDG's.
 - **A device route.** The band is a small dense problem on the host: its LU is
-  LAPACK's, and the boundary flux is read at its boundary nodes (a few hundred
-  points per Newton step, located by `meq::PointLocator`), not over the HDG
-  mesh. Whether a session under a Device wants the LU on it (cuSOLVER) is a
+  LAPACK's, its assembly threaded beside it, and the boundary flux is read at
+  its boundary nodes (a few hundred points per Newton step, located by
+  `meq::PointLocator`), not over the HDG mesh. Whether a session under a Device wants the LU on it (cuSOLVER) is a
   timing question for the session's swap.

@@ -25200,3 +25200,100 @@ from the last rung and a direction's tail is below a tenth of it. On GF1 at
 (its first step 0.42 of the extent: nine nodes a half hold no discrete
 solution near the start), and the ladder refines that rung and solves at 17 x
 2 x 33 (`gf1sBandSolvesWhereItsFirstRungCannot`).
+
+### M-582
+
+**WHERE A BAND SOLVE'S TIME GOES, AND WHAT TOOK IT DOWN.** `MirrorInverseBand`'s
+`printBandProfile`: one `Run::inverseBand()` at the derived counts (the
+ladder), then one solve at the counts it settled on, from the rays. Each phase
+is timed inside the solve (`InverseBandSolution::timings`), at `k = 2`,
+`MKL_NUM_THREADS = 1`, `OMP_NUM_THREADS = 4`.
+
+The machine was shared with other suites throughout: load 11 to 19 on 16
+cores for BEFORE, 21 to 29 for AFTER. A time here is a measurement about that
+machine, good to a few tens of percent. The shares, and the ratios between
+rows taken side by side in one process, are what this settles.
+
+**BEFORE: THE LU IS MOST OF IT.** The LU is on one thread, and the assembly is
+as it stood. Times in seconds:
+
+| case, PlasmaSize, solve | unknowns | set-up | warm start | flux + source | assembly | row scaling | LU | triangular | total |
+|---|---|---|---|---|---|---|---|---|---|
+| GF1, 0.1, ladder to 17 x 2 x 33 | 2244 | 0.28 | 0.04 | 0.08 | 0.21 | 0.06 | 1.44 (19 LUs) | 0.02 | 2.18 |
+| GF1, 0.05, ladder to 33 x 2 x 65 | 8580 | 0.55 | 0.03 | 0.27 | 2.75 | 0.83 | 46.8 (28) | 0.29 | 51.7 |
+| GF1, 0.05, one solve at 33 x 2 x 65 | 8580 | 0.11 | 2.47 | 0.10 | 2.53 | 0.69 | 51.1 (4) | 0.26 | 57.4 |
+| rotating, 0.01, ladder to 65 x 2 x 33 | 8580 | 12.1 | 2.33 | 1.13 | 4.13 | 0.82 | 43.0 (12) | 0.16 | 63.9 |
+| rotating, 0.01, one solve at 65 x 2 x 33 | 8580 | 0.13 | 9.89 | 0.07 | 2.77 | 0.74 | 51.3 (3) | 0.15 | 65.5 |
+
+The table leaves out the residual's own arithmetic (0.01 s), the fold checks
+(0.005 s) and the rest (the rungs' interpolation and tails, under 0.5 s).
+
+- **The LU** is 66% to 90% of each solve. On the larger box it is 13 to 17 s
+  a factorisation.
+- **The rotating mirror's set-up**, 12 s, is the state's first
+  post-processing (`ensurePostProcessed()`). Whatever asks first pays it, once;
+  it is no part of the band.
+- **The assembly** was the next cost, and it was memory. Each step assembled
+  into a fresh 0.6 GB vector. Allocating and zeroing one costs 0.8 to 1.8 s on
+  this machine, measured alone, which is about the whole assembly.
+- **The warm start** costs only at given counts. The ladder warm-starts at
+  9 x 2 x 9 and carries each rung's answer to the next. The rays sample
+  `psi~` at `2 np + 1` points each (`BandWarmStartOptions::raySamples`),
+  `np ns ( 2 np + 1 )` points in all: 0.35 s at 17 x 2 x 33, 2.5 s at
+  33 x 2 x 65, 9.9 s at 65 x 2 x 33.
+
+**WHAT CHANGED.**
+
+- **The LU runs on `InverseBandOptions::threads` threads.** The default is
+  derived: `omp_get_max_threads()`, 4 here. MKL's threads are set for the
+  band's `dgetrf`/`dgetrs` calls alone, through `MKL_Set_Num_Threads_Local`,
+  where CMake finds a threaded layer on MFEM's link line (`mkl_gnu_thread`
+  here, `MEQ_MKL_THREADED`).
+- **The last LU is kept** (`InverseBandSolution::solveJacobian()`), so IE-3's
+  tangents factor nothing. Newton stays full: one factorisation a step.
+- **The assembly:**
+  - each derivative row's sums run over its own σ domain, which halves the
+    work on two domains;
+  - the nodes, and the row scaling, are shared over the same threads;
+  - each step assembles into the last step's matrix storage, which the solver
+    hands back (`BandDenseSolver::release()`).
+- **The flux's point evaluations are threaded**, and the warm start is mostly
+  those.
+
+**AFTER**, both LU columns from the same process, side by side. Times in
+seconds:
+
+| case, solve | warm start | assembly | row scaling | LU, 1 thread | LU, 4 threads | total, 4 threads | before |
+|---|---|---|---|---|---|---|---|
+| GF1, 0.1, ladder | 0.01 | 0.10 | 0.07 | 1.76 | 0.86 | 1.35 | 2.18 |
+| GF1, 0.05, ladder | 0.65 | 0.90 | 0.40 | 56.8 | 19.0 | 22.2 | 51.7 |
+| GF1, 0.05, one solve | 1.34 | 1.31 | 0.45 | 60.7 | 22.8 | 26.9 | 57.4 |
+| rotating, 0.01, ladder | 0.01 | 0.65 | 0.21 | 29.6 | 9.26 | 10.6 | 63.9 (51.8 without its set-up) |
+| rotating, 0.01, one solve | 1.60 | 0.90 | 0.21 | 30.4 | 12.7 | 15.8 | 65.5 |
+
+- **The LU:** four threads take it down 3.0x to 3.2x on the ladders and 2.4x to
+  2.7x on the single solves, at a load near 25. Under load 19, eight threads did no
+  better than four.
+- **The assembly** is down 1.8x to 3.6x on one thread, and less again on four.
+- **The warm start** at 65 x 2 x 33 is down from 9.9 s to 1.6 s.
+- **The whole band at its derived counts** is now 2.3x (GF1 at 0.05) to 4.9x
+  (the rotating mirror at 0.01, its set-up aside) faster.
+
+**THE ANSWERS DO NOT MOVE.** The ladders settle on the same rungs, with the
+same Newton steps on every rung. Each ladder's answer on four and on eight LU
+threads is within 2.1e-15 to 6.9e-15 m of the one-thread answer at every node.
+`theShippedMirrorsBandSolvesWarmFromItsContours` asserts 1e-12 of the extent
+between one and four threads. The assembly's own threads change nothing to the
+bit (`theAssemblysThreadsLeaveTheAnswerBitForBit`).
+
+**WHAT THIS DOES NOT COVER.**
+
+- **Timing under a quiet machine.** No time here was measured on one.
+- **The derived thread count under a `ctest -j`.** Each test process takes
+  `omp_get_max_threads()`, as MEQ's other OpenMP loops do.
+- **A device route.** The band stays a host problem; cuSOLVER's LU would take
+  the assembly with it, and that is a question for the session's swap.
+- **The final confirming factorisation of each rung.** It is a full Newton's
+  last step, and kept as such.
+- **The warm start's `np ns ( 2 np + 1 )` scaling**, which stands. Its cost
+  per sample is what fell.
