@@ -1318,10 +1318,12 @@ namespace meq
 			 */
 			double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 			halfDelta( radius, psi, h, hPrime, hDoublePrime );
-			// EVERY DENSITY ZERO AT ONCE: (97) is 0 = 0 and the potential is
-			// rootFindState()'s limit on the leading Taylor coefficients, which
-			// this tangent does not differentiate. F is zero there, and its
-			// sensitivity to the tables is read as zero, as outside the plasma.
+			// EVERY DENSITY ZERO AT ONCE: (97) is 0 = 0. F is degree-one
+			// homogeneous in n and the quasineutral potential depends on the
+			// DIRECTION of a density perturbation, so F has directional
+			// derivatives here and no linear one: there is no dF/dn to
+			// return. Zero is a choice, matching rootFindState()'s State{} for
+			// "not a plasma", and it matters on a measure-zero set only.
 			bool allZero = true;
 			for ( std::size_t s = 0; s < n; ++s )
 				allZero = allZero && base.n[ s ] == 0.0;
