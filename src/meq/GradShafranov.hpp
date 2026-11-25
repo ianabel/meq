@@ -4003,7 +4003,35 @@ namespace meq
 			 */
 			ElementFold elementFold( int keep = 3 ) const;
 
-			/// One face point of followingTauReading(): one side of a face.
+			/// One element of followingTauElements().
+			struct ElementReading
+			{
+				int element = -1;
+				/// T_K at the state.
+				double follow = 0.0;
+				/// Whether T_K integrates the cut rule's inside points on the
+				/// element, not the fixed rule's.
+				bool cut = false;
+				/// Per point of that rule, in its order: whether c+ > 0 there,
+				/// the integrand T_K reads.
+				std::vector< char > reads;
+			};
+
+			/**
+			 * setTauFollowsReaction()'s T_K AS IT READS @a state, element by
+			 * element: the rule it integrates and which of that rule's points
+			 * read c+ > 0. An instrument: T_K is smooth in the state between
+			 * two readings that agree, and two that differ in the rule, its
+			 * point count or a point's reading straddle a kink of T_K -- a
+			 * point where c changes sign or a gate crosses, or a cut rule
+			 * rebuilt -- which no derivative carries. Beside
+			 * followingTauReading()'s branch per face point, the kinks a
+			 * difference's step can cross. Empty without a following tau.
+			 * After prepare().
+			 */
+			std::vector<ElementReading> followingTauElements( mfem::Vector const &state ) const;
+
+			/// One face point of followingTauReading(): one side of a face.			/// One face point of followingTauReading(): one side of a face.
 			struct FaceReading
 			{
 				int element = -1;
@@ -4409,6 +4437,15 @@ namespace meq
 
 			/// setTauFollowsReaction()'s theta, 0 when off.
 			double tauFollowsReaction() const;
+
+			/**
+			 * THE PER-ELEMENT tau's GRADIENT BLOCK, WEIGHTED: 1, the default,
+			 * is the exact Jacobian; 0 drops ( ds/dT_K )( u - uhat )[ phi ; mu ]
+			 * (x) g_K from it. A CONTROL, as CutPlasmaEdge's label weights are:
+			 * what a Jacobian check sets to show it can see the block. The
+			 * residual is untouched.
+			 */
+			void setElementTauBlockWeight( double weight );
 
 			/**
 			 * THE EXACT CUT RULE AT THE PLASMA EDGE (meq::CutPlasmaEdge,
@@ -8725,6 +8762,8 @@ namespace meq
 
 			/// setTauFollowsReaction(): theta, and the wrapper it installs.
 			double reactionTheta = 0.0;
+			/// setElementTauBlockWeight()'s weight.
+			double elementTauBlockWeight = 1.0;
 			std::unique_ptr<mfem::HDGStabilization> reactionStabilization;
 
 			/// psi_c at the device seam's face points, in its ( pair, point )

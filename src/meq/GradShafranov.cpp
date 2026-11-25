@@ -4862,6 +4862,16 @@ namespace
 					tabulate( state.HostRead() + potentialStart, gradient );
 				}
 
+				/// refreshAt() with each element's reading of its points
+				/// recorded (GradShafranovSolver::followingTauElements()):
+				/// 'c' or 'f' for the cut or the fixed rule, then per point of
+				/// that rule 1 where c+ > 0 and 0 where not.
+				void readAt( mfem::Vector const &state, int potentialStart,
+				             std::vector< std::vector< char > > &reads )
+				{
+					tabulate( state.HostRead() + potentialStart, false, &reads );
+				}
+
 				/*
 				 * FROZEN AT THE SOLVED psi_h for the reconstruction, which
 				 * refuses a state-dependent stabilisation: the table is
@@ -5228,10 +5238,12 @@ namespace
 				/*
 				 * THE TABLE, ONE ELEMENT AT A TIME AND EACH INDEPENDENT: an
 				 * element reads its own dofs and writes its own entries
-				 * through locals of its own, so a kernel can mirror the loop
-				 * (TODO, TAU_K's device route). Serial on the host.
+				 * through locals of its own, so the host loop threads as the
+				 * element loops do (MEQ_OMP_ELEMENT_LOOP) and a kernel mirrors
+				 * it under a Device.
 				 */
-				void tabulate( mfem::real_t const *potential, bool gradient )
+				void tabulate( mfem::real_t const *potential, bool gradient,
+				               std::vector< std::vector< char > > *reads = nullptr )
 				{
 					if ( !source || !potentialSpace )
 						return;
@@ -5240,9 +5252,16 @@ namespace
 					if ( gradient )
 						followGradient.assign( static_cast<std::size_t>( gradientOffset.back() ), 0.0 );
 					gradientHeld = gradient;
-					for ( std::size_t e = 0; e < ne; ++e )
-						tabulateElement( static_cast<int>( e ), potential,
-						                 gradient ? followGradient.data() + gradientOffset[ e ] : nullptr );
+					if ( reads )
+						reads->assign( ne, {} );
+					int const elements = static_cast<int>( ne );
+					MEQ_OMP_ELEMENT_LOOP
+					for ( int e = 0; e < elements; ++e )
+					{
+						std::size_t const at = static_cast<std::size_t>( e );
+						tabulateElement( e, potential, gradient ? followGradient.data() + gradientOffset[ at ] : nullptr,
+						                 reads ? &( *reads )[ at ] : nullptr );
+					}
 				}
 
 				/*
@@ -5270,7 +5289,7 @@ namespace
 				 * own difference. A gate crossing a point is a step of
 				 * measure zero in the state, as it is for F.
 				 */
-				void tabulateElement( int e, mfem::real_t const *potential, double *g )
+				void tabulateElement( int e, mfem::real_t const *potential, double *g, std::vector< char > *read )
 				{
 					mfem::FiniteElementSpace const &space = *potentialSpace;
 					mfem::Mesh &mesh = *space.GetMesh();
@@ -5289,6 +5308,8 @@ namespace
 					CutQuadrature< mfem::real_t > cut;
 					bool const isCut = plasma != nullptr && source->cutRuleApplies() && source->carriesPlasma( e )
 					                   && source->cutElement( el, elfun, cut, e, g != nullptr ) == CutClass::Cut;
+					if ( read )
+						read->push_back( isCut ? 'c' : 'f' );
 					if ( isCut )
 					{
 						NormalisedSource const &f = *plasma;
@@ -5302,10 +5323,10 @@ namespace
 							el.CalcShape( ip, shape );
 							tr.Transform( ip, point );
 							double const radius = point( 0 );
-							if ( !( radius > 0.0 ) )
-								continue;
 							double const total = shape*field;
-							double const a = f.dFdPsiInsidePlasma( radius, point( 1 ), total );
+							double const a = radius > 0.0 ? f.dFdPsiInsidePlasma( radius, point( 1 ), total ) : 0.0;
+							if ( read )
+								read->push_back( a > 0.0 ? 1 : 0 );
 							if ( !( a > 0.0 ) )
 								continue;
 							double const w = p.weight*tr.Weight()/radius;
@@ -5346,6 +5367,8 @@ namespace
 							double dc = 0.0;
 							double const c = source->reactionAtTotal( e, point( 0 ), point( 1 ), total,
 							                                          g ? &dc : nullptr );
+							if ( read )
+								read->push_back( c > 0.0 ? 1 : 0 );
 							if ( !( c > 0.0 ) )
 								continue;
 							double const w = ip.weight*tr.Weight();
@@ -5415,8 +5438,9 @@ namespace
 		{
 			public:
 				ElementTauDiffusionIntegrator( mfem::Coefficient &q, mfem::real_t a,
-				                               ReactionFollowingStabilization const &followingIn )
-					: mfem::HDGDiffusionIntegrator( q, a ), following( followingIn )
+				                               ReactionFollowingStabilization const &followingIn,
+				                               double const &weightIn )
+					: mfem::HDGDiffusionIntegrator( q, a ), following( followingIn ), weight( weightIn )
 				{
 				}
 
@@ -5426,7 +5450,7 @@ namespace
 				                          mfem::DenseMatrix &grad ) override
 				{
 					mfem::HDGDiffusionIntegrator::AssembleHDGFaceGrad( type, traceEl, el, trans, trfun, elfun, grad );
-					if ( !stab || stab->IsConstant() )
+					if ( !stab || stab->IsConstant() || weight == 0.0 )
 						return;
 					using Face = mfem::NonlinearFormIntegrator::HDGFaceType;
 					if ( !( type & ( Face::ELEM | Face::CONSTR ) ) )
@@ -5471,9 +5495,9 @@ namespace
 						double const sDiff = wq*beta/faceW;
 						if ( !following.followsAt( sDiff, 0.0, u, uhat, elTr ) )
 							continue;
-						double const weight = faceW*( u - uhat );
-						a.Add( weight, shape );
-						b.Add( weight, traceShape );
+						double const jump = weight*faceW*( u - uhat );
+						a.Add( jump, shape );
+						b.Add( jump, traceShape );
 						any = true;
 					}
 					if ( !any )
@@ -5498,6 +5522,8 @@ namespace
 
 			private:
 				ReactionFollowingStabilization const &following;
+				/// GradShafranovSolver::setElementTauBlockWeight()'s, borrowed.
+				double const &weight;
 		};
 
 		/*
@@ -5805,6 +5831,13 @@ namespace
 	double GradShafranovSolver::tauFollowsReaction() const
 	{
 		return reactionTheta;
+	}
+
+	void GradShafranovSolver::setElementTauBlockWeight( double weight )
+	{
+		if ( !std::isfinite( weight ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setElementTauBlockWeight: the weight must be finite" );
+		elementTauBlockWeight = weight;
 	}
 
 	void GradShafranovSolver::setCutPlasmaEdge( bool enabled, double edgeWeight )
@@ -11821,8 +11854,10 @@ namespace
 		mfem::HDGDiffusionIntegrator *boundary = nullptr;
 		if ( following )
 		{
-			interior = new ElementTauDiffusionIntegrator( radiusCoefficient, stabilization.tau(), *following );
-			boundary = new ElementTauDiffusionIntegrator( radiusCoefficient, stabilization.tau(), *following );
+			interior = new ElementTauDiffusionIntegrator( radiusCoefficient, stabilization.tau(), *following,
+			                                              elementTauBlockWeight );
+			boundary = new ElementTauDiffusionIntegrator( radiusCoefficient, stabilization.tau(), *following,
+			                                              elementTauBlockWeight );
 		}
 		else
 		{
@@ -15599,6 +15634,28 @@ namespace
 				continue;
 			mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
 			side( mesh.GetBdrElementFaceIndex( be ), false );
+		}
+		return out;
+	}
+
+	std::vector<GradShafranovSolver::ElementReading> GradShafranovSolver::followingTauElements(
+		mfem::Vector const &state ) const
+	{
+		std::vector<ElementReading> out;
+		if ( !reactionStabilization || !prepared )
+			return out;
+		auto &following = static_cast<ReactionFollowingStabilization &>( *reactionStabilization );
+		countedHostRead( state, __LINE__ );
+		std::vector< std::vector< char > > reads;
+		following.readAt( state, blockOffsets[ 1 ], reads );
+		out.resize( reads.size() );
+		for ( std::size_t e = 0; e < reads.size(); ++e )
+		{
+			ElementReading &reading = out[ e ];
+			reading.element = static_cast<int>( e );
+			reading.follow = following.elementFollow( static_cast<int>( e ) );
+			reading.cut = !reads[ e ].empty() && reads[ e ].front() == 'c';
+			reading.reads.assign( reads[ e ].begin() + ( reads[ e ].empty() ? 0 : 1 ), reads[ e ].end() );
 		}
 		return out;
 	}

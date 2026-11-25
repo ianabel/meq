@@ -44,6 +44,7 @@
 //     the per-element tau's assembled Jacobian, its gradient's rank-one block
 //     with the cut rule's own motion, on the fixed rule and the cut rule.
 
+
 #define BOOST_TEST_MODULE MirrorBoxCutRule
 #include <boost/test/unit_test.hpp>
 
@@ -332,6 +333,50 @@ namespace
 		return changes;
 	}
 
+	/*
+	 * THE KINKS OF THE PER-ELEMENT tau A STEP CROSSES, element by element,
+	 * between @a centre's state and @a other's: an element whose face points'
+	 * branch of max( tau_b, T_K ) differs (followingTauReading()), or whose
+	 * T_K reading does (followingTauElements(): the fixed rule against the
+	 * cut rule, or a point's c+ > 0 -- c changing sign, a gate crossing).
+	 * Each is a kink of the residual in the state, which no derivative
+	 * carries; marked into @a kinked. A cut rule rebuilt with another point
+	 * count is not one where c+ > 0, or c+ = 0, at every point of both: its
+	 * integral moves by R5's tolerance, as every check here allows an
+	 * element's rule to change; with a mixed sign it is counted.
+	 */
+	void markKinks( std::vector< meq::GradShafranovSolver::FaceReading > const &centreFaces,
+	                std::vector< meq::GradShafranovSolver::FaceReading > const &otherFaces,
+	                std::vector< meq::GradShafranovSolver::ElementReading > const &centre,
+	                std::vector< meq::GradShafranovSolver::ElementReading > const &other,
+	                std::vector< bool > &kinked )
+	{
+		BOOST_REQUIRE( centreFaces.size() == otherFaces.size() );
+		BOOST_REQUIRE( centre.size() == other.size() );
+		kinked.resize( centre.size(), false );
+		for ( std::size_t i = 0; i < centreFaces.size(); ++i )
+			if ( centreFaces[ i ].following != otherFaces[ i ].following )
+				kinked[ static_cast< std::size_t >( centreFaces[ i ].element ) ] = true;
+		auto uniform = []( std::vector< char > const &reads, char value )
+		{
+			return std::all_of( reads.begin(), reads.end(), [ value ]( char r ) { return r == value; } );
+		};
+		for ( std::size_t e = 0; e < centre.size(); ++e )
+		{
+			std::vector< char > const &a = centre[ e ].reads;
+			std::vector< char > const &b = other[ e ].reads;
+			bool const rebuilt = centre[ e ].cut && other[ e ].cut && a.size() != b.size()
+			                     && ( ( uniform( a, 1 ) && uniform( b, 1 ) ) || ( uniform( a, 0 ) && uniform( b, 0 ) ) );
+			if ( centre[ e ].cut != other[ e ].cut || ( a != b && !rebuilt ) )
+				kinked[ e ] = true;
+		}
+	}
+
+	int countKinked( std::vector< bool > const &kinked )
+	{
+		return static_cast< int >( std::count( kinked.begin(), kinked.end(), true ) );
+	}
+
 	/// The following tau's margin in its checks below: production's
 	/// suggested theta, 10 (docs/configuration.rst), at which the following
 	/// branch holds on 2 to 6% of the fixture's face points.
@@ -564,10 +609,6 @@ namespace
 		/// how many of the centre's are on the following branch, of how many.
 		std::array< int, 2 > readingChanges{ 0, 0 };
 		int following = 0, facePoints = 0;
-		/// The per-element tau: elements on the following branch at some
-		/// face point at the centre, and elements whose branch changes at
-		/// some face point within the step -- a kink of max( tau_b, T_K ).
-		int elementsFollowing = 0, elementBranchChanges = 0;
 	};
 
 	/// CutSourceJacobian's assembled check (what production's Newton
@@ -576,11 +617,10 @@ namespace
 	/// central difference at @a relativeStep of T against the direction as
 	/// the step stored it, ( x_+ - x_- )/2 h, worst of four directions.
 	/// With a following tau of margin @a theta and beside the conductor
-	/// split @a conductors, where given; on the fixed rule where @a cutRule
-	/// is false, the controls then moving nothing.
+	/// split @a conductors, where given.
 	AssembledCheck checkAssembled( int j, int k, int n, double sigma, double relativeStep, double phase,
 	                               double theta = 0.0, meq::ConductorField const *conductors = nullptr,
-	                               double amplitude = 1.0e-3, bool cutRule = true )
+	                               double amplitude = 1.0e-3 )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		TwoLabelEdge const eq = fixtureOf( j );
@@ -595,7 +635,7 @@ namespace
 			solver.setConductorField( *conductors );
 		solver.setBoundaryData( state );
 		solver.setInitialGuess( state );
-		solver.setCutPlasmaEdge( cutRule );
+		solver.setCutPlasmaEdge( true );
 		if ( theta > 0.0 )
 			solver.setTauFollowsReaction( theta );
 		solver.prepare();
@@ -630,25 +670,15 @@ namespace
 			check.doublyCut += c.doublyCut ? 1 : 0;
 		auto const reading = solver.followingTauReading( at );
 		check.facePoints = static_cast< int >( reading.size() );
-		std::vector< bool > elementFollows( static_cast< std::size_t >( potential.GetNE() ), false );
-		std::vector< bool > elementSwitches( elementFollows.size(), false );
 		for ( auto const &point : reading )
-		{
 			check.following += point.following ? 1 : 0;
-			if ( point.following )
-				elementFollows[ static_cast< std::size_t >( point.element ) ] = true;
-		}
 		auto readingMoves = [ & ]( mfem::Vector const &x )
 		{
 			if ( theta <= 0.0 )
 				return;
-			auto const other = solver.followingTauReading( x );
-			std::array< int, 2 > const moved = readingChanges( reading, other );
+			std::array< int, 2 > const moved = readingChanges( reading, solver.followingTauReading( x ) );
 			check.readingChanges[ 0 ] += moved[ 0 ];
 			check.readingChanges[ 1 ] += moved[ 1 ];
-			for ( std::size_t i = 0; i < reading.size(); ++i )
-				if ( reading[ i ].following != other[ i ].following )
-					elementSwitches[ static_cast< std::size_t >( reading[ i ].element ) ] = true;
 		};
 		std::vector< mfem::Vector > d( directions ), differences( directions );
 		for ( int trial = 0; trial < directions; ++trial )
@@ -693,21 +723,13 @@ namespace
 			}
 			return worst;
 		};
-		for ( std::size_t e = 0; e < elementFollows.size(); ++e )
-		{
-			check.elementsFollowing += elementFollows[ e ] ? 1 : 0;
-			check.elementBranchChanges += elementSwitches[ e ] ? 1 : 0;
-		}
 		meq::CutPlasmaEdge settings = solver.cutPlasmaEdge();
-		if ( cutRule )
-		{
-			meq::CutPlasmaEdge off = settings;
-			off.outerLabelEdgeWeight = 0.0;
-			check.worstOff[ 0 ] = tangentMiss( off );
-			off = settings;
-			off.innerLabelEdgeWeight = 0.0;
-			check.worstOff[ 1 ] = tangentMiss( off );
-		}
+		meq::CutPlasmaEdge off = settings;
+		off.outerLabelEdgeWeight = 0.0;
+		check.worstOff[ 0 ] = tangentMiss( off );
+		off = settings;
+		off.innerLabelEdgeWeight = 0.0;
+		check.worstOff[ 1 ] = tangentMiss( off );
 		check.worst = tangentMiss( settings );
 		return check;
 	}
@@ -795,6 +817,9 @@ namespace
 		/// Face points changing branch within the scale's step alone, which
 		/// the current column reads; the counts above are the labels' steps'.
 		int scaleBranchChanges = 0;
+		/// Elements crossing a kink of the per-element tau (markKinks())
+		/// within the labels' steps and within the scale's.
+		int labelKinks = 0, scaleKinks = 0;
 		int following = 0, facePoints = 0;
 		double axisFacePart = 0.0, boundaryFacePart = 0.0, currentFacePart = 0.0;
 	};
@@ -828,7 +853,8 @@ namespace
 	/// state perturbed by @a amplitude of T at @a phase.
 	BorderCheck checkBorders( int k, int n, double sigma, double theta = 0.0,
 	                          meq::ConductorField const *conductors = nullptr, int j = 0,
-	                          double amplitude = 1.0e-3, double phase = 0.4, double currentScaleStep = scaleStep )
+	                          double amplitude = 1.0e-3, double phase = 0.4, double currentScaleStep = scaleStep,
+	                          double labelsStep = labelStep )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		TwoLabelEdge const eq = fixtureOf( j );
@@ -893,6 +919,8 @@ namespace
 			if ( c.cls == static_cast< int >( meq::CutClass::Cut ) )
 				++check.cut[ static_cast< std::size_t >( c.label ) ];
 		auto const reading = solver.followingTauReading( at );
+		auto const elementReading = solver.followingTauElements( at );
+		std::vector< bool > labelKinked, scaleKinked;
 		check.facePoints = static_cast< int >( reading.size() );
 		for ( auto const &point : reading )
 			check.following += point.following ? 1 : 0;
@@ -910,7 +938,10 @@ namespace
 			}
 			if ( theta > 0.0 && faceStep >= 0 )
 			{
-				std::array< int, 2 > const moved = readingChanges( reading, solver.followingTauReading( x ) );
+				auto const faces = solver.followingTauReading( x );
+				std::array< int, 2 > const moved = readingChanges( reading, faces );
+				markKinks( reading, faces, elementReading, solver.followingTauElements( x ),
+				           faceStep == 0 ? labelKinked : scaleKinked );
 				if ( faceStep == 0 )
 				{
 					check.readingChanges[ 0 ] += moved[ 0 ];
@@ -934,7 +965,7 @@ namespace
 			}
 			return std::sqrt( error/norm );
 		};
-		double const h = labelStep*eq.innerLabel();
+		double const h = labelsStep*eq.innerLabel();
 		mfem::Vector up, down;
 		auto residualDifference = [ & ]( double ua, double ub )
 		{
@@ -971,6 +1002,8 @@ namespace
 			dScale /= 2.0*currentScaleStep;
 		}
 		faceStep = -1;
+		check.labelKinks = countKinked( labelKinked );
+		check.scaleKinks = countKinked( scaleKinked );
 		auto currentDifference = [ & ]( double ua, double ub )
 		{
 			labels( axis + h*ua, boundary + h*ub, scale );
@@ -2229,92 +2262,242 @@ BOOST_AUTO_TEST_CASE( theFollowingTausAssembledJacobianIsTheDerivativeOnTheCutRu
 			}
 }
 
+namespace
+{
+	struct ElementTauCheck
+	{
+		/// Over the directions: the worst miss at the step, the worst of the
+		/// ladder's floor, and the worst of the miss less its own direction's
+		/// floor and the format's -- at most zero where J is the derivative.
+		double worst = 0.0, floor = 0.0, excess = -std::numeric_limits< double >::infinity();
+		/// Elements on the following branch at some face point at the
+		/// centre, and of the face points how many follow, of how many.
+		int elementsFollowing = 0, following = 0, facePoints = 0;
+		/// Elements crossing a kink of the per-element tau at any step of the
+		/// ladder (markKinks()); on the cut rule, elements changing class.
+		int kinkedElements = 0, classChanges = 0;
+		/// THE CONTROL: the worst miss at the step with the per-element
+		/// block dropped from J (setElementTauBlockWeight( 0 )).
+		double worstWithoutBlock = 0.0;
+	};
+
+	/*
+	 * THE PER-ELEMENT tau's ASSEMBLED JACOBIAN AGAINST A LADDER OF CENTRAL
+	 * DIFFERENCES OF THE NPC RESIDUAL, at k, orientation @a sigma, on the
+	 * fixed rule or the cut rule, j = followingOrder, theta followingTheta,
+	 * the state perturbed by followingAmplitude at @a phase. Along each of
+	 * four directions the tangent -J^{-1} of the difference at @a step of T,
+	 * and at a quarter and a sixteenth of it, against the direction as each
+	 * step stored it, e = t + d.
+	 *
+	 * THE BOUND IS THE INSTRUMENT'S OWN ERROR, MEASURED BY MOVING ITS STEP
+	 * DOWN: |e( 1 ) - e( 1/4 )| + |e( 1 ) - e( 1/16 )|, relative to |d|,
+	 * plus the format's roundOffFloor(). Below its step a difference's
+	 * truncation falls and its rounding rises, so either way the moved steps
+	 * read the step's own error, and J -- the same matrix at every step --
+	 * cancels out of it: a J that is not the residual's derivative misses by
+	 * its own error at every step and the floor does not see it.
+	 */
+	ElementTauCheck checkElementTau( int k, double sigma, double step, double phase, bool cutRule )
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( box, 16 );
+		TwoLabelEdge const eq = fixtureOf( followingOrder );
+		BoxEdgeSource source( eq, sigma, throat );
+		mfem::FunctionCoefficient state( [ &eq, sigma ]( mfem::Vector const &x )
+		{
+			return sigma*eq.psi( x( 0 ), x( 1 ) );
+		} );
+		meq::GradShafranovSolver solver( mesh, k );
+		solver.setSource( source );
+		solver.setBoundaryData( state );
+		solver.setInitialGuess( state );
+		solver.setCutPlasmaEdge( cutRule );
+		solver.setTauFollowsReaction( followingTheta );
+		solver.prepare();
+
+		mfem::Vector at( solver.state() );
+		int const size = at.Size();
+		int const traceOffset = size - solver.reducedSolution().Size();
+		std::vector< bool > isEssential( static_cast< std::size_t >( size ), false );
+		mfem::Array< int > const &essential = solver.essentialTraceDofs();
+		for ( int i = 0; i < essential.Size(); ++i )
+			isEssential[ static_cast< std::size_t >( traceOffset + essential[ i ] ) ] = true;
+		for ( int i = 0; i < size; ++i )
+			if ( !isEssential[ static_cast< std::size_t >( i ) ] )
+				at( i ) += followingAmplitude*eq.innerLabel()*std::sin( 1.7*i + phase );
+
+		mfem::FiniteElementSpace &potential = solver.potentialSpace();
+		int const potentialOffset = solver.fluxSpace().GetVSize();
+		meq::CutPlasmaEdge classifier;
+		classifier.enabled = true;
+		meq::SourceIntegrator certificate( source );
+		certificate.setCutPlasmaEdge( &classifier );
+		certificate.buildCutTables( potential );
+		auto const centreCertificates = certificatesOf( certificate, potential, at, potentialOffset );
+
+		ElementTauCheck check;
+		auto const centreFaces = solver.followingTauReading( at );
+		auto const centreElements = solver.followingTauElements( at );
+		check.facePoints = static_cast< int >( centreFaces.size() );
+		std::vector< bool > follows( centreElements.size(), false ), kinked, classMoved( centreElements.size(), false );
+		for ( auto const &point : centreFaces )
+			if ( point.following )
+			{
+				++check.following;
+				follows[ static_cast< std::size_t >( point.element ) ] = true;
+			}
+		check.elementsFollowing = countKinked( follows );
+
+		std::array< double, 3 > const ladder{ 1.0, 0.25, 0.0625 };
+		for ( int trial = 0; trial < 4; ++trial )
+		{
+			mfem::Vector unit;
+			directionOf( trial, size, 0, size, unit, &isEssential );
+			std::array< mfem::Vector, 3 > errors;
+			double norm = 0.0;
+			for ( std::size_t s = 0; s < ladder.size(); ++s )
+			{
+				double const h = ladder[ s ]*step*eq.innerLabel();
+				mfem::Vector plusState( at ), minusState( at ), forward, backward;
+				plusState.Add( h, unit );
+				minusState.Add( -h, unit );
+				for ( mfem::Vector const *x : { &plusState, &minusState } )
+				{
+					markKinks( centreFaces, solver.followingTauReading( *x ), centreElements,
+					           solver.followingTauElements( *x ), kinked );
+					auto const moved = certificatesOf( certificate, potential, *x, potentialOffset );
+					for ( std::size_t e = 0; e < moved.size(); ++e )
+						if ( moved[ e ].cls != centreCertificates[ e ].cls )
+							classMoved[ e ] = true;
+				}
+				solver.evaluateResidual( plusState, forward );
+				solver.evaluateResidual( minusState, backward );
+				mfem::Vector difference( forward );
+				difference -= backward;
+				difference /= 2.0*h;
+				mfem::Vector direction( plusState );
+				direction -= minusState;
+				direction /= 2.0*h;
+				solver.solveTangent( at, difference, nullptr, errors[ s ], 0 );
+				errors[ s ] += direction;
+				if ( s == 0 )
+					norm = direction.Norml2();
+			}
+			mfem::Vector quarter( errors[ 0 ] ), sixteenth( errors[ 0 ] );
+			quarter -= errors[ 1 ];
+			sixteenth -= errors[ 2 ];
+			double const miss = errors[ 0 ].Norml2()/norm;
+			double const floor = ( quarter.Norml2() + sixteenth.Norml2() )/norm;
+			check.worst = std::max( check.worst, miss );
+			check.floor = std::max( check.floor, floor );
+			check.excess = std::max( check.excess, miss - floor - meq::tests::roundOffFloor( 1.0 ) );
+
+			// The control: the same difference through J without the block.
+			{
+				double const h = step*eq.innerLabel();
+				mfem::Vector plusState( at ), minusState( at ), forward, backward;
+				plusState.Add( h, unit );
+				minusState.Add( -h, unit );
+				solver.evaluateResidual( plusState, forward );
+				solver.evaluateResidual( minusState, backward );
+				mfem::Vector difference( forward );
+				difference -= backward;
+				difference /= 2.0*h;
+				mfem::Vector direction( plusState );
+				direction -= minusState;
+				direction /= 2.0*h;
+				mfem::Vector without;
+				solver.setElementTauBlockWeight( 0.0 );
+				solver.solveTangent( at, difference, nullptr, without, 0 );
+				solver.setElementTauBlockWeight( 1.0 );
+				without += direction;
+				check.worstWithoutBlock = std::max( check.worstWithoutBlock,
+				                                    static_cast< double >( without.Norml2()/direction.Norml2() ) );
+			}
+		}
+		check.kinkedElements = countKinked( kinked );
+		check.classChanges = cutRule ? countKinked( classMoved ) : 0;
+		return check;
+	}
+}
+
 /// THE PER-ELEMENT tau's ASSEMBLED JACOBIAN IS THE RESIDUAL'S DERIVATIVE, ON
-/// THE FIXED RULE AND ON THE EXACT CUT RULE (TODO, TAU_K, stage 1): tau =
+/// THE FIXED RULE AND ON THE EXACT CUT RULE (TODO, TAU_K): tau =
 /// max( tau_b, T_K ) at every face point of element K, T_K the element's
 /// mean of c+ over its plasma part, and J the factorised Newton matrix,
 /// which carries the rank-one block ( ds/dT_K )( u - uhat )[ phi ; mu ] (x)
 /// g_K -- on a cut element g_K holds the cut rule's own motion along each
-/// dof. theAssembledJacobianIsTheDerivativeAtBothLabels' instrument, step
-/// and bound, at j = 2 (followingOrder), theta followingTheta, k = 1, 2, 3,
-/// both orientations.
+/// dof. checkElementTau()'s ladder at production's margin, theta 10, at
+/// j = 2, k = 1, 2, 3, in both orientations; the bound is the ladder's own
+/// error and the format's, so the same in both builds.
 ///
-/// THE MARGIN IS THE POWER'S: theta 10 at k = 1 and 100 at k = 2, 3. With the
-/// block dropped from the gradient the check reads 1.8e-2 to 1.9e-2 at
-/// k = 1, theta 10, but 4.1e-4 to 8.3e-4 at k = 2, 3, inside the bound; at
-/// theta 100 it reads 9.1e-3 to 9.6e-3 at k = 2 and 6.5e-3 at k = 3, against
-/// 3.7e-5 to 3.3e-4 with it, the following branch holding on 95 to 105
-/// elements. At k = 1, theta 100 puts kinks of c+ inside elements within the
-/// step: 4.4e-4 to 5.2e-3 at 3e-2, 2.7e-9 on all four arms at 3e-4, where
-/// the difference meets none -- J is the derivative; the instrument's step
-/// is not. Double, measured once each.
-///
-/// SINGLE IS RED, AND THE INSTRUMENT IS WHY: 1.2e-2, 3.7e-2 and 9.8e-2 at
-/// k = 1, 2, 3 on both rules, and the same digits with no following tau at
-/// all -- the residual's rounding over the step through J^{-1}, M-548's.
-///
-/// THE PRECONDITION, ASSERTED: no element's branch changes at any of its
-/// face points within the step, the kink of max( tau_b, T_K ), which no
-/// derivative carries; and on the cut rule no element changes its class.
-/// Relaxed by the perturbation's phase, the first of followingPhases that
-/// meets it, never by the step or the bound. The count of elements on the
-/// following branch is printed and required positive.
-/// WHAT IT DOES NOT COVER: it cannot isolate the block from the rest of J
-/// (the mutation above does that, by hand); the cut rule's own motion along
-/// the dofs is in g_K but c+ vanishes at both labels at j = 2, so this
-/// cannot see it; nor the border columns' dT_K/dp, nor a kink of c+ inside
-/// an element, which the precondition does not count; nor the batched and
-/// device routes, which refuse the per-element tau.
+/// THE PRECONDITION, ASSERTED: no element crosses a kink of the per-element
+/// tau at any step of the ladder (markKinks(): a branch of
+/// max( tau_b, T_K ), a point of T_K's rule changing the sign of c+, a rule
+/// rebuilt), and on the cut rule none changes class. Relaxed by the
+/// perturbation's phase, the first of followingPhases that meets it, never
+/// by the step or the bound. The count of elements on the following branch
+/// is printed and required positive.
+/// WHAT IT DOES NOT COVER: the cut rule's own motion along the dofs is in
+/// g_K but c+ vanishes at both labels at j = 2, so it reads little of it;
+/// nor the border columns' dT_K/dp, nor the batched and device routes.
 BOOST_AUTO_TEST_CASE( thePerElementTausAssembledJacobianIsTheDerivative )
 {
-	double const step = 3.0e-2;
-	double const bound = 1.0e-3;
+	// THE STEP IS THE FORMAT'S: the cube root of epsilon, which balances a
+	// central difference's truncation against its rounding.
+	double const step = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) );
 	for ( bool cutRule : { false, true } )
 		for ( double sigma : { 1.0, -1.0 } )
 			for ( int k : { 1, 2, 3 } )
 			{
-				double const theta = k == 1 ? followingTheta : 10.0*followingTheta;
-				AssembledCheck check;
+				ElementTauCheck check;
 				double phase = 0.0;
 				bool met = false;
 				for ( double candidate : followingPhases )
 				{
-					check = checkAssembled( followingOrder, k, 16, sigma, step, candidate, theta, nullptr,
-					                        followingAmplitude, cutRule );
+					check = checkElementTau( k, sigma, step, candidate, cutRule );
 					phase = candidate;
-					met = check.elementBranchChanges == 0 && ( !cutRule || check.classChanges == 0 );
+					met = check.kinkedElements == 0 && check.classChanges == 0;
 					if ( met )
 						break;
 				}
 				std::string const where = std::string( cutRule ? "the cut rule" : "the fixed rule" ) + ", sigma "
 				                          + std::to_string( static_cast< int >( sigma ) ) + ", k = "
 				                          + std::to_string( k ) + ": ";
-				std::printf( "  %stheta %.0f, phase %.1f: %d elements following (%d of %d face points); miss %.3e "
-				             "against %.0e; %d elements change their branch within the step, %d their class\n",
-				             where.c_str(), theta, phase, check.elementsFollowing, check.following, check.facePoints, check.worst, bound,
-				             check.elementBranchChanges, cutRule ? check.classChanges : 0 );
+				std::printf( "  %sphase %.1f: %d elements following (%d of %d face points); miss %.3e, the ladder's "
+				             "floor %.3e, excess %.3e; without the block %.3e (%.3g floors); %d elements cross a "
+				             "kink, %d change class\n", where.c_str(), phase, check.elementsFollowing, check.following,
+				             check.facePoints, check.worst, check.floor, check.excess, check.worstWithoutBlock,
+				             check.worstWithoutBlock/check.floor, check.kinkedElements, check.classChanges );
 				std::fflush( stdout );
-				BOOST_TEST( met, where << "every phase moves an element's branch or class within the step" );
+				BOOST_TEST( met, where << "every phase puts a kink of the per-element tau or a class change within "
+				            "the ladder's steps" );
 				if ( !met )
 					continue;
 				BOOST_TEST( check.elementsFollowing > 0, where << "no element is on the following branch" );
-				BOOST_TEST( check.worst < bound, where << "the NPC Jacobian with the per-element tau misses a "
-				            "central difference of the NPC residual by " << check.worst << " of the direction, "
-				            "against " << bound );
+				BOOST_TEST( check.excess <= 0.0, where << "the NPC Jacobian with the per-element tau misses a central "
+				            "difference of the NPC residual by " << check.worst << " of the direction, beyond the "
+				            "ladder's own error " << check.floor << " and the format's" );
+				BOOST_TEST( check.worstWithoutBlock > 10.0*check.floor, where << "without the per-element block J "
+				            "misses by " << check.worstWithoutBlock << ", within ten times the ladder's own error "
+				            << check.floor << ": the check cannot see the block" );
 			}
 }
 
 /// THE FOLLOWING TAU'S BORDER COLUMNS ARE THE BORDERED RESIDUAL'S DERIVATIVES
 /// ON THE CUT RULE: bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives'
-/// check, its label steps and bound, with setTauFollowsReaction() on, at
-/// j = 2 (followingOrder): psi_inner's and psi_bnd's columns, whose face term reads c's dependence on each label
-/// through the cut rule's reading (the inside value, on the level set's
-/// total), the current column, the current row and both corners. THE POWER: each column's face part -- the
+/// check and bound, with setTauFollowsReaction() on, at j = 2
+/// (followingOrder), the labels and the scale differenced at the format's
+/// step: psi_inner's and psi_bnd's columns, whose face term is
+/// ( ds/dT_K ) dT_K/d label -- the element mean's interior part, and on a cut
+/// element the rule's own motion along the label that cuts it -- the
+/// current column, the current row and both corners. THE POWER: each column's face part -- the
 /// column less a twin's with no following tau at the same state -- less the
 /// column's miss is held above the bound, since a column without the part
-/// would miss by at least that, so it would fail. THE PRECONDITION is the
-/// assembled check's, within the labels' steps for their pieces and within
-/// the scale's for the current column, each relaxed by the phase on its own;
+/// would miss by at least that, so it would fail. THE PRECONDITION: no
+/// element crosses a kink of the per-element tau (markKinks()) within the
+/// labels' steps for their pieces and within the scale's for the current
+/// column, and none changes class, each relaxed by the phase on its own;
 /// a case with no phase meeting it is skipped, and a majority must meet it.
 /// The conductor split's face reading is the assembled check's and the
 /// reading check's, so it is not repeated here.
@@ -2322,12 +2505,15 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 {
 	double const bound = 1.0e-3;
 	/*
-	 * THE SCALE'S STEP IS 3e-3, NOT 1e-2: c is linear in the scale, so a step
-	 * moves every face point's c by its own fraction and switches the branch of
-	 * those within it of the floor. Single's rounding over the step, 7.9e-5 to
-	 * 1.0e-4 at 1e-2, falls as the step: 3.3e-4 at most here.
+	 * THE LABELS' AND THE SCALE'S STEPS ARE THE FORMAT'S, THE CUBE ROOT OF
+	 * EPSILON, not the box's 6e-4 and 1e-2: a label moves the normalised flux
+	 * at every point of the plasma, so at 6e-4 some point of T_K's rule
+	 * crosses a sign change of c within the step at every phase (markKinks());
+	 * at the format's step none does, and the difference's truncation and
+	 * rounding are balanced for the build.
 	 */
-	double const currentScaleStep = 3.0e-3;
+	double const formatStep = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) );
+	double const currentScaleStep = formatStep;
 	meq::ConductorField const *const split = nullptr;
 	int cases = 0, labelsMet = 0, scaleMet = 0;
 	for ( double sigma : { 1.0, -1.0 } )
@@ -2343,13 +2529,13 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 				if ( labelled && scaled )
 					break;
 				BorderCheck const c = checkBorders( k, 16, sigma, followingTheta, split, followingOrder,
-				                                    followingAmplitude, candidate, currentScaleStep );
-				if ( !labelled && c.classChanges == 0 && c.readingChanges[ 1 ] == 0 )
+				                                    followingAmplitude, candidate, currentScaleStep, formatStep );
+				if ( !labelled && c.classChanges == 0 && c.labelKinks == 0 )
 				{
 					labelled = c;
 					labelPhase = candidate;
 				}
-				if ( !scaled && c.classChanges == 0 && c.scaleBranchChanges == 0 )
+				if ( !scaled && c.classChanges == 0 && c.scaleKinks == 0 )
 				{
 					scaled = c;
 					scalePhase = candidate;
@@ -2362,10 +2548,10 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 			labelsMet += labelled ? 1 : 0;
 			scaleMet += scaled ? 1 : 0;
 			if ( !labelled )
-				std::printf( "    *** SKIPPED: %severy phase moves a face point's branch within the labels' steps\n",
+				std::printf( "    *** SKIPPED: %severy phase crosses a kink of the per-element tau within the labels' steps\n",
 				             where.c_str() );
 			if ( !scaled )
-				std::printf( "    *** SKIPPED: %severy phase moves a face point's branch within the scale's step\n",
+				std::printf( "    *** SKIPPED: %severy phase crosses a kink of the per-element tau within the scale's step\n",
 				             where.c_str() );
 			auto holds = [ & ]( char const *piece, double miss, double facePart )
 			{
