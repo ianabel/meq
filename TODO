@@ -118,21 +118,23 @@ SessionSmoothness's rectangle and shaped-machine arms are red
 The band's round-off floor in the mirror's lines: re-measure when resolutions are cut
 ================================================================================
 
-  SessionSmoothness's mirror arm bounds B and the quantities built on it with
-  bandAmplification = 600 (SessionContract.hpp), C kappa eps of 2.1e-12. The
-  band's converged Newton leaves X at 5e-16 of its extent -- one further step
-  moves it by 1.7e-15, and a relative 1e-15 to 1e-13 perturbation of the flux
-  moves it no more -- and the differentiation along the lines amplifies that
-  floor: B's noise across warm starts is 1.6e-12 at 33 psi nodes by 17 sigma
-  nodes in 2 domains, 1.6e-13 at 17 by 9 and 1.4e-13 at 9 by 5, at k = 2 and
-  3 alike, against 5.6e-7 to 9.7e-6 that a 1e-4 step of Omega moves B by. It
-  is round-off's amplifier, growing with the band's counts and not with the
-  discretisation error. Measured at the ladder's counts (33 by 17 x 2) and
-  two rungs below, k = 2 and 3 on one mesh. It must be measured again when
-  the resolutions are cut (to 1e-4 to 1e-5), on a coarser HDG mesh as well,
-  which has not been measured: a floor that grows as the resolution coarsens,
-  or a warm-start spread that tracks the discretisation error, is a defect
-  and not this amplifier.
+  SessionSmoothness's mirror arm bounds the lines' slopes along psi with
+  bandAmplification = 600 (SessionContract.hpp), C kappa eps of 2.1e-12. B is
+  q_h's at the lines' points and reads 1e-15 across warm starts; the slope
+  dR_mid/dx is what the band's map differentiates. The band's converged
+  Newton leaves X at 5e-16 of its extent -- one further step moves it by
+  1.7e-15, and a relative 1e-15 to 1e-13 perturbation of the flux moves it no
+  more -- and the differentiation along psi amplifies that floor to 1.3e-12
+  across warm starts and 4.1e-12 for a second difference's departure at 33 psi
+  nodes by 17 sigma nodes in 2 domains, k = 3, against 1e-4 to 1e-2 that a
+  step of the tables moves it by. Before B came from q_h the same floor read
+  on B itself, 1.6e-12 at those counts, 1.6e-13 at 17 by 9 and 1.4e-13 at 9 by
+  5, at k = 2 and 3 alike: round-off's amplifier, growing with the band's
+  counts and not with the discretisation error. It must be measured again at
+  the cut resolutions (1e-4 to 1e-5) and on a coarser HDG mesh, which has not
+  been measured: a floor that grows as the resolution coarsens, or a
+  warm-start spread that tracks the discretisation error, is a defect and not
+  this amplifier.
 
 ================================================================================
 FIRST: the mirror's box on the cut rule at j = 0 (EDGE-NEWTON-PLAN.md CE-8)
