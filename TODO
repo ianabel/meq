@@ -100,6 +100,21 @@ under the following tau
   and the tangent check's bound in that arm is loose by the same factor.
 
 ================================================================================
+SessionSmoothness's rectangle and shaped-machine arms are red
+================================================================================
+
+  On manta/session, SessionSmoothness's theRectangleIsSmoothInItsTables and
+  theShapedMachineIsSmoothInItsTables read, in double, G's departure from a
+  smooth function of 1.11e-8 and 5.9e-9 (the rectangle, Omega and n_D) and
+  2.6e-11 and 3.2e-11 (the shaped machine) against a bound of 4.3e-13; the
+  shaped machine reads 5.97e-3 in single against 2.3e-4. The numbers are the
+  same to the last digit before main's merge (fd8481c) and after it and the
+  band's swap, so neither moved them. manta/shape-derivative rewrites the
+  test and replaces these arms with a face-crossing case; they live on in
+  SessionJumps (sweepBox, sweepTcv), built and not registered. Not
+  investigated.
+
+================================================================================
 The band's round-off floor in the mirror's lines: re-measure when resolutions are cut
 ================================================================================
 
