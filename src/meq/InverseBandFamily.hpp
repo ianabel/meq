@@ -70,10 +70,12 @@ namespace meq
 	 * THE FAMILY: @a band read off at the options' lines and nodes, the labels
 	 * psi_N = 0 at @a psiInner and 1 at @a psiBoundary, V measured from
 	 * @a innerVolumeOffset (bandLineVolume() of the inner label's own line).
+	 * The band spans psi_N in [ @a bandEdge, 1 - @a bandEdge ], the values it
+	 * was built from, which are the default first and last labels exactly.
 	 * fitDistance and worstResidual are left zero, for a caller holding the
 	 * boundary flux to fill; `modes` is the band's sigma nodes per domain.
-	 * @throws std::invalid_argument for an option out of range or a label
-	 *         outside the band.
+	 * @throws std::invalid_argument for an option out of range, a label
+	 *         outside the band, or a band whose edges are not @a bandEdge's.
 	 * @throws std::runtime_error, naming the line, where it does not cross
 	 *         z = 0.
 	 */

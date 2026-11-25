@@ -168,14 +168,29 @@ namespace meq
 			return out;
 		}
 
-		/// The band's psi_N range.
-		void bandRange( InverseBandSolution const &band, double psiInner, double psiBoundary, double &low,
-		                double &high )
+		/*
+		 * THE BAND'S psi_N RANGE IS [ alpha, 1 - alpha ] AS GIVEN, the values
+		 * the band was built from (meq::Run::Impl::bandProblem()), and so the
+		 * family's first and last default labels to the bit. Recovered from
+		 * the band's psi nodes, psi_N -> psi -> psi_N, it lost the last bit:
+		 * 0.1 came back 0.10000000000000002. The nodes are read only to refuse
+		 * an alpha that is not the band's.
+		 */
+		void bandRange( InverseBandSolution const &band, double psiInner, double psiBoundary, double alpha,
+		                double &low, double &high )
 		{
+			if ( !( alpha > 0.0 && alpha < 0.5 ) )
+				throw std::invalid_argument( "meq::inverseBandFamily: the band edge alpha must lie in ( 0, 1/2 )" );
+			low = alpha;
+			high = 1.0 - alpha;
 			double const a = ( band.psiAxis.nodes.front() - psiInner )/( psiBoundary - psiInner );
 			double const b = ( band.psiAxis.nodes.back() - psiInner )/( psiBoundary - psiInner );
-			low = std::min( a, b );
-			high = std::max( a, b );
+			double const tolerance = 1.0e-9*( high - low );
+			if ( !( std::abs( std::min( a, b ) - low ) <= tolerance && std::abs( std::max( a, b ) - high ) <= tolerance ) )
+				throw std::invalid_argument( "meq::inverseBandFamily: the band's edges are psi_N = "
+				                             + std::to_string( std::min( a, b ) ) + " and "
+				                             + std::to_string( std::max( a, b ) ) + ", not alpha = "
+				                             + std::to_string( alpha ) + " and 1 - alpha" );
 		}
 	}
 
@@ -224,7 +239,7 @@ namespace meq
 			throw std::invalid_argument( "meq::inverseBandFamily: at least two lines" );
 
 		double low = 0.0, high = 0.0;
-		bandRange( band, psiInner, psiBoundary, low, high );
+		bandRange( band, psiInner, psiBoundary, bandEdge, low, high );
 		double const slack = 1.0e-12*( high - low );
 		std::vector<double> labels = options.labels;
 		if ( labels.empty() )
@@ -399,7 +414,7 @@ namespace meq
 	{
 		double const psiInner = family.psiInner, psiBoundary = family.psiBoundary;
 		double low = 0.0, high = 0.0;
-		bandRange( band, psiInner, psiBoundary, low, high );
+		bandRange( band, psiInner, psiBoundary, family.bandEdge, low, high );
 		double psiN = 0.0;
 		switch ( label )
 		{

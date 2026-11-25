@@ -350,6 +350,70 @@ BOOST_AUTO_TEST_CASE( singleWorkingPrecisionReachesAFewEpsilon )
 	}
 }
 
+/*
+ * THE KEPT FACTORS ARE J's: for a known v, b = J v by inverseBandResidual() at
+ * the answer, and solveJacobian( b ) returns v -- to the last Newton step's
+ * distance from the answer times J's conditioning, where the LU was taken.
+ * This is what a tangent or an implicit-function solve reuses (IE-3), with
+ * no further factorisation; Eigen's LU and a caller's both.
+ */
+BOOST_AUTO_TEST_CASE( theKeptFactorsSolveTheJacobianAtTheAnswer )
+{
+	CircleBand const band;
+	meq::InverseBandSolution const s = solveCircle( band, 17, 25 );
+	std::vector<double> residual, jacobian;
+	meq::inverseBandResidual( band.problem(), s.psiAxis, s.sigmaAxis, s.radius, s.z, residual, &jacobian );
+	std::size_t const size = residual.size();
+	BOOST_TEST_REQUIRE( s.lastRowScales.size() == size );
+	std::vector<double> v( size ), b( size, 0.0 );
+	for ( std::size_t m = 0; m < size; ++m )
+		v[ m ] = std::sin( 0.37*static_cast<double>( m ) + 0.1 );
+	for ( std::size_t row = 0; row < size; ++row )
+		for ( std::size_t col = 0; col < size; ++col )
+			b[ row ] += jacobian[ row*size + col ]*v[ col ];
+	s.solveJacobian( b );
+	double worst = 0.0;
+	for ( std::size_t m = 0; m < size; ++m )
+		worst = std::max( worst, std::abs( b[ m ] - v[ m ] ) );
+	BOOST_TEST_MESSAGE( "J^-1 J v - v: " << worst << " after " << s.steps.size() << " steps, the last "
+	                    << s.steps.back().step );
+	BOOST_TEST( worst <= 1.0e-9 );
+	BOOST_TEST( s.timings.factorisations == s.steps.size() );
+	BOOST_TEST( s.timings.unknowns == size );
+	std::vector<double> wrong( size + 1 );
+	BOOST_CHECK_THROW( s.solveJacobian( wrong ), std::logic_error );
+}
+
+/*
+ * THE ASSEMBLY'S THREADS (InverseBandOptions::threads) SHARE OUT NODES, each
+ * writing its own rows in the same order: on Eigen's serial LU the answer is
+ * the same to the bit on one thread and on three, on one sigma domain and two.
+ */
+BOOST_AUTO_TEST_CASE( theAssemblysThreadsLeaveTheAnswerBitForBit )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = band.problem();
+	for ( std::size_t domains : { 1u, 2u } )
+	{
+		std::vector<std::vector<double>> answers;
+		for ( std::size_t threads : { 1u, 3u } )
+		{
+			meq::InverseBandOptions options;
+			options.psiNodes = 17;
+			options.sigmaNodes = 13;
+			options.sigmaDomains = domains;
+			options.threads = threads;
+			std::vector<double> radius, z;
+			meq::inverseBandWarmStart( problem, meq::inverseBandPsiAxis( problem, options ),
+			                           meq::inverseBandSigmaAxis( options ), rays(), radius, z );
+			meq::InverseBandSolution const s = meq::solveInverseBand( problem, options, radius, z );
+			answers.push_back( s.radius );
+			answers.back().insert( answers.back().end(), s.z.begin(), s.z.end() );
+		}
+		BOOST_TEST( answers[ 0 ] == answers[ 1 ], boost::test_tools::per_element() );
+	}
+}
+
 /// The options off their defaults, and the refusals.
 BOOST_AUTO_TEST_CASE( theOptionsTakeEffectAndTheRefusalsNameTheirCause )
 {

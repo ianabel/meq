@@ -106,9 +106,11 @@ namespace
 		return meq::solveInverseBand( band.problem(), options, rays() );
 	}
 
-	// The labels: psi_N = 0 at r = 0.45, 1 at r = 0.95, so the band r in
-	// [ 0.5, 0.9 ] is psi_N in ( 0, 1 ).
-	double const innerLabel = 0.5*0.45*0.45, outerLabel = 0.5*0.95*0.95;
+	// The labels, placed so that the band r in [ 0.5, 0.9 ], psi in
+	// [ 0.125, 0.405 ], is psi_N in [ alpha, 1 - alpha ] with alpha = 0.1, as
+	// meq::Run builds it: psi_N = 0 at psi = 0.09, 1 at 0.44.
+	double const bandEdge = 0.1;
+	double const innerLabel = 0.09, outerLabel = 0.44;
 }
 
 BOOST_AUTO_TEST_CASE( theClosedFormsVolumeIsTheIntegralOfItsVPrime )
@@ -131,9 +133,12 @@ BOOST_AUTO_TEST_CASE( everySlotIsTheClosedForm )
 		meq::InverseBandSolution const solution = solve( band, 0, 0 );
 		BOOST_TEST_MESSAGE( "derived counts " << solution.psiAxis.size() << " x " << solution.sigmaAxis.size() );
 		meq::BandFamilyOptions options;
-		options.labels = { 0.1, 0.35, 0.6, 0.8 };
+		// The lines at psi = 0.10125 + 0.35 { 0.1, 0.35, 0.6, 0.8 }, inside
+		// the band away from its edges.
+		double const shift = ( 0.5*0.45*0.45 - innerLabel )/( outerLabel - innerLabel );
+		options.labels = { 0.1 + shift, 0.35 + shift, 0.6 + shift, 0.8 + shift };
 		options.nodes = 17;
-		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0,
+		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 		                                                          endsOf( band ), options );
 		BOOST_TEST( family.lines.size() == 4u );
 		BOOST_TEST( family.s.size() == 17u );
@@ -191,15 +196,48 @@ BOOST_AUTO_TEST_CASE( theFamilysDefaultsAreTheBandsOwnNodes )
 {
 	CircleBand const band;
 	meq::InverseBandSolution const solution = solve( band, 13, 9 );
-	meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0,
+	meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 	                                                          endsOf( band ), meq::BandFamilyOptions() );
 	BOOST_TEST( family.lines.size() == 13u );
 	BOOST_TEST( family.s.size() == 17u );
 	// On the symmetric band each half's s nodes are the band's own sigma nodes.
 	for ( std::size_t j = 0; j < 9; ++j )
 		BOOST_TEST( std::abs( family.lines.front().radius[ j ] - solution.radius[ j ] ) <= 1.0e-13 );
-	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0, endsOf( band ),
+	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ),
 	                                           meq::BandFamilyOptions{ { 0.0001 }, 0, 0, 1.0e-3 } ),
+	                   std::invalid_argument );
+}
+
+/*
+ * THE FIRST AND LAST DEFAULT LABELS ARE alpha AND 1 - alpha TO THE BIT, the
+ * values the band was built from: recovered from the band's psi nodes they
+ * came back 0.10000000000000002, and a file's psi_n[ 0 ] was not the 0.1 it
+ * was configured as (the merge gate's PythonResults). An alpha that is not
+ * the band's is refused.
+ */
+BOOST_AUTO_TEST_CASE( theFamilysEdgeLabelsAreAlphaExactly )
+{
+	CircleBand const band;
+	meq::InverseBandSolution const solution = solve( band, 13, 9 );
+	for ( std::size_t lines : { 2u, 5u, 0u } )
+	{
+		meq::BandFamilyOptions options;
+		options.lines = lines;
+		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+		                                                          0.0, endsOf( band ), options );
+		BOOST_TEST( family.lines.front().normalisedFlux == bandEdge );
+		BOOST_TEST( family.lines.back().normalisedFlux == 1.0 - bandEdge );
+		BOOST_TEST( family.covers( bandEdge, meq::MirrorLabel::PsiN ) );
+		BOOST_TEST( family.covers( 1.0 - bandEdge, meq::MirrorLabel::PsiN ) );
+		// psi_N given as itself is its own label, at the edges too.
+		BOOST_TEST( meq::bandLabelToPsiN( solution, family, meq::MirrorLabel::PsiN, bandEdge, endsOf( band ) )
+		            == bandEdge );
+	}
+	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0, endsOf( band ),
+	                                           meq::BandFamilyOptions() ),
+	                   std::invalid_argument );
+	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.0, 0.4, 0.0, endsOf( band ),
+	                                           meq::BandFamilyOptions() ),
 	                   std::invalid_argument );
 }
 
@@ -209,7 +247,7 @@ BOOST_AUTO_TEST_CASE( aLabelOfAnyKindNamesItsLine )
 	{
 		meq::InverseBandSolution const solution = solve( band, 33, 17 );
 		meq::BandEnds const ends = endsOf( band );
-		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, 0.08, 0.4, 0.0,
+		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
 		                                                          ends, meq::BandFamilyOptions() );
 		double const r = 0.73, psi = 0.5*r*r, psiN = ( psi - innerLabel )/( outerLabel - innerLabel );
 		Exact const e = exactLine( band, r );
