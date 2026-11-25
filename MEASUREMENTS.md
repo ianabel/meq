@@ -24570,10 +24570,10 @@ by case name; the order sweep was a diagnostic setting
 `psi_ax`, `psi_bnd`, the X-point and the exterior modes: the factorised
 gradient holds the face term, the label columns theirs
 (`addReactionFaceColumns()`), `assembleSourceDerivative()` its share of
-`dR/dp`, and `applyRetainedJacobian()` subtracts the face term's part above
-the floor, `N( x )`, from the residual it differences and adds `N'( x ) t`
-(`addReactionFaceExcess()`), so its premise -- the residual less the source
-and `N` is affine -- holds. `LinearisedSolve`'s
+`dR/dp`, and `applyRetainedJacobian()` differences the residual with the
+source and the face term's part above the floor, `N`, held out of it, and
+adds `N'( x ) t` (`addReactionFaceExcess()`) beside the source's, so its
+premise -- the residual less the source and `N` is affine -- holds (M-582). `LinearisedSolve`'s
 `aTauThatFollowsTheReactionIsInTheBorderedTangent`: the manufactured
 normalised source, `k = 2`, nine cells, `psi_bnd` at a limiter point,
 `theta = 50` (861 of 1458 face points follow); the bordered tangent in
@@ -24585,7 +24585,7 @@ converged to round-off, bound 1e-8 as its fixed-`tau` twins':
 | double | 5.6e-12 | 6.1e-14 | 9.8e-14 |
 | single | 2.5e-3 (not asserted: the reference's own floor, as the twins') | 2.5e-5 | 4.2e-5 |
 | double, `N'( x ) t` dropped | 6.4e-4 | 4.0e-6 | 2.8e-5 |
-| double, `N` not subtracted | 2.8e-4 | 1.1e-6 | 2.8e-7 |
+| double, `tau` not held at its floor | 2.8e-4 | 1.1e-6 | 2.8e-7 |
 | double, `dR/d lambda` without its face term | 8.4e-4 | 7.3e-6 | 1.3e-5 |
 | double, the label columns without theirs | 8.5e-4 | 7.3e-6 | 1.3e-5 |
 
@@ -25200,6 +25200,156 @@ from the last rung and a direction's tail is below a tenth of it. On GF1 at
 (its first step 0.42 of the extent: nine nodes a half hold no discrete
 solution near the start), and the ladder refines that rung and solves at 17 x
 2 x 33 (`gf1sBandSolvesWhereItsFirstRungCannot`).
+
+### M-582
+
+**THE RETAINED LINEARISATION'S APPLIED `J` HOLDS EVERY NON-LINEAR TERM OUT OF
+THE RESIDUALS IT DIFFERENCES.** `applyRetainedJacobian()` -- what
+`solveLinearised()` and `linearisedTangent()` refine against, and so every
+retained tangent: `solveTangent()`, the `q`-driven loop's, a session's --
+recovers `J t` as `[ A( x + s t ) − A( x ) ]/s` with `s t` at the state's own
+size, and adds the source's `S'( x ) t` and a following `τ`'s `N'( x ) t`
+exactly. `A` is the residual with the source and the face term above the
+floor `τ_b` held out of it (`SourceIntegrator::holdOut()`, read by the host
+element loop, the device integrand and the cut route's hooks;
+`ReactionFollowingStabilization::holdAtFloor()`), so nothing whose size scales
+with the moved state enters the subtraction. Evaluated at `x + s t` and
+subtracted instead, the source and `N` cancel only to the rounding of their own
+size there, which a Boltzmann factor makes any size.
+
+**Linearity** (`meq::tests::appliedLinearity()`, `AppliedLinearity.hpp`): the
+bordered images of `v`, `w` and `v + w`, each moving the state to another
+place, and the miss `‖A v + A w − A( v + w )‖` against
+`C u ‖A‖ ( ‖v‖ + ‖w‖ )`, `C = 1e3`; the source and `N` subtracted, then held.
+
+| fixture | `θ` | double, subtracted | double, held | single, subtracted | single, held |
+|---|---|---|---|---|---|
+| three species, `M = 6`, 2e19, the vacuum's curve, `k = 2`, level 0 (`RotatingMirror`'s `border/theAppliedOperatorIsLinear`) | mirror's `τ` | 8.9 (3.7e-11) | 2.1e-14 (3.7e-11) | NaN | 1.4e-5 (2.0e-2) |
+| | 10 | 8.6e41 (3.8e29; `‖A‖` 7.4e39) | 2.1e-14 (3.7e-11) | NaN | 1.5e-5 (2.0e-2) |
+| the `q`-driven box (`ReconstructionTangent`'s `theLoopsAppliedOperatorIsLinear`) | 1 (constant) | 1.3e-15 (1.9e-12) | 1.3e-15 (1.9e-12) | 7.3e-7 (1.0e-3) | 7.1e-7 (1.0e-3) |
+| | 10 | 1.5e-15 (2.0e-12) | 1.2e-15 (2.0e-12) | 8.3e-7 (1.1e-3) | 6.8e-7 (1.1e-3) |
+
+On the three-species mirror the apply was not an operator at all; geq's
+single-species mirror in the fixed-radius gauge reads round-off either way
+(2.2e-14 in double, 1.2e-5 against 1.9e-2 in single), too mild to show it.
+On the session's three-species mirror in the midplane gauge the same check
+reads 3.8e-9 subtracted and 2.6e-14 held in double, 1.1 and 1.3e-5 in single
+(M-SESSION-13 on `manta/session`, with the operator bisected block by block).
+
+**The `q`-driven loop's tangents** (`ReconstructionTangent`'s
+`theLoopsTangentsWritten`, run by name: the box at `θ = 10`, the tangents
+along knots 0 and 3, refined and bare), before against after, of the largest
+entry: 6.6e-15 and 4.8e-15 refined in double, the bare back-solves to the bit;
+3.9e-6 and 2.1e-6 refined in single, `d psi_ax` 3.8e-8 and 3.8e-7 of itself.
+That is inside single's own floor on the box: single's refined tangents read
+1.1e-5 and 3.2e-6 from double's before and 1.4e-5 and 3.8e-6 after, its bare
+ones 1.3e-4 and 2.0e-5 either way. The box's MHD source is mild at the moved
+state, so the loop's tangents did not carry the defect beyond that floor.
+
+Double's `J v` moves by its old rounding: on the session's mirror 4.0e-11 at
+most. `LinearisedSolve` reads 5.6e-12 on its following-`τ` tangent in double
+and 2.5e-3 in single as before, and its and `TangentConvergence`'s `debug` and
+`cuda` arms pass in the single tree, the device integrand holding the source
+out on the refinement's applies. The cut route's hooks hold it out too; no
+apply reaches them today, the retained linearisation being refused on the
+cut rule under a Device (`addSourceColumns()`, CE-6).
+
+**Setup.** `fix/retained-apply` from `main` at `5e34b28`, double
+(`install-nocuda`) and single (`install-single`), `MKL_NUM_THREADS = 1`,
+`OMP_NUM_THREADS = 4`; "subtracted" is the parent commit. **Reproduce.**
+`RotatingMirror --run_test=border/theAppliedOperatorIsLinear`,
+`ReconstructionTangent --run_test=theLoopsAppliedOperatorIsLinear`, and by name
+`--run_test=theLoopsTangentsWritten`, which writes
+`ReconstructionTangent-tangents-<format>.txt` to compare across commits.
+
+### M-583
+
+**A SESSION'S WARM RESOLVE AGAINST ITS COLD SOLVE IN SINGLE: THE FIRST
+QUANTITY THEY PART ON IS THE REMAINDER'S EXTERIOR DATUM, ROUNDED AS THE WHOLE
+FLUX BEFORE `ψ_c` WAS SUBTRACTED; FORMED IN DOUBLE, THE NEWTON FLOOR FALLS
+TWENTYFOLD AND WARM MEETS COLD TO 7e-7 IN `ψ_h`.** `RotatingMirror`'s
+`midplane/warmAndColdAgainstDouble`, run by name in single and then in double
+with `MEQ_WARM_GAP_FILE` naming one file: the three-species mirror at `k = 2`,
+level 0, the cut rule with fitted ends, the host's `θ = 10`, `Ω` 1% up, warm
+from the answer at `Ω`, cold from the vacuum; single's answers matched onto
+double's rows by place (117 rows carry other indices, TODO's edge-marking
+tie), each evaluated by double's residual, double's answer evaluated by
+single's at double's own borders (labels, knots, exterior coefficients) with
+no Newton step taken. Each block's gap is relative to its own largest value.
+
+| | before | after |
+|---|---|---|
+| single's Newton, its last merits | 1.8e-8, 2.1e-8 (cold); 2.2e-8, 2.0e-8 (warm) | 9.1e-10 (cold), 9.9e-10 (warm) |
+| warm against cold: `q_h`, `ψ_h`, trace | 1.6e-5, 2.9e-4, 3.2e-4 | 3.2e-6, 7.4e-7, 8.3e-7 |
+| warm against cold: `ψ_inner`, `ψ_bnd` | 1.9e-8, 2.1e-8 | 2.4e-10, 6.3e-10 |
+| warm against cold: exterior coefficients, of the largest | 2.6e-7 | 3.6e-10 |
+| each single answer against double's: `q_h`, `ψ_h` | 4.0e-5 to 4.6e-5, 2.2e-4 to 3.1e-4 | 4.9e-5, 2.0e-4 |
+| double's residual at each single answer | 5.2e-8, 7.8e-8, flux rows | 4.6e-8, flux rows |
+| single's residual at double's bordered answer | 2.3e-8, flux rows | 2.1e-8, flux rows |
+
+**Bisected, before.** Double's answer has residual 1.5e-16, and 1.6e-10 rounded
+to float (its potential and trace rows) -- the format's own floor. At each
+single answer double's residual is 5e-8 to 8e-8, all in the flux rows of the
+elements beside `Γ_h` (`ρ` 2.5 to 2.7), and single's own residual at double's
+bordered answer is 2.3e-8 there, the same rows. Taken apart, the whole of
+that is in the LOAD: single's residual at the zero state misses double's by
+2.29e-8 of the 2.29e-8, the field's part agreeing. The flux rows' load beside
+`Γ_h` is the transferred exterior datum `−( g − ψ_c )`
+(`PathTraceCoefficient` in `prepare()`), and `g`, the modal sum
+`Σ a_n C_n` -- the whole flux on `Γ`, `ψ_c`'s size -- was an
+`mfem::PositionFunction`, so rounded to `real_t` before `ψ_c` was subtracted
+from it: the remainder's datum carried float's rounding of the whole flux,
+1e-3 of the remainder's own load there. And it reads the live coefficients,
+so that rounding moved with every Newton step's `a`: single's residual had a
+floor of 2e-8 against its format's 1.6e-10, and warm and cold each stopped
+somewhere in it.
+
+**After**, `setExteriorCoupling()`'s datum is double
+(`installExteriorDatum()`), the remainder formed in double and rounded once:
+the floor and the scatter go, and warm meets cold to the figures above. What
+remains between the builds -- single's answers 2e-4 of `ψ_h`'s largest from
+double's, 4.6e-8 of double's residual in the same rows, single's load 2.1e-8
+from double's at the same borders -- is no longer noise: single's own Newton
+goes to 9e-10 and its two answers agree, so it is a fixed difference between
+the builds' loads beside `Γ_h`, not located. `ψ_h` is the remainder
+`ψ − ψ_c`, small beside `ψ_c`: the labels, total flux, meet double's to 5e-9.
+
+**The session's cases in single, after** (`RunSession`, `BandEdgeSweep`; before
+as M-SESSION-12 and M-SESSION-6 have them):
+
+| case | warm against cold |
+|---|---|
+| mirror, `k = 2`, cut rule | state 2.1e-6 (`q_h` 2.1e-6, `ψ_h` 5.2e-7, trace 6.8e-7) |
+| mirror, `k = 2`, fixed rule | state 1.9e-6 (`q_h` 1.9e-6, `ψ_h` 5.2e-7, trace 7.3e-7) |
+| mirror, `k = 3`, cut rule | state 6.1e-6 (`q_h` 6.1e-6, `ψ_h` 2.3e-5, trace 2.3e-5) |
+| mirror, `k = 3`, fixed rule | state 4.8e-6 (`q_h` 4.8e-6, `ψ_h` 1.4e-5, trace 1.4e-5) |
+| mirror, the content's band tables | 2.4e-6 |
+| the rectangle (`rotating-normalised.toml`) | 9.3e-6, unchanged |
+| GF1 | state 3.7e-6, labels 2.9e-7, knots 4.5e-8, unchanged |
+
+Before, the mirror read 8.3e-6 to 2.5e-5 of the state and 6.6e-6 for the band
+tables (M-SESSION-12). The rectangle and GF1 do not move, so their gap is
+another cause; and `q_h` everywhere, and `ψ_h` at `k = 3`, are still above 5e-7.
+
+**The check on `main`** (`RotatingMirror`'s
+`border/theExteriorLoadIsTheRemaindersToWorkingPrecision`): geq's mirror in
+the fixed-radius gauge, `k = 2`, level 0, the solver's load (its residual at
+the zero state, flux rows) against the same load assembled from the
+remainder formed in double -- the solver's path, coefficients, modes and
+conductor field -- under `C u ‖load‖`, `C` four roundings a term over two
+faces' three rule points, 24. Single reads 1.4e-8 against a bound of 3.1e-10
+with `g` rounded first, and 0 after; double 0 either way. geq's mirror is
+milder than the three-species one -- 1.3e-4 of its load against 1e-3 --
+and the check still sees it by 45 times.
+
+**Setup.** The bisection and the session's cases on `fix/single-warm-gap`
+(`manta/session` at `d923ca8` with `main` at `d8a9ee5`), the check on
+`fix/exterior-datum` from `main` at `6971e16`; double and single,
+`MKL_NUM_THREADS = 1`, `OMP_NUM_THREADS = 4`. **Reproduce.** `RotatingMirror
+--run_test=midplane/warmAndColdAgainstDouble` on `manta/session` with
+`MEQ_WARM_GAP_FILE` set, in single, then in double, then in single again (the
+second single run reads double's answer);
+`border/theExteriorLoadIsTheRemaindersToWorkingPrecision`.
 
 ### M-584
 

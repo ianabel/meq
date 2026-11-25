@@ -1530,6 +1530,19 @@ namespace meq
 			 */
 			void setExternalCutFlags( mfem::Array< int > const *flags );
 
+			/**
+			 * THE SOURCE HELD OUT OF THE RESIDUAL, while @a on:
+			 * AssembleElementVector() returns zero on every element, cut or
+			 * not, and the device integrand and the cut route's hooks read
+			 * isHeldOut() and do the same (SolverSourceHooks::sourceHeld()).
+			 * What GradShafranovSolver::applyRetainedJacobian() evaluates the
+			 * residual's affine part with; the gradient is untouched.
+			 */
+			void holdOut( bool on );
+
+			/// holdOut()'s state.
+			bool isHeldOut() const;
+
 			/// The patch's entry for mesh element @a element, or null: whether
 			/// it takes the X-point's split rather than its own certificate.
 			bool onXPointPatch( int element ) const;
@@ -1947,6 +1960,9 @@ namespace meq
 			/// setExternalCutFlags(). Borrowed; null is none.
 			mfem::Array< int > const *externalCut = nullptr;
 
+			/// holdOut().
+			bool heldOut = false;
+
 			/// Whether setExternalCutFlags() names @a element.
 			bool externallyCut( int element ) const;
 
@@ -2088,6 +2104,7 @@ namespace meq
 			bool cutTerms( bool gradient, mfem::Vector const &potential, mfem::Array<int> const *&elements,
 			               int const *&flags, mfem::Vector const *&terms ) override;
 			void finished() override;
+			bool sourceHeld() const override;
 
 		private:
 			GradShafranovSolver *solver;
@@ -3805,7 +3822,9 @@ namespace meq
 			 * A REACTION-FOLLOWING tau IS CARRIED: the factorised gradient
 			 * holds its face term, the label columns theirs
 			 * (addReactionFaceColumns()), and the refinement's applied J
-			 * subtracts its non-affine part (applyRetainedJacobian()).
+			 * differences residuals with every non-linear term held out --
+			 * the source, and the face term above its floor -- and adds their
+			 * derivatives (applyRetainedJacobian()).
 			 *
 			 * Refused, with the reason: a prescribed current, the free
 			 * circuit currents, an inverse solve, the bordered midplane gauge
@@ -3875,6 +3894,18 @@ namespace meq
 			void linearisedTangent( mfem::Vector const &dRdp, std::vector<double> const &dCdp,
 			                        mfem::Coefficient *boundaryDerivative, mfem::Vector &dx,
 			                        std::vector<double> &ds, int passes = linearisedRefinementPasses );
+
+			/**
+			 * [ J C ; B D ] [ @a dx ; @a ds ] AT THE HELD LINEARISATION, J
+			 * APPLIED as solveLinearised()'s refinement applies it and not
+			 * through the factors: @a out state-sized, its essential trace
+			 * rows zero, and @a borders one per border. What a test checks a
+			 * solve's residual with, in either build.
+			 * @throws std::logic_error when no valid linearisation is held, or
+			 *         for a @a ds that is not one per border.
+			 */
+			void applyLinearised( mfem::Vector const &dx, std::vector<double> const &ds, mfem::Vector &out,
+			                      std::vector<double> &borders ) const;
 
 			/**
 			 * AN ESTIMATE OF 1/sigma_min OF THE HELD BORDERED MATRIX, from the
@@ -8871,8 +8902,17 @@ namespace meq
 
 			/// `g` on Gamma, or empty. Wrapped in a PathTraceCoefficient and
 			/// added to the FLUX right hand side in prepare(), which is where a
-			/// non-homogeneous datum belongs; see the long note there.
-			mfem::PositionFunction exteriorDatumFunction;
+			/// non-homogeneous datum belongs; see the long note there. IN
+			/// DOUBLE, whatever real_t is: prepare() subtracts psi_c from it
+			/// and rounds the remainder once (installExteriorDatum()).
+			std::function<double( mfem::Vector const & )> exteriorDatumFunction;
+
+			/// setExteriorDatum() for a datum that is already double:
+			/// setExteriorCoupling()'s modal sum, which is psi on Gamma, of
+			/// psi_c's size, so that rounded to real_t before psi_c is
+			/// subtracted it carries real_t's rounding of the whole flux into
+			/// the remainder's load (MEASUREMENTS.md M-583).
+			void installExteriorDatum( std::function<double( mfem::Vector const & )> g );
 			std::unique_ptr<mfem::PathTraceCoefficient> exteriorDatumCoefficient;
 			/// The flux equation's load, which carries the transferred exterior
 			/// datum. A POINTER, and not a value, because prepare() is re-entrant

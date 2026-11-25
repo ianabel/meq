@@ -103,6 +103,7 @@
 #include "meq/Profiles.hpp"
 #include "meq/RotatingSource.hpp"
 
+#include "convergence/AppliedLinearity.hpp"
 #include "convergence/ConvergenceHarness.hpp"
 #include "convergence/GeqReference.hpp"
 #include "convergence/MirrorMachine.hpp"
@@ -5983,6 +5984,112 @@ BOOST_AUTO_TEST_CASE( theBorderedGaugeRefusesWhatItCannotCarry )
 	std::unique_ptr<MirrorRun> const misfitRun = runMirror( misfit );
 	BOOST_TEST( !misfitRun->converged );
 	BOOST_TEST( misfitRun->failure.find( "another mesh" ) != std::string::npos, misfitRun->failure );
+}
+
+/*
+ * THE RETAINED LINEARISATION'S APPLIED OPERATOR IS LINEAR TO WORKING
+ * PRECISION (MEASUREMENTS.md M-582): three species at M = 6, 2e19, on the
+ * vacuum's curve, k = 2, level 0, at the mirror's tau and the host's
+ * theta = 10, by meq::tests::appliedLinearity(). Carbon's Boltzmann factor
+ * makes the source and c = ( 1/R ) dF/dpsi at the apply's moved state far
+ * larger than J t, so a non-linear term evaluated there and subtracted is
+ * the miss; geq's single-species mirror is too mild to show it.
+ */
+BOOST_AUTO_TEST_CASE( theAppliedOperatorIsLinear )
+{
+	MirrorProfiles const three = threeSpecies( 2.0e19, meq::RotatingSource::Gauge::FixedCurve );
+	for ( double const theta : { 0.0, 10.0 } )
+	{
+		Options o;
+		o.order = 2;
+		o.level = 0;
+		o.stem = vacuumStem;
+		o.profiles = &three;
+		o.tauFollowsReaction = theta;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		run->solver->linearise( run->solver->state() );
+		meq::tests::AppliedLinearity const probe = meq::tests::appliedLinearity( *run->solver );
+		std::printf( "  theta %g: ||A v + A w - A( v + w )|| %.3e against C u ||A|| ( ||v|| + ||w|| ) = %.3e "
+		             "(||A|| >= %.3e)\n", theta, probe.miss, probe.bound, probe.operatorNorm );
+		std::fflush( stdout );
+		BOOST_TEST( probe.miss <= probe.bound, "theta = " << theta << ": the applied operator misses linearity by "
+		            << probe.miss << ", over C u ||A|| ( ||v|| + ||w|| ) = " << probe.bound << ": a non-linear "
+		            "term of the residual is evaluated at the moved state x + s t and subtracted, where holding it "
+		            "out (applyRetainedJacobian()) leaves nothing of the moved state's size" );
+	}
+}
+
+/*
+ * THE REMAINDER'S EXTERIOR LOAD IS THE REMAINDER'S, TO WORKING PRECISION
+ * (MEASUREMENTS.md M-583): under the filament split the flux rows' load on
+ * Gamma_h transfers -( g - psi_c ), g the modal sum sum a_n C_n -- the whole
+ * flux on Gamma, of psi_c's size -- so the load is the remainder's only if the
+ * difference is formed before real_t rounds it. geq's mirror in the
+ * fixed-radius gauge, k = 2, level 0: the solver's load (its residual at the
+ * zero state, flux rows) against the same load assembled here from the
+ * remainder formed in double -- the solver's own path, coefficients, modes and
+ * conductor field -- under C u ||load||. C counts the roundings a row's entry
+ * takes: each of a row's terms is a face point's value rounded once, weighted
+ * and summed, so four roundings a term, and a row of the flux block meets at
+ * most two faces of Gamma_h, each at the rule's points (2k, as the solver's).
+ * One bound in both builds.
+ */
+BOOST_AUTO_TEST_CASE( theExteriorLoadIsTheRemaindersToWorkingPrecision )
+{
+	Options o;
+	o.order = 2;
+	o.level = 0;
+	o.stem = borderStem;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	meq::GradShafranovSolver &solver = *run->solver;
+
+	std::vector<double> const coefficients = solver.exteriorCoefficients();
+	meq::ExteriorDtN const *dtn = run->dtn.get();
+	meq::ConductorField const *filaments = &run->filaments;
+	int const first = meq::ExteriorDtN::firstMode();
+	mfem::PathTraceCoefficient remainder( *run->domain->path, [ & ]( mfem::Vector const &x )
+	{
+		double total = 0.0;
+		for ( std::size_t i = 0; i < coefficients.size(); ++i )
+			total += coefficients[ i ]*dtn->basis( first + static_cast<int>( i ), x( 0 ), x( 1 ) );
+		return static_cast<mfem::real_t>( -( total - filaments->psi( x( 0 ), x( 1 ) ) ) );
+	} );
+	mfem::Vector reference( solver.fluxSpace().GetVSize() );
+	reference = 0.0;
+	{
+		mfem::LinearForm form;
+		form.Update( &solver.fluxSpace(), reference, 0 );
+		form.UseDevice( false );
+		form.AddBdrFaceIntegrator( new mfem::VectorBoundaryFluxLFIntegrator( remainder, 1.0 ),
+		                           run->domain->gammaHMarker );
+		form.Assemble();
+	}
+
+	mfem::Vector zero( solver.state() ), residual;
+	zero = 0.0;
+	solver.evaluateResidual( zero, residual );
+	// The residual is R( x ) = F( x ) - b: its flux rows at the zero state are
+	// minus the load.
+	double miss = 0.0, size = 0.0;
+	for ( int i = 0; i < reference.Size(); ++i )
+	{
+		double const d = static_cast<double>( residual( i ) ) + static_cast<double>( reference( i ) );
+		miss += d*d;
+		size += static_cast<double>( reference( i ) )*static_cast<double>( reference( i ) );
+	}
+	miss = std::sqrt( miss );
+	size = std::sqrt( size );
+	double const u = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+	int const points = mfem::IntRules.Get( mfem::Geometry::SEGMENT, 2*o.order ).GetNPoints();
+	double const bound = 4.0*2.0*points*u*size;
+	std::printf( "\n  THE REMAINDER'S EXTERIOR LOAD: the solver's against the remainder formed in double, %.3e "
+	             "of a load of %.3e, against C u ||load|| = %.3e\n", miss, size, bound );
+	std::fflush( stdout );
+	BOOST_TEST( miss <= bound, "the solver's exterior load misses the remainder's by " << miss << " of a load of "
+	            << size << ": the whole flux on Gamma is rounded to real_t before psi_c is subtracted from it, so "
+	            "the remainder carries that rounding; forming g - psi_c in double before rounding fixes it" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

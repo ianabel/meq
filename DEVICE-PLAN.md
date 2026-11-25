@@ -730,8 +730,8 @@ the pair under a Device. Its device route is `FaceTau` given that total and
 those tests at the seam's points. **What still runs on one
 host core under a Device, and is why the refusal stands:** the border columns'
 face term (`addReactionFaceColumns()`), the retained linearisation's applied
-`J`, which subtracts the face term's non-affine part
-(`addReactionFaceExcess()`), the frozen `τ` the reconstruction
+`J`, which adds the face term's derivative
+(`addReactionFaceExcess()`) to residuals with the non-linear terms held out, the frozen `τ` the reconstruction
 reads (`freeze()`, through the per-element route), the reconstruction's
 tangent (`reconstructFields()`, `ReconstructTangent()`'s per-element route with
 `dτ` a host stabilization, M-575), and the whole residual for

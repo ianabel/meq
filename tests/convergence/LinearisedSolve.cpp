@@ -498,7 +498,8 @@ BOOST_AUTO_TEST_CASE( theXPointBorderIsInTheTangent ) { bordersAgainstSolves( Ed
  * AND BESIDE A tau THAT FOLLOWS THE REACTION (setTauFollowsReaction()): the
  * factorised gradient's face term, the label columns' (addReactionFaceColumns()),
  * dR/d lambda's (assembleSourceDerivative()) and the refinement's applied J,
- * which subtracts the face term's non-affine part (applyRetainedJacobian()),
+ * which differences residuals with the non-linear terms held out and adds
+ * their derivatives (applyRetainedJacobian()),
  * against the same difference of two converged solves, psi_bnd at the
  * limiter point.
  */
