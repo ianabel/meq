@@ -106,13 +106,17 @@ namespace meq
 
 	/**
 	 * setTauFollowsReaction()'s stabilisation as the device seam takes it:
-	 * `tau = max( floor( x ), theta |K|/|dK|/( k + 1 ) c+ )` at each face
-	 * point, `c = (1/R) dF/dpsi` at the point's own `u + psi_c`, with
-	 * `d tau/d u` the central difference of `dF/dpsi` the host's EvalGrad()
-	 * takes -- exactly what the stabilisation's Eval() and EvalGrad() return,
-	 * which is the promise its EvaluatedByCaller() makes. Inactive unless the
-	 * solver has the stabilisation, its floor describes itself as an
-	 * mfem::HDGStabilizationRule, and upstream's seam takes the problem
+	 * `tau = max( floor( x ), T_K )` at each face point of element K, T_K
+	 * the per-element table the solver refreshes on the device before every
+	 * residual and gradient (DevicePlasmaLoops::elementTau()), with
+	 * `d tau/d u` and `d tau/d uhat` zero at fixed T_K, and the gradient's
+	 * rank-one block through NPCGradient( ..., dtau, tau_grad ): `dtau` the
+	 * max()'s indicator times the block's weight, 0 at a tie, and `tau_grad`
+	 * g_K. Exactly the stabilisation's Eval() and ElementTauDiffusionIntegrator's
+	 * block, which is the promise its EvaluatedByCaller() makes. Inactive
+	 * unless the solver has the stabilisation, its floor describes itself as
+	 * an mfem::HDGStabilizationRule, the table is the device's, and
+	 * upstream's seam takes the problem
 	 * (DarcyHybridization::CanBatchFaceStabilization()).
 	 */
 	struct DeviceFaceTauInputs
@@ -120,17 +124,12 @@ namespace meq
 		bool active = false;
 		/// The floor, tau_b: the stabilisation the following one is raised from.
 		mfem::HDGStabilizationRule floor{};
-		double theta = 0.0;
-		int degree = 0;
-		/// |K|/|dK| per element.
-		double const *size = nullptr;
-		int sizeCount = 0;
-		/// psi_c at every seam point, `( pair, point )` at `pair*pointsPerPair
-		/// + point` (DarcyHybridization::FaceStabilizationPoints()'s
-		/// numbering); empty when no conductor field is split off.
-		double const *shift = nullptr;
-		int shiftCount = 0;
-		int pointsPerPair = 0;
+		/// T_K per element and g_K ( dofs x elements ), device vectors the
+		/// solver refreshes in place; borrowed.
+		mfem::Vector const *follow = nullptr;
+		mfem::Vector const *gradient = nullptr;
+		/// GradShafranovSolver::setElementTauBlockWeight()'s weight, borrowed.
+		double const *blockWeight = nullptr;
 	};
 
 	/// What the integrand needs besides the live source, all of it fixed for
@@ -200,14 +199,10 @@ namespace meq
 		mfem::Array<int> flags;
 		mfem::Array<int> offsetsOfShift;
 		mfem::Vector shift;
-		/// DeviceFaceTauInputs' two tables, per mesh like the conductor cache.
-		mfem::Vector elementSize;
-		mfem::Vector faceShift;
 
 		int coilCount = 0;
 		int elementCount = 0;
 		int shiftCount = 0;
-		int faceShiftCount = 0;
 
 		/*
 		 * HOST SHADOWS, KEPT ONLY SO refresh() CAN TELL A CHANGED BUFFER FROM
@@ -224,8 +219,6 @@ namespace meq
 		std::vector<int> flagShadow;
 		std::vector<int> offsetShadow;
 		std::vector<double> shiftShadow;
-		std::vector<double> sizeShadow;
-		std::vector<double> faceShiftShadow;
 		bool populated = false;
 
 		/**

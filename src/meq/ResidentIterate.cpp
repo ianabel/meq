@@ -348,6 +348,28 @@ namespace meq
 		return plasmaScatterKernel( inputs, out.ReadWrite() );
 	}
 
+	bool DevicePlasmaLoops::elementTau( SourceView const &source, DeviceConstants const &constants,
+	                                    mfem::Vector const &state, int potentialStart, mfem::Vector const &scale,
+	                                    mfem::Vector &follow, mfem::Vector *gradient ) const
+	{
+		if ( status <= 0 )
+			return false;
+		if ( constants.elementCount != elements || scale.Size() != elements )
+			return false;
+		follow.SetSize( elements );
+		follow.UseDevice( true );
+		mfem::real_t *const t = follow.Write();
+		mfem::real_t *g = nullptr;
+		if ( gradient != nullptr )
+		{
+			gradient->SetSize( elements*dofs );
+			gradient->UseDevice( true );
+			g = gradient->Write();
+		}
+		return elementTauKernel( view( PlasmaQuantity::ElementTau, source, constants, state, potentialStart, 1.0 ),
+		                         scale.Read(), t, g );
+	}
+
 	bool DevicePlasmaLoops::integrateIntegrand( PsiIntegrandView const &integrand,
 	                                            mfem::Array<KnotView> const &knots,
 	                                            mfem::Vector const &potential, int potentialStart,

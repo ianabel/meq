@@ -8774,10 +8774,6 @@ namespace meq
 			mutable std::vector<double> foldLambda;
 			mutable long foldLambdaSequence = -1;
 			mutable int foldLambdaElements = -1;
-			mutable std::vector<double> faceTauShift;
-			mutable long faceTauShiftSequence = -1;
-			mutable int faceTauShiftElements = -1;
-			mutable int faceTauPointsPerPair = 0;
 			/// setFaceTauSeam().
 			bool faceTauSeamAllowed = true;
 
@@ -10064,6 +10060,14 @@ namespace meq
 			 * would change the NPC operator's own integrand under it.
 			 */
 			bool plasmaLoopsAvailable( SourceView &view ) const;
+
+			/// setTauFollowsReaction()'s per-element table, T_K scaled by
+			/// @a scale and with @a gradient g_K, by a kernel under a Device
+			/// (DevicePlasmaLoops::elementTau()); false, having made nothing,
+			/// where it cannot -- no Device or kernels, the seam switched off,
+			/// the cut rule, or the plasma loops unavailable.
+			bool deviceElementTau( mfem::Vector const &state, int potentialStart, mfem::Vector const &scale,
+			                       mfem::Vector &follow, mfem::Vector *gradient ) const;
 
 			/// refreshPlasmaComponent()'s mask update alone.
 			void refreshPlasmaComponentMask( mfem::Vector const &state );

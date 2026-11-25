@@ -170,83 +170,58 @@ namespace meq
 				 * test are SourceIntegrator::reactionAtTotal()'s, which
 				 * GradientIntegrand shares. d tau/d uhat is zero: c reads u.
 				 */
+				/*
+				 * THE PER-ELEMENT tau AT A FACE POINT: max( floor, T_K ) read
+				 * from the table by the side's element, zero derivatives at
+				 * fixed T_K. Dtau is ds/dT_K, the max()'s indicator times the
+				 * block's weight, 0 at a tie, as the host's
+				 * ReactionFollowingStabilization::followsAt() takes it.
+				 */
 				struct FaceTau
 				{
-					SourceView view;
-					KnotView const *knots;
-					int const *flags;
-					mfem::real_t const *size;
-					mfem::real_t const *shift;
+					mfem::real_t const *follow;
 					mfem::HDGStabilizationRule floor;
-					SourceReal theta;
-					int degree;
-					int pointsPerPair;
-					bool hasShift;
 
-					/*
-					 * IN DOUBLE, AS THE HOST'S value() AND reactionAtTotal()
-					 * EVALUATE IT (meq::SourceReal): the total flux, c, the
-					 * follow branch and its central difference, rounded to
-					 * real_t once where they are returned.
-					 */
 					MFEM_HOST_DEVICE mfem::real_t operator()(
 						mfem::HDGFacePoint const &pt, mfem::real_t *d1s,
 						mfem::real_t *d2s ) const
 					{
-						mfem::real_t const tauFloor = floor.Eval( pt.x );
 						if ( d1s != nullptr )
 						{
 							*d1s = mfem::real_t( 0 );
 							*d2s = mfem::real_t( 0 );
 						}
-						mfem::real_t const radius = pt.x[ 0 ];
-						if ( flags[ pt.element ] == 0 || !( radius > mfem::real_t( 0 ) ) )
-							return tauFloor;
-						SourceReal const total = hasShift
-							? SourceReal( pt.u ) + SourceReal( shift[ pt.pair*pointsPerPair + pt.point ] )
-							: SourceReal( pt.u );
-						SourceReal const r = radius;
-						SourceReal const c = sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total )/r;
-						SourceReal const scale = theta*SourceReal( size[ pt.element ] )/( degree + 1 );
-						SourceReal const follow = scale*c;
-						if ( !( follow > SourceReal( tauFloor ) ) )
-							return tauFloor;
-						if ( d1s != nullptr )
-						{
-							SourceReal const magnitude = total < SourceReal( 0 ) ? -total : total;
-							SourceReal const step = SourceReal( 1.0e-6 )*( magnitude + SourceReal( 1.0e-3 ) );
-							SourceReal const dc =
-								( sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total + step )
-								  - sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total - step ) )
-								/( SourceReal( 2 )*step*r );
-							*d1s = static_cast<mfem::real_t>( scale*dc );
-						}
-						return static_cast<mfem::real_t>( follow );
+						mfem::real_t const tauFloor = floor.Eval( pt.x );
+						mfem::real_t const t = follow[ pt.element ];
+						return t > tauFloor ? t : tauFloor;
+					}
+				};
+
+				struct FaceTauWeight
+				{
+					mfem::real_t const *follow;
+					mfem::HDGStabilizationRule floor;
+					mfem::real_t weight;
+
+					MFEM_HOST_DEVICE mfem::real_t operator()(
+						mfem::HDGFacePoint const &pt, mfem::real_t *,
+						mfem::real_t * ) const
+					{
+						return follow[ pt.element ] > floor.Eval( pt.x ) ? weight : mfem::real_t( 0 );
 					}
 				};
 
 				FaceTau faceTau() const
 				{
-					refresh();
-					return FaceTau{
-						cached,
-						countedDeviceRead( constants->knots, __LINE__ ),
-						countedDeviceRead( constants->flags, __LINE__ ),
-						countedDeviceRead( constants->elementSize, __LINE__ ),
-						countedDeviceRead( constants->faceShift, __LINE__ ),
-						faceTauIn.floor,
-						static_cast<SourceReal>( faceTauIn.theta ),
-						faceTauIn.degree,
-						faceTauIn.pointsPerPair,
-						constants->faceShiftCount > 0 };
+					return FaceTau{ faceTauIn.follow->Read(), faceTauIn.floor };
 				}
 
-				/*
-				 * THE VIEW IS REFRESHED ON EVERY CALL, because psi_ax, psi_bnd
-				 * and the current scale are unknowns of the bordered Newton and
-				 * move between residual evaluations inside one step. The knots
-				 * do not move within a solve, so only the scalars are taken.
-				 */
+				FaceTauWeight faceTauWeight() const
+				{
+					return FaceTauWeight{ faceTauIn.follow->Read(), faceTauIn.floor,
+						static_cast<mfem::real_t>( faceTauIn.blockWeight ? *faceTauIn.blockWeight : 1.0 ) };
+				}
+
 				void refresh() const
 				{
 					SourceView fresh{};
@@ -619,13 +594,14 @@ namespace meq
 						Finish const finish{ hooks };
 						gradient = faceTauIn.active
 							? &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( cut ), faceTau(),
-							                     *cutElements, *cutBlocks )
+							                     faceTauWeight(), *faceTauIn.gradient, *cutElements, *cutBlocks )
 							: &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( cut ),
 							                     *cutElements, *cutBlocks );
 					}
 					else
 						gradient = faceTauIn.active
-							? &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( nullptr ), faceTau() )
+							? &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( nullptr ), faceTau(),
+							                     faceTauWeight(), *faceTauIn.gradient )
 							: &hyb->NPCGradient( xLoc, xb.GetBlock( 2 ), gradientIntegrand( nullptr ) );
 					fellBack = fellBack || !hyb->CanBatchNonlinearGradient( faceTauIn.active );
 					mfem::Operator &s = *gradient;
@@ -858,36 +834,6 @@ namespace meq
 			shift.UseDevice( true );
 			countedDeviceRead( shift, __LINE__ );
 		}
-
-		/*
-		 * THE FOLLOWING TAU'S TWO TABLES, per mesh as the conductor cache is,
-		 * and refreshed the same way: |K|/|dK| per element, and psi_c at the
-		 * seam's face points.
-		 */
-		auto fill = []( mfem::Vector &buffer, std::vector<double> &shadow,
-		                double const *values, int count )
-		{
-			shadow.clear();
-			if ( values != nullptr && count > 0 )
-				shadow.assign( values, values + count );
-			buffer.SetSize( count > 0 ? count : 1 );
-			buffer.HostWrite();
-			for ( int k = 0; k < count; ++k )
-				buffer( k ) = static_cast<mfem::real_t>( values[ k ] );
-			if ( count <= 0 )
-				buffer( 0 ) = mfem::real_t( 0 );
-			buffer.UseDevice( true );
-			countedDeviceRead( buffer, __LINE__ );
-		};
-		DeviceFaceTauInputs const &tau = inputs.faceTau;
-		int const sizeCount = tau.active ? tau.sizeCount : 0;
-		if ( first || changed( sizeShadow, tau.size,
-		                       static_cast<std::size_t>( sizeCount ) ) )
-			fill( elementSize, sizeShadow, tau.size, sizeCount );
-		faceShiftCount = tau.active ? tau.shiftCount : 0;
-		if ( first || changed( faceShiftShadow, tau.shift,
-		                       static_cast<std::size_t>( faceShiftCount ) ) )
-			fill( faceShift, faceShiftShadow, tau.shift, faceShiftCount );
 
 		populated = true;
 	}

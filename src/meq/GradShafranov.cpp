@@ -4727,27 +4727,69 @@ namespace
 				                                int degreeIn, std::vector<double> sizeIn )
 					: base( baseIn ), theta( thetaIn ), degree( degreeIn ), size( std::move( sizeIn ) )
 				{
+					floorDescribed = base.GetRule( floorRule );
 				}
 
 				/*
-				 * THE DEVICE SEAM DECLINES THE PER-ELEMENT tau:
-				 * meq::DeviceNPCOperator's FaceTau evaluates a pointwise law,
-				 * and the table's gradient block through upstream's
-				 * NPCGradient( ..., dtau, tauGrad ) is not built (TODO, TAU_K).
-				 * Every route therefore takes MFEM's element loop, which reads
-				 * Eval() and ElementTauDiffusionIntegrator's block.
+				 * THE DEVICE SEAM'S PROMISE: meq::DeviceNPCOperator's FaceTau
+				 * (DeviceNPCDevice.cpp) returns exactly Eval() at every point
+				 * -- max( floor, T_K ) from the floor's rule and the device's
+				 * copy of the table -- and its weight with g_K exactly
+				 * ElementTauDiffusionIntegrator's block. Made only where the
+				 * solver hands the seam the table on the device
+				 * (setSeam()), and the floor describes itself as a rule,
+				 * since one that does not cannot be evaluated off the host.
+				 * Eval() still serves every host route.
 				 */
 				bool EvaluatedByCaller() const override // NOLINT(readability-identifier-naming)
 				{
-					return false;
+					return floorDescribed && seam;
 				}
 
-				/// What FaceTau would need: never written, for the reason
-				/// EvaluatedByCaller() gives.
+				/// What FaceTau needs: false where EvaluatedByCaller() is, and
+				/// nothing is written.
 				bool describeForDevice( DeviceFaceTauInputs &out ) const
 				{
-					(void)out;
-					return false;
+					if ( !EvaluatedByCaller() )
+						return false;
+					out.floor = floorRule;
+					out.follow = &followDevice;
+					out.gradient = &gradientDevice;
+					return true;
+				}
+
+				/// Whether the floor is a rule a kernel can evaluate.
+				bool floorIsRule() const
+				{
+					return floorDescribed;
+				}
+
+				/// Whether the solver hands upstream's seam the device table.
+				void setSeam( bool on )
+				{
+					seam = on;
+				}
+
+				/*
+				 * THE TABLE ON THE DEVICE: where @a table answers true for a
+				 * refresh, T_K and g_K are its, a kernel's
+				 * (DevicePlasmaLoops::elementTau()), into the device vectors
+				 * the seam reads, and copied to the host's table, which every
+				 * host route reads. False is the host loop. Empty is none.
+				 */
+				using DeviceTable = std::function<bool( mfem::Vector const &state, int potentialStart,
+				                                        mfem::Vector const &scale, mfem::Vector &follow,
+				                                        mfem::Vector *gradient )>;
+
+				void setDeviceTable( DeviceTable tableIn )
+				{
+					deviceTable = std::move( tableIn );
+				}
+
+				/// Whether the last refresh was the device's.
+				bool deviceTableTaken() const
+				{
+					return deviceTaken;
 				}
 
 				ConductorField const *conductorShift() const
@@ -4805,6 +4847,18 @@ namespace
 					follow.clear();
 					followGradient.clear();
 					gradientHeld = false;
+					// T_K's scale per element, theta |K|/( ( k + 1 )|dK| )/|K|,
+					// for the device's table.
+					scaleDevice.SetSize( ne );
+					scaleDevice.UseDevice( true );
+					{
+						mfem::real_t *s = scaleDevice.HostWrite();
+						for ( int e = 0; e < ne; ++e )
+						{
+							std::size_t const at = static_cast<std::size_t>( e );
+							s[ e ] = static_cast<mfem::real_t>( theta*size[ at ]/( ( degree + 1 )*area[ at ] ) );
+						}
+					}
 					faceShift.assign( static_cast<std::size_t>( ne ), {} );
 					shiftField = conductors;
 					if ( !conductors )
@@ -4859,7 +4913,36 @@ namespace
 				{
 					if ( frozen )
 						return;
+					deviceTaken = false;
+					if ( deviceTable && scaleDevice.Size() == static_cast<int>( area.size() )
+					     && deviceTable( state, potentialStart, scaleDevice, followDevice,
+					                     gradient ? &gradientDevice : nullptr ) )
+					{
+						deviceTaken = true;
+						mfem::real_t const *t = followDevice.HostRead();
+						follow.assign( t, t + followDevice.Size() );
+						gradientHeld = gradient && gradientDevice.Size() == gradientOffset.back();
+						if ( gradientHeld )
+						{
+							mfem::real_t const *g = gradientDevice.HostRead();
+							followGradient.assign( g, g + gradientDevice.Size() );
+						}
+						return;
+					}
 					tabulate( state.HostRead() + potentialStart, gradient );
+					// The seam reads the device's copy whichever loop made it.
+					if ( seam )
+					{
+						followDevice.SetSize( static_cast<int>( follow.size() ) );
+						followDevice.UseDevice( true );
+						std::copy( follow.begin(), follow.end(), followDevice.HostWrite() );
+						if ( gradient )
+						{
+							gradientDevice.SetSize( static_cast<int>( followGradient.size() ) );
+							gradientDevice.UseDevice( true );
+							std::copy( followGradient.begin(), followGradient.end(), gradientDevice.HostWrite() );
+						}
+					}
 				}
 
 				/// refreshAt() with each element's reading of its points
@@ -5390,6 +5473,13 @@ namespace
 				double theta;
 				int degree;
 				std::vector<double> size;
+				mfem::HDGStabilizationRule floorRule{};
+				bool floorDescribed = false;
+				bool seam = false;
+				DeviceTable deviceTable;
+				bool deviceTaken = false;
+				/// The device's table and T_K's scale per element, for it.
+				mfem::Vector followDevice, gradientDevice, scaleDevice;
 				SourceIntegrator const *source = nullptr;
 				NormalisedSource const *plasma = nullptr;
 				mfem::FiniteElementSpace const *potentialSpace = nullptr;
@@ -11836,19 +11926,6 @@ namespace
 			following = made.get();
 			reactionStabilization = std::move( made );
 			chosen = following;
-			/*
-			 * THE PER-ELEMENT tau's GRADIENT BLOCK IS THE ELEMENT LOOP's
-			 * (ElementTauDiffusionIntegrator), and MFEM's batched
-			 * interior-face gradient, which AssemblyMode::Batched takes, does
-			 * not call it: refused rather than a Jacobian that silently
-			 * drops it. Upstream's NPCGradient( ..., dtau, tauGrad ) carries
-			 * the block on the batched route (TODO, TAU_K).
-			 */
-			if ( assemblyModeChoice == AssemblyMode::Batched )
-				throw std::logic_error( "meq::GradShafranovSolver: setTauFollowsReaction() beside "
-					"AssemblyMode::Batched is not built: the per-element tau's gradient block is added by the "
-					"element loop's face integrator, which MFEM's batched interior-face gradient does not "
-					"call (TODO, TAU_K, the batched and device route)" );
 		}
 		mfem::HDGDiffusionIntegrator *interior = nullptr;
 		mfem::HDGDiffusionIntegrator *boundary = nullptr;
@@ -11966,6 +12043,12 @@ namespace
 			{
 				following->setSource( sourceTerm, plasmaSource() );
 				following->buildFaceCache( *potentialFes, *traceFes, fittedMarker, conductorFieldSet );
+				following->setDeviceTable( [ this ]( mfem::Vector const &state, int potentialStart,
+				                                     mfem::Vector const &scale, mfem::Vector &follow,
+				                                     mfem::Vector *gradient )
+				{
+					return deviceElementTau( state, potentialStart, scale, follow, gradient );
+				} );
 			}
 			// AND THE CACHE HERE RATHER THAN IN prepare(), because this is
 			// where the integrator exists -- it is a local, owned by the form
@@ -12060,7 +12143,7 @@ namespace
 		{
 			using HybridMode = mfem::DarcyHybridization::AssemblyMode;
 			HybridMode const previous = mfem::DarcyHybridization::GetDefaultAssemblyMode();
-			if ( assemblyModeChoice == AssemblyMode::Batched )
+			if ( assemblyModeChoice == AssemblyMode::Batched && !reactionStabilization )
 				mfem::DarcyHybridization::SetDefaultAssemblyMode( HybridMode::Batched );
 			// A STATE-DEPENDENT tau MUST STAY ON THE NON-LINEAR SLOT. Frozen,
 			// EnableHybridization() folds every HDGDiffusionIntegrator into the
@@ -12229,8 +12312,26 @@ namespace
 					mfem::DarcyHybridization::AssemblyMode::Threaded );
 				break;
 			case AssemblyMode::Batched:
-				darcy->GetHybridization()->SetAssemblyMode(
-					mfem::DarcyHybridization::AssemblyMode::Batched );
+				/*
+				 * BESIDE THE PER-ELEMENT tau THE FACES ARE THE SEAM's OR THE
+				 * ELEMENT LOOP's, NEVER MFEM's BATCHED FACE KERNEL: that
+				 * kernel weighs each point by the stabilisation's pointwise
+				 * EvalGrad() and has no way to add the rank-one block of
+				 * T_K's own derivative (ElementTauDiffusionIntegrator), so
+				 * it would build another matrix than the residual's
+				 * Jacobian. Where the device integrand carries the seam,
+				 * NPCGradient( ..., dtau, tauGrad ) batches the faces with
+				 * the block (DeviceNPCOperator); everywhere else the element
+				 * loop does, on the host's default threading -- one thread
+				 * under a Device.
+				 */
+				if ( reactionStabilization )
+					darcy->GetHybridization()->SetAssemblyMode(
+						hostLoopsAreSafe() ? mfem::DarcyHybridization::AssemblyMode::Threaded
+						                   : mfem::DarcyHybridization::AssemblyMode::Serial );
+				else
+					darcy->GetHybridization()->SetAssemblyMode(
+						mfem::DarcyHybridization::AssemblyMode::Batched );
 				break;
 			case AssemblyMode::Serial:
 				darcy->GetHybridization()->SetAssemblyMode(
@@ -14478,60 +14579,31 @@ namespace
 		}
 
 		/*
-		 * THE FOLLOWING TAU THROUGH UPSTREAM'S SEAM, where the seam takes the
-		 * problem. psi_c at its face points is keyed on the seam's own
-		 * ( pair, point ) numbering, which is fixed per mesh, so it is filled
-		 * once per mesh -- the host's face cache, in the seam's order.
+		 * THE PER-ELEMENT tau THROUGH UPSTREAM'S SEAM, where the seam takes the
+		 * problem: FaceTau reads the device's T_K, and the gradient's block
+		 * goes in through NPCGradient( ..., dtau, tauGrad ). Only where the
+		 * table is a kernel's on every element (deviceElementTau()), which a
+		 * cut rule's elements are not; there the element loop carries the
+		 * block.
 		 */
-		// Only where a device operator can be built to take it: the table is
-		// a filament sum at every face point, wasted on a host run.
-		if ( faceTauSeamAllowed && reactionStabilization && darcy && darcy->GetHybridization()
-		     && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) && deviceKernelsBuilt() )
+		if ( reactionStabilization )
 		{
-			auto const &following =
-				static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
-			mfem::DarcyHybridization const &hyb = *darcy->GetHybridization();
-			DeviceFaceTauInputs tau;
-			if ( following.describeForDevice( tau ) && hyb.CanBatchFaceStabilization() )
+			auto &following = static_cast<ReactionFollowingStabilization &>( *reactionStabilization );
+			following.setSeam( false );
+			if ( faceTauSeamAllowed && darcy && darcy->GetHybridization()
+			     && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) && deviceKernelsBuilt()
+			     && !( sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies() ) && following.floorIsRule() )
 			{
-				mfem::Mesh const &mesh = *potentialFes->GetMesh();
-				if ( faceTauShiftSequence != mesh.GetSequence() || faceTauShiftElements != mesh.GetNE() )
-				{
-					faceTauShift.clear();
-					faceTauPointsPerPair = 0;
-					mfem::Array<int> element, face, active;
-					mfem::Vector coord;
-					int nq = 0;
-					if ( hyb.FaceStabilizationPoints( element, face, active, coord, nq ) )
-					{
-						faceTauPointsPerPair = nq;
-						ConductorField const *conductors = following.conductorShift();
-						if ( conductors != nullptr )
-						{
-							int const dim = mesh.SpaceDimension();
-							mfem::real_t const *x = coord.HostRead();
-							faceTauShift.assign( static_cast<std::size_t>( element.Size() )*nq, 0.0 );
-							for ( int pair = 0; pair < element.Size(); ++pair )
-								if ( active[ pair ] )
-									for ( int q = 0; q < nq; ++q )
-									{
-										int const at = pair*nq + q;
-										faceTauShift[ static_cast<std::size_t>( at ) ] =
-											conductors->psi( x[ dim*at ], x[ dim*at + 1 ] );
-									}
-						}
-					}
-					faceTauShiftSequence = mesh.GetSequence();
-					faceTauShiftElements = mesh.GetNE();
-				}
-				if ( faceTauPointsPerPair > 0 )
+				following.setSeam( true );
+				DeviceFaceTauInputs tau;
+				if ( following.describeForDevice( tau ) && darcy->GetHybridization()->CanBatchFaceStabilization() )
 				{
 					tau.active = true;
-					tau.pointsPerPair = faceTauPointsPerPair;
-					tau.shift = faceTauShift.empty() ? nullptr : faceTauShift.data();
-					tau.shiftCount = static_cast<int>( faceTauShift.size() );
+					tau.blockWeight = &elementTauBlockWeight;
 					inputs.faceTau = tau;
 				}
+				else
+					following.setSeam( false );
 			}
 		}
 		return inputs;
@@ -17295,8 +17367,7 @@ namespace
 			return false;
 		auto const &following =
 			static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
-		return following.EvaluatedByCaller() && darcy->GetHybridization()->CanBatchFaceStabilization()
-		       && faceTauPointsPerPair > 0;
+		return following.EvaluatedByCaller() && darcy->GetHybridization()->CanBatchFaceStabilization();
 	}
 
 	bool GradShafranovSolver::deviceIntegrandTaken() const
@@ -17344,6 +17415,28 @@ namespace
 			return false;
 		mfem::Memory<mfem::real_t> const &memory = v.GetMemory();
 		return memory.DeviceIsValid() && !memory.HostIsValid();
+	}
+
+	bool GradShafranovSolver::deviceElementTau( mfem::Vector const &state, int potentialStart,
+	                                            mfem::Vector const &scale, mfem::Vector &follow,
+	                                            mfem::Vector *gradient ) const
+	{
+		/*
+		 * THE PER-ELEMENT tau's TABLE BY A KERNEL, under a Device, on the
+		 * plasma loops' rule -- the source integrator's own -- with the
+		 * device operator's flags and psi_c (plasmaLoopsAvailable()). Not
+		 * beside the cut rule, whose cut elements' T_K and its motion are
+		 * the host's ReactionFollowingStabilization::tabulateElement() (TODO,
+		 * TAU_K).
+		 */
+		if ( !faceTauSeamAllowed || !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || !deviceKernelsBuilt() )
+			return false;
+		if ( sourceIntegrator == nullptr || sourceIntegrator->cutRuleApplies() )
+			return false;
+		SourceView view{};
+		if ( !plasmaLoopsAvailable( view ) )
+			return false;
+		return plasmaLoops.elementTau( view, npcConstants, state, potentialStart, scale, follow, gradient );
 	}
 
 	bool GradShafranovSolver::plasmaLoopsAvailable( SourceView &view ) const

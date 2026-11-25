@@ -104,7 +104,14 @@ namespace meq
 		/// Per element, ONE extreme: the largest reaction ( 1/R ) dF/dpsi over
 		/// the element's points, zero off the plasma, and never below zero.
 		/// elementFold()'s c_K (MEASUREMENTS.md M-347).
-		ReactionPeak = 10
+		ReactionPeak = 10,
+		/// Per element: `sum_q ( w W ) c+`, c = ( 1/R ) dF/dpsi as
+		/// SourceIntegrator::reactionAtTotal() reads it, times the element's
+		/// scale, and with the gradient asked, `sum_q ( w W ) ( dc/dpsi ) phi_j`
+		/// where c > 0, times the same scale, element-major: the per-element
+		/// tau's T_K and g_K (setTauFollowsReaction(); DevicePlasmaLoops::
+		/// elementTau()).
+		ElementTau = 11
 	};
 
 	/// Which function of `G = g^2` a PsiIntegrandView is.
@@ -331,6 +338,22 @@ namespace meq
 			bool scatterPointFactors( mfem::Vector const &factors, int potentialStart,
 			                          mfem::Vector &out ) const;
 
+			/**
+			 * THE PER-ELEMENT tau's TABLE ON THE DEVICE (PlasmaQuantity::
+			 * ElementTau): into @a follow, T_K = @a scale[ e ] sum_q ( w W ) c+
+			 * per element, and with @a gradient, g_K = @a scale[ e ]
+			 * sum_q ( w W ) ( dc/dpsi ) phi_j where c > 0, ( dofs x elements )
+			 * element-major -- the layout DarcyHybridization::NPCGradient()'s
+			 * `tau_grad` reads. dc/dpsi is SourceIntegrator::reactionAtTotal()'s
+			 * central difference at its step. One thread per element, each
+			 * writing its own entries; both left DEVICE-VALID. Every element
+			 * the fixed rule integrates; the cut ones (excludeCutElements())
+			 * are the caller's.
+			 */
+			bool elementTau( SourceView const &source, DeviceConstants const &constants,
+			                 mfem::Vector const &state, int potentialStart, mfem::Vector const &scale,
+			                 mfem::Vector &follow, mfem::Vector *gradient ) const;
+
 			/// The cut elements the next launches leave to meq::DeviceCutRoute,
 			/// borrowed (DeviceCutRoute::cutFlags()); null is none.
 			void exclude( mfem::Array<int> const *cutFlags ) const;
@@ -468,6 +491,9 @@ namespace meq
 	                          mfem::real_t *first, mfem::real_t *second );
 	/// @copydoc plasmaElementKernel
 	bool plasmaScatterKernel( PlasmaLoopView const &inputs, mfem::real_t *out );
+	/// @copydoc plasmaElementKernel
+	bool elementTauKernel( PlasmaLoopView const &inputs, mfem::real_t const *scale, mfem::real_t *follow,
+	                       mfem::real_t *gradient );
 	/// @copydoc plasmaElementKernel
 	bool gatherKernel( mfem::Vector const &source, mfem::Array<int> const &indices,
 	                   mfem::Vector &out );

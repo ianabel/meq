@@ -7,22 +7,25 @@
 // `cuda` registered as FollowingTauSeam_<device>; unset, the case runs on the
 // host, where no device operator exists and both runs are the element loop.
 //
-// WHAT THE ARM ASSERTS: with the following tau on a NormalisedMHD source whose
-// follow branch binds, the seam is taken -- the device integrand, the face tau
-// handed to it, and upstream's batched residual and gradient with the live
-// face constraint admitted -- and with it switched off
-// (GradShafranovSolver::setFaceTauSeam()) the residual is MFEM's element loop
-// on the stabilisation's host Eval() and EvalGrad(). Both under
+// WHAT THE ARM ASSERTS: with the per-element tau on a NormalisedMHD source
+// whose follow branch binds, the seam is taken -- the device integrand, T_K and
+// g_K by a kernel (DevicePlasmaLoops::elementTau()), the face tau and the
+// gradient's rank-one block handed to upstream's NPCResidual() and
+// NPCGradient( ..., dtau, tauGrad ), batched with the live face constraint
+// admitted -- and with it switched off (GradShafranovSolver::setFaceTauSeam())
+// the residual and gradient are MFEM's element loop on the stabilisation's
+// host Eval() and ElementTauDiffusionIntegrator's block. Both under
 // AssemblyMode::Batched, so the switch is the one difference. The two reach
 // the same answer, globally to the accuracy every final quantity is held to,
 // in the same number of Newton steps. The follow branch is shown to bind by the
 // answer moving against the same solve without it, by far more than the parity
 // bound, so a case whose tau never followed cannot pass.
 //
-// WHAT IT DOES NOT COVER: the border columns' face term and the frozen
-// reconstruction stay host loops (DEVICE-PLAN.md section 8, stages 4 and 5),
-// and a rotating source has no device integrand at all, so the driver still
-// refuses the key under --device.
+// WHAT IT DOES NOT COVER: the cut rule, whose cut elements' T_K is the host's
+// and beside which the seam declines; the border columns' face term and the
+// frozen reconstruction stay host loops (DEVICE-PLAN.md section 8, stages 4 and
+// 5), and a rotating source has no device integrand at all, so the driver
+// still refuses the key under --device.
 
 #define BOOST_TEST_MODULE FollowingTauSeam
 #include <boost/test/unit_test.hpp>

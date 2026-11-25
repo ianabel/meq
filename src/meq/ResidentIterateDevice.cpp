@@ -248,6 +248,61 @@ namespace meq
 		return true;
 	}
 
+	bool elementTauKernel( PlasmaLoopView const &inputs, mfem::real_t const *scale, mfem::real_t *follow,
+	                       mfem::real_t *gradient )
+	{
+		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			return false;
+		if ( inputs.elements <= 0 )
+			return false;
+
+		PlasmaLoopView const in = inputs;
+		/*
+		 * THE HOST's TABLE, ReactionFollowingStabilization::tabulateElement()
+		 * on the fixed rule, ONE THREAD PER ELEMENT: c = ( 1/R ) dF/dpsi at
+		 * the point's psi + psi_c, zero off the plasma's component or at
+		 * R <= 0, the sum over c > 0 in point order in double, and dc/dpsi
+		 * SourceIntegrator::reactionAtTotal()'s central difference. The
+		 * element's gradient entries are its own, so no thread meets another.
+		 */
+		mfem::forall( in.elements, [ = ] MFEM_HOST_DEVICE ( int e )
+		{
+			SourceReal integral = 0;
+			if ( gradient != nullptr )
+				for ( int j = 0; j < in.dofs; ++j )
+					gradient[ j + in.dofs*e ] = mfem::real_t( 0 );
+			if ( in.flags[ e ] != 0 && ( in.cut == nullptr || in.cut[ e ] == 0 ) )
+				for ( int q = 0; q < in.quadPoints; ++q )
+				{
+					int const at = e*in.quadPoints + q;
+					SourceReal const radius = in.radius[ at ];
+					if ( !( radius > SourceReal( 0 ) ) )
+						continue;
+					SourceReal const total = psiAt( in, e, q );
+					SourceReal const c = sourceDFdPsi( in.source, in.knots, radius, in.z[ at ], total )/radius;
+					if ( !( c > SourceReal( 0 ) ) )
+						continue;
+					SourceReal const w = in.weight[ at ];
+					integral += w*c;
+					if ( gradient == nullptr )
+						continue;
+					SourceReal const magnitude = total < SourceReal( 0 ) ? -total : total;
+					SourceReal const step = SourceReal( 1.0e-6 )*( magnitude + SourceReal( 1.0e-3 ) );
+					SourceReal const dc =
+						( sourceDFdPsi( in.source, in.knots, radius, in.z[ at ], total + step )
+						  - sourceDFdPsi( in.source, in.knots, radius, in.z[ at ], total - step ) )
+						/( SourceReal( 2 )*step*radius );
+					for ( int j = 0; j < in.dofs; ++j )
+						gradient[ j + in.dofs*e ] += static_cast<mfem::real_t>( w*dc*in.shape[ q*in.dofs + j ] );
+				}
+			follow[ e ] = static_cast<mfem::real_t>( SourceReal( scale[ e ] )*integral );
+			if ( gradient != nullptr )
+				for ( int j = 0; j < in.dofs; ++j )
+					gradient[ j + in.dofs*e ] *= scale[ e ];
+		} );
+		return true;
+	}
+
 	bool gatherKernel( mfem::Vector const &source, mfem::Array<int> const &indices,
 	                   mfem::Vector &out )
 	{
@@ -576,6 +631,11 @@ namespace meq
 	}
 
 	bool plasmaScatterKernel( PlasmaLoopView const &, mfem::real_t * )
+	{
+		return false;
+	}
+
+	bool elementTauKernel( PlasmaLoopView const &, mfem::real_t const *, mfem::real_t *, mfem::real_t * )
 	{
 		return false;
 	}
