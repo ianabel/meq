@@ -25539,3 +25539,50 @@ of 1e-6:
 
 MEQ's 5e-7 holds in single only for quantities that do not differentiate the
 map.
+
+### M-586
+
+**THE REMAINDER'S DATUM IS READ ON `Γ`: A TRANSFER PATH'S ENDPOINT IS ON IT
+ONLY TO `real_t`'S ROUNDING, AND `ψ_c` VARIES ACROSS IT AT ITS OWN RATE.** The
+remainder's load on the flux rows beside `Γ_h` reads `−( g − ψ_c )` at each
+path's endpoint `a( x )`. The modes `C_n` read only the direction from the
+exterior coupling's centre; `ψ_c`, FB-7's exterior conductors and the
+conductors' normal flux in the transmission rows' moments read the point. In
+single the endpoints lie off `Γ` by up to 3.4e-7 (in double 1e-16), and
+across `Γ` `ψ_c`'s normal derivative is of `ψ_c`'s size where the
+remainder's is the remainder's, so the remainder read there is off by about
+`3.4e-7 ∂ψ_c/∂ρ`: 8e-4 of the remainder's load on the three-species mirror.
+`GradShafranovSolver::ontoGamma()` moves the point along its ray onto `Γ` in
+double, for the datum's `ψ_c`, the exterior conductors and the conductor
+moments.
+
+**On `manta/session`'s three-species mirror** (`RotatingMirror`'s
+`midplane/warmAndColdAgainstDouble`, M-583's instrument and fixture; with
+M-583's fix in, before against after):
+
+| | before | after |
+|---|---|---|
+| single's load at double's borders against double's | 2.1e-8 | 5.6e-10 |
+| the same load built in single from double's coefficients, endpoints as they are / on `Γ` | 2.1e-8 / 1.2e-11 | |
+| single's residual at double's bordered answer, field rows | 2.1e-8 | 6.1e-10 |
+| each single answer against double's: `q_h`, `ψ_h` | 4.9e-5, 2.0e-4 | 4.3e-6 to 4.7e-6, 8.5e-5 |
+| warm against cold: `q_h`, `ψ_h`, trace | 3.2e-6, 7.4e-7, 8.3e-7 | 1.9e-6, 6.5e-7, 5.8e-7 |
+
+Double's residual at its own answer rounded to float is 1.6e-10, so single's
+field residual at double's answer, 6.1e-10, is now within four times the
+format's floor. What still parts the builds is in the border rows: single's
+bordered merit at double's answer is 4.9e-9, the field's part 6.1e-10, and
+single's exterior coefficients sit 1.7e-7 of the largest (2.41) from
+double's; double's Newton from either single answer takes one step from
+4.9e-9. Not located further here.
+
+**The check on `main`**, M-583's
+`border/theExteriorLoadIsTheRemaindersToWorkingPrecision`, now against the
+remainder formed in double at each endpoint moved onto `Γ`: before
+`ontoGamma()`, single 3.2e-8 and double 9.5e-17 against bounds of 3.1e-10 and
+5.8e-19 -- red in both builds, the endpoint off `Γ` by each format's
+rounding; after, 0 in both. `ConductorSubtraction` and `FreeBoundaryCoupling`
+pass in both builds.
+
+**Setup.** As M-583; the check on `fix/exterior-datum-on-gamma` from `main` at
+`1a4f83c`. **Reproduce.** As M-583.

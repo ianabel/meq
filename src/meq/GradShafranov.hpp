@@ -8913,6 +8913,14 @@ namespace meq
 			/// subtracted it carries real_t's rounding of the whole flux into
 			/// the remainder's load (MEASUREMENTS.md M-583).
 			void installExteriorDatum( std::function<double( mfem::Vector const & )> g );
+
+			/// ( @a radius, @a z ) moved along the ray from the exterior
+			/// coupling's centre onto its Gamma, in double; unchanged with no
+			/// coupling. A transfer path's endpoint is on Gamma only to
+			/// real_t's rounding, and the conductors' flux, unlike the modes,
+			/// varies across Gamma at psi_c's own rate, so the remainder's
+			/// datum reads it on Gamma (MEASUREMENTS.md M-586).
+			void ontoGamma( double &radius, double &z ) const;
 			std::unique_ptr<mfem::PathTraceCoefficient> exteriorDatumCoefficient;
 			/// The flux equation's load, which carries the transferred exterior
 			/// datum. A POINTER, and not a value, because prepare() is re-entrant
