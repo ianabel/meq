@@ -8484,6 +8484,19 @@ namespace
 		installExteriorDatum( std::move( asDouble ) );
 	}
 
+	void GradShafranovSolver::ontoGamma( double &radius, double &z ) const
+	{
+		if ( !exteriorCoupling )
+			return;
+		double const axial = z - exteriorCoupling->zCentre();
+		double const rho = std::hypot( radius, axial );
+		if ( !( rho > 0.0 ) )
+			return;
+		double const scale = exteriorCoupling->rhoGamma()/rho;
+		radius *= scale;
+		z = exteriorCoupling->zCentre() + axial*scale;
+	}
+
 	void GradShafranovSolver::installExteriorDatum( std::function<double( mfem::Vector const & )> g )
 	{
 		if ( !transferPath )
@@ -8738,15 +8751,19 @@ namespace
 		GradShafranovSolver const *self = this;
 		installExteriorDatum( [ dtn, coefficients, self ]( mfem::Vector const &x )
 		{
+			// ON GAMMA, in double: the modes read the direction alone, the
+			// conductors their point (ontoGamma()).
+			double radius = x( 0 ), z = x( 1 );
+			self->ontoGamma( radius, z );
 			double total = 0.0;
 			int const first = ExteriorDtN::firstMode();
 			for ( std::size_t i = 0; i < coefficients->size(); ++i )
 				total += ( *coefficients )[ i ]
-				         *dtn->basis( first + static_cast<int>( i ), x( 0 ), x( 1 ) );
+				         *dtn->basis( first + static_cast<int>( i ), radius, z );
 			// psi_coil on Gamma: the DIRICHLET half of FB-7. Its Neumann twin is
 			// conductorMomentsOnGamma()'s `outside` half, and the two must land together.
 			if ( self->exteriorConductorSet )
-				total += self->exteriorConductorSet->psi( x( 0 ), x( 1 ) );
+				total += self->exteriorConductorSet->psi( radius, z );
 			return total;
 		} );
 	}
@@ -10805,15 +10822,18 @@ namespace
 			mfem::ExtensionBoundaryQuadrature( faceScratch, *transferPath, faceRule,
 				[ & ]( mfem::ExtensionBoundaryPoint const &pt )
 			{
+				// ON GAMMA, in double: the point is on it only to real_t's
+				// rounding, and the conductors' flux varies across it at their
+				// own rate (ontoGamma(), M-586).
+				double radius = pt.y( 0 ), z = pt.y( 1 );
+				ontoGamma( radius, z );
 				double const beyond =
-					conductorNormalFlux( pt.y( 0 ), pt.y( 1 ),
-					                     pt.nu( 0 ), pt.nu( 1 ) );
+					conductorNormalFlux( radius, z, pt.nu( 0 ), pt.nu( 1 ) );
 				// CS-3's HALF, and it is the SAME INTEGRAL over the SAME points
 				// with a different field in it -- which is what makes one sweep
 				// the right shape rather than a saving.
 				double const within =
-					conductorFieldNormalFlux( pt.y( 0 ), pt.y( 1 ),
-					                          pt.nu( 0 ), pt.nu( 1 ) );
+					conductorFieldNormalFlux( radius, z, pt.nu( 0 ), pt.nu( 1 ) );
 				if ( beyond == 0.0 && within == 0.0 )
 					return;
 
@@ -10821,7 +10841,7 @@ namespace
 				{
 					int const n = ExteriorDtN::firstMode() + m;
 					double const weighted =
-						pt.weight*exterior.basis( n, pt.y( 0 ), pt.y( 1 ) );
+						pt.weight*exterior.basis( n, radius, z );
 					outside[ static_cast< std::size_t >( m ) ] += weighted*beyond;
 					inside[ static_cast< std::size_t >( m ) ] += weighted*within;
 				}
@@ -12088,8 +12108,12 @@ namespace
 					{
 						// THE REMAINDER IN DOUBLE, ROUNDED ONCE: g is psi on
 						// Gamma and psi_c is of its size, so the difference
-						// is formed before real_t sees it (M-583).
-						return static_cast<mfem::real_t>( -( g( x ) - self->conductorPsi( x( 0 ), x( 1 ) ) ) );
+						// is formed before real_t sees it (M-583), and psi_c
+						// is read ON Gamma, where the endpoint is only to
+						// real_t's rounding (M-586).
+						double radius = x( 0 ), z = x( 1 );
+						self->ontoGamma( radius, z );
+						return static_cast<mfem::real_t>( -( g( x ) - self->conductorPsi( radius, z ) ) );
 					} );
 
 			// Whole, every time. See the declaration.

@@ -6022,14 +6022,16 @@ BOOST_AUTO_TEST_CASE( theAppliedOperatorIsLinear )
 
 /*
  * THE REMAINDER'S EXTERIOR LOAD IS THE REMAINDER'S, TO WORKING PRECISION
- * (MEASUREMENTS.md M-583): under the filament split the flux rows' load on
- * Gamma_h transfers -( g - psi_c ), g the modal sum sum a_n C_n -- the whole
- * flux on Gamma, of psi_c's size -- so the load is the remainder's only if the
- * difference is formed before real_t rounds it. geq's mirror in the
+ * (MEASUREMENTS.md M-583, M-586): under the filament split the flux rows'
+ * load on Gamma_h transfers -( g - psi_c ), g the modal sum sum a_n C_n -- the
+ * whole flux on Gamma, of psi_c's size -- so the load is the remainder's only
+ * if the difference is formed before real_t rounds it, and on Gamma, where a
+ * transfer path's endpoint lies only to real_t's rounding while psi_c varies
+ * across Gamma at its own rate. geq's mirror in the
  * fixed-radius gauge, k = 2, level 0: the solver's load (its residual at the
  * zero state, flux rows) against the same load assembled here from the
- * remainder formed in double -- the solver's own path, coefficients, modes and
- * conductor field -- under C u ||load||. C counts the roundings a row's entry
+ * remainder formed in double at each endpoint moved onto Gamma -- the solver's
+ * own path, coefficients, modes and conductor field -- under C u ||load||. C counts the roundings a row's entry
  * takes: each of a row's terms is a face point's value rounded once, weighted
  * and summed, so four roundings a term, and a row of the flux block meets at
  * most two faces of Gamma_h, each at the rule's points (2k, as the solver's).
@@ -6051,10 +6053,14 @@ BOOST_AUTO_TEST_CASE( theExteriorLoadIsTheRemaindersToWorkingPrecision )
 	int const first = meq::ExteriorDtN::firstMode();
 	mfem::PathTraceCoefficient remainder( *run->domain->path, [ & ]( mfem::Vector const &x )
 	{
+		double radius = static_cast<double>( x( 0 ) ), z = static_cast<double>( x( 1 ) );
+		double const rho = std::hypot( radius, z );
+		radius *= rhoGamma/rho;
+		z *= rhoGamma/rho;
 		double total = 0.0;
 		for ( std::size_t i = 0; i < coefficients.size(); ++i )
-			total += coefficients[ i ]*dtn->basis( first + static_cast<int>( i ), x( 0 ), x( 1 ) );
-		return static_cast<mfem::real_t>( -( total - filaments->psi( x( 0 ), x( 1 ) ) ) );
+			total += coefficients[ i ]*dtn->basis( first + static_cast<int>( i ), radius, z );
+		return static_cast<mfem::real_t>( -( total - filaments->psi( radius, z ) ) );
 	} );
 	mfem::Vector reference( solver.fluxSpace().GetVSize() );
 	reference = 0.0;
@@ -6089,7 +6095,8 @@ BOOST_AUTO_TEST_CASE( theExteriorLoadIsTheRemaindersToWorkingPrecision )
 	std::fflush( stdout );
 	BOOST_TEST( miss <= bound, "the solver's exterior load misses the remainder's by " << miss << " of a load of "
 	            << size << ": the whole flux on Gamma is rounded to real_t before psi_c is subtracted from it, so "
-	            "the remainder carries that rounding; forming g - psi_c in double before rounding fixes it" );
+	            "the remainder carries that rounding, or psi_c is read off Gamma where the path's endpoint lies; forming "
+	            "g - psi_c in double, on Gamma, before rounding fixes it" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
