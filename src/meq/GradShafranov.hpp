@@ -2097,6 +2097,32 @@ namespace meq
 	class GradShafranovSolver;
 
 	/**
+	 * WHAT A TANGENT MOVES IN THE SOURCE BESIDE THE STATE -- its
+	 * labels, its profile's parameters: @a slope, dF/dp at fixed psi
+	 * along it at ( R, z, psi ), the inside value where the cut rule
+	 * applies, and the labels' own rates, psi_ax's (a box's psi_inner)
+	 * and psi_bnd's, which move the edge of every element the cut
+	 * rule cuts. GradShafranovSolver::tangentSourceMotion() makes one;
+	 * empty is none.
+	 */
+	struct SourceMotion
+	{
+		std::function<double( double, double, double )> slope;
+		double axisRate = 0.0;
+		double boundaryRate = 0.0;
+
+		explicit operator bool() const
+		{
+			return static_cast<bool>( slope );
+		}
+
+		double operator()( double radius, double z, double psi ) const
+		{
+			return slope( radius, z, psi );
+		}
+	};
+
+	/**
 	 * THE SOLVER'S ANSWERS TO ITS DEVICE OPERATOR at each evaluation
 	 * (meq::DeviceSourceHooks): theta on the reaction as the source
 	 * integrator reads it, and the exact cut rule's split on
@@ -3713,13 +3739,8 @@ namespace meq
 			                   mfem::Coefficient *boundaryDerivative, mfem::Vector &out,
 			                   int passes = linearisedRefinementPasses );
 
-			/**
-			 * dF/dp AT FIXED psi ALONG WHAT A TANGENT MOVES IN THE SOURCE
-			 * BESIDE THE STATE -- its labels, its profile's parameters -- at
-			 * ( R, z, psi ): the inside value where the cut rule applies.
-			 * tangentSourceMotion() makes one; empty is none.
-			 */
-			using SourceMotion = std::function<double( double, double, double )>;
+			/// GradShafranovSolver's name for meq::SourceMotion.
+			using SourceMotion = meq::SourceMotion;
 
 			/**
 			 * psi* OF @a state -- reconstructFields()'s potential alone, into
@@ -3742,8 +3763,10 @@ namespace meq
 			 * this is DarcyForm::Reconstruct() of @a direction. Under a
 			 * reaction-following tau it is DarcyForm::ReconstructTangent()
 			 * with tau held at the solved psi_h and its derivative along the
-			 * tangent as data: d tau/d psi along @a direction, and
-			 * ( 1/R ) d/dpsi[ @a motion ] for what else the tangent moves
+			 * tangent as data: on element K, ( ds/dT_K ) dT_K, g_K along
+			 * @a direction and T_K's derivative along @a motion -- its slope
+			 * over the element's plasma part and, where the cut rule cuts K,
+			 * the edge moving with the label that cuts it at @a motion's rate
 			 * (MEASUREMENTS.md M-575). @a motion means nothing at a fixed tau.
 			 *
 			 * Refuses an anisotropy that is a flux law: MFEM freezes it at the

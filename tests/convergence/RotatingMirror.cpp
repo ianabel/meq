@@ -5551,8 +5551,11 @@ BOOST_AUTO_TEST_CASE( aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic )
  * difference against its frozen-coefficient map. The control -- the frozen
  * map is linear -- is asserted; the miss, tau's own derivative, is printed.
  * And the tangent reconstructFields() makes, MFEM's ReconstructTangent() with
- * d tau read as the cut rule classifies each face point, is the derivative
- * to the ladder's spread.
+ * the per-element tau's derivative, is the derivative to the ladder's
+ * spread: along the state, and along the state with both labels moved off
+ * it (tangentSourceMotion()), where a cut element's edge moves with the label
+ * that cuts it -- the tangent of the state's part alone missing by more than
+ * ten times the spread there, so the ladder sees the labels' motion.
  */
 BOOST_AUTO_TEST_CASE( theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule )
 {
@@ -5606,6 +5609,57 @@ BOOST_AUTO_TEST_CASE( theReconstructionsTangentCarriesTheFollowingTauOnTheCutRul
 		BOOST_TEST( carried.miss[ q ] <= 2.0*carried.spread[ q ], meq::tests::reconstructedName( q )
 			<< ": the tangent misses the difference by " << carried.miss[ q ] << ", the ladder's spread "
 			<< carried.spread[ q ] );
+
+	/*
+	 * AND ALONG THE LABELS: the state scaled and psi_inner and psi_bnd moved
+	 * off that scaling by a twentieth of the span either way, so both labels'
+	 * edges move through the elements the cut rule cuts; the ladder runs to
+	 * 1e-5, below the kinks the edges' motion crosses (none from 3e-5) and
+	 * above the difference's own rounding (double's reaches it near 3e-6).
+	 * reconstructFields() with tangentSourceMotion() -- T_K's slope over each
+	 * element's plasma part, and its edge moving with the label that cuts it
+	 * -- against the difference with the labels moved with the state; the
+	 * tangent of the state's part alone is the control, printed.
+	 */
+	meq::NormalisedRotatingSource &source = *run->source;
+	double const axis0 = source.normalisation();
+	double const boundary0 = source.boundaryNormalisation();
+	double const span = axis0 - boundary0;
+	double const dAxis = axis0 + 0.05*span;
+	double const dBoundary = boundary0 - 0.05*span;
+	std::vector<double> const labelLadder{ 1.0e-2, 3.0e-3, 1.0e-3, 3.0e-4, 1.0e-4, 3.0e-5, 1.0e-5 };
+	meq::GradShafranovSolver::SourceMotion const motion = solver.tangentSourceMotion( dAxis, dBoundary, nullptr );
+	BOOST_TEST_REQUIRE( static_cast<bool>( motion ) );
+	mfem::GridFunction psiStar( solver.postProcessedPotential() ), qStar( solver.postProcessedFlux() );
+	try
+	{
+		solver.reconstructFields( dx, psiStar, qStar, motion );
+	}
+	catch ( std::logic_error const &refused )
+	{
+		BOOST_ERROR( "reconstructFields() refuses the source's motion on the cut rule: " << refused.what() );
+		return;
+	}
+	meq::tests::ReconstructedFields const whole = meq::tests::withContinuous( solver, dx, psiStar, qStar );
+	auto moveLabels = [ & ]( double h )
+	{
+		source.setNormalisation( axis0 + h*dAxis, boundary0 + h*dBoundary );
+	};
+	meq::tests::ReconstructionMiss const labelled = meq::tests::measureReconstructionMiss(
+		solver, dx, "the mirror, the tangent with the labels moved", labelLadder, &whole, moveLabels );
+	meq::tests::ReconstructionMiss const stateOnly = meq::tests::measureReconstructionMiss(
+		solver, dx, "the mirror, the state's part alone with the labels moved", labelLadder, &tangent, moveLabels );
+	source.setNormalisation( axis0, boundary0 );
+	BOOST_TEST_REQUIRE( labelled.resolved, "with the labels moved no two neighbouring rungs are free of a kink" );
+	std::printf( "    with the labels moved the state's part alone misses by %.3g times the ladder's spread at most\n",
+	             meq::tests::resolvedRatio( stateOnly ) );
+	BOOST_TEST( meq::tests::resolvedRatio( stateOnly ) > 10.0, "the state's part alone misses by at most "
+		<< meq::tests::resolvedRatio( stateOnly ) << " times the ladder's spread with the labels moved, so this "
+		"ladder cannot see the labels' motion" );
+	for ( int q = 0; q < 4; ++q )
+		BOOST_TEST( labelled.miss[ q ] <= 2.0*labelled.spread[ q ], meq::tests::reconstructedName( q )
+			<< ": with the labels moved the tangent misses the difference by " << labelled.miss[ q ]
+			<< ", the ladder's spread " << labelled.spread[ q ] );
 }
 
 /*

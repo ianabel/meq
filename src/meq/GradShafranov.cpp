@@ -18716,17 +18716,11 @@ namespace
 		 * stabilization of its own (ReactionTangent): on element K,
 		 * ( ds/dT_K )( g_K . dpsi_K + dT_K/dp ), g_K the frozen table's and
 		 * dT_K/dp along @a motion at fixed psi
-		 * (ReactionFollowingStabilization::parameterSlopes()). BESIDE THE
-		 * CUT RULE A MOTION IS REFUSED: a label it moves moves the cut
-		 * elements' edge too, and a SourceMotion does not say which labels
-		 * it moves (TAU_K, TODO). The state's reconstruction, which the call
-		 * also writes, goes to scratch.
+		 * (ReactionFollowingStabilization::parameterSlopes()), the edge of
+		 * each element the cut rule cuts moving with the label that cuts it
+		 * at @a motion's rate of that label. The state's reconstruction,
+		 * which the call also writes, goes to scratch.
 		 */
-		if ( motion && sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies() )
-			throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: the reconstruction's tangent "
-			                        "along a source motion beside the cut rule and setTauFollowsReaction() is not "
-			                        "built: the labels it moves move the cut elements' edge, and a SourceMotion "
-			                        "does not name them (TODO, TAU_K)" );
 		mfem::Vector base( solution );
 		mfem::BlockVector sol;
 		sol.Update( base, darcy->GetOffsets() );
@@ -18753,12 +18747,13 @@ namespace
 		std::vector<double> along;
 		if ( motion )
 		{
+			std::vector< std::array< double, 2 > > const labelRates{ { motion.boundaryRate, motion.axisRate } };
 			if ( !following.parameterSlopes( base, blockOffsets[ 1 ], 1,
 			                                 [ &motion ]( double radius, double z, double psiAt, double *g )
 			                                 {
 				                                 g[ 0 ] = motion( radius, z, psiAt );
 				                                 return true;
-			                                 }, along ) )
+			                                 }, along, &labelRates ) )
 				throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: the source motion refused" );
 		}
 		else
@@ -18805,7 +18800,10 @@ namespace
 			                        "NormalisedMHDSource's, and this solver's source is not one" );
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
 		NormalisedSource const *source = normalisedSource;
-		return [ source, mhd, faceCut, dAxis, dBoundary, ggPrimeDirection ]( double radius, double z, double psi )
+		SourceMotion motion;
+		motion.axisRate = dAxis;
+		motion.boundaryRate = dBoundary;
+		motion.slope = [ source, mhd, faceCut, dAxis, dBoundary, ggPrimeDirection ]( double radius, double z, double psi )
 		{
 			double dFdAxis = 0.0, dFdBoundary = 0.0;
 			if ( faceCut )
@@ -18819,6 +18817,7 @@ namespace
 				               : mhd->ggPrimeDerivative( radius, z, psi, *ggPrimeDirection );
 			return out;
 		};
+		return motion;
 	}
 
 	void GradShafranovSolver::reconstructState( mfem::Vector const &state, mfem::GridFunction &psiStar,
