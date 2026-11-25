@@ -323,7 +323,16 @@ residual's evaluation round-off through `J⁻¹` at the largest step the cut
 rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
 **[M-563](MEASUREMENTS.md#m-563)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`). The anisotropic suites are qualified
+`TODO`). **A Newton tail that lands on single's floor cannot show its
+order**: the round-off stop sits at four ulps' worth of residual, about
+0.04 `eps` of the first, one step under the 10 `eps` gate, and an exact
+Jacobian and one ten per cent wrong both cross that in one step (the
+control 7.6e-9 of its first residual at a last contraction of 1.2e-2, the
+exact runs 4.6e-9 to 9.2e-9 at 3.3e-2 to 1.1e-1; compensated, the same).
+`RotatingMirror`'s `quadraticTail()` refuses such a history and says so, as
+it does a two-step one (M-219); the cases count steps to the floor against
+double's instead, and the control counts the wrong Jacobian's against its
+own exact run's (→ **[M-587](MEASUREMENTS.md#m-587)**). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its
