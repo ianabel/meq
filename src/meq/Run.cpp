@@ -1832,6 +1832,27 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		return code;
 	}
 
+	// THE BAND IS A FUNCTION OF THE STATE AND THE DECISIONS: a resolve that
+	// left the state bit-equal -- no Newton step, the same inputs, the same
+	// psi_inner, psi_boundary, gauge crossings and exterior -- keeps the band
+	// it had, and so serves the same open field lines to the bit. Any other
+	// resolve starts without one.
+	if ( transaction.saved.solvedBand && transaction.saved.solver
+	     && solver->newtonIterations() == 0 && transaction.saved.inputDigest == inputDigest )
+	{
+		meq::GradShafranovSolver const &before = *transaction.saved.solver;
+		mfem::Vector const &a = before.state();
+		mfem::Vector const &b = solver->state();
+		bool const same = a.Size() == b.Size()
+		                  && std::equal( a.HostRead(), a.HostRead() + a.Size(), b.HostRead() )
+		                  && before.psiAxis() == solver->psiAxis()
+		                  && before.psiBoundary() == solver->psiBoundary()
+		                  && before.midplaneGaugeCrossings() == solver->midplaneGaugeCrossings()
+		                  && before.exteriorCoefficients() == solver->exteriorCoefficients();
+		if ( same )
+			solvedBand = transaction.saved.solvedBand;
+	}
+
 	// The state this resolve replaced: its solver is the next spare, with the
 	// sources it points at.
 	spareSolver = std::move( transaction.saved.solver );
