@@ -10824,7 +10824,7 @@ namespace
 			{
 				// ON GAMMA, in double: the point is on it only to real_t's
 				// rounding, and the conductors' flux varies across it at their
-				// own rate (ontoGamma(), M-584).
+				// own rate (ontoGamma(), M-586).
 				double radius = pt.y( 0 ), z = pt.y( 1 );
 				ontoGamma( radius, z );
 				double const beyond =
@@ -12110,7 +12110,7 @@ namespace
 						// Gamma and psi_c is of its size, so the difference
 						// is formed before real_t sees it (M-583), and psi_c
 						// is read ON Gamma, where the endpoint is only to
-						// real_t's rounding (M-584).
+						// real_t's rounding (M-586).
 						double radius = x( 0 ), z = x( 1 );
 						self->ontoGamma( radius, z );
 						return static_cast<mfem::real_t>( -( g( x ) - self->conductorPsi( radius, z ) ) );

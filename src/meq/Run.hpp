@@ -289,7 +289,7 @@ namespace meq
 				/// alpha. Zero takes [output] MirrorBandEdge.
 				double bandEdge = 0.0;
 				/// Counts left zero are derived from the coefficient tails
-				/// (meq::solveInverseBand()'s ladder); denseSolve, if empty, is
+				/// (meq::solveInverseBand()'s ladder); denseSolver, if empty, is
 				/// LAPACK's.
 				InverseBandOptions options;
 				/// The rays' R bracket. Zeros are derived: up to the outer
@@ -317,6 +317,9 @@ namespace meq
 				/// At every node: psi~( X ) - psi, and that over | grad psi~ |,
 				/// the node's distance from psi~'s contour of its level.
 				std::vector<double> fluxGap, normalGap;
+				/// The problem's set-up: the post-processed field on a
+				/// state's first call, the point locator, the ends.
+				double setupSeconds = 0.0;
 				double warmSeconds = 0.0;   ///< the warm start's root finds
 				double solveSeconds = 0.0;  ///< the Newton
 			};

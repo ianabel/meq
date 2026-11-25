@@ -6022,7 +6022,7 @@ BOOST_AUTO_TEST_CASE( theAppliedOperatorIsLinear )
 
 /*
  * THE REMAINDER'S EXTERIOR LOAD IS THE REMAINDER'S, TO WORKING PRECISION
- * (MEASUREMENTS.md M-583, M-584): under the filament split the flux rows'
+ * (MEASUREMENTS.md M-583, M-586): under the filament split the flux rows'
  * load on Gamma_h transfers -( g - psi_c ), g the modal sum sum a_n C_n -- the
  * whole flux on Gamma, of psi_c's size -- so the load is the remainder's only
  * if the difference is formed before real_t rounds it, and on Gamma, where a
