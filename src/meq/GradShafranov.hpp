@@ -1530,6 +1530,19 @@ namespace meq
 			 */
 			void setExternalCutFlags( mfem::Array< int > const *flags );
 
+			/**
+			 * THE SOURCE HELD OUT OF THE RESIDUAL, while @a on:
+			 * AssembleElementVector() returns zero on every element, cut or
+			 * not, and the device integrand and the cut route's hooks read
+			 * isHeldOut() and do the same (SolverSourceHooks::sourceHeld()).
+			 * What GradShafranovSolver::applyRetainedJacobian() evaluates the
+			 * residual's affine part with; the gradient is untouched.
+			 */
+			void holdOut( bool on );
+
+			/// holdOut()'s state.
+			bool isHeldOut() const;
+
 			/// The patch's entry for mesh element @a element, or null: whether
 			/// it takes the X-point's split rather than its own certificate.
 			bool onXPointPatch( int element ) const;
@@ -1947,6 +1960,9 @@ namespace meq
 			/// setExternalCutFlags(). Borrowed; null is none.
 			mfem::Array< int > const *externalCut = nullptr;
 
+			/// holdOut().
+			bool heldOut = false;
+
 			/// Whether setExternalCutFlags() names @a element.
 			bool externallyCut( int element ) const;
 
@@ -2088,6 +2104,7 @@ namespace meq
 			bool cutTerms( bool gradient, mfem::Vector const &potential, mfem::Array<int> const *&elements,
 			               int const *&flags, mfem::Vector const *&terms ) override;
 			void finished() override;
+			bool sourceHeld() const override;
 
 		private:
 			GradShafranovSolver *solver;
@@ -3805,7 +3822,8 @@ namespace meq
 			 * A REACTION-FOLLOWING tau IS CARRIED: the factorised gradient
 			 * holds its face term, the label columns theirs
 			 * (addReactionFaceColumns()), and the refinement's applied J
-			 * subtracts its non-affine part (applyRetainedJacobian()).
+			 * differences residuals with tau held at its floor and adds the
+			 * face term's derivative (applyRetainedJacobian()).
 			 *
 			 * Refused, with the reason: a prescribed current, the free
 			 * circuit currents, an inverse solve, the bordered midplane gauge
