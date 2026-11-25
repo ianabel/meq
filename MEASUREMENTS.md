@@ -25244,9 +25244,33 @@ state's miss reads 3.6e-3 against the difference with the hold and without
 it. `LinearisedSolve`'s following-`τ` tangent (M-573) reads 5.6e-12 in double
 and 2.5e-3 in single, as before.
 
+**Linearity** (`midplane/theAppliedOperatorIsLinear`): the bordered images
+of `v`, `w` and `v + w`, the miss `‖A v + A w − A( v + w )‖` against
+`C u ‖A‖ ( ‖v‖ + ‖w‖ )`, `C = 1e3`. Each of the three moves the state to a
+different place, so what the moved residual carries beyond `J t` is the
+miss. RED IN BOTH BUILDS, on the source at the moved state:
+
+| | double | single |
+|---|---|---|
+| the mirror's `τ` | 3.8e-9 (3.5e-11) | 1.1 (1.9e-2) |
+| `θ = 10` | 1.4e-9 (3.5e-11) | 0.88 (1.9e-2) |
+| `θ = 1000` | 2.7e-9 (6.4e-11) | 4.9 (3.4e-2) |
+| `θ = 10`, the face term neither held nor subtracted | 5.7e9 (2.5e-3) | |
+| `θ = 1000`, the same | 1.4e12 (0.57) | |
+
+The last two rows are a mutation, not the subtracted `N` the hold replaces,
+whose miss in double the block table puts at 8e-7 of `J v`.
+
+**Warm against cold in single** (`BandEdgeSweep`'s
+`gf1ResolvesWarmInTheMidplaneGauge`, M-SESSION-12's case) does not move: 2
+steps warm and 6 cold, state 3.4e-6, labels 2.7e-7, knots 6.3e-8, to the
+printed digit. A session's resolve is Newton's and reaches no retained
+linearisation.
+
 **Setup.** `fix/single-following-tau` from `manta/session` at `b2882f3`;
 `builds` double (`install-nocuda`) and single (`install-single`),
 `MKL_NUM_THREADS = 1`, `OMP_NUM_THREADS = 4`. **Reproduce.** `RotatingMirror
 --run_test=midplane/theBorderedOperatorBlockByBlock` writes
 `RotatingMirror-blocks-<θ>-<format>.txt` in the working directory, one per
-arm, to compare across the builds.
+arm, to compare across the builds; `midplane/theAppliedOperatorIsLinear`;
+`BandEdgeSweep --run_test=gf1ResolvesWarmInTheMidplaneGauge`.

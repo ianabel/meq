@@ -4615,6 +4615,87 @@ BOOST_AUTO_TEST_CASE( theGaugeKnotsAreInTheBorderedTangentUnderAFollowingTau )
 }
 
 /*
+ * THE APPLIED OPERATOR IS LINEAR TO WORKING PRECISION (MEASUREMENTS.md M-582):
+ * applyLinearised() at v, at w and at v + w, the bordered images' miss
+ * ||A v + A w - A( v + w )|| under C u ||A|| ( ||v|| + ||w|| ), the tangent
+ * check's C = 1e3 and its probe of ||A||, in both builds. The apply
+ * differences the residual between the state x and x + s t, s t at the
+ * state's own size, so v, w and v + w each move it to another state: what
+ * the residual is there and J t is not -- a term far larger than J t --
+ * comes back as the miss. The mirror's tau, the host's theta = 10 (which
+ * binds at no face point of the solved state, and at about a hundred of each
+ * moved one) and theta = 1000.
+ */
+BOOST_AUTO_TEST_CASE( theAppliedOperatorIsLinear )
+{
+	double const u = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+	double const operationCount = 1.0e3;
+	for ( double const theta : { 0.0, 10.0, 1000.0 } )
+	{
+		Options o;
+		o.order = 2;
+		o.level = 0;
+		o.cutRule = true;
+		o.fittedEnds = true;
+		o.relativeTolerance = 1.0e-13;
+		o.absoluteTolerance = 1.0e-15;
+		o.tauFollowsReaction = theta;
+		MirrorProfiles const base = spunBy( 1.0 );
+		o.profiles = &base;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		meq::GradShafranovSolver &solver = *run->solver;
+		solver.linearise( solver.state() );
+		int const n = solver.state().Size();
+		std::size_t const nb = static_cast<std::size_t>( solver.linearisedLayout().count );
+		mfem::Vector v( n ), w( n ), sum( n );
+		std::vector<double> dv( nb ), dw( nb ), dsum( nb );
+		for ( int i = 0; i < n; ++i )
+		{
+			v( i ) = std::sin( 0.731*i + 0.3 );
+			w( i ) = std::cos( 0.413*i + 1.9 );
+		}
+		for ( std::size_t j = 0; j < nb; ++j )
+		{
+			dv[ j ] = std::cos( 0.37*static_cast<double>( j ) );
+			dw[ j ] = std::sin( 0.53*static_cast<double>( j ) + 0.7 );
+			dsum[ j ] = dv[ j ] + dw[ j ];
+		}
+		sum = v;
+		sum += w;
+		mfem::Vector av, aw, asum;
+		std::vector<double> bv, bw, bsum;
+		solver.applyLinearised( v, dv, av, bv );
+		solver.applyLinearised( w, dw, aw, bw );
+		solver.applyLinearised( sum, dsum, asum, bsum );
+		auto norm = [ ]( mfem::Vector const &x, std::vector<double> const &b )
+		{
+			double total = x.Norml2()*x.Norml2();
+			for ( double y : b )
+				total += y*y;
+			return std::sqrt( total );
+		};
+		double const operatorNorm = std::max( norm( av, bv )/norm( v, dv ), norm( aw, bw )/norm( w, dw ) );
+		mfem::Vector miss( av );
+		miss += aw;
+		miss -= asum;
+		std::vector<double> borderMiss( nb );
+		for ( std::size_t j = 0; j < nb; ++j )
+			borderMiss[ j ] = bv[ j ] + bw[ j ] - bsum[ j ];
+		double const missNorm = norm( miss, borderMiss );
+		double const bound = operationCount*u*operatorNorm*( norm( v, dv ) + norm( w, dw ) );
+		std::printf( "  theta %g: ||A v + A w - A( v + w )|| %.3e against C u ||A|| ( ||v|| + ||w|| ) = %.3e "
+		             "(||A|| >= %.3e)\n", theta, missNorm, bound, operatorNorm );
+		std::fflush( stdout );
+		BOOST_TEST( missNorm <= bound, "theta = " << theta << ": the applied operator misses linearity by "
+		            << missNorm << ", over C u ||A|| ( ||v|| + ||w|| ) = " << bound << ": a term of the residual "
+		            "at the moved state x + s t far larger than J t is differenced -- the source's, whose "
+		            "rounding there is the miss until the moved residual is evaluated without it (TODO, "
+		            "MEASUREMENTS.md M-582)" );
+	}
+}
+
+/*
  * AN INSTRUMENT, RUN BY NAME: THE BORDERED OPERATOR BLOCK BY BLOCK, written
  * to RotatingMirror-blocks-<theta>-<format>.txt for a comparison across the
  * two builds: the face reading at the solved state, every border's column

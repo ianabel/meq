@@ -464,6 +464,26 @@ Branch single-parity. The census of every format-dependent site is the
 helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
 
+  * THE RETAINED LINEARISATION'S APPLIED J READS THE SOURCE AT A FAR STATE
+    (M-582). applyRetainedJacobian() differences the residual less the source
+    between x and x + s t, s t at x's own size, and the rotating mirror's
+    source there reaches 2e5 where J t is 79: its rounding is the apply's
+    error, 2.1e-2 of J v on one probe in single and 3.7e-11 in double, rows
+    off by float ulps of the moved residual over s. The following tau's face
+    term, the same mechanism at 1e10, is held at its floor (FloorHold).
+    RotatingMirror's theAppliedOperatorIsLinear is red on it. Its consumers
+    are the refinement passes of solveLinearised() and linearisedTangent()
+    (solveTangent(), the q-driven loop's tangents, DM3's bordered tangent).
+    Closes: the moved residual evaluated without the source -- a hold on
+    SourceIntegrator, and on the device integrand and the cut route's hooks,
+    which the retained operator takes under a Device.
+  * THE TWO BUILDS CUT DIFFERENT DOMAINS on RotatingMirror's fitted mesh
+    (M-582): from the same .msh, three boundary faces are essential in one
+    build and not the other, and the 32 knots' rows part by one common
+    offset, so every single-against-double comparison on that mesh compares
+    two meshes. Not located; the candidate is the level-set marking
+    of the cut (MirrorMachine.hpp's buildDomainFromFile(), as the driver's
+    buildSubdomain()) in real_t. Closes: both builds cutting the same domain.
   * THE EXTERIOR COUPLING IN SINGLE (raised 2026-11-21; parked under the
     rotating-mirror focus). DriverAcceptance's
     theDriverRefinesOverAnExteriorCoupling, free-boundary-halfdisc with four
