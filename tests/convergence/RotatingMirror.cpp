@@ -103,6 +103,7 @@
 #include "meq/Profiles.hpp"
 #include "meq/RotatingSource.hpp"
 
+#include "convergence/AppliedLinearity.hpp"
 #include "convergence/ConvergenceHarness.hpp"
 #include "convergence/GeqReference.hpp"
 #include "convergence/MirrorMachine.hpp"
@@ -5983,6 +5984,40 @@ BOOST_AUTO_TEST_CASE( theBorderedGaugeRefusesWhatItCannotCarry )
 	std::unique_ptr<MirrorRun> const misfitRun = runMirror( misfit );
 	BOOST_TEST( !misfitRun->converged );
 	BOOST_TEST( misfitRun->failure.find( "another mesh" ) != std::string::npos, misfitRun->failure );
+}
+
+/*
+ * THE RETAINED LINEARISATION'S APPLIED OPERATOR IS LINEAR TO WORKING
+ * PRECISION (MEASUREMENTS.md M-582): geq's mirror in the fixed-radius gauge,
+ * k = 2, level 0, the cut rule with fitted ends, at the mirror's tau and the
+ * host's theta = 10, by meq::tests::appliedLinearity(). The Boltzmann factors
+ * make the source and c = ( 1/R ) dF/dpsi at the apply's moved state far
+ * larger than J t, so a non-linear term evaluated there and subtracted is
+ * the miss.
+ */
+BOOST_AUTO_TEST_CASE( theAppliedOperatorIsLinear )
+{
+	for ( double const theta : { 0.0, 10.0 } )
+	{
+		Options o;
+		o.order = 2;
+		o.level = 0;
+		o.stem = borderStem;
+		o.cutRule = true;
+		o.fittedEnds = true;
+		o.tauFollowsReaction = theta;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		run->solver->linearise( run->solver->state() );
+		meq::tests::AppliedLinearity const probe = meq::tests::appliedLinearity( *run->solver );
+		std::printf( "  theta %g: ||A v + A w - A( v + w )|| %.3e against C u ||A|| ( ||v|| + ||w|| ) = %.3e "
+		             "(||A|| >= %.3e)\n", theta, probe.miss, probe.bound, probe.operatorNorm );
+		std::fflush( stdout );
+		BOOST_TEST( probe.miss <= probe.bound, "theta = " << theta << ": the applied operator misses linearity by "
+		            << probe.miss << ", over C u ||A|| ( ||v|| + ||w|| ) = " << probe.bound << ": a non-linear "
+		            "term of the residual is evaluated at the moved state x + s t and subtracted, where holding it "
+		            "out (applyRetainedJacobian()) leaves nothing of the moved state's size" );
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

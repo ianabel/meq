@@ -3877,6 +3877,18 @@ namespace meq
 			                        std::vector<double> &ds, int passes = linearisedRefinementPasses );
 
 			/**
+			 * [ J C ; B D ] [ @a dx ; @a ds ] AT THE HELD LINEARISATION, J
+			 * APPLIED as solveLinearised()'s refinement applies it and not
+			 * through the factors: @a out state-sized, its essential trace
+			 * rows zero, and @a borders one per border. What a test checks a
+			 * solve's residual with, in either build.
+			 * @throws std::logic_error when no valid linearisation is held, or
+			 *         for a @a ds that is not one per border.
+			 */
+			void applyLinearised( mfem::Vector const &dx, std::vector<double> const &ds, mfem::Vector &out,
+			                      std::vector<double> &borders ) const;
+
+			/**
 			 * AN ESTIMATE OF 1/sigma_min OF THE HELD BORDERED MATRIX, from the
 			 * factorisation it already has: @a steps of inverse iteration on
 			 * the potential block and the border, the growth of the last step.

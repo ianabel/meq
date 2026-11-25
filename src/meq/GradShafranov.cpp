@@ -18999,6 +18999,30 @@ namespace
 		}
 	}
 
+	void GradShafranovSolver::applyLinearised( mfem::Vector const &dx, std::vector<double> const &ds,
+	                                           mfem::Vector &out, std::vector<double> &borders ) const
+	{
+		if ( !isLinearised() )
+			throw std::logic_error( "meq::GradShafranovSolver::applyLinearised: no valid linearisation "
+			                        "is held" );
+		std::size_t const nb = static_cast<std::size_t>( retained->borders );
+		if ( ds.size() != nb )
+			throw std::logic_error( "meq::GradShafranovSolver::applyLinearised: one ds per border" );
+		applyRetainedJacobian( dx, out );
+		for ( std::size_t j = 0; j < nb; ++j )
+			if ( retained->columns[ j ].Size() > 0 )
+				out.Add( ds[ j ], retained->columns[ j ] );
+		zeroEssentialRows( out );
+		countedHostRead( dx, __LINE__ );
+		borders.assign( nb, 0.0 );
+		for ( std::size_t i = 0; i < nb; ++i )
+		{
+			borders[ i ] = retained->rowDot( i, dx );
+			for ( std::size_t j = 0; j < nb; ++j )
+				borders[ i ] += retained->corner[ i*nb + j ]*ds[ j ];
+		}
+	}
+
 	void GradShafranovSolver::linearisedTangent( mfem::Vector const &dRdp, std::vector<double> const &dCdp,
 	                                             mfem::Coefficient *boundaryDerivative, mfem::Vector &dx,
 	                                             std::vector<double> &ds, int passes )
