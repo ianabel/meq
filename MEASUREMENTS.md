@@ -25197,7 +25197,7 @@ the three-species mirror at `k = 2`, level 0, the cut rule with fitted ends,
 `θ = 10`, 211 at `θ = 1000`); every border column with its corner 2.3e-5 at
 worst, an exterior mode's, the same at each `θ`. The rows part only at the 32
 knots', by one offset common to all of them (1.26 on a probe whose rows read
-0.3 to 1), the same at every `θ`, from the cut domain (below). The first
+0.3 to 1), the same at every `θ`, from the numbering (below). The first
 quantity that parts with `θ` is `J v` itself, on the tangent check's four
 probes:
 
@@ -25224,13 +25224,25 @@ most, its old rounding. Nothing else scales with the moved state: the
 linearity check below reads the same fraction of its bound in both builds.
 
 **Held, single against double, element by element**, outside the 300 rows
-where the two builds' operators differ (below): 2.3e-7 to 2.6e-7 at the
-mirror's `τ` and at `θ = 10`, 1.2e-6 to 1.5e-6 at `θ = 1000`, where `N'( x ) v`
-reads the jump `u − û` at each build's own solved state. Those 300 rows are
-**the cut domain**: from the same `.msh`, three boundary faces are essential
-in one build and not the other (trace dofs 2838-40, 2940-2, 2979-81 in double,
-2844-6, 2943-5, 2976-8 in single), so the two builds do not solve on the same
-mesh; where the difference arises is not located.
+the two builds number differently (below): 2.3e-7 to 2.6e-7 at the mirror's
+`τ` and at `θ = 10`, 1.2e-6 to 1.5e-6 at `θ = 1000`, where `N'( x ) v` reads
+the jump `u − û` at each build's own solved state.
+
+**The two builds number five elements differently**
+(`midplane/theCutsMarking`, run by name, which writes the marking and the cut
+mesh's topology): the cut's marking is the same element for element (1163
+of 1278, the nearest element 0.039 from `Γ` against the single build's
+offset of 1.1e-5), and so are the vertices, the elements and the boundary
+faces' attributes; but five triangles have their vertices rotated, among them
+the equilateral ones of side 0.1 on the axis, and so three faces on the axis
+are numbered differently (trace dofs 2838-40, 2940-2, 2979-81 in double are
+2844-6, 2943-5, 2976-8 in single). The mesh is read with
+`mfem::Mesh( path, 1, 1 )`, whose `Triangle::MarkEdge()` rotates each
+triangle to put its longest edge first, comparing squared lengths in
+`real_t`: on an equilateral triangle that is a tie broken by rounding.
+Elementwise comparisons of the operator are by index, so they part there;
+what the rotation does to the discrete answer -- each of the five elements'
+quadrature placed differently -- is not measured.
 
 **Linearity** (`midplane/theAppliedOperatorIsLinear`,
 `meq::tests::appliedLinearity()`): the miss `‖A v + A w − A( v + w )‖`

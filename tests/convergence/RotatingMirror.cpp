@@ -4651,6 +4651,100 @@ BOOST_AUTO_TEST_CASE( theAppliedOperatorIsLinear )
 }
 
 /*
+ * AN INSTRUMENT, RUN BY NAME: THE CUT'S MARKING AND THE CUT MESH'S TOPOLOGY,
+ * for a comparison across the builds (MEASUREMENTS.md M-SESSION-13).
+ * RotatingMirror-marking-<format>.txt: the fitted mesh at level 0 read and
+ * marked as buildDomainFromFile() does, each element's marker at the build's
+ * own meq::markingOffset() and at the single build's, and its margin
+ * -offset - max phi over the vertices and the once-refined lattice, phi in
+ * double on the mesh's own coordinates. RotatingMirror-topology-<format>.txt:
+ * D_h as runMirror() cuts it, each element's and face's vertices in order and
+ * each boundary face's attribute.
+ */
+BOOST_AUTO_TEST_CASE( theCutsMarking, *boost::unit_test::disabled() )
+{
+	char const *const format = sizeof( mfem::real_t ) == sizeof( double ) ? "double" : "single";
+	PlasmaMesh plasma;
+	plasma.axialEdge = problem().axialEdge;
+	plasma.fittedEnds = true;
+	std::string const path = meshFile( std::string( solveStem ) + "Fitted", plasma );
+	mfem::Mesh mesh( path.c_str(), 1, 1 );
+	double const own = meq::markingOffset( 1.0, 1.5 );
+	double const singles = 64.0*1.5*static_cast<double>( std::numeric_limits<float>::epsilon() );
+	mfem::Array<int> atOwn, atSingles;
+	mfem::MarkLevelSetSubdomain( mesh, semicircle, own, atOwn, 1 );
+	mfem::MarkLevelSetSubdomain( mesh, semicircle, singles, atSingles, 1 );
+	mfem::RefinedGeometry const *lattice = mfem::GlobGeometryRefiner.Refine( mfem::Geometry::TRIANGLE, 1 );
+	std::string const file = std::string( "RotatingMirror-marking-" ) + format + ".txt";
+	std::FILE *out = std::fopen( file.c_str(), "w" );
+	BOOST_TEST_REQUIRE( out != nullptr );
+	std::fprintf( out, "offset own %.9e single's %.9e elements %d\n", own, singles, mesh.GetNE() );
+	mfem::IsoparametricTransformation tr;
+	mfem::Vector x( 2 );
+	for ( int e = 0; e < mesh.GetNE(); ++e )
+	{
+		double largest = -std::numeric_limits<double>::infinity();
+		mfem::Array<int> vertices;
+		mesh.GetElementVertices( e, vertices );
+		for ( int v : vertices )
+		{
+			mfem::real_t const *c = mesh.GetVertex( v );
+			largest = std::max( largest, std::hypot( static_cast<double>( c[ 0 ] ), static_cast<double>( c[ 1 ] ) )
+			                             - rhoGamma );
+		}
+		mesh.GetElementTransformation( e, &tr );
+		for ( int q = 0; q < lattice->RefPts.GetNPoints(); ++q )
+		{
+			tr.Transform( lattice->RefPts.IntPoint( q ), x );
+			largest = std::max( largest, std::hypot( static_cast<double>( x( 0 ) ), static_cast<double>( x( 1 ) ) )
+			                             - rhoGamma );
+		}
+		std::fprintf( out, "element %d %d %d %.9e\n", e, atOwn[ e ], atSingles[ e ], -largest );
+	}
+	std::fclose( out );
+	int differ = 0;
+	for ( int e = 0; e < mesh.GetNE(); ++e )
+		differ += atOwn[ e ] != atSingles[ e ] ? 1 : 0;
+	std::printf( "  %s: %d elements, the build's offset %.3e marks %d, single's %.3e marks %d, %d apart\n", format,
+	             mesh.GetNE(), own, atOwn.Sum(), singles, atSingles.Sum(), differ );
+
+	// D_h as runMirror() cuts it: each element's vertices in order, and each
+	// face's, with the boundary faces' attributes.
+	std::unique_ptr<Domain> const domain = buildDomain( 0, std::string( solveStem ) + "Fitted", plasma );
+	mfem::Mesh &sub = *domain->sub;
+	std::string const topology = std::string( "RotatingMirror-topology-" ) + format + ".txt";
+	std::FILE *top = std::fopen( topology.c_str(), "w" );
+	BOOST_TEST_REQUIRE( top != nullptr );
+	auto vertex = [ & ]( int v )
+	{
+		mfem::real_t const *c = sub.GetVertex( v );
+		std::fprintf( top, " %.7e %.7e", static_cast<double>( c[ 0 ] ), static_cast<double>( c[ 1 ] ) );
+	};
+	for ( int e = 0; e < sub.GetNE(); ++e )
+	{
+		mfem::Array<int> vertices;
+		sub.GetElementVertices( e, vertices );
+		std::fprintf( top, "element %d attribute %d", e, sub.GetAttribute( e ) );
+		for ( int v : vertices )
+			vertex( v );
+		std::fprintf( top, "\n" );
+	}
+	for ( int f = 0; f < sub.GetNumFaces(); ++f )
+	{
+		mfem::Array<int> vertices;
+		sub.GetFaceVertices( f, vertices );
+		std::fprintf( top, "face %d", f );
+		for ( int v : vertices )
+			vertex( v );
+		std::fprintf( top, "\n" );
+	}
+	for ( int be = 0; be < sub.GetNBE(); ++be )
+		std::fprintf( top, "boundary %d face %d attribute %d\n", be, sub.GetBdrElementFaceIndex( be ),
+		              sub.GetBdrAttribute( be ) );
+	std::fclose( top );
+}
+
+/*
  * AN INSTRUMENT, RUN BY NAME: THE BORDERED OPERATOR BLOCK BY BLOCK, written
  * to RotatingMirror-blocks-<theta>-<format>.txt for a comparison across the
  * two builds: the face reading at the solved state, every border's column

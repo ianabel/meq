@@ -464,13 +464,16 @@ Branch single-parity. The census of every format-dependent site is the
 helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
 
-  * THE TWO BUILDS CUT DIFFERENT DOMAINS on RotatingMirror's fitted mesh
-    (M-SESSION-13): from the same .msh, three boundary faces are essential in one
-    build and not the other, and the 32 knots' rows part by one common
-    offset, so every single-against-double comparison on that mesh compares
-    two meshes. Not located; the candidate is the level-set marking
-    of the cut (MirrorMachine.hpp's buildDomainFromFile(), as the driver's
-    buildSubdomain()) in real_t. Closes: both builds cutting the same domain.
+  * THE TWO BUILDS NUMBER A HALF-DISC MESH DIFFERENTLY (M-SESSION-13):
+    mfem::Mesh( path, 1, 1 )'s Triangle::MarkEdge() puts each triangle's
+    longest edge first by squared lengths in real_t, and on RotatingMirror's
+    fitted mesh five triangles -- the equilateral ones on the axis -- tie, so
+    single and double rotate them differently and number three axis faces
+    differently. The marking of the cut agrees element for element. A
+    single-against-double comparison by index parts there, and what the
+    rotation does to the answer is not measured. Closes, a design decision
+    (yours): a tie-break that does not read rounding -- requested of MFEM,
+    or MEQ marking the edges itself in double.
   * THE EXTERIOR COUPLING IN SINGLE (raised 2026-11-21; parked under the
     rotating-mirror focus). DriverAcceptance's
     theDriverRefinesOverAnExteriorCoupling, free-boundary-halfdisc with four
