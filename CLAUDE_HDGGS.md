@@ -442,6 +442,27 @@ And the failure mode is the transferable part: **a per-element defect that a
 global norm cannot see, in a quantity four of the estimator's five terms are
 built on.**
 
+### The reconstruction as a function of the state, and its tangent
+
+**`Reconstruct()` is linear in the state only where nothing it freezes moves
+with the state.** It freezes a reaction-following `τ` at the solved `ψ_h` and
+a flux-law anisotropy at the reconstructed state's own `ψ` (a field
+anisotropy's `B` at the solved `q_h`). `reconstructState( x, ψ*, q*, frozenAt )`
+is the reconstruction as a function of the state, those read at `frozenAt` or
+at `x`; at the solved state it is `postProcess()`'s pair.
+**`reconstructFields()` is its tangent**: at a fixed `τ` the reconstruction of
+the direction; under the following `τ` MFEM's `ReconstructTangent()` with `τ`
+held at `ψ_h` and `δτ` handed in as a host stabilization
+(`ReactionTangent`): `followScale()·∂c/∂ψ·δψ`, `EvalGrad()`'s own slope,
+plus `(1/R) ∂/∂ψ[motion]` for what else the tangent moves in the source —
+`tangentSourceMotion()`'s `ψ_ax`, `ψ_bnd` and `gg′` direction, the border
+columns' face-term integrands. The frozen-coefficient map
+(`reconstructState( dx, ψ*, q*, &x0 )`) misses that term by 1e-4 to 1e-3 on
+the `q`-driven box and up to 0.4 on the three-species mirror
+(→ **[M-575](MEASUREMENTS.md#m-575)**). **A flux-law anisotropy is refused**:
+its tangent is not built upstream (`CLAUDE_MFEM.md`). `ReconstructionTangent`
+and `RotatingMirror`'s case 5d difference `reconstructState()` against both.
+
 ## The NPC port, and its parity gap
 
 **MEQ's only ordering is `NonlinearOrdering::NPC`** — `mfem::DarcyNPCOperator`
@@ -1215,10 +1236,14 @@ is normalised, and `solveLinearised()`, `linearisedTangent()` and
   `J` carries `eps κ(J_h) ~ eps/h²`, which in single is 1.6e-04 at `k = 3`
   where `ψ_h` is at 4e-08.
   `solveLinearised()` corrects against `r = b − J dx` with `J` **applied** —
-  the residual less its source, differenced, plus the source's `dF/dψ` — and
+  the residual with every non-linear term held out (the source, a following
+  `τ` above its floor), differenced, plus those terms' derivatives — and
   one pass brings the tangent to the solution's own accuracy; double does not
-  move (→ **[M-378](MEASUREMENTS.md#m-378)**). A residual evaluated on the
-  retained operator between back-solves leaves its factorisation intact.
+  move (→ **[M-378](MEASUREMENTS.md#m-378)**). **Held out, not evaluated at the
+  moved state and subtracted**: there a Boltzmann factor makes them any size,
+  and their rounding becomes the operator (→ **[M-582](MEASUREMENTS.md#m-582)**).
+  A residual evaluated on the retained operator between back-solves leaves its
+  factorisation intact.
 * **Near a fold the error grows as `1/σ`** (→ **[M-374](MEASUREMENTS.md#m-374)**),
   and `linearisedInverseNorm()` tracks it as `C/δ` from the factorisation the
   tangent already has (→ **[M-376](MEASUREMENTS.md#m-376)**). It is the least

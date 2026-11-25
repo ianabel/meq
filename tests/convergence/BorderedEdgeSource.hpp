@@ -65,6 +65,27 @@ class BorderedEdgeSource : public meq::NormalisedSource
 			}
 			return eq.outside( radius )*( 1.0 - weight );
 		}
+		/// background()'s slopes in R and z.
+		void backgroundSlopes( double radius, double z, double &dR, double &dZ ) const
+		{
+			double weight = 0.0, weightR = 0.0, weightZ = 0.0;
+			if ( carriedRadius > 0.0 )
+			{
+				double const dr = radius - centreR, dz = z - centreZ;
+				double const r2 = carriedRadius*carriedRadius;
+				double const t = 1.0 - ( dr*dr + dz*dz )/r2;
+				if ( t > 0.0 )
+				{
+					weight = std::pow( t, 8 );
+					double const dWeight = 8.0*std::pow( t, 7 );
+					weightR = dWeight*( -2.0*dr/r2 );
+					weightZ = dWeight*( -2.0*dz/r2 );
+				}
+			}
+			double const out = eq.outside( radius );
+			dR = eq.outsideSlope( radius )*( 1.0 - weight ) - out*weightR;
+			dZ = -out*weightZ;
+		}
 		double f( double radius, double z, double psi ) const override
 		{
 			return background( radius, z ) + ( insidePlasma( radius, z, psi ) ? scaledFInsidePlasma( radius, z, psi ) : 0.0 );
@@ -104,6 +125,26 @@ class BorderedEdgeSource : public meq::NormalisedSource
 		double scaledDFdPsiInsidePlasma( double radius, double z, double psi ) const override
 		{
 			return currentScale()*eq.insideSlope( radius, z, psi );
+		}
+		void scaledFInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+		                                double &dFdZ ) const override
+		{
+			double dR = 0.0, dZ = 0.0;
+			backgroundSlopes( radius, z, dR, dZ );
+			dFdR = currentScale()*( eq.insideRadialSlope( radius, z, psi ) - dR );
+			dFdZ = -currentScale()*dZ;
+		}
+		void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR, double &dFdZ ) const override
+		{
+			double dR = 0.0, dZ = 0.0;
+			backgroundSlopes( radius, z, dR, dZ );
+			scaledFInsidePlasmaSlopes( radius, z, psi, dFdR, dFdZ );
+			dFdR += dR;
+			dFdZ += dZ;
+		}
+		void fOutsidePlasmaSlopes( double radius, double z, double &dFdR, double &dFdZ ) const override
+		{
+			backgroundSlopes( radius, z, dFdR, dFdZ );
 		}
 		double edgeJump( double radius, double z ) const override
 		{

@@ -46,7 +46,7 @@ namespace meq
 				case static_cast<int>( PlasmaQuantity::NormalisationCorner ):
 				{
 					// w = ip.weight*Weight()/R; w*dAxis and w*dBoundary.
-					mfem::real_t dAxis = 0, dBoundary = 0;
+					SourceReal dAxis = 0, dBoundary = 0;
 					sourceNormalisationDerivatives( in.source, in.knots, radius, z,
 					                                psi, dAxis, dBoundary );
 					mfem::real_t const w = pointWeight/radius;
@@ -74,7 +74,7 @@ namespace meq
 				case static_cast<int>( PlasmaQuantity::BoundaryColumn ):
 				{
 					// -weight*derivative/radius, weight = ip.weight*Weight().
-					mfem::real_t dAxis = 0, dBoundary = 0;
+					SourceReal dAxis = 0, dBoundary = 0;
 					sourceNormalisationDerivatives( in.source, in.knots, radius, z,
 					                                psi, dAxis, dBoundary );
 					mfem::real_t const derivative =
@@ -125,6 +125,33 @@ namespace meq
 
 		// By value: every member is a scalar or a device pointer.
 		PlasmaLoopView const in = inputs;
+		if ( in.quantity == static_cast<int>( PlasmaQuantity::ReactionPeak ) )
+		{
+			/*
+			 * THE LARGEST REACTION, NOT A SUM: SourceIntegrator::
+			 * reactionAtTotal()'s ( 1/R ) dF/dpsi at each point, zero off the
+			 * plasma's component or at R <= 0, and the element's largest of
+			 * them, never below zero -- elementFold()'s c_K. A maximum, which
+			 * no order can change.
+			 */
+			mfem::forall( in.elements, [ = ] MFEM_HOST_DEVICE ( int e )
+			{
+				mfem::real_t peak = mfem::real_t( 0 );
+				if ( in.flags[ e ] != 0 )
+					for ( int q = 0; q < in.quadPoints; ++q )
+					{
+						int const at = e*in.quadPoints + q;
+						mfem::real_t const radius = in.radius[ at ];
+						if ( !( radius > mfem::real_t( 0 ) ) )
+							continue;
+						mfem::real_t const reaction =
+							sourceDFdPsi( in.source, in.knots, radius, in.z[ at ], psiAt( in, e, q ) )/radius;
+						peak = reaction > peak ? reaction : peak;
+					}
+				first[ e ] = peak;
+			} );
+			return true;
+		}
 		if ( in.quantity == static_cast<int>( PlasmaQuantity::TableReach ) )
 		{
 			/*
@@ -136,7 +163,7 @@ namespace meq
 			{
 				mfem::real_t low = std::numeric_limits<mfem::real_t>::infinity();
 				mfem::real_t high = -low;
-				if ( in.flags[ e ] != 0 )
+				if ( in.flags[ e ] != 0 && ( in.cut == nullptr || in.cut[ e ] == 0 ) )
 					for ( int q = 0; q < in.quadPoints; ++q )
 					{
 						int const at = e*in.quadPoints + q;
@@ -155,7 +182,7 @@ namespace meq
 		{
 			mfem::real_t a = mfem::real_t( 0 );
 			mfem::real_t b = mfem::real_t( 0 );
-			if ( in.flags[ e ] != 0 )
+			if ( in.flags[ e ] != 0 && ( in.cut == nullptr || in.cut[ e ] == 0 ) )
 			{
 				for ( int q = 0; q < in.quadPoints; ++q )
 				{
@@ -193,7 +220,7 @@ namespace meq
 		 */
 		mfem::forall( in.elements, [ = ] MFEM_HOST_DEVICE ( int e )
 		{
-			if ( in.flags[ e ] == 0 )
+			if ( in.flags[ e ] == 0 || ( in.cut != nullptr && in.cut[ e ] != 0 ) )
 				return;
 			for ( int q = 0; q < in.quadPoints; ++q )
 			{
@@ -486,7 +513,7 @@ namespace meq
 	bool axisSourceScanKernel( SourceView const &view,
 	                           mfem::Array<KnotView> const &knots,
 	                           mfem::Array<CoilView> const &coils, int coilCount,
-	                           mfem::real_t permeability,
+	                           SourceReal permeability,
 	                           mfem::Array<AffineTriangle> const &maps,
 	                           mfem::Vector const &nodeXi,
 	                           mfem::Vector const &nodeEta,
@@ -503,7 +530,7 @@ namespace meq
 		auto *d_axis = onAxis.Write();
 		SourceView const source = view;
 		int const count = coilCount;
-		mfem::real_t const mu = permeability;
+		SourceReal const mu = permeability;
 		int const nn = nodes;
 
 		mfem::forall( elements, [ = ] MFEM_HOST_DEVICE ( int e )

@@ -603,10 +603,11 @@ mirrorgs rows, and mirrorgs is in neither the matched-unknowns nor the
 time-to-accuracy table, which compare geq with MEQ. The GPU is consumer
 silicon, so its time is evidence about this card.
 
-It takes about an hour, most of it geq's 513² solves. The results go to
+A case takes 30 to 45 minutes, most of it MEQ's ladder and geq's 513² solves. The results go to
 `runs/geq-benchmark/race/<stamp>-<case>/race.md` and `race.json`, under the
 project directory. M-276 (device) raced `reference/rotating/`'s problem with a
 geq arm that called `export_rotating.solve()` inside the harness, not a geq
-script, so its table is not this protocol's and is not comparable with it. The four shape races at
-the latest geq are M-336; M-295 is the agreement pass and the same races at
-geq `73b9a72`.
+script, so its table is not this protocol's and is not comparable with it. The five races at
+the latest geq, on freegs4e's fixed von Hagenow boundary, with MEQ's single
+CUDA ladder beside them, are M-520; M-336 is the same races on the direct
+boundary, and M-295 the agreement pass at geq `73b9a72`.

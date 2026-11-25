@@ -249,14 +249,20 @@ with every printed number looking exactly as it should.
    * - ``AlignPlasma``
      - ``false``
      - **Fragment the** ``Plasma*`` **box into the geometry**, so its four edges
-       are element faces and uniform refinement keeps them so. This is what a
-       mirror's ``[source] SupportShape = "box"`` wants: the source is cut off
-       at :math:`|z| =` ``AxialEdge``, where it jumps, and a jump across a line
-       that cuts elements costs a full order of convergence. Requires the
+       are element faces and uniform refinement keeps them so. Requires the
        ``Plasma*`` box, inside the disc, and under ``Symmetric`` symmetric about
        :math:`z = 0` — aligned, the box is geometry rather than a size field.
-       With ``SupportShape = "box"`` it is **required**, and ``PlasmaZMin`` and
-       ``PlasmaZMax`` must be exactly ``-AxialEdge`` and ``AxialEdge``.
+       **Beside a mirror's** ``[source] SupportShape = "box"`` it is
+       **required**, ``PlasmaZMin`` and ``PlasmaZMax`` must be exactly
+       ``-AxialEdge`` and ``AxialEdge``, and it aligns the support's **ends**
+       instead of the rectangle: each end is a polygon of straight element
+       faces on the **field-perpendicular line** through the throat
+       :math:`(0, \pm` ``AxialEdge`` :math:`)`, from the axis out to the arc,
+       along the ``[[coils]]``' vacuum field, so that the field crosses the end
+       as nearly normally as straight faces allow. Its vertices sit on that
+       line, one per element of the local size, more where it bends; the
+       vacuum beyond the ends is element attribute 40, and the plasma's source
+       is kept off it by element. The rectangle remains the refined region.
    * - ``AlignConductors``
      - ``false``
      - **Fragment the** ``[[coils]]`` **rectangles into the geometry as
@@ -293,7 +299,15 @@ with every printed number looking exactly as it should.
 
 ``examples/diverted-tokamak-generated.toml`` is the worked example for a
 tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
-``AlignPlasma`` box is the support's axial cutoff.
+``AlignPlasma`` meshes the support's ends fitted to the field. **Its
+``PlasmaSize`` and ``PolynomialDegree`` are the cheapest that put the labels
+within 5e-7**: at ``k = 2`` and 0.02 both sit within 3e-7 of a refined
+reference, in about forty seconds on four threads, where 0.1 is 2e-5 and
+6e-4 off (``MEASUREMENTS.md`` M-494, M-498); the three-species mirror takes
+0.035 (M-498).
+``[adaptivity]`` does not reach those labels cheaper on a mirror: its
+estimator refines the plasma's current peak and not the points the labels
+are read at.
 
 .. warning::
 
@@ -360,7 +374,9 @@ tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
        constant :math:`\tau` never reads :math:`R`. It matters only where the
        mesh comes within :math:`R_f` of the axis. See :ref:`formulation-tau`.
    * - ``TauFollowsReaction``
-     - off
+     - 10 on the host when the file sets no ``Tau``, ``TauScaling`` or
+       ``TauFloorRadius``; off under ``--device`` and beside a Solov'ev
+       source
      - A margin :math:`\theta > 0` that raises :math:`\tau` where the
        source's reaction :math:`c = (1/R)\,\partial F/\partial\psi` would
        otherwise make one element's local problem singular:
@@ -370,9 +386,42 @@ tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
        :math:`\tau` follows the solve and Newton stays quadratic. Where the
        reaction is weak :math:`\tau` is :math:`\tau_b` exactly. It changes
        the discretisation where it binds, so the answer at a fixed mesh.
-       Refused if not positive, beside a Solov'ev source (no reaction), and
-       under ``--device``, where it would take the solve off every device
-       route. See :ref:`formulation-tau`.
+       Beside ``CutRule = true``, the default beside a box support, each
+       face point reads :math:`c` as the cut rule classifies that point, so
+       :math:`c` is zero on the part of a cut element outside the plasma, at
+       both of a box's labels and at its throat. A :math:`q`-driven run
+       (``SafetyFactorFile``) takes it too: the loop differentiates :math:`q`
+       along its tangents' :math:`\psi^*` and :math:`q^*`, which carry
+       :math:`\tau`'s own derivative. Refused if not positive, beside a
+       Solov'ev source (no reaction), and under ``--device``, where parts of
+       the solve would run as host
+       loops. **So the host and the device defaults differ**: a run with no
+       ``Tau`` key takes :math:`\theta = 10` on the host and the fixed
+       :math:`\tau` under ``--device``, and the two answers differ wherever
+       the following :math:`\tau` binds; a comparison of host against device
+       sets ``Tau``, or runs both under ``--device`` (``--device cpu``
+       included). The 10 is an empirical margin, not a derived one: see
+       :ref:`formulation-tau`. Under any fixed :math:`\tau` a converged answer
+       with an element past the fold criterion is refused with exit 2, and
+       this key is the remedy.
+   * - ``CutRule``
+     - ``true`` beside a box support; ``false`` otherwise
+     - Whether the plasma's edge is integrated **exactly**, on each element
+       the edge cuts, or on the element's fixed quadrature rule with the
+       source switched off point by point. A discretisation choice: the two
+       are discretisations of the same equilibrium and converge to it
+       together, the exact rule at the edge's own rate where the source jumps
+       there. Beside ``[source] SupportShape = "box"`` it defaults to
+       ``true``, both of the box's labels edges; beside a one-sided support
+       ``true`` is refused, for now. Under ``--device`` the exact rule runs
+       on the device for an ``"mhd"`` source; ``true`` is **refused** there
+       for a rotating source, which has no device form, and beside
+       ``SafetyFactorFile``: run those on a device with ``CutRule = false``.
+       An element both labels cut is not integrated, and one that a label
+       cuts into more than one arc where the solve stops unconverged is
+       refused: under ``[adaptivity]`` the loop refines either and solves the
+       cycle again from the same start; without it the run exits 2 naming the
+       elements.
 
 ``[discretisation.cut]``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -380,11 +429,10 @@ tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
 The parameters of the exact cut rule at the plasma edge, which integrates the
 source over the plasma's part of each element the edge
 :math:`\psi_h = \psi_{\mathrm{bnd}}` cuts, the edge read from the element's own
-:math:`\psi_h`. **The driver does not switch the cut rule on**: it is a
-library capability (``GradShafranovSolver::setCutPlasmaEdge()``) until the
-driver reaches it, and these keys set the rule the solver holds, so they change
-no answer a run gives. A value the rule cannot build is refused when the solver
-is made. Each key is optional, and an absent one is derived as its row says.
+:math:`\psi_h`. ``[discretisation] CutRule`` says whether the rule is on; these
+keys set the rule the solver holds, and move an answer only where it is. A
+value the rule cannot build is refused when the solver is made. Each key is
+optional, and an absent one is derived as its row says.
 
 .. list-table::
    :header-rows: 1
@@ -563,6 +611,45 @@ under a Solov'ev source is an unknown key, not an ignored one.
      - **Required with** ``SupportShape = "box"``, **refused otherwise.** The
        throat, in metres from :math:`z = 0`: a prescribed cutoff of the
        support, finite and positive.
+   * - ``ThroatWarningRatio``
+     - 0.1
+     - Beside ``SupportShape = "box"`` only, positive. Every box run prints
+       :math:`\mu_0 a |j_\phi| / B` on the throat's faces,
+       :math:`a = |B|/|\nabla B|`: the plasma current there against the
+       field's own scale. The box's edges end on the throat as if
+       :math:`\nabla \times B \approx 0` there, and the run warns when the
+       ratio exceeds this threshold. A modelling tolerance, not a numerical
+       one, and not derived: 0.1 is the user's chosen default, to be
+       tightened once real mirror runs show what a throat carries. Set it to
+       what your problem can bear.
+   * - ``BandEdgeOrder``
+     - :math:`k`
+     - A rotating box's only, at least 0. The edge order :math:`j` of the
+       band-edge extension (:ref:`configuration-band-edge`): :math:`F \sim
+       t^j` at each label and each density :math:`\sim t^{j+1}`. Absent, the
+       polynomial degree :math:`k`, the smallest order at which the labels
+       leave :math:`\psi_h`, :math:`q_h` and :math:`\psi^*` at their design
+       rates.
+   * - ``BandEdgeSmoothness``
+     - 1
+     - A rotating box's only: 1 or 2, the extension's join with the band at
+       its edge, :math:`C^1` or :math:`C^2`. A table is a :math:`C^1` Hermite
+       cubic at every knot, so :math:`C^2` at the band edge alone buys
+       nothing; it is there to be measured against.
+   * - ``BandEdgeIntervals``
+     - 0
+     - A rotating box's only: the Hermite intervals each side of the band the
+       extension is tabulated on. ``0`` derives it: one where the extension is
+       a cubic, otherwise the fewest that hold it within :math:`5 \times
+       10^{-7}` of the edge data.
+   * - ``BandEdgeWarningRatio``
+     - 8e-3
+     - A rotating box's only, positive. Every rotating box solve prints each
+       species' density and :math:`|F|/R` at the band edges
+       :math:`\psi_N = \alpha` and :math:`1 - \alpha` against their peaks,
+       and warns when any exceeds this. The default is where, on GF1, the
+       extension starts to move the key results by more than MEQ's accuracy
+       target for a final quantity; measure your own case's.
 
 .. note::
 
@@ -639,7 +726,8 @@ under a Solov'ev source is an unknown key, not an ignored one.
      - ``1.0``
      - Scales for whichever form was given.
    * - ``Gauge``
-     - ``"fixed-radius"``
+     - ``"midplane"`` beside ``SupportShape = "box"`` with no
+       ``ReferenceRadius``; ``"fixed-radius"`` otherwise
      - **Where the electrostatic potential is pinned on each flux surface**, and
        so where each ``Density`` is the physical density: ``"fixed-radius"`` at
        ``ReferenceRadius``, ``"midplane"`` where each surface crosses
@@ -652,7 +740,11 @@ under a Solov'ev source is an unknown key, not an ignored one.
        is also refused unless ``[conductors]`` subtracts them and
        ``[boundary] Type = "zero"``, and a run whose profiles leave :math:`F`
        standing at a label of the box on that curve is refused before it
-       solves. See :ref:`rotation-gauge`.
+       solves. A mirror's default is ``"midplane"``: a fixed radius need not
+       cut every flux surface, and a surface it misses is re-referenced through
+       a Boltzmann factor at a radius the surface never reaches. A mirror that
+       gives ``ReferenceRadius`` keeps the fixed radius. See
+       :ref:`rotation-gauge`.
    * - ``ReferenceRadius``
      - ``1.0``
      - **The fixed-radius gauge's radius**: where the electrostatic potential
@@ -807,7 +899,10 @@ where current still flows at the throat it is a jump in :math:`F`. Every mirror
 run reports the current density on the cutoff beside the peak (``axial
 cutoff``, and ``axial_cutoff_relative`` in the ``.nc``); no threshold is
 calibrated to refuse on. With ``[mesh.generate]`` the cutoff is aligned to,
-by ``AlignPlasma``.
+by ``AlignPlasma``: each end is a polygon of element faces on the
+field-perpendicular line through the throat, out to the arc, so the field
+crosses it nearly normally, and the run reports the angle between the field and
+the ends' normal beside the throat's source ratio.
 
 **The exterior must carry no current.** ``[boundary.exterior]`` represents
 everything beyond :math:`\Gamma` by current-free modes, so a free-boundary
@@ -854,6 +949,42 @@ put the box around the axis; :math:`\psi_{\mathrm{inner}}` is set by where the
 electrode is, so a free starting value could only select a branch, and
 ``[source] PsiAxis`` is refused beside the box. Both midplane gauges are
 accepted under adaptivity and ``--device`` and are not yet measured there.
+
+.. _configuration-band-edge:
+
+A mirror's band and its extension to the labels
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A transport code coupled to a box mirror solves on the band
+:math:`\psi_N \in [\alpha, 1 - \alpha]`, :math:`\psi_N = 0` at the inner
+label, with :math:`\alpha` ``[output] MirrorBandEdge``, one value both codes
+read; the box needs its source on all of :math:`[0, 1]`. From Python a profile
+can come on the band alone, as a ``meq.BandTable`` in place of a ``meq.Table``
+(the ``meq`` module's own documentation), and the run **extends it to the labels by a linear map**:
+the band's knots unchanged, and beyond each edge a fixed combination of the
+edge's value and slope (and at ``BandEdgeSmoothness = 2`` its curvature).
+
+* **A density vanishes at each label** as :math:`t^{j+1}`, :math:`t` the
+  fraction of the way from the label to the band edge, so :math:`F` vanishes
+  as :math:`t^j`: :math:`j` is ``BandEdgeOrder``, by default the polynomial
+  degree. A density whose edge slope is too steep for its value would go
+  negative in the extension and is refused, naming what would fix it.
+* **A temperature and** :math:`\omega` **are held**: each reaches its label
+  with zero slope and does not vanish. A temperature that would change sign is
+  refused; :math:`\omega` may.
+* **The map is linear**, so its derivative is the map itself and its transpose
+  is exact; ``meq.BandExtension`` is the same map as an operator, with
+  ``apply``, ``derivative`` and ``transpose``, for a coupling that carries a
+  linearisation through it.
+
+**The extension is an invention, kept controllable.** Every rotating box solve
+reports, at :math:`\psi_N = \alpha` and :math:`1 - \alpha` on the solved
+midplane, each species' density and :math:`|F|/R` against its own peak
+(``band edges`` on the console, ``band_edge_*`` in the ``.nc``), and warns
+above ``BandEdgeWarningRatio``. Small ratios are a requirement on the transport
+code's boundary conditions, not something MEQ can supply. How much the answer
+moves with :math:`\alpha` is a measured multiple of these ratios on GF1; measure
+your own case's before relying on an :math:`\alpha`.
 
 ``PlasmaCurrent`` — the third border
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1027,6 +1158,25 @@ since that is an ellipse.
        kernels sum in an order that can move the last bit against the host
        loops; a run that has to match another to the bit names ``"serial"``,
        and ``"threaded"`` is refused under ``--device`` above one thread.
+   * - ``CompensatedResidual``
+     - ``false``
+     - Evaluate MFEM's residual, and the element-local recovery it rests on,
+       with error-free products and compensated sums in working precision
+       (``DarcyHybridization::SetCompensatedResidual()``): under ``--device
+       cuda`` through MEQ's device integrand, and on the host wherever MFEM's
+       compensated element loop applies (``CanCompensateElementLoop()``);
+       where it does not, the solve stops and says so. Its cost is below
+       run-to-run noise. Off by default.
+   * - ``CompensatedAssembly``
+     - ``false``
+     - Assemble MFEM's flux divergence ``B`` and trace constraint ``C`` from
+       bases, exact monomial integrals and exact geometry, each entry rounded
+       once (``DarcyHybridization::SetCompensatedAssembly()``). In single
+       precision MFEM's own assembly breaks their discrete divergence
+       identity by an element-common half to two ulps, which biases the
+       answer; with this on, the limited tokamak's :math:`\psi_{ax}` comes
+       from 1.7e-4 of double's to 1.35e-5 on the host. Neither switch yet
+       brings single to 5e-7 there. Off by default.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the
@@ -2035,25 +2185,36 @@ limiter; ``examples/limited-tokamak.toml`` and
      - ``0``
      - Beside ``[source] SupportShape = "box"`` only: the open field lines in
        a mirror's family, evenly spaced in :math:`\psi_N`. ``0`` derives it,
-       :math:`k + 1` lines per element the band spans on the midplane, plus
-       one. Otherwise at least 2. See :ref:`output-mirror-lines`.
+       one per node of the band's expansion in :math:`\psi`, as many as
+       determine it. Otherwise at least 2. See :ref:`output-mirror-lines`.
    * - ``MirrorNodeCount``
      - ``0``
      - A box's only: the nodes in :math:`s \in [-1, 1]` on each line,
        Chebyshev–Gauss–Lobatto points on each half, :math:`[-1, 0]` and
        :math:`[0, 1]`, sharing the midplane :math:`s = 0`. ``0`` derives it,
-       :math:`2M - 1` for :math:`M` the largest mode count of any line's fit,
-       so that each half carries :math:`M`. Otherwise odd and at least 3.
+       :math:`2M - 1` for :math:`M` the band's nodes on each half, so that
+       each half carries the band's own. Otherwise odd and at least 3.
+   * - ``MirrorBandPsiNodes``, ``MirrorBandSigmaNodes``
+     - ``0``
+     - A box's only: the band's own Chebyshev nodes in :math:`\psi` and in
+       :math:`\sigma` on each half (:ref:`output-mirror-lines`). ``0`` derives
+       each from the band's coefficient tails. Given, they hold across runs a
+       comparison of neighbouring states would otherwise see change, as a
+       derived count can between two of them. Otherwise at least 3.
    * - ``MirrorBandEdge``
-     - ``0.05``
-     - A box's only: :math:`\alpha`, the lines spanning
-       :math:`\psi_N \in [\alpha, 1 - \alpha]`, strictly inside
-       :math:`(0, 1/2)`.
+     - ``0.08``
+     - A box's only: :math:`\alpha`, strictly inside :math:`(0, 1/2)`, the
+       band :math:`\psi_N \in [\alpha, 1 - \alpha]` the transport code
+       solves on: the lines span it, its edges are where the edge ratios are
+       read, and band tables run from :math:`\alpha` to :math:`1 - \alpha`
+       (:ref:`configuration-band-edge`). :math:`\alpha` is the transport
+       code's, which passes it; the default is the value MaNTA's coupled GF1
+       case runs, so a run that names neither agrees with it.
    * - ``MirrorStatusTolerance``
      - ``1e-3``
      - A box's only: :math:`\delta`, in :math:`[0, 1)`. A line's status bit is
        set where its ratio of field strengths is below :math:`1 - \delta`,
-       with the worst residual of the line's fit of :math:`B`, relative to
+       with the resolution of :math:`B` along the line, relative to
        :math:`B` at the midplane, as a floor under :math:`\delta`; ``0``
        reads the bits at that floor alone. See :ref:`output-mirror-lines`.
 

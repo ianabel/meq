@@ -29,13 +29,17 @@
 
 #include "meq_version.hpp"
 
+#include "meq/BandEdge.hpp"
 #include "meq/BuildInfo.hpp"
+#include "meq/MirrorGeometry.hpp"
 #include "meq/Run.hpp"
+#include "meq/SessionInput.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <system_error>
@@ -88,8 +92,8 @@ namespace
 				                     "not set the run up from it (exit code 1); "
 				                     "the reason is on stderr" );
 			case meq::SolveFailed:
-				throw SolveFailure( where + "did not converge (exit code 2); "
-				                    "the reason is on stderr" );
+				throw SolveFailure( where + "did not converge, or refused the answer "
+				                    "it converged to (exit code 2); the reason is on stderr" );
 			case meq::OutputFailed:
 				throw OutputFailure( where + "could not write the output "
 				                     "(exit code 3); the reason is on stderr" );
@@ -123,8 +127,15 @@ namespace
 			return toml::value( py::cast<bool>( obj ) );
 		if ( py::isinstance<py::int_>( obj ) )
 			return toml::value( py::cast<std::int64_t>( obj ) );
+		// EVERY DIGIT: from_dict() formats the document as text, and toml11
+		// writes a float at the stream's default six significant figures
+		// unless the value carries a precision, which would hand the run a
+		// coil current or a label radius rounded. max_digits10 round-trips a
+		// double exactly.
 		if ( py::isinstance<py::float_>( obj ) )
-			return toml::value( py::cast<double>( obj ) );
+			return toml::value( py::cast<double>( obj ),
+			                    toml::floating_format_info{ toml::floating_format::defaultfloat,
+			                                                std::numeric_limits<double>::max_digits10, "" } );
 		if ( py::isinstance<py::str>( obj ) )
 			return toml::value( py::cast<std::string>( obj ) );
 
@@ -159,12 +170,60 @@ namespace
 	/// command line sets, less the device. mfem::Device is process-wide and
 	/// configured once, so it is not an argument of one equilibrium among
 	/// several in a process.
+	/// A BandTable's array as BandProfile's row-major block: shape ( n, ) is
+	/// one component a knot, ( n, m ) m of them -- a per-surface block,
+	/// MEQ's request for a distribution function on a fixed ( E, mu ) grid
+	/// (the user's decision DM3), which the map takes at any width.
+	std::vector<double> block( py::handle values, std::size_t knots, std::size_t &width, char const *name )
+	{
+		py::array_t<double, py::array::c_style | py::array::forcecast> const a
+			= py::array_t<double, py::array::c_style | py::array::forcecast>::ensure( values );
+		if ( !a )
+			throw py::value_error( std::string( "meq.BandTable: " ) + name + " is not an array of numbers" );
+		std::size_t const columns = a.ndim() == 1 ? 1 : ( a.ndim() == 2 ? static_cast<std::size_t>( a.shape( 1 ) ) : 0 );
+		if ( columns == 0 || static_cast<std::size_t>( a.shape( 0 ) ) != knots )
+			throw py::value_error( std::string( "meq.BandTable: " ) + name + " must be shaped ( "
+			                       + std::to_string( knots ) + ", ) or ( " + std::to_string( knots )
+			                       + ", m ), one row a knot" );
+		if ( width != 0 && columns != width )
+			throw py::value_error( "meq.BandTable: value and derivative must have one shape" );
+		width = columns;
+		return std::vector<double>( a.data(), a.data() + a.size() );
+	}
+
+	/// A BandProfile's block back as numpy, ( n, ) at width 1.
+	py::array_t<double> blockArray( std::vector<double> const &values, meq::BandProfile const &band )
+	{
+		std::vector<py::ssize_t> shape = { static_cast<py::ssize_t>( band.size() ) };
+		if ( band.width != 1 )
+			shape.push_back( static_cast<py::ssize_t>( band.width ) );
+		py::array_t<double> out( shape );
+		std::copy( values.begin(), values.end(), out.mutable_data() );
+		return out;
+	}
+
+	/// The constructors' `profiles`: slot to meq.Table, or to meq.BandTable,
+	/// which the run extends to the labels (meq::RunOptions::bandProfiles).
+	void splitProfiles( py::dict const &profiles, meq::ProfileTables &tables, meq::BandProfiles &bands )
+	{
+		for ( auto const &item : profiles )
+		{
+			std::string const slot = py::cast<std::string>( item.first );
+			if ( py::isinstance<meq::BandProfile>( item.second ) )
+				bands[ slot ] = py::cast<meq::BandProfile>( item.second );
+			else if ( py::isinstance<meq::ProfileTable>( item.second ) )
+				tables[ slot ] = py::cast<meq::ProfileTable>( item.second );
+			else
+				throw py::type_error( "meq: profiles[\"" + slot + "\"] must be a meq.Table or a meq.BandTable" );
+		}
+	}
+
 	meq::RunOptions optionsFrom( bool meshReady, bool gridFunctions, bool vtk,
-	                             bool profile, meq::ProfileTables const &profiles )
+	                             bool profile, py::dict const &profiles )
 	{
 		meq::RunOptions options;
 		options.version = MEQ_VERSION;
-		options.profiles = profiles;
+		splitProfiles( profiles, options.profiles, options.bandProfiles );
 		options.meshReady = meshReady;
 		options.wantGridFunctions = gridFunctions;
 		options.wantVtk = vtk;
@@ -211,7 +270,16 @@ namespace
 			/// where the source is built, as at construction.
 			void setProfile( std::string const &slot, meq::ProfileTable const &table )
 			{
+				options.bandProfiles.erase( slot );
 				options.profiles[ slot ] = table;
+				profilesChanged = true;
+			}
+
+			/// A band table, which the run extends to the labels.
+			void setBandProfile( std::string const &slot, meq::BandProfile const &band )
+			{
+				options.profiles.erase( slot );
+				options.bandProfiles[ slot ] = band;
 				profilesChanged = true;
 			}
 
@@ -418,6 +486,128 @@ namespace
 
 namespace
 {
+	/// A snapshot as Python holds it: the value meq::Run::snapshot() returned,
+	/// shared, so no later resolve() changes it.
+	struct Snapshot
+	{
+		std::shared_ptr<meq::EquilibriumSnapshot const> held;
+	};
+
+	/**
+	 * A SESSION: ONE LIVE meq::Run, RE-SOLVED IN MEMORY (MANTA-EQUILIBRIUM-
+	 * PLAN.md section 4.1 and section 8.4, MC-4). Constructed, it prepares and
+	 * solves; resolve() replaces tables and solves again warm, on the run's own
+	 * mesh, forms and solver, transactionally -- a resolve that fails leaves the
+	 * session as it was. A snapshot() is a value: its state, labels and, beside
+	 * a box, its open field lines at the session's frozen decisions.
+	 */
+	class Session
+	{
+		public:
+			explicit Session( meq::RunOptions const &options )
+				: run( std::make_unique<meq::Run>( options ) )
+			{
+				flushPython();
+				raiseFor( run->prepare(), "Session" );
+				raiseFor( run->solve(), "Session" );
+			}
+
+			void resolve( meq::SessionInput const &input, std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
+			{
+				flushPython();
+				int code = meq::Solved;
+				try
+				{
+					code = run->resolve( input, warm );
+				}
+				catch ( std::invalid_argument const &error )
+				{
+					throw ConfigFailure( std::string( "meq: " ) + error.what() );
+				}
+				raiseFor( code, "resolve" );
+			}
+
+			std::shared_ptr<meq::EquilibriumSnapshot const> snapshot()
+			{
+				try
+				{
+					return run->snapshot();
+				}
+				catch ( std::runtime_error const &error )
+				{
+					throw Failure( std::string( "meq: no geometry for this state: " ) + error.what() );
+				}
+			}
+
+			bool write()
+			{
+				flushPython();
+				int const code = run->write();
+				raiseFor( code, "write" );
+				return code == meq::Solved;
+			}
+
+		private:
+			std::unique_ptr<meq::Run> run;
+	};
+
+	/// A meq.BandTable from a dict entry, or none.
+	meq::BandProfile bandOrEmpty( py::dict const &from, char const *key )
+	{
+		if ( !from.contains( key ) || from[ key ].is_none() )
+			return {};
+		return py::cast<meq::BandProfile>( from[ key ] );
+	}
+
+	/*
+	 * resolve()'s arguments as a meq::SessionInput: `profiles` as the
+	 * constructors take them, `species` as {name: {"maxwellians": [{"density",
+	 * "temperature", "rotation"}, ...], "numerical": {"energy",
+	 * "magnetic_moment", "values"}}} with every profile a meq.BandTable on the
+	 * band, and `potential` as ( s, meq.BandTable ) -- the content of DM3, its
+	 * parts the run cannot read yet refused there by name.
+	 */
+	meq::SessionInput sessionInput( py::dict const &profiles, py::object const &species,
+	                                py::object const &potential )
+	{
+		meq::SessionInput input;
+		splitProfiles( profiles, input.profiles, input.bandProfiles );
+		if ( !species.is_none() )
+			for ( auto const &item : py::cast<py::dict>( species ) )
+			{
+				std::string const name = py::cast<std::string>( item.first );
+				py::dict const content = py::cast<py::dict>( item.second );
+				meq::SpeciesContent &out = input.species[ name ];
+				if ( content.contains( "maxwellians" ) )
+					for ( py::handle one : py::cast<py::list>( content[ "maxwellians" ] ) )
+					{
+						py::dict const m = py::cast<py::dict>( one );
+						meq::AnalyticMaxwellian maxwellian;
+						maxwellian.density = bandOrEmpty( m, "density" );
+						maxwellian.temperature = bandOrEmpty( m, "temperature" );
+						maxwellian.rotation = bandOrEmpty( m, "rotation" );
+						out.maxwellians.push_back( maxwellian );
+					}
+				if ( content.contains( "numerical" ) && !content[ "numerical" ].is_none() )
+				{
+					py::dict const f = py::cast<py::dict>( content[ "numerical" ] );
+					out.numerical.energy = py::cast<std::vector<double>>( f[ "energy" ] );
+					out.numerical.magneticMoment = py::cast<std::vector<double>>( f[ "magnetic_moment" ] );
+					out.numerical.values = py::cast<meq::BandProfile>( f[ "values" ] );
+				}
+			}
+		if ( !potential.is_none() )
+		{
+			py::tuple const pair = py::cast<py::tuple>( potential );
+			input.potential.s = py::cast<std::vector<double>>( pair[ 0 ] );
+			input.potential.values = py::cast<meq::BandProfile>( pair[ 1 ] );
+		}
+		return input;
+	}
+}
+
+namespace
+{
 	/// Numbers as a numpy array of @a shape; text as a str, or a list of them.
 	template <typename T>
 	py::object numbers( std::vector<T> const &values, std::vector<py::ssize_t> const &shape )
@@ -617,10 +807,117 @@ PYBIND11_MODULE( _meq, m )
 		                 + meq::profileAbscissaName( t.abscissa ) + "\")";
 		      } );
 
+	/*
+	 * A PROFILE ON THE BAND psi_N IN [ alpha, 1 - alpha ] ALONE, as MaNTA
+	 * hands one over (PYTHON-PLAN.md PY-6, *The edge*), which MEQ extends to
+	 * the labels: in place of a meq.Table in `profiles` or set_profile(), the
+	 * run extends it with alpha [output] MirrorBandEdge and [source]'s
+	 * BandEdge* keys. Always in psi_N, the abscissa DM1 makes MaNTA's affine
+	 * one.
+	 */
+	py::class_<meq::BandProfile>( m, "BandTable",
+		"A profile on the band psi_N in [alpha, 1 - alpha] alone: knots psi_n, "
+		"and the value and its derivative in psi_n there, each shaped (n,) or, "
+		"a block of m components a knot (a distribution on a fixed grid), "
+		"(n, m). Given as a profile, MEQ extends it to the labels "
+		"(meq.BandExtension), alpha being [output] MirrorBandEdge; its first "
+		"knot must be alpha and its last 1 - alpha." )
+		.def( py::init( []( std::vector<double> const &x, py::handle value, py::handle derivative )
+		      {
+		          meq::BandProfile band;
+		          band.x = x;
+		          band.width = 0;
+		          band.value = block( value, x.size(), band.width, "value" );
+		          band.derivative = block( derivative, x.size(), band.width, "derivative" );
+		          try
+		          {
+		              band.check( "meq.BandTable" );
+		          }
+		          catch ( std::invalid_argument const &error )
+		          {
+		              throw py::value_error( error.what() );
+		          }
+		          return band;
+		      } ),
+		      py::arg( "psi_n" ), py::arg( "value" ), py::arg( "derivative" ) )
+		.def_property_readonly( "x", []( meq::BandProfile const &b ) { return b.x; } )
+		.def_property_readonly( "width", []( meq::BandProfile const &b ) { return b.width; } )
+		.def_property_readonly( "value", []( meq::BandProfile const &b ) { return blockArray( b.value, b ); } )
+		.def_property_readonly( "derivative",
+		      []( meq::BandProfile const &b ) { return blockArray( b.derivative, b ); } )
+		.def( "__repr__", []( meq::BandProfile const &b )
+		      {
+		          return "meq.BandTable(" + std::to_string( b.size() ) + " knots of "
+		                 + std::to_string( b.width ) + ", psi_n " + std::to_string( b.x.front() ) + " to "
+		                 + std::to_string( b.x.back() ) + ")";
+		      } );
+
+	/*
+	 * THE EXTENSION AS AN OPERATOR, for a coupling that carries a
+	 * linearisation through it: apply() is the linear map, derivative() its
+	 * action on a direction, transpose() its adjoint. The run applies the
+	 * same map to a BandTable given as a profile.
+	 */
+	py::class_<meq::BandEdgeExtension>( m, "BandExtension",
+		"MEQ's linear extension of a profile from the band psi_N in [alpha, "
+		"1 - alpha] to the labels 0 and 1 (PYTHON-PLAN.md PY-6). kind is "
+		"'vanishing' (a density: zero at each label as t^(order + 1)) or "
+		"'held' (a temperature or omega: flat at each label). order is j, the "
+		"source's edge order (F ~ t^j); smoothness 1 or 2 is the join's C^n at "
+		"the band edge; intervals 0 derives the Hermite intervals a side. The "
+		"run's own is the one [source]'s BandEdge* keys and the degree make." )
+		.def( py::init( []( double alpha, std::string const &kind, int order, int smoothness, int intervals )
+		      {
+		          meq::BandEdgeOptions options;
+		          options.alpha = alpha;
+		          options.edgeOrder = order;
+		          options.smoothness = smoothness;
+		          options.intervals = intervals;
+		          if ( kind != "vanishing" && kind != "held" )
+		              throw py::value_error( "meq.BandExtension: kind is 'vanishing' or 'held', not '" + kind + "'" );
+		          try
+		          {
+		              return meq::BandEdgeExtension( options, kind == "vanishing" ? meq::BandEdgeKind::Vanishing
+		                                                                          : meq::BandEdgeKind::Held );
+		          }
+		          catch ( std::invalid_argument const &error )
+		          {
+		              throw py::value_error( error.what() );
+		          }
+		      } ),
+		      py::arg( "alpha" ), py::arg( "kind" ), py::kw_only(), py::arg( "order" ),
+		      py::arg( "smoothness" ) = 1, py::arg( "intervals" ) = 0 )
+		.def_static( "kind_of_slot", []( std::string const &slot )
+		      {
+		          return meq::bandEdgeKindOfSlot( slot ) == meq::BandEdgeKind::Vanishing ? "vanishing" : "held";
+		      },
+		      py::arg( "slot" ), "The kind a slot takes: a Density or a Distribution vanishes; a "
+		      "Temperature, Omega or the Potential is held." )
+		.def_static( "sign_free", &meq::bandEdgeSignFree, py::arg( "slot" ),
+		      "Whether the slot's extension may change sign: Omega and the Potential." )
+		.def_property_readonly( "alpha", []( meq::BandEdgeExtension const &e ) { return e.options().alpha; } )
+		.def_property_readonly( "order", []( meq::BandEdgeExtension const &e ) { return e.options().edgeOrder; } )
+		.def_property_readonly( "smoothness",
+		      []( meq::BandEdgeExtension const &e ) { return e.options().smoothness; } )
+		.def_property_readonly( "intervals", &meq::BandEdgeExtension::intervals )
+		.def_property_readonly( "kind", []( meq::BandEdgeExtension const &e )
+		      { return e.kind() == meq::BandEdgeKind::Vanishing ? "vanishing" : "held"; } )
+		.def( "apply", &meq::BandEdgeExtension::apply, py::arg( "band" ),
+		      "The map: the band as knots on [0, 1], the band's own unchanged. Linear, unchecked." )
+		.def( "extend", &meq::BandEdgeExtension::extend, py::arg( "band" ), py::arg( "sign_free" ) = false,
+		      "apply() with the sign checked as the source will read it: a vanishing profile stays "
+		      "non-negative, a held one keeps its edge's sign unless sign_free (omega)." )
+		.def( "derivative", &meq::BandEdgeExtension::derivative, py::arg( "band" ), py::arg( "direction" ),
+		      "The derivative at band in direction, on band's knots: apply(direction)." )
+		.def( "transpose", &meq::BandEdgeExtension::transpose, py::arg( "band" ), py::arg( "cotangent" ),
+		      "The adjoint: a cotangent on apply(band)'s knots, carried to band's." )
+		.def( "table", &meq::BandEdgeExtension::table, py::arg( "band" ), py::arg( "sign_free" ) = false,
+		      "extend() as a meq.Table in psi_n, for a band of width 1." );
+
 	py::class_<Equilibrium>( m, "Equilibrium" )
 		.def( py::init( []( std::string const &path, bool meshReady,
 		                    bool gridFunctions, bool vtk, bool profile,
-		                    meq::ProfileTables const &profiles )
+		                    py::dict const &profiles )
 		      {
 		          meq::RunOptions options
 		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles );
@@ -630,17 +927,19 @@ PYBIND11_MODULE( _meq, m )
 		      py::arg( "path" ), py::kw_only(),
 		      py::arg( "mesh_ready" ) = false, py::arg( "grid_functions" ) = false,
 		      py::arg( "vtk" ) = false, py::arg( "profile" ) = false,
-		      py::arg( "profiles" ) = meq::ProfileTables(),
+		      py::arg( "profiles" ) = py::dict(),
 		      "Read a configuration file and set the run up, as `meq path` "
 		      "does before it solves. `profiles` maps a slot -- \"Omega\", "
 		      "\"GGPrime\", \"species.<Name>.Density\" or "
 		      "\"species.<Name>.Temperature\", a rotating source's -- to a "
-		      "meq.Table that replaces the profile the configuration gives it. "
-		      "Raises meq.ConfigError where meq exits 1." )
+		      "meq.Table that replaces the profile the configuration gives it, or "
+		      "to a meq.BandTable on psi_N in [alpha, 1 - alpha], which the run "
+		      "extends to the labels first. Raises meq.ConfigError where meq "
+		      "exits 1." )
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir,
 		          std::string const &name, bool meshReady, bool gridFunctions,
-		          bool vtk, bool profile, meq::ProfileTables const &profiles )
+		          bool vtk, bool profile, py::dict const &profiles )
 		      {
 		          meq::RunOptions options
 		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles );
@@ -653,7 +952,7 @@ PYBIND11_MODULE( _meq, m )
 		      py::arg( "name" ) = "<dict>",
 		      py::arg( "mesh_ready" ) = false, py::arg( "grid_functions" ) = false,
 		      py::arg( "vtk" ) = false, py::arg( "profile" ) = false,
-		      py::arg( "profiles" ) = meq::ProfileTables(),
+		      py::arg( "profiles" ) = py::dict(),
 		      "The same from a dict of the TOML's tables. Relative input paths "
 		      "resolve against base_dir, as a file's do against its own "
 		      "directory; empty leaves them relative to the working directory. "
@@ -758,6 +1057,8 @@ PYBIND11_MODULE( _meq, m )
 		.def( "set_profile", &Equilibrium::setProfile, py::arg( "slot" ), py::arg( "table" ),
 		      "Replace one profile, as the constructors' `profiles` does, from "
 		      "the next solve() on." )
+		.def( "set_profile", &Equilibrium::setBandProfile, py::arg( "slot" ), py::arg( "table" ),
+		      "The same from a meq.BandTable, extended to the labels by the run." )
 		.def( "solve", &Equilibrium::solve,
 		      "Solve, and refine if the configuration asks. Raises "
 		      "meq.SolveError where meq exits 2. AGAIN after set_profile(): a "
@@ -768,4 +1069,174 @@ PYBIND11_MODULE( _meq, m )
 		      "Write what [output] and the options ask for. False where an "
 		      "inverse solve met its targets only at a best fit (meq's exit "
 		      "code 4); raises meq.OutputError where meq exits 3." );
+
+	py::class_<Snapshot>( m, "Snapshot",
+		"One converged state of a meq.Session, by value: what MaNTA's opaque "
+		"Equilibrium holds. No later resolve() changes it." )
+		.def_property_readonly( "sequence", []( Snapshot const &s ) { return s.held->sequence; },
+		      "Which of its session's solves it is, from one." )
+		.def_property_readonly( "newton_iterations", []( Snapshot const &s ) { return s.held->newtonIterations; } )
+		.def_property_readonly( "psi_inner", []( Snapshot const &s ) -> py::object
+		      {
+		          return s.held->hasPsiInner ? py::cast( s.held->psiInner ) : py::none();
+		      },
+		      "A box mirror's inner label, the flux at the electrode; None off a box." )
+		.def_property_readonly( "psi_boundary", []( Snapshot const &s ) { return s.held->psiBoundary; } )
+		.def_property_readonly( "psi_axis", []( Snapshot const &s ) { return s.held->psiAxis; },
+		      "A tokamak's psi_ax; 0 beside a box, whose inner label is psi_inner." )
+		.def_property_readonly( "input_fingerprint", []( Snapshot const &s ) { return s.held->inputFingerprint; },
+		      "The digest of the configuration and tables the state answers." )
+		.def_property_readonly( "state", []( Snapshot const &s )
+		      {
+		          return numbers( s.held->state, { static_cast<py::ssize_t>( s.held->state.size() ) } );
+		      },
+		      "( q, psi, psihat ), the solver's whole iterate, a copy." )
+		.def_property_readonly( "blocks", []( Snapshot const &s )
+		      {
+		          return py::make_tuple( s.held->fluxSize, s.held->potentialSize,
+		                                 s.held->state.size() - s.held->fluxSize - s.held->potentialSize );
+		      },
+		      "The sizes of state's q, psi and psihat blocks." )
+		.def( "lines", []( Snapshot const &s )
+		      {
+		          if ( !s.held->mirror )
+		              throw ConfigFailure( "meq: this snapshot has no open field lines: its support is not a box" );
+		          meq::MirrorGeometry const &family = *s.held->mirror;
+		          py::ssize_t const count = static_cast<py::ssize_t>( family.lines.size() );
+		          py::ssize_t const nodes = static_cast<py::ssize_t>( family.s.size() );
+		          py::dict out;
+		          out[ "s" ] = numbers( family.s, { nodes } );
+		          for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
+		          {
+		              std::vector<double> values;
+		              for ( meq::MirrorFieldLine const &line : family.lines )
+		                  values.push_back( column.of( line ) );
+		              out[ py::str( column.name ) ] = numbers( values, { count } );
+		          }
+		          for ( meq::MirrorNodeColumn const &column : meq::mirrorNodeColumns() )
+		          {
+		              std::vector<double> values;
+		              for ( meq::MirrorFieldLine const &line : family.lines )
+		                  values.insert( values.end(), ( line.*column.member ).begin(), ( line.*column.member ).end() );
+		              out[ py::str( column.name ) ] = numbers( values, { count, nodes } );
+		          }
+		          return out;
+		      },
+		      "A box mirror's open field lines at the session's own labels, under "
+		      "the _surfaces.nc's names: each per-line column shaped (lines,), R, Z, "
+		      "B and dR_dV shaped (lines, s), and s. No interpolation: the lines are "
+		      "at the psi_n the session was given (mirror_lines), or the ones its "
+		      "first state decided." )
+		.def( "decisions", []( Snapshot const &s )
+		      {
+		          py::dict out;
+		          out[ "psi_n" ] = s.held->mirrorDecisions.lines;
+		          out[ "nodes" ] = s.held->mirrorDecisions.nodes;
+		          out[ "band_psi_nodes" ] = s.held->mirrorDecisions.bandPsiNodes;
+		          out[ "band_sigma_nodes" ] = s.held->mirrorDecisions.bandSigmaNodes;
+		          out[ "band_sigma_domains" ] = s.held->mirrorDecisions.bandSigmaDomains;
+		          return out;
+		      },
+		      "The decisions the lines were read at, frozen for the session: the "
+		      "lines' psi_n, the node count along them, and the band's three counts "
+		      "(psi nodes, sigma nodes a domain, sigma domains)." )
+		.def_property_readonly( "midplane_gauge_knots", []( Snapshot const &s )
+		      {
+		          return numbers( s.held->midplaneGaugeKnots,
+		                          { static_cast<py::ssize_t>( s.held->midplaneGaugeKnots.size() ) } );
+		      },
+		      "The midplane gauge's knots, Psi, where the run is in that gauge "
+		      "([source] Gauge = 'midplane'); empty in every other." )
+		.def_property_readonly( "midplane_gauge_crossings", []( Snapshot const &s )
+		      {
+		          return numbers( s.held->midplaneGaugeCrossings,
+		                          { static_cast<py::ssize_t>( s.held->midplaneGaugeCrossings.size() ) } );
+		      },
+		      "R_0 at each of midplane_gauge_knots, the border unknowns of the "
+		      "solve's Newton. A warm resolve starts its knots here." );
+
+	py::class_<Session>( m, "Session",
+		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
+		.def( py::init( []( std::string const &path, bool meshReady, py::dict const &profiles,
+		                    py::object const &mirrorLines, std::size_t bandPsiNodes,
+		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains )
+		      {
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
+		          options.configPath = path;
+		          if ( !mirrorLines.is_none() )
+		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
+		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
+		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
+		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
+		          return std::make_unique<Session>( options );
+		      } ),
+		      py::arg( "path" ), py::kw_only(), py::arg( "mesh_ready" ) = false,
+		      py::arg( "profiles" ) = py::dict(), py::arg( "mirror_lines" ) = py::none(),
+		      py::arg( "band_psi_nodes" ) = 0, py::arg( "band_sigma_nodes" ) = 0,
+		      py::arg( "band_sigma_domains" ) = 0,
+		      "Read a configuration, set the run up and solve it, as "
+		      "meq.Equilibrium(path).solve() does. `profiles` as Equilibrium's. "
+		      "`mirror_lines`, beside a box: the psi_n of the lines a transport "
+		      "code reads, in [alpha, 1 - alpha], frozen for the session with the "
+		      "rest of the extraction's decisions; `band_psi_nodes`, "
+		      "`band_sigma_nodes` and `band_sigma_domains` fix the counts of the "
+		      "band the lines are read off, 0 deriving each. Raises meq.ConfigError where "
+		      "meq exits 1 and meq.SolveError where it exits 2." )
+		.def_static( "from_dict",
+		      []( py::dict const &config, std::string const &baseDir, std::string const &name,
+		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines,
+		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains )
+		      {
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
+		          options.configPath = name;
+		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
+		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
+		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
+		          options.configText = toml::format( tomlFromPy( config ) );
+		          options.baseDirectory = baseDir;
+		          if ( !mirrorLines.is_none() )
+		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
+		          return std::make_unique<Session>( options );
+		      },
+		      py::arg( "config" ), py::kw_only(), py::arg( "base_dir" ) = "", py::arg( "name" ) = "<dict>",
+		      py::arg( "mesh_ready" ) = false, py::arg( "profiles" ) = py::dict(),
+		      py::arg( "mirror_lines" ) = py::none(), py::arg( "band_psi_nodes" ) = 0,
+		      py::arg( "band_sigma_nodes" ) = 0, py::arg( "band_sigma_domains" ) = 0,
+		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict." )
+		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
+		                     py::object const &potential, py::object const &warm )
+		      {
+		          std::shared_ptr<meq::EquilibriumSnapshot const> start;
+		          if ( !warm.is_none() )
+		              start = py::cast<Snapshot const &>( warm ).held;
+		          self.resolve( sessionInput( profiles, species, potential ), start );
+		      },
+		      py::kw_only(), py::arg( "profiles" ) = py::dict(), py::arg( "species" ) = py::none(),
+		      py::arg( "potential" ) = py::none(), py::arg( "warm" ) = py::none(),
+		      "Solve again with these tables, warm from `warm` (a Snapshot of this "
+		      "session) or the state the session holds. `profiles` maps slots to "
+		      "meq.Table or meq.BandTable, the rest standing as they were; "
+		      "`species` is the content -- {name: {'maxwellians': [{'density', "
+		      "'temperature', 'rotation'}], 'numerical': {...}}}, each profile a "
+		      "meq.BandTable -- and `potential` ( s, BandTable ), phi( psi_N, s ); "
+		      "what MEQ's source cannot read yet is refused. A resolve that fails "
+		      "leaves the session as it was." )
+		.def( "snapshot", []( Session &self ) { return Snapshot{ self.snapshot() }; },
+		      "The solved state as a meq.Snapshot, the same until the next resolve()." )
+		.def_property_readonly( "midplane_gauge_knots", []( Session &self )
+		      {
+		          auto const held = self.snapshot();
+		          return numbers( held->midplaneGaugeKnots,
+		                          { static_cast<py::ssize_t>( held->midplaneGaugeKnots.size() ) } );
+		      },
+		      "The held state's midplane gauge knots, Psi (Snapshot.midplane_gauge_knots)." )
+		.def_property_readonly( "midplane_gauge_crossings", []( Session &self )
+		      {
+		          auto const held = self.snapshot();
+		          return numbers( held->midplaneGaugeCrossings,
+		                          { static_cast<py::ssize_t>( held->midplaneGaugeCrossings.size() ) } );
+		      },
+		      "The held state's R_0 at each knot (Snapshot.midplane_gauge_crossings)." )
+		.def( "write", &Session::write,
+		      "Write what [output] asks for, for the state the session holds." );
 }
