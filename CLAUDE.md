@@ -571,19 +571,21 @@ The checklist; the measurement and the story of each is in the file named.
   residual and gradient (`FollowingTauOperator`), the field Jacobian exact
   through the gradient's rank-one block (`ElementTauDiffusionIntegrator`).
   Its border columns carry `dT_K/dp`, the cut rule's edge motion along each
-  label included; **`reconstructFields()`'s tangent along a source motion
-  beside the cut rule refuses it** (`TODO`, TAU_K), and
-  **`AssemblyMode::Batched` refuses it**, MFEM's batched face gradient not
-  calling the block.
+  label included. Under `AssemblyMode::Batched` its faces are upstream's
+  seam's where the device integrand carries it (`NPCGradient( ..., dtau,
+  tauGrad )`, T_K by a kernel) and the element loop's elsewhere, never MFEM's
+  batched face kernel, which cannot carry the block.
   **It is the HOST's default at
   `θ = 10`** wherever the file sets no `Tau`, `TauScaling` or
   `TauFloorRadius` (`Run::Impl::followingTheta()`; an empirical margin, the
   user's exception to derived defaults, M-348, M-349, M-564), and not beside
-  a Solov'ev source; **under `--device`, `cpu` included, the
-  default is the fixed `τ` and the key is refused**: the device seam declines
-  the per-element `τ`, and its border columns, its reconstruction and a
-  rotating source's residual are host loops
-  (DEVICE-PLAN.md §8). So host and device defaults differ, and a parity
+  a Solov'ev source; a `q`-driven run takes it, its tangents' `ψ*` and `q*`
+  carrying `τ`'s derivative (`reconstructFields()` through MFEM's
+  `ReconstructTangent()`, → **[M-575](MEASUREMENTS.md#m-575)**); **under
+  `--device`, `cpu` included, the default is the fixed `τ` and the key is
+  refused**: its border columns, its reconstruction and the reconstruction's
+  tangent, a rotating source's residual, and beside the cut rule its table,
+  are host loops (DEVICE-PLAN.md §8). So host and device defaults differ, and a parity
   comparison sets `Tau` or runs every arm under `--device`.
 * **`TauScaling = "diffusion"` is `τ₀/max(R, R_f)`, and `R_f ≤ 0` is
   refused**: an unbounded `τ₀/R` costs `q` half an order on any mesh touching
