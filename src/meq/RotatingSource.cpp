@@ -654,7 +654,20 @@ namespace meq
 		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 		halfDelta( radius, psi, h, hPrime, hDoublePrime );
 
-		Samples<double> const x = sampleAt( psi );
+		Samples<double> x = sampleAt( psi );
+		// EVERY DENSITY ZERO AT ONCE: the closure's limit on the leading
+		// Taylor coefficients, leadingCoefficients() says why.
+		bool allZero = true;
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+			allZero = allZero && x.n[ s ] == 0.0;
+		if ( allZero && !leadingCoefficients( speciesData, x.n, x.nPrime, x.nDoublePrime ) )
+		{
+			// Vanishing to third order or more, or to a second order that is
+			// a table's rounding: every term of F carries a zero density and
+			// the potential is not read. Zero exponents, so that a centrifugal
+			// one cannot overflow into infinity times zero.
+			return State{};
+		}
 		std::array<double, maxSpecies> v{};
 		double top = 0.0;
 		double const y = rootFindPotential( x, h, psi, v, top );
@@ -690,20 +703,6 @@ namespace meq
 
 		double const w0 = x.w0;
 		double const w = w0*w0;
-
-		// EVERY DENSITY ZERO AT ONCE: the closure's limit on the leading
-		// Taylor coefficients, leadingCoefficients() says why.
-		bool allZero = true;
-		for ( std::size_t s = 0; s < n; ++s )
-			allZero = allZero && nRef[ s ] == 0.0;
-		if ( allZero && !leadingCoefficients( speciesData, nRef, nRefPrime, nRefDoublePrime ) )
-		{
-			// Vanishing to third order or more, or to a second order that is
-			// a table's rounding: every term of F carries a zero density and
-			// the potential is not read. Zero exponents, so that a centrifugal
-			// one cannot overflow into infinity times zero.
-			return State{};
-		}
 
 		// The centrifugal half of the exponent, which does not move during the
 		// solve, and the value of Sum_s Z_s n_s at a trial potential. Evaluated
@@ -1319,6 +1318,15 @@ namespace meq
 			 */
 			double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 			halfDelta( radius, psi, h, hPrime, hDoublePrime );
+			// EVERY DENSITY ZERO AT ONCE: (97) is 0 = 0 and the potential is
+			// rootFindState()'s limit on the leading Taylor coefficients, which
+			// this tangent does not differentiate. F is zero there, and its
+			// sensitivity to the tables is read as zero, as outside the plasma.
+			bool allZero = true;
+			for ( std::size_t s = 0; s < n; ++s )
+				allZero = allZero && base.n[ s ] == 0.0;
+			if ( allZero )
+				return ProfileSensitivity{};
 			std::array<double, maxSpecies> v{};
 			double top = 0.0;
 			double const y = rootFindPotential( base, h, psi, v, top );
