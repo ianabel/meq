@@ -935,6 +935,10 @@ namespace meq
 			 */
 			double f( double radius, double z ) const;
 
+			/// f()'s slopes: mu0 j_phi in R inside a coil, nothing in z, and
+			/// nothing outside; a coil edge, where f() steps, is no point's.
+			void fSlopes( double radius, double z, double &dFdR, double &dFdZ ) const;
+
 			/// The signed sum of the coil currents, in amperes.
 			///
 			/// This is the number FB-2 checks the outward flux against.
@@ -1347,6 +1351,14 @@ namespace meq
 			double scaledDFdPsiInsidePlasma( double radius, double z, double psi ) const override;
 			void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
 			                                           double &dFdAxis, double &dFdBoundary ) const override;
+			/// The slopes the same way: the wrapped source's plus the coil
+			/// term's inside, the wrapped source's scaled, the coil term's
+			/// outside.
+			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+			                          double &dFdZ ) const override;
+			void scaledFInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+			                                double &dFdZ ) const override;
+			void fOutsidePlasmaSlopes( double radius, double z, double &dFdR, double &dFdZ ) const override;
 
 			/// FORWARDED, AND FOR THE SAME REASON setPlasmaSupport() IS. The
 			/// normalisations belong to the profiles, which belong to the

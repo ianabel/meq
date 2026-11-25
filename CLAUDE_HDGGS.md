@@ -442,6 +442,27 @@ And the failure mode is the transferable part: **a per-element defect that a
 global norm cannot see, in a quantity four of the estimator's five terms are
 built on.**
 
+### The reconstruction as a function of the state, and its tangent
+
+**`Reconstruct()` is linear in the state only where nothing it freezes moves
+with the state.** It freezes a reaction-following `τ` at the solved `ψ_h` and
+a flux-law anisotropy at the reconstructed state's own `ψ` (a field
+anisotropy's `B` at the solved `q_h`). `reconstructState( x, ψ*, q*, frozenAt )`
+is the reconstruction as a function of the state, those read at `frozenAt` or
+at `x`; at the solved state it is `postProcess()`'s pair.
+**`reconstructFields()` is its tangent**: at a fixed `τ` the reconstruction of
+the direction; under the following `τ` MFEM's `ReconstructTangent()` with `τ`
+held at `ψ_h` and `δτ` handed in as a host stabilization
+(`ReactionTangent`): `followScale()·∂c/∂ψ·δψ`, `EvalGrad()`'s own slope,
+plus `(1/R) ∂/∂ψ[motion]` for what else the tangent moves in the source —
+`tangentSourceMotion()`'s `ψ_ax`, `ψ_bnd` and `gg′` direction, the border
+columns' face-term integrands. The frozen-coefficient map
+(`reconstructState( dx, ψ*, q*, &x0 )`) misses that term by 1e-4 to 1e-3 on
+the `q`-driven box and up to 0.4 on the three-species mirror
+(→ **[M-575](MEASUREMENTS.md#m-575)**). **A flux-law anisotropy is refused**:
+its tangent is not built upstream (`CLAUDE_MFEM.md`). `ReconstructionTangent`
+and `RotatingMirror`'s case 5d difference `reconstructState()` against both.
+
 ## The NPC port, and its parity gap
 
 **MEQ's only ordering is `NonlinearOrdering::NPC`** — `mfem::DarcyNPCOperator`

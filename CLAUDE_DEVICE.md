@@ -32,7 +32,8 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   state-dependent `τ` puts the face constraint on MFEM's live non-linear slot.
   The residual and the gradient take upstream's seam wherever the device
   integrand does (M-540); the border columns' face term, the frozen `τ` of the
-  reconstruction and every `RotatingSource` residual are still host loops.
+  reconstruction, its tangent (`ReconstructTangent()`'s per-element route) and
+  every `RotatingSource` residual are still host loops.
   `DEVICE-PLAN.md` §8 has the rest of the port.
 * **The exact cut rule runs under a Device on `meq::DeviceCutRoute`**
   (`EDGE-NEWTON-PLAN.md` §5.3): K1's certificate -- beside a box against

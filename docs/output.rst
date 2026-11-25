@@ -981,8 +981,24 @@ lines, on :math:`\psi_N \in [\alpha, 1 - \alpha]`, :math:`\psi_N = 0` at the
 inner label, into the group ``mirror`` of ``<stem>_surfaces.nc``; the root group
 carries the run's provenance. ``MirrorLineCount``, ``MirrorNodeCount``,
 ``MirrorBandEdge`` (:math:`\alpha`) and ``MirrorStatusTolerance`` size it (see
-:doc:`configuration`), and a line that cannot be traced from throat to throat is
-refused, with the file not written, as for a closed family.
+:doc:`configuration`).
+
+**The lines are not traced.** The band :math:`\psi_N \in [\alpha, 1 -
+\alpha]` is solved again as an equilibrium in field-aligned coordinates: the
+position :math:`(R, Z)` of every point is an unknown, a function of :math:`\psi`
+and of each line's arc length, expanded in Chebyshev polynomials in both and
+solved by Newton on the inverse Grad–Shafranov equation, the run's own source
+inside and the solved flux on the band's four sides only. Every column below is
+then algebraic in that map and its derivatives, at any line asked for, so a line
+carries no fit and no kink of the solved field, and two lines are never
+interpolated between. The band's own counts are derived from its expansion's
+coefficients, finer until the last ones are negligible or until the band is
+resolved past the error of the solved flux it is bounded by; the group's
+attributes ``band_psi_nodes``, ``band_sigma_nodes`` (a half) and
+``band_sigma_domains`` say what it settled at, and ``geometry`` is ``"inverse
+band"``. Where the band cannot be solved — a fold of the map, a level no ray
+reaches — the run says why and the file is not written, as for a closed
+family.
 
 Each line is parametrised by its **arc length** :math:`s \in [-1, 1]`:
 :math:`-1` at the lower throat, :math:`0` where the line crosses the midplane
@@ -1034,30 +1050,29 @@ so their count is odd:
        :math:`B_{\text{throat}}/B_{\max} < 1 - \delta_l`, the throat lying
        beyond the coils' peak. :math:`\delta_l`, ``status_tolerance``, is
        ``MirrorStatusTolerance`` (:math:`\delta`, the group's attribute
-       ``status_threshold``, by default :math:`10^{-3}`) or the worst residual
-       of the line's Chebyshev fit of :math:`B` relative to ``B_midplane``,
-       whichever is larger, so that no bit is claimed below the fit's
-       resolution; the extremes are read off that fit. With neither bit set,
+       ``status_threshold``, by default :math:`10^{-3}`) or the resolution of
+       :math:`B` along the line relative to ``B_midplane``
+       (``field_fit_residual``), whichever is larger, so that no bit is
+       claimed below it. With neither bit set,
        each ratio is :math:`B_{\max}/B_{\min}` on its half to within
        :math:`\delta_l`. A threshold rather than the fit's residual alone,
        because a throat at a coil's centre plane has :math:`B`'s peak just
        inside it, a few :math:`10^{-4}` above the throat's value: a tolerance
        that falls with the mesh would turn the bit on as the mesh refines.
    * - ``modes``, ``fit_distance``, ``worst_residual``, ``field_fit_residual``
-     - Provenance: each line's Chebyshev modes and its fit's worst distance from
-       the traced points, the trace's worst :math:`|\psi_h - c|`, and the worst
-       residual of the fit of :math:`B`.
+     - Provenance: the band's Chebyshev nodes a half; the line's worst distance
+       from the solved flux's contour of its level, and that flux's worst
+       :math:`|\psi - c|`, at its nodes — the two discretisations of one
+       equilibrium apart, which is the solve's discretisation error; and the
+       last Chebyshev coefficient of :math:`B` along the line, its resolution.
 
-:math:`B` is the poloidal field of the continuous flux the lines are traced
-on, conductors included: the solved flux recovered continuous across element
-faces, so that :math:`V'`, an integral of :math:`1/B` along each line, and
-:math:`B` at the nodes move smoothly with the run's inputs. It differs from the
-sampling ``eq.at()`` uses, which reads the discontinuous solved flux, by that
-flux's own error. It is the whole field only at :math:`g = 0`: a box run with a
-toroidal field is refused. From Python, ``eq.surfaces()`` is the file in memory, its group
-included, and ``eq.surfaces(x, label=...)`` the family at labels of the
-caller's in any of the six, by its monotone cubic across lines; a label
-outside :math:`[\alpha, 1 - \alpha]` is refused, not extrapolated.
+:math:`B` is the poloidal field, :math:`|\nabla\psi|/R` of the band's map,
+and it is the whole field only at :math:`g = 0`: a box run with a toroidal field
+is refused. From Python, ``eq.surfaces()`` is the file in memory, its group
+included, and ``eq.surfaces(x, label=...)`` the lines at labels of the
+caller's in any of the six, each read off the band at its own label — a family
+line's label gives that line to the bit; a label outside :math:`[\alpha, 1 -
+\alpha]` is refused, not extrapolated.
 
 Looking at one
 ~~~~~~~~~~~~~~

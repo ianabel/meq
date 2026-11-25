@@ -174,6 +174,38 @@ namespace meq
 			return w0*c0 + x*c1 + y*c2;
 		}
 
+		/// Every Bernstein basis function of degree @a d at ( x, y ), by
+		/// index( d, j, l ): each coefficient's derivative of the
+		/// polynomial's value there.
+		template< typename Real >
+		void bernsteinValues( int d, Real x, Real y, Real *values )
+		{
+			std::array< Real, maximumDegree + 1 > powersW;
+			std::array< Real, maximumDegree + 1 > powersX;
+			std::array< Real, maximumDegree + 1 > powersY;
+			std::array< Real, maximumDegree + 1 > factorial;
+			Real const w = Real( 1 ) - x - y;
+			powersW[ 0 ] = powersX[ 0 ] = powersY[ 0 ] = factorial[ 0 ] = Real( 1 );
+			for ( int k = 1; k <= d; ++k )
+			{
+				std::size_t const at = static_cast< std::size_t >( k );
+				powersW[ at ] = powersW[ at - 1 ]*w;
+				powersX[ at ] = powersX[ at - 1 ]*x;
+				powersY[ at ] = powersY[ at - 1 ]*y;
+				factorial[ at ] = factorial[ at - 1 ]*Real( k );
+			}
+			for ( int l = 0; l <= d; ++l )
+				for ( int j = 0; j + l <= d; ++j )
+				{
+					std::size_t const i = static_cast< std::size_t >( d - j - l );
+					std::size_t const jj = static_cast< std::size_t >( j );
+					std::size_t const ll = static_cast< std::size_t >( l );
+					values[ indexOf( d, j, l ) ] = factorial[ static_cast< std::size_t >( d ) ]
+					                               /( factorial[ i ]*factorial[ jj ]*factorial[ ll ] )
+					                               *powersW[ i ]*powersX[ jj ]*powersY[ ll ];
+				}
+		}
+
 		/// The coefficients along the edge from vertex @a from to vertex
 		/// @a to, from's end first.
 		template< typename Real >
@@ -643,6 +675,12 @@ namespace meq
 			into.push_back( { child.x[ 0 ] + ax*a + bx*b, child.y[ 0 ] + ay*a + by*b,
 			                  triangleWeight[ static_cast< std::size_t >( g ) ]*determinant } );
 		}
+		// A child certified one-signed does not move with the polynomial.
+		if ( out.motionCount > 0 )
+		{
+			auto &motion = inside ? out.insideMotion : out.outsideMotion;
+			motion.resize( motion.size() + static_cast< std::size_t >( 3*out.motionCount*triangleRows ), Real( 0 ) );
+		}
 	}
 
 	template< typename Real >
@@ -821,14 +859,149 @@ namespace meq
 		std::size_t const insideBefore = out.inside.size();
 		std::size_t const outsideBefore = out.outside.size();
 		std::size_t const surfaceBefore = out.surface.size();
+		std::size_t const insideMotionBefore = out.insideMotion.size();
+		std::size_t const outsideMotionBefore = out.outsideMotion.size();
 		auto undo = [ & ]()
 		{
 			out.inside.resize( insideBefore );
 			out.outside.resize( outsideBefore );
 			out.surface.resize( surfaceBefore );
+			out.insideMotion.resize( insideMotionBefore );
+			out.outsideMotion.resize( outsideMotionBefore );
 			++out.counts.interfaceRefinements;
 			return false;
 		};
+
+		/*
+		 * THE RULE'S OWN DERIVATIVE (CutQuadrature::motionCount): each
+		 * interface node's motion against each coefficient c_k of the root
+		 * polynomial phi, by the implicit function theorem on the equation
+		 * that placed it. phi is linear in c, d phi/d c_k = B_k, the
+		 * Bernstein basis function, so
+		 *
+		 *   a crossing A = L + t e on the edge e from the lone corner L,
+		 *   phi( A ) = 0:
+		 *       d t = - B( A ) . d c/( grad phi . e );
+		 *   an inner node X = C + s N, C = A + ( i/m ) D, D = B - A, N = perp( D )/|D|
+		 *   the chord's unit normal, phi( X ) = 0:
+		 *       d s = - ( B( X ) . d c + grad phi . ( d C + s d N ) )/( grad phi . N ),
+		 *       d N = ( perp( d D ) - N ( D . d D )/|D| )/|D|,
+		 *
+		 * all in the child's frame, where the gradient is M^T grad phi, M
+		 * the child's map, and each node's motion M d X in the root's. Every
+		 * point and weight of the sub-elements is then a polynomial in the
+		 * nodes, differentiated through the same tables that place it.
+		 */
+		int const motionCount = out.motionCount;
+		std::array< Real, ( maximumOrder + 1 )*maximumCoefficients > curveMotionX{};
+		std::array< Real, ( maximumOrder + 1 )*maximumCoefficients > curveMotionY{};
+		if ( motionCount > 0 )
+		{
+			std::array< Real, maximumCoefficients > basis;
+			// The root polynomial's gradient in the child's frame at a local point.
+			auto localGradient = [ & ]( Real lx, Real ly, Real &gx, Real &gy )
+			{
+				Real rx = 0;
+				Real ry = 0;
+				casteljau( root, n, toRootX( lx, ly ), toRootY( lx, ly ), &rx, &ry );
+				gx = mapAx*rx + mapAy*ry;
+				gy = mapBx*rx + mapBy*ry;
+			};
+			std::array< std::array< Real, maximumCoefficients >, 2 > crossingX{};
+			std::array< std::array< Real, maximumCoefficients >, 2 > crossingY{};
+			auto crossingMotion = [ & ]( Real lx, Real ly, Real ex, Real ey, std::size_t which )
+			{
+				bernsteinValues( n, toRootX( lx, ly ), toRootY( lx, ly ), basis.data() );
+				Real gx = 0;
+				Real gy = 0;
+				localGradient( lx, ly, gx, gy );
+				Real const slope = gx*ex + gy*ey;
+				for ( int k = 0; k < motionCount; ++k )
+				{
+					std::size_t const kk = static_cast< std::size_t >( k );
+					Real const dt = -basis[ kk ]/slope;
+					crossingX[ which ][ kk ] = dt*ex;
+					crossingY[ which ][ kk ] = dt*ey;
+				}
+			};
+			crossingMotion( ax, ay, vx[ i1 ] - vx[ lone ], vy[ i1 ] - vy[ lone ], 0 );
+			crossingMotion( bx, by, vx[ i2 ] - vx[ lone ], vy[ i2 ] - vy[ lone ], 1 );
+			auto store = [ & ]( int node, int k, Real dx, Real dy )
+			{
+				std::size_t const at = static_cast< std::size_t >( node*motionCount + k );
+				curveMotionX[ at ] = mapAx*dx + mapBx*dy;
+				curveMotionY[ at ] = mapAy*dx + mapBy*dy;
+			};
+			for ( int k = 0; k < motionCount; ++k )
+			{
+				std::size_t const kk = static_cast< std::size_t >( k );
+				store( 0, k, crossingX[ 0 ][ kk ], crossingY[ 0 ][ kk ] );
+				store( m, k, crossingX[ 1 ][ kk ], crossingY[ 1 ][ kk ] );
+			}
+			for ( int i = 1; i < m; ++i )
+			{
+				std::size_t const node = static_cast< std::size_t >( i );
+				Real const fraction = Real( i )/Real( m );
+				Real const cx = ax + fraction*chordX;
+				Real const cy = ay + fraction*chordY;
+				Real const s = ( nodeX[ node ] - cx )*normalX + ( nodeY[ node ] - cy )*normalY;
+				bernsteinValues( n, toRootX( nodeX[ node ], nodeY[ node ] ), toRootY( nodeX[ node ], nodeY[ node ] ),
+				                 basis.data() );
+				Real gx = 0;
+				Real gy = 0;
+				localGradient( nodeX[ node ], nodeY[ node ], gx, gy );
+				Real const across = gx*normalX + gy*normalY;
+				for ( int k = 0; k < motionCount; ++k )
+				{
+					std::size_t const kk = static_cast< std::size_t >( k );
+					Real const dDx = crossingX[ 1 ][ kk ] - crossingX[ 0 ][ kk ];
+					Real const dDy = crossingY[ 1 ][ kk ] - crossingY[ 0 ][ kk ];
+					Real const along = ( chordX*dDx + chordY*dDy )/chordLength;
+					Real const dNx = ( -dDy - normalX*along )/chordLength;
+					Real const dNy = ( dDx - normalY*along )/chordLength;
+					Real const dCx = crossingX[ 0 ][ kk ] + fraction*dDx;
+					Real const dCy = crossingY[ 0 ][ kk ] + fraction*dDy;
+					Real const ds = -( basis[ kk ] + gx*( dCx + s*dNx ) + gy*( dCy + s*dNy ) )/across;
+					store( i, k, dCx + ds*normalX + s*dNx, dCy + ds*normalY + s*dNy );
+				}
+			}
+		}
+		// One point's motion from its map's controls: @a position, @a da and
+		// @a db the map's rows at the point, @a control( c ) the interface
+		// node control c is, or -1 for a fixed corner; appended to @a motion.
+		auto pointMotion = [ & ]( Real const *position, Real const *da, Real const *db, int controls,
+		                          auto const &control, Real xa, Real ya, Real xb, Real yb, Real weight,
+		                          std::vector< Real > &motion )
+		{
+			std::size_t const base = motion.size();
+			motion.resize( base + static_cast< std::size_t >( 3*motionCount ), Real( 0 ) );
+			Real *const dx = motion.data() + base;
+			Real *const dy = dx + motionCount;
+			Real *const dw = dy + motionCount;
+			for ( int k = 0; k < motionCount; ++k )
+			{
+				Real px = 0, py = 0, pxa = 0, pya = 0, pxb = 0, pyb = 0;
+				for ( int c = 0; c < controls; ++c )
+				{
+					int const node = control( c );
+					if ( node < 0 )
+						continue;
+					std::size_t const at = static_cast< std::size_t >( node*motionCount + k );
+					Real const mx = curveMotionX[ at ];
+					Real const my = curveMotionY[ at ];
+					px += position[ c ]*mx;
+					py += position[ c ]*my;
+					pxa += da[ c ]*mx;
+					pya += da[ c ]*my;
+					pxb += db[ c ]*mx;
+					pyb += db[ c ]*my;
+				}
+				dx[ k ] = px;
+				dy[ k ] = py;
+				dw[ k ] = weight*( pxa*yb + xa*pyb - pxb*ya - xb*pya );
+			}
+		};
+
 
 		// The surface rule, and R5 on it.
 		bool const checkInterface = std::isfinite( settings.interfaceTolerance );
@@ -891,6 +1064,14 @@ namespace meq
 				if ( !( determinant > Real( 0 ) ) )
 					return undo();
 				into.push_back( { x, y, triangleWeight[ static_cast< std::size_t >( g ) ]*determinant } );
+				if ( motionCount > 0 )
+				{
+					std::size_t const at = static_cast< std::size_t >( g*controls );
+					pointMotion( &trianglePosition[ at ], &triangleDa[ at ], &triangleDb[ at ], controls,
+					             []( int c ) { return c - 1; }, xa, ya, xb, yb,
+					             triangleWeight[ static_cast< std::size_t >( g ) ],
+					             loneInside ? out.insideMotion : out.outsideMotion );
+				}
 			}
 		}
 
@@ -937,6 +1118,14 @@ namespace meq
 				if ( !( determinant > Real( 0 ) ) )
 					return undo();
 				into.push_back( { x, y, quadWeight[ static_cast< std::size_t >( g ) ]*determinant } );
+				if ( motionCount > 0 )
+				{
+					std::size_t const at = static_cast< std::size_t >( g*controls );
+					pointMotion( &quadPosition[ at ], &quadDa[ at ], &quadDb[ at ], controls,
+					             [ this ]( int c ) { return c < 2 ? -1 : m - ( c - 2 ); }, xa, ya, xb, yb,
+					             quadWeight[ static_cast< std::size_t >( g ) ],
+					             loneInside ? out.outsideMotion : out.insideMotion );
+				}
 			}
 		}
 
@@ -1250,11 +1439,14 @@ namespace meq
 	}
 
 	template< typename Real >
-	CutClass CutRule< Real >::build( Real const *coefficients, CutQuadrature< Real > &out ) const
+	CutClass CutRule< Real >::build( Real const *coefficients, CutQuadrature< Real > &out, bool motion ) const
 	{
 		out.inside.clear();
 		out.outside.clear();
 		out.surface.clear();
+		out.insideMotion.clear();
+		out.outsideMotion.clear();
+		out.motionCount = motion ? count : 0;
 		out.counts = CutRuleCounts();
 		return run( coefficients, &out );
 	}

@@ -242,7 +242,10 @@ the only one of these four that runs, the other three in double only; a
 single build adds `CutRouteParity`'s `theCutRuleSolvesAsOnTheHost` in both
 device arms: the cut rule under a Device reaches the host's answer to
 single's floor and not to every printed digit (the limited machine's
-`ψ_bnd` in its seventh digit, the `j = 0` box a Newton step apart), and the
+`ψ_bnd` in its seventh digit, the `j = 0` box at the host's field in its
+Newton count on `cuda` in two runs of three and in 8 steps against 12 on
+`debug`), the route carrying the cut rule's own derivative
+(→ **[M-576](MEASUREMENTS.md#m-576)**), and the
 diverted library fixture, on which single's host already takes another
 branch than double's, ends at the relocation cap under a Device: the
 residual's round-off, M-481's
@@ -319,20 +322,7 @@ residual's evaluation round-off through `J⁻¹` at the largest step the cut
 rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
 **[M-563](MEASUREMENTS.md#m-563)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`). `RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
-is red in both builds, and `eachBorderColumnIsTheResidualsDerivativeOnTheCutRule`
-in double: on the cut rule `ψ_inner`'s and `ψ_bnd`'s columns take the edge
-part as the exactly integrated plasma's derivative, and the residual sums
-over inside points that move with the labels, so the columns miss its
-derivative by the rule's quadrature error's, 3.3e-7 and 7.9e-7 of the column
-on the three-species mirror, which parts the two routes' merits; the fix is
-a design decision (→ **[M-563](MEASUREMENTS.md#m-563)**,
-**[M-572](MEASUREMENTS.md#m-572)**, `TODO`). `BandEdgeSweep` is red in single at its smallest `alpha`, where its
-bound is tightest: carbon's tube content moves 3.9e-5 between two single
-solves against `1e-2 r + 1e-6 = 3.1e-5`, single's GF1 itself sitting 6.5e-6
-from double's in `ψ_inner` and 5.4e-5 in the carbon density
-(→ **[M-570](MEASUREMENTS.md#m-570)**, `TODO`, *Single precision at
-double's standard*). The anisotropic suites are qualified
+`TODO`). The anisotropic suites are qualified
 in single (→ **[M-350](MEASUREMENTS.md#m-350)**). The wall is set by its
 longest tests — `DriverAcceptance` and `DeviceParity` — and FB-T's forty-solve
 cross (M-134) is `disabled()` in `FreeBoundaryCoupling` and run by name: its
@@ -581,10 +571,13 @@ The checklist; the measurement and the story of each is in the file named.
   `θ = 10`** wherever the file sets no `Tau`, `TauScaling` or
   `TauFloorRadius` (`Run::Impl::followingTheta()`; an empirical margin, the
   user's exception to derived defaults, M-348, M-349, M-564), and not beside
-  a Solov'ev source or a target `q`; **under `--device`, `cpu` included, the
+  a Solov'ev source; a `q`-driven run takes it, its tangents' `ψ*` and `q*`
+  carrying `τ`'s derivative (`reconstructFields()` through MFEM's
+  `ReconstructTangent()`, → **[M-575](MEASUREMENTS.md#m-575)**); **under `--device`, `cpu` included, the
   default is the fixed `τ` and the key is refused**: its residual and
-  gradient take upstream's seam (M-540), but its border columns, its frozen
-  reconstruction `τ` and a rotating source's residual are host loops
+  gradient take upstream's seam (M-540), but its border columns, its
+  reconstruction and the reconstruction's tangent, and a rotating source's
+  residual are host loops
   (DEVICE-PLAN.md §8). So host and device defaults differ, and a parity
   comparison sets `Tau` or runs every arm under `--device`.
 * **`TauScaling = "diffusion"` is `τ₀/max(R, R_f)`, and `R_f ≤ 0` is
@@ -678,7 +671,12 @@ src/meq/     the library: Run (one run of meq, which every front end
              Materials (the element material table and
              its record, MFEM-free); CriticalPoints, FluxSurfaces, SurfaceAverage,
              SurfaceFit, Zernike (the inversion); MirrorGeometry (MFEM-free)
-             and MirrorExtraction (a box mirror's field lines, PY-5);
+             and MirrorExtraction (a box mirror's field lines traced, PY-5:
+             the band's cross-check, and a session's until its swap);
+             InverseBand and InverseBandFamily (MFEM-free: a mirror's
+             band as a field-aligned inverse equilibrium, and the open
+             field lines the run serves read off it,
+             INVERSE-EQUILIBRIUM-PLAN.md);
              ConductorStore (psi_c on
              disk, MFEM-free, a CACHE at the solver's own points -- CS-C);
              DeviceBasis, AxisSearch, ResidentIterate (device routes);

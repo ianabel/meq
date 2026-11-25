@@ -419,6 +419,22 @@ class MovingPlasmaEdge
 			return -amplitude*dBracket*dtdPsi;
 		}
 
+		/// d outside/dR.
+		double outsideSlope( double radius ) const
+		{
+			return -2.0*centreR/( radius*radius );
+		}
+
+		/// d inside/dR at fixed psi: outside's and Delta* phi's, 2 R_c/R^2;
+		/// inside has no z.
+		double insideRadialSlope( double radius, double /*z*/, double psiValue ) const
+		{
+			double const t = supportVariable( psiValue );
+			double const m = static_cast<double>( mOrder );
+			return outsideSlope( radius )
+			       - amplitude*m*std::pow( t, mOrder - 1 )*2.0*centreR/( radius*radius );
+		}
+
 		/// [F], the jump across the edge: inside at psi = 0 less outside,
 		/// -8 c a^2 at j = 0 and zero at every j >= 1.
 		double edgeJump( double radius, double z ) const

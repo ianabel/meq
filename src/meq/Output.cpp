@@ -1784,6 +1784,15 @@ namespace meq
 		group.putAtt( "status_threshold", netCDF::ncDouble, family.statusThreshold );
 		group.putAtt( "labels", "Psi psi_n sqrt_psi_n psi R_midplane V" );
 		group.putAtt( "field", "B is the poloidal field, the whole field at g = 0" );
+		if ( family.bandPsiNodes > 0 )
+		{
+			group.putAtt( "geometry", "inverse band" );
+			group.putAtt( "band_psi_nodes", netCDF::ncInt, static_cast<int>( family.bandPsiNodes ) );
+			group.putAtt( "band_sigma_nodes", netCDF::ncInt, static_cast<int>( family.bandSigmaNodes ) );
+			group.putAtt( "band_sigma_domains", netCDF::ncInt, static_cast<int>( family.bandSigmaDomains ) );
+		}
+		else
+			group.putAtt( "geometry", "traced" );
 	}
 
 	MirrorGeometryWriter::~MirrorGeometryWriter()

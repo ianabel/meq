@@ -106,6 +106,9 @@ namespace meq
 		int snappedCorners;
 		int snappedEdges;
 		int interfaceRefinements;
+		/// The device route's: the construction in double for the rule's own
+		/// derivative placed other point counts, so the host builds it.
+		int motionDiffers;
 	};
 
 	namespace cutkernel
@@ -176,6 +179,34 @@ namespace meq
 			if ( dy )
 				*dy = Real( d )*( c2 - c0 );
 			return w0*c0 + x*c1 + y*c2;
+		}
+
+		/// CutRule.cpp's bernsteinValues(): every Bernstein basis function of
+		/// degree @a d at ( x, y ), by indexOf( d, j, l ) -- each coefficient's
+		/// derivative of the polynomial's value there.
+		template< typename Real >
+		MFEM_HOST_DEVICE inline void bernsteinValues( int d, Real x, Real y, Real *values )
+		{
+			Real powersW[ cutMaximumDegree + 1 ];
+			Real powersX[ cutMaximumDegree + 1 ];
+			Real powersY[ cutMaximumDegree + 1 ];
+			Real factorial[ cutMaximumDegree + 1 ];
+			Real const w = Real( 1 ) - x - y;
+			powersW[ 0 ] = powersX[ 0 ] = powersY[ 0 ] = factorial[ 0 ] = Real( 1 );
+			for ( int k = 1; k <= d; ++k )
+			{
+				powersW[ k ] = powersW[ k - 1 ]*w;
+				powersX[ k ] = powersX[ k - 1 ]*x;
+				powersY[ k ] = powersY[ k - 1 ]*y;
+				factorial[ k ] = factorial[ k - 1 ]*Real( k );
+			}
+			for ( int l = 0; l <= d; ++l )
+				for ( int j = 0; j + l <= d; ++j )
+				{
+					int const i = d - j - l;
+					values[ indexOf( d, j, l ) ] = factorial[ d ]/( factorial[ i ]*factorial[ j ]*factorial[ l ] )
+					                               *powersW[ i ]*powersX[ j ]*powersY[ l ];
+				}
 		}
 
 		template< typename Real >
@@ -470,7 +501,7 @@ namespace meq
 		template< typename Real >
 		MFEM_HOST_DEVICE inline bool construct( CutTables< Real > const &t, Real const *root, Real const *local,
 		                                        Child< Real > const &child, CutLeaf< Real > &leaf,
-		                                        CutElementRecord &record )
+		                                        CutElementRecord &record, Real *curveMotion = nullptr )
 		{
 			int const n = t.degree;
 			int const m = t.order;
@@ -665,8 +696,92 @@ namespace meq
 			leaf.lone = lone;
 			leaf.loneInside = loneInside ? 1 : 0;
 			++record.cutLeaves;
+
+			/*
+			 * THE RULE'S OWN DERIVATIVE, CutRule::construct()'s: each interface
+			 * node's motion against each coefficient c_k of the root polynomial,
+			 * by the implicit function theorem on the equation that placed it,
+			 * in the child's frame and stored mapped to the root's, into
+			 * @a curveMotion: X at node*count + k, then Y at ( m + 1 )*count +
+			 * node*count + k. The same expressions in the same order as the host's.
+			 */
+			if ( curveMotion )
+			{
+				int const count = t.count;
+				Real *const motionX = curveMotion;
+				Real *const motionY = curveMotion + ( m + 1 )*count;
+				Real basis[ cutMaximumCoefficients ];
+				auto localGradient = [ & ]( Real lx, Real ly, Real &gx, Real &gy )
+				{
+					Real rx = 0;
+					Real ry = 0;
+					casteljau( root, n, toRootX( lx, ly ), toRootY( lx, ly ), &rx, &ry );
+					gx = mapAx*rx + mapAy*ry;
+					gy = mapBx*rx + mapBy*ry;
+				};
+				Real crossingX[ 2 ][ cutMaximumCoefficients ];
+				Real crossingY[ 2 ][ cutMaximumCoefficients ];
+				auto crossingMotion = [ & ]( Real lx, Real ly, Real ex, Real ey, int which )
+				{
+					bernsteinValues( n, toRootX( lx, ly ), toRootY( lx, ly ), basis );
+					Real gx = 0;
+					Real gy = 0;
+					localGradient( lx, ly, gx, gy );
+					Real const slope = gx*ex + gy*ey;
+					for ( int k = 0; k < count; ++k )
+					{
+						Real const dt = -basis[ k ]/slope;
+						crossingX[ which ][ k ] = dt*ex;
+						crossingY[ which ][ k ] = dt*ey;
+					}
+				};
+				crossingMotion( ax, ay, vx[ i1 ] - vx[ lone ], vy[ i1 ] - vy[ lone ], 0 );
+				crossingMotion( bx, by, vx[ i2 ] - vx[ lone ], vy[ i2 ] - vy[ lone ], 1 );
+				auto store = [ & ]( int node, int k, Real dx, Real dy )
+				{
+					motionX[ node*count + k ] = mapAx*dx + mapBx*dy;
+					motionY[ node*count + k ] = mapAy*dx + mapBy*dy;
+				};
+				for ( int k = 0; k < count; ++k )
+				{
+					store( 0, k, crossingX[ 0 ][ k ], crossingY[ 0 ][ k ] );
+					store( m, k, crossingX[ 1 ][ k ], crossingY[ 1 ][ k ] );
+				}
+				for ( int i = 1; i < m; ++i )
+				{
+					Real const fraction = Real( i )/Real( m );
+					Real const cx = ax + fraction*chordX;
+					Real const cy = ay + fraction*chordY;
+					Real const s = ( nodeX[ i ] - cx )*normalX + ( nodeY[ i ] - cy )*normalY;
+					bernsteinValues( n, toRootX( nodeX[ i ], nodeY[ i ] ), toRootY( nodeX[ i ], nodeY[ i ] ), basis );
+					Real gx = 0;
+					Real gy = 0;
+					localGradient( nodeX[ i ], nodeY[ i ], gx, gy );
+					Real const across = gx*normalX + gy*normalY;
+					for ( int k = 0; k < count; ++k )
+					{
+						Real const dDx = crossingX[ 1 ][ k ] - crossingX[ 0 ][ k ];
+						Real const dDy = crossingY[ 1 ][ k ] - crossingY[ 0 ][ k ];
+						Real const along = ( chordX*dDx + chordY*dDy )/chordLength;
+						Real const dNx = ( -dDy - normalX*along )/chordLength;
+						Real const dNy = ( dDx - normalY*along )/chordLength;
+						Real const dCx = crossingX[ 0 ][ k ] + fraction*dDx;
+						Real const dCy = crossingY[ 0 ][ k ] + fraction*dDy;
+						Real const ds = -( basis[ k ] + gx*( dCx + s*dNx ) + gy*( dCy + s*dNy ) )/across;
+						store( i, k, dCx + ds*normalX + s*dNx, dCy + ds*normalY + s*dNy );
+					}
+				}
+			}
 			return true;
 		}
+	}
+
+	/// The Reals one leaf's curve motion takes (cutRuleLeaves()'s @a motion):
+	/// X and Y of each of the m + 1 interface nodes against each coefficient.
+	template< typename Real >
+	MFEM_HOST_DEVICE inline int cutLeafMotionStride( CutTables< Real > const &t )
+	{
+		return 2*( t.order + 1 )*t.count;
 	}
 
 	/**
@@ -681,11 +796,15 @@ namespace meq
 	 * more volume points than @a pointBound -- stops the construction with
 	 * `record.overflow` set and the rest of the record meaningless: the
 	 * caller builds that element on the host.
+	 *
+	 * With @a motion, each cut leaf's curve motion as well, at the leaf's
+	 * slot times cutLeafMotionStride() (cutkernel::construct()); an uncut
+	 * leaf's slot is not written.
 	 */
 	template< typename Real >
 	MFEM_HOST_DEVICE inline void cutRuleLeaves( CutTables< Real > const &t, Real const *coefficients,
 	                                            CutLeaf< Real > *leaves, int capacity, int pointBound,
-	                                            CutElementRecord &record )
+	                                            CutElementRecord &record, Real *motion = nullptr )
 	{
 		using namespace cutkernel;
 		record = CutElementRecord{};
@@ -821,7 +940,10 @@ namespace meq
 			if ( cornersDiffer )
 			{
 				CutLeaf< Real > leaf{};
-				if ( cutkernel::construct( t, root, local, child, leaf, record ) )
+				// The motion into the slot append() gives the leaf.
+				Real *const leafMotion = motion && record.leaves < capacity
+				                         ? motion + record.leaves*cutLeafMotionStride( t ) : nullptr;
+				if ( cutkernel::construct( t, root, local, child, leaf, record, leafMotion ) )
 				{
 					anyCut = true;
 					if ( !append( leaf ) )
@@ -1134,6 +1256,101 @@ namespace meq
 		bool const inside = leaf.loneInside == 0;
 		side = static_cast< int >( inside ? CutRuleSide::Inside : CutRuleSide::Outside );
 		at = ( inside ? leaf.insideBefore : leaf.outsideBefore ) + g;
+	}
+
+	/**
+	 * THE MOTION OF POINT @a index OF A LEAF against each of the element's
+	 * t.count coefficients, CutRule::construct()'s pointMotion(): @a dx, @a dy
+	 * and @a dw, each t.count long, from the leaf's curve motion @a leafMotion
+	 * (cutRuleLeaves()'s, at the leaf's slot). Zero on an uncut leaf, whose
+	 * points do not move with the level set, and on a surface point, which
+	 * the rule's own derivative does not read.
+	 */
+	template< typename Real >
+	MFEM_HOST_DEVICE inline void cutLeafPointMotion( CutTables< Real > const &t, CutLeaf< Real > const &leaf,
+	                                                 Real const *leafMotion, int index, Real *dx, Real *dy, Real *dw )
+	{
+		int const count = t.count;
+		for ( int k = 0; k < count; ++k )
+		{
+			dx[ k ] = 0;
+			dy[ k ] = 0;
+			dw[ k ] = 0;
+		}
+		if ( leaf.kind != static_cast< int >( CutLeafKind::Cut ) || index < t.gauss )
+			return;
+		int const m = t.order;
+		Real const *const motionX = leafMotion;
+		Real const *const motionY = leafMotion + ( m + 1 )*count;
+		int const lone = leaf.lone;
+		bool const triangle = index < t.gauss + t.rows;
+		int const g = triangle ? index - t.gauss : index - t.gauss - t.rows;
+		int const controls = triangle ? m + 2 : m + 3;
+		Real const *const position = ( triangle ? t.trianglePosition : t.quadPosition ) + g*controls;
+		Real const *const da = ( triangle ? t.triangleDa : t.quadDa ) + g*controls;
+		Real const *const db = ( triangle ? t.triangleDb : t.quadDb ) + g*controls;
+		Real const weight = triangle ? t.triangleWeight[ g ] : t.quadWeight[ g ];
+		int const i1 = ( lone + 1 )%3;
+		int const i2 = ( lone + 2 )%3;
+		// Control c's position, and its interface node: -1 for a fixed corner.
+		auto control = [ & ]( int c, Real &px, Real &py ) -> int
+		{
+			if ( triangle )
+			{
+				if ( c == 0 )
+				{
+					px = leaf.x[ lone ];
+					py = leaf.y[ lone ];
+					return -1;
+				}
+				px = leaf.curveX[ c - 1 ];
+				py = leaf.curveY[ c - 1 ];
+				return c - 1;
+			}
+			if ( c < 2 )
+			{
+				int const v = c == 0 ? i1 : i2;
+				px = leaf.x[ v ];
+				py = leaf.y[ v ];
+				return -1;
+			}
+			px = leaf.curveX[ m - ( c - 2 ) ];
+			py = leaf.curveY[ m - ( c - 2 ) ];
+			return m - ( c - 2 );
+		};
+		// The map's rows at the point, as trianglePoint() and quadPoint() take them.
+		Real xa = 0, ya = 0, xb = 0, yb = 0;
+		for ( int c = 0; c < controls; ++c )
+		{
+			Real px = 0, py = 0;
+			control( c, px, py );
+			xa += da[ c ]*px;
+			ya += da[ c ]*py;
+			xb += db[ c ]*px;
+			yb += db[ c ]*py;
+		}
+		for ( int k = 0; k < count; ++k )
+		{
+			Real px = 0, py = 0, pxa = 0, pya = 0, pxb = 0, pyb = 0;
+			for ( int c = 0; c < controls; ++c )
+			{
+				Real cx = 0, cy = 0;
+				int const node = control( c, cx, cy );
+				if ( node < 0 )
+					continue;
+				Real const mx = motionX[ node*count + k ];
+				Real const my = motionY[ node*count + k ];
+				px += position[ c ]*mx;
+				py += position[ c ]*my;
+				pxa += da[ c ]*mx;
+				pya += da[ c ]*my;
+				pxb += db[ c ]*mx;
+				pyb += db[ c ]*my;
+			}
+			dx[ k ] = px;
+			dy[ k ] = py;
+			dw[ k ] = weight*( pxa*yb + xa*pyb - pxb*ya - xb*pya );
+		}
 	}
 
 	/// Bernstein coefficients from lattice values: CutRule::bernsteinFromLattice().

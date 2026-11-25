@@ -382,9 +382,9 @@ def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
 
 
 def test_the_mirror_defaults_are_derived(where, mirror_mesh):
-    """With no Mirror* key: alpha 0.08, the line count ( k + 1 ) per element
-    the band spans plus one, the node count 2 M - 1 for M the largest fit's
-    modes, and delta 1e-3."""
+    """With no Mirror* key: alpha 0.08, a line at each of the band's psi
+    nodes (its counts derived from its coefficient tails), the node count
+    2 M - 1 for M the band's sigma nodes a half, and delta 1e-3."""
     here = where("surfaces/mirror-defaults")
     with_mesh(mirror_mesh, here)
     eq = meq.Equilibrium.from_dict(mirror_tables(), base_dir=str(FIXTURES), mesh_ready=True)
@@ -392,17 +392,19 @@ def test_the_mirror_defaults_are_derived(where, mirror_mesh):
     mirror = eq.surfaces()["groups"]["mirror"]
     variables = mirror["variables"]
     assert variables["psi_n"]["values"][0] == 0.08
-    lines = mirror["dimensions"]["line"]
-    assert lines > 2 and (lines - 1) % 3 == 0, f"{lines} lines at k = 2"
-    assert mirror["dimensions"]["s"] == 2 * max(variables["modes"]["values"]) - 1
+    assert mirror["attributes"]["geometry"] == "inverse band"
+    assert mirror["dimensions"]["line"] == mirror["attributes"]["band_psi_nodes"]
+    assert mirror["dimensions"]["s"] == 2 * mirror["attributes"]["band_sigma_nodes"] - 1
+    assert numpy.all(variables["modes"]["values"] == mirror["attributes"]["band_sigma_nodes"])
     assert mirror["attributes"]["status_threshold"] == 1e-3
     assert numpy.all(variables["status_tolerance"]["values"] >= 1e-3)
 
 
 def test_a_mirrors_lines_at_labels_are_the_familys(where, mirror_mesh):
     """surfaces(x, label=...) at the family's own labels is its columns to the
-    bit, in each of the six labels; between them its monotone cubic; outside
-    the family refused, and an unknown label refused by name."""
+    bit, in each of the six labels; between them each label's own line, read
+    off the band; outside the family refused, and an unknown label refused by
+    name."""
     here = where("surfaces/mirror-labels")
     with_mesh(mirror_mesh, here)
     eq = meq.Equilibrium.from_dict(mirror_tables(MirrorLineCount=6),

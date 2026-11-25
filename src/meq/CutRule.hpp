@@ -167,6 +167,26 @@ namespace meq
 		/// borders' edge parts read the jump and the sign of the label that
 		/// cuts the element.
 		int levelSet = 0;
+		/**
+		 * THE RULE'S OWN DERIVATIVE, where build() was asked for it
+		 * (EDGE-NEWTON-PLAN.md section 1.4): motionCount is then the
+		 * polynomial's coefficient count, and each inside and outside point,
+		 * in the order of `inside` and `outside`, carries 3 motionCount
+		 * entries -- d x/d c_k, then d y/d c_k, then d weight/d c_k, against
+		 * each Bernstein coefficient c_k of the polynomial build() was handed.
+		 * Exact for the construction: the crossings and the interface nodes
+		 * by the implicit function theorem on the root polynomial, the
+		 * sub-elements' points and weights by differentiating their maps.
+		 * Zero on a child certified one-signed and on R1's and R3's leaves,
+		 * whose points the construction does not move with the polynomial.
+		 * Where R1 snapped a corner of a cut child (a corner within 45 eps of
+		 * the level set) the construction reads the snapped value and the
+		 * derivative is the unsnapped polynomial's. Empty, and motionCount
+		 * zero, where it was not asked for. The surface rule carries none.
+		 */
+		int motionCount = 0;
+		std::vector< Real > insideMotion;
+		std::vector< Real > outsideMotion;
 	};
 
 	/**
@@ -286,8 +306,10 @@ namespace meq
 			CutClass classify( Real const *coefficients ) const;
 
 			/// The certificate and the rules. The inside and outside rules
-			/// tile the triangle whatever the classification.
-			CutClass build( Real const *coefficients, CutQuadrature< Real > &out ) const;
+			/// tile the triangle whatever the classification. With
+			/// @a motion, the rules' own derivative too
+			/// (CutQuadrature::motionCount).
+			CutClass build( Real const *coefficients, CutQuadrature< Real > &out, bool motion = false ) const;
 
 			/// The fixed tables and parameters, as host pointers into this
 			/// rule: what the device's construction reads (CutTables).

@@ -248,6 +248,16 @@ namespace
 			{
 				return eq.insideSlope( radius, z, psi );
 			}
+			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR, double &dFdZ ) const override
+			{
+				dFdR = eq.insideRadialSlope( radius, z, psi );
+				dFdZ = 0.0;
+			}
+			void fOutsidePlasmaSlopes( double radius, double, double &dFdR, double &dFdZ ) const override
+			{
+				dFdR = eq.outsideSlope( radius );
+				dFdZ = 0.0;
+			}
 			void setNormalisation( double psiAxis, double psiBoundary ) override
 			{
 				axis = psiAxis;

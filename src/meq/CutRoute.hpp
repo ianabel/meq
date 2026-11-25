@@ -9,6 +9,7 @@
 #include "mfem.hpp"
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -45,6 +46,16 @@
  *     compensated as SourceIntegrator's CompensatedSum is: the ordered,
  *     single-thread sum meq::DeviceRows' contract asks of a border's sums,
  *     and no reassociating reduction anywhere.
+ *   * THE RULE'S OWN DERIVATIVE (CutPlasmaEdge::ownDerivative, the host's
+ *     SourceIntegrator::ruleMotion()): K3 builds each cut element's rule a
+ *     second time, in double, with its points' motion against the level
+ *     set's coefficients (cutRuleLeaves()'s, cutLeafPointMotion()), and K4
+ *     sums the derivative of each row's sum through the moving points
+ *     (cutMotionKernel()), chained to the dofs and the label as
+ *     levelSetJacobian() chains it, in place of the surface rule's transport
+ *     form. An element whose construction in double places other points
+ *     than the working precision's is the host's, as the host takes its
+ *     working-precision motion there.
  *
  * What is left on the host, counted: the elements K3 overflows, and every
  * element the caller marks host-classified -- the X-point's patch, whose
@@ -111,6 +122,10 @@ namespace meq
 		/// per-label control on each label's edge part.
 		mfem::real_t outerWeight;
 		mfem::real_t innerWeight;
+		/// CutPlasmaEdge::ownDerivative: non-zero takes each edge part as the
+		/// rule's own derivative (cutMotionKernel()), zero as the transport
+		/// form on the surface rule.
+		int ownDerivative;
 	};
 
 	/**
@@ -194,6 +209,106 @@ namespace meq
 					phi[ i ] += basis.change[ at*basis.dofs + i ]*monomial;
 			}
 	}
+
+	/**
+	 * cutShapes() AND THEIR REFERENCE GRADIENTS at ( xi, eta ): the
+	 * barycentric monomials differentiated through lambda0 = 1 - xi - eta.
+	 */
+	MFEM_HOST_DEVICE inline void cutShapeGradients( TriangleBasisView const &basis, mfem::real_t xi,
+	                                                mfem::real_t eta, mfem::real_t *phi, mfem::real_t *dxi,
+	                                                mfem::real_t *deta )
+	{
+		int const degree = basis.degree;
+		mfem::real_t const lambda0 = mfem::real_t( 1 ) - xi - eta;
+		mfem::real_t p0[ triangleBasisMaxDegree + 1 ];
+		mfem::real_t p1[ triangleBasisMaxDegree + 1 ];
+		mfem::real_t p2[ triangleBasisMaxDegree + 1 ];
+		p0[ 0 ] = 1;
+		p1[ 0 ] = 1;
+		p2[ 0 ] = 1;
+		for ( int e = 1; e <= degree; ++e )
+		{
+			p0[ e ] = p0[ e - 1 ]*lambda0;
+			p1[ e ] = p1[ e - 1 ]*xi;
+			p2[ e ] = p2[ e - 1 ]*eta;
+		}
+		for ( int i = 0; i < basis.dofs; ++i )
+		{
+			phi[ i ] = 0;
+			dxi[ i ] = 0;
+			deta[ i ] = 0;
+		}
+		int at = 0;
+		for ( int j = 0; j <= degree; ++j )
+			for ( int k = 0; k <= degree - j; ++k, ++at )
+			{
+				int const a = degree - j - k;
+				mfem::real_t const monomial = p0[ a ]*p1[ j ]*p2[ k ];
+				// d/dxi and d/deta of lambda0^a xi^j eta^k, lambda0 falling with each.
+				mfem::real_t const along0 = a > 0 ? mfem::real_t( a )*p0[ a - 1 ] : mfem::real_t( 0 );
+				mfem::real_t const along1 = j > 0 ? mfem::real_t( j )*p1[ j - 1 ] : mfem::real_t( 0 );
+				mfem::real_t const along2 = k > 0 ? mfem::real_t( k )*p2[ k - 1 ] : mfem::real_t( 0 );
+				mfem::real_t const dX = ( along1*p0[ a ] - p1[ j ]*along0 )*p2[ k ];
+				mfem::real_t const dY = ( along2*p0[ a ] - p2[ k ]*along0 )*p1[ j ];
+				for ( int i = 0; i < basis.dofs; ++i )
+				{
+					mfem::real_t const c = basis.change[ at*basis.dofs + i ];
+					phi[ i ] += c*monomial;
+					dxi[ i ] += c*dX;
+					deta[ i ] += c*dY;
+				}
+			}
+	}
+
+	/**
+	 * THE CONSTRUCTION IN DOUBLE FOR THE RULE'S OWN DERIVATIVE, K3's half:
+	 * each listed element's level set from its dofs (the conductor
+	 * interpolant added) at its cutting label, in double, as
+	 * SourceIntegrator::ruleInDouble() forms it, and its rule built on the
+	 * double tables with its curve motion. Pointers are device pointers;
+	 * @a leaves, @a curve and @a records are written, built x capacity
+	 * leaves, each leaf's curve motion cutLeafMotionStride() long, one
+	 * record per listed element. No default member initialisers.
+	 */
+	struct CutMotionInputs
+	{
+		CutTables< double > tables;
+		mfem::real_t const *latticeShape;  ///< count x dof
+		int const *elementDofs;            ///< e*nd + j
+		mfem::real_t const *state;
+		int potentialStart;
+		mfem::real_t const *interpolant;   ///< I_r psi_c's e*nd + j, or null
+		SourceReal const *labels;          ///< per element: the cutting label's flux
+		mfem::real_t const *signs;         ///< per element: s outer, -s inner
+		int dofs;
+		CutLeaf< double > *leaves;
+		double *curve;
+		CutElementRecord *records;
+	};
+
+	/// K3's expansion of the construction in double: each side's points and
+	/// their motion (3 count per point: dx, dy, dw), at the working rule's
+	/// offsets. Device pointers; [ 0 ] inside, [ 1 ] outside.
+	struct CutMotionPoints
+	{
+		double *x[ 2 ];
+		double *y[ 2 ];
+		double *w[ 2 ];
+		double *motion[ 2 ];
+	};
+
+	/// The same, read: what K4's cutMotionKernel() sums over.
+	struct CutMotionView
+	{
+		double const *x[ 2 ];
+		double const *y[ 2 ];
+		double const *w[ 2 ];
+		double const *motion[ 2 ];
+		CutElementRecord const *records;   ///< the working construction's: overflow is the host's
+		CutTables< mfem::real_t > tables;  ///< the working tables, for the lattice's Bernstein form
+		mfem::real_t const *latticeShape;  ///< count x dof
+		int count;
+	};
 
 	/**
 	 * K4'S COEFFICIENT AT ONE POINT of a cut element's rule: what multiplies
@@ -292,6 +407,9 @@ namespace meq
 		 * psi_ax slot -- a box's psi_inner -- the inner one, the residual's
 		 * Jacobian and the current's row both; each label's control weight.
 		 */
+		// On the rule's own derivative the edge parts are cutMotionKernel()'s.
+		if ( f.ownDerivative != 0 )
+			return 0;
 		bool const inner = in.labelKinds[ element ] == 1;
 		SourceReal direction = 0;
 		switch ( quantity )
@@ -432,6 +550,8 @@ namespace meq
 			int deviceCount() const;
 			std::vector< int > const &hostElements() const;
 			/// K3's overflow at the last locate(), and over the route's life.
+			/// The elements whose construction in double differs are the
+			/// host's too, and counted apart (motionDifferCount()).
 			int overflowCount() const;
 			long overflowTotal() const;
 			/// Host-classified elements found cut at the last locate(), and
@@ -473,11 +593,23 @@ namespace meq
 			 */
 			void setHostTerms( bool all );
 
+			/**
+			 * THE RULE'S OWN DERIVATIVE: whether locate() builds each cut
+			 * element's construction in double with its motion, which
+			 * integrate() reads where CutSourcePhysics::ownDerivative asks
+			 * for it. On by default, as CutPlasmaEdge::ownDerivative is.
+			 */
+			void setMotion( bool on );
+			/// Elements the last locate() left to the host because their
+			/// construction in double placed other point counts.
+			int motionDifferCount() const;
+
 			int dofsPerElement() const;
 			int pointBound() const;
 
 		private:
 			CutTables< mfem::real_t > deviceTables() const;
+			CutTables< double > motionTables() const;
 			CutPointInputs pointInputs( CutQuantity quantity, CutSourcePhysics const &physics,
 			                            mfem::Vector const &potential, int potentialStart ) const;
 			/// The listed host element @a k's potential dofs, brought down.
@@ -554,6 +686,22 @@ namespace meq
 			mfem::Vector pointCoefficient[ 3 ];
 			mfem::Vector hostTerms;
 			mfem::Array< int > hostSlots;
+
+			// The rule's own derivative: the construction in double, its
+			// tables uploaded at prepare(), its rules and motion per locate().
+			bool motionWanted = true;
+			bool motionLocated = false;
+			std::shared_ptr< CutRule< double > const > motionRule;
+			CutTables< double > motionHostTables{};
+			mfem::Array< double > motionTableData;
+			mfem::Array< CutLeaf< double > > motionLeaves;
+			mfem::Array< double > motionCurve;
+			mfem::Array< CutElementRecord > motionRecords;
+			mfem::Array< double > motionX[ 2 ];
+			mfem::Array< double > motionY[ 2 ];
+			mfem::Array< double > motionW[ 2 ];
+			mfem::Array< double > motionData[ 2 ];
+			int motionDiffers = 0;
 	};
 
 	/**
@@ -577,15 +725,35 @@ namespace meq
 	/// mfem::CopyFlagged of @a indices where @a flags: the cut list.
 	bool cutSelectKernel( mfem::Array< int > const &indices, mfem::Array< int > const &flags,
 	                      mfem::Array< int > &out, mfem::Array< int > &selectedCount, int &selected );
+	/// K3. With @a motion, the construction in double as well; an element
+	/// whose construction in double does not place the working precision's
+	/// point counts is flagged as overflow, the host's, and counted into
+	/// @a mismatches and not into @a overflows.
 	bool cutLeavesKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &coefficients,
 	                      mfem::Array< int > const &list, int built, int capacity, int pointBound,
 	                      mfem::Array< CutLeaf< mfem::real_t > > &leaves, mfem::Array< CutElementRecord > &records,
-	                      mfem::Array< int > &pointCounts, int &overflows, int &largest );
+	                      mfem::Array< int > &pointCounts, int &overflows, int &largest,
+	                      CutMotionInputs const *motion, int &mismatches );
 	bool cutOffsetsKernel( mfem::Array< int > const &pointCounts, int built, mfem::Array< int > &pointOffsets,
 	                       int totals[ 3 ] );
+	/// K3's expansion; with @a motion, the construction in double's points
+	/// and motion into @a motionPoints too.
 	bool cutExpandKernel( CutTables< mfem::real_t > const &tables, mfem::Array< CutLeaf< mfem::real_t > > const &leaves,
 	                      mfem::Array< CutElementRecord > const &records, mfem::Array< int > const &pointOffsets,
-	                      int built, int capacity, mfem::Vector *x, mfem::Vector *y, mfem::Vector *w );
+	                      int built, int capacity, mfem::Vector *x, mfem::Vector *y, mfem::Vector *w,
+	                      CutMotionInputs const *motion, CutMotionPoints const *motionPoints );
+	/**
+	 * K4 ON THE RULE'S OWN DERIVATIVE: per device-built element and row r
+	 * (r < nd the test function phi_r, r = nd none), the derivative of the
+	 * row's sum through the moving points against each coefficient,
+	 * SourceIntegrator::ruleMotion()'s, chained to the dofs and the label as
+	 * levelSetJacobian() chains it and added into @a out and @a totals as
+	 * assembleCutElement() and integrateCutBorder() add it: J^Gamma, a label
+	 * column's or corner's edge part, the current row's. Nothing on a
+	 * quantity with no edge part, or at a label whose edge it does not take.
+	 */
+	bool cutMotionKernel( CutPointInputs const &inputs, CutMotionView const &motion, mfem::Array< int > const &list,
+	                      mfem::Array< int > const &pointOffsets, int built, mfem::Vector &out, mfem::Vector *totals );
 	bool cutCoefficientKernel( CutPointInputs const &inputs, mfem::Array< int > const &list,
 	                           mfem::Array< int > const &pointOffsets, int built, int side, int points,
 	                           mfem::Vector const &x, mfem::Vector const &y, mfem::Vector const &w,

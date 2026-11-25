@@ -27,6 +27,8 @@
 
 #include "meq/Source.hpp"
 
+#include "SlopeLadder.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -954,4 +956,38 @@ BOOST_AUTO_TEST_CASE( the_edge_jump_is_zero_where_the_profiles_vanish_at_the_edg
 	BOOST_TEST( !bare.admitsCutEdge() );
 	BOOST_CHECK_THROW( bare.fInsidePlasma( 1.0, 0.0, 0.5 ), std::logic_error );
 	BOOST_CHECK_THROW( bare.edgeJump( 1.0, 0.0 ), std::logic_error );
+	double dR = 0.0, dZ = 0.0;
+	BOOST_CHECK_THROW( bare.fInsidePlasmaSlopes( 1.0, 0.0, 0.5, dR, dZ ), std::logic_error );
+}
+
+/// F's slopes in R and z at fixed psi are exact (fInsidePlasmaSlopes(),
+/// what the cut rule's own derivative reads), against a ladder of
+/// fourth-order differences whose spread is the bound
+/// (tests/unit/SlopeLadder.hpp), in physical psi with a current scale and a
+/// boundary flux; the plasma term's are the same, and nothing survives
+/// outside.
+BOOST_AUTO_TEST_CASE( the_slopes_in_radius_and_z_are_fs_derivatives )
+{
+	meq::NormalisedMHDSource source( analyticPressureProfile(), analyticGGPrimeProfile(), 0.37, 1.3 );
+	source.setNormalisation( 0.37, -0.05 );
+	source.setCurrentScale( 1.7 );
+	for ( double radius : testRadii )
+		for ( int i = 0; i <= 10; ++i )
+		{
+			double const psi = -0.05 + 0.42*i/10.0;
+			double dR = 0.0, dZ = 0.0;
+			source.fInsidePlasmaSlopes( radius, 0.3, psi, dR, dZ );
+			meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( dR,
+				[ & ]( double d ) { return source.fInsidePlasma( radius + d, 0.3, psi ); }, radius );
+			BOOST_CHECK_MESSAGE( r.miss <= r.spread, "dF/dR at R = " << radius << ", psi = " << psi << " is " << dR
+			                     << ", " << r.miss << " from the ladder against its spread " << r.spread );
+			BOOST_TEST( dZ == 0.0 );
+			double scaledR = 0.0, scaledZ = 0.0;
+			source.scaledFInsidePlasmaSlopes( radius, 0.3, psi, scaledR, scaledZ );
+			BOOST_TEST( scaledR == dR );
+			BOOST_TEST( scaledZ == dZ );
+			double outR = 1.0, outZ = 1.0;
+			source.fOutsidePlasmaSlopes( radius, 0.3, outR, outZ );
+			BOOST_TEST( ( outR == 0.0 && outZ == 0.0 ) );
+		}
 }

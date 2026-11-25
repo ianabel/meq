@@ -1,0 +1,98 @@
+#ifndef MEQ_INVERSEBANDFAMILY_HPP
+#define MEQ_INVERSEBANDFAMILY_HPP
+
+/*
+ * A MIRROR'S FAMILY OF OPEN FIELD LINES FROM ITS INVERSE BAND.
+ * INVERSE-EQUILIBRIUM-PLAN.md IE-2: every slot is algebraic in X( psi, sigma )
+ * and its spectral derivatives, at lines of any label, so the family is the
+ * band's own polynomial read off -- no trace, no fit, and no interpolation
+ * across lines. The definitions are MirrorGeometry.hpp's, column for column,
+ * as meq::extractMirrorGeometry() fills them:
+ *
+ *   the midplane    sigma_0( psi ), where Z( psi, sigma_0 ) = 0, by Newton;
+ *   s               each half's normalised arc length, linear in sigma on each
+ *                   half since arc length is: sigma = sigma_0 + s ( 1 + sigma_0 )
+ *                   for s <= 0, sigma_0 + s ( 1 - sigma_0 ) for s >= 0;
+ *   B               | grad psi |/R = | X_sigma |/( R | D | );
+ *   V'              sign( psi_bnd - psi_inner ) 2 pi int R | D | dsigma, the
+ *                   2 pi int dl/B of the extraction;
+ *   L_par, halves   int | X_sigma | dsigma, split at sigma_0;
+ *   V               pi ( int R^2 Z_sigma dsigma + the ends' caps ) less the
+ *                   inner label's line's, the caps int_0^R R^2 g'( R ) dR on a
+ *                   polygon end z = g( R ), zero on a plane;
+ *   dR/dV at s      ( R_psi + R_sigma dsigma/dpsi|_s )/V', sigma_0's motion
+ *                   carried by dsigma/dpsi|_s;
+ *   R_max, R_min    along the line, by Newton on R_sigma = 0 from a sampling;
+ *   the status      off B along the line, its floor the B interpolant's tail.
+ *
+ * MFEM-FREE, as MirrorGeometry.hpp is.
+ */
+
+#include <cstddef>
+#include <vector>
+
+#include "InverseBand.hpp"
+#include "MirrorGeometry.hpp"
+
+namespace meq
+{
+	/// The box's ends as their polygons' vertices (one vertex: a plane),
+	/// for V's caps: meq::MirrorEnd's convention.
+	struct BandEnds
+	{
+		std::vector<double> lowerRadius, lowerZ;
+		std::vector<double> upperRadius, upperZ;
+	};
+
+	/// int_0^radius R^2 g'( R ) dR on the polygon z = g( R ): the end's cap.
+	double polygonCap( std::vector<double> const &vertexRadius, std::vector<double> const &vertexZ,
+	                   double radius );
+
+	/// What to read off. A zero is DERIVED, as each says.
+	struct BandFamilyOptions
+	{
+		/// psi_N of each line, strictly ascending, in the band. Empty: `lines`
+		/// evenly spaced over the band.
+		std::vector<double> labels;
+		/// Lines when no labels are given, at least 2. Derived: the band's
+		/// psi nodes, as many as determine its polynomial in psi.
+		std::size_t lines = 0;
+		/// s nodes per line, odd and at least 3 (meq::mirrorNodes()). Derived:
+		/// on two sigma domains of n nodes each, 2 n - 1 -- each half's own
+		/// CGL nodes, the band's on an up-down symmetric line; on one domain,
+		/// its count, made odd.
+		std::size_t nodes = 0;
+		/// delta, MirrorGeometryOptions::statusTolerance's.
+		double statusTolerance = mirrorStatusThresholdDefault;
+	};
+
+	/**
+	 * THE FAMILY: @a band read off at the options' lines and nodes, the labels
+	 * psi_N = 0 at @a psiInner and 1 at @a psiBoundary, V measured from
+	 * @a innerVolumeOffset (bandLineVolume() of the inner label's own line).
+	 * fitDistance and worstResidual are left zero, for a caller holding the
+	 * boundary flux to fill; `modes` is the band's sigma nodes per domain.
+	 * @throws std::invalid_argument for an option out of range or a label
+	 *         outside the band.
+	 * @throws std::runtime_error, naming the line, where it does not cross
+	 *         z = 0.
+	 */
+	MirrorGeometry inverseBandFamily( InverseBandSolution const &band, double psiInner, double psiBoundary,
+	                                  double bandEdge, double axialEdge, double innerVolumeOffset,
+	                                  BandEnds const &ends, BandFamilyOptions const &options );
+
+	/// pi ( int R^2 Z_sigma dsigma + the caps ) of one line given at
+	/// @a sigmaAxis's nodes, in any parametrisation running lower end to
+	/// upper: the volume between the axis, the line and the box's ends.
+	double bandLineVolume( BandAxis const &sigmaAxis, std::vector<double> const &radius,
+	                       std::vector<double> const &z, BandEnds const &ends );
+
+	/// psi_N at which @a label of the family's lines takes @a value, by Newton
+	/// on the band's own functions from the family's monotone cubic: exact
+	/// for the flux labels, R_midplane's and V's root otherwise.
+	/// @throws std::domain_error outside the band.
+	double bandLabelToPsiN( InverseBandSolution const &band, MirrorGeometry const &family, MirrorLabel label,
+	                        double value, BandEnds const &ends );
+}
+
+#endif // MEQ_INVERSEBANDFAMILY_HPP

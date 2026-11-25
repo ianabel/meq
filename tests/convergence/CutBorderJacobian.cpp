@@ -1827,10 +1827,11 @@ BOOST_AUTO_TEST_CASE( theDeliveredIntegralsEdgePartIsItsDerivative )
 		BOOST_TEST( changes == 0, "k = " << k << ": " << changes << " elements change their cut within the step, so "
 		            "the difference reads a rule switch and not a derivative" );
 
-		auto assembled = [ & ]( double borderWeight, double &edgePart )
+		auto assembled = [ & ]( double borderWeight, double &edgePart, bool own = true )
 		{
 			meq::CutPlasmaEdge settings = solver.cutPlasmaEdge();
 			settings.borderEdgeWeight = borderWeight;
+			settings.ownDerivative = own;
 			solver.setCutPlasmaEdge( settings );
 			mfem::Vector column, edge;
 			solver.assemblePsiIntegrandColumn( at, slope, column );
@@ -1845,13 +1846,15 @@ BOOST_AUTO_TEST_CASE( theDeliveredIntegralsEdgePartIsItsDerivative )
 			}
 			return interior + edgePart;
 		};
-		double edgeOn = 0.0, edgeOff = 0.0;
-		double const on = assembled( 1.0, edgeOn );
+		double edgeOn = 0.0, edgeOff = 0.0, edgeTransport = 0.0;
+		double const transport = assembled( 1.0, edgeTransport, false );
 		double const off = assembled( 0.0, edgeOff );
+		double const on = assembled( 1.0, edgeOn );
 		double const scale = std::abs( edgeOn );
 		std::printf( "  k = %d: d/du int g/R along a direction, differenced %.10e, assembled %.10e (edge part %.3e); "
-		             "relative %.3e, without the edge part %.3e; %d changes within the step\n", k, differenced, on,
-		             edgeOn, std::abs( on - differenced )/scale, std::abs( off - differenced )/scale, changes );
+		             "relative %.3e, on the transport form %.3e, without the edge part %.3e; %d changes within the "
+		             "step\n", k, differenced, on, edgeOn, std::abs( on - differenced )/scale,
+		             std::abs( transport - differenced )/scale, std::abs( off - differenced )/scale, changes );
 		std::fflush( stdout );
 		double const bound = 1.0e-3;
 		BOOST_TEST( std::abs( on - differenced )/scale < bound,

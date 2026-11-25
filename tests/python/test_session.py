@@ -187,6 +187,64 @@ def test_a_snapshot_is_a_value_at_the_sessions_labels(where, mirror_mesh):
     assert numpy.array_equal(s.snapshot().state, second.state)
 
 
+def test_the_midplane_gauge_knots_are_read_and_carried(where, mirror_mesh):
+    """A box mirror runs in the midplane gauge: its knots and the R_0 at each
+    are on the snapshot and the session, and a warm resolve starts from them
+    and answers with them."""
+    cfg, files = mirror_config()
+    # A ReferenceRadius keeps the fixed radius; a box without one is in the
+    # midplane gauge.
+    del cfg["source"]["ReferenceRadius"]
+    here = where("gauge")
+    with_mesh(mirror_mesh, here)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
+    first = s.snapshot()
+    knots, crossings = first.midplane_gauge_knots, first.midplane_gauge_crossings
+    assert knots.ndim == 1 and knots.size >= 2
+    assert crossings.shape == knots.shape
+    assert numpy.all(numpy.diff(knots) > 0.0)
+    assert numpy.all(numpy.isfinite(crossings)) and numpy.all(crossings > 0.0)
+    assert numpy.array_equal(s.midplane_gauge_knots, knots)
+    assert numpy.array_equal(s.midplane_gauge_crossings, crossings)
+
+    # A changed table moves the crossings and leaves the knots, which are the
+    # gauge's own; the snapshot taken before is a value.
+    s.resolve(profiles={"Omega": band_from_file(files["Omega"], 1.01)})
+    second = s.snapshot()
+    assert numpy.array_equal(second.midplane_gauge_knots, knots)
+    assert numpy.array_equal(first.midplane_gauge_knots, knots)
+    assert numpy.array_equal(first.midplane_gauge_crossings, crossings)
+
+    # Warm from the first, the tables as the first had them: the gauge's knots
+    # kept, and the crossings where the first's were.
+    s.resolve(warm=first)
+    third = s.snapshot()
+    assert numpy.array_equal(third.midplane_gauge_knots, knots)
+    assert numpy.allclose(third.midplane_gauge_crossings, crossings, rtol=1e-4, atol=0.0)
+    assert numpy.array_equal(s.midplane_gauge_knots, knots)
+
+
+def test_the_bands_counts_are_decisions(where, mirror_mesh):
+    """The band's three counts are given or derived at the first state, and
+    frozen: every snapshot of the session reports the same."""
+    cfg, files = mirror_config()
+    here = where("band-counts")
+    with_mesh(mirror_mesh, here)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
+    decided = s.snapshot().decisions()
+    for key in ("band_psi_nodes", "band_sigma_nodes", "band_sigma_domains"):
+        assert decided[key] > 0
+    s.resolve(profiles={"Omega": band_from_file(files["Omega"], 1.01)})
+    after = s.snapshot().decisions()
+    assert {k: after[k] for k in decided} == decided
+    # Handed in, they stand.
+    t = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True,
+                              band_psi_nodes=decided["band_psi_nodes"],
+                              band_sigma_nodes=decided["band_sigma_nodes"],
+                              band_sigma_domains=decided["band_sigma_domains"])
+    assert t.snapshot().decisions()["band_psi_nodes"] == decided["band_psi_nodes"]
+
+
 def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
     """A numerical f_s, a potential, a slot stated twice: meq.ConfigError, the
     session untouched; and it resolves after."""

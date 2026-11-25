@@ -559,6 +559,48 @@ namespace meq
 	}
 
 	/**
+	 * sourceFInside()'S SLOPES IN R AND z at fixed psi, exact:
+	 * meq::NormalisedSource::fInsidePlasmaSlopes() in the host's expression,
+	 * which the cut rule's own derivative reads (SourceIntegrator::
+	 * ruleMotion()). Only p' carries R; nothing carries z.
+	 */
+	MFEM_HOST_DEVICE inline void sourceFInsideSlopes( SourceView const &view,
+	                                                  KnotView const *knots,
+	                                                  SourceReal radius,
+	                                                  SourceReal z,
+	                                                  SourceReal psi,
+	                                                  SourceReal &dFdR,
+	                                                  SourceReal &dFdZ )
+	{
+		(void)z;
+		dFdZ = SourceReal( 0 );
+		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
+		{
+			dFdR = -SourceReal( 2 )*( SourceReal( 1 ) - view.solovievA )*radius;
+			return;
+		}
+		SourceReal const span = view.psiAxis - view.psiBoundary;
+		SourceReal const psiN = ( psi - view.psiBoundary )/span;
+		dFdR = view.currentScale*SourceReal( 2 )*view.permeability*radius
+		       *evaluateProfile( view.pPrime, knots, psiN )/span;
+	}
+
+	/// coilF()'s slope in R, meq::CoilSet::fSlopes(): mu0 times the current
+	/// densities of the coils containing the point. Its slope in z is zero.
+	MFEM_HOST_DEVICE inline SourceReal coilFSlope( CoilView const *coils, int count,
+	                                               SourceReal permeability,
+	                                               SourceReal radius,
+	                                               SourceReal z )
+	{
+		SourceReal density = SourceReal( 0 );
+		for ( int i = 0; i < count; ++i )
+			if ( radius >= coils[ i ].minRadius && radius <= coils[ i ].maxRadius
+			     && z >= coils[ i ].minZ && z <= coils[ i ].maxZ )
+				density += coils[ i ].currentDensity;
+		return permeability*density;
+	}
+
+	/**
 	 * `F( R, z, psi )`: sourceFInside() behind the support's gate.
 	 *
 	 * THE ONE EXPRESSION OF THE PHYSICS. meq::NormalisedMHDSource::f() calls

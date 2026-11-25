@@ -340,7 +340,7 @@ an answer with an element past the fold criterion
    every element of the converged answer and exits **2**, writing nothing,
    naming how many elements are past the criterion and where the worst are.
    It is asked only of a fixed :math:`\tau` — a file that sets ``Tau``, or a
-   run under ``--device`` or driven by :math:`q` — since the host's default,
+   run under ``--device`` — since the host's default,
    ``[discretisation] TauFollowsReaction`` = 10 (:ref:`formulation-tau`),
    raises :math:`\tau` exactly where the reaction needs it and solves such a
    case; a run on it is not checked. A finer mesh or a larger ``Tau`` also lowers the

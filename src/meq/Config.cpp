@@ -2257,12 +2257,6 @@ namespace meq
 				if ( sourceOptions.type == SourceType::Soloviev )
 					discretisation.fail( "TauFollowsReaction", "means nothing beside a Solov'ev source, "
 					                     "whose F does not depend on psi: there is no reaction to follow" );
-				if ( sourceOptions.type == SourceType::MHD && !sourceOptions.getMHD().safetyFactorFile.empty() )
-					discretisation.fail( "TauFollowsReaction", "is refused beside a target q ([source] "
-					                     "SafetyFactorFile): the q-driven loop differentiates q along a "
-					                     "tangent's psi* (GradShafranovSolver::reconstructFields()), and the "
-					                     "reconstruction holds tau at the solved psi_h, so a tangent's psi* "
-					                     "would miss tau's own derivative" );
 			}
 
 			/*
@@ -2929,7 +2923,8 @@ namespace meq
 			                            "FluxAngleCount", "FluxInnerCut",
 			                            "FluxOuterCut", "MirrorLineCount",
 			                            "MirrorNodeCount", "MirrorBandEdge",
-			                            "MirrorStatusTolerance" } );
+			                            "MirrorStatusTolerance", "MirrorBandPsiNodes",
+			                            "MirrorBandSigmaNodes" } );
 
 			outputOptions.directory = output.getStringOr( "Directory", outputOptions.directory );
 			outputOptions.prefix = output.getStringOr( "Prefix", outputOptions.prefix );
@@ -3022,6 +3017,18 @@ namespace meq
 				output.getIntegerOr( "MirrorLineCount", outputOptions.mirrorLineCount );
 			outputOptions.mirrorNodeCount =
 				output.getIntegerOr( "MirrorNodeCount", outputOptions.mirrorNodeCount );
+			outputOptions.mirrorBandPsiNodes =
+				output.getIntegerOr( "MirrorBandPsiNodes", outputOptions.mirrorBandPsiNodes );
+			outputOptions.mirrorBandSigmaNodes =
+				output.getIntegerOr( "MirrorBandSigmaNodes", outputOptions.mirrorBandSigmaNodes );
+			for ( char const *key : { "MirrorBandPsiNodes", "MirrorBandSigmaNodes" } )
+			{
+				int const count = std::string( key ) == "MirrorBandPsiNodes" ? outputOptions.mirrorBandPsiNodes
+				                                                             : outputOptions.mirrorBandSigmaNodes;
+				if ( count != 0 && count < 3 )
+					output.fail( key, "must be 0, which derives it from the band's coefficient tails, or "
+					             "at least 3: the band's Chebyshev nodes in that direction" );
+			}
 			outputOptions.mirrorBandEdge =
 				output.getFloatOr( "MirrorBandEdge", outputOptions.mirrorBandEdge );
 			outputOptions.mirrorStatusTolerance =
@@ -3057,7 +3064,8 @@ namespace meq
 			else
 			{
 				for ( char const *key : { "MirrorLineCount", "MirrorNodeCount", "MirrorBandEdge",
-				                          "MirrorStatusTolerance" } )
+				                          "MirrorStatusTolerance", "MirrorBandPsiNodes",
+				                          "MirrorBandSigmaNodes" } )
 					if ( output.has( key ) )
 						output.fail( key, "sizes a mirror's open field lines, and only a [source] "
 						             "SupportShape = \"box\" plasma has them" );

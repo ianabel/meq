@@ -452,7 +452,8 @@ namespace meq
 		bool allOnDevice = lastShapeOnDevice;
 		for ( std::size_t j = 0; j < m; ++j )
 		{
-			Fields const directionFields = along( dx[ j ] );
+			Fields const directionFields =
+				along( dx[ j ], j < tangentMotions.size() ? tangentMotions[ j ] : GradShafranovSolver::SourceMotion() );
 			ContinuousFields const tangent =
 				solver.continuousInterpolant().apply( *directionFields.psiStar, *directionFields.qStar,
 				                                      *directionFields.trace );

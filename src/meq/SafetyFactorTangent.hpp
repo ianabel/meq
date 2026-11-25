@@ -214,7 +214,11 @@ namespace meq
 			};
 
 			Fields solvedFields() const;
-			Fields along( mfem::Vector const &dx ) const;
+			/// The tangent @a dx's fields; @a motion what else it moves in
+			/// the source, which a following tau reads
+			/// (GradShafranovSolver::reconstructFields()).
+			Fields along( mfem::Vector const &dx,
+			              GradShafranovSolver::SourceMotion const &motion = {} ) const;
 			std::vector<double> qOverG( Fields const &fields, double psiAxis ) const;
 			std::vector<double> qOverG( Fields const &fields, CriticalPoint const &axis ) const;
 			std::vector<double> qOverG( mfem::GridFunction const &potential, mfem::GridFunction const &flux,
@@ -248,6 +252,9 @@ namespace meq
 			std::vector<double> admittedValues;
 			std::vector<double> lastAxisDerivative;
 			std::vector<double> lastBoundaryDerivative;
+			/// Each tangent's motion of the source, differentiate()'s, which
+			/// shapeDerivative() hands along().
+			std::vector<GradShafranovSolver::SourceMotion> tangentMotions;
 			std::string lastRefusal;
 			int newtonIterations = 0;
 			double secondsSolving = 0.0;

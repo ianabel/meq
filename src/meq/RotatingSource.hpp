@@ -506,6 +506,20 @@ namespace meq
 			/// of f() over a Mach sweep in RotatingSourceTests.
 			double dFdPsi( double radius, double z, double psi ) const override;
 
+			/**
+			 * dF/dR AND dF/dz AT FIXED psi, exactly. F has no z, and in R
+			 *
+			 *     dF/dR = 2 mu0 R p' + mu0 R^2 d p'/dR,
+			 *     d p'/dR = d( dp/dR )/dpsi = R ( omega^2 rho )',  rho = Sum_s m_s n_s,
+			 *
+			 * since dp/dR = Sum_s n_s ( m_s omega^2 R - Z_s y_R ) = R omega^2 rho
+			 * at fixed psi, the potential's term vanishing with Sum_s Z_s n_s:
+			 * centrifugal force balance, in every gauge and closure, the psi
+			 * derivative at fixed R. Checked against a fourth-order difference
+			 * in RotatingSourceTests.
+			 */
+			void fSlopes( double radius, double z, double psi, double &dFdR, double &dFdZ ) const;
+
 			/// Every species' temperature and density, omega and g g'.
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
@@ -725,18 +739,21 @@ namespace meq
 			                               double &dFdAxis,
 			                               double &dFdBoundary ) const override;
 
-			/// THE CUT RULE'S THREE (EDGE-NEWTON-PLAN.md sections 5.1 and 1.9):
+			/// THE CUT RULE'S (EDGE-NEWTON-PLAN.md sections 5.1 and 1.9):
 			/// f(), dFdPsi() and normalisationDerivatives() with the support's
-			/// gate not applied. The whole of F is the plasma term here, so the
-			/// borders' scaled forms are these, and each label's jump is F at
-			/// that label's flux. In Gauge::Midplane the knot columns read a
-			/// cut element's inside rule through
+			/// gate not applied, and F's slopes in R and z. The whole of F is
+			/// the plasma term here, so the borders' scaled forms are these, and
+			/// each label's jump is F at that label's flux. In Gauge::Midplane
+			/// the knot columns read a cut element's inside rule through
 			/// crossingDerivativesInsidePlasma().
 			bool admitsCutEdge() const override;
 			double fInsidePlasma( double radius, double z, double psi ) const override;
 			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
 			void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
 			                                           double &dFdAxis, double &dFdBoundary ) const override;
+			/// RotatingSource::fSlopes() at Psi, scaled as f() is.
+			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+			                          double &dFdZ ) const override;
 
 			/// @throws std::invalid_argument if psi_ax is not finite or is zero:
 			///         Psi = psi/psi_ax is undefined there, and a solver that has

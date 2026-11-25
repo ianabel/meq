@@ -498,7 +498,19 @@ binary and the module cannot disagree.
   and slide vanish.
 * **The labels**: `Psi`, `psi_n`, `sqrt_psi_n`, `psi`, `R_midplane` and `V`.
 
-**The build** (`meq::extractMirrorGeometry()`, `src/meq/MirrorExtraction.cpp`):
+**The build the run serves** (`Run::fluxSurfaces()`, `Run::mirrorSurfacesAt()`,
+`meq::inverseBandFamily()`): the band `ψ_N ∈ [α, 1 − α]` solved again as a
+field-aligned inverse equilibrium, `X( ψ, σ )` Chebyshev in both, bounded by
+the solved flux on its four sides, and every column algebraic in `X` and its
+derivatives at the line asked for (`INVERSE-EQUILIBRIUM-PLAN.md`, IE-2). Its
+counts are derived from its coefficient tails; `V` is measured from the inner
+label's own line, `ψ̃`'s contour there by the band's rays. A label of any of the
+six is the line at that label, read off the band (`meq::bandLabelToPsiN()`), and
+a family line's own label that line to the bit.
+
+**The traced extraction** (`meq::extractMirrorGeometry()`, `src/meq/MirrorExtraction.cpp`,
+`Run::extractedMirrorGeometry()`), the band's cross-check and a session's
+snapshot geometry until its swap (`MANTA-EQUILIBRIUM-PLAN.md`, MC-1):
 each line's crossing of `z = 0` is rooted inside the solve's own midplane
 crossing; `ContourTracer::traceOpen()` traces it under an axial window at the
 throats (`setAxialWindow()`), each end is clipped onto its plane by Newton on
@@ -511,15 +523,16 @@ doubling ladder's rung after which the fit's worst distance — at the traced
 points and at the trace's Hermite midpoints, which an oscillating fit misses —
 stops halving. Every integral is panelled on the trace's segments, `k + 2`
 Gauss points each, since `B`, read by `eq.at()`'s sampling (`Run::sampleAt()`),
-jumps at element faces. The family's monotone cubic serves any label across
-lines (`meq::monotoneCubicAt()`, `FluxSurfaceFamily::at()`'s), and a label
-outside the lines is refused. `Run::fluxSurfaces()` builds it beside a box and
-`meq::MirrorGeometryWriter` writes it as the group `mirror` of `_surfaces.nc`
-(`meq::Dataset` carries groups), the names defined once
-(`meq::mirrorLineColumns()`, `mirrorNodeColumns()`); `Run::mirrorSurfacesAt()`
-and `eq.surfaces( x, label = … )` serve it. Host post-processing in the write
-phase. A box run with a `GGPrime` or a `SafetyFactorFile` is refused: `B` is
-the poloidal field, the field only at `g = 0`.
+jumps at element faces. Its family's monotone cubic serves any label across
+lines (`MirrorGeometry::at()`).
+
+Either family is written by `meq::MirrorGeometryWriter` as the group `mirror` of
+`_surfaces.nc` (`meq::Dataset` carries groups), the names defined once
+(`meq::mirrorLineColumns()`, `mirrorNodeColumns()`), its attribute `geometry`
+saying which; `eq.surfaces( x, label = … )` serves the run's. A label outside
+the lines is refused. Host post-processing in the write phase. A box run with a
+`GGPrime` or a `SafetyFactorFile` is refused: `B` is the poloidal field, the
+field only at `g = 0`.
 
 **Measured.**
 

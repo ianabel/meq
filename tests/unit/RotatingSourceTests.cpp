@@ -18,6 +18,8 @@
 #include "meq/RotatingSource.hpp"
 #include "meq/Source.hpp"
 
+#include "SlopeLadder.hpp"
+
 /*
  * Everything about the rotating source that can be asserted without a solver.
  *
@@ -2565,4 +2567,75 @@ BOOST_AUTO_TEST_CASE( theRootFindEndsWhenItsBracketDoes )
 			}
 		}
 	BOOST_TEST( balanced >= 6 );
+}
+
+/*
+ * F'S SLOPES IN R AND z AT FIXED psi ARE EXACT (RotatingSource::fSlopes(),
+ * NormalisedSource::fInsidePlasmaSlopes()): what the cut rule's own
+ * derivative reads at its moving points, where an error returns amplified
+ * about 4e6 times (MEASUREMENTS.md M-574). Against a ladder of fourth-order
+ * differences (tests/unit/SlopeLadder.hpp), whose spread is the bound: two
+ * species on the closed form and three on the root find, each at a fixed
+ * radius and on a midplane crossing, and the normalised wrapper in physical
+ * psi with a current scale. F has no z, and dF/dz is zero exactly.
+ */
+BOOST_AUTO_TEST_CASE( theSlopesInRadiusAndZAreFsDerivatives )
+{
+	struct Case
+	{
+		char const *name;
+		meq::RotatingSource source;
+	};
+	std::vector<Case> cases;
+	cases.push_back( { "two species, fixed radius", makeSource() } );
+	cases.push_back( { "three species, fixed radius", makeImpuritySource() } );
+	cases.push_back( { "two species, midplane", midplaneSource( hydrogenicSpecies(), 1.0, crossingProfile() ) } );
+	cases.push_back( { "three species, midplane", midplaneSource( impuritySpecies(), 2.0, crossingProfile() ) } );
+	std::printf( "\n  F'S SLOPES IN R AGAINST A LADDER OF FOURTH-ORDER DIFFERENCES\n" );
+	for ( Case const &c : cases )
+	{
+		double worst = 0.0, widest = 0.0;
+		for ( double radius : testRadii )
+			for ( double psi : testFluxes )
+			{
+				double dR = 0.0, dZ = 0.0;
+				c.source.fSlopes( radius, 0.0, psi, dR, dZ );
+				meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( dR,
+					[ & ]( double d ) { return c.source.f( radius + d, 0.0, psi ); }, radius );
+				meq::tests::SlopeMiss const z = meq::tests::slopeAgainstLadder( dZ,
+					[ & ]( double d ) { return c.source.f( radius, d, psi ); }, radius );
+				double const scale = std::max( std::fabs( dR ), std::fabs( c.source.f( radius, 0.0, psi ) )/radius );
+				worst = std::max( worst, r.miss/scale );
+				widest = std::max( widest, r.spread/scale );
+				BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": dF/dR at R = " << radius << ", psi = " << psi
+				                     << " is " << dR << ", " << r.miss << " from the ladder against its spread "
+				                     << r.spread );
+				BOOST_TEST( dZ == 0.0 );
+				BOOST_TEST( z.miss <= z.spread );
+			}
+		std::printf( "    %-28s worst miss %.3e, widest spread %.3e, of max( |dF/dR|, |F|/R )\n", c.name, worst,
+		             widest );
+	}
+
+	// The normalised wrapper, in physical psi, scaled.
+	for ( double psiAxis : { 0.35, -0.8 } )
+	{
+		meq::NormalisedRotatingSource source( hydrogenicSpecies(), rotationProfile(), ggPrimeProfile(),
+		                                      referenceRadius, psiAxis );
+		source.setCurrentScale( 1.7 );
+		for ( double radius : testRadii )
+			for ( double psiN : testFluxes )
+			{
+				double const psi = psiN*psiAxis;
+				double dR = 0.0, dZ = 0.0;
+				source.fInsidePlasmaSlopes( radius, 0.0, psi, dR, dZ );
+				meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( dR,
+					[ & ]( double d ) { return source.fInsidePlasma( radius + d, 0.0, psi ); }, radius );
+				BOOST_CHECK_MESSAGE( r.miss <= r.spread, "the normalised source at psi_ax = " << psiAxis << ": dF/dR at R = "
+				                     << radius << ", psi = " << psi << " is " << dR << ", " << r.miss
+				                     << " from the ladder against its spread " << r.spread );
+				BOOST_TEST( dZ == 0.0 );
+			}
+	}
+	std::fflush( stdout );
 }

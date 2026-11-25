@@ -142,7 +142,13 @@ namespace
 		double worstUncut = 0.0;     ///< the same check on the fixed rule, on the uncut elements
 		double worstTruncation = 0.0; ///< the Richardson difference's own truncation on the cut elements
 		bool uncutIdentical = true;  ///< cut on against off on uncut elements, residual and Jacobian
-		bool edgeTermNothing = true; ///< J with theta_Gamma = 1 against 0, bit for bit
+		/// On the transport form (CutPlasmaEdge::ownDerivative false), J with
+		/// theta_Gamma = 1 against 0, bit for bit: [F] is its whole edge term.
+		bool edgeTermNothing = true;
+		/// On the rule's own derivative, |J - J( theta_Gamma = 0 )|/|J|, the
+		/// worst over the cut elements: the rule's quadrature error's
+		/// derivative, all that is left of the edge term where [F] = 0.
+		double edgeTermSize = 0.0;
 	};
 
 	/// AssembleElementGrad() against a central difference of
@@ -164,6 +170,11 @@ namespace
 		meq::SourceIntegrator noEdge( *source );
 		noEdge.setCutPlasmaEdge( &edgeOff );
 		noEdge.buildCutTables( space );
+		meq::CutPlasmaEdge transport = on;
+		transport.ownDerivative = false;
+		meq::SourceIntegrator transportCut( *source );
+		transportCut.setCutPlasmaEdge( &transport );
+		transportCut.buildCutTables( space );
 		meq::SourceIntegrator fixed( *source );
 
 		mfem::FunctionCoefficient state( []( mfem::Vector const &x ) { return bump( x( 0 ), x( 1 ) ); } );
@@ -214,10 +225,11 @@ namespace
 			bool const isCut = cut.cutElement( el, elfun, rule ) == meq::CutClass::Cut;
 
 			mfem::Vector r, rFixed;
-			mfem::DenseMatrix jac, jacNoEdge, jacFixed;
+			mfem::DenseMatrix jac, jacNoEdge, jacFixed, jacTransport;
 			cut.AssembleElementVector( el, tr, elfun, r );
 			cut.AssembleElementGrad( el, tr, elfun, jac );
 			noEdge.AssembleElementGrad( el, tr, elfun, jacNoEdge );
+			transportCut.AssembleElementGrad( el, tr, elfun, jacTransport );
 
 			if ( !isCut )
 			{
@@ -252,8 +264,15 @@ namespace
 
 			++check.cutElements;
 			if ( j >= 1 )
+			{
 				for ( int i = 0; i < jac.Height()*jac.Width(); ++i )
-					check.edgeTermNothing = check.edgeTermNothing && jac.GetData()[ i ] == jacNoEdge.GetData()[ i ];
+					check.edgeTermNothing = check.edgeTermNothing
+					                        && jacTransport.GetData()[ i ] == jacNoEdge.GetData()[ i ];
+				mfem::DenseMatrix edgeTerm( jac );
+				edgeTerm -= jacNoEdge;
+				check.edgeTermSize = std::max( check.edgeTermSize,
+				                               static_cast< double >( edgeTerm.FNorm()/jac.FNorm() ) );
+			}
 
 			for ( int trial = 0; trial < 3; ++trial )
 			{
@@ -461,6 +480,21 @@ namespace
 			error += d[ static_cast< std::size_t >( trial ) ];
 			check.worstEdgeOff = std::max( check.worstEdgeOff, static_cast< double >( error.Norml2() ) );
 		}
+		// The transport form's edge term, which [F] = 0 makes nothing.
+		{
+			meq::CutPlasmaEdge transport = solver.cutPlasmaEdge();
+			transport.edgeWeight = 1.0;
+			transport.ownDerivative = false;
+			solver.setCutPlasmaEdge( transport );
+			for ( int trial = 0; trial < directions; ++trial )
+			{
+				mfem::Vector tangent;
+				solver.solveTangent( at, differences[ static_cast< std::size_t >( trial ) ], nullptr, tangent, 0 );
+				for ( int i = 0; i < size; ++i )
+					check.edgeTermNothing = check.edgeTermNothing
+					                        && tangent( i ) == tangentsOff[ static_cast< std::size_t >( trial ) ]( i );
+			}
+		}
 		solver.setCutPlasmaEdge( cut, 1.0 );
 		for ( int trial = 0; trial < directions; ++trial )
 		{
@@ -472,9 +506,6 @@ namespace
 			std::printf( "  %s, k = %d, cut rule %s: -J^{-1} of the NPC residual's central difference against "
 			             "the direction, direction %d: %.3e\n", jName( j ), k, cut ? "on" : "off", trial, relative );
 			check.worst = std::max( check.worst, relative );
-			for ( int i = 0; i < size; ++i )
-				check.edgeTermNothing = check.edgeTermNothing
-				                        && tangent( i ) == tangentsOff[ static_cast< std::size_t >( trial ) ]( i );
 			// The refined tangent in the first direction: its passes apply the
 			// Jacobian on the cut rule's host loop, which is what costs.
 			if ( trial == 0 )
@@ -524,8 +555,9 @@ BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 		{
 			ElementCheck const &check = checks[ j ];
 			std::printf( "  %s, k = %d: %d cut elements, worst %.3e, edge term off %.3e, fixed rule on them %.3e; "
-			             "the difference's truncation %.3e, the bound %.3e\n", jName( j ), k, check.cutElements,
-			             check.worst, check.worstEdgeOff, check.worstFixed, check.worstTruncation, bound );
+			             "the difference's truncation %.3e, the bound %.3e; the edge term %.3e of J\n", jName( j ), k,
+			             check.cutElements, check.worst, check.worstEdgeOff, check.worstFixed, check.worstTruncation,
+			             bound, check.edgeTermSize );
 			std::fflush( stdout );
 			BOOST_TEST( check.cutElements > 10, "the bump's edge cuts too few elements to test anything" );
 			BOOST_TEST( check.worst < bound,
@@ -541,8 +573,8 @@ BOOST_AUTO_TEST_CASE( theCutElementsJacobianIsTheDerivativeOfItsResidual )
 				            << check.worstEdgeOff << " -- it cannot see the term" );
 			else
 				BOOST_TEST( check.edgeTermNothing,
-				            jName( j ) << ", k = " << k << ": [F] is zero at the edge and the edge term "
-				            "still moved the Jacobian" );
+				            jName( j ) << ", k = " << k << ": [F] is zero at the edge and the transport form's "
+				            "edge term still moved the Jacobian" );
 		}
 	}
 }
@@ -594,8 +626,8 @@ BOOST_AUTO_TEST_CASE( theAssembledJacobianIsTheDerivativeOfTheAssembledResidual 
 				            "bound, at " << check.worstEdgeOff << ": it cannot see the edge term" );
 			else
 				BOOST_TEST( check.edgeTermNothing,
-				            jName( j ) << ", k = " << k << ": [F] is zero at the edge and the edge term still "
-				            "moved the assembled Jacobian" );
+				            jName( j ) << ", k = " << k << ": [F] is zero at the edge and the transport form's edge "
+				            "term still moved the assembled Jacobian" );
 		}
 	}
 }

@@ -30,6 +30,7 @@
 #include <boost/mpl/list.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -638,6 +639,196 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theTwoSidesTileTheTriangleOnEveryConfiguration, R
 		for ( auto const &p : q.outside )
 			BOOST_TEST( static_cast< double >( p.weight ) > 0.0 );
 	}
+}
+
+/*
+ * THE RULE'S OWN DERIVATIVE IS THE DERIVATIVE OF ITS POINTS AND WEIGHTS
+ * (CutQuadrature::motionCount, EDGE-NEWTON-PLAN.md section 1.4): along a
+ * direction in the coefficients, every inside and outside point's x, y and
+ * weight against a ladder of central differences of the rule itself, on each
+ * configuration whose construction keeps its points through the ladder's
+ * widest step. The bound is the ladder's own spread about the middle step h,
+ * |D( h ) - D( 4h )| + |D( h ) - D( h/4 )| -- truncation and rounding --
+ * with h = eps^( 1/3 ) of the coefficients, the step that balances the two,
+ * so each format reads what its own floor resolves.
+ *
+ * Two closed forms beside it. The two sides tile the triangle, so their
+ * weights' motions cancel; and growing a disc's r^2 raises every coefficient
+ * by one (the Bernstein basis is a partition of unity), which moves the
+ * inside area by the arc inside the triangle over 2r -- the sign and the
+ * size of the edge's own velocity. The arc is the exact intersection's, so
+ * the second reads the rule's area error's derivative too, printed.
+ */
+BOOST_AUTO_TEST_CASE_TEMPLATE( theRulesMotionIsTheDerivativeOfItsPointsAndWeights, Real, Scalars )
+{
+	double const eps = epsilonOf< Real >();
+	CutRule< Real > const rule( 2 );
+	CutRule< Real > const cubicRule( 3 );
+	struct Case
+	{
+		std::string name;
+		CutRule< Real > const *rule;
+		std::function< double( double, double ) > f;
+		Disc const *disc;
+	};
+	// The shipped configurations, and single cuts of several curvatures and
+	// directions, which every format can step through.
+	std::vector< Configuration > configurationsHere = configurations< Real >();
+	configurationsHere.push_back( { "wide arc, from below", { -0.5, -0.5, 1.2 } } );
+	configurationsHere.push_back( { "wide arc, from the right", { 1.2, 0.3, 0.9 } } );
+	configurationsHere.push_back( { "wide arc, from above", { 0.4, 1.3, 0.95 } } );
+	configurationsHere.push_back( { "tight arc", { 0.0, 0.5, 0.3 } } );
+	std::vector< Case > cases;
+	for ( Configuration const &configuration : configurationsHere )
+		cases.push_back( { configuration.name, &rule, levelSetOf( configuration.disc ), &configuration.disc } );
+	cases.push_back( { "cubic", &cubicRule, []( double x, double y )
+	                   { return 0.05 - ( x - 0.3 )*( x - 0.3 ) - 0.5*( y - 0.4 )*( y - 0.4 ) + 0.8*x*y*( x - 0.2 ); },
+	                   nullptr } );
+
+	auto flatten = []( CutQuadrature< Real > const &q )
+	{
+		std::vector< double > v;
+		for ( auto const *points : { &q.inside, &q.outside } )
+			for ( auto const &p : *points )
+			{
+				v.push_back( static_cast< double >( p.x ) );
+				v.push_back( static_cast< double >( p.y ) );
+				v.push_back( static_cast< double >( p.weight ) );
+			}
+		return v;
+	};
+	auto norm = []( std::vector< double > const &a, std::vector< double > const *b = nullptr )
+	{
+		double sum = 0.0;
+		for ( std::size_t i = 0; i < a.size(); ++i )
+		{
+			double const d = a[ i ] - ( b ? ( *b )[ i ] : 0.0 );
+			sum += d*d;
+		}
+		return std::sqrt( sum );
+	};
+
+	int measured = 0;
+	int cut = 0;
+	for ( Case const &c : cases )
+	{
+		std::vector< Real > const at = coefficientsOf< Real >( *c.rule, c.f );
+		int const n = c.rule->coefficientCount();
+		CutQuadrature< Real > q;
+		CutClass const classification = c.rule->build( at.data(), q, true );
+		BOOST_TEST( q.motionCount == n );
+		BOOST_TEST( q.insideMotion.size() == 3*static_cast< std::size_t >( n )*q.inside.size() );
+		BOOST_TEST( q.outsideMotion.size() == 3*static_cast< std::size_t >( n )*q.outside.size() );
+		{
+			CutQuadrature< Real > plain;
+			c.rule->build( at.data(), plain );
+			BOOST_TEST( ( plain.motionCount == 0 && plain.insideMotion.empty() && plain.outsideMotion.empty() ) );
+			BOOST_TEST( ( flatten( plain ) == flatten( q ) ), c.name << ": asking for the motion moved the rule" );
+		}
+		if ( classification != CutClass::Cut )
+			continue;
+		++cut;
+
+		// THE TILING: the two sides' weights move by opposite amounts.
+		double scaleOfWeights = 0.0;
+		for ( int k = 0; k < n; ++k )
+		{
+			double insideSum = 0.0, outsideSum = 0.0, size = 0.0;
+			for ( std::size_t p = 0; p < q.inside.size(); ++p )
+			{
+				double const dw = static_cast< double >( q.insideMotion[ 3*n*p + 2*n + k ] );
+				insideSum += dw;
+				size += std::abs( dw );
+			}
+			for ( std::size_t p = 0; p < q.outside.size(); ++p )
+			{
+				double const dw = static_cast< double >( q.outsideMotion[ 3*n*p + 2*n + k ] );
+				outsideSum += dw;
+				size += std::abs( dw );
+			}
+			scaleOfWeights = std::max( scaleOfWeights, size );
+			BOOST_TEST( std::abs( insideSum + outsideSum ) <= 100.0*eps*size,
+			            c.name << ", coefficient " << k << ": the sides' weights move by " << insideSum << " and "
+			            << outsideSum << ", which do not cancel" );
+		}
+		BOOST_TEST( scaleOfWeights > 0.0, c.name << ": a cut rule that does not move" );
+
+		// THE DISC'S r^2: every coefficient raised by one.
+		if ( c.disc )
+		{
+			double areaRate = 0.0;
+			for ( std::size_t p = 0; p < q.inside.size(); ++p )
+				for ( int k = 0; k < n; ++k )
+					areaRate += static_cast< double >( q.insideMotion[ 3*n*p + 2*n + k ] );
+			double const exact = discTriangleArc( *c.disc, referenceTriangle )/( 2.0*c.disc->r );
+			std::printf( "  %-24s d area/d r^2 %.12e, the arc over 2r %.12e, apart %.2e\n", c.name.c_str(), areaRate,
+			             exact, std::abs( areaRate - exact )/exact );
+			BOOST_TEST( areaRate > 0.0, c.name << ": the inside does not grow with the disc" );
+		}
+
+		// THE LADDER along one direction.
+		std::vector< Real > direction( static_cast< std::size_t >( n ) );
+		double size = 0.0;
+		for ( int k = 0; k < n; ++k )
+		{
+			direction[ static_cast< std::size_t >( k ) ] = static_cast< Real >( std::sin( 1.7*k + 0.3 ) );
+			size = std::max( size, std::abs( static_cast< double >( at[ static_cast< std::size_t >( k ) ] ) ) );
+		}
+		std::vector< double > analytic;
+		for ( auto const *pair : { &q.insideMotion, &q.outsideMotion } )
+			for ( std::size_t p = 0; p < pair->size()/( 3*static_cast< std::size_t >( n ) ); ++p )
+				for ( int which = 0; which < 3; ++which )
+				{
+					double sum = 0.0;
+					for ( int k = 0; k < n; ++k )
+						sum += static_cast< double >( ( *pair )[ 3*n*p + which*n + k ] )
+						       *static_cast< double >( direction[ static_cast< std::size_t >( k ) ] );
+					analytic.push_back( sum );
+				}
+		double const h = std::cbrt( eps )*size;
+		std::array< std::vector< double >, 3 > d;
+		bool kept = true;
+		std::array< double, 3 > const steps{ 4.0*h, h, 0.25*h };
+		for ( std::size_t s = 0; s < steps.size() && kept; ++s )
+		{
+			std::vector< Real > up( at ), down( at );
+			for ( int k = 0; k < n; ++k )
+			{
+				up[ static_cast< std::size_t >( k ) ] += static_cast< Real >( steps[ s ] )*direction[ static_cast< std::size_t >( k ) ];
+				down[ static_cast< std::size_t >( k ) ] -= static_cast< Real >( steps[ s ] )*direction[ static_cast< std::size_t >( k ) ];
+			}
+			CutQuadrature< Real > a, b;
+			c.rule->build( up.data(), a );
+			c.rule->build( down.data(), b );
+			if ( a.inside.size() != q.inside.size() || b.inside.size() != q.inside.size()
+			     || a.outside.size() != q.outside.size() || b.outside.size() != q.outside.size() )
+			{
+				kept = false;
+				break;
+			}
+			std::vector< double > const plus = flatten( a ), minus = flatten( b );
+			d[ s ].resize( plus.size() );
+			for ( std::size_t i = 0; i < plus.size(); ++i )
+				d[ s ][ i ] = ( plus[ i ] - minus[ i ] )/( 2.0*steps[ s ] );
+		}
+		if ( !kept )
+		{
+			std::printf( "  %-24s the construction changes its points within the ladder: not measured\n",
+			             c.name.c_str() );
+			continue;
+		}
+		++measured;
+		double const scale = norm( analytic );
+		double const miss = norm( analytic, &d[ 1 ] )/scale;
+		double const spread = ( norm( d[ 1 ], &d[ 0 ] ) + norm( d[ 1 ], &d[ 2 ] ) )/scale;
+		std::printf( "  %-24s the motion against the rule's differences %.3e, the ladder's spread %.3e\n",
+		             c.name.c_str(), miss, spread );
+		BOOST_TEST( miss <= spread, c.name << ": the rule's motion misses its points' and weights' derivative by "
+		            << miss << " of itself, outside the ladder's spread " << spread );
+	}
+	std::fflush( stdout );
+	BOOST_TEST( measured >= 3, measured << " of " << cut << " cut configurations keep their construction "
+	            "through the ladder: too few to say anything" );
 }
 
 /// THE GEOMETRY ON EACH CONFIGURATION at the shipped construction, against the

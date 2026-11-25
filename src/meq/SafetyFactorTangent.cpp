@@ -206,12 +206,15 @@ namespace meq
 	/*
 	 * THE TANGENT'S FIELDS. The state is ( q, psi, psihat ) in DarcyForm's
 	 * sign, which holds -q: flux() is its negation, so the tangent's flux is
-	 * too. psi* and q* by reconstructFields(), which is linear in the state.
+	 * too. psi* and q* by reconstructFields(), the reconstruction's tangent,
+	 * which carries a following tau's derivative along the state and along
+	 * @a motion.
 	 */
-	SafetyFactorEquilibrium::Fields SafetyFactorEquilibrium::along( mfem::Vector const &dx ) const
+	SafetyFactorEquilibrium::Fields SafetyFactorEquilibrium::along( mfem::Vector const &dx,
+	                                                                GradShafranovSolver::SourceMotion const &motion ) const
 	{
 		Fields f = solvedFields();
-		solver.reconstructFields( dx, *f.psiStar, *f.qStar );
+		solver.reconstructFields( dx, *f.psiStar, *f.qStar, motion );
 		int const fluxSize = f.flux->Size();
 		int const potentialSize = f.psi->Size();
 		// Views of dx's blocks, copied by mfem::Vector's own device-aware
@@ -403,6 +406,14 @@ namespace meq
 				dBoundary[ j ] = ds[ static_cast<std::size_t>( layout.boundary ) ];
 		}
 		secondsTangents += secondsSince( started );
+		/*
+		 * WHAT EACH TANGENT MOVES IN THE SOURCE BESIDE THE STATE: psi_ax,
+		 * psi_bnd and the knot's own gg'. A following tau reads all three, so
+		 * the tangent's psi* and q* take its derivative along them.
+		 */
+		tangentMotions.assign( m, {} );
+		for ( std::size_t j = 0; j < m; ++j )
+			tangentMotions[ j ] = solver.tangentSourceMotion( dAxis[ j ], dBoundary[ j ], directions[ j ] );
 		lastAxisDerivative = dAxis;
 		stageChecksum( "toroidalTangent.borders", dAxis );
 		lastBoundaryDerivative = dBoundary;
@@ -490,20 +501,20 @@ namespace meq
 		labelled.psi = psiAxis;
 
 		// The axis root's motion along tangent j, in its own element.
-		auto originMotion = [ & ]( mfem::Vector const &direction, double &dR, double &dZ )
+		auto originMotion = [ & ]( std::size_t j, double &dR, double &dZ )
 		{
 			mfem::Vector dq( 2 );
 			if ( continuousAxis )
 			{
 				mfem::Vector continuous;
-				pair->apply( direction, continuous, pairOnDevice );
+				pair->apply( dx[ j ], continuous, pairOnDevice );
 				double values[ 9 ];
 				pair->pointValues( continuous, axis.element, at, values, pairOnDevice );
 				dq( 0 ) = values[ 3 ];
 				dq( 1 ) = values[ 4 ];
 			}
 			else
-				along( direction ).flux->GetVectorValue( transformation, at, dq );
+				along( dx[ j ], tangentMotions[ j ] ).flux->GetVectorValue( transformation, at, dq );
 			dR = -( gradient( 1, 1 )*dq( 0 ) - gradient( 0, 1 )*dq( 1 ) )/det;
 			dZ = -( -gradient( 1, 0 )*dq( 0 ) + gradient( 0, 0 )*dq( 1 ) )/det;
 		};
@@ -513,7 +524,7 @@ namespace meq
 		{
 			std::vector<double> originR( m, 0.0 ), originZ( m, 0.0 );
 			for ( std::size_t j = 0; j < m; ++j )
-				originMotion( dx[ j ], originR[ j ], originZ[ j ] );
+				originMotion( j, originR[ j ], originZ[ j ] );
 			auto const shaping = std::chrono::steady_clock::now();
 			bool const shaped = shapeDerivative( baseContinuous, labelled, psiBoundary, dx, dAxis, dBoundary,
 			                                     originR, originZ, out.qOverG );
@@ -536,12 +547,12 @@ namespace meq
 
 			for ( std::size_t j = 0; j < m; ++j )
 			{
-				Fields const direction = along( dx[ j ] );
+				Fields const direction = along( dx[ j ], tangentMotions[ j ] );
 				double const size = direction.psiStar->Normlinf();
 				if ( !( size > 0.0 ) )
 					continue;
 				double dR = 0.0, dZ = 0.0;
-				originMotion( dx[ j ], dR, dZ );
+				originMotion( j, dR, dZ );
 				double const s = options.step*scale/size;
 				auto moved = [ & ]( double t )
 				{
