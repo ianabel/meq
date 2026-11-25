@@ -8011,6 +8011,7 @@ meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, bool smoothEn
 		ends.upperRadius = { 0.0 };
 		ends.upperZ = { axialEdge };
 	}
+	ends.smooth = smoothEnds;
 	problem.lowerEnd = smoothEnds ? meq::splineEnd( ends.lowerRadius, ends.lowerZ )
 	                              : meq::polygonEnd( ends.lowerRadius, ends.lowerZ );
 	problem.upperEnd = smoothEnds ? meq::splineEnd( ends.upperRadius, ends.upperZ )
@@ -8113,6 +8114,25 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
+	/*
+	 * B FROM q_h AT THE LINE'S POINTS, as the write phase forms it (a
+	 * relabelling of the solved flux, sampled with its gradient by
+	 * meq::GridSampler, psi_c's field added back): the geometry is the band's,
+	 * |B| is the solve's. Read off the map's derivatives instead, B carries
+	 * the data's round-off amplified by about N^2 -- 1e-4 to 1e-3 in single
+	 * (MEASUREMENTS.md M-585). Host-side, as the .nc's B is: a few thousand
+	 * points a family, through the write phase's own sampler.
+	 */
+	ensurePostProcessed();
+	auto poloidal = std::make_shared<mfem::GridFunction>( solver->flux().FESpace() );
+	meq::poloidalField( solver->flux(), *poloidal );
+	options.field = [ this, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                    std::vector<double> &bR, std::vector<double> &bZ )
+	{
+		meq::GridSampler sampler( *solveMesh, radius, z );
+		std::vector<double> psi;
+		sampleAnswer( sampler, *poloidal, psi, bR, bZ );
+	};
 	meq::MirrorGeometry family = meq::inverseBandFamily( band.solution, band.psiInner, band.psiBoundary,
 	                                                     band.bandEdge, config->getSource().axialEdge,
 	                                                     band.innerVolumeOffset, band.ends, options );

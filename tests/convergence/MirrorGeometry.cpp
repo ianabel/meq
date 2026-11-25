@@ -43,6 +43,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <type_traits>
 #include <variant>
 #include <memory>
 #include <string>
@@ -59,6 +60,7 @@
 #include "meq/InverseBandField.hpp"
 #include "meq/MirrorExtraction.hpp"
 #include "meq/MirrorGeometry.hpp"
+#include "meq/PointLocator.hpp"
 #include "meq/Sampler.hpp"
 
 #include "RoundOffFloor.hpp"
@@ -388,12 +390,11 @@ namespace
 	/*
 	 * WHETHER A RUNG CAN DECIDE THE STATUS CODES. On the vacuum's throat B
 	 * rises all the way to it, so B_throat/B_max is one and each bit sits
-	 * exactly delta = 1e-3 from its threshold. The family reads B off the
-	 * band, which carries psi_h's error, so a bit is decided only once B's
-	 * error is well under delta: a tenth of it, RMS. Coarser rungs print
-	 * their mismatches and assert none. (The extraction raised each line's
-	 * threshold by its own fit residual instead; the band has no such
-	 * residual.)
+	 * exactly delta = 1e-3 from its threshold. The family reads B from q_h,
+	 * which carries the discretisation's error, and raises each line's
+	 * threshold by the tail of B's interpolant at the band's nodes; a bit
+	 * is decided only once B's error is well under delta, a tenth of it,
+	 * RMS. Coarser rungs print their mismatches and assert none.
 	 */
 	bool statusDecided( GeometryErrors const &e )
 	{
@@ -472,6 +473,22 @@ namespace
 		return out;
 	}
 
+	/// B as the extraction sampled it: q relabelled, continued with its
+	/// gradient (meq::GridSampler).
+	meq::BandFamilyField sampledField( Solved const &solved )
+	{
+		mfem::Mesh *mesh = solved.domain->sub.get();
+		mfem::GridFunction const *field = solved.field.get();
+		return [ mesh, field ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                        std::vector<double> &bR, std::vector<double> &bZ )
+		{
+			meq::GridSampler sampler( *mesh, radius, z );
+			double const outside = std::numeric_limits<double>::quiet_NaN();
+			sampler.sampleComponentWithGradient( *field, 0, bR, outside );
+			sampler.sampleComponentWithGradient( *field, 1, bZ, outside );
+		};
+	}
+
 	/// The throat planes | z | = vacuumThroat, the extraction's ends.
 	meq::BandEnds throatPlanes()
 	{
@@ -482,13 +499,14 @@ namespace
 	 * THE SOLVED VACUUM'S FAMILY, OFF THE INVERSE BAND: psi~ + psi_c on the
 	 * band's sides (meq::inverseBandFlux()), no source, @a ends, the labels
 	 * psi_N = 0 and 1 at the electrode's and the limiter's points, the band
-	 * psi_N in [ @a alpha, 1 - @a alpha ] at its derived counts, and V
-	 * measured from the inner label's own line -- as meq::Run reads the run's
-	 * family, without a Run.
+	 * psi_N in [ @a alpha, 1 - @a alpha ] at its derived counts, V measured
+	 * from the inner label's own line, and B from q_h at the lines' points
+	 * -- as meq::Run reads the run's family, without a Run.
 	 */
 	meq::MirrorGeometry vacuumFamily( Solved const &solved, double alpha, meq::BandEnds const &ends,
-	                                  meq::BandFamilyOptions const &options )
+	                                  meq::BandFamilyOptions options )
 	{
+		options.field = sampledField( solved );
 		meq::GradShafranovSolver const &solver = *solved.solve->solver;
 		meq::BandFlux const flux = meq::inverseBandFlux( solver.continuousPotential(), solver.conductorField() );
 		std::vector<double> psi, dR, dZ;
@@ -724,6 +742,86 @@ BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 		std::printf( "\n" );
 		std::fflush( stdout );
 	}
+}
+
+/*
+ * THE BAND READS psi~ IN DOUBLE FROM ITS DOFS (meq::inverseBandFlux(),
+ * MEASUREMENTS.md M-589): at points over the box, it is MFEM's own
+ * evaluation of the solved vacuum's psi~ and gradient to MFEM's arithmetic --
+ * 1e-12 of the scale in double; in single, 64 and 1024 epsilon of float for
+ * psi~ and its gradient, MFEM's float evaluation's own error -- and along a
+ * micron of a line its third differences sit at double's round-off in either
+ * build.
+ */
+BOOST_AUTO_TEST_CASE( theBandReadsThePotentialInDouble )
+{
+	Solved const solved = solveVacuum( 0, 2 );
+	mfem::GridFunction const &potential = solved.solve->solver->continuousPotential();
+	meq::BandFlux const flux = meq::inverseBandFlux( potential );
+	std::vector<double> radius, z;
+	for ( int i = 0; i <= 10; ++i )
+		for ( int j = 0; j <= 20; ++j )
+		{
+			radius.push_back( 0.12 + 0.21*i/10.0 );
+			z.push_back( -1.3 + 2.6*j/20.0 );
+		}
+	std::vector<double> psi, dR, dZ;
+	flux( radius, z, psi, dR, dZ );
+	// MFEM's own, at the float-rounded point in single.
+	mfem::Mesh &mesh = *potential.FESpace()->GetMesh();
+	meq::PointLocator locator( mesh );
+	mfem::Vector positions( static_cast<int>( 2*radius.size() ) );
+	for ( std::size_t m = 0; m < radius.size(); ++m )
+	{
+		positions( static_cast<int>( m ) ) = static_cast<mfem::real_t>( radius[ m ] );
+		positions( static_cast<int>( radius.size() + m ) ) = static_cast<mfem::real_t>( z[ m ] );
+	}
+	locator.locate( positions );
+	double scale = 0.0, gradientScale = 0.0, worst = 0.0, worstGradient = 0.0;
+	mfem::IsoparametricTransformation transformation;
+	mfem::Vector gradient( 2 );
+	std::vector<double> mfemPsi( radius.size() ), mfemR( radius.size() ), mfemZ( radius.size() );
+	for ( std::size_t m = 0; m < radius.size(); ++m )
+	{
+		mfem::IntegrationPoint ip;
+		ip.Set2( locator.references()( static_cast<int>( 2*m ) ), locator.references()( static_cast<int>( 2*m + 1 ) ) );
+		mesh.GetElementTransformation( locator.elements()[ static_cast<int>( m ) ], &transformation );
+		transformation.SetIntPoint( &ip );
+		mfemPsi[ m ] = potential.GetValue( transformation, ip );
+		potential.GetGradient( transformation, gradient );
+		mfemR[ m ] = gradient( 0 );
+		mfemZ[ m ] = gradient( 1 );
+		scale = std::max( scale, std::abs( mfemPsi[ m ] ) );
+		gradientScale = std::max( gradientScale, std::hypot( mfemR[ m ], mfemZ[ m ] ) );
+	}
+	for ( std::size_t m = 0; m < radius.size(); ++m )
+	{
+		worst = std::max( worst, std::abs( psi[ m ] - mfemPsi[ m ] ) );
+		worstGradient = std::max( worstGradient, std::hypot( dR[ m ] - mfemR[ m ], dZ[ m ] - mfemZ[ m ] ) );
+	}
+	// MFEM's own arithmetic is the bound: in single, measured 1.8e-6 of psi~
+	// and 5.0e-5 of its gradient, at the float-rounded point and through a
+	// float inverse map -- what the promotion replaces.
+	bool const single = std::is_same_v<mfem::real_t, float>;
+	double const u = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+	std::printf( "\n  the band's psi~ in double against MFEM's: %.2e of psi~, %.2e of grad psi~\n", worst/scale,
+	             worstGradient/gradientScale );
+	BOOST_TEST( worst <= ( single ? 64.0*u : 1.0e-12 )*scale );
+	BOOST_TEST( worstGradient <= ( single ? 1024.0*u : 1.0e-12 )*gradientScale );
+
+	// A micron of a line, in 100 steps: third differences.
+	std::vector<double> lineR, lineZ;
+	for ( int k = 0; k <= 100; ++k )
+	{
+		lineR.push_back( 0.2 + 1.0e-8*k );
+		lineZ.push_back( 0.3 + 0.5e-8*k );
+	}
+	flux( lineR, lineZ, psi, dR, dZ );
+	double third = 0.0;
+	for ( std::size_t k = 3; k < psi.size(); ++k )
+		third = std::max( third, std::abs( psi[ k ] - 3.0*psi[ k - 1 ] + 3.0*psi[ k - 2 ] - psi[ k - 3 ] ) );
+	std::printf( "  its third differences along a micron: %.2e of psi~\n", third/scale );
+	BOOST_TEST( third <= 1.0e-13*scale );
 }
 
 /*
@@ -1337,12 +1435,14 @@ namespace
  * k = 2 is, in every quantity.
  *
  * B AT THE THROAT NODES, s = -+1, IS ITS OWN QUANTITY, B_throats, and B the
- * nodes inside them. In double, against level 3, B_throats is 2.7e-6 RMS of B
- * at level 1 and 2.0e-6 at level 2: a rate of 0.43, where B inside runs at
- * 6.1. k = 3 at level 1 is no closer, at 3.7e-6. The worst throat nodes are
- * the same, 3.6e-6 and 3.3e-6 at level 2, with the band held at 65 x 2 x 65,
- * so this is not the band's truncation. The ends are the support's cutoff,
- * where F jumps. The two B_throats assertions are red, and open.
+ * nodes inside them. B is q_h's at the line's points (Run's bandFamily()),
+ * and the throats lie on the box's ends, element faces where q_h is
+ * two-valued: extrapolated from inside the box, B_throats runs at 3.9. Read
+ * on the face itself, the sampler took the element beyond the end for some
+ * lines, where q_h converges at 1.3 to 2.7 against 3.5 to 4.8 on the
+ * support's side, and the rate fell to 2.4 (MEASUREMENTS.md M-589). The
+ * field a micron either side of the first rung's throat nodes is printed,
+ * line by line, with its jump across the end.
  *
  * THE STATUS CODES ARE THE SAME ON EVERY RUNG, AND NONE IS SET. The throat
  * is the packs' centre plane, and B's maximum along a line sits a small
@@ -1371,7 +1471,9 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		int order = 0, level = 0;
 		std::map<std::string, std::vector<double>> values;
 		std::vector<double> status;
+		std::vector<double> inside, outside;   ///< |B| a micron either side of the first rung's throat nodes
 	};
+	std::vector<double> probeR, probeZ;
 	auto solved = [ & ]( int order, int level )
 	{
 		Rung rung;
@@ -1404,6 +1506,28 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		rung.values[ "B" ] = inside;
 		rung.values[ "B_throats" ] = throats;
 		rung.status = column( *group, meq::mirrorStatusName );
+		// The solved field a micron either side of the first rung's throat
+		// nodes: on the support's side of its end, and beyond it.
+		{
+			std::vector<double> const r = column( *group, "R" ), z = column( *group, "Z" );
+			if ( probeR.empty() )
+				for ( std::size_t m = 0; m + 16 < r.size(); m += 17 )
+					for ( std::size_t j : { m, m + 16 } )
+					{
+						probeR.push_back( r[ j ] );
+						probeZ.push_back( z[ j ] );
+					}
+			for ( int side : { 1, -1 } )
+			{
+				std::vector<double> zs = probeZ;
+				for ( double &value : zs )
+					value -= side*1.0e-6*( value > 0.0 ? 1.0 : -1.0 );
+				meq::Run::Samples const found = run.sampleAt( probeR, zs );
+				std::vector<double> &into = side == 1 ? rung.inside : rung.outside;
+				for ( std::size_t m = 0; m < probeR.size(); ++m )
+					into.push_back( std::hypot( found.bR[ m ], found.bZ[ m ] ) );
+			}
+		}
 		std::printf( "    k = %d, level %d: the band at", order, level );
 		for ( char const *count : { "band_psi_nodes", "band_sigma_domains", "band_sigma_nodes" } )
 			if ( meq::DatasetAttribute const *attribute = group->attribute( count ) )
@@ -1458,6 +1582,34 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		            "level 1: k = 3's " << name << " is no closer to the finest than k = 2's" );
 	}
 	std::printf( "\n" );
+	// B at the throats line by line, lower and upper, against the finest.
+	for ( std::size_t r : { 0u, 1u, 3u } )
+	{
+		std::vector<double> const &b = rungs[ r ].values.at( "B_throats" );
+		std::vector<double> const &f = finest.values.at( "B_throats" );
+		std::printf( "      B_throats, k = %d, level %d, by line (lower, upper):", rungs[ r ].order, rungs[ r ].level );
+		for ( std::size_t m = 0; m + 1 < b.size(); m += 2 )
+			std::printf( " %.1e %.1e", std::abs( b[ m ] - f[ m ] )/f[ m ], std::abs( b[ m + 1 ] - f[ m + 1 ] )/f[ m + 1 ] );
+		std::printf( "\n" );
+	}
+	// The same a micron inside the support and a micron beyond it, at fixed points.
+	for ( std::size_t r : { 0u, 1u, 3u } )
+		for ( int side : { 1, -1 } )
+		{
+			std::vector<double> const &b = side == 1 ? rungs[ r ].inside : rungs[ r ].outside;
+			std::vector<double> const &f = side == 1 ? finest.inside : finest.outside;
+			std::printf( "      |B| %s the end, k = %d, level %d, by line (lower, upper):", side == 1 ? "inside" : "beyond",
+			             rungs[ r ].order, rungs[ r ].level );
+			for ( std::size_t m = 0; m < b.size(); ++m )
+				std::printf( " %.1e", std::abs( b[ m ] - f[ m ] )/f[ m ] );
+			std::printf( "\n" );
+		}
+	{
+		std::printf( "      the jump across the end at the finest, relative:" );
+		for ( std::size_t m = 0; m < finest.inside.size(); ++m )
+			std::printf( " %.1e", std::abs( finest.inside[ m ] - finest.outside[ m ] )/finest.inside[ m ] );
+		std::printf( "\n" );
+	}
 	std::printf( "      status by rung:" );
 	for ( Rung const &rung : rungs )
 	{

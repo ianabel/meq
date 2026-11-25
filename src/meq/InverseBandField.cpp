@@ -6,7 +6,9 @@
 #include "meq/PointLocator.hpp"
 #include "meq/Threading.hpp"
 
+#include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -108,10 +110,264 @@ meq::InverseBandOptions meq::fieldBandOptions( meq::InverseBandOptions options )
 {
 	if ( !options.denseSolver )
 		options.denseSolver = []( std::size_t threads ) { return meq::lapackDenseSolver( threads ); };
-	// psi~ is the build's real_t, and so the boundary rows' precision.
+	// psi~ is read in double from its dofs (PromotedPotential), a smooth
+	// function to double's round-off in either build: the boundary rows'
+	// precision is double's.
 	if ( options.dataEpsilon == 0.0 )
-		options.dataEpsilon = std::numeric_limits<mfem::real_t>::epsilon();
+		options.dataEpsilon = std::numeric_limits<double>::epsilon();
 	return options;
+}
+
+
+namespace
+{
+	/*
+	 * A NODAL BASIS IN DOUBLE ARITHMETIC, whatever mfem::real_t is: the
+	 * Lagrange basis on an H1 element's own nodes (FiniteElement::GetNodes(),
+	 * as MFEM holds them), through a monomial Vandermonde inverted in double.
+	 * On a single build the nodes are float numbers, and the basis
+	 * interpolates exactly at those numbers, so it is the element's
+	 * polynomial space and MFEM's own basis to within the nodes' rounding.
+	 */
+	struct PromotedBasis
+	{
+		std::vector<int> powerX, powerY;
+		std::vector<double> coefficients;   ///< shape_i = sum_j coefficients[ i n + j ] m_j
+		std::size_t size = 0;
+
+		void evaluate( double x, double y, double *shape, double *dx, double *dy ) const
+		{
+			std::vector<double> m( size ), mx( size ), my( size );
+			for ( std::size_t j = 0; j < size; ++j )
+			{
+				double const px = std::pow( x, powerX[ j ] ), py = std::pow( y, powerY[ j ] );
+				m[ j ] = px*py;
+				mx[ j ] = powerX[ j ] > 0 ? powerX[ j ]*std::pow( x, powerX[ j ] - 1 )*py : 0.0;
+				my[ j ] = powerY[ j ] > 0 ? powerY[ j ]*px*std::pow( y, powerY[ j ] - 1 ) : 0.0;
+			}
+			for ( std::size_t i = 0; i < size; ++i )
+			{
+				double s = 0.0, sx = 0.0, sy = 0.0;
+				for ( std::size_t j = 0; j < size; ++j )
+				{
+					double const c = coefficients[ i*size + j ];
+					s += c*m[ j ];
+					sx += c*mx[ j ];
+					sy += c*my[ j ];
+				}
+				shape[ i ] = s;
+				dx[ i ] = sx;
+				dy[ i ] = sy;
+			}
+		}
+	};
+
+	PromotedBasis promotedBasis( mfem::FiniteElement const &fe )
+	{
+		PromotedBasis out;
+		int const order = fe.GetOrder();
+		mfem::Geometry::Type const geometry = fe.GetGeomType();
+		for ( int b = 0; b <= order; ++b )
+			for ( int a = 0; a <= order; ++a )
+				if ( geometry == mfem::Geometry::SQUARE || a + b <= order )
+				{
+					out.powerX.push_back( a );
+					out.powerY.push_back( b );
+				}
+		if ( geometry != mfem::Geometry::TRIANGLE && geometry != mfem::Geometry::SQUARE )
+			throw std::logic_error( "meq::inverseBandFlux: the promoted evaluation knows triangles and squares" );
+		std::size_t const n = out.powerX.size();
+		mfem::IntegrationRule const &nodes = fe.GetNodes();
+		if ( static_cast<std::size_t>( nodes.GetNPoints() ) != n || static_cast<std::size_t>( fe.GetDof() ) != n )
+			throw std::logic_error( "meq::inverseBandFlux: an element's nodes are not its polynomial space's" );
+		// V( i, j ) = m_j( node_i ); the basis is the rows of V^-T.
+		std::vector<double> v( n*n ), inverse( n*n, 0.0 );
+		for ( std::size_t i = 0; i < n; ++i )
+		{
+			double const x = nodes.IntPoint( static_cast<int>( i ) ).x, y = nodes.IntPoint( static_cast<int>( i ) ).y;
+			for ( std::size_t j = 0; j < n; ++j )
+				v[ i*n + j ] = std::pow( x, out.powerX[ j ] )*std::pow( y, out.powerY[ j ] );
+			inverse[ i*n + i ] = 1.0;
+		}
+		// Gauss-Jordan with partial pivoting, in double.
+		for ( std::size_t c = 0; c < n; ++c )
+		{
+			std::size_t pivot = c;
+			for ( std::size_t r = c + 1; r < n; ++r )
+				if ( std::abs( v[ r*n + c ] ) > std::abs( v[ pivot*n + c ] ) )
+					pivot = r;
+			for ( std::size_t k = 0; k < n; ++k )
+			{
+				std::swap( v[ c*n + k ], v[ pivot*n + k ] );
+				std::swap( inverse[ c*n + k ], inverse[ pivot*n + k ] );
+			}
+			double const d = v[ c*n + c ];
+			for ( std::size_t k = 0; k < n; ++k )
+			{
+				v[ c*n + k ] /= d;
+				inverse[ c*n + k ] /= d;
+			}
+			for ( std::size_t r = 0; r < n; ++r )
+				if ( r != c )
+				{
+					double const f = v[ r*n + c ];
+					for ( std::size_t k = 0; k < n; ++k )
+					{
+						v[ r*n + k ] -= f*v[ c*n + k ];
+						inverse[ r*n + k ] -= f*inverse[ c*n + k ];
+					}
+				}
+		}
+		// shape_i( node_k ) = delta_ik: coefficients( i, j ) = V^-1( j, i ).
+		out.size = n;
+		out.coefficients.resize( n*n );
+		for ( std::size_t i = 0; i < n; ++i )
+			for ( std::size_t j = 0; j < n; ++j )
+				out.coefficients[ i*n + j ] = inverse[ j*n + i ];
+		return out;
+	}
+
+	/*
+	 * psi~ AND ITS GRADIENT AT A POINT, IN DOUBLE ARITHMETIC FROM THE FIELD'S
+	 * OWN DOFS (MEASUREMENTS.md M-589). In a single build MFEM evaluates in
+	 * float: the point is rounded to float before it is located, the
+	 * reference coordinates are a float Newton's, and the shape functions
+	 * float sums -- each an evaluation noise of float's epsilon that is not
+	 * a smooth function of the point. The band's Newton cannot converge
+	 * through it, and its geometry differentiates it: dR/dV read 2.5e-4 in
+	 * single against 4.3e-7 in double. Here the element's map and psi~ are
+	 * the same polynomials, their coefficients the float dofs promoted, and
+	 * every operation is double: the dofs' own rounding is then a smooth
+	 * perturbation of order u, and the contours a smooth polynomial again.
+	 * This is the single-precision rule's limited promotion at an amplifier
+	 * (CLAUDE.md, *Single runs as well as double*): the band differentiates
+	 * its data. The element is MFEM's locator's; the reference point is a
+	 * double Newton's from the locator's float one. Host-side, inside the
+	 * band's host loops, as the band is.
+	 */
+	class PromotedPotential
+	{
+		public:
+			explicit PromotedPotential( mfem::GridFunction const &potentialIn )
+				: potential( potentialIn ), mesh( *potentialIn.FESpace()->GetMesh() ), linear( 1, 2 )
+			{
+				nodes = mesh.GetNodes();
+				for ( int e = 0; e < mesh.GetNE(); ++e )
+				{
+					remember( *potential.FESpace()->GetFE( e ) );
+					remember( geometryElement( e ) );
+				}
+			}
+
+			void evaluate( int element, double xi, double eta, double radius, double z, double &psi, double &dR,
+			               double &dZ ) const
+			{
+				// The element's geometric nodes, promoted.
+				mfem::FiniteElement const &geometryFe = geometryElement( element );
+				PromotedBasis const &g = bases.at( &geometryFe );
+				std::vector<double> nodeR( g.size ), nodeZ( g.size );
+				if ( nodes )
+				{
+					mfem::Array<int> vdofs;
+					nodes->FESpace()->GetElementVDofs( element, vdofs );
+					mfem::Vector local;
+					nodes->GetSubVector( vdofs, local );
+					for ( std::size_t i = 0; i < g.size; ++i )
+					{
+						nodeR[ i ] = static_cast<double>( local( static_cast<int>( i ) ) );
+						nodeZ[ i ] = static_cast<double>( local( static_cast<int>( g.size + i ) ) );
+					}
+				}
+				else
+				{
+					mfem::Array<int> vertices;
+					mesh.GetElementVertices( element, vertices );
+					for ( std::size_t i = 0; i < g.size; ++i )
+					{
+						mfem::real_t const *vertex = mesh.GetVertex( vertices[ static_cast<int>( i ) ] );
+						nodeR[ i ] = static_cast<double>( vertex[ 0 ] );
+						nodeZ[ i ] = static_cast<double>( vertex[ 1 ] );
+					}
+				}
+				// The reference point by Newton in double, from the locator's.
+				std::vector<double> shape( g.size ), sx( g.size ), sy( g.size );
+				double jRx = 0.0, jRy = 0.0, jZx = 0.0, jZy = 0.0;
+				for ( int iteration = 0; iteration < 30; ++iteration )
+				{
+					g.evaluate( xi, eta, shape.data(), sx.data(), sy.data() );
+					double r = 0.0, zz = 0.0;
+					jRx = jRy = jZx = jZy = 0.0;
+					for ( std::size_t i = 0; i < g.size; ++i )
+					{
+						r += nodeR[ i ]*shape[ i ];
+						zz += nodeZ[ i ]*shape[ i ];
+						jRx += nodeR[ i ]*sx[ i ];
+						jRy += nodeR[ i ]*sy[ i ];
+						jZx += nodeZ[ i ]*sx[ i ];
+						jZy += nodeZ[ i ]*sy[ i ];
+					}
+					double const det = jRx*jZy - jRy*jZx;
+					double const fR = radius - r, fZ = z - zz;
+					double const dXi = ( jZy*fR - jRy*fZ )/det, dEta = ( -jZx*fR + jRx*fZ )/det;
+					xi += dXi;
+					eta += dEta;
+					if ( std::abs( dXi ) + std::abs( dEta ) <= 4.0*std::numeric_limits<double>::epsilon() )
+						break;
+				}
+				// The geometry's Jacobian at the converged point.
+				g.evaluate( xi, eta, shape.data(), sx.data(), sy.data() );
+				jRx = jRy = jZx = jZy = 0.0;
+				for ( std::size_t i = 0; i < g.size; ++i )
+				{
+					jRx += nodeR[ i ]*sx[ i ];
+					jRy += nodeR[ i ]*sy[ i ];
+					jZx += nodeZ[ i ]*sx[ i ];
+					jZy += nodeZ[ i ]*sy[ i ];
+				}
+				// psi~ from its dofs, promoted.
+				mfem::FiniteElement const &fe = *potential.FESpace()->GetFE( element );
+				PromotedBasis const &p = bases.at( &fe );
+				mfem::Array<int> dofs;
+				potential.FESpace()->GetElementDofs( element, dofs );
+				mfem::Vector local;
+				potential.GetSubVector( dofs, local );
+				std::vector<double> ps( p.size ), px( p.size ), py( p.size );
+				p.evaluate( xi, eta, ps.data(), px.data(), py.data() );
+				double value = 0.0, dXi = 0.0, dEta = 0.0;
+				for ( std::size_t i = 0; i < p.size; ++i )
+				{
+					double const u = static_cast<double>( local( static_cast<int>( i ) ) );
+					value += u*ps[ i ];
+					dXi += u*px[ i ];
+					dEta += u*py[ i ];
+				}
+				// grad psi = J^-T ( d/dxi, d/deta ).
+				double const det = jRx*jZy - jRy*jZx;
+				psi = value;
+				dR = ( jZy*dXi - jZx*dEta )/det;
+				dZ = ( -jRy*dXi + jRx*dEta )/det;
+			}
+
+		private:
+			mfem::FiniteElement const &geometryElement( int e ) const
+			{
+				if ( nodes )
+					return *nodes->FESpace()->GetFE( e );
+				return *linear.FiniteElementForGeometry( mesh.GetElementBaseGeometry( e ) );
+			}
+
+			void remember( mfem::FiniteElement const &fe )
+			{
+				if ( bases.find( &fe ) == bases.end() )
+					bases.emplace( &fe, promotedBasis( fe ) );
+			}
+
+			mfem::GridFunction const &potential;
+			mfem::Mesh const &mesh;
+			mfem::GridFunction const *nodes = nullptr;
+			mfem::H1_FECollection linear;
+			std::map<mfem::FiniteElement const *, PromotedBasis> bases;
+	};
 }
 
 /*
@@ -125,7 +381,8 @@ meq::BandFlux meq::inverseBandFlux( mfem::GridFunction const &potentialIn, meq::
 	mfem::GridFunction const *potential = &potentialIn;
 	mfem::Mesh *mesh = potential->FESpace()->GetMesh();
 	auto locator = std::make_shared<meq::PointLocator>( *mesh );
-	return [ potential, mesh, conductors, locator ]( std::vector<double> const &radius,
+	auto promoted = std::make_shared<PromotedPotential const>( potentialIn );
+	return [ potential, mesh, conductors, locator, promoted ]( std::vector<double> const &radius,
 	                                                 std::vector<double> const &z, std::vector<double> &psi,
 	                                                 std::vector<double> &dPsidR, std::vector<double> &dPsidZ )
 	{
@@ -156,23 +413,15 @@ meq::BandFlux meq::inverseBandFlux( mfem::GridFunction const &potentialIn, meq::
 		#pragma omp parallel if ( hostThreads )
 #endif
 		{
-			mfem::IsoparametricTransformation transformation;
-			mfem::Vector gradient( 2 );
 #if defined( MFEM_USE_OPENMP ) && defined( MFEM_THREAD_SAFE )
 			#pragma omp for schedule( static )
 #endif
 			for ( std::size_t m = 0; m < count; ++m )
 			{
 				int const element = locator->elements()[ static_cast<int>( m ) ];
-				mfem::IntegrationPoint ip;
-				ip.Set2( locator->references()( static_cast<int>( 2*m ) ),
-				         locator->references()( static_cast<int>( 2*m + 1 ) ) );
-				mesh->GetElementTransformation( element, &transformation );
-				transformation.SetIntPoint( &ip );
-				psi[ m ] = potential->GetValue( transformation, ip );
-				potential->GetGradient( transformation, gradient );
-				dPsidR[ m ] = gradient( 0 );
-				dPsidZ[ m ] = gradient( 1 );
+				promoted->evaluate( element, static_cast<double>( locator->references()( static_cast<int>( 2*m ) ) ),
+				                    static_cast<double>( locator->references()( static_cast<int>( 2*m + 1 ) ) ),
+				                    radius[ m ], z[ m ], psi[ m ], dPsidR[ m ], dPsidZ[ m ] );
 				if ( conductors )
 				{
 					// grad psi_c = R ( B_Z, -B_R ).
