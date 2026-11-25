@@ -1179,7 +1179,11 @@ struct meq::Run::Impl
 	/// The band at its derived counts, solved once per state (bandFamily()).
 	std::shared_ptr<meq::Run::InverseBandResult const> solvedBand;
 	meq::MirrorGeometry bandFamily( std::vector<double> const &labels, std::size_t psiNodes = 0,
-	                                std::size_t sigmaNodes = 0, std::size_t sigmaDomains = 0 );
+	                                std::size_t sigmaNodes = 0, std::size_t sigmaDomains = 0,
+	                                std::size_t lineNodes = 0 );
+	/// The box mirror's open field lines of the solved state at the session's
+	/// decisions, off the band (bandFamily()); freezes what is not decided.
+	meq::MirrorGeometry bandMirror();
 	meq::MirrorGeometry extractedMirror();
 	meq::Run::Samples samplesAt( std::vector<double> const &radius,
 	                             std::vector<double> const &z );
@@ -1412,6 +1416,9 @@ namespace
 		std::shared_ptr<meq::Dataset const> writtenSurfaces;
 		std::shared_ptr<meq::FluxSurfaceFamily const> writtenFamily;
 		std::shared_ptr<meq::MirrorGeometry const> writtenMirror;
+		/// The band the state's open field lines are read off: a resolve
+		/// starts without one, so a new equilibrium never reads the last's.
+		decltype( Impl::solvedBand ) solvedBand;
 		std::shared_ptr<meq::EquilibriumSnapshot const> currentSnapshot;
 		std::uint64_t sequence = 0;
 		std::vector<double> clocks;
@@ -1480,6 +1487,7 @@ namespace
 			swap( writtenSurfaces, impl.writtenSurfaces );
 			swap( writtenFamily, impl.writtenFamily );
 			swap( writtenMirror, impl.writtenMirror );
+			swap( solvedBand, impl.solvedBand );
 			swap( currentSnapshot, impl.currentSnapshot );
 			swap( sequence, impl.sequence );
 			swap( started, impl.started );
@@ -1954,7 +1962,7 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 			impl->ensurePostProcessed();
 			taken->mirror = impl->writtenMirror
 				? impl->writtenMirror
-				: std::make_shared<meq::MirrorGeometry const>( impl->extractMirror() );
+				: std::make_shared<meq::MirrorGeometry const>( impl->bandMirror() );
 			taken->mirrorDecisions = impl->mirrorDecisions;
 		}
 		else
@@ -2173,7 +2181,7 @@ meq::Run::MirrorSurfaces meq::Run::mirrorSurfacesAt( std::vector<double> const &
 		}
 		double const psiN = meq::bandLabelToPsiN( band.solution, family, which, value, band.ends );
 		meq::MirrorGeometry const one = impl->bandFamily( { psiN }, family.bandPsiNodes, family.bandSigmaNodes,
-		                                                  family.bandSigmaDomains );
+		                                                  family.bandSigmaDomains, family.s.size() );
 		lines.push_back( one.lines.front() );
 	}
 	for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
@@ -2839,9 +2847,11 @@ int meq::Run::Impl::configure()
 		}
 
 		// THE MIRROR EXTRACTION'S GIVEN DECISIONS, checked before any work:
-		// a box's, on its band, each count meq::extractMirrorGeometry() takes.
+		// a box's, on its band, each count bandFamily() takes.
 		if ( !mirrorDecisions.lines.empty() || mirrorDecisions.nodes != 0
-		     || !mirrorDecisions.modes.empty() || !mirrorDecisions.samples.empty() )
+		     || !mirrorDecisions.modes.empty() || !mirrorDecisions.samples.empty()
+		     || mirrorDecisions.bandPsiNodes != 0 || mirrorDecisions.bandSigmaNodes != 0
+		     || mirrorDecisions.bandSigmaDomains != 0 )
 		{
 			double const alpha = config->getOutput().mirrorBandEdge;
 			std::vector<double> const &lines = mirrorDecisions.lines;
@@ -8627,13 +8637,15 @@ meq::FluxSurfaceFamily meq::Run::Impl::writeFluxSurfaces( std::string const &fil
 }
 
 /*
- * A BOX MIRROR'S _surfaces.nc, PY-5: its open field lines on psi_N in
- * [ alpha, 1 - alpha ], read off the band solved as a field-aligned inverse
- * equilibrium (bandFamily(), INVERSE-EQUILIBRIUM-PLAN.md), from the solve's
- * two labels.
+ * THE SESSION'S OPEN FIELD LINES: the band's family (bandFamily()) at the
+ * lines and counts the session decided, and at the file's [output] Mirror*
+ * keys where it has not. The first state's lines and counts are frozen into
+ * mirrorDecisions, so that every state the session serves is read off a band
+ * of the same discretisation.
  */
-meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file )
+meq::MirrorGeometry meq::Run::Impl::bandMirror()
 {
+	meq::OutputConfig const &output = config->getOutput();
 	meq::SourceConfig const &source = config->getSource();
 
 	// B IS THE POLOIDAL FIELD, AND IT IS THE FIELD ONLY AT g = 0: with a
@@ -8651,8 +8663,34 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 		                          "which it is only at g = 0, and this run has a toroidal field "
 		                          "(a GGPrime or a SafetyFactorFile)" );
 
-	meq::MirrorGeometry const family = bandFamily( {}, static_cast<std::size_t>( config->getOutput().mirrorBandPsiNodes ),
-	                                              static_cast<std::size_t>( config->getOutput().mirrorBandSigmaNodes ) );
+	std::size_t const psiNodes = mirrorDecisions.bandPsiNodes != 0
+		? mirrorDecisions.bandPsiNodes : static_cast<std::size_t>( output.mirrorBandPsiNodes );
+	std::size_t const sigmaNodes = mirrorDecisions.bandSigmaNodes != 0
+		? mirrorDecisions.bandSigmaNodes : static_cast<std::size_t>( output.mirrorBandSigmaNodes );
+	meq::MirrorGeometry family = bandFamily( mirrorDecisions.lines, psiNodes, sigmaNodes,
+	                                         mirrorDecisions.bandSigmaDomains, mirrorDecisions.nodes );
+	if ( !mirrorDecisions.complete() )
+	{
+		bool const retrace = mirrorDecisions.retrace;
+		bool const broken = mirrorDecisions.fieldFromBrokenFlux;
+		mirrorDecisions = family.decisions();
+		mirrorDecisions.retrace = retrace;
+		mirrorDecisions.fieldFromBrokenFlux = broken;
+	}
+	return family;
+}
+
+/*
+ * A BOX MIRROR'S _surfaces.nc, PY-5: its open field lines on psi_N in
+ * [ alpha, 1 - alpha ], read off the band solved as a field-aligned inverse
+ * equilibrium (bandFamily(), INVERSE-EQUILIBRIUM-PLAN.md), from the solve's
+ * two labels.
+ */
+meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file )
+{
+	meq::SourceConfig const &source = config->getSource();
+
+	meq::MirrorGeometry const family = bandMirror();
 
 	meq::MirrorGeometryWriter surfaces( file, family );
 	surfaces.attribute( "title", "MEQ flux-surface geometry" );
@@ -8909,7 +8947,8 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
  * its own nodes recorded as the extraction recorded its fit's.
  */
 meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &labels, std::size_t psiNodes,
-                                                std::size_t sigmaNodes, std::size_t sigmaDomains )
+                                                std::size_t sigmaNodes, std::size_t sigmaDomains,
+                                                std::size_t lineNodes )
 {
 	meq::OutputConfig const &output = config->getOutput();
 	auto differs = [ & ]( meq::InverseBandSolution const &solution )
@@ -8931,7 +8970,7 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 	meq::BandFamilyOptions options;
 	options.labels = labels;
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
-	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
+	options.nodes = lineNodes != 0 ? lineNodes : static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
 	meq::MirrorGeometry family = meq::inverseBandFamily( band.solution, band.psiInner, band.psiBoundary,
 	                                                     band.bandEdge, config->getSource().axialEdge,

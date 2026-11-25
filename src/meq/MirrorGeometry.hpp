@@ -288,6 +288,14 @@ namespace meq
 		/// and the inner label's line's; empty traces them afresh.
 		std::vector<MirrorLineSamples> samples;
 		MirrorLineSamples innerSamples;
+		/// THE BAND'S COUNTS (meq::inverseBandFamily()): psi nodes, sigma
+		/// nodes a domain and sigma domains of the field-aligned inverse
+		/// equilibrium the lines are read off. 0 derives each, as the
+		/// band's own options do; the first state's are frozen, so that the
+		/// geometry's discretisation does not move between states.
+		std::size_t bandPsiNodes = 0;
+		std::size_t bandSigmaNodes = 0;
+		std::size_t bandSigmaDomains = 0;
 		/// AN INSTRUMENT: trace every line afresh on every state, its samples
 		/// never frozen -- the extraction as it is without a session, kept so
 		/// that what freezing them removes can be measured (M-SESSION-8).
@@ -299,11 +307,12 @@ namespace meq
 		/// flux removes, and costs, can be measured (M-SESSION-8).
 		bool fieldFromBrokenFlux = false;
 
-		/// Whether every field is decided.
+		/// Whether every field the band's family reads is decided: the
+		/// lines, the nodes along them and the band's three counts.
 		bool complete() const
 		{
-			return !lines.empty() && nodes != 0 && modes.size() == lines.size() && innerModes != 0
-			       && ( retrace || ( samples.size() == lines.size() && !innerSamples.empty() ) );
+			return !lines.empty() && nodes != 0 && bandPsiNodes != 0 && bandSigmaNodes != 0
+			       && bandSigmaDomains != 0;
 		}
 	};
 

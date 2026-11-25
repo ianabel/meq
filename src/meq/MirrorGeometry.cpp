@@ -114,6 +114,9 @@ namespace meq
 		out.nodes = s.size();
 		out.innerModes = innerModes;
 		out.innerSamples = innerSamples;
+		out.bandPsiNodes = bandPsiNodes;
+		out.bandSigmaNodes = bandSigmaNodes;
+		out.bandSigmaDomains = bandSigmaDomains;
 		for ( MirrorFieldLine const &line : lines )
 		{
 			out.lines.push_back( line.normalisedFlux );
