@@ -214,9 +214,9 @@ BOOST_AUTO_TEST_CASE( theFamilysDefaultsAreTheBandsOwnNodes )
  * Given the closed form's own field, B_R = -psi_Z/R and B_Z = psi_R/R, the
  * nodes' B, the midplane's and the ratios are the closed form at the nodes'
  * positions to round-off, and the throats' to their extrapolation from inside
- * the ends; the geometry is the same family's
- * as without it, to the bit; and a field that answers the wrong number of
- * points is refused.
+ * the ends; R, Z and V' are the same family's as without it, to the bit
+ * (dR/dV comes from the field too: dRdVFromAGivenFieldIsTheClosedForm); and a
+ * field that answers the wrong number of points is refused.
  */
 BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 {
@@ -250,7 +250,6 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 		meq::MirrorFieldLine const &line = sampled.lines[ l ];
 		BOOST_TEST( line.radius == mapped.lines[ l ].radius, boost::test_tools::per_element() );
 		BOOST_TEST( line.z == mapped.lines[ l ].z, boost::test_tools::per_element() );
-		BOOST_TEST( line.dRdV == mapped.lines[ l ].dRdV, boost::test_tools::per_element() );
 		BOOST_TEST( line.vPrime == mapped.lines[ l ].vPrime );
 		for ( std::size_t j = 1; j + 1 < line.radius.size(); ++j )
 			worst = std::max( worst, std::abs( line.field[ j ] - exact( line.radius[ j ], line.z[ j ] ) )
@@ -279,6 +278,55 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ),
 	                                           options ),
 	                   std::invalid_argument );
+}
+
+/*
+ * dR/dV FROM A GIVEN FIELD (fieldDRdV(), MEASUREMENTS.md M-591): with the
+ * closed form's own field, the normal part 1/| grad psi | from the field and
+ * the tangential part pinned on the ends and the midplane, dR/dV at fixed s is
+ * the closed form's psi-derivative over V' to everySlotIsTheClosedForm's bound,
+ * on the tilted ends too, whose midplane is off sigma = 0.
+ */
+BOOST_AUTO_TEST_CASE( dRdVFromAGivenFieldIsTheClosedForm )
+{
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+	{
+		meq::InverseBandSolution const solution = solve( band, 0, 0 );
+		meq::BandFamilyOptions options;
+		double const shift = ( 0.5*0.45*0.45 - innerLabel )/( outerLabel - innerLabel );
+		options.labels = { 0.1 + shift, 0.35 + shift, 0.6 + shift, 0.8 + shift };
+		options.nodes = 17;
+		options.field = [ &band ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                           std::vector<double> &bR, std::vector<double> &bZ )
+		{
+			bR.resize( radius.size() );
+			bZ.resize( radius.size() );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				bR[ m ] = -z[ m ]/radius[ m ];
+				bZ[ m ] = ( radius[ m ] - band.centre )/radius[ m ];
+			}
+		};
+		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		                                                          endsOf( band ), options );
+		double worstSlope = 0.0;
+		for ( meq::MirrorFieldLine const &line : family.lines )
+		{
+			Exact const e = exactLine( band, std::sqrt( 2.0*line.psi ) );
+			for ( std::size_t j = 0; j < family.s.size(); ++j )
+			{
+				double const h = 1.0e-6, rPlus = std::sqrt( 2.0*( line.psi + h ) ),
+				             rMinus = std::sqrt( 2.0*( line.psi - h ) );
+				double radiusPlus = 0.0, radiusMinus = 0.0, zz = 0.0;
+				exactAt( band, rPlus, family.s[ j ], radiusPlus, zz );
+				exactAt( band, rMinus, family.s[ j ], radiusMinus, zz );
+				double const dRdV = ( radiusPlus - radiusMinus )/( 2.0*h )/e.vPrime;
+				worstSlope = std::max( worstSlope, std::abs( line.dRdV[ j ] - dRdV )/std::abs( dRdV ) );
+			}
+		}
+		BOOST_TEST_MESSAGE( "dR/dV from the field against the closed form, relative " << worstSlope );
+		BOOST_TEST( worstSlope <= 5.0e-9 );
+	}
 }
 
 /*

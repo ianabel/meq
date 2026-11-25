@@ -160,6 +160,11 @@ any line (`meq::inverseBandFamily()`, into `MirrorGeometry`, column for column
 the traced extraction's). B and what reads |∇ψ| are HDG's q_h at the line's own
 points (the user, 2026-11-25):
 - R_j, Z_j at the nodes;
+- dR/dV at fixed s from q_h: (a n + c t)_R / V′, with a = 1/|∇ψ| = 1/(R|B|) read
+  from q_h. n and t are the line's normal and tangent, and c is pinned on the
+  box's end (X_ψ·(−g′, 1) = 0) and on the midplane (Z_ψ = 0), then integrated
+  along each half, c_s = a κ|X_s| + L_half′. Off the map, its ψ-derivative at
+  the band's edge lines amplifies round-off by about N² (→ **[M-591](MEASUREMENTS.md#m-591)**);
 - |B_pol| from q_h at each node, B_mid at σ₀, and the throat B extrapolated
   from inside the box. The throat lies on an element face, and q_h beyond it
   converges slower. Off the map, |X_σ|/(R |D|) amplifies the data's
@@ -186,7 +191,13 @@ Each direction is one solve with the inverse system's Jacobian, which is already
 factored at convergence (`InverseBandSolution::solveJacobian()`). This replaces
 MC-6's dual-number differentiation of the extraction. B's tangent at a node
 has two parts. One is q_h's own state derivative at the node. The other is the
-node's motion, δX from that solve, times ∇q_h.
+node's motion, δX from that solve, times ∇q_h. dR/dV's tangent follows its
+formula:
+- δa from B's tangent at each point it reads, the quadrature's included;
+- δn, δt and δκ from the nodes' and quadrature points' motion δX, through the
+  line's σ-derivatives;
+- δc from the same pins and integral, differentiated;
+- δV′ from δX, since V′ stays the band's.
 
 ## 3. Stages
 
