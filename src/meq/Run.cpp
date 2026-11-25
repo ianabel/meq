@@ -8679,7 +8679,16 @@ meq::MirrorGeometry meq::Run::Impl::bandMirror()
 	                                         mirrorDecisions.bandSigmaDomains, mirrorDecisions.nodes );
 	if ( !mirrorDecisions.complete() )
 	{
+		// THE FIRST STATE'S COUNTS ARE THE LADDER'S, and the band served is
+		// the one solved AT them, as every later state's is: a band is a
+		// function of the state and the decisions, not of whether its counts
+		// were derived on the way (the two Newton paths end a few round-offs
+		// apart, so the ladder's own answer is not served).
 		mirrorDecisions = family.decisions();
+		solvedBand.reset();
+		family = bandFamily( mirrorDecisions.lines, mirrorDecisions.bandPsiNodes,
+		                     mirrorDecisions.bandSigmaNodes, mirrorDecisions.bandSigmaDomains,
+		                     mirrorDecisions.nodes );
 	}
 	return family;
 }
