@@ -179,18 +179,25 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 	std::shared_ptr<meq::EquilibriumSnapshot const> const reference = cold->snapshot();
 
 	double const gap = relativeGap( warm->state, reference->state );
-	std::printf( "\n  Omega 10%% up, warm against cold: %.3e of the state's max, "
-	             "psi_ax %.3e apart; Newton %d against %d\n", gap,
-	             std::abs( warm->psiAxis - reference->psiAxis )/std::abs( reference->psiAxis ),
+	// WHAT THE RUN DELIVERS: the flux and B over the rectangle, each against
+	// its own largest value, and psi_ax (meq::test::session::deliveredGap()).
+	meq::test::session::DeliveredGap const delivered =
+		meq::test::session::deliveredGap( *run, *cold, 0.6, 1.4, -0.6, 0.6 );
+	std::printf( "\n  Omega 10%% up, warm against cold: psi %.3e, B %.3e over %d nodes, psi_ax %.3e apart "
+	             "(the state %.3e of its max); Newton %d against %d\n", delivered.psi, delivered.b, delivered.nodes,
+	             std::abs( warm->psiAxis - reference->psiAxis )/std::abs( reference->psiAxis ), gap,
 	             warm->newtonIterations, reference->newtonIterations );
-	// THE WARM RESOLVE IS THE COLD SOLVE TO MEQ's ACCURACY, 5e-7 of the
-	// state's largest value and of psi_ax, in every build: what a warm start
-	// may not cost. Double reads 1e-14 here. RED IN SINGLE, an accuracy
-	// defect the single-parity campaign owns: psi_ax reads 1.8e-7 and the
-	// state, which is q_h's, 9.3e-6, the trace's few-eps floor read through
-	// the recovered gradient (M-SESSION-3).
-	BOOST_TEST( gap < 5.0e-7, "warm and cold differ by " << gap << " of the state's max; in "
-		"single this is q_h's accuracy, open with the single-parity campaign (M-SESSION-3)" );
+	// THE WARM RESOLVE IS THE COLD SOLVE TO MEQ's ACCURACY, 5e-7 of each
+	// delivered quantity's own scale, in every build: what a warm start may
+	// not cost. Double reads 1e-14 here. RED IN SINGLE: B reads 6.0e-6, the
+	// residual's evaluation round-off through q_h, and 4.9e-7 under MFEM's
+	// compensated residual and assembly, where psi reads 6.4e-7 against
+	// 4.9e-7 without (M-SESSION-15).
+	BOOST_TEST_REQUIRE( delivered.nodes > 0 );
+	BOOST_TEST( delivered.psi < 5.0e-7, "warm and cold psi differ by " << delivered.psi << " of its max "
+		"(M-SESSION-15)" );
+	BOOST_TEST( delivered.b < 5.0e-7, "warm and cold B differ by " << delivered.b << " of its max; in "
+		"single the residual's evaluation round-off read through q_h (M-SESSION-15)" );
 	BOOST_TEST( std::abs( warm->psiAxis - reference->psiAxis ) < 5.0e-7*std::abs( reference->psiAxis ),
 		"warm and cold psi_ax differ by " << std::abs( warm->psiAxis - reference->psiAxis )/
 		std::abs( reference->psiAxis ) << " relative; in single, open with the single-parity "
@@ -203,7 +210,8 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 /*
  * AN INSTRUMENT, RUN BY NAME: aChangedTableResolvesWarmToTheColdSolve on the
  * configuration MEQ_SESSION_CONFIG names (a variant of rotating-normalised,
- * say with [solver] CompensatedResidual), the state's gap by block.
+ * say with [solver] CompensatedResidual): the delivered totals, and the
+ * state's gap by block.
  */
 BOOST_AUTO_TEST_CASE( aChangedTableOnAnotherConfiguration, *boost::unit_test::disabled() )
 {
@@ -224,8 +232,11 @@ BOOST_AUTO_TEST_CASE( aChangedTableOnAnotherConfiguration, *boost::unit_test::di
 		return relativeGap( a, b );
 	};
 	std::size_t const q = reference->fluxSize, psi = q + reference->potentialSize;
-	std::printf( "\n  %s: warm against cold, q_h %.3e, psi_h %.3e, trace %.3e of each block's max; psi_ax %.3e; "
-	             "Newton %d against %d\n", config, block( 0, q ), block( q, psi ), block( psi, reference->state.size() ),
+	meq::test::session::DeliveredGap const delivered =
+		meq::test::session::deliveredGap( *run, *cold, 0.6, 1.4, -0.6, 0.6 );
+	std::printf( "\n  %s: warm against cold, delivered psi %.3e, B %.3e over %d nodes; q_h %.3e, psi_h %.3e, "
+	             "trace %.3e of each block's max; psi_ax %.3e; Newton %d against %d\n", config, delivered.psi,
+	             delivered.b, delivered.nodes, block( 0, q ), block( q, psi ), block( psi, reference->state.size() ),
 	             std::abs( warm->psiAxis - reference->psiAxis )/std::abs( reference->psiAxis ),
 	             warm->newtonIterations, reference->newtonIterations );
 }
@@ -452,6 +463,26 @@ namespace
 		return out;
 	}
 
+	/// columnsOf()'s names, in its order.
+	std::vector<std::string> columnNames()
+	{
+		std::vector<std::string> out;
+		for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
+			out.push_back( column.name );
+		for ( meq::MirrorNodeColumn const &column : meq::mirrorNodeColumns() )
+			out.push_back( column.name );
+		return out;
+	}
+
+	/// The trace's own accuracy, not a quantity of the field: each is a
+	/// residual or a tolerance, set by the trace's tolerances rather than by
+	/// the equilibrium, so a warm and a cold solve need not agree on it.
+	bool isProvenance( std::string const &name )
+	{
+		return name == "status_tolerance" || name == "fit_distance" || name == "worst_residual"
+		       || name == "field_fit_residual";
+	}
+
 	/// A transport code's labels in psi_n: MaNTA's x in [ 0, 1 ], affine onto
 	/// [ alpha, 1 - alpha ] (DM1) as alpha + ( 1 - 2 alpha ) x, the band's ends
 	/// reached to bandEdgeAbscissaTolerance -- four cells' faces and two Gauss
@@ -542,8 +573,58 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 			std::printf( "    %-22s state %.3e, psi_inner %.3e, psi_bnd %.3e apart; Newton %d against %d\n",
 			             nameOf( v ).c_str(), gap, inner, outer, warm->newtonIterations,
 			             reference->newtonIterations );
-			// MEQ's accuracy, 5e-7, in every build: what a warm start may not cost.
-			BOOST_TEST( gap < 5.0e-7, "warm and cold differ by " << gap << " of the state's max" );
+			// WHAT THE RUN DELIVERS, each against its own scale: the total flux
+			// and B over the plasma's box, the knots, and every column of the
+			// open lines MaNTA reads. The state above is the remainder psi_h
+			// against its own largest, which the DtN rows' conductor moments
+			// move in single (TODO); it is printed, not judged.
+			DeliveredGap const delivered = deliveredGap( *run, *cold, 0.0, 0.75, -1.5, 1.5 );
+			double const knots = ownScaleGap( warm->midplaneGaugeCrossings, reference->midplaneGaugeCrossings );
+			// Every column of the field's, each against its own largest; the
+			// trace's provenance columns are printed, not judged.
+			double lines = 0.0;
+			std::string worst, provenance, over;
+			BOOST_TEST_REQUIRE( warm->mirror );
+			BOOST_TEST_REQUIRE( reference->mirror );
+			BOOST_TEST_REQUIRE( warm->mirror->lines.size() == reference->mirror->lines.size() );
+			{
+				std::vector<std::vector<double>> const x = columnsOf( *warm->mirror ), y = columnsOf( *reference->mirror );
+				std::vector<std::string> const names = columnNames();
+				for ( std::size_t c = 0; c < names.size(); ++c )
+				{
+					BOOST_TEST_REQUIRE( x[ c ].size() == y[ c ].size() );
+					double const gap = ownScaleGap( x[ c ], y[ c ] );
+					char text[ 64 ];
+					std::snprintf( text, sizeof text, " %s %.1e", names[ c ].c_str(), gap );
+					if ( isProvenance( names[ c ] ) )
+						provenance += text;
+					else
+					{
+						if ( gap >= 5.0e-7 )
+							over += text;
+						if ( gap >= lines )
+						{
+							lines = gap;
+							worst = names[ c ];
+						}
+					}
+				}
+			}
+			std::printf( "    %-22s delivered: psi %.3e, B %.3e over %d nodes, knots %.3e, the lines' columns %.3e (%s)\n"
+			             "    %-22s the field's columns at 5e-7 or more:%s\n"
+			             "    %-22s the trace's provenance, printed:%s\n",
+			             nameOf( v ).c_str(), delivered.psi, delivered.b, delivered.nodes, knots, lines,
+			             worst.c_str(), "", over.empty() ? " none" : over.c_str(), "", provenance.c_str() );
+			// MEQ's accuracy, 5e-7, in every build: what a warm start may not
+			// cost. RED IN SINGLE on the lines: B_midplane and what reads it
+			// (the mirror ratios, dR_dV, at k = 3 the nodes' B) part by up to
+			// 3.2e-6 while B on the lattice, off the same q_h, agrees to 1e-8 --
+			// the line pathway's single arithmetic, not the solve's (M-SESSION-15).
+			BOOST_TEST_REQUIRE( delivered.nodes > 0 );
+			BOOST_TEST( delivered.psi < 5.0e-7, "warm and cold psi differ by " << delivered.psi << " of its max" );
+			BOOST_TEST( delivered.b < 5.0e-7, "warm and cold B differ by " << delivered.b << " of its max" );
+			BOOST_TEST( knots < 5.0e-7, "warm and cold knots differ by " << knots << " of their largest" );
+			BOOST_TEST( lines < 5.0e-7, "warm and cold open lines differ by " << lines << " of a column's largest" );
 			BOOST_TEST( inner < 5.0e-7, "warm and cold psi_inner differ by " << inner << " relative" );
 			BOOST_TEST( outer < 5.0e-7, "warm and cold psi_bnd differ by " << outer << " relative" );
 			BOOST_TEST( warm->newtonIterations < reference->newtonIterations,
@@ -718,9 +799,15 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
 	coldOptions.bandProfiles = bands;
 	auto cold = solvedMirror( coldOptions );
 	double const gap = relativeGap( tables->snapshot()->state, cold->snapshot()->state );
+	DeliveredGap const delivered = deliveredGap( *tables, *cold, 0.0, 0.75, -1.5, 1.5 );
+	std::printf( "\n  MC-3 in the session, delivered: psi %.3e, B %.3e over %d nodes\n", delivered.psi, delivered.b,
+	             delivered.nodes );
 	std::printf( "\n  MC-3 in the session: band tables through resolve() against a cold run handed "
 	             "them, %.3e of the state's max\n", gap );
-	BOOST_TEST( gap < 5.0e-7, "a resolve's band tables reach a state " << gap << " of the state's max "
+	BOOST_TEST_REQUIRE( delivered.nodes > 0 );
+	BOOST_TEST( delivered.psi < 5.0e-7, "a resolve's band tables reach a flux " << delivered.psi << " of its max "
+		"from a cold run handed the same band tables" );
+	BOOST_TEST( delivered.b < 5.0e-7, "a resolve's band tables reach a B " << delivered.b << " of its max "
 		"from a cold run handed the same band tables" );
 	BOOST_TEST( tables->snapshot()->inputFingerprint == cold->snapshot()->inputFingerprint,
 		"the resolve's extended tables are not the cold run's" );

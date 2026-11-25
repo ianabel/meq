@@ -26103,6 +26103,33 @@ it in the flux rows beside `Γ_h`, and at double's bordered answer single's
 exterior rows read 4.3e-9 (the conductor moments, M-SESSION-14) and its field
 2.5e-9. What sets the coefficients' scatter at `k = 3` is not separated.
 
+**On what the runs deliver**, which is how single is judged against double
+and a warm resolve against a cold solve: the total flux `ψ = ψ_h + ψ_c` and
+`B` on a 41 × 41 lattice through `Run::sampleAt()` (the rectangle over
+`[0.6, 1.4] × [−0.6, 0.6]`, the mirrors over `[0, 0.75] × [−1.5, 1.5]`, the
+nodes both runs call inside), the labels, the gauge knots and every column of
+the open lines, each against its own largest value. Warm against cold, one
+run each, `MKL_NUM_THREADS=1`:
+
+| case | single | single, compensated | double |
+|---|---|---|---|
+| the rectangle, Ω 10% up: `ψ`, `B` | 4.9e-7, **6.0e-6** | **6.4e-7**, 4.9e-7 | 5.2e-15, 1.4e-14 |
+| session mirror, the four of `k` 2, 3 and either rule: `ψ`, `B`, knots, at most | 1.3e-9, 1.0e-8, 6.3e-9 | 6.0e-10, 2.6e-9, 5.7e-9 | 1.7e-16, 1.7e-16, 1.4e-15 |
+| the same, the lines' columns: `k = 2` cut, `k = 2` fixed, `k = 3` cut, `k = 3` fixed | 4.6e-7, **1.3e-6**, **2.9e-6**, **3.2e-6** | **1.4e-6**, **7.7e-7**, **3.0e-6**, **3.5e-6** | 9.8e-13, 2.6e-12, 6.4e-13, 9.6e-13 |
+| MC-3's content in the session: `ψ`, `B` | 2.1e-10, 5.6e-9 | 1.4e-10, 1.4e-9 | 1.7e-16, 1.7e-16 |
+| GF1: `ψ`, `B`, labels, knots | 1.0e-8, 1.4e-7, 2.9e-7, 6.9e-8 | 5.1e-9, 5.3e-8, 8.0e-8, 2.3e-8 | 8.4e-16, 3.2e-14, 2.4e-14, 1.2e-14 |
+
+In bold, what misses 5e-7. The rectangle's compensated figures are
+`aChangedTableOnAnotherConfiguration`'s on the shipped file with the two keys
+added. The lines' columns that miss are `B_midplane` (up to 3.0e-6),
+`mirror_ratio_lower` and `_upper` (3.2e-6, `B_midplane` divided into the
+throats'), `dR_dV` (1.3e-6) and, at `k = 3`, `B` at the nodes (8.1e-7),
+while `B` on the lattice, read off the same `q_h`, agrees to 1.0e-8: the
+scatter is the line pathway's in single, not the solve's. The trace's own
+accuracy (`status_tolerance`, `fit_distance`, `worst_residual`,
+`field_fit_residual`) is a residual or a tolerance, not a quantity of the
+field; it is printed, 1e-4 to 2.5e-3 of itself in single, and not judged.
+
 **Setup.** As M-SESSION-14. **Reproduce.** The variables above on
 `RunSession`, `BandEdgeSweep`'s `gf1ResolvesWarmInTheMidplaneGauge` and
 `RotatingMirror`'s `midplane/warmAndColdAgainstDouble` (`MEQ_WARM_GAP_ORDER`

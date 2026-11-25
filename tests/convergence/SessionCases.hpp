@@ -19,6 +19,8 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -227,6 +229,63 @@ namespace meq::test::session
 			replace( "\nNewtonAbsoluteTolerance = 1.0e-14\n", line );
 		}
 		return text;
+	}
+
+	/**
+	 * WHAT A RUN DELIVERS, AGAINST ANOTHER RUN OF THE SAME PROBLEM: the total
+	 * flux psi = psi_h + psi_c and B on an n x n lattice over [ rMin, rMax ]
+	 * x [ zMin, zMax ], at the nodes both runs call inside and not
+	 * extrapolated (meq::Run::sampleAt(), the .nc grid's sampling), each
+	 * against its own largest value over those nodes; B as the larger of its
+	 * two components' gaps. Single is judged against double, and a warm
+	 * resolve against a cold solve, on these and not on the remainder psi_h
+	 * against its own largest (TODO: the DtN rows' conductor moments).
+	 */
+	struct DeliveredGap
+	{
+		double psi = 0.0, b = 0.0;
+		int nodes = 0;
+	};
+
+	inline DeliveredGap deliveredGap( meq::Run &a, meq::Run &b, double rMin, double rMax, double zMin, double zMax,
+	                                  int n = 41 )
+	{
+		std::vector<double> radius, z;
+		for ( int i = 0; i < n; ++i )
+			for ( int j = 0; j < n; ++j )
+			{
+				radius.push_back( rMin + ( rMax - rMin )*( i + 0.5 )/n );
+				z.push_back( zMin + ( zMax - zMin )*( j + 0.5 )/n );
+			}
+		meq::Run::Samples const x = a.sampleAt( radius, z ), y = b.sampleAt( radius, z );
+		double psiGap = 0.0, psiScale = 0.0, bGap = 0.0, bScale = 0.0;
+		DeliveredGap out;
+		for ( std::size_t k = 0; k < radius.size(); ++k )
+		{
+			if ( !x.inside[ k ] || !y.inside[ k ] || x.extrapolated[ k ] || y.extrapolated[ k ] )
+				continue;
+			++out.nodes;
+			psiGap = std::max( psiGap, std::abs( x.psi[ k ] - y.psi[ k ] ) );
+			psiScale = std::max( psiScale, std::abs( y.psi[ k ] ) );
+			bGap = std::max( { bGap, std::abs( x.bR[ k ] - y.bR[ k ] ), std::abs( x.bZ[ k ] - y.bZ[ k ] ) } );
+			bScale = std::max( { bScale, std::abs( y.bR[ k ] ), std::abs( y.bZ[ k ] ) } );
+		}
+		out.psi = psiScale > 0.0 ? psiGap/psiScale : 0.0;
+		out.b = bScale > 0.0 ? bGap/bScale : 0.0;
+		return out;
+	}
+
+	/// max | a - b | over max | b |, each vector against its own scale.
+	inline double ownScaleGap( std::vector<double> const &a, std::vector<double> const &b )
+	{
+		BOOST_TEST_REQUIRE( a.size() == b.size() );
+		double gap = 0.0, scale = 0.0;
+		for ( std::size_t i = 0; i < a.size(); ++i )
+		{
+			gap = std::max( gap, std::abs( a[ i ] - b[ i ] ) );
+			scale = std::max( scale, std::abs( b[ i ] ) );
+		}
+		return scale > 0.0 ? gap/scale : gap;
 	}
 
 #ifdef MEQ_RUN_PATH
