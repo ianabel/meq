@@ -4891,6 +4891,10 @@ BOOST_AUTO_TEST_CASE( warmAndColdAgainstDouble, *boost::unit_test::disabled() )
 		mfem::Vector zero( cold->solver->state() );
 		zero = 0.0;
 		residual( "the zero state (the load)", zero );
+		mfem::Vector apart( warm->solver->state() );
+		apart -= cold->solver->state();
+		top( "    where warm and cold differ", apart );
+		residual( "the warm answer", warm->solver->state() );
 	}
 	std::string const doubleAnswer = std::string( fileEnv ) + ".xd";
 	if ( single && std::ifstream( doubleAnswer ).good() )
@@ -4951,6 +4955,14 @@ BOOST_AUTO_TEST_CASE( warmAndColdAgainstDouble, *boost::unit_test::disabled() )
 			std::printf( "    single's merit at double's bordered answer: %.3e (single's own answers end at %.3e and "
 			             "%.3e)\n", there->solver->newtonResiduals().front(), warm->solver->newtonResiduals().back(),
 			             cold->solver->newtonResiduals().back() );
+			for ( MirrorRun const *m : { there.get(), cold.get() } )
+				if ( !m->solver->borderSteps().empty() )
+				{
+					meq::GradShafranovSolver::BorderStep const &b = m->solver->borderSteps().back();
+					std::printf( "      %s: field %.3e, axis %.3e, boundary %.3e, exterior %.3e, gauge %.3e\n",
+					             m == there.get() ? "at double's answer" : "at single's cold answer", b.fieldNorm,
+					             b.axis, b.boundary, b.exterior, b.gauge );
+				}
 			mfem::Vector r;
 			there->solver->evaluateResidual( xd, r );
 			std::printf( "    single residual at double's bordered answer %.3e\n", static_cast<double>( r.Norml2() ) );
@@ -4985,6 +4997,72 @@ BOOST_AUTO_TEST_CASE( warmAndColdAgainstDouble, *boost::unit_test::disabled() )
 			std::printf( "    the load at double's borders, single against double: %.3e of a load of %.3e\n",
 			             std::sqrt( missNorm ), std::sqrt( loadNorm ) );
 			top( "      largest misses", miss );
+			// THE LOAD FROM ITS INGREDIENTS, in single: the remainder formed in
+			// double from double's coefficients, and from single's own, on
+			// single's geometry, against double's load.
+			double largestOffset = 0.0;
+			auto remainderLoad = [ & ]( std::vector<double> const &a, bool project )
+			{
+				meq::ExteriorDtN const *dtn = cold->dtn.get();
+				meq::ConductorField const *filaments = &cold->filaments;
+				int const firstMode = meq::ExteriorDtN::firstMode();
+				mfem::PathTraceCoefficient datum( *cold->domain->path,
+					[ &a, dtn, filaments, firstMode, project, &largestOffset ]( mfem::Vector const &x )
+				{
+					double radius = static_cast<double>( x( 0 ) ), z = static_cast<double>( x( 1 ) );
+					double const rho = std::hypot( radius, z );
+					largestOffset = std::max( largestOffset, std::abs( rho - rhoGamma ) );
+					if ( project )
+					{
+						radius *= rhoGamma/rho;
+						z *= rhoGamma/rho;
+					}
+					double total = 0.0;
+					for ( std::size_t i = 0; i < a.size(); ++i )
+						total += a[ i ]*dtn->basis( firstMode + static_cast<int>( i ), radius, z );
+					return static_cast<mfem::real_t>( -( total - filaments->psi( radius, z ) ) );
+				} );
+				mfem::Vector out( cold->solver->fluxSpace().GetVSize() );
+				out = 0.0;
+				mfem::LinearForm form;
+				form.Update( &cold->solver->fluxSpace(), out, 0 );
+				form.UseDevice( false );
+				form.AddBdrFaceIntegrator( new mfem::VectorBoundaryFluxLFIntegrator( datum, 1.0 ), cold->domain->gammaHMarker );
+				form.Assemble();
+				return out;
+			};
+			auto againstDouble = [ & ]( char const *what, mfem::Vector const &mine )
+			{
+				mfem::Vector apart( r.Size() );
+				apart = 0.0;
+				double d2 = 0.0, s2 = 0.0;
+				for ( std::size_t j = 0; j < static_cast<std::size_t>( mine.Size() ); ++j )
+				{
+					double const theirs = -loadValues[ at[ j ] ];
+					double const d = static_cast<double>( mine( static_cast<int>( j ) ) ) - theirs;
+					apart( static_cast<int>( j ) ) = static_cast<mfem::real_t>( d );
+					d2 += d*d;
+					s2 += theirs*theirs;
+				}
+				std::printf( "    %s against double's load: %.3e of %.3e\n", what, std::sqrt( d2 ), std::sqrt( s2 ) );
+				top( "      largest misses", apart );
+			};
+			againstDouble( "the remainder's load in single from double's coefficients", remainderLoad( s.coefficients, false ) );
+			std::printf( "    the transfer's endpoints lie off Gamma by up to %.3e\n", largestOffset );
+			againstDouble( "the same, the endpoints projected onto Gamma in double", remainderLoad( s.coefficients, true ) );
+			againstDouble( "the remainder's load in single from single's coefficients",
+			               remainderLoad( cold->solver->exteriorCoefficients(), false ) );
+			{
+				double largest = 0.0, apart = 0.0;
+				std::vector<double> const &mine = cold->solver->exteriorCoefficients();
+				for ( std::size_t m = 0; m < mine.size(); ++m )
+				{
+					largest = std::max( largest, std::abs( s.coefficients[ m ] ) );
+					apart = std::max( apart, std::abs( mine[ m ] - s.coefficients[ m ] ) );
+				}
+				std::printf( "    single's exterior coefficients against double's: %.3e, the largest %.3e\n", apart,
+				             largest );
+			}
 			// And the linear part alone: the residual at double's answer less the load.
 			mfem::Vector linear( r );
 			linear -= load;

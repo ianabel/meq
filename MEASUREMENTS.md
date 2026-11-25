@@ -25972,9 +25972,96 @@ Before, the mirror read 8.3e-6 to 2.5e-5 of the state and 6.6e-6 for the band
 tables (M-SESSION-12). The rectangle and GF1 do not move, so their gap is
 another cause; and `q_h` everywhere, and `ψ_h` at `k = 3`, are still above 5e-7.
 
-**Setup.** `fix/single-warm-gap` on `fix/single-following-tau` (which carries
-`manta/session` at `d923ca8` and `main` at `d8a9ee5`), double and single,
+**The check on `main`** (`RotatingMirror`'s
+`border/theExteriorLoadIsTheRemaindersToWorkingPrecision`): geq's mirror in
+the fixed-radius gauge, `k = 2`, level 0, the solver's load (its residual at
+the zero state, flux rows) against the same load assembled from the
+remainder formed in double -- the solver's path, coefficients, modes and
+conductor field -- under `C u ‖load‖`, `C` four roundings a term over two
+faces' three rule points, 24. Single reads 1.4e-8 against a bound of 3.1e-10
+with `g` rounded first, and 0 after; double 0 either way. geq's mirror is
+milder than the three-species one -- 1.3e-4 of its load against 1e-3 --
+and the check still sees it by 45 times.
+
+**Setup.** The bisection and the session's cases on `fix/single-warm-gap`
+(`manta/session` at `d923ca8` with `main` at `d8a9ee5`), the check on
+`fix/exterior-datum` from `main` at `6971e16`; double and single,
 `MKL_NUM_THREADS = 1`, `OMP_NUM_THREADS = 4`. **Reproduce.** `RotatingMirror
---run_test=midplane/warmAndColdAgainstDouble` with `MEQ_WARM_GAP_FILE` set, in
-single, then in double, then in single again (the second single run reads
-double's answer).
+--run_test=midplane/warmAndColdAgainstDouble` on `manta/session` with
+`MEQ_WARM_GAP_FILE` set, in single, then in double, then in single again (the
+second single run reads double's answer);
+`border/theExteriorLoadIsTheRemaindersToWorkingPrecision`.
+
+### M-586
+
+**THE REMAINDER'S DATUM IS READ ON `Γ`: A TRANSFER PATH'S ENDPOINT IS ON IT
+ONLY TO `real_t`'S ROUNDING, AND `ψ_c` VARIES ACROSS IT AT ITS OWN RATE.** The
+remainder's load on the flux rows beside `Γ_h` reads `−( g − ψ_c )` at each
+path's endpoint `a( x )`. The modes `C_n` read only the direction from the
+exterior coupling's centre; `ψ_c`, FB-7's exterior conductors and the
+conductors' normal flux in the transmission rows' moments read the point. In
+single the endpoints lie off `Γ` by up to 3.4e-7 (in double 1e-16), and
+across `Γ` `ψ_c`'s normal derivative is of `ψ_c`'s size where the
+remainder's is the remainder's, so the remainder read there is off by about
+`3.4e-7 ∂ψ_c/∂ρ`: 8e-4 of the remainder's load on the three-species mirror.
+`GradShafranovSolver::ontoGamma()` moves the point along its ray onto `Γ` in
+double, for the datum's `ψ_c`, the exterior conductors and the conductor
+moments.
+
+**On `manta/session`'s three-species mirror** (`RotatingMirror`'s
+`midplane/warmAndColdAgainstDouble`, M-583's instrument and fixture; with
+M-583's fix in, before against after):
+
+| | before | after |
+|---|---|---|
+| single's load at double's borders against double's | 2.1e-8 | 5.6e-10 |
+| the same load built in single from double's coefficients, endpoints as they are / on `Γ` | 2.1e-8 / 1.2e-11 | |
+| single's residual at double's bordered answer, field rows | 2.1e-8 | 6.1e-10 |
+| each single answer against double's: `q_h`, `ψ_h` | 4.9e-5, 2.0e-4 | 4.3e-6 to 4.7e-6, 8.5e-5 |
+| warm against cold: `q_h`, `ψ_h`, trace | 3.2e-6, 7.4e-7, 8.3e-7 | 1.9e-6, 6.5e-7, 5.8e-7 |
+
+Double's residual at its own answer rounded to float is 1.6e-10, so single's
+field residual at double's answer, 6.1e-10, is now within four times the
+format's floor. What still parts the builds is in the border rows: single's
+bordered merit at double's answer is 4.9e-9, the field's part 6.1e-10, and
+single's exterior coefficients sit 1.7e-7 of the largest (2.41) from
+double's; double's Newton from either single answer takes one step from
+4.9e-9. Not located further here.
+
+**The check on `main`**, M-583's
+`border/theExteriorLoadIsTheRemaindersToWorkingPrecision`, now against the
+remainder formed in double at each endpoint moved onto `Γ`: before
+`ontoGamma()`, single 3.2e-8 and double 9.5e-17 against bounds of 3.1e-10 and
+5.8e-19 -- red in both builds, the endpoint off `Γ` by each format's
+rounding; after, 0 in both. `ConductorSubtraction` and `FreeBoundaryCoupling`
+pass in both builds.
+
+**Setup.** As M-583; the check on `fix/exterior-datum-on-gamma` from `main` at
+`1a4f83c`. **Reproduce.** As M-583.
+
+### M-SESSION-14
+
+**THE SESSION'S WARM-AGAINST-COLD GAP IN SINGLE WITH M-583 AND M-586 IN, AND
+WHAT STILL PARTS THE BUILDS: THE EXTERIOR BORDER ROWS.** `fix/single-warm-gap`.
+
+| case | warm against cold, single |
+|---|---|
+| mirror, `k = 2`, cut rule | state 2.0e-6 (`q_h` 2.0e-6, `ψ_h` 5.1e-7, trace 5.7e-7) |
+| mirror, `k = 2`, fixed rule | state 2.2e-6 (`q_h` 2.2e-6, `ψ_h` 7.2e-7, trace 1.1e-6) |
+| mirror, `k = 3`, cut rule | state 5.0e-6 (`q_h` 5.0e-6, `ψ_h` 3.5e-5, trace 3.6e-5) |
+| mirror, `k = 3`, fixed rule | state 4.3e-6 (`q_h` 4.3e-6, `ψ_h` 9.7e-6, trace 9.6e-6) |
+| mirror, the content's band tables | 2.4e-6 |
+| the rectangle | 9.3e-6 |
+| GF1 | state 2.5e-6, labels 2.9e-7, knots 6.9e-8 |
+
+**The border rows at double's answer** (`RotatingMirror`'s
+`midplane/warmAndColdAgainstDouble`, the run started at double's bordered
+answer in single with no step taken, the last border step's parts): field
+6.1e-10, `ψ_inner` 4.3e-12, `ψ_bnd` 1.6e-11, the exterior rows 4.8e-9, the
+gauge 4.7e-10; at single's own cold answer the exterior rows read 2.6e-13.
+So single's exterior rows part from double's by 4.8e-9 at the same state, and
+single's exterior coefficients settle 1.7e-7 of the largest (2.41) from
+double's to answer it: the largest term still between the builds, ahead of
+the field's 6.1e-10. The conductor moments those rows subtract are of the
+coefficients' size and taken with the sweep's `real_t` weights and normals;
+that they are the term is not yet measured.
