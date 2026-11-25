@@ -130,7 +130,7 @@ a slot.
   domain. The last step's LU is kept with the answer (`InverseBandSolution::
   solveJacobian()`): a tangent or an implicit-function solve (IE-3) reuses it
   and factors nothing (→ **[M-579](MEASUREMENTS.md#m-579)**,
-  **[M-582](MEASUREMENTS.md#m-582)**).
+  **[M-584](MEASUREMENTS.md#m-584)**).
 
 ### The solve
 - **One Newton,** with an exact Jacobian: the collocation equations differentiated

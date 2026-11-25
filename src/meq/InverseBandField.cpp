@@ -21,7 +21,7 @@
  * ON meq::InverseBandOptions::threads THREADS where MKL's layer is a
  * threaded one (MEQ_MKL_THREADED, set by CMake from MFEM's link line): the LU
  * is 66% to 90% of a band solve on one thread and BLAS-3 throughout, so it is the
- * one place MKL's threads pay (MEASUREMENTS.md M-582). They are set for these
+ * one place MKL's threads pay (MEASUREMENTS.md M-584). They are set for these
  * calls alone, MKL_Set_Num_Threads_Local(), so MKL_NUM_THREADS=1 -- which
  * keeps PARDISO's and UMFPACK's small frontal calls off barriers -- still
  * holds everywhere else. Elsewhere the LU runs on the BLAS's own setting.
@@ -147,7 +147,7 @@ meq::BandFlux meq::inverseBandFlux( mfem::GridFunction const &potentialIn, meq::
 		// The points are independent: threaded as the locator's own search
 		// is, and on the same terms under a Device (meq::setupLoopMayThread()).
 		// A fixed-count band's warm start asks about np ns ( 2 np + 1 ) of
-		// them (MEASUREMENTS.md M-582).
+		// them (MEASUREMENTS.md M-584).
 		mfem::GridFunction const *nodes = mesh->GetNodes();
 		bool const hostThreads = meq::setupLoopMayThread(
 			{ potential->GetData(), nodes != nullptr ? nodes->GetData() : nullptr } );

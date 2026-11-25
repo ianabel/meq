@@ -839,7 +839,7 @@ BOOST_AUTO_TEST_CASE( theLinesEndOnTheBoxsFittedEnds )
 		std::fflush( stdout );
 		// Measured in double: 4e-16 m; 2.0e-8 and 2.5e-10; 6.6e-7, the
 		// extrapolation's. Single's dR/dV reads 2.1e-6 at level 2, the float
-		// data differentiated (M-583).
+		// data differentiated (M-585).
 		BOOST_TEST( offEnd < 1.0e-12, "level " << level << ": a throat node is " << offEnd << " m off its end" );
 		BOOST_TEST( vGap < 1.0e-7, "level " << level << ": V' and the difference of V part by " << vGap );
 		BOOST_TEST( worst/scale < 5.0e-6, "level " << level << ": dR/dV and the difference of R part by "

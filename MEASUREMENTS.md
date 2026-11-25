@@ -25201,7 +25201,7 @@ from the last rung and a direction's tail is below a tenth of it. On GF1 at
 solution near the start), and the ladder refines that rung and solves at 17 x
 2 x 33 (`gf1sBandSolvesWhereItsFirstRungCannot`).
 
-### M-582
+### M-584
 
 **WHERE A BAND SOLVE'S TIME GOES, AND WHAT TOOK IT DOWN.** `MirrorInverseBand`'s
 `printBandProfile`: one `Run::inverseBand()` at the derived counts (the
@@ -25298,7 +25298,7 @@ bit (`theAssemblysThreadsLeaveTheAnswerBitForBit`).
 - **The warm start's `np ns ( 2 np + 1 )` scaling**, which stands. Its cost
   per sample is what fell.
 
-### M-583
+### M-585
 
 **MirrorGeometry's ladder cases read the family off the inverse band.** The
 extraction ladders are gone. The family is now read off the band, solved on
