@@ -475,16 +475,19 @@ Branch single-parity. The census of every format-dependent site is the
 helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
 
-  * THE TWO BUILDS NUMBER A HALF-DISC MESH DIFFERENTLY (M-SESSION-13):
-    mfem::Mesh( path, 1, 1 )'s Triangle::MarkEdge() puts each triangle's
-    longest edge first by squared lengths in real_t, and on RotatingMirror's
-    fitted mesh five triangles -- the equilateral ones on the axis -- tie, so
-    single and double rotate them differently and number three axis faces
-    differently. The marking of the cut agrees element for element. A
-    single-against-double comparison by index parts there, and what the
-    rotation does to the answer is not measured. Closes, a design decision
-    (yours): a tie-break that does not read rounding -- requested of MFEM,
-    or MEQ marking the edges itself in double.
+  * KNOWN, LEFT AS IT IS (the user): THE BUILDS NUMBER SOME HALF-DISC
+    ELEMENTS DIFFERENTLY. mfem::Mesh( path, 1, 1 ) marks each triangle for
+    refinement by putting its longest edge first (Triangle::MarkEdge()),
+    comparing squared edge lengths in real_t; on an equilateral triangle
+    that is a tie broken by rounding, so single and double rotate such a
+    triangle's vertices differently and number its faces differently. On
+    RotatingMirror's fitted half-disc five triangles do, the equilateral
+    ones of side 0.1 on the axis, and three axis faces carry other trace
+    dof numbers; the vertices, the elements, the cut's marking and the
+    boundary attributes agree. THE RULE: a single-against-double comparison
+    on such a mesh matches dofs, rows and points by their coordinates, never
+    by index. No comparison in the suite or tools/ goes across builds by
+    index.
   * THE EXTERIOR COUPLING IN SINGLE (raised 2026-11-21; parked under the
     rotating-mirror focus). DriverAcceptance's
     theDriverRefinesOverAnExteriorCoupling, free-boundary-halfdisc with four

@@ -4756,8 +4756,11 @@ BOOST_AUTO_TEST_CASE( theCutsMarking, *boost::unit_test::disabled() )
  * AN INSTRUMENT, RUN BY NAME: THE BORDERED OPERATOR BLOCK BY BLOCK, written
  * to RotatingMirror-blocks-<theta>-<format>.txt for a comparison across the
  * two builds: the face reading at the solved state, every border's column
- * and corner, the rows and the applied J on the tangent check's own probes,
- * and the face reading at each probe's moved state.
+ * and corner, the rows and the applied J on four probes, and the face reading
+ * at each probe's moved state. The builds number some triangles' dofs
+ * differently (TODO, the edge-marking tie), so the probes are functions of
+ * each row's place and RotatingMirror-places-<format>.txt gives it -- block,
+ * element or face centroid, node, component -- to match rows by.
  */
 BOOST_AUTO_TEST_CASE( theBorderedOperatorBlockByBlock, *boost::unit_test::disabled() )
 {
@@ -4813,6 +4816,70 @@ BOOST_AUTO_TEST_CASE( theBorderedOperatorBlockByBlock, *boost::unit_test::disabl
 		mfem::Vector const state( solver.state() );
 		if ( theta > 0.0 )
 			reading( state, "state", true );
+		// EACH ROW'S PLACE, so that the builds are compared by coordinates and
+		// not by index: they number some triangles' dofs differently (TODO,
+		// the edge-marking tie). Block, the element's or face's centroid, the
+		// node, the component -- written once, and the probes below are a
+		// function of it, not of the index.
+		std::vector<double> phase( static_cast<std::size_t>( state.Size() ), 0.0 );
+		{
+			std::ostringstream places;
+			places << "RotatingMirror-places-" << format << ".txt";
+			std::FILE *where = theta == 0.0 ? std::fopen( places.str().c_str(), "w" ) : nullptr;
+			mfem::FiniteElementSpace &flux = solver.fluxSpace();
+			mfem::FiniteElementSpace &potential = solver.potentialSpace();
+			mfem::FiniteElementSpace &trace = solver.traceSpace();
+			mfem::Mesh &mesh = *potential.GetMesh();
+			int const offsets[ 3 ] = { 0, flux.GetVSize(), flux.GetVSize() + potential.GetVSize() };
+			BOOST_TEST_REQUIRE( offsets[ 2 ] + trace.GetVSize() == state.Size() );
+			auto place = [ & ]( int block, int index, mfem::Vector const &centre, mfem::Vector const &node,
+			                    int component )
+			{
+				phase[ static_cast<std::size_t>( offsets[ block ] + index ) ] = 7.31*node( 0 ) + 5.17*node( 1 )
+					+ 3.3*centre( 0 ) + 2.9*centre( 1 ) + 1.1*block + 0.7*component;
+				if ( where != nullptr )
+					std::fprintf( where, "%d %d %.6f %.6f %.6f %.6f %d\n", offsets[ block ] + index, block,
+					              centre( 0 ), centre( 1 ), node( 0 ), node( 1 ), component );
+			};
+			mfem::IsoparametricTransformation tr;
+			mfem::Vector centre( 2 ), node( 2 );
+			mfem::Array<int> dofs;
+			for ( int e = 0; e < mesh.GetNE(); ++e )
+			{
+				mesh.GetElementTransformation( e, &tr );
+				tr.Transform( mfem::Geometries.GetCenter( mesh.GetElementBaseGeometry( e ) ), centre );
+				for ( int block = 0; block < 2; ++block )
+				{
+					mfem::FiniteElementSpace &space = block == 0 ? flux : potential;
+					mfem::FiniteElement const &fe = *space.GetFE( e );
+					space.GetElementVDofs( e, dofs );
+					int const nd = fe.GetDof();
+					for ( int k = 0; k < dofs.Size(); ++k )
+					{
+						tr.Transform( fe.GetNodes().IntPoint( k % nd ), node );
+						int const d = dofs[ k ] >= 0 ? dofs[ k ] : -1 - dofs[ k ];
+						place( block, d, centre, node, k/nd );
+					}
+				}
+			}
+			for ( int f = 0; f < mesh.GetNumFaces(); ++f )
+			{
+				mfem::FiniteElement const *fe = trace.GetFaceElement( f );
+				if ( fe == nullptr )
+					continue;
+				mfem::ElementTransformation *face = mesh.GetFaceTransformation( f );
+				face->Transform( mfem::Geometries.GetCenter( mesh.GetFaceGeometry( f ) ), centre );
+				trace.GetFaceVDofs( f, dofs );
+				for ( int k = 0; k < dofs.Size(); ++k )
+				{
+					face->Transform( fe->GetNodes().IntPoint( k ), node );
+					int const d = dofs[ k ] >= 0 ? dofs[ k ] : -1 - dofs[ k ];
+					place( 2, d, centre, node, 0 );
+				}
+			}
+			if ( where != nullptr )
+				std::fclose( where );
+		}
 		solver.linearise( state );
 		meq::GradShafranovSolver::LinearisedBorders const layout = solver.linearisedLayout();
 		int const n = state.Size();
@@ -4820,8 +4887,8 @@ BOOST_AUTO_TEST_CASE( theBorderedOperatorBlockByBlock, *boost::unit_test::disabl
 		mfem::Vector w1( n ), w2( n );
 		for ( int i = 0; i < n; ++i )
 		{
-			w1( i ) = std::cos( 0.113*i + 0.2 );
-			w2( i ) = std::sin( 0.0517*i + 1.1 );
+			w1( i ) = std::cos( 0.9*phase[ static_cast<std::size_t>( i ) ] + 0.2 );
+			w2( i ) = std::sin( 0.6*phase[ static_cast<std::size_t>( i ) ] + 1.1 );
 		}
 		mfem::Vector zero( n ), image;
 		zero = 0.0;
@@ -4842,7 +4909,7 @@ BOOST_AUTO_TEST_CASE( theBorderedOperatorBlockByBlock, *boost::unit_test::disabl
 			mfem::Vector v( n );
 			std::vector<double> zeroDs( nb, 0.0 );
 			for ( int i = 0; i < n; ++i )
-				v( i ) = std::sin( 0.731*i + 1.7*sample + 0.3 );
+				v( i ) = std::sin( phase[ static_cast<std::size_t>( i ) ] + 1.7*sample + 0.3 );
 			solver.applyLinearised( v, zeroDs, image, borders );
 			std::fprintf( out, "probe %d |Jv| %.9e", sample, image.Norml2() );
 			for ( double b : borders )

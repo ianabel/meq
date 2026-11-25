@@ -3839,8 +3839,9 @@ namespace meq
 			 * A REACTION-FOLLOWING tau IS CARRIED: the factorised gradient
 			 * holds its face term, the label columns theirs
 			 * (addReactionFaceColumns()), and the refinement's applied J
-			 * differences residuals with tau held at its floor and adds the
-			 * face term's derivative (applyRetainedJacobian()).
+			 * differences residuals with every non-linear term held out --
+			 * the source, and the face term above its floor -- and adds their
+			 * derivatives (applyRetainedJacobian()).
 			 *
 			 * THE MIDPLANE GAUGE'S KNOTS ARE THE LAST K BORDERS (DM3,
 			 * MANTA-EQUILIBRIUM-PLAN.md): R_0k where the last solve on this

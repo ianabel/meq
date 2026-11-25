@@ -25750,9 +25750,8 @@ the three-species mirror at `k = 2`, level 0, the cut rule with fitted ends,
 `c` 1.0e-6 and 1.5e-6 (largest 71.8 and 71.4 in both), every one of the
 10380 face points admitted and on its branch alike (none follows at
 `θ = 10`, 211 at `θ = 1000`); every border column with its corner 2.3e-5 at
-worst, an exterior mode's, the same at each `θ`. The rows part only at the 32
-knots', by one offset common to all of them (1.26 on a probe whose rows read
-0.3 to 1), the same at every `θ`, from the numbering (below). The first
+worst, an exterior mode's, the same at each `θ`, and the rows on the probes
+1.7e-6 to 3.2e-6 of their largest, the same at every `θ`. The first
 quantity that parts with `θ` is `J v` itself, on the tangent check's four
 probes:
 
@@ -25778,10 +25777,12 @@ Held, they part by 1.1e-7 in single, and double's `J v` moves by 4.0e-11 at
 most, its old rounding. Nothing else scales with the moved state: the
 linearity check below reads the same fraction of its bound in both builds.
 
-**Held, single against double, element by element**, outside the 300 rows
-the two builds number differently (below): 2.3e-7 to 2.6e-7 at the mirror's
-`τ` and at `θ = 10`, 1.2e-6 to 1.5e-6 at `θ = 1000`, where `N'( x ) v` reads
-the jump `u − û` at each build's own solved state.
+**Held, single against double, row by row matched by place** (the probes
+functions of each row's place, and rows matched by block, element or face
+centroid, node and component, since 117 rows carry different indices in the
+two builds; below): 4.8e-7 to 5.1e-7 at the mirror's `τ` and at `θ = 10`,
+1.1e-6 to 1.3e-6 at `θ = 1000`, where `N'( x ) v` reads the jump `u − û` at
+each build's own solved state.
 
 **The two builds number five elements differently**
 (`midplane/theCutsMarking`, run by name, which writes the marking and the cut
@@ -25795,9 +25796,10 @@ are numbered differently (trace dofs 2838-40, 2940-2, 2979-81 in double are
 `mfem::Mesh( path, 1, 1 )`, whose `Triangle::MarkEdge()` rotates each
 triangle to put its longest edge first, comparing squared lengths in
 `real_t`: on an equilateral triangle that is a tie broken by rounding.
-Elementwise comparisons of the operator are by index, so they part there;
-what the rotation does to the discrete answer -- each of the five elements'
-quadrature placed differently -- is not measured.
+Comparisons across the builds here match rows by place for that reason
+(TODO); what the rotation does to the discrete answer -- each of the five
+elements' quadrature placed differently -- is not measured apart from the
+rest.
 
 **Linearity** (`midplane/theAppliedOperatorIsLinear`,
 `meq::tests::appliedLinearity()`): the miss `‖A v + A w − A( v + w )‖`
