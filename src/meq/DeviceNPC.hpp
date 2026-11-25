@@ -93,6 +93,15 @@ namespace meq
 
 			/// The evaluation cutTerms() served is over.
 			virtual void finished() = 0;
+
+			/// Whether the residual leaves the source out entirely -- the
+			/// plasma and coil terms and the cut elements' additive term --
+			/// for the retained linearisation's affine part
+			/// (meq::SourceIntegrator::holdOut()). The gradient ignores it.
+			virtual bool sourceHeld() const
+			{
+				return false;
+			}
 	};
 
 	/**

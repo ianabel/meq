@@ -219,11 +219,7 @@ EDGE-NEWTON-PLAN.md §0),
 `AnisotropicMirror`'s
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
-`TODO`, *Anisotropic pressure*), `RotatingMirrorMidplane`'s
-`theAppliedOperatorIsLinear`, deliberate in both builds while the retained
-linearisation's applied `J` differences a residual that carries the source at
-a state `s t` away, 2e5 where `J t` is 79 (→ **[M-582](MEASUREMENTS.md#m-582)**,
-`TODO`, *Single precision at double's standard*), and `XPointBorder`'s
+`TODO`, *Anisotropic pressure*), and `XPointBorder`'s
 `theXPointBorderClosesOnTheSaddle`, whose bootstrap history alternates odd and
 even, read as a tail order of 6.84 once the adaptive axis row lands its last
 step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered

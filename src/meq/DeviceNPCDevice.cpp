@@ -89,12 +89,15 @@ namespace meq
 					/// The cut rule's elements, carried by the additive term;
 					/// null is none.
 					int const *cut;
+					/// The source held out of the residual entirely
+					/// (DeviceSourceHooks::sourceHeld()).
+					bool held;
 
 					MFEM_HOST_DEVICE mfem::real_t operator()(
 						int element, int point, mfem::real_t radius,
 						mfem::real_t z, mfem::real_t u ) const
 					{
-						if ( cut != nullptr && cut[ element ] != 0 )
+						if ( held || ( cut != nullptr && cut[ element ] != 0 ) )
 							return mfem::real_t( 0 );
 						/*
 						 * IN DOUBLE, AS SourceIntegrator EVALUATES IT: the flux
@@ -264,7 +267,7 @@ namespace meq
 					}
 				}
 
-				ResidualIntegrand residualIntegrand( int const *cut ) const
+				ResidualIntegrand residualIntegrand( int const *cut, bool held = false ) const
 				{
 					refresh();
 					// Counted, not bare: these are phase B's payload being
@@ -278,7 +281,7 @@ namespace meq
 						countedDeviceRead( constants->offsetsOfShift, __LINE__ ),
 						countedDeviceRead( constants->shift, __LINE__ ),
 						permeability, constants->coilCount,
-						constants->shiftCount > 0, cut };
+						constants->shiftCount > 0, cut, held };
 				}
 
 				GradientIntegrand gradientIntegrand( int const *cut ) const
@@ -476,11 +479,27 @@ namespace meq
 					 * live face constraint on the batched route rather than the
 					 * element loop.
 					 */
+					/*
+					 * AND WITH THE SOURCE HELD OUT (DeviceSourceHooks::
+					 * sourceHeld()), the integrand is zero everywhere and the
+					 * hooks name no cut elements: the residual's affine part,
+					 * what the retained linearisation differences.
+					 */
+					bool const held = hooks != nullptr && hooks->sourceHeld();
 					mfem::Array<int> const *cutElements = nullptr;
 					int const *cut = nullptr;
 					mfem::Vector const *cutRows = nullptr;
-					if ( hooks != nullptr
-					     && hooks->cutTerms( false, xLoc.GetBlock( 1 ), cutElements, cut, cutRows ) )
+					if ( held )
+					{
+						if ( faceTauIn.active )
+							hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
+							                  residualIntegrand( nullptr, true ), faceTau() );
+						else
+							hyb->NPCResidual( *load, xLoc, xb.GetBlock( 2 ), rLoc, rTr,
+							                  residualIntegrand( nullptr, true ) );
+					}
+					else if ( hooks != nullptr
+					          && hooks->cutTerms( false, xLoc.GetBlock( 1 ), cutElements, cut, cutRows ) )
 					{
 						Finish const finish{ hooks };
 						if ( faceTauIn.active )

@@ -16791,18 +16791,18 @@ solves at steps 1e-3 and 2e-3, on the quantities whose rungs agree under 1e-6.
 
 | | own system (bound) | quantities resolved | worst against the difference |
 |---|---|---|---|
-| double, the mirror's `τ` | 2.9e-18 (2.6e-14) | 35 of 35 | 2.6e-9 (the state) |
-| double, following, `θ` = 1000 | 3.7e-18 (4.6e-14) | 35 of 35 | 3.0e-9 |
-| single, the mirror's `τ` | 1.5e-9 (1.4e-5) | 0 of 35 | — |
-| single, following, `θ` = 1000 | 1.7e-9 (2.5e-5) | 0 of 35 | — |
+| double, the mirror's `τ` | 2.8e-18 (2.6e-14) | 35 of 35 | 2.6e-9 (the state) |
+| double, following, `θ` = 1000 | 3.9e-18 (4.6e-14) | 35 of 35 | 3.0e-9 |
+| single, the mirror's `τ` | 1.6e-9 (1.4e-5) | 0 of 35 | — |
+| single, following, `θ` = 1000 | 1.9e-9 (2.5e-5) | 0 of 35 | — |
 
 The following branch holds at 211 of 10380 face points at `θ` = 1000 and at
 none at the host's 10. In single a difference of two solves falls only as
 1/step (the labels 1.9e-3 at 2e-3, 8e-5 at 2e-2) and at 2e-2 face points
 change branch within the step (double reads 5e-4 there), so no rung resolves.
 The probe of `‖A‖` reads 1.25 under the following `τ` and 0.70 without it, in
-both builds; the applied operator holds `τ` at its floor at the moved state
-it differences (M-582).
+both builds; the applied operator holds every non-linear term out of the
+residuals it differences (M-SESSION-13).
 
 **The cost of the knots** (`theCostOfTheGaugeKnotsInALinearisation`, double,
 26277 unknowns, three takes): `linearise()` 0.65 to 0.71 s with 34 borders in
@@ -25142,10 +25142,10 @@ solved mirror and on the two routes' runs.
 `psi_ax`, `psi_bnd`, the X-point and the exterior modes: the factorised
 gradient holds the face term, the label columns theirs
 (`addReactionFaceColumns()`), `assembleSourceDerivative()` its share of
-`dR/dp`, and `applyRetainedJacobian()` differences the residual with `tau`
-held at its floor -- the residual less the face term's part above the floor,
-`N( x )` -- and adds `N'( x ) t` (`addReactionFaceExcess()`), so its premise
--- the residual less the source and `N` is affine -- holds (M-582). `LinearisedSolve`'s
+`dR/dp`, and `applyRetainedJacobian()` differences the residual with the
+source and the face term's part above the floor, `N`, held out of it, and
+adds `N'( x ) t` (`addReactionFaceExcess()`) beside the source's, so its
+premise -- the residual less the source and `N` is affine -- holds (M-582). `LinearisedSolve`'s
 `aTauThatFollowsTheReactionIsInTheBorderedTangent`: the manufactured
 normalised source, `k = 2`, nine cells, `psi_bnd` at a limiter point,
 `theta = 50` (861 of 1458 face points follow); the bordered tangent in
@@ -25174,21 +25174,21 @@ solved `psi_h`, so of a tangent it misses `tau`'s own derivative.
 **Setup.** As M-572. **Reproduce.** `LinearisedSolve`, `MirrorBoxCutRule` by
 case name.
 
-### M-582
+### M-SESSION-13
 
-**THE RETAINED LINEARISATION'S APPLIED `J` HOLDS `τ` AT ITS FLOOR AT THE
-STATE IT DIFFERENCES; THE FOLLOWING `τ` THERE IS 1e10 WHERE `J t` IS 1e2.**
-`applyRetainedJacobian()` differences the residual less the source between
-the state `x` and `x + s t`, `s t` at `x`'s own size (`s` 1.01e-2 here,
-`‖t‖` 115). Where `c = (1/R) ∂F/∂ψ` reads that moved state it is
-`max( τ_b, θ |K| c⁺/((k+1)|∂K|) )` at states the solve never visits, and the
-face term `N` above the floor, evaluated there and subtracted, cancels only
-to its own rounding. Held at `τ_b` (`FloorHold`), the residuals there are of
-the floor's size, and `N'( x ) t` is added as before. `RotatingMirror`'s
-`midplane/theBorderedOperatorBlockByBlock`, run by name: the three-species
-mirror at `k = 2`, level 0, the cut rule with fitted ends, 26277 unknowns and
-66 borders, at the mirror's `τ`, the host's `θ = 10` and `θ = 1000`, each
-build its own solve.
+**THE RETAINED LINEARISATION'S APPLIED `J` ON THE THREE-SPECIES MIRROR, BLOCK
+BY BLOCK: THE FIRST QUANTITY THE BUILDS PART ON IS `J v`, FROM NON-LINEAR
+TERMS EVALUATED AT THE APPLY'S MOVED STATE; HELD OUT, THE BUILDS AGREE.**
+`applyRetainedJacobian()` recovers `J t` as the difference of residuals at
+the state `x` and at `x + s t`, `s t` at `x`'s own size (`s` 1.01e-2 here,
+`‖t‖` 115), with every non-linear term held out of both -- the source and a
+following `τ`'s face term above its floor -- and their derivatives added
+(M-582). This entry measures it on the session's fixture, with the terms
+evaluated at the moved state and subtracted as the "before" arm.
+`RotatingMirror`'s `midplane/theBorderedOperatorBlockByBlock`, run by name:
+the three-species mirror at `k = 2`, level 0, the cut rule with fitted ends,
+26277 unknowns and 66 borders, at the mirror's `τ`, the host's `θ = 10` and
+`θ = 1000`, each build its own solve.
 
 **Block by block at the solved state, single against double:** the labels
 3e-9 apart and the knots 1e-8; at `θ = 10` and 1000 the face reading's
@@ -25204,73 +25204,132 @@ probes:
 | | `θ = 10` | `θ = 1000` |
 |---|---|---|
 | moved state: largest `c` (face points following) | 2.5e11 to 4.6e12 (97 to 122) | 7.2e11 to 9.6e12 (249 to 259) |
-| `‖N( x + s v )‖` | 5.0e6 to 4.2e7 | 1.5e9 to 1.1e10 |
+| `‖N( x + s v )‖`, the face term above the floor there | 5.0e6 to 4.2e7 | 1.5e9 to 1.1e10 |
 | `‖J v‖`, double | 76.6 to 79.5 | 129.7 to 142.8 |
-| `‖J v‖`, single, `τ` not held | 97 to 2990 | 6.1e3 to 1.0e6 |
-| double, not held against held | 7.4e-10 to 6.9e-9 | 5.4e-8 to 8.1e-7 |
-| `‖J v‖`, single, held | 76.7 to 79.7 | 129.6 to 143.0 |
+| `‖J v‖`, single, `N` subtracted | 97 to 2990 | 6.1e3 to 1.0e6 |
+| double, `N` subtracted against held | 7.4e-10 to 6.9e-9 | 5.4e-8 to 8.1e-7 |
+| `‖J v‖`, single, held | 76.7 to 79.7 | 129.7 to 142.9 |
 
 In double the miss is the rounding of `N` at the moved state: `u ‖N‖/s` over
 `‖J v‖` predicts 8.1e-7 for the worst probe, measured 8.1e-7. In single it is
-0.8 to 50 times that prediction, and all of `J v`, and the tangent
-check's probe of `‖A‖` read 8.8e3 for 1.25.
+0.8 to 50 times that prediction, and all of `J v`.
 
-**Held, element by element, single against double**, outside the 300 rows
-where the two builds' operators differ at `θ = 0` (below): 2.3e-7 to 2.6e-7
-at the mirror's `τ`, 2.6e-7 to 1.9e-6 at `θ = 10`, 1.2e-6 to 3.1e-6 at
-`θ = 1000`, where `N'( x ) v` reads the jump `u − û` at the solved state.
-Those 300 rows carry two things the hold does not touch:
-* **the source at the moved state**, the same mechanism: `S( x + s v )`
-  reaches 2e5 where `J v` is 79, and single's `J v` at the mirror's `τ` and at
-  `θ = 10`, two solved states 1e-9 apart, part by 2.1e-2 on that probe (double
-  3.7e-11; `u ‖S‖/s` predicts 1.5e-2 and 2.7e-11), its largest rows off by
-  one or two float ulps of the moved residual there, 1e5, over `s`;
-* **the cut domain**: from the same `.msh`, three boundary faces are
-  essential in one build and not the other (trace dofs 2838-40, 2940-2,
-  2979-81 in double, 2844-6, 2943-5, 2976-8 in single), so the two builds do
-  not solve on the same mesh; where the difference arises is not located.
+**The source** is the same mechanism: `S( x + s v )` reaches 2e5 where `J v`
+is 79. Subtracted, single's `J v` at the mirror's `τ` and at `θ = 10` -- two
+solved states 1e-9 apart, one operator at them -- part by 2.1e-2 on that
+probe (double 3.7e-11; `u ‖S‖/s` predicts 1.5e-2 and 2.7e-11), its largest
+rows off by one or two float ulps of the moved residual there, 1e5, over `s`.
+Held, they part by 1.1e-7 in single, and double's `J v` moves by 4.0e-11 at
+most, its old rounding. Nothing else scales with the moved state: the
+linearity check below reads the same fraction of its bound in both builds.
 
-**The tangent check after it** (`midplane/theGaugeKnotsAreInTheBorderedTangent`
-and `...UnderAFollowingTau`), part 1 against `C u ‖A‖ ‖t‖`:
+**Held, single against double, element by element**, outside the 300 rows
+where the two builds' operators differ (below): 2.3e-7 to 2.6e-7 at the
+mirror's `τ` and at `θ = 10`, 1.2e-6 to 1.5e-6 at `θ = 1000`, where `N'( x ) v`
+reads the jump `u − û` at each build's own solved state. Those 300 rows are
+**the cut domain**: from the same `.msh`, three boundary faces are essential
+in one build and not the other (trace dofs 2838-40, 2940-2, 2979-81 in double,
+2844-6, 2943-5, 2976-8 in single), so the two builds do not solve on the same
+mesh; where the difference arises is not located.
+
+**Linearity** (`midplane/theAppliedOperatorIsLinear`,
+`meq::tests::appliedLinearity()`): the miss `‖A v + A w − A( v + w )‖`
+against `C u ‖A‖ ( ‖v‖ + ‖w‖ )`, `C = 1e3`:
+
+| | double, subtracted | double, held | single, subtracted | single, held |
+|---|---|---|---|---|
+| the mirror's `τ` | 3.8e-9 (3.5e-11) | 2.6e-14 (3.5e-11) | 1.1 (1.9e-2) | 1.3e-5 (1.9e-2) |
+| `θ = 10` | 1.4e-9 (3.5e-11) | 2.7e-14 (3.5e-11) | 0.88 (1.9e-2) | 1.5e-5 (1.9e-2) |
+| `θ = 1000` | 2.7e-9 (6.4e-11) | 6.8e-14 (6.4e-11) | 4.9 (3.4e-2) | 3.2e-5 (3.4e-2) |
+
+The "subtracted" arms carry `N` held at its floor and the source subtracted;
+with `N` neither held nor subtracted (a mutation) double reads 1.4e12 at
+`θ = 1000`.
+
+**The tangent check** (`midplane/theGaugeKnotsAreInTheBorderedTangent` and
+`...UnderAFollowingTau`), part 1 against `C u ‖A‖ ‖t‖`:
 
 | | double | single |
 |---|---|---|
-| the mirror's `τ` | 2.9e-18 (2.6e-14), `‖A‖` 0.696 | 1.5e-9 (1.4e-5), `‖A‖` 0.695 |
-| following, `θ = 1000` | 3.7e-18 (4.6e-14), `‖A‖` 1.248 | 1.7e-9 (2.5e-5), `‖A‖` 1.247 |
-| following, `θ = 1000`, `τ` not held | 1.3e-17 (4.6e-14), `‖A‖` 1.25 | 7.5e-9 (1.7e-1), `‖A‖` 8.8e3 |
+| the mirror's `τ`, held | 2.8e-18 (2.6e-14), `‖A‖` 0.696 | 1.6e-9 (1.4e-5), `‖A‖` 0.695 |
+| following, `θ = 1000`, held | 3.9e-18 (4.6e-14), `‖A‖` 1.248 | 1.9e-9 (2.5e-5), `‖A‖` 1.246 |
+| following, `θ = 1000`, `N` subtracted | 1.3e-17 (4.6e-14), `‖A‖` 1.25 | 7.5e-9 (1.7e-1), `‖A‖` 8.8e3 |
 
 Part 2 does not move: double 35 of 35 at 2.6e-9 and 3.0e-9; in single the
-state's miss reads 3.6e-3 against the difference with the hold and without
-it. `LinearisedSolve`'s following-`τ` tangent (M-573) reads 5.6e-12 in double
-and 2.5e-3 in single, as before.
-
-**Linearity** (`midplane/theAppliedOperatorIsLinear`): the bordered images
-of `v`, `w` and `v + w`, the miss `‖A v + A w − A( v + w )‖` against
-`C u ‖A‖ ( ‖v‖ + ‖w‖ )`, `C = 1e3`. Each of the three moves the state to a
-different place, so what the moved residual carries beyond `J t` is the
-miss. RED IN BOTH BUILDS, on the source at the moved state:
-
-| | double | single |
-|---|---|---|
-| the mirror's `τ` | 3.8e-9 (3.5e-11) | 1.1 (1.9e-2) |
-| `θ = 10` | 1.4e-9 (3.5e-11) | 0.88 (1.9e-2) |
-| `θ = 1000` | 2.7e-9 (6.4e-11) | 4.9 (3.4e-2) |
-| `θ = 10`, the face term neither held nor subtracted | 5.7e9 (2.5e-3) | |
-| `θ = 1000`, the same | 1.4e12 (0.57) | |
-
-The last two rows are a mutation, not the subtracted `N` the hold replaces,
-whose miss in double the block table puts at 8e-7 of `J v`.
+state's miss reads 3.6e-3 against the difference in every arm, the
+reference's own floor. `LinearisedSolve` reads 4.4e-12 to 7.7e-12 in double
+and 2.0e-3 to 2.6e-3 in single, as before.
 
 **Warm against cold in single** (`BandEdgeSweep`'s
-`gf1ResolvesWarmInTheMidplaneGauge`, M-SESSION-12's case) does not move: 2
+`gf1ResolvesWarmInTheMidplaneGauge`, M-SESSION-12's case), with `N` held: 2
 steps warm and 6 cold, state 3.4e-6, labels 2.7e-7, knots 6.3e-8, to the
 printed digit. A session's resolve is Newton's and reaches no retained
-linearisation.
+linearisation, so neither hold reaches it.
 
-**Setup.** `fix/single-following-tau` from `manta/session` at `b2882f3`;
-`builds` double (`install-nocuda`) and single (`install-single`),
-`MKL_NUM_THREADS = 1`, `OMP_NUM_THREADS = 4`. **Reproduce.** `RotatingMirror
---run_test=midplane/theBorderedOperatorBlockByBlock` writes
-`RotatingMirror-blocks-<θ>-<format>.txt` in the working directory, one per
-arm, to compare across the builds; `midplane/theAppliedOperatorIsLinear`;
+**Setup.** `fix/single-following-tau`, `builds` double (`install-nocuda`) and
+single (`install-single`), `MKL_NUM_THREADS = 1`, `OMP_NUM_THREADS = 4`.
+**Reproduce.** `RotatingMirror --run_test=midplane/theBorderedOperatorBlockByBlock`
+writes `RotatingMirror-blocks-<θ>-<format>.txt` in the working directory, one
+per arm, to compare across the builds; `midplane/theAppliedOperatorIsLinear`;
 `BandEdgeSweep --run_test=gf1ResolvesWarmInTheMidplaneGauge`.
+
+### M-582
+
+**THE RETAINED LINEARISATION'S APPLIED `J` HOLDS EVERY NON-LINEAR TERM OUT OF
+THE RESIDUALS IT DIFFERENCES.** `applyRetainedJacobian()` -- what
+`solveLinearised()` and `linearisedTangent()` refine against, and so every
+retained tangent: `solveTangent()`, the `q`-driven loop's, a session's --
+recovers `J t` as `[ A( x + s t ) − A( x ) ]/s` with `s t` at the state's own
+size, and adds the source's `S'( x ) t` and a following `τ`'s `N'( x ) t`
+exactly. `A` is the residual with the source and the face term above the
+floor `τ_b` held out of it (`SourceIntegrator::holdOut()`, read by the host
+element loop, the device integrand and the cut route's hooks;
+`ReactionFollowingStabilization::holdAtFloor()`), so nothing whose size scales
+with the moved state enters the subtraction. Evaluated at `x + s t` and
+subtracted instead, the source and `N` cancel only to the rounding of their own
+size there, which a Boltzmann factor makes any size.
+
+**Linearity** (`meq::tests::appliedLinearity()`, `AppliedLinearity.hpp`): the
+bordered images of `v`, `w` and `v + w`, each moving the state to another
+place, and the miss `‖A v + A w − A( v + w )‖` against
+`C u ‖A‖ ( ‖v‖ + ‖w‖ )`, `C = 1e3`; the source and `N` subtracted, then held.
+
+| fixture | `θ` | double, subtracted | double, held | single, subtracted | single, held |
+|---|---|---|---|---|---|
+| three species, `M = 6`, 2e19, the vacuum's curve, `k = 2`, level 0 (`RotatingMirror`'s `border/theAppliedOperatorIsLinear`) | mirror's `τ` | 8.9 (3.7e-11) | 2.1e-14 (3.7e-11) | NaN | 1.4e-5 (2.0e-2) |
+| | 10 | 8.6e41 (3.8e29; `‖A‖` 7.4e39) | 2.1e-14 (3.7e-11) | NaN | 1.5e-5 (2.0e-2) |
+| the `q`-driven box (`ReconstructionTangent`'s `theLoopsAppliedOperatorIsLinear`) | 1 (constant) | 1.3e-15 (1.9e-12) | 1.3e-15 (1.9e-12) | 7.3e-7 (1.0e-3) | 7.1e-7 (1.0e-3) |
+| | 10 | 1.5e-15 (2.0e-12) | 1.2e-15 (2.0e-12) | 8.3e-7 (1.1e-3) | 6.8e-7 (1.1e-3) |
+
+On the three-species mirror the apply was not an operator at all; geq's
+single-species mirror in the fixed-radius gauge reads round-off either way
+(2.2e-14 in double, 1.2e-5 against 1.9e-2 in single), too mild to show it.
+On the session's three-species mirror in the midplane gauge the same check
+reads 3.8e-9 subtracted and 2.6e-14 held in double, 1.1 and 1.3e-5 in single
+(M-SESSION-13 on `manta/session`, with the operator bisected block by block).
+
+**The `q`-driven loop's tangents** (`ReconstructionTangent`'s
+`theLoopsTangentsWritten`, run by name: the box at `θ = 10`, the tangents
+along knots 0 and 3, refined and bare), before against after, of the largest
+entry: 6.6e-15 and 4.8e-15 refined in double, the bare back-solves to the bit;
+3.9e-6 and 2.1e-6 refined in single, `d psi_ax` 3.8e-8 and 3.8e-7 of itself.
+That is inside single's own floor on the box: single's refined tangents read
+1.1e-5 and 3.2e-6 from double's before and 1.4e-5 and 3.8e-6 after, its bare
+ones 1.3e-4 and 2.0e-5 either way. The box's MHD source is mild at the moved
+state, so the loop's tangents did not carry the defect beyond that floor.
+
+Double's `J v` moves by its old rounding: on the session's mirror 4.0e-11 at
+most. `LinearisedSolve` reads 5.6e-12 on its following-`τ` tangent in double
+and 2.5e-3 in single as before, and its and `TangentConvergence`'s `debug` and
+`cuda` arms pass in the single tree, the device integrand holding the source
+out on the refinement's applies. The cut route's hooks hold it out too; no
+apply reaches them today, the retained linearisation being refused on the
+cut rule under a Device (`addSourceColumns()`, CE-6).
+
+**Setup.** `fix/retained-apply` from `main` at `5e34b28`, double
+(`install-nocuda`) and single (`install-single`), `MKL_NUM_THREADS = 1`,
+`OMP_NUM_THREADS = 4`; "subtracted" is the parent commit. **Reproduce.**
+`RotatingMirror --run_test=border/theAppliedOperatorIsLinear`,
+`ReconstructionTangent --run_test=theLoopsAppliedOperatorIsLinear`, and by name
+`--run_test=theLoopsTangentsWritten`, which writes
+`ReconstructionTangent-tangents-<format>.txt` to compare across commits.

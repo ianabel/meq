@@ -1238,6 +1238,16 @@ namespace
 		externalCut = flags;
 	}
 
+	void SourceIntegrator::holdOut( bool on )
+	{
+		heldOut = on;
+	}
+
+	bool SourceIntegrator::isHeldOut() const
+	{
+		return heldOut;
+	}
+
 	bool SourceIntegrator::externallyCut( int element ) const
 	{
 		return externalCut != nullptr && element >= 0 && element < externalCut->Size()
@@ -3327,8 +3337,9 @@ namespace
 		elvect.SetSize( dof );
 		elvect = 0.0;
 
-		// Carried by upstream's additive element-local term instead.
-		if ( externallyCut( tr.ElementNo ) )
+		// Held out of the residual (holdOut()), or carried by upstream's
+		// additive element-local term instead.
+		if ( heldOut || externallyCut( tr.ElementNo ) )
 			return;
 
 		/*
@@ -4590,26 +4601,39 @@ namespace
 
 	namespace
 	{
-		/// ReactionFollowingStabilization::holdAtFloor() for a scope; a no-op
-		/// on a null stabilisation.
-		class FloorHold
+		/*
+		 * EVERY NON-LINEAR TERM OF THE RESIDUAL HELD OUT, for a scope: the
+		 * source (SourceIntegrator::holdOut(), which the device integrand
+		 * and the cut route's hooks read too) and a reaction-following tau's
+		 * part above its floor (ReactionFollowingStabilization::
+		 * holdAtFloor()). What is left is affine in the state:
+		 * GradShafranovSolver::applyRetainedJacobian()'s residuals. Null
+		 * holds nothing of that kind.
+		 */
+		class NonlinearHold
 		{
 			public:
-				explicit FloorHold( mfem::HDGStabilization *stabilisation )
-					: held( static_cast<ReactionFollowingStabilization *>( stabilisation ) )
+				NonlinearHold( SourceIntegrator *sourceIn, mfem::HDGStabilization *stabilisation )
+					: source( sourceIn ),
+					  following( static_cast<ReactionFollowingStabilization *>( stabilisation ) )
 				{
-					if ( held )
-						held->holdAtFloor( true );
+					if ( source )
+						source->holdOut( true );
+					if ( following )
+						following->holdAtFloor( true );
 				}
-				~FloorHold()
+				~NonlinearHold()
 				{
-					if ( held )
-						held->holdAtFloor( false );
+					if ( source )
+						source->holdOut( false );
+					if ( following )
+						following->holdAtFloor( false );
 				}
-				FloorHold( FloorHold const & ) = delete;
-				FloorHold &operator=( FloorHold const & ) = delete;
+				NonlinearHold( NonlinearHold const & ) = delete;
+				NonlinearHold &operator=( NonlinearHold const & ) = delete;
 			private:
-				ReactionFollowingStabilization *held;
+				SourceIntegrator *source;
+				ReactionFollowingStabilization *following;
 		};
 
 		bool borderLocaliseWanted()
@@ -5018,11 +5042,19 @@ namespace
 		return static_cast< mfem::real_t >( reaction );
 	}
 
+	bool SolverSourceHooks::sourceHeld() const
+	{
+		return solver->sourceIntegrator != nullptr && solver->sourceIntegrator->isHeldOut();
+	}
+
 	bool SolverSourceHooks::cutTerms( bool gradient, mfem::Vector const &potential, mfem::Array<int> const *&elements,
 	                                  int const *&flags, mfem::Vector const *&terms )
 	{
 		GradShafranovSolver &s = *solver;
 		if ( s.sourceIntegrator == nullptr || !s.sourceIntegrator->cutRuleApplies() )
+			return false;
+		// The residual's source held out: the cut elements carry none either.
+		if ( !gradient && s.sourceIntegrator->isHeldOut() )
 			return false;
 		/*
 		 * IN FORCE AND NOT AVAILABLE IS AN ERROR, NEVER A FALL-THROUGH: the
@@ -17816,16 +17848,18 @@ namespace
 				held->essential[ i ] = blockOffsets[ 2 ] + essential[ i ];
 		}
 		/*
-		 * BESIDE A REACTION-FOLLOWING tau, the residual with tau held at its
-		 * floor first (FloorHold): the affine part's reference, below. Before
-		 * Newton's residual, which the gradient must follow.
+		 * THE RESIDUAL'S AFFINE PART AT THE STATE, every non-linear term held
+		 * out (NonlinearHold): what J's apply differences against
+		 * (applyRetainedJacobian()). Before Newton's residual, which the
+		 * gradient must follow.
 		 */
-		mfem::Vector atFloor;
-		if ( reactionStabilization )
+		if ( sourceIntegrator == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::linearise: a non-linear source with no "
+			                        "SourceIntegrator, so its term cannot be held out of the residual" );
+		held->linearAtState.SetSize( held->npc->Height() );
 		{
-			FloorHold const hold( reactionStabilization.get() );
-			atFloor.SetSize( held->npc->Height() );
-			held->npc->Mult( state, atFloor );
+			NonlinearHold const hold( sourceIntegrator, reactionStabilization.get() );
+			held->npc->Mult( state, held->linearAtState );
 		}
 		mfem::Vector residual( held->npc->Height() );
 		held->npc->Mult( state, residual );
@@ -17836,18 +17870,6 @@ namespace
 		held->generation = hybridizationGeneration;
 		retained = held;
 
-		/*
-		 * THE AFFINE PART AT THE STATE, R( x ) - S( x ), S the source term as
-		 * SourceIntegrator assembles it on the plasma's elements, and beside
-		 * a reaction-following tau R with tau held at its floor tau_b: what
-		 * J's apply differences against (applyRetainedJacobian()).
-		 */
-		held->linearAtState = atFloor.Size() > 0 ? atFloor : residual;
-		{
-			mfem::Vector source;
-			sourceTerm( PlasmaQuantity::SourceValue, state, nullptr, source );
-			held->linearAtState -= source;
-		}
 
 		/*
 		 * THE BORDER, in the bordered Newton's order: psi_ax, psi_bnd, the
@@ -18374,32 +18396,29 @@ namespace
 	{
 		/*
 		 * J t, APPLIED AND NOT THROUGH THE FACTORS: the residual is
-		 * R( x ) = A( x ) + S( psi ), A affine -- the HDG blocks, the faces,
-		 * the data -- and S the source term. So
+		 * R( x ) = A( x ) + S( psi ) + N( x ), A affine -- the HDG blocks,
+		 * the faces at the floor tau_b, the data -- S the source term and N,
+		 * beside a reaction-following tau, its face term above the floor.
+		 * THE LINEAR PART IS RECOVERED AS THE DIFFERENCE OF RESIDUALS THAT
+		 * HOLD EVERY NON-LINEAR TERM OUT (NonlinearHold: A alone), and the
+		 * non-linear terms' derivatives are added exactly:
 		 *
-		 *     J t = [ ( R - S )( x + s t ) - ( R - S )( x ) ]/s + S'( psi ) t
+		 *     J t = [ A( x + s t ) - A( x ) ]/s + S'( psi ) t + N'( x ) t
 		 *
-		 * EXACTLY, for any s: the bracket is A's linear part and S' is
-		 * SourceIntegrator's own dF/dpsi, which the factorised gradient
-		 * holds. s puts s t at the state's own size, so the difference is no
-		 * worse conditioned than the residual Newton evaluates.
+		 * for any s, S' SourceIntegrator's own dF/dpsi and N' EvalGrad()'s
+		 * d tau/d psi through addReactionFaceExcess() -- what the factorised
+		 * gradient holds. s puts s t at the state's own size, so the
+		 * difference is no worse conditioned than the residual Newton
+		 * evaluates.
 		 *
-		 * BESIDE A REACTION-FOLLOWING tau the face term is not affine, so it
-		 * goes with S: N, its part above the floor tau_b, is left out of both
-		 * residuals by evaluating them with tau HELD AT tau_b (FloorHold;
-		 * linearAtState is the held residual at x), and N'( x ) t is added
-		 * (addReactionFaceExcess()), with EvalGrad()'s d tau/d psi -- what
-		 * the factorised gradient holds. R - S - N is affine, tau_b being
-		 * state independent.
-		 *
-		 * HELD, NOT EVALUATED AND SUBTRACTED: x + s t is a state at x's own
-		 * distance from it, where c = ( 1/R ) dF/dpsi may be any size -- on
-		 * the rotating mirror up to 1e11 times its largest value at x, so
-		 * the face term there is 1e10 where J t is 1e2 -- and N( x + s t )
-		 * subtracted from the residual cancels it only to the rounding of
-		 * that size: 8e-7 of J t in double and all of it in single, where a
-		 * probe of ||J|| reads 8.8e3 for 1.25 (MEASUREMENTS.md M-582). Held,
-		 * the residuals are of the floor's size, as without a following tau.
+		 * HELD OUT, NOT EVALUATED AND SUBTRACTED, so that nothing whose size
+		 * scales with the moved state enters the subtraction: x + s t is a
+		 * state at x's own distance from it, where the source and c =
+		 * ( 1/R ) dF/dpsi may be any size -- on a rotating mirror, through
+		 * its Boltzmann factors, orders of magnitude above J t -- and a term
+		 * evaluated there and subtracted cancels only to the rounding of its
+		 * own size, which in single can be all of J t (MEASUREMENTS.md
+		 * M-582). A alone is of the operator's own size there.
 		 */
 		out.SetSize( t.Size() );
 		zeroOnHost( out );
@@ -18412,13 +18431,8 @@ namespace
 		moved.Add( s, t );
 		mfem::Vector difference( t.Size() );
 		{
-			FloorHold const hold( reactionStabilization.get() );
+			NonlinearHold const hold( sourceIntegrator, reactionStabilization.get() );
 			retained->npc->Mult( moved, difference );
-		}
-		{
-			mfem::Vector source;
-			sourceTerm( PlasmaQuantity::SourceValue, moved, nullptr, source );
-			difference -= source;
 		}
 		difference -= retained->linearAtState;
 		sourceTerm( PlasmaQuantity::SourceSlope, retained->state, &t, out );
