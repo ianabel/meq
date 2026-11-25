@@ -25600,11 +25600,55 @@ fit residual.
     minutes, refining rung after rung.
   - The positions are therefore good to about 1e-6, and dR/dV, which
     differentiates them across psi nodes, to about 1e-4.
-  - Two changes would remove it. One is evaluating ψ~ from its float degrees
-    of freedom in double arithmetic, which would make the contour a smooth
-    piecewise polynomial again. The other is reading dR/dV from q_h as
-    N + c t along each line, as the extraction did. Both are design choices,
-    and neither is made here.
+
+
+**Single, with ψ~ read in double (the user's decision).**
+`meq::inverseBandFlux()` now evaluates ψ~ and its gradient in double
+arithmetic from the float degrees of freedom, at the point itself. That
+covers the element's map, a double Newton for the reference point, and a
+nodal basis on the element's own nodes through a double Vandermonde. It is the
+single-precision rule's limited promotion at an amplifier, and the band's
+Newton then runs to double's epsilon.
+
+`theBandReadsThePotentialInDouble`:
+
+| | double | single |
+|---|---|---|
+| agreement with MFEM's own evaluation, ψ~ | 3.0e-14 | 1.8e-6 |
+| agreement, grad ψ~ | 1.1e-13 | 5.0e-5 |
+| third differences along a micron | 4.2e-16 | 5.7e-16 |
+
+In single, the disagreement is MFEM's float evaluation: the point rounded to
+float, and a float inverse map. In both builds the third differences sit at
+double's round-off, where the float evaluation sat at float's.
+
+What it changed in single, at level 2 (`k = 2`):
+
+| | before | after | double |
+|---|---|---|---|
+| vacuum dR/dV | 2.5e-4 | 1.7e-5 | 4.3e-7 |
+| asymmetric dR/dV | 1.6e-4 | 1.7e-5 | 3.8e-7 |
+| vacuum R_max | 8.7e-7 | 7.0e-7 | 7.8e-9 |
+| vacuum B | 7.3e-6 | 7.2e-6 | 3.7e-6 |
+| driver dR_dV | 3.4e-6 | 4.8e-6 | 2.8e-7 |
+
+- **The driver in single** is green in every quantity but dR_dV (rate 1.68).
+- **Still red in single:**
+  - the vacuum's R_max, B and dR/dV at k = 2;
+  - at k = 3, every quantity: its level-1 errors in double are under 1e-6;
+  - the asymmetric case's R_max, B, dR/dV and V.
+- **The cause is the solve's own data, not the evaluation.** The evaluation
+  is now smooth to double's round-off (the third differences). B is read from
+  q_h, which the band does not touch, and it differs between the builds by
+  about 4e-6 of B at level 2. That is the single solve's own error, at
+  element scale.
+- **Why dR/dV is the worst.** It differentiates the band's contours across ψ
+  nodes, so it amplifies that element-scale error in the degrees of freedom.
+  R_max reads the outer line's extreme.
+- **The other route.** Reading dR/dV and V′ from q_h along each line
+  (N + c t, and V′ = 2π∮dl/B) would carry q_h's error instead, about
+  4e-6. That is below the 1.7e-5 here, but above double's 4e-7. Not done;
+  reported first.
 
 **Spline ends' caps.** The `smoothEnds` study path took V's caps on the
 polygon while the ends were the splines through it. `BandEnds::smooth` and

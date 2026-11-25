@@ -247,6 +247,13 @@ have settled the method.
   is the natural cubic spline through the same vertices (`meq::splineEnd()`,
   `Run::InverseBandRequest::smoothEnds`): ψ geometric to 9e-10 m at 25 nodes, the
   gap to ψ̃ unmoved (M-580). It is revisited only if a slot misses 5e-7.
+  Where a vertex sits where the lines meet the ends (a test's bent polygon,
+  M-585), a line read between ψ nodes misses its end by 2.8e-5 m, and V′ and
+  dR/dV part from their differences by 1e-4, the same at every h. This waits on
+  the user. The spline has its own floor, two orders milder: its third
+  derivative jumps at its vertices. With bent spline ends, V′ against the
+  difference of V stops at 1.7e-6, once V's caps are taken on the spline
+  (`BandEnds::smooth`, M-586).
 - **ψ is smooth enough for Chebyshev** in the band: geometric in the interior,
   the corners the only floor (M-580). Elements in ψ are not needed.
 - **Where the band meets the cut rule.** In the band the inverse solve is

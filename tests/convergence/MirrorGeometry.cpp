@@ -43,6 +43,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <type_traits>
 #include <variant>
 #include <memory>
 #include <string>
@@ -59,6 +60,7 @@
 #include "meq/InverseBandField.hpp"
 #include "meq/MirrorExtraction.hpp"
 #include "meq/MirrorGeometry.hpp"
+#include "meq/PointLocator.hpp"
 #include "meq/Sampler.hpp"
 
 #include "RoundOffFloor.hpp"
@@ -740,6 +742,86 @@ BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 		std::printf( "\n" );
 		std::fflush( stdout );
 	}
+}
+
+/*
+ * THE BAND READS psi~ IN DOUBLE FROM ITS DOFS (meq::inverseBandFlux(),
+ * MEASUREMENTS.md M-586): at points over the box, it is MFEM's own
+ * evaluation of the solved vacuum's psi~ and gradient to MFEM's arithmetic --
+ * 1e-12 of the scale in double; in single, 64 and 1024 epsilon of float for
+ * psi~ and its gradient, MFEM's float evaluation's own error -- and along a
+ * micron of a line its third differences sit at double's round-off in either
+ * build.
+ */
+BOOST_AUTO_TEST_CASE( theBandReadsThePotentialInDouble )
+{
+	Solved const solved = solveVacuum( 0, 2 );
+	mfem::GridFunction const &potential = solved.solve->solver->continuousPotential();
+	meq::BandFlux const flux = meq::inverseBandFlux( potential );
+	std::vector<double> radius, z;
+	for ( int i = 0; i <= 10; ++i )
+		for ( int j = 0; j <= 20; ++j )
+		{
+			radius.push_back( 0.12 + 0.21*i/10.0 );
+			z.push_back( -1.3 + 2.6*j/20.0 );
+		}
+	std::vector<double> psi, dR, dZ;
+	flux( radius, z, psi, dR, dZ );
+	// MFEM's own, at the float-rounded point in single.
+	mfem::Mesh &mesh = *potential.FESpace()->GetMesh();
+	meq::PointLocator locator( mesh );
+	mfem::Vector positions( static_cast<int>( 2*radius.size() ) );
+	for ( std::size_t m = 0; m < radius.size(); ++m )
+	{
+		positions( static_cast<int>( m ) ) = static_cast<mfem::real_t>( radius[ m ] );
+		positions( static_cast<int>( radius.size() + m ) ) = static_cast<mfem::real_t>( z[ m ] );
+	}
+	locator.locate( positions );
+	double scale = 0.0, gradientScale = 0.0, worst = 0.0, worstGradient = 0.0;
+	mfem::IsoparametricTransformation transformation;
+	mfem::Vector gradient( 2 );
+	std::vector<double> mfemPsi( radius.size() ), mfemR( radius.size() ), mfemZ( radius.size() );
+	for ( std::size_t m = 0; m < radius.size(); ++m )
+	{
+		mfem::IntegrationPoint ip;
+		ip.Set2( locator.references()( static_cast<int>( 2*m ) ), locator.references()( static_cast<int>( 2*m + 1 ) ) );
+		mesh.GetElementTransformation( locator.elements()[ static_cast<int>( m ) ], &transformation );
+		transformation.SetIntPoint( &ip );
+		mfemPsi[ m ] = potential.GetValue( transformation, ip );
+		potential.GetGradient( transformation, gradient );
+		mfemR[ m ] = gradient( 0 );
+		mfemZ[ m ] = gradient( 1 );
+		scale = std::max( scale, std::abs( mfemPsi[ m ] ) );
+		gradientScale = std::max( gradientScale, std::hypot( mfemR[ m ], mfemZ[ m ] ) );
+	}
+	for ( std::size_t m = 0; m < radius.size(); ++m )
+	{
+		worst = std::max( worst, std::abs( psi[ m ] - mfemPsi[ m ] ) );
+		worstGradient = std::max( worstGradient, std::hypot( dR[ m ] - mfemR[ m ], dZ[ m ] - mfemZ[ m ] ) );
+	}
+	// MFEM's own arithmetic is the bound: in single, measured 1.8e-6 of psi~
+	// and 5.0e-5 of its gradient, at the float-rounded point and through a
+	// float inverse map -- what the promotion replaces.
+	bool const single = std::is_same_v<mfem::real_t, float>;
+	double const u = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+	std::printf( "\n  the band's psi~ in double against MFEM's: %.2e of psi~, %.2e of grad psi~\n", worst/scale,
+	             worstGradient/gradientScale );
+	BOOST_TEST( worst <= ( single ? 64.0*u : 1.0e-12 )*scale );
+	BOOST_TEST( worstGradient <= ( single ? 1024.0*u : 1.0e-12 )*gradientScale );
+
+	// A micron of a line, in 100 steps: third differences.
+	std::vector<double> lineR, lineZ;
+	for ( int k = 0; k <= 100; ++k )
+	{
+		lineR.push_back( 0.2 + 1.0e-8*k );
+		lineZ.push_back( 0.3 + 0.5e-8*k );
+	}
+	flux( lineR, lineZ, psi, dR, dZ );
+	double third = 0.0;
+	for ( std::size_t k = 3; k < psi.size(); ++k )
+		third = std::max( third, std::abs( psi[ k ] - 3.0*psi[ k - 1 ] + 3.0*psi[ k - 2 ] - psi[ k - 3 ] ) );
+	std::printf( "  its third differences along a micron: %.2e of psi~\n", third/scale );
+	BOOST_TEST( third <= 1.0e-13*scale );
 }
 
 /*
