@@ -388,12 +388,11 @@ namespace
 	/*
 	 * WHETHER A RUNG CAN DECIDE THE STATUS CODES. On the vacuum's throat B
 	 * rises all the way to it, so B_throat/B_max is one and each bit sits
-	 * exactly delta = 1e-3 from its threshold. The family reads B off the
-	 * band, which carries psi_h's error, so a bit is decided only once B's
-	 * error is well under delta: a tenth of it, RMS. Coarser rungs print
-	 * their mismatches and assert none. (The extraction raised each line's
-	 * threshold by its own fit residual instead; the band has no such
-	 * residual.)
+	 * exactly delta = 1e-3 from its threshold. The family reads B from q_h,
+	 * which carries the discretisation's error, and raises each line's
+	 * threshold by the tail of B's interpolant at the band's nodes; a bit
+	 * is decided only once B's error is well under delta, a tenth of it,
+	 * RMS. Coarser rungs print their mismatches and assert none.
 	 */
 	bool statusDecided( GeometryErrors const &e )
 	{
@@ -472,6 +471,22 @@ namespace
 		return out;
 	}
 
+	/// B as the extraction sampled it: q relabelled, continued with its
+	/// gradient (meq::GridSampler).
+	meq::BandFamilyField sampledField( Solved const &solved )
+	{
+		mfem::Mesh *mesh = solved.domain->sub.get();
+		mfem::GridFunction const *field = solved.field.get();
+		return [ mesh, field ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                        std::vector<double> &bR, std::vector<double> &bZ )
+		{
+			meq::GridSampler sampler( *mesh, radius, z );
+			double const outside = std::numeric_limits<double>::quiet_NaN();
+			sampler.sampleComponentWithGradient( *field, 0, bR, outside );
+			sampler.sampleComponentWithGradient( *field, 1, bZ, outside );
+		};
+	}
+
 	/// The throat planes | z | = vacuumThroat, the extraction's ends.
 	meq::BandEnds throatPlanes()
 	{
@@ -482,13 +497,14 @@ namespace
 	 * THE SOLVED VACUUM'S FAMILY, OFF THE INVERSE BAND: psi~ + psi_c on the
 	 * band's sides (meq::inverseBandFlux()), no source, @a ends, the labels
 	 * psi_N = 0 and 1 at the electrode's and the limiter's points, the band
-	 * psi_N in [ @a alpha, 1 - @a alpha ] at its derived counts, and V
-	 * measured from the inner label's own line -- as meq::Run reads the run's
-	 * family, without a Run.
+	 * psi_N in [ @a alpha, 1 - @a alpha ] at its derived counts, V measured
+	 * from the inner label's own line, and B from q_h at the lines' points
+	 * -- as meq::Run reads the run's family, without a Run.
 	 */
 	meq::MirrorGeometry vacuumFamily( Solved const &solved, double alpha, meq::BandEnds const &ends,
-	                                  meq::BandFamilyOptions const &options )
+	                                  meq::BandFamilyOptions options )
 	{
+		options.field = sampledField( solved );
 		meq::GradShafranovSolver const &solver = *solved.solve->solver;
 		meq::BandFlux const flux = meq::inverseBandFlux( solver.continuousPotential(), solver.conductorField() );
 		std::vector<double> psi, dR, dZ;
@@ -1337,12 +1353,14 @@ namespace
  * k = 2 is, in every quantity.
  *
  * B AT THE THROAT NODES, s = -+1, IS ITS OWN QUANTITY, B_throats, and B the
- * nodes inside them. In double, against level 3, B_throats is 2.7e-6 RMS of B
- * at level 1 and 2.0e-6 at level 2: a rate of 0.43, where B inside runs at
- * 6.1. k = 3 at level 1 is no closer, at 3.7e-6. The worst throat nodes are
- * the same, 3.6e-6 and 3.3e-6 at level 2, with the band held at 65 x 2 x 65,
- * so this is not the band's truncation. The ends are the support's cutoff,
- * where F jumps. The two B_throats assertions are red, and open.
+ * nodes inside them. B is q_h's at the line's points (Run's bandFamily()),
+ * and the throats lie on the box's ends, element faces where q_h is
+ * two-valued: read from inside the box, B_throats runs at 3.6. Read on the
+ * face itself, the sampler took the element beyond the end for some lines,
+ * where q_h converges at 1.3 to 2.7 against 3.5 to 4.8 on the support's
+ * side, and the rate fell to 2.4 (MEASUREMENTS.md M-586). The field a
+ * micron either side of the first rung's throat nodes is printed, line by
+ * line, with its jump across the end.
  *
  * THE STATUS CODES ARE THE SAME ON EVERY RUNG, AND NONE IS SET. The throat
  * is the packs' centre plane, and B's maximum along a line sits a small
@@ -1371,7 +1389,9 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		int order = 0, level = 0;
 		std::map<std::string, std::vector<double>> values;
 		std::vector<double> status;
+		std::vector<double> inside, outside;   ///< |B| a micron either side of the first rung's throat nodes
 	};
+	std::vector<double> probeR, probeZ;
 	auto solved = [ & ]( int order, int level )
 	{
 		Rung rung;
@@ -1404,6 +1424,28 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		rung.values[ "B" ] = inside;
 		rung.values[ "B_throats" ] = throats;
 		rung.status = column( *group, meq::mirrorStatusName );
+		// The solved field a micron either side of the first rung's throat
+		// nodes: on the support's side of its end, and beyond it.
+		{
+			std::vector<double> const r = column( *group, "R" ), z = column( *group, "Z" );
+			if ( probeR.empty() )
+				for ( std::size_t m = 0; m + 16 < r.size(); m += 17 )
+					for ( std::size_t j : { m, m + 16 } )
+					{
+						probeR.push_back( r[ j ] );
+						probeZ.push_back( z[ j ] );
+					}
+			for ( int side : { 1, -1 } )
+			{
+				std::vector<double> zs = probeZ;
+				for ( double &value : zs )
+					value -= side*1.0e-6*( value > 0.0 ? 1.0 : -1.0 );
+				meq::Run::Samples const found = run.sampleAt( probeR, zs );
+				std::vector<double> &into = side == 1 ? rung.inside : rung.outside;
+				for ( std::size_t m = 0; m < probeR.size(); ++m )
+					into.push_back( std::hypot( found.bR[ m ], found.bZ[ m ] ) );
+			}
+		}
 		std::printf( "    k = %d, level %d: the band at", order, level );
 		for ( char const *count : { "band_psi_nodes", "band_sigma_domains", "band_sigma_nodes" } )
 			if ( meq::DatasetAttribute const *attribute = group->attribute( count ) )
@@ -1458,6 +1500,34 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		            "level 1: k = 3's " << name << " is no closer to the finest than k = 2's" );
 	}
 	std::printf( "\n" );
+	// B at the throats line by line, lower and upper, against the finest.
+	for ( std::size_t r : { 0u, 1u, 3u } )
+	{
+		std::vector<double> const &b = rungs[ r ].values.at( "B_throats" );
+		std::vector<double> const &f = finest.values.at( "B_throats" );
+		std::printf( "      B_throats, k = %d, level %d, by line (lower, upper):", rungs[ r ].order, rungs[ r ].level );
+		for ( std::size_t m = 0; m + 1 < b.size(); m += 2 )
+			std::printf( " %.1e %.1e", std::abs( b[ m ] - f[ m ] )/f[ m ], std::abs( b[ m + 1 ] - f[ m + 1 ] )/f[ m + 1 ] );
+		std::printf( "\n" );
+	}
+	// The same a micron inside the support and a micron beyond it, at fixed points.
+	for ( std::size_t r : { 0u, 1u, 3u } )
+		for ( int side : { 1, -1 } )
+		{
+			std::vector<double> const &b = side == 1 ? rungs[ r ].inside : rungs[ r ].outside;
+			std::vector<double> const &f = side == 1 ? finest.inside : finest.outside;
+			std::printf( "      |B| %s the end, k = %d, level %d, by line (lower, upper):", side == 1 ? "inside" : "beyond",
+			             rungs[ r ].order, rungs[ r ].level );
+			for ( std::size_t m = 0; m < b.size(); ++m )
+				std::printf( " %.1e", std::abs( b[ m ] - f[ m ] )/f[ m ] );
+			std::printf( "\n" );
+		}
+	{
+		std::printf( "      the jump across the end at the finest, relative:" );
+		for ( std::size_t m = 0; m < finest.inside.size(); ++m )
+			std::printf( " %.1e", std::abs( finest.inside[ m ] - finest.outside[ m ] )/finest.inside[ m ] );
+		std::printf( "\n" );
+	}
 	std::printf( "      status by rung:" );
 	for ( Rung const &rung : rungs )
 	{

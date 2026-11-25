@@ -5,6 +5,7 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 
 namespace meq
 {
@@ -163,8 +164,8 @@ namespace meq
 			}
 			out.vPrime = sign*2.0*pi*inverseField;
 			out.length = length;
-			out.rawVolume = pi*( volume + polygonCap( ends.lowerRadius, ends.lowerZ, line.r.front() )
-			                     - polygonCap( ends.upperRadius, ends.upperZ, line.r.back() ) );
+			out.rawVolume = pi*( volume + endCap( ends.lowerRadius, ends.lowerZ, ends.smooth, line.r.front() )
+			                     - endCap( ends.upperRadius, ends.upperZ, ends.smooth, line.r.back() ) );
 			return out;
 		}
 
@@ -206,6 +207,30 @@ namespace meq
 		return sum;
 	}
 
+	double endCap( std::vector<double> const &r, std::vector<double> const &z, bool smooth, double radius )
+	{
+		if ( !smooth || r.size() < 3 )
+			return polygonCap( r, z, radius );
+		BandEnd const end = splineEnd( r, z );
+		double const node = std::sqrt( 0.6 );
+		double const weights[ 3 ] = { 5.0/9.0, 8.0/9.0, 5.0/9.0 };
+		double sum = 0.0;
+		for ( std::size_t i = 1; i < r.size() && r[ i - 1 ] < radius; ++i )
+		{
+			double const a = r[ i - 1 ], b = std::min( r[ i ], radius );
+			double const middle = 0.5*( a + b ), half = 0.5*( b - a );
+			int k = 0;
+			for ( double const x : { -node, 0.0, node } )
+			{
+				double const at = middle + half*x;
+				double height = 0.0, slope = 0.0;
+				end( at, height, slope );
+				sum += weights[ k++ ]*half*at*at*slope;
+			}
+		}
+		return sum;
+	}
+
 	double bandLineVolume( BandAxis const &sigmaAxis, std::vector<double> const &radius,
 	                       std::vector<double> const &z, BandEnds const &ends )
 	{
@@ -221,8 +246,8 @@ namespace meq
 				zS += sigmaAxis.derivative[ j*ns + l ]*z[ l ];
 			volume += weights[ j ]*radius[ j ]*radius[ j ]*zS;
 		}
-		return pi*( volume + polygonCap( ends.lowerRadius, ends.lowerZ, radius.front() )
-		            - polygonCap( ends.upperRadius, ends.upperZ, radius.back() ) );
+		return pi*( volume + endCap( ends.lowerRadius, ends.lowerZ, ends.smooth, radius.front() )
+		            - endCap( ends.upperRadius, ends.upperZ, ends.smooth, radius.back() ) );
 	}
 
 	MirrorGeometry inverseBandFamily( InverseBandSolution const &band, double psiInner, double psiBoundary,
@@ -299,11 +324,6 @@ namespace meq
 			out.length = reading.length;
 			out.lengthLower = reading.length*( s0 + 1.0 )/2.0;
 			out.lengthUpper = reading.length*( 1.0 - s0 )/2.0;
-			out.bMidplane = line.field( s0 );
-			out.bThroatLower = line.field( -1.0 );
-			out.bThroatUpper = line.field( 1.0 );
-			out.ratioLower = out.bThroatLower/out.bMidplane;
-			out.ratioUpper = out.bThroatUpper/out.bMidplane;
 			out.modes = domainNodes;
 
 			// A dense sampling of each domain: R's extremes and B's shape.
@@ -351,6 +371,73 @@ namespace meq
 			out.rMax = extreme( true );
 			out.rMin = extreme( false );
 
+			// The nodes' sigma.
+			std::vector<double> nodeSigma( nodes ), nodeSigmaPrime( nodes );
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				double const s = family.s[ j ];
+				nodeSigma[ j ] = j <= midplaneNode ? s0 + s*( 1.0 + s0 ) : s0 + s*( 1.0 - s0 );
+				nodeSigmaPrime[ j ] = reading.sigmaMidplanePrime*( j <= midplaneNode ? 1.0 + s : 1.0 - s );
+			}
+
+			/*
+			 * EVERY B THE LINE IS READ FOR, AT ONCE: the midplane, the two
+			 * throats, the nodes, the band's own sigma nodes (the status's
+			 * floor) and the dense samples (the status). From the solved
+			 * field at the line's points where one is given, off the map
+			 * otherwise.
+			 */
+			std::vector<double> sigmas{ s0, -1.0, 1.0 };
+			sigmas.insert( sigmas.end(), nodeSigma.begin(), nodeSigma.end() );
+			std::size_t const bandAt = sigmas.size();
+			sigmas.insert( sigmas.end(), band.sigmaAxis.nodes.begin(), band.sigmaAxis.nodes.end() );
+			std::size_t const samplesAt = sigmas.size();
+			sigmas.insert( sigmas.end(), samples.begin(), samples.end() );
+			std::vector<double> fieldAt( sigmas.size() );
+			if ( options.field )
+			{
+				/*
+				 * THE THROATS FROM INSIDE THE BOX. A line's ends lie on the
+				 * box's ends, which on a fitted mesh are element faces, and
+				 * q_h is two-valued there: the sampler takes whichever
+				 * element it locates the point in. Beyond the end, outside
+				 * the support, q_h converges at 1.3 to 2.7 against 3.5 to
+				 * 4.8 on the support's side (MEASUREMENTS.md M-586), and
+				 * the band lies on that side. So the ends are read a
+				 * billionth of the line's sigma inside, 1e-9 of B's scale
+				 * away.
+				 */
+				double constexpr inside = 1.0e-9;
+				std::vector<double> radius( sigmas.size() ), z( sigmas.size() ), bR, bZ;
+				for ( std::size_t m = 0; m < sigmas.size(); ++m )
+				{
+					double const at = std::clamp( sigmas[ m ], -1.0 + inside, 1.0 - inside );
+					radius[ m ] = line.at( line.r, at );
+					z[ m ] = line.at( line.z, at );
+				}
+				options.field( radius, z, bR, bZ );
+				if ( bR.size() != sigmas.size() || bZ.size() != sigmas.size() )
+					throw std::invalid_argument( "meq::inverseBandFamily: the field gave " + std::to_string( bR.size() )
+					                             + " values for " + std::to_string( sigmas.size() ) + " points" );
+				for ( std::size_t m = 0; m < sigmas.size(); ++m )
+				{
+					fieldAt[ m ] = std::hypot( bR[ m ], bZ[ m ] );
+					if ( !std::isfinite( fieldAt[ m ] ) )
+						throw std::runtime_error( "meq::inverseBandFamily: the field is not finite at ( "
+						                          + std::to_string( radius[ m ] ) + ", " + std::to_string( z[ m ] )
+						                          + " ), on the line at psi_N = " + std::to_string( psiN ) );
+				}
+			}
+			else
+				for ( std::size_t m = 0; m < sigmas.size(); ++m )
+					fieldAt[ m ] = line.field( sigmas[ m ] );
+
+			out.bMidplane = fieldAt[ 0 ];
+			out.bThroatLower = fieldAt[ 1 ];
+			out.bThroatUpper = fieldAt[ 2 ];
+			out.ratioLower = out.bThroatLower/out.bMidplane;
+			out.ratioUpper = out.bThroatUpper/out.bMidplane;
+
 			// The nodes.
 			out.radius.resize( nodes );
 			out.z.resize( nodes );
@@ -358,13 +445,11 @@ namespace meq
 			out.dRdV.resize( nodes );
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
-				double const s = family.s[ j ];
-				double const sigma = j <= midplaneNode ? s0 + s*( 1.0 + s0 ) : s0 + s*( 1.0 - s0 );
-				double const sigmaPrime = reading.sigmaMidplanePrime*( j <= midplaneNode ? 1.0 + s : 1.0 - s );
+				double const sigma = nodeSigma[ j ];
 				out.radius[ j ] = line.at( line.r, sigma );
 				out.z[ j ] = line.at( line.z, sigma );
-				out.field[ j ] = line.field( sigma );
-				out.dRdV[ j ] = ( line.at( line.rp, sigma ) + line.at( line.rs, sigma )*sigmaPrime )/out.vPrime;
+				out.field[ j ] = fieldAt[ 3 + j ];
+				out.dRdV[ j ] = ( line.at( line.rp, sigma ) + line.at( line.rs, sigma )*nodeSigmaPrime[ j ] )/out.vPrime;
 			}
 
 			// THE STATUS, off B along the line; its floor the tail of B's
@@ -376,9 +461,8 @@ namespace meq
 				lasts.push_back( band.sigmaAxis.size() - 1 );
 				for ( std::size_t last : lasts )
 				{
-					std::vector<double> b;
-					for ( std::size_t j = first; j <= last; ++j )
-						b.push_back( line.field( band.sigmaAxis.nodes[ j ] ) );
+					std::vector<double> const b( fieldAt.begin() + static_cast<std::ptrdiff_t>( bandAt + first ),
+					                             fieldAt.begin() + static_cast<std::ptrdiff_t>( bandAt + last + 1 ) );
 					std::vector<double> const c = chebyshevCoefficients( b );
 					residual = std::max( residual, std::abs( c.back() ) );
 					first = last + 1;
@@ -390,9 +474,10 @@ namespace meq
 			double least = std::min( { out.bThroatLower, out.bThroatUpper, out.bMidplane } );
 			double mostLower = std::max( out.bThroatLower, out.bMidplane );
 			double mostUpper = std::max( out.bThroatUpper, out.bMidplane );
-			for ( double sigma : samples )
+			for ( std::size_t k = 0; k < samples.size(); ++k )
 			{
-				double const b = line.field( sigma );
+				double const sigma = samples[ k ];
+				double const b = fieldAt[ samplesAt + k ];
 				least = std::min( least, b );
 				if ( sigma <= s0 )
 					mostLower = std::max( mostLower, b );

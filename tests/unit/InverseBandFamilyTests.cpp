@@ -209,6 +209,123 @@ BOOST_AUTO_TEST_CASE( theFamilysDefaultsAreTheBandsOwnNodes )
 }
 
 /*
+ * B FROM A GIVEN FIELD (BandFamilyOptions::field): every B the family reads
+ * is that field's |B| at the line's own points, the geometry the band's.
+ * Given the closed form's own field, B_R = -psi_Z/R and B_Z = psi_R/R, the
+ * nodes' B, the midplane's and the ratios are the closed form at the nodes'
+ * positions to round-off, and the throats' to the 1e-9 inside the ends they
+ * are read at; the geometry is the same family's
+ * as without it, to the bit; and a field that answers the wrong number of
+ * points is refused.
+ */
+BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
+{
+	CircleBand const band;
+	meq::InverseBandSolution const solution = solve( band, 13, 9 );
+	auto exact = [ &band ]( double r, double z ) { return std::hypot( r - band.centre, z )/r; };
+	meq::BandFamilyOptions options;
+	options.lines = 5;
+	options.nodes = 17;
+	meq::MirrorGeometry const mapped = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+	                                                          0.0, endsOf( band ), options );
+	std::size_t calls = 0;
+	options.field = [ &band, &calls ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                   std::vector<double> &bR, std::vector<double> &bZ )
+	{
+		++calls;
+		bR.resize( radius.size() );
+		bZ.resize( radius.size() );
+		for ( std::size_t m = 0; m < radius.size(); ++m )
+		{
+			bR[ m ] = -z[ m ]/radius[ m ];
+			bZ[ m ] = ( radius[ m ] - band.centre )/radius[ m ];
+		}
+	};
+	meq::MirrorGeometry const sampled = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+	                                                           0.0, endsOf( band ), options );
+	BOOST_TEST( calls == 5u );
+	double worst = 0.0;
+	for ( std::size_t l = 0; l < sampled.lines.size(); ++l )
+	{
+		meq::MirrorFieldLine const &line = sampled.lines[ l ];
+		BOOST_TEST( line.radius == mapped.lines[ l ].radius, boost::test_tools::per_element() );
+		BOOST_TEST( line.z == mapped.lines[ l ].z, boost::test_tools::per_element() );
+		BOOST_TEST( line.dRdV == mapped.lines[ l ].dRdV, boost::test_tools::per_element() );
+		BOOST_TEST( line.vPrime == mapped.lines[ l ].vPrime );
+		for ( std::size_t j = 1; j + 1 < line.radius.size(); ++j )
+			worst = std::max( worst, std::abs( line.field[ j ] - exact( line.radius[ j ], line.z[ j ] ) )
+			                         /exact( line.radius[ j ], line.z[ j ] ) );
+		// The throats are read 1e-9 of sigma inside the ends: measured 8.5e-10.
+		double const lower = exact( line.radius.front(), line.z.front() );
+		double const upper = exact( line.radius.back(), line.z.back() );
+		BOOST_TEST( std::abs( line.bThroatLower - lower ) <= 2.0e-9*lower );
+		BOOST_TEST( std::abs( line.bThroatUpper - upper ) <= 2.0e-9*upper );
+		BOOST_TEST( line.field.front() == line.bThroatLower );
+		BOOST_TEST( line.field.back() == line.bThroatUpper );
+		BOOST_TEST( std::abs( line.ratioLower - line.bThroatLower/line.bMidplane ) <= 1.0e-15*line.ratioLower );
+		// The map's own B agrees within the band's truncation at 13 x 9,
+		// measured up to 3.1e-6 of B.
+		BOOST_TEST( std::abs( line.bMidplane - mapped.lines[ l ].bMidplane ) <= 1.0e-5*line.bMidplane );
+	}
+	BOOST_TEST( worst <= 1.0e-14 );
+
+	options.field = []( std::vector<double> const &radius, std::vector<double> const &, std::vector<double> &bR,
+	                    std::vector<double> &bZ )
+	{
+		bR.assign( radius.size() - 1, 0.0 );
+		bZ.assign( radius.size() - 1, 1.0 );
+	};
+	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ),
+	                                           options ),
+	                   std::invalid_argument );
+}
+
+/*
+ * ON SPLINE ENDS V'S CAPS ARE THE SPLINE'S (BandEnds::smooth): V' of a line,
+ * from | D |, is the Richardson difference of V across its neighbours, with
+ * the band's ends the natural cubic splines through bent vertices. With the polygon's caps under the same
+ * spline ends -- what the smoothEnds study path had -- V is off by the area
+ * between the two, and the difference of V says so.
+ */
+BOOST_AUTO_TEST_CASE( onSplineEndsTheCapsAreTheSplines )
+{
+	CircleBand const band;
+	meq::BandEnds ends{ { 0.3, 0.65, 0.8, 1.2 }, { -0.43, -0.40, -0.38, -0.39 },
+	                    { 0.3, 0.65, 0.8, 1.2 }, { 0.40, 0.42, 0.41, 0.38 } };
+	meq::InverseBandProblem problem = band.problem();
+	problem.lowerEnd = meq::splineEnd( ends.lowerRadius, ends.lowerZ );
+	problem.upperEnd = meq::splineEnd( ends.upperRadius, ends.upperZ );
+	meq::InverseBandSolution const solution = meq::solveInverseBand( problem, meq::InverseBandOptions(), rays() );
+	auto gapOf = [ & ]( bool smooth, double delta )
+	{
+		meq::BandFamilyOptions options;
+		options.labels = { 0.5 - 2.0*delta, 0.5 - delta, 0.5, 0.5 + delta, 0.5 + 2.0*delta };
+		// V from no offset: the differences cancel it.
+		ends.smooth = smooth;
+		meq::MirrorGeometry const f = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		                                                     ends, options );
+		auto difference = [ & ]( std::size_t lower, std::size_t upper )
+		{
+			return ( f.lines[ upper ].volume - f.lines[ lower ].volume )/( f.lines[ upper ].psi - f.lines[ lower ].psi );
+		};
+		double const vPrime = f.lines[ 2 ].vPrime;
+		return std::abs( ( 4.0*difference( 1, 3 ) - difference( 0, 4 ) )/3.0 - vPrime )/std::abs( vPrime );
+	};
+	// Not the extrapolation's O( delta^4 ) alone: halving delta takes 4.9e-6
+	// to 1.7e-6, a floor. The spline is C^2, and its third derivative jumps
+	// at the vertices the lines meet the ends between (R = 0.65, 0.8), which
+	// the band's polynomial in psi resolves only algebraically -- the corner
+	// floor of a polygon end, two orders milder (MEASUREMENTS.md M-585).
+	double const coarse = gapOf( true, 0.05 ), spline = gapOf( true, 0.025 ), polygon = gapOf( false, 0.025 );
+	BOOST_TEST_MESSAGE( "V' against the difference of V: the spline's caps " << coarse << " at delta 0.05, "
+	                    << spline << " at 0.025; the polygon's " << polygon << "; the band at "
+	                    << solution.psiAxis.size() << " x " << solution.sigmaAxis.size() );
+	BOOST_TEST( coarse <= 1.0e-5 );
+	BOOST_TEST( spline <= 5.0e-6 );
+	BOOST_TEST( polygon > 1.0e4*spline );
+}
+
+/*
  * THE FIRST AND LAST DEFAULT LABELS ARE alpha AND 1 - alpha TO THE BIT, the
  * values the band was built from: recovered from the band's psi nodes they
  * came back 0.10000000000000002, and a file's psi_n[ 0 ] was not the 0.1 it
