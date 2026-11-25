@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -38,6 +39,7 @@
 #include "meq/Source.hpp"
 
 #include "SourceTree.hpp"
+#include "convergence/AppliedLinearity.hpp"
 #include "convergence/ReconstructionMiss.hpp"
 
 namespace
@@ -310,4 +312,61 @@ BOOST_AUTO_TEST_CASE( theQDrivenTangentCarriesTheFollowingTauThroughItsLabelAndK
 		std::printf( "    along %s the state's part alone misses by %.3g times the ladder's spread at most\n",
 		             name.c_str(), meq::tests::resolvedRatio( partial ) );
 	}
+}
+
+/*
+ * THE LOOP'S APPLIED OPERATOR IS LINEAR TO WORKING PRECISION (MEASUREMENTS.md
+ * M-582): the held linearisation the loop's tangents are refined against,
+ * at the constant tau and under the host's following tau, checked by
+ * meq::tests::appliedLinearity() -- one bound in both builds. The tangents'
+ * refinement converges to whatever operator the apply is, so a miss here is
+ * a tangent off by it.
+ */
+BOOST_AUTO_TEST_CASE( theLoopsAppliedOperatorIsLinear )
+{
+	for ( Machine *m : { &fixedTau(), &followingTau() } )
+	{
+		m->solver->linearise( m->solver->state() );
+		meq::tests::AppliedLinearity const probe = meq::tests::appliedLinearity( *m->solver );
+		double const theta = m->solver->tauFollowsReaction();
+		std::printf( "  theta = %.0f: ||A v + A w - A( v + w )|| %.3e against C u ||A|| ( ||v|| + ||w|| ) = %.3e "
+		             "(||A|| >= %.3e)\n", theta, probe.miss, probe.bound, probe.operatorNorm );
+		std::fflush( stdout );
+		BOOST_TEST( probe.miss <= probe.bound, "theta = " << theta << ": the applied operator misses linearity by "
+		            << probe.miss << ", over C u ||A|| ( ||v|| + ||w|| ) = " << probe.bound << ": a non-linear "
+		            "term of the residual is evaluated at the moved state x + s t and subtracted, where holding it "
+		            "out (applyRetainedJacobian()) leaves nothing of the moved state's size" );
+	}
+}
+
+/*
+ * AN INSTRUMENT, RUN BY NAME: THE LOOP'S TANGENTS, written to
+ * ReconstructionTangent-tangents-<format>.txt for a comparison across
+ * builds or commits -- along knots 0 and 3 under the following tau, refined
+ * (the loop's) and the bare back-solve, every entry, and d psi_ax.
+ */
+BOOST_AUTO_TEST_CASE( theLoopsTangentsWritten, *boost::unit_test::disabled() )
+{
+	char const *const format = sizeof( mfem::real_t ) == sizeof( double ) ? "double" : "single";
+	std::string const file = std::string( "ReconstructionTangent-tangents-" ) + format + ".txt";
+	std::FILE *out = std::fopen( file.c_str(), "w" );
+	BOOST_TEST_REQUIRE( out != nullptr );
+	Machine &m = followingTau();
+	mfem::Vector const state( m.solver->state() );
+	m.solver->linearise( state );
+	for ( std::size_t j : { std::size_t( 0 ), std::size_t( 3 ) } )
+	{
+		mfem::Vector dRdu;
+		m.solver->assembleGGPrimeDerivative( state, *m.spline.cardinalGGPrime( j ), dRdu );
+		for ( int passes : { meq::GradShafranovSolver::linearisedRefinementPasses, 0 } )
+		{
+			mfem::Vector dx;
+			std::vector<double> ds;
+			m.solver->linearisedTangent( dRdu, {}, nullptr, dx, ds, passes );
+			std::fprintf( out, "tangent %zu passes %d dpsiax %.17g\n", j, passes, ds.empty() ? 0.0 : ds[ 0 ] );
+			for ( int i = 0; i < dx.Size(); ++i )
+				std::fprintf( out, "x %zu %d %d %.17g\n", j, passes, i, dx( i ) );
+		}
+	}
+	std::fclose( out );
 }
