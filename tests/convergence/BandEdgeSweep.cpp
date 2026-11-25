@@ -1587,7 +1587,11 @@ BOOST_AUTO_TEST_CASE( gf1ResolvesWarmInTheMidplaneGauge )
 		std::size_t const tolerance = text.find( "\nNewtonAbsoluteTolerance = 1.0e-14\n" );
 		BOOST_TEST_REQUIRE( tolerance != std::string::npos );
 		text.replace( tolerance, std::strlen( "\nNewtonAbsoluteTolerance = 1.0e-14\n" ),
-		              "\nNewtonAbsoluteTolerance = 1.0e-12\n" );
+		              // MEQ_SESSION_COMPENSATE, an instrument: MFEM's compensated
+		              // residual and assembly (M-SESSION-14).
+		              std::getenv( "MEQ_SESSION_COMPENSATE" ) != nullptr
+		                  ? "\nNewtonAbsoluteTolerance = 1.0e-12\nCompensatedResidual = true\nCompensatedAssembly = true\n"
+		                  : "\nNewtonAbsoluteTolerance = 1.0e-12\n" );
 		std::string const mesh = std::string( scratch ) + "/session-mesh.toml";
 		std::ofstream( mesh ) << text;
 		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "

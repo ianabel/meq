@@ -320,6 +320,8 @@ namespace
 		/// setDifferencedColumnSteps(): the control's steps, both labels'
 		/// and knots', as a multiple of their derived values.
 		double differencedStepScale = 1.0;
+		/// setCompensatedResidual() and setCompensatedAssembly().
+		bool compensated = false;
 		/// setMidplaneGaugeKnots(), the midplane gauge's knots; zero keeps
 		/// the solver's own count.
 		int gaugeKnots = 0;
@@ -512,6 +514,11 @@ namespace
 			solver.setInitialGuess( run->vacuum->solver->potential() );
 		if ( o.gaugeKnots > 0 )
 			solver.setMidplaneGaugeKnots( o.gaugeKnots );
+		if ( o.compensated )
+		{
+			solver.setCompensatedResidual( true );
+			solver.setCompensatedAssembly( true );
+		}
 		if ( o.start )
 		{
 			solver.setInitialState( o.start->state, o.start->coefficients );
@@ -4786,6 +4793,12 @@ BOOST_AUTO_TEST_CASE( warmAndColdAgainstDouble, *boost::unit_test::disabled() )
 	o.cutRule = true;
 	o.fittedEnds = true;
 	o.tauFollowsReaction = 10.0;
+	// MEQ_WARM_GAP_COMPENSATE: both of MFEM's compensated switches, the
+	// residual's and the assembly's.
+	o.compensated = std::getenv( "MEQ_WARM_GAP_COMPENSATE" ) != nullptr;
+	// MEQ_WARM_GAP_ORDER: the degree, 2 unless it names another.
+	if ( char const *const order = std::getenv( "MEQ_WARM_GAP_ORDER" ) )
+		o.order = std::atoi( order );
 	MirrorProfiles const base = spunBy( 1.0 ), faster = spunBy( 1.01 );
 	auto startOf = [ & ]( MirrorRun &r )
 	{

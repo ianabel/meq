@@ -200,6 +200,36 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 	BOOST_TEST( ( warm->profiles.count( "Omega" ) == 1 ) );
 }
 
+/*
+ * AN INSTRUMENT, RUN BY NAME: aChangedTableResolvesWarmToTheColdSolve on the
+ * configuration MEQ_SESSION_CONFIG names (a variant of rotating-normalised,
+ * say with [solver] CompensatedResidual), the state's gap by block.
+ */
+BOOST_AUTO_TEST_CASE( aChangedTableOnAnotherConfiguration, *boost::unit_test::disabled() )
+{
+	char const *const config = std::getenv( "MEQ_SESSION_CONFIG" );
+	BOOST_TEST_REQUIRE( config != nullptr, "set MEQ_SESSION_CONFIG" );
+	meq::ProfileTables const faster = { { "Omega", omega( 4.4e5 ) } };
+	auto run = solved( config );
+	BOOST_TEST_REQUIRE( run->resolve( faster ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
+	auto cold = solved( config, faster );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const reference = cold->snapshot();
+	auto block = [ & ]( std::size_t from, std::size_t to )
+	{
+		std::vector<double> const a( warm->state.begin() + static_cast<std::ptrdiff_t>( from ),
+		                             warm->state.begin() + static_cast<std::ptrdiff_t>( to ) );
+		std::vector<double> const b( reference->state.begin() + static_cast<std::ptrdiff_t>( from ),
+		                             reference->state.begin() + static_cast<std::ptrdiff_t>( to ) );
+		return relativeGap( a, b );
+	};
+	std::size_t const q = reference->fluxSize, psi = q + reference->potentialSize;
+	std::printf( "\n  %s: warm against cold, q_h %.3e, psi_h %.3e, trace %.3e of each block's max; psi_ax %.3e; "
+	             "Newton %d against %d\n", config, block( 0, q ), block( q, psi ), block( psi, reference->state.size() ),
+	             std::abs( warm->psiAxis - reference->psiAxis )/std::abs( reference->psiAxis ),
+	             warm->newtonIterations, reference->newtonIterations );
+}
+
 BOOST_AUTO_TEST_CASE( aResolveIsTheFileRestartToTheBit )
 {
 	meq::ProfileTables const faster = { { "Omega", omega( 4.4e5 ) } };

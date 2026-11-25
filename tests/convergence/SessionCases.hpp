@@ -211,6 +211,10 @@ namespace meq::test::session
 		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( degree )
 		                                      + ( cutRule ? "\n" : "\nCutRule = false\n" ) );
 		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( mirrorScratch() ) + "\"\n" );
+		// MEQ_SESSION_COMPENSATE, an instrument: MFEM's compensated residual
+		// and assembly (M-SESSION-14).
+		if ( std::getenv( "MEQ_SESSION_COMPENSATE" ) != nullptr )
+			replace( "\nNewtonMaxIterations", "\nCompensatedResidual = true\nCompensatedAssembly = true\nNewtonMaxIterations" );
 		char line[ 96 ];
 		if ( relative > 0.0 )
 		{

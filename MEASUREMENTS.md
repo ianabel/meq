@@ -26069,3 +26069,41 @@ by 2.9e-8 of a largest 0.186, 1.6e-7 of it -- `real_t`'s rounding of an
 `O( 1 )` integral, the size the rows' miss needs. That the moments are the
 whole of the rows' miss is not separated: the rows' own sweep shares the
 weights.
+
+### M-SESSION-15
+
+**THE SESSION'S REMAINING WARM-AGAINST-COLD GAPS IN SINGLE UNDER MFEM'S
+COMPENSATED RESIDUAL AND ASSEMBLY.** `fix/single-warm-gap`, with M-583 and
+M-586 in; one key apart, `[solver] CompensatedResidual` and
+`CompensatedAssembly` (`MEQ_SESSION_COMPENSATE` in `SessionCases.hpp` and
+`BandEdgeSweep`, `MEQ_WARM_GAP_COMPENSATE` in `RotatingMirror`'s instrument;
+`RunSession`'s `aChangedTableOnAnotherConfiguration`, run by name, takes a
+configuration from `MEQ_SESSION_CONFIG`). Each block against its own largest
+value; one run each.
+
+| case | without | with |
+|---|---|---|
+| the rectangle (`rotating-normalised.toml`), `q_h`, `ψ_h`, trace, `ψ_ax` | 9.3e-6, 7.8e-7, 4.9e-7, 1.8e-7 | 4.7e-7, 4.9e-7, 4.9e-7, 3.8e-7 |
+| session mirror, `k = 2`, cut rule: state (`q_h`), `ψ_h` | 2.0e-6, 5.1e-7 | 9.9e-7, 5.9e-7 |
+| session mirror, `k = 2`, fixed rule | 2.2e-6, 7.2e-7 | 6.5e-7, 4.4e-7 |
+| session mirror, `k = 3`, cut rule | 5.0e-6, 3.5e-5 | 7.7e-7, 1.4e-5 |
+| session mirror, `k = 3`, fixed rule | 4.3e-6, 9.7e-6 | 5.8e-7, 8.4e-6 |
+| GF1: state, labels, knots | 2.5e-6, 2.9e-7, 6.9e-8 | 1.6e-6, 8.0e-8, 2.3e-8 |
+| three-species mirror, `k = 2` (the instrument): `q_h`, `ψ_h`, trace | 1.9e-6, 6.5e-7, 5.8e-7 | 7.2e-7, 6.5e-7, 5.8e-7 |
+
+`q_h`'s gap is evaluation round-off: compensated, it falls to 4.7e-7 to
+9.9e-7 everywhere. On the three-species mirror at `k = 2` what remains is a
+few `real_t` ulps of each value: `ψ_h`'s largest is 3.6e-4 and warm and cold
+part by 2.3e-10 at most, eight ulps, in the plasma (`R` 0.17 to 0.35); `q_h`'s
+largest 1.0e-2 and they part by 7.5e-9. At `k = 3` the three-species mirror
+keeps `ψ_h` 1.3e-5 apart, at `Γ_h` (`ρ` 2.8): there warm's and cold's
+exterior coefficients part by 1.0e-8 of the largest, against 2.8e-10 at
+`k = 2`, single's field residual at its own answers is 1.5e-9 with 1.8e-9 of
+it in the flux rows beside `Γ_h`, and at double's bordered answer single's
+exterior rows read 4.3e-9 (the conductor moments, M-SESSION-14) and its field
+2.5e-9. What sets the coefficients' scatter at `k = 3` is not separated.
+
+**Setup.** As M-SESSION-14. **Reproduce.** The variables above on
+`RunSession`, `BandEdgeSweep`'s `gf1ResolvesWarmInTheMidplaneGauge` and
+`RotatingMirror`'s `midplane/warmAndColdAgainstDouble` (`MEQ_WARM_GAP_ORDER`
+for `k`).
