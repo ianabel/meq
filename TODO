@@ -100,6 +100,26 @@ under the following tau
   and the tangent check's bound in that arm is loose by the same factor.
 
 ================================================================================
+The band's round-off floor in the mirror's lines: re-measure when resolutions are cut
+================================================================================
+
+  SessionSmoothness's mirror arm bounds B and the quantities built on it with
+  bandAmplification = 600 (SessionContract.hpp), C kappa eps of 2.1e-12. The
+  band's converged Newton leaves X at 5e-16 of its extent -- one further step
+  moves it by 1.7e-15, and a relative 1e-15 to 1e-13 perturbation of the flux
+  moves it no more -- and the differentiation along the lines amplifies that
+  floor: B's noise across warm starts is 1.6e-12 at 33 psi nodes by 17 sigma
+  nodes in 2 domains, 1.6e-13 at 17 by 9 and 1.4e-13 at 9 by 5, at k = 2 and
+  3 alike, against 5.6e-7 to 9.7e-6 that a 1e-4 step of Omega moves B by. It
+  is round-off's amplifier, growing with the band's counts and not with the
+  discretisation error. Measured at the ladder's counts (33 by 17 x 2) and
+  two rungs below, k = 2 and 3 on one mesh. It must be measured again when
+  the resolutions are cut (to 1e-4 to 1e-5), on a coarser HDG mesh as well,
+  which has not been measured: a floor that grows as the resolution coarsens,
+  or a warm-start spread that tracks the discretisation error, is a defect
+  and not this amplifier.
+
+================================================================================
 FIRST: the mirror's box on the cut rule at j = 0 (EDGE-NEWTON-PLAN.md CE-8)
 Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
 ================================================================================
