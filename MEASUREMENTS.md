@@ -25207,10 +25207,10 @@ by case name; the order sweep was a diagnostic setting
 `psi_ax`, `psi_bnd`, the X-point and the exterior modes: the factorised
 gradient holds the face term, the label columns theirs
 (`addReactionFaceColumns()`), `assembleSourceDerivative()` its share of
-`dR/dp`, and `applyRetainedJacobian()` subtracts the face term's part above
-the floor, `N( x )`, from the residual it differences and adds `N'( x ) t`
-(`addReactionFaceExcess()`), so its premise -- the residual less the source
-and `N` is affine -- holds. `LinearisedSolve`'s
+`dR/dp`, and `applyRetainedJacobian()` differences the residual with the
+source and the face term's part above the floor, `N`, held out of it, and
+adds `N'( x ) t` (`addReactionFaceExcess()`) beside the source's, so its
+premise -- the residual less the source and `N` is affine -- holds (M-582). `LinearisedSolve`'s
 `aTauThatFollowsTheReactionIsInTheBorderedTangent`: the manufactured
 normalised source, `k = 2`, nine cells, `psi_bnd` at a limiter point,
 `theta = 50` (861 of 1458 face points follow); the bordered tangent in
@@ -25222,7 +25222,7 @@ converged to round-off, bound 1e-8 as its fixed-`tau` twins':
 | double | 5.6e-12 | 6.1e-14 | 9.8e-14 |
 | single | 2.5e-3 (not asserted: the reference's own floor, as the twins') | 2.5e-5 | 4.2e-5 |
 | double, `N'( x ) t` dropped | 6.4e-4 | 4.0e-6 | 2.8e-5 |
-| double, `N` not subtracted | 2.8e-4 | 1.1e-6 | 2.8e-7 |
+| double, `tau` not held at its floor | 2.8e-4 | 1.1e-6 | 2.8e-7 |
 | double, `dR/d lambda` without its face term | 8.4e-4 | 7.3e-6 | 1.3e-5 |
 | double, the label columns without theirs | 8.5e-4 | 7.3e-6 | 1.3e-5 |
 
@@ -25837,3 +25837,64 @@ from the last rung and a direction's tail is below a tenth of it. On GF1 at
 (its first step 0.42 of the extent: nine nodes a half hold no discrete
 solution near the start), and the ladder refines that rung and solves at 17 x
 2 x 33 (`gf1sBandSolvesWhereItsFirstRungCannot`).
+
+### M-582
+
+**THE RETAINED LINEARISATION'S APPLIED `J` HOLDS EVERY NON-LINEAR TERM OUT OF
+THE RESIDUALS IT DIFFERENCES.** `applyRetainedJacobian()` -- what
+`solveLinearised()` and `linearisedTangent()` refine against, and so every
+retained tangent: `solveTangent()`, the `q`-driven loop's, a session's --
+recovers `J t` as `[ A( x + s t ) − A( x ) ]/s` with `s t` at the state's own
+size, and adds the source's `S'( x ) t` and a following `τ`'s `N'( x ) t`
+exactly. `A` is the residual with the source and the face term above the
+floor `τ_b` held out of it (`SourceIntegrator::holdOut()`, read by the host
+element loop, the device integrand and the cut route's hooks;
+`ReactionFollowingStabilization::holdAtFloor()`), so nothing whose size scales
+with the moved state enters the subtraction. Evaluated at `x + s t` and
+subtracted instead, the source and `N` cancel only to the rounding of their own
+size there, which a Boltzmann factor makes any size.
+
+**Linearity** (`meq::tests::appliedLinearity()`, `AppliedLinearity.hpp`): the
+bordered images of `v`, `w` and `v + w`, each moving the state to another
+place, and the miss `‖A v + A w − A( v + w )‖` against
+`C u ‖A‖ ( ‖v‖ + ‖w‖ )`, `C = 1e3`; the source and `N` subtracted, then held.
+
+| fixture | `θ` | double, subtracted | double, held | single, subtracted | single, held |
+|---|---|---|---|---|---|
+| three species, `M = 6`, 2e19, the vacuum's curve, `k = 2`, level 0 (`RotatingMirror`'s `border/theAppliedOperatorIsLinear`) | mirror's `τ` | 8.9 (3.7e-11) | 2.1e-14 (3.7e-11) | NaN | 1.4e-5 (2.0e-2) |
+| | 10 | 8.6e41 (3.8e29; `‖A‖` 7.4e39) | 2.1e-14 (3.7e-11) | NaN | 1.5e-5 (2.0e-2) |
+| the `q`-driven box (`ReconstructionTangent`'s `theLoopsAppliedOperatorIsLinear`) | 1 (constant) | 1.3e-15 (1.9e-12) | 1.3e-15 (1.9e-12) | 7.3e-7 (1.0e-3) | 7.1e-7 (1.0e-3) |
+| | 10 | 1.5e-15 (2.0e-12) | 1.2e-15 (2.0e-12) | 8.3e-7 (1.1e-3) | 6.8e-7 (1.1e-3) |
+
+On the three-species mirror the apply was not an operator at all; geq's
+single-species mirror in the fixed-radius gauge reads round-off either way
+(2.2e-14 in double, 1.2e-5 against 1.9e-2 in single), too mild to show it.
+On the session's three-species mirror in the midplane gauge the same check
+reads 3.8e-9 subtracted and 2.6e-14 held in double, 1.1 and 1.3e-5 in single
+(M-SESSION-13 on `manta/session`, with the operator bisected block by block).
+
+**The `q`-driven loop's tangents** (`ReconstructionTangent`'s
+`theLoopsTangentsWritten`, run by name: the box at `θ = 10`, the tangents
+along knots 0 and 3, refined and bare), before against after, of the largest
+entry: 6.6e-15 and 4.8e-15 refined in double, the bare back-solves to the bit;
+3.9e-6 and 2.1e-6 refined in single, `d psi_ax` 3.8e-8 and 3.8e-7 of itself.
+That is inside single's own floor on the box: single's refined tangents read
+1.1e-5 and 3.2e-6 from double's before and 1.4e-5 and 3.8e-6 after, its bare
+ones 1.3e-4 and 2.0e-5 either way. The box's MHD source is mild at the moved
+state, so the loop's tangents did not carry the defect beyond that floor.
+
+Double's `J v` moves by its old rounding: on the session's mirror 4.0e-11 at
+most. `LinearisedSolve` reads 5.6e-12 on its following-`τ` tangent in double
+and 2.5e-3 in single as before, and its and `TangentConvergence`'s `debug` and
+`cuda` arms pass in the single tree, the device integrand holding the source
+out on the refinement's applies. The cut route's hooks hold it out too; no
+apply reaches them today, the retained linearisation being refused on the
+cut rule under a Device (`addSourceColumns()`, CE-6).
+
+**Setup.** `fix/retained-apply` from `main` at `5e34b28`, double
+(`install-nocuda`) and single (`install-single`), `MKL_NUM_THREADS = 1`,
+`OMP_NUM_THREADS = 4`; "subtracted" is the parent commit. **Reproduce.**
+`RotatingMirror --run_test=border/theAppliedOperatorIsLinear`,
+`ReconstructionTangent --run_test=theLoopsAppliedOperatorIsLinear`, and by name
+`--run_test=theLoopsTangentsWritten`, which writes
+`ReconstructionTangent-tangents-<format>.txt` to compare across commits.
