@@ -17368,8 +17368,9 @@ namespace
 		 *                         + ( d tau/d u ) t_u ( u - uhat ) ].
 		 *
 		 * tau_b is state independent, so R - S - N is affine; it is what
-		 * the residual is with tau held at its floor, which is how
-		 * applyRetainedJacobian() evaluates it, adding N'( x ) t from here.
+		 * the residual is with the source held out and tau held at its
+		 * floor, which is how applyRetainedJacobian() evaluates it, adding
+		 * N'( x ) t from here.
 		 * tau is Eval()'s own (ReactionFollowingStabilization::excess()),
 		 * read at the side's transformation as MFEM reads it. Serial: the
 		 * trace rows are shared between a face's two sides.
@@ -18382,7 +18383,7 @@ namespace
 		 * addReactionFaceColumns()'s share), the X-point's columns are zero
 		 * and the exterior modes' load-only, as without it -- tau reads
 		 * neither -- and applyRetainedJacobian() differences residuals with
-		 * tau held at its floor and adds the face term's derivative.
+		 * every non-linear term held out and adds their derivatives.
 		 */
 		if ( ( boundaryFluxIsUnknown || xPointIsUnknown ) && !normalisedSource )
 			throw std::logic_error( "meq::GradShafranovSolver::linearise: psi_bnd is an unknown only "
