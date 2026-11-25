@@ -8902,8 +8902,17 @@ namespace meq
 
 			/// `g` on Gamma, or empty. Wrapped in a PathTraceCoefficient and
 			/// added to the FLUX right hand side in prepare(), which is where a
-			/// non-homogeneous datum belongs; see the long note there.
-			mfem::PositionFunction exteriorDatumFunction;
+			/// non-homogeneous datum belongs; see the long note there. IN
+			/// DOUBLE, whatever real_t is: prepare() subtracts psi_c from it
+			/// and rounds the remainder once (installExteriorDatum()).
+			std::function<double( mfem::Vector const & )> exteriorDatumFunction;
+
+			/// setExteriorDatum() for a datum that is already double:
+			/// setExteriorCoupling()'s modal sum, which is psi on Gamma, of
+			/// psi_c's size, so that rounded to real_t before psi_c is
+			/// subtracted it carries real_t's rounding of the whole flux into
+			/// the remainder's load (MEASUREMENTS.md M-583).
+			void installExteriorDatum( std::function<double( mfem::Vector const & )> g );
 			std::unique_ptr<mfem::PathTraceCoefficient> exteriorDatumCoefficient;
 			/// The flux equation's load, which carries the transferred exterior
 			/// datum. A POINTER, and not a value, because prepare() is re-entrant
