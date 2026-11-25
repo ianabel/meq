@@ -1134,36 +1134,66 @@ PYBIND11_MODULE( _meq, m )
 		          out[ "nodes" ] = s.held->mirrorDecisions.nodes;
 		          out[ "modes" ] = s.held->mirrorDecisions.modes;
 		          out[ "inner_modes" ] = s.held->mirrorDecisions.innerModes;
+		          out[ "band_psi_nodes" ] = s.held->mirrorDecisions.bandPsiNodes;
+		          out[ "band_sigma_nodes" ] = s.held->mirrorDecisions.bandSigmaNodes;
+		          out[ "band_sigma_domains" ] = s.held->mirrorDecisions.bandSigmaDomains;
 		          return out;
 		      },
-		      "The extraction's decisions the lines were read at, frozen for the "
-		      "session: the lines' psi_n, the node count and each line's modes." );
+		      "The decisions the lines were read at, frozen for the session: the "
+		      "lines' psi_n, the node count along them, each line's modes, and the "
+		      "band's three counts (psi nodes, sigma nodes a domain, sigma domains)." )
+		.def_property_readonly( "midplane_gauge_knots", []( Snapshot const &s )
+		      {
+		          return numbers( s.held->midplaneGaugeKnots,
+		                          { static_cast<py::ssize_t>( s.held->midplaneGaugeKnots.size() ) } );
+		      },
+		      "The midplane gauge's knots, Psi, where the run is in that gauge "
+		      "([source] Gauge = 'midplane'); empty in every other." )
+		.def_property_readonly( "midplane_gauge_crossings", []( Snapshot const &s )
+		      {
+		          return numbers( s.held->midplaneGaugeCrossings,
+		                          { static_cast<py::ssize_t>( s.held->midplaneGaugeCrossings.size() ) } );
+		      },
+		      "R_0 at each of midplane_gauge_knots, the border unknowns of the "
+		      "solve's Newton. A warm resolve starts its knots here." );
 
 	py::class_<Session>( m, "Session",
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
 		.def( py::init( []( std::string const &path, bool meshReady, py::dict const &profiles,
-		                    py::object const &mirrorLines )
+		                    py::object const &mirrorLines, std::size_t bandPsiNodes,
+		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains )
 		      {
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
 		          options.configPath = path;
 		          if ( !mirrorLines.is_none() )
 		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
+		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
+		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
+		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
 		          return std::make_unique<Session>( options );
 		      } ),
 		      py::arg( "path" ), py::kw_only(), py::arg( "mesh_ready" ) = false,
 		      py::arg( "profiles" ) = py::dict(), py::arg( "mirror_lines" ) = py::none(),
+		      py::arg( "band_psi_nodes" ) = 0, py::arg( "band_sigma_nodes" ) = 0,
+		      py::arg( "band_sigma_domains" ) = 0,
 		      "Read a configuration, set the run up and solve it, as "
 		      "meq.Equilibrium(path).solve() does. `profiles` as Equilibrium's. "
 		      "`mirror_lines`, beside a box: the psi_n of the lines a transport "
 		      "code reads, in [alpha, 1 - alpha], frozen for the session with the "
-		      "rest of the extraction's decisions. Raises meq.ConfigError where "
+		      "rest of the extraction's decisions; `band_psi_nodes`, "
+		      "`band_sigma_nodes` and `band_sigma_domains` fix the counts of the "
+		      "band the lines are read off, 0 deriving each. Raises meq.ConfigError where "
 		      "meq exits 1 and meq.SolveError where it exits 2." )
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir, std::string const &name,
-		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines )
+		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines,
+		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains )
 		      {
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
 		          options.configPath = name;
+		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
+		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
+		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
 		          options.configText = toml::format( tomlFromPy( config ) );
 		          options.baseDirectory = baseDir;
 		          if ( !mirrorLines.is_none() )
@@ -1172,7 +1202,8 @@ PYBIND11_MODULE( _meq, m )
 		      },
 		      py::arg( "config" ), py::kw_only(), py::arg( "base_dir" ) = "", py::arg( "name" ) = "<dict>",
 		      py::arg( "mesh_ready" ) = false, py::arg( "profiles" ) = py::dict(),
-		      py::arg( "mirror_lines" ) = py::none(),
+		      py::arg( "mirror_lines" ) = py::none(), py::arg( "band_psi_nodes" ) = 0,
+		      py::arg( "band_sigma_nodes" ) = 0, py::arg( "band_sigma_domains" ) = 0,
 		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict." )
 		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
 		                     py::object const &potential, py::object const &warm )
@@ -1194,6 +1225,20 @@ PYBIND11_MODULE( _meq, m )
 		      "leaves the session as it was." )
 		.def( "snapshot", []( Session &self ) { return Snapshot{ self.snapshot() }; },
 		      "The solved state as a meq.Snapshot, the same until the next resolve()." )
+		.def_property_readonly( "midplane_gauge_knots", []( Session &self )
+		      {
+		          auto const held = self.snapshot();
+		          return numbers( held->midplaneGaugeKnots,
+		                          { static_cast<py::ssize_t>( held->midplaneGaugeKnots.size() ) } );
+		      },
+		      "The held state's midplane gauge knots, Psi (Snapshot.midplane_gauge_knots)." )
+		.def_property_readonly( "midplane_gauge_crossings", []( Session &self )
+		      {
+		          auto const held = self.snapshot();
+		          return numbers( held->midplaneGaugeCrossings,
+		                          { static_cast<py::ssize_t>( held->midplaneGaugeCrossings.size() ) } );
+		      },
+		      "The held state's R_0 at each knot (Snapshot.midplane_gauge_crossings)." )
 		.def( "write", &Session::write,
 		      "Write what [output] asks for, for the state the session holds." );
 }

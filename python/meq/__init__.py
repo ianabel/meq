@@ -49,7 +49,10 @@ the same mesh, forms and solver, and leaves it as it was if the solve fails;
 `s.snapshot()` is a meq.Snapshot, a value no later resolve changes -- its
 state, labels and, beside a box, `lines()`, the open field lines at the
 session's own labels with the extraction's decisions frozen for the session
-(MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-4). `species` is MaNTA's content,
+(MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-4); a box's midplane gauge
+knots and crossings are `midplane_gauge_knots` and `midplane_gauge_crossings`
+on the snapshot and the session, and a warm resolve starts its knots from
+the snapshot's. `species` is MaNTA's content,
 per species analytic Maxwellians and a numerical part f_s on the band; what
 MEQ's source cannot read yet is refused by name.
 
