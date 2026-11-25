@@ -25705,3 +25705,95 @@ goes from 6.8e-2 to 1.7e-6. The 1.7e-6 is a floor, and halving delta only
 takes 4.9e-6 to it: the spline's third derivative jumps at the vertices the
 lines meet the ends between. That is the polygon's corner floor, two orders
 milder.
+
+### M-590
+
+**THE FOLLOWING `τ`'s FOLD CONTROL IS THE ELEMENT FOLD ITSELF, NOT A FAILING
+SOLVE.** `border/aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic`
+asked the mirror's stabilisation alone, `τ = 3/max(R, 0.1 m)`, to fail from
+the vacuum on three species at 2e20, `k = 2`, level 0, the fixed rule, so
+that the case exercises a following `τ`. That plain run does not fold
+cleanly: it crawls under the line search and either stalls or gets out.
+
+| build | the plain run from the vacuum |
+|---|---|
+| single, `27e2015` | stalls: merit 4.77e-4 to 4.94e-4 at damping 5e-4 from step 11, fails at step 30 |
+| single, with M-586 | crawls to 2.35e-3 over twelve damped steps, then 3.34e-4, 7.0e-6, 4.2e-8: converges in 15 |
+| double, either | stalls at 5.68e-4 at damping 5e-4, fails at step 30 |
+
+M-586's change to single's load (8e-4 of the remainder's) decides it, so the
+assertion read a line search's luck. The control now reads
+`GradShafranovSolver::elementFold()`, the criterion the driver refuses a fixed
+`τ` on, at one state, the following `τ`'s answer: a solver under the plain
+`τ` holds that state (`Options::holdStart`: a solve with no step, which
+evaluates the residual there and stops on its budget) and reports
+`c_K/λ_K` **1.3388, three of 1175 elements past 1**, the worst at
+`(0.2664, −0.0471)`; under `θ = 10` the solve reports **0.2681, none**. The
+same in both builds to the digits printed. The same hold under the following
+`τ` reads 0.2681, 8.8e-8 (double) and 8.3e-8 (single) from its solve's
+reading, the same count and worst element; the parting is not located. A
+`prepare()` without the stepless solve reads 0.0071 under either `τ`: the
+source is not normalised and the crossing not handed over until the first
+residual. The plain run's outcome is printed, not asserted: its problem is
+folded, so its crawl is the posed problem's.
+
+**Setup.** `fix/single-controls` from `main` at `5a82e9e`, both builds,
+`MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`; the A/B on `main`'s `d1d1f38`
+less `aaf82b0`'s source. **Reproduce.** `RotatingMirror
+--run_test=border/aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic`.
+
+### M-587
+
+**IN SINGLE A NEWTON TAIL THAT LANDS ON THE FORMAT'S FLOOR CANNOT SHOW ITS
+ORDER, SO `quadraticTail()` NO LONGER PASSES IT ON ROUND-OFF; THE CONTROL
+AND THE CASES COUNT STEPS INSTEAD.** `aWrongJacobianIsVisibleInTheHistory`
+went red in single when M-583 took the exterior datum's floor away: the
+control (`dF/dψ × 0.9`, `k = 2`, level 0) reads 6.44e-1, 4.90e-5, 4.08e-7,
+4.92e-9, the last triple of order 0.92, and passed `quadraticTail()`'s
+round-off branch at 7.6e-9 of its first residual, under `eps`. One change
+per row, single:
+
+| source | the control's history | `quadraticTail()` |
+|---|---|---|
+| `main` at `d1d1f38` | 6.44e-1, 4.898e-5, 4.078e-7, 4.917e-9 | passes on round-off: red |
+| less M-586 | 6.44e-1, 4.903e-5, 4.071e-7, 5.108e-9 | passes on round-off: red |
+| less M-586 and M-583 | 6.44e-1, 4.900e-5, 4.074e-7, 2.131e-8, 1.984e-8 | the stall trimmed, fewer than four residuals: green |
+
+So the control was red only because M-583's defect stalled it at 2e-8. The
+solve stops by the round-off rule in single: under the 10 `eps` gate it
+steps on while each step at least halves the residual, down to four ulps'
+worth of residual (`convergedAtRoundOff()`), about 0.04 `eps` of the first
+here. An exact Newton and a ten per cent wrong one both cross that span in
+one step and land on the floor:
+
+| run, single | history | last step's contraction |
+|---|---|---|
+| the control | …, 4.08e-7, 4.92e-9 | 1.2e-2 |
+| three species, the vacuum's curve, level 0 / 1 / 2 | …, 7.92e-8, 2.58e-9 / …, 3.84e-8, 2.58e-9 / …, 2.47e-8, 2.61e-9 | 3.3e-2 / 6.7e-2 / 1.1e-1 |
+| the coarsest mesh's ceiling, midplane at 5e19 | …, 1.68e-6, 8.39e-9 | 5.0e-3 |
+| the following `τ` at 2e20 | …, 3.42e-5, 8.33e-8 | 2.4e-3 |
+
+and the step before the last is no better: 9.5e-4, 7.1e-4, 3.3e-4 and
+4.6e-3 exact against the control's 8.3e-3. Under MFEM's compensated residual
+and assembly the floor halves (the control 4.56e-9, the exact runs 1.1e-9 to
+1.2e-9) and the overlap stays (1.1e-2 against 1.5e-2 to 4.9e-2): the floor is
+the state's own ulps, which no evaluation compensates. Asking the last step
+to contract by 2e-3 -- double's round-off premise, 2e-15 under a 1e-12
+target -- fails the control and four exact cases alike, and in double adds
+nothing: the double control already fails on its level, 7.7e-13 of its first
+residual.
+
+**What the tests assert now.** `quadraticTail()` refuses a single history
+whose last triple's order is 1.5 or less and that ends within `eps` of its
+first residual, and says why; `tailIsReadable()` prints the notice beside
+M-219's, and the cases assert their steps to the floor against double's for
+the same case: three species at every level 3 (single 3), the coarsest mesh's
+three arms 3, 3 and 4 (single 3, 2 and 3), the following `τ` 5 (single 4).
+The control asserts in both builds that the wrong Jacobian takes more steps
+to the floor than the exact one on the same problem: 5 against 3 in double,
+3 against 2 in single. Double's verdicts are unchanged: `solve`, `midplane`,
+`vacuum_gauge`, `border` and `route` green in both builds.
+
+**Setup.** `fix/single-controls` from `main` at `5a82e9e` (the A/B on
+`d1d1f38`), `MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`. **Reproduce.**
+`RotatingMirror --run_test=solve`, `vacuum_gauge`, `border`.

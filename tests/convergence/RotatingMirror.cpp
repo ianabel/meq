@@ -325,6 +325,12 @@ namespace
 		int gaugeKnots = 0;
 		/// A whole state to start from, with no vacuum solve.
 		Start const *start = nullptr;
+		/// Hold @a start: a solve with no step, which evaluates the residual
+		/// at the start -- the source normalised and the midplane crossing
+		/// handed over, as at a solve's first residual -- and stops on its
+		/// budget. The solver then holds that state, for what reads the state
+		/// under this run's own stabilisation (elementFold()).
+		bool holdStart = false;
 		/// The profiles posed on a HELD table, @a heldCrossing or the
 		/// filaments' own crossing -- Gauge::FixedCurve on it, so F is
 		/// pointwise and there are no knots: what the midplane gauge's
@@ -539,6 +545,20 @@ namespace
 			solver.setCutPlasmaEdge( true );
 
 		auto const t2 = std::chrono::steady_clock::now();
+		if ( o.holdStart )
+		{
+			BOOST_TEST_REQUIRE( o.start, "a held run holds a given state" );
+			solver.setNewtonControl( 1.0e-12, 1.0e-14, 0 );
+			try
+			{
+				solver.solve();
+			}
+			catch ( std::exception const &e )
+			{
+				run->failure = e.what();
+			}
+			return run;
+		}
 		try
 		{
 			solver.solve();
@@ -788,7 +808,22 @@ namespace
 	 * better than 1e-3 in one step, which is the quadratic step.
 	 * aWrongJacobianIsVisibleInTheHistory keeps the control standing: dF/dpsi
 	 * scaled by 0.9, the residual exact, must fail this.
+	 *
+	 * IN SINGLE ROUND-OFF IS NO PASS (landsOnTheFloorInSingle()). There the
+	 * stopping target lies under the format's floor and the solve stops by
+	 * the round-off rule, four ulps' worth of residual, about 0.04 eps of
+	 * the first; the gate it steps on under is 10 eps. An exact Newton and
+	 * one ten per cent wrong both cross that span in one step and land on
+	 * the floor, so a history ending there says nothing about the Jacobian
+	 * (M-587). Its order is then unmeasurable, as M-219's is, and it is
+	 * refused here; tailIsReadable() says so, and the caller asserts the
+	 * steps single can count.
 	 */
+	bool landsOnTheFloorInSingle( std::vector<double> const &history );
+
+	/// Newton steps a run took, defined with the vacuum-gauge suite.
+	int stepsOf( MirrorRun const &run );
+
 	bool quadraticTail( std::vector<double> const &whole, std::string &why )
 	{
 		// Read above the round-off floor: a history that reached it carries
@@ -803,15 +838,16 @@ namespace
 		std::size_t const n = history.size() - 1;
 		double const order = meq::tests::newtonOrder( history[ n - 2 ],
 		                                              history[ n - 1 ], history[ n ] );
-		// Ending within one eps of the first residual is ending at the
-		// format's floor, where the last triple straddles it: in single a
-		// four-residual history does, 3.1e-08 at three species and 5e19
-		// (M-294). In double eps is under the 2e-15 this always
-		// asked, so nothing moves there.
 		double const relative = history[ n ]/history.front();
-		double const floor = std::max( 2.0e-15, static_cast<double>(
-			std::numeric_limits<mfem::real_t>::epsilon() ) );
-		if ( order > 1.5 || relative <= floor )
+		if ( order > 1.5 )
+			return true;
+		if ( landsOnTheFloorInSingle( whole ) )
+		{
+			why = "in single the history lands on the format's floor, where an exact "
+			      "Jacobian and a wrong one arrive alike and the order is unmeasurable (M-587); ";
+			return false;
+		}
+		if ( relative <= 2.0e-15 )
 			return true;
 		char buffer[ 256 ];
 		std::snprintf( buffer, sizeof buffer, "the last triple's order is %.3f and "
@@ -821,18 +857,52 @@ namespace
 		return false;
 	}
 
+	/// Whether @a whole, in single, ends on the format's floor with a last
+	/// triple of order 1.5 or less: within one eps of its first residual
+	/// above the floor. Never in double, whose round-off branch at 2e-15
+	/// lies under the 1e-12 stopping target. M-587.
+	bool landsOnTheFloorInSingle( std::vector<double> const &whole )
+	{
+		double const eps = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+		if ( !( eps > 2.0e-15 ) )
+			return false;
+		std::vector<double> const history = meq::tests::aboveTheFloor( whole );
+		if ( history.size() < 4 )
+			return false;
+		std::size_t const n = history.size() - 1;
+		double const order = meq::tests::newtonOrder( history[ n - 2 ], history[ n - 1 ], history[ n ] );
+		return !( order > 1.5 ) && history[ n ]/history.front() <= eps;
+	}
+
+	/// What tailIsReadable() prints for a history landsOnTheFloorInSingle().
+	std::string floorTailNotice()
+	{
+		return "  *** SKIPPED the quadratic tail. In single the history lands on the format's "
+		       "floor, four ulps' worth of residual, one step under the round-off gate, where "
+		       "an exact Jacobian and a ten per cent wrong one arrive alike: its order is a "
+		       "property of the format rather than of the Jacobian. The steps are asserted "
+		       "instead. M-587";
+	}
+
 	/// Whether this build leaves @a history a tail for quadraticTail() to
 	/// read. In single a solve reaches the format's floor in three residuals,
-	/// so there is no triple past the guess's own step: that is the format and
-	/// not the Jacobian, and it is said loudly instead.
-	/// aWrongJacobianIsVisibleInTheHistory runs in both builds, because a
-	/// wrong Jacobian's history is long. M-272.
+	/// so there is no triple past the guess's own step (M-219), or it lands
+	/// on the floor where no triple tells the Jacobian (M-587): that is the
+	/// format and not the Jacobian, and it is said loudly instead, the
+	/// caller asserting the steps to the floor against double's count for
+	/// the same case. aWrongJacobianIsVisibleInTheHistory runs in both
+	/// builds and counts steps against its own exact run. M-272.
 	bool tailIsReadable( std::vector<double> const &whole )
 	{
 		std::vector<double> const history = meq::tests::aboveTheFloor( whole );
 		if ( history.size() < 4 && meq::tests::newtonOrderIsUnmeasurable( 0.0 ) )
 		{
 			std::printf( "%s\n", meq::tests::newtonOrderNotice().c_str() );
+			return false;
+		}
+		if ( landsOnTheFloorInSingle( whole ) )
+		{
+			std::printf( "%s\n", floorTailNotice().c_str() );
 			return false;
 		}
 		return true;
@@ -1336,6 +1406,13 @@ BOOST_AUTO_TEST_CASE( theStoppingTargetIsNotLooseAgainstThePlasmasOwnFlux )
  * to about 1e-15 of the first residual, which straddles quadraticTail()'s
  * round-off branch at 2e-15 -- measured at 4.4e-15 on this problem, 2.2 times
  * clear. At 1e-01 a step the last residual cannot fall below 1e-13.
+ *
+ * AND IN STEPS, IN BOTH BUILDS: the wrong Jacobian takes more steps to the
+ * floor than the exact one on the same problem -- 5 against 3 in double, 3
+ * against 2 in single. In single that is all the history can show: the
+ * control lands on the format's floor, 7.6e-9 of its first residual, as the
+ * exact runs do, and quadraticTail() refuses any history that does
+ * (M-587).
  */
 BOOST_AUTO_TEST_CASE( aWrongJacobianIsVisibleInTheHistory )
 {
@@ -1367,10 +1444,14 @@ BOOST_AUTO_TEST_CASE( aWrongJacobianIsVisibleInTheHistory )
 	std::string why;
 	bool const passed = quadraticTail( wrong->solver->newtonResiduals(), why );
 	std::printf( "    quadraticTail(): %s\n", passed ? "PASSED" : why.c_str() );
+	std::printf( "    steps to the floor: %d wrong, %d exact\n", stepsOf( *wrong ), stepsOf( *reference ) );
 	std::fflush( stdout );
 	BOOST_TEST( !passed,
 		"a ten per cent Jacobian error passes quadraticTail(), so that test "
 		"cannot see one" );
+	BOOST_TEST( stepsOf( *wrong ) > stepsOf( *reference ),
+		"a ten per cent Jacobian error takes " << stepsOf( *wrong ) << " steps to the floor against the "
+		"exact Jacobian's " << stepsOf( *reference ) << ", so the steps cannot see one" );
 }
 
 
@@ -4644,8 +4725,14 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixOnTheVacuumCurve )
 			             "electron %.3e, deuterium %.3e, carbon %.3e; the best fixed radius's %.1f\n",
 			             shift, centrifugal[ 0 ], centrifugal[ 1 ], centrifugal[ 2 ], fixedWorst );
 			std::string why;
+			// Double's steps to the floor at every level: 3 (M-587).
+			int const doubleSteps = 3;
 			if ( tailIsReadable( runs.back().history ) )
 				BOOST_TEST( quadraticTail( runs.back().history, why ), "level " << level << ": " << why );
+			else
+				BOOST_TEST( runs.back().newtonSteps <= doubleSteps, "level " << level << ": "
+					<< runs.back().newtonSteps << " steps to the floor against double's " << doubleSteps
+					<< " (M-587)" );
 			BOOST_TEST( runs.back().newtonSteps <= 4 );
 			BOOST_TEST( centrifugal[ 2 ] < 1.0e-1*fixedWorst,
 				"carbon's transfer to the solved crossing is " << centrifugal[ 2 ] << " against the "
@@ -4789,10 +4876,13 @@ BOOST_AUTO_TEST_CASE( theCoarsestMeshsCeilingWasConstantTausAndTheMirrorsStabili
 		meq::RotatingSource::Gauge gauge;
 		double peak;
 		bool control;
+		/// Double's steps to the floor on this case, which a single run
+		/// whose tail lands on the floor may not exceed (M-587).
+		int doubleSteps;
 	};
-	for ( Case const &c : { Case{ "vacuum-midplane", meq::RotatingSource::Gauge::FixedCurve, 2.0e19, true },
-	                        Case{ "midplane, 32 knots", meq::RotatingSource::Gauge::Midplane, 2.0e19, true },
-	                        Case{ "midplane, 32 knots", meq::RotatingSource::Gauge::Midplane, 5.0e19, false } } )
+	for ( Case const &c : { Case{ "vacuum-midplane", meq::RotatingSource::Gauge::FixedCurve, 2.0e19, true, 3 },
+	                        Case{ "midplane, 32 knots", meq::RotatingSource::Gauge::Midplane, 2.0e19, true, 3 },
+	                        Case{ "midplane, 32 knots", meq::RotatingSource::Gauge::Midplane, 5.0e19, false, 4 } } )
 	{
 		MirrorProfiles const three = threeSpecies( c.peak, c.gauge );
 		std::printf( "\n  THREE SPECIES AT M = %.1f, %.1e m^-3, %s gauge, level 0, k = 3\n",
@@ -4815,6 +4905,10 @@ BOOST_AUTO_TEST_CASE( theCoarsestMeshsCeilingWasConstantTausAndTheMirrorsStabili
 		std::string why;
 		if ( tailIsReadable( history ) )
 			BOOST_TEST( quadraticTail( history, why ), c.name << ": " << why );
+		else
+			BOOST_TEST( static_cast<int>( history.size() ) - 1 <= c.doubleSteps,
+				c.name << ": " << history.size() - 1 << " steps to the floor against double's "
+				<< c.doubleSteps << " (M-587)" );
 		BOOST_TEST( history.size() - 1 <= 4u, c.name << ": " << history.size() - 1 << " steps" );
 
 		if ( !c.control )
@@ -5429,13 +5523,17 @@ namespace
 		std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum, on the %s rule\n",
 		             peak, cutRule ? "cut" : "fixed" );
 
-		// The control first: the mirror's stabilisation alone folds here.
+		// The mirror's stabilisation alone, from the vacuum: printed, not
+		// asserted. Its problem is folded (below), so whether a line-searched
+		// Newton crawls out of it is the posed problem's and not the solver's:
+		// at 27e2015 it stalls at a merit of 4.8e-4 in single and 5.7e-4 in
+		// double, and with the exterior datum read on Gamma (M-586) single's
+		// crawls for twelve damped steps and then converges (M-590).
 		if ( foldControl )
 		{
 			std::unique_ptr<MirrorRun> const plain = runMirror( b );
-			std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );
-			BOOST_TEST( !plain->converged, "the mirror's stabilisation converges at " << peak
-				<< ", so this case does not exercise a following tau" );
+			printMerits( plain->converged ? "tau = 3/max( R, 0.1 m ), converged" : "tau = 3/max( R, 0.1 m ), fails",
+			             *plain );
 		}
 
 		Options f = b;
@@ -5444,11 +5542,62 @@ namespace
 		BOOST_TEST_REQUIRE( following->converged, "theta = 10 over the mirror's stabilisation does not "
 			"lift the element fold at " << peak << ": " << following->failure );
 		printMerits( "theta = 10", *following );
+
+		// THE CONTROL: THE FOLD THE FOLLOWING tau LIFTS, read at one state,
+		// the following tau's answer -- elementFold()'s c_K/lambda_K, the
+		// criterion the driver refuses a fixed tau on. Under the mirror's
+		// stabilisation an element has folded (c_K/lambda_K >= 1); under the
+		// following tau none has. The mirror's stabilisation reads the state
+		// on a solver that holds it (Options::holdStart); the same hold under
+		// the following tau must read what its own solve does, which is what
+		// shows the hold reads the state as a solve does.
+		if ( foldControl )
+		{
+			Start const answer = startOf( *following );
+			Options heldPlain = b;
+			heldPlain.start = &answer;
+			heldPlain.holdStart = true;
+			Options heldFollowing = f;
+			heldFollowing.start = &answer;
+			heldFollowing.holdStart = true;
+			std::unique_ptr<MirrorRun> const plainAt = runMirror( heldPlain );
+			std::unique_ptr<MirrorRun> const followingAt = runMirror( heldFollowing );
+			meq::GradShafranovSolver::ElementFold const folded = plainAt->solver->elementFold();
+			meq::GradShafranovSolver::ElementFold const lifted = following->solver->elementFold();
+			meq::GradShafranovSolver::ElementFold const held = followingAt->solver->elementFold();
+			std::printf( "    at the following tau's answer, c_K/lambda_K: the mirror's stabilisation %.4f, %d of %d "
+			             "elements at or past 1", folded.worst, folded.past, folded.elements );
+			if ( !folded.worstElements.empty() )
+				std::printf( ", the worst at ( %.4f, %.4f )", folded.worstElements.front().radius,
+				             folded.worstElements.front().z );
+			std::printf( "; theta = 10 %.4f solved, %.4f held, %.1e apart\n", lifted.worst, held.worst,
+			             std::abs( held.worst - lifted.worst )/lifted.worst );
+			std::fflush( stdout );
+			// The hold's verdict is the solve's: the same count past the
+			// criterion and the same worst element. Not the same digits: they
+			// part by 8.8e-8 in double and 8.3e-8 in single, not located
+			// (M-590).
+			BOOST_TEST_REQUIRE( !held.worstElements.empty() );
+			BOOST_TEST_REQUIRE( !lifted.worstElements.empty() );
+			BOOST_TEST( ( held.past == lifted.past
+			              && held.worstElements.front().element == lifted.worstElements.front().element ),
+				"a solver holding the answer reads c_K/lambda_K " << held.worst << " where its solve "
+				"reads " << lifted.worst << ", so the hold does not read the state as a solve does" );
+			BOOST_TEST( folded.past > 0, "no element has folded under the mirror's stabilisation at " << peak
+				<< " (worst c_K/lambda_K " << folded.worst << "), so this case does not exercise a following tau" );
+			BOOST_TEST( lifted.past == 0, lifted.past << " elements stay folded under theta = 10 (worst c_K/lambda_K "
+				<< lifted.worst << ")" );
+		}
 		std::vector<double> const &history = following->solver->newtonResiduals();
 		std::string why;
+		// Double's steps to the floor on either rule: 5 (M-587).
+		int const doubleSteps = 5;
 		if ( tailIsReadable( history ) )
 			BOOST_TEST( quadraticTail( history, why ), why << "the following tau's Jacobian is not "
 				"the residual's: a border column without its face term is the measured cause (M-349)" );
+		else
+			BOOST_TEST( stepsOf( *following ) <= doubleSteps, stepsOf( *following ) << " steps to the floor "
+				"against double's " << doubleSteps << " (M-587)" );
 		BOOST_TEST( stepsOf( *following ) <= 8 );
 
 		Options d = f;
