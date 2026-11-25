@@ -88,6 +88,18 @@ Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-6).
   single-precision round's (M-479, M-481): the fix belongs there.
 
 ================================================================================
+Single precision: the bordered operator's norm differs 7000-fold from double's
+under the following tau
+================================================================================
+
+  Under the following tau (TauFollowsReaction), the bordered-operator norm
+  probe in RotatingMirror's `midplane/theGaugeKnotsAreInTheBorderedTangent*`
+  reads ||A|| = 8.8e3 in single against 1.25 in double. Without the following
+  tau both builds read about 0.7. The applied operator therefore differs
+  between the builds by far more than rounding. The cause is not attributed,
+  and the tangent check's bound in that arm is loose by the same factor.
+
+================================================================================
 FIRST: the mirror's box on the cut rule at j = 0 (EDGE-NEWTON-PLAN.md CE-8)
 Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
 ================================================================================
