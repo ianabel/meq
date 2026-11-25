@@ -25297,3 +25297,95 @@ bit (`theAssemblysThreadsLeaveTheAnswerBitForBit`).
   last step, and kept as such.
 - **The warm start's `np ns ( 2 np + 1 )` scaling**, which stands. Its cost
   per sample is what fell.
+
+### M-583
+
+**MirrorGeometry's ladder cases read the family off the inverse band.** The
+extraction ladders are gone. The family is now read off the band, solved on
+psi_h's contours with no source in the band, through
+`meq::inverseBandFlux()` and `meq::sourceFreeBandProblem()`, at the band's
+derived counts. This replaces the ladders behind M-444 to M-447 and the driver
+of M-446. Measured on `inverse-band`, `k` and levels as the cases run them.
+
+**Double: green except for B at the shipped mirror's throats.**
+
+The vacuum against the traced coil field: rates over the ladder against
+`k + 1 - 0.3`.
+
+| | k = 1 (levels 0-3) | k = 2 (0-2) | k = 3 (0-1) |
+|---|---|---|---|
+| rates, lowest to highest | 1.94 (V) to 3.04 | 3.14 (B) to 5.36 | 4.12 (B) to 5.06 |
+
+- **The asymmetric vacuum** at `k = 2`: rates 2.92 (B) to 4.54.
+- **The status codes:** on this throat each bit sits exactly `delta = 1e-3`
+  from its threshold.
+  - The band's B carries psi_h's error. At `k = 1` the family reads 2 and 1
+    mismatched lines at levels 0 and 2, where B's RMS error is 1.5e-2 and
+    5.9e-4.
+  - The cases now assert the codes once B's error is under `delta/10`.
+  - The extraction raised each line's threshold by its own fit residual
+    instead.
+- **V' against the difference of V:** 2.5e-7 at level 0, 3.9e-10 at level 2.
+- **Ends tilted as single segments:**
+  - the lines end on them to 4e-16 m;
+  - V' against the difference of V: 2.0e-8 and 2.5e-10;
+  - dR/dV against the difference of R: 6.6e-7, the extrapolation's own
+    (2.1e-6 in single).
+
+**The ends' corner floor, open.** With the old bent polygons (vertices at
+R = 0.1 and 0.25 below, 0.08 and 0.2 above, where the lines meet the ends):
+
+- a line read between psi nodes missed its end by 2.8e-5 m;
+- V' and dR/dV parted from their differences by 1.0e-4;
+- all three were the same at levels 0 and 2, with the band at 17 x 2 x 33.
+
+A vertex inside the band's end span is a kink in `X( psi, -+1 )`, and the
+band's Chebyshev polynomial in psi resolves a kink only algebraically. The
+run's ends are such polygons.
+
+**The driver: mirror-rotating through `Run::fluxSurfaces()`.** At `k = 2`,
+levels 1 to 3, against level 3, rates against 3 - 0.3:
+
+- every quantity runs at 4.3 to 8.8, B inside the throats at 6.1;
+- at level 1, `k = 3` is closer to level 3 than `k = 2` in every quantity
+  but one.
+
+**B at the throat nodes is red.**
+
+- **The measurement.** At `s = -+1`, against level 3, B is 2.7e-6 RMS of B at
+  level 1 and 2.0e-6 at level 2: a rate of 0.43. `k = 3` at level 1 is no
+  closer, at 3.7e-6.
+- **Not the band's truncation.** With the band held at 65 x 2 x 65, the worst
+  throat nodes at level 2 are the same: 3.6e-6 and 3.3e-6.
+- **What is not measured.** The ends are the support's cutoff, where F
+  jumps. Whether HDG's psi_h converges slowly there, or the band's reading of
+  it does, is not measured.
+- **The test.** `B_throats` is its own quantity in the case, and its two
+  assertions fail.
+
+**Single: red, and a defect of the band in single.** The band's derived
+field quantities stand at 1e-4 to 1e-3 in single, against their double values
+of 1e-6:
+
+| | single | double |
+|---|---|---|
+| vacuum, `k = 2`, level 2, B | 6.1e-4 | 3.7e-6 |
+| vacuum, `k = 2`, level 2, ratio | 1.3e-3 | 1.7e-6 |
+| vacuum, `k = 2`, level 2, dR/dV | 2.5e-4 | 4.3e-7 |
+| shipped mirror, level 2, ratio | 7.9e-5 | 2.2e-6 |
+| shipped mirror, level 2, B_midplane | 7.5e-5 | 9.0e-7 |
+
+- **The cause, as far as this measures it.** The positions (R, Z) agree with
+  double to the data's float precision. B, the ratios and dR/dV are read from
+  the map's derivatives, and spectral differentiation amplifies the nodes'
+  float noise by about N^2. The extraction read B from q_h, not from its
+  contours.
+- **What fails in single:**
+  - vacuum `k = 1` (ratio, dR/dV), `k = 2` (R_max, ratio, B, dR/dV, V) and
+    `k = 3` (every quantity);
+  - asymmetric (R_max, ratio, B, dR/dV, V);
+  - the driver (the ratios, B_midplane, B, dR/dV, B_throats).
+- **What passes in single:** the V' and fitted-ends cases.
+
+MEQ's 5e-7 holds in single only for quantities that do not differentiate the
+map.

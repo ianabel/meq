@@ -202,7 +202,7 @@ if(MFEM_FOUND)
 	list(REMOVE_DUPLICATES _meq_mkl_layers)
 	list(LENGTH _meq_mkl_layers _meq_mkl_layer_count)
 	# A threaded layer is what lets the band's dense LU take threads of its own
-	# (MKL_Set_Num_Threads_Local, src/meq/Run.cpp's LapackDenseSolver);
+	# (MKL_Set_Num_Threads_Local, meq::lapackDenseSolver());
 	# sequential, or no MKL, leaves that LU on one thread.
 	set(MEQ_MKL_THREADED OFF)
 	if(_meq_mkl_layers MATCHES "gnu_thread|intel_thread|tbb_thread")
@@ -348,6 +348,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/Inverse.cpp
 	src/meq/InverseBand.cpp
 	src/meq/InverseBandFamily.cpp
+	src/meq/InverseBandField.cpp
 	src/meq/Materials.cpp
 	src/meq/MirrorExtraction.cpp
 	src/meq/MirrorGeometry.cpp
@@ -405,6 +406,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/FluxSurfaces.cpp
 	src/meq/GradShafranov.cpp
 	src/meq/Inverse.cpp
+	src/meq/InverseBandField.cpp
 	src/meq/MirrorExtraction.cpp
 	src/meq/Output.cpp
 	src/meq/PointLocator.cpp
