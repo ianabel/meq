@@ -155,12 +155,16 @@ a slot.
   discretisation error, so report it.
 
 ### What comes out
-Every MaNTA slot (DM4) is algebraic in X and its spectral derivatives, at any
-line (`meq::inverseBandFamily()`, into `MirrorGeometry`, column for column the
-traced extraction's):
+The geometry slots (DM4) are algebraic in X and its spectral derivatives, at
+any line (`meq::inverseBandFamily()`, into `MirrorGeometry`, column for column
+the traced extraction's). B and what reads |∇ψ| are HDG's q_h at the line's own
+points (the user, 2026-11-25):
 - R_j, Z_j at the nodes;
-- |B_pol| = |∇ψ|/R = |X_σ|/(R |D|);
-- B_mid and R_mid at σ₀, and the throat B and R at σ = ±1;
+- |B_pol| from q_h at each node, B_mid at σ₀, and the throat B extrapolated
+  from inside the box. The throat lies on an element face, and q_h beyond it
+  converges slower. Off the map, |X_σ|/(R |D|) amplifies the data's
+  round-off by about N²: 1e-4 to 1e-3 in single (→ **[M-586](MEASUREMENTS.md#m-586)**);
+- R_mid at σ₀, the throat R at σ = ±1;
 - V′ = dV/dψ = 2π ∫ R |D| dσ (Clenshaw–Curtis);
 - L∥ per half;
 - dR/dV at fixed s, σ₀'s motion carried;
@@ -179,8 +183,10 @@ E′ is the derivative of X with respect to MEQ's state and MaNTA's inputs:
 - **Through F:** the profiles, φ, and the held labels.
 
 Each direction is one solve with the inverse system's Jacobian, which is already
-factored at convergence. This replaces MC-6's dual-number differentiation of the
-extraction.
+factored at convergence (`InverseBandSolution::solveJacobian()`). This replaces
+MC-6's dual-number differentiation of the extraction. B's tangent at a node
+has two parts. One is q_h's own state derivative at the node. The other is the
+node's motion, δX from that solve, times ∇q_h.
 
 ## 3. Stages
 
