@@ -998,6 +998,16 @@ namespace meq
 		/// block as edgeWeight has it. 1 is the derivative; 0 is the control
 		/// that says what the borders' edge parts buy Newton.
 		double borderEdgeWeight = 1.0;
+		/// THE EDGE PARTS ON THE CUT RULE'S OWN DERIVATIVE (EDGE-NEWTON-PLAN.md
+		/// section 1.4): J^Gamma, the Jacobian-vector product's edge term and
+		/// every border's edge part differentiate the rule's own sum through
+		/// its moving points and weights (SourceIntegrator::ruleMotion()), so
+		/// that the Jacobian is the residual's exact derivative. false is the
+		/// control: Reynolds' transport form on the surface rule, the exactly
+		/// integrated plasma's derivative, which misses the rule's own
+		/// quadrature error's derivative (MEASUREMENTS.md M-572). The X-point's
+		/// patch takes the transport form either way.
+		bool ownDerivative = true;
 		/// A weight on XP-3's two columns, the residual's and the current
 		/// row's dependence on x_X through the X-point element's dividing
 		/// line (SourceIntegrator::xPointColumns()); 1 assembles them,
@@ -1129,6 +1139,27 @@ namespace meq
 		/// derived, 36 d p^2 for the rule's depth cap d and p: a tangency
 		/// followed to the cap (meq::cutDevicePointBound()).
 		std::optional< int > devicePointBound;
+	};
+
+	/**
+	 * WHAT A CUT ELEMENT'S EDGE PART DIFFERENTIATES ON THE CUT RULE'S OWN
+	 * POINTS (EDGE-NEWTON-PLAN.md section 1.4): the integrand of
+	 *
+	 *     sum_inside w a( R, z, psi_h ) [ phi_i ]/R + sum_outside w b( R, z ) [ phi_i ]/R,
+	 *
+	 * whose points and weights move with the element's level set
+	 * (SourceIntegrator::ruleMotion()). The residual's is a = -F inside and
+	 * b = -F_out; a plasma integral's a = F_p and no b.
+	 */
+	struct CutIntegrand
+	{
+		/// a at an inside point ( R, z ), psi the level set's total there,
+		/// and its exact derivatives into the last argument: in R and in z at
+		/// fixed psi, and in psi.
+		std::function< double( double, double, double, double * ) > inside;
+		/// b at an outside point, and its derivatives in R and z into the
+		/// last argument; empty is zero.
+		std::function< double( double, double, double * ) > outside;
 	};
 
 	/**
@@ -1454,9 +1485,14 @@ namespace meq
 			/// the cost table.
 			/// @a element, where given, is the mesh element: the X-point
 			/// element is split (setXPointSplit()).
+			/// With @a motion, the rule carries its own derivative
+			/// (CutQuadrature::motionCount) wherever it is built by
+			/// meq::CutRule on the element's own level set; not on the
+			/// X-point's patch.
 			CutClass cutElement( mfem::FiniteElement const &el,
 			                     mfem::Vector const &elfun,
-			                     CutQuadrature< mfem::real_t > &rule, int element = -1 ) const;
+			                     CutQuadrature< mfem::real_t > &rule, int element = -1,
+			                     bool motion = false ) const;
 
 			/// cutElement()'s certificate alone, with no rule built: inside,
 			/// outside or cut, from the same Bernstein form. Outside the cut
@@ -1532,6 +1568,61 @@ namespace meq
 			                     mfem::Vector const &direction, double weight, mfem::Vector &out ) const;
 
 			/**
+			 * THE CUT RULE'S OWN MOTION ON ONE CUT ELEMENT (EDGE-NEWTON-PLAN.md
+			 * section 1.4), where @a rule carries it (CutQuadrature::
+			 * motionCount): into @a perCoefficient, ( dof + 1 ) x count, the
+			 * derivative of
+			 *
+			 *     sum_inside w a phi_i/R + sum_outside w b phi_i/R
+			 *
+			 * through the rule's points and weights alone against each
+			 * Bernstein coefficient c_k of the level set the rule was built on,
+			 * row dof the same without phi_i: sum_q [ d w_q G( x_q ) + w_q
+			 * grad G( x_q ) . d x_q ], G = |det J| a phi_i/R in the reference
+			 * coordinates. The state's own motion at fixed points is the
+			 * caller's interior term. a's derivatives, in R and z at fixed psi
+			 * and in psi, are @a integrand's, exact
+			 * (NormalisedSource::fInsidePlasmaSlopes()): the sum cancels down
+			 * to an interface flux, so an error in them returns amplified. A
+			 * curved element's |det J| is
+			 * differentiated through the map's Hessian. BELOW DOUBLE the sum
+			 * is taken on the same construction rebuilt in double, wherever
+			 * it places the same points (CutTable::exact): the sum cancels
+			 * down to an interface flux, and each point's rounding in the
+			 * working precision returns amplified by the ratio.
+			 */
+			void ruleMotion( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                 mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                 CutIntegrand const &integrand, mfem::DenseMatrix &perCoefficient ) const;
+
+			/**
+			 * THE CUT RULE'S CONSTRUCTION IN DOUBLE, in either build: the
+			 * level set's Bernstein coefficients from @a field, the level
+			 * set's own field at the element's dofs (levelSetField()), and
+			 * the label @a rule's levelSet names at the source's present
+			 * labels, the rule built from them with its motion into @a exact,
+			 * as ruleMotion() takes it below double. False, and @a exact
+			 * unspecified, where the construction does not cut the element or
+			 * places a different number of points on either side than
+			 * @a rule, cutElement()'s rule for the element.
+			 */
+			bool ruleInDouble( mfem::FiniteElement const &el, double const *field,
+			                   CutQuadrature< mfem::real_t > const &rule, CutQuadrature< double > &exact ) const;
+
+			/**
+			 * THE LEVEL SET'S BERNSTEIN COEFFICIENTS AGAINST THE STATE, on an
+			 * element whose @a rule cutElement() built on its own level set:
+			 * @a alongDofs ( count x dof ) d c/d u_j, and @a alongLabel the
+			 * derivative of every coefficient against the label that cuts it
+			 * (rule.levelSet: psi_bnd, or a box's psi_inner), the Bernstein
+			 * basis being a partition of unity. With c = s( psi_h - psi_bnd )
+			 * at the outer label and s( psi_inner - psi_h ) at the inner, s
+			 * edgeSign().
+			 */
+			void levelSetJacobian( mfem::FiniteElement const &el, CutQuadrature< mfem::real_t > const &rule,
+			                       mfem::DenseMatrix &alongDofs, double &alongLabel ) const;
+
+			/**
 			 * ONE CUT ELEMENT'S SHARE OF A BORDER COLUMN OR ROW
 			 * (EDGE-NEWTON-PLAN.md section 1.5): into @a local (the element's
 			 * dofs, added to) and @a total (added to),
@@ -1564,7 +1655,21 @@ namespace meq
 			                         mfem::Vector &local, double &total,
 			                         std::function< double( double, double, double ) > const *edgeAlongDofs
 			                         = nullptr,
-			                         std::function< double( double, double ) > const *innerEdge = nullptr ) const;
+			                         std::function< double( double, double ) > const *innerEdge = nullptr,
+			                         CutIntegrand const *moved = nullptr, bool movedAlongDofs = false ) const;
+			/*
+			 * ON THE CUT RULE'S OWN DERIVATIVE: where @a rule carries it
+			 * (CutQuadrature::motionCount) and @a moved names the integrand
+			 * whose integral the border differentiates, the edge part at each
+			 * label @a edge or @a innerEdge is given for is the rule's motion
+			 * of that integral (ruleMotion()), not the transport form's
+			 * surface rule: with @a movedAlongDofs false, @a local the
+			 * derivative tested by phi_i along the label and @a total the
+			 * untested one; with it true, @a local the untested derivative
+			 * along each dof and @a total minus the untested one along the
+			 * label -- the same quantities the transport form gives for a
+			 * jump -[g] and +[g] respectively.
+			 */
 			/*
 			 * BESIDE A BOX (EDGE-NEWTON-PLAN.md section 1.9) an element is cut
 			 * by one label or the other: @a edge is the integrand's jump at the
@@ -1781,6 +1886,9 @@ namespace meq
 				/// The polar rule's (polarCutRuleOptions()), degree 2k - 2;
 				/// null at k = 1, or where CutPlasmaEdge::xPointAnchor is off.
 				std::shared_ptr< CutRule< mfem::real_t > const > polar;
+				/// Below double, the same construction in double, for the
+				/// rule's own derivative (ruleMotion()); null in double.
+				std::shared_ptr< CutRule< double > const > exact;
 			};
 			std::vector< CutTable > cutTables;
 
@@ -1793,11 +1901,15 @@ namespace meq
 			/// the throat, the rule built on the one label that cuts it.
 			CutClass certifyBox( mfem::FiniteElement const &el, mfem::Vector const &field,
 			                     CutTable const &table, CutQuadrature< mfem::real_t > *rule, int element,
-			                     bool *doublyCut ) const;
+			                     bool *doublyCut, bool motion ) const;
 
 			CutClass certify( mfem::FiniteElement const &el, mfem::Vector const &elfun,
 			                  CutQuadrature< mfem::real_t > *rule, int element = -1,
-			                  bool *doublyCut = nullptr ) const;
+			                  bool *doublyCut = nullptr, bool motion = false ) const;
+
+			/// The table buildCutTables() built for @a el, or one built into
+			/// @a local: correct, and slow.
+			CutTable const &cutTableOf( mfem::FiniteElement const &el, CutTable &local ) const;
 
 			/// certify() on an element of the X-point's patch: the core's side
 			/// of the dividing line @a line, graded towards x_X, each
@@ -3105,6 +3217,21 @@ namespace meq
 			 */
 			void setBorderColumn( BorderColumn choice );
 
+			/**
+			 * THE DIFFERENCED CONTROL'S STEPS, as multiples of their derived
+			 * values: @a labelScale of the labels' (1e-5 of the value in
+			 * double, 8e-3 in single) and @a knotScale of the gauge knots'
+			 * (1e-6 and 1e-4 of the radius). One and one, the default, is the
+			 * control as it ships. What measures the control's own difference
+			 * error: its answer moved with its steps, as a ladder moves a
+			 * difference (RotatingMirror's case 5b). Read only under
+			 * BorderColumn::Differenced.
+			 *
+			 * @throws std::invalid_argument for a scale that is not positive
+			 *         and finite.
+			 */
+			void setDifferencedColumnSteps( double labelScale, double knotScale );
+
 			/// Which coupling solve() will use.
 			Normalisation normalisationCoupling() const;
 
@@ -3576,25 +3703,78 @@ namespace meq
 			                   int passes = linearisedRefinementPasses );
 
 			/**
-			 * psi* OF @a state -- DarcyForm::Reconstruct() of an arbitrary
-			 * ( q, psi, psihat ), into @a into on the post-processed space,
-			 * as postProcess() makes it of the solution. After a
-			 * postProcess(), which builds that space. Refuses what
-			 * solveTangent() refuses, and a field anisotropy.
+			 * dF/dp AT FIXED psi ALONG WHAT A TANGENT MOVES IN THE SOURCE
+			 * BESIDE THE STATE -- its labels, its profile's parameters -- at
+			 * ( R, z, psi ): the inside value where the cut rule applies.
+			 * tangentSourceMotion() makes one; empty is none.
 			 */
-			void reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into );
+			using SourceMotion = std::function<double( double, double, double )>;
 
 			/**
-			 * psi* AND q* OF @a state TOGETHER, q* in MEQ's sign as
-			 * postProcessedFlux() is: reconstructPotential() with the flux it
-			 * discards. Linear in the state, so of a tangent it is the
-			 * tangent's psi* and q* -- what the q-driven Jacobian
-			 * differences the extraction along (meq::SafetyFactorEquilibrium).
-			 * @a psiStar and @a qStar must be on the post-processed spaces.
-			 * After a postProcess(); refuses what reconstructPotential() does.
+			 * psi* OF @a state -- reconstructFields()'s potential alone, into
+			 * @a into on the post-processed space. After a postProcess(),
+			 * which builds that space; refuses what reconstructFields()
+			 * refuses.
 			 */
-			void reconstructFields( mfem::Vector const &state, mfem::GridFunction &psiStar,
-			                        mfem::GridFunction &qStar );
+			void reconstructPotential( mfem::Vector const &state, mfem::GridFunction &into,
+			                           SourceMotion const &motion = {} );
+
+			/**
+			 * THE RECONSTRUCTION'S TANGENT AT THE SOLVED STATE ALONG
+			 * @a direction: psi* and q* of it, q* in MEQ's sign as
+			 * postProcessedFlux() is -- what the q-driven Jacobian differences
+			 * the extraction along (meq::SafetyFactorEquilibrium).
+			 * @a psiStar and @a qStar must be on the post-processed spaces.
+			 * After a postProcess().
+			 *
+			 * At a fixed tau the reconstruction is linear in the state, and
+			 * this is DarcyForm::Reconstruct() of @a direction. Under a
+			 * reaction-following tau it is DarcyForm::ReconstructTangent()
+			 * with tau held at the solved psi_h and its derivative along the
+			 * tangent as data: d tau/d psi along @a direction, and
+			 * ( 1/R ) d/dpsi[ @a motion ] for what else the tangent moves
+			 * (MEASUREMENTS.md M-575). @a motion means nothing at a fixed tau.
+			 *
+			 * Refuses an anisotropy that is a flux law: MFEM freezes it at the
+			 * reconstructed state's own psi, and its tangent is not built.
+			 */
+			void reconstructFields( mfem::Vector const &direction, mfem::GridFunction &psiStar,
+			                        mfem::GridFunction &qStar, SourceMotion const &motion = {} );
+
+			/**
+			 * reconstructFields()'s @a motion for a tangent that moves psi_ax
+			 * by @a dAxis, psi_bnd by @a dBoundary and gg' along
+			 * @a ggPrimeDirection (a NormalisedMHDSource's; null for none):
+			 * the normalised source's own derivatives, inside values where the
+			 * cut rule applies, as the border columns' face term reads them.
+			 * Empty without a reaction-following tau, which is the only
+			 * reader; beside one, @throws std::logic_error without a
+			 * normalised source, or with a direction beside a source that is
+			 * not a NormalisedMHDSource.
+			 */
+			SourceMotion tangentSourceMotion( double dAxis, double dBoundary,
+			                                  std::shared_ptr<Profile const> ggPrimeDirection ) const;
+
+			/**
+			 * psi* AND q* OF @a state AS postProcess() WOULD MAKE THEM WERE
+			 * @a state THE SOLUTION: DarcyForm::Reconstruct() with every
+			 * coefficient it freezes -- a reaction-following tau
+			 * (setTauFollowsReaction()), a field anisotropy's B -- read at
+			 * @a frozenAt, or at @a state itself when that is null. Null makes
+			 * it the reconstruction as a function of the state, nonlinear in it
+			 * where those coefficients move; the solved state makes it the
+			 * frozen-coefficient map, linear in @a state, which is the
+			 * reconstruction's derivative only where nothing frozen moves
+			 * (MEASUREMENTS.md M-575). The source's labels as they stand. Of
+			 * the solved state, either way, it is postProcess()'s pair.
+			 *
+			 * q* in MEQ's sign; @a psiStar and @a qStar on the post-processed
+			 * spaces. After a postProcess(). Refuses @a frozenAt beside an
+			 * anisotropy that is a flux law, which MFEM freezes at @a state's
+			 * own psi whatever this reads.
+			 */
+			void reconstructState( mfem::Vector const &state, mfem::GridFunction &psiStar,
+			                       mfem::GridFunction &qStar, mfem::Vector const *frozenAt = nullptr );
 
 			/**
 			 * J AT A RETAINED LINEARISATION, WITH THE BORDER. Assembles and
@@ -3827,9 +4007,12 @@ namespace meq
 			 * of an interior face by its own element. An instrument: what a
 			 * test checks the reading's classification against, and the
 			 * branch each point is on, whose switching within a difference's
-			 * step is a kink. Empty without a following tau. After prepare().
+			 * step is a kink. @a order, where not negative, is the face rule's
+			 * order instead of the integrators' 2 max( k, k ): 2 ( k + 1 ) is
+			 * the reconstruction's one-sided rule on its enriched spaces.
+			 * Empty without a following tau. After prepare().
 			 */
-			std::vector<FaceReading> followingTauReading( mfem::Vector const &state ) const;
+			std::vector<FaceReading> followingTauReading( mfem::Vector const &state, int order = -1 ) const;
 
 			/// One element's local HDG block at the state: elementLocalSpectra().
 			struct LocalSpectrum
@@ -4288,7 +4471,10 @@ namespace meq
 			 * solve's consumers take meq::DeviceCutRoute instead. Valid once
 			 * the forms are built.
 			 */
-			bool cutRuleAt( int element, mfem::Vector const &elfun, CutQuadrature< mfem::real_t > &rule ) const;
+			/// With @a motion, @a rule carries its own derivative
+			/// (SourceIntegrator::cutElement()).
+			bool cutRuleAt( int element, mfem::Vector const &elfun, CutQuadrature< mfem::real_t > &rule,
+			                bool motion = false ) const;
 
 			/**
 			 * THE CUT RULE'S DEVICE ROUTE, AS COUNTED (EDGE-NEWTON-PLAN.md
@@ -8647,6 +8833,9 @@ namespace meq
 			double normalisationResidualValue;
 			Normalisation normalisationChoice;
 			BorderColumn borderColumnChoice;
+			/// setDifferencedColumnSteps().
+			double differencedLabelScale = 1.0;
+			double differencedKnotScale = 1.0;
 			mfem::Coefficient *boundaryData;
 			std::unique_ptr<mfem::Coefficient> potentialRhsCoeff;
 
@@ -9185,8 +9374,9 @@ namespace meq
 
 			/// A border assembler's reading of @a element at @a state, @a dofs
 			/// its potential dofs: cutRuleAt() on the element's own potential,
-			/// which it leaves in @a elfun. False where the cut rule is not in
-			/// force or certifies the element uncut. Reentrant.
+			/// which it leaves in @a elfun, the rule carrying its own
+			/// derivative for the borders' edge parts. False where the cut
+			/// rule is not in force or certifies the element uncut. Reentrant.
 			bool borderCutElement( mfem::Vector const &state, int element, mfem::Array< int > const &dofs,
 			                       mfem::Vector &elfun, CutQuadrature< mfem::real_t > &rule ) const;
 

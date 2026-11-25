@@ -26,6 +26,9 @@
 #include "BandEdge.hpp"
 #include "Dataset.hpp"
 #include "EquilibriumSnapshot.hpp"
+#include "InverseBand.hpp"
+#include "InverseBandFamily.hpp"
+#include "MirrorGeometry.hpp"
 #include "Profiles.hpp"
 #include "SessionInput.hpp"
 
@@ -223,8 +226,9 @@ namespace meq
 			 * THE _surfaces.nc OF THE SOLVED STATE, IN MEMORY: the family the
 			 * write phase extracts at [output]'s FluxSurfaceCount,
 			 * FluxAngleCount and cuts -- beside a box support, the mirror's
-			 * open field lines at its Mirror* keys, the file's group `mirror`
-			 * (PYTHON-PLAN.md, PY-5) -- as its file holds it: write()'s, where
+			 * open field lines at its Mirror* keys, read off its band solved as
+			 * a field-aligned inverse equilibrium (inverseBand()), the file's
+			 * group `mirror` (PYTHON-PLAN.md, PY-5) -- as its file holds it: write()'s, where
 			 * [output] FluxSurfaces wrote one, or written now to @a file.
 			 * @throws std::logic_error before a successful solve.
 			 * @throws std::runtime_error where the extraction fails, as the
@@ -234,10 +238,10 @@ namespace meq
 
 			/**
 			 * A BOX MIRROR'S LINES AT LABELS OF ONE'S CHOOSING, in @a label --
-			 * "Psi", "psi_n", "sqrt_psi_n", "psi", "R_midplane" or "V" -- by
-			 * the family's monotone cubic across its lines
-			 * (meq::MirrorGeometry::at()), of the family fluxSurfaces() holds,
-			 * which is called first: every per-line column under the file's
+			 * "Psi", "psi_n", "sqrt_psi_n", "psi", "R_midplane" or "V" -- each
+			 * label's own line read off the band fluxSurfaces() solved, which
+			 * is called first (meq::bandLabelToPsiN(), meq::inverseBandFamily()):
+			 * no interpolation across lines. Every per-line column under the file's
 			 * name, and the per-node columns at the family's s nodes, label
 			 * by label (labels.size() rows of s.size()).
 			 * @throws std::logic_error before a successful solve, or for a
@@ -343,6 +347,71 @@ namespace meq
 			/// support midplaneCrossing() answers for. After prepare().
 			/// @throws std::logic_error before it.
 			bool supportIsBox() const;
+
+			/**
+			 * A BOX MIRROR'S BAND AS A FIELD-ALIGNED INVERSE EQUILIBRIUM
+			 * (INVERSE-EQUILIBRIUM-PLAN.md, IE-1): X( psi, sigma ) solved by
+			 * meq::solveInverseBand() on psi_N in [ alpha, 1 - alpha ] of the
+			 * solved state's labels, its four sides read from psi~ + psi_c --
+			 * the continuous flux the extraction roots -- and its ends the
+			 * box's (the polygons where they are fitted to the field, the
+			 * planes |z| = AxialEdge otherwise), warm from psi~'s contours.
+			 * F is the solve's own, scaledFInsidePlasma(), with its exact
+			 * slopes. The extraction is not run.
+			 */
+			struct InverseBandRequest
+			{
+				/// alpha. Zero takes [output] MirrorBandEdge.
+				double bandEdge = 0.0;
+				/// Counts left zero are derived from the coefficient tails
+				/// (meq::solveInverseBand()'s ladder); denseSolve, if empty, is
+				/// LAPACK's.
+				InverseBandOptions options;
+				/// The rays' R bracket. Zeros are derived: up to the outer
+				/// label's midplane crossing, down to a thousandth of it.
+				BandWarmStartOptions warmStart;
+				/// The ends as the natural cubic spline through the polygon's
+				/// vertices, not the polygon: a study of the corners' cost.
+				bool smoothEnds = false;
+				/// A start at the options' nodes, psi-major, in place of the
+				/// rays': a session's previous X. Empty: the rays'.
+				std::vector<double> startRadius, startZ;
+			};
+			struct InverseBandResult
+			{
+				InverseBandSolution solution;
+				double psiInner = 0.0;      ///< the solve's labels
+				double psiBoundary = 0.0;
+				double bandEdge = 0.0;      ///< alpha
+				/// The box's ends, and the inner label's own line's volume,
+				/// where V is measured from (meq::bandLineVolume()).
+				BandEnds ends;
+				double innerVolumeOffset = 0.0;
+				/// The warm start at the nodes.
+				std::vector<double> startRadius, startZ;
+				/// At every node: psi~( X ) - psi, and that over | grad psi~ |,
+				/// the node's distance from psi~'s contour of its level.
+				std::vector<double> fluxGap, normalGap;
+				double warmSeconds = 0.0;   ///< the warm start's root finds
+				double solveSeconds = 0.0;  ///< the Newton
+			};
+			/// @throws std::logic_error before a successful solve, or for a
+			///         support that is not a box.
+			/// @throws std::runtime_error for an anisotropic run, whose operator
+			///         carries ( 1 - Delta ), not yet posed here; and as
+			///         meq::solveInverseBand() and meq::inverseBandWarmStart() do.
+			InverseBandResult inverseBand( InverseBandRequest const &request );
+
+			/**
+			 * THE TRACED EXTRACTION OF A BOX MIRROR'S LINES
+			 * (meq::extractMirrorGeometry()) at [output]'s Mirror* keys: not
+			 * what the run serves, which is the band's (fluxSurfaces(),
+			 * mirrorSurfacesAt()), but the instrument the band's family is
+			 * cross-checked against (INVERSE-EQUILIBRIUM-PLAN.md IE-2).
+			 * @throws std::logic_error before a successful solve, or for a
+			 *         support that is not a box.
+			 */
+			MirrorGeometry extractedMirrorGeometry();
 
 		private:
 			struct Impl;

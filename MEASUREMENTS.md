@@ -24857,21 +24857,13 @@ residual steps in the state and the labels. On the fixture at `j = 0`, `k = 1`,
 border check at `j = 0` reads `ψ_bnd`'s column 0.03 to 5.2 off with 5 to 15
 crossings. The fixed rule's reading has the same step.
 
-**`RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic` IS RED.**
-The three-species mirror at 2e20, level 0, `k = 2`, midplane gauge, on the cut
-rule: quadratic, 5 steps, and the assembled and the differenced columns land
-1.1e-15 apart, but their merits part from step 2 (2.044456e-03 against
-2.044426e-03, then 4.4076e-05 against 4.4081e-05, 4.2696e-08 against
-4.2709e-08; single 2.0445e-03 against 2.0722e-03); the bound is 1e-6 of the
-merit. The fixed rule's twin agrees to every printed digit; on the cut rule
-the two agree at 2e19 with and without the following `τ`. **At 1e20 they part
-without the following `τ` too**, so the parting predates it: on the cut rule
-alone the merits agree at step 2 and part at step 3 (2.4752030e-08 against
-2.4753197e-08) and 4 (4.38e-14 against 4.87e-14); with the following `τ` at
-1e20 they part from step 2 (5.6279104e-05 against 5.6278658e-05, then
-5.3401944e-08 against 5.3403602e-08). Measured against the step before,
-each difference is 2e-8 to 2e-7 of that merit in either run. The cause is
-`ψ_inner`'s and `ψ_bnd`'s columns on the cut rule (M-572).
+**`RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`.**
+The three-species mirror at 2e20, level 0, `k = 2`, midplane gauge, on the
+cut rule: quadratic, 5 steps, and the assembled and the differenced columns
+land 4.6e-16 apart. On the rule's own derivative the merits agree to 1e-6 of
+the merit plus the differenced control's own difference error at every step
+(M-574); on the transport form they part from step 2 (M-572's columns). The
+fixed rule's twin agrees the same way.
 
 | run (`--mesh-ready`, `TauFollowsReaction = 10`, cut rule) | double: steps, `ψ_inner`, worst `c/λ` | single |
 |---|---|---|
@@ -24949,8 +24941,8 @@ edge*). Branch `py6-band-edge`.
 
 ### M-570
 
-**ON GF1 THE KEY RESULTS MOVE WITH alpha BY AT MOST 8.2e-3 TIMES THE EDGE
-RATIO, AND BY MEQ's 5e-7 ACCURACY TARGET AT AN EDGE RATIO OF 8.3e-3.**
+**ON GF1 THE KEY RESULTS MOVE WITH alpha BY AT MOST 9.5e-3 TIMES THE EDGE
+RATIO, AND BY MEQ's 5e-7 ACCURACY TARGET AT AN EDGE RATIO OF ABOUT 8e-3.**
 `BandEdgeSweep`: GF1 (`tools/geq-benchmark/cases/gf1`; rotating source,
 midplane gauge, three species, the box on the exact cut rule, `k = 2`,
 `PlasmaSize` 0.1). Each `alpha = m/1024` hands the case's tables over on
@@ -24961,59 +24953,47 @@ the only difference. Each column is the largest change over its group on the
 interior band `psi_N in [ 0.15, 0.85 ]`, relative to the control's largest
 value: **profiles** each species' true-midplane density at 41 fixed radii,
 **geometry** PY-5's `V'`, `L_par`, `B` at the midplane and throats, `R_max`
-and `R`, `B` at 33 nodes on lines at 12 Gauss labels, **field** `B_Z` on
-`z = 0` at the same radii, **contents** each species' tube content
-`int dpsi 2 pi int n dl/B` and the angular momentum. `r` is the run's own
-largest edge ratio (`band_edge_*`). Double, branch `py6-band-edge`,
-`runs/band-edge/sweep-double-m570.log`.
+and `R`, `B` at 33 nodes on lines at 12 Gauss labels, read off the band at
+counts held across the sweep (`MirrorBandPsiNodes = 33`,
+`MirrorBandSigmaNodes = 33`), **field** `B_Z` on `z = 0` at the same radii,
+**contents** each species' tube content `int dpsi 2 pi int n dl/B` and the
+angular momentum. `r` is the run's own largest edge ratio (`band_edge_*`).
 
 | `alpha` | `r` | profiles | geometry | field | contents | largest / `r` |
 |---|---|---|---|---|---|---|
-| 20/1024 | 3.04e-03 | 7.2e-08 | 8.5e-08 | 5.4e-09 | 6.6e-08 | 2.8e-05 |
-| 41/1024 | 2.26e-02 | 2.9e-06 | 2.2e-07 | 2.0e-07 | 2.3e-06 | 1.3e-04 |
-| 61/1024 | 5.97e-02 | 1.6e-05 | 2.1e-06 | 1.5e-06 | 1.3e-05 | 2.7e-04 |
-| 82/1024 | 1.04e-01 | 1.4e-05 | 7.7e-06 | 2.8e-06 | 9.2e-06 | 1.4e-04 |
-| 102/1024 | 1.35e-01 | 4.1e-05 | 9.9e-05 | 1.1e-04 | 7.0e-05 | 8.2e-04 |
-| 123/1024 | 1.65e-01 | 6.1e-04 | 1.3e-03 | 5.3e-04 | 6.8e-04 | 8.2e-03 |
-| 82/1024, `j = 3` | 1.04e-01 | 2.4e-04 | 2.3e-04 | 6.5e-05 | 1.6e-04 | 2.3e-03 |
-| 82/1024, C^2 | 1.04e-01 | 4.8e-05 | 2.8e-05 | 9.0e-06 | 3.7e-05 | 4.6e-04 |
+| 20/1024 | 3.04e-03 | 7.2e-08 | 7.3e-09 | 5.4e-09 | 8.1e-08 | 2.7e-05 |
+| 41/1024 | 2.26e-02 | 2.9e-06 | 4.1e-07 | 2.0e-07 | 2.3e-06 | 1.3e-04 |
+| 61/1024 | 5.97e-02 | 1.6e-05 | 2.8e-06 | 1.5e-06 | 1.0e-05 | 2.7e-04 |
+| 82/1024 | 1.04e-01 | 1.4e-05 | 8.9e-06 | 2.8e-06 | 1.0e-05 | 1.4e-04 |
+| 102/1024 | 1.35e-01 | 4.1e-05 | 1.0e-04 | 1.1e-04 | 9.7e-05 | 8.2e-04 |
+| 123/1024 | 1.65e-01 | 6.1e-04 | 5.7e-04 | 5.3e-04 | 1.6e-03 | 9.5e-03 |
+| 82/1024, `j = 3` | 1.04e-01 | 2.4e-04 | 6.5e-05 | 6.5e-05 | 1.3e-04 | 2.3e-03 |
+| 82/1024, C^2 | 1.04e-01 | 4.8e-05 | 1.1e-05 | 9.0e-06 | 1.6e-05 | 4.6e-04 |
 
-The movement is superlinear in `r` -- `r^1.77` between the two smallest
-`alpha` -- and steepens once the band edge passes the case's own taper at
-`psi_N = 0.1`, where the extension replaces profile that was not small.
-Off their defaults, `j = 3` moves the answer 17 times as far as `j = 2` and
-the C^2 join 3.4 times as far as C^1, at the same `alpha`. `BandEdgeSweep`
-asserts every row at `C r + 1e-6`, `C = 1e-2`, the same in both builds, red
-in single at its smallest `alpha` (below); the warning
-default `meq::bandEdgeWarningRatioDefault`, 8e-3, is the edge ratio at which
-the largest change reaches 5e-7, interpolated in `log r` between the two
-smallest rows (8.3e-3), rounded down.
+The movement is superlinear in `r` and steepens once the band edge passes the
+case's own taper at `psi_N = 0.1`, where the extension replaces profile that
+was not small. Off their defaults, `j = 3` moves the answer 17 times as far as
+`j = 2` and the C^2 join 3.4 times as far as C^1, at the same `alpha`.
+`BandEdgeSweep` asserts every row at `C r + 1e-6`, `C = 1e-2`, the same in
+both builds; the largest, carbon's tube content at `alpha = 123/1024`, reads
+9.5e-3. The warning default `meq::bandEdgeWarningRatioDefault`, 8e-3, is the
+edge ratio at which the largest change reaches 5e-7, interpolated in `log r`
+between the two smallest rows, rounded down.
 
-**In single** (`runs/band-edge/sweep-single-m570.log`), from `alpha = 41/1024`
-on every row is double's to its own noise, and every row is within the
-bound but one: at `alpha = 20/1024` carbon's tube content moves 3.9e-05 (and
-its density at fixed radii 1.0e-05), against `1e-2 r + 1e-6 = 3.1e-05`, where
-double moves 6.6e-08. That is single's GF1, not the extension: single's
-control against double's, the same run in the two builds, reads 6.5e-06 in
-`psi_inner`, 3.7e-06 in `psi_bnd`, 1.05e-05 in `B_Z` and 5.4e-05 in the
-true-midplane carbon density, and two single solves disagree by part of
-that. **One reading differs between the builds above the noise**: `B( psi, s )`
-at `alpha = 123/1024` moves 1.35e-03 in double and 1.4e-04 in single, every
-other quantity of that row agreeing to its second figure; without it that
-row's largest multiple is 4.1e-03 rather than 8.2e-03. Not attributed: `B` at
-a node is read from `q_h`, which jumps at element faces, and a node that
-changes element between the control and the band run would read such a
-jump -- `MANTA-EQUILIBRIUM-PLAN.md` MC-2's question.
+**The band's counts are held across the sweep** because derived counts can
+differ between neighbouring states: left derived, `alpha = 123/1024` settles
+at 17 x 2 x 17 in both runs, and carbon's content moves 3.2e-3, 1.97e-2 `r`.
+At 33 x 2 x 65 every row is the 33 x 2 x 33 row to its third figure (carbon's
+content at `alpha = 123/1024` 1.555e-3, 9.4e-3 `r`): the band is converged in
+its counts there, and its contents' movement is the equilibria's as the band
+reads them, at GF1's coarsest mesh, where HDG's own error is 1.2e-3 m (M-581).
 
-**Why each `alpha` has its own control.** The case's own tables at
-`MirrorBandEdge = 123/1024` against them at 0.05, nothing else changed, read
-6.6e-04 in `B( psi, s )`, 1.3e-03 in `B` at the midplane, 2.7e-05 in `V'`
-and up to 8.9e-04 in the contents, with 65 lines a family, and exactly zero
-in the profiles and the field at fixed radii: two families of lines over
-different bands, read at the same labels by the family's monotone cubic, see
-`B` -- read from `q_h`, which jumps at element faces -- at different faces.
-The extension's effect is below that floor at every `alpha` above, so the
-comparison is made between families over one band.
+**In single** every row is within the bound, to its noise of double's beyond
+`alpha = 41/1024`: at `alpha = 20/1024` carbon's tube content moves 1.6e-07,
+its density at fixed radii 4.1e-06, against `1e-2 r + 1e-6 = 3.1e-05`. A
+single run repeats to the digit (M-426), and single's GF1 itself sits
+6.5e-06 from double's in `psi_inner` and 5.4e-05 in the true-midplane carbon
+density: the band's contents read those solves' field, not their noise.
 
 ### M-571
 
@@ -25046,13 +25026,14 @@ slope's `O( h^2 )` error would.
 
 ### M-572
 
-**ON THE CUT RULE psi_inner's AND psi_bnd's COLUMNS ARE THE DERIVATIVE OF THE
-EXACTLY INTEGRATED PLASMA, NOT OF THE CUT RULE'S QUADRATURE, AND THAT IS WHAT
-PARTS `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`'s MERITS.** The
-three-species mirror at 1e20, level 0, `k = 2`, the midplane gauge (32
-knots), the cut rule, no following `tau`, at its converged answer. Each
-assembled column `A` against central differences `D( h )` of the residual in
-that unknown alone (`RotatingMirror`, `border/`), relative to `|A|`, double:
+**ON THE CUT RULE THE TRANSPORT FORM'S LABEL COLUMNS ARE THE DERIVATIVE OF
+THE EXACTLY INTEGRATED PLASMA, NOT OF THE CUT RULE'S QUADRATURE.** The
+transport form is the control `CutPlasmaEdge::ownDerivative = false` (what
+MEQ assembles is the rule's own derivative, M-574). The three-species mirror
+at 1e20, level 0, `k = 2`, the midplane gauge (32 knots), the cut rule, no
+following `tau`, at its converged answer. Each column `A` on the transport
+form against central differences `D( h )` of the residual in that unknown
+alone (`RotatingMirror`, `border/`), relative to `|A|`, double:
 
 | column | `h` | `|A - D( h )|` | `|D( 4h ) - D( h )|` |
 |---|---|---|---|
@@ -25071,9 +25052,9 @@ constant; the knots, which move no edge, meet theirs. Split by element at
 1.8e-9 (`psi_bnd`) of `|A|`, on the cut elements 3.3e-7 and 7.9e-7. The
 edge part (the column with `borderEdgeWeight = 0` subtracted) is 8.2e-7 and
 6.5e-7 of `|A|`, and the miss is not along it (its projection on the edge
-part is 0.095 and -0.066 of the edge part), so the edge part's formula is
-not what misses. **It falls as the rule's orders rise** (`CutPlasmaEdge::
-volumeDegree` `q`, `interfaceOrder` `m`; derived 8 and 8 at `k = 2`):
+part is 0.095 and -0.066 of the edge part). **It falls as the rule's orders
+rise** (`CutPlasmaEdge::volumeDegree` `q`, `interfaceOrder` `m`; derived 8
+and 8 at `k = 2`):
 
 | `( q, m )` | `psi_inner` | `psi_bnd` |
 |---|---|---|
@@ -25086,55 +25067,30 @@ volumeDegree` `q`, `interfaceOrder` `m`; derived 8 and 8 at `k = 2`):
 | ( 20, 16 ) | 8.1e-9 | 6.2e-8 |
 | ( 26, 16 ) | 1.8e-9 | 2.1e-8 |
 
-So the miss is the derivative of the cut rule's own quadrature error: the
-residual sums `F` over inside points that move with the labels, and the
-columns take that sum's derivative as Reynolds' transport theorem gives it
-for the exact integral -- the inside points' `dF/ds` plus the surface rule's
-`[F] V_n` -- which the rule's derivative equals only to the rule's accuracy.
-On the fixed rule the points do not move and the columns are exact.
-
-**It is what parts the merits.** The assembled and the differenced columns
-(`BorderColumn::Differenced`, which differences exactly these columns and the
-exterior's, a closed form neither rule reads; the rows and corners are one
-code) on the same solve, each difference relative to the merit before:
-
-| step | 1 | 2 | 3 | 4 |
-|---|---|---|---|---|
-| merit, derived rule | 3.07e-3 | 5.30e-5 | 2.48e-8 | 4.4e-14 |
-| apart, derived rule | 6.3e-11 | 1.5e-8 | 2.2e-8 | 2.0e-7 |
-| apart, `( q, m ) = ( 20, 16 )` | 6.3e-11 | 3.9e-10 | 4.7e-9 | 4.0e-8 |
-
-At `( 20, 16 )` the case is still red: step 3 parts by 2.5e-13 against its
-bound 2.6e-14.
-
-`eachBorderColumnIsTheResidualsDerivativeOnTheCutRule` asserts each column
-within its ladder's spread `|D( h ) - D( 4h )| + |D( h ) - D( h/4 )|`,
-`h = eps^(1/3)` of the unknown (no tolerance is chosen):
+So the transport form misses the derivative of the cut rule's own quadrature
+error: the residual sums `F` over inside points that move with the labels,
+and the transport form takes that sum's derivative as Reynolds' theorem gives
+it for the exact integral -- the inside points' `dF/ds` plus the surface
+rule's `[F] V_n` -- which the rule's derivative equals only to the rule's
+accuracy. On the fixed rule the points do not move and the columns are
+exact: `eachBorderColumnIsTheResidualsDerivativeOnTheFixedRule`, within the
+ladder's spread `|D( h ) - D( 4h )| + |D( h ) - D( h/4 )|`, `h = eps^(1/3)`
+of the unknown:
 
 | rule, `theta` | `psi_inner` | `psi_bnd` | knots 1, 8, 16, 31 (spread) |
 |---|---|---|---|
 | fixed, 0 | 1.2e-10 (1.4e-9) | 1.0e-10 (8.6e-10) | 3.9e-8, 1.3e-8, 2.9e-9, 1.5e-7 (6.2e-7, 2.0e-7, 4.6e-8, 6.7e-7) |
-| cut, 0 | **3.33e-7** (1.0e-9) | **7.88e-7** (1.0e-9) | 6.2e-7, 4.3e-8, 3.5e-9, 3.8e-7 (9.9e-6, 6.8e-7, 5.5e-8, 1.9e-6) |
-| cut, 10 | **1.45e-7** (1.3e-9) | **5.69e-7** (1.0e-9) | 5.2e-7, 4.7e-8, 1.1e-8, 7.4e-7 (8.2e-6, 7.6e-7, 1.7e-7, 3.1e-6) |
+| cut, transport form, 0 | 3.33e-7 (1.0e-9) | 7.88e-7 (1.0e-9) | as M-574's |
+| cut, transport form, 10 | 1.45e-7 (1.3e-9) | 5.69e-7 (1.0e-9) | as M-574's |
 
-Red in double on the cut rule's label columns, both `theta`; in single every
-column passes, its spreads 4.1e-4 to 4.6e1 (below). **The mutation**: the
-knot columns without `dF/dW'`'s term on the fixed rule miss by 0.47 to 2.1
-against spreads of 8.7e-8 to 1.3e-6, all four failing.
-
-**What this does not cover.** The state Jacobian's edge term `J^Gamma`
-(`SourceIntegrator::assembleCutElement()`), the current row and column's and
-the corners' edge parts take the same transport form, so they carry the same
-kind of miss; the merits comparison cannot see them, both routes sharing
-them, and no check here measures them. In single the ladder's spread is
-1e-3 to 4e1 of the column, round-off over the step, and the check cannot
-see a miss of 1e-6.
+In single every column passes on either form, its spreads 4.1e-4 to 4.6e1.
+**The mutation**: the knot columns without `dF/dW'`'s term on the fixed rule
+miss by 0.47 to 2.1 against spreads of 8.7e-8 to 1.3e-6, all four failing.
 
 **Setup.** Branch `device-fallback` at `b6ea0c8` plus this change, MFEM
 `meq-integration` `e7e73032d3`, 4 threads. **Reproduce.** `RotatingMirror`
-by case name; the order sweep and the merits at `( 20, 16 )` were a
-diagnostic setting `CutPlasmaEdge::volumeDegree` and `interfaceOrder` on the
-solved mirror and on the two routes' runs.
+by case name; the order sweep was a diagnostic setting
+`CutPlasmaEdge::volumeDegree` and `interfaceOrder` on the solved mirror.
 
 ### M-573
 
@@ -25174,3 +25130,602 @@ solved `psi_h`, so of a tangent it misses `tau`'s own derivative.
 
 **Setup.** As M-572. **Reproduce.** `LinearisedSolve`, `MirrorBoxCutRule` by
 case name.
+
+### M-574
+
+**ON THE CUT RULE EVERY EDGE PART IS THE RULE'S OWN DERIVATIVE, AND EACH
+MEETS ITS LADDER.** The residual and the delivered current sum over the cut
+rule's inside and outside points, and every point and weight moves with the
+level set. `CutRule::build()` with its motion carries, for each point,
+`d x`, `d y` and `d w` against each Bernstein coefficient (the crossings and
+interface nodes by the implicit function theorem on the root polynomial, the
+sub-elements' points and weights through the maps that place them), and
+`SourceIntegrator::ruleMotion()` differentiates the sum through them,
+`sum_q [ d w_q G( x_q ) + w_q grad G( x_q ) . d x_q ]`, chained to the dofs and
+the labels by `levelSetJacobian()`: `J^Gamma`, the Jacobian-vector product's
+edge term, `psi_inner`'s and `psi_bnd`'s columns, the current row, both
+corners and a delivered integral's edge. `CutPlasmaEdge::ownDerivative =
+false` is the control, the transport form (M-572).
+
+**The rule's motion against its own points** (`CutRuleTests`,
+`theRulesMotionIsTheDerivativeOfItsPointsAndWeights`), along one direction
+in the coefficients, against the ladder `|D( h ) - D( 4h )| + |D( h ) -
+D( h/4 )|`, `h = eps^( 1/3 )` of the coefficients, on every configuration
+whose construction keeps its points through `4h`:
+
+| | measured configurations | motion against the rule's differences | the ladder's spread |
+|---|---|---|---|
+| double | 7 of 11 | 2.3e-10 to 9.3e-7 | 4.0e-9 to 1.5e-5 |
+| single | 4 of 11 | 3.7e-5 to 3.5e-4 | 5.0e-4 to 1.5e-3 |
+
+and two closed forms: the two sides' weight motions cancel to `100 eps` of
+their size on every cut configuration, and a disc's `d area/d r^2` is the
+exact arc inside the triangle over `2r`, to 5.1e-14 to 2.3e-11 in double and
+1.6e-7 to 2.3e-5 in single (3.0e-7 and 7.4e-3 at the tangency, whose capped
+children do not move).
+
+**THE THREE-SPECIES MIRROR** (`RotatingMirror` case 5c, M-572's case: 1e20,
+level 0, `k = 2`, midplane gauge), double, each column and the cut elements'
+`J^Gamma` (three directions per element, one element at a time) against its
+ladder; the transport form beside it:
+
+| `theta` | piece | own derivative | transport form | the ladder's spread |
+|---|---|---|---|---|
+| 0 | `psi_inner`'s column | 1.0e-10 | 3.33e-7 | 1.0e-9 |
+| | `psi_bnd`'s column | 1.3e-10 | 7.88e-7 | 1.0e-9 |
+| | `J^Gamma` on `psi_bnd`'s 102 cut elements | 1.1e-7 | 3.0e-6 | 4.7e-7 |
+| | `J^Gamma` on `psi_inner`'s 95 | 6.1e-8 | 6.1e-8 | 3.7e-7 |
+| 10 | `psi_inner`'s column | 1.5e-10 | 1.45e-7 | 1.4e-9 |
+| | `psi_bnd`'s column | 1.8e-10 | 5.69e-7 | 1.2e-9 |
+| | `J^Gamma` on `psi_bnd`'s 101 | 2.2e-7 | 2.4e-6 | 9.4e-7 |
+| | `J^Gamma` on `psi_inner`'s 95 | 5.9e-8 | 5.9e-8 | 2.6e-7 |
+
+The knots' columns are unmoved (no edge). Single: every piece within its
+spread, the spreads 3e-4 to 5e-3 on the label columns and 0.2 to 0.3 on
+`J^Gamma`, which resolve neither form.
+
+**THE BOX** (`MirrorBoxCutRule`, `everyEdgePartIsTheCutRulesOwnDerivative`,
+M-548's two-label fixture at `j = 0`, `k = 2`, `n = 16`, both orientations),
+on each cut element, against a ladder of an instrument in double in either
+build: the element's residual rows and delivered current summed on the cut
+rule built in double (`SourceIntegrator::ruleInDouble()`), on the element's
+affine map and nodal basis in double, the step `eps^( 1/3 )` of `T` in
+double. At the centre the instrument meets the residual's and the current's
+own sums to 2.3e-16 to 3.0e-15 in double and 3.6e-8 to 4.0e-7 in single.
+Differencing the working precision's own sums instead leaves single's
+spreads at 1.4e-3 to 4.4e-2 of the pieces, the rounding returned amplified
+by the edge part's cancellation, within which the transport form's miss
+cannot be seen. At the derived orders `( 8, 8 )` this fixture's `F` is
+integrated so nearly exactly that the transport form agrees with the own
+derivative to four figures, both within the ladder. At orders `( 2, 2 )`,
+R5 off, the rule's own error is large and moves; double, the two
+orientations:
+
+| piece | own derivative | transport form | the ladder's spread |
+|---|---|---|---|
+| `psi_inner`'s column | 3.5e-9 to 3.6e-9 | 1.3e-2 to 1.6e-2 | 5.5e-8 to 5.8e-8 |
+| `psi_bnd`'s column | 2.6e-8 to 2.9e-8 | 5.2e-3 to 7.2e-3 | 4.2e-7 to 4.6e-7 |
+| the `psi_inner` corner | 6.8e-10 to 7.1e-10 | 4.7e-3 to 5.6e-3 | 1.07e-8 to 1.12e-8 |
+| the `psi_bnd` corner | 2.1e-8 to 2.3e-8 | 1.1e-3 to 1.4e-3 | 3.4e-7 to 3.7e-7 |
+| the current row, `psi_bnd`'s cut elements | 3.0e-9 to 3.3e-9 | 8.9e-4 to 1.2e-3 | 4.8e-8 to 5.2e-8 |
+| the current row, `psi_inner`'s | 1.4e-10 | 5.1e-3 to 6.2e-3 | 2.1e-9 to 2.2e-9 |
+| `J^Gamma`, `psi_bnd`'s cut elements | 5.1e-9 to 6.1e-9 | 1.5e-2 | 8.1e-8 to 9.7e-8 |
+| `J^Gamma`, `psi_inner`'s | 1.8e-9 to 2.0e-9 | 3.7e-2 to 3.9e-2 | 2.9e-8 to 3.2e-8 |
+
+Every cut element holds its rule through the ladder in both builds, and in
+single the spreads and the transport form's misses are double's to two
+figures. The own derivative is held to the spread plus the product's own
+evaluation in its working precision, `C u ||block||` per element, `u`
+`real_t`'s epsilon and `C = n + 2 d + 8` its operation count: the `n` rule
+points summed, `psi_h` and each shape a `d`-term dot product, and the eight
+roundings of a motion term. In single the own derivative misses by 4.9e-8 to
+2.5e-7 at the derived orders and 4.2e-7 to 2.0e-6 at `( 2, 2 )`, the
+product's float evaluation (on `J`, 4.8e-8 to 4.4e-7 in the interior term on
+the float-built rule and 1.5e-7 to 2.0e-6 in the edge part's sums on float
+shapes, a diagnostic on the `J^Gamma` pieces), against `C u` terms of 3.8e-4
+to 8.9e-4 at the derived orders, whose rules have thousands of points, and
+6.2e-6 to 1.4e-5 at `( 2, 2 )`; in double the term is 1.2e-14 to 8.6e-12.
+At the derived orders each piece is also held to 5e-7 of itself, what a
+Jacobian keeping Newton converging to a 5e-7 answer needs, and meets it in
+both builds; `( 2, 2 )`, an order no run takes, is held to the bound alone,
+and there the transport form misses by more than ten times it on every
+piece in both builds. Green in both.
+
+Every edge part the transport form takes carried the rule's own error's
+derivative; on the mirror at the derived orders the ladder resolves it on
+the label columns and on `psi_bnd`'s `J^Gamma`, and on the box at `( 2, 2 )`
+on every piece. The product's edge term (`addEdgeProduct()`) on
+`J^Gamma`'s elements reads `J^Gamma`'s misses exactly. The current column
+has no edge part.
+
+**`F`'S `R` AND `z` DERIVATIVES ARE THE SOURCE'S OWN, EXACT, AND THE SUM IS
+TAKEN IN DOUBLE.** Every point of a sub-element moves with the interface, so
+the motion is a small interface flux assembled from volume terms of the
+integrand's full size, and an error in `grad F` returns amplified, about
+4e6 times on the three-species mirror: a second-order difference at
+`eps^( 1/3 )` of the coordinates (1e-8 of `dF/dR`, the density varying on
+1e-2 m at `R ~ 0.3 m`) left `psi_bnd`'s column 1.8e-8 off against a spread of
+1.05e-9, its worst elements' edge parts 2% off; a fourth-order difference at
+its own balance, `eps^( 1/5 )`, 1.7e-6. So every source supplies them
+(`NormalisedSource::fInsidePlasmaSlopes()`, `scaledFInsidePlasmaSlopes()`,
+`fOutsidePlasmaSlopes()`): the MHD source's closed form, the rotating
+source's centrifugal balance `dp/dR = R omega^2 rho` differentiated in `psi`
+(`RotatingSource::fSlopes()`), the coil term's `mu0 j_phi`. Each is held to a
+ladder of fourth-order differences (`tests/unit/SlopeLadder.hpp`, step
+`( 16 eps )^( 1/5 )` of the coordinate, bound the ladder's spread plus the
+stencil's own rounding), relative to `max( |dF/dR|, |F|/R )`:
+
+| source | worst miss | widest spread |
+|---|---|---|
+| two species, fixed radius | 1.8e-10 | 2.9e-9 |
+| three species, fixed radius | 3.3e-9 | 5.2e-8 |
+| two species, midplane gauge | 4.2e-10 | 6.6e-9 |
+| three species, midplane gauge | 3.0e-7 | 4.8e-6 |
+
+the normalised rotating source, the MHD source and the coil-augmented
+wrapper (inside a coil and outside it) each within their spreads, identical
+in both builds. **The mutation**: the rotating slope without `omega^2 rho'`
+misses by 0.27 to 41 against spreads of at most 1.9e-4, 180 checks failing.
+In single the same cancellation made the rule's motion in float useless:
+`CutRuleMultiArc`'s refined round failed after 40 steps where the transport
+form converged in 11; on the construction rebuilt in double wherever it
+places the same points (`CutTable::exact`) it converges in 8.
+
+**THE COST PER CUT ELEMENT, host**, best of three passes over the cut
+elements, the gradient on the rule's own derivative against the transport
+form's, as ratios (a shared machine):
+
+| | the fourth-order difference | the sources' exact slopes |
+|---|---|---|
+| three-species mirror, double, ( 8, 8 ) | 14 to 16 | 4.0 to 4.1 |
+| three-species mirror, single | 11 to 16 | |
+| box, double, ( 8, 8 ) | 9 to 13 | 3.6 to 3.8 |
+| box, double, ( 2, 2 ) | 6 to 8 | 2.2 to 3.9 |
+| box, single, ( 8, 8 ) | | 3.1 to 3.3 |
+
+the gradient now taking `F`, `dF/dpsi` and the slopes once a point, beside
+the motion's sums.
+
+**`RotatingMirror`'s `aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`
+compares the assembled run with the differenced control down to the
+control's own difference error**, measured by moving the control's steps
+(`setDifferencedColumnSteps()`) down to a quarter and a sixteenth of their
+derived values, `|c( 1 ) - c( 1/4 )| + |c( 1 ) - c( 1/16 )|` at each step,
+beside the merit's own evaluation, 16 eps of the first merit; the moved
+controls are asserted to converge, and at least two Newton steps to be
+compared. Double, the cut rule:
+
+| step | assembled | differenced | apart | 1e-6 of the merit plus the floor |
+|---|---|---|---|---|
+| 1 | 1.7465402e-02 | 1.7465402e-02 | 2.5e-10 | 1.8e-8 |
+| 2 | 2.0444548e-03 | 2.0444548e-03 | 1.9e-11 | 2.1e-9 |
+| 3 | 4.4076350e-05 | 4.4076337e-05 | 1.3e-11 | 7.4e-11 |
+| 4 | 4.2698343e-08 | 4.2698478e-08 | 1.36e-13 | 3.4e-13 |
+| 5 | 3.2639e-14 | 3.2610e-14 | 2.9e-17 | 4.7e-15 |
+
+green, quadratic (`1.32 1.75e-2 2.04e-3 4.41e-5 4.27e-8 3.26e-14`), every
+moved control on the same merits; the fixed rule's twin the same. Single,
+the cut rule, green, steps 1 to 3 compared:
+
+| step | assembled | differenced | apart | 1e-6 of the merit plus the floor |
+|---|---|---|---|---|
+| 1 | 1.7465188e-02 | 1.7309557e-02 | 1.6e-4 | 3.1e-4 |
+| 2 | 2.0445144e-03 | 2.0720986e-03 | 2.8e-5 | 5.6e-5 |
+| 3 | 4.4070802e-05 | 4.7725602e-05 | 3.7e-6 | 7.7e-6 |
+| 4 | 6.80e-08 | 1.07e-07 | 3.9e-8 | under the floor, 2.6e-6 |
+
+the fixed rule's likewise (steps 1 to 3; 1.8e-4, 9.8e-6 and 6.8e-8 apart
+against 3.6e-4, 2.0e-5 and 3.6e-6). Moved up instead, to four times its
+steps (3.2e-2 of a label in single), the control does not converge on the
+cut rule: its Newton stops with an element in more than one arc.
+
+**What this does not cover.** The X-point's patch (split and anchored)
+keeps the transport form. The device route carries the rule's own
+derivative (M-576). Single's ladders resolve neither form on the
+mirror. The motion beside an R1-snapped corner is the unsnapped
+polynomial's. A delivered integral's edge (`meq::PsiIntegrand`) takes its
+`psi`-derivative by a central difference: no integrand carries it.
+
+**Mutations** (double, rebuilt clean after each). The interface nodes'
+motion without the chord normal's own (`s dN`) misses the rule's
+differences by 2.6e-4 to 1.7e-3 in double and 1.4e-2 to 8.5e-2 in single,
+against spreads of at most 1.5e-5 and 1.5e-3: every measured configuration
+fails. The motion sum without `1/R`'s derivative misses `psi_inner`'s and
+`psi_bnd`'s columns on the mirror by 9.8e-4 and 6.2e-3 against spreads of
+1.1e-9 and 1.3e-9, `psi_bnd`'s `J^Gamma` by 2.1e-3 against 5.2e-7, and on
+the box, against its instrument in double, every piece at both orders by
+1.1e-2 to 0.37 against spreads of at most 5.0e-7, 40 checks failing.
+
+**`CutSourceJacobian` at `j >= 1`**, where `[F] = 0`: the transport form's
+edge term is nothing, to the bit, on every element and assembled; the rule's
+own is its quadrature error's derivative, 8.2e-15 to 5.0e-13 of `J` on the
+cut elements in double and 7.0e-8 to 5.5e-6 in single, the single sum's
+rounding; every element check holds its bound (3e-4) in both builds, single's
+assembled check red as M-543 records (0.78, 2.6, 5.7 at `k = 1, 2, 3`).
+
+**Setup.** Branch `device-fallback`, 4 threads: the box and the quadratic
+case at `40721b5` plus this change against MFEM `meq-integration`
+`964b9394c4`, built clean; the rest at `acafa04` against `e7e73032d3`. **Reproduce.** `CutRuleTests`,
+`RotatingMirror` (`border/eachBorderColumnIsTheResidualsDerivativeOnTheCutRule`,
+`aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic`), `MirrorBoxCutRule`
+(`everyEdgePartIsTheCutRulesOwnDerivative`), `CutRuleMultiArc`,
+`SourceTests`, `RotatingSourceTests`, `CoilsTests` by case name; the
+per-element and stencil studies were diagnostics on case 5c's state.
+
+### M-575
+
+**THE RECONSTRUCTION'S TANGENT CARRIES A FOLLOWING `tau`'S DERIVATIVE, AND THE
+FROZEN-COEFFICIENT MAP MISSES IT.** `Reconstruct()` freezes a
+reaction-following `tau` at the solved `psi_h`, so of a direction `dx` it is
+the frozen map `R( tau_0 ) dx`. `reconstructFields()` is the tangent: MFEM's
+`ReconstructTangent()` (`meq-integration` `964b9394c4`, per-element route)
+with `d tau` handed in as `ReactionTangent`, `followScale() dc/dpsi dpsi`
+plus `( 1/R ) d/dpsi[ motion ]` for the tangent's motion of the source
+(`tangentSourceMotion()`). Against both, along `dx` at the solved state `x0`,
+`D_h`, the central difference of `reconstructState()` -- the reconstruction
+with `tau` read at each perturbed state's own `psi` -- and the control `F_h`,
+the same difference with `tau` held at `x0` (`convergence/ReconstructionMiss.hpp`).
+Each figure a dof max relative to `D_h`'s, at the rung the ladder settles at:
+of the rungs where neither it nor the rung before switches a face point
+between `tau`'s branches or the cut rule's admission -- read at both rules
+the reconstruction reads `tau` at, the face integrators' and the local
+problems' enriched one-sided `2( k + 1 )` (`followingTauReading( x, order )`)
+-- the least change of `D_h` from the rung before, its spread. A step across
+a kink differences it at first order: on the box at `theta = 10` every step
+down to 1e-4 of the state crosses one, and the tangent then misses `D_h` by
+up to 1e-4 though it is exact. The control is read at the first rung, where a
+linear map's difference reads round-off, against `2048 eps/step` (4.5e-12 in
+double at 0.1, 2.4e-3 in single).
+
+**The `q`-driven box**, `ReconstructionTangent`: QRefiningStudy's 8 x 8 box,
+`k = 2`, the flat `p'` of `examples/q-driven.toml`, `g^2` a six-knot
+`ToroidalFieldSpline`, `theta = 10` (249 of 1152 face points follow); the
+directions are the loop's tangents along knots 0 and 3 (`linearise()`,
+`assembleGGPrimeDerivative()`, `linearisedTangent()`) and the state itself,
+the ladder 1e-1 down to 1e-6. Double:
+
+| direction | | `psi*` | `q*` | `psi~` | `q~` | settled at, spread |
+|---|---|---|---|---|---|---|
+| knot 0 | tangent | 9.1e-10 | 4.0e-10 | 2.6e-10 | 2.5e-10 | 1e-5, 2.7e-10 to 8.8e-10 |
+| | frozen map | **9.9e-5** | **4.4e-4** | **3.8e-5** | **1.8e-4** | |
+| knot 3 | tangent | 1.3e-9 | 1.4e-10 | 3.5e-10 | 8.5e-11 | 3e-5, 8.5e-11 to 1.3e-9 |
+| | frozen map | **7.7e-5** | **1.3e-4** | **8.6e-6** | **7.0e-5** | |
+| the state | tangent | 2.3e-9 | 1.4e-9 | 6.1e-10 | 8.2e-10 | 3e-6, 5.3e-10 to 2.3e-9 |
+| | frozen map | **9.5e-5** | **1.1e-3** | **1.5e-5** | **6.5e-4** | |
+
+At a fixed `tau` the tangent is `Reconstruct()` of the direction, the frozen
+map to the bit, and `D_h` meets it at round-off (2.1e-13 to 2.5e-12, settled
+at 3e-2); the frozen map's own difference meets it at 1.9e-14 to 4.9e-13
+under the following `tau` too, so the frozen map's miss is `tau`'s
+derivative alone.
+
+**The whole `q`-driven tangent**: knot `j`'s tangent also moves `psi_ax`
+(the box's `psi_bnd` is fixed) and `gg'` along the knot's cardinal, which the
+difference moves with the state (the source's normalisation by `t d psi_ax`,
+`gg'` by `t` times the cardinal). `reconstructFields()` with
+`tangentSourceMotion( d psi_ax, 0, cardinal )` against it, and the state's
+part alone:
+
+| knot | | `psi*` | `q*` | `psi~` | `q~` | settled at |
+|---|---|---|---|---|---|---|
+| 0 (`d psi_ax` 0.212) | whole tangent | 4.1e-9 | 1.4e-9 | 1.6e-9 | 9.3e-10 | 3e-6 |
+| | the state's part alone | **4.4e-3** | **2.4e-2** | **1.9e-3** | **1.6e-2** | |
+| 3 (`d psi_ax` -0.229) | whole tangent | 4.3e-8 | 4.4e-9 | 1.5e-8 | 2.7e-9 | 1e-6 |
+| | the state's part alone | **1.4e-3** | **1.4e-3** | **3.6e-4** | **8.4e-4** | |
+
+**The three-species mirror on the cut rule**, `RotatingMirror`'s
+`border/theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`: case
+5b's e, D and C6+ at `M = 6`, 2e20, level 0, `k = 2`, the midplane gauge at
+32 knots, fitted ends, `theta = 10`, 88 of 10380 face points following; along
+the state, the ladder 1e-1 down to 1e-4, settled at 1e-4:
+
+| | `psi*` | `q*` | `psi~` | `q~` |
+|---|---|---|---|---|
+| tangent, double | 3.5e-9 | 4.1e-8 | 4.4e-10 | 1.3e-8 |
+| frozen map, double | **3.3e-2** | **4.0e-1** | **4.5e-3** | **1.3e-1** |
+| spread, double | 2.8e-8 | 3.3e-7 | 3.5e-9 | 1.1e-7 |
+| tangent, single (at 3e-4) | 2.8e-3 | 3.3e-3 | 9.4e-4 | 1.4e-3 |
+| frozen map, single | **3.3e-2** | **4.0e-1** | **4.4e-3** | **1.3e-1** |
+| spread, single | 3.4e-3 | 3.1e-3 | 1.1e-3 | 1.7e-3 |
+
+The rotating source's `c` is steep in `psi` where `tau` binds, and `q*` reads
+`tau`'s derivative most: the frozen map misses 40% of it.
+
+**Single.** Every assertion holds in both builds at the same bounds: the
+tangent within twice the spread, the controls under `2048 eps/step`, and on
+the mirror the frozen map's miss above ten times the spread (128 times, in
+`q*`). **But on the box single resolves nothing of `tau`'s derivative**: its
+first kink-free rung is 3e-5 to 1e-6 of the state, where single's
+reconstruction round-off is the whole difference (spread 1.2e-2 to 0.96),
+and the frozen map misses by 1.0 to 1.1 times the spread, as the tangent
+does. The box's tangent assertions cannot fail there; the mirror's can. At
+`theta = 100` (928 of 1152 following) more points sit near the floor, and the
+whole tangent along knot 0 has no two kink-free rungs down to 1e-4.
+
+**The `q`-driven loop on the following `tau`**, `DriverAcceptance`'s
+`aQDrivenRunConvergesOnTheFollowingTau`: `examples/q-driven.toml` with its
+`Tau` key removed takes the host's default, `theta = 10`; forced to 100 it
+moves the delivered toroidal flux from 2.491163073 to 2.491163182 (double).
+Each converges in 6 Gauss-Newton iterations, as the fixed `tau` does, the
+removable residual 1.1, 4.8e-1, 1.6e-1, 2.7e-2, 1.2e-3, 2.3e-6, 8.8e-12 at
+`theta = 100` against 8.6e-12 at the last step on `tau = 1`; in single, 5
+each. The example's reaction is weak there, so this shows the loop runs on
+the following `tau`, not that it needs the derivative: the ladder above is
+that.
+
+**What this does not cover.** `psi_bnd`'s part of the motion (the box's is
+fixed; `tangentSourceMotion()` takes it through the same
+`normalisationDerivatives()` as `psi_ax`'s); the cut rule's tangent along a
+label or a knot (the mirror case moves the state alone); the batched
+`ReconstructTangent()`, which MEQ does not take (the following `tau` is
+refused under a Device); and the flux-law anisotropy's tangent, which MFEM
+has not built and `reconstructFields()` refuses.
+
+**Setup.** Branch `reconstruct-tau` off `main` `aa36539`, MFEM
+`meq-integration` `964b9394c4`, 4 threads, `MKL_NUM_THREADS=1`.
+**Reproduce.** `ReconstructionTangent`; `RotatingMirror
+--run_test=border/theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule`;
+`DriverAcceptance --run_test=aQDrivenRunConvergesOnTheFollowingTau`.
+
+### M-576
+
+**THE DEVICE ROUTE CARRIES THE CUT RULE'S OWN DERIVATIVE, EACH CUT ELEMENT
+THE HOST'S WITHIN 5.6 ε.** Under `CutPlasmaEdge::ownDerivative`, the
+default, K3 builds each cut element's rule a second time, in double, with
+its interface nodes' motion (`cutkernel::construct()`, `CutRule::
+construct()`'s implicit-function expressions in their order) and each
+point's (`cutLeafPointMotion()`). K4's `cutMotionKernel()` sums each row's
+derivative through the moving points in double, Neumaier-compensated, as
+`SourceIntegrator::ruleMotion()` does, chained to the dofs and the label as
+`levelSetJacobian()` chains it, in place of the surface rule's transport
+form: `J^Gamma`, both label columns, the current row and both corners. An
+element whose construction in double places other point counts than the
+working precision's is built on the host, where `ruleMotion()` takes its
+working-precision motion; it is counted apart from K3's overflow
+(`motionDifferCount()`).
+
+**K3's motion is `build()`'s to the bit**: the construction called as host
+functions gives `build()`'s inside and outside motion, compared with `==`,
+on every configuration `CutRuleTests` builds and on cut polynomials of
+degree 1 to 4 at the derived construction, in double and in single
+(`CutRouteTests`, `theDevicesConstructionIsBuilds...`).
+
+**K4 against `SourceIntegrator`'s host loops** (`CutRouteTests`,
+`theCutSourceIsTheIntegratorsOnEveryCutElement`): M-510's bump at `j = 0`,
+`k = 1, 2, 3`, one-sided and boxed with each label's weight off its
+default; the border references through `cutElement()` with the motion and
+the integrands `GradShafranovSolver::hostCutBorder()` differentiates.
+Single, the worst over the cut elements in `ε` of each element's largest
+entry, `cuda` and `debug` identical to every printed digit, against the
+case's 64 `ε`:
+
+| quantity | own derivative | transport form |
+|---|---|---|
+| the residual | 0.80 to 3.93 | 0.80 to 3.93 |
+| the potential block, `J^Gamma` | 1.73 to 5.58 | 1.53 to 25.8 |
+| `psi_ax`'s column | 0.64 to 2.65 | 0.64 to 27.5 |
+| `psi_bnd`'s column | 1.48 to 3.62 | 2.27 to 20.0 |
+| the current's column | 0.64 to 2.65 | 0.64 to 2.65 |
+| the current's row | 0.76 to 1.05 | 1.96 to 22.2 |
+| the `psi_ax` corner | 0.64 to 2.65 | 0.64 to 27.5 |
+| the `psi_bnd` corner | 1.48 to 3.62 | 2.27 to 20.0 |
+| the current | 0.64 to 2.65 | 0.64 to 2.65 |
+
+No cut element went to the host for its construction in double. **The
+mutation**: `cutMotionKernel()` adding nothing, every edge piece on the
+own derivative misses by 8.4e6 to 3.1e7 `ε` (`J^Gamma`, both columns, the
+current row, both corners; `psi_ax`'s on the box's inner elements), 30
+checks failing, the transport form's arm unmoved.
+
+**The solve** (`CutRouteParity`, single, the library's three fixtures,
+K3's overflow 0 on each):
+
+| fixture | host | `cuda` | `debug` |
+|---|---|---|---|
+| limited | 23 steps, `psi_bnd` 3.229756e-02 | 23 steps, 3.229753e-02 | 23 steps, 3.229751e-02 |
+| `j = 0` box | 12 steps | the host's printed digits in 12 steps in two runs of three, 8 in the third | 8 steps, the same field |
+| diverted | 14 steps | unconverged at the relocation cap, 47 steps | unconverged, 122 steps |
+
+the hook's residual the serial element loop's to 17.3 `ε` (`cuda`) and 5.8
+`ε` (`debug`). Printed-digit parity stays unmet in single for M-513's and
+M-514's reasons, the residual's round-off.
+
+**What this does not cover.** The X-point's patch's elements are the host's
+(`certifySplit()`, `certifyPolar()`), on the transport form. A double CUDA
+build, where the construction in double is the working one, has not run.
+
+**Setup.** Branch `device-fallback` at `138ed7f` plus this change, MFEM
+`meq-integration` `964b9394c4`, `builds/replies-single` (CUDA, single) and
+`builds/replies-double` (host, double), 4 threads. **Reproduce.**
+`CutRouteTests` and `CutRouteParity` with `MEQ_TEST_DEVICE=cuda` and
+`debug`; `CutRouteTests` on the host in both builds.
+
+### M-579
+
+**THE INVERSE BAND'S COLLOCATION AGAINST A CLOSED FORM (IE-0).**
+`meq::solveInverseBand()` (`src/meq/InverseBand.cpp`) on
+`InverseBandTests`' circle family: `psi = ( ( R - 0.2 )^2 + Z^2 )/2`, the band
+`r` in `[ 0.5, 0.9 ]`, cut by the ends `z = -+0.4 +- 0.1 ( R - 0.6 )`, so that
+`F = -( 1 + 0.2/R )` and the exact `X( psi, sigma )` is each circle's arc at
+uniform angle -- not orthogonal, since each line's end angles move with
+`psi`. Warm from the rays (`meq::inverseBandWarmStart()`); the error is the
+worst node's distance from the closed form over the extent `max( |R|, |Z| )`.
+Double, Eigen's LU:
+
+| psi x sigma | error | | psi x sigma | error |
+|---|---|---|---|---|
+| 5 x 25 | 1.1e-03 | | 33 x 5 | 2.0e-04 |
+| 9 x 25 | 4.2e-05 | | 33 x 7 | 1.0e-05 |
+| 13 x 25 | 1.9e-06 | | 33 x 9 | 5.1e-07 |
+| 17 x 25 | 9.7e-08 | | 33 x 11 | 2.7e-08 |
+| 21 x 25 | 5.6e-09 | | 33 x 13 | 1.6e-09 |
+| 25 x 25 | 3.4e-10 | | 33 x 15 | 8.9e-11 |
+| 29 x 25 | 2.1e-11 | | 33 x 17 | 5.3e-12 |
+| 33 x 25 | 1.4e-12 | | 33 x 65 | 1.4e-12 |
+
+Geometric in each count: about 20x per four nodes in `psi`, at the rate of
+the nearest singularity, the lower end's tangency to the circle of
+`psi = 0.096` outside the band; about 20x per two nodes in `sigma`, where the
+map is entire. Newton takes five full steps from the rays at every count,
+2.4e-2, 1.9e-3, 3.2e-5, 2.1e-8, 1.6e-14 of the extent. The Jacobian meets
+the residual's central difference at second order, a hundredfold per decade
+of the step to 1e-9 of its row's largest entry, on both end shapes at an
+odd and an even count.
+
+**SINGLE WORKING PRECISION** (`BandPrecision::Single`, stopped at a step of
+1e-5): the closed form to 2.0e-7 at 17 x 17, 1.9e-7 at 25 x 25, 2.1e-7 at
+33 x 33, 2.6e-7 at 49 x 49 and 3.1e-7 at 65 x 65 -- 1.6 to 2.6 epsilon
+(1.19e-7), growing slowly with the count, not as N^2: the residual's
+differentiated round-off is undone by `J^-1`. Below the 5e-7 MEQ asks, with
+less than 2x to spare at 65 x 65.
+
+**COST** of a Newton step at 33 x 65 (4290 unknowns, a dense LU): 0.18 s to
+assemble the residual and its Jacobian, row-major; about 5.6 s for Eigen's
+partial-pivoting LU, which MEQ builds for SSE2 alone; a single-thread MKL
+LAPACK `dgetrf` takes about 2 s (M-580).
+
+### M-580
+
+**A SHIPPED MIRROR'S BAND AS A FIELD-ALIGNED INVERSE EQUILIBRIUM (IE-1).**
+`meq::Run::inverseBand()` on `psi_N` in `[ 0.08, 0.92 ]` of the solved
+labels, its sides read from `psi~ + psi_c` with `psi~`'s own gradient, its
+ends the field-fitted throat polygons, warm from the rays, MKL LAPACK's LU,
+`MirrorInverseBand` (the `print*` cases are the studies). Distances in
+metres; the extent is 1.5 m. "Gap" is the worst node's distance from
+`psi~`'s contour of its level, `( psi~( X ) - psi )/| grad psi~ |`.
+
+**`examples/mirror-rotating.toml`**, `k = 2`, at 17 x 33 and 33 x 65 (psi x
+sigma, one Chebyshev domain in sigma):
+
+| PlasmaSize | HDG solve | Newton steps (of the extent) | gap | 49 against 65 in sigma | 25 against 33 in psi |
+|---|---|---|---|---|---|
+| 0.04 | 23 s | 1.9e-3, 2.1e-6, 1.6e-11 | 1.60e-6 | 1.5e-7 | 1.5e-7 |
+| 0.02 (shipped) | 35 s | 1.9e-3, 2.1e-6, 1.6e-11 | 1.64e-7 | 2.6e-9 | 6.8e-8 |
+| 0.01 | 89 s | 1.9e-3, 2.1e-6, 1.6e-11 | 9.4e-9 | 1.8e-10 | 5.0e-8 |
+| 0.02, `k = 3` | 80 s | 1.9e-3, 2.1e-6, 1.6e-11 | 9.5e-9 | 2.7e-10 | 6.8e-8 |
+
+The gap falls at HDG's rate, 3.3 then 4.1. `D ( psi_b - psi_a )` is in
+`[ 0.108, 0.503 ]`. At the shipped mesh, at fixed boundary data, against 33 x
+65: psi at 9, 13, 17, 21, 25 nodes 9.1e-5, 1.8e-6, 1.6e-7, 7.9e-8, 6.8e-8;
+sigma at 17, 25, 33, 49 nodes 2.5e-5, 9.3e-7, 4.4e-8, 2.6e-9. Sigma's floor
+falls with HDG's mesh: it is the edges' face kinks. Psi's does not, nor with
+`k`, nor with the source's tables at 4x and 16x their knot spacing
+(unchanged to four digits).
+
+**THE THROAT'S CORNERS ARE PSI'S FLOOR.** The ends as the natural cubic
+spline through the same polygon vertices (`meq::splineEnd()`), all else
+unchanged: psi at 17, 21, 25 nodes 1.6e-7, 1.0e-8, 9.0e-10 against 33,
+`Z( psi, -+1 )`'s coefficients to 1e-13 where the polygon's sit at 2e-8 to
+6e-8, and the gap unchanged (1.64e-7). Restricting the polygon's comparison
+to `| sigma | <= 0.8` takes 6.8e-8 only to 5.4e-8: a corner's kink in the end
+data reaches the interior.
+
+Single (`builds/single`, `psi~` in float): two Newton steps, 1.9e-3 and
+2.0e-6, the derived tolerance being 64 epsilon of the float data (the step
+stagnates at 2e-9 of the extent, about 3e-9 m); gap 1.54e-7; the same
+count ladders to three digits.
+
+**GF1** (`gf1.py`'s configuration, `k = 2`, `tau0 = 30`). **One Chebyshev
+domain in sigma fails**: at 33 x 17, 33 x 25 and 33 x 33 Newton wanders for 30
+steps (0.002 to 0.4 of the extent) on every mesh, from the rays and from the
+65-node answer interpolated; at 33 x 65 it converges in five steps, but the
+gap is 2.1e-3, 1.31e-3 and 1.31e-3 at PlasmaSize 0.1, 0.05 and 0.025 -- the
+band's own error, since it does not move with HDG. The middle line's
+curvature is -0.1 to -0.17 1/m except at the midplane, where it is +6.55 at
+`z = 0` and -0.61 at `z = -+0.19`: the current bends every line within a few
+centimetres of `z = 0`, where CGL's spacing is 7 cm at 65 nodes. At 0.05, 17
+x sigma against 17 x 193: 1.3e-3 at 65, 2.4e-4 at 97, 4.1e-5 at 129, the gap
+5.0e-5 at 193.
+
+**Two sigma domains** (`sigmaDomains = 2`, split at `sigma = 0`, patched C^1):
+at 0.05, 17 x 2 x n against 17 x 2 x 97: 2.1e-4, 1.2e-5, 3.2e-6 at 17, 25,
+33 per half, then a 4e-6 to 1e-5 floor; the gap 3.4e-4 at 17 and 4.7e-5 to
+5.3e-5 from 25 per half, the 193-node CGL value; four Newton steps at every
+count. Under refinement, 17 x 2 x 33 and 25 x 2 x 49:
+
+| PlasmaSize | HDG solve | Newton steps | gap, 17 x 2 x 33 | gap, 25 x 2 x 49 | `D ( psi_b - psi_a )` |
+|---|---|---|---|---|---|
+| 0.1 (shipped) | 41 s | 3.2e-3, 4.5e-5, 3.5e-7, 1.8e-11 | 1.18e-3 | 1.11e-3 | [ 0.099, 0.612 ] |
+| 0.05 | 52 s | 3.2e-3, 2.6e-5, 3.1e-9, 2.0e-15 | 5.2e-5 | 4.3e-5 | [ 0.099, 0.617 ] |
+| 0.025 | 112 s | 3.2e-3, 2.4e-5, 3.1e-9, 1.6e-15 | 3.1e-6 | 3.2e-6 | [ 0.099, 0.618 ] |
+
+Single, 17 x 2 x 33 on the shipped mesh: three steps (3.2e-3, 4.5e-5, 3.9e-7,
+the last under the float data's tolerance), gap 1.185e-3 as in double. GF1's
+Newton constant, each step over the square of the last, reads up to 173 on
+this mesh (the rotating mirror's up to 4); `MirrorInverseBand` holds both to
+1000.
+
+The rotating mirror on two domains, against its one-domain 17 x 65: 1.8e-7,
+2.6e-8, 4.0e-9 at 13, 17, 25 per half (one domain: 9.3e-7 at 25, 4.4e-8 at
+33), the gap unchanged.
+
+**COST**, independent of HDG's mesh and `k` but for the rays' point
+location: the rotating mirror at 17 x 33, 0.21 s warm start and 0.15 s of
+Newton; at 33 x 65, 1.2 to 1.7 s and 6.0 to 7.4 s. GF1 at 17 x 2 x 33, 0.34
+to 0.44 s and 1.1 to 1.4 s; at 25 x 2 x 49, 1.0 to 1.3 s and 10 to 11 s. Each
+Newton step is one dense LU: an interior equilibrium row couples every
+unknown (`d_psi` of a quantity built from `X_sigma`), so the Jacobian is 44%
+full at 17 x 33 and 47% at 33 x 65 (`InverseBandTests`' `printJacobianFill`).
+
+### M-581
+
+**THE BAND'S FAMILY AGAINST THE TRACED EXTRACTION, AND ITS COST (IE-2).** The
+run's mirror family read off the band (`meq::inverseBandFamily()`, the counts
+derived from the tails), against `meq::extractMirrorGeometry()` on the same
+solved state, at the extraction's own lines (its `psi_N`) and `s` nodes,
+`MirrorInverseBand`'s `printCrossCheck`, run once; worst over the lines and
+nodes, relative to the extraction's largest value.
+
+**`examples/mirror-rotating.toml` as shipped** (`k = 2`, PlasmaSize 0.02): the
+extraction derives 34 lines, 255 nodes and 64 to 128 modes a line; the band
+settles at 33 x 2 x 33 (tails 4.8e-9 and 2.2e-10).
+
+| | band against traced | | band against traced |
+|---|---|---|---|
+| `R_midplane` | 6.3e-8 m (1.9e-7) | node `R` | 4.4e-8 m (1.3e-7) |
+| `V` | 4.7e-8 | node `Z` | 1.0e-7 m (7.0e-8) |
+| `V_prime` | 1.2e-6 | node `B` | 5.0e-5 |
+| `L_parallel` (each half the same) | 6.9e-8 | node `dR_dV` | 9.7e-5 |
+| `R_max`, `R_min` | 5.0e-8, 2.2e-8 | `B_midplane` | 3.8e-5 |
+| the inner label's offset | 3.0e-10 | `B_throat` | 6.9e-6, 1.0e-5 |
+
+The geometry agrees within the extraction's own fit distance, 2.2e-7 m, and
+HDG's error, the band's gap to `psi~`'s contours, 1.2e-7 m. `B` and what is
+read from it agree within the extraction's own `B` fit residual, 2.8e-4 of
+`B_midplane`: the extraction reads `B` from `q_h`'s sampling, which jumps at
+element faces, where the band reads `| grad psi |/R` off its map.
+
+**GF1 as shipped** (`k = 2`, PlasmaSize 0.1) is not a comparison at matched
+accuracy: there HDG's error, the band's gap to `psi~`'s contours, is 1.2e-3 m,
+and the two differ by about it (`R_midplane` 1.1e-3 m, `B_midplane` 4.4e-2),
+since the extraction follows `psi~`'s contours and the band solves the
+equation; the extraction's own fit distance is 1.4e-4 m and its `B` fit
+residual 3.4e-2 of `B_midplane`.
+
+**THE COUNTS AND THE COST**, `printBandCost`: `Run::fluxSurfaces()` timed, the
+band at its derived counts with the inner label's line and the family's
+lines read off it, on four threads with `MKL_NUM_THREADS = 1`, `k = 2`; the
+gap is the band's to `psi~`'s contours, HDG's error.
+
+| case, PlasmaSize | HDG solve | the family | counts settled at | gap |
+|---|---|---|---|---|
+| GF1, 0.1 (shipped) | 25 s | 1.5 s | 17 x 2 x 33 | 1.2e-3 m |
+| GF1, 0.05 | 41 s | 41 s | 33 x 2 x 65 | 3.8e-5 m |
+| GF1, 0.025 | 81 s | 42 s | 33 x 2 x 65 | 3.8e-6 m |
+| rotating, 0.04 | 13 s | 1.2 s | 33 x 2 x 17 | 2.0e-6 m |
+| rotating, 0.02 (shipped) | 20 s | 5.2 s | 33 x 2 x 33 | 1.2e-7 m |
+| rotating, 0.01 | 54 s | 31 s | 65 x 2 x 33 | 1.2e-8 m |
+
+The traced extraction, timed once beside its cross-check: 98 s on the
+rotating mirror at 0.02 (34 lines) and 22 s on GF1 at 0.1 (10 lines), at
+`k = 2`. The band's cost follows its counts and not the HDG mesh: the dense
+LU at 33 x 2 x 65 (8580 unknowns) is most of GF1's at 0.05 and 0.025.
+
+Each ladder's rungs, its first at nine nodes a direction: each direction
+reaches 17 before its tail is read, then one direction a rung, the larger
+tail's, until each tail is below 5e-9, or the gap has held within a quarter
+from the last rung and a direction's tail is below a tenth of it. On GF1 at
+`alpha = 102/1024` the first rung's Newton does not converge from the rays
+(its first step 0.42 of the extent: nine nodes a half hold no discrete
+solution near the start), and the ladder refines that rung and solves at 17 x
+2 x 33 (`gf1sBandSolvesWhereItsFirstRungCannot`).

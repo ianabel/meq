@@ -203,43 +203,22 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     each code's front end, at the floor M-342's tapered race reaches.
 
 ================================================================================
-The mirror's field-line extraction costs more than the solve it follows
-Raised 2026-11-22, the user: think about how to speed it up. Not started.
+A mirror session's snapshot still traces its field lines
+Raised 2026-11-22, the user; the band replaces it (INVERSE-EQUILIBRIUM-PLAN.md).
 ================================================================================
 
-  WHAT IS MEASURED (manta/session, M-SESSION-8 and its cost row). The
-  rotating mirror at k = 3 on the cut rule, 13 lines: one extraction takes
-  12.8 s reading B from the continuous flux q~ (D9) and 12.6 s on q_h. A
-  resolve's solve takes 8.5 s. MaNTA calls once per step, so in the coupling
-  the extraction, not the equilibrium, sets the cost. Nobody has measured
-  where the 12.8 s goes: reconstructing q~, locating points, the 1-D roots
-  of each frozen sample along its normal, the end clip, the two
-  least-squares fits, V''s panelled quadrature, dR/dV at fixed s.
+  The run's family is the band's, read off a field-aligned inverse
+  equilibrium (IE-2, M-581): on the shipped rotating mirror 4.9 s where the
+  traced extraction takes 98 s, at the extraction's own accuracy. A
+  session's snapshot (manta/session, MC-1) still calls
+  meq::extractMirrorGeometry(), 12.8 s on the rotating mirror at k = 3 against
+  a resolve's 8.5 s. ONE CALL ONCE manta/session MERGES main: the snapshot
+  calls Run::Impl::bandFamily() with its frozen labels and the band's three
+  frozen counts, MirrorDecisions gaining them (INVERSE-EQUILIBRIUM-PLAN.md,
+  section 3, the session's swap). Acceptance: RunSession, SessionSmoothness.
 
-  OPTIONS TO WEIGH, AFTER THAT PROFILE:
-  - PARALLELISM. The lines are independent, and so are the frozen samples on
-    a line: OpenMP over lines and samples, or the device. Under the rule
-    that every dof, element and quadrature loop needs a device route, the
-    sample roots are such a loop.
-  - CHEAPER WORK INSIDE ONE EXTRACTION. Each frozen sample keeps its element
-    from the last state, so the root can start in it and walk to a
-    neighbour only when it crosses a face, with no global point location.
-    Batch the q~ evaluations by element. Re-solve only the samples whose
-    field moved past a tolerance tied to the 5e-7 target? (That last one
-    would cost the smoothness MC-2 just bought; probably not.)
-  - CONTINUOUS q AS A NEWTON UNKNOWN. Carry q~ (or psi~) in the bordered
-    Newton beside the trace, so the reconstruction is part of the solve
-    rather than a post-process, and E' differentiates a state variable.
-    That removes the Reconstruct() pass and its frozen-tau gap (the same gap
-    that keeps the q-driven loop off the following tau). The price is a
-    larger system. It would not remove the extraction's own root finds and
-    fits, so it answers MC-6's derivative more than the cost.
-  - IN BETWEEN. Keep the reconstruction a post-process, but update it
-    incrementally from the Newton step (q~ is linear in psi*, q* at fixed
-    tau), and make the extraction's geometry a Newton-tracked quantity
-    updated by its own tangent (E' times the step) with an occasional
-    re-root. This is tier 1's machinery (MC-6) used for speed.
- at j = 0 does not converge under refinement
+================================================================================
+SECOND: the diverted machine at j = 0 does not converge under refinement
 Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-452). Before CE-4,
 whose limited-against-diverted max sits on this case (EDGE-NEWTON-PLAN.md
 section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
@@ -513,10 +492,10 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   - GF1 IS ABOVE 5e-7 IN SINGLE (M-570), where M-482 has the shipped mirrors
     at it: at k = 2, PlasmaSize 0.1, three species at GF1's pressure,
     single's psi_inner is 6.5e-6 from double's, psi_bnd 3.7e-6, B_Z 1.05e-5
-    and the true-midplane carbon density 5.4e-5. BandEdgeSweep reads it as a
-    red at its smallest alpha: carbon's tube content moves 3.9e-5 between two
-    single solves, against the bound 3.1e-5 double meets with 7e-8.
-    Unmeasured: whether CompensatedResidual moves it.
+    and the true-midplane carbon density 5.4e-5. BandEdgeSweep, which reads
+    the band's family, meets its bound in single at every alpha (carbon's
+    tube content moves 1.6e-7 at the smallest). Unmeasured: whether
+    CompensatedResidual moves the solve's own gap.
   - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
     once the switch lands (a pure-single pathway): SourceIntegrator's F and
     psi at the quadrature point (the Source hierarchy is double); the
@@ -2513,31 +2492,21 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     TauFollowsReaction = 10 IS THE HOST'S DEFAULT, boxes included, wherever
     the file sets no Tau key (Run::Impl::followingTheta(), M-564); --device
     keeps a fixed tau and the refusal until DEVICE-PLAN.md section 8's
-    stages 2-5 land, as do a Solov'ev source and a q-driven run, beside
-    whose target q the key is refused: the retained linearisation carries
-    the face term with every border (M-573), but the loop differentiates q
-    along a tangent's psi* (reconstructFields()), and the reconstruction
-    holds tau at the solved psi_h, so a tangent's psi* misses tau's own
-    derivative -- what lifts it is the reconstruction's tau-derivative of
-    a tangent, host and POD. theta = 10 is an
+    stages 2-5 land, as does a Solov'ev source. A q-driven run takes it:
+    the retained linearisation carries the face term with every border
+    (M-573), and the tangents' psi* and q* carry tau's derivative along the
+    state, psi_ax, psi_bnd and the knot's gg' (reconstructFields() through
+    MFEM's per-element ReconstructTangent(), M-575; MaNTA's E' (MC-6, D9)
+    reads the same tangent). Open from it: the flux-law anisotropy's
+    tangent, which MFEM deferred (section 5 of
+    ../mfem-hdg-dev/doc/HDG-RECONSTRUCT-TAU-DERIVATIVE-FROM-MEQ.md), so
+    reconstructFields() refuses every flux-law anisotropy; and the batched
+    tangent under a Device (DEVICE-PLAN.md section 8). theta = 10 is an
     empirical margin, the user's documented exception to derived defaults:
     the bound c_K/lambda_K <= ( c_K/cbar_dK )/theta holds by construction
     only where theta exceeds how far c peaks inside an element above its
     faces, and what solves is set by the fold (6 < theta <= 8 on GF1 L0
     k = 2, theta > 2 on the three-species mirror; M-348, M-349);
-  * WHERE THE BRANCH STANDS (device-fallback): step 2, the cut rule's
-    reading for the following tau, is committed (3e13923, bee3ebb; M-563);
-    the retained linearisation carries the following tau with every
-    border (M-573). Step 3, the host default, is committed with M-564: the
-    double tree passes
-    DriverAcceptance, DeviceParity, the Python suites, OutputConversion,
-    MachineFixedBoundary, ElementRegions, InverseSolve, MirrorGeometry and
-    the RotatingMirror driver cases; single adds only its known reds
-    (aWarmAdaptiveCycle..., theProfileScaleCrossesEachAdaptiveCycle,
-    theRetryRungClosesAStalledFirstAttempt, MirrorGeometry). Both trees,
-    builds/replies-{double,single}, are built at MFEM e7e73032d3 for meq,
-    meq-convert, _meq (double) and the targets above. NEXT: the merge gate
-    on this branch;
   * THE FOLLOWING TAU ON THREE SHIPPED TOKAMAKS (waits under the mirror
     focus): machine-c-mast and machine-d-tcv-shaped solve on the constant
     tau = 1 and exit 2 at theta = 10 in double -- the bordered Newton stalls
@@ -2551,39 +2520,45 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's
     host element loop, and the columns' face loops are serial;
-  * AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL (M-563): where c does not
-    vanish at the label and the following branch holds, tau steps between
-    the following value and the floor as a face point crosses it, on either
-    rule, so the residual steps in the state and the labels -- the jump the
-    cut rule removes from the volume. DECIDED (the user): each element's
-    tau reads the largest c+ over the element's plasma part, as the active
-    rule classifies it, at every face point of the element. Waiting on a
-    design decision, three gaps: MFEM's face integrator hands each side's
-    whole element vector (AssembleHDGFaceGrad()), so a MEQ subclass of
-    HDGDiffusionIntegrator can carry the rank-one d tau_K/du on the host;
-    but on a cut element the plasma part's points are the cut rule's inside
-    points, which move with the state, so d tau_K/du needs their
-    derivative, which MEQ has nowhere (the cut rule's own gap below); the
-    fixed rule's gated points step as the argmax point leaves the plasma;
-    and the device seam (FaceTau, upstream's batched face tables) is
-    pointwise in tau and d tau/du. The derivative checks run at j = 2
-    meanwhile;
-  * ON THE CUT RULE THE LABEL COLUMNS ARE THE EXACT INTEGRAL'S DERIVATIVE,
-    NOT THE RULE'S (M-572): psi_inner's and psi_bnd's columns take the edge
-    part by Reynolds' transport theorem, and the residual sums F over
-    inside points that move with the labels, so the columns miss the
-    residual's derivative by the derivative of the rule's quadrature error:
-    3.3e-7 and 7.9e-7 of the column on the three-species mirror at 1e20,
-    nil on uncut elements and on the gauge knots, falling to 2.4e-8 and
-    6.0e-8 at ( q, m ) = ( 14, 16 ). It parts RotatingMirror's
-    aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic's merits, and
-    eachBorderColumnIsTheResidualsDerivativeOnTheCutRule is red on it. J's
-    edge term, the current row and column's and the corners' take the same
-    form. A design decision for the user: the rule's exact derivative (the
-    inside and surface points differentiated in the level set, e.g. CutRule
-    on a dual number, host and device), or the derived orders raised until
-    the miss is under a stated floor, which narrows it and does not remove
-    it;
+  * TAU_K, NOT STARTED. AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL
+    (M-563): where c does not vanish at the label and the following branch
+    holds, tau steps between the following value and the floor as a face
+    point crosses it, on either rule, so the residual steps in the state
+    and the labels -- the jump the cut rule removes from the volume.
+    DECIDED (the user, 2026-11-22): each element's tau reads
+      tau_K = max( tau_b, theta |K| / ( ( k + 1 ) |dK| ) cbar_K ),
+      cbar_K = ( integral of c+ over the element's plasma part ) / |K|,
+    the plasma part as the active rule classifies it, at every face point
+    of the element; an integral rather than the pointwise max, because it
+    is smooth in the state and its derivative is the cut rule's own
+    (M-574). What it builds on, all in place:
+    - the cut rule's own derivative of its points and weights, on the
+      host and the device (M-574, M-576), which d tau_K/du needs on a cut
+      element; on an uncut element tau_K is a fixed-rule integral;
+    - MFEM's per-element tau (meq-integration 8de24c2058, both installs):
+      the tau callable already receives HDGFacePoint::element, so a
+      callable reading a tau_K table works with NPCResidual,
+      FreezeFaceStabilization and NPCFaceStabilizationColumn as they are;
+      the gradient's rank-one block comes from
+      NPCGradient( x, x_tr, g, tau, dtau, tauGrad[, cutElements,
+      cutBlocks] ), dtau the max()'s indicator per point and tauGrad
+      d tau_K/dp ( nd x NE, element-major ), added to D and G on the
+      device; the reply's code is in
+      ../HDG-ELEMENT-TAU-REPLY-FROM-HDGDEV.md (inbox, delete once
+      actioned). Shared faces and a flux-law variant are not built.
+    Acceptance: the Jacobian against a central difference, ties in the
+    max( tau_b, . ) handled and stated; GF1 L1 k = 3 at tau0 = 3 on the
+    resolved branch with c/lambda < 1; a slide test of a label through a
+    face point showing no step; the border columns and linearise() carrying
+    d tau_K; both builds, same bounds;
+  * THE CUT RULE'S OWN DERIVATIVE (M-574): every edge part on the host --
+    J^Gamma, the product's edge term, the label columns, the current row
+    and both corners, the delivered integrals' edge -- is the derivative of
+    the rule's own sum through its moving points and weights, F's R and z
+    slopes the sources' own; the device route carries it too (K3's
+    construction in double and its motion, K4's motion sums; M-576). Open:
+    (a) the X-point's patch keeps the transport form; (b) a
+    delivered integral's edge takes its psi-derivative by a difference;
   * THE CUT RULE BESIDE THE X-POINT BORDER: the face term reads each element
     by its own level set and the cut rule reads the X-point's patch by its
     dividing line, so setXPointBoundary() and setCutPlasmaEdge() refuse the
@@ -2591,15 +2566,15 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
   * THE DEVICE, which is why it is the host's default only. The
     residual and gradient take upstream's seam wherever MEQ's device
     integrand does (M-540); the border columns' face term, the frozen tau of
-    the reconstruction, and every RotatingSource residual -- every case the
+    the reconstruction and its tangent, and every RotatingSource residual -- every case the
     following tau was made for -- are still host loops, so the driver
     refuses the key under --device. DEVICE-PLAN.md section 8 has the rest.
-    At meq-integration 33fe4a5e4e (not yet in the installs) upstream's
-    BuildFaceStabTables has a device route, which MEQ's seam reaches only
+    Upstream's BuildFaceStabTables has a device route (both installs, from
+    meq-integration 33fe4a5e4e), which MEQ's seam reaches only
     if HDGDiffusionIntegrator's radius is a GridFunctionCoefficient of the
     degree-1 coordinate field (component 1), as the flux mass's is. Today it
     is radiusCoefficient, a FunctionCoefficient, which keeps the tables on
-    a host loop once per mesh. Switch it at the next refresh.
+    a host loop once per mesh. Switch it.
 
   WHAT CLOSES IT. A run at a pressure no case was swept for -- GF1 at the box
   default with the formula in place of tau0 = 30 -- solving from the vacuum

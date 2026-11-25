@@ -4911,6 +4911,76 @@ BOOST_AUTO_TEST_CASE( theDriverFindsTheLimiterContact )
 namespace
 {
 	/*
+ * A q-DRIVEN RUN ON THE FOLLOWING tau. examples/q-driven.toml with its Tau
+ * key removed takes the host's default, theta = 10, and converges. The
+ * example's reaction is weak, so the margin is also forced to theta = 100,
+ * where it moves the delivered toroidal flux in its eighth digit. Its
+ * tangents' psi* and q* carry tau's derivative (MEASUREMENTS.md M-575), and
+ * that run converges as the fixed tau's does: exit 0, the outer loop
+ * converged, in at most one Gauss-Newton iteration more.
+ */
+BOOST_AUTO_TEST_CASE( aQDrivenRunConvergesOnTheFollowingTau )
+{
+	std::string const shipped = shippedConfig( "examples/q-driven.toml" );
+	std::string const fixedKey = "[discretisation]\nPolynomialDegree = 2\nTau = 1.0\n";
+	BOOST_TEST_REQUIRE( shipped.find( fixedKey ) != std::string::npos,
+		"examples/q-driven.toml no longer fixes tau = 1 under [discretisation]" );
+	struct Outcome
+	{
+		int status = -1;
+		int iterations = -1;
+		std::string psiAxis, toroidalFlux, text;
+		bool following = false, converged = false;
+	};
+	auto solve = [ & ]( std::string const &name, std::string const &key )
+	{
+		std::string text = replaceAll( shipped, fixedKey, "[discretisation]\nPolynomialDegree = 2\n" + key );
+		text = replaceAll( text, "Prefix = \"q-driven\"", "Prefix = \"" + name + "\"" );
+		std::ofstream( name + ".toml" ) << text;
+		Outcome out;
+		out.text = driverLog( std::string( driver() ) + " " + name + ".toml", out.status );
+		out.psiAxis = summaryPsiAxis( out.text );
+		// The delivered Phi, which the scale line prints to ten digits.
+		std::size_t const phi = out.text.find( "ToroidalFlux = " );
+		if ( phi != std::string::npos )
+			out.toroidalFlux = out.text.substr( phi + 15, out.text.find( ' ', phi + 15 ) - phi - 15 );
+		out.following = out.text.find( "MEQ: tau follows the reaction" ) != std::string::npos;
+		out.converged = out.text.find( "q-driven outer loop: converged" ) != std::string::npos;
+		std::size_t const at = out.text.find( " Gauss-Newton iterations" );
+		if ( at != std::string::npos )
+		{
+			std::size_t const from = out.text.rfind( ' ', at - 1 ) + 1;
+			out.iterations = std::atoi( out.text.substr( from, at - from ).c_str() );
+		}
+		std::remove( ( name + ".toml" ).c_str() );
+		for ( char const *suffix : { ".nc", "_surfaces.nc" } )
+			std::remove( ( name + suffix ).c_str() );
+		return out;
+	};
+	Outcome const fixed = solve( "driver-acceptance-q-fixed-tau", "Tau = 1.0\n" );
+	Outcome const byDefault = solve( "driver-acceptance-q-default-tau", "" );
+	Outcome const forced = solve( "driver-acceptance-q-forced-tau", "TauFollowsReaction = 100.0\n" );
+	std::printf( "\n  A q-DRIVEN RUN: fixed tau = 1 Phi %s in %d Gauss-Newton iterations; the host's default "
+	             "Phi %s in %d; theta = 100 Phi %s in %d\n", fixed.toroidalFlux.c_str(), fixed.iterations,
+	             byDefault.toroidalFlux.c_str(), byDefault.iterations, forced.toroidalFlux.c_str(),
+	             forced.iterations );
+	for ( Outcome const *o : { &fixed, &byDefault, &forced } )
+		BOOST_TEST_REQUIRE( o->status == 0, "a run exited " << o->status << ":\n" << o->text );
+	BOOST_TEST( !fixed.following );
+	BOOST_TEST( byDefault.following, "with no Tau key the q-driven run did not take the following tau" );
+	BOOST_TEST( byDefault.converged, "the outer loop did not converge on the host's default:\n" << byDefault.text );
+	BOOST_TEST( forced.following );
+	BOOST_TEST( forced.converged, "the outer loop did not converge at theta = 100:\n" << forced.text );
+	BOOST_TEST( forced.iterations >= 0 );
+	BOOST_TEST( forced.iterations <= fixed.iterations + 1, "at theta = 100 the outer loop took "
+		<< forced.iterations << " Gauss-Newton iterations against the fixed tau's " << fixed.iterations
+		<< ": a Jacobian missing tau's derivative crawls" );
+	BOOST_TEST_REQUIRE( !fixed.toroidalFlux.empty() );
+	BOOST_TEST( forced.toroidalFlux != fixed.toroidalFlux, "theta = 100 does not bind on this case, so it "
+		"cannot show the loop runs on the following tau" );
+}
+
+/*
 	 * THE q-DRIVEN EXAMPLE, RUN AT MOST ONCE PER BINARY.
 	 *
 	 * It is about forty seconds -- one equilibrium per map evaluation, and the

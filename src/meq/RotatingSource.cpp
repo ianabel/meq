@@ -1248,6 +1248,36 @@ namespace meq
 		return permeability*radius*radius*pDoublePrime + ggPrimeProfile->prime( psi );
 	}
 
+	void RotatingSource::fSlopes( double radius, double, double psi, double &dFdR, double &dFdZ ) const
+	{
+		/*
+		 * dp/dR = R omega^2 rho at fixed psi, so dp'/dR = R ( W' rho + W rho' ),
+		 * W = omega^2, rho' = Sum_s m_s n_s' with n_s' = ( n_s0' + n_s0 A_s' ) e^A_s
+		 * at fixed R -- pressureFrom()'s own n_s'. Beside every density zero
+		 * at once the state is the leading coefficients', on which (97) holds
+		 * as it does here, so the same identity reads it.
+		 */
+		State const state = stateAt( radius, psi );
+		double p = 0.0, pPrime = 0.0, pDoublePrime = 0.0;
+		pressureFrom( state, psi, p, pPrime, pDoublePrime );
+		double rho = 0.0, rhoPrime = 0.0;
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+		{
+			double const nRef = ( *speciesData[ s ].density )( psi );
+			double const nRefPrime = speciesData[ s ].density->prime( psi );
+			double const e = std::exp( state.exponent[ s ] );
+			rho += speciesData[ s ].mass*nRef*e;
+			rhoPrime += speciesData[ s ].mass*( nRefPrime + nRef*state.exponentPrime[ s ] )*e;
+		}
+		double const w0 = omegaProfile ? ( *omegaProfile )( psi ) : 0.0;
+		double const wPrime0 = omegaProfile ? omegaProfile->prime( psi ) : 0.0;
+		double const w = w0*w0;
+		double const wPrime = 2.0*w0*wPrime0;
+		double const pPrimeR = radius*( wPrime*rho + w*rhoPrime );
+		dFdR = permeability*( 2.0*radius*pPrime + radius*radius*pPrimeR );
+		dFdZ = 0.0;
+	}
+
 	void RotatingSource::tableReach( double psiLow, double psiHigh, TableReach &out ) const
 	{
 		for ( Species const &species : speciesData )
@@ -1404,6 +1434,15 @@ namespace meq
 		if ( !insidePlasma( radius, z, psi ) )
 			return 0.0;
 		return NormalisedRotatingSource::dFdPsiInsidePlasma( radius, z, psi );
+	}
+
+	void NormalisedRotatingSource::fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+	                                                    double &dFdZ ) const
+	{
+		double const span = psiAxisValue - psiBoundaryValue;
+		inner.fSlopes( radius, z, ( psi - psiBoundaryValue )/span, dFdR, dFdZ );
+		dFdR *= currentScale()/span;
+		dFdZ *= currentScale()/span;
 	}
 
 	double NormalisedRotatingSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
