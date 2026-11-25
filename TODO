@@ -2786,3 +2786,69 @@ Raised 2026-11-20.
   small Vector's memory, and whether under cuda the same calls read stale
   data instead of faulting. Closes: a PointLocatorTests case asking one
   locator twice, and once per point, under debug and cuda, green.
+
+
+================================================================================
+THE ACCURACY TARGET: the tolerances that still do not follow it
+Raised 2026-11-25. `[accuracy] Target` (src/meq/Accuracy.hpp) carries the
+band, the band edge, the q-driven solve and the flux-surface tracer; these
+are left on their literals, for a developer. Each is a tolerance, a
+resolution or a threshold the audit could not tie to the target without
+touching numerics that decide a converged answer or the solver's robustness.
+================================================================================
+
+  An accuracy-type tolerance that stays a literal is a run that cannot go
+  to a looser target faster, or to round-off. Each row says where it is and
+  why it was not moved.
+
+  INSIDE THE HDG ASSEMBLY AND THE CUT RULE (changing one could move a
+  converged answer at the default target):
+  - src/meq/GradShafranov.cpp:11713, SetLocalNLSolver( type, 100, 1e-12,
+    1e-16, -1 ): the hybridisation's element-local nonlinear solve, hard
+    coded and the same in single. Deferred: it is inside the assembly and
+    its stop is what the Newton's residual is made of.
+  - src/meq/GradShafranov.cpp:4186 sourceQuadratureExtra( 4 ) and
+    GradShafranov.cpp:940 cutRuleOptions(): the source rule is of degree
+    2k + 4 and the cut rule's interface order and volume degree derive from
+    it (InterfaceOrder, VolumeDegree, MaximumDepth are keys; the 4 is not).
+    Deferred: the setter setSourceQuadratureOrder() has no caller, and a
+    looser extra order changes the cut rule's certified degree.
+  - src/meq/GradShafranov.cpp:4182 transmissionQuadratureOrder( 40 ), the
+    exterior transmission condition's rule; setter only. Deferred with the
+    source rule: same family, same measurement owed.
+  - src/meq/DeviceNPCDevice.cpp:217, SourceReal( 1e-6 )*( |m| + 1e-3 ): a
+    finite-difference step in a device kernel, double-tuned in a type that
+    is float in a single build. Deferred: a device kernel.
+
+  CLASS D: NOT KNOWN WHAT THEY GUARD, OR WHETHER THEY ARE ACCURACY:
+  - src/meq/Run.cpp:5263, setNewtonControl( 1.0e-4, ... ): the topology
+    pre-solve's relative tolerance, "three digits, more than a topological
+    question needs". Deferred: a looser user target should not tighten it,
+    a tighter one should not loosen it; which it is needs the pre-solve's
+    role measured.
+  - src/meq/Run.cpp:567, 4132, 4519, VertexConePath( ..., 16, 3, 32, 1e-13,
+    100, ... ): upstream's defaults, a root-find tolerance not made for a
+    float. Deferred: not format-aware, and the 16/3/32 are resolution counts.
+  - src/meq/FluxSurfaces.hpp:934, fitByAngle( ..., floor = 1e-6 ): a
+    fit-residual floor; unread what it gates.
+  - src/meq/GradShafranov.hpp:7173, checkAxisSource( tolerance = 1e-6 ): a
+    diagnostic threshold near 5e-7.
+  - src/meq/GradShafranov.hpp:7393, ExteriorSourceCheck::warningFraction
+    1e-4: a warning derived from what the mode count leaves.
+  - src/meq/RotatingSource.hpp:212, labelTolerance 1e-6: a refusal threshold
+    on a label read at a fraction of the peak (M-281), two digits above the
+    default target.
+  - src/meq/InverseBand.cpp:1336, gapFraction 0.1 and gapHold 0.25: the
+    ladder's stop relative to the data's measured gap, not to a target.
+
+  NOT MOVED, BY DECISION: [solver] NewtonRelativeTolerance and
+  NewtonAbsoluteTolerance (requests in the residual's units, their own
+  keys). The solver object's own defaults of 1e-12 and 1e-14
+  (GradShafranov.cpp:4194) are overwritten by Run through setNewtonControl()
+  and are read only by a caller that builds a solver itself, tests among
+  them; they are not dead.
+  - GaugeFreeFitOptions::atAccuracyTarget() (SurfaceFit.hpp) carries the
+    surface fit's stop for a caller holding a target; nothing in the driver
+    reaches SurfaceFit.
+  Closes: each row either on the target with a test off the default, or a
+  note beside it saying why it is not an accuracy.

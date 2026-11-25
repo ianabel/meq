@@ -24,7 +24,7 @@ every key; :doc:`examples` walks through the shipped configurations.
 
 Three tables are **required**: ``[mesh]``, ``[discretisation]``, ``[source]``.
 The rest — ``[boundary]``, ``[solver]``, ``[output]``, ``[initialguess]``,
-``[adaptivity]``, ``[conductors]``, ``[inverse]`` — are optional, and an absent table behaves
+``[adaptivity]``, ``[accuracy]``, ``[conductors]``, ``[inverse]`` — are optional, and an absent table behaves
 exactly like a present but empty one. ``[[coils]]`` is an *array* of tables
 rather than a table, so "absent" there means no conductors at all.
 
@@ -545,6 +545,13 @@ under a Solov'ev source is an unknown key, not an ignored one.
        :math:`\int g/R\,\mathrm{d}A`. One of the three scale pins of
        ``SafetyFactorFile``, and refused without it, and refused beside
        ``[boundary.limiter]`` or ``[boundary.xpoint]``.
+   * - ``ToroidalKnotCount``
+     - derived
+     - Beside ``SafetyFactorFile`` only, at least 6: the knots :math:`g^2` is
+       carried at. Absent derives it from the mesh and the polynomial degree,
+       about two flux surfaces per element across the minor radius, between
+       6 and 128; given, it is used as it stands, which is how a run raises
+       it past 128.
    * - ``ToroidalFieldGuess``
      - —
      - **Required with** ``SafetyFactorFile`` beside ``ToroidalFlux`` or
@@ -640,16 +647,26 @@ under a Solov'ev source is an unknown key, not an ignored one.
      - 0
      - A rotating box's only: the Hermite intervals each side of the band the
        extension is tabulated on. ``0`` derives it: one where the extension is
-       a cubic, otherwise the fewest that hold it within :math:`5 \times
-       10^{-7}` of the edge data.
+       a cubic, otherwise the fewest that hold it within the accuracy target
+       (:ref:`configuration-accuracy`, :math:`5 \times 10^{-7}` by default)
+       of the edge data, or within ``[accuracy] BandEdgeTolerance``.
+   * - ``MidplaneGaugeKnots``
+     - ``0``
+     - A rotating box's only: the knots of the midplane crossing
+       :math:`R_0(\Psi)` the Newton carries as border unknowns, under either
+       midplane gauge. ``0`` is 32, the measured default; given, at least 4.
+       More resolve the crossing's interpolant further and cost one more
+       backsolve a step each.
    * - ``BandEdgeWarningRatio``
      - 8e-3
      - A rotating box's only, positive. Every rotating box solve prints each
        species' density and :math:`|F|/R` at the band edges
        :math:`\psi_N = \alpha` and :math:`1 - \alpha` against their peaks,
        and warns when any exceeds this. The default is where, on GF1, the
-       extension starts to move the key results by more than MEQ's accuracy
-       target for a final quantity; measure your own case's.
+       extension starts to move the key results by more than MEQ's default
+       accuracy target for a final quantity, 5e-7: it was measured at that
+       target and does not follow ``[accuracy] Target``. Measure your own
+       case's.
 
 .. note::
 
@@ -2196,6 +2213,13 @@ limiter; ``examples/limited-tokamak.toml`` and
        each from the band's coefficient tails. Given, they hold across runs a
        comparison of neighbouring states would otherwise see change, as a
        derived count can between two of them. Otherwise at least 3.
+   * - ``MirrorBandStartNodes``, ``MirrorBandMaxNodes``
+     - ``0``
+     - A box's only: the counts ladder's first count and its cap, for each
+       direction left to derive (:ref:`output-mirror-lines`). ``0`` is 9 and
+       65, four rungs. The cap is what stops the ladder before the band
+       reaches round-off: raise it, and tighten ``[accuracy] Target``, to
+       go on. The start is at least 3, the cap at least the start.
    * - ``MirrorBandEdge``
      - ``0.08``
      - A box's only: :math:`\alpha`, strictly inside :math:`(0, 1/2)`, the
@@ -2361,6 +2385,72 @@ previous cycle.
    * - ``TargetError``
      - ``1.0e-6``
      - Absolute, in the estimator's own norm.
+
+.. _configuration-accuracy:
+
+``[accuracy]``
+--------------
+
+One number, ``Target``, is the relative accuracy asked of a final quantity,
+and every tolerance that is an accuracy target, or was derived from one,
+follows it by the ratio it was measured at. The default, 5e-7, is MEQ's
+standard in single precision as in double, and each derived tolerance is
+exactly what it was before the target was a key. A run that wants less,
+1e-4 or 1e-5, sets ``Target`` and runs faster at the lower resolution that
+reaches it; a run that wants more sets it lower, raises the resolution
+(the band counts' cap, ``PolynomialDegree``, the mesh) and
+can converge down to the working precision's round-off. **The target is a
+request and not a guarantee**: it sets when the derived loops stop, and the
+discretisation's own error, chosen by ``PlasmaSize``, ``PolynomialDegree``
+and the counts, is what the answer then is.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 16 60
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``Target``
+     - ``5e-7``
+     - In :math:`(0, 1)`. The accuracy target the five tolerances below follow.
+   * - ``BandTailTolerance``
+     - ``Target/100``
+     - A box's band: the counts ladder stops a direction when its
+       coefficient tail, relative to the band's extent, is below this.
+   * - ``BandStepTolerance``
+     - ``Target/1000``
+     - A box's band: the band Newton stops on a step at most this, relative
+       to the extent. Derived, it is never below 64 epsilon of the working
+       or the data's precision; given, it is used as it stands.
+   * - ``BandEdgeTolerance``
+     - ``Target``
+     - A rotating box's band-edge extension: how closely the tabulated
+       Hermite knots hold their polynomial, which fixes the derived interval
+       count (``BandEdgeIntervals = 0``).
+   * - ``QSolveTolerance``
+     - ``2e-3 Target``
+     - The q-driven solve (``SafetyFactorFile``): the removable residual of
+       its Gauss-Newton on the relative misfits of the q rows (1e-9 at the
+       default target).
+   * - ``TracerTolerance``
+     - ``2e-6 Target``
+     - The flux-surface tracer's corrector and ray tolerance, relative to
+       the field's scale (1e-12 at the default target), floored at what the
+       working precision reaches.
+
+Each key beside ``Target`` replaces its derivation and leaves the others on
+the target. What does not follow it: ``[solver] NewtonRelativeTolerance`` and
+``NewtonAbsoluteTolerance``, requests in the residual's units with their own
+keys; ``[adaptivity] TargetError``, absolute in the estimator's norm; the
+resolution keys (``PolynomialDegree``, the mesh sizes, ``Modes``, the cut
+rule's orders, the coils' ``QuadratureOrder``, ``ToroidalKnotCount``,
+``MidplaneGaugeKnots``, ``MirrorBandStartNodes`` and ``MirrorBandMaxNodes``);
+round-off guards, which are multiples of the working precision's epsilon;
+and modelling thresholds such as ``BandEdgeWarningRatio`` and
+``MirrorStatusTolerance``. From Python, ``Equilibrium.from_dict`` takes
+``{"accuracy": {"Target": 1e-4}}`` like any other table, and
+``meq.BandExtension(..., tolerance=)`` takes the extension's own.
 
 .. _configuration-q-driven:
 
