@@ -25539,3 +25539,86 @@ of 1e-6:
 
 MEQ's 5e-7 holds in single only for quantities that do not differentiate the
 map.
+
+### M-586
+
+**THE BAND'S B FROM q_h; WHAT IS SLOW AT THE THROATS; SPLINE ENDS' CAPS.**
+These are `MirrorGeometry`'s converted cases (M-585), run again with B, the
+ratios and the status read from q_h at each line's own points
+(`BandFamilyOptions::field`, Run's `bandFamily()`). The geometry (R, Z, s, V,
+V', dR/dV) is still the band's.
+
+**The throat B is slow on the far side of the end, not on the support's.**
+- **Where the throat nodes lie.** On the fitted shipped mirror, the throat
+  nodes sit on the box's ends, which are element faces, and q_h is
+  two-valued there.
+- **The probe.** At fixed points a micron either side of each throat node,
+  against level 3, with `k = 2`, from level 1 to level 2:
+  - on the support's side, q_h converges at 3.0 to 4.8 line by line;
+  - beyond the end, at 1.3 to 2.7.
+  - The jump across the end at level 3 is up to 1.6e-6 of B.
+- **What was slow.** Read on the face itself, the sampler took the far
+  element for some lines: the middle line's lower throat read 8.2e-6 at
+  level 2, the far side's value. `B_throats` then ran at 2.4. Off the map's
+  derivatives it ran at 0.43 (M-585).
+- **The fix.** The family now extrapolates the ends quadratically from three
+  points inside, at 1, 2 and 3 times 1e-4 of sigma. That distance a single
+  build's coordinates resolve; a 1e-9 nudge did not, and located on the face
+  again. `B_throats` runs at 3.9 in double, against the design rate of 3.
+- **Not the cutoff's own regularity.** On the support's side q_h meets the
+  design rate.
+- **Not measured.** Why q_h beyond the end, outside the support, converges at
+  1.3 to 2.7. The band does not read it there.
+
+**Double: green.** The vacuum (k = 1, 2, 3), the asymmetric case, V', the
+fitted ends and the driver all pass. Driver rates against 3 - 0.3:
+
+| B | B_midplane | ratios | B_throats |
+|---|---|---|---|
+| 3.46 | 3.43 | 3.33 and 3.38 | 3.94 |
+
+The status mismatches the band's map gave at `k = 1` are now one line at
+level 0, where B's error is 1.4e-2. The family raises each line's threshold
+by the tail of q_h's B at the band's nodes, as the extraction did with its
+fit residual.
+
+**Single: B and the ratios mended, the band's geometry red.**
+
+| level 2 (`k = 2`) | single | double |
+|---|---|---|
+| vacuum ratio | 3.6e-6 | 1.7e-6 |
+| vacuum R_max | 8.7e-7 | 7.8e-9 |
+| vacuum dR/dV | 2.5e-4 | 4.3e-7 |
+| vacuum V | 1.8e-6 | 2.2e-7 |
+| asymmetric R_max | 1.2e-6 | 1.1e-7 |
+| driver dR_dV | 3.4e-6 | 2.8e-7 |
+
+- **B and the ratios** now converge in single. The vacuum ratio was 1.3e-3
+  off the map.
+- **What stays red:** the vacuum's dR/dV at every `k`; R_max and V at
+  `k = 2`; every quantity at `k = 3` level 1, whose double errors are under
+  1e-6; the asymmetric case's R_max, dR/dV and V; the driver's dR_dV.
+- **B itself** is also short in single: 2.66 in the vacuum at `k = 2` (7.3e-6
+  at level 2, against 3.7e-6 in double), 2.31 at `k = 3`, and 2.50 in the
+  asymmetric case.
+- **The cause is the band's data.**
+  - ψ~ is evaluated in float, so each node sits on a contour carrying float
+    noise. The band's Newton stops at 64 epsilon of that data. With the
+    tolerance at double's epsilon, or at 1e-12, it did not converge in 6
+    minutes, refining rung after rung.
+  - The positions are therefore good to about 1e-6, and dR/dV, which
+    differentiates them across psi nodes, to about 1e-4.
+  - Two changes would remove it. One is evaluating ψ~ from its float degrees
+    of freedom in double arithmetic, which would make the contour a smooth
+    piecewise polynomial again. The other is reading dR/dV from q_h as
+    N + c t along each line, as the extraction did. Both are design choices,
+    and neither is made here.
+
+**Spline ends' caps.** The `smoothEnds` study path took V's caps on the
+polygon while the ends were the splines through it. `BandEnds::smooth` and
+`endCap()` now integrate R^2 g' on the spline, by three-point Gauss. On the
+circle with bent spline ends, V' against the Richardson difference of V
+goes from 6.8e-2 to 1.7e-6. The 1.7e-6 is a floor, and halving delta only
+takes 4.9e-6 to it: the spline's third derivative jumps at the vertices the
+lines meet the ends between. That is the polygon's corner floor, two orders
+milder.

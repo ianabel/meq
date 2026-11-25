@@ -1355,12 +1355,12 @@ namespace
  * B AT THE THROAT NODES, s = -+1, IS ITS OWN QUANTITY, B_throats, and B the
  * nodes inside them. B is q_h's at the line's points (Run's bandFamily()),
  * and the throats lie on the box's ends, element faces where q_h is
- * two-valued: read from inside the box, B_throats runs at 3.6. Read on the
- * face itself, the sampler took the element beyond the end for some lines,
- * where q_h converges at 1.3 to 2.7 against 3.5 to 4.8 on the support's
- * side, and the rate fell to 2.4 (MEASUREMENTS.md M-586). The field a
- * micron either side of the first rung's throat nodes is printed, line by
- * line, with its jump across the end.
+ * two-valued: extrapolated from inside the box, B_throats runs at 3.9. Read
+ * on the face itself, the sampler took the element beyond the end for some
+ * lines, where q_h converges at 1.3 to 2.7 against 3.5 to 4.8 on the
+ * support's side, and the rate fell to 2.4 (MEASUREMENTS.md M-586). The
+ * field a micron either side of the first rung's throat nodes is printed,
+ * line by line, with its jump across the end.
  *
  * THE STATUS CODES ARE THE SAME ON EVERY RUNG, AND NONE IS SET. The throat
  * is the packs' centre plane, and B's maximum along a line sits a small

@@ -213,8 +213,8 @@ BOOST_AUTO_TEST_CASE( theFamilysDefaultsAreTheBandsOwnNodes )
  * is that field's |B| at the line's own points, the geometry the band's.
  * Given the closed form's own field, B_R = -psi_Z/R and B_Z = psi_R/R, the
  * nodes' B, the midplane's and the ratios are the closed form at the nodes'
- * positions to round-off, and the throats' to the 1e-9 inside the ends they
- * are read at; the geometry is the same family's
+ * positions to round-off, and the throats' to their extrapolation from inside
+ * the ends; the geometry is the same family's
  * as without it, to the bit; and a field that answers the wrong number of
  * points is refused.
  */
@@ -255,11 +255,12 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 		for ( std::size_t j = 1; j + 1 < line.radius.size(); ++j )
 			worst = std::max( worst, std::abs( line.field[ j ] - exact( line.radius[ j ], line.z[ j ] ) )
 			                         /exact( line.radius[ j ], line.z[ j ] ) );
-		// The throats are read 1e-9 of sigma inside the ends: measured 8.5e-10.
+		// The throats are extrapolated from inside the ends (endStep 1e-4 of
+		// sigma, quadratic), to O( endStep^3 ).
 		double const lower = exact( line.radius.front(), line.z.front() );
 		double const upper = exact( line.radius.back(), line.z.back() );
-		BOOST_TEST( std::abs( line.bThroatLower - lower ) <= 2.0e-9*lower );
-		BOOST_TEST( std::abs( line.bThroatUpper - upper ) <= 2.0e-9*upper );
+		BOOST_TEST( std::abs( line.bThroatLower - lower ) <= 1.0e-10*lower );
+		BOOST_TEST( std::abs( line.bThroatUpper - upper ) <= 1.0e-10*upper );
 		BOOST_TEST( line.field.front() == line.bThroatLower );
 		BOOST_TEST( line.field.back() == line.bThroatUpper );
 		BOOST_TEST( std::abs( line.ratioLower - line.bThroatLower/line.bMidplane ) <= 1.0e-15*line.ratioLower );

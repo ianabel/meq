@@ -403,29 +403,56 @@ namespace meq
 				 * element it locates the point in. Beyond the end, outside
 				 * the support, q_h converges at 1.3 to 2.7 against 3.5 to
 				 * 4.8 on the support's side (MEASUREMENTS.md M-586), and
-				 * the band lies on that side. So the ends are read a
-				 * billionth of the line's sigma inside, 1e-9 of B's scale
-				 * away.
+				 * the band lies on that side. So a point at sigma = -+1 is
+				 * read by quadratic extrapolation from three points inside,
+				 * at 1, 2 and 3 times endStep of sigma: in the element on
+				 * the support's side, O( endStep^3 ) from the end, and a
+				 * distance a single build's coordinates resolve -- a nudge
+				 * of 1e-9, under float's resolution of z, located on the
+				 * face again.
 				 */
-				double constexpr inside = 1.0e-9;
-				std::vector<double> radius( sigmas.size() ), z( sigmas.size() ), bR, bZ;
+				double constexpr endStep = 1.0e-4;
+				std::vector<double> radius, z, bR, bZ;
+				// An end to round-off: a node's s = -+1 maps to sigma within an ulp.
+				auto atEnd = [ & ]( std::size_t m ) { return std::abs( sigmas[ m ] ) >= 1.0 - 1.0e-12; };
 				for ( std::size_t m = 0; m < sigmas.size(); ++m )
 				{
-					double const at = std::clamp( sigmas[ m ], -1.0 + inside, 1.0 - inside );
-					radius[ m ] = line.at( line.r, at );
-					z[ m ] = line.at( line.z, at );
+					if ( !atEnd( m ) )
+					{
+						radius.push_back( line.at( line.r, sigmas[ m ] ) );
+						z.push_back( line.at( line.z, sigmas[ m ] ) );
+						continue;
+					}
+					for ( int k = 1; k <= 3; ++k )
+					{
+						double const at = std::copysign( 1.0 - k*endStep, sigmas[ m ] );
+						radius.push_back( line.at( line.r, at ) );
+						z.push_back( line.at( line.z, at ) );
+					}
 				}
 				options.field( radius, z, bR, bZ );
-				if ( bR.size() != sigmas.size() || bZ.size() != sigmas.size() )
+				if ( bR.size() != radius.size() || bZ.size() != radius.size() )
 					throw std::invalid_argument( "meq::inverseBandFamily: the field gave " + std::to_string( bR.size() )
-					                             + " values for " + std::to_string( sigmas.size() ) + " points" );
+					                             + " values for " + std::to_string( radius.size() ) + " points" );
+				std::size_t at = 0;
 				for ( std::size_t m = 0; m < sigmas.size(); ++m )
 				{
-					fieldAt[ m ] = std::hypot( bR[ m ], bZ[ m ] );
-					if ( !std::isfinite( fieldAt[ m ] ) )
-						throw std::runtime_error( "meq::inverseBandFamily: the field is not finite at ( "
-						                          + std::to_string( radius[ m ] ) + ", " + std::to_string( z[ m ] )
-						                          + " ), on the line at psi_N = " + std::to_string( psiN ) );
+					auto magnitude = [ & ]( std::size_t i )
+					{
+						double const b = std::hypot( bR[ i ], bZ[ i ] );
+						if ( !std::isfinite( b ) )
+							throw std::runtime_error( "meq::inverseBandFamily: the field is not finite at ( "
+							                          + std::to_string( radius[ i ] ) + ", " + std::to_string( z[ i ] )
+							                          + " ), on the line at psi_N = " + std::to_string( psiN ) );
+						return b;
+					};
+					if ( !atEnd( m ) )
+						fieldAt[ m ] = magnitude( at++ );
+					else
+					{
+						fieldAt[ m ] = 3.0*magnitude( at ) - 3.0*magnitude( at + 1 ) + magnitude( at + 2 );
+						at += 3;
+					}
 				}
 			}
 			else
