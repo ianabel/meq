@@ -233,36 +233,39 @@ criterion with a margin instead,
 
 .. math::
 
-   \tau(x, \psi) = \max\!\Bigl(\tau_b(x),\;
-   \theta\,\frac{|K|}{(k+1)\,|\partial K|}\,c^+(x, \psi)\Bigr),
+   \tau = \max\!\Bigl(\tau_b(x),\; T_K\Bigr), \qquad
+   T_K = \theta\,\frac{|K|}{(k+1)\,|\partial K|}\,\bar c_K, \qquad
+   \bar c_K = \frac{1}{|K|}\int_{K_p} c^+,
 
-at every face point, with :math:`\tau_b` the stabilisation above and
-:math:`c` read at the iterate's own :math:`\psi` there. :math:`\tau` then
-depends on the solution, as Nguyen, Peraire and Cockburn's :math:`s(u, \hat u)`
-does, and MEQ carries its derivative into every block and border column of
-the Jacobian, so Newton is quadratic, and into the tangent of the
-reconstruction :math:`\psi^*`, :math:`q^*`, which a :math:`q`-driven run
-differentiates. Where the reaction is weak — the
-vacuum, the edge — it is :math:`\tau_b` exactly. It does not lift a fold the
-posed problem has of its own. On the faces of an element it gives
-:math:`(k+1)\int_{\partial K}\tau\,ds/|K| \ge \theta\,\bar c_{\partial K}`,
-:math:`\bar c_{\partial K}` the mean of :math:`c` over them, so the element's
-ratio to the criterion is at most :math:`(c_K/\bar c_{\partial K})/\theta`,
-:math:`c_K` the largest :math:`c` in it: below one wherever :math:`\theta`
-exceeds how far :math:`c` peaks inside the element above its faces. The margin
-that solves is set by the fold instead: on the GF1 benchmark it is above 6.
+at every face point of element :math:`K`, with :math:`\tau_b` the
+stabilisation above, :math:`c` read at the iterate, and :math:`K_p` the
+element's plasma part as the rule in force classifies it: beside the exact
+cut rule, the part of a cut element inside the plasma, on the level set the
+rule cuts; elsewhere the source's own test at each quadrature point. A mean
+over the element rather than a reading at the face point, so :math:`\tau`
+moves smoothly with the solution as a label crosses the element.
+:math:`\tau` then depends on the solution, as Nguyen, Peraire and
+Cockburn's :math:`s(u, \hat u)` does, and MEQ carries the derivative of
+:math:`T_K` in the element's unknowns into the Jacobian, the cut rule's own
+motion included, and into the border columns — the labels' and the profile
+parameters' effect on :math:`T_K`, the cut rule's motion of an element's
+edge with the label that cuts it included — so Newton is quadratic. Beside
+the cut rule the reconstruction's tangent along a label is refused. Where
+the reaction is weak — the vacuum, the edge — it is :math:`\tau_b` exactly.
+It does not lift a fold the posed problem has of its own. On the faces of an
+element it gives :math:`(k+1)\int_{\partial K}\tau\,ds/|K| \ge
+\theta\,\bar c_K`, so the element's ratio to the criterion is at most
+:math:`(c_K/\bar c_K)/\theta`, :math:`c_K` the largest :math:`c` in it: below
+one wherever :math:`\theta` exceeds how far :math:`c` peaks inside the element
+above its mean. The margin that solves is set by the fold instead: on the GF1
+benchmark it is above 6, measured on the face-point law this replaces.
 **Under a fixed** :math:`\tau` **a converged answer with an element past the
 criterion is refused** (:doc:`running`); the following :math:`\tau` is not
 checked. **It is the host's default**, at :math:`\theta = 10`, wherever the
 file sets no ``Tau`` key: an empirical margin, above the fold on every case
 measured, and not one the bound above derives, since nothing bounds how far
 :math:`c` peaks inside an element. Under ``--device`` the default is the fixed
-:math:`\tau`, because parts of its solve are still host loops there. Beside the exact cut rule
-:math:`c` at a face point is read as the rule classifies that point: on the
-level set the rule cuts — :math:`\psi_h`, plus the conductor flux's
-interpolant under the conductor split — by the element on that side of the
-face, so it vanishes on the part of a cut element outside the plasma, at both
-of a box's labels and, by the element's membership, at its throat.
+:math:`\tau`, because parts of its solve are still host loops there.
 Measure the margin and the accuracy on your own problem before relying on
 it; the figures are in ``MEASUREMENTS.md``.
 

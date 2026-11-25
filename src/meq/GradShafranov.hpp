@@ -1,6 +1,7 @@
 #ifndef MEQ_GRADSHAFRANOV_HPP
 #define MEQ_GRADSHAFRANOV_HPP
 
+#include <array>
 #include <algorithm>
 #include <cstdint>
 #include <functional>
@@ -1834,6 +1835,16 @@ namespace meq
 			/// applies.
 			double reactionAtCut( int element, double radius, double z, double total,
 			                      double *dReaction = nullptr ) const;
+
+			/// The rule AssembleElementVector() integrates @a el at, and
+			/// conductorShiftAt()'s points: the fixed rule's.
+			mfem::IntegrationRule const &quadratureRule( mfem::FiniteElement const &el,
+			                                             mfem::ElementTransformation &tr ) const;
+
+			/// Whether the fill reached @a element (elementCarriesPlasma()):
+			/// where it did not, AssembleElementVector() takes the fixed rule
+			/// whatever the cut rule would say.
+			bool carriesPlasma( int element ) const;
 
 		private:
 			mfem::IntegrationRule const &rule( mfem::FiniteElement const &el,
@@ -3980,23 +3991,29 @@ namespace meq
 				/// at: psi_h + I_r psi_c where the cut rule applies, psi_h +
 				/// psi_c otherwise.
 				double psi = 0.0, total = 0.0;
-				/// c = ( 1/R ) dF/dpsi as the face term reads it.
+				/// c = ( 1/R ) dF/dpsi at the point, as the rule in force
+				/// classifies it: an instrument beside the face term, which
+				/// reads the side element's T_K.
 				double reaction = 0.0;
 				/// Whether c is read at the point at all: the cut rule's
 				/// classification where it applies
 				/// (SourceIntegrator::cutAdmits()), c != 0 otherwise.
 				bool admitted = false;
-				/// Whether tau is on its following branch there, not the floor.
+				/// T_K, the side element's following value, at the state.
+				double elementFollow = 0.0;
+				/// Whether tau is on its following branch there, T_K above
+				/// the floor tau_b at the point.
 				bool following = false;
 			};
 
 			/**
 			 * setTauFollowsReaction()'s FACE TERM AS IT READS @a state, at
 			 * every point of every face the face integrators visit, each side
-			 * of an interior face by its own element. An instrument: what a
-			 * test checks the reading's classification against, and the
-			 * branch each point is on, whose switching within a difference's
-			 * step is a kink. @a order, where not negative, is the face rule's
+			 * of an interior face by its own element, the per-element table
+			 * refreshed at @a state. An instrument: what a test checks the
+			 * reading's classification against, and the branch each point is
+			 * on, whose switching within a difference's step is a kink of
+			 * max( tau_b, T_K ). @a order, where not negative, is the face rule's
 			 * order instead of the integrators' 2 max( k, k ): 2 ( k + 1 ) is
 			 * the reconstruction's one-sided rule on its enriched spaces.
 			 * Empty without a following tau. After prepare().
@@ -4327,25 +4344,40 @@ namespace meq
 
 			/**
 			 * A STABILISATION THAT FOLLOWS THE REACTION (MEASUREMENTS.md M-348,
-			 * M-349; TODO, "A stabilisation that follows the reaction"):
-			 * tau( x, psi ) = max( tau_b( x ), theta |K|/( ( k + 1 )|dK| ) c+ )
-			 * at every face point, with tau_b whatever setTauScaling() chose,
-			 * c = (1/R) dF/dpsi at the iterate's own psi there, and |K|/|dK|
-			 * the side's element. The element criterion c < ( k + 1 ) tau
-			 * |dK|/|K| (CLAUDE_HDGGS.md, M-287, M-347) then holds with margin
-			 * theta wherever the reaction would otherwise fold an element, and
-			 * tau is tau_b exactly where it would not. theta is set by the
-			 * fold: 6 < theta <= 8 on GF1's L0 k = 2 (M-349).
+			 * M-349; TODO, "A stabilisation that follows the reaction" and
+			 * TAU_K): at every face point of element K
 			 *
-			 * The Jacobian is exact: EvalGrad() carries dtau/dpsi, and every
-			 * border column F reads -- psi_ax, psi_bnd, the current scale, the
-			 * midplane gauge's knots -- takes the face term directly
-			 * (addReactionFaceColumns()). State dependent, so the face
-			 * constraint goes on MFEM's live non-linear slot, which every
-			 * batched and device face route declines: HOST ONLY, and under a
-			 * Device the residual and gradient run on one core
-			 * (DEVICE-PLAN.md section 8). Only on a non-linear source; refused
-			 * beside setStabilisationFollowsAnisotropy().
+			 *     tau = max( tau_b( x ), T_K ),
+			 *     T_K = theta |K|/( ( k + 1 )|dK| ) cbar_K,
+			 *     cbar_K = ( int_{K_p} c+ )/|K|,
+			 *
+			 * with tau_b whatever setTauScaling() chose, c = (1/R) dF/dpsi at
+			 * the iterate, and K_p the element's plasma part as the rule in
+			 * force classifies it -- the cut rule's inside points on an
+			 * element it cuts, the fixed rule's points and the source's gate
+			 * elsewhere. The element criterion c < ( k + 1 ) tau |dK|/|K|
+			 * (CLAUDE_HDGGS.md, M-287, M-347) then holds with margin theta on
+			 * the element's mean wherever the reaction would otherwise fold
+			 * an element, and tau is tau_b where it would not. theta is set
+			 * by the fold: 6 < theta <= 8 on GF1's L0 k = 2 (M-349, measured
+			 * on the pointwise law this replaces).
+			 *
+			 * The field Jacobian is exact: T_K is tabulated from the iterate
+			 * before every residual and gradient, and the gradient carries
+			 * the rank-one block ( ds/dT_K )( u - uhat )[ phi ; mu ] (x) g_K,
+			 * g_K = dT_K/du over K's dofs, the cut rule's own motion included
+			 * on a cut element. The border columns F reads -- psi_ax, psi_bnd,
+			 * the current scale, the midplane gauge's knots -- take the face
+			 * term through dT_K/dp (addReactionFaceColumns()), the cut rule's
+			 * own motion of a cut element's edge along the label that cuts
+			 * it included. reconstructFields()'s tangent along a source
+			 * motion beside the cut rule is refused: the motion hides which
+			 * labels it moves (TAU_K, TODO).
+			 * State dependent, so the face constraint goes on MFEM's
+			 * live non-linear slot and MFEM's element loop: HOST ONLY, the
+			 * device seam declining, and AssemblyMode::Batched refused
+			 * (DEVICE-PLAN.md section 8). Only on a non-linear source;
+			 * refused beside setStabilisationFollowsAnisotropy().
 			 *
 			 * @param theta > 0, or 0 for off.
 			 * @throws std::logic_error after the forms are built.
@@ -9586,21 +9618,29 @@ namespace meq
 			/**
 			 * UNDER setTauFollowsReaction(), THE FACE TERM's share of the
 			 * columns of border unknowns p_j that F reads, added to @a out:
-			 * tau reads dF/dpsi, which moves with every such p_j.
-			 * HDGDiffusionIntegrator's face sum with d tau/d p_j in tau's
-			 * place, on the faces the potential form integrates.
+			 * each element's T_K reads dF/dpsi over its plasma part, which
+			 * moves with every such p_j. HDGDiffusionIntegrator's face sum
+			 * with ( ds/dT_K ) dT_K/dp_j in tau's place, on the faces the
+			 * potential form integrates.
 			 *
 			 * @param derivative  dF/dp_j at fixed ( R, z, psi ), psi the total
 			 *                    flux, into its last argument's @a count
 			 *                    entries -- the integrand the domain column
-			 *                    already reads. Differenced in psi at the point
-			 *                    for d( dF/dpsi )/dp_j. False refuses.
+			 *                    already reads. Differenced in psi at the
+			 *                    element's points for d( dF/dpsi )/dp_j. False
+			 *                    refuses.
+			 *
+			 * @param labelRates  where the cut rule applies, each column's rates
+			 *                    of psi_bnd [ 0 ] and of a box's psi_inner [ 1 ]:
+			 *                    the label cutting an element moves its plasma
+			 *                    part's edge, and T_K with it. Null moves none.
 			 *
 			 * @return false if @a derivative refused.
 			 */
 			bool addReactionFaceColumns( mfem::Vector const &state, std::size_t count,
 			                             std::function<bool( double, double, double, double * )> const &derivative,
-			                             std::vector<mfem::Vector *> const &out ) const;
+			                             std::vector<mfem::Vector *> const &out,
+			                             std::vector< std::array< double, 2 > > const *labelRates = nullptr ) const;
 
 			/**
 			 * UNDER setTauFollowsReaction(), THE FACE TERM LESS ITS FLOOR,

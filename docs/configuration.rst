@@ -380,19 +380,20 @@ are read at.
      - A margin :math:`\theta > 0` that raises :math:`\tau` where the
        source's reaction :math:`c = (1/R)\,\partial F/\partial\psi` would
        otherwise make one element's local problem singular:
-       :math:`\tau = \max(\tau_b, \theta\,c\,|K|/((k+1)|\partial K|))` at
-       every face point, :math:`\tau_b` the stabilisation the keys above
-       give, :math:`c` read at the iterate's own :math:`\psi`, so
-       :math:`\tau` follows the solve and Newton stays quadratic. Where the
-       reaction is weak :math:`\tau` is :math:`\tau_b` exactly. It changes
-       the discretisation where it binds, so the answer at a fixed mesh.
-       Beside ``CutRule = true``, the default beside a box support, each
-       face point reads :math:`c` as the cut rule classifies that point, so
-       :math:`c` is zero on the part of a cut element outside the plasma, at
-       both of a box's labels and at its throat. A :math:`q`-driven run
-       (``SafetyFactorFile``) takes it too: the loop differentiates :math:`q`
-       along its tangents' :math:`\psi^*` and :math:`q^*`, which carry
-       :math:`\tau`'s own derivative. Refused if not positive, beside a
+       :math:`\tau = \max(\tau_b, \theta\,\bar c_K\,|K|/((k+1)|\partial K|))` at
+       every face point of element :math:`K`, :math:`\tau_b` the
+       stabilisation the keys above give, :math:`\bar c_K` the mean over
+       the element of :math:`c^+` on its plasma part at the iterate, so
+       :math:`\tau` follows the solve and Newton in the field stays
+       quadratic. Where the reaction is weak :math:`\tau` is
+       :math:`\tau_b` exactly. It changes the discretisation where it
+       binds, so the answer at a fixed mesh. Beside ``CutRule = true``, the
+       default beside a box support, the plasma part of an element the cut
+       rule cuts is the cut rule's, on its level set; elsewhere it is the
+       source's own test at each point. A :math:`q`-driven run
+       (``SafetyFactorFile``) takes it too: the loop differentiates
+       :math:`q` along its tangents' :math:`\psi^*` and :math:`q^*`,
+       which carry :math:`\tau`'s own derivative. Refused if not positive, beside a
        Solov'ev source (no reaction), and under ``--device``, where parts of
        the solve would run as host
        loops. **So the host and the device defaults differ**: a run with no

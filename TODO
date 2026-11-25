@@ -2452,37 +2452,38 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's
     host element loop, and the columns' face loops are serial;
-  * TAU_K, NOT STARTED. AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL
-    (M-563): where c does not vanish at the label and the following branch
-    holds, tau steps between the following value and the floor as a face
-    point crosses it, on either rule, so the residual steps in the state
-    and the labels -- the jump the cut rule removes from the volume.
-    DECIDED (the user, 2026-11-22): each element's tau reads
+  * TAU_K, BUILT ON THE HOST. Each element's tau reads
       tau_K = max( tau_b, theta |K| / ( ( k + 1 ) |dK| ) cbar_K ),
       cbar_K = ( integral of c+ over the element's plasma part ) / |K|,
     the plasma part as the active rule classifies it, at every face point
-    of the element; an integral rather than the pointwise max, because it
-    is smooth in the state and its derivative is the cut rule's own
-    (M-574). What it builds on, all in place:
-    - the cut rule's own derivative of its points and weights, on the
-      host and the device (M-574, M-576), which d tau_K/du needs on a cut
-      element; on an uncut element tau_K is a fixed-rule integral;
-    - MFEM's per-element tau (meq-integration 8de24c2058, both installs):
-      the tau callable already receives HDGFacePoint::element, so a
-      callable reading a tau_K table works with NPCResidual,
-      FreezeFaceStabilization and NPCFaceStabilizationColumn as they are;
-      the gradient's rank-one block comes from
-      NPCGradient( x, x_tr, g, tau, dtau, tauGrad[, cutElements,
-      cutBlocks] ), dtau the max()'s indicator per point and tauGrad
-      d tau_K/dp ( nd x NE, element-major ), added to D and G on the
-      device; the reply's code is in
-      ../HDG-ELEMENT-TAU-REPLY-FROM-HDGDEV.md (inbox, delete once
-      actioned). Shared faces and a flux-law variant are not built.
-    Acceptance: the Jacobian against a central difference, ties in the
-    max( tau_b, . ) handled and stated; GF1 L1 k = 3 at tau0 = 3 on the
-    resolved branch with c/lambda < 1; a slide test of a label through a
-    face point showing no step; the border columns and linearise() carrying
-    d tau_K; both builds, same bounds;
+    of the element (the user's decision, 2026-11-22: smooth in the state,
+    its derivative the cut rule's own, M-574). BUILT: the table and g_K =
+    dT_K/du (the cut rule's motion along the dofs on a cut element),
+    refreshed before every residual and gradient (FollowingTauOperator);
+    the gradient's rank-one block (ElementTauDiffusionIntegrator, 0 at a
+    tie); the border columns' dT_K/dp, the cut rule's edge motion along the
+    label that cuts an element included; addReactionFaceExcess()'s N'(x)t
+    through g_K; the frozen reconstruction and its tangent;
+    MirrorBoxCutRule's thePerElementTausAssembledJacobianIsTheDerivative.
+    OPEN:
+    - reconstructFields()'s tangent along a source motion beside the cut
+      rule refuses: a SourceMotion does not name the labels it moves, whose
+      edge motion dT_K/dp needs; tangentSourceMotion() knows them;
+    - the batched and device route: AssemblyMode::Batched refuses the
+      following tau (MFEM's batched face gradient does not call the
+      block) and the device seam declines it; upstream's NPCGradient(
+      x, x_tr, g, tau, dtau, tauGrad[, cutElements, cutBlocks] ) carries
+      the block (meq-integration 8de24c2058, both installs; the reply in
+      ../HDG-ELEMENT-TAU-REPLY-FROM-HDGDEV.md, inbox, delete once
+      actioned); the table's loop is per element and independent, for a
+      kernel; FollowingTauSeam is red on the refusal until then;
+    - the table costs one more classification and quadrature pass per
+      residual, and the cut rule's motion per gradient, serial on the host;
+    - the margin: theta 10 was measured on the face-point law (M-348,
+      M-349, M-564), not re-measured on T_K.
+    Acceptance still to meet: GF1 L1 k = 3 at tau0 = 3 on the resolved
+    branch with c/lambda < 1; a slide test of a label through a face
+    point showing no step; both builds, same bounds;
   * THE CUT RULE'S OWN DERIVATIVE (M-574): every edge part on the host --
     J^Gamma, the product's edge term, the label columns, the current row
     and both corners, the delivered integrals' edge -- is the derivative of
@@ -2495,9 +2496,9 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     by its own level set and the cut rule reads the X-point's patch by its
     dividing line, so setXPointBoundary() and setCutPlasmaEdge() refuse the
     following tau there; the driver runs the cut rule only beside a box;
-  * THE DEVICE, which is why it is the host's default only. The
-    residual and gradient take upstream's seam wherever MEQ's device
-    integrand does (M-540); the border columns' face term, the frozen tau of
+  * THE DEVICE, which is why it is the host's default only. The seam
+    declines the per-element tau (TAU_K above); the border columns' face
+    term, the frozen tau of
     the reconstruction and its tangent, and every RotatingSource residual -- every case the
     following tau was made for -- are still host loops, so the driver
     refuses the key under --device. DEVICE-PLAN.md section 8 has the rest.

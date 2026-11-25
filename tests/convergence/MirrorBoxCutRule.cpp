@@ -40,7 +40,9 @@
 //     the conductor split on psi_p,h + I_r psi_c, against the fixed rule's
 //     reading as the control; the assembled Jacobian and the border columns,
 //     with and without the split, against central differences at the checks'
-//     one step and bound, each column's face part held above the bound.
+//     one step and bound, each column's face part held above the bound; and
+//     the per-element tau's assembled Jacobian, its gradient's rank-one block
+//     with the cut rule's own motion, on the fixed rule and the cut rule.
 
 #define BOOST_TEST_MODULE MirrorBoxCutRule
 #include <boost/test/unit_test.hpp>
@@ -562,6 +564,10 @@ namespace
 		/// how many of the centre's are on the following branch, of how many.
 		std::array< int, 2 > readingChanges{ 0, 0 };
 		int following = 0, facePoints = 0;
+		/// The per-element tau: elements on the following branch at some
+		/// face point at the centre, and elements whose branch changes at
+		/// some face point within the step -- a kink of max( tau_b, T_K ).
+		int elementsFollowing = 0, elementBranchChanges = 0;
 	};
 
 	/// CutSourceJacobian's assembled check (what production's Newton
@@ -570,10 +576,11 @@ namespace
 	/// central difference at @a relativeStep of T against the direction as
 	/// the step stored it, ( x_+ - x_- )/2 h, worst of four directions.
 	/// With a following tau of margin @a theta and beside the conductor
-	/// split @a conductors, where given.
+	/// split @a conductors, where given; on the fixed rule where @a cutRule
+	/// is false, the controls then moving nothing.
 	AssembledCheck checkAssembled( int j, int k, int n, double sigma, double relativeStep, double phase,
 	                               double theta = 0.0, meq::ConductorField const *conductors = nullptr,
-	                               double amplitude = 1.0e-3 )
+	                               double amplitude = 1.0e-3, bool cutRule = true )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
 		TwoLabelEdge const eq = fixtureOf( j );
@@ -588,7 +595,7 @@ namespace
 			solver.setConductorField( *conductors );
 		solver.setBoundaryData( state );
 		solver.setInitialGuess( state );
-		solver.setCutPlasmaEdge( true );
+		solver.setCutPlasmaEdge( cutRule );
 		if ( theta > 0.0 )
 			solver.setTauFollowsReaction( theta );
 		solver.prepare();
@@ -623,15 +630,25 @@ namespace
 			check.doublyCut += c.doublyCut ? 1 : 0;
 		auto const reading = solver.followingTauReading( at );
 		check.facePoints = static_cast< int >( reading.size() );
+		std::vector< bool > elementFollows( static_cast< std::size_t >( potential.GetNE() ), false );
+		std::vector< bool > elementSwitches( elementFollows.size(), false );
 		for ( auto const &point : reading )
+		{
 			check.following += point.following ? 1 : 0;
+			if ( point.following )
+				elementFollows[ static_cast< std::size_t >( point.element ) ] = true;
+		}
 		auto readingMoves = [ & ]( mfem::Vector const &x )
 		{
 			if ( theta <= 0.0 )
 				return;
-			std::array< int, 2 > const moved = readingChanges( reading, solver.followingTauReading( x ) );
+			auto const other = solver.followingTauReading( x );
+			std::array< int, 2 > const moved = readingChanges( reading, other );
 			check.readingChanges[ 0 ] += moved[ 0 ];
 			check.readingChanges[ 1 ] += moved[ 1 ];
+			for ( std::size_t i = 0; i < reading.size(); ++i )
+				if ( reading[ i ].following != other[ i ].following )
+					elementSwitches[ static_cast< std::size_t >( reading[ i ].element ) ] = true;
 		};
 		std::vector< mfem::Vector > d( directions ), differences( directions );
 		for ( int trial = 0; trial < directions; ++trial )
@@ -676,13 +693,21 @@ namespace
 			}
 			return worst;
 		};
+		for ( std::size_t e = 0; e < elementFollows.size(); ++e )
+		{
+			check.elementsFollowing += elementFollows[ e ] ? 1 : 0;
+			check.elementBranchChanges += elementSwitches[ e ] ? 1 : 0;
+		}
 		meq::CutPlasmaEdge settings = solver.cutPlasmaEdge();
-		meq::CutPlasmaEdge off = settings;
-		off.outerLabelEdgeWeight = 0.0;
-		check.worstOff[ 0 ] = tangentMiss( off );
-		off = settings;
-		off.innerLabelEdgeWeight = 0.0;
-		check.worstOff[ 1 ] = tangentMiss( off );
+		if ( cutRule )
+		{
+			meq::CutPlasmaEdge off = settings;
+			off.outerLabelEdgeWeight = 0.0;
+			check.worstOff[ 0 ] = tangentMiss( off );
+			off = settings;
+			off.innerLabelEdgeWeight = 0.0;
+			check.worstOff[ 1 ] = tangentMiss( off );
+		}
 		check.worst = tangentMiss( settings );
 		return check;
 	}
@@ -2201,6 +2226,81 @@ BOOST_AUTO_TEST_CASE( theFollowingTausAssembledJacobianIsTheDerivativeOnTheCutRu
 				BOOST_TEST( check.worst < bound, where << "the NPC Jacobian with the following tau misses a central "
 				            "difference of the NPC residual by " << check.worst << " of the direction, against "
 				            << bound );
+			}
+}
+
+/// THE PER-ELEMENT tau's ASSEMBLED JACOBIAN IS THE RESIDUAL'S DERIVATIVE, ON
+/// THE FIXED RULE AND ON THE EXACT CUT RULE (TODO, TAU_K, stage 1): tau =
+/// max( tau_b, T_K ) at every face point of element K, T_K the element's
+/// mean of c+ over its plasma part, and J the factorised Newton matrix,
+/// which carries the rank-one block ( ds/dT_K )( u - uhat )[ phi ; mu ] (x)
+/// g_K -- on a cut element g_K holds the cut rule's own motion along each
+/// dof. theAssembledJacobianIsTheDerivativeAtBothLabels' instrument, step
+/// and bound, at j = 2 (followingOrder), theta followingTheta, k = 1, 2, 3,
+/// both orientations.
+///
+/// THE MARGIN IS THE POWER'S: theta 10 at k = 1 and 100 at k = 2, 3. With the
+/// block dropped from the gradient the check reads 1.8e-2 to 1.9e-2 at
+/// k = 1, theta 10, but 4.1e-4 to 8.3e-4 at k = 2, 3, inside the bound; at
+/// theta 100 it reads 9.1e-3 to 9.6e-3 at k = 2 and 6.5e-3 at k = 3, against
+/// 3.7e-5 to 3.3e-4 with it, the following branch holding on 95 to 105
+/// elements. At k = 1, theta 100 puts kinks of c+ inside elements within the
+/// step: 4.4e-4 to 5.2e-3 at 3e-2, 2.7e-9 on all four arms at 3e-4, where
+/// the difference meets none -- J is the derivative; the instrument's step
+/// is not. Double, measured once each.
+///
+/// SINGLE IS RED, AND THE INSTRUMENT IS WHY: 1.2e-2, 3.7e-2 and 9.8e-2 at
+/// k = 1, 2, 3 on both rules, and the same digits with no following tau at
+/// all -- the residual's rounding over the step through J^{-1}, M-548's.
+///
+/// THE PRECONDITION, ASSERTED: no element's branch changes at any of its
+/// face points within the step, the kink of max( tau_b, T_K ), which no
+/// derivative carries; and on the cut rule no element changes its class.
+/// Relaxed by the perturbation's phase, the first of followingPhases that
+/// meets it, never by the step or the bound. The count of elements on the
+/// following branch is printed and required positive.
+/// WHAT IT DOES NOT COVER: it cannot isolate the block from the rest of J
+/// (the mutation above does that, by hand); the cut rule's own motion along
+/// the dofs is in g_K but c+ vanishes at both labels at j = 2, so this
+/// cannot see it; nor the border columns' dT_K/dp, nor a kink of c+ inside
+/// an element, which the precondition does not count; nor the batched and
+/// device routes, which refuse the per-element tau.
+BOOST_AUTO_TEST_CASE( thePerElementTausAssembledJacobianIsTheDerivative )
+{
+	double const step = 3.0e-2;
+	double const bound = 1.0e-3;
+	for ( bool cutRule : { false, true } )
+		for ( double sigma : { 1.0, -1.0 } )
+			for ( int k : { 1, 2, 3 } )
+			{
+				double const theta = k == 1 ? followingTheta : 10.0*followingTheta;
+				AssembledCheck check;
+				double phase = 0.0;
+				bool met = false;
+				for ( double candidate : followingPhases )
+				{
+					check = checkAssembled( followingOrder, k, 16, sigma, step, candidate, theta, nullptr,
+					                        followingAmplitude, cutRule );
+					phase = candidate;
+					met = check.elementBranchChanges == 0 && ( !cutRule || check.classChanges == 0 );
+					if ( met )
+						break;
+				}
+				std::string const where = std::string( cutRule ? "the cut rule" : "the fixed rule" ) + ", sigma "
+				                          + std::to_string( static_cast< int >( sigma ) ) + ", k = "
+				                          + std::to_string( k ) + ": ";
+				std::printf( "  %stheta %.0f, phase %.1f: %d elements following (%d of %d face points); miss %.3e "
+				             "against %.0e; %d elements change their branch within the step, %d their class\n",
+				             where.c_str(), theta, phase, check.elementsFollowing, check.following, check.facePoints, check.worst, bound,
+				             check.elementBranchChanges, cutRule ? check.classChanges : 0 );
+				std::fflush( stdout );
+				BOOST_TEST( met, where << "every phase moves an element's branch or class within the step" );
+				if ( !met )
+					continue;
+				BOOST_TEST( check.elementsFollowing > 0, where << "no element is on the following branch" );
+				BOOST_TEST( check.worst < bound, where << "the NPC Jacobian with the per-element tau misses a "
+				            "central difference of the NPC residual by " << check.worst << " of the direction, "
+				            "against " << bound );
 			}
 }
 

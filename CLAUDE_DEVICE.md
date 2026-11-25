@@ -30,8 +30,10 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   `TraceSolver = "cudss"` is refused without a Device.
 * **`[discretisation] TauFollowsReaction` is refused under `--device`.** A
   state-dependent `τ` puts the face constraint on MFEM's live non-linear slot.
-  The residual and the gradient take upstream's seam wherever the device
-  integrand does (M-540); the border columns' face term, the frozen `τ` of the
+  The seam (M-540) declines the per-element `τ` (`TODO`, TAU_K), whose
+  gradient block upstream's `NPCGradient( ..., dtau, tauGrad )` carries and
+  MEQ does not yet call, and `AssemblyMode::Batched` refuses it; the border
+  columns' face term, the frozen `τ` of the
   reconstruction, its tangent (`ReconstructTangent()`'s per-element route) and
   every `RotatingSource` residual are still host loops.
   `DEVICE-PLAN.md` §8 has the rest of the port.

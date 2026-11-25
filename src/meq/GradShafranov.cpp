@@ -3652,6 +3652,17 @@ namespace
 		return c;
 	}
 
+	mfem::IntegrationRule const &SourceIntegrator::quadratureRule( mfem::FiniteElement const &el,
+	                                                               mfem::ElementTransformation &tr ) const
+	{
+		return rule( el, tr );
+	}
+
+	bool SourceIntegrator::carriesPlasma( int element ) const
+	{
+		return elementCarriesPlasma( element );
+	}
+
 	double SourceIntegrator::sourceValue( double radius, double z, double psi,
 	                                      int element ) const
 	{
@@ -4688,9 +4699,27 @@ namespace
 				meq::Anisotropy const &delta;
 		};
 
-		/// max( tau_b( x ), theta ( |K|/|dK| )/( k + 1 ) c+( x, psi ) ):
-		/// setTauFollowsReaction(). STATE DEPENDENT through c, so MFEM's
-		/// nonlinear face routes carry it with EvalGrad's d tau/d psi.
+		/*
+		 * max( tau_b( x ), T_K ) AT EVERY FACE POINT OF ELEMENT K:
+		 * setTauFollowsReaction(), with
+		 *
+		 *     T_K = theta |K|/( ( k + 1 )|dK| ) cbar_K,   cbar_K = ( int_{K_p} c+ )/|K|,
+		 *
+		 * c+ = max( ( 1/R ) dF/dpsi, 0 ) and K_p the element's plasma part as
+		 * the active rule classifies it: the cut rule's inside points on an
+		 * element it cuts, and the fixed rule's points under the source's own
+		 * gate everywhere else -- the classification
+		 * SourceIntegrator::AssembleElementVector() integrates F by. An
+		 * integral and not a pointwise reading, so T_K is smooth in the state
+		 * across a label wherever the rule is (TODO, TAU_K).
+		 *
+		 * STATE DEPENDENT THROUGH T_K ALONE. The table is refreshed from the
+		 * iterate before every residual and every gradient Newton's operator
+		 * evaluates (FollowingTauOperator), and at a point T_K is a constant,
+		 * so EvalGrad() is zero: the derivative is the gradient's rank-one
+		 * block ( ds/dT_K )( u - uhat )[ phi ; mu ] (x) g_K, g_K = dT_K/du
+		 * over K's potential dofs, which ElementTauDiffusionIntegrator adds.
+		 */
 		class ReactionFollowingStabilization : public mfem::HDGStabilization
 		{
 			public:
@@ -4698,36 +4727,27 @@ namespace
 				                                int degreeIn, std::vector<double> sizeIn )
 					: base( baseIn ), theta( thetaIn ), degree( degreeIn ), size( std::move( sizeIn ) )
 				{
-					floorDescribed = base.GetRule( floorRule );
 				}
 
 				/*
-				 * THE DEVICE SEAM'S PROMISE: meq::DeviceNPCOperator's FaceTau
-				 * (DeviceNPCDevice.cpp) returns exactly Eval() and EvalGrad()
-				 * at every point, from the floor's rule, theta, the degree and
-				 * the two tables describeForDevice() hands it. Made only where
-				 * the floor describes itself as a rule, since a floor that does
-				 * not cannot be evaluated off the host. Eval() and EvalGrad()
-				 * still serve every host route.
+				 * THE DEVICE SEAM DECLINES THE PER-ELEMENT tau:
+				 * meq::DeviceNPCOperator's FaceTau evaluates a pointwise law,
+				 * and the table's gradient block through upstream's
+				 * NPCGradient( ..., dtau, tauGrad ) is not built (TODO, TAU_K).
+				 * Every route therefore takes MFEM's element loop, which reads
+				 * Eval() and ElementTauDiffusionIntegrator's block.
 				 */
 				bool EvaluatedByCaller() const override // NOLINT(readability-identifier-naming)
 				{
-					return floorDescribed && !cutReading();
+					return false;
 				}
 
-				/// What FaceTau needs besides psi_c: false where the floor is
-				/// no rule or the cut rule's reading is in force, which FaceTau
-				/// does not carry, and nothing is written.
+				/// What FaceTau would need: never written, for the reason
+				/// EvaluatedByCaller() gives.
 				bool describeForDevice( DeviceFaceTauInputs &out ) const
 				{
-					if ( !floorDescribed || cutReading() )
-						return false;
-					out.floor = floorRule;
-					out.theta = theta;
-					out.degree = degree;
-					out.size = size.data();
-					out.sizeCount = static_cast<int>( size.size() );
-					return true;
+					(void)out;
+					return false;
 				}
 
 				ConductorField const *conductorShift() const
@@ -4735,18 +4755,23 @@ namespace
 					return shiftField;
 				}
 
-				void setSource( SourceIntegrator const *sourceIn )
+				/// The source the table integrates: its integrator, which
+				/// classifies and integrates as the residual does, and the
+				/// normalised source behind a cut rule, null without one.
+				void setSource( SourceIntegrator const *sourceIn, NormalisedSource const *plasmaIn )
 				{
 					source = sourceIn;
+					plasma = plasmaIn;
 				}
 
 				/*
-				 * psi_c AT EVERY FACE POINT THE FACE INTEGRATORS VISIT, once per
-				 * mesh, as SourceIntegrator::buildConductorCache() holds it at
-				 * the element points: uncached, the filament sum would run at
-				 * every face point of every residual. Keyed by element and the
-				 * point's reference coordinates, which MFEM's face loop computes
-				 * by the same FaceElementTransformations call this does.
+				 * PER MESH: psi_c at every face point the face integrators
+				 * visit, for the pointwise instruments (shiftAt()), as
+				 * SourceIntegrator::buildConductorCache() holds it at the
+				 * element points -- keyed by element and the point's reference
+				 * coordinates, which MFEM's face loop computes by the same
+				 * FaceElementTransformations call this does -- and each
+				 * element's area and its place in the gradient table.
 				 */
 				void buildFaceCache( mfem::FiniteElementSpace const &potential,
 				                     mfem::FiniteElementSpace const &trace,
@@ -4754,11 +4779,36 @@ namespace
 				                     ConductorField const *conductors )
 				{
 					potentialSpace = &potential;
-					faceShift.assign( static_cast<std::size_t>( potential.GetNE() ), {} );
+					mfem::Mesh &mesh = *potential.GetMesh();
+					int const ne = potential.GetNE();
+					area.assign( static_cast<std::size_t>( ne ), 0.0 );
+					gradientOffset.assign( static_cast<std::size_t>( ne ) + 1, 0 );
+					{
+						mfem::IsoparametricTransformation tr;
+						for ( int e = 0; e < ne; ++e )
+						{
+							mfem::FiniteElement const &el = *potential.GetFE( e );
+							mesh.GetElementTransformation( e, &tr );
+							mfem::IntegrationRule const &ir = mfem::IntRules.Get(
+								el.GetGeomType(), 2*el.GetOrder() + tr.OrderW() + 2 );
+							double sum = 0.0;
+							for ( int q = 0; q < ir.GetNPoints(); ++q )
+							{
+								tr.SetIntPoint( &ir.IntPoint( q ) );
+								sum += ir.IntPoint( q ).weight*tr.Weight();
+							}
+							area[ static_cast<std::size_t>( e ) ] = sum;
+							gradientOffset[ static_cast<std::size_t>( e ) + 1 ] =
+								gradientOffset[ static_cast<std::size_t>( e ) ] + el.GetDof();
+						}
+					}
+					follow.clear();
+					followGradient.clear();
+					gradientHeld = false;
+					faceShift.assign( static_cast<std::size_t>( ne ), {} );
 					shiftField = conductors;
 					if ( !conductors )
 						return;
-					mfem::Mesh &mesh = *potential.GetMesh();
 					mfem::FaceElementTransformations faceTr;
 					mfem::IsoparametricTransformation elem1, elem2;
 					mfem::Vector point;
@@ -4797,55 +4847,33 @@ namespace
 				}
 
 				/*
-				 * WHERE THE CUT RULE APPLIES, c IS READ AS THE CUT RULE
-				 * CLASSIFIES THE POINT (EDGE-NEWTON-PLAN.md section 1.2 and
-				 * 1.9): at the level set's own total psi_p,h + I_r psi_c, by
-				 * the side's element at the face point, and gated by
-				 * SourceIntegrator::cutAdmits() -- the certificate's tests,
-				 * the throat by membership -- with the ungated inside value
-				 * where it admits. So a face point reads c at all exactly
-				 * where the cut rule integrates the plasma on that side, each side
-				 * of a face by its own element, and the face term's
-				 * dependence on psi and on the labels is the smooth part of
-				 * one function; the classification's own derivative is a
-				 * delta on the edge, which no face point of a quadrature set
-				 * meets but on a set of states of measure zero.
+				 * T_K, AND WITH @a gradient g_K, ON EVERY ELEMENT from the
+				 * state's potential block at @a potentialStart, at the
+				 * source's present labels and parameters: what
+				 * FollowingTauOperator calls before each residual and
+				 * gradient, and every host loop that reads the face term at
+				 * a state of its own. A no-op while frozen, whose table is
+				 * freeze()'s.
 				 */
-				bool cutReading() const
+				void refreshAt( mfem::Vector const &state, int potentialStart, bool gradient )
 				{
-					return source != nullptr && source->cutRuleApplies();
+					if ( frozen )
+						return;
+					tabulate( state.HostRead() + potentialStart, gradient );
 				}
 
-				/// The shift the face term adds to the side's psi_p,h at @a tr's
-				/// point: I_r psi_c by the element's own shapes where the cut
-				/// rule applies (cutReading()), else psi_c -- the cache's, or
-				/// the sum where the point is not a cached one (none on the
-				/// face routes).
-				double shiftAt( mfem::ElementTransformation &tr ) const
-				{
-					if ( cutReading() )
-						return source->levelSetShiftAt( tr.ElementNo, *potentialSpace->GetFE( tr.ElementNo ),
-						                                tr.GetIntPoint() );
-					if ( !shiftField )
-						return 0.0;
-					mfem::IntegrationPoint const &ip = tr.GetIntPoint();
-					if ( static_cast<std::size_t>( tr.ElementNo ) < faceShift.size() )
-						for ( FacePoint const &at : faceShift[ static_cast<std::size_t>( tr.ElementNo ) ] )
-							if ( std::abs( at.x - ip.x ) < 1.0e-13 && std::abs( at.y - ip.y ) < 1.0e-13 )
-								return at.psi;
-					mfem::real_t coordinates[ 3 ];
-					mfem::Vector x( coordinates, tr.GetSpaceDim() );
-					tr.Transform( ip, x );
-					return shiftField->psi( x( 0 ), x( 1 ) );
-				}
-
-				/// FROZEN AT THE SOLVED psi_h for the reconstruction, which
-				/// refuses a state-dependent stabilisation: tau is then read off
-				/// @a psi on the side's own element at the face point -- the
-				/// value the solve's u was there -- so it is the converged tau
-				/// exactly, as a function of position. Null thaws it.
+				/*
+				 * FROZEN AT THE SOLVED psi_h for the reconstruction, which
+				 * refuses a state-dependent stabilisation: the table is
+				 * tabulated once from @a psi -- the converged T_K exactly --
+				 * and held until thawed. Null thaws it; the next evaluation
+				 * refreshes.
+				 */
 				void freeze( mfem::GridFunction const *psi )
 				{
+					frozen = nullptr;
+					if ( psi )
+						tabulate( psi->HostRead(), true );
 					frozen = psi;
 				}
 
@@ -4867,90 +4895,138 @@ namespace
 					floorOnly = on;
 				}
 
+				bool heldAtFloor() const
+				{
+					return floorOnly;
+				}
+
 				mfem::real_t Eval( mfem::real_t sDiff, mfem::real_t un, mfem::real_t u, // NOLINT(readability-identifier-naming)
 				                   mfem::real_t uhat,
 				                   mfem::ElementTransformation &tr ) const override
 				{
-					return value( sDiff, un, u, uhat, tr, nullptr );
+					double const floor = base.Eval( sDiff, un, u, uhat, tr );
+					if ( !source || floorOnly )
+						return floor;
+					double const follow = elementFollow( tr.ElementNo );
+					return follow > floor ? follow : floor;
 				}
 
+				/// Zero: T_K is a constant at a point, and tau_b is a rule of
+				/// position. The derivative is ElementTauDiffusionIntegrator's
+				/// block.
 				void EvalGrad( mfem::real_t sDiff, mfem::real_t un, mfem::real_t u, // NOLINT(readability-identifier-naming)
 				               mfem::real_t uhat, mfem::ElementTransformation &tr,
 				               mfem::real_t &d1s, mfem::real_t &d2s ) const override
 				{
-					double dTau = 0.0;
-					value( sDiff, un, u, uhat, tr, &dTau );
-					d1s = dTau;
+					(void)sDiff;
+					(void)un;
+					(void)u;
+					(void)uhat;
+					(void)tr;
+					d1s = 0.0;
 					d2s = 0.0;
 				}
 
-				/// theta |K|/( ( k + 1 )|dK| ) where the following branch is in
-				/// force at @a tr's point with potential @a u, and 0 where the
-				/// floor is: d tau/d p = followScale() dc/dp for any parameter p
-				/// of the source. The gauge columns' face term.
+				/// ds/dT_K at @a tr's point: whether T_K is above the floor
+				/// there. AT A TIE THE FLOOR: Eval() returns tau_b where T_K
+				/// equals it, so the indicator is 0 there.
+				bool followsAt( mfem::real_t sDiff, mfem::real_t un, mfem::real_t u, mfem::real_t uhat,
+				                mfem::ElementTransformation &tr ) const
+				{
+					if ( !source || floorOnly || frozen )
+						return false;
+					return elementFollow( tr.ElementNo ) > base.Eval( sDiff, un, u, uhat, tr );
+				}
+
+				/// tau_b at @a tr's point.
+				double floorAt( mfem::ElementTransformation &tr, double u, double uhat ) const
+				{
+					return base.Eval( 0.0, 0.0, u, uhat, tr );
+				}
+
+				/// T_K, from the last refresh.
+				double elementFollow( int element ) const
+				{
+					if ( element < 0 || static_cast<std::size_t>( element ) >= follow.size() )
+						throw std::logic_error( "meq::GradShafranovSolver: the per-element tau is read before its "
+						                        "table was refreshed -- a route evaluates the face term outside "
+						                        "Newton's operator (FollowingTauOperator)" );
+					return follow[ static_cast<std::size_t>( element ) ];
+				}
+
+				/// g_K = dT_K/du_j over @a element's potential dofs, in
+				/// GetElementDofs() order, from the last refresh that asked
+				/// for it; @a count is the dof count.
+				double const *elementGradient( int element, int &count ) const
+				{
+					if ( !gradientHeld || element < 0
+					     || static_cast<std::size_t>( element ) + 1 >= gradientOffset.size() )
+						throw std::logic_error( "meq::GradShafranovSolver: the per-element tau's gradient is read "
+						                        "before a refresh tabulated it" );
+					std::size_t const at = static_cast<std::size_t>( element );
+					count = gradientOffset[ at + 1 ] - gradientOffset[ at ];
+					return followGradient.data() + gradientOffset[ at ];
+				}
+
+				/// theta |K|/( ( k + 1 )|dK| ) where the following branch is
+				/// in force at @a tr's point and 0 where the floor is. The
+				/// border columns' face term reads it (addReactionFaceColumns()).
 				double followScale( mfem::ElementTransformation &tr, double u, double uhat ) const
 				{
-					if ( !source )
+					if ( !followsAt( 0.0, 0.0, u, uhat, tr ) )
 						return 0.0;
-					double const floor = base.Eval( 0.0, 0.0, u, uhat, tr );
-					mfem::real_t coordinates[ 3 ];
-					mfem::Vector x( coordinates, tr.GetSpaceDim() );
-					tr.Transform( tr.GetIntPoint(), x );
-					double const c = reactionAt( tr.ElementNo, x( 0 ), x( 1 ), u + shiftAt( tr ), nullptr );
-					double const scale = theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
-					return scale*c > floor ? scale : 0.0;
+					return theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
 				}
 
 				/// tau less its floor at @a tr's point -- zero exactly where
-				/// the floor holds -- and, through @a dTau, d tau/d u there:
+				/// the floor holds -- and through @a follows ds/dT_K there:
 				/// the face term's part that is not affine in the state
 				/// (GradShafranovSolver::addReactionFaceExcess()). Eval()'s
 				/// own value, so the two cancel to the rounding of the sum.
-				double excess( double u, double uhat, mfem::ElementTransformation &tr, double *dTau ) const
+				double excess( double u, double uhat, mfem::ElementTransformation &tr, bool &follows ) const
 				{
 					double const floor = base.Eval( 0.0, 0.0, u, uhat, tr );
-					double slope = 0.0;
-					double const tau = value( 0.0, 0.0, u, uhat, tr, dTau ? &slope : nullptr );
-					if ( dTau )
-						*dTau = slope;
-					return tau - floor;
+					follows = followsAt( 0.0, 0.0, u, uhat, tr );
+					return Eval( 0.0, 0.0, u, uhat, tr ) - floor;
 				}
 
 				/*
-				 * d tau AT @a tr's POINT ALONG A TANGENT: @a u the state's psi
-				 * there (the side's own element), @a du the direction's, and
-				 * @a motion -- dF/dp at fixed psi along what else the tangent
-				 * moves (labels, profile parameters), the inside value where
-				 * the cut rule reads c -- or none. Zero where the floor holds;
-				 * else followScale() times dc/dpsi du, EvalGrad()'s own slope,
-				 * plus ( 1/R ) d/dpsi[ motion ], differenced at the point as
-				 * GradShafranovSolver::addReactionFaceColumns() takes it. What
-				 * the reconstruction's tangent reads (ReactionTangent).
+				 * THE POINTWISE READING OF c, an instrument beside the face
+				 * term, which reads T_K: where the cut rule applies, c as the cut
+				 * rule classifies the face point (EDGE-NEWTON-PLAN.md
+				 * sections 1.2 and 1.9) -- at the level set's own total
+				 * psi_p,h + I_r psi_c, by the side's element, gated by
+				 * SourceIntegrator::cutAdmits() -- and otherwise c at
+				 * psi_h + psi_c under the source's own gate.
+				 * GradShafranovSolver::followingTauReading() reports it beside
+				 * T_K.
 				 */
-				double tangentAt( mfem::ElementTransformation &tr, double u, double du,
-				                  std::function<double( double, double, double )> const *motion ) const
+				bool cutReading() const
 				{
-					if ( !source )
+					return source != nullptr && source->cutRuleApplies();
+				}
+
+				/// The shift the pointwise reading adds to the side's
+				/// psi_p,h at @a tr's point: I_r psi_c by the element's own
+				/// shapes where the cut rule applies (cutReading()), else
+				/// psi_c -- the cache's, or the sum where the point is not a
+				/// cached one.
+				double shiftAt( mfem::ElementTransformation &tr ) const
+				{
+					if ( cutReading() )
+						return source->levelSetShiftAt( tr.ElementNo, *potentialSpace->GetFE( tr.ElementNo ),
+						                                tr.GetIntPoint() );
+					if ( !shiftField )
 						return 0.0;
-					double const floor = base.Eval( 0.0, 0.0, u, u, tr );
+					mfem::IntegrationPoint const &ip = tr.GetIntPoint();
+					if ( static_cast<std::size_t>( tr.ElementNo ) < faceShift.size() )
+						for ( FacePoint const &at : faceShift[ static_cast<std::size_t>( tr.ElementNo ) ] )
+							if ( std::abs( at.x - ip.x ) < 1.0e-13 && std::abs( at.y - ip.y ) < 1.0e-13 )
+								return at.psi;
 					mfem::real_t coordinates[ 3 ];
 					mfem::Vector x( coordinates, tr.GetSpaceDim() );
-					tr.Transform( tr.GetIntPoint(), x );
-					double const radius = x( 0 ), z = x( 1 );
-					double const total = u + shiftAt( tr );
-					double dc = 0.0;
-					double const c = reactionAt( tr.ElementNo, radius, z, total, &dc );
-					double const scale = theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
-					if ( !( scale*c > floor ) )
-						return 0.0;
-					double out = scale*dc*du;
-					if ( motion != nullptr && *motion )
-					{
-						double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
-						out += scale*( ( *motion )( radius, z, total + h ) - ( *motion )( radius, z, total - h ) )
-						       /( radius*2.0*h );
-					}
-					return out;
+					tr.Transform( ip, x );
+					return shiftField->psi( x( 0 ), x( 1 ) );
 				}
 
 				/// c at a point of @a element whose total (the side's psi plus
@@ -4975,43 +5051,336 @@ namespace
 					return radius > 0.0 && source->reactionAtTotal( element, radius, z, total, nullptr ) != 0.0;
 				}
 
-			private:
-				double value( mfem::real_t sDiff, mfem::real_t un, mfem::real_t u, mfem::real_t uhat,
-				              mfem::ElementTransformation &tr, double *dTau ) const
+				/*
+				 * dT_K/d p_j ON EVERY ELEMENT AT FIXED STATE, for @a count
+				 * parameters whose dF/d p_j at fixed psi @a derivative gives
+				 * at a point ( R, z, total ) -- false refuses -- into @a out,
+				 * element-major ( ne x count ): T_K's scale times
+				 * int_{K_p} ( 1/R ) d/dpsi[ dF/d p_j ] over the points of
+				 * K_p where c+ > 0, by the symmetry of the mixed derivative,
+				 * differenced in psi at reactionAtCut()'s step. K_p's points
+				 * are tabulate()'s, with the state at @a potentialStart.
+				 * WHERE THE CUT RULE CUTS K, A PARAMETER THAT MOVES THE LABEL
+				 * CUTTING IT MOVES K_p's EDGE: with @a labelRates, each
+				 * parameter's rates of psi_bnd [ 0 ] and of a box's psi_inner
+				 * [ 1 ], the rule's own motion of the integral along that label
+				 * is added; without them the plasma part is held. On the fixed
+				 * rule a gate crossing a point is of measure zero. Per element
+				 * and independent, as tabulate() is.
+				 */
+				bool parameterSlopes( mfem::Vector const &state, int potentialStart, std::size_t count,
+				                      std::function<bool( double, double, double, double * )> const &derivative,
+				                      std::vector<double> &out,
+				                      std::vector< std::array< double, 2 > > const *labelRates = nullptr ) const
 				{
-					double const floor = base.Eval( sDiff, un, u, uhat, tr );
-					if ( dTau )
-						*dTau = 0.0;
-					if ( !source || floorOnly )
-						return floor;
-					mfem::real_t coordinates[ 3 ];
-					mfem::Vector x( coordinates, tr.GetSpaceDim() );
-					tr.Transform( tr.GetIntPoint(), x );
-					double dc = 0.0;
-					double const psi = frozen ? frozen->GetValue( tr, tr.GetIntPoint() ) : u;
-					// The derivative costs two more dF/dpsi calls: only for EvalGrad().
-					bool const wantSlope = dTau && !frozen;
-					double const c = reactionAt( tr.ElementNo, x( 0 ), x( 1 ), psi + shiftAt( tr ),
-					                             wantSlope ? &dc : nullptr );
-					double const scale = theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
-					double const follow = scale*c;
-					if ( !( follow > floor ) )
-						return floor;
-					if ( wantSlope )
-						*dTau = scale*dc;
-					return follow;
+					out.assign( area.size()*count, 0.0 );
+					if ( !source || !potentialSpace )
+						return true;
+					mfem::real_t const *potential = state.HostRead() + potentialStart;
+					mfem::FiniteElementSpace const &space = *potentialSpace;
+					mfem::Mesh &mesh = *space.GetMesh();
+					std::vector<double> plus( count ), minus( count );
+					for ( std::size_t at = 0; at < area.size(); ++at )
+					{
+						int const e = static_cast<int>( at );
+						mfem::FiniteElement const &el = *space.GetFE( e );
+						mfem::IsoparametricTransformation tr;
+						mesh.GetElementTransformation( e, &tr );
+						mfem::Array<int> dofs;
+						space.GetElementDofs( e, dofs );
+						int const dof = dofs.Size();
+						mfem::Vector elfun( dof );
+						for ( int j = 0; j < dof; ++j )
+							elfun( j ) = potential[ dofs[ j ] ];
+						mfem::Vector shape( dof ), point;
+						double *slope = out.data() + at*count;
+						// One point of K_p, its weight over R and its total.
+						auto add = [ & ]( double w, double radius, double z, double total )
+						{
+							double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
+							if ( !derivative( radius, z, total + h, plus.data() )
+							     || !derivative( radius, z, total - h, minus.data() ) )
+								return false;
+							for ( std::size_t k = 0; k < count; ++k )
+								slope[ k ] += w*( plus[ k ] - minus[ k ] )/( 2.0*h );
+							return true;
+						};
+						CutQuadrature< mfem::real_t > cut;
+						bool const isCut = plasma != nullptr && source->cutRuleApplies() && source->carriesPlasma( e )
+						                   && source->cutElement( el, elfun, cut, e, labelRates != nullptr )
+						                      == CutClass::Cut;
+						if ( isCut )
+						{
+							mfem::Vector shifted;
+							mfem::Vector const &field = source->levelSetField( e, elfun, shifted );
+							mfem::IntegrationPoint ip;
+							for ( auto const &p : cut.inside )
+							{
+								ip.Set2( p.x, p.y );
+								tr.SetIntPoint( &ip );
+								el.CalcShape( ip, shape );
+								tr.Transform( ip, point );
+								double const radius = point( 0 );
+								if ( !( radius > 0.0 ) )
+									continue;
+								double const total = shape*field;
+								if ( !( plasma->dFdPsiInsidePlasma( radius, point( 1 ), total ) > 0.0 ) )
+									continue;
+								if ( !add( p.weight*tr.Weight()/radius, radius, point( 1 ), total ) )
+									return false;
+							}
+							/*
+							 * THE LABEL THAT CUTS K MOVES ITS EDGE: the rule's own
+							 * derivative of T_K's integral along that label
+							 * (integrateCutBorder() with the integrand moved, not
+							 * along the dofs: its untested total), times each
+							 * parameter's rate of that label.
+							 */
+							if ( labelRates != nullptr )
+							{
+								CutIntegrand const moved = movedReaction();
+								std::function< double( double, double ) > const outerEdge = edgeReaction( false );
+								std::function< double( double, double ) > const innerEdge = edgeReaction( true );
+								mfem::Vector local( dof );
+								local = 0.0;
+								double alongLabel = 0.0;
+								source->integrateCutBorder( el, tr, elfun, cut, []( double, double, double ) { return 0.0; },
+									&outerEdge, local, alongLabel, nullptr, &innerEdge, &moved, false );
+								std::size_t const label = cut.levelSet == 1 ? 1 : 0;
+								for ( std::size_t k = 0; k < count; ++k )
+									slope[ k ] += alongLabel*( *labelRates )[ k ][ label ];
+							}
+						}
+						else
+						{
+							mfem::IntegrationRule const &ir = source->quadratureRule( el, tr );
+							for ( int q = 0; q < ir.GetNPoints(); ++q )
+							{
+								mfem::IntegrationPoint const &ip = ir.IntPoint( q );
+								tr.SetIntPoint( &ip );
+								el.CalcShape( ip, shape );
+								tr.Transform( ip, point );
+								double const total = shape*elfun + source->conductorShiftAt( e, q );
+								if ( !( source->reactionAtTotal( e, point( 0 ), point( 1 ), total, nullptr ) > 0.0 ) )
+									continue;
+								if ( !add( ip.weight*tr.Weight()/point( 0 ), point( 0 ), point( 1 ), total ) )
+									return false;
+							}
+						}
+						double const scale = theta*size[ at ]/( ( degree + 1 )*area[ at ] );
+						for ( std::size_t k = 0; k < count; ++k )
+							slope[ k ] *= scale;
+					}
+					return true;
+				}
+
+				/// ds/dT_K at @a tr's point on the frozen table: what the
+				/// reconstruction's tangent reads (ReactionTangent).
+				bool frozenFollowsAt( mfem::ElementTransformation &tr ) const
+				{
+					return frozen != nullptr && source != nullptr
+					       && elementFollow( tr.ElementNo ) > base.Eval( 0.0, 0.0, 0.0, 0.0, tr );
+				}
+
+			private:
+				/// a = R c+ = max( dF/dpsi, 0 ) from inside, the integrand of
+				/// T_K's integral as the cut rule's own motion moves it
+				/// (SourceIntegrator::integrateCutBorder()): its slopes in R
+				/// and z at 5e-6 R and in psi at reactionAtCut()'s step,
+				/// centrally (tabulateElement()).
+				CutIntegrand movedReaction() const
+				{
+					NormalisedSource const *f = plasma;
+					auto positive = [ f ]( double radius, double z, double psi )
+					{
+						return std::max( f->dFdPsiInsidePlasma( radius, z, psi ), 0.0 );
+					};
+					CutIntegrand moved;
+					moved.inside = [ positive ]( double radius, double z, double psi, double *slopes )
+					{
+						double const a = positive( radius, z, psi );
+						slopes[ 0 ] = slopes[ 1 ] = slopes[ 2 ] = 0.0;
+						if ( !( a > 0.0 ) )
+							return 0.0;
+						double const hx = 5.0e-6*radius;
+						double const hp = 1.0e-6*( std::abs( psi ) + 1.0e-3 );
+						slopes[ 0 ] = ( positive( radius + hx, z, psi ) - positive( radius - hx, z, psi ) )/( 2.0*hx );
+						slopes[ 1 ] = ( positive( radius, z + hx, psi ) - positive( radius, z - hx, psi ) )/( 2.0*hx );
+						slopes[ 2 ] = ( positive( radius, z, psi + hp ) - positive( radius, z, psi - hp ) )/( 2.0*hp );
+						return a;
+					};
+					return moved;
+				}
+
+				/// The transport form's jump of that integrand at a label,
+				/// where a rule carries no motion of its own: R c+ there from
+				/// inside, nothing outside; the inner label where @a inner.
+				std::function< double( double, double ) > edgeReaction( bool inner ) const
+				{
+					NormalisedSource const *f = plasma;
+					return [ f, inner ]( double radius, double z )
+					{
+						return std::max( f->dFdPsiInsidePlasma( radius, z, inner ? f->supportAxis() : f->supportBoundary() ),
+						                 0.0 );
+					};
+				}
+
+				/*
+				 * THE TABLE, ONE ELEMENT AT A TIME AND EACH INDEPENDENT: an
+				 * element reads its own dofs and writes its own entries
+				 * through locals of its own, so a kernel can mirror the loop
+				 * (TODO, TAU_K's device route). Serial on the host.
+				 */
+				void tabulate( mfem::real_t const *potential, bool gradient )
+				{
+					if ( !source || !potentialSpace )
+						return;
+					std::size_t const ne = area.size();
+					follow.assign( ne, 0.0 );
+					if ( gradient )
+						followGradient.assign( static_cast<std::size_t>( gradientOffset.back() ), 0.0 );
+					gradientHeld = gradient;
+					for ( std::size_t e = 0; e < ne; ++e )
+						tabulateElement( static_cast<int>( e ), potential,
+						                 gradient ? followGradient.data() + gradientOffset[ e ] : nullptr );
+				}
+
+				/*
+				 * ONE ELEMENT'S int_{K_p} c+ AND ITS DERIVATIVE IN K's DOFS.
+				 *
+				 * ON AN ELEMENT THE CUT RULE CUTS, the inside points at the
+				 * level set's total, c read ungated as assembleCutElement()
+				 * reads F there; the derivative is the points' own term,
+				 * ( d c/d psi ) phi_j at fixed points, and the rule's motion
+				 * along each dof (SourceIntegrator::integrateCutBorder() with
+				 * the integrand moved, along the dofs): the points and
+				 * weights move with the state, through c+'s exact value and
+				 * slopes at them. Neither SourceIntegrator nor the source
+				 * carries d2F/dpsi2 or dF/dpsi's R and z slopes, so a = R c+
+				 * is differenced centrally at each point: in psi at the step
+				 * reactionAtCut() takes, in R and z at 5e-6 R, the cube root
+				 * of double's epsilon, the rule motion's sum being taken in
+				 * double in either build.
+				 *
+				 * ELSEWHERE, the fixed rule's points with psi_c from the
+				 * source's own cache and c under its own gate
+				 * (SourceIntegrator::reactionAtTotal()), exactly where
+				 * AssembleElementVector() integrates F; the derivative is
+				 * ( d c/d psi ) phi_j at the points, by reactionAtTotal()'s
+				 * own difference. A gate crossing a point is a step of
+				 * measure zero in the state, as it is for F.
+				 */
+				void tabulateElement( int e, mfem::real_t const *potential, double *g )
+				{
+					mfem::FiniteElementSpace const &space = *potentialSpace;
+					mfem::Mesh &mesh = *space.GetMesh();
+					mfem::FiniteElement const &el = *space.GetFE( e );
+					mfem::IsoparametricTransformation tr;
+					mesh.GetElementTransformation( e, &tr );
+					mfem::Array<int> dofs;
+					space.GetElementDofs( e, dofs );
+					int const dof = dofs.Size();
+					mfem::Vector elfun( dof );
+					for ( int j = 0; j < dof; ++j )
+						elfun( j ) = potential[ dofs[ j ] ];
+					mfem::Vector shape( dof ), point;
+					double integral = 0.0;
+
+					CutQuadrature< mfem::real_t > cut;
+					bool const isCut = plasma != nullptr && source->cutRuleApplies() && source->carriesPlasma( e )
+					                   && source->cutElement( el, elfun, cut, e, g != nullptr ) == CutClass::Cut;
+					if ( isCut )
+					{
+						NormalisedSource const &f = *plasma;
+						mfem::Vector shifted;
+						mfem::Vector const &field = source->levelSetField( e, elfun, shifted );
+						mfem::IntegrationPoint ip;
+						for ( auto const &p : cut.inside )
+						{
+							ip.Set2( p.x, p.y );
+							tr.SetIntPoint( &ip );
+							el.CalcShape( ip, shape );
+							tr.Transform( ip, point );
+							double const radius = point( 0 );
+							if ( !( radius > 0.0 ) )
+								continue;
+							double const total = shape*field;
+							double const a = f.dFdPsiInsidePlasma( radius, point( 1 ), total );
+							if ( !( a > 0.0 ) )
+								continue;
+							double const w = p.weight*tr.Weight()/radius;
+							integral += w*a;
+							if ( g )
+							{
+								double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
+								double const slope = ( f.dFdPsiInsidePlasma( radius, point( 1 ), total + h )
+								                       - f.dFdPsiInsidePlasma( radius, point( 1 ), total - h ) )/( 2.0*h );
+								for ( int j = 0; j < dof; ++j )
+									g[ j ] += w*slope*shape( j );
+							}
+						}
+						if ( g )
+						{
+							CutIntegrand const moved = movedReaction();
+							std::function< double( double, double ) > const outerEdge = edgeReaction( false );
+							std::function< double( double, double ) > const innerEdge = edgeReaction( true );
+							mfem::Vector local( dof );
+							local = 0.0;
+							double total = 0.0;
+							source->integrateCutBorder( el, tr, elfun, cut, []( double, double, double ) { return 0.0; },
+								&outerEdge, local, total, nullptr, &innerEdge, &moved, true );
+							for ( int j = 0; j < dof; ++j )
+								g[ j ] += local( j );
+						}
+					}
+					else
+					{
+						mfem::IntegrationRule const &ir = source->quadratureRule( el, tr );
+						for ( int q = 0; q < ir.GetNPoints(); ++q )
+						{
+							mfem::IntegrationPoint const &ip = ir.IntPoint( q );
+							tr.SetIntPoint( &ip );
+							el.CalcShape( ip, shape );
+							tr.Transform( ip, point );
+							double const total = shape*elfun + source->conductorShiftAt( e, q );
+							double dc = 0.0;
+							double const c = source->reactionAtTotal( e, point( 0 ), point( 1 ), total,
+							                                          g ? &dc : nullptr );
+							if ( !( c > 0.0 ) )
+								continue;
+							double const w = ip.weight*tr.Weight();
+							integral += w*c;
+							if ( g )
+								for ( int j = 0; j < dof; ++j )
+									g[ j ] += w*dc*shape( j );
+						}
+					}
+					std::size_t const at = static_cast<std::size_t>( e );
+					double const scale = theta*size[ at ]/( ( degree + 1 )*area[ at ] );
+					follow[ at ] = scale*integral;
+					if ( g )
+						for ( int j = 0; j < dof; ++j )
+							g[ j ] *= scale;
 				}
 
 				mfem::HDGStabilization const &base;
 				double theta;
 				int degree;
 				std::vector<double> size;
-				mfem::HDGStabilizationRule floorRule{};
-				bool floorDescribed = false;
 				SourceIntegrator const *source = nullptr;
+				NormalisedSource const *plasma = nullptr;
 				mfem::FiniteElementSpace const *potentialSpace = nullptr;
 				mfem::GridFunction const *frozen = nullptr;
 				bool floorOnly = false;
+				/// Per mesh: |K|, and each element's first entry in
+				/// followGradient.
+				std::vector<double> area;
+				std::vector<int> gradientOffset;
+				/// Per refresh: T_K, and g_K element-major where the refresh
+				/// asked for it.
+				std::vector<double> follow;
+				std::vector<double> followGradient;
+				bool gradientHeld = false;
 				struct FacePoint
 				{
 					double x, y, psi;
@@ -5021,22 +5390,170 @@ namespace
 		};
 
 		/*
-		 * A FOLLOWING tau's DERIVATIVE ALONG ONE TANGENT, AS MFEM's
+		 * THE FACE TERM'S GRADIENT WITH THE PER-ELEMENT tau's RANK-ONE
+		 * BLOCK. HDGDiffusionIntegrator::AssembleHDGFaceGrad() assembles the
+		 * face term at fixed tau ( d1s = 0 ); with tau = max( tau_b, T_K ) on
+		 * the side's element K, the residual's dependence through T_K adds
+		 *
+		 *     sum_q face_w ( ds/dT_K )( u - uhat ) [ phi_i ; mu_i ] (x) g_K
+		 *
+		 * to K's element-dof columns: the [ element | element ] block where
+		 * the type asks for ELEM, the [ trace | element ] block where it asks
+		 * for CONSTR, each with the sign the face term's own d/du carries
+		 * there (AssembleHDGFaceVector() adds + s( u - uhat ) against both
+		 * test spaces). ds/dT_K is the max()'s indicator,
+		 * ReactionFollowingStabilization::followsAt(), 0 at a tie. Nothing
+		 * goes to the trace columns: T_K reads no trace. Frozen, the
+		 * stabilisation is constant and the base class's path is all.
+		 *
+		 * THE ELEMENT LOOP CALLS THIS, AND MFEM's BATCHED INTERIOR-FACE
+		 * GRADIENT (HDGNLFaceGradScatterBatched()) DOES NOT, which is why
+		 * AssemblyMode::Batched is refused beside it (buildForms()).
+		 * Thread-safe: every scratch is a local.
+		 */
+		class ElementTauDiffusionIntegrator : public mfem::HDGDiffusionIntegrator
+		{
+			public:
+				ElementTauDiffusionIntegrator( mfem::Coefficient &q, mfem::real_t a,
+				                               ReactionFollowingStabilization const &followingIn )
+					: mfem::HDGDiffusionIntegrator( q, a ), following( followingIn )
+				{
+				}
+
+				void AssembleHDGFaceGrad( int type, mfem::FiniteElement const &traceEl, // NOLINT(readability-identifier-naming)
+				                          mfem::FiniteElement const &el, mfem::FaceElementTransformations &trans,
+				                          mfem::Vector const &trfun, mfem::Vector const &elfun,
+				                          mfem::DenseMatrix &grad ) override
+				{
+					mfem::HDGDiffusionIntegrator::AssembleHDGFaceGrad( type, traceEl, el, trans, trfun, elfun, grad );
+					if ( !stab || stab->IsConstant() )
+						return;
+					using Face = mfem::NonlinearFormIntegrator::HDGFaceType;
+					if ( !( type & ( Face::ELEM | Face::CONSTR ) ) )
+						return;
+					if ( trans.Elem2No < 0 )
+						type &= ~1;
+					bool const second = ( type & 1 ) != 0;
+					mfem::ElementTransformation &elTr = second ? *trans.Elem2 : *trans.Elem1;
+					int const element = second ? trans.Elem2No : trans.Elem1No;
+					int const elDof = el.GetDof();
+					int const trDof = traceEl.GetDof();
+					int const dim = el.GetDim();
+
+					mfem::IntegrationRule const *ir = GetIntRule();
+					if ( ir == nullptr )
+						ir = &GetHDGFaceIntRule( traceEl, el, trans );
+					mfem::Vector shape( elDof ), traceShape( trDof ), normal( dim );
+					mfem::Vector a( elDof ), b( trDof );
+					a = 0.0;
+					b = 0.0;
+					bool any = false;
+					for ( int p = 0; p < ir->GetNPoints(); ++p )
+					{
+						mfem::IntegrationPoint const &ip = ir->IntPoint( p );
+						trans.SetAllIntPoints( &ip );
+						mfem::IntegrationPoint const &eip = second ? trans.GetElement2IntPoint()
+						                                           : trans.GetElement1IntPoint();
+						mfem::CalcOrtho( trans.Jacobian(), normal );
+						double const faceW = ip.weight*normal.Norml2();
+						if ( faceW == 0.0 )
+							continue;
+						el.CalcPhysShape( elTr, shape );
+						traceEl.CalcShape( ip, traceShape );
+						double const u = shape*elfun;
+						double const uhat = traceShape*trfun;
+						// AssembleHDGFaceGrad()'s s_diff, which the floor is
+						// handed as MFEM hands it.
+						double wq = ip.weight/elTr.Weight();
+						if ( Q )
+							wq *= Q->Eval( elTr, eip );
+						wq *= normal*normal;
+						double const sDiff = wq*beta/faceW;
+						if ( !following.followsAt( sDiff, 0.0, u, uhat, elTr ) )
+							continue;
+						double const weight = faceW*( u - uhat );
+						a.Add( weight, shape );
+						b.Add( weight, traceShape );
+						any = true;
+					}
+					if ( !any )
+						return;
+					int count = 0;
+					double const *g = following.elementGradient( element, count );
+					if ( count != elDof )
+						throw std::logic_error( "meq::GradShafranovSolver: the per-element tau's gradient table "
+						                        "does not match the element's dofs" );
+					if ( type & Face::ELEM )
+						for ( int i = 0; i < elDof; ++i )
+							for ( int j = 0; j < elDof; ++j )
+								grad( i, j ) += a( i )*g[ j ];
+					if ( type & Face::CONSTR )
+					{
+						int const rowOffset = ( type & ( Face::ELEM | Face::TRACE ) ) ? elDof : 0;
+						for ( int i = 0; i < trDof; ++i )
+							for ( int j = 0; j < elDof; ++j )
+								grad( rowOffset + i, j ) += b( i )*g[ j ];
+					}
+				}
+
+			private:
+				ReactionFollowingStabilization const &following;
+		};
+
+		/*
+		 * NEWTON's OPERATOR WITH THE PER-ELEMENT tau's TABLE REFRESHED
+		 * FROM THE ITERATE BEFORE EVERY RESIDUAL AND EVERY GRADIENT -- the
+		 * gradient's with g_K -- and then @a inner's own Mult() and
+		 * GetGradient(), whichever operator that is (MFEM's, or the device
+		 * integrand's). A DarcyNPCOperator itself, because every site holds
+		 * one; its own buffers are unused. Under the hold
+		 * (ReactionFollowingStabilization::holdAtFloor()) tau reads no
+		 * table and none is computed.
+		 */
+		class FollowingTauOperator : public mfem::DarcyNPCOperator
+		{
+			public:
+				FollowingTauOperator( std::unique_ptr<mfem::DarcyNPCOperator> innerIn, mfem::DarcyHybridization &hyb,
+				                      mfem::Array<int> const &offsets, mfem::BlockVector const &load,
+				                      ReactionFollowingStabilization &followingIn )
+					: mfem::DarcyNPCOperator( hyb, offsets, load ), inner( std::move( innerIn ) ),
+					  following( followingIn ), potentialStart( offsets[ 1 ] )
+				{
+				}
+
+				void Mult( mfem::Vector const &x, mfem::Vector &y ) const override // NOLINT(readability-identifier-naming)
+				{
+					if ( !following.heldAtFloor() )
+						following.refreshAt( x, potentialStart, false );
+					inner->Mult( x, y );
+				}
+
+				mfem::Operator &GetGradient( mfem::Vector const &x ) const override // NOLINT(readability-identifier-naming)
+				{
+					following.refreshAt( x, potentialStart, true );
+					return inner->GetGradient( x );
+				}
+
+			private:
+				std::unique_ptr<mfem::DarcyNPCOperator> inner;
+				ReactionFollowingStabilization &following;
+				int potentialStart;
+		};
+
+		/*
+		 * THE PER-ELEMENT tau's DERIVATIVE ALONG ONE TANGENT, AS MFEM's
 		 * DarcyForm::ReconstructTangent() TAKES IT on its per-element route:
-		 * Eval() returns d tau at the point, read off the state's psi and the
-		 * direction's on the side's own element, as the frozen tau reads the
-		 * solved psi_h -- the arguments MFEM passes are not the state's
-		 * (ReactionFollowingStabilization::tangentAt()). A function of
+		 * at a face point of K, ( ds/dT_K ) dT_K, the indicator read on the
+		 * frozen table and dT_K = g_K . dpsi_K + dT_K/dp along what else the
+		 * tangent moves, one number per element made before the call
+		 * (GradShafranovSolver::reconstructFields()). A function of
 		 * position, so IsConstant().
 		 */
 		class ReactionTangent : public mfem::HDGStabilization
 		{
 			public:
-				ReactionTangent( ReactionFollowingStabilization const &followingIn, mfem::GridFunction const &stateIn,
-				                 mfem::GridFunction const &directionIn,
-				                 std::function<double( double, double, double )> motionIn )
-					: following( followingIn ), state( stateIn ), direction( directionIn ),
-					  motion( std::move( motionIn ) )
+				ReactionTangent( ReactionFollowingStabilization const &followingIn, std::vector<double> alongIn )
+					: following( followingIn ), along( std::move( alongIn ) )
 				{
 				}
 
@@ -5048,17 +5565,27 @@ namespace
 				mfem::real_t Eval( mfem::real_t, mfem::real_t, mfem::real_t, mfem::real_t, // NOLINT(readability-identifier-naming)
 				                   mfem::ElementTransformation &tr ) const override
 				{
-					mfem::IntegrationPoint const &ip = tr.GetIntPoint();
-					return following.tangentAt( tr, state.GetValue( tr, ip ), direction.GetValue( tr, ip ),
-					                            &motion );
+					return following.frozenFollowsAt( tr ) ? along[ static_cast<std::size_t>( tr.ElementNo ) ] : 0.0;
 				}
 
 			private:
 				ReactionFollowingStabilization const &following;
-				mfem::GridFunction const &state;
-				mfem::GridFunction const &direction;
-				std::function<double( double, double, double )> motion;
+				std::vector<double> along;
 		};
+
+		/// @a npc wrapped in FollowingTauOperator beside the per-element
+		/// tau @a stabilisation, @a npc itself where there is none.
+		std::unique_ptr<mfem::DarcyNPCOperator> withFollowingTau( std::unique_ptr<mfem::DarcyNPCOperator> npc,
+		                                                          mfem::HDGStabilization *stabilisation,
+		                                                          mfem::DarcyHybridization &hyb,
+		                                                          mfem::Array<int> const &offsets,
+		                                                          mfem::BlockVector const &load )
+		{
+			if ( !stabilisation || !npc )
+				return npc;
+			return std::make_unique<FollowingTauOperator>( std::move( npc ), hyb, offsets, load,
+				static_cast<ReactionFollowingStabilization &>( *stabilisation ) );
+		}
 	}
 
 	namespace
@@ -5160,12 +5687,9 @@ namespace
 		mfem::GridFunction psi( potentialFes.get(), const_cast<mfem::real_t *>( sr ) + blockOffsets[ 1 ] );
 		// The step's starting state, for the following tau's branch at each
 		// face point: a point whose branch differs between it and the trial
-		// is a kink of max( tau_b, follow ) inside the step.
+		// is a kink of max( tau_b, T_K ) inside the step.
 		bool const branches = reactionStabilization && r0 != nullptr
 		                      && localiseState.Size() == state.Size();
-		mfem::GridFunction psi0( potentialFes.get(),
-		                         const_cast<mfem::real_t *>( branches ? localiseState.HostRead() : sr )
-		                         + blockOffsets[ 1 ] );
 		mfem::HDGStabilization const *stab = reactionStabilization
 			? reactionStabilization.get()
 			: ( tauScalingChoice == TauScaling::Diffusion
@@ -5173,6 +5697,19 @@ namespace
 			    : static_cast<mfem::HDGStabilization const *>( &stabilization ) );
 		int const order2 = 2*potentialFes->GetMaxElementOrder() + 2;
 		int switched = 0, facePoints = 0;
+		// The per-element tau's table at the step's start, then at the state:
+		// each element's branch at its face points, before and now.
+		auto *followingTable = reactionStabilization
+			? &static_cast<ReactionFollowingStabilization &>( *reactionStabilization ) : nullptr;
+		std::vector<double> followBefore;
+		if ( branches )
+		{
+			followingTable->refreshAt( localiseState, blockOffsets[ 1 ], false );
+			for ( int e = 0; e < mesh.GetNE(); ++e )
+				followBefore.push_back( followingTable->elementFollow( e ) );
+		}
+		if ( followingTable )
+			followingTable->refreshAt( state, blockOffsets[ 1 ], false );
 		auto criterion = [ & ]( int e, double &c, double &lambda, double &rc, double &zc )
 		{
 			switched = facePoints = 0;
@@ -5220,11 +5757,9 @@ namespace
 					double const tau = stab->Eval( 0.0, 0.0, u, u, side );
 					if ( branches )
 					{
-						auto const &following =
-							static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
-						double const u0 = psi0.GetValue( side, eip );
-						bool const now = following.followScale( side, u, u ) > 0.0;
-						bool const before = following.followScale( side, u0, u0 ) > 0.0;
+						bool const now = followingTable->followScale( side, u, u ) > 0.0;
+						bool const before = followBefore[ static_cast<std::size_t>( e ) ]
+						                    > followingTable->floorAt( side, u, u );
 						++facePoints;
 						if ( now != before )
 							++switched;
@@ -7342,7 +7877,10 @@ namespace
 
 		// Newton's own operator and elimination: see solve(). `darcyRhs` is held
 		// by reference and is a member, so it outlives both.
-		mfem::DarcyNPCOperator npc( *darcy->GetHybridization(), blockOffsets, darcyRhs );
+		std::unique_ptr<mfem::DarcyNPCOperator> const npcOwned = withFollowingTau(
+			std::make_unique<mfem::DarcyNPCOperator>( *darcy->GetHybridization(), blockOffsets, darcyRhs ),
+			reactionStabilization.get(), *darcy->GetHybridization(), blockOffsets, darcyRhs );
+		mfem::DarcyNPCOperator &npc = *npcOwned;
 		// Held across iterations so its symbolic analysis is reused: the trace
 		// system's sparsity does not change between them.
 		std::unique_ptr<mfem::Solver> const traceOwned =
@@ -11222,8 +11760,6 @@ namespace
 			tauScalingChoice == TauScaling::Diffusion
 				? static_cast<mfem::HDGStabilization const &>( scaledStabilization )
 				: static_cast<mfem::HDGStabilization const &>( stabilization );
-		auto *interior = new mfem::HDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
-		auto *boundary = new mfem::HDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
 		mfem::HDGStabilization const *chosen = &stab;
 		if ( stabilisationFollowsAnisotropy )
 		{
@@ -11267,6 +11803,31 @@ namespace
 			following = made.get();
 			reactionStabilization = std::move( made );
 			chosen = following;
+			/*
+			 * THE PER-ELEMENT tau's GRADIENT BLOCK IS THE ELEMENT LOOP's
+			 * (ElementTauDiffusionIntegrator), and MFEM's batched
+			 * interior-face gradient, which AssemblyMode::Batched takes, does
+			 * not call it: refused rather than a Jacobian that silently
+			 * drops it. Upstream's NPCGradient( ..., dtau, tauGrad ) carries
+			 * the block on the batched route (TODO, TAU_K).
+			 */
+			if ( assemblyModeChoice == AssemblyMode::Batched )
+				throw std::logic_error( "meq::GradShafranovSolver: setTauFollowsReaction() beside "
+					"AssemblyMode::Batched is not built: the per-element tau's gradient block is added by the "
+					"element loop's face integrator, which MFEM's batched interior-face gradient does not "
+					"call (TODO, TAU_K, the batched and device route)" );
+		}
+		mfem::HDGDiffusionIntegrator *interior = nullptr;
+		mfem::HDGDiffusionIntegrator *boundary = nullptr;
+		if ( following )
+		{
+			interior = new ElementTauDiffusionIntegrator( radiusCoefficient, stabilization.tau(), *following );
+			boundary = new ElementTauDiffusionIntegrator( radiusCoefficient, stabilization.tau(), *following );
+		}
+		else
+		{
+			interior = new mfem::HDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
+			boundary = new mfem::HDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
 		}
 		interior->SetStabilization( *chosen );
 		boundary->SetStabilization( *chosen );
@@ -11368,7 +11929,7 @@ namespace
 			sourceIntegrator = sourceTerm;
 			if ( following )
 			{
-				following->setSource( sourceTerm );
+				following->setSource( sourceTerm, plasmaSource() );
 				following->buildFaceCache( *potentialFes, *traceFes, fittedMarker, conductorFieldSet );
 			}
 			// AND THE CACHE HERE RATHER THAN IN prepare(), because this is
@@ -14889,6 +15450,9 @@ namespace
 			    : static_cast<mfem::HDGStabilization const *>( &stabilization ) );
 		bool const fresh = reactionStabilization || foldLambdaSequence != mesh.GetSequence()
 		                   || foldLambdaElements != ne;
+		if ( reactionStabilization )
+			static_cast<ReactionFollowingStabilization &>( *reactionStabilization )
+				.refreshAt( solution, potentialStart, false );
 		if ( fresh )
 		{
 			foldLambda.assign( static_cast<std::size_t>( ne ), 0.0 );
@@ -14968,8 +15532,9 @@ namespace
 		std::vector<FaceReading> out;
 		if ( !reactionStabilization || !prepared )
 			return out;
-		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
+		auto &following = static_cast<ReactionFollowingStabilization &>( *reactionStabilization );
 		countedHostRead( state, __LINE__ );
+		following.refreshAt( state, blockOffsets[ 1 ], false );
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
 		int const potentialStart = blockOffsets[ 1 ];
 		int const traceStart = blockOffsets[ 2 ];
@@ -15015,6 +15580,7 @@ namespace
 				reading.total = u + following.shiftAt( tr );
 				reading.reaction = following.reactionAt( element, reading.radius, reading.z, reading.total, nullptr );
 				reading.admitted = following.admits( element, reading.radius, reading.z, reading.total );
+				reading.elementFollow = following.elementFollow( element );
 				reading.following = following.followScale( tr, u, uhat ) > 0.0;
 				out.push_back( reading );
 			}
@@ -15051,6 +15617,9 @@ namespace
 			: ( tauScalingChoice == TauScaling::Diffusion
 			    ? static_cast<mfem::HDGStabilization const *>( &scaledStabilization )
 			    : static_cast<mfem::HDGStabilization const *>( &stabilization ) );
+		if ( reactionStabilization )
+			static_cast<ReactionFollowingStabilization &>( *reactionStabilization )
+				.refreshAt( solution, potentialStart, false );
 		mfem::GridFunction psi( potentialFes.get(), solution.GetData() + potentialStart );
 		auto *fluxMass = const_cast<mfem::BilinearFormIntegrator *>( fluxMassIntegrator );
 		mfem::VectorDivergenceIntegrator divergence;
@@ -17239,12 +17808,14 @@ namespace
 	bool GradShafranovSolver::addReactionFaceColumns(
 		mfem::Vector const &state, std::size_t count,
 		std::function<bool( double, double, double, double * )> const &derivative,
-		std::vector<mfem::Vector *> const &out ) const
+		std::vector<mfem::Vector *> const &out,
+		std::vector< std::array< double, 2 > > const *labelRates ) const
 	{
 		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
 		                      profile.borderAssemblyCalls );
-		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
+		auto &following = static_cast<ReactionFollowingStabilization &>( *reactionStabilization );
 		countedHostRead( state, __LINE__ );
+		following.refreshAt( state, blockOffsets[ 1 ], false );
 
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
 		int const potentialStart = blockOffsets[ 1 ];
@@ -17255,28 +17826,30 @@ namespace
 		 * AssembleHDGFaceVector()'s own sum with tau replaced by d tau/d p_j:
 		 * per side of a face, w = |J_f| w_ip d tau, and the side's element rows
 		 * take w ( u - uhat ) phi_i, the face's trace rows w ( u - uhat ) mu_i.
-		 * Linear in tau, so this IS the derivative. d tau/d p_j =
-		 * followScale() d c/d p_j, and c = ( 1/R ) dF/dpsi, so by the symmetry
-		 * of the mixed derivative
+		 * Linear in tau, so this is the derivative. On element K,
+		 * d tau/d p_j = ( ds/dT_K ) dT_K/d p_j, and dT_K/d p_j is T_K's scale
+		 * times int_{K_p} ( 1/R ) d/dpsi[ dF/d p_j ] where c+ > 0, by the
+		 * symmetry of the mixed derivative -- the domain column's own
+		 * integrand differentiated in psi at the element's points
+		 * (ReactionFollowingStabilization::parameterSlopes()), two calls of
+		 * it per point rather than two residuals per column.
+		 * BorderColumn::Differenced is the standing control (MEASUREMENTS.md
+		 * M-349). Where the cut rule applies, @a derivative is the caller's
+		 * inside value, read where c+ > 0 inside the plasma part.
 		 *
-		 *     d c/d p_j = ( 1/R ) d/dpsi[ dF/dp_j ],
-		 *
-		 * the domain column's own integrand differentiated in psi -- by a
-		 * central difference at the point, which costs two calls of it rather
-		 * than two residuals per column. BorderColumn::Differenced is the
-		 * standing control (MEASUREMENTS.md M-349). Serial: the trace
-		 * rows are shared between a face's two sides. Where the cut rule
-		 * applies the point's total is the level set's and followScale()
-		 * gates by the cut rule's classification, so @a derivative is the
-		 * caller's inside value there (ReactionFollowingStabilization::
-		 * cutReading()).
+		 * On an element the cut rule cuts, a column that moves a label --
+		 * @a labelRates, each column's rates of psi_bnd and psi_inner --
+		 * moves the plasma part's edge too, and dT_K/d p_j carries the rule's
+		 * own motion along it. Serial: the trace rows are shared between a
+		 * face's two sides.
 		 */
-		std::vector<double> gPlus( count ), gMinus( count );
+		std::vector<double> slopes;
+		if ( !following.parameterSlopes( state, potentialStart, count, derivative, slopes, labelRates ) )
+			return false;
 		mfem::FaceElementTransformations faceTr;
 		mfem::IsoparametricTransformation elem1, elem2;
 		mfem::Array<int> elementDofs, traceDofs;
-		mfem::Vector elementShape, traceShape, normal( mesh.SpaceDimension() ), point;
-		bool refused = false;
+		mfem::Vector elementShape, traceShape, normal( mesh.SpaceDimension() );
 
 		auto side = [ & ]( int face, bool second )
 		{
@@ -17288,6 +17861,7 @@ namespace
 			traceFes->GetFaceDofs( face, traceDofs );
 			elementShape.SetSize( el.GetDof() );
 			traceShape.SetSize( traceEl.GetDof() );
+			double const *slope = slopes.data() + static_cast<std::size_t>( element )*count;
 			// AssembleHDGFaceVector()'s default rule; the integrators carry none.
 			mfem::IntegrationRule const &ir = mfem::IntRules.Get(
 				faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
@@ -17304,24 +17878,13 @@ namespace
 					u += elementShape( j )*state( potentialStart + elementDofs[ j ] );
 				for ( int j = 0; j < traceDofs.Size(); ++j )
 					uhat += traceShape( j )*state( traceStart + traceDofs[ j ] );
-				double const scale = following.followScale( tr, u, uhat );
-				if ( scale == 0.0 || u == uhat )
+				if ( u == uhat || !following.followsAt( 0.0, 0.0, u, uhat, tr ) )
 					continue;
-				tr.Transform( eip, point );
-				double const radius = point( 0 ), z = point( 1 );
-				double const total = u + following.shiftAt( tr );
-				double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
-				if ( !derivative( radius, z, total + h, gPlus.data() )
-				     || !derivative( radius, z, total - h, gMinus.data() ) )
-				{
-					refused = true;
-					return;
-				}
 				mfem::CalcOrtho( faceTr.Jacobian(), normal );
-				double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/( radius*2.0*h );
+				double const weight = ip.weight*normal.Norml2()*( u - uhat );
 				for ( std::size_t k = 0; k < count; ++k )
 				{
-					double const factor = weight*( gPlus[ k ] - gMinus[ k ] );
+					double const factor = weight*slope[ k ];
 					if ( factor == 0.0 )
 						continue;
 					mfem::Vector &column = *out[ k ];
@@ -17333,7 +17896,7 @@ namespace
 			}
 		};
 
-		for ( int f = 0; f < mesh.GetNumFaces() && !refused; ++f )
+		for ( int f = 0; f < mesh.GetNumFaces(); ++f )
 		{
 			if ( !mesh.FaceIsInterior( f ) )
 				continue;
@@ -17342,14 +17905,14 @@ namespace
 			side( f, true );
 		}
 		// The boundary integrator's faces: fittedMarker, as buildForms() adds it.
-		for ( int be = 0; be < mesh.GetNBE() && !refused; ++be )
+		for ( int be = 0; be < mesh.GetNBE(); ++be )
 		{
 			if ( !fittedMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
 				continue;
 			mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
 			side( mesh.GetBdrElementFaceIndex( be ), false );
 		}
-		return !refused;
+		return true;
 	}
 
 	void GradShafranovSolver::addReactionFaceExcess( mfem::Vector const &state, mfem::Vector const *along,
@@ -17357,11 +17920,12 @@ namespace
 	{
 		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
 		                      profile.borderAssemblyCalls );
-		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
+		auto &following = static_cast<ReactionFollowingStabilization &>( *reactionStabilization );
 		countedHostRead( state, __LINE__ );
 		if ( along )
 			countedHostRead( *along, __LINE__ );
 		countedHostReadWrite( out, __LINE__ );
+		following.refreshAt( state, blockOffsets[ 1 ], along != nullptr );
 
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
 		int const potentialStart = blockOffsets[ 1 ];
@@ -17375,8 +17939,10 @@ namespace
 		 * addReactionFaceColumns() reads it -- or, along @a along = t,
 		 *
 		 *     N'( x ) t = sum w [ ( tau - tau_b )( t_u - t_uhat )
-		 *                         + ( d tau/d u ) t_u ( u - uhat ) ].
+		 *                         + ( ds/dT_K )( g_K . t_K )( u - uhat ) ],
 		 *
+		 * t_K the direction's potential dofs on the side's element K and g_K
+		 * the per-element tau's gradient there, tabulated at the state.
 		 * tau_b is state independent, so R - S - N is affine; it is what
 		 * the residual is with the source held out and tau held at its
 		 * floor, which is how applyRetainedJacobian() evaluates it, adding
@@ -17423,13 +17989,21 @@ namespace
 					if ( along )
 						tuhat += traceShape( j )*( *along )( traceStart + traceDofs[ j ] );
 				}
+				bool follows = false;
+				double const excess = following.excess( u, uhat, tr, follows );
 				double dTau = 0.0;
-				double const excess = following.excess( u, uhat, tr, along ? &dTau : nullptr );
+				if ( along && follows )
+				{
+					int count = 0;
+					double const *g = following.elementGradient( element, count );
+					for ( int j = 0; j < count; ++j )
+						dTau += g[ j ]*( *along )( potentialStart + elementDofs[ j ] );
+				}
 				if ( excess == 0.0 && dTau == 0.0 )
 					continue;
 				mfem::CalcOrtho( faceTr.Jacobian(), normal );
 				double const weight = ip.weight*normal.Norml2();
-				double const factor = along ? weight*( excess*( tu - tuhat ) + dTau*tu*( u - uhat ) )
+				double const factor = along ? weight*( excess*( tu - tuhat ) + dTau*( u - uhat ) )
 				                            : weight*excess*( u - uhat );
 				if ( factor == 0.0 )
 					continue;
@@ -17897,7 +18471,8 @@ namespace
 				"residual, which this source takes only through MEQ's device integrand (a CUDA "
 				"Device and a POD source) or MFEM's compensated element loop, and MFEM's "
 				"CanCompensateElementLoop() declines this problem (MEASUREMENTS.md M-545, M-552)" );
-		return std::make_unique<mfem::DarcyNPCOperator>( hyb, blockOffsets, darcyRhs );
+		return withFollowingTau( std::make_unique<mfem::DarcyNPCOperator>( hyb, blockOffsets, darcyRhs ),
+		                         reactionStabilization.get(), hyb, blockOffsets, darcyRhs );
 	}
 
 	void GradShafranovSolver::sourceTerm( PlasmaQuantity quantity, mfem::Vector const &state,
@@ -18135,16 +18710,23 @@ namespace
 		}
 
 		/*
-		 * UNDER A FOLLOWING tau, THE TANGENT: tau frozen at the solved psi_h,
-		 * as postProcess() freezes it, and its derivative along the tangent
-		 * handed to MFEM's per-element ReconstructTangent() as a
-		 * stabilization of its own (ReactionTangent). The state's
-		 * reconstruction, which the call also writes, goes to scratch. The
-		 * batched overload takes d tau from the device seam's callable and
-		 * declines without one, which the cut rule's reading has not
-		 * (ReactionFollowingStabilization::EvaluatedByCaller()); the
-		 * following tau is refused under a Device until it has.
+		 * UNDER THE PER-ELEMENT tau, THE TANGENT: tau frozen at the solved
+		 * psi_h, as postProcess() freezes it, and its derivative along the
+		 * tangent handed to MFEM's per-element ReconstructTangent() as a
+		 * stabilization of its own (ReactionTangent): on element K,
+		 * ( ds/dT_K )( g_K . dpsi_K + dT_K/dp ), g_K the frozen table's and
+		 * dT_K/dp along @a motion at fixed psi
+		 * (ReactionFollowingStabilization::parameterSlopes()). BESIDE THE
+		 * CUT RULE A MOTION IS REFUSED: a label it moves moves the cut
+		 * elements' edge too, and a SourceMotion does not say which labels
+		 * it moves (TAU_K, TODO). The state's reconstruction, which the call
+		 * also writes, goes to scratch.
 		 */
+		if ( motion && sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies() )
+			throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: the reconstruction's tangent "
+			                        "along a source motion beside the cut rule and setTauFollowsReaction() is not "
+			                        "built: the labels it moves move the cut elements' edge, and a SourceMotion "
+			                        "does not name them (TODO, TAU_K)" );
 		mfem::Vector base( solution );
 		mfem::BlockVector sol;
 		sol.Update( base, darcy->GetOffsets() );
@@ -18152,7 +18734,6 @@ namespace
 		mfem::real_t const *baseHost = base.HostRead();
 		mfem::real_t const *directionHost = copy.HostRead();
 		mfem::GridFunction psi( potentialFes.get(), const_cast<mfem::real_t *>( baseHost ) + blockOffsets[ 1 ] );
-		mfem::GridFunction dpsi( potentialFes.get(), const_cast<mfem::real_t *>( directionHost ) + blockOffsets[ 1 ] );
 		struct FrozenTau
 		{
 			GradShafranovSolver &solver;
@@ -18168,8 +18749,34 @@ namespace
 			FrozenTau( FrozenTau const & ) = delete;
 			FrozenTau &operator=( FrozenTau const & ) = delete;
 		} const frozenTau( *this, psi );
-		ReactionTangent const dtau( static_cast<ReactionFollowingStabilization const &>( *reactionStabilization ),
-		                            psi, dpsi, motion );
+		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
+		std::vector<double> along;
+		if ( motion )
+		{
+			if ( !following.parameterSlopes( base, blockOffsets[ 1 ], 1,
+			                                 [ &motion ]( double radius, double z, double psiAt, double *g )
+			                                 {
+				                                 g[ 0 ] = motion( radius, z, psiAt );
+				                                 return true;
+			                                 }, along ) )
+				throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: the source motion refused" );
+		}
+		else
+			along.assign( static_cast<std::size_t>( potentialFes->GetNE() ), 0.0 );
+		{
+			mfem::Array<int> dofs;
+			for ( int e = 0; e < potentialFes->GetNE(); ++e )
+			{
+				int count = 0;
+				double const *g = following.elementGradient( e, count );
+				potentialFes->GetElementDofs( e, dofs );
+				double sum = 0.0;
+				for ( int j = 0; j < count; ++j )
+					sum += g[ j ]*directionHost[ blockOffsets[ 1 ] + dofs[ j ] ];
+				along[ static_cast<std::size_t>( e ) ] += sum;
+			}
+		}
+		ReactionTangent const dtau( following, std::move( along ) );
 		mfem::GridFunction stateTotalFlux( totalFluxGf ), stateFlux( enrichedFluxGf ),
 			statePotential( postProcessedGf ), stateTrace( enrichedTraceGf );
 		std::vector<mfem::DarcyTangentDirection> directions( 1 );
@@ -18388,12 +18995,15 @@ namespace
 			                        "the bordered gauge and an anisotropy are refused" );
 		/*
 		 * A REACTION-FOLLOWING tau IS CARRIED THROUGHOUT: Newton's factorised
-		 * gradient holds its face term (EvalGrad()'s d tau/d psi), the label
-		 * columns below hold theirs (assembleNormalisationColumn() adds
-		 * addReactionFaceColumns()'s share), the X-point's columns are zero
-		 * and the exterior modes' load-only, as without it -- tau reads
-		 * neither -- and applyRetainedJacobian() differences residuals with
-		 * every non-linear term held out and adds their derivatives.
+		 * gradient holds its face term and the per-element tau's rank-one
+		 * block (ElementTauDiffusionIntegrator), the label columns below
+		 * hold dT_K/dp, the cut rule's edge motion along each label included
+		 * (assembleNormalisationColumn() adds addReactionFaceColumns()'s
+		 * share), the X-point's columns are zero and the exterior modes'
+		 * load-only, as without it -- tau reads neither -- and
+		 * applyRetainedJacobian() differences residuals with every
+		 * non-linear term held out and adds their derivatives, g_K's
+		 * through addReactionFaceExcess().
 		 */
 		if ( ( boundaryFluxIsUnknown || xPointIsUnknown ) && !normalisedSource )
 			throw std::logic_error( "meq::GradShafranovSolver::linearise: psi_bnd is an unknown only "
@@ -19432,12 +20042,13 @@ namespace
 			return false;
 
 		// A TAU THAT FOLLOWS THE REACTION MOVES WITH THE LABELS TOO, through
-		// dF/dpsi on every face: the face term's share, from the same integrand.
-		// Where the face term reads the cut rule, the inside value, its gate
-		// already applied (addReactionFaceColumns()): the labels move c at a
-		// face point through F alone, the classification's own derivative
-		// being a delta on the edge that no face point meets.
+		// each element's T_K: the face term's share, from the same integrand,
+		// at the element's plasma part's points, and on the cut rule the edge
+		// of the elements this label cuts, psi_bnd's the outer, a box's
+		// psi_inner -- the axis slot -- the inner (addReactionFaceColumns()).
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		std::vector< std::array< double, 2 > > const labelRates{ axis ? std::array< double, 2 >{ 0.0, 1.0 }
+		                                                               : std::array< double, 2 >{ 1.0, 0.0 } };
 		if ( reactionStabilization )
 			return addReactionFaceColumns( state, 1,
 				[ & ]( double radius, double z, double psi, double *g )
@@ -19450,7 +20061,7 @@ namespace
 						return false;
 					g[ 0 ] = axis ? dFdAxis : dFdBoundary;
 					return true;
-				}, { &out } );
+				}, { &out }, &labelRates );
 		return true;
 	}
 
@@ -19688,7 +20299,8 @@ namespace
 			                                          npcConstants ) )
 			{
 				deviceIntegrandInUse = true;
-				return device;
+				return withFollowingTau( std::move( device ), reactionStabilization.get(), hyb, blockOffsets,
+				                         darcyRhs );
 			}
 
 			deviceIntegrandInUse = false;
@@ -19697,8 +20309,8 @@ namespace
 					"residual, which this source takes only through MEQ's device integrand (a CUDA "
 					"Device and a POD source) or MFEM's compensated element loop, and MFEM's "
 					"CanCompensateElementLoop() declines this problem (MEASUREMENTS.md M-545, M-552)" );
-			return std::make_unique<mfem::DarcyNPCOperator>(
-				hyb, blockOffsets, darcyRhs );
+			return withFollowingTau( std::make_unique<mfem::DarcyNPCOperator>( hyb, blockOffsets, darcyRhs ),
+			                         reactionStabilization.get(), hyb, blockOffsets, darcyRhs );
 		};
 
 		std::unique_ptr<mfem::DarcyNPCOperator> npc = buildNpc();
@@ -27393,10 +28005,11 @@ namespace
 			 */
 			auto coldNorm = [ & ]()
 			{
-				mfem::DarcyNPCOperator cold( *darcy->GetHybridization(),
-				                             blockOffsets, darcyRhs );
-				mfem::Vector coldResidual( cold.Height() );
-				cold.Mult( solution, coldResidual );
+				std::unique_ptr<mfem::DarcyNPCOperator> const cold = withFollowingTau(
+					std::make_unique<mfem::DarcyNPCOperator>( *darcy->GetHybridization(), blockOffsets, darcyRhs ),
+					reactionStabilization.get(), *darcy->GetHybridization(), blockOffsets, darcyRhs );
+				mfem::Vector coldResidual( cold->Height() );
+				cold->Mult( solution, coldResidual );
 				return coldResidual.Norml2();
 			};
 
@@ -27476,9 +28089,9 @@ namespace
 			 * by the operator, so it must outlive it; it is a member, and
 			 * formSystem() has already pointed it at rhs's first two blocks.
 			 */
-			std::unique_ptr<mfem::DarcyNPCOperator> npc =
-				std::make_unique<mfem::DarcyNPCOperator>(
-					*darcy->GetHybridization(), blockOffsets, darcyRhs );
+			std::unique_ptr<mfem::DarcyNPCOperator> npc = withFollowingTau(
+				std::make_unique<mfem::DarcyNPCOperator>( *darcy->GetHybridization(), blockOffsets, darcyRhs ),
+				reactionStabilization.get(), *darcy->GetHybridization(), blockOffsets, darcyRhs );
 			std::unique_ptr<mfem::DarcyNPCSolver> npcLinear =
 				std::make_unique<mfem::DarcyNPCSolver>( timedLinear );
 
