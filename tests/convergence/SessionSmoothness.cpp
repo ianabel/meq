@@ -394,10 +394,11 @@ namespace
 	 */
 	void requireSmooth( std::string const &open =
 		"M-SESSION-4. The extraction roots the continuous psi~ (M-365), so this is not the face crossing's jump "
-		"in psi*; what makes it is open (MANTA-EQUILIBRIUM-PLAN.md section 4.6)." )
+		"in psi*; what makes it is open (MANTA-EQUILIBRIUM-PLAN.md section 4.6).",
+		double amplification = meq::test::session::geometryAmplification )
 	{
-		double const noise = meq::test::session::noiseBound( meq::test::session::geometryAmplification );
-		double const departure = meq::test::session::jumpBound();
+		double const noise = meq::test::session::noiseBound( amplification );
+		double const departure = meq::test::session::jumpBound( amplification );
 		for ( Result const &r : results )
 		{
 			BOOST_TEST( r.floor < noise,
@@ -656,9 +657,18 @@ namespace
 BOOST_AUTO_TEST_CASE( theMirrorIsSmoothInItsTables )
 {
 	scanTheMirror();
+	// THE BAND'S ROUND-OFF AMPLIFIER, NOT ITS DISCRETISATION: the band's Newton
+	// is converged to round-off (a further step moves X by 1.7e-15 of its
+	// extent) and X does not respond to a relative 1e-13 perturbation of the
+	// flux beyond its 5e-16 floor, but B and the quantities built on it are
+	// differenced along the lines, which amplifies that floor by the
+	// differentiation matrices (SessionContract.hpp, bandAmplification). The
+	// noise falls with the band's counts, 10x from 33 psi nodes to 17, and is
+	// the same at k = 2 and 3, so it is not the discretisation error's.
 	requireSmooth( "The decisions are frozen and the lines are read off the band at its frozen counts: "
 	               "what still departs is read by slot above (M-SESSION-8; "
-	               "MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-2)." );
+	               "MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-2).",
+	               meq::test::session::bandAmplification );
 }
 
 #endif
