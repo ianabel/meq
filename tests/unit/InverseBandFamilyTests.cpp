@@ -192,6 +192,53 @@ BOOST_AUTO_TEST_CASE( everySlotIsTheClosedForm )
 	}
 }
 
+/*
+ * THE ACCURACY TARGET IS THE LADDER'S: at 1e-4 the band takes no more nodes
+ * than at the default 5e-7 -- fewer, here -- and each slot is the closed form
+ * to the target asked, which is looser than the default's 5e-9 and not
+ * looser than 1e-4. InverseBandOptions::accuracyTarget is `[accuracy] Target`
+ * as meq::Run hands it down.
+ */
+BOOST_AUTO_TEST_CASE( aLooserAccuracyTargetTakesNoMoreNodesAndMeetsItself )
+{
+	CircleBand const band;
+	meq::InverseBandSolution const tight = solve( band, 0, 0 );
+	meq::InverseBandOptions options;
+	options.accuracyTarget = 1.0e-4;
+	meq::InverseBandSolution const loose = meq::solveInverseBand( band.problem(), options, rays() );
+	BOOST_TEST_MESSAGE( "5e-7: " << tight.psiAxis.size() << " x " << tight.sigmaAxis.size() << ", "
+	                    << tight.rungs.size() << " rungs; 1e-4: " << loose.psiAxis.size() << " x "
+	                    << loose.sigmaAxis.size() << ", " << loose.rungs.size() << " rungs" );
+	BOOST_TEST( loose.psiAxis.size() <= tight.psiAxis.size() );
+	BOOST_TEST( loose.sigmaAxis.size() <= tight.sigmaAxis.size() );
+	BOOST_TEST( loose.rungs.size() <= tight.rungs.size() );
+	BOOST_TEST( loose.rungs.back().psiTail <= 1.0e-2*1.0e-4 );
+	BOOST_TEST( loose.rungs.back().sigmaTail <= 1.0e-2*1.0e-4 );
+
+	meq::BandFamilyOptions family;
+	double const shift = ( 0.5*0.45*0.45 - innerLabel )/( outerLabel - innerLabel );
+	family.labels = { 0.1 + shift, 0.35 + shift, 0.6 + shift, 0.8 + shift };
+	family.nodes = 17;
+	meq::MirrorGeometry const geometry = meq::inverseBandFamily( loose, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+	                                                            endsOf( band ), family );
+	double worst = 0.0;
+	for ( meq::MirrorFieldLine const &line : geometry.lines )
+	{
+		Exact const e = exactLine( band, std::sqrt( 2.0*line.psi ) );
+		worst = std::max( { worst, std::abs( line.bMidplane - e.bMid )/e.bMid,
+		                    std::abs( line.length - e.length )/e.length,
+		                    std::abs( line.vPrime - e.vPrime )/e.vPrime,
+		                    std::abs( line.volume - e.volume )/e.volume } );
+	}
+	BOOST_TEST_MESSAGE( "worst slot at 1e-4, relative " << worst );
+	BOOST_TEST( worst <= 1.0e-4 );
+
+	// The step stop follows it too, with the round-off floor under it: the
+	// same answer to the target whichever is asked.
+	options.stepTolerance = 1.0e-9;
+	BOOST_TEST( meq::solveInverseBand( band.problem(), options, rays() ).psiAxis.size() == loose.psiAxis.size() );
+}
+
 BOOST_AUTO_TEST_CASE( theFamilysDefaultsAreTheBandsOwnNodes )
 {
 	CircleBand const band;

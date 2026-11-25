@@ -80,6 +80,7 @@
 #include <string>
 #include <vector>
 
+#include "Accuracy.hpp"
 #include "Profiles.hpp"
 
 namespace meq
@@ -128,9 +129,10 @@ namespace meq
 	bool bandEdgeSlotIsRead( std::string const &slot );
 
 	/// How closely the tabulated extension reproduces its polynomial, against
-	/// |v| + |w|, when the interval count is derived: MEQ's accuracy target
-	/// for a final quantity.
-	inline constexpr double bandEdgeTolerance = 5.0e-7;
+	/// |v| + |w|, when the interval count is derived: the accuracy target
+	/// (`[accuracy] Target`), which is this value at its default. A run's own
+	/// is BandEdgeOptions::tolerance.
+	inline constexpr double bandEdgeTolerance = defaultAccuracyTarget;
 
 	/// How far a band's first and last knots may sit from alpha and
 	/// 1 - alpha: a front end computes psi_N = alpha + ( 1 - 2 alpha ) x in
@@ -164,8 +166,10 @@ namespace meq
 	/// The edge ratio, n_s( alpha )/n_s,peak or F( alpha )/F_peak, above
 	/// which a rotating box's solve warns, absent `[source]
 	/// BandEdgeWarningRatio`: where the extension starts to show at MEQ's
-	/// accuracy. On GF1 the key results -- the profiles at fixed radii,
-	/// PY-5's geometry, the midplane field and the tube contents -- move by
+	/// accuracy. IT IS A MEASUREMENT AT THE DEFAULT ACCURACY TARGET and is not
+	/// scaled by `[accuracy] Target`: a modelling warning about the extension,
+	/// whose own key is `[source] BandEdgeWarningRatio`. On GF1 the key
+	/// results -- the profiles at fixed radii, PY-5's geometry, the midplane field and the tube contents -- move by
 	/// MEQ's 5e-7 target for a final quantity at an edge ratio of 8.3e-3
 	/// (MEASUREMENTS.md M-570), rounded down here.
 	inline constexpr double bandEdgeWarningRatioDefault = 8.0e-3;
@@ -183,6 +187,9 @@ namespace meq
 		/// Hermite intervals on each side, >= 1; 0 derives it
 		/// (bandEdgeIntervals()).
 		int intervals = 0;
+		/// The derived interval count's tolerance, against |v| + |w|: zero
+		/// takes bandEdgeTolerance, the accuracy target at its default.
+		double tolerance = 0.0;
 	};
 
 	/// The derived interval count: one where the extension is a cubic or

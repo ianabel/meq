@@ -201,6 +201,7 @@ namespace
 		options.edgeOrder = source.bandEdgeOrder.value_or( config.getDiscretisation().polynomialDegree );
 		options.smoothness = source.bandEdgeSmoothness;
 		options.intervals = source.bandEdgeIntervals;
+		options.tolerance = config.getAccuracy().bandEdge();
 		if ( bands.empty() )
 			return options;
 
@@ -1465,8 +1466,10 @@ std::vector<double> meq::Run::safetyFactorKnots() const
 	mfem::Mesh const *mesh = impl->domain ? &impl->domain->computational() : impl->solveMesh;
 	if ( mesh == nullptr )
 		throw std::logic_error( "meq::Run::safetyFactorKnots(): there is no mesh" );
-	return meq::toroidalKnotLabels( meq::toroidalKnotCount(
-		meq::plasmaCells( *mesh ), impl->config->getDiscretisation().polynomialDegree ) );
+	meq::MHDParameters const &mhd = impl->config->getSource().getMHD();
+	return meq::toroidalKnotLabels( mhd.toroidalKnotCount > 0
+		? static_cast<std::size_t>( mhd.toroidalKnotCount )
+		: meq::toroidalKnotCount( meq::plasmaCells( *mesh ), impl->config->getDiscretisation().polynomialDegree ) );
 }
 
 std::shared_ptr<meq::Dataset const> meq::Run::fluxSurfaces( std::string const &file )
@@ -4070,6 +4073,10 @@ int meq::Run::Impl::setUp()
 			config->getSolver().newtonRelativeTolerance,
 			config->getSolver().newtonAbsoluteTolerance,
 		                         config->getSolver().newtonMaxIterations );
+		// A rotating box's midplane gauge knots, [source] MidplaneGaugeKnots;
+		// the solver's own default of 32 where the key is absent.
+		if ( config->getSource().midplaneGaugeKnots > 0 )
+			fresh->setMidplaneGaugeKnots( config->getSource().midplaneGaugeKnots );
 
 		// The two performance keys. Availability was checked once at startup,
 		// before any mesh was built -- see checkSolverCapabilities() -- so
@@ -4605,9 +4612,11 @@ int meq::Run::Impl::solve()
 				toroidalDriven->setGGPrime( toroidalField ? toroidalField->ggPrime() : opening.ggPrime() );
 				solver->solve();
 			}
-			std::size_t const knots = meq::toroidalKnotCount(
-				config->getSource().confinesToPlasma() || freeEdge ? meq::plasmaCells( *solver )
-				                                                   : meq::plasmaCells( *solveMesh ), order );
+			std::size_t const knots = mhd.toroidalKnotCount > 0
+				? static_cast<std::size_t>( mhd.toroidalKnotCount )
+				: meq::toroidalKnotCount(
+					config->getSource().confinesToPlasma() || freeEdge ? meq::plasmaCells( *solver )
+					                                                   : meq::plasmaCells( *solveMesh ), order );
 			meq::ToroidalKnotCut const cut = meq::toroidalKnotCut( knots );
 
 			meq::SafetyFactorEquilibrium::Options equilibriumOptions;
@@ -4615,6 +4624,7 @@ int meq::Run::Impl::solve()
 			equilibriumOptions.family.innerCut = cut.innerCut;
 			equilibriumOptions.family.outerCut = cut.outerCut;
 			equilibriumOptions.sign = targetSign( *safetyFactorTarget );
+			equilibriumOptions.tracerTolerance = config->getAccuracy().tracer();
 			// THE BAND, on the curved path: traced without it, every family of a
 			// curved fixed boundary fails at its outer surfaces (M-353).
 			if ( gammaHMarker && path )
@@ -4700,6 +4710,7 @@ int meq::Run::Impl::solve()
 			leastSquares.constraints = 1;
 			leastSquares.level = meq::SafetyFactorSystem::scaleGradient;
 			leastSquares.epsilon = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+			leastSquares.tolerance = config->getAccuracy().qSolve();
 
 			/*
 			 * AN EXCEPTION OUT OF THE LOOP IS AN OUTER FAILURE TOO, and reaching
@@ -7694,6 +7705,7 @@ meq::FluxSurfaceFamily meq::Run::Impl::extractFamily( meq::FluxFamilyOptions con
 	// that does not jump as one of its nodes crosses an element face
 	// (CLAUDE_INVERSION.md, IN-0; MEASUREMENTS.md M-365).
 	meq::ContourTracer tracer( *solver );
+	tracer.setTolerance( config->getAccuracy().tracer() );
 
 	// THE BAND, ON THE CURVED PATH ONLY. Omega_h is inscribed in
 	// Gamma, so the outermost surfaces of the family are partly
@@ -8037,7 +8049,24 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	meq::InverseBandProblem const problem = bandProblem( out.bandEdge, request.smoothEnds, out.ends, rays );
 	out.setupSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - setup ).count();
 
-	meq::InverseBandOptions const options = meq::fieldBandOptions( request.options );
+	// THE ACCURACY TARGET AND ITS BAND KEYS, where the request left them
+	// unsaid: [accuracy], and [output]'s MirrorBandStartNodes and MaxNodes.
+	meq::InverseBandOptions requested = request.options;
+	{
+		meq::AccuracyConfig const &accuracy = config->getAccuracy();
+		meq::OutputConfig const &output = config->getOutput();
+		if ( requested.accuracyTarget == 0.0 )
+			requested.accuracyTarget = accuracy.target;
+		if ( requested.tailTolerance == 0.0 )
+			requested.tailTolerance = accuracy.bandTail();
+		if ( requested.stepTolerance == 0.0 )
+			requested.stepTolerance = accuracy.bandStep();
+		if ( requested.startNodes == 0 )
+			requested.startNodes = static_cast<std::size_t>( output.mirrorBandStartNodes );
+		if ( requested.maxNodes == 0 )
+			requested.maxNodes = static_cast<std::size_t>( output.mirrorBandMaxNodes );
+	}
+	meq::InverseBandOptions const options = meq::fieldBandOptions( requested );
 
 	auto const start = std::chrono::steady_clock::now();
 	if ( !request.startRadius.empty() )
@@ -8163,6 +8192,7 @@ meq::MirrorGeometry meq::Run::Impl::extractedMirror()
 	meq::SourceConfig const &source = config->getSource();
 	ensurePostProcessed();
 	meq::ContourTracer tracer( *solver );
+	tracer.setTolerance( config->getAccuracy().tracer() );
 	if ( gammaHMarker && path )
 		tracer.setBandExtension( meq::BandExtension::TransferLift, *gammaHMarker, path.get() );
 
