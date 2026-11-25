@@ -109,9 +109,9 @@ namespace meq
 		/// THE MIDPLANE GAUGE'S KNOTS, where the run is in it ([source]
 		/// Gauge = "midplane"): R_0 at each knot, border unknowns of its
 		/// Newton (GradShafranovSolver::midplaneGaugeCrossings()), at
-		/// Psi = midplaneGaugeKnots. Empty in every other gauge. A session
-		/// refuses the gauge (MANTA-EQUILIBRIUM-PLAN.md, DM3); the knots are
-		/// carried so that the snapshot is the whole border state.
+		/// Psi = midplaneGaugeKnots. Empty in every other gauge. A mirror
+		/// session's gauge (MANTA-EQUILIBRIUM-PLAN.md, DM3): a warm resolve
+		/// starts its knots here, verbatim.
 		std::vector<double> midplaneGaugeKnots;
 		std::vector<double> midplaneGaugeCrossings;
 

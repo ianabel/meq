@@ -627,7 +627,7 @@ BOOST_AUTO_TEST_CASE( theCostOfAnExtraction )
 	std::printf( "\n" );
 }
 
-BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefused )
+BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefusedAndItsGaugeIsCarried )
 {
 	auto run = solvedMirror( mirrorOptions( mirrorText( 2, true ) ) );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const held = run->snapshot();
@@ -641,17 +641,17 @@ BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefused )
 	BOOST_TEST( run->snapshot() == held );
 	BOOST_TEST( run->resolve( {} ) == meq::Solved );
 
-	// The midplane gauge (DM3), on the same machine.
-	std::string text = mirrorText( 2, true );
-	text = std::regex_replace( text, std::regex( R"(\nReferenceRadius = [0-9.eE+-]+\n)" ),
-	                           "\nGauge = \"midplane\"\n" );
-	auto gauged = solvedMirror( mirrorOptions( text ) );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const gaugedHeld = gauged->snapshot();
-	BOOST_TEST( gaugedHeld->midplaneGaugeCrossings.size() == gaugedHeld->midplaneGaugeKnots.size() );
-	BOOST_TEST( !gaugedHeld->midplaneGaugeCrossings.empty(),
+	// THE MIDPLANE GAUGE IS A MIRROR SESSION'S (DM3): the fixture is in it, its
+	// knots ride the snapshot, and an unchanged resolve keeps them, and the
+	// state, to the bit.
+	BOOST_TEST( held->midplaneGaugeCrossings.size() == held->midplaneGaugeKnots.size() );
+	BOOST_TEST( !held->midplaneGaugeCrossings.empty(),
 		"the snapshot carries the midplane gauge's knots, border unknowns of its Newton" );
-	BOOST_TEST( gauged->resolve( {} ) == meq::ConfigurationError );
-	BOOST_TEST( gauged->snapshot() == gaugedHeld );
+	BOOST_TEST_REQUIRE( run->resolve( {} ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const again = run->snapshot();
+	BOOST_TEST( again->newtonIterations == 0 );
+	BOOST_TEST( again->midplaneGaugeCrossings == held->midplaneGaugeCrossings );
+	BOOST_TEST( again->state == held->state );
 
 	// A run's decisions off its band, or off a box, are prepare()'s refusal.
 	meq::RunOptions off = mirrorOptions( mirrorText( 2, true ) );

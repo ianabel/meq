@@ -16733,7 +16733,7 @@ case's mesh (1163 elements), cold, the cut rule.
 | gauge | `Tau = 30` | following `τ` |
 |---|---|---|
 | midplane | 7 steps, `ψ_inner` 3.78704892e-03 | 7 steps, 3.79712059e-03 |
-| fixed radius, `R_ref` = 0.2 | floors at 1.0e-6 to 1.6e-6 for 23 steps, exit 2 | two elements cut by both labels at step 2, exit 2 |
+| fixed radius, `R_ref` = 0.2 | floors at 1.0e-6 to 1.6e-6 for 23 steps, exit 2 | three elements cut by both labels at step 2, exit 2 |
 | vacuum midplane, the case's tables | six elements cut by both labels at step 1, exit 2 | the same |
 
 **Against `R_ref`** (`theFixedRadiusStallAgainstTheReferenceRadius`): each
@@ -16773,6 +16773,59 @@ nodes. Solve times under concurrent load, so read the ratios:
 The extraction's cost is its fit (`TODO` on `main`). The adaptive rung stops in
 `meq::FieldTransfer` at the hand-off to cycle 1 (`TODO` on `main`). The slots
 against `k = 4`, level 2, are not in.
+
+### M-SESSION-12
+
+**THE MIDPLANE GAUGE THROUGH `linearise()` AND A SESSION (DM3): THE KNOTS'
+BLOCK IS THE RESIDUAL'S DERIVATIVE TO 3e-9, THE TANGENT SOLVES ITS OWN SYSTEM
+TO WORKING PRECISION IN BOTH BUILDS, AND GF1 RESOLVES WARM TO ITS COLD SOLVE
+TO 6e-11 IN DOUBLE.** `manta/session`, the lift committed with this entry.
+
+**The bordered tangent with the knots** (`RotatingMirror`'s
+`midplane/theGaugeKnotsAreInTheBorderedTangent` and `...UnderAFollowingTau`):
+the three-species mirror at `k = 2`, level 0, the cut rule with fitted ends;
+66 borders (`ψ_inner`, `ψ_bnd`, 32 exterior modes, 32 knots); the tangent in
+`Ω`'s scale. Part 1, the tangent in its own system, against
+`C u ‖A‖ ‖t‖` with `C = 1e3`; part 2, against the Richardson difference of two
+solves at steps 1e-3 and 2e-3, on the quantities whose rungs agree under 1e-6.
+
+| | own system (bound) | quantities resolved | worst against the difference |
+|---|---|---|---|
+| double, the mirror's `τ` | 2.9e-18 (2.6e-14) | 35 of 35 | 2.6e-9 (the state) |
+| double, following, `θ` = 1000 | 1.3e-17 (4.6e-14) | 35 of 35 | 3.0e-9 |
+| single, the mirror's `τ` | 1.5e-9 (1.4e-5) | 0 of 35 | — |
+| single, following, `θ` = 1000 | 7.5e-9 (1.7e-1) | 0 of 35 | — |
+
+The following branch holds at 211 of 10380 face points at `θ` = 1000 and at
+none at the host's 10. In single a difference of two solves falls only as
+1/step (the labels 1.9e-3 at 2e-3, 8e-5 at 2e-2) and at 2e-2 face points
+change branch within the step (double reads 5e-4 there), so no rung resolves.
+**Open, single:** under the following `τ` the probe of `‖A‖` reads 8.8e3
+where double reads 1.25 (1.25 against 0.70 without it in both), so the
+applied operator differs between the builds there by more than rounding, and
+the bound of part 1 is loose by that factor; not attributed.
+
+**The cost of the knots** (`theCostOfTheGaugeKnotsInALinearisation`, double,
+26277 unknowns, three takes): `linearise()` 0.65 to 0.71 s with 34 borders in
+the fixed radius, 1.05 to 1.09 s with 66 in the midplane gauge.
+
+**GF1 through a session** (`BandEdgeSweep`'s
+`gf1ResolvesWarmInTheMidplaneGauge`; `k = 2`, the case's mesh, the cut rule,
+the host's following `τ`; `NewtonAbsoluteTolerance` 1e-12, since at the
+case's 1e-14 an unchanged restart starts at its converged 2.3e-13 and takes a
+step, M-493's class): an unchanged resolve takes no step and keeps the state
+and the knots to the bit; `Ω` 1% up, warm against cold:
+
+| | warm steps | cold steps | state | labels | knots |
+|---|---|---|---|---|---|
+| double | 3 | 7 | 6.1e-11 | 2.9e-12 | 6.5e-13 |
+| single | 2 | 6 | 3.4e-6 (red) | 2.7e-7 | 6.3e-8 |
+
+**MC-0** (`RunSession`'s mirror suite, its fixture in the midplane gauge by
+the box's default): green in double. In single the warm-against-cold rows
+read 8.3e-6 to 2.5e-5 of the state and the band tables 6.6e-6, red against
+5e-7: the single-precision mirror session's open gap (`TODO`), whose labels
+and knots meet 5e-7 on GF1.
 
 ### M-354
 

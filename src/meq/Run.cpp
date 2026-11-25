@@ -1589,6 +1589,10 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 	// returns to round-off and not to the bit.
 	if ( sessionWarm->hasPsiInner )
 		solverIn.setAxisFluxInitial( sessionWarm->psiInner );
+	// THE MIDPLANE GAUGE'S KNOTS, verbatim, as the labels: border unknowns of
+	// the same Newton (MANTA-EQUILIBRIUM-PLAN.md, DM3), so an exact restart
+	// is exact in them too. Cleared where the warm state has none.
+	solverIn.setMidplaneGaugeCrossingsInitial( sessionWarm->midplaneGaugeCrossings );
 	if ( sessionWarm->axisLocated )
 	{
 		try
@@ -1632,20 +1636,6 @@ std::string meq::Run::Impl::sessionRefusal( meq::SessionInput const &incoming ) 
 		       "     through a midplane crossing held for one solve and iterated\n"
 		       "     across solves, which a session does not carry. Hand it in\n"
 		       "     psi_n, the session's label (MANTA-EQUILIBRIUM-PLAN.md, DM1)";
-	/*
-	 * THE MIDPLANE GAUGE, BY NAME (MANTA-EQUILIBRIUM-PLAN.md, DM3): its
-	 * densities are stated where each surface crosses z = 0, crossings the
-	 * solve moves, and the coupling's linearisation refuses it
-	 * (GradShafranovSolver::linearise()). The session's gauge is the fixed
-	 * radius; the vacuum's midplane is fixed by the coils, which a session
-	 * holds, and is not refused.
-	 */
-	if ( config->getSource().type == meq::SourceType::Rotating
-	     && config->getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane )
-		return "[source] Gauge = \"midplane\" states its densities at the crossings\n"
-		       "     the solve moves, and a session's gauge is the fixed radius\n"
-		       "     (MANTA-EQUILIBRIUM-PLAN.md, DM3): set ReferenceRadius, or\n"
-		       "     Gauge = \"vacuum-midplane\"";
 	if ( !freeCircuits.empty() )
 		return "an [inverse] solve moves the coil set's currents, which every\n"
 		       "     solver of the run shares";

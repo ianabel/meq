@@ -12990,6 +12990,15 @@ namespace
 		return midplaneGaugeCrossingValues;
 	}
 
+	void GradShafranovSolver::setMidplaneGaugeCrossingsInitial( std::vector<double> crossings )
+	{
+		for ( double const r : crossings )
+			if ( !( r > 0.0 ) || !std::isfinite( r ) )
+				throw std::invalid_argument( "meq::GradShafranovSolver::setMidplaneGaugeCrossingsInitial: "
+				                             "every crossing must be finite and positive" );
+		midplaneCrossingKnotsStart = std::move( crossings );
+	}
+
 	void GradShafranovSolver::setInitialState( mfem::Vector const &state,
 	                                           std::vector<double> const &exteriorCoefficients )
 	{
@@ -17715,12 +17724,23 @@ namespace
 			throw std::logic_error( "meq::GradShafranovSolver::linearise: there is no solve to "
 			                        "linearise at yet" );
 		if ( inverseIsPosed() || anisotropyValue != nullptr
-		     || currentIsUnknown || !freeCircuitList.empty()
-		     || ( normalisedSource && normalisedSource->readsMidplane() ) )
+		     || currentIsUnknown || !freeCircuitList.empty() )
 			throw std::logic_error( "meq::GradShafranovSolver::linearise: the retained linearisation "
-			                        "carries psi_ax, psi_bnd, the X-point and the exterior modes; a "
-			                        "prescribed current, the free circuit currents, an inverse solve, "
-			                        "the bordered gauge and an anisotropy are refused" );
+			                        "carries psi_ax, psi_bnd, the X-point, the exterior modes and the "
+			                        "midplane gauge's knots; a prescribed current, the free circuit "
+			                        "currents, an inverse solve and an anisotropy are refused" );
+		bool const midplaneGauge = normalisedSource && normalisedSource->readsMidplane();
+		if ( midplaneGauge
+		     && midplaneGaugeCrossingValues.size() != static_cast<std::size_t>( midplaneGaugeKnotCount ) )
+			throw std::logic_error( "meq::GradShafranovSolver::linearise: the midplane gauge's knots "
+			                        "are border unknowns a solve leaves; solve on this solver first" );
+		// The source reads its crossing through those knots before anything
+		// below evaluates it -- the residual, the label columns.
+		std::shared_ptr<CardinalSpline const> const gaugeBasis = midplaneGauge
+			? std::make_shared<CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
+			: nullptr;
+		if ( midplaneGauge )
+			normalisedSource->setMidplaneCrossing( crossingThroughKnots( gaugeBasis, midplaneGaugeCrossingValues ) );
 		/*
 		 * A REACTION-FOLLOWING tau IS CARRIED THROUGHOUT: Newton's factorised
 		 * gradient holds its face term (EvalGrad()'s d tau/d psi), the label
@@ -17816,6 +17836,13 @@ namespace
 		{
 			layout.firstMode = count;
 			count += nModes;
+		}
+		int const nGauge = midplaneGauge ? midplaneGaugeKnotCount : 0;
+		if ( nGauge > 0 )
+		{
+			layout.firstGauge = count;
+			layout.gaugeKnots = nGauge;
+			count += nGauge;
 		}
 		layout.count = count;
 		held->borders = count;
@@ -18220,6 +18247,46 @@ namespace
 			}
 		}
 
+		if ( nGauge > 0 )
+		{
+			/*
+			 * THE MIDPLANE GAUGE'S KNOTS, the bordered Newton's block at the
+			 * knots the last solve left (solve(), THE CROSSINGS ARE BORDER
+			 * UNKNOWNS): the source's crossing installed through them, the
+			 * columns dR/dR_0k with the following tau's face share, the rows
+			 * psi( R_0k, 0 )'s covector, the corner dpsi/dR at R_0k against
+			 * the knot and -Psi_k, -( 1 - Psi_k ) against the labels. No
+			 * other row reads a knot.
+			 */
+			std::shared_ptr<CardinalSpline const> const &basis = gaugeBasis;
+			std::vector<double> const &knots = midplaneGaugeCrossingValues;
+			std::vector<mfem::Vector> gaugeColumns;
+			if ( !assembleGaugeColumns( state, *basis, knots, gaugeColumns ) )
+				throw std::logic_error( "meq::GradShafranovSolver::linearise: the source's "
+				                        "crossingDerivatives() refused inside the plasma" );
+			if ( reactionStabilization && !addReactionFaceGaugeColumns( state, *basis, knots, gaugeColumns ) )
+				throw std::logic_error( "meq::GradShafranovSolver::linearise: the source's "
+				                        "crossingDerivatives() refused on a face" );
+			MidplaneField const field = midplaneFieldOf( state );
+			for ( int k = 0; k < nGauge; ++k )
+			{
+				int const i = layout.firstGauge + k;
+				std::size_t const at = static_cast<std::size_t>( i );
+				std::size_t const knot = static_cast<std::size_t>( k );
+				held->columns[ at ] = gaugeColumns[ knot ];
+				double psi = 0.0, slope = 0.0;
+				if ( !midplaneCovector( knots[ knot ], held->rowIndex[ at ], held->rowWeight[ at ] )
+				     || !field( knots[ knot ], psi, slope ) )
+					throw std::runtime_error( "meq::GradShafranovSolver::linearise: the midplane "
+					                          "gauge's knot " + std::to_string( k ) + " is off the midplane" );
+				cornerAt( i, i ) = slope;
+				if ( layout.axis >= 0 )
+					cornerAt( i, layout.axis ) = -basis->knot( knot );
+				if ( layout.boundary >= 0 )
+					cornerAt( i, layout.boundary ) = -( 1.0 - basis->knot( knot ) );
+			}
+		}
+
 		/*
 		 * THE BACK-SOLVES AND THE SCHUR COMPLEMENT, M = D - B J^{-1} C,
 		 * factorised by partial pivoting. With psi_ax alone this is the
@@ -18410,6 +18477,30 @@ namespace
 				scale = std::max( scale, std::abs( x ) );
 			if ( size <= floorFactor*scale )
 				break;
+		}
+	}
+
+	void GradShafranovSolver::applyLinearised( mfem::Vector const &dx, std::vector<double> const &ds,
+	                                           mfem::Vector &out, std::vector<double> &borders ) const
+	{
+		if ( !isLinearised() )
+			throw std::logic_error( "meq::GradShafranovSolver::applyLinearised: no valid linearisation "
+			                        "is held" );
+		std::size_t const nb = static_cast<std::size_t>( retained->borders );
+		if ( ds.size() != nb )
+			throw std::logic_error( "meq::GradShafranovSolver::applyLinearised: one ds per border" );
+		applyRetainedJacobian( dx, out );
+		for ( std::size_t j = 0; j < nb; ++j )
+			if ( retained->columns[ j ].Size() > 0 )
+				out.Add( ds[ j ], retained->columns[ j ] );
+		zeroEssentialRows( out );
+		countedHostRead( dx, __LINE__ );
+		borders.assign( nb, 0.0 );
+		for ( std::size_t i = 0; i < nb; ++i )
+		{
+			borders[ i ] = retained->rowDot( i, dx );
+			for ( std::size_t j = 0; j < nb; ++j )
+				borders[ i ] += retained->corner[ i*nb + j ]*ds[ j ];
 		}
 	}
 
@@ -21939,7 +22030,9 @@ namespace
 			gaugeBasis = std::make_shared<CardinalSpline const>( 0.0, 1.0,
 				static_cast<std::size_t>( nGauge ) );
 			gaugeR.resize( static_cast<std::size_t>( nGauge ) );
-			if ( midplaneCrossingStart )
+			if ( midplaneCrossingKnotsStart.size() == gaugeR.size() )
+				gaugeR = midplaneCrossingKnotsStart;
+			else if ( midplaneCrossingStart )
 			{
 				for ( std::size_t k = 0; k < gaugeR.size(); ++k )
 					gaugeR[ k ] = ( *midplaneCrossingStart )( gaugeBasis->knot( k ) );

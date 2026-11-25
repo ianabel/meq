@@ -2004,7 +2004,15 @@ namespace meq
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 
-					std::string const gauge = source.getStringOr( "Gauge", "fixed-radius" );
+					// THE DEFAULT IS THE MIDPLANE BESIDE A BOX (MANTA-EQUILIBRIUM-
+					// PLAN.md, DM3): a fixed R_ref need not cut every flux
+					// surface, and the fixed radius re-references a surface
+					// through a Boltzmann factor at a radius it never reaches
+					// (MEASUREMENTS.md M-SESSION-11). A ReferenceRadius states
+					// the fixed radius, so a box that gives one keeps it.
+					bool const boxSupport = source.getStringOr( "SupportShape", "" ) == "box";
+					std::string const gauge = source.getStringOr( "Gauge",
+						boxSupport && !source.has( "ReferenceRadius" ) ? "midplane" : "fixed-radius" );
 					if ( gauge == "fixed-radius" )
 						parameters.gauge = RotatingGaugeType::FixedRadius;
 					else if ( gauge == "midplane" )

@@ -3436,6 +3436,18 @@ namespace meq
 			std::vector<double> const &midplaneGaugeCrossings() const;
 
 			/**
+			 * THE KNOTS THEMSELVES TO START THE NEXT SOLVE FROM, R_0k as
+			 * midplaneGaugeCrossings() returned them, taken verbatim -- not
+			 * through an interpolant, which returns them to round-off and not
+			 * to the bit. What a warm resolve hands over beside
+			 * setInitialState(), so that an exact restart is exact in the
+			 * knots too. Ahead of setMidplaneCrossingInitial(); read by every
+			 * solve whose knot count it matches until an empty vector clears
+			 * it.
+			 */
+			void setMidplaneGaugeCrossingsInitial( std::vector<double> crossings );
+
+			/**
 			 * THE WHOLE ITERATE TO START THE NEXT SOLVE FROM: ( q, psi, psihat )
 			 * as state() returned it from a solve on this mesh, and the exterior
 			 * coefficients as exteriorCoefficients() did. Overrides the initial
@@ -3632,9 +3644,18 @@ namespace meq
 			 * (addReactionFaceColumns()), and the refinement's applied J
 			 * subtracts its non-affine part (applyRetainedJacobian()).
 			 *
+			 * THE MIDPLANE GAUGE'S KNOTS ARE THE LAST K BORDERS (DM3,
+			 * MANTA-EQUILIBRIUM-PLAN.md): R_0k where the last solve on this
+			 * solver left them (midplaneGaugeCrossings()), the source's
+			 * crossing installed through them; columns assembleGaugeColumns()
+			 * with addReactionFaceGaugeColumns()'s face share under a following
+			 * tau, rows midplaneCovector() at R_0k, corner dpsi/dR there and
+			 * -Psi_k, -( 1 - Psi_k ) against psi_ax and psi_bnd -- the bordered
+			 * Newton's block. K more back-solves than the labels alone.
+			 *
 			 * Refused, with the reason: a prescribed current, the free
-			 * circuit currents, an inverse solve, the bordered midplane gauge
-			 * and an anisotropy.
+			 * circuit currents, an inverse solve and an anisotropy; and the
+			 * midplane gauge on a solver whose last solve left no knots.
 			 */
 			void linearise( mfem::Vector const &state );
 
@@ -3647,13 +3668,17 @@ namespace meq
 			/// Where each border sits in solveLinearised()'s @a ds: -1 for
 			/// one not carried. The X-point's two are ( R_X, z_X ) from
 			/// xPoint, located at the linearised state at ( xPointR, xPointZ );
-			/// the exterior modes are consecutive from firstMode.
+			/// the exterior modes are consecutive from firstMode, and the
+			/// midplane gauge's gaugeKnots knots, R_0k at Psi_k =
+			/// k/( gaugeKnots - 1 ), from firstGauge.
 			struct LinearisedBorders
 			{
 				int axis = -1;
 				int boundary = -1;
 				int xPoint = -1;
 				int firstMode = -1;
+				int firstGauge = -1;
+				int gaugeKnots = 0;
 				int count = 0;
 				double xPointR = 0.0;
 				double xPointZ = 0.0;
@@ -3700,6 +3725,18 @@ namespace meq
 			void linearisedTangent( mfem::Vector const &dRdp, std::vector<double> const &dCdp,
 			                        mfem::Coefficient *boundaryDerivative, mfem::Vector &dx,
 			                        std::vector<double> &ds, int passes = linearisedRefinementPasses );
+
+			/**
+			 * [ J C ; B D ] [ @a dx ; @a ds ] AT THE HELD LINEARISATION, J
+			 * APPLIED as solveLinearised()'s refinement applies it and not
+			 * through the factors: @a out state-sized, its essential trace
+			 * rows zero, and @a borders one per border. What a test checks a
+			 * solve's residual with, in either build.
+			 * @throws std::logic_error when no valid linearisation is held, or
+			 *         for a @a ds that is not one per border.
+			 */
+			void applyLinearised( mfem::Vector const &dx, std::vector<double> const &ds, mfem::Vector &out,
+			                      std::vector<double> &borders ) const;
 
 			/**
 			 * AN ESTIMATE OF 1/sigma_min OF THE HELD BORDERED MATRIX, from the
@@ -8847,6 +8884,7 @@ namespace meq
 			/// midplaneGaugeCrossings().
 			int midplaneGaugeKnotCount = defaultMidplaneGaugeKnots;
 			std::shared_ptr<Profile const> midplaneCrossingStart;
+			std::vector<double> midplaneCrossingKnotsStart;
 			std::vector<double> midplaneGaugeCrossingValues;
 
 			/// setInitialState(), consumed by the next solve.

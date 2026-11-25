@@ -682,8 +682,8 @@ namespace meq
 	// maps one onto the other in one switch with no default.
 	enum class RotatingGaugeType
 	{
-		FixedRadius,    // "fixed-radius": phi_0( ReferenceRadius ) = 0, the default
-		Midplane,       // "midplane": phi_0 = 0 where each surface crosses z = 0
+		FixedRadius,    // "fixed-radius": phi_0( ReferenceRadius ) = 0, off a box
+		Midplane,       // "midplane": phi_0 = 0 where each surface crosses z = 0, a box's default
 		VacuumMidplane  // "vacuum-midplane": where the VACUUM's surface crosses it
 	};
 
@@ -719,8 +719,11 @@ namespace meq
 		// agree on this first. Zero, and refused if given, under the two
 		// midplane gauges, which have no constant radius.
 		double referenceRadius = 1.0;
-		// Gauge: "fixed-radius" (the default), "midplane" or "vacuum-midplane",
-		// docs/rotation.rst, The gauge. The midplane gauge makes each Density the
+		// Gauge: "fixed-radius", "midplane" or "vacuum-midplane",
+		// docs/rotation.rst, The gauge. The default is "midplane" beside
+		// SupportShape = "box" with no ReferenceRadius, "fixed-radius"
+		// otherwise: a fixed R_ref need not cut every flux surface of a
+		// mirror (MANTA-EQUILIBRIUM-PLAN.md, DM3). The midplane gauge makes each Density the
 		// physical density where its flux surface crosses z = 0, which keeps a
 		// high-Mach, multi-species mirror's densities within a double; it needs psi
 		// monotone along z = 0, so it is accepted only on a mirror --

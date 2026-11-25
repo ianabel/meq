@@ -34,7 +34,8 @@ GF1 in the fixed-radius gauge: Newton floors at 1e-6, set by R_ref; and the
 coupled runs' resolution ladder
 Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-11, not yet
 written; instruments in tests/convergence/BandEdgeSweep.cpp, disabled, run by
-name). HELD by the user's status review, 2026-11-23: no decision taken.
+name). DECIDED by the user, 2026-11-23: mirrors run in the midplane gauge
+(DM3), so the fixed radius's floor is no longer on the coupling's path.
 ================================================================================
 
   WHAT IS ESTABLISHED. GF1 re-posed in the fixed-radius gauge (its electron
@@ -62,12 +63,8 @@ name). HELD by the user's status review, 2026-11-23: no decision taken.
   so the gauge's re-referenced centrifugal factor on carbon degrades the
   tables' representation of the same plasma, and with it Newton.
   WHAT IS NOT KNOWN. How a fixed representation error floors Newton when the
-  Jacobian is F's own derivative. Whether DM3 should take a reference near the
-  crossings, the vacuum-midplane gauge (unmeasured on GF1 beyond its k = 2 L0
-  start, which refuses doubly cut elements), or the midplane gauge in sessions
-  (linearise()'s refusal: the gauge knots as 32 more borders, the columns
-  already members, the rows to factor out of solve(); scoped in the
-  coordinator's report).
+  Jacobian is F's own derivative: open for the fixed radius as an explicit
+  option, with its caveat in docs/rotation.rst.
   THE LADDER (midplane gauge, following tau, cut rule, cold; 12 Gauss lines,
   33 nodes) solved k = 2 L0 to L2 and k = 3 L0 to L2 in 24.7 to 110.8 s; the
   slot table against k = 4 L2 is not in, because the extraction's fit takes

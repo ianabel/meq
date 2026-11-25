@@ -4908,8 +4908,8 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 			            source.name );
 }
 
-/// `[source] Gauge`: THE MIDPLANE GAUGE IS A MIRROR'S, AND EVERYWHERE ELSE IT IS
-/// REFUSED BY NAME. It parses on the boxed rotating
+/// `[source] Gauge`: THE MIDPLANE GAUGE IS A MIRROR'S, ITS DEFAULT, AND
+/// EVERYWHERE ELSE IT IS REFUSED BY NAME. It parses on the boxed rotating
 /// source and carries no radius; it is refused beside a ReferenceRadius it
 /// would not read, without Normalised (no bordered Newton to re-tabulate it),
 /// on a one-sided support (a tokamak's, whose midplane crosses every surface
@@ -4924,9 +4924,14 @@ BOOST_AUTO_TEST_CASE( the_midplane_gauge_is_a_mirrors_and_refused_elsewhere )
 		BOOST_TEST( c.getSource().getRotating().referenceRadius == 0.0 );
 	}
 	{
-		// The default, and spelled out.
+		// THE DEFAULT BESIDE A BOX IS THE MIDPLANE (MANTA-EQUILIBRIUM-PLAN.md,
+		// DM3); a ReferenceRadius states the fixed radius; and spelled out.
 		meq::Configuration const d = parse( rotatingSource( boxScalars, electrodeTable + limiterTable ) );
-		BOOST_TEST( ( d.getSource().getRotating().gauge == meq::RotatingGaugeType::FixedRadius ) );
+		BOOST_TEST( ( d.getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane ) );
+		meq::Configuration const f = parse( rotatingSource( boxScalars + "ReferenceRadius = 0.213\n",
+		                                                    electrodeTable + limiterTable ) );
+		BOOST_TEST( ( f.getSource().getRotating().gauge == meq::RotatingGaugeType::FixedRadius ) );
+		BOOST_TEST( f.getSource().getRotating().referenceRadius == 0.213 );
 		meq::Configuration const e = parse( rotatingSource(
 			boxScalars + "Gauge = \"fixed-radius\"\nReferenceRadius = 0.213\n", electrodeTable + limiterTable ) );
 		BOOST_TEST( ( e.getSource().getRotating().gauge == meq::RotatingGaugeType::FixedRadius ) );

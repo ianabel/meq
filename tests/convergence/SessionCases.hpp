@@ -10,7 +10,11 @@
  * tests/data/mirror-rotating.toml -- examples/mirror-rotating.toml at the
  * suite's resolution, the rotating source beside a box on the cut rule by
  * default -- with its four tables handed in, in psi_n, the session's label
- * (MANTA-EQUILIBRIUM-PLAN.md section 8.3, DM1).
+ * (MANTA-EQUILIBRIUM-PLAN.md section 8.3, DM1), in the midplane gauge, a
+ * mirror session's (DM3): the fixture's ReferenceRadius taken out, so the
+ * box's default gauge reads its tables where each surface crosses z = 0 --
+ * another plasma than the fixed radius's, as RotatingMirror's midplane
+ * variant is, and one the bordered Newton solves quadratically (M-284).
  */
 
 #include <boost/test/unit_test.hpp>
@@ -203,6 +207,7 @@ namespace meq::test::session
 			text.replace( at, from.size(), to );
 		};
 		replace( "\nFile = \"mirror-rotating.msh\"\n", "\nFile = \"session-mirror.msh\"\n" );
+		replace( "\nReferenceRadius = 0.213\n", "\n" );
 		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( degree )
 		                                      + ( cutRule ? "\n" : "\nCutRule = false\n" ) );
 		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( mirrorScratch() ) + "\"\n" );

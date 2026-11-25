@@ -1560,3 +1560,93 @@ BOOST_AUTO_TEST_CASE( theFixedRadiusStallAgainstTheReferenceRadius, *boost::unit
 		std::fflush( stdout );
 	}
 }
+
+/*
+ * GF1 THROUGH A SESSION IN THE MIDPLANE GAUGE (MANTA-EQUILIBRIUM-PLAN.md, DM3,
+ * MC-0): the gauge's knots ride the snapshot as border unknowns. k = 2 on the
+ * case's mesh, the cut rule and the host's following tau, as a coupled run
+ * poses it: an unchanged resolve takes no step and keeps the state and the
+ * knots to the bit; Omega 1% up, resolved warm, reaches a cold run's state,
+ * labels and knots to MEQ's 5e-7.
+ */
+BOOST_AUTO_TEST_CASE( gf1ResolvesWarmInTheMidplaneGauge )
+{
+	std::filesystem::create_directories( scratch );
+	std::string text = configText( "session", meq::mirrorBandEdgeDefault, false );
+	{
+		std::size_t const at = text.find( "\nTauScaling = \"diffusion\"\nTau = 30.0\n" );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		text.replace( at, std::strlen( "\nTauScaling = \"diffusion\"\nTau = 30.0\n" ), "\n" );
+		// AT GF1'S OWN 1e-14 AN UNCHANGED RESTART TAKES A STEP: it starts at
+		// the converged residual, 2.3e-13, which the first solve accepted on
+		// its relative tolerance (M-493's class). At 1e-12 the first solve
+		// stops on the same step and the restart starts under it.
+		std::size_t const tolerance = text.find( "\nNewtonAbsoluteTolerance = 1.0e-14\n" );
+		BOOST_TEST_REQUIRE( tolerance != std::string::npos );
+		text.replace( tolerance, std::strlen( "\nNewtonAbsoluteTolerance = 1.0e-14\n" ),
+		              "\nNewtonAbsoluteTolerance = 1.0e-12\n" );
+		std::string const mesh = std::string( scratch ) + "/session-mesh.toml";
+		std::ofstream( mesh ) << text;
+		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
+		                                  + mesh + " > " + scratch + "/session-mesh.log 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make GF1's mesh" );
+	}
+	meq::ProfileTable faster;
+	faster.abscissa = meq::ProfileAbscissa::Psi;
+	for ( meq::Knot k : readTable( "omega" ) )
+	{
+		k.value *= 1.01;
+		k.derivative *= 1.01;
+		faster.knots.push_back( k );
+	}
+	auto options = [ & ]()
+	{
+		meq::RunOptions o;
+		o.configPath = "session.toml";
+		o.configText = text;
+		o.meshReady = true;
+		o.version = "BandEdgeSweep";
+		return o;
+	};
+	meq::Run run( options() );
+	BOOST_TEST_REQUIRE( run.prepare() == 0 );
+	BOOST_TEST_REQUIRE( run.solve() == 0 );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run.snapshot();
+	BOOST_TEST_REQUIRE( !first->midplaneGaugeCrossings.empty(), "GF1 is in the midplane gauge" );
+
+	BOOST_TEST_REQUIRE( run.resolve( {} ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const again = run.snapshot();
+	BOOST_TEST( again->newtonIterations == 0 );
+	BOOST_TEST( again->state == first->state );
+	BOOST_TEST( again->midplaneGaugeCrossings == first->midplaneGaugeCrossings );
+
+	BOOST_TEST_REQUIRE( run.resolve( { { "Omega", faster } } ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run.snapshot();
+	meq::RunOptions coldOptions = options();
+	coldOptions.profiles[ "Omega" ] = faster;
+	meq::Run cold( coldOptions );
+	BOOST_TEST_REQUIRE( cold.prepare() == 0 );
+	BOOST_TEST_REQUIRE( cold.solve() == 0 );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const reference = cold.snapshot();
+	auto gap = []( std::vector<double> const &a, std::vector<double> const &b )
+	{
+		BOOST_TEST_REQUIRE( a.size() == b.size() );
+		double worst = 0.0, scale = 0.0;
+		for ( std::size_t i = 0; i < a.size(); ++i )
+		{
+			worst = std::max( worst, std::abs( a[ i ] - b[ i ] ) );
+			scale = std::max( scale, std::abs( b[ i ] ) );
+		}
+		return worst/scale;
+	};
+	double const state = gap( warm->state, reference->state );
+	double const knots = gap( warm->midplaneGaugeCrossings, reference->midplaneGaugeCrossings );
+	double const labels = std::max( std::abs( warm->psiInner - reference->psiInner )/std::abs( reference->psiInner ),
+	                                 std::abs( warm->psiBoundary - reference->psiBoundary )/std::abs( reference->psiBoundary ) );
+	std::printf( "\n  GF1 THROUGH A SESSION, midplane gauge, Omega 1%% up: warm %d Newton steps, cold %d; "
+	             "warm against cold: state %.3e, labels %.3e, knots %.3e\n", warm->newtonIterations,
+	             reference->newtonIterations, state, labels, knots );
+	BOOST_TEST( state < 5.0e-7, "the warm resolve's state is " << state << " of its max from the cold run's" );
+	BOOST_TEST( labels < 5.0e-7, "a label is " << labels << " from the cold run's" );
+	BOOST_TEST( knots < 5.0e-7, "a knot is " << knots << " from the cold run's" );
+}

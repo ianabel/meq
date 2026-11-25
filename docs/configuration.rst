@@ -726,7 +726,8 @@ under a Solov'ev source is an unknown key, not an ignored one.
      - ``1.0``
      - Scales for whichever form was given.
    * - ``Gauge``
-     - ``"fixed-radius"``
+     - ``"midplane"`` beside ``SupportShape = "box"`` with no
+       ``ReferenceRadius``; ``"fixed-radius"`` otherwise
      - **Where the electrostatic potential is pinned on each flux surface**, and
        so where each ``Density`` is the physical density: ``"fixed-radius"`` at
        ``ReferenceRadius``, ``"midplane"`` where each surface crosses
@@ -739,7 +740,11 @@ under a Solov'ev source is an unknown key, not an ignored one.
        is also refused unless ``[conductors]`` subtracts them and
        ``[boundary] Type = "zero"``, and a run whose profiles leave :math:`F`
        standing at a label of the box on that curve is refused before it
-       solves. See :ref:`rotation-gauge`.
+       solves. A mirror's default is ``"midplane"``: a fixed radius need not
+       cut every flux surface, and a surface it misses is re-referenced through
+       a Boltzmann factor at a radius the surface never reaches. A mirror that
+       gives ``ReferenceRadius`` keeps the fixed radius. See
+       :ref:`rotation-gauge`.
    * - ``ReferenceRadius``
      - ``1.0``
      - **The fixed-radius gauge's radius**: where the electrostatic potential
