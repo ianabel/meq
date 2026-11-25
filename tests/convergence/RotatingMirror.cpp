@@ -4897,6 +4897,34 @@ BOOST_AUTO_TEST_CASE( warmAndColdAgainstDouble, *boost::unit_test::disabled() )
 		residual( "the warm answer", warm->solver->state() );
 	}
 	std::string const doubleAnswer = std::string( fileEnv ) + ".xd";
+	// THE CONDUCTOR MOMENTS the exterior rows subtract, geometry and
+	// prescribed currents alone: double writes them, single compares.
+	{
+		std::vector<double> outside, inside;
+		cold->solver->conductorMomentsOnGamma( *cold->dtn, outside, inside );
+		std::string const momentsFile = std::string( fileEnv ) + ".moments";
+		if ( !single )
+		{
+			std::FILE *out = std::fopen( momentsFile.c_str(), "w" );
+			BOOST_TEST_REQUIRE( out != nullptr );
+			for ( std::size_t m = 0; m < inside.size(); ++m )
+				std::fprintf( out, "%.17g %.17g\n", outside[ m ], inside[ m ] );
+			std::fclose( out );
+		}
+		else if ( std::ifstream( momentsFile ).good() )
+		{
+			std::ifstream in( momentsFile );
+			double largest = 0.0, apart = 0.0;
+			for ( std::size_t m = 0; m < inside.size(); ++m )
+			{
+				double o = 0.0, i = 0.0;
+				in >> o >> i;
+				largest = std::max( largest, std::abs( i ) );
+				apart = std::max( apart, std::abs( inside[ m ] - i ) + std::abs( outside[ m ] - o ) );
+			}
+			std::printf( "    the conductor moments, single against double: %.3e, the largest %.3e\n", apart, largest );
+		}
+	}
 	if ( single && std::ifstream( doubleAnswer ).good() )
 	{
 		// DOUBLE'S ANSWER, rounded to float by the read, in single's residual.

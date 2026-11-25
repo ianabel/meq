@@ -26063,5 +26063,9 @@ So single's exterior rows part from double's by 4.8e-9 at the same state, and
 single's exterior coefficients settle 1.7e-7 of the largest (2.41) from
 double's to answer it: the largest term still between the builds, ahead of
 the field's 6.1e-10. The conductor moments those rows subtract are of the
-coefficients' size and taken with the sweep's `real_t` weights and normals;
-that they are the term is not yet measured.
+coefficients' size and taken with the sweep's `real_t` weights and normals
+(`mfem::ExtensionBoundaryQuadrature`): measured across the builds, they part
+by 2.9e-8 of a largest 0.186, 1.6e-7 of it -- `real_t`'s rounding of an
+`O( 1 )` integral, the size the rows' miss needs. That the moments are the
+whole of the rows' miss is not separated: the rows' own sweep shares the
+weights.
