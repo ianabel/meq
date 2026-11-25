@@ -1,0 +1,1358 @@
+#include "InverseBand.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+#include <Eigen/Dense>
+
+namespace meq
+{
+	namespace
+	{
+		constexpr double pi = 3.14159265358979323846;
+
+		// The CGL node j of n + 1 on [ -1, 1 ], ascending, exactly symmetric.
+		double lobattoNode( std::size_t j, std::size_t n )
+		{
+			return std::sin( pi*( 2.0*static_cast<double>( j ) - static_cast<double>( n ) )
+			                 /( 2.0*static_cast<double>( n ) ) );
+		}
+
+		// The barycentric weight of node j: ( -1 )^j, halved at the ends.
+		double lobattoWeight( std::size_t j, std::size_t n )
+		{
+			double const sign = ( j % 2 == 0 ) ? 1.0 : -1.0;
+			return ( j == 0 || j == n ) ? 0.5*sign : sign;
+		}
+
+		enum class NodeKind
+		{
+			Interior,
+			Edge,
+			End,
+			InterfaceLeft,       ///< X continuous across the interface
+			InterfaceRight,      ///< X_sigma continuous across it
+			EdgeInterfaceRight   ///< on an edge: its flux, and | X_sigma | continuous
+		};
+
+		NodeKind kindOf( std::size_t i, std::size_t j, std::size_t np, std::size_t ns, bool periodic,
+		                 std::vector<std::size_t> const &interfaces )
+		{
+			if ( !periodic && ( j == 0 || j + 1 == ns ) )
+				return NodeKind::End;
+			bool const edge = i == 0 || i + 1 == np;
+			for ( std::size_t left : interfaces )
+			{
+				if ( j == left )
+					return NodeKind::InterfaceLeft;
+				if ( j == left + 1 )
+					return edge ? NodeKind::EdgeInterfaceRight : NodeKind::InterfaceRight;
+			}
+			if ( edge )
+				return NodeKind::Edge;
+			return NodeKind::Interior;
+		}
+
+		/// An axis in the working precision.
+		template <typename T>
+		struct WorkingAxis
+		{
+			std::vector<double> nodes;
+			std::vector<T> derivative;
+			std::vector<std::size_t> interfaces;
+			std::size_t size() const { return nodes.size(); }
+		};
+
+		template <typename T>
+		WorkingAxis<T> working( BandAxis const &axis )
+		{
+			WorkingAxis<T> out;
+			out.nodes = axis.nodes;
+			out.derivative.assign( axis.derivative.begin(), axis.derivative.end() );
+			out.interfaces = axis.interfaces;
+			return out;
+		}
+
+		template <typename T>
+		using Matrix = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic>;
+
+		/*
+		 * A FUNCTIONAL OF THE NODAL VALUES THAT ONE NODE'S DERIVED QUANTITIES
+		 * DEPEND ON LINEARLY: c_Rs dR_sigma + c_Zs dZ_sigma + c_Rp dR_psi +
+		 * c_Zp dZ_psi + c_R dR + c_Z dZ, all at node ( a, b ). Added into a
+		 * Jacobian row with weight w, the sigma derivatives spread along the
+		 * node's psi line and the psi derivatives along its sigma line.
+		 */
+		template <typename T>
+		struct Local
+		{
+			T rs = 0, zs = 0, rp = 0, zp = 0, r = 0, z = 0;
+		};
+
+		// The Jacobian is ROW-MAJOR, 2 N x 2 N: every write of a row lands in
+		// that row's own 2 N entries.
+		template <typename T>
+		void addLocal( std::vector<T> &jacobian, std::size_t row, std::size_t a, std::size_t b, T w,
+		               Local<T> const &c, WorkingAxis<T> const &psiAxis,
+		               WorkingAxis<T> const &sigmaAxis )
+		{
+			std::size_t const np = psiAxis.size();
+			std::size_t const ns = sigmaAxis.size();
+			std::size_t const n = np*ns;
+			std::size_t const node = a*ns + b;
+			T *const r = jacobian.data() + row*2*n;
+			T *const zRow = r + n;
+			r[ node ] += w*c.r;
+			zRow[ node ] += w*c.z;
+			if ( c.rs != T( 0 ) || c.zs != T( 0 ) )
+			{
+				T const *const d = sigmaAxis.derivative.data() + b*ns;
+				T const wr = w*c.rs, wz = w*c.zs;
+				for ( std::size_t l = 0; l < ns; ++l )
+				{
+					r[ a*ns + l ] += wr*d[ l ];
+					zRow[ a*ns + l ] += wz*d[ l ];
+				}
+			}
+			if ( c.rp != T( 0 ) || c.zp != T( 0 ) )
+			{
+				T const *const d = psiAxis.derivative.data() + a*np;
+				T const wr = w*c.rp, wz = w*c.zp;
+				for ( std::size_t k = 0; k < np; ++k )
+				{
+					r[ k*ns + b ] += wr*d[ k ];
+					zRow[ k*ns + b ] += wz*d[ k ];
+				}
+			}
+		}
+
+		/*
+		 * THE RESIDUAL, AND ITS JACOBIAN WHERE ASKED, AT ( radius, z ), in the
+		 * working precision T. The callbacks are double.
+		 */
+		template <typename T>
+		void evaluate( InverseBandProblem const &problem, WorkingAxis<T> const &psiAxis,
+		               WorkingAxis<T> const &sigmaAxis, bool periodic,
+		               std::vector<T> const &radius, std::vector<T> const &z,
+		               std::vector<T> &residual, std::vector<T> *jacobian )
+		{
+			std::size_t const np = psiAxis.size();
+			std::size_t const ns = sigmaAxis.size();
+			std::size_t const n = np*ns;
+
+			// The first derivatives at every node.
+			std::vector<T> rp( n, T( 0 ) ), zp( n, T( 0 ) ), rs( n, T( 0 ) ), zs( n, T( 0 ) );
+			for ( std::size_t i = 0; i < np; ++i )
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					T sumRp = 0, sumZp = 0, sumRs = 0, sumZs = 0;
+					for ( std::size_t k = 0; k < np; ++k )
+					{
+						T const d = psiAxis.derivative[ i*np + k ];
+						sumRp += d*radius[ k*ns + j ];
+						sumZp += d*z[ k*ns + j ];
+					}
+					for ( std::size_t l = 0; l < ns; ++l )
+					{
+						T const d = sigmaAxis.derivative[ j*ns + l ];
+						sumRs += d*radius[ i*ns + l ];
+						sumZs += d*z[ i*ns + l ];
+					}
+					rp[ i*ns + j ] = sumRp;
+					zp[ i*ns + j ] = sumZp;
+					rs[ i*ns + j ] = sumRs;
+					zs[ i*ns + j ] = sumZs;
+				}
+
+			// D, the two fluxes of the divergence, and the arc length's square.
+			std::vector<T> jac( n ), a( n ), b( n ), q( n );
+			for ( std::size_t m = 0; m < n; ++m )
+			{
+				jac[ m ] = rp[ m ]*zs[ m ] - rs[ m ]*zp[ m ];
+				T const rd = radius[ m ]*jac[ m ];
+				q[ m ] = rs[ m ]*rs[ m ] + zs[ m ]*zs[ m ];
+				a[ m ] = q[ m ]/rd;
+				b[ m ] = ( rs[ m ]*rp[ m ] + zs[ m ]*zp[ m ] )/rd;
+			}
+
+			// The nodes each callback is asked about.
+			std::vector<std::size_t> interior, onFlux;
+			for ( std::size_t i = 0; i < np; ++i )
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					NodeKind const kind = kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces );
+					if ( kind == NodeKind::Interior )
+						interior.push_back( i*ns + j );
+					else if ( kind == NodeKind::Edge || kind == NodeKind::End || kind == NodeKind::EdgeInterfaceRight )
+						onFlux.push_back( i*ns + j );
+				}
+
+			std::vector<double> sourcePsi, sourceSigma, sourceR, sourceZ, value, dFdR, dFdZ;
+			for ( std::size_t m : interior )
+			{
+				sourcePsi.push_back( psiAxis.nodes[ m/ns ] );
+				sourceSigma.push_back( sigmaAxis.nodes[ m%ns ] );
+				sourceR.push_back( static_cast<double>( radius[ m ] ) );
+				sourceZ.push_back( static_cast<double>( z[ m ] ) );
+			}
+			if ( !interior.empty() )
+				problem.source( sourcePsi, sourceSigma, sourceR, sourceZ, value, dFdR, dFdZ );
+
+			std::vector<double> fluxR, fluxZ, psi, psiR, psiZ;
+			for ( std::size_t m : onFlux )
+			{
+				fluxR.push_back( static_cast<double>( radius[ m ] ) );
+				fluxZ.push_back( static_cast<double>( z[ m ] ) );
+			}
+			if ( !onFlux.empty() )
+				problem.flux( fluxR, fluxZ, psi, psiR, psiZ );
+
+			residual.assign( 2*n, T( 0 ) );
+			if ( jacobian )
+				jacobian->assign( 4*n*n, T( 0 ) );
+			auto entry = [ & ]( std::size_t row, std::size_t col ) -> T &
+			{
+				return ( *jacobian )[ row*2*n + col ];
+			};
+
+			// The arc length's condition, wherever a node's second equation is it.
+			auto angleRow = [ & ]( std::size_t i, std::size_t j )
+			{
+				std::size_t const row = n + i*ns + j;
+				T sum = 0;
+				for ( std::size_t l = 0; l < ns; ++l )
+					sum += sigmaAxis.derivative[ j*ns + l ]*q[ i*ns + l ];
+				residual[ row ] = sum;
+				if ( !jacobian )
+					return;
+				for ( std::size_t l = 0; l < ns; ++l )
+				{
+					Local<T> c;
+					c.rs = T( 2 )*rs[ i*ns + l ];
+					c.zs = T( 2 )*zs[ i*ns + l ];
+					addLocal( *jacobian, row, i, l, sigmaAxis.derivative[ j*ns + l ], c, psiAxis, sigmaAxis );
+				}
+			};
+
+			// The inverse Grad-Shafranov equation at interior node ( i, j ).
+			std::size_t sourceIndex = 0;
+			auto equilibriumRow = [ & ]( std::size_t i, std::size_t j )
+			{
+				std::size_t const row = i*ns + j;
+				std::size_t const node = row;
+				T divergence = 0;
+				for ( std::size_t k = 0; k < np; ++k )
+					divergence += psiAxis.derivative[ i*np + k ]*a[ k*ns + j ];
+				for ( std::size_t l = 0; l < ns; ++l )
+					divergence -= sigmaAxis.derivative[ j*ns + l ]*b[ i*ns + l ];
+				T const r = radius[ node ];
+				T const d = jac[ node ];
+				T const g = r/d;
+				residual[ row ] = g*divergence + T( value[ sourceIndex ] );
+				if ( jacobian )
+				{
+					// d( psi-flux ) along the node's psi line.
+					for ( std::size_t k = 0; k < np; ++k )
+					{
+						std::size_t const m = k*ns + j;
+						T const rdm = radius[ m ]*jac[ m ];
+						Local<T> c;
+						c.rs = T( 2 )*rs[ m ]/rdm + a[ m ]*zp[ m ]/jac[ m ];
+						c.zs = T( 2 )*zs[ m ]/rdm - a[ m ]*rp[ m ]/jac[ m ];
+						c.rp = -a[ m ]*zs[ m ]/jac[ m ];
+						c.zp = a[ m ]*rs[ m ]/jac[ m ];
+						c.r = -a[ m ]/radius[ m ];
+						addLocal( *jacobian, row, k, j, g*psiAxis.derivative[ i*np + k ], c, psiAxis, sigmaAxis );
+					}
+					// -d( sigma-flux ) along its sigma line.
+					for ( std::size_t l = 0; l < ns; ++l )
+					{
+						std::size_t const m = i*ns + l;
+						T const rdm = radius[ m ]*jac[ m ];
+						Local<T> c;
+						c.rs = rp[ m ]/rdm + b[ m ]*zp[ m ]/jac[ m ];
+						c.zs = zp[ m ]/rdm - b[ m ]*rp[ m ]/jac[ m ];
+						c.rp = rs[ m ]/rdm - b[ m ]*zs[ m ]/jac[ m ];
+						c.zp = zs[ m ]/rdm + b[ m ]*rs[ m ]/jac[ m ];
+						c.r = -b[ m ]/radius[ m ];
+						addLocal( *jacobian, row, i, l, -g*sigmaAxis.derivative[ j*ns + l ], c, psiAxis, sigmaAxis );
+					}
+					// The prefactor R/D, and F's own slopes.
+					T const e = -divergence*r/( d*d );
+					Local<T> c;
+					c.rp = e*zs[ node ];
+					c.zs = e*rp[ node ];
+					c.rs = -e*zp[ node ];
+					c.zp = -e*rs[ node ];
+					c.r = divergence/d + T( dFdR[ sourceIndex ] );
+					c.z = T( dFdZ[ sourceIndex ] );
+					addLocal( *jacobian, row, i, j, T( 1 ), c, psiAxis, sigmaAxis );
+				}
+				++sourceIndex;
+			};
+
+			std::size_t fluxIndex = 0;
+			for ( std::size_t i = 0; i < np; ++i )
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					std::size_t const node = i*ns + j;
+					double const level = psiAxis.nodes[ i ];
+					switch ( kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces ) )
+					{
+						case NodeKind::InterfaceLeft:
+						{
+							// Position continuous: this node and its partner.
+							residual[ node ] = radius[ node ] - radius[ node + 1 ];
+							residual[ n + node ] = z[ node ] - z[ node + 1 ];
+							if ( jacobian )
+							{
+								entry( node, node ) = T( 1 );
+								entry( node, node + 1 ) = T( -1 );
+								entry( n + node, n + node ) = T( 1 );
+								entry( n + node, n + node + 1 ) = T( -1 );
+							}
+							break;
+						}
+						case NodeKind::InterfaceRight:
+						{
+							// X_sigma continuous: each side by its own domain's row.
+							residual[ node ] = rs[ node - 1 ] - rs[ node ];
+							residual[ n + node ] = zs[ node - 1 ] - zs[ node ];
+							if ( jacobian )
+							{
+								Local<T> cr, cz;
+								cr.rs = T( 1 );
+								cz.zs = T( 1 );
+								addLocal( *jacobian, node, i, j - 1, T( 1 ), cr, psiAxis, sigmaAxis );
+								addLocal( *jacobian, node, i, j, T( -1 ), cr, psiAxis, sigmaAxis );
+								addLocal( *jacobian, n + node, i, j - 1, T( 1 ), cz, psiAxis, sigmaAxis );
+								addLocal( *jacobian, n + node, i, j, T( -1 ), cz, psiAxis, sigmaAxis );
+							}
+							break;
+						}
+						case NodeKind::EdgeInterfaceRight:
+						{
+							// On the edge's contour, and the arc length's speed continuous.
+							residual[ node ] = T( psi[ fluxIndex ] - level );
+							residual[ n + node ] = q[ node - 1 ] - q[ node ];
+							if ( jacobian )
+							{
+								entry( node, node ) = T( psiR[ fluxIndex ] );
+								entry( node, n + node ) = T( psiZ[ fluxIndex ] );
+								Local<T> left, right;
+								left.rs = T( 2 )*rs[ node - 1 ];
+								left.zs = T( 2 )*zs[ node - 1 ];
+								right.rs = T( 2 )*rs[ node ];
+								right.zs = T( 2 )*zs[ node ];
+								addLocal( *jacobian, n + node, i, j - 1, T( 1 ), left, psiAxis, sigmaAxis );
+								addLocal( *jacobian, n + node, i, j, T( -1 ), right, psiAxis, sigmaAxis );
+							}
+							++fluxIndex;
+							break;
+						}
+						case NodeKind::Interior:
+							equilibriumRow( i, j );
+							angleRow( i, j );
+							break;
+						case NodeKind::Edge:
+							residual[ node ] = T( psi[ fluxIndex ] - level );
+							if ( jacobian )
+							{
+								entry( node, node ) = T( psiR[ fluxIndex ] );
+								entry( node, n + node ) = T( psiZ[ fluxIndex ] );
+							}
+							angleRow( i, j );
+							++fluxIndex;
+							break;
+						case NodeKind::End:
+						{
+							double height = 0.0, slope = 0.0;
+							BandEnd const &end = ( j == 0 ) ? problem.lowerEnd : problem.upperEnd;
+							end( static_cast<double>( radius[ node ] ), height, slope );
+							residual[ node ] = T( static_cast<double>( z[ node ] ) - height );
+							residual[ n + node ] = T( psi[ fluxIndex ] - level );
+							if ( jacobian )
+							{
+								entry( node, node ) = T( -slope );
+								entry( node, n + node ) = T( 1 );
+								entry( n + node, node ) = T( psiR[ fluxIndex ] );
+								entry( n + node, n + node ) = T( psiZ[ fluxIndex ] );
+							}
+							++fluxIndex;
+							break;
+						}
+					}
+				}
+		}
+
+		template <typename T>
+		std::vector<T> determinants( WorkingAxis<T> const &psiAxis, WorkingAxis<T> const &sigmaAxis,
+		                             std::vector<T> const &radius, std::vector<T> const &z )
+		{
+			std::size_t const np = psiAxis.size();
+			std::size_t const ns = sigmaAxis.size();
+			std::vector<T> out( np*ns );
+			for ( std::size_t i = 0; i < np; ++i )
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					T rp = 0, zp = 0, rs = 0, zs = 0;
+					for ( std::size_t k = 0; k < np; ++k )
+					{
+						rp += psiAxis.derivative[ i*np + k ]*radius[ k*ns + j ];
+						zp += psiAxis.derivative[ i*np + k ]*z[ k*ns + j ];
+					}
+					for ( std::size_t l = 0; l < ns; ++l )
+					{
+						rs += sigmaAxis.derivative[ j*ns + l ]*radius[ i*ns + l ];
+						zs += sigmaAxis.derivative[ j*ns + l ]*z[ i*ns + l ];
+					}
+					out[ i*ns + j ] = rp*zs - rs*zp;
+				}
+			return out;
+		}
+
+		// The first node, if any, at which the map folds: D ( psi_b - psi_a ) <= 0.
+		template <typename T>
+		bool folds( std::vector<T> const &jac, double orientation, std::size_t &where )
+		{
+			for ( std::size_t m = 0; m < jac.size(); ++m )
+				if ( !( static_cast<double>( jac[ m ] )*orientation > 0.0 ) )
+				{
+					where = m;
+					return true;
+				}
+			return false;
+		}
+
+		std::string foldMessage( char const *when, BandAxis const &psiAxis, BandAxis const &sigmaAxis,
+		                         std::size_t where, double d )
+		{
+			std::size_t const ns = sigmaAxis.size();
+			std::ostringstream out;
+			out.precision( 6 );
+			out << "meq::solveInverseBand: the map is not one-to-one " << when << ": D = " << d
+			    << " at node ( " << where/ns << ", " << where%ns << " ), psi = " << psiAxis.nodes[ where/ns ]
+			    << ", sigma = " << sigmaAxis.nodes[ where%ns ]
+			    << ", where D ( psi_b - psi_a ) must be positive at every node";
+			return out.str();
+		}
+
+		/*
+		 * J x = b in place, J row-major: read as column-major storage it is J's
+		 * transpose, so it is factored as it lies and solved transposed. A
+		 * caller's dense solver takes the double case where it is given.
+		 */
+		template <typename T>
+		void solveDense( InverseBandOptions const &options, std::size_t size, std::vector<T> &matrix,
+		                 std::vector<T> &rhs )
+		{
+			if constexpr ( std::is_same_v<T, double> )
+				if ( options.denseSolve )
+				{
+					options.denseSolve( size, matrix, rhs );
+					return;
+				}
+			Eigen::Map<Matrix<T>> transposed( matrix.data(), static_cast<Eigen::Index>( size ),
+			                                  static_cast<Eigen::Index>( size ) );
+			Eigen::PartialPivLU<Eigen::Ref<Matrix<T>>> lu( transposed );
+			Eigen::Map<Eigen::Matrix<T, Eigen::Dynamic, 1>> b( rhs.data(), static_cast<Eigen::Index>( size ) );
+			Eigen::Matrix<T, Eigen::Dynamic, 1> const x = lu.transpose().solve( b );
+			b = x;
+		}
+
+		template <typename T>
+		InverseBandSolution newton( InverseBandProblem const &problem, InverseBandOptions const &options,
+		                            BandAxis const &psiAxisIn, BandAxis const &sigmaAxisIn,
+		                            std::vector<double> const &radiusIn, std::vector<double> const &zIn )
+		{
+			WorkingAxis<T> const psiAxis = working<T>( psiAxisIn );
+			WorkingAxis<T> const sigmaAxis = working<T>( sigmaAxisIn );
+			bool const periodic = sigmaAxisIn.periodic;
+			std::size_t const n = psiAxis.size()*sigmaAxis.size();
+			double const orientation = problem.psiOuter > problem.psiInner ? 1.0 : -1.0;
+
+			std::vector<T> radius( radiusIn.begin(), radiusIn.end() );
+			std::vector<T> z( zIn.begin(), zIn.end() );
+
+			double extent = 0.0;
+			for ( std::size_t m = 0; m < n; ++m )
+				extent = std::max( { extent, std::abs( radiusIn[ m ] ), std::abs( zIn[ m ] ) } );
+
+			std::size_t where = 0;
+			{
+				std::vector<T> const jac = determinants( psiAxis, sigmaAxis, radius, z );
+				if ( folds( jac, orientation, where ) )
+					throw std::runtime_error( foldMessage( "at the start", psiAxisIn, sigmaAxisIn, where,
+					                                       static_cast<double>( jac[ where ] ) ) );
+			}
+
+			double tolerance = options.stepTolerance;
+			if ( tolerance == 0.0 )
+				tolerance = std::max( 1.0e-3*bandAccuracyTarget,
+				                      64.0*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
+				                                     options.dataEpsilon ) );
+			int const maxIterations = options.maxIterations > 0 ? options.maxIterations : 30;
+			int const maxHalvings = options.maxHalvings > 0 ? options.maxHalvings : 30;
+
+			InverseBandSolution out;
+			out.psiAxis = psiAxisIn;
+			out.sigmaAxis = sigmaAxisIn;
+			out.extent = extent;
+
+			std::vector<T> residual;
+			std::vector<T> jacobian;
+			std::vector<T> step( 2*n );
+			std::size_t const size = 2*n;
+			bool converged = false;
+			for ( int iteration = 0; iteration < maxIterations && !converged; ++iteration )
+			{
+				evaluate( problem, psiAxis, sigmaAxis, periodic, radius, z, residual, &jacobian );
+
+				// ROW EQUILIBRATION: the rows carry four units (F, an arc
+				// length's square per sigma, flux, length), so each is scaled
+				// by its largest entry before the factorisation, and the
+				// residual reported is the scaled one.
+				double residualNorm = 0.0;
+				for ( std::size_t row = 0; row < size; ++row )
+				{
+					T *const r = jacobian.data() + row*size;
+					T scale = 0;
+					for ( std::size_t col = 0; col < size; ++col )
+						scale = std::max( scale, std::abs( r[ col ] ) );
+					if ( !( scale > T( 0 ) ) )
+						scale = T( 1 );
+					for ( std::size_t col = 0; col < size; ++col )
+						r[ col ] /= scale;
+					step[ row ] = -residual[ row ]/scale;
+					residualNorm = std::max( residualNorm, std::abs( static_cast<double>( step[ row ] ) ) );
+				}
+				solveDense( options, size, jacobian, step );
+				double stepNorm = 0.0;
+				for ( std::size_t m = 0; m < size; ++m )
+					stepNorm = std::max( stepNorm, std::abs( static_cast<double>( step[ m ] ) ) );
+				stepNorm /= extent;
+				if ( !std::isfinite( stepNorm ) )
+					throw std::runtime_error( "meq::solveInverseBand: the Newton step is not finite at iteration "
+					                          + std::to_string( iteration ) );
+
+				// A STEP THAT FOLDS THE MAP IS HALVED; nothing else damps it.
+				double damping = 1.0;
+				std::vector<T> trialR( n ), trialZ( n );
+				for ( int halving = 0;; ++halving )
+				{
+					for ( std::size_t m = 0; m < n; ++m )
+					{
+						trialR[ m ] = radius[ m ] + T( damping )*step[ m ];
+						trialZ[ m ] = z[ m ] + T( damping )*step[ n + m ];
+					}
+					if ( !folds( determinants( psiAxis, sigmaAxis, trialR, trialZ ), orientation, where ) )
+						break;
+					if ( halving == maxHalvings )
+						throw std::runtime_error( "meq::solveInverseBand: every step of iteration "
+						                          + std::to_string( iteration ) + " down to 2^-"
+						                          + std::to_string( maxHalvings )
+						                          + " of Newton's folds the map" );
+					damping *= 0.5;
+				}
+				radius = std::move( trialR );
+				z = std::move( trialZ );
+				out.steps.push_back( InverseBandStep{ residualNorm, stepNorm, damping } );
+				converged = damping == 1.0 && stepNorm <= tolerance;
+			}
+			if ( !converged )
+			{
+				std::ostringstream message;
+				message.precision( 3 );
+				message << "meq::solveInverseBand: Newton did not converge in " << maxIterations
+				        << " steps to a relative step of " << tolerance << "; its steps were";
+				for ( InverseBandStep const &step : out.steps )
+					message << " " << step.step;
+				throw std::runtime_error( message.str() );
+			}
+
+			std::vector<T> const jac = determinants( psiAxis, sigmaAxis, radius, z );
+			if ( folds( jac, orientation, where ) )
+				throw std::runtime_error( foldMessage( "at the answer", psiAxisIn, sigmaAxisIn, where,
+				                                       static_cast<double>( jac[ where ] ) ) );
+
+			out.radius.assign( radius.begin(), radius.end() );
+			out.z.assign( z.begin(), z.end() );
+			out.jacobian.assign( jac.begin(), jac.end() );
+
+			// L( psi ): | X_sigma | by Clenshaw-Curtis along each line.
+			std::size_t const np = psiAxis.size();
+			std::size_t const ns = sigmaAxis.size();
+			std::vector<double> const weights = bandAxisWeights( sigmaAxisIn );
+			out.length.assign( np, 0.0 );
+			for ( std::size_t i = 0; i < np; ++i )
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					double rs = 0.0, zs = 0.0;
+					for ( std::size_t l = 0; l < ns; ++l )
+					{
+						rs += sigmaAxisIn.derivative[ j*ns + l ]*out.radius[ i*ns + l ];
+						zs += sigmaAxisIn.derivative[ j*ns + l ]*out.z[ i*ns + l ];
+					}
+					out.length[ i ] += weights[ j ]*std::hypot( rs, zs );
+				}
+			return out;
+		}
+
+		/*
+		 * ROOTS OF psi_bd ALONG CURVES z = c( R ), ALL IN LOCKSTEP: one batch
+		 * call per pass. The first bracket from @a low is scanned for, then
+		 * closed by Newton held inside it, bisecting where Newton leaves.
+		 */
+		struct RayTarget
+		{
+			double level = 0.0;
+			std::function<void( double, double &, double & )> curve;   // z and dz/dR at R
+			std::size_t line = 0, node = 0;
+		};
+
+		std::vector<double> rootAlongRays( BandFlux const &flux, std::vector<RayTarget> const &targets,
+		                                   double low, double high, std::size_t samples )
+		{
+			std::size_t const count = targets.size();
+			std::vector<double> radius, z, psi, psiR, psiZ;
+			radius.reserve( count*samples );
+			z.reserve( count*samples );
+			for ( RayTarget const &target : targets )
+				for ( std::size_t s = 0; s < samples; ++s )
+				{
+					double const r = low + ( high - low )*static_cast<double>( s )/static_cast<double>( samples - 1 );
+					double height = 0.0, slope = 0.0;
+					target.curve( r, height, slope );
+					radius.push_back( r );
+					z.push_back( height );
+				}
+			flux( radius, z, psi, psiR, psiZ );
+
+			std::vector<double> a( count ), b( count ), fa( count ), x( count );
+			for ( std::size_t t = 0; t < count; ++t )
+			{
+				bool found = false;
+				for ( std::size_t s = 0; s + 1 < samples && !found; ++s )
+				{
+					double const f0 = psi[ t*samples + s ] - targets[ t ].level;
+					double const f1 = psi[ t*samples + s + 1 ] - targets[ t ].level;
+					if ( f0*f1 <= 0.0 )
+					{
+						a[ t ] = radius[ t*samples + s ];
+						b[ t ] = radius[ t*samples + s + 1 ];
+						fa[ t ] = f0;
+						// Start at the secant's root.
+						x[ t ] = ( f0 == f1 ) ? a[ t ] : a[ t ] - f0*( b[ t ] - a[ t ] )/( f1 - f0 );
+						found = true;
+					}
+				}
+				if ( !found )
+				{
+					std::ostringstream message;
+					message << "meq::inverseBandWarmStart: line " << targets[ t ].line << " (psi = "
+					        << targets[ t ].level << "), node " << targets[ t ].node
+					        << ": the boundary flux does not reach its level for R in [ " << low << ", "
+					        << high << " ]";
+					throw std::runtime_error( message.str() );
+				}
+			}
+
+			double const epsilon = std::numeric_limits<double>::epsilon();
+			std::vector<char> done( count, 0 );
+			std::vector<double> at( 1 ), atZ( 1 );
+			for ( int pass = 0; pass < 200; ++pass )
+			{
+				std::vector<std::size_t> open;
+				radius.clear();
+				z.clear();
+				for ( std::size_t t = 0; t < count; ++t )
+					if ( !done[ t ] )
+					{
+						double height = 0.0, slope = 0.0;
+						targets[ t ].curve( x[ t ], height, slope );
+						radius.push_back( x[ t ] );
+						z.push_back( height );
+						open.push_back( t );
+					}
+				if ( open.empty() )
+					break;
+				flux( radius, z, psi, psiR, psiZ );
+				for ( std::size_t o = 0; o < open.size(); ++o )
+				{
+					std::size_t const t = open[ o ];
+					double height = 0.0, slope = 0.0;
+					targets[ t ].curve( x[ t ], height, slope );
+					double const f = psi[ o ] - targets[ t ].level;
+					double const df = psiR[ o ] + psiZ[ o ]*slope;
+					if ( f == 0.0 )
+					{
+						done[ t ] = 1;
+						continue;
+					}
+					// Keep the bracket.
+					if ( ( f < 0.0 ) == ( fa[ t ] < 0.0 ) )
+					{
+						a[ t ] = x[ t ];
+						fa[ t ] = f;
+					}
+					else
+						b[ t ] = x[ t ];
+					double next = ( df != 0.0 ) ? x[ t ] - f/df : 0.5*( a[ t ] + b[ t ] );
+					double const lo = std::min( a[ t ], b[ t ] ), hi = std::max( a[ t ], b[ t ] );
+					if ( !( next > lo && next < hi ) )
+						next = 0.5*( a[ t ] + b[ t ] );
+					double const scale = std::max( std::abs( x[ t ] ), std::abs( high - low ) );
+					if ( std::abs( next - x[ t ] ) <= 4.0*epsilon*scale || hi - lo <= 4.0*epsilon*scale )
+						done[ t ] = 1;
+					x[ t ] = next;
+				}
+			}
+			return x;
+		}
+	}
+
+	BandAxis chebyshevAxis( std::size_t count, double first, double last )
+	{
+		if ( count < 2 )
+			throw std::invalid_argument( "meq::chebyshevAxis: at least two nodes" );
+		if ( first == last || !std::isfinite( first ) || !std::isfinite( last ) )
+			throw std::invalid_argument( "meq::chebyshevAxis: the interval must have two distinct, finite ends" );
+		std::size_t const n = count - 1;
+		BandAxis axis;
+		axis.nodes.resize( count );
+		axis.derivative.assign( count*count, 0.0 );
+		double const half = 0.5*( last - first );
+		for ( std::size_t j = 0; j < count; ++j )
+		{
+			double const xi = lobattoNode( j, n );
+			axis.nodes[ j ] = ( j == 0 ) ? first : ( j == n ) ? last : first + half*( 1.0 + xi );
+		}
+		for ( std::size_t i = 0; i < count; ++i )
+		{
+			double sum = 0.0;
+			for ( std::size_t j = 0; j < count; ++j )
+			{
+				if ( i == j )
+					continue;
+				// xi_i - xi_j = 2 sin( pi ( i + j )/( 2 n ) ) sin( pi ( i - j )/( 2 n ) ).
+				double const di = static_cast<double>( i ), dj = static_cast<double>( j );
+				double const nn = static_cast<double>( n );
+				double const gap = 2.0*std::sin( pi*( di + dj )/( 2.0*nn ) )*std::sin( pi*( di - dj )/( 2.0*nn ) );
+				double const entry = ( lobattoWeight( j, n )/lobattoWeight( i, n ) )/gap/half;
+				axis.derivative[ i*count + j ] = entry;
+				sum += entry;
+			}
+			axis.derivative[ i*count + i ] = -sum;
+		}
+		return axis;
+	}
+
+	std::vector<double> chebyshevCoefficients( std::vector<double> const &values )
+	{
+		std::size_t const count = values.size();
+		if ( count < 2 )
+			throw std::invalid_argument( "meq::chebyshevCoefficients: at least two values" );
+		std::size_t const n = count - 1;
+		std::vector<double> out( count, 0.0 );
+		for ( std::size_t k = 0; k <= n; ++k )
+		{
+			double sum = 0.0;
+			for ( std::size_t j = 0; j <= n; ++j )
+			{
+				double const w = ( j == 0 || j == n ) ? 0.5 : 1.0;
+				// T_k at -cos( pi j/n ) is ( -1 )^k cos( pi k j/n ); k j reduced mod 2 n.
+				std::size_t const phase = ( k*j ) % ( 2*n );
+				sum += w*values[ j ]*std::cos( pi*static_cast<double>( phase )/static_cast<double>( n ) );
+			}
+			double const sign = ( k % 2 == 0 ) ? 1.0 : -1.0;
+			out[ k ] = sign*2.0*sum/static_cast<double>( n );
+		}
+		out[ 0 ] *= 0.5;
+		out[ n ] *= 0.5;
+		return out;
+	}
+
+	std::vector<double> clenshawCurtisWeights( std::size_t count )
+	{
+		if ( count < 2 )
+			throw std::invalid_argument( "meq::clenshawCurtisWeights: at least two nodes" );
+		std::size_t const n = count - 1;
+		double const nn = static_cast<double>( n );
+		std::vector<double> w( count, 0.0 );
+		std::vector<double> v( count, 1.0 );
+		if ( n % 2 == 0 )
+		{
+			w[ 0 ] = w[ n ] = 1.0/( nn*nn - 1.0 );
+			for ( std::size_t j = 1; j < n; ++j )
+			{
+				double const theta = pi*static_cast<double>( j )/nn;
+				for ( std::size_t k = 1; k < n/2; ++k )
+				{
+					double const kk = static_cast<double>( k );
+					v[ j ] -= 2.0*std::cos( 2.0*kk*theta )/( 4.0*kk*kk - 1.0 );
+				}
+				v[ j ] -= std::cos( nn*theta )/( nn*nn - 1.0 );
+			}
+		}
+		else
+		{
+			w[ 0 ] = w[ n ] = 1.0/( nn*nn );
+			for ( std::size_t j = 1; j < n; ++j )
+			{
+				double const theta = pi*static_cast<double>( j )/nn;
+				for ( std::size_t k = 1; k <= ( n - 1 )/2; ++k )
+				{
+					double const kk = static_cast<double>( k );
+					v[ j ] -= 2.0*std::cos( 2.0*kk*theta )/( 4.0*kk*kk - 1.0 );
+				}
+			}
+		}
+		for ( std::size_t j = 1; j < n; ++j )
+			w[ j ] = 2.0*v[ j ]/nn;
+		return w;
+	}
+
+	void BandAxis::domainOf( double at, std::size_t &first, std::size_t &last ) const
+	{
+		first = 0;
+		last = nodes.size() - 1;
+		bool const ascending = nodes.back() > nodes.front();
+		for ( std::size_t left : interfaces )
+		{
+			bool const beyond = ascending ? at >= nodes[ left ] : at <= nodes[ left ];
+			if ( beyond )
+				first = left + 1;
+			else
+			{
+				last = left;
+				break;
+			}
+		}
+	}
+
+	double chebyshevInterpolate( BandAxis const &axis, std::vector<double> const &values, double at )
+	{
+		std::size_t first = 0, last = 0;
+		axis.domainOf( at, first, last );
+		std::size_t const n = last - first;
+		double numerator = 0.0, denominator = 0.0;
+		for ( std::size_t j = 0; j <= n; ++j )
+		{
+			double const gap = at - axis.nodes[ first + j ];
+			if ( gap == 0.0 )
+				return values[ first + j ];
+			double const w = lobattoWeight( j, n )/gap;
+			numerator += w*values[ first + j ];
+			denominator += w;
+		}
+		return numerator/denominator;
+	}
+
+	BandAxis chebyshevDomainsAxis( std::size_t domains, std::size_t count, double first, double last )
+	{
+		if ( domains == 0 )
+			throw std::invalid_argument( "meq::chebyshevDomainsAxis: at least one domain" );
+		if ( domains == 1 )
+			return chebyshevAxis( count, first, last );
+		BandAxis axis;
+		std::size_t const total = domains*count;
+		axis.derivative.assign( total*total, 0.0 );
+		for ( std::size_t d = 0; d < domains; ++d )
+		{
+			double const a = first + ( last - first )*static_cast<double>( d )/static_cast<double>( domains );
+			double const b = ( d + 1 == domains )
+				? last : first + ( last - first )*static_cast<double>( d + 1 )/static_cast<double>( domains );
+			BandAxis const block = chebyshevAxis( count, a, b );
+			std::size_t const offset = d*count;
+			axis.nodes.insert( axis.nodes.end(), block.nodes.begin(), block.nodes.end() );
+			for ( std::size_t i = 0; i < count; ++i )
+				for ( std::size_t j = 0; j < count; ++j )
+					axis.derivative[ ( offset + i )*total + offset + j ] = block.derivative[ i*count + j ];
+			if ( d + 1 < domains )
+				axis.interfaces.push_back( offset + count - 1 );
+		}
+		return axis;
+	}
+
+	std::vector<double> bandAxisWeights( BandAxis const &axis )
+	{
+		std::vector<double> out( axis.size(), 0.0 );
+		std::size_t first = 0;
+		std::vector<std::size_t> ends = axis.interfaces;
+		ends.push_back( axis.size() - 1 );
+		for ( std::size_t last : ends )
+		{
+			std::vector<double> const w = clenshawCurtisWeights( last - first + 1 );
+			double const half = 0.5*std::abs( axis.nodes[ last ] - axis.nodes[ first ] );
+			for ( std::size_t j = first; j <= last; ++j )
+				out[ j ] = half*w[ j - first ];
+			first = last + 1;
+		}
+		return out;
+	}
+
+	BandAxis inverseBandPsiAxis( InverseBandProblem const &problem, InverseBandOptions const &options )
+	{
+		return chebyshevAxis( options.psiNodes, problem.psiInner, problem.psiOuter );
+	}
+
+	BandAxis inverseBandSigmaAxis( InverseBandOptions const &options )
+	{
+		return chebyshevDomainsAxis( options.sigmaDomains > 0 ? options.sigmaDomains : 2, options.sigmaNodes,
+		                             -1.0, 1.0 );
+	}
+
+	BandEnd polygonEnd( std::vector<double> radius, std::vector<double> z )
+	{
+		if ( radius.empty() || radius.size() != z.size() )
+			throw std::invalid_argument( "meq::polygonEnd: one or more vertices, as many heights as radii" );
+		for ( std::size_t v = 1; v < radius.size(); ++v )
+			if ( !( radius[ v ] > radius[ v - 1 ] ) )
+				throw std::invalid_argument( "meq::polygonEnd: the vertices' R must ascend strictly" );
+		return [ radius = std::move( radius ), z = std::move( z ) ]( double r, double &height, double &slope )
+		{
+			if ( radius.size() == 1 || r <= radius.front() )
+			{
+				height = z.front();
+				slope = 0.0;
+				return;
+			}
+			if ( r >= radius.back() )
+			{
+				height = z.back();
+				slope = 0.0;
+				return;
+			}
+			std::size_t const v = static_cast<std::size_t>(
+				std::upper_bound( radius.begin(), radius.end(), r ) - radius.begin() );
+			slope = ( z[ v ] - z[ v - 1 ] )/( radius[ v ] - radius[ v - 1 ] );
+			height = z[ v - 1 ] + slope*( r - radius[ v - 1 ] );
+		};
+	}
+
+	BandEnd splineEnd( std::vector<double> radius, std::vector<double> z )
+	{
+		if ( radius.size() < 3 )
+			return polygonEnd( std::move( radius ), std::move( z ) );
+		polygonEnd( radius, z );   // the same validation
+		// Second derivatives, natural ends: the tridiagonal system by Thomas.
+		std::size_t const n = radius.size();
+		std::vector<double> m( n, 0.0 ), c( n, 0.0 ), d( n, 0.0 );
+		for ( std::size_t i = 1; i + 1 < n; ++i )
+		{
+			double const h0 = radius[ i ] - radius[ i - 1 ], h1 = radius[ i + 1 ] - radius[ i ];
+			double const rhs = 6.0*( ( z[ i + 1 ] - z[ i ] )/h1 - ( z[ i ] - z[ i - 1 ] )/h0 );
+			double const diagonal = 2.0*( h0 + h1 ) - h0*c[ i - 1 ];
+			c[ i ] = h1/diagonal;
+			d[ i ] = ( rhs - h0*d[ i - 1 ] )/diagonal;
+		}
+		for ( std::size_t i = n - 2; i >= 1; --i )
+			m[ i ] = d[ i ] - c[ i ]*m[ i + 1 ];
+		return [ radius = std::move( radius ), z = std::move( z ), m = std::move( m ) ]( double r, double &height,
+		                                                                                     double &slope )
+		{
+			if ( r <= radius.front() )
+			{
+				height = z.front();
+				slope = 0.0;
+				return;
+			}
+			if ( r >= radius.back() )
+			{
+				height = z.back();
+				slope = 0.0;
+				return;
+			}
+			std::size_t const v = static_cast<std::size_t>(
+				std::upper_bound( radius.begin(), radius.end(), r ) - radius.begin() );
+			double const h = radius[ v ] - radius[ v - 1 ];
+			double const a = ( radius[ v ] - r )/h, b = ( r - radius[ v - 1 ] )/h;
+			height = a*z[ v - 1 ] + b*z[ v ] + ( ( a*a*a - a )*m[ v - 1 ] + ( b*b*b - b )*m[ v ] )*h*h/6.0;
+			slope = ( z[ v ] - z[ v - 1 ] )/h
+			        + ( -( 3.0*a*a - 1.0 )*m[ v - 1 ] + ( 3.0*b*b - 1.0 )*m[ v ] )*h/6.0;
+		};
+	}
+
+	void InverseBandSolution::at( double psi, double sigma, double &r, double &zOut ) const
+	{
+		std::size_t const np = psiAxis.size();
+		std::size_t const ns = sigmaAxis.size();
+		std::vector<double> alongR( np ), alongZ( np ), lineR( ns ), lineZ( ns );
+		for ( std::size_t i = 0; i < np; ++i )
+		{
+			for ( std::size_t j = 0; j < ns; ++j )
+			{
+				lineR[ j ] = radius[ i*ns + j ];
+				lineZ[ j ] = z[ i*ns + j ];
+			}
+			alongR[ i ] = chebyshevInterpolate( sigmaAxis, lineR, sigma );
+			alongZ[ i ] = chebyshevInterpolate( sigmaAxis, lineZ, sigma );
+		}
+		r = chebyshevInterpolate( psiAxis, alongR, psi );
+		zOut = chebyshevInterpolate( psiAxis, alongZ, psi );
+	}
+
+	void inverseBandResidual( InverseBandProblem const &problem, BandAxis const &psiAxis,
+	                          BandAxis const &sigmaAxis, std::vector<double> const &radius,
+	                          std::vector<double> const &z, std::vector<double> &residual,
+	                          std::vector<double> *jacobian )
+	{
+		WorkingAxis<double> const p = working<double>( psiAxis );
+		WorkingAxis<double> const s = working<double>( sigmaAxis );
+		evaluate( problem, p, s, sigmaAxis.periodic, radius, z, residual, jacobian );
+	}
+
+	namespace
+	{
+		/// The rays' contours at @a levels, psi-major over @a sigmaAxis's nodes.
+		void linesAtLevels( InverseBandProblem const &problem, std::vector<double> const &levels,
+		                    BandAxis const &sigmaAxis, BandWarmStartOptions const &options,
+		                    std::vector<double> &radius, std::vector<double> &z )
+		{
+			if ( !( options.radiusHigh > options.radiusLow ) )
+				throw std::invalid_argument( "meq::inverseBandWarmStart: the R bracket must have low < high" );
+			if ( sigmaAxis.periodic )
+				throw std::invalid_argument( "meq::inverseBandWarmStart: the rays run between two ends, and a "
+				                             "periodic sigma axis has none" );
+			std::size_t const np = levels.size();
+			std::size_t const ns = sigmaAxis.size();
+			std::size_t const samples = options.raySamples > 0 ? options.raySamples : 2*np + 1;
+			if ( samples < 2 )
+				throw std::invalid_argument( "meq::inverseBandWarmStart: at least two samples per ray" );
+
+			// The ends first: each line's node on each end curve.
+			std::vector<RayTarget> ends;
+			for ( std::size_t i = 0; i < np; ++i )
+				for ( std::size_t e = 0; e < 2; ++e )
+					ends.push_back( RayTarget{ levels[ i ], e == 0 ? problem.lowerEnd : problem.upperEnd, i,
+					                           e == 0 ? 0 : ns - 1 } );
+			std::vector<double> const endR = rootAlongRays( problem.flux, ends, options.radiusLow,
+			                                                options.radiusHigh, samples );
+
+			radius.assign( np*ns, 0.0 );
+			z.assign( np*ns, 0.0 );
+			std::vector<RayTarget> rays;
+			for ( std::size_t i = 0; i < np; ++i )
+			{
+				double lowerZ = 0.0, upperZ = 0.0, slope = 0.0;
+				problem.lowerEnd( endR[ 2*i ], lowerZ, slope );
+				problem.upperEnd( endR[ 2*i + 1 ], upperZ, slope );
+				radius[ i*ns ] = endR[ 2*i ];
+				z[ i*ns ] = lowerZ;
+				radius[ i*ns + ns - 1 ] = endR[ 2*i + 1 ];
+				z[ i*ns + ns - 1 ] = upperZ;
+				for ( std::size_t j = 1; j + 1 < ns; ++j )
+				{
+					double const height = 0.5*( lowerZ + upperZ ) + 0.5*( upperZ - lowerZ )*sigmaAxis.nodes[ j ];
+					z[ i*ns + j ] = height;
+					rays.push_back( RayTarget{ levels[ i ],
+					                           [ height ]( double, double &zz, double &dz )
+					                           {
+						                           zz = height;
+						                           dz = 0.0;
+					                           },
+					                           i, j } );
+				}
+			}
+			if ( rays.empty() )
+				return;
+			std::vector<double> const rayR = rootAlongRays( problem.flux, rays, options.radiusLow,
+			                                                options.radiusHigh, samples );
+			for ( std::size_t t = 0; t < rays.size(); ++t )
+				radius[ rays[ t ].line*ns + rays[ t ].node ] = rayR[ t ];
+		}
+	}
+
+	void inverseBandWarmStart( InverseBandProblem const &problem, BandAxis const &psiAxis,
+	                           BandAxis const &sigmaAxis, BandWarmStartOptions const &options,
+	                           std::vector<double> &radius, std::vector<double> &z )
+	{
+		linesAtLevels( problem, psiAxis.nodes, sigmaAxis, options, radius, z );
+	}
+
+	void inverseBandLine( InverseBandProblem const &problem, BandAxis const &sigmaAxis, double level,
+	                      BandWarmStartOptions const &options, std::vector<double> &radius,
+	                      std::vector<double> &z )
+	{
+		linesAtLevels( problem, { level }, sigmaAxis, options, radius, z );
+	}
+
+	void bandTails( InverseBandSolution const &solution, double &psiTail, double &sigmaTail )
+	{
+		std::size_t const np = solution.psiAxis.size();
+		std::size_t const ns = solution.sigmaAxis.size();
+		std::vector<std::size_t> starts{ 0 };
+		for ( std::size_t left : solution.sigmaAxis.interfaces )
+			starts.push_back( left + 1 );
+		starts.push_back( ns );
+		psiTail = 0.0;
+		sigmaTail = 0.0;
+		for ( std::size_t d = 0; d + 1 < starts.size(); ++d )
+		{
+			std::size_t const width = starts[ d + 1 ] - starts[ d ];
+			for ( int which = 0; which < 2; ++which )
+			{
+				std::vector<double> const &all = which == 0 ? solution.radius : solution.z;
+				std::vector<double> block( np*width );
+				for ( std::size_t i = 0; i < np; ++i )
+					for ( std::size_t j = 0; j < width; ++j )
+						block[ i*width + j ] = all[ i*ns + starts[ d ] + j ];
+				std::vector<double> inPsi, inSigma;
+				chebyshevDecay( chebyshevCoefficients2D( block, np, width ), np, width, inPsi, inSigma );
+				std::size_t const topPsi = std::max<std::size_t>( 2, np/4 );
+				std::size_t const topSigma = std::max<std::size_t>( 2, width/4 );
+				for ( std::size_t k = np - topPsi; k < np; ++k )
+					psiTail = std::max( psiTail, inPsi[ k ] );
+				for ( std::size_t l = width - topSigma; l < width; ++l )
+					sigmaTail = std::max( sigmaTail, inSigma[ l ] );
+			}
+		}
+		psiTail /= solution.extent;
+		sigmaTail /= solution.extent;
+	}
+
+	InverseBandSolution solveInverseBand( InverseBandProblem const &problem, InverseBandOptions const &options,
+	                                      BandWarmStartOptions const &rays )
+	{
+		std::size_t const start = options.startNodes > 0 ? options.startNodes : 9;
+		std::size_t const cap = options.maxNodes > 0 ? options.maxNodes : 65;
+		double const tolerance = options.tailTolerance > 0.0 ? options.tailTolerance : 1.0e-2*bandAccuracyTarget;
+		double const gapFraction = options.gapFraction > 0.0 ? options.gapFraction : 0.1;
+		double const gapHold = options.gapHold > 0.0 ? options.gapHold : 0.25;
+		if ( start < 3 || cap < start || !( options.tailTolerance >= 0.0 ) || !( options.gapFraction >= 0.0 )
+		     || !( options.gapHold >= 0.0 ) )
+			throw std::invalid_argument( "meq::solveInverseBand: the ladder needs 3 <= startNodes <= maxNodes and "
+			                             "a tail tolerance and gap fraction >= 0" );
+		// The worst node's distance from the flux's contour of its level.
+		auto gapOf = [ & ]( InverseBandSolution const &solved )
+		{
+			std::vector<double> psi, dR, dZ;
+			problem.flux( solved.radius, solved.z, psi, dR, dZ );
+			std::size_t const ns = solved.sigmaAxis.size();
+			double worst = 0.0;
+			for ( std::size_t m = 0; m < psi.size(); ++m )
+				worst = std::max( worst, std::abs( psi[ m ] - solved.psiAxis.nodes[ m/ns ] )/std::hypot( dR[ m ], dZ[ m ] ) );
+			return worst/solved.extent;
+		};
+		bool const freePsi = options.psiNodes == 0;
+		bool const freeSigma = options.sigmaNodes == 0;
+		InverseBandOptions rung = options;
+		rung.psiNodes = freePsi ? start : options.psiNodes;
+		rung.sigmaNodes = freeSigma ? start : options.sigmaNodes;
+
+		std::vector<InverseBandRung> ladder;
+		std::vector<double> radius, z;
+
+		/*
+		 * A RUNG WHOSE NEWTON FAILS IS TOO COARSE TO HOLD THE ANSWER: there is
+		 * no discrete solution near the start at those counts (GF1's midplane
+		 * current at nine nodes a half). Every free direction is refined and
+		 * the rung tried again from the same kind of start, until the counts
+		 * reach the cap, where the failure is the ladder's.
+		 */
+		auto grow = [ & ]( InverseBandOptions &counts )
+		{
+			bool grown = false;
+			if ( freePsi && 2*counts.psiNodes - 1 <= cap )
+			{
+				counts.psiNodes = 2*counts.psiNodes - 1;
+				grown = true;
+			}
+			if ( freeSigma && 2*counts.sigmaNodes - 1 <= cap )
+			{
+				counts.sigmaNodes = 2*counts.sigmaNodes - 1;
+				grown = true;
+			}
+			return grown;
+		};
+		auto failed = [ & ]( InverseBandOptions const &counts )
+		{
+			InverseBandRung rung;
+			rung.psiNodes = counts.psiNodes;
+			rung.sigmaNodes = counts.sigmaNodes;
+			rung.psiTail = rung.sigmaTail = rung.gap = std::numeric_limits<double>::infinity();
+			ladder.push_back( rung );
+		};
+		InverseBandSolution solution;
+		while ( true )
+		{
+			inverseBandWarmStart( problem, inverseBandPsiAxis( problem, rung ), inverseBandSigmaAxis( rung ), rays,
+			                      radius, z );
+			try
+			{
+				solution = solveInverseBand( problem, rung, radius, z );
+				break;
+			}
+			catch ( std::runtime_error const & )
+			{
+				InverseBandOptions next = rung;
+				if ( !grow( next ) )
+					throw;
+				failed( rung );
+				rung = next;
+			}
+		}
+		bool stalledPsi = !freePsi, stalledSigma = !freeSigma;
+		while ( true )
+		{
+			InverseBandRung here;
+			here.psiNodes = rung.psiNodes;
+			here.sigmaNodes = rung.sigmaNodes;
+			here.newtonSteps = solution.steps.size();
+			bandTails( solution, here.psiTail, here.sigmaTail );
+			here.gap = gapOf( solution );
+			// THE DATA'S OWN ERROR: a gap that held from the last rung is the
+			// data's, not the band's truncation, and a direction whose tail is
+			// below a fraction of it is resolved past what the data can tell. A
+			// tail alone cannot say so on a coarse rung, where the coefficients
+			// still decay slowly and the truncation is many times the last of
+			// them; that is what the gap's holding answers.
+			bool const trusted = !ladder.empty() && std::abs( here.gap - ladder.back().gap ) <= gapHold*here.gap;
+			bool const psiResolved = trusted && here.psiTail <= gapFraction*here.gap;
+			bool const sigmaResolved = trusted && here.sigmaTail <= gapFraction*here.gap;
+			if ( !ladder.empty() )
+			{
+				// A refined direction whose tail did not fall fourfold has met
+				// its data's smoothness: it stays where it is.
+				InverseBandRung const &last = ladder.back();
+				if ( here.psiNodes != last.psiNodes && here.psiTail > 0.25*last.psiTail )
+					stalledPsi = true;
+				if ( here.sigmaNodes != last.sigmaNodes && here.sigmaTail > 0.25*last.sigmaTail )
+					stalledSigma = true;
+			}
+			ladder.push_back( here );
+			// A tail is read only from a direction's second rung on: at the
+			// first its last coefficients are too few to say the decay has set
+			// in, and a slot reads many times them.
+			std::size_t const second = std::min( 2*start - 1, cap );
+			bool refinePsi = freePsi && rung.psiNodes < second;
+			bool refineSigma = freeSigma && rung.sigmaNodes < second;
+			refinePsi = refinePsi
+			            || ( !psiResolved && !stalledPsi && here.psiTail > tolerance && 2*rung.psiNodes - 1 <= cap );
+			refineSigma = refineSigma
+			              || ( !sigmaResolved && !stalledSigma && here.sigmaTail > tolerance
+			                   && 2*rung.sigmaNodes - 1 <= cap );
+			// ONE DIRECTION A RUNG, THE FARTHER: doubling both multiplies the
+			// LU by 64, and the other's tail is read again on the next rung.
+			if ( refinePsi && refineSigma && rung.psiNodes >= second && rung.sigmaNodes >= second )
+			{
+				if ( here.psiTail < here.sigmaTail )
+					refinePsi = false;
+				else
+					refineSigma = false;
+			}
+			if ( !refinePsi && !refineSigma )
+				break;
+			InverseBandOptions next = rung;
+			if ( refinePsi )
+				next.psiNodes = 2*rung.psiNodes - 1;
+			if ( refineSigma )
+				next.sigmaNodes = 2*rung.sigmaNodes - 1;
+			BandAxis const psiAxis = inverseBandPsiAxis( problem, next );
+			BandAxis const sigmaAxis = inverseBandSigmaAxis( next );
+			radius.assign( psiAxis.size()*sigmaAxis.size(), 0.0 );
+			z.assign( radius.size(), 0.0 );
+			for ( std::size_t i = 0; i < psiAxis.size(); ++i )
+				for ( std::size_t j = 0; j < sigmaAxis.size(); ++j )
+					solution.at( psiAxis.nodes[ i ], sigmaAxis.nodes[ j ], radius[ i*sigmaAxis.size() + j ],
+					             z[ i*sigmaAxis.size() + j ] );
+			// An interface pair is one point: the left domain's value at both.
+			for ( std::size_t left : sigmaAxis.interfaces )
+				for ( std::size_t i = 0; i < psiAxis.size(); ++i )
+				{
+					radius[ i*sigmaAxis.size() + left + 1 ] = radius[ i*sigmaAxis.size() + left ];
+					z[ i*sigmaAxis.size() + left + 1 ] = z[ i*sigmaAxis.size() + left ];
+				}
+			try
+			{
+				InverseBandSolution refined = solveInverseBand( problem, next, radius, z );
+				solution = std::move( refined );
+			}
+			catch ( std::runtime_error const & )
+			{
+				// Keep the last rung that solved: its answer stands.
+				failed( next );
+				break;
+			}
+			rung = next;
+		}
+		solution.rungs = std::move( ladder );
+		return solution;
+	}
+
+	InverseBandSolution solveInverseBand( InverseBandProblem const &problem, InverseBandOptions const &options,
+	                                      std::vector<double> radius, std::vector<double> z )
+	{
+		if ( options.psiNodes < 3 || options.sigmaNodes < 3 )
+			throw std::invalid_argument( "meq::solveInverseBand: at least three nodes in psi and in sigma" );
+		if ( !( options.stepTolerance >= 0.0 ) || !( options.dataEpsilon >= 0.0 ) || options.maxIterations < 0
+		     || options.maxHalvings < 0 )
+			throw std::invalid_argument( "meq::solveInverseBand: a tolerance or count is negative" );
+		if ( problem.psiInner == problem.psiOuter )
+			throw std::invalid_argument( "meq::solveInverseBand: the band's two edges carry one flux" );
+		if ( !problem.flux || !problem.source || !problem.lowerEnd || !problem.upperEnd )
+			throw std::invalid_argument( "meq::solveInverseBand: the problem lacks its flux, source or an end" );
+		BandAxis const psiAxis = inverseBandPsiAxis( problem, options );
+		BandAxis const sigmaAxis = inverseBandSigmaAxis( options );
+		std::size_t const n = psiAxis.size()*sigmaAxis.size();
+		if ( radius.size() != n || z.size() != n )
+			throw std::invalid_argument( "meq::solveInverseBand: the start has " + std::to_string( radius.size() )
+			                             + " nodes, not psiNodes x sigmaDomains sigmaNodes = " + std::to_string( n ) );
+		InverseBandSolution out = options.precision == BandPrecision::Single
+			? newton<float>( problem, options, psiAxis, sigmaAxis, radius, z )
+			: newton<double>( problem, options, psiAxis, sigmaAxis, radius, z );
+		InverseBandRung only;
+		only.psiNodes = options.psiNodes;
+		only.sigmaNodes = options.sigmaNodes;
+		only.newtonSteps = out.steps.size();
+		bandTails( out, only.psiTail, only.sigmaTail );
+		out.rungs.push_back( only );
+		return out;
+	}
+
+	std::vector<double> chebyshevCoefficients2D( std::vector<double> const &values, std::size_t psiNodes,
+	                                             std::size_t sigmaNodes )
+	{
+		if ( values.size() != psiNodes*sigmaNodes )
+			throw std::invalid_argument( "meq::chebyshevCoefficients2D: psiNodes x sigmaNodes values" );
+		std::vector<double> rows( values.size() );
+		std::vector<double> line( sigmaNodes );
+		for ( std::size_t i = 0; i < psiNodes; ++i )
+		{
+			std::copy( values.begin() + static_cast<std::ptrdiff_t>( i*sigmaNodes ),
+			           values.begin() + static_cast<std::ptrdiff_t>( ( i + 1 )*sigmaNodes ), line.begin() );
+			std::vector<double> const c = chebyshevCoefficients( line );
+			std::copy( c.begin(), c.end(), rows.begin() + static_cast<std::ptrdiff_t>( i*sigmaNodes ) );
+		}
+		std::vector<double> out( values.size() );
+		std::vector<double> column( psiNodes );
+		for ( std::size_t l = 0; l < sigmaNodes; ++l )
+		{
+			for ( std::size_t i = 0; i < psiNodes; ++i )
+				column[ i ] = rows[ i*sigmaNodes + l ];
+			std::vector<double> const c = chebyshevCoefficients( column );
+			for ( std::size_t k = 0; k < psiNodes; ++k )
+				out[ k*sigmaNodes + l ] = c[ k ];
+		}
+		return out;
+	}
+
+	void chebyshevDecay( std::vector<double> const &coefficients, std::size_t psiNodes, std::size_t sigmaNodes,
+	                     std::vector<double> &inPsi, std::vector<double> &inSigma )
+	{
+		inPsi.assign( psiNodes, 0.0 );
+		inSigma.assign( sigmaNodes, 0.0 );
+		for ( std::size_t k = 0; k < psiNodes; ++k )
+			for ( std::size_t l = 0; l < sigmaNodes; ++l )
+			{
+				double const c = std::abs( coefficients[ k*sigmaNodes + l ] );
+				inPsi[ k ] = std::max( inPsi[ k ], c );
+				inSigma[ l ] = std::max( inSigma[ l ], c );
+			}
+	}
+}

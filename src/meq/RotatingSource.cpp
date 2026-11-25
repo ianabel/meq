@@ -581,12 +581,93 @@ namespace meq
 		return state;
 	}
 
+	namespace
+	{
+		/*
+		 * EVERY DENSITY ZERO AT ONCE: a plasma edge where the profiles vanish
+		 * together -- the box's precondition at its labels, and what
+		 * meq::BandEdgeExtension's densities do there, which the cut rule reads
+		 * exactly on the label. (97) is then 0 = 0 and the root find 0/0. Its
+		 * limit is the root for the LEADING TAYLOR COEFFICIENTS: with n_s0 ~
+		 * c_s t^q, (97) divided by t^q is Sum_s Z_s ( n_s0/t^q ) e^A_s = 0, so
+		 * the closure runs on n_s0/t^q, whose value and slope are n^( q )/q!
+		 * and n^( q + 1 )/( q + 1 )!. A profile carries two derivatives, so at
+		 * q = 1 the root and its slope are exact and the curvature drops n''',
+		 * and at q = 2 the root is exact; both enter F and its derivatives only
+		 * beside a zero density, the slope at q = 1 aside.
+		 *
+		 * Replaces @a value and @a slope by the leading coefficients, up to a
+		 * common sign, and zeroes @a curvature, and returns true, where they
+		 * are a plasma: one sign, and some nonzero of each charge sign, which
+		 * is what the root find needs. False otherwise -- vanishing to third order, or a
+		 * second derivative that is only a table's rounding (a Hermite cubic
+		 * from a double zero has a curvature there of rounding size and either
+		 * sign) -- and then every term of F and its derivatives carries a zero
+		 * density, so the potential is not read.
+		 */
+		bool leadingCoefficients( std::vector<Species> const &species, std::array<double, maxSpecies> &value,
+		                          std::array<double, maxSpecies> &slope, std::array<double, maxSpecies> &curvature )
+		{
+			std::size_t const n = species.size();
+			bool firstZero = true;
+			for ( std::size_t s = 0; s < n; ++s )
+				firstZero = firstZero && slope[ s ] == 0.0;
+			std::array<double, maxSpecies> lead{}, next{};
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				lead[ s ] = firstZero ? 0.5*curvature[ s ] : slope[ s ];
+				next[ s ] = firstZero ? 0.0 : 0.5*curvature[ s ];
+			}
+			// The root reads only their ratios, so a common sign is free: on
+			// the side of decreasing psi, Psi = 1's, odd orders' are negative.
+			bool nonPositive = true;
+			for ( std::size_t s = 0; s < n; ++s )
+				nonPositive = nonPositive && lead[ s ] <= 0.0;
+			if ( nonPositive )
+				for ( std::size_t s = 0; s < n; ++s )
+				{
+					lead[ s ] = -lead[ s ];
+					next[ s ] = -next[ s ];
+				}
+			bool positive = false, negative = false;
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				if ( lead[ s ] < 0.0 )
+					return false;
+				positive = positive || ( lead[ s ] > 0.0 && species[ s ].charge > 0.0 );
+				negative = negative || ( lead[ s ] > 0.0 && species[ s ].charge < 0.0 );
+			}
+			if ( !positive || !negative )
+				return false;
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				value[ s ] = lead[ s ];
+				slope[ s ] = next[ s ];
+				curvature[ s ] = 0.0;
+			}
+			return true;
+		}
+	}
+
 	RotatingSource::State RotatingSource::rootFindState( double radius, double psi ) const
 	{
 		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 		halfDelta( radius, psi, h, hPrime, hDoublePrime );
 
-		Samples<double> const x = sampleAt( psi );
+		Samples<double> x = sampleAt( psi );
+		// EVERY DENSITY ZERO AT ONCE: the closure's limit on the leading
+		// Taylor coefficients, leadingCoefficients() says why.
+		bool allZero = true;
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+			allZero = allZero && x.n[ s ] == 0.0;
+		if ( allZero && !leadingCoefficients( speciesData, x.n, x.nPrime, x.nDoublePrime ) )
+		{
+			// Vanishing to third order or more, or to a second order that is
+			// a table's rounding: every term of F carries a zero density and
+			// the potential is not read. Zero exponents, so that a centrifugal
+			// one cannot overflow into infinity times zero.
+			return State{};
+		}
 		std::array<double, maxSpecies> v{};
 		double top = 0.0;
 		double const y = rootFindPotential( x, h, psi, v, top );
@@ -947,6 +1028,34 @@ namespace meq
 		return out;
 	}
 
+	RotatingSource::CurveReading RotatingSource::sourceAlong( std::shared_ptr<Profile const> curve,
+	                                                          std::vector<double> const &at, int samples ) const
+	{
+		if ( !curve )
+			throw std::invalid_argument( "meq::RotatingSource::sourceAlong: the curve must not be null" );
+		if ( samples < 2 )
+			throw std::invalid_argument( "meq::RotatingSource::sourceAlong: the peak needs at least two samples" );
+
+		RotatingSource probe( *this );
+		if ( gaugeChoice != Gauge::FixedRadius )
+			probe.midplaneTable = curve;
+		auto reading = [ & ]( double x )
+		{
+			double const radius = ( *curve )( x );
+			return radius > 0.0 ? std::fabs( probe.f( radius, 0.0, x ) )/radius : 0.0;
+		};
+
+		CurveReading out;
+		for ( int i = 0; i <= samples; ++i )
+			out.peak = std::max( out.peak, reading( static_cast<double>( i )/samples ) );
+		for ( double x : at )
+		{
+			out.values.push_back( reading( x ) );
+			out.peak = std::max( out.peak, out.values.back() );
+		}
+		return out;
+	}
+
 	void RotatingSource::crossingDerivatives( double radius, double psi, double &dFdW,
 	                                          double &dFdWPrime ) const
 	{
@@ -1016,6 +1125,30 @@ namespace meq
 			 * n_s = n_s0 e^A_s, so a common factor cancels from every ratio.
 			 */
 			std::array<double, maxSpecies> e{}, b{}, nRef{}, nRefPrime{}, t{}, tPrime{}, beta{};
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				nRef[ s ] = ( *speciesData[ s ].density )( psi );
+				nRefPrime[ s ] = speciesData[ s ].density->prime( psi );
+			}
+			// EVERY DENSITY ZERO AT ONCE, rootFindState()'s limit: every ratio
+			// below is taken on the leading Taylor coefficients, n_s0/t^q, and
+			// where the densities vanish to third order every term of p_h
+			// carries a zero and the ratios are not read.
+			bool allZero = true;
+			for ( std::size_t s = 0; s < n; ++s )
+				allZero = allZero && nRef[ s ] == 0.0;
+			if ( allZero )
+			{
+				std::array<double, maxSpecies> second{};
+				for ( std::size_t s = 0; s < n; ++s )
+					second[ s ] = speciesData[ s ].density->doublePrime( psi );
+				if ( !leadingCoefficients( speciesData, nRef, nRefPrime, second ) )
+				{
+					dFdW = 0.0;
+					dFdWPrime = 0.0;
+					return;
+				}
+			}
 			double denom = 0.0, yH = 0.0;
 			for ( std::size_t s = 0; s < n; ++s )
 			{
@@ -1023,8 +1156,6 @@ namespace meq
 				double const m = speciesData[ s ].mass;
 				t[ s ] = ( *speciesData[ s ].temperature )( psi );
 				tPrime[ s ] = speciesData[ s ].temperature->prime( psi );
-				nRef[ s ] = ( *speciesData[ s ].density )( psi );
-				nRefPrime[ s ] = speciesData[ s ].density->prime( psi );
 				e[ s ] = std::exp( state.exponent[ s ] );
 				beta[ s ] = wPrime/t[ s ] - w*tPrime[ s ]/( t[ s ]*t[ s ] );
 				b[ s ] = state.exponentPrime[ s ] + z*state.potentialPrime/t[ s ];
@@ -1187,6 +1318,17 @@ namespace meq
 			 */
 			double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 			halfDelta( radius, psi, h, hPrime, hDoublePrime );
+			// EVERY DENSITY ZERO AT ONCE: (97) is 0 = 0. F is degree-one
+			// homogeneous in n and the quasineutral potential depends on the
+			// DIRECTION of a density perturbation, so F has directional
+			// derivatives here and no linear one: there is no dF/dn to
+			// return. Zero is a choice, matching rootFindState()'s State{} for
+			// "not a plasma", and it matters on a measure-zero set only.
+			bool allZero = true;
+			for ( std::size_t s = 0; s < n; ++s )
+				allZero = allZero && base.n[ s ] == 0.0;
+			if ( allZero )
+				return ProfileSensitivity{};
 			std::array<double, maxSpecies> v{};
 			double top = 0.0;
 			double const y = rootFindPotential( base, h, psi, v, top );
@@ -1374,6 +1516,36 @@ namespace meq
 		return permeability*radius*radius*pDoublePrime + ggPrimeProfile->prime( psi );
 	}
 
+	void RotatingSource::fSlopes( double radius, double, double psi, double &dFdR, double &dFdZ ) const
+	{
+		/*
+		 * dp/dR = R omega^2 rho at fixed psi, so dp'/dR = R ( W' rho + W rho' ),
+		 * W = omega^2, rho' = Sum_s m_s n_s' with n_s' = ( n_s0' + n_s0 A_s' ) e^A_s
+		 * at fixed R -- pressureFrom()'s own n_s'. Beside every density zero
+		 * at once the state is the leading coefficients', on which (97) holds
+		 * as it does here, so the same identity reads it.
+		 */
+		State const state = stateAt( radius, psi );
+		double p = 0.0, pPrime = 0.0, pDoublePrime = 0.0;
+		pressureFrom( state, psi, p, pPrime, pDoublePrime );
+		double rho = 0.0, rhoPrime = 0.0;
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+		{
+			double const nRef = ( *speciesData[ s ].density )( psi );
+			double const nRefPrime = speciesData[ s ].density->prime( psi );
+			double const e = std::exp( state.exponent[ s ] );
+			rho += speciesData[ s ].mass*nRef*e;
+			rhoPrime += speciesData[ s ].mass*( nRefPrime + nRef*state.exponentPrime[ s ] )*e;
+		}
+		double const w0 = omegaProfile ? ( *omegaProfile )( psi ) : 0.0;
+		double const wPrime0 = omegaProfile ? omegaProfile->prime( psi ) : 0.0;
+		double const w = w0*w0;
+		double const wPrime = 2.0*w0*wPrime0;
+		double const pPrimeR = radius*( wPrime*rho + w*rhoPrime );
+		dFdR = permeability*( 2.0*radius*pPrime + radius*radius*pPrimeR );
+		dFdZ = 0.0;
+	}
+
 	void RotatingSource::tableReach( double psiLow, double psiHigh, TableReach &out ) const
 	{
 		for ( Species const &species : speciesData )
@@ -1490,7 +1662,16 @@ namespace meq
 		// vacuum region.
 		if ( !insidePlasma( radius, z, psi ) )
 			return 0.0;
+		return NormalisedRotatingSource::fInsidePlasma( radius, z, psi );
+	}
 
+	bool NormalisedRotatingSource::admitsCutEdge() const
+	{
+		return true;
+	}
+
+	double NormalisedRotatingSource::fInsidePlasma( double radius, double z, double psi ) const
+	{
 		// One factor of 1/psi_ax, because the profiles are functions of Psi and
 		// F is a psi-derivative of what they build.
 		//
@@ -1520,7 +1701,20 @@ namespace meq
 		// for the same reason.
 		if ( !insidePlasma( radius, z, psi ) )
 			return 0.0;
+		return NormalisedRotatingSource::dFdPsiInsidePlasma( radius, z, psi );
+	}
 
+	void NormalisedRotatingSource::fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+	                                                    double &dFdZ ) const
+	{
+		double const span = psiAxisValue - psiBoundaryValue;
+		inner.fSlopes( radius, z, ( psi - psiBoundaryValue )/span, dFdR, dFdZ );
+		dFdR *= currentScale()/span;
+		dFdZ *= currentScale()/span;
+	}
+
+	double NormalisedRotatingSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
+	{
 		// TWO factors, not one: the chain rule supplies a second whenever another
 		// psi-derivative is taken. meq::NormalisedMHDSource carries the same
 		// asymmetry, and RotatingSourceTests checks it against a difference.
@@ -1547,7 +1741,14 @@ namespace meq
 			dFdBoundary = 0.0;
 			return true;
 		}
+		NormalisedRotatingSource::normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+		return true;
+	}
 
+	void NormalisedRotatingSource::normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                     double &dFdAxis,
+	                                                                     double &dFdBoundary ) const
+	{
 		/*
 		 * PROFILES IN psi ITSELF, AND THE LABELS ARE NOT IN F. Every profile
 		 * is g( Psi ) = f( psi_bnd + span Psi ) or a constant, so inner.f() at
@@ -1559,7 +1760,7 @@ namespace meq
 		{
 			dFdAxis = 0.0;
 			dFdBoundary = 0.0;
-			return true;
+			return;
 		}
 
 		/*
@@ -1588,7 +1789,6 @@ namespace meq
 
 		dFdAxis = -currentScale()*( hPrime*psiN + h )/( span*span );
 		dFdBoundary = currentScale()*( hPrime*( psiN - 1.0 ) + h )/( span*span );
-		return true;
 	}
 
 	double NormalisedRotatingSource::potential( double radius, double psi ) const
@@ -1764,7 +1964,16 @@ namespace meq
 		dFdWPrime = 0.0;
 		if ( !insidePlasma( radius, z, psi ) )
 			return true;
+		return NormalisedRotatingSource::crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime );
+	}
 
+	bool NormalisedRotatingSource::crossingDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                double &dFdW, double &dFdWPrime ) const
+	{
+		(void)z;
+		if ( !readsMidplane() )
+			throw std::logic_error( "meq::NormalisedRotatingSource::crossingDerivativesInsidePlasma: this source is in "
+			                        "Gauge::FixedRadius, whose F reads no crossing" );
 		// F = S H( Psi )/span with W a function of Psi, so the span enters
 		// once, as it does in f(): W and W' are the table's at Psi and are
 		// held while they move.

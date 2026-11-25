@@ -23,6 +23,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <chrono>
 #include <limits>
 #include <memory>
@@ -30,6 +31,8 @@
 #include <utility>
 
 #include "meq/Coils.hpp"
+
+#include "SlopeLadder.hpp"
 
 // The fixture this file's CurrentFilament is checked against. It is MFEM-free,
 // and tests/CMakeLists.txt already puts tests/ on the include path so that a
@@ -1685,4 +1688,55 @@ BOOST_AUTO_TEST_CASE( the_two_elliptical_sweeps_agree_across_their_own_seam )
 	std::printf( "\n  ellipsePsi: %.2f us per point over %d points"
 	             " ( sink %.6e )\n", microseconds, samples, sink );
 	std::fflush( stdout );
+}
+
+/// THE WRAPPER'S SLOPES IN R AND z: inside, the wrapped source's plus the
+/// coil term's, mu0 j_phi in R inside a coil; the plasma term's alone for the
+/// borders; the coil term's outside. Against a ladder of fourth-order
+/// differences of the wrapper's own fInsidePlasma(), scaledFInsidePlasma()
+/// and fOutsidePlasma() (tests/unit/SlopeLadder.hpp), inside the coil, where
+/// the coil term is not zero, and outside it.
+BOOST_AUTO_TEST_CASE( the_augmented_slopes_are_the_sum_of_the_plasmas_and_the_coils )
+{
+	struct Quadratic : meq::Profile
+	{
+		double operator()( double psi ) const override { return 1.0 + psi*psi; }
+		double prime( double psi ) const override { return 2.0*psi; }
+		double doublePrime( double ) const override { return 2.0; }
+	};
+	auto coils = std::make_shared<CoilSet>();
+	coils->add( standardCoil() );
+	auto const profile = std::make_shared<Quadratic>();
+	auto plasma = std::make_shared<meq::NormalisedMHDSource>( profile, profile, 0.9, 1.3 );
+	meq::CoilAugmentedNormalisedSource sum( plasma, coils );
+	sum.setNormalisation( 0.9, 0.1 );
+	sum.setCurrentScale( 1.4 );
+	BOOST_TEST_REQUIRE( sum.admitsCutEdge() );
+	BOOST_TEST( coils->f( 2.0, 0.0 ) != 0.0 );
+	for ( auto point : { std::make_pair( 2.0, 0.0 ), std::make_pair( 1.0, 0.5 ) } )
+	{
+		double const radius = point.first, z = point.second;
+		for ( double psi : { 0.15, 0.5, 0.85 } )
+		{
+			double dR = 0.0, dZ = 0.0;
+			auto check = [ & ]( char const *what, double exact, std::function< double( double ) > const &f )
+			{
+				meq::tests::SlopeMiss const m = meq::tests::slopeAgainstLadder( exact, f, radius );
+				BOOST_CHECK_MESSAGE( m.miss <= m.spread, what << " at R = " << radius << ", z = " << z << ", psi = "
+				                     << psi << " is " << exact << ", " << m.miss << " from the ladder against its "
+				                     "spread " << m.spread );
+			};
+			sum.fInsidePlasmaSlopes( radius, z, psi, dR, dZ );
+			check( "the inside dF/dR", dR, [ & ]( double d ) { return sum.fInsidePlasma( radius + d, z, psi ); } );
+			check( "the inside dF/dz", dZ, [ & ]( double d ) { return sum.fInsidePlasma( radius, z + d, psi ); } );
+			sum.scaledFInsidePlasmaSlopes( radius, z, psi, dR, dZ );
+			check( "the plasma term's dF/dR", dR,
+			       [ & ]( double d ) { return sum.scaledFInsidePlasma( radius + d, z, psi ); } );
+			check( "the plasma term's dF/dz", dZ,
+			       [ & ]( double d ) { return sum.scaledFInsidePlasma( radius, z + d, psi ); } );
+			sum.fOutsidePlasmaSlopes( radius, z, dR, dZ );
+			check( "the outside dF/dR", dR, [ & ]( double d ) { return sum.fOutsidePlasma( radius + d, z ); } );
+			check( "the outside dF/dz", dZ, [ & ]( double d ) { return sum.fOutsidePlasma( radius, z + d ); } );
+		}
+	}
 }

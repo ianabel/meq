@@ -958,7 +958,12 @@ namespace meq
 			/// times the scale of psi_h over the mesh. Default 1e-12: the
 			/// corrector is Newton on a polynomial along a line and is
 			/// quadratic, so this is reached in two or three steps or not at
-			/// all.
+			/// all. Where the request is below what this build's real_t can
+			/// reach, the floored request is a GATE and not the stop: under it
+			/// the corrector goes on until a step fails to halve the residual,
+			/// which is the evaluation's own round-off floor at the point
+			/// (see correct()). In double every request in the tree is above
+			/// the floor, so the gate is the request and nothing changes.
 			void setTolerance( double toleranceIn );
 
 			/// Default 30. A cap, not a target.
@@ -1276,8 +1281,12 @@ namespace meq
 			/// what happens where a point lands within the DG jump of a face.
 			/// See the implementation: both are consequences of psi_h being
 			/// discontinuous and neither is a defect of the iteration.
-			bool correct( double level, double target, double maxMove, double &radius,
-			              double &z, int hint, FieldSample &sample,
+			/// @a request is the unfloored tolerance's residual: met, the
+			/// corrector stops. Between it and @a target it goes on while each
+			/// step halves the residual, and a step that does not is the
+			/// floor, where the best iterate is accepted as converged.
+			bool correct( double level, double request, double target, double maxMove,
+			              double &radius, double &z, int hint, FieldSample &sample,
 			              int &iterations, bool &stalled, int &fallbacks ) const;
 
 			/// sqrt of the element's own area measure, as the length scale the
@@ -1327,6 +1336,10 @@ namespace meq
 			/// bisection to "take the closest point", and the surface is
 			/// reported traced with `stalledRays` in the hundreds. M-218.
 			double tolerance = newtonTolerance( 1.0e-12 );
+			/// What setTolerance() was asked for, unfloored: the corrector's
+			/// stop where the format reaches it. Below the format's floor
+			/// `tolerance` is the gate of the round-off stop (correct()).
+			double requestedTolerance = 1.0e-12;
 			int maxCorrectorIterations = 30;
 			int maxPoints = 200000;
 			int circuits = 1;

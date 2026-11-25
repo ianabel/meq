@@ -94,9 +94,9 @@ namespace meq
 		/// 128 epsilon is the slack of a barycentric coordinate coming out of
 		/// a 2x2 solve, and in double it is 2.8e-14 -- far below 1e-8, so the
 		/// double path keeps exactly MFEM's own number and is unchanged.
-		mfem::real_t const insideTolerance = std::max(
-			mfem::real_t( 1.0e-8 ),
-			mfem::real_t( 128 )*std::numeric_limits<mfem::real_t>::epsilon() );
+		/// locatorInsideTolerance() holds the number, so the device kernel
+		/// reads the same one.
+		mfem::real_t const insideTolerance = locatorInsideTolerance();
 
 	}
 
@@ -104,6 +104,13 @@ namespace meq
 		: meshRef( mesh )
 	{
 		buildBins();
+	}
+
+	void PointLocator::setSnapReach( double fractionOfBin )
+	{
+		if ( !( fractionOfBin > 0.0 ) || !std::isfinite( fractionOfBin ) )
+			throw std::invalid_argument( "meq::PointLocator::setSnapReach: the fraction must be positive and finite" );
+		snapFraction = fractionOfBin;
 	}
 
 	PointLocator::BinGrid PointLocator::grid() const
@@ -197,6 +204,10 @@ namespace meq
 					m.inverse[ 1 ] = -j01/determinant;
 					m.inverse[ 2 ] = -j10/determinant;
 					m.inverse[ 3 ] =  j00/determinant;
+					m.jacobian[ 0 ] = j00;
+					m.jacobian[ 1 ] = j01;
+					m.jacobian[ 2 ] = j10;
+					m.jacobian[ 3 ] = j11;
 				}
 			}
 
@@ -308,7 +319,8 @@ namespace meq
 				rMin, zMin, dR, dZ, binsR, binsZ,
 				positions.GetData(), points,
 				element.GetData(), code.GetData(),
-				reference.GetData(), distance.GetData() );
+				reference.GetData(), distance.GetData(),
+				static_cast<mfem::real_t>( snapFraction )*( dR > dZ ? dR : dZ ) );
 		}
 
 		if ( !deviceUsed )
@@ -344,10 +356,13 @@ namespace meq
 				int const j = std::min( binsZ - 1, std::max( 0,
 					static_cast<int>( std::floor( ( z - zMin )/dZ ) ) ) );
 
+				// The snap's candidate: the least squared physical miss of a
+				// clamped reference point, affineMissSquared()'s measure.
 				mfem::real_t best = std::numeric_limits<mfem::real_t>::max();
 				int bestElement = -1;      ///< strictly inside, or -1
-				int bestCandidate = -1;    ///< least-outside, for the snap
-				mfem::real_t bestXi = 0.0, bestEta = 0.0;
+				int bestCandidate = -1;    ///< physically nearest, for the snap
+				mfem::real_t bestXi = 0.0, bestEta = 0.0;   ///< the inside point
+				mfem::real_t snapXi = 0.0, snapEta = 0.0;   ///< the candidate's, clamped
 
 				/*
 				 * THE RING WIDENS, AND ONE RING IS NOT ENOUGH ON ITS OWN. A
@@ -365,7 +380,9 @@ namespace meq
 					int const i0 = std::max( 0, i - ring ), i1 = std::min( binsR - 1, i + ring );
 					int const j0 = std::max( 0, j - ring ), j1 = std::min( binsZ - 1, j + ring );
 
-					for ( int jj = j0; jj <= j1; ++jj )
+					// The first inside element ends the search, every row of
+					// the ring included -- as the device kernel stops.
+					for ( int jj = j0; jj <= j1 && bestElement < 0; ++jj )
 						for ( int ii = i0; ii <= i1; ++ii )
 						{
 							// Only the new ring, not the filled square again.
@@ -379,14 +396,20 @@ namespace meq
 								ElementMap const &m = maps[ static_cast<std::size_t>( e ) ];
 
 								mfem::real_t xi = 0.0, eta = 0.0;
-								mfem::real_t overshoot =
-									std::numeric_limits<mfem::real_t>::max();
+								// The squared physical miss of the clamped
+								// point, or NaN for no candidate.
+								mfem::real_t miss =
+									std::numeric_limits<mfem::real_t>::quiet_NaN();
 								bool isInside = false;
 
 								if ( m.affine )
 								{
-									overshoot = locateAffine( m, r, z, xi, eta );
-									isInside = overshoot <= insideTolerance;
+									isInside = locateAffine( m, r, z, xi, eta ) <= insideTolerance;
+									if ( !isInside )
+									{
+										clampToReference( xi, eta );
+										miss = affineMissSquared( m, xi, eta, r, z );
+									}
 								}
 								else
 								{
@@ -407,18 +430,16 @@ namespace meq
 									physical( 1 ) = z;
 									meshRef.GetElementTransformation( e, &transformation );
 									/*
-									 * NaN UNTIL MFEM WRITES IT, BECAUSE IT DOES
-									 * NOT ALWAYS. NewtonSolve()'s "stuck on
-									 * boundary" exit (fem/eltrans.cpp:273 at
-									 * 880626eb32) returns Outside without
-									 * `ip = xip`, so `found` was this frame's
-									 * stack garbage and the snap candidate below
-									 * was chosen by it: valgrind's uninitialised
-									 * jumps at the overshoot tests, on every
-									 * diverted-tokamak warm start. A NaN iterate
-									 * makes `!( overshoot < 1 )` true, so an
-									 * unwritten point is no candidate -- which is
-									 * what it is.
+									 * NaN UNTIL MFEM WRITES IT. MFEM writes
+									 * the iterate on every result, Inside,
+									 * Outside and Unknown alike
+									 * (InverseElementTransformation::Transform()'s
+									 * contract), so the NaN is never read on
+									 * the MFEM MEQ links. It stays because it
+									 * is what makes an unwritten point no
+									 * candidate rather than this frame's stack
+									 * garbage: its miss below is NaN, and a NaN
+									 * never wins the `<`.
 									 */
 									mfem::IntegrationPoint found;
 									found.Init( 0 );
@@ -482,16 +503,16 @@ namespace meq
 									/*
 									 * TransformBack()'S OWN VERDICT IS THE
 									 * AUTHORITY ON "INSIDE", AND OVERRIDING IT
-									 * WITH THE CLAMPED OVERSHOOT COST TWELVE
-									 * NEWTON ITERATIONS. A version of this loop
-									 * accepted any candidate whose reference
-									 * coordinates were within tolerance,
-									 * without asking the status -- so on a
-									 * curved mesh the first element in bin
-									 * order could claim a point belonging to
-									 * its neighbour, the warm start came back
-									 * subtly wrong, and limited-tokamak went
-									 * from 12 iterations to 32 with the
+									 * WITH A REFERENCE-SPACE READING COST
+									 * TWELVE NEWTON ITERATIONS. A version of
+									 * this loop accepted any candidate whose
+									 * reference coordinates were within
+									 * tolerance, without asking the status --
+									 * so on a curved mesh the first element in
+									 * bin order could claim a point belonging
+									 * to its neighbour, the warm start came
+									 * back subtly wrong, and limited-tokamak
+									 * went from 12 iterations to 32 with the
 									 * constraint falling from 8.5e-16 to
 									 * 1.0e-11. The answer was still right,
 									 * which is what made it a cost rather than
@@ -501,37 +522,45 @@ namespace meq
 									 * the value, and only the iteration count
 									 * shows it.
 									 *
-									 * The overshoot below is therefore a
-									 * CANDIDATE measure for the snap alone, and
-									 * never promotes a point to interior.
+									 * AN OUTSIDE RESULT IS RANKED BY ITS
+									 * PHYSICAL MISS, NEVER BY ITS REFERENCE
+									 * COORDINATES. The default solver,
+									 * NewtonElementProject, returns Inside on
+									 * every convergence, so every Outside is
+									 * its stuck exit, and the point it writes
+									 * is a projected iterate on the closed
+									 * reference element: its overshoot reads
+									 * exactly zero however far away the point
+									 * is. |pt - T( ip )| at the clamped ip is
+									 * what orders them -- the err_phys the
+									 * inverse transformation stops on, and the
+									 * distance the snap reports.
 									 */
 									if ( status == mfem::InverseElementTransformation::Inside )
-									{
-										overshoot = mfem::real_t( 0.0 );
 										isInside = true;
-									}
 									else
 									{
-										mfem::real_t const a = -xi;
-										mfem::real_t const b = -eta;
-										mfem::real_t const c =
-											xi + eta - mfem::real_t( 1.0 );
-										mfem::real_t worst = a > b ? a : b;
-										overshoot = worst > c ? worst : c;
-										// A Newton that ran away rather than
-										// converging is not a candidate.
-										if ( !( overshoot < mfem::real_t( 1.0 ) ) )
-											overshoot =
-												std::numeric_limits<mfem::real_t>::max();
+										clampToReference( xi, eta );
+										mfem::IntegrationPoint clamped;
+										clamped.Set2( xi, eta );
+										transformation.SetIntPoint( &clamped );
+										mfem::Vector landed( 2 );
+										transformation.Transform( clamped, landed );
+										mfem::real_t const dr = landed( 0 ) - r;
+										mfem::real_t const dz = landed( 1 ) - z;
+										miss = dr*dr + dz*dz;
 									}
 								}
 
-								if ( overshoot < best )
+								// Strict, so a tie keeps the first in bin
+								// order, as the device kernel does; a NaN never
+								// wins.
+								if ( miss < best )
 								{
-									best = overshoot;
+									best = miss;
 									bestCandidate = e;
-									bestXi = xi;
-									bestEta = eta;
+									snapXi = xi;
+									snapEta = eta;
 								}
 								if ( isInside )
 								{
@@ -576,30 +605,11 @@ namespace meq
 				 */
 				if ( bestElement < 0 && bestCandidate >= 0 )
 				{
-					// Clamp to the reference triangle and measure how far the
-					// point actually moved, in PHYSICAL space -- the distance a
-					// caller can compare against a mesh size. A clamp in
-					// reference coordinates is not a distance in metres.
-					mfem::real_t xi = bestXi, eta = bestEta;
-					xi  = xi  < mfem::real_t( 0.0 ) ? mfem::real_t( 0.0 ) : xi;
-					eta = eta < mfem::real_t( 0.0 ) ? mfem::real_t( 0.0 ) : eta;
-					mfem::real_t const sum = xi + eta;
-					if ( sum > mfem::real_t( 1.0 ) )
-					{
-						xi  /= sum;
-						eta /= sum;
-					}
-
-					meshRef.GetElementTransformation( bestCandidate, &transformation );
-					mfem::IntegrationPoint snapped;
-					snapped.Set2( xi, eta );
-					transformation.SetIntPoint( &snapped );
-					mfem::Vector landed( 2 );
-					transformation.Transform( snapped, landed );
-
-					mfem::real_t const dr = landed( 0 ) - r;
-					mfem::real_t const dz = landed( 1 ) - z;
-					mfem::real_t const moved = std::sqrt( dr*dr + dz*dz );
+					// The candidate's point is clamped already and its miss is
+					// in PHYSICAL space -- the distance a caller can compare
+					// against a mesh size. A clamp in reference coordinates is
+					// not a distance in metres.
+					mfem::real_t const moved = std::sqrt( best );
 
 					/*
 					 * A CAP, BECAUSE A SNAP WITHOUT ONE IS NOT A MISS REPORT.
@@ -607,14 +617,16 @@ namespace meq
 					 * one, however far -- and `misses` would read zero on a
 					 * target that reaches a metre outside the stored mesh. The
 					 * count is what tells a caller their restart quietly became
-					 * a cold start, so the snap is allowed a bin and no more.
+					 * a cold start, so the snap is allowed a bin and no more --
+					 * or less, where the caller says (setSnapReach()).
 					 */
-					mfem::real_t const reach = dR > dZ ? dR : dZ;
+					mfem::real_t const reach =
+						static_cast<mfem::real_t>( snapFraction )*( dR > dZ ? dR : dZ );
 					if ( moved <= reach )
 					{
 						bestElement = bestCandidate;
-						reference( 2*p )     = xi;
-						reference( 2*p + 1 ) = eta;
+						reference( 2*p )     = snapXi;
+						reference( 2*p + 1 ) = snapEta;
 						distance( p ) = moved;
 						element[ p ] = bestElement;
 						code[ p ] = 1u;

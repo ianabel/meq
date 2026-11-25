@@ -344,6 +344,22 @@ A magnetic mirror's run (``[source] SupportShape = "box"``) also carries:
        exterior coupling is exact only where the fraction is zero, and the run
        warns above :math:`10^{-4}`. The cure is a ``[boundary.exterior]
        Radius`` beyond the plasma
+   * - ``band_edge``, ``band_edge_order``, ``band_edge_smoothness``,
+       ``band_tables``
+     - a rotating box only: :math:`\alpha` (``[output] MirrorBandEdge``), the
+       band-edge extension's edge order :math:`j` and its join's smoothness,
+       and, where profiles came as band tables, each slot with its kind, its
+       knots and the extension's intervals a side
+       (:ref:`configuration-band-edge`)
+   * - ``band_edge_density_ratio_inner_<species>``,
+       ``band_edge_density_ratio_outer_<species>``,
+       ``band_edge_source_ratio_inner``, ``band_edge_source_ratio_outer``,
+       ``band_edge_warning_ratio``
+     - a rotating box only: at the band's edges on the solved midplane,
+       :math:`\psi_N = \alpha` (inner) and :math:`1 - \alpha` (outer), each
+       species' true-midplane density and :math:`|F|/R` (:math:`\mu_0
+       j_\phi`) against their peaks over :math:`[0, 1]`, and the threshold the
+       run warned above
 
 .. _output-midplane:
 
@@ -957,14 +973,32 @@ A mirror's open field lines
 
 A box mirror (``[source] SupportShape = "box"``) has no closed surface and no
 magnetic axis: every level of :math:`\psi` between the inner label and
-:math:`\psi_{\mathrm{bnd}}` is a field line running from one throat plane,
-:math:`z = -\text{AxialEdge}`, to the other. There ``FluxSurfaces`` writes those
+:math:`\psi_{\mathrm{bnd}}` is a field line running from one end of the box to
+the other: the plane :math:`z = \mp\text{AxialEdge}`, or, with ``[mesh.generate]
+AlignPlasma``, the polygon each end is fitted to the field as, the boundary the
+mesh and the solve have. There ``FluxSurfaces`` writes those
 lines, on :math:`\psi_N \in [\alpha, 1 - \alpha]`, :math:`\psi_N = 0` at the
 inner label, into the group ``mirror`` of ``<stem>_surfaces.nc``; the root group
 carries the run's provenance. ``MirrorLineCount``, ``MirrorNodeCount``,
 ``MirrorBandEdge`` (:math:`\alpha`) and ``MirrorStatusTolerance`` size it (see
-:doc:`configuration`), and a line that cannot be traced from throat to throat is
-refused, with the file not written, as for a closed family.
+:doc:`configuration`).
+
+**The lines are not traced.** The band :math:`\psi_N \in [\alpha, 1 -
+\alpha]` is solved again as an equilibrium in field-aligned coordinates: the
+position :math:`(R, Z)` of every point is an unknown, a function of :math:`\psi`
+and of each line's arc length, expanded in Chebyshev polynomials in both and
+solved by Newton on the inverse Grad–Shafranov equation, the run's own source
+inside and the solved flux on the band's four sides only. Every column below is
+then algebraic in that map and its derivatives, at any line asked for, so a line
+carries no fit and no kink of the solved field, and two lines are never
+interpolated between. The band's own counts are derived from its expansion's
+coefficients, finer until the last ones are negligible or until the band is
+resolved past the error of the solved flux it is bounded by; the group's
+attributes ``band_psi_nodes``, ``band_sigma_nodes`` (a half) and
+``band_sigma_domains`` say what it settled at, and ``geometry`` is ``"inverse
+band"``. Where the band cannot be solved — a fold of the map, a level no ray
+reaches — the run says why and the file is not written, as for a closed
+family.
 
 Each line is parametrised by its **arc length** :math:`s \in [-1, 1]`:
 :math:`-1` at the lower throat, :math:`0` where the line crosses the midplane
@@ -989,13 +1023,15 @@ so their count is odd:
    * - ``R``, ``Z``, ``B``, ``dR_dV`` (``line, s``)
      - The line, :math:`|B|` on it, and :math:`\partial R/\partial V` at fixed
        :math:`s`: the line's normal displacement per unit volume and the slide
-       along it that keeps both throats on their planes, the node
+       along it that keeps both throats on their ends, the node
        :math:`s = 0` on the midplane, and each half's normalised arc length
        where it was.
    * - ``V(line)``, ``V_prime(line)``
      - The volume between the inner label's line and this one, inside the
-       throats: :math:`\pi \int R^2 \, \mathrm{d}Z` along each, since the
-       throat planes add nothing. :math:`V' = \mathrm{d}V/\mathrm{d}\psi`,
+       ends: :math:`\pi \oint R^2 \, \mathrm{d}Z` round each line's region,
+       the line's :math:`\pi \int R^2 \, \mathrm{d}Z` and each end's from the
+       axis to the line, which a plane end makes zero.
+       :math:`V' = \mathrm{d}V/\mathrm{d}\psi`,
        which with :math:`g = 0` is :math:`2\pi\int \mathrm{d}l/B`, signed so
        that :math:`V` grows towards :math:`\psi_{\mathrm{bnd}}`.
    * - ``L_parallel``, ``L_parallel_lower``, ``L_parallel_upper``, ``R_max``,
@@ -1014,26 +1050,29 @@ so their count is odd:
        :math:`B_{\text{throat}}/B_{\max} < 1 - \delta_l`, the throat lying
        beyond the coils' peak. :math:`\delta_l`, ``status_tolerance``, is
        ``MirrorStatusTolerance`` (:math:`\delta`, the group's attribute
-       ``status_threshold``, by default :math:`10^{-3}`) or the worst residual
-       of the line's Chebyshev fit of :math:`B` relative to ``B_midplane``,
-       whichever is larger, so that no bit is claimed below the fit's
-       resolution; the extremes are read off that fit. With neither bit set,
+       ``status_threshold``, by default :math:`10^{-3}`) or the resolution of
+       :math:`B` along the line relative to ``B_midplane``
+       (``field_fit_residual``), whichever is larger, so that no bit is
+       claimed below it. With neither bit set,
        each ratio is :math:`B_{\max}/B_{\min}` on its half to within
        :math:`\delta_l`. A threshold rather than the fit's residual alone,
        because a throat at a coil's centre plane has :math:`B`'s peak just
        inside it, a few :math:`10^{-4}` above the throat's value: a tolerance
        that falls with the mesh would turn the bit on as the mesh refines.
    * - ``modes``, ``fit_distance``, ``worst_residual``, ``field_fit_residual``
-     - Provenance: each line's Chebyshev modes and its fit's worst distance from
-       the traced points, the trace's worst :math:`|\psi_h - c|`, and the worst
-       residual of the fit of :math:`B`.
+     - Provenance: the band's Chebyshev nodes a half; the line's worst distance
+       from the solved flux's contour of its level, and that flux's worst
+       :math:`|\psi - c|`, at its nodes — the two discretisations of one
+       equilibrium apart, which is the solve's discretisation error; and the
+       last Chebyshev coefficient of :math:`B` along the line, its resolution.
 
-:math:`B` is the poloidal field, read with the sampling ``eq.at()`` uses, and
-it is the whole field only at :math:`g = 0`: a box run with a toroidal field is
-refused. From Python, ``eq.surfaces()`` is the file in memory, its group
-included, and ``eq.surfaces(x, label=...)`` the family at labels of the
-caller's in any of the six, by its monotone cubic across lines; a label
-outside :math:`[\alpha, 1 - \alpha]` is refused, not extrapolated.
+:math:`B` is the poloidal field, :math:`|\nabla\psi|/R` of the band's map,
+and it is the whole field only at :math:`g = 0`: a box run with a toroidal field
+is refused. From Python, ``eq.surfaces()`` is the file in memory, its group
+included, and ``eq.surfaces(x, label=...)`` the lines at labels of the
+caller's in any of the six, each read off the band at its own label — a family
+line's label gives that line to the bit; a label outside :math:`[\alpha, 1 -
+\alpha]` is refused, not extrapolated.
 
 Looking at one
 ~~~~~~~~~~~~~~

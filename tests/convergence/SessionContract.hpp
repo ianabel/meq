@@ -47,6 +47,20 @@ namespace meq::test::session
 	/// trace's, 8.9 in double and 29 in single on the box (M-SX-3).
 	constexpr double geometryAmplification = 30.0;
 
+	/// kappa for the mirror's open field lines read off the band
+	/// (meq::inverseBandFamily()): B and the quantities built on it are
+	/// differenced along the lines, so the band's X, at the round-off of its
+	/// converged Newton (5e-16 of its extent, whatever the input is
+	/// perturbed by), is amplified by the differentiation matrices, which
+	/// grow with the band's node counts: B's noise across warm starts is
+	/// 1.6e-12 at 33 psi nodes by 17 sigma nodes in two domains, 1.6e-13 at 17
+	/// by 9 and 1.4e-13 at 9 by 5, at k = 2 and 3 alike, so it is the
+	/// round-off's amplifier and not the discretisation error's. 600 puts
+	/// C kappa eps at 2.1e-12, above the worst measured noise at the
+	/// ladder's counts; it must be measured again when the resolutions are
+	/// cut (TODO).
+	constexpr double bandAmplification = 600.0;
+
 	/// C': a jump sums two noisy values and a second difference three; four
 	/// is the most noise either can carry.
 	constexpr double jumpOverNoise = 4.0;
@@ -57,10 +71,10 @@ namespace meq::test::session
 		return noiseConstant*amplification*unitRoundoff();
 	}
 
-	/// C' C kappa_geometry eps.
-	inline double jumpBound()
+	/// C' C kappa eps, kappa the geometry's by default.
+	inline double jumpBound( double amplification = geometryAmplification )
 	{
-		return jumpOverNoise*noiseBound( geometryAmplification );
+		return jumpOverNoise*noiseBound( amplification );
 	}
 }
 
