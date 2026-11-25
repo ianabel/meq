@@ -380,7 +380,7 @@ are read at.
      - A margin :math:`\theta > 0` that raises :math:`\tau` where the
        source's reaction :math:`c = (1/R)\,\partial F/\partial\psi` would
        otherwise make one element's local problem singular:
-       :math:`\tau = \max(\tau_b, \theta\,c\,|K|/((k+1)|\partial K|))` at
+       :math:`\tau = \max(\tau_b, \theta\,c^+\,|K|/((k+1)|\partial K|))` at
        every face point, :math:`\tau_b` the stabilisation the keys above
        give, :math:`c` read at the iterate's own :math:`\psi`, so
        :math:`\tau` follows the solve and Newton stays quadratic. Where the
