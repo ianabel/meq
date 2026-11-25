@@ -5988,23 +5988,23 @@ BOOST_AUTO_TEST_CASE( theBorderedGaugeRefusesWhatItCannotCarry )
 
 /*
  * THE RETAINED LINEARISATION'S APPLIED OPERATOR IS LINEAR TO WORKING
- * PRECISION (MEASUREMENTS.md M-582): geq's mirror in the fixed-radius gauge,
- * k = 2, level 0, the cut rule with fitted ends, at the mirror's tau and the
- * host's theta = 10, by meq::tests::appliedLinearity(). The Boltzmann factors
- * make the source and c = ( 1/R ) dF/dpsi at the apply's moved state far
+ * PRECISION (MEASUREMENTS.md M-582): three species at M = 6, 2e19, on the
+ * vacuum's curve, k = 2, level 0, at the mirror's tau and the host's
+ * theta = 10, by meq::tests::appliedLinearity(). Carbon's Boltzmann factor
+ * makes the source and c = ( 1/R ) dF/dpsi at the apply's moved state far
  * larger than J t, so a non-linear term evaluated there and subtracted is
- * the miss.
+ * the miss; geq's single-species mirror is too mild to show it.
  */
 BOOST_AUTO_TEST_CASE( theAppliedOperatorIsLinear )
 {
+	MirrorProfiles const three = threeSpecies( 2.0e19, meq::RotatingSource::Gauge::FixedCurve );
 	for ( double const theta : { 0.0, 10.0 } )
 	{
 		Options o;
 		o.order = 2;
 		o.level = 0;
-		o.stem = borderStem;
-		o.cutRule = true;
-		o.fittedEnds = true;
+		o.stem = vacuumStem;
+		o.profiles = &three;
 		o.tauFollowsReaction = theta;
 		std::unique_ptr<MirrorRun> const run = runMirror( o );
 		BOOST_TEST_REQUIRE( run->converged, run->failure );
