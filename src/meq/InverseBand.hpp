@@ -51,6 +51,8 @@
  * floor can be measured; a solve's callbacks are double either way.
  */
 
+#include "Accuracy.hpp"
+
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -242,9 +244,14 @@ namespace meq
 		std::size_t psiNodes = 0;
 		std::size_t sigmaNodes = 0;
 
+		/// The accuracy target the derived tolerances below follow
+		/// (`[accuracy] Target`, meq::defaultAccuracyTarget). Zero takes the
+		/// default.
+		double accuracyTarget = 0.0;
+
 		/// The ladder's tail tolerance, relative to the extent. Derived: a
-		/// hundredth of the 5e-7 MEQ asks of a final quantity, since a slot
-		/// differentiates X once.
+		/// hundredth of the accuracyTarget, since a slot differentiates X
+		/// once.
 		double tailTolerance = 0.0;
 		/// THE DATA'S OWN ERROR AS A FLOOR UNDER IT. A rung's gap -- the
 		/// worst node's distance from the boundary flux's contour of its
@@ -278,8 +285,7 @@ namespace meq
 
 		/// Newton stops on a step whose largest coordinate change, relative
 		/// to the band's extent max( |R|, |Z| ), is at most this. Derived:
-		/// a thousandth of the 5e-7 MEQ asks of a final quantity
-		/// (bandAccuracyTarget), so that the iteration is never what limits
+		/// a thousandth of the accuracyTarget, so that the iteration is never what limits
 		/// X, or 64 epsilon where the working or the data's precision is
 		/// coarser than that -- a step that small is the data's round-off.
 		double stepTolerance = 0.0;
@@ -306,8 +312,9 @@ namespace meq
 		std::size_t threads = 0;
 	};
 
-	/// The accuracy MEQ asks of a final quantity, in both builds.
-	inline constexpr double bandAccuracyTarget = 5.0e-7;
+	/// The accuracy MEQ asks of a final quantity by default, in both builds:
+	/// InverseBandOptions::accuracyTarget's default.
+	inline constexpr double bandAccuracyTarget = defaultAccuracyTarget;
 
 	/// One Newton step, as the solve took it.
 	struct InverseBandStep

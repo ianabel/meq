@@ -614,7 +614,7 @@ namespace meq
 
 			double tolerance = options.stepTolerance;
 			if ( tolerance == 0.0 )
-				tolerance = std::max( 1.0e-3*bandAccuracyTarget,
+				tolerance = std::max( 1.0e-3*( options.accuracyTarget > 0.0 ? options.accuracyTarget : bandAccuracyTarget ),
 				                      64.0*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
 				                                     options.dataEpsilon ) );
 			int const maxIterations = options.maxIterations > 0 ? options.maxIterations : 30;
@@ -1330,7 +1330,9 @@ namespace meq
 	{
 		std::size_t const start = options.startNodes > 0 ? options.startNodes : 9;
 		std::size_t const cap = options.maxNodes > 0 ? options.maxNodes : 65;
-		double const tolerance = options.tailTolerance > 0.0 ? options.tailTolerance : 1.0e-2*bandAccuracyTarget;
+		double const tolerance = options.tailTolerance > 0.0 ? options.tailTolerance
+		                                                  : 1.0e-2*( options.accuracyTarget > 0.0 ? options.accuracyTarget
+		                                                                                           : bandAccuracyTarget );
 		double const gapFraction = options.gapFraction > 0.0 ? options.gapFraction : 0.1;
 		double const gapHold = options.gapHold > 0.0 ? options.gapHold : 0.25;
 		if ( start < 3 || cap < start || !( options.tailTolerance >= 0.0 ) || !( options.gapFraction >= 0.0 )
@@ -1507,7 +1509,8 @@ namespace meq
 	{
 		if ( options.psiNodes < 3 || options.sigmaNodes < 3 )
 			throw std::invalid_argument( "meq::solveInverseBand: at least three nodes in psi and in sigma" );
-		if ( !( options.stepTolerance >= 0.0 ) || !( options.dataEpsilon >= 0.0 ) || options.maxIterations < 0
+		if ( !( options.stepTolerance >= 0.0 ) || !( options.dataEpsilon >= 0.0 ) || !( options.accuracyTarget >= 0.0 )
+		     || options.maxIterations < 0
 		     || options.maxHalvings < 0 )
 			throw std::invalid_argument( "meq::solveInverseBand: a tolerance or count is negative" );
 		if ( problem.psiInner == problem.psiOuter )

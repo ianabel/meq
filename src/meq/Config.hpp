@@ -21,6 +21,7 @@
  *     [output]          where the mesh and grid functions are written
  *     [initialguess]    where Newton starts
  *     [adaptivity]      the refinement loop, when there is one
+ *     [accuracy]        the accuracy target the derived tolerances follow
  *
  * and three nested forms beneath those:
  *
@@ -77,6 +78,7 @@
 
 #include <toml.hpp>
 
+#include "Accuracy.hpp"
 #include "MirrorGeometry.hpp"
 
 namespace meq
@@ -531,6 +533,13 @@ namespace meq
 		// failing.
 		std::string safetyFactorFile;
 
+		// ToroidalKnotCount: the knots g^2 is carried at (the q-driven mode,
+		// SafetyFactorFile), 0 deriving it from the mesh and the polynomial
+		// degree (meq::toroidalKnotCount(), clamped to [ 6, 128 ]); given, at
+		// least 6, it is used as it stands, so a run can raise it past the
+		// clamp.
+		int toroidalKnotCount = 0;
+
 		// ToroidalFieldGuess: g = R B_phi to start from, as a constant, so the
 		// loop opens at gg' = 0. Required with SafetyFactorFile beside
 		// PlasmaCurrent or ToroidalFlux, and has no default: q determines g
@@ -821,6 +830,13 @@ namespace meq
 		 */
 		PlasmaSupportShapeType supportShape = PlasmaSupportShapeType::OneSided;
 		double axialEdge = 0.0;
+
+		/// `[source] MidplaneGaugeKnots`, a rotating box in the midplane gauge:
+		/// the knots of the midplane crossing R_0( Psi ) the Newton carries as
+		/// border unknowns (GradShafranovSolver::setMidplaneGaugeKnots()). Zero
+		/// takes GradShafranovSolver::defaultMidplaneGaugeKnots, 32; given, at
+		/// least 4.
+		int midplaneGaugeKnots = 0;
 
 		/// `[source] ThroatWarningRatio`, beside a box only, > 0: the
 		/// threshold above which the throat's source ratio
@@ -1985,6 +2001,46 @@ namespace meq
 		double targetError = 1.0e-6;
 	};
 
+	/**
+	 * [accuracy] -- THE ACCURACY TARGET, and the per-component overrides.
+	 *
+	 * `Target` (default meq::defaultAccuracyTarget, 5e-7), in ( 0, 1 ): the
+	 * relative accuracy asked of a final quantity. Every tolerance that is an
+	 * accuracy target, or was derived from one, follows it by the ratio it was
+	 * measured at (Accuracy.hpp); a looser target runs faster at lower
+	 * resolution, a tighter one down to the working precision's round-off. A
+	 * key below, when given, wins over its derivation:
+	 *
+	 *   BandTailTolerance   the band's counts ladder's tail stop (Target/100)
+	 *   BandStepTolerance   the band Newton's step stop (Target/1000, and no
+	 *                       lower than 64 eps)
+	 *   BandEdgeTolerance   the band-edge extension's interval count (Target)
+	 *   QSolveTolerance     the q-driven solve's removable residual (2e-3 Target)
+	 *   TracerTolerance     the flux-surface tracer's corrector (2e-6 Target)
+	 *
+	 * The solver's own [solver] NewtonRelativeTolerance and
+	 * NewtonAbsoluteTolerance are requests in the residual's units, and
+	 * keep their keys and their defaults.
+	 */
+	struct AccuracyConfig
+	{
+		double target = defaultAccuracyTarget;
+		std::optional< double > bandTailTolerance;
+		std::optional< double > bandStepTolerance;
+		std::optional< double > bandEdgeTolerance;
+		std::optional< double > qSolveTolerance;
+		std::optional< double > tracerTolerance;
+
+		/// Each tolerance as the run uses it: the override, or the derivation.
+		/// The band's two are zero without one: the band solver derives them
+		/// from its accuracyTarget, with its own round-off floor.
+		double bandTail() const { return bandTailTolerance.value_or( 0.0 ); }
+		double bandStep() const { return bandStepTolerance.value_or( 0.0 ); }
+		double bandEdge() const { return bandEdgeTolerance.value_or( bandEdgeToleranceFor( target ) ); }
+		double qSolve() const { return qSolveTolerance.value_or( meq::qSolveTolerance( target ) ); }
+		double tracer() const { return tracerTolerance.value_or( meq::tracerTolerance( target ) ); }
+	};
+
 	// [output] -- one directory and one prefix; the file names follow from
 	// them. (The scheme this replaces named all five output files separately,
 	// and drifted out of step with itself.)
@@ -2113,6 +2169,12 @@ namespace meq
 		// runs a comparison of neighbouring states would otherwise see jump.
 		int mirrorBandPsiNodes = 0;
 		int mirrorBandSigmaNodes = 0;
+		// MirrorBandStartNodes, MirrorBandMaxNodes: the ladder's first count
+		// and its cap (meq::InverseBandOptions::startNodes, maxNodes); 0, the
+		// default, is 9 and 65. The cap is what stops the ladder before the
+		// band reaches round-off: raise it to go on.
+		int mirrorBandStartNodes = 0;
+		int mirrorBandMaxNodes = 0;
 		double mirrorBandEdge = mirrorBandEdgeDefault;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
@@ -2189,6 +2251,8 @@ namespace meq
 			{ return initialGuessOptions; };
 			AdaptivityConfig const & getAdaptivity() const noexcept
 			{ return adaptivityOptions; };
+			AccuracyConfig const & getAccuracy() const noexcept
+			{ return accuracyOptions; };
 
 			// Where this configuration came from: the file name, or the
 			// `source` label given for an in-memory document.
@@ -2214,6 +2278,7 @@ namespace meq
 			OutputConfig outputOptions;
 			InitialGuessConfig initialGuessOptions;
 			AdaptivityConfig adaptivityOptions;
+			AccuracyConfig accuracyOptions;
 	};
 
 }
