@@ -490,6 +490,33 @@ Branch single-parity. The census of every format-dependent site is the
 helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
 
+  * KNOWN, LEFT AS IT IS (the user): THE DtN ROWS' CONDUCTOR MOMENTS ARE
+    SWEPT WITH real_t WEIGHTS AND NORMALS (mfem::ExtensionBoundaryQuadrature),
+    so single rounds an O( 1 ) moment at about u: on manta/session's
+    three-species mirror they part from double's by 2.9e-8 of 0.186, the
+    exterior rows by 4.8e-9 at double's answer, and single's exterior
+    coefficients settle 1.7e-7 of the largest from double's. That moves the
+    remainder psi_h by about 1e-4 of its own largest value, while the
+    delivered totals meet double to about 1e-8 (M-586). THE RULE (the user):
+    single is judged against double, and a warm resolve against a cold
+    solve, on the delivered totals -- the total flux psi_h + psi_c, the
+    labels, the knots, B and the band tables MaNTA reads, each against its
+    own scale -- and never on the remainder against its own largest. No
+    bound is loosened by it: a comparison on the remainder becomes one on
+    the total.
+  * KNOWN, LEFT AS IT IS (the user): THE BUILDS NUMBER SOME HALF-DISC
+    ELEMENTS DIFFERENTLY. mfem::Mesh( path, 1, 1 ) marks each triangle for
+    refinement by putting its longest edge first (Triangle::MarkEdge()),
+    comparing squared edge lengths in real_t; on an equilateral triangle
+    that is a tie broken by rounding, so single and double rotate such a
+    triangle's vertices differently and number its faces differently. On
+    RotatingMirror's fitted half-disc five triangles do, the equilateral
+    ones of side 0.1 on the axis, and three axis faces carry other trace
+    dof numbers; the vertices, the elements, the cut's marking and the
+    boundary attributes agree. THE RULE: a single-against-double comparison
+    on such a mesh matches dofs, rows and points by their coordinates, never
+    by index. No comparison in the suite or tools/ goes across builds by
+    index.
   * THE EXTERIOR COUPLING IN SINGLE (raised 2026-11-21; parked under the
     rotating-mirror focus). DriverAcceptance's
     theDriverRefinesOverAnExteriorCoupling, free-boundary-halfdisc with four
