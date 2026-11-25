@@ -4658,6 +4658,579 @@ BOOST_AUTO_TEST_CASE( theAppliedOperatorIsLinear )
 	}
 }
 
+namespace
+{
+	/// Each state row's place: block, component, the element's or face's
+	/// centroid, the node -- what matches rows across the builds, which number
+	/// some triangles' dofs differently (TODO, the edge-marking tie).
+	struct RowPlace
+	{
+		int block = 0, component = 0;
+		double cx = 0.0, cy = 0.0, nx = 0.0, ny = 0.0;
+	};
+
+	std::vector<RowPlace> rowPlaces( meq::GradShafranovSolver &solver )
+	{
+		mfem::FiniteElementSpace &flux = solver.fluxSpace();
+		mfem::FiniteElementSpace &potential = solver.potentialSpace();
+		mfem::FiniteElementSpace &trace = solver.traceSpace();
+		mfem::Mesh &mesh = *potential.GetMesh();
+		int const offsets[ 3 ] = { 0, flux.GetVSize(), flux.GetVSize() + potential.GetVSize() };
+		std::vector<RowPlace> out( static_cast<std::size_t>( offsets[ 2 ] + trace.GetVSize() ) );
+		auto place = [ & ]( int block, int index, mfem::Vector const &centre, mfem::Vector const &node, int component )
+		{
+			out[ static_cast<std::size_t>( offsets[ block ] + index ) ]
+				= RowPlace{ block, component, centre( 0 ), centre( 1 ), node( 0 ), node( 1 ) };
+		};
+		mfem::IsoparametricTransformation tr;
+		mfem::Vector centre( 2 ), node( 2 );
+		mfem::Array<int> dofs;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mesh.GetElementTransformation( e, &tr );
+			tr.Transform( mfem::Geometries.GetCenter( mesh.GetElementBaseGeometry( e ) ), centre );
+			for ( int block = 0; block < 2; ++block )
+			{
+				mfem::FiniteElementSpace &space = block == 0 ? flux : potential;
+				mfem::FiniteElement const &fe = *space.GetFE( e );
+				space.GetElementVDofs( e, dofs );
+				int const nd = fe.GetDof();
+				for ( int k = 0; k < dofs.Size(); ++k )
+				{
+					tr.Transform( fe.GetNodes().IntPoint( k % nd ), node );
+					place( block, dofs[ k ] >= 0 ? dofs[ k ] : -1 - dofs[ k ], centre, node, k/nd );
+				}
+			}
+		}
+		for ( int f = 0; f < mesh.GetNumFaces(); ++f )
+		{
+			mfem::FiniteElement const *fe = trace.GetFaceElement( f );
+			if ( fe == nullptr )
+				continue;
+			mfem::ElementTransformation *face = mesh.GetFaceTransformation( f );
+			face->Transform( mfem::Geometries.GetCenter( mesh.GetFaceGeometry( f ) ), centre );
+			trace.GetFaceVDofs( f, dofs );
+			for ( int k = 0; k < dofs.Size(); ++k )
+			{
+				face->Transform( fe->GetNodes().IntPoint( k ), node );
+				place( 2, dofs[ k ] >= 0 ? dofs[ k ] : -1 - dofs[ k ], centre, node, 0 );
+			}
+		}
+		return out;
+	}
+
+	/// For each row of @a to, the row of @a from at the same place.
+	std::vector<std::size_t> matchPlaces( std::vector<RowPlace> const &from, std::vector<RowPlace> const &to )
+	{
+		std::map<std::tuple<int, int, long, long, long, long>, std::vector<std::size_t>> buckets;
+		auto key = []( RowPlace const &p, int dx, int dy, int ex, int ey )
+		{
+			return std::make_tuple( p.block, p.component, std::lround( p.cx*100.0 ) + dx, std::lround( p.cy*100.0 ) + dy,
+			                        std::lround( p.nx*100.0 ) + ex, std::lround( p.ny*100.0 ) + ey );
+		};
+		for ( std::size_t i = 0; i < from.size(); ++i )
+			buckets[ key( from[ i ], 0, 0, 0, 0 ) ].push_back( i );
+		std::vector<std::size_t> out( to.size() );
+		for ( std::size_t j = 0; j < to.size(); ++j )
+		{
+			double best = 1.0e300;
+			std::size_t at = 0;
+			for ( int dx = -1; dx <= 1; ++dx )
+				for ( int dy = -1; dy <= 1; ++dy )
+					for ( int ex = -1; ex <= 1; ++ex )
+						for ( int ey = -1; ey <= 1; ++ey )
+						{
+							auto const found = buckets.find( key( to[ j ], dx, dy, ex, ey ) );
+							if ( found == buckets.end() )
+								continue;
+							for ( std::size_t i : found->second )
+							{
+								RowPlace const &p = from[ i ];
+								double const d = std::max( { std::abs( p.cx - to[ j ].cx ), std::abs( p.cy - to[ j ].cy ),
+								                             std::abs( p.nx - to[ j ].nx ), std::abs( p.ny - to[ j ].ny ) } );
+								if ( d < best )
+								{
+									best = d;
+									at = i;
+								}
+							}
+						}
+			BOOST_TEST_REQUIRE( best < 1.0e-4, "row " << j << " has no row at its place" );
+			out[ j ] = at;
+		}
+		return out;
+	}
+}
+
+/*
+ * AN INSTRUMENT, RUN BY NAME, IN BOTH BUILDS: A WARM RESOLVE AND A COLD SOLVE
+ * AGAINST DOUBLE. The three-species mirror at k = 2, level 0, the cut rule
+ * with fitted ends, the host's following tau, Omega 1% up: warm from the
+ * answer at Omega, cold from the vacuum. Run in single first, with
+ * MEQ_WARM_GAP_FILE naming a file: both answers, their labels, knots and
+ * exterior coefficients, and every row's place, are written there. Then in
+ * double with the same variable: the double cold and warm answers; each
+ * single answer matched onto double's rows by place; the gaps by block; the
+ * double residual at each single answer, at double's answer rounded to
+ * float and at double's own, by block; and double's Newton from each single
+ * answer.
+ */
+BOOST_AUTO_TEST_CASE( warmAndColdAgainstDouble, *boost::unit_test::disabled() )
+{
+	char const *const fileEnv = std::getenv( "MEQ_WARM_GAP_FILE" );
+	BOOST_TEST_REQUIRE( fileEnv != nullptr, "set MEQ_WARM_GAP_FILE" );
+	bool const single = sizeof( mfem::real_t ) == sizeof( float );
+	Options o;
+	o.order = 2;
+	o.level = 0;
+	o.cutRule = true;
+	o.fittedEnds = true;
+	o.tauFollowsReaction = 10.0;
+	MirrorProfiles const base = spunBy( 1.0 ), faster = spunBy( 1.01 );
+	auto startOf = [ & ]( MirrorRun &r )
+	{
+		Start s;
+		s.state = r.solver->state();
+		s.psiAxis = r.solver->psiAxis();
+		s.psiBoundary = r.solver->psiBoundary();
+		s.coefficients = r.solver->exteriorCoefficients();
+		std::vector<double> const knots = r.solver->midplaneGaugeCrossings();
+		s.crossing = meq::crossingThroughKnots(
+			std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, knots.size() ), knots );
+		return s;
+	};
+	auto solveAt = [ & ]( MirrorProfiles const &profiles, Start const *start )
+	{
+		Options w = o;
+		w.profiles = &profiles;
+		w.start = start;
+		std::unique_ptr<MirrorRun> r = runMirror( w );
+		BOOST_TEST_REQUIRE( r->converged, r->failure );
+		std::vector<double> const &h = r->solver->newtonResiduals();
+		std::printf( "    %s: %zu Newton steps, merits", start ? "warm" : "cold", h.size() - 1 );
+		for ( double m : h )
+			std::printf( " %.3e", m );
+		std::printf( "\n" );
+		std::fflush( stdout );
+		return r;
+	};
+	std::unique_ptr<MirrorRun> const at = solveAt( base, nullptr );
+	Start const from = startOf( *at );
+	std::unique_ptr<MirrorRun> const warm = solveAt( faster, &from );
+	std::unique_ptr<MirrorRun> const cold = solveAt( faster, nullptr );
+	std::vector<RowPlace> const places = rowPlaces( *cold->solver );
+	std::size_t const nq = static_cast<std::size_t>( cold->solver->fluxSpace().GetVSize() );
+	std::size_t const np = nq + static_cast<std::size_t>( cold->solver->potentialSpace().GetVSize() );
+	auto blockGap = [ & ]( mfem::Vector const &a, mfem::Vector const &b, std::size_t from_, std::size_t to_ )
+	{
+		double gap = 0.0, scale = 0.0;
+		for ( std::size_t i = from_; i < to_; ++i )
+		{
+			gap = std::max( gap, std::abs( static_cast<double>( a( static_cast<int>( i ) ) - b( static_cast<int>( i ) ) ) ) );
+			scale = std::max( scale, std::abs( static_cast<double>( b( static_cast<int>( i ) ) ) ) );
+		}
+		return gap/scale;
+	};
+	auto gaps = [ & ]( char const *what, mfem::Vector const &a, mfem::Vector const &b )
+	{
+		std::printf( "    %-40s q_h %.3e, psi_h %.3e, trace %.3e of each block's max\n", what,
+		             blockGap( a, b, 0, nq ), blockGap( a, b, nq, np ),
+		             blockGap( a, b, np, static_cast<std::size_t>( b.Size() ) ) );
+		std::fflush( stdout );
+	};
+	std::printf( "\n  %s\n", single ? "SINGLE" : "DOUBLE" );
+	gaps( "warm against cold", warm->solver->state(), cold->solver->state() );
+	std::printf( "    labels: psi_inner %.3e, psi_bnd %.3e apart\n",
+	             std::abs( warm->solver->psiAxis() - cold->solver->psiAxis() )/std::abs( cold->solver->psiAxis() ),
+	             std::abs( warm->solver->psiBoundary() - cold->solver->psiBoundary() )
+	             /std::abs( cold->solver->psiBoundary() ) );
+	// Where a vector is largest: its rows, their places, essential or not.
+	std::vector<char> essential( places.size(), 0 );
+	{
+		mfem::Array<int> const &list = cold->solver->essentialTraceDofs();
+		for ( int i = 0; i < list.Size(); ++i )
+			essential[ np + static_cast<std::size_t>( list[ i ] ) ] = 1;
+	}
+	auto top = [ & ]( char const *what, mfem::Vector const &v )
+	{
+		std::vector<std::size_t> order( places.size() );
+		for ( std::size_t i = 0; i < order.size(); ++i )
+			order[ i ] = i;
+		std::partial_sort( order.begin(), order.begin() + 6, order.end(), [ & ]( std::size_t x, std::size_t y )
+			{ return std::abs( static_cast<double>( v( static_cast<int>( x ) ) ) ) > std::abs( static_cast<double>( v( static_cast<int>( y ) ) ) ); } );
+		std::printf( "%s:", what );
+		for ( int k = 0; k < 6; ++k )
+		{
+			RowPlace const &p = places[ order[ static_cast<std::size_t>( k ) ] ];
+			std::printf( " [%s%s %.2e at ( %.3f, %.3f ), centre ( %.3f, %.3f )]",
+			             p.block == 0 ? "q" : p.block == 1 ? "psi" : "trace",
+			             essential[ order[ static_cast<std::size_t>( k ) ] ] ? " essential" : "",
+			             std::abs( static_cast<double>( v( static_cast<int>( order[ static_cast<std::size_t>( k ) ] ) ) ) ), p.nx, p.ny, p.cx, p.cy );
+		}
+		std::printf( "\n" );
+	};
+
+	auto residual = [ & ]( char const *what, mfem::Vector const &x )
+	{
+		mfem::Vector r;
+		cold->solver->evaluateResidual( x, r );
+		auto norm = [ & ]( std::size_t from_, std::size_t to_ )
+		{
+			double total = 0.0;
+			for ( std::size_t i = from_; i < to_; ++i )
+				total += static_cast<double>( r( static_cast<int>( i ) ) )*static_cast<double>( r( static_cast<int>( i ) ) );
+			return std::sqrt( total );
+		};
+		std::printf( "    %s residual at %-30s %.3e: flux rows %.3e, potential rows %.3e, trace rows %.3e\n",
+		             single ? "single" : "double", what, static_cast<double>( r.Norml2() ), norm( 0, nq ),
+		             norm( nq, np ), norm( np, static_cast<std::size_t>( r.Size() ) ) );
+		top( "      largest rows", r );
+		std::fflush( stdout );
+	};
+	{
+		mfem::Vector zero( cold->solver->state() );
+		zero = 0.0;
+		residual( "the zero state (the load)", zero );
+	}
+	std::string const doubleAnswer = std::string( fileEnv ) + ".xd";
+	if ( single && std::ifstream( doubleAnswer ).good() )
+	{
+		// DOUBLE'S ANSWER, rounded to float by the read, in single's residual.
+		std::ifstream in( doubleAnswer );
+		std::vector<RowPlace> xdPlaces;
+		std::vector<double> xdValues;
+		std::string line;
+		while ( std::getline( in, line ) )
+		{
+			std::istringstream words( line );
+			RowPlace p;
+			double x;
+			words >> p.block >> p.component >> p.cx >> p.cy >> p.nx >> p.ny >> x;
+			xdPlaces.push_back( p );
+			xdValues.push_back( x );
+		}
+		std::vector<std::size_t> const match = matchPlaces( xdPlaces, places );
+		mfem::Vector xd( cold->solver->state() );
+		for ( std::size_t j = 0; j < places.size(); ++j )
+			xd( static_cast<int>( j ) ) = static_cast<mfem::real_t>( xdValues[ match[ j ] ] );
+		residual( "double's answer", xd );
+		residual( "single cold", cold->solver->state() );
+		// DOUBLE'S BORDERED ANSWER IN SINGLE: a run started there, no Newton
+		// step taken, its first merit single's residual there, and the field
+		// residual by rows at double's borders.
+		{
+			std::ifstream bin( doubleAnswer + ".borders" );
+			Start s;
+			s.state = xd;
+			std::vector<double> knots;
+			std::string bline;
+			while ( std::getline( bin, bline ) )
+			{
+				std::istringstream words( bline );
+				std::string tag;
+				words >> tag;
+				double x;
+				if ( tag == "labels" )
+					words >> s.psiAxis >> s.psiBoundary;
+				else if ( tag == "knots" )
+					while ( words >> x )
+						knots.push_back( x );
+				else if ( tag == "coefficients" )
+					while ( words >> x )
+						s.coefficients.push_back( x );
+			}
+			s.crossing = meq::crossingThroughKnots(
+				std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, knots.size() ), knots );
+			Options w = o;
+			w.profiles = &faster;
+			w.start = &s;
+			w.relativeTolerance = 1.0e-30;
+			w.absoluteTolerance = 1.0e-30;
+			w.maxIterations = 0;
+			std::unique_ptr<MirrorRun> const there = runMirror( w );
+			std::printf( "    single's merit at double's bordered answer: %.3e (single's own answers end at %.3e and "
+			             "%.3e)\n", there->solver->newtonResiduals().front(), warm->solver->newtonResiduals().back(),
+			             cold->solver->newtonResiduals().back() );
+			mfem::Vector r;
+			there->solver->evaluateResidual( xd, r );
+			std::printf( "    single residual at double's bordered answer %.3e\n", static_cast<double>( r.Norml2() ) );
+			top( "      largest rows", r );
+			// The load -- the residual at the zero state -- at double's borders,
+			// against double's, row by row matched by place.
+			std::ifstream lin( doubleAnswer + ".load" );
+			std::vector<RowPlace> loadPlaces;
+			std::vector<double> loadValues;
+			while ( std::getline( lin, bline ) )
+			{
+				std::istringstream words( bline );
+				RowPlace p;
+				double x;
+				words >> p.block >> p.component >> p.cx >> p.cy >> p.nx >> p.ny >> x;
+				loadPlaces.push_back( p );
+				loadValues.push_back( x );
+			}
+			std::vector<std::size_t> const at = matchPlaces( loadPlaces, places );
+			mfem::Vector zero( xd ), load;
+			zero = 0.0;
+			there->solver->evaluateResidual( zero, load );
+			mfem::Vector miss( load.Size() );
+			double missNorm = 0.0, loadNorm = 0.0;
+			for ( std::size_t j = 0; j < places.size(); ++j )
+			{
+				double const d = static_cast<double>( load( static_cast<int>( j ) ) ) - loadValues[ at[ j ] ];
+				miss( static_cast<int>( j ) ) = static_cast<mfem::real_t>( d );
+				missNorm += d*d;
+				loadNorm += loadValues[ at[ j ] ]*loadValues[ at[ j ] ];
+			}
+			std::printf( "    the load at double's borders, single against double: %.3e of a load of %.3e\n",
+			             std::sqrt( missNorm ), std::sqrt( loadNorm ) );
+			top( "      largest misses", miss );
+			// And the linear part alone: the residual at double's answer less the load.
+			mfem::Vector linear( r );
+			linear -= load;
+			std::printf( "    the residual less the load, single, at double's answer: %.3e\n",
+			             static_cast<double>( linear.Norml2() ) );
+		}
+		// THE FLUX ROWS BY PART, against double's evaluation of the same
+		// float-rounded states: q alone, psi alone, the trace alone.
+		std::ifstream rows( doubleAnswer + ".rows" );
+		std::vector<std::array<double, 3>> reference;
+		std::vector<RowPlace> referencePlaces;
+		while ( std::getline( rows, line ) )
+		{
+			std::istringstream words( line );
+			RowPlace p;
+			std::array<double, 3> r{};
+			words >> p.block >> p.component >> p.cx >> p.cy >> p.nx >> p.ny >> r[ 0 ] >> r[ 1 ] >> r[ 2 ];
+			referencePlaces.push_back( p );
+			reference.push_back( r );
+		}
+		if ( !reference.empty() )
+		{
+			std::vector<std::size_t> const back = matchPlaces( referencePlaces, places );
+			char const *const parts[ 3 ] = { "q alone", "psi alone", "the trace alone" };
+			for ( int part = 0; part < 3; ++part )
+			{
+				mfem::Vector x( xd );
+				for ( std::size_t j = 0; j < places.size(); ++j )
+					if ( places[ j ].block != part )
+						x( static_cast<int>( j ) ) = 0.0;
+				mfem::Vector r;
+				cold->solver->evaluateResidual( x, r );
+				mfem::Vector miss( r.Size() );
+				double size = 0.0, total = 0.0;
+				for ( std::size_t j = 0; j < places.size(); ++j )
+				{
+					double const d = reference[ back[ j ] ][ part ];
+					miss( static_cast<int>( j ) ) = places[ j ].block == 0
+						? static_cast<mfem::real_t>( static_cast<double>( r( static_cast<int>( j ) ) ) - d ) : 0.0;
+					if ( places[ j ].block == 0 )
+					{
+						size = std::max( size, std::abs( d ) );
+						total += ( static_cast<double>( r( static_cast<int>( j ) ) ) - d )
+						         *( static_cast<double>( r( static_cast<int>( j ) ) ) - d );
+					}
+				}
+				std::printf( "    flux rows at %s: single against double %.3e, the rows' largest %.3e\n", parts[ part ],
+				             std::sqrt( total ), size );
+				top( "      largest misses", miss );
+			}
+		}
+	}
+	if ( single )
+	{
+		std::FILE *out = std::fopen( fileEnv, "w" );
+		BOOST_TEST_REQUIRE( out != nullptr );
+		for ( MirrorRun const *r : { warm.get(), cold.get() } )
+		{
+			std::fprintf( out, "labels %.17g %.17g\n", r->solver->psiAxis(), r->solver->psiBoundary() );
+			std::fprintf( out, "knots" );
+			for ( double k : r->solver->midplaneGaugeCrossings() )
+				std::fprintf( out, " %.17g", k );
+			std::fprintf( out, "\ncoefficients" );
+			for ( double c : r->solver->exteriorCoefficients() )
+				std::fprintf( out, " %.17g", c );
+			std::fprintf( out, "\n" );
+		}
+		mfem::Vector const &a = warm->solver->state(), &b = cold->solver->state();
+		for ( std::size_t i = 0; i < places.size(); ++i )
+		{
+			RowPlace const &p = places[ i ];
+			std::fprintf( out, "row %d %d %.9e %.9e %.9e %.9e %.9e %.9e\n", p.block, p.component, p.cx, p.cy, p.nx, p.ny,
+			              static_cast<double>( a( static_cast<int>( i ) ) ),
+			              static_cast<double>( b( static_cast<int>( i ) ) ) );
+		}
+		std::fclose( out );
+		return;
+	}
+
+	// DOUBLE: read the single answers onto double's rows.
+	std::ifstream in( fileEnv );
+	BOOST_TEST_REQUIRE( in.good() );
+	struct Read
+	{
+		double inner = 0.0, boundary = 0.0;
+		std::vector<double> knots, coefficients;
+		mfem::Vector state;
+	};
+	Read read[ 2 ];
+	std::vector<RowPlace> singlePlaces;
+	std::vector<double> values[ 2 ];
+	std::string line;
+	int header = 0;
+	while ( std::getline( in, line ) )
+	{
+		std::istringstream words( line );
+		std::string tag;
+		words >> tag;
+		if ( tag == "labels" )
+			words >> read[ header/3 ].inner >> read[ header/3 ].boundary, ++header;
+		else if ( tag == "knots" || tag == "coefficients" )
+		{
+			std::vector<double> &into = tag == "knots" ? read[ header/3 ].knots : read[ header/3 ].coefficients;
+			double x;
+			while ( words >> x )
+				into.push_back( x );
+			++header;
+		}
+		else if ( tag == "row" )
+		{
+			RowPlace p;
+			double a, b;
+			words >> p.block >> p.component >> p.cx >> p.cy >> p.nx >> p.ny >> a >> b;
+			singlePlaces.push_back( p );
+			values[ 0 ].push_back( a );
+			values[ 1 ].push_back( b );
+		}
+	}
+	BOOST_TEST_REQUIRE( singlePlaces.size() == places.size() );
+	std::vector<std::size_t> const match = matchPlaces( singlePlaces, places );
+	std::size_t moved = 0;
+	for ( std::size_t j = 0; j < match.size(); ++j )
+		moved += match[ j ] != j ? 1 : 0;
+	std::printf( "    %zu rows carry another index in single\n", moved );
+	for ( int k = 0; k < 2; ++k )
+	{
+		read[ k ].state.SetSize( static_cast<int>( places.size() ) );
+		for ( std::size_t j = 0; j < places.size(); ++j )
+			read[ k ].state( static_cast<int>( j ) ) = values[ k ][ match[ j ] ];
+	}
+	mfem::Vector const &xd = cold->solver->state();
+	gaps( "single warm against double cold", read[ 0 ].state, xd );
+	gaps( "single cold against double cold", read[ 1 ].state, xd );
+	gaps( "single warm against single cold", read[ 0 ].state, read[ 1 ].state );
+	std::printf( "    single labels against double: warm psi_inner %.3e psi_bnd %.3e, cold %.3e %.3e\n",
+	             std::abs( read[ 0 ].inner - cold->solver->psiAxis() )/std::abs( cold->solver->psiAxis() ),
+	             std::abs( read[ 0 ].boundary - cold->solver->psiBoundary() )/std::abs( cold->solver->psiBoundary() ),
+	             std::abs( read[ 1 ].inner - cold->solver->psiAxis() )/std::abs( cold->solver->psiAxis() ),
+	             std::abs( read[ 1 ].boundary - cold->solver->psiBoundary() )/std::abs( cold->solver->psiBoundary() ) );
+
+	// The double residual, at double's labels and knots, by block.
+	mfem::Vector rounded( xd );
+	for ( int i = 0; i < rounded.Size(); ++i )
+		rounded( i ) = static_cast<double>( static_cast<float>( xd( i ) ) );
+	{
+		std::FILE *out = std::fopen( doubleAnswer.c_str(), "w" );
+		BOOST_TEST_REQUIRE( out != nullptr );
+		for ( std::size_t i = 0; i < places.size(); ++i )
+		{
+			RowPlace const &p = places[ i ];
+			std::fprintf( out, "%d %d %.9e %.9e %.9e %.9e %.17g\n", p.block, p.component, p.cx, p.cy, p.nx, p.ny,
+			              static_cast<double>( xd( static_cast<int>( i ) ) ) );
+		}
+		std::fclose( out );
+		std::vector<mfem::Vector> parts( 3 );
+		for ( int part = 0; part < 3; ++part )
+		{
+			mfem::Vector x( rounded );
+			for ( std::size_t j = 0; j < places.size(); ++j )
+				if ( places[ j ].block != part )
+					x( static_cast<int>( j ) ) = 0.0;
+			cold->solver->evaluateResidual( x, parts[ static_cast<std::size_t>( part ) ] );
+		}
+		std::FILE *rows = std::fopen( ( doubleAnswer + ".rows" ).c_str(), "w" );
+		BOOST_TEST_REQUIRE( rows != nullptr );
+		for ( std::size_t i = 0; i < places.size(); ++i )
+		{
+			RowPlace const &p = places[ i ];
+			std::fprintf( rows, "%d %d %.9e %.9e %.9e %.9e %.17g %.17g %.17g\n", p.block, p.component, p.cx, p.cy, p.nx,
+			              p.ny, parts[ 0 ]( static_cast<int>( i ) ), parts[ 1 ]( static_cast<int>( i ) ),
+			              parts[ 2 ]( static_cast<int>( i ) ) );
+		}
+		std::fclose( rows );
+		{
+			mfem::Vector zero( xd ), load;
+			zero = 0.0;
+			cold->solver->evaluateResidual( zero, load );
+			std::FILE *loads = std::fopen( ( doubleAnswer + ".load" ).c_str(), "w" );
+			BOOST_TEST_REQUIRE( loads != nullptr );
+			for ( std::size_t i = 0; i < places.size(); ++i )
+			{
+				RowPlace const &p = places[ i ];
+				std::fprintf( loads, "%d %d %.9e %.9e %.9e %.9e %.17g\n", p.block, p.component, p.cx, p.cy, p.nx, p.ny,
+				              load( static_cast<int>( i ) ) );
+			}
+			std::fclose( loads );
+		}
+		std::FILE *borders = std::fopen( ( doubleAnswer + ".borders" ).c_str(), "w" );
+		BOOST_TEST_REQUIRE( borders != nullptr );
+		std::fprintf( borders, "labels %.17g %.17g\nknots", cold->solver->psiAxis(), cold->solver->psiBoundary() );
+		for ( double k : cold->solver->midplaneGaugeCrossings() )
+			std::fprintf( borders, " %.17g", k );
+		std::fprintf( borders, "\ncoefficients" );
+		for ( double c : cold->solver->exteriorCoefficients() )
+			std::fprintf( borders, " %.17g", c );
+		std::fprintf( borders, "\n" );
+		std::fclose( borders );
+	}
+	residual( "double's answer", xd );
+	{
+		std::vector<double> const &cd = cold->solver->exteriorCoefficients();
+		double scale = 0.0;
+		for ( double c : cd )
+			scale = std::max( scale, std::abs( c ) );
+		for ( int k = 0; k < 2; ++k )
+		{
+			double gap = 0.0, rel = 0.0;
+			for ( std::size_t m = 0; m < cd.size(); ++m )
+			{
+				gap = std::max( gap, std::abs( read[ k ].coefficients[ m ] - cd[ m ] ) );
+				rel = std::max( rel, std::abs( read[ k ].coefficients[ m ] - cd[ m ] )/std::max( std::abs( cd[ m ] ), 1.0e-300 ) );
+			}
+			std::printf( "    single %s exterior coefficients against double: %.3e of the largest, %.3e of its own at worst\n",
+			             k == 0 ? "warm" : "cold", gap/scale, rel );
+		}
+		double gap = 0.0;
+		for ( std::size_t m = 0; m < cd.size(); ++m )
+			gap = std::max( gap, std::abs( read[ 0 ].coefficients[ m ] - read[ 1 ].coefficients[ m ] ) );
+		std::printf( "    single warm against single cold, exterior coefficients: %.3e of the largest\n", gap/scale );
+	}
+	residual( "double's answer, float-rounded", rounded );
+	residual( "single warm", read[ 0 ].state );
+	residual( "single cold", read[ 1 ].state );
+
+	// Double's Newton from each single answer.
+	for ( int k = 0; k < 2; ++k )
+	{
+		Start s;
+		s.state = read[ k ].state;
+		s.psiAxis = read[ k ].inner;
+		s.psiBoundary = read[ k ].boundary;
+		s.coefficients = read[ k ].coefficients;
+		s.crossing = meq::crossingThroughKnots(
+			std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, read[ k ].knots.size() ), read[ k ].knots );
+		std::printf( "    double from single %s:", k == 0 ? "warm" : "cold" );
+		std::unique_ptr<MirrorRun> const again = solveAt( faster, &s );
+		gaps( "  that answer against double cold", again->solver->state(), xd );
+		mfem::Vector difference( again->solver->state() );
+		difference -= xd;
+		top( "      where it differs", difference );
+		mfem::Vector initial( read[ k ].state );
+		initial -= xd;
+		top( "      where the single answer differs", initial );
+	}
+}
+
 /*
  * AN INSTRUMENT, RUN BY NAME: THE CUT'S MARKING AND THE CUT MESH'S TOPOLOGY,
  * for a comparison across the builds (MEASUREMENTS.md M-SESSION-13).
