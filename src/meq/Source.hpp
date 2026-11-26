@@ -173,6 +173,18 @@ namespace meq
 				return false;
 			}
 
+			/// tableDerivatives() with the support's gate not applied, where F
+			/// is read inside the plasma whatever the gate says: the cut
+			/// rule's inside points. False by default, as tableDerivatives().
+			virtual bool tableDerivativesInsidePlasma( double radius, double z, double psi,
+			                                           std::vector<SplineProfile const *> const &tables,
+			                                           std::vector<TableDerivative> &out ) const
+			{
+				(void)radius; (void)z; (void)psi; (void)tables;
+				out.clear();
+				return false;
+			}
+
 			/// Every meq::SplineProfile F reads, appended to @a out, in the
 			/// source's own profile order; a table read twice may be listed
 			/// twice. The default reads none.
@@ -1163,6 +1175,13 @@ namespace meq
 			bool tableDerivatives( double radius, double z, double psi,
 			                       std::vector<SplineProfile const *> const &tables,
 			                       std::vector<TableDerivative> &out ) const override;
+			/// tableDerivatives() with the support's gate not applied: the
+			/// cut rule's inside points (EDGE-NEWTON-PLAN.md section 5.1),
+			/// where F is fInsidePlasma(). At fixed psi a table moves no edge,
+			/// so dR/dT on the cut rule reads these and no edge term.
+			bool tableDerivativesInsidePlasma( double radius, double z, double psi,
+			                                   std::vector<SplineProfile const *> const &tables,
+			                                   std::vector<TableDerivative> &out ) const override;
 			void profileTables( std::vector<SplineProfile const *> &out ) const override;
 
 			void setNormalisation( double psiAxis, double psiBoundary ) override;

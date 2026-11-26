@@ -17961,23 +17961,20 @@ namespace
 			throw std::logic_error( name + ": there is no solve to differentiate at yet" );
 		if ( !nonlinearSource )
 			throw std::logic_error( name + ": the source is a coefficient, which reads no table" );
-		if ( reactionStabilization )
-			throw std::logic_error( name + ": under setTauFollowsReaction() tau reads dF/dpsi, so "
-			                        "the face term of dR/dT is d( dF/dpsi )/dT, which nothing "
-			                        "assembles yet" );
 		if ( anisotropyValue != nullptr )
 			throw std::logic_error( name + ": beside an anisotropy, a law held apart from the "
 			                        "source that may read the same species, whose dependence on "
 			                        "the tables this does not carry" );
-		if ( sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies() )
-			throw std::logic_error( name + ": the cut rule is in force, and dR/dT has no reading of "
-			                        "a cut element yet; it would integrate the fixed rule's plasma "
-			                        "beside the residual's (EDGE-NEWTON-PLAN.md section 5.1)" );
 		std::vector<SplineProfile const *> none;
 		std::vector<TableDerivative> probe;
 		if ( !nonlinearSource->tableDerivatives( 1.0, 0.0, 0.0, none, probe ) )
 			throw std::logic_error( name + ": the source cannot differentiate itself in its "
 			                        "tables (Source::tableDerivatives())" );
+		if ( sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies()
+		     && !nonlinearSource->tableDerivativesInsidePlasma( 1.0, 0.0, 0.0, none, probe ) )
+			throw std::logic_error( name + ": the cut rule is in force, and the source gives no inside "
+			                        "values of its table derivatives (Source::tableDerivativesInsidePlasma()) "
+			                        "for the cut elements' points" );
 	}
 
 	void GradShafranovSolver::applyTableDerivative( mfem::Vector const &state,
@@ -18007,28 +18004,77 @@ namespace
 		if ( count == 0 )
 			return;
 
-		Source const &source = *nonlinearSource;
-		bool const answered = addSourceColumns( state, count,
-			[ & ]( double radius, double z, double psi, double *g )
-			{
-				// Per thread, and kept: a quadrature loop allocates nothing
-				// once the first point has sized it.
-				thread_local std::vector<TableDerivative> local;
-				if ( !source.tableDerivatives( radius, z, psi, tables, local ) )
-					return false;
-				for ( std::size_t d = 0; d < count; ++d )
-				{
-					std::vector<double> const &direction = directions[ d ];
-					double sum = 0.0;
-					for ( TableDerivative const &one : local )
-						sum += one.value*direction[ offsets[ one.table ] + one.entry ];
-					g[ d ] = sum;
-				}
-				return true;
-			}, columns );
-		if ( !answered )
+		if ( !addTableColumns( state, tables, offsets, directions, columns ) )
 			throw std::logic_error( "meq::GradShafranovSolver::applyTableDerivative: the source "
 			                        "refused its table derivatives at a quadrature point" );
+	}
+
+	/*
+	 * dR/dT's COLUMNS ALONG @a directions, added to @a columns: the domain
+	 * term -w ( dF/dT . d )/R by addSourceColumns(), on the cut rule with each
+	 * cut element read at its inside points by the ungated derivatives (at
+	 * fixed psi a table moves no edge, so there is no edge term, and F
+	 * outside the plasma -- the coils' -- reads no table); and under a
+	 * reaction-following tau the face term's share, tau reading dF/dpsi, which
+	 * moves with the tables: addReactionFaceColumns() on the same integrand,
+	 * the inside value where the face term reads the cut rule, as
+	 * assembleSourceDerivative() gives a label's.
+	 */
+	bool GradShafranovSolver::addTableColumns( mfem::Vector const &state,
+	                                           std::vector<SplineProfile const *> const &tables,
+	                                           std::vector<std::size_t> const &offsets,
+	                                           std::vector<std::vector<double>> const &directions,
+	                                           std::vector<mfem::Vector *> const &columns ) const
+	{
+		std::size_t const count = directions.size();
+		Source const &source = *nonlinearSource;
+		auto contract = [ & ]( std::vector<TableDerivative> const &local, double *g )
+		{
+			for ( std::size_t d = 0; d < count; ++d )
+			{
+				std::vector<double> const &direction = directions[ d ];
+				double sum = 0.0;
+				for ( TableDerivative const &one : local )
+					sum += one.value*direction[ offsets[ one.table ] + one.entry ];
+				g[ d ] = sum;
+			}
+		};
+		auto gated = [ & ]( double radius, double z, double psi, double *g )
+		{
+			// Per thread, and kept: a quadrature loop allocates nothing
+			// once the first point has sized it.
+			thread_local std::vector<TableDerivative> local;
+			if ( !source.tableDerivatives( radius, z, psi, tables, local ) )
+				return false;
+			contract( local, g );
+			return true;
+		};
+		auto inside = [ & ]( double radius, double z, double psi, double *g )
+		{
+			thread_local std::vector<TableDerivative> local;
+			if ( !source.tableDerivativesInsidePlasma( radius, z, psi, tables, local ) )
+				return false;
+			contract( local, g );
+			return true;
+		};
+		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		CutReading reading;
+		reading.inside = inside;
+		reading.outside = [ count ]( double, double, double *g )
+		{
+			for ( std::size_t d = 0; d < count; ++d )
+				g[ d ] = 0.0;
+			return true;
+		};
+		if ( !addSourceColumns( state, count, gated, columns, nullptr, faceCut ? &reading : nullptr ) )
+			return false;
+		if ( reactionStabilization )
+			return addReactionFaceColumns( state, count,
+				[ & ]( double radius, double z, double psi, double *g )
+				{
+					return faceCut ? inside( radius, z, psi, g ) : gated( radius, z, psi, g );
+				}, columns );
+		return true;
 	}
 
 	void GradShafranovSolver::applyTableDerivativeTranspose(
@@ -18042,6 +18088,49 @@ namespace
 			throw std::invalid_argument( "meq::GradShafranovSolver::applyTableDerivativeTranspose: "
 			                             "the weights are not state-sized" );
 		std::vector<std::size_t> const offsets = tableEntryOffsets( tables );
+
+		/*
+		 * ON THE CUT RULE, OR UNDER A REACTION-FOLLOWING tau, BY THE COLUMNS:
+		 * each table entry's column, by addTableColumns() in blocks of
+		 * entries, dotted with @a weights -- the forward's own assembly, so
+		 * the pair is adjoint to round-off by construction. The gather below
+		 * is the fixed rule's domain term alone.
+		 */
+		if ( reactionStabilization || ( sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies() ) )
+		{
+			std::size_t const entries = offsets.back();
+			std::size_t constexpr block = 16;
+			out.assign( entries, 0.0 );
+			countedHostRead( weights, __LINE__ );
+			for ( std::size_t first = 0; first < entries; first += block )
+			{
+				std::size_t const count = std::min( block, entries - first );
+				std::vector<std::vector<double>> directions( count, std::vector<double>( entries, 0.0 ) );
+				for ( std::size_t d = 0; d < count; ++d )
+					directions[ d ][ first + d ] = 1.0;
+				std::vector<mfem::Vector> blockColumns( count );
+				std::vector<mfem::Vector *> columns;
+				for ( mfem::Vector &column : blockColumns )
+				{
+					column.SetSize( state.Size() );
+					zeroOnHost( column );
+					columns.push_back( &column );
+				}
+				if ( !addTableColumns( state, tables, offsets, directions, columns ) )
+					throw std::logic_error( "meq::GradShafranovSolver::applyTableDerivativeTranspose: the source "
+					                        "refused its table derivatives at a quadrature point" );
+				mfem::real_t const *const w = weights.HostRead();
+				for ( std::size_t d = 0; d < count; ++d )
+				{
+					mfem::real_t const *const c = blockColumns[ d ].HostRead();
+					double sum = 0.0;
+					for ( int i = 0; i < state.Size(); ++i )
+						sum += static_cast<double>( c[ i ] )*static_cast<double>( w[ i ] );
+					out[ first + d ] = sum;
+				}
+			}
+			return;
+		}
 		countedHostRead( state, __LINE__ );
 		countedHostRead( weights, __LINE__ );
 

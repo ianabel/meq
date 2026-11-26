@@ -780,6 +780,13 @@ namespace meq
 			bool tableDerivatives( double radius, double z, double psi,
 			                       std::vector<SplineProfile const *> const &tables,
 			                       std::vector<TableDerivative> &out ) const override;
+			/// tableDerivatives() with the support's gate not applied: the
+			/// cut rule's inside points (EDGE-NEWTON-PLAN.md section 5.1),
+			/// where F is fInsidePlasma(). At fixed psi a table moves no edge,
+			/// so dR/dT on the cut rule reads these and no edge term.
+			bool tableDerivativesInsidePlasma( double radius, double z, double psi,
+			                                   std::vector<SplineProfile const *> const &tables,
+			                                   std::vector<TableDerivative> &out ) const override;
 			void profileTables( std::vector<SplineProfile const *> &out ) const override;
 
 			/// The source underneath's, over the Psi of [ psiLow, psiHigh ].

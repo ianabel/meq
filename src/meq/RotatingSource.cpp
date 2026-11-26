@@ -1990,6 +1990,14 @@ namespace meq
 		out.clear();
 		if ( !insidePlasma( radius, z, psi ) )
 			return true;
+		return tableDerivativesInsidePlasma( radius, z, psi, tables, out );
+	}
+
+	bool NormalisedRotatingSource::tableDerivativesInsidePlasma( double radius, double, double psi,
+	                                                             std::vector<SplineProfile const *> const &tables,
+	                                                             std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
 
 		// f()'s S H( Psi )/span: the inner source's derivatives at Psi, times
 		// the same factor.

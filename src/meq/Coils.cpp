@@ -2107,6 +2107,13 @@ namespace meq
 		return plasmaSource->tableDerivatives( radius, z, psi, tables, out );
 	}
 
+	bool CoilAugmentedNormalisedSource::tableDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                  std::vector<SplineProfile const *> const &tables,
+	                                                                  std::vector<TableDerivative> &out ) const
+	{
+		return plasmaSource->tableDerivativesInsidePlasma( radius, z, psi, tables, out );
+	}
+
 	void CoilAugmentedNormalisedSource::profileTables( std::vector<SplineProfile const *> &out ) const
 	{
 		plasmaSource->profileTables( out );

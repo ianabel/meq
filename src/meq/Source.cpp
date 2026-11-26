@@ -337,6 +337,14 @@ namespace meq
 		out.clear();
 		if ( !insidePlasma( radius, z, psi ) )
 			return true;
+		return tableDerivativesInsidePlasma( radius, z, psi, tables, out );
+	}
+
+	bool NormalisedMHDSource::tableDerivativesInsidePlasma( double radius, double, double psi,
+	                                                        std::vector<SplineProfile const *> const &tables,
+	                                                        std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
 
 		// f()'s own expression, read as a linear function of the two profile
 		// values: neither slope enters F.

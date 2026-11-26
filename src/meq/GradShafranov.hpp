@@ -3667,14 +3667,19 @@ namespace meq
 			 * a table's dependence through them is the bordered solve's own
 			 * label columns, and not here.
 			 *
+			 * ON THE CUT RULE each cut element is read at its inside points by
+			 * Source::tableDerivativesInsidePlasma(): at fixed psi a table
+			 * moves no edge, so there is no edge term, and the coils' F
+			 * outside reads no table. UNDER setTauFollowsReaction() tau reads
+			 * dF/dpsi, which moves with the tables: the face term's share by
+			 * addReactionFaceColumns() on the same integrand
+			 * (addTableColumns()).
+			 *
 			 * @throws std::logic_error before a solve, for a source that
-			 *         cannot answer (Source::tableDerivatives() false), under
-			 *         setTauFollowsReaction() -- whose tau reads dF/dpsi, so
-			 *         the face term would need d( dF/dpsi )/dT, which nothing
-			 *         assembles yet -- and beside an anisotropy, a law the
-			 *         solver holds apart from the source and that may read the
-			 *         same species -- and on the cut rule, as addSourceColumns()
-			 *         is without a reading of a cut element.
+			 *         cannot answer (Source::tableDerivatives() false, or on
+			 *         the cut rule tableDerivativesInsidePlasma()), and beside
+			 *         an anisotropy, a law the solver holds apart from the
+			 *         source and that may read the same species.
 			 * @throws std::invalid_argument for a direction of the wrong size.
 			 */
 			void applyTableDerivative( mfem::Vector const &state,
@@ -3688,8 +3693,10 @@ namespace meq
 			 * directions. The same integrand gathered rather than scattered,
 			 * so <weights, ( dR/dT ) d> = <( dR/dT )^T weights, d> to
 			 * round-off; reduced over elements in element order, so the bits
-			 * do not depend on the thread count. Refuses what
-			 * applyTableDerivative() refuses.
+			 * do not depend on the thread count. On the cut rule or under a
+			 * reaction-following tau it is taken by the forward's own columns,
+			 * blocks of entries at a time, dotted with @a weights. Refuses
+			 * what applyTableDerivative() refuses.
 			 */
 			void applyTableDerivativeTranspose( mfem::Vector const &state,
 			                                    std::vector<SplineProfile const *> const &tables,
@@ -9694,6 +9701,16 @@ namespace meq
 			/// What applyTableDerivative() and its transpose refuse, in one
 			/// place.
 			void requireTableDerivative( char const *caller ) const;
+
+			/// dR/dT's columns along @a directions added to @a columns: the
+			/// domain term, the cut rule's inside reading, and a following
+			/// tau's face term (applyTableDerivative()'s body, which the
+			/// transpose takes by columns where either applies).
+			/// @return false where the source refused.
+			bool addTableColumns( mfem::Vector const &state, std::vector<SplineProfile const *> const &tables,
+			                      std::vector<std::size_t> const &offsets,
+			                      std::vector<std::vector<double>> const &directions,
+			                      std::vector<mfem::Vector *> const &columns ) const;
 
 			/// linearise()'s held state; defined in the .cpp. Shared so the
 			/// incomplete type can sit in the header.
