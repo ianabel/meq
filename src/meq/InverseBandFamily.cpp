@@ -53,7 +53,7 @@ namespace meq
 		struct Line
 		{
 			BandAxis const *sigmaAxis = nullptr;
-			std::vector<double> r, z, rp, zp, rs, zs, rss;
+			std::vector<double> r, z, rp, zp, rs, zs, rss, zss;
 
 			double at( std::vector<double> const &values, double sigma ) const
 			{
@@ -80,7 +80,7 @@ namespace meq
 					c[ i ] = all[ i*ns + j ];
 				return chebyshevInterpolate( data.band.psiAxis, c, psi );
 			};
-			for ( std::vector<double> *v : { &line.r, &line.z, &line.rp, &line.zp, &line.rs, &line.zs, &line.rss } )
+			for ( std::vector<double> *v : { &line.r, &line.z, &line.rp, &line.zp, &line.rs, &line.zs, &line.rss, &line.zss } )
 				v->resize( ns );
 			for ( std::size_t j = 0; j < ns; ++j )
 			{
@@ -93,10 +93,14 @@ namespace meq
 			}
 			for ( std::size_t j = 0; j < ns; ++j )
 			{
-				double sum = 0.0;
+				double sumR = 0.0, sumZ = 0.0;
 				for ( std::size_t l = 0; l < ns; ++l )
-					sum += data.band.sigmaAxis.derivative[ j*ns + l ]*line.rs[ l ];
-				line.rss[ j ] = sum;
+				{
+					sumR += data.band.sigmaAxis.derivative[ j*ns + l ]*line.rs[ l ];
+					sumZ += data.band.sigmaAxis.derivative[ j*ns + l ]*line.zs[ l ];
+				}
+				line.rss[ j ] = sumR;
+				line.zss[ j ] = sumZ;
 			}
 			return line;
 		}
@@ -167,6 +171,142 @@ namespace meq
 			out.rawVolume = pi*( volume + endCap( ends.lowerRadius, ends.lowerZ, ends.smooth, line.r.front() )
 			                     - endCap( ends.upperRadius, ends.upperZ, ends.smooth, line.r.back() ) );
 			return out;
+		}
+
+		/// Gauss-Legendre on [ 0, 1 ], eight points: dR/dV's quadrature along a
+		/// line, between consecutive nodes.
+		std::size_t constexpr gaussPoints = 8;
+		double gaussNode( std::size_t q )
+		{
+			static double const x[ gaussPoints ] = { -0.9602898564975363, -0.7966664774136267, -0.5255324099163290,
+			                                          -0.1834346424956498, 0.1834346424956498, 0.5255324099163290,
+			                                          0.7966664774136267, 0.9602898564975363 };
+			return 0.5*( x[ q ] + 1.0 );
+		}
+		double gaussWeight( std::size_t q )
+		{
+			static double const w[ gaussPoints ] = { 0.1012285362903763, 0.2223810344533745, 0.3137066458778873,
+			                                          0.3626837833783620, 0.3626837833783620, 0.3137066458778873,
+			                                          0.2223810344533745, 0.1012285362903763 };
+			return 0.5*w[ q ];
+		}
+
+		/// Points and weights along a line from its first node to its last,
+		/// Gauss on each interval between nodes, split at the band's sigma
+		/// interfaces; interval[ k ] is the node interval point k lies in.
+		struct Quadrature
+		{
+			std::vector<double> sigma, weight;
+			std::vector<std::size_t> interval;
+		};
+
+		Quadrature alongTheLine( std::vector<double> const &nodeSigma, BandAxis const &sigmaAxis )
+		{
+			Quadrature out;
+			for ( std::size_t j = 0; j + 1 < nodeSigma.size(); ++j )
+			{
+				std::vector<double> cuts{ nodeSigma[ j ] };
+				for ( std::size_t left : sigmaAxis.interfaces )
+				{
+					double const at = sigmaAxis.nodes[ left ];
+					if ( at > nodeSigma[ j ] && at < nodeSigma[ j + 1 ] )
+						cuts.push_back( at );
+				}
+				cuts.push_back( nodeSigma[ j + 1 ] );
+				for ( std::size_t k = 0; k + 1 < cuts.size(); ++k )
+					for ( std::size_t q = 0; q < gaussPoints; ++q )
+					{
+						out.sigma.push_back( cuts[ k ] + ( cuts[ k + 1 ] - cuts[ k ] )*gaussNode( q ) );
+						out.weight.push_back( gaussWeight( q )*( cuts[ k + 1 ] - cuts[ k ] ) );
+						out.interval.push_back( j );
+					}
+			}
+			return out;
+		}
+
+		/// The ends as curves, for their slopes at the throats.
+		struct EndCurves
+		{
+			BandEnd lower, upper;
+		};
+
+		/*
+		 * dR/dV AT FIXED s FROM q_h (the user, 2026-11-25; MEASUREMENTS.md M-591).
+		 * At fixed s a line's point moves, as psi does, by X_psi = a n + c t:
+		 * a = 1/| grad psi | = 1/( R | B | ) from q_h, n the line's normal
+		 * toward rising psi, t its tangent. Each half's s is its arc length over
+		 * its length, so c_s = a kappa | X_s | + L_half', where kappa | X_s | ds
+		 * = a ( X_sigma-sigma . n )/| X_sigma | dsigma. c is pinned twice on
+		 * each half: on the box's end, z = g( R ), X_psi . ( -g', 1 ) = 0, and on
+		 * the midplane Z_psi = 0. That fixes L_half', and c at every node by the
+		 * integral from the end (lower half) or the midplane (upper). Read off
+		 * the map instead, ( R_psi + R_sigma sigma_0' )/V' differentiates the
+		 * band across psi nodes, which at its edge lines amplifies the data's
+		 * round-off by about N^2: 3.8e-5 between single and double where q_h
+		 * and the nodes agree to 1e-8 (M-591). The tangent t, kappa and V' stay
+		 * the band's, read along the line only.
+		 */
+		void fieldDRdV( Line const &line, double s0, std::vector<double> const &nodeSigma,
+		                std::vector<double> const &s, std::vector<double> const &fieldAt, std::size_t quadratureAt,
+		                Quadrature const &quadrature, EndCurves const &ends, MirrorFieldLine &out )
+		{
+			std::size_t const nodes = nodeSigma.size();
+			std::size_t const mid = ( nodes - 1 )/2;
+			struct Local
+			{
+				double a = 0.0, tR = 0.0, tZ = 0.0, nR = 0.0, nZ = 0.0, g = 0.0;
+			};
+			auto local = [ & ]( double sigma, double b )
+			{
+				Local l;
+				double const rS = line.at( line.rs, sigma ), zS = line.at( line.zs, sigma );
+				double const speed = std::hypot( rS, zS );
+				l.tR = rS/speed;
+				l.tZ = zS/speed;
+				// The normal toward rising psi: the map's own X_psi says which way.
+				double nR = l.tZ, nZ = -l.tR;
+				if ( nR*line.at( line.rp, sigma ) + nZ*line.at( line.zp, sigma ) < 0.0 )
+				{
+					nR = -nR;
+					nZ = -nZ;
+				}
+				l.nR = nR;
+				l.nZ = nZ;
+				l.a = 1.0/( line.at( line.r, sigma )*b );
+				l.g = l.a*( line.at( line.rss, sigma )*nR + line.at( line.zss, sigma )*nZ )/speed;
+				return l;
+			};
+			// The integral of g from the lower throat to each node.
+			std::vector<double> step( nodes, 0.0 ), integral( nodes, 0.0 );
+			for ( std::size_t k = 0; k < quadrature.sigma.size(); ++k )
+				step[ quadrature.interval[ k ] + 1 ] += quadrature.weight[ k ]
+				                                        *local( quadrature.sigma[ k ], fieldAt[ quadratureAt + k ] ).g;
+			for ( std::size_t j = 1; j < nodes; ++j )
+				integral[ j ] = integral[ j - 1 ] + step[ j ];
+			auto onEnd = [ & ]( double sigma, double b, BandEnd const &end )
+			{
+				Local const l = local( sigma, b );
+				double height = 0.0, slope = 0.0;
+				end( line.at( line.r, sigma ), height, slope );
+				// X_psi . ( -g', 1 ) = 0
+				return -l.a*( -slope*l.nR + l.nZ )/( -slope*l.tR + l.tZ );
+			};
+			Local const atMid = local( s0, fieldAt[ 0 ] );
+			double const cMid = -atMid.a*atMid.nZ/atMid.tZ;
+			double const cLower = onEnd( -1.0, fieldAt[ 1 ], ends.lower );
+			double const cUpper = onEnd( 1.0, fieldAt[ 2 ], ends.upper );
+			double const lowerPrime = cMid - cLower - integral[ mid ];
+			double const upperPrime = cUpper - cMid - ( integral[ nodes - 1 ] - integral[ mid ] );
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				double c = 0.0;
+				if ( j <= mid )
+					c = cLower + integral[ j ] + lowerPrime*( s[ j ] + 1.0 );
+				else
+					c = cMid + ( integral[ j ] - integral[ mid ] ) + upperPrime*s[ j ];
+				Local const l = local( nodeSigma[ j ], fieldAt[ 3 + j ] );
+				out.dRdV[ j ] = ( l.a*l.nR + c*l.tR )/out.vPrime;
+			}
 		}
 
 		/*
@@ -308,6 +448,10 @@ namespace meq
 		BandData const data( band );
 		double const sign = psiBoundary > psiInner ? 1.0 : -1.0;
 		std::size_t const midplaneNode = ( nodes - 1 )/2;
+		EndCurves const endsOf{ ends.smooth ? splineEnd( ends.lowerRadius, ends.lowerZ )
+		                                    : polygonEnd( ends.lowerRadius, ends.lowerZ ),
+		                        ends.smooth ? splineEnd( ends.upperRadius, ends.upperZ )
+		                                    : polygonEnd( ends.upperRadius, ends.upperZ ) };
 		for ( double const psiN : labels )
 		{
 			double const psi = psiInner + psiN*( psiBoundary - psiInner );
@@ -393,6 +537,16 @@ namespace meq
 			sigmas.insert( sigmas.end(), band.sigmaAxis.nodes.begin(), band.sigmaAxis.nodes.end() );
 			std::size_t const samplesAt = sigmas.size();
 			sigmas.insert( sigmas.end(), samples.begin(), samples.end() );
+			// dR/dV's quadrature along the line, Gauss on each interval
+			// between consecutive nodes (fieldDRdV below).
+			// Split at the band's sigma interfaces, where X_sigma-sigma jumps.
+			std::size_t const quadratureAt = sigmas.size();
+			Quadrature quadrature;
+			if ( options.field )
+			{
+				quadrature = alongTheLine( nodeSigma, band.sigmaAxis );
+				sigmas.insert( sigmas.end(), quadrature.sigma.begin(), quadrature.sigma.end() );
+			}
 			std::vector<double> fieldAt( sigmas.size() );
 			if ( options.field )
 			{
@@ -478,6 +632,8 @@ namespace meq
 				out.field[ j ] = fieldAt[ 3 + j ];
 				out.dRdV[ j ] = ( line.at( line.rp, sigma ) + line.at( line.rs, sigma )*nodeSigmaPrime[ j ] )/out.vPrime;
 			}
+			if ( options.field )
+				fieldDRdV( line, s0, nodeSigma, family.s, fieldAt, quadratureAt, quadrature, endsOf, out );
 
 			// THE STATUS, off B along the line; its floor the tail of B's
 			// interpolant at the band's nodes, domain by domain.

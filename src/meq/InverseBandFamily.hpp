@@ -82,10 +82,12 @@ namespace meq
 		/// B_R and B_Z at points ( R, Z ), batched: the solved field's, HDG's
 		/// flux q_h. Given, every B the family reads -- the nodes', at the
 		/// midplane and the throats, the ratios, the status's along the line
-		/// -- is |B| at the line's own points from it, and the geometry (R,
-		/// Z, s, V, V', dR/dV) stays the band's. Empty: | X_sigma |/( R | D | )
-		/// off the band's map, whose derivatives amplify the data's own
-		/// round-off by about N^2 (MEASUREMENTS.md M-585).
+		/// -- is |B| at the line's own points from it, and so is dR/dV's
+		/// normal part, 1/| grad psi | (MEASUREMENTS.md M-591); the geometry
+		/// (R, Z, s, V, V', dR/dV's tangent and curvature) stays the band's.
+		/// Empty: B = | X_sigma |/( R | D | ) and dR/dV off the band's map,
+		/// whose psi-derivatives amplify the data's own round-off by about
+		/// N^2 (MEASUREMENTS.md M-585, M-591).
 		BandFamilyField field;
 	};
 
