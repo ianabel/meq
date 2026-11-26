@@ -4,7 +4,8 @@
  * PYTHON-PLAN.md, PY-5, is the specification and its acceptance list is what
  * this file asserts:
  *
- *   * vacuum: on MR-3's vacuum mirror (MirrorMachine.hpp, the packs meshed),
+ *   * vacuum: on MR-3's vacuum mirror (MirrorMachine.hpp), solved on a box
+ *     inside the packs with their exact psi as its datum,
  *     the family read off the inverse band on the solved field
  *     (meq::inverseBandFlux(), meq::sourceFreeBandProblem()) against
  *     meq::coilPsi()'s own field traced by an adaptive ODE integration --
@@ -449,27 +450,65 @@ namespace
 
 	// ---- the solved vacuum -----------------------------------------------------
 
-	/// The vacuum solved on the meshed route, with B as eq.at() samples it --
-	/// a relabelling of q, continued with its gradient -- less the band and
-	/// the conductors, which the vacuum has neither of inside the box.
+	/*
+	 * THE VACUUM SOLVED ON A BOX INSIDE THE PACKS, the packs' exact psi as its
+	 * Dirichlet datum (MEASUREMENTS.md M-592): R in [ 0, 0.7 ], | z | <= 1.6,
+	 * clear of the copper ( R >= 0.7855 ) and holding the throats at
+	 * | z | = 1.4. The field stays at the box's scale, so the meshed packs'
+	 * single floor -- 5.9 MA solved in float, M-294 -- is not in a test whose
+	 * subject is the band; the solve is h-convergent, and the reference is
+	 * the same traced exact pack field. Triangles of side boxCell/2^level.
+	 */
+	double const boxRadius = 0.7;
+	double const boxHalfHeight = 1.6;
+	double const boxCell = 0.1;
+
 	struct Solved
 	{
-		std::unique_ptr<Domain> domain;
-		std::unique_ptr<VacuumSolve> solve;
+		std::unique_ptr<mfem::Mesh> mesh;
+		std::shared_ptr<meq::CoilSet> coils;
+		std::unique_ptr<mfem::FunctionCoefficient> datum;
+		EmptyInterior vacuum;
+		std::unique_ptr<meq::GradShafranovSolver> solver;
 		std::unique_ptr<mfem::GridFunction> field;
 	};
 
-	Solved solveVacuum( int level, int order,
-	                    std::shared_ptr<meq::CoilSet> coils = machineCoils() )
+	std::unique_ptr<Solved> solveVacuum( int level, int order,
+	                                     std::shared_ptr<meq::CoilSet> coils = machineCoils() )
 	{
-		Solved out;
-		out.domain = buildDomain( level, meshStem );
-		out.solve = solveMeshed( *out.domain, order, defaultModes, std::move( coils ) );
-		out.solve->solver->postProcess();
-		mfem::GridFunction const &q = out.solve->solver->flux();
-		out.field = std::make_unique<mfem::GridFunction>(
-			const_cast<mfem::FiniteElementSpace *>( q.FESpace() ) );
-		meq::poloidalField( q, *out.field );
+		auto out = std::make_unique<Solved>();
+		out->coils = std::move( coils );
+		double const cell = boxCell/std::pow( 2.0, level );
+		out->mesh = std::make_unique<mfem::Mesh>( mfem::Mesh::MakeCartesian2D(
+			static_cast<int>( std::lround( boxRadius/cell ) ), static_cast<int>( std::lround( 2.0*boxHalfHeight/cell ) ),
+			mfem::Element::TRIANGLE, false, boxRadius, 2.0*boxHalfHeight ) );
+		out->mesh->Transform( []( mfem::Vector const &in, mfem::Vector &x )
+		{
+			x( 0 ) = in( 0 );
+			x( 1 ) = in( 1 ) - boxHalfHeight;
+		} );
+		meq::CoilSet const *set = out->coils.get();
+		out->datum = std::make_unique<mfem::FunctionCoefficient>( [ set ]( mfem::Vector const &x )
+		                                                          { return set->psi( x( 0 ), x( 1 ) ); } );
+		// The Newton path (a meq::Source), whose residual steps refine the
+		// solve; the linear path's single direct solve is float's alone.
+		out->solver = mirrorSolver( *out->mesh, order );
+#ifdef MFEM_USE_SINGLE
+		// The residual and B, C's assembly compensated, rounded once
+		// (MEASUREMENTS.md M-552): single's limited promotion, where the band
+		// differentiates the solve's contours.
+		if ( meq::GradShafranovSolver::compensatedResidualAvailable() )
+			out->solver->setCompensatedResidual( true );
+		if ( meq::GradShafranovSolver::compensatedAssemblyAvailable() )
+			out->solver->setCompensatedAssembly( true );
+#endif
+		out->solver->setSource( out->vacuum );
+		out->solver->setBoundaryData( *out->datum );
+		out->solver->solve();
+		out->solver->postProcess();
+		mfem::GridFunction const &q = out->solver->flux();
+		out->field = std::make_unique<mfem::GridFunction>( const_cast<mfem::FiniteElementSpace *>( q.FESpace() ) );
+		meq::poloidalField( q, *out->field );
 		return out;
 	}
 
@@ -477,7 +516,7 @@ namespace
 	/// gradient (meq::GridSampler).
 	meq::BandFamilyField sampledField( Solved const &solved )
 	{
-		mfem::Mesh *mesh = solved.domain->sub.get();
+		mfem::Mesh *mesh = solved.mesh.get();
 		mfem::GridFunction const *field = solved.field.get();
 		return [ mesh, field ]( std::vector<double> const &radius, std::vector<double> const &z,
 		                        std::vector<double> &bR, std::vector<double> &bZ )
@@ -507,7 +546,7 @@ namespace
 	                                  meq::BandFamilyOptions options )
 	{
 		options.field = sampledField( solved );
-		meq::GradShafranovSolver const &solver = *solved.solve->solver;
+		meq::GradShafranovSolver const &solver = *solved.solver;
 		meq::BandFlux const flux = meq::inverseBandFlux( solver.continuousPotential(), solver.conductorField() );
 		std::vector<double> psi, dR, dZ;
 		flux( { innerRadius, outerRadius }, { 0.0, 0.0 }, psi, dR, dZ );
@@ -708,7 +747,8 @@ BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 		std::vector<GeometryErrors> ladder;
 		for ( int level = 0; level < levelsAt[ order - 1 ]; ++level )
 		{
-			Solved const solved = solveVacuum( level, order );
+			std::unique_ptr<Solved> const solvedHere = solveVacuum( level, order );
+			Solved const &solved = *solvedHere;
 			meq::MirrorGeometry const family = vacuumFamily( solved );
 			BOOST_TEST_REQUIRE( family.size() == 5u );
 			BOOST_TEST_REQUIRE( family.s.size() == 17u );
@@ -755,8 +795,9 @@ BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
  */
 BOOST_AUTO_TEST_CASE( theBandReadsThePotentialInDouble )
 {
-	Solved const solved = solveVacuum( 0, 2 );
-	mfem::GridFunction const &potential = solved.solve->solver->continuousPotential();
+	std::unique_ptr<Solved> const solvedHere = solveVacuum( 0, 2 );
+	Solved const &solved = *solvedHere;
+	mfem::GridFunction const &potential = solved.solver->continuousPotential();
 	meq::BandFlux const flux = meq::inverseBandFlux( potential );
 	std::vector<double> radius, z;
 	for ( int i = 0; i <= 10; ++i )
@@ -827,8 +868,9 @@ BOOST_AUTO_TEST_CASE( theBandReadsThePotentialInDouble )
 /*
  * STUDY: the solved vacuum's B on a fixed lattice over the box, written per
  * build, so that single's q_h can be compared with double's at the same
- * places (tools: diff the two files). Both routes: the packs meshed (the
- * family's fixture) and subtracted as psi_c.
+ * places (tools: diff the two files). Both routes of MirrorMachine.hpp: the
+ * packs meshed and subtracted as psi_c (M-591; the family's fixture is the
+ * box inside the packs since M-592).
  */
 BOOST_AUTO_TEST_CASE( printVacuumFieldForBuildComparison, *boost::unit_test::disabled() )
 {
@@ -879,51 +921,6 @@ BOOST_AUTO_TEST_CASE( printVacuumFieldForBuildComparison, *boost::unit_test::dis
 }
 
 /*
- * STUDY: the vacuum with geq's filament model of the packs subtracted as
- * psi_c (meq::GradShafranovSolver::setConductorField()): the remainder's size
- * over the box, and the total's distance from the packs' exact field, level
- * by level.
- */
-BOOST_AUTO_TEST_CASE( printFilamentRemainder, *boost::unit_test::disabled() )
-{
-	std::vector<double> radius, z;
-	for ( int i = 0; i <= 20; ++i )
-		for ( int j = 0; j <= 52; ++j )
-		{
-			radius.push_back( 0.12 + 0.21*i/20.0 );
-			z.push_back( -1.3 + 2.6*j/52.0 );
-		}
-	meq::ConductorField const filaments = geqFilaments();
-	std::shared_ptr<meq::CoilSet> const packs = machineCoils();
-	for ( int level = 0; level <= 2; ++level )
-	{
-		std::unique_ptr<Domain> domain = buildDomain( level, meshStem );
-		std::unique_ptr<VacuumSolve> solve = solveSubtracted( *domain, 2, defaultModes, filaments );
-		solve->solver->postProcess();
-		mfem::GridFunction const &q = solve->solver->flux();
-		mfem::GridFunction field( const_cast<mfem::FiniteElementSpace *>( q.FESpace() ) );
-		meq::poloidalField( q, field );
-		meq::GridSampler sampler( *domain->sub, radius, z );
-		std::vector<double> bR, bZ;
-		sampler.sampleComponentWithGradient( field, 0, bR, std::numeric_limits<double>::quiet_NaN() );
-		sampler.sampleComponentWithGradient( field, 1, bZ, std::numeric_limits<double>::quiet_NaN() );
-		double remainder = 0.0, scale = 0.0, model = 0.0, total = 0.0;
-		for ( std::size_t m = 0; m < radius.size(); ++m )
-		{
-			double cR = 0.0, cZ = 0.0, eR = 0.0, eZ = 0.0;
-			filaments.poloidalField( radius[ m ], z[ m ], cR, cZ );
-			coilField( *packs, radius[ m ], z[ m ], eR, eZ );
-			scale = std::max( scale, std::hypot( eR, eZ ) );
-			remainder = std::max( remainder, std::hypot( bR[ m ], bZ[ m ] ) );
-			model = std::max( model, std::hypot( cR - eR, cZ - eZ ) );
-			total = std::max( total, std::hypot( bR[ m ] + cR - eR, bZ[ m ] + cZ - eZ ) );
-		}
-		std::printf( "  level %d: remainder %.3e, filaments - packs %.3e, total - packs %.3e, of max |B|\n", level,
-		             remainder/scale, model/scale, total/scale );
-	}
-}
-
-/*
  * V' IS THE DERIVATIVE OF V. Five lines off one band, at psi_N = 1/2,
  * 1/2 -+ delta and 1/2 -+ 2 delta: the Richardson-extrapolated central
  * difference of V( psi ) against V' of the middle line, which is computed
@@ -939,7 +936,8 @@ BOOST_AUTO_TEST_CASE( theVolumeDerivativeIsTheDifferenceOfTheVolume )
 	std::printf( "\n  PY-5: V' against the central difference of V( psi ) off the band, k = %d\n", order );
 	for ( int level = 0; level < 3; level += 2 )
 	{
-		Solved const solved = solveVacuum( level, order );
+		std::unique_ptr<Solved> const solvedHere = solveVacuum( level, order );
+		Solved const &solved = *solvedHere;
 		meq::BandFamilyOptions options;
 		options.labels = { 0.5 - 2.0*delta, 0.5 - delta, 0.5, 0.5 + delta, 0.5 + 2.0*delta };
 		meq::MirrorGeometry const f = vacuumFamily( solved, measuredBandEdge, throatPlanes(), options );
@@ -1001,7 +999,8 @@ BOOST_AUTO_TEST_CASE( theLinesEndOnTheBoxsFittedEnds )
 	std::vector<double> slopeGaps;
 	for ( int level = 0; level < 3; level += 2 )
 	{
-		Solved const solved = solveVacuum( level, order );
+		std::unique_ptr<Solved> const solvedHere = solveVacuum( level, order );
+		Solved const &solved = *solvedHere;
 		meq::BandFamilyOptions options;
 		options.labels = { 0.5 - 2.0*delta, 0.5 - delta, 0.5, 0.5 + delta, 0.5 + 2.0*delta };
 		options.nodes = 9;
@@ -1189,7 +1188,7 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsSZeroAndEachHalfIsNormalisedByItsOwnLength )
 
 /*
  * THE SOLVED ASYMMETRIC VACUUM'S FAMILY OFF THE BAND CONVERGES ON THE TRACED
- * FIELD AT k + 1, every quantity, as the symmetric one does: the meshed packs carrying
+ * FIELD AT k + 1, every quantity, as the symmetric one does: the packs carrying
  * unequal currents, k = 2 over levels 0 to 2, five lines at seventeen nodes.
  * What the symmetric mirror cannot show is dR/dV's midplane pin, since there
  * c_m and the midplane's slide vanish; here they do not.
@@ -1205,7 +1204,8 @@ BOOST_AUTO_TEST_CASE( theSolvedAsymmetricFamilyConvergesOnTheTracedField )
 	std::vector<GeometryErrors> ladder;
 	for ( int level = 0; level < 3; ++level )
 	{
-		Solved const solved = solveVacuum( level, order, unequalPacks( upperPackFraction ) );
+		std::unique_ptr<Solved> const solvedHere = solveVacuum( level, order, unequalPacks( upperPackFraction ) );
+		Solved const &solved = *solvedHere;
 		meq::MirrorGeometry const family = vacuumFamily( solved );
 		BOOST_TEST_REQUIRE( family.size() == 5u );
 		if ( !exact )
