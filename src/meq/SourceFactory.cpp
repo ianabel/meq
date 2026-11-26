@@ -62,6 +62,12 @@ namespace meq
 					       + radius*( -2.0*psiValue + std::exp( -psiValue ) );
 				}
 
+				bool d2FdPsi2( double radius, double, double psiValue, double &out ) const override
+				{
+					out = radius*( -2.0 - std::exp( -psiValue ) );
+					return true;
+				}
+
 			private:
 				double exactPsi( double radius, double z ) const
 				{

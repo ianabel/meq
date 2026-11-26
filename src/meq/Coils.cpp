@@ -1870,6 +1870,11 @@ namespace meq
 		return plasmaSource->dFdPsi( radius, z, psi );
 	}
 
+	bool CoilAugmentedSource::d2FdPsi2( double radius, double z, double psi, double &out ) const
+	{
+		return plasmaSource->d2FdPsi2( radius, z, psi, out );
+	}
+
 	Source const & CoilAugmentedSource::plasma() const { return *plasmaSource; }
 	CoilSet const & CoilAugmentedSource::coils() const { return *coilSet; }
 
@@ -1945,6 +1950,57 @@ namespace meq
 		// source's answer IS the sum's answer.
 		return plasmaSource->normalisationDerivatives( radius, z, psi, dFdAxis,
 		                                               dFdBoundary );
+	}
+
+	bool CoilAugmentedNormalisedSource::d2FdPsi2( double radius, double z, double psi, double &out ) const
+	{
+		return plasmaSource->d2FdPsi2( radius, z, psi, out );
+	}
+
+	bool CoilAugmentedNormalisedSource::d2FdPsi2InsidePlasma( double radius, double z, double psi,
+	                                                          double &out ) const
+	{
+		return plasmaSource->d2FdPsi2InsidePlasma( radius, z, psi, out );
+	}
+
+	bool CoilAugmentedNormalisedSource::normalisationDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                                                      double &dAxis, double &dBoundary ) const
+	{
+		return plasmaSource->normalisationDerivativesOfDFdPsi( radius, z, psi, dAxis, dBoundary );
+	}
+
+	bool CoilAugmentedNormalisedSource::normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z,
+	                                                                                  double psi, double &dAxis,
+	                                                                                  double &dBoundary ) const
+	{
+		return plasmaSource->normalisationDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dAxis, dBoundary );
+	}
+
+	bool CoilAugmentedNormalisedSource::crossingDerivativesOfDFdPsi( double radius, double z, double psi, double &dW,
+	                                                                 double &dWPrime, double &dWDoublePrime ) const
+	{
+		return plasmaSource->crossingDerivativesOfDFdPsi( radius, z, psi, dW, dWPrime, dWDoublePrime );
+	}
+
+	bool CoilAugmentedNormalisedSource::crossingDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+	                                                                             double &dW, double &dWPrime,
+	                                                                             double &dWDoublePrime ) const
+	{
+		return plasmaSource->crossingDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dW, dWPrime, dWDoublePrime );
+	}
+
+	bool CoilAugmentedNormalisedSource::tableDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                                              std::vector<SplineProfile const *> const &tables,
+	                                                              std::vector<TableDerivative> &out ) const
+	{
+		return plasmaSource->tableDerivativesOfDFdPsi( radius, z, psi, tables, out );
+	}
+
+	bool CoilAugmentedNormalisedSource::tableDerivativesOfDFdPsiInsidePlasma(
+		double radius, double z, double psi, std::vector<SplineProfile const *> const &tables,
+		std::vector<TableDerivative> &out ) const
+	{
+		return plasmaSource->tableDerivativesOfDFdPsiInsidePlasma( radius, z, psi, tables, out );
 	}
 
 	void CoilAugmentedNormalisedSource::setPlasmaSupport( bool confined )

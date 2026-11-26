@@ -1264,6 +1264,8 @@ namespace meq
 
 			/// dF_plasma/dpsi. The coils contribute exactly zero.
 			double dFdPsi( double radius, double z, double psi ) const override;
+			/// The plasma's, the coils' being zero.
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
 
 			Source const & plasma() const;
 			CoilSet const & coils() const;
@@ -1418,6 +1420,26 @@ namespace meq
 			bool normalisationDerivatives( double radius, double z, double psi,
 			                               double &dFdAxis,
 			                               double &dFdBoundary ) const override;
+
+			/// FORWARDED, each a derivative of dF/dpsi, to which the coil term
+			/// contributes nothing: the slope a following tau reads, and its
+			/// face term's share of the labels', gauge's and tables' columns.
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
+			bool d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const override;
+			bool normalisationDerivativesOfDFdPsi( double radius, double z, double psi, double &dAxis,
+			                                       double &dBoundary ) const override;
+			bool normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dAxis,
+			                                                   double &dBoundary ) const override;
+			bool crossingDerivativesOfDFdPsi( double radius, double z, double psi, double &dW, double &dWPrime,
+			                                  double &dWDoublePrime ) const override;
+			bool crossingDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dW,
+			                                              double &dWPrime, double &dWDoublePrime ) const override;
+			bool tableDerivativesOfDFdPsi( double radius, double z, double psi,
+			                               std::vector<SplineProfile const *> const &tables,
+			                               std::vector<TableDerivative> &out ) const override;
+			bool tableDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+			                                           std::vector<SplineProfile const *> const &tables,
+			                                           std::vector<TableDerivative> &out ) const override;
 
 			/// The set this wraps. See meq::Source::conductors for what asks.
 			/// NOT forwarded: the conductors are THIS class's, not the plasma

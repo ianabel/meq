@@ -991,3 +991,122 @@ BOOST_AUTO_TEST_CASE( the_slopes_in_radius_and_z_are_fs_derivatives )
 			BOOST_TEST( ( outR == 0.0 && outZ == 0.0 ) );
 		}
 }
+
+/*
+ * THE BORDER INTEGRANDS' psi-DERIVATIVES ARE EXACT: what a reaction-following
+ * tau's face term reads of each column (GradShafranovSolver::
+ * addReactionFaceColumns()), and d2F/dpsi2, the slope of the reaction it
+ * follows. Each against a ladder of fourth-order differences in psi
+ * (tests/unit/SlopeLadder.hpp) of the integrand it is the slope of --
+ * dFdPsi(), normalisationDerivatives(), ggPrimeDerivative() and every entry of
+ * tableDerivatives() -- in physical psi with a current scale and a boundary
+ * flux, on spline profiles at points away from their knots; the unnormalised
+ * source's two the same way; and every one zero outside the plasma.
+ */
+BOOST_AUTO_TEST_CASE( the_border_integrands_psi_derivatives_are_exact )
+{
+	auto sampled = []( std::function<double( double )> f, std::function<double( double )> fPrime )
+	{
+		return std::make_shared<meq::SplineProfile const>( std::move( f ), std::move( fPrime ), 5 );
+	};
+	auto const pPrime = sampled( pressureDerivative, pressureSecondDerivative );
+	auto const ggPrime = sampled( ggPrimeValue, ggPrimeDerivative );
+	auto const direction = sampled( []( double x ) { return std::cos( 2.0*x ); },
+	                                []( double x ) { return -2.0*std::sin( 2.0*x ); } );
+	double const axis = 0.37, boundary = -0.05, span = axis - boundary;
+	meq::NormalisedMHDSource source( pPrime, ggPrime, axis, 1.3 );
+	source.setNormalisation( axis, boundary );
+	source.setCurrentScale( 1.7 );
+	source.setPlasmaSupport( true );
+	std::vector<meq::SplineProfile const *> const tables{ pPrime.get(), ggPrime.get() };
+
+	auto check = [ & ]( double exact, std::function<double( double )> const &f, double scale, char const *what,
+	                    double radius, double psi )
+	{
+		meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( exact, f, scale );
+		BOOST_CHECK_MESSAGE( r.miss <= r.spread, what << " at R = " << radius << ", psi = " << psi << " is " << exact
+		                     << ", " << r.miss << " from the ladder against its spread " << r.spread );
+	};
+	/// The summed entry ( t, e ) of @a out.
+	auto entry = []( std::vector<meq::TableDerivative> const &out, std::size_t t, std::size_t e )
+	{
+		double sum = 0.0;
+		for ( meq::TableDerivative const &one : out )
+			if ( one.table == t && one.entry == e )
+				sum += one.value;
+		return sum;
+	};
+
+	// Psi away from the tables' knots at 0.2 apart.
+	for ( double radius : testRadii )
+		for ( double psiN : { 0.1, 0.3, 0.5, 0.7, 0.9 } )
+		{
+			double const psi = boundary + psiN*span;
+			double d2 = 0.0;
+			BOOST_TEST_REQUIRE( source.d2FdPsi2( radius, 0.3, psi, d2 ) );
+			check( d2, [ & ]( double d ) { return source.dFdPsi( radius, 0.3, psi + d ); }, span, "d2F/dpsi2",
+			       radius, psi );
+
+			double dAxis = 0.0, dBoundary = 0.0;
+			BOOST_TEST_REQUIRE( source.normalisationDerivativesOfDFdPsi( radius, 0.3, psi, dAxis, dBoundary ) );
+			auto label = [ & ]( bool axisLabel )
+			{
+				return [ &, axisLabel ]( double d )
+				{
+					double a = 0.0, b = 0.0;
+					source.normalisationDerivatives( radius, 0.3, psi + d, a, b );
+					return axisLabel ? a : b;
+				};
+			};
+			check( dAxis, label( true ), span, "d( dF/dpsi )/d psi_ax", radius, psi );
+			check( dBoundary, label( false ), span, "d( dF/dpsi )/d psi_bnd", radius, psi );
+
+			check( source.ggPrimeDerivativeOfDFdPsi( radius, 0.3, psi, *direction ),
+			       [ & ]( double d ) { return source.ggPrimeDerivative( radius, 0.3, psi + d, *direction ); }, span,
+			       "d( dF/dpsi )/d gg'", radius, psi );
+
+			std::vector<meq::TableDerivative> slope;
+			BOOST_TEST_REQUIRE( source.tableDerivativesOfDFdPsi( radius, 0.3, psi, tables, slope ) );
+			for ( std::size_t t = 0; t < tables.size(); ++t )
+				for ( std::size_t e = 0; e < tables[ t ]->entryCount(); ++e )
+					check( entry( slope, t, e ),
+					       [ & ]( double d )
+					       {
+						       std::vector<meq::TableDerivative> out;
+						       source.tableDerivatives( radius, 0.3, psi + d, tables, out );
+						       return entry( out, t, e );
+					       }, span, "d( dF/dpsi )/dT", radius, psi );
+		}
+
+	// The unnormalised source, in Psi itself.
+	meq::MHDSource plain( pPrime, ggPrime, 1.3 );
+	for ( double radius : testRadii )
+		for ( double psi : { 0.1, 0.5, 0.9 } )
+		{
+			double d2 = 0.0;
+			BOOST_TEST_REQUIRE( plain.d2FdPsi2( radius, 0.0, psi, d2 ) );
+			check( d2, [ & ]( double d ) { return plain.dFdPsi( radius, 0.0, psi + d ); }, 1.0, "MHDSource d2F/dpsi2",
+			       radius, psi );
+			std::vector<meq::TableDerivative> slope;
+			BOOST_TEST_REQUIRE( plain.tableDerivativesOfDFdPsi( radius, 0.0, psi, tables, slope ) );
+			for ( std::size_t t = 0; t < tables.size(); ++t )
+				for ( std::size_t e = 0; e < tables[ t ]->entryCount(); ++e )
+					check( entry( slope, t, e ),
+					       [ & ]( double d )
+					       {
+						       std::vector<meq::TableDerivative> out;
+						       plain.tableDerivatives( radius, 0.0, psi + d, tables, out );
+						       return entry( out, t, e );
+					       }, 1.0, "MHDSource d( dF/dpsi )/dT", radius, psi );
+		}
+
+	// Outside the plasma, nothing.
+	double const outside = boundary - 0.1;
+	double d2 = 1.0, dAxis = 1.0, dBoundary = 1.0;
+	BOOST_TEST( source.d2FdPsi2( 1.0, 0.3, outside, d2 ) );
+	BOOST_TEST( source.normalisationDerivativesOfDFdPsi( 1.0, 0.3, outside, dAxis, dBoundary ) );
+	std::vector<meq::TableDerivative> none;
+	BOOST_TEST( source.tableDerivativesOfDFdPsi( 1.0, 0.3, outside, tables, none ) );
+	BOOST_TEST( ( d2 == 0.0 && dAxis == 0.0 && dBoundary == 0.0 && none.empty() ) );
+	BOOST_TEST( source.ggPrimeDerivativeOfDFdPsi( 1.0, 0.3, outside, *direction ) == 0.0 );
+}

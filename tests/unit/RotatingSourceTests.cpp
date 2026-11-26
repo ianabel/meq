@@ -2987,3 +2987,278 @@ BOOST_AUTO_TEST_CASE( theDualPassTakesTheLabelLimit )
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+/*
+ * dF/dpsi's OWN DERIVATIVES, the second level: d2FdPsi2(), the slope of the
+ * reaction a following tau reads, and what that tau's face term reads of each
+ * border's column -- tableDerivativesOfDFdPsi(), normalisationDerivativesOfDFdPsi()
+ * and crossingDerivativesOfDFdPsi(). Each by a forward-mode pass through
+ * dFdPsi()'s own closure (dFdPsiDual()), so what is ruled out is a seed on the
+ * wrong slot, a level dropped, the root's implicit tangent wrong. Each against
+ * a ladder of fourth-order differences in psi (tests/unit/SlopeLadder.hpp) of
+ * the integrand it is the slope of, by the symmetry of the mixed derivative:
+ * dFdPsi(), every entry of tableDerivatives(), normalisationDerivatives(), and
+ * knot k's gauge column ( dF/dW phi_k + dF/dW' phi_k' ) as the solver composes
+ * it from a CardinalSpline. On spline tables (thirdPrime() piecewise
+ * constant) at points away from every knot; both closures, two and three
+ * species, a fixed radius and the midplane gauge through crossingThroughKnots(),
+ * unnormalised and normalised with a boundary flux and a current scale.
+ */
+BOOST_AUTO_TEST_SUITE( dfdpsi_derivatives )
+
+namespace
+{
+	std::vector<double> const gaugeCrossings{ 1.5, 1.42, 1.3, 1.16, 1.05, 0.98 };
+
+	struct SecondLevelCase
+	{
+		std::string name;
+		std::vector<std::shared_ptr<meq::SplineProfile const>> tables;
+		std::shared_ptr<meq::Source> source;
+		meq::NormalisedSource *normalised = nullptr;
+		meq::RotatingSource const *plain = nullptr;
+		std::shared_ptr<meq::CardinalSpline const> basis;
+		double boundary = 0.0, span = 1.0;
+	};
+
+	std::vector<SecondLevelCase> secondLevelCases()
+	{
+		std::vector<SecondLevelCase> out;
+		for ( ClosureCase const &c : closureCases )
+			for ( bool midplane : { false, true } )
+				for ( bool normalised : { false, true } )
+				{
+					SecondLevelCase one;
+					one.name = std::string( c.name ) + ( midplane ? ", midplane" : ", fixed radius" )
+					           + ( normalised ? ", normalised" : "" );
+					one.tables = rotatingTables( c.species );
+					auto const profiles = asProfiles( one.tables );
+					auto const gauge = midplane ? meq::RotatingSource::Gauge::Midplane
+					                            : meq::RotatingSource::Gauge::FixedRadius;
+					double const reference = midplane ? 0.0 : 1.0;
+					if ( midplane )
+						one.basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, gaugeCrossings.size() );
+					auto const crossing = midplane ? meq::crossingThroughKnots( one.basis, gaugeCrossings ) : nullptr;
+					if ( normalised )
+					{
+						auto source = std::make_shared<meq::NormalisedRotatingSource>(
+							tableSpecies( profiles, c.species ), profiles[ 2*c.species - 1 ], profiles[ 2*c.species ],
+							reference, 0.4, 1.0, c.closure, gauge );
+						source->setNormalisation( 0.4, -0.05 );
+						source->setCurrentScale( 1.7 );
+						source->setPlasmaSupport( true );
+						if ( crossing )
+							source->setMidplaneCrossing( crossing );
+						one.normalised = source.get();
+						one.boundary = -0.05;
+						one.span = 0.45;
+						one.source = source;
+					}
+					else
+					{
+						auto source = std::make_shared<meq::RotatingSource>( tableSpecies( profiles, c.species ),
+							profiles[ 2*c.species - 1 ], profiles[ 2*c.species ], reference, 1.0, c.closure, gauge );
+						if ( crossing )
+							source->setMidplaneCrossing( crossing );
+						one.plain = source.get();
+						one.source = source;
+					}
+					out.push_back( std::move( one ) );
+				}
+		return out;
+	}
+
+	/// The summed entry ( t, e ) of @a out.
+	double entryOf( std::vector<meq::TableDerivative> const &out, std::size_t t, std::size_t e )
+	{
+		double sum = 0.0;
+		for ( meq::TableDerivative const &one : out )
+			if ( one.table == t && one.entry == e )
+				sum += one.value;
+		return sum;
+	}
+
+	/// Worst miss over spread, and whether every check held.
+	struct LadderTally
+	{
+		double worst = 0.0;
+		bool held = true;
+		void add( meq::tests::SlopeMiss const &r )
+		{
+			worst = std::max( worst, r.spread > 0.0 ? r.miss/r.spread : ( r.miss > 0.0 ? 1.0e300 : 0.0 ) );
+			held = held && r.miss <= r.spread;
+		}
+	};
+
+	/// Psi away from the tables' and the crossing's knots, 0.2 apart.
+	std::vector<double> const ladderPoints{ 0.1, 0.3, 0.5, 0.7, 0.9 };
+	std::vector<double> const ladderRadii{ 0.7, 1.3, 1.9 };
+
+	/*
+	 * THE LADDER'S SCALE, four spans: these tables are quadratics over the
+	 * span, so F varies on a length longer than it, and at one span the
+	 * coarse rung's truncation falls under the closure's own rounding of a
+	 * few ulps per evaluation -- MEASURED at R = 0.7, Psi = 0.5 on the fixed
+	 * radius: the rungs scatter +-1.2e-13 about d2F/dpsi2 = 0.105 for h from
+	 * 1e-4 to 2e-3, and the h^4 truncation reads 1.1e-12 at 4e-3 and 1.8e-11
+	 * at 8e-3, so the ladder read the floor. At four spans the truncation
+	 * carries the spread, as SlopeLadder.hpp's rule intends; the coarse
+	 * rung's reach, 4 h = 0.02 of the span, stays clear of every knot.
+	 */
+	double const ladderScale = 4.0;
+}
+
+BOOST_AUTO_TEST_CASE( theSecondDerivativeInPsiIsDFdPsisSlope )
+{
+	std::printf( "\n  dF/dpsi's DERIVATIVES AGAINST LADDERS IN psi (worst miss/spread)\n" );
+	for ( SecondLevelCase const &c : secondLevelCases() )
+	{
+		LadderTally tally;
+		for ( double radius : ladderRadii )
+			for ( double x : ladderPoints )
+			{
+				double const psi = c.boundary + x*c.span;
+				double exact = 0.0;
+				BOOST_TEST_REQUIRE( c.source->d2FdPsi2( radius, 0.0, psi, exact ) );
+				meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( exact,
+					[ & ]( double d ) { return c.source->dFdPsi( radius, 0.0, psi + d ); }, ladderScale*c.span );
+				tally.add( r );
+				BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": d2F/dpsi2 at R = " << radius << ", psi = " << psi
+				                     << " is " << exact << ", " << r.miss << " from the ladder against its spread "
+				                     << r.spread );
+			}
+		std::printf( "    %-44s d2F/dpsi2 %.2e\n", c.name.c_str(), tally.worst );
+	}
+	std::fflush( stdout );
+}
+
+BOOST_AUTO_TEST_CASE( theTableDerivativesOfDFdPsiAreTheTableColumnsSlope )
+{
+	for ( SecondLevelCase const &c : secondLevelCases() )
+	{
+		std::vector<meq::SplineProfile const *> handed;
+		for ( auto const &table : c.tables )
+			handed.push_back( table.get() );
+		LadderTally tally;
+		for ( double radius : { 0.7, 1.9 } )
+			for ( double x : { 0.1, 0.5, 0.9 } )
+			{
+				double const psi = c.boundary + x*c.span;
+				std::vector<meq::TableDerivative> slope;
+				BOOST_TEST_REQUIRE( c.source->tableDerivativesOfDFdPsi( radius, 0.0, psi, handed, slope ) );
+				for ( std::size_t t = 0; t < c.tables.size(); ++t )
+					for ( std::size_t e = 0; e < c.tables[ t ]->entryCount(); ++e )
+					{
+						double const exact = entryOf( slope, t, e );
+						meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( exact,
+							[ & ]( double d )
+							{
+								std::vector<meq::TableDerivative> out;
+								c.source->tableDerivatives( radius, 0.0, psi + d, handed, out );
+								return entryOf( out, t, e );
+							}, ladderScale*c.span );
+						tally.add( r );
+						BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": d( dF/dpsi )/dT, table " << t << " entry "
+						                     << e << " at R = " << radius << ", psi = " << psi << " is " << exact
+						                     << ", " << r.miss << " from the ladder against its spread " << r.spread );
+					}
+			}
+		std::printf( "    %-44s d( dF/dpsi )/dT %.2e\n", c.name.c_str(), tally.worst );
+	}
+	std::fflush( stdout );
+}
+
+BOOST_AUTO_TEST_CASE( theLabelsAndTheGaugesDerivativesOfDFdPsiAreTheirColumnsSlopes )
+{
+	for ( SecondLevelCase const &c : secondLevelCases() )
+	{
+		LadderTally labels, gauge;
+		std::size_t const knots = gaugeCrossings.size();
+		std::vector<double> phi( knots ), phiPrime( knots ), phiCurvature( knots );
+		for ( double radius : ladderRadii )
+			for ( double x : ladderPoints )
+			{
+				double const psi = c.boundary + x*c.span;
+				if ( c.normalised )
+				{
+					double dAxis = 0.0, dBoundary = 0.0;
+					BOOST_TEST_REQUIRE( c.normalised->normalisationDerivativesOfDFdPsi( radius, 0.0, psi, dAxis,
+					                                                                     dBoundary ) );
+					for ( bool axis : { true, false } )
+					{
+						meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( axis ? dAxis : dBoundary,
+							[ & ]( double d )
+							{
+								double a = 0.0, b = 0.0;
+								c.normalised->normalisationDerivatives( radius, 0.0, psi + d, a, b );
+								return axis ? a : b;
+							}, ladderScale*c.span );
+						labels.add( r );
+						BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": d( dF/dpsi )/d"
+						                     << ( axis ? "psi_ax" : "psi_bnd" ) << " at R = " << radius << ", psi = "
+						                     << psi << ", " << r.miss << " from the ladder against its spread "
+						                     << r.spread );
+					}
+				}
+				if ( !c.basis )
+					continue;
+				// Knot k's column as the solver composes it, at Psi( psi ).
+				double dW = 0.0, dWPrime = 0.0, dWDouble = 0.0;
+				if ( c.normalised )
+					BOOST_TEST_REQUIRE( c.normalised->crossingDerivativesOfDFdPsi( radius, 0.0, psi, dW, dWPrime,
+					                                                               dWDouble ) );
+				else
+					c.plain->crossingDerivativesOfDFdPsi( radius, psi, dW, dWPrime, dWDouble );
+				c.basis->basis( x, phi.data(), phiPrime.data(), phiCurvature.data() );
+				for ( std::size_t k = 0; k < knots; ++k )
+				{
+					double const exact = dW*phi[ k ] + dWPrime*phiPrime[ k ] + dWDouble*phiCurvature[ k ];
+					meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( exact,
+						[ & ]( double d )
+						{
+							double w = 0.0, wPrime = 0.0;
+							if ( c.normalised )
+								c.normalised->crossingDerivatives( radius, 0.0, psi + d, w, wPrime );
+							else
+								c.plain->crossingDerivatives( radius, psi + d, w, wPrime );
+							std::vector<double> p( knots ), q( knots );
+							c.basis->basis( ( psi + d - c.boundary )/c.span, p.data(), q.data(), nullptr );
+							return w*p[ k ] + wPrime*q[ k ];
+						}, ladderScale*c.span );
+					gauge.add( r );
+					BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": knot " << k << "'s d( dF/dpsi )/dW at R = "
+					                     << radius << ", psi = " << psi << " is " << exact << ", " << r.miss
+					                     << " from the ladder against its spread " << r.spread );
+				}
+			}
+		std::printf( "    %-44s labels %.2e, gauge %.2e\n", c.name.c_str(), labels.worst, gauge.worst );
+	}
+	std::fflush( stdout );
+}
+
+/*
+ * OUTSIDE THE PLASMA EVERY ONE IS ZERO, as F is; and a profile that gives no
+ * third derivative is refused by name where d2FdPsi2() reads it.
+ */
+BOOST_AUTO_TEST_CASE( theSecondLevelVanishesOutsideAndRefusesWhatItCannotRead )
+{
+	auto const tables = rotatingTables( 2 );
+	auto const profiles = asProfiles( tables );
+	meq::NormalisedRotatingSource source( tableSpecies( profiles, 2 ), profiles[ 3 ], profiles[ 4 ], 1.0, 0.4, 1.0 );
+	source.setPlasmaSupport( true );
+	std::vector<meq::SplineProfile const *> handed;
+	for ( auto const &table : tables )
+		handed.push_back( table.get() );
+	double d2 = 1.0, dAxis = 1.0, dBoundary = 1.0;
+	std::vector<meq::TableDerivative> out;
+	BOOST_TEST( source.d2FdPsi2( 1.2, 0.0, -0.01, d2 ) );
+	BOOST_TEST( source.normalisationDerivativesOfDFdPsi( 1.2, 0.0, -0.01, dAxis, dBoundary ) );
+	BOOST_TEST( source.tableDerivativesOfDFdPsi( 1.2, 0.0, -0.01, handed, out ) );
+	BOOST_TEST( ( d2 == 0.0 && dAxis == 0.0 && dBoundary == 0.0 && out.empty() ) );
+
+	// The closed-form test profiles here give no third derivative.
+	meq::RotatingSource const analyticSource = makeSource();
+	BOOST_CHECK_THROW( analyticSource.d2FdPsi2( 1.2, 0.0, 0.3, d2 ), std::logic_error );
+}
+
+BOOST_AUTO_TEST_SUITE_END()

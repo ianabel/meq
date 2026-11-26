@@ -28,6 +28,27 @@ namespace meq
 		}
 	}
 
+	void appendTableDerivatives( Profile const &profile, double argument,
+	                             double dFdValue, double dFdSlope, double dFdCurvature,
+	                             std::vector<SplineProfile const *> const &tables,
+	                             std::vector<TableDerivative> &out,
+	                             TableWeights &scratch )
+	{
+		appendTableDerivatives( profile, argument, dFdValue, dFdSlope, tables, out, scratch );
+		if ( dFdCurvature == 0.0 )
+			return;
+		for ( std::size_t t = 0; t < tables.size(); ++t )
+		{
+			scratch.clear();
+			profile.curvatureWeights( argument, *tables[ t ], dFdCurvature, scratch );
+			for ( std::size_t i = 0; i < scratch.size(); ++i )
+			{
+				TableWeight const &weight = scratch[ i ];
+				out.push_back( TableDerivative{ t, weight.entry, weight.value + weight.slope } );
+			}
+		}
+	}
+
 	MHDSource::MHDSource( std::shared_ptr<Profile const> pPrime, std::shared_ptr<Profile const> ggPrime, double mu0 )
 		: pPrimeProfile( std::move( pPrime ) ), ggPrimeProfile( std::move( ggPrime ) ), permeability( mu0 )
 	{
@@ -47,6 +68,24 @@ namespace meq
 	double MHDSource::dFdPsi( double radius, double, double psi ) const
 	{
 		return permeability*radius*radius*pPrimeProfile->prime( psi ) + ggPrimeProfile->prime( psi );
+	}
+
+	bool MHDSource::d2FdPsi2( double radius, double, double psi, double &out ) const
+	{
+		out = permeability*radius*radius*pPrimeProfile->doublePrime( psi ) + ggPrimeProfile->doublePrime( psi );
+		return true;
+	}
+
+	bool MHDSource::tableDerivativesOfDFdPsi( double radius, double, double psi,
+	                                          std::vector<SplineProfile const *> const &tables,
+	                                          std::vector<TableDerivative> &out ) const
+	{
+		// dFdPsi() reads each profile through its slope alone.
+		out.clear();
+		TableWeights scratch;
+		appendTableDerivatives( *pPrimeProfile, psi, 0.0, permeability*radius*radius, tables, out, scratch );
+		appendTableDerivatives( *ggPrimeProfile, psi, 0.0, 1.0, tables, out, scratch );
+		return true;
 	}
 
 	bool MHDSource::tableDerivatives( double radius, double, double psi,
@@ -270,6 +309,28 @@ namespace meq
 		       /( span*span );
 	}
 
+	bool NormalisedMHDSource::d2FdPsi2( double radius, double z, double psi, double &out ) const
+	{
+		if ( !insidePlasma( radius, z, psi ) )
+		{
+			out = 0.0;
+			return true;
+		}
+		return NormalisedMHDSource::d2FdPsi2InsidePlasma( radius, z, psi, out );
+	}
+
+	bool NormalisedMHDSource::d2FdPsi2InsidePlasma( double radius, double, double psi, double &out ) const
+	{
+		// dFdPsiInsidePlasma()'s expression once more in psi: a third factor
+		// of 1/span.
+		double const span = psiAxisValue - psiBoundaryValue;
+		double const psiN = ( psi - psiBoundaryValue )/span;
+		out = currentScale()
+		      *( permeability*radius*radius*pPrimeProfile->doublePrime( psiN ) + ggPrimeProfile->doublePrime( psiN ) )
+		      /( span*span*span );
+		return true;
+	}
+
 	double NormalisedMHDSource::ggPrimeDerivative( double radius, double z, double psi,
 	                                               Profile const &direction ) const
 	{
@@ -285,6 +346,23 @@ namespace meq
 		(void)z;
 		double const span = psiAxisValue - psiBoundaryValue;
 		return currentScale()*direction( ( psi - psiBoundaryValue )/span )/span;
+	}
+
+	double NormalisedMHDSource::ggPrimeDerivativeOfDFdPsi( double radius, double z, double psi,
+	                                                       Profile const &direction ) const
+	{
+		if ( !insidePlasma( radius, z, psi ) )
+			return 0.0;
+		return ggPrimeDerivativeOfDFdPsiInsidePlasma( radius, z, psi, direction );
+	}
+
+	double NormalisedMHDSource::ggPrimeDerivativeOfDFdPsiInsidePlasma( double radius, double z, double psi,
+	                                                                   Profile const &direction ) const
+	{
+		(void)radius;
+		(void)z;
+		double const span = psiAxisValue - psiBoundaryValue;
+		return currentScale()*direction.prime( ( psi - psiBoundaryValue )/span )/( span*span );
 	}
 
 	bool NormalisedMHDSource::normalisationDerivatives( double radius, double z,
@@ -330,6 +408,40 @@ namespace meq
 		dFdBoundary = currentScale()*( gPrime*( psiN - 1.0 ) + g )/( span*span );
 	}
 
+	bool NormalisedMHDSource::normalisationDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                                            double &dAxis, double &dBoundary ) const
+	{
+		if ( !insidePlasma( radius, z, psi ) )
+		{
+			dAxis = 0.0;
+			dBoundary = 0.0;
+			return true;
+		}
+		return NormalisedMHDSource::normalisationDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dAxis, dBoundary );
+	}
+
+	bool NormalisedMHDSource::normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double, double psi,
+	                                                                        double &dAxis, double &dBoundary ) const
+	{
+		/*
+		 * normalisationDerivativesInsidePlasma()'s algebra one level up:
+		 * dF/dpsi = S g'( Psi )/span^2, with dPsi/dpsi_ax = -Psi/span,
+		 * dspan/dpsi_ax = +1, dPsi/dpsi_bnd = ( Psi - 1 )/span and
+		 * dspan/dpsi_bnd = -1, so each label takes g'' through the argument
+		 * and 2 g' through the span squared.
+		 */
+		double const span = psiAxisValue - psiBoundaryValue;
+		double const psiN = ( psi - psiBoundaryValue )/span;
+		double const gPrime = permeability*radius*radius*pPrimeProfile->prime( psiN )
+		                      + ggPrimeProfile->prime( psiN );
+		double const gDouble = permeability*radius*radius*pPrimeProfile->doublePrime( psiN )
+		                       + ggPrimeProfile->doublePrime( psiN );
+		double const cube = span*span*span;
+		dAxis = -currentScale()*( gDouble*psiN + 2.0*gPrime )/cube;
+		dBoundary = currentScale()*( gDouble*( psiN - 1.0 ) + 2.0*gPrime )/cube;
+		return true;
+	}
+
 	bool NormalisedMHDSource::tableDerivatives( double radius, double z, double psi,
 	                                            std::vector<SplineProfile const *> const &tables,
 	                                            std::vector<TableDerivative> &out ) const
@@ -355,6 +467,34 @@ namespace meq
 		appendTableDerivatives( *pPrimeProfile, psiN, scale*permeability*radius*radius, 0.0,
 		                        tables, out, scratch );
 		appendTableDerivatives( *ggPrimeProfile, psiN, scale, 0.0, tables, out, scratch );
+		return true;
+	}
+
+	bool NormalisedMHDSource::tableDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                                    std::vector<SplineProfile const *> const &tables,
+	                                                    std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
+		if ( !insidePlasma( radius, z, psi ) )
+			return true;
+		return tableDerivativesOfDFdPsiInsidePlasma( radius, z, psi, tables, out );
+	}
+
+	bool NormalisedMHDSource::tableDerivativesOfDFdPsiInsidePlasma( double radius, double, double psi,
+	                                                                std::vector<SplineProfile const *> const &tables,
+	                                                                std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
+
+		// dFdPsiInsidePlasma()'s expression, linear in the two profiles'
+		// slopes and in nothing else of theirs: the weights' slope level.
+		double const span = psiAxisValue - psiBoundaryValue;
+		double const psiN = ( psi - psiBoundaryValue )/span;
+		double const scale = currentScale()/( span*span );
+		TableWeights scratch;
+		appendTableDerivatives( *pPrimeProfile, psiN, 0.0, scale*permeability*radius*radius,
+		                        tables, out, scratch );
+		appendTableDerivatives( *ggPrimeProfile, psiN, 0.0, scale, tables, out, scratch );
 		return true;
 	}
 
@@ -413,6 +553,12 @@ namespace meq
 	double SolovievSource::dFdPsi( double, double, double ) const
 	{
 		return 0.0;
+	}
+
+	bool SolovievSource::d2FdPsi2( double, double, double, double &out ) const
+	{
+		out = 0.0;
+		return true;
 	}
 
 	double SolovievSource::a() const
