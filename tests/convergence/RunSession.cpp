@@ -919,15 +919,18 @@ BOOST_AUTO_TEST_CASE( theContentPrefactorsAgainstEachLinesQuadrature )
 			double const direct = contentProfile( x )/( 2.0*M_PI*span*integral );
 			double const solved = prefactor( psi );
 			worst = std::max( worst, std::abs( solved - direct )/std::abs( direct ) );
+			std::printf( "    psi_N %.4f: %.3e\n", x, ( solved - direct )/direct );
 		}
 		std::printf( "  %d content knots: the rows' N_D against each line's own quadrature, worst %.3e\n", knots,
 		             worst );
 		gaps.push_back( worst );
 	}
-	BOOST_TEST( gaps[ 1 ] < gaps[ 0 ], "the Galerkin N_s does not approach each line's own as the content's knots "
-		"double: M's kinked integrands, the Hermite basis's knots finer than the elements, are not integrated by "
-		"the element quadrature -- M wants W( Psi ) by smooth moments and the knots' integrals in 1-D "
-		"(MANTA-EQUILIBRIUM-PLAN.md section 8.5.3)" );
+	BOOST_TEST( std::max( gaps[ 0 ], gaps[ 1 ] ) <= meq::defaultAccuracyTarget,
+		"the volume's N_s misses each line's own by " << std::max( gaps[ 0 ], gaps[ 1 ] ) << ": W( Psi ), read "
+		"from the plasma's volume through Legendre moments, is resolved only as far as the element quadrature "
+		"reads high-degree weights on this mesh (1e-3 in the interior and 1.2e-2 at the band's outer edge at "
+		"k = 2; 4.8e-3 at k = 3). Each line's own integral -- the band's lines and their tangent -- is what reaches the "
+		"target (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3)" );
 }
 
 BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )

@@ -604,3 +604,52 @@ BOOST_AUTO_TEST_CASE( underQuasineutralityTheSourceIsRoPPs )
 			            <= std::abs( coarse - fine ) + 1.0e3*std::numeric_limits<double>::epsilon()*std::abs( ropp ) );
 		}
 }
+
+BOOST_AUTO_TEST_CASE( theLegendreMomentsRebuildTheWeightedMassMatrix )
+{
+	// M = Sum_m mu_m G^m from mu_m = int q P_m W dPsi is int l_j l_k W dPsi
+	// exactly wherever q W is a polynomial of the weights' degree or less:
+	// W = 1 + Psi^2 makes q W degree six, under the default eight.
+	meq::BandProfile const content = bandContent( 9 );
+	meq::ContentRows const rows( content, edgeOptions() );
+	auto weight = []( double x ) { return 1.0 + x*x; };
+	std::size_t const count = rows.momentCount();
+	std::vector<double> moments( count, 0.0 ), value( count ), slope( count );
+	double const g[ 5 ] = { -0.906179845938663992797627, -0.538469310105683091036314, 0.0,
+	                        0.538469310105683091036314, 0.906179845938663992797627 };
+	double const gw[ 5 ] = { 0.236926885056189087514264, 0.478628670499366468041292,
+	                         0.568888888888888888888889, 0.478628670499366468041292,
+	                         0.236926885056189087514264 };
+	int const intervals = 64;
+	for ( int i = 0; i < intervals; ++i )
+		for ( int q = 0; q < 5; ++q )
+		{
+			double const x = ( i + 0.5 + 0.5*g[ q ] )/intervals;
+			rows.momentWeightsAt( x, value.data(), slope.data() );
+			for ( std::size_t m = 0; m < count; ++m )
+				moments[ m ] += 0.5*gw[ q ]/intervals*value[ m ]*weight( x );
+		}
+	std::vector<double> const rebuilt = rows.matrix( moments );
+	std::vector<double> const direct = massMatrix( rows, weight, 1 );
+	double largest = 0.0, miss = 0.0;
+	for ( std::size_t i = 0; i < direct.size(); ++i )
+	{
+		largest = std::max( largest, std::abs( direct[ i ] ) );
+		miss = std::max( miss, std::abs( rebuilt[ i ] - direct[ i ] ) );
+	}
+	BOOST_TEST_INFO( "the rebuilt M against the direct, " << miss/largest << " of its largest entry" );
+	BOOST_TEST( miss <= 1.0e3*std::numeric_limits<double>::epsilon()*largest );
+
+	// And the weights' slopes are their values' Psi-derivatives.
+	for ( double x : { 0.13, 0.5, 0.91 } )
+	{
+		rows.momentWeightsAt( x, value.data(), slope.data() );
+		for ( std::size_t m = 0; m < count; ++m )
+			requireSlope( slope[ m ], [ & ]( double d )
+			{
+				std::vector<double> v( count ), s( count );
+				rows.momentWeightsAt( x + d, v.data(), s.data() );
+				return v[ m ];
+			}, 1.0 );
+	}
+}

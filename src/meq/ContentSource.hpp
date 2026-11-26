@@ -147,6 +147,18 @@ namespace meq
 	std::shared_ptr<LinePotentialTable const> linePotentialFromBand(
 		std::vector<double> sigma, BandProfile const &band, BandEdgeOptions const &edge );
 
+	/// The degree of the Legendre weights the plasma's volume is read through
+	/// (ContentRows) at polynomial degree @a k: 4 k. Measured against each
+	/// line's own quadrature on the session's mirror (RunSession's
+	/// theContentPrefactorsAgainstEachLinesQuadrature, M-SESSION-16): at
+	/// k = 2, 4 leaves W's own shape out, 25%, and 14 reads the element
+	/// quadrature's noise, 1.5%, against 1.2% at 8; at k = 3, 12 reads 0.5%.
+	inline constexpr int contentMomentDegree( int k )
+	{
+		return 4*k;
+	}
+	inline constexpr int contentMomentDegreeDefault = contentMomentDegree( 2 );
+
 	/**
 	 * ONE SPECIES' CONTENT ROWS (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3):
 	 * the basis l_k of its midplane density N_s( Psi ), the content's
@@ -160,6 +172,21 @@ namespace meq
 	 * knots -- and past the band edges N is MC-3's vanishing extension of
 	 * them, a fixed linear map, so N vanishes at each label exactly as a
 	 * density handed over does. The test functions are the same basis.
+	 *
+	 * M IS READ FROM THE VOLUME THROUGH SMOOTH WEIGHTS ONLY. l_j depends on
+	 * the point through Psi alone, so M_jk = int l_j l_k W( Psi ) dPsi with
+	 * W dPsi = int_shell e^A dV, a smooth function. The plasma gives W's
+	 * moments against q( Psi ) P_m( 2 Psi - 1 ), q = Psi^2 ( 1 - Psi )^2
+	 * vanishing at both labels and P_m Legendre's, m <= the degree:
+	 *
+	 *     mu_m = int q P_m e^A dV = int q P_m W dPsi,
+	 *     W = Sum_n c_n P_n,   Sum_n Q_mn c_n = mu_m,   Q_mn = int q P_m P_n dPsi,
+	 *     M = Sum_m mu_m G^m,   G^m = Sum_n ( Q^-1 )_nm H^n,   H^n_jk = int l_j l_k P_n dPsi:
+	 *
+	 * W the q-weighted least-squares fit to its moments, so that no 1/q
+	 * amplifies its error at a label, and the G^m exact in 1-D. The kinked
+	 * products l_j l_k themselves are never put to the element quadrature,
+	 * whose elements may be wider than the knots' spacing.
 	 */
 	class ContentRows
 	{
@@ -169,7 +196,21 @@ namespace meq
 			 *                 particles per unit psi_N, with its psi_N-slope.
 			 * @throws std::invalid_argument as BandEdgeExtension does.
 			 */
-			ContentRows( BandProfile const &content, BandEdgeOptions const &edge );
+			ContentRows( BandProfile const &content, BandEdgeOptions const &edge,
+			             int momentDegree = contentMomentDegreeDefault );
+
+			/// The Legendre weights' count, the degree plus one.
+			std::size_t momentCount() const { return static_cast<std::size_t>( degree + 1 ); }
+
+			/// q P_m and its Psi-derivative at @a psiNormalised, m = 0 ..
+			/// degree, into the two arrays of momentCount().
+			void momentWeightsAt( double psiNormalised, double *value, double *slope ) const;
+
+			/// M = Sum_m mu_m G^m, row-major, from the plasma's moments.
+			std::vector<double> matrix( std::vector<double> const &moments ) const;
+
+			/// ( G^m n )_j, row-major j by m: d( M n )/d mu_m for each m.
+			std::vector<double> momentColumns( std::vector<double> const &n ) const;
 
 			/// The number of unknowns, 2 x the band's knots.
 			std::size_t size() const { return unknowns; }
@@ -218,6 +259,9 @@ namespace meq
 			std::vector<std::vector<std::pair<std::size_t, double>>> entryMap;
 			std::shared_ptr<SplineProfile const> shape;
 			std::vector<double> rhs;
+			int degree = 0;
+			/// G^m, m-major then row-major.
+			std::vector<double> legendreMatrices;
 			std::vector<double> momentsOf( BandProfile const &content ) const;
 	};
 

@@ -222,20 +222,19 @@ namespace meq
 	void GradShafranovSolver::assembleContentMatrices( mfem::Vector const &state,
 	                                                   std::vector<std::vector<double>> &out ) const
 	{
+		// Each species' Legendre moments mu_m = int q P_m e^A dV over the
+		// plasma's own points, and M = Sum_m mu_m G^m (ContentRows).
 		ContentSource *const content = contentSource();
 		Labels const labels = labelsOf( *content );
 		std::vector<PlasmaPoint> points;
 		plasmaPoints( state, points );
 		std::size_t const species = contentRowsValue.size();
 		out.assign( species, {} );
-		std::vector<std::size_t> index;
-		std::vector<double> value, slope;
 		for ( std::size_t s = 0; s < species; ++s )
 		{
 			ContentRows const &rows = *contentRowsValue[ s ];
-			std::size_t const k = rows.size();
-			std::vector<double> &m = out[ s ];
-			m.assign( k*k, 0.0 );
+			std::size_t const count = rows.momentCount();
+			std::vector<double> moments( count, 0.0 ), value( count ), slope( count );
 			for ( PlasmaPoint const &p : points )
 			{
 				if ( !p.cut && !content->insidePlasma( p.radius, p.z, p.psi ) )
@@ -244,11 +243,11 @@ namespace meq
 				double a = 0.0, dA = 0.0, dW = 0.0;
 				content->exponent( s, p.radius, p.z, x, a, dA, dW );
 				double const w = p.weight*twoPi*p.radius*std::exp( a );
-				rows.basisAt( x, index, value, slope );
-				for ( std::size_t i = 0; i < index.size(); ++i )
-					for ( std::size_t j = 0; j < index.size(); ++j )
-						m[ index[ i ]*k + index[ j ] ] += w*value[ i ]*value[ j ];
+				rows.momentWeightsAt( x, value.data(), slope.data() );
+				for ( std::size_t m = 0; m < count; ++m )
+					moments[ m ] += w*value[ m ];
 			}
+			out[ s ] = rows.matrix( moments );
 		}
 	}
 
@@ -343,34 +342,39 @@ namespace meq
 		Labels const labels = labelsOf( *content );
 		std::size_t const species = contentRowsValue.size();
 		step.offset.assign( species + 1, 0 );
+		step.momentOffset.assign( species + 1, 0 );
 		for ( std::size_t s = 0; s < species; ++s )
+		{
 			step.offset[ s + 1 ] = step.offset[ s ] + contentRowsValue[ s ]->size();
+			step.momentOffset[ s + 1 ] = step.momentOffset[ s ] + contentRowsValue[ s ]->momentCount();
+		}
 		std::size_t const k = step.offset.back();
+		std::size_t const moments = step.momentOffset.back();
 		step.size = k;
 		step.matrices = contentMatrices;
 		int const n = state.Size();
 
-		auto fill = [ & ]( std::vector<mfem::Vector> &v )
+		auto fill = [ & ]( std::vector<mfem::Vector> &v, std::size_t count )
 		{
-			v.resize( k );
+			v.resize( count );
 			for ( mfem::Vector &x : v )
 			{
 				x.SetSize( n );
 				x = 0.0;
 			}
 		};
-		fill( step.columns );
-		fill( step.rows );
-		fill( step.solved );
-		std::vector<mfem::Vector *> columns, rows;
+		fill( step.columns, k );
+		fill( step.solved, k );
+		std::vector<mfem::Vector> momentRows;
+		fill( momentRows, moments );
+		std::vector<mfem::Vector *> columns, rowPointers;
 		for ( std::size_t i = 0; i < k; ++i )
-		{
 			columns.push_back( &step.columns[ i ] );
-			rows.push_back( &step.rows[ i ] );
-		}
+		for ( std::size_t i = 0; i < moments; ++i )
+			rowPointers.push_back( &momentRows[ i ] );
 
-		// Per point, the K entries of dF/dN_k, ungated: the cut rule's inside
-		// reading and, gated by the caller's test, the fixed rule's.
+		// THE COLUMNS, dR/dN_k: dF/dN l_k + dF/dN' l_k' at each point, ungated
+		// (the cut rule's inside reading), gated by the fixed rule's test.
 		auto columnAt = [ this, content, labels, species, &step ]( double radius, double z, double psi, double *g )
 		{
 			std::fill( g, g + step.size, 0.0 );
@@ -387,25 +391,22 @@ namespace meq
 			}
 			return true;
 		};
+		// THE MOMENTS' ROWS, d mu_m/dx: 2 pi R e^A ( ( q P_m )' + q P_m A_t )/span,
+		// scattered by addSourceColumns() as -w g/R, so g = -R times that.
 		auto rowAt = [ this, content, labels, species, &step ]( double radius, double z, double psi, double *g )
 		{
-			std::fill( g, g + step.size, 0.0 );
+			std::fill( g, g + step.momentOffset.back(), 0.0 );
 			double const x = labels.normalised( psi );
-			std::vector<std::size_t> index;
-			std::vector<double> value, slope;
 			for ( std::size_t s = 0; s < species; ++s )
 			{
+				std::size_t const count = contentRowsValue[ s ]->momentCount();
+				std::vector<double> value( count ), slope( count );
 				double a = 0.0, dA = 0.0, dW = 0.0;
 				content->exponent( s, radius, z, x, a, dA, dW );
-				Profile const &nProfile = content->prefactor( s );
-				double const prefactorValue = nProfile( x );
-				double const prefactorSlope = nProfile.prime( x );
 				double const e = twoPi*radius*std::exp( a )/labels.span();
-				contentRowsValue[ s ]->basisAt( x, index, value, slope );
-				// addSourceColumns() scatters -w g/R: so g = -R times the row's integrand.
-				for ( std::size_t i = 0; i < index.size(); ++i )
-					g[ step.offset[ s ] + index[ i ] ] =
-						-radius*e*( slope[ i ]*prefactorValue + value[ i ]*prefactorSlope + value[ i ]*prefactorValue*dA );
+				contentRowsValue[ s ]->momentWeightsAt( x, value.data(), slope.data() );
+				for ( std::size_t m = 0; m < count; ++m )
+					g[ step.momentOffset[ s ] + m ] = -radius*e*( slope[ m ] + value[ m ]*dA );
 			}
 			return true;
 		};
@@ -422,7 +423,7 @@ namespace meq
 		{
 			if ( !content->insidePlasma( radius, z, psi ) )
 			{
-				std::fill( g, g + step.size, 0.0 );
+				std::fill( g, g + step.momentOffset.back(), 0.0 );
 				return true;
 			}
 			return rowAt( radius, z, psi, g );
@@ -434,26 +435,28 @@ namespace meq
 			std::fill( g, g + step.size, 0.0 );
 			return true;
 		};
-		CutReading rowReading = columnReading;
+		CutReading rowReading;
 		rowReading.inside = rowAt;
+		rowReading.outside = [ &step ]( double, double, double *g )
+		{
+			std::fill( g, g + step.momentOffset.back(), 0.0 );
+			return true;
+		};
 		if ( !addSourceColumns( state, k, gatedColumn, columns, nullptr, &columnReading ) )
 			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/dN" );
 		if ( reactionStabilization && !addReactionFaceColumns( state, k, gatedColumn, columns ) )
 			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/dN on a face" );
-		if ( !addSourceColumns( state, k, gatedRow, rows, nullptr, &rowReading ) )
+		if ( !addSourceColumns( state, moments, gatedRow, rowPointers, nullptr, &rowReading ) )
 			throw std::logic_error( "meq::GradShafranovSolver: the content source refused its rows" );
 
-		// The labels' and the gauge's: point sums, element order. The cut
-		// rule's motion is added after them, to both.
-
+		// The moments' derivatives in the labels and the gauge's knots: point
+		// sums, element order; the cut rule's motion is added after, to both.
 		std::vector<PlasmaPoint> points;
 		plasmaPoints( state, points );
 		std::size_t const knots = gaugeBasis ? gaugeBasis->size() : 0;
-		step.againstAxis.assign( k, 0.0 );
-		step.againstBoundary.assign( k, 0.0 );
-		step.againstKnot.assign( knots, std::vector<double>( k, 0.0 ) );
-		std::vector<std::size_t> index;
-		std::vector<double> value, slope, spline( knots );
+		std::vector<double> axis( moments, 0.0 ), boundary( moments, 0.0 );
+		std::vector<std::vector<double>> knot( knots, std::vector<double>( moments, 0.0 ) );
+		std::vector<double> spline( knots );
 		for ( PlasmaPoint const &p : points )
 		{
 			if ( !p.cut && !content->insidePlasma( p.radius, p.z, p.psi ) )
@@ -465,28 +468,61 @@ namespace meq
 				gaugeBasis->basis( x, spline.data(), nullptr, nullptr );
 			for ( std::size_t s = 0; s < species; ++s )
 			{
+				std::size_t const count = contentRowsValue[ s ]->momentCount();
+				std::vector<double> value( count ), slope( count );
 				double a = 0.0, dA = 0.0, dW = 0.0;
 				content->exponent( s, p.radius, p.z, x, a, dA, dW );
-				Profile const &nProfile = content->prefactor( s );
-				double const prefactorValue = nProfile( x );
-				double const prefactorSlope = nProfile.prime( x );
 				double const w = p.weight*twoPi*p.radius*std::exp( a );
-				contentRowsValue[ s ]->basisAt( x, index, value, slope );
-				for ( std::size_t i = 0; i < index.size(); ++i )
+				contentRowsValue[ s ]->momentWeightsAt( x, value.data(), slope.data() );
+				for ( std::size_t m = 0; m < count; ++m )
 				{
-					std::size_t const at = step.offset[ s ] + index[ i ];
-					double const dX = w*( slope[ i ]*prefactorValue + value[ i ]*prefactorSlope + value[ i ]*prefactorValue*dA );
-					step.againstAxis[ at ] += dX*dXdAxis;
-					step.againstBoundary[ at ] += dX*dXdBoundary;
+					std::size_t const at = step.momentOffset[ s ] + m;
+					double const dX = w*( slope[ m ] + value[ m ]*dA );
+					axis[ at ] += dX*dXdAxis;
+					boundary[ at ] += dX*dXdBoundary;
 					for ( std::size_t q = 0; q < knots; ++q )
-						step.againstKnot[ q ][ at ] += w*value[ i ]*prefactorValue*dW*gaugeR[ q ]*spline[ q ];
+						knot[ q ][ at ] += w*value[ m ]*dW*gaugeR[ q ]*spline[ q ];
 				}
 			}
 		}
-		addContentRuleMotion( state, step );
+		addContentRuleMotion( state, step, momentRows, axis, boundary );
+
+		// d( M N )_j = Sum_m ( G^m N )_j d mu_m: the rows, the labels' and the
+		// knots' in the basis's own count.
+		step.rows.resize( k );
+		step.againstAxis.assign( k, 0.0 );
+		step.againstBoundary.assign( k, 0.0 );
+		step.againstKnot.assign( knots, std::vector<double>( k, 0.0 ) );
+		for ( std::size_t s = 0; s < species; ++s )
+		{
+			ContentRows const &rows = *contentRowsValue[ s ];
+			std::size_t const count = rows.momentCount();
+			std::vector<double> const u = rows.momentColumns( contentEntries[ s ] );
+			for ( std::size_t j = 0; j < rows.size(); ++j )
+			{
+				std::size_t const at = step.offset[ s ] + j;
+				mfem::Vector &row = step.rows[ at ];
+				row.SetSize( n );
+				row = 0.0;
+				for ( std::size_t m = 0; m < count; ++m )
+				{
+					std::size_t const from = step.momentOffset[ s ] + m;
+					double const c = u[ j*count + m ];
+					if ( c == 0.0 )
+						continue;
+					row.Add( c, momentRows[ from ] );
+					step.againstAxis[ at ] += c*axis[ from ];
+					step.againstBoundary[ at ] += c*boundary[ from ];
+					for ( std::size_t q = 0; q < knots; ++q )
+						step.againstKnot[ q ][ at ] += c*knot[ q ][ from ];
+				}
+			}
+		}
 	}
 
-	void GradShafranovSolver::addContentRuleMotion( mfem::Vector const &state, ContentStep &step ) const
+	void GradShafranovSolver::addContentRuleMotion( mfem::Vector const &state, ContentStep const &step,
+	                                                std::vector<mfem::Vector> &momentRows,
+	                                                std::vector<double> &axis, std::vector<double> &boundary ) const
 	{
 		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() )
 			return;
@@ -495,10 +531,8 @@ namespace meq
 		countedHostRead( state, __LINE__ );
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
 		int const potentialStart = blockOffsets[ 1 ];
-		for ( mfem::Vector &row : step.rows )
+		for ( mfem::Vector &row : momentRows )
 			countedHostReadWrite( row, __LINE__ );
-		std::vector<std::size_t> index;
-		std::vector<double> value, slope;
 		for ( int e = 0; e < mesh.GetNE(); ++e )
 		{
 			if ( !elementInPlasma( e ) )
@@ -520,79 +554,48 @@ namespace meq
 			double alongLabel = 0.0;
 			sourceIntegrator->levelSetJacobian( el, rule, alongDofs, alongLabel );
 			int const count = rule.motionCount;
-
-			// The basis entries any inside point of the element reads.
-			mfem::Vector const levelSet = cutRuleField( e, elfun );
-			mfem::Vector shape( dof ), point;
-			mfem::IntegrationPoint ip;
-			std::vector<std::size_t> active;
-			for ( auto const &p : rule.inside )
+			for ( std::size_t s = 0; s + 1 < step.momentOffset.size(); ++s )
 			{
-				ip.Set2( p.x, p.y );
-				el.CalcShape( ip, shape );
-				for ( std::size_t s = 0; s < contentRowsValue.size(); ++s )
+				std::size_t const momentCount = contentRowsValue[ s ]->momentCount();
+				for ( std::size_t m = 0; m < momentCount; ++m )
 				{
-					contentRowsValue[ s ]->basisAt( labels.normalised( shape*levelSet ), index, value, slope );
-					for ( std::size_t i : index )
-						active.push_back( step.offset[ s ] + i );
+					std::size_t const at = step.momentOffset[ s ] + m;
+					// a = R g_m, g_m = 2 pi R q P_m e^A: the motion's sum is
+					// Sum w |J| a/R, the moment's own.
+					CutIntegrand integrand;
+					integrand.inside = [ this, content, labels, s, m, momentCount ]( double radius, double z,
+					                                                                 double psi, double *gradient )
+					{
+						double const x = labels.normalised( psi );
+						std::vector<double> value( momentCount ), slope( momentCount );
+						contentRowsValue[ s ]->momentWeightsAt( x, value.data(), slope.data() );
+						double a = 0.0, dA = 0.0, dW = 0.0, aR = 0.0, aZ = 0.0;
+						content->exponent( s, radius, z, x, a, dA, dW );
+						content->exponentSlopes( s, radius, z, x, aR, aZ );
+						double const e = twoPi*std::exp( a );
+						gradient[ 0 ] = e*value[ m ]*( 2.0*radius + radius*radius*aR );
+						gradient[ 1 ] = e*value[ m ]*radius*radius*aZ;
+						gradient[ 2 ] = e*radius*radius*( slope[ m ] + value[ m ]*dA )/labels.span();
+						return e*radius*radius*value[ m ];
+					};
+					mfem::DenseMatrix moved;
+					sourceIntegrator->ruleMotion( el, tr, elfun, rule, integrand, moved );
+					double labelTotal = 0.0;
+					for ( int q = 0; q < count; ++q )
+						labelTotal += moved( dof, q );
+					for ( int jd = 0; jd < dof; ++jd )
+					{
+						double entry = 0.0;
+						for ( int q = 0; q < count; ++q )
+							entry += moved( dof, q )*alongDofs( q, jd );
+						momentRows[ at ]( potentialStart + dofs[ jd ] ) += static_cast<mfem::real_t>( entry );
+					}
+					// The label that cuts the element moves its edge too.
+					if ( rule.levelSet == 1 )
+						axis[ at ] += alongLabel*labelTotal;
+					else
+						boundary[ at ] += alongLabel*labelTotal;
 				}
-			}
-			std::sort( active.begin(), active.end() );
-			active.erase( std::unique( active.begin(), active.end() ), active.end() );
-
-			for ( std::size_t at : active )
-			{
-				std::size_t s = 0;
-				while ( at >= step.offset[ s + 1 ] )
-					++s;
-				std::size_t const j = at - step.offset[ s ];
-				// a = R g_j, g_j = 2 pi R ell_j N e^A: the motion's sum is
-				// Sum w |J| a/R, the content's own.
-				CutIntegrand integrand;
-				integrand.inside = [ this, content, labels, s, j ]( double radius, double z, double psi,
-				                                                     double *gradient )
-				{
-					double const x = labels.normalised( psi );
-					std::vector<std::size_t> idx;
-					std::vector<double> val, slp;
-					contentRowsValue[ s ]->basisAt( x, idx, val, slp );
-					double l = 0.0, lPrime = 0.0;
-					for ( std::size_t i = 0; i < idx.size(); ++i )
-						if ( idx[ i ] == j )
-						{
-							l = val[ i ];
-							lPrime = slp[ i ];
-						}
-					double a = 0.0, dA = 0.0, dW = 0.0, aR = 0.0, aZ = 0.0;
-					content->exponent( s, radius, z, x, a, dA, dW );
-					content->exponentSlopes( s, radius, z, x, aR, aZ );
-					Profile const &nProfile = content->prefactor( s );
-					double const prefactorValue = nProfile( x );
-					double const prefactorSlope = nProfile.prime( x );
-					double const e = twoPi*std::exp( a );
-					double const value = e*radius*radius*l*prefactorValue;
-					gradient[ 0 ] = e*l*prefactorValue*( 2.0*radius + radius*radius*aR );
-					gradient[ 1 ] = e*l*prefactorValue*radius*radius*aZ;
-					gradient[ 2 ] = e*radius*radius*( lPrime*prefactorValue + l*prefactorSlope + l*prefactorValue*dA )/labels.span();
-					return value;
-				};
-				mfem::DenseMatrix moved;
-				sourceIntegrator->ruleMotion( el, tr, elfun, rule, integrand, moved );
-				double labelTotal = 0.0;
-				for ( int k = 0; k < count; ++k )
-					labelTotal += moved( dof, k );
-				for ( int jd = 0; jd < dof; ++jd )
-				{
-					double entry = 0.0;
-					for ( int k = 0; k < count; ++k )
-						entry += moved( dof, k )*alongDofs( k, jd );
-					step.rows[ at ]( potentialStart + dofs[ jd ] ) += static_cast<mfem::real_t>( entry );
-				}
-				// The label that cuts the element moves its edge too.
-				if ( rule.levelSet == 1 )
-					step.againstAxis[ at ] += alongLabel*labelTotal;
-				else
-					step.againstBoundary[ at ] += alongLabel*labelTotal;
 			}
 		}
 	}
@@ -732,12 +735,11 @@ namespace meq
 		if ( reactionStabilization && !addReactionFaceColumns( state, 1, direct, one ) )
 			throw std::logic_error( "meq::GradShafranovSolver::applyPotentialDerivative: refused on a face" );
 
-		// N's chain: d( M N )_j = int ell_j N e^A dA, dA = Z e ( dphi_0 - dphi )/T.
+		// N's chain: d mu_m = int q P_m e^A dA, dA = Z e ( dphi_0 - dphi )/T, and
+		// d( M N )_j = Sum_m ( G^m N )_j d mu_m.
 		std::vector<PlasmaPoint> points;
 		plasmaPoints( state, points );
-		std::vector<double> dMN( step.size, 0.0 );
-		std::vector<std::size_t> index;
-		std::vector<double> value, slope;
+		std::vector<double> dMu( step.momentOffset.back(), 0.0 );
 		for ( PlasmaPoint const &p : points )
 		{
 			if ( !p.cut && !content->insidePlasma( p.radius, p.z, p.psi ) )
@@ -754,15 +756,27 @@ namespace meq
 			}
 			for ( std::size_t s = 0; s < contentRowsValue.size(); ++s )
 			{
+				std::size_t const count = contentRowsValue[ s ]->momentCount();
+				std::vector<double> value( count ), slope( count );
 				double a = 0.0, dA = 0.0, dW = 0.0;
 				content->exponent( s, p.radius, p.z, x, a, dA, dW );
 				double const temperature = ( *content->species()[ s ].temperature )( x );
 				double const shift = content->species()[ s ].charge*elementaryCharge*( d0 - dp )/temperature;
-				double const w = p.weight*twoPi*p.radius*std::exp( a )*content->prefactor( s )( x )*shift;
-				contentRowsValue[ s ]->basisAt( x, index, value, slope );
-				for ( std::size_t i = 0; i < index.size(); ++i )
-					dMN[ step.offset[ s ] + index[ i ] ] += w*value[ i ];
+				double const w = p.weight*twoPi*p.radius*std::exp( a )*shift;
+				contentRowsValue[ s ]->momentWeightsAt( x, value.data(), slope.data() );
+				for ( std::size_t m = 0; m < count; ++m )
+					dMu[ step.momentOffset[ s ] + m ] += w*value[ m ];
 			}
+		}
+		std::vector<double> dMN( step.size, 0.0 );
+		for ( std::size_t s = 0; s < contentRowsValue.size(); ++s )
+		{
+			ContentRows const &rows = *contentRowsValue[ s ];
+			std::size_t const count = rows.momentCount();
+			std::vector<double> const u = rows.momentColumns( contentEntries[ s ] );
+			for ( std::size_t j = 0; j < rows.size(); ++j )
+				for ( std::size_t m = 0; m < count; ++m )
+					dMN[ step.offset[ s ] + j ] += u[ j*count + m ]*dMu[ step.momentOffset[ s ] + m ];
 		}
 		std::vector<double> const dn = contentChain( step, dMN );
 		for ( std::size_t i = 0; i < dn.size(); ++i )

@@ -208,9 +208,42 @@ namespace meq
 	// ContentRows
 	// ------------------------------------------------------------------
 
-	ContentRows::ContentRows( BandProfile const &content, BandEdgeOptions const &edge )
-		: extension( edge, BandEdgeKind::Vanishing ), band( content )
+	namespace
 	{
+		/// Legendre's P_m( y ) and P_m'( y ), m = 0 .. degree.
+		void legendre( double y, int degree, double *value, double *slope )
+		{
+			value[ 0 ] = 1.0;
+			slope[ 0 ] = 0.0;
+			if ( degree == 0 )
+				return;
+			value[ 1 ] = y;
+			slope[ 1 ] = 1.0;
+			for ( int m = 1; m < degree; ++m )
+			{
+				value[ m + 1 ] = ( ( 2.0*m + 1.0 )*y*value[ m ] - m*value[ m - 1 ] )/( m + 1.0 );
+				slope[ m + 1 ] = slope[ m - 1 ] + ( 2.0*m + 1.0 )*value[ m ];
+			}
+		}
+
+		/// Ten-point Gauss-Legendre on [ -1, 1 ].
+		constexpr std::array<double, 10> fineNodes{ -0.973906528517171720078, -0.865063366688984510732,
+		                                            -0.679409568299024406234, -0.433395394129247190799,
+		                                            -0.148874338981631210885, 0.148874338981631210885,
+		                                            0.433395394129247190799, 0.679409568299024406234,
+		                                            0.865063366688984510732, 0.973906528517171720078 };
+		constexpr std::array<double, 10> fineWeights{ 0.066671344308688137594, 0.149451349150580593146,
+		                                              0.219086362515982043996, 0.269266719309996355091,
+		                                              0.295524224714752870174, 0.295524224714752870174,
+		                                              0.269266719309996355091, 0.219086362515982043996,
+		                                              0.149451349150580593146, 0.066671344308688137594 };
+	}
+
+	ContentRows::ContentRows( BandProfile const &content, BandEdgeOptions const &edge, int momentDegree )
+		: extension( edge, BandEdgeKind::Vanishing ), band( content ), degree( momentDegree )
+	{
+		if ( momentDegree < 0 )
+			throw std::invalid_argument( "meq::ContentRows: the Legendre weights' degree is at least 0" );
 		if ( band.width != 1 )
 			throw std::invalid_argument( "meq::ContentRows: a content is one number a knot" );
 		band.check( "meq::ContentRows" );
@@ -248,6 +281,129 @@ namespace meq
 			}
 		}
 		rhs = momentsOf( band );
+
+		/*
+		 * M = Sum_m mu_m G^m. W is the q-weighted least-squares Legendre fit
+		 * to the moments, Sum_n c_n P_n with Sum_n Q_mn c_n = mu_m and
+		 * Q_mn = int q P_m P_n dPsi, so that no 1/q amplifies its error near a
+		 * label; then M_jk = int l_j l_k W dPsi = Sum_n c_n H^n_jk, H^n_jk =
+		 * int l_j l_k P_n dPsi, and G^m = Sum_n ( Q^-1 )_nm H^n.
+		 */
+		std::size_t const k = unknowns;
+		std::size_t const count = momentCount();
+		std::vector<double> p( count ), dp( count );
+		std::vector<double> h( count*k*k, 0.0 );
+		std::vector<std::size_t> index;
+		std::vector<double> value, slope;
+		for ( std::size_t i = 0; i + 1 < knotsInPsi.size(); ++i )
+		{
+			double const a = knotsInPsi[ i ].psi;
+			double const b = knotsInPsi[ i + 1 ].psi;
+			// Each knot interval split in four, ten Gauss points on each:
+			// l_j l_k P_n is a polynomial there, of degree 6 + n.
+			for ( int part = 0; part < 4; ++part )
+			{
+				double const from = a + ( b - a )*part/4.0;
+				double const to = a + ( b - a )*( part + 1 )/4.0;
+				double const half = 0.5*( to - from );
+				for ( std::size_t g = 0; g < fineNodes.size(); ++g )
+				{
+					double const x = 0.5*( from + to ) + half*fineNodes[ g ];
+					basisAt( x, index, value, slope );
+					legendre( 2.0*x - 1.0, degree, p.data(), dp.data() );
+					for ( std::size_t n = 0; n < count; ++n )
+					{
+						double const w = half*fineWeights[ g ]*p[ n ];
+						double *const hn = h.data() + n*k*k;
+						for ( std::size_t r = 0; r < index.size(); ++r )
+							for ( std::size_t c = 0; c < index.size(); ++c )
+								hn[ index[ r ]*k + index[ c ] ] += w*value[ r ]*value[ c ];
+					}
+				}
+			}
+		}
+		// Q, on [ 0, 1 ] in 64 parts: q P_m P_n is a polynomial of degree
+		// 2 degree + 4.
+		std::vector<double> q( count*count, 0.0 );
+		int const parts = 64;
+		for ( int part = 0; part < parts; ++part )
+		{
+			double const from = double( part )/parts, to = double( part + 1 )/parts;
+			double const half = 0.5*( to - from );
+			for ( std::size_t g = 0; g < fineNodes.size(); ++g )
+			{
+				double const x = 0.5*( from + to ) + half*fineNodes[ g ];
+				double const weight = half*fineWeights[ g ]*x*x*( 1.0 - x )*( 1.0 - x );
+				legendre( 2.0*x - 1.0, degree, p.data(), dp.data() );
+				for ( std::size_t m = 0; m < count; ++m )
+					for ( std::size_t n = 0; n < count; ++n )
+						q[ m*count + n ] += weight*p[ m ]*p[ n ];
+			}
+		}
+		// G^m = Sum_n ( Q^-1 )_nm H^n: Q's columns solved for each unit moment.
+		legendreMatrices.assign( count*k*k, 0.0 );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			std::vector<double> unit( count, 0.0 ), c;
+			unit[ m ] = 1.0;
+			solve( q, unit, c );
+			double *const gm = legendreMatrices.data() + m*k*k;
+			for ( std::size_t n = 0; n < count; ++n )
+			{
+				double const *const hn = h.data() + n*k*k;
+				for ( std::size_t e = 0; e < k*k; ++e )
+					gm[ e ] += c[ n ]*hn[ e ];
+			}
+		}
+	}
+
+	void ContentRows::momentWeightsAt( double psiNormalised, double *value, double *slope ) const
+	{
+		double const x = psiNormalised;
+		double const q = x*x*( 1.0 - x )*( 1.0 - x );
+		double const dq = 2.0*x*( 1.0 - x )*( 1.0 - 2.0*x );
+		std::size_t const count = momentCount();
+		std::vector<double> p( count ), dp( count );
+		legendre( 2.0*x - 1.0, degree, p.data(), dp.data() );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			value[ m ] = q*p[ m ];
+			slope[ m ] = dq*p[ m ] + q*2.0*dp[ m ];
+		}
+	}
+
+	std::vector<double> ContentRows::matrix( std::vector<double> const &moments ) const
+	{
+		std::size_t const k = unknowns;
+		if ( moments.size() != momentCount() )
+			throw std::invalid_argument( "meq::ContentRows::matrix: one moment a Legendre weight" );
+		std::vector<double> m( k*k, 0.0 );
+		for ( std::size_t i = 0; i < moments.size(); ++i )
+		{
+			double const *const gm = legendreMatrices.data() + i*k*k;
+			for ( std::size_t e = 0; e < k*k; ++e )
+				m[ e ] += moments[ i ]*gm[ e ];
+		}
+		return m;
+	}
+
+	std::vector<double> ContentRows::momentColumns( std::vector<double> const &n ) const
+	{
+		std::size_t const k = unknowns;
+		std::size_t const count = momentCount();
+		std::vector<double> out( k*count, 0.0 );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			double const *const gm = legendreMatrices.data() + m*k*k;
+			for ( std::size_t j = 0; j < k; ++j )
+			{
+				double total = 0.0;
+				for ( std::size_t i = 0; i < k; ++i )
+					total += gm[ j*k + i ]*n[ i ];
+				out[ j*count + m ] = total;
+			}
+		}
+		return out;
 	}
 
 	void ContentRows::basisAt( double psiNormalised, std::vector<std::size_t> &index,

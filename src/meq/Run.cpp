@@ -2483,7 +2483,9 @@ void meq::Run::Impl::buildSources()
 					throw std::invalid_argument( "a content-driven session states every species' content; \""
 					                             + name + "\" has none" );
 				content.push_back( { name, species[ s ].mass, species[ s ].charge, species[ s ].temperature } );
-				contentRows.push_back( std::make_shared<meq::ContentRows const>( found->second, bandEdge ) );
+				contentRows.push_back( std::make_shared<meq::ContentRows const>(
+					found->second, bandEdge,
+					meq::contentMomentDegree( config->getDiscretisation().polynomialDegree ) ) );
 			}
 			if ( contentsInForce.size() != species.size() )
 				throw std::invalid_argument( "a content names a species the configuration does not have" );

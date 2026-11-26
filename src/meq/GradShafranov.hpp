@@ -9801,6 +9801,8 @@ namespace meq
 			{
 				std::size_t size = 0;
 				std::vector<std::size_t> offset;
+				/// Each species' first Legendre moment in the moments' count.
+				std::vector<std::size_t> momentOffset;
 				std::vector<mfem::Vector> columns;
 				std::vector<mfem::Vector> rows;
 				std::vector<mfem::Vector> solved;
@@ -9819,7 +9821,9 @@ namespace meq
 			/// columns: on each cut element, the rule's points and weights
 			/// moving with the level set (SourceIntegrator::ruleMotion()), the
 			/// term the interior derivative at fixed points leaves out.
-			void addContentRuleMotion( mfem::Vector const &state, ContentStep &step ) const;
+			void addContentRuleMotion( mfem::Vector const &state, ContentStep const &step,
+			                           std::vector<mfem::Vector> &momentRows, std::vector<double> &axis,
+			                           std::vector<double> &boundary ) const;
 			std::vector<double> contentVt( ContentStep const &step, mfem::Vector const &z ) const;
 			std::vector<double> contentChain( ContentStep const &step, std::vector<double> const &dMN ) const;
 			void factorContentStep( ContentStep &step ) const;

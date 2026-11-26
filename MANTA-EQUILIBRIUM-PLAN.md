@@ -1236,12 +1236,31 @@ The alternatives are reply question 2's:
   makes doubly cut elements. MC-7's "element two levels cut" arises only
   there.
 
-The knot count is measured as the pointwise gap
-`Ñ_MEQ( ψ_N ) − Ñ_s( ψ_N )` falls with it.
+**`M` is read from the volume through smooth weights only.** The products
+`ℓ_j ℓ_k` are kinked at every knot, and the content's knots may be finer
+than the mesh's elements across the band. Element quadrature of `M_jk`
+directly then errs at `O( 1 )` per element: measured on the session's lines,
+`N_s` 13% to 25% off each line's own quadrature, worse as the knots double.
+
+Since `ℓ_j` reads the point through `Ψ` alone, `M_jk = ∫ ℓ_j ℓ_k W( Ψ ) dΨ`,
+with `W dΨ = ∫_shell e^{A_s} dV`. `W` is smooth: `2π |span| ∫ e^A dl/B` along
+each line. The plasma gives `W`'s Legendre moments against a weight
+vanishing at both labels:
+
+    μ_m = ∫ q P_m( 2Ψ − 1 ) e^{A_s} dV = ∫ q P_m W dΨ,   q = Ψ²( 1 − Ψ )²,
+    W = Σ_n c_n P_n,   Σ_n Q_mn c_n = μ_m,   Q_mn = ∫ q P_m P_n dΨ,
+    M = Σ_m μ_m G^m,   G^m = Σ_n ( Q⁻¹ )_nm H^n,   H^n_jk = ∫ ℓ_j ℓ_k P_n dΨ.
+
+So `W` is the `q`-weighted least-squares fit to its moments: no `1/q`
+amplifies its error near a label. Each `G^m` is exact in 1-D by Gauss on
+each knot interval, and fixed for the rows. The state reaches `M` through `m ≤ p` smooth moments a species.
+`p`, `contentMomentDegreeDefault`, is a parameter, measured against each
+line's own quadrature.
 
 **Explicit per evaluation.** Before every residual evaluation, at the
 state, labels and gauge knots in force, the solver:
-1. assembles each species' `M` over the plasma's quadrature points;
+1. assembles each species' moments `μ` over the plasma's quadrature points,
+   and `M = Σ μ_m G^m`;
 2. solves `M N = b` by Cholesky;
 3. installs `N_s` in the source.
 
@@ -1249,8 +1268,10 @@ state, labels and gauge knots in force, the solver:
 iteration.** `N` is a closed-form function of the state, `M( x )⁻¹ b`, which
 keeps it inside "one Newton": nothing converges inside it.
 
-Then `dN = −M⁻¹ δ( M ) N`, with `M` reading the state through `Ψ` in `ℓ`
-and in `A_s`, and through `W`.
+Then `dN = −M⁻¹ Σ_m ( G^m N ) δμ_m`, with each `μ_m` reading the state
+through `Ψ` in its weight and in `A_s`, and through the gauge's `W`. Its rows
+`∂μ_m/∂x`, with the cut rule's motion on a cut element, are the only
+covectors assembled; `∂( M N )_j/∂x = Σ_m ( G^m N )_j ∂μ_m/∂x`.
 
 #### 8.5.4 The one Newton: a rank-K correction, no new unknowns
 
