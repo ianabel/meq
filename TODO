@@ -2607,7 +2607,12 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     coupled run's path -- with the band-edge extension's default j = k >= 2
     c vanishes at the labels and the face-point law has no step there; tau_K
     matters for k = 1, for j <= 1 edges and for profiles that do not vanish
-    at the edge). AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL (M-563): where
+    at the edge). REVISIT ONLY ONCE THE SOURCES GIVE c's DERIVATIVES
+    DIRECTLY (the user, 2026-11-26): d2F/dpsi2 and the R and z slopes of
+    dF/dpsi from the source rather than differenced at each cut-rule point,
+    which is where the cut rule's border assembly spends its time; the exact
+    d2F/dpsi dp for the following tau's face term (manta/shape-derivative)
+    is the first piece of that. AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL (M-563): where
     c does not vanish there and the following branch holds, tau steps as a
     face point crosses it, so the residual steps in the state and the labels.
     DECIDED (the user, 2026-11-22): each element's tau reads
