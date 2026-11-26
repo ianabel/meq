@@ -121,10 +121,16 @@ a slot.
   `bandSigmaNodes`, `bandSigmaDomains`).
 - **Each Newton step is one dense LU.** An interior equilibrium row couples every
   unknown, since ∂_ψ acts on a quantity built from X_σ: the Jacobian is 47% full
-  at 33 × 65, so a sparse direct solve has no structure to exploit. Assembly
-  takes 0.18 s there; MKL LAPACK's LU, handed in through
-  `InverseBandOptions::denseSolve`, about 2 s; Eigen's, the MFEM-free default,
-  about 5.6 s (→ **[M-579](MEASUREMENTS.md#m-579)**).
+  at 33 × 65, so a sparse direct solve has no structure to exploit. The LU is
+  66% to 90% of a band solve on one thread. It runs on `InverseBandOptions::
+  threads` threads, derived from the OpenMP budget: MKL LAPACK's, handed in
+  through `InverseBandOptions::denseSolver`, on MKL's threads for those calls
+  alone; Eigen's, the MFEM-free default, serial. The assembly and the rows'
+  scaling share the nodes over the same threads, each σ sum over its own
+  domain. The last step's LU is kept with the answer (`InverseBandSolution::
+  solveJacobian()`): a tangent or an implicit-function solve (IE-3) reuses it
+  and factors nothing (→ **[M-579](MEASUREMENTS.md#m-579)**,
+  **[M-584](MEASUREMENTS.md#m-584)**).
 
 ### The solve
 - **One Newton,** with an exact Jacobian: the collocation equations differentiated
@@ -149,12 +155,16 @@ a slot.
   discretisation error, so report it.
 
 ### What comes out
-Every MaNTA slot (DM4) is algebraic in X and its spectral derivatives, at any
-line (`meq::inverseBandFamily()`, into `MirrorGeometry`, column for column the
-traced extraction's):
+The geometry slots (DM4) are algebraic in X and its spectral derivatives, at
+any line (`meq::inverseBandFamily()`, into `MirrorGeometry`, column for column
+the traced extraction's). B and what reads |∇ψ| are HDG's q_h at the line's own
+points (the user, 2026-11-25):
 - R_j, Z_j at the nodes;
-- |B_pol| = |∇ψ|/R = |X_σ|/(R |D|);
-- B_mid and R_mid at σ₀, and the throat B and R at σ = ±1;
+- |B_pol| from q_h at each node, B_mid at σ₀, and the throat B extrapolated
+  from inside the box. The throat lies on an element face, and q_h beyond it
+  converges slower. Off the map, |X_σ|/(R |D|) amplifies the data's
+  round-off by about N²: 1e-4 to 1e-3 in single (→ **[M-589](MEASUREMENTS.md#m-589)**);
+- R_mid at σ₀, the throat R at σ = ±1;
 - V′ = dV/dψ = 2π ∫ R |D| dσ (Clenshaw–Curtis);
 - L∥ per half;
 - dR/dV at fixed s, σ₀'s motion carried;
@@ -173,8 +183,10 @@ E′ is the derivative of X with respect to MEQ's state and MaNTA's inputs:
 - **Through F:** the profiles, φ, and the held labels.
 
 Each direction is one solve with the inverse system's Jacobian, which is already
-factored at convergence. This replaces MC-6's dual-number differentiation of the
-extraction.
+factored at convergence (`InverseBandSolution::solveJacobian()`). This replaces
+MC-6's dual-number differentiation of the extraction. B's tangent at a node
+has two parts. One is q_h's own state derivative at the node. The other is the
+node's motion, δX from that solve, times ∇q_h.
 
 ## 3. Stages
 
@@ -235,12 +247,19 @@ have settled the method.
   is the natural cubic spline through the same vertices (`meq::splineEnd()`,
   `Run::InverseBandRequest::smoothEnds`): ψ geometric to 9e-10 m at 25 nodes, the
   gap to ψ̃ unmoved (M-580). It is revisited only if a slot misses 5e-7.
+  Where a vertex sits where the lines meet the ends (a test's bent polygon,
+  M-585), a line read between ψ nodes misses its end by 2.8e-5 m, and V′ and
+  dR/dV part from their differences by 1e-4, the same at every h. This waits on
+  the user. The spline has its own floor, two orders milder: its third
+  derivative jumps at its vertices. With bent spline ends, V′ against the
+  difference of V stops at 1.7e-6, once V's caps are taken on the spline
+  (`BandEnds::smooth`, M-589).
 - **ψ is smooth enough for Chebyshev** in the band: geometric in the interior,
   the corners the only floor (M-580). Elements in ψ are not needed.
 - **Where the band meets the cut rule.** In the band the inverse solve is
   independent of the cut rule. The labels stay HDG's.
 - **A device route.** The band is a small dense problem on the host: its LU is
-  LAPACK's, and the boundary flux is read at its boundary nodes (a few hundred
-  points per Newton step, located by `meq::PointLocator`), not over the HDG
-  mesh. Whether a session under a Device wants the LU on it (cuSOLVER) is a
+  LAPACK's, its assembly threaded beside it, and the boundary flux is read at
+  its boundary nodes (a few hundred points per Newton step, located by
+  `meq::PointLocator`), not over the HDG mesh. Whether a session under a Device wants the LU on it (cuSOLVER) is a
   timing question for the session's swap.

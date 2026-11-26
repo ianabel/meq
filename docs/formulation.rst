@@ -237,7 +237,47 @@ criterion with a margin instead,
    \theta\,\frac{|K|}{(k+1)\,|\partial K|}\,c^+(x, \psi)\Bigr),
 
 at every face point, with :math:`\tau_b` the stabilisation above and
-:math:`c` read at the iterate's own :math:`\psi` there. :math:`\tau` then
+:math:`c` read at the iterate's own :math:`\psi` there. The pieces, as MEQ
+computes them:
+
+.. math::
+
+   c = \frac{1}{R}\,\frac{\partial F}{\partial \psi}, \qquad
+   c^+ = \max(c, 0), \qquad
+   \beta_K = \theta\,\frac{|K|}{(k+1)\,|\partial K|},
+
+with :math:`|K|` the element's area and :math:`|\partial K|` its perimeter,
+so that :math:`\tau = \max(\tau_b, \beta_K c^+)`. Under the conductor split,
+:math:`F` is read at the total flux, :math:`\psi_h` plus the conductor
+flux's interpolant. **The criterion it keeps** is the element fold's:
+
+.. math::
+
+   \lambda_K = \frac{(k+1)}{|K|}\int_{\partial K} \tau\,ds, \qquad
+   r_K = \frac{c_K}{\lambda_K},
+
+with :math:`c_K` the largest :math:`c` over the element's quadrature points,
+and an element with :math:`r_K \ge 1` is past it. **Its derivative**, which
+Newton, the border columns and the tangents carry, is
+
+.. math::
+
+   \frac{\partial \tau}{\partial \psi} =
+   \begin{cases}
+     \beta_K\,\dfrac{\partial c}{\partial \psi}
+       = \beta_K\,\dfrac{1}{R}\,\dfrac{\partial^2 F}{\partial \psi^2}
+       & \beta_K c > \tau_b, \\[1ex]
+     0 & \text{otherwise},
+   \end{cases}
+
+so the face term :math:`\tau\,(\psi - \hat\psi)` linearises to
+:math:`\bigl(\tau + (\partial\tau/\partial\psi)\,(\psi - \hat\psi)\bigr)\,\delta\psi
+- \tau\,\delta\hat\psi`. A tie,
+:math:`\beta_K c = \tau_b` exactly, takes the :math:`\tau_b` branch, with
+zero derivative. For a parameter :math:`p` that moves :math:`F` — a label,
+the current scale, a midplane gauge knot — the border column reads
+:math:`\partial \tau/\partial p = \beta_K\,\partial c/\partial p` on the same
+branch. :math:`\tau` then
 depends on the solution, as Nguyen, Peraire and Cockburn's :math:`s(u, \hat u)`
 does, and MEQ carries its derivative into every block and border column of
 the Jacobian, so Newton is quadratic, and into the tangent of the
@@ -281,16 +321,14 @@ it; the figures are in ``MEASUREMENTS.md``.
 
 .. important::
 
-   **Keep** :math:`\tau` **constant unless something measured says otherwise.**
-   A solution-dependent stabilisation must also supply its own derivative for
-   the Newton Jacobian, and omitting that gives "no wrong answer, only slow
-   Newton convergence" — a failure that survives a passing regression suite. A
-   constant :math:`\tau` never reaches that code path at all.
-
-   Deriving :math:`\tau` from the local *solution* is specifically not
-   advised. Scaling it by the diffusion coefficient, above, is position
-   dependent and state independent, and is the one coefficient-derived choice
-   MEQ offers.
+   **A solution-dependent** :math:`\tau` **must carry its own derivative.**
+   The following :math:`\tau` depends on :math:`\psi`, and omitting
+   :math:`\partial\tau/\partial\psi` from the Jacobian gives "no wrong
+   answer, only slow Newton convergence" — a failure that survives a passing
+   regression suite. MEQ carries it (above) into every block, border column
+   and tangent, and the suite checks the assembled Jacobian against a
+   central difference of the residual. The diffusion scaling, by contrast,
+   depends on position only and has no state derivative.
 
 .. _sign-conventions:
 

@@ -53,6 +53,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -155,6 +156,51 @@ namespace meq
 		ArcLength   ///< d_sigma( R_s^2 + Z_s^2 ) = 0: sigma is normalised arc length
 	};
 
+	/**
+	 * A DENSE LU OF THE BAND'S NEWTON MATRIX, KEPT. factor() takes J, size x
+	 * size and row-major, and keeps its factors; solve() then answers J x = b
+	 * in place, as often as asked. The solve keeps its last one
+	 * (InverseBandSolution::solveJacobian()), so that a tangent or an
+	 * implicit-function step reuses it rather than factoring again.
+	 */
+	class BandDenseSolver
+	{
+		public:
+			virtual ~BandDenseSolver() = default;
+			virtual void factor( std::size_t size, std::vector<double> &&matrix ) = 0;
+			virtual void solve( double *rhs ) const = 0;
+			/// The matrix's storage back, the factors then gone: the next
+			/// Newton step assembles into it, where a fresh one pays its page
+			/// faults, as much as the assembly itself at 8580 unknowns
+			/// (MEASUREMENTS.md M-584). Empty: nothing to give back.
+			virtual std::vector<double> release() { return {}; }
+	};
+	/// A fresh solver, whose LU may take @a threads threads
+	/// (InverseBandOptions::threads, derived).
+	using BandDenseSolverFactory = std::function<std::unique_ptr<BandDenseSolver>( std::size_t threads )>;
+
+	/// Eigen's partial-pivoting LU, the MFEM-free default.
+	std::unique_ptr<BandDenseSolver> eigenDenseSolver();
+
+	/// Where a solve's time went, in seconds, summed over a ladder's rungs.
+	struct InverseBandTimings
+	{
+		double warmStart = 0.0;      ///< the rays' root finds
+		double residual = 0.0;       ///< X's derivatives, D and the fluxes, the residual's rows
+		double flux = 0.0;           ///< the boundary flux's callback
+		double source = 0.0;         ///< the source's callback
+		double assembly = 0.0;       ///< the Jacobian's entries
+		double equilibration = 0.0;  ///< the rows' scaling
+		double factor = 0.0;         ///< the dense LU
+		double triangular = 0.0;     ///< its triangular solves
+		double folds = 0.0;          ///< D's sign at every node of each trial
+		std::size_t factorisations = 0;
+		std::size_t unknowns = 0;    ///< of the last factorisation
+
+		void add( InverseBandTimings const &other );
+		double total() const;
+	};
+
 	/// The precision the Newton's linear algebra runs in.
 	enum class BandPrecision
 	{
@@ -246,13 +292,18 @@ namespace meq
 		/// step a billionth of Newton's.
 		int maxHalvings = 0;
 
-		/// The double-precision Newton's linear solve, J x = b: @a matrix is
-		/// J, size x size, row-major, and may be overwritten; @a rhs is b on
-		/// entry and x on return. Empty: Eigen's partial-pivoting LU, which
-		/// is what single precision always takes. A caller holding a tuned
-		/// LAPACK hands it in here.
-		std::function<void( std::size_t size, std::vector<double> &matrix, std::vector<double> &rhs )>
-			denseSolve;
+		/// The double-precision Newton's dense solver, one made per solve and
+		/// factored once a step. Empty: meq::eigenDenseSolver(), Eigen's
+		/// partial-pivoting LU, which is what single precision always takes.
+		/// A caller holding a tuned LAPACK hands it in here.
+		BandDenseSolverFactory denseSolver;
+
+		/// The threads the Newton's assembly and row scaling share its nodes
+		/// over, and a caller's dense solver is handed for its LU, which is
+		/// most of a solve (MEASUREMENTS.md M-584). Derived: the OpenMP
+		/// budget the process was given, omp_get_max_threads(). Eigen's LU
+		/// is serial whatever it says.
+		std::size_t threads = 0;
 	};
 
 	/// The accuracy MEQ asks of a final quantity, in both builds.
@@ -297,6 +348,16 @@ namespace meq
 
 		std::vector<InverseBandStep> steps;
 		double extent = 0.0;
+		InverseBandTimings timings;
+
+		/// The last Newton step's LU, at the iterate before the answer --
+		/// within the step tolerance of it -- and its rows' scales: J x = @a
+		/// rhs in place, J's rows and unknowns ordered as
+		/// inverseBandResidual()'s. Kept in double precision only.
+		/// @throws std::logic_error where none was kept.
+		void solveJacobian( std::vector<double> &rhs ) const;
+		std::shared_ptr<BandDenseSolver const> lastFactors;
+		std::vector<double> lastRowScales;
 
 		/// X at ( psi, sigma ) by the collocation polynomial.
 		void at( double psi, double sigma, double &r, double &zOut ) const;

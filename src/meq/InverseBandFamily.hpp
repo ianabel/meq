@@ -29,6 +29,7 @@
  */
 
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 #include "InverseBand.hpp"
@@ -42,11 +43,25 @@ namespace meq
 	{
 		std::vector<double> lowerRadius, lowerZ;
 		std::vector<double> upperRadius, upperZ;
+		/// The ends are the natural cubic splines through these vertices
+		/// (meq::splineEnd()), not the polygons: V's caps follow them.
+		bool smooth = false;
 	};
 
 	/// int_0^radius R^2 g'( R ) dR on the polygon z = g( R ): the end's cap.
 	double polygonCap( std::vector<double> const &vertexRadius, std::vector<double> const &vertexZ,
 	                   double radius );
+
+	/// The same on the end as the band has it: the polygon's, or with
+	/// @a smooth the natural cubic spline's through the same vertices, held
+	/// level beyond them (meq::splineEnd()), by three-point Gauss on each
+	/// interval -- exact, R^2 g' being quartic there.
+	double endCap( std::vector<double> const &vertexRadius, std::vector<double> const &vertexZ, bool smooth,
+	               double radius );
+
+	/// B_R and B_Z at each ( R, Z ) of a batch.
+	using BandFamilyField = std::function<void( std::vector<double> const &radius, std::vector<double> const &z,
+	                                            std::vector<double> &bR, std::vector<double> &bZ )>;
 
 	/// What to read off. A zero is DERIVED, as each says.
 	struct BandFamilyOptions
@@ -64,16 +79,26 @@ namespace meq
 		std::size_t nodes = 0;
 		/// delta, MirrorGeometryOptions::statusTolerance's.
 		double statusTolerance = mirrorStatusThresholdDefault;
+		/// B_R and B_Z at points ( R, Z ), batched: the solved field's, HDG's
+		/// flux q_h. Given, every B the family reads -- the nodes', at the
+		/// midplane and the throats, the ratios, the status's along the line
+		/// -- is |B| at the line's own points from it, and the geometry (R,
+		/// Z, s, V, V', dR/dV) stays the band's. Empty: | X_sigma |/( R | D | )
+		/// off the band's map, whose derivatives amplify the data's own
+		/// round-off by about N^2 (MEASUREMENTS.md M-585).
+		BandFamilyField field;
 	};
 
 	/**
 	 * THE FAMILY: @a band read off at the options' lines and nodes, the labels
 	 * psi_N = 0 at @a psiInner and 1 at @a psiBoundary, V measured from
 	 * @a innerVolumeOffset (bandLineVolume() of the inner label's own line).
+	 * The band spans psi_N in [ @a bandEdge, 1 - @a bandEdge ], the values it
+	 * was built from, which are the default first and last labels exactly.
 	 * fitDistance and worstResidual are left zero, for a caller holding the
 	 * boundary flux to fill; `modes` is the band's sigma nodes per domain.
-	 * @throws std::invalid_argument for an option out of range or a label
-	 *         outside the band.
+	 * @throws std::invalid_argument for an option out of range, a label
+	 *         outside the band, or a band whose edges are not @a bandEdge's.
 	 * @throws std::runtime_error, naming the line, where it does not cross
 	 *         z = 0.
 	 */
