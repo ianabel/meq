@@ -746,8 +746,10 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
 	std::shared_ptr<meq::EquilibriumSnapshot const> const held = content->snapshot();
 	meq::SessionInput numerical = input;
 	meq::NumericalDistribution &f = numerical.species[ "electron" ].numerical;
-	f.energy = { 1.0 };
-	f.magneticMoment = { 1.0 };
+	f.cellCount = 1;
+	f.connectivity = { 0, 1, 2 };
+	f.degree = 0;
+	f.basis = "legendre";
 	f.values = mirrorBand( "species.electron.Density" );
 	BOOST_TEST( content->resolve( numerical ) == meq::ConfigurationError );
 	meq::SessionInput potential = input;

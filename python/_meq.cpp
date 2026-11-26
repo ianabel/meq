@@ -562,8 +562,9 @@ namespace
 	/*
 	 * resolve()'s arguments as a meq::SessionInput: `profiles` as the
 	 * constructors take them, `species` as {name: {"maxwellians": [{"density",
-	 * "temperature", "rotation"}, ...], "numerical": {"energy",
-	 * "magnetic_moment", "values"}}} with every profile a meq.BandTable on the
+	 * "temperature", "rotation"}, ...], "numerical": {"cells",
+	 * "connectivity", "degree", "basis", "geometry", "values"}}} with every
+	 * profile a meq.BandTable on the
 	 * band, and `potential` as ( s, meq.BandTable ) -- the content of DM3, its
 	 * parts the run cannot read yet refused there by name.
 	 */
@@ -583,6 +584,7 @@ namespace
 					{
 						py::dict const m = py::cast<py::dict>( one );
 						meq::AnalyticMaxwellian maxwellian;
+						maxwellian.content = bandOrEmpty( m, "content" );
 						maxwellian.density = bandOrEmpty( m, "density" );
 						maxwellian.temperature = bandOrEmpty( m, "temperature" );
 						maxwellian.rotation = bandOrEmpty( m, "rotation" );
@@ -591,8 +593,11 @@ namespace
 				if ( content.contains( "numerical" ) && !content[ "numerical" ].is_none() )
 				{
 					py::dict const f = py::cast<py::dict>( content[ "numerical" ] );
-					out.numerical.energy = py::cast<std::vector<double>>( f[ "energy" ] );
-					out.numerical.magneticMoment = py::cast<std::vector<double>>( f[ "magnetic_moment" ] );
+					out.numerical.cellCount = py::cast<std::size_t>( f[ "cells" ] );
+					out.numerical.connectivity = py::cast<std::vector<std::size_t>>( f[ "connectivity" ] );
+					out.numerical.degree = py::cast<int>( f[ "degree" ] );
+					out.numerical.basis = py::cast<std::string>( f[ "basis" ] );
+					out.numerical.geometry = py::cast<meq::BandProfile>( f[ "geometry" ] );
 					out.numerical.values = py::cast<meq::BandProfile>( f[ "values" ] );
 				}
 			}
@@ -1221,7 +1226,7 @@ PYBIND11_MODULE( _meq, m )
 		      "Solve again with these tables, warm from `warm` (a Snapshot of this "
 		      "session) or the state the session holds. `profiles` maps slots to "
 		      "meq.Table or meq.BandTable, the rest standing as they were; "
-		      "`species` is the content -- {name: {'maxwellians': [{'density', "
+		      "`species` is the content -- {name: {'maxwellians': [{'content' or 'density', "
 		      "'temperature', 'rotation'}], 'numerical': {...}}}, each profile a "
 		      "meq.BandTable -- and `potential` ( s, BandTable ), phi( psi_N, s ); "
 		      "what MEQ's source cannot read yet is refused. A resolve that fails "

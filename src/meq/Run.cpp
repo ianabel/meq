@@ -1916,6 +1916,14 @@ namespace
 			if ( content.maxwellians.empty() )
 				continue;
 			meq::AnalyticMaxwellian const &maxwellian = content.maxwellians.front();
+			if ( !maxwellian.content.x.empty() )
+				refusal = maxwellian.density.x.empty()
+				          ? "species \"" + name + "\" states its content, which MEQ reads through the content-driven "
+				            "solve (MANTA-EQUILIBRIUM-PLAN.md section 8.5), and a session does not run it yet"
+				          : "species \"" + name + "\" states both its content and its density; a Maxwellian's amount "
+				            "is one of the two";
+			if ( !refusal.empty() )
+				return {};
 			state( "species." + name + ".Density", maxwellian.density );
 			state( "species." + name + ".Temperature", maxwellian.temperature );
 			if ( !maxwellian.rotation.x.empty() )

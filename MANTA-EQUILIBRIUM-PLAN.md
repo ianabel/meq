@@ -1345,3 +1345,125 @@ It does not cover:
 - **The linearised response `J⁻¹` with `N` inside.** That is `linearise()`'s
   extension, after this.
 - **`f_s`.** That is AN-7.
+
+#### 8.5.9 The interface with MaNTA, as agreed
+
+This subsection carries MaNTA's proposal (*The distribution function MaNTA
+hands MEQ*, 2026-11-21) and MEQ's reply to it
+(`../manta/MEQ-DISTRIBUTION-INTERFACE-REPLY-FROM-MEQ.md`, 2026-11-25), with
+the user's decisions on both.
+
+**The architecture.**
+- MaNTA controls the transport solve and carries everything between gffp
+  and MEQ. MEQ never calls gffp, and gffp never calls MEQ.
+- MaNTA evolves `V′⟨n_s⟩`, `V′^(5/3) U_s` and `Iω`.
+- gffp gives, on each surface's line, the near-loss-boundary correction to
+  the Maxwellians and the pickup tail.
+- MEQ receives the distribution and returns the field.
+
+**What binds MEQ.**
+- **MaNTA owns the exact moments.** A thermal species is a Maxwellian plus
+  a `δf_s` that carries no density, no energy and no angular momentum,
+  tube-averaged. MEQ never moves a Maxwellian's parameters on `δf_s`'s
+  account.
+- **MaNTA owns `φ`** (DM3, DM6). MEQ reads `φ( ψ_N, s )` at its own lines' `s`
+  through the band's `σ` (§8.5.2) and runs no line solve. Quasineutrality
+  is MaNTA's. MEQ reports `Σ_s Z_s n_s` along each line as a diagnostic.
+- **The coupling is leading order in `τ_SD/τ_E ~ G ρ*²`.** So:
+  - `f` is a function of `ψ`, not of `P_φ`;
+  - `f` carries no memory: each call's `f` is whatever MaNTA hands over;
+  - no merged `( ψ, E, μ )` transport form is expected.
+
+**Per species, a numerical part `f_s` plus a sum of analytic Maxwellians.**
+An isotropic species is one Maxwellian and `f_s = 0`. A non-empty `f_s` and a
+second Maxwellian are refused by name until AN-7.
+- **A Maxwellian.** It is given by its content `V′⟨n_s⟩` (§8.5.3), with
+  `T_s` and `ω`, each with its `ψ_N`-slope from MaNTA's HDG gradient
+  unknowns, never differenced.
+  - The content replaces MaNTA's proposed prefactor `n̂_s`, which needs the
+    geometry MEQ has not produced when `Solve` is called. It is the user's
+    approval of the reply's §2.1.
+  - MEQ evaluates the Maxwellian in closed form along its lines, with
+    `Δ_s = 0`.
+  - Beyond `α`, the content is MC-3's vanishing extension of the band's
+    edge.
+- **`f_s`, as gffp holds it.** gffp is an HDG code, so on each surface
+  `f_s( E, μ )` is a polynomial on each cell of its `( E, μ )` mesh, and
+  `v_∥ = 0` is a boundary of that mesh.
+  - MaNTA hands over the cells with their geometry, each cell's
+    coefficients in a stated basis, and `∂f/∂ψ_N` at fixed `( E, μ )` in the
+    same form, the mesh's motion included.
+  - The cell count, the connectivity and the degree are fixed for the
+    session. The geometry and the coefficients change per call.
+  - MEQ integrates each cell exactly in `v_∥` at each point's `|B|` and `φ`,
+    splitting a cell where the point's turning surface
+    `E = μ|B| + Z_s e φ` crosses it. Away from the chart's reference point
+    it does cross cells.
+  - `meq::NumericalDistribution` has this shape.
+- **Several tabulated components of one species on one mesh** arrive summed
+  by MaNTA. Components on different meshes, such as a pickup's and the
+  thermal `δf`, stay separate.
+- **Electrons are kinetic as well**: a Maxwellian and a `δf_e`.
+- **A pickup species** is a tabulated component with its own `f`.
+
+**Derivatives.**
+- MEQ owes derivatives with respect to its own inputs only. gffp's
+  sensitivities and mirror-physics's `∂p/∂( state )` stay on MaNTA's side.
+- At tier 1, MaNTA contracts gffp's sensitivities first, about 60 a surface.
+  MEQ then receives one tangent of each input along each `δp`: `δÑ_s`,
+  `δT_s`, `δω`, `δφ`, and `δf_s` with its `ψ_N`-derivative. MEQ returns
+  `dg = G′ δp`, several `δp` in one blocked solve where MaNTA has them.
+- No dense functional `∂R/∂f`, and no residual derivative: MEQ's residual
+  is internal.
+- `G′ᵀ` is deferred (§4.4).
+- Nothing is finite-differenced across surfaces on either side.
+- The chain from MaNTA's fixed `ψ_N` to fixed `ψ` is MEQ's, through the two
+  labels as border unknowns.
+- MaNTA's gffp scheme ("Mode B": gffp solved once per outer Newton step,
+  `f_k + f′_k ( p − p_k )` at every residual between) is an input that
+  changes smoothly with the state, which is all MEQ's Newton needs.
+
+**Layout, units, session and call.**
+- **Layout.** Every quantity is a `meq::BandProfile` block on the band's
+  `ψ_N` knots, with values and `ψ_N`-slopes.
+  - `φ` has width the `s` node count: DM4's CGL nodes per half, sharing
+    `s = 0`.
+  - A Maxwellian's quantities have width 1.
+  - `f_s`'s geometry and coefficients have width a surface's mesh.
+- **Units.** SI:
+  - `T` in J, `φ` in V, `ω` in rad/s;
+  - `E = ½ m_s |w|² + Z_s e φ( ψ_N, s ) − ½ m_s ω( ψ )² R²` in J, `w` the
+    velocity in the frame rotating at `ω`;
+  - `μ` in J/T;
+  - `f_s` in s³ m⁻⁶, with `n = ∫ f d³v`;
+  - `ψ` in Wb/rad.
+- **Fixed for the session.** These are refused by name if they change:
+  - the species, with their masses and charges;
+  - each species' component structure;
+  - whether a Maxwellian is stated by content or by density;
+  - `α`, and MaNTA's labels;
+  - the `s` nodes;
+  - each mesh's cell count, connectivity and degree.
+- **Per call.** Every value and slope, and each mesh's geometry and
+  coefficients.
+
+**What MEQ returns.**
+- **At tier 0:**
+  - the snapshot;
+  - DM4's slots at MaNTA's labels;
+  - as diagnostics: each species' `n̂_s` and midplane density per line, the
+    contents MEQ's own integrals deliver, and `Σ_s Z_s n_s` at the line
+    nodes.
+- **At tier 1:** `dg = G′ δp`.
+
+**Open, with MaNTA** (the reply's §3):
+1. whether `ω` is a variable of MaNTA's state, as `φ` is, or MEQ should take
+   `L`;
+2. in what sense MEQ holds the content: per line, per cell, or Galerkin in
+   MaNTA's own weak-form basis;
+3. `∂φ/∂ψ_N` at fixed `s`, exactly;
+4. whether `MirrorPlasma`'s density variable is exactly `V′⟨n⟩` with
+   `V′ = dV/dx`;
+5. gffp's cell geometry, basis and degree;
+6. whether MaNTA forms `T_s` itself;
+7. whether every species is handed with `Σ_s Z_s Ñ_s = 0`.
