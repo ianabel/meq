@@ -6043,6 +6043,12 @@ namespace
 			std::printf( " | e%d (%.3f,%.3f) %.2f c/l %.3f", e, rc, zc,
 			             total + trace > 0.0 ? perElement[ static_cast<std::size_t>( e ) ]/( total + trace ) : 0.0,
 			             lambda > 0.0 ? c/lambda : 0.0 );
+			// The criterion's two halves, and T_K where the per-element tau
+			// is in force: which of them moved.
+			std::printf( " (c %.2e l %.2e", c, lambda );
+			if ( followingTable )
+				std::printf( " T %.2e", followingTable->elementFollow( e ) );
+			std::printf( ")" );
 			if ( branches )
 				std::printf( " sw %d/%d", switched, facePoints );
 		}
