@@ -88,6 +88,24 @@ Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-6).
   single-precision round's (M-479, M-481): the fix belongs there.
 
 ================================================================================
+Single precision: MC-7's content-driven solve has not been run in single
+Raised 2026-11-25, on manta/content-solve (MEASUREMENTS.md M-SESSION-16).
+================================================================================
+
+  POSTPONED WITH THE REST OF THE SINGLE-PRECISION WORK (the user's parking of
+  2026-11-25; the first coupled run is in double). The library compiles in
+  single. What MC-7 owes there, with the same cases and the same bounds as
+  double:
+  - ContentSourceTests (all nine cases). The source is MFEM-free and in
+    double, so it should read as double does.
+  - ContentDrivenMirror (all six cases): the content reproduced at
+    defaultAccuracyTarget, quadratic by requireQuadratic(), and the
+    derivatives and content rows against their ladders. In single
+    requireQuadratic() counts steps against the held solve's wherever the
+    tail lands on the format's floor (M-587); the ladders' spreads carry the
+    residual's float noise over their steps.
+
+================================================================================
 Single precision: the bordered operator's norm differs 7000-fold from double's
 under the following tau
 ================================================================================
