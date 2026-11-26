@@ -16940,6 +16940,55 @@ read 8.3e-6 to 2.5e-5 of the state and the band tables 6.6e-6, red against
 5e-7: the single-precision mirror session's open gap (`TODO`), whose labels
 and knots meet 5e-7 on GF1.
 
+### M-SESSION-16
+
+**MC-7'S CONTENT-DRIVEN SOLVE ON THE MIRROR: A CONTENT HELD BY A KNOWN STATE
+IS REPRODUCED FROM THE VACUUM TO 3e-12, QUADRATICALLY, ON THE FIXED AND THE
+CUT RULE; WITHOUT THE RANK-K CORRECTION THE SAME SOLVE IS LINEAR.**
+`manta/content-solve` at `73c2724`, double (`ContentDrivenMirror`,
+`ContentSourceTests`; MANTA-EQUILIBRIUM-PLAN.md section 8.5).
+
+**The construction.** MR-4's machine, `k = 2`, level 0, geq's `T_s` and
+`ω`, the midplane gauge's 32 knots, both labels at their points. Each
+species' `N_s` is the case's density as band entries of the content basis
+(13 band knots, `α = 0.08`, `j = 2`).
+1. A solve with `N` held gives `x_A`.
+2. Its Galerkin moments `M( x_A ) n_A` are handed over as the content.
+3. The content-driven solve starts from the vacuum.
+
+`φ` is either uniform along lines, or `0.3 T_e/e σ²` on a fixed map
+`σ = z/z_edge`.
+
+| case | residuals | last order | state vs `x_A` | `N` vs `n_A` |
+|---|---|---|---|---|
+| held `N`, fixed rule | 4 | 1.25 (to 2.5e-16) | — | — |
+| content-driven, fixed rule | 4 | 1.87 | 2.9e-12 | 2.1e-14, 4.0e-14 |
+| without the rank-K correction | 24 | 1.00 (contraction 0.41) | — | — |
+| content-driven, `φ` along lines | 4 | 1.87 | 1.6e-12 | — |
+| content-driven, cut rule, fitted ends | 4 | 1.92 | 4.3e-12 | — |
+
+**The derivatives at a converged state, against the residual differenced.**
+These are read on `meq::tests::slopeAgainstLadder()`, the miss against the
+ladder's own spread.
+
+| | slope | miss | spread |
+|---|---|---|---|
+| `dR/d( content )` | 9.5e-4 | 1.6e-15 | 5.6e-15 |
+| `dR/dφ` | 1.2e-4 | 1.1e-14 | 1.1e-14 |
+| `d( M N )/dx`, fixed rule, e / D | 2.6e16 / 6.6e16 | 1.4e-12 / 6.6e-13 of it | within |
+| `d( M N )/dx`, cut rule, e / D | 3.4e16 / 6.3e16 | 2.0e-9 / 5.2e-10 of it | within |
+
+**Without the cut rule's own motion** (`SourceIntegrator::ruleMotion()` in
+the content rows), the cut rule's `d( M N )/dx` misses by 5.0e-5 and 1.5e-5
+of its slope, against the ladder's spread of 2e-9. The content-driven
+solve's last triple then reads 1.47, ending at 3.7e-13 of the first
+residual. The motion is in the rows.
+
+**Not measured here:**
+- `N_s` against an independent quadrature of each traced line;
+- the band's `σ` and its tangent, owed by IE-3. This map is fixed in space.
+- single, postponed (`TODO`).
+
 ### M-354
 
 Two measurements made when the suite was cut to the rungs that carry its

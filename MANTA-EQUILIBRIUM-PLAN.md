@@ -975,7 +975,7 @@ profile to the labels (`PYTHON-PLAN.md`, *The edge*).
 | `manta/table-derivative` | built: `applyTableDerivative()`, its transpose, `tableEntryOffsets()`, `Source::tableDerivatives()`, `RotatingSource::profileDerivatives()` by forward-mode AD through the root find; `solveTangent()`, `assembleSourceDerivative()` | both | `requireTableDerivative()` **refuses the cut rule**, written before `addSourceColumns()` took a `CutReading`; at fixed `ψ` a table does not move the edge, so the reading is each cut element's interior points and no edge term. Also refuses an anisotropy and a reaction-following `τ`. No case on a box |
 | `manta/linearised-solve` | the solver's half on `main` (`linearise()`, `solveLinearised()`, `linearisedTangent()`, `linearisedInverseNorm()`; → **[M-373](MEASUREMENTS.md#m-373)** to **[M-376](MEASUREMENTS.md#m-376)**); the session's half (§4.3) not built | both | `linearise()` carries the midplane gauge's knots as its last borders (DM3; `manta/session`, → **[M-SESSION-12](MEASUREMENTS.md#m-session-12)**), refuses an anisotropy, and needs the exterior's transfer path; `LinearisedSolve` has no case on a box support, the cut rule or the electrode's fixed-point row: **unmeasured, not refused** |
 | `manta/shape-derivative` | the continuous extraction (D9) is on `main` (M-364, M-365); `E'`, `E'^T` and the axis limits not started | T (closed surfaces) | **the open lines need their own `E'`**: of `meq::extractMirrorGeometry()` — the midplane crossing's root, the clipped ends, the fit, the per-line integrals — with its decisions frozen per session: `MirrorNodeCount`, each line's mode count (the fit's doubling ladder), the line set. `B` is read from `q_h` and jumps at element faces |
-| `manta/content-solve` | **no code**; the branch is the others merged | both | the rows as open-line contents (§8.4, MC-7) |
+| `manta/content-solve` | built in double: `meq::ContentSource`, `meq::ContentRows` and the solver's content rows (§8.5), the content reproduced quadratically from the vacuum on both rules (→ **[M-SESSION-16](MEASUREMENTS.md#m-session-16)**) | both | `linearise()` with `N` inside, the session's wiring, the band's `σ` seam's production map, `N_s` against each line's own quadrature; single postponed |
 | `manta/plugin-abi` | built: opt-in C++23, `-march`, `EIGEN_USE_BLAS`, a hidden `libmeq.so` | both | off the Python route (D2) |
 | `manta/adapter` | **no code** beyond `meq.Session` (on `manta/session`): no `EquilibriumModel`, no `Π` | both | and on MaNTA's side `MirrorPlasma` takes no `EquilibriumModel` |
 | anisotropy, `f_s` (`ANISOTROPY-PLAN.md` AN-7) | AN-6c under way; AN-7 after AN-6e | M, after isotropic tier 1 | MaNTA's case is isotropic; a session and `linearise()` refuse an anisotropy. Every type carrying MaNTA's state into MEQ is shaped so `f_s` fits without a signature change (DM3) |
@@ -1325,6 +1325,16 @@ asserted, quadratic. It is the control that isolates the tangent.
   (D5).
 
 #### 8.5.8 Acceptance, and what it does not cover
+
+**Met in double** (`ContentDrivenMirror`, `ContentSourceTests`,
+→ **[M-SESSION-16](MEASUREMENTS.md#m-session-16)**):
+- the content reproduced from the vacuum to 3e-12 of the state that holds
+  it, quadratically, on the fixed and the cut rule and with `φ` along
+  lines, where the control without the rank-K correction is linear;
+- `dR/d( content )`, `dR/dφ` and the content rows within their ladders.
+
+Single is postponed with the single work (`TODO`). Still owed: items 2 and
+4 below, and everything under "It does not cover". The plan as written:
 
 Each case is run in double and in single, with the same cases and bounds.
 Every tolerance is derived from `[accuracy] Target`.
