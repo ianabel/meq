@@ -1,0 +1,22 @@
+DOUBLE'S ANSWERS TO THE SESSION'S CASES: inputs to the checks that judge a
+single run, and a warm resolve, against them (meq::test::session::
+judgeAgainstDouble(), tests/convergence/SessionCases.hpp).
+
+Each <name>.txt is one cold solve's record in the double build: the total
+flux and B on the case's lattice (a line per node: valid, psi, B_R, B_Z),
+the labels, the midplane gauge's knots and the open lines' field columns,
+every value to 17 digits.
+
+Regenerate them after any change that moves an answer, with the double
+build's own test binaries:
+
+    MEQ_SESSION_WRITE_REFERENCE=<source>/tests/data/session ./RunSession \
+        --run_test=aChangedTableResolvesWarmToTheColdSolve
+    MEQ_SESSION_WRITE_REFERENCE=<source>/tests/data/session ./RunSession \
+        --run_test=mirror/aChangedTableResolvesWarmToTheColdSolve
+    MEQ_SESSION_WRITE_REFERENCE=<source>/tests/data/session ./RunSession \
+        --run_test=mirror/theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute
+    MEQ_SESSION_WRITE_REFERENCE=<source>/tests/data/session ./BandEdgeSweep \
+        --run_test=gf1ResolvesWarmInTheMidplaneGauge
+
+A single build refuses to write them.

@@ -28,9 +28,13 @@
 #include <memory>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "mfem.hpp"
+
 #include "meq/BandEdge.hpp"
+#include "meq/EquilibriumSnapshot.hpp"
 #include "meq/MirrorGeometry.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/Run.hpp"
@@ -286,6 +290,274 @@ namespace meq::test::session
 			scale = std::max( scale, std::abs( b[ i ] ) );
 		}
 		return scale > 0.0 ? gap/scale : gap;
+	}
+
+	/// MEQ's accuracy target for a delivered quantity, 5e-7 of its own
+	/// scale, in every build: the test-side reader of the default target,
+	/// the one place the session's checks read it. It reads [accuracy]
+	/// Target's default once that lands (feature/accuracy-target), in this
+	/// one line.
+	inline double accuracyTarget()
+	{
+		return 5.0e-7;
+	}
+
+	/// Whether an open-line column is the trace's own accuracy -- a residual
+	/// or a tolerance, set by the trace's tolerances and not by the
+	/// equilibrium -- and not a quantity of the field.
+	inline bool isProvenanceColumn( std::string const &name )
+	{
+		return name == "status_tolerance" || name == "fit_distance" || name == "worst_residual"
+		       || name == "field_fit_residual";
+	}
+
+	/// Every field column of the open lines, per-line and per-node, by name.
+	inline std::vector<std::pair<std::string, std::vector<double>>> fieldColumns( meq::MirrorGeometry const &family )
+	{
+		std::vector<std::pair<std::string, std::vector<double>>> out;
+		for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
+		{
+			if ( isProvenanceColumn( column.name ) )
+				continue;
+			std::vector<double> values;
+			for ( meq::MirrorFieldLine const &line : family.lines )
+				values.push_back( column.of( line ) );
+			out.emplace_back( column.name, values );
+		}
+		for ( meq::MirrorNodeColumn const &column : meq::mirrorNodeColumns() )
+		{
+			std::vector<double> values;
+			for ( meq::MirrorFieldLine const &line : family.lines )
+				values.insert( values.end(), ( line.*column.member ).begin(), ( line.*column.member ).end() );
+			out.emplace_back( column.name, values );
+		}
+		return out;
+	}
+
+	/**
+	 * WHAT A RUN DELIVERS, AS A RECORD: the total flux and B on an n x n
+	 * lattice (Run::sampleAt(), each node valid where it is inside and not
+	 * extrapolated), the labels, the midplane gauge's knots and the open
+	 * lines' field columns. What a single run is judged by against double's
+	 * answer to the same problem, which tests/data/session holds.
+	 */
+	struct Delivered
+	{
+		double rMin = 0.0, rMax = 0.0, zMin = 0.0, zMax = 0.0;
+		int n = 0;
+		std::vector<int> valid;
+		std::vector<double> psi, bR, bZ;
+		std::vector<double> labels;
+		std::vector<double> knots;
+		std::vector<std::pair<std::string, std::vector<double>>> columns;
+	};
+
+	inline Delivered deliveredOf( meq::Run &run, meq::EquilibriumSnapshot const &snapshot, double rMin, double rMax,
+	                              double zMin, double zMax, int n = 41 )
+	{
+		Delivered out;
+		out.rMin = rMin;
+		out.rMax = rMax;
+		out.zMin = zMin;
+		out.zMax = zMax;
+		out.n = n;
+		std::vector<double> radius, z;
+		for ( int i = 0; i < n; ++i )
+			for ( int j = 0; j < n; ++j )
+			{
+				radius.push_back( rMin + ( rMax - rMin )*( i + 0.5 )/n );
+				z.push_back( zMin + ( zMax - zMin )*( j + 0.5 )/n );
+			}
+		meq::Run::Samples const x = run.sampleAt( radius, z );
+		for ( std::size_t k = 0; k < radius.size(); ++k )
+		{
+			out.valid.push_back( x.inside[ k ] && !x.extrapolated[ k ] ? 1 : 0 );
+			out.psi.push_back( x.psi[ k ] );
+			out.bR.push_back( x.bR[ k ] );
+			out.bZ.push_back( x.bZ[ k ] );
+		}
+		if ( snapshot.hasPsiInner )
+			out.labels = { snapshot.psiInner, snapshot.psiBoundary };
+		else
+			out.labels = { snapshot.psiAxis, snapshot.psiBoundary };
+		out.knots = snapshot.midplaneGaugeCrossings;
+		if ( snapshot.mirror )
+			out.columns = fieldColumns( *snapshot.mirror );
+		return out;
+	}
+
+	/// One record against another, each quantity against its own scale (the
+	/// second's): psi and B over the nodes both call valid, B as the larger
+	/// of its components' gaps; each label against the labels' largest; the
+	/// knots; and each field column, the worst named.
+	struct RecordGap
+	{
+		double psi = 0.0, b = 0.0, labels = 0.0, knots = 0.0, columns = 0.0;
+		int nodes = 0;
+		std::string worstColumn;
+
+		double worst() const
+		{
+			return std::max( { psi, b, labels, knots, columns } );
+		}
+	};
+
+	inline RecordGap recordGap( Delivered const &a, Delivered const &b )
+	{
+		BOOST_TEST_REQUIRE( ( a.n == b.n && a.rMin == b.rMin && a.rMax == b.rMax && a.zMin == b.zMin
+		                      && a.zMax == b.zMax ), "two records on different lattices" );
+		RecordGap out;
+		double psiGap = 0.0, psiScale = 0.0, bGap = 0.0, bScale = 0.0;
+		for ( std::size_t k = 0; k < a.valid.size(); ++k )
+		{
+			if ( !a.valid[ k ] || !b.valid[ k ] )
+				continue;
+			++out.nodes;
+			psiGap = std::max( psiGap, std::abs( a.psi[ k ] - b.psi[ k ] ) );
+			psiScale = std::max( psiScale, std::abs( b.psi[ k ] ) );
+			bGap = std::max( { bGap, std::abs( a.bR[ k ] - b.bR[ k ] ), std::abs( a.bZ[ k ] - b.bZ[ k ] ) } );
+			bScale = std::max( { bScale, std::abs( b.bR[ k ] ), std::abs( b.bZ[ k ] ) } );
+		}
+		out.psi = psiScale > 0.0 ? psiGap/psiScale : psiGap;
+		out.b = bScale > 0.0 ? bGap/bScale : bGap;
+		out.labels = ownScaleGap( a.labels, b.labels );
+		BOOST_TEST_REQUIRE( a.knots.size() == b.knots.size() );
+		out.knots = a.knots.empty() ? 0.0 : ownScaleGap( a.knots, b.knots );
+		BOOST_TEST_REQUIRE( a.columns.size() == b.columns.size() );
+		for ( std::size_t c = 0; c < a.columns.size(); ++c )
+		{
+			BOOST_TEST_REQUIRE( a.columns[ c ].first == b.columns[ c ].first );
+			double const gap = ownScaleGap( a.columns[ c ].second, b.columns[ c ].second );
+			if ( gap >= out.columns )
+			{
+				out.columns = gap;
+				out.worstColumn = a.columns[ c ].first;
+			}
+		}
+		return out;
+	}
+
+	/// Where double's records live, inputs to the session's checks:
+	/// tests/data/session/<name>.txt.
+	inline std::string referencePath( std::string const &name )
+	{
+		return meq::test::sourcePath( "tests/data/session/" + name + ".txt" );
+	}
+
+	/**
+	 * THE TOOL THAT MAKES THE REFERENCES: the double build's own run of the
+	 * same case with MEQ_SESSION_WRITE_REFERENCE naming a directory writes
+	 * each cold solve's record there as <name>.txt, every value to 17
+	 * digits (tests/data/session/README). Refused in single, whose answer is
+	 * what the references judge.
+	 */
+	inline void writeReferenceIfAsked( std::string const &name, Delivered const &record )
+	{
+		char const *const directory = std::getenv( "MEQ_SESSION_WRITE_REFERENCE" );
+		if ( directory == nullptr )
+			return;
+		BOOST_TEST_REQUIRE( sizeof( mfem::real_t ) == sizeof( double ),
+			"MEQ_SESSION_WRITE_REFERENCE writes double's answer; this build is single" );
+		std::filesystem::create_directories( directory );
+		std::ofstream out( std::string( directory ) + "/" + name + ".txt" );
+		out.precision( 17 );
+		out << "lattice " << record.rMin << " " << record.rMax << " " << record.zMin << " " << record.zMax << " "
+		    << record.n << "\n";
+		for ( std::size_t k = 0; k < record.valid.size(); ++k )
+			out << record.valid[ k ] << " " << record.psi[ k ] << " " << record.bR[ k ] << " " << record.bZ[ k ]
+			    << "\n";
+		auto list = [ & ]( char const *what, std::vector<double> const &values )
+		{
+			out << what << " " << values.size();
+			for ( double const v : values )
+				out << " " << v;
+			out << "\n";
+		};
+		list( "labels", record.labels );
+		list( "knots", record.knots );
+		out << "columns " << record.columns.size() << "\n";
+		for ( auto const &column : record.columns )
+		{
+			out << column.first << " ";
+			list( "", column.second );
+		}
+		BOOST_TEST_REQUIRE( out.good(), "could not write " << directory << "/" << name << ".txt" );
+	}
+
+	inline Delivered readReference( std::string const &name )
+	{
+		std::string const path = referencePath( name );
+		std::ifstream in( path );
+		BOOST_TEST_REQUIRE( in.good(), "no double reference " << path << ": run this case in the double build "
+			"with MEQ_SESSION_WRITE_REFERENCE=<source>/tests/data/session (tests/data/session/README)" );
+		Delivered out;
+		std::string word;
+		in >> word >> out.rMin >> out.rMax >> out.zMin >> out.zMax >> out.n;
+		BOOST_TEST_REQUIRE( word == "lattice" );
+		std::size_t const nodes = static_cast<std::size_t>( out.n )*static_cast<std::size_t>( out.n );
+		out.valid.resize( nodes );
+		out.psi.resize( nodes );
+		out.bR.resize( nodes );
+		out.bZ.resize( nodes );
+		for ( std::size_t k = 0; k < nodes; ++k )
+			in >> out.valid[ k ] >> out.psi[ k ] >> out.bR[ k ] >> out.bZ[ k ];
+		auto list = [ & ]( std::vector<double> &values )
+		{
+			std::size_t count = 0;
+			in >> count;
+			values.resize( count );
+			for ( double &v : values )
+				in >> v;
+		};
+		in >> word;
+		BOOST_TEST_REQUIRE( word == "labels" );
+		list( out.labels );
+		in >> word;
+		BOOST_TEST_REQUIRE( word == "knots" );
+		list( out.knots );
+		std::size_t columns = 0;
+		in >> word >> columns;
+		BOOST_TEST_REQUIRE( word == "columns" );
+		out.columns.resize( columns );
+		for ( auto &column : out.columns )
+		{
+			in >> column.first;
+			list( column.second );
+		}
+		BOOST_TEST_REQUIRE( !in.fail(), "a malformed reference " << path );
+		return out;
+	}
+
+	/**
+	 * THE SESSION'S ACCURACY CHECK (the user's rule): a warm resolve and a
+	 * cold solve of the same problem, each against double's answer to it
+	 * within accuracyTarget() on every delivered quantity, and against each
+	 * other within twice that, the consequence. In double the reference is
+	 * this build's own answer, to its round-off. With
+	 * MEQ_SESSION_WRITE_REFERENCE the cold record is written first.
+	 */
+	inline void judgeAgainstDouble( std::string const &name, Delivered const &warm, Delivered const &cold )
+	{
+		writeReferenceIfAsked( name, cold );
+		Delivered const reference = readReference( name );
+		RecordGap const w = recordGap( warm, reference ), c = recordGap( cold, reference ),
+		                pair = recordGap( warm, cold );
+		auto line = [ & ]( char const *what, RecordGap const &g )
+		{
+			std::printf( "    %-26s psi %.3e, B %.3e over %d nodes, labels %.3e, knots %.3e, lines %.3e%s%s%s\n",
+			             what, g.psi, g.b, g.nodes, g.labels, g.knots, g.columns, g.worstColumn.empty() ? "" : " (",
+			             g.worstColumn.c_str(), g.worstColumn.empty() ? "" : ")" );
+		};
+		std::printf( "  %s, each delivered quantity against its own scale:\n", name.c_str() );
+		line( "warm against double", w );
+		line( "cold against double", c );
+		line( "warm against cold", pair );
+		std::fflush( stdout );
+		double const target = accuracyTarget();
+		BOOST_TEST_REQUIRE( w.nodes > 0 );
+		BOOST_TEST( w.worst() < target, name << ": the warm resolve is " << w.worst() << " from double's answer" );
+		BOOST_TEST( c.worst() < target, name << ": the cold solve is " << c.worst() << " from double's answer" );
+		BOOST_TEST( pair.worst() < 2.0*target, name << ": warm and cold are " << pair.worst() << " apart" );
 	}
 
 #ifdef MEQ_RUN_PATH

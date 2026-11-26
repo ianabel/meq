@@ -517,7 +517,7 @@ BOOST_AUTO_TEST_CASE( theKeyResultsMoveByAMeasuredMultipleOfTheEdgeRatios )
 	 * makes.
 	 */
 	double const multiple = bandEdgeSweepMultiple;
-	double const resolution = 2.0*5.0e-7;
+	double const resolution = 2.0*meq::test::session::accuracyTarget();
 	auto bounded = [ & ]( std::string const &label, double r, std::map<std::string, double> const &d )
 	{
 		for ( auto const &q : d )
@@ -1651,19 +1651,16 @@ BOOST_AUTO_TEST_CASE( gf1ResolvesWarmInTheMidplaneGauge )
 	double const knots = gap( warm->midplaneGaugeCrossings, reference->midplaneGaugeCrossings );
 	double const labels = std::max( std::abs( warm->psiInner - reference->psiInner )/std::abs( reference->psiInner ),
 	                                 std::abs( warm->psiBoundary - reference->psiBoundary )/std::abs( reference->psiBoundary ) );
-	// WHAT THE RUN DELIVERS: the total flux and B over the plasma's box,
-	// each against its own largest value, as the .nc's grid samples them.
-	// The state is the remainder psi_h against its own largest, which the DtN
-	// rows' conductor moments move in single (TODO): printed, not judged.
-	meq::test::session::DeliveredGap const delivered =
-		meq::test::session::deliveredGap( run, cold, 0.0, 0.75, -1.5, 1.5 );
 	std::printf( "\n  GF1 THROUGH A SESSION, midplane gauge, Omega 1%% up: warm %d Newton steps, cold %d; "
-	             "warm against cold: psi %.3e, B %.3e over %d nodes, labels %.3e, knots %.3e (the state %.3e of its "
-	             "max)\n", warm->newtonIterations, reference->newtonIterations, delivered.psi, delivered.b,
-	             delivered.nodes, labels, knots, state );
-	BOOST_TEST_REQUIRE( delivered.nodes > 0 );
-	BOOST_TEST( delivered.psi < 5.0e-7, "the warm resolve's flux is " << delivered.psi << " of its max from the cold run's" );
-	BOOST_TEST( delivered.b < 5.0e-7, "the warm resolve's B is " << delivered.b << " of its max from the cold run's" );
-	BOOST_TEST( labels < 5.0e-7, "a label is " << labels << " from the cold run's" );
-	BOOST_TEST( knots < 5.0e-7, "a knot is " << knots << " from the cold run's" );
+	             "warm against cold: labels %.3e, knots %.3e (the state %.3e of its max)\n", warm->newtonIterations,
+	             reference->newtonIterations, labels, knots, state );
+	// MEQ's ACCURACY, judged on what the run delivers -- the total flux and
+	// B over the plasma's box, the labels and the knots -- each of warm and
+	// cold against double's answer to the same problem and against each
+	// other. The state is the remainder psi_h against its own largest,
+	// which the DtN rows' conductor moments move in single (TODO): printed,
+	// not judged.
+	meq::test::session::judgeAgainstDouble( "gf1-omega-up",
+		meq::test::session::deliveredOf( run, *warm, 0.0, 0.75, -1.5, 1.5 ),
+		meq::test::session::deliveredOf( cold, *reference, 0.0, 0.75, -1.5, 1.5 ) );
 }

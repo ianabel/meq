@@ -26130,6 +26130,38 @@ accuracy (`status_tolerance`, `fit_distance`, `worst_residual`,
 `field_fit_residual`) is a residual or a tolerance, not a quantity of the
 field; it is printed, 1e-4 to 2.5e-3 of itself in single, and not judged.
 
+**Against double's answer**, the rule the checks now assert
+(`meq::test::session::judgeAgainstDouble()`): warm and cold each against
+double's record of the same problem within the target, and against each
+other within twice it. Double's records are `tests/data/session/*.txt`,
+written by the double build's own cases under
+`MEQ_SESSION_WRITE_REFERENCE` from this branch at `55056e4` plus the
+machinery, so their line columns are the OLD line pathway's (before `main`'s
+`5a82e9e`, B from `q_h`, and before dR/dV from `q_h`). Worst of warm and
+cold, each quantity against its own scale; in double every case reads
+3e-14 or less on the lattice and the labels and 2.6e-12 on the lines:
+
+| case | single | single, compensated |
+|---|---|---|
+| the rectangle: `ψ`, `B`, labels | **2.0e-6**, **5.1e-6**, 9.9e-8 | **2.2e-6**, **1.4e-6**, 2.3e-7 |
+| session mirror, four variants: `ψ`, `B`, labels, knots | 3.7e-9, 2.4e-8, 8e-9, 3.0e-7 | 3.1e-9, 7.9e-9, 8e-9, 3.0e-7 |
+| the same, the lines' field columns (old pathway) | **1.8e-6 to 2.4e-5** | **1.6e-6 to 2.7e-5** |
+| MC-3's content: `ψ`, `B`, labels, knots; lines (old pathway) | 3e-9, 8e-9, 6e-9, 3.0e-7; **1.1e-5** | 3e-9, 4e-9, 7e-9, 3.0e-7; **8.9e-6** |
+| GF1: `ψ`, `B`, labels, knots; lines (old pathway) | 4.6e-8, **7.1e-7**, 4.4e-7, **7.4e-7**; **5.3e-4** | 4.7e-8, **6.9e-7**, 3.8e-7, **7.6e-7**; **5.9e-4** |
+
+THE RECTANGLE'S MISS IS THE STATE'S, AT SINGLE'S FLOOR. Its cold solve
+against double's, block by block (`theRectanglesStateAgainstDouble`, run by
+name): `q_h` 6.0e-6, `ψ_h` 9.1e-7, the trace 6.0e-7, `ψ_ax` 8.2e-8;
+compensated 2.0e-6, 8.1e-7, 7.3e-7, 1.5e-7. Single's residual at double's
+answer, the whole iterate read from double's restart file (an instrument
+that let `Run` take a file written on the double build's mesh, whose
+vertices print in another format), is 4.89e-8, against 3.59e-8 at single's
+own answer one step on (compensated 3.79e-8 and 2.61e-8): double's answer is
+within 1.4 times single's floor, so the gap is that floor through `J⁻¹`
+(about 8 `eps` on `ψ_h`, 50 on `q_h`), not a residual defect -- M-583's
+residual at double's answer was 130 times its floor. Whether the
+post-processing (`ψ*`, the sampler) adds to the state's gap is not measured.
+
 **Setup.** As M-SESSION-14. **Reproduce.** The variables above on
 `RunSession`, `BandEdgeSweep`'s `gf1ResolvesWarmInTheMidplaneGauge` and
 `RotatingMirror`'s `midplane/warmAndColdAgainstDouble` (`MEQ_WARM_GAP_ORDER`
