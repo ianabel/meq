@@ -106,19 +106,18 @@ Raised 2026-11-25, on manta/content-solve (MEASUREMENTS.md M-SESSION-16).
     residual's float noise over their steps.
 
 ================================================================================
-MC-7: the volume route's content rows have a floor near 1e-3 per line
+MC-7: the volume route's content rows hold each line's content to 1e-2 .. 2e-3
 Raised 2026-11-26, on manta/content-solve (MEASUREMENTS.md M-SESSION-16).
 ================================================================================
 
-  Each line's delivered content misses MaNTA's by 1.1e-2 at k = 2 (p = 8)
-  whatever h, and by about 1e-3 at best at p >= 16 with a moment rule raised
-  20 orders. The user chose the volume route for the first coupled run on
-  the premise that its gap falls under refinement; as measured it does not
-  below about 1e-3. The decision is the user's (the coordinator has it).
-  Open: the level's cause (W's smoothness at the throats, or psi_h's volume
-  against the band's lines, both untested); a moment rule of its own, exact
-  past degree p k, which removes the k = 3 inversion on the coarse mesh;
-  MC-7b, which holds each line's content by construction.
+  ACCEPTED BY THE USER FOR THE FIRST COUPLED RUN; HIGH-ACCURACY RUNS NEED
+  MC-7b. Each line's delivered content misses MaNTA's by about 1e-2 at k = 2
+  (p = 8) and 2e-3 at k = 3 (p = 12), worst at the band's outer edge, and
+  the gap does not fall under h: W's fit sets it, and it plateaus near 1e-3
+  as p rises past 16. Open: the plateau's cause (W's smoothness at the band
+  edges, where the tables' extension joins C^1, or psi_h's volume against
+  the band's lines; a piecewise fit split at the edges, tried, moved the
+  error to the edge lines and was dropped).
 
 ================================================================================
 MC-7: the band re-solved inside each residual, and N in the border, are temporary
@@ -157,7 +156,10 @@ Raised 2026-11-26, on manta/content-solve (MANTA-EQUILIBRIUM-PLAN.md 8.5.2, 8.5.
   step, is the first suspect); linearise() with the N borders is written
   and not tested; the following tau's motion (stage 3) is written behind
   the refusal and not run; the session case lifts the refusal once both
-  pass.
+  pass; and the band step's chain of the moments through s reads the
+  residual's points, where the moments now read their own rule
+  (contentMomentRuleOrder()), so that chain moves to the moments' points
+  first.
 
   Stated limits of the inner solve, each with its fix:
   - s beyond the band in psi (psi_N within alpha of a label) is the band's

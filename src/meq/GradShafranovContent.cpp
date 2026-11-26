@@ -234,7 +234,26 @@ namespace meq
 			                        "species and is not carried by prefactorValue's chain" );
 	}
 
+	int GradShafranovSolver::contentMomentOrder() const
+	{
+		std::size_t degree = 0;
+		for ( auto const &rows : contentRowsValue )
+			degree = std::max( degree, rows->momentCount() - 1 );
+		return contentMomentRuleOrder( potentialFes->GetMaxElementOrder(), static_cast<int>( degree ) );
+	}
+
 	void GradShafranovSolver::plasmaPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const
+	{
+		plasmaPointsAt( state, out, -1 );
+	}
+
+	void GradShafranovSolver::momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const
+	{
+		plasmaPointsAt( state, out, contentMomentOrder() );
+	}
+
+	void GradShafranovSolver::plasmaPointsAt( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
+	                                          int order ) const
 	{
 		countedHostRead( state, __LINE__ );
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
@@ -285,14 +304,17 @@ namespace meq
 					}
 				}
 
-				mfem::IntegrationRule const &ir = sourceQuadratureRule( el, tr, sourceQuadratureExtra );
+				mfem::IntegrationRule const &ir = order < 0
+					? sourceQuadratureRule( el, tr, sourceQuadratureExtra )
+					: mfem::IntRules.Get( el.GetGeomType(), std::min( contentMomentRuleCap, order + tr.OrderW() ) );
 				for ( int i = 0; i < ir.GetNPoints(); ++i )
 				{
 					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
 					tr.SetIntPoint( &ip );
 					el.CalcShape( ip, shape );
 					tr.Transform( ip, point );
-					double const psi = shape*elfun + conductorPsiAtQuadrature( e, i );
+					double const psi = shape*elfun + ( order < 0 ? conductorPsiAtQuadrature( e, i )
+					                                             : conductorPsi( point( 0 ), point( 1 ) ) );
 					points.push_back( { e, point( 0 ), point( 1 ), psi, ip.weight*tr.Weight(), false } );
 				}
 			}
@@ -320,7 +342,7 @@ namespace meq
 		ContentSource *const content = contentSource();
 		Labels const labels = labelsOf( *content );
 		std::vector<PlasmaPoint> points;
-		plasmaPoints( state, points );
+		momentPoints( state, points );
 		std::size_t const species = contentRowsValue.size();
 		out.assign( species, {} );
 		for ( std::size_t s = 0; s < species; ++s )
@@ -585,13 +607,65 @@ namespace meq
 			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/dN" );
 		if ( reactionStabilization && !addReactionFaceColumns( state, k, gatedColumn, columns ) )
 			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/dN on a face" );
-		if ( !addSourceColumns( state, moments, gatedRow, rowPointers, nullptr, &rowReading ) )
+		// The rows on the moments' own rule (contentMomentRuleOrder()): the cut
+		// elements through addSourceColumns()'s cut reading, as the moments
+		// read them, and the fixed rule's elements on the moments' rule here,
+		// scattered as addSourceColumns() scatters, -w g/R on each shape.
+		auto noFixed = [ &step ]( double, double, double, double *g )
+		{
+			std::fill( g, g + step.momentOffset.back(), 0.0 );
+			return true;
+		};
+		if ( !addSourceColumns( state, moments, noFixed, rowPointers, nullptr, &rowReading ) )
 			throw std::logic_error( "meq::GradShafranovSolver: the content source refused its rows" );
+		{
+			std::vector<PlasmaPoint> fixedPoints;
+			momentPoints( state, fixedPoints );
+			mfem::Mesh &mesh = *potentialFes->GetMesh();
+			int const potentialStart = blockOffsets[ 1 ];
+			int const order = contentMomentOrder();
+			std::vector<double> g( moments );
+			int previous = -1;
+			mfem::Array<int> dofs;
+			mfem::IsoparametricTransformation tr;
+			mfem::Vector shape;
+			mfem::IntegrationRule const *ir = nullptr;
+			int pointInElement = 0;
+			for ( PlasmaPoint const &pt : fixedPoints )
+			{
+				if ( pt.cut )
+					continue;
+				mfem::FiniteElement const &el = *potentialFes->GetFE( pt.element );
+				if ( pt.element != previous )
+				{
+					previous = pt.element;
+					mesh.GetElementTransformation( pt.element, &tr );
+					mfem::DofTransformation doftrans;
+					potentialFes->GetElementDofs( pt.element, dofs, doftrans );
+					shape.SetSize( el.GetDof() );
+					ir = &mfem::IntRules.Get( el.GetGeomType(), std::min( contentMomentRuleCap, order + tr.OrderW() ) );
+					pointInElement = 0;
+				}
+				el.CalcShape( ir->IntPoint( pointInElement++ ), shape );
+				if ( !gatedRow( pt.radius, pt.z, pt.psi, g.data() ) )
+					throw std::logic_error( "meq::GradShafranovSolver: the content source refused its rows" );
+				for ( std::size_t m = 0; m < moments; ++m )
+				{
+					if ( g[ m ] == 0.0 )
+						continue;
+					double const factor = -pt.weight*g[ m ]/pt.radius;
+					mfem::Vector &row = momentRows[ m ];
+					for ( int j = 0; j < dofs.Size(); ++j )
+						row( potentialStart + dofs[ j ] ) += static_cast<mfem::real_t>( factor*shape( j ) );
+				}
+			}
+		}
 
 		// The moments' derivatives in the labels and the gauge's knots: point
-		// sums, element order; the cut rule's motion is added after, to both.
+		// sums on the moments' rule, element order; the cut rule's motion is
+		// added after, to both.
 		std::vector<PlasmaPoint> points;
-		plasmaPoints( state, points );
+		momentPoints( state, points );
 		std::size_t const knots = gaugeBasis ? gaugeBasis->size() : 0;
 		std::vector<double> axis( moments, 0.0 ), boundary( moments, 0.0 );
 		std::vector<std::vector<double>> knot( knots, std::vector<double>( moments, 0.0 ) );
@@ -892,9 +966,9 @@ namespace meq
 			throw std::logic_error( "meq::GradShafranovSolver::applyPotentialDerivative: refused on a face" );
 
 		// N's chain: d mu_m = int q P_m e^A dA, dA = Z e ( dphi_0 - dphi )/T, and
-		// d( M N )_j = Sum_m ( G^m N )_j d mu_m.
+		// d( M N )_j = Sum_m ( G^m N )_j d mu_m, on the moments' rule.
 		std::vector<PlasmaPoint> points;
-		plasmaPoints( state, points );
+		momentPoints( state, points );
 		std::vector<double> dMu( step.momentOffset.back(), 0.0 );
 		for ( PlasmaPoint const &p : points )
 		{

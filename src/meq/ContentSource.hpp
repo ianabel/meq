@@ -174,6 +174,29 @@ namespace meq
 	inline constexpr int contentMomentDegreeDefault = contentMomentDegree( 2 );
 
 	/**
+	 * THE MOMENTS' OWN RULE ORDER on an element of degree @a k for Legendre
+	 * weights of degree @a p: q P_m( 2 Psi - 1 ) is a polynomial of degree
+	 * p + 4 in Psi, and Psi_h one of degree k in the element's reference
+	 * coordinates, so the weight is of degree ( p + 4 ) k there, and the
+	 * volume element's R one more; e^A, smooth and not a polynomial, is read
+	 * at that order too. The residual's own rule, 2k, reads the weights short
+	 * of their degree, and on a coarse mesh that error grows with p
+	 * (MEASUREMENTS.md M-SESSION-16).
+	 *
+	 * CAPPED AT contentMomentRuleCap, MFEM's last tabulated triangle rule:
+	 * above it MFEM falls back to Grundmann-Moller, whose point count grows
+	 * with the cube of the order and whose negative weights lose accuracy
+	 * (MFEM's own warning: 2.7e-5 at order 64). So k = 2 at p = 8 is exact,
+	 * and k = 3 at p = 12 reads its degree-49 weights at order 25, which the
+	 * delivered contents measure (M-SESSION-16).
+	 */
+	inline constexpr int contentMomentRuleCap = 25;
+	inline constexpr int contentMomentRuleOrder( int k, int p )
+	{
+		return ( p + 4 )*k + 1 < contentMomentRuleCap ? ( p + 4 )*k + 1 : contentMomentRuleCap;
+	}
+
+	/**
 	 * ONE SPECIES' CONTENT ROWS (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3):
 	 * the basis l_k of its midplane density N_s( Psi ), the content's
 	 * moments b_j, and the explicit solve of the Galerkin system

@@ -1305,11 +1305,23 @@ each knot interval, and fixed for the rows. The state reaches `M` through `m ≤
 `p`, `contentMomentDegreeDefault`, is a parameter, measured against each
 line's own quadrature.
 
-**The volume route is the first coupled run's** (the user's decision of
-2026-11-26). Each line's own content is not held exactly: it differs from
-MaNTA's by the rows' error, which falls as the mesh is refined and as `k`
-rises (`RunSession`'s `theDeliveredContentsConvergeToTheContentsAskedFor`,
-→ M-SESSION-16).
+**The moments are read on their own rule**, of order `( p + 4 ) k + 1`,
+the weights' degree (`contentMomentRuleOrder()`). It is capped at 25,
+MFEM's last tabulated triangle rule. The residual's own rule, `2k`, reads
+the weights short of their degree, and on a coarse mesh that made `k = 3`
+worse than `k = 2`.
+
+**The volume route is the first coupled run's, at its measured accuracy**
+(the user's decision of 2026-11-26). Each line's own content is not held
+exactly; it differs from MaNTA's by the rows' error
+(`RunSession`'s `theDeliveredContentsConvergeToTheContentsAskedFor`,
+→ M-SESSION-16):
+- about 1e-2 at `k = 2` (`p = 8`) and 2e-3 at `k = 3` (`p = 12`), worst at
+  the band's outer edge, `ψ_N = 1 − α`;
+- the gap does not fall as `h` is refined: `W`'s fit sets it;
+- it plateaus near 1e-3 as `p` rises past 16, for a cause not identified.
+
+**High-accuracy runs need MC-7b.**
 - **Each line's delivered content is returned as a diagnostic**:
   `EquilibriumSnapshot::deliveredContents`, `Snapshot.delivered_contents` in
   Python. On each of the session's lines it is
@@ -1451,9 +1463,12 @@ Every tolerance is derived from `[accuracy] Target`. The numbers are in
    without the rank-K correction is linear. **Met.**
 2. **Each line's own content** (`RunSession`'s
    `theDeliveredContentsConvergeToTheContentsAskedFor`). The delivered
-   content's gap from the content asked for falls under refinement at
-   `k = 2` and `k = 3`, and is printed. **Red on `k`:** at PlasmaSize 0.1,
-   `k = 3`'s gap is the larger.
+   content's gap from the content asked for is printed, and is checked at
+   PlasmaSize 0.1 and 0.05 for two things:
+   - it is under the route's measured floor at its moment degree;
+   - `k = 3` is no worse than `k = 2`.
+
+   Contents held line by line are MC-7b's.
 3. **The derivatives at fixed state.** `∂R/∂( contents )` and `∂R/∂φ` within
    their ladders, and the content rows against their moments differenced.
    **Met.**

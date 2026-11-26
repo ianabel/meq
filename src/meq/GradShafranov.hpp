@@ -9822,6 +9822,15 @@ namespace meq
 			/// element order: the fixed rule on the elements the fill reached,
 			/// a cut element's inside points on the cut rule. Host only.
 			void plasmaPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const;
+			/// plasmaPoints() with the fixed rule's elements read on the
+			/// content moments' own rule (contentMomentRuleOrder()), the cut
+			/// elements on the cut rule as the residual reads them.
+			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const;
+			/// The moments' rule order: the rows' largest Legendre degree's.
+			int contentMomentOrder() const;
+			/// The two, on the residual's fixed rule ( @a order < 0 ) or on
+			/// a rule of @a order.
+			void plasmaPointsAt( mfem::Vector const &state, std::vector<PlasmaPoint> &out, int order ) const;
 
 			/// The content source the rows are for, or null without rows.
 			/// @throws std::logic_error for rows beside another source.

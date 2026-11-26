@@ -276,6 +276,8 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
     content the state delivers there -- a diagnostic, within the rows' error
     of the content asked for (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3)."""
     cfg, files = mirror_config()
+    # The midplane gauge, which a content-driven session needs: no fixed R_ref.
+    cfg["source"].pop("ReferenceRadius", None)
     here = where("content")
     with_mesh(mirror_mesh, here)
     s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)

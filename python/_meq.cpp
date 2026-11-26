@@ -1197,7 +1197,10 @@ PYBIND11_MODULE( _meq, m )
 		      "diagnostic: on each of lines()'s lines, V' < n_s > per unit psi_n "
 		      "from this state's own density along the line. The content rows "
 		      "hold the content in the volume's Galerkin sense, so each line's "
-		      "differs from the content asked for by the rows' error." );
+		      "differs from the content asked for by the rows' error: about "
+		      "1e-2 at degree 2 and 2e-3 at degree 3, worst at the band's outer "
+		      "edge, and not falling as the mesh is refined. Contents held line "
+		      "by line, to MEQ's accuracy target, are a later stage's (MC-7b)." );
 
 	py::class_<Session>( m, "Session",
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
