@@ -2666,20 +2666,26 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
       9.1e-5). A crawl is a defect report: the element fold, or the j = 0
       box's stall (M-512)? Not measured. FollowingTauSeam's cut case
       takes its power from theta 200 against 400 instead;
-    - THE COST ON THE CUT RULE: every refresh of the table and every
-      border column rebuilds each cut element's rule (1600 to 16000
-      points), where the face-point law read face points. The shipped
-      mirror-three-species, 6 threads: solve 53 s (load 8) against
-      acafa04's face-point law 10.8 s (load 3) and this branch with a
-      fixed tau 15.2 s; border assembly 51 s for 20 calls, the gradient
-      11.6 s for 3, the residual 8.2 s for 11. GF1 L0 k = 2 on the cut
-      rule, 4 threads: 80 s against acafa04's 12.7 s. A cut rule kept
-      per element at the state the table was built at, for the slopes
-      and the border columns to reuse, is the candidate; not built. On
-      the fixed rule (GF1 L0 k = 2, theta 10, 4 threads, load 3, three
-      takes): 10.7 ms a residual against acafa04's 10.2 ms, 15.7 ms a
-      gradient against 12.6 ms, border assembly 1.12 s against 0.40 s,
-      the solve 1.75 s against 1.31 s (plain tau0 = 30: 0.94 s);
+    - THE COST ON THE CUT RULE is 2.7x to 5.1x the face-point law's,
+      against a goal of 1.5x. Solve seconds, two takes each, load 3.5 to
+      7.6, against acafa04's face-point law: mirror-three-species (6
+      threads) 46.7 and 46.8 against 12.1 and 11.6; mirror-rotating (6
+      threads) 28.4 and 29.2 against 10.6 and 10.9; GF1 L0 k = 2 on the
+      cut rule (4 threads) 74.3 and 68.0 against 14.2 and 13.6. Border
+      assembly is most of it: 44.9 s of 46.7 on the three-species mirror
+      (acafa04 5.3), 70 to 77 s on GF1 (acafa04 7.1 to 7.5). Before the
+      threaded slopes (9e3ae50) the three-species mirror took 109 s;
+      the kept rules (d5aced8) take it from 53 s to 47 s, 58025 rules
+      built and 116050 reused. WHAT REMAINS IS THE INTEGRAND at the cut
+      rule's points, 1600 to 16000 per cut element: each border column
+      and each gradient runs integrateCutBorder() with the moved
+      integrand, whose c is differenced in R, z and psi at every point
+      (elementTauIntegrand()), and every refresh evaluates c there.
+      Candidates, not built: T_K on a cut rule of its own, of lower
+      order and depth (parameters with derived defaults), since T_K is
+      a stabilisation and not a consistency term; d^2F/dpsi^2 and the R
+      and z slopes of dF/dpsi from the source rather than differenced;
+      the edge motion skipped where c+ vanishes at the label (j >= 2);
     - THE MARGIN ON T_K, GF1's eleven rungs at theta 10 over tau0 = 3,
       double, 3 threads, the max error against plain tau0 = 3's L2 k = 4
       on its own rule: every rung solves on both rules. Fixed rule, steps
@@ -2692,8 +2698,20 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
       rule: L0 k = 1 17 steps, 3.82e-3; every other rung 7 steps, errors
       within 1.5x of the fixed rule's; the two rules' references 1.4e-7
       apart. L0 k = 1 CRAWLS on the fixed rule: merits 1.88e-3 to 1.87e-3
-      over steps 7 to 15, then quadratic (a crawl is a defect report;
-      M-348's face-point law crawled here too, 12 steps).
+      over steps 7 to 15, then quadratic, 20 steps against the face-point
+      law's 12 (acafa04, which never crawls there). MEQ_BORDER_LOCALISE
+      at steps 8 to 13: the full Newton step's trial raises c on element
+      238, (0.295, -0.004), from 3.9e3 to 1.1e13 and T_K from 2.7e2 to
+      4.1e14 -- F's exponential reaction -- and the trial's residual to
+      1e11 (4.5e3 at step 12), in the trace rows; the line search halves
+      7 to 12 times and accepts 2e-3 to 5e-4 of the step. The miss falls
+      as a^2 (2.9e-6 at a = 1.95e-3, 1.2e-5 at 3.9e-3), so J is the
+      residual's derivative: the Newton direction itself is long, a
+      nearly singular J at these iterates. The two paths part at step 1
+      (merits 4.36e-2 against 4.08e-2). NOT ESTABLISHED: why T_K's path
+      reaches the near-singular iterates and the face-point path does
+      not -- J's smallest singular value along both paths is the next
+      measurement. No fix.
     Acceptance still to meet: GF1 L1 k = 3 at tau0 = 3 on the resolved
     branch with c/lambda < 1; a slide test of a label through a face
     point showing no step; both builds, same bounds;
