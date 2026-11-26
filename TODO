@@ -2636,6 +2636,11 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
       on the cut rule 5 to 28 elements cross a kink at every phase at
       single's step, 4.9e-3, so its precondition fails too (double: none,
       the block seen at 21 to 9000 floors);
+    - single's theFollowingTausAssembledJacobianIsTheDerivativeOnTheCutRule
+      misses by 1.2e-2 (k = 1), 3.9e-2 (k = 2) and 9.8e-2 (k = 3) against
+      1e-3, the digits of theAssembledJacobianIsTheDerivativeAtBothLabels
+      on the same step: the residual's rounding through J^-1 (M-548,
+      M-481), not the tau's;
     - single's border check is red: at its format step, 4.9e-3, an
       element changes class at every phase of every case. At the box's
       steps, 6e-4 and 1e-2, with 26 to 60 kinked elements' rows left out,
