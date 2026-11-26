@@ -825,6 +825,105 @@ BOOST_AUTO_TEST_CASE( theBandReadsThePotentialInDouble )
 }
 
 /*
+ * STUDY: the solved vacuum's B on a fixed lattice over the box, written per
+ * build, so that single's q_h can be compared with double's at the same
+ * places (tools: diff the two files). Both routes: the packs meshed (the
+ * family's fixture) and subtracted as psi_c.
+ */
+BOOST_AUTO_TEST_CASE( printVacuumFieldForBuildComparison, *boost::unit_test::disabled() )
+{
+	char const *const build = std::is_same_v<mfem::real_t, float> ? "single" : "double";
+	std::vector<double> radius, z;
+	for ( int i = 0; i <= 20; ++i )
+		for ( int j = 0; j <= 52; ++j )
+		{
+			radius.push_back( 0.12 + 0.21*i/20.0 );
+			z.push_back( -1.3 + 2.6*j/52.0 );
+		}
+	for ( int level = 0; level <= 2; ++level )
+		for ( int route = 0; route < 2; ++route )
+		{
+			std::unique_ptr<Domain> domain = buildDomain( level, meshStem );
+			std::unique_ptr<VacuumSolve> solve;
+			meq::ConductorField conductors( machine().mu0 );
+			if ( route == 0 )
+				solve = solveMeshed( *domain, 2, defaultModes, machineCoils() );
+			else
+			{
+				conductors.add( pack( -1.0 ) );
+				conductors.add( pack( +1.0 ) );
+				conductors.setQuadratureOrder( referenceOrder );
+				solve = solveSubtracted( *domain, 2, defaultModes, conductors );
+			}
+			solve->solver->postProcess();
+			mfem::GridFunction const &q = solve->solver->flux();
+			mfem::GridFunction field( const_cast<mfem::FiniteElementSpace *>( q.FESpace() ) );
+			meq::poloidalField( q, field );
+			meq::GridSampler sampler( *domain->sub, radius, z );
+			std::vector<double> bR, bZ;
+			sampler.sampleComponentWithGradient( field, 0, bR, std::numeric_limits<double>::quiet_NaN() );
+			sampler.sampleComponentWithGradient( field, 1, bZ, std::numeric_limits<double>::quiet_NaN() );
+			std::string const name = std::string( "vacuum-field-" ) + ( route == 0 ? "meshed" : "subtracted" )
+			                         + "-k2l" + std::to_string( level ) + "-" + build + ".txt";
+			std::ofstream out( name );
+			out.precision( 17 );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				double cR = 0.0, cZ = 0.0;
+				if ( route == 1 )
+					conductors.poloidalField( radius[ m ], z[ m ], cR, cZ );
+				out << radius[ m ] << " " << z[ m ] << " " << bR[ m ] + cR << " " << bZ[ m ] + cZ << "\n";
+			}
+			std::printf( "  wrote %s\n", name.c_str() );
+		}
+}
+
+/*
+ * STUDY: the vacuum with geq's filament model of the packs subtracted as
+ * psi_c (meq::GradShafranovSolver::setConductorField()): the remainder's size
+ * over the box, and the total's distance from the packs' exact field, level
+ * by level.
+ */
+BOOST_AUTO_TEST_CASE( printFilamentRemainder, *boost::unit_test::disabled() )
+{
+	std::vector<double> radius, z;
+	for ( int i = 0; i <= 20; ++i )
+		for ( int j = 0; j <= 52; ++j )
+		{
+			radius.push_back( 0.12 + 0.21*i/20.0 );
+			z.push_back( -1.3 + 2.6*j/52.0 );
+		}
+	meq::ConductorField const filaments = geqFilaments();
+	std::shared_ptr<meq::CoilSet> const packs = machineCoils();
+	for ( int level = 0; level <= 2; ++level )
+	{
+		std::unique_ptr<Domain> domain = buildDomain( level, meshStem );
+		std::unique_ptr<VacuumSolve> solve = solveSubtracted( *domain, 2, defaultModes, filaments );
+		solve->solver->postProcess();
+		mfem::GridFunction const &q = solve->solver->flux();
+		mfem::GridFunction field( const_cast<mfem::FiniteElementSpace *>( q.FESpace() ) );
+		meq::poloidalField( q, field );
+		meq::GridSampler sampler( *domain->sub, radius, z );
+		std::vector<double> bR, bZ;
+		sampler.sampleComponentWithGradient( field, 0, bR, std::numeric_limits<double>::quiet_NaN() );
+		sampler.sampleComponentWithGradient( field, 1, bZ, std::numeric_limits<double>::quiet_NaN() );
+		double remainder = 0.0, scale = 0.0, model = 0.0, total = 0.0;
+		for ( std::size_t m = 0; m < radius.size(); ++m )
+		{
+			double cR = 0.0, cZ = 0.0, eR = 0.0, eZ = 0.0;
+			filaments.poloidalField( radius[ m ], z[ m ], cR, cZ );
+			coilField( *packs, radius[ m ], z[ m ], eR, eZ );
+			scale = std::max( scale, std::hypot( eR, eZ ) );
+			remainder = std::max( remainder, std::hypot( bR[ m ], bZ[ m ] ) );
+			model = std::max( model, std::hypot( cR - eR, cZ - eZ ) );
+			total = std::max( total, std::hypot( bR[ m ] + cR - eR, bZ[ m ] + cZ - eZ ) );
+		}
+		std::printf( "  level %d: remainder %.3e, filaments - packs %.3e, total - packs %.3e, of max |B|\n", level,
+		             remainder/scale, model/scale, total/scale );
+	}
+}
+
+/*
  * V' IS THE DERIVATIVE OF V. Five lines off one band, at psi_N = 1/2,
  * 1/2 -+ delta and 1/2 -+ 2 delta: the Richardson-extrapolated central
  * difference of V( psi ) against V' of the middle line, which is computed
@@ -867,9 +966,11 @@ BOOST_AUTO_TEST_CASE( theVolumeDerivativeIsTheDifferenceOfTheVolume )
  * at fixed s, the throats pinned to their ends by ( N + c t ) . n = 0,
  * n = ( - g', 1 ), is the Richardson-extrapolated central difference of R
  * across lines at the same s, at every node: five lines off one band at
- * psi_N = 1/2, 1/2 -+ delta, 1/2 -+ 2 delta. On the band's map both are
- * identities up to the extrapolation's O( delta^4 ) and the band's
- * truncation, the same at every level, and asserted so.
+ * psi_N = 1/2, 1/2 -+ delta, 1/2 -+ 2 delta. On the band's map V' is the
+ * difference of V up to the extrapolation's O( delta^4 ) and the band's
+ * truncation, the same at every level, and asserted so. dR/dV is q_h's
+ * (M-591), the band's R the map's: the two part by the discretisation error,
+ * and that is asserted to fall under h.
  *
  * EACH END IS ONE SEGMENT ACROSS THE LINES. A vertex where lines meet the
  * end is a kink in the band's end column X( psi, -+1 ), which its Chebyshev
@@ -897,6 +998,7 @@ BOOST_AUTO_TEST_CASE( theLinesEndOnTheBoxsFittedEnds )
 	};
 	std::printf( "\n  PY-5 on fitted ends, off the band: dR/dV against the central difference of R at fixed s, "
 	             "k = %d\n", order );
+	std::vector<double> slopeGaps;
 	for ( int level = 0; level < 3; level += 2 )
 	{
 		Solved const solved = solveVacuum( level, order );
@@ -935,14 +1037,16 @@ BOOST_AUTO_TEST_CASE( theLinesEndOnTheBoxsFittedEnds )
 		             "dR/dV against the difference, worst %.3e relative, at the throats %.3e\n", level,
 		             offEnd, vGap, worst/scale, worstEnds/scale );
 		std::fflush( stdout );
-		// Measured in double: 4e-16 m; 2.0e-8 and 2.5e-10; 6.6e-7, the
-		// extrapolation's. Single's dR/dV reads 2.1e-6 at level 2, the float
-		// data differentiated (M-585).
+		// Measured in double: 4e-16 m; V' 2.0e-8 and 2.5e-10.
 		BOOST_TEST( offEnd < 1.0e-12, "level " << level << ": a throat node is " << offEnd << " m off its end" );
 		BOOST_TEST( vGap < 1.0e-7, "level " << level << ": V' and the difference of V part by " << vGap );
-		BOOST_TEST( worst/scale < 5.0e-6, "level " << level << ": dR/dV and the difference of R part by "
-		            << worst/scale );
+		slopeGaps.push_back( worst/scale );
 	}
+	// dR/dV is q_h's (M-591), R the band's: they part by the discretisation
+	// error, which falls under h -- measured 2.1e-5 to 1.1e-6 in double, two
+	// levels, nineteenfold.
+	BOOST_TEST( slopeGaps.back() <= slopeGaps.front()/8.0, "dR/dV and the difference of R part by "
+	            << slopeGaps.front() << " at level 0 and " << slopeGaps.back() << " at level 2" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

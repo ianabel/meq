@@ -864,15 +864,19 @@ PYBIND11_MODULE( _meq, m )
 		"'vanishing' (a density: zero at each label as t^(order + 1)) or "
 		"'held' (a temperature or omega: flat at each label). order is j, the "
 		"source's edge order (F ~ t^j); smoothness 1 or 2 is the join's C^n at "
-		"the band edge; intervals 0 derives the Hermite intervals a side. The "
+		"the band edge; intervals 0 derives the Hermite intervals a side, to "
+		"tolerance against |v| + |w| (0, the default, is the accuracy "
+		"target's default, 5e-7; a run's is [accuracy] Target). The "
 		"run's own is the one [source]'s BandEdge* keys and the degree make." )
-		.def( py::init( []( double alpha, std::string const &kind, int order, int smoothness, int intervals )
+		.def( py::init( []( double alpha, std::string const &kind, int order, int smoothness, int intervals,
+		                    double tolerance )
 		      {
 		          meq::BandEdgeOptions options;
 		          options.alpha = alpha;
 		          options.edgeOrder = order;
 		          options.smoothness = smoothness;
 		          options.intervals = intervals;
+		          options.tolerance = tolerance;
 		          if ( kind != "vanishing" && kind != "held" )
 		              throw py::value_error( "meq.BandExtension: kind is 'vanishing' or 'held', not '" + kind + "'" );
 		          try
@@ -886,7 +890,8 @@ PYBIND11_MODULE( _meq, m )
 		          }
 		      } ),
 		      py::arg( "alpha" ), py::arg( "kind" ), py::kw_only(), py::arg( "order" ),
-		      py::arg( "smoothness" ) = 1, py::arg( "intervals" ) = 0 )
+		      py::arg( "smoothness" ) = 1, py::arg( "intervals" ) = 0,
+		      py::arg( "tolerance" ) = 0.0 )
 		.def_static( "kind_of_slot", []( std::string const &slot )
 		      {
 		          return meq::bandEdgeKindOfSlot( slot ) == meq::BandEdgeKind::Vanishing ? "vanishing" : "held";
