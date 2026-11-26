@@ -783,6 +783,13 @@ namespace
 		       && normalised->plasmaSupport();
 	}
 
+	std::array< double, 2 > SourceIntegrator::cutLabelValues() const
+	{
+		if ( normalised == nullptr )
+			return { 0.0, 0.0 };
+		return { normalised->supportBoundary(), normalised->supportAxis() };
+	}
+
 	bool SourceIntegrator::boxSupport() const
 	{
 		return normalised != nullptr && normalised->plasmaSupportShape() == PlasmaSupportShape::Box;
@@ -4832,6 +4839,13 @@ namespace
 					return deviceTaken;
 				}
 
+				/// The kept cut rules' builds and reuses since the solver was
+				/// built: an instrument.
+				std::array< long, 2 > keptCutCounts() const
+				{
+					return { keptCutBuilds, keptCutReuses };
+				}
+
 				ConductorField const *conductorShift() const
 				{
 					return shiftField;
@@ -5216,6 +5230,7 @@ namespace
 						return true;
 					mfem::real_t const *potential = state.HostRead() + potentialStart;
 					int const elements = static_cast<int>( area.size() );
+					prepareKeptCuts();
 					std::exception_ptr failure;
 					int refused = 0;
 					auto one = [ & ]( int e )
@@ -5284,16 +5299,16 @@ namespace
 								slope[ k ] += w*( plus[ k ] - minus[ k ] )/( 2.0*h );
 							return true;
 						};
-						CutQuadrature< mfem::real_t > cut;
-						bool const isCut = plasma != nullptr && source->cutRuleApplies() && source->carriesPlasma( e )
-						                   && source->cutElement( el, elfun, cut, e, labelRates != nullptr )
-						                      == CutClass::Cut;
+						CutQuadrature< mfem::real_t > const *const kept
+							= plasma != nullptr && source->cutRuleApplies() && source->carriesPlasma( e )
+							  ? keptCut( e, el, elfun, labelRates != nullptr ) : nullptr;
+						bool const isCut = kept != nullptr;
 						if ( isCut )
 						{
 							mfem::Vector shifted;
 							mfem::Vector const &field = source->levelSetField( e, elfun, shifted );
 							mfem::IntegrationPoint ip;
-							for ( auto const &p : cut.inside )
+							for ( auto const &p : kept->inside )
 							{
 								ip.Set2( p.x, p.y );
 								tr.SetIntPoint( &ip );
@@ -5323,9 +5338,9 @@ namespace
 								mfem::Vector local( dof );
 								local = 0.0;
 								double alongLabel = 0.0;
-								source->integrateCutBorder( el, tr, elfun, cut, []( double, double, double ) { return 0.0; },
+								source->integrateCutBorder( el, tr, elfun, *kept, []( double, double, double ) { return 0.0; },
 									&outerEdge, local, alongLabel, nullptr, &innerEdge, &moved, false );
-								std::size_t const label = cut.levelSet == 1 ? 1 : 0;
+								std::size_t const label = kept->levelSet == 1 ? 1 : 0;
 								for ( std::size_t k = 0; k < count; ++k )
 									slope[ k ] += alongLabel*( *labelRates )[ k ][ label ];
 							}
@@ -5379,11 +5394,59 @@ namespace
 				 * element loops do (MEQ_OMP_ELEMENT_LOOP) and a kernel mirrors
 				 * it under a Device.
 				 */
+				/// keptCuts sized to the mesh, before a loop reads it.
+				void prepareKeptCuts() const
+				{
+					if ( keptCuts.size() != area.size() )
+						keptCuts.assign( area.size(), {} );
+				}
+
+				/// Element @a e's cut rule at @a elfun, with its motion where
+				/// @a motion asks, from keptCuts where its inputs are the
+				/// kept ones and built there otherwise; null where the
+				/// element is not cut.
+				CutQuadrature< mfem::real_t > const *keptCut( int e, mfem::FiniteElement const &el,
+				                                              mfem::Vector const &elfun, bool motion ) const
+				{
+					KeptCut &kept = keptCuts[ static_cast< std::size_t >( e ) ][ motion ? 1 : 0 ];
+					std::array< double, 2 > const labels = source->cutLabelValues();
+					bool const heldOut = source->isHeldOut();
+					bool const external = source->externallyCut( e );
+					void const *const table = source->cutRuleOf( el.GetOrder() ).get();
+					mfem::Vector shifted;
+					mfem::Vector const &field = source->levelSetField( e, elfun, shifted );
+					int const dof = field.Size();
+					bool const same = kept.valid && kept.labels == labels && kept.heldOut == heldOut
+					                  && kept.external == external && kept.table == table
+					                  && kept.coefficients.size() == static_cast< std::size_t >( dof )
+					                  && std::equal( kept.coefficients.begin(), kept.coefficients.end(),
+					                                 field.GetData() );
+					if ( same )
+					{
+						MEQ_OMP( atomic update )
+						++keptCutReuses;
+					}
+					else
+					{
+						kept.cls = source->cutElement( el, elfun, kept.rule, e, motion );
+						kept.coefficients.assign( field.GetData(), field.GetData() + dof );
+						kept.table = table;
+						kept.labels = labels;
+						kept.heldOut = heldOut;
+						kept.external = external;
+						kept.valid = true;
+						MEQ_OMP( atomic update )
+						++keptCutBuilds;
+					}
+					return kept.cls == CutClass::Cut ? &kept.rule : nullptr;
+				}
+
 				void tabulate( mfem::real_t const *potential, bool gradient,
 				               std::vector< std::vector< char > > *reads = nullptr )
 				{
 					if ( !source || !potentialSpace )
 						return;
+					prepareKeptCuts();
 					std::size_t const ne = area.size();
 					follow.assign( ne, 0.0 );
 					if ( gradient )
@@ -5442,9 +5505,10 @@ namespace
 					mfem::Vector shape( dof ), point;
 					double integral = 0.0;
 
-					CutQuadrature< mfem::real_t > cut;
-					bool const isCut = plasma != nullptr && source->cutRuleApplies() && source->carriesPlasma( e )
-					                   && source->cutElement( el, elfun, cut, e, g != nullptr ) == CutClass::Cut;
+					CutQuadrature< mfem::real_t > const *const kept
+						= plasma != nullptr && source->cutRuleApplies() && source->carriesPlasma( e )
+						  ? keptCut( e, el, elfun, g != nullptr ) : nullptr;
+					bool const isCut = kept != nullptr;
 					if ( read )
 						read->push_back( isCut ? 'c' : 'f' );
 					if ( isCut )
@@ -5453,7 +5517,7 @@ namespace
 						mfem::Vector shifted;
 						mfem::Vector const &field = source->levelSetField( e, elfun, shifted );
 						mfem::IntegrationPoint ip;
-						for ( auto const &p : cut.inside )
+						for ( auto const &p : kept->inside )
 						{
 							ip.Set2( p.x, p.y );
 							tr.SetIntPoint( &ip );
@@ -5485,7 +5549,7 @@ namespace
 							mfem::Vector local( dof );
 							local = 0.0;
 							double total = 0.0;
-							source->integrateCutBorder( el, tr, elfun, cut, []( double, double, double ) { return 0.0; },
+							source->integrateCutBorder( el, tr, elfun, *kept, []( double, double, double ) { return 0.0; },
 								&outerEdge, local, total, nullptr, &innerEdge, &moved, true );
 							for ( int j = 0; j < dof; ++j )
 								g[ j ] += local( j );
@@ -5548,6 +5612,35 @@ namespace
 				std::vector<double> follow;
 				std::vector<double> followGradient;
 				bool gradientHeld = false;
+				/*
+				 * EACH CUT ELEMENT'S RULE, KEPT AT WHAT IT IS A FUNCTION OF:
+				 * the element's level-set field (its coefficients, plus
+				 * I_r psi_c's under the split), the labels it cuts at
+				 * (SourceIntegrator::cutLabelValues()) and the integrator's
+				 * rule table, with its hold-out and the device's cut flag
+				 * beside them. A table refresh, parameterSlopes() and the
+				 * border columns at one state share one build -- [ 0 ]
+				 * without the rule's motion, [ 1 ] with it -- and any change
+				 * of the state or the labels rebuilds the rules it moves,
+				 * since the key is the rule's own inputs compared exactly.
+				 * What the rule integrates -- c+ from the source's profiles,
+				 * knots and scale -- is read afresh at every call. Per
+				 * element, so the threaded loops each touch their own entry;
+				 * sized before them (prepareKeptCuts()).
+				 */
+				struct KeptCut
+				{
+					bool valid = false;
+					CutClass cls = CutClass::Outside;
+					std::vector< mfem::real_t > coefficients;
+					std::array< double, 2 > labels{ 0.0, 0.0 };
+					void const *table = nullptr;
+					bool heldOut = false;
+					bool external = false;
+					CutQuadrature< mfem::real_t > rule;
+				};
+				mutable std::vector< std::array< KeptCut, 2 > > keptCuts;
+				mutable long keptCutBuilds = 0, keptCutReuses = 0;
 				struct FacePoint
 				{
 					double x, y, psi;
@@ -5981,6 +6074,13 @@ namespace
 	{
 		return reactionStabilization
 		       && static_cast<ReactionFollowingStabilization const &>( *reactionStabilization ).deviceTableTaken();
+	}
+
+	std::array< long, 2 > GradShafranovSolver::elementTauCutRuleCounts() const
+	{
+		if ( !reactionStabilization )
+			return { 0, 0 };
+		return static_cast<ReactionFollowingStabilization const &>( *reactionStabilization ).keptCutCounts();
 	}
 
 	void GradShafranovSolver::setElementTauBlockWeight( double weight )

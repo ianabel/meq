@@ -1564,6 +1564,17 @@ namespace meq
 			/// switched on, a confined normalised source, a one-sided support.
 			bool cutRuleApplies() const;
 
+			/// The labels cutElement() cuts at: the support's boundary [ 0 ]
+			/// and axis [ 1 ] (NormalisedSource::supportBoundary(),
+			/// supportAxis()); zeros without a normalised source. With the
+			/// element's coefficients they are what a cut rule is a function
+			/// of within one solve (ReactionFollowingStabilization's kept
+			/// rules).
+			std::array< double, 2 > cutLabelValues() const;
+
+			/// Whether setExternalCutFlags() names @a element.
+			bool externallyCut( int element ) const;
+
 			/**
 			 * THE CUT RULE'S EDGE CONTRIBUTION TO A JACOBIAN-VECTOR PRODUCT on
 			 * one cut element: J^Gamma applied to @a direction, added into
@@ -1974,8 +1985,6 @@ namespace meq
 			/// holdOut().
 			bool heldOut = false;
 
-			/// Whether setExternalCutFlags() names @a element.
-			bool externallyCut( int element ) const;
 
 			/// The patch's entry for mesh element @a element, or null: the
 			/// split's patch, or the X-point element alone where it is empty.
@@ -4451,6 +4460,11 @@ namespace meq
 			/// (DevicePlasmaLoops::elementTau(), and the cut elements'
 			/// meq::DeviceCutRoute) rather than the host loop's. An instrument.
 			bool elementTauTakenOnDevice() const;
+
+			/// The per-element tau's kept cut rules: [ 0 ] built, [ 1 ] reused
+			/// at an unchanged element and labels, since the forms were built.
+			/// Zeros without the following tau. An instrument.
+			std::array< long, 2 > elementTauCutRuleCounts() const;
 
 			/**
 			 * THE EXACT CUT RULE AT THE PLASMA EDGE (meq::CutPlasmaEdge,

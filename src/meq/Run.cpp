@@ -9844,6 +9844,11 @@ int meq::Run::Impl::write()
 		             solver->batchedNonlinearGradientTaken() ? "yes" : "NO",
 		             solver->sourceRuleIsExplicit() ? "yes" : "NO",
 		             solver->deviceIntegrandTaken() ? "yes" : "NO" );
+		{
+			std::array< long, 2 > const kept = solver->elementTauCutRuleCounts();
+			if ( kept[ 0 ] + kept[ 1 ] > 0 )
+				std::printf( "MEQ:   the per-element tau's cut rules: %ld built, %ld reused\n", kept[ 0 ], kept[ 1 ] );
+		}
 		// TWO PREDICATES ABOUT THE SAME PAIR OF LEGS, AND THEY ANSWER
 		// DIFFERENT QUESTIONS. CanBatchLocalSolve() is about the
 		// SINGLE-column overloads' element solves; CanBatchNPCTraversal() is
