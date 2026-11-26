@@ -8838,6 +8838,8 @@ meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
 		                    std::vector<double> &bZZ )
 	{
 		meq::GridSampler sampler( *self->solveMesh, radius, z );
+		// A throat node reads the support's side of q~ (sampleField()).
+		sampler.preferSide( self->solver->throatSides() );
 		if ( self->shape )
 		{
 			meq::BoundaryShape const *curve = self->shape.get();
@@ -9425,6 +9427,10 @@ void meq::Run::Impl::sampleField( std::vector<double> const &radius, std::vector
 	// nodes. Linear in @a poloidal, so a direction of q_h is sampled by it
 	// with withConductors false.
 	meq::GridSampler sampler( *solveMesh, radius, z );
+	// A NODE ON A BOX'S END READS THE SUPPORT'S SIDE: q~ is two-valued across
+	// the ends (GradShafranovSolver::throatSides()), and the throat's B is
+	// the support side's, a smooth maximum there (the user, 2026-11-26).
+	sampler.preferSide( solver->throatSides() );
 	if ( shape )
 	{
 		meq::BoundaryShape const *curve = shape.get();

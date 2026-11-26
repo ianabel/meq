@@ -7910,8 +7910,23 @@ namespace meq
 			/// building psi~ and q~ of other fields on the same spaces --
 			/// a tangent's, say -- applies rather than paying the quadratures
 			/// again. Built on first use after postProcess(); rebuilt when the
-			/// spaces change. @throws std::logic_error before postProcess().
+			/// spaces change. q~ is two-valued across a box mirror's ends,
+			/// split by throatSides(). @throws std::logic_error before
+			/// postProcess().
 			ContinuousInterpolant const &continuousInterpolant() const;
+
+			/**
+			 * A BOX MIRROR'S ENDS AS A SIDE PER ELEMENT: -1 beyond the ends,
+			 * +1 on the support's side, so the faces between are the box's end
+			 * faces. Ends fitted to the field by the elements of
+			 * meq::beyondThroatAttribute; ends that are the plane |z| = z_edge
+			 * by SourceIntegrator::throatMembership(). Empty without a box,
+			 * and where neither marks an element. What q~ is split across
+			 * (continuousInterpolant()): the band reads each throat's B from
+			 * the support side's q~, a smooth maximum there (the user,
+			 * 2026-11-26).
+			 */
+			std::vector< signed char > throatSides() const;
 
 			/// The normally continuous total flux qhat_h in RT_k, in DarcyForm's
 			/// sign convention because that is the one the constraint equation it

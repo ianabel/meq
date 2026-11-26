@@ -312,6 +312,45 @@ namespace meq
 		}
 	}
 
+	int GridSampler::preferSide( std::vector<signed char> const &sides )
+	{
+		if ( sides.empty() )
+			return 0;
+		if ( static_cast<int>( sides.size() ) != mesh.GetNE() )
+			throw std::invalid_argument( "meq::GridSampler::preferSide: one side per element" );
+		mfem::Table const &neighbours = mesh.ElementToElementTable();
+		mfem::IsoparametricTransformation transformation;
+		mfem::Vector physical( 2 );
+		int moved = 0;
+		for ( std::size_t at = 0; at < element.size(); ++at )
+		{
+			int const e = element[ at ];
+			if ( e < 0 || sides[ static_cast<std::size_t>( e ) ] >= 0 || offsetR[ at ] != 0.0 || offsetZ[ at ] != 0.0 )
+				continue;
+			physical( 0 ) = radiusOf( at );
+			physical( 1 ) = heightOf( at );
+			int const *row = neighbours.GetRow( e );
+			for ( int k = 0; k < neighbours.RowSize( e ); ++k )
+			{
+				int const n = row[ k ];
+				if ( sides[ static_cast<std::size_t>( n ) ] <= 0 )
+					continue;
+				mesh.GetElementTransformation( n, &transformation );
+				mfem::IntegrationPoint reference;
+				if ( transformation.TransformBack( physical, reference, inverseTransformTolerance() )
+				     == mfem::InverseElementTransformation::Inside )
+				{
+					element[ at ] = n;
+					point[ at ] = reference;
+					groupsValid = false;
+					++moved;
+					break;
+				}
+			}
+		}
+		return moved;
+	}
+
 	void GridSampler::buildGroups() const
 	{
 		if ( groupsValid )

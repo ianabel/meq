@@ -147,6 +147,21 @@ namespace meq
 	 * meeting there, folded into one row per vertex whose terms run in element
 	 * order; the edge and cell systems are buildContinuousFields()'s, solved in
 	 * double. The spaces must be the ones buildContinuousFields() accepts.
+	 *
+	 * q~ TWO-VALUED ACROSS A SET OF FACES, WHEN ASKED: @a sides gives each
+	 * element a side, +1 or -1, and every interior face between elements of
+	 * opposite sides is SPLIT -- q~'s space is built on a copy of the mesh
+	 * whose vertices on those faces are doubled for the -1 side's elements,
+	 * so each side's edge moments are its own q*'s trace and each side's
+	 * vertex value the mean over that side's elements alone. q~ is
+	 * continuous everywhere on either side; psi~ is not split. A box
+	 * mirror's ends (GradShafranovSolver::throatSides()): the band's B at a
+	 * throat is then the support side's, and a smooth maximum there rather
+	 * than the two sides' mean (the user, 2026-11-26). The copy keeps every
+	 * element's number and its vertices' order, so q~ is evaluated at an
+	 * element and a reference point of the solve's own mesh. Empty @a sides,
+	 * or no face between opposite sides, is the unsplit interpolant, bit for
+	 * bit.
 	 */
 	class ContinuousInterpolant
 	{
@@ -160,10 +175,13 @@ namespace meq
 				Device
 			};
 
-			/// @throws std::invalid_argument as buildContinuousFields() does.
+			/// @throws std::invalid_argument as buildContinuousFields() does,
+			///         for @a sides not one per element, and for a split
+			///         asked of a nonconforming mesh.
 			ContinuousInterpolant( mfem::FiniteElementSpace const &potential,
 			                       mfem::FiniteElementSpace const &flux,
-			                       mfem::FiniteElementSpace const &trace );
+			                       mfem::FiniteElementSpace const &trace,
+			                       std::vector<signed char> const &sides = {} );
 
 			/// psi~ and q~ of fields on the spaces this was built for, on output
 			/// spaces this interpolant shares with every result. Under a Device
@@ -174,10 +192,15 @@ namespace meq
 			                        mfem::GridFunction const &trace,
 			                        Route route = Route::Automatic ) const;
 
-			/// Whether this was built for exactly these spaces, unchanged since.
+			/// Whether this was built for exactly these spaces, unchanged since,
+			/// and split by exactly @a sides.
 			bool builtFor( mfem::FiniteElementSpace const &potential,
 			               mfem::FiniteElementSpace const &flux,
-			               mfem::FiniteElementSpace const &trace ) const;
+			               mfem::FiniteElementSpace const &trace,
+			               std::vector<signed char> const &sides = {} ) const;
+
+			/// How many faces q~ is two-valued across.
+			int splitFaces() const { return splitFaceCount; }
 
 			/// Whether the last apply() ran its stages on the device.
 			bool lastRanOnDevice() const { return ranOnDevice; }
@@ -193,6 +216,8 @@ namespace meq
 			LinearBlocks potentialBlocks[ 3 ];
 			LinearBlocks fluxBlocks[ 2 ][ 3 ];
 			mutable bool ranOnDevice = false;
+			std::vector<signed char> sideData;
+			int splitFaceCount = 0;
 			/// The output collections and spaces, shared with every result.
 			struct OutputSpaces;
 			std::shared_ptr<OutputSpaces> output;

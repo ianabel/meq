@@ -688,30 +688,142 @@ namespace meq
 		}
 	}
 
+	namespace
+	{
+		/*
+		 * A COPY OF @a mesh WITH THE FACES BETWEEN OPPOSITE @a sides SPLIT:
+		 * each vertex on such a face doubled, the twin taken by the -1 side's
+		 * elements (and the boundary elements beside them), so the face is a
+		 * boundary face of each side. Every element keeps its number, its
+		 * geometry, its attribute and its vertices' order -- an element and a
+		 * reference point name the same physical point in both meshes -- and
+		 * a curved mesh's nodes are carried element by element at the new
+		 * space's own nodal points. Null where no face is split.
+		 */
+		std::unique_ptr<mfem::Mesh> splitAcross( mfem::Mesh const &mesh, std::vector<signed char> const &sides,
+		                                         int &splitFaces )
+		{
+			splitFaces = 0;
+			int const elements = mesh.GetNE();
+			std::vector<int> twin( static_cast<std::size_t>( mesh.GetNV() ), -1 );
+			int twins = 0;
+			mfem::Array<int> faceVertices;
+			for ( int f = 0; f < mesh.GetNumFaces(); ++f )
+			{
+				int one = -1, two = -1;
+				mesh.GetFaceElements( f, &one, &two );
+				if ( one < 0 || two < 0
+				     || sides[ static_cast<std::size_t>( one ) ]*sides[ static_cast<std::size_t>( two ) ] >= 0 )
+					continue;
+				++splitFaces;
+				mesh.GetFaceVertices( f, faceVertices );
+				for ( int i = 0; i < faceVertices.Size(); ++i )
+					if ( twin[ static_cast<std::size_t>( faceVertices[ i ] ) ] < 0 )
+						twin[ static_cast<std::size_t>( faceVertices[ i ] ) ] = mesh.GetNV() + twins++;
+			}
+			if ( splitFaces == 0 )
+				return nullptr;
+			if ( mesh.Nonconforming() )
+				throw std::invalid_argument( "meq::ContinuousInterpolant: q~ split across faces is built on a "
+				                             "conforming mesh, and this one is nonconforming" );
+
+			auto out = std::make_unique<mfem::Mesh>( mesh.Dimension(), mesh.GetNV() + twins, elements,
+			                                         mesh.GetNBE(), mesh.SpaceDimension() );
+			for ( int v = 0; v < mesh.GetNV(); ++v )
+				out->AddVertex( mesh.GetVertex( v ) );
+			std::vector<int> original( static_cast<std::size_t>( twins ) );
+			for ( int v = 0; v < mesh.GetNV(); ++v )
+				if ( twin[ static_cast<std::size_t>( v ) ] >= 0 )
+					original[ static_cast<std::size_t>( twin[ static_cast<std::size_t>( v ) ] - mesh.GetNV() ) ] = v;
+			for ( int t = 0; t < twins; ++t )
+				out->AddVertex( mesh.GetVertex( original[ static_cast<std::size_t>( t ) ] ) );
+			auto remap = []( mfem::Element *element, std::vector<int> const &to )
+			{
+				int *vertices = element->GetVertices();
+				for ( int i = 0; i < element->GetNVertices(); ++i )
+					if ( to[ static_cast<std::size_t>( vertices[ i ] ) ] >= 0 )
+						vertices[ i ] = to[ static_cast<std::size_t>( vertices[ i ] ) ];
+			};
+			for ( int e = 0; e < elements; ++e )
+			{
+				mfem::Element *element = mesh.GetElement( e )->Duplicate( out.get() );
+				if ( sides[ static_cast<std::size_t>( e ) ] < 0 )
+					remap( element, twin );
+				out->AddElement( element );
+			}
+			for ( int b = 0; b < mesh.GetNBE(); ++b )
+			{
+				mfem::Element *element = mesh.GetBdrElement( b )->Duplicate( out.get() );
+				int adjacent = -1, info = -1;
+				mesh.GetBdrElementAdjacentElement( b, adjacent, info );
+				if ( adjacent >= 0 && sides[ static_cast<std::size_t>( adjacent ) ] < 0 )
+					remap( element, twin );
+				out->AddBdrElement( element );
+			}
+			// No reordering: the elements' vertex order is the reference map.
+			out->FinalizeTopology( false );
+			out->Finalize( false, false );
+
+			if ( mfem::GridFunction const *nodes = mesh.GetNodes() )
+			{
+				mfem::FiniteElementSpace const &space = *nodes->FESpace();
+				bool const discontinuous = dynamic_cast<mfem::L2_FECollection const *>( space.FEColl() ) != nullptr;
+				out->SetCurvature( space.GetMaxElementOrder(), discontinuous, mesh.SpaceDimension(),
+				                   space.GetOrdering() );
+				mfem::GridFunction &copied = *out->GetNodes();
+				mfem::FiniteElementSpace const &target = *copied.FESpace();
+				mfem::Array<int> vdofs;
+				mfem::Vector value;
+				for ( int e = 0; e < elements; ++e )
+				{
+					mfem::FiniteElement const *fe = target.GetFE( e );
+					mfem::IntegrationRule const &at = fe->GetNodes();
+					target.GetElementVDofs( e, vdofs );
+					int const dof = fe->GetDof();
+					for ( int i = 0; i < dof; ++i )
+					{
+						nodes->GetVectorValue( e, at.IntPoint( i ), value );
+						for ( int d = 0; d < value.Size(); ++d )
+							copied( vdofs[ i + d*dof ] ) = value( d );
+					}
+				}
+			}
+			return out;
+		}
+	}
+
 	struct ContinuousInterpolant::OutputSpaces
 	{
+		/// q~'s mesh where it is split; declared first, so it outlives the
+		/// space on it.
+		std::unique_ptr<mfem::Mesh> split;
 		mfem::H1_FECollection potentialCollection, fluxCollection;
 		mfem::FiniteElementSpace potential, flux;
-		OutputSpaces( mfem::Mesh *mesh, int potentialOrder, int fluxOrder )
-			: potentialCollection( potentialOrder, 2 ), fluxCollection( fluxOrder, 2 ),
-			  potential( mesh, &potentialCollection ),
-			  flux( mesh, &fluxCollection, 2, mfem::Ordering::byNODES ) {}
+		OutputSpaces( mfem::Mesh *mesh, std::unique_ptr<mfem::Mesh> splitIn, int potentialOrder, int fluxOrder )
+			: split( std::move( splitIn ) ), potentialCollection( potentialOrder, 2 ),
+			  fluxCollection( fluxOrder, 2 ), potential( mesh, &potentialCollection ),
+			  flux( split ? split.get() : mesh, &fluxCollection, 2, mfem::Ordering::byNODES ) {}
 	};
 
 	ContinuousInterpolant::ContinuousInterpolant( mfem::FiniteElementSpace const &potential,
 	                                              mfem::FiniteElementSpace const &flux,
-	                                              mfem::FiniteElementSpace const &trace )
+	                                              mfem::FiniteElementSpace const &trace,
+	                                              std::vector<signed char> const &sides )
 		: potentialSpace( &potential ), fluxSpace( &flux ), traceSpace( &trace ),
 		  potentialSequence( potential.GetSequence() ), fluxSequence( flux.GetSequence() ),
 		  traceSequence( trace.GetSequence() ), meshSequence( potential.GetMesh()->GetSequence() ),
 		  potentialOrder( potential.GetElementOrder( 0 ) ), fluxOrder( flux.GetElementOrder( 0 ) ),
 		  potentialSize( potential.GetVSize() ), fluxSize( flux.GetVSize() ), traceSize( trace.GetVSize() ),
-		  elementCount( potential.GetMesh()->GetNE() )
+		  elementCount( potential.GetMesh()->GetNE() ), sideData( sides )
 	{
 		checkSpaces( potential, flux );
 		mfem::Mesh *mesh = potential.GetMesh();
+		if ( !sides.empty() && static_cast<int>( sides.size() ) != mesh->GetNE() )
+			throw std::invalid_argument( "meq::ContinuousInterpolant: one side per element, or none" );
 		int const split = potential.GetVSize();
-		output = std::make_shared<OutputSpaces>( mesh, potentialOrder + 1, fluxOrder );
+		std::unique_ptr<mfem::Mesh> splitMesh = sides.empty() ? nullptr : splitAcross( *mesh, sides, splitFaceCount );
+		mfem::Mesh *fluxMesh = splitMesh ? splitMesh.get() : mesh;
+		output = std::make_shared<OutputSpaces>( mesh, std::move( splitMesh ), potentialOrder + 1, fluxOrder );
 
 		// psi~: psi* in the cells and on the boundary edges, psihat's moments on
 		// the interior ones. psihat's entries sit after psi*'s.
@@ -741,10 +853,11 @@ namespace meq
 		}
 
 		// q~, a component at a time: q* in the cells and the mean of the two
-		// sides' traces on the edges.
+		// sides' traces on the edges -- on a split face, each side's own trace,
+		// the face being a boundary face of each side in q~'s mesh.
 		{
 			mfem::H1_FECollection collection( fluxOrder, 2 );
-			mfem::FiniteElementSpace out( mesh, &collection );
+			mfem::FiniteElementSpace out( fluxMesh, &collection );
 			for ( int component = 0; component < 2; ++component )
 				buildStages( out,
 					[ & ]( int e, mfem::IntegrationPoint const &ip, std::vector<std::pair<int, double>> &terms )
@@ -771,9 +884,10 @@ namespace meq
 
 	bool ContinuousInterpolant::builtFor( mfem::FiniteElementSpace const &potential,
 	                                      mfem::FiniteElementSpace const &flux,
-	                                      mfem::FiniteElementSpace const &trace ) const
+	                                      mfem::FiniteElementSpace const &trace,
+	                                      std::vector<signed char> const &sides ) const
 	{
-		return &potential == potentialSpace && &flux == fluxSpace && &trace == traceSpace
+		return sides == sideData && &potential == potentialSpace && &flux == fluxSpace && &trace == traceSpace
 		       && potential.GetSequence() == potentialSequence && flux.GetSequence() == fluxSequence
 		       && trace.GetSequence() == traceSequence
 		       && potential.GetMesh()->GetSequence() == meshSequence

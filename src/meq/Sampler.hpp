@@ -395,6 +395,19 @@ namespace meq
 			/// the file distinguishes a solved node from a continued one.
 			bool wasExtended( int i, int j ) const;
 
+			/**
+			 * EVERY LOCATED NODE OF A -1 ELEMENT THAT ALSO LIES IN A +1 FACE
+			 * NEIGHBOUR, MOVED INTO THAT NEIGHBOUR: a node on a face between
+			 * the two sides then reads the +1 side's field. @a sides, one per
+			 * element or empty for nothing to do, is
+			 * GradShafranovSolver::throatSides(): a box mirror's support and
+			 * the vacuum beyond its ends, where q~ is two-valued, and a throat
+			 * node on its end reads the support's q~. Nodes extendOutward()
+			 * filled are left alone. Call it before sampling; it returns how
+			 * many nodes moved.
+			 */
+			int preferSide( std::vector<signed char> const &sides );
+
 			/// The element holding this node, or -1 where it was not located.
 			/// For a node extendOutward() filled it is the element of its FOOT
 			/// on Gamma_h, which is the element its values were continued from

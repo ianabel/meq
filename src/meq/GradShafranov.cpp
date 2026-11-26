@@ -1,5 +1,6 @@
 #include <map>
 #include "GradShafranov.hpp"
+#include "ThroatPolygon.hpp"
 
 // For AxisConstraint::LocatedAxis, which constrains psi_ax at a zero of q_h
 // rather than at the largest nodal value of psi_h. CriticalPoints.hpp
@@ -28637,9 +28638,36 @@ namespace
 		mfem::FiniteElementSpace const &potential = *postProcessedGf.FESpace();
 		mfem::FiniteElementSpace const &flux = *enrichedFluxGf.FESpace();
 		mfem::FiniteElementSpace const &trace = *traceGf.FESpace();
-		if ( !continuousInterpolantValue || !continuousInterpolantValue->builtFor( potential, flux, trace ) )
-			continuousInterpolantValue = std::make_shared<ContinuousInterpolant const>( potential, flux, trace );
+		std::vector< signed char > const sides = throatSides();
+		if ( !continuousInterpolantValue || !continuousInterpolantValue->builtFor( potential, flux, trace, sides ) )
+			continuousInterpolantValue = std::make_shared<ContinuousInterpolant const>( potential, flux, trace, sides );
 		return *continuousInterpolantValue;
+	}
+
+	std::vector< signed char > GradShafranovSolver::throatSides() const
+	{
+		std::vector< signed char > out;
+		if ( normalisedSource == nullptr || normalisedSource->plasmaSupportShape() != PlasmaSupportShape::Box
+		     || potentialFes == nullptr )
+			return out;
+		mfem::Mesh const &mesh = *potentialFes->GetMesh();
+		if ( normalisedSource->axialBoundByElement() )
+		{
+			bool any = false;
+			out.resize( static_cast< std::size_t >( mesh.GetNE() ) );
+			for ( int e = 0; e < mesh.GetNE(); ++e )
+			{
+				bool const beyond = mesh.GetAttribute( e ) == beyondThroatAttribute;
+				out[ static_cast< std::size_t >( e ) ] = beyond ? -1 : 1;
+				any = any || beyond;
+			}
+			if ( !any )
+				out.clear();
+			return out;
+		}
+		if ( sourceIntegrator != nullptr )
+			out = sourceIntegrator->throatMembership();
+		return out;
 	}
 
 	void GradShafranovSolver::setContinuousAxis( bool wanted )
