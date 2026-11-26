@@ -35,6 +35,7 @@ add_compile_definitions(
 # unit of the same name: ConfigTests.cpp tests src/meq/Config.cpp.
 set(MEQ_UNIT_TESTS
 	BandEdgeTests
+	BandLineCoordinatesTests
 	BoundaryShapeTests
 	CoilsTests
 	ConductorFieldTests

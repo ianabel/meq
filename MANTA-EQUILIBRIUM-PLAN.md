@@ -1188,11 +1188,21 @@ where `φ_0 = φ( Ψ, 0 )`. The class is `meq::ContentSource`, an MFEM-free
 - **At a quadrature point, `σ` comes through a seam,
   `meq::LineCoordinateMap`.** The seam gives `σ( R, z )` with
   `∂σ/∂R` and `∂σ/∂z`; the cut rule's slopes read those.
-  - **Its production implementation is the inverse band**:
-    `bandCoordinatesAt()`, being built under IE-3. The band's `σ` is each
-    half's normalised arc length, DM6's `s`.
-  - Until it lands, `meq::Run` refuses a `φ` that varies along a line, by
-    name.
+  - **Its production implementation is the inverse band's**,
+    `meq::BandLineCoordinates`. It reads `( ψ, σ )` by
+    `bandCoordinatesAt()`, where the band's `σ` is the whole line's
+    normalised arc length. It converts to MaNTA's per-half
+    `s = ( σ − σ_0 )/( 1 ∓ σ_0 )`, with `σ_0( ψ )` each `ψ` node's root of
+    its line's `Z`. Its tangent along a `BandDataDirection` takes `σ`'s
+    from `BandCoordinatesTangent` and `σ_0`'s from the band's node motion.
+    Against the circle's closed form with asymmetric ends: `s` to 1.8e-7,
+    its slopes to 2.6e-6, its tangent to 2.4e-10 of a Richardson
+    difference (`BandLineCoordinatesTests`).
+  - It is not wired into the Newton. The band is a solve of its own on
+    MEQ's field, so reading `σ` at every residual needs the band's unknowns
+    in the border or the band re-solved inside an evaluation. That is the
+    open design question, beside 8.5.3's per-line rows. Until it is
+    answered, `meq::Run` refuses a `φ` that varies along a line, by name.
   - The library carries a closed-form map for the tests.
 - **A shift of `φ` by a flux function `c( Ψ )` moves no density.** It
   cancels in `A_s` exactly. It moves `F` only through the electric force on
