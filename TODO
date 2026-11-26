@@ -2464,21 +2464,55 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     tie); the border columns' dT_K/dp, the cut rule's edge motion along the
     label that cuts an element included; addReactionFaceExcess()'s N'(x)t
     through g_K; the frozen reconstruction and its tangent;
-    MirrorBoxCutRule's thePerElementTausAssembledJacobianIsTheDerivative.
+    the batched route and the device seam: under AssemblyMode::Batched the
+    faces are the seam's or the element loop's, and through the seam T_K
+    and g_K are kernels' (DevicePlasmaLoops::elementTau(), the cut
+    elements' CutQuantity::ElementTau and ElementTauRow on
+    meq::DeviceCutRoute) and the block goes in through NPCGradient( ...,
+    dtau, tauGrad ); a source motion's reconstruction tangent beside the
+    cut rule (SourceMotion carries the labels' rates); MirrorBoxCutRule's
+    thePerElementTausAssembledJacobianIsTheDerivative at theta = 10 with
+    the ladder's own bound and the block's control, and the following
+    tau's border check, both counting every kink their steps cross (the
+    border check leaves out the rows of the elements that cross one: at
+    j = 2 a cut element's inside rule has points with c near zero, and at
+    sigma = +1, k = 2 one to five elements cross one at every phase).
     OPEN:
-    - reconstructFields()'s tangent along a source motion beside the cut
-      rule refuses: a SourceMotion does not name the labels it moves, whose
-      edge motion dT_K/dp needs; tangentSourceMotion() knows them;
-    - the batched and device route: AssemblyMode::Batched refuses the
-      following tau (MFEM's batched face gradient does not call the
-      block) and the device seam declines it; upstream's NPCGradient(
-      x, x_tr, g, tau, dtau, tauGrad[, cutElements, cutBlocks] ) carries
-      the block (meq-integration 8de24c2058, both installs; the reply in
-      ../HDG-ELEMENT-TAU-REPLY-FROM-HDGDEV.md, inbox, delete once
-      actioned); the table's loop is per element and independent, for a
-      kernel; FollowingTauSeam is red on the refusal until then;
+    - single cannot see the block in the assembled check at its step: its
+      ladder floor at eps^( 1/3 ) is 1.2 to 9.4 of the direction against
+      the block's 4e-4 to 1.9e-2 (M-548's instrument floor): the miss
+      without the block is 0.056 to 0.067 of the floor at every case, and
+      on the cut rule 5 to 28 elements cross a kink at every phase at
+      single's step, 4.9e-3, so its precondition fails too (double: none,
+      the block seen at 21 to 9000 floors);
+    - single's border check is red: at its format step, 4.9e-3, an
+      element changes class at every phase of every case. At the box's
+      steps, 6e-4 and 1e-2, with 26 to 60 kinked elements' rows left out,
+      four pieces are red: psi_inner's corner at k = 1 misses by 7.3e-3
+      (sigma +1) and 1.3e-2 (sigma -1) of an interior part of 1e-4 to 1e-3
+      (double at 6e-4: 1.1e-3 at sigma -1) -- the current reads no tau, so
+      the corner is the j = 2 fixture's own instrument; and at k = 3
+      psi_inner's face part, 1.2e-3 (sigma +1) and 8.3e-4 (sigma -1), less
+      its miss of 3.3e-4 is within the bound, so there is no power;
+    - FollowingTauSeam's cut case on cuda in single is red at theta 400:
+      the seam's psi_h is 7.5e-7 from the element loop's (debug 4.4e-7,
+      theta 200 1.7e-7 on both), against 5e-7. Both solves stop at merits
+      9.3e-7 and 9.9e-7, under newtonTolerance()'s floor of 1.2e-6 one
+      quadratic step short, so the parity reads where each stopped;
+    - CutRouteParity's j = 0 box (n = 16, k = 2, fixed labels 0.30 and
+      0.02, Batched) with p' tilted to 0.30 + 0.30 Psi_N (c = 1.07) and no
+      following tau stalls: merits 6.2e-2 to 6.4e-6 in six steps, then
+      flat at 6.3e-6 for 34 more in double, 6.1e-6 to 6.3e-6 in single
+      (host, debug, cuda alike); with the per-element tau at theta 100
+      it stalls at 4.8e-6 for 30 steps in double and crawls at 5.2e-6 for
+      five in single before converging; at theta 200 it converges in nine
+      steps (double) and seven (single), with a slow middle (1.4e-4,
+      9.1e-5). A crawl is a defect report: the element fold, or the j = 0
+      box's stall (M-512)? Not measured. FollowingTauSeam's cut case
+      takes its power from theta 200 against 400 instead;
     - the table costs one more classification and quadrature pass per
-      residual, and the cut rule's motion per gradient, serial on the host;
+      residual, and the cut rule's motion per gradient, threaded on the
+      host; not yet measured against the face-point law;
     - the margin: theta 10 was measured on the face-point law (M-348,
       M-349, M-564), not re-measured on T_K.
     Acceptance still to meet: GF1 L1 k = 3 at tau0 = 3 on the resolved
