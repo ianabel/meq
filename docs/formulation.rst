@@ -238,27 +238,65 @@ criterion with a margin instead,
    \bar c_K = \frac{1}{|K|}\int_{K_p} c^+,
 
 at every face point of element :math:`K`, with :math:`\tau_b` the
-stabilisation above, :math:`c` read at the iterate, and :math:`K_p` the
-element's plasma part as the rule in force classifies it: beside the exact
-cut rule, the part of a cut element inside the plasma, on the level set the
-rule cuts; elsewhere the source's own test at each quadrature point. A mean
-over the element rather than a reading at the face point, so :math:`\tau`
-moves smoothly with the solution as a label crosses the element.
-:math:`\tau` then depends on the solution, as Nguyen, Peraire and
-Cockburn's :math:`s(u, \hat u)` does, and MEQ carries the derivative of
-:math:`T_K` in the element's unknowns into the Jacobian, the cut rule's own
-motion included, and into the border columns — the labels' and the profile
-parameters' effect on :math:`T_K`, the cut rule's motion of an element's
-edge with the label that cuts it included — so Newton is quadratic. Beside
-the cut rule the reconstruction's tangent along a label is refused. Where
-the reaction is weak — the vacuum, the edge — it is :math:`\tau_b` exactly.
-It does not lift a fold the posed problem has of its own. On the faces of an
-element it gives :math:`(k+1)\int_{\partial K}\tau\,ds/|K| \ge
+stabilisation above and :math:`K_p` the element's plasma part as the rule in
+force classifies it: beside the exact cut rule, the part of a cut element
+inside the plasma, on the level set the rule cuts; elsewhere the source's own
+test at each quadrature point. The pieces, as MEQ computes them:
+
+.. math::
+
+   c = \frac{1}{R}\,\frac{\partial F}{\partial \psi}, \qquad
+   c^+ = \max(c, 0), \qquad
+   \beta_K = \theta\,\frac{|K|}{(k+1)\,|\partial K|},
+
+with :math:`c` read at the iterate, :math:`|K|` the element's area and
+:math:`|\partial K|` its perimeter, so that :math:`T_K = \beta_K \bar c_K`.
+Under the conductor split, :math:`F` is read at the total flux,
+:math:`\psi_h` plus the conductor flux's interpolant. A mean over the element
+rather than a reading at the face point, so :math:`\tau` moves smoothly with
+the solution as a label crosses the element. **The criterion it keeps** is the
+element fold's:
+
+.. math::
+
+   \lambda_K = \frac{(k+1)}{|K|}\int_{\partial K} \tau\,ds, \qquad
+   r_K = \frac{c_K}{\lambda_K},
+
+with :math:`c_K` the largest :math:`c` over the element's quadrature points,
+and an element with :math:`r_K \ge 1` is past it. **Its derivative**, which
+Newton, the border columns and the tangents carry, is that of :math:`T_K` in
+every unknown of the element:
+
+.. math::
+
+   \frac{\partial \tau}{\partial \psi_j} =
+   \begin{cases}
+     g_{K,j} = \dfrac{\partial T_K}{\partial \psi_j}
+       & T_K > \tau_b, \\[1ex]
+     0 & \text{otherwise},
+   \end{cases}
+
+with :math:`\psi_j` the element's potential unknowns, so the face term
+:math:`\tau\,(\psi - \hat\psi)` adds to the element's rows and its faces'
+the rank-one block :math:`\sum_f \int_f (\psi - \hat\psi)\,[\phi;\mu]
+\otimes g_K`. On a cut element :math:`g_K` carries the cut rule's own motion
+of the edge along each unknown. A tie, :math:`T_K = \tau_b` exactly, takes the
+:math:`\tau_b` branch, with zero derivative. For a parameter :math:`p` that
+moves :math:`F` — a label, the current scale, a midplane gauge knot — the
+border column reads :math:`\partial T_K/\partial p` on the same branch, the
+edge motion along the label that cuts an element included. :math:`\tau` then
+depends on the solution, as Nguyen, Peraire and Cockburn's :math:`s(u, \hat u)`
+does, and MEQ carries its derivative into every block and border column of the
+Jacobian, so Newton is quadratic, and into the tangent of the reconstruction
+:math:`\psi^*`, :math:`q^*`, which a :math:`q`-driven run differentiates.
+Where the reaction is weak — the vacuum, the edge — it is :math:`\tau_b`
+exactly. It does not lift a fold the posed problem has of its own. On the
+faces of an element it gives :math:`(k+1)\int_{\partial K}\tau\,ds/|K| \ge
 \theta\,\bar c_K`, so the element's ratio to the criterion is at most
-:math:`(c_K/\bar c_K)/\theta`, :math:`c_K` the largest :math:`c` in it: below
-one wherever :math:`\theta` exceeds how far :math:`c` peaks inside the element
-above its mean. The margin that solves is set by the fold instead: on the GF1
-benchmark it is above 6, measured on the face-point law this replaces.
+:math:`(c_K/\bar c_K)/\theta`: below one wherever :math:`\theta` exceeds how
+far :math:`c` peaks inside the element above its mean. The margin that solves
+is set by the fold instead: on the GF1 benchmark it is above 6, measured on
+the face-point law this replaces.
 **Under a fixed** :math:`\tau` **a converged answer with an element past the
 criterion is refused** (:doc:`running`); the following :math:`\tau` is not
 checked. **It is the host's default**, at :math:`\theta = 10`, wherever the
@@ -284,16 +322,14 @@ it; the figures are in ``MEASUREMENTS.md``.
 
 .. important::
 
-   **Keep** :math:`\tau` **constant unless something measured says otherwise.**
-   A solution-dependent stabilisation must also supply its own derivative for
-   the Newton Jacobian, and omitting that gives "no wrong answer, only slow
-   Newton convergence" — a failure that survives a passing regression suite. A
-   constant :math:`\tau` never reaches that code path at all.
-
-   Deriving :math:`\tau` from the local *solution* is specifically not
-   advised. Scaling it by the diffusion coefficient, above, is position
-   dependent and state independent, and is the one coefficient-derived choice
-   MEQ offers.
+   **A solution-dependent** :math:`\tau` **must carry its own derivative.**
+   The following :math:`\tau` depends on :math:`\psi`, and omitting
+   :math:`\partial\tau/\partial\psi` from the Jacobian gives "no wrong
+   answer, only slow Newton convergence" — a failure that survives a passing
+   regression suite. MEQ carries it (above) into every block, border column
+   and tangent, and the suite checks the assembled Jacobian against a
+   central difference of the residual. The diffusion scaling, by contrast,
+   depends on position only and has no state derivative.
 
 .. _sign-conventions:
 

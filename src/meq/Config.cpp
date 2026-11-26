@@ -528,6 +528,17 @@ namespace meq
 			bool const prescribed = !parameters.ggPrimeFile.empty();
 			bool const driven = !parameters.safetyFactorFile.empty();
 
+			if ( source.has( "ToroidalKnotCount" ) )
+			{
+				if ( !driven )
+					source.fail( "ToroidalKnotCount", "is read only beside SafetyFactorFile, which carries g^2 "
+					             "at knots; there are none to count" );
+				parameters.toroidalKnotCount = source.getInteger( "ToroidalKnotCount" );
+				if ( parameters.toroidalKnotCount < 6 )
+					source.fail( "ToroidalKnotCount", "must be at least 6, the fewest knots g^2's spline is "
+					             "carried at; leave it out to derive it from the mesh and the polynomial degree" );
+			}
+
 			if ( prescribed && driven )
 				source.fail( "SafetyFactorFile",
 					"cannot be given beside GGPrimeFile. GGPrimeFile PRESCRIBES "
@@ -911,7 +922,7 @@ namespace meq
 		void readBandEdge( Table const & source, SourceConfig & options )
 		{
 			char const * const keys[] = { "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-			                              "BandEdgeWarningRatio" };
+			                              "BandEdgeWarningRatio", "MidplaneGaugeKnots" };
 			if ( !options.supportIsBox() )
 			{
 				for ( char const * key : keys )
@@ -934,6 +945,11 @@ namespace meq
 			options.bandEdgeIntervals = source.getIntegerOr( "BandEdgeIntervals", options.bandEdgeIntervals );
 			if ( options.bandEdgeIntervals < 0 )
 				source.fail( "BandEdgeIntervals", "must be at least 1, or 0 to derive it" );
+			options.midplaneGaugeKnots = source.getIntegerOr( "MidplaneGaugeKnots", options.midplaneGaugeKnots );
+			if ( options.midplaneGaugeKnots != 0 && options.midplaneGaugeKnots < 4 )
+				source.fail( "MidplaneGaugeKnots", "must be 0, which takes the default of 32, or at least 4: "
+				             "the knots of the midplane crossing the Newton carries as unknowns, which the "
+				             "not-a-knot interpolant needs four of" );
 			if ( source.has( "BandEdgeWarningRatio" ) )
 			{
 				options.bandEdgeWarningRatio = source.getFloat( "BandEdgeWarningRatio" );
@@ -1314,7 +1330,7 @@ namespace meq
 		// Catch a misspelt or misplaced table before anything reports a key
 		// missing from a table that is not the one the author meant to write.
 		{
-			std::initializer_list< char const * > const tables = { "mesh", "discretisation", "source", "boundary", "solver", "output", "initialguess", "adaptivity", "coils", "circuits", "conductors", "inverse" };
+			std::initializer_list< char const * > const tables = { "mesh", "discretisation", "source", "boundary", "solver", "output", "initialguess", "adaptivity", "accuracy", "coils", "circuits", "conductors", "inverse" };
 			for ( auto const & entry : document.as_table() )
 			{
 				auto matches = [ &entry ]( char const * candidate ) { return entry.first == candidate; };
@@ -1949,7 +1965,7 @@ namespace meq
 					                            "PPrimeScale", "GGPrimeScale",
 					                            "PPrimeVariable", "PPrimeFit",
 					                            "GGPrimeVariable", "GGPrimeFit",
-					                            "SafetyFactorFile", "SafetyFactorDegree",
+					                            "SafetyFactorFile", "SafetyFactorDegree", "ToroidalKnotCount",
 					                            "ToroidalFieldGuess", "R0B0", "ToroidalFlux",
 					                            "Normalised", "PsiAxis", "ConfineToPlasma", "PlasmaCurrent",
 					                            "ExcludeAttributes", "axis", "SupportShape", "AxialEdge",
@@ -2000,7 +2016,7 @@ namespace meq
 					                            "ConfineToPlasma", "ExcludeAttributes", "PlasmaCurrent", "ProfileFile",
 					                            "axis", "SupportShape", "AxialEdge", "ThroatWarningRatio", "Gauge",
 					                            "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-					                            "BandEdgeWarningRatio" } );
+					                            "BandEdgeWarningRatio", "MidplaneGaugeKnots" } );
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 
@@ -2916,7 +2932,8 @@ namespace meq
 			                            "FluxOuterCut", "MirrorLineCount",
 			                            "MirrorNodeCount", "MirrorBandEdge",
 			                            "MirrorStatusTolerance", "MirrorBandPsiNodes",
-			                            "MirrorBandSigmaNodes" } );
+			                            "MirrorBandSigmaNodes", "MirrorBandStartNodes",
+			                            "MirrorBandMaxNodes" } );
 
 			outputOptions.directory = output.getStringOr( "Directory", outputOptions.directory );
 			outputOptions.prefix = output.getStringOr( "Prefix", outputOptions.prefix );
@@ -3013,6 +3030,18 @@ namespace meq
 				output.getIntegerOr( "MirrorBandPsiNodes", outputOptions.mirrorBandPsiNodes );
 			outputOptions.mirrorBandSigmaNodes =
 				output.getIntegerOr( "MirrorBandSigmaNodes", outputOptions.mirrorBandSigmaNodes );
+			outputOptions.mirrorBandStartNodes =
+				output.getIntegerOr( "MirrorBandStartNodes", outputOptions.mirrorBandStartNodes );
+			outputOptions.mirrorBandMaxNodes =
+				output.getIntegerOr( "MirrorBandMaxNodes", outputOptions.mirrorBandMaxNodes );
+			if ( outputOptions.mirrorBandStartNodes != 0 && outputOptions.mirrorBandStartNodes < 3 )
+				output.fail( "MirrorBandStartNodes", "must be 0, which is 9, or at least 3: the first count of "
+				             "the band's counts ladder" );
+			if ( outputOptions.mirrorBandMaxNodes != 0 && outputOptions.mirrorBandMaxNodes
+			     < ( outputOptions.mirrorBandStartNodes != 0 ? outputOptions.mirrorBandStartNodes : 9 ) )
+				output.fail( "MirrorBandMaxNodes", "must be 0, which is 65, or at least the first count "
+				             "(MirrorBandStartNodes, 9 by default): it is the ladder's cap, and the cap is "
+				             "what stops it short of round-off" );
 			for ( char const *key : { "MirrorBandPsiNodes", "MirrorBandSigmaNodes" } )
 			{
 				int const count = std::string( key ) == "MirrorBandPsiNodes" ? outputOptions.mirrorBandPsiNodes
@@ -3057,7 +3086,8 @@ namespace meq
 			{
 				for ( char const *key : { "MirrorLineCount", "MirrorNodeCount", "MirrorBandEdge",
 				                          "MirrorStatusTolerance", "MirrorBandPsiNodes",
-				                          "MirrorBandSigmaNodes" } )
+				                          "MirrorBandSigmaNodes", "MirrorBandStartNodes",
+				                          "MirrorBandMaxNodes" } )
 					if ( output.has( key ) )
 						output.fail( key, "sizes a mirror's open field lines, and only a [source] "
 						             "SupportShape = \"box\" plasma has them" );
@@ -3270,6 +3300,38 @@ namespace meq
 				                 "estimated error the marked elements must carry" );
 			if ( !( adaptivityOptions.targetError > 0.0 ) )
 				adaptivity.fail( "TargetError", "must be positive" );
+		}
+
+		// [accuracy]
+		{
+			Table accuracy( document, "accuracy", sourceName, false );
+			accuracy.rejectUnknownKeys( { "Target", "BandTailTolerance", "BandStepTolerance",
+			                              "BandEdgeTolerance", "QSolveTolerance", "TracerTolerance" } );
+
+			accuracyOptions.target = accuracy.getFloatOr( "Target", accuracyOptions.target );
+			if ( !( accuracyOptions.target > 0.0 && accuracyOptions.target < 1.0 ) )
+				accuracy.fail( "Target", "must be in ( 0, 1 ): it is the relative accuracy asked of a "
+				               "final quantity, 5e-7 by default, and the tolerances that follow it are "
+				               "multiples of it" );
+			struct Override
+			{
+				char const *key;
+				std::optional< double > AccuracyConfig::*member;
+			};
+			for ( Override const &entry : { Override{ "BandTailTolerance", &AccuracyConfig::bandTailTolerance },
+			                                Override{ "BandStepTolerance", &AccuracyConfig::bandStepTolerance },
+			                                Override{ "BandEdgeTolerance", &AccuracyConfig::bandEdgeTolerance },
+			                                Override{ "QSolveTolerance", &AccuracyConfig::qSolveTolerance },
+			                                Override{ "TracerTolerance", &AccuracyConfig::tracerTolerance } } )
+			{
+				if ( !accuracy.has( entry.key ) )
+					continue;
+				double const value = accuracy.getFloat( entry.key );
+				if ( !( value > 0.0 ) || !std::isfinite( value ) )
+					accuracy.fail( entry.key, "must be finite and positive: it replaces the tolerance "
+					               "derived from Target" );
+				accuracyOptions.*( entry.member ) = value;
+			}
 		}
 	}
 

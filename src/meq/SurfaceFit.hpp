@@ -5,6 +5,7 @@
 #include <functional>
 #include <vector>
 
+#include "Accuracy.hpp"
 #include "Zernike.hpp"
 
 /*
@@ -717,7 +718,7 @@ namespace meq
 		/// number nothing downstream can use. It is a default and not a limit;
 		/// the acceptance suite lowers it where it is measuring the ITERATION
 		/// rather than the geometry.
-		double tolerance = 1.0e-10;
+		double tolerance = surfaceFitToleranceAtDefault;
 
 		/// A step that improves the worst nodal distance by less than this
 		/// fraction counts as buying nothing. The iteration grinds for tens of
@@ -738,6 +739,17 @@ namespace meq
 		/// meq::ContourTracer's corrector, which accepts after four
 		/// non-improving steps rather than after one.
 		int stallLimit = 3;
+
+		/// The fit's options at accuracy target @a target: the stop moves in
+		/// proportion (meq::surfaceFitTolerance(), 1e-10 m at the default
+		/// target), every other default is unchanged. The fit is not reached
+		/// from a configuration; a caller holding one passes it its target here.
+		static GaugeFreeFitOptions atAccuracyTarget( double target )
+		{
+			GaugeFreeFitOptions options;
+			options.tolerance = surfaceFitTolerance( target );
+			return options;
+		}
 
 		/// Singular values below this multiple of the largest are NOT INVERTED.
 		/// 1e-10 is a threshold on a cliff and not a tuning parameter: the

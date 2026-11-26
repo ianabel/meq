@@ -25500,20 +25500,12 @@ levels 1 to 3, against level 3, rates against 3 - 0.3:
 - at level 1, `k = 3` is closer to level 3 than `k = 2` in every quantity
   but one.
 
-**B at the throat nodes is red.**
+**B at the throat nodes** was red off the band's map: 2.7e-6, then 2.0e-6 of
+B against level 3, a rate of 0.43, and the same with the band held at
+65 x 2 x 65. With B from q_h, extrapolated from inside the box, it runs at
+3.9 (M-589).
 
-- **The measurement.** At `s = -+1`, against level 3, B is 2.7e-6 RMS of B at
-  level 1 and 2.0e-6 at level 2: a rate of 0.43. `k = 3` at level 1 is no
-  closer, at 3.7e-6.
-- **Not the band's truncation.** With the band held at 65 x 2 x 65, the worst
-  throat nodes at level 2 are the same: 3.6e-6 and 3.3e-6.
-- **What is not measured.** The ends are the support's cutoff, where F
-  jumps. Whether HDG's psi_h converges slowly there, or the band's reading of
-  it does, is not measured.
-- **The test.** `B_throats` is its own quantity in the case, and its two
-  assertions fail.
-
-**Single: red, and a defect of the band in single.** The band's derived
+**Single, off the band's map** (B from q_h since M-589, which mends B and the ratios): The band's derived
 field quantities stand at 1e-4 to 1e-3 in single, against their double values
 of 1e-6:
 
@@ -25539,3 +25531,397 @@ of 1e-6:
 
 MEQ's 5e-7 holds in single only for quantities that do not differentiate the
 map.
+
+### M-586
+
+**THE REMAINDER'S DATUM IS READ ON `Γ`: A TRANSFER PATH'S ENDPOINT IS ON IT
+ONLY TO `real_t`'S ROUNDING, AND `ψ_c` VARIES ACROSS IT AT ITS OWN RATE.** The
+remainder's load on the flux rows beside `Γ_h` reads `−( g − ψ_c )` at each
+path's endpoint `a( x )`. The modes `C_n` read only the direction from the
+exterior coupling's centre; `ψ_c`, FB-7's exterior conductors and the
+conductors' normal flux in the transmission rows' moments read the point. In
+single the endpoints lie off `Γ` by up to 3.4e-7 (in double 1e-16), and
+across `Γ` `ψ_c`'s normal derivative is of `ψ_c`'s size where the
+remainder's is the remainder's, so the remainder read there is off by about
+`3.4e-7 ∂ψ_c/∂ρ`: 8e-4 of the remainder's load on the three-species mirror.
+`GradShafranovSolver::ontoGamma()` moves the point along its ray onto `Γ` in
+double, for the datum's `ψ_c`, the exterior conductors and the conductor
+moments.
+
+**On `manta/session`'s three-species mirror** (`RotatingMirror`'s
+`midplane/warmAndColdAgainstDouble`, M-583's instrument and fixture; with
+M-583's fix in, before against after):
+
+| | before | after |
+|---|---|---|
+| single's load at double's borders against double's | 2.1e-8 | 5.6e-10 |
+| the same load built in single from double's coefficients, endpoints as they are / on `Γ` | 2.1e-8 / 1.2e-11 | |
+| single's residual at double's bordered answer, field rows | 2.1e-8 | 6.1e-10 |
+| each single answer against double's: `q_h`, `ψ_h` | 4.9e-5, 2.0e-4 | 4.3e-6 to 4.7e-6, 8.5e-5 |
+| warm against cold: `q_h`, `ψ_h`, trace | 3.2e-6, 7.4e-7, 8.3e-7 | 1.9e-6, 6.5e-7, 5.8e-7 |
+
+Double's residual at its own answer rounded to float is 1.6e-10, so single's
+field residual at double's answer, 6.1e-10, is now within four times the
+format's floor. What still parts the builds is in the border rows: single's
+bordered merit at double's answer is 4.9e-9, the field's part 6.1e-10, and
+single's exterior coefficients sit 1.7e-7 of the largest (2.41) from
+double's; double's Newton from either single answer takes one step from
+4.9e-9. Not located further here.
+
+**The check on `main`**, M-583's
+`border/theExteriorLoadIsTheRemaindersToWorkingPrecision`, now against the
+remainder formed in double at each endpoint moved onto `Γ`: before
+`ontoGamma()`, single 3.2e-8 and double 9.5e-17 against bounds of 3.1e-10 and
+5.8e-19 -- red in both builds, the endpoint off `Γ` by each format's
+rounding; after, 0 in both. `ConductorSubtraction` and `FreeBoundaryCoupling`
+pass in both builds.
+
+**Setup.** As M-583; the check on `fix/exterior-datum-on-gamma` from `main` at
+`1a4f83c`. **Reproduce.** As M-583.
+
+### M-589
+
+**THE BAND'S B FROM q_h; WHAT IS SLOW AT THE THROATS; SPLINE ENDS' CAPS.**
+These are `MirrorGeometry`'s converted cases (M-585), run again with B, the
+ratios and the status read from q_h at each line's own points
+(`BandFamilyOptions::field`, Run's `bandFamily()`). The geometry (R, Z, s, V,
+V', dR/dV) is still the band's.
+
+**The throat B is slow on the far side of the end, not on the support's.**
+- **Where the throat nodes lie.** On the fitted shipped mirror, the throat
+  nodes sit on the box's ends, which are element faces, and q_h is
+  two-valued there.
+- **The probe.** At fixed points a micron either side of each throat node,
+  against level 3, with `k = 2`, from level 1 to level 2:
+  - on the support's side, q_h converges at 3.0 to 4.8 line by line;
+  - beyond the end, at 1.3 to 2.7.
+  - The jump across the end at level 3 is up to 1.6e-6 of B.
+- **What was slow.** Read on the face itself, the sampler took the far
+  element for some lines: the middle line's lower throat read 8.2e-6 at
+  level 2, the far side's value. `B_throats` then ran at 2.4. Off the map's
+  derivatives it ran at 0.43 (M-585).
+- **The fix.** The family now extrapolates the ends quadratically from three
+  points inside, at 1, 2 and 3 times 1e-4 of sigma. That distance a single
+  build's coordinates resolve; a 1e-9 nudge did not, and located on the face
+  again. `B_throats` runs at 3.9 in double, against the design rate of 3.
+- **Not the cutoff's own regularity.** On the support's side q_h meets the
+  design rate.
+- **Not measured.** Why q_h beyond the end, outside the support, converges at
+  1.3 to 2.7. The band does not read it there.
+
+**Double: green.** The vacuum (k = 1, 2, 3), the asymmetric case, V', the
+fitted ends and the driver all pass. Driver rates against 3 - 0.3:
+
+| B | B_midplane | ratios | B_throats |
+|---|---|---|---|
+| 3.46 | 3.43 | 3.33 and 3.38 | 3.94 |
+
+The status mismatches the band's map gave at `k = 1` are now one line at
+level 0, where B's error is 1.4e-2. The family raises each line's threshold
+by the tail of q_h's B at the band's nodes, as the extraction did with its
+fit residual.
+
+**Single: B and the ratios mended, the band's geometry red.**
+
+| level 2 (`k = 2`) | single | double |
+|---|---|---|
+| vacuum ratio | 3.6e-6 | 1.7e-6 |
+| vacuum R_max | 8.7e-7 | 7.8e-9 |
+| vacuum dR/dV | 2.5e-4 | 4.3e-7 |
+| vacuum V | 1.8e-6 | 2.2e-7 |
+| asymmetric R_max | 1.2e-6 | 1.1e-7 |
+| driver dR_dV | 3.4e-6 | 2.8e-7 |
+
+- **B and the ratios** now converge in single. The vacuum ratio was 1.3e-3
+  off the map.
+- **What stays red:** the vacuum's dR/dV at every `k`; R_max and V at
+  `k = 2`; every quantity at `k = 3` level 1, whose double errors are under
+  1e-6; the asymmetric case's R_max, dR/dV and V; the driver's dR_dV.
+- **B itself** is also short in single: 2.66 in the vacuum at `k = 2` (7.3e-6
+  at level 2, against 3.7e-6 in double), 2.31 at `k = 3`, and 2.50 in the
+  asymmetric case.
+- **The cause is the band's data.**
+  - ψ~ is evaluated in float, so each node sits on a contour carrying float
+    noise. The band's Newton stops at 64 epsilon of that data. With the
+    tolerance at double's epsilon, or at 1e-12, it did not converge in 6
+    minutes, refining rung after rung.
+  - The positions are therefore good to about 1e-6, and dR/dV, which
+    differentiates them across psi nodes, to about 1e-4.
+
+
+**Single, with ψ~ read in double (the user's decision).**
+`meq::inverseBandFlux()` now evaluates ψ~ and its gradient in double
+arithmetic from the float degrees of freedom, at the point itself. That
+covers the element's map, a double Newton for the reference point, and a
+nodal basis on the element's own nodes through a double Vandermonde. It is the
+single-precision rule's limited promotion at an amplifier, and the band's
+Newton then runs to double's epsilon.
+
+`theBandReadsThePotentialInDouble`:
+
+| | double | single |
+|---|---|---|
+| agreement with MFEM's own evaluation, ψ~ | 3.0e-14 | 1.8e-6 |
+| agreement, grad ψ~ | 1.1e-13 | 5.0e-5 |
+| third differences along a micron | 4.2e-16 | 5.7e-16 |
+
+In single, the disagreement is MFEM's float evaluation: the point rounded to
+float, and a float inverse map. In both builds the third differences sit at
+double's round-off, where the float evaluation sat at float's.
+
+What it changed in single, at level 2 (`k = 2`):
+
+| | before | after | double |
+|---|---|---|---|
+| vacuum dR/dV | 2.5e-4 | 1.7e-5 | 4.3e-7 |
+| asymmetric dR/dV | 1.6e-4 | 1.7e-5 | 3.8e-7 |
+| vacuum R_max | 8.7e-7 | 7.0e-7 | 7.8e-9 |
+| vacuum B | 7.3e-6 | 7.2e-6 | 3.7e-6 |
+| driver dR_dV | 3.4e-6 | 4.8e-6 | 2.8e-7 |
+
+- **The driver in single** is green in every quantity but dR_dV (rate 1.68).
+- **Still red in single:**
+  - the vacuum's R_max, B and dR/dV at k = 2;
+  - at k = 3, every quantity: its level-1 errors in double are under 1e-6;
+  - the asymmetric case's R_max, B, dR/dV and V.
+- **The cause is the solve's own data, not the evaluation.** The evaluation
+  is now smooth to double's round-off (the third differences). B is read from
+  q_h, which the band does not touch, and it differs between the builds by
+  about 4e-6 of B at level 2. That is the single solve's own error, at
+  element scale.
+- **Why dR/dV is the worst.** It differentiates the band's contours across ψ
+  nodes, so it amplifies that element-scale error in the degrees of freedom.
+  R_max reads the outer line's extreme.
+- **The other route.** Reading dR/dV and V′ from q_h along each line
+  (N + c t, and V′ = 2π∮dl/B) would carry q_h's error instead, about
+  4e-6. That is below the 1.7e-5 here, but above double's 4e-7. Not done;
+  reported first.
+
+**Spline ends' caps.** The `smoothEnds` study path took V's caps on the
+polygon while the ends were the splines through it. `BandEnds::smooth` and
+`endCap()` now integrate R^2 g' on the spline, by three-point Gauss. On the
+circle with bent spline ends, V' against the Richardson difference of V
+goes from 6.8e-2 to 1.7e-6. The 1.7e-6 is a floor, and halving delta only
+takes 4.9e-6 to it: the spline's third derivative jumps at the vertices the
+lines meet the ends between. That is the polygon's corner floor, two orders
+milder.
+
+### M-590
+
+**THE FOLLOWING `τ`'s FOLD CONTROL IS THE ELEMENT FOLD ITSELF, NOT A FAILING
+SOLVE.** `border/aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic`
+asked the mirror's stabilisation alone, `τ = 3/max(R, 0.1 m)`, to fail from
+the vacuum on three species at 2e20, `k = 2`, level 0, the fixed rule, so
+that the case exercises a following `τ`. That plain run does not fold
+cleanly: it crawls under the line search and either stalls or gets out.
+
+| build | the plain run from the vacuum |
+|---|---|
+| single, `27e2015` | stalls: merit 4.77e-4 to 4.94e-4 at damping 5e-4 from step 11, fails at step 30 |
+| single, with M-586 | crawls to 2.35e-3 over twelve damped steps, then 3.34e-4, 7.0e-6, 4.2e-8: converges in 15 |
+| double, either | stalls at 5.68e-4 at damping 5e-4, fails at step 30 |
+
+M-586's change to single's load (8e-4 of the remainder's) decides it, so the
+assertion read a line search's luck. The control now reads
+`GradShafranovSolver::elementFold()`, the criterion the driver refuses a fixed
+`τ` on, at one state, the following `τ`'s answer: a solver under the plain
+`τ` holds that state (`Options::holdStart`: a solve with no step, which
+evaluates the residual there and stops on its budget) and reports
+`c_K/λ_K` **1.3388, three of 1175 elements past 1**, the worst at
+`(0.2664, −0.0471)`; under `θ = 10` the solve reports **0.2681, none**. The
+same in both builds to the digits printed. The same hold under the following
+`τ` reads 0.2681, 8.8e-8 (double) and 8.3e-8 (single) from its solve's
+reading, the same count and worst element; the parting is not located. A
+`prepare()` without the stepless solve reads 0.0071 under either `τ`: the
+source is not normalised and the crossing not handed over until the first
+residual. The plain run's outcome is printed, not asserted: its problem is
+folded, so its crawl is the posed problem's.
+
+**Setup.** `fix/single-controls` from `main` at `5a82e9e`, both builds,
+`MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`; the A/B on `main`'s `d1d1f38`
+less `aaf82b0`'s source. **Reproduce.** `RotatingMirror
+--run_test=border/aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic`.
+
+### M-587
+
+**IN SINGLE A NEWTON TAIL THAT LANDS ON THE FORMAT'S FLOOR CANNOT SHOW ITS
+ORDER, SO `quadraticTail()` NO LONGER PASSES IT ON ROUND-OFF; THE CONTROL
+AND THE CASES COUNT STEPS INSTEAD.** `aWrongJacobianIsVisibleInTheHistory`
+went red in single when M-583 took the exterior datum's floor away: the
+control (`dF/dψ × 0.9`, `k = 2`, level 0) reads 6.44e-1, 4.90e-5, 4.08e-7,
+4.92e-9, the last triple of order 0.92, and passed `quadraticTail()`'s
+round-off branch at 7.6e-9 of its first residual, under `eps`. One change
+per row, single:
+
+| source | the control's history | `quadraticTail()` |
+|---|---|---|
+| `main` at `d1d1f38` | 6.44e-1, 4.898e-5, 4.078e-7, 4.917e-9 | passes on round-off: red |
+| less M-586 | 6.44e-1, 4.903e-5, 4.071e-7, 5.108e-9 | passes on round-off: red |
+| less M-586 and M-583 | 6.44e-1, 4.900e-5, 4.074e-7, 2.131e-8, 1.984e-8 | the stall trimmed, fewer than four residuals: green |
+
+So the control was red only because M-583's defect stalled it at 2e-8. The
+solve stops by the round-off rule in single: under the 10 `eps` gate it
+steps on while each step at least halves the residual, down to four ulps'
+worth of residual (`convergedAtRoundOff()`), about 0.04 `eps` of the first
+here. An exact Newton and a ten per cent wrong one both cross that span in
+one step and land on the floor:
+
+| run, single | history | last step's contraction |
+|---|---|---|
+| the control | …, 4.08e-7, 4.92e-9 | 1.2e-2 |
+| three species, the vacuum's curve, level 0 / 1 / 2 | …, 7.92e-8, 2.58e-9 / …, 3.84e-8, 2.58e-9 / …, 2.47e-8, 2.61e-9 | 3.3e-2 / 6.7e-2 / 1.1e-1 |
+| the coarsest mesh's ceiling, midplane at 5e19 | …, 1.68e-6, 8.39e-9 | 5.0e-3 |
+| the following `τ` at 2e20 | …, 3.42e-5, 8.33e-8 | 2.4e-3 |
+
+and the step before the last is no better: 9.5e-4, 7.1e-4, 3.3e-4 and
+4.6e-3 exact against the control's 8.3e-3. Under MFEM's compensated residual
+and assembly the floor halves (the control 4.56e-9, the exact runs 1.1e-9 to
+1.2e-9) and the overlap stays (1.1e-2 against 1.5e-2 to 4.9e-2): the floor is
+the state's own ulps, which no evaluation compensates. Asking the last step
+to contract by 2e-3 -- double's round-off premise, 2e-15 under a 1e-12
+target -- fails the control and four exact cases alike, and in double adds
+nothing: the double control already fails on its level, 7.7e-13 of its first
+residual.
+
+**What the tests assert now.** `quadraticTail()` refuses a single history
+whose last triple's order is 1.5 or less and that ends within `eps` of its
+first residual, and says why; `tailIsReadable()` prints the notice beside
+M-219's, and the cases assert their steps to the floor against double's for
+the same case: three species at every level 3 (single 3), the coarsest mesh's
+three arms 3, 3 and 4 (single 3, 2 and 3), the following `τ` 5 (single 4).
+The control asserts in both builds that the wrong Jacobian takes more steps
+to the floor than the exact one on the same problem: 5 against 3 in double,
+3 against 2 in single. Double's verdicts are unchanged: `solve`, `midplane`,
+`vacuum_gauge`, `border` and `route` green in both builds.
+
+**Setup.** `fix/single-controls` from `main` at `5a82e9e` (the A/B on
+`d1d1f38`), `MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`. **Reproduce.**
+`RotatingMirror --run_test=solve`, `vacuum_gauge`, `border`.
+
+### M-591
+
+**SINGLE AGAINST DOUBLE BY PLACE; dR/dV FROM q_h; THE FILAMENT-SUBTRACTED
+VACUUM.** All measurements at `k = 2`, `MKL_NUM_THREADS = 1`, on branch
+`single-vacuum-q`.
+
+**1. Single's q_h against double's, at the same places.** This uses
+`MirrorGeometry`'s `vacuum/printVacuumFieldForBuildComparison` and
+`MirrorInverseBand`'s `printBandForBuildComparison` (disabled studies: a
+lattice over the box, written per build).
+
+| case | |B| single - double, worst (rms) of max |B| |
+|---|---|
+| vacuum, packs meshed, levels 0, 1, 2 | 2.7e-6 (7.4e-7), 3.9e-6 (9.0e-7), 8.3e-6 (1.6e-6) |
+| vacuum, packs subtracted as psi_c, levels 0-2 | 3.0e-9 to 3.3e-9 |
+| shipped rotating mirror through `Run` | 5.7e-8 (psi* 3.8e-9) |
+
+- **The vacuum fixtures.** The meshed packs carry M-294's single floor: the
+  coils' 5.9 MA solved in float, Newton stagnating at 1.4-2.3e-6. It grows
+  with level, as a float solve's conditioning does.
+- **Not a datum defect.** It is not the M-583 / M-586 kind: the source is
+  already formed in double and rounded once. The subtracted route has no
+  such floor.
+- **The shipped mirror.** Its band nodes at 33 x 2 x 33 agree to 3.7e-9 of
+  the extent. Its family at psi_N = 0.2, 0.5 and 0.8 agrees in R, Z, V, V', B,
+  the ratios and dR/dV to 1e-7 or better.
+
+**2. The map's dR/dV at the band's edge lines.** In `MirrorGeometry`'s driver
+(MirrorBandEdge 0.05, five lines, the band at 65 x 2 x 33), single and double
+agree to 1e-7 or better in every slot except one: dR/dV differs by 3.8e-5,
+only at the midplane node of the two edge lines (psi_N 0.05 and 0.95). The
+interior lines agree to 1e-8. That is the nodes' 1e-8 amplified by about N^2
+by the one-sided psi-derivative of the band's Chebyshev map at its edges.
+
+**3. dR/dV from q_h (the user, 2026-11-25).** At fixed s:
+- X_psi = a n + c t, with a = 1/(R |B|) from q_h, and n and t the line's normal
+  and tangent;
+- c_s = a kappa |X_s| + L_half', pinned by X_psi . (-g', 1) = 0 on the box's
+  end and Z_psi = 0 on the midplane;
+- the integral is Gauss along each half, split at the band's sigma interfaces.
+
+V' stays the band's.
+
+| | result |
+|---|---|
+| circle closed form, plain ends (`dRdVFromAGivenFieldIsTheClosedForm`) | 2.6e-10 |
+| circle closed form, tilted ends | 1.4e-9 |
+| driver, dR_dV rate, double | 3.573 |
+| driver, dR_dV rate, single | 3.574 |
+| vacuum, dR/dV rate in double, k = 1, 2, 3 | 1.93, 3.69, 4.98 |
+| asymmetric, dR/dV rate in double | 3.42 |
+
+- **The driver is green in single** at double's bounds, every quantity.
+- **The fitted-ends case changes meaning.** dR/dV is now q_h's and R the
+  band's, so the two part by the discretisation error. In double that is
+  2.1e-5 at level 0 and 1.1e-6 at level 2, and the case asserts that it falls.
+- **Single in the vacuum fixtures is still red:**
+  - the vacuum's R_max and B at `k = 2`, and every quantity at `k = 3`;
+  - the asymmetric case's R_max, B and V;
+  - the fitted-ends gap, flat at 2.0e-5 to 2.1e-5.
+  
+  These are all the meshed-pack floor of part 1, which q_h carries.
+
+**4. The vacuum with geq's filament model subtracted as psi_c**
+(`vacuum/printFilamentRemainder`, double):
+
+| level | remainder's |B| | filament field - pack field | total - pack field |
+|---|---|---|---|
+| 0 | 2.6e-9 | 7.3e-4 | 7.3e-4 |
+| 1 | 1.5e-9 | 7.3e-4 | 7.3e-4 |
+| 2 | — | — | — |
+
+Level 2's mesh has a vertex on a filament, at (0.8208, -1.35), and the split
+is refused there.
+
+The subtraction takes the conductors' source out of the solve, so the total
+is the filament field. The remainder is the exterior coupling alone, about
+1e-9 and without h-dependence, and the total sits 7.3e-4 from the traced pack
+field at every level. So the filament route is not an h-convergence test of
+the band against the pack field. That was reported before anything was
+changed. The fixture design stays open.
+
+### M-592
+
+**THE BAND'S TANGENTS AGAINST RICHARDSON DIFFERENCES; V′'s STALL IS THE KEPT
+LU's STEP AND THE DIFFERENCE's NOISE.** Branch `ie3`, double build, the circle
+band (`InverseBandFamilyTests`, `InverseBandTests`), the family's tangent
+(`meq::InverseBandFamilyTangent`) and the coordinates' tangent
+(`meq::BandCoordinatesTangent`) against central differences of the frozen band
+at 2e and e and their Richardson extrapolation, whose truncation is e⁴. Every
+quantity is relative to its kind's largest tangent.
+
+**1. V′ stalled at about 1e-9 under the plain central difference.** At e = 1e-4
+its error was 1.8e-9 (circle) and 6.3e-10 (tilted ends), and did not fall from
+e = 1e-3. Every other slot fell to 4.4e-10 or below.
+
+**2. Richardson, V′, against the base e and the band's step tolerance:**
+
+| base e | derived tolerance (circle, tilted) | 1e-14 (circle, tilted) |
+|---|---|---|
+| 1e-2 | 9.1e-11, 3.9e-10 | 1.8e-11, 3.7e-11 |
+| 4e-3 | 9.1e-11, 4.9e-10 | 1.0e-10, 2.6e-10 |
+| 1e-3 | 5.8e-10, 1.4e-9 | 2.8e-10, 3.4e-10 |
+| 2.5e-4 | 1.1e-9, 4.9e-9 | 1.5e-9, 3.4e-9 |
+
+R_j, by comparison, is 3.5e-12 to 9e-11 throughout.
+
+- **The difference's noise.** At 1e-14 the error falls as 1/e grows. V′ reads
+  X_ψ, which amplifies the re-solved X's round-off, so its difference is the
+  noisiest.
+- **The kept LU's step.** At the derived tolerance (a thousandth of the
+  target) it floors at 9.1e-11 and 3.9e-10 even at e = 1e-2. The kept factors
+  are the Jacobian one Newton step before the answer: the base's last steps
+  were 1.9e-12 and 1.6e-11 of the extent. At 1e-14 that step is 7e-16 and the
+  floor goes. Tightening also converges X itself further, but X's
+  unconverged part after a step of 1.6e-11 is of order its square, so the
+  floor is attributed to the lag. That attribution is inferred, not isolated
+  by refactoring at the answer.
+- **No missing term** down to 1.8e-11 (circle) and 3.7e-11 (tilted) of V′.
+- **The test bounds** are therefore the step tolerance's:
+  4 `bandStepToleranceFor( bandAccuracyTarget )`, 2e-9, at base e = 1e-2 for
+  the family and 1e-3 for the coordinates (Richardson 3.1e-11 in ψ, 2.6e-10
+  in σ).
+
+**3. The levels' column carries F_ψ.** With the problem's `sourcePsiSlope`
+zeroed on a ψ-dependent source, the band's tangent misses the central
+difference by 1.7e-4 of its scale, against 6.3e-11 with it.

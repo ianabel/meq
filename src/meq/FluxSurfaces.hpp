@@ -6,6 +6,7 @@
 
 #include "mfem.hpp"
 
+#include "Accuracy.hpp"
 #include "CriticalPoints.hpp"
 #include "GradShafranov.hpp"
 
@@ -1335,11 +1336,11 @@ namespace meq
 			/// exhausts its iterations, `fitByAngle` falls through Newton to
 			/// bisection to "take the closest point", and the surface is
 			/// reported traced with `stalledRays` in the hundreds. M-218.
-			double tolerance = newtonTolerance( 1.0e-12 );
+			double tolerance = newtonTolerance( tracerToleranceAtDefault );
 			/// What setTolerance() was asked for, unfloored: the corrector's
 			/// stop where the format reaches it. Below the format's floor
 			/// `tolerance` is the gate of the round-off stop (correct()).
-			double requestedTolerance = 1.0e-12;
+			double requestedTolerance = tracerToleranceAtDefault;
 			int maxCorrectorIterations = 30;
 			int maxPoints = 200000;
 			int circuits = 1;

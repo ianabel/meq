@@ -344,6 +344,7 @@ namespace meq
 		                            bool conductors )
 		{
 			auto tracer = std::make_unique<ContourTracer>( potential, flux );
+			tracer->setTolerance( options.tracerTolerance );
 			if ( conductors )
 				tracer->setConductorField( solver.conductorField() );
 			if ( options.gammaHMarker != nullptr )

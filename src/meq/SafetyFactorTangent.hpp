@@ -9,6 +9,7 @@
 
 #include "mfem.hpp"
 
+#include "meq/Accuracy.hpp"
 #include "meq/ContinuousField.hpp"
 #include "meq/FluxExtraction.hpp"
 #include "meq/GradShafranov.hpp"
@@ -138,7 +139,7 @@ namespace meq
 				/// the tracer's; a test holding the shape derivative to
 				/// differences of the extraction tightens it, since its noise
 				/// over the step is the differences' floor (M-412).
-				double tracerTolerance = 1.0e-12;
+				double tracerTolerance = tracerToleranceAtDefault;
 				/// Where the shape derivative gathers its node values: the
 				/// device under any Device that allows one (Automatic), or the
 				/// host loop -- the same loop, so `debug` is the host to the bit.

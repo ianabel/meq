@@ -29,7 +29,9 @@ namespace meq
 	 * on its own mesh) plus @a conductors' psi_c where given, and the exact
 	 * gradient of the two, at a batch of points located once by
 	 * meq::PointLocator; the evaluations threaded as the locator's search is
-	 * (meq::setupLoopMayThread()). @a potential and @a conductors must outlive
+	 * (meq::setupLoopMayThread()). psi~ is evaluated in double arithmetic
+	 * from its dofs, at the point itself, in either build (MEASUREMENTS.md
+	 * M-589). @a potential and @a conductors must outlive
 	 * the callback.
 	 * @throws std::runtime_error from the callback for a point off the mesh.
 	 */
@@ -41,8 +43,8 @@ namespace meq
 	std::unique_ptr<BandDenseSolver> lapackDenseSolver( std::size_t threads );
 
 	/// @a options as a solve on a solved field takes them: LAPACK's LU where
-	/// no dense solver is given, and the data's precision mfem::real_t's
-	/// where none is.
+	/// no dense solver is given, and the data's precision double's where none
+	/// is -- inverseBandFlux() reads psi~ in double from its dofs.
 	InverseBandOptions fieldBandOptions( InverseBandOptions options = InverseBandOptions() );
 
 	/**

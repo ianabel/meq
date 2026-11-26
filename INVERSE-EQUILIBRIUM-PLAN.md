@@ -155,12 +155,21 @@ a slot.
   discretisation error, so report it.
 
 ### What comes out
-Every MaNTA slot (DM4) is algebraic in X and its spectral derivatives, at any
-line (`meq::inverseBandFamily()`, into `MirrorGeometry`, column for column the
-traced extraction's):
+The geometry slots (DM4) are algebraic in X and its spectral derivatives, at
+any line (`meq::inverseBandFamily()`, into `MirrorGeometry`, column for column
+the traced extraction's). B and what reads |∇ψ| are HDG's q_h at the line's own
+points (the user, 2026-11-25):
 - R_j, Z_j at the nodes;
-- |B_pol| = |∇ψ|/R = |X_σ|/(R |D|);
-- B_mid and R_mid at σ₀, and the throat B and R at σ = ±1;
+- dR/dV at fixed s from q_h: (a n + c t)_R / V′, with a = 1/|∇ψ| = 1/(R|B|) read
+  from q_h. n and t are the line's normal and tangent, and c is pinned on the
+  box's end (X_ψ·(−g′, 1) = 0) and on the midplane (Z_ψ = 0), then integrated
+  along each half, c_s = a κ|X_s| + L_half′. Off the map, its ψ-derivative at
+  the band's edge lines amplifies round-off by about N² (→ **[M-591](MEASUREMENTS.md#m-591)**);
+- |B_pol| from q_h at each node, B_mid at σ₀, and the throat B extrapolated
+  from inside the box. The throat lies on an element face, and q_h beyond it
+  converges slower. Off the map, |X_σ|/(R |D|) amplifies the data's
+  round-off by about N²: 1e-4 to 1e-3 in single (→ **[M-589](MEASUREMENTS.md#m-589)**);
+- R_mid at σ₀, the throat R at σ = ±1;
 - V′ = dV/dψ = 2π ∫ R |D| dσ (Clenshaw–Curtis);
 - L∥ per half;
 - dR/dV at fixed s, σ₀'s motion carried;
@@ -179,8 +188,36 @@ E′ is the derivative of X with respect to MEQ's state and MaNTA's inputs:
 - **Through F:** the profiles, φ, and the held labels.
 
 Each direction is one solve with the inverse system's Jacobian, which is already
-factored at convergence. This replaces MC-6's dual-number differentiation of the
-extraction.
+factored at convergence (`InverseBandSolution::solveJacobian()`), and its
+transpose one transposed solve on the same factors (`meq::inverseBandTangent()`,
+`meq::inverseBandTangentTranspose()`). This replaces MC-6's dual-number
+differentiation of the extraction. The counts are frozen and δX is at fixed
+node index, the ψ nodes riding the edge levels. The levels' column of R_data is
+exact: the flux rows' −w_i, the interior rows' g·div/Δ (X_ψ scales as 1/Δ, Δ
+= ψ_b − ψ_a, and g·div as Δ), and F_ψ w_i, from the problem's
+`sourcePsiSlope`.
+
+The slots' tangent (`meq::InverseBandFamilyTangent`) is built once per state,
+a small dense matrix per line, and applied to any number of directions, with
+its transpose on the same matrices. A line at fixed ψ_N sits at a fixed place
+across the band, so it rides the levels too.
+- R_j, Z_j, R_mid: δX at the point plus X_σ δσ, with δσ₀ = −δZ(σ₀)/Z_σ and each
+  node's σ_j moving as (1 ± s_j) δσ₀.
+- B at every point it is read: q_h's own state derivative there, given at the
+  tangent's read points, plus ∇q_h times the point's motion. The throats are
+  the same extrapolation of three points inside, differentiated.
+- dR_mid/dψ (DM4's dR_mid/dx, times dψ/dx) by the q_h route: a/n_R at σ₀,
+  a = 1/(R|B|) from q_h and n the line's normal. That is first σ-derivatives
+  of the map and ∇q_h, with no ψ-derivative of the band.
+- V′ from δX and δX_ψ, the ψ scale's motion with the levels included, since V′
+  stays the band's; L per half from δ|X_σ| and δσ₀.
+- dR/dV is not a DM4 slot and is not linearised.
+
+MC-7 reads MaNTA's φ(ψ_N, s) at points (R, Z) inside the band:
+`meq::bandCoordinatesAt()` inverts the map by a 2×2 Newton per point, its stop
+a thousandth of the accuracy target. `meq::BandCoordinatesTangent` gives
+(δψ, δσ) at fixed (R, Z), −[X_ψ X_σ]⁻¹ δX plus the levels' motion of ψ, and its
+transpose.
 
 ## 3. Stages
 
@@ -241,6 +278,13 @@ have settled the method.
   is the natural cubic spline through the same vertices (`meq::splineEnd()`,
   `Run::InverseBandRequest::smoothEnds`): ψ geometric to 9e-10 m at 25 nodes, the
   gap to ψ̃ unmoved (M-580). It is revisited only if a slot misses 5e-7.
+  Where a vertex sits where the lines meet the ends (a test's bent polygon,
+  M-585), a line read between ψ nodes misses its end by 2.8e-5 m, and V′ and
+  dR/dV part from their differences by 1e-4, the same at every h. This waits on
+  the user. The spline has its own floor, two orders milder: its third
+  derivative jumps at its vertices. With bent spline ends, V′ against the
+  difference of V stops at 1.7e-6, once V's caps are taken on the spline
+  (`BandEnds::smooth`, M-589).
 - **ψ is smooth enough for Chebyshev** in the band: geometric in the interior,
   the corners the only floor (M-580). Elements in ψ are not needed.
 - **Where the band meets the cut rule.** In the band the inverse solve is

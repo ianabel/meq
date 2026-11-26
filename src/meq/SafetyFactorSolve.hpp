@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "Accuracy.hpp"
+
 /**
  * @file SafetyFactorSolve.hpp
  * THE GAUSS-NEWTON THAT DRIVES `q( psi )`. MFEM-free.
@@ -89,7 +91,7 @@ namespace meq
 	{
 		/// The removable residual the answer must reach, max norm, in the
 		/// rows' units (relative misfits for meq::SafetyFactorSystem).
-		double tolerance = 1.0e-9;
+		double tolerance = qSolveToleranceAtDefault;
 
 		int maxIterations = 30;
 

@@ -273,13 +273,17 @@ namespace meq
 			throw std::invalid_argument( "meq::BandEdgeExtension: the smoothness must be 1 or 2: every "
 			                             "table is a C^1 Hermite cubic, so a C^0 join could not be what "
 			                             "the source reads" );
+		if ( !( options.tolerance >= 0.0 ) )
+			throw std::invalid_argument( "meq::BandEdgeExtension: the tolerance must be positive, "
+			                             "or 0 for the accuracy target's default" );
 		if ( options.intervals < 0 )
 			throw std::invalid_argument( "meq::BandEdgeExtension: the interval count must be at least 1, "
 			                             "or 0 to derive it" );
 
 		steps = options.intervals > 0
 		        ? options.intervals
-		        : bandEdgeIntervals( kindIn, options.edgeOrder, options.smoothness );
+		        : bandEdgeIntervals( kindIn, options.edgeOrder, options.smoothness,
+		                             options.tolerance > 0.0 ? options.tolerance : bandEdgeTolerance );
 		weights = knotWeights( kindIn, options.edgeOrder, options.smoothness, steps );
 	}
 

@@ -126,6 +126,9 @@ namespace meq
 		double psi = 0.0;          ///< the level, Wb/rad
 		double normalisedFlux = 0.0;   ///< psi_N, 0 at the inner label
 		double rMidplane = 0.0;    ///< R where the line crosses z = 0
+		/// dR_mid/dpsi. The band's family fills it (meq::inverseBandFamily());
+		/// the traced extraction leaves it zero.
+		double rMidplanePrime = 0.0;
 		double volume = 0.0;       ///< V( psi ), m^3
 
 		/// dV/dpsi, m^3 rad/Wb: sign( psi_bnd - psi_inner ) 2 pi int dl/B.

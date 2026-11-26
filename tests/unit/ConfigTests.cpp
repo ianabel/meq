@@ -41,6 +41,7 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include "BandEdge.hpp"
 #include "Coils.hpp"
 #include "Config.hpp"
 #include "SourceFactory.hpp"
@@ -2939,10 +2940,13 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == meq::mirrorStatusThresholdDefault );
 	BOOST_TEST( plain.getOutput().mirrorBandPsiNodes == 0 );
 	BOOST_TEST( plain.getOutput().mirrorBandSigmaNodes == 0 );
+	BOOST_TEST( plain.getOutput().mirrorBandStartNodes == 0 );
+	BOOST_TEST( plain.getOutput().mirrorBandMaxNodes == 0 );
 
 	for ( char const * key : { "MirrorLineCount = 7", "MirrorNodeCount = 9",
 	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4",
-	                           "MirrorBandPsiNodes = 17", "MirrorBandSigmaNodes = 33" } )
+	                           "MirrorBandPsiNodes = 17", "MirrorBandSigmaNodes = 33",
+	                           "MirrorBandStartNodes = 9", "MirrorBandMaxNodes = 65" } )
 	{
 		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
 		refuses( minimal() + "\n[output]\n" + key + "\n", "output." + name );
@@ -2991,6 +2995,14 @@ BOOST_AUTO_TEST_CASE( the_safety_factor_target_replaces_the_toroidal_field_table
 	BOOST_TEST( good.getSource().getMHD().safetyFactorFile
 	            == exampleData( "q-driven-q.dat" ) );
 	BOOST_TEST( good.getSource().getMHD().toroidalFieldGuess == 2.2 );
+	// ToroidalKnotCount: 0 derives the count from the mesh; given, at least 6,
+	// and only where g^2 has knots, beside SafetyFactorFile.
+	BOOST_TEST( good.getSource().getMHD().toroidalKnotCount == 0 );
+	BOOST_TEST( parse( mhd( driven + "ToroidalKnotCount = 200\n" ) )
+	            .getSource().getMHD().toroidalKnotCount == 200 );
+	refuses( mhd( driven + "ToroidalKnotCount = 5\n" ), "source.ToroidalKnotCount" );
+	refuses( mhd( "GGPrimeFile = \"" + exampleData( "fb-ggprime.dat" ) + "\"\nToroidalKnotCount = 20\n" ),
+	         "source.ToroidalKnotCount" );
 	BOOST_TEST( good.getSource().getMHD().ggPrimeFile.empty(),
 		"a q-driven run has no gg' table, and leaving one here would let the "
 		"factory read a profile the loop is about to replace" );
@@ -4801,6 +4813,12 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		{ "MirrorBandPsiNodes = 2", "\n[output]\nMirrorBandPsiNodes = 2\n", "output.MirrorBandPsiNodes" },
 		{ "MirrorBandSigmaNodes = -1", "\n[output]\nMirrorBandSigmaNodes = -1\n",
 		  "output.MirrorBandSigmaNodes" },
+		{ "the ladder's start and cap", "\n[output]\nMirrorBandStartNodes = 5\nMirrorBandMaxNodes = 129\n", "" },
+		{ "MirrorBandStartNodes = 2", "\n[output]\nMirrorBandStartNodes = 2\n", "output.MirrorBandStartNodes" },
+		{ "MirrorBandMaxNodes below the default start", "\n[output]\nMirrorBandMaxNodes = 5\n",
+		  "output.MirrorBandMaxNodes" },
+		{ "MirrorBandMaxNodes below its start", "\n[output]\nMirrorBandStartNodes = 17\nMirrorBandMaxNodes = 9\n",
+		  "output.MirrorBandMaxNodes" },
 		{ "MirrorBandEdge = 0.5", "\n[output]\nMirrorBandEdge = 0.5\n", "output.MirrorBandEdge" },
 		{ "MirrorBandEdge = 0", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
 		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",
@@ -4847,6 +4865,78 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		"\n[boundary.xpoint]\nR = 0.5\nZ = -1.0\n[solver]\nTopologyRetry = 1\n" ) ).empty() );
 }
 
+/*
+ * [accuracy]: THE ONE TARGET, AND EVERY TOLERANCE THAT FOLLOWS IT.
+ *
+ * The default is 5e-7 and reproduces each derived tolerance exactly (the
+ * ratios are the old literals, Accuracy.hpp); an off-default target reaches
+ * each in proportion; a per-component key beats the derivation; and a target
+ * outside ( 0, 1 ) or an override that is not positive is refused.
+ */
+BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
+{
+	auto const refuses = []( std::string const & text, std::string const & key )
+	{
+		BOOST_CHECK_EXCEPTION( parse( text ), ConfigError,
+			[&]( ConfigError const & e ) { return e.getKey() == key; } );
+	};
+
+	// THE DEFAULT, EXACTLY: today's literals, bit for bit.
+	{
+		meq::AccuracyConfig const a = parse( minimal() ).getAccuracy();
+		BOOST_TEST( a.target == 5.0e-7 );
+		BOOST_TEST( a.target == meq::defaultAccuracyTarget );
+		BOOST_TEST( a.qSolve() == 1.0e-9 );
+		BOOST_TEST( a.tracer() == 1.0e-12 );
+		BOOST_TEST( a.bandEdge() == meq::bandEdgeTolerance );
+		BOOST_TEST( a.bandEdge() == 5.0e-7 );
+		BOOST_TEST( meq::surfaceFitTolerance( a.target ) == 1.0e-10 );
+		// The band's two are the band solver's to derive from the target,
+		// with its own round-off floor: zero here says no override.
+		BOOST_TEST( a.bandTail() == 0.0 );
+		BOOST_TEST( a.bandStep() == 0.0 );
+	}
+
+	// AN OFF-DEFAULT TARGET reaches each one by the ratio it was measured at.
+	{
+		meq::AccuracyConfig const a = parse( minimal() + "\n[accuracy]\nTarget = 1.0e-4\n" ).getAccuracy();
+		BOOST_TEST( a.target == 1.0e-4 );
+		BOOST_TEST( a.qSolve() == 2.0e-3*1.0e-4, boost::test_tools::tolerance( 1.0e-12 ) );
+		BOOST_TEST( a.tracer() == 2.0e-6*1.0e-4, boost::test_tools::tolerance( 1.0e-12 ) );
+		BOOST_TEST( a.bandEdge() == 1.0e-4 );
+		BOOST_TEST( meq::surfaceFitTolerance( a.target ) == 2.0e-4*1.0e-4, boost::test_tools::tolerance( 1.0e-12 ) );
+		// Integer-valued nodes are numbers.
+		BOOST_TEST( parse( minimal() + "\n[accuracy]\nQSolveTolerance = 1\n" ).getAccuracy().qSolve() == 1.0 );
+	}
+
+	// AN OVERRIDE WINS, whatever the target, and leaves the others on it.
+	{
+		meq::AccuracyConfig const a = parse( minimal() + "\n[accuracy]\nTarget = 1.0e-4\n"
+			"BandTailTolerance = 3.0e-9\nBandStepTolerance = 4.0e-10\nBandEdgeTolerance = 2.0e-8\n"
+			"QSolveTolerance = 5.0e-12\nTracerTolerance = 6.0e-13\n" ).getAccuracy();
+		BOOST_TEST( a.bandTail() == 3.0e-9 );
+		BOOST_TEST( a.bandStep() == 4.0e-10 );
+		BOOST_TEST( a.bandEdge() == 2.0e-8 );
+		BOOST_TEST( a.qSolve() == 5.0e-12 );
+		BOOST_TEST( a.tracer() == 6.0e-13 );
+		meq::AccuracyConfig const one = parse( minimal() + "\n[accuracy]\nTarget = 1.0e-4\n"
+			"QSolveTolerance = 5.0e-12\n" ).getAccuracy();
+		BOOST_TEST( one.qSolve() == 5.0e-12 );
+		BOOST_TEST( one.bandEdge() == 1.0e-4 );
+	}
+
+	// REFUSED: a target outside ( 0, 1 ), an override that is not positive, an unknown key.
+	for ( char const * bad : { "0.0", "-1.0e-6", "1.0", "2.0" } )
+		refuses( minimal() + "\n[accuracy]\nTarget = " + bad + "\n", "accuracy.Target" );
+	for ( char const * key : { "BandTailTolerance", "BandStepTolerance", "BandEdgeTolerance",
+	                           "QSolveTolerance", "TracerTolerance" } )
+	{
+		refuses( minimal() + "\n[accuracy]\n" + key + " = 0.0\n", std::string( "accuracy." ) + key );
+		refuses( minimal() + "\n[accuracy]\n" + key + " = -1.0e-9\n", std::string( "accuracy." ) + key );
+	}
+	refuses( minimal() + "\n[accuracy]\nTolerance = 1.0e-6\n", "accuracy.Tolerance" );
+}
+
 /// `[source] BandEdge*`: A ROTATING BOX'S BAND-EDGE EXTENSION (PYTHON-PLAN.md
 /// PY-6). Their defaults -- the edge order absent, for the run to derive as
 /// k; C^1; the interval count derived; the warning threshold absent -- each
@@ -4863,7 +4953,10 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 		BOOST_TEST( d.bandEdgeSmoothness == 1 );
 		BOOST_TEST( d.bandEdgeIntervals == 0 );
 		BOOST_TEST( !d.bandEdgeWarningRatio );
+		BOOST_TEST( d.midplaneGaugeKnots == 0 );
 	}
+	BOOST_TEST( parse( rotatingSource( boxScalars + "MidplaneGaugeKnots = 40\n", box ) )
+	            .getSource().midplaneGaugeKnots == 40 );
 	{
 		meq::SourceConfig const c = parse( rotatingSource( boxScalars
 			+ "BandEdgeOrder = 0\nBandEdgeSmoothness = 2\nBandEdgeIntervals = 7\nBandEdgeWarningRatio = 1\n",
@@ -4890,6 +4983,10 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 		  "source.BandEdgeIntervals" },
 		{ "BandEdgeWarningRatio without the box", rotatingSource( oneSided + "BandEdgeWarningRatio = 0.1\n", "" ),
 		  "source.BandEdgeWarningRatio" },
+		{ "MidplaneGaugeKnots without the box", rotatingSource( oneSided + "MidplaneGaugeKnots = 16\n", "" ),
+		  "source.MidplaneGaugeKnots" },
+		{ "MidplaneGaugeKnots = 3", rotatingSource( boxScalars + "MidplaneGaugeKnots = 3\n", box ),
+		  "source.MidplaneGaugeKnots" },
 		{ "BandEdgeOrder = -1", rotatingSource( boxScalars + "BandEdgeOrder = -1\n", box ), "source.BandEdgeOrder" },
 		{ "BandEdgeSmoothness = 0", rotatingSource( boxScalars + "BandEdgeSmoothness = 0\n", box ),
 		  "source.BandEdgeSmoothness" },
