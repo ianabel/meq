@@ -1194,8 +1194,11 @@ where `φ_0 = φ( Ψ, 0 )`. The class is `meq::ContentSource`, an MFEM-free
   - Until it lands, `meq::Run` refuses a `φ` that varies along a line, by
     name.
   - The library carries a closed-form map for the tests.
-- **`φ` matters to MEQ only up to a flux function.** A shift by `c( Ψ )`
-  cancels in `A_s` exactly, so MaNTA's gauge for `φ` does not reach MEQ.
+- **A shift of `φ` by a flux function `c( Ψ )` moves no density.** It
+  cancels in `A_s` exactly. It moves `F` only through the electric force on
+  the net charge, `μ0 R² c′ Σ_s Z_s e n_s`, which vanishes where `φ` is
+  quasineutral. So MaNTA's gauge for `φ` reaches MEQ only while MaNTA's `φ`
+  and MEQ's densities disagree on quasineutrality.
 
 #### 8.5.3 `N_s` explicit, from the contents
 
