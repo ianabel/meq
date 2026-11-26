@@ -1238,6 +1238,10 @@ state, labels and gauge knots in force, the solver:
 2. solves `M N = b` by Cholesky;
 3. installs `N_s` in the source.
 
+**This is an explicit linear solve per residual evaluation, not an
+iteration.** `N` is a closed-form function of the state, `M( x )⁻¹ b`, which
+keeps it inside "one Newton": nothing converges inside it.
+
 Then `dN = −M⁻¹ δ( M ) N`, with `M` reading the state through `Ψ` in `ℓ`
 and in `A_s`, and through `W`.
 
