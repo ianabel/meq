@@ -15929,6 +15929,114 @@ either way.
 `runs/replies/prof2/{th10,t30}/` (`meq --mesh-ready --profile L0k2.toml`, the
 sweep's own configurations).
 
+### M-TABLEDERIV-1
+
+**dR/dT, THE FIELD RESIDUAL'S DERIVATIVE IN THE SOURCE'S TABLE ENTRIES, IS
+EXACT: EVERY COLUMN AGREES WITH A RICHARDSON DIFFERENCE OF THE ASSEMBLED
+RESIDUAL TO 2.0e-08 OR BETTER, AND THE TRANSPOSE WITH THE FORWARD TO 2e-16,
+WITHOUT A BORDER, UNDER THE BORDERED NEWTON, AND THROUGH THE q-DRIVEN `g g′`'S
+END PIECES.** MANTA-EQUILIBRIUM-PLAN.md §4.2;
+`tests/convergence/TableDerivative.cpp`.
+
+**The cases.** The standard box, `k = 2`, `ψ = 0` on `Γ`, normalised units,
+each solved to `‖R‖ ≤ 3.4e-15`; every column of every table at the converged
+state, one entry at a time, against `(4 D(h/2) − D(h))/3` of
+`evaluateResidual()` at `h = 1e-4 (1 + |entry|)`, the moved table the same
+kind of profile as the one evaluated (`withEntries()`); the transpose by
+`⟨w, A v⟩ = ⟨Aᵀw, v⟩` on three random pairs, relative to `Σ|wᵢ (Av)ᵢ|`.
+
+| case | tables | entries | largest column | worst column error | transpose |
+|---|---|---|---|---|---|
+| fixed boundary, no border: `RotatingSource`, tables in `psi`, `n = 8` | 5 | 70 | 7.05 | 1.7e-09 | 1.8e-16 |
+| bordered: rotating, 2 species (closed form), `sqrt_psi_n`, `n = 8` | 5 | 78 | 2.69 | 2.0e-08 | 1.2e-16 |
+| bordered: rotating, 3 species (root find), `sqrt_psi_n`, `n = 6` | 7 | 110 | 4.01 | 1.2e-08 | 8.3e-17 |
+| bordered: MHD, `p′` and `gg′` tables in `Psi`, `n = 8` | 2 | 28 | 0.088 | 2.9e-10 | 7.4e-17 |
+| bordered: MHD, `gg′` the q-driven loop's (`ToroidalFieldSpline::ggPrime()`, knots at `Psi` 0.2 to 0.8, right limit 1), `n = 8` | 2 | 24 | 0.522 | 2.8e-10 | 3.0e-17 |
+
+In the q-driven case 568 of the source's quadrature points read `g g′`'s left
+end piece (`Psi` below 0.2) and 309 its right one (0.8 to 1); none is past the
+right limit. **Mutation**: `EndPieceSplineProfile` made to report
+`SplineProfile`'s weights, the flattening continuation's, past its ends --
+the weights it inherits without its own override: this case's `g g′` columns miss their
+controls by up to 31 relative (eight failures), while the dot test still
+passes (5.4e-17), the forward and the transpose reading the same wrong weights;
+and `ProfilesTests`' `anEndPieceSplineProfileIsLinearInItsEntriesThroughItsEndPieces`,
+which holds the weights to a moved profile at a point in every branch, fails
+in value and slope at each of its six points past an end, the right limit's
+tangent line included (twelve failures, worst 0.88). The ion density in
+`sqrt_psi_n` through `tableEntryMap()`, against the table moved and re-knotted
+by `profileFromTable()`: 5.2e-12.
+
+**The control is a derivative.** Plain central differences of two entries
+against their columns, two species bordered:
+
+| entry | `h` = 1e-2 | 1e-3 | 1e-4 | 1e-5 | 1e-6 |
+|---|---|---|---|---|---|
+| ion density, knot 2 | 1.20e-15 | 8.35e-15 | 1.40e-13 | 1.30e-12 | 8.36e-12 |
+| ion density slope, knot 2 | 1.53e-14 | 1.65e-13 | 1.52e-12 | 1.50e-11 | 1.44e-10 |
+| ion temperature, knot 2 | 8.58e-06 | 8.58e-08 | 8.58e-10 | 1.42e-11 | 9.19e-11 |
+| ion temperature, knot 5 | 1.73e-06 | 1.73e-08 | 1.73e-10 | 6.69e-12 | 3.90e-11 |
+
+`F` is linear in a density table at two species, so its difference is exact
+at every step and only round-off (`ε/h`) grows; in a temperature the error
+falls as `h²` to the round-off floor — the V of a smooth function, with no
+plateau.
+
+**Pointwise** (`RotatingSourceTests`, `table_derivative`): every profile's
+`dF/d(value)` and `dF/d(slope)` against a difference of `f()` with that
+profile moved, 2.7e-08 worst over the closed form and the root find at two
+and three species; every table entry, unnormalised and normalised, 8.1e-08,
+the root find's control Richardson's at `1e-4` (a plain difference at 1e-6
+reads the root find's 1e-14 stopping noise back as 3.5e-07, and one at 1e-4
+the truncation as 2.1e-06). **Mutations**: `dF/dω′` zeroed fails 171 pointwise
+checks and 8 assembled columns; the transpose's per-element merge made to
+overwrite rather than add reads 9.0e-02 in the dot test.
+
+**Reproduce.** `cd builds/<tree>/tests && OMP_NUM_THREADS=2 MKL_NUM_THREADS=1
+./TableDerivative` and `./RotatingSourceTests --run_test=table_derivative`.
+
+### M-TABLEDERIV-2
+
+**THE SUPPORT'S GATE LEAVES dR/dT EXACT AT A FIXED STATE AND MAKES IT
+DISCONTINUOUS IN THE STATE, ONE QUADRATURE POINT AT A TIME; A TABLE'S
+CONTINUATION PAST ITS END DOES NOT.** `TableDerivative`'s
+`theSupportsGateLeavesTheColumnsExactAtAFixedState`, two species bordered,
+`n = 8`, `k = 2`.
+
+At a fixed state the gate (`F = 0` where `Psi ≤ 0`, `setPlasmaSupport()`)
+reads `ψ` and the labels, not a table, so with it switched on at the converged
+state every column agrees with its control exactly as without it (2.0e-08,
+[M-TABLEDERIV-1](#m-tablederiv-1)). The state's quadrature points read `Psi`
+from 2.4e-04 to 1.000055: none is at or below the edge.
+
+In the state the gate is a step. The columns of three edge entries — the ion
+density's value and slope at `Psi = 0` (`ρ = 1`) and `gg′`'s value there — at
+`ψ_h` lowered by `ε (ψ_ax − ψ_bnd)`, as `‖A(ε) − A(0)‖/‖A(0)‖`, with the
+quadrature points that cross `Psi = 0`:
+
+| `ε` | crossing | `n` edge value, continuation | `n` edge slope, continuation | `gg′` edge value, continuation | `n` edge slope, gate | `gg′` edge value, gate |
+|---|---|---|---|---|---|---|
+| 1e-2 | 92 | 7.67e-02 | 1.92e-01 | 9.28e-02 | 2.41e-01 | 2.68e-01 |
+| 1e-3 | 12 | 8.05e-03 | 2.14e-02 | 9.45e-03 | **5.25e-02** | **6.57e-02** |
+| 1e-4 | 0 | 8.03e-04 | 2.15e-03 | 9.46e-04 | 2.15e-03 | 9.46e-04 |
+| 1e-6 | 0 | 8.03e-06 | 2.15e-05 | 9.47e-06 | 2.15e-05 | 9.47e-06 |
+| 1e-8 | 0 | 8.03e-08 | 2.15e-07 | 9.47e-08 | 2.15e-07 | 9.47e-08 |
+
+Without the gate every column moves linearly, 8.0, 21.5 and 9.5 per unit `ε`,
+through the crossings too: past its end a table continues from its end value
+and slope (M-360), so the slope's weight is continuous across the end. With
+the gate a crossing adds a step on every entry `F` reads at the edge — at
+`ε = 1e-3`, 12 points take the slope column 2.4× and `gg′`'s 7× past their
+linear change. The margin — the least positive `Psi` a quadrature point
+reads, 2.4e-04 here — is how far the state can move before the first
+crossing, so MaNTA's 1e-8 relative steps cross nothing on this state.
+
+**What follows.** `G` stays smooth at MaNTA's steps only where no point sits
+within a step of `Psi = 0` under a support; a limited or diverted support cuts
+elements, so some point always does, and the edge entries' columns jump
+there. The jump vanishes when `F` vanishes at the edge, the support's
+precondition.
+
 ### M-350
 
 **`AnisotropicConvergence` AND `AnisotropicMirror` QUALIFIED IN SINGLE

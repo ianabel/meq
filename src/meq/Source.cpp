@@ -8,6 +8,26 @@
 namespace meq
 {
 
+	void appendTableDerivatives( Profile const &profile, double argument,
+	                             double dFdValue, double dFdSlope,
+	                             std::vector<SplineProfile const *> const &tables,
+	                             std::vector<TableDerivative> &out,
+	                             TableWeights &scratch )
+	{
+		if ( dFdValue == 0.0 && dFdSlope == 0.0 )
+			return;
+		for ( std::size_t t = 0; t < tables.size(); ++t )
+		{
+			scratch.clear();
+			profile.tableWeights( argument, *tables[ t ], dFdValue, dFdSlope, scratch );
+			for ( std::size_t i = 0; i < scratch.size(); ++i )
+			{
+				TableWeight const &weight = scratch[ i ];
+				out.push_back( TableDerivative{ t, weight.entry, weight.value + weight.slope } );
+			}
+		}
+	}
+
 	MHDSource::MHDSource( std::shared_ptr<Profile const> pPrime, std::shared_ptr<Profile const> ggPrime, double mu0 )
 		: pPrimeProfile( std::move( pPrime ) ), ggPrimeProfile( std::move( ggPrime ) ), permeability( mu0 )
 	{
@@ -27,6 +47,24 @@ namespace meq
 	double MHDSource::dFdPsi( double radius, double, double psi ) const
 	{
 		return permeability*radius*radius*pPrimeProfile->prime( psi ) + ggPrimeProfile->prime( psi );
+	}
+
+	bool MHDSource::tableDerivatives( double radius, double, double psi,
+	                                  std::vector<SplineProfile const *> const &tables,
+	                                  std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
+		TableWeights scratch;
+		appendTableDerivatives( *pPrimeProfile, psi, permeability*radius*radius, 0.0,
+		                        tables, out, scratch );
+		appendTableDerivatives( *ggPrimeProfile, psi, 1.0, 0.0, tables, out, scratch );
+		return true;
+	}
+
+	void MHDSource::profileTables( std::vector<SplineProfile const *> &out ) const
+	{
+		pPrimeProfile->tables( out );
+		ggPrimeProfile->tables( out );
 	}
 
 	void MHDSource::tableReach( double psiLow, double psiHigh, TableReach &out ) const
@@ -290,6 +328,32 @@ namespace meq
 		// The scale multiplies F, so it multiplies both derivatives too.
 		dFdAxis = -currentScale()*( gPrime*psiN + g )/( span*span );
 		dFdBoundary = currentScale()*( gPrime*( psiN - 1.0 ) + g )/( span*span );
+	}
+
+	bool NormalisedMHDSource::tableDerivatives( double radius, double z, double psi,
+	                                            std::vector<SplineProfile const *> const &tables,
+	                                            std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
+		if ( !insidePlasma( radius, z, psi ) )
+			return true;
+
+		// f()'s own expression, read as a linear function of the two profile
+		// values: neither slope enters F.
+		double const span = psiAxisValue - psiBoundaryValue;
+		double const psiN = ( psi - psiBoundaryValue )/span;
+		double const scale = currentScale()/span;
+		TableWeights scratch;
+		appendTableDerivatives( *pPrimeProfile, psiN, scale*permeability*radius*radius, 0.0,
+		                        tables, out, scratch );
+		appendTableDerivatives( *ggPrimeProfile, psiN, scale, 0.0, tables, out, scratch );
+		return true;
+	}
+
+	void NormalisedMHDSource::profileTables( std::vector<SplineProfile const *> &out ) const
+	{
+		pPrimeProfile->tables( out );
+		ggPrimeProfile->tables( out );
 	}
 
 	void NormalisedMHDSource::tableReach( double psiLow, double psiHigh, TableReach &out ) const

@@ -1442,6 +1442,13 @@ namespace meq
 			bool crossingDerivativesInsidePlasma( double radius, double z, double psi,
 			                                      double &dFdW, double &dFdWPrime ) const override;
 
+			/// The wrapped source's: a coil's current is amperes and reads
+			/// no table.
+			bool tableDerivatives( double radius, double z, double psi,
+			                       std::vector<SplineProfile const *> const &tables,
+			                       std::vector<TableDerivative> &out ) const override;
+			void profileTables( std::vector<SplineProfile const *> &out ) const override;
+
 			/// The wrapped source's: a coil's current reads no table.
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 

@@ -136,6 +136,13 @@ The band's round-off floor in the mirror's lines: re-measure when resolutions ar
   warm-start spread that tracks the discretisation error, is a defect and not
   this amplifier.
 
+  A DERIVATIVE'S CHOICE: RotatingSource::profileDerivatives() returns zero
+  sensitivity where every density vanishes at once. F is degree-one
+  homogeneous in n there and the quasineutral potential depends on the
+  direction of a density perturbation, so there is a directional derivative and
+  no linear dF/dn; zero is a choice (as State{} is for "not a plasma"), not a
+  derivative, on a measure-zero set.
+
 ================================================================================
 FIRST: the mirror's box on the cut rule at j = 0 (EDGE-NEWTON-PLAN.md CE-8)
 Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
