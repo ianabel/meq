@@ -25879,3 +25879,49 @@ is the filament field. The remainder is the exterior coupling alone, about
 field at every level. So the filament route is not an h-convergence test of
 the band against the pack field. That was reported before anything was
 changed. The fixture design stays open.
+
+### M-592
+
+**THE BAND'S TANGENTS AGAINST RICHARDSON DIFFERENCES; V′'s STALL IS THE KEPT
+LU's STEP AND THE DIFFERENCE's NOISE.** Branch `ie3`, double build, the circle
+band (`InverseBandFamilyTests`, `InverseBandTests`), the family's tangent
+(`meq::InverseBandFamilyTangent`) and the coordinates' tangent
+(`meq::BandCoordinatesTangent`) against central differences of the frozen band
+at 2e and e and their Richardson extrapolation, whose truncation is e⁴. Every
+quantity is relative to its kind's largest tangent.
+
+**1. V′ stalled at about 1e-9 under the plain central difference.** At e = 1e-4
+its error was 1.8e-9 (circle) and 6.3e-10 (tilted ends), and did not fall from
+e = 1e-3. Every other slot fell to 4.4e-10 or below.
+
+**2. Richardson, V′, against the base e and the band's step tolerance:**
+
+| base e | derived tolerance (circle, tilted) | 1e-14 (circle, tilted) |
+|---|---|---|
+| 1e-2 | 9.1e-11, 3.9e-10 | 1.8e-11, 3.7e-11 |
+| 4e-3 | 9.1e-11, 4.9e-10 | 1.0e-10, 2.6e-10 |
+| 1e-3 | 5.8e-10, 1.4e-9 | 2.8e-10, 3.4e-10 |
+| 2.5e-4 | 1.1e-9, 4.9e-9 | 1.5e-9, 3.4e-9 |
+
+R_j, by comparison, is 3.5e-12 to 9e-11 throughout.
+
+- **The difference's noise.** At 1e-14 the error falls as 1/e grows. V′ reads
+  X_ψ, which amplifies the re-solved X's round-off, so its difference is the
+  noisiest.
+- **The kept LU's step.** At the derived tolerance (a thousandth of the
+  target) it floors at 9.1e-11 and 3.9e-10 even at e = 1e-2. The kept factors
+  are the Jacobian one Newton step before the answer: the base's last steps
+  were 1.9e-12 and 1.6e-11 of the extent. At 1e-14 that step is 7e-16 and the
+  floor goes. Tightening also converges X itself further, but X's
+  unconverged part after a step of 1.6e-11 is of order its square, so the
+  floor is attributed to the lag. That attribution is inferred, not isolated
+  by refactoring at the answer.
+- **No missing term** down to 1.8e-11 (circle) and 3.7e-11 (tilted) of V′.
+- **The test bounds** are therefore the step tolerance's:
+  4 `bandStepToleranceFor( bandAccuracyTarget )`, 2e-9, at base e = 1e-2 for
+  the family and 1e-3 for the coordinates (Richardson 3.1e-11 in ψ, 2.6e-10
+  in σ).
+
+**3. The levels' column carries F_ψ.** With the problem's `sourcePsiSlope`
+zeroed on a ψ-dependent source, the band's tangent misses the central
+difference by 1.7e-4 of its scale, against 6.3e-11 with it.

@@ -96,6 +96,9 @@ namespace meq::test
 					dFdR[ m ] = rc/( radius[ m ]*radius[ m ] );
 				}
 			};
+			p.sourcePsiSlope = []( std::vector<double> const &, std::vector<double> const &,
+			                       std::vector<double> const &radius, std::vector<double> const &,
+			                       std::vector<double> &dFdPsi ) { dFdPsi.assign( radius.size(), 0.0 ); };
 			auto line = []( double h, double m, double ref )
 			{
 				return [ h, m, ref ]( double r, double &height, double &slope )
