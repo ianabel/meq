@@ -362,6 +362,99 @@ Branch single-parity. The census of every format-dependent site is the
 helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
 
+  * WHERE THE SINGLE-PRECISION WORK STANDS (paused by the user for the
+    rotating-mirror coupling). No test runs on it until it resumes; what
+    each piece still needs is listed with it.
+
+    THE RULES (the user). Single is judged on what a run delivers -- the
+    total flux psi_h + psi_c and B on a lattice, the labels, the knots and
+    the open lines' field columns MaNTA reads, each against its own scale
+    -- never on the remainder against its own largest. A warm resolve and
+    a cold solve are each judged against DOUBLE'S answer to the same
+    problem within the accuracy target, meq::defaultAccuracyTarget (5e-7;
+    [accuracy] Target), and against each other within twice it. The trace's
+    provenance columns (status_tolerance, fit_distance, worst_residual,
+    field_fit_residual) are residuals and tolerances, printed, not judged.
+
+    AGAINST DOUBLE, fix/single-warm-gap's figures (MEASUREMENTS.md
+    M-SESSION-15 on that branch), worst of warm and cold:
+    - MEET: the session mirror's psi (3.7e-9), B (2.4e-8; 7.9e-9
+      compensated), labels (8e-9) and knots (3.0e-7 at k = 2, 1.6e-7 at
+      k = 3), on k = 2 and 3 and both rules; MC-3's content the same; GF1's
+      psi (4.6e-8) and labels (4.4e-7, compensated 3.8e-7).
+    - MISS: the rectangle (rotating-normalised, Omega 10% up): psi 2.0e-6,
+      B 5.1e-6; compensated 2.2e-6 and 1.4e-6. The state itself parts from
+      double's -- q_h 6.0e-6, psi_h 9.1e-7, the trace 6.0e-7 (compensated
+      2.0e-6, 8.1e-7, 7.3e-7) -- and single's residual at double's answer
+      is 4.9e-8 against 3.6e-8 at its own (compensated 3.8e-8 and 2.6e-8):
+      double's answer sits within 1.4 times single's floor, so the miss is
+      that floor read through J^-1, about 8 eps on psi_h and 50 on q_h, and
+      not a residual defect (M-583's was 130 times its floor). OPEN: whether
+      the post-processing (psi*, the lattice sampler) adds to the state's
+      gap; the check is single's post-processing of double's state held
+      with no Newton step, against double's record.
+    - MISS: GF1's B, 7.1e-7 (compensated 6.9e-7), and knots, 7.4e-7 (7.6e-7).
+      Not located.
+    - MISS: the open lines' field columns, 1.6e-6 to 2.7e-5 on the mirror
+      and the content, 4e-4 to 6e-4 on GF1, worst B_midplane and the mirror
+      ratios -- ON THE OLD LINE PATHWAY, before main's 5a82e9e (the band's
+      B from q_h) and before dR/dV from q_h (single-vacuum-q). Re-measure
+      once both are in; warm against cold they read 4.6e-7 to 3.5e-6.
+    - ACCEPTED: the DtN rows' conductor-moment rounding, the entry above.
+
+    BRANCH fix/single-warm-gap, f023a85 (on manta/session at 1cd688d):
+    meq::test::session::deliveredOf(), recordGap(), judgeAgainstDouble()
+    and accuracyTarget() in tests/convergence/SessionCases.hpp; the
+    rectangle, the mirror's four variants, MC-3's content (RunSession) and
+    GF1 (BandEdgeSweep) judged against double; double's records in
+    tests/data/session/*.txt, written by the double build's own cases under
+    MEQ_SESSION_WRITE_REFERENCE (tests/data/session/README);
+    theRectanglesStateAgainstDouble, disabled, the state block by block
+    across the builds. Single is red on the rectangle, GF1 and the lines,
+    as above. TO MERGE IT:
+    - merge manta/session (758ec14 or later) into it;
+    - point accuracyTarget() at meq::defaultAccuracyTarget;
+    - regenerate the references in double (the README's commands);
+    - run RunSession's aChangedTableResolvesWarmToTheColdSolve,
+      mirror/aChangedTableResolvesWarmToTheColdSolve and
+      mirror/theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute, and
+      BandEdgeSweep's gf1ResolvesWarmInTheMidplaneGauge, in both builds,
+      plain and under MEQ_SESSION_COMPENSATE; double must read its own
+      round-off, single as measured or better;
+    - recompile first: the instrument's final form and accuracyTarget()'s
+      comment are untested.
+
+    BRANCH feature/single-compensated-default, 36961db (on 9c5ea96, before
+    main's accuracy target): [solver] CompensatedResidual and
+    CompensatedAssembly default on in a single build whose MFEM has them,
+    off in double, a stated key winning (CMake's MEQ_SINGLE_PRECISION into
+    MFEM-free Config); an inherited default is dropped where MFEM declines a
+    problem and the run says so (compensationDeclined()), a stated key still
+    stops the solve. MEASUREMENTS.md M-588 on that branch. Measured: warm
+    against cold, the rectangle's B 4.3e-6 to 6.0e-6 off and 3.9e-7 to
+    4.9e-7 on, its psi 3.5e-7 to 4.9e-7 off and 3.5e-7 to 6.4e-7 on; the
+    solve phase a median 1.09x over 32 examples AT LOAD 37 TO 50 (not a
+    timing). TWO CHANGES OF OUTCOME TO RESOLVE BEFORE MERGING:
+    machine-d-tcv exits 0 off (32 s) and exits 2 on (487 s); and
+    DriverAcceptance's theRetryRungClosesAStalledFirstAttempt converges on,
+    without the rung, to psi_ax 6.226e-2, 1.77 from the reference, and
+    aWarmAdaptiveCycleConvergesOnTheNewtonRung crawls on (14 warm Newton
+    steps against 9 cold) -- both red off too, by other failures. TO MERGE
+    IT, in both builds: merge main (the accuracy target); run the whole
+    single suite with the default on (MirrorGeometry, BandEdgeSweep and
+    CutRouteParity's device arms were not run on) and DriverAcceptance and
+    the shipped examples through meq; time the solve phase at load under
+    16; and reach the untested paths -- the dropped default where MFEM
+    declines a problem (declineElementLoopCompensation(), the assembly's
+    CanCompensateAssembly() arm unrequired), which no example or test
+    reaches, and the MFEM-free configure.
+
+    A DOUBLE-WRITTEN RESTART CANNOT SEED A SINGLE RUN'S WHOLE ITERATE: Run
+    compares meq::meshText(), and a single mesh prints its vertices in
+    float, so the file's psi_h alone is taken. Harmless to production; an
+    instrument that compares across builds through a file needs a
+    tolerance on the vertices, not the text.
+
   * KNOWN, LEFT AS IT IS (the user): THE DtN ROWS' CONDUCTOR MOMENTS ARE
     SWEPT WITH real_t WEIGHTS AND NORMALS (mfem::ExtensionBoundaryQuadrature),
     so single rounds an O( 1 ) moment at about u: on manta/session's
