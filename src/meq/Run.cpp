@@ -2654,9 +2654,10 @@ int meq::Run::Impl::configure()
 	     && meq::GradShafranovSolver::traceSolverAvailable( TS::cuDSS ) )
 		traceSolver = TS::cuDSS;
 
-	// [solver] CompensatedResidual: asked for, it is refused until MFEM's
-	// SetCompensatedResidual() is in the install, since the half of it that
-	// matters is MFEM's (MEASUREMENTS.md M-481).
+	// [solver] CompensatedResidual: asked for, it is refused where MFEM's
+	// SetCompensatedResidual() is not in the install, since the half of it
+	// that matters is MFEM's (MEASUREMENTS.md M-481). Its single-precision
+	// default is on only where the install has it (Config.cpp).
 	if ( config->getSolver().compensatedResidual
 	     && !meq::GradShafranovSolver::compensatedResidualAvailable() )
 	{
@@ -4076,10 +4077,14 @@ int meq::Run::Impl::setUp()
 		// these cannot throw here, and a run that is going to be refused for
 		// its build is refused before it does any work.
 		fresh->setAssemblyMode( assemblyMode );
+		// THE COMPENSATED SWITCHES, a request where the file states them and
+		// a default (on in single, M-588) where it inherits them: a default
+		// that MFEM declines for this problem is dropped with a note at the
+		// end of the run, where a stated key stops the solve.
 		if ( config->getSolver().compensatedResidual )
-			fresh->setCompensatedResidual( true );
+			fresh->setCompensatedResidual( true, config->getSolver().compensatedResidualWasGiven );
 		if ( config->getSolver().compensatedAssembly )
-			fresh->setCompensatedAssembly( true );
+			fresh->setCompensatedAssembly( true, config->getSolver().compensatedAssemblyWasGiven );
 
 		// THE OTHER TWO BATCHED AXES. Separate keys, separate setters: they
 		// have different preconditions, different measured host costs and --
@@ -6444,6 +6449,24 @@ int meq::Run::Impl::solve()
 			             solver->batchedLocalFactorTaken() ? "yes" : "NO",
 			             solver->batchedLocalSolveTaken() ? "yes" : "NO",
 			             solver->batchedTraceAssemblyTaken() ? "yes" : "NO" );
+		}
+
+		// THE COMPENSATED SWITCHES: what they are, and what of an inherited
+		// default MFEM declined for this problem (setCompensatedResidual()).
+		if ( solver )
+		{
+			std::printf( "MEQ: compensated residual %s, compensated assembly %s\n",
+			             solver->compensatedResidual() ? "on" : "off",
+			             solver->compensatedAssembly() ? "on" : "off" );
+			std::string const &declined = solver->compensationDeclined();
+			std::size_t from = 0;
+			while ( from < declined.size() )
+			{
+				std::size_t const to = declined.find( '\n', from );
+				std::printf( "MEQ:   declined, the default dropped: %s\n",
+				             declined.substr( from, to - from ).c_str() );
+				from = to == std::string::npos ? declined.size() : to + 1;
+			}
 		}
 
 		std::printf( "MEQ: converged in %d Newton iterations on %d elements, "

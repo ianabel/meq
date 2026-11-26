@@ -359,6 +359,27 @@ BOOST_AUTO_TEST_CASE( manufactured_example_parses )
 // Integers where a number is expected
 // ---------------------------------------------------------------------------
 
+/*
+ * [solver] CompensatedResidual and CompensatedAssembly: inherited, the build's
+ * default (on in single where MFEM has them, off in double and in a build
+ * without MFEM); stated, what the file says, and said to have been stated, so
+ * that the driver can tell a request from a default.
+ */
+BOOST_AUTO_TEST_CASE( the_compensated_switches_default_to_the_builds_precision )
+{
+	Configuration const inherited = parse( minimal() );
+	BOOST_TEST( inherited.getSolver().compensatedResidual == meq::compensatedResidualByDefault() );
+	BOOST_TEST( inherited.getSolver().compensatedAssembly == meq::compensatedAssemblyByDefault() );
+	BOOST_TEST( !inherited.getSolver().compensatedResidualWasGiven );
+	BOOST_TEST( !inherited.getSolver().compensatedAssemblyWasGiven );
+
+	Configuration const stated = parse( minimal() + "\n[solver]\nCompensatedResidual = false\nCompensatedAssembly = true\n" );
+	BOOST_TEST( !stated.getSolver().compensatedResidual );
+	BOOST_TEST( stated.getSolver().compensatedAssembly );
+	BOOST_TEST( stated.getSolver().compensatedResidualWasGiven );
+	BOOST_TEST( stated.getSolver().compensatedAssemblyWasGiven );
+}
+
 BOOST_AUTO_TEST_CASE( integer_valued_keys_are_accepted_where_a_number_belongs )
 {
 	Configuration config = parse(

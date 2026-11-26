@@ -1154,24 +1154,36 @@ since that is an ellipse.
        loops; a run that has to match another to the bit names ``"serial"``,
        and ``"threaded"`` is refused under ``--device`` above one thread.
    * - ``CompensatedResidual``
-     - ``false``
+     - ``true`` in single, ``false`` in double
      - Evaluate MFEM's residual, and the element-local recovery it rests on,
        with error-free products and compensated sums in working precision
        (``DarcyHybridization::SetCompensatedResidual()``): under ``--device
        cuda`` through MEQ's device integrand, and on the host wherever MFEM's
-       compensated element loop applies (``CanCompensateElementLoop()``);
-       where it does not, the solve stops and says so. Its cost is below
-       run-to-run noise. Off by default.
+       compensated element loop applies (``CanCompensateElementLoop()``).
+       Where it does not, a file that states the key stops with MFEM's
+       reason, and one that inherits the single build's default runs the
+       residual uncompensated and says so at the end of the run. On by
+       default in a single-precision build whose MFEM has the switch, where
+       the residual's evaluation round-off is what a warm resolve's
+       :math:`B` carries beyond MEQ's accuracy target; off in double, where
+       it moves the answer only at round-off level. Together with
+       ``CompensatedAssembly`` it costs about a tenth of the solve phase
+       on the shipped examples (``MEASUREMENTS.md`` M-588); measure your
+       own case by setting both to ``false``.
    * - ``CompensatedAssembly``
-     - ``false``
+     - ``true`` in single, ``false`` in double
      - Assemble MFEM's flux divergence ``B`` and trace constraint ``C`` from
        bases, exact monomial integrals and exact geometry, each entry rounded
        once (``DarcyHybridization::SetCompensatedAssembly()``). In single
        precision MFEM's own assembly breaks their discrete divergence
        identity by an element-common half to two ulps, which biases the
        answer; with this on, the limited tokamak's :math:`\psi_{ax}` comes
-       from 1.7e-4 of double's to 1.35e-5 on the host. Neither switch yet
-       brings single to 5e-7 there. Off by default.
+       from 1.7e-4 of double's to 1.35e-5 on the host. A problem MFEM's
+       ``CanCompensateAssembly()`` declines is refused where the file states
+       the key and assembled as MFEM does, with a note, where it inherits
+       it. Its default follows ``CompensatedResidual``'s. With both on,
+       single's limited tokamak still sits 1e-5 to 1e-4 from double's
+       :math:`\psi_{ax}`, a noise floor rather than one biased term.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the

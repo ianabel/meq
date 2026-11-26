@@ -5525,9 +5525,15 @@ namespace meq
 			 * Available only when MFEM's SetCompensatedResidual() is in the
 			 * install (compensatedResidualAvailable()); asked for without it,
 			 * setCompensatedResidual( true ) throws std::logic_error.
+			 *
+			 * **@a required false is a default, not a request**: where MFEM
+			 * declines the problem the residual runs uncompensated and
+			 * compensationDeclined() says why, instead of the solve throwing.
+			 * The driver passes false where the file inherits the key
+			 * (meq::compensatedResidualByDefault(), on in single).
 			 */
 			static bool compensatedResidualAvailable();
-			void setCompensatedResidual( bool on );
+			void setCompensatedResidual( bool on, bool required = true );
 			bool compensatedResidual() const;
 
 			/**
@@ -5540,11 +5546,18 @@ namespace meq
 			 * element-common 0.5 to 2 eps, which the flux equation amplifies
 			 * into a biased root (MEASUREMENTS.md M-547). Off by default.
 			 * Where MFEM's CanCompensateAssembly() declines a problem, the
-			 * solve throws std::logic_error naming why.
+			 * solve throws std::logic_error naming why -- or, with @a required
+			 * false, assembles B and C as MFEM does and compensationDeclined()
+			 * says why.
 			 */
 			static bool compensatedAssemblyAvailable();
-			void setCompensatedAssembly( bool on );
+			void setCompensatedAssembly( bool on, bool required = true );
 			bool compensatedAssembly() const;
+
+			/// What MFEM declined of a compensation asked for with
+			/// required false, since the solver was built: empty where
+			/// nothing was, else one line per switch declined, MFEM's reason.
+			std::string const &compensationDeclined() const;
 
 			/// Which direct solver factorises the hybridized trace system.
 			///
@@ -9845,8 +9858,18 @@ namespace meq
 			bool localRefinementValue = true;
 			/// setCompensatedResidual().
 			bool compensatedResidualValue = false;
+			bool compensatedResidualRequired = true;
 			/// setCompensatedAssembly().
 			bool compensatedAssemblyValue = false;
+			bool compensatedAssemblyRequired = true;
+			/// compensationDeclined().
+			std::string compensationDeclinedValue;
+			/// Records @a line in compensationDeclinedValue once.
+			void noteCompensationDeclined( std::string const &line );
+			/// The residual's switch at an element loop MFEM may not
+			/// compensate: throws where it was required, else turns MFEM's
+			/// switch off for @a hyb and notes why.
+			void declineElementLoopCompensation( mfem::DarcyHybridization &hyb );
 
 			bool deviceIntegrandInUse = false;
 

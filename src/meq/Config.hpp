@@ -1522,6 +1522,16 @@ namespace meq
 		Field
 	};
 
+	/**
+	 * [solver] CompensatedResidual's and CompensatedAssembly's defaults: true
+	 * in a single-precision build (MFEM_USE_SINGLE) whose MFEM has the switch,
+	 * false otherwise. Single's residual evaluation round-off and B and C's
+	 * float assembly are what its answers carry beyond double's; compensated,
+	 * a warm resolve's flux and B come to MEQ's accuracy target of a cold solve's (M-588).
+	 */
+	bool compensatedResidualByDefault();
+	bool compensatedAssemblyByDefault();
+
 	struct SolverConfig
 	{
 		// Who computes the element-local work, and which direct solver
@@ -1538,22 +1548,34 @@ namespace meq
 
 		// [solver] CompensatedResidual -- the residual and the element-local
 		// recovery evaluated with error-free products and compensated sums,
-		// in working precision (MEASUREMENTS.md M-481). Off by default: it
-		// costs, and where both settings converge it moves the answer only
-		// at round-off level. Refused until MFEM's SetCompensatedResidual()
-		// is in the install (meq::GradShafranovSolver::
-		// compensatedResidualAvailable()).
+		// in working precision (MEASUREMENTS.md M-481). Refused where MFEM's
+		// SetCompensatedResidual() is not in the install (meq::
+		// GradShafranovSolver::compensatedResidualAvailable()).
+		//
+		// THE DEFAULT FOLLOWS THE BUILD's PRECISION, and Config.cpp sets it,
+		// this header being MFEM-free: on in a single-precision build whose
+		// MFEM has the switch, off in double, where it moves the answer only
+		// at round-off level (meq::compensatedResidualByDefault(), M-588).
 		bool compensatedResidual = false;
 
 		// [solver] CompensatedAssembly -- MFEM's B ( psi, div v ) and C
 		// < psihat, v.n > built from bases, exact monomial integrals and exact
 		// geometry in double-word real_t, each entry rounded once
-		// (DarcyHybridization::SetCompensatedAssembly()). Off by default. A
-		// sibling of CompensatedResidual rather than the same key: it acts
-		// once per assembly, not per residual, it has its own coverage
+		// (DarcyHybridization::SetCompensatedAssembly()). A sibling of
+		// CompensatedResidual rather than the same key: it acts once per
+		// assembly, not per residual, it has its own coverage
 		// (CanCompensateAssembly()), and the two are measured apart
-		// (MEASUREMENTS.md M-547, M-552).
+		// (MEASUREMENTS.md M-547, M-552). Its default follows the build's
+		// precision as CompensatedResidual's does.
 		bool compensatedAssembly = false;
+
+		// Whether the file SAID either key. An inherited default is honoured
+		// where MFEM takes the problem and dropped, with a note, where MFEM
+		// declines it (CanCompensateElementLoop(), CanCompensateAssembly());
+		// a stated true is a request, and a problem MFEM declines then stops
+		// the solve with MFEM's reason.
+		bool compensatedResidualWasGiven = false;
+		bool compensatedAssemblyWasGiven = false;
 
 	// [solver] LocalFactorMode -- how the element-local blocks are factored.
 	//

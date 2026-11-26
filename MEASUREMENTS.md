@@ -25586,3 +25586,120 @@ pass in both builds.
 
 **Setup.** As M-583; the check on `fix/exterior-datum-on-gamma` from `main` at
 `1a4f83c`. **Reproduce.** As M-583.
+
+### M-588
+
+**SINGLE'S DEFAULT: MFEM's COMPENSATED RESIDUAL AND ASSEMBLY ON. A WARM
+SESSION RESOLVE's `B` ON THE RECTANGLE COMES FROM 4.3e-6 TO 6.0e-6 OF A COLD
+SOLVE's TO 3.9e-7 TO 4.9e-7; THE MIRRORS' GRID FIELD IS FAR INSIDE THE TARGET
+EITHER WAY AND THEIR OPEN LINES MISS IT EITHER WAY; THE SOLVE PHASE COSTS A
+MEDIAN 1.09x, MEASURED AT LOAD 37 TO 50.** `[solver] CompensatedResidual` and
+`CompensatedAssembly` default on in a single build whose MFEM has them (from
+CMake's `MEQ_SINGLE_PRECISION`), off in double; a stated key wins.
+
+**The repeat table** (single, `OMP = 4`, `MKL_NUM_THREADS` 1 / 2 / 4, one
+key apart). Measured on `fix/single-warm-gap` `1cd688d` (the session branch:
+M-583 and M-586 in, its `MEQ_SESSION_COMPENSATE` instrument) with a
+`deliveredGap()` printout added locally, not committed: warm resolve against
+cold solve, each quantity against its own largest. `ψ` and `B` are the total
+field on a 41 x 41 lattice over the plasma's box through `meq::Run::sampleAt()`,
+inside and not extrapolated in both runs; labels `ψ_ax` (rectangle) or the
+larger of `ψ_inner`, `ψ_bnd`; knots the midplane gauge's crossings. Load 12 to
+17 during these runs (they do not time anything).
+
+| case | quantity | off, MKL 1 / 2 / 4 | on, MKL 1 / 2 / 4 |
+|---|---|---|---|
+| rectangle (`rotating-normalised`) | `ψ` | 4.9e-7 / 3.5e-7 / 3.5e-7 | 6.4e-7 / 4.9e-7 / 3.5e-7 |
+| | `B` | 6.0e-6 / 5.3e-6 / 4.3e-6 | 4.9e-7 / 3.9e-7 / 3.9e-7 |
+| | `ψ_ax` | 1.8e-7 / 3.7e-8 / 6.0e-9 | 3.8e-7 / 2.5e-7 / 1.6e-7 |
+| | state's `q_h` block | 9.3e-6 / 9.5e-6 / 8.5e-6 | 4.7e-7 / 3.7e-7 / 2.8e-7 |
+| session mirror, `k = 2`, cut / fixed rule | `ψ` | 1.4e-10 to 2.1e-10 | 1.4e-10 to 1.8e-10 |
+| | `B` | 3.1e-9 to 6.5e-9 | 2.1e-9 to 2.6e-9 |
+| | labels, knots | 6.9e-10 to 2.4e-9, 4.4e-9 to 6.3e-9 | 1.0e-9 to 2.5e-9, 5.4e-9 to 6.0e-9 |
+| session mirror, `k = 3`, cut / fixed rule | `ψ` | 2.5e-10 to 1.3e-9 | 1.8e-10 to 6.0e-10 |
+| | `B` | 6.7e-9 to 1.2e-8 | 1.2e-9 to 2.4e-9 |
+| | labels, knots | 2.4e-9 to 7.3e-9, 4.0e-9 to 6.2e-9 | 5.6e-10 to 3.6e-9, 5.3e-9 to 5.8e-9 |
+| GF1 (`gf1ResolvesWarmInTheMidplaneGauge`) | `ψ` | 1.0e-8 / 9.5e-9 / 6.2e-9 | 5.1e-9 / 4.4e-9 / 7.3e-9 |
+| | `B` | 1.4e-7 / 1.5e-7 / 1.3e-7 | 5.3e-8 / 3.9e-8 / 5.5e-8 |
+| | labels | 2.9e-7 / 1.8e-7 / 8.2e-8 | 8.0e-8 / 6.9e-8 / 2.9e-8 |
+| | knots | 6.9e-8 / 8.1e-8 / 6.7e-8 | 2.3e-8 / 3.2e-8 / 3.2e-8 |
+| | open lines, `B_midplane` | 1.0e-4 / 5.5e-4 / 9.0e-4 | 7.6e-4 / 3.6e-4 / 2.7e-4 |
+| | open lines, `dR/dV` | 2.5e-5 / 1.3e-4 / 2.2e-4 | 1.8e-4 / 8.8e-5 / 1.1e-4 |
+
+The open lines (`meq::mirrorLineColumns()`, `mirrorNodeColumns()`, each
+column against its own largest) on the session mirror at MKL 1: off,
+`B_midplane` and the mirror ratios 1.2e-6 to 3.2e-6 and `dR/dV` 5.2e-7 to
+1.3e-6 (the `k = 2` cut rule under 5e-7); on, 7.2e-7 to 3.5e-6 and 5.8e-7 to
+1.5e-6; `B` at the nodes 7.5e-7 to 9.1e-7 at `k = 3` in both. GF1's mirror
+ratios and nodal `B` move as its `B_midplane` does (5e-5 to 4.3e-4, 3.4e-5 to
+2.9e-4). The provenance columns (`fit_distance`, `worst_residual`,
+`field_fit_residual`, `status_tolerance`) are left out: they are the fit's
+own residuals. So the switches take the rectangle's `B` (read through `q_h`)
+to the target and leave its flux at it, one draw of three (6.4e-7) above;
+they leave the mirrors' grid field 1e-10 to 1e-7, and the lines are open in
+both arms, their gap a draw of 1e-4 to 1e-3 on GF1 that the switches do not
+order. What the lines amplify is not measured.
+
+**The limited tokamak** (`examples/limited-tokamak.toml` as shipped, MKL 1,
+the cost runs below): single `ψ_ax` 9.481935e-02 off, 9.482643e-02 on,
+against double's 9.484404e-02 of M-478 (`cec7500`, not re-run here): 2.6e-4
+and 1.9e-4. M-552 to M-555 hold the float-rounded-mesh comparison.
+
+**The cost** (`meq --profile`, the single binary at `9c5ea96` with both keys
+added to a copy of each shipped example against the file as shipped,
+`MKL = 1`, `OMP = 4`, `OMP_WAIT_POLICY=passive`, `nice` 0, off and on
+alternating per example; one pass). **Load 37 to 50 throughout**, other
+agents' suites running: a ratio, not a timing, and noisy. The solve phase's
+wall, on over off: median 1.09 over 32 examples, 0.64 to 1.37
+(`free-boundary-halfdisc` 1.37, `soloviev-nstx`, `mhd-rectangle`,
+`manufactured-driver` 1.23, `fixed-f-diiid` 1.12 at 41.5 s against 46.5 s,
+`q-driven` 1.11, `limited-tokamak` 1.12, the diverted and machine cases 0.99
+to 1.19). Newton counts are equal in every pair but `machine-a-testtokamak`
+(1 and 2 summary steps). The residual leg per call rises 1.0x to 2.0x, the
+largest on the smallest problems. Not re-taken on a quiet machine: the
+user's rule (a timing at load under 16) is not met by this table.
+
+**Exit codes** across the 44 shipped examples: equal in both arms except
+`machine-d-tcv-shaped` (off exit 2, on exit 0, to another equilibrium:
+`DriverAcceptance` below) and `machine-d-tcv` (off exit 0 in 32 s, on exit 2
+in 487 s). `machine-b-ffprime{,-shaped}` and `machine-c-mast{,-shaped}` exit
+2 in both; `manufactured` is refused in both (`Type = "exact"`);
+`machine-g-mastu{,-shaped}`, `mastu-nke` and the two generated mirrors were not
+run (the pass was stopped). MFEM declined no example's problem: with the keys
+stated every example that solves off solves on.
+
+**The suites, single, at `9c5ea96` (off) and with the default on.**
+`DriverAcceptance`: the same three cases red in both, by other failures --
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung` exits 2 off (the retry rung
+fails) and crawls on (cycle 1 14 Newton steps warm against 9 cold);
+`theProfileScaleCrossesEachAdaptiveCycle` exits 2 off, and on cycle 1 takes 7
+steps on doubled tables against 14 and `ψ_ax` lands 9.493493e-02 against
+9.484627e-02; `theRetryRungClosesAStalledFirstAttempt` exits 2 off, and on
+converges without the rung to `ψ_ax` 6.226e-02, 1.77 from the reference, its
+support unsettled. `theCompensatedSwitchesDefaultOnInSingle` (new) passes in
+both builds. `QDrivenScalePin` green in both; `QDrivenCurvedBoundary` red in
+both, `g²` 1.62e-5 off and 1.28e-5 on against 2.4e-6. `MirrorGeometry` and
+`BandEdgeSweep` were run off only (MirrorGeometry red on three cases,
+BandEdgeSweep green); the on arm was not run. The library suites read no
+`[solver]` key and were run once, on: `SafetyFactorSolver` green (3.5e-7),
+its `cuda` arm red (6.5e-7 against 5e-7), `MirrorBoxCutRule` red on its three
+listed cases, `ExtractionContinuity` red (8.2e-6); `CutRouteParity`'s device
+arms were not run. Double: `ConfigTests` and `DriverAcceptance`'s
+`theCompensatedSwitchesDefaultOnInSingle` and
+`theDriverRefusesASolverItCannotHonour` green, the driver printing both
+switches off; nothing else run in double. Single's `ConfigTests` is green
+with its new case. **Untested**: the dropped default where MFEM declines a
+problem (`GradShafranovSolver::declineElementLoopCompensation()`, the
+assembly's `CanCompensateAssembly()` arm with `required` false) -- no shipped
+example and no test reaches a decline -- and the MFEM-free configure
+(`-DMFEM_DIR=/nonexistent`), where `Config.cpp` takes the double default
+without `MEQ_SINGLE_PRECISION`.
+
+**Setup.** Session measurements on `fix/single-warm-gap` `1cd688d` with the
+instrument diff kept as `runs/compensated/session/instrument-on-1cd688d.diff`;
+cost and suites on `feature/single-compensated-default`;
+`runs/compensated/`. **Reproduce.** `MEQ_SESSION_COMPENSATE` on
+`RunSession`'s `aChangedTableOnAnotherConfiguration` (with
+`MEQ_SESSION_CONFIG`), `mirror/aChangedTableResolvesWarmToTheColdSolve` and
+`BandEdgeSweep`'s `gf1ResolvesWarmInTheMidplaneGauge`; the cost by
+`meq --profile` on each example with and without the two keys.

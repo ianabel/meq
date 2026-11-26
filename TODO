@@ -399,15 +399,16 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     dominates and compensation alone meets 5e-7; no double-word blocks.
   - MFEM's SetCompensatedResidual() (batched routes and, where
     CanCompensateElementLoop() holds, the element loop) and
-    SetCompensatedAssembly() (B and C exact, rounded once) are in both
-    installs (meq-integration 45f33bf649), as [solver] CompensatedResidual
-    and CompensatedAssembly. ACCEPTANCE (1) IS NOT MET (M-552): on the
-    float-rounded mesh single's psi_ax is 1.35e-5 from double's with the
-    assembly alone on the host, 5.3e-5 to 5.9e-5 with both, 1.05e-4 to
-    1.68e-4 with neither. Acceptance (3) is met (M-549). The defaults stay
-    off until (1) is met; the decision is the user's.
-  - SINGLE IS NOISE-LIMITED ON THIS CASE, NOT BIASED BY ONE TERM (M-553 to
-    M-555). Neutral perturbations (MKL threads 1/2/4) spread psi_ax by
+    SetCompensatedAssembly() (B and C exact, rounded once) are [solver]
+    CompensatedResidual and CompensatedAssembly, ON BY DEFAULT IN SINGLE
+    (the user's decision; M-588), off in double. Acceptance (3) is met
+    (M-549).
+  - NOISE-LIMITED SINGLE ON THE LIMITED TOKAMAK (open; not a gate on the
+    default). With both switches on, single's psi_ax on the float-rounded
+    mesh sits 5.3e-5 to 5.9e-5 from double's (M-552), with the assembly
+    alone 1.35e-5, with neither 1.05e-4 to 1.68e-4; the target is MEQ's accuracy target.
+    The case is noise-limited, not biased by one term (M-553 to M-555).
+    Neutral perturbations (MKL threads 1/2/4) spread psi_ax by
     1.7e-5 with both switches on, around -5.7e-5. Forced Newton steps at
     the floor wander 1e-6 to 2.3e-6 each, at a merit of about 5e-8, almost
     all of it in the field block. Ruled out: the state's rounding, the
@@ -428,6 +429,19 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     the band's family, meets its bound in single at every alpha (carbon's
     tube content moves 1.6e-7 at the smallest). Unmeasured: whether
     CompensatedResidual moves the solve's own gap.
+  - THE SESSION'S WARM RESOLVE AGAINST A COLD SOLVE IN SINGLE, WITH THE
+    SWITCHES ON (M-588, measured on the session branch): the rectangle's B
+    meets the accuracy target (3.9e-7 to 4.9e-7, against 4.3e-6 to 6.0e-6
+    off), its flux reads 3.5e-7 to 6.4e-7 (one draw of three above) and
+    psi_ax 1.6e-7 to 3.8e-7. The mirrors' total flux, B on the grid,
+    labels and knots sit at 1e-10 to 1e-8. Open in both arms, the switches
+    not moving it: the open lines MaNTA reads, warm against cold, each
+    column against its own largest -- B_midplane and the mirror ratios
+    7e-7 to 3.5e-6 on the session mirror (k = 2 and 3), dR/dV and B up to
+    1.5e-6; on GF1 B_midplane 1.0e-4 to 9.0e-4, the mirror ratios 5e-5 to
+    4.3e-4, B 3.4e-5 to 2.9e-4, dR/dV 2.5e-5 to 2.2e-4, over MKL 1/2/4,
+    where GF1's grid B is 4e-8 to 1.5e-7. The lines amplify a field gap the
+    grid does not show; what amplifies it is not measured.
   - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
     once the switch lands (a pure-single pathway): SourceIntegrator's F and
     psi at the quadrature point (the Source hierarchy is double); the
@@ -470,11 +484,14 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   Double's reds are CLAUDE.md's list (XPointBorder, CutBorderJacobian,
   PlasmaEdgeConvergence, AnisotropicMirror). Single adds, with what it
   misses by:
-  - DriverAcceptance: aWarmAdaptiveCycleConvergesOnTheNewtonRung (cycle 1
-    16 steps against 9; psi_ax 3.8e-3 from double's, bound 2.5e-4, M-478);
-    theProfileScaleCrossesEachAdaptiveCycle (scale-gauge-adaptive-doubled
-    exits 2); theRetryRungClosesAStalledFirstAttempt (machine-d-tcv-shaped
-    exits 2).
+  - DriverAcceptance, with the compensated switches on (M-588):
+    aWarmAdaptiveCycleConvergesOnTheNewtonRung (cycle 1 14 steps from its
+    warm start against 9 cold, a crawl); theProfileScaleCrossesEachAdaptiveCycle
+    (on doubled tables cycle 1 takes 7 steps against 14, psi_ax 9.493493e-02
+    against 9.484627e-02); theRetryRungClosesAStalledFirstAttempt
+    (machine-d-tcv-shaped converges without the retry rung to another
+    equilibrium, psi_ax 6.226e-02, 1.77 from the reference, its support
+    unsettled after four sweeps: TCV SHAPED FROM COLD, below).
   - SafetyFactorSolver theLoopRecoversTheFieldItsTargetWasBuiltFrom, g^2
     5.9e-7 against 5e-7 (its cuda arm 1.3e-7 meets it); QDrivenCurvedBoundary 1.1e-5
     against 2.4e-6; QDrivenConsistency's limited box exits 2 (M-414).
@@ -2190,7 +2207,9 @@ TCV shaped's branch in item 5 each take a suite case red, in single.
      branch in single and not in double, and whether an answer whose support
      did not settle and whose plasma sits in the conductors should exit 0.
      DriverAcceptance's theRetryRungClosesAStalledFirstAttempt is red on it
-     in single.
+     in single. With the compensated switches on (single's default, M-588)
+     it lands at psi_ax 6.226e-02, 1.77 from the reference; with them off
+     the first attempt stalls and the retry rung fails, exit 2.
 
 
 ================================================================================

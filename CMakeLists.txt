@@ -661,6 +661,17 @@ if(MEQ_CORE_SOURCES_PRESENT)
 	endif()
 	message(STATUS "meq: MFEM's compensated element loop (CanCompensateElementLoop): ${MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP}")
 	message(STATUS "meq: MFEM's compensated assembly (SetCompensatedAssembly): ${MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY}")
+	# THE BUILD's PRECISION FOR THE MFEM-FREE HALF. Config.cpp derives the
+	# compensated switches' default from it (on in single) and may not include
+	# mfem/config/config.hpp (MfemFreeIncludes), so it is a definition, always
+	# 0 or 1 where MFEM is found. DriverAcceptance pins it to MFEM_USE_SINGLE.
+	if(MFEM_FOUND)
+		if(MFEM_USE_SINGLE)
+			target_compile_definitions(meq_core_objects PUBLIC MEQ_SINGLE_PRECISION=1)
+		else()
+			target_compile_definitions(meq_core_objects PUBLIC MEQ_SINGLE_PRECISION=0)
+		endif()
+	endif()
 
 	# Both src/ and src/meq/ are on the include path, so a header can be
 	# reached either as "Config.hpp" (which is how the existing sources

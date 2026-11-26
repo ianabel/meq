@@ -251,12 +251,13 @@ branch than double's, ends at the relocation cap under a Device: the
 residual's round-off, M-481's
 (→ **[M-513](MEASUREMENTS.md#m-513)**, **[M-514](MEASUREMENTS.md#m-514)**,
 `TODO`); and `DriverAcceptance`, whose
-`aWarmAdaptiveCycleConvergesOnTheNewtonRung` exits 2 in single: cycle 2's
-bordered Newton stalls at 7.0e-2 of its first residual on the mesh double
-solves in 7 steps, and the retry rung fails, under every warm-start hand-off
-tried (→ **[M-562](MEASUREMENTS.md#m-562)**, M-312's crawl); the limited
-tokamak in single lands 1.7e-4 from double's cold, the flux block's residual
-noise amplified (→ **[M-478](MEASUREMENTS.md#m-478)**), three q-driven cases, and
+`aWarmAdaptiveCycleConvergesOnTheNewtonRung` crawls in single: cycle 1
+takes 14 Newton steps from its warm start against 9 cold
+(→ **[M-588](MEASUREMENTS.md#m-588)**, **[M-562](MEASUREMENTS.md#m-562)**,
+M-312's crawl); the limited
+tokamak in single lands 1.9e-4 from double's cold with both compensations on
+(2.6e-4 off), the flux block's residual noise amplified
+(→ **[M-478](MEASUREMENTS.md#m-478)**, **[M-588](MEASUREMENTS.md#m-588)**), three q-driven cases, and
 `MirrorGeometry`, whose `k ≥ 2` rates on the solved field fall short where
 `B` and `dR/dV`, read from `q_h`, meet single's floor; its exact-field cases,
 `k = 1` rates and `V′` gap hold at 1e-6 in both builds
@@ -268,12 +269,20 @@ on a float-rounded state holds `psi_ax` within two ulps
 (→ **[M-481](MEASUREMENTS.md#m-481)**). Under the filament split the mirrors
 already meet 5e-7 in the total field (→ **[M-482](MEASUREMENTS.md#m-482)**),
 the target for every final quantity in both builds, so that a run can stay
-wholly in single. What reaches 5e-7 for the tokamaks is a residual evaluated
-without its
-round-off, requested of MFEM
-(`../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md`); `[solver]
-CompensatedResidual` is refused until it lands (`TODO`, *Single precision at
-double's standard*). A restart whose inputs' fingerprint matches the file's
+wholly in single. **In single, MFEM's compensated residual and compensated
+assembly are on by default** (`[solver] CompensatedResidual`,
+`CompensatedAssembly`; off in double, the precision reaching MFEM-free
+`Config` as CMake's `MEQ_SINGLE_PRECISION`): a stated key is a request, and
+an inherited default that MFEM declines for a problem is dropped with a note.
+With them a warm session resolve's `B` on the rectangle comes within the
+accuracy target of a cold solve's, where it misses it tenfold without them,
+and its flux sits at the target, one draw of three just above it; the
+mirrors' flux, `B`, labels and knots are far inside it either way, and their
+open lines' `B` and `dR/dV` miss it either way
+(→ **[M-588](MEASUREMENTS.md#m-588)**). They do not bring the limited tokamak
+to it, single being noise-limited there
+(→ **[M-552](MEASUREMENTS.md#m-552)** to **[M-555](MEASUREMENTS.md#m-555)**,
+`TODO`, *Single precision at double's standard*). A restart whose inputs' fingerprint matches the file's
 is exact, and any other takes its first step, so a warm resolve registers a
 change of any size in single (→ **[M-484](MEASUREMENTS.md#m-484)**). A
 given start whose axis row already meets the request is an answer's
@@ -302,8 +311,11 @@ Jacobian's: the shape derivative closes the free-edge loops and the card
 face kernels sum `D` in a fixed order, and two runs print all 223 failure
 messages identically (→ **[M-426](MEASUREMENTS.md#m-426)**). So its other two
 single reds are defects, not draws: `theRetryRungClosesAStalledFirstAttempt`
-(`machine-d-tcv-shaped` exits 2) and `theProfileScaleCrossesEachAdaptiveCycle`
-(`scale-gauge-adaptive-doubled` exits 2) (`TODO`, the single-precision round). `DeviceParity`'s `q-driven` card arm
+(`machine-d-tcv-shaped` converges without the retry rung to another
+equilibrium, `ψ_ax` 1.77 from the reference) and
+`theProfileScaleCrossesEachAdaptiveCycle` (on doubled tables cycle 1 takes 7
+steps against 14 and `ψ_ax` lands 9.3e-4 from the shipped tables')
+(→ **[M-588](MEASUREMENTS.md#m-588)**; `TODO`, the single-precision round). `DeviceParity`'s `q-driven` card arm
 converges in 5 outer iterations in each of six single runs under batched
 assembly (→ **[M-408](MEASUREMENTS.md#m-408)**);
 in double it repeats its outer

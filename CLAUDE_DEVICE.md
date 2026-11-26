@@ -923,6 +923,9 @@ distinguishes the two. A single-precision **host** build needs no device.
     (→ **[M-221](MEASUREMENTS.md#m-221)**).
   * `NewtonRelativeTolerance = 1.0e-10` cannot be met. The run stalls at 3.3e-07
     and burns 400 iterations.
+* **Single runs with MFEM's compensated residual and assembly on by default**
+  (`[solver] CompensatedResidual`, `CompensatedAssembly`; off in double):
+  `CLAUDE.md`, *Commands*, and → **[M-588](MEASUREMENTS.md#m-588)**.
 * **Single's reds beyond double's are `CLAUDE.md`'s list** (*Commands*)
   → **[M-303](MEASUREMENTS.md#m-303)**. MKL 2026.2 and PARDISO's refinement
   cap move single's knife edges both ways

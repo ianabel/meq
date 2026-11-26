@@ -9,6 +9,7 @@
 
 #include "meq/BoundaryShape.hpp"
 #include "meq/Coils.hpp"
+#include "meq/Config.hpp"
 #include "meq/ConductorField.hpp"
 #include "meq/Estimator.hpp"
 #include "meq/ExteriorDtN.hpp"
@@ -2697,6 +2698,50 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesASolverItCannotHonour )
 	std::remove( "driver-acceptance-case.toml" );
 	std::remove( "driver-acceptance-cudss.toml" );
 	std::remove( "driver-acceptance-ok.toml" );
+}
+
+/*
+ * THE COMPENSATED SWITCHES' DEFAULT FOLLOWS THE BUILD's PRECISION: on in a
+ * single build whose MFEM has them, off in double (Config.cpp, from CMake's
+ * MEQ_SINGLE_PRECISION, M-588), and a stated key wins. Config cannot include
+ * MFEM's config header, so this pins its definition to mfem::real_t here; and
+ * the driver says what it ran with.
+ */
+BOOST_AUTO_TEST_CASE( theCompensatedSwitchesDefaultOnInSingle )
+{
+	bool const single = std::is_same_v<mfem::real_t, float>;
+	BOOST_TEST( meq::compensatedResidualByDefault()
+	            == ( single && meq::GradShafranovSolver::compensatedResidualAvailable() ),
+	            "[solver] CompensatedResidual's default is not the build's precision's" );
+	BOOST_TEST( meq::compensatedAssemblyByDefault()
+	            == ( single && meq::GradShafranovSolver::compensatedAssemblyAvailable() ),
+	            "[solver] CompensatedAssembly's default is not the build's precision's" );
+
+	auto said = []( char const *name, char const *solverBody )
+	{
+		std::string const config = std::string( "driver-acceptance-" ) + name + ".toml";
+		std::ofstream( config ) << "[mesh]\nRMin = 0.1\nRMax = 1.9\nZMin = -1.7\nZMax = 1.7\n"
+		                        << "NR = 4\nNZ = 4\n\n[discretisation]\nPolynomialDegree = 1\n"
+		                        << "\n[source]\nType = \"soloviev\"\nA = -0.52\n"
+		                        << "\n[solver]\n" << solverBody
+		                        << "\n[output]\nPrefix = \"driver-acceptance-" << name << "\"\n";
+		std::string const log = std::string( "driver-acceptance-" ) + name + ".log";
+		int const status = std::system( ( std::string( driver() ) + " " + config + " > " + log + " 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( ( WIFEXITED( status ) && WEXITSTATUS( status ) == 0 ), name << " did not solve" );
+		std::string const text = slurp( log );
+		std::size_t const at = text.find( "MEQ: compensated residual " );
+		BOOST_TEST_REQUIRE( at != std::string::npos, name << " printed no compensated line" );
+		return text.substr( at, text.find( '\n', at ) - at );
+	};
+	auto line = []( bool residual, bool assembly )
+	{
+		return std::string( "MEQ: compensated residual " ) + ( residual ? "on" : "off" )
+		       + ", compensated assembly " + ( assembly ? "on" : "off" );
+	};
+	BOOST_TEST( said( "compensated-default", "" )
+	            == line( meq::compensatedResidualByDefault(), meq::compensatedAssemblyByDefault() ) );
+	BOOST_TEST( said( "compensated-off", "CompensatedResidual = false\nCompensatedAssembly = false\n" )
+	            == line( false, false ) );
 }
 
 /*

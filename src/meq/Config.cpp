@@ -9,6 +9,17 @@
 #include "Materials.hpp"
 #include "RotatingSource.hpp"
 
+// MEQ_SINGLE_PRECISION, for the compensated switches' default: CMake defines
+// it, 0 or 1 from MFEM's MFEM_USE_SINGLE, wherever MFEM is found. Config is
+// MFEM-free -- CI builds it without the library, and MfemFreeIncludes fails
+// on any MFEM header, mfem/config/config.hpp included -- so the precision
+// comes in as a definition, and a build that has MFEM's switches and not the
+// definition is a compile error rather than a silently double default.
+#if ( defined( MEQ_MFEM_HAS_COMPENSATED_RESIDUAL ) || defined( MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY ) ) \
+	&& !defined( MEQ_SINGLE_PRECISION )
+#error "MEQ_SINGLE_PRECISION is not defined, so Config.cpp cannot tell the build's precision"
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -1084,6 +1095,24 @@ namespace meq
 			return found->second;
 		}
 
+	}
+
+	bool compensatedResidualByDefault()
+	{
+#if defined( MEQ_MFEM_HAS_COMPENSATED_RESIDUAL ) && MEQ_SINGLE_PRECISION
+		return true;
+#else
+		return false;
+#endif
+	}
+
+	bool compensatedAssemblyByDefault()
+	{
+#if defined( MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY ) && MEQ_SINGLE_PRECISION
+		return true;
+#else
+		return false;
+#endif
 	}
 
 	ConfigError::ConfigError( std::string const & file, std::string const & key, std::string const & message )
@@ -2681,8 +2710,12 @@ namespace meq
 			solverOptions.newtonMaxIterations = solver.getIntegerOr( "NewtonMaxIterations", solverOptions.newtonMaxIterations );
 			solverOptions.newtonRelativeTolerance = solver.getFloatOr( "NewtonRelativeTolerance", solverOptions.newtonRelativeTolerance );
 			solverOptions.newtonAbsoluteTolerance = solver.getFloatOr( "NewtonAbsoluteTolerance", solverOptions.newtonAbsoluteTolerance );
-			solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual", false );
-			solverOptions.compensatedAssembly = solver.getBooleanOr( "CompensatedAssembly", false );
+			solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual",
+			                                                         compensatedResidualByDefault() );
+			solverOptions.compensatedAssembly = solver.getBooleanOr( "CompensatedAssembly",
+			                                                         compensatedAssemblyByDefault() );
+			solverOptions.compensatedResidualWasGiven = solver.has( "CompensatedResidual" );
+			solverOptions.compensatedAssemblyWasGiven = solver.has( "CompensatedAssembly" );
 			refuseIterativeSolverKeys( solver );
 
 			// PlasmaSupportSweeps -- the support's own outer loop. See
