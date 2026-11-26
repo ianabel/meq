@@ -80,8 +80,9 @@ namespace meq
 		std::size_t nodes = 0;
 		/// delta, MirrorGeometryOptions::statusTolerance's.
 		double statusTolerance = mirrorStatusThresholdDefault;
-		/// B_R and B_Z at points ( R, Z ), batched: the solved field's, HDG's
-		/// flux q_h. Given, every B the family reads -- the nodes', at the
+		/// B_R and B_Z at points ( R, Z ), batched: the solved field's, from
+		/// MEQ's continuous flux q~ (meq::Run; the user, 2026-11-26). Given,
+		/// every B the family reads -- the nodes', at the
 		/// midplane and the throats, the ratios, the status's along the line
 		/// -- is |B| at the line's own points from it, and so is dR/dV's
 		/// normal part, 1/| grad psi | (MEASUREMENTS.md M-591); the geometry
@@ -120,17 +121,18 @@ namespace meq
 	 *                   throats the first and last (B extrapolated from inside,
 	 *                   as the family reads it);
 	 *   R_mid, B_mid    at sigma_0, d sigma_0 = -dZ( sigma_0 )/Z_sigma;
-	 *   dR_mid/dpsi     a/n_R at sigma_0, a = 1/( R | B | ) from q_h and n the
+	 *   dR_mid/dpsi     a/n_R at sigma_0, a = 1/( R | B | ) from the field and n the
 	 *                   line's unit normal toward rising psi: the q_h route,
-	 *                   first sigma-derivatives of the map and q_h's gradient,
+	 *                   first sigma-derivatives of the map and the field's gradient,
 	 *                   with no psi-derivative of the band;
 	 *   V'              the band's, 2 pi int R | D | dsigma, so its tangent
 	 *                   carries X_psi's, the psi scale 1/( psi_b - psi_a )
 	 *                   included;
 	 *   L per half      L ( 1 -+ sigma_0 )/2, sigma being arc length's.
 	 *
-	 * B at a point P is | q_h |( P ): d| B | = ( B . ( dq_h( P ) + grad q_h dP ) )/| B |,
-	 * dq_h( P ) being the state's direction of q_h, given at readRadius(),
+	 * B at a point P is | q |( P ), q the field given (q~ from meq::Run):
+	 * d| B | = ( B . ( dq( P ) + grad q dP ) )/| B |,
+	 * dq( P ) being the state's direction of q, given at readRadius(),
 	 * readZ(). dR/dV, V, R_max, R_min and the status are not linearised.
 	 * Built once per state (each line's map is a small dense matrix), applied
 	 * to any number of directions; the transpose uses the same matrices, so

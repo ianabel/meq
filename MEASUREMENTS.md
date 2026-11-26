@@ -26600,3 +26600,65 @@ R_j, by comparison, is 3.5e-12 to 9e-11 throughout.
 **3. The levels' column carries F_ψ.** With the problem's `sourcePsiSlope`
 zeroed on a ψ-dependent source, the band's tangent misses the central
 difference by 1.7e-4 of its scale, against 6.3e-11 with it.
+
+### M-593
+
+**MC-6 AND MC-5 ON THE ROTATING MIRROR: E′ FROM A STATE DIRECTION, THE STATE'S
+RESPONSE TO A TABLE, G′ dT, AND B_j's KINKS ON q̃.** Branch
+`manta/shape-derivative`, double, the session fixture
+(`tests/data/mirror-rotating.toml`, k = 2), `MirrorFamilyTangent` and
+`MirrorTableResponse`. Every error is relative to its kind's largest tangent.
+
+**1. E′ against the frozen-state difference** (`meq::Run::mirrorFamilyOfState()`).
+- **The direction** is the difference of two solved states, Ω scaled by 1 + 1e-3.
+  It moves ψ_inner by −1.1e-7 and ψ_bnd by −5.2e-7, and all 32 gauge knots.
+- **Richardson at s = 64 along it:**
+  - R_mid 1.9e-11, dR_mid/dψ 1.2e-11, B_mid 1.5e-12;
+  - V′ 5.1e-10, L per half 4.0e-10;
+  - R_j 8.3e-11, Z_j 2.9e-10.
+- **B_j at s = 0.5:** 7.4e-10.
+- **With B from q_h,** B_j at s = 64 was 7.5e-2, at no rate between 2s and s: a
+  jump.
+- **With B from q̃** (the user, 2026-11-26), it is 5.3e-4 there.
+
+**2. B_j's kinks on q̃.** q̃ is C⁰ across element faces, and its gradient
+jumps there. So B_j along a state direction is C⁰, with a kink where its read
+point crosses a face, and E′ (the element's own derivative) is one-sided only
+there.
+
+Along t ∈ [−128, 128] at steps of 4, a kink is flagged where the second
+difference exceeds ten times its median. 3 of 1089 B_j entries kink:
+
+| entry (line, node) | kink at t | slope jump, of the slope | jump, of B_j's scale |
+|---|---|---|---|
+| 198 (6, 0, the lower throat) | −20 | 0.83 (9.1e-9 → 4.8e-8) | 1.7e-3 |
+| 230 (6, 32, the upper throat) | 36 | 0.21 | 8.1e-4 |
+| 320 (9, 23, interior) | −64 | 0.076 | 1.6e-3 |
+
+The throat's B is extrapolated from three points 1 to 3e-4 of σ inside the
+end, in the elements next to the fitted end face. That those points' crossings
+make the throats' jumps the larger is a hypothesis, not measured.
+
+**3. MC-5 on the box** (`meq::Run::stateResponse()`, one table kind at a time).
+- **The cases:** the cut rule and the fixed rule, each under the session's
+  following τ (θ = 10) and under a written fixed τ.
+- **The transpose** passes the dot-product test to round-off in all four.
+- **dx against Richardson-differenced warm resolves** (ε = 2e-3, 4e-3):
+  3.0e-11 to 1.4e-10.
+- **The borders** (ψ_inner, ψ_bnd, 32 knots): 1.1e-10 to 1.5e-9.
+- **θ = 10 does not bind on this fixture.** Its answers equal the fixed τ's to
+  round-off (the dot products to 1e-15), so these runs do not exercise the face
+  term.
+
+**4. G′ dT = E′(dx) against the served families' Richardson differences.** On
+the cut rule under the session's τ, every kind for all four tables is at most
+8.4e-9 (V′, T_e), and B_j 1.6e-10 to 6.0e-10.
+
+The first run missed by O(1). δF at the band's source nodes lacked the
+tables' own dF/dT dT, which `mirrorDataDirection( d, tables )` now adds.
+
+**5. A binding following τ (θ = 2000) is red** (TODO).
+- **The transpose** misses the forward by 1.7e-9 to 7.0e-9.
+  `addReactionFaceColumns()` differences dF/dp in ψ at h = 1e-6 of ψ.
+- **Newton crawls:** the base solve converges at orders 0.4, 1.9 and 1.5, and a
+  warm resolve at Ω × (1 + 4e-3) does not converge.

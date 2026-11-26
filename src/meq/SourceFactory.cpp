@@ -130,10 +130,13 @@ namespace meq
 			public:
 				TableLookup( ProfileTables const &tablesIn, bool normalisedIn,
 				             bool boxIn, std::shared_ptr<Profile const> crossingIn,
-				             std::string const &configFileNameIn )
+				             std::string const &configFileNameIn, SlotTables *slotTablesIn = nullptr )
 					: tables( tablesIn ), normalised( normalisedIn ), box( boxIn ),
-					  crossing( std::move( crossingIn ) ), configFileName( configFileNameIn )
+					  crossing( std::move( crossingIn ) ), configFileName( configFileNameIn ),
+					  slotTables( slotTablesIn )
 				{
+					if ( slotTables )
+						slotTables->clear();
 				}
 
 				bool empty() const
@@ -190,19 +193,23 @@ namespace meq
 					}
 					try
 					{
+						std::shared_ptr<Profile const> const made = profileFromTable( found->second );
+						// The slot's table as the source will name it in its
+						// table derivatives: the object itself.
+						if ( slotTables )
+							if ( auto spline = std::dynamic_pointer_cast<SplineProfile const>( made ) )
+								( *slotTables )[ slot ] = spline;
 						if ( abscissa == ProfileAbscissa::RMidplane )
-							return std::make_shared<CompositeProfile const>(
-								profileFromTable( found->second ), crossing );
+							return std::make_shared<CompositeProfile const>( made, crossing );
 						if ( normalised && abscissa == ProfileAbscissa::PoloidalFlux )
 						{
 							inFlux.push_back( slot );
 							// GGPrime is a flux derivative, every other slot a
 							// value (meq::FluxTableProfile's k).
 							return std::make_shared<FluxTableProfile const>(
-								profileFromTable( found->second ), fluxLabels(),
-								slot == "GGPrime" ? 1 : 0 );
+								made, fluxLabels(), slot == "GGPrime" ? 1 : 0 );
 						}
-						return profileFromTable( found->second );
+						return made;
 					}
 					catch ( std::invalid_argument const &error )
 					{
@@ -293,6 +300,7 @@ namespace meq
 				bool box;
 				std::shared_ptr<Profile const> crossing;
 				std::string const &configFileName;
+				SlotTables *slotTables;
 				std::vector<std::string> taken;
 				std::vector<std::string> inFlux;
 				std::vector<std::string> fromFiles;
@@ -535,10 +543,11 @@ namespace meq
 	std::shared_ptr<NormalisedSource> makeNormalisedSource( SourceConfig const &config,
 	                                                        std::string const &configFileName,
 	                                                        ProfileTables const &tables,
-	                                                        std::shared_ptr<Profile const> crossing )
+	                                                        std::shared_ptr<Profile const> crossing,
+	                                                        SlotTables *slotTables )
 	{
 		TableLookup lookup( tables, config.isNormalised(), config.supportIsBox(),
-		                    std::move( crossing ), configFileName );
+		                    std::move( crossing ), configFileName, slotTables );
 		refuseTablesFor( lookup, config, configFileName );
 
 		if ( !config.isNormalised() )

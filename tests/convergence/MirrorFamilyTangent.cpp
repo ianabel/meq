@@ -128,18 +128,19 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 	}
 
 	/*
-	 * Central differences at 2s and s along the direction, and Richardson,
-	 * at two steps. The direction is small -- a table moved by 1e-3 moves the
-	 * lines by about 4e-7 m -- and the difference's round-off goes as 1/s
-	 * (MEASURED: at s = 0.5 and 1, V' 7.0e-8 and 6.4e-9 of its scale), so the
-	 * geometry is differenced at s = 64, the lines moving by about 3e-5 m:
-	 * the frozen-state map is defined at any state. B IS q_h's, PIECEWISE
-	 * SMOOTH ACROSS ELEMENTS (INVERSE-EQUILIBRIUM-PLAN.md, B from q_h). At
-	 * s = 64 B_j's difference was 7.5e-2 of its scale, at no rate between 2s
-	 * and s (MEASURED), where B_mid's and the geometry's converge: a jump,
-	 * the signature of a read point crossing a face (inferred; the elements
-	 * were not logged). The tangent is the element's own derivative, so B is
-	 * differenced at s = 0.5, where the points move by about 3e-7 m.
+	 * Central differences at 2s and s along the direction, and Richardson.
+	 * The direction is small -- a table moved by 1e-3 moves the lines by about
+	 * 4e-7 m -- and the difference's round-off goes as 1/s (MEASURED: at
+	 * s = 0.5 and 1, V' 7.0e-8 and 6.4e-9 of its scale), so the state is moved
+	 * along it by s = 64, the lines by about 3e-5 m: the frozen-state map is
+	 * defined at any state. B IS q~'s, CONTINUOUS ACROSS ELEMENT FACES. Read
+	 * from q_h it was not: at s = 64 B_j's difference was 7.5e-2 of its scale,
+	 * at no rate, a read point crossing a face (MEASURED, 2026-11-25). From q~
+	 * it is 5.3e-4 there (MEASURED, 2026-11-26): no jump, but q~'s gradient
+	 * jumps across a face, so B_j kinks where its node crosses one and the
+	 * difference across the kink is not E', the element's own derivative.
+	 * B_j is held to the bound at s = 0.5, where no node crosses, and its
+	 * kinks are measured below.
 	 */
 	auto richardson = [ & ]( double step )
 	{
@@ -175,11 +176,95 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 		}
 		return errors;
 	};
-	std::vector<double> const geometry = richardson( 64.0 );
-	std::vector<double> const field = richardson( 0.5 );
+	std::vector<double> const large = richardson( 64.0 );
+	std::vector<double> const small = richardson( 0.5 );
 	double worst = 0.0;
 	for ( std::size_t k = 0; k < exact.size(); ++k )
-		worst = std::max( worst, ( k == 2 || k == 8 ) ? field[ k ] : geometry[ k ] );
+		worst = std::max( worst, k == 8 ? small[ k ] : large[ k ] );
+
+	/*
+	 * B_j's KINKS. q~ is continuous across faces and its gradient is not, so
+	 * B_j along the direction is C0 with a kink where its node crosses a face,
+	 * and E' -- the element's own derivative -- is one-sided only there. At
+	 * s = 64 the nodes move about 3e-5 m and some cross: B_j along t in
+	 * [ -128, 128 ] at steps of 4, each such node's kink located by its
+	 * largest second difference, and the slopes either side by central
+	 * differences two steps away. What MaNTA reads: the jump in B_j's slope
+	 * across a face, against the slope.
+	 */
+	{
+		std::vector<double> ts;
+		std::vector<std::vector<double>> path;
+		for ( int k = 0; k <= 64; ++k )
+		{
+			ts.push_back( -128.0 + 4.0*k );
+			path.push_back( kindsOf( base->mirrorFamilyOfState( along( state, direction, ts.back() ) ) )[ 8 ] );
+		}
+		double scale = 0.0;
+		for ( double x : exact[ 8 ] )
+			scale = std::max( scale, std::abs( x ) );
+		int crossing = 0;
+		double worstJump = 0.0;
+		for ( std::size_t m = 0; m < exact[ 8 ].size(); ++m )
+		{
+			std::size_t at = 0;
+			double curvature = 0.0, smooth = 0.0;
+			for ( std::size_t k = 1; k + 1 < ts.size(); ++k )
+			{
+				double const d2 = std::abs( path[ k + 1 ][ m ] - 2.0*path[ k ][ m ] + path[ k - 1 ][ m ] );
+				if ( d2 > curvature )
+				{
+					curvature = d2;
+					at = k;
+				}
+			}
+			std::vector<double> d2s;
+			for ( std::size_t k = 1; k + 1 < ts.size(); ++k )
+				d2s.push_back( std::abs( path[ k + 1 ][ m ] - 2.0*path[ k ][ m ] + path[ k - 1 ][ m ] ) );
+			std::nth_element( d2s.begin(), d2s.begin() + static_cast<std::ptrdiff_t>( d2s.size()/2 ), d2s.end() );
+			smooth = d2s[ d2s.size()/2 ];
+			// A kink stands well above the path's own curvature, its median
+			// second difference: MEASURED, a throat node's 50 and 13 times it.
+			if ( !( curvature > 10.0*smooth ) || at < 3 || at + 3 >= ts.size() )
+				continue;
+			++crossing;
+			double const left = ( path[ at - 1 ][ m ] - path[ at - 3 ][ m ] )/( ts[ at - 1 ] - ts[ at - 3 ] );
+			double const right = ( path[ at + 3 ][ m ] - path[ at + 1 ][ m ] )/( ts[ at + 3 ] - ts[ at + 1 ] );
+			double const slope = std::max( std::abs( exact[ 8 ][ m ] ), std::abs( left ) );
+			double const jump = std::abs( right - left )/slope;
+			worstJump = std::max( worstJump, jump );
+			BOOST_TEST_MESSAGE( "B_j entry " << m << ": a kink near t = " << ts[ at ] << ", slope " << left << " then "
+			                    << right << " (E' at t = 0: " << exact[ 8 ][ m ] << "), the jump " << jump
+			                    << " of the slope, " << std::abs( right - left )/scale << " of B_j's scale" );
+		}
+		BOOST_TEST_MESSAGE( crossing << " of " << exact[ 8 ].size() << " nodes cross a face on t in [ -128, 128 ]; "
+		                    "the largest slope jump " << worstJump << " of the slope" );
+		// The entry whose s = 64 difference is furthest from E': its path.
+		std::size_t worstEntry = 0;
+		double worstError = -1.0;
+		for ( std::size_t m = 0; m < exact[ 8 ].size(); ++m )
+		{
+			double const r = ( 4.0*( path[ 48 ][ m ] - path[ 16 ][ m ] )/128.0 - ( path[ 64 ][ m ] - path[ 0 ][ m ] )/256.0 )/3.0;
+			double const error = std::abs( r - exact[ 8 ][ m ] );
+			if ( error > worstError )
+			{
+				worstError = error;
+				worstEntry = m;
+			}
+		}
+		std::size_t const nodes = exact[ 8 ].size()/exact[ 0 ].size();
+		BOOST_TEST_MESSAGE( "the worst B_j entry " << worstEntry << " (line " << worstEntry/nodes << ", node "
+		                    << worstEntry%nodes << " of " << nodes << "): E' " << exact[ 8 ][ worstEntry ]
+		                    << ", off by " << worstError );
+		for ( std::size_t k = 0; k < ts.size(); ++k )
+		{
+			double const linear = path[ 32 ][ worstEntry ] + exact[ 8 ][ worstEntry ]*ts[ k ];
+			double const d2 = ( k == 0 || k + 1 == ts.size() ) ? 0.0
+				: path[ k + 1 ][ worstEntry ] - 2.0*path[ k ][ worstEntry ] + path[ k - 1 ][ worstEntry ];
+			BOOST_TEST_MESSAGE( "  t " << ts[ k ] << ": B_j - ( B_j( 0 ) + E' t ) " << path[ k ][ worstEntry ] - linear
+			                    << ", second difference " << d2 );
+		}
+	}
 	BOOST_TEST_MESSAGE( "worst " << worst );
 	BOOST_TEST( worst <= 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget ) );
 

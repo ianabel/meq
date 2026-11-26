@@ -374,6 +374,10 @@ set(MEQ_CONVERGENCE_TESTS
 	# a state direction against the frozen-state central difference, and its
 	# data-level transpose.
 	MirrorFamilyTangent
+	# MC-5 on the box and the composed row: dR/dT's transpose, the state's
+	# response to each table and G' dT against differenced session resolves,
+	# on the cut and fixed rules under a following and a fixed tau.
+	MirrorTableResponse
 	# The q-driven loop on a free plasma edge, limited and diverted: psi_bnd and
 	# the X-point as borders of the tangent, against re-solved differences, and
 	# a round trip on each.
@@ -436,7 +440,7 @@ endforeach()
 # The session's mirror cases (RunSession's suite `mirror`, SessionSmoothness's
 # mirror arm) run tests/data/mirror-rotating.toml on meq-run's mesh, made once,
 # so they are compiled in where the wrapper is built.
-foreach(_session IN ITEMS RunSession SessionSmoothness MirrorFamilyTangent)
+foreach(_session IN ITEMS RunSession SessionSmoothness MirrorFamilyTangent MirrorTableResponse)
 	if(TARGET ${_session} AND TARGET meq)
 		target_compile_definitions(${_session} PRIVATE
 			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")

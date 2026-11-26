@@ -439,6 +439,13 @@ namespace meq
 			 * InverseBandFamilyTangent::applyTransposed(): back to the state it
 			 * needs the reconstruction's transpose, owed with D7 (TODO).
 			 */
+			/// A direction of the session's tables: a slot and its entries as
+			/// meq::SplineProfile::entries() lays them out (MC-5, below).
+			struct TableDirection
+			{
+				std::string slot;
+				std::vector<double> entries;
+			};
 			struct MirrorState
 			{
 				std::vector<double> state;
@@ -463,9 +470,14 @@ namespace meq
 				BandDataDirection data;
 				std::vector<double> bR, bZ;
 			};
+			/// @a tables, where the direction moves them too, adds F's own
+			/// motion at the band's source nodes, dF/dT dT at fixed psi
+			/// (Source::tableDerivativesInsidePlasma()): what G' dT, MC-5's
+			/// response composed with E', needs beside the state's.
 			/// @throws std::invalid_argument for a direction not of this
 			///         state's size or gauge.
-			MirrorDataDirection mirrorDataDirection( MirrorState const &direction );
+			MirrorDataDirection mirrorDataDirection( MirrorState const &direction,
+			                                         std::vector<TableDirection> const &tables = {} );
 			/**
 			 * THE FAMILY OF ANOTHER STATE, at this state's frozen decisions and
 			 * band counts, the band's Newton started from this state's answer:
@@ -475,6 +487,33 @@ namespace meq
 			 * central difference); V is measured from this state's inner line.
 			 */
 			MirrorGeometry mirrorFamilyOfState( MirrorState const &state );
+
+			/*
+			 * MC-5's RESPONSE OF THE STATE TO THE TABLES, on this run's own
+			 * solver at its solved state (MANTA-EQUILIBRIUM-PLAN.md section 4.3,
+			 * the minimal half: the snapshot-keyed linearisation solver and
+			 * batched directions are owed, TODO). A table is named by its
+			 * session slot and its entries as meq::SplineProfile::entries()
+			 * lays them out (2i the value at knot i, 2i + 1 its slope), the
+			 * slot's spline recorded when the source was built
+			 * (meq::SlotTables).
+			 */
+			// TableDirection: declared with MirrorState, above.
+			/// The slot's table entries as the source holds them.
+			/// @throws std::invalid_argument for a slot no table fills.
+			std::vector<double> tableEntries( std::string const &slot ) const;
+			/// dR/dT along @a direction, state-sized, at the solved state
+			/// (GradShafranovSolver::applyTableDerivative()).
+			std::vector<double> tableDerivative( std::vector<TableDirection> const &direction );
+			/// ( dR/dT )^T @a weights, one vector of entries per slot of @a slots.
+			std::vector<std::vector<double>> tableDerivativeTranspose( std::vector<std::string> const &slots,
+			                                                           std::vector<double> const &weights );
+			/// [ dx; ds ] = -[ J C; B D ]^-1 [ dR/dT dT; 0 ]: the state, the labels
+			/// and the gauge knots' response to @a direction, linearised at the
+			/// solved state on this run's solver (linearise() and
+			/// linearisedTangent()), as a MirrorState direction.
+			/// @throws std::logic_error before a successful solve.
+			MirrorState stateResponse( std::vector<TableDirection> const &direction );
 
 		private:
 			struct Impl;

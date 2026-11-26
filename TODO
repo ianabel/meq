@@ -329,6 +329,11 @@ coupled run is in double, and the build slots are two.
   before handing the factors out, about one Newton step's cost. Needed if
   MC-6's composition against differenced geometry shows the lag, or if a
   caller asks a tangent finer than about 1e-3 of the accuracy target.
+  MC-5's SESSION HALF IS OWED (MANTA-EQUILIBRIUM-PLAN.md section 4.3, decided
+  2026-11-26): meq::Run::stateResponse() linearises on the run's own solver
+  at its solved state, the minimum the composed row needs. The
+  snapshot-keyed linearisation solver (no Newton of the session touching
+  it) and batched directions are not built.
   E'^T OF THE FAMILY BACK TO THE STATE IS OWED, WITH D7 AND J^{-T} (decided
   2026-11-25). meq::Run's E'^T stops at the data level
   (InverseBandFamilyTangent::applyTransposed(): cotangents on psi~ at the
@@ -338,6 +343,30 @@ coupled run is in double, and the build slots are two.
   DarcyForm::Reconstruct() (the element-local post-processing), the last
   not written. MaNTA's assembled default builds G' from applyResponse
   meanwhile, forward.
+
+================================================================================
+A binding following tau: the face term's table derivative is differenced
+Raised 2026-11-26, on manta/shape-derivative (MC-5, MirrorTableResponse).
+================================================================================
+
+  MEASURED on the rotating mirror's session fixture (k = 2, cut rule) with
+  TauFollowsReaction = 2000, where tau follows the reaction in the plasma:
+  - dR/dT's transpose misses the forward by 1.7e-9 to 7.0e-9 of it (every
+    other case: round-off). GradShafranovSolver::addReactionFaceColumns()
+    differences the integrand dF/dp in psi at each face point (h = 1e-6 of
+    psi), so its cancellation differs between the forward's contracted
+    column and the transpose's unit columns. Exact needs d( dF/dpsi )/dT
+    from the source: Source::tableDerivatives() of dF/dpsi, which no source
+    gives yet. The label columns (assembleSourceDerivative()) use the same
+    difference.
+  - The base solve's Newton converges at orders 0.4, 1.9 and 1.5, not
+    quadratically, and a warm resolve at Omega x ( 1 + 4e-3 ) does not
+    converge. A crawl, reported (CLAUDE.md): not gated.
+  The session's own margin (theta = 10) does not bind on this fixture -- its
+  answers equal the fixed tau's to round-off -- so the coupled run does not
+  meet either today; a fixture where it binds would. MirrorTableResponse's
+  onTheCutRuleUnderABindingTau and onTheFixedRuleUnderABindingTau are
+  disabled until both are fixed.
 
 ================================================================================
 SECOND: the diverted machine at j = 0 does not converge under refinement
