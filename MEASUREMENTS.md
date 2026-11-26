@@ -16943,10 +16943,13 @@ and knots meet 5e-7 on GF1.
 ### M-SESSION-16
 
 **MC-7'S CONTENT-DRIVEN SOLVE ON THE MIRROR: A CONTENT HELD BY A KNOWN STATE
-IS REPRODUCED FROM THE VACUUM TO 3e-12, QUADRATICALLY, ON THE FIXED AND THE
-CUT RULE; WITHOUT THE RANK-K CORRECTION THE SAME SOLVE IS LINEAR.**
-`manta/content-solve` at `73c2724`, double (`ContentDrivenMirror`,
-`ContentSourceTests`; MANTA-EQUILIBRIUM-PLAN.md section 8.5).
+IS REPRODUCED FROM THE VACUUM TO 1e-13, QUADRATICALLY, ON THE FIXED AND THE
+CUT RULE AND UNDER THE FOLLOWING TAU; A SESSION RESOLVES A CONTENT; THE
+VOLUME'S N_s MEETS EACH LINE'S OWN QUADRATURE ONLY TO 1e-3 TO 1e-2 (RED).**
+`manta/content-solve`, double (`ContentDrivenMirror`, `ContentSourceTests`,
+`RunSession`'s two content cases; MANTA-EQUILIBRIUM-PLAN.md section 8.5).
+`M` is read through Legendre moments, degree `p = 4k`, with `W` a
+`q`-weighted least-squares fit (section 8.5.3).
 
 **The construction.** MR-4's machine, `k = 2`, level 0, geq's `T_s` and
 `ω`, the midplane gauge's 32 knots, both labels at their points. Each
@@ -16959,35 +16962,72 @@ species' `N_s` is the case's density as band entries of the content basis
 `φ` is either uniform along lines, or `0.3 T_e/e σ²` on a fixed map
 `σ = z/z_edge`.
 
-| case | residuals | last order | state vs `x_A` | `N` vs `n_A` |
-|---|---|---|---|---|
-| held `N`, fixed rule | 4 | 1.25 (to 2.5e-16) | — | — |
-| content-driven, fixed rule | 4 | 1.87 | 2.9e-12 | 2.1e-14, 4.0e-14 |
-| without the rank-K correction | 24 | 1.00 (contraction 0.41) | — | — |
-| content-driven, `φ` along lines | 4 | 1.87 | 1.6e-12 | — |
-| content-driven, cut rule, fitted ends | 4 | 1.92 | 4.3e-12 | — |
+| case | residuals | state vs `x_A` |
+|---|---|---|
+| held `N`, fixed rule | 4 (last 2e-16) | — |
+| content-driven, fixed rule | 4 | 2.7e-13 |
+| without the rank-K correction | 7 | — |
+| content-driven, `φ` along lines | 4 | 2.8e-13 |
+| content-driven, cut rule, fitted ends | 4 | 8.4e-14 |
+| the same under the following `τ`, `θ` = 10 | 4 | 1.5e-13 |
 
-**The derivatives at a converged state, against the residual differenced.**
-These are read on `meq::tests::slopeAgainstLadder()`, the miss against the
-ladder's own spread.
+`N` returns to `n_A` to 7e-16 and 3e-15 of its peak.
 
-| | slope | miss | spread |
+**The derivatives at a converged state**, against the residual differenced
+on `meq::tests::slopeAgainstLadder()`:
+
+| | miss | ladder spread |
+|---|---|---|
+| `dR/d( content )` | 2.6e-16 | 3.5e-15 |
+| `dR/dφ` | 4.0e-15 | 1.6e-14 |
+
+The content rows `d( M N )/dx` against `contentMoments()` differenced:
+- fixed rule: 1.2e-10 and 3.9e-11 of the slope;
+- cut rule: 9.1e-10 and 1.6e-11.
+
+Without the cut rule's own motion (`SourceIntegrator::ruleMotion()`) in
+the rows, the cut rule's rows miss by 1.5e-5 to 5e-5 of their slope, and
+the solve's last triple reads 1.47.
+
+**`linearise()` with `N` inside.** The tangent along a content direction,
+against the Richardson difference of content-driven solves:
+
+| step `h` | state miss | rungs | `ψ_inner` miss |
 |---|---|---|---|
-| `dR/d( content )` | 9.5e-4 | 1.6e-15 | 5.6e-15 |
-| `dR/dφ` | 1.2e-4 | 1.1e-14 | 1.1e-14 |
-| `d( M N )/dx`, fixed rule, e / D | 2.6e16 / 6.6e16 | 1.4e-12 / 6.6e-13 of it | within |
-| `d( M N )/dx`, cut rule, e / D | 3.4e16 / 6.3e16 | 2.0e-9 / 5.2e-10 of it | within |
+| 1e-3 | 1.4e-9 | 1.0e-9 | 3e-10 |
+| 1e-2 | 6.5e-6 | 2.0e-5 | 3.0e-8 |
 
-**Without the cut rule's own motion** (`SourceIntegrator::ruleMotion()` in
-the content rows), the cut rule's `d( M N )/dx` misses by 5.0e-5 and 1.5e-5
-of its slope, against the ladder's spread of 2e-9. The content-driven
-solve's last triple then reads 1.47, ending at 3.7e-13 of the first
-residual. The motion is in the rows.
+At `h = 1e-3` the two solves' own stopping error is the whole miss.
+
+**A content-driven session** (`RunSession` mirror, `k = 2`, the cut rule,
+the following `τ`). The content is the electron density's shape times
+0.06 m³:
+- the first resolve takes 3 steps from the table state;
+- an unchanged content takes no step and keeps the same bits;
+- content 1% up takes 2 steps warm and 3 from the table state, the two
+  answers 6.3e-13 apart.
+
+At 0.6 m³ the bordered Newton stalls at 6e-4 of its first residual. It
+solves 0.18 m³ in four steps from 0.06's answer.
+
+**N_s against each line's own quadrature** (red). On the session's 13 lines,
+the deuterons' `N_D` from the rows, against `Ñ/( 2π |span| ∫ e^A dl/B )`
+from each line's own nodes. The line quadrature itself meets the family's
+`V′` to 1e-5.
+
+| `M` | worst gap, 9 knots / 17 knots |
+|---|---|
+| element quadrature of `ℓ_j ℓ_k` | 1.3e-1 / 2.5e-1 |
+| moments, `W` from `1/q`, `p` = 8 | 3.1e-2 / 2.7e-2 |
+| least squares, `k = 2`, `p` = 4 | 2.5e-1 / 2.7e-1 |
+| least squares, `k = 2`, `p` = 8 | 1.1e-2 / 1.2e-2 (interior 1e-4 to 1e-3) |
+| least squares, `k = 2`, `p` = 14 | 1.4e-2 / 1.5e-2 |
+| least squares, `k = 3`, `p` = 8 | 1.3e-2 / 1.3e-2 |
+| least squares, `k = 3`, `p` = 12 | 4.6e-3 / 4.8e-3 |
 
 **Not measured here:**
-- `N_s` against an independent quadrature of each traced line;
-- the band's `σ` and its tangent, owed by IE-3. This map is fixed in space.
-- single, postponed (`TODO`).
+- single, postponed (`TODO`);
+- `φ` read through the band's `σ` inside the Newton.
 
 ### M-354
 
