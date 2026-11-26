@@ -653,3 +653,41 @@ BOOST_AUTO_TEST_CASE( theLegendreMomentsRebuildTheWeightedMassMatrix )
 			}, 1.0 );
 	}
 }
+
+/*
+ * F AT A GIVEN s (ContentSource::readAtHalfArc(), the band's nodes' reading,
+ * and halfArcDerivative()): at the line map's own s, F and its slopes are
+ * the point's; at a given s, z moves F through s alone, and dF/ds, dF/dR
+ * and dF/dpsi each meet a ladder of F read at shifted arguments; dF/dN is
+ * prefactorDerivatives()'s.
+ */
+BOOST_AUTO_TEST_CASE( theReadingAtAGivenSMeetsItsLadders )
+{
+	Fixture const f;
+	meq::ContentSource const source = f.source();
+	double const psi = psiAt( f, 0.4 );
+	double const sigma = pointZ/1.3;
+	meq::ContentSource::HalfArcReading at;
+	source.readAtHalfArc( pointR, pointZ, psi, sigma, at );
+	BOOST_TEST( at.value == source.fInsidePlasma( pointR, pointZ, psi ),
+	            "at the map's own s, F is the point's" );
+	BOOST_TEST( at.dFdPsi == source.dFdPsiInsidePlasma( pointR, pointZ, psi ) );
+	BOOST_TEST( at.dFdS == source.halfArcDerivative( pointR, pointZ, psi ) );
+	double dN = 0.0, dNPrime = 0.0;
+	source.prefactorDerivatives( 1, pointR, pointZ, psi, dN, dNPrime );
+	BOOST_TEST( at.dFdN[ 1 ] == dN );
+	BOOST_TEST( at.dFdNPrime[ 1 ] == dNPrime );
+
+	auto valueAt = [ & ]( double r, double z, double p, double s )
+	{
+		meq::ContentSource::HalfArcReading out;
+		source.readAtHalfArc( r, z, p, s, out );
+		return out.value;
+	};
+	requireSlope( at.dFdS, [ & ]( double h ) { return valueAt( pointR, pointZ, psi, sigma + h ); }, 1.0 );
+	requireSlope( at.dFdR, [ & ]( double h ) { return valueAt( pointR + h, pointZ, psi, sigma ); }, pointR );
+	requireSlope( at.dFdPsi, [ & ]( double h ) { return valueAt( pointR, pointZ, psi + h, sigma ); },
+	              f.psiAxis - f.psiBoundary );
+	BOOST_TEST( at.dFdZ == 0.0, "at a given s, F reads z through s alone" );
+	BOOST_TEST( at.dFdS != 0.0 );
+}

@@ -89,6 +89,20 @@ namespace meq
 			                 double &dSigmaDR, double &dSigmaDZ ) const = 0;
 	};
 
+	/// s = 0 everywhere: phi read at each line's midplane, so A_s holds none
+	/// of it -- the map a content source starts from before any band is
+	/// solved (meq::ContentBand), and a bordered solve's seed.
+	class MidplaneLineMap : public LineCoordinateMap
+	{
+		public:
+			void at( double, double, double, double &sigma, double &dSigmaDR, double &dSigmaDZ ) const override
+			{
+				sigma = 0.0;
+				dSigmaDR = 0.0;
+				dSigmaDZ = 0.0;
+			}
+	};
+
 	/**
 	 * phi( Psi, sigma ), IN VOLTS: a profile of Psi at each sigma node, and
 	 * between nodes the polynomial through each half's nodes by the
@@ -317,6 +331,13 @@ namespace meq
 			/// moves. @throws std::invalid_argument as the constructor does.
 			void setPotential( std::shared_ptr<LinePotentialTable const> potential );
 
+			/// Replace the line map, keeping phi: the band re-solved inside a
+			/// residual evaluation installs its own (meq::ContentBand).
+			/// @throws std::invalid_argument for a null map beside a phi that
+			///         varies along lines.
+			void setLineMap( std::shared_ptr<LineCoordinateMap const> lines );
+			LineCoordinateMap const *lineCoordinates() const { return lineMap.get(); }
+
 			/// sigma at a point by the line map; zero where phi is uniform
 			/// along lines and no map was given.
 			double sigmaAt( double radius, double z, double psiNormalised ) const;
@@ -350,6 +371,29 @@ namespace meq
 			double potentialDerivative( double radius, double z, double psi,
 			                            LinePotentialTable const &direction ) const;
 
+			/**
+			 * dF/ds AT FIXED ( R, z, psi ), phi( Psi, s ) read at the point's
+			 * s -- the line map's, or @a givenSigma where given -- the
+			 * support's gate not applied. Zero where phi is uniform along
+			 * lines.
+			 */
+			double halfArcDerivative( double radius, double z, double psi, double const *givenSigma = nullptr ) const;
+
+			/// dA_s/ds at fixed ( R, z, Psi ), at the line map's s.
+			double exponentHalfArcSlope( std::size_t s, double radius, double z, double psiNormalised ) const;
+
+			/// Everything the band's node reads of F at a given s, the band
+			/// holding its nodes' s itself: F, its slopes in R and z, psi,
+			/// s, the labels and W (W') at fixed s, and each species' dF/dN_s
+			/// and dF/dN_s', the support's gate not applied.
+			struct HalfArcReading
+			{
+				double value = 0.0, dFdR = 0.0, dFdZ = 0.0, dFdPsi = 0.0, dFdS = 0.0;
+				double dFdAxis = 0.0, dFdBoundary = 0.0, dFdW = 0.0, dFdWPrime = 0.0;
+				std::vector<double> dFdN, dFdNPrime;
+			};
+			void readAtHalfArc( double radius, double z, double psi, double sigma, HalfArcReading &out ) const;
+
 			// ---- NormalisedSource ----
 			double f( double radius, double z, double psi ) const override;
 			double dFdPsi( double radius, double z, double psi ) const override;
@@ -379,7 +423,7 @@ namespace meq
 			/// total Psi-derivative, and the parts the other derivatives read.
 			struct PointState;
 			void evaluate( double radius, double z, double psiNormalised, PointState &out,
-			               bool wantSlope ) const;
+			               bool wantSlope, double const *givenSigma = nullptr ) const;
 			double span() const { return psiAxisValue - psiBoundaryValue; }
 
 			std::vector<ContentSpecies> speciesData;

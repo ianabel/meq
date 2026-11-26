@@ -106,6 +106,71 @@ Raised 2026-11-25, on manta/content-solve (MEASUREMENTS.md M-SESSION-16).
     residual's float noise over their steps.
 
 ================================================================================
+MC-7: the volume route's content rows have a floor near 1e-3 per line
+Raised 2026-11-26, on manta/content-solve (MEASUREMENTS.md M-SESSION-16).
+================================================================================
+
+  Each line's delivered content misses MaNTA's by 1.1e-2 at k = 2 (p = 8)
+  whatever h, and by about 1e-3 at best at p >= 16 with a moment rule raised
+  20 orders. The user chose the volume route for the first coupled run on
+  the premise that its gap falls under refinement; as measured it does not
+  below about 1e-3. The decision is the user's (the coordinator has it).
+  Open: the level's cause (W's smoothness at the throats, or psi_h's volume
+  against the band's lines, both untested); a moment rule of its own, exact
+  past degree p k, which removes the k = 3 inversion on the coarse mesh;
+  MC-7b, which holds each line's content by construction.
+
+================================================================================
+MC-7: the band re-solved inside each residual, and N in the border, are temporary
+Raised 2026-11-26, on manta/content-solve (MANTA-EQUILIBRIUM-PLAN.md 8.5.2, 8.5.6).
+================================================================================
+
+  THE USER'S EXPLICIT, TEMPORARY EXCEPTION TO ONE NEWTON. Where MaNTA's phi
+  varies along the lines, every residual evaluation re-solves the inverse
+  band on the iterate's psi~ (meq::ContentBand), and N_s is a border
+  unknown with its content rows as residual rows (setContentBordered()),
+  since the band reads N and N's rows read the band's s. THE FIX IS MC-7b:
+  the band's nodes as Newton unknowns, which retires the inner solve, and
+  with it N is explicit again (collocated per line through the band's
+  lines). Remove both, and this entry, then.
+
+  THE INNER SOLVE IS WORK IN PROGRESS, AND STOPPED THERE (the user's call,
+  2026-11-26): meq::Run refuses a phi varying along lines by name, and
+  ContentDrivenMirror's theInnerBandSolveIsQuadraticOnTheCutRule is
+  disabled(). What stands, in double:
+  - the band with F reading each half's s (InverseBandProblem::
+    sourceHalfSlope): its Jacobian meets the residual's central-difference
+    ladder at second order, 4.6e-3, 4.6e-5, 4.6e-7 of its row at
+    h = 1e-4 .. 1e-6, and its Newton is quadratic (BandLineCoordinatesTests);
+  - the kink at sigma_0 /= 0 costs the band eight-fold in its sigma count:
+    6.9e-7 between 13 and 25 sigma nodes a domain against 9.0e-8 for the
+    same F reading the whole line's sigma (M-SESSION-16);
+  - N in the border (setContentBordered()): with phi uniform it solves as
+    the explicit form, 1.5e-13 of the state apart, in 4 residuals each
+    (ContentDrivenMirror's theBorderedFormSolvesAsTheExplicitOne), once the
+    exterior modes' share of N's update is carried;
+  - s is read only inside the support (a point beyond it the extrapolated
+    map cannot reach is no source point).
+  What remains: the inner band's acceptance case did not finish in 25
+  minutes on the mirror at 9 x 9 x 2 band nodes, its step's cost not yet
+  broken down (each D_f a reconstruction, n_f + K + borders of them a
+  step, is the first suspect); linearise() with the N borders is written
+  and not tested; the following tau's motion (stage 3) is written behind
+  the refusal and not run; the session case lifts the refusal once both
+  pass.
+
+  Stated limits of the inner solve, each with its fix:
+  - s beyond the band in psi (psi_N within alpha of a label) is the band's
+    map extrapolated, alpha/( 1 - 2 alpha ) of its width beyond each edge.
+    MC-7b's band reaches the labels.
+  - On a line whose midplane sigma_0 is off zero, s is kinked at sigma_0
+    while the band's sigma domains split at 0, so the band converges
+    algebraically there (BandLineCoordinatesTests'
+    theHalfArcBandSolvesAndItsKinkIsMeasured prints it). Fix: the sigma
+    domains split at each line's sigma_0, which makes the interface a
+    function of psi.
+
+================================================================================
 Single precision: the bordered operator's norm differs 7000-fold from double's
 under the following tau
 ================================================================================

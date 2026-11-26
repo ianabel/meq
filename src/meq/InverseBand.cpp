@@ -177,6 +177,173 @@ namespace meq
 		}
 
 		/*
+		 * A psi LINE'S MIDPLANE, sigma_0 with Z( psi_i, sigma_0 ) = 0 on the
+		 * line's own polynomial (InverseBandProblem::sourceHalfSlope): the one
+		 * sign change of its nodal Z, polished by a safeguarded Newton on the
+		 * domain's barycentric interpolant, and d sigma_0/d Z_l =
+		 * -L_l( sigma_0 )/Z_sigma( sigma_0 ) on that domain's nodes. Two roots
+		 * a hair apart at an interface pair are one.
+		 */
+		struct LineMidplane
+		{
+			double sigma = 0.0;
+			std::size_t first = 0;
+			std::vector<double> weight;   ///< d sigma_0/d Z at first, first + 1, ...
+		};
+
+		template <typename T>
+		LineMidplane lineMidplane( WorkingAxis<T> const &sigmaAxis, std::vector<T> const &z, std::size_t line )
+		{
+			std::size_t const ns = sigmaAxis.size();
+			auto zAt = [ & ]( std::size_t l ) { return static_cast<double>( z[ line*ns + l ] ); };
+			// Each domain's [ first, last ], its nodes.
+			std::vector<std::pair<std::size_t, std::size_t>> domains;
+			{
+				std::size_t start = 0;
+				for ( std::size_t left : sigmaAxis.interfaces )
+				{
+					domains.push_back( { start, left } );
+					start = left + 1;
+				}
+				domains.push_back( { start, ns - 1 } );
+			}
+			// p and p' on a domain at sigma, by the barycentric formula.
+			auto interpolate = [ & ]( std::size_t first, std::size_t last, double at, std::vector<double> &cardinal )
+			{
+				std::size_t const n = last - first;
+				cardinal.assign( n + 1, 0.0 );
+				for ( std::size_t j = 0; j <= n; ++j )
+					if ( at == sigmaAxis.nodes[ first + j ] )
+					{
+						cardinal[ j ] = 1.0;
+						return;
+					}
+				double total = 0.0;
+				for ( std::size_t j = 0; j <= n; ++j )
+				{
+					cardinal[ j ] = lobattoWeight( j, n )/( at - sigmaAxis.nodes[ first + j ] );
+					total += cardinal[ j ];
+				}
+				for ( double &c : cardinal )
+					c /= total;
+			};
+			auto valueAndSlope = [ & ]( std::size_t first, std::size_t last, double at, double &value, double &slope,
+			                            std::vector<double> &cardinal )
+			{
+				interpolate( first, last, at, cardinal );
+				value = 0.0;
+				slope = 0.0;
+				for ( std::size_t j = 0; j + first <= last; ++j )
+				{
+					std::size_t const l = first + j;
+					double derivative = 0.0;
+					for ( std::size_t m = first; m <= last; ++m )
+						derivative += static_cast<double>( sigmaAxis.derivative[ l*ns + m ] )*zAt( m );
+					value += cardinal[ j ]*zAt( l );
+					slope += cardinal[ j ]*derivative;
+				}
+			};
+			struct Root
+			{
+				double sigma;
+				std::size_t first, last;
+			};
+			std::vector<Root> roots;
+			std::vector<double> cardinal;
+			for ( auto const &domain : domains )
+			{
+				std::size_t const first = domain.first, last = domain.second;
+				for ( std::size_t l = first; l < last; ++l )
+				{
+					double const a = zAt( l ), b = zAt( l + 1 );
+					if ( a == 0.0 )
+					{
+						roots.push_back( { sigmaAxis.nodes[ l ], first, last } );
+						continue;
+					}
+					if ( b == 0.0 )
+					{
+						if ( l + 1 == last )
+							roots.push_back( { sigmaAxis.nodes[ l + 1 ], first, last } );
+						continue;
+					}
+					if ( !( a*b < 0.0 ) )
+						continue;
+					double lo = sigmaAxis.nodes[ l ], hi = sigmaAxis.nodes[ l + 1 ];
+					double const signLo = a;
+					double at = 0.5*( lo + hi );
+					for ( int iteration = 0; iteration < 200; ++iteration )
+					{
+						double value = 0.0, slope = 0.0;
+						valueAndSlope( first, last, at, value, slope, cardinal );
+						if ( value == 0.0 )
+							break;
+						if ( ( value < 0.0 ) == ( signLo < 0.0 ) )
+							lo = at;
+						else
+							hi = at;
+						double next = slope != 0.0 ? at - value/slope : 0.5*( lo + hi );
+						if ( !( next > std::min( lo, hi ) && next < std::max( lo, hi ) ) )
+							next = 0.5*( lo + hi );
+						bool const settled = std::abs( next - at ) <= 4.0*std::numeric_limits<double>::epsilon();
+						at = next;
+						if ( settled )
+							break;
+					}
+					roots.push_back( { at, first, last } );
+				}
+			}
+			// One root: those an interface pair splits are the same point.
+			std::vector<Root> distinct;
+			for ( Root const &r : roots )
+			{
+				bool same = false;
+				for ( Root &d : distinct )
+					if ( std::abs( d.sigma - r.sigma ) <= 1.0e-12 )
+					{
+						same = true;
+						if ( r.first > d.first )
+							d = r;   // the upper domain's, as BandAxis::domainOf() takes an interface
+					}
+				if ( !same )
+					distinct.push_back( r );
+			}
+			if ( distinct.size() != 1 )
+				throw std::runtime_error( "meq::solveInverseBand: psi line " + std::to_string( line ) + " crosses z = 0 "
+				                          + std::to_string( distinct.size() ) + " times, where reading each half's s "
+				                          "needs exactly one midplane" );
+			Root const &root = distinct.front();
+			LineMidplane out;
+			out.sigma = root.sigma;
+			out.first = root.first;
+			double value = 0.0, slope = 0.0;
+			valueAndSlope( root.first, root.last, root.sigma, value, slope, cardinal );
+			if ( slope == 0.0 )
+				throw std::runtime_error( "meq::solveInverseBand: psi line " + std::to_string( line ) + " is level at "
+				                          "its midplane" );
+			out.weight.resize( cardinal.size() );
+			for ( std::size_t j = 0; j < cardinal.size(); ++j )
+				out.weight[ j ] = -cardinal[ j ]/slope;
+			return out;
+		}
+
+		/// MaNTA's per-half s at sigma on a line whose midplane is @a sigma0,
+		/// and its sigma_0-slope at fixed sigma.
+		void halfArc( double sigma, double sigma0, double &s, double &dsdSigma0 )
+		{
+			if ( sigma >= sigma0 )
+			{
+				s = ( sigma - sigma0 )/( 1.0 - sigma0 );
+				dsdSigma0 = ( sigma - 1.0 )/( ( 1.0 - sigma0 )*( 1.0 - sigma0 ) );
+			}
+			else
+			{
+				s = ( sigma - sigma0 )/( 1.0 + sigma0 );
+				dsdSigma0 = -( 1.0 + sigma )/( ( 1.0 + sigma0 )*( 1.0 + sigma0 ) );
+			}
+		}
+
+		/*
 		 * THE RESIDUAL, AND ITS JACOBIAN WHERE ASKED, AT ( radius, z ), in the
 		 * working precision T. The callbacks are double.
 		 */
@@ -247,11 +414,27 @@ namespace meq
 					}
 				}
 
-			std::vector<double> sourcePsi, sourceSigma, sourceR, sourceZ, value, dFdR, dFdZ;
+			// Where F reads each half's s, each line's midplane from the iterate.
+			bool const halfArcs = static_cast<bool>( problem.sourceHalfSlope );
+			std::vector<LineMidplane> midplanes;
+			if ( halfArcs )
+			{
+				midplanes.resize( np );
+				for ( std::size_t i = 1; i + 1 < np; ++i )
+					midplanes[ i ] = lineMidplane( sigmaAxis, z, i );
+			}
+			std::vector<double> sourcePsi, sourceSigma, sourceR, sourceZ, value, dFdR, dFdZ, dFdS, dSdSigma0;
 			for ( std::size_t m : interior )
 			{
 				sourcePsi.push_back( psiAxis.nodes[ m/ns ] );
-				sourceSigma.push_back( sigmaAxis.nodes[ m%ns ] );
+				double sigma = sigmaAxis.nodes[ m%ns ];
+				if ( halfArcs )
+				{
+					double slope = 0.0;
+					halfArc( sigma, midplanes[ m/ns ].sigma, sigma, slope );
+					dSdSigma0.push_back( slope );
+				}
+				sourceSigma.push_back( sigma );
 				sourceR.push_back( static_cast<double>( radius[ m ] ) );
 				sourceZ.push_back( static_cast<double>( z[ m ] ) );
 			}
@@ -259,6 +442,8 @@ namespace meq
 			{
 				Clock::time_point const call = Clock::now();
 				problem.source( sourcePsi, sourceSigma, sourceR, sourceZ, value, dFdR, dFdZ );
+				if ( halfArcs && jacobian )
+					problem.sourceHalfSlope( sourcePsi, sourceSigma, sourceR, sourceZ, dFdS );
 				double const spent = secondsSince( call );
 				callbacks += spent;
 				if ( timings )
@@ -364,6 +549,14 @@ namespace meq
 					c.r = divergence/d + T( dFdR[ sourceIndex ] );
 					c.z = T( dFdZ[ sourceIndex ] );
 					addLocal( *jacobian, row, i, j, T( 1 ), c, psiAxis, sigmaAxis );
+					// F's s through the line's midplane: d sigma_0/d Z along it.
+					if ( halfArcs )
+					{
+						LineMidplane const &mid = midplanes[ i ];
+						double const along = dFdS[ sourceIndex ]*dSdSigma0[ sourceIndex ];
+						for ( std::size_t l = 0; l < mid.weight.size(); ++l )
+							entry( row, n + i*ns + mid.first + l ) += T( along*mid.weight[ l ] );
+					}
 				}
 			};
 
@@ -1024,10 +1217,24 @@ namespace meq
 			std::vector<double> residual;
 			inverseBandResidual( problem, solution.psiAxis, solution.sigmaAxis, solution.radius, solution.z, residual );
 			std::vector<double> psi, sigma, radius, z, value, dFdR, dFdZ, dFdPsi;
+			std::vector<LineMidplane> midplanes;
+			if ( problem.sourceHalfSlope )
+			{
+				WorkingAxis<double> const along = working<double>( solution.sigmaAxis );
+				midplanes.resize( np );
+				for ( std::size_t i = 1; i + 1 < np; ++i )
+					midplanes[ i ] = lineMidplane( along, solution.z, i );
+			}
 			for ( std::size_t node : sourceNodes )
 			{
 				psi.push_back( solution.psiAxis.nodes[ node/ns ] );
-				sigma.push_back( solution.sigmaAxis.nodes[ node%ns ] );
+				double at = solution.sigmaAxis.nodes[ node%ns ];
+				if ( problem.sourceHalfSlope )
+				{
+					double slope = 0.0;
+					halfArc( at, midplanes[ node/ns ].sigma, at, slope );
+				}
+				sigma.push_back( at );
 				radius.push_back( solution.radius[ node ] );
 				z.push_back( solution.z[ node ] );
 			}

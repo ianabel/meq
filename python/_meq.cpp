@@ -1163,7 +1163,41 @@ PYBIND11_MODULE( _meq, m )
 		                          { static_cast<py::ssize_t>( s.held->midplaneGaugeCrossings.size() ) } );
 		      },
 		      "R_0 at each of midplane_gauge_knots, the border unknowns of the "
-		      "solve's Newton. A warm resolve starts its knots here." );
+		      "solve's Newton. A warm resolve starts its knots here." )
+		.def_property_readonly( "content_prefactors", []( Snapshot const &s )
+		      {
+		          py::dict out;
+		          for ( auto const &entry : s.held->contentPrefactors )
+		          {
+		              std::vector<double> psi, value, slope;
+		              for ( meq::Knot const &knot : entry.second )
+		              {
+		                  psi.push_back( knot.psi );
+		                  value.push_back( knot.value );
+		                  slope.push_back( knot.derivative );
+		              }
+		              py::ssize_t const n = static_cast<py::ssize_t>( psi.size() );
+		              out[ py::str( entry.first ) ] = py::make_tuple( numbers( psi, { n } ), numbers( value, { n } ),
+		                                                               numbers( slope, { n } ) );
+		          }
+		          return out;
+		      },
+		      "A content-driven session's midplane densities N_s by species: ( Psi, "
+		      "N_s, dN_s/dPsi ) at the Hermite knots the content rows solved for, "
+		      "in m^-3. Empty off a content-driven session." )
+		.def_property_readonly( "delivered_contents", []( Snapshot const &s )
+		      {
+		          py::dict out;
+		          for ( auto const &entry : s.held->deliveredContents )
+		              out[ py::str( entry.first ) ] =
+		                  numbers( entry.second, { static_cast<py::ssize_t>( entry.second.size() ) } );
+		          return out;
+		      },
+		      "A content-driven session's delivered contents by species, a "
+		      "diagnostic: on each of lines()'s lines, V' < n_s > per unit psi_n "
+		      "from this state's own density along the line. The content rows "
+		      "hold the content in the volume's Galerkin sense, so each line's "
+		      "differs from the content asked for by the rows' error." );
 
 	py::class_<Session>( m, "Session",
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )

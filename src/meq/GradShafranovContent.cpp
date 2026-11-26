@@ -12,9 +12,17 @@
 
 #include "GradShafranov.hpp"
 
+#include "InverseBandField.hpp"
+#include "PointLocator.hpp"
 #include "Threading.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <functional>
+#include <mutex>
+#include <cstdint>
+#include <cstring>
+#include <unordered_map>
 #include <cmath>
 #include <exception>
 #include <stdexcept>
@@ -53,7 +61,7 @@ namespace meq
 					if ( std::abs( a[ i*n + k ] ) > std::abs( a[ best*n + k ] ) )
 						best = i;
 				if ( a[ best*n + k ] == 0.0 )
-					throw std::runtime_error( "meq::GradShafranovSolver: the content rows' correction I + V^temperature J^-1 C "
+					throw std::runtime_error( "meq::GradShafranovSolver: the content rows' correction I + V^T J^-1 C "
 					                          "is singular" );
 				if ( best != k )
 				{
@@ -90,6 +98,33 @@ namespace meq
 			return x;
 		}
 
+		/// A point's index by its exact ( R, z ).
+		struct PointIndex
+		{
+			struct Hash
+			{
+				std::size_t operator()( std::pair<double, double> const &k ) const noexcept
+				{
+					std::uint64_t a = 0, b = 0;
+					std::memcpy( &a, &k.first, sizeof a );
+					std::memcpy( &b, &k.second, sizeof b );
+					return static_cast<std::size_t>( a*0x9E3779B97F4A7C15ULL ^ ( b + ( a << 6 ) + ( a >> 2 ) ) );
+				}
+			};
+			std::unordered_map<std::pair<double, double>, std::size_t, Hash> map;
+			static constexpr std::size_t outside = static_cast<std::size_t>( -1 );
+			/// The point's place in the tangent's table; outside for a point
+			/// beyond the plasma, whose s no source term reads.
+			std::size_t find( double radius, double z ) const
+			{
+				auto const at = map.find( { radius, z } );
+				if ( at == map.end() )
+					throw std::logic_error( "meq::GradShafranovSolver: a source point the plasma's rule did not "
+					                        "list; the band's tangent was read only at the rule's points" );
+				return at->second;
+			}
+		};
+
 		double dot( mfem::Vector const &a, mfem::Vector const &b )
 		{
 			double total = 0.0;
@@ -112,6 +147,64 @@ namespace meq
 	void GradShafranovSolver::setContentCorrection( bool on )
 	{
 		contentCorrectionOn = on;
+	}
+
+	void GradShafranovSolver::setContentBand( std::shared_ptr<ContentBand> band )
+	{
+		contentBandValue = std::move( band );
+	}
+
+	void GradShafranovSolver::setContentBordered( bool on )
+	{
+		contentBorderedChoice = on;
+	}
+
+	bool GradShafranovSolver::contentIsBordered() const
+	{
+		return contentBorderedChoice || contentBandValue != nullptr;
+	}
+
+	void GradShafranovSolver::setContentEntries( std::vector<std::vector<double>> entries )
+	{
+		contentEntries = std::move( entries );
+	}
+
+	/*
+	 * THE TEMPORARY INNER SOLVE (setContentBand()): the band on the iterate's
+	 * psi~, at the labels and N in force, installed as the source's line map,
+	 * and the plasma's points primed for the residual's repeated reads.
+	 */
+	void GradShafranovSolver::resolveContentBand( mfem::Vector const &state )
+	{
+		ContentSource *const content = contentSource();
+		auto const start = std::chrono::steady_clock::now();
+		std::shared_ptr<mfem::GridFunction> const continuous = iterateContinuousPotential( state );
+		BandFlux const inner = inverseBandFlux( *continuous, conductorField() );
+		BandFlux flux = [ continuous, inner ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                                       std::vector<double> &psi, std::vector<double> &dR,
+		                                       std::vector<double> &dZ )
+		{
+			inner( radius, z, psi, dR, dZ );
+		};
+		std::size_t const stepsBefore = contentBandValue->newtonSteps();
+		std::shared_ptr<ContentBand::Solved const> const solved =
+			contentBandValue->resolve( content->normalisation(), content->boundaryNormalisation(), flux, *content );
+		content->setLineMap( std::shared_ptr<LineCoordinateMap const>( solved, solved->lines.get() ) );
+		std::vector<PlasmaPoint> points;
+		plasmaPoints( state, points );
+		std::vector<double> radius, z;
+		radius.reserve( points.size() );
+		z.reserve( points.size() );
+		for ( PlasmaPoint const &p : points )
+			if ( p.cut || content->insidePlasma( p.radius, p.z, p.psi ) )
+			{
+				radius.push_back( p.radius );
+				z.push_back( p.z );
+			}
+		solved->lines->prime( radius, z );
+		++contentStateValue.bandSolves;
+		contentStateValue.bandNewtonSteps += contentBandValue->newtonSteps() - stepsBefore;
+		contentStateValue.bandSeconds += std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
 	}
 
 	ContentSource *GradShafranovSolver::contentSource() const
@@ -295,32 +388,78 @@ namespace meq
 			return;
 		requireContentRows( "solve" );
 		std::size_t const species = contentRowsValue.size();
-		assembleContentMatrices( state, contentMatrices );
-		contentEntries.assign( species, {} );
+		auto install = [ & ]()
+		{
+			std::vector<std::shared_ptr<Profile const>> prefactors;
+			for ( std::size_t s = 0; s < species; ++s )
+				prefactors.push_back( contentRowsValue[ s ]->prefactor( contentEntries[ s ] ) );
+			content->setPrefactors( std::move( prefactors ) );
+		};
+		auto explicitSolve = [ & ]()
+		{
+			assembleContentMatrices( state, contentMatrices );
+			contentEntries.assign( species, {} );
+			for ( std::size_t s = 0; s < species; ++s )
+				ContentRows::solve( contentMatrices[ s ], contentRowsValue[ s ]->rightHandSide(), contentEntries[ s ] );
+		};
+
+		if ( contentIsBordered() )
+		{
+			/*
+			 * N IN THE BORDER: its entries are the Newton's, and the rows are
+			 * residuals. Seeded once, where none are held, by the rows'
+			 * explicit solve -- s read at the midplane where no band is
+			 * solved yet -- which is a start, as a warm start is.
+			 */
+			bool seeded = contentEntries.size() == species;
+			for ( std::size_t s = 0; seeded && s < species; ++s )
+				seeded = contentEntries[ s ].size() == contentRowsValue[ s ]->size();
+			if ( !seeded )
+			{
+				if ( contentBandValue && !contentBandValue->last() )
+					content->setLineMap( std::make_shared<MidplaneLineMap const>() );
+				explicitSolve();
+			}
+			install();
+			if ( contentBandValue )
+				resolveContentBand( state );
+			assembleContentMatrices( state, contentMatrices );
+		}
+		else
+			explicitSolve();
+
+		if ( !contentIsBordered() )
+			install();
+		std::size_t total = 0;
+		for ( std::size_t s = 0; s < species; ++s )
+			total += contentRowsValue[ s ]->size();
+		contentRowResidual.assign( total, 0.0 );
+		contentConstraintValue.assign( contentIsBordered() ? total : 0, 0.0 );
 		contentStateValue.entries.assign( species, {} );
 		contentStateValue.relativeMomentMiss.assign( species, 0.0 );
+		std::size_t first = 0;
 		for ( std::size_t s = 0; s < species; ++s )
 		{
 			ContentRows const &rows = *contentRowsValue[ s ];
 			std::size_t const k = rows.size();
 			std::vector<double> const &m = contentMatrices[ s ];
-			ContentRows::solve( m, rows.rightHandSide(), contentEntries[ s ] );
 			contentStateValue.entries[ s ] = contentEntries[ s ];
 			double largest = 0.0, miss = 0.0;
+			for ( std::size_t i = 0; i < k; ++i )
+				largest = std::max( largest, std::abs( rows.rightHandSide()[ i ] ) );
 			for ( std::size_t i = 0; i < k; ++i )
 			{
 				double r = -rows.rightHandSide()[ i ];
 				for ( std::size_t j = 0; j < k; ++j )
 					r += m[ i*k + j ]*contentEntries[ s ][ j ];
+				contentRowResidual[ first + i ] = r;
+				if ( contentIsBordered() )
+					contentConstraintValue[ first + i ] = largest > 0.0 ? r/largest : r;
 				miss = std::max( miss, std::abs( r ) );
-				largest = std::max( largest, std::abs( rows.rightHandSide()[ i ] ) );
 			}
 			contentStateValue.relativeMomentMiss[ s ] = largest > 0.0 ? miss/largest : miss;
+			first += k;
 		}
-		std::vector<std::shared_ptr<Profile const>> prefactors;
-		for ( std::size_t s = 0; s < species; ++s )
-			prefactors.push_back( contentRowsValue[ s ]->prefactor( contentEntries[ s ] ) );
-		content->setPrefactors( std::move( prefactors ) );
 		++contentStateValue.refreshes;
 	}
 
@@ -517,6 +656,23 @@ namespace meq
 						step.againstKnot[ q ][ at ] += c*knot[ q ][ from ];
 				}
 			}
+		}
+
+		// THE BORDERED FORM: A, the rows' N-block, M per species at fixed s;
+		// with a band, s's chain through everything.
+		if ( contentIsBordered() )
+		{
+			step.bordered = true;
+			step.fullMatrix.assign( k*k, 0.0 );
+			for ( std::size_t s = 0; s < species; ++s )
+			{
+				std::size_t const first = step.offset[ s ], size = step.offset[ s + 1 ] - first;
+				for ( std::size_t i = 0; i < size; ++i )
+					for ( std::size_t j = 0; j < size; ++j )
+						step.fullMatrix[ ( first + i )*k + first + j ] = contentMatrices[ s ][ i*size + j ];
+			}
+			if ( contentBandValue )
+				prepareContentBandStep( state, gaugeBasis, gaugeR, step );
 		}
 	}
 
@@ -781,5 +937,492 @@ namespace meq
 		std::vector<double> const dn = contentChain( step, dMN );
 		for ( std::size_t i = 0; i < dn.size(); ++i )
 			out.Add( dn[ i ], step.columns[ i ] );
+	}
+
+	/*
+	 * s's CHAIN, at the band the last residual solved (setContentBand()).
+	 * Each direction of the band's data -- psi~ at each flux node, F's motion
+	 * at its source nodes with each N entry, each label and gauge knot, the
+	 * levels with the labels -- moves s at every plasma point through the
+	 * band's tangent (BandLineCoordinates::PointTangent), and s moves F by
+	 * dF/ds and each moment by dA/ds. So:
+	 *   U_f, the flux directions' residual columns, and P their rows' values;
+	 *   E += the N directions' columns, and A += their rows' values;
+	 *   each border's s-column, and its rows' values into against*.
+	 */
+	void GradShafranovSolver::prepareContentBandStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
+	                                                  std::vector<double> const &gaugeR, ContentStep &step )
+	{
+		auto const start = std::chrono::steady_clock::now();
+		ContentSource *const content = contentSource();
+		Labels const labels = labelsOf( *content );
+		std::shared_ptr<ContentBand::Solved const> const solved = contentBandValue->last();
+		if ( !solved )
+			throw std::logic_error( "meq::GradShafranovSolver: no band solved at this state" );
+		InverseBandSolution const &band = solved->solution;
+		BandLineCoordinates const &lines = *solved->lines;
+		std::size_t const species = contentRowsValue.size();
+		std::size_t const k = step.size;
+		std::size_t const knots = gaugeBasis ? gaugeBasis->size() : 0;
+		int const n = state.Size();
+		double const alpha = contentBandValue->alpha();
+
+		step.at = state;
+		// The points, their dF/ds and each species' dA/ds; under a following
+		// tau the faces' points too, which its term and the reconstruction's
+		// tau read F's s at.
+		std::vector<PlasmaPoint> points;
+		plasmaPoints( state, points );
+		std::vector<double> radius, z;
+		PointIndex index;
+		std::vector<std::size_t> pointAt( points.size(), PointIndex::outside );
+		for ( std::size_t p = 0; p < points.size(); ++p )
+		{
+			PlasmaPoint const &pt = points[ p ];
+			if ( !pt.cut && !content->insidePlasma( pt.radius, pt.z, pt.psi ) )
+			{
+				index.map.emplace( std::make_pair( pt.radius, pt.z ), PointIndex::outside );
+				continue;
+			}
+			pointAt[ p ] = radius.size();
+			index.map.emplace( std::make_pair( pt.radius, pt.z ), radius.size() );
+			radius.push_back( pt.radius );
+			z.push_back( pt.z );
+		}
+		bool const following = reactionStabilization != nullptr;
+		if ( following )
+		{
+			// A face point beyond the plasma whose s the map cannot read is
+			// one no face term reads F at; one inside it must be read.
+			std::mutex lock;
+			std::exception_ptr failure;
+			auto record = [ & ]( double r, double zz, double psi, double *g )
+			{
+				g[ 0 ] = 0.0;
+				std::lock_guard<std::mutex> const held( lock );
+				if ( index.map.count( std::make_pair( r, zz ) ) )
+					return true;
+				double psiBand = 0.0, sigma = 0.0;
+				try
+				{
+					lines.coordinates( r, zz, psiBand, sigma );
+				}
+				catch ( std::domain_error const & )
+				{
+					if ( content->insidePlasma( r, zz, psi ) && !failure )
+						failure = std::current_exception();
+					index.map.emplace( std::make_pair( r, zz ), PointIndex::outside );
+					return true;
+				}
+				index.map.emplace( std::make_pair( r, zz ), radius.size() );
+				radius.push_back( r );
+				z.push_back( zz );
+				return true;
+			};
+			mfem::Vector scratch( n );
+			scratch = 0.0;
+			std::vector<mfem::Vector *> one{ &scratch };
+			if ( !addReactionFaceColumns( state, 1, record, one ) )
+				throw std::logic_error( "meq::GradShafranovSolver: the face term refused its points" );
+			if ( failure )
+				std::rethrow_exception( failure );
+			// The faces' s read from the table too.
+			solved->lines->prime( radius, z );
+		}
+		BandLineCoordinates::PointTangent const tangent( lines, radius, z );
+
+		// The source nodes' readings at their own s.
+		std::vector<std::size_t> const fluxNodes = inverseBandFluxNodes( band );
+		std::vector<std::size_t> const sourceNodes = inverseBandSourceNodes( band );
+		std::size_t const ns = band.sigmaAxis.size();
+		std::vector<ContentSource::HalfArcReading> reading( sourceNodes.size() );
+		std::vector<double> nodeX( sourceNodes.size() );
+		for ( std::size_t m = 0; m < sourceNodes.size(); ++m )
+		{
+			std::size_t const node = sourceNodes[ m ];
+			double const psi = band.psiAxis.nodes[ node/ns ];
+			double const sigma = band.sigmaAxis.nodes[ node%ns ];
+			double sigma0 = 0.0, slope = 0.0;
+			lines.midplane( psi, sigma0, slope );
+			double const sHalf = sigma >= sigma0 ? ( sigma - sigma0 )/( 1.0 - sigma0 ) : ( sigma - sigma0 )/( 1.0 + sigma0 );
+			content->readAtHalfArc( band.radius[ node ], band.z[ node ], psi, sHalf, reading[ m ] );
+			nodeX[ m ] = labels.normalised( psi );
+		}
+		step.fluxR.clear();
+		step.fluxZ.clear();
+		for ( std::size_t node : fluxNodes )
+		{
+			step.fluxR.push_back( band.radius[ node ] );
+			step.fluxZ.push_back( band.z[ node ] );
+		}
+		{
+			int const count = static_cast<int>( fluxNodes.size() );
+			mfem::Vector positions( 2*count );
+			for ( int i = 0; i < count; ++i )
+			{
+				positions( i ) = step.fluxR[ static_cast<std::size_t>( i ) ];
+				positions( count + i ) = step.fluxZ[ static_cast<std::size_t>( i ) ];
+			}
+			step.fluxLocator = std::make_shared<PointLocator>( *potentialFes->GetMesh() );
+			step.fluxLocator->locate( positions );
+			for ( int i = 0; i < count; ++i )
+				if ( step.fluxLocator->codes()[ i ] == 2 )
+					throw std::runtime_error( "meq::GradShafranovSolver: the band's flux node ( "
+					                          + std::to_string( step.fluxR[ static_cast<std::size_t>( i ) ] ) + ", "
+					                          + std::to_string( step.fluxZ[ static_cast<std::size_t>( i ) ] )
+					                          + " ) is off the mesh" );
+		}
+
+		// The directions: flux nodes, N entries, axis, boundary, knots.
+		std::size_t const nf = fluxNodes.size();
+		std::size_t const directions = nf + k + 2 + knots;
+		std::size_t const nOffset = nf, axisAt = nf + k, boundaryAt = axisAt + 1, knotAt = boundaryAt + 1;
+		std::vector<std::vector<double>> ds( directions );
+		{
+			BandDataDirection d;
+			d.flux.assign( nf, 0.0 );
+			d.source.assign( sourceNodes.size(), 0.0 );
+			for ( std::size_t c = 0; c < nf; ++c )
+			{
+				d.flux[ c ] = 1.0;
+				ds[ c ] = tangent.apply( d );
+				d.flux[ c ] = 0.0;
+			}
+			std::vector<std::size_t> basisIndex;
+			std::vector<double> value, slope;
+			for ( std::size_t s = 0; s < species; ++s )
+			{
+				std::size_t const size = contentRowsValue[ s ]->size();
+				std::vector<std::vector<double>> sourceOf( size, std::vector<double>( sourceNodes.size(), 0.0 ) );
+				for ( std::size_t m = 0; m < sourceNodes.size(); ++m )
+				{
+					contentRowsValue[ s ]->basisAt( nodeX[ m ], basisIndex, value, slope );
+					for ( std::size_t i = 0; i < basisIndex.size(); ++i )
+						sourceOf[ basisIndex[ i ] ][ m ] = reading[ m ].dFdN[ s ]*value[ i ]
+						                                  + reading[ m ].dFdNPrime[ s ]*slope[ i ];
+				}
+				for ( std::size_t j = 0; j < size; ++j )
+				{
+					BandDataDirection e;
+					e.flux.assign( nf, 0.0 );
+					e.source = sourceOf[ j ];
+					ds[ nOffset + step.offset[ s ] + j ] = tangent.apply( e );
+				}
+			}
+			BandDataDirection axis, boundary;
+			axis.flux.assign( nf, 0.0 );
+			boundary.flux.assign( nf, 0.0 );
+			for ( std::size_t m = 0; m < sourceNodes.size(); ++m )
+			{
+				axis.source.push_back( reading[ m ].dFdAxis );
+				boundary.source.push_back( reading[ m ].dFdBoundary );
+			}
+			axis.psiInner = 1.0 - alpha;
+			axis.psiOuter = alpha;
+			boundary.psiInner = alpha;
+			boundary.psiOuter = 1.0 - alpha;
+			ds[ axisAt ] = tangent.apply( axis );
+			ds[ boundaryAt ] = tangent.apply( boundary );
+			std::vector<double> phi( knots ), phiPrime( knots );
+			std::vector<BandDataDirection> knotDirection( knots );
+			for ( std::size_t q = 0; q < knots; ++q )
+				knotDirection[ q ].flux.assign( nf, 0.0 );
+			for ( std::size_t m = 0; m < sourceNodes.size() && knots > 0; ++m )
+			{
+				gaugeBasis->basis( nodeX[ m ], phi.data(), phiPrime.data(), nullptr );
+				for ( std::size_t q = 0; q < knots; ++q )
+					knotDirection[ q ].source.push_back( ( reading[ m ].dFdW*phi[ q ] + reading[ m ].dFdWPrime*phiPrime[ q ] )
+					                                     *gaugeR[ q ] );
+			}
+			for ( std::size_t q = 0; q < knots; ++q )
+				ds[ knotAt + q ] = tangent.apply( knotDirection[ q ] );
+		}
+
+		// The residual's columns: dF/ds ds at each point, the inside form on
+		// the cut rule, gated on the fixed rule.
+		std::vector<mfem::Vector> columns( directions );
+		std::vector<mfem::Vector *> pointers;
+		for ( mfem::Vector &c : columns )
+		{
+			c.SetSize( n );
+			c = 0.0;
+			pointers.push_back( &c );
+		}
+		auto columnAt = [ & ]( double r, double zz, double psi, double *g )
+		{
+			std::size_t const p = index.find( r, zz );
+			if ( p == PointIndex::outside )
+			{
+				std::fill( g, g + directions, 0.0 );
+				return true;
+			}
+			double const dFds = content->halfArcDerivative( r, zz, psi );
+			for ( std::size_t c = 0; c < directions; ++c )
+				g[ c ] = dFds*ds[ c ][ p ];
+			return true;
+		};
+		auto gated = [ & ]( double r, double zz, double psi, double *g )
+		{
+			if ( !content->insidePlasma( r, zz, psi ) )
+			{
+				std::fill( g, g + directions, 0.0 );
+				return true;
+			}
+			return columnAt( r, zz, psi, g );
+		};
+		CutReading reading2;
+		reading2.inside = columnAt;
+		reading2.outside = [ directions ]( double, double, double *g )
+		{
+			std::fill( g, g + directions, 0.0 );
+			return true;
+		};
+		if ( !addSourceColumns( state, directions, gated, pointers, nullptr, &reading2 ) )
+			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/ds" );
+		if ( following && !addReactionFaceColumns( state, directions, gated, pointers ) )
+			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/ds on a face" );
+
+		// The moments' motion: d mu_m = Sum w 2 pi R q P_m e^A dA/ds ds, then
+		// the rows' d( M N )_j = Sum_m ( G^m N )_j d mu_m.
+		std::vector<std::vector<double>> dMN( directions, std::vector<double>( k, 0.0 ) );
+		for ( std::size_t s = 0; s < species; ++s )
+		{
+			ContentRows const &rows = *contentRowsValue[ s ];
+			std::size_t const count = rows.momentCount();
+			std::vector<double> value( count ), slope( count );
+			std::vector<std::vector<double>> dMu( directions, std::vector<double>( count, 0.0 ) );
+			for ( std::size_t p = 0; p < points.size(); ++p )
+			{
+				PlasmaPoint const &pt = points[ p ];
+				if ( !pt.cut && !content->insidePlasma( pt.radius, pt.z, pt.psi ) )
+					continue;
+				double const x = labels.normalised( pt.psi );
+				double a = 0.0, dA = 0.0, dW = 0.0;
+				content->exponent( s, pt.radius, pt.z, x, a, dA, dW );
+				double const dAds = content->exponentHalfArcSlope( s, pt.radius, pt.z, x );
+				if ( dAds == 0.0 )
+					continue;
+				double const w = pt.weight*twoPi*pt.radius*std::exp( a )*dAds;
+				rows.momentWeightsAt( x, value.data(), slope.data() );
+				for ( std::size_t c = 0; c < directions; ++c )
+				{
+					double const wc = w*ds[ c ][ pointAt[ p ] ];
+					if ( wc == 0.0 )
+						continue;
+					for ( std::size_t m = 0; m < count; ++m )
+						dMu[ c ][ m ] += wc*value[ m ];
+				}
+			}
+			std::vector<double> const u = rows.momentColumns( contentEntries[ s ] );
+			for ( std::size_t c = 0; c < directions; ++c )
+				for ( std::size_t j = 0; j < rows.size(); ++j )
+					for ( std::size_t m = 0; m < count; ++m )
+						dMN[ c ][ step.offset[ s ] + j ] += u[ j*count + m ]*dMu[ c ][ m ];
+		}
+
+		// Into the step.
+		step.fluxColumns.assign( columns.begin(), columns.begin() + static_cast<long>( nf ) );
+		step.fluxSolved.assign( nf, mfem::Vector( n ) );
+		step.fluxRows.assign( dMN.begin(), dMN.begin() + static_cast<long>( nf ) );
+		for ( std::size_t j = 0; j < k; ++j )
+		{
+			step.columns[ j ] += columns[ nOffset + j ];
+			for ( std::size_t i = 0; i < k; ++i )
+				step.fullMatrix[ i*k + j ] += dMN[ nOffset + j ][ i ];
+		}
+		step.axisS = columns[ axisAt ];
+		step.boundaryS = columns[ boundaryAt ];
+		step.axisSSolved.SetSize( n );
+		step.boundarySSolved.SetSize( n );
+		for ( std::size_t i = 0; i < k; ++i )
+		{
+			step.againstAxis[ i ] += dMN[ axisAt ][ i ];
+			step.againstBoundary[ i ] += dMN[ boundaryAt ][ i ];
+		}
+		step.knotS.assign( columns.begin() + static_cast<long>( knotAt ), columns.end() );
+		step.knotSSolved.assign( knots, mfem::Vector( n ) );
+		for ( std::size_t q = 0; q < knots; ++q )
+			for ( std::size_t i = 0; i < k; ++i )
+				step.againstKnot[ q ][ i ] += dMN[ knotAt + q ][ i ];
+		/*
+		 * UNDER A FOLLOWING tau, psi~ MOVES WITH tau, and tau with F: at a
+		 * fixed state, each unknown's motion of F -- dF/ds ds along each band
+		 * direction, and an N entry's or a border's own dF/dp beside it --
+		 * moves psi~ at the flux nodes through the reconstruction's tangent.
+		 */
+		step.tauFlux.clear();
+		step.tauN.clear();
+		step.tauKnot.clear();
+		step.tauAxis.clear();
+		step.tauBoundary.clear();
+		if ( following )
+		{
+			bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+			mfem::Vector zero( n );
+			zero = 0.0;
+			// F's motion along direction c at ( R, z, psi ), plus @a own.
+			auto motionOf = [ &, faceCut ]( std::size_t c, std::function<double( double, double, double )> own )
+			{
+				return SourceMotion( [ &, c, own, faceCut ]( double r, double zz, double psi )
+				{
+					if ( !faceCut && !content->insidePlasma( r, zz, psi ) )
+						return 0.0;
+					std::size_t const at = index.find( r, zz );
+					double out = at == PointIndex::outside ? 0.0
+					                                       : content->halfArcDerivative( r, zz, psi )*ds[ c ][ at ];
+					if ( own )
+						out += own( r, zz, psi );
+					return out;
+				} );
+			};
+			for ( std::size_t c = 0; c < nf; ++c )
+				step.tauFlux.push_back( contentFluxFunctional( step, zero, motionOf( c, nullptr ) ) );
+			for ( std::size_t sp = 0; sp < species; ++sp )
+				for ( std::size_t j = 0; j < contentRowsValue[ sp ]->size(); ++j )
+				{
+					auto own = [ this, content, labels, sp, j ]( double r, double zz, double psi )
+					{
+						double dN = 0.0, dNPrime = 0.0;
+						content->prefactorDerivatives( sp, r, zz, psi, dN, dNPrime );
+						std::vector<std::size_t> at;
+						std::vector<double> value, slope;
+						contentRowsValue[ sp ]->basisAt( labels.normalised( psi ), at, value, slope );
+						for ( std::size_t i = 0; i < at.size(); ++i )
+							if ( at[ i ] == j )
+								return dN*value[ i ] + dNPrime*slope[ i ];
+						return 0.0;
+					};
+					step.tauN.push_back( contentFluxFunctional( step, zero,
+					                                            motionOf( nOffset + step.offset[ sp ] + j, own ) ) );
+				}
+			auto labelOwn = [ content, faceCut ]( bool axis )
+			{
+				return [ content, faceCut, axis ]( double r, double zz, double psi )
+				{
+					double dFdAxis = 0.0, dFdBoundary = 0.0;
+					if ( faceCut )
+						content->normalisationDerivativesInsidePlasma( r, zz, psi, dFdAxis, dFdBoundary );
+					else
+						content->normalisationDerivatives( r, zz, psi, dFdAxis, dFdBoundary );
+					return axis ? dFdAxis : dFdBoundary;
+				};
+			};
+			step.tauAxis = contentFluxFunctional( step, zero, motionOf( axisAt, labelOwn( true ) ) );
+			step.tauBoundary = contentFluxFunctional( step, zero, motionOf( boundaryAt, labelOwn( false ) ) );
+			for ( std::size_t q = 0; q < knots; ++q )
+			{
+				double const weight = gaugeR[ q ];
+				auto own = [ content, faceCut, gaugeBasis, q, weight, labels ]( double r, double zz, double psi )
+				{
+					double dFdW = 0.0, dFdWPrime = 0.0;
+					if ( faceCut )
+						content->crossingDerivativesInsidePlasma( r, zz, psi, dFdW, dFdWPrime );
+					else
+						content->crossingDerivatives( r, zz, psi, dFdW, dFdWPrime );
+					if ( dFdW == 0.0 && dFdWPrime == 0.0 )
+						return 0.0;
+					thread_local std::vector<double> phi, phiPrime;
+					phi.resize( gaugeBasis->size() );
+					phiPrime.resize( gaugeBasis->size() );
+					gaugeBasis->basis( labels.normalised( psi ), phi.data(), phiPrime.data(), nullptr );
+					return ( dFdW*phi[ q ] + dFdWPrime*phiPrime[ q ] )*weight;
+				};
+				step.tauKnot.push_back( contentFluxFunctional( step, zero, motionOf( knotAt + q, own ) ) );
+			}
+		}
+		contentStateValue.tangentColumns = directions;
+		contentStateValue.tangentSeconds += std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+	}
+
+	std::vector<double> GradShafranovSolver::contentFluxFunctional( ContentStep const &step,
+	                                                                mfem::Vector const &direction,
+	                                                                SourceMotion const &motion )
+	{
+		std::shared_ptr<mfem::GridFunction> const continuous = continuousPotentialDirection( direction, motion,
+		                                                                                     step.at );
+		mfem::Vector values;
+		step.fluxLocator->interpolate( *continuous, values );
+		values.HostRead();
+		std::vector<double> psi( static_cast<std::size_t>( values.Size() ) );
+		for ( int i = 0; i < values.Size(); ++i )
+			psi[ static_cast<std::size_t>( i ) ] = values( i );
+		return psi;
+	}
+
+	void GradShafranovSolver::factorBorderedStep( ContentStep &step )
+	{
+		auto const start = std::chrono::steady_clock::now();
+		std::size_t const k = step.size, nf = step.fluxColumns.size(), size = nf + k;
+		step.small.assign( size*size, 0.0 );
+		auto rowsDot = [ & ]( mfem::Vector const &v, std::vector<double> &out )
+		{
+			out.resize( k );
+			for ( std::size_t j = 0; j < k; ++j )
+				out[ j ] = dot( step.rows[ j ], v );
+		};
+		std::vector<double> b;
+		for ( std::size_t c = 0; c < size; ++c )
+		{
+			mfem::Vector const &y = c < nf ? step.fluxSolved[ c ] : step.solved[ c - nf ];
+			if ( nf > 0 )
+			{
+				std::vector<double> const f = contentFluxFunctional( step, y );
+				// Under a following tau, psi~'s motion with tau's along the
+				// unknown itself: f's own ( T_f ) and n's ( T_N ).
+				std::vector<double> const *tau = nullptr;
+				if ( !step.tauFlux.empty() )
+					tau = c < nf ? &step.tauFlux[ c ] : &step.tauN[ c - nf ];
+				for ( std::size_t i = 0; i < nf; ++i )
+					step.small[ i*size + c ] = f[ i ] + ( i == c ? 1.0 : 0.0 ) - ( tau ? ( *tau )[ i ] : 0.0 );
+			}
+			rowsDot( y, b );
+			for ( std::size_t j = 0; j < k; ++j )
+			{
+				double const coupling = c < nf ? step.fluxRows[ c ][ j ] : step.fullMatrix[ j*k + c - nf ];
+				step.small[ ( nf + j )*size + c ] = coupling - b[ j ];
+			}
+		}
+		luFactor( step.small, size, step.smallPivot );
+		if ( nf > 0 )
+			contentStateValue.tangentSeconds +=
+				std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+	}
+
+	void GradShafranovSolver::correctBordered( ContentStep const &step, mfem::Vector &z, std::vector<double> const &g,
+	                                           std::vector<double> &n, std::vector<double> const *tau )
+	{
+		std::size_t const k = step.size, nf = step.fluxColumns.size(), size = nf + k;
+		countedHostReadWrite( z, __LINE__ );
+		std::vector<double> rhs( size, 0.0 );
+		if ( nf > 0 )
+		{
+			std::vector<double> const f = contentFluxFunctional( step, z );
+			for ( std::size_t i = 0; i < nf; ++i )
+				rhs[ i ] = f[ i ] + ( tau != nullptr && !tau->empty() ? ( *tau )[ i ] : 0.0 );
+		}
+		for ( std::size_t j = 0; j < k; ++j )
+			rhs[ nf + j ] = ( g.empty() ? 0.0 : g[ j ] ) - dot( step.rows[ j ], z );
+		std::vector<double> const t = luSolve( step.small, step.smallPivot, rhs );
+		for ( std::size_t c = 0; c < size; ++c )
+		{
+			if ( t[ c ] == 0.0 )
+				continue;
+			mfem::Vector const &y = c < nf ? step.fluxSolved[ c ] : step.solved[ c - nf ];
+			for ( int i = 0; i < z.Size(); ++i )
+				z( i ) -= static_cast<mfem::real_t>( t[ c ]*y( i ) );
+		}
+		n.assign( t.begin() + static_cast<long>( nf ), t.end() );
+	}
+
+	void GradShafranovSolver::luFactorDense( std::vector<double> &a, std::size_t n, std::vector<std::size_t> &pivot )
+	{
+		luFactor( a, n, pivot );
+	}
+
+	std::vector<double> GradShafranovSolver::luSolveDense( std::vector<double> const &lu,
+	                                                       std::vector<std::size_t> const &pivot,
+	                                                       std::vector<double> const &b )
+	{
+		return luSolve( lu, pivot, b );
 	}
 }

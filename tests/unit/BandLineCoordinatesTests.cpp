@@ -197,3 +197,162 @@ BOOST_AUTO_TEST_CASE( sMovesWithTheBandAsItsTangentSays )
 	// the tangent -- the band's own coordinates' bound.
 	BOOST_TEST( miss <= spread + 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget )*scale );
 }
+
+/*
+ * F READING EACH HALF'S s (InverseBandProblem::sourceHalfSlope, MANTA-
+ * EQUILIBRIUM-PLAN.md section 8.5.2): the circle's F plus epsilon s R, s MaNTA's
+ * per-half arc length through each line's midplane sigma_0, found from the
+ * iterate at every evaluation. The Jacobian carries d sigma_0/d Z exactly:
+ * against a central difference of the residual, column by column, at a
+ * state off the answer. The band's Newton converges on it, and the kink s
+ * has at sigma_0 /= 0 -- the domains split at sigma = 0 -- is measured
+ * against the same F reading the whole line's sigma, which has none.
+ */
+namespace
+{
+	meq::InverseBandProblem halfArcProblem( CircleBand const &band, double epsilon, bool readsHalfArc )
+	{
+		meq::InverseBandProblem p = band.problem();
+		auto const base = p.source;
+		p.source = [ base, epsilon ]( std::vector<double> const &psi, std::vector<double> const &sigma,
+		                              std::vector<double> const &radius, std::vector<double> const &z,
+		                              std::vector<double> &value, std::vector<double> &dFdR, std::vector<double> &dFdZ )
+		{
+			base( psi, sigma, radius, z, value, dFdR, dFdZ );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				value[ m ] += epsilon*sigma[ m ]*radius[ m ];
+				dFdR[ m ] += epsilon*sigma[ m ];
+			}
+		};
+		if ( readsHalfArc )
+			p.sourceHalfSlope = [ epsilon ]( std::vector<double> const &, std::vector<double> const &,
+			                                 std::vector<double> const &radius, std::vector<double> const &,
+			                                 std::vector<double> &out )
+			{
+				out.resize( radius.size() );
+				for ( std::size_t m = 0; m < radius.size(); ++m )
+					out[ m ] = epsilon*radius[ m ];
+			};
+		return p;
+	}
+
+	meq::InverseBandOptions halfArcOptions( std::size_t sigmaNodes )
+	{
+		meq::InverseBandOptions o = options();
+		o.sigmaNodes = sigmaNodes;
+		return o;
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theHalfArcSourcesJacobianIsTheResidualsDerivative )
+{
+	CircleBand band;
+	band.upperHeight = 0.34;
+	meq::InverseBandProblem const problem = halfArcProblem( band, 0.3, true );
+	meq::InverseBandOptions const o = options();
+	meq::BandAxis const psiAxis = meq::inverseBandPsiAxis( problem, o );
+	meq::BandAxis const sigmaAxis = meq::inverseBandSigmaAxis( o );
+	std::vector<double> radius, z;
+	band.exactAt( psiAxis, sigmaAxis, radius, z );
+	// Off the answer, smoothly, so that no row is at its root.
+	for ( std::size_t m = 0; m < radius.size(); ++m )
+	{
+		radius[ m ] += 1.0e-3*std::sin( 7.0*radius[ m ] + 3.0*z[ m ] );
+		z[ m ] += 1.0e-3*std::cos( 5.0*radius[ m ] - 2.0*z[ m ] );
+	}
+	std::vector<double> residual, jacobian;
+	meq::inverseBandResidual( problem, psiAxis, sigmaAxis, radius, z, residual, &jacobian );
+	std::size_t const n = radius.size(), size = 2*n;
+	std::vector<double> rowScale( size, 0.0 );
+	for ( std::size_t row = 0; row < size; ++row )
+		for ( std::size_t c = 0; c < size; ++c )
+			rowScale[ row ] = std::max( rowScale[ row ], std::abs( jacobian[ row*size + c ] ) );
+	// A LADDER, as InverseBandTests' own: the difference meets each column at
+	// second order, so a decade of h takes a hundredth off the gap until
+	// round-off, where a wrong entry -- a d sigma_0/d Z missing or wrong --
+	// would hold the gap at its own size.
+	std::vector<double> gaps, alongZ;
+	for ( double const h : { 1.0e-4, 1.0e-5, 1.0e-6 } )
+	{
+		double worst = 0.0, worstZ = 0.0;
+		std::vector<double> plus, minus;
+		for ( std::size_t c = 0; c < size; ++c )
+		{
+			std::vector<double> r = radius, zz = z;
+			double &x = c < n ? r[ c ] : zz[ c - n ];
+			double const saved = x;
+			x = saved + h;
+			meq::inverseBandResidual( problem, psiAxis, sigmaAxis, r, zz, plus );
+			x = saved - h;
+			meq::inverseBandResidual( problem, psiAxis, sigmaAxis, r, zz, minus );
+			for ( std::size_t row = 0; row < size; ++row )
+			{
+				double const difference = ( plus[ row ] - minus[ row ] )/( 2.0*h );
+				double const miss = std::abs( difference - jacobian[ row*size + c ] )/rowScale[ row ];
+				worst = std::max( worst, miss );
+				if ( c >= n )
+					worstZ = std::max( worstZ, miss );
+			}
+		}
+		BOOST_TEST_MESSAGE( "the half-arc band's Jacobian at h = " << h << ": worst entry against its central "
+		                    "difference, relative to its row, " << worst << "; in the Z columns " << worstZ );
+		gaps.push_back( worst );
+		alongZ.push_back( worstZ );
+	}
+	BOOST_TEST( gaps[ 0 ]/gaps[ 1 ] >= 50.0 );
+	BOOST_TEST( gaps[ 1 ]/gaps[ 2 ] >= 50.0 );
+	BOOST_TEST( alongZ[ 0 ]/alongZ[ 1 ] >= 50.0 );
+	BOOST_TEST( gaps[ 2 ] <= 1.0e-6 );
+}
+
+BOOST_AUTO_TEST_CASE( theHalfArcBandSolvesAndItsKinkIsMeasured )
+{
+	CircleBand band;
+	band.upperHeight = 0.34;
+	std::vector<double> gaps;
+	for ( bool readsHalfArc : { true, false } )
+	{
+		meq::InverseBandProblem const problem = halfArcProblem( band, 0.3, readsHalfArc );
+		std::vector<std::vector<double>> at;
+		for ( std::size_t sigmaNodes : { std::size_t( 13 ), std::size_t( 25 ) } )
+		{
+			meq::InverseBandOptions const o = halfArcOptions( sigmaNodes );
+			meq::BandWarmStartOptions rays;
+			rays.radiusLow = 0.25;
+			rays.radiusHigh = 1.5;
+			std::vector<double> radius, z;
+			meq::inverseBandWarmStart( problem, meq::inverseBandPsiAxis( problem, o ), meq::inverseBandSigmaAxis( o ),
+			                           rays, radius, z );
+			meq::InverseBandSolution const s = meq::solveInverseBand( problem, o, radius, z );
+			std::printf( "  F reading %s, %zu sigma nodes a domain: %zu Newton steps, residuals",
+			             readsHalfArc ? "each half's s" : "the whole line's sigma", sigmaNodes, s.steps.size() );
+			for ( meq::InverseBandStep const &step : s.steps )
+				std::printf( " %.2e", step.residual );
+			std::printf( "\n" );
+			std::vector<double> positions;
+			for ( double psi : { 0.15, 0.25, 0.35 } )
+				for ( double sigma : { -0.8, -0.3, 0.05, 0.4, 0.9 } )
+				{
+					double r = 0.0, zz = 0.0;
+					s.at( psi, sigma, r, zz );
+					positions.push_back( r );
+					positions.push_back( zz );
+				}
+			at.push_back( positions );
+		}
+		double gap = 0.0;
+		for ( std::size_t q = 0; q < at[ 0 ].size(); ++q )
+			gap = std::max( gap, std::abs( at[ 0 ][ q ] - at[ 1 ][ q ] ) );
+		std::printf( "  F reading %s: 13 against 25 sigma nodes a domain, %.3e\n",
+		             readsHalfArc ? "each half's s" : "the whole line's sigma", gap );
+		gaps.push_back( gap );
+	}
+	// THE KINK'S COST, a stated limit (InverseBandProblem::sourceHalfSlope):
+	// s is C^0 at sigma_0 /= 0 and the domains split at 0, so the half-arc
+	// band converges algebraically in the sigma count where the smooth one
+	// converges spectrally. Asserted only finite and printed; TODO carries
+	// domains split at sigma_0 as its fix.
+	BOOST_TEST( std::isfinite( gaps[ 0 ] ) );
+	BOOST_TEST( std::isfinite( gaps[ 1 ] ) );
+}

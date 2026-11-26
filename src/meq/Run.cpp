@@ -1046,6 +1046,9 @@ struct meq::Run::Impl
 	std::string sessionRefusal( meq::SessionInput const &incoming ) const;
 	/// The solved state as a snapshot, without its family.
 	std::shared_ptr<meq::EquilibriumSnapshot> captureState() const;
+	/// A content-driven session's delivered contents on @a snapshot's
+	/// lines (EquilibriumSnapshot::deliveredContents); nothing otherwise.
+	void deliverContents( meq::EquilibriumSnapshot &snapshot ) const;
 	void seedFromSession( meq::GradShafranovSolver &solverIn );
 	int resolve( meq::SessionInput const &input,
 	             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm );
@@ -1125,6 +1128,10 @@ struct meq::Run::Impl
 	meq::BandProfiles contentsInForce;
 	meq::LinePotential potentialInForce;
 	std::vector<std::shared_ptr<meq::ContentRows const>> contentRows;
+	/// The band re-solved inside each residual where phi varies along the
+	/// lines (MANTA-EQUILIBRIUM-PLAN.md section 8.5.2), a temporary
+	/// exception to one Newton; null otherwise.
+	std::shared_ptr<meq::ContentBand> contentBand;
 	std::string const restartFrom;
 	std::vector<meq::Knot> const heldCrossing;
 
@@ -1774,6 +1781,48 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 	return out;
 }
 
+/*
+ * EACH LINE'S DELIVERED CONTENT: 2 pi |span| times the integral of n_s dl/B
+ * along it, Clenshaw-Curtis on each half at the line's own nodes, n_s the
+ * content source's at each node -- its N_s, its exponent with the gauge's W
+ * and phi at the point's s -- so that it is the content of this state's own
+ * density, and the rows' error is its gap from the content asked for.
+ */
+void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
+{
+	if ( contentRows.empty() || !snapshot.mirror )
+		return;
+	meq::ContentSource const *content = solver->contentSource();
+	if ( content == nullptr )
+		return;
+	meq::MirrorGeometry const &family = *snapshot.mirror;
+	std::size_t const nodes = family.s.size();
+	if ( nodes < 3 || nodes % 2 == 0 )
+		throw std::logic_error( "meq::Run: a mirror line's nodes are each half's Chebyshev-Gauss-Lobatto "
+		                        "nodes, an odd count" );
+	std::size_t const middle = ( nodes - 1 )/2;
+	std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
+	double const span = std::abs( content->normalisation() - content->boundaryNormalisation() );
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	for ( std::size_t s = 0; s < content->species().size(); ++s )
+	{
+		std::vector<double> &out = snapshot.deliveredContents[ named[ s ].name ];
+		for ( meq::MirrorFieldLine const &line : family.lines )
+		{
+			double integral = 0.0;
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				double const f = content->density( s, line.radius[ j ], line.z[ j ], line.psi )/line.field[ j ];
+				if ( j <= middle )
+					integral += 0.5*line.lengthLower*weights[ j ]*f;
+				if ( j >= middle )
+					integral += 0.5*line.lengthUpper*weights[ j - middle ]*f;
+			}
+			out.push_back( 2.0*M_PI*span*integral );
+		}
+	}
+}
+
 int meq::Run::Impl::resolve( meq::SessionInput const &input,
                              std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
 {
@@ -1862,6 +1911,42 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing, contentsInForce,
 		                                potentialInForce );
 		buildSources();
+
+		/*
+		 * THE INNER BAND, where phi varies along the lines: the session's
+		 * band at its frozen counts, started from the start state's, which a
+		 * snapshot() of it solved.
+		 */
+		contentBand.reset();
+		auto const *content = dynamic_cast<meq::ContentSource const *>( normalised.get() );
+		if ( content && !content->potential().uniformAlongLines() )
+		{
+			throw std::invalid_argument( "phi varies along the lines, and the inner band solve that reads each "
+			                             "point's s is work in progress (TODO, MC-7: the band re-solved inside "
+			                             "each residual)" );
+			std::shared_ptr<meq::Run::InverseBandResult const> const base = transaction.saved.solvedBand;
+			if ( !base || !mirrorDecisions.complete() )
+				throw std::invalid_argument( "phi varies along the lines, and s is read off the session's band "
+				                             "at its frozen counts, started from the last state's: take a "
+				                             "snapshot() of that state first" );
+			meq::ContentBand::Setup setup;
+			meq::BandEnds const &ends = base->ends;
+			setup.lowerEnd = ends.smooth ? meq::splineEnd( ends.lowerRadius, ends.lowerZ )
+			                             : meq::polygonEnd( ends.lowerRadius, ends.lowerZ );
+			setup.upperEnd = ends.smooth ? meq::splineEnd( ends.upperRadius, ends.upperZ )
+			                             : meq::polygonEnd( ends.upperRadius, ends.upperZ );
+			setup.alpha = base->bandEdge;
+			meq::InverseBandOptions requested;
+			requested.psiNodes = base->solution.psiAxis.size();
+			requested.sigmaDomains = base->solution.sigmaAxis.interfaces.size() + 1;
+			requested.sigmaNodes = base->solution.sigmaAxis.size()/requested.sigmaDomains;
+			requested.accuracyTarget = config->getAccuracy().target;
+			requested.stepTolerance = config->getAccuracy().bandStep();
+			setup.options = meq::fieldBandOptions( requested );
+			setup.startRadius = base->solution.radius;
+			setup.startZ = base->solution.z;
+			contentBand = std::make_shared<meq::ContentBand>( std::move( setup ) );
+		}
 	}
 	catch ( std::exception const &error )
 	{
@@ -2086,6 +2171,7 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 				? impl->writtenMirror
 				: std::make_shared<meq::MirrorGeometry const>( impl->bandMirror() );
 			taken->mirrorDecisions = impl->mirrorDecisions;
+			impl->deliverContents( *taken );
 		}
 		else
 		{
@@ -2497,16 +2583,16 @@ void meq::Run::Impl::buildSources()
 						std::make_shared<meq::ConstantProfile const>( 0.0 ) } );
 			else
 				phi = meq::linePotentialFromBand( potentialInForce.s, potentialInForce.values, bandEdge );
-			// sigma on MEQ's lines is the inverse band's (bandCoordinatesAt(),
-			// IE-3); until that map is wired a phi varying along the lines has
-			// no sigma to be read at, and is refused.
+			// s on MEQ's lines is the inverse band's, re-solved inside each
+			// residual where phi varies along them (meq::ContentBand, set up by
+			// resolve()); the midplane's map until the first band is solved.
+			std::shared_ptr<meq::LineCoordinateMap const> lines;
 			if ( !phi->uniformAlongLines() )
-				throw std::invalid_argument( "phi varies along the lines, and the band's sigma it is read at is "
-				                             "not wired yet (MANTA-EQUILIBRIUM-PLAN.md section 8.5.2)" );
+				lines = std::make_shared<meq::MidplaneLineMap const>();
 			// omega by the aliasing constructor: the rotating source that owns
 			// it lives as long as the content source reads it.
 			std::shared_ptr<meq::Profile const> const omega( rotating, rotating->unnormalised().omega() );
-			plasma = std::make_shared<meq::ContentSource>( content, omega, nullptr, phi, nullptr, psiAxisGuess,
+			plasma = std::make_shared<meq::ContentSource>( content, omega, nullptr, phi, lines, psiAxisGuess,
 			                                               rotating->unnormalised().mu0() );
 		}
 
@@ -4628,6 +4714,7 @@ int meq::Run::Impl::setUp()
 			else
 				reused->replaceSource( *source );
 			reused->setContentRows( contentRows );
+			reused->setContentBand( contentBand );
 			reused->setPlasmaSupportFrozen( false );
 			if ( traceSolver == TS::Pardiso )
 				reused->setTraceAnalysisRetained( true );
@@ -4686,6 +4773,7 @@ int meq::Run::Impl::setUp()
 		else
 			fresh->setSource( *source );
 		fresh->setContentRows( contentRows );
+		fresh->setContentBand( contentBand );
 
 		/*
 		 * THE OTHER TWO BORDERS. Both are unknowns of the SAME bordered Newton
@@ -8947,29 +9035,37 @@ meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, bool smoothEn
 	problem.psiOuter = psiInner + ( 1.0 - alpha )*( psiBoundary - psiInner );
 	problem.flux = bandFlux();
 	meq::NormalisedSource const *source = normalised.get();
-	problem.source = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
-	                             std::vector<double> const &radius, std::vector<double> const &z,
-	                             std::vector<double> &value, std::vector<double> &dFdR,
-	                             std::vector<double> &dFdZ )
+	// A content source whose phi varies along the lines reads each node's
+	// own s, as the inner band does (meq::setContentBandSource()).
+	auto const *contentReadingS = dynamic_cast<meq::ContentSource const *>( source );
+	if ( contentReadingS && !contentReadingS->potential().uniformAlongLines() )
+		meq::setContentBandSource( problem, *contentReadingS );
+	else
 	{
-		std::size_t const count = radius.size();
-		value.resize( count );
-		dFdR.resize( count );
-		dFdZ.resize( count );
-		for ( std::size_t m = 0; m < count; ++m )
+		problem.source = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
+		                             std::vector<double> const &radius, std::vector<double> const &z,
+		                             std::vector<double> &value, std::vector<double> &dFdR,
+		                             std::vector<double> &dFdZ )
 		{
-			value[ m ] = source->scaledFInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
-			source->scaledFInsidePlasmaSlopes( radius[ m ], z[ m ], psi[ m ], dFdR[ m ], dFdZ[ m ] );
-		}
-	};
-	problem.sourcePsiSlope = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
-	                                     std::vector<double> const &radius, std::vector<double> const &z,
-	                                     std::vector<double> &dFdPsi )
-	{
-		dFdPsi.resize( radius.size() );
-		for ( std::size_t m = 0; m < radius.size(); ++m )
-			dFdPsi[ m ] = source->scaledDFdPsiInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
-	};
+			std::size_t const count = radius.size();
+			value.resize( count );
+			dFdR.resize( count );
+			dFdZ.resize( count );
+			for ( std::size_t m = 0; m < count; ++m )
+			{
+				value[ m ] = source->scaledFInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
+				source->scaledFInsidePlasmaSlopes( radius[ m ], z[ m ], psi[ m ], dFdR[ m ], dFdZ[ m ] );
+			}
+		};
+		problem.sourcePsiSlope = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
+		                                     std::vector<double> const &radius, std::vector<double> const &z,
+		                                     std::vector<double> &dFdPsi )
+		{
+			dFdPsi.resize( radius.size() );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+				dFdPsi[ m ] = source->scaledDFdPsiInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
+		};
+	}
 	double const axialEdge = config->getSource().axialEdge;
 	if ( meq::boxEndsFitted( *config ) )
 	{

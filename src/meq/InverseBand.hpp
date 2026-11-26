@@ -233,6 +233,24 @@ namespace meq
 		/// without it, so a source-free problem states its zero.
 		BandSourcePsiSlope sourcePsiSlope;
 
+		/**
+		 * F READS EACH HALF'S s, WHERE SET (MANTA-EQUILIBRIUM-PLAN.md
+		 * section 8.5.2): F's slope in s at fixed ( psi, R, z ). The sigma
+		 * slot that source, sourcePsiSlope and this are handed then carries
+		 * MaNTA's per-half s = ( sigma - sigma_0 )/( 1 -+ sigma_0 ), sigma_0
+		 * each psi line's midplane, the root of its own Z( sigma ) found at
+		 * every evaluation from the iterate -- a point inversion, as
+		 * bandCoordinatesAt() inverts -- and the Jacobian carries it exactly,
+		 * d sigma_0/d Z_l = -L_l( sigma_0 )/Z_sigma, so the band stays one
+		 * Newton with no unknown beyond X. A line whose Z has no single root
+		 * in [ -1, 1 ] is refused by name. Empty: F reads sigma.
+		 *
+		 * On a line with sigma_0 /= 0, F is kinked at sigma_0 (s is C^0
+		 * there, as MaNTA's per-half phi is) while the sigma domains split
+		 * at 0, so such a band loses its spectral rate at the kink.
+		 */
+		BandSourcePsiSlope sourceHalfSlope;
+
 		/// The ends at sigma = -1 and +1. Unused on a periodic sigma axis.
 		BandEnd lowerEnd;
 		BandEnd upperEnd;

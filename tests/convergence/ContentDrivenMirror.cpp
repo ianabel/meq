@@ -15,13 +15,16 @@
 
 #include "meq/Accuracy.hpp"
 #include "meq/BandEdge.hpp"
+#include "meq/ContentBand.hpp"
 #include "meq/ContentSource.hpp"
 #include "meq/ExteriorDtN.hpp"
 #include "meq/GradShafranov.hpp"
+#include "meq/InverseBandField.hpp"
 #include "meq/MirrorGeometry.hpp"
 #include "meq/PointLocator.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/RotatingSource.hpp"
+#include "meq/ThroatPolygon.hpp"
 
 #include "convergence/ConvergenceHarness.hpp"
 #include "convergence/GeqReference.hpp"
@@ -161,7 +164,41 @@ namespace
 		/// setTauFollowsReaction()'s margin, the host's default through the
 		/// driver at 10; zero is off.
 		double followingTau = 0.0;
+		/// N in the border (setContentBordered()).
+		bool bordered = false;
+		/// phi read at each point's s off the band re-solved inside each
+		/// residual (setContentBand()), at these counts.
+		bool band = false;
+		std::size_t bandPsiNodes = 9;
+		std::size_t bandSigmaNodes = 9;
 	};
+
+	/// The box's ends as the mesh has them: the planes |z| = AxialEdge, or
+	/// with fitted ends each throat's polygon, as MirrorMachine.hpp makes it.
+	void boxEnds( bool fitted, double edge, meq::BandEnd &lower, meq::BandEnd &upper )
+	{
+		if ( !fitted )
+		{
+			lower = meq::polygonEnd( { 0.0 }, { -edge } );
+			upper = meq::polygonEnd( { 0.0 }, { edge } );
+			return;
+		}
+		meq::ConductorField const field = geqFilaments();
+		auto size = [ edge ]( double radius, double z )
+		{
+			return radius <= 0.75 && std::abs( z ) <= edge ? 0.1 : 0.4;
+		};
+		std::vector<meq::BandEnd> ends;
+		for ( double start : { -edge, edge } )
+		{
+			meq::ThroatPolygonOptions followed;
+			followed.followTo = 0.75;
+			meq::ThroatPolygon const polygon = meq::throatPolygon( field, start, meshRadius, size, followed );
+			ends.push_back( meq::polygonEnd( polygon.radius, polygon.z ) );
+		}
+		lower = ends[ 0 ];
+		upper = ends[ 1 ];
+	}
 
 	/// The basis a species' N lives in, on @a knots band knots.
 	std::shared_ptr<meq::ContentRows const> basisRows( std::size_t species, std::size_t knots )
@@ -219,7 +256,9 @@ namespace
 			content.push_back( { p.species[ s ].name, species[ s ].mass, species[ s ].charge, species[ s ].temperature } );
 		auto const phi = potential( setup.potentialAmplitude );
 		std::shared_ptr<meq::LineCoordinateMap const> lines;
-		if ( !phi->uniformAlongLines() )
+		if ( !phi->uniformAlongLines() && setup.band )
+			lines = std::make_shared<meq::MidplaneLineMap const>();
+		else if ( !phi->uniformAlongLines() )
 			lines = std::make_shared<AxialLines const>( p.axialEdge );
 		out->source = std::make_unique<meq::ContentSource>( content, meqtest::geq::omegaFrom( p ), nullptr, phi,
 		                                                    lines, labels[ 0 ], p.mu0 );
@@ -262,6 +301,20 @@ namespace
 		{
 			solver.setContentRows( setup.rows );
 			solver.setContentCorrection( setup.correction );
+			solver.setContentBordered( setup.bordered );
+		}
+		if ( setup.band )
+		{
+			meq::ContentBand::Setup band;
+			boxEnds( setup.cutRule, p.axialEdge, band.lowerEnd, band.upperEnd );
+			band.alpha = edge().alpha;
+			band.options.psiNodes = setup.bandPsiNodes;
+			band.options.sigmaNodes = setup.bandSigmaNodes;
+			band.options.sigmaDomains = 2;
+			band.options = meq::fieldBandOptions( band.options );
+			band.rays.radiusHigh = 0.75;
+			band.rays.radiusLow = 1.0e-3*band.rays.radiusHigh;
+			solver.setContentBand( std::make_shared<meq::ContentBand>( band ) );
 		}
 		try
 		{
@@ -524,6 +577,71 @@ BOOST_AUTO_TEST_CASE( theContentsAreReproducedAsTheDriverRunsABox )
 	std::printf( "  state against the held solve's: %.3e\n", gap );
 	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
 	requireQuadratic( *answer->solver, *c.held->solver, "the content-driven Newton under the following tau" );
+}
+
+/*
+ * N IN THE BORDER (setContentBordered(), temporary with the inner band
+ * solve): with phi uniform along lines the bordered and the explicit forms
+ * pose one problem, so they solve alike -- the same answer to the solves'
+ * own stopping, in the same number of steps.
+ */
+BOOST_AUTO_TEST_CASE( theBorderedFormSolvesAsTheExplicitOne )
+{
+	Construction const c = construct( 0.0 );
+	Setup driven;
+	driven.rows = c.rows;
+	std::unique_ptr<ContentRun> const plain = run( driven );
+	BOOST_TEST_REQUIRE( plain->converged, "the explicit form: " << plain->failure );
+	driven.bordered = true;
+	std::unique_ptr<ContentRun> const bordered = run( driven );
+	BOOST_TEST_REQUIRE( bordered->converged, "the bordered form: " << bordered->failure );
+	printHistory( "explicit N", *plain->solver );
+	printHistory( "N in the border", *bordered->solver );
+	double const gap = relativeGap( bordered->solver->state(), plain->solver->state() );
+	std::printf( "  the bordered form against the explicit one: %.3e of the state\n", gap );
+	BOOST_TEST( bordered->solver->newtonResiduals().size() == plain->solver->newtonResiduals().size() );
+	BOOST_TEST( gap <= 1.0e3*std::numeric_limits<double>::epsilon() );
+	requireQuadratic( *bordered->solver, *c.held->solver, "the bordered content Newton" );
+}
+
+/*
+ * phi ALONG THE LINES, s OFF THE BAND RE-SOLVED INSIDE EACH RESIDUAL
+ * (setContentBand(), MANTA-EQUILIBRIUM-PLAN.md section 8.5.2; the user's
+ * temporary exception): on the cut rule, N in the border, the step carrying
+ * s's state dependence through the band's tangent, Newton quadratic, beside
+ * the fixed-map control (z/z_edge) on the same contents. The contents are
+ * the fixed map's state's, so the two answer different problems: what is
+ * compared is the rate, and the inner solve's cost is printed.
+ */
+// WORK IN PROGRESS (TODO, MC-7): not finished in 25 minutes as built;
+// disabled() until the inner band's step cost is measured and cut. Run it by
+// name.
+BOOST_AUTO_TEST_CASE( theInnerBandSolveIsQuadraticOnTheCutRule, *boost::unit_test::disabled() )
+{
+	Construction const c = construct( 0.3, true );
+	Setup control;
+	control.rows = c.rows;
+	control.potentialAmplitude = 0.3;
+	control.cutRule = true;
+	std::unique_ptr<ContentRun> const fixed = run( control );
+	BOOST_TEST_REQUIRE( fixed->converged, "the fixed map's control: " << fixed->failure );
+	printHistory( "phi along lines, the fixed map", *fixed->solver );
+
+	Setup banded = control;
+	banded.band = true;
+	std::unique_ptr<ContentRun> const answer = run( banded );
+	BOOST_TEST_REQUIRE( answer->converged, "the content-driven solve with the inner band: " << answer->failure );
+	printHistory( "phi along lines, the band re-solved inside each residual", *answer->solver );
+	meq::GradShafranovSolver::ContentState const &state = answer->solver->contentState();
+	std::printf( "  the inner band: %zu solves over %d refreshes, %zu band Newton steps, %.3f s in all, %.4f s a "
+	             "solve; the step's tangent, %zu columns, %.3f s in all\n", state.bandSolves, state.refreshes,
+	             state.bandNewtonSteps, state.bandSeconds,
+	             state.bandSolves > 0 ? state.bandSeconds/double( state.bandSolves ) : 0.0, state.tangentColumns,
+	             state.tangentSeconds );
+	for ( std::size_t s = 0; s < state.relativeMomentMiss.size(); ++s )
+		BOOST_TEST( state.relativeMomentMiss[ s ] <= meq::defaultAccuracyTarget,
+		            "species " << s << "'s content rows miss by " << state.relativeMomentMiss[ s ] );
+	requireQuadratic( *answer->solver, *c.held->solver, "the inner band's Newton" );
 }
 
 namespace

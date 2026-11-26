@@ -590,6 +590,13 @@ namespace meq
 		potentialTable = std::move( potential );
 	}
 
+	void ContentSource::setLineMap( std::shared_ptr<LineCoordinateMap const> lines )
+	{
+		if ( !lines && !potentialTable->uniformAlongLines() )
+			throw std::invalid_argument( "meq::ContentSource::setLineMap: phi varies along the lines and needs a map" );
+		lineMap = std::move( lines );
+	}
+
 	double ContentSource::sigmaAt( double radius, double z, double psiNormalised ) const
 	{
 		if ( !lineMap )
@@ -610,7 +617,7 @@ namespace meq
 	}
 
 	void ContentSource::evaluate( double radius, double z, double psiNormalised, PointState &out,
-	                              bool wantSlope ) const
+	                              bool wantSlope, double const *givenSigma ) const
 	{
 		if ( prefactorProfiles.empty() )
 			throw std::logic_error( "meq::ContentSource: no N_s yet; the solver's content rows install them "
@@ -636,7 +643,10 @@ namespace meq
 		if ( !potentialTable->uniformAlongLines() )
 		{
 			double sigma = 0.0;
-			lineMap->at( radius, z, x, sigma, sigmaR, sigmaZ );
+			if ( givenSigma != nullptr )
+				sigma = *givenSigma;
+			else
+				lineMap->at( radius, z, x, sigma, sigmaR, sigmaZ );
 			potentialTable->at( x, sigma, phi, phiPsi, phiSigma );
 		}
 
@@ -799,6 +809,70 @@ namespace meq
 			sum += p.eA[ s ]*( ( p.reduced[ s ] - p.prefactorValue[ s ]*p.temperaturePrime[ s ] )*dA + p.prefactorValue[ s ]*ze*d0p );
 		}
 		return currentScale()*permeability*radius*radius*sum/span();
+	}
+
+	double ContentSource::halfArcDerivative( double radius, double z, double psi, double const *givenSigma ) const
+	{
+		// s moves phi at the point alone: dA = -Z e phi_s ds/T, and F's
+		// algebra is potentialDerivative()'s with the midplane held.
+		double const x = ( psi - psiBoundaryValue )/span();
+		PointState p;
+		evaluate( radius, z, x, p, false, givenSigma );
+		if ( p.phiSigma == 0.0 )
+			return 0.0;
+		double sum = 0.0;
+		for ( std::size_t s = 0; s < p.count; ++s )
+		{
+			double const ze = speciesData[ s ].charge*elementaryCharge;
+			double const dA = -ze*p.phiSigma/p.temperature[ s ];
+			sum += p.eA[ s ]*( p.reduced[ s ] - p.prefactorValue[ s ]*p.temperaturePrime[ s ] )*dA;
+		}
+		return currentScale()*permeability*radius*radius*sum/span();
+	}
+
+	double ContentSource::exponentHalfArcSlope( std::size_t s, double radius, double z, double psiNormalised ) const
+	{
+		if ( potentialTable->uniformAlongLines() )
+			return 0.0;
+		double sigma = 0.0, sigmaR = 0.0, sigmaZ = 0.0, phi = 0.0, phiPsi = 0.0, phiSigma = 0.0;
+		lineMap->at( radius, z, psiNormalised, sigma, sigmaR, sigmaZ );
+		potentialTable->at( psiNormalised, sigma, phi, phiPsi, phiSigma );
+		ContentSpecies const &sp = speciesData.at( s );
+		return -sp.charge*elementaryCharge*phiSigma/( *sp.temperature )( psiNormalised );
+	}
+
+	void ContentSource::readAtHalfArc( double radius, double z, double psi, double sigma, HalfArcReading &out ) const
+	{
+		double const sp = span();
+		double const x = ( psi - psiBoundaryValue )/sp;
+		double const scale = currentScale();
+		PointState p;
+		evaluate( radius, z, x, p, true, &sigma );
+		out.value = scale*p.total/sp;
+		out.dFdR = scale*p.dHdR/sp;
+		out.dFdZ = scale*p.dHdZ/sp;
+		out.dFdPsi = scale*p.totalPrime/( sp*sp );
+		out.dFdAxis = -scale*( p.totalPrime*x + p.total )/( sp*sp );
+		out.dFdBoundary = scale*( p.totalPrime*( x - 1.0 ) + p.total )/( sp*sp );
+		double const r2 = scale*permeability*radius*radius/sp;
+		double sumW = 0.0, sumWPrime = 0.0, sumS = 0.0;
+		out.dFdN.assign( p.count, 0.0 );
+		out.dFdNPrime.assign( p.count, 0.0 );
+		for ( std::size_t s = 0; s < p.count; ++s )
+		{
+			double const aW = -p.mw2[ s ]/p.temperature[ s ];
+			double const qW = -p.prefactorValue[ s ]*p.temperaturePrime[ s ]*aW - 2.0*p.prefactorValue[ s ]*p.mww[ s ];
+			sumW += p.eA[ s ]*( aW*p.reduced[ s ] + qW );
+			sumWPrime += -p.eA[ s ]*p.prefactorValue[ s ]*p.mw2[ s ];
+			double const ze = speciesData[ s ].charge*elementaryCharge;
+			double const dA = -ze*p.phiSigma/p.temperature[ s ];
+			sumS += p.eA[ s ]*( p.reduced[ s ] - p.prefactorValue[ s ]*p.temperaturePrime[ s ] )*dA;
+			out.dFdN[ s ] = r2*p.eA[ s ]*( p.temperaturePrime[ s ]*( 1.0 - p.exponentValue[ s ] ) + p.c[ s ] );
+			out.dFdNPrime[ s ] = r2*p.eA[ s ]*p.temperature[ s ];
+		}
+		out.dFdW = r2*sumW;
+		out.dFdWPrime = r2*sumWPrime;
+		out.dFdS = r2*sumS;
 	}
 
 	double ContentSource::f( double radius, double z, double psi ) const

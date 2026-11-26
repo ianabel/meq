@@ -315,6 +315,7 @@ set_target_properties(toml11::toml11 PROPERTIES
 set(MEQ_CORE_SOURCES
 	src/meq/BandEdge.cpp
 	src/meq/BandLineCoordinates.cpp
+	src/meq/ContentBand.cpp
 	src/meq/BoundaryShape.cpp
 	src/meq/BuildInfo.cpp
 	src/meq/Coils.cpp

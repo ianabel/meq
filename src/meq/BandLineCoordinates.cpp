@@ -1,6 +1,9 @@
 #include "BandLineCoordinates.hpp"
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -125,11 +128,104 @@ namespace meq
 		slope = chebyshevInterpolate( bandRef.psiAxis, derivative, psi );
 	}
 
+	std::size_t BandLineCoordinates::PointHash::operator()( PointKey const &k ) const noexcept
+	{
+		std::uint64_t a = 0, b = 0;
+		std::memcpy( &a, &k.radius, sizeof a );
+		std::memcpy( &b, &k.z, sizeof b );
+		return static_cast<std::size_t>( a*0x9E3779B97F4A7C15ULL ^ ( b + 0x632BE59BD9B4E019ULL + ( a << 6 ) + ( a >> 2 ) ) );
+	}
+
+	void BandLineCoordinates::coordinates( double radius, double z, double &psi, double &sigma ) const
+	{
+		try
+		{
+			BandCoordinates const found = bandCoordinatesAt( bandRef, { radius }, { z }, target );
+			psi = found.psi.front();
+			sigma = found.sigma.front();
+			return;
+		}
+		catch ( std::domain_error const & )
+		{
+		}
+		// Beyond the band: Newton on the extrapolated map from the nearest
+		// edge node, to bandCoordinatesAt()'s step in each coordinate.
+		std::size_t const np = bandRef.psiAxis.size();
+		std::size_t const ns = bandRef.sigmaAxis.size();
+		double const psiA = bandRef.psiAxis.nodes.front(), psiB = bandRef.psiAxis.nodes.back();
+		double const width = std::abs( psiB - psiA );
+		double best = std::numeric_limits<double>::infinity();
+		for ( std::size_t i : { std::size_t( 0 ), np - 1 } )
+			for ( std::size_t j = 0; j < ns; ++j )
+			{
+				double const d = std::hypot( bandRef.radius[ i*ns + j ] - radius, bandRef.z[ i*ns + j ] - z );
+				if ( d < best )
+				{
+					best = d;
+					psi = bandRef.psiAxis.nodes[ i ];
+					sigma = bandRef.sigmaAxis.nodes[ j ];
+				}
+			}
+		double const step = bandStepToleranceFor( target > 0.0 ? target : bandAccuracyTarget );
+		for ( int iteration = 0; iteration < 50; ++iteration )
+		{
+			double x[ 6 ];
+			partials( psi, sigma, x );
+			double const fr = x[ 0 ] - radius, fz = x[ 1 ] - z;
+			double const det = x[ 2 ]*x[ 5 ] - x[ 3 ]*x[ 4 ];
+			if ( !( det != 0.0 ) || !std::isfinite( det ) )
+				break;
+			double const dPsi = -( x[ 5 ]*fr - x[ 3 ]*fz )/det;
+			double const dSigma = -( -x[ 4 ]*fr + x[ 2 ]*fz )/det;
+			psi += dPsi;
+			sigma += dSigma;
+			if ( std::abs( dPsi ) <= step*width && std::abs( dSigma ) <= step )
+			{
+				if ( sigma < -1.0 - step || sigma > 1.0 + step )
+					break;
+				return;
+			}
+		}
+		throw std::domain_error( "meq::BandLineCoordinates: the point ( " + std::to_string( radius ) + ", "
+		                         + std::to_string( z ) + " ) is not on the band nor on its map extrapolated in psi" );
+	}
+
+	void BandLineCoordinates::prime( std::vector<double> const &radius, std::vector<double> const &z )
+	{
+		if ( radius.size() != z.size() )
+			throw std::invalid_argument( "meq::BandLineCoordinates::prime: as many z as R" );
+		primed.clear();
+		primed.reserve( radius.size() );
+		for ( std::size_t p = 0; p < radius.size(); ++p )
+		{
+			PointKey const key{ radius[ p ], z[ p ] };
+			if ( primed.count( key ) )
+				continue;
+			double psi = 0.0, sigma = 0.0;
+			coordinates( radius[ p ], z[ p ], psi, sigma );
+			std::array<double, 3> value{};
+			halfArcAt( psi, sigma, value[ 0 ], value[ 1 ], value[ 2 ] );
+			primed.emplace( key, value );
+		}
+	}
+
 	void BandLineCoordinates::at( double radius, double z, double, double &s, double &dSdR, double &dSdZ ) const
 	{
-		BandCoordinates const found = bandCoordinatesAt( bandRef, { radius }, { z }, target );
-		double const psi = found.psi.front();
-		double const sigma = found.sigma.front();
+		auto const found = primed.find( PointKey{ radius, z } );
+		if ( found != primed.end() )
+		{
+			s = found->second[ 0 ];
+			dSdR = found->second[ 1 ];
+			dSdZ = found->second[ 2 ];
+			return;
+		}
+		double psi = 0.0, sigma = 0.0;
+		coordinates( radius, z, psi, sigma );
+		halfArcAt( psi, sigma, s, dSdR, dSdZ );
+	}
+
+	void BandLineCoordinates::halfArcAt( double psi, double sigma, double &s, double &dSdR, double &dSdZ ) const
+	{
 		double x[ 6 ];
 		partials( psi, sigma, x );
 		double const det = x[ 2 ]*x[ 5 ] - x[ 3 ]*x[ 4 ];
@@ -146,8 +242,57 @@ namespace meq
 		dSdZ = bySigma*dSigmaDZ + bySigma0*sigma0Slope*dPsiDZ;
 	}
 
-	std::vector<double> BandLineCoordinates::tangent( std::vector<double> const &radius, std::vector<double> const &z,
-	                                                  BandDataDirection const &direction ) const
+	namespace
+	{
+		BandCoordinates coordinatesOf( BandLineCoordinates const &map, std::vector<double> const &radius,
+		                               std::vector<double> const &z )
+		{
+			BandCoordinates out;
+			out.psi.resize( radius.size() );
+			out.sigma.resize( radius.size() );
+			for ( std::size_t p = 0; p < radius.size(); ++p )
+				map.coordinates( radius[ p ], z[ p ], out.psi[ p ], out.sigma[ p ] );
+			return out;
+		}
+	}
+
+	BandLineCoordinates::PointTangent::PointTangent( BandLineCoordinates const &map, std::vector<double> const &radius,
+	                                                 std::vector<double> const &z )
+		: mapRef( map ), points( coordinatesOf( map, radius, z ) ),
+		  coordinates( map.problemRef, map.bandRef, points )
+	{
+		double const psiA = map.bandRef.psiAxis.nodes.front();
+		double const psiB = map.bandRef.psiAxis.nodes.back();
+		std::size_t const count = radius.size();
+		bySigma.resize( count );
+		bySigma0.resize( count );
+		sigma0Slope.resize( count );
+		levelWeight.resize( count );
+		for ( std::size_t p = 0; p < count; ++p )
+		{
+			double const psi = points.psi[ p ];
+			double const sigma = points.sigma[ p ];
+			double sigma0 = 0.0, slope = 0.0;
+			map.midplane( psi, sigma0, slope );
+			bool const upper = sigma >= sigma0;
+			double const scale = upper ? 1.0 - sigma0 : 1.0 + sigma0;
+			bySigma[ p ] = 1.0/scale;
+			bySigma0[ p ] = upper ? ( sigma - 1.0 )/( scale*scale ) : -( 1.0 + sigma )/( scale*scale );
+			sigma0Slope[ p ] = slope;
+			levelWeight[ p ] = ( psi - psiA )/( psiB - psiA );
+		}
+	}
+
+	std::vector<double> BandLineCoordinates::PointTangent::apply( BandDataDirection const &direction ) const
+	{
+		std::vector<double> dR, dZ;
+		inverseBandTangent( mapRef.problemRef, mapRef.bandRef, direction, dR, dZ );
+		return applyToNodes( dR, dZ, direction.psiInner, direction.psiOuter );
+	}
+
+	std::vector<double> BandLineCoordinates::PointTangent::applyToNodes( std::vector<double> const &dR,
+	                                                                     std::vector<double> const &dZ,
+	                                                                     double dPsiInner, double dPsiOuter ) const
 	{
 		/*
 		 * sigma_0 AS THE MAP DEFINES IT: each psi node's root of its line's
@@ -157,45 +302,36 @@ namespace meq
 		 * band's node motion (inverseBandTangent()), and at a fixed psi the
 		 * interpolant moves by those and by w's own motion with the levels.
 		 */
-		std::size_t const np = bandRef.psiAxis.size();
-		std::size_t const ns = bandRef.sigmaAxis.size();
-		std::vector<double> dR, dZ;
-		inverseBandTangent( problemRef, bandRef, direction, dR, dZ );
+		InverseBandSolution const &band = mapRef.bandRef;
+		std::size_t const np = band.psiAxis.size();
+		std::size_t const ns = band.sigmaAxis.size();
 		std::vector<double> nodeMotion( np ), row( ns ), slopeRow( ns );
 		for ( std::size_t i = 0; i < np; ++i )
 		{
 			for ( std::size_t j = 0; j < ns; ++j )
 			{
 				row[ j ] = dZ[ i*ns + j ];
-				slopeRow[ j ] = zSigma[ i*ns + j ];
+				slopeRow[ j ] = mapRef.zSigma[ i*ns + j ];
 			}
-			double const moved = chebyshevInterpolate( bandRef.sigmaAxis, row, midplaneSigma[ i ] );
-			double const slope = chebyshevInterpolate( bandRef.sigmaAxis, slopeRow, midplaneSigma[ i ] );
+			double const moved = chebyshevInterpolate( band.sigmaAxis, row, mapRef.midplaneSigma[ i ] );
+			double const slope = chebyshevInterpolate( band.sigmaAxis, slopeRow, mapRef.midplaneSigma[ i ] );
 			nodeMotion[ i ] = -moved/slope;
 		}
-		double const psiA = bandRef.psiAxis.nodes.front();
-		double const psiB = bandRef.psiAxis.nodes.back();
-
-		BandCoordinates const points = bandCoordinatesAt( bandRef, radius, z, target );
-		BandCoordinates const dPoint = BandCoordinatesTangent( problemRef, bandRef, points ).apply( direction );
-		std::vector<double> out( radius.size() );
-		for ( std::size_t p = 0; p < radius.size(); ++p )
+		BandCoordinates const dPoint = coordinates.applyToNodes( dR, dZ, dPsiInner, dPsiOuter );
+		std::vector<double> out( points.psi.size() );
+		for ( std::size_t p = 0; p < out.size(); ++p )
 		{
-			double const psi = points.psi[ p ];
-			double const sigma = points.sigma[ p ];
-			double sigma0 = 0.0, sigma0Slope = 0.0;
-			midplane( psi, sigma0, sigma0Slope );
-			bool const upper = sigma >= sigma0;
-			double const scale = upper ? 1.0 - sigma0 : 1.0 + sigma0;
-			double const bySigma = 1.0/scale;
-			double const bySigma0 = upper ? ( sigma - 1.0 )/( scale*scale ) : -( 1.0 + sigma )/( scale*scale );
-			// At fixed psi: the nodes' roots moved, and w moved with the levels,
-			// d w = -( ( 1 - w ) d psi_a + w d psi_b )/( psi_b - psi_a ).
-			double const w = ( psi - psiA )/( psiB - psiA );
-			double const ownMotion = chebyshevInterpolate( bandRef.psiAxis, nodeMotion, psi )
-			                         - sigma0Slope*( ( 1.0 - w )*direction.psiInner + w*direction.psiOuter );
-			out[ p ] = bySigma*dPoint.sigma[ p ] + bySigma0*( sigma0Slope*dPoint.psi[ p ] + ownMotion );
+			double const w = levelWeight[ p ];
+			double const ownMotion = chebyshevInterpolate( band.psiAxis, nodeMotion, points.psi[ p ] )
+			                         - sigma0Slope[ p ]*( ( 1.0 - w )*dPsiInner + w*dPsiOuter );
+			out[ p ] = bySigma[ p ]*dPoint.sigma[ p ] + bySigma0[ p ]*( sigma0Slope[ p ]*dPoint.psi[ p ] + ownMotion );
 		}
 		return out;
+	}
+
+	std::vector<double> BandLineCoordinates::tangent( std::vector<double> const &radius, std::vector<double> const &z,
+	                                                  BandDataDirection const &direction ) const
+	{
+		return PointTangent( *this, radius, z ).apply( direction );
 	}
 }

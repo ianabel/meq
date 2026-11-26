@@ -17010,10 +17010,61 @@ the following `τ`). The content is the electron density's shape times
 At 0.6 m³ the bordered Newton stalls at 6e-4 of its first residual. It
 solves 0.18 m³ in four steps from 0.06's answer.
 
-**N_s against each line's own quadrature** (red). On the session's 13 lines,
-the deuterons' `N_D` from the rows, against `Ñ/( 2π |span| ∫ e^A dl/B )`
-from each line's own nodes. The line quadrature itself meets the family's
-`V′` to 1e-5.
+**Each line's delivered content against the content asked for**
+(`RunSession`'s `theDeliveredContentsConvergeToTheContentsAskedFor`, the
+cut rule, the following `τ`, 17 content knots). On the session's 13 lines,
+`EquilibriumSnapshot::deliveredContents`, `2π |span| ∫ n_s dl/B` at each
+line's own nodes, is set against `Ñ`. The diagnostic meets the case's own
+quadrature of each line (the tables' `T`, `ω`, the gauge's `W` through its
+knots) to 2.1e-9.
+
+Worst gap over both species and every line:
+
+| | PlasmaSize 0.1 | PlasmaSize 0.05 | rate |
+|---|---|---|---|
+| `k = 2`, `p = 8` | 1.24e-2 | 1.10e-2 | 0.18 |
+| `k = 3`, `p = 12` | 1.73e-2 | 1.81e-3 | 3.26 |
+
+The two species behave differently:
+- **The electrons** (`e^A` near 1):
+  - `k = 2`: 2e-4 to 8e-3 at 0.1, at most 8e-5 at 0.05;
+  - `k = 3`: up to 1.7e-2 at 0.1, at most 2e-4 at 0.05.
+- **The deuterons:**
+  - `k = 2`: about 1e-3 inside, with 1.2e-2 at the outer edge
+    `ψ_N = 0.92` at 0.1 and 1.1e-2 there at 0.05;
+  - `k = 3`: 4.8e-3 at worst at 0.1 and 1.8e-3 at 0.05.
+
+So the gap falls under refinement at both `k`. **It is red on `k`**: at
+PlasmaSize 0.1, `k = 3` is the larger gap, and the electrons carry it.
+
+**Separating the two candidates.** The moments were read on the element's
+fixed rule raised by 20 orders (an experiment's hook, not shipped; the cut
+elements kept theirs), and `p` was decoupled from `k`:
+
+| | PlasmaSize 0.1 | PlasmaSize 0.05 |
+|---|---|---|
+| shipped rule, `k = 2`, `p = 8` | 1.24e-2 | 1.10e-2 |
+| shipped rule, `k = 3`, `p = 12` | 1.73e-2 | 1.81e-3 |
+| rule + 20, `k = 2`, `p = 8` | 1.10e-2 | 1.09e-2 |
+| rule + 20, `k = 3`, `p = 12` | 2.36e-3 | 1.93e-3 |
+| rule + 20, `k = 2`, `p = 12` | 2.23e-3 | 1.62e-3 |
+| rule + 20, `k = 3`, `p = 18` | 5.53e-3 | 1.37e-3 |
+| rule + 20, `k = 2`, `p = 16` | 9.35e-3 | 9.72e-4 |
+| rule + 20, `k = 3`, `p = 24` | 2.03e-1 | 1.39e-3 |
+
+What the table shows:
+- **The finer moment rule removes the inversion on `k`.** The electrons'
+  coarse-mesh gap at `k = 2` falls from 8e-3 to 1.2e-3.
+- **At fixed `p` the gap does not fall under `h`.** At `k = 2`, `p = 8`, the
+  deuterons' outer-edge gap is 1.1e-2 at both sizes.
+- **The floor falls with `p`, then levels near 1e-3 from `p = 16`.**
+- **A higher `p` outruns the raised rule on the coarse mesh**, at
+  `p = 16` and `p = 24`.
+
+The level's cause is not attributed.
+
+`N` reproduced from earlier moment schemes (9 / 17 content knots), against
+`Ñ/( 2π |span| ∫ e^A dl/B )` with the line's own midplane radius:
 
 | `M` | worst gap, 9 knots / 17 knots |
 |---|---|
@@ -17025,9 +17076,17 @@ from each line's own nodes. The line quadrature itself meets the family's
 | least squares, `k = 3`, `p` = 8 | 1.3e-2 / 1.3e-2 |
 | least squares, `k = 3`, `p` = 12 | 4.6e-3 / 4.8e-3 |
 
+**The band with `F` reading each half's `s`** (`BandLineCoordinatesTests`,
+the circle with asymmetric ends, `σ_0` up to 0.10; `F` the circle's plus
+`0.3 s R`):
+- its Newton is quadratic from the rays, the last steps reading 1.6e-5,
+  1.9e-8, 7.3e-14;
+- the band's answer between 13 and 25 `σ` nodes a domain moves by 6.9e-7.
+  The same `F` reading the whole line's `σ`, which has no kink, moves by
+  9.0e-8. That eight-fold cost is the kink at `σ_0`.
+
 **Not measured here:**
-- single, postponed (`TODO`);
-- `φ` read through the band's `σ` inside the Newton.
+- single, postponed (`TODO`).
 
 ### M-354
 
