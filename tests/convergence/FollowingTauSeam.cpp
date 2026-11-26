@@ -30,6 +30,7 @@
 #define BOOST_TEST_MODULE FollowingTauSeam
 #include <boost/test/unit_test.hpp>
 
+#include "meq/Accuracy.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/Source.hpp"
@@ -90,7 +91,7 @@ namespace
 
 	/// The accuracy every final quantity is held to, in either format: the
 	/// seam's answer against the element loop's.
-	double const parityBound = 5.0e-7;
+	double const parityBound = meq::defaultAccuracyTarget;
 
 	/// The confined eigenproblem of PlasmaConnectivity's fold case, with p' a
 	/// Hermite spline -- a kind the device integrand has a POD form for --
