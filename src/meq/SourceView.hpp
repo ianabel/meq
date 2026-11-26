@@ -274,6 +274,16 @@ namespace meq
 	{ return SourceReal( 6 )*t*( SourceReal( 1 ) - t ); }
 	MFEM_HOST_DEVICE inline SourceReal hermite11Prime( SourceReal t )
 	{ return t*( SourceReal( 3 )*t - SourceReal( 2 ) ); }
+
+	/// As `Profiles.cpp`'s `h00DoublePrime` and kin write them.
+	MFEM_HOST_DEVICE inline SourceReal hermite00DoublePrime( SourceReal t )
+	{ return SourceReal( 12 )*t - SourceReal( 6 ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite10DoublePrime( SourceReal t )
+	{ return SourceReal( 6 )*t - SourceReal( 4 ); }
+	MFEM_HOST_DEVICE inline SourceReal hermite01DoublePrime( SourceReal t )
+	{ return SourceReal( 6 ) - SourceReal( 12 )*t; }
+	MFEM_HOST_DEVICE inline SourceReal hermite11DoublePrime( SourceReal t )
+	{ return SourceReal( 6 )*t - SourceReal( 2 ); }
 	/// @}
 
 	/**
@@ -360,6 +370,14 @@ namespace meq
 		}
 		g = sign*width*( u - SourceReal( 0.5 )*u*u );
 		gPrime = SourceReal( 1 ) - u;
+	}
+
+	/// profileContinuation()'s g'': -sign/w inside the taper, zero beyond.
+	MFEM_HOST_DEVICE inline SourceReal profileContinuationCurvature( SourceReal d, SourceReal width )
+	{
+		SourceReal const sign = d < SourceReal( 0 ) ? SourceReal( -1 ) : SourceReal( 1 );
+		SourceReal const u = ( d < SourceReal( 0 ) ? -d : d )/width;
+		return u >= SourceReal( 1 ) ? SourceReal( 0 ) : -sign/width;
 	}
 
 	/// @a view evaluated at @a x. @a knots is the flat array @a view indexes.
@@ -505,6 +523,54 @@ namespace meq
 		                      + k[ i ].derivative*delta*hermite10Prime( t )
 		                      + k[ i + 1 ].value*hermite01Prime( t )
 		                      + k[ i + 1 ].derivative*delta*hermite11Prime( t ) )/delta );
+	}
+
+	/// The second derivative of @a view at @a x: meq::SplineProfile::
+	/// doublePrime()'s branches, and meq::EndPieceSplineProfile's, to the
+	/// operation -- past an end the taper's f_e' g'', g'' = -sign/w inside
+	/// the taper and zero beyond it.
+	MFEM_HOST_DEVICE inline SourceReal evaluateProfileDoublePrime( ProfileView const &view,
+	                                                                 KnotView const *knots,
+	                                                                 SourceReal x )
+	{
+		if ( view.kind == static_cast<int>( ProfileKind::Constant ) )
+			return SourceReal( 0 );
+
+		KnotView const *k = knots + view.offset;
+		SourceReal const width = SourceReal( tableContinuationWidth )
+		                           *( k[ view.count - 1 ].psi - k[ 0 ].psi );
+		if ( view.kind == static_cast<int>( ProfileKind::EndPieceSpline ) )
+		{
+			SourceReal second = 0, third = 0;
+			int const n = view.count;
+			if ( x < k[ 0 ].psi )
+			{
+				endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
+				return view.scale*( second + ( x - k[ 0 ].psi )*third );
+			}
+			if ( view.limited && x > view.rightLimit )
+				return SourceReal( 0 );
+			if ( x > k[ n - 1 ].psi )
+			{
+				endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+				return view.scale*( second + ( x - k[ n - 1 ].psi )*third );
+			}
+		}
+		if ( x < k[ 0 ].psi )
+			return view.scale*( k[ 0 ].derivative*profileContinuationCurvature( x - k[ 0 ].psi, width ) );
+		if ( x > k[ view.count - 1 ].psi )
+			return view.scale*( k[ view.count - 1 ].derivative
+			                    *profileContinuationCurvature( x - k[ view.count - 1 ].psi, width ) );
+
+		int const i = profileInterval( view, k, view.count, x );
+		SourceReal const lo = k[ i ].psi;
+		SourceReal const hi = k[ i + 1 ].psi;
+		SourceReal const delta = hi - lo;
+		SourceReal const t = ( x - lo )/delta;
+		return view.scale*( ( k[ i ].value*hermite00DoublePrime( t )
+		                      + k[ i ].derivative*delta*hermite10DoublePrime( t )
+		                      + k[ i + 1 ].value*hermite01DoublePrime( t )
+		                      + k[ i + 1 ].derivative*delta*hermite11DoublePrime( t ) )/( delta*delta ) );
 	}
 
 	/// Whether ( @a z, @a psi ) is inside the plasma, pointwise -- the value
@@ -662,6 +728,45 @@ namespace meq
 		            *evaluateProfilePrime( view.pPrime, knots, psiN )
 		          + evaluateProfilePrime( view.ggPrime, knots, psiN ) )
 		       /( span*span );
+	}
+
+	/**
+	 * `d2F/dpsi2` at the same point, meq::NormalisedMHDSource::
+	 * d2FdPsi2InsidePlasma()'s expression: a third factor of 1/span. The slope
+	 * a reaction-following tau's face term reads.
+	 */
+	MFEM_HOST_DEVICE inline SourceReal sourceD2FdPsi2Inside( SourceView const &view,
+	                                                           KnotView const *knots,
+	                                                           SourceReal radius,
+	                                                           SourceReal z,
+	                                                           SourceReal psi )
+	{
+		(void)z;
+		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
+			return SourceReal( 0 );
+
+		SourceReal const span = view.psiAxis - view.psiBoundary;
+		SourceReal const psiN = ( psi - view.psiBoundary )/span;
+
+		return view.currentScale
+		       *( view.permeability*radius*radius
+		            *evaluateProfileDoublePrime( view.pPrime, knots, psiN )
+		          + evaluateProfileDoublePrime( view.ggPrime, knots, psiN ) )
+		       /( span*span*span );
+	}
+
+	/// `d2F/dpsi2`: sourceD2FdPsi2Inside() behind the support's gate.
+	MFEM_HOST_DEVICE inline SourceReal sourceD2FdPsi2( SourceView const &view,
+	                                                     KnotView const *knots,
+	                                                     SourceReal radius,
+	                                                     SourceReal z,
+	                                                     SourceReal psi )
+	{
+		if ( view.kind == static_cast<int>( SourceKind::Soloviev ) )
+			return SourceReal( 0 );
+		if ( !insidePlasmaValue( view, z, psi ) )
+			return SourceReal( 0 );
+		return sourceD2FdPsi2Inside( view, knots, radius, z, psi );
 	}
 
 	/// `dF/dpsi`: sourceDFdPsiInside() behind the support's gate.

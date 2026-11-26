@@ -1794,8 +1794,9 @@ namespace meq
 			 * @a psi the SOLVED field there -- the remainder under the
 			 * conductor split, to which psi_c is added at the point, as the
 			 * Jacobian adds it from its cache. Zero where the fill did not
-			 * reach, as the Jacobian is. With @a dReaction, also dc/dpsi, by
-			 * a central difference of dFdPsi(): no source carries d2F/dpsi2.
+			 * reach, as the Jacobian is. With @a dReaction, also dc/dpsi, the
+			 * source's d2FdPsi2() over R, exact; a source that gives none is
+			 * refused, by name.
 			 * What setTauFollowsReaction()'s stabilisation reads at face
 			 * points.
 			 */
@@ -3716,20 +3717,30 @@ namespace meq
 			 * @a dFdp is called from the element loop's threads, with the
 			 * total flux, and must be reentrant. Beside a reaction-following
 			 * tau it adds the face term's share, tau reading dF/dpsi
-			 * (addReactionFaceColumns()). Refuses an anisotropy.
+			 * (addReactionFaceColumns()), from @a slope or @a insideSlope.
+			 * Refuses an anisotropy.
 			 *
-			 * @param inside  on the cut rule, dF/dp at a cut element's inside
-			 *                points with the support's gate not applied, as
-			 *                NormalisedSource::fInsidePlasma() is; F outside
-			 *                the plasma is taken not to read p. Without it the
-			 *                cut rule is refused (addSourceColumns()). A
-			 *                parameter moves no edge, so there is no edge part.
-			 *                The face term reads it at an admitted face point.
+			 * @param inside       on the cut rule, dF/dp at a cut element's
+			 *                     inside points with the support's gate not
+			 *                     applied, as NormalisedSource::fInsidePlasma()
+			 *                     is; F outside the plasma is taken not to read
+			 *                     p. Without it the cut rule is refused
+			 *                     (addSourceColumns()). A parameter moves no
+			 *                     edge, so there is no edge part.
+			 * @param slope        d( dF/dpsi )/dp at fixed ( R, z, psi ), the
+			 *                     psi-derivative of @a dFdp: what the face term
+			 *                     reads beside a reaction-following tau, which
+			 *                     refuses without it.
+			 * @param insideSlope  the same with the gate not applied, which the
+			 *                     face term reads at an admitted face point on
+			 *                     the cut rule, which refuses without it.
 			 */
 			void assembleSourceDerivative( mfem::Vector const &state,
 			                               std::function<double( double, double, double )> const &dFdp,
 			                               mfem::Vector &out,
-			                               std::function<double( double, double, double )> const &inside = {} );
+			                               std::function<double( double, double, double )> const &inside = {},
+			                               std::function<double( double, double, double )> const &slope = {},
+			                               std::function<double( double, double, double )> const &insideSlope = {} );
 
 			/**
 			 * dR/du FOR gg' MOVED ALONG @a direction, gg' + u direction, of a
@@ -3786,10 +3797,12 @@ namespace meq
 			                   int passes = linearisedRefinementPasses );
 
 			/**
-			 * dF/dp AT FIXED psi ALONG WHAT A TANGENT MOVES IN THE SOURCE
-			 * BESIDE THE STATE -- its labels, its profile's parameters -- at
-			 * ( R, z, psi ): the inside value where the cut rule applies.
-			 * tangentSourceMotion() makes one; empty is none.
+			 * d( dF/dpsi )/dp AT FIXED psi ALONG WHAT A TANGENT MOVES IN THE
+			 * SOURCE BESIDE THE STATE -- its labels, its profile's parameters
+			 * -- at ( R, z, psi ): the inside value where the cut rule
+			 * applies. What a following tau's face term reads of the motion,
+			 * exact from the source. tangentSourceMotion() makes one; empty is
+			 * none.
 			 */
 			using SourceMotion = std::function<double( double, double, double )>;
 
@@ -3815,7 +3828,7 @@ namespace meq
 			 * reaction-following tau it is DarcyForm::ReconstructTangent()
 			 * with tau held at the solved psi_h and its derivative along the
 			 * tangent as data: d tau/d psi along @a direction, and
-			 * ( 1/R ) d/dpsi[ @a motion ] for what else the tangent moves
+			 * ( 1/R ) @a motion for what else the tangent moves
 			 * (MEASUREMENTS.md M-575). @a motion means nothing at a fixed tau.
 			 *
 			 * Refuses an anisotropy that is a flux law: MFEM freezes it at the
@@ -3839,8 +3852,8 @@ namespace meq
 			                                  std::shared_ptr<Profile const> ggPrimeDirection ) const;
 
 			/// The same with the midplane gauge's knots moving too, R_0k by
-			/// @a gaugeDirection[ k ] (empty for none): their columns'
-			/// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k, the crossing derivatives
+			/// @a gaugeDirection[ k ] (empty for none): their face term's
+			/// ( d( dF/dpsi )/dW phi_k + .../dW' phi_k' + .../dW'' phi_k'' ) R_0k,
 			/// read as the label derivatives are. What MC-6's state direction
 			/// moves the source by (meq::Run::mirrorDataDirection()).
 			/// @throws std::invalid_argument for a gauge direction that is not
@@ -9762,11 +9775,12 @@ namespace meq
 			 * HDGDiffusionIntegrator's face sum with d tau/d p_j in tau's
 			 * place, on the faces the potential form integrates.
 			 *
-			 * @param derivative  dF/dp_j at fixed ( R, z, psi ), psi the total
-			 *                    flux, into its last argument's @a count
-			 *                    entries -- the integrand the domain column
-			 *                    already reads. Differenced in psi at the point
-			 *                    for d( dF/dpsi )/dp_j. False refuses.
+			 * @param derivative  d( dF/dpsi )/dp_j at fixed ( R, z, psi ), psi
+			 *                    the total flux, into its last argument's
+			 *                    @a count entries: the psi-derivative of the
+			 *                    integrand the domain column reads, exact from
+			 *                    the source (Source::tableDerivativesOfDFdPsi()
+			 *                    and its kin). False refuses.
 			 *
 			 * @return false if @a derivative refused.
 			 */

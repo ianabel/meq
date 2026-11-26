@@ -3590,9 +3590,12 @@ namespace
 		double const c = source->dFdPsi( radius, z, total )/radius;
 		if ( dReaction )
 		{
-			double const step = 1.0e-6*( std::abs( total ) + 1.0e-3 );
-			*dReaction = ( source->dFdPsi( radius, z, total + step )
-			               - source->dFdPsi( radius, z, total - step ) )/( 2.0*step*radius );
+			double slope = 0.0;
+			if ( !source->d2FdPsi2( radius, z, total, slope ) )
+				throw std::logic_error( "meq::SourceIntegrator::reactionAtTotal: a reaction-following tau's "
+				                        "slope is ( 1/R ) d2F/dpsi2, and this source gives no "
+				                        "Source::d2FdPsi2()" );
+			*dReaction = slope/radius;
 		}
 		return c;
 	}
@@ -3651,9 +3654,12 @@ namespace
 		double const c = normalised->dFdPsiInsidePlasma( radius, z, total )/radius;
 		if ( dReaction )
 		{
-			double const step = 1.0e-6*( std::abs( total ) + 1.0e-3 );
-			*dReaction = ( normalised->dFdPsiInsidePlasma( radius, z, total + step )
-			               - normalised->dFdPsiInsidePlasma( radius, z, total - step ) )/( 2.0*step*radius );
+			double slope = 0.0;
+			if ( !normalised->d2FdPsi2InsidePlasma( radius, z, total, slope ) )
+				throw std::logic_error( "meq::SourceIntegrator::reactionAtCut: a reaction-following tau's "
+				                        "slope is ( 1/R ) d2F/dpsi2 from inside, and this source gives no "
+				                        "NormalisedSource::d2FdPsi2InsidePlasma()" );
+			*dReaction = slope/radius;
 		}
 		return c;
 	}
@@ -4925,11 +4931,11 @@ namespace
 				/*
 				 * d tau AT @a tr's POINT ALONG A TANGENT: @a u the state's psi
 				 * there (the side's own element), @a du the direction's, and
-				 * @a motion -- dF/dp at fixed psi along what else the tangent
-				 * moves (labels, profile parameters), the inside value where
-				 * the cut rule reads c -- or none. Zero where the floor holds;
-				 * else followScale() times dc/dpsi du, EvalGrad()'s own slope,
-				 * plus ( 1/R ) d/dpsi[ motion ], differenced at the point as
+				 * @a motion -- d( dF/dpsi )/dp at fixed psi along what else the
+				 * tangent moves (labels, profile parameters), the inside value
+				 * where the cut rule reads c -- or none. Zero where the floor
+				 * holds; else followScale() times dc/dpsi du, EvalGrad()'s own
+				 * slope, plus ( 1/R ) motion, exact from the source as
 				 * GradShafranovSolver::addReactionFaceColumns() takes it. What
 				 * the reconstruction's tangent reads (ReactionTangent).
 				 */
@@ -4951,11 +4957,7 @@ namespace
 						return 0.0;
 					double out = scale*dc*du;
 					if ( motion != nullptr && *motion )
-					{
-						double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
-						out += scale*( ( *motion )( radius, z, total + h ) - ( *motion )( radius, z, total - h ) )
-						       /( radius*2.0*h );
-					}
+						out += scale*( *motion )( radius, z, total )/radius;
 					return out;
 				}
 
@@ -16087,16 +16089,17 @@ namespace
 		if ( failure )
 			std::rethrow_exception( failure );
 
-		// F is linear in the scale, so tau's c is too, on every face: the
-		// inside value where the face term reads the cut rule, its gate
-		// already applied (addReactionFaceColumns()).
+		// F is linear in the scale, so tau's c is too, on every face:
+		// d( dF/dpsi )/d( scale ) is the plasma term's dF/dpsi over the
+		// scale, the inside value where the face term reads the cut rule, its
+		// gate already applied (addReactionFaceColumns()).
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
 		if ( reactionStabilization
 		     && !addReactionFaceColumns( state, 1,
 				[ & ]( double radius, double z, double psi, double *g )
 				{
-					g[ 0 ] = ( faceCut ? normalisedSource->scaledFInsidePlasma( radius, z, psi )
-					                   : normalisedSource->scaledF( radius, z, psi ) )/scale;
+					g[ 0 ] = ( faceCut ? normalisedSource->scaledDFdPsiInsidePlasma( radius, z, psi )
+					                   : normalisedSource->scaledDFdPsi( radius, z, psi ) )/scale;
 					return true;
 				}, { &out } ) )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleCurrentColumn: the face term refused" );
@@ -17312,12 +17315,14 @@ namespace
 	                                                       std::vector<double> const &crossings,
 	                                                       std::vector<mfem::Vector> &out ) const
 	{
-		// assembleGaugeColumns()'s own integrand: dF/dR_0k =
-		// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k.
+		// assembleGaugeColumns()'s own integrand, dF/dR_0k =
+		// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k, read for dF/dpsi, which reads
+		// the table through W'' too: d( dF/dpsi )/dR_0k =
+		// ( d( dF/dpsi )/dW phi_k + .../dW' phi_k' + .../dW'' phi_k'' ) R_0k.
 		double const boundary = normalisedSource->boundaryNormalisation();
 		double const span = normalisedSource->normalisation() - boundary;
 		std::size_t const knots = basis.size();
-		std::vector<double> phi( knots ), phiPrime( knots );
+		std::vector<double> phi( knots ), phiPrime( knots ), phiCurvature( knots );
 		std::vector<mfem::Vector *> columns;
 		for ( mfem::Vector &column : out )
 			columns.push_back( &column );
@@ -17327,13 +17332,18 @@ namespace
 		return addReactionFaceColumns( state, knots,
 			[ & ]( double radius, double z, double psi, double *g )
 			{
-				double dFdW = 0.0, dFdWPrime = 0.0;
-				if ( !( faceCut ? normalisedSource->crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime )
-				                : normalisedSource->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime ) ) )
-					return false;
-				basis.basis( ( psi - boundary )/span, phi.data(), phiPrime.data(), nullptr );
+				double dW = 0.0, dWPrime = 0.0, dWDoublePrime = 0.0;
+				bool const answered = faceCut
+					? normalisedSource->crossingDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dW, dWPrime,
+					                                                              dWDoublePrime )
+					: normalisedSource->crossingDerivativesOfDFdPsi( radius, z, psi, dW, dWPrime, dWDoublePrime );
+				if ( !answered )
+					throw std::logic_error( "meq::GradShafranovSolver::addReactionFaceGaugeColumns: under a "
+					                        "reaction-following tau the face term reads d( dF/dpsi )/dW, and this "
+					                        "source gives no NormalisedSource::crossingDerivativesOfDFdPsi()" );
+				basis.basis( ( psi - boundary )/span, phi.data(), phiPrime.data(), phiCurvature.data() );
 				for ( std::size_t k = 0; k < knots; ++k )
-					g[ k ] = ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*crossings[ k ];
+					g[ k ] = ( dW*phi[ k ] + dWPrime*phiPrime[ k ] + dWDoublePrime*phiCurvature[ k ] )*crossings[ k ];
 				return true;
 			}, columns );
 	}
@@ -17358,22 +17368,21 @@ namespace
 		 * per side of a face, w = |J_f| w_ip d tau, and the side's element rows
 		 * take w ( u - uhat ) phi_i, the face's trace rows w ( u - uhat ) mu_i.
 		 * Linear in tau, so this IS the derivative. d tau/d p_j =
-		 * followScale() d c/d p_j, and c = ( 1/R ) dF/dpsi, so by the symmetry
-		 * of the mixed derivative
+		 * followScale() d c/d p_j, and c = ( 1/R ) dF/dpsi, so
 		 *
-		 *     d c/d p_j = ( 1/R ) d/dpsi[ dF/dp_j ],
+		 *     d c/d p_j = ( 1/R ) d( dF/dpsi )/dp_j,
 		 *
-		 * the domain column's own integrand differentiated in psi -- by a
-		 * central difference at the point, which costs two calls of it rather
-		 * than two residuals per column. BorderColumn::Differenced is the
-		 * standing control (MEASUREMENTS.md M-349). Serial: the trace
-		 * rows are shared between a face's two sides. Where the cut rule
-		 * applies the point's total is the level set's and followScale()
-		 * gates by the cut rule's classification, so @a derivative is the
-		 * caller's inside value there (ReactionFollowingStabilization::
-		 * cutReading()).
+		 * which @a derivative gives exactly from the source -- by the symmetry
+		 * of the mixed derivative the domain column's own integrand's
+		 * psi-derivative (Source::tableDerivativesOfDFdPsi() and its kin).
+		 * BorderColumn::Differenced is the standing control (MEASUREMENTS.md
+		 * M-349). Serial: the trace rows are shared between a face's two
+		 * sides. Where the cut rule applies the point's total is the level
+		 * set's and followScale() gates by the cut rule's classification, so
+		 * @a derivative is the caller's inside value there
+		 * (ReactionFollowingStabilization::cutReading()).
 		 */
-		std::vector<double> gPlus( count ), gMinus( count );
+		std::vector<double> slope( count );
 		mfem::FaceElementTransformations faceTr;
 		mfem::IsoparametricTransformation elem1, elem2;
 		mfem::Array<int> elementDofs, traceDofs;
@@ -17412,18 +17421,16 @@ namespace
 				tr.Transform( eip, point );
 				double const radius = point( 0 ), z = point( 1 );
 				double const total = u + following.shiftAt( tr );
-				double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
-				if ( !derivative( radius, z, total + h, gPlus.data() )
-				     || !derivative( radius, z, total - h, gMinus.data() ) )
+				if ( !derivative( radius, z, total, slope.data() ) )
 				{
 					refused = true;
 					return;
 				}
 				mfem::CalcOrtho( faceTr.Jacobian(), normal );
-				double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/( radius*2.0*h );
+				double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/radius;
 				for ( std::size_t k = 0; k < count; ++k )
 				{
-					double const factor = weight*( gPlus[ k ] - gMinus[ k ] );
+					double const factor = weight*slope[ k ];
 					if ( factor == 0.0 )
 						continue;
 					mfem::Vector &column = *out[ k ];
@@ -18072,7 +18079,17 @@ namespace
 			return addReactionFaceColumns( state, count,
 				[ & ]( double radius, double z, double psi, double *g )
 				{
-					return faceCut ? inside( radius, z, psi, g ) : gated( radius, z, psi, g );
+					// d( dF/dpsi )/dT, contracted as the domain term's is.
+					thread_local std::vector<TableDerivative> local;
+					bool const answered = faceCut
+						? source.tableDerivativesOfDFdPsiInsidePlasma( radius, z, psi, tables, local )
+						: source.tableDerivativesOfDFdPsi( radius, z, psi, tables, local );
+					if ( !answered )
+						throw std::logic_error( "meq::GradShafranovSolver::addTableColumns: under a "
+						                        "reaction-following tau the face term reads d( dF/dpsi )/dT, and "
+						                        "this source gives no Source::tableDerivativesOfDFdPsi()" );
+					contract( local, g );
+					return true;
 				}, columns );
 		return true;
 	}
@@ -18414,6 +18431,14 @@ namespace
 			[ mhd, &direction ]( double radius, double z, double psi )
 			{
 				return mhd->ggPrimeDerivativeInsidePlasma( radius, z, psi, direction );
+			},
+			[ mhd, &direction ]( double radius, double z, double psi )
+			{
+				return mhd->ggPrimeDerivativeOfDFdPsi( radius, z, psi, direction );
+			},
+			[ mhd, &direction ]( double radius, double z, double psi )
+			{
+				return mhd->ggPrimeDerivativeOfDFdPsiInsidePlasma( radius, z, psi, direction );
 			} );
 	}
 
@@ -18434,7 +18459,9 @@ namespace
 
 	void GradShafranovSolver::assembleSourceDerivative(
 		mfem::Vector const &state, std::function<double( double, double, double )> const &dFdp,
-		mfem::Vector &out, std::function<double( double, double, double )> const &inside )
+		mfem::Vector &out, std::function<double( double, double, double )> const &inside,
+		std::function<double( double, double, double )> const &slope,
+		std::function<double( double, double, double )> const &insideSlope )
 	{
 		if ( !prepared || !darcy || !nonlinearSource )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: there is no "
@@ -18443,10 +18470,12 @@ namespace
 			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: refused "
 			                        "beside an anisotropy, a law held apart from the source" );
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
-		if ( reactionStabilization && faceCut && !inside )
-			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: beside a "
-			                        "reaction-following tau on the cut rule the face term reads dF/dp's "
-			                        "inside value at an admitted face point, so @a inside is needed" );
+		if ( reactionStabilization && !( faceCut ? insideSlope : slope ) )
+			throw std::logic_error( std::string( "meq::GradShafranovSolver::assembleSourceDerivative: beside a "
+			                                     "reaction-following tau the face term reads d( dF/dpsi )/dp" )
+			                        + ( faceCut ? "'s inside value at an admitted face point (the cut rule), so "
+			                                      "@a insideSlope is needed"
+			                                    : ", so @a slope is needed" ) );
 		out.SetSize( state.Size() );
 		zeroOnHost( out );
 		std::vector<mfem::Vector *> columns{ &out };
@@ -18464,13 +18493,13 @@ namespace
 				return true;
 			}, columns, nullptr, inside ? &reading : nullptr );
 		// A REACTION-FOLLOWING tau reads dF/dpsi, which moves with p: its face
-		// term's share, from the same integrand, the inside value where the
-		// face term reads the cut rule (addReactionFaceColumns()).
+		// term's share, d( dF/dpsi )/dp, the inside value where the face term
+		// reads the cut rule (addReactionFaceColumns()).
 		if ( reactionStabilization
 		     && !addReactionFaceColumns( state, 1,
 				[ & ]( double radius, double z, double psi, double *g )
 				{
-					g[ 0 ] = faceCut ? inside( radius, z, psi ) : dFdp( radius, z, psi );
+					g[ 0 ] = faceCut ? insideSlope( radius, z, psi ) : slope( radius, z, psi );
 					return true;
 				}, columns ) )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: the face term refused" );
@@ -18605,16 +18634,17 @@ namespace
 		NormalisedSource const *source = normalisedSource;
 		return [ source, mhd, faceCut, dAxis, dBoundary, ggPrimeDirection ]( double radius, double z, double psi )
 		{
-			double dFdAxis = 0.0, dFdBoundary = 0.0;
-			if ( faceCut )
-				source->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
-			else if ( !source->normalisationDerivatives( radius, z, psi, dFdAxis, dFdBoundary ) )
+			double slopeAxis = 0.0, slopeBoundary = 0.0;
+			bool const answered = faceCut
+				? source->normalisationDerivativesOfDFdPsiInsidePlasma( radius, z, psi, slopeAxis, slopeBoundary )
+				: source->normalisationDerivativesOfDFdPsi( radius, z, psi, slopeAxis, slopeBoundary );
+			if ( !answered )
 				throw std::logic_error( "meq::GradShafranovSolver::tangentSourceMotion: the source supplies "
-				                        "no normalisationDerivatives(), which the label columns read too" );
-			double out = dFdAxis*dAxis + dFdBoundary*dBoundary;
+				                        "no normalisationDerivativesOfDFdPsi(), which the label columns read too" );
+			double out = slopeAxis*dAxis + slopeBoundary*dBoundary;
 			if ( ggPrimeDirection )
-				out += faceCut ? mhd->ggPrimeDerivativeInsidePlasma( radius, z, psi, *ggPrimeDirection )
-				               : mhd->ggPrimeDerivative( radius, z, psi, *ggPrimeDirection );
+				out += faceCut ? mhd->ggPrimeDerivativeOfDFdPsiInsidePlasma( radius, z, psi, *ggPrimeDirection )
+				               : mhd->ggPrimeDerivativeOfDFdPsi( radius, z, psi, *ggPrimeDirection );
 			return out;
 		};
 	}
@@ -18641,22 +18671,23 @@ namespace
 		return [ labels, source, faceCut, basis, weights ]( double radius, double z, double psi )
 		{
 			double out = labels( radius, z, psi );
-			double dFdW = 0.0, dFdWPrime = 0.0;
+			double dW = 0.0, dWPrime = 0.0, dWDoublePrime = 0.0;
 			bool const answered = faceCut
-				? source->crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime )
-				: source->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime );
+				? source->crossingDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dW, dWPrime, dWDoublePrime )
+				: source->crossingDerivativesOfDFdPsi( radius, z, psi, dW, dWPrime, dWDoublePrime );
 			if ( !answered )
 				throw std::logic_error( "meq::GradShafranovSolver::tangentSourceMotion: the source gives no "
-				                        "crossing derivatives, which the gauge's columns read too" );
-			if ( dFdW == 0.0 && dFdWPrime == 0.0 )
+				                        "crossingDerivativesOfDFdPsi(), which the gauge's columns read too" );
+			if ( dW == 0.0 && dWPrime == 0.0 && dWDoublePrime == 0.0 )
 				return out;
 			double const axis = source->normalisation(), boundary = source->boundaryNormalisation();
-			thread_local std::vector<double> phi, phiPrime;
+			thread_local std::vector<double> phi, phiPrime, phiCurvature;
 			phi.resize( weights.size() );
 			phiPrime.resize( weights.size() );
-			basis->basis( ( psi - boundary )/( axis - boundary ), phi.data(), phiPrime.data(), nullptr );
+			phiCurvature.resize( weights.size() );
+			basis->basis( ( psi - boundary )/( axis - boundary ), phi.data(), phiPrime.data(), phiCurvature.data() );
 			for ( std::size_t k = 0; k < weights.size(); ++k )
-				out += ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*weights[ k ];
+				out += ( dW*phi[ k ] + dWPrime*phiPrime[ k ] + dWDoublePrime*phiCurvature[ k ] )*weights[ k ];
 			return out;
 		};
 	}
@@ -19947,13 +19978,17 @@ namespace
 			return addReactionFaceColumns( state, 1,
 				[ & ]( double radius, double z, double psi, double *g )
 				{
-					double dFdAxis = 0.0, dFdBoundary = 0.0;
-					if ( faceCut )
-						normalisedSource->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis,
-						                                                        dFdBoundary );
-					else if ( !normalisedSource->normalisationDerivatives( radius, z, psi, dFdAxis, dFdBoundary ) )
-						return false;
-					g[ 0 ] = axis ? dFdAxis : dFdBoundary;
+					double dAxis = 0.0, dBoundary = 0.0;
+					bool const answered = faceCut
+						? normalisedSource->normalisationDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dAxis,
+						                                                                   dBoundary )
+						: normalisedSource->normalisationDerivativesOfDFdPsi( radius, z, psi, dAxis, dBoundary );
+					if ( !answered )
+						throw std::logic_error( "meq::GradShafranovSolver::assembleNormalisationColumn: under a "
+						                        "reaction-following tau the face term reads d( dF/dpsi )/d( label ), "
+						                        "and this source gives no "
+						                        "NormalisedSource::normalisationDerivativesOfDFdPsi()" );
+					g[ 0 ] = axis ? dAxis : dBoundary;
 					return true;
 				}, { &out } );
 		return true;

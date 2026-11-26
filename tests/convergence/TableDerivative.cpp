@@ -101,6 +101,14 @@ namespace
 				current->tableWeights( x, table, valueScale, slopeScale, out );
 			}
 
+			double thirdPrime( double x ) const override { return current->thirdPrime( x ); }
+
+			void curvatureWeights( double x, meq::SplineProfile const &table, double scale,
+			                       meq::TableWeights &out ) const override
+			{
+				current->curvatureWeights( x, table, scale, out );
+			}
+
 			void tables( std::vector<meq::SplineProfile const *> &out ) const override
 			{
 				current->tables( out );

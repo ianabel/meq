@@ -174,6 +174,21 @@ namespace
 				dBoundary = k*bracket/( span*span ) + k/span*c*( ( x - 1.0 )/span );
 				return true;
 			}
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override
+			{
+				out = insidePlasma( radius, z, psi ) ? 2.0*e*mode.g0( radius, z ) : 0.0;
+				return true;
+			}
+			/// dF/dpsi = lambda^2 c g0/span^2 + 2 e psi g0, in the labels.
+			bool normalisationDerivativesOfDFdPsi( double radius, double z, double, double &dAxis,
+			                                       double &dBoundary ) const override
+			{
+				double const span = axis - boundary;
+				double const k = 2.0*lambda*lambda*c*mode.g0( radius, z )/( span*span*span );
+				dAxis = -k;
+				dBoundary = k;
+				return true;
+			}
 			/// dF/d lambda at fixed psi and labels.
 			double dFdLambda( double radius, double z, double psi ) const
 			{
@@ -182,6 +197,12 @@ namespace
 				double const phi = mode.phi( radius, z );
 				return 2.0*lambda/span*mode.g0( radius, z )*( 1.0 + c*( x - phi ) )
 				       - 2.0*e*lambda*phi*phi*mode.g0( radius, z );
+			}
+			/// Its psi-derivative, what a following tau's face term reads.
+			double dFdLambdaSlope( double radius, double z, double ) const
+			{
+				double const span = axis - boundary;
+				return 2.0*lambda*c*mode.g0( radius, z )/( span*span );
 			}
 			void setNormalisation( double psiAxis, double psiBoundary ) override
 			{
@@ -308,7 +329,8 @@ namespace
 		ManufacturedNormalised const *source = s.source.get();
 		s.solver->assembleSourceDerivative( s.solver->state(),
 			[ source ]( double radius, double z, double psi ) { return source->dFdLambda( radius, z, psi ); },
-			dRdp );
+			dRdp, {},
+			[ source ]( double radius, double z, double psi ) { return source->dFdLambdaSlope( radius, z, psi ); } );
 		std::vector<double> ds;
 		s.solver->linearisedTangent( dRdp, {}, nullptr, dx, ds, passes );
 		dAxis = ds.front();
@@ -430,7 +452,8 @@ namespace
 		ManufacturedNormalised const *source = base->source.get();
 		base->solver->assembleSourceDerivative( base->solver->state(),
 			[ source ]( double radius, double z, double psi ) { return source->dFdLambda( radius, z, psi ); },
-			dRdp );
+			dRdp, {},
+			[ source ]( double radius, double z, double psi ) { return source->dFdLambdaSlope( radius, z, psi ); } );
 		std::vector<double> ds;
 		base->solver->linearisedTangent( dRdp, {}, nullptr, dx, ds );
 

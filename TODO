@@ -345,28 +345,88 @@ coupled run is in double, and the build slots are two.
   meanwhile, forward.
 
 ================================================================================
-A binding following tau: the face term's table derivative is differenced
-Raised 2026-11-26, on manta/shape-derivative (MC-5, MirrorTableResponse).
+NEXT, NOT STARTED: the throat's B from the support side, q~ two-valued on the
+box's fitted end faces
+Raised 2026-11-26 by the user, on manta/shape-derivative.
 ================================================================================
 
-  MEASURED on the rotating mirror's session fixture (k = 2, cut rule) with
-  TauFollowsReaction = 2000, where tau follows the reaction in the plasma:
-  - dR/dT's transpose misses the forward by 1.7e-9 to 7.0e-9 of it (every
-    other case: round-off). GradShafranovSolver::addReactionFaceColumns()
-    differences the integrand dF/dp in psi at each face point (h = 1e-6 of
-    psi), so its cancellation differs between the forward's contracted
-    column and the transpose's unit columns. Exact needs d( dF/dpsi )/dT
-    from the source: Source::tableDerivatives() of dF/dpsi, which no source
-    gives yet. The label columns (assembleSourceDerivative()) use the same
-    difference.
-  - The base solve's Newton converges at orders 0.4, 1.9 and 1.5, not
-    quadratically, and a warm resolve at Omega x ( 1 + 4e-3 ) does not
-    converge. A crawl, reported (CLAUDE.md): not gated.
-  The session's own margin (theta = 10) does not bind on this fixture -- its
-  answers equal the fixed tau's to round-off -- so the coupled run does not
-  meet either today; a fixture where it binds would. MirrorTableResponse's
-  onTheCutRuleUnderABindingTau and onTheFixedRuleUnderABindingTau are
-  disabled until both are fixed.
+  THE DECISION (the user, 2026-11-26). Read the throats from the support
+  side and accept what that costs in continuity: small changes at the throat
+  do not matter. The discrete B along each line must keep the throat a smooth
+  maximum, B ~ B_max ( 1 - a x^2 ) near it and not B_max ( 1 - a |x| ), with
+  ONE maximum there, not several. Reading q_h from inside (the earlier route)
+  puts q_h's element jumps beside the throat and risks several maxima: not
+  that.
+  THE IMPLEMENTATION. q~ two-valued on the box's fitted end faces: each
+  side's end-face edge moments from its own q* (not the mean of the two), so
+  q~ stays continuous everywhere inside the support. ContinuousInterpolant
+  (src/meq/ContinuousField.hpp/.cpp) and GradShafranovSolver's
+  continuousFlux(), the split keyed on the end faces (elements of
+  meq::beyondThroatAttribute against the rest); runs without a box
+  bit-unchanged. The band family reads throat B from the support side's q~,
+  so a GridSampler node on an end face is moved into its support-side
+  neighbour before sampling (Run's sampleField() and the family tangent's
+  gradient sampler).
+  THE CHECKS. MirrorGeometry's driver case: B_throats back to its
+  support-side rate (3.94 before the switch to q~; 2.45 against 2.7 today, a
+  known red), the bound unchanged. New, on the shipped mirror at each
+  refinement level, for each line whose throat is its peak (status bit
+  MirrorMaximumOffThroat clear): (a) |dB/ds| at the throat node relative to
+  B_max/L falls under refinement; (b) B along the line has exactly one local
+  maximum within the last 10% of each half next to the throat. Report both
+  numbers. MirrorFamilyTangent re-run, its kink table near the throats
+  re-measured. Docs: docs/continuous_pair.rst's "What the band's B reads",
+  docs/output.rst's mirror-lines sentence, the B row of CLAUDE_INVERSION.md's
+  readers table, CLAUDE_DRIVER.md's mirror-lines row, the two-valued end
+  faces, and the kink sentence (q~ is C0 and its gradient jumps; E' is
+  one-sided where a node crosses a face); merge main first (7cf19d1 has
+  those docs); sphinx-build -W -b dummy.
+
+================================================================================
+A binding following tau: a warm resolve is not declared converged, and the
+base Newton's second step crawls
+Raised 2026-11-26, on manta/shape-derivative (MC-5, MirrorTableResponse;
+MEASUREMENTS.md M-594). NEXT, NOT STARTED: the crawl's diagnosis.
+================================================================================
+
+  On the rotating mirror's session fixture (k = 2) with TauFollowsReaction =
+  2000, the face term's border columns and Newton's face slope are exact
+  (Source::tableDerivativesOfDFdPsi(), d2FdPsi2() and kin). What stands:
+  - THE WARM RESOLVE. It reaches the floor in two quadratic steps
+    (1.7e-5 -> 2.3e-8 -> 2.5e-13), then sits at 1.6e-14 to 5.9e-14 and is
+    reported unconverged. The bordered solve's cold reference is read from
+    the cold state at the START's labels: 2.9e-3 for the warm resolve against
+    0.62 for the base solve, so the resolve's target is NewtonAbsoluteTolerance
+    (1e-14), under the floor this tau raises. The rule (CLAUDE.md, the solve's
+    traps) is a reference the guess cannot move; the labels a cold state is
+    read at are the guess's. Approved by the user as the rule's (2026-11-26),
+    not started: the matching-fingerprint exact restart must stay exact (0
+    steps, the same bits: MirrorTableResponse's bit-equality, RunSession's
+    unchanged resolves), the extra cold work per resolve measured, and
+    RunSession, PythonSession and SessionSmoothness's mirror arm re-run.
+  - THE BASE NEWTON'S SECOND STEP: orders 0.395, 1.919, 1.530 (cut rule),
+    residuals 0.622 -> 6.4e-5 -> 1.7e-6 -> 1.6e-9 -> 3.8e-14, the same with
+    the face slope differenced or exact. A crawl (CLAUDE.md): diagnose before
+    any change to the globalisation -- the first iterate where the merit
+    stalls, the assembled Jacobian against a central difference of the
+    residual there, and whether a face point's tau branch, max( tau_b, beta c ),
+    flips within the step. Freezing or an inner loop is a diagnostic only.
+  - THE ADJOINT PAIR. Under the face term dR/dT's transpose is assembled from
+    the forward's own columns, so < w, J d > = < J^T w, d > reads rounding
+    only: on the table T itself it misses by about one eps of the transpose's
+    own sum (861 to 2713 against the bound's 0.015 to 0.037, the curvature
+    weights cancelling against the smooth table), and on a non-cancelling
+    probe it passes with the old 1/h difference put back as well. The pair
+    as written reds on rounding; what decides the face term is dx against
+    the differenced resolves, which needs the resolve above.
+  MirrorTableResponse's onTheCutRuleUnderABindingTau and
+  onTheFixedRuleUnderABindingTau stay disabled until the three are settled.
+  OWED, the single build and the device: the face slope's device route
+  (SourceView.hpp's sourceD2FdPsi2() and evaluateProfileDoublePrime(), read
+  by DeviceNPCDevice.cpp's FaceTau) is built and run only through the CPU
+  tree's host stubs; SourceViewTests has no parity case for the two, and
+  FollowingTauSeam's device arms, ProfilesTests, SourceTests and
+  RotatingSourceTests' second-level ladders are not run in single.
 
 ================================================================================
 SECOND: the diverted machine at j = 0 does not converge under refinement

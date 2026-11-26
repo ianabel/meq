@@ -235,14 +235,20 @@ BOOST_AUTO_TEST_CASE( onTheFixedRuleUnderAFixedTau ) { checkCase( Case{ false, 0
 
 /*
  * RED, AND DISABLED UNTIL ITS DEFECTS ARE FIXED (TODO, *A binding following
- * tau*): theta = 2000, where tau follows the reaction in the plasma.
- * MEASURED on the cut rule: dR/dT's transpose misses the forward by 1.7e-9
- * to 7.0e-9 of it, where every other case is at round-off -- the face term
- * differences dF/dT in psi at each face point (addReactionFaceColumns(),
- * h = 1e-6 of psi), whose cancellation the forward's contracted column and
- * the transpose's unit columns carry differently; and the base solve's
- * Newton converges at orders 0.4, 1.9 and 1.5, and a warm resolve at
- * Omega x ( 1 + 4e-3 ) does not converge.
+ * tau*): theta = 2000, where tau follows the reaction in the plasma. Its face
+ * term is exact (Source::tableDerivativesOfDFdPsi() and its kin), and
+ * MEASURED (MEASUREMENTS.md M-594):
+ *   - the pair on the table misses by about one eps of the transpose's own
+ *     sum, sum_e |( dR/dT )^T w|_e |T_e| (861 to 2713, against sum |w c|
+ *     of 0.015 to 0.037): the face term's curvature weights cancel against
+ *     the smooth table. Under the face term the transpose is the forward's
+ *     own columns, so the pair reads only rounding, and a non-cancelling
+ *     probe passes with the old 1/h difference put back as well;
+ *   - a warm resolve reaches the floor in two quadratic steps and is not
+ *     declared converged: its cold reference is 2.9e-3 against the base
+ *     solve's 0.62, so its target is NewtonAbsoluteTolerance, under the
+ *     floor this tau raises;
+ *   - the base solve's Newton converges at orders 0.4, 1.9 and 1.5.
  */
 BOOST_AUTO_TEST_CASE( onTheCutRuleUnderABindingTau, *boost::unit_test::disabled() ) { checkCase( Case{ true, 2000.0 } ); }
 BOOST_AUTO_TEST_CASE( onTheFixedRuleUnderABindingTau, *boost::unit_test::disabled() )

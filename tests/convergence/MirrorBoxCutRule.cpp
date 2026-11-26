@@ -183,6 +183,40 @@ namespace
 					normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
 				return true;
 			}
+			/// dF/dpsi = S sigma I'( t ) k, k = T/span: its slope and its
+			/// labels' derivatives, I'' the fixture's insideCurvature().
+			bool d2FdPsi2InsidePlasma( double radius, double, double psi, double &out ) const override
+			{
+				double const k = eq.innerLabel()/( axis - boundary );
+				out = currentScale()*sigma*eq.insideCurvature( radius, tilde( psi ) )*k*k;
+				return true;
+			}
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override
+			{
+				out = 0.0;
+				return !insidePlasma( radius, z, psi ) || d2FdPsi2InsidePlasma( radius, z, psi, out );
+			}
+			bool normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double, double psi, double &dAxis,
+			                                                   double &dBoundary ) const override
+			{
+				double const span = axis - boundary;
+				double const t = tilde( psi );
+				double const k = eq.innerLabel()/span;
+				double const factor = currentScale()*sigma*k/span;
+				double const first = eq.insideSlope( radius, t );
+				double const second = eq.insideCurvature( radius, t );
+				dAxis = -factor*( second*t + first );
+				dBoundary = factor*( second*( t - eq.innerLabel() ) + first );
+				return true;
+			}
+			bool normalisationDerivativesOfDFdPsi( double radius, double z, double psi, double &dAxis,
+			                                       double &dBoundary ) const override
+			{
+				dAxis = 0.0;
+				dBoundary = 0.0;
+				return !insidePlasma( radius, z, psi )
+				       || normalisationDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dAxis, dBoundary );
+			}
 			void setNormalisation( double psiAxis, double psiBoundary ) override
 			{
 				axis = psiAxis;

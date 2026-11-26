@@ -26657,8 +26657,51 @@ the cut rule under the session's τ, every kind for all four tables is at most
 The first run missed by O(1). δF at the band's source nodes lacked the
 tables' own dF/dT dT, which `mirrorDataDirection( d, tables )` now adds.
 
-**5. A binding following τ (θ = 2000) is red** (TODO).
-- **The transpose** misses the forward by 1.7e-9 to 7.0e-9.
-  `addReactionFaceColumns()` differences dF/dp in ψ at h = 1e-6 of ψ.
-- **Newton crawls:** the base solve converges at orders 0.4, 1.9 and 1.5, and a
-  warm resolve at Ω × (1 + 4e-3) does not converge.
+**5. A binding following τ (θ = 2000)** is M-594's.
+
+### M-594
+
+**A BINDING FOLLOWING τ (θ = 2000) ON THE ROTATING MIRROR'S BOX, WITH THE FACE
+TERM EXACT.** Branch `manta/shape-derivative`, double, the session fixture
+(`tests/data/mirror-rotating.toml`, k = 2), `MirrorTableResponse`'s disabled
+binding cases run by name. The face term reads d(dF/dψ)/dp from the sources
+(`Source::tableDerivativesOfDFdPsi()` and its kin) and Newton's face slope
+reads `Source::d2FdPsi2()`; neither differences.
+
+**1. The adjoint pair** < w, (dR/dT) d > against < (dR/dT)ᵀ w, d >, the
+bound 4096 ε Σ|w (dR/dT) d|.
+
+| d | case | miss | bound | Σ_e \|(dR/dT)ᵀw\|_e \|d_e\| | Σ\|w c\| |
+|---|---|---|---|---|---|
+| the table T | cut, Ω | 6.7e-15 | 3.4e-14 | 909 | 0.037 |
+| | cut, n_e | 2.1e-13 | 2.0e-14 | 2713 | 0.022 |
+| | cut, T_e | 5.6e-14 | 1.3e-14 | 1441 | 0.015 |
+| | cut, T_D | 8.6e-14 | 1.6e-14 | 1723 | 0.017 |
+| | fixed, n_e | 3.2e-14 | 2.0e-14 | 2450 | 0.022 |
+| | fixed, T_e | 2.5e-14 | 1.3e-14 | 1304 | 0.015 |
+| probe T_e cos(1.9 e + 0.4) | cut, Ω | 5e-14 | 8.3e-10 | 564 | 911 |
+| | cut, n_e | 0 | 2.0e-9 | 1744 | 2261 |
+
+- **On the table** each miss is at most about one ε of the transpose's own
+  sum. The curvature weights go as 1/δ², and the smooth table cancels them by
+  2.4e4 to 1.2e5. With the face term differenced in ψ at h = 1e-6 of ψ the
+  misses on the table are 1.7e-9 to 7.0e-9 of the pair.
+- **With the old 1/h difference put back** (mutation), the probe's pairs miss
+  by 2.0e-12 (Ω), 8.5e-12 (n_e), 2.7e-12 (T_e) and 8.6e-13 (T_D), each under
+  its bound, while the column itself moves: < w, (dR/dT) d > by 5.3e-8 of
+  itself on Ω, 6.0e-9 on n_e, 2.6e-9 on T_e and 2.6e-9 on T_D. Under the face
+  term the transpose is assembled from the forward's own columns, so the pair
+  cannot see the face term's derivative; dx against the resolves is what can.
+
+**2. Newton.** The base solve converges at orders 0.395, 1.919 and 1.530 on the
+cut rule (0.622 → 6.4e-5 → 1.7e-6 → 1.6e-9 → 3.8e-14) and 0.397, 1.920 and
+1.539 on the fixed rule, with the face slope differenced or exact alike.
+
+**3. The warm resolve at Ω × (1 + 4e-3).** 1.73e-5 → 2.3e-8 → 2.5e-13 (cut;
+2.8e-13 fixed), then 1.6e-14 to 5.9e-14 until the iteration budget. The
+bordered solve's cold reference, read from the cold state at the start's
+labels, is 2.9e-3 here against the base solve's 0.62, so the target is
+max(1e-14, 1e-12 × 2.9e-3) = NewtonAbsoluteTolerance's 1e-14, and the
+round-off gate the same: under the 1.6e-14 to 5.9e-14 floor. The base solve's
+target is 6.2e-13.
+
