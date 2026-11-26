@@ -1214,7 +1214,11 @@ like a density.
 
 where:
 - `dV = 2π R dR dz`, and `∫ ℓ( Ψ ) n dV = ∫ ℓ dN` whatever the labels;
-- `Ñ_s = dN_s/dψ_N` is MaNTA's content, extended by the band map;
+- **`Ñ_s = V′⟨n_s⟩`** is MaNTA's content, extended by the band map:
+  - `V′ = dV/dψ_N`, with `dV/dψ = 2π ∫ dl/B` for `ψ` per radian;
+  - `⟨·⟩` is the flux-tube average between the throats, weight `dl/B`;
+  - with `g ≠ 0` the weight is `dl_p/B_p`;
+  - MaNTA's `V′⟨n_s⟩` per unit `x` is this times `1 − 2α`;
 - `b_j` is linear in MaNTA's state and exact on the Hermite pieces.
 
 Why this form rather than lines or shells:
