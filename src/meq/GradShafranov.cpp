@@ -14686,6 +14686,12 @@ namespace
 		}
 	}
 
+	mfem::IntegrationRule const &sourceQuadratureRule( mfem::FiniteElement const &el,
+	                                                   mfem::ElementTransformation &tr, int extra )
+	{
+		return sourceRule( el, tr, extra );
+	}
+
 	CoilSet const *GradShafranovSolver::filterConductors() const
 	{
 		/*
@@ -18168,6 +18174,8 @@ namespace
 		++hybridizationGeneration;
 		std::vector<int> flags;
 		std::unique_ptr<mfem::DarcyNPCOperator> const npc = newtonOperator( flags );
+		// MC-7: N_s explicit at this state, as at every residual of a solve.
+		refreshContent( state );
 		out.SetSize( npc->Height() );
 		npc->Mult( state, out );
 	}
@@ -18701,6 +18709,10 @@ namespace
 			                        "carries psi_ax, psi_bnd, the X-point, the exterior modes and the "
 			                        "midplane gauge's knots; a prescribed current, the free circuit "
 			                        "currents, an inverse solve and an anisotropy are refused" );
+		if ( contentSource() != nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::linearise: content rows, whose N's dependence on "
+			                        "the state the retained linearisation does not carry yet "
+			                        "(MANTA-EQUILIBRIUM-PLAN.md section 8.5.8)" );
 		bool const midplaneGauge = normalisedSource && normalisedSource->readsMidplane();
 		if ( midplaneGauge
 		     && midplaneGaugeCrossingValues.size() != static_cast<std::size_t>( midplaneGaugeKnotCount ) )
@@ -21451,6 +21463,10 @@ namespace
 					++profile.componentCalls;
 				}
 
+				// MC-7: each species' N_s explicit at this state, labels and
+				// gauge, before the source is read (section 8.5.3).
+				refreshContent( state );
+
 				double const tr = profileNow();
 				double const cr = profileCpuNow();
 				if ( stageChecksumWanted() )
@@ -22841,6 +22857,7 @@ namespace
 			}
 
 			double const h = normalisationStep( normalisation );
+			ContentHoldGuard const hold( contentHold );
 			fieldResidual( state, normalisation + h, out );
 			fieldResidual( state, normalisation - h, scratch );
 			out -= scratch;
@@ -23016,6 +23033,15 @@ namespace
 			}
 			installGauge();
 			gaugeAll( unknown, gaugeConstraint );
+		}
+		contentStateValue = ContentState{};
+		if ( contentSource() != nullptr )
+		{
+			requireContentRows( "solve" );
+			if ( currentIsUnknown || nFree > 0 || xPointIsUnknown )
+				throw std::logic_error( "meq::GradShafranovSolver::solve: content rows beside a prescribed plasma "
+				                        "current, free coil currents or an X-point unknown, whose rows and columns "
+				                        "N's chain does not reach (MANTA-EQUILIBRIUM-PLAN.md section 8.5.4)" );
 		}
 		fieldResidual( unknown, s, residual );
 
@@ -23757,6 +23783,7 @@ namespace
 		mfem::Vector initialColumn( n );
 		{
 			double const h = normalisationStep( s );
+			ContentHoldGuard const hold( contentHold );
 			fieldResidual( unknown, s + h, initialColumn );
 			fieldResidual( unknown, s - h, scratch );
 			initialColumn -= scratch;
@@ -25173,6 +25200,23 @@ namespace
 				}
 			}
 
+			/*
+			 * MC-7's RANK-K PIECES (MANTA-EQUILIBRIUM-PLAN.md section 8.5.4):
+			 * the columns dR/dN_k queued with the rest, so that Y = J^-1 C
+			 * comes from the same blocked solve, and the rows, the labels' and
+			 * the gauge's d( M N )/dp at N as the last residual left it.
+			 */
+			ContentStep contentStep;
+			bool const contentStepActive = contentCorrectionOn && contentSource() != nullptr;
+			if ( contentStepActive )
+			{
+				if ( normalisedSource )
+					normalisedSource->setNormalisation( s, sB );
+				prepareContentStep( unknown, gaugeBordered ? gaugeBasis.get() : nullptr, gaugeR, contentStep );
+				for ( std::size_t k = 0; k < contentStep.size; ++k )
+					queue( contentStep.columns[ k ], contentStep.solved[ k ] );
+			}
+
 			for ( int mode = 0; mode < nModes; ++mode )
 				queue( exteriorColumns[ static_cast<std::size_t>( mode ) ],
 				       exteriorZ[ static_cast<std::size_t>( mode ) ] );
@@ -25209,6 +25253,7 @@ namespace
 				if ( borderColumnChoice == BorderColumn::Differenced )
 				{
 					flush();
+					ContentHoldGuard const hold( contentHold );
 					mfem::Vector minus( unknown.Size() );
 					for ( int k = 0; k < nGauge; ++k )
 					{
@@ -25623,6 +25668,7 @@ namespace
 
 					double const hB = normalisationStep( sB );
 					double const columnBase = sB;
+					ContentHoldGuard const hold( contentHold );
 					sB = columnBase + hB;
 					fieldResidual( unknown, s, columnB );
 					sB = columnBase - hB;
@@ -25747,6 +25793,37 @@ namespace
 			// Every column of the step is assembled by here, so this is the one
 			// ArrayMult on the ordinary path. See the lambda for what it saves.
 			flush();
+
+			/*
+			 * MC-7: EVERY BACKSOLVE OF THE STEP TAKEN TO ( J + C V^T )^-1 by
+			 * Woodbury, and the columns of the labels and the gauge's knots
+			 * given N's chain through them -- each was assembled, or
+			 * differenced with N held, at fixed N (section 8.5.4).
+			 */
+			if ( contentStepActive )
+			{
+				factorContentStep( contentStep );
+				correctWithContent( contentStep, y );
+				std::vector<double> const axisChain = contentChain( contentStep, contentStep.againstAxis );
+				correctWithContent( contentStep, z, &axisChain );
+				if ( foldActive )
+					correctWithContent( contentStep, foldSolved );
+				if ( boundaryFluxIsUnknown )
+				{
+					std::vector<double> const boundaryChain =
+						contentChain( contentStep, contentStep.againstBoundary );
+					correctWithContent( contentStep, zB, &boundaryChain );
+				}
+				for ( int mode = 0; mode < nModes; ++mode )
+					correctWithContent( contentStep, exteriorZ[ static_cast<std::size_t>( mode ) ] );
+				for ( int k = 0; k < nGauge; ++k )
+				{
+					std::vector<double> const knotChain =
+						contentChain( contentStep, contentStep.againstKnot[ static_cast<std::size_t>( k ) ] );
+					correctWithContent( contentStep, gaugeZ[ static_cast<std::size_t>( k ) ], &knotChain );
+				}
+				++contentStateValue.correctedSteps;
+			}
 
 			// rowDot() AND THE INVERSE TOGETHER, which is what the class comment
 			// on LegTimer says to do: ( N + 4 ) squared row contractions against

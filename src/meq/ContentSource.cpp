@@ -1,0 +1,777 @@
+#include "ContentSource.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace meq
+{
+	namespace
+	{
+		/// The species one point carries on the stack: the rotating source's cap.
+		constexpr std::size_t contentSpeciesCapacity = 8;
+
+		/// Barycentric weights of @a nodes[ first, last ].
+		void barycentricWeights( std::vector<double> const &nodes, std::size_t first, std::size_t last,
+		                         std::vector<double> &out )
+		{
+			for ( std::size_t j = first; j <= last; ++j )
+			{
+				double product = 1.0;
+				for ( std::size_t k = first; k <= last; ++k )
+					if ( k != j )
+						product *= nodes[ j ] - nodes[ k ];
+				out[ j ] = 1.0/product;
+			}
+		}
+
+		/// A band profile of width one: the Hermite cubic through @a band's
+		/// values and slopes, re-knotted in Psi = 1 - psi_N.
+		std::vector<Knot> knotsInPsi( BandProfile const &band, std::size_t component )
+		{
+			std::size_t const n = band.size();
+			std::vector<Knot> knots( n );
+			for ( std::size_t i = 0; i < n; ++i )
+			{
+				std::size_t const from = n - 1 - i;
+				knots[ i ] = Knot{ 1.0 - band.x[ from ], band.value[ from*band.width + component ],
+				                   -band.derivative[ from*band.width + component ] };
+			}
+			return knots;
+		}
+
+		/// Five-point Gauss-Legendre on [ -1, 1 ]: exact to degree nine.
+		constexpr std::array<double, 5> gaussNodes{ -0.906179845938663992797627, -0.538469310105683091036314,
+		                                            0.0, 0.538469310105683091036314,
+		                                            0.906179845938663992797627 };
+		constexpr std::array<double, 5> gaussWeights{ 0.236926885056189087514264, 0.478628670499366468041292,
+		                                              0.568888888888888888888889, 0.478628670499366468041292,
+		                                              0.236926885056189087514264 };
+	}
+
+	// ------------------------------------------------------------------
+	// LinePotentialTable
+	// ------------------------------------------------------------------
+
+	LinePotentialTable::LinePotentialTable( std::vector<double> sigma,
+	                                        std::vector<std::shared_ptr<Profile const>> columns )
+		: sigmaNodes( std::move( sigma ) ), profiles( std::move( columns ) )
+	{
+		if ( sigmaNodes.empty() || sigmaNodes.size() != profiles.size() )
+			throw std::invalid_argument( "meq::LinePotentialTable: one column of phi is needed at each sigma node" );
+		for ( auto const &column : profiles )
+			if ( !column )
+				throw std::invalid_argument( "meq::LinePotentialTable: a null column" );
+		for ( std::size_t i = 1; i < sigmaNodes.size(); ++i )
+			if ( !( sigmaNodes[ i ] > sigmaNodes[ i - 1 ] ) )
+				throw std::invalid_argument( "meq::LinePotentialTable: the sigma nodes must be strictly ascending" );
+		if ( sigmaNodes.size() == 1 )
+		{
+			if ( sigmaNodes.front() != 0.0 )
+				throw std::invalid_argument( "meq::LinePotentialTable: a single node is the midplane, sigma = 0" );
+			uniform = true;
+			midplaneNode = 0;
+			return;
+		}
+		auto const zero = std::find( sigmaNodes.begin(), sigmaNodes.end(), 0.0 );
+		if ( sigmaNodes.front() != -1.0 || sigmaNodes.back() != 1.0 || zero == sigmaNodes.end() )
+			throw std::invalid_argument( "meq::LinePotentialTable: the sigma nodes must hold -1, 0 and 1: "
+			                             "each half runs from its throat to the midplane" );
+		midplaneNode = static_cast<std::size_t>( zero - sigmaNodes.begin() );
+		barycentric.assign( sigmaNodes.size(), 0.0 );
+		barycentricWeights( sigmaNodes, 0, midplaneNode, barycentric );
+		std::vector<double> upper( sigmaNodes.size(), 0.0 );
+		barycentricWeights( sigmaNodes, midplaneNode, sigmaNodes.size() - 1, upper );
+		// The midplane node belongs to both halves; each half reads its own
+		// weight there, so the upper half's is kept apart.
+		for ( std::size_t j = midplaneNode + 1; j < sigmaNodes.size(); ++j )
+			barycentric[ j ] = upper[ j ];
+		upperMidplaneWeight = upper[ midplaneNode ];
+		uniform = std::all_of( profiles.begin(), profiles.end(),
+		                       [ & ]( std::shared_ptr<Profile const> const &c ) { return c == profiles.front(); } );
+	}
+
+	void LinePotentialTable::weights( double sigma, std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		std::size_t const n = sigmaNodes.size();
+		value.assign( n, 0.0 );
+		slope.assign( n, 0.0 );
+		if ( n == 1 )
+		{
+			value[ 0 ] = 1.0;
+			return;
+		}
+		bool const lowerHalf = sigma < 0.0;
+		std::size_t const first = lowerHalf ? 0 : midplaneNode;
+		std::size_t const last = lowerHalf ? midplaneNode : n - 1;
+		auto weightOf = [ & ]( std::size_t j )
+		{
+			return ( !lowerHalf && j == midplaneNode ) ? upperMidplaneWeight : barycentric[ j ];
+		};
+		// The Lagrange weights by the barycentric formula, Kronecker on a node.
+		bool onNode = false;
+		for ( std::size_t i = first; i <= last; ++i )
+			if ( sigma == sigmaNodes[ i ] )
+			{
+				value[ i ] = 1.0;
+				onNode = true;
+			}
+		if ( !onNode )
+		{
+			double sum = 0.0;
+			for ( std::size_t j = first; j <= last; ++j )
+			{
+				value[ j ] = weightOf( j )/( sigma - sigmaNodes[ j ] );
+				sum += value[ j ];
+			}
+			for ( std::size_t j = first; j <= last; ++j )
+				value[ j ] /= sum;
+		}
+		// THE SLOPES THROUGH THE DIFFERENTIATION MATRIX: p' is a polynomial of
+		// one degree less, so its interpolant through ( D p )_i at the nodes is
+		// itself, and L_j' = Sum_i L_i D_ij with no cancellation near a node,
+		// where the barycentric formula's own derivative loses digits as
+		// 1/( sigma - x_i ).
+		for ( std::size_t i = first; i <= last; ++i )
+		{
+			if ( value[ i ] == 0.0 )
+				continue;
+			double diagonal = 0.0;
+			for ( std::size_t j = first; j <= last; ++j )
+				if ( j != i )
+				{
+					double const d = ( weightOf( j )/weightOf( i ) )/( sigmaNodes[ i ] - sigmaNodes[ j ] );
+					slope[ j ] += value[ i ]*d;
+					diagonal -= d;
+				}
+			slope[ i ] += value[ i ]*diagonal;
+		}
+	}
+
+	void LinePotentialTable::at( double psiNormalised, double sigma, double &value, double &dPsi,
+	                             double &dSigma ) const
+	{
+		value = 0.0;
+		dPsi = 0.0;
+		dSigma = 0.0;
+		if ( uniform )
+		{
+			value = ( *profiles.front() )( psiNormalised );
+			dPsi = profiles.front()->prime( psiNormalised );
+			return;
+		}
+		std::vector<double> l, lPrime;
+		weights( sigma, l, lPrime );
+		for ( std::size_t j = 0; j < sigmaNodes.size(); ++j )
+		{
+			if ( l[ j ] == 0.0 && lPrime[ j ] == 0.0 )
+				continue;
+			double const v = ( *profiles[ j ] )( psiNormalised );
+			value += l[ j ]*v;
+			dPsi += l[ j ]*profiles[ j ]->prime( psiNormalised );
+			dSigma += lPrime[ j ]*v;
+		}
+	}
+
+	void LinePotentialTable::midplane( double psiNormalised, double &value, double &prime,
+	                                   double &doublePrime ) const
+	{
+		Profile const &column = *profiles[ midplaneNode ];
+		value = column( psiNormalised );
+		prime = column.prime( psiNormalised );
+		doublePrime = column.doublePrime( psiNormalised );
+	}
+
+	bool LinePotentialTable::uniformAlongLines() const
+	{
+		return uniform;
+	}
+
+	std::shared_ptr<LinePotentialTable const> linePotentialFromBand( std::vector<double> sigma,
+	                                                                 BandProfile const &band,
+	                                                                 BandEdgeOptions const &edge )
+	{
+		if ( band.width != sigma.size() )
+			throw std::invalid_argument( "meq::linePotentialFromBand: the band's width is not the sigma node count" );
+		BandEdgeExtension const extension( edge, BandEdgeKind::Held );
+		BandProfile const extended = extension.extend( band, true );
+		std::vector<std::shared_ptr<Profile const>> columns;
+		for ( std::size_t c = 0; c < sigma.size(); ++c )
+			columns.push_back( std::make_shared<SplineProfile const>( knotsInPsi( extended, c ) ) );
+		return std::make_shared<LinePotentialTable const>( std::move( sigma ), std::move( columns ) );
+	}
+
+	// ------------------------------------------------------------------
+	// ContentRows
+	// ------------------------------------------------------------------
+
+	ContentRows::ContentRows( BandProfile const &content, BandEdgeOptions const &edge )
+		: extension( edge, BandEdgeKind::Vanishing ), band( content )
+	{
+		if ( band.width != 1 )
+			throw std::invalid_argument( "meq::ContentRows: a content is one number a knot" );
+		band.check( "meq::ContentRows" );
+		std::size_t const nb = band.size();
+		unknowns = 2*nb;
+
+		// The extended profile's knots, from the content itself, whose sign the
+		// vanishing map checks.
+		BandProfile const extended = extension.extend( band );
+		knotsInPsi = meq::knotsInPsi( extended, 0 );
+		shape = std::make_shared<SplineProfile const>( knotsInPsi );
+		std::size_t const profileEntries = 2*knotsInPsi.size();
+		entryMap.assign( profileEntries, {} );
+
+		// Each band entry's image: the map is linear, so a unit vector's
+		// extension is its column.
+		BandProfile unit = band;
+		for ( std::size_t k = 0; k < unknowns; ++k )
+		{
+			std::fill( unit.value.begin(), unit.value.end(), 0.0 );
+			std::fill( unit.derivative.begin(), unit.derivative.end(), 0.0 );
+			if ( k % 2 == 0 )
+				unit.value[ k/2 ] = 1.0;
+			else
+				unit.derivative[ k/2 ] = 1.0;
+			std::vector<Knot> const image = meq::knotsInPsi( extension.apply( unit ), 0 );
+			if ( image.size() != knotsInPsi.size() )
+				throw std::logic_error( "meq::ContentRows: the extension's knots moved with the data" );
+			for ( std::size_t i = 0; i < image.size(); ++i )
+			{
+				if ( image[ i ].value != 0.0 )
+					entryMap[ 2*i ].emplace_back( k, image[ i ].value );
+				if ( image[ i ].derivative != 0.0 )
+					entryMap[ 2*i + 1 ].emplace_back( k, image[ i ].derivative );
+			}
+		}
+		rhs = momentsOf( band );
+	}
+
+	void ContentRows::basisAt( double psiNormalised, std::vector<std::size_t> &index,
+	                           std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		index.clear();
+		value.clear();
+		slope.clear();
+		TableWeights weights;
+		shape->tableWeights( psiNormalised, *shape, 1.0, 1.0, weights );
+		for ( std::size_t w = 0; w < weights.size(); ++w )
+			for ( auto const &term : entryMap[ weights[ w ].entry ] )
+			{
+				auto const at = std::find( index.begin(), index.end(), term.first );
+				std::size_t position = static_cast<std::size_t>( at - index.begin() );
+				if ( at == index.end() )
+				{
+					index.push_back( term.first );
+					value.push_back( 0.0 );
+					slope.push_back( 0.0 );
+				}
+				value[ position ] += weights[ w ].value*term.second;
+				slope[ position ] += weights[ w ].slope*term.second;
+			}
+	}
+
+	std::shared_ptr<SplineProfile const> ContentRows::prefactor( std::vector<double> const &n ) const
+	{
+		if ( n.size() != unknowns )
+			throw std::invalid_argument( "meq::ContentRows::prefactor: one entry is needed per unknown" );
+		std::vector<Knot> knots = knotsInPsi;
+		for ( std::size_t i = 0; i < knots.size(); ++i )
+		{
+			double v = 0.0, d = 0.0;
+			for ( auto const &term : entryMap[ 2*i ] )
+				v += term.second*n[ term.first ];
+			for ( auto const &term : entryMap[ 2*i + 1 ] )
+				d += term.second*n[ term.first ];
+			knots[ i ].value = v;
+			knots[ i ].derivative = d;
+		}
+		return std::make_shared<SplineProfile const>( std::move( knots ) );
+	}
+
+	std::vector<double> ContentRows::momentsOf( BandProfile const &content ) const
+	{
+		SplineProfile const profile( meq::knotsInPsi( extension.apply( content ), 0 ) );
+		std::vector<double> out( unknowns, 0.0 );
+		std::vector<std::size_t> index;
+		std::vector<double> value, slope;
+		for ( std::size_t i = 0; i + 1 < knotsInPsi.size(); ++i )
+		{
+			double const a = knotsInPsi[ i ].psi;
+			double const b = knotsInPsi[ i + 1 ].psi;
+			double const half = 0.5*( b - a );
+			for ( std::size_t q = 0; q < gaussNodes.size(); ++q )
+			{
+				double const at = 0.5*( a + b ) + half*gaussNodes[ q ];
+				double const weight = half*gaussWeights[ q ]*profile( at );
+				basisAt( at, index, value, slope );
+				for ( std::size_t j = 0; j < index.size(); ++j )
+					out[ index[ j ] ] += weight*value[ j ];
+			}
+		}
+		return out;
+	}
+
+	std::vector<double> ContentRows::moments( BandProfile const &contentDirection ) const
+	{
+		if ( contentDirection.size() != band.size() || contentDirection.width != 1 )
+			throw std::invalid_argument( "meq::ContentRows::moments: a direction is on the content's own knots" );
+		return momentsOf( contentDirection );
+	}
+
+	void ContentRows::solve( std::vector<double> const &matrix, std::vector<double> const &rhs,
+	                         std::vector<double> &n )
+	{
+		std::size_t const size = rhs.size();
+		if ( matrix.size() != size*size )
+			throw std::invalid_argument( "meq::ContentRows::solve: the matrix is not square in the moments' count" );
+		std::vector<double> l( matrix );
+		for ( std::size_t j = 0; j < size; ++j )
+		{
+			double diagonal = l[ j*size + j ];
+			for ( std::size_t k = 0; k < j; ++k )
+				diagonal -= l[ j*size + k ]*l[ j*size + k ];
+			if ( !( diagonal > 0.0 ) )
+				throw std::runtime_error( "meq::ContentRows::solve: the content rows' matrix is not positive "
+				                          "definite at pivot " + std::to_string( j ) + " of " + std::to_string( size )
+				                          + ": a basis function the plasma does not reach" );
+			double const root = std::sqrt( diagonal );
+			l[ j*size + j ] = root;
+			for ( std::size_t i = j + 1; i < size; ++i )
+			{
+				double s = l[ i*size + j ];
+				for ( std::size_t k = 0; k < j; ++k )
+					s -= l[ i*size + k ]*l[ j*size + k ];
+				l[ i*size + j ] = s/root;
+			}
+		}
+		n.assign( size, 0.0 );
+		for ( std::size_t i = 0; i < size; ++i )
+		{
+			double s = rhs[ i ];
+			for ( std::size_t k = 0; k < i; ++k )
+				s -= l[ i*size + k ]*n[ k ];
+			n[ i ] = s/l[ i*size + i ];
+		}
+		for ( std::size_t i = size; i-- > 0; )
+		{
+			double s = n[ i ];
+			for ( std::size_t k = i + 1; k < size; ++k )
+				s -= l[ k*size + i ]*n[ k ];
+			n[ i ] = s/l[ i*size + i ];
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// ContentSource
+	// ------------------------------------------------------------------
+
+	/*
+	 * ONE POINT, ALL SPECIES. Per species, with primes in Psi, h = R^2/2 - W:
+	 *
+	 *   A  = [ m w^2 h - Z e ( phi - phi_0 ) ]/T
+	 *   c  = 2 m w w' h - m w^2 W' + Z e phi_0'          d( m w^2 h + Z e phi_0 )/dPsi at fixed R
+	 *   Q  = N' T + N T' ( 1 - A ) + N c                 e^-A dp/dPsi at fixed R and phi
+	 *   At = c/T - A T'/T - Z e phi_Psi/T                dA/dPsi at fixed ( R, z ): phi at fixed sigma
+	 *   Qt = N'' T + N' T' + N' T' ( 1 - A ) + N T'' ( 1 - A ) - N T' At + N' c + N c'
+	 *   c' = 2 m ( w'^2 + w w'' ) h - 4 m w w' W' - m w^2 W'' + Z e phi_0''
+	 *
+	 * H = mu0 R^2 Sum e^A Q + g g', H' = mu0 R^2 Sum e^A ( At Q + Qt ) + ( g g' )',
+	 * and F = S H/span, dF/dpsi = S H'/span^2.
+	 */
+	struct ContentSource::PointState
+	{
+		std::size_t count = 0;
+		double h = 0.0;
+		double H = 0.0;
+		double Hprime = 0.0;
+		double dHdR = 0.0;
+		double dHdZ = 0.0;
+		std::array<double, contentSpeciesCapacity> eA{}, A{}, At{}, Q{}, N{}, T{}, Tp{}, c{}, mw2{}, mww{};
+		double phiPoint = 0.0, phiSigma = 0.0;
+	};
+
+	ContentSource::ContentSource( std::vector<ContentSpecies> species, std::shared_ptr<Profile const> omega,
+	                              std::shared_ptr<Profile const> ggPrime,
+	                              std::shared_ptr<LinePotentialTable const> potential,
+	                              std::shared_ptr<LineCoordinateMap const> lines, double psiAxis, double mu0 )
+		: speciesData( std::move( species ) ), omegaProfile( std::move( omega ) ),
+		  ggPrimeProfile( std::move( ggPrime ) ), potentialTable( std::move( potential ) ),
+		  lineMap( std::move( lines ) ), permeability( mu0 )
+	{
+		if ( speciesData.empty() || speciesData.size() > contentSpeciesCapacity )
+			throw std::invalid_argument( "meq::ContentSource: between one and "
+			                             + std::to_string( contentSpeciesCapacity ) + " species" );
+		for ( ContentSpecies const &s : speciesData )
+		{
+			if ( !s.temperature )
+				throw std::invalid_argument( "meq::ContentSource: species \"" + s.name + "\" has no temperature" );
+			if ( !( s.mass > 0.0 ) || !std::isfinite( s.mass ) )
+				throw std::invalid_argument( "meq::ContentSource: species \"" + s.name + "\" needs a positive mass" );
+			if ( s.charge == 0.0 || !std::isfinite( s.charge ) )
+				throw std::invalid_argument( "meq::ContentSource: species \"" + s.name + "\" needs a non-zero charge" );
+		}
+		if ( !potentialTable )
+			throw std::invalid_argument( "meq::ContentSource: no potential; a uniform zero is one sigma node at 0" );
+		if ( !potentialTable->uniformAlongLines() && !lineMap )
+			throw std::invalid_argument( "meq::ContentSource: phi varies along the lines and there is no line "
+			                             "map to read each point's sigma from" );
+		if ( !( mu0 > 0.0 ) )
+			throw std::invalid_argument( "meq::ContentSource: mu0 must be positive" );
+		setNormalisation( psiAxis );
+	}
+
+	void ContentSource::setPotential( std::shared_ptr<LinePotentialTable const> potential )
+	{
+		if ( !potential )
+			throw std::invalid_argument( "meq::ContentSource::setPotential: no potential" );
+		if ( !potential->uniformAlongLines() && !lineMap )
+			throw std::invalid_argument( "meq::ContentSource::setPotential: phi varies along the lines and there "
+			                             "is no line map to read each point's sigma from" );
+		potentialTable = std::move( potential );
+	}
+
+	double ContentSource::sigmaAt( double radius, double z, double psiNormalised ) const
+	{
+		if ( !lineMap )
+			return 0.0;
+		double sigma = 0.0, dR = 0.0, dZ = 0.0;
+		lineMap->at( radius, z, psiNormalised, sigma, dR, dZ );
+		return sigma;
+	}
+
+	void ContentSource::setPrefactors( std::vector<std::shared_ptr<Profile const>> prefactors )
+	{
+		if ( prefactors.size() != speciesData.size() )
+			throw std::invalid_argument( "meq::ContentSource::setPrefactors: one N_s is needed per species" );
+		for ( auto const &p : prefactors )
+			if ( !p )
+				throw std::invalid_argument( "meq::ContentSource::setPrefactors: a null N_s" );
+		prefactorProfiles = std::move( prefactors );
+	}
+
+	void ContentSource::evaluate( double radius, double z, double psiNormalised, PointState &out,
+	                              bool wantSlope ) const
+	{
+		if ( prefactorProfiles.empty() )
+			throw std::logic_error( "meq::ContentSource: no N_s yet; the solver's content rows install them "
+			                        "before the first residual" );
+		if ( !crossingProfile )
+			throw std::logic_error( "meq::ContentSource: no midplane crossing yet; the bordered gauge installs it "
+			                        "before the first residual" );
+		double const x = psiNormalised;
+		double const r0 = ( *crossingProfile )( x );
+		double const r0p = crossingProfile->prime( x );
+		double const r0pp = crossingProfile->doublePrime( x );
+		double const W = 0.5*r0*r0;
+		double const Wp = r0*r0p;
+		double const Wpp = r0p*r0p + r0*r0pp;
+		double const w = omegaProfile ? ( *omegaProfile )( x ) : 0.0;
+		double const wp = omegaProfile ? omegaProfile->prime( x ) : 0.0;
+		double const wpp = omegaProfile ? omegaProfile->doublePrime( x ) : 0.0;
+
+		double phi0 = 0.0, phi0p = 0.0, phi0pp = 0.0;
+		potentialTable->midplane( x, phi0, phi0p, phi0pp );
+		double phi = phi0, phiPsi = phi0p, phiSigma = 0.0;
+		double sigmaR = 0.0, sigmaZ = 0.0;
+		if ( !potentialTable->uniformAlongLines() )
+		{
+			double sigma = 0.0;
+			lineMap->at( radius, z, x, sigma, sigmaR, sigmaZ );
+			potentialTable->at( x, sigma, phi, phiPsi, phiSigma );
+		}
+
+		double const h = 0.5*radius*radius - W;
+		double const mu0R2 = permeability*radius*radius;
+		out.count = speciesData.size();
+		out.h = h;
+		out.phiPoint = phi;
+		out.phiSigma = phiSigma;
+		double sumQ = 0.0, sumT = 0.0, sumR = 0.0, sumZ = 0.0;
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+		{
+			ContentSpecies const &sp = speciesData[ s ];
+			double const m = sp.mass;
+			double const ze = sp.charge*elementaryCharge;
+			double const T = ( *sp.temperature )( x );
+			double const Tp = sp.temperature->prime( x );
+			double const Tpp = sp.temperature->doublePrime( x );
+			if ( !( T > 0.0 ) )
+				throw std::runtime_error( "meq::ContentSource: species \"" + sp.name + "\" has a non-positive "
+				                          "temperature at Psi = " + std::to_string( x ) );
+			Profile const &Np = *prefactorProfiles[ s ];
+			double const N = Np( x );
+			double const N1 = Np.prime( x );
+			double const N2 = Np.doublePrime( x );
+
+			double const A = ( m*w*w*h - ze*( phi - phi0 ) )/T;
+			double const c = 2.0*m*w*wp*h - m*w*w*Wp + ze*phi0p;
+			double const Q = N1*T + N*Tp*( 1.0 - A ) + N*c;
+			double const At = c/T - A*Tp/T - ze*phiPsi/T;
+			double const cp = 2.0*m*( wp*wp + w*wpp )*h - 4.0*m*w*wp*Wp - m*w*w*Wpp + ze*phi0pp;
+			double const Qt = N2*T + N1*Tp + N1*Tp*( 1.0 - A ) + N*Tpp*( 1.0 - A ) - N*Tp*At + N1*c + N*cp;
+			double const eA = std::exp( A );
+
+			out.eA[ s ] = eA;
+			out.A[ s ] = A;
+			out.At[ s ] = At;
+			out.Q[ s ] = Q;
+			out.N[ s ] = N;
+			out.T[ s ] = T;
+			out.Tp[ s ] = Tp;
+			out.c[ s ] = c;
+			out.mw2[ s ] = m*w*w;
+			out.mww[ s ] = m*w*wp;
+			sumQ += eA*Q;
+			sumT += eA*( At*Q + Qt );
+			if ( wantSlope )
+			{
+				double const aR = ( m*w*w*radius - ze*phiSigma*sigmaR )/T;
+				double const aZ = -ze*phiSigma*sigmaZ/T;
+				double const qR = -N*Tp*aR + N*2.0*m*w*wp*radius;
+				double const qZ = -N*Tp*aZ;
+				sumR += eA*( aR*Q + qR );
+				sumZ += eA*( aZ*Q + qZ );
+			}
+		}
+		double const gg = ggPrimeProfile ? ( *ggPrimeProfile )( x ) : 0.0;
+		double const ggp = ggPrimeProfile ? ggPrimeProfile->prime( x ) : 0.0;
+		out.H = mu0R2*sumQ + gg;
+		out.Hprime = mu0R2*sumT + ggp;
+		if ( wantSlope )
+		{
+			out.dHdR = 2.0*permeability*radius*sumQ + mu0R2*sumR;
+			out.dHdZ = mu0R2*sumZ;
+		}
+	}
+
+	void ContentSource::exponent( std::size_t s, double radius, double z, double psiNormalised, double &a,
+	                              double &dAdPsi, double &dAdW ) const
+	{
+		if ( !crossingProfile )
+			throw std::logic_error( "meq::ContentSource::exponent: no midplane crossing yet" );
+		ContentSpecies const &sp = speciesData.at( s );
+		double const x = psiNormalised;
+		double const r0 = ( *crossingProfile )( x );
+		double const W = 0.5*r0*r0;
+		double const Wp = r0*crossingProfile->prime( x );
+		double const w = omegaProfile ? ( *omegaProfile )( x ) : 0.0;
+		double const wp = omegaProfile ? omegaProfile->prime( x ) : 0.0;
+		double phi0 = 0.0, phi0p = 0.0, phi0pp = 0.0;
+		potentialTable->midplane( x, phi0, phi0p, phi0pp );
+		double phi = phi0, phiPsi = phi0p, phiSigma = 0.0;
+		if ( !potentialTable->uniformAlongLines() )
+		{
+			double sigma = 0.0, sigmaR = 0.0, sigmaZ = 0.0;
+			lineMap->at( radius, z, x, sigma, sigmaR, sigmaZ );
+			potentialTable->at( x, sigma, phi, phiPsi, phiSigma );
+		}
+		double const m = sp.mass;
+		double const ze = sp.charge*elementaryCharge;
+		double const T = ( *sp.temperature )( x );
+		double const Tp = sp.temperature->prime( x );
+		double const h = 0.5*radius*radius - W;
+		a = ( m*w*w*h - ze*( phi - phi0 ) )/T;
+		double const c = 2.0*m*w*wp*h - m*w*w*Wp + ze*phi0p;
+		dAdPsi = c/T - a*Tp/T - ze*phiPsi/T;
+		dAdW = -m*w*w/T;
+	}
+
+	void ContentSource::exponentSlopes( std::size_t s, double radius, double z, double psiNormalised, double &dAdR,
+	                                    double &dAdZ ) const
+	{
+		ContentSpecies const &sp = speciesData.at( s );
+		double const x = psiNormalised;
+		double const w = omegaProfile ? ( *omegaProfile )( x ) : 0.0;
+		double const T = ( *sp.temperature )( x );
+		double const ze = sp.charge*elementaryCharge;
+		double phiSigma = 0.0, sigmaR = 0.0, sigmaZ = 0.0;
+		if ( !potentialTable->uniformAlongLines() )
+		{
+			double sigma = 0.0, phi = 0.0, phiPsi = 0.0;
+			lineMap->at( radius, z, x, sigma, sigmaR, sigmaZ );
+			potentialTable->at( x, sigma, phi, phiPsi, phiSigma );
+		}
+		dAdR = ( sp.mass*w*w*radius - ze*phiSigma*sigmaR )/T;
+		dAdZ = -ze*phiSigma*sigmaZ/T;
+	}
+
+	double ContentSource::density( std::size_t s, double radius, double z, double psi ) const
+	{
+		double const x = ( psi - psiBoundaryValue )/span();
+		double a = 0.0, dA = 0.0, dW = 0.0;
+		exponent( s, radius, z, x, a, dA, dW );
+		return prefactor( s )( x )*std::exp( a );
+	}
+
+	void ContentSource::prefactorDerivatives( std::size_t s, double radius, double z, double psi, double &dFdN,
+	                                          double &dFdNPrime ) const
+	{
+		PointState p;
+		evaluate( radius, z, ( psi - psiBoundaryValue )/span(), p, false );
+		double const scale = currentScale()*permeability*radius*radius/span();
+		dFdN = scale*p.eA.at( s )*( p.Tp[ s ]*( 1.0 - p.A[ s ] ) + p.c[ s ] );
+		dFdNPrime = scale*p.eA[ s ]*p.T[ s ];
+	}
+
+	double ContentSource::potentialDerivative( double radius, double z, double psi,
+	                                           LinePotentialTable const &direction ) const
+	{
+		double const x = ( psi - psiBoundaryValue )/span();
+		PointState p;
+		evaluate( radius, z, x, p, false );
+		double d0 = 0.0, d0p = 0.0, d0pp = 0.0;
+		direction.midplane( x, d0, d0p, d0pp );
+		double dp = d0;
+		if ( !direction.uniformAlongLines() || !potentialTable->uniformAlongLines() )
+		{
+			if ( !lineMap )
+				throw std::logic_error( "meq::ContentSource::potentialDerivative: a direction varying along "
+				                        "the lines needs a line map" );
+			double sigma = 0.0, sR = 0.0, sZ = 0.0, dPsi = 0.0, dSigma = 0.0;
+			lineMap->at( radius, z, x, sigma, sR, sZ );
+			direction.at( x, sigma, dp, dPsi, dSigma );
+		}
+		double sum = 0.0;
+		for ( std::size_t s = 0; s < p.count; ++s )
+		{
+			double const ze = speciesData[ s ].charge*elementaryCharge;
+			double const dA = ze*( d0 - dp )/p.T[ s ];
+			sum += p.eA[ s ]*( ( p.Q[ s ] - p.N[ s ]*p.Tp[ s ] )*dA + p.N[ s ]*ze*d0p );
+		}
+		return currentScale()*permeability*radius*radius*sum/span();
+	}
+
+	double ContentSource::f( double radius, double z, double psi ) const
+	{
+		if ( !insidePlasma( radius, z, psi ) )
+			return 0.0;
+		return ContentSource::fInsidePlasma( radius, z, psi );
+	}
+
+	double ContentSource::dFdPsi( double radius, double z, double psi ) const
+	{
+		if ( !insidePlasma( radius, z, psi ) )
+			return 0.0;
+		return ContentSource::dFdPsiInsidePlasma( radius, z, psi );
+	}
+
+	bool ContentSource::admitsCutEdge() const
+	{
+		return true;
+	}
+
+	double ContentSource::fInsidePlasma( double radius, double z, double psi ) const
+	{
+		PointState p;
+		evaluate( radius, z, ( psi - psiBoundaryValue )/span(), p, false );
+		return currentScale()*p.H/span();
+	}
+
+	double ContentSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
+	{
+		PointState p;
+		evaluate( radius, z, ( psi - psiBoundaryValue )/span(), p, false );
+		double const sp = span();
+		return currentScale()*p.Hprime/( sp*sp );
+	}
+
+	void ContentSource::fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
+	                                         double &dFdZ ) const
+	{
+		PointState p;
+		evaluate( radius, z, ( psi - psiBoundaryValue )/span(), p, true );
+		dFdR = currentScale()*p.dHdR/span();
+		dFdZ = currentScale()*p.dHdZ/span();
+	}
+
+	bool ContentSource::normalisationDerivatives( double radius, double z, double psi, double &dFdAxis,
+	                                              double &dFdBoundary ) const
+	{
+		if ( !insidePlasma( radius, z, psi ) )
+		{
+			dFdAxis = 0.0;
+			dFdBoundary = 0.0;
+			return true;
+		}
+		ContentSource::normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+		return true;
+	}
+
+	void ContentSource::normalisationDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                          double &dFdAxis, double &dFdBoundary ) const
+	{
+		// F = S H( Psi )/span, H reading the labels only through Psi at fixed
+		// ( R, z ): NormalisedMHDSource's algebra under g -> H.
+		double const sp = span();
+		double const x = ( psi - psiBoundaryValue )/sp;
+		PointState p;
+		evaluate( radius, z, x, p, false );
+		dFdAxis = -currentScale()*( p.Hprime*x + p.H )/( sp*sp );
+		dFdBoundary = currentScale()*( p.Hprime*( x - 1.0 ) + p.H )/( sp*sp );
+	}
+
+	void ContentSource::setNormalisation( double psiAxis, double psiBoundary )
+	{
+		if ( !std::isfinite( psiAxis ) || !std::isfinite( psiBoundary ) || psiAxis == psiBoundary )
+			throw std::invalid_argument( "meq::ContentSource::setNormalisation: the labels must be finite and "
+			                             "must differ" );
+		psiAxisValue = psiAxis;
+		psiBoundaryValue = psiBoundary;
+	}
+
+	double ContentSource::normalisation() const
+	{
+		return psiAxisValue;
+	}
+
+	double ContentSource::boundaryNormalisation() const
+	{
+		return psiBoundaryValue;
+	}
+
+	bool ContentSource::readsMidplane() const
+	{
+		return true;
+	}
+
+	void ContentSource::setMidplaneCrossing( std::shared_ptr<Profile const> crossing )
+	{
+		if ( !crossing )
+			throw std::invalid_argument( "meq::ContentSource::setMidplaneCrossing: a null crossing" );
+		crossingProfile = std::move( crossing );
+	}
+
+	bool ContentSource::crossingDerivatives( double radius, double z, double psi, double &dFdW,
+	                                         double &dFdWPrime ) const
+	{
+		dFdW = 0.0;
+		dFdWPrime = 0.0;
+		if ( !insidePlasma( radius, z, psi ) )
+			return true;
+		return ContentSource::crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime );
+	}
+
+	bool ContentSource::crossingDerivativesInsidePlasma( double radius, double z, double psi, double &dFdW,
+	                                                     double &dFdWPrime ) const
+	{
+		// W enters A through h = R^2/2 - W and c through h and W'.
+		PointState p;
+		evaluate( radius, z, ( psi - psiBoundaryValue )/span(), p, false );
+		double sumW = 0.0, sumWPrime = 0.0;
+		for ( std::size_t s = 0; s < p.count; ++s )
+		{
+			double const aW = -p.mw2[ s ]/p.T[ s ];
+			double const qW = -p.N[ s ]*p.Tp[ s ]*aW - 2.0*p.N[ s ]*p.mww[ s ];
+			sumW += p.eA[ s ]*( aW*p.Q[ s ] + qW );
+			sumWPrime += -p.eA[ s ]*p.N[ s ]*p.mw2[ s ];
+		}
+		double const scale = currentScale()*permeability*radius*radius/span();
+		dFdW = scale*sumW;
+		dFdWPrime = scale*sumWPrime;
+		return true;
+	}
+}

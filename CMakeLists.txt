@@ -320,6 +320,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/ConductorField.cpp
 	src/meq/ConductorStore.cpp
 	src/meq/Config.cpp
+	src/meq/ContentSource.cpp
 	src/meq/ContinuousField.cpp
 	src/meq/ContinuousFieldDevice.cpp
 	src/meq/CriticalPoints.cpp
@@ -345,6 +346,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/FluxFamily.cpp
 	src/meq/FluxSurfaces.cpp
 	src/meq/GradShafranov.cpp
+	src/meq/GradShafranovContent.cpp
 	src/meq/Inverse.cpp
 	src/meq/InverseBand.cpp
 	src/meq/InverseBandFamily.cpp
@@ -405,6 +407,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/FluxExtraction.cpp
 	src/meq/FluxSurfaces.cpp
 	src/meq/GradShafranov.cpp
+	src/meq/GradShafranovContent.cpp
 	src/meq/Inverse.cpp
 	src/meq/InverseBandField.cpp
 	src/meq/MirrorExtraction.cpp

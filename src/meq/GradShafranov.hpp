@@ -14,6 +14,7 @@
 
 #include "Anisotropy.hpp"
 #include "Coils.hpp"
+#include "ContentSource.hpp"
 #include "ConductorStore.hpp"
 #include "CutRoute.hpp"
 #include "CutRule.hpp"
@@ -2088,6 +2089,12 @@ namespace meq
 	 * knob for that and no Neumann path to get wrong. setExtension() chooses HOW
 	 * the condition is imposed on an attribute, never whether.
 	 */
+	/// The rule meq::SourceIntegrator integrates the source on, for
+	/// whatever integrates the same plasma elsewhere (the content rows of
+	/// GradShafranovContent.cpp): 2 p + OrderW + @a extra.
+	mfem::IntegrationRule const &sourceQuadratureRule( mfem::FiniteElement const &el,
+	                                                   mfem::ElementTransformation &tr, int extra );
+
 	class GradShafranovSolver;
 
 	/**
@@ -3739,6 +3746,73 @@ namespace meq
 			 */
 			void assembleGGPrimeDerivative( mfem::Vector const &state, Profile const &direction,
 			                                mfem::Vector &out );
+
+			/**
+			 * THE CONTENT ROWS OF A meq::ContentSource (MANTA-EQUILIBRIUM-
+			 * PLAN.md section 8.5, MC-7): one per species, in the source's
+			 * species order. Before every residual evaluation the solver
+			 * assembles each species' Galerkin matrix M over the plasma's own
+			 * quadrature points -- the residual's rule, the cut rule's inside
+			 * points included -- solves M N = b for its band entries, and
+			 * installs N_s in the source: an explicit linear solve per
+			 * evaluation, not an iteration. The bordered Newton carries
+			 * dN/dx by a rank-K correction of every back-solve its step
+			 * makes, and the label and gauge columns by N's chain through
+			 * them, so the border unknowns stay the labels and the gauge's
+			 * knots (section 8.5.4).
+			 *
+			 * Read by every solve until an empty set clears it. Refused at the
+			 * solve under a Device, beside an anisotropy, a prescribed plasma
+			 * current, free coil currents or an X-point unknown, and for a
+			 * source that is not a ContentSource.
+			 */
+			void setContentRows( std::vector<std::shared_ptr<ContentRows const>> rows );
+
+			/// The rank-K correction on (the default) or off: off is the
+			/// control that measures what dN/dx is worth to Newton's rate.
+			void setContentCorrection( bool on );
+
+			/// Each species' band entries N where the last residual evaluation
+			/// left them, and the Galerkin moments M( x ) N - b relative to
+			/// max |b| there: zero to the solve's rounding by construction.
+			struct ContentState
+			{
+				std::vector<std::vector<double>> entries;
+				std::vector<double> relativeMomentMiss;
+				/// Content refreshes the last solve made.
+				int refreshes = 0;
+				/// Steps that carried the rank-K correction.
+				int correctedSteps = 0;
+			};
+			ContentState const &contentState() const { return contentStateValue; }
+
+			/// M( @a state ) @a entries, species by species, at the labels and
+			/// gauge in force: the Galerkin moments a state holds for given
+			/// band entries of N -- what a content handed in must equal for
+			/// that state to answer it.
+			std::vector<std::vector<double>> contentMoments( mfem::Vector const &state,
+			                                                 std::vector<std::vector<double>> const &entries );
+
+			/// The content rows' covectors applied, d( M N )/dx @a direction, K
+			/// numbers in species blocks, at N as the last residual left it:
+			/// what the Newton step's rank-K correction reads, for a test to
+			/// hold against contentMoments() differenced.
+			std::vector<double> applyContentRows( mfem::Vector const &state, mfem::Vector const &direction );
+
+			/**
+			 * MaNTA's G'S INPUTS AT A SOLVED STATE, APPLIED (section 8.5.5):
+			 * dR along a direction of each species' content, N re-solved
+			 * explicitly -- C M^-1 db -- with the state, labels and gauge
+			 * held. @a directions one per species, on the content's knots;
+			 * an empty one is zero.
+			 */
+			void applyContentDerivative( mfem::Vector const &state, std::vector<BandProfile> const &directions,
+			                             mfem::Vector &out );
+
+			/// dR along a direction of phi: the source's direct derivative and
+			/// N's chain through M, C ( -M^-1 dM N ).
+			void applyPotentialDerivative( mfem::Vector const &state, LinePotentialTable const &direction,
+			                               mfem::Vector &out );
 
 			/**
 			 * WHETHER THE RETAINED LINEARISATION MAY TAKE ITS DEVICE ROUTE under
@@ -9688,6 +9762,86 @@ namespace meq
 			/// incomplete type can sit in the header.
 			struct RetainedLinearisation;
 			std::shared_ptr<RetainedLinearisation> retained;
+
+			// ---- MC-7's content rows (GradShafranovContent.cpp) ----
+
+			/// One point of the plasma's source rule: its area element's
+			/// weight, and whether it is a cut element's inside point (already
+			/// inside the support) or the fixed rule's (to be gated).
+			struct PlasmaPoint
+			{
+				int element = -1;
+				double radius = 0.0;
+				double z = 0.0;
+				double psi = 0.0;
+				double weight = 0.0;
+				bool cut = false;
+			};
+
+			/// Every point of the plasma's source rule at @a state, in
+			/// element order: the fixed rule on the elements the fill reached,
+			/// a cut element's inside points on the cut rule. Host only.
+			void plasmaPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const;
+
+			/// The content source the rows are for, or null without rows.
+			/// @throws std::logic_error for rows beside another source.
+			ContentSource *contentSource() const;
+
+			/// What content rows refuse, in one place.
+			void requireContentRows( char const *caller ) const;
+
+			/// Each species' M at @a state, its explicit solve, and N_s
+			/// installed; nothing while contentHold.
+			void refreshContent( mfem::Vector const &state );
+			void assembleContentMatrices( mfem::Vector const &state,
+			                              std::vector<std::vector<double>> &out ) const;
+
+			/// A Newton step's rank-K pieces (section 8.5.4).
+			struct ContentStep
+			{
+				std::size_t size = 0;
+				std::vector<std::size_t> offset;
+				std::vector<mfem::Vector> columns;
+				std::vector<mfem::Vector> rows;
+				std::vector<mfem::Vector> solved;
+				std::vector<double> againstAxis;
+				std::vector<double> againstBoundary;
+				std::vector<std::vector<double>> againstKnot;
+				std::vector<double> lu;
+				std::vector<std::size_t> pivot;
+			};
+			void prepareContentStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
+			                         std::vector<double> const &gaugeR, ContentStep &step );
+			/// The cut rule's own motion in the content rows and the labels'
+			/// columns: on each cut element, the rule's points and weights
+			/// moving with the level set (SourceIntegrator::ruleMotion()), the
+			/// term the interior derivative at fixed points leaves out.
+			void addContentRuleMotion( mfem::Vector const &state, ContentStep &step ) const;
+			std::vector<double> contentVt( ContentStep const &step, mfem::Vector const &z ) const;
+			std::vector<double> contentChain( ContentStep const &step, std::vector<double> const &dMN ) const;
+			void factorContentStep( ContentStep &step ) const;
+			/// z <- ( J + C V^T )^-1 J z, plus Y S^-1 @a chain where given.
+			void correctWithContent( ContentStep const &step, mfem::Vector &z,
+			                         std::vector<double> const *chain = nullptr ) const;
+
+			std::vector<std::shared_ptr<ContentRows const>> contentRowsValue;
+			bool contentCorrectionOn = true;
+			/// Held while a differenced border column evaluates residuals: the
+			/// column is then dR/dp at fixed N, and N's chain is added after.
+			bool contentHold = false;
+			/// contentHold for a scope.
+			struct ContentHoldGuard
+			{
+				explicit ContentHoldGuard( bool &flag ) : held( flag ), saved( flag ) { held = true; }
+				~ContentHoldGuard() { held = saved; }
+				ContentHoldGuard( ContentHoldGuard const & ) = delete;
+				ContentHoldGuard &operator=( ContentHoldGuard const & ) = delete;
+				bool &held;
+				bool saved;
+			};
+			ContentState contentStateValue;
+			std::vector<std::vector<double>> contentMatrices;
+			std::vector<std::vector<double>> contentEntries;
 
 			/// Bumped by everything that overwrites the hybridization's local
 			/// blocks; a linearisation records it and is stale once it moves.
