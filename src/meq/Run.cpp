@@ -8960,6 +8960,14 @@ meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, bool smoothEn
 			source->scaledFInsidePlasmaSlopes( radius[ m ], z[ m ], psi[ m ], dFdR[ m ], dFdZ[ m ] );
 		}
 	};
+	problem.sourcePsiSlope = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
+	                                     std::vector<double> const &radius, std::vector<double> const &z,
+	                                     std::vector<double> &dFdPsi )
+	{
+		dFdPsi.resize( radius.size() );
+		for ( std::size_t m = 0; m < radius.size(); ++m )
+			dFdPsi[ m ] = source->scaledDFdPsiInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
+	};
 	double const axialEdge = config->getSource().axialEdge;
 	if ( meq::boxEndsFitted( *config ) )
 	{

@@ -30,6 +30,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "InverseBand.hpp"
@@ -82,10 +83,12 @@ namespace meq
 		/// B_R and B_Z at points ( R, Z ), batched: the solved field's, HDG's
 		/// flux q_h. Given, every B the family reads -- the nodes', at the
 		/// midplane and the throats, the ratios, the status's along the line
-		/// -- is |B| at the line's own points from it, and the geometry (R,
-		/// Z, s, V, V', dR/dV) stays the band's. Empty: | X_sigma |/( R | D | )
-		/// off the band's map, whose derivatives amplify the data's own
-		/// round-off by about N^2 (MEASUREMENTS.md M-585).
+		/// -- is |B| at the line's own points from it, and so is dR/dV's
+		/// normal part, 1/| grad psi | (MEASUREMENTS.md M-591); the geometry
+		/// (R, Z, s, V, V', dR/dV's tangent and curvature) stays the band's.
+		/// Empty: B = | X_sigma |/( R | D | ) and dR/dV off the band's map,
+		/// whose psi-derivatives amplify the data's own round-off by about
+		/// N^2 (MEASUREMENTS.md M-585, M-591).
 		BandFamilyField field;
 	};
 
@@ -105,6 +108,89 @@ namespace meq
 	MirrorGeometry inverseBandFamily( InverseBandSolution const &band, double psiInner, double psiBoundary,
 	                                  double bandEdge, double axialEdge, double innerVolumeOffset,
 	                                  BandEnds const &ends, BandFamilyOptions const &options );
+
+	/*
+	 * THE FAMILY'S TANGENT (INVERSE-EQUILIBRIUM-PLAN.md tier 1; MANTA-EQUILIBRIUM-
+	 * PLAN.md MC-6): how DM4's slots on each line move with the band's data and
+	 * with q_h, at frozen counts and labels. A line at fixed psi_N sits at a
+	 * fixed place across the band, so it rides the edge levels as the band's
+	 * own psi nodes do; the band's motion is inverseBandTangent()'s. The slots:
+	 *
+	 *   R_j, Z_j, B_j   at the s nodes, sigma_j moving with sigma_0, the
+	 *                   throats the first and last (B extrapolated from inside,
+	 *                   as the family reads it);
+	 *   R_mid, B_mid    at sigma_0, d sigma_0 = -dZ( sigma_0 )/Z_sigma;
+	 *   dR_mid/dpsi     a/n_R at sigma_0, a = 1/( R | B | ) from q_h and n the
+	 *                   line's unit normal toward rising psi: the q_h route,
+	 *                   first sigma-derivatives of the map and q_h's gradient,
+	 *                   with no psi-derivative of the band;
+	 *   V'              the band's, 2 pi int R | D | dsigma, so its tangent
+	 *                   carries X_psi's, the psi scale 1/( psi_b - psi_a )
+	 *                   included;
+	 *   L per half      L ( 1 -+ sigma_0 )/2, sigma being arc length's.
+	 *
+	 * B at a point P is | q_h |( P ): d| B | = ( B . ( dq_h( P ) + grad q_h dP ) )/| B |,
+	 * dq_h( P ) being the state's direction of q_h, given at readRadius(),
+	 * readZ(). dR/dV, V, R_max, R_min and the status are not linearised.
+	 * Built once per state (each line's map is a small dense matrix), applied
+	 * to any number of directions; the transpose uses the same matrices, so
+	 * the pair is exactly adjoint. The problem and band are held by
+	 * reference and must outlive it.
+	 */
+
+	/// A direction, or a cotangent, of one line's slots.
+	struct BandLineSlots
+	{
+		double rMidplane = 0.0;
+		double rMidplanePrime = 0.0;   ///< dR_mid/dpsi
+		double bMidplane = 0.0;
+		double vPrime = 0.0;
+		double lengthLower = 0.0, lengthUpper = 0.0;
+		/// At the s nodes; the throats' R and B are the first and last.
+		std::vector<double> radius, z, field;
+	};
+
+	/// q_h's gradient at each ( R, Z ) of a batch: d B_R/dR, d B_R/dZ,
+	/// d B_Z/dR, d B_Z/dZ.
+	using BandFamilyFieldGradient = std::function<void( std::vector<double> const &radius, std::vector<double> const &z,
+	                                                    std::vector<double> &bRR, std::vector<double> &bRZ,
+	                                                    std::vector<double> &bZR, std::vector<double> &bZZ )>;
+
+	class InverseBandFamilyTangent
+	{
+	public:
+		/// At @a family, read off @a band by inverseBandFamily() with the same
+		/// labels, ends and options; @a options.field is required, and
+		/// @a gradient is its gradient.
+		/// @throws std::invalid_argument without a field or a gradient, or for
+		///         a family not of these options' nodes.
+		InverseBandFamilyTangent( InverseBandProblem const &problem, InverseBandSolution const &band,
+		                          MirrorGeometry const &family, BandEnds const &ends,
+		                          BandFamilyOptions const &options, BandFamilyFieldGradient const &gradient );
+		~InverseBandFamilyTangent();
+		InverseBandFamilyTangent( InverseBandFamilyTangent && ) noexcept;
+		InverseBandFamilyTangent &operator=( InverseBandFamilyTangent && ) noexcept;
+
+		/// Where q_h is read, every line's points in turn: the direction of
+		/// q_h is asked, and its cotangent given, at these.
+		std::vector<double> const &readRadius() const;
+		std::vector<double> const &readZ() const;
+
+		/// The slots' direction, line by line, for the band's data direction
+		/// @a data and q_h's direction ( @a dBR, @a dBZ ) at the read points.
+		std::vector<BandLineSlots> apply( BandDataDirection const &data, std::vector<double> const &dBR,
+		                                  std::vector<double> const &dBZ ) const;
+
+		/// The transpose: for the slots' cotangent @a bar, the data's and q_h's
+		/// at the read points, so that < bar, apply( d, b ) > = < dataBar, d >
+		/// + < ( bRBar, bZBar ), b >.
+		void applyTransposed( std::vector<BandLineSlots> const &bar, BandDataDirection &dataBar,
+		                      std::vector<double> &bRBar, std::vector<double> &bZBar ) const;
+
+	private:
+		struct Impl;
+		std::unique_ptr<Impl> impl;
+	};
 
 	/// pi ( int R^2 Z_sigma dsigma + the caps ) of one line given at
 	/// @a sigmaAxis's nodes, in any parametrisation running lower end to

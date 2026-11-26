@@ -21,8 +21,10 @@
 #include <boost/test/included/unit_test.hpp>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
+#include "meq/Accuracy.hpp"
 #include "meq/InverseBand.hpp"
 #include "meq/InverseBandFamily.hpp"
 
@@ -261,9 +263,9 @@ BOOST_AUTO_TEST_CASE( theFamilysDefaultsAreTheBandsOwnNodes )
  * Given the closed form's own field, B_R = -psi_Z/R and B_Z = psi_R/R, the
  * nodes' B, the midplane's and the ratios are the closed form at the nodes'
  * positions to round-off, and the throats' to their extrapolation from inside
- * the ends; the geometry is the same family's
- * as without it, to the bit; and a field that answers the wrong number of
- * points is refused.
+ * the ends; R, Z and V' are the same family's as without it, to the bit
+ * (dR/dV comes from the field too: dRdVFromAGivenFieldIsTheClosedForm); and a
+ * field that answers the wrong number of points is refused.
  */
 BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 {
@@ -297,7 +299,6 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 		meq::MirrorFieldLine const &line = sampled.lines[ l ];
 		BOOST_TEST( line.radius == mapped.lines[ l ].radius, boost::test_tools::per_element() );
 		BOOST_TEST( line.z == mapped.lines[ l ].z, boost::test_tools::per_element() );
-		BOOST_TEST( line.dRdV == mapped.lines[ l ].dRdV, boost::test_tools::per_element() );
 		BOOST_TEST( line.vPrime == mapped.lines[ l ].vPrime );
 		for ( std::size_t j = 1; j + 1 < line.radius.size(); ++j )
 			worst = std::max( worst, std::abs( line.field[ j ] - exact( line.radius[ j ], line.z[ j ] ) )
@@ -326,6 +327,55 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 	BOOST_CHECK_THROW( meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ),
 	                                           options ),
 	                   std::invalid_argument );
+}
+
+/*
+ * dR/dV FROM A GIVEN FIELD (fieldDRdV(), MEASUREMENTS.md M-591): with the
+ * closed form's own field, the normal part 1/| grad psi | from the field and
+ * the tangential part pinned on the ends and the midplane, dR/dV at fixed s is
+ * the closed form's psi-derivative over V' to everySlotIsTheClosedForm's bound,
+ * on the tilted ends too, whose midplane is off sigma = 0.
+ */
+BOOST_AUTO_TEST_CASE( dRdVFromAGivenFieldIsTheClosedForm )
+{
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+	{
+		meq::InverseBandSolution const solution = solve( band, 0, 0 );
+		meq::BandFamilyOptions options;
+		double const shift = ( 0.5*0.45*0.45 - innerLabel )/( outerLabel - innerLabel );
+		options.labels = { 0.1 + shift, 0.35 + shift, 0.6 + shift, 0.8 + shift };
+		options.nodes = 17;
+		options.field = [ &band ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                           std::vector<double> &bR, std::vector<double> &bZ )
+		{
+			bR.resize( radius.size() );
+			bZ.resize( radius.size() );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				bR[ m ] = -z[ m ]/radius[ m ];
+				bZ[ m ] = ( radius[ m ] - band.centre )/radius[ m ];
+			}
+		};
+		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		                                                          endsOf( band ), options );
+		double worstSlope = 0.0;
+		for ( meq::MirrorFieldLine const &line : family.lines )
+		{
+			Exact const e = exactLine( band, std::sqrt( 2.0*line.psi ) );
+			for ( std::size_t j = 0; j < family.s.size(); ++j )
+			{
+				double const h = 1.0e-6, rPlus = std::sqrt( 2.0*( line.psi + h ) ),
+				             rMinus = std::sqrt( 2.0*( line.psi - h ) );
+				double radiusPlus = 0.0, radiusMinus = 0.0, zz = 0.0;
+				exactAt( band, rPlus, family.s[ j ], radiusPlus, zz );
+				exactAt( band, rMinus, family.s[ j ], radiusMinus, zz );
+				double const dRdV = ( radiusPlus - radiusMinus )/( 2.0*h )/e.vPrime;
+				worstSlope = std::max( worstSlope, std::abs( line.dRdV[ j ] - dRdV )/std::abs( dRdV ) );
+			}
+		}
+		BOOST_TEST_MESSAGE( "dR/dV from the field against the closed form, relative " << worstSlope );
+		BOOST_TEST( worstSlope <= 5.0e-9 );
+	}
 }
 
 /*
@@ -515,4 +565,363 @@ BOOST_AUTO_TEST_CASE( theCountsAreDerivedFromTheTails )
 	BOOST_TEST( held.rungs.front().psiNodes == 5u );
 	options.startNodes = 2;
 	BOOST_CHECK_THROW( meq::solveInverseBand( band.problem(), options, rays() ), std::invalid_argument );
+}
+
+namespace
+{
+	/*
+	 * A DIRECTION OF EVERYTHING THE FAMILY READS: the boundary flux, F, the
+	 * two labels (and so the band's edge levels), and q_h. The circle's own
+	 * field is the base q_h, with its gradient.
+	 */
+	double directionPsi( double r, double z ) { return 1.0e-2*( std::sin( 3.0*r ) + r*z ); }
+	double directionPsiR( double r, double z ) { return 1.0e-2*( 3.0*std::cos( 3.0*r ) + z ); }
+	double directionPsiZ( double r, double ) { return 1.0e-2*r; }
+	double directionF( double r, double z ) { return 2.0e-2*r*std::cos( 2.0*z ); }
+	double directionFR( double, double z ) { return 2.0e-2*std::cos( 2.0*z ); }
+	double directionFZ( double r, double z ) { return -4.0e-2*r*std::sin( 2.0*z ); }
+	double directionBR( double r, double z ) { return 3.0e-2*std::sin( 2.0*r )*std::cos( z ); }
+	double directionBZ( double r, double z ) { return 2.0e-2*r*z + 1.0e-2; }
+	double const directionInnerLabel = 1.0e-3, directionOuterLabel = -2.0e-3;
+
+	meq::BandFamilyField circleField( CircleBand const &band, double e )
+	{
+		return [ centre = band.centre, e ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                                    std::vector<double> &bR, std::vector<double> &bZ )
+		{
+			bR.resize( radius.size() );
+			bZ.resize( radius.size() );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				bR[ m ] = -z[ m ]/radius[ m ] + e*directionBR( radius[ m ], z[ m ] );
+				bZ[ m ] = ( radius[ m ] - centre )/radius[ m ] + e*directionBZ( radius[ m ], z[ m ] );
+			}
+		};
+	}
+
+	meq::BandFamilyFieldGradient circleGradient( CircleBand const &band )
+	{
+		return [ centre = band.centre ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                                 std::vector<double> &bRR, std::vector<double> &bRZ, std::vector<double> &bZR,
+		                                 std::vector<double> &bZZ )
+		{
+			std::size_t const n = radius.size();
+			bRR.resize( n );
+			bRZ.resize( n );
+			bZR.resize( n );
+			bZZ.assign( n, 0.0 );
+			for ( std::size_t m = 0; m < n; ++m )
+			{
+				double const r = radius[ m ];
+				bRR[ m ] = z[ m ]/( r*r );
+				bRZ[ m ] = -1.0/r;
+				bZR[ m ] = centre/( r*r );
+			}
+		};
+	}
+
+	/// The labels and the band's edge levels moved by e along the direction.
+	struct Moved
+	{
+		meq::InverseBandProblem problem;
+		double inner = 0.0, outer = 0.0;
+	};
+
+	Moved movedBy( CircleBand const &band, double e )
+	{
+		Moved out;
+		out.inner = innerLabel + e*directionInnerLabel;
+		out.outer = outerLabel + e*directionOuterLabel;
+		out.problem = band.problem();
+		out.problem.psiInner = out.inner + bandEdge*( out.outer - out.inner );
+		out.problem.psiOuter = out.inner + ( 1.0 - bandEdge )*( out.outer - out.inner );
+		meq::BandFlux const flux = out.problem.flux;
+		out.problem.flux = [ flux, e ]( std::vector<double> const &r, std::vector<double> const &z,
+		                                std::vector<double> &psi, std::vector<double> &dR, std::vector<double> &dZ )
+		{
+			flux( r, z, psi, dR, dZ );
+			for ( std::size_t m = 0; m < r.size(); ++m )
+			{
+				psi[ m ] += e*directionPsi( r[ m ], z[ m ] );
+				dR[ m ] += e*directionPsiR( r[ m ], z[ m ] );
+				dZ[ m ] += e*directionPsiZ( r[ m ], z[ m ] );
+			}
+		};
+		meq::BandSource const source = out.problem.source;
+		out.problem.source = [ source, e ]( std::vector<double> const &psi, std::vector<double> const &sigma,
+		                                    std::vector<double> const &r, std::vector<double> const &z,
+		                                    std::vector<double> &value, std::vector<double> &dFdR,
+		                                    std::vector<double> &dFdZ )
+		{
+			source( psi, sigma, r, z, value, dFdR, dFdZ );
+			for ( std::size_t m = 0; m < r.size(); ++m )
+			{
+				value[ m ] += e*directionF( r[ m ], z[ m ] );
+				dFdR[ m ] += e*directionFR( r[ m ], z[ m ] );
+				dFdZ[ m ] += e*directionFZ( r[ m ], z[ m ] );
+			}
+		};
+		return out;
+	}
+
+	meq::BandDataDirection dataDirection( meq::InverseBandSolution const &s )
+	{
+		meq::BandDataDirection d;
+		for ( std::size_t node : meq::inverseBandFluxNodes( s ) )
+			d.flux.push_back( directionPsi( s.radius[ node ], s.z[ node ] ) );
+		for ( std::size_t node : meq::inverseBandSourceNodes( s ) )
+			d.source.push_back( directionF( s.radius[ node ], s.z[ node ] ) );
+		d.psiInner = ( 1.0 - bandEdge )*directionInnerLabel + bandEdge*directionOuterLabel;
+		d.psiOuter = bandEdge*directionInnerLabel + ( 1.0 - bandEdge )*directionOuterLabel;
+		return d;
+	}
+
+	meq::BandFamilyOptions tangentFamilyOptions( CircleBand const &band, double e )
+	{
+		meq::BandFamilyOptions options;
+		options.labels = { 0.1, 0.3, 0.55, 0.75, 0.9 };
+		options.nodes = 17;
+		options.field = circleField( band, e );
+		return options;
+	}
+
+	meq::MirrorGeometry familyOf( CircleBand const &band, meq::InverseBandSolution const &s, Moved const &moved, double e )
+	{
+		return meq::inverseBandFamily( s, moved.inner, moved.outer, bandEdge, 0.4, 0.0, endsOf( band ),
+		                               tangentFamilyOptions( band, e ) );
+	}
+
+	/// The slots of a family's lines, in BandLineSlots' form.
+	std::vector<meq::BandLineSlots> slotsOf( meq::MirrorGeometry const &family )
+	{
+		std::vector<meq::BandLineSlots> out;
+		for ( meq::MirrorFieldLine const &line : family.lines )
+		{
+			meq::BandLineSlots s;
+			s.rMidplane = line.rMidplane;
+			s.rMidplanePrime = line.rMidplanePrime;
+			s.bMidplane = line.bMidplane;
+			s.vPrime = line.vPrime;
+			s.lengthLower = line.lengthLower;
+			s.lengthUpper = line.lengthUpper;
+			s.radius = line.radius;
+			s.z = line.z;
+			s.field = line.field;
+			out.push_back( s );
+		}
+		return out;
+	}
+
+	/// Each kind of slot as one list, for kind-by-kind comparison.
+	std::vector<std::vector<double>> kinds( std::vector<meq::BandLineSlots> const &slots )
+	{
+		std::vector<std::vector<double>> out( 9 );
+		for ( meq::BandLineSlots const &s : slots )
+		{
+			out[ 0 ].push_back( s.rMidplane );
+			out[ 1 ].push_back( s.rMidplanePrime );
+			out[ 2 ].push_back( s.bMidplane );
+			out[ 3 ].push_back( s.vPrime );
+			out[ 4 ].push_back( s.lengthLower );
+			out[ 5 ].push_back( s.lengthUpper );
+			out[ 6 ].insert( out[ 6 ].end(), s.radius.begin(), s.radius.end() );
+			out[ 7 ].insert( out[ 7 ].end(), s.z.begin(), s.z.end() );
+			out[ 8 ].insert( out[ 8 ].end(), s.field.begin(), s.field.end() );
+		}
+		return out;
+	}
+	char const *const kindName[ 9 ] = { "R_mid", "dR_mid/dpsi", "B_mid", "V'", "L_lower", "L_upper", "R_j", "Z_j",
+		                                "B_j" };
+
+	meq::InverseBandOptions frozenAt( meq::InverseBandSolution const &s )
+	{
+		meq::InverseBandOptions options;
+		options.psiNodes = s.psiAxis.size();
+		options.sigmaDomains = s.sigmaAxis.interfaces.size() + 1;
+		options.sigmaNodes = s.sigmaAxis.size()/options.sigmaDomains;
+		return options;
+	}
+}
+
+/*
+ * dR_mid/dpsi IS THE CLOSED FORM'S 1/r (the q_h route, a/n_R at sigma_0):
+ * with the circle's own field, to the band's resolution of the line's
+ * direction at the midplane; off the map without one, to its psi-derivative's.
+ */
+BOOST_AUTO_TEST_CASE( theMidplaneSlopeIsTheClosedForm )
+{
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+	{
+		meq::InverseBandSolution const solution = solve( band, 0, 0 );
+		meq::BandFamilyOptions options = tangentFamilyOptions( band, 0.0 );
+		double worstField = 0.0, worstMap = 0.0;
+		for ( bool field : { true, false } )
+		{
+			if ( !field )
+				options.field = nullptr;
+			meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+			                                                          0.0, endsOf( band ), options );
+			for ( meq::MirrorFieldLine const &line : family.lines )
+			{
+				double const exact = 1.0/std::sqrt( 2.0*line.psi );
+				( field ? worstField : worstMap ) = std::max( field ? worstField : worstMap,
+				                                              std::abs( line.rMidplanePrime - exact )/exact );
+			}
+		}
+		BOOST_TEST_MESSAGE( "dR_mid/dpsi against 1/r: from the field " << worstField << ", off the map " << worstMap );
+		BOOST_TEST( worstField <= meq::defaultAccuracyTarget );
+		BOOST_TEST( worstMap <= meq::defaultAccuracyTarget );
+	}
+}
+
+/*
+ * THE FAMILY'S TANGENT IS ITS CENTRAL DIFFERENCE (IE-3, MC-6's row): the flux,
+ * F, both labels (so the band's levels) and q_h moved at once; the band
+ * re-solved at its frozen counts from the base answer, the family re-read at
+ * the same psi_N, and each slot's ( +e - -e )/2e against
+ * InverseBandFamilyTangent::apply(), kind by kind against the kind's scale,
+ * to the difference's truncation e^2. On the symmetric ends and the tilted
+ * ones (sigma_0 off 0). FROZEN EQUALS FREE: the ladder run again on the moved
+ * data picks the same counts, and its slots are the frozen ones.
+ */
+BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
+{
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+	{
+		meq::InverseBandProblem const problem = band.problem();
+		meq::InverseBandSolution const s = solve( band, 0, 0 );
+		meq::MirrorGeometry const family = familyOf( band, s, movedBy( band, 0.0 ), 0.0 );
+		meq::BandFamilyOptions const options = tangentFamilyOptions( band, 0.0 );
+		meq::InverseBandFamilyTangent const tangent( problem, s, family, endsOf( band ), options,
+		                                             circleGradient( band ) );
+		std::vector<double> dBR, dBZ;
+		for ( std::size_t p = 0; p < tangent.readRadius().size(); ++p )
+		{
+			dBR.push_back( directionBR( tangent.readRadius()[ p ], tangent.readZ()[ p ] ) );
+			dBZ.push_back( directionBZ( tangent.readRadius()[ p ], tangent.readZ()[ p ] ) );
+		}
+		std::vector<std::vector<double>> const exact = kinds( tangent.apply( dataDirection( s ), dBR, dBZ ) );
+
+		/*
+		 * Central differences at 2e and e, and their Richardson extrapolation,
+		 * truncation e^4. What is left is the difference's round-off over e,
+		 * or the tangent's own error. V' reads X_psi, which amplifies the
+		 * re-solved X's round-off, so its difference's noise grows as 1/e:
+		 * Richardson 1.8e-11 of V' at e = 1e-2 and 1.5e-9 at 2.5e-4 with the
+		 * band's step tolerance at 1e-14. At the derived tolerance it floors
+		 * at 9e-11 (circle) and 3.9e-10 (tilted) even at e = 1e-2: the kept
+		 * LU is the Jacobian one Newton step before the answer, the last step
+		 * 1.9e-12 and 1.6e-11 of the extent here, and V' amplifies that most.
+		 * So the bound is the step tolerance's, with no missing term down to
+		 * 2e-11 and 4e-11 of V'.
+		 */
+		std::vector<std::vector<std::vector<double>>> central;
+		double const base = 1.0e-2;
+		for ( double e : { 2.0*base, base } )
+		{
+			std::vector<std::vector<double>> sides;
+			for ( double side : { e, -e } )
+			{
+				Moved const moved = movedBy( band, side );
+				meq::InverseBandSolution const frozen = meq::solveInverseBand( moved.problem, frozenAt( s ), s.radius,
+				                                                               s.z );
+				std::vector<std::vector<double>> const slots = kinds( slotsOf( familyOf( band, frozen, moved, side ) ) );
+				sides.insert( sides.end(), slots.begin(), slots.end() );
+				// Frozen equals free.
+				meq::InverseBandOptions free;
+				meq::InverseBandSolution const ladder = meq::solveInverseBand( moved.problem, free, rays() );
+				BOOST_TEST( ladder.psiAxis.size() == s.psiAxis.size() );
+				BOOST_TEST( ladder.sigmaAxis.size() == s.sigmaAxis.size() );
+				if ( ladder.psiAxis.size() == s.psiAxis.size() && ladder.sigmaAxis.size() == s.sigmaAxis.size() )
+				{
+					std::vector<std::vector<double>> const freeSlots = kinds( slotsOf( familyOf( band, ladder, moved,
+					                                                                             side ) ) );
+					double apart = 0.0;
+					for ( std::size_t k = 0; k < slots.size(); ++k )
+						for ( std::size_t m = 0; m < slots[ k ].size(); ++m )
+							apart = std::max( apart, std::abs( freeSlots[ k ][ m ] - slots[ k ][ m ] )
+							                         /std::max( 1.0, std::abs( slots[ k ][ m ] ) ) );
+					BOOST_TEST_MESSAGE( "e = " << side << ": free against frozen " << apart );
+					BOOST_TEST( apart <= meq::defaultAccuracyTarget );
+				}
+			}
+			std::vector<std::vector<double>> difference( exact.size() );
+			for ( std::size_t k = 0; k < exact.size(); ++k )
+				for ( std::size_t m = 0; m < exact[ k ].size(); ++m )
+					difference[ k ].push_back( ( sides[ k ][ m ] - sides[ 9 + k ][ m ] )/( 2.0*e ) );
+			central.push_back( difference );
+		}
+		double worst = 0.0;
+		for ( std::size_t k = 0; k < exact.size(); ++k )
+		{
+			double scale = 0.0, coarse = 0.0, fine = 0.0, extrapolated = 0.0;
+			for ( std::size_t m = 0; m < exact[ k ].size(); ++m )
+			{
+				double const richardson = ( 4.0*central[ 1 ][ k ][ m ] - central[ 0 ][ k ][ m ] )/3.0;
+				scale = std::max( scale, std::abs( exact[ k ][ m ] ) );
+				coarse = std::max( coarse, std::abs( central[ 0 ][ k ][ m ] - exact[ k ][ m ] ) );
+				fine = std::max( fine, std::abs( central[ 1 ][ k ][ m ] - exact[ k ][ m ] ) );
+				extrapolated = std::max( extrapolated, std::abs( richardson - exact[ k ][ m ] ) );
+			}
+			BOOST_TEST_MESSAGE( kindName[ k ] << ": scale " << scale << "; central at 2e " << coarse/scale
+			                                  << ", at e " << fine/scale << ", Richardson " << extrapolated/scale );
+			BOOST_TEST( scale > 0.0 );
+			worst = std::max( worst, extrapolated/scale );
+		}
+		BOOST_TEST( worst <= 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget ) );
+	}
+}
+
+/// < bar, E' d > = < E'^T bar, d >, the data's and q_h's parts both, to round-off.
+BOOST_AUTO_TEST_CASE( theFamilysTangentsTransposeIsItsAdjoint )
+{
+	CircleBand const band = tilted();
+	meq::InverseBandProblem const problem = band.problem();
+	meq::InverseBandSolution const s = solve( band, 0, 0 );
+	meq::MirrorGeometry const family = familyOf( band, s, movedBy( band, 0.0 ), 0.0 );
+	meq::InverseBandFamilyTangent const tangent( problem, s, family, endsOf( band ), tangentFamilyOptions( band, 0.0 ),
+	                                             circleGradient( band ) );
+	std::vector<double> dBR, dBZ;
+	for ( std::size_t p = 0; p < tangent.readRadius().size(); ++p )
+	{
+		dBR.push_back( directionBR( tangent.readRadius()[ p ], tangent.readZ()[ p ] ) );
+		dBZ.push_back( directionBZ( tangent.readRadius()[ p ], tangent.readZ()[ p ] ) );
+	}
+	meq::BandDataDirection const d = dataDirection( s );
+	std::vector<meq::BandLineSlots> const forward = tangent.apply( d, dBR, dBZ );
+	std::vector<meq::BandLineSlots> bar = forward;
+	double phase = 0.0;
+	auto next = [ &phase ]() { return std::cos( phase += 0.37 ); };
+	for ( meq::BandLineSlots &b : bar )
+	{
+		b.rMidplane = next();
+		b.rMidplanePrime = next();
+		b.bMidplane = next();
+		b.vPrime = next();
+		b.lengthLower = next();
+		b.lengthUpper = next();
+		for ( std::vector<double> *v : { &b.radius, &b.z, &b.field } )
+			for ( double &x : *v )
+				x = next();
+	}
+	meq::BandDataDirection dataBar;
+	std::vector<double> bRBar, bZBar;
+	tangent.applyTransposed( bar, dataBar, bRBar, bZBar );
+	std::vector<std::vector<double>> const left = kinds( forward ), weights = kinds( bar );
+	double lhs = 0.0, size = 0.0;
+	for ( std::size_t k = 0; k < left.size(); ++k )
+		for ( std::size_t m = 0; m < left[ k ].size(); ++m )
+		{
+			lhs += weights[ k ][ m ]*left[ k ][ m ];
+			size += std::abs( weights[ k ][ m ]*left[ k ][ m ] );
+		}
+	double rhs = dataBar.psiInner*d.psiInner + dataBar.psiOuter*d.psiOuter;
+	for ( std::size_t k = 0; k < d.flux.size(); ++k )
+		rhs += dataBar.flux[ k ]*d.flux[ k ];
+	for ( std::size_t k = 0; k < d.source.size(); ++k )
+		rhs += dataBar.source[ k ]*d.source[ k ];
+	for ( std::size_t p = 0; p < dBR.size(); ++p )
+		rhs += bRBar[ p ]*dBR[ p ] + bZBar[ p ]*dBZ[ p ];
+	BOOST_TEST_MESSAGE( "< bar, E' d > " << lhs << ", < E'^T bar, d > " << rhs );
+	BOOST_TEST( std::abs( lhs - rhs ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
 }

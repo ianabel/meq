@@ -26521,3 +26521,131 @@ to the floor than the exact one on the same problem: 5 against 3 in double,
 **Setup.** `fix/single-controls` from `main` at `5a82e9e` (the A/B on
 `d1d1f38`), `MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`. **Reproduce.**
 `RotatingMirror --run_test=solve`, `vacuum_gauge`, `border`.
+
+### M-591
+
+**SINGLE AGAINST DOUBLE BY PLACE; dR/dV FROM q_h; THE FILAMENT-SUBTRACTED
+VACUUM.** All measurements at `k = 2`, `MKL_NUM_THREADS = 1`, on branch
+`single-vacuum-q`.
+
+**1. Single's q_h against double's, at the same places.** This uses
+`MirrorGeometry`'s `vacuum/printVacuumFieldForBuildComparison` and
+`MirrorInverseBand`'s `printBandForBuildComparison` (disabled studies: a
+lattice over the box, written per build).
+
+| case | |B| single - double, worst (rms) of max |B| |
+|---|---|
+| vacuum, packs meshed, levels 0, 1, 2 | 2.7e-6 (7.4e-7), 3.9e-6 (9.0e-7), 8.3e-6 (1.6e-6) |
+| vacuum, packs subtracted as psi_c, levels 0-2 | 3.0e-9 to 3.3e-9 |
+| shipped rotating mirror through `Run` | 5.7e-8 (psi* 3.8e-9) |
+
+- **The vacuum fixtures.** The meshed packs carry M-294's single floor: the
+  coils' 5.9 MA solved in float, Newton stagnating at 1.4-2.3e-6. It grows
+  with level, as a float solve's conditioning does.
+- **Not a datum defect.** It is not the M-583 / M-586 kind: the source is
+  already formed in double and rounded once. The subtracted route has no
+  such floor.
+- **The shipped mirror.** Its band nodes at 33 x 2 x 33 agree to 3.7e-9 of
+  the extent. Its family at psi_N = 0.2, 0.5 and 0.8 agrees in R, Z, V, V', B,
+  the ratios and dR/dV to 1e-7 or better.
+
+**2. The map's dR/dV at the band's edge lines.** In `MirrorGeometry`'s driver
+(MirrorBandEdge 0.05, five lines, the band at 65 x 2 x 33), single and double
+agree to 1e-7 or better in every slot except one: dR/dV differs by 3.8e-5,
+only at the midplane node of the two edge lines (psi_N 0.05 and 0.95). The
+interior lines agree to 1e-8. That is the nodes' 1e-8 amplified by about N^2
+by the one-sided psi-derivative of the band's Chebyshev map at its edges.
+
+**3. dR/dV from q_h (the user, 2026-11-25).** At fixed s:
+- X_psi = a n + c t, with a = 1/(R |B|) from q_h, and n and t the line's normal
+  and tangent;
+- c_s = a kappa |X_s| + L_half', pinned by X_psi . (-g', 1) = 0 on the box's
+  end and Z_psi = 0 on the midplane;
+- the integral is Gauss along each half, split at the band's sigma interfaces.
+
+V' stays the band's.
+
+| | result |
+|---|---|
+| circle closed form, plain ends (`dRdVFromAGivenFieldIsTheClosedForm`) | 2.6e-10 |
+| circle closed form, tilted ends | 1.4e-9 |
+| driver, dR_dV rate, double | 3.573 |
+| driver, dR_dV rate, single | 3.574 |
+| vacuum, dR/dV rate in double, k = 1, 2, 3 | 1.93, 3.69, 4.98 |
+| asymmetric, dR/dV rate in double | 3.42 |
+
+- **The driver is green in single** at double's bounds, every quantity.
+- **The fitted-ends case changes meaning.** dR/dV is now q_h's and R the
+  band's, so the two part by the discretisation error. In double that is
+  2.1e-5 at level 0 and 1.1e-6 at level 2, and the case asserts that it falls.
+- **Single in the vacuum fixtures is still red:**
+  - the vacuum's R_max and B at `k = 2`, and every quantity at `k = 3`;
+  - the asymmetric case's R_max, B and V;
+  - the fitted-ends gap, flat at 2.0e-5 to 2.1e-5.
+  
+  These are all the meshed-pack floor of part 1, which q_h carries.
+
+**4. The vacuum with geq's filament model subtracted as psi_c**
+(`vacuum/printFilamentRemainder`, double):
+
+| level | remainder's |B| | filament field - pack field | total - pack field |
+|---|---|---|---|
+| 0 | 2.6e-9 | 7.3e-4 | 7.3e-4 |
+| 1 | 1.5e-9 | 7.3e-4 | 7.3e-4 |
+| 2 | — | — | — |
+
+Level 2's mesh has a vertex on a filament, at (0.8208, -1.35), and the split
+is refused there.
+
+The subtraction takes the conductors' source out of the solve, so the total
+is the filament field. The remainder is the exterior coupling alone, about
+1e-9 and without h-dependence, and the total sits 7.3e-4 from the traced pack
+field at every level. So the filament route is not an h-convergence test of
+the band against the pack field. That was reported before anything was
+changed. The fixture design stays open.
+
+### M-592
+
+**THE BAND'S TANGENTS AGAINST RICHARDSON DIFFERENCES; V′'s STALL IS THE KEPT
+LU's STEP AND THE DIFFERENCE's NOISE.** Branch `ie3`, double build, the circle
+band (`InverseBandFamilyTests`, `InverseBandTests`), the family's tangent
+(`meq::InverseBandFamilyTangent`) and the coordinates' tangent
+(`meq::BandCoordinatesTangent`) against central differences of the frozen band
+at 2e and e and their Richardson extrapolation, whose truncation is e⁴. Every
+quantity is relative to its kind's largest tangent.
+
+**1. V′ stalled at about 1e-9 under the plain central difference.** At e = 1e-4
+its error was 1.8e-9 (circle) and 6.3e-10 (tilted ends), and did not fall from
+e = 1e-3. Every other slot fell to 4.4e-10 or below.
+
+**2. Richardson, V′, against the base e and the band's step tolerance:**
+
+| base e | derived tolerance (circle, tilted) | 1e-14 (circle, tilted) |
+|---|---|---|
+| 1e-2 | 9.1e-11, 3.9e-10 | 1.8e-11, 3.7e-11 |
+| 4e-3 | 9.1e-11, 4.9e-10 | 1.0e-10, 2.6e-10 |
+| 1e-3 | 5.8e-10, 1.4e-9 | 2.8e-10, 3.4e-10 |
+| 2.5e-4 | 1.1e-9, 4.9e-9 | 1.5e-9, 3.4e-9 |
+
+R_j, by comparison, is 3.5e-12 to 9e-11 throughout.
+
+- **The difference's noise.** At 1e-14 the error falls as 1/e grows. V′ reads
+  X_ψ, which amplifies the re-solved X's round-off, so its difference is the
+  noisiest.
+- **The kept LU's step.** At the derived tolerance (a thousandth of the
+  target) it floors at 9.1e-11 and 3.9e-10 even at e = 1e-2. The kept factors
+  are the Jacobian one Newton step before the answer: the base's last steps
+  were 1.9e-12 and 1.6e-11 of the extent. At 1e-14 that step is 7e-16 and the
+  floor goes. Tightening also converges X itself further, but X's
+  unconverged part after a step of 1.6e-11 is of order its square, so the
+  floor is attributed to the lag. That attribution is inferred, not isolated
+  by refactoring at the answer.
+- **No missing term** down to 1.8e-11 (circle) and 3.7e-11 (tilted) of V′.
+- **The test bounds** are therefore the step tolerance's:
+  4 `bandStepToleranceFor( bandAccuracyTarget )`, 2e-9, at base e = 1e-2 for
+  the family and 1e-3 for the coordinates (Richardson 3.1e-11 in ψ, 2.6e-10
+  in σ).
+
+**3. The levels' column carries F_ψ.** With the problem's `sourcePsiSlope`
+zeroed on a ψ-dependent source, the band's tangent misses the central
+difference by 1.7e-4 of its scale, against 6.3e-11 with it.

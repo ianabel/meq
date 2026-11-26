@@ -292,6 +292,50 @@ Raised 2026-11-22, the user; the band replaces it (INVERSE-EQUILIBRIUM-PLAN.md).
   section 3, the session's swap). Acceptance: RunSession, SessionSmoothness.
 
 ================================================================================
+The band's Newton crawls on GF1's 9 x 2 x 9 rung in single
+Raised 2026-11-25, measured on inverse-band (19fd2f0, psi~ read in double).
+================================================================================
+
+  A CRAWL, REPORTED, NOT GATED. GF1 as shipped (PlasmaSize 0.1, k = 2) at
+  alpha = 102/1024, the band at 9 x 2 x 9 from the rays. In double its Newton
+  fails within 30 iterations, and the ladder records the rung as failed and
+  refines it. In single, since the band reads psi~ in double and runs to
+  double's epsilon, it converges, but only after a wander:
+    step   1: step 4.21e-01 of the extent, halved to 0.062 (a fold)
+    steps  2-11: 7.0e-03 .. 3.75e-02, halved to 0.5 at steps 6, 7, 10, 11,
+           the residual 5.5e-03 .. 1.2e-02, not falling
+    steps 12-20: 5.1e-03 3.3e-03 2.2e-03 1.8e-03 1.2e-03 3.6e-04 3.2e-05
+           2.4e-07 1.4e-11, quadratic from step 17
+  The two builds' psi~ differ by the single solve's own error, and on a rung
+  this coarse that tips Newton's outcome. The coarse rung has no discrete
+  solution near the rays' start that Newton reaches directly. Open: whether a
+  rung whose first step folds should be refused, as a crawl, rather than
+  iterated. MirrorInverseBand's gf1sBandSolvesWhereItsFirstRungCannot no
+  longer asserts this rung's failure; it fails a 3 x 2 x 3 rung by
+  construction.
+  ALSO MEASURED: from startNodes = 3 the ladder reads tails from five nodes
+  on, pre-asymptotically, and stops on a stall at 9 x 2 x 9 with a gap of
+  1.2e-2 to psi~'s contours (GF1, alpha = 102/1024). The default start of
+  nine reads them from 17 on. Open: whether the second-rung rule should have
+  a floor of its own.
+
+================================================================================
+IE-3's tangents owe their single-precision runs (postponed)
+Raised 2026-11-25, on ie3: single-precision work is parked, the first
+coupled run is in double, and the build slots are two.
+================================================================================
+
+  WHAT IS OWED. The same tests at the same bounds in the single build:
+  InverseBandTests' theTangentIsTheCentralDifference,
+  theTangentsTransposeIsItsAdjoint, aPointsBandCoordinatesAreTheClosedForm and
+  theCoordinatesTangentIsTheCentralDifference, and InverseBandFamilyTests'
+  theMidplaneSlopeIsTheClosedForm, theFamilysTangentIsTheCentralDifference and
+  theFamilysTangentsTransposeIsItsAdjoint. All are on the circle, whose
+  callbacks are double, and the band's Newton and LU run in double in both
+  builds, so single is expected to reproduce double; that has not been run.
+  The single build compiles them.
+
+================================================================================
 SECOND: the diverted machine at j = 0 does not converge under refinement
 Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-452). Before CE-4,
 whose limited-against-diverted max sits on this case (EDGE-NEWTON-PLAN.md

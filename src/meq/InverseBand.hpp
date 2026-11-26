@@ -136,6 +136,14 @@ namespace meq
 	                                       std::vector<double> &dFdR,
 	                                       std::vector<double> &dFdZ )>;
 
+	/// F's slope in psi at fixed ( sigma, R, z ), at nodes. Only the tangent
+	/// reads it: the edge levels carry every interior node's psi with them.
+	using BandSourcePsiSlope = std::function<void( std::vector<double> const &psi,
+	                                               std::vector<double> const &sigma,
+	                                               std::vector<double> const &radius,
+	                                               std::vector<double> const &z,
+	                                               std::vector<double> &dFdPsi )>;
+
 	/// An end curve z = g( R ): its height and slope at R.
 	using BandEnd = std::function<void( double radius, double &z, double &slope )>;
 
@@ -171,6 +179,8 @@ namespace meq
 			virtual ~BandDenseSolver() = default;
 			virtual void factor( std::size_t size, std::vector<double> &&matrix ) = 0;
 			virtual void solve( double *rhs ) const = 0;
+			/// J^T x = b in place, on the same factors: an adjoint's solve.
+			virtual void solveTransposed( double *rhs ) const = 0;
 			/// The matrix's storage back, the factors then gone: the next
 			/// Newton step assembles into it, where a fresh one pays its page
 			/// faults, as much as the assembly itself at 8580 unknowns
@@ -218,6 +228,10 @@ namespace meq
 
 		BandFlux flux;
 		BandSource source;
+		/// F's psi slope, for the tangent along the edge levels; the tangent
+		/// refuses a level direction (and the transpose its level cotangent)
+		/// without it, so a source-free problem states its zero.
+		BandSourcePsiSlope sourcePsiSlope;
 
 		/// The ends at sigma = -1 and +1. Unused on a periodic sigma axis.
 		BandEnd lowerEnd;
@@ -316,6 +330,15 @@ namespace meq
 	/// InverseBandOptions::accuracyTarget's default.
 	inline constexpr double bandAccuracyTarget = defaultAccuracyTarget;
 
+	/// The Newton step the band stops on for an accuracy target, before the
+	/// precisions' floor (InverseBandOptions::stepTolerance): a thousandth of
+	/// it. The tangents' kept LU is the Jacobian one step before the answer,
+	/// so their accuracy is this step's too.
+	inline constexpr double bandStepToleranceFor( double target )
+	{
+		return 1.0e-3*target;
+	}
+
 	/// One Newton step, as the solve took it.
 	struct InverseBandStep
 	{
@@ -363,6 +386,8 @@ namespace meq
 		/// inverseBandResidual()'s. Kept in double precision only.
 		/// @throws std::logic_error where none was kept.
 		void solveJacobian( std::vector<double> &rhs ) const;
+		/// J^T y = @a rhs in place on the same factors.
+		void solveJacobianTransposed( std::vector<double> &rhs ) const;
 		std::shared_ptr<BandDenseSolver const> lastFactors;
 		std::vector<double> lastRowScales;
 
@@ -383,6 +408,108 @@ namespace meq
 	                          BandAxis const &sigmaAxis, std::vector<double> const &radius,
 	                          std::vector<double> const &z, std::vector<double> &residual,
 	                          std::vector<double> *jacobian = nullptr );
+
+	/*
+	 * THE BAND'S TANGENT: how its nodes move with the data it reads
+	 * (INVERSE-EQUILIBRIUM-PLAN.md, tier 1; MANTA-EQUILIBRIUM-PLAN.md MC-6). The
+	 * counts are frozen, as a session freezes them, and so is each node's
+	 * place in them: dX is at fixed node index, the psi nodes riding the
+	 * edges' levels. The residual R( X; data ) = 0 gives J dX = - R_data
+	 * d(data), J the converged Newton's, kept (InverseBandSolution::
+	 * solveJacobian()), so a direction costs one pair of triangular solves.
+	 */
+
+	/// A direction of the data the band reads, as it reads it.
+	struct BandDataDirection
+	{
+		/// d psi at inverseBandFluxNodes(), in that order: the boundary flux
+		/// (psi~ + psi_c) where the edge and end rows read it, at the nodes'
+		/// own positions.
+		std::vector<double> flux;
+		/// d F at inverseBandSourceNodes(), at each node's own psi, R and Z.
+		std::vector<double> source;
+		/// d psi_a and d psi_b, the band's edge levels.
+		double psiInner = 0.0;
+		double psiOuter = 0.0;
+	};
+
+	/// The nodes ( i ns + j ) whose rows read the boundary flux, and those
+	/// whose rows read F, in BandDataDirection's order.
+	std::vector<std::size_t> inverseBandFluxNodes( InverseBandSolution const &solution );
+	std::vector<std::size_t> inverseBandSourceNodes( InverseBandSolution const &solution );
+
+	/// dX at the nodes (R then Z, node-major) for @a direction.
+	/// @throws std::logic_error without kept double-precision factors.
+	void inverseBandTangent( InverseBandProblem const &problem, InverseBandSolution const &solution,
+	                         BandDataDirection const &direction, std::vector<double> &dRadius,
+	                         std::vector<double> &dZ );
+
+	/// Its transpose: the data cotangent of a cotangent ( @a radiusBar,
+	/// @a zBar ) on the nodes, so that < bar, dX > = < data bar, direction >.
+	BandDataDirection inverseBandTangentTranspose( InverseBandProblem const &problem,
+	                                               InverseBandSolution const &solution,
+	                                               std::vector<double> const &radiusBar,
+	                                               std::vector<double> const &zBar );
+
+	/*
+	 * A POINT'S BAND COORDINATES (MANTA-EQUILIBRIUM-PLAN.md MC-7): ( psi, sigma )
+	 * with X( psi, sigma ) = ( R, Z ), the band map inverted at a point inside
+	 * it -- a point evaluation, like point location, by a 2 x 2 Newton per
+	 * point from its nearest node. sigma is the band's normalised arc length
+	 * along the line through the point, -1 to 1 end to end; each half's s, as
+	 * MaNTA has it, is ( sigma - sigma_0 )/( 1 -+ sigma_0 ), sigma_0 that line's
+	 * midplane, so s = sigma where sigma_0 = 0.
+	 */
+	struct BandCoordinates
+	{
+		std::vector<double> psi, sigma;
+	};
+
+	/// ( psi, sigma ) at each ( @a radius, @a z ). Newton stops once a step
+	/// is a thousandth of @a accuracyTarget in each coordinate, psi's over
+	/// the band's width, as the band's own Newton does (zero: the band's
+	/// default target).
+	/// @throws std::domain_error naming a point outside the band, or one
+	///         Newton does not settle for.
+	BandCoordinates bandCoordinatesAt( InverseBandSolution const &band, std::vector<double> const &radius,
+	                                   std::vector<double> const &z, double accuracyTarget = 0.0 );
+
+	/*
+	 * THE COORDINATES' TANGENT AT FIXED ( R, Z ): X( psi, sigma ) = P gives
+	 * [ X_psi X_sigma ] ( d psi_f, d sigma ) = -dX( psi, sigma ), dX the band's
+	 * node motion at fixed node index (inverseBandTangent()), interpolated to
+	 * the point; and since the nodes ride the edge levels, d psi = d psi_f +
+	 * ( 1 - w ) d psi_a + w d psi_b, w = ( psi - psi_a )/( psi_b - psi_a ).
+	 * Built once for a set of points (each point's interpolation weights and
+	 * 2 x 2 inverse), applied to any number of directions; the transpose uses
+	 * the same, so the pair is exactly adjoint. The problem and band are held
+	 * by reference and must outlive it.
+	 */
+	class BandCoordinatesTangent
+	{
+	public:
+		BandCoordinatesTangent( InverseBandProblem const &problem, InverseBandSolution const &band,
+		                        BandCoordinates const &at );
+		~BandCoordinatesTangent();
+		BandCoordinatesTangent( BandCoordinatesTangent && ) noexcept;
+		BandCoordinatesTangent &operator=( BandCoordinatesTangent && ) noexcept;
+
+		/// d psi and d sigma at each point for the band's data direction.
+		BandCoordinates apply( BandDataDirection const &data ) const;
+		/// The same from a node motion already in hand (R then Z, as
+		/// inverseBandTangent() gives it) and the levels' motion.
+		BandCoordinates applyToNodes( std::vector<double> const &dRadius, std::vector<double> const &dZ,
+		                              double dPsiInner, double dPsiOuter ) const;
+
+		/// The transposes: the data's cotangent, and the nodes' and levels'.
+		BandDataDirection applyTransposed( BandCoordinates const &bar ) const;
+		void applyToNodesTransposed( BandCoordinates const &bar, std::vector<double> &radiusBar,
+		                             std::vector<double> &zBar, double &psiInnerBar, double &psiOuterBar ) const;
+
+	private:
+		struct Impl;
+		std::unique_ptr<Impl> impl;
+	};
 
 	/// Where each line starts, for the warm start's root finds.
 	struct BandWarmStartOptions
