@@ -366,6 +366,24 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 		gap = std::max( gap, std::abs( g ) );
 	BOOST_TEST( gap <= 3.0e-7 );
 
+	// The LU on one thread and on four (InverseBandOptions::threads):
+	// the same answer, to Newton's round-off rather than its tolerance.
+	for ( std::size_t threads : { 1u, 4u } )
+	{
+		meq::Run::InverseBandRequest request;
+		request.options.psiNodes = 17;
+		request.options.sigmaNodes = 17;
+		request.options.threads = threads;
+		meq::Run::InverseBandResult const t = run->inverseBand( request );
+		double apart = 0.0;
+		for ( std::size_t m = 0; m < t.solution.radius.size(); ++m )
+			apart = std::max( apart, std::hypot( t.solution.radius[ m ] - b.solution.radius[ m ],
+			                                     t.solution.z[ m ] - b.solution.z[ m ] ) );
+		BOOST_TEST_MESSAGE( "the LU on " << threads << " threads: " << apart/b.solution.extent
+		                    << " of the extent from the derived count's" );
+		BOOST_TEST( apart <= 1.0e-12*b.solution.extent );
+	}
+
 	// sigma a half, psi held at 33; then psi, sigma held at 25 a half.
 	auto ladder = [ & ]( std::vector<std::pair<std::size_t, std::size_t>> const &counts, double floor )
 	{
@@ -836,6 +854,96 @@ BOOST_AUTO_TEST_CASE( printBandCost, *boost::unit_test::disabled() )
 				             rung.psiTail, rung.sigmaTail, rung.gap, rung.newtonSteps );
 			std::printf( "; gap %.3e m\n", gap );
 		}
+}
+
+namespace
+{
+	void printTimings( char const *what, double wall, meq::Run::InverseBandResult const &b )
+	{
+		meq::InverseBandTimings const &t = b.solution.timings;
+		std::printf( "  %s: wall %.3f s = set-up %.3f + warm %.3f + residual %.3f + flux %.3f + source %.3f + "
+		             "assembly %.3f + equilibration %.3f + LU %.3f + triangular %.3f + folds %.3f + rest %.3f; "
+		             "%zu LUs, last %zu unknowns\n", what, wall, b.setupSeconds, t.warmStart, t.residual, t.flux,
+		             t.source, t.assembly, t.equilibration, t.factor, t.triangular, t.folds,
+		             wall - b.setupSeconds - t.total(), t.factorisations, t.unknowns );
+	}
+}
+
+/// Where one band solve's time goes: the ladder at the derived counts, then
+/// one solve at the counts it settled on, on GF1 and on a larger box
+/// (MEQ_INVERSE_BAND_PROFILE = "gf1:0.05,rotating:0.01" picks the cases).
+BOOST_AUTO_TEST_CASE( printBandProfile, *boost::unit_test::disabled() )
+{
+	std::string const cases = std::getenv( "MEQ_INVERSE_BAND_PROFILE" ) ? std::getenv( "MEQ_INVERSE_BAND_PROFILE" )
+	                                                                    : "gf1:,gf1:0.05";
+	std::size_t from = 0;
+	while ( from < cases.size() )
+	{
+		std::size_t const comma = std::min( cases.find( ',', from ), cases.size() );
+		std::string const item = cases.substr( from, comma - from );
+		from = comma + 1;
+		std::size_t const colon = item.find( ':' );
+		Case const &c = item.substr( 0, colon ) == "gf1" ? gf1 : rotating;
+		auto run = solved( c, item.substr( colon + 1 ) );
+		// The LU's threads, each in turn (MEQ_INVERSE_BAND_THREADS = "1,4";
+		// unset: derived).
+		std::vector<std::size_t> threadCounts{ 0 };
+		if ( char const *list = std::getenv( "MEQ_INVERSE_BAND_THREADS" ) )
+		{
+			threadCounts.clear();
+			for ( char const *at = list; *at; )
+			{
+				char *end = nullptr;
+				threadCounts.push_back( static_cast<std::size_t>( std::strtoul( at, &end, 10 ) ) );
+				at = *end == ',' ? end + 1 : end;
+			}
+		}
+		std::vector<double> firstR, firstZ;
+		for ( std::size_t threads : threadCounts )
+		{
+			meq::Run::InverseBandRequest request;
+			request.options.threads = threads;
+			std::printf( "%s, the LU on %zu threads (0: derived)\n", item.c_str(), threads );
+			auto start = std::chrono::steady_clock::now();
+			meq::Run::InverseBandResult const ladder = run->inverseBand( request );
+			double wall = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+			std::printf( "%s: ladder", item.c_str() );
+			for ( meq::InverseBandRung const &rung : ladder.solution.rungs )
+				std::printf( " %zu x 2 x %zu (%zu steps)", rung.psiNodes, rung.sigmaNodes, rung.newtonSteps );
+			std::printf( "\n" );
+			printTimings( "the ladder", wall, ladder );
+			std::size_t const np = ladder.solution.rungs.back().psiNodes;
+			std::size_t const ns = ladder.solution.rungs.back().sigmaNodes;
+			request.options.psiNodes = np;
+			request.options.sigmaNodes = ns;
+			request.options.sigmaDomains = 2;
+			start = std::chrono::steady_clock::now();
+			meq::Run::InverseBandResult const one = run->inverseBand( request );
+			wall = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+			char label[ 64 ];
+			std::snprintf( label, sizeof label, "one solve at %zu x 2 x %zu, %zu steps", np, ns,
+			               one.solution.steps.size() );
+			printTimings( label, wall, one );
+			double apart = 0.0;
+			for ( std::size_t m = 0; m < one.solution.radius.size(); ++m )
+				apart = std::max( apart, std::hypot( one.solution.radius[ m ] - ladder.solution.radius[ m ],
+				                                     one.solution.z[ m ] - ladder.solution.z[ m ] ) );
+			std::printf( "  the two apart by %.3e m at the nodes\n", apart );
+			if ( firstR.empty() )
+			{
+				firstR = ladder.solution.radius;
+				firstZ = ladder.solution.z;
+			}
+			else if ( firstR.size() == ladder.solution.radius.size() )
+			{
+				double fromFirst = 0.0;
+				for ( std::size_t m = 0; m < firstR.size(); ++m )
+					fromFirst = std::max( fromFirst, std::hypot( firstR[ m ] - ladder.solution.radius[ m ],
+					                                             firstZ[ m ] - ladder.solution.z[ m ] ) );
+				std::printf( "  the ladder's answer %.3e m from the first thread count's\n", fromFirst );
+			}
+		}
+	}
 }
 
 /// GF1's band at alpha = 102/1024, where BandEdgeSweep's control failed on

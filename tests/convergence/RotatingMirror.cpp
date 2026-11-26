@@ -325,6 +325,12 @@ namespace
 		int gaugeKnots = 0;
 		/// A whole state to start from, with no vacuum solve.
 		Start const *start = nullptr;
+		/// Hold @a start: a solve with no step, which evaluates the residual
+		/// at the start -- the source normalised and the midplane crossing
+		/// handed over, as at a solve's first residual -- and stops on its
+		/// budget. The solver then holds that state, for what reads the state
+		/// under this run's own stabilisation (elementFold()).
+		bool holdStart = false;
 		/// The profiles posed on a HELD table, @a heldCrossing or the
 		/// filaments' own crossing -- Gauge::FixedCurve on it, so F is
 		/// pointwise and there are no knots: what the midplane gauge's
@@ -539,6 +545,20 @@ namespace
 			solver.setCutPlasmaEdge( true );
 
 		auto const t2 = std::chrono::steady_clock::now();
+		if ( o.holdStart )
+		{
+			BOOST_TEST_REQUIRE( o.start, "a held run holds a given state" );
+			solver.setNewtonControl( 1.0e-12, 1.0e-14, 0 );
+			try
+			{
+				solver.solve();
+			}
+			catch ( std::exception const &e )
+			{
+				run->failure = e.what();
+			}
+			return run;
+		}
 		try
 		{
 			solver.solve();
@@ -5757,13 +5777,17 @@ namespace
 		std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum, on the %s rule\n",
 		             peak, cutRule ? "cut" : "fixed" );
 
-		// The control first: the mirror's stabilisation alone folds here.
+		// The mirror's stabilisation alone, from the vacuum: printed, not
+		// asserted. Its problem is folded (below), so whether a line-searched
+		// Newton crawls out of it is the posed problem's and not the solver's:
+		// at 27e2015 it stalls at a merit of 4.8e-4 in single and 5.7e-4 in
+		// double, and with the exterior datum read on Gamma (M-586) single's
+		// crawls for twelve damped steps and then converges (M-590).
 		if ( foldControl )
 		{
 			std::unique_ptr<MirrorRun> const plain = runMirror( b );
-			std::printf( "    %-40s %s\n", "tau = 3/max( R, 0.1 m )", plain->converged ? "converged" : "fails" );
-			BOOST_TEST( !plain->converged, "the mirror's stabilisation converges at " << peak
-				<< ", so this case does not exercise a following tau" );
+			printMerits( plain->converged ? "tau = 3/max( R, 0.1 m ), converged" : "tau = 3/max( R, 0.1 m ), fails",
+			             *plain );
 		}
 
 		Options f = b;
@@ -5772,6 +5796,52 @@ namespace
 		BOOST_TEST_REQUIRE( following->converged, "theta = 10 over the mirror's stabilisation does not "
 			"lift the element fold at " << peak << ": " << following->failure );
 		printMerits( "theta = 10", *following );
+
+		// THE CONTROL: THE FOLD THE FOLLOWING tau LIFTS, read at one state,
+		// the following tau's answer -- elementFold()'s c_K/lambda_K, the
+		// criterion the driver refuses a fixed tau on. Under the mirror's
+		// stabilisation an element has folded (c_K/lambda_K >= 1); under the
+		// following tau none has. The mirror's stabilisation reads the state
+		// on a solver that holds it (Options::holdStart); the same hold under
+		// the following tau must read what its own solve does, which is what
+		// shows the hold reads the state as a solve does.
+		if ( foldControl )
+		{
+			Start const answer = startOf( *following );
+			Options heldPlain = b;
+			heldPlain.start = &answer;
+			heldPlain.holdStart = true;
+			Options heldFollowing = f;
+			heldFollowing.start = &answer;
+			heldFollowing.holdStart = true;
+			std::unique_ptr<MirrorRun> const plainAt = runMirror( heldPlain );
+			std::unique_ptr<MirrorRun> const followingAt = runMirror( heldFollowing );
+			meq::GradShafranovSolver::ElementFold const folded = plainAt->solver->elementFold();
+			meq::GradShafranovSolver::ElementFold const lifted = following->solver->elementFold();
+			meq::GradShafranovSolver::ElementFold const held = followingAt->solver->elementFold();
+			std::printf( "    at the following tau's answer, c_K/lambda_K: the mirror's stabilisation %.4f, %d of %d "
+			             "elements at or past 1", folded.worst, folded.past, folded.elements );
+			if ( !folded.worstElements.empty() )
+				std::printf( ", the worst at ( %.4f, %.4f )", folded.worstElements.front().radius,
+				             folded.worstElements.front().z );
+			std::printf( "; theta = 10 %.4f solved, %.4f held, %.1e apart\n", lifted.worst, held.worst,
+			             std::abs( held.worst - lifted.worst )/lifted.worst );
+			std::fflush( stdout );
+			// The hold's verdict is the solve's: the same count past the
+			// criterion and the same worst element. Not the same digits: they
+			// part by 8.8e-8 in double and 8.3e-8 in single, not located
+			// (M-590).
+			BOOST_TEST_REQUIRE( !held.worstElements.empty() );
+			BOOST_TEST_REQUIRE( !lifted.worstElements.empty() );
+			BOOST_TEST( ( held.past == lifted.past
+			              && held.worstElements.front().element == lifted.worstElements.front().element ),
+				"a solver holding the answer reads c_K/lambda_K " << held.worst << " where its solve "
+				"reads " << lifted.worst << ", so the hold does not read the state as a solve does" );
+			BOOST_TEST( folded.past > 0, "no element has folded under the mirror's stabilisation at " << peak
+				<< " (worst c_K/lambda_K " << folded.worst << "), so this case does not exercise a following tau" );
+			BOOST_TEST( lifted.past == 0, lifted.past << " elements stay folded under theta = 10 (worst c_K/lambda_K "
+				<< lifted.worst << ")" );
+		}
 		std::vector<double> const &history = following->solver->newtonResiduals();
 		std::string why;
 		if ( tailIsReadable( history ) )
@@ -6346,6 +6416,85 @@ BOOST_AUTO_TEST_CASE( theAppliedOperatorIsLinear )
 		            "term of the residual is evaluated at the moved state x + s t and subtracted, where holding it "
 		            "out (applyRetainedJacobian()) leaves nothing of the moved state's size" );
 	}
+}
+
+/*
+ * THE REMAINDER'S EXTERIOR LOAD IS THE REMAINDER'S, TO WORKING PRECISION
+ * (MEASUREMENTS.md M-583, M-586): under the filament split the flux rows'
+ * load on Gamma_h transfers -( g - psi_c ), g the modal sum sum a_n C_n -- the
+ * whole flux on Gamma, of psi_c's size -- so the load is the remainder's only
+ * if the difference is formed before real_t rounds it, and on Gamma, where a
+ * transfer path's endpoint lies only to real_t's rounding while psi_c varies
+ * across Gamma at its own rate. geq's mirror in the
+ * fixed-radius gauge, k = 2, level 0: the solver's load (its residual at the
+ * zero state, flux rows) against the same load assembled here from the
+ * remainder formed in double at each endpoint moved onto Gamma -- the solver's
+ * own path, coefficients, modes and conductor field -- under C u ||load||. C counts the roundings a row's entry
+ * takes: each of a row's terms is a face point's value rounded once, weighted
+ * and summed, so four roundings a term, and a row of the flux block meets at
+ * most two faces of Gamma_h, each at the rule's points (2k, as the solver's).
+ * One bound in both builds.
+ */
+BOOST_AUTO_TEST_CASE( theExteriorLoadIsTheRemaindersToWorkingPrecision )
+{
+	Options o;
+	o.order = 2;
+	o.level = 0;
+	o.stem = borderStem;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	meq::GradShafranovSolver &solver = *run->solver;
+
+	std::vector<double> const coefficients = solver.exteriorCoefficients();
+	meq::ExteriorDtN const *dtn = run->dtn.get();
+	meq::ConductorField const *filaments = &run->filaments;
+	int const first = meq::ExteriorDtN::firstMode();
+	mfem::PathTraceCoefficient remainder( *run->domain->path, [ & ]( mfem::Vector const &x )
+	{
+		double radius = static_cast<double>( x( 0 ) ), z = static_cast<double>( x( 1 ) );
+		double const rho = std::hypot( radius, z );
+		radius *= rhoGamma/rho;
+		z *= rhoGamma/rho;
+		double total = 0.0;
+		for ( std::size_t i = 0; i < coefficients.size(); ++i )
+			total += coefficients[ i ]*dtn->basis( first + static_cast<int>( i ), radius, z );
+		return static_cast<mfem::real_t>( -( total - filaments->psi( radius, z ) ) );
+	} );
+	mfem::Vector reference( solver.fluxSpace().GetVSize() );
+	reference = 0.0;
+	{
+		mfem::LinearForm form;
+		form.Update( &solver.fluxSpace(), reference, 0 );
+		form.UseDevice( false );
+		form.AddBdrFaceIntegrator( new mfem::VectorBoundaryFluxLFIntegrator( remainder, 1.0 ),
+		                           run->domain->gammaHMarker );
+		form.Assemble();
+	}
+
+	mfem::Vector zero( solver.state() ), residual;
+	zero = 0.0;
+	solver.evaluateResidual( zero, residual );
+	// The residual is R( x ) = F( x ) - b: its flux rows at the zero state are
+	// minus the load.
+	double miss = 0.0, size = 0.0;
+	for ( int i = 0; i < reference.Size(); ++i )
+	{
+		double const d = static_cast<double>( residual( i ) ) + static_cast<double>( reference( i ) );
+		miss += d*d;
+		size += static_cast<double>( reference( i ) )*static_cast<double>( reference( i ) );
+	}
+	miss = std::sqrt( miss );
+	size = std::sqrt( size );
+	double const u = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+	int const points = mfem::IntRules.Get( mfem::Geometry::SEGMENT, 2*o.order ).GetNPoints();
+	double const bound = 4.0*2.0*points*u*size;
+	std::printf( "\n  THE REMAINDER'S EXTERIOR LOAD: the solver's against the remainder formed in double, %.3e "
+	             "of a load of %.3e, against C u ||load|| = %.3e\n", miss, size, bound );
+	std::fflush( stdout );
+	BOOST_TEST( miss <= bound, "the solver's exterior load misses the remainder's by " << miss << " of a load of "
+	            << size << ": the whole flux on Gamma is rounded to real_t before psi_c is subtracted from it, so "
+	            "the remainder carries that rounding, or psi_c is read off Gamma where the path's endpoint lies; forming "
+	            "g - psi_c in double, on Gamma, before rounding fixes it" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
