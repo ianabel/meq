@@ -818,7 +818,11 @@ namespace
 		/// the current column reads; the counts above are the labels' steps'.
 		int scaleBranchChanges = 0;
 		/// Elements crossing a kink of the per-element tau (markKinks())
-		/// within the labels' steps and within the scale's.
+		/// within the labels' steps and within the scale's. Their rows --
+		/// each one's potential rows and its faces' trace rows, all its tau
+		/// reaches -- are left out of the columns' misses and face parts that
+		/// those steps difference, so a column is held where it is a
+		/// derivative and nowhere else.
 		int labelKinks = 0, scaleKinks = 0;
 		int following = 0, facePoints = 0;
 		double axisFacePart = 0.0, boundaryFacePart = 0.0, currentFacePart = 0.0;
@@ -953,12 +957,16 @@ namespace
 		};
 		// The potential and trace rows: a column's domain part is on the
 		// first, and the following tau's face part on both.
-		auto relative = [ & ]( mfem::Vector const &assembled, mfem::Vector const &differenced )
+		std::vector< bool > labelSkip, scaleSkip;
+		auto relative = [ & ]( mfem::Vector const &assembled, mfem::Vector const &differenced,
+		                       std::vector< bool > const &skip )
 		{
 			double error = 0.0;
 			double norm = 0.0;
 			for ( int i = potentialOffset; i < size; ++i )
 			{
+				if ( !skip.empty() && skip[ static_cast< std::size_t >( i ) ] )
+					continue;
 				double const e = assembled( i ) - differenced( i );
 				error += e*e;
 				norm += assembled( i )*assembled( i );
@@ -1004,6 +1012,34 @@ namespace
 		faceStep = -1;
 		check.labelKinks = countKinked( labelKinked );
 		check.scaleKinks = countKinked( scaleKinked );
+		// The rows a kinked element's tau reaches: its potential rows and the
+		// trace rows of its faces.
+		auto rowsOf = [ & ]( std::vector< bool > const &kinked )
+		{
+			std::vector< bool > skip( static_cast< std::size_t >( size ), false );
+			mfem::FiniteElementSpace &trace = solver.traceSpace();
+			mfem::Mesh const &elements = *potential.GetMesh();
+			mfem::Array< int > dofs, faces, orientation;
+			for ( std::size_t e = 0; e < kinked.size(); ++e )
+			{
+				if ( !kinked[ e ] )
+					continue;
+				int const element = static_cast< int >( e );
+				potential.GetElementVDofs( element, dofs );
+				for ( int i = 0; i < dofs.Size(); ++i )
+					skip[ static_cast< std::size_t >( potentialOffset + dofs[ i ] ) ] = true;
+				elements.GetElementEdges( element, faces, orientation );
+				for ( int f = 0; f < faces.Size(); ++f )
+				{
+					trace.GetFaceVDofs( faces[ f ], dofs );
+					for ( int i = 0; i < dofs.Size(); ++i )
+						skip[ static_cast< std::size_t >( traceOffset + dofs[ i ] ) ] = true;
+				}
+			}
+			return skip;
+		};
+		labelSkip = rowsOf( labelKinked );
+		scaleSkip = rowsOf( scaleKinked );
 		auto currentDifference = [ & ]( double ua, double ub )
 		{
 			labels( axis + h*ua, boundary + h*ub, scale );
@@ -1081,13 +1117,13 @@ namespace
 			mfem::Vector column;
 			Pieces out{};
 			BOOST_REQUIRE( solver.assembleNormalisationColumn( at, true, column ) );
-			out.axisColumn = relative( column, dAxis );
+			out.axisColumn = relative( column, dAxis, labelSkip );
 			BOOST_REQUIRE( solver.assembleNormalisationColumn( at, false, column ) );
-			out.boundaryColumn = relative( column, dBoundary );
+			out.boundaryColumn = relative( column, dBoundary, labelSkip );
 			if ( all )
 			{
 				solver.assembleCurrentColumn( at, column );
-				check.currentColumn = relative( column, dScale );
+				check.currentColumn = relative( column, dScale, scaleSkip );
 			}
 			mfem::Vector row;
 			solver.assembleCurrentRow( at, row );
@@ -1113,11 +1149,13 @@ namespace
 			pose( plain, 0.0 );
 			labels( axis, boundary, scale );
 			mfem::Vector followed, without;
-			auto part = [ & ]( mfem::Vector const &a, mfem::Vector const &b )
+			auto part = [ & ]( mfem::Vector const &a, mfem::Vector const &b, std::vector< bool > const &skip )
 			{
 				double difference = 0.0, norm = 0.0;
 				for ( int i = potentialOffset; i < potentialEnd; ++i )
 				{
+					if ( !skip.empty() && skip[ static_cast< std::size_t >( i ) ] )
+						continue;
 					difference += ( a( i ) - b( i ) )*( a( i ) - b( i ) );
 					norm += a( i )*a( i );
 				}
@@ -1127,11 +1165,11 @@ namespace
 			{
 				BOOST_REQUIRE( solver.assembleNormalisationColumn( at, axisSlot, followed ) );
 				BOOST_REQUIRE( plain.assembleNormalisationColumn( at, axisSlot, without ) );
-				( axisSlot ? check.axisFacePart : check.boundaryFacePart ) = part( followed, without );
+				( axisSlot ? check.axisFacePart : check.boundaryFacePart ) = part( followed, without, labelSkip );
 			}
 			solver.assembleCurrentColumn( at, followed );
 			plain.assembleCurrentColumn( at, without );
-			check.currentFacePart = part( followed, without );
+			check.currentFacePart = part( followed, without, scaleSkip );
 		}
 		Pieces const outerOff = assembled( 0.0, 1.0, false );
 		Pieces const innerOff = assembled( 1.0, 0.0, false );
@@ -2487,18 +2525,22 @@ BOOST_AUTO_TEST_CASE( thePerElementTausAssembledJacobianIsTheDerivative )
 /// THE FOLLOWING TAU'S BORDER COLUMNS ARE THE BORDERED RESIDUAL'S DERIVATIVES
 /// ON THE CUT RULE: bothLabelsBorderColumnsAreTheBorderedResidualsDerivatives'
 /// check and bound, with setTauFollowsReaction() on, at j = 2
-/// (followingOrder), the labels and the scale differenced at the format's
-/// step: psi_inner's and psi_bnd's columns, whose face term is
-/// ( ds/dT_K ) dT_K/d label -- the element mean's interior part, and on a cut
-/// element the rule's own motion along the label that cuts it -- the
-/// current column, the current row and both corners. THE POWER: each column's face part -- the
+/// (followingOrder), at the format's step: psi_inner's and psi_bnd's
+/// columns, whose face term is ( ds/dT_K ) dT_K/d label -- the element
+/// mean's interior part, and on a cut element the rule's own motion along
+/// the label that cuts it -- the current column, the current row and both
+/// corners. THE POWER: each column's face part -- the
 /// column less a twin's with no following tau at the same state -- less the
 /// column's miss is held above the bound, since a column without the part
 /// would miss by at least that, so it would fail. THE PRECONDITION: no
-/// element crosses a kink of the per-element tau (markKinks()) within the
-/// labels' steps for their pieces and within the scale's for the current
-/// column, and none changes class, each relaxed by the phase on its own;
-/// a case with no phase meeting it is skipped, and a majority must meet it.
+/// element changes class within any step, relaxed by the phase, and every
+/// case meets it. THE KINKS: an element crossing a kink of the per-element
+/// tau (markKinks()) within the labels' steps, or within the scale's, has
+/// no derivative there, so its rows are left out of the columns those steps
+/// difference (BorderCheck::labelKinks); the labels' pieces and the current
+/// column each take the first phase where none crosses, and where every
+/// phase has one, the phase with the fewest, its count printed. The power
+/// is read on the rows that are checked.
 /// The conductor split's face reading is the assembled check's and the
 /// reading check's, so it is not repeated here.
 BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDerivatives )
@@ -2506,36 +2548,45 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 	double const bound = 1.0e-3;
 	/*
 	 * THE LABELS' AND THE SCALE'S STEPS ARE THE FORMAT'S, THE CUBE ROOT OF
-	 * EPSILON, not the box's 6e-4 and 1e-2: a label moves the normalised flux
-	 * at every point of the plasma, so at 6e-4 some point of T_K's rule
-	 * crosses a sign change of c within the step at every phase (markKinks());
-	 * at the format's step none does, and the difference's truncation and
-	 * rounding are balanced for the build.
+	 * EPSILON, which balances the difference's truncation and rounding for
+	 * the build. A label moves the normalised flux at every point of the
+	 * plasma, and at j = 2 c vanishes at both labels, so a cut element's
+	 * inside rule, 1600 to 16000 points, has points reading c near zero:
+	 * some change the sign of c within any step, a kink of T_K, and their
+	 * elements' rows are left out (BorderCheck::labelKinks) -- in double 0
+	 * to 2 elements at the format's step, 26 to 60 at the box's 6e-4. The
+	 * box's steps, 6e-4 and 1e-2, are not taken: at 6e-4 psi_inner's corner
+	 * at k = 1, whose interior part is 1e-4 to 1e-3 here against 3e-2 at
+	 * k >= 2, misses by 1.1e-3 in double (sigma -1) where the format's step
+	 * reads 2.5e-8.
 	 */
 	double const formatStep = std::cbrt( static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() ) );
-	double const currentScaleStep = formatStep;
 	meq::ConductorField const *const split = nullptr;
-	int cases = 0, labelsMet = 0, scaleMet = 0;
+	int cases = 0, met = 0;
 	for ( double sigma : { 1.0, -1.0 } )
 		for ( int k : { 1, 2, 3 } )
 		{
 			++cases;
 			// The labels' pieces and the current column each take the first
-			// phase meeting their own steps' precondition.
+			// phase where no element changes class and none crosses a kink
+			// within their own steps; failing that, the class-free phase with
+			// the fewest kinked elements, whose rows are left out.
 			std::optional< BorderCheck > labelled, scaled;
 			double labelPhase = 0.0, scalePhase = 0.0;
 			for ( double candidate : followingPhases )
 			{
-				if ( labelled && scaled )
+				if ( labelled && scaled && labelled->labelKinks == 0 && scaled->scaleKinks == 0 )
 					break;
 				BorderCheck const c = checkBorders( k, 16, sigma, followingTheta, split, followingOrder,
-				                                    followingAmplitude, candidate, currentScaleStep, formatStep );
-				if ( !labelled && c.classChanges == 0 && c.labelKinks == 0 )
+				                                    followingAmplitude, candidate, formatStep, formatStep );
+				if ( c.classChanges != 0 )
+					continue;
+				if ( !labelled || c.labelKinks < labelled->labelKinks )
 				{
 					labelled = c;
 					labelPhase = candidate;
 				}
-				if ( !scaled && c.classChanges == 0 && c.scaleKinks == 0 )
+				if ( !scaled || c.scaleKinks < scaled->scaleKinks )
 				{
 					scaled = c;
 					scalePhase = candidate;
@@ -2543,16 +2594,13 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 			}
 			std::string const where = "sigma " + std::to_string( static_cast< int >( sigma ) ) + ", k = "
 			                          + std::to_string( k ) + ( split ? ", the conductor split" : "" ) + ": ";
-			std::printf( "    %sthe labels' pieces at phase %.1f, the current column at phase %.1f\n",
-			             where.c_str(), labelled ? labelPhase : -1.0, scaled ? scalePhase : -1.0 );
-			labelsMet += labelled ? 1 : 0;
-			scaleMet += scaled ? 1 : 0;
+			BOOST_TEST( labelled.has_value(), where << "an element changes class within the steps at every phase" );
 			if ( !labelled )
-				std::printf( "    *** SKIPPED: %severy phase crosses a kink of the per-element tau within the labels' steps\n",
-				             where.c_str() );
-			if ( !scaled )
-				std::printf( "    *** SKIPPED: %severy phase crosses a kink of the per-element tau within the scale's step\n",
-				             where.c_str() );
+				continue;
+			++met;
+			std::printf( "    %sthe labels' pieces at phase %.1f with %d kinked elements' rows left out, the current "
+			             "column at phase %.1f with %d\n", where.c_str(), labelPhase, labelled->labelKinks,
+			             scalePhase, scaled->scaleKinks );
 			auto holds = [ & ]( char const *piece, double miss, double facePart )
 			{
 				std::printf( "    %s: miss %.3e against %.0e; its face part %.3e\n", piece, miss, bound,
@@ -2565,13 +2613,8 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 					BOOST_TEST( facePart - miss > bound, where << piece << "'s face part, " << facePart
 					            << ", less its miss is within the bound: a column without it would pass" );
 			};
-			if ( scaled )
-			{
-				BOOST_TEST( scaled->following > 0, where << "no face point is on the following branch" );
-				holds( "the current column", scaled->currentColumn, scaled->currentFacePart );
-			}
-			if ( !labelled )
-				continue;
+			BOOST_TEST( scaled->following > 0, where << "no face point is on the following branch" );
+			holds( "the current column", scaled->currentColumn, scaled->currentFacePart );
 			BorderCheck const &c = *labelled;
 			holds( "psi_inner's column", c.axisColumn, c.axisFacePart );
 			holds( "psi_bnd's column", c.boundaryColumn, c.boundaryFacePart );
@@ -2581,12 +2624,7 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 			holds( "the psi_inner corner", c.axisCorner, -1.0 );
 			holds( "the psi_bnd corner", c.boundaryCorner, -1.0 );
 		}
-	std::printf( "  the labels' pieces checked on %d of %d cases, the current column on %d\n", labelsMet, cases,
-	             scaleMet );
-	BOOST_TEST( 2*labelsMet > cases, "the labels' steps move a face point's branch at every phase on " << cases - labelsMet
-	            << " of " << cases << " cases: the precondition holds on no majority" );
-	BOOST_TEST( 2*scaleMet > cases, "the scale's step moves a face point's branch at every phase on " << cases - scaleMet
-	            << " of " << cases << " cases: the precondition holds on no majority" );
+	std::printf( "  the border columns checked on %d of %d cases\n", met, cases );
 }
 
 namespace
