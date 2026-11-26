@@ -467,6 +467,9 @@ meq::InverseBandProblem meq::sourceFreeBandProblem( meq::BandFlux flux, double p
 		dFdR.assign( radius.size(), 0.0 );
 		dFdZ.assign( radius.size(), 0.0 );
 	};
+	problem.sourcePsiSlope = []( std::vector<double> const &, std::vector<double> const &,
+	                             std::vector<double> const &radius, std::vector<double> const &,
+	                             std::vector<double> &dFdPsi ) { dFdPsi.assign( radius.size(), 0.0 ); };
 	problem.lowerEnd = meq::polygonEnd( ends.lowerRadius, ends.lowerZ );
 	problem.upperEnd = meq::polygonEnd( ends.upperRadius, ends.upperZ );
 	return problem;

@@ -982,30 +982,68 @@ namespace meq
 		}
 
 		/*
-		 * THE RESIDUAL'S DERIVATIVE IN AN EDGE LEVEL, by a central difference
-		 * at fixed X: the levels move the psi nodes, the psi derivative's
-		 * scale, the edge rows' levels and the psi F is read at, all smooth
-		 * in them, and the residual is cheap. A step of 1e-6 of the band's
-		 * width leaves the difference's truncation at 1e-12 of it, far under
-		 * the band's own; the transpose uses the same vectors, so the pair is
-		 * exactly adjoint.
+		 * THE RESIDUAL'S DERIVATIVES IN THE EDGE LEVELS, EXACT, at fixed X.
+		 * The levels enter four ways, all through psi_i = psi_a + w_b,i
+		 * ( psi_b - psi_a ), w_b,i = ( 1 + xi_i )/2 and w_a,i = 1 - w_b,i:
+		 *  - the flux rows read psi~( X ) - psi_i: -w_i;
+		 *  - the psi derivative is 2/( psi_b - psi_a ) times the reference
+		 *    one, so X_psi scales as 1/Delta, Delta = psi_b - psi_a. D scales
+		 *    with it, a = |X_sigma|^2/( R D ) as Delta, b = X_sigma.X_psi/( R D )
+		 *    not at all, so the divergence d_psi a - d_sigma b is unchanged
+		 *    and g = R/D carries g div as Delta: d( g div )/d Delta = g div/Delta;
+		 *  - F is read at psi_i: F_psi w_i;
+		 *  - every other row (arc length, interfaces, ends' heights) reads
+		 *    sigma derivatives and positions only: zero.
+		 * The tangent and its transpose use the same two columns, so the pair
+		 * is exactly adjoint.
 		 */
-		std::vector<double> levelDerivative( InverseBandProblem const &problem, InverseBandSolution const &solution,
-		                                     bool inner )
+		void levelColumns( InverseBandProblem const &problem, InverseBandSolution const &solution,
+		                   std::vector<double> &inner, std::vector<double> &outer )
 		{
-			double const step = 1.0e-6*std::abs( problem.psiOuter - problem.psiInner );
-			std::vector<double> plus, minus;
-			for ( int sign : { 1, -1 } )
+			std::size_t const np = solution.psiAxis.size(), ns = solution.sigmaAxis.size(), n = np*ns;
+			double const first = solution.psiAxis.nodes.front(), last = solution.psiAxis.nodes.back();
+			double const width = last - first;
+			std::vector<std::size_t> fluxNodes, fluxRows, sourceNodes;
+			tangentRows( solution, fluxNodes, fluxRows, sourceNodes );
+			auto weightOuter = [ & ]( std::size_t node ) { return ( solution.psiAxis.nodes[ node/ns ] - first )/width; };
+			inner.assign( 2*n, 0.0 );
+			outer.assign( 2*n, 0.0 );
+			for ( std::size_t k = 0; k < fluxRows.size(); ++k )
 			{
-				InverseBandProblem moved = problem;
-				( inner ? moved.psiInner : moved.psiOuter ) += sign*step;
-				BandAxis const psiAxis = chebyshevAxis( solution.psiAxis.size(), moved.psiInner, moved.psiOuter );
-				inverseBandResidual( moved, psiAxis, solution.sigmaAxis, solution.radius, solution.z,
-				                     sign > 0 ? plus : minus );
+				double const w = weightOuter( fluxNodes[ k ] );
+				inner[ fluxRows[ k ] ] = -( 1.0 - w );
+				outer[ fluxRows[ k ] ] = -w;
 			}
-			for ( std::size_t m = 0; m < plus.size(); ++m )
-				plus[ m ] = ( plus[ m ] - minus[ m ] )/( 2.0*step );
-			return plus;
+			if ( sourceNodes.empty() )
+				return;
+			if ( !problem.sourcePsiSlope )
+				throw std::invalid_argument( "meq::inverseBandTangent: the edge levels move every interior node's psi, "
+				                             "and the problem has no sourcePsiSlope to say how F moves with it" );
+			// g div at fixed X: the residual's interior rows less F.
+			std::vector<double> residual;
+			inverseBandResidual( problem, solution.psiAxis, solution.sigmaAxis, solution.radius, solution.z, residual );
+			std::vector<double> psi, sigma, radius, z, value, dFdR, dFdZ, dFdPsi;
+			for ( std::size_t node : sourceNodes )
+			{
+				psi.push_back( solution.psiAxis.nodes[ node/ns ] );
+				sigma.push_back( solution.sigmaAxis.nodes[ node%ns ] );
+				radius.push_back( solution.radius[ node ] );
+				z.push_back( solution.z[ node ] );
+			}
+			problem.source( psi, sigma, radius, z, value, dFdR, dFdZ );
+			problem.sourcePsiSlope( psi, sigma, radius, z, dFdPsi );
+			if ( value.size() != sourceNodes.size() || dFdPsi.size() != sourceNodes.size() )
+				throw std::logic_error( "meq::inverseBandTangent: the source callbacks answered for "
+				                        + std::to_string( value.size() ) + " and " + std::to_string( dFdPsi.size() )
+				                        + " of " + std::to_string( sourceNodes.size() ) + " nodes" );
+			for ( std::size_t k = 0; k < sourceNodes.size(); ++k )
+			{
+				std::size_t const node = sourceNodes[ k ];
+				double const w = weightOuter( node );
+				double const scaled = ( residual[ node ] - value[ k ] )/width;
+				inner[ node ] = -scaled + dFdPsi[ k ]*( 1.0 - w );
+				outer[ node ] = scaled + dFdPsi[ k ]*w;
+			}
 		}
 	}
 
@@ -1040,14 +1078,12 @@ namespace meq
 			rhs[ fluxRows[ k ] ] -= direction.flux[ k ];
 		for ( std::size_t k = 0; k < sourceNodes.size(); ++k )
 			rhs[ sourceNodes[ k ] ] -= direction.source[ k ];
-		for ( bool inner : { true, false } )
+		if ( direction.psiInner != 0.0 || direction.psiOuter != 0.0 )
 		{
-			double const d = inner ? direction.psiInner : direction.psiOuter;
-			if ( d == 0.0 )
-				continue;
-			std::vector<double> const column = levelDerivative( problem, solution, inner );
+			std::vector<double> inner, outer;
+			levelColumns( problem, solution, inner, outer );
 			for ( std::size_t m = 0; m < rhs.size(); ++m )
-				rhs[ m ] -= column[ m ]*d;
+				rhs[ m ] -= inner[ m ]*direction.psiInner + outer[ m ]*direction.psiOuter;
 		}
 		solution.solveJacobian( rhs );
 		dRadius.assign( rhs.begin(), rhs.begin() + static_cast<std::ptrdiff_t>( n ) );
@@ -1074,13 +1110,12 @@ namespace meq
 		bar.source.resize( sourceNodes.size() );
 		for ( std::size_t k = 0; k < sourceNodes.size(); ++k )
 			bar.source[ k ] = -y[ sourceNodes[ k ] ];
-		for ( bool inner : { true, false } )
+		std::vector<double> inner, outer;
+		levelColumns( problem, solution, inner, outer );
+		for ( std::size_t m = 0; m < y.size(); ++m )
 		{
-			std::vector<double> const column = levelDerivative( problem, solution, inner );
-			double sum = 0.0;
-			for ( std::size_t m = 0; m < column.size(); ++m )
-				sum -= column[ m ]*y[ m ];
-			( inner ? bar.psiInner : bar.psiOuter ) = sum;
+			bar.psiInner -= inner[ m ]*y[ m ];
+			bar.psiOuter -= outer[ m ]*y[ m ];
 		}
 		return bar;
 	}
@@ -1734,5 +1769,278 @@ namespace meq
 				inPsi[ k ] = std::max( inPsi[ k ], c );
 				inSigma[ l ] = std::max( inSigma[ l ], c );
 			}
+	}
+	namespace
+	{
+		/// The barycentric interpolation weights at @a at over its domain's
+		/// nodes, first to last: values . weights is chebyshevInterpolate().
+		void interpolationWeights( BandAxis const &axis, double at, std::size_t &first, std::vector<double> &weights )
+		{
+			std::size_t last = 0;
+			axis.domainOf( at, first, last );
+			std::size_t const n = last - first;
+			weights.assign( n + 1, 0.0 );
+			double denominator = 0.0;
+			for ( std::size_t j = 0; j <= n; ++j )
+			{
+				double const gap = at - axis.nodes[ first + j ];
+				if ( gap == 0.0 )
+				{
+					weights.assign( n + 1, 0.0 );
+					weights[ j ] = 1.0;
+					return;
+				}
+				weights[ j ] = lobattoWeight( j, n )/gap;
+				denominator += weights[ j ];
+			}
+			for ( double &w : weights )
+				w /= denominator;
+		}
+
+		/// One point's place in the band: its psi weights over every psi node
+		/// and its sigma weights over its domain's nodes from sigmaFirst.
+		struct BandPoint
+		{
+			std::vector<double> across, along;
+			std::size_t sigmaFirst = 0;
+
+			BandPoint( InverseBandSolution const &band, double psi, double sigma )
+			{
+				std::size_t psiFirst = 0;
+				interpolationWeights( band.psiAxis, psi, psiFirst, across );
+				interpolationWeights( band.sigmaAxis, sigma, sigmaFirst, along );
+			}
+
+			double of( std::vector<double> const &values, std::size_t ns ) const
+			{
+				double sum = 0.0;
+				for ( std::size_t k = 0; k < across.size(); ++k )
+				{
+					if ( across[ k ] == 0.0 )
+						continue;
+					double inner = 0.0;
+					for ( std::size_t l = 0; l < along.size(); ++l )
+						inner += along[ l ]*values[ k*ns + sigmaFirst + l ];
+					sum += across[ k ]*inner;
+				}
+				return sum;
+			}
+
+			void spread( double bar, std::vector<double> &values, std::size_t ns ) const
+			{
+				for ( std::size_t k = 0; k < across.size(); ++k )
+					for ( std::size_t l = 0; l < along.size(); ++l )
+						values[ k*ns + sigmaFirst + l ] += bar*across[ k ]*along[ l ];
+			}
+		};
+
+		/// X and its first derivatives at every node, psi-major.
+		struct BandSlopes
+		{
+			std::vector<double> rp, zp, rs, zs;
+
+			explicit BandSlopes( InverseBandSolution const &band )
+			{
+				std::size_t const np = band.psiAxis.size(), ns = band.sigmaAxis.size();
+				rp.assign( np*ns, 0.0 );
+				zp.assign( np*ns, 0.0 );
+				rs.assign( np*ns, 0.0 );
+				zs.assign( np*ns, 0.0 );
+				for ( std::size_t i = 0; i < np; ++i )
+					for ( std::size_t j = 0; j < ns; ++j )
+					{
+						for ( std::size_t k = 0; k < np; ++k )
+						{
+							rp[ i*ns + j ] += band.psiAxis.derivative[ i*np + k ]*band.radius[ k*ns + j ];
+							zp[ i*ns + j ] += band.psiAxis.derivative[ i*np + k ]*band.z[ k*ns + j ];
+						}
+						for ( std::size_t l = 0; l < ns; ++l )
+						{
+							rs[ i*ns + j ] += band.sigmaAxis.derivative[ j*ns + l ]*band.radius[ i*ns + l ];
+							zs[ i*ns + j ] += band.sigmaAxis.derivative[ j*ns + l ]*band.z[ i*ns + l ];
+						}
+					}
+			}
+		};
+	}
+
+	BandCoordinates bandCoordinatesAt( InverseBandSolution const &band, std::vector<double> const &radius,
+	                                   std::vector<double> const &z, double accuracyTarget )
+	{
+		if ( radius.size() != z.size() )
+			throw std::invalid_argument( "meq::bandCoordinatesAt: as many heights as radii" );
+		if ( !( accuracyTarget >= 0.0 ) )
+			throw std::invalid_argument( "meq::bandCoordinatesAt: the accuracy target must be non-negative" );
+		std::size_t const np = band.psiAxis.size(), ns = band.sigmaAxis.size();
+		double const psiA = band.psiAxis.nodes.front(), psiB = band.psiAxis.nodes.back();
+		double const width = psiB - psiA;
+		double const tolerance = 1.0e-3*( accuracyTarget > 0.0 ? accuracyTarget : bandAccuracyTarget );
+		BandSlopes const slopes( band );
+		double extent = 0.0;
+		for ( std::size_t m = 0; m < np*ns; ++m )
+			extent = std::max( { extent, std::abs( band.radius[ m ] ), std::abs( band.z[ m ] ) } );
+
+		BandCoordinates out;
+		out.psi.resize( radius.size() );
+		out.sigma.resize( radius.size() );
+		for ( std::size_t p = 0; p < radius.size(); ++p )
+		{
+			// From the nearest node.
+			std::size_t nearest = 0;
+			double best = std::numeric_limits<double>::infinity();
+			for ( std::size_t m = 0; m < np*ns; ++m )
+			{
+				double const d = std::hypot( band.radius[ m ] - radius[ p ], band.z[ m ] - z[ p ] );
+				if ( d < best )
+				{
+					best = d;
+					nearest = m;
+				}
+			}
+			double psi = band.psiAxis.nodes[ nearest/ns ], sigma = band.sigmaAxis.nodes[ nearest%ns ];
+			bool settled = false;
+			double missR = 0.0, missZ = 0.0;
+			for ( int iteration = 0; iteration < 50 && !settled; ++iteration )
+			{
+				BandPoint const at( band, psi, sigma );
+				missR = at.of( band.radius, ns ) - radius[ p ];
+				missZ = at.of( band.z, ns ) - z[ p ];
+				double const a = at.of( slopes.rp, ns ), b = at.of( slopes.rs, ns );
+				double const c = at.of( slopes.zp, ns ), d = at.of( slopes.zs, ns );
+				double const determinant = a*d - b*c;
+				double const dPsi = -( d*missR - b*missZ )/determinant;
+				double const dSigma = -( -c*missR + a*missZ )/determinant;
+				if ( !std::isfinite( dPsi ) || !std::isfinite( dSigma ) )
+					break;
+				psi = std::clamp( psi + dPsi, std::min( psiA, psiB ), std::max( psiA, psiB ) );
+				sigma = std::clamp( sigma + dSigma, -1.0, 1.0 );
+				settled = std::abs( dPsi ) <= tolerance*std::abs( width ) && std::abs( dSigma ) <= tolerance;
+			}
+			// Settled on the band's edge or end without reaching the point: outside.
+			if ( settled )
+			{
+				BandPoint const at( band, psi, sigma );
+				double const miss = std::hypot( at.of( band.radius, ns ) - radius[ p ], at.of( band.z, ns ) - z[ p ] );
+				settled = miss <= tolerance*extent;
+			}
+			if ( !settled )
+			{
+				std::ostringstream message;
+				message << "meq::bandCoordinatesAt: ( " << radius[ p ] << ", " << z[ p ]
+				        << " ) is outside the band, or Newton did not settle there (last at psi = " << psi
+				        << ", sigma = " << sigma << ", " << std::hypot( missR, missZ ) << " m off)";
+				throw std::domain_error( message.str() );
+			}
+			out.psi[ p ] = psi;
+			out.sigma[ p ] = sigma;
+		}
+		return out;
+	}
+
+	struct BandCoordinatesTangent::Impl
+	{
+		InverseBandProblem const *problem = nullptr;
+		InverseBandSolution const *band = nullptr;
+		std::vector<BandPoint> points;
+		/// Each point's [ X_psi X_sigma ]^-1, row-major, and w.
+		std::vector<double> inverse, levelWeight;
+
+		BandCoordinates apply( std::vector<double> const &dR, std::vector<double> const &dZ, double dA, double dB ) const
+		{
+			std::size_t const ns = band->sigmaAxis.size();
+			BandCoordinates out;
+			for ( std::size_t p = 0; p < points.size(); ++p )
+			{
+				double const xR = points[ p ].of( dR, ns ), xZ = points[ p ].of( dZ, ns );
+				double const *const j = &inverse[ 4*p ];
+				double const w = levelWeight[ p ];
+				out.psi.push_back( -( j[ 0 ]*xR + j[ 1 ]*xZ ) + ( 1.0 - w )*dA + w*dB );
+				out.sigma.push_back( -( j[ 2 ]*xR + j[ 3 ]*xZ ) );
+			}
+			return out;
+		}
+
+		void transpose( BandCoordinates const &bar, std::vector<double> &rBar, std::vector<double> &zBar,
+		                double &aBar, double &bBar ) const
+		{
+			if ( bar.psi.size() != points.size() || bar.sigma.size() != points.size() )
+				throw std::invalid_argument( "meq::BandCoordinatesTangent: one cotangent per point" );
+			std::size_t const n = band->radius.size(), ns = band->sigmaAxis.size();
+			rBar.assign( n, 0.0 );
+			zBar.assign( n, 0.0 );
+			aBar = 0.0;
+			bBar = 0.0;
+			for ( std::size_t p = 0; p < points.size(); ++p )
+			{
+				double const *const j = &inverse[ 4*p ];
+				double const w = levelWeight[ p ];
+				points[ p ].spread( -( j[ 0 ]*bar.psi[ p ] + j[ 2 ]*bar.sigma[ p ] ), rBar, ns );
+				points[ p ].spread( -( j[ 1 ]*bar.psi[ p ] + j[ 3 ]*bar.sigma[ p ] ), zBar, ns );
+				aBar += ( 1.0 - w )*bar.psi[ p ];
+				bBar += w*bar.psi[ p ];
+			}
+		}
+	};
+
+	BandCoordinatesTangent::BandCoordinatesTangent( InverseBandProblem const &problem,
+	                                                InverseBandSolution const &band, BandCoordinates const &at )
+		: impl( std::make_unique<Impl>() )
+	{
+		if ( at.psi.size() != at.sigma.size() )
+			throw std::invalid_argument( "meq::BandCoordinatesTangent: as many sigma as psi" );
+		impl->problem = &problem;
+		impl->band = &band;
+		std::size_t const ns = band.sigmaAxis.size();
+		double const psiA = band.psiAxis.nodes.front(), width = band.psiAxis.nodes.back() - psiA;
+		BandSlopes const slopes( band );
+		for ( std::size_t p = 0; p < at.psi.size(); ++p )
+		{
+			BandPoint const point( band, at.psi[ p ], at.sigma[ p ] );
+			double const a = point.of( slopes.rp, ns ), b = point.of( slopes.rs, ns );
+			double const c = point.of( slopes.zp, ns ), d = point.of( slopes.zs, ns );
+			double const determinant = a*d - b*c;
+			impl->inverse.insert( impl->inverse.end(),
+			                      { d/determinant, -b/determinant, -c/determinant, a/determinant } );
+			impl->levelWeight.push_back( ( at.psi[ p ] - psiA )/width );
+			impl->points.push_back( point );
+		}
+	}
+
+	BandCoordinatesTangent::~BandCoordinatesTangent() = default;
+	BandCoordinatesTangent::BandCoordinatesTangent( BandCoordinatesTangent && ) noexcept = default;
+	BandCoordinatesTangent &BandCoordinatesTangent::operator=( BandCoordinatesTangent && ) noexcept = default;
+
+	BandCoordinates BandCoordinatesTangent::apply( BandDataDirection const &data ) const
+	{
+		std::vector<double> dR, dZ;
+		inverseBandTangent( *impl->problem, *impl->band, data, dR, dZ );
+		return impl->apply( dR, dZ, data.psiInner, data.psiOuter );
+	}
+
+	BandCoordinates BandCoordinatesTangent::applyToNodes( std::vector<double> const &dRadius,
+	                                                      std::vector<double> const &dZ, double dPsiInner,
+	                                                      double dPsiOuter ) const
+	{
+		if ( dRadius.size() != impl->band->radius.size() || dZ.size() != impl->band->radius.size() )
+			throw std::invalid_argument( "meq::BandCoordinatesTangent: one node motion per node" );
+		return impl->apply( dRadius, dZ, dPsiInner, dPsiOuter );
+	}
+
+	BandDataDirection BandCoordinatesTangent::applyTransposed( BandCoordinates const &bar ) const
+	{
+		std::vector<double> rBar, zBar;
+		double aBar = 0.0, bBar = 0.0;
+		impl->transpose( bar, rBar, zBar, aBar, bBar );
+		BandDataDirection out = inverseBandTangentTranspose( *impl->problem, *impl->band, rBar, zBar );
+		out.psiInner += aBar;
+		out.psiOuter += bBar;
+		return out;
+	}
+
+	void BandCoordinatesTangent::applyToNodesTransposed( BandCoordinates const &bar, std::vector<double> &radiusBar,
+	                                                     std::vector<double> &zBar, double &psiInnerBar,
+	                                                     double &psiOuterBar ) const
+	{
+		impl->transpose( bar, radiusBar, zBar, psiInnerBar, psiOuterBar );
 	}
 }

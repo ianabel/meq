@@ -458,6 +458,55 @@ namespace
 		return out;
 	}
 
+	/*
+	 * The circle's problem with F made to depend on psi, so that the edge
+	 * levels' column carries F_psi as well as the moving psi nodes, and the
+	 * band solved on it at 17 x 13, two sigma domains, from the circle's
+	 * answer.
+	 */
+	meq::InverseBandProblem psiDependent( CircleBand const &band )
+	{
+		meq::InverseBandProblem out = band.problem();
+		double const first = out.psiInner, width = out.psiOuter - out.psiInner;
+		double const amplitude = 0.2;
+		meq::BandSource const source = out.source;
+		out.source = [ source, first, width, amplitude ]( std::vector<double> const &psi, std::vector<double> const &sigma,
+		                                                  std::vector<double> const &r, std::vector<double> const &z,
+		                                                  std::vector<double> &value, std::vector<double> &dFdR,
+		                                                  std::vector<double> &dFdZ )
+		{
+			source( psi, sigma, r, z, value, dFdR, dFdZ );
+			for ( std::size_t m = 0; m < r.size(); ++m )
+				value[ m ] += amplitude*r[ m ]*( psi[ m ] - first )/width;
+			for ( std::size_t m = 0; m < r.size(); ++m )
+				dFdR[ m ] += amplitude*( psi[ m ] - first )/width;
+		};
+		out.sourcePsiSlope = [ width, amplitude ]( std::vector<double> const &, std::vector<double> const &,
+		                                           std::vector<double> const &r, std::vector<double> const &,
+		                                           std::vector<double> &dFdPsi )
+		{
+			dFdPsi.resize( r.size() );
+			for ( std::size_t m = 0; m < r.size(); ++m )
+				dFdPsi[ m ] = amplitude*r[ m ]/width;
+		};
+		return out;
+	}
+
+	meq::InverseBandOptions tangentOptions()
+	{
+		meq::InverseBandOptions options;
+		options.psiNodes = 17;
+		options.sigmaNodes = 13;
+		options.sigmaDomains = 2;
+		return options;
+	}
+
+	meq::InverseBandSolution solvePsiDependent( CircleBand const &band )
+	{
+		meq::InverseBandSolution const circle = solveCircle( band, 17, 13, meq::BandPrecision::Double, 0.0, 2 );
+		return meq::solveInverseBand( psiDependent( band ), tangentOptions(), circle.radius, circle.z );
+	}
+
 	meq::BandDataDirection directionOf( meq::InverseBandSolution const &s )
 	{
 		meq::BandDataDirection d;
@@ -482,14 +531,11 @@ namespace
 BOOST_AUTO_TEST_CASE( theTangentIsTheCentralDifference )
 {
 	CircleBand const band;
-	meq::InverseBandProblem const problem = band.problem();
-	meq::InverseBandSolution const s = solveCircle( band, 17, 13, meq::BandPrecision::Double, 0.0, 2 );
+	meq::InverseBandProblem const problem = psiDependent( band );
+	meq::InverseBandSolution const s = solvePsiDependent( band );
 	std::vector<double> dR, dZ;
 	meq::inverseBandTangent( problem, s, directionOf( s ), dR, dZ );
-	meq::InverseBandOptions options;
-	options.psiNodes = 17;
-	options.sigmaNodes = 13;
-	options.sigmaDomains = 2;
+	meq::InverseBandOptions const options = tangentOptions();
 	double worst = 0.0, scale = 0.0;
 	for ( double e : { 1.0e-3, 1.0e-4 } )
 	{
@@ -507,15 +553,15 @@ BOOST_AUTO_TEST_CASE( theTangentIsTheCentralDifference )
 		BOOST_TEST_MESSAGE( "e = " << e << ": the tangent against the difference " << worst/scale << " of its scale" );
 	}
 	BOOST_TEST( scale > 0.0 );
-	BOOST_TEST( worst <= 1.0e-6*scale );
+	BOOST_TEST( worst <= meq::defaultAccuracyTarget*scale );
 }
 
 /// < bar, E' d > = < E'^T bar, d >, to round-off.
 BOOST_AUTO_TEST_CASE( theTangentsTransposeIsItsAdjoint )
 {
 	CircleBand const band;
-	meq::InverseBandProblem const problem = band.problem();
-	meq::InverseBandSolution const s = solveCircle( band, 17, 13, meq::BandPrecision::Double, 0.0, 2 );
+	meq::InverseBandProblem const problem = psiDependent( band );
+	meq::InverseBandSolution const s = solvePsiDependent( band );
 	meq::BandDataDirection const d = directionOf( s );
 	std::vector<double> dR, dZ;
 	meq::inverseBandTangent( problem, s, d, dR, dZ );
@@ -538,7 +584,133 @@ BOOST_AUTO_TEST_CASE( theTangentsTransposeIsItsAdjoint )
 		right += bar.source[ k ]*d.source[ k ];
 	right += bar.psiInner*d.psiInner + bar.psiOuter*d.psiOuter;
 	BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right );
-	BOOST_TEST( std::abs( left - right ) <= 1.0e-12*size );
+	BOOST_TEST( std::abs( left - right ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
+}
+
+namespace
+{
+	/// Points across the circle band, by the closed form at ( psi, sigma ).
+	void coordinatePoints( CircleBand const &band, std::vector<double> &psi, std::vector<double> &sigma,
+	                       std::vector<double> &radius, std::vector<double> &z )
+	{
+		double const a = band.psiOf( band.innerRadius ), b = band.psiOf( band.outerRadius );
+		for ( double fraction : { 0.03, 0.2, 0.5, 0.85, 0.97 } )
+			for ( double s : { -0.97, -0.6, -0.1, 0.0, 0.35, 0.8, 0.99 } )
+			{
+				psi.push_back( a + fraction*( b - a ) );
+				sigma.push_back( s );
+				double r = 0.0, zz = 0.0;
+				band.exact( psi.back(), s, r, zz );
+				radius.push_back( r );
+				z.push_back( zz );
+			}
+	}
+}
+
+/*
+ * A POINT'S BAND COORDINATES ARE THE CLOSED FORM'S (MC-7): ( psi, sigma ) of
+ * points placed by the circle's own map come back to the band's truncation
+ * at 17 x 13 on two domains, and the band's map at them returns the points to
+ * Newton's tolerance, a thousandth of the target of the extent. Off the
+ * defaults, a looser target stops Newton sooner and still lands within it.
+ * A point outside the band is refused by name.
+ */
+BOOST_AUTO_TEST_CASE( aPointsBandCoordinatesAreTheClosedForm )
+{
+	CircleBand const band;
+	meq::InverseBandSolution const s = solveCircle( band, 17, 13, meq::BandPrecision::Double, 0.0, 2 );
+	std::vector<double> psi, sigma, radius, z;
+	coordinatePoints( band, psi, sigma, radius, z );
+	double const width = s.psiAxis.nodes.back() - s.psiAxis.nodes.front();
+	for ( double target : { meq::defaultAccuracyTarget, 1.0e-4 } )
+	{
+		meq::BandCoordinates const at = meq::bandCoordinatesAt( s, radius, z, target );
+		double worstPsi = 0.0, worstSigma = 0.0, worstPoint = 0.0;
+		for ( std::size_t p = 0; p < psi.size(); ++p )
+		{
+			worstPsi = std::max( worstPsi, std::abs( at.psi[ p ] - psi[ p ] )/width );
+			worstSigma = std::max( worstSigma, std::abs( at.sigma[ p ] - sigma[ p ] ) );
+			double r = 0.0, zz = 0.0;
+			s.at( at.psi[ p ], at.sigma[ p ], r, zz );
+			worstPoint = std::max( worstPoint, std::hypot( r - radius[ p ], zz - z[ p ] ) );
+		}
+		BOOST_TEST_MESSAGE( "target " << target << ": psi " << worstPsi << " of the width, sigma " << worstSigma
+		                              << ", the map back at the points " << worstPoint << " m" );
+		BOOST_TEST( worstPsi <= target );
+		BOOST_TEST( worstSigma <= target );
+		BOOST_TEST( worstPoint <= 1.0e-3*target );
+	}
+	BOOST_CHECK_THROW( meq::bandCoordinatesAt( s, { band.centre + 0.3 }, { 0.0 } ), std::domain_error );
+	BOOST_CHECK_THROW( meq::bandCoordinatesAt( s, { band.centre + 0.7 }, { 0.6 } ), std::domain_error );
+}
+
+/*
+ * THE COORDINATES' TANGENT AT FIXED ( R, Z ) IS THEIR CENTRAL DIFFERENCE: the
+ * band's data moved as in theTangentIsTheCentralDifference, the band re-solved
+ * at its frozen counts, the same points' coordinates found again, and
+ * ( +e - -e )/2e against BandCoordinatesTangent::apply(); its transpose by the
+ * dot-product test.
+ */
+BOOST_AUTO_TEST_CASE( theCoordinatesTangentIsTheCentralDifference )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = psiDependent( band );
+	meq::InverseBandSolution const s = solvePsiDependent( band );
+	std::vector<double> psi, sigma, radius, z;
+	coordinatePoints( band, psi, sigma, radius, z );
+	meq::BandCoordinates const at = meq::bandCoordinatesAt( s, radius, z );
+	meq::BandCoordinatesTangent const tangent( problem, s, at );
+	meq::BandDataDirection const d = directionOf( s );
+	meq::BandCoordinates const exact = tangent.apply( d );
+	double const width = s.psiAxis.nodes.back() - s.psiAxis.nodes.front();
+	double worst = 0.0;
+	for ( double e : { 1.0e-3, 1.0e-4 } )
+	{
+		meq::BandCoordinates sides[ 2 ];
+		for ( int side : { 0, 1 } )
+		{
+			double const step = side == 0 ? e : -e;
+			meq::InverseBandSolution const solved = meq::solveInverseBand( moved( problem, step ), tangentOptions(),
+			                                                               s.radius, s.z );
+			sides[ side ] = meq::bandCoordinatesAt( solved, radius, z );
+		}
+		double psiScale = 0.0, sigmaScale = 0.0, psiError = 0.0, sigmaError = 0.0;
+		for ( std::size_t p = 0; p < radius.size(); ++p )
+		{
+			psiScale = std::max( psiScale, std::abs( exact.psi[ p ] ) );
+			sigmaScale = std::max( sigmaScale, std::abs( exact.sigma[ p ] ) );
+			psiError = std::max( psiError, std::abs( ( sides[ 0 ].psi[ p ] - sides[ 1 ].psi[ p ] )/( 2.0*e )
+			                                         - exact.psi[ p ] ) );
+			sigmaError = std::max( sigmaError, std::abs( ( sides[ 0 ].sigma[ p ] - sides[ 1 ].sigma[ p ] )/( 2.0*e )
+			                                             - exact.sigma[ p ] ) );
+		}
+		BOOST_TEST_MESSAGE( "e = " << e << ": d psi " << psiError/psiScale << " of its scale " << psiScale
+		                           << " (the width " << width << "), d sigma " << sigmaError/sigmaScale
+		                           << " of its scale " << sigmaScale );
+		worst = std::max( psiError/psiScale, sigmaError/sigmaScale );
+	}
+	BOOST_TEST( worst <= meq::defaultAccuracyTarget );
+
+	// < bar, C' d > = < C'^T bar, d >.
+	meq::BandCoordinates bar;
+	for ( std::size_t p = 0; p < radius.size(); ++p )
+	{
+		bar.psi.push_back( std::cos( 0.3*static_cast<double>( p ) ) );
+		bar.sigma.push_back( std::sin( 0.7*static_cast<double>( p ) + 0.2 ) );
+	}
+	meq::BandDataDirection const dataBar = tangent.applyTransposed( bar );
+	double left = 0.0, size = 0.0, right = dataBar.psiInner*d.psiInner + dataBar.psiOuter*d.psiOuter;
+	for ( std::size_t p = 0; p < radius.size(); ++p )
+	{
+		left += bar.psi[ p ]*exact.psi[ p ] + bar.sigma[ p ]*exact.sigma[ p ];
+		size += std::abs( bar.psi[ p ]*exact.psi[ p ] ) + std::abs( bar.sigma[ p ]*exact.sigma[ p ] );
+	}
+	for ( std::size_t k = 0; k < d.flux.size(); ++k )
+		right += dataBar.flux[ k ]*d.flux[ k ];
+	for ( std::size_t k = 0; k < d.source.size(); ++k )
+		right += dataBar.source[ k ]*d.source[ k ];
+	BOOST_TEST_MESSAGE( "< bar, C' d > " << left << ", < C'^T bar, d > " << right );
+	BOOST_TEST( std::abs( left - right ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
 }
 
 /// The options off their defaults, and the refusals.

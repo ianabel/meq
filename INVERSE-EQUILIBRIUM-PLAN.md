@@ -188,16 +188,36 @@ E′ is the derivative of X with respect to MEQ's state and MaNTA's inputs:
 - **Through F:** the profiles, φ, and the held labels.
 
 Each direction is one solve with the inverse system's Jacobian, which is already
-factored at convergence (`InverseBandSolution::solveJacobian()`). This replaces
-MC-6's dual-number differentiation of the extraction. B's tangent at a node
-has two parts. One is q_h's own state derivative at the node. The other is the
-node's motion, δX from that solve, times ∇q_h. dR/dV's tangent follows its
-formula:
-- δa from B's tangent at each point it reads, the quadrature's included;
-- δn, δt and δκ from the nodes' and quadrature points' motion δX, through the
-  line's σ-derivatives;
-- δc from the same pins and integral, differentiated;
-- δV′ from δX, since V′ stays the band's.
+factored at convergence (`InverseBandSolution::solveJacobian()`), and its
+transpose one transposed solve on the same factors (`meq::inverseBandTangent()`,
+`meq::inverseBandTangentTranspose()`). This replaces MC-6's dual-number
+differentiation of the extraction. The counts are frozen and δX is at fixed
+node index, the ψ nodes riding the edge levels. The levels' column of R_data is
+exact: the flux rows' −w_i, the interior rows' g·div/Δ (X_ψ scales as 1/Δ, Δ
+= ψ_b − ψ_a, and g·div as Δ), and F_ψ w_i, from the problem's
+`sourcePsiSlope`.
+
+The slots' tangent (`meq::InverseBandFamilyTangent`) is built once per state,
+a small dense matrix per line, and applied to any number of directions, with
+its transpose on the same matrices. A line at fixed ψ_N sits at a fixed place
+across the band, so it rides the levels too.
+- R_j, Z_j, R_mid: δX at the point plus X_σ δσ, with δσ₀ = −δZ(σ₀)/Z_σ and each
+  node's σ_j moving as (1 ± s_j) δσ₀.
+- B at every point it is read: q_h's own state derivative there, given at the
+  tangent's read points, plus ∇q_h times the point's motion. The throats are
+  the same extrapolation of three points inside, differentiated.
+- dR_mid/dψ (DM4's dR_mid/dx, times dψ/dx) by the q_h route: a/n_R at σ₀,
+  a = 1/(R|B|) from q_h and n the line's normal. That is first σ-derivatives
+  of the map and ∇q_h, with no ψ-derivative of the band.
+- V′ from δX and δX_ψ, the ψ scale's motion with the levels included, since V′
+  stays the band's; L per half from δ|X_σ| and δσ₀.
+- dR/dV is not a DM4 slot and is not linearised.
+
+MC-7 reads MaNTA's φ(ψ_N, s) at points (R, Z) inside the band:
+`meq::bandCoordinatesAt()` inverts the map by a 2×2 Newton per point, its stop
+a thousandth of the accuracy target. `meq::BandCoordinatesTangent` gives
+(δψ, δσ) at fixed (R, Z), −[X_ψ X_σ]⁻¹ δX plus the levels' motion of ψ, and its
+transpose.
 
 ## 3. Stages
 
