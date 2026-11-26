@@ -165,6 +165,22 @@ Raised 2026-11-25, measured on inverse-band (19fd2f0, psi~ read in double).
   a floor of its own.
 
 ================================================================================
+IE-3's tangents owe their single-precision runs (postponed)
+Raised 2026-11-25, on ie3: single-precision work is parked, the first
+coupled run is in double, and the build slots are two.
+================================================================================
+
+  WHAT IS OWED. The same tests at the same bounds in the single build:
+  InverseBandTests' theTangentIsTheCentralDifference,
+  theTangentsTransposeIsItsAdjoint, aPointsBandCoordinatesAreTheClosedForm and
+  theCoordinatesTangentIsTheCentralDifference, and InverseBandFamilyTests'
+  theMidplaneSlopeIsTheClosedForm, theFamilysTangentIsTheCentralDifference and
+  theFamilysTangentsTransposeIsItsAdjoint. All are on the circle, whose
+  callbacks are double, and the band's Newton and LU run in double in both
+  builds, so single is expected to reproduce double; that has not been run.
+  The single build compiles them.
+
+================================================================================
 SECOND: the diverted machine at j = 0 does not converge under refinement
 Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-452). Before CE-4,
 whose limited-against-diverted max sits on this case (EDGE-NEWTON-PLAN.md

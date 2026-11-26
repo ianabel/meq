@@ -627,7 +627,8 @@ namespace meq
 
 			double tolerance = options.stepTolerance;
 			if ( tolerance == 0.0 )
-				tolerance = std::max( 1.0e-3*( options.accuracyTarget > 0.0 ? options.accuracyTarget : bandAccuracyTarget ),
+				tolerance = std::max( bandStepToleranceFor( options.accuracyTarget > 0.0 ? options.accuracyTarget
+				                                                                     : bandAccuracyTarget ),
 				                      64.0*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
 				                                     options.dataEpsilon ) );
 			int const maxIterations = options.maxIterations > 0 ? options.maxIterations : 30;
@@ -1874,7 +1875,7 @@ namespace meq
 		std::size_t const np = band.psiAxis.size(), ns = band.sigmaAxis.size();
 		double const psiA = band.psiAxis.nodes.front(), psiB = band.psiAxis.nodes.back();
 		double const width = psiB - psiA;
-		double const tolerance = 1.0e-3*( accuracyTarget > 0.0 ? accuracyTarget : bandAccuracyTarget );
+		double const tolerance = bandStepToleranceFor( accuracyTarget > 0.0 ? accuracyTarget : bandAccuracyTarget );
 		BandSlopes const slopes( band );
 		double extent = 0.0;
 		for ( std::size_t m = 0; m < np*ns; ++m )

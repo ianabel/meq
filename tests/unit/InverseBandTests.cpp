@@ -663,8 +663,12 @@ BOOST_AUTO_TEST_CASE( theCoordinatesTangentIsTheCentralDifference )
 	meq::BandDataDirection const d = directionOf( s );
 	meq::BandCoordinates const exact = tangent.apply( d );
 	double const width = s.psiAxis.nodes.back() - s.psiAxis.nodes.front();
-	double worst = 0.0;
-	for ( double e : { 1.0e-3, 1.0e-4 } )
+	// Central differences at 2e and e and their Richardson extrapolation,
+	// truncation e^4, bounded by the band's step tolerance, the kept LU's
+	// accuracy, as theFamilysTangentIsTheCentralDifference.
+	std::vector<meq::BandCoordinates> central;
+	double const base = 1.0e-3;
+	for ( double e : { 2.0*base, base } )
 	{
 		meq::BandCoordinates sides[ 2 ];
 		for ( int side : { 0, 1 } )
@@ -674,22 +678,34 @@ BOOST_AUTO_TEST_CASE( theCoordinatesTangentIsTheCentralDifference )
 			                                                               s.radius, s.z );
 			sides[ side ] = meq::bandCoordinatesAt( solved, radius, z );
 		}
-		double psiScale = 0.0, sigmaScale = 0.0, psiError = 0.0, sigmaError = 0.0;
+		meq::BandCoordinates difference;
 		for ( std::size_t p = 0; p < radius.size(); ++p )
 		{
-			psiScale = std::max( psiScale, std::abs( exact.psi[ p ] ) );
-			sigmaScale = std::max( sigmaScale, std::abs( exact.sigma[ p ] ) );
-			psiError = std::max( psiError, std::abs( ( sides[ 0 ].psi[ p ] - sides[ 1 ].psi[ p ] )/( 2.0*e )
-			                                         - exact.psi[ p ] ) );
-			sigmaError = std::max( sigmaError, std::abs( ( sides[ 0 ].sigma[ p ] - sides[ 1 ].sigma[ p ] )/( 2.0*e )
-			                                             - exact.sigma[ p ] ) );
+			difference.psi.push_back( ( sides[ 0 ].psi[ p ] - sides[ 1 ].psi[ p ] )/( 2.0*e ) );
+			difference.sigma.push_back( ( sides[ 0 ].sigma[ p ] - sides[ 1 ].sigma[ p ] )/( 2.0*e ) );
 		}
-		BOOST_TEST_MESSAGE( "e = " << e << ": d psi " << psiError/psiScale << " of its scale " << psiScale
-		                           << " (the width " << width << "), d sigma " << sigmaError/sigmaScale
-		                           << " of its scale " << sigmaScale );
-		worst = std::max( psiError/psiScale, sigmaError/sigmaScale );
+		central.push_back( difference );
 	}
-	BOOST_TEST( worst <= meq::defaultAccuracyTarget );
+	double worst = 0.0;
+	for ( bool psiPart : { true, false } )
+	{
+		double scale = 0.0, coarse = 0.0, fine = 0.0, extrapolated = 0.0;
+		for ( std::size_t p = 0; p < radius.size(); ++p )
+		{
+			double const x = psiPart ? exact.psi[ p ] : exact.sigma[ p ];
+			double const c0 = psiPart ? central[ 0 ].psi[ p ] : central[ 0 ].sigma[ p ];
+			double const c1 = psiPart ? central[ 1 ].psi[ p ] : central[ 1 ].sigma[ p ];
+			scale = std::max( scale, std::abs( x ) );
+			coarse = std::max( coarse, std::abs( c0 - x ) );
+			fine = std::max( fine, std::abs( c1 - x ) );
+			extrapolated = std::max( extrapolated, std::abs( ( 4.0*c1 - c0 )/3.0 - x ) );
+		}
+		BOOST_TEST_MESSAGE( ( psiPart ? "d psi" : "d sigma" ) << ": scale " << scale << " (the width " << width
+		                    << "); central at 2e " << coarse/scale << ", at e " << fine/scale << ", Richardson "
+		                    << extrapolated/scale );
+		worst = std::max( worst, extrapolated/scale );
+	}
+	BOOST_TEST( worst <= 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget ) );
 
 	// < bar, C' d > = < C'^T bar, d >.
 	meq::BandCoordinates bar;

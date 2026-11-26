@@ -330,6 +330,15 @@ namespace meq
 	/// InverseBandOptions::accuracyTarget's default.
 	inline constexpr double bandAccuracyTarget = defaultAccuracyTarget;
 
+	/// The Newton step the band stops on for an accuracy target, before the
+	/// precisions' floor (InverseBandOptions::stepTolerance): a thousandth of
+	/// it. The tangents' kept LU is the Jacobian one step before the answer,
+	/// so their accuracy is this step's too.
+	inline constexpr double bandStepToleranceFor( double target )
+	{
+		return 1.0e-3*target;
+	}
+
 	/// One Newton step, as the solve took it.
 	struct InverseBandStep
 	{

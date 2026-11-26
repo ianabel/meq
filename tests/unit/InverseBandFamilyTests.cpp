@@ -802,8 +802,22 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 		}
 		std::vector<std::vector<double>> const exact = kinds( tangent.apply( dataDirection( s ), dBR, dBZ ) );
 
-		double worst = 0.0;
-		for ( double e : { 1.0e-3, 1.0e-4 } )
+		/*
+		 * Central differences at 2e and e, and their Richardson extrapolation,
+		 * truncation e^4. What is left is the difference's round-off over e,
+		 * or the tangent's own error. V' reads X_psi, which amplifies the
+		 * re-solved X's round-off, so its difference's noise grows as 1/e:
+		 * Richardson 1.8e-11 of V' at e = 1e-2 and 1.5e-9 at 2.5e-4 with the
+		 * band's step tolerance at 1e-14. At the derived tolerance it floors
+		 * at 9e-11 (circle) and 3.9e-10 (tilted) even at e = 1e-2: the kept
+		 * LU is the Jacobian one Newton step before the answer, the last step
+		 * 1.9e-12 and 1.6e-11 of the extent here, and V' amplifies that most.
+		 * So the bound is the step tolerance's, with no missing term down to
+		 * 2e-11 and 4e-11 of V'.
+		 */
+		std::vector<std::vector<std::vector<double>>> central;
+		double const base = 1.0e-2;
+		for ( double e : { 2.0*base, base } )
 		{
 			std::vector<std::vector<double>> sides;
 			for ( double side : { e, -e } )
@@ -831,23 +845,30 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 					BOOST_TEST( apart <= meq::defaultAccuracyTarget );
 				}
 			}
-			worst = 0.0;
+			std::vector<std::vector<double>> difference( exact.size() );
 			for ( std::size_t k = 0; k < exact.size(); ++k )
-			{
-				double scale = 0.0, error = 0.0;
 				for ( std::size_t m = 0; m < exact[ k ].size(); ++m )
-				{
-					double const difference = ( sides[ k ][ m ] - sides[ 9 + k ][ m ] )/( 2.0*e );
-					scale = std::max( scale, std::abs( exact[ k ][ m ] ) );
-					error = std::max( error, std::abs( difference - exact[ k ][ m ] ) );
-				}
-				BOOST_TEST_MESSAGE( "e = " << e << ", " << kindName[ k ] << ": scale " << scale << ", error "
-				                           << error/scale );
-				BOOST_TEST( scale > 0.0 );
-				worst = std::max( worst, error/scale );
-			}
+					difference[ k ].push_back( ( sides[ k ][ m ] - sides[ 9 + k ][ m ] )/( 2.0*e ) );
+			central.push_back( difference );
 		}
-		BOOST_TEST( worst <= meq::defaultAccuracyTarget );
+		double worst = 0.0;
+		for ( std::size_t k = 0; k < exact.size(); ++k )
+		{
+			double scale = 0.0, coarse = 0.0, fine = 0.0, extrapolated = 0.0;
+			for ( std::size_t m = 0; m < exact[ k ].size(); ++m )
+			{
+				double const richardson = ( 4.0*central[ 1 ][ k ][ m ] - central[ 0 ][ k ][ m ] )/3.0;
+				scale = std::max( scale, std::abs( exact[ k ][ m ] ) );
+				coarse = std::max( coarse, std::abs( central[ 0 ][ k ][ m ] - exact[ k ][ m ] ) );
+				fine = std::max( fine, std::abs( central[ 1 ][ k ][ m ] - exact[ k ][ m ] ) );
+				extrapolated = std::max( extrapolated, std::abs( richardson - exact[ k ][ m ] ) );
+			}
+			BOOST_TEST_MESSAGE( kindName[ k ] << ": scale " << scale << "; central at 2e " << coarse/scale
+			                                  << ", at e " << fine/scale << ", Richardson " << extrapolated/scale );
+			BOOST_TEST( scale > 0.0 );
+			worst = std::max( worst, extrapolated/scale );
+		}
+		BOOST_TEST( worst <= 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget ) );
 	}
 }
 
