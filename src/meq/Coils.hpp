@@ -611,6 +611,43 @@ namespace meq
 	                  int order = defaultCoilQuadratureOrder,
 	                  double mu0 = vacuumPermeability );
 
+	/**
+	 * THE SECOND DERIVATIVES OF A FILAMENT'S psi, ( psi_RR, psi_RZ, psi_ZZ ),
+	 * in closed form: the chain rule through filamentGradPsi()'s two brackets,
+	 * A = ( 1 - k^2/2 )K - E and B = E/k'^2 - K, whose derivatives in m = k^2
+	 * are Carlson's without a difference of K and E:
+	 *
+	 *     dK/dm = R_D( 0, 1, k'^2 )/6,   dE/dm = -R_D( 0, k'^2, 1 )/6,
+	 *     dA/dm = -K/2 + ( 1 - m/2 ) dK/dm - dE/dm,
+	 *     dB/dm = dE/dm/k'^2 + E/k'^4 - dK/dm,
+	 *
+	 * and m_R = 4 a ( a^2 - R^2 + dz^2 )/d^4, m_Z = -8 a R dz/d^4. Checked
+	 * against a 40-digit numerical derivative of the gradient (CoilTests).
+	 * dA/dm is A's own cancellation near the axis (A ~ k^4), so its relative
+	 * accuracy falls as k^2 does there, as A's does (filamentPsi()).
+	 * Host-only, as every kernel here is: the band's tangent (MC-6) reads it
+	 * at a few thousand points per state, in double, for MaNTA, which is host.
+	 * @throws std::invalid_argument as filamentGradPsi() does.
+	 */
+	void filamentHessianPsi( double radius, double z, double loopRadius,
+	                         double loopHeight, double current,
+	                         double &psiRR, double &psiRZ, double &psiZZ,
+	                         double mu0 = vacuumPermeability );
+
+	/**
+	 * The same for a rectangular coil, at a point OUTSIDE it: the cross-section
+	 * integral of the filament's, on coilGradPsi()'s rule. Inside the coil the
+	 * kernel's second derivatives are not integrable (1/distance^2), and
+	 * psi_c's are finite only as a principal value, so a point in or on the
+	 * coil is refused.
+	 * @throws std::invalid_argument as coilGradPsi() does, and for a point in
+	 *         or on the coil.
+	 */
+	void coilHessianPsi( Coil const &coil, double radius, double z,
+	                     double &psiRR, double &psiRZ, double &psiZZ,
+	                     int order = defaultCoilQuadratureOrder,
+	                     double mu0 = vacuumPermeability );
+
 	/// The HDG flux q = ( 1/R ) grad_bar( psi ) of one rectangular coil.
 	/// NaN on the axis in both components, for the reason filamentFlux() gives.
 	void coilFlux( Coil const &coil, double radius, double z,
@@ -809,6 +846,11 @@ namespace meq
 	void filamentGradPsi( CurrentFilament const &filament, double radius, double z,
 	                      double &dPsiDr, double &dPsiDz,
 	                      double mu0 = vacuumPermeability );
+
+	/// The second derivatives of a filament's psi. See the free function.
+	void filamentHessianPsi( CurrentFilament const &filament, double radius, double z,
+	                         double &psiRR, double &psiRZ, double &psiZZ,
+	                         double mu0 = vacuumPermeability );
 
 	/// q = ( 1/R ) grad_bar( psi ) of a filament. NaN on the axis.
 	void filamentFlux( CurrentFilament const &filament, double radius, double z,
@@ -1014,6 +1056,11 @@ namespace meq
 			/// @throws std::out_of_range as coil() does.
 			void gradPsiOf( std::size_t index, double radius, double z,
 			                double &dPsiDr, double &dPsiDz ) const;
+
+			/// ( psi_RR, psi_RZ, psi_ZZ ) of the whole set, at a point
+			/// outside every coil (meq::coilHessianPsi()).
+			void hessianPsi( double radius, double z, double &psiRR, double &psiRZ,
+			                 double &psiZZ ) const;
 
 			/// Gauss points per direction per panel for psi() and psiOf().
 			/// @throws std::invalid_argument outside

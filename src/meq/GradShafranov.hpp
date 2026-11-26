@@ -3772,6 +3772,18 @@ namespace meq
 			SourceMotion tangentSourceMotion( double dAxis, double dBoundary,
 			                                  std::shared_ptr<Profile const> ggPrimeDirection ) const;
 
+			/// The same with the midplane gauge's knots moving too, R_0k by
+			/// @a gaugeDirection[ k ] (empty for none): their columns'
+			/// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k, the crossing derivatives
+			/// read as the label derivatives are. What MC-6's state direction
+			/// moves the source by (meq::Run::mirrorDataDirection()).
+			/// @throws std::invalid_argument for a gauge direction that is not
+			///         one per knot of the last solve; std::logic_error for a
+			///         source that gives no crossing derivatives.
+			SourceMotion tangentSourceMotion( double dAxis, double dBoundary,
+			                                  std::shared_ptr<Profile const> ggPrimeDirection,
+			                                  std::vector<double> const &gaugeDirection ) const;
+
 			/**
 			 * psi* AND q* OF @a state AS postProcess() WOULD MAKE THEM WERE
 			 * @a state THE SOLUTION: DarcyForm::Reconstruct() with every

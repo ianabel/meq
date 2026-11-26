@@ -882,3 +882,49 @@ BOOST_AUTO_TEST_CASE( theCollapseIsPercentLevelAtMastUsPlasmaAndTheStackIsNot )
 		<< ". The key has to close most of the gap at a cell size somebody "
 		"would actually write, not only in the limit." );
 }
+
+/*
+ * B_c's GRADIENT IS B_c's DIFFERENCE (poloidalFieldGradient(), for the band's
+ * tangent): a set of a filament and a coil, against a fourth-order difference
+ * of poloidalField() at points off both.
+ */
+BOOST_AUTO_TEST_CASE( the_fields_gradient_is_the_fields_difference )
+{
+	meq::ConductorField field;
+	field.add( meq::CurrentFilament( 0.45, 0.35, 2.0e5 ) );
+	field.add( meq::Coil( 0.6, -0.4, 0.04, 0.06, -1.5e5 ) );
+	double const h = 1.0e-4;
+	auto component = [ & ]( double radius, double z, int which )
+	{
+		double bR = 0.0, bZ = 0.0;
+		field.poloidalField( radius, z, bR, bZ );
+		return which == 0 ? bR : bZ;
+	};
+	auto difference = [ & ]( double radius, double z, int which, bool alongR )
+	{
+		auto at = [ & ]( double t ) { return alongR ? component( radius + t, z, which ) : component( radius, z + t, which ); };
+		return ( 8.0*( at( h ) - at( -h ) ) - ( at( 2.0*h ) - at( -2.0*h ) ) )/( 12.0*h );
+	};
+	double worst = 0.0;
+	for ( auto const &p : { std::pair<double, double>{ 0.2, 0.0 }, { 0.3, 0.3 }, { 0.1, -0.5 } } )
+	{
+		double bRR = 0.0, bRZ = 0.0, bZR = 0.0, bZZ = 0.0;
+		field.poloidalFieldGradient( p.first, p.second, bRR, bRZ, bZR, bZZ );
+		double const reference[ 4 ] = { difference( p.first, p.second, 0, true ),
+			                            difference( p.first, p.second, 0, false ),
+			                            difference( p.first, p.second, 1, true ),
+			                            difference( p.first, p.second, 1, false ) };
+		double const got[ 4 ] = { bRR, bRZ, bZR, bZZ };
+		double scale = 0.0, error = 0.0;
+		for ( int k = 0; k < 4; ++k )
+		{
+			scale = std::max( scale, std::abs( reference[ k ] ) );
+			error = std::max( error, std::abs( got[ k ] - reference[ k ] ) );
+		}
+		BOOST_TEST_MESSAGE( "( " << p.first << ", " << p.second << " ): " << error/scale );
+		worst = std::max( worst, error/scale );
+	}
+	BOOST_TEST( worst <= 1.0e-8 );
+	double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
+	BOOST_CHECK_THROW( field.poloidalFieldGradient( 0.0, 0.1, a, b, c, d ), std::invalid_argument );
+}

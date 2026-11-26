@@ -21,6 +21,7 @@
 #define BOOST_TEST_MODULE CoilsTests
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -1739,4 +1740,92 @@ BOOST_AUTO_TEST_CASE( the_augmented_slopes_are_the_sum_of_the_plasmas_and_the_co
 			check( "the outside dF/dz", dZ, [ & ]( double d ) { return sum.fOutsidePlasma( radius, z + d ); } );
 		}
 	}
+}
+
+namespace
+{
+	/// A fourth-order central difference of @a f at @a x, step @a h: the
+	/// reference the closed-form second derivatives are checked against.
+	double fourthOrder( std::function<double( double )> const &f, double x, double h )
+	{
+		return ( 8.0*( f( x + h ) - f( x - h ) ) - ( f( x + 2.0*h ) - f( x - 2.0*h ) ) )/( 12.0*h );
+	}
+}
+
+/*
+ * THE SECOND DERIVATIVES ARE THE GRADIENT'S DERIVATIVES, AND psi_c IS
+ * Delta*-HARMONIC (meq::filamentHessianPsi(), meq::coilHessianPsi()): against a
+ * fourth-order difference of the analytic gradient (truncation h^4, round-off
+ * eps/h: about 1e-10 of the scale at h = 1e-3 of the distance), symmetric in
+ * the mixed derivative, and psi_RR - psi_R/R + psi_ZZ = 0 to round-off off
+ * the conductors -- the closed form's own identity. Near the axis (R = 1e-2
+ * of the loop) as well as at distance. The coil at points outside it, and
+ * refused inside.
+ */
+BOOST_AUTO_TEST_CASE( the_second_derivatives_are_the_gradients_and_harmonic )
+{
+	struct Point
+	{
+		double radius, z;
+	};
+	double const loopRadius = 0.5, loopHeight = 0.4, current = 3.0e5;
+	double worstDifference = 0.0, worstHarmonic = 0.0;
+	for ( Point const p : { Point{ 0.3, 0.1 }, Point{ 0.05, -0.2 }, Point{ 1.2, 0.7 }, Point{ 0.005, 0.4 },
+	                        Point{ 0.45, 0.42 } } )
+	{
+		double rr = 0.0, rz = 0.0, zz = 0.0;
+		meq::filamentHessianPsi( p.radius, p.z, loopRadius, loopHeight, current, rr, rz, zz );
+		double const distance = std::hypot( p.radius - loopRadius, p.z - loopHeight );
+		double const h = 1.0e-3*std::min( distance, p.radius );
+		auto gradient = [ & ]( double radius, double z, int component )
+		{
+			double gR = 0.0, gZ = 0.0;
+			meq::filamentGradPsi( radius, z, loopRadius, loopHeight, current, gR, gZ );
+			return component == 0 ? gR : gZ;
+		};
+		double const dRR = fourthOrder( [ & ]( double r ) { return gradient( r, p.z, 0 ); }, p.radius, h );
+		double const dRZ = fourthOrder( [ & ]( double zz2 ) { return gradient( p.radius, zz2, 0 ); }, p.z, h );
+		double const dZR = fourthOrder( [ & ]( double r ) { return gradient( r, p.z, 1 ); }, p.radius, h );
+		double const dZZ = fourthOrder( [ & ]( double zz2 ) { return gradient( p.radius, zz2, 1 ); }, p.z, h );
+		double const scale = std::abs( dRR ) + std::abs( dRZ ) + std::abs( dZZ );
+		double const difference = std::max( { std::abs( rr - dRR ), std::abs( rz - dRZ ), std::abs( rz - dZR ),
+		                                      std::abs( zz - dZZ ) } )/scale;
+		double gR = 0.0, gZ = 0.0;
+		meq::filamentGradPsi( p.radius, p.z, loopRadius, loopHeight, current, gR, gZ );
+		double const harmonic = std::abs( rr - gR/p.radius + zz )/( std::abs( rr ) + std::abs( gR/p.radius )
+		                                                             + std::abs( zz ) );
+		BOOST_TEST_MESSAGE( "filament at ( " << p.radius << ", " << p.z << " ): against the difference "
+		                    << difference << ", Delta* " << harmonic );
+		worstDifference = std::max( worstDifference, difference );
+		worstHarmonic = std::max( worstHarmonic, harmonic );
+	}
+	BOOST_TEST( worstDifference <= 1.0e-8 );
+	BOOST_TEST( worstHarmonic <= 1.0e3*std::numeric_limits<double>::epsilon() );
+
+	// A coil, outside it, against its own gradient's difference.
+	meq::Coil const coil( 0.6, -0.1, 0.05, 0.08, 2.0e5 );
+	for ( Point const p : { Point{ 0.3, 0.0 }, Point{ 0.6, 0.3 }, Point{ 0.9, -0.5 } } )
+	{
+		double rr = 0.0, rz = 0.0, zz = 0.0;
+		meq::coilHessianPsi( coil, p.radius, p.z, rr, rz, zz );
+		double const h = 1.0e-4;
+		auto gradient = [ & ]( double radius, double z, int component )
+		{
+			double gR = 0.0, gZ = 0.0;
+			meq::coilGradPsi( coil, radius, z, gR, gZ );
+			return component == 0 ? gR : gZ;
+		};
+		double const dRR = fourthOrder( [ & ]( double r ) { return gradient( r, p.z, 0 ); }, p.radius, h );
+		double const dRZ = fourthOrder( [ & ]( double zz2 ) { return gradient( p.radius, zz2, 0 ); }, p.z, h );
+		double const dZZ = fourthOrder( [ & ]( double zz2 ) { return gradient( p.radius, zz2, 1 ); }, p.z, h );
+		double const scale = std::abs( dRR ) + std::abs( dRZ ) + std::abs( dZZ );
+		double const difference = std::max( { std::abs( rr - dRR ), std::abs( rz - dRZ ), std::abs( zz - dZZ ) } )
+		                          /scale;
+		BOOST_TEST_MESSAGE( "coil at ( " << p.radius << ", " << p.z << " ): against the difference " << difference );
+		BOOST_TEST( difference <= 1.0e-8 );
+	}
+	double rr = 0.0, rz = 0.0, zz = 0.0;
+	BOOST_CHECK_THROW( meq::coilHessianPsi( coil, 0.6, -0.1, rr, rz, zz ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::filamentHessianPsi( loopRadius, loopHeight, loopRadius, loopHeight, current, rr, rz, zz ),
+	                   std::invalid_argument );
 }

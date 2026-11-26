@@ -305,10 +305,32 @@ coupled run is in double, and the build slots are two.
   theTangentsTransposeIsItsAdjoint, aPointsBandCoordinatesAreTheClosedForm and
   theCoordinatesTangentIsTheCentralDifference, and InverseBandFamilyTests'
   theMidplaneSlopeIsTheClosedForm, theFamilysTangentIsTheCentralDifference and
-  theFamilysTangentsTransposeIsItsAdjoint. All are on the circle, whose
+  theFamilysTangentsTransposeIsItsAdjoint; and MC-6's, MirrorFamilyTangent
+  (on the rotating mirror, through meq::Run) with CoilsTests'
+  the_second_derivatives_are_the_gradients_and_harmonic and
+  ConductorFieldTests' the_fields_gradient_is_the_fields_difference. The
+  band's are on the circle, whose
   callbacks are double, and the band's Newton and LU run in double in both
   builds, so single is expected to reproduce double; that has not been run.
   The single build compiles them.
+  THE KEPT LU IS ONE NEWTON STEP BEHIND THE ANSWER (M-592). The tangents
+  solve with the factors of the Jacobian at the iterate before the last
+  step, so they carry an error of the order of that step, amplified most
+  in V' (through X_psi): 9.1e-11 and 3.9e-10 of V' on the circle fixtures
+  at the derived step tolerance, accepted as far inside what MaNTA needs.
+  THE FIX, WHEN NEEDED: assemble and factor once more at the final X
+  before handing the factors out, about one Newton step's cost. Needed if
+  MC-6's composition against differenced geometry shows the lag, or if a
+  caller asks a tangent finer than about 1e-3 of the accuracy target.
+  E'^T OF THE FAMILY BACK TO THE STATE IS OWED, WITH D7 AND J^{-T} (decided
+  2026-11-25). meq::Run's E'^T stops at the data level
+  (InverseBandFamilyTangent::applyTransposed(): cotangents on psi~ at the
+  band's flux nodes, F at its source nodes, the levels, and B at the read
+  points). To the HDG state ( q, psi, psihat ) and the borders it needs the
+  transposes of the point sampling, the continuous interpolant and
+  DarcyForm::Reconstruct() (the element-local post-processing), the last
+  not written. MaNTA's assembled default builds G' from applyResponse
+  meanwhile, forward.
 
 ================================================================================
 SECOND: the diverted machine at j = 0 does not converge under refinement

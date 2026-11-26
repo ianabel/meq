@@ -18316,6 +18316,48 @@ namespace
 		};
 	}
 
+	GradShafranovSolver::SourceMotion GradShafranovSolver::tangentSourceMotion(
+		double dAxis, double dBoundary, std::shared_ptr<Profile const> ggPrimeDirection,
+		std::vector<double> const &gaugeDirection ) const
+	{
+		SourceMotion const labels = tangentSourceMotion( dAxis, dBoundary, ggPrimeDirection );
+		bool const gaugeMoves = std::any_of( gaugeDirection.begin(), gaugeDirection.end(),
+		                                     []( double d ) { return d != 0.0; } );
+		if ( !labels || !gaugeMoves )
+			return labels;
+		if ( gaugeDirection.size() != midplaneGaugeCrossingValues.size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::tangentSourceMotion: "
+			                             + std::to_string( gaugeDirection.size() ) + " gauge knots' motion, where "
+			                             "the last solve has " + std::to_string( midplaneGaugeCrossingValues.size() ) );
+		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		NormalisedSource const *source = normalisedSource;
+		auto const basis = std::make_shared<CardinalSpline const>( 0.0, 1.0, gaugeDirection.size() );
+		std::vector<double> weights( gaugeDirection.size() );
+		for ( std::size_t k = 0; k < weights.size(); ++k )
+			weights[ k ] = midplaneGaugeCrossingValues[ k ]*gaugeDirection[ k ];
+		return [ labels, source, faceCut, basis, weights ]( double radius, double z, double psi )
+		{
+			double out = labels( radius, z, psi );
+			double dFdW = 0.0, dFdWPrime = 0.0;
+			bool const answered = faceCut
+				? source->crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime )
+				: source->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime );
+			if ( !answered )
+				throw std::logic_error( "meq::GradShafranovSolver::tangentSourceMotion: the source gives no "
+				                        "crossing derivatives, which the gauge's columns read too" );
+			if ( dFdW == 0.0 && dFdWPrime == 0.0 )
+				return out;
+			double const axis = source->normalisation(), boundary = source->boundaryNormalisation();
+			thread_local std::vector<double> phi, phiPrime;
+			phi.resize( weights.size() );
+			phiPrime.resize( weights.size() );
+			basis->basis( ( psi - boundary )/( axis - boundary ), phi.data(), phiPrime.data(), nullptr );
+			for ( std::size_t k = 0; k < weights.size(); ++k )
+				out += ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*weights[ k ];
+			return out;
+		};
+	}
+
 	void GradShafranovSolver::reconstructState( mfem::Vector const &state, mfem::GridFunction &psiStar,
 	                                            mfem::GridFunction &qStar, mfem::Vector const *frozenAt )
 	{

@@ -243,6 +243,43 @@ namespace meq
 		qZ = dPsiDz/radius;
 	}
 
+	void ConductorField::hessianPsi( double radius, double z, double &psiRR, double &psiRZ,
+	                                 double &psiZZ ) const
+	{
+		psiRR = 0.0;
+		psiRZ = 0.0;
+		psiZZ = 0.0;
+		for ( CurrentFilament const &f : filamentList )
+		{
+			double rr = 0.0, rz = 0.0, zz = 0.0;
+			filamentHessianPsi( f, radius, z, rr, rz, zz, mu0Value );
+			psiRR += rr;
+			psiRZ += rz;
+			psiZZ += zz;
+		}
+		double rr = 0.0, rz = 0.0, zz = 0.0;
+		coilList.hessianPsi( radius, z, rr, rz, zz );
+		psiRR += rr;
+		psiRZ += rz;
+		psiZZ += zz;
+	}
+
+	void ConductorField::poloidalFieldGradient( double radius, double z, double &bRR, double &bRZ, double &bZR,
+	                                            double &bZZ ) const
+	{
+		if ( !( radius > 0.0 ) )
+			throw std::invalid_argument( "meq::ConductorField::poloidalFieldGradient: R must be positive, "
+			                             "and is " + std::to_string( radius ) );
+		double dR = 0.0, dZ = 0.0, rr = 0.0, rz = 0.0, zz = 0.0;
+		gradPsi( radius, z, dR, dZ );
+		hessianPsi( radius, z, rr, rz, zz );
+		// B_R = -psi_Z/R, B_Z = psi_R/R.
+		bRR = -rz/radius + dZ/( radius*radius );
+		bRZ = -zz/radius;
+		bZR = rr/radius - dR/( radius*radius );
+		bZZ = rz/radius;
+	}
+
 	double ConductorField::containment( double centreZ, double rhoGamma ) const
 	{
 		requireFinite( centreZ, "the centre height",
