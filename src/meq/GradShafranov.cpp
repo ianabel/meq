@@ -5198,24 +5198,71 @@ namespace
 				 * parameter's rates of psi_bnd [ 0 ] and of a box's psi_inner
 				 * [ 1 ], the rule's own motion of the integral along that label
 				 * is added; without them the plasma part is held. On the fixed
-				 * rule a gate crossing a point is of measure zero. Per element
-				 * and independent, as tabulate() is.
+				 * rule a gate crossing a point is of measure zero.
+				 * PER ELEMENT AND INDEPENDENT, as tabulate() is, so the loop
+				 * threads as the element loops do (MEQ_OMP_ELEMENT_LOOP) where
+				 * @a concurrent says @a derivative may be called from several
+				 * threads at once: the border columns' integrands, which read
+				 * the source alone, do; a caller's own motion need not.
 				 */
 				bool parameterSlopes( mfem::Vector const &state, int potentialStart, std::size_t count,
 				                      std::function<bool( double, double, double, double * )> const &derivative,
 				                      std::vector<double> &out,
-				                      std::vector< std::array< double, 2 > > const *labelRates = nullptr ) const
+				                      std::vector< std::array< double, 2 > > const *labelRates = nullptr,
+				                      bool concurrent = true ) const
 				{
 					out.assign( area.size()*count, 0.0 );
 					if ( !source || !potentialSpace )
 						return true;
 					mfem::real_t const *potential = state.HostRead() + potentialStart;
+					int const elements = static_cast<int>( area.size() );
+					std::exception_ptr failure;
+					int refused = 0;
+					auto one = [ & ]( int e )
+					{
+						try
+						{
+							if ( !slopeElement( e, potential, count, derivative, out.data() + static_cast<std::size_t>( e )*count,
+							                    labelRates ) )
+							{
+								MEQ_OMP( atomic write )
+								refused = 1;
+							}
+						}
+						catch ( ... )
+						{
+							MEQ_OMP( critical( meqElementTauSlopes ) )
+							{
+								if ( !failure )
+									failure = std::current_exception();
+							}
+						}
+					};
+					if ( concurrent )
+					{
+						MEQ_OMP_ELEMENT_LOOP
+						for ( int e = 0; e < elements; ++e )
+							one( e );
+					}
+					else
+						for ( int e = 0; e < elements; ++e )
+							one( e );
+					if ( failure )
+						std::rethrow_exception( failure );
+					return refused == 0;
+				}
+
+				/// parameterSlopes() on element @a e, into its @a count slots
+				/// at @a slope; false where @a derivative refused.
+				bool slopeElement( int e, mfem::real_t const *potential, std::size_t count,
+				                   std::function<bool( double, double, double, double * )> const &derivative,
+				                   double *slope, std::vector< std::array< double, 2 > > const *labelRates ) const
+				{
 					mfem::FiniteElementSpace const &space = *potentialSpace;
 					mfem::Mesh &mesh = *space.GetMesh();
 					std::vector<double> plus( count ), minus( count );
-					for ( std::size_t at = 0; at < area.size(); ++at )
+					std::size_t const at = static_cast<std::size_t>( e );
 					{
-						int const e = static_cast<int>( at );
 						mfem::FiniteElement const &el = *space.GetFE( e );
 						mfem::IsoparametricTransformation tr;
 						mesh.GetElementTransformation( e, &tr );
@@ -5226,7 +5273,6 @@ namespace
 						for ( int j = 0; j < dof; ++j )
 							elfun( j ) = potential[ dofs[ j ] ];
 						mfem::Vector shape( dof ), point;
-						double *slope = out.data() + at*count;
 						// One point of K_p, its weight over R and its total.
 						auto add = [ & ]( double w, double radius, double z, double total )
 						{
@@ -18040,16 +18086,19 @@ namespace
 		double const boundary = normalisedSource->boundaryNormalisation();
 		double const span = normalisedSource->normalisation() - boundary;
 		std::size_t const knots = basis.size();
-		std::vector<double> phi( knots ), phiPrime( knots );
 		std::vector<mfem::Vector *> columns;
 		for ( mfem::Vector &column : out )
 			columns.push_back( &column );
 		// The inside value where the face term reads the cut rule, its gate
-		// already applied (addReactionFaceColumns()).
+		// already applied (addReactionFaceColumns()). Called from several
+		// threads at once (parameterSlopes()), so its scratch is its own.
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
 		return addReactionFaceColumns( state, knots,
 			[ & ]( double radius, double z, double psi, double *g )
 			{
+				thread_local std::vector<double> phi, phiPrime;
+				phi.resize( knots );
+				phiPrime.resize( knots );
 				double dFdW = 0.0, dFdWPrime = 0.0;
 				if ( !( faceCut ? normalisedSource->crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime )
 				                : normalisedSource->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime ) ) )
@@ -19009,7 +19058,7 @@ namespace
 			                                 {
 				                                 g[ 0 ] = motion( radius, z, psiAt );
 				                                 return true;
-			                                 }, along, &labelRates ) )
+			                                 }, along, &labelRates, false ) )
 				throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: the source motion refused" );
 		}
 		else

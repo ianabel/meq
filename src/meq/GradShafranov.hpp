@@ -9699,7 +9699,8 @@ namespace meq
 			 *                    entries -- the integrand the domain column
 			 *                    already reads. Differenced in psi at the
 			 *                    element's points for d( dF/dpsi )/dp_j. False
-			 *                    refuses.
+			 *                    refuses. Called from several threads at once,
+			 *                    as addSourceColumns()'s is.
 			 *
 			 * @param labelRates  where the cut rule applies, each column's rates
 			 *                    of psi_bnd [ 0 ] and of a box's psi_inner [ 1 ]:
