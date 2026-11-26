@@ -31,6 +31,7 @@
 #include "meq/Inverse.hpp"
 #include "meq/InverseBand.hpp"
 #include "meq/InverseBandFamily.hpp"
+#include "meq/InverseBandField.hpp"
 #include "meq/PointLocator.hpp"
 #include "meq/LevelSet.hpp"
 #include "meq/MirrorExtraction.hpp"
@@ -8738,37 +8739,6 @@ meq::MirrorGeometry meq::Run::Impl::writeMirrorSurfaces( std::string const &file
 	return family;
 }
 
-/*
- * LAPACK'S LU FOR THE BAND'S NEWTON, the dense J x = b of
- * meq::InverseBandOptions::denseSolve: MFEM links LAPACK (MFEM_USE_LAPACK),
- * MKL's on this tree, and J's row-major storage is J transposed in LAPACK's
- * column-major, so it is factored as it lies and solved transposed.
- */
-extern "C"
-{
-	void dgetrf_( int *, int *, double *, int *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
-	void dgetrs_( char *, int *, int *, double *, int *, int *, double *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
-}
-
-namespace
-{
-	void lapackDenseSolve( std::size_t size, std::vector<double> &matrix, std::vector<double> &rhs )
-	{
-		int n = static_cast<int>( size );
-		int info = 0;
-		std::vector<int> pivots( size );
-		dgetrf_( &n, &n, matrix.data(), &n, pivots.data(), &info );
-		if ( info != 0 )
-			throw std::runtime_error( "meq::Run::inverseBand(): the band's Newton matrix is singular "
-			                          "(LAPACK dgetrf info " + std::to_string( info ) + ")" );
-		char transposed = 'T';
-		int one = 1;
-		dgetrs_( &transposed, &n, &one, matrix.data(), &n, pivots.data(), rhs.data(), &n, &info );
-		if ( info != 0 )
-			throw std::runtime_error( "meq::Run::inverseBand(): LAPACK dgetrs info " + std::to_string( info ) );
-	}
-}
-
 meq::Run::InverseBandResult meq::Run::inverseBand( InverseBandRequest const &request )
 {
 	if ( stage != Stage::Solved && stage != Stage::Written )
@@ -8780,61 +8750,13 @@ meq::Run::InverseBandResult meq::Run::inverseBand( InverseBandRequest const &req
 }
 
 /*
- * THE BAND'S FOUR SIDES ARE psi~ + psi_c: the continuous flux the extraction
- * roots (ContinuousField.hpp), with its own gradient -- not q~, which is a
- * second interpolant -- so the boundary rows' Jacobian is exact. Each batch
- * of boundary nodes is located once by meq::PointLocator.
+ * THE BAND'S FOUR SIDES, meq::inverseBandFlux() on the post-processed state's
+ * continuous potential and the conductors' psi_c.
  */
 meq::BandFlux meq::Run::Impl::bandFlux()
 {
 	ensurePostProcessed();
-	mfem::GridFunction const *potential = &solver->continuousPotential();
-	mfem::Mesh *mesh = potential->FESpace()->GetMesh();
-	meq::ConductorField const *conductors = solver->conductorField();
-	auto locator = std::make_shared<meq::PointLocator>( *mesh );
-	return [ potential, mesh, conductors, locator ]( std::vector<double> const &radius,
-	                                                 std::vector<double> const &z, std::vector<double> &psi,
-	                                                 std::vector<double> &dPsidR, std::vector<double> &dPsidZ )
-	{
-		std::size_t const count = radius.size();
-		mfem::Vector positions( static_cast<int>( 2*count ) );
-		for ( std::size_t m = 0; m < count; ++m )
-		{
-			positions( static_cast<int>( m ) ) = static_cast<mfem::real_t>( radius[ m ] );
-			positions( static_cast<int>( count + m ) ) = static_cast<mfem::real_t>( z[ m ] );
-		}
-		locator->locate( positions );
-		psi.resize( count );
-		dPsidR.resize( count );
-		dPsidZ.resize( count );
-		mfem::IsoparametricTransformation transformation;
-		mfem::Vector gradient( 2 );
-		for ( std::size_t m = 0; m < count; ++m )
-		{
-			int const element = locator->elements()[ static_cast<int>( m ) ];
-			if ( locator->codes()[ static_cast<int>( m ) ] == 2 || element < 0 )
-				throw std::runtime_error( "meq::Run: the band's node at ( " + std::to_string( radius[ m ] ) + ", "
-				                          + std::to_string( z[ m ] ) + " ) is outside the mesh" );
-			mfem::IntegrationPoint ip;
-			ip.Set2( locator->references()( static_cast<int>( 2*m ) ),
-			         locator->references()( static_cast<int>( 2*m + 1 ) ) );
-			mesh->GetElementTransformation( element, &transformation );
-			transformation.SetIntPoint( &ip );
-			psi[ m ] = potential->GetValue( transformation, ip );
-			potential->GetGradient( transformation, gradient );
-			dPsidR[ m ] = gradient( 0 );
-			dPsidZ[ m ] = gradient( 1 );
-			if ( conductors )
-			{
-				// grad psi_c = R ( B_Z, -B_R ).
-				double bR = 0.0, bZ = 0.0;
-				conductors->poloidalField( radius[ m ], z[ m ], bR, bZ );
-				psi[ m ] += conductors->psi( radius[ m ], z[ m ] );
-				dPsidR[ m ] += radius[ m ]*bZ;
-				dPsidZ[ m ] -= radius[ m ]*bR;
-			}
-		}
-	};
+	return meq::inverseBandFlux( solver->continuousPotential(), solver->conductorField() );
 }
 
 /*
@@ -8890,6 +8812,7 @@ meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, bool smoothEn
 		ends.upperRadius = { 0.0 };
 		ends.upperZ = { axialEdge };
 	}
+	ends.smooth = smoothEnds;
 	problem.lowerEnd = smoothEnds ? meq::splineEnd( ends.lowerRadius, ends.lowerZ )
 	                              : meq::polygonEnd( ends.lowerRadius, ends.lowerZ );
 	problem.upperEnd = smoothEnds ? meq::splineEnd( ends.upperRadius, ends.upperZ )
@@ -8911,14 +8834,11 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	out.psiBoundary = solver->psiBoundary();
 	out.bandEdge = request.bandEdge > 0.0 ? request.bandEdge : config->getOutput().mirrorBandEdge;
 	meq::BandWarmStartOptions rays = request.warmStart;
+	auto const setup = std::chrono::steady_clock::now();
 	meq::InverseBandProblem const problem = bandProblem( out.bandEdge, request.smoothEnds, out.ends, rays );
+	out.setupSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - setup ).count();
 
-	meq::InverseBandOptions options = request.options;
-	if ( !options.denseSolve )
-		options.denseSolve = lapackDenseSolve;
-	// psi~ is the build's real_t, and so the boundary rows' precision.
-	if ( options.dataEpsilon == 0.0 )
-		options.dataEpsilon = std::numeric_limits<mfem::real_t>::epsilon();
+	meq::InverseBandOptions const options = meq::fieldBandOptions( request.options );
 
 	auto const start = std::chrono::steady_clock::now();
 	if ( !request.startRadius.empty() )
@@ -8935,6 +8855,7 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 		                           meq::inverseBandSigmaAxis( options ), rays, out.startRadius, out.startZ );
 		out.warmSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
 		out.solution = meq::solveInverseBand( problem, options, out.startRadius, out.startZ );
+		out.solution.timings.warmStart += out.warmSeconds;
 	}
 	out.solveSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count()
 	                   - out.warmSeconds;
@@ -8995,6 +8916,25 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = lineNodes != 0 ? lineNodes : static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
+	/*
+	 * B FROM q_h AT THE LINE'S POINTS, as the write phase forms it (a
+	 * relabelling of the solved flux, sampled with its gradient by
+	 * meq::GridSampler, psi_c's field added back): the geometry is the band's,
+	 * |B| is the solve's. Read off the map's derivatives instead, B carries
+	 * the data's round-off amplified by about N^2 -- 1e-4 to 1e-3 in single
+	 * (MEASUREMENTS.md M-585). Host-side, as the .nc's B is: a few thousand
+	 * points a family, through the write phase's own sampler.
+	 */
+	ensurePostProcessed();
+	auto poloidal = std::make_shared<mfem::GridFunction>( solver->flux().FESpace() );
+	meq::poloidalField( solver->flux(), *poloidal );
+	options.field = [ this, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                    std::vector<double> &bR, std::vector<double> &bZ )
+	{
+		meq::GridSampler sampler( *solveMesh, radius, z );
+		std::vector<double> psi;
+		sampleAnswer( sampler, *poloidal, psi, bR, bZ );
+	};
 	meq::MirrorGeometry family = meq::inverseBandFamily( band.solution, band.psiInner, band.psiBoundary,
 	                                                     band.bandEdge, config->getSource().axialEdge,
 	                                                     band.innerVolumeOffset, band.ends, options );
