@@ -414,6 +414,133 @@ BOOST_AUTO_TEST_CASE( theAssemblysThreadsLeaveTheAnswerBitForBit )
 	}
 }
 
+namespace
+{
+	// A smooth direction of the band's data: the flux, F, and the two levels.
+	double directionPsi( double r, double z ) { return 1.0e-2*( std::sin( 3.0*r ) + r*z ); }
+	double directionPsiR( double r, double z ) { return 1.0e-2*( 3.0*std::cos( 3.0*r ) + z ); }
+	double directionPsiZ( double r, double ) { return 1.0e-2*r; }
+	double directionF( double, double r, double z ) { return 2.0e-2*r*std::cos( 2.0*z ); }
+	double directionFR( double, double, double z ) { return 2.0e-2*std::cos( 2.0*z ); }
+	double directionFZ( double, double r, double z ) { return -4.0e-2*r*std::sin( 2.0*z ); }
+	double const directionInner = 1.0e-3, directionOuter = -2.0e-3;
+
+	meq::InverseBandProblem moved( meq::InverseBandProblem const &base, double e )
+	{
+		meq::InverseBandProblem out = base;
+		out.psiInner += e*directionInner;
+		out.psiOuter += e*directionOuter;
+		meq::BandFlux const flux = base.flux;
+		out.flux = [ flux, e ]( std::vector<double> const &r, std::vector<double> const &z, std::vector<double> &psi,
+		                        std::vector<double> &dR, std::vector<double> &dZ )
+		{
+			flux( r, z, psi, dR, dZ );
+			for ( std::size_t m = 0; m < r.size(); ++m )
+			{
+				psi[ m ] += e*directionPsi( r[ m ], z[ m ] );
+				dR[ m ] += e*directionPsiR( r[ m ], z[ m ] );
+				dZ[ m ] += e*directionPsiZ( r[ m ], z[ m ] );
+			}
+		};
+		meq::BandSource const source = base.source;
+		out.source = [ source, e ]( std::vector<double> const &psi, std::vector<double> const &sigma,
+		                            std::vector<double> const &r, std::vector<double> const &z, std::vector<double> &value,
+		                            std::vector<double> &dFdR, std::vector<double> &dFdZ )
+		{
+			source( psi, sigma, r, z, value, dFdR, dFdZ );
+			for ( std::size_t m = 0; m < r.size(); ++m )
+			{
+				value[ m ] += e*directionF( psi[ m ], r[ m ], z[ m ] );
+				dFdR[ m ] += e*directionFR( psi[ m ], r[ m ], z[ m ] );
+				dFdZ[ m ] += e*directionFZ( psi[ m ], r[ m ], z[ m ] );
+			}
+		};
+		return out;
+	}
+
+	meq::BandDataDirection directionOf( meq::InverseBandSolution const &s )
+	{
+		meq::BandDataDirection d;
+		std::size_t const ns = s.sigmaAxis.size();
+		for ( std::size_t node : meq::inverseBandFluxNodes( s ) )
+			d.flux.push_back( directionPsi( s.radius[ node ], s.z[ node ] ) );
+		for ( std::size_t node : meq::inverseBandSourceNodes( s ) )
+			d.source.push_back( directionF( s.psiAxis.nodes[ node/ns ], s.radius[ node ], s.z[ node ] ) );
+		d.psiInner = directionInner;
+		d.psiOuter = directionOuter;
+		return d;
+	}
+}
+
+/*
+ * THE BAND'S TANGENT IS ITS DATA'S CENTRAL DIFFERENCE (IE-3, MC-6's row):
+ * the flux on the edges and ends, F inside and both edge levels moved at
+ * once, the band re-solved at its frozen counts from the base answer, and
+ * ( X( +e ) - X( -e ) )/2e against inverseBandTangent() at every node, to
+ * the difference's own truncation, e^2. On two sigma domains.
+ */
+BOOST_AUTO_TEST_CASE( theTangentIsTheCentralDifference )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = band.problem();
+	meq::InverseBandSolution const s = solveCircle( band, 17, 13, meq::BandPrecision::Double, 0.0, 2 );
+	std::vector<double> dR, dZ;
+	meq::inverseBandTangent( problem, s, directionOf( s ), dR, dZ );
+	meq::InverseBandOptions options;
+	options.psiNodes = 17;
+	options.sigmaNodes = 13;
+	options.sigmaDomains = 2;
+	double worst = 0.0, scale = 0.0;
+	for ( double e : { 1.0e-3, 1.0e-4 } )
+	{
+		meq::InverseBandSolution const plus = meq::solveInverseBand( moved( problem, e ), options, s.radius, s.z );
+		meq::InverseBandSolution const minus = meq::solveInverseBand( moved( problem, -e ), options, s.radius, s.z );
+		worst = 0.0;
+		scale = 0.0;
+		for ( std::size_t m = 0; m < dR.size(); ++m )
+		{
+			double const fdR = ( plus.radius[ m ] - minus.radius[ m ] )/( 2.0*e );
+			double const fdZ = ( plus.z[ m ] - minus.z[ m ] )/( 2.0*e );
+			worst = std::max( worst, std::hypot( fdR - dR[ m ], fdZ - dZ[ m ] ) );
+			scale = std::max( scale, std::hypot( dR[ m ], dZ[ m ] ) );
+		}
+		BOOST_TEST_MESSAGE( "e = " << e << ": the tangent against the difference " << worst/scale << " of its scale" );
+	}
+	BOOST_TEST( scale > 0.0 );
+	BOOST_TEST( worst <= 1.0e-6*scale );
+}
+
+/// < bar, E' d > = < E'^T bar, d >, to round-off.
+BOOST_AUTO_TEST_CASE( theTangentsTransposeIsItsAdjoint )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = band.problem();
+	meq::InverseBandSolution const s = solveCircle( band, 17, 13, meq::BandPrecision::Double, 0.0, 2 );
+	meq::BandDataDirection const d = directionOf( s );
+	std::vector<double> dR, dZ;
+	meq::inverseBandTangent( problem, s, d, dR, dZ );
+	std::vector<double> radiusBar( dR.size() ), zBar( dZ.size() );
+	for ( std::size_t m = 0; m < dR.size(); ++m )
+	{
+		radiusBar[ m ] = std::cos( 0.3*static_cast<double>( m ) );
+		zBar[ m ] = std::sin( 0.7*static_cast<double>( m ) + 0.2 );
+	}
+	meq::BandDataDirection const bar = meq::inverseBandTangentTranspose( problem, s, radiusBar, zBar );
+	double left = 0.0, right = 0.0, size = 0.0;
+	for ( std::size_t m = 0; m < dR.size(); ++m )
+	{
+		left += radiusBar[ m ]*dR[ m ] + zBar[ m ]*dZ[ m ];
+		size += std::abs( radiusBar[ m ]*dR[ m ] ) + std::abs( zBar[ m ]*dZ[ m ] );
+	}
+	for ( std::size_t k = 0; k < d.flux.size(); ++k )
+		right += bar.flux[ k ]*d.flux[ k ];
+	for ( std::size_t k = 0; k < d.source.size(); ++k )
+		right += bar.source[ k ]*d.source[ k ];
+	right += bar.psiInner*d.psiInner + bar.psiOuter*d.psiOuter;
+	BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right );
+	BOOST_TEST( std::abs( left - right ) <= 1.0e-12*size );
+}
+
 /// The options off their defaults, and the refusals.
 BOOST_AUTO_TEST_CASE( theOptionsTakeEffectAndTheRefusalsNameTheirCause )
 {

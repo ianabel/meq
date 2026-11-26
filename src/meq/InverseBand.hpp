@@ -171,6 +171,8 @@ namespace meq
 			virtual ~BandDenseSolver() = default;
 			virtual void factor( std::size_t size, std::vector<double> &&matrix ) = 0;
 			virtual void solve( double *rhs ) const = 0;
+			/// J^T x = b in place, on the same factors: an adjoint's solve.
+			virtual void solveTransposed( double *rhs ) const = 0;
 			/// The matrix's storage back, the factors then gone: the next
 			/// Newton step assembles into it, where a fresh one pays its page
 			/// faults, as much as the assembly itself at 8580 unknowns
@@ -363,6 +365,8 @@ namespace meq
 		/// inverseBandResidual()'s. Kept in double precision only.
 		/// @throws std::logic_error where none was kept.
 		void solveJacobian( std::vector<double> &rhs ) const;
+		/// J^T y = @a rhs in place on the same factors.
+		void solveJacobianTransposed( std::vector<double> &rhs ) const;
 		std::shared_ptr<BandDenseSolver const> lastFactors;
 		std::vector<double> lastRowScales;
 
@@ -383,6 +387,48 @@ namespace meq
 	                          BandAxis const &sigmaAxis, std::vector<double> const &radius,
 	                          std::vector<double> const &z, std::vector<double> &residual,
 	                          std::vector<double> *jacobian = nullptr );
+
+	/*
+	 * THE BAND'S TANGENT: how its nodes move with the data it reads
+	 * (INVERSE-EQUILIBRIUM-PLAN.md, tier 1; MANTA-EQUILIBRIUM-PLAN.md MC-6). The
+	 * counts are frozen, as a session freezes them, and so is each node's
+	 * place in them: dX is at fixed node index, the psi nodes riding the
+	 * edges' levels. The residual R( X; data ) = 0 gives J dX = - R_data
+	 * d(data), J the converged Newton's, kept (InverseBandSolution::
+	 * solveJacobian()), so a direction costs one pair of triangular solves.
+	 */
+
+	/// A direction of the data the band reads, as it reads it.
+	struct BandDataDirection
+	{
+		/// d psi at inverseBandFluxNodes(), in that order: the boundary flux
+		/// (psi~ + psi_c) where the edge and end rows read it, at the nodes'
+		/// own positions.
+		std::vector<double> flux;
+		/// d F at inverseBandSourceNodes(), at each node's own psi, R and Z.
+		std::vector<double> source;
+		/// d psi_a and d psi_b, the band's edge levels.
+		double psiInner = 0.0;
+		double psiOuter = 0.0;
+	};
+
+	/// The nodes ( i ns + j ) whose rows read the boundary flux, and those
+	/// whose rows read F, in BandDataDirection's order.
+	std::vector<std::size_t> inverseBandFluxNodes( InverseBandSolution const &solution );
+	std::vector<std::size_t> inverseBandSourceNodes( InverseBandSolution const &solution );
+
+	/// dX at the nodes (R then Z, node-major) for @a direction.
+	/// @throws std::logic_error without kept double-precision factors.
+	void inverseBandTangent( InverseBandProblem const &problem, InverseBandSolution const &solution,
+	                         BandDataDirection const &direction, std::vector<double> &dRadius,
+	                         std::vector<double> &dZ );
+
+	/// Its transpose: the data cotangent of a cotangent ( @a radiusBar,
+	/// @a zBar ) on the nodes, so that < bar, dX > = < data bar, direction >.
+	BandDataDirection inverseBandTangentTranspose( InverseBandProblem const &problem,
+	                                               InverseBandSolution const &solution,
+	                                               std::vector<double> const &radiusBar,
+	                                               std::vector<double> const &zBar );
 
 	/// Where each line starts, for the warm start's root finds.
 	struct BandWarmStartOptions

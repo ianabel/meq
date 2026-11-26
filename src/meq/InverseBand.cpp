@@ -559,6 +559,15 @@ namespace meq
 					b = x;
 				}
 
+				/// J^T x = b in place: the stored matrix is J^T, so it is
+				/// solved as it lies.
+				void solveTransposed( T *rhs ) const
+				{
+					Eigen::Map<Eigen::Matrix<T, Eigen::Dynamic, 1>> b( rhs, lu.rows() );
+					Eigen::Matrix<T, Eigen::Dynamic, 1> const x = lu.solve( b );
+					b = x;
+				}
+
 				std::vector<T> release() { return std::move( stored ); }
 
 			private:
@@ -576,6 +585,10 @@ namespace meq
 				void solve( double *rhs ) const override
 				{
 					lu.solve( rhs );
+				}
+				void solveTransposed( double *rhs ) const override
+				{
+					lu.solveTransposed( rhs );
 				}
 				std::vector<double> release() override
 				{
@@ -923,6 +936,153 @@ namespace meq
 		for ( std::size_t row = 0; row < rhs.size(); ++row )
 			rhs[ row ] /= lastRowScales[ row ];
 		lastFactors->solve( rhs.data() );
+	}
+
+	void InverseBandSolution::solveJacobianTransposed( std::vector<double> &rhs ) const
+	{
+		if ( !lastFactors || rhs.size() != lastRowScales.size() )
+			throw std::logic_error( "meq::InverseBandSolution::solveJacobianTransposed: no double-precision factors "
+			                        "kept, or a right-hand side of another size" );
+		// J = S J_s, the rows scaled: J^T y = b is J_s^T z = b, y = S^-1 z.
+		lastFactors->solveTransposed( rhs.data() );
+		for ( std::size_t row = 0; row < rhs.size(); ++row )
+			rhs[ row ] /= lastRowScales[ row ];
+	}
+
+	namespace
+	{
+		/// The rows each kind of datum enters, node by node: the flux's
+		/// level rows and the source's equilibrium rows.
+		void tangentRows( InverseBandSolution const &solution, std::vector<std::size_t> &fluxNodes,
+		                  std::vector<std::size_t> &fluxRows, std::vector<std::size_t> &sourceNodes )
+		{
+			std::size_t const np = solution.psiAxis.size(), ns = solution.sigmaAxis.size(), n = np*ns;
+			for ( std::size_t i = 0; i < np; ++i )
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					std::size_t const node = i*ns + j;
+					switch ( kindOf( i, j, np, ns, solution.sigmaAxis.periodic, solution.sigmaAxis.interfaces ) )
+					{
+						case NodeKind::Edge:
+						case NodeKind::EdgeInterfaceRight:
+							fluxNodes.push_back( node );
+							fluxRows.push_back( node );
+							break;
+						case NodeKind::End:
+							fluxNodes.push_back( node );
+							fluxRows.push_back( n + node );
+							break;
+						case NodeKind::Interior:
+							sourceNodes.push_back( node );
+							break;
+						default:
+							break;
+					}
+				}
+		}
+
+		/*
+		 * THE RESIDUAL'S DERIVATIVE IN AN EDGE LEVEL, by a central difference
+		 * at fixed X: the levels move the psi nodes, the psi derivative's
+		 * scale, the edge rows' levels and the psi F is read at, all smooth
+		 * in them, and the residual is cheap. A step of 1e-6 of the band's
+		 * width leaves the difference's truncation at 1e-12 of it, far under
+		 * the band's own; the transpose uses the same vectors, so the pair is
+		 * exactly adjoint.
+		 */
+		std::vector<double> levelDerivative( InverseBandProblem const &problem, InverseBandSolution const &solution,
+		                                     bool inner )
+		{
+			double const step = 1.0e-6*std::abs( problem.psiOuter - problem.psiInner );
+			std::vector<double> plus, minus;
+			for ( int sign : { 1, -1 } )
+			{
+				InverseBandProblem moved = problem;
+				( inner ? moved.psiInner : moved.psiOuter ) += sign*step;
+				BandAxis const psiAxis = chebyshevAxis( solution.psiAxis.size(), moved.psiInner, moved.psiOuter );
+				inverseBandResidual( moved, psiAxis, solution.sigmaAxis, solution.radius, solution.z,
+				                     sign > 0 ? plus : minus );
+			}
+			for ( std::size_t m = 0; m < plus.size(); ++m )
+				plus[ m ] = ( plus[ m ] - minus[ m ] )/( 2.0*step );
+			return plus;
+		}
+	}
+
+	std::vector<std::size_t> inverseBandFluxNodes( InverseBandSolution const &solution )
+	{
+		std::vector<std::size_t> flux, rows, source;
+		tangentRows( solution, flux, rows, source );
+		return flux;
+	}
+
+	std::vector<std::size_t> inverseBandSourceNodes( InverseBandSolution const &solution )
+	{
+		std::vector<std::size_t> flux, rows, source;
+		tangentRows( solution, flux, rows, source );
+		return source;
+	}
+
+	void inverseBandTangent( InverseBandProblem const &problem, InverseBandSolution const &solution,
+	                         BandDataDirection const &direction, std::vector<double> &dRadius, std::vector<double> &dZ )
+	{
+		std::vector<std::size_t> fluxNodes, fluxRows, sourceNodes;
+		tangentRows( solution, fluxNodes, fluxRows, sourceNodes );
+		if ( direction.flux.size() != fluxNodes.size() || direction.source.size() != sourceNodes.size() )
+			throw std::invalid_argument( "meq::inverseBandTangent: the direction has " + std::to_string( direction.flux.size() )
+			                             + " flux and " + std::to_string( direction.source.size() )
+			                             + " source values, where the band reads " + std::to_string( fluxNodes.size() )
+			                             + " and " + std::to_string( sourceNodes.size() ) );
+		std::size_t const n = solution.radius.size();
+		// - R_data d(data): the flux rows read psi( X ) - level, the source rows + F.
+		std::vector<double> rhs( 2*n, 0.0 );
+		for ( std::size_t k = 0; k < fluxRows.size(); ++k )
+			rhs[ fluxRows[ k ] ] -= direction.flux[ k ];
+		for ( std::size_t k = 0; k < sourceNodes.size(); ++k )
+			rhs[ sourceNodes[ k ] ] -= direction.source[ k ];
+		for ( bool inner : { true, false } )
+		{
+			double const d = inner ? direction.psiInner : direction.psiOuter;
+			if ( d == 0.0 )
+				continue;
+			std::vector<double> const column = levelDerivative( problem, solution, inner );
+			for ( std::size_t m = 0; m < rhs.size(); ++m )
+				rhs[ m ] -= column[ m ]*d;
+		}
+		solution.solveJacobian( rhs );
+		dRadius.assign( rhs.begin(), rhs.begin() + static_cast<std::ptrdiff_t>( n ) );
+		dZ.assign( rhs.begin() + static_cast<std::ptrdiff_t>( n ), rhs.end() );
+	}
+
+	BandDataDirection inverseBandTangentTranspose( InverseBandProblem const &problem,
+	                                               InverseBandSolution const &solution,
+	                                               std::vector<double> const &radiusBar,
+	                                               std::vector<double> const &zBar )
+	{
+		std::size_t const n = solution.radius.size();
+		if ( radiusBar.size() != n || zBar.size() != n )
+			throw std::invalid_argument( "meq::inverseBandTangentTranspose: one cotangent value per node" );
+		std::vector<std::size_t> fluxNodes, fluxRows, sourceNodes;
+		tangentRows( solution, fluxNodes, fluxRows, sourceNodes );
+		std::vector<double> y( radiusBar );
+		y.insert( y.end(), zBar.begin(), zBar.end() );
+		solution.solveJacobianTransposed( y );
+		BandDataDirection bar;
+		bar.flux.resize( fluxRows.size() );
+		for ( std::size_t k = 0; k < fluxRows.size(); ++k )
+			bar.flux[ k ] = -y[ fluxRows[ k ] ];
+		bar.source.resize( sourceNodes.size() );
+		for ( std::size_t k = 0; k < sourceNodes.size(); ++k )
+			bar.source[ k ] = -y[ sourceNodes[ k ] ];
+		for ( bool inner : { true, false } )
+		{
+			std::vector<double> const column = levelDerivative( problem, solution, inner );
+			double sum = 0.0;
+			for ( std::size_t m = 0; m < column.size(); ++m )
+				sum -= column[ m ]*y[ m ];
+			( inner ? bar.psiInner : bar.psiOuter ) = sum;
+		}
+		return bar;
 	}
 
 	BandAxis chebyshevAxis( std::size_t count, double first, double last )
