@@ -53,6 +53,7 @@
 #include "meq/GradShafranov.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/Source.hpp"
+#include "meq/SourceView.hpp"
 
 namespace
 {
@@ -1059,8 +1060,9 @@ BOOST_AUTO_TEST_CASE( whatTheCutRuleDoesNotCoverIsRefused )
 /// UNDER A DEVICE IT IS REFUSED WHERE ITS DEVICE ROUTE CANNOT TAKE IT,
 /// LOUDLY: here a source with no POD form (a PowerProfile), whose elements
 /// would be the element loop's on one host core, and in a build without
-/// device kernels any source (CE-6, meq::DeviceCutRoute). LAST IN THE FILE,
-/// since a Device is configured once per process and stays.
+/// device kernels any source (CE-6, meq::DeviceCutRoute). Beside a
+/// reaction-following tau a source the route takes is accepted. LAST IN THE
+/// FILE, since a Device is configured once per process and stays.
 BOOST_AUTO_TEST_CASE( underADeviceTheCutRuleIsRefused )
 {
 	mfem::Device device( "debug" );
@@ -1082,24 +1084,30 @@ BOOST_AUTO_TEST_CASE( underADeviceTheCutRuleIsRefused )
 	BOOST_TEST( !solver.cutPlasmaEdge().enabled );
 
 	// And beside a reaction-following tau, on a source the route can take:
-	// the face term's reading of the cut rule is a host loop over the faces.
-	// A build without device kernels refuses it first, for that reason.
+	// accepted, its cut elements' T_K and g_K being meq::DeviceCutRoute's
+	// (GradShafranovSolver::deviceElementTau()); a build without device
+	// kernels refuses the cut rule itself, naming the build.
 	meq::GradShafranovSolver following( mesh, 1 );
 	meq::NormalisedMHDSource pod( std::make_shared< meq::ConstantProfile >( 1.0 ),
 	                              std::make_shared< meq::ConstantProfile >( 0.5 ), 1.0 );
 	following.setSource( pod, 1.0 );
 	following.setTauFollowsReaction( 2.0 );
+	if ( meq::deviceKernelsBuilt() )
+	{
+		BOOST_CHECK_NO_THROW( following.setCutPlasmaEdge( true ) );
+		BOOST_TEST( following.cutPlasmaEdge().enabled );
+		return;
+	}
 	try
 	{
 		following.setCutPlasmaEdge( true );
-		BOOST_ERROR( "the cut rule was switched on under a Device beside a reaction-following tau" );
+		BOOST_ERROR( "the cut rule was switched on under a Device in a build without device kernels" );
 	}
 	catch ( std::logic_error const &refusal )
 	{
 		std::string const message = refusal.what();
-		BOOST_TEST( ( message.find( "setTauFollowsReaction" ) != std::string::npos
-		              || message.find( "without device kernels" ) != std::string::npos ),
-		            "the refusal names neither the following tau nor the build: " << message );
+		BOOST_TEST( message.find( "without device kernels" ) != std::string::npos,
+		            "the refusal does not name the build: " << message );
 	}
 }
 
