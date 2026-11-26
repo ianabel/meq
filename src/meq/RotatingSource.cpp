@@ -605,24 +605,37 @@ namespace meq
 		 * sign) -- and then every term of F and its derivatives carries a zero
 		 * density, so the potential is not read.
 		 */
-		bool leadingCoefficients( std::vector<Species> const &species, std::array<double, maxSpecies> &value,
-		                          std::array<double, maxSpecies> &slope, std::array<double, maxSpecies> &curvature )
+		template <typename T>
+		bool leadingCoefficients( std::vector<Species> const &species, std::array<T, maxSpecies> &value,
+		                          std::array<T, maxSpecies> &slope, std::array<T, maxSpecies> &curvature )
 		{
+			// A template on the scalar, so that profileDerivatives()'s dual
+			// samples take the same branches on their values and carry each
+			// coefficient's tangent along with it: the leading coefficient is
+			// the slope's entry, or half the curvature's, sign and all.
 			std::size_t const n = species.size();
 			bool firstZero = true;
 			for ( std::size_t s = 0; s < n; ++s )
-				firstZero = firstZero && slope[ s ] == 0.0;
-			std::array<double, maxSpecies> lead{}, next{};
+				firstZero = firstZero && valueOf( slope[ s ] ) == 0.0;
+			std::array<T, maxSpecies> lead, next;
 			for ( std::size_t s = 0; s < n; ++s )
 			{
-				lead[ s ] = firstZero ? 0.5*curvature[ s ] : slope[ s ];
-				next[ s ] = firstZero ? 0.0 : 0.5*curvature[ s ];
+				if ( firstZero )
+				{
+					lead[ s ] = 0.5*curvature[ s ];
+					next[ s ] = 0.0*curvature[ s ];
+				}
+				else
+				{
+					lead[ s ] = slope[ s ];
+					next[ s ] = 0.5*curvature[ s ];
+				}
 			}
 			// The root reads only their ratios, so a common sign is free: on
 			// the side of decreasing psi, Psi = 1's, odd orders' are negative.
 			bool nonPositive = true;
 			for ( std::size_t s = 0; s < n; ++s )
-				nonPositive = nonPositive && lead[ s ] <= 0.0;
+				nonPositive = nonPositive && valueOf( lead[ s ] ) <= 0.0;
 			if ( nonPositive )
 				for ( std::size_t s = 0; s < n; ++s )
 				{
@@ -632,10 +645,11 @@ namespace meq
 			bool positive = false, negative = false;
 			for ( std::size_t s = 0; s < n; ++s )
 			{
-				if ( lead[ s ] < 0.0 )
+				double const l = valueOf( lead[ s ] );
+				if ( l < 0.0 )
 					return false;
-				positive = positive || ( lead[ s ] > 0.0 && species[ s ].charge > 0.0 );
-				negative = negative || ( lead[ s ] > 0.0 && species[ s ].charge < 0.0 );
+				positive = positive || ( l > 0.0 && species[ s ].charge > 0.0 );
+				negative = negative || ( l > 0.0 && species[ s ].charge < 0.0 );
 			}
 			if ( !positive || !negative )
 				return false;
@@ -643,9 +657,32 @@ namespace meq
 			{
 				value[ s ] = lead[ s ];
 				slope[ s ] = next[ s ];
-				curvature[ s ] = 0.0;
+				curvature[ s ] = 0.0*curvature[ s ];
 			}
 			return true;
+		}
+
+		/*
+		 * THE SAMPLES THE ROOT FIND SOLVES ON, from the profiles' own: every
+		 * temperature positive, or (97) has no Maxwellian, and where every
+		 * density is zero at once the densities' three levels replaced by
+		 * leadingCoefficients()'. False where they cannot be, and then the
+		 * potential is not read. Only the closure reads the replacement: the
+		 * pressure is the profiles' own samples, whose densities are zero.
+		 */
+		template <typename X>
+		bool rootFindSamples( std::vector<Species> const &species, X &x, double psi )
+		{
+			std::size_t const n = species.size();
+			bool allZero = true;
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				if ( !( valueOf( x.t[ s ] ) > 0.0 ) )
+					throw std::invalid_argument( "meq::RotatingSource: a species temperature is not positive at psi = "
+						+ std::to_string( psi ) + ", so (97) has no Maxwellian to solve for" );
+				allZero = allZero && valueOf( x.n[ s ] ) == 0.0;
+			}
+			return !allZero || leadingCoefficients( species, x.n, x.nPrime, x.nDoublePrime );
 		}
 	}
 
@@ -655,17 +692,13 @@ namespace meq
 		halfDelta( radius, psi, h, hPrime, hDoublePrime );
 
 		Samples<double> x = sampleAt( psi );
-		// EVERY DENSITY ZERO AT ONCE: the closure's limit on the leading
-		// Taylor coefficients, leadingCoefficients() says why.
-		bool allZero = true;
-		for ( std::size_t s = 0; s < speciesData.size(); ++s )
-			allZero = allZero && x.n[ s ] == 0.0;
-		if ( allZero && !leadingCoefficients( speciesData, x.n, x.nPrime, x.nDoublePrime ) )
+		if ( !rootFindSamples( speciesData, x, psi ) )
 		{
-			// Vanishing to third order or more, or to a second order that is
-			// a table's rounding: every term of F carries a zero density and
-			// the potential is not read. Zero exponents, so that a centrifugal
-			// one cannot overflow into infinity times zero.
+			// EVERY DENSITY ZERO AT ONCE, vanishing to third order or more,
+			// or to a second order that is a table's rounding: every term of
+			// F carries a zero density and the potential is not read. Zero
+			// exponents, so that a centrifugal one cannot overflow into
+			// infinity times zero.
 			return State{};
 		}
 		std::array<double, maxSpecies> v{};
@@ -692,14 +725,10 @@ namespace meq
 		std::array<double, maxSpecies> const &nRef = x.n;
 		double scale = 0.0;
 
+		// @a x is rootFindSamples()': temperatures positive, and the
+		// densities' leading coefficients where every density is zero.
 		for ( std::size_t s = 0; s < n; ++s )
-		{
-			if ( !( t[ s ] > 0.0 ) )
-				throw std::invalid_argument( "meq::RotatingSource: a species temperature is not positive at psi = "
-					+ std::to_string( psi ) + ", so (97) has no Maxwellian to solve for" );
-
 			scale = std::max( scale, t[ s ] );
-		}
 
 		double const w0 = x.w0;
 		double const w = w0*w0;
@@ -1318,41 +1347,74 @@ namespace meq
 			 */
 			double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 			halfDelta( radius, psi, h, hPrime, hDoublePrime );
-			// EVERY DENSITY ZERO AT ONCE: (97) is 0 = 0. F is degree-one
-			// homogeneous in n and the quasineutral potential depends on the
-			// DIRECTION of a density perturbation, so F has directional
-			// derivatives here and no linear one: there is no dF/dn to
-			// return. Zero is a choice, matching rootFindState()'s State{} for
-			// "not a plasma", and it matters on a measure-zero set only.
-			bool allZero = true;
-			for ( std::size_t s = 0; s < n; ++s )
-				allZero = allZero && base.n[ s ] == 0.0;
-			if ( allZero )
-				return ProfileSensitivity{};
-			std::array<double, maxSpecies> v{};
-			double top = 0.0;
-			double const y = rootFindPotential( base, h, psi, v, top );
 
-			Dual const w = x.w0*x.w0;
-			Dual numer = constant( 0.0 );
-			double denom = 0.0;
-			for ( std::size_t s = 0; s < n; ++s )
+			/*
+			 * EVERY DENSITY ZERO AT ONCE: rootFindState()'s limit, taken on
+			 * the dual samples by the same branches on the same values, so
+			 * each leading coefficient carries the tangent of the entry it
+			 * is -- the density's slope seed at a first-order zero, none at
+			 * a second (curvatures are not seeded), the common sign flipped
+			 * with it. The limit closure reads no density value, so a value
+			 * seed reaches F through the pressure's explicit n_s0 alone.
+			 * The pressure below reads x, the profiles' own samples.
+			 *
+			 * What that is a derivative OF: at a first-order zero F is
+			 * smooth in the densities' slopes with their values held at
+			 * zero, and this is its derivative there (theDualPassTakesTheLabelLimit).
+			 * The closure's own tangent drops out of it, F's first variation
+			 * through the potential being -Sum_s Z_s n_s0' e^A_s dy, zero at
+			 * the limit's root. In a density's value F has no derivative at
+			 * the label -- a moved value moves the root to that value's, a
+			 * jump -- nor in any density entry at a higher-order zero, where
+			 * F is homogeneous of degree one along each direction but not
+			 * linear across them; there this is the partial with the
+			 * limit's exponents held.
+			 */
+			Samples<Dual> closure = x;
+			Samples<double> closureBase = base;
+			bool const read = rootFindSamples( speciesData, closure, psi );
+			if ( read != rootFindSamples( speciesData, closureBase, psi ) )
+				throw std::logic_error( "meq::RotatingSource::profileDerivatives: the dual samples took another branch of the label limit than their values" );
+			if ( !read )
 			{
-				double const z = speciesData[ s ].charge;
-				double const m = speciesData[ s ].mass;
-				numer += z*x.n[ s ]*exp( m*w*h/x.t[ s ] - z*y/x.t[ s ] - top );
-				denom += z*z*v[ s ]/base.t[ s ];
+				// rootFindState()'s State{}, every part a constant.
+				state.potential = constant( 0.0 );
+				state.potentialPrime = constant( 0.0 );
+				state.potentialDoublePrime = constant( 0.0 );
+				for ( std::size_t s = 0; s < maxSpecies; ++s )
+				{
+					state.exponent[ s ] = constant( 0.0 );
+					state.exponentPrime[ s ] = constant( 0.0 );
+					state.exponentDoublePrime[ s ] = constant( 0.0 );
+				}
 			}
-			Dual yDual( y, Eigen::Matrix<double, dualWidth, 1>( numer.derivatives()/denom ) );
+			else
+			{
+				std::array<double, maxSpecies> v{};
+				double top = 0.0;
+				double const y = rootFindPotential( closureBase, h, psi, v, top );
 
-			std::array<Dual, maxSpecies> shifted;
-			for ( std::size_t s = 0; s < n; ++s )
-			{
-				double const z = speciesData[ s ].charge;
-				double const m = speciesData[ s ].mass;
-				shifted[ s ] = x.n[ s ]*exp( m*w*h/x.t[ s ] - z*yDual/x.t[ s ] - top );
+				Dual const w = closure.w0*closure.w0;
+				Dual numer = constant( 0.0 );
+				double denom = 0.0;
+				for ( std::size_t s = 0; s < n; ++s )
+				{
+					double const z = speciesData[ s ].charge;
+					double const m = speciesData[ s ].mass;
+					numer += z*closure.n[ s ]*exp( m*w*h/closure.t[ s ] - z*y/closure.t[ s ] - top );
+					denom += z*z*v[ s ]/closureBase.t[ s ];
+				}
+				Dual yDual( y, Eigen::Matrix<double, dualWidth, 1>( numer.derivatives()/denom ) );
+
+				std::array<Dual, maxSpecies> shifted;
+				for ( std::size_t s = 0; s < n; ++s )
+				{
+					double const z = speciesData[ s ].charge;
+					double const m = speciesData[ s ].mass;
+					shifted[ s ] = closure.n[ s ]*exp( m*w*h/closure.t[ s ] - z*yDual/closure.t[ s ] - top );
+				}
+				state = rootFindFrom( closure, yDual, shifted, h, hPrime, hDoublePrime );
 			}
-			state = rootFindFrom( x, yDual, shifted, h, hPrime, hDoublePrime );
 		}
 
 		Dual p = constant( 0.0 ), pPrime = constant( 0.0 ), pDoublePrime = constant( 0.0 );

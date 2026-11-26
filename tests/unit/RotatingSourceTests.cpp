@@ -2902,4 +2902,88 @@ BOOST_AUTO_TEST_CASE( tableDerivativesVanishOutsideTheSupport )
 	BOOST_TEST( !out.empty() );
 }
 
+/*
+ * EVERY DENSITY ZERO AT ONCE, the closure's label limit
+ * (theClosureTakesItsLimitWhereEveryDensityVanishes' profiles): the dual
+ * pass takes it on its own samples, each leading coefficient carrying the
+ * tangent of the entry it is. At a first-order zero the closure is the root
+ * for the densities' slopes, and F is smooth in a slope moved with the
+ * values left at zero -- the one direction it is differentiable in there, a
+ * moved value or a slope at a higher-order zero changing the limit's
+ * direction -- so densitySlope is checked against a central difference of
+ * f() in it, the neutralising density following. At every order the pass is
+ * finite, where without the limit it is 0/0.
+ */
+BOOST_AUTO_TEST_CASE( theDualPassTakesTheLabelLimit )
+{
+	for ( int side : { 0, 1 } )
+	for ( int q : { 1, 2, 3 } )
+	{
+		double const sign = side == 0 ? 1.0 : -1.0;
+		auto power = [ q, side, sign ]( double c, double a )
+		{
+			auto u = [ side ]( double psi ) { return side == 0 ? psi : 1.0 - psi; };
+			return analytic(
+				[ = ]( double psi ) { return c*std::pow( u( psi ), q )*( 1.0 + a*u( psi ) ); },
+				[ = ]( double psi )
+				{ return sign*c*( q*std::pow( u( psi ), q - 1 )*( 1.0 + a*u( psi ) ) + a*std::pow( u( psi ), q ) ); },
+				[ = ]( double psi )
+				{
+					double const x = u( psi );
+					return c*( q*( q - 1.0 )*( q >= 2 ? std::pow( x, q - 2 ) : 0.0 )*( 1.0 + a*x )
+					           + 2.0*q*a*std::pow( x, q - 1 ) );
+				} );
+		};
+		double const label = side;
+		std::array<double, 2> const scale{ 4.0e19, 2.0e18 };
+		std::array<std::shared_ptr<meq::Profile const>, 2> const ion{ power( scale[ 0 ], 0.7 ),
+		                                                                power( scale[ 1 ], -0.4 ) };
+		// The source with ion @a moved's slope at the label moved by b.
+		auto make = [ & ]( std::size_t moved, double b )
+		{
+			std::vector<meq::Species> species( 3 );
+			species[ 0 ].mass = deuteronMass;
+			species[ 0 ].charge = 1.0;
+			species[ 0 ].temperature = ionTemperatureProfile();
+			species[ 1 ].mass = 6.0*deuteronMass;
+			species[ 1 ].charge = 6.0;
+			species[ 1 ].temperature = analytic( carbonTemperature, carbonTemperaturePrime, carbonTemperatureDoublePrime );
+			for ( std::size_t s = 0; s < 2; ++s )
+				species[ s ].density = s == moved ? std::make_shared<ShiftedProfile const>( ion[ s ], 0.0, b, label )
+				                                  : ion[ s ];
+			species[ 2 ].mass = electronMass;
+			species[ 2 ].charge = -1.0;
+			species[ 2 ].temperature = electronTemperatureProfile();
+			species[ 2 ].density = meq::neutralisingDensity( species, 2 );
+			return meq::RotatingSource( species, rotationProfile(), ggPrimeProfile(), referenceRadius );
+		};
+		meq::RotatingSource const source = make( 2, 0.0 );
+		for ( double radius : testRadii )
+		{
+			meq::RotatingSource::ProfileSensitivity const d = source.profileDerivatives( radius, label );
+			for ( std::size_t s = 0; s < 3; ++s )
+				BOOST_TEST_REQUIRE( ( std::isfinite( d.densityValue[ s ] ) && std::isfinite( d.densitySlope[ s ] )
+				                      && std::isfinite( d.temperatureValue[ s ] )
+				                      && std::isfinite( d.temperatureSlope[ s ] ) ),
+					"label " << label << ", q = " << q << ", R = " << radius << ", species " << s );
+			BOOST_TEST_REQUIRE( ( std::isfinite( d.omegaValue ) && std::isfinite( d.omegaSlope ) ) );
+			if ( q != 1 )
+				continue;
+			for ( std::size_t s = 0; s < 2; ++s )
+			{
+				// The electrons' density is Sum_i Z_i n_i, so its slope moves by Z_s b.
+				double const z = s == 0 ? 1.0 : 6.0;
+				double const dual = d.densitySlope[ s ] + z*d.densitySlope[ 2 ];
+				double const b = 1.0e-4*scale[ s ];
+				double const difference = ( make( s, b ).f( radius, 0.0, label )
+				                            - make( s, -b ).f( radius, 0.0, label ) )/( 2.0*b );
+				double const plasma = std::fabs( source.f( radius, 0.0, label ) - ( *ggPrimeProfile() )( label ) );
+				BOOST_TEST( std::fabs( dual - difference )*scale[ s ] <= 1.0e-6*plasma,
+					"label " << label << ", R = " << radius << ", ion " << s << ": dF/dn_s' " << dual
+					<< " against a difference of " << difference << ", F's plasma part " << plasma );
+			}
+		}
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()

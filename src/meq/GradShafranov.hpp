@@ -3705,8 +3705,8 @@ namespace meq
 			 * dR/dp FOR ANY PARAMETER p THE SOURCE READS AT FIXED psi, given
 			 * dF/dp at a point: -w ( dF/dp )/R against the potential shape
 			 * functions by meq::SourceIntegrator's rule, into a state-sized
-			 * @a out. applyTableDerivative() is this with p a table entry, and
-			 * refuses the reaction-following tau. @a dFdp is called from the element loop's threads, with the
+			 * @a out. applyTableDerivative() is this with p a table entry.
+			 * @a dFdp is called from the element loop's threads, with the
 			 * total flux, and must be reentrant. Beside a reaction-following
 			 * tau it adds the face term's share, tau reading dF/dpsi
 			 * (addReactionFaceColumns()). Refuses an anisotropy.
