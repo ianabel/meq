@@ -9809,6 +9809,9 @@ namespace meq
 				std::vector<std::vector<double>> againstKnot;
 				std::vector<double> lu;
 				std::vector<std::size_t> pivot;
+				/// Each species' M where the step was taken, so that V^T reads
+				/// the step's own and not a later refresh's.
+				std::vector<std::vector<double>> matrices;
 			};
 			void prepareContentStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
 			                         std::vector<double> const &gaugeR, ContentStep &step );

@@ -53,7 +53,7 @@ namespace meq
 					if ( std::abs( a[ i*n + k ] ) > std::abs( a[ best*n + k ] ) )
 						best = i;
 				if ( a[ best*n + k ] == 0.0 )
-					throw std::runtime_error( "meq::GradShafranovSolver: the content rows' correction I + V^T J^-1 C "
+					throw std::runtime_error( "meq::GradShafranovSolver: the content rows' correction I + V^temperature J^-1 C "
 					                          "is singular" );
 				if ( best != k )
 				{
@@ -138,7 +138,7 @@ namespace meq
 			                        "section 8.5.7)" );
 		if ( anisotropyValue != nullptr )
 			throw std::logic_error( name + ": content rows beside an anisotropy, whose law reads the same "
-			                        "species and is not carried by N's chain" );
+			                        "species and is not carried by prefactorValue's chain" );
 	}
 
 	void GradShafranovSolver::plasmaPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const
@@ -347,6 +347,7 @@ namespace meq
 			step.offset[ s + 1 ] = step.offset[ s ] + contentRowsValue[ s ]->size();
 		std::size_t const k = step.offset.back();
 		step.size = k;
+		step.matrices = contentMatrices;
 		int const n = state.Size();
 
 		auto fill = [ & ]( std::vector<mfem::Vector> &v )
@@ -397,14 +398,14 @@ namespace meq
 				double a = 0.0, dA = 0.0, dW = 0.0;
 				content->exponent( s, radius, z, x, a, dA, dW );
 				Profile const &nProfile = content->prefactor( s );
-				double const N = nProfile( x );
-				double const NPrime = nProfile.prime( x );
+				double const prefactorValue = nProfile( x );
+				double const prefactorSlope = nProfile.prime( x );
 				double const e = twoPi*radius*std::exp( a )/labels.span();
 				contentRowsValue[ s ]->basisAt( x, index, value, slope );
 				// addSourceColumns() scatters -w g/R: so g = -R times the row's integrand.
 				for ( std::size_t i = 0; i < index.size(); ++i )
 					g[ step.offset[ s ] + index[ i ] ] =
-						-radius*e*( slope[ i ]*N + value[ i ]*NPrime + value[ i ]*N*dA );
+						-radius*e*( slope[ i ]*prefactorValue + value[ i ]*prefactorSlope + value[ i ]*prefactorValue*dA );
 			}
 			return true;
 		};
@@ -467,18 +468,18 @@ namespace meq
 				double a = 0.0, dA = 0.0, dW = 0.0;
 				content->exponent( s, p.radius, p.z, x, a, dA, dW );
 				Profile const &nProfile = content->prefactor( s );
-				double const N = nProfile( x );
-				double const NPrime = nProfile.prime( x );
+				double const prefactorValue = nProfile( x );
+				double const prefactorSlope = nProfile.prime( x );
 				double const w = p.weight*twoPi*p.radius*std::exp( a );
 				contentRowsValue[ s ]->basisAt( x, index, value, slope );
 				for ( std::size_t i = 0; i < index.size(); ++i )
 				{
 					std::size_t const at = step.offset[ s ] + index[ i ];
-					double const dX = w*( slope[ i ]*N + value[ i ]*NPrime + value[ i ]*N*dA );
+					double const dX = w*( slope[ i ]*prefactorValue + value[ i ]*prefactorSlope + value[ i ]*prefactorValue*dA );
 					step.againstAxis[ at ] += dX*dXdAxis;
 					step.againstBoundary[ at ] += dX*dXdBoundary;
 					for ( std::size_t q = 0; q < knots; ++q )
-						step.againstKnot[ q ][ at ] += w*value[ i ]*N*dW*gaugeR[ q ]*spline[ q ];
+						step.againstKnot[ q ][ at ] += w*value[ i ]*prefactorValue*dW*gaugeR[ q ]*spline[ q ];
 				}
 			}
 		}
@@ -566,13 +567,13 @@ namespace meq
 					content->exponent( s, radius, z, x, a, dA, dW );
 					content->exponentSlopes( s, radius, z, x, aR, aZ );
 					Profile const &nProfile = content->prefactor( s );
-					double const N = nProfile( x );
-					double const NPrime = nProfile.prime( x );
+					double const prefactorValue = nProfile( x );
+					double const prefactorSlope = nProfile.prime( x );
 					double const e = twoPi*std::exp( a );
-					double const value = e*radius*radius*l*N;
-					gradient[ 0 ] = e*l*N*( 2.0*radius + radius*radius*aR );
-					gradient[ 1 ] = e*l*N*radius*radius*aZ;
-					gradient[ 2 ] = e*radius*radius*( lPrime*N + l*NPrime + l*N*dA )/labels.span();
+					double const value = e*radius*radius*l*prefactorValue;
+					gradient[ 0 ] = e*l*prefactorValue*( 2.0*radius + radius*radius*aR );
+					gradient[ 1 ] = e*l*prefactorValue*radius*radius*aZ;
+					gradient[ 2 ] = e*radius*radius*( lPrime*prefactorValue + l*prefactorSlope + l*prefactorValue*dA )/labels.span();
 					return value;
 				};
 				mfem::DenseMatrix moved;
@@ -607,7 +608,7 @@ namespace meq
 			for ( std::size_t i = 0; i < k; ++i )
 				bz[ i ] = dot( step.rows[ first + i ], z );
 			std::vector<double> v;
-			ContentRows::solve( contentMatrices[ s ], bz, v );
+			ContentRows::solve( step.matrices[ s ], bz, v );
 			for ( std::size_t i = 0; i < k; ++i )
 				out[ first + i ] = -v[ i ];
 		}
@@ -625,7 +626,7 @@ namespace meq
 			std::vector<double> rhs( dMN.begin() + static_cast<long>( first ),
 			                         dMN.begin() + static_cast<long>( first + k ) );
 			std::vector<double> v;
-			ContentRows::solve( contentMatrices[ s ], rhs, v );
+			ContentRows::solve( step.matrices[ s ], rhs, v );
 			for ( std::size_t i = 0; i < k; ++i )
 				out[ first + i ] = -v[ i ];
 		}
@@ -755,8 +756,8 @@ namespace meq
 			{
 				double a = 0.0, dA = 0.0, dW = 0.0;
 				content->exponent( s, p.radius, p.z, x, a, dA, dW );
-				double const T = ( *content->species()[ s ].temperature )( x );
-				double const shift = content->species()[ s ].charge*elementaryCharge*( d0 - dp )/T;
+				double const temperature = ( *content->species()[ s ].temperature )( x );
+				double const shift = content->species()[ s ].charge*elementaryCharge*( d0 - dp )/temperature;
 				double const w = p.weight*twoPi*p.radius*std::exp( a )*content->prefactor( s )( x )*shift;
 				contentRowsValue[ s ]->basisAt( x, index, value, slope );
 				for ( std::size_t i = 0; i < index.size(); ++i )

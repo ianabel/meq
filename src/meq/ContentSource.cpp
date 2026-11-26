@@ -386,11 +386,11 @@ namespace meq
 	{
 		std::size_t count = 0;
 		double h = 0.0;
-		double H = 0.0;
-		double Hprime = 0.0;
+		double total = 0.0;
+		double totalPrime = 0.0;
 		double dHdR = 0.0;
 		double dHdZ = 0.0;
-		std::array<double, contentSpeciesCapacity> eA{}, A{}, At{}, Q{}, N{}, T{}, Tp{}, c{}, mw2{}, mww{};
+		std::array<double, contentSpeciesCapacity> eA{}, exponentValue{}, exponentTotal{}, reduced{}, prefactorValue{}, temperature{}, temperaturePrime{}, c{}, mw2{}, mww{};
 		double phiPoint = 0.0, phiSigma = 0.0;
 	};
 
@@ -466,9 +466,9 @@ namespace meq
 		double const r0 = ( *crossingProfile )( x );
 		double const r0p = crossingProfile->prime( x );
 		double const r0pp = crossingProfile->doublePrime( x );
-		double const W = 0.5*r0*r0;
-		double const Wp = r0*r0p;
-		double const Wpp = r0p*r0p + r0*r0pp;
+		double const halfSquare = 0.5*r0*r0;
+		double const halfSquarePrime = r0*r0p;
+		double const halfSquareCurvature = r0p*r0p + r0*r0pp;
 		double const w = omegaProfile ? ( *omegaProfile )( x ) : 0.0;
 		double const wp = omegaProfile ? omegaProfile->prime( x ) : 0.0;
 		double const wpp = omegaProfile ? omegaProfile->doublePrime( x ) : 0.0;
@@ -484,7 +484,7 @@ namespace meq
 			potentialTable->at( x, sigma, phi, phiPsi, phiSigma );
 		}
 
-		double const h = 0.5*radius*radius - W;
+		double const h = 0.5*radius*radius - halfSquare;
 		double const mu0R2 = permeability*radius*radius;
 		out.count = speciesData.size();
 		out.h = h;
@@ -496,51 +496,51 @@ namespace meq
 			ContentSpecies const &sp = speciesData[ s ];
 			double const m = sp.mass;
 			double const ze = sp.charge*elementaryCharge;
-			double const T = ( *sp.temperature )( x );
-			double const Tp = sp.temperature->prime( x );
-			double const Tpp = sp.temperature->doublePrime( x );
-			if ( !( T > 0.0 ) )
+			double const temperature = ( *sp.temperature )( x );
+			double const temperaturePrime = sp.temperature->prime( x );
+			double const temperatureCurvature = sp.temperature->doublePrime( x );
+			if ( !( temperature > 0.0 ) )
 				throw std::runtime_error( "meq::ContentSource: species \"" + sp.name + "\" has a non-positive "
 				                          "temperature at Psi = " + std::to_string( x ) );
-			Profile const &Np = *prefactorProfiles[ s ];
-			double const N = Np( x );
-			double const N1 = Np.prime( x );
-			double const N2 = Np.doublePrime( x );
+			Profile const &prefactorProfile = *prefactorProfiles[ s ];
+			double const prefactorValue = prefactorProfile( x );
+			double const prefactorSlope = prefactorProfile.prime( x );
+			double const prefactorCurvature = prefactorProfile.doublePrime( x );
 
-			double const A = ( m*w*w*h - ze*( phi - phi0 ) )/T;
-			double const c = 2.0*m*w*wp*h - m*w*w*Wp + ze*phi0p;
-			double const Q = N1*T + N*Tp*( 1.0 - A ) + N*c;
-			double const At = c/T - A*Tp/T - ze*phiPsi/T;
-			double const cp = 2.0*m*( wp*wp + w*wpp )*h - 4.0*m*w*wp*Wp - m*w*w*Wpp + ze*phi0pp;
-			double const Qt = N2*T + N1*Tp + N1*Tp*( 1.0 - A ) + N*Tpp*( 1.0 - A ) - N*Tp*At + N1*c + N*cp;
-			double const eA = std::exp( A );
+			double const exponentValue = ( m*w*w*h - ze*( phi - phi0 ) )/temperature;
+			double const c = 2.0*m*w*wp*h - m*w*w*halfSquarePrime + ze*phi0p;
+			double const reduced = prefactorSlope*temperature + prefactorValue*temperaturePrime*( 1.0 - exponentValue ) + prefactorValue*c;
+			double const exponentTotal = c/temperature - exponentValue*temperaturePrime/temperature - ze*phiPsi/temperature;
+			double const cp = 2.0*m*( wp*wp + w*wpp )*h - 4.0*m*w*wp*halfSquarePrime - m*w*w*halfSquareCurvature + ze*phi0pp;
+			double const reducedTotal = prefactorCurvature*temperature + prefactorSlope*temperaturePrime + prefactorSlope*temperaturePrime*( 1.0 - exponentValue ) + prefactorValue*temperatureCurvature*( 1.0 - exponentValue ) - prefactorValue*temperaturePrime*exponentTotal + prefactorSlope*c + prefactorValue*cp;
+			double const eA = std::exp( exponentValue );
 
 			out.eA[ s ] = eA;
-			out.A[ s ] = A;
-			out.At[ s ] = At;
-			out.Q[ s ] = Q;
-			out.N[ s ] = N;
-			out.T[ s ] = T;
-			out.Tp[ s ] = Tp;
+			out.exponentValue[ s ] = exponentValue;
+			out.exponentTotal[ s ] = exponentTotal;
+			out.reduced[ s ] = reduced;
+			out.prefactorValue[ s ] = prefactorValue;
+			out.temperature[ s ] = temperature;
+			out.temperaturePrime[ s ] = temperaturePrime;
 			out.c[ s ] = c;
 			out.mw2[ s ] = m*w*w;
 			out.mww[ s ] = m*w*wp;
-			sumQ += eA*Q;
-			sumT += eA*( At*Q + Qt );
+			sumQ += eA*reduced;
+			sumT += eA*( exponentTotal*reduced + reducedTotal );
 			if ( wantSlope )
 			{
-				double const aR = ( m*w*w*radius - ze*phiSigma*sigmaR )/T;
-				double const aZ = -ze*phiSigma*sigmaZ/T;
-				double const qR = -N*Tp*aR + N*2.0*m*w*wp*radius;
-				double const qZ = -N*Tp*aZ;
-				sumR += eA*( aR*Q + qR );
-				sumZ += eA*( aZ*Q + qZ );
+				double const aR = ( m*w*w*radius - ze*phiSigma*sigmaR )/temperature;
+				double const aZ = -ze*phiSigma*sigmaZ/temperature;
+				double const qR = -prefactorValue*temperaturePrime*aR + prefactorValue*2.0*m*w*wp*radius;
+				double const qZ = -prefactorValue*temperaturePrime*aZ;
+				sumR += eA*( aR*reduced + qR );
+				sumZ += eA*( aZ*reduced + qZ );
 			}
 		}
 		double const gg = ggPrimeProfile ? ( *ggPrimeProfile )( x ) : 0.0;
 		double const ggp = ggPrimeProfile ? ggPrimeProfile->prime( x ) : 0.0;
-		out.H = mu0R2*sumQ + gg;
-		out.Hprime = mu0R2*sumT + ggp;
+		out.total = mu0R2*sumQ + gg;
+		out.totalPrime = mu0R2*sumT + ggp;
 		if ( wantSlope )
 		{
 			out.dHdR = 2.0*permeability*radius*sumQ + mu0R2*sumR;
@@ -556,8 +556,8 @@ namespace meq
 		ContentSpecies const &sp = speciesData.at( s );
 		double const x = psiNormalised;
 		double const r0 = ( *crossingProfile )( x );
-		double const W = 0.5*r0*r0;
-		double const Wp = r0*crossingProfile->prime( x );
+		double const halfSquare = 0.5*r0*r0;
+		double const halfSquarePrime = r0*crossingProfile->prime( x );
 		double const w = omegaProfile ? ( *omegaProfile )( x ) : 0.0;
 		double const wp = omegaProfile ? omegaProfile->prime( x ) : 0.0;
 		double phi0 = 0.0, phi0p = 0.0, phi0pp = 0.0;
@@ -571,13 +571,13 @@ namespace meq
 		}
 		double const m = sp.mass;
 		double const ze = sp.charge*elementaryCharge;
-		double const T = ( *sp.temperature )( x );
-		double const Tp = sp.temperature->prime( x );
-		double const h = 0.5*radius*radius - W;
-		a = ( m*w*w*h - ze*( phi - phi0 ) )/T;
-		double const c = 2.0*m*w*wp*h - m*w*w*Wp + ze*phi0p;
-		dAdPsi = c/T - a*Tp/T - ze*phiPsi/T;
-		dAdW = -m*w*w/T;
+		double const temperature = ( *sp.temperature )( x );
+		double const temperaturePrime = sp.temperature->prime( x );
+		double const h = 0.5*radius*radius - halfSquare;
+		a = ( m*w*w*h - ze*( phi - phi0 ) )/temperature;
+		double const c = 2.0*m*w*wp*h - m*w*w*halfSquarePrime + ze*phi0p;
+		dAdPsi = c/temperature - a*temperaturePrime/temperature - ze*phiPsi/temperature;
+		dAdW = -m*w*w/temperature;
 	}
 
 	void ContentSource::exponentSlopes( std::size_t s, double radius, double z, double psiNormalised, double &dAdR,
@@ -586,7 +586,7 @@ namespace meq
 		ContentSpecies const &sp = speciesData.at( s );
 		double const x = psiNormalised;
 		double const w = omegaProfile ? ( *omegaProfile )( x ) : 0.0;
-		double const T = ( *sp.temperature )( x );
+		double const temperature = ( *sp.temperature )( x );
 		double const ze = sp.charge*elementaryCharge;
 		double phiSigma = 0.0, sigmaR = 0.0, sigmaZ = 0.0;
 		if ( !potentialTable->uniformAlongLines() )
@@ -595,8 +595,8 @@ namespace meq
 			lineMap->at( radius, z, x, sigma, sigmaR, sigmaZ );
 			potentialTable->at( x, sigma, phi, phiPsi, phiSigma );
 		}
-		dAdR = ( sp.mass*w*w*radius - ze*phiSigma*sigmaR )/T;
-		dAdZ = -ze*phiSigma*sigmaZ/T;
+		dAdR = ( sp.mass*w*w*radius - ze*phiSigma*sigmaR )/temperature;
+		dAdZ = -ze*phiSigma*sigmaZ/temperature;
 	}
 
 	double ContentSource::density( std::size_t s, double radius, double z, double psi ) const
@@ -613,8 +613,8 @@ namespace meq
 		PointState p;
 		evaluate( radius, z, ( psi - psiBoundaryValue )/span(), p, false );
 		double const scale = currentScale()*permeability*radius*radius/span();
-		dFdN = scale*p.eA.at( s )*( p.Tp[ s ]*( 1.0 - p.A[ s ] ) + p.c[ s ] );
-		dFdNPrime = scale*p.eA[ s ]*p.T[ s ];
+		dFdN = scale*p.eA.at( s )*( p.temperaturePrime[ s ]*( 1.0 - p.exponentValue[ s ] ) + p.c[ s ] );
+		dFdNPrime = scale*p.eA[ s ]*p.temperature[ s ];
 	}
 
 	double ContentSource::potentialDerivative( double radius, double z, double psi,
@@ -639,8 +639,8 @@ namespace meq
 		for ( std::size_t s = 0; s < p.count; ++s )
 		{
 			double const ze = speciesData[ s ].charge*elementaryCharge;
-			double const dA = ze*( d0 - dp )/p.T[ s ];
-			sum += p.eA[ s ]*( ( p.Q[ s ] - p.N[ s ]*p.Tp[ s ] )*dA + p.N[ s ]*ze*d0p );
+			double const dA = ze*( d0 - dp )/p.temperature[ s ];
+			sum += p.eA[ s ]*( ( p.reduced[ s ] - p.prefactorValue[ s ]*p.temperaturePrime[ s ] )*dA + p.prefactorValue[ s ]*ze*d0p );
 		}
 		return currentScale()*permeability*radius*radius*sum/span();
 	}
@@ -668,7 +668,7 @@ namespace meq
 	{
 		PointState p;
 		evaluate( radius, z, ( psi - psiBoundaryValue )/span(), p, false );
-		return currentScale()*p.H/span();
+		return currentScale()*p.total/span();
 	}
 
 	double ContentSource::dFdPsiInsidePlasma( double radius, double z, double psi ) const
@@ -676,7 +676,7 @@ namespace meq
 		PointState p;
 		evaluate( radius, z, ( psi - psiBoundaryValue )/span(), p, false );
 		double const sp = span();
-		return currentScale()*p.Hprime/( sp*sp );
+		return currentScale()*p.totalPrime/( sp*sp );
 	}
 
 	void ContentSource::fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
@@ -710,8 +710,8 @@ namespace meq
 		double const x = ( psi - psiBoundaryValue )/sp;
 		PointState p;
 		evaluate( radius, z, x, p, false );
-		dFdAxis = -currentScale()*( p.Hprime*x + p.H )/( sp*sp );
-		dFdBoundary = currentScale()*( p.Hprime*( x - 1.0 ) + p.H )/( sp*sp );
+		dFdAxis = -currentScale()*( p.totalPrime*x + p.total )/( sp*sp );
+		dFdBoundary = currentScale()*( p.totalPrime*( x - 1.0 ) + p.total )/( sp*sp );
 	}
 
 	void ContentSource::setNormalisation( double psiAxis, double psiBoundary )
@@ -764,10 +764,10 @@ namespace meq
 		double sumW = 0.0, sumWPrime = 0.0;
 		for ( std::size_t s = 0; s < p.count; ++s )
 		{
-			double const aW = -p.mw2[ s ]/p.T[ s ];
-			double const qW = -p.N[ s ]*p.Tp[ s ]*aW - 2.0*p.N[ s ]*p.mww[ s ];
-			sumW += p.eA[ s ]*( aW*p.Q[ s ] + qW );
-			sumWPrime += -p.eA[ s ]*p.N[ s ]*p.mw2[ s ];
+			double const aW = -p.mw2[ s ]/p.temperature[ s ];
+			double const qW = -p.prefactorValue[ s ]*p.temperaturePrime[ s ]*aW - 2.0*p.prefactorValue[ s ]*p.mww[ s ];
+			sumW += p.eA[ s ]*( aW*p.reduced[ s ] + qW );
+			sumWPrime += -p.eA[ s ]*p.prefactorValue[ s ]*p.mw2[ s ];
 		}
 		double const scale = currentScale()*permeability*radius*radius/span();
 		dFdW = scale*sumW;

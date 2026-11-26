@@ -15,7 +15,10 @@
 #include <variant>
 #include <vector>
 
+#include "meq/Accuracy.hpp"
 #include "meq/EquilibriumSnapshot.hpp"
+#include "meq/InverseBand.hpp"
+#include "meq/MirrorGeometry.hpp"
 #include "meq/Run.hpp"
 
 #include "SessionCases.hpp"
@@ -773,6 +776,160 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
  * every decision frozen for the session: the lines at those labels, so no
  * interpolation is between them; the node count; the band's counts.
  */
+/*
+ * MC-7 THROUGH A SESSION (MANTA-EQUILIBRIUM-PLAN.md section 8.5): each
+ * species' Maxwellian stated by its content V' < n_s > on the band, with its
+ * temperature and the rotation, phi uniform along the lines. The content
+ * resolves on the cut rule; an unchanged content resolves in no Newton step
+ * to the same bits; a changed content reaches the same answer warm from the
+ * last content state and from the table state; and what a content-driven
+ * session cannot carry is refused with the run untouched. The content is
+ * the electron density's shape at 0.06 m^3 times it: this plasma without
+ * quasineutrality, phi zero, has no equilibrium near the table state's at
+ * 0.6, ten times more: the bordered Newton stalls there at 6e-4 of its
+ * first residual, and it solves 0.18 in four steps from 0.06's answer.
+ */
+BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolves )
+{
+	std::string const text = mirrorText( 2, true );
+	auto run = solvedMirror( mirrorOptions( text ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const tableState = run->snapshot();
+	auto input = [ & ]( double factor )
+	{
+		meq::SessionInput in;
+		meq::BandProfile content = mirrorBand( "species.electron.Density", 0.06*factor, meq::mirrorBandEdgeDefault, 17 );
+		for ( auto const &name : { std::string( "electron" ), std::string( "deuterium" ) } )
+		{
+			meq::AnalyticMaxwellian m;
+			m.content = content;
+			m.temperature = mirrorBand( "species." + name + ".Temperature" );
+			m.rotation = mirrorBand( "Omega" );
+			in.species[ name ].maxwellians = { m };
+		}
+		return in;
+	};
+	BOOST_TEST_REQUIRE( run->resolve( input( 1.0 ) ) == meq::Solved, "the first content resolve" );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	std::printf( "\n  a content-driven session: the first resolve took %d Newton steps\n", first->newtonIterations );
+
+	// Unchanged: no step, the same bits.
+	BOOST_TEST_REQUIRE( run->resolve( input( 1.0 ) ) == meq::Solved );
+	BOOST_TEST( run->snapshot()->newtonIterations == 0 );
+	BOOST_TEST( sameBits( run->snapshot()->state, first->state ) );
+
+	// Changed: the same answer warm from the last content state and from the
+	// table state.
+	BOOST_TEST_REQUIRE( run->resolve( input( 1.01 ) ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( input( 1.01 ), tableState ) == meq::Solved );
+	double const gap = relativeGap( run->snapshot()->state, warm->state );
+	std::printf( "  content 1%% up: %d steps warm, %d from the table state, %.3e apart\n", warm->newtonIterations,
+	             run->snapshot()->newtonIterations, gap );
+	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
+
+	// Refused, the run untouched: a content for one species only, and phi
+	// varying along the lines before the band's sigma is wired.
+	std::shared_ptr<meq::EquilibriumSnapshot const> const held = run->snapshot();
+	meq::SessionInput partial = input( 1.0 );
+	partial.species.erase( "deuterium" );
+	BOOST_TEST( run->resolve( partial ) == meq::ConfigurationError );
+	meq::SessionInput varying = input( 1.0 );
+	varying.potential.s = meq::mirrorNodes( 5 );
+	meq::BandProfile phi = mirrorBand( "species.electron.Temperature" );
+	meq::BandProfile block;
+	block.x = phi.x;
+	block.width = varying.potential.s.size();
+	for ( std::size_t i = 0; i < phi.x.size(); ++i )
+		for ( double sigma : varying.potential.s )
+		{
+			block.value.push_back( sigma*sigma );
+			block.derivative.push_back( 0.0 );
+		}
+	varying.potential.values = block;
+	BOOST_TEST( run->resolve( varying ) == meq::ConfigurationError );
+	BOOST_TEST( sameBits( run->snapshot()->state, held->state ) );
+	BOOST_TEST( run->snapshot()->sequence == held->sequence );
+}
+
+/*
+ * N_s AGAINST AN INDEPENDENT QUADRATURE OF EACH LINE (MANTA-EQUILIBRIUM-
+ * PLAN.md section 8.5.8, item 2): on each of the session's lines, the
+ * midplane density the content defines line by line,
+ *
+ *     N_line = Ntilde( psi_N )/[ 2 pi |psi_bnd - psi_inner| int e^A dl/B ],
+ *
+ * from MaNTA's content at the line's label and the line's own nodes -- R, |B|
+ * and each half's length, Clenshaw-Curtis on each half -- against the N_s the
+ * content rows solved for over the plasma's volume. The two definitions agree
+ * to the Galerkin projection's error, which falls as the content's knots
+ * double; the deuterons, whose e^A varies along the line.
+ */
+BOOST_AUTO_TEST_CASE( theContentPrefactorsAgainstEachLinesQuadrature )
+{
+	meq::RunOptions options = mirrorOptions( mirrorText( 2, true ) );
+	double const alpha = meq::mirrorBandEdgeDefault;
+	options.mirrorDecisions.lines = transportLabels( alpha );
+	auto run = solvedMirror( options );
+	meq::SplineProfile const temperature = meq::SplineProfile::fromFile( mirrorTableFile( "species.deuterium.Temperature" ) );
+	meq::SplineProfile const omega = meq::SplineProfile::fromFile( mirrorTableFile( "Omega" ) );
+	double const mass = 3.3435837768e-27;
+	std::vector<double> gaps;
+	for ( int knots : { 9, 17 } )
+	{
+		meq::BandProfile const content = mirrorBand( "species.electron.Density", 0.06, alpha, knots );
+		meq::SessionInput in;
+		for ( auto const &name : { std::string( "electron" ), std::string( "deuterium" ) } )
+		{
+			meq::AnalyticMaxwellian m;
+			m.content = content;
+			m.temperature = mirrorBand( "species." + name + ".Temperature" );
+			m.rotation = mirrorBand( "Omega" );
+			in.species[ name ].maxwellians = { m };
+		}
+		BOOST_TEST_REQUIRE( run->resolve( in ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const snapshot = run->snapshot();
+		BOOST_TEST_REQUIRE( snapshot->mirror );
+		BOOST_TEST_REQUIRE( snapshot->contentPrefactors.count( "deuterium" ) == 1u );
+		meq::SplineProfile const prefactor( snapshot->contentPrefactors.at( "deuterium" ) );
+		std::vector<meq::Knot> contentKnots;
+		for ( std::size_t i = 0; i < content.size(); ++i )
+			contentKnots.push_back( { content.x[ i ], content.value[ i ], content.derivative[ i ] } );
+		meq::SplineProfile const contentProfile( contentKnots );
+		meq::MirrorGeometry const &family = *snapshot->mirror;
+		std::size_t const middle = ( family.s.size() - 1 )/2;
+		std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
+		double const span = std::abs( snapshot->psiBoundary - snapshot->psiInner );
+		double worst = 0.0;
+		for ( meq::MirrorFieldLine const &line : family.lines )
+		{
+			double const x = line.normalisedFlux;
+			double const psi = 1.0 - x;
+			double const w = omega( psi );
+			double const t = temperature( psi );
+			double integral = 0.0;
+			for ( std::size_t j = 0; j < family.s.size(); ++j )
+			{
+				double const a = mass*w*w*( line.radius[ j ]*line.radius[ j ] - line.rMidplane*line.rMidplane )/( 2.0*t );
+				double const f = std::exp( a )/line.field[ j ];
+				if ( j <= middle )
+					integral += 0.5*line.lengthLower*weights[ j ]*f;
+				if ( j >= middle )
+					integral += 0.5*line.lengthUpper*weights[ j - middle ]*f;
+			}
+			double const direct = contentProfile( x )/( 2.0*M_PI*span*integral );
+			double const solved = prefactor( psi );
+			worst = std::max( worst, std::abs( solved - direct )/std::abs( direct ) );
+		}
+		std::printf( "  %d content knots: the rows' N_D against each line's own quadrature, worst %.3e\n", knots,
+		             worst );
+		gaps.push_back( worst );
+	}
+	BOOST_TEST( gaps[ 1 ] < gaps[ 0 ], "the Galerkin N_s does not approach each line's own as the content's knots "
+		"double: M's kinked integrands, the Hermite basis's knots finer than the elements, are not integrated by "
+		"the element quadrature -- M wants W( Psi ) by smooth moments and the knots' integrals in 1-D "
+		"(MANTA-EQUILIBRIUM-PLAN.md section 8.5.3)" );
+}
+
 BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 {
 	meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );

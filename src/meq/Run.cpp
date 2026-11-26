@@ -249,11 +249,33 @@ namespace
 		return text;
 	}
 
-	/// The digest of a run's inputs: the document's text from
-	/// documentFingerprintText(), the tables and the held crossing.
-	std::string inputFingerprint( std::string text, meq::ProfileTables const &profiles,
-	                              std::vector<meq::Knot> const &heldCrossing )
+	/// A band profile's every number into @a text, for the fingerprint.
+	void bandText( std::string const &name, meq::BandProfile const &band, std::string &text )
 	{
+		text += "band:" + name + ":" + std::to_string( band.width ) + ":";
+		for ( std::size_t i = 0; i < band.x.size(); ++i )
+			text += exactNumber( band.x[ i ] ) + ";";
+		for ( std::size_t i = 0; i < band.value.size(); ++i )
+			text += exactNumber( band.value[ i ] ) + "," + exactNumber( band.derivative[ i ] ) + ";";
+	}
+
+	/// The digest of a run's inputs: the document's text from
+	/// documentFingerprintText(), the tables, the held crossing, and a
+	/// content-driven session's contents and potential (MC-7).
+	std::string inputFingerprint( std::string text, meq::ProfileTables const &profiles,
+	                              std::vector<meq::Knot> const &heldCrossing,
+	                              meq::BandProfiles const &contents = {},
+	                              meq::LinePotential const &potential = {} )
+	{
+		for ( auto const &entry : contents )
+			bandText( "content." + entry.first, entry.second, text );
+		if ( !potential.empty() )
+		{
+			text += "potential:";
+			for ( double sigma : potential.s )
+				text += exactNumber( sigma ) + ";";
+			bandText( "Potential", potential.values, text );
+		}
 		for ( auto const &entry : profiles )
 		{
 			text += "table:" + entry.first + ":"
@@ -1096,6 +1118,13 @@ struct meq::Run::Impl
 	// The band tables the source's profiles were extended from: bandProfiles,
 	// and after each resolve() the slots it handed over on the band.
 	meq::BandProfiles bandsInForce;
+	/// MC-7: each species' content V' < n_s > on the band, by name, and phi
+	/// along the lines, where a session states them; and the content rows
+	/// buildSources() makes from them for the solver
+	/// (MANTA-EQUILIBRIUM-PLAN.md section 8.5).
+	meq::BandProfiles contentsInForce;
+	meq::LinePotential potentialInForce;
+	std::vector<std::shared_ptr<meq::ContentRows const>> contentRows;
 	std::string const restartFrom;
 	std::vector<meq::Knot> const heldCrossing;
 
@@ -1374,6 +1403,9 @@ namespace
 	{
 		meq::ProfileTables profiles;
 		meq::BandProfiles bandsInForce;
+		meq::BandProfiles contentsInForce;
+		meq::LinePotential potentialInForce;
+		std::vector<std::shared_ptr<meq::ContentRows const>> contentRows;
 		std::string bandSummary;
 		std::string inputDigest;
 		std::shared_ptr<meq::Source const> source;
@@ -1445,6 +1477,9 @@ namespace
 			using std::swap;
 			swap( profiles, impl.profiles );
 			swap( bandsInForce, impl.bandsInForce );
+			swap( contentsInForce, impl.contentsInForce );
+			swap( potentialInForce, impl.potentialInForce );
+			swap( contentRows, impl.contentRows );
 			swap( bandSummary, impl.bandSummary );
 			swap( inputDigest, impl.inputDigest );
 			swap( source, impl.source );
@@ -1727,6 +1762,14 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 			out->midplaneGaugeCrossings = crossings;
 		}
 	}
+	// A content-driven session's N_s at this state, as the rows solved it.
+	if ( !contentRows.empty() )
+	{
+		meq::GradShafranovSolver::ContentState const &content = solver->contentState();
+		std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+		for ( std::size_t s = 0; s < contentRows.size() && s < content.entries.size(); ++s )
+			out->contentPrefactors[ named[ s ].name ] = contentRows[ s ]->prefactor( content.entries[ s ] )->knots();
+	}
 	out->newtonIterations = solver->newtonIterations();
 	return out;
 }
@@ -1789,10 +1832,35 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 			bandsInForce[ entry.first ] = entry.second;
 		}
 		extendBandTables( *config, bandsInForce, profiles, bandSummary );
+		/*
+		 * MC-7: THE CONTENTS AND phi IN FORCE. Whether a session is
+		 * content-driven is fixed for it (MANTA-EQUILIBRIUM-PLAN.md section
+		 * 8.5.9): a resolve that states no content keeps the last ones, and
+		 * one that states them states every species'.
+		 */
+		contentsInForce = transaction.saved.contentsInForce;
+		potentialInForce = transaction.saved.potentialInForce;
+		if ( !input.species.empty() )
+		{
+			meq::BandProfiles given;
+			for ( auto const &entry : input.species )
+				for ( meq::AnalyticMaxwellian const &m : entry.second.maxwellians )
+					if ( !m.content.x.empty() )
+						given[ entry.first ] = m.content;
+			if ( !given.empty() )
+			{
+				if ( !contentsInForce.empty() && given.size() != contentsInForce.size() )
+					throw std::invalid_argument( "a content-driven session states every species' content at every "
+					                             "resolve that states one" );
+				contentsInForce = given;
+				potentialInForce = input.potential;
+			}
+		}
 		// The tables are inputs: what this state answers is the configuration
 		// at these tables, and a .nc written from it says so (M-480's
 		// comparison).
-		inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing );
+		inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing, contentsInForce,
+		                                potentialInForce );
 		buildSources();
 	}
 	catch ( std::exception const &error )
@@ -1916,14 +1984,19 @@ namespace
 			if ( content.maxwellians.empty() )
 				continue;
 			meq::AnalyticMaxwellian const &maxwellian = content.maxwellians.front();
-			if ( !maxwellian.content.x.empty() )
-				refusal = maxwellian.density.x.empty()
-				          ? "species \"" + name + "\" states its content, which MEQ reads through the content-driven "
-				            "solve (MANTA-EQUILIBRIUM-PLAN.md section 8.5), and a session does not run it yet"
-				          : "species \"" + name + "\" states both its content and its density; a Maxwellian's amount "
-				            "is one of the two";
+			if ( !maxwellian.content.x.empty() && !maxwellian.density.x.empty() )
+				refusal = "species \"" + name + "\" states both its content and its density; a Maxwellian's amount "
+				          "is one of the two";
 			if ( !refusal.empty() )
 				return {};
+			// A CONTENT is read by the content-driven solve, not by a slot
+			// (MANTA-EQUILIBRIUM-PLAN.md section 8.5): it is carried through.
+			if ( !maxwellian.content.x.empty() )
+			{
+				meq::AnalyticMaxwellian carried;
+				carried.content = maxwellian.content;
+				out.species[ name ].maxwellians.push_back( carried );
+			}
 			state( "species." + name + ".Density", maxwellian.density );
 			state( "species." + name + ".Temperature", maxwellian.temperature );
 			if ( !maxwellian.rotation.x.empty() )
@@ -1942,7 +2015,13 @@ namespace
 		}
 		if ( rotation != nullptr )
 			state( "Omega", *rotation );
-		state( "Potential", input.potential.values );
+		// phi along the lines is read by the content-driven solve, and by no
+		// slot: where no species states a content it goes to its slot, which
+		// the run refuses until a source reads it there.
+		if ( out.species.empty() )
+			state( "Potential", input.potential.values );
+		else
+			out.potential = input.potential;
 		if ( !refusal.empty() )
 			return {};
 		return out;
@@ -2376,6 +2455,57 @@ void meq::Run::Impl::buildSources()
 			// R0B0 that constant is the boundary's own g.
 			toroidalOpening = mhd.edgeToroidalField > 0.0
 			                  ? mhd.edgeToroidalField : mhd.toroidalFieldGuess;
+		}
+
+		/*
+		 * MC-7: A CONTENT-DRIVEN SESSION's SOURCE (MANTA-EQUILIBRIUM-PLAN.md
+		 * section 8.5). The rotating source the configuration makes gives the
+		 * species' masses, charges and temperatures and omega, as its tables
+		 * in force say; the content source takes them with phi, and each
+		 * species' N_s from the content rows the solver solves explicitly.
+		 */
+		contentRows.clear();
+		if ( !contentsInForce.empty() )
+		{
+			auto const rotating = std::dynamic_pointer_cast<meq::NormalisedRotatingSource>( plasma );
+			if ( !rotating || rotating->unnormalised().gauge() != meq::RotatingSource::Gauge::Midplane )
+				throw std::invalid_argument( "a content-driven session needs a rotating source in the midplane "
+				                             "gauge ([source] Gauge = \"midplane\"): N_s is each line's "
+				                             "midplane density (MANTA-EQUILIBRIUM-PLAN.md section 8.5.1)" );
+			std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+			std::vector<meq::Species> const &species = rotating->unnormalised().species();
+			std::vector<meq::ContentSpecies> content;
+			for ( std::size_t s = 0; s < species.size(); ++s )
+			{
+				std::string const &name = named[ s ].name;
+				auto const found = contentsInForce.find( name );
+				if ( found == contentsInForce.end() )
+					throw std::invalid_argument( "a content-driven session states every species' content; \""
+					                             + name + "\" has none" );
+				content.push_back( { name, species[ s ].mass, species[ s ].charge, species[ s ].temperature } );
+				contentRows.push_back( std::make_shared<meq::ContentRows const>( found->second, bandEdge ) );
+			}
+			if ( contentsInForce.size() != species.size() )
+				throw std::invalid_argument( "a content names a species the configuration does not have" );
+			std::shared_ptr<meq::LinePotentialTable const> phi;
+			if ( potentialInForce.empty() )
+				phi = std::make_shared<meq::LinePotentialTable const>(
+					std::vector<double>{ 0.0 },
+					std::vector<std::shared_ptr<meq::Profile const>>{
+						std::make_shared<meq::ConstantProfile const>( 0.0 ) } );
+			else
+				phi = meq::linePotentialFromBand( potentialInForce.s, potentialInForce.values, bandEdge );
+			// sigma on MEQ's lines is the inverse band's (bandCoordinatesAt(),
+			// IE-3); until that map is wired a phi varying along the lines has
+			// no sigma to be read at, and is refused.
+			if ( !phi->uniformAlongLines() )
+				throw std::invalid_argument( "phi varies along the lines, and the band's sigma it is read at is "
+				                             "not wired yet (MANTA-EQUILIBRIUM-PLAN.md section 8.5.2)" );
+			// omega by the aliasing constructor: the rotating source that owns
+			// it lives as long as the content source reads it.
+			std::shared_ptr<meq::Profile const> const omega( rotating, rotating->unnormalised().omega() );
+			plasma = std::make_shared<meq::ContentSource>( content, omega, nullptr, phi, nullptr, psiAxisGuess,
+			                                               rotating->unnormalised().mu0() );
 		}
 
 		if ( coils )
@@ -4495,6 +4625,7 @@ int meq::Run::Impl::setUp()
 				reused->replaceSource( *normalised, psiAxisGuess );
 			else
 				reused->replaceSource( *source );
+			reused->setContentRows( contentRows );
 			reused->setPlasmaSupportFrozen( false );
 			if ( traceSolver == TS::Pardiso )
 				reused->setTraceAnalysisRetained( true );
@@ -4552,6 +4683,7 @@ int meq::Run::Impl::setUp()
 			fresh->setSource( *normalised, psiAxisGuess );
 		else
 			fresh->setSource( *source );
+		fresh->setContentRows( contentRows );
 
 		/*
 		 * THE OTHER TWO BORDERS. Both are unknowns of the SAME bordered Newton
@@ -6674,6 +6806,18 @@ int meq::Run::Impl::solve()
 					"     its flux at [boundary.electrode] and [boundary.limiter], and\n"
 					"     RESOLUTION.\n",
 					firstAttempt.what() );
+				// THE HISTORY: whether it wandered, crawled or diverged.
+				if ( solver )
+				{
+					std::vector<double> const &history = solver->newtonResiduals();
+					std::fprintf( stderr, "     residuals:" );
+					for ( std::size_t i = 0; i < history.size(); ++i )
+						if ( i < 6 || i + 4 >= history.size() )
+							std::fprintf( stderr, " %.3e", history[ i ] );
+						else if ( i == 6 )
+							std::fprintf( stderr, " ..." );
+					std::fprintf( stderr, "\n" );
+				}
 				return SolveFailed;
 			}
 			if ( normalised )
@@ -9301,8 +9445,11 @@ int meq::Run::Impl::write()
 				dynamic_cast<meq::RotatingSource const *>( rotatingHandle );
 			meq::NormalisedRotatingSource const *scaled =
 				dynamic_cast<meq::NormalisedRotatingSource const *>( rotatingHandle );
+			// A content-driven session's (MC-7): its densities, and e phi from
+			// MaNTA's phi at each point's line.
+			meq::ContentSource const *content = dynamic_cast<meq::ContentSource const *>( rotatingHandle );
 
-			if ( !plain && !scaled )
+			if ( !plain && !scaled && !content )
 				throw std::runtime_error(
 					"[source] Type = \"rotating\" did not produce a rotating source, so "
 					"the density and potential fields cannot be written" );
@@ -9322,6 +9469,18 @@ int meq::Run::Impl::write()
 						continue;
 
 					double const radius = sampler.rAt( i );
+					if ( content )
+					{
+						double const z = sampler.zAt( j );
+						double const x = ( psi[ at ] - content->boundaryNormalisation() )
+						                 /( content->normalisation() - content->boundaryNormalisation() );
+						double phi = 0.0, dPsi = 0.0, dSigma = 0.0;
+						content->potential().at( x, content->sigmaAt( radius, z, x ), phi, dPsi, dSigma );
+						ePhi[ at ] = meq::elementaryCharge*phi;
+						for ( std::size_t sp = 0; sp < rotating.species.size(); ++sp )
+							densities[ sp ][ at ] = content->density( sp, radius, z, psi[ at ] );
+						continue;
+					}
 					ePhi[ at ] = plain ? plain->potential( radius, psi[ at ] )
 					                   : scaled->potential( radius, psi[ at ] );
 					for ( std::size_t sp = 0; sp < rotating.species.size(); ++sp )

@@ -18626,6 +18626,9 @@ namespace
 		std::vector<int> flags;
 		bool device = false;
 		mfem::Array<int> essential;
+		/// MC-7's rank-K term at the state, where content rows are set: every
+		/// back-solve taken to ( J + C V^T )^-1, and J's apply given C V^T.
+		std::shared_ptr<ContentStep> content;
 
 		double rowDot( std::size_t i, mfem::Vector const &v ) const
 		{
@@ -18678,6 +18681,8 @@ namespace
 		y.SetSize( b.Size() );
 		y = 0.0;
 		retained->linear->Mult( rhs, y );
+		if ( retained->content )
+			correctWithContent( *retained->content, y );
 	}
 
 	void GradShafranovSolver::zeroEssentialRows( mfem::Vector &v ) const
@@ -18710,9 +18715,7 @@ namespace
 			                        "midplane gauge's knots; a prescribed current, the free circuit "
 			                        "currents, an inverse solve and an anisotropy are refused" );
 		if ( contentSource() != nullptr )
-			throw std::logic_error( "meq::GradShafranovSolver::linearise: content rows, whose N's dependence on "
-			                        "the state the retained linearisation does not carry yet "
-			                        "(MANTA-EQUILIBRIUM-PLAN.md section 8.5.8)" );
+			requireContentRows( "linearise" );
 		bool const midplaneGauge = normalisedSource && normalisedSource->readsMidplane();
 		if ( midplaneGauge
 		     && midplaneGaugeCrossingValues.size() != static_cast<std::size_t>( midplaneGaugeKnotCount ) )
@@ -18725,6 +18728,8 @@ namespace
 			: nullptr;
 		if ( midplaneGauge )
 			normalisedSource->setMidplaneCrossing( crossingThroughKnots( gaugeBasis, midplaneGaugeCrossingValues ) );
+		// MC-7: N explicit at this state, labels and gauge, as at a residual.
+		refreshContent( state );
 		/*
 		 * A REACTION-FOLLOWING tau IS CARRIED THROUGHOUT: Newton's factorised
 		 * gradient holds its face term (EvalGrad()'s d tau/d psi), the label
@@ -19266,6 +19271,37 @@ namespace
 		}
 
 		/*
+		 * MC-7's RANK-K TERM (MANTA-EQUILIBRIUM-PLAN.md section 8.5.4): Y =
+		 * J^-1 C on the bare factors, S factorised, the label and gauge
+		 * columns given N's chain C dN/dp, and from here every back-solve
+		 * Woodbury's -- so the columns' and the caller's alike.
+		 */
+		if ( contentSource() != nullptr )
+		{
+			auto step = std::make_shared<ContentStep>();
+			prepareContentStep( state, gaugeBasis.get(), midplaneGaugeCrossingValues, *step );
+			for ( std::size_t k = 0; k < step->size; ++k )
+				retainedBackSolve( step->columns[ k ], step->solved[ k ] );
+			factorContentStep( *step );
+			auto chain = [ & ]( int border, std::vector<double> const &dMN )
+			{
+				if ( border < 0 )
+					return;
+				std::vector<double> const dN = contentChain( *step, dMN );
+				mfem::Vector &column = held->columns[ static_cast<std::size_t>( border ) ];
+				countedHostReadWrite( column, __LINE__ );
+				for ( std::size_t k = 0; k < step->size; ++k )
+					if ( dN[ k ] != 0.0 )
+						column.Add( dN[ k ], step->columns[ k ] );
+			};
+			chain( layout.axis, step->againstAxis );
+			chain( layout.boundary, step->againstBoundary );
+			for ( int k = 0; k < nGauge; ++k )
+				chain( layout.firstGauge + k, step->againstKnot[ static_cast<std::size_t>( k ) ] );
+			held->content = step;
+		}
+
+		/*
 		 * THE BACK-SOLVES AND THE SCHUR COMPLEMENT, M = D - B J^{-1} C,
 		 * factorised by partial pivoting. With psi_ax alone this is the
 		 * scalar d - r J^{-1} c the one-border linearisation divided by.
@@ -19352,6 +19388,16 @@ namespace
 		}
 		difference -= retained->linearAtState;
 		sourceTerm( PlasmaQuantity::SourceSlope, retained->state, &t, out );
+		// MC-7: C V^T t, N's own dependence on the state.
+		if ( retained->content )
+		{
+			ContentStep const &step = *retained->content;
+			std::vector<double> const v = contentVt( step, t );
+			countedHostReadWrite( out, __LINE__ );
+			for ( std::size_t k = 0; k < step.size; ++k )
+				if ( v[ k ] != 0.0 )
+					out.Add( v[ k ], step.columns[ k ] );
+		}
 		if ( reactionStabilization )
 		{
 			mfem::Vector slope( t.Size() );

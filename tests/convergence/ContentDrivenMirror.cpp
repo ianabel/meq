@@ -158,6 +158,9 @@ namespace
 		/// The exact cut rule at both labels, a box's default through the
 		/// driver (CE-8).
 		bool cutRule = false;
+		/// setTauFollowsReaction()'s margin, the host's default through the
+		/// driver at 10; zero is off.
+		double followingTau = 0.0;
 	};
 
 	/// The basis a species' N lives in, on @a knots band knots.
@@ -237,6 +240,8 @@ namespace
 		meq::GradShafranovSolver &solver = *out->solver;
 		solver.setTauScaling( meq::GradShafranovSolver::TauScaling::Diffusion,
 		                      meq::MirrorStabilisation::floorRadius );
+		if ( setup.followingTau > 0.0 )
+			solver.setTauFollowsReaction( setup.followingTau );
 		solver.setAxisFluxPoint( p.axisPointR, p.axisPointZ );
 		solver.setBoundaryFluxPoint( p.boundaryPointR, p.boundaryPointZ );
 		solver.setBoundaryFluxInitial( labels[ 1 ] );
@@ -292,13 +297,14 @@ namespace
 		std::vector<std::shared_ptr<meq::ContentRows const>> rows;
 	};
 
-	Construction construct( double potentialAmplitude, bool cutRule = false )
+	Construction construct( double potentialAmplitude, bool cutRule = false, double followingTau = 0.0 )
 	{
 		Construction c;
 		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( problem(), false );
 		Setup held;
 		held.potentialAmplitude = potentialAmplitude;
 		held.cutRule = cutRule;
+		held.followingTau = followingTau;
 		for ( std::size_t s = 0; s < species.size(); ++s )
 		{
 			meq::BandProfile const band = bandOf( *species[ s ].density, bandKnots );
@@ -502,6 +508,24 @@ BOOST_AUTO_TEST_CASE( theContentsAreReproducedOnTheCutRule )
 	requireQuadratic( *answer->solver, *c.held->solver, "the content-driven Newton on the cut rule" );
 }
 
+BOOST_AUTO_TEST_CASE( theContentsAreReproducedAsTheDriverRunsABox )
+{
+	// The cut rule with fitted ends and the host's following tau at its
+	// default margin, theta = 10: what a session on a box solves with.
+	Construction const c = construct( 0.0, true, 10.0 );
+	Setup driven;
+	driven.rows = c.rows;
+	driven.cutRule = true;
+	driven.followingTau = 10.0;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	BOOST_TEST_REQUIRE( answer->converged, "the content-driven solve under the following tau: " << answer->failure );
+	printHistory( "content-driven, the cut rule, following tau", *answer->solver );
+	double const gap = relativeGap( answer->solver->state(), c.held->solver->state() );
+	std::printf( "  state against the held solve's: %.3e\n", gap );
+	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
+	requireQuadratic( *answer->solver, *c.held->solver, "the content-driven Newton under the following tau" );
+}
+
 namespace
 {
 	/// < w, R( d ) > and its exact slope, read against the ladder.
@@ -672,4 +696,120 @@ BOOST_AUTO_TEST_CASE( theContentRowsAreTheMomentsDerivative )
 			at += k;
 		}
 	}
+}
+
+namespace
+{
+	/// Each species' content moved by 0.1 sin( 3 psi_N ) of itself.
+	std::vector<meq::BandProfile> contentDirections( std::vector<std::shared_ptr<meq::ContentRows const>> const &rows )
+	{
+		std::vector<meq::BandProfile> out;
+		for ( auto const &r : rows )
+		{
+			meq::BandProfile d = r->content();
+			for ( std::size_t i = 0; i < d.size(); ++i )
+			{
+				double const x = d.x[ i ];
+				double const v = d.value[ i ], dv = d.derivative[ i ];
+				d.value[ i ] = 0.1*std::sin( 3.0*x )*v;
+				d.derivative[ i ] = 0.1*( 3.0*std::cos( 3.0*x )*v + std::sin( 3.0*x )*dv );
+			}
+			out.push_back( d );
+		}
+		return out;
+	}
+
+	std::vector<std::shared_ptr<meq::ContentRows const>> movedRows(
+		std::vector<std::shared_ptr<meq::ContentRows const>> const &rows, std::vector<meq::BandProfile> const &d,
+		double by )
+	{
+		std::vector<std::shared_ptr<meq::ContentRows const>> out;
+		for ( std::size_t s = 0; s < rows.size(); ++s )
+		{
+			meq::BandProfile content = rows[ s ]->content();
+			for ( std::size_t i = 0; i < content.size(); ++i )
+			{
+				content.value[ i ] += by*d[ s ].value[ i ];
+				content.derivative[ i ] += by*d[ s ].derivative[ i ];
+			}
+			out.push_back( std::make_shared<meq::ContentRows const>( content, edge() ) );
+		}
+		return out;
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theLinearisedTangentIsADifferenceOfTwoContentSolves )
+{
+	// linearise() with N inside: the bordered tangent along a direction of
+	// the content -- the state and psi_inner -- against the Richardson
+	// difference of content-driven solves at content +- h d, each converged
+	// to round-off from the vacuum. The bound is the difference's own:
+	// its two rungs' spread, which holds its truncation, and the solves'
+	// round-off over the step.
+	Construction const c = construct( 0.3 );
+	std::vector<meq::BandProfile> const directions = contentDirections( c.rows );
+	Setup driven;
+	driven.rows = c.rows;
+	driven.potentialAmplitude = 0.3;
+	std::unique_ptr<ContentRun> const base = run( driven );
+	BOOST_TEST_REQUIRE( base->converged, base->failure );
+	meq::GradShafranovSolver &solver = *base->solver;
+	mfem::Vector const state = solver.state();
+	mfem::Vector dRdp;
+	solver.applyContentDerivative( state, directions, dRdp );
+	solver.linearise( state );
+	mfem::Vector dx;
+	std::vector<double> ds;
+	solver.linearisedTangent( dRdp, {}, nullptr, dx, ds );
+	double const dInner = ds.front();
+
+	auto at = [ & ]( double by, double &inner )
+	{
+		Setup moved = driven;
+		moved.rows = movedRows( c.rows, directions, by );
+		std::unique_ptr<ContentRun> const r = run( moved );
+		BOOST_TEST_REQUIRE( r->converged, r->failure );
+		inner = r->solver->psiAxis();
+		return mfem::Vector( r->solver->state() );
+	};
+	auto central = [ & ]( double step, double &innerDifference )
+	{
+		double ip = 0.0, im = 0.0;
+		mfem::Vector d = at( step, ip );
+		d -= at( -step, im );
+		d /= 2.0*step;
+		innerDifference = ( ip - im )/( 2.0*step );
+		return d;
+	};
+	double const h = 1.0e-2;
+	double innerHalf = 0.0, innerFull = 0.0;
+	mfem::Vector const half = central( h/2.0, innerHalf );
+	mfem::Vector const full = central( h, innerFull );
+	mfem::Vector richardson( half );
+	richardson *= 4.0;
+	richardson -= full;
+	richardson /= 3.0;
+	double const innerRichardson = ( 4.0*innerHalf - innerFull )/3.0;
+
+	mfem::Vector error( richardson );
+	error -= dx;
+	mfem::Vector spread( half );
+	spread -= full;
+	double const scale = static_cast<double>( dx.Norml2() );
+	double const miss = static_cast<double>( error.Norml2() )/scale;
+	double const rungs = static_cast<double>( spread.Norml2() )/scale;
+	// Each solve's round-off over the step. The step is chosen so that the
+	// difference's truncation, which its two rungs measure, stands well above
+	// the solves' own stopping error divided by h -- at h = 1e-3 that error,
+	// about 1e-12 of the state, reads as 1e-9 and is the whole miss.
+	double const floor = 16.0*std::numeric_limits<mfem::real_t>::epsilon()
+	                     *static_cast<double>( state.Norml2() )/( h*scale );
+	double const innerFloor = floor;
+	double const innerMiss = std::abs( innerRichardson - dInner )/std::abs( dInner );
+	double const innerRungs = std::abs( innerHalf - innerFull )/std::abs( dInner );
+	std::printf( "  the content tangent against two converged solves: state %.3e (rungs %.3e, solves' floor %.3e), "
+	             "d psi_inner %.10e against %.10e (%.3e, rungs %.3e, floor %.3e)\n",
+	             miss, rungs, floor, dInner, innerRichardson, innerMiss, innerRungs, innerFloor );
+	BOOST_TEST( miss <= rungs + floor, "the content tangent misses the difference by " << miss );
+	BOOST_TEST( innerMiss <= innerRungs + innerFloor, "d psi_inner misses the difference by " << innerMiss );
 }
