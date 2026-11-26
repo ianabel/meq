@@ -289,7 +289,15 @@ are these:
 * **`meq::ContinuousInterpolant`** is the extraction's continuous pair `ψ̃`,
   `q̃` as a linear map: each entity's moment quadrature done once per set of
   spaces and kept as blocks, applied by one kernel per stage
-  (→ **[M-385](MEASUREMENTS.md#m-385)**).
+  (→ **[M-385](MEASUREMENTS.md#m-385)**): `applyLinearBlocksOnDevice()`, one
+  thread per block, compiled without FMA contraction so that it is the host
+  loop operation for operation. `Route::Automatic` takes it under any Device
+  that allows one and hands the result back to the host for the tracer's raw
+  readers. `meq::StateInterpolant`, the same construction on the solve's own
+  unknown (the located axis), runs its apply, its flux-space copy and its
+  point gather on the device the same way; its pull-back is host arithmetic over
+  one point's support. `CLAUDE_INVERSION.md`, *The continuous pair*, has the
+  construction.
 * **`meq::DeviceConstants`** holds the per-mesh constants.
 * **`meq::DeviceCutRoute`** (`CutRoute.{hpp,cpp}`, its arithmetic in
   `CutKernels.hpp`) is the exact cut rule under a Device, below.

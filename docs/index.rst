@@ -117,6 +117,7 @@ solver strategy for a problem that is not converging, go to :doc:`nonlinear`.
 
    formulation
    postprocessing
+   continuous_pair
    curved_boundary
    free_boundary
    adaptivity

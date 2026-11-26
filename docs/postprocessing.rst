@@ -125,6 +125,10 @@ The other outputs
    sign convention — deliberately, because the constraint equation it is
    projected through is written that way. See :ref:`sign-conventions`.
 
+The continuous pair :math:`\tilde\psi`, :math:`\tilde q` that the flux-surface
+extraction and the q-driven tangents read is interpolated from
+:math:`\psi^\star`, :math:`q^\star` and the trace (:doc:`continuous_pair`).
+
 A new ``solve()`` invalidates all three;
 :cpp:func:`meq::GradShafranovSolver::isPostProcessed` reports whether they are
 current.
