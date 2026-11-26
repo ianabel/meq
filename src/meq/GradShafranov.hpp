@@ -4031,7 +4031,7 @@ namespace meq
 			 */
 			std::vector<ElementReading> followingTauElements( mfem::Vector const &state ) const;
 
-			/// One face point of followingTauReading(): one side of a face.			/// One face point of followingTauReading(): one side of a face.
+			/// One face point of followingTauReading(): one side of a face.
 			struct FaceReading
 			{
 				int element = -1;
@@ -4446,6 +4446,11 @@ namespace meq
 			 * residual is untouched.
 			 */
 			void setElementTauBlockWeight( double weight );
+
+			/// Whether the per-element tau's last table was a kernel's
+			/// (DevicePlasmaLoops::elementTau(), and the cut elements'
+			/// meq::DeviceCutRoute) rather than the host loop's. An instrument.
+			bool elementTauTakenOnDevice() const;
 
 			/**
 			 * THE EXACT CUT RULE AT THE PLASMA EDGE (meq::CutPlasmaEdge,
@@ -10060,6 +10065,11 @@ namespace meq
 			 * would change the NPC operator's own integrand under it.
 			 */
 			bool plasmaLoopsAvailable( SourceView &view ) const;
+
+			/// plasmaLoopsAvailable() for @a source, which must be the
+			/// solver's own non-linear source: the normalised one, or a cut
+			/// rule's confined source at fixed labels (plasmaSource()).
+			bool plasmaLoopsAvailableFor( NormalisedSource const *source, SourceView &view ) const;
 
 			/// setTauFollowsReaction()'s per-element table, T_K scaled by
 			/// @a scale and with @a gradient g_K, by a kernel under a Device

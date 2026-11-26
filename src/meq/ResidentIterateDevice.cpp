@@ -303,6 +303,29 @@ namespace meq
 		return true;
 	}
 
+	bool elementTauCutKernel( mfem::Vector const &scale, mfem::Vector const &cutFollow,
+	                          mfem::Vector const *cutGradient, mfem::Vector &follow, mfem::Vector *gradient )
+	{
+		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			return false;
+		int const elements = follow.Size();
+		if ( scale.Size() != elements || cutFollow.Size() != elements )
+			return false;
+		auto const *s = scale.Read();
+		auto const *t = cutFollow.Read();
+		auto *f = follow.ReadWrite();
+		mfem::forall( elements, [ = ] MFEM_HOST_DEVICE ( int e ) { f[ e ] += s[ e ]*t[ e ]; } );
+		if ( gradient == nullptr || cutGradient == nullptr )
+			return true;
+		if ( cutGradient->Size() != gradient->Size() || elements == 0 || gradient->Size() % elements != 0 )
+			return false;
+		int const dofs = gradient->Size()/elements;
+		auto const *c = cutGradient->Read();
+		auto *g = gradient->ReadWrite();
+		mfem::forall( gradient->Size(), [ = ] MFEM_HOST_DEVICE ( int i ) { g[ i ] += s[ i/dofs ]*c[ i ]; } );
+		return true;
+	}
+
 	bool gatherKernel( mfem::Vector const &source, mfem::Array<int> const &indices,
 	                   mfem::Vector &out )
 	{
@@ -636,6 +659,12 @@ namespace meq
 	}
 
 	bool elementTauKernel( PlasmaLoopView const &, mfem::real_t const *, mfem::real_t *, mfem::real_t * )
+	{
+		return false;
+	}
+
+	bool elementTauCutKernel( mfem::Vector const &, mfem::Vector const &, mfem::Vector const *, mfem::Vector &,
+	                          mfem::Vector * )
 	{
 		return false;
 	}

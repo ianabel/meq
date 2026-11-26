@@ -4699,6 +4699,46 @@ namespace
 				meq::Anisotropy const &delta;
 		};
 
+		/// a = R c+ = max( dF/dpsi, 0 ) from inside, the per-element tau's
+		/// integrand as the cut rule's own motion moves it
+		/// (SourceIntegrator::integrateCutBorder()): its slopes in R and z at
+		/// 5e-6 R and in psi at reactionAtCut()'s step, centrally -- the
+		/// device's cutMotionKernel() takes the same.
+		CutIntegrand elementTauIntegrand( NormalisedSource const *f )
+		{
+			auto positive = [ f ]( double radius, double z, double psi )
+			{
+				return std::max( f->dFdPsiInsidePlasma( radius, z, psi ), 0.0 );
+			};
+			CutIntegrand moved;
+			moved.inside = [ positive ]( double radius, double z, double psi, double *slopes )
+			{
+				double const a = positive( radius, z, psi );
+				slopes[ 0 ] = slopes[ 1 ] = slopes[ 2 ] = 0.0;
+				if ( !( a > 0.0 ) )
+					return 0.0;
+				double const hx = 5.0e-6*radius;
+				double const hp = 1.0e-6*( std::abs( psi ) + 1.0e-3 );
+				slopes[ 0 ] = ( positive( radius + hx, z, psi ) - positive( radius - hx, z, psi ) )/( 2.0*hx );
+				slopes[ 1 ] = ( positive( radius, z + hx, psi ) - positive( radius, z - hx, psi ) )/( 2.0*hx );
+				slopes[ 2 ] = ( positive( radius, z, psi + hp ) - positive( radius, z, psi - hp ) )/( 2.0*hp );
+				return a;
+			};
+			return moved;
+		}
+
+		/// The transport form's jump of that integrand at a label, where a
+		/// rule carries no motion of its own: R c+ there from inside, nothing
+		/// outside; the inner label where @a inner.
+		std::function< double( double, double ) > elementTauEdge( NormalisedSource const *f, bool inner )
+		{
+			return [ f, inner ]( double radius, double z )
+			{
+				return std::max( f->dFdPsiInsidePlasma( radius, z, inner ? f->supportAxis() : f->supportBoundary() ),
+				                 0.0 );
+			};
+		}
+
 		/*
 		 * max( tau_b( x ), T_K ) AT EVERY FACE POINT OF ELEMENT K:
 		 * setTauFollowsReaction(), with
@@ -5276,46 +5316,14 @@ namespace
 				}
 
 			private:
-				/// a = R c+ = max( dF/dpsi, 0 ) from inside, the integrand of
-				/// T_K's integral as the cut rule's own motion moves it
-				/// (SourceIntegrator::integrateCutBorder()): its slopes in R
-				/// and z at 5e-6 R and in psi at reactionAtCut()'s step,
-				/// centrally (tabulateElement()).
 				CutIntegrand movedReaction() const
 				{
-					NormalisedSource const *f = plasma;
-					auto positive = [ f ]( double radius, double z, double psi )
-					{
-						return std::max( f->dFdPsiInsidePlasma( radius, z, psi ), 0.0 );
-					};
-					CutIntegrand moved;
-					moved.inside = [ positive ]( double radius, double z, double psi, double *slopes )
-					{
-						double const a = positive( radius, z, psi );
-						slopes[ 0 ] = slopes[ 1 ] = slopes[ 2 ] = 0.0;
-						if ( !( a > 0.0 ) )
-							return 0.0;
-						double const hx = 5.0e-6*radius;
-						double const hp = 1.0e-6*( std::abs( psi ) + 1.0e-3 );
-						slopes[ 0 ] = ( positive( radius + hx, z, psi ) - positive( radius - hx, z, psi ) )/( 2.0*hx );
-						slopes[ 1 ] = ( positive( radius, z + hx, psi ) - positive( radius, z - hx, psi ) )/( 2.0*hx );
-						slopes[ 2 ] = ( positive( radius, z, psi + hp ) - positive( radius, z, psi - hp ) )/( 2.0*hp );
-						return a;
-					};
-					return moved;
+					return elementTauIntegrand( plasma );
 				}
 
-				/// The transport form's jump of that integrand at a label,
-				/// where a rule carries no motion of its own: R c+ there from
-				/// inside, nothing outside; the inner label where @a inner.
 				std::function< double( double, double ) > edgeReaction( bool inner ) const
 				{
-					NormalisedSource const *f = plasma;
-					return [ f, inner ]( double radius, double z )
-					{
-						return std::max( f->dFdPsiInsidePlasma( radius, z, inner ? f->supportAxis() : f->supportBoundary() ),
-						                 0.0 );
-					};
+					return elementTauEdge( plasma, inner );
 				}
 
 				/*
@@ -5923,6 +5931,12 @@ namespace
 		return reactionTheta;
 	}
 
+	bool GradShafranovSolver::elementTauTakenOnDevice() const
+	{
+		return reactionStabilization
+		       && static_cast<ReactionFollowingStabilization const &>( *reactionStabilization ).deviceTableTaken();
+	}
+
 	void GradShafranovSolver::setElementTauBlockWeight( double weight )
 	{
 		if ( !std::isfinite( weight ) )
@@ -6406,6 +6420,9 @@ namespace
 		// On the rule's own derivative: the integrand each border differentiates.
 		CutIntegrand const residual = residualCutIntegrand( *plasma );
 		CutIntegrand const current = plasmaCutIntegrand( *plasma );
+		CutIntegrand const tauIntegrand = elementTauIntegrand( plasma );
+		std::function< double( double, double ) > const tauOuterEdge = elementTauEdge( plasma, false );
+		std::function< double( double, double ) > const tauInnerEdge = elementTauEdge( plasma, true );
 		CutIntegrand const *moved = nullptr;
 		bool movedAlongDofs = false;
 		switch ( quantity )
@@ -6452,6 +6469,27 @@ namespace
 				{
 					return plasma->fInsidePlasma( r, z, psi ) - plasma->fOutsidePlasma( r, z );
 				};
+				break;
+			case CutQuantity::ElementTau:
+				inside = [ plasma ]( double r, double z, double psi )
+				{
+					return std::max( plasma->dFdPsiInsidePlasma( r, z, psi ), 0.0 );
+				};
+				break;
+			case CutQuantity::ElementTauRow:
+				// ReactionFollowingStabilization::tabulateElement()'s cut path.
+				inside = [ plasma ]( double r, double z, double psi )
+				{
+					if ( !( plasma->dFdPsiInsidePlasma( r, z, psi ) > 0.0 ) )
+						return 0.0;
+					double const h = 1.0e-6*( std::abs( psi ) + 1.0e-3 );
+					return ( plasma->dFdPsiInsidePlasma( r, z, psi + h ) - plasma->dFdPsiInsidePlasma( r, z, psi - h ) )
+					       /( 2.0*h );
+				};
+				edge = &tauOuterEdge;
+				innerEdge = &tauInnerEdge;
+				moved = &tauIntegrand;
+				movedAlongDofs = true;
 				break;
 			default:
 				throw std::logic_error( "meq::GradShafranovSolver::hostCutBorder: not a border quantity" );
@@ -6776,23 +6814,14 @@ namespace
 		 * other way.
 		 */
 		/*
-		 * setTauFollowsReaction() reads c at face points by the cut rule's own
-		 * classification of each (ReactionFollowingStabilization::
-		 * cutReading()), which is a host loop over the faces, and which reads
-		 * an element by its own level set: the X-point's patch, split by its
-		 * dividing line, it does not read.
+		 * setTauFollowsReaction()'s T_K integrates a cut element's inside
+		 * rule, which reads the element by its own level set: the X-point's
+		 * patch, split by its dividing line, it does not read. Under a Device
+		 * the cut elements' T_K and g_K are meq::DeviceCutRoute's
+		 * (deviceElementTau()), as the fixed rule's are DevicePlasmaLoops'.
 		 */
-		if ( reactionStabilization || tauFollowsReaction() > 0.0 )
-		{
-			if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
-				throw std::logic_error(
-					"meq::GradShafranovSolver::setCutPlasmaEdge: refused under a Device beside "
-					"setTauFollowsReaction(): the face term's reading of the cut rule is a host loop over the "
-					"faces (DEVICE-PLAN.md section 8), and a host loop under a Device is a loop that should be "
-					"a kernel" );
-			if ( xPointIsUnknown )
-				throw std::logic_error( followingTauBesideXPointSplit( "setCutPlasmaEdge" ) );
-		}
+		if ( ( reactionStabilization || tauFollowsReaction() > 0.0 ) && xPointIsUnknown )
+			throw std::logic_error( followingTauBesideXPointSplit( "setCutPlasmaEdge" ) );
 		if ( nonlinearSource )
 		{
 			auto const *source = dynamic_cast< NormalisedSource const * >( nonlinearSource );
@@ -14581,10 +14610,11 @@ namespace
 		/*
 		 * THE PER-ELEMENT tau THROUGH UPSTREAM'S SEAM, where the seam takes the
 		 * problem: FaceTau reads the device's T_K, and the gradient's block
-		 * goes in through NPCGradient( ..., dtau, tauGrad ). Only where the
-		 * table is a kernel's on every element (deviceElementTau()), which a
-		 * cut rule's elements are not; there the element loop carries the
-		 * block.
+		 * goes in through NPCGradient( ..., dtau, tauGrad ). The table is a
+		 * kernel's on every element, the cut rule's cut elements on their
+		 * own rules (deviceElementTau()); where a refresh cannot make it on
+		 * the device the host's is uploaded (ReactionFollowingStabilization::
+		 * refreshAt()).
 		 */
 		if ( reactionStabilization )
 		{
@@ -14592,7 +14622,7 @@ namespace
 			following.setSeam( false );
 			if ( faceTauSeamAllowed && darcy && darcy->GetHybridization()
 			     && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) && deviceKernelsBuilt()
-			     && !( sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies() ) && following.floorIsRule() )
+			     && following.floorIsRule() )
 			{
 				following.setSeam( true );
 				DeviceFaceTauInputs tau;
@@ -17424,34 +17454,86 @@ namespace
 		/*
 		 * THE PER-ELEMENT tau's TABLE BY A KERNEL, under a Device, on the
 		 * plasma loops' rule -- the source integrator's own -- with the
-		 * device operator's flags and psi_c (plasmaLoopsAvailable()). Not
-		 * beside the cut rule, whose cut elements' T_K and its motion are
-		 * the host's ReactionFollowingStabilization::tabulateElement() (TODO,
-		 * TAU_K).
+		 * device operator's flags and psi_c (plasmaLoopsAvailable()), and
+		 * beside the cut rule the cut elements by meq::DeviceCutRoute.
 		 */
 		if ( !faceTauSeamAllowed || !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || !deviceKernelsBuilt() )
 			return false;
-		if ( sourceIntegrator == nullptr || sourceIntegrator->cutRuleApplies() )
+		if ( sourceIntegrator == nullptr )
 			return false;
+		bool const cut = sourceIntegrator->cutRuleApplies();
+		if ( cut && !cutRouteReady() )
+			return false;
+		// The source the plasma loops read: a cut rule's confined source
+		// whether or not its labels are bordered (plasmaSource()).
 		SourceView view{};
-		if ( !plasmaLoopsAvailable( view ) )
+		if ( !plasmaLoopsAvailableFor( plasmaSource(), view ) )
 			return false;
-		return plasmaLoops.elementTau( view, npcConstants, state, potentialStart, scale, follow, gradient );
+		if ( cut && !locateCut( state, potentialStart ) )
+			return false;
+		plasmaLoops.exclude( cut ? &cutRoute.cutFlags() : nullptr );
+		bool const fixed = plasmaLoops.elementTau( view, npcConstants, state, potentialStart, scale, follow, gradient );
+		plasmaLoops.exclude( nullptr );
+		if ( !fixed || !cut )
+			return fixed;
+		/*
+		 * THE CUT ELEMENTS ON THEIR RULES (meq::DeviceCutRoute, K3 and K4):
+		 * CutQuantity::ElementTau's total is the integral of c+ over the
+		 * inside rule, and ElementTauRow's rows its derivative along each
+		 * dof, the rule's own motion included -- the host's
+		 * tabulateElement() on the device, the elements K3 leaves to the
+		 * host by hostCutBorder()'s same integrateCutBorder() call.
+		 */
+		int const elements = potentialFes->GetNE();
+		mfem::Vector rows, totals;
+		auto host = [ & ]( CutQuantity quantity )
+		{
+			return CutHostTerm( [ this, quantity ]( int element, mfem::Vector const &elfun, mfem::Vector &out )
+			{
+				hostCutBorder( quantity, element, elfun, 1.0, out );
+			} );
+		};
+		if ( !cutRoute.integrate( CutQuantity::ElementTau, cutPhysics( true, 1.0 ), state, potentialStart, rows, &totals,
+		                          host( CutQuantity::ElementTau ) ) )
+			return false;
+		mfem::Vector cutFollow( elements );
+		cutFollow.UseDevice( true );
+		cutFollow = 0.0;
+		if ( !cutRoute.scatterTotals( totals, cutFollow ) )
+			return false;
+		mfem::Vector cutGradient;
+		if ( gradient != nullptr )
+		{
+			if ( !cutRoute.integrate( CutQuantity::ElementTauRow, cutPhysics( true, 1.0 ), state, potentialStart, rows,
+			                          &totals, host( CutQuantity::ElementTauRow ) ) )
+				return false;
+			cutGradient.SetSize( gradient->Size() );
+			cutGradient.UseDevice( true );
+			cutGradient = 0.0;
+			if ( !cutRoute.scatterRows( rows, 0, cutGradient ) )
+				return false;
+		}
+		return elementTauCutKernel( scale, cutFollow, gradient != nullptr ? &cutGradient : nullptr, follow, gradient );
 	}
 
 	bool GradShafranovSolver::plasmaLoopsAvailable( SourceView &view ) const
 	{
-		if ( normalisedSource == nullptr || !potentialFes )
+		return plasmaLoopsAvailableFor( normalisedSource, view );
+	}
+
+	bool GradShafranovSolver::plasmaLoopsAvailableFor( NormalisedSource const *source, SourceView &view ) const
+	{
+		if ( source == nullptr || !potentialFes )
 			return false;
 		// npcConstants is populated by the device NPC operator and by nothing
 		// else, so without one there is nothing to borrow.
 		if ( !deviceIntegrandInUse )
 			return false;
-		if ( static_cast<Source const *>( normalisedSource ) != nonlinearSource )
+		if ( static_cast<Source const *>( source ) != nonlinearSource )
 			return false;
 
 		std::vector<KnotView> knots;
-		if ( !makePlasmaSourceView( *normalisedSource, view, knots ) )
+		if ( !makePlasmaSourceView( *source, view, knots ) )
 			return false;
 
 		// THE KNOTS THE OPERATOR UPLOADED MUST BE THESE, or `view` indexes a

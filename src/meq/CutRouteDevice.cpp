@@ -429,8 +429,9 @@ namespace meq
 		int const currentRow = static_cast< int >( CutQuantity::CurrentRow );
 		int const cornerAxis = static_cast< int >( CutQuantity::CornerAxis );
 		int const cornerBoundary = static_cast< int >( CutQuantity::CornerBoundary );
+		bool const tau = quantity == static_cast< int >( CutQuantity::ElementTauRow );
 		bool const residual = quantity == jacobian || quantity == axisColumn || quantity == boundaryColumn;
-		bool const plasma = quantity == currentRow || quantity == cornerAxis || quantity == cornerBoundary;
+		bool const plasma = quantity == currentRow || quantity == cornerAxis || quantity == cornerBoundary || tau;
 		// No edge part, or the transport form's: nothing to add.
 		if ( ( !residual && !plasma ) || in.physics.ownDerivative == 0 || in.physics.edge == mfem::real_t( 0 ) )
 			return true;
@@ -460,13 +461,14 @@ namespace meq
 			bool const inner = in.labelKinds[ e ] == 1;
 			// The label whose edge this quantity takes (EDGE-NEWTON-PLAN.md
 			// section 1.9), as integrateCutBorder() reads its edges.
-			bool takes = quantity == jacobian || quantity == currentRow;
+			bool takes = quantity == jacobian || quantity == currentRow || tau;
 			if ( quantity == boundaryColumn || quantity == cornerBoundary )
 				takes = !inner;
 			if ( quantity == axisColumn || quantity == cornerAxis )
 				takes = inner;
-			if ( !takes || ( block && r == dofs ) || ( quantity == currentRow && r != dofs )
-			     || ( !block && quantity != currentRow && r == dofs && !total ) )
+			bool const alongDofs = quantity == currentRow || tau;
+			if ( !takes || ( block && r == dofs ) || ( alongDofs && r != dofs )
+			     || ( !block && !alongDofs && r == dofs && !total ) )
 				return;
 			CutSourcePhysics const &f = in.physics;
 			double const scale = static_cast< double >( f.edge )
@@ -524,6 +526,28 @@ namespace meq
 						aPsi = -sourceDFdPsiInside( f.source, f.knots, radius, z, psi );
 						a = -( sourceFInside( f.source, f.knots, radius, z, psi )
 						       + coilF( f.coils, f.coilCount, f.permeability, radius, z ) );
+					}
+					else if ( s == 0 && tau )
+					{
+						/*
+						 * T_K's integrand, c+ R = max( dF/dpsi_in, 0 ), its
+						 * slopes by central differences as the host's
+						 * ReactionFollowingStabilization::movedReaction()
+						 * takes them: R and z at 5e-6 R, psi at
+						 * reactionAtCut()'s step.
+						 */
+						a = cutPositiveReaction( f.source, f.knots, radius, z, psi );
+						if ( a > 0.0 )
+						{
+							double const hx = 5.0e-6*radius;
+							double const hp = 1.0e-6*( ( psi < 0.0 ? -psi : psi ) + 1.0e-3 );
+							aR = ( cutPositiveReaction( f.source, f.knots, radius + hx, z, psi )
+							       - cutPositiveReaction( f.source, f.knots, radius - hx, z, psi ) )/( 2.0*hx );
+							aZ = ( cutPositiveReaction( f.source, f.knots, radius, z + hx, psi )
+							       - cutPositiveReaction( f.source, f.knots, radius, z - hx, psi ) )/( 2.0*hx );
+							aPsi = ( cutPositiveReaction( f.source, f.knots, radius, z, psi + hp )
+							         - cutPositiveReaction( f.source, f.knots, radius, z, psi - hp ) )/( 2.0*hp );
+						}
 					}
 					else if ( s == 0 )
 					{
@@ -596,7 +620,7 @@ namespace meq
 				}
 				return;
 			}
-			if ( quantity == currentRow )
+			if ( alongDofs )
 			{
 				for ( int i = 0; i < dofs; ++i )
 				{

@@ -90,7 +90,16 @@ namespace meq
 		/// ... and w dF/dpsi_bnd/R with the edge's -[F] part.
 		CornerBoundary = 7,
 		/// The delivered current: w F_p/R; no edge.
-		Current = 8
+		Current = 8,
+		/// The per-element tau's integral (setTauFollowsReaction()): the
+		/// total, w c+ with c = dF/dpsi_in/R; no edge. The rows are not read.
+		ElementTau = 9,
+		/// Its derivative along each dof, g_K before T_K's scale: the rows,
+		/// w ( d c/dpsi ) phi_i where c > 0, and the rule's own motion of the
+		/// total along each dof (cutMotionKernel(), as CurrentRow's), or on
+		/// the transport form the edge's + s theta_Gamma beta c+ R |det J| w/
+		/// ( R |grad psi_h| ) phi_i at the label that cuts the element.
+		ElementTauRow = 10
 	};
 
 	/// Whether @a quantity is a block (nd x nd per element) rather than a
@@ -310,6 +319,15 @@ namespace meq
 		int count;
 	};
 
+	/// c+ R = max( dF/dpsi_in, 0 ) at ( R, z, psi ): the per-element tau's
+	/// integrand on a cut element's inside rule (CutQuantity::ElementTau).
+	MFEM_HOST_DEVICE inline double cutPositiveReaction( SourceView const &source, KnotView const *knots,
+	                                                    double radius, double z, double psi )
+	{
+		double const value = sourceDFdPsiInside( source, knots, radius, z, psi );
+		return value > 0.0 ? value : 0.0;
+	}
+
 	/**
 	 * K4'S COEFFICIENT AT ONE POINT of a cut element's rule: what multiplies
 	 * phi_i (or phi_i phi_j) there, in the host consumer's expression and
@@ -394,6 +412,28 @@ namespace meq
 				case static_cast< int >( CutQuantity::Current ):
 					value = w*sourceFInside( f.source, f.knots, radius, z, psi )/r;
 					break;
+				case static_cast< int >( CutQuantity::ElementTau ):
+				case static_cast< int >( CutQuantity::ElementTauRow ):
+				{
+					// ReactionFollowingStabilization::tabulateElement()'s cut
+					// path: c+ R at the point, and dc/dpsi R by the central
+					// difference at reactionAtCut()'s step where c > 0.
+					SourceReal const a = sourceDFdPsiInside( f.source, f.knots, radius, z, psi );
+					if ( !( a > SourceReal( 0 ) ) || !( r > SourceReal( 0 ) ) )
+						return 0;
+					if ( quantity == static_cast< int >( CutQuantity::ElementTau ) )
+					{
+						value = w*a/r;
+						break;
+					}
+					SourceReal const magnitude = psi < SourceReal( 0 ) ? -psi : psi;
+					SourceReal const h = SourceReal( 1.0e-6 )*( magnitude + SourceReal( 1.0e-3 ) );
+					SourceReal const slope = ( sourceDFdPsiInside( f.source, f.knots, radius, z, psi + h )
+					                           - sourceDFdPsiInside( f.source, f.knots, radius, z, psi - h ) )
+					                         /( SourceReal( 2 )*h );
+					value = w*slope/r;
+					break;
+				}
 				default:
 					return 0;
 			}
@@ -424,6 +464,7 @@ namespace meq
 				direction = inner ? 1 : 0;
 				break;
 			case static_cast< int >( CutQuantity::CurrentRow ):
+			case static_cast< int >( CutQuantity::ElementTauRow ):
 				direction = 1;
 				break;
 			case static_cast< int >( CutQuantity::CornerAxis ):
@@ -440,7 +481,13 @@ namespace meq
 		direction *= SourceReal( inner ? f.innerWeight : f.outerWeight );
 		if ( f.edge == mfem::real_t( 0 ) )
 			return 0;
-		SourceReal const jump = sourceEdgeJump( f.source, f.knots, radius, z, in.labels[ element ] );
+		SourceReal jump = sourceEdgeJump( f.source, f.knots, radius, z, in.labels[ element ] );
+		if ( quantity == static_cast< int >( CutQuantity::ElementTauRow ) )
+		{
+			// c+ R at the label from inside, nothing outside.
+			SourceReal const a = sourceDFdPsiInside( f.source, f.knots, radius, z, in.labels[ element ] );
+			jump = a > SourceReal( 0 ) ? a : SourceReal( 0 );
+		}
 		if ( jump == SourceReal( 0 ) )
 			return 0;
 		mfem::real_t value = 0, gx = 0, gy = 0;

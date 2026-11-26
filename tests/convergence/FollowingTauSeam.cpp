@@ -35,6 +35,7 @@
 #include "meq/Source.hpp"
 #include "meq/SourceView.hpp"
 
+#include "convergence/ConvergenceHarness.hpp"
 #include "convergence/RoundOffFloor.hpp"
 
 #include "mfem.hpp"
@@ -79,7 +80,17 @@ namespace
 		bool residualBatched = false;
 		bool gradientBatched = false;
 		std::vector<double> merits;
+		/// The cut rule's device route's evaluations, and whether the
+		/// per-element tau's last table was a kernel's.
+		long cutEvaluations = 0;
+		bool tableOnDevice = false;
+		/// The solve's refusal, empty where it converged.
+		std::string failure;
 	};
+
+	/// The accuracy every final quantity is held to, in either format: the
+	/// seam's answer against the element loop's.
+	double const parityBound = 5.0e-7;
 
 	/// The confined eigenproblem of PlasmaConnectivity's fold case, with p' a
 	/// Hermite spline -- a kind the device integrand has a POD form for --
@@ -135,6 +146,71 @@ namespace
 		out.residualBatched = solver.batchedNonlinearResidualTaken();
 		out.gradientBatched = solver.batchedNonlinearGradientTaken();
 		out.merits = solver.newtonResiduals();
+		out.tableOnDevice = solver.elementTauTakenOnDevice();
+		return out;
+	}
+
+	/*
+	 * THE CUT RULE: CutRouteParity's j = 0 box -- LimiterCurve's box at
+	 * n = 16, k = 2, confined at fixed labels psi_ax = 0.30 and psi_b = 0.02,
+	 * so the edge is a curve through the box and the source jumps across it
+	 * -- with CutRouteParity's constant p', 0.45, tilted to 0.30 + 0.30 Psi_N
+	 * (the same mean), so that c = (1/R) dF/dpsi is 1.07 for T_K to read
+	 * where the constant has none, and its constant g g'; with
+	 * the per-element tau, whose cut elements' T_K and g_K are
+	 * meq::DeviceCutRoute's under a Device (CutQuantity::ElementTau,
+	 * ElementTauRow: the inside rule and the rule's own motion).
+	 */
+	Run solveCut( bool seam, double theta )
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( meq::tests::standardBox(), 16 );
+		meq::tests::Rectangle const box = meq::tests::standardBox();
+		mfem::FunctionCoefficient guess( [ box ]( mfem::Vector const &x )
+		{
+			return 0.30*std::sin( M_PI*( x( 0 ) - box.minRadius )/box.width() )
+			       *std::sin( M_PI*( x( 1 ) - box.zMin )/box.height() );
+		} );
+		mfem::ConstantCoefficient zero( 0.0 );
+		std::vector<meq::Knot> knots;
+		for ( double psi : { -1.0, 0.0, 1.0, 2.0 } )
+			knots.push_back( meq::Knot{ psi, 0.30 + 0.30*psi, 0.30 } );
+		meq::NormalisedMHDSource source( std::make_shared<meq::SplineProfile const>( knots ),
+		                                 std::make_shared<meq::ConstantProfile const>( 0.30 ), 0.30, 1.0 );
+		source.setNormalisation( 0.30, 0.02 );
+		source.setPlasmaSupport( true );
+
+		GradShafranovSolver solver( mesh, 2 );
+		solver.setAssemblyMode( GradShafranovSolver::AssemblyMode::Batched );
+		solver.setFaceTauSeam( seam );
+		if ( theta > 0.0 )
+			solver.setTauFollowsReaction( theta );
+		solver.setSource( source );
+		solver.setBoundaryData( zero );
+		solver.setInitialGuess( guess );
+		solver.setNewtonControl( 1.0e-9, meq::newtonTolerance( 1.0e-12 ), 40 );
+		solver.setCutPlasmaEdge( true );
+		Run out;
+		try
+		{
+			solver.solve();
+		}
+		catch ( std::exception const &e )
+		{
+			out.failure = e.what();
+		}
+
+		out.iterations = solver.newtonIterations();
+		out.axis = solver.psiAxis();
+		mfem::GridFunction const &potential = solver.potential();
+		auto const *const values = potential.HostRead();
+		out.potential.assign( values, values + potential.Size() );
+		out.deviceIntegrand = solver.deviceIntegrandTaken();
+		out.seam = solver.faceTauSeamInUse();
+		out.residualBatched = solver.batchedNonlinearResidualTaken();
+		out.gradientBatched = solver.batchedNonlinearGradientTaken();
+		out.merits = solver.newtonResiduals();
+		out.cutEvaluations = solver.cutDeviceEvaluations();
+		out.tableOnDevice = solver.elementTauTakenOnDevice();
 		return out;
 	}
 
@@ -198,8 +274,7 @@ BOOST_AUTO_TEST_CASE( theBatchedSeamReproducesTheElementLoop )
 
 	double const parity = relativeDifference( loop, seam );
 	double const follows = relativeDifference( loop, plain );
-	// The accuracy every final quantity is held to, in either format.
-	double const bound = 5.0e-7;
+	double const bound = parityBound;
 
 	std::printf( "\n  THE FOLLOWING TAU, the element loop against the seam, under %s\n", device ? device : "no Device" );
 	auto print = []( char const *label, Run const &r )
@@ -262,4 +337,90 @@ BOOST_AUTO_TEST_CASE( theBatchedSeamReproducesTheElementLoop )
 	BOOST_TEST( seam.seam, "the following tau was not handed to upstream's seam" );
 	BOOST_TEST( seam.residualBatched, "the residual fell back to the element loop" );
 	BOOST_TEST( seam.gradientBatched, "the gradient fell back to the element loop" );
+	BOOST_TEST( seam.tableOnDevice, "the per-element tau's table was the host's" );
+}
+
+/*
+ * AND ON THE CUT RULE, where the cut elements' T_K and g_K are
+ * meq::DeviceCutRoute's (solveCut()): the seam against the element loop, as
+ * above, at two margins, theta and 2 theta, and the cut route's evaluations
+ * required on the device arms. At j = 0 c+ does not vanish at the label, so
+ * g_K's edge motion is live.
+ *
+ * THE POWER: a seam that dropped T_K would give one psi_h at both margins,
+ * so at one of them it would miss the element loop by at least half the
+ * loop's own change between them -- held above a hundred times the parity
+ * bound. Not against the solve with no following tau: on this source, c =
+ * 1.07, that one stalls at a merit of 6.3e-6 from 6.2e-2 in both builds,
+ * and at theta/2 in double at 4.8e-6 (TODO, TAU_K).
+ */
+BOOST_AUTO_TEST_CASE( theBatchedSeamReproducesTheElementLoopOnTheCutRule )
+{
+	double const theta = 200.0;
+	char const *const device = requestedDevice();
+	// The cut rule is refused under a Device in a build without device
+	// kernels (setCutPlasmaEdge()), so there is nothing here to compare.
+	if ( device != nullptr && !meq::deviceKernelsBuilt() )
+	{
+		std::printf( "\n  THE PER-ELEMENT TAU ON THE CUT RULE under %s: SKIPPED -- this build has no device kernels, "
+		             "and the cut rule is refused under a Device without them\n", device );
+		return;
+	}
+	std::printf( "\n  THE PER-ELEMENT TAU ON THE CUT RULE, the element loop against the seam, under %s\n",
+	             device ? device : "no Device" );
+	std::vector< double > margins{ theta, 2.0*theta };
+	std::vector< Run > loops, seams;
+	for ( double margin : margins )
+	{
+		loops.push_back( solveCut( false, margin ) );
+		seams.push_back( solveCut( true, margin ) );
+	}
+	auto print = []( char const *label, double margin, Run const &r )
+	{
+		std::printf( "    %-13s theta %5.0f  newton %2d  seam %d  batched residual %d gradient %d  device integrand %d  "
+		             "cut route %ld  table on the device %d\n      merits", label, margin, r.iterations, r.seam,
+		             r.residualBatched, r.gradientBatched, r.deviceIntegrand, r.cutEvaluations, r.tableOnDevice );
+		for ( double m : r.merits )
+			std::printf( " %.3e", m );
+		std::printf( "%s%s\n", r.failure.empty() ? "" : "\n      DOES NOT CONVERGE: ", r.failure.c_str() );
+	};
+	bool converged = true;
+	for ( std::size_t i = 0; i < margins.size(); ++i )
+	{
+		print( "element loop", margins[ i ], loops[ i ] );
+		print( "seam", margins[ i ], seams[ i ] );
+		for ( Run const *r : { &loops[ i ], &seams[ i ] } )
+		{
+			BOOST_TEST( r->failure.empty(), ( r == &loops[ i ] ? "the element loop" : "the seam" ) << " at theta "
+			            << margins[ i ] << " does not converge: " << r->failure );
+			converged = converged && r->failure.empty();
+		}
+	}
+	if ( !converged )
+		return;
+	double const moves = relativeDifference( loops[ 0 ], loops[ 1 ] );
+	std::printf( "    |psi_h| relative: the loop at theta against 2 theta %.3e\n", moves );
+	BOOST_TEST( moves > 100.0*parityBound, "the element loop's psi_h moves by " << moves << " between theta and "
+	            "2 theta, against " << 100.0*parityBound << ": a seam without T_K would pass. Raise theta" );
+	for ( std::size_t i = 0; i < margins.size(); ++i )
+	{
+		Run const &loop = loops[ i ];
+		Run const &seam = seams[ i ];
+		double const parity = relativeDifference( loop, seam );
+		std::printf( "    theta %5.0f: seam against loop %.3e (max %.3e)\n", margins[ i ], parity,
+		             worstDifference( loop, seam ) );
+		BOOST_TEST( seam.iterations == loop.iterations, "Newton took " << seam.iterations << " steps on the seam and "
+		            << loop.iterations << " on the element loop at theta " << margins[ i ] );
+		BOOST_TEST( parity <= parityBound, "the seam's psi_h is " << parity << " from the element loop's at theta "
+		            << margins[ i ] << ", against " << parityBound );
+		BOOST_TEST( !loop.seam );
+		if ( device == nullptr )
+			continue;
+		BOOST_TEST( seam.seam, "the per-element tau was not handed to upstream's seam" );
+		BOOST_TEST( seam.residualBatched, "the residual fell back to the element loop" );
+		BOOST_TEST( seam.gradientBatched, "the gradient fell back to the element loop" );
+		BOOST_TEST( seam.cutEvaluations > 0, "the cut rule's device route was not taken" );
+		BOOST_TEST( seam.tableOnDevice, "the per-element tau's table was the host's" );
+	}
+	std::fflush( stdout );
 }

@@ -494,6 +494,17 @@ namespace meq
 	/// @copydoc plasmaElementKernel
 	bool elementTauKernel( PlasmaLoopView const &inputs, mfem::real_t const *scale, mfem::real_t *follow,
 	                       mfem::real_t *gradient );
+
+	/**
+	 * The cut elements' share of the per-element tau's table:
+	 * `follow[ e ] += scale[ e ] cutFollow[ e ]`, and with @a gradient
+	 * `gradient[ i ] += scale[ e ] cutGradient[ i ]` over each element's
+	 * entries, @a cutFollow and @a cutGradient zero off the cut elements
+	 * (meq::DeviceCutRoute's totals and rows, scattered). False without a
+	 * device language.
+	 */
+	bool elementTauCutKernel( mfem::Vector const &scale, mfem::Vector const &cutFollow,
+	                          mfem::Vector const *cutGradient, mfem::Vector &follow, mfem::Vector *gradient );
 	/// @copydoc plasmaElementKernel
 	bool gatherKernel( mfem::Vector const &source, mfem::Array<int> const &indices,
 	                   mfem::Vector &out );
