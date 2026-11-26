@@ -137,6 +137,41 @@ Raised 2026-11-22, the user; the band replaces it (INVERSE-EQUILIBRIUM-PLAN.md).
   section 3, the session's swap). Acceptance: RunSession, SessionSmoothness.
 
 ================================================================================
+MirrorGeometry's vacuum fixture without the copper: red in single until it lands
+Raised 2026-11-25, the user's fixture decision; work in progress on branch
+vacuum-box (e634d72), parked for IE-3.
+================================================================================
+
+  WHY. The vacuum, asymmetric and fitted-ends cases of MirrorGeometry solve the
+  vacuum on the meshed-pack route, 5.9 MA meshed into the copper and solved in
+  float. Single's q_h there differs from double's by 2.7e-6 to 8.3e-6 of B,
+  growing with level (M-591; M-294's floor). The band reads that field, so
+  these cases are red in single, and they stay red until the fixture lands.
+  The driver case is green in single (M-591).
+  THE PLAN. Solve on a rectangle inside the packs: R in [ 0, 0.7 ] and
+  | z | <= 1.6, clear of the copper at R >= 0.7855, holding the throats at
+  | z | = 1.4. The packs' exact psi (CoilSet::psi) is the Dirichlet datum
+  (setBoundaryData()), with no exterior coupling, and the reference is the
+  same traced exact pack field. Each case keeps its throats, ends and band
+  range.
+  THE STATE (vacuum-box, measured at k = 1-3):
+  - Double is green but for one rate: k = 1 runs at 2.0-3.6, k = 2 at
+    3.0-4.6, the asymmetric case at 3.1-4.8, V' and the fitted ends pass.
+    k = 3's R_max reads 1.83, its level-1 error 9.5e-9 at the band's own
+    floor. A rate whose finest rung is under a tenth of the accuracy target
+    measures the band, not h; the cases need that rule, derived from
+    [accuracy] Target.
+  - Single is red, and grows with h. On MFEM's linear path (a
+    ConstantCoefficient source), B is 1.1e-4 off at k = 2, level 2. On the
+    Newton path (a meq::Source), 4.3e-6. With CompensatedResidual and
+    CompensatedAssembly as well, 3.7e-6, and V' 3.0e-6 against 1.6e-8 in
+    double, rising with level. The box removes the copper, but a float solve
+    of the full field still floors near 1e-6.
+  OPEN: what brings single's full-field solve on the box under 5e-7. The
+  candidates are the subtracted route's shape (a small remainder), or
+  promotion where the solve's residual is formed.
+
+================================================================================
 The band's Newton crawls on GF1's 9 x 2 x 9 rung in single
 Raised 2026-11-25, measured on inverse-band (19fd2f0, psi~ read in double).
 ================================================================================
