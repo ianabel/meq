@@ -6383,7 +6383,8 @@ int meq::Run::Impl::solve()
 			             config->getDiscretisation().tau,
 			             config->getDiscretisation().tauFloorRadius );
 		if ( followingTheta() > 0.0 )
-			std::printf( "MEQ: tau follows the reaction, max( tau_b, %g |K|/( ( k + 1 )|dK| ) (1/R) dF/dpsi )%s\n",
+			std::printf( "MEQ: tau follows the reaction, max( tau_b, %g |K|/( ( k + 1 )|dK| ) mean_K( (1/R) dF/dpsi )+ ) "
+			             "per element%s\n",
 			             followingTheta(),
 			             config->getDiscretisation().tauFollowsReaction > 0.0 ? "" : ", the host's default" );
 
