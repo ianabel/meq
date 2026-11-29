@@ -609,6 +609,9 @@ def provenance(ctx):
     return dict(
         meq_version=version, meq_binary=meq,
         meq_commit=commit.group(1) if commit else "?",
+        main_tree_changes=git("/home/ian/projects/meq/source" if os.path.isdir(
+            "/home/ian/projects/meq/source") else meqpaths.SOURCE,
+            "status", "--porcelain", "--untracked-files=no"),
         **({"meq_dirty": "the build's tree carried an uncommitted change: a docs-only edit "
                          "to docs/formulation.rst, nothing compiled"}
            if commit and commit.group(2) else {}),
