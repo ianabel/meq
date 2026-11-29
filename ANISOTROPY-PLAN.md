@@ -302,11 +302,16 @@ hands it `Ψ = (ψ − ψ_bnd)/(ψ_ax − ψ_bnd)`, from the normalised source's
 as the bordered Newton last set them. It applies `1/(ψ_ax − ψ_bnd)` to
 `dΔ/dΨ` itself, in `anisotropyAt()`, the one place that mapping is made.
 
-**The label columns are differenced beside a `Δ` in `Ψ`.** The source's
-analytic `normalisationDerivatives()` are `dF/ds`, but the flux row moves with
-the labels too. The difference perturbs the labels `anisotropyAt()` reads, so
-it carries that term. Measured as a mutation: on the source's analytic column,
-Newton is linear, order 1.000, 16 steps in place of 4.
+**The label columns carry the flux law beside a `Δ` in `Ψ`.** The source's
+analytic `normalisationDerivatives()` are `dF/ds` on the potential block, and
+the flux row moves with the labels too: `dΔ/ds ( R u − ∇̄ψ_c )/( 1 − Δ )²`,
+with `dΔ/dψ_ax = −dΔ/dψ Ψ` and `dΔ/dψ_bnd = dΔ/dψ ( Ψ − 1 )` in closed form
+from `dDeltaDPsi()`. `assembleNormalisationColumn()` adds it on the flux block
+through the law's own integrator (`addAnisotropicLabelColumn()`), for a
+`Δ( B )` through its pressure's slope at fixed flux. Measured as a mutation:
+on the source's share alone, Newton is linear, order 1.000, 16 steps in place
+of 4. `RotatingMirrorAnisotropicMidplane` holds both columns to the
+residual's differences, in either gauge.
 
 **The axis label at a point, and what it costs `ψ*`.**
 
@@ -672,8 +677,8 @@ are not that equation, so the race poses the fixed point they converge to:
     `1 − Δ` out of `q` along `z = 0` and carry `Δ`'s derivatives in `ψ_h`
     and both labels exactly (`GradShafranovSolver::midplaneCovector( R,
     state, … )`); the knot columns are unchanged, `Δ` not reading the
-    crossing. The bordered label columns stay differenced under a `Δ` in `Ψ`,
-    as AN-2b has them. `RotatingMirrorAnisotropicMidplane` holds the rows to
+    crossing; the label columns carry the flux law as AN-2b has them.
+    `RotatingMirrorAnisotropicMidplane` holds the rows to
     their own differences, the solve quadratic, `δ₀ = 0` to the isotropic
     gauge, and a `Δ( B )` refused beside it; `RotatingMirrorDriver`'s
     `theAnisotropicMirrorInTheMidplaneGaugeSolvesThroughTheDriver` the same

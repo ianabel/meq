@@ -4293,8 +4293,12 @@ namespace meq
 			 * evaluated.
 			 *
 			 * UNDER Argument::NormalisedFlux the bordered Newton's label columns
-			 * are differenced and never the source's analytic ones, which know
-			 * nothing of the flux law's dependence on the labels.
+			 * are assembled: the source's dF/ds on the potential block, and the
+			 * flux law's own d/ds on the flux block, dDelta/ds ( R u -
+			 * grad_bar psi_c )/( 1 - Delta )^2 with dDelta/ds from
+			 * Anisotropy::dDeltaDPsi() and Psi's dependence on the labels
+			 * (assembleNormalisationColumn()), for a meq::FieldAnisotropy
+			 * through its pressure's slope at fixed flux.
 			 *
 			 * A meq::FieldAnisotropy (AN-6a) IS ALWAYS A FLUX LAW. It hands
 			 * mu0 Delta_p, and the law forms Delta = mu0 Delta_p/B^2 at the
@@ -8757,6 +8761,12 @@ namespace meq
 			/// Whether the flux mass is the law rather than a bilinear form.
 			bool anisotropyIsAFluxLaw() const;
 
+			/// assembleNormalisationColumn()'s flux-law share under a Delta in
+			/// Psi: d/ds of the law's flux row, added to @a out on the flux
+			/// block. See AnisotropicFluxLaw's label law.
+			void addAnisotropicLabelColumn( mfem::Vector const &state, bool axis,
+			                                mfem::Vector &out ) const;
+
 			/// psi_c and grad_bar( psi_c ) at every point of the law's own
 			/// element rule, three values a point, built once per mesh by
 			/// buildForms() beside setConductorField(); and each element's rule,
@@ -9468,11 +9478,14 @@ namespace meq
 			 * The bordered Newton's COLUMN, `dR/ds`, assembled rather than
 			 * differenced.
 			 *
-			 * `s` -- either normalisation -- reaches the residual ONLY through
-			 * the source, so `dR/ds` is the assembly of `dF/ds` by exactly the
-			 * loop meq::SourceIntegrator runs on `F`: same quadrature rule, same
-			 * `-w F/R` sign, into the potential block and nowhere else. The flux
-			 * and trace rows carry no `F` and are left at zero.
+			 * `s` -- either normalisation -- reaches the residual through the
+			 * source, so `dR/ds` is the assembly of `dF/ds` by exactly the loop
+			 * meq::SourceIntegrator runs on `F`: same quadrature rule, same
+			 * `-w F/R` sign, into the potential block. Under a Delta in Psi
+			 * (setAnisotropy()) it reaches the flux rows too, through the flux
+			 * law, and addAnisotropicLabelColumn() adds that share there by the
+			 * law's own integrator. The trace rows carry neither and are left
+			 * at zero.
 			 *
 			 * @param axis  true for `dR/d(psi_ax)`, false for `dR/d(psi_bnd)`.
 			 *

@@ -4342,10 +4342,44 @@ namespace
 			{
 			}
 
+			/// What a law can be differentiated in, other than the state.
+			enum class Label
+			{
+				None,
+				Axis,
+				Boundary
+			};
+
+			/**
+			 * THE LAW'S DERIVATIVE IN ONE LABEL, as a law of its own, so that
+			 * mfem::MixedConductionNLFIntegrator assembles it on the residual's
+			 * own rule and in its own layout (addAnisotropicLabelColumn()). A
+			 * Delta in Psi reads both labels through Psi = ( psi - psi_bnd )/
+			 * ( psi_ax - psi_bnd ), so dDelta/dpsi_ax = -dDelta/dpsi Psi and
+			 * dDelta/dpsi_bnd = dDelta/dpsi ( Psi - 1 ), and the dual flux
+			 * R/( 1 - Delta ) u - ( Delta/( 1 - Delta ) ) grad psi_c moves by
+			 * dDelta/ds ( R u - grad psi_c )/( 1 - Delta )^2. A Delta that reads
+			 * B is formed from its pressure at fixed flux, so the same holds
+			 * with dDelta/dpsi that pressure's slope through fieldDelta().
+			 */
+			AnisotropicFluxLaw( GradShafranovSolver const &solverIn, Label labelIn )
+				: mfem::MixedFluxFunction( 1, 2 ), solver( solverIn ), label( labelIn )
+			{
+			}
+
 			mfem::real_t ComputeDualFlux( mfem::Vector const &state, mfem::DenseMatrix const &flux, // NOLINT(readability-identifier-naming)
 			                              mfem::ElementTransformation &transformation,
 			                              mfem::DenseMatrix &dualFlux ) const override
 			{
+				if ( label != Label::None )
+				{
+					Point const point = evaluate( state, flux, transformation, true, true );
+					double const factor = label == Label::Axis ? -point.normalised : point.normalised - 1.0;
+					dualFlux.SetSize( 1, 2 );
+					for ( int d = 0; d < 2; ++d )
+						dualFlux( 0, d ) = factor*( point.weightSlope*flux( 0, d ) + point.labelLoadSlope[ d ] );
+					return 0.0;
+				}
 				Point const point = evaluate( state, flux, transformation, false );
 				dualFlux.Set( point.weight, flux );
 				if ( point.loaded )
@@ -4394,11 +4428,19 @@ namespace
 				bool readsFlux = false;
 				double shared[ 2 ] = { 0.0, 0.0 };
 				double fluxSlope[ 2 ] = { 0.0, 0.0 };
+				/// Under Argument::NormalisedFlux, Psi at the point, and the
+				/// load's slope -( dDelta/dpsi/( 1 - Delta )^2 ) grad psi_c
+				/// wherever the split is, Delta zero or not: the label law's.
+				double normalised = 0.0;
+				double labelLoadSlope[ 2 ] = { 0.0, 0.0 };
 			};
 
+			/// @param forceSlopes  the slopes whatever the linearisation, for
+			///                     the label law: a column is the residual's
+			///                     derivative.
 			Point evaluate( mfem::Vector const &state, mfem::DenseMatrix const &flux,
 			                mfem::ElementTransformation &transformation,
-			                bool withSlopes ) const
+			                bool withSlopes, bool forceSlopes = false ) const
 			{
 				mfem::real_t coordinates[ 3 ];
 				mfem::Vector x( coordinates, 3 );
@@ -4414,7 +4456,7 @@ namespace
 					                            gradient[ 0 ], gradient[ 1 ] );
 
 				bool const slopes = withSlopes
-				                    && solver.fieldLinearisationChoice != FieldLinearisation::Picard;
+				                    && ( forceSlopes || solver.fieldLinearisationChoice != FieldLinearisation::Picard );
 				double slope = 0.0;
 				double delta = solver.anisotropyAt( radius, z, state( 0 ) + conductorPsi,
 				                                    slopes ? &slope : nullptr );
@@ -4457,6 +4499,18 @@ namespace
 							point.loadSlope[ d ] = -( slope/( tension*tension ) )*gradient[ d ];
 					}
 				}
+				if ( forceSlopes )
+				{
+					if ( split )
+						for ( int d = 0; d < 2; ++d )
+							point.labelLoadSlope[ d ] = -( slope/( tension*tension ) )*gradient[ d ];
+					if ( solver.anisotropyValue->argument() == Anisotropy::Argument::NormalisedFlux )
+					{
+						double const axis = solver.normalisedSource->normalisation();
+						double const boundary = solver.normalisedSource->boundaryNormalisation();
+						point.normalised = ( state( 0 ) + conductorPsi - boundary )/( axis - boundary );
+					}
+				}
 				if ( fluxSlope != 0.0 )
 				{
 					point.readsFlux = true;
@@ -4470,7 +4524,53 @@ namespace
 			}
 
 			GradShafranovSolver const &solver;
+			Label label = Label::None;
 	};
+
+	void GradShafranovSolver::addAnisotropicLabelColumn( mfem::Vector const &state, bool axis,
+	                                                     mfem::Vector &out ) const
+	{
+		/*
+		 * THE FLUX LAW'S SHARE OF dR/ds, s the axis or the boundary label: the
+		 * label law's element vectors, by the integrator the residual's flux
+		 * block is assembled by, on its own rule, scattered on the flux
+		 * vdofs. The potential and trace blocks carry none of it. Serial and
+		 * a disjoint scatter: each flux vdof is one element's.
+		 */
+		AnisotropicFluxLaw const law( *this, axis ? AnisotropicFluxLaw::Label::Axis
+		                                          : AnisotropicFluxLaw::Label::Boundary );
+		mfem::MixedConductionNLFIntegrator integrator( law );
+		countedHostRead( state, __LINE__ );
+		countedHostReadWrite( out, __LINE__ );
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		mfem::Array<int> fluxVdofs, potentialVdofs;
+		mfem::Vector fluxValues, potentialValues, fluxVector, potentialVector;
+		mfem::IsoparametricTransformation transformation;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			fluxFes->GetElementVDofs( e, fluxVdofs );
+			potentialFes->GetElementVDofs( e, potentialVdofs );
+			fluxValues.SetSize( fluxVdofs.Size() );
+			for ( int i = 0; i < fluxVdofs.Size(); ++i )
+				fluxValues( i ) = state( fluxVdofs[ i ] );
+			potentialValues.SetSize( potentialVdofs.Size() );
+			for ( int i = 0; i < potentialVdofs.Size(); ++i )
+				potentialValues( i ) = state( blockOffsets[ 1 ] + potentialVdofs[ i ] );
+			mesh.GetElementTransformation( e, &transformation );
+			mfem::Array<mfem::FiniteElement const *> elements( 2 );
+			elements[ 0 ] = fluxFes->GetFE( e );
+			elements[ 1 ] = potentialFes->GetFE( e );
+			mfem::Array<mfem::Vector const *> values( 2 );
+			values[ 0 ] = &fluxValues;
+			values[ 1 ] = &potentialValues;
+			mfem::Array<mfem::Vector *> vectors( 2 );
+			vectors[ 0 ] = &fluxVector;
+			vectors[ 1 ] = &potentialVector;
+			integrator.AssembleElementVector( elements, transformation, values, vectors );
+			for ( int i = 0; i < fluxVdofs.Size(); ++i )
+				out( fluxVdofs[ i ] ) += fluxVector( i );
+		}
+	}
 
 	bool GradShafranovSolver::anisotropyIsAFluxLaw() const
 	{
@@ -19415,14 +19515,6 @@ namespace
 		if ( !normalisedSource )
 			return false;
 
-		// A FLUX LAW IN THE LABELS IS PART OF THE COLUMN, and the source's
-		// analytic derivatives know nothing of it: they are dF/ds, and the
-		// flux row moves with s too. The difference perturbs the labels the
-		// law reads (anisotropyAt()), so it carries that term with no more code.
-		if ( anisotropyValue != nullptr
-		     && anisotropyValue->argument() == Anisotropy::Argument::NormalisedFlux )
-			return false;
-
 		// Ask the source once whether it can answer at all. A source that has
 		// not implemented the derivatives is differenced as before.
 		{
@@ -19640,6 +19732,13 @@ namespace
 			std::rethrow_exception( failure );
 		if ( refused != 0 )
 			return false;
+
+		// A FLUX LAW IN THE LABELS IS PART OF THE COLUMN: the source's
+		// derivatives above are dF/ds on the potential block, and the flux
+		// row moves with s too, through Delta's Psi.
+		if ( anisotropyValue != nullptr
+		     && anisotropyValue->argument() == Anisotropy::Argument::NormalisedFlux )
+			addAnisotropicLabelColumn( state, axis, out );
 
 		// A TAU THAT FOLLOWS THE REACTION MOVES WITH THE LABELS TOO, through
 		// dF/dpsi on every face: the face term's share, from the same integrand.

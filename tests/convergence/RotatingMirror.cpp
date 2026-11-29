@@ -7045,7 +7045,7 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorThroughTheDriverIsTheLibrarys )
  *   linearised rows at Delta = 0.
  *
  *   AT delta0 = -0.3 IT CONVERGES, QUADRATICALLY, its history read off the
- *   driver's table, the bordered label columns differenced as AN-2b has them.
+ *   driver's table, every border column assembled.
  */
 BOOST_AUTO_TEST_CASE( theAnisotropicMirrorInTheMidplaneGaugeSolvesThroughTheDriver )
 {
@@ -7128,8 +7128,8 @@ BOOST_AUTO_TEST_SUITE_END()
  * every rule point and, in Psi, both labels. midplaneCovector( R, state, ... )
  * is that row's exact derivative, closed form from Anisotropy::dDeltaDPsi().
  * geq's two-species plasma in the midplane gauge, with AN-4's Delta,
- * delta0 = -0.3, z_cut = 1.2. The bordered label columns stay differenced under
- * a Delta in Psi (AN-2b); everything new here is assembled.
+ * delta0 = -0.3, z_cut = 1.2. Every border column is assembled, the label
+ * columns carrying the flux law's share (AN-2b).
  */
 namespace
 {
@@ -7200,8 +7200,7 @@ BOOST_AUTO_TEST_SUITE( anisotropic_midplane )
  * spreads, so the check sees Delta's terms.
  *
  * And the solve itself: from the vacuum, Newton quadratic; from its answer
- * perturbed, two steps, as the isotropic gauge takes; the label columns
- * differenced as AN-2b has them.
+ * perturbed, two steps, as the isotropic gauge takes.
  */
 BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQuadratic )
 {
@@ -7338,6 +7337,172 @@ BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQ
 	// residuals for a triple, and a linear iteration would need more.
 	BOOST_TEST( stepsOf( *resolved ) <= 2 );
 	landsOnTheAnswer( maxDifference( *resolved, *run ), *run, "from the perturbed answer" );
+}
+
+/*
+ * THE LABEL COLUMNS UNDER A Delta IN Psi ARE THE RESIDUAL'S DERIVATIVE, in
+ * the fixed-radius gauge (M-337's plasma) and the midplane gauge (geq's
+ * midplane densities), and under a Delta( B ) whose pressure is in Psi at the
+ * fixed radius, on a converged solve at level 0, k = 3, beside the
+ * subtracted filaments: assembleNormalisationColumn() -- the source's dF/ds
+ * on the potential block and the flux law's d/ds on the flux block --
+ * against a ladder of central differences of the whole residual in that label
+ * alone, within the ladder's own spread, as RotatingMirrorBorder's 5c holds
+ * the isotropic columns. The control is the column with its flux block
+ * zeroed, the source's share alone: it must miss by more than a hundred
+ * spreads, or the check cannot see the law's terms. And each solve's Newton
+ * history, quadratic.
+ */
+BOOST_AUTO_TEST_CASE( theLabelColumnsUnderDeltaAreTheResidualsDerivative )
+{
+	meqtest::geq::ReferenceAnisotropy const delta( -0.3, 1.2 );
+	ShapePressure const field;
+	MirrorProfiles const midplane = geqMidplaneProfiles();
+	double const balance = std::cbrt( static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
+	std::printf( "\n  THE LABEL COLUMNS UNDER DELTA, delta0 = -0.3, z_cut = 1.2, level 0, k = 3\n" );
+	for ( int const variant : { 0, 1, 2 } )
+	{
+		bool const gauge = variant == 1;
+		Options o;
+		o.level = 0;
+		o.order = 3;
+		o.stem = anisotropicMidplaneStem;
+		o.anisotropy = variant == 2 ? static_cast<meq::Anisotropy const *>( &field ) : &delta;
+		if ( gauge )
+		{
+			o.profiles = &midplane;
+			o.gaugeKnots = 16;
+		}
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		char const *const name = variant == 0 ? "the fixed radius"
+		                       : variant == 1 ? "the midplane gauge"
+		                                      : "the fixed radius, Delta( B ) of mu0 Delta_p = -0.1 g( Psi ) h( z )";
+		std::printf( "\n    %s\n", name );
+		printMerits( "from the vacuum", *run );
+		std::string why;
+		if ( tailIsReadable( run->solver->newtonResiduals() ) )
+			BOOST_TEST( quadraticTail( run->solver->newtonResiduals(), why ), name << ": " << why );
+
+		meq::GradShafranovSolver &solver = *run->solver;
+		meq::NormalisedRotatingSource &source = *run->source;
+		mfem::Vector const state = solver.state();
+		double const axis = solver.psiAxis(), boundary = solver.psiBoundary();
+		int const fluxSize = solver.fluxSpace().GetVSize();
+		for ( bool const label : { true, false } )
+		{
+			source.setNormalisation( axis, boundary );
+			mfem::Vector column;
+			BOOST_TEST_REQUIRE( solver.assembleNormalisationColumn( state, label, column ) );
+			double const h = balance*std::abs( axis );
+			std::array<mfem::Vector, 3> d;
+			std::array<double, 3> const steps{ 4.0*h, h, 0.25*h };
+			for ( std::size_t i = 0; i < steps.size(); ++i )
+			{
+				mfem::Vector down;
+				source.setNormalisation( axis + ( label ? steps[ i ] : 0.0 ), boundary + ( label ? 0.0 : steps[ i ] ) );
+				solver.evaluateResidual( state, d[ i ] );
+				source.setNormalisation( axis - ( label ? steps[ i ] : 0.0 ), boundary - ( label ? 0.0 : steps[ i ] ) );
+				solver.evaluateResidual( state, down );
+				d[ i ] -= down;
+				d[ i ] /= 2.0*steps[ i ];
+			}
+			source.setNormalisation( axis, boundary );
+			double const norm = column.Norml2();
+			mfem::Vector miss( column ), coarse( d[ 1 ] ), fine( d[ 1 ] ), control( column );
+			miss -= d[ 1 ];
+			coarse -= d[ 0 ];
+			fine -= d[ 2 ];
+			double flux = 0.0;
+			for ( int i = 0; i < fluxSize; ++i )
+			{
+				flux += column( i )*column( i );
+				control( i ) = 0.0;
+			}
+			control -= d[ 1 ];
+			double const missRelative = miss.Norml2()/norm;
+			double const spread = ( coarse.Norml2() + fine.Norml2() )/norm;
+			double const controlRelative = control.Norml2()/norm;
+			std::printf( "      %-10s column: miss %.3e of it, the ladder's spread %.3e; the source's share "
+			             "alone misses by %.3e; the flux block %.3e of the column\n",
+			             label ? "psi_inner's" : "psi_bnd's", missRelative, spread, controlRelative,
+			             std::sqrt( flux )/norm );
+			std::fflush( stdout );
+			BOOST_TEST( missRelative <= spread, name << ", " << ( label ? "psi_inner" : "psi_bnd" )
+			            << "'s column misses the residual's derivative by " << missRelative
+			            << ", outside the ladder's spread " << spread );
+			BOOST_TEST( controlRelative > 100.0*spread, name << ": the source's share alone misses by "
+			            << controlRelative << ", within a hundred spreads " << spread
+			            << ", so the check cannot see the flux law's label terms" );
+		}
+	}
+}
+
+/*
+ * NEWTON'S FIRST STEP CONTRACTS AS THE SQUARE OF THE DISTANCE, under Delta
+ * in the midplane gauge, at level 0, k = 3: from the answer perturbed by
+ * 1e-4, 1e-3 and 1e-2 of itself (the labels and the crossings by a tenth of
+ * that), e_1/e_0^2 is one constant, to a factor of 1.5. A Jacobian wrong by a
+ * relative epsilon leaves e_1 ~ epsilon e_0, a ratio that grows a hundredfold
+ * over the three; an exact one, a constant. A three-point order read off a
+ * history mixes two steps' constants -- 1.74 on the solve from the vacuum,
+ * the first step's constant 2.05 and the second's 4 to 6, as the isotropic
+ * gauge's are 6.3 and 3.8 -- and this reads one step's.
+ */
+BOOST_AUTO_TEST_CASE( theFirstStepUnderDeltaContractsAsTheSquareOfTheDistance )
+{
+	meqtest::geq::ReferenceAnisotropy const delta( -0.3, 1.2 );
+	MirrorProfiles const midplane = geqMidplaneProfiles();
+	Options o;
+	o.level = 0;
+	o.order = 3;
+	o.stem = anisotropicMidplaneStem;
+	o.profiles = &midplane;
+	o.gaugeKnots = 16;
+	o.anisotropy = &delta;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	std::printf( "\n  THE FIRST STEP AGAINST THE START'S DISTANCE, the midplane gauge under Delta, level 0, k = 3\n" );
+	std::vector<double> constants;
+	for ( double const amplitude : { 1.0e-4, 1.0e-3, 1.0e-2 } )
+	{
+		Start perturbed = startOf( *run );
+		for ( int i = 0; i < perturbed.state.Size(); ++i )
+			perturbed.state( i ) *= 1.0 + amplitude*std::sin( 1.7*i + 0.4 );
+		perturbed.psiAxis *= 1.0 + 0.1*amplitude;
+		perturbed.psiBoundary *= 1.0 - 0.1*amplitude;
+		std::shared_ptr<meq::Profile const> const table = perturbed.crossing;
+		double const a = 0.1*amplitude;
+		perturbed.crossing = std::make_shared<meq::SplineProfile const>(
+			[ table, a ]( double x ) { return ( *table )( x ) + a*std::sin( 7.0*x ); },
+			[ table, a ]( double x ) { return table->prime( x ) + 7.0*a*std::cos( 7.0*x ); }, 1024 );
+		Options again = o;
+		again.start = &perturbed;
+		again.relativeTolerance = 1.0e-30;
+		again.absoluteTolerance = 1.0e-12*run->solver->newtonResiduals().front();
+		std::unique_ptr<MirrorRun> const resolved = runMirror( again );
+		BOOST_TEST_REQUIRE( resolved->converged, resolved->failure );
+		std::vector<double> const &h = resolved->solver->newtonResiduals();
+		BOOST_TEST_REQUIRE( h.size() >= 2u );
+		std::printf( "    perturbed by %.0e:", amplitude );
+		for ( double v : h )
+			std::printf( " %.3e", v );
+		// IN SINGLE the first step from the nearest start lands under the
+		// format's floor, where its size is round-off's and not Newton's.
+		if ( !meq::tests::aboveTheFormatsFloor( h[ 1 ], run->solver->newtonResiduals().front() ) )
+		{
+			std::printf( "; *** SKIPPED: e_1 is under this build's floor\n" );
+			continue;
+		}
+		constants.push_back( h[ 1 ]/( h[ 0 ]*h[ 0 ] ) );
+		std::printf( "; e_1/e_0^2 %.3f\n", constants.back() );
+	}
+	std::fflush( stdout );
+	BOOST_TEST_REQUIRE( constants.size() >= 2u );
+	double const low = *std::min_element( constants.begin(), constants.end() );
+	double const high = *std::max_element( constants.begin(), constants.end() );
+	BOOST_TEST( high < 1.5*low, "e_1/e_0^2 runs from " << low << " to " << high
+	            << " over two decades of the start's distance, so the first step is not Newton's" );
 }
 
 /*
