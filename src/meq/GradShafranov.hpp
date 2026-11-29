@@ -4268,6 +4268,11 @@ namespace meq
 			 *    DarcyForm::Reconstruct() treats as no form at all;
 			 *  - under an mfem::Device, since the weight is a host coefficient
 			 *    and the device path assembles R as a field;
+			 *  - a meq::FieldAnisotropy beside a source that reads the
+			 *    midplane (the bordered midplane gauge): the gauge's rows
+			 *    divide 1 - Delta out of q along z = 0 and carry Delta's
+			 *    derivatives in psi_h and the labels (midplaneCovector()),
+			 *    and Delta's in B are not built;
 			 *  - beside setPlasmaCurrent(), refused by solve(): the constraint
 			 *    integrates F/R, which is the toroidal current only when Delta = 0
 			 *    -- under it Delta* psi = ( grad psi . grad Delta - F )/( 1 - Delta ).
@@ -4288,8 +4293,12 @@ namespace meq
 			 * evaluated.
 			 *
 			 * UNDER Argument::NormalisedFlux the bordered Newton's label columns
-			 * are differenced and never the source's analytic ones, which know
-			 * nothing of the flux law's dependence on the labels.
+			 * are assembled: the source's dF/ds on the potential block, and the
+			 * flux law's own d/ds on the flux block, dDelta/ds ( R u -
+			 * grad_bar psi_c )/( 1 - Delta )^2 with dDelta/ds from
+			 * Anisotropy::dDeltaDPsi() and Psi's dependence on the labels
+			 * (assembleNormalisationColumn()), for a meq::FieldAnisotropy
+			 * through its pressure's slope at fixed flux.
 			 *
 			 * A meq::FieldAnisotropy (AN-6a) IS ALWAYS A FLUX LAW. It hands
 			 * mu0 Delta_p, and the law forms Delta = mu0 Delta_p/B^2 at the
@@ -4495,6 +4504,18 @@ namespace meq
 
 			/// The anisotropy setAnisotropy() gave, or null.
 			Anisotropy const *anisotropy() const;
+
+			/**
+			 * Delta AT A POINT OF THE ANSWER: ( R, z ) with @a psi the TOTAL
+			 * flux there (psi_c added beside setConductorField()), read as the
+			 * flux law reads it, at the labels the solve last set. What an
+			 * output divides out of q, which under setAnisotropy() is
+			 * ( 1 - Delta )/R grad psi, to report B. Zero without an
+			 * anisotropy.
+			 * @throws std::logic_error beside a meq::FieldAnisotropy, whose
+			 *         Delta reads B.
+			 */
+			double anisotropyDelta( double radius, double z, double psi ) const;
 
 			/// The Dirichlet datum g_D for psi on Gamma. Non-homogeneous data is
 			/// the normal case: the level set psi = 0 is the plasma boundary, but a
@@ -7294,6 +7315,10 @@ namespace meq
 				double maxCurrent = 0.0;
 				double maxCurrentR = 0.0;
 				double maxCurrentZ = 0.0;
+				/// The largest |Delta| at the points read, under an anisotropy:
+				/// the ratio is the isotropic operator's, and reads B as |q|,
+				/// which it is only where Delta vanishes.
+				double largestAnisotropy = 0.0;
 				/// Per face: its midpoint and the largest angle on it, degrees.
 				struct FaceAngle
 				{
@@ -8736,6 +8761,12 @@ namespace meq
 			/// Whether the flux mass is the law rather than a bilinear form.
 			bool anisotropyIsAFluxLaw() const;
 
+			/// assembleNormalisationColumn()'s flux-law share under a Delta in
+			/// Psi: d/ds of the law's flux row, added to @a out on the flux
+			/// block. See AnisotropicFluxLaw's label law.
+			void addAnisotropicLabelColumn( mfem::Vector const &state, bool axis,
+			                                mfem::Vector &out ) const;
+
 			/// psi_c and grad_bar( psi_c ) at every point of the law's own
 			/// element rule, three values a point, built once per mesh by
 			/// buildForms() beside setConductorField(); and each element's rule,
@@ -9447,11 +9478,14 @@ namespace meq
 			 * The bordered Newton's COLUMN, `dR/ds`, assembled rather than
 			 * differenced.
 			 *
-			 * `s` -- either normalisation -- reaches the residual ONLY through
-			 * the source, so `dR/ds` is the assembly of `dF/ds` by exactly the
-			 * loop meq::SourceIntegrator runs on `F`: same quadrature rule, same
-			 * `-w F/R` sign, into the potential block and nowhere else. The flux
-			 * and trace rows carry no `F` and are left at zero.
+			 * `s` -- either normalisation -- reaches the residual through the
+			 * source, so `dR/ds` is the assembly of `dF/ds` by exactly the loop
+			 * meq::SourceIntegrator runs on `F`: same quadrature rule, same
+			 * `-w F/R` sign, into the potential block. Under a Delta in Psi
+			 * (setAnisotropy()) it reaches the flux rows too, through the flux
+			 * law, and addAnisotropicLabelColumn() adds that share there by the
+			 * law's own integrator. The trace rows carry neither and are left
+			 * at zero.
 			 *
 			 * @param axis  true for `dR/d(psi_ax)`, false for `dR/d(psi_bnd)`.
 			 *
@@ -9481,12 +9515,41 @@ namespace meq
 			bool midplaneCovector( double radius, std::vector<int> &dofs,
 			                       std::vector<double> &weights ) const;
 
+			/**
+			 * THE SAME ROW LINEARISED AT @a state, AS THE BORDERED GAUGE READS
+			 * IT UNDER setAnisotropy(). midplaneFieldOf() then divides 1 - Delta
+			 * out of q, integrating ( r q_R + Delta dpsi_c/dR )/( 1 - Delta ),
+			 * and Delta reads psi_h + psi_c at each rule point and, under
+			 * Argument::NormalisedFlux, both labels through Psi: so the row is
+			 * no longer linear in the state, and its exact derivative carries,
+			 * at every rule point,
+			 *
+			 *     d/d q_R    = r/( 1 - Delta ),
+			 *     d/d psi_h  = ( r q_R + dpsi_c/dR )/( 1 - Delta )^2 dDelta/dpsi,
+			 *
+			 * and the labels' sums the same slope times dDelta/dpsi_ax =
+			 * -dDelta/dpsi Psi and dDelta/dpsi_bnd = dDelta/dpsi ( Psi - 1 ),
+			 * all in closed form from Anisotropy::dDeltaDPsi(), at the labels
+			 * the source holds. Indices appear once.
+			 *
+			 * Without an anisotropy it is midplaneCovector( radius, dofs,
+			 * weights ), bit for bit, and both label derivatives are zero.
+			 *
+			 * @param dAxis, dBoundary  d psi( R, 0 )/d psi_ax and d psi_bnd.
+			 * @throws std::logic_error beside a meq::FieldAnisotropy.
+			 */
+			bool midplaneCovector( double radius, mfem::Vector const &state, std::vector<int> &dofs,
+			                       std::vector<double> &weights, double &dAxis, double &dBoundary ) const;
+
 			/// The field along `z = 0` of @a state, which it reads by reference:
 			/// what the knots start from and midplaneField() hands out, and
 			/// what the bordered gauge's rows are read off. Like
 			/// midplaneCovector(), on the runs a solve that reads the midplane
-			/// builds.
-			MidplaneField midplaneFieldOf( mfem::Vector const &state ) const;
+			/// builds. Under an anisotropy the field divides 1 - Delta out of
+			/// q, so that it is the flux's (see the definition); the vacuum's
+			/// zero remainder is read with @a divideOutAnisotropy false.
+			MidplaneField midplaneFieldOf( mfem::Vector const &state,
+			                               bool divideOutAnisotropy = true ) const;
 
 			/**
 			 * THE BORDERED GAUGE'S COLUMNS, dR/dR_0k for every knot, into the

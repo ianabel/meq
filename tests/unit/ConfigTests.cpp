@@ -5203,4 +5203,184 @@ BOOST_AUTO_TEST_CASE( align_plasma_is_checked_against_the_cutoff )
 	}
 }
 
+// ---------------------------------------------------------------------------
+// [source.anisotropy]: a prescribed Delta( Psi, z ) = Amplitude f( Psi ) h( z ).
+// ANISOTROPY-PLAN.md AN-6f.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+	/// The table with every key it has, off its defaults: geq's two
+	/// fast-species keys at the zero MEQ accepts.
+	std::string const anisotropyTable =
+		"\n[source.anisotropy]\n"
+		"Type = \"prescribed\"\n"
+		"Amplitude = -0.3\n"
+		"FluxShapeFile = \"anisotropy/f.dat\"\n"
+		"AxialShapeFile = \"anisotropy/h.dat\"\n"
+		"DpParDpsin = 0.0\n"
+		"FastFraction = 0\n";
+
+	/// The table less the line beginning with @a key, plus @a extra.
+	std::string anisotropyWith( std::string const & key, std::string const & extra = "" )
+	{
+		std::string text = anisotropyTable;
+		std::size_t const at = text.find( "\n" + key + " = " );
+		if ( at != std::string::npos )
+			text.erase( at + 1, text.find( '\n', at + 1 ) - at );
+		return text + extra;
+	}
+
+	std::string const boxTail = electrodeTable + limiterTable;
+}
+
+/// ABSENT IS NOTHING: the shipped mirror, and every example a test reads,
+/// parses with no anisotropy, its defaults where they were.
+BOOST_AUTO_TEST_CASE( an_absent_anisotropy_is_nothing )
+{
+	for ( char const * name : { "mirror-rotating.toml", "mirror-three-species.toml" } )
+	{
+		meq::Configuration const shipped( ( examplesDirectory() / name ).string() );
+		meq::AnisotropyConfig const & a = shipped.getSource().anisotropy;
+		BOOST_TEST( !a.given, name );
+		BOOST_TEST( a.amplitude == 1.0, name );
+		BOOST_TEST( a.fluxShapeFile.empty(), name );
+		BOOST_TEST( a.axialShapeFile.empty(), name );
+	}
+	for ( NamedBuilder const & source : normalisedSources() )
+	{
+		meq::Configuration const c = parse( source.build( boxScalars, boxTail ) );
+		BOOST_TEST( !c.getSource().anisotropy.given, source.name );
+	}
+}
+
+/// THE KEYS OFF THEIR DEFAULTS PARSE AS GIVEN, on both sources a box can
+/// carry, an integer Amplitude read as the number it is (the asFloat() trap),
+/// Amplitude absent read as 1, and both tables resolved against the file's
+/// directory as every profile table is.
+BOOST_AUTO_TEST_CASE( the_anisotropy_keys_parse_as_given )
+{
+	for ( NamedBuilder const & source : normalisedSources() )
+	{
+		meq::Configuration const c = parse( source.build( boxScalars, anisotropyTable + boxTail ) );
+		meq::AnisotropyConfig const & a = c.getSource().anisotropy;
+		BOOST_TEST( a.given, source.name );
+		BOOST_TEST( a.amplitude == -0.3, source.name );
+		BOOST_TEST( a.fluxShapeFile == "anisotropy/f.dat", source.name );
+		BOOST_TEST( a.axialShapeFile == "anisotropy/h.dat", source.name );
+
+		BOOST_TEST( parse( source.build( boxScalars, anisotropyWith( "Amplitude", "Amplitude = 2\n" )
+		                                             + boxTail ) ).getSource().anisotropy.amplitude == 2.0,
+		            source.name );
+		BOOST_TEST( parse( source.build( boxScalars, anisotropyWith( "Amplitude" ) + boxTail ) )
+		            .getSource().anisotropy.amplitude == 1.0, source.name );
+
+		meq::Configuration const resolved = meq::Configuration::fromString(
+			source.build( boxScalars, anisotropyTable + boxTail ), "test.toml", "/runs/case" );
+		BOOST_TEST( resolved.getSource().anisotropy.fluxShapeFile == "/runs/case/anisotropy/f.dat",
+		            source.name );
+		BOOST_TEST( resolved.getSource().anisotropy.axialShapeFile == "/runs/case/anisotropy/h.dat",
+		            source.name );
+	}
+}
+
+/// EVERY REFUSAL NAMES ITS KEY, ON EVERY SOURCE THAT COULD SEE IT: both
+/// normalised sources for the table's own, the box's, the outputs' and the
+/// estimator's; and the two without a normalisation for the table itself.
+/// The rotating source's gauges are each accepted beside it.
+BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
+{
+	std::string const normalisedOnly = "Normalised = true\nPsiAxis = 5.6e-3\n";
+	struct Refusal
+	{
+		char const * what;
+		std::string head;
+		std::string tail;
+		std::string after;
+		char const * key;
+	};
+	std::vector< Refusal > const refusals = {
+		{ "without Normalised", "", anisotropyTable, "", "source.anisotropy" },
+		{ "beside a one-sided support", normalisedOnly + "ConfineToPlasma = true\n",
+		  anisotropyTable + axisTable + limiterTable, "", "source.anisotropy" },
+		{ "with no Type", boxScalars, anisotropyWith( "Type" ) + boxTail, "", "source.anisotropy.Type" },
+		{ "a Type that is not prescribed", boxScalars,
+		  anisotropyWith( "Type", "Type = \"kinetic\"\n" ) + boxTail, "", "source.anisotropy.Type" },
+		{ "with no FluxShapeFile", boxScalars, anisotropyWith( "FluxShapeFile" ) + boxTail, "",
+		  "source.anisotropy.FluxShapeFile" },
+		{ "an empty FluxShapeFile", boxScalars,
+		  anisotropyWith( "FluxShapeFile", "FluxShapeFile = \"\"\n" ) + boxTail, "",
+		  "source.anisotropy.FluxShapeFile" },
+		{ "with no AxialShapeFile", boxScalars, anisotropyWith( "AxialShapeFile" ) + boxTail, "",
+		  "source.anisotropy.AxialShapeFile" },
+		{ "Amplitude = nan", boxScalars, anisotropyWith( "Amplitude", "Amplitude = nan\n" ) + boxTail, "",
+		  "source.anisotropy.Amplitude" },
+		{ "Amplitude a string", boxScalars, anisotropyWith( "Amplitude", "Amplitude = \"-0.3\"\n" ) + boxTail,
+		  "", "source.anisotropy.Amplitude" },
+		{ "geq's dp_par_dpsin, non-zero", boxScalars,
+		  anisotropyWith( "DpParDpsin", "DpParDpsin = 1.0e3\n" ) + boxTail, "",
+		  "source.anisotropy.DpParDpsin" },
+		{ "geq's fast_fraction, non-zero", boxScalars,
+		  anisotropyWith( "FastFraction", "FastFraction = 0.5\n" ) + boxTail, "",
+		  "source.anisotropy.FastFraction" },
+		{ "geq's delta_max, which MEQ does not take", boxScalars,
+		  anisotropyTable + "DeltaMax = 0.8\n" + boxTail, "", "source.anisotropy.DeltaMax" },
+		{ "beside PlasmaCurrent", boxScalars + "PlasmaCurrent = 1.0e5\n", anisotropyTable + boxTail, "",
+		  "source.PlasmaCurrent" },
+		{ "beside [adaptivity]", boxScalars, anisotropyTable + boxTail, "\n[adaptivity]\nEnabled = true\n",
+		  "adaptivity.Enabled" },
+		{ "beside [output] VTK", boxScalars, anisotropyTable + boxTail, "\n[output]\nVTK = true\n",
+		  "output.VTK" },
+		{ "beside [output] FluxSurfaces", boxScalars, anisotropyTable + boxTail,
+		  "\n[output]\nFluxSurfaces = true\n", "output.FluxSurfaces" } };
+
+	for ( Refusal const & r : refusals )
+		for ( NamedBuilder const & source : normalisedSources() )
+		{
+			std::string const key = refusedKey( source.build( r.head, r.tail ) + r.after );
+			BOOST_TEST( key == r.key,
+				source.name << ", " << r.what << ": refused at '" << key
+				<< "' where the refusal belongs at '" << r.key << "'"
+				<< ( key.empty() ? " -- it PARSED" : "" ) );
+		}
+
+	// The two the message has to carry: what MEQ lacks, and where it is open.
+	for ( NamedBuilder const & source : normalisedSources() )
+		for ( char const * key : { "DpParDpsin", "FastFraction" } )
+		{
+			std::string const message = refusalMessage( source.build( boxScalars,
+				anisotropyWith( key, std::string( key ) + " = 0.25\n" ) + boxTail ) );
+			BOOST_TEST( ( message.find( "no counterpart" ) != std::string::npos
+			              && message.find( "AN-6e" ) != std::string::npos ),
+			            source.name << ", " << key << ": " << message );
+		}
+
+	// THE GAUGES, the rotating source's: the bordered midplane gauge divides
+	// 1 - Delta out of q along z = 0 in its own rows, so it parses beside the
+	// table as the fixed radius does.
+	for ( char const * gauge : { "Gauge = \"fixed-radius\"\n", "Gauge = \"midplane\"\n" } )
+	{
+		meq::Configuration const c = parse( rotatingSource( boxScalars + gauge, anisotropyTable + boxTail ) );
+		BOOST_TEST( c.getSource().anisotropy.given, gauge );
+	}
+
+	// ON THE TWO SOURCE TYPES WITH NO NORMALISATION, refused by name too.
+	std::string const solovievHead = "[source]\nType = \"soloviev\"\nA = -0.52\n";
+	std::string const manufacturedHead =
+		"[source]\nType = \"manufactured\"\nR0 = -0.5\nKr = 3.6\nKz = 1.15\n";
+	for ( std::string const & head : { solovievHead, manufacturedHead } )
+	{
+		BOOST_TEST( refusedKey( withSource( head + anisotropyTable ) ) == "source.anisotropy" );
+		BOOST_TEST( refusalMessage( withSource( head + anisotropyTable ) ).find( "mirror" )
+		            != std::string::npos );
+	}
+
+	// AND WITHOUT THE TABLE NONE OF THE THREE IT REFUSES IS REFUSED.
+	for ( NamedBuilder const & source : normalisedSources() )
+		for ( char const * after : { "\n[adaptivity]\nEnabled = true\n", "\n[output]\nVTK = true\n",
+		                             "\n[output]\nFluxSurfaces = true\n" } )
+			BOOST_TEST( refusedKey( source.build( boxScalars, boxTail ) + after ).empty(),
+			            source.name << ": " << after );
+}
+
 BOOST_AUTO_TEST_SUITE_END()

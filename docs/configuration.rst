@@ -998,6 +998,96 @@ code's boundary conditions, not something MEQ can supply. How much the answer
 moves with :math:`\alpha` is a measured multiple of these ratios on GF1; measure
 your own case's before relying on an :math:`\alpha`.
 
+.. _configuration-anisotropy:
+
+``[source.anisotropy]`` — a prescribed pressure anisotropy
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Puts :math:`\Delta = \mu_0 \sum_s (p_{\parallel s} - p_{\perp s})/B^2` in the
+operator, :math:`-\bar\nabla\cdot\bigl((1-\Delta)/R\,\bar\nabla\psi\bigr) = F/R`
+(:ref:`rotation-anisotropy`), as a prescribed, separable function of the
+mirror's labels and the height:
+
+.. math::
+
+   \Delta(\Psi, z) = A\, f(\Psi)\, h(z).
+
+.. code-block:: toml
+
+   [source.anisotropy]
+   Type = "prescribed"
+   Amplitude = -0.3                   # A; default 1
+   FluxShapeFile = "delta-psi.dat"    # Psi, f, df/dPsi
+   AxialShapeFile = "delta-z.dat"     # z [m], h, dh/dz
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 14 64
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``Type``
+     - required
+     - ``"prescribed"``, the one type.
+   * - ``Amplitude``
+     - ``1``
+     - :math:`A`, dimensionless, any finite sign.
+   * - ``FluxShapeFile``
+     - required
+     - :math:`f(\Psi)` as a profile table — three columns, :math:`\Psi`,
+       :math:`f`, :math:`df/d\Psi`, read as every profile table is — in MEQ's
+       normalised flux :math:`\Psi`, **1 at the inner label and 0 at the
+       outer**, the variable the mirror's other profiles are in. geq's
+       :math:`\psi_n` is :math:`1 - \Psi`: mirror a shape written in it, and
+       negate its slope.
+   * - ``AxialShapeFile``
+     - required
+     - :math:`h(z)`, the same format in :math:`z`, metres; its knots must lie
+       inside the box, :math:`|z| \le` ``AxialEdge``.
+   * - ``DpParDpsin``, ``FastFraction``
+     - ``0``
+     - geq's ``dp_par_dpsin`` and ``fast_fraction``: accepted at zero and
+       refused otherwise, since MEQ has no counterpart for a fast species'
+       own source term yet.
+
+**Each table is zero outside its first and last knot**, as AN-4's closed form
+:math:`\delta_0 (4\Psi(1-\Psi))^3 (1 - (z/z_{\mathrm{cut}})^2)^3` is zero
+outside :math:`0 < \Psi < 1` and :math:`|z| < z_{\mathrm{cut}}` — so tabulate
+:math:`f` on :math:`[0, 1]` and :math:`h` on :math:`[-z_{\mathrm{cut}},
+z_{\mathrm{cut}}]`. A table whose end value is not zero puts a jump in
+:math:`\Delta` there, which costs the order; let both vanish at their ends,
+and :math:`h` before the box's ends, where the run warns otherwise. Relative
+paths are the file's, as every table's; ``[source.anisotropy]`` is part of the
+restart's input fingerprint, the tables by their bytes.
+
+**Every gauge takes it.** Under ``Gauge = "midplane"`` the crossings the
+gauge reads off the solved flux divide :math:`1 - \Delta` out of :math:`q`
+along :math:`z = 0`, and the Newton carries that division's derivatives in
+:math:`\psi` and both labels exactly, so the solve stays quadratic.
+
+**What it writes.** The ``.nc`` carries ``delta`` on the grid and the
+attribute ``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` divide
+:math:`1 - \Delta` out of the solved flux, which under the anisotropy is
+:math:`q = (1-\Delta)/R\,\bar\nabla\psi` — what ``_grad_psi.gf`` holds.
+
+**Refused**, each naming its key:
+
+* anywhere but a box mirror — a source with ``Normalised = true`` and
+  ``SupportShape = "box"`` (``Type = "rotating"`` or ``"mhd"``), since
+  :math:`\Delta` reads the box's labels and the anisotropic operator is
+  measured on the mirror; ``PlasmaCurrent`` is refused beside the box
+  already, and would be beside any anisotropy, its constraint integrating
+  :math:`F/R`, which under :math:`\Delta` is not the toroidal current;
+* under ``--device``, ``cpu`` included: no anisotropy has a device route;
+* ``[adaptivity] Enabled``: the estimator is the isotropic operator's;
+* ``[output] VTK`` and ``--vtk``, whose ``B`` is :math:`q` relabelled, and
+  ``[output] FluxSurfaces``, which reads :math:`q` as the poloidal field;
+  ``meq-convert`` makes no VTK of an anisotropic run's ``.nc``.
+
+The solve itself refuses :math:`1 - \Delta \le 0` on its answer (the firehose
+limit), and a :math:`\Delta` that does not vanish on :math:`\Gamma_h`.
+
 ``PlasmaCurrent`` — the third border
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

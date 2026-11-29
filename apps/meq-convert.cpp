@@ -50,8 +50,11 @@ namespace
 			"\n"
 			"The files are those `meq --gf --vtk` writes. A subtracted run's\n"
 			"_psi_total.gf needs the conductors and only `meq --gf` writes it.\n"
+			"An anisotropic run's ([source.anisotropy]) has no VTK: its q is\n"
+			"( 1 - Delta )/R grad psi, so q relabelled is not B.\n"
 			"\n"
-			"Exit codes: 0 written, 1 usage, 3 the .nc could not be read or a\n"
+			"Exit codes: 0 written, 1 usage or a VTK asked of an anisotropic\n"
+			"run, 3 the .nc could not be read or a\n"
 			"file could not be written, as meq's own exit 3.\n" );
 	}
 }
@@ -95,6 +98,7 @@ int main( int argc, char **argv )
 		usage();
 		return 1;
 	}
+	bool const vtkAsked = wantVtk;
 	if ( !wantGridFunctions && !wantVtk )
 		wantGridFunctions = wantVtk = true;
 	if ( stem.empty() )
@@ -105,6 +109,22 @@ int main( int argc, char **argv )
 	{
 		meq::StoredEquilibrium stored( input );
 		int const degree = stored.polynomialDegree();
+
+		// UNDER [source.anisotropy] q IS ( 1 - Delta )/R grad psi, so its
+		// relabelling is not B, and the run refuses the VTK for that reason.
+		if ( wantVtk && stored.anisotropic() )
+		{
+			if ( vtkAsked )
+			{
+				std::fprintf( stderr, "meq-convert: %s is an anisotropic run's ([source.anisotropy]): its "
+				              "q is ( 1 - Delta )/R grad psi, and the VTK's B, a relabelling of q, is not "
+				              "built for it. The .nc's B_R and B_Z divide 1 - Delta out\n", input.c_str() );
+				return 1;
+			}
+			std::printf( "meq-convert: %s is an anisotropic run's; no VTK, whose B would be q "
+			             "relabelled\n", input.c_str() );
+			wantVtk = false;
+		}
 
 		if ( wantGridFunctions )
 		{

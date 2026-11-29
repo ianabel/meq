@@ -915,6 +915,78 @@ namespace meq
 		}
 
 		/*
+		 * `[source.anisotropy]` -- A PRESCRIBED PRESSURE ANISOTROPY. See
+		 * AnisotropyConfig.
+		 *
+		 * ONE READER FOR EVERY SOURCE TYPE, each of which lists the table as
+		 * accepted, so that it is refused with its reason wherever it cannot
+		 * be posed rather than parsed on one path and ignored on another
+		 * (CLAUDE_DRIVER.md, *A reserved key is only reserved on the paths
+		 * that call the refusal*). Read after the support shape.
+		 *
+		 * A BOX MIRROR'S ONLY. Delta reads the labels (Argument::NormalisedFlux),
+		 * which only a normalised source has, and the anisotropic operator is
+		 * measured on the mirror (AN-3 to AN-5): a tokamak is not on
+		 * ANISOTROPY-PLAN.md's path. Beside the box, PlasmaCurrent -- refused
+		 * by the solver beside any anisotropy, its constraint integrating F/R,
+		 * which is not the toroidal current under Delta -- is already refused.
+		 */
+		void readAnisotropy( Table const & source, std::string const & configFile,
+		                     SourceConfig & options )
+		{
+			Table anisotropy( source, "anisotropy", configFile, false );
+			anisotropy.rejectUnknownKeys( { "Type", "Amplitude", "FluxShapeFile", "AxialShapeFile",
+			                                "DpParDpsin", "FastFraction" } );
+			if ( !anisotropy.isPresent() )
+				return;
+
+			if ( !options.isNormalised() || !options.supportIsBox() )
+				source.fail( "anisotropy", "is a mirror's: Delta( Psi, z ) reads MEQ's normalised flux "
+				             "between a box's two labels, and the anisotropic operator is measured on the "
+				             "mirror (ANISOTROPY-PLAN.md AN-3 to AN-5). It needs Type = \"rotating\" or "
+				             "\"mhd\" with Normalised = true and SupportShape = \"box\"" );
+
+			std::string const type = anisotropy.getString( "Type" );
+			if ( type != "prescribed" )
+				anisotropy.fail( "Type", "must be \"prescribed\", Delta( Psi, z ) = Amplitude f( Psi ) "
+				                 "h( z ) from FluxShapeFile and AxialShapeFile, but is \"" + type + "\"" );
+
+			// geq's [physics.anisotropy] dp_par_dpsin and fast_fraction: a fast
+			// population's own source term and its share of the bulk density,
+			// given together. MEQ's equation sums each species' source integral
+			// (AN-6e), and a species that is not Maxwellian has none yet.
+			for ( char const * key : { "DpParDpsin", "FastFraction" } )
+			{
+				if ( !anisotropy.has( key ) )
+					continue;
+				double const value = anisotropy.getFloat( key );
+				if ( value != 0.0 )
+					anisotropy.fail( key, std::string( "is geq's " )
+					                 + ( std::string( key ) == "DpParDpsin" ? "dp_par_dpsin, a fast species' parallel "
+					                                                          "pressure gradient in the source"
+					                                                        : "fast_fraction, the fast share of a bulk "
+					                                                          "species' density" )
+					                 + ", and MEQ has no counterpart for it yet: a species' own source integral "
+					                 "in place of its Maxwellian bracket is ANISOTROPY-PLAN.md AN-6e. Only zero is "
+					                 "accepted, which is the prescribed Delta alone" );
+			}
+
+			AnisotropyConfig & out = options.anisotropy;
+			out.given = true;
+			out.amplitude = anisotropy.getFloatOr( "Amplitude", out.amplitude );
+			if ( !std::isfinite( out.amplitude ) )
+				anisotropy.fail( "Amplitude", "must be finite" );
+			out.fluxShapeFile = anisotropy.getString( "FluxShapeFile" );
+			if ( out.fluxShapeFile.empty() )
+				anisotropy.fail( "FluxShapeFile", "must not be empty: it is f( Psi ), a table of Psi, f "
+				                 "and df/dPsi" );
+			out.axialShapeFile = anisotropy.getString( "AxialShapeFile" );
+			if ( out.axialShapeFile.empty() )
+				anisotropy.fail( "AxialShapeFile", "must not be empty: it is h( z ), a table of z, h and "
+				                 "dh/dz" );
+		}
+
+		/*
 		 * A ROTATING BOX'S BAND-EDGE KEYS (SourceConfig::bandEdgeOrder). Read
 		 * after readSupportShape(): each one beside anything but a box would
 		 * be accepted and read by nothing.
@@ -1278,6 +1350,9 @@ namespace meq
 				resolve( one.densityFile );
 			}
 		}
+
+		resolve( sourceOptions.anisotropy.fluxShapeFile );
+		resolve( sourceOptions.anisotropy.axialShapeFile );
 
 		resolve( initialGuessOptions.file );
 		resolve( initialGuessOptions.meshFile );
@@ -1953,7 +2028,7 @@ namespace meq
 			{
 				case SourceType::Soloviev:
 				{
-					source.rejectUnknownKeys( { "Type", "A" } );
+					source.rejectUnknownKeys( { "Type", "A", "anisotropy" } );
 					SolovievParameters parameters;
 					parameters.a = source.getFloat( "A" );
 					sourceOptions.parameters = parameters;
@@ -1969,7 +2044,7 @@ namespace meq
 					                            "ToroidalFieldGuess", "R0B0", "ToroidalFlux",
 					                            "Normalised", "PsiAxis", "ConfineToPlasma", "PlasmaCurrent",
 					                            "ExcludeAttributes", "axis", "SupportShape", "AxialEdge",
-					                            "ThroatWarningRatio", "ProfileFile" } );
+					                            "ThroatWarningRatio", "ProfileFile", "anisotropy" } );
 					refuseReservedProfileFile( source );
 					// The "mhd" source has no constant form for either profile,
 					// so it reads both files directly and does not go through
@@ -2016,7 +2091,7 @@ namespace meq
 					                            "ConfineToPlasma", "ExcludeAttributes", "PlasmaCurrent", "ProfileFile",
 					                            "axis", "SupportShape", "AxialEdge", "ThroatWarningRatio", "Gauge",
 					                            "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-					                            "BandEdgeWarningRatio", "MidplaneGaugeKnots" } );
+					                            "BandEdgeWarningRatio", "MidplaneGaugeKnots", "anisotropy" } );
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 
@@ -2163,7 +2238,7 @@ namespace meq
 
 				case SourceType::Manufactured:
 				{
-					source.rejectUnknownKeys( { "Type", "R0", "Kr", "Kz" } );
+					source.rejectUnknownKeys( { "Type", "R0", "Kr", "Kz", "anisotropy" } );
 					ManufacturedParameters parameters;
 					parameters.radius0 = source.getFloat( "R0" );
 					parameters.kr = source.getFloat( "Kr" );
@@ -2172,6 +2247,8 @@ namespace meq
 					break;
 				}
 			}
+
+			readAnisotropy( source, sourceName, sourceOptions );
 
 			/*
 			 * THE BOX'S CUTOFF AND THE MESH, WHERE THE MESH IS THIS FILE'S OWN
@@ -2997,6 +3074,25 @@ namespace meq
 			outputOptions.fluxOuterCut =
 				output.getFloatOr( "FluxOuterCut", outputOptions.fluxOuterCut );
 
+			// UNDER [source.anisotropy] q IS ( 1 - Delta )/R grad psi, and two
+			// outputs read it as the poloidal field: the VTK's B, a relabelling
+			// of q that meq-convert remakes from the .nc, and the field lines
+			// FluxSurfaces traces or reads off the band's inverse equation,
+			// neither of which carries 1 - Delta (ANISOTROPY-PLAN.md AN-1's
+			// audit). Refused rather than written wrong. The .nc's B divides
+			// 1 - Delta out.
+			if ( sourceOptions.anisotropy.given )
+			{
+				if ( outputOptions.vtk )
+					output.fail( "VTK", "draws B as a relabelling of the solved flux q, and under "
+					             "[source.anisotropy] q is ( 1 - Delta )/R grad psi; not built beside an "
+					             "anisotropy. The .nc's B divides 1 - Delta out" );
+				if ( outputOptions.fluxSurfaces )
+					output.fail( "FluxSurfaces", "reads the solved flux q as the poloidal field, and under "
+					             "[source.anisotropy] q is ( 1 - Delta )/R grad psi; the flux surfaces and a "
+					             "mirror's field lines are not built beside an anisotropy" );
+			}
+
 			// VALIDATED WHETHER OR NOT THE FILE IS BEING WRITTEN, which is the
 			// same stance the grid sizes take: a key that is present is a key
 			// the author meant, and refusing it at parse costs milliseconds
@@ -3300,6 +3396,12 @@ namespace meq
 				                 "estimated error the marked elements must carry" );
 			if ( !( adaptivityOptions.targetError > 0.0 ) )
 				adaptivity.fail( "TargetError", "must be positive" );
+			// The residual estimator's terms are the isotropic operator's
+			// (meq::ResidualEstimator refuses an anisotropy).
+			if ( adaptivityOptions.enabled && sourceOptions.anisotropy.given )
+				adaptivity.fail( "Enabled", "drives the mesh by the residual estimator, whose terms are the "
+				                 "isotropic operator's, and [source.anisotropy] puts ( 1 - Delta ) in it; not "
+				                 "built beside an anisotropy. Refine by [mesh.generate] PlasmaSize instead" );
 		}
 
 		// [accuracy]

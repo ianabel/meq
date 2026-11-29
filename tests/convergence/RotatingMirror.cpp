@@ -6822,3 +6822,738 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqWithAnAnisotropy )
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+#ifdef MEQ_RUN_PATH
+/*
+ * ---------------------------------------------------------------------------
+ * AN-6f: [source.anisotropy] THROUGH THE SHIPPED BINARY, AGAINST THE LIBRARY.
+ * ---------------------------------------------------------------------------
+ */
+
+namespace
+{
+	/// A table of @a f and its derivative at @a knots equally spaced points of
+	/// [ @a from, @a to ], in MEQ's three-column format, written to @a path
+	/// at a precision that reads back to the bit.
+	void writeShapeTable( std::string const &path, double from, double to, int knots,
+	                      std::function<double( double )> const &f,
+	                      std::function<double( double )> const &fPrime )
+	{
+		std::ofstream out( path );
+		char line[ 128 ];
+		for ( int i = 0; i < knots; ++i )
+		{
+			double const x = i == knots - 1 ? to : from + ( to - from )*i/( knots - 1 );
+			std::snprintf( line, sizeof( line ), "%.17g %.17g %.17g\n", x, f( x ), fPrime( x ) );
+			out << line;
+		}
+	}
+
+	/// ReferenceAnisotropy's two factors, delta0 aside: g( Psi ) = ( 4 Psi
+	/// ( 1 - Psi ) )^3 on [ 0, 1 ] and h( z ) = ( 1 - ( z/z_cut )^2 )^3 on
+	/// [ -z_cut, z_cut ], and their derivatives.
+	double referenceFlux( double psi )
+	{
+		double const g = 4.0*psi*( 1.0 - psi );
+		return g*g*g;
+	}
+	double referenceFluxPrime( double psi )
+	{
+		double const g = 4.0*psi*( 1.0 - psi );
+		return 3.0*g*g*4.0*( 1.0 - 2.0*psi );
+	}
+}
+
+BOOST_AUTO_TEST_SUITE( driver )
+
+/*
+ * M-337's CASE THROUGH THE DRIVER: the shipped mirror with
+ * [source.anisotropy] posing ReferenceAnisotropy at meta.txt's z_cut and its
+ * larger |delta0|, as two tables -- g( Psi ) on 257 knots, h( z ) on 241.
+ *
+ *   THE WIRING, TO ROUND-OFF. The library solves the same problem on the
+ *   driver's mesh with meq::SeparableAnisotropy READ FROM THE SAME TWO
+ *   FILES: psi_h dof for dof to the bound the isotropic driver case holds,
+ *   in the same number of Newton steps. A key read into the wrong slot, a
+ *   table read in the wrong variable or a Delta not set at all is a
+ *   difference of the anisotropy's own size.
+ *
+ *   THE VALUE, AGAINST THE CLOSED FORM. The library again, with the closed
+ *   form ReferenceAnisotropy: what the tabulation moves psi_h by, against
+ *   what Delta itself moves it by (the isotropic driver run). A Delta of the
+ *   wrong sign or scale is of the order of the second; the tabulation's own
+ *   error, measured here, bounds the first.
+ *
+ *   AND THE .nc SAYS SO: the anisotropy attribute, and `delta` on the grid
+ *   at the closed form's value where the grid samples its peak.
+ */
+BOOST_AUTO_TEST_CASE( theAnisotropicMirrorThroughTheDriverIsTheLibrarys )
+{
+	meqtest::geq::GeqCase const &p = problem();
+	meqtest::geq::AnisotropicCase const aniso
+		= meqtest::geq::readAnisotropicCase( anisotropicDirectory() );
+	BOOST_TEST_REQUIRE( !aniso.amplitudes.empty() );
+	double amplitude = aniso.amplitudes.front();
+	for ( double a : aniso.amplitudes )
+		if ( std::abs( a ) > std::abs( amplitude ) )
+			amplitude = a;
+	double const zCut = aniso.zCut;
+
+	// ---- the two tables, written where the variant reads them ------------
+	std::filesystem::create_directories( driverScratch );
+	std::string const fluxPath = std::filesystem::absolute(
+		std::string( driverScratch ) + "/anisotropy-flux.dat" ).string();
+	std::string const axialPath = std::filesystem::absolute(
+		std::string( driverScratch ) + "/anisotropy-axial.dat" ).string();
+	int const fluxKnots = 257;
+	int const axialKnots = 241;
+	auto axial = [ zCut ]( double z )
+	{
+		double const v = z/zCut;
+		double const h = std::abs( v ) >= 1.0 ? 0.0 : 1.0 - v*v;
+		return h*h*h;
+	};
+	auto axialPrime = [ zCut ]( double z )
+	{
+		double const v = z/zCut;
+		double const h = std::abs( v ) >= 1.0 ? 0.0 : 1.0 - v*v;
+		return -6.0*h*h*v/zCut;
+	};
+	writeShapeTable( fluxPath, 0.0, 1.0, fluxKnots, referenceFlux, referenceFluxPrime );
+	writeShapeTable( axialPath, -zCut, zCut, axialKnots, axial, axialPrime );
+
+	meq::SeparableAnisotropy const tabulated( amplitude, meq::SplineProfile::fromFile( fluxPath ),
+	                                          meq::SplineProfile::fromFile( axialPath ) );
+	meqtest::geq::ReferenceAnisotropy const closed( amplitude, zCut );
+
+	// The tabulation's own error in Delta, on a lattice 16 times finer than
+	// either table, and the closed form's largest |Delta|.
+	double tableError = 0.0;
+	double largestDelta = 0.0;
+	for ( int i = 0; i <= 16*( fluxKnots - 1 ); ++i )
+		for ( int j = 0; j <= 16*( axialKnots - 1 ); ++j )
+		{
+			double const psi = static_cast<double>( i )/( 16*( fluxKnots - 1 ) );
+			double const z = -zCut + 2.0*zCut*j/( 16*( axialKnots - 1 ) );
+			double const exact = closed.delta( 0.3, z, psi );
+			tableError = std::max( tableError, std::abs( tabulated.delta( 0.3, z, psi ) - exact ) );
+			largestDelta = std::max( largestDelta, std::abs( exact ) );
+		}
+
+	// ---- the driver -------------------------------------------------------
+	char amplitudeText[ 64 ];
+	std::snprintf( amplitudeText, sizeof( amplitudeText ), "%.17g", amplitude );
+	std::string const table = "[source.anisotropy]\nType = \"prescribed\"\nAmplitude = "
+	                          + std::string( amplitudeText ) + "\nFluxShapeFile = \"" + fluxPath
+	                          + "\"\nAxialShapeFile = \"" + axialPath + "\"\n\n";
+	DriverRun const run = runVariant( "mirror-driver-anisotropic", {}, table );
+	BOOST_TEST_REQUIRE( run.status == 0,
+		"meq-run with [source.anisotropy] exited " << run.status << ":\n" << run.log );
+	BOOST_TEST( says( run.log, "[source.anisotropy] Delta( Psi, z ) = " ), run.log );
+	BOOST_TEST( !says( run.log, "Delta reaches the box's ends" ), run.log );
+	int const driverSteps = static_cast<int>( numberAfter( run.log, "converged in " ) );
+
+	// ---- the library, on the driver's mesh, as the isotropic case runs it --
+	double const filamentsAtAxis = geqFilaments().psi( p.axisPointR, p.axisPointZ );
+	auto libraryOptions = [ & ]( meq::Anisotropy const *delta )
+	{
+		Options o;
+		o.meshPath = mirrorMesh;
+		o.level = 0;
+		o.order = 2;
+		o.modes = defaultModes;
+		o.coldStart = true;
+		o.neutraliseDeuterium = true;
+		o.axisGuess = filamentsAtAxis;
+		o.fittedEnds = true;
+		o.cutRule = true;
+		o.anisotropy = delta;
+		return o;
+	};
+	std::unique_ptr<MirrorRun> const library = runMirror( libraryOptions( &tabulated ) );
+	BOOST_TEST_REQUIRE( library->converged, library->failure );
+	std::unique_ptr<MirrorRun> const reference = runMirror( libraryOptions( &closed ) );
+	BOOST_TEST_REQUIRE( reference->converged, reference->failure );
+	int const librarySteps = static_cast<int>( library->solver->newtonResiduals().size() ) - 1;
+
+	// ---- dof for dof --------------------------------------------------------
+	StoredAnswer const driver = readAnswer( run.stem );
+	StoredAnswer const isotropic = readAnswer( shippedDriverRun().stem );
+	mfem::GridFunction const &solved = library->solver->potential();
+	mfem::GridFunction const &exact = reference->solver->potential();
+	BOOST_TEST_REQUIRE( driver.psi->Size() == solved.Size() );
+	BOOST_TEST_REQUIRE( isotropic.psi->Size() == solved.Size() );
+	double wiring = 0.0, tabulation = 0.0, anisotropyEffect = 0.0, largest = 0.0;
+	for ( int i = 0; i < solved.Size(); ++i )
+	{
+		wiring = std::max( wiring, static_cast<double>( std::abs( ( *driver.psi )( i ) - solved( i ) ) ) );
+		tabulation = std::max( tabulation, static_cast<double>( std::abs( ( *driver.psi )( i ) - exact( i ) ) ) );
+		anisotropyEffect = std::max( anisotropyEffect,
+			static_cast<double>( std::abs( ( *driver.psi )( i ) - ( *isotropic.psi )( i ) ) ) );
+		largest = std::max( largest, static_cast<double>( std::abs( solved( i ) ) ) );
+	}
+	std::printf( "\n  AN-6f: [source.anisotropy] through the driver, delta0 = %g, z_cut = %g, "
+	             "%d and %d knots\n", amplitude, zCut, fluxKnots, axialKnots );
+	std::printf( "    Delta: tabulated against the closed form %.3e, largest abs( Delta ) %.3e "
+	             "( %.2e of it )\n", tableError, largestDelta, tableError/largestDelta );
+	std::printf( "    psi_h over %d dofs ( max abs %.3e ): driver - library on the same tables %.3e "
+	             "( %.2e ); driver - library on the closed form %.3e ( %.2e ); driver - isotropic "
+	             "driver %.3e ( %.2e )\n", solved.Size(), largest, wiring, wiring/largest, tabulation,
+	             tabulation/largest, anisotropyEffect, anisotropyEffect/largest );
+	std::printf( "    Newton: driver %d, library %d steps; tabulation / Delta's effect %.3e against "
+	             "the tables' relative error in Delta %.3e\n", driverSteps, librarySteps,
+	             tabulation/anisotropyEffect, tableError/largestDelta );
+	std::fflush( stdout );
+
+	double driverBound = meq::tests::scalarAgreementFloor( 1.0e-12, largest );
+#ifdef MFEM_USE_SINGLE
+	driverBound = std::max( driverBound,
+	                        meq::tests::roundOffFloor( std::abs( library->solver->psiBoundary() ) ) );
+#endif
+	BOOST_TEST( wiring < driverBound,
+		"the driver's psi_h differs from the library's on the same tables by " << wiring
+		<< ", so [source.anisotropy] does not reach setAnisotropy() as the tables pose it" );
+	BOOST_TEST( driverSteps == librarySteps,
+		"the driver took " << driverSteps << " Newton steps and the library " << librarySteps );
+	BOOST_TEST( anisotropyEffect > 1.0e3*driverBound,
+		"Delta moved the driver's psi_h by " << anisotropyEffect << " only: the anisotropy was not posed" );
+	// The tabulation moves psi_h by no more than ten times its relative error
+	// in Delta, a fraction of what Delta moves it by: a Delta of the wrong sign
+	// or scale is a difference of the anisotropy's own size.
+	BOOST_TEST( tabulation <= 10.0*( tableError/largestDelta )*anisotropyEffect,
+		"the driver's tabulated Delta moves psi_h " << tabulation << " from the closed form's, "
+		<< tabulation/anisotropyEffect << " of Delta's own effect, against the tables' relative error "
+		<< tableError/largestDelta );
+
+	// ---- the .nc says what was posed ---------------------------------------
+	{
+		std::string const header = std::string( driverScratch ) + "/anisotropic-header.txt";
+		BOOST_TEST_REQUIRE( runLogged( "ncdump -h " + run.stem + ".nc", header ) == 0, readText( header ) );
+		std::string const nc = readText( header );
+		BOOST_TEST( says( nc, ":anisotropy = \"prescribed\" ;" ), nc );
+		BOOST_TEST( says( nc, "double delta(" ), nc );
+	}
+}
+
+/*
+ * [source.anisotropy] IN THE MIDPLANE GAUGE, THROUGH THE DRIVER: the shipped
+ * mirror's tables read as midplane densities, as the isotropic midplane case
+ * reads them, with the table above.
+ *
+ *   AT Amplitude = 0 IT IS THE ISOTROPIC MIDPLANE RUN, psi_h dof for dof to
+ *   round-off and in the same Newton steps: the flux law and the gauge's
+ *   linearised rows at Delta = 0.
+ *
+ *   AT delta0 = -0.3 IT CONVERGES, QUADRATICALLY, its history read off the
+ *   driver's table, every border column assembled.
+ */
+BOOST_AUTO_TEST_CASE( theAnisotropicMirrorInTheMidplaneGaugeSolvesThroughTheDriver )
+{
+	meqtest::geq::AnisotropicCase const aniso
+		= meqtest::geq::readAnisotropicCase( anisotropicDirectory() );
+	double const zCut = aniso.zCut;
+	std::filesystem::create_directories( driverScratch );
+	std::string const fluxPath = std::filesystem::absolute(
+		std::string( driverScratch ) + "/anisotropy-midplane-flux.dat" ).string();
+	std::string const axialPath = std::filesystem::absolute(
+		std::string( driverScratch ) + "/anisotropy-midplane-axial.dat" ).string();
+	auto axial = [ zCut ]( double z )
+	{
+		double const v = z/zCut;
+		double const h = std::abs( v ) >= 1.0 ? 0.0 : 1.0 - v*v;
+		return h*h*h;
+	};
+	auto axialPrime = [ zCut ]( double z )
+	{
+		double const v = z/zCut;
+		double const h = std::abs( v ) >= 1.0 ? 0.0 : 1.0 - v*v;
+		return -6.0*h*h*v/zCut;
+	};
+	writeShapeTable( fluxPath, 0.0, 1.0, 257, referenceFlux, referenceFluxPrime );
+	writeShapeTable( axialPath, -zCut, zCut, 241, axial, axialPrime );
+	auto table = [ & ]( char const *amplitude )
+	{
+		return "[source.anisotropy]\nType = \"prescribed\"\nAmplitude = " + std::string( amplitude )
+		       + "\nFluxShapeFile = \"" + fluxPath + "\"\nAxialShapeFile = \"" + axialPath + "\"\n\n";
+	};
+	std::vector<std::pair<std::string, std::string>> const midplane
+		= { { "ReferenceRadius = ", "Gauge = \"midplane\"" } };
+
+	DriverRun const plain = runVariant( "mirror-driver-midplane-isotropic", midplane );
+	DriverRun const zero = runVariant( "mirror-driver-midplane-zero", midplane, table( "0.0" ) );
+	DriverRun const anisotropic = runVariant( "mirror-driver-midplane-anisotropic", midplane, table( "-0.3" ) );
+	for ( DriverRun const *run : { &plain, &zero, &anisotropic } )
+		BOOST_TEST_REQUIRE( run->status == 0, run->stem << " exited " << run->status << ":\n" << run->log );
+
+	StoredAnswer const a = readAnswer( plain.stem );
+	StoredAnswer const b = readAnswer( zero.stem );
+	BOOST_TEST_REQUIRE( a.psi->Size() == b.psi->Size() );
+	double gap = 0.0, largest = 0.0;
+	for ( int i = 0; i < a.psi->Size(); ++i )
+	{
+		gap = std::max( gap, static_cast<double>( std::abs( ( *a.psi )( i ) - ( *b.psi )( i ) ) ) );
+		largest = std::max( largest, static_cast<double>( std::abs( ( *a.psi )( i ) ) ) );
+	}
+	std::vector<double> const history = historyIn( anisotropic.log );
+	std::printf( "\n  [source.anisotropy] in the midplane gauge through the driver\n" );
+	std::printf( "    Amplitude = 0 against no table: psi_h to %.3e ( %.2e of max abs( psi_h ) %.3e ); "
+	             "%d and %d Newton steps\n", gap, gap/largest, largest,
+	             static_cast<int>( numberAfter( zero.log, "converged in " ) ),
+	             static_cast<int>( numberAfter( plain.log, "converged in " ) ) );
+	std::printf( "    delta0 = -0.3: psi_inner %.6e, psi_bnd %.6e, history", numberAfter( anisotropic.log,
+	             "     psi_inner = " ), numberAfter( anisotropic.log, "     psi_bnd = " ) );
+	for ( double r : history )
+		std::printf( " %.2e", r );
+	std::printf( "\n" );
+	std::fflush( stdout );
+	BOOST_TEST( gap < meq::tests::scalarAgreementFloor( 1.0e-12, largest ),
+		"Amplitude = 0 in the midplane gauge moves psi_h by " << gap << " from the isotropic run" );
+	BOOST_TEST( numberAfter( zero.log, "converged in " ) == numberAfter( plain.log, "converged in " ) );
+	std::string why;
+	if ( tailIsReadable( history ) )
+		BOOST_TEST( quadraticTail( history, why ), why );
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+#endif
+
+/*
+ * ---------------------------------------------------------------------------
+ * THE BORDERED MIDPLANE GAUGE UNDER A PRESCRIBED ANISOTROPY.
+ * ---------------------------------------------------------------------------
+ *
+ * Under Delta q is ( 1 - Delta )/R grad psi, so the gauge's flux along z = 0
+ * integrates ( r q_R + Delta dpsi_c/dR )/( 1 - Delta ) (midplaneFieldOf()),
+ * and its rows are no longer linear in the state: Delta reads psi_h + psi_c at
+ * every rule point and, in Psi, both labels. midplaneCovector( R, state, ... )
+ * is that row's exact derivative, closed form from Anisotropy::dDeltaDPsi().
+ * geq's two-species plasma in the midplane gauge, with AN-4's Delta,
+ * delta0 = -0.3, z_cut = 1.2. Every border column is assembled, the label
+ * columns carrying the flux law's share (AN-2b).
+ */
+namespace
+{
+	char const *const anisotropicMidplaneStem = "RotatingMirrorAnisotropicMidplane";
+
+	/// A Delta that reads B, for its refusal beside the gauge: mu0 Delta_p
+	/// of AN-4's shape.
+	class ShapePressure : public meq::FieldAnisotropy
+	{
+		public:
+			double pressure( double radius, double z, double psi ) const override
+			{
+				return shape.delta( radius, z, psi );
+			}
+			double dPressureDPsi( double radius, double z, double psi ) const override
+			{
+				return shape.dDeltaDPsi( radius, z, psi );
+			}
+			Argument argument() const override
+			{
+				return Argument::NormalisedFlux;
+			}
+		private:
+			meqtest::geq::ReferenceAnisotropy shape{ -0.1, 1.2 };
+	};
+
+	/// One derivative against a ladder of central differences at 4h, h and
+	/// h/4: the miss at h and the ladder's own spread, and the miss of a
+	/// control -- the isotropic row's derivative -- at h.
+	struct LadderMiss
+	{
+		std::string name;
+		double value = 0.0;
+		double miss = 0.0;
+		double spread = 0.0;
+		double control = 0.0;
+	};
+
+	LadderMiss ladderMiss( std::string const &name, double analytic, double control, double h,
+	                       std::function<double( double )> const &at )
+	{
+		std::array<double, 3> d{};
+		std::array<double, 3> const steps{ 4.0*h, h, 0.25*h };
+		for ( std::size_t i = 0; i < 3; ++i )
+			d[ i ] = ( at( steps[ i ] ) - at( -steps[ i ] ) )/( 2.0*steps[ i ] );
+		LadderMiss out;
+		out.name = name;
+		out.value = analytic;
+		out.miss = std::abs( analytic - d[ 1 ] );
+		out.spread = std::abs( d[ 0 ] - d[ 1 ] ) + std::abs( d[ 2 ] - d[ 1 ] );
+		out.control = std::abs( control - d[ 1 ] );
+		return out;
+	}
+}
+
+BOOST_AUTO_TEST_SUITE( anisotropic_midplane )
+
+/*
+ * THE ROWS AGAINST THEIR OWN DERIVATIVES, AND THE SOLVE QUADRATIC.
+ *
+ * On a converged solve at level 0, k = 3, 16 knots, at four knots: the row's
+ * covector along a fixed direction in the whole state, its two label entries
+ * and its knot corner, each against a ladder of central differences of
+ * midplaneFieldOf()'s psi( R_0k, 0 ) -- the row's value -- in that direction,
+ * in each label with the source's normalisation moved, and in R. Each misses
+ * by no more than the ladder's own spread; and the isotropic row's derivative,
+ * the control, misses the state and label differences by at least a hundred
+ * spreads, so the check sees Delta's terms.
+ *
+ * And the solve itself: from the vacuum, Newton quadratic; from its answer
+ * perturbed, two steps, as the isotropic gauge takes.
+ */
+BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQuadratic )
+{
+	MirrorProfiles const geq = geqMidplaneProfiles();
+	meqtest::geq::ReferenceAnisotropy const delta( -0.3, 1.2 );
+	Options o;
+	o.level = 0;
+	o.order = 3;
+	o.stem = anisotropicMidplaneStem;
+	o.profiles = &geq;
+	o.gaugeKnots = 16;
+	o.anisotropy = &delta;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	std::printf( "\n  THE BORDERED GAUGE UNDER DELTA, geq's two species, delta0 = -0.3, z_cut = 1.2, "
+	             "level 0, k = 3, 16 knots\n" );
+	printMerits( "from the vacuum", *run );
+
+	meq::GradShafranovSolver &solver = *run->solver;
+	std::vector<double> const crossings = solver.midplaneGaugeCrossings();
+	BOOST_TEST_REQUIRE( crossings.size() == 16u );
+	mfem::Vector const state = solver.state();
+	double const axis = solver.psiAxis(), boundary = solver.psiBoundary();
+	meq::NormalisedRotatingSource &source = *run->source;
+	source.setNormalisation( axis, boundary );
+
+	mfem::Vector direction( state.Size() );
+	for ( int i = 0; i < direction.Size(); ++i )
+		direction( i ) = std::sin( 1.7*i + 0.4 );
+	double const balance = std::cbrt( static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
+	double const span = axis - boundary;
+	auto psiAt = [ &solver ]( mfem::Vector const &v, double radius )
+	{
+		double psi = 0.0, slope = 0.0;
+		BOOST_TEST_REQUIRE( solver.midplaneFieldOf( v )( radius, psi, slope ) );
+		return psi;
+	};
+
+	std::vector<LadderMiss> misses;
+	double largestLabelTerm = 0.0;
+	for ( std::size_t k : { std::size_t( 2 ), std::size_t( 5 ), std::size_t( 8 ), std::size_t( 12 ) } )
+	{
+		double const r = crossings[ k ];
+		std::vector<int> dofs, plainDofs;
+		std::vector<double> weights, plainWeights;
+		double dAxis = 0.0, dBoundary = 0.0;
+		BOOST_TEST_REQUIRE( solver.midplaneCovector( r, state, dofs, weights, dAxis, dBoundary ) );
+		BOOST_TEST_REQUIRE( solver.midplaneCovector( r, plainDofs, plainWeights ) );
+		double along = 0.0, plainAlong = 0.0;
+		for ( std::size_t j = 0; j < dofs.size(); ++j )
+			along += weights[ j ]*direction( dofs[ j ] );
+		for ( std::size_t j = 0; j < plainDofs.size(); ++j )
+			plainAlong += plainWeights[ j ]*direction( plainDofs[ j ] );
+		std::string const at = "knot " + std::to_string( k ) + " ( R = " + std::to_string( r ) + " )";
+
+		double const step = balance*std::abs( span )/direction.Normlinf();
+		misses.push_back( ladderMiss( at + ", the state", along, plainAlong, step, [ & ]( double h )
+			{
+				mfem::Vector moved( state );
+				moved.Add( h, direction );
+				return psiAt( moved, r );
+			} ) );
+		double const labelStep = balance*std::abs( span );
+		misses.push_back( ladderMiss( at + ", psi_inner", dAxis, 0.0, labelStep, [ & ]( double h )
+			{
+				source.setNormalisation( axis + h, boundary );
+				double const psi = psiAt( state, r );
+				source.setNormalisation( axis, boundary );
+				return psi;
+			} ) );
+		misses.push_back( ladderMiss( at + ", psi_bnd", dBoundary, 0.0, labelStep, [ & ]( double h )
+			{
+				source.setNormalisation( axis, boundary + h );
+				double const psi = psiAt( state, r );
+				source.setNormalisation( axis, boundary );
+				return psi;
+			} ) );
+		double psi = 0.0, slope = 0.0;
+		BOOST_TEST_REQUIRE( solver.midplaneFieldOf( state )( r, psi, slope ) );
+		misses.push_back( ladderMiss( at + ", the knot", slope, slope, balance*r, [ & ]( double h )
+			{
+				return psiAt( state, r + h );
+			} ) );
+		largestLabelTerm = std::max( { largestLabelTerm, std::abs( dAxis ), std::abs( dBoundary ) } );
+	}
+
+	std::printf( "    %-44s %12s %10s %10s %10s\n", "derivative of psi( R_0k, 0 )", "value", "miss",
+	             "spread", "isotropic" );
+	for ( LadderMiss const &m : misses )
+		std::printf( "    %-44s %12.4e %10.3e %10.3e %10.3e\n", m.name.c_str(), m.value, m.miss, m.spread,
+		             m.control );
+	std::fflush( stdout );
+	BOOST_TEST( largestLabelTerm > 0.0, "the rows read no label through Delta" );
+	for ( LadderMiss const &m : misses )
+	{
+		BOOST_TEST( m.miss <= m.spread, m.name << " misses its differences by " << m.miss
+		            << ", outside their spread " << m.spread );
+		// The knot's control is the derivative itself: Delta changes its value,
+		// not its form.
+		if ( m.name.find( "the knot" ) == std::string::npos )
+			BOOST_TEST( m.control > 100.0*m.spread, m.name << ": the isotropic row's derivative misses by "
+			            << m.control << ", within a hundred spreads " << m.spread
+			            << ", so the check cannot see Delta's terms" );
+	}
+
+	// THE SOLVE, QUADRATIC from the vacuum; and from its answer perturbed:
+	// every entry by 1e-3 of itself, the labels by 1e-4, the crossings by
+	// 1e-4 m.
+	std::string why;
+	if ( tailIsReadable( run->solver->newtonResiduals() ) )
+		BOOST_TEST( quadraticTail( run->solver->newtonResiduals(), why ), "from the vacuum: " << why );
+	Start perturbed = startOf( *run );
+	for ( int i = 0; i < perturbed.state.Size(); ++i )
+		perturbed.state( i ) *= 1.0 + 1.0e-3*std::sin( 1.7*i + 0.4 );
+	perturbed.psiAxis *= 1.0 + 1.0e-4;
+	perturbed.psiBoundary *= 1.0 - 1.0e-4;
+	{
+		std::shared_ptr<meq::Profile const> const table = perturbed.crossing;
+		perturbed.crossing = std::make_shared<meq::SplineProfile const>(
+			[ table ]( double x ) { return ( *table )( x ) + 1.0e-4*std::sin( 7.0*x ); },
+			[ table ]( double x ) { return table->prime( x ) + 7.0e-4*std::cos( 7.0*x ); }, 1024 );
+	}
+	// The vacuum start's target, as the isotropic gauge's restart takes it: a
+	// restart takes its cold reference at its own labels.
+	Options again = o;
+	again.start = &perturbed;
+	again.relativeTolerance = 1.0e-30;
+	again.absoluteTolerance = 1.0e-12*run->solver->newtonResiduals().front();
+	std::unique_ptr<MirrorRun> const resolved = runMirror( again );
+	BOOST_TEST_REQUIRE( resolved->converged, resolved->failure );
+	printMerits( "from the answer perturbed", *resolved );
+	// Two steps from a neighbour of the answer, as the isotropic gauge takes
+	// (theBorderedGaugeIsQuadraticWhereTheFrozenRefreshIsLinear): too few
+	// residuals for a triple, and a linear iteration would need more.
+	BOOST_TEST( stepsOf( *resolved ) <= 2 );
+	landsOnTheAnswer( maxDifference( *resolved, *run ), *run, "from the perturbed answer" );
+}
+
+/*
+ * THE LABEL COLUMNS UNDER A Delta IN Psi ARE THE RESIDUAL'S DERIVATIVE, in
+ * the fixed-radius gauge (M-337's plasma) and the midplane gauge (geq's
+ * midplane densities), and under a Delta( B ) whose pressure is in Psi at the
+ * fixed radius, on a converged solve at level 0, k = 3, beside the
+ * subtracted filaments: assembleNormalisationColumn() -- the source's dF/ds
+ * on the potential block and the flux law's d/ds on the flux block --
+ * against a ladder of central differences of the whole residual in that label
+ * alone, within the ladder's own spread, as RotatingMirrorBorder's 5c holds
+ * the isotropic columns. The control is the column with its flux block
+ * zeroed, the source's share alone: it must miss by more than a hundred
+ * spreads, or the check cannot see the law's terms. And each solve's Newton
+ * history, quadratic.
+ */
+BOOST_AUTO_TEST_CASE( theLabelColumnsUnderDeltaAreTheResidualsDerivative )
+{
+	meqtest::geq::ReferenceAnisotropy const delta( -0.3, 1.2 );
+	ShapePressure const field;
+	MirrorProfiles const midplane = geqMidplaneProfiles();
+	double const balance = std::cbrt( static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
+	std::printf( "\n  THE LABEL COLUMNS UNDER DELTA, delta0 = -0.3, z_cut = 1.2, level 0, k = 3\n" );
+	for ( int const variant : { 0, 1, 2 } )
+	{
+		bool const gauge = variant == 1;
+		Options o;
+		o.level = 0;
+		o.order = 3;
+		o.stem = anisotropicMidplaneStem;
+		o.anisotropy = variant == 2 ? static_cast<meq::Anisotropy const *>( &field ) : &delta;
+		if ( gauge )
+		{
+			o.profiles = &midplane;
+			o.gaugeKnots = 16;
+		}
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		char const *const name = variant == 0 ? "the fixed radius"
+		                       : variant == 1 ? "the midplane gauge"
+		                                      : "the fixed radius, Delta( B ) of mu0 Delta_p = -0.1 g( Psi ) h( z )";
+		std::printf( "\n    %s\n", name );
+		printMerits( "from the vacuum", *run );
+		std::string why;
+		if ( tailIsReadable( run->solver->newtonResiduals() ) )
+			BOOST_TEST( quadraticTail( run->solver->newtonResiduals(), why ), name << ": " << why );
+
+		meq::GradShafranovSolver &solver = *run->solver;
+		meq::NormalisedRotatingSource &source = *run->source;
+		mfem::Vector const state = solver.state();
+		double const axis = solver.psiAxis(), boundary = solver.psiBoundary();
+		int const fluxSize = solver.fluxSpace().GetVSize();
+		for ( bool const label : { true, false } )
+		{
+			source.setNormalisation( axis, boundary );
+			mfem::Vector column;
+			BOOST_TEST_REQUIRE( solver.assembleNormalisationColumn( state, label, column ) );
+			double const h = balance*std::abs( axis );
+			std::array<mfem::Vector, 3> d;
+			std::array<double, 3> const steps{ 4.0*h, h, 0.25*h };
+			for ( std::size_t i = 0; i < steps.size(); ++i )
+			{
+				mfem::Vector down;
+				source.setNormalisation( axis + ( label ? steps[ i ] : 0.0 ), boundary + ( label ? 0.0 : steps[ i ] ) );
+				solver.evaluateResidual( state, d[ i ] );
+				source.setNormalisation( axis - ( label ? steps[ i ] : 0.0 ), boundary - ( label ? 0.0 : steps[ i ] ) );
+				solver.evaluateResidual( state, down );
+				d[ i ] -= down;
+				d[ i ] /= 2.0*steps[ i ];
+			}
+			source.setNormalisation( axis, boundary );
+			double const norm = column.Norml2();
+			mfem::Vector miss( column ), coarse( d[ 1 ] ), fine( d[ 1 ] ), control( column );
+			miss -= d[ 1 ];
+			coarse -= d[ 0 ];
+			fine -= d[ 2 ];
+			double flux = 0.0;
+			for ( int i = 0; i < fluxSize; ++i )
+			{
+				flux += column( i )*column( i );
+				control( i ) = 0.0;
+			}
+			control -= d[ 1 ];
+			double const missRelative = miss.Norml2()/norm;
+			double const spread = ( coarse.Norml2() + fine.Norml2() )/norm;
+			double const controlRelative = control.Norml2()/norm;
+			std::printf( "      %-10s column: miss %.3e of it, the ladder's spread %.3e; the source's share "
+			             "alone misses by %.3e; the flux block %.3e of the column\n",
+			             label ? "psi_inner's" : "psi_bnd's", missRelative, spread, controlRelative,
+			             std::sqrt( flux )/norm );
+			std::fflush( stdout );
+			BOOST_TEST( missRelative <= spread, name << ", " << ( label ? "psi_inner" : "psi_bnd" )
+			            << "'s column misses the residual's derivative by " << missRelative
+			            << ", outside the ladder's spread " << spread );
+			BOOST_TEST( controlRelative > 100.0*spread, name << ": the source's share alone misses by "
+			            << controlRelative << ", within a hundred spreads " << spread
+			            << ", so the check cannot see the flux law's label terms" );
+		}
+	}
+}
+
+/*
+ * NEWTON'S FIRST STEP CONTRACTS AS THE SQUARE OF THE DISTANCE, under Delta
+ * in the midplane gauge, at level 0, k = 3: from the answer perturbed by
+ * 1e-4, 1e-3 and 1e-2 of itself (the labels and the crossings by a tenth of
+ * that), e_1/e_0^2 is one constant, to a factor of 1.5. A Jacobian wrong by a
+ * relative epsilon leaves e_1 ~ epsilon e_0, a ratio that grows a hundredfold
+ * over the three; an exact one, a constant. A three-point order read off a
+ * history mixes two steps' constants -- 1.74 on the solve from the vacuum,
+ * the first step's constant 2.05 and the second's 4 to 6, as the isotropic
+ * gauge's are 6.3 and 3.8 -- and this reads one step's.
+ */
+BOOST_AUTO_TEST_CASE( theFirstStepUnderDeltaContractsAsTheSquareOfTheDistance )
+{
+	meqtest::geq::ReferenceAnisotropy const delta( -0.3, 1.2 );
+	MirrorProfiles const midplane = geqMidplaneProfiles();
+	Options o;
+	o.level = 0;
+	o.order = 3;
+	o.stem = anisotropicMidplaneStem;
+	o.profiles = &midplane;
+	o.gaugeKnots = 16;
+	o.anisotropy = &delta;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	std::printf( "\n  THE FIRST STEP AGAINST THE START'S DISTANCE, the midplane gauge under Delta, level 0, k = 3\n" );
+	std::vector<double> constants;
+	for ( double const amplitude : { 1.0e-4, 1.0e-3, 1.0e-2 } )
+	{
+		Start perturbed = startOf( *run );
+		for ( int i = 0; i < perturbed.state.Size(); ++i )
+			perturbed.state( i ) *= 1.0 + amplitude*std::sin( 1.7*i + 0.4 );
+		perturbed.psiAxis *= 1.0 + 0.1*amplitude;
+		perturbed.psiBoundary *= 1.0 - 0.1*amplitude;
+		std::shared_ptr<meq::Profile const> const table = perturbed.crossing;
+		double const a = 0.1*amplitude;
+		perturbed.crossing = std::make_shared<meq::SplineProfile const>(
+			[ table, a ]( double x ) { return ( *table )( x ) + a*std::sin( 7.0*x ); },
+			[ table, a ]( double x ) { return table->prime( x ) + 7.0*a*std::cos( 7.0*x ); }, 1024 );
+		Options again = o;
+		again.start = &perturbed;
+		again.relativeTolerance = 1.0e-30;
+		again.absoluteTolerance = 1.0e-12*run->solver->newtonResiduals().front();
+		std::unique_ptr<MirrorRun> const resolved = runMirror( again );
+		BOOST_TEST_REQUIRE( resolved->converged, resolved->failure );
+		std::vector<double> const &h = resolved->solver->newtonResiduals();
+		BOOST_TEST_REQUIRE( h.size() >= 2u );
+		std::printf( "    perturbed by %.0e:", amplitude );
+		for ( double v : h )
+			std::printf( " %.3e", v );
+		// IN SINGLE the first step from the nearest start lands under the
+		// format's floor, where its size is round-off's and not Newton's.
+		if ( !meq::tests::aboveTheFormatsFloor( h[ 1 ], run->solver->newtonResiduals().front() ) )
+		{
+			std::printf( "; *** SKIPPED: e_1 is under this build's floor\n" );
+			continue;
+		}
+		constants.push_back( h[ 1 ]/( h[ 0 ]*h[ 0 ] ) );
+		std::printf( "; e_1/e_0^2 %.3f\n", constants.back() );
+	}
+	std::fflush( stdout );
+	BOOST_TEST_REQUIRE( constants.size() >= 2u );
+	double const low = *std::min_element( constants.begin(), constants.end() );
+	double const high = *std::max_element( constants.begin(), constants.end() );
+	BOOST_TEST( high < 1.5*low, "e_1/e_0^2 runs from " << low << " to " << high
+	            << " over two decades of the start's distance, so the first step is not Newton's" );
+}
+
+/*
+ * Delta -> 0: AN-4's shape at delta0 = 0, through the flux law and the
+ * linearised rows, is the isotropic midplane gauge to round-off, in the same
+ * Newton steps.
+ */
+BOOST_AUTO_TEST_CASE( aZeroDeltaIsTheIsotropicMidplaneGauge )
+{
+	MirrorProfiles const geq = geqMidplaneProfiles();
+	meqtest::geq::ReferenceAnisotropy const zero( 0.0, 1.2 );
+	Options o;
+	o.level = 0;
+	o.order = 3;
+	o.stem = anisotropicMidplaneStem;
+	o.profiles = &geq;
+	o.gaugeKnots = 16;
+	std::unique_ptr<MirrorRun> const isotropic = runMirror( o );
+	BOOST_TEST_REQUIRE( isotropic->converged, isotropic->failure );
+	o.anisotropy = &zero;
+	std::unique_ptr<MirrorRun> const flat = runMirror( o );
+	BOOST_TEST_REQUIRE( flat->converged, flat->failure );
+	double const gap = maxDifference( *flat, *isotropic );
+	double const scale = isotropic->solver->potential().Normlinf();
+	std::printf( "\n  delta0 = 0 against no anisotropy, the midplane gauge, level 0, k = 3: %.3e "
+	             "( %.2e of max abs( psi_h ) %.3e ); %d and %d Newton steps\n", gap, gap/scale, scale,
+	             stepsOf( *flat ), stepsOf( *isotropic ) );
+	std::fflush( stdout );
+	BOOST_TEST( gap < meq::tests::scalarAgreementFloor( 1.0e-12, scale ) );
+	BOOST_TEST( stepsOf( *flat ) == stepsOf( *isotropic ) );
+}
+
+/*
+ * A Delta THAT READS B stays refused beside the bordered gauge, by name: the
+ * rows would need Delta's derivative in B along z = 0.
+ */
+BOOST_AUTO_TEST_CASE( aDeltaThatReadsBIsRefusedBesideTheGauge )
+{
+	MirrorProfiles const geq = geqMidplaneProfiles();
+	ShapePressure const field;
+	Options o;
+	o.level = 0;
+	o.order = 2;
+	o.stem = anisotropicMidplaneStem;
+	o.profiles = &geq;
+	o.gaugeKnots = 16;
+	o.anisotropy = &field;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST( !run->converged );
+	BOOST_TEST( run->failure.find( "FieldAnisotropy" ) != std::string::npos, run->failure );
+	BOOST_TEST( run->failure.find( "midplane" ) != std::string::npos, run->failure );
+}
+
+BOOST_AUTO_TEST_SUITE_END()

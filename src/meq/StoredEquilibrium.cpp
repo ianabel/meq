@@ -114,6 +114,7 @@ namespace meq
 			axis = doubleAttribute( file, "psi_axis", path );
 		contentText = textAttribute( file, "content", path );
 		total = contentText.rfind( "total", 0 ) == 0;
+		anisotropicRun = !file.getAtt( "anisotropy" ).isNull();
 
 		potentialCollection.reset( mfem::FiniteElementCollection::New(
 			textAttribute( file, "fe_collection", path ).c_str() ) );

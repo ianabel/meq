@@ -354,6 +354,19 @@ on an MFEM without OpenMP or thread safety, and `[solver] TraceSolver` naming a
 package this build lacks. Both are checked once at startup, before a mesh
 exists, so a run that cannot be honoured costs milliseconds.
 
+**`[source.anisotropy]` (ANISOTROPY-PLAN.md AN-6f) is a box mirror's only,
+and refused wherever an output or a route reads `q` as `∇̄ψ/R`.** Under it
+`q = ( 1 − Δ )/R ∇̄ψ`. The `.nc`'s `B` and `eq.at()` divide `1 − Δ` out
+(`sampleAnswer()`, `GradShafranovSolver::anisotropyDelta()`), and so does
+the answer's midplane field (`midplaneField()`), which the band-edge report
+and the `.nc`'s midplane densities read; the vacuum's zero remainder is read
+undivided. The VTK's `B` and `FluxSurfaces` are refused at parse, `--vtk`
+and any `--device` at configuration, `meq-convert` makes no VTK of a `.nc`
+carrying `anisotropy`. The bordered midplane gauge takes it, its rows
+dividing `1 − Δ` out along `z = 0` with exact derivatives
+(`midplaneCovector( R, state, … )`). Every solver `makeSolver()` builds borrows the one
+`meq::SeparableAnisotropy` configure() reads, kept across re-solves.
+
 **AND THERE ARE TWO MORE THAT COST A SOLVE.** Both are about the **answer** rather than the file or the build, and
 neither can be recognised before the equilibrium exists — `ψ_bnd` is an unknown
 of the bordered Newton, so what the profiles are evaluated at on the axis is not
