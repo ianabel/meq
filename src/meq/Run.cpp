@@ -262,21 +262,16 @@ namespace
 
 	/// The digest of a run's inputs: the document's text from
 	/// documentFingerprintText(), the tables, the held crossing, and a
-	/// content-driven session's contents and potential (MC-7).
+	/// content-driven session's content and angular momentum moments (MC-7).
 	std::string inputFingerprint( std::string text, meq::ProfileTables const &profiles,
 	                              std::vector<meq::Knot> const &heldCrossing,
 	                              meq::BandProfiles const &contents = {},
-	                              meq::LinePotential const &potential = {} )
+	                              meq::BandProfile const &angularMomentum = {} )
 	{
 		for ( auto const &entry : contents )
 			bandText( "content." + entry.first, entry.second, text );
-		if ( !potential.empty() )
-		{
-			text += "potential:";
-			for ( double sigma : potential.s )
-				text += exactNumber( sigma ) + ";";
-			bandText( "Potential", potential.values, text );
-		}
+		if ( !angularMomentum.x.empty() )
+			bandText( "AngularMomentum", angularMomentum, text );
 		for ( auto const &entry : profiles )
 		{
 			text += "table:" + entry.first + ":"
@@ -1122,17 +1117,15 @@ struct meq::Run::Impl
 	// The band tables the source's profiles were extended from: bandProfiles,
 	// and after each resolve() the slots it handed over on the band.
 	meq::BandProfiles bandsInForce;
-	/// MC-7: each species' content V' < n_s > on the band, by name, and phi
-	/// along the lines, where a session states them; and the content rows
-	/// buildSources() makes from them for the solver
-	/// (MANTA-EQUILIBRIUM-PLAN.md section 8.5).
+	/// MC-7, route A: each ion's content moments by name and the angular
+	/// momentum's, where a session states them; the content system
+	/// buildSources() makes from them for the solver; and the unknowns a
+	/// resolve starts from, its start's (MANTA-EQUILIBRIUM-PLAN.md
+	/// section 8.5).
 	meq::BandProfiles contentsInForce;
-	meq::LinePotential potentialInForce;
-	std::vector<std::shared_ptr<meq::ContentRows const>> contentRows;
-	/// The band re-solved inside each residual where phi varies along the
-	/// lines (MANTA-EQUILIBRIUM-PLAN.md section 8.5.2), a temporary
-	/// exception to one Newton; null otherwise.
-	std::shared_ptr<meq::ContentBand> contentBand;
+	meq::BandProfile angularMomentumInForce;
+	std::shared_ptr<meq::ContentSystem const> contentSystem;
+	std::vector<double> contentUnknownsWarm;
 	std::string const restartFrom;
 	std::vector<meq::Knot> const heldCrossing;
 
@@ -1236,12 +1229,18 @@ struct meq::Run::Impl
 	/// after mirrorFamilyTangent().
 	meq::Run::MirrorDataDirection dataDirection( meq::Run::MirrorState const &direction,
 	                                             meq::GradShafranovSolver::ContentDirection const &inputs );
-	/// A Run input direction as the solver's: the contents by species, the
-	/// tables' entries by slot -- the band slots through their held
-	/// extension -- and phi's table, kept in @a potentials while it is read.
-	meq::GradShafranovSolver::ContentDirection inputDirectionOf(
-		meq::Run::InputDirection const &direction,
-		std::vector<std::shared_ptr<meq::LinePotentialTable const>> &potentials ) const;
+	/// A Run input direction as the solver's: the contents' and the angular
+	/// momentum's moments, the tables' entries by slot -- the band slots
+	/// through their held extension, the ion and electron temperatures onto
+	/// their species' slots.
+	meq::GradShafranovSolver::ContentDirection inputDirectionOf( meq::Run::InputDirection const &direction ) const;
+	/// Route A's outputs' response on one line (applyResponse()): omega,
+	/// n-hat_s with their x-derivatives, phi and each density at the nodes.
+	void contentResponse( meq::ContentSource const &content, meq::MirrorFieldLine const &line,
+	                      std::vector<double> const &dRadius, meq::GradShafranovSolver::ContentProfiles const &du,
+	                      meq::CardinalSpline const *gaugeBasis, std::vector<double> const &dCrossings,
+	                      meq::GradShafranovSolver::ContentDirection const &inputs,
+	                      std::vector<std::size_t> const &tableOffsets, meq::Run::ResponseLine &out ) const;
 	/// MC-6's tangent, kept with the band it linearises.
 	std::shared_ptr<meq::InverseBandFamilyTangent const> familyTangent;
 	std::shared_ptr<meq::Run::InverseBandResult const> familyTangentBand;
@@ -1443,8 +1442,9 @@ namespace
 		meq::ProfileTables profiles;
 		meq::BandProfiles bandsInForce;
 		meq::BandProfiles contentsInForce;
-		meq::LinePotential potentialInForce;
-		std::vector<std::shared_ptr<meq::ContentRows const>> contentRows;
+		meq::BandProfile angularMomentumInForce;
+		std::shared_ptr<meq::ContentSystem const> contentSystem;
+		std::vector<double> contentUnknownsWarm;
 		std::string bandSummary;
 		std::string inputDigest;
 		std::shared_ptr<meq::Source const> source;
@@ -1518,8 +1518,9 @@ namespace
 			swap( profiles, impl.profiles );
 			swap( bandsInForce, impl.bandsInForce );
 			swap( contentsInForce, impl.contentsInForce );
-			swap( potentialInForce, impl.potentialInForce );
-			swap( contentRows, impl.contentRows );
+			swap( angularMomentumInForce, impl.angularMomentumInForce );
+			swap( contentSystem, impl.contentSystem );
+			swap( contentUnknownsWarm, impl.contentUnknownsWarm );
 			swap( bandSummary, impl.bandSummary );
 			swap( inputDigest, impl.inputDigest );
 			swap( source, impl.source );
@@ -1803,28 +1804,41 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 			out->midplaneGaugeCrossings = crossings;
 		}
 	}
-	// A content-driven session's N_s at this state, as the rows solved it.
-	if ( !contentRows.empty() )
+	// A content-driven session's unknowns at this state, as the rows solved
+	// them: each species' N_s (the electrons' quasineutrality's) and omega.
+	if ( contentSystem )
 	{
-		meq::GradShafranovSolver::ContentState const &content = solver->contentState();
-		std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
-		for ( std::size_t s = 0; s < contentRows.size() && s < content.entries.size(); ++s )
-			out->contentPrefactors[ named[ s ].name ] = contentRows[ s ]->prefactor( content.entries[ s ] )->knots();
+		std::vector<double> const &u = solver->contentState().unknowns;
+		if ( u.size() == contentSystem->size() )
+		{
+			out->contentUnknowns = u;
+			meq::ContentSource const *const content = solver->contentSource();
+			std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+			for ( std::size_t b = 0; b < contentSystem->ions().size(); ++b )
+				out->contentPrefactors[ named[ contentSystem->ions()[ b ] ].name ] =
+					contentSystem->prefactor( b, u )->knots();
+			out->contentRotation = contentSystem->rotation( u )->knots();
+			out->contentElectronMoments = solver->contentState().electronMoments;
+			( void )content;
+		}
 	}
 	out->newtonIterations = solver->newtonIterations();
 	return out;
 }
 
 /*
- * EACH LINE'S DELIVERED CONTENT: 2 pi |span| times the integral of n_s dl/B
- * along it, Clenshaw-Curtis on each half at the line's own nodes, n_s the
- * content source's at each node -- its N_s, its exponent with the gauge's W
- * and phi at the point's s -- so that it is the content of this state's own
- * density, and the rows' error is its gap from the content asked for.
+ * EACH LINE'S DELIVERED CONTENT AND ROUTE A's OUTPUTS. The content: 2 pi
+ * |span| times the integral of n_s dl/B along the line, Clenshaw-Curtis on
+ * each half at the line's own nodes, n_s the content source's at each node,
+ * so that it is the content of this state's own density, and the rows'
+ * error is its gap from the content asked for. The outputs (the snapshot's
+ * ContentLine): omega, phi and every species' n-hat_s and density at the
+ * nodes, read off the source at each node's ( R, Psi ) -- phi the
+ * quasineutrality root there -- with their x-derivatives at fixed s.
  */
 void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 {
-	if ( contentRows.empty() || !snapshot.mirror )
+	if ( !contentSystem || !snapshot.mirror )
 		return;
 	meq::ContentSource const *content = solver->contentSource();
 	if ( content == nullptr )
@@ -1836,9 +1850,15 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 		                        "nodes, an odd count" );
 	std::size_t const middle = ( nodes - 1 )/2;
 	std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
-	double const span = std::abs( content->normalisation() - content->boundaryNormalisation() );
+	double const axis = content->normalisation(), boundary = content->boundaryNormalisation();
+	double const span = std::abs( axis - boundary );
+	double const alpha = config->getOutput().mirrorBandEdge;
+	// d/dx at fixed Psi's chain: Psi = 1 - psi_N, psi_N = alpha + ( 1 - 2 alpha ) x.
+	double const dPsiDx = -( 1.0 - 2.0*alpha );
+	double const dpsiDx = ( 1.0 - 2.0*alpha )*( boundary - axis );
 	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
-	for ( std::size_t s = 0; s < content->species().size(); ++s )
+	std::size_t const species = content->species().size();
+	for ( std::size_t s = 0; s < species; ++s )
 	{
 		std::vector<double> &out = snapshot.deliveredContents[ named[ s ].name ];
 		for ( meq::MirrorFieldLine const &line : family.lines )
@@ -1854,6 +1874,38 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 			}
 			out.push_back( 2.0*M_PI*span*integral );
 		}
+	}
+	meq::ContentSource::PointReading reading;
+	for ( meq::MirrorFieldLine const &line : family.lines )
+	{
+		meq::EquilibriumSnapshot::ContentLine out;
+		double const x = 1.0 - line.normalisedFlux;
+		out.omega = content->rotation()( x );
+		out.omegaX = content->rotation().prime( x )*dPsiDx;
+		for ( std::size_t s = 0; s < species; ++s )
+		{
+			std::string const &name = named[ s ].name;
+			out.prefactor[ name ] = content->prefactor( s )( x );
+			out.prefactorX[ name ] = content->prefactor( s ).prime( x )*dPsiDx;
+		}
+		for ( std::size_t j = 0; j < nodes; ++j )
+		{
+			content->read( line.radius[ j ], x, reading );
+			double const dRdX = line.dRdV[ j ]*line.vPrime*dpsiDx;
+			out.phi.push_back( reading.y/meq::elementaryCharge );
+			out.phiX.push_back( ( reading.dYdPsi*dPsiDx + reading.dYdR*dRdX )/meq::elementaryCharge );
+			for ( std::size_t s = 0; s < species; ++s )
+			{
+				std::string const &name = named[ s ].name;
+				double const n0 = content->prefactor( s )( x );
+				double const n0Prime = content->prefactor( s ).prime( x );
+				double const e = std::exp( reading.a[ s ] );
+				out.density[ name ].push_back( n0*e );
+				out.densityX[ name ].push_back( e*( ( n0Prime + n0*reading.dAdPsi[ s ] )*dPsiDx
+				                                    + n0*reading.dAdR[ s ]*dRdX ) );
+			}
+		}
+		snapshot.contentLines.push_back( std::move( out ) );
 	}
 }
 
@@ -1922,65 +1974,36 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		 * one that states them states every species'.
 		 */
 		contentsInForce = transaction.saved.contentsInForce;
-		potentialInForce = transaction.saved.potentialInForce;
-		if ( !input.species.empty() )
+		angularMomentumInForce = transaction.saved.angularMomentumInForce;
+		if ( !input.species.empty() || !input.angularMomentum.x.empty() )
 		{
 			meq::BandProfiles given;
 			for ( auto const &entry : input.species )
 				for ( meq::AnalyticMaxwellian const &m : entry.second.maxwellians )
 					if ( !m.content.x.empty() )
 						given[ entry.first ] = m.content;
-			if ( !given.empty() )
+			if ( !given.empty() || !input.angularMomentum.x.empty() )
 			{
+				if ( given.empty() || input.angularMomentum.x.empty() )
+					throw std::invalid_argument( "a content-driven session states every ion's content and the "
+					                             "angular momentum together: omega is MEQ's, from the angular "
+					                             "momentum (MANTA-EQUILIBRIUM-PLAN.md section 8.5)" );
 				if ( !contentsInForce.empty() && given.size() != contentsInForce.size() )
-					throw std::invalid_argument( "a content-driven session states every species' content at every "
+					throw std::invalid_argument( "a content-driven session states every ion's content at every "
 					                             "resolve that states one" );
 				contentsInForce = given;
-				potentialInForce = input.potential;
+				angularMomentumInForce = input.angularMomentum;
 			}
 		}
+		// The warm unknowns: the start's, where it is a content state of this
+		// session's system.
+		contentUnknownsWarm = start->contentUnknowns;
 		// The tables are inputs: what this state answers is the configuration
 		// at these tables, and a .nc written from it says so (M-480's
 		// comparison).
 		inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing, contentsInForce,
-		                                potentialInForce );
+		                                angularMomentumInForce );
 		buildSources();
-
-		/*
-		 * THE INNER BAND, where phi varies along the lines: the session's
-		 * band at its frozen counts, started from the start state's, which a
-		 * snapshot() of it solved.
-		 */
-		contentBand.reset();
-		auto const *content = dynamic_cast<meq::ContentSource const *>( normalised.get() );
-		if ( content && !content->potential().uniformAlongLines() )
-		{
-			throw std::invalid_argument( "phi varies along the lines, and the inner band solve that reads each "
-			                             "point's s is work in progress (TODO, MC-7: the band re-solved inside "
-			                             "each residual)" );
-			std::shared_ptr<meq::Run::InverseBandResult const> const base = transaction.saved.solvedBand;
-			if ( !base || !mirrorDecisions.complete() )
-				throw std::invalid_argument( "phi varies along the lines, and s is read off the session's band "
-				                             "at its frozen counts, started from the last state's: take a "
-				                             "snapshot() of that state first" );
-			meq::ContentBand::Setup setup;
-			meq::BandEnds const &ends = base->ends;
-			setup.lowerEnd = ends.smooth ? meq::splineEnd( ends.lowerRadius, ends.lowerZ )
-			                             : meq::polygonEnd( ends.lowerRadius, ends.lowerZ );
-			setup.upperEnd = ends.smooth ? meq::splineEnd( ends.upperRadius, ends.upperZ )
-			                             : meq::polygonEnd( ends.upperRadius, ends.upperZ );
-			setup.alpha = base->bandEdge;
-			meq::InverseBandOptions requested;
-			requested.psiNodes = base->solution.psiAxis.size();
-			requested.sigmaDomains = base->solution.sigmaAxis.interfaces.size() + 1;
-			requested.sigmaNodes = base->solution.sigmaAxis.size()/requested.sigmaDomains;
-			requested.accuracyTarget = config->getAccuracy().target;
-			requested.stepTolerance = config->getAccuracy().bandStep();
-			setup.options = meq::fieldBandOptions( requested );
-			setup.startRadius = base->solution.radius;
-			setup.startZ = base->solution.z;
-			contentBand = std::make_shared<meq::ContentBand>( std::move( setup ) );
-		}
 	}
 	catch ( std::exception const &error )
 	{
@@ -2059,19 +2082,23 @@ namespace
 {
 	/*
 	 * THE CONTENT AS THE BAND TABLES MEQ's SOURCE READS (MANTA-EQUILIBRIUM-
-	 * PLAN.md, DM3): each species' one Maxwellian into its Density and
-	 * Temperature slots, the rotation into Omega, beside `bandProfiles`, and
-	 * f_s and phi into the slots MC-3's map has for them ("species.<Name>.
-	 * Distribution", "Potential"), which the run refuses until a source reads
-	 * them. What the source cannot take -- a second Maxwellian, species
-	 * rotating differently -- and a slot stated twice are refused, by name, as
-	 * @a refusal, with no input returned.
+	 * PLAN.md, DM3 and route A): each species' one Maxwellian into its
+	 * Density and Temperature slots, the rotation into Omega, beside
+	 * `bandProfiles`, and f_s into the slot MC-3's map has for it
+	 * ("species.<Name>.Distribution"), which the run refuses until a source
+	 * reads it. A CONTENT and the angular momentum are carried through to
+	 * the content-driven solve, which reads them as moments; beside them
+	 * omega is MEQ's unknown, so a rotation is refused, and the ions share
+	 * one temperature. What the source cannot take -- a second Maxwellian,
+	 * species rotating differently -- and a slot stated twice are refused,
+	 * by name, as @a refusal, with no input returned.
 	 */
 	meq::SessionInput bandContent( meq::SessionInput const &input, std::string &refusal )
 	{
 		meq::SessionInput out;
 		out.profiles = input.profiles;
 		out.bandProfiles = input.bandProfiles;
+		out.angularMomentum = input.angularMomentum;
 		auto state = [ & ]( std::string const &slot, meq::BandProfile const &table )
 		{
 			if ( table.x.empty() || !refusal.empty() )
@@ -2087,8 +2114,13 @@ namespace
 		{
 			return a.x == b.x && a.width == b.width && a.value == b.value && a.derivative == b.derivative;
 		};
+		bool contentDriven = !input.angularMomentum.x.empty();
+		for ( auto const &entry : input.species )
+			for ( meq::AnalyticMaxwellian const &m : entry.second.maxwellians )
+				contentDriven = contentDriven || !m.content.x.empty();
 		meq::BandProfile const *rotation = nullptr;
-		std::string rotating;
+		meq::BandProfile const *ionTemperature = nullptr;
+		std::string rotating, firstIon;
 		for ( auto const &entry : input.species )
 		{
 			std::string const &name = entry.first;
@@ -2106,6 +2138,9 @@ namespace
 			if ( !maxwellian.content.x.empty() && !maxwellian.density.x.empty() )
 				refusal = "species \"" + name + "\" states both its content and its density; a Maxwellian's amount "
 				          "is one of the two";
+			if ( contentDriven && !maxwellian.rotation.x.empty() )
+				refusal = "species \"" + name + "\" states a rotation beside a content: omega is MEQ's, found from "
+				          "the angular momentum (route A)";
 			if ( !refusal.empty() )
 				return {};
 			// A CONTENT is read by the content-driven solve, not by a slot
@@ -2115,6 +2150,18 @@ namespace
 				meq::AnalyticMaxwellian carried;
 				carried.content = maxwellian.content;
 				out.species[ name ].maxwellians.push_back( carried );
+				// One T_i: every ion stating a content states the same.
+				if ( !maxwellian.temperature.x.empty() )
+				{
+					if ( ionTemperature == nullptr )
+					{
+						ionTemperature = &maxwellian.temperature;
+						firstIon = name;
+					}
+					else if ( !same( *ionTemperature, maxwellian.temperature ) )
+						refusal = "ions \"" + firstIon + "\" and \"" + name + "\" state different temperatures, "
+						          "and route A's ions share one T_i";
+				}
 			}
 			state( "species." + name + ".Density", maxwellian.density );
 			state( "species." + name + ".Temperature", maxwellian.temperature );
@@ -2134,13 +2181,6 @@ namespace
 		}
 		if ( rotation != nullptr )
 			state( "Omega", *rotation );
-		// phi along the lines is read by the content-driven solve, and by no
-		// slot: where no species states a content it goes to its slot, which
-		// the run refuses until a source reads it there.
-		if ( out.species.empty() )
-			state( "Potential", input.potential.values );
-		else
-			out.potential = input.potential;
 		if ( !refusal.empty() )
 			return {};
 		return out;
@@ -2578,56 +2618,71 @@ void meq::Run::Impl::buildSources()
 		}
 
 		/*
-		 * MC-7: A CONTENT-DRIVEN SESSION's SOURCE (MANTA-EQUILIBRIUM-PLAN.md
-		 * section 8.5). The rotating source the configuration makes gives the
-		 * species' masses, charges and temperatures and omega, as its tables
-		 * in force say; the content source takes them with phi, and each
-		 * species' N_s from the content rows the solver solves explicitly.
+		 * MC-7, ROUTE A: A CONTENT-DRIVEN SESSION's SOURCE (MANTA-EQUILIBRIUM-
+		 * PLAN.md section 8.5). The rotating source the configuration makes
+		 * gives the species' masses, charges and temperatures; the content
+		 * source is that rotating source in the midplane gauge with each
+		 * ion's N_s and omega the content system's unknowns, the electrons'
+		 * density quasineutrality's, and phi the root at every point.
 		 */
-		contentRows.clear();
+		contentSystem.reset();
 		if ( !contentsInForce.empty() )
 		{
 			auto const rotating = std::dynamic_pointer_cast<meq::NormalisedRotatingSource>( plasma );
 			if ( !rotating || rotating->unnormalised().gauge() != meq::RotatingSource::Gauge::Midplane )
 				throw std::invalid_argument( "a content-driven session needs a rotating source in the midplane "
 				                             "gauge ([source] Gauge = \"midplane\"): N_s is each line's "
-				                             "midplane density (MANTA-EQUILIBRIUM-PLAN.md section 8.5.1)" );
+				                             "midplane density, where phi vanishes (MANTA-EQUILIBRIUM-PLAN.md "
+				                             "section 8.5.1)" );
 			std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
 			std::vector<meq::Species> const &species = rotating->unnormalised().species();
 			std::vector<meq::ContentSpecies> content;
+			std::vector<double> masses, charges;
 			for ( std::size_t s = 0; s < species.size(); ++s )
 			{
-				std::string const &name = named[ s ].name;
-				auto const found = contentsInForce.find( name );
-				if ( found == contentsInForce.end() )
-					throw std::invalid_argument( "a content-driven session states every species' content; \""
-					                             + name + "\" has none" );
-				content.push_back( { name, species[ s ].mass, species[ s ].charge, species[ s ].temperature } );
-				contentRows.push_back( std::make_shared<meq::ContentRows const>(
-					found->second, bandEdge,
-					meq::contentMomentDegree( config->getDiscretisation().polynomialDegree ) ) );
+				content.push_back( { named[ s ].name, species[ s ].mass, species[ s ].charge, species[ s ].temperature } );
+				masses.push_back( species[ s ].mass );
+				charges.push_back( species[ s ].charge );
 			}
-			if ( contentsInForce.size() != species.size() )
-				throw std::invalid_argument( "a content names a species the configuration does not have" );
-			std::shared_ptr<meq::LinePotentialTable const> phi;
-			if ( potentialInForce.empty() )
-				phi = std::make_shared<meq::LinePotentialTable const>(
-					std::vector<double>{ 0.0 },
-					std::vector<std::shared_ptr<meq::Profile const>>{
-						std::make_shared<meq::ConstantProfile const>( 0.0 ) } );
-			else
-				phi = meq::linePotentialFromBand( potentialInForce.s, potentialInForce.values, bandEdge );
-			// s on MEQ's lines is the inverse band's, re-solved inside each
-			// residual where phi varies along them (meq::ContentBand, set up by
-			// resolve()); the midplane's map until the first band is solved.
-			std::shared_ptr<meq::LineCoordinateMap const> lines;
-			if ( !phi->uniformAlongLines() )
-				lines = std::make_shared<meq::MidplaneLineMap const>();
-			// omega by the aliasing constructor: the rotating source that owns
-			// it lives as long as the content source reads it.
-			std::shared_ptr<meq::Profile const> const omega( rotating, rotating->unnormalised().omega() );
-			plasma = std::make_shared<meq::ContentSource>( content, omega, nullptr, phi, lines, psiAxisGuess,
-			                                               rotating->unnormalised().mu0() );
+			auto source = std::make_shared<meq::ContentSource>( content, psiAxisGuess, rotating->unnormalised().mu0(),
+			                                                    rotating->unnormalised().closure() );
+			std::vector<double> const knots = contentsInForce.begin()->second.x;
+			auto system = std::make_shared<meq::ContentSystem>(
+				meq::ContentBasis( knots, bandEdge ), masses, charges,
+				meq::contentMomentDegree( config->getDiscretisation().polynomialDegree ) );
+			auto momentsOf = []( meq::BandProfile const &b, std::string const &what )
+			{
+				b.check( "meq::Run: a content's moments" );
+				if ( b.width != 1 )
+					throw std::invalid_argument( what + "'s moments are one number a basis function, width one" );
+				std::vector<double> out;
+				for ( std::size_t i = 0; i < b.size(); ++i )
+				{
+					out.push_back( b.value[ i ] );
+					out.push_back( b.derivative[ i ] );
+				}
+				return out;
+			};
+			std::vector<std::vector<double>> moments;
+			for ( std::size_t ion : system->ions() )
+			{
+				auto const found = contentsInForce.find( named[ ion ].name );
+				if ( found == contentsInForce.end() )
+					throw std::invalid_argument( "a content-driven session states every ion's content; \""
+					                             + named[ ion ].name + "\" has none" );
+				if ( found->second.x != knots )
+					throw std::invalid_argument( "every content is on one set of knots, MaNTA's faces; \""
+					                             + named[ ion ].name + "\"'s are not the others'" );
+				moments.push_back( momentsOf( found->second, "\"" + named[ ion ].name + "\"" ) );
+			}
+			if ( contentsInForce.size() != system->ions().size() )
+				throw std::invalid_argument( "a content names a species that is no ion of the configuration's: the "
+				                             "electrons' content is MEQ's output" );
+			if ( angularMomentumInForce.x != knots )
+				throw std::invalid_argument( "the angular momentum's moments are on the contents' knots" );
+			system->setMoments( moments, momentsOf( angularMomentumInForce, "the angular momentum" ) );
+			contentSystem = system;
+			plasma = source;
 		}
 
 		if ( coils )
@@ -4747,8 +4802,9 @@ int meq::Run::Impl::setUp()
 				reused->replaceSource( *normalised, psiAxisGuess );
 			else
 				reused->replaceSource( *source );
-			reused->setContentRows( contentRows );
-			reused->setContentBand( contentBand );
+			reused->setContentSystem( contentSystem );
+			if ( contentSystem && contentUnknownsWarm.size() == contentSystem->size() )
+				reused->setContentUnknowns( contentUnknownsWarm );
 			reused->setPlasmaSupportFrozen( false );
 			if ( traceSolver == TS::Pardiso )
 				reused->setTraceAnalysisRetained( true );
@@ -4806,8 +4862,9 @@ int meq::Run::Impl::setUp()
 			fresh->setSource( *normalised, psiAxisGuess );
 		else
 			fresh->setSource( *source );
-		fresh->setContentRows( contentRows );
-		fresh->setContentBand( contentBand );
+		fresh->setContentSystem( contentSystem );
+		if ( contentSystem && contentUnknownsWarm.size() == contentSystem->size() )
+			fresh->setContentUnknowns( contentUnknownsWarm );
 
 		/*
 		 * THE OTHER TWO BORDERS. Both are unknowns of the SAME bordered Newton
@@ -9188,27 +9245,26 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 		dx( i ) = direction.state[ static_cast<std::size_t>( i ) ];
 
 	/*
-	 * MC-7: N's MOTION, where the source is a content one: N is read off
-	 * the state explicitly (V^T dx), and off the labels, the gauge's knots
-	 * and the inputs, so F moves with it wherever the family reads F -- at
-	 * the band's source nodes and, under a following tau, in the
-	 * reconstruction's tau.
+	 * MC-7: THE CONTENT UNKNOWNS' MOTION, where the source is a content one:
+	 * the rows held, du = -A^-1 ( B dx + the borders' + the inputs' ), so F
+	 * moves with them wherever the family reads F -- at the band's source
+	 * nodes and, under a following tau, in the reconstruction's tau.
 	 */
 	meq::ContentSource const *const content = solver.contentSource();
 	std::vector<double> contentEntries;
-	std::vector<std::shared_ptr<meq::SplineProfile const>> prefactorDirection;
+	meq::GradShafranovSolver::ContentProfiles unknownDirection;
 	if ( content != nullptr )
 	{
 		contentEntries = solver.contentEntriesDirection( solver.state(), dx, direction.psiInner,
 		                                                 direction.psiBoundary, direction.gaugeCrossings, inputs );
-		prefactorDirection = solver.contentPrefactorProfiles( contentEntries );
+		unknownDirection = solver.contentUnknownProfiles( contentEntries );
 	}
-	else if ( !inputs.contents.empty() || inputs.potential != nullptr )
-		throw std::invalid_argument( "meq::Run::mirrorDataDirection(): contents and phi are a content-driven "
-		                             "session's inputs, and this run is not one" );
+	else if ( !inputs.contents.empty() || !inputs.angularMomentum.empty() )
+		throw std::invalid_argument( "meq::Run::mirrorDataDirection(): contents are a content-driven session's "
+		                             "inputs, and this run is not one" );
 
 	// The source's motion beside the state, which a reaction-following tau
-	// reads: the labels' and the gauge knots', the tables', N's and phi's.
+	// reads: the labels' and the gauge knots', the tables', the unknowns'.
 	meq::GradShafranovSolver::SourceMotion const labelMotion =
 		solver.tangentSourceMotion( direction.psiInner, direction.psiBoundary, nullptr, direction.gaugeCrossings );
 	meq::GradShafranovSolver::SourceMotion const inputMotion = solver.inputSourceMotion( inputs, contentEntries );
@@ -9250,7 +9306,7 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 	// F's direction at the source nodes, at each node's own psi: the labels'
 	// normalisation derivatives and the gauge's crossing derivatives
 	// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k dR_0k, as the bordered Newton's
-	// columns read them (assembleGaugeColumns()); the tables', N's and phi's.
+	// columns read them (assembleGaugeColumns()); the tables', the unknowns'.
 	{
 		meq::NormalisedSource const &source = *normalised;
 		double const axis = source.normalisation(), boundary = source.boundaryNormalisation();
@@ -9290,18 +9346,18 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 				for ( meq::TableDerivative const &one : local )
 					change += one.value*inputs.tableDirection[ offsets[ one.table ] + one.entry ];
 			}
-			// N's and phi's, N's at the node's Psi.
+			// The content unknowns', at the node's Psi.
 			if ( content != nullptr )
 			{
 				double const x = ( psi - boundary )/( axis - boundary );
-				for ( std::size_t s = 0; s < prefactorDirection.size(); ++s )
-				{
-					double dN = 0.0, dNPrime = 0.0;
-					content->prefactorDerivatives( s, radius, z, psi, dN, dNPrime );
-					change += dN*( *prefactorDirection[ s ] )( x ) + dNPrime*prefactorDirection[ s ]->prime( x );
-				}
-				if ( inputs.potential != nullptr )
-					change += content->potentialDerivative( radius, z, psi, *inputs.potential );
+				std::array<double, 2*meq::maxSpecies> dN{};
+				std::array<double, 2> dOmega{};
+				content->unknownDerivatives( radius, z, psi, dN.data(), dOmega.data() );
+				for ( std::size_t b = 0; b < unknownDirection.prefactors.size(); ++b )
+					change += dN[ 2*b ]*( *unknownDirection.prefactors[ b ] )( x )
+					          + dN[ 2*b + 1 ]*unknownDirection.prefactors[ b ]->prime( x );
+				change += dOmega[ 0 ]*( *unknownDirection.rotation )( x )
+				          + dOmega[ 1 ]*unknownDirection.rotation->prime( x );
 			}
 			out.data.source.push_back( change );
 		}
@@ -9479,8 +9535,7 @@ meq::Run::MirrorState meq::Run::stateResponse( std::vector<TableDirection> const
 }
 
 meq::GradShafranovSolver::ContentDirection meq::Run::Impl::inputDirectionOf(
-	meq::Run::InputDirection const &direction,
-	std::vector<std::shared_ptr<meq::LinePotentialTable const>> &potentials ) const
+	meq::Run::InputDirection const &direction ) const
 {
 	meq::GradShafranovSolver::ContentDirection out;
 	meq::ContentSource const *const content = solver->contentSource();
@@ -9488,59 +9543,73 @@ meq::GradShafranovSolver::ContentDirection meq::Run::Impl::inputDirectionOf(
 	{
 		return a.x == x && a.width == 1 && a.value.size() == x.size() && a.derivative.size() == x.size();
 	};
+	auto momentsOf = []( meq::BandProfile const &b )
+	{
+		std::vector<double> m;
+		for ( std::size_t i = 0; i < b.size(); ++i )
+		{
+			m.push_back( b.value[ i ] );
+			m.push_back( b.derivative[ i ] );
+		}
+		return m;
+	};
+	bool const anyContent = !direction.contents.empty() || !direction.angularMomentum.x.empty()
+	                        || !direction.ionTemperature.x.empty() || !direction.electronTemperature.x.empty();
+	if ( anyContent && ( content == nullptr || !contentSystem ) )
+		throw std::invalid_argument( "meq::Run::applyResponse(): contents, the angular momentum and T_i, T_e are a "
+		                             "content-driven session's inputs, and this session states no content" );
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
 
-	// The contents, by species, on each content's own knots.
+	// The contents' moments, by ion, on the contents' knots.
 	if ( !direction.contents.empty() )
 	{
-		if ( content == nullptr )
-			throw std::invalid_argument( "meq::Run::applyResponse(): a content direction is a content-driven "
-			                             "session's, and this session states no content" );
-		out.contents.assign( content->species().size(), meq::BandProfile{} );
+		std::vector<double> const &knots = contentSystem->basis().knots();
+		out.contents.assign( contentSystem->ions().size(), {} );
 		for ( auto const &entry : direction.contents )
 		{
-			std::size_t s = 0;
-			while ( s < content->species().size() && content->species()[ s ].name != entry.first )
-				++s;
-			if ( s == content->species().size() )
-				throw std::invalid_argument( "meq::Run::applyResponse(): no species \"" + entry.first
-				                             + "\" has a content" );
-			auto const held = contentsInForce.find( entry.first );
-			if ( held == contentsInForce.end() || !sameKnots( entry.second, held->second.x ) )
+			std::size_t b = 0;
+			while ( b < contentSystem->ions().size() && named[ contentSystem->ions()[ b ] ].name != entry.first )
+				++b;
+			if ( b == contentSystem->ions().size() )
+				throw std::invalid_argument( "meq::Run::applyResponse(): no ion \"" + entry.first + "\" has a content" );
+			if ( !sameKnots( entry.second, knots ) )
 				throw std::invalid_argument( "meq::Run::applyResponse(): the content direction of \"" + entry.first
-				                             + "\" is not on its content's knots, width one" );
-			out.contents[ s ] = entry.second;
+				                             + "\" is not on the contents' knots, width one" );
+			out.contents[ b ] = momentsOf( entry.second );
 		}
+	}
+	if ( !direction.angularMomentum.x.empty() )
+	{
+		if ( !sameKnots( direction.angularMomentum, contentSystem->basis().knots() ) )
+			throw std::invalid_argument( "meq::Run::applyResponse(): the angular momentum's direction is not on the "
+			                             "contents' knots, width one" );
+		out.angularMomentum = momentsOf( direction.angularMomentum );
 	}
 
-	// phi, uniform along the lines: one s node, or every node's column the same.
-	if ( !direction.potential.empty() )
+	// T_i onto every ion's temperature slot, T_e onto the electrons'.
+	meq::BandProfiles bands = direction.bands;
+	auto addBand = [ & ]( std::string const &slot, meq::BandProfile const &d )
 	{
-		if ( content == nullptr )
-			throw std::invalid_argument( "meq::Run::applyResponse(): phi is a content-driven session's input, and "
-			                             "this session states no content" );
-		meq::BandProfile const &values = direction.potential.values;
-		std::size_t const width = direction.potential.s.size();
-		if ( width == 0 || values.width != width )
-			throw std::invalid_argument( "meq::Run::applyResponse(): phi's direction is a block of its s nodes' "
-			                             "width a knot" );
-		for ( std::size_t i = 0; i < values.size(); ++i )
-			for ( std::size_t c = 1; c < width; ++c )
-				if ( values.value[ i*width + c ] != values.value[ i*width ]
-				     || values.derivative[ i*width + c ] != values.derivative[ i*width ] )
-					throw std::invalid_argument( "meq::Run::applyResponse(): phi's direction varies along the "
-					                             "lines; a phi varying along them is refused (TODO, MC-7: the "
-					                             "band inside the Newton, MC-7b)" );
-		meq::BandProfile uniform;
-		uniform.x = values.x;
-		uniform.width = 1;
-		for ( std::size_t i = 0; i < values.size(); ++i )
+		auto const at = bands.find( slot );
+		if ( at == bands.end() )
 		{
-			uniform.value.push_back( values.value[ i*width ] );
-			uniform.derivative.push_back( values.derivative[ i*width ] );
+			bands[ slot ] = d;
+			return;
 		}
-		potentials.push_back( meq::linePotentialFromBand( { 0.0 }, uniform, bandEdge ) );
-		out.potential = potentials.back().get();
-	}
+		if ( at->second.x != d.x )
+			throw std::invalid_argument( "meq::Run::applyResponse(): two directions of \"" + slot + "\" on "
+			                             "different knots" );
+		for ( std::size_t i = 0; i < d.value.size(); ++i )
+		{
+			at->second.value[ i ] += d.value[ i ];
+			at->second.derivative[ i ] += d.derivative[ i ];
+		}
+	};
+	if ( !direction.ionTemperature.x.empty() )
+		for ( std::size_t ion : contentSystem->ions() )
+			addBand( "species." + named[ ion ].name + ".Temperature", direction.ionTemperature );
+	if ( !direction.electronTemperature.x.empty() )
+		addBand( "species." + named[ contentSystem->electron() ].name + ".Temperature", direction.electronTemperature );
 
 	// The tables by slot: given in their entries, or a band slot's direction
 	// on the band, extended by the slot's own held map and re-knotted as
@@ -9559,7 +9628,7 @@ meq::GradShafranovSolver::ContentDirection meq::Run::Impl::inputDirectionOf(
 	};
 	for ( meq::Run::TableDirection const &one : direction.tables )
 		add( one.slot, one.entries );
-	for ( auto const &entry : direction.bands )
+	for ( auto const &entry : bands )
 	{
 		auto const held = bandsInForce.find( entry.first );
 		if ( held == bandsInForce.end() )
@@ -9614,10 +9683,9 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 	meq::InverseBandFamilyTangent const &tangent = mirrorFamilyTangent();
 	Impl &m = *impl;
 	meq::GradShafranovSolver &solver = *m.solver;
-	std::vector<std::shared_ptr<meq::LinePotentialTable const>> potentials;
 	std::vector<meq::GradShafranovSolver::ContentDirection> inputs;
 	for ( InputDirection const &direction : directions )
-		inputs.push_back( m.inputDirectionOf( direction, potentials ) );
+		inputs.push_back( m.inputDirectionOf( direction ) );
 	bool const content = solver.contentSource() != nullptr;
 	mfem::Vector const state = solver.state();
 
@@ -9672,6 +9740,24 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 		std::vector<meq::BandLineSlots> const slots = tangent.apply( data.data, data.bR, data.bZ );
 		if ( slots.size() != family.lines.size() )
 			throw std::logic_error( "meq::Run::applyResponse(): the tangent's lines are not the family's" );
+		// ROUTE A's OUTPUTS' RESPONSE: the unknowns' motion du, the gauge's
+		// dW( Psi ) = Sum_k R_0k phi_k( Psi ) dR_0k, the temperatures', and
+		// each node's dR from E', through the source's implicit step.
+		meq::ContentSource const *const content = solver.contentSource();
+		meq::GradShafranovSolver::ContentProfiles du;
+		std::unique_ptr<meq::CardinalSpline const> gaugeBasis;
+		std::vector<std::size_t> tableOffsets;
+		if ( content != nullptr )
+		{
+			mfem::Vector dx( state.Size() );
+			for ( int i = 0; i < state.Size(); ++i )
+				dx( i ) = r.state[ static_cast<std::size_t>( i ) ];
+			du = solver.contentUnknownProfiles( solver.contentEntriesDirection(
+				state, dx, r.psiInner, r.psiBoundary, r.gaugeCrossings, inputs[ d ] ) );
+			if ( !r.gaugeCrossings.empty() )
+				gaugeBasis = std::make_unique<meq::CardinalSpline const>( 0.0, 1.0, r.gaugeCrossings.size() );
+			tableOffsets = meq::GradShafranovSolver::tableEntryOffsets( inputs[ d ].tables );
+		}
 		Response one;
 		one.psiInner = r.psiInner;
 		one.psiBoundary = r.psiBoundary;
@@ -9701,6 +9787,9 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 				line.bThroatLower = s.field.front();
 				line.bThroatUpper = s.field.back();
 			}
+			if ( content != nullptr )
+				m.contentResponse( *content, family.lines[ k ], s.radius, du, gaugeBasis.get(), r.gaugeCrossings,
+				                   inputs[ d ], tableOffsets, line );
 			one.lines.push_back( std::move( line ) );
 		}
 		out.push_back( std::move( one ) );
@@ -9708,17 +9797,95 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 	return out;
 }
 
+void meq::Run::Impl::contentResponse( meq::ContentSource const &content, meq::MirrorFieldLine const &line,
+                                      std::vector<double> const &dRadius,
+                                      meq::GradShafranovSolver::ContentProfiles const &du,
+                                      meq::CardinalSpline const *gaugeBasis, std::vector<double> const &dCrossings,
+                                      meq::GradShafranovSolver::ContentDirection const &inputs,
+                                      std::vector<std::size_t> const &tableOffsets, meq::Run::ResponseLine &out ) const
+{
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	std::size_t const species = content.species().size(), electron = content.electron();
+	std::vector<std::size_t> const &ions = content.ions();
+	double const alpha = config->getOutput().mirrorBandEdge;
+	double const dPsiDx = -( 1.0 - 2.0*alpha );
+	double const x = 1.0 - line.normalisedFlux;
+
+	// Each species' dN( Psi ) at the line, the electrons' by quasineutrality.
+	std::vector<double> dN( species, 0.0 ), dNPrime( species, 0.0 );
+	double const ze = content.species()[ electron ].charge;
+	for ( std::size_t b = 0; b < ions.size(); ++b )
+	{
+		double const v = ( *du.prefactors[ b ] )( x ), vp = du.prefactors[ b ]->prime( x );
+		dN[ ions[ b ] ] = v;
+		dNPrime[ ions[ b ] ] = vp;
+		dN[ electron ] -= content.species()[ ions[ b ] ].charge*v/ze;
+		dNPrime[ electron ] -= content.species()[ ions[ b ] ].charge*vp/ze;
+	}
+	double const dOmega = ( *du.rotation )( x );
+	out.omega = dOmega;
+	out.omegaX = du.rotation->prime( x )*dPsiDx;
+	for ( std::size_t t = 0; t < species; ++t )
+	{
+		out.prefactor[ named[ t ].name ] = dN[ t ];
+		out.prefactorX[ named[ t ].name ] = dNPrime[ t ]*dPsiDx;
+	}
+	// dW( Psi ): W = R_0^2/2 through the knots, dW/dR_0k = R_0k phi_k.
+	double dW = 0.0;
+	if ( gaugeBasis != nullptr )
+	{
+		std::vector<double> const &crossings = solver->midplaneGaugeCrossings();
+		std::vector<double> phi( gaugeBasis->size() );
+		gaugeBasis->basis( x, phi.data(), nullptr, nullptr );
+		for ( std::size_t k = 0; k < phi.size(); ++k )
+			dW += crossings[ k ]*phi[ k ]*dCrossings[ k ];
+	}
+	// dT_r( Psi ) along the tables' direction.
+	std::vector<double> dT( species, 0.0 );
+	meq::TableWeights weights;
+	for ( std::size_t r = 0; r < species; ++r )
+		for ( std::size_t tb = 0; tb < inputs.tables.size(); ++tb )
+		{
+			weights.clear();
+			content.species()[ r ].temperature->tableWeights( x, *inputs.tables[ tb ], 1.0, 0.0, weights );
+			for ( std::size_t w = 0; w < weights.size(); ++w )
+				dT[ r ] += weights[ w ].value*inputs.tableDirection[ tableOffsets[ tb ] + weights[ w ].entry ];
+		}
+	meq::ContentSource::PointReading reading;
+	for ( std::size_t j = 0; j < line.radius.size(); ++j )
+	{
+		content.read( line.radius[ j ], x, reading );
+		double const dR = j < dRadius.size() ? dRadius[ j ] : 0.0;
+		double dy = reading.dYdOmega*dOmega + reading.dYdW*dW + reading.dYdR*dR;
+		for ( std::size_t i : ions )
+			dy += reading.dYdN[ i ]*dN[ i ];
+		for ( std::size_t r = 0; r < species; ++r )
+			dy += reading.dYdT[ r ]*dT[ r ];
+		out.phi.push_back( dy/meq::elementaryCharge );
+		for ( std::size_t t = 0; t < species; ++t )
+		{
+			double dA = reading.dAdOmega[ t ]*dOmega + reading.dAdW[ t ]*dW + reading.dAdR[ t ]*dR;
+			for ( std::size_t i : ions )
+				dA += reading.dAdN[ t ][ i ]*dN[ i ];
+			for ( std::size_t r = 0; r < species; ++r )
+				dA += reading.dAdT[ t ][ r ]*dT[ r ];
+			double const e = std::exp( reading.a[ t ] );
+			out.density[ named[ t ].name ].push_back( e*( dN[ t ] + content.prefactor( t )( x )*dA ) );
+		}
+	}
+}
+
 meq::Run::ResponseInputs meq::Run::responseInputs() const
 {
 	ResponseInputs out;
 	for ( auto const &entry : impl->contentsInForce )
 		out.contents[ entry.first ] = entry.second.x;
+	out.angularMomentum = impl->angularMomentumInForce.x;
 	for ( auto const &entry : impl->bandsInForce )
 		out.bands[ entry.first ] = entry.second.x;
 	for ( auto const &entry : impl->slotTables )
 		if ( entry.second )
 			out.tables[ entry.first ] = entry.second->entryCount();
-	out.potentialNodes = impl->potentialInForce.empty() ? std::vector<double>{ 0.0 } : impl->potentialInForce.s;
 	return out;
 }
 
@@ -9762,12 +9929,6 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smooth
 	problem.psiOuter = psiInner + ( 1.0 - alpha )*( psiBoundary - psiInner );
 	problem.flux = std::move( flux );
 	meq::NormalisedSource const *source = normalised.get();
-	// A content source whose phi varies along the lines reads each node's
-	// own s, as the inner band does (meq::setContentBandSource()).
-	auto const *contentReadingS = dynamic_cast<meq::ContentSource const *>( source );
-	if ( contentReadingS && !contentReadingS->potential().uniformAlongLines() )
-		meq::setContentBandSource( problem, *contentReadingS );
-	else
 	{
 		problem.source = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
 		                             std::vector<double> const &radius, std::vector<double> const &z,
@@ -10316,11 +10477,7 @@ int meq::Run::Impl::write()
 				dynamic_cast<meq::RotatingSource const *>( rotatingHandle );
 			meq::NormalisedRotatingSource const *scaled =
 				dynamic_cast<meq::NormalisedRotatingSource const *>( rotatingHandle );
-			// A content-driven session's (MC-7): its densities, and e phi from
-			// MaNTA's phi at each point's line.
-			meq::ContentSource const *content = dynamic_cast<meq::ContentSource const *>( rotatingHandle );
-
-			if ( !plain && !scaled && !content )
+			if ( !plain && !scaled )
 				throw std::runtime_error(
 					"[source] Type = \"rotating\" did not produce a rotating source, so "
 					"the density and potential fields cannot be written" );
@@ -10340,18 +10497,6 @@ int meq::Run::Impl::write()
 						continue;
 
 					double const radius = sampler.rAt( i );
-					if ( content )
-					{
-						double const z = sampler.zAt( j );
-						double const x = ( psi[ at ] - content->boundaryNormalisation() )
-						                 /( content->normalisation() - content->boundaryNormalisation() );
-						double phi = 0.0, dPsi = 0.0, dSigma = 0.0;
-						content->potential().at( x, content->sigmaAt( radius, z, x ), phi, dPsi, dSigma );
-						ePhi[ at ] = meq::elementaryCharge*phi;
-						for ( std::size_t sp = 0; sp < rotating.species.size(); ++sp )
-							densities[ sp ][ at ] = content->density( sp, radius, z, psi[ at ] );
-						continue;
-					}
 					ePhi[ at ] = plain ? plain->potential( radius, psi[ at ] )
 					                   : scaled->potential( radius, psi[ at ] );
 					for ( std::size_t sp = 0; sp < rotating.species.size(); ++sp )

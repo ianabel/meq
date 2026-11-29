@@ -527,21 +527,22 @@ namespace meq
 			 */
 
 			/**
-			 * A DIRECTION OF MaNTA's INPUTS. On the content route: each
-			 * species' content V' < n_s > (with its psi_N-slope) by its
-			 * [[source.species]] Name, on its content's own band knots; the
-			 * band tables by slot -- "species.<Name>.Temperature" and "Omega",
-			 * on the band's knots as resolve() takes them, extended to the
-			 * labels by the same held map; and phi, which must be uniform
-			 * along the lines (one s node, or every node's column the same).
+			 * A DIRECTION OF MaNTA's INPUTS. On the content route (route A):
+			 * each ion's content moments by its [[source.species]] Name, and
+			 * the angular momentum's, in SessionInput's moments layout on the
+			 * contents' knots; T_i, onto every ion's temperature slot, and T_e,
+			 * onto the electrons', as band directions on their knots, extended
+			 * by the held map; and band tables by slot as resolve() takes them.
 			 * On the table route: tables by slot in their own entries, as
 			 * tableDerivative() takes them. An absent part is zero; parts add.
 			 */
 			struct InputDirection
 			{
 				std::map<std::string, BandProfile> contents;
+				BandProfile angularMomentum;
+				BandProfile ionTemperature;
+				BandProfile electronTemperature;
 				BandProfiles bands;
-				LinePotential potential;
 				std::vector<TableDirection> tables;
 			};
 
@@ -564,6 +565,15 @@ namespace meq
 				double rThroatLower = 0.0, rThroatUpper = 0.0;
 				double bThroatLower = 0.0, bThroatUpper = 0.0;
 				std::vector<double> radius, z, field;
+				/// ROUTE A's OUTPUTS on a content-driven session, empty
+				/// elsewhere: omega and its x-derivative, phi at the s nodes
+				/// (V; the throats are the first and the last), and each
+				/// species' n-hat_s with its x-derivative, and its density at
+				/// the s nodes, by name.
+				double omega = 0.0, omegaX = 0.0;
+				std::vector<double> phi;
+				std::map<std::string, double> prefactor, prefactorX;
+				std::map<std::string, std::vector<double>> density;
 			};
 
 			/// G' dp for one direction: each line's slots, the labels and the
@@ -584,20 +594,20 @@ namespace meq
 			 * direction is a back-solve on it.
 			 * @throws std::logic_error before a successful solve or off a box;
 			 *         std::invalid_argument for a direction that names what the
-			 *         run does not have, is not on its knots, or moves phi
-			 *         along the lines.
+			 *         run does not have, or is not on its knots.
 			 */
 			std::vector<Response> applyResponse( std::vector<InputDirection> const &directions );
 
-			/// What a direction may name, and on which knots: each species'
-			/// content knots (a content-driven session's), each band slot's
-			/// knots, each table slot's entry count, and phi's s nodes.
+			/// What a direction may name, and on which knots: each ion's
+			/// content knots and the angular momentum's (a content-driven
+			/// session's, empty elsewhere), each band slot's knots, and each
+			/// table slot's entry count.
 			struct ResponseInputs
 			{
 				std::map<std::string, std::vector<double>> contents;
+				std::vector<double> angularMomentum;
 				std::map<std::string, std::vector<double>> bands;
 				std::map<std::string, std::size_t> tables;
-				std::vector<double> potentialNodes;
 			};
 			ResponseInputs responseInputs() const;
 

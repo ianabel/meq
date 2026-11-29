@@ -123,12 +123,35 @@ namespace meq
 		std::vector<double> midplaneGaugeKnots;
 		std::vector<double> midplaneGaugeCrossings;
 
-		/// A CONTENT-DRIVEN SESSION's midplane densities, N_s( Psi ), by
-		/// species name, as the Hermite knots the content rows solved for at
-		/// this state (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3): the
-		/// prefactor n-hat_s MEQ returns beside the slots, in m^-3. Empty
-		/// off a content-driven session.
+		/// A CONTENT-DRIVEN SESSION's UNKNOWNS at this state (route A,
+		/// MANTA-EQUILIBRIUM-PLAN.md section 8.5): ContentSystem's layout,
+		/// each ion's N_s then omega on the face-knot basis -- what a warm
+		/// resolve starts from -- and as profiles in Psi: each ion's
+		/// midplane density N_s, m^-3, by species name, and omega, rad/s.
+		/// The electrons' moments int_band l_j N_e W_e, their content found.
+		/// Empty off a content-driven session.
+		std::vector<double> contentUnknowns;
 		std::map<std::string, std::vector<Knot>> contentPrefactors;
+		std::vector<Knot> contentRotation;
+		std::vector<double> contentElectronMoments;
+
+		/**
+		 * ROUTE A's OUTPUTS ON EACH OF mirror's LINES, at MaNTA's labels
+		 * (section 8.5.9): omega; phi at the s nodes, V, phi = 0 where the
+		 * gauge's crossing is and phi at s = -1, 1 the throats'; each
+		 * species' n-hat_s, the electrons' included, and its density at
+		 * the s nodes; each with its x-derivative, x = ( psi_N - alpha )/
+		 * ( 1 - 2 alpha ), at fixed s: through Psi at fixed R and through
+		 * the node's R( x ) at fixed s, dR/dV V' dpsi/dx.
+		 */
+		struct ContentLine
+		{
+			double omega = 0.0, omegaX = 0.0;
+			std::vector<double> phi, phiX;
+			std::map<std::string, double> prefactor, prefactorX;
+			std::map<std::string, std::vector<double>> density, densityX;
+		};
+		std::vector<ContentLine> contentLines;
 		/// THE CONTENTS THIS STATE DELIVERS, line by line: on each of
 		/// mirror's lines, by species name, 2 pi |psi_bnd - psi_inner|
 		/// times the integral of n_s dl/B along it -- V' < n_s > per unit

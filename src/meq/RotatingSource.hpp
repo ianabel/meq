@@ -566,6 +566,31 @@ namespace meq
 			};
 			ProfileSensitivity profileDerivatives( double radius, double psi ) const;
 
+			/**
+			 * dFdPsi()'S SENSITIVITIES TO EVERY PROFILE'S VALUE, SLOPE AND
+			 * CURVATURE at ( R, psi ), unscaled, each other input held: species
+			 * s's temperature at 6s to 6s + 2, its density at 6s + 3 to 6s + 5,
+			 * omega at 6 maxSpecies to 6 maxSpecies + 2. One forward-mode pass
+			 * through dFdPsi()'s own closure, the root find's potential by its
+			 * implicit step (dFdPsiDual()). What appendTableDerivativesOfDFdPsiAt()
+			 * maps onto tables, and what a source whose profiles are its own
+			 * unknowns reads directly (meq::ContentSource).
+			 */
+			static constexpr std::size_t sensitivityOfDFdPsiWidth = 6*maxSpecies + 3;
+			std::array<double, sensitivityOfDFdPsiWidth> profileDerivativesOfDFdPsi( double radius, double psi ) const;
+
+			/**
+			 * REPLACE EVERY SPECIES' DENSITY AND omega, the temperatures, g g',
+			 * the gauge and its crossing held: what a source whose densities
+			 * and rotation are unknowns of the Newton installs before each
+			 * residual (meq::ContentSource). Charge neutrality on the gauge's
+			 * curve is checked as the constructor checks it.
+			 * @throws std::invalid_argument for a wrong count, a null density,
+			 *         or a set that violates neutrality; nothing is replaced then.
+			 */
+			void replaceProfiles( std::vector<std::shared_ptr<Profile const>> densities,
+			                      std::shared_ptr<Profile const> omega );
+
 			/// profileDerivatives() at ( R, psi ), times @a scale, through
 			/// each profile's tableWeights() at psi: appended to @a out. What
 			/// tableDerivatives() here and meq::NormalisedRotatingSource's are.
@@ -746,6 +771,9 @@ namespace meq
 			// p, dp/dpsi and d2p/dpsi2 at fixed R, from a State.
 			void pressureFrom( State const & state, double psi,
 				double & p, double & pPrime, double & pDoublePrime ) const;
+
+			// Charge neutrality on the gauge's curve, sampled; throws.
+			void checkNeutrality() const;
 
 			std::vector<Species> speciesData;
 			std::shared_ptr<Profile const> omegaProfile;

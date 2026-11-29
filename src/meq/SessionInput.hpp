@@ -3,25 +3,33 @@
 
 /*
  * WHAT A TRANSPORT CODE HANDS A SESSION -- meq::Run::resolve()'s input
- * (MANTA-EQUILIBRIUM-PLAN.md section 4.1, and section 8.3, DM3 and DM6).
+ * (MANTA-EQUILIBRIUM-PLAN.md section 4.1, and section 8.5.9).
  *
  * THE CONTENT IS, PER SPECIES, A NUMERICAL PART f_s PLUS A SUM OF ANALYTIC
  * MAXWELLIANS (the user's DM3, 2026-11-21): each Maxwellian given by its own
- * parameters on the surfaces -- its content (or density), temperature, and
- * the rotation where it applies -- and f_s on the surfaces in the invariants
- * ( E, mu ), gffp's cellwise polynomials (ANISOTROPY-PLAN.md AN-7); beside them the potential along each line,
- * phi( psi_N, s ), that MaNTA's line solve finds (DM3, DM6). AN ISOTROPIC CASE
- * IS THIS INTERFACE WITH f_s = 0 and one Maxwellian a species, not a separate
- * one; it is the only case MEQ's source reads today, and meq::Run::resolve()
- * refuses the rest by name until it does.
+ * parameters on the surfaces -- its content (or density) and temperature --
+ * and f_s on the surfaces in the invariants ( E, mu ), gffp's cellwise
+ * polynomials (ANISOTROPY-PLAN.md AN-7). AN ISOTROPIC CASE IS THIS INTERFACE
+ * WITH f_s = 0 and one Maxwellian a species, not a separate one; it is the
+ * only case MEQ's source reads today, and meq::Run::resolve() refuses the
+ * rest by name until it does.
+ *
+ * ROUTE A (the user's, 2026-11-29): MEQ runs the line solve and only MEQ
+ * computes phi, so no potential is handed over. A content-driven session
+ * states each ion's content and the angular momentum, each as its MOMENTS
+ * against MEQ's face-knot basis (meq::ContentBasis), and the temperatures;
+ * omega, each ion's midplane density and the electrons' are MEQ's unknowns,
+ * and the electrons' content is an output.
  *
  * EVERY PART OF IT IS ON THE BAND psi_N in [ alpha, 1 - alpha ], as MaNTA
  * solves, and crosses to the labels by MC-3's one linear map, per component of
  * a per-surface block (meq::BandEdgeExtension; MANTA-COUPLING.md section 3): a
  * Maxwellian's density vanishing, its temperature and rotation held, f_s
- * vanishing with the density it carries ("species.<Name>.Distribution"), phi
- * held ("Potential"). So each part is a meq::BandProfile, and the content
- * becomes band tables by the slots of meq::bandEdgeKindOfSlot().
+ * vanishing with the density it carries ("species.<Name>.Distribution"). So
+ * each part is a meq::BandProfile, and the temperatures become band tables by
+ * the slots of meq::bandEdgeKindOfSlot(). A content's moments cross no map:
+ * the rows hold them on the band, and beyond it each unknown is its basis's
+ * extension.
  *
  * `profiles` and `bandProfiles` are the routes every front end already has --
  * tables by the slot they replace, on [ 0, 1 ] and on the band -- and a
@@ -56,18 +64,22 @@ namespace meq
 	/// loose loop and MEQ's own tests hand over.
 	struct AnalyticMaxwellian
 	{
-		/// V' < n_s > = dN_s/dpsi_N, particles per unit psi_N: V' = dV/dpsi_N,
-		/// dV/dpsi = 2 pi int dl/B for psi per radian, < . > the flux-tube
-		/// average between the throats with weight dl/B (dl_p/B_p where
-		/// g != 0). MaNTA's V' < n_s > per unit of its label x is this times
-		/// 1 - 2 alpha.
+		/// THE CONTENT'S MOMENTS, b_j = int l_j Ntilde dx over MaNTA's x in
+		/// [ 0, 1 ], Ntilde = V' < n_s > particles per unit x, against MEQ's
+		/// face-knot Hermite basis (meq::ContentBasis) in BandProfile's
+		/// layout: x the knots in psi_N (MaNTA's faces, alpha to 1 - alpha),
+		/// value[ i ] the moment against knot i's value function and
+		/// derivative[ i ] against its slope function (unit psi_N-slope at
+		/// the knot). An ion's only: the electrons' content is MEQ's output.
 		BandProfile content;
 		/// The density, m^-3, as the species' Density slot reads it: on the
 		/// gauge curve, R = ReferenceRadius.
 		BandProfile density;
-		/// The temperature, J.
+		/// The temperature, J, values and psi_N-slopes at the knots. In a
+		/// content-driven session every ion states the same one, T_i.
 		BandProfile temperature;
-		/// The rigid rotation omega, rad/s: the drift omega R.
+		/// The rigid rotation omega, rad/s: the drift omega R. Refused in a
+		/// content-driven session, where omega is MEQ's unknown.
 		BandProfile rotation;
 	};
 
@@ -117,21 +129,6 @@ namespace meq
 		NumericalDistribution numerical;
 	};
 
-	/// THE POTENTIAL ALONG EACH LINE, phi( psi_N, s ) (DM6): s each half's
-	/// normalised arc length on [ -1, 1 ], 0 the midplane and -+1 the throats,
-	/// at `s`, and on the band a block of s.size() a surface. Empty: none
-	/// handed over.
-	struct LinePotential
-	{
-		std::vector<double> s;
-		BandProfile values;
-
-		bool empty() const
-		{
-			return values.x.empty();
-		}
-	};
-
 	struct SessionInput
 	{
 		/// Nothing replaced: a resolve at the tables the run holds.
@@ -159,8 +156,10 @@ namespace meq
 		/// Each species' content, by its [[source.species]] Name.
 		std::map<std::string, SpeciesContent> species;
 
-		/// phi( psi_N, s ) along each line.
-		LinePotential potential;
+		/// THE ANGULAR MOMENTUM'S MOMENTS, b_j = int l_j Ltilde dx, Ltilde =
+		/// omega Sum_s m_s V' < n_s R^2 > per unit x, kg m^2/s, in the
+		/// contents' layout and on their knots. Stated with the contents.
+		BandProfile angularMomentum;
 	};
 }
 

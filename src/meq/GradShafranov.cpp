@@ -18782,134 +18782,6 @@ namespace
 		qStar.Neg();
 	}
 
-	/*
-	 * psi~ OF AN ITERATE, for the band re-solved inside a residual evaluation
-	 * (setContentBand()): psi* and q* reconstructed at the iterate's own
-	 * frozen tau, as postProcess() reconstructs the solved state, and the
-	 * continuous interpolant of them. The reconstruction's spaces are built
-	 * on first use, into the post-processed fields, whose values a solve
-	 * has already marked stale (postProcessed is false while it runs).
-	 */
-	std::shared_ptr<mfem::GridFunction> GradShafranovSolver::iterateContinuousPotential( mfem::Vector const &state )
-	{
-		int const size = blockOffsets[ 3 ];
-		if ( state.Size() != size )
-			throw std::invalid_argument( "meq::GradShafranovSolver::iterateContinuousPotential: a state is not "
-			                             "state-sized" );
-		mfem::Vector copy( state );
-		mfem::BlockVector sol;
-		sol.Update( copy, darcy->GetOffsets() );
-		mfem::Vector trace( copy, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
-		mfem::real_t const *host = copy.HostRead();
-		mfem::GridFunction psi( potentialFes.get(), const_cast<mfem::real_t *>( host ) + blockOffsets[ 1 ] );
-		struct FrozenTau
-		{
-			GradShafranovSolver &solver;
-			FrozenTau( GradShafranovSolver &solverIn, mfem::GridFunction const &psiIn )
-				: solver( solverIn )
-			{
-				solver.freezeReactionStabilisation( &psiIn );
-			}
-			~FrozenTau()
-			{
-				solver.freezeReactionStabilisation( nullptr );
-			}
-			FrozenTau( FrozenTau const & ) = delete;
-			FrozenTau &operator=( FrozenTau const & ) = delete;
-		} const frozenTau( *this, psi );
-		if ( postProcessedGf.FESpace() == nullptr )
-		{
-			darcy->Reconstruct( sol, trace, totalFluxGf, enrichedFluxGf, postProcessedGf, enrichedTraceGf );
-			enrichedFluxGf.Neg();
-		}
-		mfem::GridFunction totalFlux( totalFluxGf ), enrichedTrace( enrichedTraceGf );
-		mfem::GridFunction psiStar( postProcessedGf ), qStar( enrichedFluxGf );
-		darcy->Reconstruct( sol, trace, totalFlux, qStar, psiStar, enrichedTrace );
-		qStar.Neg();
-		mfem::GridFunction traceField( traceGf );
-		for ( int i = 0; i < traceField.Size(); ++i )
-			traceField( i ) = host[ blockOffsets[ 2 ] + i ];
-		mfem::FiniteElementSpace const &potentialSpace = *postProcessedGf.FESpace();
-		mfem::FiniteElementSpace const &fluxSpaceStar = *enrichedFluxGf.FESpace();
-		if ( !continuousInterpolantValue
-		     || !continuousInterpolantValue->builtFor( potentialSpace, fluxSpaceStar, *traceGf.FESpace() ) )
-			continuousInterpolantValue = std::make_shared<ContinuousInterpolant const>( potentialSpace, fluxSpaceStar,
-			                                                                            *traceGf.FESpace() );
-		auto fields = std::make_shared<ContinuousFields>( continuousInterpolantValue->apply( psiStar, qStar,
-		                                                                                     traceField ) );
-		return std::shared_ptr<mfem::GridFunction>( fields, fields->potential.get() );
-	}
-
-	std::shared_ptr<mfem::GridFunction> GradShafranovSolver::continuousPotentialDirection(
-		mfem::Vector const &direction, SourceMotion const &motion, mfem::Vector const &base )
-	{
-		if ( postProcessedGf.FESpace() == nullptr || !continuousInterpolantValue )
-			throw std::logic_error( "meq::GradShafranovSolver::continuousPotentialDirection: no reconstruction "
-			                        "yet" );
-		mfem::Vector copy( direction );
-		mfem::BlockVector dsol;
-		dsol.Update( copy, darcy->GetOffsets() );
-		mfem::Vector dtrace( copy, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
-		mfem::GridFunction totalFlux( totalFluxGf ), enrichedTrace( enrichedTraceGf );
-		mfem::GridFunction psiStar( postProcessedGf ), qStar( enrichedFluxGf );
-		if ( !reactionStabilization )
-			darcy->Reconstruct( dsol, dtrace, totalFlux, qStar, psiStar, enrichedTrace );
-		else
-		{
-			/*
-			 * THE RECONSTRUCTION'S TANGENT AT THE ITERATE @a base, tau frozen
-			 * there and moving along the direction's psi_h and F's own motion
-			 * (ReactionTangent), as reconstructFields() takes it at the solved
-			 * state.
-			 */
-			mfem::Vector at( base );
-			mfem::BlockVector sol;
-			sol.Update( at, darcy->GetOffsets() );
-			mfem::Vector trace( at, blockOffsets[ 2 ], blockOffsets[ 3 ] - blockOffsets[ 2 ] );
-			mfem::real_t const *baseHost = at.HostRead();
-			mfem::real_t const *directionHost = copy.HostRead();
-			mfem::GridFunction psi( potentialFes.get(), const_cast<mfem::real_t *>( baseHost ) + blockOffsets[ 1 ] );
-			mfem::GridFunction dpsi( potentialFes.get(),
-			                         const_cast<mfem::real_t *>( directionHost ) + blockOffsets[ 1 ] );
-			struct FrozenTau
-			{
-				GradShafranovSolver &solver;
-				FrozenTau( GradShafranovSolver &solverIn, mfem::GridFunction const &psiIn )
-					: solver( solverIn )
-				{
-					solver.freezeReactionStabilisation( &psiIn );
-				}
-				~FrozenTau()
-				{
-					solver.freezeReactionStabilisation( nullptr );
-				}
-				FrozenTau( FrozenTau const & ) = delete;
-				FrozenTau &operator=( FrozenTau const & ) = delete;
-			} const frozenTau( *this, psi );
-			ReactionTangent const dtau( static_cast<ReactionFollowingStabilization const &>( *reactionStabilization ),
-			                            psi, dpsi, motion );
-			mfem::GridFunction stateTotalFlux( totalFluxGf ), stateFlux( enrichedFluxGf ),
-				statePotential( postProcessedGf ), stateTrace( enrichedTraceGf );
-			std::vector<mfem::DarcyTangentDirection> directions( 1 );
-			directions[ 0 ].dsol = &dsol;
-			directions[ 0 ].dsol_r = &dtrace;
-			directions[ 0 ].dut = &totalFlux;
-			directions[ 0 ].du = &qStar;
-			directions[ 0 ].dp = &psiStar;
-			directions[ 0 ].dtr = &enrichedTrace;
-			directions[ 0 ].dtau = &dtau;
-			darcy->ReconstructTangent( sol, trace, stateTotalFlux, stateFlux, statePotential, stateTrace, directions );
-		}
-		qStar.Neg();
-		mfem::real_t const *host = copy.HostRead();
-		mfem::GridFunction traceField( traceGf );
-		for ( int i = 0; i < traceField.Size(); ++i )
-			traceField( i ) = host[ blockOffsets[ 2 ] + i ];
-		auto fields = std::make_shared<ContinuousFields>( continuousInterpolantValue->apply( psiStar, qStar,
-		                                                                                     traceField ) );
-		return std::shared_ptr<mfem::GridFunction>( fields, fields->potential.get() );
-	}
-
 	struct GradShafranovSolver::RetainedLinearisation
 	{
 		std::unique_ptr<mfem::DarcyNPCOperator> npc;
@@ -18982,8 +18854,7 @@ namespace
 		// N at this state first: the step reads the entries in force, and a
 		// held linearisation's entries are this state's only if it is this one.
 		refreshContent( state );
-		if ( isLinearised() && retained->content && !retained->content->bordered
-		     && retained->state.Size() == state.Size() )
+		if ( isLinearised() && retained->content && retained->state.Size() == state.Size() )
 		{
 			mfem::Vector const &held = retained->state;
 			held.HostRead();
@@ -19001,9 +18872,6 @@ namespace
 			: nullptr;
 		prepareContentStep( state, gaugeBasis.get(), midplaneGauge ? midplaneGaugeCrossingValues : std::vector<double>{},
 		                    *step );
-		if ( step->bordered )
-			throw std::logic_error( "meq::GradShafranovSolver: N in the border (setContentBordered()) has no "
-			                        "explicit chain for a direction; the response reads the explicit rows" );
 		return step;
 	}
 
@@ -19032,15 +18900,7 @@ namespace
 		y.SetSize( b.Size() );
 		y = 0.0;
 		retained->linear->Mult( rhs, y );
-		if ( retained->content && retained->content->bordered )
-		{
-			// The augmented solve's psi~ functional reconstructs a direction,
-			// which reads the solver's reconstruction spaces and writes none of
-			// its state: const in effect.
-			std::vector<double> discard;
-			const_cast<GradShafranovSolver *>( this )->correctBordered( *retained->content, y, {}, discard );
-		}
-		else if ( retained->content )
+		if ( retained->content )
 			correctWithContent( *retained->content, y );
 	}
 
@@ -19641,82 +19501,6 @@ namespace
 			prepareContentStep( state, gaugeBasis.get(), midplaneGaugeCrossingValues, *step );
 			for ( std::size_t k = 0; k < step->size; ++k )
 				retainedBackSolve( step->columns[ k ], step->solved[ k ] );
-			if ( step->bordered )
-			{
-				/*
-				 * N IN THE BORDER, ELIMINATED: the linearisation is the
-				 * augmented Jacobian's with N's rows held, J + U_f D_f + E V,
-				 * V = -A^-1 ( B + P D_f ); each border's column gains its
-				 * s-column and E's share of -A^-1 d( M N )/dp.
-				 */
-				for ( std::size_t c = 0; c < step->fluxColumns.size(); ++c )
-					retainedBackSolve( step->fluxColumns[ c ], step->fluxSolved[ c ] );
-				factorBorderedStep( *step );
-				/*
-				 * Q = [ I - T_f  -T_N ; P  A ], the response of ( f, n ) at a
-				 * fixed state: f = D_f t + T_f f + T_N n and A n + P f = -B t
-				 * for a direction t, and with ( T_p, -d( M N )/dp ) for a
-				 * border p. T is zero at the fixed tau.
-				 */
-				std::size_t const nf = step->fluxColumns.size(), kk = step->size, size = nf + kk;
-				std::vector<double> q( size*size, 0.0 );
-				for ( std::size_t i = 0; i < nf; ++i )
-				{
-					q[ i*size + i ] = 1.0;
-					if ( !step->tauFlux.empty() )
-					{
-						for ( std::size_t c = 0; c < nf; ++c )
-							q[ i*size + c ] -= step->tauFlux[ c ][ i ];
-						for ( std::size_t j = 0; j < kk; ++j )
-							q[ i*size + nf + j ] -= step->tauN[ j ][ i ];
-					}
-				}
-				for ( std::size_t j = 0; j < kk; ++j )
-				{
-					for ( std::size_t c = 0; c < nf; ++c )
-						q[ ( nf + j )*size + c ] = step->fluxRows[ c ][ j ];
-					for ( std::size_t i = 0; i < kk; ++i )
-						q[ ( nf + j )*size + nf + i ] = step->fullMatrix[ j*kk + i ];
-				}
-				std::vector<std::size_t> qPivot;
-				luFactorDense( q, size, qPivot );
-				auto borderedChain = [ & ]( int border, std::vector<double> const &dMN, mfem::Vector const *sColumn,
-				                            std::vector<double> const *tau )
-				{
-					if ( border < 0 )
-						return;
-					mfem::Vector &column = held->columns[ static_cast<std::size_t>( border ) ];
-					countedHostReadWrite( column, __LINE__ );
-					if ( sColumn != nullptr && sColumn->Size() == column.Size() )
-						column += *sColumn;
-					std::vector<double> rhs( size, 0.0 );
-					for ( std::size_t i = 0; i < nf && tau != nullptr && !tau->empty(); ++i )
-						rhs[ i ] = ( *tau )[ i ];
-					for ( std::size_t j = 0; j < kk; ++j )
-						rhs[ nf + j ] = -dMN[ j ];
-					std::vector<double> const v = luSolveDense( q, qPivot, rhs );
-					for ( std::size_t c = 0; c < nf; ++c )
-						if ( v[ c ] != 0.0 )
-							column.Add( v[ c ], step->fluxColumns[ c ] );
-					for ( std::size_t k = 0; k < kk; ++k )
-						if ( v[ nf + k ] != 0.0 )
-							column.Add( v[ nf + k ], step->columns[ k ] );
-				};
-				borderedChain( layout.axis, step->againstAxis, &step->axisS, &step->tauAxis );
-				borderedChain( layout.boundary, step->againstBoundary, &step->boundaryS, &step->tauBoundary );
-				for ( int k = 0; k < nGauge; ++k )
-				{
-					std::size_t const at = static_cast<std::size_t>( k );
-					borderedChain( layout.firstGauge + k, step->againstKnot[ at ],
-					               at < step->knotS.size() ? &step->knotS[ at ] : nullptr,
-					               at < step->tauKnot.size() ? &step->tauKnot[ at ] : nullptr );
-				}
-				step->lu = std::move( q );
-				step->pivot = std::move( qPivot );
-				held->content = step;
-			}
-			else
-			{
 			factorContentStep( *step );
 			auto chain = [ & ]( int border, std::vector<double> const &dMN )
 			{
@@ -19734,7 +19518,6 @@ namespace
 			for ( int k = 0; k < nGauge; ++k )
 				chain( layout.firstGauge + k, step->againstKnot[ static_cast<std::size_t>( k ) ] );
 			held->content = step;
-			}
 		}
 
 		/*
@@ -19825,30 +19608,7 @@ namespace
 		difference -= retained->linearAtState;
 		sourceTerm( PlasmaQuantity::SourceSlope, retained->state, &t, out );
 		// MC-7: C V^T t, N's own dependence on the state.
-		if ( retained->content && retained->content->bordered )
-		{
-			// U_f f + E v, Q ( f, v ) = ( D_f t, -B t ).
-			ContentStep const &step = *retained->content;
-			auto *self = const_cast<GradShafranovSolver *>( this );
-			std::size_t const nf = step.fluxColumns.size();
-			std::vector<double> rhs( nf + step.size, 0.0 );
-			if ( nf > 0 )
-			{
-				std::vector<double> const f = self->contentFluxFunctional( step, t );
-				for ( std::size_t c = 0; c < nf; ++c )
-					rhs[ c ] = f[ c ];
-			}
-			for ( std::size_t j = 0; j < step.size; ++j )
-				rhs[ nf + j ] = -static_cast<double>( step.rows[ j ]*t );
-			std::vector<double> const v = luSolveDense( step.lu, step.pivot, rhs );
-			countedHostReadWrite( out, __LINE__ );
-			for ( std::size_t c = 0; c < nf; ++c )
-				out.Add( v[ c ], step.fluxColumns[ c ] );
-			for ( std::size_t k = 0; k < step.size; ++k )
-				if ( v[ nf + k ] != 0.0 )
-					out.Add( v[ nf + k ], step.columns[ k ] );
-		}
-		else if ( retained->content )
+		if ( retained->content )
 		{
 			ContentStep const &step = *retained->content;
 			std::vector<double> const v = contentVt( step, t );
@@ -24471,7 +24231,7 @@ namespace
 				// of the start: N's entries and the band are the start's, not
 				// a cold field's, and no band is solved on the cold state.
 				contentMeritWeight = 0.0;
-				bool const holdContent = contentSource() != nullptr && contentIsBordered();
+				bool const holdContent = contentSource() != nullptr;
 				if ( holdContent )
 				{
 					if ( normalisedSource )
@@ -25710,7 +25470,7 @@ namespace
 				// whatever residual was evaluated last -- refreshed here, before
 				// the gradient, since the band's psi~ is a reconstruction and
 				// nothing may run between NPCGradient() and its solves.
-				if ( contentCorrectionOn && contentSource() != nullptr && contentIsBordered() )
+				if ( contentSource() != nullptr )
 				{
 					if ( normalisedSource )
 						normalisedSource->setNormalisation( s, sB );
@@ -25751,7 +25511,7 @@ namespace
 			 * the gauge's d( M N )/dp at N as the last residual left it.
 			 */
 			ContentStep contentStep;
-			bool const contentStepActive = contentCorrectionOn && contentSource() != nullptr;
+			bool const contentStepActive = contentSource() != nullptr;
 			if ( contentStepActive )
 			{
 				if ( normalisedSource )
@@ -25759,18 +25519,6 @@ namespace
 				prepareContentStep( unknown, gaugeBordered ? gaugeBasis.get() : nullptr, gaugeR, contentStep );
 				for ( std::size_t k = 0; k < contentStep.size; ++k )
 					queue( contentStep.columns[ k ], contentStep.solved[ k ] );
-				// The bordered form's s-columns, where a band is solved inside
-				// each residual (section 8.5.2): the flux data's and each
-				// border's, through the same blocked solve.
-				for ( std::size_t c = 0; c < contentStep.fluxColumns.size(); ++c )
-					queue( contentStep.fluxColumns[ c ], contentStep.fluxSolved[ c ] );
-				if ( contentStep.axisS.Size() == n )
-				{
-					queue( contentStep.axisS, contentStep.axisSSolved );
-					queue( contentStep.boundaryS, contentStep.boundarySSolved );
-				}
-				for ( std::size_t q = 0; q < contentStep.knotS.size(); ++q )
-					queue( contentStep.knotS[ q ], contentStep.knotSSolved[ q ] );
 			}
 			std::vector<double> contentNY, contentNZ, contentNB;
 			std::vector<std::vector<double>> contentNK, contentNM;
@@ -26358,29 +26106,21 @@ namespace
 			 * given N's chain through them -- each was assembled, or
 			 * differenced with N held, at fixed N (section 8.5.4).
 			 */
-			if ( contentStepActive && contentStep.bordered )
+			if ( contentStepActive )
 			{
 				/*
-				 * N IN THE BORDER (setContentBordered()): every back-solve taken
-				 * to the augmented system's, its N part kept for the update, the
-				 * borders' columns first given their s-columns and their rows'
-				 * right-hand sides d( M N )/dp, s's chain in both.
+				 * THE CONTENT UNKNOWNS IN THE BORDER: every back-solve taken to
+				 * the bordered system's by the Schur complement A - B J^-1 C,
+				 * its unknowns' part kept for the update, each border's rows'
+				 * right-hand side its d( rows )/dp.
 				 */
 				if ( foldActive )
-					throw std::logic_error( "meq::GradShafranovSolver::solve: the border fold beside bordered content "
-					                        "rows" );
+					throw std::logic_error( "meq::GradShafranovSolver::solve: the border fold beside content rows" );
 				factorBorderedStep( contentStep );
 				correctBordered( contentStep, y, contentRowResidual, contentNY );
-				bool const sColumns = contentStep.axisS.Size() == n;
-				if ( sColumns )
-					z += contentStep.axisSSolved;
-				correctBordered( contentStep, z, contentStep.againstAxis, contentNZ, &contentStep.tauAxis );
+				correctBordered( contentStep, z, contentStep.againstAxis, contentNZ );
 				if ( boundaryFluxIsUnknown )
-				{
-					if ( sColumns )
-						zB += contentStep.boundarySSolved;
-					correctBordered( contentStep, zB, contentStep.againstBoundary, contentNB, &contentStep.tauBoundary );
-				}
+					correctBordered( contentStep, zB, contentStep.againstBoundary, contentNB );
 				contentNM.assign( static_cast<std::size_t>( nModes ), {} );
 				for ( int mode = 0; mode < nModes; ++mode )
 					correctBordered( contentStep, exteriorZ[ static_cast<std::size_t>( mode ) ], {},
@@ -26389,34 +26129,7 @@ namespace
 				for ( int k = 0; k < nGauge; ++k )
 				{
 					std::size_t const at = static_cast<std::size_t>( k );
-					if ( at < contentStep.knotSSolved.size() )
-						gaugeZ[ at ] += contentStep.knotSSolved[ at ];
-					correctBordered( contentStep, gaugeZ[ at ], contentStep.againstKnot[ at ], contentNK[ at ],
-					                 at < contentStep.tauKnot.size() ? &contentStep.tauKnot[ at ] : nullptr );
-				}
-				++contentStateValue.correctedSteps;
-			}
-			else if ( contentStepActive )
-			{
-				factorContentStep( contentStep );
-				correctWithContent( contentStep, y );
-				std::vector<double> const axisChain = contentChain( contentStep, contentStep.againstAxis );
-				correctWithContent( contentStep, z, &axisChain );
-				if ( foldActive )
-					correctWithContent( contentStep, foldSolved );
-				if ( boundaryFluxIsUnknown )
-				{
-					std::vector<double> const boundaryChain =
-						contentChain( contentStep, contentStep.againstBoundary );
-					correctWithContent( contentStep, zB, &boundaryChain );
-				}
-				for ( int mode = 0; mode < nModes; ++mode )
-					correctWithContent( contentStep, exteriorZ[ static_cast<std::size_t>( mode ) ] );
-				for ( int k = 0; k < nGauge; ++k )
-				{
-					std::vector<double> const knotChain =
-						contentChain( contentStep, contentStep.againstKnot[ static_cast<std::size_t>( k ) ] );
-					correctWithContent( contentStep, gaugeZ[ static_cast<std::size_t>( k ) ], &knotChain );
+					correctBordered( contentStep, gaugeZ[ at ], contentStep.againstKnot[ at ], contentNK[ at ] );
 				}
 				++contentStateValue.correctedSteps;
 			}
@@ -27320,10 +27033,10 @@ namespace
 			};
 			// N's entries at @a damping where they are border unknowns, moved
 			// with every other border so the line search compares one state.
-			std::vector<std::vector<double>> const savedContentEntries = contentEntries;
+			std::vector<double> const savedContentEntries = contentEntries;
 			auto applyContent = [ & ]( double damping )
 			{
-				if ( !contentStepActive || !contentStep.bordered )
+				if ( !contentStepActive )
 					return;
 				std::vector<double> total = contentNY;
 				for ( std::size_t i = 0; i < total.size(); ++i )
@@ -27339,9 +27052,8 @@ namespace
 						              *contentNM[ static_cast<std::size_t>( mode ) ][ i ];
 				}
 				contentEntries = savedContentEntries;
-				for ( std::size_t sp = 0; sp < contentEntries.size(); ++sp )
-					for ( std::size_t j = 0; j < contentEntries[ sp ].size(); ++j )
-						contentEntries[ sp ][ j ] -= damping*total[ contentStep.offset[ sp ] + j ];
+				for ( std::size_t j = 0; j < contentEntries.size(); ++j )
+					contentEntries[ j ] -= damping*total[ j ];
 			};
 
 			double bestNorm = std::numeric_limits<double>::infinity();

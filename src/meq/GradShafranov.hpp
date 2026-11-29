@@ -14,7 +14,6 @@
 
 #include "Anisotropy.hpp"
 #include "Coils.hpp"
-#include "ContentBand.hpp"
 #include "ContentSource.hpp"
 #include "ConductorStore.hpp"
 #include "CutRoute.hpp"
@@ -3766,126 +3765,71 @@ namespace meq
 			                                mfem::Vector &out );
 
 			/**
-			 * THE CONTENT ROWS OF A meq::ContentSource (MANTA-EQUILIBRIUM-
-			 * PLAN.md section 8.5, MC-7): one per species, in the source's
-			 * species order. Before every residual evaluation the solver
-			 * assembles each species' Galerkin matrix M over the plasma's own
-			 * quadrature points -- the residual's rule, the cut rule's inside
-			 * points included -- solves M N = b for its band entries, and
-			 * installs N_s in the source: an explicit linear solve per
-			 * evaluation, not an iteration. The bordered Newton carries
-			 * dN/dx by a rank-K correction of every back-solve its step
-			 * makes, and the label and gauge columns by N's chain through
-			 * them, so the border unknowns stay the labels and the gauge's
-			 * knots (section 8.5.4).
+			 * ROUTE A's CONTENT SYSTEM (MANTA-EQUILIBRIUM-PLAN.md section 8.5,
+			 * MC-7): the Galerkin rows of each ion's content and of the angular
+			 * momentum (meq::ContentSystem), whose unknowns -- each ion's N_s
+			 * and omega on the face-knot basis -- are BORDER UNKNOWNS of the one
+			 * bordered Newton beside the labels and the gauge's knots, and whose
+			 * rows are border rows of its merit. phi at every point is the
+			 * source's quasineutrality root (meq::ContentSource). Before every
+			 * residual evaluation the solver installs the unknowns in the source
+			 * and evaluates the rows at the volume's moments.
 			 *
-			 * Read by every solve until an empty set clears it. Refused at the
-			 * solve under a Device, beside an anisotropy, a prescribed plasma
-			 * current, free coil currents or an X-point unknown, and for a
-			 * source that is not a ContentSource.
+			 * Read by every solve until a null clears it. Refused at the solve
+			 * under a Device, beside an anisotropy, a prescribed plasma current,
+			 * free coil currents or an X-point unknown, and for a source that is
+			 * not a ContentSource.
 			 */
-			void setContentRows( std::vector<std::shared_ptr<ContentRows const>> rows );
+			void setContentSystem( std::shared_ptr<ContentSystem const> system );
+			ContentSystem const *contentSystem() const { return contentSystemValue.get(); }
 
-			/// The rank-K correction on (the default) or off: off is the
-			/// control that measures what dN/dx is worth to Newton's rate.
-			void setContentCorrection( bool on );
+			/// The unknowns to start a solve from, ContentSystem::size() of
+			/// them; empty: the seed, the rows at e^A = 1 solved block by block.
+			void setContentUnknowns( std::vector<double> unknowns );
 
-			/**
-			 * THE BAND RE-SOLVED INSIDE EACH RESIDUAL EVALUATION, where the
-			 * content source's phi varies along the lines -- a TEMPORARY
-			 * exception to "one Newton", the user's (MANTA-EQUILIBRIUM-
-			 * PLAN.md section 8.5.2; meq::ContentBand). Before each residual
-			 * the band is solved on the iterate's psi~ at the labels and N in
-			 * force and installed as the source's line map; the step carries
-			 * s's state dependence through the band's tangent. THE FIX IS
-			 * MC-7b's band in the Newton. Null clears it. Host only, the fixed
-			 * tau only until the reconstruction's tau-motion carries F's s.
-			 */
-			void setContentBand( std::shared_ptr<ContentBand> band );
-			ContentBand const *contentBand() const { return contentBandValue.get(); }
-
-			/**
-			 * N_s AS BORDER UNKNOWNS, the content rows M( s( x, N ) ) N - b
-			 * as residual rows -- TEMPORARY WITH THE INNER BAND SOLVE: with
-			 * phi varying along lines the band reads N and N's rows read the
-			 * band's s, so N is no closed form of the state. On wherever a
-			 * band is set; selectable where phi is uniform, the check that the
-			 * bordered and the explicit forms solve alike. Under MC-7b, the
-			 * band's X Newton unknowns, N is explicit again.
-			 */
-			void setContentBordered( bool on );
-			bool contentIsBordered() const;
-
-			/// Each species' band entries of N to start a bordered solve from;
-			/// empty: the rows' explicit solve at the start, s read at the
-			/// midplane where no band has been solved.
-			void setContentEntries( std::vector<std::vector<double>> entries );
-
-			/// Each species' band entries N where the last residual evaluation
-			/// left them, and the Galerkin moments M( x ) N - b relative to
-			/// max |b| there: zero to the solve's rounding by construction.
+			/// The unknowns where the last residual evaluation left them, the
+			/// electrons' moments there (their content, an output), and each
+			/// block's rows relative to its max |b|.
 			struct ContentState
 			{
-				std::vector<std::vector<double>> entries;
-				std::vector<double> relativeMomentMiss;
+				std::vector<double> unknowns;
+				std::vector<double> electronMoments;
+				std::vector<double> relativeMiss;
 				/// Content refreshes the last solve made.
 				int refreshes = 0;
-				/// Steps that carried the rank-K correction.
+				/// Newton steps that carried the content rows.
 				int correctedSteps = 0;
-				/// The inner band solve's cost (setContentBand()): solves, their
-				/// Newton steps and seconds, and the seconds each step's band
-				/// tangent and its extra back-solves took.
-				std::size_t bandSolves = 0;
-				std::size_t bandNewtonSteps = 0;
-				double bandSeconds = 0.0;
-				double tangentSeconds = 0.0;
-				std::size_t tangentColumns = 0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
-			/// M( @a state ) @a entries, species by species, at the labels and
-			/// gauge in force: the Galerkin moments a state holds for given
-			/// band entries of N -- what a content handed in must equal for
-			/// that state to answer it.
-			std::vector<std::vector<double>> contentMoments( mfem::Vector const &state,
-			                                                 std::vector<std::vector<double>> const &entries );
+			/// The rows at @a state for @a unknowns, with their derivatives at
+			/// fixed moments (ContentSystem::evaluate()), at the labels and
+			/// gauge in force: what a test differences.
+			ContentSystem::Evaluation contentRows( mfem::Vector const &state, std::vector<double> const &unknowns );
 
-			/// The content rows' covectors applied, d( M N )/dx @a direction, K
-			/// numbers in species blocks, at N as the last residual left it:
-			/// what the Newton step's rank-K correction reads, for a test to
-			/// hold against contentMoments() differenced.
+			/// The rows' state covectors applied, d( rows )/dx @a direction, at
+			/// the unknowns in force.
 			std::vector<double> applyContentRows( mfem::Vector const &state, mfem::Vector const &direction );
 
-			/**
-			 * MaNTA's G'S INPUTS AT A SOLVED STATE, APPLIED (section 8.5.5):
-			 * dR along a direction of each species' content, N re-solved
-			 * explicitly -- C M^-1 db -- with the state, labels and gauge
-			 * held. @a directions one per species, on the content's knots;
-			 * an empty one is zero.
-			 */
-			void applyContentDerivative( mfem::Vector const &state, std::vector<BandProfile> const &directions,
-			                             mfem::Vector &out );
+			/// dR/du @a du at fixed state, labels and gauge: the unknowns' columns
+			/// C, a following tau's face share with them.
+			void applyContentUnknowns( mfem::Vector const &state, std::vector<double> const &du, mfem::Vector &out );
 
-			/// dR along a direction of phi: the source's direct derivative and
-			/// N's chain through M, C ( -M^-1 dM N ).
-			void applyPotentialDerivative( mfem::Vector const &state, LinePotentialTable const &direction,
-			                               mfem::Vector &out );
+			/// d( rows )/d( unknowns ), the moments' chain included, row-major.
+			std::vector<double> contentRowJacobian( mfem::Vector const &state );
 
 			/**
-			 * A DIRECTION OF MaNTA's INPUTS ON THE CONTENT ROUTE
-			 * (MANTA-EQUILIBRIUM-PLAN.md sections 8.5.5 and 8.5.9): each
-			 * species' content, phi, and the tables the source reads by slot
-			 * -- each species' temperature and omega -- at once. An empty part
-			 * is zero. Beside a source that is not a content source only the
-			 * tables are read.
+			 * A DIRECTION OF MaNTA's INPUTS ON THE CONTENT ROUTE (sections
+			 * 8.5.5 and 8.5.9): each ion's content moments, the angular
+			 * momentum's, and the tables the source reads by slot -- the
+			 * temperatures -- at once. An empty part is zero.
 			 */
 			struct ContentDirection
 			{
-				/// One a species, on its content's own knots; empty, or an
-				/// empty one, is zero.
-				std::vector<BandProfile> contents;
-				/// phi's direction; null is zero.
-				LinePotentialTable const *potential = nullptr;
+				/// One an ion, in ContentSystem::ions()' order, each the basis's
+				/// size; empty, or an empty one, is zero.
+				std::vector<std::vector<double>> contents;
+				std::vector<double> angularMomentum;
 				/// The tables moved, and their direction laid out by
 				/// tableEntryOffsets( tables ).
 				std::vector<SplineProfile const *> tables;
@@ -3894,39 +3838,38 @@ namespace meq
 
 			/**
 			 * dR ALONG @a direction AT FIXED STATE, LABELS AND GAUGE KNOTS:
-			 * the source's direct part -- phi's and the tables', a following
-			 * tau's face share with it -- and N's chain C dN/dp, N re-solved
-			 * explicitly: dN = M^-1 db for the contents and -M^-1 d( M ) N
-			 * for phi and the tables, which reach M through e^A. The
-			 * right-hand side of MaNTA's tier-1 response (-J^-1 of it through
-			 * the held linearisation, linearisedTangent()).
-			 * @throws std::logic_error without content rows.
+			 * the tables' direct part, a following tau's face share with it,
+			 * and the unknowns' chain C du, du = -A^-1 d( rows )/dp with the
+			 * rows held. The right-hand side of MaNTA's tier-1 response.
+			 * @throws std::logic_error without a content system.
 			 */
 			void applyContentDirection( mfem::Vector const &state, ContentDirection const &direction,
 			                            mfem::Vector &out );
 
 			/**
-			 * N's MOTION, every species' rows' entries in turn, along a state
-			 * direction @a dx with the labels and the gauge's knots moving by
-			 * @a dAxis, @a dBoundary and @a dKnots (empty for none) and the
-			 * inputs along @a direction: V^T dx, the borders' chain and the
-			 * inputs', what F moves by beside them wherever it is read off
-			 * the state (meq::Run::mirrorDataDirection()). At the held
-			 * linearisation's step where it is at @a state.
+			 * THE UNKNOWNS' MOTION along a state direction @a dx with the labels
+			 * and the gauge's knots moving by @a dAxis, @a dBoundary and
+			 * @a dKnots (empty for none) and the inputs along @a direction:
+			 * -A^-1 ( B dx + the borders' + the inputs' ), the rows held. At the
+			 * held linearisation's step where it is at @a state.
 			 */
 			std::vector<double> contentEntriesDirection( mfem::Vector const &state, mfem::Vector const &dx,
 			                                             double dAxis, double dBoundary,
 			                                             std::vector<double> const &dKnots,
 			                                             ContentDirection const &direction );
 
-			/// The rows' entries @a entries -- contentEntriesDirection()'s
-			/// layout -- as each species' N( Psi ), linear in them.
-			std::vector<std::shared_ptr<SplineProfile const>> contentPrefactorProfiles(
-				std::vector<double> const &entries ) const;
+			/// Unknowns @a unknowns -- contentEntriesDirection()'s layout -- as
+			/// each ion's N( Psi ) and omega( Psi ), linear in them.
+			struct ContentProfiles
+			{
+				std::vector<std::shared_ptr<SplineProfile const>> prefactors;
+				std::shared_ptr<SplineProfile const> rotation;
+			};
+			ContentProfiles contentUnknownProfiles( std::vector<double> const &unknowns ) const;
 
-			/// N re-solved explicitly at @a state, the labels and the crossing
-			/// the source holds: what a residual at @a state reads. Nothing
-			/// without content rows.
+			/// The unknowns installed and the rows evaluated at @a state, the
+			/// labels and the crossing the source holds: what a residual at
+			/// @a state reads. Nothing without a content system.
 			void refreshContentAt( mfem::Vector const &state );
 
 			/**
@@ -4037,7 +3980,7 @@ namespace meq
 
 			/**
 			 * reconstructFields()'s @a motion for the inputs moving along
-			 * @a direction -- the tables, phi -- and N's entries by
+			 * @a direction -- the tables -- and the content unknowns by
 			 * @a contentEntries (contentEntriesDirection()'s; empty for none):
 			 * d( dF/dpsi ) of each, as the parameter columns' face term reads
 			 * them, inside values where the cut rule applies. Empty without a
@@ -9914,7 +9857,7 @@ namespace meq
 			struct RetainedLinearisation;
 			std::shared_ptr<RetainedLinearisation> retained;
 
-			// ---- MC-7's content rows (GradShafranovContent.cpp) ----
+			// ---- MC-7's content rows, route A (GradShafranovContent.cpp) ----
 
 			/// One point of the plasma's source rule: its area element's
 			/// weight, and whether it is a cut element's inside point (already
@@ -9937,152 +9880,109 @@ namespace meq
 			/// content moments' own rule (contentMomentRuleOrder()), the cut
 			/// elements on the cut rule as the residual reads them.
 			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const;
-			/// The moments' rule order: the rows' largest Legendre degree's.
+			/// The moments' rule order: the Legendre degree's.
 			int contentMomentOrder() const;
 			/// The two, on the residual's fixed rule ( @a order < 0 ) or on
 			/// a rule of @a order.
 			void plasmaPointsAt( mfem::Vector const &state, std::vector<PlasmaPoint> &out, int order ) const;
 
-			/// The content source the rows are for, or null without rows.
-			/// @throws std::logic_error for rows beside another source.
+			/// The content source the system is for, or null without one.
+			/// @throws std::logic_error for a system beside another source.
 			ContentSource *contentSource() const;
 
 			/// What content rows refuse, in one place.
 			void requireContentRows( char const *caller ) const;
 
-			/// Each species' M at @a state, its explicit solve, and N_s
-			/// installed; nothing while contentHold.
+			/// The volume's moments at @a state (ContentSystem's layout); with
+			/// @a unit at e^A = 1, read without the source.
+			std::vector<double> assembleContentMoments( mfem::Vector const &state, bool unit ) const;
+			/// The unknowns as the source's profiles.
+			void installContentUnknowns( std::vector<double> const &unknowns );
+			/// The seed: the rows at e^A = 1, block by block.
+			void seedContent( mfem::Vector const &state );
+			/// The unknowns installed and the rows evaluated at @a state;
+			/// nothing while contentHold.
 			void refreshContent( mfem::Vector const &state );
-			void assembleContentMatrices( mfem::Vector const &state,
-			                              std::vector<std::vector<double>> &out ) const;
 
-			/// A Newton step's rank-K pieces (section 8.5.4).
+			/// A Newton step's content pieces (section 8.5.4): the bordered
+			///   [ J  C ] [ y ]   [ r   ]
+			///   [ B  A ] [ n ] = [ r_N ]
+			/// by the Schur complement A - B J^-1 C, and for the held
+			/// linearisation the unknowns eliminated, J + C V^T, V^T = -A^-1 B,
+			/// by Woodbury.
 			struct ContentStep
 			{
 				std::size_t size = 0;
+				/// Each block's first unknown: the ions', then omega's.
 				std::vector<std::size_t> offset;
-				/// Each species' first Legendre moment in the moments' count.
-				std::vector<std::size_t> momentOffset;
-				std::vector<mfem::Vector> columns;
-				std::vector<mfem::Vector> rows;
-				std::vector<mfem::Vector> solved;
+				std::vector<mfem::Vector> columns;   ///< C
+				std::vector<mfem::Vector> rows;      ///< B
+				std::vector<mfem::Vector> solved;    ///< J^-1 C
 				std::vector<double> againstAxis;
 				std::vector<double> againstBoundary;
 				std::vector<std::vector<double>> againstKnot;
+				/// A, size x size, and its LU.
+				std::vector<double> fullMatrix, aLu;
+				std::vector<std::size_t> aPivot;
+				/// d( rows )/d( moments ), size x moments: what a table moves
+				/// the rows by.
+				std::vector<double> rowsOfMoments;
+				/// Woodbury's S = I + V^T Y.
 				std::vector<double> lu;
 				std::vector<std::size_t> pivot;
-				/// Each species' M where the step was taken, so that V^T reads
-				/// the step's own and not a later refresh's.
-				std::vector<std::vector<double>> matrices;
-
-				/*
-				 * THE BORDERED FORM'S PIECES (setContentBordered()): N in the
-				 * border and, with a band, s's chain. The augmented step solves
-				 *   [ J + U_f D_f   E ] [ y ]   [ r   ]
-				 *   [ B + P D_f     A ] [ n ] = [ r_N ]
-				 * with U_f = dR/ds Shat_f the flux data's columns, D_f psi~'s
-				 * functional at the band's flux nodes, E = C + dR/ds Shat_N,
-				 * P and A's s parts the rows' through Shat, by the small
-				 * system on ( f = D_f y, n ) after J^-1 of each column.
-				 */
-				bool bordered = false;
-				std::vector<double> fullMatrix;          ///< A, K x K
-				std::vector<mfem::Vector> fluxColumns;   ///< U_f
-				std::vector<mfem::Vector> fluxSolved;    ///< J^-1 U_f
-				std::vector<std::vector<double>> fluxRows;   ///< P's columns, K each
-				std::vector<double> fluxR, fluxZ;        ///< the band's flux nodes
-				/// Their location, found once a step and read by every D_f.
-				std::shared_ptr<PointLocator> fluxLocator;
-				/// The borders' s-columns dR/ds Shat d_p and their J^-1.
-				mfem::Vector axisS, boundaryS, axisSSolved, boundarySSolved;
-				std::vector<mfem::Vector> knotS, knotSSolved;
-				std::vector<double> small;               ///< the small system's LU
+				/// The Schur complement's LU.
+				std::vector<double> small;
 				std::vector<std::size_t> smallPivot;
-				/// The iterate the step linearises at: D_f's reconstruction
-				/// tangent reads it.
-				mfem::Vector at;
-				/// UNDER A FOLLOWING tau, psi~'s motion at the flux nodes with
-				/// tau's, F moving along each unknown at a fixed state: each
-				/// flux direction's (T_f), each N entry's (T_N), each border's.
-				std::vector<std::vector<double>> tauFlux, tauN, tauKnot;
-				std::vector<double> tauAxis, tauBoundary;
 			};
 			void prepareContentStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
 			                         std::vector<double> const &gaugeR, ContentStep &step );
-			/// The cut rule's own motion in the content rows and the labels'
+			/// The cut rule's own motion in the moments' rows and the labels'
 			/// columns: on each cut element, the rule's points and weights
-			/// moving with the level set (SourceIntegrator::ruleMotion()), the
-			/// term the interior derivative at fixed points leaves out.
-			void addContentRuleMotion( mfem::Vector const &state, ContentStep const &step,
-			                           std::vector<mfem::Vector> &momentRows, std::vector<double> &axis,
-			                           std::vector<double> &boundary ) const;
+			/// moving with the level set (SourceIntegrator::ruleMotion()).
+			void addContentRuleMotion( mfem::Vector const &state, std::vector<mfem::Vector> &momentRows,
+			                           std::vector<double> &axis, std::vector<double> &boundary ) const;
 			std::vector<double> contentVt( ContentStep const &step, mfem::Vector const &z ) const;
-			/// The content step at @a state, N refreshed there: the held
+			/// The content step at @a state, the rows refreshed there: the held
 			/// linearisation's where it is at @a state, else assembled.
 			std::shared_ptr<ContentStep const> contentStepAt( mfem::Vector const &state );
-			/// dN along @a direction at fixed state: M^-1 db, and -M^-1 d( M ) N
-			/// for phi and the tables.
+			/// d( rows )/dp along @a direction at fixed state and unknowns.
+			std::vector<double> contentInputRows( mfem::Vector const &state, ContentStep const &step,
+			                                      ContentDirection const &direction );
+			/// du along @a direction at fixed state: -A^-1 d( rows )/dp.
 			std::vector<double> contentParameterChain( mfem::Vector const &state, ContentStep const &step,
 			                                           ContentDirection const &direction );
-			/// The content rows' columns' face term under a following tau.
+			/// The unknowns' columns' face term under a following tau.
 			std::function<bool( double, double, double, double * )> contentFaceColumns(
 				std::vector<std::size_t> const &offset ) const;
-			std::vector<double> contentChain( ContentStep const &step, std::vector<double> const &dMN ) const;
+			std::vector<double> contentChain( ContentStep const &step, std::vector<double> const &dRows ) const;
 			void factorContentStep( ContentStep &step ) const;
 			/// z <- ( J + C V^T )^-1 J z, plus Y S^-1 @a chain where given.
 			void correctWithContent( ContentStep const &step, mfem::Vector &z,
 			                         std::vector<double> const *chain = nullptr ) const;
-
-			/// The bordered form's s pieces at the band in force: the flux
-			/// columns, the borders' s-columns, P and A's s parts.
-			void prepareContentBandStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
-			                             std::vector<double> const &gaugeR, ContentStep &step );
-			/// psi~'s direction at the band's flux nodes, the reconstruction's
-			/// tangent at the step's iterate: D_f @a direction, and under a
-			/// following tau tau's motion with F's own along @a motion.
-			std::vector<double> contentFluxFunctional( ContentStep const &step, mfem::Vector const &direction,
-			                                           SourceMotion const &motion = {} );
 			/// A dense row-major LU with partial pivoting, and its solve.
 			static void luFactorDense( std::vector<double> &a, std::size_t n, std::vector<std::size_t> &pivot );
 			static std::vector<double> luSolveDense( std::vector<double> const &lu,
 			                                         std::vector<std::size_t> const &pivot,
 			                                         std::vector<double> const &b );
-			/// The small system's LU, from the solved columns.
+			/// The Schur complement's LU, from the solved columns.
 			void factorBorderedStep( ContentStep &step );
-			/// The augmented solve of a back-solve z0 = J^-1 c with content
-			/// rows' right-hand side @a g: z <- y, @a n the N part; @a tau, a
-			/// border's own psi~ motion at the flux nodes through tau.
+			/// The bordered solve of a back-solve z0 = J^-1 c with the rows'
+			/// right-hand side @a g: z <- y, @a n the unknowns' part.
 			void correctBordered( ContentStep const &step, mfem::Vector &z, std::vector<double> const &g,
-			                      std::vector<double> &n, std::vector<double> const *tau = nullptr );
+			                      std::vector<double> &n ) const;
 
-			/// The continuous psi~ of a state, psi* and q* reconstructed at its
-			/// own frozen tau and interpolated: what the band's flux reads.
-			std::shared_ptr<mfem::GridFunction> iterateContinuousPotential( mfem::Vector const &state );
-			/// The same of a direction: linear at the fixed tau; under a
-			/// following tau the reconstruction's tangent at @a base, tau
-			/// moving with psi_h's direction and with F along @a motion.
-			std::shared_ptr<mfem::GridFunction> continuousPotentialDirection( mfem::Vector const &direction,
-			                                                                  SourceMotion const &motion,
-			                                                                  mfem::Vector const &base );
-			/// The band at @a state, its N and labels as they stand, installed
-			/// as the source's line map, and every plasma point primed.
-			void resolveContentBand( mfem::Vector const &state );
-
-			std::shared_ptr<ContentBand> contentBandValue;
-			bool contentBorderedChoice = false;
-			/// M N - b at the last refresh, K in species blocks, and its
-			/// rows relative to each species' max |b|, the merit's share
-			/// once scaled by contentMeritWeight.
+			/// The rows at the last refresh, less b, and relative to each
+			/// block's max |b|: the merit's share once scaled by
+			/// contentMeritWeight.
 			std::vector<double> contentRowResidual;
 			std::vector<double> contentConstraintValue;
 			/// The cold merit's scale on the relative rows: set once the cold
 			/// reference is, zero before.
 			double contentMeritWeight = 0.0;
 
-			std::vector<std::shared_ptr<ContentRows const>> contentRowsValue;
-			bool contentCorrectionOn = true;
+			std::shared_ptr<ContentSystem const> contentSystemValue;
 			/// Held while a differenced border column evaluates residuals: the
-			/// column is then dR/dp at fixed N, and N's chain is added after.
+			/// column is then dR/dp at fixed unknowns, and their chain is added after.
 			bool contentHold = false;
 			/// contentHold for a scope.
 			struct ContentHoldGuard
@@ -10095,8 +9995,8 @@ namespace meq
 				bool saved;
 			};
 			ContentState contentStateValue;
-			std::vector<std::vector<double>> contentMatrices;
-			std::vector<std::vector<double>> contentEntries;
+			/// The unknowns in force, ContentSystem::size().
+			std::vector<double> contentEntries;
 
 			/// Bumped by everything that overwrites the hybridization's local
 			/// blocks; a linearisation records it and is stale once it moves.

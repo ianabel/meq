@@ -447,6 +447,11 @@ namespace meq
 		if ( !anyPositive || !anyNegative )
 			throw std::invalid_argument( "meq::RotatingSource: the species must carry charges of both signs, or quasineutrality has no solution" );
 
+		checkNeutrality();
+	}
+
+	void RotatingSource::checkNeutrality() const
+	{
 		// The closures are derived from Sum_s Z_s n_s0 = 0 and are simply wrong
 		// without it -- not inaccurate, wrong -- so this is a throw and not a
 		// warning. neutralisingDensity() is how a caller builds a conforming set.
@@ -464,6 +469,31 @@ namespace meq
 				throw std::invalid_argument( "meq::RotatingSource: the species violate charge neutrality on the reference curve at psi = "
 					+ std::to_string( psi ) + "; sum of Z_s n_s0 is " + std::to_string( residual ) );
 		}
+	}
+
+	void RotatingSource::replaceProfiles( std::vector<std::shared_ptr<Profile const>> densities,
+	                                      std::shared_ptr<Profile const> omega )
+	{
+		if ( densities.size() != speciesData.size() )
+			throw std::invalid_argument( "meq::RotatingSource::replaceProfiles: one density a species" );
+		for ( auto const &d : densities )
+			requireProfile( d, "a density profile" );
+		std::vector<std::shared_ptr<Profile const>> saved;
+		for ( Species &s : speciesData )
+			saved.push_back( s.density );
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+			speciesData[ s ].density = densities[ s ];
+		try
+		{
+			checkNeutrality();
+		}
+		catch ( ... )
+		{
+			for ( std::size_t s = 0; s < speciesData.size(); ++s )
+				speciesData[ s ].density = saved[ s ];
+			throw;
+		}
+		omegaProfile = std::move( omega );
 	}
 
 	template <typename T>
@@ -1630,9 +1660,8 @@ namespace meq
 		return true;
 	}
 
-	void RotatingSource::appendTableDerivativesOfDFdPsiAt( double radius, double psi, double scale,
-	                                                       std::vector<SplineProfile const *> const &tables,
-	                                                       std::vector<TableDerivative> &out ) const
+	std::array<double, RotatingSource::sensitivityOfDFdPsiWidth> RotatingSource::profileDerivativesOfDFdPsi(
+		double radius, double psi ) const
 	{
 		/*
 		 * A TANGENT PER PROFILE VALUE, SLOPE AND CURVATURE: species s's
@@ -1640,7 +1669,7 @@ namespace meq
 		 * at 6 maxSpecies and the two after. The half-delta is held: a
 		 * crossing is no table here.
 		 */
-		constexpr int width = 6*static_cast<int>( maxSpecies ) + 3;
+		constexpr int width = static_cast<int>( sensitivityOfDFdPsiWidth );
 		using D = Eigen::AutoDiffScalar<Eigen::Matrix<double, width, 1>>;
 		auto seeded = []( double value, int index ) { return D( value, width, index ); };
 		Samples<double> const base = sampleAt( psi );
@@ -1662,19 +1691,32 @@ namespace meq
 		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 		halfDelta( radius, psi, h, hPrime, hDoublePrime );
 		Eigen::Matrix<double, width, 1> const d =
-			scale*dFdPsiDual( radius, psi, x, base, D( h ), D( hPrime ), D( hDoublePrime ), h ).derivatives();
+			dFdPsiDual( radius, psi, x, base, D( h ), D( hPrime ), D( hDoublePrime ), h ).derivatives();
+		std::array<double, sensitivityOfDFdPsiWidth> out{};
+		for ( int i = 0; i < width; ++i )
+			out[ static_cast<std::size_t>( i ) ] = d( i );
+		return out;
+	}
 
+	void RotatingSource::appendTableDerivativesOfDFdPsiAt( double radius, double psi, double scale,
+	                                                       std::vector<SplineProfile const *> const &tables,
+	                                                       std::vector<TableDerivative> &out ) const
+	{
+		std::array<double, sensitivityOfDFdPsiWidth> d = profileDerivativesOfDFdPsi( radius, psi );
+		for ( double &v : d )
+			v *= scale;
+		int const omegaAt = static_cast<int>( 6*maxSpecies );
 		TableWeights scratch;
 		for ( std::size_t s = 0; s < speciesData.size(); ++s )
 		{
 			int const at = static_cast<int>( 6*s );
-			appendTableDerivatives( *speciesData[ s ].temperature, psi, d( at ), d( at + 1 ), d( at + 2 ), tables, out,
+			appendTableDerivatives( *speciesData[ s ].temperature, psi, d[ static_cast<std::size_t>( at ) ], d[ static_cast<std::size_t>( at + 1 ) ], d[ static_cast<std::size_t>( at + 2 ) ], tables, out,
 			                        scratch );
-			appendTableDerivatives( *speciesData[ s ].density, psi, d( at + 3 ), d( at + 4 ), d( at + 5 ), tables, out,
+			appendTableDerivatives( *speciesData[ s ].density, psi, d[ static_cast<std::size_t>( at + 3 ) ], d[ static_cast<std::size_t>( at + 4 ) ], d[ static_cast<std::size_t>( at + 5 ) ], tables, out,
 			                        scratch );
 		}
 		if ( omegaProfile )
-			appendTableDerivatives( *omegaProfile, psi, d( omegaAt ), d( omegaAt + 1 ), d( omegaAt + 2 ), tables, out,
+			appendTableDerivatives( *omegaProfile, psi, d[ static_cast<std::size_t>( omegaAt ) ], d[ static_cast<std::size_t>( omegaAt + 1 ) ], d[ static_cast<std::size_t>( omegaAt + 2 ) ], tables, out,
 			                        scratch );
 		// dFdPsi() reads g g' through its slope.
 		appendTableDerivatives( *ggPrimeProfile, psi, 0.0, scale, tables, out, scratch );

@@ -579,34 +579,39 @@ namespace
 
 	/*
 	 * apply_response()'s directions: a dict, or a list of them, each with
-	 * any of "contents" {species: meq.BandTable}, "bands" {slot:
-	 * meq.BandTable}, "potential" ( s, meq.BandTable ) and "tables" {slot:
-	 * entries}, as meq::Run::InputDirection.
+	 * any of "contents" {ion: meq.BandTable of moments}, "angular_momentum"
+	 * (a meq.BandTable of moments), "ion_temperature" and
+	 * "electron_temperature" (meq.BandTable), "bands" {slot: meq.BandTable}
+	 * and "tables" {slot: entries}, as meq::Run::InputDirection.
 	 */
 	meq::Run::InputDirection inputDirection( py::dict const &from )
 	{
-		static char const *const known[] = { "contents", "bands", "potential", "tables" };
+		static char const *const known[] = { "contents", "angular_momentum", "ion_temperature",
+		                                     "electron_temperature", "bands", "tables" };
 		for ( auto const &item : from )
 		{
 			std::string const key = py::cast<std::string>( item.first );
 			if ( std::find_if( std::begin( known ), std::end( known ),
 			                   [ &key ]( char const *k ) { return key == k; } ) == std::end( known ) )
 				throw ConfigFailure( "meq: a response direction has no part \"" + key
-				                     + "\"; its parts are contents, bands, potential and tables" );
+				                     + "\"; its parts are contents, angular_momentum, ion_temperature, "
+				                     "electron_temperature, bands and tables" );
 		}
 		meq::Run::InputDirection out;
+		auto band = [ & ]( char const *key, meq::BandProfile &to )
+		{
+			if ( from.contains( key ) && !from[ key ].is_none() )
+				to = py::cast<meq::BandProfile>( from[ key ] );
+		};
 		if ( from.contains( "contents" ) && !from[ "contents" ].is_none() )
 			for ( auto const &item : py::cast<py::dict>( from[ "contents" ] ) )
 				out.contents[ py::cast<std::string>( item.first ) ] = py::cast<meq::BandProfile>( item.second );
+		band( "angular_momentum", out.angularMomentum );
+		band( "ion_temperature", out.ionTemperature );
+		band( "electron_temperature", out.electronTemperature );
 		if ( from.contains( "bands" ) && !from[ "bands" ].is_none() )
 			for ( auto const &item : py::cast<py::dict>( from[ "bands" ] ) )
 				out.bands[ py::cast<std::string>( item.first ) ] = py::cast<meq::BandProfile>( item.second );
-		if ( from.contains( "potential" ) && !from[ "potential" ].is_none() )
-		{
-			py::tuple const pair = py::cast<py::tuple>( from[ "potential" ] );
-			out.potential.s = py::cast<std::vector<double>>( pair[ 0 ] );
-			out.potential.values = py::cast<meq::BandProfile>( pair[ 1 ] );
-		}
 		if ( from.contains( "tables" ) && !from[ "tables" ].is_none() )
 			for ( auto const &item : py::cast<py::dict>( from[ "tables" ] ) )
 				out.tables.push_back( { py::cast<std::string>( item.first ),
@@ -624,15 +629,16 @@ namespace
 
 	/*
 	 * resolve()'s arguments as a meq::SessionInput: `profiles` as the
-	 * constructors take them, `species` as {name: {"maxwellians": [{"density",
-	 * "temperature", "rotation"}, ...], "numerical": {"cells",
+	 * constructors take them, `species` as {name: {"maxwellians": [{"content",
+	 * "density", "temperature", "rotation"}, ...], "numerical": {"cells",
 	 * "connectivity", "degree", "basis", "geometry", "values"}}} with every
-	 * profile a meq.BandTable on the
-	 * band, and `potential` as ( s, meq.BandTable ) -- the content of DM3, its
-	 * parts the run cannot read yet refused there by name.
+	 * profile a meq.BandTable on the band -- a content as its moments --
+	 * and `angular_momentum` the angular momentum's moments, a meq.BandTable:
+	 * the content of DM3 under route A, its parts the run cannot read yet
+	 * refused there by name.
 	 */
 	meq::SessionInput sessionInput( py::dict const &profiles, py::object const &species,
-	                                py::object const &potential )
+	                                py::object const &angularMomentum )
 	{
 		meq::SessionInput input;
 		splitProfiles( profiles, input.profiles, input.bandProfiles );
@@ -664,12 +670,8 @@ namespace
 					out.numerical.values = py::cast<meq::BandProfile>( f[ "values" ] );
 				}
 			}
-		if ( !potential.is_none() )
-		{
-			py::tuple const pair = py::cast<py::tuple>( potential );
-			input.potential.s = py::cast<std::vector<double>>( pair[ 0 ] );
-			input.potential.values = py::cast<meq::BandProfile>( pair[ 1 ] );
-		}
+		if ( !angularMomentum.is_none() )
+			input.angularMomentum = py::cast<meq::BandProfile>( angularMomentum );
 		return input;
 	}
 }
@@ -1248,7 +1250,7 @@ PYBIND11_MODULE( _meq, m )
 		          }
 		          return out;
 		      },
-		      "A content-driven session's midplane densities N_s by species: ( Psi, "
+		      "A content-driven session's ion midplane densities N_s by species: ( Psi, "
 		      "N_s, dN_s/dPsi ) at the Hermite knots the content rows solved for, "
 		      "in m^-3. Empty off a content-driven session." )
 		.def_property_readonly( "delivered_contents", []( Snapshot const &s )
@@ -1266,7 +1268,68 @@ PYBIND11_MODULE( _meq, m )
 		      "differs from the content asked for by the rows' error: about "
 		      "1e-2 at degree 2 and 2e-3 at degree 3, worst at the band's outer "
 		      "edge, and not falling as the mesh is refined. Contents held line "
-		      "by line, to MEQ's accuracy target, are a later stage's (MC-7b)." );
+		      "by line, to MEQ's accuracy target, are a later stage's (MC-7b)." )
+		.def_property_readonly( "content_unknowns", []( Snapshot const &s )
+		      {
+		          return numbers( s.held->contentUnknowns, { static_cast<py::ssize_t>( s.held->contentUnknowns.size() ) } );
+		      },
+		      "A content-driven session's unknowns, each ion's N_s then omega on the "
+		      "face-knot basis (value and psi_n-slope a knot). Empty off one." )
+		.def_property_readonly( "electron_moments", []( Snapshot const &s )
+		      {
+		          return numbers( s.held->contentElectronMoments,
+		                          { static_cast<py::ssize_t>( s.held->contentElectronMoments.size() ) } );
+		      },
+		      "The electrons' content found, as its moments against the face-knot "
+		      "basis, in the contents' layout: an output, MaNTA's check against "
+		      "Sum_s Z_s of the ions'." )
+		.def_property_readonly( "content_lines", []( Snapshot const &s ) -> py::object
+		      {
+		          std::vector<meq::EquilibriumSnapshot::ContentLine> const &lines = s.held->contentLines;
+		          if ( lines.empty() )
+		              return py::none();
+		          py::ssize_t const n = static_cast<py::ssize_t>( lines.size() );
+		          py::ssize_t const nodes = static_cast<py::ssize_t>( lines.front().phi.size() );
+		          std::vector<double> omega, omegaX, phi, phiX;
+		          for ( auto const &line : lines )
+		          {
+		              omega.push_back( line.omega );
+		              omegaX.push_back( line.omegaX );
+		              phi.insert( phi.end(), line.phi.begin(), line.phi.end() );
+		              phiX.insert( phiX.end(), line.phiX.begin(), line.phiX.end() );
+		          }
+		          py::dict out, nHat, nHatX, nj, njX;
+		          for ( auto const &entry : lines.front().prefactor )
+		          {
+		              std::string const &name = entry.first;
+		              std::vector<double> v, vx, d, dx;
+		              for ( auto const &line : lines )
+		              {
+		                  v.push_back( line.prefactor.at( name ) );
+		                  vx.push_back( line.prefactorX.at( name ) );
+		                  d.insert( d.end(), line.density.at( name ).begin(), line.density.at( name ).end() );
+		                  dx.insert( dx.end(), line.densityX.at( name ).begin(), line.densityX.at( name ).end() );
+		              }
+		              nHat[ py::str( name ) ] = numbers( v, { n } );
+		              nHatX[ py::str( name ) ] = numbers( vx, { n } );
+		              nj[ py::str( name ) ] = numbers( d, { n, nodes } );
+		              njX[ py::str( name ) ] = numbers( dx, { n, nodes } );
+		          }
+		          out[ "omega" ] = numbers( omega, { n } );
+		          out[ "domega_dx" ] = numbers( omegaX, { n } );
+		          out[ "phi_j" ] = numbers( phi, { n, nodes } );
+		          out[ "dphi_j_dx" ] = numbers( phiX, { n, nodes } );
+		          out[ "n_hat" ] = nHat;
+		          out[ "dn_hat_dx" ] = nHatX;
+		          out[ "n_j" ] = nj;
+		          out[ "dn_j_dx" ] = njX;
+		          return std::move( out );
+		      },
+		      "Route A's outputs on lines()' lines, a content-driven session's (None "
+		      "off one): 'omega' (rad/s), 'phi_j' at the s nodes (V; the throats the "
+		      "first and the last), by species 'n_hat' (m^-3, the electrons' "
+		      "included) and 'n_j' at the nodes, each with its x-derivative at "
+		      "fixed s ('domega_dx', 'dphi_j_dx', 'dn_hat_dx', 'dn_j_dx')." );
 
 	py::class_<Session>( m, "Session",
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
@@ -1317,21 +1380,23 @@ PYBIND11_MODULE( _meq, m )
 		      py::arg( "band_sigma_nodes" ) = 0, py::arg( "band_sigma_domains" ) = 0,
 		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict." )
 		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
-		                     py::object const &potential, py::object const &warm )
+		                     py::object const &angularMomentum, py::object const &warm )
 		      {
 		          std::shared_ptr<meq::EquilibriumSnapshot const> start;
 		          if ( !warm.is_none() )
 		              start = py::cast<Snapshot const &>( warm ).held;
-		          self.resolve( sessionInput( profiles, species, potential ), start );
+		          self.resolve( sessionInput( profiles, species, angularMomentum ), start );
 		      },
 		      py::kw_only(), py::arg( "profiles" ) = py::dict(), py::arg( "species" ) = py::none(),
-		      py::arg( "potential" ) = py::none(), py::arg( "warm" ) = py::none(),
+		      py::arg( "angular_momentum" ) = py::none(), py::arg( "warm" ) = py::none(),
 		      "Solve again with these tables, warm from `warm` (a Snapshot of this "
 		      "session) or the state the session holds. `profiles` maps slots to "
 		      "meq.Table or meq.BandTable, the rest standing as they were; "
 		      "`species` is the content -- {name: {'maxwellians': [{'content' or 'density', "
 		      "'temperature', 'rotation'}], 'numerical': {...}}}, each profile a "
-		      "meq.BandTable -- and `potential` ( s, BandTable ), phi( psi_N, s ); "
+		      "meq.BandTable, a content as its moments against MEQ's face-knot basis -- "
+		      "and `angular_momentum` the angular momentum's moments, stated with the "
+		      "contents (route A: omega, the midplane densities and phi are MEQ's); "
 		      "what MEQ's source cannot read yet is refused. A resolve that fails "
 		      "leaves the session as it was." )
 		.def( "snapshot", []( Session &self ) { return Snapshot{ self.snapshot() }; },
@@ -1405,6 +1470,31 @@ PYBIND11_MODULE( _meq, m )
 		              d[ "R_j" ] = block( &meq::Run::ResponseLine::radius );
 		              d[ "Z_j" ] = block( &meq::Run::ResponseLine::z );
 		              d[ "B_j" ] = block( &meq::Run::ResponseLine::field );
+		              if ( lines > 0 && !r.lines.front().phi.empty() )
+		              {
+		                  d[ "omega" ] = column( &meq::Run::ResponseLine::omega );
+		                  d[ "domega_dx" ] = column( &meq::Run::ResponseLine::omegaX );
+		                  d[ "phi_j" ] = block( &meq::Run::ResponseLine::phi );
+		                  py::dict prefactor, prefactorX, density;
+		                  for ( auto const &entry : r.lines.front().prefactor )
+		                  {
+		                      std::string const &name = entry.first;
+		                      std::vector<double> v, vx, n;
+		                      for ( meq::Run::ResponseLine const &line : r.lines )
+		                      {
+		                          v.push_back( line.prefactor.at( name ) );
+		                          vx.push_back( line.prefactorX.at( name ) );
+		                          std::vector<double> const &nj = line.density.at( name );
+		                          n.insert( n.end(), nj.begin(), nj.end() );
+		                      }
+		                      prefactor[ py::str( name ) ] = numbers( v, { lines } );
+		                      prefactorX[ py::str( name ) ] = numbers( vx, { lines } );
+		                      density[ py::str( name ) ] = numbers( n, { lines, nodes } );
+		                  }
+		                  d[ "n_hat" ] = prefactor;
+		                  d[ "dn_hat_dx" ] = prefactorX;
+		                  d[ "n_j" ] = density;
+		              }
 		              d[ "psi_inner" ] = r.psiInner;
 		              d[ "psi_boundary" ] = r.psiBoundary;
 		              d[ "midplane_gauge_crossings" ] =
@@ -1420,19 +1510,21 @@ PYBIND11_MODULE( _meq, m )
 		      "MaNTA's tier-1 response, G' dp: the slots of DM4 at the session's own "
 		      "lines moved along a direction of MaNTA's inputs, linearised at the "
 		      "state the session holds, every direction through one factorisation. "
-		      "A direction is a dict of any of 'contents' {species: meq.BandTable} -- "
-		      "V' < n_s > with its psi_n-slope, on the content's knots; 'bands' {slot: "
-		      "meq.BandTable} -- 'species.<Name>.Temperature' and 'Omega' on the "
-		      "band's knots, as resolve() takes them; 'potential' ( s, meq.BandTable ) "
-		      "-- phi uniform along the lines; and 'tables' {slot: entries} -- a table "
-		      "by slot in its own entries. One dict gives one answer, a list a list. "
-		      "Each answer is a dict: per line 'psi', 'dpsi_dx', 'R_mid', 'B_mid', "
-		      "'dR_mid_dx', 'Vprime' (dV/dpsi), 'L_par_lower', 'L_par_upper', the "
-		      "throats' 'R_throat_*' and 'B_throat_*', and at the s nodes 'R_j', 'Z_j' "
-		      "and 'B_j'; the labels 'psi_inner' and 'psi_boundary', the "
-		      "'midplane_gauge_crossings', and the solver's 'state'. Forward only: "
-		      "transpose=True is refused, G'^T being deferred. A phi varying along "
-		      "the lines is refused, as resolve() refuses it." )
+		      "A direction is a dict of any of 'contents' {ion: meq.BandTable} -- the "
+		      "content's moments, on the contents' knots; 'angular_momentum' -- its "
+		      "moments likewise; 'ion_temperature' and 'electron_temperature' "
+		      "(meq.BandTable on the band's knots), T_i onto every ion's slot; 'bands' "
+		      "{slot: meq.BandTable} on the band's knots, as resolve() takes them; and "
+		      "'tables' {slot: entries} -- a table by slot in its own entries. One "
+		      "dict gives one answer, a list a list. Each answer is a dict: per line "
+		      "'psi', 'dpsi_dx', 'R_mid', 'B_mid', 'dR_mid_dx', 'Vprime' (dV/dpsi), "
+		      "'L_par_lower', 'L_par_upper', the throats' 'R_throat_*' and "
+		      "'B_throat_*', and at the s nodes 'R_j', 'Z_j' and 'B_j'; on a "
+		      "content-driven session also 'omega', 'domega_dx', 'phi_j' (V, the "
+		      "throats the first and last node), and by species 'n_hat', 'dn_hat_dx' "
+		      "and the densities at the nodes 'n_j'; the labels 'psi_inner' and "
+		      "'psi_boundary', the 'midplane_gauge_crossings', and the solver's "
+		      "'state'. Forward only: transpose=True is refused, G'^T being deferred." )
 		.def_property_readonly( "response_inputs", []( Session &self )
 		      {
 		          meq::Run::ResponseInputs const in = self.responseInputs();
@@ -1449,11 +1541,11 @@ PYBIND11_MODULE( _meq, m )
 		          out[ "contents" ] = contents;
 		          out[ "bands" ] = bands;
 		          out[ "tables" ] = tables;
-		          out[ "potential_s" ] =
-		              numbers( in.potentialNodes, { static_cast<py::ssize_t>( in.potentialNodes.size() ) } );
+		          out[ "angular_momentum" ] =
+		              numbers( in.angularMomentum, { static_cast<py::ssize_t>( in.angularMomentum.size() ) } );
 		          return out;
 		      },
 		      "What an apply_response() direction may name, and on which knots: "
-		      "'contents' {species: psi_n knots}, 'bands' {slot: psi_n knots}, "
-		      "'tables' {slot: entry count} and 'potential_s', phi's s nodes." );
+		      "'contents' {ion: psi_n knots}, 'angular_momentum' (its psi_n knots, the "
+		      "contents'), 'bands' {slot: psi_n knots} and 'tables' {slot: entry count}." );
 }

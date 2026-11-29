@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -15,16 +16,13 @@
 
 #include "meq/Accuracy.hpp"
 #include "meq/BandEdge.hpp"
-#include "meq/ContentBand.hpp"
 #include "meq/ContentSource.hpp"
 #include "meq/ExteriorDtN.hpp"
 #include "meq/GradShafranov.hpp"
-#include "meq/InverseBandField.hpp"
 #include "meq/MirrorGeometry.hpp"
 #include "meq/PointLocator.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/RotatingSource.hpp"
-#include "meq/ThroatPolygon.hpp"
 
 #include "convergence/ConvergenceHarness.hpp"
 #include "convergence/GeqReference.hpp"
@@ -34,24 +32,23 @@
 #include "unit/SlopeLadder.hpp"
 
 /*
- * MC-7, THE CONTENT-DRIVEN SOLVE ON THE MIRROR (MANTA-EQUILIBRIUM-PLAN.md
- * section 8.5), on MR-4's machine: geq's filaments subtracted, both labels at
- * their points, the box, the midplane gauge's knots as border unknowns.
+ * MC-7, ROUTE A: THE CONTENT-DRIVEN SOLVE ON THE MIRROR (MANTA-EQUILIBRIUM-
+ * PLAN.md section 8.5), on MR-4's machine: geq's filaments subtracted, both
+ * labels at their points, the box, the midplane gauge's knots as border
+ * unknowns, each ion's N_s and omega on the face-knot basis as border
+ * unknowns of the same Newton, phi the quasineutrality root at every point.
  *
  * THE CONSTRUCTION, so that the answer is known before the content-driven
- * solve runs. A first solve holds each species' midplane density N_A fixed --
- * MR-4's own tables, as band entries of the content rows' basis -- and finds
- * its state x_A. The contents that state holds for N_A are its Galerkin
- * moments, M( x_A ) n_A; handed those as MaNTA's content, the content-driven
- * solve is posed so that x_A, with N = n_A, answers it. So it must return to
- * x_A and n_A from the vacuum, to Newton's tolerance, quadratically; the
- * control without the rank-K correction is linear.
+ * solve runs. A first solve holds the unknowns fixed at u_A -- MR-4's own
+ * densities and omega, as entries of the basis -- and finds its state x_A.
+ * The rows at ( x_A, u_A ) with a zero right-hand side are the moments that
+ * state holds; handed those as MaNTA's, the content-driven solve is posed so
+ * that ( x_A, u_A ) answers it. So it must return there from the vacuum, to
+ * Newton's tolerance, quadratically.
  *
- * WHAT THIS DOES NOT COVER. N_s against an independent quadrature of each
- * traced line (section 8.5.8's item 2) is a later case. The potential here is
- * read through a FIXED line map, sigma = z/z_edge, which does not move with
- * the state; the band's sigma does, and its tangent is the term section 8.5.6
- * leaves out until IE-3.
+ * WHAT THIS DOES NOT COVER. The rows against an independent line quadrature
+ * (RunSession's delivered contents), and phi against mirror-physics' own line
+ * solve (tools/manta-line-gate).
  */
 
 namespace
@@ -76,65 +73,44 @@ namespace
 		return o;
 	}
 
-	/// @a profile of Psi on the band's knots in psi_N = 1 - Psi.
-	meq::BandProfile bandOf( meq::Profile const &profile, std::size_t knots )
+	std::size_t const bandKnots = 13;
+
+	std::vector<double> knots()
 	{
-		meq::BandProfile band;
+		std::vector<double> out;
 		double const alpha = edge().alpha;
-		for ( std::size_t i = 0; i < knots; ++i )
-		{
-			double const x = alpha + ( 1.0 - 2.0*alpha )*double( i )/double( knots - 1 );
-			band.x.push_back( x );
-			band.value.push_back( profile( 1.0 - x ) );
-			band.derivative.push_back( -profile.prime( 1.0 - x ) );
-		}
-		return band;
+		for ( std::size_t i = 0; i < bandKnots; ++i )
+			out.push_back( alpha + ( 1.0 - 2.0*alpha )*double( i )/double( bandKnots - 1 ) );
+		return out;
 	}
 
-	/// sigma = z/z_edge: a line map fixed in space.
-	class AxialLines : public meq::LineCoordinateMap
+	/// @a profile of Psi as basis entries: its value and psi_N-slope a knot.
+	std::vector<double> entriesOf( meq::Profile const &profile )
 	{
-		public:
-			explicit AxialLines( double half ) : length( half ) {}
-			void at( double, double z, double, double &sigma, double &dR, double &dZ ) const override
-			{
-				sigma = z/length;
-				dR = 0.0;
-				dZ = 1.0/length;
-			}
+		std::vector<double> out;
+		for ( double x : knots() )
+		{
+			out.push_back( profile( 1.0 - x ) );
+			out.push_back( -profile.prime( 1.0 - x ) );
+		}
+		return out;
+	}
 
-		private:
-			double length;
-	};
-
-	/// phi( Psi, sigma ) = amplitude T_e( Psi )/e sigma^2, in V, on CGL nodes.
-	std::shared_ptr<meq::LinePotentialTable const> potential( double amplitude )
+	std::shared_ptr<meq::ContentSystem> systemFor()
 	{
-		if ( amplitude == 0.0 )
-			return std::make_shared<meq::LinePotentialTable const>(
-				std::vector<double>{ 0.0 },
-				std::vector<std::shared_ptr<meq::Profile const>>{ std::make_shared<meq::ConstantProfile const>( 0.0 ) } );
 		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( problem(), false );
-		std::vector<double> s;
-		int const n = 6;
-		for ( int j = 0; j <= n; ++j )
-			s.push_back( -0.5*( 1.0 + std::cos( M_PI*j/n ) ) );
-		for ( int j = n - 1; j >= 0; --j )
-			s.push_back( 0.5*( 1.0 + std::cos( M_PI*j/n ) ) );
-		s.front() = -1.0;
-		s[ static_cast<std::size_t>( n ) ] = 0.0;
-		s.back() = 1.0;
-		std::vector<std::shared_ptr<meq::Profile const>> columns;
-		auto const te = species[ 0 ].temperature;
-		for ( double sigma : s )
+		std::vector<double> masses, charges;
+		for ( meq::Species const &s : species )
 		{
-			double const shape = amplitude*sigma*sigma/meq::elementaryCharge;
-			columns.push_back( std::make_shared<meq::SplineProfile const>(
-				[ te, shape ]( double x ) { return shape*( *te )( x ); },
-				[ te, shape ]( double x ) { return shape*te->prime( x ); }, 256u ) );
+			masses.push_back( s.mass );
+			charges.push_back( s.charge );
 		}
-		return std::make_shared<meq::LinePotentialTable const>( s, columns );
+		return std::make_shared<meq::ContentSystem>( meq::ContentBasis( knots(), edge() ), masses, charges,
+		                                             meq::contentMomentDegree( order ) );
 	}
+
+	/// A following tau's margin that binds in this plasma (M-595).
+	double const bindingTheta = 200.0;
 
 	/// One solve and everything it aliases.
 	struct ContentRun
@@ -152,68 +128,15 @@ namespace
 
 	struct Setup
 	{
-		/// Held N, as band entries a species: the first solve's.
-		std::vector<std::vector<double>> held;
-		/// Content rows: the content-driven solves'.
-		std::vector<std::shared_ptr<meq::ContentRows const>> rows;
-		double potentialAmplitude = 0.0;
-		bool correction = true;
-		/// The exact cut rule at both labels, a box's default through the
-		/// driver (CE-8).
+		/// The rows; with @a solveContent the unknowns are the Newton's,
+		/// otherwise @a held stands installed.
+		std::shared_ptr<meq::ContentSystem const> system;
+		bool solveContent = true;
+		std::vector<double> held;
 		bool cutRule = false;
-		/// setTauFollowsReaction()'s margin, the host's default through the
-		/// driver at 10; zero is off.
 		double followingTau = 0.0;
-		/// N in the border (setContentBordered()).
-		bool bordered = false;
-		/// phi read at each point's s off the band re-solved inside each
-		/// residual (setContentBand()), at these counts.
-		bool band = false;
-		std::size_t bandPsiNodes = 9;
-		std::size_t bandSigmaNodes = 9;
+		meq::RotatingSource::Closure closure = meq::RotatingSource::Closure::Automatic;
 	};
-
-	/// The box's ends as the mesh has them: the planes |z| = AxialEdge, or
-	/// with fitted ends each throat's polygon, as MirrorMachine.hpp makes it.
-	void boxEnds( bool fitted, double edge, meq::BandEnd &lower, meq::BandEnd &upper )
-	{
-		if ( !fitted )
-		{
-			lower = meq::polygonEnd( { 0.0 }, { -edge } );
-			upper = meq::polygonEnd( { 0.0 }, { edge } );
-			return;
-		}
-		meq::ConductorField const field = geqFilaments();
-		auto size = [ edge ]( double radius, double z )
-		{
-			return radius <= 0.75 && std::abs( z ) <= edge ? 0.1 : 0.4;
-		};
-		std::vector<meq::BandEnd> ends;
-		for ( double start : { -edge, edge } )
-		{
-			meq::ThroatPolygonOptions followed;
-			followed.followTo = 0.75;
-			meq::ThroatPolygon const polygon = meq::throatPolygon( field, start, meshRadius, size, followed );
-			ends.push_back( meq::polygonEnd( polygon.radius, polygon.z ) );
-		}
-		lower = ends[ 0 ];
-		upper = ends[ 1 ];
-	}
-
-	/// The basis a species' N lives in, on @a knots band knots.
-	std::shared_ptr<meq::ContentRows const> basisRows( std::size_t species, std::size_t knots )
-	{
-		std::vector<meq::Species> const s = meqtest::geq::speciesFrom( problem(), false );
-		return std::make_shared<meq::ContentRows const>( bandOf( *s[ species ].density, knots ), edge() );
-	}
-
-	std::size_t const bandKnots = 13;
-
-	/// A following tau's margin that binds in this plasma. The host's
-	/// default, theta = 10, sits at the floor at the content-driven state
-	/// (faceExcess() reads zero; MEASUREMENTS.md M-595), and a face term's
-	/// case is a case only where tau moves.
-	double const bindingTheta = 200.0;
 
 	/// @a field at the points; NaN where one is not found.
 	std::vector<double> valuesAt( mfem::GridFunction const &field, std::vector<double> const &radius,
@@ -237,102 +160,6 @@ namespace
 		return out;
 	}
 
-	std::unique_ptr<ContentRun> run( Setup const &setup )
-	{
-		meqtest::geq::GeqCase const &p = problem();
-		auto out = std::make_unique<ContentRun>();
-		// On the cut rule as the driver runs a box: its ends fitted to the
-		// field and read by element.
-		PlasmaMesh plasma;
-		plasma.axialEdge = p.axialEdge;
-		plasma.aligned = !setup.cutRule;
-		plasma.fittedEnds = setup.cutRule;
-		out->domain = buildDomain( 0, setup.cutRule ? std::string( stem ) + "Fitted" : std::string( stem ), plasma );
-		out->vacuum = solveSubtracted( *out->domain, order, defaultModes, out->filaments );
-		mfem::GridFunction const &vacuumPsi = out->vacuum->solver->potential();
-		std::vector<double> const radius{ p.axisPointR, p.boundaryPointR };
-		std::vector<double> const z{ p.axisPointZ, p.boundaryPointZ };
-		std::vector<double> labels = valuesAt( vacuumPsi, radius, z );
-		for ( std::size_t i = 0; i < labels.size(); ++i )
-			labels[ i ] += out->filaments.psi( radius[ i ], z[ i ] );
-
-		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( p, false );
-		std::vector<meq::ContentSpecies> content;
-		for ( std::size_t s = 0; s < species.size(); ++s )
-			content.push_back( { p.species[ s ].name, species[ s ].mass, species[ s ].charge, species[ s ].temperature } );
-		auto const phi = potential( setup.potentialAmplitude );
-		std::shared_ptr<meq::LineCoordinateMap const> lines;
-		if ( !phi->uniformAlongLines() && setup.band )
-			lines = std::make_shared<meq::MidplaneLineMap const>();
-		else if ( !phi->uniformAlongLines() )
-			lines = std::make_shared<AxialLines const>( p.axialEdge );
-		out->source = std::make_unique<meq::ContentSource>( content, meqtest::geq::omegaFrom( p ), nullptr, phi,
-		                                                    lines, labels[ 0 ], p.mu0 );
-		out->source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, p.axialEdge );
-		if ( setup.cutRule )
-			out->source->setAxialBoundByElement( true );
-		if ( !setup.held.empty() )
-		{
-			std::vector<std::shared_ptr<meq::Profile const>> prefactors;
-			for ( std::size_t s = 0; s < setup.held.size(); ++s )
-				prefactors.push_back( basisRows( s, bandKnots )->prefactor( setup.held[ s ] ) );
-			out->source->setPrefactors( prefactors );
-		}
-
-		out->dtn = std::make_unique<meq::ExteriorDtN>( 0.0, rhoGamma, defaultModes );
-		out->solver = std::make_unique<meq::GradShafranovSolver>( *out->domain->sub, order,
-		                                                          meq::MirrorStabilisation::tau0 );
-		meq::GradShafranovSolver &solver = *out->solver;
-		solver.setTauScaling( meq::GradShafranovSolver::TauScaling::Diffusion,
-		                      meq::MirrorStabilisation::floorRadius );
-		if ( setup.followingTau > 0.0 )
-			solver.setTauFollowsReaction( setup.followingTau );
-		solver.setAxisFluxPoint( p.axisPointR, p.axisPointZ );
-		solver.setBoundaryFluxPoint( p.boundaryPointR, p.boundaryPointZ );
-		solver.setBoundaryFluxInitial( labels[ 1 ] );
-		solver.setSource( *out->source, labels[ 0 ] );
-		solver.setBoundaryData( out->zero );
-		solver.setExtension( *out->domain->path, out->domain->gammaHMarker );
-		solver.setConductorField( out->filaments );
-		solver.setExteriorCoupling( *out->dtn );
-		solver.setInitialGuess( vacuumPsi );
-		if ( setup.cutRule )
-		{
-			mfem::Array<int> beyond;
-			beyond.Append( meq::beyondThroatAttribute );
-			solver.setPlasmaExclusion( beyond );
-			solver.setCutPlasmaEdge( true );
-		}
-		if ( !setup.rows.empty() )
-		{
-			solver.setContentRows( setup.rows );
-			solver.setContentCorrection( setup.correction );
-			solver.setContentBordered( setup.bordered );
-		}
-		if ( setup.band )
-		{
-			meq::ContentBand::Setup band;
-			boxEnds( setup.cutRule, p.axialEdge, band.lowerEnd, band.upperEnd );
-			band.alpha = edge().alpha;
-			band.options.psiNodes = setup.bandPsiNodes;
-			band.options.sigmaNodes = setup.bandSigmaNodes;
-			band.options.sigmaDomains = 2;
-			band.options = meq::fieldBandOptions( band.options );
-			band.rays.radiusHigh = 0.75;
-			band.rays.radiusLow = 1.0e-3*band.rays.radiusHigh;
-			solver.setContentBand( std::make_shared<meq::ContentBand>( band ) );
-		}
-		try
-		{
-			solver.solve();
-			out->converged = true;
-		}
-		catch ( std::exception const &e )
-		{
-			out->failure = e.what();
-		}
-		return out;
-	}
 
 	void printHistory( char const *label, meq::GradShafranovSolver const &solver )
 	{
@@ -347,85 +174,6 @@ namespace
 		std::fflush( stdout );
 	}
 
-	/// The held solve, its moments, and the content-driven setup that answers
-	/// them: built once.
-	struct Construction
-	{
-		std::unique_ptr<ContentRun> held;
-		std::vector<std::vector<double>> heldEntries;
-		std::vector<std::shared_ptr<meq::ContentRows const>> rows;
-	};
-
-	Construction construct( double potentialAmplitude, bool cutRule = false, double followingTau = 0.0 )
-	{
-		Construction c;
-		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( problem(), false );
-		Setup held;
-		held.potentialAmplitude = potentialAmplitude;
-		held.cutRule = cutRule;
-		held.followingTau = followingTau;
-		for ( std::size_t s = 0; s < species.size(); ++s )
-		{
-			meq::BandProfile const band = bandOf( *species[ s ].density, bandKnots );
-			std::vector<double> entries;
-			for ( std::size_t i = 0; i < band.size(); ++i )
-			{
-				entries.push_back( band.value[ i ] );
-				entries.push_back( band.derivative[ i ] );
-			}
-			held.held.push_back( entries );
-		}
-		c.heldEntries = held.held;
-		c.held = run( held );
-		BOOST_TEST_REQUIRE( c.held->converged, "the held solve: " << c.held->failure );
-		printHistory( "held N", *c.held->solver );
-
-		// The moments x_A holds for n_A, and the contents whose moments they
-		// are: b = G c, G the basis's own Gram matrix (unit weight), c the
-		// content's band entries in the same basis.
-		std::vector<std::shared_ptr<meq::ContentRows const>> basis;
-		for ( std::size_t s = 0; s < species.size(); ++s )
-			basis.push_back( basisRows( s, bandKnots ) );
-		meq::GradShafranovSolver &solver = *c.held->solver;
-		solver.setContentRows( basis );
-		std::vector<std::vector<double>> const moments = solver.contentMoments( solver.state(), c.heldEntries );
-		solver.setContentRows( {} );
-		for ( std::size_t s = 0; s < species.size(); ++s )
-		{
-			meq::ContentRows const &rows = *basis[ s ];
-			std::size_t const k = rows.size();
-			meq::BandProfile unit = bandOf( *species[ s ].density, bandKnots );
-			std::vector<double> gram( k*k, 0.0 );
-			for ( std::size_t j = 0; j < k; ++j )
-			{
-				std::fill( unit.value.begin(), unit.value.end(), 0.0 );
-				std::fill( unit.derivative.begin(), unit.derivative.end(), 0.0 );
-				( j % 2 == 0 ? unit.value : unit.derivative )[ j/2 ] = 1.0;
-				std::vector<double> const column = rows.moments( unit );
-				for ( std::size_t i = 0; i < k; ++i )
-					gram[ i*k + j ] = column[ i ];
-			}
-			std::vector<double> entries;
-			meq::ContentRows::solve( gram, moments[ s ], entries );
-			meq::BandProfile content = unit;
-			for ( std::size_t i = 0; i < content.size(); ++i )
-			{
-				content.value[ i ] = entries[ 2*i ];
-				content.derivative[ i ] = entries[ 2*i + 1 ];
-			}
-			auto const answered = std::make_shared<meq::ContentRows const>( content, edge() );
-			double largest = 0.0, miss = 0.0;
-			for ( std::size_t i = 0; i < k; ++i )
-			{
-				largest = std::max( largest, std::abs( moments[ s ][ i ] ) );
-				miss = std::max( miss, std::abs( answered->rightHandSide()[ i ] - moments[ s ][ i ] ) );
-			}
-			BOOST_TEST_REQUIRE( miss <= 1.0e3*std::numeric_limits<double>::epsilon()*largest,
-			                    "species " << s << ": the content does not reproduce the moments, " << miss/largest );
-			c.rows.push_back( answered );
-		}
-		return c;
-	}
 
 	/*
 	 * A QUADRATIC TAIL, RotatingMirror's reading (M-306, M-587): the last
@@ -487,171 +235,7 @@ namespace
 		d -= b;
 		return static_cast<double>( d.Normlinf() )/std::max( static_cast<double>( a.Normlinf() ), std::numeric_limits<double>::min() );
 	}
-}
 
-BOOST_AUTO_TEST_CASE( theContentsAreReproducedAndNewtonIsQuadratic )
-{
-	Construction const c = construct( 0.0 );
-	Setup driven;
-	driven.rows = c.rows;
-	std::unique_ptr<ContentRun> const answer = run( driven );
-	BOOST_TEST_REQUIRE( answer->converged, "the content-driven solve: " << answer->failure );
-	printHistory( "content-driven", *answer->solver );
-	meq::GradShafranovSolver::ContentState const &state = answer->solver->contentState();
-	std::printf( "  refreshes %d, corrected steps %d\n", state.refreshes, state.correctedSteps );
-	BOOST_TEST( state.correctedSteps > 0 );
-
-	// The contents held: the explicit solve's moments, and N back at n_A.
-	double const target = meq::defaultAccuracyTarget;
-	for ( std::size_t s = 0; s < state.entries.size(); ++s )
-	{
-		BOOST_TEST( state.relativeMomentMiss[ s ] <= target );
-		double largest = 0.0, miss = 0.0;
-		for ( std::size_t i = 0; i < state.entries[ s ].size(); i += 2 )
-		{
-			largest = std::max( largest, std::abs( c.heldEntries[ s ][ i ] ) );
-			miss = std::max( miss, std::abs( state.entries[ s ][ i ] - c.heldEntries[ s ][ i ] ) );
-		}
-		std::printf( "  species %zu: N against the held N, %.3e of its peak\n", s, miss/largest );
-		BOOST_TEST( miss <= target*largest );
-	}
-	double const gap = relativeGap( answer->solver->state(), c.held->solver->state() );
-	std::printf( "  state against the held solve's: %.3e\n", gap );
-	BOOST_TEST( gap <= target );
-	BOOST_TEST( std::abs( answer->solver->psiAxis() - c.held->solver->psiAxis() )
-	            <= target*std::abs( c.held->solver->psiAxis() ) );
-
-	// Quadratic, and the correction is what makes it so.
-	requireQuadratic( *answer->solver, *c.held->solver, "the content-driven Newton" );
-
-	Setup control = driven;
-	control.correction = false;
-	std::unique_ptr<ContentRun> const linear = run( control );
-	printHistory( "without the rank-K correction", *linear->solver );
-	BOOST_TEST( ( !linear->converged
-	              || linear->solver->newtonResiduals().size() > answer->solver->newtonResiduals().size() ),
-	            "the control without dN/dx converged in as few steps as the exact Newton" );
-}
-
-BOOST_AUTO_TEST_CASE( thePotentialAlongTheLinesIsReproducedToo )
-{
-	Construction const c = construct( 0.3 );
-	Setup driven;
-	driven.rows = c.rows;
-	driven.potentialAmplitude = 0.3;
-	std::unique_ptr<ContentRun> const answer = run( driven );
-	BOOST_TEST_REQUIRE( answer->converged, "the content-driven solve with phi along lines: " << answer->failure );
-	printHistory( "content-driven, phi along lines", *answer->solver );
-	double const gap = relativeGap( answer->solver->state(), c.held->solver->state() );
-	std::printf( "  state against the held solve's: %.3e\n", gap );
-	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
-	requireQuadratic( *answer->solver, *c.held->solver, "with a fixed line map the Jacobian is exact" );
-}
-
-BOOST_AUTO_TEST_CASE( theContentsAreReproducedOnTheCutRule )
-{
-	// The box's default through the driver: both labels' cut elements read
-	// on the exact rule, by the content rows as by the residual. N vanishes
-	// at each label with the band map, so the rows have no edge term.
-	Construction const c = construct( 0.3, true );
-	Setup driven;
-	driven.rows = c.rows;
-	driven.potentialAmplitude = 0.3;
-	driven.cutRule = true;
-	std::unique_ptr<ContentRun> const answer = run( driven );
-	BOOST_TEST_REQUIRE( answer->converged, "the content-driven solve on the cut rule: " << answer->failure );
-	printHistory( "content-driven, the cut rule", *answer->solver );
-	double const gap = relativeGap( answer->solver->state(), c.held->solver->state() );
-	std::printf( "  state against the held solve's: %.3e\n", gap );
-	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
-	requireQuadratic( *answer->solver, *c.held->solver, "the content-driven Newton on the cut rule" );
-}
-
-BOOST_AUTO_TEST_CASE( theContentsAreReproducedAsTheDriverRunsABox )
-{
-	// The cut rule with fitted ends and the host's following tau at its
-	// default margin, theta = 10: what a session on a box solves with.
-	Construction const c = construct( 0.0, true, 10.0 );
-	Setup driven;
-	driven.rows = c.rows;
-	driven.cutRule = true;
-	driven.followingTau = 10.0;
-	std::unique_ptr<ContentRun> const answer = run( driven );
-	BOOST_TEST_REQUIRE( answer->converged, "the content-driven solve under the following tau: " << answer->failure );
-	printHistory( "content-driven, the cut rule, following tau", *answer->solver );
-	double const gap = relativeGap( answer->solver->state(), c.held->solver->state() );
-	std::printf( "  state against the held solve's: %.3e\n", gap );
-	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
-	requireQuadratic( *answer->solver, *c.held->solver, "the content-driven Newton under the following tau" );
-}
-
-/*
- * N IN THE BORDER (setContentBordered(), temporary with the inner band
- * solve): with phi uniform along lines the bordered and the explicit forms
- * pose one problem, so they solve alike -- the same answer to the solves'
- * own stopping, in the same number of steps.
- */
-BOOST_AUTO_TEST_CASE( theBorderedFormSolvesAsTheExplicitOne )
-{
-	Construction const c = construct( 0.0 );
-	Setup driven;
-	driven.rows = c.rows;
-	std::unique_ptr<ContentRun> const plain = run( driven );
-	BOOST_TEST_REQUIRE( plain->converged, "the explicit form: " << plain->failure );
-	driven.bordered = true;
-	std::unique_ptr<ContentRun> const bordered = run( driven );
-	BOOST_TEST_REQUIRE( bordered->converged, "the bordered form: " << bordered->failure );
-	printHistory( "explicit N", *plain->solver );
-	printHistory( "N in the border", *bordered->solver );
-	double const gap = relativeGap( bordered->solver->state(), plain->solver->state() );
-	std::printf( "  the bordered form against the explicit one: %.3e of the state\n", gap );
-	BOOST_TEST( bordered->solver->newtonResiduals().size() == plain->solver->newtonResiduals().size() );
-	BOOST_TEST( gap <= 1.0e3*std::numeric_limits<double>::epsilon() );
-	requireQuadratic( *bordered->solver, *c.held->solver, "the bordered content Newton" );
-}
-
-/*
- * phi ALONG THE LINES, s OFF THE BAND RE-SOLVED INSIDE EACH RESIDUAL
- * (setContentBand(), MANTA-EQUILIBRIUM-PLAN.md section 8.5.2; the user's
- * temporary exception): on the cut rule, N in the border, the step carrying
- * s's state dependence through the band's tangent, Newton quadratic, beside
- * the fixed-map control (z/z_edge) on the same contents. The contents are
- * the fixed map's state's, so the two answer different problems: what is
- * compared is the rate, and the inner solve's cost is printed.
- */
-// WORK IN PROGRESS (TODO, MC-7): not finished in 25 minutes as built;
-// disabled() until the inner band's step cost is measured and cut. Run it by
-// name.
-BOOST_AUTO_TEST_CASE( theInnerBandSolveIsQuadraticOnTheCutRule, *boost::unit_test::disabled() )
-{
-	Construction const c = construct( 0.3, true );
-	Setup control;
-	control.rows = c.rows;
-	control.potentialAmplitude = 0.3;
-	control.cutRule = true;
-	std::unique_ptr<ContentRun> const fixed = run( control );
-	BOOST_TEST_REQUIRE( fixed->converged, "the fixed map's control: " << fixed->failure );
-	printHistory( "phi along lines, the fixed map", *fixed->solver );
-
-	Setup banded = control;
-	banded.band = true;
-	std::unique_ptr<ContentRun> const answer = run( banded );
-	BOOST_TEST_REQUIRE( answer->converged, "the content-driven solve with the inner band: " << answer->failure );
-	printHistory( "phi along lines, the band re-solved inside each residual", *answer->solver );
-	meq::GradShafranovSolver::ContentState const &state = answer->solver->contentState();
-	std::printf( "  the inner band: %zu solves over %d refreshes, %zu band Newton steps, %.3f s in all, %.4f s a "
-	             "solve; the step's tangent, %zu columns, %.3f s in all\n", state.bandSolves, state.refreshes,
-	             state.bandNewtonSteps, state.bandSeconds,
-	             state.bandSolves > 0 ? state.bandSeconds/double( state.bandSolves ) : 0.0, state.tangentColumns,
-	             state.tangentSeconds );
-	for ( std::size_t s = 0; s < state.relativeMomentMiss.size(); ++s )
-		BOOST_TEST( state.relativeMomentMiss[ s ] <= meq::defaultAccuracyTarget,
-		            "species " << s << "'s content rows miss by " << state.relativeMomentMiss[ s ] );
-	requireQuadratic( *answer->solver, *c.held->solver, "the inner band's Newton" );
-}
-
-namespace
-{
 	/// < w, R( d ) > and its exact slope, read against the ladder.
 	void requireDirectional( mfem::Vector const &exact, std::function<void( double, mfem::Vector & )> const &residual,
 	                         char const *what )
@@ -671,31 +255,7 @@ namespace
 		std::printf( "  %s: slope %.6e, miss %.3e, ladder spread %.3e\n", what, slope, m.miss, m.spread );
 		BOOST_TEST( m.miss <= m.spread, what );
 	}
-}
 
-namespace
-{
-	/// a + d b, a profile.
-	class Sum : public meq::Profile
-	{
-		public:
-			Sum( meq::Profile const &a, meq::Profile const &b, double d ) : first( a ), second( b ), weight( d ) {}
-			double operator()( double x ) const override { return first( x ) + weight*second( x ); }
-			double prime( double x ) const override { return first.prime( x ) + weight*second.prime( x ); }
-			double doublePrime( double x ) const override
-			{
-				return first.doublePrime( x ) + weight*second.doublePrime( x );
-			}
-
-		private:
-			meq::Profile const &first;
-			meq::Profile const &second;
-			double weight;
-	};
-}
-
-namespace
-{
 	/*
 	 * HOW MUCH A FOLLOWING tau's FACE TERM CARRIES AT A STATE: its excess
 	 * over the floor, sum w ( tau - tau_b )( u - uhat ), against the
@@ -710,224 +270,404 @@ namespace
 		solver.addReactionFaceExcess( state, nullptr, excess );
 		return static_cast<double>( excess.Normlinf() );
 	}
+
+	std::unique_ptr<ContentRun> run( Setup const &setup )
+	{
+		meqtest::geq::GeqCase const &p = problem();
+		auto out = std::make_unique<ContentRun>();
+		PlasmaMesh plasma;
+		plasma.axialEdge = p.axialEdge;
+		plasma.aligned = !setup.cutRule;
+		plasma.fittedEnds = setup.cutRule;
+		out->domain = buildDomain( 0, setup.cutRule ? std::string( stem ) + "Fitted" : std::string( stem ), plasma );
+		out->vacuum = solveSubtracted( *out->domain, order, defaultModes, out->filaments );
+		mfem::GridFunction const &vacuumPsi = out->vacuum->solver->potential();
+		std::vector<double> const radius{ p.axisPointR, p.boundaryPointR };
+		std::vector<double> const z{ p.axisPointZ, p.boundaryPointZ };
+		std::vector<double> labels = valuesAt( vacuumPsi, radius, z );
+		for ( std::size_t i = 0; i < labels.size(); ++i )
+			labels[ i ] += out->filaments.psi( radius[ i ], z[ i ] );
+
+		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( p, false );
+		std::vector<meq::ContentSpecies> content;
+		for ( std::size_t s = 0; s < species.size(); ++s )
+			content.push_back( { p.species[ s ].name, species[ s ].mass, species[ s ].charge, species[ s ].temperature } );
+		out->source = std::make_unique<meq::ContentSource>( content, labels[ 0 ], p.mu0, setup.closure );
+		out->source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, p.axialEdge );
+		if ( setup.cutRule )
+			out->source->setAxialBoundByElement( true );
+		if ( !setup.held.empty() )
+		{
+			std::vector<std::shared_ptr<meq::Profile const>> prefactors;
+			for ( std::size_t b = 0; b < setup.system->ions().size(); ++b )
+				prefactors.push_back( setup.system->prefactor( b, setup.held ) );
+			out->source->setUnknowns( prefactors, setup.system->rotation( setup.held ) );
+		}
+
+		out->dtn = std::make_unique<meq::ExteriorDtN>( 0.0, rhoGamma, defaultModes );
+		out->solver = std::make_unique<meq::GradShafranovSolver>( *out->domain->sub, order,
+		                                                          meq::MirrorStabilisation::tau0 );
+		meq::GradShafranovSolver &solver = *out->solver;
+		solver.setTauScaling( meq::GradShafranovSolver::TauScaling::Diffusion,
+		                      meq::MirrorStabilisation::floorRadius );
+		if ( setup.followingTau > 0.0 )
+			solver.setTauFollowsReaction( setup.followingTau );
+		solver.setAxisFluxPoint( p.axisPointR, p.axisPointZ );
+		solver.setBoundaryFluxPoint( p.boundaryPointR, p.boundaryPointZ );
+		solver.setBoundaryFluxInitial( labels[ 1 ] );
+		solver.setSource( *out->source, labels[ 0 ] );
+		solver.setBoundaryData( out->zero );
+		solver.setExtension( *out->domain->path, out->domain->gammaHMarker );
+		solver.setConductorField( out->filaments );
+		solver.setExteriorCoupling( *out->dtn );
+		solver.setInitialGuess( vacuumPsi );
+		if ( setup.cutRule )
+		{
+			mfem::Array<int> beyond;
+			beyond.Append( meq::beyondThroatAttribute );
+			solver.setPlasmaExclusion( beyond );
+			solver.setCutPlasmaEdge( true );
+		}
+		if ( setup.solveContent )
+			solver.setContentSystem( setup.system );
+		try
+		{
+			solver.solve();
+			out->converged = true;
+		}
+		catch ( std::exception const &e )
+		{
+			out->failure = e.what();
+		}
+		return out;
+	}
+
+	/// The held solve, the moments it holds, and the system that asks for them.
+	struct Construction
+	{
+		std::unique_ptr<ContentRun> held;
+		std::vector<double> heldUnknowns;
+		std::shared_ptr<meq::ContentSystem const> system;
+		std::vector<std::vector<double>> contents;
+		std::vector<double> angularMomentum;
+	};
+
+	Construction construct( bool cutRule = false, double followingTau = 0.0,
+	                        meq::RotatingSource::Closure closure = meq::RotatingSource::Closure::Automatic )
+	{
+		Construction c;
+		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( problem(), false );
+		std::shared_ptr<meq::ContentSystem> const zero = systemFor();
+		for ( std::size_t ion : zero->ions() )
+		{
+			std::vector<double> const e = entriesOf( *species[ ion ].density );
+			c.heldUnknowns.insert( c.heldUnknowns.end(), e.begin(), e.end() );
+		}
+		std::vector<double> const w = entriesOf( *meqtest::geq::omegaFrom( problem() ) );
+		c.heldUnknowns.insert( c.heldUnknowns.end(), w.begin(), w.end() );
+		Setup held;
+		held.system = zero;
+		held.solveContent = false;
+		held.held = c.heldUnknowns;
+		held.cutRule = cutRule;
+		held.followingTau = followingTau;
+		held.closure = closure;
+		c.held = run( held );
+		BOOST_TEST_REQUIRE( c.held->converged, "the held solve: " << c.held->failure );
+		printHistory( "held unknowns", *c.held->solver );
+
+		meq::GradShafranovSolver &solver = *c.held->solver;
+		solver.setContentSystem( zero );
+		meq::ContentSystem::Evaluation const e = solver.contentRows( solver.state(), c.heldUnknowns );
+		solver.setContentSystem( nullptr );
+		std::size_t const k = zero->blockSize();
+		for ( std::size_t b = 0; b < zero->ions().size(); ++b )
+			c.contents.emplace_back( e.residual.begin() + static_cast<long>( b*k ),
+			                         e.residual.begin() + static_cast<long>( ( b + 1 )*k ) );
+		c.angularMomentum.assign( e.residual.begin() + static_cast<long>( zero->omegaBlock()*k ), e.residual.end() );
+		auto answered = systemFor();
+		answered->setMoments( c.contents, c.angularMomentum );
+		c.system = answered;
+		return c;
+	}
 }
 
 namespace
 {
-	void derivativeLadders( double followingTau )
+	/// The content-driven solve against the held one: the state, the labels,
+	/// the unknowns and the rows, each to the accuracy target, and Newton
+	/// quadratic.
+	void requireReproduced( Construction const &c, ContentRun const &answer, char const *what )
 	{
-	// dR/d( content ) and dR/dphi at a converged state, N re-solved
-	// explicitly, against the residual itself differenced along each.
-	Construction const c = construct( 0.3, false, followingTau );
-	Setup driven;
-	driven.rows = c.rows;
-	driven.potentialAmplitude = 0.3;
-	driven.followingTau = followingTau;
-	std::unique_ptr<ContentRun> const answer = run( driven );
-	BOOST_TEST_REQUIRE( answer->converged, answer->failure );
-	meq::GradShafranovSolver &solver = *answer->solver;
-	mfem::Vector const state = solver.state();
-	if ( followingTau > 0.0 )
-	{
-		double const excess = faceExcess( solver, state );
-		std::printf( "  theta = %g: the face term's excess over its floor, max %.3e\n", followingTau, excess );
-		BOOST_TEST( excess > 0.0, "theta = " << followingTau << " does not bind: no face term is exercised" );
-	}
-
-	// Each species' content moved by 0.1 sin( 3 psi_N ) of itself.
-	std::vector<meq::BandProfile> directions;
-	for ( auto const &rows : c.rows )
-	{
-		meq::BandProfile d = rows->content();
-		for ( std::size_t i = 0; i < d.size(); ++i )
+		BOOST_TEST_REQUIRE( answer.converged, what << ": " << answer.failure );
+		printHistory( what, *answer.solver );
+		meq::GradShafranovSolver::ContentState const &state = answer.solver->contentState();
+		std::printf( "  refreshes %d, content steps %d\n", state.refreshes, state.correctedSteps );
+		BOOST_TEST( state.correctedSteps > 0 );
+		double const target = meq::defaultAccuracyTarget;
+		for ( std::size_t b = 0; b < state.relativeMiss.size(); ++b )
 		{
-			double const x = d.x[ i ];
-			double const v = d.value[ i ], dv = d.derivative[ i ];
-			d.value[ i ] = 0.1*std::sin( 3.0*x )*v;
-			d.derivative[ i ] = 0.1*( 3.0*std::cos( 3.0*x )*v + std::sin( 3.0*x )*dv );
+			std::printf( "  block %zu: rows %.3e of their right-hand side\n", b, state.relativeMiss[ b ] );
+			BOOST_TEST( state.relativeMiss[ b ] <= target, what << ", block " << b );
 		}
-		directions.push_back( d );
-	}
-	mfem::Vector exact;
-	solver.applyContentDerivative( state, directions, exact );
-	requireDirectional( exact, [ & ]( double d, mfem::Vector &r )
-	{
-		std::vector<std::shared_ptr<meq::ContentRows const>> moved;
-		for ( std::size_t s = 0; s < c.rows.size(); ++s )
+		std::size_t const k = c.system->blockSize();
+		for ( std::size_t b = 0; b < c.system->blocks(); ++b )
 		{
-			meq::BandProfile content = c.rows[ s ]->content();
-			for ( std::size_t i = 0; i < content.size(); ++i )
+			double largest = 0.0, miss = 0.0;
+			for ( std::size_t i = 0; i < k; i += 2 )
 			{
-				content.value[ i ] += d*directions[ s ].value[ i ];
-				content.derivative[ i ] += d*directions[ s ].derivative[ i ];
+				largest = std::max( largest, std::abs( c.heldUnknowns[ b*k + i ] ) );
+				miss = std::max( miss, std::abs( state.unknowns[ b*k + i ] - c.heldUnknowns[ b*k + i ] ) );
 			}
-			moved.push_back( std::make_shared<meq::ContentRows const>( content, edge() ) );
+			std::printf( "  block %zu: unknowns against the held ones, %.3e of their peak\n", b, miss/largest );
+			BOOST_TEST( miss <= target*largest, what << ", block " << b );
 		}
-		solver.setContentRows( moved );
-		solver.evaluateResidual( state, r );
-		solver.setContentRows( c.rows );
-	}, "dR/d( content )" );
-
-	// phi moved by a second shape along the lines, sigma^2 into sigma^2 ( 1 + sigma ).
-	auto const base = potential( 0.3 );
-	auto const shape = potential( 0.05 );
-	std::vector<std::shared_ptr<meq::Profile const>> skewed;
-	for ( std::size_t i = 0; i < shape->nodes().size(); ++i )
-	{
-		double const sigma = shape->nodes()[ i ];
-		auto const column = &shape->column( i );
-		skewed.push_back( std::make_shared<meq::SplineProfile const>(
-			[ column, sigma ]( double x ) { return ( 1.0 + sigma )*( *column )( x ); },
-			[ column, sigma ]( double x ) { return ( 1.0 + sigma )*column->prime( x ); }, 256u ) );
-	}
-	meq::LinePotentialTable const direction( shape->nodes(), skewed );
-	solver.applyPotentialDerivative( state, direction, exact );
-	requireDirectional( exact, [ & ]( double d, mfem::Vector &r )
-	{
-		std::vector<std::shared_ptr<meq::Profile const>> columns;
-		for ( std::size_t i = 0; i < base->nodes().size(); ++i )
-			columns.push_back( std::make_shared<Sum const>( base->column( i ), direction.column( i ), d ) );
-		answer->source->setPotential( std::make_shared<meq::LinePotentialTable const>( base->nodes(), columns ) );
-		solver.evaluateResidual( state, r );
-		answer->source->setPotential( base );
-	}, "dR/dphi" );
+		double const gap = relativeGap( answer.solver->state(), c.held->solver->state() );
+		std::printf( "  state against the held solve's: %.3e\n", gap );
+		BOOST_TEST( gap <= target );
+		BOOST_TEST( std::abs( answer.solver->psiAxis() - c.held->solver->psiAxis() )
+		            <= target*std::abs( c.held->solver->psiAxis() ) );
+		requireQuadratic( *answer.solver, *c.held->solver, what );
 	}
 }
 
-BOOST_AUTO_TEST_CASE( theContentAndPotentialDerivativesMeetTheirLadders )
+BOOST_AUTO_TEST_CASE( theContentsAreReproducedAndNewtonIsQuadratic )
 {
-	derivativeLadders( 0.0 );
+	Construction const c = construct();
+	Setup driven;
+	driven.system = c.system;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	requireReproduced( c, *answer, "content-driven, the closed form" );
+}
+
+BOOST_AUTO_TEST_CASE( theRootFindClosureReproducesTheContents )
+{
+	// The root find, as three species or more take it, forced at two: phi by
+	// the safeguarded scalar Newton at every point, its derivatives by the
+	// implicit step.
+	Construction const c = construct( false, 0.0, meq::RotatingSource::Closure::RootFind );
+	Setup driven;
+	driven.system = c.system;
+	driven.closure = meq::RotatingSource::Closure::RootFind;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	requireReproduced( c, *answer, "content-driven, the root find" );
+}
+
+BOOST_AUTO_TEST_CASE( theContentsAreReproducedOnTheCutRule )
+{
+	Construction const c = construct( true );
+	Setup driven;
+	driven.system = c.system;
+	driven.cutRule = true;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	requireReproduced( c, *answer, "content-driven, the cut rule" );
+}
+
+BOOST_AUTO_TEST_CASE( theContentsAreReproducedAsTheDriverRunsABox )
+{
+	// The cut rule with fitted ends and the host's following tau at its
+	// default margin, theta = 10: what a session on a box solves with.
+	Construction const c = construct( true, 10.0 );
+	Setup driven;
+	driven.system = c.system;
+	driven.cutRule = true;
+	driven.followingTau = 10.0;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	requireReproduced( c, *answer, "content-driven, the cut rule, following tau" );
 }
 
 /*
- * THE SAME UNDER A FOLLOWING tau BINDING IN THE PLASMA: the face term reads
- * d( dF/dpsi ) along each direction, exact from the source (ContentSource's
- * prefactorDerivativesOfDFdPsi() and potentialDerivativeOfDFdPsi()), and the
- * residual differenced reads tau's motion with N and phi.
+ * QUASINEUTRALITY AT EVERY POINT, AND THE GAUGE: at the solved unknowns,
+ * Sum_s Z_s n_s against Sum_s |Z_s n_s| at points spread over the plasma's
+ * ( R, Psi ), and phi on the gauge's crossing R_0( Psi ) against T_e/e.
  */
-BOOST_AUTO_TEST_CASE( theDerivativesMeetTheirLaddersUnderAFollowingTau )
+BOOST_AUTO_TEST_CASE( quasineutralityHoldsAtEveryPointAndPhiVanishesAtTheCrossing )
 {
-	derivativeLadders( bindingTheta );
+	for ( auto closure : { meq::RotatingSource::Closure::Automatic, meq::RotatingSource::Closure::RootFind } )
+	{
+		Construction const c = construct( false, 0.0, closure );
+		Setup driven;
+		driven.system = c.system;
+		driven.closure = closure;
+		std::unique_ptr<ContentRun> const answer = run( driven );
+		BOOST_TEST_REQUIRE( answer->converged, answer->failure );
+		meq::ContentSource const &source = *answer->source;
+		meq::Profile const &crossing = *source.unnormalised().midplaneCrossing();
+		std::mt19937 draw( 7 );
+		std::uniform_real_distribution<double> unit( 0.0, 1.0 );
+		double worst = 0.0, worstGauge = 0.0;
+		meq::ContentSource::PointReading reading;
+		for ( int i = 0; i < 2000; ++i )
+		{
+			double const x = 0.01 + 0.98*unit( draw );
+			double const r0 = crossing( x );
+			double const radius = r0*( 0.5 + unit( draw ) );
+			source.read( radius, x, reading );
+			double net = 0.0, scale = 0.0;
+			for ( std::size_t s = 0; s < reading.count; ++s )
+			{
+				double const zn = source.species()[ s ].charge*reading.n[ s ];
+				net += zn;
+				scale += std::abs( zn );
+			}
+			worst = std::max( worst, std::abs( net )/scale );
+			source.read( r0, x, reading );
+			double const te = ( *source.species()[ source.electron() ].temperature )( x );
+			worstGauge = std::max( worstGauge, std::abs( reading.y )/te );
+		}
+		double const eps = std::numeric_limits<double>::epsilon();
+		std::printf( "  %s: |Sum Z n|/Sum |Z n| worst %.3e (%.1f eps); |e phi|/T_e on the crossing worst %.3e\n",
+		             closure == meq::RotatingSource::Closure::RootFind ? "root find" : "closed form", worst,
+		             worst/eps, worstGauge );
+		BOOST_TEST( worst <= 64.0*eps );
+		BOOST_TEST( worstGauge <= 64.0*eps );
+	}
 }
 
-BOOST_AUTO_TEST_CASE( theContentRowsAreTheMomentsDerivative )
+/*
+ * THE STEP'S PIECES AGAINST THEIR LADDERS at a converged state: A, the rows'
+ * derivative in the unknowns with phi's chain; B, the rows' covectors on the
+ * state; and C, the residual's columns in the unknowns -- under a following
+ * tau that binds, its face term too.
+ */
+namespace
 {
-	// d( M N )/dx along a direction of the state, N held, against
-	// contentMoments() differenced: the covectors the rank-K correction reads,
-	// on the fixed rule and on the cut rule.
-	for ( bool const cutRule : { false, true } )
+	void piecesAgainstLadders( double followingTau )
 	{
-		Construction const c = construct( 0.3, cutRule );
+		Construction const c = construct( false, followingTau );
 		Setup driven;
-		driven.rows = c.rows;
-		driven.potentialAmplitude = 0.3;
-		driven.cutRule = cutRule;
+		driven.system = c.system;
+		driven.followingTau = followingTau;
 		std::unique_ptr<ContentRun> const answer = run( driven );
 		BOOST_TEST_REQUIRE( answer->converged, answer->failure );
 		meq::GradShafranovSolver &solver = *answer->solver;
 		mfem::Vector const state = solver.state();
-		std::vector<std::vector<double>> const entries = solver.contentState().entries;
-		// The state's own direction: psi and its flux scaled together.
-		mfem::Vector const direction( state );
-		std::vector<double> const exact = solver.applyContentRows( state, direction );
-		std::size_t at = 0;
-		for ( std::size_t s = 0; s < entries.size(); ++s )
+		std::vector<double> const u = solver.contentState().unknowns;
+		if ( followingTau > 0.0 )
 		{
-			std::size_t const k = entries[ s ].size();
-			std::vector<double> weight( exact.begin() + static_cast<long>( at ),
-			                            exact.begin() + static_cast<long>( at + k ) );
-			double norm = 0.0;
-			for ( double w : weight )
-				norm = std::max( norm, std::abs( w ) );
-			BOOST_TEST_REQUIRE( norm > 0.0 );
-			double slope = 0.0;
+			double const excess = faceExcess( solver, state );
+			std::printf( "  theta = %g: the face term's excess over its floor, max %.3e\n", followingTau, excess );
+			BOOST_TEST( excess > 0.0, "theta = " << followingTau << " does not bind" );
+		}
+		// The unknowns' direction: 0.1 sin( 3 k/K ) of each entry.
+		std::vector<double> du( u.size() );
+		for ( std::size_t i = 0; i < u.size(); ++i )
+			du[ i ] = 0.1*std::sin( 3.0*double( i )/double( u.size() ) )*u[ i ];
+		std::size_t const k = u.size();
+
+		// A.
+		std::vector<double> const a = solver.contentRowJacobian( state );
+		std::vector<double> exactRows( k, 0.0 );
+		for ( std::size_t j = 0; j < k; ++j )
 			for ( std::size_t i = 0; i < k; ++i )
+				exactRows[ j ] += a[ j*k + i ]*du[ i ];
+		auto rowsCheck = [ & ]( std::vector<double> const &exact, std::function<std::vector<double>( double )> const &rows,
+		                        char const *what )
+		{
+			for ( std::size_t b = 0; b < c.system->blocks(); ++b )
 			{
-				weight[ i ] /= norm;
-				slope += weight[ i ]*exact[ at + i ];
+				std::size_t const n = c.system->blockSize();
+				std::vector<double> weight( exact.begin() + static_cast<long>( b*n ),
+				                            exact.begin() + static_cast<long>( ( b + 1 )*n ) );
+				double norm = 0.0;
+				for ( double w : weight )
+					norm = std::max( norm, std::abs( w ) );
+				BOOST_TEST_REQUIRE( norm > 0.0, what << ", block " << b << ": zero" );
+				double slope = 0.0;
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					weight[ i ] /= norm;
+					slope += weight[ i ]*exact[ b*n + i ];
+				}
+				auto projected = [ & ]( double d )
+				{
+					std::vector<double> const r = rows( d );
+					double total = 0.0;
+					for ( std::size_t i = 0; i < n; ++i )
+						total += weight[ i ]*r[ b*n + i ];
+					return total;
+				};
+				meq::tests::SlopeMiss const m = meq::tests::slopeAgainstLadder( slope, projected, 1.0 );
+				std::printf( "  %s, block %zu: slope %.6e, miss %.3e, ladder spread %.3e\n", what, b, slope, m.miss,
+				             m.spread );
+				BOOST_TEST( m.miss <= m.spread, what << ", block " << b );
 			}
-			auto projected = [ & ]( double d )
-			{
-				mfem::Vector moved( state );
-				moved.Add( d, direction );
-				std::vector<std::vector<double>> const m = solver.contentMoments( moved, entries );
-				double total = 0.0;
-				for ( std::size_t i = 0; i < k; ++i )
-					total += weight[ i ]*m[ s ][ i ];
-				return total;
-			};
-			meq::tests::SlopeMiss const miss = meq::tests::slopeAgainstLadder( slope, projected, 1.0 );
-			std::printf( "  %s, species %zu: d( M N )/dx slope %.6e, miss %.3e (%.2e of it), ladder spread %.3e\n",
-			             cutRule ? "cut rule" : "fixed rule", s, slope, miss.miss, miss.miss/std::abs( slope ),
-			             miss.spread );
-			BOOST_TEST( miss.miss <= miss.spread, ( cutRule ? "the cut rule" : "the fixed rule" ) << ", species " << s );
-			at += k;
-		}
+		};
+		rowsCheck( exactRows, [ & ]( double d )
+		{
+			std::vector<double> moved( u );
+			for ( std::size_t i = 0; i < k; ++i )
+				moved[ i ] += d*du[ i ];
+			return solver.contentRows( state, moved ).residual;
+		}, "A, d( rows )/du" );
+
+		// B, along the state's own direction.
+		solver.setContentUnknowns( u );
+		mfem::Vector const direction( state );
+		std::vector<double> const exactB = solver.applyContentRows( state, direction );
+		rowsCheck( exactB, [ & ]( double d )
+		{
+			mfem::Vector moved( state );
+			moved.Add( d, direction );
+			return solver.contentRows( moved, u ).residual;
+		}, "B, d( rows )/dx" );
+
+		// C.
+		mfem::Vector exactC;
+		solver.setContentUnknowns( u );
+		solver.applyContentUnknowns( state, du, exactC );
+		requireDirectional( exactC, [ & ]( double d, mfem::Vector &r )
+		{
+			std::vector<double> moved( u );
+			for ( std::size_t i = 0; i < k; ++i )
+				moved[ i ] += d*du[ i ];
+			solver.setContentUnknowns( moved );
+			solver.evaluateResidual( state, r );
+			solver.setContentUnknowns( u );
+		}, "C, dR/du" );
 	}
 }
 
-namespace
+BOOST_AUTO_TEST_CASE( theStepsPiecesMeetTheirLadders )
 {
-	/// Each species' content moved by 0.1 sin( 3 psi_N ) of itself.
-	std::vector<meq::BandProfile> contentDirections( std::vector<std::shared_ptr<meq::ContentRows const>> const &rows )
-	{
-		std::vector<meq::BandProfile> out;
-		for ( auto const &r : rows )
-		{
-			meq::BandProfile d = r->content();
-			for ( std::size_t i = 0; i < d.size(); ++i )
-			{
-				double const x = d.x[ i ];
-				double const v = d.value[ i ], dv = d.derivative[ i ];
-				d.value[ i ] = 0.1*std::sin( 3.0*x )*v;
-				d.derivative[ i ] = 0.1*( 3.0*std::cos( 3.0*x )*v + std::sin( 3.0*x )*dv );
-			}
-			out.push_back( d );
-		}
-		return out;
-	}
-
-	std::vector<std::shared_ptr<meq::ContentRows const>> movedRows(
-		std::vector<std::shared_ptr<meq::ContentRows const>> const &rows, std::vector<meq::BandProfile> const &d,
-		double by )
-	{
-		std::vector<std::shared_ptr<meq::ContentRows const>> out;
-		for ( std::size_t s = 0; s < rows.size(); ++s )
-		{
-			meq::BandProfile content = rows[ s ]->content();
-			for ( std::size_t i = 0; i < content.size(); ++i )
-			{
-				content.value[ i ] += by*d[ s ].value[ i ];
-				content.derivative[ i ] += by*d[ s ].derivative[ i ];
-			}
-			out.push_back( std::make_shared<meq::ContentRows const>( content, edge() ) );
-		}
-		return out;
-	}
+	piecesAgainstLadders( 0.0 );
 }
 
-namespace
+BOOST_AUTO_TEST_CASE( theStepsPiecesMeetTheirLaddersUnderAFollowingTau )
 {
-	void tangentAgainstSolves( double followingTau )
-	{
-	// linearise() with N inside: the bordered tangent along a direction of
-	// the content -- the state and psi_inner -- against the Richardson
-	// difference of content-driven solves at content +- h d, each converged
-	// to round-off from the vacuum. The bound is the difference's own:
-	// its two rungs' spread, which holds its truncation, and the solves'
-	// round-off over the step.
-	Construction const c = construct( 0.3, false, followingTau );
-	std::vector<meq::BandProfile> const directions = contentDirections( c.rows );
+	piecesAgainstLadders( bindingTheta );
+}
+
+/*
+ * linearise() WITH THE UNKNOWNS ELIMINATED: the tangent along a direction of
+ * the contents and the angular momentum against the Richardson difference of
+ * content-driven solves at the moments +- h d, each converged from the
+ * vacuum. The bound is the difference's own: its two rungs' spread and the
+ * solves' round-off over the step.
+ */
+BOOST_AUTO_TEST_CASE( theLinearisedTangentIsADifferenceOfTwoContentSolves )
+{
+	Construction const c = construct();
 	Setup driven;
-	driven.rows = c.rows;
-	driven.potentialAmplitude = 0.3;
-	driven.followingTau = followingTau;
+	driven.system = c.system;
 	std::unique_ptr<ContentRun> const base = run( driven );
 	BOOST_TEST_REQUIRE( base->converged, base->failure );
 	meq::GradShafranovSolver &solver = *base->solver;
 	mfem::Vector const state = solver.state();
+	meq::GradShafranovSolver::ContentDirection direction;
+	for ( auto const &m : c.contents )
+	{
+		std::vector<double> d( m.size() );
+		for ( std::size_t i = 0; i < m.size(); ++i )
+			d[ i ] = 0.1*std::sin( 3.0*double( i )/double( m.size() ) )*m[ i ];
+		direction.contents.push_back( d );
+	}
+	direction.angularMomentum.resize( c.angularMomentum.size() );
+	for ( std::size_t i = 0; i < c.angularMomentum.size(); ++i )
+		direction.angularMomentum[ i ] = 0.05*std::cos( 2.0*double( i )/double( c.angularMomentum.size() ) )
+		                                 *c.angularMomentum[ i ];
 	mfem::Vector dRdp;
-	solver.applyContentDerivative( state, directions, dRdp );
+	solver.applyContentDirection( state, direction, dRdp );
 	solver.linearise( state );
 	mfem::Vector dx;
 	std::vector<double> ds;
@@ -936,9 +676,18 @@ namespace
 
 	auto at = [ & ]( double by, double &inner )
 	{
-		Setup moved = driven;
-		moved.rows = movedRows( c.rows, directions, by );
-		std::unique_ptr<ContentRun> const r = run( moved );
+		std::vector<std::vector<double>> contents = c.contents;
+		for ( std::size_t b = 0; b < contents.size(); ++b )
+			for ( std::size_t i = 0; i < contents[ b ].size(); ++i )
+				contents[ b ][ i ] += by*direction.contents[ b ][ i ];
+		std::vector<double> momentum = c.angularMomentum;
+		for ( std::size_t i = 0; i < momentum.size(); ++i )
+			momentum[ i ] += by*direction.angularMomentum[ i ];
+		auto moved = systemFor();
+		moved->setMoments( contents, momentum );
+		Setup s = driven;
+		s.system = moved;
+		std::unique_ptr<ContentRun> const r = run( s );
 		BOOST_TEST_REQUIRE( r->converged, r->failure );
 		inner = r->solver->psiAxis();
 		return mfem::Vector( r->solver->state() );
@@ -961,7 +710,6 @@ namespace
 	richardson -= full;
 	richardson /= 3.0;
 	double const innerRichardson = ( 4.0*innerHalf - innerFull )/3.0;
-
 	mfem::Vector error( richardson );
 	error -= dx;
 	mfem::Vector spread( half );
@@ -969,48 +717,13 @@ namespace
 	double const scale = static_cast<double>( dx.Norml2() );
 	double const miss = static_cast<double>( error.Norml2() )/scale;
 	double const rungs = static_cast<double>( spread.Norml2() )/scale;
-	// Each solve's round-off over the step. The step is chosen so that the
-	// difference's truncation, which its two rungs measure, stands well above
-	// the solves' own stopping error divided by h -- at h = 1e-3 that error,
-	// about 1e-12 of the state, reads as 1e-9 and is the whole miss.
 	double const floor = 16.0*std::numeric_limits<mfem::real_t>::epsilon()
 	                     *static_cast<double>( state.Norml2() )/( h*scale );
-	double const innerFloor = floor;
 	double const innerMiss = std::abs( innerRichardson - dInner )/std::abs( dInner );
 	double const innerRungs = std::abs( innerHalf - innerFull )/std::abs( dInner );
 	std::printf( "  the content tangent against two converged solves: state %.3e (rungs %.3e, solves' floor %.3e), "
-	             "d psi_inner %.10e against %.10e (%.3e, rungs %.3e, floor %.3e)\n",
-	             miss, rungs, floor, dInner, innerRichardson, innerMiss, innerRungs, innerFloor );
-	if ( followingTau == 0.0 )
-	{
-		BOOST_TEST( miss <= rungs + floor, "the content tangent misses the difference by " << miss );
-		BOOST_TEST( innerMiss <= innerRungs + innerFloor, "d psi_inner misses the difference by " << innerMiss );
-	}
-	else
-	{
-		/*
-		 * UNDER A BINDING FOLLOWING tau THE DIFFERENCE IS NOT SMOOTH IN h:
-		 * its miss is 1.7e-7, 3.3e-9, 2.9e-8 and 5.3e-8 at h = 1e-2, 5e-3,
-		 * 2.5e-3 and 1.25e-3, falling with no order, and its rungs' spread
-		 * does not hold it (MEASUREMENTS.md M-595). The derivative at the
-		 * state is exact -- its columns meet their ladders at this theta
-		 * (theDerivativesMeetTheirLaddersUnderAFollowingTau) -- so the
-		 * tangent is held to MEQ's accuracy target of its own scale.
-		 */
-		BOOST_TEST( miss <= meq::defaultAccuracyTarget, "the content tangent misses the difference by " << miss );
-		BOOST_TEST( innerMiss <= meq::defaultAccuracyTarget, "d psi_inner misses the difference by " << innerMiss );
-	}
-	}
-}
-
-BOOST_AUTO_TEST_CASE( theLinearisedTangentIsADifferenceOfTwoContentSolves )
-{
-	tangentAgainstSolves( 0.0 );
-}
-
-/// The same under a following tau that binds: linearise() and the content
-/// columns carry the face term's motion with N.
-BOOST_AUTO_TEST_CASE( theLinearisedTangentUnderAFollowingTau )
-{
-	tangentAgainstSolves( bindingTheta );
+	             "d psi_inner %.10e against %.10e (%.3e, rungs %.3e)\n",
+	             miss, rungs, floor, dInner, innerRichardson, innerMiss, innerRungs );
+	BOOST_TEST( miss <= rungs + floor, "the content tangent misses the difference by " << miss );
+	BOOST_TEST( innerMiss <= innerRungs + floor, "d psi_inner misses the difference by " << innerMiss );
 }
