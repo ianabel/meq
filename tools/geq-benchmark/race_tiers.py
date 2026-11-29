@@ -722,8 +722,18 @@ def main(argv=None):
     record.setdefault("meshes", {})
     if args.require_meq_commit and not record["provenance"]["meq_commit"].startswith(
             args.require_meq_commit[:7]):
-        raise SystemExit(f"the installed meq is {record['provenance']['meq_version']}, "
-                         f"not {args.require_meq_commit}")
+        # The install's own commit is the build's; the commit the gate names may
+        # be a later one whose code is the same. Accept that, and say so.
+        built = record["provenance"]["meq_commit"]
+        same = subprocess.run(["git", "-C", "/home/ian/projects/meq/source", "diff", "--quiet",
+                               built, args.require_meq_commit, "--", "src", "apps", "python",
+                               "cmake", "CMakeLists.txt", "extern"]).returncode == 0
+        if not same:
+            raise SystemExit(f"the installed meq is {record['provenance']['meq_version']}, "
+                             f"not {args.require_meq_commit}, and their code differs")
+        record["provenance"]["meq_commit_note"] = (
+            f"built at {built}; the install was made at {args.require_meq_commit}, whose "
+            "src, apps, python, cmake and extern are the build's")
     imported = record["provenance"]["geq_imported"]
     if not imported.startswith(geq_dir) or not record["provenance"]["freegs4e_imported"].startswith(fg_dir):
         raise SystemExit(f"geq or freegs4e does not import from the tip archives: "
