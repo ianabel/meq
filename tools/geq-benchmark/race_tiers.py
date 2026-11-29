@@ -141,6 +141,21 @@ CASES = {
             "the problem. Every profile has one peak at psi_N = 3/7 and falls to its "
             "edge at both labels."),
         geq_grids=GEQ_GRIDS),
+    "aniso": dict(
+        kind="plasma", writer="tier_cases",
+        title="Anisotropic pressure on the rotating mirror",
+        description=(
+            "The skew case with a prescribed pressure anisotropy: the plasma's pressure "
+            "along the field differs from its pressure across it, by Delta = mu0 ( p_par "
+            "- p_perp )/B^2 = -0.3 at its strongest, falling smoothly to zero at both "
+            "labels and before the throats, Delta = -0.3 ( 4 psi_N ( 1 - psi_N ) )^3 "
+            "( 1 - ( z/1.2 m )^2 )^3. A negative Delta, more pressure across the field "
+            "than along it, is what pickup ions in a centrifugal mirror give, and it "
+            "stiffens the field lines: the equation's operator itself changes, from "
+            "div( grad psi/R ) to div( ( 1 - Delta ) grad psi/R ). geq poses it with its "
+            "own PrescribedAnisotropy and folds the change into the current, a step "
+            "behind; MEQ carries it in the operator."),
+        geq_grids=GEQ_GRIDS),
     "vacuum": dict(
         kind="vacuum", writer="tier_cases",
         title="Vacuum mirror: the coils' field, no plasma",
@@ -1114,6 +1129,24 @@ ANISOTROPY = (
     "kinetic table, with a fast-ion source) has no MEQ counterpart.")
 
 
+ANISO_EQUATIONS = (
+    "Both codes solve the anisotropic Grad-Shafranov equation of Abel, Wilkie & "
+    "Schekochihin (geq/freegs4e's eq. B18; AlphaGK eq. 6.18, MEQ's) with no toroidal "
+    "field: -div( ( 1 - Delta )/R grad psi ) = F/R, where F is the isotropic case's "
+    "pressure and centrifugal source, so Delta changes the operator and not the "
+    "source. MEQ carries ( 1 - Delta )/R as the operator's coefficient, Delta a "
+    "function of psi_N and z read through the labels, and Newton sees its derivative. "
+    "geq keeps the isotropic operator and moves the difference into an effective "
+    "current, ( J + grad psi . grad Delta/( mu0 R ) )/( 1 - Delta ) with grad Delta "
+    "by finite differences, lagged one Picard step (freegs4e's historical "
+    "rearrangement, geq's default); the two agree at convergence. The prescribed "
+    "Delta here has no fast-ion pressure source (geq's dp_par_dpsin and "
+    "fast_fraction are zero), which MEQ refuses as having no counterpart yet. "
+    "MEQ's and geq's anisotropic solves agree to geq's resolution through MEQ's "
+    "library on the fixed-radius-gauge reference problem (MEASUREMENTS.md M-337); "
+    "this case poses it through both codes' front ends in the midplane gauge.")
+
+
 def combine(out=None):
     """runs/race-tiers/<case>/case.json, each case raced, into
     runs/race-tiers/results/results.json."""
@@ -1128,6 +1161,8 @@ def combine(out=None):
                 record = json.load(handle)
             if "configurations" not in record:
                 record["status"] = "incomplete: the race has not finished this case"
+            if case == "aniso":
+                record["what_each_solves"] = ANISO_EQUATIONS
             if record.get("kind") == "plasma":
                 record["target_note"] = (
                     "[accuracy] Target is inert for the field solve: it governs the band, "
@@ -1152,7 +1187,7 @@ def combine(out=None):
                     "tol 0 is the case's own Newton tolerance (1e-12 relative); geq's tight "
                     "rung is RTOL 1e-9."),
         provenance=machine,
-        not_raced=dict(NOT_RACED, anisotropic=ANISOTROPY),
+        not_raced=dict(NOT_RACED, **({} if "aniso" in cases else {"anisotropic": ANISOTROPY})),
         cases=cases)
     with open(os.path.join(out, "results.json"), "w") as handle:
         json.dump(results, handle, indent=1)
