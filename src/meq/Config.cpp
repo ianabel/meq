@@ -922,7 +922,7 @@ namespace meq
 		 * accepted, so that it is refused with its reason wherever it cannot
 		 * be posed rather than parsed on one path and ignored on another
 		 * (CLAUDE_DRIVER.md, *A reserved key is only reserved on the paths
-		 * that call the refusal*). Read after the support shape and the gauge.
+		 * that call the refusal*). Read after the support shape.
 		 *
 		 * A BOX MIRROR'S ONLY. Delta reads the labels (Argument::NormalisedFlux),
 		 * which only a normalised source has, and the anisotropic operator is
@@ -945,13 +945,6 @@ namespace meq
 				             "between a box's two labels, and the anisotropic operator is measured on the "
 				             "mirror (ANISOTROPY-PLAN.md AN-3 to AN-5). It needs Type = \"rotating\" or "
 				             "\"mhd\" with Normalised = true and SupportShape = \"box\"" );
-			if ( options.type == SourceType::Rotating
-			     && options.getRotating().gauge == RotatingGaugeType::Midplane )
-				source.fail( "Gauge", "\"midplane\" reads each surface's midplane crossing off the solved "
-				             "flux q every iteration, as dpsi/dR = R q_R, and under [source.anisotropy] q is "
-				             "( 1 - Delta )/R grad psi: the gauge would pin phi_0 on crossings that are not "
-				             "the surfaces'. Not built beside an anisotropy; use Gauge = \"fixed-radius\" "
-				             "or \"vacuum-midplane\"" );
 
 			std::string const type = anisotropy.getString( "Type" );
 			if ( type != "prescribed" )

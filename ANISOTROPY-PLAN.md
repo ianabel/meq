@@ -243,7 +243,7 @@ boundary of the mesh (AN-3a).
 | the extension on `Γ_h`, the DtN | refused unless `Δ` vanishes on the boundary of the mesh (AN-3a) |
 | `ConductorField` | carried by MEQ's anisotropic flux law (AN-3b) |
 | `Field.hpp`'s B and the driver's output | the `.nc`'s `B_R`, `B_Z` and `eq.at()` divide `1 − Δ` out of the sampled total flux (AN-6f), and so does the answer's midplane field (`midplaneField()`), which the band-edge report and the `.nc`'s midplane densities read; the VTK's `B`, `q` relabelled, is refused, and `meq-convert` makes no VTK of an anisotropic `.nc` |
-| the bordered midplane gauge | **refused**: it reads its crossings off `q` as `R q_R` at every residual |
+| the bordered midplane gauge | divides `1 − Δ` out of `q` along `z = 0`; its rows, `midplaneCovector( R, state, … )`, carry `Δ`'s derivatives in `ψ_h` and both labels in closed form, and the knot corner is the divided slope. A `Δ` that reads `B` is refused beside it |
 | the throat's report | the angle is `B`'s whatever `Δ` is; the ratio reads `B` as `|q|`, so the run warns where `Δ` reaches the box's ends |
 
 **A constant `Δ` is the isotropic problem with `F/(1 − Δ)` and
@@ -663,11 +663,21 @@ are not that equation, so the race poses the fixed point they converge to:
     `FastFraction` and refused unless zero, AN-6e being their counterpart.
     The `.nc` carries `delta` on the grid and `B` with `1 − Δ` divided out.
     Refused beside a Device, `[adaptivity]`, `[output] VTK` and
-    `FluxSurfaces`, and the bordered midplane gauge, each by name; a box
-    already refuses `PlasmaCurrent`. `RotatingMirrorDriver`'s
+    `FluxSurfaces`, each by name; a box already refuses `PlasmaCurrent`.
+    `RotatingMirrorDriver`'s
     `theAnisotropicMirrorThroughTheDriverIsTheLibrarys` holds the driver to
     the library on the same tables, dof for dof, and to the closed form to the
     tables' resolution; `PythonDriverParity` holds `from_dict()` to the file.
+  * **The bordered midplane gauge under it — DONE.** The gauge's rows divide
+    `1 − Δ` out of `q` along `z = 0` and carry `Δ`'s derivatives in `ψ_h`
+    and both labels exactly (`GradShafranovSolver::midplaneCovector( R,
+    state, … )`); the knot columns are unchanged, `Δ` not reading the
+    crossing. The bordered label columns stay differenced under a `Δ` in `Ψ`,
+    as AN-2b has them. `RotatingMirrorAnisotropicMidplane` holds the rows to
+    their own differences, the solve quadratic, `δ₀ = 0` to the isotropic
+    gauge, and a `Δ( B )` refused beside it; `RotatingMirrorDriver`'s
+    `theAnisotropicMirrorInTheMidplaneGaugeSolvesThroughTheDriver` the same
+    through the file.
   * **Open**: a `Δ` the driver forms from `p_∥` and `p_⊥` (AN-6e's tables),
     `p_∥`, `p_⊥` and the firehose and mirror-mode margins in the `.nc`
     (geq's `anisotropy_stability`), and the VTK's `B` and the flux surfaces

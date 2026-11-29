@@ -5286,8 +5286,8 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_keys_parse_as_given )
 
 /// EVERY REFUSAL NAMES ITS KEY, ON EVERY SOURCE THAT COULD SEE IT: both
 /// normalised sources for the table's own, the box's, the outputs' and the
-/// estimator's; the two without a normalisation for the table itself; and
-/// the bordered midplane gauge on the one source that has a gauge.
+/// estimator's; and the two without a normalisation for the table itself.
+/// The rotating source's gauges are each accepted beside it.
 BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 {
 	std::string const normalisedOnly = "Normalised = true\nPsiAxis = 5.6e-3\n";
@@ -5355,12 +5355,14 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 			            source.name << ", " << key << ": " << message );
 		}
 
-	// THE BORDERED MIDPLANE GAUGE reads its crossings off q; the rotating
-	// source is the one with a gauge. The other two gauges are accepted.
-	BOOST_TEST( refusedKey( rotatingSource( boxScalars + "Gauge = \"midplane\"\n", anisotropyTable + boxTail ) )
-	            == "source.Gauge" );
-	BOOST_TEST( refusedKey( rotatingSource( boxScalars + "Gauge = \"fixed-radius\"\n",
-	                                        anisotropyTable + boxTail ) ).empty() );
+	// THE GAUGES, the rotating source's: the bordered midplane gauge divides
+	// 1 - Delta out of q along z = 0 in its own rows, so it parses beside the
+	// table as the fixed radius does.
+	for ( char const * gauge : { "Gauge = \"fixed-radius\"\n", "Gauge = \"midplane\"\n" } )
+	{
+		meq::Configuration const c = parse( rotatingSource( boxScalars + gauge, anisotropyTable + boxTail ) );
+		BOOST_TEST( c.getSource().anisotropy.given, gauge );
+	}
 
 	// ON THE TWO SOURCE TYPES WITH NO NORMALISATION, refused by name too.
 	std::string const solovievHead = "[source]\nType = \"soloviev\"\nA = -0.52\n";

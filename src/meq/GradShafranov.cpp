@@ -11170,12 +11170,12 @@ namespace
 			if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
 				throw std::logic_error( std::string( refusal ) + "under an mfem::Device is not built: a position Delta's weight is a host coefficient, which the batched flux mass would weigh per point on the host, and a Delta that reads psi or B is a flux law, whose residual and gradient (FullNL) run in MFEM's host element loop (DEVICE-PLAN.md section 10)" );
 
-			// THE BORDERED MIDPLANE GAUGE reads each surface's crossing off
-			// midplaneCovector(), dpsi/dR = R q_R, at every residual, and under
-			// Delta q is ( 1 - Delta )/R grad psi: the crossings would not be
-			// the surfaces', and phi_0 would be pinned off them.
-			if ( normalisedSource != nullptr && normalisedSource->readsMidplane() )
-				throw std::logic_error( std::string( refusal ) + "beside a source that reads the midplane (the bordered midplane gauge) is not built: its crossings are read off q as R q_R, which under Delta is ( 1 - Delta ) dpsi/dR" );
+			// THE BORDERED MIDPLANE GAUGE divides 1 - Delta out of q along
+			// z = 0, with Delta's derivatives in psi_h and the labels in its
+			// rows (midplaneCovector()); a Delta that reads B would put B's
+			// in them too, which are not built.
+			if ( normalisedSource != nullptr && normalisedSource->readsMidplane() && fieldAnisotropyValue != nullptr )
+				throw std::logic_error( std::string( refusal ) + "that reads B (meq::FieldAnisotropy) beside a source that reads the midplane (the bordered midplane gauge) is not built: the gauge's rows would need Delta's derivative in B along z = 0" );
 
 			if ( !readsTheSolution )
 				checkAnisotropyIsElliptic( nullptr );
@@ -17141,6 +17141,115 @@ namespace
 		return true;
 	}
 
+	bool GradShafranovSolver::midplaneCovector( double radius, mfem::Vector const &state,
+	                                            std::vector<int> &dofs, std::vector<double> &weights,
+	                                            double &dAxis, double &dBoundary ) const
+	{
+		dAxis = 0.0;
+		dBoundary = 0.0;
+		if ( anisotropyValue == nullptr )
+			return midplaneCovector( radius, dofs, weights );
+		if ( fieldAnisotropyValue != nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::midplaneCovector: a Delta that reads B "
+			                        "(meq::FieldAnisotropy) is not built beside the midplane gauge" );
+		dofs.clear();
+		weights.clear();
+		if ( midplaneRunStart.empty()
+		     || !( radius >= midplaneRunStart.front() && radius <= midplaneRunEnd ) )
+			return false;
+
+		/*
+		 * midplaneFieldOf()'s SUM UNDER Delta, LINEARISED, term by term: the
+		 * anchor's potential shape functions as before, then at each rule
+		 * point s = ( r q_R + Delta c )/( 1 - Delta ), c = dpsi_c/dR, whose
+		 * derivatives are r/( 1 - Delta ) against q_R and
+		 * ( r q_R + c )/( 1 - Delta )^2 against Delta, Delta reading psi_h + psi_c
+		 * there and, in Psi, both labels. Entries are summed by index, so each
+		 * appears once.
+		 */
+		std::map<int, double> row;
+		mfem::IntegrationPoint reference;
+		mfem::Vector shape;
+		mfem::Array<int> elementDofs;
+		{
+			int const element = midplaneRunElement.front();
+			midplaneReference( element, midplaneRunStart.front(), reference );
+			mfem::FiniteElement const *fe = potentialFes->GetFE( element );
+			shape.SetSize( fe->GetDof() );
+			fe->CalcShape( reference, shape );
+			potentialFes->GetElementDofs( element, elementDofs );
+			for ( int i = 0; i < elementDofs.Size(); ++i )
+				row[ blockOffsets[ 1 ] + elementDofs[ i ] ] += shape( i );
+		}
+
+		bool const labels = anisotropyValue->argument() == Anisotropy::Argument::NormalisedFlux;
+		double const axis = labels ? normalisedSource->normalisation() : 0.0;
+		double const boundary = labels ? normalisedSource->boundaryNormalisation() : 0.0;
+		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
+			2*( order() + 1 ) + 3 );
+		std::size_t const last = static_cast<std::size_t>(
+			std::upper_bound( midplaneRunStart.begin(), midplaneRunStart.end(), radius )
+			- midplaneRunStart.begin() - 1 );
+		mfem::Vector fluxShape, potentialShape;
+		mfem::Array<int> fluxDofs, potentialDofs;
+		for ( std::size_t run = 0; run <= last; ++run )
+		{
+			int const element = midplaneRunElement[ run ];
+			double const from = midplaneRunStart[ run ];
+			double const to = run == last ? radius : midplaneRunStart[ run + 1 ];
+			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
+			mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
+			fluxShape.SetSize( fluxFe->GetDof() );
+			potentialShape.SetSize( potentialFe->GetDof() );
+			fluxFes->GetElementDofs( element, fluxDofs );
+			fluxFes->DofsToVDofs( 0, fluxDofs );
+			potentialFes->GetElementDofs( element, potentialDofs );
+			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			{
+				double const r = from + ( to - from )*rule.IntPoint( i ).x;
+				midplaneReference( element, r, reference );
+				fluxFe->CalcShape( reference, fluxShape );
+				potentialFe->CalcShape( reference, potentialShape );
+				double qR = 0.0;
+				for ( int j = 0; j < fluxDofs.Size(); ++j )
+					qR -= fluxShape( j )*state( fluxDofs[ j ] );
+				double psiH = 0.0;
+				for ( int j = 0; j < potentialDofs.Size(); ++j )
+					psiH += potentialShape( j )*state( blockOffsets[ 1 ] + potentialDofs[ j ] );
+				double c = 0.0;
+				if ( conductorFieldSet && r > 0.0 )
+				{
+					double gradZ = 0.0;
+					conductorFieldSet->gradPsi( r, 0.0, c, gradZ );
+				}
+				double const psi = psiH + conductorPsi( r, 0.0 );
+				double dDeltaDPsi = 0.0;
+				double const delta = anisotropyAt( r, 0.0, psi, &dDeltaDPsi );
+				double const tension = 1.0 - delta;
+				double const w = rule.IntPoint( i ).weight*( to - from );
+				// d s/d Delta, against which psi_h and the labels move it.
+				double const againstDelta = w*( r*qR + c )/( tension*tension );
+				for ( int j = 0; j < fluxDofs.Size(); ++j )
+					row[ fluxDofs[ j ] ] -= w*r*fluxShape( j )/tension;
+				for ( int j = 0; j < potentialDofs.Size(); ++j )
+					row[ blockOffsets[ 1 ] + potentialDofs[ j ] ]
+						+= againstDelta*dDeltaDPsi*potentialShape( j );
+				if ( labels )
+				{
+					double const normalised = ( psi - boundary )/( axis - boundary );
+					dAxis += againstDelta*( -dDeltaDPsi*normalised );
+					dBoundary += againstDelta*dDeltaDPsi*( normalised - 1.0 );
+				}
+			}
+		}
+		for ( auto const &entry : row )
+		{
+			dofs.push_back( entry.first );
+			weights.push_back( entry.second );
+		}
+		return true;
+	}
+
 	bool GradShafranovSolver::assembleGaugeColumns( mfem::Vector const &state,
 	                                                CardinalSpline const &basis,
 	                                                std::vector<double> const &crossings,
@@ -22666,6 +22775,10 @@ namespace
 		std::vector<std::vector<int>> gaugeRowDofs( static_cast<std::size_t>( nGauge ) );
 		std::vector<std::vector<double>> gaugeRowWeights( static_cast<std::size_t>( nGauge ) );
 		std::vector<double> gaugeSlope( static_cast<std::size_t>( nGauge ), 0.0 );
+		// Under an anisotropy, each row's derivatives in the two labels
+		// through Delta's Psi (midplaneCovector()'s); zero without one.
+		std::vector<double> gaugeAxisRow( static_cast<std::size_t>( nGauge ), 0.0 );
+		std::vector<double> gaugeBoundaryRow( static_cast<std::size_t>( nGauge ), 0.0 );
 		midplaneGaugeCrossingValues.clear();
 		// psi( R, 0 ) in Psi at the normalisation in force, as
 		// NormalisedRotatingSource::setMidplaneField() tabulates it.
@@ -22693,6 +22806,9 @@ namespace
 		// that broke the topology.
 		auto gaugeAll = [ & ]( mfem::Vector const &state, std::vector<double> &out )
 		{
+			// Under Delta the field reads the labels in force, through Psi.
+			if ( anisotropyValue != nullptr )
+				normalisedSource->setNormalisation( s, sB );
 			MidplaneField const field = midplaneFieldOf( state );
 			for ( int k = 0; k < nGauge; ++k )
 			{
@@ -24946,12 +25062,17 @@ namespace
 						gaugeColumns[ at ] /= 2.0*h;
 					}
 				}
+				if ( anisotropyValue != nullptr )
+					normalisedSource->setNormalisation( s, sB );
 				MidplaneField const field = midplaneFieldOf( unknown );
 				for ( int k = 0; k < nGauge; ++k )
 				{
 					std::size_t const at = static_cast<std::size_t>( k );
 					double psi = 0.0;
-					if ( !midplaneCovector( gaugeR[ at ], gaugeRowDofs[ at ], gaugeRowWeights[ at ] )
+					// Under an anisotropy the row is linearised at the iterate,
+					// and reads both labels through Delta's Psi.
+					if ( !midplaneCovector( gaugeR[ at ], unknown, gaugeRowDofs[ at ], gaugeRowWeights[ at ],
+					                        gaugeAxisRow[ at ], gaugeBoundaryRow[ at ] )
 					     || !field( gaugeR[ at ], psi, gaugeSlope[ at ] ) )
 						throw std::runtime_error( "meq::GradShafranovSolver::solve: the midplane "
 							"gauge's knot " + std::to_string( k ) + " is off the midplane" );
@@ -25072,8 +25193,8 @@ namespace
 				countedHostRead( border, __LINE__ );
 				countedHostRead( borderDofs, __LINE__ );
 
-				// The bordered gauge's: psi( R_0k, 0 )'s covector, exact since
-				// that psi is linear in the state.
+				// The bordered gauge's: psi( R_0k, 0 )'s covector, exact: linear
+				// in the state, or under an anisotropy its linearisation there.
 				if ( isGaugeRow( i ) )
 				{
 					std::size_t const at = static_cast<std::size_t>( i - gaugeBase );
@@ -25155,9 +25276,9 @@ namespace
 					if ( j == i )
 						return gaugeSlope[ at ];
 					if ( j == 0 )
-						return -knot;
+						return -knot + gaugeAxisRow[ at ];
 					if ( boundaryFluxIsUnknown && j == boundaryIndex )
-						return -( 1.0 - knot );
+						return -( 1.0 - knot ) + gaugeBoundaryRow[ at ];
 					return 0.0;
 				}
 				if ( isGaugeRow( j ) )

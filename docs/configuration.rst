@@ -1061,6 +1061,11 @@ and :math:`h` before the box's ends, where the run warns otherwise. Relative
 paths are the file's, as every table's; ``[source.anisotropy]`` is part of the
 restart's input fingerprint, the tables by their bytes.
 
+**Every gauge takes it.** Under ``Gauge = "midplane"`` the crossings the
+gauge reads off the solved flux divide :math:`1 - \Delta` out of :math:`q`
+along :math:`z = 0`, and the Newton carries that division's derivatives in
+:math:`\psi` and both labels exactly, so the solve stays quadratic.
+
 **What it writes.** The ``.nc`` carries ``delta`` on the grid and the
 attribute ``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` divide
 :math:`1 - \Delta` out of the solved flux, which under the anisotropy is
@@ -1074,9 +1079,6 @@ attribute ``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` divide
   measured on the mirror; ``PlasmaCurrent`` is refused beside the box
   already, and would be beside any anisotropy, its constraint integrating
   :math:`F/R`, which under :math:`\Delta` is not the toroidal current;
-* ``Gauge = "midplane"``, which reads each surface's crossing off :math:`q`
-  at every iteration; the fixed-radius and vacuum-midplane gauges are
-  accepted;
 * under ``--device``, ``cpu`` included: no anisotropy has a device route;
 * ``[adaptivity] Enabled``: the estimator is the isotropic operator's;
 * ``[output] VTK`` and ``--vtk``, whose ``B`` is :math:`q` relabelled, and

@@ -362,8 +362,9 @@ the answer's midplane field (`midplaneField()`), which the band-edge report
 and the `.nc`'s midplane densities read; the vacuum's zero remainder is read
 undivided. The VTK's `B` and `FluxSurfaces` are refused at parse, `--vtk`
 and any `--device` at configuration, `meq-convert` makes no VTK of a `.nc`
-carrying `anisotropy`, and the bordered midplane gauge is refused by the
-parse and by the solver. Every solver `makeSolver()` builds borrows the one
+carrying `anisotropy`. The bordered midplane gauge takes it, its rows
+dividing `1 − Δ` out along `z = 0` with exact derivatives
+(`midplaneCovector( R, state, … )`). Every solver `makeSolver()` builds borrows the one
 `meq::SeparableAnisotropy` configure() reads, kept across re-solves.
 
 **AND THERE ARE TWO MORE THAT COST A SOLVE.** Both are about the **answer** rather than the file or the build, and

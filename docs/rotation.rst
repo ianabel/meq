@@ -721,6 +721,11 @@ fast population's own source term, and its share of a bulk density — have no
 MEQ counterpart yet, so they are accepted only at zero, which is the
 prescribed :math:`\Delta` alone.
 
+**Every gauge takes it.** The midplane gauge reads each surface's crossing
+off the solved flux, which under :math:`\Delta` is :math:`(1 - \Delta)` times
+the field's; it divides that out along :math:`z = 0`, and its Newton carries
+the division's derivatives exactly.
+
 **Choose a negative** :math:`\Delta` **to compare with geq**: geq lags
 :math:`\Delta` a Picard step behind the flux, and at :math:`\Delta > 0` that
 lag has been seen to cycle rather than converge. MEQ carries :math:`\Delta` in
