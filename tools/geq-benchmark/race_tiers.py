@@ -1214,8 +1214,17 @@ def combine(out=None):
         provenance=machine,
         not_raced=dict(NOT_RACED, **({} if "aniso" in cases else {"anisotropic": ANISOTROPY})),
         cases=cases)
+    def finite(value):
+        """Strict JSON: NaN and infinities become null."""
+        if isinstance(value, float) and not np.isfinite(value):
+            return None
+        if isinstance(value, dict):
+            return {k: finite(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [finite(v) for v in value]
+        return value
     with open(os.path.join(out, "results.json"), "w") as handle:
-        json.dump(results, handle, indent=1)
+        json.dump(finite(results), handle, indent=1, allow_nan=False)
     return os.path.join(out, "results.json")
 
 
