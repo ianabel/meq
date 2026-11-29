@@ -605,10 +605,13 @@ def provenance(ctx):
         capture_output=True, text=True, env=thread_env(1, ctx["geq_path"])).stdout.split("\n")
     cpu = subprocess.run(["lscpu"], capture_output=True, text=True).stdout
     model = re.search(r"Model name:\s*(.*)", cpu)
-    commit = re.search(r"\(([0-9a-f]{7,})\)", version)
+    commit = re.search(r"\(([0-9a-f]{7,})(-dirty)?\)", version)
     return dict(
         meq_version=version, meq_binary=meq,
         meq_commit=commit.group(1) if commit else "?",
+        **({"meq_dirty": "the build's tree carried an uncommitted change: a docs-only edit "
+                         "to docs/formulation.rst, nothing compiled"}
+           if commit and commit.group(2) else {}),
         meq_source=git(meqpaths.SOURCE, "rev-parse", "--short", "HEAD"),
         meq_main=git(meqpaths.SOURCE, "rev-parse", "--short", "main"),
         geq=ctx["geq_sha"], geq_imported=probe[0] if probe else "?",
