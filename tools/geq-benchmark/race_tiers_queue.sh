@@ -21,7 +21,7 @@
 set -u
 GATE=$1 LOCK=$2
 shift 2
-CASES=${*:-vacuum skew three gf1}
+CASES=${*:-vacuum skew three gf1 aniso}
 HERE=$(cd "$(dirname "$0")" && pwd)
 PY=${MEQ_BENCH_VENV:-$HERE/../freegs4e-benchmark/venv/bin/python}
 trap 'rm -f "$LOCK"; [ -n "${child:-}" ] && kill "$child" 2>/dev/null' EXIT
@@ -43,11 +43,24 @@ quiet() {
   done
 }
 
+# QUEUE_REQUIRE_FILE and QUEUE_REQUIRE_PATTERN: before any case, wait until
+# that file has a line matching that pattern -- an install the race must run on.
+require() {
+  [ -z "${QUEUE_REQUIRE_FILE:-}" ] && return 0
+  until grep -qE "$QUEUE_REQUIRE_PATTERN" "$QUEUE_REQUIRE_FILE" 2>/dev/null; do sleep 60; done
+  echo "$(date '+%F %T') found: $(grep -E "$QUEUE_REQUIRE_PATTERN" "$QUEUE_REQUIRE_FILE" | tail -1)"
+}
+
 for case in $CASES; do
   echo "$(date '+%F %T') waiting for a quiet machine before $case"
+  require
   quiet
   echo "$(date '+%F %T') racing $case"
-  "$PY" "$HERE/race_geq.py" tiers "$case" --lock "$LOCK" &
+  commit=
+  [ -n "${QUEUE_REQUIRE_FILE:-}" ] && commit=$(grep -oE "${QUEUE_REQUIRE_PATTERN}" \
+      "$QUEUE_REQUIRE_FILE" | tail -1 | grep -oE '[0-9a-f]{7,}$')
+  "$PY" "$HERE/race_geq.py" tiers "$case" --lock "$LOCK" \
+      ${commit:+--require-meq-commit "$commit"} &
   child=$!
   wait "$child"
   rc=$?

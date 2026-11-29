@@ -605,8 +605,10 @@ def provenance(ctx):
         capture_output=True, text=True, env=thread_env(1, ctx["geq_path"])).stdout.split("\n")
     cpu = subprocess.run(["lscpu"], capture_output=True, text=True).stdout
     model = re.search(r"Model name:\s*(.*)", cpu)
+    commit = re.search(r"\(([0-9a-f]{7,})\)", version)
     return dict(
         meq_version=version, meq_binary=meq,
+        meq_commit=commit.group(1) if commit else "?",
         meq_source=git(meqpaths.SOURCE, "rev-parse", "--short", "HEAD"),
         meq_main=git(meqpaths.SOURCE, "rev-parse", "--short", "main"),
         geq=ctx["geq_sha"], geq_imported=probe[0] if probe else "?",
@@ -648,6 +650,9 @@ def main(argv=None):
                     help="override the case's MEQ ladder: 'ps,level,k;ps,level,k;...'")
     ap.add_argument("--geq-grids", default=None, help="override the case's geq grids: 65,129")
     ap.add_argument("--dry", action="store_true", help="the ladders only; run nothing")
+    ap.add_argument("--require-meq-commit", default=None,
+                    help="refuse to race unless the installed meq --version names "
+                         "this commit (a prefix)")
     ap.add_argument("--no-quiet", action="store_true",
                     help="a functional check: do not wait for a quiet machine. Its "
                          "times are not measurements; give it its own --out")
@@ -709,6 +714,10 @@ def main(argv=None):
                   kind=spec["kind"], tiers=list(TIERS), provenance=provenance(ctx))
     record.setdefault("runs", [])
     record.setdefault("meshes", {})
+    if args.require_meq_commit and not record["provenance"]["meq_commit"].startswith(
+            args.require_meq_commit[:7]):
+        raise SystemExit(f"the installed meq is {record['provenance']['meq_version']}, "
+                         f"not {args.require_meq_commit}")
     imported = record["provenance"]["geq_imported"]
     if not imported.startswith(geq_dir) or not record["provenance"]["freegs4e_imported"].startswith(fg_dir):
         raise SystemExit(f"geq or freegs4e does not import from the tip archives: "
