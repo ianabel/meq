@@ -3872,6 +3872,64 @@ namespace meq
 			                               mfem::Vector &out );
 
 			/**
+			 * A DIRECTION OF MaNTA's INPUTS ON THE CONTENT ROUTE
+			 * (MANTA-EQUILIBRIUM-PLAN.md sections 8.5.5 and 8.5.9): each
+			 * species' content, phi, and the tables the source reads by slot
+			 * -- each species' temperature and omega -- at once. An empty part
+			 * is zero. Beside a source that is not a content source only the
+			 * tables are read.
+			 */
+			struct ContentDirection
+			{
+				/// One a species, on its content's own knots; empty, or an
+				/// empty one, is zero.
+				std::vector<BandProfile> contents;
+				/// phi's direction; null is zero.
+				LinePotentialTable const *potential = nullptr;
+				/// The tables moved, and their direction laid out by
+				/// tableEntryOffsets( tables ).
+				std::vector<SplineProfile const *> tables;
+				std::vector<double> tableDirection;
+			};
+
+			/**
+			 * dR ALONG @a direction AT FIXED STATE, LABELS AND GAUGE KNOTS:
+			 * the source's direct part -- phi's and the tables', a following
+			 * tau's face share with it -- and N's chain C dN/dp, N re-solved
+			 * explicitly: dN = M^-1 db for the contents and -M^-1 d( M ) N
+			 * for phi and the tables, which reach M through e^A. The
+			 * right-hand side of MaNTA's tier-1 response (-J^-1 of it through
+			 * the held linearisation, linearisedTangent()).
+			 * @throws std::logic_error without content rows.
+			 */
+			void applyContentDirection( mfem::Vector const &state, ContentDirection const &direction,
+			                            mfem::Vector &out );
+
+			/**
+			 * N's MOTION, every species' rows' entries in turn, along a state
+			 * direction @a dx with the labels and the gauge's knots moving by
+			 * @a dAxis, @a dBoundary and @a dKnots (empty for none) and the
+			 * inputs along @a direction: V^T dx, the borders' chain and the
+			 * inputs', what F moves by beside them wherever it is read off
+			 * the state (meq::Run::mirrorDataDirection()). At the held
+			 * linearisation's step where it is at @a state.
+			 */
+			std::vector<double> contentEntriesDirection( mfem::Vector const &state, mfem::Vector const &dx,
+			                                             double dAxis, double dBoundary,
+			                                             std::vector<double> const &dKnots,
+			                                             ContentDirection const &direction );
+
+			/// The rows' entries @a entries -- contentEntriesDirection()'s
+			/// layout -- as each species' N( Psi ), linear in them.
+			std::vector<std::shared_ptr<SplineProfile const>> contentPrefactorProfiles(
+				std::vector<double> const &entries ) const;
+
+			/// N re-solved explicitly at @a state, the labels and the crossing
+			/// the source holds: what a residual at @a state reads. Nothing
+			/// without content rows.
+			void refreshContentAt( mfem::Vector const &state );
+
+			/**
 			 * WHETHER THE RETAINED LINEARISATION MAY TAKE ITS DEVICE ROUTE under
 			 * a Device that allows one: the device integrand's operator, the
 			 * source terms and assembleGGPrimeDerivative() as the plasma loops'
@@ -3976,6 +4034,18 @@ namespace meq
 			SourceMotion tangentSourceMotion( double dAxis, double dBoundary,
 			                                  std::shared_ptr<Profile const> ggPrimeDirection,
 			                                  std::vector<double> const &gaugeDirection ) const;
+
+			/**
+			 * reconstructFields()'s @a motion for the inputs moving along
+			 * @a direction -- the tables, phi -- and N's entries by
+			 * @a contentEntries (contentEntriesDirection()'s; empty for none):
+			 * d( dF/dpsi ) of each, as the parameter columns' face term reads
+			 * them, inside values where the cut rule applies. Empty without a
+			 * reaction-following tau. A caller adds it to
+			 * tangentSourceMotion()'s for the labels and the gauge.
+			 */
+			SourceMotion inputSourceMotion( ContentDirection const &direction,
+			                                std::vector<double> const &contentEntries ) const;
 
 			/**
 			 * psi* AND q* OF @a state AS postProcess() WOULD MAKE THEM WERE
@@ -9947,6 +10017,16 @@ namespace meq
 			                           std::vector<mfem::Vector> &momentRows, std::vector<double> &axis,
 			                           std::vector<double> &boundary ) const;
 			std::vector<double> contentVt( ContentStep const &step, mfem::Vector const &z ) const;
+			/// The content step at @a state, N refreshed there: the held
+			/// linearisation's where it is at @a state, else assembled.
+			std::shared_ptr<ContentStep const> contentStepAt( mfem::Vector const &state );
+			/// dN along @a direction at fixed state: M^-1 db, and -M^-1 d( M ) N
+			/// for phi and the tables.
+			std::vector<double> contentParameterChain( mfem::Vector const &state, ContentStep const &step,
+			                                           ContentDirection const &direction );
+			/// The content rows' columns' face term under a following tau.
+			std::function<bool( double, double, double, double * )> contentFaceColumns(
+				std::vector<std::size_t> const &offset ) const;
 			std::vector<double> contentChain( ContentStep const &step, std::vector<double> const &dMN ) const;
 			void factorContentStep( ContentStep &step ) const;
 			/// z <- ( J + C V^T )^-1 J z, plus Y S^-1 @a chain where given.

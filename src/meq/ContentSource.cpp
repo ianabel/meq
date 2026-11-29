@@ -7,12 +7,78 @@
 #include <string>
 #include <utility>
 
+#include <Eigen/Core>
+#include <unsupported/Eigen/AutoDiff>
+
 namespace meq
 {
 	namespace
 	{
 		/// The species one point carries on the stack: the rotating source's cap.
 		constexpr std::size_t contentSpeciesCapacity = 8;
+
+		/*
+		 * THE INPUTS H AND H' READ AT A POINT, for the forward-mode pass
+		 * (ContentSource::inputDerivatives(), d2FdPsi2()): the crossing's W,
+		 * W', W''; omega's three levels; phi_0's three; phi's value and Psi
+		 * slope at the point, at fixed sigma; g g' and its slope; then each
+		 * species' T, T', T'', N, N', N''.
+		 */
+		constexpr int slotW = 0, slotWPrime = 1, slotWCurvature = 2;
+		constexpr int slotOmega = 3, slotOmegaPrime = 4, slotOmegaCurvature = 5;
+		constexpr int slotPhiMid = 6, slotPhiMidPrime = 7, slotPhiMidCurvature = 8;
+		constexpr int slotPhi = 9, slotPhiPsi = 10;
+		constexpr int slotGG = 11, slotGGPrime = 12;
+		constexpr int slotSpecies = 13;
+		constexpr int slotsPerSpecies = 6;
+		constexpr int slotT = 0, slotN = 3;
+		constexpr int inputWidth = slotSpecies + slotsPerSpecies*static_cast<int>( contentSpeciesCapacity );
+
+		/*
+		 * H AND H' FROM THE INPUTS, in any scalar: ContentSource::evaluate()'s
+		 * algebra (the block comment above PointState), written once more on
+		 * the inputs so a dual reads every one. With h = R^2/2 - W, per
+		 * species:
+		 *   A  = [ m w^2 h - Z e ( phi - phi_0 ) ]/T
+		 *   c  = 2 m w w' h - m w^2 W' + Z e phi_0'
+		 *   Q  = N' T + N T' ( 1 - A ) + N c
+		 *   At = c/T - A T'/T - Z e phi_Psi/T
+		 *   c' = 2 m ( w'^2 + w w'' ) h - 4 m w w' W' - m w^2 W'' + Z e phi_0''
+		 *   Qt = N'' T + N' T' + N' T' ( 1 - A ) + N T'' ( 1 - A ) - N T' At + N' c + N c'
+		 * H = mu0 R^2 Sum e^A Q + g g', H' = mu0 R^2 Sum e^A ( At Q + Qt ) + ( g g' )'.
+		 */
+		template <typename S>
+		void contentH( double radius, double mu0, std::vector<ContentSpecies> const &species, S const *in, S &total,
+		               S &totalPrime )
+		{
+			using std::exp;
+			S const h = 0.5*radius*radius - in[ slotW ];
+			S const w = in[ slotOmega ], wp = in[ slotOmegaPrime ], wpp = in[ slotOmegaCurvature ];
+			S const &wPrime = in[ slotWPrime ];
+			S const &wCurvature = in[ slotWCurvature ];
+			S sumQ( 0.0 ), sumT( 0.0 );
+			for ( std::size_t s = 0; s < species.size(); ++s )
+			{
+				double const m = species[ s ].mass;
+				double const ze = species[ s ].charge*elementaryCharge;
+				S const *const x = in + slotSpecies + slotsPerSpecies*static_cast<int>( s );
+				S const &t = x[ slotT ], &tp = x[ slotT + 1 ], &tpp = x[ slotT + 2 ];
+				S const &n = x[ slotN ], &np = x[ slotN + 1 ], &npp = x[ slotN + 2 ];
+				S const a = ( m*w*w*h - ze*( in[ slotPhi ] - in[ slotPhiMid ] ) )/t;
+				S const c = 2.0*m*w*wp*h - m*w*w*wPrime + ze*in[ slotPhiMidPrime ];
+				S const q = np*t + n*tp*( 1.0 - a ) + n*c;
+				S const at = c/t - a*tp/t - ze*in[ slotPhiPsi ]/t;
+				S const cp = 2.0*m*( wp*wp + w*wpp )*h - 4.0*m*w*wp*wPrime - m*w*w*wCurvature
+				             + ze*in[ slotPhiMidCurvature ];
+				S const qt = npp*t + np*tp + np*tp*( 1.0 - a ) + n*tpp*( 1.0 - a ) - n*tp*at + np*c + n*cp;
+				S const e = exp( a );
+				sumQ += e*q;
+				sumT += e*( at*q + qt );
+			}
+			double const mu0R2 = mu0*radius*radius;
+			total = mu0R2*sumQ + in[ slotGG ];
+			totalPrime = mu0R2*sumT + in[ slotGGPrime ];
+		}
 
 		/// Barycentric weights of @a nodes[ first, last ].
 		void barycentricWeights( std::vector<double> const &nodes, std::size_t first, std::size_t last,
@@ -183,6 +249,33 @@ namespace meq
 		value = column( psiNormalised );
 		prime = column.prime( psiNormalised );
 		doublePrime = column.doublePrime( psiNormalised );
+	}
+
+	double LinePotentialTable::midplaneThird( double psiNormalised ) const
+	{
+		return profiles[ midplaneNode ]->thirdPrime( psiNormalised );
+	}
+
+	void LinePotentialTable::psiDerivatives( double psiNormalised, double sigma, double out[ 4 ] ) const
+	{
+		out[ 0 ] = out[ 1 ] = out[ 2 ] = out[ 3 ] = 0.0;
+		auto add = [ & ]( Profile const &column, double weight )
+		{
+			out[ 0 ] += weight*column( psiNormalised );
+			out[ 1 ] += weight*column.prime( psiNormalised );
+			out[ 2 ] += weight*column.doublePrime( psiNormalised );
+			out[ 3 ] += weight*column.thirdPrime( psiNormalised );
+		};
+		if ( uniform )
+		{
+			add( *profiles.front(), 1.0 );
+			return;
+		}
+		std::vector<double> l, lPrime;
+		weights( sigma, l, lPrime );
+		for ( std::size_t j = 0; j < sigmaNodes.size(); ++j )
+			if ( l[ j ] != 0.0 )
+				add( *profiles[ j ], l[ j ] );
 	}
 
 	bool LinePotentialTable::uniformAlongLines() const
@@ -407,26 +500,47 @@ namespace meq
 	}
 
 	void ContentRows::basisAt( double psiNormalised, std::vector<std::size_t> &index,
-	                           std::vector<double> &value, std::vector<double> &slope ) const
+	                           std::vector<double> &value, std::vector<double> &slope,
+	                           std::vector<double> *curvature ) const
 	{
 		index.clear();
 		value.clear();
 		slope.clear();
+		if ( curvature != nullptr )
+			curvature->clear();
+		auto positionOf = [ & ]( std::size_t entry )
+		{
+			auto const at = std::find( index.begin(), index.end(), entry );
+			std::size_t const position = static_cast<std::size_t>( at - index.begin() );
+			if ( at == index.end() )
+			{
+				index.push_back( entry );
+				value.push_back( 0.0 );
+				slope.push_back( 0.0 );
+				if ( curvature != nullptr )
+					curvature->push_back( 0.0 );
+			}
+			return position;
+		};
 		TableWeights weights;
 		shape->tableWeights( psiNormalised, *shape, 1.0, 1.0, weights );
 		for ( std::size_t w = 0; w < weights.size(); ++w )
 			for ( auto const &term : entryMap[ weights[ w ].entry ] )
 			{
-				auto const at = std::find( index.begin(), index.end(), term.first );
-				std::size_t position = static_cast<std::size_t>( at - index.begin() );
-				if ( at == index.end() )
-				{
-					index.push_back( term.first );
-					value.push_back( 0.0 );
-					slope.push_back( 0.0 );
-				}
+				std::size_t const position = positionOf( term.first );
 				value[ position ] += weights[ w ].value*term.second;
 				slope[ position ] += weights[ w ].slope*term.second;
+			}
+		if ( curvature == nullptr )
+			return;
+		// The third level: each weight's value + slope is d( l'' )/d( entry ).
+		weights.clear();
+		shape->curvatureWeights( psiNormalised, *shape, 1.0, weights );
+		for ( std::size_t w = 0; w < weights.size(); ++w )
+			for ( auto const &term : entryMap[ weights[ w ].entry ] )
+			{
+				std::size_t const position = positionOf( term.first );
+				( *curvature )[ position ] += ( weights[ w ].value + weights[ w ].slope )*term.second;
 			}
 	}
 
@@ -1003,5 +1117,349 @@ namespace meq
 		dFdW = scale*sumW;
 		dFdWPrime = scale*sumWPrime;
 		return true;
+	}
+	// ---- dF/dpsi's own derivatives ----
+
+	void ContentSource::sampleInputs( double radius, double z, double psiNormalised, double *value,
+	                                  double *slope ) const
+	{
+		if ( prefactorProfiles.empty() )
+			throw std::logic_error( "meq::ContentSource: no N_s yet; the solver's content rows install them "
+			                        "before the first residual" );
+		if ( !crossingProfile )
+			throw std::logic_error( "meq::ContentSource: no midplane crossing yet; the bordered gauge installs it "
+			                        "before the first residual" );
+		double const x = psiNormalised;
+		std::fill( value, value + inputWidth, 0.0 );
+		if ( slope != nullptr )
+			std::fill( slope, slope + inputWidth, 0.0 );
+		// A profile's levels into consecutive slots from @a at, @a count of
+		// them; with the slopes, each slot's next level.
+		auto levels = [ & ]( Profile const &p, int at, int count )
+		{
+			double v[ 4 ] = { p( x ), p.prime( x ), count > 2 || slope ? p.doublePrime( x ) : 0.0, 0.0 };
+			if ( slope != nullptr && count > 2 )
+				v[ 3 ] = p.thirdPrime( x );
+			for ( int i = 0; i < count; ++i )
+			{
+				value[ at + i ] = v[ i ];
+				if ( slope != nullptr )
+					slope[ at + i ] = v[ i + 1 ];
+			}
+		};
+		// W = R_0^2/2 and its three Psi-derivatives from R_0's.
+		Profile const &crossing = *crossingProfile;
+		double const r0 = crossing( x ), r1 = crossing.prime( x ), r2 = crossing.doublePrime( x );
+		value[ slotW ] = 0.5*r0*r0;
+		value[ slotWPrime ] = r0*r1;
+		value[ slotWCurvature ] = r1*r1 + r0*r2;
+		if ( slope != nullptr )
+		{
+			slope[ slotW ] = value[ slotWPrime ];
+			slope[ slotWPrime ] = value[ slotWCurvature ];
+			slope[ slotWCurvature ] = 3.0*r1*r2 + r0*crossing.thirdPrime( x );
+		}
+		if ( omegaProfile )
+			levels( *omegaProfile, slotOmega, 3 );
+		levels( potentialTable->column( potentialTable->midplaneIndex() ), slotPhiMid, 3 );
+		if ( potentialTable->uniformAlongLines() )
+		{
+			value[ slotPhi ] = value[ slotPhiMid ];
+			value[ slotPhiPsi ] = value[ slotPhiMidPrime ];
+			if ( slope != nullptr )
+			{
+				slope[ slotPhi ] = value[ slotPhiMidPrime ];
+				slope[ slotPhiPsi ] = value[ slotPhiMidCurvature ];
+			}
+		}
+		else
+		{
+			// phi at the point's sigma, held at fixed ( R, z ).
+			double sigma = 0.0, sR = 0.0, sZ = 0.0, phi[ 4 ];
+			lineMap->at( radius, z, x, sigma, sR, sZ );
+			potentialTable->psiDerivatives( x, sigma, phi );
+			value[ slotPhi ] = phi[ 0 ];
+			value[ slotPhiPsi ] = phi[ 1 ];
+			if ( slope != nullptr )
+			{
+				slope[ slotPhi ] = phi[ 1 ];
+				slope[ slotPhiPsi ] = phi[ 2 ];
+			}
+		}
+		if ( ggPrimeProfile )
+			levels( *ggPrimeProfile, slotGG, 2 );
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+		{
+			int const at = slotSpecies + slotsPerSpecies*static_cast<int>( s );
+			levels( *speciesData[ s ].temperature, at + slotT, 3 );
+			levels( *prefactorProfiles[ s ], at + slotN, 3 );
+		}
+	}
+
+	void ContentSource::inputDerivatives( double radius, double z, double psiNormalised, double *dH,
+	                                      double *dHPrime ) const
+	{
+		using Wide = Eigen::AutoDiffScalar<Eigen::Matrix<double, inputWidth, 1>>;
+		std::array<double, inputWidth> value{};
+		sampleInputs( radius, z, psiNormalised, value.data(), nullptr );
+		std::array<Wide, inputWidth> in;
+		for ( int i = 0; i < inputWidth; ++i )
+			in[ static_cast<std::size_t>( i ) ] = Wide( value[ static_cast<std::size_t>( i ) ], inputWidth, i );
+		Wide total, totalPrime;
+		contentH( radius, permeability, speciesData, in.data(), total, totalPrime );
+		for ( int i = 0; i < inputWidth; ++i )
+		{
+			dH[ i ] = total.derivatives()( i );
+			dHPrime[ i ] = totalPrime.derivatives()( i );
+		}
+	}
+
+	void ContentSource::slopeAndCurvature( double radius, double z, double psiNormalised, double &hPrime,
+	                                       double &hCurvature ) const
+	{
+		// ONE DIRECTION, Psi ITSELF: each input seeded with its own
+		// Psi-derivative, so the dual's tangent of H' is H''.
+		using One = Eigen::AutoDiffScalar<Eigen::Matrix<double, 1, 1>>;
+		std::array<double, inputWidth> value{}, slope{};
+		sampleInputs( radius, z, psiNormalised, value.data(), slope.data() );
+		std::array<One, inputWidth> in;
+		for ( std::size_t i = 0; i < in.size(); ++i )
+			in[ i ] = One( value[ i ], Eigen::Matrix<double, 1, 1>( slope[ i ] ) );
+		One total, totalPrime;
+		contentH( radius, permeability, speciesData, in.data(), total, totalPrime );
+		hPrime = totalPrime.value();
+		hCurvature = totalPrime.derivatives()( 0 );
+	}
+
+	bool ContentSource::d2FdPsi2( double radius, double z, double psi, double &out ) const
+	{
+		out = 0.0;
+		if ( !insidePlasma( radius, z, psi ) )
+			return true;
+		return ContentSource::d2FdPsi2InsidePlasma( radius, z, psi, out );
+	}
+
+	bool ContentSource::d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const
+	{
+		// dF/dpsi = S H'/span^2, so d2F/dpsi2 = S H''/span^3.
+		double const sp = span();
+		double hPrime = 0.0, hCurvature = 0.0;
+		slopeAndCurvature( radius, z, ( psi - psiBoundaryValue )/sp, hPrime, hCurvature );
+		out = currentScale()*hCurvature/( sp*sp*sp );
+		return true;
+	}
+
+	bool ContentSource::normalisationDerivativesOfDFdPsi( double radius, double z, double psi, double &dAxis,
+	                                                      double &dBoundary ) const
+	{
+		dAxis = 0.0;
+		dBoundary = 0.0;
+		if ( !insidePlasma( radius, z, psi ) )
+			return true;
+		return ContentSource::normalisationDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dAxis, dBoundary );
+	}
+
+	bool ContentSource::normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+	                                                                  double &dAxis, double &dBoundary ) const
+	{
+		// dF/dpsi = S H'( Psi )/span^2, the labels reading Psi and the span:
+		// -S ( H'' Psi + 2 H' )/span^3 and S ( H'' ( Psi - 1 ) + 2 H' )/span^3.
+		double const sp = span();
+		double const x = ( psi - psiBoundaryValue )/sp;
+		double hPrime = 0.0, hCurvature = 0.0;
+		slopeAndCurvature( radius, z, x, hPrime, hCurvature );
+		double const scale = currentScale()/( sp*sp*sp );
+		dAxis = -scale*( hCurvature*x + 2.0*hPrime );
+		dBoundary = scale*( hCurvature*( x - 1.0 ) + 2.0*hPrime );
+		return true;
+	}
+
+	bool ContentSource::crossingDerivativesOfDFdPsi( double radius, double z, double psi, double &dW,
+	                                                 double &dWPrime, double &dWDoublePrime ) const
+	{
+		dW = dWPrime = dWDoublePrime = 0.0;
+		if ( !insidePlasma( radius, z, psi ) )
+			return true;
+		return ContentSource::crossingDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dW, dWPrime,
+		                                                               dWDoublePrime );
+	}
+
+	bool ContentSource::crossingDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dW,
+	                                                             double &dWPrime, double &dWDoublePrime ) const
+	{
+		double const sp = span();
+		std::array<double, inputWidth> dH{}, dHPrime{};
+		inputDerivatives( radius, z, ( psi - psiBoundaryValue )/sp, dH.data(), dHPrime.data() );
+		double const scale = currentScale()/( sp*sp );
+		dW = scale*dHPrime[ slotW ];
+		dWPrime = scale*dHPrime[ slotWPrime ];
+		dWDoublePrime = scale*dHPrime[ slotWCurvature ];
+		return true;
+	}
+
+	void ContentSource::appendInputTables( double psiNormalised, double const *d, double scale,
+	                                       std::vector<SplineProfile const *> const &tables,
+	                                       std::vector<TableDerivative> &out ) const
+	{
+		TableWeights scratch;
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+		{
+			int const at = slotSpecies + slotsPerSpecies*static_cast<int>( s ) + slotT;
+			appendTableDerivatives( *speciesData[ s ].temperature, psiNormalised, scale*d[ at ],
+			                        scale*d[ at + 1 ], scale*d[ at + 2 ], tables, out, scratch );
+		}
+		if ( omegaProfile )
+			appendTableDerivatives( *omegaProfile, psiNormalised, scale*d[ slotOmega ], scale*d[ slotOmegaPrime ],
+			                        scale*d[ slotOmegaCurvature ], tables, out, scratch );
+		if ( ggPrimeProfile )
+			appendTableDerivatives( *ggPrimeProfile, psiNormalised, scale*d[ slotGG ], scale*d[ slotGGPrime ], tables,
+			                        out, scratch );
+	}
+
+	bool ContentSource::tableDerivatives( double radius, double z, double psi,
+	                                      std::vector<SplineProfile const *> const &tables,
+	                                      std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
+		if ( tables.empty() || !insidePlasma( radius, z, psi ) )
+			return true;
+		return ContentSource::tableDerivativesInsidePlasma( radius, z, psi, tables, out );
+	}
+
+	bool ContentSource::tableDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                  std::vector<SplineProfile const *> const &tables,
+	                                                  std::vector<TableDerivative> &out ) const
+	{
+		// F = S H/span: H's input derivatives, each profile's chain to its
+		// table by Profile::tableWeights() (H reads T and omega to their
+		// slopes; the curvature level is zero and asks nothing).
+		out.clear();
+		if ( tables.empty() )
+			return true;
+		double const sp = span();
+		double const x = ( psi - psiBoundaryValue )/sp;
+		std::array<double, inputWidth> dH{}, dHPrime{};
+		inputDerivatives( radius, z, x, dH.data(), dHPrime.data() );
+		appendInputTables( x, dH.data(), currentScale()/sp, tables, out );
+		return true;
+	}
+
+	bool ContentSource::tableDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                              std::vector<SplineProfile const *> const &tables,
+	                                              std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
+		if ( tables.empty() || !insidePlasma( radius, z, psi ) )
+			return true;
+		return ContentSource::tableDerivativesOfDFdPsiInsidePlasma( radius, z, psi, tables, out );
+	}
+
+	bool ContentSource::tableDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+	                                                          std::vector<SplineProfile const *> const &tables,
+	                                                          std::vector<TableDerivative> &out ) const
+	{
+		// dF/dpsi = S H'/span^2: H' reads T and omega to their curvatures.
+		out.clear();
+		if ( tables.empty() )
+			return true;
+		double const sp = span();
+		double const x = ( psi - psiBoundaryValue )/sp;
+		std::array<double, inputWidth> dH{}, dHPrime{};
+		inputDerivatives( radius, z, x, dH.data(), dHPrime.data() );
+		appendInputTables( x, dHPrime.data(), currentScale()/( sp*sp ), tables, out );
+		return true;
+	}
+
+	void ContentSource::profileTables( std::vector<SplineProfile const *> &out ) const
+	{
+		for ( ContentSpecies const &s : speciesData )
+			s.temperature->tables( out );
+		if ( omegaProfile )
+			omegaProfile->tables( out );
+		if ( ggPrimeProfile )
+			ggPrimeProfile->tables( out );
+	}
+
+	void ContentSource::prefactorDerivativesOfDFdPsi( std::size_t s, double radius, double z, double psi,
+	                                                  double &dN, double &dNPrime, double &dNCurvature ) const
+	{
+		if ( s >= speciesData.size() )
+			throw std::out_of_range( "meq::ContentSource::prefactorDerivativesOfDFdPsi: no such species" );
+		double const sp = span();
+		std::array<double, inputWidth> dH{}, dHPrime{};
+		inputDerivatives( radius, z, ( psi - psiBoundaryValue )/sp, dH.data(), dHPrime.data() );
+		double const scale = currentScale()/( sp*sp );
+		int const at = slotSpecies + slotsPerSpecies*static_cast<int>( s ) + slotN;
+		dN = scale*dHPrime[ at ];
+		dNPrime = scale*dHPrime[ at + 1 ];
+		dNCurvature = scale*dHPrime[ at + 2 ];
+	}
+
+	void ContentSource::prefactorDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                                  std::vector<double> &out ) const
+	{
+		double const sp = span();
+		std::array<double, inputWidth> dH{}, dHPrime{};
+		inputDerivatives( radius, z, ( psi - psiBoundaryValue )/sp, dH.data(), dHPrime.data() );
+		double const scale = currentScale()/( sp*sp );
+		out.assign( 3*speciesData.size(), 0.0 );
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+		{
+			int const at = slotSpecies + slotsPerSpecies*static_cast<int>( s ) + slotN;
+			for ( int level = 0; level < 3; ++level )
+				out[ 3*s + static_cast<std::size_t>( level ) ] = scale*dHPrime[ at + level ];
+		}
+	}
+
+	double ContentSource::potentialDerivativeOfDFdPsi( double radius, double z, double psi,
+	                                                   LinePotentialTable const &direction ) const
+	{
+		double const sp = span();
+		double const x = ( psi - psiBoundaryValue )/sp;
+		std::array<double, inputWidth> dH{}, dHPrime{};
+		inputDerivatives( radius, z, x, dH.data(), dHPrime.data() );
+		// The direction's phi_0 to its curvature, and its phi at the point
+		// with its Psi-slope, at the point's sigma.
+		double d0 = 0.0, d0p = 0.0, d0pp = 0.0;
+		direction.midplane( x, d0, d0p, d0pp );
+		double dp = d0, dpPsi = d0p;
+		if ( !direction.uniformAlongLines() || !potentialTable->uniformAlongLines() )
+		{
+			if ( !lineMap )
+				throw std::logic_error( "meq::ContentSource::potentialDerivativeOfDFdPsi: a direction varying "
+				                        "along the lines needs a line map" );
+			double sigma = 0.0, sR = 0.0, sZ = 0.0, dSigma = 0.0;
+			lineMap->at( radius, z, x, sigma, sR, sZ );
+			direction.at( x, sigma, dp, dpPsi, dSigma );
+		}
+		double const change = dHPrime[ slotPhiMid ]*d0 + dHPrime[ slotPhiMidPrime ]*d0p
+		                      + dHPrime[ slotPhiMidCurvature ]*d0pp + dHPrime[ slotPhi ]*dp
+		                      + dHPrime[ slotPhiPsi ]*dpPsi;
+		return currentScale()*change/( sp*sp );
+	}
+
+	void ContentSource::exponentTableDerivatives( std::size_t s, double radius, double z, double psiNormalised,
+	                                              std::vector<SplineProfile const *> const &tables,
+	                                              std::vector<TableDerivative> &out ) const
+	{
+		// A_s = [ m w^2 h - Z e ( phi - phi_0 ) ]/T reads T and omega through
+		// their values: dA/dT = -A/T, dA/domega = 2 m omega h/T.
+		out.clear();
+		if ( tables.empty() )
+			return;
+		ContentSpecies const &sp = speciesData.at( s );
+		double a = 0.0, dA = 0.0, dW = 0.0;
+		exponent( s, radius, z, psiNormalised, a, dA, dW );
+		double const temperature = ( *sp.temperature )( psiNormalised );
+		TableWeights scratch;
+		appendTableDerivatives( *sp.temperature, psiNormalised, -a/temperature, 0.0, tables, out, scratch );
+		if ( omegaProfile )
+		{
+			double const r0 = ( *crossingProfile )( psiNormalised );
+			double const h = 0.5*radius*radius - 0.5*r0*r0;
+			double const w = ( *omegaProfile )( psiNormalised );
+			appendTableDerivatives( *omegaProfile, psiNormalised, 2.0*sp.mass*w*h/temperature, 0.0, tables, out,
+			                        scratch );
+		}
 	}
 }

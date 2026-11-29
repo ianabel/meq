@@ -131,6 +131,14 @@ namespace meq
 			void midplane( double psiNormalised, double &value, double &prime,
 			               double &doublePrime ) const;
 
+			/// phi( Psi, 0 )'s third Psi-derivative, the midplane column's
+			/// Profile::thirdPrime(): what dF/dpsi's own psi-derivative reads.
+			double midplaneThird( double psiNormalised ) const;
+
+			/// phi at ( Psi, sigma ) and its first three Psi-derivatives at
+			/// fixed sigma, into @a out[ 0 .. 3 ].
+			void psiDerivatives( double psiNormalised, double sigma, double out[ 4 ] ) const;
+
 			/// The Lagrange weight of each node at @a sigma, and its sigma-slope.
 			void weights( double sigma, std::vector<double> &value, std::vector<double> &slope ) const;
 
@@ -265,10 +273,13 @@ namespace meq
 			/**
 			 * l_k( Psi ) and dl_k/dPsi for each band entry k with a share at
 			 * @a psiNormalised, appended to the three vectors after clearing.
-			 * Inside [ 0, 1 ]; outside, nothing.
+			 * Inside [ 0, 1 ]; outside, nothing. With @a curvature, d2l_k/dPsi2
+			 * too, in the same order (Profile::curvatureWeights()): what a
+			 * reaction-following tau's face term reads of a column.
 			 */
 			void basisAt( double psiNormalised, std::vector<std::size_t> &index,
-			              std::vector<double> &value, std::vector<double> &slope ) const;
+			              std::vector<double> &value, std::vector<double> &slope,
+			              std::vector<double> *curvature = nullptr ) const;
 
 			/// N( Psi ) from band entries @a n, a SplineProfile in Psi on [ 0, 1 ].
 			std::shared_ptr<SplineProfile const> prefactor( std::vector<double> const &n ) const;
@@ -405,6 +416,35 @@ namespace meq
 			/// dA_s/ds at fixed ( R, z, Psi ), at the line map's s.
 			double exponentHalfArcSlope( std::size_t s, double radius, double z, double psiNormalised ) const;
 
+			/**
+			 * d( dF/dpsi )/dN_s, /dN_s' AND /dN_s'' at a point (primes in
+			 * Psi), the support's gate NOT applied: prefactorDerivatives()'
+			 * psi-derivative, by the symmetry of the mixed derivative -- what a
+			 * reaction-following tau's face term reads of the content rows'
+			 * columns. dF/dpsi reads N through its curvature too.
+			 */
+			void prefactorDerivativesOfDFdPsi( std::size_t s, double radius, double z, double psi, double &dN,
+			                                   double &dNPrime, double &dNCurvature ) const;
+			/// The same for every species at once, three to a species in
+			/// species order: one pass where a caller wants them all.
+			void prefactorDerivativesOfDFdPsi( double radius, double z, double psi, std::vector<double> &out ) const;
+
+			/// potentialDerivative() OF dFdPsi(): d( dF/dpsi ) along
+			/// @a direction, N held, the support's gate not applied.
+			double potentialDerivativeOfDFdPsi( double radius, double z, double psi,
+			                                    LinePotentialTable const &direction ) const;
+
+			/**
+			 * dA_s/d( entry ) AT FIXED ( R, z ) AND Psi for every entry of
+			 * @a tables A_s reads -- species s's temperature and omega, through
+			 * their values -- laid out as Source::tableDerivatives()'. What the
+			 * content rows' matrix moves by with a table, M reading the tables
+			 * through e^{A_s} alone (GradShafranovSolver::applyTableDerivative()).
+			 */
+			void exponentTableDerivatives( std::size_t s, double radius, double z, double psiNormalised,
+			                               std::vector<SplineProfile const *> const &tables,
+			                               std::vector<TableDerivative> &out ) const;
+
 			/// Everything the band's node reads of F at a given s, the band
 			/// holding its nodes' s itself: F, its slopes in R and z, psi,
 			/// s, the labels and W (W') at fixed s, and each species' dF/dN_s
@@ -441,7 +481,65 @@ namespace meq
 			bool crossingDerivativesInsidePlasma( double radius, double z, double psi, double &dFdW,
 			                                      double &dFdWPrime ) const override;
 
+			/*
+			 * dF/dpsi's OWN DERIVATIVES, what a reaction-following tau reads:
+			 * Newton's face slope (d2FdPsi2()) and the face term of every
+			 * border and parameter column (the labels', the gauge's, the
+			 * tables'). EXACT, by one forward-mode pass through H and H' at
+			 * the point (Eigen's AutoDiff), seeded on every input H' reads --
+			 * the crossing's W, W', W'', omega's three levels, phi_0's three and
+			 * phi's two at the point, and each species' T and N to their
+			 * curvatures -- or, for d2FdPsi2(), on each input's own
+			 * Psi-derivative, so a profile's third level is read
+			 * (Profile::thirdPrime()). N is held: the content rows' chain is
+			 * the solver's. Zero outside the plasma where gated.
+			 */
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
+			bool d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const override;
+			bool normalisationDerivativesOfDFdPsi( double radius, double z, double psi, double &dAxis,
+			                                       double &dBoundary ) const override;
+			bool normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dAxis,
+			                                                   double &dBoundary ) const override;
+			bool crossingDerivativesOfDFdPsi( double radius, double z, double psi, double &dW, double &dWPrime,
+			                                  double &dWDoublePrime ) const override;
+			bool crossingDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dW,
+			                                              double &dWPrime, double &dWDoublePrime ) const override;
+
+			/// dF/d( entry ) for each species' temperature table and omega's,
+			/// at fixed N: the source's direct part of dR/dT. The content rows'
+			/// chain through M is the solver's.
+			bool tableDerivatives( double radius, double z, double psi,
+			                       std::vector<SplineProfile const *> const &tables,
+			                       std::vector<TableDerivative> &out ) const override;
+			bool tableDerivativesInsidePlasma( double radius, double z, double psi,
+			                                   std::vector<SplineProfile const *> const &tables,
+			                                   std::vector<TableDerivative> &out ) const override;
+			bool tableDerivativesOfDFdPsi( double radius, double z, double psi,
+			                               std::vector<SplineProfile const *> const &tables,
+			                               std::vector<TableDerivative> &out ) const override;
+			bool tableDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+			                                           std::vector<SplineProfile const *> const &tables,
+			                                           std::vector<TableDerivative> &out ) const override;
+			/// Each species' temperature table and omega's.
+			void profileTables( std::vector<SplineProfile const *> &out ) const override;
+
 		private:
+			/// The inputs H and H' read at a point, laid out as
+			/// ContentSource.cpp's input slots, into @a value; with @a slope, each
+			/// one's Psi-derivative at fixed ( R, z ) too (a profile's next
+			/// level, its third where it is read to its curvature).
+			void sampleInputs( double radius, double z, double psiNormalised, double *value, double *slope ) const;
+			/// d H/d( input ) and d H'/d( input ) at a point, the input slots' layout.
+			void inputDerivatives( double radius, double z, double psiNormalised, double *dH, double *dHPrime ) const;
+			/// H' and H'' at a point.
+			void slopeAndCurvature( double radius, double z, double psiNormalised, double &hPrime,
+			                        double &hCurvature ) const;
+			/// Appends each table's share from the input derivatives @a d
+			/// (dH or dH'), scaled by @a scale.
+			void appendInputTables( double psiNormalised, double const *d, double scale,
+			                        std::vector<SplineProfile const *> const &tables,
+			                        std::vector<TableDerivative> &out ) const;
+
 			/// Everything one point needs: H = mu0 R^2 Sum e^A Q + g g' and its
 			/// total Psi-derivative, and the parts the other derivatives read.
 			struct PointState;

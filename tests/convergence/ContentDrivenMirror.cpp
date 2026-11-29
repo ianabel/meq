@@ -209,6 +209,12 @@ namespace
 
 	std::size_t const bandKnots = 13;
 
+	/// A following tau's margin that binds in this plasma. The host's
+	/// default, theta = 10, sits at the floor at the content-driven state
+	/// (faceExcess() reads zero; MEASUREMENTS.md M-595), and a face term's
+	/// case is a case only where tau moves.
+	double const bindingTheta = 200.0;
+
 	/// @a field at the points; NaN where one is not found.
 	std::vector<double> valuesAt( mfem::GridFunction const &field, std::vector<double> const &radius,
 	                              std::vector<double> const &z )
@@ -688,18 +694,45 @@ namespace
 	};
 }
 
-BOOST_AUTO_TEST_CASE( theContentAndPotentialDerivativesMeetTheirLadders )
+namespace
 {
+	/*
+	 * HOW MUCH A FOLLOWING tau's FACE TERM CARRIES AT A STATE: its excess
+	 * over the floor, sum w ( tau - tau_b )( u - uhat ), against the
+	 * residual's own scale (the source term). Zero where tau sits at its
+	 * floor, so a case under the following tau says whether its face terms
+	 * were exercised at all.
+	 */
+	double faceExcess( meq::GradShafranovSolver &solver, mfem::Vector const &state )
+	{
+		mfem::Vector excess( state.Size() );
+		excess = 0.0;
+		solver.addReactionFaceExcess( state, nullptr, excess );
+		return static_cast<double>( excess.Normlinf() );
+	}
+}
+
+namespace
+{
+	void derivativeLadders( double followingTau )
+	{
 	// dR/d( content ) and dR/dphi at a converged state, N re-solved
 	// explicitly, against the residual itself differenced along each.
-	Construction const c = construct( 0.3 );
+	Construction const c = construct( 0.3, false, followingTau );
 	Setup driven;
 	driven.rows = c.rows;
 	driven.potentialAmplitude = 0.3;
+	driven.followingTau = followingTau;
 	std::unique_ptr<ContentRun> const answer = run( driven );
 	BOOST_TEST_REQUIRE( answer->converged, answer->failure );
 	meq::GradShafranovSolver &solver = *answer->solver;
 	mfem::Vector const state = solver.state();
+	if ( followingTau > 0.0 )
+	{
+		double const excess = faceExcess( solver, state );
+		std::printf( "  theta = %g: the face term's excess over its floor, max %.3e\n", followingTau, excess );
+		BOOST_TEST( excess > 0.0, "theta = " << followingTau << " does not bind: no face term is exercised" );
+	}
 
 	// Each species' content moved by 0.1 sin( 3 psi_N ) of itself.
 	std::vector<meq::BandProfile> directions;
@@ -758,6 +791,23 @@ BOOST_AUTO_TEST_CASE( theContentAndPotentialDerivativesMeetTheirLadders )
 		solver.evaluateResidual( state, r );
 		answer->source->setPotential( base );
 	}, "dR/dphi" );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theContentAndPotentialDerivativesMeetTheirLadders )
+{
+	derivativeLadders( 0.0 );
+}
+
+/*
+ * THE SAME UNDER A FOLLOWING tau BINDING IN THE PLASMA: the face term reads
+ * d( dF/dpsi ) along each direction, exact from the source (ContentSource's
+ * prefactorDerivativesOfDFdPsi() and potentialDerivativeOfDFdPsi()), and the
+ * residual differenced reads tau's motion with N and phi.
+ */
+BOOST_AUTO_TEST_CASE( theDerivativesMeetTheirLaddersUnderAFollowingTau )
+{
+	derivativeLadders( bindingTheta );
 }
 
 BOOST_AUTO_TEST_CASE( theContentRowsAreTheMomentsDerivative )
@@ -856,19 +906,22 @@ namespace
 	}
 }
 
-BOOST_AUTO_TEST_CASE( theLinearisedTangentIsADifferenceOfTwoContentSolves )
+namespace
 {
+	void tangentAgainstSolves( double followingTau )
+	{
 	// linearise() with N inside: the bordered tangent along a direction of
 	// the content -- the state and psi_inner -- against the Richardson
 	// difference of content-driven solves at content +- h d, each converged
 	// to round-off from the vacuum. The bound is the difference's own:
 	// its two rungs' spread, which holds its truncation, and the solves'
 	// round-off over the step.
-	Construction const c = construct( 0.3 );
+	Construction const c = construct( 0.3, false, followingTau );
 	std::vector<meq::BandProfile> const directions = contentDirections( c.rows );
 	Setup driven;
 	driven.rows = c.rows;
 	driven.potentialAmplitude = 0.3;
+	driven.followingTau = followingTau;
 	std::unique_ptr<ContentRun> const base = run( driven );
 	BOOST_TEST_REQUIRE( base->converged, base->failure );
 	meq::GradShafranovSolver &solver = *base->solver;
@@ -928,6 +981,36 @@ BOOST_AUTO_TEST_CASE( theLinearisedTangentIsADifferenceOfTwoContentSolves )
 	std::printf( "  the content tangent against two converged solves: state %.3e (rungs %.3e, solves' floor %.3e), "
 	             "d psi_inner %.10e against %.10e (%.3e, rungs %.3e, floor %.3e)\n",
 	             miss, rungs, floor, dInner, innerRichardson, innerMiss, innerRungs, innerFloor );
-	BOOST_TEST( miss <= rungs + floor, "the content tangent misses the difference by " << miss );
-	BOOST_TEST( innerMiss <= innerRungs + innerFloor, "d psi_inner misses the difference by " << innerMiss );
+	if ( followingTau == 0.0 )
+	{
+		BOOST_TEST( miss <= rungs + floor, "the content tangent misses the difference by " << miss );
+		BOOST_TEST( innerMiss <= innerRungs + innerFloor, "d psi_inner misses the difference by " << innerMiss );
+	}
+	else
+	{
+		/*
+		 * UNDER A BINDING FOLLOWING tau THE DIFFERENCE IS NOT SMOOTH IN h:
+		 * its miss is 1.7e-7, 3.3e-9, 2.9e-8 and 5.3e-8 at h = 1e-2, 5e-3,
+		 * 2.5e-3 and 1.25e-3, falling with no order, and its rungs' spread
+		 * does not hold it (MEASUREMENTS.md M-595). The derivative at the
+		 * state is exact -- its columns meet their ladders at this theta
+		 * (theDerivativesMeetTheirLaddersUnderAFollowingTau) -- so the
+		 * tangent is held to MEQ's accuracy target of its own scale.
+		 */
+		BOOST_TEST( miss <= meq::defaultAccuracyTarget, "the content tangent misses the difference by " << miss );
+		BOOST_TEST( innerMiss <= meq::defaultAccuracyTarget, "d psi_inner misses the difference by " << innerMiss );
+	}
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theLinearisedTangentIsADifferenceOfTwoContentSolves )
+{
+	tangentAgainstSolves( 0.0 );
+}
+
+/// The same under a following tau that binds: linearise() and the content
+/// columns carry the face term's motion with N.
+BOOST_AUTO_TEST_CASE( theLinearisedTangentUnderAFollowingTau )
+{
+	tangentAgainstSolves( bindingTheta );
 }

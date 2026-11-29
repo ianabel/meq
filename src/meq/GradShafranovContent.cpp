@@ -605,7 +605,11 @@ namespace meq
 		};
 		if ( !addSourceColumns( state, k, gatedColumn, columns, nullptr, &columnReading ) )
 			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/dN" );
-		if ( reactionStabilization && !addReactionFaceColumns( state, k, gatedColumn, columns ) )
+		// Under a following tau, the face term's share: tau reads dF/dpsi, so
+		// the column reads d( dF/dpsi )/dN_k = d( dF/dpsi )/dN l_k
+		// + .../dN' l_k' + .../dN'' l_k'', exact from the source; the inside
+		// value where the face term reads the cut rule, which gates it.
+		if ( reactionStabilization && !addReactionFaceColumns( state, k, contentFaceColumns( step.offset ), columns ) )
 			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/dN on a face" );
 		// The rows on the moments' own rule (contentMomentRuleOrder()): the cut
 		// elements through addSourceColumns()'s cut reading, as the moments
@@ -902,104 +906,158 @@ namespace meq
 		}
 	}
 
+	/*
+	 * THE CONTENT ROWS' COLUMNS' FACE TERM under a reaction-following tau:
+	 * at a face point, d( dF/dpsi )/dN_k for every basis entry k, species
+	 * block by block at @a offset -- the source's exact derivatives of
+	 * dF/dpsi in N, N' and N'' against l_k, l_k' and l_k''. Gated by the
+	 * support where the cut rule does not apply; where it does, the face
+	 * term gates by the rule's classification and reads the inside value
+	 * (addReactionFaceColumns()).
+	 */
+	std::function<bool( double, double, double, double * )> GradShafranovSolver::contentFaceColumns(
+		std::vector<std::size_t> const &offset ) const
+	{
+		ContentSource *const content = contentSource();
+		Labels const labels = labelsOf( *content );
+		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		std::size_t const species = contentRowsValue.size();
+		return [ this, content, labels, faceCut, species, offset ]( double radius, double z, double psi, double *g )
+		{
+			std::fill( g, g + offset.back(), 0.0 );
+			if ( !faceCut && !content->insidePlasma( radius, z, psi ) )
+				return true;
+			double const x = labels.normalised( psi );
+			std::vector<double> slope;
+			content->prefactorDerivativesOfDFdPsi( radius, z, psi, slope );
+			std::vector<std::size_t> index;
+			std::vector<double> value, prime, curvature;
+			for ( std::size_t s = 0; s < species; ++s )
+			{
+				contentRowsValue[ s ]->basisAt( x, index, value, prime, &curvature );
+				for ( std::size_t i = 0; i < index.size(); ++i )
+					g[ offset[ s ] + index[ i ] ] = slope[ 3*s ]*value[ i ] + slope[ 3*s + 1 ]*prime[ i ]
+					                                + slope[ 3*s + 2 ]*curvature[ i ];
+			}
+			return true;
+		};
+	}
+
 	void GradShafranovSolver::applyContentDerivative( mfem::Vector const &state,
 	                                                  std::vector<BandProfile> const &directions,
 	                                                  mfem::Vector &out )
 	{
-		ContentSource *const content = contentSource();
-		if ( content == nullptr )
+		if ( contentSource() == nullptr )
 			throw std::logic_error( "meq::GradShafranovSolver::applyContentDerivative: no content rows" );
 		if ( directions.size() != contentRowsValue.size() )
 			throw std::invalid_argument( "meq::GradShafranovSolver::applyContentDerivative: one direction a species" );
-		refreshContent( state );
-		ContentStep step;
-		prepareContentStep( state, nullptr, {}, step );
-		out.SetSize( state.Size() );
-		out = 0.0;
-		for ( std::size_t s = 0; s < directions.size(); ++s )
-		{
-			if ( directions[ s ].x.empty() )
-				continue;
-			std::vector<double> const db = contentRowsValue[ s ]->moments( directions[ s ] );
-			std::vector<double> dn;
-			ContentRows::solve( contentMatrices[ s ], db, dn );
-			for ( std::size_t i = 0; i < dn.size(); ++i )
-				out.Add( dn[ i ], step.columns[ step.offset[ s ] + i ] );
-		}
+		ContentDirection direction;
+		direction.contents = directions;
+		applyContentDirection( state, direction, out );
 	}
 
 	void GradShafranovSolver::applyPotentialDerivative( mfem::Vector const &state, LinePotentialTable const &direction,
 	                                                    mfem::Vector &out )
 	{
-		ContentSource *const content = contentSource();
-		if ( content == nullptr )
+		if ( contentSource() == nullptr )
 			throw std::logic_error( "meq::GradShafranovSolver::applyPotentialDerivative: no content rows" );
-		refreshContent( state );
-		ContentStep step;
-		prepareContentStep( state, nullptr, {}, step );
+		ContentDirection along;
+		along.potential = &direction;
+		applyContentDirection( state, along, out );
+	}
+
+	void GradShafranovSolver::refreshContentAt( mfem::Vector const &state )
+	{
+		if ( contentSource() != nullptr )
+			refreshContent( state );
+	}
+
+	std::vector<double> GradShafranovSolver::contentParameterChain( mfem::Vector const &state,
+	                                                                ContentStep const &step,
+	                                                                ContentDirection const &direction )
+	{
+		ContentSource *const content = contentSource();
 		Labels const labels = labelsOf( *content );
+		std::size_t const species = contentRowsValue.size();
+		std::vector<double> dN( step.size, 0.0 );
 
-		// The direct part: dF along the direction, N held.
-		CutReading reading;
-		reading.inside = [ content, &direction ]( double radius, double z, double psi, double *g )
+		// The contents: b is linear in them, dN = M^-1 db.
+		if ( !direction.contents.empty() )
 		{
-			g[ 0 ] = content->potentialDerivative( radius, z, psi, direction );
-			return true;
-		};
-		reading.outside = []( double, double, double *g )
-		{
-			g[ 0 ] = 0.0;
-			return true;
-		};
-		auto direct = [ content, &direction ]( double radius, double z, double psi, double *g )
-		{
-			g[ 0 ] = content->insidePlasma( radius, z, psi ) ? content->potentialDerivative( radius, z, psi, direction )
-			                                                 : 0.0;
-			return true;
-		};
-		out.SetSize( state.Size() );
-		out = 0.0;
-		std::vector<mfem::Vector *> one{ &out };
-		if ( !addSourceColumns( state, 1, direct, one, nullptr, &reading ) )
-			throw std::logic_error( "meq::GradShafranovSolver::applyPotentialDerivative: refused" );
-		if ( reactionStabilization && !addReactionFaceColumns( state, 1, direct, one ) )
-			throw std::logic_error( "meq::GradShafranovSolver::applyPotentialDerivative: refused on a face" );
+			if ( direction.contents.size() != species )
+				throw std::invalid_argument( "meq::GradShafranovSolver: a content direction is one a species" );
+			for ( std::size_t s = 0; s < species; ++s )
+			{
+				if ( direction.contents[ s ].x.empty() )
+					continue;
+				std::vector<double> const db = contentRowsValue[ s ]->moments( direction.contents[ s ] );
+				std::vector<double> dn;
+				ContentRows::solve( step.matrices[ s ], db, dn );
+				for ( std::size_t i = 0; i < dn.size(); ++i )
+					dN[ step.offset[ s ] + i ] += dn[ i ];
+			}
+		}
 
-		// N's chain: d mu_m = int q P_m e^A dA, dA = Z e ( dphi_0 - dphi )/T, and
+		// phi and the tables move M through e^A: d mu_m = int q P_m e^A dA,
+		// dA = Z e ( dphi_0 - dphi )/T + Sum_e dA/dT_e dT_e, and
 		// d( M N )_j = Sum_m ( G^m N )_j d mu_m, on the moments' rule.
+		std::vector<std::size_t> const offsets = tableEntryOffsets( direction.tables );
+		if ( direction.tableDirection.size() != offsets.back() )
+			throw std::invalid_argument( "meq::GradShafranovSolver: the tables' direction is not their entries' count" );
+		bool const tablesMove = std::any_of( direction.tableDirection.begin(), direction.tableDirection.end(),
+		                                     []( double d ) { return d != 0.0; } );
+		LinePotentialTable const *const phi = direction.potential;
+		if ( phi == nullptr && !tablesMove )
+			return dN;
 		std::vector<PlasmaPoint> points;
 		momentPoints( state, points );
 		std::vector<double> dMu( step.momentOffset.back(), 0.0 );
+		std::vector<TableDerivative> local;
 		for ( PlasmaPoint const &p : points )
 		{
 			if ( !p.cut && !content->insidePlasma( p.radius, p.z, p.psi ) )
 				continue;
 			double const x = labels.normalised( p.psi );
-			double d0 = 0.0, d0p = 0.0, d0pp = 0.0, dp = 0.0;
-			direction.midplane( x, d0, d0p, d0pp );
-			dp = d0;
-			if ( !direction.uniformAlongLines() )
+			double d0 = 0.0, dp = 0.0;
+			if ( phi != nullptr )
 			{
-				double dPsi = 0.0, dSigma = 0.0;
-				double const sigma = content->sigmaAt( p.radius, p.z, x );
-				direction.at( x, sigma, dp, dPsi, dSigma );
+				double d0p = 0.0, d0pp = 0.0;
+				phi->midplane( x, d0, d0p, d0pp );
+				dp = d0;
+				if ( !phi->uniformAlongLines() )
+				{
+					double dPsi = 0.0, dSigma = 0.0;
+					phi->at( x, content->sigmaAt( p.radius, p.z, x ), dp, dPsi, dSigma );
+				}
 			}
-			for ( std::size_t s = 0; s < contentRowsValue.size(); ++s )
+			for ( std::size_t s = 0; s < species; ++s )
 			{
 				std::size_t const count = contentRowsValue[ s ]->momentCount();
 				std::vector<double> value( count ), slope( count );
 				double a = 0.0, dA = 0.0, dW = 0.0;
 				content->exponent( s, p.radius, p.z, x, a, dA, dW );
-				double const temperature = ( *content->species()[ s ].temperature )( x );
-				double const shift = content->species()[ s ].charge*elementaryCharge*( d0 - dp )/temperature;
-				double const w = p.weight*twoPi*p.radius*std::exp( a )*shift;
+				double change = 0.0;
+				if ( phi != nullptr )
+				{
+					double const temperature = ( *content->species()[ s ].temperature )( x );
+					change += content->species()[ s ].charge*elementaryCharge*( d0 - dp )/temperature;
+				}
+				if ( tablesMove )
+				{
+					content->exponentTableDerivatives( s, p.radius, p.z, x, direction.tables, local );
+					for ( TableDerivative const &one : local )
+						change += one.value*direction.tableDirection[ offsets[ one.table ] + one.entry ];
+				}
+				if ( change == 0.0 )
+					continue;
+				double const w = p.weight*twoPi*p.radius*std::exp( a )*change;
 				contentRowsValue[ s ]->momentWeightsAt( x, value.data(), slope.data() );
 				for ( std::size_t m = 0; m < count; ++m )
 					dMu[ step.momentOffset[ s ] + m ] += w*value[ m ];
 			}
 		}
 		std::vector<double> dMN( step.size, 0.0 );
-		for ( std::size_t s = 0; s < contentRowsValue.size(); ++s )
+		for ( std::size_t s = 0; s < species; ++s )
 		{
 			ContentRows const &rows = *contentRowsValue[ s ];
 			std::size_t const count = rows.momentCount();
@@ -1008,9 +1066,190 @@ namespace meq
 				for ( std::size_t m = 0; m < count; ++m )
 					dMN[ step.offset[ s ] + j ] += u[ j*count + m ]*dMu[ step.momentOffset[ s ] + m ];
 		}
-		std::vector<double> const dn = contentChain( step, dMN );
-		for ( std::size_t i = 0; i < dn.size(); ++i )
-			out.Add( dn[ i ], step.columns[ i ] );
+		std::vector<double> const chain = contentChain( step, dMN );
+		for ( std::size_t i = 0; i < dN.size(); ++i )
+			dN[ i ] += chain[ i ];
+		return dN;
+	}
+
+	void GradShafranovSolver::applyContentDirection( mfem::Vector const &state, ContentDirection const &direction,
+	                                                 mfem::Vector &out )
+	{
+		ContentSource *const content = contentSource();
+		if ( content == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::applyContentDirection: no content rows" );
+		std::shared_ptr<ContentStep const> const step = contentStepAt( state );
+		out.SetSize( state.Size() );
+		out = 0.0;
+		std::vector<mfem::Vector *> one{ &out };
+
+		// phi's direct part, N held: the domain term on the residual's rule,
+		// a cut element's inside points on the cut rule, and the following
+		// tau's face share from d( dF/dpsi ).
+		if ( LinePotentialTable const *const phi = direction.potential )
+		{
+			CutReading reading;
+			reading.inside = [ content, phi ]( double radius, double z, double psi, double *g )
+			{
+				g[ 0 ] = content->potentialDerivative( radius, z, psi, *phi );
+				return true;
+			};
+			reading.outside = []( double, double, double *g )
+			{
+				g[ 0 ] = 0.0;
+				return true;
+			};
+			auto gated = [ content, phi ]( double radius, double z, double psi, double *g )
+			{
+				g[ 0 ] = content->insidePlasma( radius, z, psi ) ? content->potentialDerivative( radius, z, psi, *phi )
+				                                                 : 0.0;
+				return true;
+			};
+			if ( !addSourceColumns( state, 1, gated, one, nullptr, &reading ) )
+				throw std::logic_error( "meq::GradShafranovSolver::applyContentDirection: phi's columns refused" );
+			if ( reactionStabilization )
+			{
+				bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+				auto face = [ content, phi, faceCut ]( double radius, double z, double psi, double *g )
+				{
+					g[ 0 ] = faceCut || content->insidePlasma( radius, z, psi )
+					         ? content->potentialDerivativeOfDFdPsi( radius, z, psi, *phi ) : 0.0;
+					return true;
+				};
+				if ( !addReactionFaceColumns( state, 1, face, one ) )
+					throw std::logic_error( "meq::GradShafranovSolver::applyContentDirection: phi's face term "
+					                        "refused" );
+			}
+		}
+
+		// The tables' direct part, N held: dR/dT's own columns.
+		if ( !direction.tables.empty() )
+		{
+			requireTableDerivative( "applyContentDirection" );
+			std::vector<std::size_t> const offsets = tableEntryOffsets( direction.tables );
+			if ( direction.tableDirection.size() != offsets.back() )
+				throw std::invalid_argument( "meq::GradShafranovSolver::applyContentDirection: the tables' "
+				                             "direction is not their entries' count" );
+			if ( !addTableColumns( state, direction.tables, offsets, { direction.tableDirection }, one ) )
+				throw std::logic_error( "meq::GradShafranovSolver::applyContentDirection: the source refused its "
+				                        "table derivatives" );
+		}
+
+		// N's chain, C dN.
+		std::vector<double> const dN = contentParameterChain( state, *step, direction );
+		for ( std::size_t i = 0; i < dN.size(); ++i )
+			if ( dN[ i ] != 0.0 )
+				out.Add( dN[ i ], step->columns[ i ] );
+	}
+
+	std::vector<double> GradShafranovSolver::contentEntriesDirection( mfem::Vector const &state,
+	                                                                  mfem::Vector const &dx, double dAxis,
+	                                                                  double dBoundary,
+	                                                                  std::vector<double> const &dKnots,
+	                                                                  ContentDirection const &direction )
+	{
+		if ( contentSource() == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::contentEntriesDirection: no content rows" );
+		if ( dx.Size() != state.Size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::contentEntriesDirection: the state direction is "
+			                             "not state-sized" );
+		std::shared_ptr<ContentStep const> const step = contentStepAt( state );
+		// V^T dx = -M^-1 B dx, and the borders' -M^-1 d( M N )/dp.
+		std::vector<double> out = contentVt( *step, dx );
+		std::vector<double> dMN( step->size, 0.0 );
+		for ( std::size_t j = 0; j < step->size; ++j )
+			dMN[ j ] = step->againstAxis[ j ]*dAxis + step->againstBoundary[ j ]*dBoundary;
+		if ( !dKnots.empty() )
+		{
+			if ( dKnots.size() != step->againstKnot.size() )
+				throw std::invalid_argument( "meq::GradShafranovSolver::contentEntriesDirection: "
+				                             + std::to_string( dKnots.size() ) + " gauge knots' motion, where the "
+				                             "solve has " + std::to_string( step->againstKnot.size() ) );
+			for ( std::size_t q = 0; q < dKnots.size(); ++q )
+				for ( std::size_t j = 0; j < step->size; ++j )
+					dMN[ j ] += step->againstKnot[ q ][ j ]*dKnots[ q ];
+		}
+		std::vector<double> const chain = contentChain( *step, dMN );
+		std::vector<double> const parameters = contentParameterChain( state, *step, direction );
+		for ( std::size_t i = 0; i < out.size(); ++i )
+			out[ i ] += chain[ i ] + parameters[ i ];
+		return out;
+	}
+
+	std::vector<std::shared_ptr<SplineProfile const>> GradShafranovSolver::contentPrefactorProfiles(
+		std::vector<double> const &entries ) const
+	{
+		std::vector<std::shared_ptr<SplineProfile const>> out;
+		std::size_t first = 0;
+		for ( auto const &rows : contentRowsValue )
+		{
+			if ( first + rows->size() > entries.size() )
+				throw std::invalid_argument( "meq::GradShafranovSolver::contentPrefactorProfiles: too few entries" );
+			out.push_back( rows->prefactor( std::vector<double>( entries.begin() + static_cast<long>( first ),
+			                                                     entries.begin() + static_cast<long>( first + rows->size() ) ) ) );
+			first += rows->size();
+		}
+		if ( first != entries.size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::contentPrefactorProfiles: too many entries" );
+		return out;
+	}
+
+	GradShafranovSolver::SourceMotion GradShafranovSolver::inputSourceMotion(
+		ContentDirection const &direction, std::vector<double> const &contentEntries ) const
+	{
+		if ( !reactionStabilization )
+			return {};
+		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		Source const *const source = nonlinearSource;
+		ContentSource const *const content = contentSource();
+		std::vector<std::size_t> const offsets = tableEntryOffsets( direction.tables );
+		if ( direction.tableDirection.size() != offsets.back() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::inputSourceMotion: the tables' direction is not "
+			                             "their entries' count" );
+		bool const contentMoves = std::any_of( contentEntries.begin(), contentEntries.end(),
+		                                       []( double d ) { return d != 0.0; } );
+		if ( ( contentMoves || direction.potential ) && content == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::inputSourceMotion: N and phi are a content "
+			                        "source's, and this solver has none" );
+		std::vector<std::shared_ptr<SplineProfile const>> const dN =
+			contentMoves ? contentPrefactorProfiles( contentEntries ) : std::vector<std::shared_ptr<SplineProfile const>>{};
+		std::vector<SplineProfile const *> const tables = direction.tables;
+		std::vector<double> const tableDirection = direction.tableDirection;
+		LinePotentialTable const *const phi = direction.potential;
+		return [ source, content, faceCut, offsets, tables, tableDirection, phi, dN ]( double radius, double z,
+		                                                                               double psi )
+		{
+			double out = 0.0;
+			if ( !tables.empty() )
+			{
+				thread_local std::vector<TableDerivative> local;
+				bool const answered = faceCut
+					? source->tableDerivativesOfDFdPsiInsidePlasma( radius, z, psi, tables, local )
+					: source->tableDerivativesOfDFdPsi( radius, z, psi, tables, local );
+				if ( !answered )
+					throw std::logic_error( "meq::GradShafranovSolver::inputSourceMotion: the source gives no "
+					                        "Source::tableDerivativesOfDFdPsi()" );
+				for ( TableDerivative const &one : local )
+					out += one.value*tableDirection[ offsets[ one.table ] + one.entry ];
+			}
+			// N and phi: the inside value where the cut rule applies, gated
+			// by the support where it does not.
+			if ( ( phi == nullptr && dN.empty() ) || ( !faceCut && !content->insidePlasma( radius, z, psi ) ) )
+				return out;
+			if ( phi != nullptr )
+				out += content->potentialDerivativeOfDFdPsi( radius, z, psi, *phi );
+			if ( !dN.empty() )
+			{
+				double const span = content->normalisation() - content->boundaryNormalisation();
+				double const x = ( psi - content->boundaryNormalisation() )/span;
+				thread_local std::vector<double> slope;
+				content->prefactorDerivativesOfDFdPsi( radius, z, psi, slope );
+				for ( std::size_t s = 0; s < dN.size(); ++s )
+					out += slope[ 3*s ]*( *dN[ s ] )( x ) + slope[ 3*s + 1 ]*dN[ s ]->prime( x )
+					       + slope[ 3*s + 2 ]*dN[ s ]->doublePrime( x );
+			}
+			return out;
+		};
 	}
 
 	/*
@@ -1027,6 +1266,13 @@ namespace meq
 	void GradShafranovSolver::prepareContentBandStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
 	                                                  std::vector<double> const &gaugeR, ContentStep &step )
 	{
+		// A following tau's face term reads d( dF/dpsi ) along every column,
+		// and s's chain here gives dF/ds alone: refused, by name, until the
+		// inner band's work resumes (TODO, MC-7's inner band solve).
+		if ( reactionStabilization )
+			throw std::logic_error( "meq::GradShafranovSolver: the inner band's s-chain under a reaction-following "
+			                        "tau reads d( dF/dpsi )/ds, which the content source does not give yet: the "
+			                        "inner band solve is work in progress (TODO, MC-7)" );
 		auto const start = std::chrono::steady_clock::now();
 		ContentSource *const content = contentSource();
 		Labels const labels = labelsOf( *content );

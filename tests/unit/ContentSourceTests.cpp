@@ -40,23 +40,30 @@ namespace
 	{
 		public:
 			AnalyticProfile( std::function<double( double )> v, std::function<double( double )> d,
-			                 std::function<double( double )> dd )
-				: value( std::move( v ) ), slope( std::move( d ) ), curvature( std::move( dd ) )
+			                 std::function<double( double )> dd, std::function<double( double )> ddd = {} )
+				: value( std::move( v ) ), slope( std::move( d ) ), curvature( std::move( dd ) ),
+				  third( std::move( ddd ) )
 			{
 			}
 			double operator()( double x ) const override { return value( x ); }
 			double prime( double x ) const override { return slope( x ); }
 			double doublePrime( double x ) const override { return curvature( x ); }
+			double thirdPrime( double x ) const override
+			{
+				return third ? third( x ) : meq::Profile::thirdPrime( x );
+			}
 
 		private:
-			std::function<double( double )> value, slope, curvature;
+			std::function<double( double )> value, slope, curvature, third;
 	};
 
 	std::shared_ptr<meq::Profile const> analytic( std::function<double( double )> v,
 	                                              std::function<double( double )> d,
-	                                              std::function<double( double )> dd )
+	                                              std::function<double( double )> dd,
+	                                              std::function<double( double )> ddd = {} )
 	{
-		return std::make_shared<AnalyticProfile const>( std::move( v ), std::move( d ), std::move( dd ) );
+		return std::make_shared<AnalyticProfile const>( std::move( v ), std::move( d ), std::move( dd ),
+		                                                std::move( ddd ) );
 	}
 
 	/// a + b x + c sin( k x ): non-polynomial, so no term hides.
@@ -64,7 +71,8 @@ namespace
 	{
 		return analytic( [ = ]( double x ) { return a + b*x + c*std::sin( k*x ); },
 		                 [ = ]( double x ) { return b + c*k*std::cos( k*x ); },
-		                 [ = ]( double x ) { return -c*k*k*std::sin( k*x ); } );
+		                 [ = ]( double x ) { return -c*k*k*std::sin( k*x ); },
+		                 [ = ]( double x ) { return -c*k*k*k*std::cos( k*x ); } );
 	}
 
 	/// sigma = z/L: a closed-form line map, reentrant.
@@ -112,7 +120,8 @@ namespace
 			double const shape = scale*potentialShape( sigma );
 			columns.push_back( analytic( [ = ]( double x ) { return shape*( 40.0 + 120.0*x + 15.0*std::sin( 2.0*x ) ); },
 			                             [ = ]( double x ) { return shape*( 120.0 + 30.0*std::cos( 2.0*x ) ); },
-			                             [ = ]( double x ) { return -shape*60.0*std::sin( 2.0*x ); } ) );
+			                             [ = ]( double x ) { return -shape*60.0*std::sin( 2.0*x ); },
+			                             [ = ]( double x ) { return -shape*120.0*std::cos( 2.0*x ); } ) );
 		}
 		return std::make_shared<meq::LinePotentialTable const>( s, columns );
 	}
@@ -690,4 +699,275 @@ BOOST_AUTO_TEST_CASE( theReadingAtAGivenSMeetsItsLadders )
 	              f.psiAxis - f.psiBoundary );
 	BOOST_TEST( at.dFdZ == 0.0, "at a given s, F reads z through s alone" );
 	BOOST_TEST( at.dFdS != 0.0 );
+}
+
+namespace
+{
+	/// The crossing R_0 = sqrt( 2 W ) for W = W_0 + d u, W_0 = R_0^2/2 of
+	/// @a base, to its second derivative: what dF/dpsi reads of it.
+	std::shared_ptr<meq::Profile const> crossingMoved( std::shared_ptr<meq::Profile const> base, double d,
+	                                                   std::function<double( double )> u,
+	                                                   std::function<double( double )> uPrime,
+	                                                   std::function<double( double )> uCurvature )
+	{
+		auto w = [ = ]( double x, double &value, double &slope, double &curvature )
+		{
+			double const r = ( *base )( x ), r1 = base->prime( x ), r2 = base->doublePrime( x );
+			value = 0.5*r*r + d*u( x );
+			slope = r*r1 + d*uPrime( x );
+			curvature = r1*r1 + r*r2 + d*uCurvature( x );
+		};
+		return analytic( [ = ]( double x )
+		                 {
+			                 double v, s, c;
+			                 w( x, v, s, c );
+			                 return std::sqrt( 2.0*v );
+		                 },
+		                 [ = ]( double x )
+		                 {
+			                 double v, s, c;
+			                 w( x, v, s, c );
+			                 return s/std::sqrt( 2.0*v );
+		                 },
+		                 [ = ]( double x )
+		                 {
+			                 double v, s, c;
+			                 w( x, v, s, c );
+			                 double const r = std::sqrt( 2.0*v ), r1 = s/r;
+			                 return ( c - r1*r1 )/r;
+		                 } );
+	}
+
+	/// A uniform potential, the production case: one node at sigma = 0.
+	std::shared_ptr<meq::LinePotentialTable const> uniformPotential( double scale )
+	{
+		return std::make_shared<meq::LinePotentialTable const>(
+			std::vector<double>{ 0.0 },
+			std::vector<std::shared_ptr<meq::Profile const>>{ analytic(
+				[ = ]( double x ) { return scale*( 40.0 + 120.0*x + 15.0*std::sin( 2.0*x ) ); },
+				[ = ]( double x ) { return scale*( 120.0 + 30.0*std::cos( 2.0*x ) ); },
+				[ = ]( double x ) { return -scale*60.0*std::sin( 2.0*x ); },
+				[ = ]( double x ) { return -scale*120.0*std::cos( 2.0*x ); } ) } );
+	}
+
+	/// A potential's direction added to its base, column by column.
+	std::shared_ptr<meq::LinePotentialTable const> potentialMoved( meq::LinePotentialTable const &base,
+	                                                               meq::LinePotentialTable const &direction, double d )
+	{
+		std::vector<std::shared_ptr<meq::Profile const>> columns;
+		for ( std::size_t i = 0; i < base.nodes().size(); ++i )
+		{
+			meq::Profile const *b = &base.column( i );
+			meq::Profile const *v = &direction.column( i );
+			columns.push_back( analytic( [ = ]( double x ) { return ( *b )( x ) + d*( *v )( x ); },
+			                             [ = ]( double x ) { return b->prime( x ) + d*v->prime( x ); },
+			                             [ = ]( double x ) { return b->doublePrime( x ) + d*v->doublePrime( x ); } ) );
+		}
+		return std::make_shared<meq::LinePotentialTable const>( base.nodes(), columns );
+	}
+}
+
+/*
+ * dF/dpsi's OWN DERIVATIVES, what a reaction-following tau reads -- Newton's
+ * face slope d2F/dpsi2, and the face term of the labels', the gauge's, N's and
+ * phi's columns -- each against a ladder of dFdPsi() with the input moved:
+ * with phi varying along the lines on the closed-form map, and uniform along
+ * them, the production case. Exact by a forward-mode pass, so a term the pass
+ * misses misses its ladder by the term.
+ */
+BOOST_AUTO_TEST_CASE( dFdPsisOwnDerivativesMeetTheirLadders )
+{
+	for ( bool const uniform : { false, true } )
+	{
+		Fixture fx;
+		if ( uniform )
+			fx.potential = uniformPotential( 1.0 );
+		meq::ContentSource const source = fx.source();
+		double const span = fx.psiAxis - fx.psiBoundary;
+		auto rebuilt = [ & ]( std::shared_ptr<meq::Profile const> crossing,
+		                      std::vector<std::shared_ptr<meq::Profile const>> const &prefactors,
+		                      std::shared_ptr<meq::LinePotentialTable const> potential, double axis, double boundary )
+		{
+			meq::ContentSource moved( fx.species, fx.omega, nullptr, potential, fx.lines, fx.psiAxis );
+			moved.setNormalisation( axis, boundary );
+			moved.setMidplaneCrossing( crossing );
+			moved.setPrefactors( prefactors );
+			return moved;
+		};
+		for ( double const x0 : { 0.18, 0.43, 0.81 } )
+		{
+			BOOST_TEST_CONTEXT( ( uniform ? "phi uniform along lines" : "phi along lines" ) << ", Psi " << x0 )
+			{
+				double const psi0 = psiAt( fx, x0 );
+
+				double curvature = 0.0, gated = 0.0;
+				BOOST_TEST_REQUIRE( source.d2FdPsi2InsidePlasma( pointR, pointZ, psi0, curvature ) );
+				BOOST_TEST_REQUIRE( source.d2FdPsi2( pointR, pointZ, psi0, gated ) );
+				BOOST_TEST( gated == curvature );
+				requireSlope( curvature, [ & ]( double d ) { return source.dFdPsi( pointR, pointZ, psi0 + d ); }, span );
+
+				double dAxis = 0.0, dBoundary = 0.0;
+				BOOST_TEST_REQUIRE( source.normalisationDerivativesOfDFdPsi( pointR, pointZ, psi0, dAxis, dBoundary ) );
+				requireSlope( dAxis, [ & ]( double d )
+				{
+					return rebuilt( fx.crossing, fx.prefactors, fx.potential, fx.psiAxis + d, fx.psiBoundary )
+						.dFdPsi( pointR, pointZ, psi0 );
+				}, span );
+				requireSlope( dBoundary, [ & ]( double d )
+				{
+					return rebuilt( fx.crossing, fx.prefactors, fx.potential, fx.psiAxis, fx.psiBoundary + d )
+						.dFdPsi( pointR, pointZ, psi0 );
+				}, span );
+
+				// W moved by d u, u reading one level at x0 each.
+				double dW = 0.0, dWPrime = 0.0, dWCurvature = 0.0;
+				BOOST_TEST_REQUIRE( source.crossingDerivativesOfDFdPsi( pointR, pointZ, psi0, dW, dWPrime, dWCurvature ) );
+				auto movedW = [ & ]( std::function<double( double )> u, std::function<double( double )> u1,
+				                     std::function<double( double )> u2 )
+				{
+					return [ &, u, u1, u2 ]( double d )
+					{
+						return rebuilt( crossingMoved( fx.crossing, d, u, u1, u2 ), fx.prefactors, fx.potential,
+						                fx.psiAxis, fx.psiBoundary ).dFdPsi( pointR, pointZ, psi0 );
+					};
+				};
+				auto zero = []( double ) { return 0.0; };
+				auto one = []( double ) { return 1.0; };
+				requireSlope( dW, movedW( one, zero, zero ), 1.0e-3 );
+				requireSlope( dWPrime, movedW( [ = ]( double x ) { return x - x0; }, one, zero ), 1.0e-3 );
+				requireSlope( dWCurvature,
+				              movedW( [ = ]( double x ) { return 0.5*( x - x0 )*( x - x0 ); },
+				                      [ = ]( double x ) { return x - x0; }, one ), 1.0e-3 );
+
+				// N's three levels, species by species, and the bulk form.
+				std::vector<double> bulk;
+				source.prefactorDerivativesOfDFdPsi( pointR, pointZ, psi0, bulk );
+				BOOST_TEST_REQUIRE( bulk.size() == 3*fx.species.size() );
+				for ( std::size_t s = 0; s < fx.species.size(); ++s )
+				{
+					double dN = 0.0, dN1 = 0.0, dN2 = 0.0;
+					source.prefactorDerivativesOfDFdPsi( s, pointR, pointZ, psi0, dN, dN1, dN2 );
+					BOOST_TEST( bulk[ 3*s ] == dN );
+					BOOST_TEST( bulk[ 3*s + 1 ] == dN1 );
+					BOOST_TEST( bulk[ 3*s + 2 ] == dN2 );
+					auto movedN = [ &, s ]( std::function<double( double )> u, std::function<double( double )> u1,
+					                        std::function<double( double )> u2 )
+					{
+						return [ &, s, u, u1, u2 ]( double d )
+						{
+							std::vector<std::shared_ptr<meq::Profile const>> n = fx.prefactors;
+							auto const base = n[ s ];
+							n[ s ] = analytic( [ = ]( double x ) { return ( *base )( x ) + d*u( x ); },
+							                   [ = ]( double x ) { return base->prime( x ) + d*u1( x ); },
+							                   [ = ]( double x ) { return base->doublePrime( x ) + d*u2( x ); } );
+							return rebuilt( fx.crossing, n, fx.potential, fx.psiAxis, fx.psiBoundary )
+								.dFdPsi( pointR, pointZ, psi0 );
+						};
+					};
+					requireSlope( dN, movedN( one, zero, zero ), 1.0e19 );
+					requireSlope( dN1, movedN( [ = ]( double x ) { return x - x0; }, one, zero ), 1.0e19 );
+					requireSlope( dN2, movedN( [ = ]( double x ) { return 0.5*( x - x0 )*( x - x0 ); },
+					                           [ = ]( double x ) { return x - x0; }, one ), 1.0e19 );
+				}
+
+				// phi along a direction of its own shape, N held.
+				auto const direction = uniform ? uniformPotential( 1.0e-2 ) : potentialTable( 1.0e-2 );
+				requireSlope( source.potentialDerivativeOfDFdPsi( pointR, pointZ, psi0, *direction ), [ & ]( double d )
+				{
+					return rebuilt( fx.crossing, fx.prefactors, potentialMoved( *fx.potential, *direction, d ),
+					                fx.psiAxis, fx.psiBoundary ).dFdPsi( pointR, pointZ, psi0 );
+				}, 1.0 );
+			}
+		}
+	}
+}
+
+/*
+ * THE TABLES THE SOURCE READS BY SLOT -- each species' temperature and omega,
+ * as the session's SplineProfiles -- every entry against a ladder of the entry
+ * moved: F (tableDerivatives()), dF/dpsi (tableDerivativesOfDFdPsi()) and the
+ * exponent A_s that the content rows' M reads (exponentTableDerivatives()). An
+ * entry the source does not read at the point must read zero.
+ */
+BOOST_AUTO_TEST_CASE( theTablesMoveFDFdPsiAndTheExponentExactly )
+{
+	Fixture fx;
+	fx.potential = uniformPotential( 1.0 );
+	auto spline = []( std::shared_ptr<meq::Profile const> const &p )
+	{
+		return std::make_shared<meq::SplineProfile const>( [ p ]( double x ) { return ( *p )( x ); },
+		                                                   [ p ]( double x ) { return p->prime( x ); }, 8 );
+	};
+	std::vector<std::shared_ptr<meq::SplineProfile const>> tables{ spline( fx.species[ 0 ].temperature ),
+		                                                            spline( fx.species[ 1 ].temperature ),
+		                                                            spline( fx.omega ) };
+	std::vector<meq::SplineProfile const *> pointers;
+	for ( auto const &t : tables )
+		pointers.push_back( t.get() );
+	auto build = [ & ]( std::vector<std::shared_ptr<meq::SplineProfile const>> const &t )
+	{
+		std::vector<meq::ContentSpecies> species = fx.species;
+		species[ 0 ].temperature = t[ 0 ];
+		species[ 1 ].temperature = t[ 1 ];
+		meq::ContentSource out( species, t[ 2 ], nullptr, fx.potential, nullptr, fx.psiAxis );
+		out.setNormalisation( fx.psiAxis, fx.psiBoundary );
+		out.setMidplaneCrossing( fx.crossing );
+		out.setPrefactors( fx.prefactors );
+		return out;
+	};
+	meq::ContentSource const source = build( tables );
+	std::vector<meq::SplineProfile const *> listed;
+	source.profileTables( listed );
+	BOOST_TEST( listed == pointers, boost::test_tools::per_element() );
+
+	for ( double const x0 : { 0.18, 0.43, 0.81 } )
+	{
+		double const psi0 = psiAt( fx, x0 );
+		std::vector<meq::TableDerivative> dF, dSlope;
+		BOOST_TEST_REQUIRE( source.tableDerivatives( pointR, pointZ, psi0, pointers, dF ) );
+		BOOST_TEST_REQUIRE( source.tableDerivativesOfDFdPsi( pointR, pointZ, psi0, pointers, dSlope ) );
+		std::vector<std::vector<meq::TableDerivative>> dA( fx.species.size() );
+		for ( std::size_t s = 0; s < fx.species.size(); ++s )
+			source.exponentTableDerivatives( s, pointR, pointZ, x0, pointers, dA[ s ] );
+		auto share = []( std::vector<meq::TableDerivative> const &d, std::size_t table, std::size_t entry )
+		{
+			double out = 0.0;
+			for ( meq::TableDerivative const &one : d )
+				if ( one.table == table && one.entry == entry )
+					out += one.value;
+			return out;
+		};
+		for ( std::size_t t = 0; t < tables.size(); ++t )
+		{
+			std::vector<double> const entries = tables[ t ]->entries();
+			double scale = 0.0;
+			for ( double e : entries )
+				scale = std::max( scale, std::abs( e ) );
+			for ( std::size_t e = 0; e < entries.size(); ++e )
+			{
+				BOOST_TEST_CONTEXT( "Psi " << x0 << ", table " << t << ", entry " << e )
+				{
+					auto moved = [ &, t, e ]( double d )
+					{
+						std::vector<double> shifted = entries;
+						shifted[ e ] += d;
+						std::vector<std::shared_ptr<meq::SplineProfile const>> m = tables;
+						m[ t ] = tables[ t ]->withEntries( shifted );
+						return build( m );
+					};
+					requireSlope( share( dF, t, e ), [ & ]( double d ) { return moved( d ).f( pointR, pointZ, psi0 ); },
+					              scale );
+					requireSlope( share( dSlope, t, e ),
+					              [ & ]( double d ) { return moved( d ).dFdPsi( pointR, pointZ, psi0 ); }, scale );
+					for ( std::size_t s = 0; s < fx.species.size(); ++s )
+						requireSlope( share( dA[ s ], t, e ), [ & ]( double d )
+						{
+							double a = 0.0, slope = 0.0, w = 0.0;
+							moved( d ).exponent( s, pointR, pointZ, x0, a, slope, w );
+							return a;
+						}, scale );
+				}
+			}
+		}
+	}
 }

@@ -18020,6 +18020,26 @@ namespace
 		if ( !addTableColumns( state, tables, offsets, directions, columns ) )
 			throw std::logic_error( "meq::GradShafranovSolver::applyTableDerivative: the source "
 			                        "refused its table derivatives at a quadrature point" );
+
+		/*
+		 * MC-7: A CONTENT SOURCE's N READS THE TABLES TOO, through e^A in the
+		 * content rows' M (MANTA-EQUILIBRIUM-PLAN.md section 8.5.5): each
+		 * column gains C dN/dT, N re-solved explicitly as at every residual.
+		 */
+		if ( contentSource() != nullptr )
+		{
+			std::shared_ptr<ContentStep const> const step = contentStepAt( state );
+			for ( std::size_t d = 0; d < count; ++d )
+			{
+				ContentDirection along;
+				along.tables = tables;
+				along.tableDirection = directions[ d ];
+				std::vector<double> const dN = contentParameterChain( state, *step, along );
+				for ( std::size_t i = 0; i < dN.size(); ++i )
+					if ( dN[ i ] != 0.0 )
+						out[ d ].Add( dN[ i ], step->columns[ i ] );
+			}
+		}
 	}
 
 	/*
@@ -18105,6 +18125,11 @@ namespace
 		mfem::Vector const &weights, std::vector<double> &out )
 	{
 		requireTableDerivative( "applyTableDerivativeTranspose" );
+		if ( contentSource() != nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::applyTableDerivativeTranspose: a content source's "
+			                        "N reads the tables through the content rows, whose transposed chain is not "
+			                        "built: the transpose is deferred with G'^T (MANTA-EQUILIBRIUM-PLAN.md "
+			                        "section 4.4)" );
 		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
 		                      profile.borderAssemblyCalls );
 		if ( weights.Size() != state.Size() )
@@ -18945,6 +18970,42 @@ namespace
 			}
 		}
 	};
+
+	/*
+	 * MC-7: THE CONTENT STEP AT A STATE, for the response's directions
+	 * (GradShafranovContent.cpp): here, where the held linearisation's type is
+	 * complete.
+	 */
+	std::shared_ptr<GradShafranovSolver::ContentStep const> GradShafranovSolver::contentStepAt(
+		mfem::Vector const &state )
+	{
+		// N at this state first: the step reads the entries in force, and a
+		// held linearisation's entries are this state's only if it is this one.
+		refreshContent( state );
+		if ( isLinearised() && retained->content && !retained->content->bordered
+		     && retained->state.Size() == state.Size() )
+		{
+			mfem::Vector const &held = retained->state;
+			held.HostRead();
+			state.HostRead();
+			bool same = true;
+			for ( int i = 0; i < state.Size() && same; ++i )
+				same = held( i ) == state( i );
+			if ( same )
+				return retained->content;
+		}
+		auto step = std::make_shared<ContentStep>();
+		bool const midplaneGauge = normalisedSource && normalisedSource->readsMidplane();
+		std::shared_ptr<CardinalSpline const> const gaugeBasis = midplaneGauge
+			? std::make_shared<CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
+			: nullptr;
+		prepareContentStep( state, gaugeBasis.get(), midplaneGauge ? midplaneGaugeCrossingValues : std::vector<double>{},
+		                    *step );
+		if ( step->bordered )
+			throw std::logic_error( "meq::GradShafranovSolver: N in the border (setContentBordered()) has no "
+			                        "explicit chain for a direction; the response reads the explicit rows" );
+		return step;
+	}
 
 	bool GradShafranovSolver::isLinearised() const
 	{
