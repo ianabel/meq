@@ -792,9 +792,19 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
  * 0.6, ten times more: the bordered Newton stalls there at 6e-4 of its
  * first residual, and it solves 0.18 in four steps from 0.06's answer.
  */
-BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolves )
+namespace
 {
-	std::string const text = mirrorText( 2, true );
+	void contentDrivenSessionResolves( bool fixedTau )
+	{
+	std::string text = mirrorText( 2, true );
+	if ( fixedTau )
+	{
+		// The mirror's own tau, written: a written tau is a fixed one.
+		std::string const from = "\n[discretisation]\nPolynomialDegree = 2\n";
+		std::size_t const at = text.find( from );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		text.replace( at, from.size(), from + "Tau = 3.0\nTauScaling = \"diffusion\"\n" );
+	}
 	auto run = solvedMirror( mirrorOptions( text ) );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const tableState = run->snapshot();
 	auto input = [ & ]( double factor )
@@ -861,6 +871,19 @@ BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolves )
 	BOOST_TEST( run->resolve( varying ) == meq::ConfigurationError );
 	BOOST_TEST( sameBits( run->snapshot()->state, held->state ) );
 	BOOST_TEST( run->snapshot()->sequence == held->sequence );
+	}
+}
+
+/// Under the host's following tau, as a session runs by default.
+BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolves )
+{
+	contentDrivenSessionResolves( false );
+}
+
+/// And under the mirror's own fixed tau, written.
+BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolvesUnderAFixedTau )
+{
+	contentDrivenSessionResolves( true );
 }
 
 /*
