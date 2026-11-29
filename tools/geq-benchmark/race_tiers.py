@@ -584,7 +584,9 @@ def provenance(ctx):
     probe = subprocess.run(
         [VENV, "-c", "import geq.solver, freegs4e, numba, numpy, scipy; "
          "print(geq.solver.__file__); print(freegs4e.__file__); "
-         "print(numba.__version__, numpy.__version__, scipy.__version__)"],
+         "print(numba.__version__, numpy.__version__, scipy.__version__)\n"
+         "try:\n import pint, xarray; print(pint.__version__, xarray.__version__)\n"
+         "except ImportError:\n print('absent')"],
         capture_output=True, text=True, env=thread_env(1, ctx["geq_path"])).stdout.split("\n")
     cpu = subprocess.run(["lscpu"], capture_output=True, text=True).stdout
     model = re.search(r"Model name:\s*(.*)", cpu)
@@ -595,6 +597,7 @@ def provenance(ctx):
         geq=ctx["geq_sha"], geq_imported=probe[0] if probe else "?",
         freegs4e=ctx["freegs4e_sha"], freegs4e_imported=probe[1] if len(probe) > 1 else "?",
         numba_numpy_scipy=probe[2] if len(probe) > 2 else "?",
+        pint_xarray=probe[3] if len(probe) > 3 else "?",
         machine=(model.group(1).strip() if model else "?")
         + f", {os.cpu_count()} logical CPUs, {meminfo('MemTotal') >> 20} GB",
         kernel=os.uname().release,
