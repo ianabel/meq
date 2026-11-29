@@ -843,9 +843,10 @@ bounds; and a case asserting the kernel ran, skipped loudly where
 
 **`setAnisotropy()` is refused under any Device**, every kind of `Δ`, by
 `buildForms()`, and `AnisotropicConvergence`'s `debug` and `cuda` arms assert
-the refusal by name → [M-470](MEASUREMENTS.md#m-470). Nothing else reaches
-it under a Device: the driver has no anisotropy keys (AN-6f), so `meq
---device cuda` cannot pose one. Accepted, each kind would solve with a
+the refusal by name → [M-470](MEASUREMENTS.md#m-470). The driver's
+`[source.anisotropy]` (AN-6f) is refused under any `--device` at
+configuration, so `meq --device cuda` never reaches the solver with one.
+Accepted, each kind would solve with a
 per-point host loop inside the solve, which the refusal exists to prevent:
 
 * **A `Δ` of position** (AN-1, AN-3a's bump) keeps the flux mass linear, but

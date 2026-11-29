@@ -4268,6 +4268,10 @@ namespace meq
 			 *    DarcyForm::Reconstruct() treats as no form at all;
 			 *  - under an mfem::Device, since the weight is a host coefficient
 			 *    and the device path assembles R as a field;
+			 *  - beside a source that reads the midplane (the bordered
+			 *    midplane gauge), whose crossings are read off q as R q_R,
+			 *    which under Delta is ( 1 - Delta ) dpsi/dR. The answer's own
+			 *    midplane field, midplaneField(), divides 1 - Delta out;
 			 *  - beside setPlasmaCurrent(), refused by solve(): the constraint
 			 *    integrates F/R, which is the toroidal current only when Delta = 0
 			 *    -- under it Delta* psi = ( grad psi . grad Delta - F )/( 1 - Delta ).
@@ -4495,6 +4499,18 @@ namespace meq
 
 			/// The anisotropy setAnisotropy() gave, or null.
 			Anisotropy const *anisotropy() const;
+
+			/**
+			 * Delta AT A POINT OF THE ANSWER: ( R, z ) with @a psi the TOTAL
+			 * flux there (psi_c added beside setConductorField()), read as the
+			 * flux law reads it, at the labels the solve last set. What an
+			 * output divides out of q, which under setAnisotropy() is
+			 * ( 1 - Delta )/R grad psi, to report B. Zero without an
+			 * anisotropy.
+			 * @throws std::logic_error beside a meq::FieldAnisotropy, whose
+			 *         Delta reads B.
+			 */
+			double anisotropyDelta( double radius, double z, double psi ) const;
 
 			/// The Dirichlet datum g_D for psi on Gamma. Non-homogeneous data is
 			/// the normal case: the level set psi = 0 is the plasma boundary, but a
@@ -7294,6 +7310,10 @@ namespace meq
 				double maxCurrent = 0.0;
 				double maxCurrentR = 0.0;
 				double maxCurrentZ = 0.0;
+				/// The largest |Delta| at the points read, under an anisotropy:
+				/// the ratio is the isotropic operator's, and reads B as |q|,
+				/// which it is only where Delta vanishes.
+				double largestAnisotropy = 0.0;
 				/// Per face: its midpoint and the largest angle on it, degrees.
 				struct FaceAngle
 				{
@@ -9485,8 +9505,11 @@ namespace meq
 			/// what the knots start from and midplaneField() hands out, and
 			/// what the bordered gauge's rows are read off. Like
 			/// midplaneCovector(), on the runs a solve that reads the midplane
-			/// builds.
-			MidplaneField midplaneFieldOf( mfem::Vector const &state ) const;
+			/// builds. Under an anisotropy the field divides 1 - Delta out of
+			/// q, so that it is the flux's (see the definition); the vacuum's
+			/// zero remainder is read with @a divideOutAnisotropy false.
+			MidplaneField midplaneFieldOf( mfem::Vector const &state,
+			                               bool divideOutAnisotropy = true ) const;
 
 			/**
 			 * THE BORDERED GAUGE'S COLUMNS, dR/dR_0k for every knot, into the

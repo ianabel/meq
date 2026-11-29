@@ -1476,8 +1476,10 @@ Raised 2026-08-25.
   flux law is FullNL, whose residual and gradient run in MFEM's host element
   loop.
   The port waits on two upstream seams (mfem-hdg-dev's
-  HDG-FLUX-LAW-DEVICE-FROM-MEQ.md) and on Delta as device data, which waits
-  on the library having Delta models of its own (AN-6f). Under --device
+  HDG-FLUX-LAW-DEVICE-FROM-MEQ.md) and on Delta as device data: the
+  library's one Delta model is meq::SeparableAnisotropy (AN-6f), two
+  Hermite tables a device view could carry; every other Delta is a host
+  callable. Under --device
   debug the Delta( B ) law's solved-flux read in postProcess() faults on the
   page the batched Reconstruct() protected; it goes with the port.
 

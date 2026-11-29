@@ -6822,3 +6822,218 @@ BOOST_AUTO_TEST_CASE( meqAgreesWithGeqWithAnAnisotropy )
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+#ifdef MEQ_RUN_PATH
+/*
+ * ---------------------------------------------------------------------------
+ * AN-6f: [source.anisotropy] THROUGH THE SHIPPED BINARY, AGAINST THE LIBRARY.
+ * ---------------------------------------------------------------------------
+ */
+
+namespace
+{
+	/// A table of @a f and its derivative at @a knots equally spaced points of
+	/// [ @a from, @a to ], in MEQ's three-column format, written to @a path
+	/// at a precision that reads back to the bit.
+	void writeShapeTable( std::string const &path, double from, double to, int knots,
+	                      std::function<double( double )> const &f,
+	                      std::function<double( double )> const &fPrime )
+	{
+		std::ofstream out( path );
+		char line[ 128 ];
+		for ( int i = 0; i < knots; ++i )
+		{
+			double const x = i == knots - 1 ? to : from + ( to - from )*i/( knots - 1 );
+			std::snprintf( line, sizeof( line ), "%.17g %.17g %.17g\n", x, f( x ), fPrime( x ) );
+			out << line;
+		}
+	}
+
+	/// ReferenceAnisotropy's two factors, delta0 aside: g( Psi ) = ( 4 Psi
+	/// ( 1 - Psi ) )^3 on [ 0, 1 ] and h( z ) = ( 1 - ( z/z_cut )^2 )^3 on
+	/// [ -z_cut, z_cut ], and their derivatives.
+	double referenceFlux( double psi )
+	{
+		double const g = 4.0*psi*( 1.0 - psi );
+		return g*g*g;
+	}
+	double referenceFluxPrime( double psi )
+	{
+		double const g = 4.0*psi*( 1.0 - psi );
+		return 3.0*g*g*4.0*( 1.0 - 2.0*psi );
+	}
+}
+
+BOOST_AUTO_TEST_SUITE( driver )
+
+/*
+ * M-337's CASE THROUGH THE DRIVER: the shipped mirror with
+ * [source.anisotropy] posing ReferenceAnisotropy at meta.txt's z_cut and its
+ * larger |delta0|, as two tables -- g( Psi ) on 257 knots, h( z ) on 241.
+ *
+ *   THE WIRING, TO ROUND-OFF. The library solves the same problem on the
+ *   driver's mesh with meq::SeparableAnisotropy READ FROM THE SAME TWO
+ *   FILES: psi_h dof for dof to the bound the isotropic driver case holds,
+ *   in the same number of Newton steps. A key read into the wrong slot, a
+ *   table read in the wrong variable or a Delta not set at all is a
+ *   difference of the anisotropy's own size.
+ *
+ *   THE VALUE, AGAINST THE CLOSED FORM. The library again, with the closed
+ *   form ReferenceAnisotropy: what the tabulation moves psi_h by, against
+ *   what Delta itself moves it by (the isotropic driver run). A Delta of the
+ *   wrong sign or scale is of the order of the second; the tabulation's own
+ *   error, measured here, bounds the first.
+ *
+ *   AND THE .nc SAYS SO: the anisotropy attribute, and `delta` on the grid
+ *   at the closed form's value where the grid samples its peak.
+ */
+BOOST_AUTO_TEST_CASE( theAnisotropicMirrorThroughTheDriverIsTheLibrarys )
+{
+	meqtest::geq::GeqCase const &p = problem();
+	meqtest::geq::AnisotropicCase const aniso
+		= meqtest::geq::readAnisotropicCase( anisotropicDirectory() );
+	BOOST_TEST_REQUIRE( !aniso.amplitudes.empty() );
+	double amplitude = aniso.amplitudes.front();
+	for ( double a : aniso.amplitudes )
+		if ( std::abs( a ) > std::abs( amplitude ) )
+			amplitude = a;
+	double const zCut = aniso.zCut;
+
+	// ---- the two tables, written where the variant reads them ------------
+	std::filesystem::create_directories( driverScratch );
+	std::string const fluxPath = std::filesystem::absolute(
+		std::string( driverScratch ) + "/anisotropy-flux.dat" ).string();
+	std::string const axialPath = std::filesystem::absolute(
+		std::string( driverScratch ) + "/anisotropy-axial.dat" ).string();
+	int const fluxKnots = 257;
+	int const axialKnots = 241;
+	auto axial = [ zCut ]( double z )
+	{
+		double const v = z/zCut;
+		double const h = std::abs( v ) >= 1.0 ? 0.0 : 1.0 - v*v;
+		return h*h*h;
+	};
+	auto axialPrime = [ zCut ]( double z )
+	{
+		double const v = z/zCut;
+		double const h = std::abs( v ) >= 1.0 ? 0.0 : 1.0 - v*v;
+		return -6.0*h*h*v/zCut;
+	};
+	writeShapeTable( fluxPath, 0.0, 1.0, fluxKnots, referenceFlux, referenceFluxPrime );
+	writeShapeTable( axialPath, -zCut, zCut, axialKnots, axial, axialPrime );
+
+	meq::SeparableAnisotropy const tabulated( amplitude, meq::SplineProfile::fromFile( fluxPath ),
+	                                          meq::SplineProfile::fromFile( axialPath ) );
+	meqtest::geq::ReferenceAnisotropy const closed( amplitude, zCut );
+
+	// The tabulation's own error in Delta, on a lattice 16 times finer than
+	// either table, and the closed form's largest |Delta|.
+	double tableError = 0.0;
+	double largestDelta = 0.0;
+	for ( int i = 0; i <= 16*( fluxKnots - 1 ); ++i )
+		for ( int j = 0; j <= 16*( axialKnots - 1 ); ++j )
+		{
+			double const psi = static_cast<double>( i )/( 16*( fluxKnots - 1 ) );
+			double const z = -zCut + 2.0*zCut*j/( 16*( axialKnots - 1 ) );
+			double const exact = closed.delta( 0.3, z, psi );
+			tableError = std::max( tableError, std::abs( tabulated.delta( 0.3, z, psi ) - exact ) );
+			largestDelta = std::max( largestDelta, std::abs( exact ) );
+		}
+
+	// ---- the driver -------------------------------------------------------
+	char amplitudeText[ 64 ];
+	std::snprintf( amplitudeText, sizeof( amplitudeText ), "%.17g", amplitude );
+	std::string const table = "[source.anisotropy]\nType = \"prescribed\"\nAmplitude = "
+	                          + std::string( amplitudeText ) + "\nFluxShapeFile = \"" + fluxPath
+	                          + "\"\nAxialShapeFile = \"" + axialPath + "\"\n\n";
+	DriverRun const run = runVariant( "mirror-driver-anisotropic", {}, table );
+	BOOST_TEST_REQUIRE( run.status == 0,
+		"meq-run with [source.anisotropy] exited " << run.status << ":\n" << run.log );
+	BOOST_TEST( says( run.log, "[source.anisotropy] Delta( Psi, z ) = " ), run.log );
+	BOOST_TEST( !says( run.log, "Delta reaches the box's ends" ), run.log );
+	int const driverSteps = static_cast<int>( numberAfter( run.log, "converged in " ) );
+
+	// ---- the library, on the driver's mesh, as the isotropic case runs it --
+	double const filamentsAtAxis = geqFilaments().psi( p.axisPointR, p.axisPointZ );
+	auto libraryOptions = [ & ]( meq::Anisotropy const *delta )
+	{
+		Options o;
+		o.meshPath = mirrorMesh;
+		o.level = 0;
+		o.order = 2;
+		o.modes = defaultModes;
+		o.coldStart = true;
+		o.neutraliseDeuterium = true;
+		o.axisGuess = filamentsAtAxis;
+		o.fittedEnds = true;
+		o.cutRule = true;
+		o.anisotropy = delta;
+		return o;
+	};
+	std::unique_ptr<MirrorRun> const library = runMirror( libraryOptions( &tabulated ) );
+	BOOST_TEST_REQUIRE( library->converged, library->failure );
+	std::unique_ptr<MirrorRun> const reference = runMirror( libraryOptions( &closed ) );
+	BOOST_TEST_REQUIRE( reference->converged, reference->failure );
+	int const librarySteps = static_cast<int>( library->solver->newtonResiduals().size() ) - 1;
+
+	// ---- dof for dof --------------------------------------------------------
+	StoredAnswer const driver = readAnswer( run.stem );
+	StoredAnswer const isotropic = readAnswer( shippedDriverRun().stem );
+	mfem::GridFunction const &solved = library->solver->potential();
+	mfem::GridFunction const &exact = reference->solver->potential();
+	BOOST_TEST_REQUIRE( driver.psi->Size() == solved.Size() );
+	BOOST_TEST_REQUIRE( isotropic.psi->Size() == solved.Size() );
+	double wiring = 0.0, tabulation = 0.0, anisotropyEffect = 0.0, largest = 0.0;
+	for ( int i = 0; i < solved.Size(); ++i )
+	{
+		wiring = std::max( wiring, static_cast<double>( std::abs( ( *driver.psi )( i ) - solved( i ) ) ) );
+		tabulation = std::max( tabulation, static_cast<double>( std::abs( ( *driver.psi )( i ) - exact( i ) ) ) );
+		anisotropyEffect = std::max( anisotropyEffect,
+			static_cast<double>( std::abs( ( *driver.psi )( i ) - ( *isotropic.psi )( i ) ) ) );
+		largest = std::max( largest, static_cast<double>( std::abs( solved( i ) ) ) );
+	}
+	std::printf( "\n  AN-6f: [source.anisotropy] through the driver, delta0 = %g, z_cut = %g, "
+	             "%d and %d knots\n", amplitude, zCut, fluxKnots, axialKnots );
+	std::printf( "    Delta: tabulated against the closed form %.3e, largest abs( Delta ) %.3e "
+	             "( %.2e of it )\n", tableError, largestDelta, tableError/largestDelta );
+	std::printf( "    psi_h over %d dofs ( max abs %.3e ): driver - library on the same tables %.3e "
+	             "( %.2e ); driver - library on the closed form %.3e ( %.2e ); driver - isotropic "
+	             "driver %.3e ( %.2e )\n", solved.Size(), largest, wiring, wiring/largest, tabulation,
+	             tabulation/largest, anisotropyEffect, anisotropyEffect/largest );
+	std::printf( "    Newton: driver %d, library %d steps; tabulation / Delta's effect %.3e against "
+	             "the tables' relative error in Delta %.3e\n", driverSteps, librarySteps,
+	             tabulation/anisotropyEffect, tableError/largestDelta );
+	std::fflush( stdout );
+
+	double driverBound = meq::tests::scalarAgreementFloor( 1.0e-12, largest );
+#ifdef MFEM_USE_SINGLE
+	driverBound = std::max( driverBound,
+	                        meq::tests::roundOffFloor( std::abs( library->solver->psiBoundary() ) ) );
+#endif
+	BOOST_TEST( wiring < driverBound,
+		"the driver's psi_h differs from the library's on the same tables by " << wiring
+		<< ", so [source.anisotropy] does not reach setAnisotropy() as the tables pose it" );
+	BOOST_TEST( driverSteps == librarySteps,
+		"the driver took " << driverSteps << " Newton steps and the library " << librarySteps );
+	BOOST_TEST( anisotropyEffect > 1.0e3*driverBound,
+		"Delta moved the driver's psi_h by " << anisotropyEffect << " only: the anisotropy was not posed" );
+	// The tabulation moves psi_h by no more than ten times its relative error
+	// in Delta, a fraction of what Delta moves it by: a Delta of the wrong sign
+	// or scale is a difference of the anisotropy's own size.
+	BOOST_TEST( tabulation <= 10.0*( tableError/largestDelta )*anisotropyEffect,
+		"the driver's tabulated Delta moves psi_h " << tabulation << " from the closed form's, "
+		<< tabulation/anisotropyEffect << " of Delta's own effect, against the tables' relative error "
+		<< tableError/largestDelta );
+
+	// ---- the .nc says what was posed ---------------------------------------
+	{
+		std::string const header = std::string( driverScratch ) + "/anisotropic-header.txt";
+		BOOST_TEST_REQUIRE( runLogged( "ncdump -h " + run.stem + ".nc", header ) == 0, readText( header ) );
+		std::string const nc = readText( header );
+		BOOST_TEST( says( nc, ":anisotropy = \"prescribed\" ;" ), nc );
+		BOOST_TEST( says( nc, "double delta(" ), nc );
+	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+#endif

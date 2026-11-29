@@ -1,7 +1,8 @@
 # Anisotropic pressure, in MEQ, against geq
 
 **Item 13 of `ROADMAP.md`, and first in its order.** AN-0 to AN-5 are done,
-AN-6a and AN-6b are done, and AN-6c is under way on GF1's working point;
+AN-6a and AN-6b are done, AN-6c is under way on GF1's working point, and
+AN-6f's keys for a prescribed `Δ( Ψ, z )` are done;
 *Stages* below says what each is and what is next.
 
 **The target**: MEQ solves the anisotropic generalisation of RoPP (136) on the
@@ -241,7 +242,9 @@ boundary of the mesh (AN-3a).
 | `ContourTracer` and the flux surfaces | **refused**: they read `|q|` as `B_p` |
 | the extension on `Γ_h`, the DtN | refused unless `Δ` vanishes on the boundary of the mesh (AN-3a) |
 | `ConductorField` | carried by MEQ's anisotropic flux law (AN-3b) |
-| `Field.hpp`'s B and the driver's output | **unreachable**: the driver cannot pose an anisotropy. AN-6f divides `1 − Δ` out |
+| `Field.hpp`'s B and the driver's output | the `.nc`'s `B_R`, `B_Z` and `eq.at()` divide `1 − Δ` out of the sampled total flux (AN-6f), and so does the answer's midplane field (`midplaneField()`), which the band-edge report and the `.nc`'s midplane densities read; the VTK's `B`, `q` relabelled, is refused, and `meq-convert` makes no VTK of an anisotropic `.nc` |
+| the bordered midplane gauge | **refused**: it reads its crossings off `q` as `R q_R` at every residual |
+| the throat's report | the angle is `B`'s whatever `Δ` is; the ratio reads `B` as `|q|`, so the run warns where `Δ` reaches the box's ends |
 
 **A constant `Δ` is the isotropic problem with `F/(1 − Δ)` and
 `τ/(1 − Δ)`**, with `q_Δ = (1 − Δ) q₀`, exactly, and that is what is
@@ -650,9 +653,25 @@ are not that equation, so the race poses the fixed point they converge to:
     measured by doubling it, and must sit far under geq's 257-against-513
     difference.
   * Then AN-5's matrix against AN-6d.
-* **AN-6f — the driver's keys and the `.nc`**: `p_∥`, `p_⊥`, `Δ`, and the
-  firehose and mirror-mode margins (geq's `anisotropy_stability`). `q` is
-  `( 1 − Δ )/R ∇̄ψ`, so `B` in the `.nc` divides it out.
+* **AN-6f — the driver's keys and the `.nc`.**
+  * **The prescribed `Δ( Ψ, z )` — DONE.** `[source.anisotropy]
+    Type = "prescribed"` poses `Δ = A f( Ψ ) h( z )`, `meq::SeparableAnisotropy`,
+    from two tables in MEQ's three-column format, `FluxShapeFile` in `Ψ` and
+    `AxialShapeFile` in `z`, each zero outside its first and last knot, on a
+    box mirror only (`docs/configuration.rst`, `docs/rotation.rst`). geq's
+    `dp_par_dpsin` and `fast_fraction` are read as `DpParDpsin` and
+    `FastFraction` and refused unless zero, AN-6e being their counterpart.
+    The `.nc` carries `delta` on the grid and `B` with `1 − Δ` divided out.
+    Refused beside a Device, `[adaptivity]`, `[output] VTK` and
+    `FluxSurfaces`, and the bordered midplane gauge, each by name; a box
+    already refuses `PlasmaCurrent`. `RotatingMirrorDriver`'s
+    `theAnisotropicMirrorThroughTheDriverIsTheLibrarys` holds the driver to
+    the library on the same tables, dof for dof, and to the closed form to the
+    tables' resolution; `PythonDriverParity` holds `from_dict()` to the file.
+  * **Open**: a `Δ` the driver forms from `p_∥` and `p_⊥` (AN-6e's tables),
+    `p_∥`, `p_⊥` and the firehose and mirror-mode margins in the `.nc`
+    (geq's `anisotropy_stability`), and the VTK's `B` and the flux surfaces
+    under an anisotropy.
 * **AN-6g — the race.** A `race_geq.py` case: geq's script with
   `KineticClosure`, MEQ's `meq.toml` with AN-6f's keys, both reading the same
   held tables. Timed by M-295's protocol.

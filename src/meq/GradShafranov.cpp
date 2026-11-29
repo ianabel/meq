@@ -6185,6 +6185,17 @@ namespace
 			probeCutRule( *potentialFes, cutPlasmaEdgeChoice, sourceQuadratureExtra );
 	}
 
+	double GradShafranovSolver::anisotropyDelta( double radius, double z, double psi ) const
+	{
+		if ( anisotropyValue == nullptr )
+			return 0.0;
+		if ( fieldAnisotropyValue != nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::anisotropyDelta: a Delta that reads B "
+			                        "(meq::FieldAnisotropy) is formed from the flux by meq::fieldDelta(), "
+			                        "not at a point" );
+		return anisotropyAt( radius, z, psi, nullptr );
+	}
+
 	double GradShafranovSolver::anisotropyAt( double radius, double z, double psi,
 	                                          double *dDeltaDPsi ) const
 	{
@@ -10324,6 +10335,12 @@ namespace
 					gZZ += ( pZ - mZ )/( 2.0*step );
 				}
 				++result.points;
+				// Under a prescribed Delta, how far the point is from where q is
+				// B; the angle below is B's whatever Delta is, 1 - Delta > 0
+				// being a scalar.
+				if ( anisotropyValue != nullptr && fieldAnisotropyValue == nullptr )
+					result.largestAnisotropy = std::max( result.largestAnisotropy,
+						std::abs( anisotropyAt( radius, point( 1 ), psi, nullptr ) ) );
 				double const field = std::hypot( qR, qZ );
 				// B = ( -q_z, q_R ), and its angle with the face's normal.
 				double const along = std::abs( -qZ*normal( 0 ) + qR*normal( 1 ) )
@@ -11152,6 +11169,13 @@ namespace
 			// DEVICE-PLAN.md section 10 has what each needs.
 			if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
 				throw std::logic_error( std::string( refusal ) + "under an mfem::Device is not built: a position Delta's weight is a host coefficient, which the batched flux mass would weigh per point on the host, and a Delta that reads psi or B is a flux law, whose residual and gradient (FullNL) run in MFEM's host element loop (DEVICE-PLAN.md section 10)" );
+
+			// THE BORDERED MIDPLANE GAUGE reads each surface's crossing off
+			// midplaneCovector(), dpsi/dR = R q_R, at every residual, and under
+			// Delta q is ( 1 - Delta )/R grad psi: the crossings would not be
+			// the surfaces', and phi_0 would be pinned off them.
+			if ( normalisedSource != nullptr && normalisedSource->readsMidplane() )
+				throw std::logic_error( std::string( refusal ) + "beside a source that reads the midplane (the bordered midplane gauge) is not built: its crossings are read off q as R q_R, which under Delta is ( 1 - Delta ) dpsi/dR" );
 
 			if ( !readsTheSolution )
 				checkAnisotropyIsElliptic( nullptr );
@@ -13350,7 +13374,8 @@ namespace
 		midplaneRunEnd = previous;
 	}
 
-	MidplaneField GradShafranovSolver::midplaneFieldOf( mfem::Vector const &state ) const
+	MidplaneField GradShafranovSolver::midplaneFieldOf( mfem::Vector const &state,
+	                                                    bool divideOutAnisotropy ) const
 	{
 		// Public, so a caller can arrive before any run exists.
 		if ( midplaneRunStart.empty() )
@@ -13397,15 +13422,70 @@ namespace
 			return value;
 		};
 
+		/*
+		 * UNDER AN ANISOTROPY q IS ( 1 - Delta )/R grad psi, and beside the
+		 * conductor split the remainder's is ( 1 - Delta )/R grad psi_p
+		 * - ( Delta/R ) grad psi_c (setAnisotropy()'s affine law), so the
+		 * TOTAL slope is
+		 *
+		 *     dpsi/dR = ( R q_R + dpsi_c/dR )/( 1 - Delta ),
+		 *
+		 * and the remainder's ( R q_R + Delta dpsi_c/dR )/( 1 - Delta ), with
+		 * Delta read as the flux law reads it, at psi_h + psi_c pointwise and
+		 * the labels the solve last set. Only on a SOLVED state: the vacuum's
+		 * zero remainder satisfies no law, and is read with
+		 * divideOutAnisotropy false. A Delta that reads B is not built here.
+		 */
+		bool const divides = divideOutAnisotropy && anisotropyValue != nullptr;
+		if ( divides && fieldAnisotropyValue != nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::midplaneFieldOf: a Delta that reads B "
+			                        "(meq::FieldAnisotropy) is not divided out of the midplane's flux" );
+		auto potentialAt = [ this, &state ]( int element, double radius ) -> double
+		{
+			mfem::IntegrationPoint reference;
+			midplaneReference( element, radius, reference );
+			mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
+			mfem::Vector shape( potentialFe->GetDof() );
+			potentialFe->CalcShape( reference, shape );
+			mfem::Array<int> dofs;
+			potentialFes->GetElementDofs( element, dofs );
+			double value = 0.0;
+			for ( int i = 0; i < dofs.Size(); ++i )
+				value += shape( i )*state( blockOffsets[ 1 ] + dofs[ i ] );
+			return value;
+		};
+		// Delta at ( R, 0 ) and dpsi_c/dR there; Delta zero off this branch.
+		auto deltaAt = [ this, divides, potentialAt ]( int element, double radius,
+		                                              double &conductorSlope ) -> double
+		{
+			conductorSlope = 0.0;
+			if ( conductorFieldSet && radius > 0.0 )
+			{
+				double gradZ = 0.0;
+				conductorFieldSet->gradPsi( radius, 0.0, conductorSlope, gradZ );
+			}
+			if ( !divides )
+				return 0.0;
+			return anisotropyAt( radius, 0.0,
+			                     potentialAt( element, radius ) + conductorPsi( radius, 0.0 ), nullptr );
+		};
+
 		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
 			2*( order() + 1 ) + 3 );
-		auto integral = [ qR, &rule ]( int element, double from, double to )
+		auto integral = [ qR, deltaAt, divides, &rule ]( int element, double from, double to )
 		{
 			double sum = 0.0;
 			for ( int i = 0; i < rule.GetNPoints(); ++i )
 			{
 				double const r = from + ( to - from )*rule.IntPoint( i ).x;
-				sum += rule.IntPoint( i ).weight*r*qR( element, r );
+				double slope = r*qR( element, r );
+				if ( divides )
+				{
+					double conductorSlope = 0.0;
+					double const delta = deltaAt( element, r, conductorSlope );
+					slope = ( slope + delta*conductorSlope )/( 1.0 - delta );
+				}
+				sum += rule.IntPoint( i ).weight*slope;
 			}
 			return sum*( to - from );
 		};
@@ -13430,7 +13510,8 @@ namespace
 			cumulative[ i + 1 ] = cumulative[ i ] + integral( midplaneRunElement[ i ],
 				midplaneRunStart[ i ], midplaneRunStart[ i + 1 ] );
 
-		return [ this, qR, integral, cumulative ]( double radius, double &psi, double &dPsiDR ) -> bool
+		return [ this, qR, deltaAt, integral, cumulative ]( double radius, double &psi,
+		                                                     double &dPsiDR ) -> bool
 		{
 			if ( !( radius >= midplaneRunStart.front() && radius <= midplaneRunEnd ) )
 				return false;
@@ -13440,13 +13521,9 @@ namespace
 			int const element = midplaneRunElement[ run ];
 			psi = cumulative[ run ] + integral( element, midplaneRunStart[ run ], radius )
 			      + conductorPsi( radius, 0.0 );
-			dPsiDR = radius*qR( element, radius );
-			if ( conductorFieldSet && radius > 0.0 )
-			{
-				double gradR = 0.0, gradZ = 0.0;
-				conductorFieldSet->gradPsi( radius, 0.0, gradR, gradZ );
-				dPsiDR += gradR;
-			}
+			double conductorSlope = 0.0;
+			double const delta = deltaAt( element, radius, conductorSlope );
+			dPsiDR = ( radius*qR( element, radius ) + conductorSlope )/( 1.0 - delta );
 			return true;
 		};
 	}
@@ -13486,7 +13563,7 @@ namespace
 		rMax = midplaneRMax;
 		psiAxis = conductorPsi( axisFluxR, axisFluxZ );
 		psiBoundary = conductorPsi( boundaryFluxR, boundaryFluxZ );
-		return midplaneFieldOf( midplaneVacuumState );
+		return midplaneFieldOf( midplaneVacuumState, false );
 	}
 
 	void GradShafranovSolver::installVacuumGauge()
