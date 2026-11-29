@@ -497,6 +497,19 @@ namespace meq
 			void crossingDerivatives( double radius, double psi, double &dFdW,
 			                          double &dFdWPrime ) const;
 
+			/**
+			 * crossingDerivatives() OF dFdPsi(): d( dF/dpsi )/dW, /dW' and
+			 * /dW'' at fixed ( R, psi ). dFdPsi() reads the table through
+			 * h = R^2/2 - W, h' = -W' and h'' = -W'', so these are minus its
+			 * derivatives in the three, by a forward-mode pass seeded on them
+			 * through dFdPsi()'s own closure (dFdPsiDual()), the root find's
+			 * potential by its implicit step.
+			 *
+			 * @throws std::logic_error as crossingDerivatives() does.
+			 */
+			void crossingDerivativesOfDFdPsi( double radius, double psi, double &dW, double &dWPrime,
+			                                  double &dWDoublePrime ) const;
+
 			/// F at ( R, z ) for the flux value psi, in the units of
 			/// meq::Source::f: mu0 R^2 dp/dpsi|_r + g g', no 1/R applied.
 			double f( double radius, double z, double psi ) const override;
@@ -505,6 +518,18 @@ namespace meq
 			/// derivative of g g'. Exact, and checked against a central difference
 			/// of f() over a Mach sweep in RotatingSourceTests.
 			double dFdPsi( double radius, double z, double psi ) const override;
+
+			/**
+			 * d2F/dpsi2 AT FIXED ( R, z ), EXACTLY: dFdPsi()'s closure run once
+			 * more in a forward-mode dual whose tangent is every input's own
+			 * psi-derivative -- each profile's value, slope and curvature
+			 * seeded with its slope, curvature and Profile::thirdPrime(), the
+			 * gauge's h, h' and h'' with h', h'' and h''' -- the root find's
+			 * potential by its implicit step (dFdPsiDual()). So every profile
+			 * must give its thirdPrime(), and a midplane crossing its own;
+			 * one that does not is refused there, by name. Always true.
+			 */
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
 
 			/**
 			 * dF/d( VALUE ) AND dF/d( SLOPE ) OF EVERY PROFILE AT ( R, psi ),
@@ -551,6 +576,22 @@ namespace meq
 			bool tableDerivatives( double radius, double z, double psi,
 			                       std::vector<SplineProfile const *> const &tables,
 			                       std::vector<TableDerivative> &out ) const override;
+
+			/**
+			 * appendTableDerivativesAt() OF dFdPsi(): d( dF/dpsi )/d( entry ),
+			 * times @a scale, appended to @a out. dFdPsi() reads each profile
+			 * through its value, slope and curvature, so a forward-mode pass
+			 * through its closure seeded on all three (dFdPsiDual()) and each
+			 * profile's tableWeights() and curvatureWeights() are the whole of
+			 * it; g g' enters through its slope.
+			 */
+			void appendTableDerivativesOfDFdPsiAt( double radius, double psi, double scale,
+			                                       std::vector<SplineProfile const *> const &tables,
+			                                       std::vector<TableDerivative> &out ) const;
+
+			bool tableDerivativesOfDFdPsi( double radius, double z, double psi,
+			                               std::vector<SplineProfile const *> const &tables,
+			                               std::vector<TableDerivative> &out ) const override;
 			/// Each species' temperature then density, then omega, then g g'.
 			void profileTables( std::vector<SplineProfile const *> &out ) const override;
 
@@ -661,16 +702,21 @@ namespace meq
 
 			template <typename T>
 			StateOf<T> closedFormFrom( Samples<T> const & x, double radius, double psi ) const;
+			// The same at a given half-delta and its two derivatives, which
+			// dFdPsiDual() seeds: H is double, or the dual T.
+			template <typename T, typename H>
+			StateOf<T> closedFormWith( Samples<T> const & x, H const & h, H const & hPrime,
+			                           H const & hDoublePrime ) const;
 			// The root find proper, in double: e phi_0, and the shifted
 			// n_s0 exp( A_s - top ) at it with the shift `top`.
 			double rootFindPotential( Samples<double> const & x, double h, double psi,
 				std::array<double, maxSpecies> & shifted, double & top ) const;
 			// Everything after it: phi_0's derivatives and the exponents,
 			// from the root y and the shifted densities there.
-			template <typename T>
+			template <typename T, typename H>
 			StateOf<T> rootFindFrom( Samples<T> const & x, T const & y,
-				std::array<T, maxSpecies> const & shifted, double h, double hPrime,
-				double hDoublePrime ) const;
+				std::array<T, maxSpecies> const & shifted, H const & h, H const & hPrime,
+				H const & hDoublePrime ) const;
 			template <typename T>
 			void pressureFromSamples( StateOf<T> const & state, Samples<T> const & x,
 				T & p, T & pPrime, T & pDoublePrime ) const;
@@ -681,6 +727,21 @@ namespace meq
 			// gauges differ; everything downstream is the chain rule through it.
 			void halfDelta( double radius, double psi, double & value,
 				double & prime, double & doublePrime ) const;
+
+			// h''' at fixed R: zero under a fixed radius, and
+			// -( 3 R_0' R_0'' + R_0 R_0''' ) on a crossing, its thirdPrime().
+			double halfDeltaThird( double radius, double psi ) const;
+
+			// mu0 R^2 d2p/dpsi2 -- dFdPsi() less g g'' -- in the dual type D,
+			// from samples @a x and a half-delta @a h, @a hPrime,
+			// @a hDoublePrime seeded as the caller chooses, @a base and
+			// @a hValue their values: dFdPsi()'s closure, the root find's
+			// potential by its implicit step. What d2FdPsi2(),
+			// appendTableDerivativesOfDFdPsiAt() and
+			// crossingDerivativesOfDFdPsi() each seed differently.
+			template <typename D>
+			D dFdPsiDual( double radius, double psi, Samples<D> const & x, Samples<double> const & base,
+			              D const & h, D const & hPrime, D const & hDoublePrime, double hValue ) const;
 
 			// p, dp/dpsi and d2p/dpsi2 at fixed R, from a State.
 			void pressureFrom( State const & state, double psi,
@@ -771,6 +832,13 @@ namespace meq
 			/// The same with the support's gate not applied: the cut rule's.
 			bool crossingDerivativesInsidePlasma( double radius, double z, double psi,
 			                                      double &dFdW, double &dFdWPrime ) const override;
+			/// RotatingSource::crossingDerivativesOfDFdPsi() at Psi, times the
+			/// scale and over the span squared as dFdPsi() is; zero outside
+			/// the plasma. @throws std::logic_error under Gauge::FixedRadius.
+			bool crossingDerivativesOfDFdPsi( double radius, double z, double psi, double &dW, double &dWPrime,
+			                                  double &dWDoublePrime ) const override;
+			bool crossingDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dW,
+			                                              double &dWPrime, double &dWDoublePrime ) const override;
 
 			/// RotatingSource::profileDerivatives() at Psi, times the scale
 			/// and over the span as f() is, through each profile's table
@@ -780,6 +848,22 @@ namespace meq
 			bool tableDerivatives( double radius, double z, double psi,
 			                       std::vector<SplineProfile const *> const &tables,
 			                       std::vector<TableDerivative> &out ) const override;
+			/// tableDerivatives() with the support's gate not applied: the
+			/// cut rule's inside points (EDGE-NEWTON-PLAN.md section 5.1),
+			/// where F is fInsidePlasma(). At fixed psi a table moves no edge,
+			/// so dR/dT on the cut rule reads these and no edge term.
+			bool tableDerivativesInsidePlasma( double radius, double z, double psi,
+			                                   std::vector<SplineProfile const *> const &tables,
+			                                   std::vector<TableDerivative> &out ) const override;
+			/// RotatingSource::appendTableDerivativesOfDFdPsiAt() at Psi, times
+			/// the scale and over the span squared as dFdPsi() is; zero
+			/// outside the plasma.
+			bool tableDerivativesOfDFdPsi( double radius, double z, double psi,
+			                               std::vector<SplineProfile const *> const &tables,
+			                               std::vector<TableDerivative> &out ) const override;
+			bool tableDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+			                                           std::vector<SplineProfile const *> const &tables,
+			                                           std::vector<TableDerivative> &out ) const override;
 			void profileTables( std::vector<SplineProfile const *> &out ) const override;
 
 			/// The source underneath's, over the Psi of [ psiLow, psiHigh ].
@@ -824,6 +908,20 @@ namespace meq
 			bool normalisationDerivatives( double radius, double z, double psi,
 			                               double &dFdAxis,
 			                               double &dFdBoundary ) const override;
+
+			/// S inner.d2FdPsi2( Psi )/span^3; zero outside the plasma.
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
+			bool d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const override;
+
+			/// normalisationDerivatives()' algebra one level up, with H' and
+			/// H'' inner.dFdPsi() and inner.d2FdPsi2(): -S ( H'' Psi + 2 H' )/span^3
+			/// and S ( H'' ( Psi - 1 ) + 2 H' )/span^3; zero for profiles in psi
+			/// (setProfilesInFlux()), whose F no label enters, and outside the
+			/// plasma.
+			bool normalisationDerivativesOfDFdPsi( double radius, double z, double psi, double &dAxis,
+			                                       double &dBoundary ) const override;
+			bool normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dAxis,
+			                                                   double &dBoundary ) const override;
 
 			/// THE CUT RULE'S (EDGE-NEWTON-PLAN.md sections 5.1 and 1.9):
 			/// f(), dFdPsi() and normalisationDerivatives() with the support's

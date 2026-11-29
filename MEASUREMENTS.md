@@ -26751,3 +26751,108 @@ R_j, by comparison, is 3.5e-12 to 9e-11 throughout.
 **3. The levels' column carries F_ψ.** With the problem's `sourcePsiSlope`
 zeroed on a ψ-dependent source, the band's tangent misses the central
 difference by 1.7e-4 of its scale, against 6.3e-11 with it.
+
+### M-593
+
+**MC-6 AND MC-5 ON THE ROTATING MIRROR: E′ FROM A STATE DIRECTION, THE STATE'S
+RESPONSE TO A TABLE, G′ dT, AND B_j's KINKS ON q̃.** Branch
+`manta/shape-derivative`, double, the session fixture
+(`tests/data/mirror-rotating.toml`, k = 2), `MirrorFamilyTangent` and
+`MirrorTableResponse`. Every error is relative to its kind's largest tangent.
+
+**1. E′ against the frozen-state difference** (`meq::Run::mirrorFamilyOfState()`).
+- **The direction** is the difference of two solved states, Ω scaled by 1 + 1e-3.
+  It moves ψ_inner by −1.1e-7 and ψ_bnd by −5.2e-7, and all 32 gauge knots.
+- **Richardson at s = 64 along it:**
+  - R_mid 1.9e-11, dR_mid/dψ 1.2e-11, B_mid 1.5e-12;
+  - V′ 5.1e-10, L per half 4.0e-10;
+  - R_j 8.3e-11, Z_j 2.9e-10.
+- **B_j at s = 0.5:** 7.4e-10.
+- **With B from q_h,** B_j at s = 64 was 7.5e-2, at no rate between 2s and s: a
+  jump.
+- **With B from q̃** (the user, 2026-11-26), it is 5.3e-4 there.
+
+**2. B_j's kinks on q̃.** q̃ is C⁰ across element faces, and its gradient
+jumps there. So B_j along a state direction is C⁰, with a kink where its read
+point crosses a face, and E′ (the element's own derivative) is one-sided only
+there.
+
+Along t ∈ [−128, 128] at steps of 4, a kink is flagged where the second
+difference exceeds ten times its median. 3 of 1089 B_j entries kink:
+
+| entry (line, node) | kink at t | slope jump, of the slope | jump, of B_j's scale |
+|---|---|---|---|
+| 198 (6, 0, the lower throat) | −20 | 0.83 (9.1e-9 → 4.8e-8) | 1.7e-3 |
+| 230 (6, 32, the upper throat) | 36 | 0.21 | 8.1e-4 |
+| 320 (9, 23, interior) | −64 | 0.076 | 1.6e-3 |
+
+The throat's B is extrapolated from three points 1 to 3e-4 of σ inside the
+end, in the elements next to the fitted end face. That those points' crossings
+make the throats' jumps the larger is a hypothesis, not measured.
+
+**3. MC-5 on the box** (`meq::Run::stateResponse()`, one table kind at a time).
+- **The cases:** the cut rule and the fixed rule, each under the session's
+  following τ (θ = 10) and under a written fixed τ.
+- **The transpose** passes the dot-product test to round-off in all four.
+- **dx against Richardson-differenced warm resolves** (ε = 2e-3, 4e-3):
+  3.0e-11 to 1.4e-10.
+- **The borders** (ψ_inner, ψ_bnd, 32 knots): 1.1e-10 to 1.5e-9.
+- **θ = 10 does not bind on this fixture.** Its answers equal the fixed τ's to
+  round-off (the dot products to 1e-15), so these runs do not exercise the face
+  term.
+
+**4. G′ dT = E′(dx) against the served families' Richardson differences.** On
+the cut rule under the session's τ, every kind for all four tables is at most
+8.4e-9 (V′, T_e), and B_j 1.6e-10 to 6.0e-10.
+
+The first run missed by O(1). δF at the band's source nodes lacked the
+tables' own dF/dT dT, which `mirrorDataDirection( d, tables )` now adds.
+
+**5. A binding following τ (θ = 2000)** is M-594's.
+
+### M-594
+
+**A BINDING FOLLOWING τ (θ = 2000) ON THE ROTATING MIRROR'S BOX, WITH THE FACE
+TERM EXACT.** Branch `manta/shape-derivative`, double, the session fixture
+(`tests/data/mirror-rotating.toml`, k = 2), `MirrorTableResponse`'s disabled
+binding cases run by name. The face term reads d(dF/dψ)/dp from the sources
+(`Source::tableDerivativesOfDFdPsi()` and its kin) and Newton's face slope
+reads `Source::d2FdPsi2()`; neither differences.
+
+**1. The adjoint pair** < w, (dR/dT) d > against < (dR/dT)ᵀ w, d >, the
+bound 4096 ε Σ|w (dR/dT) d|.
+
+| d | case | miss | bound | Σ_e \|(dR/dT)ᵀw\|_e \|d_e\| | Σ\|w c\| |
+|---|---|---|---|---|---|
+| the table T | cut, Ω | 6.7e-15 | 3.4e-14 | 909 | 0.037 |
+| | cut, n_e | 2.1e-13 | 2.0e-14 | 2713 | 0.022 |
+| | cut, T_e | 5.6e-14 | 1.3e-14 | 1441 | 0.015 |
+| | cut, T_D | 8.6e-14 | 1.6e-14 | 1723 | 0.017 |
+| | fixed, n_e | 3.2e-14 | 2.0e-14 | 2450 | 0.022 |
+| | fixed, T_e | 2.5e-14 | 1.3e-14 | 1304 | 0.015 |
+| probe T_e cos(1.9 e + 0.4) | cut, Ω | 5e-14 | 8.3e-10 | 564 | 911 |
+| | cut, n_e | 0 | 2.0e-9 | 1744 | 2261 |
+
+- **On the table** each miss is at most about one ε of the transpose's own
+  sum. The curvature weights go as 1/δ², and the smooth table cancels them by
+  2.4e4 to 1.2e5. With the face term differenced in ψ at h = 1e-6 of ψ the
+  misses on the table are 1.7e-9 to 7.0e-9 of the pair.
+- **With the old 1/h difference put back** (mutation), the probe's pairs miss
+  by 2.0e-12 (Ω), 8.5e-12 (n_e), 2.7e-12 (T_e) and 8.6e-13 (T_D), each under
+  its bound, while the column itself moves: < w, (dR/dT) d > by 5.3e-8 of
+  itself on Ω, 6.0e-9 on n_e, 2.6e-9 on T_e and 2.6e-9 on T_D. Under the face
+  term the transpose is assembled from the forward's own columns, so the pair
+  cannot see the face term's derivative; dx against the resolves is what can.
+
+**2. Newton.** The base solve converges at orders 0.395, 1.919 and 1.530 on the
+cut rule (0.622 → 6.4e-5 → 1.7e-6 → 1.6e-9 → 3.8e-14) and 0.397, 1.920 and
+1.539 on the fixed rule, with the face slope differenced or exact alike.
+
+**3. The warm resolve at Ω × (1 + 4e-3).** 1.73e-5 → 2.3e-8 → 2.5e-13 (cut;
+2.8e-13 fixed), then 1.6e-14 to 5.9e-14 until the iteration budget. The
+bordered solve's cold reference, read from the cold state at the start's
+labels, is 2.9e-3 here against the base solve's 0.62, so the target is
+max(1e-14, 1e-12 × 2.9e-3) = NewtonAbsoluteTolerance's 1e-14, and the
+round-off gate the same: under the 1.6e-14 to 5.9e-14 floor. The base solve's
+target is 6.2e-13.
+

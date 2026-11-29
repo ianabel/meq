@@ -91,6 +91,16 @@ namespace meq
 	                             std::vector<TableDerivative> &out,
 	                             TableWeights &scratch );
 
+	/// The same with a third level, @a dFdCurvature, through
+	/// Profile::curvatureWeights(): what a source's dF/dpsi appends, since it
+	/// reads each profile through its curvature too
+	/// (Source::tableDerivativesOfDFdPsi()).
+	void appendTableDerivatives( Profile const &profile, double argument,
+	                             double dFdValue, double dFdSlope, double dFdCurvature,
+	                             std::vector<SplineProfile const *> const &tables,
+	                             std::vector<TableDerivative> &out,
+	                             TableWeights &scratch );
+
 	class Source
 	{
 		public:
@@ -141,6 +151,25 @@ namespace meq
 			virtual double dFdPsi( double radius, double z, double psi ) const = 0;
 
 			/**
+			 * d2F/dpsi2 AT FIXED ( R, z ), INTO @a out: dFdPsi()'s own exact
+			 * derivative. What a reaction-following tau reads for its slope,
+			 * tau following c = ( 1/R ) dF/dpsi, so Newton's face term is
+			 * differentiated through it (GradShafranovSolver::
+			 * setTauFollowsReaction()). Zero outside the plasma, as dFdPsi()
+			 * is.
+			 *
+			 * @return false for a source that cannot answer, which is the
+			 *         default; the solver then refuses, naming it, rather than
+			 *         differencing dFdPsi().
+			 */
+			virtual bool d2FdPsi2( double radius, double z, double psi, double &out ) const
+			{
+				(void)radius; (void)z; (void)psi;
+				out = 0.0;
+				return false;
+			}
+
+			/**
 			 * dF/d( entry ) AT FIXED ( R, z, psi ) AND FIXED LABELS, FOR EVERY
 			 * ENTRY OF EVERY TABLE IN @a tables F READS HERE:
 			 * MANTA-EQUILIBRIUM-PLAN.md section 4.2's dR/dT, at a point. @a out
@@ -167,6 +196,51 @@ namespace meq
 			virtual bool tableDerivatives( double radius, double z, double psi,
 			                               std::vector<SplineProfile const *> const &tables,
 			                               std::vector<TableDerivative> &out ) const
+			{
+				(void)radius; (void)z; (void)psi; (void)tables;
+				out.clear();
+				return false;
+			}
+
+			/// tableDerivatives() with the support's gate not applied, where F
+			/// is read inside the plasma whatever the gate says: the cut
+			/// rule's inside points. False by default, as tableDerivatives().
+			virtual bool tableDerivativesInsidePlasma( double radius, double z, double psi,
+			                                           std::vector<SplineProfile const *> const &tables,
+			                                           std::vector<TableDerivative> &out ) const
+			{
+				(void)radius; (void)z; (void)psi; (void)tables;
+				out.clear();
+				return false;
+			}
+
+			/**
+			 * tableDerivatives() OF dFdPsi(): d( dF/dpsi )/d( entry ) at fixed
+			 * ( R, z, psi ) and fixed labels, laid out as tableDerivatives()'s.
+			 * By the symmetry of the mixed derivative it is also the
+			 * psi-derivative of tableDerivatives()' own entries, which is what
+			 * a reaction-following tau's face term reads of dR/dT
+			 * (GradShafranovSolver::addReactionFaceColumns()). dF/dpsi reads
+			 * each profile through its value, slope and curvature, so the
+			 * chain rule runs through Profile::curvatureWeights() too.
+			 * Exact, as tableDerivatives() is; zero outside the plasma.
+			 *
+			 * @return false for a source that cannot answer, the default.
+			 */
+			virtual bool tableDerivativesOfDFdPsi( double radius, double z, double psi,
+			                                       std::vector<SplineProfile const *> const &tables,
+			                                       std::vector<TableDerivative> &out ) const
+			{
+				(void)radius; (void)z; (void)psi; (void)tables;
+				out.clear();
+				return false;
+			}
+
+			/// tableDerivativesOfDFdPsi() with the support's gate not applied:
+			/// the cut rule's inside points. False by default.
+			virtual bool tableDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+			                                                   std::vector<SplineProfile const *> const &tables,
+			                                                   std::vector<TableDerivative> &out ) const
 			{
 				(void)radius; (void)z; (void)psi; (void)tables;
 				out.clear();
@@ -256,12 +330,18 @@ namespace meq
 			/// mu0 R^2 p''( psi ) + ( g g' )'( psi ), i.e. mu0 R^2 times the
 			/// pressure profile's prime() plus the g g' profile's prime().
 			double dFdPsi( double radius, double z, double psi ) const override;
+			/// mu0 R^2 p'''( psi ) + ( g g' )''( psi ): the profiles' doublePrime().
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
 			/// mu0 R^2 through p', one through g g', both at psi.
 			bool tableDerivatives( double radius, double z, double psi,
 			                       std::vector<SplineProfile const *> const &tables,
 			                       std::vector<TableDerivative> &out ) const override;
+			/// The same through each profile's slope.
+			bool tableDerivativesOfDFdPsi( double radius, double z, double psi,
+			                               std::vector<SplineProfile const *> const &tables,
+			                               std::vector<TableDerivative> &out ) const override;
 			void profileTables( std::vector<SplineProfile const *> &out ) const override;
 
 			/// The dp/dpsi profile.
@@ -770,6 +850,16 @@ namespace meq
 			/// @see fInsidePlasma
 			virtual double dFdPsiInsidePlasma( double radius, double z, double psi ) const;
 
+			/// Source::d2FdPsi2() with the support's gate not applied: the
+			/// slope of the reaction a following tau reads where the cut rule
+			/// classifies a face point inside. False by default.
+			virtual bool d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const
+			{
+				(void)radius; (void)z; (void)psi;
+				out = 0.0;
+				return false;
+			}
+
 			/**
 			 * `[F]`, THE JUMP ACROSS THE PLASMA EDGE: `F` from inside at the
 			 * edge's own flux, less fOutsidePlasma(). EDGE-NEWTON-PLAN.md
@@ -907,6 +997,38 @@ namespace meq
 			{
 				(void)radius; (void)z; (void)psi;
 				(void)dFdAxis; (void)dFdBoundary;
+				return false;
+			}
+
+			/**
+			 * normalisationDerivatives() OF dFdPsi(): d( dF/dpsi )/d( psi_ax )
+			 * and d( dF/dpsi )/d( psi_bnd ) at fixed psi, which by the symmetry
+			 * of the mixed derivative are normalisationDerivatives()' own
+			 * psi-derivatives: what a reaction-following tau's face term
+			 * reads of the label columns. The labels move the profiles'
+			 * argument, so this reads one level past dFdPsi() -- d2FdPsi2()'s.
+			 * Zero outside the plasma.
+			 *
+			 * @return false for a source that cannot answer, the default; the
+			 *         solver then refuses, naming it.
+			 */
+			virtual bool normalisationDerivativesOfDFdPsi( double radius, double z, double psi,
+			                                               double &dAxis, double &dBoundary ) const
+			{
+				(void)radius; (void)z; (void)psi;
+				dAxis = 0.0;
+				dBoundary = 0.0;
+				return false;
+			}
+
+			/// normalisationDerivativesOfDFdPsi() with the support's gate not
+			/// applied: the cut rule's inside points. False by default.
+			virtual bool normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+			                                                           double &dAxis, double &dBoundary ) const
+			{
+				(void)radius; (void)z; (void)psi;
+				dAxis = 0.0;
+				dBoundary = 0.0;
 				return false;
 			}
 
@@ -1074,6 +1196,39 @@ namespace meq
 				return false;
 			}
 
+			/**
+			 * crossingDerivatives() OF dFdPsi(): d( dF/dpsi )/dW,
+			 * d( dF/dpsi )/dW' and d( dF/dpsi )/dW'' at fixed ( R, z, psi ),
+			 * W and its Psi-derivatives at this point's Psi. dF/dpsi reads the
+			 * table through W'' too, so the column of knot k's face term is
+			 * these against phi_k, phi_k' and phi_k'' -- by the symmetry of the
+			 * mixed derivative, the psi-derivative of crossingDerivatives()'
+			 * own column. Zero outside the plasma.
+			 *
+			 * @return false here and wherever crossingDerivatives() would be.
+			 */
+			virtual bool crossingDerivativesOfDFdPsi( double radius, double z, double psi, double &dW,
+			                                          double &dWPrime, double &dWDoublePrime ) const
+			{
+				(void)radius; (void)z; (void)psi;
+				dW = 0.0;
+				dWPrime = 0.0;
+				dWDoublePrime = 0.0;
+				return false;
+			}
+
+			/// crossingDerivativesOfDFdPsi() with the support's gate not
+			/// applied: the cut rule's inside points.
+			virtual bool crossingDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dW,
+			                                                      double &dWPrime, double &dWDoublePrime ) const
+			{
+				(void)radius; (void)z; (void)psi;
+				dW = 0.0;
+				dWPrime = 0.0;
+				dWDoublePrime = 0.0;
+				return false;
+			}
+
 		private:
 			/// setPlasmaSupport(). Off by default; see it for why.
 			bool confinedToPlasma = false;
@@ -1144,6 +1299,10 @@ namespace meq
 			bool admitsCutEdge() const override;
 			double fInsidePlasma( double radius, double z, double psi ) const override;
 			double dFdPsiInsidePlasma( double radius, double z, double psi ) const override;
+			/// S ( mu0 R^2 p'' + ( g g' )'' )/span^3 at Psi, the profiles'
+			/// doublePrime(); zero outside the plasma.
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
+			bool d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const override;
 			/// 2 lambda mu0 R dp/dPsi/span in R, and nothing in z.
 			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
 			                          double &dFdZ ) const override;
@@ -1155,6 +1314,13 @@ namespace meq
 			/// normalisationDerivatives() behind the gate, so this, bit for bit.
 			void normalisationDerivativesInsidePlasma( double radius, double z, double psi,
 			                                           double &dFdAxis, double &dFdBoundary ) const override;
+			/// With g( Psi ) = mu0 R^2 p'( Psi ) + ( g g' )( Psi ), dF/dpsi =
+			/// S g'/span^2, so -S ( g'' Psi + 2 g' )/span^3 and
+			/// S ( g'' ( Psi - 1 ) + 2 g' )/span^3; zero outside the plasma.
+			bool normalisationDerivativesOfDFdPsi( double radius, double z, double psi, double &dAxis,
+			                                       double &dBoundary ) const override;
+			bool normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dAxis,
+			                                                   double &dBoundary ) const override;
 			/// The profiles', over the Psi of [ psiLow, psiHigh ].
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
@@ -1163,6 +1329,21 @@ namespace meq
 			bool tableDerivatives( double radius, double z, double psi,
 			                       std::vector<SplineProfile const *> const &tables,
 			                       std::vector<TableDerivative> &out ) const override;
+			/// tableDerivatives() with the support's gate not applied: the
+			/// cut rule's inside points (EDGE-NEWTON-PLAN.md section 5.1),
+			/// where F is fInsidePlasma(). At fixed psi a table moves no edge,
+			/// so dR/dT on the cut rule reads these and no edge term.
+			bool tableDerivativesInsidePlasma( double radius, double z, double psi,
+			                                   std::vector<SplineProfile const *> const &tables,
+			                                   std::vector<TableDerivative> &out ) const override;
+			/// dF/dpsi is linear in the profiles' slopes alone: S mu0 R^2/span^2
+			/// through dp/dPsi's slope, S/span^2 through g g''s, at Psi.
+			bool tableDerivativesOfDFdPsi( double radius, double z, double psi,
+			                               std::vector<SplineProfile const *> const &tables,
+			                               std::vector<TableDerivative> &out ) const override;
+			bool tableDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+			                                           std::vector<SplineProfile const *> const &tables,
+			                                           std::vector<TableDerivative> &out ) const override;
 			void profileTables( std::vector<SplineProfile const *> &out ) const override;
 
 			void setNormalisation( double psiAxis, double psiBoundary ) override;
@@ -1215,6 +1396,16 @@ namespace meq
 			double ggPrimeDerivativeInsidePlasma( double radius, double z, double psi,
 			                                      Profile const &direction ) const;
 
+			/// ggPrimeDerivative()'s psi-derivative, S direction'( Psi )/span^2:
+			/// the face term's under a reaction-following tau. Zero outside the
+			/// plasma.
+			double ggPrimeDerivativeOfDFdPsi( double radius, double z, double psi,
+			                                  Profile const &direction ) const;
+
+			/// ggPrimeDerivativeOfDFdPsi() with the support's gate not applied.
+			double ggPrimeDerivativeOfDFdPsiInsidePlasma( double radius, double z, double psi,
+			                                              Profile const &direction ) const;
+
 		private:
 			std::shared_ptr<Profile const> pPrimeProfile;
 			std::shared_ptr<Profile const> ggPrimeProfile;
@@ -1252,6 +1443,9 @@ namespace meq
 
 			/// Zero, exactly, for every argument: this source is linear in psi.
 			double dFdPsi( double radius, double z, double psi ) const override;
+
+			/// Zero exactly.
+			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
 
 			/// The A this source was built with.
 			double a() const;

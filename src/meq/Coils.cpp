@@ -283,6 +283,45 @@ namespace meq
 			       - ( 2.0*loopRadius*radius*dz/dCubed )*bracketB )/( 2.0*pi );
 		}
 
+		/// The second derivatives of the filament kernel, per unit current
+		/// and per unit mu0 (meq::filamentHessianPsi()).
+		void filamentHessianKernel( double radius, double z, double loopRadius,
+		                            double loopHeight, double d, double kSquared,
+		                            double complementary, double &hRR, double &hRZ,
+		                            double &hZZ )
+		{
+			double const m = kSquared, mc = complementary;
+			double const rf = boost::math::ellint_rf( 0.0, mc, 1.0, EllipticPolicy() );
+			double const rdA = boost::math::ellint_rd( 0.0, mc, 1.0, EllipticPolicy() );
+			double const rdB = boost::math::ellint_rd( 0.0, 1.0, mc, EllipticPolicy() );
+			double const bigK = rf;
+			double const bigE = rf - m*rdA/3.0;
+			double const a = m*( rdA/3.0 - rf/2.0 );
+			double const b = m*( rf - rdA/3.0 )/mc;
+			double const kPrime = rdB/6.0;
+			double const ePrime = -rdA/6.0;
+			double const aPrime = -bigK/2.0 + ( 1.0 - m/2.0 )*kPrime - ePrime;
+			double const bPrime = ePrime/mc + bigE/( mc*mc ) - kPrime;
+
+			double const loop = loopRadius;
+			double const dz = z - loopHeight;
+			double const sum = loop + radius;
+			double const d2 = d*d, d3 = d2*d, d4 = d2*d2, d5 = d4*d;
+			double const n = loop*loop - radius*radius + dz*dz;
+
+			double const alpha = sum/d, beta = loop*n/d3, gamma = dz/d, delta = 2.0*loop*radius*dz/d3;
+			double const alphaR = dz*dz/d3, alphaZ = -sum*dz/d3;
+			double const betaR = loop*( -2.0*radius/d3 - 3.0*n*sum/d5 );
+			double const betaZ = loop*( 2.0*dz/d3 - 3.0*n*dz/d5 );
+			double const gammaZ = sum*sum/d3;
+			double const deltaZ = 2.0*loop*radius*( 1.0/d3 - 3.0*dz*dz/d5 );
+			double const mR = 4.0*loop*n/d4, mZ = -8.0*loop*radius*dz/d4;
+
+			hRR = ( alphaR*a + alpha*aPrime*mR + betaR*b + beta*bPrime*mR )/( 2.0*pi );
+			hRZ = ( alphaZ*a + alpha*aPrime*mZ + betaZ*b + beta*bPrime*mZ )/( 2.0*pi );
+			hZZ = ( gammaZ*a + gamma*aPrime*mZ - deltaZ*b - delta*bPrime*mZ )/( 2.0*pi );
+		}
+
 		void requireFinite( double value, char const *what, char const *where )
 		{
 			if ( !std::isfinite( value ) )
@@ -755,6 +794,127 @@ namespace meq
 		}
 	}
 
+	namespace
+	{
+		/// The cross-section integral of the Hessian kernel at a point
+		/// outside the coil: the graded, panelled rule crossSectionGradient()
+		/// uses, the split points being the nearest point of the coil, where
+		/// the integrand is largest.
+		void crossSectionHessian( Coil const &coil, double radius, double z, int order, double &outRR,
+		                          double &outRZ, double &outZZ )
+		{
+			GaussRule const &rule = gaussRule( order );
+			double const lowRadius = coil.minRadius(), highRadius = coil.maxRadius();
+			double const zLow = coil.zMin(), zHigh = coil.zMax();
+			double const splitRadius = std::min( std::max( radius, lowRadius ), highRadius );
+			double const zSplit = std::min( std::max( z, zLow ), zHigh );
+			double edgeRadius[ 3 ] = { lowRadius, highRadius, highRadius };
+			int rPanels = 1;
+			if ( splitRadius > lowRadius && splitRadius < highRadius )
+			{
+				edgeRadius[ 1 ] = splitRadius;
+				rPanels = 2;
+			}
+			double zEdge[ 3 ] = { zLow, zHigh, zHigh };
+			int zPanels = 1;
+			if ( zSplit > zLow && zSplit < zHigh )
+			{
+				zEdge[ 1 ] = zSplit;
+				zPanels = 2;
+			}
+			double totalRR = 0.0, totalRZ = 0.0, totalZZ = 0.0;
+			for ( int pr = 0; pr < rPanels; ++pr )
+			{
+				double const radiusA = edgeRadius[ pr ], radiusB = edgeRadius[ pr + 1 ];
+				double const radiusLength = radiusB - radiusA;
+				bool const rFromLow = std::abs( radiusA - splitRadius ) <= std::abs( radiusB - splitRadius );
+				for ( int pz = 0; pz < zPanels; ++pz )
+				{
+					double const zA = zEdge[ pz ], zB = zEdge[ pz + 1 ];
+					double const zLength = zB - zA;
+					bool const zFromLow = std::abs( zA - zSplit ) <= std::abs( zB - zSplit );
+					for ( int i = 0; i < order; ++i )
+					{
+						std::size_t const iu = static_cast<std::size_t>( i );
+						double const u = 0.5*( rule.abscissa[ iu ] + 1.0 );
+						double const source = rFromLow ? radiusA + radiusLength*u*u*u : radiusB - radiusLength*u*u*u;
+						double const rWeight = 0.5*rule.weight[ iu ]*radiusLength*3.0*u*u;
+						for ( int j = 0; j < order; ++j )
+						{
+							std::size_t const jv = static_cast<std::size_t>( j );
+							double const v = 0.5*( rule.abscissa[ jv ] + 1.0 );
+							double const height = zFromLow ? zA + zLength*v*v*v : zB - zLength*v*v*v;
+							double const zWeight = 0.5*rule.weight[ jv ]*zLength*3.0*v*v;
+							double d = 0.0, kSquared = 0.0, complementary = 0.0;
+							loopGeometry( radius, z, source, height, d, kSquared, complementary );
+							if ( !( complementary > 0.0 ) )
+								continue;
+							double hRR = 0.0, hRZ = 0.0, hZZ = 0.0;
+							filamentHessianKernel( radius, z, source, height, d, kSquared, complementary, hRR, hRZ,
+							                       hZZ );
+							double const weight = rWeight*zWeight;
+							totalRR += weight*hRR;
+							totalRZ += weight*hRZ;
+							totalZZ += weight*hZZ;
+						}
+					}
+				}
+			}
+			outRR = totalRR;
+			outRZ = totalRZ;
+			outZZ = totalZZ;
+		}
+	}
+
+	void filamentHessianPsi( double radius, double z, double loopRadius, double loopHeight, double current,
+	                         double &psiRR, double &psiRZ, double &psiZZ, double mu0 )
+	{
+		requireFinite( radius, "the field point radius", "meq::filamentHessianPsi" );
+		requireFinite( z, "the field point height", "meq::filamentHessianPsi" );
+		requireFinite( loopRadius, "the loop radius", "meq::filamentHessianPsi" );
+		requireFinite( loopHeight, "the loop height", "meq::filamentHessianPsi" );
+		requireFinite( current, "the current", "meq::filamentHessianPsi" );
+		requireFinite( mu0, "mu0", "meq::filamentHessianPsi" );
+		if ( !( loopRadius > 0.0 ) )
+			throw std::invalid_argument( "meq::filamentHessianPsi: the loop radius must be positive" );
+		if ( radius < 0.0 )
+			refuseNegativeRadius( "meq::filamentHessianPsi", radius, z );
+		double d = 0.0, kSquared = 0.0, complementary = 0.0;
+		loopGeometry( radius, z, loopRadius, loopHeight, d, kSquared, complementary );
+		if ( !( complementary > 0.0 ) )
+			throw std::invalid_argument( "meq::filamentHessianPsi: the field point is ON the loop, where the "
+			                             "second derivatives are infinite" );
+		double hRR = 0.0, hRZ = 0.0, hZZ = 0.0;
+		filamentHessianKernel( radius, z, loopRadius, loopHeight, d, kSquared, complementary, hRR, hRZ, hZZ );
+		psiRR = mu0*current*hRR;
+		psiRZ = mu0*current*hRZ;
+		psiZZ = mu0*current*hZZ;
+	}
+
+	void coilHessianPsi( Coil const &coil, double radius, double z, double &psiRR, double &psiRZ,
+	                     double &psiZZ, int order, double mu0 )
+	{
+		requireFinite( radius, "the field point radius", "meq::coilHessianPsi" );
+		requireFinite( z, "the field point height", "meq::coilHessianPsi" );
+		requireFinite( mu0, "mu0", "meq::coilHessianPsi" );
+		requireOrder( order, "meq::coilHessianPsi" );
+		if ( radius < 0.0 )
+			refuseNegativeRadius( "meq::coilHessianPsi", radius, z );
+		if ( radius >= coil.minRadius() && radius <= coil.maxRadius() && z >= coil.zMin() && z <= coil.zMax() )
+		{
+			std::ostringstream message;
+			message << "meq::coilHessianPsi: ( R, z ) = ( " << radius << ", " << z
+			        << " ) is in or on the coil, where the kernel's second derivatives are not integrable";
+			throw std::invalid_argument( message.str() );
+		}
+		double hRR = 0.0, hRZ = 0.0, hZZ = 0.0;
+		crossSectionHessian( coil, radius, z, order, hRR, hRZ, hZZ );
+		double const scale = mu0*coil.currentDensity();
+		psiRR = scale*hRR;
+		psiRZ = scale*hRZ;
+		psiZZ = scale*hZZ;
+	}
+
 	Coil::Coil( double centreRIn, double centreZIn, double halfWidthIn,
 	            double halfHeightIn, double currentIn )
 		: centreRValue( centreRIn ),
@@ -1161,6 +1321,13 @@ namespace meq
 		                 filament.current(), dPsiDr, dPsiDz, mu0 );
 	}
 
+	void filamentHessianPsi( CurrentFilament const &filament, double radius, double z, double &psiRR,
+	                         double &psiRZ, double &psiZZ, double mu0 )
+	{
+		filamentHessianPsi( radius, z, filament.radius(), filament.height(), filament.current(), psiRR, psiRZ,
+		                    psiZZ, mu0 );
+	}
+
 	void filamentFlux( CurrentFilament const &filament, double radius, double z,
 	                   double &qR, double &qZ, double mu0 )
 	{
@@ -1438,6 +1605,21 @@ namespace meq
 		dPsiDz = totalZ;
 	}
 
+	void CoilSet::hessianPsi( double radius, double z, double &psiRR, double &psiRZ, double &psiZZ ) const
+	{
+		psiRR = 0.0;
+		psiRZ = 0.0;
+		psiZZ = 0.0;
+		for ( Coil const &one : coilList )
+		{
+			double rr = 0.0, rz = 0.0, zz = 0.0;
+			coilHessianPsi( one, radius, z, rr, rz, zz, quadratureOrderValue, permeability );
+			psiRR += rr;
+			psiRZ += rz;
+			psiZZ += zz;
+		}
+	}
+
 	void CoilSet::gradPsiOf( std::size_t index, double radius, double z,
 	                         double &dPsiDr, double &dPsiDz ) const
 	{
@@ -1688,6 +1870,11 @@ namespace meq
 		return plasmaSource->dFdPsi( radius, z, psi );
 	}
 
+	bool CoilAugmentedSource::d2FdPsi2( double radius, double z, double psi, double &out ) const
+	{
+		return plasmaSource->d2FdPsi2( radius, z, psi, out );
+	}
+
 	Source const & CoilAugmentedSource::plasma() const { return *plasmaSource; }
 	CoilSet const & CoilAugmentedSource::coils() const { return *coilSet; }
 
@@ -1763,6 +1950,57 @@ namespace meq
 		// source's answer IS the sum's answer.
 		return plasmaSource->normalisationDerivatives( radius, z, psi, dFdAxis,
 		                                               dFdBoundary );
+	}
+
+	bool CoilAugmentedNormalisedSource::d2FdPsi2( double radius, double z, double psi, double &out ) const
+	{
+		return plasmaSource->d2FdPsi2( radius, z, psi, out );
+	}
+
+	bool CoilAugmentedNormalisedSource::d2FdPsi2InsidePlasma( double radius, double z, double psi,
+	                                                          double &out ) const
+	{
+		return plasmaSource->d2FdPsi2InsidePlasma( radius, z, psi, out );
+	}
+
+	bool CoilAugmentedNormalisedSource::normalisationDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                                                      double &dAxis, double &dBoundary ) const
+	{
+		return plasmaSource->normalisationDerivativesOfDFdPsi( radius, z, psi, dAxis, dBoundary );
+	}
+
+	bool CoilAugmentedNormalisedSource::normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z,
+	                                                                                  double psi, double &dAxis,
+	                                                                                  double &dBoundary ) const
+	{
+		return plasmaSource->normalisationDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dAxis, dBoundary );
+	}
+
+	bool CoilAugmentedNormalisedSource::crossingDerivativesOfDFdPsi( double radius, double z, double psi, double &dW,
+	                                                                 double &dWPrime, double &dWDoublePrime ) const
+	{
+		return plasmaSource->crossingDerivativesOfDFdPsi( radius, z, psi, dW, dWPrime, dWDoublePrime );
+	}
+
+	bool CoilAugmentedNormalisedSource::crossingDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+	                                                                             double &dW, double &dWPrime,
+	                                                                             double &dWDoublePrime ) const
+	{
+		return plasmaSource->crossingDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dW, dWPrime, dWDoublePrime );
+	}
+
+	bool CoilAugmentedNormalisedSource::tableDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                                              std::vector<SplineProfile const *> const &tables,
+	                                                              std::vector<TableDerivative> &out ) const
+	{
+		return plasmaSource->tableDerivativesOfDFdPsi( radius, z, psi, tables, out );
+	}
+
+	bool CoilAugmentedNormalisedSource::tableDerivativesOfDFdPsiInsidePlasma(
+		double radius, double z, double psi, std::vector<SplineProfile const *> const &tables,
+		std::vector<TableDerivative> &out ) const
+	{
+		return plasmaSource->tableDerivativesOfDFdPsiInsidePlasma( radius, z, psi, tables, out );
 	}
 
 	void CoilAugmentedNormalisedSource::setPlasmaSupport( bool confined )
@@ -1923,6 +2161,13 @@ namespace meq
 	                                                      std::vector<TableDerivative> &out ) const
 	{
 		return plasmaSource->tableDerivatives( radius, z, psi, tables, out );
+	}
+
+	bool CoilAugmentedNormalisedSource::tableDerivativesInsidePlasma( double radius, double z, double psi,
+	                                                                  std::vector<SplineProfile const *> const &tables,
+	                                                                  std::vector<TableDerivative> &out ) const
+	{
+		return plasmaSource->tableDerivativesInsidePlasma( radius, z, psi, tables, out );
 	}
 
 	void CoilAugmentedNormalisedSource::profileTables( std::vector<SplineProfile const *> &out ) const

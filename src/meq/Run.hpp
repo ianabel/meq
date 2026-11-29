@@ -392,6 +392,10 @@ namespace meq
 				/// At every node: psi~( X ) - psi, and that over | grad psi~ |,
 				/// the node's distance from psi~'s contour of its level.
 				std::vector<double> fluxGap, normalGap;
+				/// The problem the band was solved for, kept for its tangent
+				/// (meq::inverseBandTangent()): its callbacks read this run's
+				/// state, so it answers for that state only.
+				std::shared_ptr<InverseBandProblem const> problem;
 				/// The problem's set-up: the post-processed field on a
 				/// state's first call, the point locator, the ends.
 				double setupSeconds = 0.0;
@@ -415,6 +419,101 @@ namespace meq
 			 *         support that is not a box.
 			 */
 			MirrorGeometry extractedMirrorGeometry();
+
+			/*
+			 * MC-6's E' ON A BOX MIRROR'S FAMILY (MANTA-EQUILIBRIUM-PLAN.md;
+			 * INVERSE-EQUILIBRIUM-PLAN.md IE-4): how the session's open lines'
+			 * DM4 slots, at its frozen decisions and counts, move with a
+			 * direction of the solved state. A state, or a direction of one,
+			 * is the HDG iterate ( q, psi, psihat ) as the solver holds it, the
+			 * two labels psi_inner and psi_bnd, and the midplane gauge's knots
+			 * R_0k where the solve carries them.
+			 *
+			 * E' d = mirrorFamilyTangent().apply( mirrorDataDirection( d ) ),
+			 * forward throughout: psi* and q* by the reconstruction's tangent,
+			 * psi~ by the continuous interpolant, read at the band's flux nodes;
+			 * F's motion at its source nodes from the source's normalisation
+			 * and crossing derivatives; the band's levels from the labels; and
+			 * q_h's direction, relabelled to B and sampled, at the tangent's
+			 * read points. E'^T is the data level's,
+			 * InverseBandFamilyTangent::applyTransposed(): back to the state it
+			 * needs the reconstruction's transpose, owed with D7 (TODO).
+			 */
+			/// A direction of the session's tables: a slot and its entries as
+			/// meq::SplineProfile::entries() lays them out (MC-5, below).
+			struct TableDirection
+			{
+				std::string slot;
+				std::vector<double> entries;
+			};
+			struct MirrorState
+			{
+				std::vector<double> state;
+				double psiInner = 0.0;
+				double psiBoundary = 0.0;
+				/// R_0 at the midplane gauge's knots; empty without the gauge.
+				std::vector<double> gaugeCrossings;
+			};
+			/// The solved state as a MirrorState.
+			/// @throws std::logic_error before a successful solve.
+			MirrorState mirrorState() const;
+			/// The family's tangent at the solved state, built once per
+			/// state and kept with the band it linearises.
+			/// @throws std::logic_error before a successful solve, or beside
+			///         a support that is not a box.
+			InverseBandFamilyTangent const &mirrorFamilyTangent();
+			/// What a state direction moves of what the band and the family
+			/// read: the band's data and q_h's direction at the tangent's
+			/// read points.
+			struct MirrorDataDirection
+			{
+				BandDataDirection data;
+				std::vector<double> bR, bZ;
+			};
+			/// @a tables, where the direction moves them too, adds F's own
+			/// motion at the band's source nodes, dF/dT dT at fixed psi
+			/// (Source::tableDerivativesInsidePlasma()): what G' dT, MC-5's
+			/// response composed with E', needs beside the state's.
+			/// @throws std::invalid_argument for a direction not of this
+			///         state's size or gauge.
+			MirrorDataDirection mirrorDataDirection( MirrorState const &direction,
+			                                         std::vector<TableDirection> const &tables = {} );
+			/**
+			 * THE FAMILY OF ANOTHER STATE, at this state's frozen decisions and
+			 * band counts, the band's Newton started from this state's answer:
+			 * psi* and q* reconstructed from @a state, the source's labels and
+			 * crossing set to @a state's for the read and restored after. What
+			 * MC-6's acceptance differences E' against (the frozen-state
+			 * central difference); V is measured from this state's inner line.
+			 */
+			MirrorGeometry mirrorFamilyOfState( MirrorState const &state );
+
+			/*
+			 * MC-5's RESPONSE OF THE STATE TO THE TABLES, on this run's own
+			 * solver at its solved state (MANTA-EQUILIBRIUM-PLAN.md section 4.3,
+			 * the minimal half: the snapshot-keyed linearisation solver and
+			 * batched directions are owed, TODO). A table is named by its
+			 * session slot and its entries as meq::SplineProfile::entries()
+			 * lays them out (2i the value at knot i, 2i + 1 its slope), the
+			 * slot's spline recorded when the source was built
+			 * (meq::SlotTables).
+			 */
+			// TableDirection: declared with MirrorState, above.
+			/// The slot's table entries as the source holds them.
+			/// @throws std::invalid_argument for a slot no table fills.
+			std::vector<double> tableEntries( std::string const &slot ) const;
+			/// dR/dT along @a direction, state-sized, at the solved state
+			/// (GradShafranovSolver::applyTableDerivative()).
+			std::vector<double> tableDerivative( std::vector<TableDirection> const &direction );
+			/// ( dR/dT )^T @a weights, one vector of entries per slot of @a slots.
+			std::vector<std::vector<double>> tableDerivativeTranspose( std::vector<std::string> const &slots,
+			                                                           std::vector<double> const &weights );
+			/// [ dx; ds ] = -[ J C; B D ]^-1 [ dR/dT dT; 0 ]: the state, the labels
+			/// and the gauge knots' response to @a direction, linearised at the
+			/// solved state on this run's solver (linearise() and
+			/// linearisedTangent()), as a MirrorState direction.
+			/// @throws std::logic_error before a successful solve.
+			MirrorState stateResponse( std::vector<TableDirection> const &direction );
 
 		private:
 			struct Impl;

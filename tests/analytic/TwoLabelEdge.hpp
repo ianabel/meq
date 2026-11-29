@@ -152,6 +152,20 @@ class TwoLabelEdge
 			return dFdt/( 1.0 + amplitude*dG( t, 1 ) );
 		}
 
+		/// d2F_in/dpsi2: insideSlope()'s dF/dt over dpsi/dt = 1 + c G'
+		/// differentiated once more in psi.
+		double insideCurvature( double radius, double psiValue ) const
+		{
+			double const t = supportVariable( psiValue );
+			double const a2 = outerRadius*outerRadius;
+			double const dFdt = outside( radius )*amplitude*dG( t, 2 )
+			                    - 4.0*amplitude*( dG( t, 3 )*( a2 - t ) - dG( t, 2 ) );
+			double const d2Fdt2 = outside( radius )*amplitude*dG( t, 3 )
+			                      - 4.0*amplitude*( dG( t, 4 )*( a2 - t ) - 2.0*dG( t, 3 ) );
+			double const g = 1.0 + amplitude*dG( t, 1 );
+			return ( d2Fdt2*g - dFdt*amplitude*dG( t, 2 ) )/( g*g*g );
+		}
+
 		/// d outside/dR, and d inside/dR at fixed psi: inside has R only
 		/// through outside's factor, and neither has z.
 		double outsideSlope( double radius ) const
@@ -224,7 +238,8 @@ class TwoLabelEdge
 					c *= -( m - i );
 				return c*power( u, mOrder - k );
 			};
-			double const binomial[ 4 ][ 4 ] = { { 1, 0, 0, 0 }, { 1, 1, 0, 0 }, { 1, 2, 1, 0 }, { 1, 3, 3, 1 } };
+			double const binomial[ 5 ][ 5 ] = { { 1, 0, 0, 0, 0 }, { 1, 1, 0, 0, 0 }, { 1, 2, 1, 0, 0 },
+			                                    { 1, 3, 3, 1, 0 }, { 1, 4, 6, 4, 1 } };
 			double sum = 0.0;
 			for ( int k = 0; k <= n; ++k )
 				sum += binomial[ n ][ k ]*a( n - k )*b( k );

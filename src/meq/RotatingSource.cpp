@@ -88,6 +88,15 @@ namespace
 				return sum;
 			}
 
+			double thirdPrime( double psi ) const override
+			{
+				double sum = 0.0;
+				for ( std::size_t i = 0; i < partData.size(); ++i )
+					sum += weightData[ i ]*partData[ i ]->thirdPrime( psi );
+
+				return sum;
+			}
+
 			void tableWeights( double psi, meq::SplineProfile const &table,
 			                   double valueScale, double slopeScale,
 			                   meq::TableWeights &out ) const override
@@ -95,6 +104,13 @@ namespace
 				for ( std::size_t i = 0; i < partData.size(); ++i )
 					partData[ i ]->tableWeights( psi, table, weightData[ i ]*valueScale,
 					                             weightData[ i ]*slopeScale, out );
+			}
+
+			void curvatureWeights( double psi, meq::SplineProfile const &table, double scale,
+			                       meq::TableWeights &out ) const override
+			{
+				for ( std::size_t i = 0; i < partData.size(); ++i )
+					partData[ i ]->curvatureWeights( psi, table, weightData[ i ]*scale, out );
 			}
 
 			void tables( std::vector<meq::SplineProfile const *> &out ) const override
@@ -139,6 +155,15 @@ namespace
 				double const r = ( *this )( psi );
 				double const slope = halfSquare.prime( psi )/r;
 				return ( halfSquare.doublePrime( psi ) - slope*slope )/r;
+			}
+
+			// W = R_0^2/2, so W''' = 3 R_0' R_0'' + R_0 R_0'''.
+			double thirdPrime( double psi ) const override
+			{
+				double const r = ( *this )( psi );
+				double const slope = halfSquare.prime( psi )/r;
+				double const curvature = ( halfSquare.doublePrime( psi ) - slope*slope )/r;
+				return ( halfSquare.thirdPrime( psi ) - 3.0*slope*curvature )/r;
 			}
 
 		private:
@@ -497,6 +522,19 @@ namespace meq
 	RotatingSource::StateOf<T> RotatingSource::closedFormFrom( Samples<T> const & x, double radius,
 	                                                           double psi ) const
 	{
+		// ( R^2 - R_*^2 )/2 and its derivatives: constant in psi under the
+		// fixed-radius gauge, so the h' and h'' terms in closedFormWith() are
+		// exactly zero there and every fixed-radius answer is the product it
+		// always was.
+		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
+		halfDelta( radius, psi, h, hPrime, hDoublePrime );
+		return closedFormWith( x, h, hPrime, hDoublePrime );
+	}
+
+	template <typename T, typename H>
+	RotatingSource::StateOf<T> RotatingSource::closedFormWith( Samples<T> const & x, H const & h,
+	                                                           H const & hPrime, H const & hDoublePrime ) const
+	{
 		// Two species. Taking logarithms of (97) makes it linear in phi_0, and
 		// the two exponents come out EQUAL:
 		//
@@ -542,12 +580,6 @@ namespace meq
 		T const cPrime = k*( wPrime/d - w*dPrime/( d*d ) );
 		T const cDoublePrime = k*( wDoublePrime/d - 2.0*wPrime*dPrime/( d*d ) - w*dDoublePrime/( d*d )
 			+ 2.0*w*dPrime*dPrime/( d*d*d ) );
-
-		// ( R^2 - R_*^2 )/2 and its derivatives: constant in psi under the
-		// fixed-radius gauge, so the h' and h'' terms below are exactly zero
-		// there and every fixed-radius answer is the product it always was.
-		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
-		halfDelta( radius, psi, h, hPrime, hDoublePrime );
 
 		for ( std::size_t s = 0; s < 2; ++s )
 		{
@@ -605,24 +637,37 @@ namespace meq
 		 * sign) -- and then every term of F and its derivatives carries a zero
 		 * density, so the potential is not read.
 		 */
-		bool leadingCoefficients( std::vector<Species> const &species, std::array<double, maxSpecies> &value,
-		                          std::array<double, maxSpecies> &slope, std::array<double, maxSpecies> &curvature )
+		template <typename T>
+		bool leadingCoefficients( std::vector<Species> const &species, std::array<T, maxSpecies> &value,
+		                          std::array<T, maxSpecies> &slope, std::array<T, maxSpecies> &curvature )
 		{
+			// A template on the scalar, so that profileDerivatives()'s dual
+			// samples take the same branches on their values and carry each
+			// coefficient's tangent along with it: the leading coefficient is
+			// the slope's entry, or half the curvature's, sign and all.
 			std::size_t const n = species.size();
 			bool firstZero = true;
 			for ( std::size_t s = 0; s < n; ++s )
-				firstZero = firstZero && slope[ s ] == 0.0;
-			std::array<double, maxSpecies> lead{}, next{};
+				firstZero = firstZero && valueOf( slope[ s ] ) == 0.0;
+			std::array<T, maxSpecies> lead, next;
 			for ( std::size_t s = 0; s < n; ++s )
 			{
-				lead[ s ] = firstZero ? 0.5*curvature[ s ] : slope[ s ];
-				next[ s ] = firstZero ? 0.0 : 0.5*curvature[ s ];
+				if ( firstZero )
+				{
+					lead[ s ] = 0.5*curvature[ s ];
+					next[ s ] = 0.0*curvature[ s ];
+				}
+				else
+				{
+					lead[ s ] = slope[ s ];
+					next[ s ] = 0.5*curvature[ s ];
+				}
 			}
 			// The root reads only their ratios, so a common sign is free: on
 			// the side of decreasing psi, Psi = 1's, odd orders' are negative.
 			bool nonPositive = true;
 			for ( std::size_t s = 0; s < n; ++s )
-				nonPositive = nonPositive && lead[ s ] <= 0.0;
+				nonPositive = nonPositive && valueOf( lead[ s ] ) <= 0.0;
 			if ( nonPositive )
 				for ( std::size_t s = 0; s < n; ++s )
 				{
@@ -632,10 +677,11 @@ namespace meq
 			bool positive = false, negative = false;
 			for ( std::size_t s = 0; s < n; ++s )
 			{
-				if ( lead[ s ] < 0.0 )
+				double const l = valueOf( lead[ s ] );
+				if ( l < 0.0 )
 					return false;
-				positive = positive || ( lead[ s ] > 0.0 && species[ s ].charge > 0.0 );
-				negative = negative || ( lead[ s ] > 0.0 && species[ s ].charge < 0.0 );
+				positive = positive || ( l > 0.0 && species[ s ].charge > 0.0 );
+				negative = negative || ( l > 0.0 && species[ s ].charge < 0.0 );
 			}
 			if ( !positive || !negative )
 				return false;
@@ -643,9 +689,32 @@ namespace meq
 			{
 				value[ s ] = lead[ s ];
 				slope[ s ] = next[ s ];
-				curvature[ s ] = 0.0;
+				curvature[ s ] = 0.0*curvature[ s ];
 			}
 			return true;
+		}
+
+		/*
+		 * THE SAMPLES THE ROOT FIND SOLVES ON, from the profiles' own: every
+		 * temperature positive, or (97) has no Maxwellian, and where every
+		 * density is zero at once the densities' three levels replaced by
+		 * leadingCoefficients()'. False where they cannot be, and then the
+		 * potential is not read. Only the closure reads the replacement: the
+		 * pressure is the profiles' own samples, whose densities are zero.
+		 */
+		template <typename X>
+		bool rootFindSamples( std::vector<Species> const &species, X &x, double psi )
+		{
+			std::size_t const n = species.size();
+			bool allZero = true;
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				if ( !( valueOf( x.t[ s ] ) > 0.0 ) )
+					throw std::invalid_argument( "meq::RotatingSource: a species temperature is not positive at psi = "
+						+ std::to_string( psi ) + ", so (97) has no Maxwellian to solve for" );
+				allZero = allZero && valueOf( x.n[ s ] ) == 0.0;
+			}
+			return !allZero || leadingCoefficients( species, x.n, x.nPrime, x.nDoublePrime );
 		}
 	}
 
@@ -655,17 +724,13 @@ namespace meq
 		halfDelta( radius, psi, h, hPrime, hDoublePrime );
 
 		Samples<double> x = sampleAt( psi );
-		// EVERY DENSITY ZERO AT ONCE: the closure's limit on the leading
-		// Taylor coefficients, leadingCoefficients() says why.
-		bool allZero = true;
-		for ( std::size_t s = 0; s < speciesData.size(); ++s )
-			allZero = allZero && x.n[ s ] == 0.0;
-		if ( allZero && !leadingCoefficients( speciesData, x.n, x.nPrime, x.nDoublePrime ) )
+		if ( !rootFindSamples( speciesData, x, psi ) )
 		{
-			// Vanishing to third order or more, or to a second order that is
-			// a table's rounding: every term of F carries a zero density and
-			// the potential is not read. Zero exponents, so that a centrifugal
-			// one cannot overflow into infinity times zero.
+			// EVERY DENSITY ZERO AT ONCE, vanishing to third order or more,
+			// or to a second order that is a table's rounding: every term of
+			// F carries a zero density and the potential is not read. Zero
+			// exponents, so that a centrifugal one cannot overflow into
+			// infinity times zero.
 			return State{};
 		}
 		std::array<double, maxSpecies> v{};
@@ -692,14 +757,10 @@ namespace meq
 		std::array<double, maxSpecies> const &nRef = x.n;
 		double scale = 0.0;
 
+		// @a x is rootFindSamples()': temperatures positive, and the
+		// densities' leading coefficients where every density is zero.
 		for ( std::size_t s = 0; s < n; ++s )
-		{
-			if ( !( t[ s ] > 0.0 ) )
-				throw std::invalid_argument( "meq::RotatingSource: a species temperature is not positive at psi = "
-					+ std::to_string( psi ) + ", so (97) has no Maxwellian to solve for" );
-
 			scale = std::max( scale, t[ s ] );
-		}
 
 		double const w0 = x.w0;
 		double const w = w0*w0;
@@ -828,11 +889,11 @@ namespace meq
 		return y;
 	}
 
-	template <typename T>
+	template <typename T, typename H>
 	RotatingSource::StateOf<T> RotatingSource::rootFindFrom( Samples<T> const & x, T const & y,
 	                                                         std::array<T, maxSpecies> const & v,
-	                                                         double h, double hPrime,
-	                                                         double hDoublePrime ) const
+	                                                         H const & h, H const & hPrime,
+	                                                         H const & hDoublePrime ) const
 	{
 		using std::exp;
 		std::size_t const n = speciesData.size();
@@ -1318,41 +1379,74 @@ namespace meq
 			 */
 			double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 			halfDelta( radius, psi, h, hPrime, hDoublePrime );
-			// EVERY DENSITY ZERO AT ONCE: (97) is 0 = 0. F is degree-one
-			// homogeneous in n and the quasineutral potential depends on the
-			// DIRECTION of a density perturbation, so F has directional
-			// derivatives here and no linear one: there is no dF/dn to
-			// return. Zero is a choice, matching rootFindState()'s State{} for
-			// "not a plasma", and it matters on a measure-zero set only.
-			bool allZero = true;
-			for ( std::size_t s = 0; s < n; ++s )
-				allZero = allZero && base.n[ s ] == 0.0;
-			if ( allZero )
-				return ProfileSensitivity{};
-			std::array<double, maxSpecies> v{};
-			double top = 0.0;
-			double const y = rootFindPotential( base, h, psi, v, top );
 
-			Dual const w = x.w0*x.w0;
-			Dual numer = constant( 0.0 );
-			double denom = 0.0;
-			for ( std::size_t s = 0; s < n; ++s )
+			/*
+			 * EVERY DENSITY ZERO AT ONCE: rootFindState()'s limit, taken on
+			 * the dual samples by the same branches on the same values, so
+			 * each leading coefficient carries the tangent of the entry it
+			 * is -- the density's slope seed at a first-order zero, none at
+			 * a second (curvatures are not seeded), the common sign flipped
+			 * with it. The limit closure reads no density value, so a value
+			 * seed reaches F through the pressure's explicit n_s0 alone.
+			 * The pressure below reads x, the profiles' own samples.
+			 *
+			 * What that is a derivative OF: at a first-order zero F is
+			 * smooth in the densities' slopes with their values held at
+			 * zero, and this is its derivative there (theDualPassTakesTheLabelLimit).
+			 * The closure's own tangent drops out of it, F's first variation
+			 * through the potential being -Sum_s Z_s n_s0' e^A_s dy, zero at
+			 * the limit's root. In a density's value F has no derivative at
+			 * the label -- a moved value moves the root to that value's, a
+			 * jump -- nor in any density entry at a higher-order zero, where
+			 * F is homogeneous of degree one along each direction but not
+			 * linear across them; there this is the partial with the
+			 * limit's exponents held.
+			 */
+			Samples<Dual> closure = x;
+			Samples<double> closureBase = base;
+			bool const read = rootFindSamples( speciesData, closure, psi );
+			if ( read != rootFindSamples( speciesData, closureBase, psi ) )
+				throw std::logic_error( "meq::RotatingSource::profileDerivatives: the dual samples took another branch of the label limit than their values" );
+			if ( !read )
 			{
-				double const z = speciesData[ s ].charge;
-				double const m = speciesData[ s ].mass;
-				numer += z*x.n[ s ]*exp( m*w*h/x.t[ s ] - z*y/x.t[ s ] - top );
-				denom += z*z*v[ s ]/base.t[ s ];
+				// rootFindState()'s State{}, every part a constant.
+				state.potential = constant( 0.0 );
+				state.potentialPrime = constant( 0.0 );
+				state.potentialDoublePrime = constant( 0.0 );
+				for ( std::size_t s = 0; s < maxSpecies; ++s )
+				{
+					state.exponent[ s ] = constant( 0.0 );
+					state.exponentPrime[ s ] = constant( 0.0 );
+					state.exponentDoublePrime[ s ] = constant( 0.0 );
+				}
 			}
-			Dual yDual( y, Eigen::Matrix<double, dualWidth, 1>( numer.derivatives()/denom ) );
+			else
+			{
+				std::array<double, maxSpecies> v{};
+				double top = 0.0;
+				double const y = rootFindPotential( closureBase, h, psi, v, top );
 
-			std::array<Dual, maxSpecies> shifted;
-			for ( std::size_t s = 0; s < n; ++s )
-			{
-				double const z = speciesData[ s ].charge;
-				double const m = speciesData[ s ].mass;
-				shifted[ s ] = x.n[ s ]*exp( m*w*h/x.t[ s ] - z*yDual/x.t[ s ] - top );
+				Dual const w = closure.w0*closure.w0;
+				Dual numer = constant( 0.0 );
+				double denom = 0.0;
+				for ( std::size_t s = 0; s < n; ++s )
+				{
+					double const z = speciesData[ s ].charge;
+					double const m = speciesData[ s ].mass;
+					numer += z*closure.n[ s ]*exp( m*w*h/closure.t[ s ] - z*y/closure.t[ s ] - top );
+					denom += z*z*v[ s ]/closureBase.t[ s ];
+				}
+				Dual yDual( y, Eigen::Matrix<double, dualWidth, 1>( numer.derivatives()/denom ) );
+
+				std::array<Dual, maxSpecies> shifted;
+				for ( std::size_t s = 0; s < n; ++s )
+				{
+					double const z = speciesData[ s ].charge;
+					double const m = speciesData[ s ].mass;
+					shifted[ s ] = closure.n[ s ]*exp( m*w*h/closure.t[ s ] - z*yDual/closure.t[ s ] - top );
+				}
+				state = rootFindFrom( closure, yDual, shifted, h, hPrime, hDoublePrime );
 			}
-			state = rootFindFrom( x, yDual, shifted, h, hPrime, hDoublePrime );
 		}
 
 		Dual p = constant( 0.0 ), pPrime = constant( 0.0 ), pDoublePrime = constant( 0.0 );
@@ -1399,6 +1493,232 @@ namespace meq
 		out.clear();
 		appendTableDerivativesAt( radius, psi, 1.0, tables, out );
 		return true;
+	}
+
+	double RotatingSource::halfDeltaThird( double radius, double psi ) const
+	{
+		if ( gaugeChoice == Gauge::FixedRadius )
+			return 0.0;
+		// halfDelta()'s refusals: the same table, read once more.
+		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
+		halfDelta( radius, psi, h, hPrime, hDoublePrime );
+		// h'' = -( R_0'^2 + R_0 R_0'' ), so h''' = -( 3 R_0' R_0'' + R_0 R_0''' ).
+		double const r0 = ( *midplaneTable )( psi );
+		double const r0Prime = midplaneTable->prime( psi );
+		double const r0DoublePrime = midplaneTable->doublePrime( psi );
+		double const r0Third = midplaneTable->thirdPrime( psi );
+		return -( 3.0*r0Prime*r0DoublePrime + r0*r0Third );
+	}
+
+	template <typename D>
+	D RotatingSource::dFdPsiDual( double radius, double psi, Samples<D> const & x, Samples<double> const & base,
+	                              D const & h, D const & hPrime, D const & hDoublePrime, double hValue ) const
+	{
+		/*
+		 * dFdPsi()'S CLOSURE IN THE DUAL TYPE, profileDerivatives()'s pass
+		 * with the half-delta a dual too: the closed form as it is; the root
+		 * found in double and its tangent by (97) held, dy = ( dG )/D at the
+		 * root with G = Sum_s Z_s n_s0 exp( A_s - top ) and D its Newton
+		 * denominator, `top` the shift held. The label limit takes the same
+		 * branches on the dual samples as on their values. The pressure reads
+		 * @a x, the profiles' own samples.
+		 */
+		using std::exp;
+		auto constant = []( double value ) { return D( value ); };
+		std::size_t const n = speciesData.size();
+		StateOf<D> state{};
+		auto zero = [ & ]()
+		{
+			state.potential = constant( 0.0 );
+			state.potentialPrime = constant( 0.0 );
+			state.potentialDoublePrime = constant( 0.0 );
+			for ( std::size_t s = 0; s < maxSpecies; ++s )
+			{
+				state.exponent[ s ] = constant( 0.0 );
+				state.exponentPrime[ s ] = constant( 0.0 );
+				state.exponentDoublePrime[ s ] = constant( 0.0 );
+			}
+		};
+		if ( closureChoice == Closure::ClosedForm )
+		{
+			if ( omegaProfile )
+				state = closedFormWith( x, h, hPrime, hDoublePrime );
+			else
+				zero();
+		}
+		else
+		{
+			Samples<D> closure = x;
+			Samples<double> closureBase = base;
+			bool const read = rootFindSamples( speciesData, closure, psi );
+			if ( read != rootFindSamples( speciesData, closureBase, psi ) )
+				throw std::logic_error( "meq::RotatingSource::dFdPsiDual: the dual samples took another branch of the label limit than their values" );
+			if ( !read )
+				zero();
+			else
+			{
+				std::array<double, maxSpecies> v{};
+				double top = 0.0;
+				double const y = rootFindPotential( closureBase, hValue, psi, v, top );
+
+				D const w = closure.w0*closure.w0;
+				D numer = constant( 0.0 );
+				double denom = 0.0;
+				for ( std::size_t s = 0; s < n; ++s )
+				{
+					double const z = speciesData[ s ].charge;
+					double const m = speciesData[ s ].mass;
+					numer += z*closure.n[ s ]*exp( m*w*h/closure.t[ s ] - z*y/closure.t[ s ] - top );
+					denom += z*z*v[ s ]/closureBase.t[ s ];
+				}
+				D const yDual( y, typename D::DerType( numer.derivatives()/denom ) );
+
+				std::array<D, maxSpecies> shifted;
+				for ( std::size_t s = 0; s < n; ++s )
+				{
+					double const z = speciesData[ s ].charge;
+					double const m = speciesData[ s ].mass;
+					shifted[ s ] = closure.n[ s ]*exp( m*w*h/closure.t[ s ] - z*yDual/closure.t[ s ] - top );
+				}
+				state = rootFindFrom( closure, yDual, shifted, h, hPrime, hDoublePrime );
+			}
+		}
+
+		D p = constant( 0.0 ), pPrime = constant( 0.0 ), pDoublePrime = constant( 0.0 );
+		pressureFromSamples( state, x, p, pPrime, pDoublePrime );
+		return permeability*radius*radius*pDoublePrime;
+	}
+
+	bool RotatingSource::d2FdPsi2( double radius, double, double psi, double &out ) const
+	{
+		/*
+		 * ONE DIRECTION, psi ITSELF: every input of dFdPsi()'s closure seeded
+		 * with its own psi-derivative -- a profile's value with its slope, its
+		 * slope with its curvature, its curvature with its thirdPrime(), and
+		 * h, h', h'' with h', h'', h''' -- so the dual's tangent is
+		 * d( mu0 R^2 p'' )/dpsi by the chain rule through the same code.
+		 */
+		using D = Eigen::AutoDiffScalar<Eigen::Matrix<double, 1, 1>>;
+		auto seeded = []( double value, double slope )
+		{
+			return D( value, Eigen::Matrix<double, 1, 1>( slope ) );
+		};
+		Samples<double> const base = sampleAt( psi );
+		Samples<D> x;
+		for ( std::size_t s = 0; s < maxSpecies; ++s )
+		{
+			bool const live = s < speciesData.size();
+			double const tThird = live ? speciesData[ s ].temperature->thirdPrime( psi ) : 0.0;
+			double const nThird = live ? speciesData[ s ].density->thirdPrime( psi ) : 0.0;
+			x.t[ s ] = seeded( base.t[ s ], base.tPrime[ s ] );
+			x.tPrime[ s ] = seeded( base.tPrime[ s ], base.tDoublePrime[ s ] );
+			x.tDoublePrime[ s ] = seeded( base.tDoublePrime[ s ], tThird );
+			x.n[ s ] = seeded( base.n[ s ], base.nPrime[ s ] );
+			x.nPrime[ s ] = seeded( base.nPrime[ s ], base.nDoublePrime[ s ] );
+			x.nDoublePrime[ s ] = seeded( base.nDoublePrime[ s ], nThird );
+		}
+		double const wThird = omegaProfile ? omegaProfile->thirdPrime( psi ) : 0.0;
+		x.w0 = seeded( base.w0, base.wPrime0 );
+		x.wPrime0 = seeded( base.wPrime0, base.wDoublePrime0 );
+		x.wDoublePrime0 = seeded( base.wDoublePrime0, wThird );
+		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
+		halfDelta( radius, psi, h, hPrime, hDoublePrime );
+		double const hThird = halfDeltaThird( radius, psi );
+		D const reaction = dFdPsiDual( radius, psi, x, base, seeded( h, hPrime ), seeded( hPrime, hDoublePrime ),
+		                               seeded( hDoublePrime, hThird ), h );
+		out = reaction.derivatives()( 0 ) + ggPrimeProfile->doublePrime( psi );
+		return true;
+	}
+
+	void RotatingSource::appendTableDerivativesOfDFdPsiAt( double radius, double psi, double scale,
+	                                                       std::vector<SplineProfile const *> const &tables,
+	                                                       std::vector<TableDerivative> &out ) const
+	{
+		/*
+		 * A TANGENT PER PROFILE VALUE, SLOPE AND CURVATURE: species s's
+		 * temperature at 6s to 6s + 2, its density at 6s + 3 to 6s + 5, omega
+		 * at 6 maxSpecies and the two after. The half-delta is held: a
+		 * crossing is no table here.
+		 */
+		constexpr int width = 6*static_cast<int>( maxSpecies ) + 3;
+		using D = Eigen::AutoDiffScalar<Eigen::Matrix<double, width, 1>>;
+		auto seeded = []( double value, int index ) { return D( value, width, index ); };
+		Samples<double> const base = sampleAt( psi );
+		Samples<D> x;
+		for ( std::size_t s = 0; s < maxSpecies; ++s )
+		{
+			int const at = static_cast<int>( 6*s );
+			x.t[ s ] = seeded( base.t[ s ], at );
+			x.tPrime[ s ] = seeded( base.tPrime[ s ], at + 1 );
+			x.tDoublePrime[ s ] = seeded( base.tDoublePrime[ s ], at + 2 );
+			x.n[ s ] = seeded( base.n[ s ], at + 3 );
+			x.nPrime[ s ] = seeded( base.nPrime[ s ], at + 4 );
+			x.nDoublePrime[ s ] = seeded( base.nDoublePrime[ s ], at + 5 );
+		}
+		int const omegaAt = static_cast<int>( 6*maxSpecies );
+		x.w0 = seeded( base.w0, omegaAt );
+		x.wPrime0 = seeded( base.wPrime0, omegaAt + 1 );
+		x.wDoublePrime0 = seeded( base.wDoublePrime0, omegaAt + 2 );
+		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
+		halfDelta( radius, psi, h, hPrime, hDoublePrime );
+		Eigen::Matrix<double, width, 1> const d =
+			scale*dFdPsiDual( radius, psi, x, base, D( h ), D( hPrime ), D( hDoublePrime ), h ).derivatives();
+
+		TableWeights scratch;
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+		{
+			int const at = static_cast<int>( 6*s );
+			appendTableDerivatives( *speciesData[ s ].temperature, psi, d( at ), d( at + 1 ), d( at + 2 ), tables, out,
+			                        scratch );
+			appendTableDerivatives( *speciesData[ s ].density, psi, d( at + 3 ), d( at + 4 ), d( at + 5 ), tables, out,
+			                        scratch );
+		}
+		if ( omegaProfile )
+			appendTableDerivatives( *omegaProfile, psi, d( omegaAt ), d( omegaAt + 1 ), d( omegaAt + 2 ), tables, out,
+			                        scratch );
+		// dFdPsi() reads g g' through its slope.
+		appendTableDerivatives( *ggPrimeProfile, psi, 0.0, scale, tables, out, scratch );
+	}
+
+	bool RotatingSource::tableDerivativesOfDFdPsi( double radius, double, double psi,
+	                                               std::vector<SplineProfile const *> const &tables,
+	                                               std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
+		appendTableDerivativesOfDFdPsiAt( radius, psi, 1.0, tables, out );
+		return true;
+	}
+
+	void RotatingSource::crossingDerivativesOfDFdPsi( double radius, double psi, double &dW, double &dWPrime,
+	                                                  double &dWDoublePrime ) const
+	{
+		if ( gaugeChoice != Gauge::Midplane )
+			throw std::logic_error( "meq::RotatingSource::crossingDerivativesOfDFdPsi: this source is in Gauge::FixedRadius, whose F reads no crossing" );
+
+		// Three tangents, h, h' and h'', the profiles held; W enters as -h,
+		// W' as -h' and W'' as -h''.
+		using D = Eigen::AutoDiffScalar<Eigen::Matrix<double, 3, 1>>;
+		Samples<double> const base = sampleAt( psi );
+		Samples<D> x;
+		for ( std::size_t s = 0; s < maxSpecies; ++s )
+		{
+			x.t[ s ] = D( base.t[ s ] );
+			x.tPrime[ s ] = D( base.tPrime[ s ] );
+			x.tDoublePrime[ s ] = D( base.tDoublePrime[ s ] );
+			x.n[ s ] = D( base.n[ s ] );
+			x.nPrime[ s ] = D( base.nPrime[ s ] );
+			x.nDoublePrime[ s ] = D( base.nDoublePrime[ s ] );
+		}
+		x.w0 = D( base.w0 );
+		x.wPrime0 = D( base.wPrime0 );
+		x.wDoublePrime0 = D( base.wDoublePrime0 );
+		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
+		halfDelta( radius, psi, h, hPrime, hDoublePrime );
+		Eigen::Matrix<double, 3, 1> const d =
+			dFdPsiDual( radius, psi, x, base, D( h, 3, 0 ), D( hPrime, 3, 1 ), D( hDoublePrime, 3, 2 ), h ).derivatives();
+		dW = -d( 0 );
+		dWPrime = -d( 1 );
+		dWDoublePrime = -d( 2 );
 	}
 
 	void RotatingSource::profileTables( std::vector<SplineProfile const *> &out ) const
@@ -1791,6 +2111,66 @@ namespace meq
 		dFdBoundary = currentScale()*( hPrime*( psiN - 1.0 ) + h )/( span*span );
 	}
 
+	bool NormalisedRotatingSource::d2FdPsi2( double radius, double z, double psi, double &out ) const
+	{
+		if ( !insidePlasma( radius, z, psi ) )
+		{
+			out = 0.0;
+			return true;
+		}
+		return NormalisedRotatingSource::d2FdPsi2InsidePlasma( radius, z, psi, out );
+	}
+
+	bool NormalisedRotatingSource::d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const
+	{
+		// dFdPsiInsidePlasma()'s chain rule once more: a third 1/span.
+		double const span = psiAxisValue - psiBoundaryValue;
+		double inner2 = 0.0;
+		inner.d2FdPsi2( radius, z, ( psi - psiBoundaryValue )/span, inner2 );
+		out = currentScale()*inner2/( span*span*span );
+		return true;
+	}
+
+	bool NormalisedRotatingSource::normalisationDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                                                 double &dAxis, double &dBoundary ) const
+	{
+		if ( !insidePlasma( radius, z, psi ) )
+		{
+			dAxis = 0.0;
+			dBoundary = 0.0;
+			return true;
+		}
+		return NormalisedRotatingSource::normalisationDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dAxis,
+		                                                                               dBoundary );
+	}
+
+	bool NormalisedRotatingSource::normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z,
+	                                                                             double psi, double &dAxis,
+	                                                                             double &dBoundary ) const
+	{
+		// Profiles in psi: F reads no label, nor does its slope.
+		if ( fluxLabels )
+		{
+			dAxis = 0.0;
+			dBoundary = 0.0;
+			return true;
+		}
+		/*
+		 * dF/dpsi = S H'( Psi )/span^2, and each label moves Psi as
+		 * normalisationDerivativesInsidePlasma() has it and the span squared:
+		 * H'' through the argument, 2 H' through the span.
+		 */
+		double const span = psiAxisValue - psiBoundaryValue;
+		double const psiN = ( psi - psiBoundaryValue )/span;
+		double const hPrime = inner.dFdPsi( radius, z, psiN );
+		double hDouble = 0.0;
+		inner.d2FdPsi2( radius, z, psiN, hDouble );
+		double const cube = span*span*span;
+		dAxis = -currentScale()*( hDouble*psiN + 2.0*hPrime )/cube;
+		dBoundary = currentScale()*( hDouble*( psiN - 1.0 ) + 2.0*hPrime )/cube;
+		return true;
+	}
+
 	double NormalisedRotatingSource::potential( double radius, double psi ) const
 	{
 		return inner.potential( radius, ( psi - psiBoundaryValue )/( psiAxisValue - psiBoundaryValue ) );
@@ -1928,12 +2308,43 @@ namespace meq
 		out.clear();
 		if ( !insidePlasma( radius, z, psi ) )
 			return true;
+		return tableDerivativesInsidePlasma( radius, z, psi, tables, out );
+	}
+
+	bool NormalisedRotatingSource::tableDerivativesInsidePlasma( double radius, double, double psi,
+	                                                             std::vector<SplineProfile const *> const &tables,
+	                                                             std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
 
 		// f()'s S H( Psi )/span: the inner source's derivatives at Psi, times
 		// the same factor.
 		double const span = psiAxisValue - psiBoundaryValue;
 		inner.appendTableDerivativesAt( radius, ( psi - psiBoundaryValue )/span,
 		                                currentScale()/span, tables, out );
+		return true;
+	}
+
+	bool NormalisedRotatingSource::tableDerivativesOfDFdPsi( double radius, double z, double psi,
+	                                                         std::vector<SplineProfile const *> const &tables,
+	                                                         std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
+		if ( !insidePlasma( radius, z, psi ) )
+			return true;
+		return tableDerivativesOfDFdPsiInsidePlasma( radius, z, psi, tables, out );
+	}
+
+	bool NormalisedRotatingSource::tableDerivativesOfDFdPsiInsidePlasma( double radius, double, double psi,
+	                                                                     std::vector<SplineProfile const *> const &tables,
+	                                                                     std::vector<TableDerivative> &out ) const
+	{
+		out.clear();
+		// dFdPsi()'s S H'( Psi )/span^2: the inner source's at Psi, times the
+		// same factor.
+		double const span = psiAxisValue - psiBoundaryValue;
+		inner.appendTableDerivativesOfDFdPsiAt( radius, ( psi - psiBoundaryValue )/span,
+		                                        currentScale()/( span*span ), tables, out );
 		return true;
 	}
 
@@ -1981,6 +2392,40 @@ namespace meq
 		inner.crossingDerivatives( radius, ( psi - psiBoundaryValue )/span, dFdW, dFdWPrime );
 		dFdW *= currentScale()/span;
 		dFdWPrime *= currentScale()/span;
+		return true;
+	}
+
+	bool NormalisedRotatingSource::crossingDerivativesOfDFdPsi( double radius, double z, double psi, double &dW,
+	                                                            double &dWPrime, double &dWDoublePrime ) const
+	{
+		if ( !readsMidplane() )
+			throw std::logic_error( "meq::NormalisedRotatingSource::crossingDerivativesOfDFdPsi: this source is in "
+			                        "Gauge::FixedRadius, whose F reads no crossing" );
+		dW = 0.0;
+		dWPrime = 0.0;
+		dWDoublePrime = 0.0;
+		if ( !insidePlasma( radius, z, psi ) )
+			return true;
+		return NormalisedRotatingSource::crossingDerivativesOfDFdPsiInsidePlasma( radius, z, psi, dW, dWPrime,
+		                                                                          dWDoublePrime );
+	}
+
+	bool NormalisedRotatingSource::crossingDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi,
+	                                                                        double &dW, double &dWPrime,
+	                                                                        double &dWDoublePrime ) const
+	{
+		(void)z;
+		if ( !readsMidplane() )
+			throw std::logic_error( "meq::NormalisedRotatingSource::crossingDerivativesOfDFdPsiInsidePlasma: this "
+			                        "source is in Gauge::FixedRadius, whose F reads no crossing" );
+		// dF/dpsi = S H'( Psi )/span^2 with W, W' and W'' the table's at Psi,
+		// held while they move.
+		double const span = psiAxisValue - psiBoundaryValue;
+		inner.crossingDerivativesOfDFdPsi( radius, ( psi - psiBoundaryValue )/span, dW, dWPrime, dWDoublePrime );
+		double const factor = currentScale()/( span*span );
+		dW *= factor;
+		dWPrime *= factor;
+		dWDoublePrime *= factor;
 		return true;
 	}
 

@@ -27,6 +27,7 @@
 #include "meq/FluxExtraction.hpp"
 #include "meq/FluxFamily.hpp"
 #include "meq/CutRule.hpp"
+#include "meq/ContinuousField.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Inverse.hpp"
 #include "meq/InverseBand.hpp"
@@ -1213,6 +1214,25 @@ struct meq::Run::Impl
 	meq::BandFlux bandFlux();
 	meq::InverseBandProblem bandProblem( double alpha, bool smoothEnds, meq::BandEnds &ends,
 	                                     meq::BandWarmStartOptions &rays );
+	meq::InverseBandProblem bandProblemOf( double alpha, bool smoothEnds, meq::BandEnds &ends,
+	                                       meq::BandWarmStartOptions &rays, double psiInner, double psiBoundary,
+	                                       meq::BandFlux flux );
+	/// B at points as the family reads it: @a poloidal sampled by the
+	/// write phase's rule (the Taylor step past Gamma_h where there is one),
+	/// the conductors' B added where @a withConductors.
+	void sampleField( std::vector<double> const &radius, std::vector<double> const &z,
+	                  mfem::GridFunction const &poloidal, bool withConductors, std::vector<double> &bR,
+	                  std::vector<double> &bZ );
+	/// The family's options at @a labels and @a lineNodes, B from @a poloidal.
+	meq::BandFamilyOptions familyOptions( std::vector<double> const &labels, std::size_t lineNodes,
+	                                      std::shared_ptr<mfem::GridFunction const> poloidal );
+	/// The session's tables by slot, as the source holds them (MC-5).
+	meq::SlotTables slotTables;
+	/// The splines of @a slots, refused by name where no table fills one.
+	std::vector<meq::SplineProfile const *> slotSplines( std::vector<std::string> const &slots ) const;
+	/// MC-6's tangent, kept with the band it linearises.
+	std::shared_ptr<meq::InverseBandFamilyTangent const> familyTangent;
+	std::shared_ptr<meq::Run::InverseBandResult const> familyTangentBand;
 	/// The band at its derived counts, solved once per state (bandFamily()).
 	std::shared_ptr<meq::Run::InverseBandResult const> solvedBand;
 	meq::MirrorGeometry bandFamily( std::vector<double> const &labels, std::size_t psiNodes = 0,
@@ -1417,6 +1437,7 @@ namespace
 		std::string inputDigest;
 		std::shared_ptr<meq::Source const> source;
 		std::shared_ptr<meq::NormalisedSource> normalised;
+		meq::SlotTables slotTables;
 		std::shared_ptr<meq::Source const> plasmaSource;
 		std::shared_ptr<meq::NormalisedMHDSource> toroidalDriven;
 		std::shared_ptr<meq::Profile const> safetyFactorTarget;
@@ -1491,6 +1512,7 @@ namespace
 			swap( inputDigest, impl.inputDigest );
 			swap( source, impl.source );
 			swap( normalised, impl.normalised );
+			swap( slotTables, impl.slotTables );
 			swap( plasmaSource, impl.plasmaSource );
 			swap( toroidalDriven, impl.toroidalDriven );
 			swap( safetyFactorTarget, impl.safetyFactorTarget );
@@ -2517,7 +2539,7 @@ void meq::Run::Impl::buildSources()
 	if ( config->getSource().isNormalised() )
 	{
 		auto plasma = meq::makeNormalisedSource( config->getSource(), argument, profiles,
-		                                         heldCrossingProfile() );
+		                                         heldCrossingProfile(), &slotTables );
 		psiAxisGuess = config->getSource().psiAxisGuess();
 		xPointSeedR = config->getBoundary().xpoint.radius;
 		xPointSeedZ = config->getBoundary().xpoint.z;
@@ -9003,6 +9025,395 @@ meq::Run::InverseBandResult meq::Run::inverseBand( InverseBandRequest const &req
 	return impl->inverseBand( request );
 }
 
+namespace
+{
+	/// B from q~, the continuous flux, on q~'s own space: the field the
+	/// band's family reads (the user, 2026-11-26).
+	std::shared_ptr<mfem::GridFunction> continuousPoloidal( mfem::GridFunction const &qTilde )
+	{
+		auto out = std::make_shared<mfem::GridFunction>( const_cast<mfem::FiniteElementSpace *>( qTilde.FESpace() ) );
+		meq::poloidalField( qTilde, *out );
+		return out;
+	}
+}
+
+meq::Run::MirrorState meq::Run::mirrorState() const
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::mirrorState(): there is no solved state" );
+	MirrorState out;
+	mfem::Vector const &state = impl->solver->state();
+	state.HostRead();
+	out.state.assign( state.GetData(), state.GetData() + state.Size() );
+	out.psiInner = impl->solver->psiAxis();
+	out.psiBoundary = impl->solver->psiBoundary();
+	out.gaugeCrossings = impl->solver->midplaneGaugeCrossings();
+	return out;
+}
+
+meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::mirrorFamilyTangent(): there is no solved state" );
+	if ( !impl->config->getSource().supportIsBox() )
+		throw std::logic_error( "meq::Run::mirrorFamilyTangent(): the family is a box mirror's" );
+	Impl &m = *impl;
+	meq::MirrorGeometry const family = m.bandMirror();
+	if ( m.familyTangent && m.familyTangentBand == m.solvedBand )
+		return *m.familyTangent;
+	meq::Run::InverseBandResult const &band = *m.solvedBand;
+	if ( !band.problem )
+		throw std::logic_error( "meq::Run::mirrorFamilyTangent(): the band kept no problem" );
+	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( m.solver->continuousFlux() );
+	meq::BandFamilyOptions const options = m.familyOptions( m.mirrorDecisions.lines, m.mirrorDecisions.nodes,
+	                                                        poloidal );
+	/*
+	 * q~'s GRADIENT AT THE READ POINTS: the element's own, of B = the
+	 * relabelled continuous flux, at each point's reference point (the Taylor step's,
+	 * past Gamma_h), and the conductors' in closed form
+	 * (meq::ConductorField::poloidalFieldGradient()).
+	 */
+	Impl *self = &m;
+	meq::BandFamilyFieldGradient const gradient =
+		[ self, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                    std::vector<double> &bRR, std::vector<double> &bRZ, std::vector<double> &bZR,
+		                    std::vector<double> &bZZ )
+	{
+		meq::GridSampler sampler( *self->solveMesh, radius, z );
+		if ( self->shape )
+		{
+			meq::BoundaryShape const *curve = self->shape.get();
+			sampler.extendOutward( 1.0,
+				[ curve ]( double r, double zz ) { return curve->levelSet( r, zz ) <= 0.0; },
+				[ curve ]( double r, double zz ) { return -curve->levelSet( r, zz ); } );
+		}
+		double const outside = std::numeric_limits<double>::quiet_NaN();
+		sampler.sampleComponentGradient( *poloidal, 0, bRR, bRZ, outside );
+		sampler.sampleComponentGradient( *poloidal, 1, bZR, bZZ, outside );
+		if ( self->conductorField )
+			for ( int i = 0; i < sampler.nodesR(); ++i )
+			{
+				if ( !sampler.located( i, 0 ) )
+					continue;
+				double rr = 0.0, rz = 0.0, zr = 0.0, zz = 0.0;
+				self->conductorField->poloidalFieldGradient( sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ), rr, rz,
+				                                             zr, zz );
+				std::size_t const k = static_cast<std::size_t>( i );
+				bRR[ k ] += rr;
+				bRZ[ k ] += rz;
+				bZR[ k ] += zr;
+				bZZ[ k ] += zz;
+			}
+	};
+	m.familyTangent = std::make_shared<meq::InverseBandFamilyTangent const>( *band.problem, band.solution, family,
+	                                                                        band.ends, options, gradient );
+	m.familyTangentBand = m.solvedBand;
+	return *m.familyTangent;
+}
+
+meq::Run::MirrorDataDirection meq::Run::mirrorDataDirection( MirrorState const &direction,
+                                                             std::vector<TableDirection> const &tables )
+{
+	meq::InverseBandFamilyTangent const &tangent = mirrorFamilyTangent();
+	Impl &m = *impl;
+	meq::GradShafranovSolver &solver = *m.solver;
+	int const total = solver.state().Size();
+	if ( direction.state.size() != static_cast<std::size_t>( total ) )
+		throw std::invalid_argument( "meq::Run::mirrorDataDirection(): the direction has "
+		                             + std::to_string( direction.state.size() ) + " state entries, where the "
+		                             "state has " + std::to_string( total ) );
+	std::vector<double> const &crossings = solver.midplaneGaugeCrossings();
+	bool const gaugeMoves = std::any_of( direction.gaugeCrossings.begin(), direction.gaugeCrossings.end(),
+	                                     []( double d ) { return d != 0.0; } );
+	if ( !direction.gaugeCrossings.empty() && direction.gaugeCrossings.size() != crossings.size() )
+		throw std::invalid_argument( "meq::Run::mirrorDataDirection(): the direction has "
+		                             + std::to_string( direction.gaugeCrossings.size() ) + " gauge knots, where "
+		                             "the solve has " + std::to_string( crossings.size() ) );
+	// The source's motion beside the state, which a reaction-following tau
+	// reads: the labels' and the gauge knots'.
+	meq::GradShafranovSolver::SourceMotion const motion =
+		solver.tangentSourceMotion( direction.psiInner, direction.psiBoundary, nullptr, direction.gaugeCrossings );
+
+	// psi* and q* of the direction, the reconstruction's tangent; psi~ by
+	// the interpolant, with the direction's trace.
+	mfem::Vector dx( total );
+	for ( int i = 0; i < total; ++i )
+		dx( i ) = direction.state[ static_cast<std::size_t>( i ) ];
+	mfem::GridFunction psiStar( solver.postProcessedPotential() ), qStar( solver.postProcessedFlux() );
+	solver.reconstructFields( dx, psiStar, qStar, motion );
+	int const fluxSize = solver.flux().Size(), potentialSize = solver.potential().Size();
+	mfem::GridFunction trace( solver.trace() );
+	for ( int i = 0; i < trace.Size(); ++i )
+		trace( i ) = dx( fluxSize + potentialSize + i );
+	meq::ContinuousFields const continuous = solver.continuousInterpolant().apply( psiStar, qStar, trace );
+
+	meq::Run::InverseBandResult const &band = *m.familyTangentBand;
+	meq::InverseBandSolution const &solution = band.solution;
+	std::size_t const ns = solution.sigmaAxis.size();
+	MirrorDataDirection out;
+
+	// The boundary flux's direction at the flux nodes: psi~'s; psi_c holds.
+	{
+		std::vector<double> radius, z, psi, dR, dZ;
+		for ( std::size_t node : meq::inverseBandFluxNodes( solution ) )
+		{
+			radius.push_back( solution.radius[ node ] );
+			z.push_back( solution.z[ node ] );
+		}
+		meq::inverseBandFlux( *continuous.potential, nullptr )( radius, z, psi, dR, dZ );
+		out.data.flux = psi;
+	}
+
+	// F's direction at the source nodes, at each node's own psi: the labels'
+	// normalisation derivatives and the gauge's crossing derivatives
+	// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k dR_0k, as the bordered Newton's
+	// columns read them (assembleGaugeColumns()).
+	{
+		meq::NormalisedSource const &source = *m.normalised;
+		double const axis = source.normalisation(), boundary = source.boundaryNormalisation();
+		std::size_t const knots = crossings.size();
+		std::unique_ptr<meq::CardinalSpline const> basis;
+		if ( gaugeMoves )
+			basis = std::make_unique<meq::CardinalSpline const>( 0.0, 1.0, knots );
+		std::vector<double> phi( knots ), phiPrime( knots );
+		for ( std::size_t node : meq::inverseBandSourceNodes( solution ) )
+		{
+			double const radius = solution.radius[ node ], z = solution.z[ node ];
+			double const psi = solution.psiAxis.nodes[ node/ns ];
+			double dFdAxis = 0.0, dFdBoundary = 0.0;
+			source.normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+			double change = dFdAxis*direction.psiInner + dFdBoundary*direction.psiBoundary;
+			if ( gaugeMoves )
+			{
+				double dFdW = 0.0, dFdWPrime = 0.0;
+				if ( !source.crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime ) )
+					throw std::logic_error( "meq::Run::mirrorDataDirection(): the source gives no crossing "
+					                        "derivatives for the gauge's motion" );
+				basis->basis( ( psi - boundary )/( axis - boundary ), phi.data(), phiPrime.data(), nullptr );
+				for ( std::size_t k = 0; k < knots; ++k )
+					change += ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*crossings[ k ]
+					          *direction.gaugeCrossings[ k ];
+			}
+			out.data.source.push_back( change );
+		}
+		// The tables' own motion of F, at fixed psi and labels.
+		if ( !tables.empty() )
+		{
+			std::vector<std::string> slots;
+			for ( TableDirection const &one : tables )
+				slots.push_back( one.slot );
+			std::vector<meq::SplineProfile const *> const splines = m.slotSplines( slots );
+			std::vector<std::size_t> const offsets = meq::GradShafranovSolver::tableEntryOffsets( splines );
+			std::vector<meq::TableDerivative> local;
+			std::size_t k = 0;
+			for ( std::size_t node : meq::inverseBandSourceNodes( solution ) )
+			{
+				double const radius = solution.radius[ node ], z = solution.z[ node ];
+				double const psi = solution.psiAxis.nodes[ node/ns ];
+				if ( !source.tableDerivativesInsidePlasma( radius, z, psi, splines, local ) )
+					throw std::logic_error( "meq::Run::mirrorDataDirection(): the source gives no table "
+					                        "derivatives inside the plasma" );
+				double change = 0.0;
+				for ( meq::TableDerivative const &one : local )
+				{
+					std::vector<double> const &entries = tables[ one.table ].entries;
+					if ( entries.size() != offsets[ one.table + 1 ] - offsets[ one.table ] )
+						throw std::invalid_argument( "meq::Run::mirrorDataDirection(): the direction for \""
+						                             + tables[ one.table ].slot + "\" is not its table's size" );
+					change += one.value*entries[ one.entry ];
+				}
+				out.data.source[ k++ ] += change;
+			}
+		}
+	}
+
+	// The band's levels ride the labels.
+	double const alpha = band.bandEdge;
+	out.data.psiInner = ( 1.0 - alpha )*direction.psiInner + alpha*direction.psiBoundary;
+	out.data.psiOuter = alpha*direction.psiInner + ( 1.0 - alpha )*direction.psiBoundary;
+
+	// q~'s direction as B, at the tangent's read points; the coils hold.
+	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( *continuous.flux );
+	m.sampleField( tangent.readRadius(), tangent.readZ(), *poloidal, false, out.bR, out.bZ );
+	return out;
+}
+
+meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
+{
+	mirrorFamilyTangent();   // the base band, its decisions and counts
+	Impl &m = *impl;
+	meq::GradShafranovSolver &solver = *m.solver;
+	int const total = solver.state().Size();
+	if ( state.state.size() != static_cast<std::size_t>( total ) )
+		throw std::invalid_argument( "meq::Run::mirrorFamilyOfState(): the state is not this solver's" );
+	std::vector<double> const &solvedCrossings = solver.midplaneGaugeCrossings();
+	if ( state.gaugeCrossings.size() != solvedCrossings.size() )
+		throw std::invalid_argument( "meq::Run::mirrorFamilyOfState(): the gauge's knots are not the solve's" );
+	meq::NormalisedSource &source = *m.normalised;
+	std::shared_ptr<meq::CardinalSpline const> const basis = solvedCrossings.empty()
+		? nullptr : std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, solvedCrossings.size() );
+
+	// The source at the state's labels and crossing for the read, restored
+	// after however it ends.
+	double const solvedAxis = solver.psiAxis(), solvedBoundary = solver.psiBoundary();
+	struct Restore
+	{
+		meq::NormalisedSource &source;
+		double axis, boundary;
+		std::shared_ptr<meq::CardinalSpline const> basis;
+		std::vector<double> crossings;
+		~Restore()
+		{
+			source.setNormalisation( axis, boundary );
+			if ( basis )
+				source.setMidplaneCrossing( meq::crossingThroughKnots( basis, crossings ) );
+		}
+	} const restore{ source, solvedAxis, solvedBoundary, basis, solvedCrossings };
+	source.setNormalisation( state.psiInner, state.psiBoundary );
+	if ( basis )
+		source.setMidplaneCrossing( meq::crossingThroughKnots( basis, state.gaugeCrossings ) );
+
+	// psi* and q* of the state, psi~ and q~ by the interpolant, B from q~.
+	mfem::Vector x( total );
+	for ( int i = 0; i < total; ++i )
+		x( i ) = state.state[ static_cast<std::size_t>( i ) ];
+	mfem::GridFunction psiStar( solver.postProcessedPotential() ), qStar( solver.postProcessedFlux() );
+	solver.reconstructState( x, psiStar, qStar, nullptr );
+	int const fluxSize = solver.flux().Size(), potentialSize = solver.potential().Size();
+	mfem::GridFunction trace( solver.trace() );
+	for ( int i = 0; i < trace.Size(); ++i )
+		trace( i ) = x( fluxSize + potentialSize + i );
+	meq::ContinuousFields const continuous = solver.continuousInterpolant().apply( psiStar, qStar, trace );
+	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( *continuous.flux );
+
+	// The band at the base's counts from the base's answer, and the family.
+	meq::Run::InverseBandResult const &base = *m.familyTangentBand;
+	meq::BandEnds ends;
+	meq::BandWarmStartOptions rays;
+	rays.radiusHigh = 1.0;   // unused: the Newton starts from the base's answer
+	meq::InverseBandProblem const problem =
+		m.bandProblemOf( base.bandEdge, false, ends, rays, state.psiInner, state.psiBoundary,
+		                 meq::inverseBandFlux( *continuous.potential, solver.conductorField() ) );
+	meq::InverseBandOptions requested;
+	requested.psiNodes = base.solution.psiAxis.size();
+	requested.sigmaDomains = base.solution.sigmaAxis.interfaces.size() + 1;
+	requested.sigmaNodes = base.solution.sigmaAxis.size()/requested.sigmaDomains;
+	requested.accuracyTarget = m.config->getAccuracy().target;
+	requested.stepTolerance = m.config->getAccuracy().bandStep();
+	meq::InverseBandSolution const solution =
+		meq::solveInverseBand( problem, meq::fieldBandOptions( requested ), base.solution.radius, base.solution.z );
+	meq::BandFamilyOptions const options = m.familyOptions( m.mirrorDecisions.lines, m.mirrorDecisions.nodes,
+	                                                        poloidal );
+	return meq::inverseBandFamily( solution, state.psiInner, state.psiBoundary, base.bandEdge,
+	                               m.config->getSource().axialEdge, base.innerVolumeOffset, base.ends, options );
+}
+
+std::vector<meq::SplineProfile const *> meq::Run::Impl::slotSplines( std::vector<std::string> const &slots ) const
+{
+	std::vector<meq::SplineProfile const *> out;
+	for ( std::string const &slot : slots )
+	{
+		auto const found = slotTables.find( slot );
+		if ( found == slotTables.end() || !found->second )
+			throw std::invalid_argument( "meq::Run: no table fills the slot \"" + slot + "\"" );
+		out.push_back( found->second.get() );
+	}
+	return out;
+}
+
+std::vector<double> meq::Run::tableEntries( std::string const &slot ) const
+{
+	return impl->slotSplines( { slot } ).front()->entries();
+}
+
+namespace
+{
+	/// A Run's table direction as the solver's: one direction over the
+	/// slots' entries, laid out by tableEntryOffsets().
+	std::vector<double> solverDirection( std::vector<meq::SplineProfile const *> const &tables,
+	                                     std::vector<meq::Run::TableDirection> const &direction )
+	{
+		std::vector<std::size_t> const offsets = meq::GradShafranovSolver::tableEntryOffsets( tables );
+		std::vector<double> out( offsets.back(), 0.0 );
+		for ( std::size_t t = 0; t < direction.size(); ++t )
+		{
+			if ( direction[ t ].entries.size() != offsets[ t + 1 ] - offsets[ t ] )
+				throw std::invalid_argument( "meq::Run: the direction for \"" + direction[ t ].slot + "\" has "
+				                             + std::to_string( direction[ t ].entries.size() ) + " entries, where "
+				                             "its table has " + std::to_string( offsets[ t + 1 ] - offsets[ t ] ) );
+			std::copy( direction[ t ].entries.begin(), direction[ t ].entries.end(),
+			           out.begin() + static_cast<std::ptrdiff_t>( offsets[ t ] ) );
+		}
+		return out;
+	}
+
+	std::vector<std::string> slotsOf( std::vector<meq::Run::TableDirection> const &direction )
+	{
+		std::vector<std::string> out;
+		for ( meq::Run::TableDirection const &one : direction )
+			out.push_back( one.slot );
+		return out;
+	}
+}
+
+std::vector<double> meq::Run::tableDerivative( std::vector<TableDirection> const &direction )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::tableDerivative(): there is no solved state" );
+	std::vector<meq::SplineProfile const *> const tables = impl->slotSplines( slotsOf( direction ) );
+	std::vector<mfem::Vector> columns;
+	impl->solver->applyTableDerivative( impl->solver->state(), tables, { solverDirection( tables, direction ) },
+	                                    columns );
+	mfem::real_t const *const data = columns.front().HostRead();
+	return std::vector<double>( data, data + columns.front().Size() );
+}
+
+std::vector<std::vector<double>> meq::Run::tableDerivativeTranspose( std::vector<std::string> const &slots,
+                                                                     std::vector<double> const &weights )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::tableDerivativeTranspose(): there is no solved state" );
+	std::vector<meq::SplineProfile const *> const tables = impl->slotSplines( slots );
+	mfem::Vector w( static_cast<int>( weights.size() ) );
+	for ( std::size_t i = 0; i < weights.size(); ++i )
+		w( static_cast<int>( i ) ) = weights[ i ];
+	std::vector<double> flat;
+	impl->solver->applyTableDerivativeTranspose( impl->solver->state(), tables, w, flat );
+	std::vector<std::size_t> const offsets = meq::GradShafranovSolver::tableEntryOffsets( tables );
+	std::vector<std::vector<double>> out;
+	for ( std::size_t t = 0; t < tables.size(); ++t )
+		out.emplace_back( flat.begin() + static_cast<std::ptrdiff_t>( offsets[ t ] ),
+		                  flat.begin() + static_cast<std::ptrdiff_t>( offsets[ t + 1 ] ) );
+	return out;
+}
+
+meq::Run::MirrorState meq::Run::stateResponse( std::vector<TableDirection> const &direction )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::stateResponse(): there is no solved state" );
+	meq::GradShafranovSolver &solver = *impl->solver;
+	std::vector<meq::SplineProfile const *> const tables = impl->slotSplines( slotsOf( direction ) );
+	mfem::Vector const state = solver.state();
+	std::vector<mfem::Vector> columns;
+	solver.applyTableDerivative( state, tables, { solverDirection( tables, direction ) }, columns );
+	// A table reaches no border row, the axis's constraint included.
+	solver.linearise( state );
+	mfem::Vector dx;
+	std::vector<double> ds;
+	solver.linearisedTangent( columns.front(), {}, nullptr, dx, ds );
+	meq::GradShafranovSolver::LinearisedBorders const layout = solver.linearisedLayout();
+	MirrorState out;
+	mfem::real_t const *const data = dx.HostRead();
+	out.state.assign( data, data + dx.Size() );
+	if ( layout.axis >= 0 )
+		out.psiInner = ds[ static_cast<std::size_t>( layout.axis ) ];
+	if ( layout.boundary >= 0 )
+		out.psiBoundary = ds[ static_cast<std::size_t>( layout.boundary ) ];
+	for ( int k = 0; k < layout.gaugeKnots; ++k )
+		out.gaugeCrossings.push_back( ds[ static_cast<std::size_t>( layout.firstGauge + k ) ] );
+	return out;
+}
+
 /*
  * THE BAND'S FOUR SIDES, meq::inverseBandFlux() on the post-processed state's
  * continuous potential and the conductors' psi_c.
@@ -9022,6 +9433,15 @@ meq::BandFlux meq::Run::Impl::bandFlux()
 meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, bool smoothEnds, meq::BandEnds &ends,
                                                      meq::BandWarmStartOptions &rays )
 {
+	return bandProblemOf( alpha, smoothEnds, ends, rays, solver->psiAxis(), solver->psiBoundary(), bandFlux() );
+}
+
+/// bandProblem() at labels and a boundary flux given: another state's, for
+/// mirrorFamilyOfState().
+meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smoothEnds, meq::BandEnds &ends,
+                                                       meq::BandWarmStartOptions &rays, double psiInner,
+                                                       double psiBoundary, meq::BandFlux flux )
+{
 	if ( solver->anisotropy() != nullptr )
 		throw std::runtime_error( "meq::Run: an anisotropic run's operator carries ( 1 - Delta ), which the "
 		                          "band's inverse equation does not yet" );
@@ -9029,11 +9449,10 @@ meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, bool smoothEn
 		throw std::runtime_error( "meq::Run: the band needs the normalised source the solve used" );
 	if ( !( alpha > 0.0 && alpha < 0.5 ) )
 		throw std::invalid_argument( "meq::Run: the band edge must lie in ( 0, 1/2 )" );
-	double const psiInner = solver->psiAxis(), psiBoundary = solver->psiBoundary();
 	meq::InverseBandProblem problem;
 	problem.psiInner = psiInner + alpha*( psiBoundary - psiInner );
 	problem.psiOuter = psiInner + ( 1.0 - alpha )*( psiBoundary - psiInner );
-	problem.flux = bandFlux();
+	problem.flux = std::move( flux );
 	meq::NormalisedSource const *source = normalised.get();
 	// A content source whose phi varies along the lines reads each node's
 	// own s, as the inner band does (meq::setContentBandSource()).
@@ -9146,6 +9565,7 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	}
 	out.solveSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count()
 	                   - out.warmSeconds;
+	out.problem = std::make_shared<meq::InverseBandProblem const>( problem );
 
 	// The inner label's own line, where V is measured from: psi~'s contour
 	// there by the rays, at the band's sigma nodes.
@@ -9181,7 +9601,6 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
                                                 std::size_t sigmaNodes, std::size_t sigmaDomains,
                                                 std::size_t lineNodes )
 {
-	meq::OutputConfig const &output = config->getOutput();
 	auto differs = [ & ]( meq::InverseBandSolution const &solution )
 	{
 		std::size_t const domains = solution.sigmaAxis.interfaces.size() + 1;
@@ -9198,30 +9617,9 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		solvedBand = std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
 	}
 	meq::Run::InverseBandResult const &band = *solvedBand;
-	meq::BandFamilyOptions options;
-	options.labels = labels;
-	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
-	options.nodes = lineNodes != 0 ? lineNodes : static_cast<std::size_t>( output.mirrorNodeCount );
-	options.statusTolerance = output.mirrorStatusTolerance;
-	/*
-	 * B FROM q_h AT THE LINE'S POINTS, as the write phase forms it (a
-	 * relabelling of the solved flux, sampled with its gradient by
-	 * meq::GridSampler, psi_c's field added back): the geometry is the band's,
-	 * |B| is the solve's. Read off the map's derivatives instead, B carries
-	 * the data's round-off amplified by about N^2 -- 1e-4 to 1e-3 in single
-	 * (MEASUREMENTS.md M-585). Host-side, as the .nc's B is: a few thousand
-	 * points a family, through the write phase's own sampler.
-	 */
 	ensurePostProcessed();
-	auto poloidal = std::make_shared<mfem::GridFunction>( solver->flux().FESpace() );
-	meq::poloidalField( solver->flux(), *poloidal );
-	options.field = [ this, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
-	                                    std::vector<double> &bR, std::vector<double> &bZ )
-	{
-		meq::GridSampler sampler( *solveMesh, radius, z );
-		std::vector<double> psi;
-		sampleAnswer( sampler, *poloidal, psi, bR, bZ );
-	};
+	meq::BandFamilyOptions const options = familyOptions( labels, lineNodes,
+	                                                      continuousPoloidal( solver->continuousFlux() ) );
 	meq::MirrorGeometry family = meq::inverseBandFamily( band.solution, band.psiInner, band.psiBoundary,
 	                                                     band.bandEdge, config->getSource().axialEdge,
 	                                                     band.innerVolumeOffset, band.ends, options );
@@ -9238,6 +9636,65 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		}
 	}
 	return family;
+}
+
+meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const &labels, std::size_t lineNodes,
+                                                      std::shared_ptr<mfem::GridFunction const> poloidal )
+{
+	meq::OutputConfig const &output = config->getOutput();
+	meq::BandFamilyOptions options;
+	options.labels = labels;
+	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
+	options.nodes = lineNodes != 0 ? lineNodes : static_cast<std::size_t>( output.mirrorNodeCount );
+	options.statusTolerance = output.mirrorStatusTolerance;
+	/*
+	 * B FROM q~, THE CONTINUOUS FLUX, AT THE LINE'S POINTS (the user,
+	 * 2026-11-26, D9's intent): q~ is interpolated by moments from psi*, psihat
+	 * and q* (ContinuousField.hpp) and is single-valued across element faces,
+	 * where q_h jumps -- a node crossing a face moved B_j by the jump, and E'
+	 * was one-sided there (MC-6). Relabelled to B, sampled with its gradient by
+	 * meq::GridSampler, psi_c's field added back: the geometry is the band's,
+	 * |B| is the solve's. Read off the map's derivatives instead, B carries the
+	 * data's round-off amplified by about N^2 (MEASUREMENTS.md M-585).
+	 * Host-side, as the .nc's B is: a few thousand points a family.
+	 */
+	options.field = [ this, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                    std::vector<double> &bR, std::vector<double> &bZ )
+	{
+		sampleField( radius, z, *poloidal, true, bR, bZ );
+	};
+	return options;
+}
+
+void meq::Run::Impl::sampleField( std::vector<double> const &radius, std::vector<double> const &z,
+                                  mfem::GridFunction const &poloidal, bool withConductors,
+                                  std::vector<double> &bR, std::vector<double> &bZ )
+{
+	// sampleAnswer()'s B, line for line: the Taylor step past Gamma_h where
+	// the curved path has a sliver, the conductors' B added at located
+	// nodes. Linear in @a poloidal, so a direction of q_h is sampled by it
+	// with withConductors false.
+	meq::GridSampler sampler( *solveMesh, radius, z );
+	if ( shape )
+	{
+		meq::BoundaryShape const *curve = shape.get();
+		sampler.extendOutward( 1.0,
+			[ curve ]( double r, double zz ) { return curve->levelSet( r, zz ) <= 0.0; },
+			[ curve ]( double r, double zz ) { return -curve->levelSet( r, zz ); } );
+	}
+	double const outside = std::numeric_limits<double>::quiet_NaN();
+	sampler.sampleComponentWithGradient( poloidal, 0, bR, outside );
+	sampler.sampleComponentWithGradient( poloidal, 1, bZ, outside );
+	if ( withConductors && conductorField )
+		for ( int i = 0; i < sampler.nodesR(); ++i )
+		{
+			if ( !sampler.located( i, 0 ) )
+				continue;
+			double dbR = 0.0, dbZ = 0.0;
+			conductorField->poloidalField( sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ), dbR, dbZ );
+			bR[ static_cast<std::size_t>( i ) ] += dbR;
+			bZ[ static_cast<std::size_t>( i ) ] += dbZ;
+		}
 }
 
 /*

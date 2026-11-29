@@ -3942,6 +3942,17 @@ namespace
 				return ( peak - edge )*shape*u;
 			}
 
+			double thirdPrime( double psi ) const override
+			{
+				if ( psi < 0.0 || psi > 1.0 )
+					return 0.0;
+				// x^3 ( 1 - x )^4 = x^3 - 4 x^4 + 6 x^5 - 4 x^6 + x^7, three
+				// times in x, and d/dPsi = -d/dx.
+				double const x = 1.0 - psi;
+				double const u = 6.0 + x*( -96.0 + x*( 360.0 + x*( -480.0 + x*210.0 ) ) );
+				return -( peak - edge )*shape*u;
+			}
+
 		private:
 			static double clamp( double psi ) { return std::min( 1.0, std::max( 0.0, psi ) ); }
 			double peak, edge;
@@ -4389,6 +4400,7 @@ namespace
 			double operator()( double psi ) const override { return factor*( *inner )( psi ); }
 			double prime( double psi ) const override { return factor*inner->prime( psi ); }
 			double doublePrime( double psi ) const override { return factor*inner->doublePrime( psi ); }
+			double thirdPrime( double psi ) const override { return factor*inner->thirdPrime( psi ); }
 		private:
 			std::shared_ptr<meq::Profile const> inner;
 			double factor;
@@ -4490,8 +4502,18 @@ namespace
 		{
 			return ( plus->fInsidePlasma( radius, z, psi ) - minus->fInsidePlasma( radius, z, psi ) )/( 2.0*h );
 		};
+		// And the face term's: dF/dpsi's difference in p the same way.
+		auto slope = [ &plus, &minus, h ]( double radius, double z, double psi )
+		{
+			return ( plus->dFdPsi( radius, z, psi ) - minus->dFdPsi( radius, z, psi ) )/( 2.0*h );
+		};
+		auto insideSlope = [ &plus, &minus, h ]( double radius, double z, double psi )
+		{
+			return ( plus->dFdPsiInsidePlasma( radius, z, psi ) - minus->dFdPsiInsidePlasma( radius, z, psi ) )
+			       /( 2.0*h );
+		};
 		mfem::Vector dRdp;
-		solver.assembleSourceDerivative( solver.state(), dFdp, dRdp, inside );
+		solver.assembleSourceDerivative( solver.state(), dFdp, dRdp, inside, slope, insideSlope );
 
 		auto const started = std::chrono::steady_clock::now();
 		solver.linearise( solver.state() );

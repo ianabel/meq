@@ -82,6 +82,13 @@ namespace
 		return 6.0*t - 2.0;
 	}
 
+	// ... and the third, constant on an interval: what a source's d2F/dpsi2
+	// reads where its dF/dpsi already reads a second derivative.
+	constexpr double h00ThirdPrime = 12.0;
+	constexpr double h10ThirdPrime = 6.0;
+	constexpr double h01ThirdPrime = -12.0;
+	constexpr double h11ThirdPrime = 6.0;
+
 	/*
 	 * THE CONTINUATION PAST A TABLE'S END, at signed distance d from it and
 	 * width w: value f_e + f_e' g, slope f_e' g', curvature f_e' g''. A
@@ -137,6 +144,24 @@ namespace meq
 		++count;
 	}
 
+	double Profile::thirdPrime( double ) const
+	{
+		throw std::logic_error( "meq::Profile::thirdPrime: this profile gives no third derivative, which "
+		                        "a source differentiating its profiles twice reads for the exact slope of "
+		                        "its reaction (Source::d2FdPsi2()) and its labels' face term" );
+	}
+
+	void Profile::curvatureWeights( double, SplineProfile const &table, double, TableWeights & ) const
+	{
+		std::vector<SplineProfile const *> held;
+		tables( held );
+		for ( SplineProfile const *one : held )
+			if ( one == &table )
+				throw std::logic_error( "meq::Profile::curvatureWeights: this profile reads the table and "
+				                        "gives no weights for its curvature, which a source's dF/dpsi reads "
+				                        "(Source::tableDerivativesOfDFdPsi())" );
+	}
+
 	ConstantProfile::ConstantProfile( double value )
 		: constantValue( value )
 	{
@@ -153,6 +178,11 @@ namespace meq
 	}
 
 	double ConstantProfile::doublePrime( double ) const
+	{
+		return 0.0;
+	}
+
+	double ConstantProfile::thirdPrime( double ) const
 	{
 		return 0.0;
 	}
@@ -184,6 +214,17 @@ namespace meq
 	double ScaledProfile::doublePrime( double psi ) const
 	{
 		return scaleFactor*innerProfile->doublePrime( psi );
+	}
+
+	double ScaledProfile::thirdPrime( double psi ) const
+	{
+		return scaleFactor*innerProfile->thirdPrime( psi );
+	}
+
+	void ScaledProfile::curvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                      TableWeights &out ) const
+	{
+		innerProfile->curvatureWeights( psi, table, scaleFactor*scale, out );
 	}
 
 	void ScaledProfile::tableWeights( double psi, SplineProfile const &table,
@@ -266,6 +307,15 @@ namespace meq
 
 		return ( fLower*h00DoublePrime( t ) + fPrimeLower*delta*h10DoublePrime( t )
 		         + fUpper*h01DoublePrime( t ) + fPrimeUpper*delta*h11DoublePrime( t ) )/( delta*delta );
+	}
+
+	double HermiteCubicSpline::thirdPrime( double x ) const
+	{
+		if ( x < xLower || x > xUpper )
+			return 0.0;
+
+		return ( fLower*h00ThirdPrime + fPrimeLower*delta*h10ThirdPrime
+		         + fUpper*h01ThirdPrime + fPrimeUpper*delta*h11ThirdPrime )/( delta*delta*delta );
 	}
 
 	std::pair<double,double> HermiteCubicSpline::interval() const
@@ -439,6 +489,16 @@ namespace meq
 		return intervalAt( findInterval( psi ) ).doublePrime( psi );
 	}
 
+	double SplineProfile::thirdPrime( double psi ) const
+	{
+		// doublePrime()'s branches: past an end f_e' g''', and the taper g is
+		// quadratic.
+		if ( psi < knotData.front().psi || psi > knotData.back().psi )
+			return 0.0;
+
+		return intervalAt( findInterval( psi ) ).thirdPrime( psi );
+	}
+
 	void SplineProfile::tableWeights( double psi, SplineProfile const &table,
 	                                  double valueScale, double slopeScale,
 	                                  TableWeights &out ) const
@@ -486,6 +546,41 @@ namespace meq
 		out.add( 2*i + 1, valueScale*delta*h10( t ), slopeScale*h10Prime( t ) );
 		out.add( 2*i + 2, valueScale*h01( t ), slopeScale*h01Prime( t )/delta );
 		out.add( 2*i + 3, valueScale*delta*h11( t ), slopeScale*h11Prime( t ) );
+	}
+
+	void SplineProfile::curvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                      TableWeights &out ) const
+	{
+		if ( &table != this )
+			return;
+
+		// doublePrime()'s branches: past an end f_e' g'', inside the
+		// interval's f'' = ( the Hermite sum with h'' )/delta^2.
+		std::size_t const last = knotData.size() - 1;
+		double const width = tableContinuationWidth*( knotData.back().psi - knotData.front().psi );
+		double g = 0.0, gPrime = 0.0, gDouble = 0.0;
+		if ( psi < knotData.front().psi )
+		{
+			continuation( psi - knotData.front().psi, width, g, gPrime, gDouble );
+			out.add( 1, scale*gDouble, 0.0 );
+			return;
+		}
+		if ( psi > knotData.back().psi )
+		{
+			continuation( psi - knotData.back().psi, width, g, gPrime, gDouble );
+			out.add( 2*last + 1, scale*gDouble, 0.0 );
+			return;
+		}
+
+		std::size_t const i = findInterval( psi );
+		double const lower = knotData[ i ].psi;
+		double const delta = knotData[ i + 1 ].psi - lower;
+		double const t = ( psi - lower )/delta;
+		double const s = scale/( delta*delta );
+		out.add( 2*i, s*h00DoublePrime( t ), 0.0 );
+		out.add( 2*i + 1, s*delta*h10DoublePrime( t ), 0.0 );
+		out.add( 2*i + 2, s*h01DoublePrime( t ), 0.0 );
+		out.add( 2*i + 3, s*delta*h11DoublePrime( t ), 0.0 );
 	}
 
 	void SplineProfile::tables( std::vector<SplineProfile const *> &out ) const
@@ -641,6 +736,26 @@ namespace meq
 		return SplineProfile::doublePrime( psi );
 	}
 
+	double EndPieceSplineProfile::thirdPrime( double psi ) const
+	{
+		std::vector<Knot> const &k = knots();
+		std::size_t const n = k.size();
+		double second = 0.0, third = 0.0;
+		if ( psi < k[ 0 ].psi )
+		{
+			endPieceCurvature( k[ 0 ], k[ 1 ], false, second, third );
+			return third;
+		}
+		if ( psi > rightLimitValue )
+			return 0.0;
+		if ( psi > k[ n - 1 ].psi )
+		{
+			endPieceCurvature( k[ n - 2 ], k[ n - 1 ], true, second, third );
+			return third;
+		}
+		return SplineProfile::thirdPrime( psi );
+	}
+
 	void EndPieceSplineProfile::tableReach( double, double, TableReach & ) const
 	{
 	}
@@ -724,6 +839,35 @@ namespace meq
 			                     + past*slope;
 			out.add( first + i, valueScale*value, slopeScale*slope );
 		}
+	}
+
+	void EndPieceSplineProfile::curvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                              TableWeights &out ) const
+	{
+		if ( &table != this )
+			return;
+
+		// doublePrime()'s branches, as tableWeights() takes operator()'s: past
+		// an end knot c + d j, past the right limit zero.
+		std::vector<Knot> const &k = knots();
+		std::size_t const n = k.size();
+		bool const left = psi < k[ 0 ].psi;
+		bool const beyond = !left && psi > rightLimitValue;
+		if ( beyond )
+			return;
+		if ( !left && !( psi > k[ n - 1 ].psi ) )
+		{
+			SplineProfile::curvatureWeights( psi, table, scale, out );
+			return;
+		}
+		std::size_t const first = left ? 0 : 2*( n - 2 );
+		Knot const &e = left ? k[ 0 ] : k[ n - 1 ];
+		double const delta = k[ left ? 1 : n - 1 ].psi - k[ left ? 0 : n - 2 ].psi;
+		double second[ 4 ], third[ 4 ];
+		endPieceCurvatureWeights( delta, !left, second, third );
+		double const d = psi - e.psi;
+		for ( std::size_t i = 0; i < 4; ++i )
+			out.add( first + i, scale*( second[ i ] + d*third[ i ] ), 0.0 );
 	}
 
 	std::shared_ptr<SplineProfile const> EndPieceSplineProfile::withEntries(
@@ -1019,6 +1163,14 @@ namespace meq
 		curvature = a*mA + b*mB;
 	}
 
+	double CardinalSpline::thirdDerivative( std::vector<double> const &curvatures, double x ) const
+	{
+		if ( x < xLower || x > xUpper )
+			return 0.0;
+		std::size_t const i = interval( x );
+		return ( curvatures[ i + 1 ] - curvatures[ i ] )/spacing;
+	}
+
 	CardinalSplineProfile::CardinalSplineProfile( std::shared_ptr<CardinalSpline const> basis,
 	                                              std::vector<double> values )
 		: splineBasis( std::move( basis ) ), valueData( std::move( values ) )
@@ -1049,6 +1201,11 @@ namespace meq
 		double v = 0.0, s = 0.0, c = 0.0;
 		splineBasis->evaluate( valueData, curvatureData, psi, v, s, c );
 		return c;
+	}
+
+	double CardinalSplineProfile::thirdPrime( double psi ) const
+	{
+		return splineBasis->thirdDerivative( curvatureData, psi );
 	}
 
 	CardinalSpline const & CardinalSplineProfile::basis() const
@@ -1091,6 +1248,21 @@ namespace meq
 		double const span = labels->axis - labels->boundary;
 		double const scale = power == 1 ? span : 1.0;
 		return scale*span*span*inPsi->doublePrime( labels->boundary + span*psi );
+	}
+
+	double FluxTableProfile::thirdPrime( double psi ) const
+	{
+		double const span = labels->axis - labels->boundary;
+		double const scale = power == 1 ? span : 1.0;
+		return scale*span*span*span*inPsi->thirdPrime( labels->boundary + span*psi );
+	}
+
+	void FluxTableProfile::curvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                         TableWeights &out ) const
+	{
+		double const span = labels->axis - labels->boundary;
+		double const factor = power == 1 ? span : 1.0;
+		inPsi->curvatureWeights( labels->boundary + span*psi, table, factor*span*span*scale, out );
 	}
 
 	void FluxTableProfile::tableWeights( double psi, SplineProfile const &table,
@@ -1141,6 +1313,30 @@ namespace meq
 		double const x = ( *inner )( psi );
 		double const slope = inner->prime( psi );
 		return outer->doublePrime( x )*slope*slope + outer->prime( x )*inner->doublePrime( psi );
+	}
+
+	double CompositeProfile::thirdPrime( double psi ) const
+	{
+		double const x = ( *inner )( psi );
+		double const slope = inner->prime( psi );
+		double const curvature = inner->doublePrime( psi );
+		return outer->thirdPrime( x )*slope*slope*slope + 3.0*outer->doublePrime( x )*slope*curvature
+		       + outer->prime( x )*inner->thirdPrime( psi );
+	}
+
+	void CompositeProfile::curvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                         TableWeights &out ) const
+	{
+		std::vector<SplineProfile const *> held;
+		inner->tables( held );
+		for ( SplineProfile const *one : held )
+			if ( one == &table )
+				throw std::logic_error( "meq::CompositeProfile::curvatureWeights: the table is the "
+				                        "inner map's, and outer( inner( x ) ) is not linear in it" );
+		double const x = ( *inner )( psi );
+		double const slope = inner->prime( psi );
+		outer->curvatureWeights( x, table, scale*slope*slope, out );
+		outer->tableWeights( x, table, 0.0, scale*inner->doublePrime( psi ), out );
 	}
 
 	void CompositeProfile::tableWeights( double psi, SplineProfile const &table,

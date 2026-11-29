@@ -373,6 +373,19 @@ namespace meq
 			                                  std::vector<double> &values,
 			                                  double fill ) const;
 
+			/**
+			 * THE GRADIENT OF ONE COMPONENT of a vector field at every
+			 * located node, ( d/dR, d/dZ ) of what sampleComponentWithGradient()
+			 * samples: the element's own gradient at the node's reference point,
+			 * which for a node extendOutward() filled is the gradient at its
+			 * foot -- the Taylor step's, constant across the band. @a fill where
+			 * a node was not located. What the band's tangent moves a read
+			 * point's B by (meq::InverseBandFamilyTangent).
+			 */
+			void sampleComponentGradient( mfem::GridFunction const &field, int component,
+			                              std::vector<double> &dR, std::vector<double> &dZ,
+			                              double fill ) const;
+
 			/// Whether this node was filled by extendOutward() rather than found
 			/// inside an element -- the per-node form of extendedCount().
 			///
