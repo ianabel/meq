@@ -1,0 +1,5 @@
+# No plasma: a profile that is zero everywhere, for cases/vacuum/meq.toml.
+# WRITTEN BY tools/geq-benchmark/tier_cases.py. Columns: psi value slope.
+-1.0 0.0 0.0
+ 0.0 0.0 0.0
+ 1.0 0.0 0.0

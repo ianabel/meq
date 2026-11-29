@@ -277,11 +277,14 @@ def main():
                       psi_bndry=psi_bndry, bndry=bndry)
     seconds = time.perf_counter() - started
 
+    # The output's own clock, around the write, printed for a timing harness.
+    written = time.perf_counter()
     np.savez(OUTPUT, psi=np.asarray(eq.psi()), R=np.asarray(eq.R),
              Z=np.asarray(eq.Z), psi_axis=eq.psi_axis, psi_bndry=eq.psi_bndry,
              solve_seconds=seconds)
     print(f"geq: {{N}} x {{N}}, solved in {{seconds:.2f}} s; psi_axis"
-          f" {{eq.psi_axis:.12e}}, psi_bndry {{eq.psi_bndry:.12e}}; wrote {{OUTPUT}}")
+          f" {{eq.psi_axis:.12e}}, psi_bndry {{eq.psi_bndry:.12e}}; wrote {{OUTPUT}}"
+          f" in {{time.perf_counter() - written:.6f}} s")
 
 
 if __name__ == "__main__":
