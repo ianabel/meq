@@ -26856,3 +26856,83 @@ max(1e-14, 1e-12 × 2.9e-3) = NewtonAbsoluteTolerance's 1e-14, and the
 round-off gate the same: under the 1.6e-14 to 5.9e-14 floor. The base solve's
 target is 6.2e-13.
 
+
+### M-595
+
+**MaNTA'S TIER-1 RESPONSE, G′ dp, ON A CONTENT-DRIVEN SESSION, AND THE CONTENT
+SOURCE'S FACE TERMS UNDER A FOLLOWING τ.** Branch `manta/adapter`, double.
+`ContentSource`'s `d( dF/dψ )` is a forward-mode pass through `H` and `H′`
+(`d2FdPsi2()`, the labels', the gauge's, `N`'s, `φ`'s and the tables'), each
+held to a ladder of `dFdPsi()` with its input moved (`ContentSourceTests`,
+`dFdPsisOwnDerivativesMeetTheirLadders` and
+`theTablesMoveFDFdPsiAndTheExponentExactly`; a 0.1% change to one term of the
+pass, `Z e φ_0″` in `c′`, fails 78 of their checks).
+
+**1. Does the host's following τ bind at the content-driven state?**
+`ContentDrivenMirror`'s fixture (geq's rotating mirror, k = 2, the fixed rule,
+`φ` 0.3 along the lines on the closed-form map), the face term's excess over
+its floor, max over the state's rows (`addReactionFaceExcess()`):
+
+| θ | excess | dR/d(content): slope, miss, ladder spread | dR/dφ: slope, miss, spread |
+|---|---|---|---|
+| 10 (the host's) | 0 | 9.577e-4, 8.3e-17, 8.9e-16 | 9.325e-5, 4.0e-15, 2.7e-14 |
+| 200 | 8.75e-5 | 9.124e-4, 1.1e-15, 2.5e-15 | 9.370e-5, 1.6e-14, 3.3e-14 |
+
+So at θ = 10 `τ` sits at its floor on this state, and the face terms' cases
+run at θ = 200 (`theDerivativesMeetTheirLaddersUnderAFollowingTau`,
+`theLinearisedTangentUnderAFollowingTau`).
+
+**2. The linearised tangent in the contents against two content solves
+differenced, θ = 200.** Relative miss of the state, Richardson's rungs and
+the solves' floor, by the step h:
+
+| h | miss | rungs | floor | d ψ_inner miss |
+|---|---|---|---|---|
+| 1e-2 | 1.73e-7 | 5.2e-8 | 3.8e-12 | 3.7e-10 |
+| 5e-3 | 3.3e-9 | 2.7e-9 | 3.0e-11 | 9.9e-11 |
+| 2.5e-3 | 2.9e-8 | 8.7e-8 | 1.5e-11 | 5.1e-11 |
+| 1.25e-3 | 5.3e-8 | 1.0e-7 | 7.6e-12 | 6.8e-11 |
+
+The miss falls with no order in h, and at h = 1e-2 and 5e-3 it exceeds the
+rungs' spread, which at a fixed τ holds it. Not measured: whether a face
+point's branch of max( τ_b, β c ) flips within the step (`TODO`, *A binding
+following tau*). The derivatives at the state meet their ladders (table 1), so
+the case holds the tangent to MEQ's 5e-7.
+
+**3. G′ dp against differenced resolves** (`ContentResponse`). The session's
+mirror (`tests/data/mirror-rotating.toml`, the cut rule) at k = 3, its two
+Maxwellians stated by content (RunSession's: the electron density's shape at
+0.06 m³, 17 knots), the host's following τ (θ = 10); one direction of each
+input kind, all five through one factorisation, against Richardson's
+extrapolation of resolves at p ∓ ε dp and p ∓ 2ε dp, ε = 2e-3, warm from the
+base. The state's miss and the slots', each relative to its own response's
+scale; the line lengths and `Z_j`, whose response is about 1e-6 of
+themselves, by their absolute miss against the round-off guard
+16 ε_mach max|slot|/ε:
+
+| direction | dx | B_throat | V′ | L_lower, L_upper (abs., m) | Z_j (abs., m) | guard (L) |
+|---|---|---|---|---|---|---|
+| the contents, 0.1 sin(3x) of each | 4.1e-9 | 3.5e-7 | 3.3e-8 | 8.3e-13, 1.9e-12 | 6.6e-13 | 2.7e-12 |
+| T_e band, 0.1 sin(3x) of it | 2.5e-8 | 6.8e-7 | 1.3e-7 | 1.4e-12, 1.4e-12 | 5.1e-13 | 2.7e-12 |
+| Ω band, 0.1 sin(2x) of it | 1.7e-9 | 2.9e-7 | 4.1e-8 | 9.9e-13, 1.3e-12 | 5.6e-13 | 2.7e-12 |
+| φ uniform, 4 kV ( 1 + x² ) | 2.6e-9 | 5.2e-8 | 5.7e-8 | 1.5e-12, 1.3e-12 | 6.4e-13 | 2.7e-12 |
+| T_D's table by its own entries | 1.3e-9 | 7.4e-8 | 2.1e-9 | 1.7e-12, 1.7e-12 | 8.4e-13 | 2.7e-12 |
+
+Every other kind (ψ, dψ/dx, R_mid, dR_mid/dx, B_mid, R_throat, R_j, B_j,
+ψ_inner, ψ_bnd and the gauge's knots) misses by 9e-11 to 1.6e-7 of its own
+scale. The lengths and `Z_j` miss by the same 0.5e-12 to 1.9e-12 m along every
+direction, whatever the direction's size, which reads as the resolves' last
+bits over the step: relative to their own response the lengths read 2.5e-7
+to 6.3e-6 and `Z_j` 1.5e-7 to 5.5e-6. B_throat's 6.8e-7 along T_e is 5.1e-12 T
+absolute against a guard of 7.2e-12 T. V′'s absolute misses (7e-12 to
+6.7e-11 m³ rad/Wb) stand above its guard (1.8e-11) and under the target of
+its scale. With φ's direction at 40 V ( 1 + x² ), a hundredth of this, its
+response is a hundredth as large and the same last bits read 3.2e-7 of dx
+and 5.5e-7 of the labels: φ uniform along the lines moves F only through
+φ_0′ times the net charge. The answers repeat to the bit between two runs.
+
+**4. The module** (`PythonResponse`): `meq.Session.apply_response()` on the
+probe's inputs equals `meq::Run::applyResponse()`, run in a child process
+(`ContentResponse`'s `theProbeForPython`), in every number of every
+direction, the state included; G′ dT_e against four resolves in Python meets
+the same bound as section 3's.

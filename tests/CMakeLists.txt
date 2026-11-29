@@ -380,6 +380,9 @@ set(MEQ_CONVERGENCE_TESTS
 	# response to each table and G' dT against differenced session resolves,
 	# on the cut and fixed rules under a following and a fixed tau.
 	MirrorTableResponse
+	# MC-8's tier-1 response, G' dp, on a content-driven session at k = 3:
+	# each kind of MaNTA's inputs against differenced session resolves.
+	ContentResponse
 	# The q-driven loop on a free plasma edge, limited and diverted: psi_bnd and
 	# the X-point as borders of the tangent, against re-solved differences, and
 	# a round trip on each.
@@ -442,7 +445,7 @@ endforeach()
 # The session's mirror cases (RunSession's suite `mirror`, SessionSmoothness's
 # mirror arm) run tests/data/mirror-rotating.toml on meq-run's mesh, made once,
 # so they are compiled in where the wrapper is built.
-foreach(_session IN ITEMS RunSession SessionSmoothness MirrorFamilyTangent MirrorTableResponse)
+foreach(_session IN ITEMS RunSession SessionSmoothness MirrorFamilyTangent MirrorTableResponse ContentResponse)
 	if(TARGET ${_session} AND TARGET meq)
 		target_compile_definitions(${_session} PRIVATE
 			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
@@ -1415,6 +1418,16 @@ if(TARGET _meq)
 			"${CMAKE_SOURCE_DIR}/tests/python/test_session.py")
 	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandEdge PythonSession PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
+	# PythonResponse: meq.Session.apply_response(), MC-8's tier-1 response,
+	# against the C++ call to the bit (ContentResponse's probe, run by name)
+	# and against differenced resolves.
+	if(TARGET ContentResponse)
+		add_test(NAME PythonResponse
+			COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+				"${CMAKE_SOURCE_DIR}/tests/python/test_response.py")
+		set_tests_properties(PythonResponse PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run;MEQ_RESPONSE_PROBE=$<TARGET_FILE:ContentResponse>")
+	endif()
 else()
 	message(STATUS "meq: PythonDriverParity not registered (no Python module in this build)")
 endif()

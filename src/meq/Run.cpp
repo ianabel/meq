@@ -1230,6 +1230,18 @@ struct meq::Run::Impl
 	meq::SlotTables slotTables;
 	/// The splines of @a slots, refused by name where no table fills one.
 	std::vector<meq::SplineProfile const *> slotSplines( std::vector<std::string> const &slots ) const;
+	/// MC-6's data direction for a state direction @a direction and the
+	/// inputs moving along @a inputs -- the tables, and beside a content
+	/// source N's motion with them, phi's: mirrorDataDirection()'s body,
+	/// after mirrorFamilyTangent().
+	meq::Run::MirrorDataDirection dataDirection( meq::Run::MirrorState const &direction,
+	                                             meq::GradShafranovSolver::ContentDirection const &inputs );
+	/// A Run input direction as the solver's: the contents by species, the
+	/// tables' entries by slot -- the band slots through their held
+	/// extension -- and phi's table, kept in @a potentials while it is read.
+	meq::GradShafranovSolver::ContentDirection inputDirectionOf(
+		meq::Run::InputDirection const &direction,
+		std::vector<std::shared_ptr<meq::LinePotentialTable const>> &potentials ) const;
 	/// MC-6's tangent, kept with the band it linearises.
 	std::shared_ptr<meq::InverseBandFamilyTangent const> familyTangent;
 	std::shared_ptr<meq::Run::InverseBandResult const> familyTangentBand;
@@ -9111,12 +9123,54 @@ meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
 	return *m.familyTangent;
 }
 
+namespace
+{
+	/// A Run's table direction as the solver's: one direction over the
+	/// slots' entries, laid out by tableEntryOffsets().
+	std::vector<double> solverDirection( std::vector<meq::SplineProfile const *> const &tables,
+	                                     std::vector<meq::Run::TableDirection> const &direction )
+	{
+		std::vector<std::size_t> const offsets = meq::GradShafranovSolver::tableEntryOffsets( tables );
+		std::vector<double> out( offsets.back(), 0.0 );
+		for ( std::size_t t = 0; t < direction.size(); ++t )
+		{
+			if ( direction[ t ].entries.size() != offsets[ t + 1 ] - offsets[ t ] )
+				throw std::invalid_argument( "meq::Run: the direction for \"" + direction[ t ].slot + "\" has "
+				                             + std::to_string( direction[ t ].entries.size() ) + " entries, where "
+				                             "its table has " + std::to_string( offsets[ t + 1 ] - offsets[ t ] ) );
+			std::copy( direction[ t ].entries.begin(), direction[ t ].entries.end(),
+			           out.begin() + static_cast<std::ptrdiff_t>( offsets[ t ] ) );
+		}
+		return out;
+	}
+
+	std::vector<std::string> slotsOf( std::vector<meq::Run::TableDirection> const &direction )
+	{
+		std::vector<std::string> out;
+		for ( meq::Run::TableDirection const &one : direction )
+			out.push_back( one.slot );
+		return out;
+	}
+}
+
 meq::Run::MirrorDataDirection meq::Run::mirrorDataDirection( MirrorState const &direction,
                                                              std::vector<TableDirection> const &tables )
 {
-	meq::InverseBandFamilyTangent const &tangent = mirrorFamilyTangent();
-	Impl &m = *impl;
-	meq::GradShafranovSolver &solver = *m.solver;
+	mirrorFamilyTangent();
+	meq::GradShafranovSolver::ContentDirection inputs;
+	if ( !tables.empty() )
+	{
+		inputs.tables = impl->slotSplines( slotsOf( tables ) );
+		inputs.tableDirection = solverDirection( inputs.tables, tables );
+	}
+	return impl->dataDirection( direction, inputs );
+}
+
+meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &direction,
+                                                             meq::GradShafranovSolver::ContentDirection const &inputs )
+{
+	meq::InverseBandFamilyTangent const &tangent = *familyTangent;
+	meq::GradShafranovSolver &solver = *this->solver;
 	int const total = solver.state().Size();
 	if ( direction.state.size() != static_cast<std::size_t>( total ) )
 		throw std::invalid_argument( "meq::Run::mirrorDataDirection(): the direction has "
@@ -9129,16 +9183,45 @@ meq::Run::MirrorDataDirection meq::Run::mirrorDataDirection( MirrorState const &
 		throw std::invalid_argument( "meq::Run::mirrorDataDirection(): the direction has "
 		                             + std::to_string( direction.gaugeCrossings.size() ) + " gauge knots, where "
 		                             "the solve has " + std::to_string( crossings.size() ) );
-	// The source's motion beside the state, which a reaction-following tau
-	// reads: the labels' and the gauge knots'.
-	meq::GradShafranovSolver::SourceMotion const motion =
-		solver.tangentSourceMotion( direction.psiInner, direction.psiBoundary, nullptr, direction.gaugeCrossings );
-
-	// psi* and q* of the direction, the reconstruction's tangent; psi~ by
-	// the interpolant, with the direction's trace.
 	mfem::Vector dx( total );
 	for ( int i = 0; i < total; ++i )
 		dx( i ) = direction.state[ static_cast<std::size_t>( i ) ];
+
+	/*
+	 * MC-7: N's MOTION, where the source is a content one: N is read off
+	 * the state explicitly (V^T dx), and off the labels, the gauge's knots
+	 * and the inputs, so F moves with it wherever the family reads F -- at
+	 * the band's source nodes and, under a following tau, in the
+	 * reconstruction's tau.
+	 */
+	meq::ContentSource const *const content = solver.contentSource();
+	std::vector<double> contentEntries;
+	std::vector<std::shared_ptr<meq::SplineProfile const>> prefactorDirection;
+	if ( content != nullptr )
+	{
+		contentEntries = solver.contentEntriesDirection( solver.state(), dx, direction.psiInner,
+		                                                 direction.psiBoundary, direction.gaugeCrossings, inputs );
+		prefactorDirection = solver.contentPrefactorProfiles( contentEntries );
+	}
+	else if ( !inputs.contents.empty() || inputs.potential != nullptr )
+		throw std::invalid_argument( "meq::Run::mirrorDataDirection(): contents and phi are a content-driven "
+		                             "session's inputs, and this run is not one" );
+
+	// The source's motion beside the state, which a reaction-following tau
+	// reads: the labels' and the gauge knots', the tables', N's and phi's.
+	meq::GradShafranovSolver::SourceMotion const labelMotion =
+		solver.tangentSourceMotion( direction.psiInner, direction.psiBoundary, nullptr, direction.gaugeCrossings );
+	meq::GradShafranovSolver::SourceMotion const inputMotion = solver.inputSourceMotion( inputs, contentEntries );
+	meq::GradShafranovSolver::SourceMotion motion;
+	if ( labelMotion || inputMotion )
+		motion = [ labelMotion, inputMotion ]( double radius, double z, double psi )
+		{
+			return ( labelMotion ? labelMotion( radius, z, psi ) : 0.0 )
+			       + ( inputMotion ? inputMotion( radius, z, psi ) : 0.0 );
+		};
+
+	// psi* and q* of the direction, the reconstruction's tangent; psi~ by
+	// the interpolant, with the direction's trace.
 	mfem::GridFunction psiStar( solver.postProcessedPotential() ), qStar( solver.postProcessedFlux() );
 	solver.reconstructFields( dx, psiStar, qStar, motion );
 	int const fluxSize = solver.flux().Size(), potentialSize = solver.potential().Size();
@@ -9147,10 +9230,10 @@ meq::Run::MirrorDataDirection meq::Run::mirrorDataDirection( MirrorState const &
 		trace( i ) = dx( fluxSize + potentialSize + i );
 	meq::ContinuousFields const continuous = solver.continuousInterpolant().apply( psiStar, qStar, trace );
 
-	meq::Run::InverseBandResult const &band = *m.familyTangentBand;
+	meq::Run::InverseBandResult const &band = *familyTangentBand;
 	meq::InverseBandSolution const &solution = band.solution;
 	std::size_t const ns = solution.sigmaAxis.size();
-	MirrorDataDirection out;
+	meq::Run::MirrorDataDirection out;
 
 	// The boundary flux's direction at the flux nodes: psi~'s; psi_c holds.
 	{
@@ -9167,15 +9250,19 @@ meq::Run::MirrorDataDirection meq::Run::mirrorDataDirection( MirrorState const &
 	// F's direction at the source nodes, at each node's own psi: the labels'
 	// normalisation derivatives and the gauge's crossing derivatives
 	// ( dF/dW phi_k + dF/dW' phi_k' ) R_0k dR_0k, as the bordered Newton's
-	// columns read them (assembleGaugeColumns()).
+	// columns read them (assembleGaugeColumns()); the tables', N's and phi's.
 	{
-		meq::NormalisedSource const &source = *m.normalised;
+		meq::NormalisedSource const &source = *normalised;
 		double const axis = source.normalisation(), boundary = source.boundaryNormalisation();
 		std::size_t const knots = crossings.size();
 		std::unique_ptr<meq::CardinalSpline const> basis;
 		if ( gaugeMoves )
 			basis = std::make_unique<meq::CardinalSpline const>( 0.0, 1.0, knots );
 		std::vector<double> phi( knots ), phiPrime( knots );
+		std::vector<std::size_t> const offsets = meq::GradShafranovSolver::tableEntryOffsets( inputs.tables );
+		bool const tablesMove = std::any_of( inputs.tableDirection.begin(), inputs.tableDirection.end(),
+		                                     []( double d ) { return d != 0.0; } );
+		std::vector<meq::TableDerivative> local;
 		for ( std::size_t node : meq::inverseBandSourceNodes( solution ) )
 		{
 			double const radius = solution.radius[ node ], z = solution.z[ node ];
@@ -9194,36 +9281,29 @@ meq::Run::MirrorDataDirection meq::Run::mirrorDataDirection( MirrorState const &
 					change += ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*crossings[ k ]
 					          *direction.gaugeCrossings[ k ];
 			}
-			out.data.source.push_back( change );
-		}
-		// The tables' own motion of F, at fixed psi and labels.
-		if ( !tables.empty() )
-		{
-			std::vector<std::string> slots;
-			for ( TableDirection const &one : tables )
-				slots.push_back( one.slot );
-			std::vector<meq::SplineProfile const *> const splines = m.slotSplines( slots );
-			std::vector<std::size_t> const offsets = meq::GradShafranovSolver::tableEntryOffsets( splines );
-			std::vector<meq::TableDerivative> local;
-			std::size_t k = 0;
-			for ( std::size_t node : meq::inverseBandSourceNodes( solution ) )
+			// The tables' own motion of F, at fixed psi and labels.
+			if ( tablesMove )
 			{
-				double const radius = solution.radius[ node ], z = solution.z[ node ];
-				double const psi = solution.psiAxis.nodes[ node/ns ];
-				if ( !source.tableDerivativesInsidePlasma( radius, z, psi, splines, local ) )
+				if ( !source.tableDerivativesInsidePlasma( radius, z, psi, inputs.tables, local ) )
 					throw std::logic_error( "meq::Run::mirrorDataDirection(): the source gives no table "
 					                        "derivatives inside the plasma" );
-				double change = 0.0;
 				for ( meq::TableDerivative const &one : local )
-				{
-					std::vector<double> const &entries = tables[ one.table ].entries;
-					if ( entries.size() != offsets[ one.table + 1 ] - offsets[ one.table ] )
-						throw std::invalid_argument( "meq::Run::mirrorDataDirection(): the direction for \""
-						                             + tables[ one.table ].slot + "\" is not its table's size" );
-					change += one.value*entries[ one.entry ];
-				}
-				out.data.source[ k++ ] += change;
+					change += one.value*inputs.tableDirection[ offsets[ one.table ] + one.entry ];
 			}
+			// N's and phi's, N's at the node's Psi.
+			if ( content != nullptr )
+			{
+				double const x = ( psi - boundary )/( axis - boundary );
+				for ( std::size_t s = 0; s < prefactorDirection.size(); ++s )
+				{
+					double dN = 0.0, dNPrime = 0.0;
+					content->prefactorDerivatives( s, radius, z, psi, dN, dNPrime );
+					change += dN*( *prefactorDirection[ s ] )( x ) + dNPrime*prefactorDirection[ s ]->prime( x );
+				}
+				if ( inputs.potential != nullptr )
+					change += content->potentialDerivative( radius, z, psi, *inputs.potential );
+			}
+			out.data.source.push_back( change );
 		}
 	}
 
@@ -9234,7 +9314,7 @@ meq::Run::MirrorDataDirection meq::Run::mirrorDataDirection( MirrorState const &
 
 	// q~'s direction as B, at the tangent's read points; the coils hold.
 	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( *continuous.flux );
-	m.sampleField( tangent.readRadius(), tangent.readZ(), *poloidal, false, out.bR, out.bZ );
+	sampleField( tangent.readRadius(), tangent.readZ(), *poloidal, false, out.bR, out.bZ );
 	return out;
 }
 
@@ -9256,19 +9336,32 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 	// The source at the state's labels and crossing for the read, restored
 	// after however it ends.
 	double const solvedAxis = solver.psiAxis(), solvedBoundary = solver.psiBoundary();
+	// A content source's N with them: re-solved at the state's own labels,
+	// crossing and state, as a residual there reads it, and at the solved
+	// state's after.
 	struct Restore
 	{
 		meq::NormalisedSource &source;
 		double axis, boundary;
 		std::shared_ptr<meq::CardinalSpline const> basis;
 		std::vector<double> crossings;
+		meq::GradShafranovSolver &solver;
+		mfem::Vector solved;
 		~Restore()
 		{
 			source.setNormalisation( axis, boundary );
 			if ( basis )
 				source.setMidplaneCrossing( meq::crossingThroughKnots( basis, crossings ) );
+			try
+			{
+				solver.refreshContentAt( solved );
+			}
+			catch ( ... )
+			{
+				// The solved state's N was solved before; a destructor throws nothing.
+			}
 		}
-	} const restore{ source, solvedAxis, solvedBoundary, basis, solvedCrossings };
+	} const restore{ source, solvedAxis, solvedBoundary, basis, solvedCrossings, solver, solver.state() };
 	source.setNormalisation( state.psiInner, state.psiBoundary );
 	if ( basis )
 		source.setMidplaneCrossing( meq::crossingThroughKnots( basis, state.gaugeCrossings ) );
@@ -9278,6 +9371,7 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 	for ( int i = 0; i < total; ++i )
 		x( i ) = state.state[ static_cast<std::size_t>( i ) ];
 	mfem::GridFunction psiStar( solver.postProcessedPotential() ), qStar( solver.postProcessedFlux() );
+	solver.refreshContentAt( x );
 	solver.reconstructState( x, psiStar, qStar, nullptr );
 	int const fluxSize = solver.flux().Size(), potentialSize = solver.potential().Size();
 	mfem::GridFunction trace( solver.trace() );
@@ -9324,36 +9418,6 @@ std::vector<meq::SplineProfile const *> meq::Run::Impl::slotSplines( std::vector
 std::vector<double> meq::Run::tableEntries( std::string const &slot ) const
 {
 	return impl->slotSplines( { slot } ).front()->entries();
-}
-
-namespace
-{
-	/// A Run's table direction as the solver's: one direction over the
-	/// slots' entries, laid out by tableEntryOffsets().
-	std::vector<double> solverDirection( std::vector<meq::SplineProfile const *> const &tables,
-	                                     std::vector<meq::Run::TableDirection> const &direction )
-	{
-		std::vector<std::size_t> const offsets = meq::GradShafranovSolver::tableEntryOffsets( tables );
-		std::vector<double> out( offsets.back(), 0.0 );
-		for ( std::size_t t = 0; t < direction.size(); ++t )
-		{
-			if ( direction[ t ].entries.size() != offsets[ t + 1 ] - offsets[ t ] )
-				throw std::invalid_argument( "meq::Run: the direction for \"" + direction[ t ].slot + "\" has "
-				                             + std::to_string( direction[ t ].entries.size() ) + " entries, where "
-				                             "its table has " + std::to_string( offsets[ t + 1 ] - offsets[ t ] ) );
-			std::copy( direction[ t ].entries.begin(), direction[ t ].entries.end(),
-			           out.begin() + static_cast<std::ptrdiff_t>( offsets[ t ] ) );
-		}
-		return out;
-	}
-
-	std::vector<std::string> slotsOf( std::vector<meq::Run::TableDirection> const &direction )
-	{
-		std::vector<std::string> out;
-		for ( meq::Run::TableDirection const &one : direction )
-			out.push_back( one.slot );
-		return out;
-	}
 }
 
 std::vector<double> meq::Run::tableDerivative( std::vector<TableDirection> const &direction )
@@ -9411,6 +9475,250 @@ meq::Run::MirrorState meq::Run::stateResponse( std::vector<TableDirection> const
 		out.psiBoundary = ds[ static_cast<std::size_t>( layout.boundary ) ];
 	for ( int k = 0; k < layout.gaugeKnots; ++k )
 		out.gaugeCrossings.push_back( ds[ static_cast<std::size_t>( layout.firstGauge + k ) ] );
+	return out;
+}
+
+meq::GradShafranovSolver::ContentDirection meq::Run::Impl::inputDirectionOf(
+	meq::Run::InputDirection const &direction,
+	std::vector<std::shared_ptr<meq::LinePotentialTable const>> &potentials ) const
+{
+	meq::GradShafranovSolver::ContentDirection out;
+	meq::ContentSource const *const content = solver->contentSource();
+	auto sameKnots = []( meq::BandProfile const &a, std::vector<double> const &x )
+	{
+		return a.x == x && a.width == 1 && a.value.size() == x.size() && a.derivative.size() == x.size();
+	};
+
+	// The contents, by species, on each content's own knots.
+	if ( !direction.contents.empty() )
+	{
+		if ( content == nullptr )
+			throw std::invalid_argument( "meq::Run::applyResponse(): a content direction is a content-driven "
+			                             "session's, and this session states no content" );
+		out.contents.assign( content->species().size(), meq::BandProfile{} );
+		for ( auto const &entry : direction.contents )
+		{
+			std::size_t s = 0;
+			while ( s < content->species().size() && content->species()[ s ].name != entry.first )
+				++s;
+			if ( s == content->species().size() )
+				throw std::invalid_argument( "meq::Run::applyResponse(): no species \"" + entry.first
+				                             + "\" has a content" );
+			auto const held = contentsInForce.find( entry.first );
+			if ( held == contentsInForce.end() || !sameKnots( entry.second, held->second.x ) )
+				throw std::invalid_argument( "meq::Run::applyResponse(): the content direction of \"" + entry.first
+				                             + "\" is not on its content's knots, width one" );
+			out.contents[ s ] = entry.second;
+		}
+	}
+
+	// phi, uniform along the lines: one s node, or every node's column the same.
+	if ( !direction.potential.empty() )
+	{
+		if ( content == nullptr )
+			throw std::invalid_argument( "meq::Run::applyResponse(): phi is a content-driven session's input, and "
+			                             "this session states no content" );
+		meq::BandProfile const &values = direction.potential.values;
+		std::size_t const width = direction.potential.s.size();
+		if ( width == 0 || values.width != width )
+			throw std::invalid_argument( "meq::Run::applyResponse(): phi's direction is a block of its s nodes' "
+			                             "width a knot" );
+		for ( std::size_t i = 0; i < values.size(); ++i )
+			for ( std::size_t c = 1; c < width; ++c )
+				if ( values.value[ i*width + c ] != values.value[ i*width ]
+				     || values.derivative[ i*width + c ] != values.derivative[ i*width ] )
+					throw std::invalid_argument( "meq::Run::applyResponse(): phi's direction varies along the "
+					                             "lines; a phi varying along them is refused (TODO, MC-7: the "
+					                             "band inside the Newton, MC-7b)" );
+		meq::BandProfile uniform;
+		uniform.x = values.x;
+		uniform.width = 1;
+		for ( std::size_t i = 0; i < values.size(); ++i )
+		{
+			uniform.value.push_back( values.value[ i*width ] );
+			uniform.derivative.push_back( values.derivative[ i*width ] );
+		}
+		potentials.push_back( meq::linePotentialFromBand( { 0.0 }, uniform, bandEdge ) );
+		out.potential = potentials.back().get();
+	}
+
+	// The tables by slot: given in their entries, or a band slot's direction
+	// on the band, extended by the slot's own held map and re-knotted as
+	// profileFromTable() re-knots the table (tableEntryMap()).
+	std::map<std::string, std::vector<double>> bySlot;
+	auto add = [ & ]( std::string const &slot, std::vector<double> const &entries )
+	{
+		std::vector<double> &to = bySlot[ slot ];
+		if ( to.empty() )
+			to.assign( entries.size(), 0.0 );
+		if ( to.size() != entries.size() )
+			throw std::invalid_argument( "meq::Run::applyResponse(): two directions of \"" + slot + "\" of "
+			                             "different sizes" );
+		for ( std::size_t i = 0; i < entries.size(); ++i )
+			to[ i ] += entries[ i ];
+	};
+	for ( meq::Run::TableDirection const &one : direction.tables )
+		add( one.slot, one.entries );
+	for ( auto const &entry : direction.bands )
+	{
+		auto const held = bandsInForce.find( entry.first );
+		if ( held == bandsInForce.end() )
+			throw std::invalid_argument( "meq::Run::applyResponse(): no band table fills the slot \"" + entry.first
+			                             + "\"" );
+		if ( !sameKnots( entry.second, held->second.x ) )
+			throw std::invalid_argument( "meq::Run::applyResponse(): the direction of \"" + entry.first
+			                             + "\" is not on its band table's knots, width one" );
+		meq::BandEdgeExtension const extension( bandEdge, meq::bandEdgeKindOfSlot( entry.first ) );
+		meq::BandProfile const extended = extension.apply( entry.second );
+		meq::ProfileTable table;
+		table.abscissa = meq::ProfileAbscissa::PsiN;
+		std::vector<double> delta;
+		for ( std::size_t i = 0; i < extended.size(); ++i )
+		{
+			table.knots.push_back( meq::Knot{ extended.x[ i ], extended.value[ i ], extended.derivative[ i ] } );
+			delta.push_back( extended.value[ i ] );
+			delta.push_back( extended.derivative[ i ] );
+		}
+		add( entry.first, meq::tableEntryMap( table ).apply( delta ) );
+	}
+	if ( !bySlot.empty() )
+	{
+		std::vector<std::string> slots;
+		for ( auto const &entry : bySlot )
+			slots.push_back( entry.first );
+		out.tables = slotSplines( slots );
+		std::vector<std::size_t> const offsets = meq::GradShafranovSolver::tableEntryOffsets( out.tables );
+		out.tableDirection.assign( offsets.back(), 0.0 );
+		for ( std::size_t t = 0; t < slots.size(); ++t )
+		{
+			std::vector<double> const &entries = bySlot[ slots[ t ] ];
+			if ( entries.size() != offsets[ t + 1 ] - offsets[ t ] )
+				throw std::invalid_argument( "meq::Run::applyResponse(): the direction of \"" + slots[ t ] + "\" has "
+				                             + std::to_string( entries.size() ) + " entries, where its table has "
+				                             + std::to_string( offsets[ t + 1 ] - offsets[ t ] ) );
+			std::copy( entries.begin(), entries.end(), out.tableDirection.begin() + static_cast<long>( offsets[ t ] ) );
+		}
+	}
+	return out;
+}
+
+std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirection> const &directions )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::applyResponse(): there is no solved state" );
+	if ( !impl->config->getSource().supportIsBox() )
+		throw std::logic_error( "meq::Run::applyResponse(): the response is a box mirror's open lines'" );
+	// The family, its tangent and its decisions first: they post-process, and
+	// nothing may touch the hybridization between the factorisation and its
+	// back-solves.
+	meq::InverseBandFamilyTangent const &tangent = mirrorFamilyTangent();
+	Impl &m = *impl;
+	meq::GradShafranovSolver &solver = *m.solver;
+	std::vector<std::shared_ptr<meq::LinePotentialTable const>> potentials;
+	std::vector<meq::GradShafranovSolver::ContentDirection> inputs;
+	for ( InputDirection const &direction : directions )
+		inputs.push_back( m.inputDirectionOf( direction, potentials ) );
+	bool const content = solver.contentSource() != nullptr;
+	mfem::Vector const state = solver.state();
+
+	// ONE FACTORISATION: the bordered Newton matrix at the solved state, N's
+	// rank-K term in it, and every direction's right-hand side back-solved on
+	// it, dx and the borders psi_inner, psi_bnd and the gauge's knots.
+	solver.linearise( state );
+	meq::GradShafranovSolver::LinearisedBorders const layout = solver.linearisedLayout();
+	std::vector<MirrorState> responses;
+	for ( meq::GradShafranovSolver::ContentDirection const &input : inputs )
+	{
+		mfem::Vector rhs( state.Size() );
+		rhs = 0.0;
+		if ( content )
+			solver.applyContentDirection( state, input, rhs );
+		else if ( !input.tables.empty() )
+		{
+			std::vector<mfem::Vector> columns;
+			solver.applyTableDerivative( state, input.tables, { input.tableDirection }, columns );
+			rhs = columns.front();
+		}
+		mfem::Vector dx;
+		std::vector<double> ds;
+		solver.linearisedTangent( rhs, {}, nullptr, dx, ds );
+		MirrorState r;
+		mfem::real_t const *const data = dx.HostRead();
+		r.state.assign( data, data + dx.Size() );
+		if ( layout.axis >= 0 )
+			r.psiInner = ds[ static_cast<std::size_t>( layout.axis ) ];
+		if ( layout.boundary >= 0 )
+			r.psiBoundary = ds[ static_cast<std::size_t>( layout.boundary ) ];
+		for ( int k = 0; k < layout.gaugeKnots; ++k )
+			r.gaugeCrossings.push_back( ds[ static_cast<std::size_t>( layout.firstGauge + k ) ] );
+		responses.push_back( std::move( r ) );
+	}
+
+	/*
+	 * E' OF EACH (MC-6): the band's data direction and q~'s, through the
+	 * family's tangent at its frozen decisions. dR_mid/dx = dR_mid/dpsi
+	 * dpsi/dx, dpsi/dx = ( 1 - 2 alpha )( psi_bnd - psi_inner ), x MaNTA's
+	 * label on [ alpha, 1 - alpha ] (DM1), so its direction carries the
+	 * labels' too.
+	 */
+	meq::MirrorGeometry const family = m.bandMirror();
+	double const alpha = m.familyTangentBand->bandEdge;
+	double const dPsiDx = ( 1.0 - 2.0*alpha )*( solver.psiBoundary() - solver.psiAxis() );
+	std::vector<Response> out;
+	for ( std::size_t d = 0; d < responses.size(); ++d )
+	{
+		MirrorState const &r = responses[ d ];
+		MirrorDataDirection const data = m.dataDirection( r, inputs[ d ] );
+		std::vector<meq::BandLineSlots> const slots = tangent.apply( data.data, data.bR, data.bZ );
+		if ( slots.size() != family.lines.size() )
+			throw std::logic_error( "meq::Run::applyResponse(): the tangent's lines are not the family's" );
+		Response one;
+		one.psiInner = r.psiInner;
+		one.psiBoundary = r.psiBoundary;
+		one.gaugeCrossings = r.gaugeCrossings;
+		one.state = r;
+		double const dDPsiDx = ( 1.0 - 2.0*alpha )*( r.psiBoundary - r.psiInner );
+		for ( std::size_t k = 0; k < slots.size(); ++k )
+		{
+			meq::BandLineSlots const &s = slots[ k ];
+			ResponseLine line;
+			double const psiN = family.lines[ k ].normalisedFlux;
+			line.psi = ( 1.0 - psiN )*r.psiInner + psiN*r.psiBoundary;
+			line.psiX = dDPsiDx;
+			line.rMidplane = s.rMidplane;
+			line.rMidplaneX = s.rMidplanePrime*dPsiDx + family.lines[ k ].rMidplanePrime*dDPsiDx;
+			line.bMidplane = s.bMidplane;
+			line.vPrime = s.vPrime;
+			line.lengthLower = s.lengthLower;
+			line.lengthUpper = s.lengthUpper;
+			line.radius = s.radius;
+			line.z = s.z;
+			line.field = s.field;
+			if ( !s.radius.empty() )
+			{
+				line.rThroatLower = s.radius.front();
+				line.rThroatUpper = s.radius.back();
+				line.bThroatLower = s.field.front();
+				line.bThroatUpper = s.field.back();
+			}
+			one.lines.push_back( std::move( line ) );
+		}
+		out.push_back( std::move( one ) );
+	}
+	return out;
+}
+
+meq::Run::ResponseInputs meq::Run::responseInputs() const
+{
+	ResponseInputs out;
+	for ( auto const &entry : impl->contentsInForce )
+		out.contents[ entry.first ] = entry.second.x;
+	for ( auto const &entry : impl->bandsInForce )
+		out.bands[ entry.first ] = entry.second.x;
+	for ( auto const &entry : impl->slotTables )
+		if ( entry.second )
+			out.tables[ entry.first ] = entry.second->entryCount();
+	out.potentialNodes = impl->potentialInForce.empty() ? std::vector<double>{ 0.0 } : impl->potentialInForce.s;
 	return out;
 }
 

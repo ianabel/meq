@@ -17,6 +17,7 @@
  * have.
  */
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -514,6 +515,91 @@ namespace meq
 			/// linearisedTangent()), as a MirrorState direction.
 			/// @throws std::logic_error before a successful solve.
 			MirrorState stateResponse( std::vector<TableDirection> const &direction );
+
+			/*
+			 * MaNTA's TIER-1 RESPONSE, G' dp (MANTA-EQUILIBRIUM-PLAN.md section
+			 * 8.5.9 and MC-8's row): the slots MaNTA reads at its labels moved
+			 * along a direction of its inputs, -J^-1 ( dR/dp ) dp through the
+			 * linearisation held at the solved state -- N re-solved explicitly
+			 * along it, the content rows' chain carried (section 8.5.5) -- and
+			 * then E', the open lines' derivative at the session's frozen
+			 * decisions (MC-6). Forward only: G'^T is deferred (section 4.4).
+			 */
+
+			/**
+			 * A DIRECTION OF MaNTA's INPUTS. On the content route: each
+			 * species' content V' < n_s > (with its psi_N-slope) by its
+			 * [[source.species]] Name, on its content's own band knots; the
+			 * band tables by slot -- "species.<Name>.Temperature" and "Omega",
+			 * on the band's knots as resolve() takes them, extended to the
+			 * labels by the same held map; and phi, which must be uniform
+			 * along the lines (one s node, or every node's column the same).
+			 * On the table route: tables by slot in their own entries, as
+			 * tableDerivative() takes them. An absent part is zero; parts add.
+			 */
+			struct InputDirection
+			{
+				std::map<std::string, BandProfile> contents;
+				BandProfiles bands;
+				LinePotential potential;
+				std::vector<TableDirection> tables;
+			};
+
+			/// One line's slots, DM4's: psi and dpsi/dx, the midplane crossing's R and B, dR_mid/dx
+			/// (dR_mid/dpsi times dpsi/dx, x MaNTA's label, affine in psi_N
+			/// on [ alpha, 1 - alpha ]), V' = dV/dpsi, each half's length, each
+			/// throat's R and B, and R, Z, B at the line's s nodes.
+			struct ResponseLine
+			{
+				/// The line's level at its fixed psi_N, ( 1 - psi_N ) psi_inner
+				/// + psi_N psi_bnd, and dpsi/dx = ( 1 - 2 alpha )( psi_bnd -
+				/// psi_inner): the labels' motion, for MaNTA's psi and dpsi_dx.
+				double psi = 0.0;
+				double psiX = 0.0;
+				double rMidplane = 0.0;
+				double rMidplaneX = 0.0;
+				double bMidplane = 0.0;
+				double vPrime = 0.0;
+				double lengthLower = 0.0, lengthUpper = 0.0;
+				double rThroatLower = 0.0, rThroatUpper = 0.0;
+				double bThroatLower = 0.0, bThroatUpper = 0.0;
+				std::vector<double> radius, z, field;
+			};
+
+			/// G' dp for one direction: each line's slots, the labels and the
+			/// gauge's knots, and the state's own response, which the slots
+			/// are E' of.
+			struct Response
+			{
+				std::vector<ResponseLine> lines;
+				double psiInner = 0.0;
+				double psiBoundary = 0.0;
+				std::vector<double> gaugeCrossings;
+				MirrorState state;
+			};
+
+			/**
+			 * G' dp FOR EACH OF @a directions, all through one factorisation:
+			 * the linearisation is taken once, at the solved state, and every
+			 * direction is a back-solve on it.
+			 * @throws std::logic_error before a successful solve or off a box;
+			 *         std::invalid_argument for a direction that names what the
+			 *         run does not have, is not on its knots, or moves phi
+			 *         along the lines.
+			 */
+			std::vector<Response> applyResponse( std::vector<InputDirection> const &directions );
+
+			/// What a direction may name, and on which knots: each species'
+			/// content knots (a content-driven session's), each band slot's
+			/// knots, each table slot's entry count, and phi's s nodes.
+			struct ResponseInputs
+			{
+				std::map<std::string, std::vector<double>> contents;
+				std::map<std::string, std::vector<double>> bands;
+				std::map<std::string, std::size_t> tables;
+				std::vector<double> potentialNodes;
+			};
+			ResponseInputs responseInputs() const;
 
 		private:
 			struct Impl;

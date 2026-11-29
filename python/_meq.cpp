@@ -29,6 +29,7 @@
 
 #include "meq_version.hpp"
 
+#include "meq/Accuracy.hpp"
 #include "meq/BandEdge.hpp"
 #include "meq/BuildInfo.hpp"
 #include "meq/MirrorGeometry.hpp"
@@ -36,6 +37,7 @@
 #include "meq/SessionInput.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -547,9 +549,70 @@ namespace
 				return code == meq::Solved;
 			}
 
+			/// MaNTA's tier-1 response, G' dp, for each direction: the run's
+			/// own call, its refusals as meq.ConfigError.
+			std::vector<meq::Run::Response> applyResponse( std::vector<meq::Run::InputDirection> const &directions )
+			{
+				flushPython();
+				try
+				{
+					return run->applyResponse( directions );
+				}
+				catch ( std::invalid_argument const &error )
+				{
+					throw ConfigFailure( std::string( "meq: " ) + error.what() );
+				}
+				catch ( std::logic_error const &error )
+				{
+					throw ConfigFailure( std::string( "meq: " ) + error.what() );
+				}
+			}
+
+			meq::Run::ResponseInputs responseInputs() const
+			{
+				return run->responseInputs();
+			}
+
 		private:
 			std::unique_ptr<meq::Run> run;
 	};
+
+	/*
+	 * apply_response()'s directions: a dict, or a list of them, each with
+	 * any of "contents" {species: meq.BandTable}, "bands" {slot:
+	 * meq.BandTable}, "potential" ( s, meq.BandTable ) and "tables" {slot:
+	 * entries}, as meq::Run::InputDirection.
+	 */
+	meq::Run::InputDirection inputDirection( py::dict const &from )
+	{
+		static char const *const known[] = { "contents", "bands", "potential", "tables" };
+		for ( auto const &item : from )
+		{
+			std::string const key = py::cast<std::string>( item.first );
+			if ( std::find_if( std::begin( known ), std::end( known ),
+			                   [ &key ]( char const *k ) { return key == k; } ) == std::end( known ) )
+				throw ConfigFailure( "meq: a response direction has no part \"" + key
+				                     + "\"; its parts are contents, bands, potential and tables" );
+		}
+		meq::Run::InputDirection out;
+		if ( from.contains( "contents" ) && !from[ "contents" ].is_none() )
+			for ( auto const &item : py::cast<py::dict>( from[ "contents" ] ) )
+				out.contents[ py::cast<std::string>( item.first ) ] = py::cast<meq::BandProfile>( item.second );
+		if ( from.contains( "bands" ) && !from[ "bands" ].is_none() )
+			for ( auto const &item : py::cast<py::dict>( from[ "bands" ] ) )
+				out.bands[ py::cast<std::string>( item.first ) ] = py::cast<meq::BandProfile>( item.second );
+		if ( from.contains( "potential" ) && !from[ "potential" ].is_none() )
+		{
+			py::tuple const pair = py::cast<py::tuple>( from[ "potential" ] );
+			out.potential.s = py::cast<std::vector<double>>( pair[ 0 ] );
+			out.potential.values = py::cast<meq::BandProfile>( pair[ 1 ] );
+		}
+		if ( from.contains( "tables" ) && !from[ "tables" ].is_none() )
+			for ( auto const &item : py::cast<py::dict>( from[ "tables" ] ) )
+				out.tables.push_back( { py::cast<std::string>( item.first ),
+				                        py::cast<std::vector<double>>( item.second ) } );
+		return out;
+	}
 
 	/// A meq.BandTable from a dict entry, or none.
 	meq::BandProfile bandOrEmpty( py::dict const &from, char const *key )
@@ -732,6 +795,9 @@ PYBIND11_MODULE( _meq, m )
 	py::register_exception<OutputFailure>( m, "OutputError", error.ptr() );
 
 	m.attr( "__version__" ) = MEQ_VERSION;
+	// [accuracy] Target's default, MEQ's accuracy (src/meq/Accuracy.hpp): what
+	// a front end's own checks are bounded by.
+	m.attr( "DEFAULT_ACCURACY_TARGET" ) = meq::defaultAccuracyTarget;
 	m.def( "build_info", []()
 	{
 		py::dict info;
@@ -1285,5 +1351,109 @@ PYBIND11_MODULE( _meq, m )
 		      },
 		      "The held state's R_0 at each knot (Snapshot.midplane_gauge_crossings)." )
 		.def( "write", &Session::write,
-		      "Write what [output] asks for, for the state the session holds." );
+		      "Write what [output] asks for, for the state the session holds." )
+		.def( "apply_response", []( Session &self, py::object const &directions, bool transpose ) -> py::object
+		      {
+		          if ( transpose )
+		          {
+		              PyErr_SetString( PyExc_NotImplementedError,
+		                               "meq: G'^T, the response's transpose, is deferred "
+		                               "(MANTA-EQUILIBRIUM-PLAN.md section 4.4); MaNTA assembles G' column "
+		                               "by column through apply_response" );
+		              throw py::error_already_set();
+		          }
+		          bool const one = py::isinstance<py::dict>( directions );
+		          std::vector<meq::Run::InputDirection> given;
+		          if ( one )
+		              given.push_back( inputDirection( py::cast<py::dict>( directions ) ) );
+		          else
+		              for ( py::handle d : directions )
+		                  given.push_back( inputDirection( py::cast<py::dict>( d ) ) );
+		          std::vector<meq::Run::Response> const responses = self.applyResponse( given );
+		          py::list out;
+		          for ( meq::Run::Response const &r : responses )
+		          {
+		              py::ssize_t const lines = static_cast<py::ssize_t>( r.lines.size() );
+		              py::ssize_t const nodes = lines > 0 ? static_cast<py::ssize_t>( r.lines.front().radius.size() ) : 0;
+		              auto column = [ & ]( double meq::Run::ResponseLine::*member )
+		              {
+		                  std::vector<double> values;
+		                  for ( meq::Run::ResponseLine const &line : r.lines )
+		                      values.push_back( line.*member );
+		                  return numbers( values, { lines } );
+		              };
+		              auto block = [ & ]( std::vector<double> meq::Run::ResponseLine::*member )
+		              {
+		                  std::vector<double> values;
+		                  for ( meq::Run::ResponseLine const &line : r.lines )
+		                      values.insert( values.end(), ( line.*member ).begin(), ( line.*member ).end() );
+		                  return numbers( values, { lines, nodes } );
+		              };
+		              py::dict d;
+		              d[ "psi" ] = column( &meq::Run::ResponseLine::psi );
+		              d[ "dpsi_dx" ] = column( &meq::Run::ResponseLine::psiX );
+		              d[ "R_mid" ] = column( &meq::Run::ResponseLine::rMidplane );
+		              d[ "B_mid" ] = column( &meq::Run::ResponseLine::bMidplane );
+		              d[ "dR_mid_dx" ] = column( &meq::Run::ResponseLine::rMidplaneX );
+		              d[ "Vprime" ] = column( &meq::Run::ResponseLine::vPrime );
+		              d[ "L_par_lower" ] = column( &meq::Run::ResponseLine::lengthLower );
+		              d[ "L_par_upper" ] = column( &meq::Run::ResponseLine::lengthUpper );
+		              d[ "R_throat_lower" ] = column( &meq::Run::ResponseLine::rThroatLower );
+		              d[ "R_throat_upper" ] = column( &meq::Run::ResponseLine::rThroatUpper );
+		              d[ "B_throat_lower" ] = column( &meq::Run::ResponseLine::bThroatLower );
+		              d[ "B_throat_upper" ] = column( &meq::Run::ResponseLine::bThroatUpper );
+		              d[ "R_j" ] = block( &meq::Run::ResponseLine::radius );
+		              d[ "Z_j" ] = block( &meq::Run::ResponseLine::z );
+		              d[ "B_j" ] = block( &meq::Run::ResponseLine::field );
+		              d[ "psi_inner" ] = r.psiInner;
+		              d[ "psi_boundary" ] = r.psiBoundary;
+		              d[ "midplane_gauge_crossings" ] =
+		                  numbers( r.gaugeCrossings, { static_cast<py::ssize_t>( r.gaugeCrossings.size() ) } );
+		              d[ "state" ] = numbers( r.state.state, { static_cast<py::ssize_t>( r.state.state.size() ) } );
+		              out.append( d );
+		          }
+		          if ( one )
+		              return out[ 0 ];
+		          return std::move( out );
+		      },
+		      py::arg( "directions" ), py::kw_only(), py::arg( "transpose" ) = false,
+		      "MaNTA's tier-1 response, G' dp: the slots of DM4 at the session's own "
+		      "lines moved along a direction of MaNTA's inputs, linearised at the "
+		      "state the session holds, every direction through one factorisation. "
+		      "A direction is a dict of any of 'contents' {species: meq.BandTable} -- "
+		      "V' < n_s > with its psi_n-slope, on the content's knots; 'bands' {slot: "
+		      "meq.BandTable} -- 'species.<Name>.Temperature' and 'Omega' on the "
+		      "band's knots, as resolve() takes them; 'potential' ( s, meq.BandTable ) "
+		      "-- phi uniform along the lines; and 'tables' {slot: entries} -- a table "
+		      "by slot in its own entries. One dict gives one answer, a list a list. "
+		      "Each answer is a dict: per line 'psi', 'dpsi_dx', 'R_mid', 'B_mid', "
+		      "'dR_mid_dx', 'Vprime' (dV/dpsi), 'L_par_lower', 'L_par_upper', the "
+		      "throats' 'R_throat_*' and 'B_throat_*', and at the s nodes 'R_j', 'Z_j' "
+		      "and 'B_j'; the labels 'psi_inner' and 'psi_boundary', the "
+		      "'midplane_gauge_crossings', and the solver's 'state'. Forward only: "
+		      "transpose=True is refused, G'^T being deferred. A phi varying along "
+		      "the lines is refused, as resolve() refuses it." )
+		.def_property_readonly( "response_inputs", []( Session &self )
+		      {
+		          meq::Run::ResponseInputs const in = self.responseInputs();
+		          py::dict contents, bands, tables;
+		          for ( auto const &entry : in.contents )
+		              contents[ py::str( entry.first ) ] =
+		                  numbers( entry.second, { static_cast<py::ssize_t>( entry.second.size() ) } );
+		          for ( auto const &entry : in.bands )
+		              bands[ py::str( entry.first ) ] =
+		                  numbers( entry.second, { static_cast<py::ssize_t>( entry.second.size() ) } );
+		          for ( auto const &entry : in.tables )
+		              tables[ py::str( entry.first ) ] = entry.second;
+		          py::dict out;
+		          out[ "contents" ] = contents;
+		          out[ "bands" ] = bands;
+		          out[ "tables" ] = tables;
+		          out[ "potential_s" ] =
+		              numbers( in.potentialNodes, { static_cast<py::ssize_t>( in.potentialNodes.size() ) } );
+		          return out;
+		      },
+		      "What an apply_response() direction may name, and on which knots: "
+		      "'contents' {species: psi_n knots}, 'bands' {slot: psi_n knots}, "
+		      "'tables' {slot: entry count} and 'potential_s', phi's s nodes." );
 }

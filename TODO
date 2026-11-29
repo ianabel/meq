@@ -106,6 +106,39 @@ Raised 2026-11-25, on manta/content-solve (MEASUREMENTS.md M-SESSION-16).
     residual's float noise over their steps.
 
 ================================================================================
+Single precision: the content source's d( dF/dpsi ) and MC-8's tier-1 response
+have not been run in single
+Raised 2026-11-29, on manta/adapter.
+================================================================================
+
+  POSTPONED WITH THE REST OF THE SINGLE-PRECISION WORK (the first coupled
+  run is in double). The library compiles in single. Owed there, with the
+  same cases and the same bounds as double:
+  - ContentSourceTests' dFdPsisOwnDerivativesMeetTheirLadders and
+    theTablesMoveFDFdPsiAndTheExponentExactly (MFEM-free and in double, so
+    they should read as double does);
+  - ContentDrivenMirror's following-tau cases,
+    theDerivativesMeetTheirLaddersUnderAFollowingTau and
+    theLinearisedTangentUnderAFollowingTau;
+  - ContentResponse and PythonResponse (G' dp against the differenced
+    resolves at MEQ's 5e-7, and the module against the C++ call to the bit).
+
+================================================================================
+MC-8: the tier-1 response is at the state the session holds, not at a snapshot
+Raised 2026-11-29, on manta/adapter (MANTA-EQUILIBRIUM-PLAN.md 4.3).
+================================================================================
+
+  meq::Run::applyResponse() and meq.Session.apply_response() linearise at
+  the session's held state, once a call, every direction back-solved on
+  that one factorisation. MaNTA calls applyResponse on an Equilibrium that
+  need not be the latest (plan section 1): section 4.3's snapshot-keyed
+  linearisation solver -- the snapshot's state loaded into a solver no
+  Newton touches, keyed to the snapshot's identity -- is what serves that,
+  and is not built. Batched
+  back-solves (ArrayMult over a fixed blocking) are not built either: the
+  directions are solved one after another on the held factors.
+
+================================================================================
 MC-7: the volume route's content rows hold each line's content to 1e-2 .. 2e-3
 Raised 2026-11-26, on manta/content-solve (MEASUREMENTS.md M-SESSION-16).
 ================================================================================
@@ -504,6 +537,13 @@ MEASUREMENTS.md M-594). NEXT, NOT STARTED: the crawl's diagnosis.
     probe it passes with the old 1/h difference put back as well. The pair
     as written reds on rounding; what decides the face term is dx against
     the differenced resolves, which needs the resolve above.
+  - THE CONTENT-DRIVEN TANGENT (ContentDrivenMirror, theta = 200): against
+    two content solves differenced its miss falls with no order in h, 1.7e-7,
+    3.3e-9, 2.9e-8 and 5.3e-8 at h = 1e-2 .. 1.25e-3, above the rungs' spread
+    at the two largest (MEASUREMENTS.md M-595), while every column meets its
+    ladder at the state. Not measured: whether a face point's branch of
+    max( tau_b, beta c ) flips within the step -- the same diagnostic as the
+    crawl's. The case holds the tangent to the accuracy target meanwhile.
   MirrorTableResponse's onTheCutRuleUnderABindingTau and
   onTheFixedRuleUnderABindingTau stay disabled until the three are settled.
   OWED, the single build and the device: the face slope's device route

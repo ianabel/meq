@@ -161,6 +161,21 @@ species analytic Maxwellians and a numerical `f_s`, and `φ( ψ_N, s )` -- on
 the band, what the source cannot read yet refused by name (DM3, DM6).
 `meq.Session` is the same from Python (`PythonSession`).
 
+**MaNTA's tier-1 response is `Run::applyResponse()`**
+(`meq.Session.apply_response()`, MC-8): `G′ dp`, DM4's slots at the
+session's lines moved along a direction of MaNTA's inputs -- each species'
+content, the band slots `species.<Name>.Temperature` and `Omega`, `φ` uniform
+along the lines, and tables by slot in their own entries
+(`responseInputs()` names what a direction may hold). It linearises once at
+the held state, takes each direction's `dR/dp` with `N` re-solved explicitly
+(`GradShafranovSolver::applyContentDirection()`: the source's direct part,
+a following `τ`'s face share, and `C dN/dp`), back-solves it on that one
+factorisation, and applies `E′` with `N`'s motion carried into `F` at the
+band's nodes and into the reconstruction's `τ`
+(`Impl::dataDirection()`, `mirrorDataDirection()`'s body). Forward only;
+`φ` varying along the lines and a transpose are refused
+(`ContentResponse`, `PythonResponse`, → **[M-595](MEASUREMENTS.md#m-595)**).
+
 **The VTK is written high-order deliberately**, and it is the one thing in that
 row that can be silently wrong: VTK's native cells are linear, so the default
 path draws a `k = 3` solution as though it were `k = 1` — a picture that looks

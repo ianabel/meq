@@ -1121,7 +1121,7 @@ to MC-4; MaNTA's run as a function of its state needs MC-7.
 | **MC-6** | **`E'` on the open lines** (`manta/shape-derivative`): the derivative of `extractMirrorGeometry()` with MC-1's decisions frozen — the samples' roots along their frozen normals, each node's position and `B_j` through `δψ̃`, `δq̃`, the halves' lengths, `V′`, and each end's clip along its fitted polygon | `E'` against a central difference of a frozen extraction to its truncation; `E'^T` by the dot-product test; frozen equal to free where no decision changes; `G′ dp` composed with MC-5 against MC-2's differenced `G`. `ψ̃` and `q̃` are linear in `( ψ*, q*, ψ̂ )`, and `ψ*`, `q*` in the state only at fixed `τ`: under the following `τ` the reconstruction's `dτ/dψ` is owed first |
 | **MC-7** | **The content-driven solve on the mirror** (`manta/content-solve`, §4.8; designed in §8.5), shrunk by DM3: MEQ's source from the contents, `φ` (DM6's parametrisation) and `ω`, each species' `N_s` explicit per line (or per cell by a small linear system) inside the source's evaluation, so the border unknowns are `ψ_inner` and `ψ_bnd` alone; the tube contents' weight `dl/B` and their `ψ`-derivative the cut rule's domain derivative (CE-1, CE-8); `∂R/∂φ` beside `∂R/∂(contents)` | the contents reproduced to Newton's tolerance, Newton quadratic; `N_s` and the midplane densities against a direct quadrature of each line; `∂R/∂φ` and `∂R/∂(contents)` against central differences; quasineutrality of MaNTA's `φ` asserted at a converged coupled state; an element two levels cut, measured as CE-8 measures its doubly cut element |
 | **MC-7b** | **`N_s` per line, through the band's lines** (after MC-8's first coupled run; the user's decision): each species' `N_s` collocated at MaNTA's labels from each line's own integral, `N_s( ψ_N ) = Ñ_s/( 2π |span| ∫ e^{A_s} dl/B )`, the line's nodes, `dl` and `B` the band's, so each line holds its own content exactly; the band inside the Newton, its nodes border unknowns beside `ψ_inner`, `ψ_bnd` and the gauge's knots, which also retires §8.5.2's inner band solve | each line's delivered content (`deliveredContents`) equal to MaNTA's to Newton's tolerance, Newton quadratic, against the volume route's gap (M-SESSION-16) on the same lines; the band's border against the inner solve's answer to the band's step tolerance; the cost of a Newton step against the inner solve's |
-| **MC-8** | **The adapter on `MirrorPlasma`** (`manta/adapter`): the Python `EquilibriumModel` with DM4's slots and DM3's `Π`; on MaNTA's side the case declares its slots and takes DM1's `x` (a request to its owner) | §6's coupled acceptance on DM5's point: tier 0, tier 1 differenced and tier 1 MEQ's own reach one steady state to the integration error, with the equilibrium-solve counts; the loose loop's fixed point (PY-6) the reference where it converges |
+| **MC-8** | **The adapter on `MirrorPlasma`** (`manta/adapter`): the Python `EquilibriumModel` with DM4's slots and DM3's `Π`; on MaNTA's side the case declares its slots and takes DM1's `x` (a request to its owner) | §6's coupled acceptance on DM5's point: tier 0, tier 1 differenced and tier 1 MEQ's own reach one steady state to the integration error, with the equilibrium-solve counts; the loose loop's fixed point (PY-6) the reference where it converges. **MEQ's half of tier 1 is built**: `G′ dp` on a content-driven session (`Run::applyResponse()`, `meq.Session.apply_response()`), every direction through one factorisation, each input kind against differenced resolves at MEQ's accuracy target and the module against the C++ call to the bit (→ **[M-595](MEASUREMENTS.md#m-595)**); at the held state, not yet at a snapshot (§4.3, `TODO`) |
 
 **Deferred under the mirror focus**, being the tokamak's: CE-2 to CE-5 and
 CE-7 (the limited and diverted machines, the X-point, the sweeps, the
@@ -1238,9 +1238,8 @@ where `φ_0 = φ( Ψ, 0 )`. The class is `meq::ContentSource`, an MFEM-free
     measured on the asymmetric circle (`BandLineCoordinatesTests`). The
     fix, domains split at `σ_0`, is in `TODO`.
   - **Under the following `τ`**, `ψ̃` moves with `τ`, and `τ` moves with
-    `F`'s `N` and `s`. That motion is owed (`TODO`), and until it is
-    carried, `Run` refuses a `φ` varying along lines beside the following
-    `τ`.
+    `F`'s `N` and `s`. `N`'s motion is carried (§8.5.6); `s`'s is owed
+    (`TODO`), and the inner band's step refuses the following `τ` by name.
   - The library carries a closed-form map for the tests.
 - **A shift of `φ` by a flux function `c( Ψ )` moves no density.** It
   cancels in `A_s` exactly. It moves `F` only through the electric force on
@@ -1435,9 +1434,14 @@ a step, and one reconstruction for each solved column's `D_f`. `linearise()`
 carries the same terms with `N` eliminated: `J + U_f D_f + E V`, with
 `V = −A⁻¹( B + P D_f )`.
 
-Not carried yet: the following `τ`'s motion with `F`'s `N` and `s`, in
-the residual's face term and in the reconstruction `D_f` reads (§8.5.2,
-`TODO`).
+**Under the following `τ`**, `τ` reads `c = ( 1/R ) dF/dψ`, so every
+column's face term reads `d( dF/dψ )` along it, exact from the source
+(`ContentSource`'s forward-mode pass through `H` and `H′`): Newton's face
+slope `d²F/dψ²`, the labels' and the gauge's columns, `C`'s columns
+through `N`, `N′` and `N″` against `ℓ_k`, `ℓ_k′` and `ℓ_k″`, and `φ`'s, `T`'s
+and `ω`'s. Where `φ` is uniform along the lines that is all of it. Not
+carried yet: `s`'s motion, in the face term and in the reconstruction `D_f`
+reads (§8.5.2, `TODO`).
 
 #### 8.5.7 Device routes
 
@@ -1473,7 +1477,9 @@ Every tolerance is derived from `[accuracy] Target`. The numbers are in
    their ladders, and the content rows against their moments differenced.
    **Met.**
 4. **`linearise()` with `N` inside**, against two content solves
-   differenced. **Met.**
+   differenced. **Met**, at a fixed `τ` and under a following `τ` that binds
+   (`θ = 200`; at the host's `θ = 10` this state's `τ` sits at its floor),
+   the derivatives' ladders there too (→ **[M-595](MEASUREMENTS.md#m-595)**).
 5. **`φ` varying along lines, the inner band** (§8.5.2, §8.5.6), work in
    progress (`TODO`); the bordered form's agreement is met:
    - the bordered form solves as the explicit one where `φ` is uniform;
@@ -1596,7 +1602,12 @@ second Maxwellian are refused by name until AN-7.
   - as diagnostics: each species' `n̂_s` and midplane density per line, the
     contents MEQ's own integrals deliver, and `Σ_s Z_s n_s` at the line
     nodes.
-- **At tier 1:** `dg = G′ δp`.
+- **At tier 1:** `dg = G′ δp` (`meq.Session.apply_response()`): DM4's
+  slots per line -- `psi`, `dpsi_dx`, `R_mid`, `B_mid`, `dR_mid_dx`,
+  `Vprime`, `L_par_lower`, `L_par_upper`, the throats' `R` and `B`, and
+  `R_j`, `Z_j`, `B_j` at the `s` nodes -- with `ψ_inner`, `ψ_bnd` and the
+  gauge's knots, for directions in `δÑ_s`, the band slots of `T_s` and `ω`,
+  a uniform `δφ`, and tables by slot (`Session.response_inputs`).
 
 **Open, with MaNTA** (the reply's §3):
 1. whether `ω` is a variable of MaNTA's state, as `φ` is, or MEQ should take
