@@ -79,6 +79,17 @@ still rising at the end face, the line's maximum lies in that region.
 
   MEQ reports. It never moves the box itself.
 
+**B still rising at Γ: the solve is flagged as bogus.** If a line's |B| is
+still increasing where the extended domain meets Γ_h, the throat lies outside
+the computational domain. A domain that doesn't contain the mirror's throats
+doesn't pose the mirror, so the equilibrium is not a valid answer.
+- The run carries a run-level flag (for example `MirrorThroatOutsideDomain`)
+  in the snapshot, the `.nc` and the `_surfaces.nc`, naming the lines and
+  halves affected and B's slope at Γ_h.
+- The driver exits non-zero with a message saying the domain must be enlarged
+  so that Γ lies beyond the throats. Python raises.
+- No served line is cut at Γ_h as if that were its throat.
+
 ## Consistency with the content route
 
 MEQ's source fills the support box. MaNTA's content V′⟨n_s⟩ is an integral
@@ -119,7 +130,7 @@ and δσ_max into every resampled slot.
 | TH-0 | land `draft/throat-two-valued` (q̃ two-valued on the fitted end faces) | B_throats back to its support-side rate; one smooth maximum per half (dB/ds → 0 at the maximum under refinement, exactly one local maximum next to it) |
 | TH-1 | σ_max and the affine rescale inside the band; the slots recomputed | circle closed form with a prescribed B profile: σ_max and every slot to the band's truncation; on the shipped mirror, every line's served end is its B maximum to the accuracy target; MaNTA's s = ±1 at the maximum |
 | TH-2 | σ_max's tangent in E′ | `MirrorFamilyTangent` with the rescale, against Richardson differences, at the existing bound; the refusal where ∂²_σ\|B\| ≥ 0 |
-| TH-3 | the extended σ domain beyond the box end, and the flag | a fixture whose B peak lies beyond the box: the extended line ends at its maximum; the flag is set with its distance; the extended band's convergence in its σ count; with the box remeshed to the throats, the flag clears and the lines agree with the extended ones to the discretisation |
+| TH-3 | the extended σ domain beyond the box end, the flag, and the bogus-solve flag | a fixture whose B peak lies beyond the box: the extended line ends at its maximum; the flag is set with its distance; the extended band's convergence in its σ count; with the box remeshed to the throats, the flag clears and the lines agree with the extended ones to the discretisation. A fixture whose Γ lies inside the throats: the run is flagged bogus, the driver exits non-zero, and Python raises |
 | TH-4 | the content sliver reported per line | the sliver against a direct quadrature of each line; zero on a box whose ends are at the throats |
 
 Each stage is double first, with single owed as the project's rule says, and
@@ -129,7 +140,5 @@ every tolerance derives from `[accuracy] Target`.
 
 1. **The extended domain's outer end curve:** a fixed fraction of the way to
    Γ_h, the first sign change of ∂_σ|B|, or a user key?
-2. **What happens when a line has no maximum before Γ_h** (B rising all the
-   way to Γ): refuse by name, or end at Γ_h with the flag?
-3. **The sliver:** whether a threshold on it should warn by default, as the
+2. **The sliver:** whether a threshold on it should warn by default, as the
    band-edge ratio does.
