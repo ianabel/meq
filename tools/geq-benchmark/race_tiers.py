@@ -1125,6 +1125,13 @@ def combine(out=None):
                 record = json.load(handle)
             if "configurations" not in record:
                 record["status"] = "incomplete: the race has not finished this case"
+            if record.get("kind") == "plasma":
+                record["target_note"] = (
+                    "[accuracy] Target is inert for the field solve: it governs the band, "
+                    "the flux-surface tracer and the q-driven solve, none of which these runs "
+                    "ask for, and not Newton's stop (target_inert shows psi bit-identical at "
+                    "Target 1e-2 and at the default). MEQ's tier tolerance is therefore "
+                    "[solver] NewtonRelativeTolerance, with Target set to the tier beside it.")
             cases[case] = record
     machine = next((c["provenance"] for c in cases.values() if "provenance" in c), {})
     results = dict(
