@@ -399,11 +399,11 @@ gated on `MFEM_DEBUG`, which the install sets `NO`, and MEQ has no `assert()`
 (`CLAUDE_MFEM.md`). `gcovr` is not installed here — use a venv, with
 `--merge-mode-functions=separate`, from `source/`.
 
-**CI CANNOT BUILD THE SOLVER, AND THIS IS STRUCTURAL.** `meq-integration` is a
-local merge published nowhere, so `find_package(MFEM)` is not `REQUIRED` and CI
+**CI DOES NOT BUILD THE SOLVER.** `find_package(MFEM)` is not `REQUIRED` and CI
 builds the MFEM-free half: its unit suites, the `naming` tests and a 90% `gcovr` line
 gate. **A green CI badge is evidence about the configuration and profile layers
-and nothing else.** The `full` job is `if: false` until the branch is published.
+and nothing else.** The `full` job is `if: false`; the MFEM it needs is public
+(`ianabel/mfem-meq-integration`, below), so enabling it is a runner-time question.
 **Every local tree has MFEM, so nothing local compiles that half as CI does**:
 `MfemFreeIncludes` preprocesses each of its files with its own compile command
 and fails on the first MFEM header reached, naming the include chain. It cannot
@@ -459,7 +459,10 @@ the zero axis spread must not move.
 **`meq-integration`** in `../../mfem/mfem-src`, a local merge of twenty branches
 that exists only to be built against — never pushed, refreshed by merging the
 upstream tips (the upstream session merges into it too), tagged before a
-re-creation. `mfem/master` will not do.
+re-creation. `mfem/master` will not do. **Users get it as
+[`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration), branch `main`**: `meq-integration`
+flattened to one commit, its `PROVENANCE.md` naming the integration commit;
+`INSTALL.md` builds MEQ from it and public packages alone.
 `CLAUDE_MFEM.md` has the options, the CUDA obstacles, the branch table, the
 recipe with its conflict resolutions, and the checks.
 

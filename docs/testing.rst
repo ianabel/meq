@@ -240,12 +240,12 @@ difference should be chosen rather than inherited from whatever
 What CI can and cannot check
 ----------------------------
 
-**Continuous integration cannot build the solver, and this is structural.** The
-MFEM branch MEQ needs is not published on any remote, so a hosted runner cannot
-obtain it and caching does not help — there is nothing to fetch. ``find_package``
-is therefore not ``REQUIRED``, and CI builds the MFEM-free half: the
-configuration parser, the profiles, the sources, the boundary shapes, plus the
-naming check and a line-coverage gate.
+**Continuous integration does not build the solver.** ``find_package`` is not
+``REQUIRED``, and CI builds the MFEM-free half: the configuration parser, the
+profiles, the sources, the boundary shapes, plus the naming check and a
+line-coverage gate. The MFEM build MEQ needs is published
+(`ianabel/mfem-meq-integration <https://github.com/ianabel/mfem-meq-integration>`_), so a hosted runner could fetch and
+build it, but the workflow's full job is disabled.
 
 .. important::
 
@@ -253,8 +253,8 @@ naming check and a line-coverage gate.
    layers and about nothing else.** The HDG assembly, Newton, the extension
    technique, the estimator and every convergence claim in this documentation
    are exercised only by a local build. A full job exists in the workflow file
-   and is disabled until either the branch is published or a self-hosted runner
-   exists.
+   and is disabled; enabling it means building the published MFEM on the runner
+   (or caching its install), which takes a hosted runner a long time.
 
 Performance measurements are not tests
 --------------------------------------
