@@ -2936,37 +2936,94 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's
     host element loop, and the columns' face loops are serial;
-  * TAU_K, NOT STARTED. AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL
-    (M-563): where c does not vanish at the label and the following branch
-    holds, tau steps between the following value and the floor as a face
-    point crosses it, on either rule, so the residual steps in the state
-    and the labels -- the jump the cut rule removes from the volume.
+  * TAU_K, PARKED ON feature/tau-k (2026-11-26, the user: it is not on the
+    coupled run's path -- with the band-edge extension's default j = k >= 2
+    c vanishes at the labels and the face-point law has no step there; tau_K
+    matters for k = 1, for j <= 1 edges and for profiles that do not vanish
+    at the edge). REVISIT ONLY ONCE THE SOURCES GIVE c's DERIVATIVES
+    DIRECTLY (the user, 2026-11-26): d2F/dpsi2 and the R and z slopes of
+    dF/dpsi from the source rather than differenced at each cut-rule point,
+    which is where the cut rule's border assembly spends its time; the exact
+    d2F/dpsi dp for the following tau's face term (manta/shape-derivative)
+    is the first piece of that. AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL (M-563): where
+    c does not vanish there and the following branch holds, tau steps as a
+    face point crosses it, so the residual steps in the state and the labels.
     DECIDED (the user, 2026-11-22): each element's tau reads
       tau_K = max( tau_b, theta |K| / ( ( k + 1 ) |dK| ) cbar_K ),
       cbar_K = ( integral of c+ over the element's plasma part ) / |K|,
-    the plasma part as the active rule classifies it, at every face point
-    of the element; an integral rather than the pointwise max, because it
-    is smooth in the state and its derivative is the cut rule's own
-    (M-574). What it builds on, all in place:
-    - the cut rule's own derivative of its points and weights, on the
-      host and the device (M-574, M-576), which d tau_K/du needs on a cut
-      element; on an uncut element tau_K is a fixed-rule integral;
-    - MFEM's per-element tau (meq-integration 8de24c2058, both installs):
-      the tau callable already receives HDGFacePoint::element, so a
-      callable reading a tau_K table works with NPCResidual,
-      FreezeFaceStabilization and NPCFaceStabilizationColumn as they are;
-      the gradient's rank-one block comes from
-      NPCGradient( x, x_tr, g, tau, dtau, tauGrad[, cutElements,
-      cutBlocks] ), dtau the max()'s indicator per point and tauGrad
-      d tau_K/dp ( nd x NE, element-major ), added to D and G on the
-      device; the reply's code is in
-      ../HDG-ELEMENT-TAU-REPLY-FROM-HDGDEV.md (inbox, delete once
-      actioned). Shared faces and a flux-law variant are not built.
-    Acceptance: the Jacobian against a central difference, ties in the
-    max( tau_b, . ) handled and stated; GF1 L1 k = 3 at tau0 = 3 on the
-    resolved branch with c/lambda < 1; a slide test of a label through a
-    face point showing no step; the border columns and linearise() carrying
-    d tau_K; both builds, same bounds;
+    the plasma part as the active rule classifies it, at every face point of
+    the element: smooth in the state, its derivative the cut rule's own.
+    BUILT, on feature/tau-k (worktree worktrees/wt-retained, build trees
+    build-retained-double and -single; every commit WIP, not for main;
+    main merged at 0f53ab2): T_K and its gradient g_K on the host, threaded,
+    the cut rule's motion included (b9a10ad); the rank-one block in the
+    Jacobian and in AssemblyMode::Batched, and through upstream's seam with
+    T_K and g_K by kernels, NPCGradient( ..., dtau, tauGrad ) (dd7079d); the
+    cut elements' T_K and g_K on meq::DeviceCutRoute, and setCutPlasmaEdge()
+    accepting the following tau under a Device (11d71d4); the border
+    columns' dT_K/dp, the labels' edge motion included, threaded (9e3ae50);
+    a source motion's reconstruction tangent beside the cut rule (11f73c8);
+    the q-driven tangent carrying T_K's derivative (0f7ccf8); each cut
+    element's rule kept per state (d5aced8); the checks counting every kink
+    their steps cross, the border check leaving out the rows of elements
+    that cross one (0cdb78c, 3acbe1c). The branch's own TODO has the rest.
+    PASSES in double: MirrorBoxCutRule's four tau cases (the assembled
+    check sees the block at 21 to 9000 times its ladder's floor at theta 10,
+    k = 1..3, both rules; the border check on 6 of 6 cases, 0 to 2 kinked
+    elements' rows left out, misses 2e-10 to 6e-10 against 1e-3),
+    FollowingTauSeam (host; its cut case at theta 200 and 400, parity 0),
+    CutSourceJacobian, RotatingMirror's border tau cases, LinearisedSolve,
+    ReconstructionTangent, DriverAcceptance; the shipped examples exit as
+    acafa04's do. GF1's eleven rungs solve at theta 10 on both rules; on the
+    fixed rule the errors against plain tau0 = 3's L2 k = 4 are within 2.1x
+    of M-348's face-point column, the reference moving by 6.3e-9.
+    WHAT REMAINS BEFORE IT CAN MERGE:
+    - THE COST ON THE CUT RULE, 2.7x to 5.1x the face-point law against a
+      goal of 1.5x. Solve seconds, two takes, load 3.5 to 7.6, against
+      acafa04: mirror-three-species 46.7 and 46.8 against 12.1 and 11.6
+      (109 s before the threaded slopes, 53 s before the kept rules);
+      mirror-rotating 28.4 and 29.2 against 10.6 and 10.9; GF1 L0 k = 2 on
+      the cut rule 74.3 and 68.0 against 14.2 and 13.6. Border assembly is
+      most of it (44.9 s of 46.7 on the three-species mirror, acafa04 5.3).
+      The kept rules are reused two to one; what remains is the integrand
+      at the cut rule's points, 1600 to 16000 per cut element, whose c is
+      differenced in R, z and psi at every point of every border column
+      and gradient (integrateCutBorder() with the moved integrand).
+      Candidates, not built: T_K on a lower-order cut rule of its own
+      (parameters with derived defaults); d2F/dpsi2 and dF/dpsi's R and z
+      slopes from the source; the edge motion skipped where c+ vanishes at
+      the label. On the fixed rule the cost is 1.34x (GF1 L0 k = 2: 10.7
+      against 10.2 ms a residual, 15.7 against 12.6 a gradient, border
+      assembly 1.12 against 0.40 s);
+    - GF1 L0 k = 1 CRAWLS at theta 10 on the fixed rule: merits 1.88e-3 to
+      1.87e-3 over steps 7 to 15, 20 steps against the face-point law's 12.
+      MEQ_BORDER_LOCALISE: at steps 8 to 13 the full Newton step's trial
+      raises c on element 238, ( 0.295, -0.004 ), from 3.9e3 to 1.1e13 and
+      T_K from 2.7e2 to 4.1e14 (F's exponential reaction), the trial
+      residual to 1e11 in the trace rows, and the line search accepts 2e-3
+      to 5e-4 of the step. The miss falls as a^2, so J is the residual's
+      derivative and the direction itself is long: J nearly singular at
+      these iterates. The paths part at step 1 (4.36e-2 against 4.08e-2).
+      Not established: why T_K's path reaches them and the face-point
+      path does not -- J's smallest singular value along both is next;
+    - SINGLE, NOT CHASED: the assembled check cannot see the block at its
+      step (0.056 to 0.067 of the floor; on the cut rule 5 to 28 elements
+      kink at every phase); the border check changes an element's class at
+      every phase at single's format step, and at 6e-4 psi_inner's k = 1
+      corner misses by 7.3e-3 and 1.3e-2 and k = 3 has no power;
+      FollowingTauSeam's cut case on cuda at theta 400 is 7.5e-7 against
+      5e-7, both solves stopping one step short at newtonTolerance()'s
+      floor; theFollowingTausAssembledJacobianIsTheDerivativeOnTheCutRule
+      misses by 1.2e-2 to 9.8e-2, M-548's instrument and not the tau's;
+    - THE j = 0 BOX WITH A TILTED p' STALLS: CutRouteParity's box with p' =
+      0.30 + 0.30 Psi_N (c = 1.07) and no following tau stalls at a merit
+      of 6.3e-6 in both builds, and with T_K at theta 100 at 4.8e-6 in
+      double; theta 200 and 400 converge. M-512's class or an element fold;
+      not measured;
+    - the margin re-measured on the mirror's ceilings (M-348's table 2),
+      and a MEASUREMENTS entry for the numbers above;
+    - the driver's refusal under --device, which the device routes may now
+      lift for the fixed rule (the border columns are still host loops).
   * THE CUT RULE'S OWN DERIVATIVE (M-574): every edge part on the host --
     J^Gamma, the product's edge term, the label columns, the current row
     and both corners, the delivered integrals' edge -- is the derivative of

@@ -1066,8 +1066,10 @@ so their count is odd:
        equilibrium apart, which is the solve's discretisation error; and the
        last Chebyshev coefficient of :math:`B` along the line, its resolution.
 
-:math:`B` is the poloidal field, :math:`|\nabla\psi|/R` of the band's map,
-and it is the whole field only at :math:`g = 0`: a box run with a toroidal field
+:math:`B` is the poloidal field, read from the solved flux :math:`q_h` at each
+line's own points (:doc:`continuous_pair` says what the band's boundary data
+reads and why :math:`B` is not read off the band's map), and it is the whole
+field only at :math:`g = 0`: a box run with a toroidal field
 is refused. From Python, ``eq.surfaces()`` is the file in memory, its group
 included, and ``eq.surfaces(x, label=...)`` the lines at labels of the
 caller's in any of the six, each read off the band at its own label — a family

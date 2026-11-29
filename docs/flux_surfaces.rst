@@ -349,7 +349,8 @@ across element faces, interpolated from :math:`\psi^\star`, the trace
 moves discontinuously; the continuous pair removes those jumps, which matters to
 anything that differences the geometry, and moves the averages by less than
 their own discretisation error. The constructor refuses a solver on which
-``postProcess()`` has not been called.
+``postProcess()`` has not been called. :doc:`continuous_pair` says what the pair
+is, how it is built and differentiated, and what else reads it.
 
 **The label** :math:`\Psi_N` **is normalised by the solve's own**
 :math:`\psiax` **when the solve has one** — a normalised source, whose

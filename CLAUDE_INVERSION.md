@@ -556,7 +556,8 @@ does not (`ExtractionContinuity`, with `ψ*`, `q*` as its control), and the
 family stays inside `ψ*`'s own error
 (→ **[M-365](MEASUREMENTS.md#m-365)**). `ψ̃` keeps `ψ*`'s `k+2` and `q̃`
 keeps `q*`'s `k+1` (`ContinuousFieldConvergence`). Everything below about the
-post-processed pair is why the continuous one is built from it.
+post-processed pair is why the continuous one is built from it. The construction, the kept map, the derivative and every
+reader are in *The continuous pair*, below.
 
 MEQ has two solved candidate pairs: `ψ_h` with `q_h`, both `k+1`; and
 `ψ*` with `q*` from `DarcyForm::Reconstruct()`, where `ψ*` is `k+2`. Rooting
@@ -631,6 +632,108 @@ face-crossing jump converges at `k+2`. And the element walk —
 **zero** `FindPoints` fallbacks on every trace, which matters because
 `CLAUDE.md` records `FindPoints` as `O(elements × points)` and a corrector calls
 for a location once per iteration.
+
+### The continuous pair: the moment interpolant, its kept map, its derivative and its readers
+
+`src/meq/ContinuousField.{hpp,cpp,Device.cpp}`; the user-facing account is
+`docs/continuous_pair.rst`. Read the code for the arithmetic; this section is
+what the code does not say in one place.
+
+**WHAT IT IS.** `ψ̃` ∈ H¹ of degree `k+2` and `q̃` ∈ [H¹]² of degree `k+1` on
+the solve's mesh (triangles and quadrilaterals only, two dimensions, VALUE-mapped
+inputs), from `ψ*` (L², degree `k+1`), `q*` (vdim 2, MEQ's sign) and `ψ̂` (the
+trace). Every dof is written by one entity, in the order vertex, edge, cell,
+each stage reading only what the stage before it wrote:
+
+* **vertices** the mean over the elements meeting there of the input's corner
+  value, summed serially in element order;
+* **edges** the interior dofs from the `P_(p−2)` Legendre moments of a face
+  value on the edge's arc parameter, the vertex dofs subtracted as known — **only
+  the vertex dofs**, since the neighbouring edges' shapes vanish on this edge
+  only to round-off and are being written by other threads, which made the
+  answer depend on the order the edges were done in. The face value is `ψ̂` on an
+  interior edge of `ψ̃` (degree `k+2` is the lowest at which an edge's `p − 1`
+  free dofs carry all of `ψ̂`'s `k+1` moments, so `ψ̃`'s trace projects onto `ψ̂`
+  on every interior edge), `ψ*`'s own trace on a boundary edge (and on `Γ_h`,
+  where the trace unknown is a pinned zero), and the mean of the two sides'
+  `q*` on an interior edge of each component of `q̃`;
+* **cells** the interior dofs from the input's moments against monomials of total
+  degree `p − 3` (triangles) or degree `p − 2` in each variable (quadrilaterals),
+  every boundary dof known.
+
+Quadrature is Gauss of order `2p + 2` per entity, the measure the isoparametric
+Jacobian's (not `R`-weighted), each moment system solved in double. The map is
+unisolvent and reproduces polynomials of its degree (`theInterpolantReproducesItsDegree`),
+`ψ̃`, `q̃` are continuous to round-off and `ψ̃` takes `ψ̂`'s moments
+(`theFieldsAreContinuousAndTakePsihatsMoments`), `ψ̃` converges at `ψ*`'s `k+2`
+and `q̃` at `q*`'s `k+1` (`theContinuousFieldsKeepTheirSourcesOrder`). `ψ*` is a
+quantity of the remainder `ψ_p` under the conductor split, so `ψ̃` is too: the
+readers add `ψ_c`.
+
+**THE MAP IS KEPT.** Its coefficients belong to the spaces and the mesh, so
+`ContinuousInterpolant` does the quadratures and moment solves once and stores
+three stages of `LinearBlocks` (vertex, edge, cell) for `ψ̃` and for each
+component of `q̃`: one block per entity, a dense row-major matrix times a
+gathered column (inputs first, then outputs an earlier stage wrote), no two
+blocks writing one entry. `apply()` is three gathered products per field,
+`builtFor()` compares spaces, their sequences, the mesh sequence and the sizes,
+and the solver rebuilds it (`continuousInterpolant()`) only when one moves.
+`continuousPotential()` and `continuousFlux()` apply it to the post-processed
+fields and the trace on first use and are reset by `postProcess()` and by every
+solve. `buildContinuousFields()` is a one-off interpolant for a caller with no
+solver. The output spaces are shared with every result, so applying again builds
+no space (`spaces` is declared first and outlives the fields).
+
+**ROUTES.** Host: `applyLinearBlocks()`, threaded; the threaded build is the
+serial one to the bit (`theThreadedBuildIsTheSerialOne`), because one entity
+writes each dof and the vertex means are serial. Device: `applyLinearBlocksOnDevice()`,
+one thread per block, compiled without FMA contraction so that it is the host's
+loop operation for operation and `debug` reproduces the host to the bit
+(`theDeviceRouteIsTheHostRoute`); `Route::Automatic` takes it under any Device
+that allows one and hands the result back to the host, whose raw readers (the
+tracer) need it. Zeroing is through the host pointer: `out = 0.0` is
+device-aware and a `GridFunction` is born `UseDevice( true )`, so under a Device
+every raw host write then lands in a page MFEM believes stale
+(→ **[M-382](MEASUREMENTS.md#m-382)**; → **[M-385](MEASUREMENTS.md#m-385)** for
+the kept map on the device).
+
+**THE SOLVE'S OWN PAIR.** `StateInterpolant` is the same construction on the
+solve's unknown `( flux | potential | trace )`: `ψ̃_h` of degree `k+1` from
+`ψ_h` and `ψ̂`, `q̃_h` of degree `k` from `q_h` = minus the flux block, every
+input an index of the unknown and the sign in the columns, so it reads an
+iterate where it lies. It also carries the element-wise copy of `−q̃_h` into the
+solve's flux space (exact, both spanning one polynomial space per element; the
+spaces are Gauss–Lobatto so a coefficient is the nodal value), the potential
+block's copy into the search vector, `pointValues()` (`ψ̃`, its two partials,
+`q̃`'s two components and their four partials at a point), `pointFunctional()` and
+`pullBack()`, the transpose taken stage by stage in reverse over the
+functional's support with ordered maps so that the row is a function of the
+functional alone. It exists for `setContinuousAxis()` (`CLAUDE_HDGGS.md`, *The
+located axis on the continuous pair*): the extraction's own pair is 80 to 160
+times the cost per axis evaluation and its transpose would need one
+reconstruction per row entry (→ **[M-419](MEASUREMENTS.md#m-419)**).
+
+**ITS DERIVATIVE IS THE PAIR OF THE DERIVATIVE.** The map is linear and its
+coefficients do not depend on the state, so a state direction `δx` gives
+`( δψ*, δq*, δψ̂ ) = reconstructFields( δx )` (linear, including `τ`'s derivative
+under the following `τ`) and `δψ̃`, `δq̃` are the kept interpolant applied to
+them, once per direction on the same spaces; nothing is differentiated. A
+direction on the unknown itself goes through `StateInterpolant::apply()`
+without the reconstruction. `SafetyFactorTangent.cpp` applies it to the base and
+to every knot's tangent, `SafetyFactorShape.cpp` to every direction of the shape
+derivative (→ **[M-365](MEASUREMENTS.md#m-365)**, **[M-408](MEASUREMENTS.md#m-408)**).
+
+**WHAT READS WHICH, TODAY.**
+
+| reader | reads |
+|---|---|
+| the tracer and `extractFamily()`, every run's `_surfaces.nc` | `Potential::Continuous` by default: roots of `ψ̃ − c`, `q̃` for the tangent, the weight `1/(R\|q̃\|)` and the metric; `Raw` is `ψ_h` with `q_h` and `PostProcessed` is `ψ*` with `q*`; an anisotropy is refused |
+| the label | the solve's `ψ_ax` with a normalised source, otherwise `ψ̃` at the located axis (`meq::labelledAxis()`) |
+| the located axis | the root of the solved `q_h` by default; of `q̃_h + q_c` under `setContinuousAxis()`, off by default |
+| the q-driven tangents | `continuousInterpolant().apply()` of the base and of each tangent |
+| the inverse band's boundary data | `ψ̃ + ψ_c` and its exact gradient, evaluated in double from the dofs at the point (`inverseBandFlux()`, points located once by `PointLocator`) (→ **[M-589](MEASUREMENTS.md#m-589)**) |
+| the band's `B`, throat ratios, status and `dR/dV`'s normal part | **`q_h`**, sampled at the line's own points through the write phase's sampler with `ψ_c`'s field added back (`options.field` in `Run::Impl::bandFamily()`), not `q̃` and not the band's map, whose `ψ`-derivatives amplify the data's round-off by about `N²` (→ **[M-585](MEASUREMENTS.md#m-585)**, **[M-591](MEASUREMENTS.md#m-591)**) |
+| the `.nc` grid | `ψ*` and its continued gradient, not the pair |
 
 ### IN-1: a spectral rule fed a second-order Jacobian is a second-order scheme
 
