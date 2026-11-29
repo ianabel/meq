@@ -176,8 +176,8 @@ refreshes the tracked copy, and that is a change to commit.
 `geq`'s own `CLAUDE.md` names a conda env and `/Users/...` paths; that is
 another machine's recipe. Here both packages import from the venv at
 `tools/freegs4e-benchmark/venv` with `geq/src` on `PYTHONPATH`, and geq's own
-`tests/test_jtor_abel.py` passes. `pint` and `xarray` are absent, so `geq.utils`
-does not import; nothing in the (136) path needs it.
+`tests/test_jtor_abel.py` passes. The venv carries `pint` and `xarray`, which
+`geq.utils` and so `geq.fast_species` need; nothing in the (136) path does.
 
 **`--knots` is a genuine knob and the sweep is in M-167.** At `M = 0.76` the
 error falls about 4x a doubling; at `M = 6` a clean **8x**, third order, because
@@ -386,10 +386,8 @@ convergence and as the grid resolves `∇Δ`, so their difference is a control o
 geq's own discretisation of it.
 
 **AGAINST THE LATEST geq**, as every comparison here is (*Regenerating the
-reference*). `meta.txt` records the commits imported. `geq.fast_species`
-imports `geq.utils`, which needs `xarray` and `pint`, which this venv does not
-have. The script stands a module in for `geq.utils` whose `units` refuses any
-use, since `PrescribedAnisotropy` uses none.
+reference*). `meta.txt` records the commits imported. `PrescribedAnisotropy`
+is imported from `geq.fast_species` as a geq user imports it.
 
 **THE PROBLEM IS `reference/rotating/`'S**, so only `meta.txt` is tracked here:
 `Δ`, `δ₀`, the forms and the settings. geq's answer, in `runs/`, is

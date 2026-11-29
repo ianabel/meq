@@ -65,25 +65,6 @@ import export_rotating as rot  # noqa: E402  -- installs MR-4's monkeypatches
 from export_mirror import answers_dir, TRACKED  # noqa: E402
 
 
-class _NoUnits:
-    """geq.fast_species imports `units` from geq.utils, which imports xarray
-    and pint, and the benchmark venv has neither (README.md): installing them
-    could move the numpy every reference here was taken with. Only the
-    slowing-down classes use `units`, and PrescribedAnisotropy is not one of
-    them, so geq.utils is stood in for by this, which refuses any use."""
-
-    def __getattr__(self, name):
-        raise RuntimeError(f"geq.utils.units.{name}: pint is not in the benchmark "
-                           "venv, and export_anisotropic.py uses no unit")
-
-
-if "geq.utils" not in sys.modules:
-    import types  # noqa: E402
-
-    _utils = types.ModuleType("geq.utils")
-    _utils.units = _NoUnits()
-    sys.modules["geq.utils"] = _utils
-
 from geq.fast_species import PrescribedAnisotropy  # noqa: E402
 
 Z_CUT = 1.2
