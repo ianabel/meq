@@ -314,12 +314,15 @@ set_target_properties(toml11::toml11 PROPERTIES
 # owns itself. What was left of its job lives on GradShafranovSolver.
 set(MEQ_CORE_SOURCES
 	src/meq/BandEdge.cpp
+	src/meq/BandLineCoordinates.cpp
+	src/meq/ContentBand.cpp
 	src/meq/BoundaryShape.cpp
 	src/meq/BuildInfo.cpp
 	src/meq/Coils.cpp
 	src/meq/ConductorField.cpp
 	src/meq/ConductorStore.cpp
 	src/meq/Config.cpp
+	src/meq/ContentSource.cpp
 	src/meq/ContinuousField.cpp
 	src/meq/ContinuousFieldDevice.cpp
 	src/meq/CriticalPoints.cpp
@@ -345,6 +348,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/FluxFamily.cpp
 	src/meq/FluxSurfaces.cpp
 	src/meq/GradShafranov.cpp
+	src/meq/GradShafranovContent.cpp
 	src/meq/Inverse.cpp
 	src/meq/InverseBand.cpp
 	src/meq/InverseBandFamily.cpp
@@ -405,6 +409,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/FluxExtraction.cpp
 	src/meq/FluxSurfaces.cpp
 	src/meq/GradShafranov.cpp
+	src/meq/GradShafranovContent.cpp
 	src/meq/Inverse.cpp
 	src/meq/InverseBandField.cpp
 	src/meq/MirrorExtraction.cpp

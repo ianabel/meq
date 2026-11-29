@@ -7,9 +7,9 @@
  *
  * THE CONTENT IS, PER SPECIES, A NUMERICAL PART f_s PLUS A SUM OF ANALYTIC
  * MAXWELLIANS (the user's DM3, 2026-11-21): each Maxwellian given by its own
- * parameters on the surfaces -- density, temperature, and the rotation where
- * it applies -- and f_s on the surfaces in the invariants ( E, mu )
- * (ANISOTROPY-PLAN.md AN-7); beside them the potential along each line,
+ * parameters on the surfaces -- its content (or density), temperature, and
+ * the rotation where it applies -- and f_s on the surfaces in the invariants
+ * ( E, mu ), gffp's cellwise polynomials (ANISOTROPY-PLAN.md AN-7); beside them the potential along each line,
  * phi( psi_N, s ), that MaNTA's line solve finds (DM3, DM6). AN ISOTROPIC CASE
  * IS THIS INTERFACE WITH f_s = 0 and one Maxwellian a species, not a separate
  * one; it is the only case MEQ's source reads today, and meq::Run::resolve()
@@ -49,8 +49,19 @@ namespace meq
 	/// each a meq::BandProfile of width one. A profile with no knots is not
 	/// stated: the neutralising species' density, which quasineutrality
 	/// gives, and the rotation of a species that does not drift.
+	///
+	/// ITS AMOUNT IS STATED ONE OF TWO WAYS, never both: by its CONTENT, as
+	/// MaNTA hands it (the content-driven solve, MANTA-EQUILIBRIUM-PLAN.md
+	/// section 8.5), or by its density on the gauge curve, as the tables a
+	/// loose loop and MEQ's own tests hand over.
 	struct AnalyticMaxwellian
 	{
+		/// V' < n_s > = dN_s/dpsi_N, particles per unit psi_N: V' = dV/dpsi_N,
+		/// dV/dpsi = 2 pi int dl/B for psi per radian, < . > the flux-tube
+		/// average between the throats with weight dl/B (dl_p/B_p where
+		/// g != 0). MaNTA's V' < n_s > per unit of its label x is this times
+		/// 1 - 2 alpha.
+		BandProfile content;
 		/// The density, m^-3, as the species' Density slot reads it: on the
 		/// gauge curve, R = ReferenceRadius.
 		BandProfile density;
@@ -60,16 +71,37 @@ namespace meq
 		BandProfile rotation;
 	};
 
-	/// THE NUMERICAL PART OF A SPECIES' DISTRIBUTION, f_s( psi_N, E, mu ) on
-	/// the band, a block of the ( E, mu ) grid's width a surface, the last
-	/// fastest, with the grid it is on (ANISOTROPY-PLAN.md AN-7). Empty is
-	/// f_s = 0.
+	/**
+	 * THE NUMERICAL PART OF A SPECIES' DISTRIBUTION, f_s( psi_N, E, mu ), AS
+	 * gffp HOLDS IT (MEQ's reply to MaNTA, section 2.4): gffp is an HDG code,
+	 * so on each surface f_s is a polynomial on each cell of its ( E, mu )
+	 * mesh, whose boundary includes v_par = 0. MEQ integrates each cell
+	 * exactly in v_par, split where a point's turning surface
+	 * E = mu |B| + Z_s e phi crosses it, which away from the chart's
+	 * reference point it does (ANISOTROPY-PLAN.md AN-7).
+	 *
+	 * FIXED FOR A SESSION: the cell count, the connectivity, the degree and
+	 * the basis. PER CALL, each a block a surface on the band: each cell's
+	 * geometry and its coefficients, with the psi_N-derivative at fixed
+	 * ( E, mu ), the mesh's own motion with psi included. Empty is f_s = 0.
+	 */
 	struct NumericalDistribution
 	{
-		/// The energy, J, and the magnetic moment, J/T, ascending.
-		std::vector<double> energy;
-		std::vector<double> magneticMoment;
-		/// width = energy.size() magneticMoment.size().
+		/// The cells of the ( E, mu ) mesh.
+		std::size_t cellCount = 0;
+		/// Each cell's vertices, cell-major, as indices into the geometry's
+		/// vertex list.
+		std::vector<std::size_t> connectivity;
+		/// The polynomial degree on each cell, and the basis by name: what
+		/// the coefficients are coefficients of.
+		int degree = 0;
+		std::string basis;
+		/// Each surface's mesh geometry: the vertices' ( E, mu ), J and J/T,
+		/// and whatever represents a curved edge such as the loss boundary,
+		/// as gffp states it; a block a surface.
+		BandProfile geometry;
+		/// Each surface's coefficients, cell-major, and their
+		/// psi_N-derivatives; a block a surface.
 		BandProfile values;
 
 		bool empty() const

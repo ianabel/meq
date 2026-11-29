@@ -20,6 +20,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -242,6 +243,48 @@ namespace meq::test::session
 		made = true;
 	}
 
+	/// The fixture's mesh at another PlasmaSize, under its own name.
+	inline std::string mirrorMeshAt( double plasmaSize )
+	{
+		char name[ 64 ];
+		std::snprintf( name, sizeof name, "session-mirror-h%.4g.msh", plasmaSize );
+		return name;
+	}
+
+	/// mirrorText() on the mesh at @a plasmaSize: the file's PlasmaSize, and
+	/// the mesh's name, replaced.
+	inline std::string mirrorTextAt( int degree, bool cutRule, double plasmaSize )
+	{
+		std::string text = mirrorText( degree, cutRule );
+		auto replace = [ &text ]( std::string const &from, std::string const &to )
+		{
+			std::size_t const at = text.find( from );
+			BOOST_TEST_REQUIRE( at != std::string::npos, "the mirror fixture has no " << from );
+			text.replace( at, from.size(), to );
+		};
+		replace( "\nFile = \"session-mirror.msh\"\n", "\nFile = \"" + mirrorMeshAt( plasmaSize ) + "\"\n" );
+		char line[ 64 ];
+		std::snprintf( line, sizeof line, "\nPlasmaSize = %.17g\n", plasmaSize );
+		replace( "\nPlasmaSize = 0.1\n", line );
+		return text;
+	}
+
+	/// The mesh at @a plasmaSize, made by meq-run once per process.
+	inline void makeMirrorMeshAt( double plasmaSize )
+	{
+		static std::vector<double> made;
+		if ( std::find( made.begin(), made.end(), plasmaSize ) != made.end() )
+			return;
+		std::filesystem::create_directories( mirrorScratch() );
+		std::string const stem = std::string( mirrorScratch() ) + "/" + mirrorMeshAt( plasmaSize );
+		std::ofstream( stem + ".toml" ) << mirrorTextAt( 2, true, plasmaSize );
+		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " " + stem
+		                                  + ".toml > " + stem + ".log 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make the mirror's mesh at PlasmaSize " << plasmaSize
+		                    << "; see " << stem << ".log" );
+		made.push_back( plasmaSize );
+	}
+
 	/// The mirror's options: @a text, its four tables (with @a tables over
 	/// them), the mesh made.
 	inline meq::RunOptions mirrorOptions( std::string const &text,
@@ -256,6 +299,14 @@ namespace meq::test::session
 			options.profiles[ entry.first ] = entry.second;
 		options.meshReady = true;
 		options.version = "session";
+		return options;
+	}
+
+	/// mirrorOptions() for mirrorTextAt( ..., @a plasmaSize )'s text.
+	inline meq::RunOptions mirrorOptionsAt( std::string const &text, double plasmaSize )
+	{
+		makeMirrorMeshAt( plasmaSize );
+		meq::RunOptions options = mirrorOptions( text );
 		return options;
 	}
 

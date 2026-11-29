@@ -35,11 +35,13 @@ add_compile_definitions(
 # unit of the same name: ConfigTests.cpp tests src/meq/Config.cpp.
 set(MEQ_UNIT_TESTS
 	BandEdgeTests
+	BandLineCoordinatesTests
 	BoundaryShapeTests
 	CoilsTests
 	ConductorFieldTests
 	ConductorStoreTests
 	ConfigTests
+	ContentSourceTests
 	CutRouteTests
 	CutRuleTests
 	ExteriorDtNTests
@@ -1148,6 +1150,23 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 		MEQ_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 	add_test(NAME AnisotropicMirror COMMAND AnisotropicMirror)
 	set_tests_properties(AnisotropicMirror PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
+# ContentDrivenMirror is MC-7 (MANTA-EQUILIBRIUM-PLAN.md section 8.5): the
+# content-driven solve on RotatingMirror's machine, its own mesh stem.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/ContentDrivenMirror.cpp")
+	add_executable(ContentDrivenMirror "convergence/ContentDrivenMirror.cpp")
+	target_include_directories(ContentDrivenMirror PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(ContentDrivenMirror PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(ContentDrivenMirror PRIVATE
+		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
+		MEQ_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+	add_test(NAME ContentDrivenMirror COMMAND ContentDrivenMirror)
+	set_tests_properties(ContentDrivenMirror PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
 # each makes its own mesh files, so they do not race.

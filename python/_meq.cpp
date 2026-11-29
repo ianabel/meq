@@ -562,8 +562,9 @@ namespace
 	/*
 	 * resolve()'s arguments as a meq::SessionInput: `profiles` as the
 	 * constructors take them, `species` as {name: {"maxwellians": [{"density",
-	 * "temperature", "rotation"}, ...], "numerical": {"energy",
-	 * "magnetic_moment", "values"}}} with every profile a meq.BandTable on the
+	 * "temperature", "rotation"}, ...], "numerical": {"cells",
+	 * "connectivity", "degree", "basis", "geometry", "values"}}} with every
+	 * profile a meq.BandTable on the
 	 * band, and `potential` as ( s, meq.BandTable ) -- the content of DM3, its
 	 * parts the run cannot read yet refused there by name.
 	 */
@@ -583,6 +584,7 @@ namespace
 					{
 						py::dict const m = py::cast<py::dict>( one );
 						meq::AnalyticMaxwellian maxwellian;
+						maxwellian.content = bandOrEmpty( m, "content" );
 						maxwellian.density = bandOrEmpty( m, "density" );
 						maxwellian.temperature = bandOrEmpty( m, "temperature" );
 						maxwellian.rotation = bandOrEmpty( m, "rotation" );
@@ -591,8 +593,11 @@ namespace
 				if ( content.contains( "numerical" ) && !content[ "numerical" ].is_none() )
 				{
 					py::dict const f = py::cast<py::dict>( content[ "numerical" ] );
-					out.numerical.energy = py::cast<std::vector<double>>( f[ "energy" ] );
-					out.numerical.magneticMoment = py::cast<std::vector<double>>( f[ "magnetic_moment" ] );
+					out.numerical.cellCount = py::cast<std::size_t>( f[ "cells" ] );
+					out.numerical.connectivity = py::cast<std::vector<std::size_t>>( f[ "connectivity" ] );
+					out.numerical.degree = py::cast<int>( f[ "degree" ] );
+					out.numerical.basis = py::cast<std::string>( f[ "basis" ] );
+					out.numerical.geometry = py::cast<meq::BandProfile>( f[ "geometry" ] );
 					out.numerical.values = py::cast<meq::BandProfile>( f[ "values" ] );
 				}
 			}
@@ -864,15 +869,19 @@ PYBIND11_MODULE( _meq, m )
 		"'vanishing' (a density: zero at each label as t^(order + 1)) or "
 		"'held' (a temperature or omega: flat at each label). order is j, the "
 		"source's edge order (F ~ t^j); smoothness 1 or 2 is the join's C^n at "
-		"the band edge; intervals 0 derives the Hermite intervals a side. The "
+		"the band edge; intervals 0 derives the Hermite intervals a side, to "
+		"tolerance against |v| + |w| (0, the default, is the accuracy "
+		"target's default, 5e-7; a run's is [accuracy] Target). The "
 		"run's own is the one [source]'s BandEdge* keys and the degree make." )
-		.def( py::init( []( double alpha, std::string const &kind, int order, int smoothness, int intervals )
+		.def( py::init( []( double alpha, std::string const &kind, int order, int smoothness, int intervals,
+		                    double tolerance )
 		      {
 		          meq::BandEdgeOptions options;
 		          options.alpha = alpha;
 		          options.edgeOrder = order;
 		          options.smoothness = smoothness;
 		          options.intervals = intervals;
+		          options.tolerance = tolerance;
 		          if ( kind != "vanishing" && kind != "held" )
 		              throw py::value_error( "meq.BandExtension: kind is 'vanishing' or 'held', not '" + kind + "'" );
 		          try
@@ -886,7 +895,8 @@ PYBIND11_MODULE( _meq, m )
 		          }
 		      } ),
 		      py::arg( "alpha" ), py::arg( "kind" ), py::kw_only(), py::arg( "order" ),
-		      py::arg( "smoothness" ) = 1, py::arg( "intervals" ) = 0 )
+		      py::arg( "smoothness" ) = 1, py::arg( "intervals" ) = 0,
+		      py::arg( "tolerance" ) = 0.0 )
 		.def_static( "kind_of_slot", []( std::string const &slot )
 		      {
 		          return meq::bandEdgeKindOfSlot( slot ) == meq::BandEdgeKind::Vanishing ? "vanishing" : "held";
@@ -1153,7 +1163,44 @@ PYBIND11_MODULE( _meq, m )
 		                          { static_cast<py::ssize_t>( s.held->midplaneGaugeCrossings.size() ) } );
 		      },
 		      "R_0 at each of midplane_gauge_knots, the border unknowns of the "
-		      "solve's Newton. A warm resolve starts its knots here." );
+		      "solve's Newton. A warm resolve starts its knots here." )
+		.def_property_readonly( "content_prefactors", []( Snapshot const &s )
+		      {
+		          py::dict out;
+		          for ( auto const &entry : s.held->contentPrefactors )
+		          {
+		              std::vector<double> psi, value, slope;
+		              for ( meq::Knot const &knot : entry.second )
+		              {
+		                  psi.push_back( knot.psi );
+		                  value.push_back( knot.value );
+		                  slope.push_back( knot.derivative );
+		              }
+		              py::ssize_t const n = static_cast<py::ssize_t>( psi.size() );
+		              out[ py::str( entry.first ) ] = py::make_tuple( numbers( psi, { n } ), numbers( value, { n } ),
+		                                                               numbers( slope, { n } ) );
+		          }
+		          return out;
+		      },
+		      "A content-driven session's midplane densities N_s by species: ( Psi, "
+		      "N_s, dN_s/dPsi ) at the Hermite knots the content rows solved for, "
+		      "in m^-3. Empty off a content-driven session." )
+		.def_property_readonly( "delivered_contents", []( Snapshot const &s )
+		      {
+		          py::dict out;
+		          for ( auto const &entry : s.held->deliveredContents )
+		              out[ py::str( entry.first ) ] =
+		                  numbers( entry.second, { static_cast<py::ssize_t>( entry.second.size() ) } );
+		          return out;
+		      },
+		      "A content-driven session's delivered contents by species, a "
+		      "diagnostic: on each of lines()'s lines, V' < n_s > per unit psi_n "
+		      "from this state's own density along the line. The content rows "
+		      "hold the content in the volume's Galerkin sense, so each line's "
+		      "differs from the content asked for by the rows' error: about "
+		      "1e-2 at degree 2 and 2e-3 at degree 3, worst at the band's outer "
+		      "edge, and not falling as the mesh is refined. Contents held line "
+		      "by line, to MEQ's accuracy target, are a later stage's (MC-7b)." );
 
 	py::class_<Session>( m, "Session",
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
@@ -1216,7 +1263,7 @@ PYBIND11_MODULE( _meq, m )
 		      "Solve again with these tables, warm from `warm` (a Snapshot of this "
 		      "session) or the state the session holds. `profiles` maps slots to "
 		      "meq.Table or meq.BandTable, the rest standing as they were; "
-		      "`species` is the content -- {name: {'maxwellians': [{'density', "
+		      "`species` is the content -- {name: {'maxwellians': [{'content' or 'density', "
 		      "'temperature', 'rotation'}], 'numerical': {...}}}, each profile a "
 		      "meq.BandTable -- and `potential` ( s, BandTable ), phi( psi_N, s ); "
 		      "what MEQ's source cannot read yet is refused. A resolve that fails "

@@ -26,6 +26,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -121,6 +122,23 @@ namespace meq
 		/// starts its knots here, verbatim.
 		std::vector<double> midplaneGaugeKnots;
 		std::vector<double> midplaneGaugeCrossings;
+
+		/// A CONTENT-DRIVEN SESSION's midplane densities, N_s( Psi ), by
+		/// species name, as the Hermite knots the content rows solved for at
+		/// this state (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3): the
+		/// prefactor n-hat_s MEQ returns beside the slots, in m^-3. Empty
+		/// off a content-driven session.
+		std::map<std::string, std::vector<Knot>> contentPrefactors;
+		/// THE CONTENTS THIS STATE DELIVERS, line by line: on each of
+		/// mirror's lines, by species name, 2 pi |psi_bnd - psi_inner|
+		/// times the integral of n_s dl/B along it -- V' < n_s > per unit
+		/// psi_N, Clenshaw-Curtis on each half at the line's own nodes, n_s
+		/// the source's at each node. A diagnostic beside the slots
+		/// (MANTA-EQUILIBRIUM-PLAN.md section 8.5.9): the content rows hold
+		/// the content in the volume's Galerkin sense, so each line's is the
+		/// asked-for content only to the rows' error (section 8.5.3). Empty
+		/// off a content-driven session.
+		std::map<std::string, std::vector<double>> deliveredContents;
 
 		/// The Newton steps the solve that produced it took: zero for a
 		/// resolve that started at its answer.

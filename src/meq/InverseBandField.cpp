@@ -60,6 +60,18 @@ namespace
 					                          "(LAPACK dgetrf info " + std::to_string( info ) + ")" );
 			}
 
+			void solveTransposed( double *rhs ) const override
+			{
+				// The stored matrix is J^T as it lies: J^T x = b is dgetrs 'N'.
+				char plain = 'N';
+				int one = 1, info = 0, size = n;
+				Threads const scope( threads );
+				dgetrs_( &plain, &size, &one, const_cast<double *>( stored.data() ), &size,
+				         const_cast<int *>( pivots.data() ), rhs, &size, &info );
+				if ( info != 0 )
+					throw std::runtime_error( "meq::lapackDenseSolver: LAPACK dgetrs info " + std::to_string( info ) );
+			}
+
 			void solve( double *rhs ) const override
 			{
 				char transposed = 'T';
@@ -455,6 +467,9 @@ meq::InverseBandProblem meq::sourceFreeBandProblem( meq::BandFlux flux, double p
 		dFdR.assign( radius.size(), 0.0 );
 		dFdZ.assign( radius.size(), 0.0 );
 	};
+	problem.sourcePsiSlope = []( std::vector<double> const &, std::vector<double> const &,
+	                             std::vector<double> const &radius, std::vector<double> const &,
+	                             std::vector<double> &dFdPsi ) { dFdPsi.assign( radius.size(), 0.0 ); };
 	problem.lowerEnd = meq::polygonEnd( ends.lowerRadius, ends.lowerZ );
 	problem.upperEnd = meq::polygonEnd( ends.upperRadius, ends.upperZ );
 	return problem;
