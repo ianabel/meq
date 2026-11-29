@@ -26,7 +26,7 @@ import meq
 import netCDF4
 import pytest
 
-from harness import (EXAMPLES, FIXTURES, SOURCE, compare, fresh, run_binary, run_module)
+from harness import (DRIVER, EXAMPLES, FIXTURES, SOURCE, compare, fresh, run_binary, run_module)
 
 # ---- the binary and the module, file for file ----------------------------------
 
@@ -264,6 +264,49 @@ def test_an_anisotropic_mirror_from_a_dict_is_the_file():
     assert abs(peak) > 0.29
     assert gap_R < 0.02 * abs(peak)
     assert gap_Z < 0.02 * abs(peak)
+
+    # THE ANSWER'S MIDPLANE CROSSING, R_0( Psi ), integrated from q with
+    # 1 - Delta divided out (what the band-edge report and the .nc's midplane
+    # densities read), against psi*'s own crossing on the same line: at
+    # Psi = 1/2 the two agree to the discretisation, where the slope
+    # integrated undivided would put it ( 1 - Delta ) times as far from the
+    # inner label as it is.
+    os.chdir(here_dir)
+    try:
+        crossing = eq.midplane_crossing()
+    finally:
+        os.chdir(previous)
+    knots = numpy.asarray(crossing["Psi"])
+    order = numpy.argsort(knots)
+    integrated = float(numpy.interp(0.5, knots[order], numpy.asarray(crossing["R"])[order]))
+    print(f"  R_0( 1/2 ): integrated from q {integrated:.6f}, psi*'s {R0:.6f}, "
+          f"{abs(integrated - R0) / (R0 - 0.1):.1e} of the inner label's distance")
+    assert abs(integrated - R0) < 0.02 * abs(peak) * (R0 - 0.1)
+
+
+def test_an_anisotropic_run_refuses_what_reads_q_as_b():
+    """Beside [source.anisotropy], meq refuses --device (no anisotropy has a
+    device route) and --vtk (its B is q relabelled), each at configuration
+    with exit 1; and meq-convert makes no VTK of the run's .nc, refusing
+    --vtk by exit 1 and writing the GLVis files alone by default."""
+    where = fresh("anisotropic-reads-q")
+    toml = anisotropic_mirror(where)
+    assert run_binary(toml, where, wrapper=True) == 0
+    for extra, phrase in ((["--device", "cpu"], "is not solved under --device"),
+                          (["--vtk"], "--vtk draws B")):
+        done = subprocess.run([DRIVER, str(toml), "--mesh-ready"] + extra, cwd=where,
+                              capture_output=True, text=True)
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert "[source.anisotropy]" in done.stderr and phrase in done.stderr, done.stderr
+    convert = str(pathlib.Path(DRIVER).parent / "meq-convert")
+    done = subprocess.run([convert, "--vtk", "mirror-rotating.nc"], cwd=where, capture_output=True,
+                          text=True)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "anisotropic" in done.stderr
+    done = subprocess.run([convert, "mirror-rotating.nc"], cwd=where, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (where / "mirror-rotating_grad_psi.gf").exists()
+    assert not (where / "mirror-rotating").exists(), "meq-convert drew an anisotropic run's VTK"
 
 
 @pytest.mark.parametrize("key", ["DpParDpsin", "FastFraction"])
