@@ -520,6 +520,26 @@ namespace meq
 			 */
 			void fSlopes( double radius, double z, double psi, double &dFdR, double &dFdZ ) const;
 
+			/// f(), dFdPsi() and fSlopes() at one point: evaluate()'s answer.
+			struct PointEvaluation
+			{
+				double f = 0.0;
+				double dFdPsi = 0.0;
+				double dFdR = 0.0;
+				double dFdZ = 0.0;
+			};
+
+			/**
+			 * f(), dFdPsi() AND, WITH @a slopes, fSlopes() AT ONE POINT, FROM ONE
+			 * READ OF THE PROFILES, ONE CLOSURE AND ONE PRESSURE -- each equal to
+			 * the separate call's to the bit, since those three are this. What a
+			 * caller reading F and its derivatives at the same point calls (the
+			 * cut rule's inside points, NormalisedRotatingSource::
+			 * evaluateInsidePlasma()): the separate calls would each read every
+			 * profile, solve the closure and sum the pressure again.
+			 */
+			void evaluate( double radius, double z, double psi, PointEvaluation &out, bool slopes = true ) const;
+
 			/// Every species' temperature and density, omega and g g'.
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
@@ -595,9 +615,33 @@ namespace meq
 				std::array<double, maxSpecies> exponentDoublePrime;
 			};
 
+			/*
+			 * EVERY PROFILE THE CLOSURE AND THE PRESSURE READ, AT ONE psi, read
+			 * once each through Profile::valueAndDerivatives() -- one interval
+			 * search a table, where reading each level by its own call
+			 * searched three times and the closure, the pressure and the
+			 * slopes each read again. The closures below take it rather than
+			 * reading a profile themselves.
+			 */
+			struct Samples
+			{
+				std::array<double, maxSpecies> t;
+				std::array<double, maxSpecies> tPrime;
+				std::array<double, maxSpecies> tDoublePrime;
+				std::array<double, maxSpecies> n;
+				std::array<double, maxSpecies> nPrime;
+				std::array<double, maxSpecies> nDoublePrime;
+				// omega and its two derivatives, zero without rotation.
+				double w0;
+				double wPrime0;
+				double wDoublePrime0;
+			};
+
+			Samples sampleAt( double psi ) const;
 			State stateAt( double radius, double psi ) const;
-			State closedFormState( double radius, double psi ) const;
-			State rootFindState( double radius, double psi ) const;
+			State stateFrom( Samples const & x, double radius, double psi ) const;
+			State closedFormState( Samples const & x, double radius, double psi ) const;
+			State rootFindState( Samples const & x, double radius, double psi ) const;
 
 			// ( R^2 - R_*^2 )/2 and its two psi-derivatives at fixed R, R_* the
 			// gauge's radius: the constant R_ref, whose derivatives vanish, or
@@ -608,6 +652,9 @@ namespace meq
 
 			// p, dp/dpsi and d2p/dpsi2 at fixed R, from a State.
 			void pressureFrom( State const & state, double psi,
+				double & p, double & pPrime, double & pDoublePrime ) const;
+			// The same on the profiles' Samples at that psi.
+			void pressureFrom( State const & state, Samples const & x,
 				double & p, double & pPrime, double & pDoublePrime ) const;
 
 			std::vector<Species> speciesData;
@@ -754,6 +801,10 @@ namespace meq
 			/// RotatingSource::fSlopes() at Psi, scaled as f() is.
 			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
 			                          double &dFdZ ) const override;
+			/// The four above from one RotatingSource::evaluate() at Psi,
+			/// each to the bit.
+			void evaluateInsidePlasma( double radius, double z, double psi, unsigned parts,
+			                           InsideEvaluation &out ) const override;
 
 			/// @throws std::invalid_argument if psi_ax is not finite or is zero:
 			///         Psi = psi/psi_ax is undefined there, and a solver that has

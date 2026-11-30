@@ -122,6 +122,23 @@ namespace meq
 			/// Jacobian that is one-sided. Nothing has measured what that costs.
 			virtual double doublePrime( double psi ) const = 0;
 
+			/**
+			 * operator(), prime() AND doublePrime() AT ONE psi, EACH EQUAL TO
+			 * THE SEPARATE CALL'S TO THE BIT. What a source that reads all three
+			 * levels at every quadrature point calls (meq::RotatingSource):
+			 * a table answers them from one interval search, where three calls
+			 * search three times. The default makes the three calls; a profile
+			 * that overrides it must keep the bit-for-bit agreement, which
+			 * ProfilesTests holds every override to.
+			 */
+			virtual void valueAndDerivatives( double psi, double &value, double &slope,
+			                                  double &curvature ) const
+			{
+				value = ( *this )( psi );
+				slope = prime( psi );
+				curvature = doublePrime( psi );
+			}
+
 			/// Widens @a out by how far reading this profile over
 			/// [ low, high ] of its argument goes past its tables' ends. The
 			/// default reads no table.
@@ -262,6 +279,9 @@ namespace meq
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
 			double doublePrime( double psi ) const override;
+			/// The profile underneath's, each level times the scale.
+			void valueAndDerivatives( double psi, double &value, double &slope,
+			                          double &curvature ) const override;
 			void tableReach( double low, double high, TableReach &out ) const override;
 
 			/// The profile underneath, unscaled.
@@ -358,6 +378,11 @@ namespace meq
 			/// findInterval() decides which side a knot belongs to and the answer
 			/// there is that interval's, not an average. See Profile::doublePrime.
 			double doublePrime( double psi ) const override;
+			/// The three above from one interval search: they share the
+			/// interval and its local coordinate, and each is the separate
+			/// call's to the bit.
+			void valueAndDerivatives( double psi, double &value, double &slope,
+			                          double &curvature ) const override;
 			void tableReach( double low, double high, TableReach &out ) const override;
 
 			/// Write the table in the format fromStream() reads, at enough
@@ -422,10 +447,26 @@ namespace meq
 
 		private:
 			// Index of the interval containing psi, clamped into
-			// [ 0, numIntervals() - 1 ] for a psi outside the table.
+			// [ 0, numIntervals() - 1 ] for a psi outside the table:
+			// std::upper_bound's answer, which on equally spaced knots is
+			// reached from one multiply and a correction of at most a knot
+			// (indexKnots()).
 			std::size_t findInterval( double psi ) const;
 
+			// The interval's cubic at psi, inside the table: value, slope
+			// and curvature as HermiteCubicSpline's three calls give them, to
+			// the operation, with no cubic built.
+			void intervalValues( std::size_t i, double psi, double &value, double &slope,
+			                     double &curvature ) const;
+
+			// Whether the knots are equally spaced (uniformKnots()), and the
+			// first knot and the inverse spacing findInterval() guesses from.
+			void indexKnots();
+
 			std::vector<Knot> knotData;
+			bool equallySpaced = false;
+			double firstKnot = 0.0;
+			double inverseSpacing = 0.0;
 	};
 
 	/**
@@ -468,6 +509,10 @@ namespace meq
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
 			double doublePrime( double psi ) const override;
+			/// The three above, each to the bit, from one interval search
+			/// inside the table.
+			void valueAndDerivatives( double psi, double &value, double &slope,
+			                          double &curvature ) const override;
 
 			/// Nothing: the end pieces are the function, not a continuation.
 			void tableReach( double low, double high, TableReach &out ) const override;
@@ -574,6 +619,9 @@ namespace meq
 			/// Continuous: the spline is C^2, so unlike SplineProfile's this does
 			/// not jump at a knot.
 			double doublePrime( double psi ) const override;
+			/// The three above from one CardinalSpline::evaluate().
+			void valueAndDerivatives( double psi, double &value, double &slope,
+			                          double &curvature ) const override;
 
 			CardinalSpline const & basis() const;
 			std::vector<double> const & values() const;

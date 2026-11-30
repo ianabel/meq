@@ -2421,11 +2421,16 @@ namespace
 			CutIntegrand out;
 			out.inside = [ &source ]( double radius, double z, double psi, double *gradient )
 			{
-				source.fInsidePlasmaSlopes( radius, z, psi, gradient[ 0 ], gradient[ 1 ] );
-				gradient[ 0 ] = -gradient[ 0 ];
-				gradient[ 1 ] = -gradient[ 1 ];
-				gradient[ 2 ] = -source.dFdPsiInsidePlasma( radius, z, psi );
-				return -source.fInsidePlasma( radius, z, psi );
+				// One evaluation for all four, each the separate call's to the
+				// bit (NormalisedSource::evaluateInsidePlasma()).
+				NormalisedSource::InsideEvaluation at;
+				source.evaluateInsidePlasma( radius, z, psi,
+				                             NormalisedSource::insideValue | NormalisedSource::insideReaction
+				                             | NormalisedSource::insideSlopes, at );
+				gradient[ 0 ] = -at.dFdR;
+				gradient[ 1 ] = -at.dFdZ;
+				gradient[ 2 ] = -at.dFdPsi;
+				return -at.f;
 			};
 			out.outside = [ &source ]( double radius, double z, double *gradient )
 			{
@@ -2526,10 +2531,13 @@ namespace
 			double const z = point( 1 );
 			double const psi = shape*elfun;
 			double const weight = p.weight*tr.Weight();
+			NormalisedSource::InsideEvaluation at;
+			normalised->evaluateInsidePlasma( radius, z, psi, ( elvect ? NormalisedSource::insideValue : 0u )
+			                                                  | ( elmat ? NormalisedSource::insideReaction : 0u ), at );
 			if ( elvect )
-				addVector( -weight*normalised->fInsidePlasma( radius, z, psi )/radius );
+				addVector( -weight*at.f/radius );
 			if ( elmat )
-				addMatrix( -reactionWeight*weight*normalised->dFdPsiInsidePlasma( radius, z, psi )/radius );
+				addMatrix( -reactionWeight*weight*at.dFdPsi/radius );
 		}
 
 		if ( elvect )
