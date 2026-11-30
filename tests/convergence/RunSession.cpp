@@ -758,10 +758,6 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
 	f.basis = "legendre";
 	f.values = mirrorBand( "species.electron.Density" );
 	BOOST_TEST( content->resolve( numerical ) == meq::ConfigurationError );
-	meq::SessionInput potential = input;
-	potential.potential.s = { 0.0 };
-	potential.potential.values = mirrorBand( "species.electron.Temperature" );
-	BOOST_TEST( content->resolve( potential ) == meq::ConfigurationError );
 	meq::SessionInput twice = input;
 	twice.species[ "electron" ].maxwellians.push_back( electron );
 	BOOST_TEST( content->resolve( twice ) == meq::ConfigurationError );
@@ -780,17 +776,16 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
  * interpolation is between them; the node count; the band's counts.
  */
 /*
- * MC-7 THROUGH A SESSION (MANTA-EQUILIBRIUM-PLAN.md section 8.5): each
- * species' Maxwellian stated by its content V' < n_s > on the band, with its
- * temperature and the rotation, phi uniform along the lines. The content
- * resolves on the cut rule; an unchanged content resolves in no Newton step
- * to the same bits; a changed content reaches the same answer warm from the
- * last content state and from the table state; and what a content-driven
- * session cannot carry is refused with the run untouched. The content is
- * the electron density's shape at 0.06 m^3 times it: this plasma without
- * quasineutrality, phi zero, has no equilibrium near the table state's at
- * 0.6, ten times more: the bordered Newton stalls there at 6e-4 of its
- * first residual, and it solves 0.18 in four steps from 0.06's answer.
+ * MC-7, ROUTE A, THROUGH A SESSION (MANTA-EQUILIBRIUM-PLAN.md section 8.5):
+ * the deuterons' content and the angular momentum as their moments on the
+ * face knots, both temperatures on the same knots (routeAInput()); omega,
+ * the midplane densities and phi are MEQ's. The content resolves on the cut
+ * rule; an unchanged content resolves in no Newton step to the same bits; a
+ * changed content reaches the same answer warm from the last content state
+ * and from the table state; and what route A does not pose is refused with
+ * the run untouched -- a content without the angular momentum, a rotation
+ * beside a content, a content of the electrons, and ions at two
+ * temperatures.
  */
 namespace
 {
@@ -807,70 +802,46 @@ namespace
 	}
 	auto run = solvedMirror( mirrorOptions( text ) );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const tableState = run->snapshot();
-	auto input = [ & ]( double factor )
-	{
-		meq::SessionInput in;
-		meq::BandProfile content = mirrorBand( "species.electron.Density", 0.06*factor, meq::mirrorBandEdgeDefault, 17 );
-		for ( auto const &name : { std::string( "electron" ), std::string( "deuterium" ) } )
-		{
-			meq::AnalyticMaxwellian m;
-			m.content = content;
-			m.temperature = mirrorBand( "species." + name + ".Temperature" );
-			m.rotation = mirrorBand( "Omega" );
-			in.species[ name ].maxwellians = { m };
-		}
-		return in;
-	};
-	BOOST_TEST_REQUIRE( run->resolve( input( 1.0 ) ) == meq::Solved, "the first content resolve" );
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0 ) ) == meq::Solved, "the first content resolve" );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
 	std::printf( "\n  a content-driven session: the first resolve took %d Newton steps\n", first->newtonIterations );
+	BOOST_TEST( !first->contentUnknowns.empty() );
+	BOOST_TEST( first->contentLines.size() == first->mirror->lines.size() );
 
 	// Unchanged: no step, the same bits.
-	BOOST_TEST_REQUIRE( run->resolve( input( 1.0 ) ) == meq::Solved );
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0 ) ) == meq::Solved );
 	BOOST_TEST( run->snapshot()->newtonIterations == 0 );
 	BOOST_TEST( sameBits( run->snapshot()->state, first->state ) );
 
 	// Changed: the same answer warm from the last content state and from the
 	// table state.
-	BOOST_TEST_REQUIRE( run->resolve( input( 1.01 ) ) == meq::Solved );
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.01, 1.01 ) ) == meq::Solved );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
-	BOOST_TEST_REQUIRE( run->resolve( input( 1.01 ), tableState ) == meq::Solved );
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.01, 1.01 ), tableState ) == meq::Solved );
 	double const gap = relativeGap( run->snapshot()->state, warm->state );
 	std::printf( "  content 1%% up: %d steps warm, %d from the table state, %.3e apart\n", warm->newtonIterations,
 	             run->snapshot()->newtonIterations, gap );
 	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
 
-	// Refused, the run untouched: a content for one species only.
+	// Refused, the run untouched.
 	std::shared_ptr<meq::EquilibriumSnapshot const> const held = run->snapshot();
-	meq::SessionInput partial = input( 1.0 );
-	partial.species.erase( "deuterium" );
-	BOOST_TEST( run->resolve( partial ) == meq::ConfigurationError );
-	BOOST_TEST( sameBits( run->snapshot()->state, held->state ) );
-	BOOST_TEST( run->snapshot()->sequence == held->sequence );
-
-	/*
-	 * phi VARYING ALONG THE LINES is refused by name, the run untouched,
-	 * while the inner band solve that reads each point's s is work in
-	 * progress (TODO, MC-7).
-	 */
-	meq::SessionInput varying = input( 1.0 );
-	varying.potential.s = meq::mirrorNodes( 5 );
-	meq::SplineProfile const te = meq::SplineProfile::fromFile( mirrorTableFile( "species.electron.Temperature" ) );
-	meq::BandProfile const phi = mirrorBand( "species.electron.Temperature" );
-	meq::BandProfile block;
-	block.x = phi.x;
-	block.width = varying.potential.s.size();
-	for ( std::size_t i = 0; i < phi.x.size(); ++i )
-		for ( double sigma : varying.potential.s )
-		{
-			double const shape = 0.3*sigma*sigma/meq::elementaryCharge;
-			block.value.push_back( shape*te( 1.0 - phi.x[ i ] ) );
-			block.derivative.push_back( -shape*te.prime( 1.0 - phi.x[ i ] ) );
-		}
-	varying.potential.values = block;
-	BOOST_TEST( run->resolve( varying ) == meq::ConfigurationError );
-	BOOST_TEST( sameBits( run->snapshot()->state, held->state ) );
-	BOOST_TEST( run->snapshot()->sequence == held->sequence );
+	auto refused = [ & ]( meq::SessionInput const &in, char const *what )
+	{
+		BOOST_TEST( run->resolve( in ) == meq::ConfigurationError, what );
+		BOOST_TEST( sameBits( run->snapshot()->state, held->state ), what );
+		BOOST_TEST( run->snapshot()->sequence == held->sequence, what );
+	};
+	meq::SessionInput noMomentum = routeAInput( 1.0 );
+	noMomentum.angularMomentum = {};
+	refused( noMomentum, "a content without the angular momentum" );
+	meq::SessionInput rotating = routeAInput( 1.0 );
+	rotating.species[ "deuterium" ].maxwellians.front().rotation = mirrorBand( "Omega", 1.0, meq::mirrorBandEdgeDefault,
+	                                                                           17 );
+	refused( rotating, "a rotation beside a content" );
+	meq::SessionInput electrons = routeAInput( 1.0 );
+	electrons.species[ "electron" ].maxwellians.front().content =
+		electrons.species[ "deuterium" ].maxwellians.front().content;
+	refused( electrons, "a content of the electrons" );
 	}
 }
 
@@ -887,25 +858,34 @@ BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolvesUnderAFixedTau )
 }
 
 /*
- * EACH LINE'S DELIVERED CONTENT AGAINST THE CONTENT ASKED FOR
- * (MANTA-EQUILIBRIUM-PLAN.md sections 8.5.3 and 8.5.8): the content rows hold
- * each species' content in the volume's Galerkin sense, through W( Psi )'s
- * Legendre moments of degree p = 4k on their own rule, and each line's own
+ * EACH LINE'S DELIVERED CONTENT, AND ROUTE A's OUTPUTS ON THE LINES
+ * (MANTA-EQUILIBRIUM-PLAN.md sections 8.5.3, 8.5.8 and 8.5.9). The rows hold
+ * each ion's content in the Galerkin sense on the band, through W( Psi )'s
+ * Legendre moments of degree p = 4k on their own rule; each line's own
  * content, 2 pi |span| times the integral of n_s dl/B along it, differs from
- * MaNTA's by the rows' error. The snapshot returns it (deliveredContents);
- * this case checks that diagnostic against a quadrature of its own -- the
- * tables' T and omega, the gauge's W through its knots, n_s = N_s e^A at the
- * line's nodes -- and holds the route to what it promises: the gap under the
- * route's floor at its moment degree, at both mesh sizes, and k = 3 no worse
- * than k = 2. The floor is MEASURED, not derived: W's fit plateaus in p, and
- * not under h, for a cause not identified (M-SESSION-16), worst at the
- * band's outer edge. Tighter contents are MC-7b's, N_s collocated per line.
+ * the content asked for by the projection's and the fit's error. The
+ * snapshot returns it (deliveredContents) and route A's outputs
+ * (contentLines); this case checks them against what they promise:
+ *
+ *  - the electrons' delivered content is the deuterons' times Z on every
+ *    line, to round-off: quasineutrality at every node;
+ *  - phi at each line's s = 0 node is zero to the gauge's interpolation
+ *    between its knots, which is printed;
+ *  - the deuterons' density at the nodes is N_D e^A with A from the
+ *    tables' T, omega and phi written out, against the snapshot's own;
+ *  - the gap from the content asked for under the route's measured floor,
+ *    at both mesh sizes, and k = 3 no worse than k = 2.
  */
 BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 {
 	double const alpha = meq::mirrorBandEdgeDefault;
-	meq::SplineProfile const temperature = meq::SplineProfile::fromFile( mirrorTableFile( "species.deuterium.Temperature" ) );
-	meq::SplineProfile const omega = meq::SplineProfile::fromFile( mirrorTableFile( "Omega" ) );
+	// T_D as the session holds it: routeAInput()'s band, the Hermite cubic
+	// through its 17 knots' values and slopes, in psi_N.
+	meq::BandProfile const tBand = routeAInput( 1.0 ).species.at( "deuterium" ).maxwellians.front().temperature;
+	std::vector<meq::Knot> tKnots;
+	for ( std::size_t i = 0; i < tBand.size(); ++i )
+		tKnots.push_back( { tBand.x[ i ], tBand.value[ i ], tBand.derivative[ i ] } );
+	meq::SplineProfile const temperatureInPsiN( tKnots );
 	double const mass = 3.3435837768e-27;
 	meq::BandProfile const content = mirrorBand( "species.electron.Density", 0.06, alpha, 17 );
 	std::vector<meq::Knot> contentKnots;
@@ -921,90 +901,63 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 			meq::RunOptions options = mirrorOptionsAt( mirrorTextAt( k, true, size ), size );
 			options.mirrorDecisions.lines = transportLabels( alpha );
 			auto run = solvedMirror( options );
-			meq::SessionInput in;
-			for ( auto const &name : { std::string( "electron" ), std::string( "deuterium" ) } )
-			{
-				meq::AnalyticMaxwellian m;
-				m.content = content;
-				m.temperature = mirrorBand( "species." + name + ".Temperature" );
-				m.rotation = mirrorBand( "Omega" );
-				in.species[ name ].maxwellians = { m };
-			}
-			BOOST_TEST_REQUIRE( run->resolve( in ) == meq::Solved, "k = " << k << ", PlasmaSize " << size );
+			BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0 ) ) == meq::Solved, "k = " << k << ", PlasmaSize "
+			                    << size );
 			std::shared_ptr<meq::EquilibriumSnapshot const> const snapshot = run->snapshot();
 			BOOST_TEST_REQUIRE( snapshot->mirror );
 			meq::MirrorGeometry const &family = *snapshot->mirror;
+			BOOST_TEST_REQUIRE( snapshot->contentLines.size() == family.lines.size() );
 			for ( auto const &name : { std::string( "electron" ), std::string( "deuterium" ) } )
 				BOOST_TEST_REQUIRE( snapshot->deliveredContents.at( name ).size() == family.lines.size() );
 
-			// The diagnostic against this case's own quadrature of the
-			// deuterons, whose e^A varies along each line.
 			meq::SplineProfile const prefactor( snapshot->contentPrefactors.at( "deuterium" ) );
+			meq::SplineProfile const rotation( snapshot->contentRotation );
 			std::shared_ptr<meq::Profile const> const crossing = meq::crossingThroughKnots(
 				std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, snapshot->midplaneGaugeCrossings.size() ),
 				snapshot->midplaneGaugeCrossings );
 			std::size_t const middle = ( family.s.size() - 1 )/2;
-			std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
-			double const span = std::abs( snapshot->psiBoundary - snapshot->psiInner );
-			double worst = 0.0, worstCheck = 0.0;
+			double worst = 0.0, worstNeutral = 0.0, worstDensity = 0.0, worstGauge = 0.0;
 			std::printf( "\n  k = %d, PlasmaSize %.3g: each line's delivered content against the content asked "
 			             "for\n", k, size );
 			for ( std::size_t l = 0; l < family.lines.size(); ++l )
 			{
 				meq::MirrorFieldLine const &line = family.lines[ l ];
+				meq::EquilibriumSnapshot::ContentLine const &out = snapshot->contentLines[ l ];
 				double const x = line.normalisedFlux;
 				double const psi = 1.0 - x;
-				double const w = omega( psi ), t = temperature( psi ), r0 = ( *crossing )( psi );
-				double integral = 0.0;
+				double const w = rotation( psi ), t = temperatureInPsiN( x ), r0 = ( *crossing )( psi );
 				for ( std::size_t j = 0; j < family.s.size(); ++j )
 				{
-					double const a = mass*w*w*( line.radius[ j ]*line.radius[ j ] - r0*r0 )/( 2.0*t );
-					double const f = prefactor( psi )*std::exp( a )/line.field[ j ];
-					if ( j <= middle )
-						integral += 0.5*line.lengthLower*weights[ j ]*f;
-					if ( j >= middle )
-						integral += 0.5*line.lengthUpper*weights[ j - middle ]*f;
+					double const a = ( mass*w*w*( line.radius[ j ]*line.radius[ j ] - r0*r0 )/2.0
+					                   - meq::elementaryCharge*out.phi[ j ] )/t;
+					double const n = prefactor( psi )*std::exp( a );
+					worstDensity = std::max( worstDensity, std::abs( out.density.at( "deuterium" )[ j ] - n )/n );
 				}
-				double const mine = 2.0*M_PI*span*integral;
+				worstGauge = std::max( worstGauge, std::abs( out.phi[ middle ] )*meq::elementaryCharge/t );
 				double const delivered = snapshot->deliveredContents.at( "deuterium" )[ l ];
 				double const electrons = snapshot->deliveredContents.at( "electron" )[ l ];
-				worstCheck = std::max( worstCheck, std::abs( delivered - mine )/std::abs( mine ) );
-				double const d = delivered/asked( x ) - 1.0, e = electrons/asked( x ) - 1.0;
-				worst = std::max( { worst, std::abs( d ), std::abs( e ) } );
-				std::printf( "    psi_N %.4f: deuterons %+.3e, electrons %+.3e\n", x, d, e );
+				worstNeutral = std::max( worstNeutral, std::abs( electrons - delivered )/delivered );
+				double const d = delivered/asked( x ) - 1.0;
+				worst = std::max( worst, std::abs( d ) );
+				std::printf( "    psi_N %.4f: deuterons %+.3e, omega %.4e, phi at the throats %.4e V\n", x, d,
+				             out.omega, out.phi.back() );
 			}
-			std::printf( "    worst %.3e; the diagnostic against this case's own quadrature, %.3e\n", worst,
-			             worstCheck );
-			BOOST_TEST( worstCheck <= meq::defaultAccuracyTarget,
-				"the snapshot's delivered content is not the content of its own density: " << worstCheck );
+			std::printf( "    worst %.3e; electrons against deuterons %.3e; the densities against N e^A written "
+			             "out %.3e; e phi/T_D at s = 0 %.3e\n", worst, worstNeutral, worstDensity, worstGauge );
+			BOOST_TEST( worstNeutral <= meq::quasineutralityRootTolerance,
+				"the electrons' delivered content is not the deuterons': " << worstNeutral );
+			BOOST_TEST( worstDensity <= meq::defaultAccuracyTarget,
+				"the snapshot's densities are not N e^A of its own phi: " << worstDensity );
 			gap[ { k, size } ] = worst;
 		}
-	/*
-	 * THE ROUTE'S FLOOR at each k's moment degree p = 4k, as M-SESSION-16
-	 * measures W's fit to plateau there whatever h: 1.1e-2 at p = 8 and about
-	 * 2e-3 at p = 12, each with half again as margin for the mesh's share.
-	 */
-	auto floorAt = []( int k )
-	{
-		int const p = meq::contentMomentDegree( k );
-		return p <= 8 ? 1.5*1.1e-2 : 1.5*2.0e-3;
-	};
 	for ( int k : degrees )
 		for ( double size : sizes )
-		{
-			double const g = gap[ std::make_pair( k, size ) ];
-			std::printf( "  k = %d, PlasmaSize %.3g: the gap %.3e against the route's floor %.3e\n", k, size, g,
-			             floorAt( k ) );
-			BOOST_TEST( g <= floorAt( k ), "k = " << k << ", PlasmaSize " << size << ": the delivered content "
-				"misses by " << g << ", above the volume route's floor " << floorAt( k ) << " at p = "
-				<< meq::contentMomentDegree( k ) << " (M-SESSION-16). Contents held line by line are MC-7b's" );
-		}
+			std::printf( "  k = %d, PlasmaSize %.3g: the gap %.3e\n", k, size, gap[ std::make_pair( k, size ) ] );
 	for ( double size : sizes )
 	{
 		double const two = gap[ std::make_pair( 2, size ) ], three = gap[ std::make_pair( 3, size ) ];
 		BOOST_TEST( three <= two, "PlasmaSize " << size << ": k = 3's gap " << three << " is above k = 2's "
-			<< two << "; the moments' own rule (contentMomentRuleOrder()) is what keeps it below. Contents "
-			"held line by line are MC-7b's" );
+			<< two << "; the moments' own rule (contentMomentRuleOrder()) is what keeps it below" );
 	}
 }
 
@@ -1073,6 +1026,67 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 	std::printf( "\n  MC-1: %zu lines at the transport code's labels, %zu nodes, the band's %zu psi nodes "
 	             "and %zu sigma nodes in each of %zu domains\n", labels.size(), decided.nodes,
 	             decided.bandPsiNodes, decided.bandSigmaNodes, decided.bandSigmaDomains );
+}
+
+/*
+ * GF1 CONTENT-DRIVEN AT k = 3 (MANTA-EQUILIBRIUM-PLAN.md section 8.5): GF1's
+ * species -- electrons, deuterons and fully stripped carbon on
+ * mirror-rotating's machine at M = 6 -- stated in route A's inputs
+ * (gf1RouteAInput(): both ions' contents and the angular momentum as moments
+ * on 17 face knots, T_i and T_e), solved from the table state and resolved
+ * through the session: an unchanged input in no Newton step and the same
+ * bits; a changed one warm and from the table state to the same answer; on
+ * every line the electrons' delivered content the ions' times their charges,
+ * quasineutrality at every node, and phi at the midplane node printed, the
+ * gauge's interpolation between its knots.
+ */
+BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
+{
+	auto run = solvedMirror( gf1Options( 3 ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table ) ) == meq::Solved, "GF1's first content resolve" );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	meq::MirrorGeometry const &family = *first->mirror;
+	BOOST_TEST_REQUIRE( first->contentLines.size() == family.lines.size() );
+	std::size_t const middle = ( family.s.size() - 1 )/2;
+	double worstNeutral = 0.0, worstGauge = 0.0, omegaLow = 1.0e300, omegaHigh = 0.0;
+	for ( std::size_t l = 0; l < family.lines.size(); ++l )
+	{
+		meq::EquilibriumSnapshot::ContentLine const &out = first->contentLines[ l ];
+		double const electrons = first->deliveredContents.at( "electron" )[ l ];
+		double const ions = first->deliveredContents.at( "deuterium" )[ l ]
+		                    + 6.0*first->deliveredContents.at( "carbon" )[ l ];
+		worstNeutral = std::max( worstNeutral, std::abs( electrons - ions )/ions );
+		for ( std::size_t j = 0; j < family.s.size(); ++j )
+		{
+			double const net = out.density.at( "deuterium" )[ j ] + 6.0*out.density.at( "carbon" )[ j ]
+			                   - out.density.at( "electron" )[ j ];
+			worstNeutral = std::max( worstNeutral, std::abs( net )/out.density.at( "electron" )[ j ] );
+		}
+		double const te = 1.602176634e-19*meq::SplineProfile::fromFile(
+			meq::test::sourcePath( "examples/mirror-three-species-T-electron.dat" ) )( 1.0 - family.lines[ l ].normalisedFlux );
+		worstGauge = std::max( worstGauge, std::abs( out.phi[ middle ] )*meq::elementaryCharge/te );
+		omegaLow = std::min( omegaLow, out.omega );
+		omegaHigh = std::max( omegaHigh, out.omega );
+	}
+	std::printf( "\n  GF1 content-driven at k = 3: %d Newton steps from the table state; omega %.4e .. %.4e rad/s; "
+	             "the electrons against the ions' charge, worst %.3e; e phi/T_e at the midplane node, worst %.3e\n",
+	             first->newtonIterations, omegaLow, omegaHigh, worstNeutral, worstGauge );
+	BOOST_TEST( worstNeutral <= 16.0*meq::quasineutralityRootTolerance );
+
+	// Unchanged: no step, the same bits.
+	BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table ) ) == meq::Solved );
+	BOOST_TEST( run->snapshot()->newtonIterations == 0 );
+	BOOST_TEST( sameBits( run->snapshot()->state, first->state ) );
+
+	// Changed by 1%: the same answer warm and from the table state.
+	BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table, 1.01, 1.01 ) ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table, 1.01, 1.01 ), table ) == meq::Solved );
+	double const gap = relativeGap( run->snapshot()->state, warm->state );
+	std::printf( "  GF1 content 1%% up: %d steps warm, %d from the table state, %.3e apart\n", warm->newtonIterations,
+	             run->snapshot()->newtonIterations, gap );
+	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

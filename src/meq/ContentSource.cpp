@@ -149,7 +149,10 @@ namespace meq
 		unit.check( "meq::ContentBasis" );
 		for ( BandEdgeKind kind : { BandEdgeKind::Vanishing, BandEdgeKind::Held } )
 		{
-			BandEdgeExtension const extension( edge, kind );
+			// The density's extension, and omega's: held, or vanishing at the
+			// order [source] BandEdgeOmegaOrder gives it.
+			BandEdgeExtension const extension = kind == BandEdgeKind::Vanishing
+				? BandEdgeExtension( edge, kind ) : bandEdgeExtensionOf( edge, "Omega" );
 			Extended &out = kind == BandEdgeKind::Vanishing ? vanishing : held;
 			out.knots = knotsInPsi( extension.apply( unit ) );
 			out.shape = std::make_shared<SplineProfile const>( out.knots );
@@ -243,6 +246,42 @@ namespace meq
 			knots[ i ].derivative = d;
 		}
 		return std::make_shared<SplineProfile const>( std::move( knots ) );
+	}
+
+	BandProfile ContentBasis::momentsOf( BandProfile const &profile ) const
+	{
+		if ( profile.x != knotsPsiN || profile.width != 1 )
+			throw std::invalid_argument( "meq::ContentBasis::momentsOf: a profile on the basis's own knots, width one" );
+		profile.check( "meq::ContentBasis::momentsOf" );
+		SplineProfile const f( knotsInPsi( profile ) );
+		// l_j f is a polynomial of degree six on each interval: four Gauss
+		// points are exact.
+		std::vector<double> nodes, weights;
+		gaussLegendre( 4, nodes, weights );
+		std::vector<double> out( size(), 0.0 );
+		std::vector<std::size_t> index;
+		std::vector<double> value, slope;
+		for ( auto const &interval : bandIntervals() )
+		{
+			double const half = 0.5*( interval.second - interval.first );
+			double const middle = 0.5*( interval.second + interval.first );
+			for ( std::size_t g = 0; g < nodes.size(); ++g )
+			{
+				double const at = middle + half*nodes[ g ];
+				double const w = half*weights[ g ]*f( at );
+				basisAt( at, BandEdgeKind::Vanishing, index, value, slope );
+				for ( std::size_t j = 0; j < index.size(); ++j )
+					out[ index[ j ] ] += w*value[ j ];
+			}
+		}
+		BandProfile moments;
+		moments.x = knotsPsiN;
+		for ( std::size_t i = 0; i < knotsPsiN.size(); ++i )
+		{
+			moments.value.push_back( out[ 2*i ] );
+			moments.derivative.push_back( out[ 2*i + 1 ] );
+		}
+		return moments;
 	}
 
 	std::vector<std::pair<double, double>> ContentBasis::bandIntervals() const
@@ -574,18 +613,28 @@ namespace meq
 		double const hPrime = -r0*crossing->prime( x );
 		double const omega = ( *omegaProfile )( x );
 		double const omegaPrime = omegaProfile->prime( x );
+		std::array<double, maxSpecies> t{}, tPrime{}, nRef{}, nPrime{}, z{}, m{};
+		bool cold = false, empty = true;
+		for ( std::size_t s = 0; s < n; ++s )
+		{
+			t[ s ] = ( *speciesData[ s ].temperature )( x );
+			nRef[ s ] = ( *prefactors[ s ] )( x );
+			cold = cold || !( t[ s ] > 0.0 );
+			empty = empty && nRef[ s ] == 0.0;
+		}
+		// A temperature vanishing at a label (BandEdgeOptions::slotOrders)
+		// reaches zero only where every density does: no plasma, nothing read.
+		if ( cold && empty )
+			return;
 		double const y = inner.potential( radius, x );
 		out.y = y;
 
-		std::array<double, maxSpecies> t{}, tPrime{}, nRef{}, nPrime{}, z{}, m{};
 		double d = 0.0;
 		for ( std::size_t s = 0; s < n; ++s )
 		{
 			z[ s ] = speciesData[ s ].charge;
 			m[ s ] = speciesData[ s ].mass;
-			t[ s ] = ( *speciesData[ s ].temperature )( x );
 			tPrime[ s ] = speciesData[ s ].temperature->prime( x );
-			nRef[ s ] = ( *prefactors[ s ] )( x );
 			nPrime[ s ] = prefactors[ s ]->prime( x );
 			out.a[ s ] = ( m[ s ]*omega*omega*h - z[ s ]*y )/t[ s ];
 			out.n[ s ] = nRef[ s ]*std::exp( out.a[ s ] );

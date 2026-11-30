@@ -146,6 +146,10 @@ namespace meq
 		 */
 		struct ContentLine
 		{
+			/// The gauge's crossing R_0( Psi ) at the line's label, where phi
+			/// is pinned to zero: the line's midplane radius to the gauge's
+			/// interpolation between its knots.
+			double crossing = 0.0;
 			double omega = 0.0, omegaX = 0.0;
 			std::vector<double> phi, phiX;
 			std::map<std::string, double> prefactor, prefactorX;

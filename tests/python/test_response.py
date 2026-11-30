@@ -1,15 +1,17 @@
 """PythonResponse: meq.Session.apply_response(), MaNTA's tier-1 response (MC-8).
 
 MANTA-EQUILIBRIUM-PLAN.md section 8.5.9: G' dp, the slots MaNTA reads at its
-labels moved along a direction of its inputs, on a content-driven session --
-the session's mirror (tests/data/mirror-rotating.toml) at k = 3, the coupled
-run's degree, under the host's following tau. Asserted: the module's answer
-is meq::Run::applyResponse()'s to the bit, against ContentResponse's probe run
-in a child process on the same inputs; the answer's shape and what a
-direction may name; the refusals, a transpose and a phi varying along the
-lines; and one direction, the electron temperature's, against Richardson's
-extrapolation of differenced resolves, to MEQ's accuracy target. In this
-process, which imports meq first (meq/__init__.py).
+labels and route A's outputs moved along a direction of its inputs -- the
+contents' and the angular momentum's moments, T_i and T_e -- on a
+content-driven session: GF1 (tests/data/mirror-three-species.toml, electrons,
+deuterons and fully stripped carbon) at k = 3, the coupled run's degree,
+under the host's following tau.
+Asserted: the module's answer is meq::Run::applyResponse()'s to the bit,
+against ContentResponse's probe run in a child process on the same inputs;
+the answer's shape and what a direction may name; the refusals, a transpose
+and a part no direction has; and one direction, the electron temperature's,
+against Richardson's extrapolation of differenced resolves, to MEQ's
+accuracy target. In this process, which imports meq first (meq/__init__.py).
 """
 
 import os
@@ -44,6 +46,7 @@ def parse(path):
         rows = numbers(count, 3)
         return meq.BandTable(list(rows[:, 0]), rows[:, 1], rows[:, 2])
 
+    parts = {"dmomentum": "angular_momentum", "dion": "ion_temperature", "delectron": "electron_temperature"}
     while i < len(lines):
         words = lines[i].split()
         i += 1
@@ -57,16 +60,18 @@ def parse(path):
             out["tables"][words[1]] = meq.Table(rows[:, 0], rows[:, 1], rows[:, 2], abscissa=words[2])
         elif kind in ("content", "temperature"):
             out[kind][words[1]] = band(int(words[2]))
-        elif kind == "rotation":
-            out["rotation"] = band(int(words[2]))
+        elif kind == "momentum":
+            out["momentum"] = band(int(words[2]))
+        elif kind == "lines":
+            out["lines"] = list(numbers(int(words[1]), 1)[:, 0])
         elif kind == "direction":
             out["directions"].append({})
         elif kind == "dcontent":
             out["directions"][-1].setdefault("contents", {})[words[1]] = band(int(words[2]))
         elif kind == "dband":
             out["directions"][-1].setdefault("bands", {})[words[1]] = band(int(words[2]))
-        elif kind == "dpotential":
-            out["directions"][-1]["potential"] = ([0.0], band(int(words[2])))
+        elif kind in parts:
+            out["directions"][-1][parts[kind]] = band(int(words[2]))
         elif kind == "dtable":
             count = int(words[2])
             out["directions"][-1].setdefault("tables", {})[words[1]] = list(numbers(count, 1)[:, 0])
@@ -77,12 +82,13 @@ def parse(path):
 
 
 def species_input(dump, temperature=None):
-    """resolve()'s species: each Maxwellian by its content, as the probe's."""
+    """resolve()'s species, route A's: each ion by its content's moments with
+    T_i, the electrons by their temperature alone."""
     temperature = temperature or dump["temperature"]
-    return {name: {"maxwellians": [{"content": dump["content"][name],
-                                    "temperature": temperature[name],
-                                    "rotation": dump["rotation"]}]}
-            for name in dump["content"]}
+    out = {name: {"maxwellians": [{"content": dump["content"][name], "temperature": temperature[name]}]}
+           for name in dump["content"]}
+    out["electron"] = {"maxwellians": [{"temperature": temperature["electron"]}]}
+    return out
 
 
 @pytest.fixture(scope="module")
@@ -99,11 +105,15 @@ def probed():
     old = os.getcwd()
     os.chdir(here)
     try:
-        session = meq.Session(str(here / inputs["config"]), mesh_ready=True, profiles=inputs["tables"])
-        session.resolve(species=species_input(inputs))
+        session = meq.Session(str(here / inputs["config"]), mesh_ready=True, profiles=inputs["tables"],
+                              mirror_lines=inputs["lines"])
+        session.resolve(species=species_input(inputs), angular_momentum=inputs["momentum"])
         yield session, inputs
     finally:
         os.chdir(old)
+
+
+SPECIES = ("electron", "deuterium", "carbon")
 
 
 def flat(answer):
@@ -119,6 +129,12 @@ def flat(answer):
         out[name] = answer[name].reshape(-1)
     out["labels"] = numpy.concatenate([[answer["psi_inner"], answer["psi_boundary"]],
                                        answer["midplane_gauge_crossings"]])
+    out["omega"] = answer["omega"]
+    out["domega_dx"] = answer["domega_dx"]
+    out["phi_j"] = answer["phi_j"].reshape(-1)
+    out["n_hat"] = numpy.column_stack([answer["n_hat"][name] for name in SPECIES]).reshape(-1)
+    out["dn_hat_dx"] = numpy.column_stack([answer["dn_hat_dx"][name] for name in SPECIES]).reshape(-1)
+    out["n_j"] = numpy.concatenate([answer["n_j"][name] for name in SPECIES], axis=1).reshape(-1)
     return out
 
 
@@ -138,38 +154,41 @@ def test_the_response_is_the_cpp_call_to_the_bit(probed):
 
 def test_its_shape_and_what_a_direction_names(probed):
     """One dict gives one answer and a list a list; per-line slots are
-    (lines,), the node slots (lines, s), as Snapshot.lines() lays them out;
-    response_inputs names the contents, the band slots and the tables."""
+    (lines,), the node slots (lines, s), as Snapshot.lines() lays them out,
+    route A's outputs with them; response_inputs names the ions' contents,
+    the angular momentum's knots, the band slots and the tables."""
     session, inputs = probed
     named = session.response_inputs
-    assert set(named["contents"]) == set(inputs["content"])
-    assert "species.electron.Temperature" in named["bands"] and "Omega" in named["bands"]
+    assert set(named["contents"]) == {"deuterium", "carbon"}
+    assert list(named["angular_momentum"]) == list(inputs["momentum"].x)
+    assert "species.electron.Temperature" in named["bands"]
     assert named["tables"]["species.deuterium.Temperature"] > 0
-    assert list(named["potential_s"]) == [0.0]
     lines = session.snapshot().lines()
     one = session.apply_response(inputs["directions"][1])
     assert isinstance(one, dict)
     assert one["R_mid"].shape == lines["R_midplane"].shape
     assert one["B_j"].shape == lines["B"].shape
+    assert one["phi_j"].shape == lines["B"].shape
+    assert one["omega"].shape == lines["R_midplane"].shape
+    assert set(one["n_j"]) == set(SPECIES)
     assert one["state"].shape == session.snapshot().state.shape
     assert len(session.apply_response(inputs["directions"][:2])) == 2
+    content = session.snapshot().content_lines
+    assert content["phi_j"].shape == lines["B"].shape
+    assert set(content["n_hat"]) == set(SPECIES)
 
 
 def test_what_it_refuses(probed):
-    """The transpose, deferred; a phi varying along the lines; a part no
-    direction has. The session is left as it was."""
+    """The transpose, deferred; a part no direction has; an electron content.
+    The session is left as it was."""
     session, inputs = probed
     held = session.snapshot().state.copy()
     with pytest.raises(NotImplementedError):
         session.apply_response(inputs["directions"][0], transpose=True)
-    x = list(inputs["rotation"].x)
-    shape = numpy.array([1.0, 1.1, 1.3])
-    level = 40.0 * (1.0 + numpy.asarray(x) ** 2)
-    varying = meq.BandTable(x, numpy.outer(level, shape), numpy.outer(80.0 * numpy.asarray(x), shape))
     with pytest.raises(meq.ConfigError):
-        session.apply_response({"potential": ([-1.0, 0.0, 1.0], varying)})
+        session.apply_response({"potential": ([0.0], inputs["momentum"])})
     with pytest.raises(meq.ConfigError):
-        session.apply_response({"densities": {}})
+        session.apply_response({"contents": {"electron": inputs["content"]["deuterium"]}})
     assert numpy.array_equal(session.snapshot().state, held)
 
 
@@ -180,9 +199,8 @@ def test_the_electron_temperature_against_the_resolves(probed):
     slot's own scale."""
     session, inputs = probed
     base = session.snapshot()
-    direction = inputs["directions"][1]
-    (slot, d), = direction["bands"].items()
-    assert slot == "species.electron.Temperature"
+    direction = inputs["directions"][2]
+    d = direction["electron_temperature"]
     exact = session.apply_response(direction)
     eps = 2.0e-3
     t = inputs["temperature"]["electron"]
@@ -191,14 +209,15 @@ def test_the_electron_temperature_against_the_resolves(probed):
         moved = dict(inputs["temperature"])
         moved["electron"] = meq.BandTable(list(t.x), numpy.asarray(t.value) + e * numpy.asarray(d.value),
                                           numpy.asarray(t.derivative) + e * numpy.asarray(d.derivative))
-        session.resolve(species=species_input(inputs, moved), warm=base)
+        session.resolve(species=species_input(inputs, moved), angular_momentum=inputs["momentum"], warm=base)
         s = session.snapshot()
         lines = s.lines()
         served.append({"R_mid": lines["R_midplane"], "B_mid": lines["B_midplane"], "Vprime": lines["V_prime"],
                        "L_par_lower": lines["L_parallel_lower"], "L_par_upper": lines["L_parallel_upper"],
                        "R_j": lines["R"], "Z_j": lines["Z"], "B_j": lines["B"],
-                       "labels": numpy.array([s.psi_inner, s.psi_boundary])})
-    session.resolve(species=species_input(inputs), warm=base)
+                       "labels": numpy.array([s.psi_inner, s.psi_boundary]),
+                       "omega": s.content_lines["omega"], "phi_j": s.content_lines["phi_j"]})
+    session.resolve(species=species_input(inputs), angular_momentum=inputs["momentum"], warm=base)
     exact["labels"] = numpy.array([exact["psi_inner"], exact["psi_boundary"]])
     for name in served[0]:
         a2, b2, a1, b1 = (numpy.asarray(served[k][name]) for k in range(4))
@@ -206,7 +225,7 @@ def test_the_electron_temperature_against_the_resolves(probed):
         scale = numpy.max(numpy.abs(exact[name]))
         miss = numpy.max(numpy.abs(richardson - exact[name]))
         # ContentResponse's round-off guard: a served slot's last bits over
-        # the difference's step, where a slot barely moves (M-595).
+        # the difference's step, where a slot barely moves (M-597).
         guard = 16.0 * numpy.finfo(float).eps * max(numpy.max(numpy.abs(served[k][name])) for k in range(4)) / eps
         print(f"  G' dT_e {name}: {miss / scale:.3e} of its scale {scale:.3e}, round-off guard {guard:.3e}")
         assert miss <= TARGET * scale + guard, name

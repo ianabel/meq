@@ -18851,27 +18851,41 @@ namespace
 	std::shared_ptr<GradShafranovSolver::ContentStep const> GradShafranovSolver::contentStepAt(
 		mfem::Vector const &state )
 	{
-		// N at this state first: the step reads the entries in force, and a
-		// held linearisation's entries are this state's only if it is this one.
+		// The unknowns at this state first: the step reads the entries in force.
 		refreshContent( state );
-		if ( isLinearised() && retained->content && retained->state.Size() == state.Size() )
-		{
-			mfem::Vector const &held = retained->state;
-			held.HostRead();
-			state.HostRead();
-			bool same = true;
-			for ( int i = 0; i < state.Size() && same; ++i )
-				same = held( i ) == state( i );
-			if ( same )
-				return retained->content;
-		}
-		auto step = std::make_shared<ContentStep>();
+		/*
+		 * A STEP ALREADY MADE AT THIS POINT IS THIS POINT'S: the held
+		 * linearisation's, or the last one this asked for, where the state,
+		 * the labels, the gauge's crossings and the unknowns are the step's to
+		 * the bit. Its pieces read nothing else -- a direction's rows, A's LU,
+		 * the columns C -- so a hybridization rebuilt since, which retires the
+		 * back-solves, retires none of them.
+		 */
 		bool const midplaneGauge = normalisedSource && normalisedSource->readsMidplane();
+		std::vector<double> const crossings = midplaneGauge ? midplaneGaugeCrossingValues : std::vector<double>{};
+		auto isHere = [ & ]( std::shared_ptr<ContentStep const> const &step )
+		{
+			if ( !step || step->at.Size() != state.Size() || step->axis != normalisedSource->normalisation()
+			     || step->boundary != normalisedSource->boundaryNormalisation() || step->crossings != crossings
+			     || step->unknowns != contentEntries )
+				return false;
+			step->at.HostRead();
+			state.HostRead();
+			for ( int i = 0; i < state.Size(); ++i )
+				if ( step->at( i ) != state( i ) )
+					return false;
+			return true;
+		};
+		if ( retained && isHere( retained->content ) )
+			return retained->content;
+		if ( isHere( lastContentStep ) )
+			return lastContentStep;
+		auto step = std::make_shared<ContentStep>();
 		std::shared_ptr<CardinalSpline const> const gaugeBasis = midplaneGauge
 			? std::make_shared<CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
 			: nullptr;
-		prepareContentStep( state, gaugeBasis.get(), midplaneGauge ? midplaneGaugeCrossingValues : std::vector<double>{},
-		                    *step );
+		prepareContentStep( state, gaugeBasis.get(), crossings, *step );
+		lastContentStep = step;
 		return step;
 	}
 

@@ -16940,157 +16940,6 @@ read 8.3e-6 to 2.5e-5 of the state and the band tables 6.6e-6, red against
 5e-7: the single-precision mirror session's open gap (`TODO`), whose labels
 and knots meet 5e-7 on GF1.
 
-### M-SESSION-16
-
-**MC-7'S CONTENT-DRIVEN SOLVE ON THE MIRROR: A CONTENT HELD BY A KNOWN STATE
-IS REPRODUCED FROM THE VACUUM TO 1e-13, QUADRATICALLY, ON THE FIXED AND THE
-CUT RULE AND UNDER THE FOLLOWING TAU; A SESSION RESOLVES A CONTENT; EACH
-LINE'S OWN CONTENT IS HELD TO 1e-2 AT k = 2 AND 2e-3 AT k = 3, THE VOLUME
-ROUTE'S FLOOR, WHICH h DOES NOT LOWER.**
-`manta/content-solve`, double (`ContentDrivenMirror`, `ContentSourceTests`,
-`RunSession`'s two content cases; MANTA-EQUILIBRIUM-PLAN.md section 8.5).
-`M` is read through Legendre moments, degree `p = 4k`, with `W` a
-`q`-weighted least-squares fit (section 8.5.3).
-
-**The construction.** MR-4's machine, `k = 2`, level 0, geq's `T_s` and
-`ω`, the midplane gauge's 32 knots, both labels at their points. Each
-species' `N_s` is the case's density as band entries of the content basis
-(13 band knots, `α = 0.08`, `j = 2`).
-1. A solve with `N` held gives `x_A`.
-2. Its Galerkin moments `M( x_A ) n_A` are handed over as the content.
-3. The content-driven solve starts from the vacuum.
-
-`φ` is either uniform along lines, or `0.3 T_e/e σ²` on a fixed map
-`σ = z/z_edge`.
-
-| case | residuals | state vs `x_A` |
-|---|---|---|
-| held `N`, fixed rule | 4 (last 2e-16) | — |
-| content-driven, fixed rule | 4 | 2.7e-13 |
-| without the rank-K correction | 7 | — |
-| content-driven, `φ` along lines | 4 | 2.8e-13 |
-| content-driven, cut rule, fitted ends | 4 | 8.4e-14 |
-| the same under the following `τ`, `θ` = 10 | 4 | 1.5e-13 |
-
-`N` returns to `n_A` to 7e-16 and 3e-15 of its peak.
-
-**The derivatives at a converged state**, against the residual differenced
-on `meq::tests::slopeAgainstLadder()`:
-
-| | miss | ladder spread |
-|---|---|---|
-| `dR/d( content )` | 2.6e-16 | 3.5e-15 |
-| `dR/dφ` | 4.0e-15 | 1.6e-14 |
-
-The content rows `d( M N )/dx` against `contentMoments()` differenced:
-- fixed rule: 1.2e-10 and 3.9e-11 of the slope;
-- cut rule: 9.1e-10 and 1.6e-11.
-
-Without the cut rule's own motion (`SourceIntegrator::ruleMotion()`) in
-the rows, the cut rule's rows miss by 1.5e-5 to 5e-5 of their slope, and
-the solve's last triple reads 1.47.
-
-**`linearise()` with `N` inside.** The tangent along a content direction,
-against the Richardson difference of content-driven solves:
-
-| step `h` | state miss | rungs | `ψ_inner` miss |
-|---|---|---|---|
-| 1e-3 | 1.4e-9 | 1.0e-9 | 3e-10 |
-| 1e-2 | 6.5e-6 | 2.0e-5 | 3.0e-8 |
-
-At `h = 1e-3` the two solves' own stopping error is the whole miss.
-
-**A content-driven session** (`RunSession` mirror, `k = 2`, the cut rule,
-the following `τ`). The content is the electron density's shape times
-0.06 m³:
-- the first resolve takes 3 steps from the table state;
-- an unchanged content takes no step and keeps the same bits;
-- content 1% up takes 2 steps warm and 3 from the table state, the two
-  answers 6.3e-13 apart.
-
-At 0.6 m³ the bordered Newton stalls at 6e-4 of its first residual. It
-solves 0.18 m³ in four steps from 0.06's answer.
-
-**Each line's delivered content against the content asked for**
-(`RunSession`'s `theDeliveredContentsConvergeToTheContentsAskedFor`, the
-cut rule, the following `τ`, 17 content knots). On the session's 13 lines,
-`EquilibriumSnapshot::deliveredContents`, `2π |span| ∫ n_s dl/B` at each
-line's own nodes, is set against `Ñ`. The diagnostic meets the case's own
-quadrature of each line (the tables' `T`, `ω`, the gauge's `W` through its
-knots) to 2.1e-9.
-
-The moments are read on their own rule, order `( p + 4 ) k + 1` capped at
-25 (`contentMomentRuleOrder()`). Worst gap over both species and every
-line:
-
-| | PlasmaSize 0.1 | PlasmaSize 0.05 | the test's floor |
-|---|---|---|---|
-| `k = 2`, `p = 8` | 1.07e-2 | 1.09e-2 | 1.65e-2 |
-| `k = 3`, `p = 12` | 1.92e-3 | 1.87e-3 | 3.0e-3 |
-
-The worst line is the deuterons' at the band's outer edge, `ψ_N = 0.92`.
-The gap does not fall under `h`: `W`'s fit at degree `p` sets it. The
-floors the case asserts are these plateaus with half again as margin. They
-are measured, not derived.
-
-**What sets the gap: the rule and `p`, separated.** The moments are read on
-the residual's rule, `2k`, and on the element's fixed rule raised by 20
-orders (an experiment's hook; the cut elements keep theirs), with `p`
-decoupled from `k`:
-
-| | PlasmaSize 0.1 | PlasmaSize 0.05 |
-|---|---|---|
-| residual's rule, `k = 2`, `p = 8` | 1.24e-2 | 1.10e-2 |
-| residual's rule, `k = 3`, `p = 12` | 1.73e-2 | 1.81e-3 |
-| rule + 20, `k = 2`, `p = 8` | 1.10e-2 | 1.09e-2 |
-| rule + 20, `k = 3`, `p = 12` | 2.36e-3 | 1.93e-3 |
-| rule + 20, `k = 2`, `p = 12` | 2.23e-3 | 1.62e-3 |
-| rule + 20, `k = 3`, `p = 18` | 5.53e-3 | 1.37e-3 |
-| rule + 20, `k = 2`, `p = 16` | 9.35e-3 | 9.72e-4 |
-| rule + 20, `k = 3`, `p = 24` | 2.03e-1 | 1.39e-3 |
-
-On the residual's own rule, `2k`, instead:
-- at `k = 2` the electrons read 2e-4 to 8e-3 at 0.1 and at most 8e-5 at
-  0.05;
-- at `k = 3`, up to 1.7e-2 at 0.1 and at most 2e-4 at 0.05;
-- the deuterons sat near 1e-3 inside, with their edge as above.
-
-What the table shows:
-- **A moment rule of its own removes the inversion on `k`.** The electrons'
-  coarse-mesh gap at `k = 2` falls from 8e-3 to 1.2e-3.
-- **At fixed `p` the gap does not fall under `h`.** At `k = 2`, `p = 8`, the
-  deuterons' outer-edge gap is 1.1e-2 at both sizes.
-- **The floor falls with `p`, then levels near 1e-3 from `p = 16`.**
-- **A higher `p` outruns the raised rule on the coarse mesh**, at
-  `p = 16` and `p = 24`.
-
-The level's cause is not attributed.
-
-`N` reproduced from earlier moment schemes (9 / 17 content knots), against
-`Ñ/( 2π |span| ∫ e^A dl/B )` with the line's own midplane radius:
-
-| `M` | worst gap, 9 knots / 17 knots |
-|---|---|
-| element quadrature of `ℓ_j ℓ_k` | 1.3e-1 / 2.5e-1 |
-| moments, `W` from `1/q`, `p` = 8 | 3.1e-2 / 2.7e-2 |
-| least squares, `k = 2`, `p` = 4 | 2.5e-1 / 2.7e-1 |
-| least squares, `k = 2`, `p` = 8 | 1.1e-2 / 1.2e-2 (interior 1e-4 to 1e-3) |
-| least squares, `k = 2`, `p` = 14 | 1.4e-2 / 1.5e-2 |
-| least squares, `k = 3`, `p` = 8 | 1.3e-2 / 1.3e-2 |
-| least squares, `k = 3`, `p` = 12 | 4.6e-3 / 4.8e-3 |
-
-**The band with `F` reading each half's `s`** (`BandLineCoordinatesTests`,
-the circle with asymmetric ends, `σ_0` up to 0.10; `F` the circle's plus
-`0.3 s R`):
-- its Newton is quadratic from the rays, the last steps reading 1.6e-5,
-  1.9e-8, 7.3e-14;
-- the band's answer between 13 and 25 `σ` nodes a domain moves by 6.9e-7.
-  The same `F` reading the whole line's `σ`, which has no kink, moves by
-  9.0e-8. That eight-fold cost is the kink at `σ_0`.
-
-**Not measured here:**
-- single, postponed (`TODO`).
-
 ### M-354
 
 Two measurements made when the suite was cut to the rungs that carry its
@@ -26856,83 +26705,83 @@ max(1e-14, 1e-12 × 2.9e-3) = NewtonAbsoluteTolerance's 1e-14, and the
 round-off gate the same: under the 1.6e-14 to 5.9e-14 floor. The base solve's
 target is 6.2e-13.
 
+### M-597
 
-### M-595
+**MC-7, ROUTE A: MEQ RUNS THE LINE SOLVE IN ITS ONE NEWTON. A CONTENT HELD BY
+A KNOWN STATE IS REPRODUCED FROM THE VACUUM, QUADRATICALLY, ON BOTH RULES AND
+UNDER THE FOLLOWING τ; QUASINEUTRALITY HOLDS AT EVERY POINT TO ROUND-OFF; THE
+STEP'S PIECES MEET THEIR LADDERS; THE TANGENT IS THE SOLVES DIFFERENCED.**
+Branch `manta/route-a`, double (`ContentDrivenMirror`, `ContentSourceTests`,
+`RunSession`'s content cases, `ContentResponse`, `PythonResponse`,
+`PythonSession`; MANTA-EQUILIBRIUM-PLAN.md section 8.5).
 
-**MaNTA'S TIER-1 RESPONSE, G′ dp, ON A CONTENT-DRIVEN SESSION, AND THE CONTENT
-SOURCE'S FACE TERMS UNDER A FOLLOWING τ.** Branch `manta/adapter`, double.
-`ContentSource`'s `d( dF/dψ )` is a forward-mode pass through `H` and `H′`
-(`d2FdPsi2()`, the labels', the gauge's, `N`'s, `φ`'s and the tables'), each
-held to a ladder of `dFdPsi()` with its input moved (`ContentSourceTests`,
-`dFdPsisOwnDerivativesMeetTheirLadders` and
-`theTablesMoveFDFdPsiAndTheExponentExactly`; a 0.1% change to one term of the
-pass, `Z e φ_0″` in `c′`, fails 78 of their checks).
+**1. The contents reproduced** (`ContentDrivenMirror`). geq's rotating mirror
+(e, D), `k = 2`, level 0, the midplane gauge's 32 knots, both labels at their
+points; the face-knot basis on 13 band knots, `α = 0.08`, `j = 2`, `p = 8`.
+A held solve at `u_A` (geq's densities and `ω` as basis entries) gives `x_A`;
+its rows at a zero right-hand side are handed back as MaNTA's moments, and the
+content-driven solve starts from the vacuum and the seed (`e^A = 1`).
 
-**1. Does the host's following τ bind at the content-driven state?**
-`ContentDrivenMirror`'s fixture (geq's rotating mirror, k = 2, the fixed rule,
-`φ` 0.3 along the lines on the closed-form map), the face term's excess over
-its floor, max over the state's rows (`addReactionFaceExcess()`):
+| case | residuals | last orders | rows / max b | unknowns vs held | state vs held |
+|---|---|---|---|---|---|
+| fixed rule, closed form | 6 | 2.10, 2.02 | 1.2e-14, 6.1e-15 | 7.2e-15, 2.1e-14 | 8.3e-14 |
+| fixed rule, root find | 6 | 2.10, 2.02 | 1.1e-14, 6.8e-15 | 6.5e-15, 2.3e-14 | 1.2e-13 |
+| cut rule | 6 | 2.10, 2.02 | 2.4e-14, 2.3e-14 | 1.4e-14, 1.3e-13 | 6.1e-14 |
+| cut rule, following τ (θ = 10) | 6 | 2.10, 2.02 | 2.4e-14, 2.2e-14 | 1.3e-14, 1.4e-13 | 6.2e-14 |
 
-| θ | excess | dR/d(content): slope, miss, ladder spread | dR/dφ: slope, miss, spread |
-|---|---|---|---|
-| 10 (the host's) | 0 | 9.577e-4, 8.3e-17, 8.9e-16 | 9.325e-5, 4.0e-15, 2.7e-14 |
-| 200 | 8.75e-5 | 9.124e-4, 1.1e-15, 2.5e-15 | 9.370e-5, 1.6e-14, 3.3e-14 |
+Rows: the ions' block, then `ω`'s. The last step lands on the rows' own
+rounding (each row a sum over the moments cancelling to its right-hand side,
+53 ε of it on the fixed rule and 107 ε on the cut rule), and the order is read
+above four times it.
 
-So at θ = 10 `τ` sits at its floor on this state, and the face terms' cases
-run at θ = 200 (`theDerivativesMeetTheirLaddersUnderAFollowingTau`,
-`theLinearisedTangentUnderAFollowingTau`).
+**2. Quasineutrality at every point, and the gauge.** At the solved unknowns,
+2000 points spread over `Ψ ∈ [ 0.01, 0.99 ]` and `R ∈ [ 0.5, 1.5 ] R_0`:
+`|Σ Z_s n_s|/Σ |Z_s n_s|` worst 1.1e-15 (5.1 ε) by the closed form and
+9.6e-15 (43 ε) by the root find, within its stopping test
+(`quasineutralityRootTolerance`, 1e-14); `|e φ|/T_e` on the gauge's crossing
+0 and 6.4e-15.
 
-**2. The linearised tangent in the contents against two content solves
-differenced, θ = 200.** Relative miss of the state, Richardson's rungs and
-the solves' floor, by the step h:
+**3. The step's pieces against their ladders** (`slopeAgainstLadder()`), the
+contents' and `ω`'s blocks:
 
-| h | miss | rungs | floor | d ψ_inner miss |
+| θ | A miss / spread | B miss / spread | C miss / spread | face excess |
 |---|---|---|---|---|
-| 1e-2 | 1.73e-7 | 5.2e-8 | 3.8e-12 | 3.7e-10 |
-| 5e-3 | 3.3e-9 | 2.7e-9 | 3.0e-11 | 9.9e-11 |
-| 2.5e-3 | 2.9e-8 | 8.7e-8 | 1.5e-11 | 5.1e-11 |
-| 1.25e-3 | 5.3e-8 | 1.0e-7 | 7.6e-12 | 6.8e-11 |
+| fixed τ | 5.3e6/1.4e7, 6.8e-16/4.8e-15 | 1.7e6/8.6e6, 5.7e-15/1.2e-14 | 9.1e-17/4.9e-16 | — |
+| 200 | 4.5e6/7.6e6, 1.3e-15/1.2e-14 | 6.4e6/1.9e7, 2.7e-15/1.2e-14 | 1.1e-17/4.9e-16 | 8.3e-5 |
 
-The miss falls with no order in h, and at h = 1e-2 and 5e-3 it exceeds the
-rungs' spread, which at a fixed τ holds it. Not measured: whether a face
-point's branch of max( τ_b, β c ) flips within the step (`TODO`, *A binding
-following tau*). The derivatives at the state meet their ladders (table 1), so
-the case holds the tangent to MEQ's 5e-7.
+(slopes 4.3e16 and 9.2e-5 for `A`, 4.8e16 and 3.4e-5 for `B`, 9.3e-4 for
+`C`). `ContentSourceTests` holds every derivative of the point reading —
+`A_s` in `Ψ`, `R`, each ion's `n̂`, `ω` and `W`, by both closures — and `F`'s
+and `dF/dψ`'s in the unknowns to the curvatures to their ladders, the
+exponent's rounding taken as one absolute ε (it enters only through `e^A`)
+and the root find's at its own tolerance.
 
-**3. G′ dp against differenced resolves** (`ContentResponse`). The session's
-mirror (`tests/data/mirror-rotating.toml`, the cut rule) at k = 3, its two
-Maxwellians stated by content (RunSession's: the electron density's shape at
-0.06 m³, 17 knots), the host's following τ (θ = 10); one direction of each
-input kind, all five through one factorisation, against Richardson's
-extrapolation of resolves at p ∓ ε dp and p ∓ 2ε dp, ε = 2e-3, warm from the
-base. The state's miss and the slots', each relative to its own response's
-scale; the line lengths and `Z_j`, whose response is about 1e-6 of
-themselves, by their absolute miss against the round-off guard
-16 ε_mach max|slot|/ε:
+**4. `linearise()` with the unknowns eliminated**, along the contents' and
+`L̃`'s moments, against Richardson's extrapolation of content-driven solves at
+`b ± h db`, `h = 1e-2, 5e-3`: the state's miss 2.6e-10 of its scale (rungs
+5.1e-7, the solves' floor 7.4e-12); `dψ_inner` 1.36491652e-7 against
+1.36491653e-7, 6.2e-10 (rungs 1.1e-5).
 
-| direction | dx | B_throat | V′ | L_lower, L_upper (abs., m) | Z_j (abs., m) | guard (L) |
-|---|---|---|---|---|---|---|
-| the contents, 0.1 sin(3x) of each | 4.1e-9 | 3.5e-7 | 3.3e-8 | 8.3e-13, 1.9e-12 | 6.6e-13 | 2.7e-12 |
-| T_e band, 0.1 sin(3x) of it | 2.5e-8 | 6.8e-7 | 1.3e-7 | 1.4e-12, 1.4e-12 | 5.1e-13 | 2.7e-12 |
-| Ω band, 0.1 sin(2x) of it | 1.7e-9 | 2.9e-7 | 4.1e-8 | 9.9e-13, 1.3e-12 | 5.6e-13 | 2.7e-12 |
-| φ uniform, 4 kV ( 1 + x² ) | 2.6e-9 | 5.2e-8 | 5.7e-8 | 1.5e-12, 1.3e-12 | 6.4e-13 | 2.7e-12 |
-| T_D's table by its own entries | 1.3e-9 | 7.4e-8 | 2.1e-9 | 1.7e-12, 1.7e-12 | 8.4e-13 | 2.7e-12 |
+**5. Through a session** (`RunSession`, the session's mirror on the cut rule,
+`routeAInput()`: the deuterons' content, the electron density's shape at
+0.06 m³, and `L̃ = ω m_D Ñ R²`, `R²` linear in `ψ_N` from the electrode's to
+the limiter's, as moments on 17 face knots). The first content resolve from
+the table state takes 5 Newton steps; an unchanged input none; 1% up, 3 warm
+and 6 from the table state, 2.9e-13 and 3.4e-13 of the state apart (the
+following τ and the mirror's fixed τ). Each line's delivered content against
+the content asked for — the Galerkin projection's and `W`'s fit's error, not
+the rows' — worst over the 17 lines, with the electrons' equal to the
+deuterons' to 0 and `e φ/T_D` at each line's `s = 0` node:
 
-Every other kind (ψ, dψ/dx, R_mid, dR_mid/dx, B_mid, R_throat, R_j, B_j,
-ψ_inner, ψ_bnd and the gauge's knots) misses by 9e-11 to 1.6e-7 of its own
-scale. The lengths and `Z_j` miss by the same 0.5e-12 to 1.9e-12 m along every
-direction, whatever the direction's size, which reads as the resolves' last
-bits over the step: relative to their own response the lengths read 2.5e-7
-to 6.3e-6 and `Z_j` 1.5e-7 to 5.5e-6. B_throat's 6.8e-7 along T_e is 5.1e-12 T
-absolute against a guard of 7.2e-12 T. V′'s absolute misses (7e-12 to
-6.7e-11 m³ rad/Wb) stand above its guard (1.8e-11) and under the target of
-its scale. With φ's direction at 40 V ( 1 + x² ), a hundredth of this, its
-response is a hundredth as large and the same last bits read 3.2e-7 of dx
-and 5.5e-7 of the labels: φ uniform along the lines moves F only through
-φ_0′ times the net charge. The answers repeat to the bit between two runs.
+| k, PlasmaSize | delivered vs asked | `e φ/T_D` at `s = 0` |
+|---|---|---|
+| 2, 0.1 | 8.6e-3 | 1.8e-4 |
+| 2, 0.05 | 8.7e-3 | 2.9e-6 |
+| 3, 0.1 | 1.2e-3 | 8.5e-5 |
+| 3, 0.05 | 1.2e-3 | 2.4e-6 |
 
-**4. The module** (`PythonResponse`): `meq.Session.apply_response()` on the
-probe's inputs equals `meq::Run::applyResponse()`, run in a child process
-(`ContentResponse`'s `theProbeForPython`), in every number of every
-direction, the state included; G′ dT_e against four resolves in Python meets
-the same bound as section 3's.
+`φ` vanishes exactly on the gauge's crossing `R_0( Ψ )`, where the bordered
+gauge's knots hold `ψ_h( R_0k, 0 ) = ψ_k`; a served line's `s = 0` node is
+where the band's `ψ̃` crosses `z = 0`, so `φ` there is the two crossings'
+gap times the centrifugal force, a discretisation error that falls 35- to
+64-fold as h halves.

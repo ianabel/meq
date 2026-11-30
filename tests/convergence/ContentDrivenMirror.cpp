@@ -109,7 +109,8 @@ namespace
 		                                             meq::contentMomentDegree( order ) );
 	}
 
-	/// A following tau's margin that binds in this plasma (M-595).
+	/// A following tau's margin that binds in this plasma: its face term's
+	/// excess over the floor is printed and asserted non-zero (M-597).
 	double const bindingTheta = 200.0;
 
 	/// One solve and everything it aliases.
@@ -184,9 +185,19 @@ namespace
 	 * at all (M-587), and the steps are counted against the held solve's
 	 * instead, which an exact Jacobian matches.
 	 */
-	bool quadraticTail( std::vector<double> const &whole, std::string &why )
+	bool quadraticTail( std::vector<double> const &whole, double rowsMiss, std::string &why )
 	{
-		std::vector<double> const history = meq::tests::aboveTheFloor( whole );
+		std::vector<double> history = meq::tests::aboveTheFloor( whole );
+		// THE CONTENT ROWS' OWN FLOOR: the merit carries the rows relative to
+		// max |b| on the cold merit's scale, each row a sum over the moments
+		// that cancels to its right-hand side; where they end, at 1.2e-14 of
+		// it on the fixed rule and 2.4e-14 on the cut rule (53 and 107 eps),
+		// is their rounding. A tail step that lands within four of it
+		// measures that rounding and not the Jacobian, as
+		// meq::tests::aboveTheFloor() reads a solve's own floor.
+		double const rowsFloor = 4.0*rowsMiss*history.front();
+		while ( history.size() > 1 && history.back() <= rowsFloor )
+			history.pop_back();
 		if ( history.size() < 4 )
 		{
 			why = "fewer than four residuals above the floor";
@@ -219,6 +230,9 @@ namespace
 	void requireQuadratic( meq::GradShafranovSolver const &driven, meq::GradShafranovSolver const &held,
 	                       char const *what )
 	{
+		double rowsMiss = 0.0;
+		for ( double m : driven.contentState().relativeMiss )
+			rowsMiss = std::max( rowsMiss, m );
 		std::vector<double> const &history = driven.newtonResiduals();
 		std::string why;
 		if ( landsOnTheFloorInSingle( history ) )
@@ -226,7 +240,7 @@ namespace
 			            what << ": in single the tail lands on the floor (M-587); " << history.size()
 			                 << " residuals against the held solve's " << held.newtonResiduals().size() );
 		else
-			BOOST_TEST( quadraticTail( history, why ), what << ": " << why );
+			BOOST_TEST( quadraticTail( history, rowsMiss, why ), what << ": " << why );
 	}
 
 	double relativeGap( mfem::Vector const &a, mfem::Vector const &b )

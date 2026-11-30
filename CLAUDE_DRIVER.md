@@ -157,24 +157,27 @@ state bit-equal — no Newton step, the same inputs, labels, gauge crossings and
 counts — keeps it and serves the same lines to the bit, and any other resolve
 starts without one. `resolve()` takes a `meq::SessionInput`: tables, band
 tables the run extends by its own map (MC-3), and MaNTA's content -- per
-species analytic Maxwellians and a numerical `f_s`, and `φ( ψ_N, s )` -- on
-the band, what the source cannot read yet refused by name (DM3, DM6).
+species analytic Maxwellians and a numerical `f_s` on the band, each ion's
+content and the angular momentum as their moments against MEQ's face-knot
+basis (route A, `MANTA-EQUILIBRIUM-PLAN.md` §8.5) -- what the source cannot
+read yet refused by name (DM3).
 `meq.Session` is the same from Python (`PythonSession`).
 
 **MaNTA's tier-1 response is `Run::applyResponse()`**
-(`meq.Session.apply_response()`, MC-8): `G′ dp`, DM4's slots at the
-session's lines moved along a direction of MaNTA's inputs -- each species'
-content, the band slots `species.<Name>.Temperature` and `Omega`, `φ` uniform
-along the lines, and tables by slot in their own entries
+(`meq.Session.apply_response()`, MC-8): `G′ dp`, DM4's slots and route A's
+outputs at the session's lines moved along a direction of MaNTA's inputs --
+each ion's content moments, the angular momentum's, `T_i` and `T_e` on the
+band, band slots, and tables by slot in their own entries
 (`responseInputs()` names what a direction may hold). It linearises once at
-the held state, takes each direction's `dR/dp` with `N` re-solved explicitly
-(`GradShafranovSolver::applyContentDirection()`: the source's direct part,
-a following `τ`'s face share, and `C dN/dp`), back-solves it on that one
-factorisation, and applies `E′` with `N`'s motion carried into `F` at the
-band's nodes and into the reconstruction's `τ`
-(`Impl::dataDirection()`, `mirrorDataDirection()`'s body). Forward only;
-`φ` varying along the lines and a transpose are refused
-(`ContentResponse`, `PythonResponse`, → **[M-595](MEASUREMENTS.md#m-595)**).
+the held state with the content unknowns eliminated, takes each direction's
+`dR/dp` (`GradShafranovSolver::applyContentDirection()`: the tables' direct
+part, a following `τ`'s face share, and `C du`, `du = −A⁻¹ d( rows )/dp`),
+back-solves it on that one factorisation, and applies `E′` with the
+unknowns' motion carried into `F` at the band's nodes and into the
+reconstruction's `τ` (`Impl::dataDirection()`); route A's outputs move by the
+source's implicit step at each node (`Impl::contentResponse()`). Forward
+only; a transpose is refused (`ContentResponse`, `PythonResponse`,
+→ **[M-597](MEASUREMENTS.md#m-597)**).
 
 **The VTK is written high-order deliberately**, and it is the one thing in that
 row that can be silently wrong: VTK's native cells are linear, so the default

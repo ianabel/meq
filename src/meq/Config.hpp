@@ -868,6 +868,19 @@ namespace meq
 		 * meq::bandEdgeWarningRatioDefault's.
 		 */
 		std::optional< int > bandEdgeOrder;
+		/**
+		 * THE HELD PROFILES' VANISHING ORDERS: `BandEdgeIonTemperatureOrder`
+		 * (every ion's temperature), `BandEdgeElectronTemperatureOrder` (the
+		 * negative species') and `BandEdgeOmegaOrder`, each q >= 1, the
+		 * profile ~ t^q at each label; absent holds it, the default
+		 * (meq::BandEdgeOptions::slotOrders). The Mach number goes as
+		 * t^( j_omega - j_T/2 ) at the labels, so a choice with
+		 * 2 j_omega < j_T makes it infinite there, which a plasma survives
+		 * only inside its midplane crossings (docs/rotation.rst).
+		 */
+		std::optional< int > bandEdgeIonTemperatureOrder;
+		std::optional< int > bandEdgeElectronTemperatureOrder;
+		std::optional< int > bandEdgeOmegaOrder;
 		int bandEdgeSmoothness = 1;
 		int bandEdgeIntervals = 0;
 		std::optional< double > bandEdgeWarningRatio;

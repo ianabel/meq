@@ -30,6 +30,8 @@
 #include <vector>
 
 #include "meq/BandEdge.hpp"
+#include "meq/ContentSource.hpp"
+#include "meq/EquilibriumSnapshot.hpp"
 #include "meq/MirrorGeometry.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/Run.hpp"
@@ -178,6 +180,51 @@ namespace meq::test::session
 		return band;
 	}
 
+	/**
+	 * ROUTE A's INPUTS FOR THE MIRROR (MANTA-EQUILIBRIUM-PLAN.md section 8.5):
+	 * the deuterons' content and the angular momentum as their moments on
+	 * @a knots equal face knots, and both temperatures on the same knots. The
+	 * content is the electron density's shape at 0.06 m^3 times @a factor,
+	 * per unit psi_N; the angular momentum omega m_D Ntilde R^2, R^2 from the
+	 * electrode's 0.1 m to the limiter's 0.35 m linear in psi_N, as a
+	 * uniform-field mirror's surfaces cross the midplane, times
+	 * @a momentumFactor. The electrons state their temperature alone: their
+	 * content is MEQ's.
+	 */
+	inline meq::SessionInput routeAInput( double factor = 1.0, double momentumFactor = 1.0, int knots = 17,
+	                                      double alpha = meq::mirrorBandEdgeDefault )
+	{
+		meq::BandProfile const content = mirrorBand( "species.electron.Density", 0.06*factor, alpha, knots );
+		meq::BandProfile const omega = mirrorBand( "Omega", 1.0, alpha, knots );
+		double const deuteronMass = 3.3435837768e-27;
+		double const r2Inner = 0.1*0.1, r2Outer = 0.35*0.35;
+		meq::BandProfile momentum = content;
+		for ( std::size_t i = 0; i < content.size(); ++i )
+		{
+			double const x = content.x[ i ];
+			double const r2 = r2Inner + ( r2Outer - r2Inner )*x;
+			double const c = momentumFactor*deuteronMass;
+			momentum.value[ i ] = c*omega.value[ i ]*content.value[ i ]*r2;
+			momentum.derivative[ i ] = c*( omega.derivative[ i ]*content.value[ i ]*r2
+			                               + omega.value[ i ]*content.derivative[ i ]*r2
+			                               + omega.value[ i ]*content.value[ i ]*( r2Outer - r2Inner ) );
+		}
+		meq::BandEdgeOptions edge;
+		edge.alpha = alpha;
+		edge.edgeOrder = 2;
+		meq::ContentBasis const basis( content.x, edge );
+		meq::SessionInput in;
+		meq::AnalyticMaxwellian deuterium;
+		deuterium.content = basis.momentsOf( content );
+		deuterium.temperature = mirrorBand( "species.deuterium.Temperature", 1.0, alpha, knots );
+		meq::AnalyticMaxwellian electron;
+		electron.temperature = mirrorBand( "species.electron.Temperature", 1.0, alpha, knots );
+		in.species[ "deuterium" ].maxwellians = { deuterium };
+		in.species[ "electron" ].maxwellians = { electron };
+		in.angularMomentum = basis.momentsOf( momentum );
+		return in;
+	}
+
 	/// All four tables, @a slot's scaled by @a factor.
 	inline meq::ProfileTables mirrorTables( std::string const &slot = "", double factor = 1.0 )
 	{
@@ -224,6 +271,133 @@ namespace meq::test::session
 			replace( "\nNewtonAbsoluteTolerance = 1.0e-14\n", line );
 		}
 		return text;
+	}
+
+	/*
+	 * GF1, THREE SPECIES (tests/data/mirror-three-species.toml: electrons,
+	 * deuterons and fully stripped carbon on mirror-rotating's machine at
+	 * M = 6, the midplane gauge, PlasmaSize 0.1), the route-A content-driven
+	 * session's fixture (MANTA-EQUILIBRIUM-PLAN.md section 8.5): at degree
+	 * @a degree, its lines at @a knots equal steps on the band, which are the
+	 * route-A inputs' knots too.
+	 */
+	inline char const *gf1Scratch()
+	{
+		return "session-gf1";
+	}
+
+	inline std::string gf1Text( int degree )
+	{
+		std::string text = meq::test::shippedConfig( "tests/data/mirror-three-species.toml" );
+		auto replace = [ &text ]( std::string const &from, std::string const &to )
+		{
+			std::size_t const at = text.find( from );
+			BOOST_TEST_REQUIRE( at != std::string::npos, "the GF1 fixture has no " << from );
+			text.replace( at, from.size(), to );
+		};
+		replace( "\nFile = \"mirror-three-species.msh\"\n", "\nFile = \"session-gf1.msh\"\n" );
+		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( degree ) + "\n" );
+		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( gf1Scratch() ) + "\"\n" );
+		return text;
+	}
+
+	/// The band's knots, psi_N, @a count equal steps from alpha to 1 - alpha.
+	inline std::vector<double> bandKnots( int count, double alpha = meq::mirrorBandEdgeDefault )
+	{
+		std::vector<double> out;
+		for ( int i = 0; i < count; ++i )
+			out.push_back( i == count - 1 ? 1.0 - alpha : alpha + ( 1.0 - 2.0*alpha )*i/static_cast<double>( count - 1 ) );
+		return out;
+	}
+
+	/// @a values on @a x as a band profile with second-order slopes.
+	inline meq::BandProfile withSlopes( std::vector<double> const &x, std::vector<double> const &values )
+	{
+		meq::BandProfile out;
+		out.x = x;
+		out.value = values;
+		std::size_t const n = x.size();
+		out.derivative.resize( n );
+		for ( std::size_t i = 0; i < n; ++i )
+		{
+			std::size_t const a = i == 0 ? 0 : ( i == n - 1 ? n - 3 : i - 1 );
+			double const x0 = x[ a ], x1 = x[ a + 1 ], x2 = x[ a + 2 ];
+			double const f0 = values[ a ], f1 = values[ a + 1 ], f2 = values[ a + 2 ];
+			double const t = x[ i ];
+			// The quadratic through three neighbours, differentiated at t.
+			out.derivative[ i ] = f0*( 2.0*t - x1 - x2 )/( ( x0 - x1 )*( x0 - x2 ) )
+			                      + f1*( 2.0*t - x0 - x2 )/( ( x1 - x0 )*( x1 - x2 ) )
+			                      + f2*( 2.0*t - x0 - x1 )/( ( x2 - x0 )*( x2 - x1 ) );
+		}
+		return out;
+	}
+
+	/// A table file in Psi, times @a scale, on psi_N knots with its slopes.
+	inline meq::BandProfile fileBand( std::string const &relative, double scale, std::vector<double> const &x )
+	{
+		meq::SplineProfile const t = meq::SplineProfile::fromFile( meq::test::sourcePath( relative ) );
+		meq::BandProfile out;
+		out.x = x;
+		for ( double v : x )
+		{
+			out.value.push_back( scale*t( 1.0 - v ) );
+			out.derivative.push_back( -scale*t.prime( 1.0 - v ) );
+		}
+		return out;
+	}
+
+	/**
+	 * ROUTE A's INPUTS FOR GF1, from the table state @a table, whose lines are
+	 * at the knots: each ion's content its table density times the line's
+	 * V' per unit psi_N, the deuterons' the electrons' less six carbons', and
+	 * the angular momentum omega Sum_ions m_s Ntilde_s R_mid^2, all times
+	 * @a factor and @a momentumFactor; T_i and T_e from the tables. The
+	 * densities at the midplane overstate each line's average, so the
+	 * content-driven state sits a little denser than the table state.
+	 */
+	inline meq::SessionInput gf1RouteAInput( meq::EquilibriumSnapshot const &table, double factor = 1.0,
+	                                         double momentumFactor = 1.0, double alpha = meq::mirrorBandEdgeDefault )
+	{
+		meq::MirrorGeometry const &family = *table.mirror;
+		std::vector<double> x;
+		for ( meq::MirrorFieldLine const &line : family.lines )
+			x.push_back( line.normalisedFlux );
+		double const span = std::abs( table.psiBoundary - table.psiInner );
+		std::string const d = "examples/";
+		meq::BandProfile const ne = fileBand( d + "mirror-three-species-n-electron.dat", 1.0, x );
+		meq::BandProfile const nc = fileBand( d + "mirror-three-species-n-carbon.dat", 1.0, x );
+		meq::BandProfile const omega = fileBand( d + "mirror-three-species-omega.dat", 1.0, x );
+		double const deuteron = 3.3435837768e-27, carbon = 1.9921003191e-26;
+		std::vector<double> contentD, contentC, momentum;
+		for ( std::size_t i = 0; i < x.size(); ++i )
+		{
+			meq::MirrorFieldLine const &line = family.lines[ i ];
+			double const vprime = std::abs( line.vPrime )*span;
+			double const cd = factor*( ne.value[ i ] - 6.0*nc.value[ i ] )*vprime;
+			double const cc = factor*nc.value[ i ]*vprime;
+			contentD.push_back( cd );
+			contentC.push_back( cc );
+			momentum.push_back( momentumFactor*omega.value[ i ]*( deuteron*cd + carbon*cc )
+			                    *line.rMidplane*line.rMidplane );
+		}
+		meq::BandEdgeOptions edge;
+		edge.alpha = alpha;
+		edge.edgeOrder = 2;
+		meq::ContentBasis const basis( x, edge );
+		double const eV = 1.602176634e-19;
+		meq::BandProfile const ti = fileBand( d + "mirror-three-species-T-ion.dat", eV, x );
+		meq::SessionInput in;
+		meq::AnalyticMaxwellian deuterium, carbonM, electron;
+		deuterium.content = basis.momentsOf( withSlopes( x, contentD ) );
+		deuterium.temperature = ti;
+		carbonM.content = basis.momentsOf( withSlopes( x, contentC ) );
+		carbonM.temperature = ti;
+		electron.temperature = fileBand( d + "mirror-three-species-T-electron.dat", eV, x );
+		in.species[ "deuterium" ].maxwellians = { deuterium };
+		in.species[ "carbon" ].maxwellians = { carbonM };
+		in.species[ "electron" ].maxwellians = { electron };
+		in.angularMomentum = basis.momentsOf( withSlopes( x, momentum ) );
+		return in;
 	}
 
 #ifdef MEQ_RUN_PATH
@@ -307,6 +481,34 @@ namespace meq::test::session
 	{
 		makeMirrorMeshAt( plasmaSize );
 		meq::RunOptions options = mirrorOptions( text );
+		return options;
+	}
+
+	/// GF1's mesh, made by meq-run once per process.
+	inline void makeGf1Mesh()
+	{
+		static bool made = false;
+		if ( made )
+			return;
+		std::filesystem::create_directories( gf1Scratch() );
+		std::string const config = std::string( gf1Scratch() ) + "/mesh.toml";
+		std::ofstream( config ) << gf1Text( 2 );
+		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " " + config + " > "
+		                                  + gf1Scratch() + "/mesh.log 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make GF1's mesh; see " << gf1Scratch() << "/mesh.log" );
+		made = true;
+	}
+
+	/// GF1's options at degree @a degree, its lines at @a knots band knots.
+	inline meq::RunOptions gf1Options( int degree, int knots = 17 )
+	{
+		makeGf1Mesh();
+		meq::RunOptions options;
+		options.configPath = std::string( gf1Scratch() ) + "/session.toml";
+		options.configText = gf1Text( degree );
+		options.meshReady = true;
+		options.version = "session";
+		options.mirrorDecisions.lines = bandKnots( knots );
 		return options;
 	}
 

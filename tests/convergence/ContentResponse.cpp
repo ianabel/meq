@@ -1,29 +1,26 @@
 /*
- * MaNTA's TIER-1 RESPONSE, G' dp, ON A CONTENT-DRIVEN SESSION
+ * MaNTA's TIER-1 RESPONSE, G' dp, ON A CONTENT-DRIVEN SESSION, ROUTE A
  * (MANTA-EQUILIBRIUM-PLAN.md section 8.5.9 and MC-8's row):
  * meq::Run::applyResponse() along one direction of each of MaNTA's inputs --
- * the species' contents, the electron temperature and omega as band tables,
- * phi uniform along the lines, and a table by slot in its own entries -- all
- * through one factorisation, against Richardson's extrapolation of central
- * differences of converged session resolves at p -+ eps dp and p -+ 2 eps dp,
- * read at the session's frozen decisions: the state's response (dx and the
- * borders psi_inner, psi_bnd and the gauge's knots) and every DM4 slot, each
- * kind to MEQ's accuracy target of its own scale.
+ * each ion's content moments, the angular momentum's, T_e and T_i on the
+ * band, and both ions' temperature tables by slot in their own entries -- all through one
+ * factorisation, against Richardson's extrapolation of central differences
+ * of converged session resolves at p -+ eps dp and p -+ 2 eps dp, read at the
+ * session's frozen decisions: the state's response (dx and the borders
+ * psi_inner, psi_bnd and the gauge's knots), every DM4 slot, and route A's
+ * outputs -- omega, phi at the nodes, each species' n-hat and its density at
+ * the nodes, omega's and n-hat's x-derivatives -- each kind to MEQ's
+ * accuracy target of its own scale.
  *
- * THE FIXTURE is the session's mirror (tests/data/mirror-rotating.toml on the
- * cut rule, SessionCases.hpp), at k = 3, the coupled run's degree (D8), its
- * Maxwellians stated by content as RunSession's aContentDrivenSessionResolves
- * states them, under the host's following tau (theta = 10, the file setting
- * no Tau). GF1 is not this fixture: a content-driven GF1 is not posed yet.
+ * THE FIXTURE is GF1 (tests/data/mirror-three-species.toml: electrons,
+ * deuterons and fully stripped carbon on the cut rule, SessionCases.hpp), at
+ * k = 3, the coupled run's degree (D8), stated by gf1RouteAInput() from its
+ * table state, under the host's following tau (theta = 10, the file setting
+ * no Tau).
  *
- * WHAT THIS DOES NOT COVER: a phi varying along the lines (refused, MC-7b);
- * the transpose (deferred, section 4.4); single precision; and whether the
- * following tau binds on this state, which a session does not say. On
- * ContentDrivenMirror's content-driven state theta = 10 sits at its floor
- * (M-595), so the face terms are held there at a binding theta, by their
- * ladders and the linearised tangent, and in ContentSourceTests; a session
- * resolve under a binding tau is not declared converged (TODO, *A binding
- * following tau*), which is why this fixture is not run at one.
+ * WHAT THIS DOES NOT COVER: the response of phi's and the densities'
+ * x-derivatives and of the electrons' content (owed, TODO); the transpose
+ * (deferred, section 4.4); single precision.
  *
  * theProbeForPython is the C++ half of PythonSession's bit-for-bit check:
  * run by name with MEQ_RESPONSE_DUMP set, it writes the session's inputs, the
@@ -56,64 +53,8 @@ namespace
 {
 	using namespace meq::test::session;
 
-	std::vector<std::string> const species{ "electron", "deuterium" };
-
-	/// The session's inputs, at the base or moved: each species' content and
-	/// temperature, omega, and phi uniform along the lines.
-	struct Inputs
-	{
-		std::map<std::string, meq::BandProfile> content, temperature;
-		meq::BandProfile rotation;
-		meq::BandProfile potential;   ///< width one; empty is none
-
-		meq::SessionInput session() const
-		{
-			meq::SessionInput in;
-			for ( std::string const &name : species )
-			{
-				meq::AnalyticMaxwellian m;
-				m.content = content.at( name );
-				m.temperature = temperature.at( name );
-				m.rotation = rotation;
-				in.species[ name ].maxwellians = { m };
-			}
-			if ( !potential.x.empty() )
-			{
-				in.potential.s = { 0.0 };
-				in.potential.values = potential;
-			}
-			return in;
-		}
-	};
-
-	/// RunSession's content: the electron density's shape at 0.06 m^3, on 17 knots.
-	Inputs baseInputs()
-	{
-		Inputs out;
-		meq::BandProfile const content =
-			mirrorBand( "species.electron.Density", 0.06, meq::mirrorBandEdgeDefault, 17 );
-		for ( std::string const &name : species )
-		{
-			out.content[ name ] = content;
-			out.temperature[ name ] = mirrorBand( "species." + name + ".Temperature" );
-		}
-		out.rotation = mirrorBand( "Omega" );
-		return out;
-	}
-
-	/// @a band times a shape in psi_N, s( x ) = a + b sin( c x ), with its slope.
-	meq::BandProfile shaped( meq::BandProfile const &band, double a, double b, double c )
-	{
-		meq::BandProfile out = band;
-		for ( std::size_t i = 0; i < out.size(); ++i )
-		{
-			double const x = out.x[ i ];
-			double const s = a + b*std::sin( c*x ), sPrime = b*c*std::cos( c*x );
-			out.value[ i ] = s*band.value[ i ];
-			out.derivative[ i ] = sPrime*band.value[ i ] + s*band.derivative[ i ];
-		}
-		return out;
-	}
+	std::vector<std::string> const species{ "electron", "deuterium", "carbon" };
+	std::vector<std::string> const ions{ "deuterium", "carbon" };
 
 	/// a + e d, knot by knot; an empty a is zero.
 	meq::BandProfile plus( meq::BandProfile const &a, meq::BandProfile const &d, double e )
@@ -127,20 +68,54 @@ namespace
 		return out;
 	}
 
-	/// phi's direction: 4 kV ( 1 + psi_N^2 ) on the band's knots. Uniform
-	/// along the lines, phi moves F only through phi_0' times the net
-	/// charge, which this nearly quasineutral plasma keeps small, so the
-	/// direction is large enough that its response stands above the
-	/// resolves' last bits (MEASUREMENTS.md M-595).
-	meq::BandProfile potentialDirection( meq::BandProfile const &knots )
+	/// @a band times a shape in psi_N, s( x ) = a + b sin( c x ), with its slope.
+	meq::BandProfile shaped( meq::BandProfile const &band, double a, double b, double c )
 	{
-		meq::BandProfile out;
-		out.x = knots.x;
-		for ( double x : knots.x )
+		meq::BandProfile out = band;
+		for ( std::size_t i = 0; i < out.size(); ++i )
 		{
-			out.value.push_back( 4.0e3*( 1.0 + x*x ) );
-			out.derivative.push_back( 8.0e3*x );
+			double const x = out.x[ i ];
+			double const sv = a + b*std::sin( c*x ), sPrime = b*c*std::cos( c*x );
+			out.value[ i ] = sv*band.value[ i ];
+			out.derivative[ i ] = sPrime*band.value[ i ] + sv*band.derivative[ i ];
 		}
+		return out;
+	}
+
+	/// The session's inputs, at the base or moved: each ion's content
+	/// moments, the angular momentum's, and the two temperatures.
+	struct Inputs
+	{
+		std::map<std::string, meq::BandProfile> content;
+		meq::BandProfile momentum, ionTemperature, electronTemperature;
+
+		meq::SessionInput session() const
+		{
+			meq::SessionInput in;
+			for ( std::string const &name : ions )
+			{
+				meq::AnalyticMaxwellian m;
+				m.content = content.at( name );
+				m.temperature = ionTemperature;
+				in.species[ name ].maxwellians = { m };
+			}
+			meq::AnalyticMaxwellian e;
+			e.temperature = electronTemperature;
+			in.species[ "electron" ].maxwellians = { e };
+			in.angularMomentum = momentum;
+			return in;
+		}
+	};
+
+	Inputs inputsOf( meq::EquilibriumSnapshot const &table )
+	{
+		meq::SessionInput const in = gf1RouteAInput( table );
+		Inputs out;
+		for ( std::string const &name : ions )
+			out.content[ name ] = in.species.at( name ).maxwellians.front().content;
+		out.ionTemperature = in.species.at( "deuterium" ).maxwellians.front().temperature;
+		out.electronTemperature = in.species.at( "electron" ).maxwellians.front().temperature;
+		out.momentum = in.angularMomentum;
 		return out;
 	}
 
@@ -153,18 +128,18 @@ namespace
 		std::function<Inputs( Inputs const &, double )> moved;
 	};
 
-	std::vector<Kind> kinds( Inputs const &base, std::vector<double> const &deuteriumEntries )
+	std::vector<Kind> kinds( Inputs const &base, std::map<std::string, std::vector<double>> const &ionEntries )
 	{
 		std::vector<Kind> out;
 		{
 			Kind k;
 			k.name = "the contents";
-			for ( std::string const &name : species )
-				k.direction.contents[ name ] = shaped( base.content.at( name ), 0.0, 0.1, 3.0 );
+			k.direction.contents[ "deuterium" ] = shaped( base.content.at( "deuterium" ), 0.0, 0.1, 3.0 );
+			k.direction.contents[ "carbon" ] = shaped( base.content.at( "carbon" ), 0.0, -0.1, 2.0 );
 			k.moved = [ k ]( Inputs const &in, double e )
 			{
 				Inputs m = in;
-				for ( std::string const &name : species )
+				for ( std::string const &name : ions )
 					m.content[ name ] = plus( in.content.at( name ), k.direction.contents.at( name ), e );
 				return m;
 			};
@@ -172,53 +147,52 @@ namespace
 		}
 		{
 			Kind k;
+			k.name = "the angular momentum";
+			k.direction.angularMomentum = shaped( base.momentum, 0.0, 0.1, 2.0 );
+			k.moved = [ k ]( Inputs const &in, double e )
+			{
+				Inputs m = in;
+				m.momentum = plus( in.momentum, k.direction.angularMomentum, e );
+				return m;
+			};
+			out.push_back( k );
+		}
+		{
+			Kind k;
 			k.name = "T_e";
-			k.direction.bands[ "species.electron.Temperature" ] = shaped( base.temperature.at( "electron" ), 0.0, 0.1, 3.0 );
+			k.direction.electronTemperature = shaped( base.electronTemperature, 0.0, 0.1, 3.0 );
 			k.moved = [ k ]( Inputs const &in, double e )
 			{
 				Inputs m = in;
-				m.temperature[ "electron" ] = plus( in.temperature.at( "electron" ),
-				                                    k.direction.bands.at( "species.electron.Temperature" ), e );
+				m.electronTemperature = plus( in.electronTemperature, k.direction.electronTemperature, e );
 				return m;
 			};
 			out.push_back( k );
 		}
 		{
 			Kind k;
-			k.name = "omega";
-			k.direction.bands[ "Omega" ] = shaped( base.rotation, 0.0, 0.1, 2.0 );
+			k.name = "T_i";
+			k.direction.ionTemperature = shaped( base.ionTemperature, 0.0, 0.1, 2.5 );
 			k.moved = [ k ]( Inputs const &in, double e )
 			{
 				Inputs m = in;
-				m.rotation = plus( in.rotation, k.direction.bands.at( "Omega" ), e );
+				m.ionTemperature = plus( in.ionTemperature, k.direction.ionTemperature, e );
 				return m;
 			};
 			out.push_back( k );
 		}
 		{
+			// The table route: both ions' temperature tables by slot in their
+			// own entries, which the band's held extension maps linearly, so
+			// the tables' own entries are the direction of T_i scaled.
 			Kind k;
-			k.name = "phi";
-			k.direction.potential.s = { 0.0 };
-			k.direction.potential.values = potentialDirection( base.rotation );
-			k.moved = [ k ]( Inputs const &in, double e )
-			{
-				Inputs m = in;
-				m.potential = plus( in.potential, k.direction.potential.values, e );
-				return m;
-			};
-			out.push_back( k );
-		}
-		{
-			// The table route: T_D's table by slot in its own entries, which
-			// the band's held extension maps linearly, so the table's own
-			// entries are the direction of T_D scaled.
-			Kind k;
-			k.name = "the T_D table";
-			k.direction.tables = { { "species.deuterium.Temperature", deuteriumEntries } };
+			k.name = "the T_i tables";
+			for ( std::string const &name : ions )
+				k.direction.tables.push_back( { "species." + name + ".Temperature", ionEntries.at( name ) } );
 			k.moved = []( Inputs const &in, double e )
 			{
 				Inputs m = in;
-				m.temperature[ "deuterium" ] = plus( {}, in.temperature.at( "deuterium" ), 1.0 + e );
+				m.ionTemperature = plus( {}, in.ionTemperature, 1.0 + e );
 				return m;
 			};
 			out.push_back( k );
@@ -226,10 +200,11 @@ namespace
 		return out;
 	}
 
+	std::size_t const slotCount = 20;
 	/// The served slots of a snapshot, by kind: what MaNTA reads.
 	std::vector<std::vector<double>> servedSlots( meq::EquilibriumSnapshot const &s, double alpha )
 	{
-		std::vector<std::vector<double>> out( 14 );
+		std::vector<std::vector<double>> out( slotCount );
 		double const dPsiDx = ( 1.0 - 2.0*alpha )*( s.psiBoundary - s.psiInner );
 		for ( meq::MirrorFieldLine const &line : s.mirror->lines )
 		{
@@ -251,13 +226,25 @@ namespace
 		}
 		out[ 13 ] = { s.psiInner, s.psiBoundary };
 		out[ 13 ].insert( out[ 13 ].end(), s.midplaneGaugeCrossings.begin(), s.midplaneGaugeCrossings.end() );
+		for ( meq::EquilibriumSnapshot::ContentLine const &line : s.contentLines )
+		{
+			out[ 14 ].push_back( line.omega );
+			out[ 15 ].push_back( line.omegaX );
+			out[ 16 ].insert( out[ 16 ].end(), line.phi.begin(), line.phi.end() );
+			for ( std::string const &name : species )
+			{
+				out[ 17 ].push_back( line.prefactor.at( name ) );
+				out[ 18 ].push_back( line.prefactorX.at( name ) );
+				out[ 19 ].insert( out[ 19 ].end(), line.density.at( name ).begin(), line.density.at( name ).end() );
+			}
+		}
 		return out;
 	}
 
 	/// The same slots of a response.
 	std::vector<std::vector<double>> responseSlots( meq::Run::Response const &r )
 	{
-		std::vector<std::vector<double>> out( 14 );
+		std::vector<std::vector<double>> out( slotCount );
 		for ( meq::Run::ResponseLine const &line : r.lines )
 		{
 			out[ 0 ].push_back( line.psi );
@@ -278,34 +265,57 @@ namespace
 		}
 		out[ 13 ] = { r.psiInner, r.psiBoundary };
 		out[ 13 ].insert( out[ 13 ].end(), r.gaugeCrossings.begin(), r.gaugeCrossings.end() );
+		for ( meq::Run::ResponseLine const &line : r.lines )
+		{
+			out[ 14 ].push_back( line.omega );
+			out[ 15 ].push_back( line.omegaX );
+			out[ 16 ].insert( out[ 16 ].end(), line.phi.begin(), line.phi.end() );
+			for ( std::string const &name : species )
+			{
+				out[ 17 ].push_back( line.prefactor.at( name ) );
+				out[ 18 ].push_back( line.prefactorX.at( name ) );
+				out[ 19 ].insert( out[ 19 ].end(), line.density.at( name ).begin(), line.density.at( name ).end() );
+			}
+		}
 		return out;
 	}
 
-	char const *const slotName[ 14 ] = { "psi", "dpsi/dx", "R_mid", "dR_mid/dx", "B_mid", "V'", "L_lower",
-		                                 "L_upper", "R_throat", "B_throat", "R_j", "Z_j", "B_j",
-		                                 "psi_inner, psi_bnd, R_0k" };
+	char const *const slotName[ slotCount ] = { "psi", "dpsi/dx", "R_mid", "dR_mid/dx", "B_mid", "V'", "L_lower",
+		                                        "L_upper", "R_throat", "B_throat", "R_j", "Z_j", "B_j",
+		                                        "psi_inner, psi_bnd, R_0k", "omega", "domega/dx", "phi_j",
+		                                        "n-hat", "dn-hat/dx", "n_j" };
 
-	/// The session at the base: solved, then resolved by content.
-	std::unique_ptr<meq::Run> baseSession( Inputs const &base )
+	/// GF1 at k = 3: solved from its tables, its route-A inputs read off
+	/// that state, then resolved by content.
+	std::unique_ptr<meq::Run> baseSession( Inputs &base )
 	{
-		std::unique_ptr<meq::Run> run = solvedMirror( mirrorOptions( mirrorText( 3, true ) ) );
+		std::unique_ptr<meq::Run> run = solvedMirror( gf1Options( 3 ) );
+		base = inputsOf( *run->snapshot() );
 		BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved, "the base content resolve" );
 		return run;
+	}
+
+	std::map<std::string, std::vector<double>> ionEntries( meq::Run const &run )
+	{
+		std::map<std::string, std::vector<double>> out;
+		for ( std::string const &name : ions )
+			out[ name ] = run.tableEntries( "species." + name + ".Temperature" );
+		return out;
 	}
 }
 
 BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 {
-	Inputs const base = baseInputs();
+	Inputs base;
 	std::unique_ptr<meq::Run> const run = baseSession( base );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const at = run->snapshot();
 	double const alpha = meq::mirrorBandEdgeDefault;
-	std::vector<Kind> const directions = kinds( base, run->tableEntries( "species.deuterium.Temperature" ) );
+	std::vector<Kind> const directions = kinds( base, ionEntries( *run ) );
 
 	// What a direction may name.
 	meq::Run::ResponseInputs const inputs = run->responseInputs();
-	BOOST_TEST( inputs.contents.size() == species.size() );
-	BOOST_TEST( inputs.bands.count( "Omega" ) == 1u );
+	BOOST_TEST( inputs.contents.size() == ions.size() );
+	BOOST_TEST( inputs.angularMomentum.size() == base.momentum.size() );
 	BOOST_TEST( inputs.bands.count( "species.electron.Temperature" ) == 1u );
 	BOOST_TEST( inputs.tables.count( "species.deuterium.Temperature" ) == 1u );
 
@@ -326,23 +336,21 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 			BOOST_TEST( a[ k ] == b[ k ], boost::test_tools::per_element() );
 	}
 
-	// The refusals: phi varying along the lines; a slot the run has no table for.
+	// The refusals: a slot the run has no table for, an electron content, and
+	// a content off the contents' knots.
 	{
-		meq::Run::InputDirection varying;
-		varying.potential.s = { -1.0, 0.0, 1.0 };
-		meq::BandProfile const one = potentialDirection( base.rotation );
-		varying.potential.values.x = one.x;
-		varying.potential.values.width = 3;
-		for ( std::size_t i = 0; i < one.size(); ++i )
-			for ( double sigma : varying.potential.s )
-			{
-				varying.potential.values.value.push_back( one.value[ i ]*( 1.0 + sigma*sigma ) );
-				varying.potential.values.derivative.push_back( one.derivative[ i ]*( 1.0 + sigma*sigma ) );
-			}
-		BOOST_CHECK_THROW( run->applyResponse( { varying } ), std::invalid_argument );
 		meq::Run::InputDirection unknown;
-		unknown.bands[ "species.carbon.Temperature" ] = base.rotation;
+		unknown.bands[ "species.boron.Temperature" ] = base.ionTemperature;
 		BOOST_CHECK_THROW( run->applyResponse( { unknown } ), std::invalid_argument );
+		meq::Run::InputDirection electrons;
+		electrons.contents[ "electron" ] = base.content.at( "deuterium" );
+		BOOST_CHECK_THROW( run->applyResponse( { electrons } ), std::invalid_argument );
+		meq::Run::InputDirection off;
+		off.contents[ "deuterium" ] = mirrorBand( "species.electron.Density", 0.06, meq::mirrorBandEdgeDefault, 9 );
+		meq::Run::InputDirection twoTemperatures;
+		twoTemperatures.bands[ "species.carbon.Temperature" ] = base.ionTemperature;
+		BOOST_CHECK_NO_THROW( run->applyResponse( { twoTemperatures } ) );
+		BOOST_CHECK_THROW( run->applyResponse( { off } ), std::invalid_argument );
 	}
 
 	double const eps = 2.0e-3;
@@ -383,7 +391,7 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 		 * the difference's step, 16 eps max |slot|/eps, where a slot barely
 		 * moves (the lines' lengths and Z_j respond by about 1e-6 of
 		 * themselves along these directions, and miss by the same 1e-12 m
-		 * along each: MEASUREMENTS.md M-595).
+		 * along each: MEASUREMENTS.md M-597).
 		 */
 		std::vector<std::vector<double>> const exact = responseSlots( responses[ d ] );
 		for ( std::size_t k = 0; k < exact.size(); ++k )
@@ -436,15 +444,15 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 {
 	char const *const path = std::getenv( "MEQ_RESPONSE_DUMP" );
 	BOOST_TEST_REQUIRE( path != nullptr, "MEQ_RESPONSE_DUMP names the file the probe writes" );
-	Inputs const base = baseInputs();
 	// The configuration as a file beside the mesh, which its paths are read
 	// from as the run reads its text's: the working directory.
-	meq::RunOptions const options = mirrorOptions( mirrorText( 3, true ) );
+	meq::RunOptions const options = gf1Options( 3 );
 	std::string const written = "response-session.toml";
 	std::ofstream( written ) << options.configText;
 	std::unique_ptr<meq::Run> const run = solvedMirror( options );
+	Inputs const base = inputsOf( *run->snapshot() );
 	BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved );
-	std::vector<Kind> const directions = kinds( base, run->tableEntries( "species.deuterium.Temperature" ) );
+	std::vector<Kind> const directions = kinds( base, ionEntries( *run ) );
 	std::vector<meq::Run::InputDirection> asked;
 	for ( Kind const &k : directions )
 		asked.push_back( k.direction );
@@ -460,12 +468,13 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 		for ( meq::Knot const &k : entry.second.knots )
 			std::fprintf( f, "%a %a %a\n", k.psi, k.value, k.derivative );
 	}
-	for ( std::string const &name : species )
-	{
+	writeNumbers( f, "lines", options.mirrorDecisions.lines );
+	for ( std::string const &name : ions )
 		writeBand( f, "content", name, base.content.at( name ) );
-		writeBand( f, "temperature", name, base.temperature.at( name ) );
-	}
-	writeBand( f, "rotation", "all", base.rotation );
+	writeBand( f, "momentum", "all", base.momentum );
+	for ( std::string const &name : ions )
+		writeBand( f, "temperature", name, base.ionTemperature );
+	writeBand( f, "temperature", "electron", base.electronTemperature );
 	for ( std::size_t d = 0; d < directions.size(); ++d )
 	{
 		meq::Run::InputDirection const &dir = directions[ d ].direction;
@@ -474,17 +483,22 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 			writeBand( f, "dcontent", entry.first, entry.second );
 		for ( auto const &entry : dir.bands )
 			writeBand( f, "dband", entry.first, entry.second );
-		if ( !dir.potential.empty() )
-			writeBand( f, "dpotential", "uniform", dir.potential.values );
+		if ( !dir.angularMomentum.x.empty() )
+			writeBand( f, "dmomentum", "all", dir.angularMomentum );
+		if ( !dir.ionTemperature.x.empty() )
+			writeBand( f, "dion", "all", dir.ionTemperature );
+		if ( !dir.electronTemperature.x.empty() )
+			writeBand( f, "delectron", "all", dir.electronTemperature );
 		for ( meq::Run::TableDirection const &t : dir.tables )
 			writeNumbers( f, "dtable " + t.slot, t.entries );
 	}
 	for ( std::size_t d = 0; d < responses.size(); ++d )
 	{
 		std::vector<std::vector<double>> const slots = responseSlots( responses[ d ] );
-		static char const *const names[ 14 ] = { "psi", "dpsi_dx", "R_mid", "dR_mid_dx", "B_mid", "Vprime",
-		                                         "L_par_lower", "L_par_upper", "R_throat", "B_throat", "R_j", "Z_j",
-		                                         "B_j", "labels" };
+		static char const *const names[ slotCount ] = { "psi", "dpsi_dx", "R_mid", "dR_mid_dx", "B_mid", "Vprime",
+		                                                "L_par_lower", "L_par_upper", "R_throat", "B_throat", "R_j",
+		                                                "Z_j", "B_j", "labels", "omega", "domega_dx", "phi_j", "n_hat",
+		                                                "dn_hat_dx", "n_j" };
 		for ( std::size_t k = 0; k < slots.size(); ++k )
 			writeNumbers( f, "result " + std::to_string( d ) + " " + names[ k ], slots[ k ] );
 		writeNumbers( f, "result " + std::to_string( d ) + " state", responses[ d ].state.state );

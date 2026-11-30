@@ -922,7 +922,9 @@ namespace meq
 		void readBandEdge( Table const & source, SourceConfig & options )
 		{
 			char const * const keys[] = { "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-			                              "BandEdgeWarningRatio", "MidplaneGaugeKnots" };
+			                              "BandEdgeWarningRatio", "MidplaneGaugeKnots",
+			                              "BandEdgeIonTemperatureOrder", "BandEdgeElectronTemperatureOrder",
+			                              "BandEdgeOmegaOrder" };
 			if ( !options.supportIsBox() )
 			{
 				for ( char const * key : keys )
@@ -938,6 +940,18 @@ namespace meq
 					source.fail( "BandEdgeOrder", "must be at least 0: it is j, F ~ t^j at each label and each "
 					             "density ~ t^( j + 1 ); leave it out for the polynomial degree k" );
 			}
+			auto vanishingOrder = [ & ]( char const *key, std::optional< int > &to )
+			{
+				if ( !source.has( key ) )
+					return;
+				to = source.getInteger( key );
+				if ( *to < 1 )
+					source.fail( key, "must be at least 1: the profile goes as t^q at each label; leave it out to "
+					             "hold the profile there, the default" );
+			};
+			vanishingOrder( "BandEdgeIonTemperatureOrder", options.bandEdgeIonTemperatureOrder );
+			vanishingOrder( "BandEdgeElectronTemperatureOrder", options.bandEdgeElectronTemperatureOrder );
+			vanishingOrder( "BandEdgeOmegaOrder", options.bandEdgeOmegaOrder );
 			options.bandEdgeSmoothness = source.getIntegerOr( "BandEdgeSmoothness", options.bandEdgeSmoothness );
 			if ( options.bandEdgeSmoothness != 1 && options.bandEdgeSmoothness != 2 )
 				source.fail( "BandEdgeSmoothness", "must be 1 or 2: the join at the band edge is C^1 or C^2, and "
@@ -2016,7 +2030,9 @@ namespace meq
 					                            "ConfineToPlasma", "ExcludeAttributes", "PlasmaCurrent", "ProfileFile",
 					                            "axis", "SupportShape", "AxialEdge", "ThroatWarningRatio", "Gauge",
 					                            "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-					                            "BandEdgeWarningRatio", "MidplaneGaugeKnots" } );
+					                            "BandEdgeWarningRatio", "MidplaneGaugeKnots",
+					                            "BandEdgeIonTemperatureOrder", "BandEdgeElectronTemperatureOrder",
+					                            "BandEdgeOmegaOrder" } );
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 

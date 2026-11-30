@@ -88,40 +88,46 @@ Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-6).
   single-precision round's (M-479, M-481): the fix belongs there.
 
 ================================================================================
-Single precision: MC-7's content-driven solve has not been run in single
-Raised 2026-11-25, on manta/content-solve (MEASUREMENTS.md M-SESSION-16).
+Single precision: MC-7's content-driven solve, route A, has not been run in single
+Raised 2026-11-30, on manta/route-a (MEASUREMENTS.md M-597).
 ================================================================================
 
   POSTPONED WITH THE REST OF THE SINGLE-PRECISION WORK (the user's parking of
-  2026-11-25; the first coupled run is in double). The library compiles in
-  single. What MC-7 owes there, with the same cases and the same bounds as
-  double:
-  - ContentSourceTests (all nine cases). The source is MFEM-free and in
-    double, so it should read as double does.
-  - ContentDrivenMirror (all six cases): the content reproduced at
-    defaultAccuracyTarget, quadratic by requireQuadratic(), and the
-    derivatives and content rows against their ladders. In single
-    requireQuadratic() counts steps against the held solve's wherever the
-    tail lands on the format's floor (M-587); the ladders' spreads carry the
-    residual's float noise over their steps.
+  2026-11-25; route A is built and measured in double only). The library
+  compiles in single. What route A owes there, with the same cases and the
+  same bounds as double:
+  - ContentSourceTests (all seven cases): MFEM-free and in double, so they
+    should read as double does;
+  - ContentDrivenMirror (all eight cases): the contents reproduced at
+    defaultAccuracyTarget, quadratic by requireQuadratic(), which in single
+    counts steps against the held solve's wherever the tail lands on the
+    format's floor (M-587); the step's pieces against their ladders, whose
+    spreads carry the residual's float noise over their steps; the
+    linearised tangent;
+  - BandEdgeTests' aTemperatureOrOmegaVanishesAtItsOwnOrder;
+  - RunSession's content cases, ContentResponse and PythonResponse (G' dp
+    against the differenced resolves at MEQ's 5e-7, and the module against
+    the C++ call to the bit), and PythonSession's content case;
+  - the gate against mirror-physics' solve_line (tools/manta-line-gate),
+    which in single measures the format's floor and not the equations'.
 
 ================================================================================
-Single precision: the content source's d( dF/dpsi ) and MC-8's tier-1 response
-have not been run in single
-Raised 2026-11-29, on manta/adapter.
+Route A: three responses MaNTA's answers ask for are owed
+Raised 2026-11-30, on manta/route-a (MANTA-EQUILIBRIUM-PLAN.md 8.5.9).
 ================================================================================
 
-  POSTPONED WITH THE REST OF THE SINGLE-PRECISION WORK (the first coupled
-  run is in double). The library compiles in single. Owed there, with the
-  same cases and the same bounds as double:
-  - ContentSourceTests' dFdPsisOwnDerivativesMeetTheirLadders and
-    theTablesMoveFDFdPsiAndTheExponentExactly (MFEM-free and in double, so
-    they should read as double does);
-  - ContentDrivenMirror's following-tau cases,
-    theDerivativesMeetTheirLaddersUnderAFollowingTau and
-    theLinearisedTangentUnderAFollowingTau;
-  - ContentResponse and PythonResponse (G' dp against the differenced
-    resolves at MEQ's 5e-7, and the module against the C++ call to the bit).
+  The snapshot returns phi and each species' density at the s nodes with
+  their x-derivatives at fixed s (content_lines' dphi_j_dx, dn_j_dx), and
+  the electrons' content found (electron_moments). apply_response returns
+  the tier-1 response of omega, domega_dx, phi_j, n_hat, dn_hat_dx and n_j,
+  and NOT of:
+  - dphi_j_dx and dn_j_dx: d/dx at fixed s reads d/dPsi at fixed R and
+    dR/dx at fixed s, so its response needs the point reading's second
+    derivatives and E''s of dR/dV at the nodes;
+  - the electron content: the electrons' moments move with W_e's moments,
+    which the response's du does not carry yet (the rows' dMoments times
+    the moments' motion, as contentInputRows() carries the temperatures').
+  Accepted for now by the user (2026-11-29); owed before MaNTA reads them.
 
 ================================================================================
 MC-8: the tier-1 response is at the state the session holds, not at a snapshot
@@ -137,73 +143,6 @@ Raised 2026-11-29, on manta/adapter (MANTA-EQUILIBRIUM-PLAN.md 4.3).
   and is not built. Batched
   back-solves (ArrayMult over a fixed blocking) are not built either: the
   directions are solved one after another on the held factors.
-
-================================================================================
-MC-7: the volume route's content rows hold each line's content to 1e-2 .. 2e-3
-Raised 2026-11-26, on manta/content-solve (MEASUREMENTS.md M-SESSION-16).
-================================================================================
-
-  ACCEPTED BY THE USER FOR THE FIRST COUPLED RUN; HIGH-ACCURACY RUNS NEED
-  MC-7b. Each line's delivered content misses MaNTA's by about 1e-2 at k = 2
-  (p = 8) and 2e-3 at k = 3 (p = 12), worst at the band's outer edge, and
-  the gap does not fall under h: W's fit sets it, and it plateaus near 1e-3
-  as p rises past 16. Open: the plateau's cause (W's smoothness at the band
-  edges, where the tables' extension joins C^1, or psi_h's volume against
-  the band's lines; a piecewise fit split at the edges, tried, moved the
-  error to the edge lines and was dropped).
-
-================================================================================
-MC-7: the band re-solved inside each residual, and N in the border, are temporary
-Raised 2026-11-26, on manta/content-solve (MANTA-EQUILIBRIUM-PLAN.md 8.5.2, 8.5.6).
-================================================================================
-
-  THE USER'S EXPLICIT, TEMPORARY EXCEPTION TO ONE NEWTON. Where MaNTA's phi
-  varies along the lines, every residual evaluation re-solves the inverse
-  band on the iterate's psi~ (meq::ContentBand), and N_s is a border
-  unknown with its content rows as residual rows (setContentBordered()),
-  since the band reads N and N's rows read the band's s. THE FIX IS MC-7b:
-  the band's nodes as Newton unknowns, which retires the inner solve, and
-  with it N is explicit again (collocated per line through the band's
-  lines). Remove both, and this entry, then.
-
-  THE INNER SOLVE IS WORK IN PROGRESS, AND STOPPED THERE (the user's call,
-  2026-11-26): meq::Run refuses a phi varying along lines by name, and
-  ContentDrivenMirror's theInnerBandSolveIsQuadraticOnTheCutRule is
-  disabled(). What stands, in double:
-  - the band with F reading each half's s (InverseBandProblem::
-    sourceHalfSlope): its Jacobian meets the residual's central-difference
-    ladder at second order, 4.6e-3, 4.6e-5, 4.6e-7 of its row at
-    h = 1e-4 .. 1e-6, and its Newton is quadratic (BandLineCoordinatesTests);
-  - the kink at sigma_0 /= 0 costs the band eight-fold in its sigma count:
-    6.9e-7 between 13 and 25 sigma nodes a domain against 9.0e-8 for the
-    same F reading the whole line's sigma (M-SESSION-16);
-  - N in the border (setContentBordered()): with phi uniform it solves as
-    the explicit form, 1.5e-13 of the state apart, in 4 residuals each
-    (ContentDrivenMirror's theBorderedFormSolvesAsTheExplicitOne), once the
-    exterior modes' share of N's update is carried;
-  - s is read only inside the support (a point beyond it the extrapolated
-    map cannot reach is no source point).
-  What remains: the inner band's acceptance case did not finish in 25
-  minutes on the mirror at 9 x 9 x 2 band nodes, its step's cost not yet
-  broken down (each D_f a reconstruction, n_f + K + borders of them a
-  step, is the first suspect); linearise() with the N borders is written
-  and not tested; the following tau's motion (stage 3) is written behind
-  the refusal and not run; the session case lifts the refusal once both
-  pass; and the band step's chain of the moments through s reads the
-  residual's points, where the moments now read their own rule
-  (contentMomentRuleOrder()), so that chain moves to the moments' points
-  first.
-
-  Stated limits of the inner solve, each with its fix:
-  - s beyond the band in psi (psi_N within alpha of a label) is the band's
-    map extrapolated, alpha/( 1 - 2 alpha ) of its width beyond each edge.
-    MC-7b's band reaches the labels.
-  - On a line whose midplane sigma_0 is off zero, s is kinked at sigma_0
-    while the band's sigma domains split at 0, so the band converges
-    algebraically there (BandLineCoordinatesTests'
-    theHalfArcBandSolvesAndItsKinkIsMeasured prints it). Fix: the sigma
-    domains split at each line's sigma_0, which makes the interface a
-    function of psi.
 
 ================================================================================
 Single precision: the bordered operator's norm differs 7000-fold from double's
@@ -537,13 +476,6 @@ MEASUREMENTS.md M-594). NEXT, NOT STARTED: the crawl's diagnosis.
     probe it passes with the old 1/h difference put back as well. The pair
     as written reds on rounding; what decides the face term is dx against
     the differenced resolves, which needs the resolve above.
-  - THE CONTENT-DRIVEN TANGENT (ContentDrivenMirror, theta = 200): against
-    two content solves differenced its miss falls with no order in h, 1.7e-7,
-    3.3e-9, 2.9e-8 and 5.3e-8 at h = 1e-2 .. 1.25e-3, above the rungs' spread
-    at the two largest (MEASUREMENTS.md M-595), while every column meets its
-    ladder at the state. Not measured: whether a face point's branch of
-    max( tau_b, beta c ) flips within the step -- the same diagnostic as the
-    crawl's. The case holds the tangent to the accuracy target meanwhile.
   MirrorTableResponse's onTheCutRuleUnderABindingTau and
   onTheFixedRuleUnderABindingTau stay disabled until the three are settled.
   OWED, the single build and the device: the face slope's device route

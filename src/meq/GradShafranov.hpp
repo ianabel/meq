@@ -3799,6 +3799,9 @@ namespace meq
 				int refreshes = 0;
 				/// Newton steps that carried the content rows.
 				int correctedSteps = 0;
+				/// prepareContentStep()'s calls and their seconds.
+				int stepsPrepared = 0;
+				double stepSeconds = 0.0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
@@ -9933,6 +9936,11 @@ namespace meq
 				/// The Schur complement's LU.
 				std::vector<double> small;
 				std::vector<std::size_t> smallPivot;
+				/// Where the step was made: the state, the labels, the gauge's
+				/// crossings and the unknowns (contentStepAt()'s key).
+				mfem::Vector at;
+				double axis = 0.0, boundary = 0.0;
+				std::vector<double> crossings, unknowns;
 			};
 			void prepareContentStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
 			                         std::vector<double> const &gaugeR, ContentStep &step );
@@ -9997,6 +10005,9 @@ namespace meq
 			ContentState contentStateValue;
 			/// The unknowns in force, ContentSystem::size().
 			std::vector<double> contentEntries;
+			/// The last step contentStepAt() made, which it serves again at the
+			/// same point.
+			std::shared_ptr<ContentStep const> lastContentStep;
 
 			/// Bumped by everything that overwrites the hybridization's local
 			/// blocks; a linearisation records it and is stale once it moves.

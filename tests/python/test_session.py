@@ -246,8 +246,8 @@ def test_the_bands_counts_are_decisions(where, mirror_mesh):
 
 
 def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
-    """A numerical f_s, a potential, a slot stated twice: meq.ConfigError, the
-    session untouched; and it resolves after."""
+    """A numerical f_s, an angular momentum with no content, a slot stated
+    twice: meq.ConfigError, the session untouched; and it resolves after."""
     cfg, files = mirror_config()
     here = where("refused")
     with_mesh(mirror_mesh, here)
@@ -260,7 +260,7 @@ def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
                                                       "degree": 0, "basis": "legendre",
                                                       "geometry": density, "values": density}}})
     with pytest.raises(meq.ConfigError):
-        s.resolve(potential=([0.0], density))
+        s.resolve(angular_momentum=meq.content_moments(density, ALPHA))
     with pytest.raises(meq.ConfigError):
         s.resolve(profiles={"species.electron.Density": density},
                   species={"electron": {"maxwellians": [{"density": density}]}})
@@ -271,37 +271,60 @@ def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
 
 
 def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, mirror_mesh):
-    """MC-7: each species stated by its content V' <n_s>, on 17 knots; the
-    snapshot returns N_s at the rows' knots and, on each of its lines, the
-    content the state delivers there -- a diagnostic, within the rows' error
-    of the content asked for (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3)."""
+    """MC-7, route A: the deuterons' content and the angular momentum stated
+    by their moments on 17 face knots (meq.content_moments), both
+    temperatures on the same knots; the snapshot returns the ions' N_s at the
+    knots, omega, phi and the densities on its lines (content_lines), the
+    electrons' content found, and on each line the content the state
+    delivers there -- the electrons' the deuterons' by quasineutrality, and
+    both within the rows' error of the content asked for
+    (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3)."""
     cfg, files = mirror_config()
     # The midplane gauge, which a content-driven session needs: no fixed R_ref.
     cfg["source"].pop("ReferenceRadius", None)
     here = where("content")
     with_mesh(mirror_mesh, here)
     s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
-    whole = band_from_file(files["species.electron.Density"], 0.06)
-    picks = numpy.linspace(0, len(whole.x) - 1, 17).round().astype(int)
-    content = meq.BandTable([whole.x[i] for i in picks], [whole.value[i] for i in picks],
-                            [whole.derivative[i] for i in picks])
-    species = {}
-    for name in ("electron", "deuterium"):
-        species[name] = {"maxwellians": [{"content": content,
-                                          "temperature": band_from_file(files[f"species.{name}.Temperature"]),
-                                          "rotation": band_from_file(files["Omega"])}]}
-    s.resolve(species=species)
+
+    def picked(whole):
+        picks = numpy.linspace(0, len(whole.x) - 1, 17).round().astype(int)
+        return meq.BandTable([whole.x[i] for i in picks], [whole.value[i] for i in picks],
+                             [whole.derivative[i] for i in picks])
+    content = picked(band_from_file(files["species.electron.Density"], 0.06))
+    omega = picked(band_from_file(files["Omega"]))
+    x = numpy.asarray(content.x)
+    r2 = 0.1 ** 2 + (0.35 ** 2 - 0.1 ** 2) * x
+    mass = 3.3435837768e-27
+    c, cp = numpy.asarray(content.value), numpy.asarray(content.derivative)
+    w, wp = numpy.asarray(omega.value), numpy.asarray(omega.derivative)
+    momentum = meq.BandTable(list(x), mass * w * c * r2,
+                             mass * (wp * c * r2 + w * cp * r2 + w * c * (0.35 ** 2 - 0.1 ** 2)))
+    species = {"deuterium": {"maxwellians": [{"content": meq.content_moments(content, ALPHA),
+                                              "temperature": picked(band_from_file(
+                                                  files["species.deuterium.Temperature"]))}]},
+               "electron": {"maxwellians": [{"temperature": picked(band_from_file(
+                   files["species.electron.Temperature"]))}]}}
+    s.resolve(species=species, angular_momentum=meq.content_moments(momentum, ALPHA))
     snap = s.snapshot()
     lines = snap.lines()
     prefactors = snap.content_prefactors
     delivered = snap.delivered_contents
-    assert set(prefactors) == {"electron", "deuterium"} == set(delivered)
+    assert set(prefactors) == {"deuterium"}
+    assert set(delivered) == {"electron", "deuterium"}
     psi, value, slope = prefactors["deuterium"]
     assert len(psi) == len(value) == len(slope) > 0
+    assert len(snap.content_unknowns) == 2 * 2 * 17
+    assert snap.electron_moments.shape == (2 * 17,)
+    out = snap.content_lines
     labels = lines["psi_n"]
+    assert out["omega"].shape == labels.shape
+    assert out["phi_j"].shape == lines["B"].shape
+    assert numpy.all(out["omega"] > 0.0)
     asked = numpy.interp(labels, content.x, content.value)
     for name in delivered:
         assert delivered[name].shape == labels.shape
         assert numpy.all(numpy.isfinite(delivered[name]))
-        # The rows' error on this mesh, M-SESSION-16: about 1e-2 at worst.
+        # The Galerkin rows' gap from each line's own content on this mesh (M-597).
         assert numpy.max(numpy.abs(delivered[name] / asked - 1.0)) < 5.0e-2
+    neutral = numpy.max(numpy.abs(delivered["electron"] / delivered["deuterium"] - 1.0))
+    assert neutral < 1.0e-13, neutral

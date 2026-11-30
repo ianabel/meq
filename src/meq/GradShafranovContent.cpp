@@ -18,6 +18,7 @@
 #include "Threading.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <functional>
@@ -106,6 +107,7 @@ namespace meq
 	{
 		contentSystemValue = std::move( system );
 		contentEntries.clear();
+		lastContentStep.reset();
 	}
 
 	void GradShafranovSolver::setContentUnknowns( std::vector<double> unknowns )
@@ -430,9 +432,15 @@ namespace meq
 	void GradShafranovSolver::prepareContentStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
 	                                              std::vector<double> const &gaugeR, ContentStep &step )
 	{
+		auto const started = std::chrono::steady_clock::now();
 		ContentSource *const content = contentSource();
 		ContentSystem const &system = *contentSystemValue;
 		Labels const labels = labelsOf( *content );
+		step.at = state;
+		step.axis = content->normalisation();
+		step.boundary = content->boundaryNormalisation();
+		step.crossings = gaugeR;
+		step.unknowns = contentEntries;
 		std::size_t const k = system.size(), blockSize = system.blockSize(), ions = system.ions().size();
 		std::size_t const count = system.momentCount(), species = system.speciesCount();
 		std::size_t const moments = system.moments();
@@ -696,6 +704,9 @@ namespace meq
 		}
 		step.aLu = step.fullMatrix;
 		luFactor( step.aLu, k, step.aPivot, "the content rows' Jacobian in their unknowns" );
+		++contentStateValue.stepsPrepared;
+		contentStateValue.stepSeconds +=
+			std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
 	}
 
 	void GradShafranovSolver::addContentRuleMotion( mfem::Vector const &state, std::vector<mfem::Vector> &momentRows,

@@ -42,7 +42,7 @@ namespace
 	// magnitudes it cancels, so the test is relative and does not care what units
 	// the densities are in.
 	int const potentialIterations = 300;
-	double const potentialTolerance = 1.0e-14;
+	double const potentialTolerance = meq::quasineutralityRootTolerance;
 
 	void requireProfile( std::shared_ptr<meq::Profile const> const & profile, char const * what )
 	{
@@ -531,6 +531,16 @@ namespace meq
 
 	RotatingSource::State RotatingSource::closedFormState( double radius, double psi ) const
 	{
+		// rootFindSamples()' temperature test: a cold point carries no plasma
+		// where both densities vanish, and is refused where not.
+		Samples<double> const x = sampleAt( psi );
+		bool const cold = !( x.t[ 0 ] > 0.0 ) || !( x.t[ 1 ] > 0.0 );
+		if ( cold && x.n[ 0 ] == 0.0 && x.n[ 1 ] == 0.0 )
+			return State{};
+		if ( cold )
+			throw std::invalid_argument( "meq::RotatingSource: a species temperature is not positive at psi = "
+				+ std::to_string( psi ) + " where a density is not zero, so (97) has no Maxwellian: a "
+				"temperature that vanishes at a label must vanish where every density does" );
 		if ( !omegaProfile )
 		{
 			State state{};
@@ -545,7 +555,7 @@ namespace meq
 			}
 			return state;
 		}
-		return closedFormFrom( sampleAt( psi ), radius, psi );
+		return closedFormFrom( x, radius, psi );
 	}
 
 	template <typename T>
@@ -737,12 +747,22 @@ namespace meq
 		{
 			std::size_t const n = species.size();
 			bool allZero = true;
+			bool cold = false;
+			for ( std::size_t s = 0; s < n; ++s )
+				allZero = allZero && valueOf( x.n[ s ] ) == 0.0;
+			for ( std::size_t s = 0; s < n; ++s )
+				cold = cold || !( valueOf( x.t[ s ] ) > 0.0 );
+			// A TEMPERATURE THAT VANISHES AT A LABEL (meq::BandEdgeOptions::
+			// slotOrders) reaches zero where every density does: the point
+			// carries no plasma, and no potential is read.
+			if ( cold && allZero )
+				return false;
 			for ( std::size_t s = 0; s < n; ++s )
 			{
 				if ( !( valueOf( x.t[ s ] ) > 0.0 ) )
 					throw std::invalid_argument( "meq::RotatingSource: a species temperature is not positive at psi = "
-						+ std::to_string( psi ) + ", so (97) has no Maxwellian to solve for" );
-				allZero = allZero && valueOf( x.n[ s ] ) == 0.0;
+						+ std::to_string( psi ) + " where a density is not zero, so (97) has no Maxwellian to solve "
+						"for: a temperature that vanishes at a label must vanish where every density does" );
 			}
 			return !allZero || leadingCoefficients( species, x.n, x.nPrime, x.nDoublePrime );
 		}
@@ -1298,7 +1318,25 @@ namespace meq
 
 	RotatingSource::State RotatingSource::stateAt( double radius, double psi ) const
 	{
-		return closureChoice == Closure::ClosedForm ? closedFormState( radius, psi ) : rootFindState( radius, psi );
+		State const state = closureChoice == Closure::ClosedForm ? closedFormState( radius, psi )
+		                                                         : rootFindState( radius, psi );
+		requireBoltzmannFinite( state, radius, psi );
+		return state;
+	}
+
+	void RotatingSource::requireBoltzmannFinite( State const & state, double radius, double psi ) const
+	{
+		for ( std::size_t s = 0; s < speciesData.size(); ++s )
+			if ( !( state.exponent[ s ] <= maxBoltzmannExponent ) )
+				throw std::invalid_argument(
+					"meq::RotatingSource: species " + std::to_string( s ) + "'s Boltzmann exponent is "
+					+ std::to_string( state.exponent[ s ] ) + " at R = " + std::to_string( radius ) + ", psi = "
+					+ std::to_string( psi ) + ", beyond meq::maxBoltzmannExponent: the Mach number m omega^2 R^2/2T "
+					"grows without bound where omega^2/T does, at a label where 2 j_omega < j_T "
+					"(BandEdgeOmegaOrder against the temperature orders), and a point outside its surface's "
+					"midplane crossing, R > R_0, is pushed out by it, so no density holds it. Hold omega or let it "
+					"vanish at least half as fast as T (2 j_omega >= j_T), or keep the plasma inside its midplane "
+					"crossings near the labels" );
 	}
 
 	void RotatingSource::pressureFrom( State const & state, double psi,

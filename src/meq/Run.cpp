@@ -204,6 +204,20 @@ namespace
 		options.smoothness = source.bandEdgeSmoothness;
 		options.intervals = source.bandEdgeIntervals;
 		options.tolerance = config.getAccuracy().bandEdge();
+		// The held profiles' vanishing orders by slot, the electrons the
+		// negative species and every other an ion.
+		if ( source.type == meq::SourceType::Rotating )
+		{
+			for ( meq::SpeciesParameters const &species : source.getRotating().species )
+			{
+				std::optional<int> const &order = species.charge < 0.0 ? source.bandEdgeElectronTemperatureOrder
+				                                                       : source.bandEdgeIonTemperatureOrder;
+				if ( order )
+					options.slotOrders[ "species." + species.name + ".Temperature" ] = *order;
+			}
+			if ( source.bandEdgeOmegaOrder )
+				options.slotOrders[ "Omega" ] = *source.bandEdgeOmegaOrder;
+		}
 		if ( bands.empty() )
 			return options;
 
@@ -219,15 +233,16 @@ namespace
 				                             "band table: give one" );
 			try
 			{
-				meq::BandEdgeKind const kind = meq::bandEdgeKindOfSlot( entry.first );
+				meq::BandEdgeKind const kind = meq::bandEdgeKindOfSlot( entry.first, options );
 				if ( !meq::bandEdgeSlotIsRead( entry.first ) )
 					throw std::invalid_argument( "no source reads this slot yet: the band-edge map takes it "
 					                             "(meq::bandEdgeKindOfSlot()), and the rotating source reads "
 					                             "the Maxwellians' density, temperature and Omega" );
-				meq::BandEdgeExtension const extension( options, kind );
+				meq::BandEdgeExtension const extension = meq::bandEdgeExtensionOf( options, entry.first );
 				tables[ entry.first ] = extension.table( entry.second, meq::bandEdgeSignFree( entry.first ) );
 				summary += ( summary.empty() ? "" : "; " ) + entry.first + " ("
-				           + ( kind == meq::BandEdgeKind::Vanishing ? "vanishing" : "held" ) + ", "
+				           + ( kind == meq::BandEdgeKind::Vanishing
+				               ? "vanishing as t^" + std::to_string( extension.power() ) : std::string( "held" ) ) + ", "
 				           + std::to_string( entry.second.size() ) + " knots, "
 				           + std::to_string( extension.intervals() ) + " intervals a side)";
 			}
@@ -993,14 +1008,14 @@ namespace
 struct meq::Run::Impl
 {
 	explicit Impl( RunOptions const &options )
-		: argument( options.configPath ),
+		: mirrorDecisions( options.mirrorDecisions ),
+		  argument( options.configPath ),
 		  configText( options.configText ),
 		  baseDirectory( options.baseDirectory ),
 		  profiles( options.profiles ),
 		  bandProfiles( options.bandProfiles ),
 		  restartFrom( options.restartFrom ),
 		  heldCrossing( options.heldCrossing ),
-		  mirrorDecisions( options.mirrorDecisions ),
 		  version( options.version ),
 		  deviceName( options.deviceName ),
 		  deviceGiven( options.deviceGiven ),
@@ -1880,6 +1895,7 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 	{
 		meq::EquilibriumSnapshot::ContentLine out;
 		double const x = 1.0 - line.normalisedFlux;
+		out.crossing = ( *content->unnormalised().midplaneCrossing() )( x );
 		out.omega = content->rotation()( x );
 		out.omegaX = content->rotation().prime( x )*dPsiDx;
 		for ( std::size_t s = 0; s < species; ++s )
@@ -9637,7 +9653,7 @@ meq::GradShafranovSolver::ContentDirection meq::Run::Impl::inputDirectionOf(
 		if ( !sameKnots( entry.second, held->second.x ) )
 			throw std::invalid_argument( "meq::Run::applyResponse(): the direction of \"" + entry.first
 			                             + "\" is not on its band table's knots, width one" );
-		meq::BandEdgeExtension const extension( bandEdge, meq::bandEdgeKindOfSlot( entry.first ) );
+		meq::BandEdgeExtension const extension = meq::bandEdgeExtensionOf( bandEdge, entry.first );
 		meq::BandProfile const extended = extension.apply( entry.second );
 		meq::ProfileTable table;
 		table.abscissa = meq::ProfileAbscissa::PsiN;
@@ -10497,12 +10513,26 @@ int meq::Run::Impl::write()
 						continue;
 
 					double const radius = sampler.rAt( i );
-					ePhi[ at ] = plain ? plain->potential( radius, psi[ at ] )
-					                   : scaled->potential( radius, psi[ at ] );
-					for ( std::size_t sp = 0; sp < rotating.species.size(); ++sp )
-						densities[ sp ][ at ] =
-							plain ? plain->density( sp, radius, psi[ at ] )
-							      : scaled->density( sp, radius, psi[ at ] );
+					// A node whose Boltzmann factor would overflow -- far beyond
+					// a label, the profiles extrapolated, at a radius outside
+					// every surface's midplane crossing -- the source refuses
+					// by name (meq::maxBoltzmannExponent); it carries no
+					// plasma, and is written as outside.
+					try
+					{
+						ePhi[ at ] = plain ? plain->potential( radius, psi[ at ] )
+						                   : scaled->potential( radius, psi[ at ] );
+						for ( std::size_t sp = 0; sp < rotating.species.size(); ++sp )
+							densities[ sp ][ at ] =
+								plain ? plain->density( sp, radius, psi[ at ] )
+								      : scaled->density( sp, radius, psi[ at ] );
+					}
+					catch ( std::invalid_argument const & )
+					{
+						ePhi[ at ] = outside;
+						for ( std::size_t sp = 0; sp < rotating.species.size(); ++sp )
+							densities[ sp ][ at ] = outside;
+					}
 				}
 		}
 

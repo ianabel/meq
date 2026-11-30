@@ -142,6 +142,7 @@ from ._meq import (
     Table,
     __version__,
     build_info,
+    content_moments,
 )
 
 __all__ = [
@@ -158,4 +159,5 @@ __all__ = [
     "Table",
     "__version__",
     "build_info",
+    "content_moments",
 ]

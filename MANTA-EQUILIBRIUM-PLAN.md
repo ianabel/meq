@@ -927,8 +927,9 @@ at `21235d6`.
   **Isotropic and moments only**: the pickup distribution `f_p( E, μ )` is a
   design note (`notes/2026-11-18-pickup-kinetics-interface.md`) with no code.
 * **Its own line solve** (`field_line.solve_line`) derives `ω`, the midplane
-  densities and `φ( l )` from the contents and each line's `B( l )`, `R( l )`;
-  it is the coupling's closure, and MEQ does no line solve of its own (DM3).
+  densities and `φ( l )` from the contents and each line's `B( l )`, `R( l )`.
+  Under route A (§8.5) MEQ runs the same equations inside its own Newton on
+  its own lines, and mirror-physics keeps `solve_line` for runs without MEQ.
 * **Its label** is the normalised volume on `[0, 1]`, its ends at fixed
   midplane radii (`Rmin`, `Rmax`; GF1's 0.10 and 0.30 m).
 * **Its geometry** is a `FieldLineTable`, swapped by `set_field()`, read by
@@ -975,7 +976,7 @@ profile to the labels (`PYTHON-PLAN.md`, *The edge*).
 | `manta/table-derivative` | built: `applyTableDerivative()`, its transpose, `tableEntryOffsets()`, `Source::tableDerivatives()`, `RotatingSource::profileDerivatives()` by forward-mode AD through the root find; `solveTangent()`, `assembleSourceDerivative()` | both | `requireTableDerivative()` **refuses the cut rule**, written before `addSourceColumns()` took a `CutReading`; at fixed `ψ` a table does not move the edge, so the reading is each cut element's interior points and no edge term. Also refuses an anisotropy and a reaction-following `τ`. No case on a box |
 | `manta/linearised-solve` | the solver's half on `main` (`linearise()`, `solveLinearised()`, `linearisedTangent()`, `linearisedInverseNorm()`; → **[M-373](MEASUREMENTS.md#m-373)** to **[M-376](MEASUREMENTS.md#m-376)**); the session's half (§4.3) not built | both | `linearise()` carries the midplane gauge's knots as its last borders (DM3; `manta/session`, → **[M-SESSION-12](MEASUREMENTS.md#m-session-12)**), refuses an anisotropy, and needs the exterior's transfer path; `LinearisedSolve` has no case on a box support, the cut rule or the electrode's fixed-point row: **unmeasured, not refused** |
 | `manta/shape-derivative` | the continuous extraction (D9) is on `main` (M-364, M-365); `E'`, `E'^T` and the axis limits not started | T (closed surfaces) | **the open lines need their own `E'`**: of `meq::extractMirrorGeometry()` — the midplane crossing's root, the clipped ends, the fit, the per-line integrals — with its decisions frozen per session: `MirrorNodeCount`, each line's mode count (the fit's doubling ladder), the line set. `B` is read from `q_h` and jumps at element faces |
-| `manta/content-solve` | built in double: `meq::ContentSource`, `meq::ContentRows` and the solver's content rows (§8.5), the content reproduced quadratically from the vacuum on both rules (→ **[M-SESSION-16](MEASUREMENTS.md#m-session-16)**) | both | `linearise()` with `N` inside, the session's wiring, the band's `σ` seam's production map, `N_s` against each line's own quadrature; single postponed |
+| `manta/route-a` | built in double: route A's content-driven solve (§8.5) — `meq::ContentSource`, `meq::ContentBasis`, `meq::ContentSystem`, the rows in the bordered Newton, `linearise()`, the session, the response, the band edge's vanishing orders — and the gate against mirror-physics' `solve_line` (→ **[M-597](MEASUREMENTS.md#m-597)**) | both | single postponed (`TODO`); the owed responses of `dφ_j/dx`, `dn_j/dx` and the electron content |
 | `manta/plugin-abi` | built: opt-in C++23, `-march`, `EIGEN_USE_BLAS`, a hidden `libmeq.so` | both | off the Python route (D2) |
 | `manta/adapter` | **no code** beyond `meq.Session` (on `manta/session`): no `EquilibriumModel`, no `Π` | both | and on MaNTA's side `MirrorPlasma` takes no `EquilibriumModel` |
 | anisotropy, `f_s` (`ANISOTROPY-PLAN.md` AN-7) | AN-6c under way; AN-7 after AN-6e | M, after isotropic tier 1 | MaNTA's case is isotropic; a session and `linearise()` refuse an anisotropy. Every type carrying MaNTA's state into MEQ is shaped so `f_s` fits without a signature change (DM3) |
@@ -1024,25 +1025,19 @@ in two parts:
   one Maxwellian of a species, is refused by name until MEQ's source reads
   it. **Each crosses the band by MC-3's one linear map**, per component of a
   per-surface block (`MANTA-COUPLING.md` §3, *The mirror's domain*): a
-  Maxwellian's density vanishing, its temperature and rotation held, `f_s`
-  vanishing with the density it carries (`"species.<Name>.Distribution"`), and
-  `φ` held (`"Potential"`), the slots of `meq::bandEdgeKindOfSlot()`. On
-  `manta/session` the type is `meq::SessionInput` (`src/meq/SessionInput.hpp`).
-* **MaNTA's line solve is the closure, and MEQ does none of its own.** It
-  finds `φ( l )` along each line, `ω` and the midplane densities from the
-  contents and each line's geometry; in tier 1 it sits inside MaNTA's
-  residual at the current geometry, so `φ` is part of MaNTA's state and a
-  legitimate input to MEQ. **MEQ evaluates its source from the contents, `φ`
-  and `ω` directly**; quasineutrality is MaNTA's, asserted at convergence and
-  not solved by MEQ. The response then owes `∂R/∂φ` beside `∂R/∂(contents)`;
-  MaNTA carries its line solve's dependence on the geometry. How `φ( l )` is
-  parametrised on MEQ's moving geometry is DM6's: `( ψ_N, s )`.
-
-Isotropic, `Π` is `T_i = (2/3) E_i / Σ_i n_i`, `T_e = (2/3) E_e / Σ_i Z_i n_i`,
-node-local quotients of contents (`V′` cancels). The loop's pointwise tables
-are its line solve's outputs on the previous geometry, so with them `G` is
-not a function of `p`, which §1's contract requires; with contents, `φ` and
-`ω` as MaNTA's state it is, and the response is one `J`.
+  Maxwellian's density vanishing, its temperature and rotation held (or
+  vanishing at their own orders, §8.5.10), and `f_s` vanishing with the
+  density it carries (`"species.<Name>.Distribution"`), the slots of
+  `meq::bandEdgeKindOfSlot()`; a content's moments cross no map (§8.5.3).
+  The type is `meq::SessionInput` (`src/meq/SessionInput.hpp`).
+* **MEQ runs the line solve, and only MEQ computes `φ`** (route A, the
+  user's of 2026-11-29, replacing the closure on MaNTA's side): `φ( l )`
+  along each line, `ω` and the midplane densities come out of one algebraic
+  solve on the line's `B( l )` and `R( l )`, so whoever runs it has to run it
+  on the geometry being produced. MEQ runs it inside its own Newton, on its
+  own iterate's lines (§8.5); MaNTA owns the equations and checks them.
+  With contents and the angular momentum as MaNTA's state, `G` is a function
+  of `p`, which §1's contract requires, and the response is one `J`.
 
 * **The gauge: the midplane** (`Gauge = "midplane"`; the user, 2026-11-23).
   **A fixed `R_ref` need not cut every flux surface**, so the fixed-radius
@@ -1056,38 +1051,19 @@ not a function of `p`, which §1's contract requires; with contents, `φ` and
   Newton; `linearise()` and a session carry them (MC-0). The fixed radius
   stays an explicit option, with that caveat. Midplane densities can be
   slots.
-* **What remains of the content rows** (MC-7). With `φ` and `ω` given, a
-  species' density along a line is its reference density times a known
-  factor, `n_s = N_s( ψ ) exp( −( Z_s e φ − m_s ω² R²/2 )/T_s )` for each
-  Maxwellian, so the content of a line, `∫ n_s dl/B`, is linear in `N_s`:
-  **`N_s` follows explicitly per line** — content over the line's
-  `∫ exp( … ) dl/B` — and the midplane densities with it, with no Newton of
-  their own; **`ω` is an input and no border unknown**. Where MaNTA's
-  contents are cell integrals between faces rather than per line, `N_s` on a
-  cell is a few knots fixed by a small linear system per evaluation, still
-  explicit in the state. Either way `N_s` depends on the geometry, so it sits
-  inside the source's evaluation, and its `ψ`-derivative (the tube integrals'
-  domain derivative, the cut rule's) is in the one bordered Newton's
-  Jacobian; the border unknowns are `ψ_inner` and `ψ_bnd` alone.
+* **The content rows** (MC-7) are Galerkin moments of each ion's content
+  and of the angular momentum on MaNTA's band, the unknowns each ion's
+  `n̂_s` and `ω` as border unknowns of the one bordered Newton (§8.5.3,
+  §8.5.4).
 
-**DM6. How `φ( l )` is parametrised on MEQ's geometry — decided 2026-11-21:
-`φ( ψ_N, s )`, `s` each half's normalised arc length on `[ −1, 1 ]`** — `0` the
-midplane, `±1` the throats, the coordinate of DM4's nodes. `φ` must stay a
-function on MEQ's geometry while `ψ` moves, and the arc length along a line
-changes with the solve. The candidates, as they were weighed:
-
-| | the derivative | the throat |
-|---|---|---|
-| **`( ψ_N, B/B_mid )`** — MaNTA's natural variable for mirror-trapped particles | `B` is read from `q_h`, which jumps at element faces (MC-2), so `φ` at fixed `B/B_mid` inherits the jumps, and moving `ψ` moves the point through `δq` as well as `δψ` | **not a coordinate there on GF1**: `B`'s maximum sits a short way inside the throat plane, `B_throat/B_max` within a few 1e-4 of one (M-446), so `B/B_mid` folds near each end and names two points; each half needs its own branch, and the range `[ 1, R_m ]` moves with the mirror ratio |
-| **`( ψ_N, s )`** — each half's normalised arc length, `s = 0` the midplane and `±1` the throats: the coordinate of DM4's nodes | the point at fixed `s` moves by the extraction's own fixed-`s` displacement, which MEQ already computes (`dR/dV` at fixed `s`, `MirrorExtraction.hpp`) and which MC-6's `E'` differentiates anyway | fixed domain `[ −1, 1 ]` on any end shape, plane or fitted polygon; the throats and the midplane pinned; `φ` at the CGL nodes shares DM4's slot layout |
-| **`( ψ_N, z )`** | the simplest: at fixed `z` a point moves in `R` only, `δR = −δψ/∂_R ψ` | on fitted ends (GF1's, `AlignPlasma`) the end is `z = g( R )`, so each line's `z` range moves with `ψ` and adds end terms; on plane ends it is fixed |
-
-`( ψ_N, s )`'s domain does not move on GF1's fitted ends, it is single-valued
-where `B/B_mid` folds, and its derivative is one MEQ builds for MC-6
-regardless; MaNTA's line solve already integrates in `s` (`dl_j = L_half w_j`,
-DM4), so `φ_j` at the CGL nodes is what it has. It crosses the band as the
-extension's `"Potential"` slot, held, a block of the line's nodes
-(`meq::bandEdgeKindOfSlot()`).
+**DM6. `s` on MEQ's lines — decided 2026-11-21:** each half's normalised
+arc length on `[ −1, 1 ]`, `0` the midplane (`Z = 0`), `±1` the line's ends,
+each half normalised independently: the coordinate of DM4's nodes, at which
+route A's outputs are returned. `( ψ_N, s )`'s domain does not move on GF1's
+fitted ends and is single-valued where `B/B_mid` folds near a throat
+(M-446). Under route A no `φ( ψ_N, s )` is handed to MEQ, so `s` is read
+only at the served lines' nodes, after the solve and in the response
+through `E′`; it is no Newton coupling.
 
 **DM4. The slot list — the default, not put to the user: what
 `FieldLineTable` carries, by name, per line at MaNTA's fixed label points**:
@@ -1119,9 +1095,8 @@ to MC-4; MaNTA's run as a function of its state needs MC-7.
 | **MC-4** | **`meq.Session`**: `resolve`, `snapshot`, geometry on a snapshot, the extension | The module against `meq::Run` to the bit (`PythonDriverParity`'s pattern); one loose-loop iterate replayed through `resolve` equal to `set_profile` and `solve()` at a printed cost ratio. **Tier 0 on the mirror**: MaNTA's loop can move onto it. **Met** (`PythonSession`, `manta/session`): a resolve writes the `.nc` `set_profile()` and `solve()` write, to the bit, on `rotating-normalised`; on the mirror the loop's iterate, every profile a band table, reaches the same state through either, `ψ_inner`, `ψ_bnd` and `B_Z` on the grid 0 apart, at a cost ratio of 1.45. The loop runs the midplane gauge, which a session refuses (DM3): on the session it runs the fixed radius |
 | **MC-5** | **`∂R/∂T` and `J^{-1}` on the box**: `requireTableDerivative()` reads cut elements through a `CutReading` with no edge term; §4.3's session half | `TableDerivative`'s differenced columns on the mirror box at `j = 0` and `j ≥ 1` on the cut rule, the transpose to round-off; a `LinearisedSolve` box case, the retained tangent with both label rows against two converged session solves at `ψ`'s rates (M-373, M-375's pattern); `linearisedInverseNorm()` along GF1's density ramp (DM5) |
 | **MC-6** | **`E'` on the open lines** (`manta/shape-derivative`): the derivative of `extractMirrorGeometry()` with MC-1's decisions frozen — the samples' roots along their frozen normals, each node's position and `B_j` through `δψ̃`, `δq̃`, the halves' lengths, `V′`, and each end's clip along its fitted polygon | `E'` against a central difference of a frozen extraction to its truncation; `E'^T` by the dot-product test; frozen equal to free where no decision changes; `G′ dp` composed with MC-5 against MC-2's differenced `G`. `ψ̃` and `q̃` are linear in `( ψ*, q*, ψ̂ )`, and `ψ*`, `q*` in the state only at fixed `τ`: under the following `τ` the reconstruction's `dτ/dψ` is owed first |
-| **MC-7** | **The content-driven solve on the mirror** (`manta/content-solve`, §4.8; designed in §8.5), shrunk by DM3: MEQ's source from the contents, `φ` (DM6's parametrisation) and `ω`, each species' `N_s` explicit per line (or per cell by a small linear system) inside the source's evaluation, so the border unknowns are `ψ_inner` and `ψ_bnd` alone; the tube contents' weight `dl/B` and their `ψ`-derivative the cut rule's domain derivative (CE-1, CE-8); `∂R/∂φ` beside `∂R/∂(contents)` | the contents reproduced to Newton's tolerance, Newton quadratic; `N_s` and the midplane densities against a direct quadrature of each line; `∂R/∂φ` and `∂R/∂(contents)` against central differences; quasineutrality of MaNTA's `φ` asserted at a converged coupled state; an element two levels cut, measured as CE-8 measures its doubly cut element |
-| **MC-7b** | **`N_s` per line, through the band's lines** (after MC-8's first coupled run; the user's decision): each species' `N_s` collocated at MaNTA's labels from each line's own integral, `N_s( ψ_N ) = Ñ_s/( 2π |span| ∫ e^{A_s} dl/B )`, the line's nodes, `dl` and `B` the band's, so each line holds its own content exactly; the band inside the Newton, its nodes border unknowns beside `ψ_inner`, `ψ_bnd` and the gauge's knots, which also retires §8.5.2's inner band solve | each line's delivered content (`deliveredContents`) equal to MaNTA's to Newton's tolerance, Newton quadratic, against the volume route's gap (M-SESSION-16) on the same lines; the band's border against the inner solve's answer to the band's step tolerance; the cost of a Newton step against the inner solve's |
-| **MC-8** | **The adapter on `MirrorPlasma`** (`manta/adapter`): the Python `EquilibriumModel` with DM4's slots and DM3's `Π`; on MaNTA's side the case declares its slots and takes DM1's `x` (a request to its owner) | §6's coupled acceptance on DM5's point: tier 0, tier 1 differenced and tier 1 MEQ's own reach one steady state to the integration error, with the equilibrium-solve counts; the loose loop's fixed point (PY-6) the reference where it converges. **MEQ's half of tier 1 is built**: `G′ dp` on a content-driven session (`Run::applyResponse()`, `meq.Session.apply_response()`), every direction through one factorisation, each input kind against differenced resolves at MEQ's accuracy target and the module against the C++ call to the bit (→ **[M-595](MEASUREMENTS.md#m-595)**); at the held state, not yet at a snapshot (§4.3, `TODO`) |
+| **MC-7** | **The content-driven solve on the mirror, route A** (`manta/route-a`, §8.5): MEQ runs the line solve inside its one Newton — each ion's `n̂_s` and `ω` on MaNTA's face-knot basis as border unknowns, `φ` the quasineutrality root at every point, `n̂_e` quasineutrality's — from MaNTA's content and angular-momentum moments and `T_e`, `T_i`; the rows Galerkin on MaNTA's band | the contents reproduced from the vacuum, Newton quadratic, on both rules and under the following `τ`; quasineutrality at every point to round-off and `φ = 0` on the gauge's crossing; the step's pieces and the point reading against their ladders; `linearise()` against differenced solves; through a session; the gate against mirror-physics' `solve_line` to round-off (§8.5.8). **Met**, the gate's numbers in §8.5.8 (→ **[M-597](MEASUREMENTS.md#m-597)**) |
+| **MC-8** | **The adapter on `MirrorPlasma`** (`manta/adapter`): the Python `EquilibriumModel` with DM4's slots and route A's outputs; on MaNTA's side the case declares its slots, takes DM1's `x` and hands its contents as moments (requests to its owner) | §6's coupled acceptance on DM5's point: tier 0, tier 1 differenced and tier 1 MEQ's own reach one steady state to the integration error, with the equilibrium-solve counts; the loose loop's fixed point (PY-6) the reference where it converges. **MEQ's half of tier 1 is built** in route A's inputs: `G′ dp` on a content-driven session (`Run::applyResponse()`, `meq.Session.apply_response()`) along `δÑ_s`, `δL̃`, `δT_e` and `δT_i`, returning DM4's slots and route A's outputs, every direction through one factorisation, against differenced resolves at MEQ's accuracy target and the module against the C++ call to the bit (→ **[M-597](MEASUREMENTS.md#m-597)**); at the held state, not yet at a snapshot (§4.3, `TODO`) |
 
 **Deferred under the mirror focus**, being the tokamak's: CE-2 to CE-5 and
 CE-7 (the limited and diverted machines, the X-point, the sweeps, the
@@ -1131,492 +1106,369 @@ Also deferred: CE-6's device form of the rotating source (D5); `f_s` and the
 anisotropic operator, beyond the interface's shape that DM3 asks for now; D7
 and `J^{-T}`.
 
-### 8.5 MC-7's design: the content-driven source
+### 8.5 MC-7's design: route A, the content-driven solve
 
-MaNTA hands MEQ each species' content, `T_s`, `ω` and `φ( ψ_N, s )`
-(DM3, DM6). MEQ finds the equilibrium whose own integrals hold the
-content. With `φ` uniform along the lines there is no border unknown
-beyond `ψ_inner`, `ψ_bnd` and the midplane gauge's knots. With `φ` varying
-along them, `N_s` joins the border and the band is re-solved inside each
-residual evaluation, both temporarily, until MC-7b (§8.5.2). Everything
-below is exact in the residual and in the Jacobian, except where §8.5.6
-says it is not.
+**MEQ runs the line solve, inside its one Newton, on its own iterate's lines,
+and only MEQ computes `φ` between the throats** (route A, the user's,
+2026-11-29, in MaNTA's answers to MEQ's reply). MaNTA hands each ion's
+content, the angular momentum and the temperatures; MEQ finds `ω`, each
+species' `n̂_s` and `φ` at every point, and returns them beside DM4's slots.
+Everything below is exact in the residual and in the Jacobian.
 
-#### 8.5.1 The source from the contents and `φ`
+#### 8.5.1 The equations, and who owns them
 
-Each species is Boltzmann along its lines at MaNTA's `φ`. Its density is
+MaNTA owns the equations and checks them; MEQ solves them. On each surface,
+with every `T_s` and `ω` constant along the line, and each species Boltzmann
+in its energy in the rotating frame,
 
-    n_s( R, z ) = N_s( Ψ ) exp A_s,
-    A_s = [ m_s ω²( R²/2 − W ) − Z_s e ( φ( Ψ, σ ) − φ( Ψ, 0 ) ) ]/T_s,
+    n_s( R, Ψ ) = n̂_s( Ψ ) exp A_s,   A_s = [ m_s ω²( R² − R_0² )/2 − Z_s e φ ]/T_s,
 
-with:
-- `W( Ψ ) = R_0²/2`, the midplane gauge's crossing through its knots;
-- `σ` the point's normalised arc length along its line;
-- `φ( Ψ, 0 )` the potential at the midplane.
+`R_0( Ψ )` the midplane gauge's crossing (its knots border unknowns, DM3):
 
-So `A_s` vanishes at each line's midplane crossing, and `N_s` is the
-midplane density.
+- **quasineutrality at every point:** `Σ_s Z_s n_s( R, Ψ ) = 0`, electrons
+  included, every component counted;
+- **each ion's content:** `Ñ_s = V′⟨n_s⟩`, in the Galerkin sense (§8.5.3);
+- **the angular momentum:** `ω Σ_s m_s V′⟨n_s R²⟩ = L̃`, every species, the
+  tail included (pickups drift at `ω` from birth), in the Galerkin sense;
+- **the gauge:** `φ = 0` at `s = 0`, the midplane.
 
-**The source is `F = μ0 R² Σ_s ∂p_s/∂ψ |_{R, φ} + g g′`, with
-`p_s = n_s T_s`.** It is force balance with no closure in it. For species
-`s`, `−∇p_s − Z_s e n_s ∇φ + m_s n_s ω² R ∇R = −( ∂p_s/∂ψ |_{R,φ} ) ∇ψ`
-identically, since `∂p_s/∂R = m_s n_s ω² R` and `∂p_s/∂φ = −Z_s e n_s`.
-The sum over species against `j × B` is `F`.
+The unknowns are `ω`, each ion's `n̂_s`, the electrons' `n̂_e` and `φ` at the
+points. **`n̂_e = −( 1/Z_e ) Σ_ions Z_i n̂_i`**, quasineutrality where `A_s = 0`:
+then `φ = 0` is the root on the gauge's crossing, which is the gauge. **The
+electrons' content is an output** (`EquilibriumSnapshot::
+contentElectronMoments`), MaNTA's check against `Σ Z_s Ñ_s` plus the tail's
+charge.
 
-This needs no quasineutrality. RoPP's `∂p/∂ψ |_R` equals it only where
-`Σ Z_s n_s = 0`, which holds at MaNTA's converged state and not at every
-iterate. So **`F` reads `φ`'s value at the point and never its
-derivative**. Only the Jacobian differentiates `φ`.
+**MEQ keeps the electron mass**, in each species' centrifugal energy and in
+`L̃`, as the answers' equations do. mirror-physics' `solve_line` takes the
+electrons massless (`ψ_e = −φ/T_e`, `J` over the ions): a difference for
+MaNTA to decide whether mirror-physics should carry. The gate (§8.5.8) runs
+MEQ with `m_e` negligible so the two solve the same equations, and states the
+gap at the physical `m_e`.
 
-Per species, with `h = R²/2 − W` and primes in `Ψ`:
+The source is `F = μ0 R² Σ_s ∂p_s/∂ψ |_{R,φ}`, `p_s = n_s T_s`: with `φ`
+quasineutral at every point it is RoPP's (136) at fixed `R`
+(`meq::RotatingSource`'s), so **the content source is
+`meq::NormalisedRotatingSource` in the midplane gauge** whose densities and
+`ω` are the Newton's unknowns, installed before every residual evaluation
+(`meq::ContentSource::setUnknowns()`).
 
-    F_s = ( μ0 R²/span ) e^{A_s} Q_s,
-    Q_s = N′ T + N T′( 1 − A ) + N ( 2 m ω ω′ h − m ω² W′ + Z e φ_0′ ),
+#### 8.5.2 `φ` at a point: the quasineutrality root, differentiated implicitly
 
-where `φ_0 = φ( Ψ, 0 )`. The class is `meq::ContentSource`, an MFEM-free
-`NormalisedSource`.
-- Its `T_s`, `ω` and `g g′` are the session's tables in their slots.
-- Its `N_s` tables are installed by the solver (§8.5.3).
-- Its `W` is the gauge's, through `setMidplaneCrossing()`.
-- It supplies `crossingDerivatives()`, the cut rule's inside forms and
-  slopes, and `normalisationDerivatives()`. The last is `NormalisedMHDSource`'s
-  algebra with `H′ = span · dF/dψ`.
+`φ` at a quadrature point is RotatingSource's own root of (97) at the
+point's `( R, Ψ )`, given `n̂_s`, `T_s`, `ω` and `R_0` there: the closed form
+at two species, the safeguarded scalar Newton above, stopped at
+`meq::quasineutralityRootTolerance` (`1e-14` of `Σ |Z_s n_s|`, 45 ε). **A
+point evaluation, not an inner loop of the solve**: nothing in it converges
+across residuals, and its derivative is one implicit step, never the
+iterations differentiated (`meq::Dual`'s rule):
 
-#### 8.5.2 `φ( ψ_N, s )` on MEQ's lines
+    dy = ( 1/D ) Σ_t Z_t n_t [ dn̂_t/n̂_t + ( 2 m_t ω h dω + m_t ω² dh )/T_t − A_t dT_t/T_t ],
+    D = Σ_t Z_t² n_t/T_t,   y = e φ,   h = ( R² − R_0² )/2,
 
-- **In `Ψ`.** `φ` is a Hermite cubic through MaNTA's values and
-  `ψ_N`-slopes. It is re-knotted from `ψ_N` to `Ψ = 1 − ψ_N` by
-  `profileFromTable()`, and extended past the band by MC-3's held map.
-- **In `σ`.** Between nodes it is the barycentric polynomial of each half's
-  CGL nodes (`meq::LinePotentialTable`).
-- **At a quadrature point, `σ` comes through a seam,
-  `meq::LineCoordinateMap`.** The seam gives `σ( R, z )` with
-  `∂σ/∂R` and `∂σ/∂z`; the cut rule's slopes read those.
-  - **Its production implementation is the inverse band's**,
-    `meq::BandLineCoordinates`. It reads `( ψ, σ )` by
-    `bandCoordinatesAt()`, where the band's `σ` is the whole line's
-    normalised arc length. It converts to MaNTA's per-half
-    `s = ( σ − σ_0 )/( 1 ∓ σ_0 )`, with `σ_0( ψ )` each `ψ` node's root of
-    its line's `Z`. Its tangent along a `BandDataDirection` takes `σ`'s
-    from `BandCoordinatesTangent` and `σ_0`'s from the band's node motion.
-    Against the circle's closed form with asymmetric ends: `s` to 1.8e-7,
-    its slopes to 2.6e-6, its tangent to 2.4e-10 of a Richardson
-    difference (`BandLineCoordinatesTests`).
-  - **Where `φ` varies along the lines, the band is re-solved inside each
-    residual evaluation (`meq::ContentBand`).** This is a TEMPORARY
-    exception to "one Newton", the user's decision of 2026-11-26. The fix
-    is MC-7b: the band's nodes as Newton unknowns. **It is work in
-    progress, stopped by the user:** `meq::Run` refuses a `φ` varying along
-    lines by name, and what stands and what remains are in `TODO`.
-    - Before each residual, the band is solved on the iterate's `ψ̃`. That
-      is `ψ*` and `q*` reconstructed at the iterate's own frozen `τ`, then
-      interpolated.
-    - The labels, `N` and `W` are the ones in force. The counts are the
-      session's frozen ones, and the start is warm from the last band.
-    - The band's interior `F` is the content source's at each node's own
-      `s` (`InverseBandProblem::sourceHalfSlope`). Each line's `σ_0` is
-      found from the iterate at every evaluation, as a point inversion of its
-      own `Z( σ )`. The band's Jacobian carries
-      `dσ_0/dZ_l = −L_l( σ_0 )/Z_σ` exactly, so the band stays one Newton
-      with no unknown beyond `X`.
-    - Each plasma point's `s` is then read through `BandLineCoordinates`,
-      primed once per evaluation.
-    - The step carries `s`'s state dependence through the band's tangent
-      (§8.5.4), so Newton stays quadratic.
-    - The family the session serves is solved with the same `F`, so at
-      convergence the inner band is the family's band.
-  - **Beyond the band in `ψ`** (`ψ_N` within `α` of a label, where the
-    plasma's points reach and the band does not), `( ψ, σ )` is the band's
-    polynomial map extrapolated, inverted by Newton from the nearest edge
-    node. The extrapolation reaches `α/( 1 − 2α )` of the band's width
-    beyond each edge, 0.095 at `α = 0.08`. `N_s` vanishes towards each
-    label. A point whose inversion does not settle is refused by name.
-    This is a stated limit.
-  - **Each line's `s` is kinked at `σ_0`**: it is `C^0` there, as MaNTA's
-    per-half `φ` is. The band's `σ` domains split at `σ = 0`, so on a line
-    with `σ_0 ≠ 0` the band loses its spectral rate at the kink. This is
-    measured on the asymmetric circle (`BandLineCoordinatesTests`). The
-    fix, domains split at `σ_0`, is in `TODO`.
-  - **Under the following `τ`**, `ψ̃` moves with `τ`, and `τ` moves with
-    `F`'s `N` and `s`. `N`'s motion is carried (§8.5.6); `s`'s is owed
-    (`TODO`), and the inner band's step refuses the following `τ` by name.
-  - The library carries a closed-form map for the tests.
-- **A shift of `φ` by a flux function `c( Ψ )` moves no density.** It
-  cancels in `A_s` exactly. It moves `F` only through the electric force on
-  the net charge, `μ0 R² c′ Σ_s Z_s e n_s`, which vanishes where `φ` is
-  quasineutral. So MaNTA's gauge for `φ` reaches MEQ only while MaNTA's `φ`
-  and MEQ's densities disagree on quasineutrality.
+so `dA_s = ( 2 m_s ω h dω + m_s ω² dh )/T_s − A_s dT_s/T_s − Z_s dy/T_s`
+(`ContentSource::read()`: `A_s`, `n_s`, and their derivatives in `Ψ` at fixed
+`R`, in `R`, in each ion's `n̂`, `ω`, `W = R_0²/2` and each `T`). `F`'s own
+derivatives in the unknowns are RotatingSource's forward-mode passes:
+`profileDerivatives()` for `F`, and `profileDerivativesOfDFdPsi()` for
+`dF/dψ` to the curvatures, which a following `τ`'s face term reads. The
+electrons' share chains to the ions through `n̂_e`.
 
-#### 8.5.3 `N_s` explicit, from the contents
+**`φ` needs no line map**: it is a function of `( R, Ψ )` alone. So no `s` is
+read inside the Newton, the band is not re-solved inside a residual, and
+§8.5.2's former inner band solve (`meq::ContentBand`,
+`meq::BandLineCoordinates`, `InverseBandProblem::sourceHalfSlope`) **is
+retired, and with it the temporary exception to one Newton it needed.**
 
-`N_s( Ψ ) = Σ_k N_k ℓ_k( Ψ )`. The `ℓ_k` are the Hermite basis on the content
-table's knots, extended to the labels by the band map; the map vanishes
-like a density.
+#### 8.5.3 The rows: Galerkin moments on MaNTA's band
 
-**The content rows are Galerkin moments**, one per basis function:
+**The basis is MaNTA's (Q2):** the face-knot Hermite basis,
+`meq::ContentBasis` — one Hermite interval per MaNTA cell, the knots its
+faces mapped to `ψ_N = α + ( 1 − 2α ) x`, two functions a knot in
+`BandProfile`'s layout: the value function of knot `i` (one there, zero at the
+others, zero slope at all) and its slope function (zero at every knot, unit
+`ψ_N`-slope at knot `i`). **MaNTA computes its moments against exactly these**:
 
-    Σ_k M_jk N_k = b_j,
-    M_jk = ∫_plasma ℓ_j ℓ_k e^{A_s} dV,
-    b_j  = ∫ ℓ_j Ñ_s dψ_N,
+    b_j = ∫_0^1 l_j Ñ dx = ∫_α^{1−α} l_j Ñ dψ_N,
 
-where:
-- `dV = 2π R dR dz`, and `∫ ℓ( Ψ ) n dV = ∫ ℓ dN` whatever the labels;
-- **`Ñ_s = V′⟨n_s⟩`** is MaNTA's content, extended by the band map:
-  - `V′ = dV/dψ_N`, with `dV/dψ = 2π ∫ dl/B` for `ψ` per radian;
-  - `⟨·⟩` is the flux-tube average between the throats, weight `dl/B`;
-  - with `g ≠ 0` the weight is `dl_p/B_p`;
-  - MaNTA's `V′⟨n_s⟩` per unit `x` is this times `1 − 2α`;
-- `b_j` is linear in MaNTA's state and exact on the Hermite pieces.
+per unit `x` or per unit `ψ_N` the same number, handed in the same layout
+(`value[ i ]` against knot `i`'s value function, `derivative[ i ]` against its
+slope function). `meq.content_moments()` computes them for a profile, which
+MEQ's tests and MaNTA's checks use.
 
-Why this form rather than lines or shells:
-- **The weights are smooth.** The region is the plasma the residual already
-  integrates, on its own rule. That rule is cut at the two labels, where
-  each density vanishes by the band map, so the content rows have no edge
-  term.
-- **`M` is symmetric positive definite.**
-- **The total content is reproduced exactly.** The value basis sums to one.
+The unknowns are each ion's `n̂_s` and `ω` on the same basis. **The rows hold
+MaNTA's moments exactly on its own domain `[ α, 1 − α ]`** (the user's reading
+of 2026-11-29):
 
-The alternatives are reply question 2's:
-- a line per MaNTA label (collocation), which needs the band's lines and
-  their tangent;
-- a shell per MaNTA cell, which cuts the mesh at every MaNTA face and so
-  makes doubly cut elements. MC-7's "element two levels cut" arises only
-  there.
+    ion s, row j:   ∫_band l_j n̂_s W_s dΨ − b_sj = 0,
+    ω, row j:       ∫_band l_j ω Σ_t m_t n̂_t V_t dΨ − bL_j = 0,
 
-**`M` is read from the volume through smooth weights only.** The products
-`ℓ_j ℓ_k` are kinked at every knot, and the content's knots may be finer
-than the mesh's elements across the band. Element quadrature of `M_jk`
-directly then errs at `O( 1 )` per element: measured on the session's lines,
-`N_s` 13% to 25% off each line's own quadrature, worse as the knots double.
+`W_t dΨ = ∫_shell e^{A_t} dV` and `V_t dΨ = ∫_shell e^{A_t} R² dV` for every
+species `t`, electrons included. **Beyond the band** `n̂_s` is its basis's
+vanishing extension and `ω` its held one (or vanishing, §8.5.10); the strip
+between a label and the band edge holds what those give.
 
-Since `ℓ_j` reads the point through `Ψ` alone, `M_jk = ∫ ℓ_j ℓ_k W( Ψ ) dΨ`,
-with `W dΨ = ∫_shell e^{A_s} dV`. `W` is smooth: `2π |span| ∫ e^A dl/B` along
-each line. The plasma gives `W`'s Legendre moments against a weight
-vanishing at both labels:
+**The volume is read through smooth weights only**, as before: per species,
+the Legendre moments `μ_tm = ∫ q P_m e^{A_t} dV` and `ν_tm = ∫ q P_m e^{A_t}
+R² dV`, `q = Ψ²( 1 − Ψ )²`, on their own rule (`contentMomentRuleOrder()`),
+fit `W_t` and `V_t` by `q`-weighted least squares; the 1-D integrals over the
+band are then exact by Gauss on each knot interval (`meq::ContentSystem`).
+`e^{A_t}` reads the unknowns through `φ`, so **the rows are nonlinear in the
+unknowns**, and `p = 4k`, `contentMomentDegree()`, is a parameter.
 
-    μ_m = ∫ q P_m( 2Ψ − 1 ) e^{A_s} dV = ∫ q P_m W dΨ,   q = Ψ²( 1 − Ψ )²,
-    W = Σ_n c_n P_n,   Σ_n Q_mn c_n = μ_m,   Q_mn = ∫ q P_m P_n dΨ,
-    M = Σ_m μ_m G^m,   G^m = Σ_n ( Q⁻¹ )_nm H^n,   H^n_jk = ∫ ℓ_j ℓ_k P_n dΨ.
+#### 8.5.4 The one Newton: the unknowns in the border
 
-So `W` is the `q`-weighted least-squares fit to its moments: no `1/q`
-amplifies its error near a label. Each `G^m` is exact in 1-D by Gauss on
-each knot interval, and fixed for the rows. The state reaches `M` through `m ≤ p` smooth moments a species.
-`p`, `contentMomentDegreeDefault`, is a parameter, measured against each
-line's own quadrature.
+The unknowns — `K = ( ions + 1 ) × 2 × knots`, 102 for GF1's two ions on 17
+knots — are **border unknowns of the one bordered Newton** beside
+`ψ_inner`, `ψ_bnd` and the gauge's knots, and the rows border rows of its
+merit (relative to each block's `max |b|`, on the cold merit's scale). The
+step solves
 
-**The moments are read on their own rule**, of order `( p + 4 ) k + 1`,
-the weights' degree (`contentMomentRuleOrder()`). It is capped at 25,
-MFEM's last tabulated triangle rule. The residual's own rule, `2k`, reads
-the weights short of their degree, and on a coarse mesh that made `k = 3`
-worse than `k = 2`.
+    [ J  C ] [ y ]   [ r   ]
+    [ B  A ] [ n ] = [ r_N ]
 
-**The volume route is the first coupled run's, at its measured accuracy**
-(the user's decision of 2026-11-26). Each line's own content is not held
-exactly; it differs from MaNTA's by the rows' error
-(`RunSession`'s `theDeliveredContentsConvergeToTheContentsAskedFor`,
-→ M-SESSION-16):
-- about 1e-2 at `k = 2` (`p = 8`) and 2e-3 at `k = 3` (`p = 12`), worst at
-  the band's outer edge, `ψ_N = 1 − α`;
-- the gap does not fall as `h` is refined: `W`'s fit sets it;
-- it plateaus near 1e-3 as `p` rises past 16, for a cause not identified.
+by the Schur complement `A − B J⁻¹ C`, every back-solve of the step corrected
+alike (`correctBordered()`), the labels' and the gauge's columns with their
+rows' `d( rows )/dp`:
 
-**High-accuracy runs need MC-7b.**
-- **Each line's delivered content is returned as a diagnostic**:
-  `EquilibriumSnapshot::deliveredContents`, `Snapshot.delivered_contents` in
-  Python. On each of the session's lines it is
-  `2π |span| ∫ n_s dl/B`, with `n_s` the source's own at the line's nodes.
-- **The per-line route is MC-7b.** `N_s` is collocated at MaNTA's labels
-  from each line's own integral, through the band's lines, with the band
-  in the Newton.
+- `C_k = ∂R/∂u_k`, from `F`'s derivatives in `n̂` and `ω` against the basis
+  (`ContentSource::unknownDerivatives()`), with a following `τ`'s face term;
+- `A = ∂( rows )/∂u + ∂( rows )/∂μ · ∂μ/∂u`, `φ`'s chain in `∂μ/∂u`;
+- `B = ∂( rows )/∂μ · ∂μ/∂x`, the moments' state covectors with the cut
+  rule's motion on a cut element;
+- the labels' and the gauge's `∂( rows )/∂p` the same way.
 
-**Explicit per evaluation.** Before every residual evaluation, at the
-state, labels and gauge knots in force, the solver:
-1. assembles each species' moments `μ` over the plasma's quadrature points,
-   and `M = Σ μ_m G^m`;
-2. solves `M N = b` by Cholesky;
-3. installs `N_s` in the source.
+`linearise()` carries the unknowns eliminated, `J + C Vᵀ`, `Vᵀ = −A⁻¹ B`, by
+Woodbury, and the borders' columns their chain `−C A⁻¹ ∂( rows )/∂p`.
 
-**This is an explicit linear solve per residual evaluation, not an
-iteration.** `N` is a closed-form function of the state, `M( x )⁻¹ b`, which
-keeps it inside "one Newton": nothing converges inside it.
+**The seed**, where no unknowns are held: the rows at `e^A = 1`, where `ω = 0`
+and `φ = 0`, each ion's block a linear solve and then `ω`'s. A start, as a
+warm start is; a session resolve starts from its start's unknowns
+(`EquilibriumSnapshot::contentUnknowns`).
 
-Then `dN = −M⁻¹ Σ_m ( G^m N ) δμ_m`, with each `μ_m` reading the state
-through `Ψ` in its weight and in `A_s`, and through the gauge's `W`. Its rows
-`∂μ_m/∂x`, with the cut rule's motion on a cut element, are the only
-covectors assembled; `∂( M N )_j/∂x = Σ_m ( G^m N )_j ∂μ_m/∂x`.
+**The unknowns are linear** (`n̂`, not `ln n̂` as mirror-physics' line solve
+takes): a far-off iterate can make a density negative. Not seen on the cases
+below; reported if it bites, and no log transform is added pre-emptively
+(the user, 2026-11-29).
 
-#### 8.5.4 The one Newton: a rank-K correction, no new unknowns
+#### 8.5.5 The inputs' derivatives at fixed state
 
-The residual with `N` inside is `R( x, N( x ) )`. Its Jacobian is
-`J + C Vᵀ`:
-- `J` is the field Jacobian at fixed `N`.
-- `C_k = ∂R/∂N_k` is assembled as `applyTableDerivative()`'s columns are,
-  from `dF/dN_k`.
-- `Vᵀ = ∂N/∂x = −M⁻¹ B`.
-- `B_j = ∂( M N )_j/∂x` is the covector of the content integrand's
-  `ψ`-derivative on the potential dofs, `addSourceColumns()`'s scatter.
+MaNTA's tier-1 tangent is `δÑ_s`, `δL̃` and `δT_s` (`δf_s` later); `δφ` and
+`δω` are MEQ's own. At fixed state, labels and gauge, `du = −A⁻¹ d( rows )/dp`:
+the moments enter the rows with a minus sign, and the temperatures move the
+moments through `e^A` (`dA_t/dT_r`, §8.5.2). `dR/dp` is then the tables' own
+columns and `C du` (`applyContentDirection()`).
 
-Every back-solve the bordered step makes is then corrected by Woodbury:
+#### 8.5.6 A following `τ`
 
-    z ← z − Y S⁻¹ ( Vᵀ z ),   Y = J⁻¹ C,   S = I + Vᵀ Y.
-
-`Y` is K back-solves, queued in the same blocked `ArrayMult` as the
-residual and the border columns.
-
-The border columns of `ψ_inner`, `ψ_bnd` and the gauge's knots gain
-`C ∂N/∂p = −C M⁻¹ ∂( M N )/∂p`, since `M` reads both labels and `W`.
-Algebraically this is the bordered elimination with `N` in the border and
-its rows satisfied at every iterate. It costs the same K back-solves.
-Nothing about it is a second loop.
-
-`K = Σ_s 2 × knots`; three species on 17 knots is about 100. The gauge's
-32 is the measured precedent (§4.8).
-
-A trial step recomputes `N` at the trial state, and the merit reads only
-the field and the existing borders.
-
-#### 8.5.5 `∂R/∂( contents )`, `∂R/∂φ`, `∂R/∂T`, `∂R/∂ω`, at fixed state
-
-Each has two parts: the source's direct derivative, and the chain through
-`N`, `C δN`.
-
-- **Contents.** `F` does not read `Ñ`, so there is no direct part.
-  `δN = M⁻¹ δb`, and `b` is linear in `Ñ`.
-- **`φ`.** The direct part reads `φ` at the point, at `σ = 0` and its slope
-  there:
-  `δ( e^{A} Q ) = e^{A} [ ( Q − N T′ ) δA + N Z e δφ_0′ ]`, with
-  `δA = Z e ( δφ_0 − δφ )/T`.
-  The chain part is `δN = −M⁻¹ δ_φ( M ) N`.
-- **`T` and `ω`.** The direct part is each table's `dF/dT` through
-  `tableWeights()`. The chain part goes through `M`'s exponent.
-
-Each is checked against a central difference of the residual with `N`
-explicit, in a direction of each kind. A uniform shift of `φ` along a line
-must give zero.
-
-#### 8.5.6 `N` in the border, and `s`'s chain, where `φ` varies along lines
-
-With `φ` varying along the lines, `F` reads `s`, and `s` is the band's
-(§8.5.2). The band reads `F` at its nodes, and so reads `N`. `N`'s rows
-read `s` through `e^{A( s )}`. So `N` is no closed form of the state.
-**`N` joins the border, TEMPORARILY, with the inner band solve**
-(`setContentBordered()`, on wherever a band is set). Its rows
-`M( s( x, N ) ) N − b` are residual rows: they enter the merit relative
-to each species' `max |b|`, scaled to the cold merit, and the line search
-moves `N` with every other border. Under MC-7b, with the band's `X` as
-Newton unknowns, `N` is explicit again. Where `φ` is uniform the bordered
-form can be selected, and it solves as the explicit one does.
-
-The step solves the augmented system
-
-    [ J + U_f D_f   E ] [ y ]   [ R   ]
-    [ B + P D_f     A ] [ n ] = [ r_N ]
-
-where:
-- `D_f` is `ψ̃`'s functional at the band's flux nodes: a direction's
-  `ψ*`, `q*` reconstructed at the fixed `τ`, interpolated, and read there;
-- `U_f = (∂R/∂s) Ŝ_f` are the flux data's columns, `Ŝ` being `s`'s motion
-  at every plasma point through the band's tangent
-  (`BandLineCoordinates::PointTangent`);
-- `E = C + (∂R/∂s) Ŝ_N`, `Ŝ_N` the band's response to `F`'s motion with
-  each `N` entry at its source nodes;
-- `A = M + (∂( M N )/∂s) Ŝ_N` and `P = (∂( M N )/∂s) Ŝ_f`.
-
-`J⁻¹` of `U_f` and `E` comes from the same blocked solve. The small system
-on `( f = D_f y, n )` is then dense, of size `n_f + K`:
-- each border's column gains its `s`-column `(∂R/∂s) Ŝ d_p`, `d_p` being
-  the band's levels and its source motion with `p`;
-- each border's rows' right-hand side gains `(∂( M N )/∂s) Ŝ d_p`.
-
-The band's own `σ_0` coupling is inside its tangent (§8.5.2), so no
-further system is needed. The cost is `n_f + K + 2 + n_knots` extra columns
-a step, and one reconstruction for each solved column's `D_f`. `linearise()`
-carries the same terms with `N` eliminated: `J + U_f D_f + E V`, with
-`V = −A⁻¹( B + P D_f )`.
-
-**Under the following `τ`**, `τ` reads `c = ( 1/R ) dF/dψ`, so every
-column's face term reads `d( dF/dψ )` along it, exact from the source
-(`ContentSource`'s forward-mode pass through `H` and `H′`): Newton's face
-slope `d²F/dψ²`, the labels' and the gauge's columns, `C`'s columns
-through `N`, `N′` and `N″` against `ℓ_k`, `ℓ_k′` and `ℓ_k″`, and `φ`'s, `T`'s
-and `ω`'s. Where `φ` is uniform along the lines that is all of it. Not
-carried yet: `s`'s motion, in the face term and in the reconstruction `D_f`
-reads (§8.5.2, `TODO`).
+`τ` reads `c = ( 1/R ) dF/dψ`, so every column's face term reads
+`d( dF/dψ )` along it, exact: Newton's face slope `d²F/dψ²` and the labels'
+and gauge's columns are RotatingSource's, and `C`'s face term is
+`d( dF/dψ )/du` from `profileDerivativesOfDFdPsi()` against the basis's three
+levels (`contentFaceColumns()`), the temperatures' likewise.
 
 #### 8.5.7 Device routes
 
-- **Assembling `M` and the rows `B`** are point loops over the source
-  rule. Where the solver's device point route is open, they take it, as
-  `addSourceColumns()` does: the points' `R`, `z`, `ψ` and weights from a
-  kernel, and the scatter back on the device.
-- **The source itself is evaluated on the host**, as the rotating
-  source's is. It has no device form (CE-6, deferred under D5).
-- **Under a Device, a content-driven source is refused by name**, as the
-  rotating source is on the cut rule. A session refuses a Device anyway
-  (D5).
+The source is evaluated on the host, as the rotating source is: it has no
+device form (CE-6, deferred under D5). Under a Device a content-driven
+source is refused by name, and a session refuses a Device anyway (D5).
 
 #### 8.5.8 Acceptance, and what it does not cover
 
-Double only for now; single is postponed with the single work (`TODO`).
-Every tolerance is derived from `[accuracy] Target`. The numbers are in
-→ **[M-SESSION-16](MEASUREMENTS.md#m-session-16)**.
+Double. Every tolerance is derived from `[accuracy] Target`. The numbers are
+→ **[M-597](MEASUREMENTS.md#m-597)**.
 
-1. **The contents reproduced** (`ContentDrivenMirror`). From the vacuum, to
-   Newton's tolerance, quadratically: on the fixed rule, the cut rule, the
-   following `τ`, and with `φ` along lines on a fixed map. The control
-   without the rank-K correction is linear. **Met.**
-2. **Each line's own content** (`RunSession`'s
-   `theDeliveredContentsConvergeToTheContentsAskedFor`). The delivered
-   content's gap from the content asked for is printed, and is checked at
-   PlasmaSize 0.1 and 0.05 for two things:
-   - it is under the route's measured floor at its moment degree;
-   - `k = 3` is no worse than `k = 2`.
+1. **The contents reproduced, quadratically, from the vacuum**
+   (`ContentDrivenMirror`): a held solve's moments handed back return its
+   state, labels and unknowns to the accuracy target and its rows to
+   round-off, Newton's last triples above the rows' own floor at order 2.0
+   to 2.1 — on the fixed rule by the closed form and by the root find, on
+   the cut rule, and under the host's following `τ`. **Met.**
+2. **Quasineutrality at every point and the gauge**: `Σ Z_s n_s` at 5 ε of
+   `Σ |Z_s n_s|` by the closed form and 43 ε by the root find, within its
+   stopping test; `e φ/T_e` on the gauge's crossing 0 and 6e-15. **Met.**
+3. **The step's pieces against their ladders**: `A`, `B` and `C`, at a fixed
+   `τ` and under a binding following `τ` (`θ = 200`); the point reading's
+   every derivative and `F`'s in the unknowns, to the curvatures, in
+   `ContentSourceTests`. **Met.**
+4. **`linearise()` with the unknowns eliminated** against content-driven
+   solves differenced, the contents' and `L̃`'s directions. **Met.**
+5. **Through a session** (`RunSession`): route A's inputs resolve, warm and
+   from the table state to the same state; an unchanged input in no step;
+   what route A does not pose refused with the run untouched; each line's
+   delivered content, the electrons' equal to `Σ Z_s` of the ions' to the
+   root's tolerance, and the densities at the nodes `n̂ e^A` of the
+   snapshot's own `φ`.
+6. **The gate against mirror-physics' `solve_line`**
+   (`tools/manta-line-gate`): on MEQ's served lines, from the same nodes,
+   weights, temperatures, `R_0` and each line's own contents and angular
+   momentum, `φ`, `ω`, `n̂_s` and `n̂_e` agree to round-off with `m_e`
+   negligible; the gap at the physical `m_e` stated.
 
-   Contents held line by line are MC-7b's.
-3. **The derivatives at fixed state.** `∂R/∂( contents )` and `∂R/∂φ` within
-   their ladders, and the content rows against their moments differenced.
-   **Met.**
-4. **`linearise()` with `N` inside**, against two content solves
-   differenced. **Met**, at a fixed `τ` and under a following `τ` that binds
-   (`θ = 200`; at the host's `θ = 10` this state's `τ` sits at its floor),
-   the derivatives' ladders there too (→ **[M-595](MEASUREMENTS.md#m-595)**).
-5. **`φ` varying along lines, the inner band** (§8.5.2, §8.5.6), work in
-   progress (`TODO`); the bordered form's agreement is met:
-   - the bordered form solves as the explicit one where `φ` is uniform;
-   - on the cut rule, Newton is quadratic, beside the fixed map's control;
-   - `linearise()` carries the `N` borders;
-   - its cost per residual is printed.
-
-   Then the same under the following `τ`, and through a session.
-
-It does not cover:
-- **Quasineutrality of MaNTA's `φ` at a coupled state.** That needs MaNTA's
-  line solve: MC-8.
-- **`f_s`.** That is AN-7.
+It does not cover: `f_s` (AN-7); the rows against a per-line content, which
+MaNTA's Galerkin decision (Q2) does not ask for — each line's content
+differs from MaNTA's by the projection's and the fit's error, printed by
+`RunSession`; single precision (`TODO`).
 
 #### 8.5.9 The interface with MaNTA, as agreed
 
-This subsection carries MaNTA's proposal (*The distribution function MaNTA
-hands MEQ*, 2026-11-21) and MEQ's reply to it
-(`../manta/MEQ-DISTRIBUTION-INTERFACE-REPLY-FROM-MEQ.md`, 2026-11-25), with
-the user's decisions on both.
+MaNTA's proposal (*The distribution function MaNTA hands MEQ*, 2026-11-21),
+MEQ's reply (`../manta/MEQ-DISTRIBUTION-INTERFACE-REPLY-FROM-MEQ.md`,
+2026-11-25) and MaNTA's answers to it (2026-11-29), with the user's
+decisions of 2026-11-29: Q1, Q2, Q4 and Mode B's.
 
 **The architecture.**
 - MaNTA controls the transport solve and carries everything between gffp
   and MEQ. MEQ never calls gffp, and gffp never calls MEQ.
-- MaNTA evolves `V′⟨n_s⟩`, `V′^(5/3) U_s` and `Iω`.
-- gffp gives, on each surface's line, the near-loss-boundary correction to
-  the Maxwellians and the pickup tail.
-- MEQ receives the distribution and returns the field.
+- MaNTA evolves `V′⟨n_s⟩`, `V′^(5/3) U_s` and the angular momentum `L`; `ω`
+  is derived from `L`, and `AmbipolarPhi` is the drop beyond the throat, not
+  `φ( l )`.
+- **MEQ runs the line solve and only MEQ computes `φ` between the throats**
+  (Q1, route A). mirror-physics keeps its own `solve_line` for runs without
+  MEQ, and the two agree to round-off on a fixed geometry (§8.5.8, item 6).
+- **The end drop beyond the throat is not MEQ's**: gffp may set it for
+  ambipolar losses. It shapes the loss region of the tabulated `f`, which gffp
+  holds, and MEQ never needs it.
+- The coupling is leading order in `τ_SD/τ_E ~ G ρ*²`: `f` is a function of
+  `ψ`, not of `P_φ`; `f` carries no memory; no merged `( ψ, E, μ )` form.
 
-**What binds MEQ.**
-- **MaNTA owns the exact moments.** A thermal species is a Maxwellian plus
-  a `δf_s` that carries no density, no energy and no angular momentum,
-  tube-averaged. MEQ never moves a Maxwellian's parameters on `δf_s`'s
-  account.
-- **MaNTA owns `φ`** (DM3, DM6). MEQ reads `φ( ψ_N, s )` at its own lines' `s`
-  through the band's `σ` (§8.5.2) and runs no line solve. Quasineutrality
-  is MaNTA's. MEQ reports `Σ_s Z_s n_s` along each line as a diagnostic.
-- **The coupling is leading order in `τ_SD/τ_E ~ G ρ*²`.** So:
-  - `f` is a function of `ψ`, not of `P_φ`;
-  - `f` carries no memory: each call's `f` is whatever MaNTA hands over;
-  - no merged `( ψ, E, μ )` transport form is expected.
+**What MaNTA hands MEQ.**
+- **Each ion's content `Ñ_s = V′⟨n_s⟩`** and **the angular momentum `L̃`**,
+  per unit `x`, as their moments against MEQ's face-knot basis (§8.5.3),
+  computed with MaNTA's own quadrature. MEQ solves the rows on its geometry.
+  Exact per cell is not on offer from a C¹ space; the Galerkin form keeps the
+  total exact and each cell's content to `O( h^(k+1) )`, the transport
+  discretisation's own order. **The knots are MaNTA's faces, one Hermite
+  interval per cell**: a finer spline resolves the face jumps into spikes in
+  `dV′/dx` (MaNTA `docs/field_coupling.rst`).
+- **The temperatures**, `T_e` and **one `T_i` shared by every ion species**
+  (Q6), as values and `ψ_N`-slopes at the same knots, MaNTA's L2 projection
+  onto the same C¹ space: `BandProfile`'s layout. MaNTA forms
+  `T_s = ( 2/3 )⟨U_s⟩/⟨n_s⟩` on its side; MEQ never sees `U_s`.
+- **No electron content and no `φ` block.** The electrons' tabulated `δf_e` is
+  handed later and carries no density; the tail's charge enters through its
+  tabulated components.
+- **`x = ( ψ_N − α )/( 1 − 2α )`** on `[ α, 1 − α ]` (Q4, DM1), one `α` both
+  codes read, and MaNTA's density variable is `V′⟨n_s⟩`, `V′ = dV/dx`, `⟨·⟩`
+  the `dl/B` average between the throats (mirror-physics' `line_w`).
+  mirror-physics' `x` is its normalised volume today; the change lands there
+  before the coupled runs, and mirror-physics states the unit factor.
+- **Units:** SI, and MaNTA converts.
+- Both maps, the moments and the temperatures' projection, are linear in
+  MaNTA's state, so MEQ's derivatives pass through them exactly. No face
+  value or one-sided slope of MaNTA's discontinuous data is read.
 
-**Per species, a numerical part `f_s` plus a sum of analytic Maxwellians.**
-An isotropic species is one Maxwellian and `f_s = 0`. A non-empty `f_s` and a
-second Maxwellian are refused by name until AN-7.
-- **A Maxwellian.** It is given by its content `V′⟨n_s⟩` (§8.5.3), with
-  `T_s` and `ω`, each with its `ψ_N`-slope from MaNTA's HDG gradient
-  unknowns, never differenced.
-  - The content replaces MaNTA's proposed prefactor `n̂_s`, which needs the
-    geometry MEQ has not produced when `Solve` is called. It is the user's
-    approval of the reply's §2.1.
-  - MEQ evaluates the Maxwellian in closed form along its lines, with
-    `Δ_s = 0`.
-  - Beyond `α`, the content is MC-3's vanishing extension of the band's
-    edge.
-- **`f_s`, as gffp holds it.** gffp is an HDG code, so on each surface
-  `f_s( E, μ )` is a polynomial on each cell of its `( E, μ )` mesh, and
-  `v_∥ = 0` is a boundary of that mesh.
-  - MaNTA hands over the cells with their geometry, each cell's
-    coefficients in a stated basis, and `∂f/∂ψ_N` at fixed `( E, μ )` in the
-    same form, the mesh's motion included.
-  - The cell count, the connectivity and the degree are fixed for the
-    session. The geometry and the coefficients change per call.
-  - MEQ integrates each cell exactly in `v_∥` at each point's `|B|` and `φ`,
-    splitting a cell where the point's turning surface
-    `E = μ|B| + Z_s e φ` crosses it. Away from the chart's reference point
-    it does cross cells.
-  - `meq::NumericalDistribution` has this shape.
-- **Several tabulated components of one species on one mesh** arrive summed
-  by MaNTA. Components on different meshes, such as a pickup's and the
-  thermal `δf`, stay separate.
-- **Electrons are kinetic as well**: a Maxwellian and a `δf_e`.
-- **A pickup species** is a tabulated component with its own `f`.
+**What MEQ returns, added to DM4's slots** at MaNTA's labels, each with its
+`x`-derivative and its tier-1 response:
+- `φ` at the `s` nodes and at the throats, `s` DM6's: 0 at `Z = 0`, `±1` at
+  the line's ends, each half normalised independently;
+- `ω`;
+- each species' `n̂_s`, and each species' density at the `s` nodes (gffp's
+  field densities `n_b( l )`);
+- the electron content found, as a check.
+
+Built: the snapshot's `contentLines` (`Snapshot.content_lines`: `crossing`,
+`omega`, `phi_j`, `n_hat`, `n_j`, and `domega_dx`, `dphi_j_dx`, `dn_hat_dx`,
+`dn_j_dx` at fixed `s` — through `Ψ` at fixed `R` and through the node's
+`R( x )`, `dR/dV V′ dψ/dx`), `contentElectronMoments`
+(`Snapshot.electron_moments`), and in `apply_response` the responses of
+`omega`, `domega_dx`, `phi_j`, `n_hat`, `dn_hat_dx` and `n_j`. **Owed**
+(`TODO`): the responses of `dphi_j_dx` and `dn_j_dx`, which need second
+derivatives, and of the electron content. MaNTA passes `φ` and the field
+densities to gffp and to mirror-physics' physics: gffp's inputs `ψ_s( l )`
+and `n_b( l )` are MEQ's line solve, carried by MaNTA.
+
+**The band's geometry, and what reaches gffp** (the user, 2026-11-29):
+- MEQ retires field-line tracing for the band's inverse solve
+  (`INVERSE-EQUILIBRIUM-PLAN.md`): `X( ψ, σ ) = ( R, Z )` as Chebyshev series,
+  `σ` two domains split at the midplane. **gffp is handed MEQ's series, not
+  samples**: `X`, `B` along the line, `φ` and the field densities on the
+  band's `σ` domains, with their `ψ`-derivatives. gffp's 129 nodes a half was
+  a sampling number for a traced, fitted line, not a handover requirement.
+- **`B` along the line is MEQ's `q̃`**, its H1 projection, continuous across
+  element faces, not `q_h`.
+- **Every field line ends at the throat**, the field maximum, so `σ = ±1` is
+  the loss boundary gffp's domain ends on: the user's intent, taken up with
+  MEQ (THROAT-PLAN.md). On today's GF1 lines, ending on `|z| = AxialEdge`, the
+  field peaks at 0.9946 of the half-length, about 8 mm inside and 9e-5 above
+  the end's `B`.
+- MaNTA's own physics nodes are its choice: mirror-physics samples the series
+  at 33 a half (129 cost 6.5× per GF1 step and moved `|F|` in no printed
+  digit). The node positions stay in the handover (`FieldLine`'s `l`, `lt`).
 
 **Derivatives.**
-- MEQ owes derivatives with respect to its own inputs only. gffp's
-  sensitivities and mirror-physics's `∂p/∂( state )` stay on MaNTA's side.
-- At tier 1, MaNTA contracts gffp's sensitivities first, about 60 a surface.
-  MEQ then receives one tangent of each input along each `δp`: `δÑ_s`,
-  `δT_s`, `δω`, `δφ`, and `δf_s` with its `ψ_N`-derivative. MEQ returns
-  `dg = G′ δp`, several `δp` in one blocked solve where MaNTA has them.
-- No dense functional `∂R/∂f`, and no residual derivative: MEQ's residual
-  is internal.
-- `G′ᵀ` is deferred (§4.4).
-- Nothing is finite-differenced across surfaces on either side.
-- The chain from MaNTA's fixed `ψ_N` to fixed `ψ` is MEQ's, through the two
-  labels as border unknowns.
-- MaNTA's gffp scheme ("Mode B": gffp solved once per outer Newton step,
-  `f_k + f′_k ( p − p_k )` at every residual between) is an input that
-  changes smoothly with the state, which is all MEQ's Newton needs.
+- MEQ owes derivatives with respect to its own inputs only; gffp's
+  sensitivities and mirror-physics' `∂p/∂( state )` stay on MaNTA's side,
+  contracted there first.
+- **The tier-1 tangent MaNTA hands is `δÑ_s`, `δL̃` and `δT_s`** (`δf_s`
+  later). `δφ` and `δω` are MEQ's own. MEQ returns `dg = G′ δp`, several `δp`
+  in one blocked solve (`meq.Session.apply_response()`: `contents`,
+  `angular_momentum`, `ion_temperature`, `electron_temperature`, `bands`,
+  `tables`). No dense `∂R/∂f`, no residual derivative; `G′ᵀ` deferred (§4.4).
+- `∂φ/∂ψ_N` at fixed `s` (Q3) is MEQ's own, the `x`-derivative of the `φ`
+  slot. mirror-physics' line solve has it by the implicit function theorem
+  at fixed node (`jax.linearize` through `solve_line`).
+- Nothing is finite-differenced across surfaces on either side. The chain
+  from fixed `ψ_N` to fixed `ψ` is MEQ's, through the two labels as border
+  unknowns.
+- **Mode B holds `f`'s shape at `φ_k`** (the user, 2026-11-29): within an
+  outer step MEQ receives `f = f_k + f′_k( p − p_k )` over every input except
+  the `φ` profile; MEQ's own read of each tabulated component at a point's
+  current `φ`, the Liouville map in `( E, μ )`, stays exact. MaNTA's outer
+  Newton is then linear in the held columns' contribution and the rate is
+  reported; the `φ`-columns can be handed later as tangent directions without
+  changing the interface.
 
-**Layout, units, session and call.**
-- **Layout.** Every quantity is a `meq::BandProfile` block on the band's
-  `ψ_N` knots, with values and `ψ_N`-slopes.
-  - `φ` has width the `s` node count: DM4's CGL nodes per half, sharing
-    `s = 0`.
-  - A Maxwellian's quantities have width 1.
-  - `f_s`'s geometry and coefficients have width a surface's mesh.
-- **Units.** SI:
-  - `T` in J, `φ` in V, `ω` in rad/s;
-  - `E = ½ m_s |w|² + Z_s e φ( ψ_N, s ) − ½ m_s ω( ψ )² R²` in J, `w` the
-    velocity in the frame rotating at `ω`;
-  - `μ` in J/T;
-  - `f_s` in s³ m⁻⁶, with `n = ∫ f d³v`;
-  - `ψ` in Wb/rad.
-- **Fixed for the session.** These are refused by name if they change:
-  - the species, with their masses and charges;
-  - each species' component structure;
-  - whether a Maxwellian is stated by content or by density;
-  - `α`, and MaNTA's labels;
-  - the `s` nodes;
-  - each mesh's cell count, connectivity and degree.
-- **Per call.** Every value and slope, and each mesh's geometry and
-  coefficients.
+**Per species, a numerical part `f_s` plus a sum of analytic Maxwellians.**
+An isotropic species is one Maxwellian and `f_s = 0`; a non-empty `f_s` and a
+second Maxwellian are refused by name until AN-7. **`f_s`, as gffp holds
+it**: on each surface a polynomial on each cell of its `( E, μ )` mesh,
+`v_∥ = 0` a boundary; MaNTA hands the cells' geometry, each cell's
+coefficients in a stated basis, and `∂f/∂ψ_N` at fixed `( E, μ )`, the mesh's
+own motion included; MEQ integrates each cell exactly in `v_∥` at each
+point's `|B|` and `φ`, split where the point's turning surface crosses it
+(`meq::NumericalDistribution`). Components on one mesh arrive summed;
+components on different meshes stay separate. gffp's mesh and basis (Q5)
+are gffp's to answer (gffp `notes/manta-coupling.md` §10).
 
-**What MEQ returns.**
-- **At tier 0:**
-  - the snapshot;
-  - DM4's slots at MaNTA's labels;
-  - as diagnostics: each species' `n̂_s` and midplane density per line, the
-    contents MEQ's own integrals deliver, and `Σ_s Z_s n_s` at the line
-    nodes.
-- **At tier 1:** `dg = G′ δp` (`meq.Session.apply_response()`): DM4's
-  slots per line -- `psi`, `dpsi_dx`, `R_mid`, `B_mid`, `dR_mid_dx`,
-  `Vprime`, `L_par_lower`, `L_par_upper`, the throats' `R` and `B`, and
-  `R_j`, `Z_j`, `B_j` at the `s` nodes -- with `ψ_inner`, `ψ_bnd` and the
-  gauge's knots, for directions in `δÑ_s`, the band slots of `T_s` and `ω`,
-  a uniform `δφ`, and tables by slot (`Session.response_inputs`).
+**Fixed for the session**, refused by name if they change: the species, with
+their masses and charges; each species' component structure; `α` and
+MaNTA's labels and knots; the `s` nodes; each mesh's cell count,
+connectivity and degree. **Per call:** every moment, value and slope, and
+each mesh's geometry and coefficients.
 
-**Open, with MaNTA** (the reply's §3):
-1. whether `ω` is a variable of MaNTA's state, as `φ` is, or MEQ should take
-   `L`;
-2. in what sense MEQ holds the content: per line, per cell, or Galerkin in
-   MaNTA's own weak-form basis;
-3. `∂φ/∂ψ_N` at fixed `s`, exactly;
-4. whether `MirrorPlasma`'s density variable is exactly `V′⟨n⟩` with
-   `V′ = dV/dx`;
-5. gffp's cell geometry, basis and degree;
-6. whether MaNTA forms `T_s` itself;
-7. whether every species is handed with `Σ_s Z_s Ñ_s = 0`.
+**Open:** whether the end drop leaves MaNTA's aux rows in the
+high-fidelity runs (gffp "may" set it); every line ending at the throat
+(the user's, with MEQ).
+
+#### 8.5.10 The band edge's vanishing orders
+
+Beyond the band each quantity is MC-3's linear map of its edge data
+(`meq::BandEdgeExtension`): a density vanishing as `t^( j_n + 1 )`, `j_n` the
+edge order (`[source] BandEdgeOrder`, derived as `k`); **a temperature and
+`ω` held by default, or vanishing as `t^( j_T )` and `t^( j_ω )` at their own
+orders** (the user, 2026-11-30: `[source] BandEdgeIonTemperatureOrder`,
+`BandEdgeElectronTemperatureOrder`, `BandEdgeOmegaOrder`;
+`BandEdgeOptions::slotOrders`), by the density's map at that power, exact
+and linear, its derivative the map applied and its transpose exact
+(`BandEdgeTests`' `aTemperatureOrOmegaVanishesAtItsOwnOrder`). Which should
+vanish faster is the user's to say; held stays the default until then.
+
+**The finiteness condition.** Each exponent goes as `ω²/T ~ t^( 2 j_ω − j_T )`
+at a label, the Mach number as `t^( j_ω − j_T/2 )`, so all three limits are
+reachable:
+- **`2 j_ω ≥ j_T` for every temperature**: the Mach number bounded or zero,
+  every `A_s` bounded, each density `~ t^( j_n + 1 )` as with held profiles,
+  `F ~ t^( j_n + min( j_T, 2 j_ω ) )` at worst `t^( j_n )`. The quasineutrality
+  root stays finite as `T_e → 0`: `y ≈ T_e ln( Σ_i Z_i n_i/n_e )`, the
+  electrons' `y/T_e` bounded with the ions' exponents.
+- **`2 j_ω < j_T`: the Mach number infinite at the label.** Inside a
+  surface's midplane crossing, `R < R_0`, every exponent goes to `−∞` and
+  `n_s e^{A_s}` vanishes faster than any power of `t`: finite and smooth.
+  Outside it, `R > R_0`, no `j_n` holds the Boltzmann factor: **refused by
+  name** at an exponent past `meq::maxBoltzmannExponent`, half the log of the
+  largest double, rather than overflowing (`RotatingSource::stateAt()`).
+- **A temperature at zero where a density is not** has no Maxwellian, and the
+  root refuses it by name; where every density vanishes with it, as at a
+  label, the point carries no plasma and no `φ` is read
+  (`ContentSourceTests`' `aVanishingTemperatureAndAnInfiniteMachNumberAreReadOrRefusedByName`).

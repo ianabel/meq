@@ -5,6 +5,8 @@
 #include "Source.hpp"
 
 #include <array>
+#include <cmath>
+#include <limits>
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -129,6 +131,25 @@ namespace meq
 	/// must not have. Eight covers a main ion, a bulk impurity, a seeded
 	/// impurity, an alpha population and electrons with room to spare.
 	inline constexpr std::size_t maxSpecies = 8;
+
+	/// (97)'s ROOT FIND STOPS where | Sum_s Z_s n_s | is this fraction of
+	/// Sum_s | Z_s n_s |: 45 eps in double, so quasineutrality holds at every
+	/// point to that, and phi with it (MANTA-EQUILIBRIUM-PLAN.md section 8.5).
+	inline constexpr double quasineutralityRootTolerance = 1.0e-14;
+
+	/**
+	 * THE LARGEST BOLTZMANN EXPONENT A_s A POINT MAY CARRY: half the natural
+	 * log of the largest double, so e^{A_s} times a density, a temperature and
+	 * mu0 R^2 stays finite. Beyond it the source refuses the point by name
+	 * rather than overflow. A_s is bounded wherever the Mach number is, so
+	 * only an infinite Mach number at a label reaches it -- 2 j_omega < j_T
+	 * in the band edge's vanishing orders (meq::BandEdgeOptions::slotOrders)
+	 * -- and only at a point outside its surface's midplane crossing, where
+	 * the centrifugal energy is positive; inside, A_s goes to minus infinity
+	 * and n_s e^{A_s} vanishes faster than any power of the distance to the
+	 * label (docs/rotation.rst, *Vanishing temperatures and rotation*).
+	 */
+	inline double const maxBoltzmannExponent = 0.5*std::log( std::numeric_limits<double>::max() );
 
 	/**
 	 * One plasma species: its constants, its temperature and its density on the
@@ -722,6 +743,8 @@ namespace meq
 			Samples<double> sampleAt( double psi ) const;
 
 			State stateAt( double radius, double psi ) const;
+			// Refuses an exponent past maxBoltzmannExponent, by name.
+			void requireBoltzmannFinite( State const & state, double radius, double psi ) const;
 			State closedFormState( double radius, double psi ) const;
 			State rootFindState( double radius, double psi ) const;
 

@@ -4954,6 +4954,18 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 		BOOST_TEST( d.bandEdgeIntervals == 0 );
 		BOOST_TEST( !d.bandEdgeWarningRatio );
 		BOOST_TEST( d.midplaneGaugeKnots == 0 );
+		// The held profiles held, by default.
+		BOOST_TEST( !d.bandEdgeIonTemperatureOrder );
+		BOOST_TEST( !d.bandEdgeElectronTemperatureOrder );
+		BOOST_TEST( !d.bandEdgeOmegaOrder );
+	}
+	{
+		meq::SourceConfig const v = parse( rotatingSource( boxScalars
+			+ "BandEdgeIonTemperatureOrder = 2\nBandEdgeElectronTemperatureOrder = 3\nBandEdgeOmegaOrder = 1\n",
+			box ) ).getSource();
+		BOOST_TEST( v.bandEdgeIonTemperatureOrder.value_or( 0 ) == 2 );
+		BOOST_TEST( v.bandEdgeElectronTemperatureOrder.value_or( 0 ) == 3 );
+		BOOST_TEST( v.bandEdgeOmegaOrder.value_or( 0 ) == 1 );
 	}
 	BOOST_TEST( parse( rotatingSource( boxScalars + "MidplaneGaugeKnots = 40\n", box ) )
 	            .getSource().midplaneGaugeKnots == 40 );
@@ -4988,6 +5000,13 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 		{ "MidplaneGaugeKnots = 3", rotatingSource( boxScalars + "MidplaneGaugeKnots = 3\n", box ),
 		  "source.MidplaneGaugeKnots" },
 		{ "BandEdgeOrder = -1", rotatingSource( boxScalars + "BandEdgeOrder = -1\n", box ), "source.BandEdgeOrder" },
+		{ "BandEdgeOmegaOrder without the box", rotatingSource( oneSided + "BandEdgeOmegaOrder = 1\n", "" ),
+		  "source.BandEdgeOmegaOrder" },
+		{ "BandEdgeIonTemperatureOrder = 0", rotatingSource( boxScalars + "BandEdgeIonTemperatureOrder = 0\n", box ),
+		  "source.BandEdgeIonTemperatureOrder" },
+		{ "BandEdgeElectronTemperatureOrder = -2",
+		  rotatingSource( boxScalars + "BandEdgeElectronTemperatureOrder = -2\n", box ),
+		  "source.BandEdgeElectronTemperatureOrder" },
 		{ "BandEdgeSmoothness = 0", rotatingSource( boxScalars + "BandEdgeSmoothness = 0\n", box ),
 		  "source.BandEdgeSmoothness" },
 		{ "BandEdgeSmoothness = 3", rotatingSource( boxScalars + "BandEdgeSmoothness = 3\n", box ),

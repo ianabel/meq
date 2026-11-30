@@ -33,6 +33,7 @@
 #include "meq/BandEdge.hpp"
 #include "meq/BuildInfo.hpp"
 #include "meq/MirrorGeometry.hpp"
+#include "meq/ContentSource.hpp"
 #include "meq/Run.hpp"
 #include "meq/SessionInput.hpp"
 
@@ -42,6 +43,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <system_error>
@@ -800,6 +802,21 @@ PYBIND11_MODULE( _meq, m )
 	// [accuracy] Target's default, MEQ's accuracy (src/meq/Accuracy.hpp): what
 	// a front end's own checks are bounded by.
 	m.attr( "DEFAULT_ACCURACY_TARGET" ) = meq::defaultAccuracyTarget;
+	m.def( "content_moments", []( meq::BandProfile const &profile, double alpha )
+	      {
+	          meq::BandEdgeOptions edge;
+	          edge.alpha = alpha;
+	          edge.edgeOrder = 0;
+	          return meq::ContentBasis( profile.x, edge ).momentsOf( profile );
+	      },
+	      py::arg( "profile" ), py::arg( "alpha" ),
+	      "The moments of a content per unit psi_n against MEQ's face-knot basis "
+	      "(route A, MANTA-EQUILIBRIUM-PLAN.md section 8.5.9): int_band l_j f dpsi_n "
+	      "for every basis function, f the Hermite cubic through `profile`'s values "
+	      "and psi_n-slopes, its knots MaNTA's faces from alpha to 1 - alpha, exact; "
+	      "a meq.BandTable in the same layout, value[ i ] against knot i's value "
+	      "function and derivative[ i ] against its slope function. What resolve() "
+	      "takes as a content and as the angular momentum." );
 	m.def( "build_info", []()
 	{
 		py::dict info;
@@ -970,9 +987,38 @@ PYBIND11_MODULE( _meq, m )
 		          return meq::bandEdgeKindOfSlot( slot ) == meq::BandEdgeKind::Vanishing ? "vanishing" : "held";
 		      },
 		      py::arg( "slot" ), "The kind a slot takes: a Density or a Distribution vanishes; a "
-		      "Temperature, Omega or the Potential is held." )
+		      "Temperature or Omega is held." )
+		.def_static( "for_slot", []( std::string const &slot, double alpha, int order,
+		                             std::map<std::string, int> const &slotOrders, int smoothness, int intervals,
+		                             double tolerance )
+		      {
+		          meq::BandEdgeOptions options;
+		          options.alpha = alpha;
+		          options.edgeOrder = order;
+		          options.smoothness = smoothness;
+		          options.intervals = intervals;
+		          options.tolerance = tolerance;
+		          options.slotOrders = slotOrders;
+		          try
+		          {
+		              return meq::bandEdgeExtensionOf( options, slot );
+		          }
+		          catch ( std::invalid_argument const &error )
+		          {
+		              throw py::value_error( error.what() );
+		          }
+		      },
+		      py::arg( "slot" ), py::arg( "alpha" ), py::kw_only(), py::arg( "order" ),
+		      py::arg( "slot_orders" ) = std::map<std::string, int>{}, py::arg( "smoothness" ) = 1,
+		      py::arg( "intervals" ) = 0, py::arg( "tolerance" ) = 0.0,
+		      "The extension a slot takes, as the run makes it: a Density or a Distribution "
+		      "vanishing as t^( order + 1 ); a Temperature or Omega held, or vanishing as "
+		      "t^q where `slot_orders` maps it to q >= 1 ([source] BandEdgeIonTemperatureOrder, "
+		      "BandEdgeElectronTemperatureOrder, BandEdgeOmegaOrder)." )
+		.def_property_readonly( "power", &meq::BandEdgeExtension::power,
+		      "The vanishing power, order + 1, or 0 for a held profile." )
 		.def_static( "sign_free", &meq::bandEdgeSignFree, py::arg( "slot" ),
-		      "Whether the slot's extension may change sign: Omega and the Potential." )
+		      "Whether the slot's extension may change sign: Omega." )
 		.def_property_readonly( "alpha", []( meq::BandEdgeExtension const &e ) { return e.options().alpha; } )
 		.def_property_readonly( "order", []( meq::BandEdgeExtension const &e ) { return e.options().edgeOrder; } )
 		.def_property_readonly( "smoothness",
@@ -1290,9 +1336,10 @@ PYBIND11_MODULE( _meq, m )
 		              return py::none();
 		          py::ssize_t const n = static_cast<py::ssize_t>( lines.size() );
 		          py::ssize_t const nodes = static_cast<py::ssize_t>( lines.front().phi.size() );
-		          std::vector<double> omega, omegaX, phi, phiX;
+		          std::vector<double> omega, omegaX, phi, phiX, crossing;
 		          for ( auto const &line : lines )
 		          {
+		              crossing.push_back( line.crossing );
 		              omega.push_back( line.omega );
 		              omegaX.push_back( line.omegaX );
 		              phi.insert( phi.end(), line.phi.begin(), line.phi.end() );
@@ -1315,6 +1362,7 @@ PYBIND11_MODULE( _meq, m )
 		              nj[ py::str( name ) ] = numbers( d, { n, nodes } );
 		              njX[ py::str( name ) ] = numbers( dx, { n, nodes } );
 		          }
+		          out[ "crossing" ] = numbers( crossing, { n } );
 		          out[ "omega" ] = numbers( omega, { n } );
 		          out[ "domega_dx" ] = numbers( omegaX, { n } );
 		          out[ "phi_j" ] = numbers( phi, { n, nodes } );
@@ -1326,7 +1374,8 @@ PYBIND11_MODULE( _meq, m )
 		          return std::move( out );
 		      },
 		      "Route A's outputs on lines()' lines, a content-driven session's (None "
-		      "off one): 'omega' (rad/s), 'phi_j' at the s nodes (V; the throats the "
+		      "off one): 'crossing', the gauge's R_0 at the line's label, where phi is "
+		      "zero (m); 'omega' (rad/s), 'phi_j' at the s nodes (V; the throats the "
 		      "first and the last), by species 'n_hat' (m^-3, the electrons' "
 		      "included) and 'n_j' at the nodes, each with its x-derivative at "
 		      "fixed s ('domega_dx', 'dphi_j_dx', 'dn_hat_dx', 'dn_j_dx')." );

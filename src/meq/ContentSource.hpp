@@ -66,7 +66,9 @@ namespace meq
 
 	/// The degree of the Legendre weights the plasma's volume is read through
 	/// (ContentSystem) at polynomial degree @a k: 4 k. Measured against each
-	/// line's own quadrature on the session's mirror (M-SESSION-16).
+	/// line's own quadrature on the session's mirror: each line's delivered
+	/// content against the content asked for, k = 3 no worse than k = 2
+	/// (RunSession's theDeliveredContentsConvergeToTheContentsAskedFor, M-597).
 	inline constexpr int contentMomentDegree( int k )
 	{
 		return 4*k;
@@ -105,7 +107,9 @@ namespace meq
 	 *
 	 * BEYOND THE BAND each function is extended to the labels by MC-3's linear
 	 * map (BandEdgeExtension), of one of two kinds: Vanishing, a density's,
-	 * and Held, the rotation's. On the band both kinds are the same function.
+	 * and Held, the rotation's -- held, or vanishing as t^q where [source]
+	 * BandEdgeOmegaOrder gives q (BandEdgeOptions::slotOrders). On the band
+	 * both kinds are the same function.
 	 * The solver reads everything in Psi = 1 - psi_N; basisAt() takes Psi
 	 * and gives Psi-derivatives.
 	 */
@@ -137,6 +141,20 @@ namespace meq
 			/// Sum_k @a entries_k l_k, extended by @a kind: a SplineProfile in
 			/// Psi on [ 0, 1 ].
 			std::shared_ptr<SplineProfile const> profile( std::vector<double> const &entries, BandEdgeKind kind ) const;
+
+			/**
+			 * MOMENTS OF A PROFILE ON THE BAND, int_band l_j f dpsi_N for every
+			 * basis function, f the Hermite cubic through @a profile's values
+			 * and psi_N-slopes at the basis's own knots, exact: what MaNTA
+			 * hands for a content f per unit psi_N, in BandProfile's layout
+			 * (value[ i ] against knot i's value function, derivative[ i ]
+			 * against its slope function). Per unit x the same moments, the
+			 * content per unit x being ( 1 - 2 alpha ) times the content per
+			 * unit psi_N and dx = dpsi_N/( 1 - 2 alpha ).
+			 * @throws std::invalid_argument for a profile off the knots, or
+			 *         wider than one.
+			 */
+			BandProfile momentsOf( BandProfile const &profile ) const;
 
 			/// The band's knot intervals in Psi, ascending.
 			std::vector<std::pair<double, double>> bandIntervals() const;
