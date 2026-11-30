@@ -25925,3 +25925,60 @@ R_j, by comparison, is 3.5e-12 to 9e-11 throughout.
 **3. The levels' column carries F_ψ.** With the problem's `sourcePsiSlope`
 zeroed on a ψ-dependent source, the band's tangent misses the central
 difference by 1.7e-4 of its scale, against 6.3e-11 with it.
+
+### M-596
+
+**MEQ AGAINST geq ON MIRRORS BY ACCURACY TIER (PROVISIONAL: HELD BEFORE gf1's
+LAST TAKES AND THE ANISOTROPIC CASE).** Branch `races/mirror-tiers`,
+`tools/geq-benchmark/race_tiers.py`, each code through its own front end. MEQ
+8e5caac (double, installed), geq 447a496 with freegs4e 939a499. Ryzen 7 3800X,
+WSL2, pinned to 1 and 4 cores. The error is the largest |ψ − ψ_ref| over the
+65 × 65 common nodes inside the plasma, over |ψ_bnd − ψ_inner|_ref. The time
+is the whole process's wall clock, with MEQ's mesh (0.3 to 0.5 s) apart.
+vacuum, skew and three are medians of three takes. gf1 has one or two takes
+per setting. aniso was not run. Results: `runs/race-tiers/results/results.json`
+(`race_tiers.py --combine --provisional`). Published as the artifact
+https://claude.ai/artifact/Yb32jPfb5wpYx1RMwJ82Kh.
+
+**1. The references.**
+
+| case | reference | its uncertainty | tiers resolved to | geq's finest two, extrapolated |
+|---|---|---|---|---|
+| vacuum | the filaments' closed form | exact | all | — |
+| skew | MEQ 0.025, L1, k = 4 | 6.8e-10 | 6.8e-9 | 2.1e-7 (129/257) |
+| three | MEQ 0.025, L1, k = 4 | 3.9e-10 | 3.9e-9 | 1.6e-8 (257/513) |
+| gf1 | MEQ 0.025, L1, k = 4 | 9.3e-7 | 9.3e-6 | 4.5e-6 (257/513) |
+
+geq's grid order against the reference is 1.6 to 2.2 (skew), 1.9 (three)
+and 2.1 to 3.0 (gf1).
+
+**2. Fastest wall clock to each tier, 4 cores, seconds (geq / MEQ).**
+
+| tier | vacuum | skew | three | gf1 |
+|---|---|---|---|---|
+| 1e-2 | 0.95 / 0.25 | 1.06 / 1.06 | 1.06 / 1.76 | 1.86 / 8.76 |
+| 1e-3 | 0.95 / 0.25 | 1.06 / 1.06 | 1.06 / 1.76 | 1.86 / 22.4 |
+| 1e-4 | 0.95 / 0.25 | 1.06 / 1.96 | 1.06 / 3.26 | 5.51 / 46.6 |
+| 1e-5 | 0.95 / 0.25 | 1.06 / 4.27 | 1.06 / 3.26 | none / 113 |
+| 1e-6 | 0.95 / 0.25 | 1.51 / 14.5 | 4.78 / 22.3 | unresolved |
+| 5e-7 | 0.95 / 0.25 | 4.37 / 14.5 | 24.9 / 22.3 | unresolved |
+
+At 4 cores geq leads at every plasma tier it reaches but two: skew's 1e-2
+and 1e-3 are a tie (1.06 s each), and MEQ leads three's 5e-7 by 1.1 times.
+MEQ leads vacuum, which is overhead alone, by 2 to 4 times, and alone reaches
+gf1's 1e-5. At 1 core MEQ is 2.5 to 3.5 times slower and geq unchanged: geq
+leads every plasma tier it reaches, by 2.6 to 31 times on skew and three and
+by 16 to 42 times on gf1.
+
+- **geq's floor is its start-up.** About 1 s of setup (imports, Green's
+  functions) at 65² and 129², which already reach 2.4e-6 (skew) and 8.6e-6
+  (three).
+- **gf1 is MEQ's slow case.** Newton takes 5 to 7 iterations against 1 to 3 on
+  skew and three, at 4 to 5 times the wall clock per setting.
+
+**3. Did not converge.**
+- geq, Picard at its iteration cap at rtol 1e-9: 513² and 1025² (skew), 1025²
+  (three), 65² and 1025² (gf1). gf1's finest converged geq is 513² at 1.35e-5.
+- MEQ, gf1 at PlasmaSize 0.1, L0, k = 1, the case's Newton tolerance: a crawl,
+  the residual 3.18e-4 to 3.17e-4 over iterations 28 to 30. A crawl is a
+  defect, open.

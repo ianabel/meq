@@ -1053,9 +1053,11 @@ def main(argv=None):
 # The summary
 # ---------------------------------------------------------------------------
 
-def summarise_case(record):
+def summarise_case(record, min_takes=3):
     """Per configuration and thread count: medians; per tier: the cheapest of
-    each code that meets it; and the reference's cross-checks."""
+    each code that meets it; and the reference's cross-checks. A configuration
+    counts for a tier only with at least min_takes timed takes: three for a
+    finished race, fewer only for a provisional summary of a held one."""
     groups = {}
     for row in record["runs"]:
         if row.get("phase") != "time":
@@ -1098,7 +1100,7 @@ def summarise_case(record):
                 hits = [c for c in configs if c["code"] == code and c["threads"] == threads
                         and not c.get("failed") and c.get("converged", True)
                         and c.get("error") is not None and c["error"] <= tier
-                        and c["takes"] >= 3]
+                        and c["takes"] >= min_takes]
                 best = min(hits, key=lambda c: c["wall"]) if hits else None
                 cell[code] = best
             if cell["geq"] and cell["meq"]:
@@ -1139,6 +1141,11 @@ MEASURE = (
     "tables, which do, are never compared. The vacuum case takes every node but the "
     "corners and normalises by the vacuum flux between the two label points.")
 
+ANISOTROPY_HELD = (
+    "Queued but not raced: the race was held before this case ran. Both codes pose it "
+    "through their own front ends (MEQ's [source.anisotropy] keys, Type = "
+    "\"prescribed\", in the midplane gauge).")
+
 ANISOTROPY = (
     "Not in this matrix yet. geq's anisotropic path is freegs4e's CGL equation, "
     "Abel, Wilkie & Schekochihin (B18) -- AlphaGK (6.18), MEQ's -- with I = 0: "
@@ -1172,9 +1179,13 @@ ANISO_EQUATIONS = (
     "this case poses it through both codes' front ends in the midplane gauge.")
 
 
-def combine(out=None):
+def combine(out=None, provisional=False):
     """runs/race-tiers/<case>/case.json, each case raced, into
-    runs/race-tiers/results/results.json."""
+    runs/race-tiers/results/results.json.
+
+    provisional: the race was held part way. A case cut short in its timing is
+    summarised on the takes it has (at least one), its walls single takes or
+    medians of two, and says so; a case never started is listed as held."""
     root = meqpaths.runs("race-tiers")
     out = out or os.path.join(root, "results")
     os.makedirs(out, exist_ok=True)
@@ -1185,7 +1196,16 @@ def combine(out=None):
             with open(path) as handle:
                 record = json.load(handle)
             if "configurations" not in record:
-                record["status"] = "incomplete: the race has not finished this case"
+                if provisional and record.get("runs"):
+                    takes = sorted({r.get("take") for r in record["runs"]
+                                    if r.get("phase") == "time"})
+                    summarise_case(record, min_takes=1)
+                    record["status"] = (
+                        "provisional: the race was held during this case's timing; "
+                        f"timed takes {takes} of [0, 1, 2], so a wall is one take or "
+                        "the median of the takes it has, not a median of three")
+                else:
+                    record["status"] = "incomplete: the race has not finished this case"
             if case == "aniso":
                 record["what_each_solves"] = ANISO_EQUATIONS
             if record.get("kind") == "plasma":
@@ -1199,6 +1219,7 @@ def combine(out=None):
     machine = next((c["provenance"] for c in cases.values() if "provenance" in c), {})
     results = dict(
         generated=time.strftime("%Y-%m-%d %H:%M:%S"),
+        provisional=provisional,
         tiers=list(TIERS),
         measure=MEASURE,
         timing=("Wall clock of the whole process, median of three takes. setup is everything "
@@ -1212,7 +1233,9 @@ def combine(out=None):
                     "tol 0 is the case's own Newton tolerance (1e-12 relative); geq's tight "
                     "rung is RTOL 1e-9."),
         provenance=machine,
-        not_raced=dict(NOT_RACED, **({} if "aniso" in cases else {"anisotropic": ANISOTROPY})),
+        not_raced=dict(NOT_RACED, **({} if "aniso" in cases else
+                                     {"anisotropic": ANISOTROPY_HELD if provisional
+                                      else ANISOTROPY})),
         cases=cases)
     def finite(value):
         """Strict JSON: NaN and infinities become null."""
@@ -1229,7 +1252,7 @@ def combine(out=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--combine"]:
-        print(combine())
+    if sys.argv[1:] in (["--combine"], ["--combine", "--provisional"]):
+        print(combine(provisional="--provisional" in sys.argv))
         sys.exit(0)
     sys.exit(main())
