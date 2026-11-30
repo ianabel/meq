@@ -2324,6 +2324,7 @@ namespace
 		std::vector< int > refusedElements;
 		mfem::Vector state;
 		double axis = 0.0, boundary = 0.0;
+		long ruleMotionReuses = 0;
 	};
 
 	/// The share of the perturbation the elements at the edges take:
@@ -2424,6 +2425,7 @@ namespace
 			run.failure = failed.what();
 		}
 		run.steps = solver.borderSteps();
+		run.ruleMotionReuses = solver.ruleMotionReuses();
 		run.newton = solver.newtonIterations();
 		run.doublyCutEvaluations = solver.doublyCutEvaluations();
 		run.doublyCutSeen = solver.doublyCutSeen();
@@ -2535,6 +2537,42 @@ BOOST_AUTO_TEST_CASE( newtonIsQuadraticPerComponentWithBothLabelsEdges )
 				}
 			}
 		}
+}
+
+/// THE RULE'S OWN DERIVATIVE SUMMED ONCE AN ITERATE IS THE SAME SOLVE
+/// (CutPlasmaEdge::shareRuleMotion): the gradient's J^Gamma and both labels'
+/// columns read one sum per cut element at each iterate, against the control
+/// that sums it for each reader -- every step's merit, the labels and every
+/// dof of the answer equal to the bit, and the sums shared on and only on.
+BOOST_AUTO_TEST_CASE( theSharedRuleMotionIsTheSameSolveToTheBit )
+{
+	for ( int k : { 1, 2 } )
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( box, 16 );
+		meq::CutPlasmaEdge shared;
+		meq::CutPlasmaEdge own;
+		own.shareRuleMotion = false;
+		BorderedRun const a = solveBox( mesh, k, 0, 1.0, false, shared );
+		BorderedRun const b = solveBox( mesh, k, 0, 1.0, false, own );
+		BOOST_TEST_REQUIRE( a.converged, "k = " << k << ", shared: " << a.failure );
+		BOOST_TEST_REQUIRE( b.converged, "k = " << k << ", each its own: " << b.failure );
+		std::printf( "  k = %d: %d and %d steps, %ld rule motions handed on, %ld in the control\n", k, a.newton,
+		             b.newton, a.ruleMotionReuses, b.ruleMotionReuses );
+		BOOST_TEST( a.ruleMotionReuses > 0 );
+		BOOST_TEST( b.ruleMotionReuses == 0 );
+		BOOST_TEST( a.newton == b.newton );
+		BOOST_TEST_REQUIRE( a.steps.size() == b.steps.size() );
+		for ( std::size_t i = 0; i < a.steps.size(); ++i )
+			BOOST_TEST( a.steps[ i ].fieldNorm == b.steps[ i ].fieldNorm, "k = " << k << ", step " << i );
+		BOOST_TEST( a.axis == b.axis );
+		BOOST_TEST( a.boundary == b.boundary );
+		BOOST_TEST_REQUIRE( a.state.Size() == b.state.Size() );
+		int unequal = 0;
+		for ( int i = 0; i < a.state.Size(); ++i )
+			unequal += a.state( i ) == b.state( i ) ? 0 : 1;
+		BOOST_TEST( unequal == 0, "k = " << k << ": " << unequal << " dofs differ" );
+	}
+	std::fflush( stdout );
 }
 
 namespace

@@ -1008,6 +1008,15 @@ namespace meq
 		/// quadrature error's derivative (MEASUREMENTS.md M-572). The X-point's
 		/// patch takes the transport form either way.
 		bool ownDerivative = true;
+		/// THE RULE'S OWN DERIVATIVE SUMMED ONCE AN ITERATE: the field
+		/// block's J^Gamma, both normalisation columns' edge parts and the
+		/// Jacobian-vector product's edge term read the residual's rule
+		/// motion on each cut element at one iterate, and a bordered solve
+		/// shares it between them (SourceIntegrator::shareResidualMotion()),
+		/// the same doubles as summing it for each. false is the control that
+		/// sums it for each reader (GradShafranovSolver::ruleMotionReuses()
+		/// reads zero).
+		bool shareRuleMotion = true;
 		/// A weight on XP-3's two columns, the residual's and the current
 		/// row's dependence on x_X through the X-point element's dividing
 		/// line (SourceIntegrator::xPointColumns()); 1 assembles them,
@@ -1160,6 +1169,10 @@ namespace meq
 		/// b at an outside point, and its derivatives in R and z into the
 		/// last argument; empty is zero.
 		std::function< double( double, double, double * ) > outside;
+		/// Whether a and b are the residual's integrand, -F and -F_out, whose
+		/// rule motion SourceIntegrator::shareResidualMotion() shares between
+		/// its readers at one iterate.
+		bool residual = false;
 	};
 
 	/**
@@ -1604,6 +1617,36 @@ namespace meq
 			                 CutIntegrand const &integrand, mfem::DenseMatrix &perCoefficient ) const;
 
 			/**
+			 * THE RESIDUAL'S RULE MOTION, SHARED BETWEEN ITS READERS AT ONE
+			 * ITERATE. ruleMotion() of the residual's integrand
+			 * (CutIntegrand::residual) on a cut element is a function of the
+			 * level set's field there, the rule built on it and the source as
+			 * it stands -- and the gradient's J^Gamma, both normalisation
+			 * columns' edge parts and the Jacobian-vector product's edge term
+			 * all read it at one iterate, so a bordered Newton step summed it
+			 * three times over every cut element. While sharing, each element
+			 * keeps the last one it summed and hands it back to a caller with
+			 * the same field, to the bit, the same label that cuts it, and the
+			 * source at the same supportAxis(), supportBoundary(),
+			 * normalisation(), boundaryNormalisation() and currentScale();
+			 * what else the source reads -- a bordered gauge's crossing table
+			 * -- forgetResidualMotion() answers for, its installer calling it.
+			 * The same doubles either way: a shared sum is the sum.
+			 *
+			 * @a elements is the mesh's count, so that each element's slot is
+			 * its own and a threaded loop writes no other's.
+			 */
+			void shareResidualMotion( int elements );
+			/// Every shared motion dropped, sharing still on: the source has
+			/// changed in a way the keys above do not see.
+			void forgetResidualMotion();
+			/// Sharing off and every shared motion dropped.
+			void stopSharingResidualMotion();
+			/// How many ruleMotion() calls were answered from a shared sum
+			/// since sharing began. Not thread-safe; read between loops.
+			long residualMotionReuses() const;
+
+			/**
 			 * THE CUT RULE'S CONSTRUCTION IN DOUBLE, in either build: the
 			 * level set's Bernstein coefficients from @a field, the level
 			 * set's own field at the element's dofs (levelSetField()), and
@@ -1899,6 +1942,20 @@ namespace meq
 				std::shared_ptr< CutRule< double > const > exact;
 			};
 			std::vector< CutTable > cutTables;
+
+			/// shareResidualMotion()'s slots, one per element, written by
+			/// that element's ruleMotion() alone.
+			struct SharedMotion
+			{
+				bool valid = false;
+				int levelSet = 0;
+				std::vector< double > field;
+				double source[ 5 ] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+				mfem::DenseMatrix moved;
+				long reuses = 0;
+			};
+			mutable std::vector< SharedMotion > sharedMotion;
+			bool sharingMotion = false;
 
 			/// cutElement() and classifyElement(): the certificate, and the
 			/// rule when @a rule is not null.
@@ -4451,6 +4508,11 @@ namespace meq
 			/// one label cuts into several arcs, and every element met, ascending.
 			int multiArcEvaluations() const;
 			std::vector< int > const &multiArcSeen() const;
+
+			/// How many times the last bordered solve handed a cut element's
+			/// rule motion from one reader to the next at one iterate
+			/// (CutPlasmaEdge::shareRuleMotion): zero with it off.
+			long ruleMotionReuses() const;
 
 			/// The X-point element's split the cut rule reads
 			/// (EDGE-NEWTON-PLAN.md section 1.6), as the bordered loop last
@@ -9281,6 +9343,9 @@ namespace meq
 			std::vector< int > doublyCutSeenValue;
 			/// multiArcEvaluations() and multiArcSeen().
 			int multiArcEvaluationCount = 0;
+			long ruleMotionReuseCount = 0;
+			/// The solve's sharing ended: its count read, the slots dropped.
+			void finishRuleMotionSharing();
 			std::vector< int > multiArcSeenValue;
 
 			/// setLinearisationPolicy(); borrowed, null for setGlobalisation()'s.

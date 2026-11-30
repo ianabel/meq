@@ -2419,6 +2419,7 @@ namespace
 		CutIntegrand residualCutIntegrand( NormalisedSource const &source )
 		{
 			CutIntegrand out;
+			out.residual = true;
 			out.inside = [ &source ]( double radius, double z, double psi, double *gradient )
 			{
 				// One evaluation for all four, each the separate call's to the
@@ -2739,6 +2740,36 @@ namespace
 			return;
 		mfem::Vector shiftedField;
 		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		/*
+		 * SHARED AT ONE ITERATE (shareResidualMotion()): the residual's
+		 * integrand on the same field, rule label and source is the same sum,
+		 * so the last one this element summed is handed back.
+		 */
+		SharedMotion *shared = nullptr;
+		double sourceKey[ 5 ] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+		if ( sharingMotion && integrand.residual && normalised != nullptr && tr.ElementNo >= 0
+		     && tr.ElementNo < static_cast< int >( sharedMotion.size() ) )
+		{
+			shared = &sharedMotion[ static_cast< std::size_t >( tr.ElementNo ) ];
+			sourceKey[ 0 ] = normalised->supportAxis();
+			sourceKey[ 1 ] = normalised->supportBoundary();
+			sourceKey[ 2 ] = normalised->normalisation();
+			sourceKey[ 3 ] = normalised->boundaryNormalisation();
+			sourceKey[ 4 ] = normalised->currentScale();
+			bool same = shared->valid && shared->levelSet == rule.levelSet
+			            && shared->field.size() == static_cast< std::size_t >( elfun.Size() )
+			            && shared->moved.Height() == dof + 1 && shared->moved.Width() == count;
+			for ( int i = 0; same && i < elfun.Size(); ++i )
+				same = shared->field[ static_cast< std::size_t >( i ) ] == static_cast< double >( elfun( i ) );
+			for ( int i = 0; same && i < 5; ++i )
+				same = shared->source[ i ] == sourceKey[ i ];
+			if ( same )
+			{
+				perCoefficient = shared->moved;
+				++shared->reuses;
+				return;
+			}
+		}
 		int const rows = dof + 1;
 		std::vector< double > sum( static_cast< std::size_t >( rows*count ), 0.0 );
 		std::vector< double > compensation( static_cast< std::size_t >( rows*count ), 0.0 );
@@ -2875,6 +2906,41 @@ namespace
 				std::size_t const at = static_cast< std::size_t >( i*count + k );
 				perCoefficient( i, k ) = sum[ at ] + compensation[ at ];
 			}
+		if ( shared )
+		{
+			shared->valid = true;
+			shared->levelSet = rule.levelSet;
+			shared->field.assign( elfun.GetData(), elfun.GetData() + elfun.Size() );
+			for ( int i = 0; i < 5; ++i )
+				shared->source[ i ] = sourceKey[ i ];
+			shared->moved = perCoefficient;
+		}
+	}
+
+	void SourceIntegrator::shareResidualMotion( int elements )
+	{
+		sharedMotion.assign( static_cast< std::size_t >( std::max( elements, 0 ) ), SharedMotion{} );
+		sharingMotion = true;
+	}
+
+	void SourceIntegrator::forgetResidualMotion()
+	{
+		for ( SharedMotion &slot : sharedMotion )
+			slot.valid = false;
+	}
+
+	void SourceIntegrator::stopSharingResidualMotion()
+	{
+		sharingMotion = false;
+		sharedMotion.clear();
+	}
+
+	long SourceIntegrator::residualMotionReuses() const
+	{
+		long total = 0;
+		for ( SharedMotion const &slot : sharedMotion )
+			total += slot.reuses;
+		return total;
 	}
 
 	bool SourceIntegrator::ruleInDouble( mfem::FiniteElement const &el, double const *field,
@@ -6103,6 +6169,19 @@ namespace
 	int GradShafranovSolver::multiArcEvaluations() const
 	{
 		return multiArcEvaluationCount;
+	}
+
+	long GradShafranovSolver::ruleMotionReuses() const
+	{
+		return ruleMotionReuseCount;
+	}
+
+	void GradShafranovSolver::finishRuleMotionSharing()
+	{
+		if ( sourceIntegrator == nullptr )
+			return;
+		ruleMotionReuseCount = sourceIntegrator->residualMotionReuses();
+		sourceIntegrator->stopSharingResidualMotion();
 	}
 
 	std::vector< int > const &GradShafranovSolver::multiArcSeen() const
@@ -19798,6 +19877,25 @@ namespace
 			throw std::logic_error( "meq::GradShafranovSolver::solve: psi_ax as an unknown is implemented for Globalisation::None and Globalisation::BorderedPicardThenNewton only -- the KINSOL paths drive a residual of their own and the unbordered Picard ones do not build a Jacobian at all" );
 
 		/*
+		 * THE CUT RULE'S MOTION SUMMED ONCE AN ITERATE: the gradient's J^Gamma
+		 * and the normalisation columns' edge parts read one sum at one
+		 * iterate (SourceIntegrator::shareResidualMotion()), for this solve
+		 * only, and dropped on every way out of it.
+		 */
+		struct MotionSharing
+		{
+			GradShafranovSolver *solver;
+			~MotionSharing()
+			{
+				solver->finishRuleMotionSharing();
+			}
+		};
+		ruleMotionReuseCount = 0;
+		if ( sourceIntegrator != nullptr && potentialFes != nullptr && cutPlasmaEdgeChoice.shareRuleMotion )
+			sourceIntegrator->shareResidualMotion( potentialFes->GetMesh()->GetNE() );
+		MotionSharing const motionSharing{ this };
+
+		/*
 		 * FB-5. THIS FUNCTION NOW CARRIES THREE KINDS OF BORDER AND NOT ONE,
 		 * and the arithmetic below is the general bordered elimination rather
 		 * than the scalar it used to be:
@@ -22907,6 +23005,10 @@ namespace
 		auto installGauge = [ & ]()
 		{
 			normalisedSource->setMidplaneCrossing( crossingThroughKnots( gaugeBasis, gaugeR ) );
+			// The crossing table is the one thing the shared rule motions'
+			// keys do not see (SourceIntegrator::shareResidualMotion()).
+			if ( sourceIntegrator != nullptr )
+				sourceIntegrator->forgetResidualMotion();
 		};
 		// Every G_k on @a state, at the labels and knots in force. Throws where
 		// a knot has left the midplane, which a trial then counts as a step
@@ -23699,16 +23801,31 @@ namespace
 		// does not use the column but is given the same gamma, or the two
 		// convergence histories would not be comparable -- which is the whole
 		// point of having a control.
+		//
+		// ASSEMBLED WHERE THE SOURCE ANSWERS, as every later step's column is
+		// (sourceColumn()): exact, at one element loop where the difference
+		// took two residuals, and the first step's column is then the same
+		// quantity as every other step's. Differenced where it does not, or
+		// under BorderColumn::Differenced.
 		mfem::Vector columnB( n );
 		mfem::Vector zB( n );
 
 		mfem::Vector initialColumn( n );
 		{
-			double const h = normalisationStep( s );
-			fieldResidual( unknown, s + h, initialColumn );
-			fieldResidual( unknown, s - h, scratch );
-			initialColumn -= scratch;
-			initialColumn /= 2.0*h;
+			bool assembled = false;
+			if ( borderColumnChoice == BorderColumn::Analytic && normalisedSource )
+			{
+				normalisedSource->setNormalisation( s, sB );
+				assembled = assembleNormalisationColumn( unknown, true, initialColumn );
+			}
+			if ( !assembled )
+			{
+				double const h = normalisationStep( s );
+				fieldResidual( unknown, s + h, initialColumn );
+				fieldResidual( unknown, s - h, scratch );
+				initialColumn -= scratch;
+				initialColumn /= 2.0*h;
+			}
 		}
 
 		// AND gamma CANNOT MOVE ONE BORDER ROW AGAINST ANOTHER, which is worth
