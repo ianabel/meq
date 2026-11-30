@@ -635,8 +635,10 @@ protocol; what follows is what it rests on.
   the tier. `[accuracy] Target` changes nothing these runs compute (it governs
   the band, the tracer and the q-driven solve), and the harness shows it on one
   rung rather than assuming it.
-* **The machine.** Both codes at 1 and 4 threads, every threading variable set
-  and the process pinned by `taskset` to that many physical cores. Before every
+* **The machine.** Both codes at 1, 4 and 8 threads (8 is every physical core),
+  every threading variable set and the process pinned by `taskset` to that many
+  physical cores: 1 and 4 on the second CCX, which shares one L3, and 8 across
+  both CCXs, sharing a core with any standing load. Before every
   run, no build, test or other run, and under 1.5 busy cores. Every run's peak
   memory is measured (`/usr/bin/time -v`); a run predicted over 8 GB waits for
   that much free plus 4 GB or is skipped and says so, and a watchdog kills a run

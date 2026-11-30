@@ -40,8 +40,9 @@ are run at a tolerance matched to T -- geq's RTOL, MEQ's NewtonRelativeTolerance
 with [accuracy] Target = T -- trying T/10, T/100, T/1000 in turn. A run counts
 for a tier only if its own measured error meets it, and only if it converged.
 
-TIMING. Each code at 1 and at 4 threads, OMP, MKL, OpenBLAS and numba all set
-to it and the process pinned by taskset to that many physical cores. Every
+TIMING. Each code at 1, 4 and 8 threads, OMP, MKL, OpenBLAS and numba all set
+to it and the process pinned by taskset to that many physical cores (1, 4 and 8:
+the machine has 8). Every
 configuration is timed three times and the median is reported. Before every run
 the harness waits until no build, test or other run is going (gate.sh's count,
 computed here) and fewer than --idle cores are busy. Each run's peak resident
@@ -79,10 +80,12 @@ GRID = dict(rmin=0.05, rmax=0.63, zmin=-1.5, zmax=1.5)
 TIERS = (1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 5e-7)
 GEQ_TIGHT = 1.0e-9
 TOLERANCE_STEPS = (10.0, 100.0, 1000.0)
-THREADS = (1, 4)
-#: Logical CPUs, one per physical core, on the second CCX (lscpu -e): 2c is a
-#: core's first hardware thread.
-CPUS = {1: "8", 4: "8,10,12,14"}
+THREADS = (1, 4, 8)
+#: Logical CPUs, one per physical core (lscpu -e): 2c is core c's first hardware
+#: thread. 1 and 4 sit on the second CCX, so they share one L3 and leave the
+#: first CCX to the machine's standing ~1-core load; 8 is every physical core,
+#: both CCXs, and shares a core with any standing load (busy_cores records it).
+CPUS = {1: "8", 4: "8,10,12,14", 8: "0,2,4,6,8,10,12,14"}
 BIG = 8 << 20                     # kB: above this a run gets the memory guard
 MARGIN = 4 << 20                  # kB
 WATCHDOG_FLOOR = 1536 << 10       # kB of MemAvailable under which a run is killed
