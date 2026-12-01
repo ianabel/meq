@@ -26338,7 +26338,10 @@ Newton runs converging in 2 steps (final residual 1.66e-15 against
 and the tip are each other's, and the tip with 2a's assembled first column
 switched back to the central difference is cb5e95f's to the bit: the
 change is the first step's column, exact where the difference was not, and
-nothing else of this measurement moves the tokamak.
+nothing else of this measurement moves the tokamak. **It is the expected
+round-off change and accepted**: an exact column replaces a difference, so
+the bordered Newton's path, and the converged iterate within round-off,
+move with it.
 
 **What this does not cover.** Single precision was not timed; its suites
 read as at 62c168a, where `SafetyFactorSolver`'s loop reads 1.446e-6
