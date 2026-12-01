@@ -3845,7 +3845,7 @@ int meq::Run::Impl::configure()
 	// [solver] CompensatedResidual: asked for, it is refused until MFEM's
 	// SetCompensatedResidual() is in the install, since the half of it that
 	// matters is MFEM's (MEASUREMENTS.md M-481).
-	if ( config->getSolver().compensatedResidual
+	if ( config->getSolver().compensatedResidual.value_or( false )
 	     && !meq::GradShafranovSolver::compensatedResidualAvailable() )
 	{
 		std::fprintf( stderr,
@@ -3857,7 +3857,7 @@ int meq::Run::Impl::configure()
 	}
 	// [solver] CompensatedAssembly, refused the same way where MFEM has no
 	// SetCompensatedAssembly().
-	if ( config->getSolver().compensatedAssembly
+	if ( config->getSolver().compensatedAssembly.value_or( false )
 	     && !meq::GradShafranovSolver::compensatedAssemblyAvailable() )
 	{
 		std::fprintf( stderr,
@@ -5308,10 +5308,20 @@ int meq::Run::Impl::setUp()
 		// these cannot throw here, and a run that is going to be refused for
 		// its build is refused before it does any work.
 		fresh->setAssemblyMode( assemblyMode );
-		if ( config->getSolver().compensatedResidual )
-			fresh->setCompensatedResidual( true );
-		if ( config->getSolver().compensatedAssembly )
-			fresh->setCompensatedAssembly( true );
+		// Absent, both are the q-driven solve's default (meq::
+		// SafetyFactorEquilibrium::compensatedByDefault()): on in single where
+		// the install has them.
+		{
+			bool const qDriven = toroidalDriven != nullptr;
+			if ( config->getSolver().compensatedResidual.value_or(
+				     qDriven && meq::SafetyFactorEquilibrium::compensatedByDefault(
+				                    meq::GradShafranovSolver::compensatedResidualAvailable() ) ) )
+				fresh->setCompensatedResidual( true );
+			if ( config->getSolver().compensatedAssembly.value_or(
+				     qDriven && meq::SafetyFactorEquilibrium::compensatedByDefault(
+				                    meq::GradShafranovSolver::compensatedAssemblyAvailable() ) ) )
+				fresh->setCompensatedAssembly( true );
+		}
 
 		// THE OTHER TWO BATCHED AXES. Separate keys, separate setters: they
 		// have different preconditions, different measured host costs and --
@@ -5867,6 +5877,9 @@ int meq::Run::Impl::solve()
 			meq::ToroidalKnotCut const cut = meq::toroidalKnotCut( knots );
 
 			meq::SafetyFactorEquilibrium::Options equilibriumOptions;
+			// The solver's compensation as the driver set it, key or default.
+			equilibriumOptions.compensatedResidual = solver->compensatedResidual();
+			equilibriumOptions.compensatedAssembly = solver->compensatedAssembly();
 			equilibriumOptions.family.surfaces = cut.surfaces;
 			equilibriumOptions.family.innerCut = cut.innerCut;
 			equilibriumOptions.family.outerCut = cut.outerCut;

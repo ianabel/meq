@@ -1333,16 +1333,20 @@ since that is an ellipse.
        loops; a run that has to match another to the bit names ``"serial"``,
        and ``"threaded"`` is refused under ``--device`` above one thread.
    * - ``CompensatedResidual``
-     - ``false``
+     - ``false``; ``true`` for the :math:`q`-driven solve in single precision
      - Evaluate MFEM's residual, and the element-local recovery it rests on,
        with error-free products and compensated sums in working precision
        (``DarcyHybridization::SetCompensatedResidual()``): under ``--device
        cuda`` through MEQ's device integrand, and on the host wherever MFEM's
        compensated element loop applies (``CanCompensateElementLoop()``);
        where it does not, the solve stops and says so. Its cost is below
-       run-to-run noise. Off by default.
+       run-to-run noise. Off by default, but for the :math:`q`-driven solve
+       in single precision, where it and ``CompensatedAssembly`` are on unless
+       set false: there every equilibrium stops at round-off and the loop
+       amplifies that into :math:`g^2`, 1.2e-6 off against 5e-7 without them
+       and 4.0e-7 with them on the round-trip test.
    * - ``CompensatedAssembly``
-     - ``false``
+     - ``false``; ``true`` for the :math:`q`-driven solve in single precision
      - Assemble MFEM's flux divergence ``B`` and trace constraint ``C`` from
        bases, exact monomial integrals and exact geometry, each entry rounded
        once (``DarcyHybridization::SetCompensatedAssembly()``). In single
@@ -1350,7 +1354,9 @@ since that is an ellipse.
        identity by an element-common half to two ulps, which biases the
        answer; with this on, the limited tokamak's :math:`\psi_{ax}` comes
        from 1.7e-4 of double's to 1.35e-5 on the host. Neither switch yet
-       brings single to 5e-7 there. Off by default.
+       brings single to 5e-7 there. Off by default, but on for the
+       :math:`q`-driven solve in single precision unless set false, as
+       ``CompensatedResidual``.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the

@@ -1624,8 +1624,11 @@ namespace meq
 		// costs, and where both settings converge it moves the answer only
 		// at round-off level. Refused until MFEM's SetCompensatedResidual()
 		// is in the install (meq::GradShafranovSolver::
-		// compensatedResidualAvailable()).
-		bool compensatedResidual = false;
+		// compensatedResidualAvailable()). Absent, it is on for the q-driven
+		// solve in single precision where the install has it, and off
+		// otherwise (meq::SafetyFactorEquilibrium::Options); false turns it
+		// off there too.
+		std::optional<bool> compensatedResidual;
 
 		// [solver] CompensatedAssembly -- MFEM's B ( psi, div v ) and C
 		// < psihat, v.n > built from bases, exact monomial integrals and exact
@@ -1634,8 +1637,9 @@ namespace meq
 		// sibling of CompensatedResidual rather than the same key: it acts
 		// once per assembly, not per residual, it has its own coverage
 		// (CanCompensateAssembly()), and the two are measured apart
-		// (MEASUREMENTS.md M-547, M-552).
-		bool compensatedAssembly = false;
+		// (MEASUREMENTS.md M-547, M-552). Absent, on for the q-driven solve
+		// in single, as CompensatedResidual.
+		std::optional<bool> compensatedAssembly;
 
 	// [solver] LocalFactorMode -- how the element-local blocks are factored.
 	//

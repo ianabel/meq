@@ -1003,6 +1003,16 @@ BOOST_AUTO_TEST_CASE( out_of_range_scalars_are_rejected )
 	// case-folding anywhere in Config, so "Threaded" must fail rather than be
 	// quietly accepted, and a reader who assumes TOML VALUES follow the
 	// UpperCamelCase rule that TOML KEYS follow would write exactly that.
+	// The compensation keys: absent is the q-driven solve's default
+	// (meq::SafetyFactorEquilibrium::compensatedByDefault()), and each value
+	// is read as given.
+	BOOST_TEST( !parse( minimal() ).getSolver().compensatedResidual.has_value() );
+	BOOST_TEST( !parse( minimal() ).getSolver().compensatedAssembly.has_value() );
+	BOOST_TEST( !parse( minimal() + "\n[solver]\nCompensatedResidual = false\n" )
+	                 .getSolver().compensatedResidual.value_or( true ) );
+	BOOST_TEST( parse( minimal() + "\n[solver]\nCompensatedAssembly = true\n" )
+	                .getSolver().compensatedAssembly.value_or( false ) );
+
 	BOOST_CHECK_EXCEPTION( parse( minimal() + "\n[solver]\nAssemblyMode = \"parallel\"\n" ), ConfigError,
 		[]( ConfigError const & e ) { return e.getKey() == "solver.AssemblyMode"; } );
 	BOOST_CHECK_EXCEPTION( parse( minimal() + "\n[solver]\nAssemblyMode = \"Threaded\"\n" ), ConfigError,

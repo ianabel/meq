@@ -27381,14 +27381,27 @@ iterations; whether at the loop's own floor, 8 eps_solve on a q row
 equilibria down, was not checked. Both belong to TODO's "The q-driven
 solve in single precision"; neither is changed here. At the tip, with the
 compensated residual and assembly set in the fixture, the loop reads
-4.034e-7 at the test's own start and the module is green; whether the
-q-driven solve should take them by default in single is the user's call.
+4.034e-7 at the test's own start and the module is green; the q-driven
+solve now takes them by default in single (§6c).
+
+**6c. The compensated q-driven solve in single** (the user's decision,
+after the merge with main b99bd58): the q-driven solve takes
+`CompensatedResidual` and `CompensatedAssembly` by default in single
+(`SafetyFactorEquilibrium::compensatedByDefault()`; either key set false
+turns it off). `SafetyFactorSolver` in single then passes, the round trip
+at 4.034e-7 (misfit 8.3e-7, 4 iterations, 9 equilibria). Over the fifteen
+starts of §6b, now on the merged tree: 8 of 15 under 5e-7, median 4.3e-7;
+the misses 5.5e-7 to 7.5e-7 at f = 1.5, 1.85, 1.90, 2.10 and 2.3e-6 to
+6.3e-6 at f = 1.7, 1.80, 3.0, which end after 3 to 5 iterations. Fewer than
+§6b's twelve, on a tree that differs from it in the axis search and the
+merge; the misses are known (TODO, "The q-driven loop in single: the misses
+its own floor leaves"), the hypothesis there not yet measured.
 
 **8. Single precision against main's single suite** (cb5e95f built single
 here, 147 tests: the gate's fifteen). The branch first added four:
 `CutRuleMultiArc` (a999171, the floored interface order; 8f80155 fixes
 it), `InnerSolveStall` and `MachineFixedBoundary` (e0104c6's near-edge
-search; 5a20e9e withdraws it) and `SafetyFactorSolver` (§6b, open). At
+search; 5a20e9e withdraws it) and `SafetyFactorSolver` (§6b; green since the compensated default, §6c). At
 61e5172 single fails main's fifteen less `SafetyFactorSolverDevice_cuda`,
 which passes here, plus `SafetyFactorSolver`; the full suite ran at
 8f80155 and the tests the axis order touches were rerun at 61e5172.

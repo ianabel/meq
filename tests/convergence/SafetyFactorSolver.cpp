@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "mfem.hpp"
@@ -227,6 +228,42 @@ BOOST_AUTO_TEST_CASE( theLoopRecoversTheFieldItsTargetWasBuiltFrom )
 	BOOST_TEST( result.iterations <= 10,
 		"the loop took " << result.iterations << " iterations: a crawl that "
 		"converges is a defect report, and the Jacobian is meant to be exact" );
+}
+
+/*
+ * THE q-DRIVEN SOLVE IS COMPENSATED IN SINGLE BY DEFAULT: unset, the
+ * equilibrium sets the solver's compensated residual and assembly where the
+ * build is single and the install has them, and leaves the solver alone in
+ * double; set, either value is the solver's, off as well as on.
+ */
+BOOST_AUTO_TEST_CASE( theQDrivenSolveIsCompensatedInSingleByDefault )
+{
+	bool const single = std::is_same_v<mfem::real_t, float>;
+	BOOST_TEST( meq::SafetyFactorEquilibrium::compensatedByDefault( true ) == single );
+	BOOST_TEST( !meq::SafetyFactorEquilibrium::compensatedByDefault( false ) );
+
+	Machine machine( 8, 2 );
+	BOOST_TEST( machine.solver->compensatedResidual()
+	            == ( single && GradShafranovSolver::compensatedResidualAvailable() ) );
+	BOOST_TEST( machine.solver->compensatedAssembly()
+	            == ( single && GradShafranovSolver::compensatedAssemblyAvailable() ) );
+
+	meq::SafetyFactorEquilibrium::Options off;
+	off.compensatedResidual = false;
+	off.compensatedAssembly = false;
+	meq::SafetyFactorEquilibrium const unset( *machine.solver, *machine.source, off );
+	BOOST_TEST( !machine.solver->compensatedResidual() );
+	BOOST_TEST( !machine.solver->compensatedAssembly() );
+
+	if ( GradShafranovSolver::compensatedResidualAvailable() && GradShafranovSolver::compensatedAssemblyAvailable() )
+	{
+		meq::SafetyFactorEquilibrium::Options on;
+		on.compensatedResidual = true;
+		on.compensatedAssembly = true;
+		meq::SafetyFactorEquilibrium const set( *machine.solver, *machine.source, on );
+		BOOST_TEST( machine.solver->compensatedResidual() );
+		BOOST_TEST( machine.solver->compensatedAssembly() );
+	}
 }
 
 /*

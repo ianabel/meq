@@ -2801,8 +2801,10 @@ namespace meq
 			solverOptions.newtonMaxIterations = solver.getIntegerOr( "NewtonMaxIterations", solverOptions.newtonMaxIterations );
 			solverOptions.newtonRelativeTolerance = solver.getFloatOr( "NewtonRelativeTolerance", solverOptions.newtonRelativeTolerance );
 			solverOptions.newtonAbsoluteTolerance = solver.getFloatOr( "NewtonAbsoluteTolerance", solverOptions.newtonAbsoluteTolerance );
-			solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual", false );
-			solverOptions.compensatedAssembly = solver.getBooleanOr( "CompensatedAssembly", false );
+			if ( solver.has( "CompensatedResidual" ) )
+				solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual", false );
+			if ( solver.has( "CompensatedAssembly" ) )
+				solverOptions.compensatedAssembly = solver.getBooleanOr( "CompensatedAssembly", false );
 			refuseIterativeSolverKeys( solver );
 
 			// PlasmaSupportSweeps -- the support's own outer loop. See
