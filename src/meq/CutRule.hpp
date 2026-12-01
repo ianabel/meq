@@ -266,7 +266,14 @@ namespace meq
 	 * at most referenceOrder: R5 then refines what an unusually curved
 	 * element needs and no more, where an order too low for its tolerance
 	 * refines every cut element many times over (M-428's m = k at 1e-12:
-	 * 100 to 300 times the points).
+	 * 100 to 300 times the points). Where R5's floor binds -- single
+	 * precision at every target, double below about 2.8e-11 -- m is the
+	 * reference order itself, whose interface element sits far under any
+	 * working floor: from the floor, single took m = 4 at k = 2, and m = 6
+	 * from the unfloored share, and CutRuleMultiArc's refined solve crawled
+	 * 20 steps and failed at both; at the reference 8 it converges in 8
+	 * steps (M-600). In double the rule only names what the formula gives
+	 * there anyway.
 	 *
 	 * THE VOLUME RULES. Through the sub-elements' order-m maps they
 	 * integrate the uncut source rule's degree, 2k + extraOrder, exactly

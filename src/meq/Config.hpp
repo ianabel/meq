@@ -471,7 +471,8 @@ namespace meq
 		//   InterfaceOrder     m, >= 1; derived from InterfaceTolerance and k:
 		//                      1 at k = 1, and above it the order that
 		//                      reaches the tolerance, from k up to 2k + the
-		//                      source rule's extra order at R5's floor
+		//                      source rule's extra order, which it is where
+		//                      the tolerance is the precision's floor (single)
 		//   VolumeDegree       the volume rules' exactness degree, >= 0;
 		//                      derived 2k + the source rule's extra order,
 		//                      and below the default target two more a

@@ -449,7 +449,9 @@ optional, and an absent one is derived as its row says.
        the order whose interface element reaches ``InterfaceTolerance`` on a
        well-resolved edge: it grows with the tolerance's digits, from
        :math:`k` at a loose target to :math:`2k + 4` at
-       :math:`10^{-12}`. A lower order leaves the rule to subdivide the
+       :math:`10^{-12}`. Where ``InterfaceTolerance``'s default is held at the
+       precision's floor -- single precision at every target -- the default
+       is :math:`2k + 4`, so the edge sits far under the floor. A lower order leaves the rule to subdivide the
        element until the edge is resolved, which costs far more; so with this
        key given and ``InterfaceTolerance`` not, the tolerance is loosened to
        what the given order reaches. From :math:`k = 7` a tight target's

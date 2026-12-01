@@ -1091,7 +1091,8 @@ namespace meq
 		/// k (meq::cutInterfaceOrderFor()): 1 at k = 1, where the level set is
 		/// linear and the interface exact, and above it the order that reaches
 		/// the tolerance, between k and the uncut source rule's 2k +
-		/// extraOrder, which it is at R5's floor (M-429). An order too low for
+		/// extraOrder -- which it is wherever the tolerance is the precision's
+		/// floor, in single at every target (M-429, M-600). An order too low for
 		/// its tolerance refines every cut element (M-428's m = k at 1e-12:
 		/// 100 to 300 times the points), so a given order with no given
 		/// tolerance loosens R5 to what that order reaches

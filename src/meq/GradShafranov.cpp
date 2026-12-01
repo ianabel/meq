@@ -1049,17 +1049,23 @@ namespace
 		int const uncutDegree = 2*degree + extraOrder;
 		CutRuleOptions< mfem::real_t > options = CutRuleOptions< mfem::real_t >::defaults();
 		/*
-		 * FROM THE ACCURACY TARGET (CutRule.hpp, MEASUREMENTS.md M-599): R5's
-		 * tolerance from the target, floored at the working precision's; the
-		 * order from the tolerance; and where the order is given and the
-		 * tolerance is not, the tolerance that order reaches, so that the two
-		 * move together.
+		 * FROM THE ACCURACY TARGET (CutRule.hpp, MEASUREMENTS.md M-599,
+		 * M-600): R5's tolerance from the target, floored at the working
+		 * precision's; the order from the tolerance, and where the floor binds
+		 * -- single precision at every target -- the reference order, M-429's,
+		 * whose interface element sits far under any working floor, so that
+		 * R5 at the floor does not decide the rule by round-off; a given
+		 * tolerance sets the order from itself; and where the order is given
+		 * and the tolerance is not, the tolerance that order reaches, so that
+		 * the two move together.
 		 */
 		double const floor = static_cast< double >( options.interfaceTolerance );
 		double const target = settings.accuracyTarget.value_or( defaultAccuracyTarget );
 		double tolerance = settings.interfaceTolerance.value_or( cutInterfaceToleranceFor( target, floor ) );
+		double const share = cutInterfaceToleranceFor( target, 0.0 );
+		double const orderTolerance = settings.interfaceTolerance || share >= floor ? tolerance : cutReferenceTolerance;
 		options.interfaceOrder = settings.interfaceOrder.value_or(
-			cutInterfaceOrderFor( degree, std::isfinite( tolerance ) ? tolerance : 1.0, uncutDegree ) );
+			cutInterfaceOrderFor( degree, std::isfinite( orderTolerance ) ? orderTolerance : 1.0, uncutDegree ) );
 		if ( settings.interfaceOrder && !settings.interfaceTolerance )
 			tolerance = std::max( tolerance, cutInterfaceToleranceReached( degree, *settings.interfaceOrder,
 			                                                               uncutDegree ) );

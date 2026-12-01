@@ -888,12 +888,12 @@ namespace
 /// (EDGE-NEWTON-PLAN.md section 4.5), AND UNSET THEY FOLLOW THE ACCURACY
 /// TARGET (CutRule.hpp, MEASUREMENTS.md M-599): R5's tolerance
 /// 0.1 Target/( 2 sqrt( 2 ) ) above the precision's floor, the interface
-/// order 1 at k = 1 and the order that reaches the tolerance above it, the
-/// volume degree the uncut rule's 2k + extraOrder whatever the target, the
-/// depth from the precision. At a tight target -- 1e-12 -- R5 is at the
-/// precision's floor and m is the order that reaches it, which in double is
-/// M-429's construction, m = 2k + extraOrder, what the round-off checks in
-/// this file are held to; in single the floor is 64 eps and m lower. Each key set to a value other
+/// order 1 at k = 1 and above it the order that reaches that tolerance, the
+/// reference 2k + extraOrder where the floor binds, the volume degree the uncut rule's 2k + extraOrder whatever
+/// the target, the depth from the precision. At a tight target -- 1e-12 --
+/// R5 is at the precision's floor and m is M-429's 2k + extraOrder in both
+/// builds, which in double is M-429's construction, what the round-off
+/// checks in this file are held to. Each key set to a value other
 /// than its derived one changes the rule SourceIntegrator builds, so a
 /// parameter nothing reads fails here; a given order with no given
 /// tolerance loosens R5 to what that order reaches. The depth and R5 are
@@ -914,12 +914,10 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 	for ( int k : { 1, 2, 3 } )
 	{
 		// The tight target: R5 at the precision's floor and the order that
-		// reaches it, which in double is M-429's construction, to the bit.
+		// reaches the target's share, M-429's 2k + extraOrder in both builds;
+		// in double M-429's construction to the bit.
 		meq::CutRuleOptions< mfem::real_t > const reference = meq::cutRuleOptions( tight, k, 4 );
-		int const floorOrder = k == 1 ? 1 : meq::cutInterfaceOrderFor( k, floor, 2*k + 4 );
-		BOOST_TEST( reference.interfaceOrder == floorOrder );
-		if ( k > 1 && floor == 1e-12 )
-			BOOST_TEST( floorOrder == 2*k + 4, "the tight target's order in double is not M-429's" );
+		BOOST_TEST( reference.interfaceOrder == ( k == 1 ? 1 : 2*k + 4 ) );
 		BOOST_TEST( reference.gaussPoints == std::max( meq::cutGaussPoints( 2*k + 4, reference.interfaceOrder ),
 		                                               meq::cutGaussPoints( meq::cutVolumeDegreeFor( 2*k + 4, 1e-12 ),
 		                                                                    1 ) ) );
@@ -929,17 +927,18 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 		BOOST_TEST( reference.interfaceTolerance == precision.interfaceTolerance );
 		BOOST_TEST( reference.maximumDepth == precision.maximumDepth );
 		if ( k > 1 )
-			BOOST_TEST( meq::cutRuleOptions( tight, k, 6 ).interfaceOrder
-			            == meq::cutInterfaceOrderFor( k, floor, 2*k + 6 ),
+			BOOST_TEST( meq::cutRuleOptions( tight, k, 6 ).interfaceOrder == 2*k + 6,
 			            "the reference order does not follow the source rule's extra order" );
-		if ( k > 1 )
-			BOOST_TEST( meq::cutRuleOptions( tight, k, 6 ).interfaceOrder > reference.interfaceOrder );
 		// The default target and a loose one: the tolerance and the order follow.
 		meq::CutRuleOptions< mfem::real_t > const derived = meq::cutRuleOptions( meq::CutPlasmaEdge{}, k, 4 );
-		double const tolerance = std::max( floor, 0.1*meq::defaultAccuracyTarget/( 2.0*std::sqrt( 2.0 ) ) );
+		double const share = 0.1*meq::defaultAccuracyTarget/( 2.0*std::sqrt( 2.0 ) );
+		double const tolerance = std::max( floor, share );
 		BOOST_TEST( static_cast< double >( derived.interfaceTolerance ) == tolerance,
 		            boost::test_tools::tolerance( 1e-6 ) );
-		BOOST_TEST( derived.interfaceOrder == meq::cutInterfaceOrderFor( k, tolerance, 2*k + 4 ) );
+		// The order from the tolerance, and the reference order where the
+		// floor binds (single).
+		BOOST_TEST( derived.interfaceOrder
+		            == ( share < floor ? ( k == 1 ? 1 : 2*k + 4 ) : meq::cutInterfaceOrderFor( k, tolerance, 2*k + 4 ) ) );
 		BOOST_TEST( derived.gaussPoints == meq::cutGaussPoints( 2*k + 4, derived.interfaceOrder ),
 		            "at the default target the volume rules are the neighbours'" );
 		meq::CutRuleOptions< mfem::real_t > const coarse = meq::cutRuleOptions( loose, k, 4 );
