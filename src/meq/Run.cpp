@@ -3859,6 +3859,9 @@ int meq::Run::Impl::setUp()
 			cut.volumeDegree = discretisation.cutVolumeDegree;
 			cut.maximumDepth = discretisation.cutMaximumDepth;
 			cut.interfaceTolerance = discretisation.cutInterfaceTolerance;
+			// The orders and R5's tolerance follow [accuracy] Target where
+			// [discretisation.cut] does not give them (CutRule.hpp).
+			cut.accuracyTarget = config->getAccuracy().target;
 			fresh->setCutPlasmaEdge( cut );
 		}
 

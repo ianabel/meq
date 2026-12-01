@@ -442,19 +442,26 @@ optional, and an absent one is derived as its row says.
      - Default
      - Meaning
    * - ``InterfaceOrder``
-     - :math:`2k + 4`
+     - from ``InterfaceTolerance`` and :math:`k`
      - The order :math:`m` of the interface element that represents the edge
-       inside an element, at least 1 and at most 16. The default resolves the
-       edge to the degree the volume rules integrate, ``VolumeDegree``'s
-       default; a lower order leaves the rule to subdivide the element until
-       the edge is resolved, which costs far more. From :math:`k = 7` the
+       inside an element, at least 1 and at most 16. At :math:`k = 1` the edge
+       is a straight line and the default is 1, exact. Above, the default is
+       the order whose interface element reaches ``InterfaceTolerance`` on a
+       well-resolved edge: it grows with the tolerance's digits, from
+       :math:`k` at a loose target to :math:`2k + 4` at
+       :math:`10^{-12}`. A lower order leaves the rule to subdivide the
+       element until the edge is resolved, which costs far more; so with this
+       key given and ``InterfaceTolerance`` not, the tolerance is loosened to
+       what the given order reaches. From :math:`k = 7` a tight target's
        default is above 16, and the key must be given.
    * - ``VolumeDegree``
-     - :math:`2k + 4`
+     - :math:`2k + 4`, more at a tight target
      - The polynomial degree the volume rules on either side of the edge
        integrate exactly where the interface element is exact, not negative.
        The default is the degree of the rule on an uncut element, so a cut
-       element is integrated to the degree its neighbours are.
+       element is integrated to the degree its neighbours are; at a
+       ``[accuracy] Target`` below 5e-7 the rules also integrate two more
+       degrees a decade on the element's nearly straight pieces.
    * - ``MaximumDepth``
      - 24 in double, 9 in single
      - How many times an element whose cut the construction cannot take — an
@@ -462,10 +469,15 @@ optional, and an absent one is derived as its row says.
        negative. The default is the depth at which a child is 16 machine
        epsilons of the element.
    * - ``InterfaceTolerance``
-     - :math:`\max(10^{-12}, 64\epsilon)`
+     - :math:`\mathrm{Target}/(20\sqrt{2})`, at least
+       :math:`\max(10^{-12}, 64\epsilon)`
      - How far, in the element's reference length, the interface element may
        lie from the edge before the element is subdivided, positive; ``inf``
-       switches the check off.
+       switches the check off. The default keeps each cut element's integral
+       within a tenth of ``[accuracy] Target`` of itself: the area the edge
+       can mislay is the tolerance times the edge's length, at most
+       :math:`\sqrt{2}` of a reference triangle of area :math:`1/2`, and the
+       source jumps across it by at most its own size.
 
 ``[source]``
 ------------
@@ -2503,7 +2515,9 @@ and the counts, is what the answer then is.
      - Meaning
    * - ``Target``
      - ``5e-7``
-     - In :math:`(0, 1)`. The accuracy target the five tolerances below follow.
+     - In :math:`(0, 1)`. The accuracy target the five tolerances below
+       follow, and the exact cut rule's ``InterfaceTolerance`` and
+       ``InterfaceOrder`` (``[discretisation.cut]``).
    * - ``BandTailTolerance``
      - ``Target/100``
      - A box's band: the counts ladder stops a direction when its
@@ -2534,7 +2548,7 @@ the target. What does not follow it: ``[solver] NewtonRelativeTolerance`` and
 ``NewtonAbsoluteTolerance``, requests in the residual's units with their own
 keys; ``[adaptivity] TargetError``, absolute in the estimator's norm; the
 resolution keys (``PolynomialDegree``, the mesh sizes, ``Modes``, the cut
-rule's orders, the coils' ``QuadratureOrder``, ``ToroidalKnotCount``,
+rule's ``VolumeDegree``, the coils' ``QuadratureOrder``, ``ToroidalKnotCount``,
 ``MidplaneGaugeKnots``, ``MirrorBandStartNodes`` and ``MirrorBandMaxNodes``);
 round-off guards, which are multiples of the working precision's epsilon;
 and modelling thresholds such as ``BandEdgeWarningRatio`` and

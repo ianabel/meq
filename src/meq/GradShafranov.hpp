@@ -1071,20 +1071,36 @@ namespace meq
 		/*
 		 * THE RULE'S ORDERS, DEPTH AND TOLERANCE (EDGE-NEWTON-PLAN.md section
 		 * 4.5): every one a parameter, and unset means derived, each from the
-		 * source named. meq::cutRuleOptions() resolves them per element degree.
+		 * source named. meq::cutRuleOptions() resolves them per element degree;
+		 * the derivation from the accuracy target is CutRule.hpp's
+		 * (MEASUREMENTS.md M-599).
 		 */
 
-		/// m, the interface element's order. Derived: the uncut source rule's
-		/// degree 2k + extraOrder, the volume degree's own, so the interface
-		/// is resolved to the degree the volume rules integrate (6, 8, 10 at
-		/// k = 1, 2, 3). Fries & Omerovic's equal orders, m = k, leave R5 to
-		/// refine what the interface element does not resolve: 100 to 300
-		/// times the points, and CE-1's element check red (M-428).
+		/// The accuracy target the rule's quadrature answers to, [accuracy]
+		/// Target: R5's tolerance follows it (meq::cutInterfaceToleranceFor())
+		/// and the interface order the tolerance. Unset is
+		/// meq::defaultAccuracyTarget. A test that checks the rule or the
+		/// element Jacobian at round-off sets it tight: at about 3e-11 and
+		/// below the construction is M-429's, m = 2k + extraOrder and R5 at
+		/// its floor.
+		std::optional< double > accuracyTarget;
+		/// m, the interface element's order. Derived from R5's tolerance and
+		/// k (meq::cutInterfaceOrderFor()): 1 at k = 1, where the level set is
+		/// linear and the interface exact, and above it the order that reaches
+		/// the tolerance, between k and the uncut source rule's 2k +
+		/// extraOrder, which it is at R5's floor (M-429). An order too low for
+		/// its tolerance refines every cut element (M-428's m = k at 1e-12:
+		/// 100 to 300 times the points), so a given order with no given
+		/// tolerance loosens R5 to what that order reaches
+		/// (meq::cutInterfaceToleranceReached()).
 		std::optional< int > interfaceOrder;
 		/// q, the degree the volume rules integrate exactly where the interface
 		/// element is exact (meq::cutGaussPoints()). Derived: the uncut source
-		/// rule's 2k + extraOrder (SourceIntegrator), so a cut element is
-		/// integrated to the degree its neighbours are.
+		/// rule's 2k + extraOrder (SourceIntegrator) through the order-m maps,
+		/// so a cut element is integrated to the degree its neighbours are,
+		/// and below meq::defaultAccuracyTarget also two more degrees a
+		/// decade on the nearly affine pieces (meq::cutVolumeDegreeFor()).
+		/// Given, it is the degree through the maps and nothing more.
 		std::optional< int > volumeDegree;
 		/// R3's subdivision depth. Derived from the working precision: the
 		/// deepest child whose area is still 16 epsilon of the element's, 24
@@ -1092,9 +1108,13 @@ namespace meq
 		std::optional< int > maximumDepth;
 		/// R5's tolerance on |psi_h - psi_b|/|grad psi_h| at the surface
 		/// rule's points, in the element's reference length; infinity
-		/// switches R5 off. Derived from the working precision:
-		/// max( 1e-12, 64 epsilon ), the floor M-424 reaches on every
-		/// configuration and M-425 reads as d eps/du on one element.
+		/// switches R5 off. Derived from the accuracy target,
+		/// cutQuadratureShare Target/( 2 sqrt( 2 ) ), so that a cut element's
+		/// integral is within the target's share of itself
+		/// (meq::cutInterfaceToleranceFor()), and no lower than the working
+		/// precision's floor, max( 1e-12, 64 epsilon ), the floor M-424
+		/// reaches on every configuration and M-425 reads as d eps/du on one
+		/// element.
 		std::optional< double > interfaceTolerance;
 		/// The X-point element's graded rule: how many times the
 		/// sub-triangles holding x_X are split four ways before the rule is

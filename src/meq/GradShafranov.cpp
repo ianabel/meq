@@ -5,6 +5,7 @@
 // rather than at the largest nodal value of psi_h. CriticalPoints.hpp
 // includes this header, so the dependency goes one way and only through
 // the .cpp.
+#include "Accuracy.hpp"
 #include "CriticalPoints.hpp"
 #include "Crossings.hpp"
 #include "AxisSearch.hpp"
@@ -951,12 +952,31 @@ namespace
 		 */
 		int const uncutDegree = 2*degree + extraOrder;
 		CutRuleOptions< mfem::real_t > options = CutRuleOptions< mfem::real_t >::defaults();
-		options.interfaceOrder = settings.interfaceOrder.value_or( uncutDegree );
-		options.gaussPoints = cutGaussPoints( settings.volumeDegree.value_or( uncutDegree ), options.interfaceOrder );
+		/*
+		 * FROM THE ACCURACY TARGET (CutRule.hpp, MEASUREMENTS.md M-599): R5's
+		 * tolerance from the target, floored at the working precision's; the
+		 * order from the tolerance; and where the order is given and the
+		 * tolerance is not, the tolerance that order reaches, so that the two
+		 * move together.
+		 */
+		double const floor = static_cast< double >( options.interfaceTolerance );
+		double const target = settings.accuracyTarget.value_or( defaultAccuracyTarget );
+		double tolerance = settings.interfaceTolerance.value_or( cutInterfaceToleranceFor( target, floor ) );
+		options.interfaceOrder = settings.interfaceOrder.value_or(
+			cutInterfaceOrderFor( degree, std::isfinite( tolerance ) ? tolerance : 1.0, uncutDegree ) );
+		if ( settings.interfaceOrder && !settings.interfaceTolerance )
+			tolerance = std::max( tolerance, cutInterfaceToleranceReached( degree, *settings.interfaceOrder,
+			                                                               uncutDegree ) );
+		// The neighbours' degree through the order-m maps, and the target's on
+		// the nearly affine pieces, where that is more; or the given degree
+		// through the maps.
+		options.gaussPoints = settings.volumeDegree
+		                      ? cutGaussPoints( *settings.volumeDegree, options.interfaceOrder )
+		                      : std::max( cutGaussPoints( uncutDegree, options.interfaceOrder ),
+		                                  cutGaussPoints( cutVolumeDegreeFor( uncutDegree, target ), 1 ) );
 		if ( settings.maximumDepth )
 			options.maximumDepth = *settings.maximumDepth;
-		if ( settings.interfaceTolerance )
-			options.interfaceTolerance = static_cast< mfem::real_t >( *settings.interfaceTolerance );
+		options.interfaceTolerance = static_cast< mfem::real_t >( tolerance );
 		return options;
 	}
 
@@ -5479,6 +5499,9 @@ namespace
 		if ( settings.interfaceTolerance && !( *settings.interfaceTolerance > 0.0 ) )
 			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: R5's tolerance must be positive "
 			                             "(infinity switches R5 off)" );
+		if ( settings.accuracyTarget && !( *settings.accuracyTarget > 0.0 && *settings.accuracyTarget < 1.0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the accuracy target is a relative "
+			                             "accuracy, in ( 0, 1 )" );
 		if ( settings.conductorInterpolantDegree && *settings.conductorInterpolantDegree < 1 )
 			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the conductor interpolant's "
 			                             "degree r must be at least 1; I_r psi_c is a nodal interpolant of degree 1 "

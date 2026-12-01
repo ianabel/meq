@@ -1,4 +1,5 @@
 #include "meq/CutRule.hpp"
+#include "meq/Accuracy.hpp"
 
 #include <algorithm>
 #include <array>
@@ -298,6 +299,43 @@ namespace meq
 			                             "interface order must be at least 1" );
 		// q m + 2m - 1 <= 2p - 1.
 		return ( volumeDegree*interfaceOrder + 2*interfaceOrder + 1 )/2;
+	}
+
+	double cutInterfaceToleranceFor( double target, double floor )
+	{
+		if ( !( target > 0.0 && target < 1.0 ) )
+			throw std::invalid_argument( "meq::cutInterfaceToleranceFor: the accuracy target must be in ( 0, 1 )" );
+		return std::max( floor, cutQuadratureShare*target/( 2.0*std::sqrt( 2.0 ) ) );
+	}
+
+	int cutVolumeDegreeFor( int uncutDegree, double target )
+	{
+		if ( !( target > 0.0 && target < 1.0 ) )
+			throw std::invalid_argument( "meq::cutVolumeDegreeFor: the accuracy target must be in ( 0, 1 )" );
+		double const decades = std::log10( defaultAccuracyTarget/target );
+		return uncutDegree + 2*std::max( 0, static_cast< int >( std::ceil( decades - 1.0e-9 ) ) );
+	}
+
+	int cutInterfaceOrderFor( int degree, double tolerance, int referenceOrder )
+	{
+		if ( degree < 1 || referenceOrder < degree || !( tolerance > 0.0 ) )
+			throw std::invalid_argument( "meq::cutInterfaceOrderFor: the degree must be at least 1, the reference "
+			                             "order at least the degree, and the tolerance positive" );
+		if ( degree == 1 )
+			return 1;
+		double const digits = std::log( tolerance )/std::log( cutReferenceTolerance );
+		int const order = static_cast< int >( std::ceil( referenceOrder*digits - 1.0e-9 ) );
+		return std::min( referenceOrder, std::max( degree, order ) );
+	}
+
+	double cutInterfaceToleranceReached( int degree, int interfaceOrder, int referenceOrder )
+	{
+		if ( degree < 1 || interfaceOrder < 1 || referenceOrder < 1 )
+			throw std::invalid_argument( "meq::cutInterfaceToleranceReached: the degree, the order and the reference "
+			                             "order must be at least 1" );
+		if ( degree == 1 )
+			return 0.0;
+		return std::pow( cutReferenceTolerance, static_cast< double >( interfaceOrder )/referenceOrder );
 	}
 
 	template< typename Real >

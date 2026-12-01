@@ -468,14 +468,22 @@ namespace meq
 		// derived. The driver hands them to GradShafranovSolver::
 		// setCutPlasmaEdge() beside CutRule, which says whether the rule is
 		// on: they move the answer only where it is.
-		//   InterfaceOrder     m, >= 1; derived 2k + the source rule's extra
-		//                      order, the volume degree's
+		//   InterfaceOrder     m, >= 1; derived from InterfaceTolerance and k:
+		//                      1 at k = 1, and above it the order that
+		//                      reaches the tolerance, from k up to 2k + the
+		//                      source rule's extra order at R5's floor
 		//   VolumeDegree       the volume rules' exactness degree, >= 0;
-		//                      derived 2k + the source rule's extra order
+		//                      derived 2k + the source rule's extra order,
+		//                      and below the default target two more a
+		//                      decade on the nearly affine pieces
 		//   MaximumDepth       the subdivision depth, >= 0; derived from the
 		//                      precision, 24 in double and 9 in single
 		//   InterfaceTolerance R5's, in reference length, > 0 (inf is R5
-		//                      off); derived max( 1e-12, 64 epsilon )
+		//                      off); derived from [accuracy] Target,
+		//                      Target/( 20 sqrt( 2 ) ), no lower than
+		//                      max( 1e-12, 64 epsilon ); with InterfaceOrder
+		//                      given and this not, what that order reaches
+		// (CutRule.hpp, MEASUREMENTS.md M-599.)
 		std::optional< int > cutInterfaceOrder;
 		std::optional< int > cutVolumeDegree;
 		std::optional< int > cutMaximumDepth;
