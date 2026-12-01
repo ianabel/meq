@@ -310,9 +310,18 @@ namespace meq
 		}
 		if ( failure )
 			std::rethrow_exception( failure );
-		out.clear();
-		for ( auto const &points : perElement )
-			out.insert( out.end(), points.begin(), points.end() );
+		// Laid out element by element, each element's run copied in parallel
+		// at its offset.
+		std::vector<std::size_t> offset( perElement.size() + 1, 0 );
+		for ( std::size_t e = 0; e < perElement.size(); ++e )
+			offset[ e + 1 ] = offset[ e ] + perElement[ e ].size();
+		out.resize( offset.back() );
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
+		{
+			std::vector<PlasmaPoint> const &points = perElement[ static_cast<std::size_t>( e ) ];
+			std::copy( points.begin(), points.end(), out.begin() + static_cast<long>( offset[ static_cast<std::size_t>( e ) ] ) );
+		}
 	}
 
 	/*
@@ -328,6 +337,14 @@ namespace meq
 		Labels const labels = labelsOf( *content );
 		std::vector<PlasmaPoint> points;
 		momentPoints( state, points );
+		return contentMomentsOn( points, unit );
+	}
+
+	std::vector<double> GradShafranovSolver::contentMomentsOn( std::vector<PlasmaPoint> const &points, bool unit ) const
+	{
+		ContentSource *const content = contentSource();
+		ContentSystem const &system = *contentSystemValue;
+		Labels const labels = labelsOf( *content );
 		std::size_t const count = system.momentCount(), species = system.speciesCount();
 		std::vector<double> out( system.moments(), 0.0 );
 		// Threaded over the points, each point's reading its own: the
@@ -804,13 +821,30 @@ namespace meq
 		addContentRuleMotion( state, momentRows, axis, boundary );
 		lap( 5 );
 
-		// The rows through the moments.
+		// The rows through the moments, on the moments' points already read.
 		ContentSystem::Evaluation e;
-		std::vector<double> const momentValues = assembleContentMoments( state, false );
+		std::vector<double> const momentValues = contentMomentsOn( points, false );
 		system.evaluate( momentValues, contentEntries, e, true );
 		step.rowsOfMoments = e.dMoments;
 		step.fullMatrix = e.dUnknowns;
+		step.rows.resize( k );
+		step.againstAxis.assign( k, 0.0 );
+		step.againstBoundary.assign( k, 0.0 );
+		step.againstKnot.assign( knots, std::vector<double>( k, 0.0 ) );
+		// Threaded over the rows, each its own: A's row j, the state's row j
+		// (moments() vectors of the state's size each), and its borders.
+		std::vector<mfem::real_t const *> momentData;
+		for ( mfem::Vector const &row : momentRows )
+			momentData.push_back( row.HostRead() );
 		for ( std::size_t j = 0; j < k; ++j )
+		{
+			step.rows[ j ].SetSize( n );
+			step.rows[ j ].UseDevice( false );
+		}
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( long jl = 0; jl < static_cast<long>( k ); ++jl )
+		{
+			std::size_t const j = static_cast<std::size_t>( jl );
 			for ( std::size_t mm = 0; mm < moments; ++mm )
 			{
 				double const c = e.dMoments[ j*moments + mm ];
@@ -820,21 +854,16 @@ namespace meq
 				for ( std::size_t i = 0; i < k; ++i )
 					step.fullMatrix[ j*k + i ] += c*du[ i ];
 			}
-		step.rows.resize( k );
-		step.againstAxis.assign( k, 0.0 );
-		step.againstBoundary.assign( k, 0.0 );
-		step.againstKnot.assign( knots, std::vector<double>( k, 0.0 ) );
-		for ( std::size_t j = 0; j < k; ++j )
-		{
-			mfem::Vector &row = step.rows[ j ];
-			row.SetSize( n );
-			row = 0.0;
+			mfem::real_t *const row = step.rows[ j ].GetData();
+			std::fill( row, row + n, mfem::real_t( 0 ) );
 			for ( std::size_t mm = 0; mm < moments; ++mm )
 			{
 				double const c = e.dMoments[ j*moments + mm ];
 				if ( c == 0.0 )
 					continue;
-				row.Add( c, momentRows[ mm ] );
+				mfem::real_t const *const from = momentData[ mm ];
+				for ( int i = 0; i < n; ++i )
+					row[ i ] += static_cast<mfem::real_t>( c )*from[ i ];
 				step.againstAxis[ j ] += c*axis[ mm ];
 				step.againstBoundary[ j ] += c*boundary[ mm ];
 				for ( std::size_t q = 0; q < knots; ++q )

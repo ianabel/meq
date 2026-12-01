@@ -26860,27 +26860,31 @@ direction has one inside 1e-3 of it, which a tenth keeps outside.
   thread count, each process repeating itself to the bit.
 
 **9. The content step's cost.** One GF1 `k = 3` content resolve from the
-table state, 4 Newton steps, at OMP 8 (`OMP_WAIT_POLICY=passive`, the machine
-at load 6 to 9; RunSession's disabled `profileOneContentDrivenGF1Solve`, the
-legs of `--profile`'s report with busy cores). The table solve beside it: 19
-to 24 s, 3 steps, its residual, gradient and border assembly at 7.0 to 7.4
-cores.
+table state, 4 Newton steps, at OMP 8 (`OMP_WAIT_POLICY=passive`; RunSession's
+disabled `profileOneContentDrivenGF1Solve`, the legs of `--profile`'s report
+with busy cores). Before: the machine at load 6 to 9. After, on main's fused
+mirror source (M-598) with the content rows threaded: load 4 to 7, the table
+solve beside it 7.8 s, 3 steps.
 
 | | before | after |
 |---|---|---|
-| the content resolve, wall | 971 s, 1.24 cores | 57.7 s, 5.7 cores |
-| the steps prepared (4) | 915 s | 18.4 s |
-| the moments' cut-rule motion | 883 s, 1.00 core | 4.7 s, 7.0 cores |
-| the moments' point sums | 16.5 s, 1.00 core | 2.8 s, 6.7 cores |
-| the moments' fixed-rule rows | 1.1 s, 4.5 cores | 0.8 s, 5.2 cores |
-| the refreshes (15) | 24 s, 1.6 cores | 6.9 s, 5.9 cores |
-| the columns `C` | 4.7 s, 7.7 cores | 5.0 s, 6.6 cores |
+| the content resolve, wall | 971 s, 1.24 cores | 27.6 s, 6.1 cores |
+| the steps prepared (4) | 915 s | 10.5 s |
+| the moments' cut-rule motion | 883 s, 1.00 core | 3.1 s, 7.7 cores |
+| the moments' point sums | 16.5 s, 1.00 core | 1.7 s, 7.7 cores |
+| the moments' fixed-rule rows | 1.1 s, 4.5 cores | 0.45 s, 7.1 cores |
+| the rows and their LU | 6.2 s, 1.6 cores | 0.63 s, 7.7 cores |
+| the refreshes (15) | 24 s, 1.6 cores | 3.6 s, 7.6 cores |
+| the columns `C` | 4.7 s, 7.7 cores | 2.9 s, 7.7 cores |
 
 The motion was a serial element loop calling `ruleMotion()` once a moment
 (42), each redoing the rule's geometry and a quasineutrality root at every
 point and summing `dof + 1` rows where the moments read one;
 `ruleMotionTotals()` takes the geometry and the integrands once a point for
-all of them. Threading alone, each point read once, gave 131 s.
+all of them. The state's content rows (102 of the state's size, from 42
+moment vectors) are summed row by row in parallel, and the moments read on
+the points already located. The one serial piece left is the following
+`τ`'s face columns (`addReactionFaceColumns()`, 0.05 s, 1.2 cores), main's.
 
 ### M-598
 

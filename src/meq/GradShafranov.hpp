@@ -10057,6 +10057,8 @@ namespace meq
 			/// The volume's moments at @a state (ContentSystem's layout); with
 			/// @a unit at e^A = 1, read without the source.
 			std::vector<double> assembleContentMoments( mfem::Vector const &state, bool unit ) const;
+			/// The same on @a points, momentPoints()' at the state.
+			std::vector<double> contentMomentsOn( std::vector<PlasmaPoint> const &points, bool unit ) const;
 			/// The unknowns as the source's profiles.
 			void installContentUnknowns( std::vector<double> const &unknowns );
 			/// The seed: the rows at e^A = 1, block by block.
