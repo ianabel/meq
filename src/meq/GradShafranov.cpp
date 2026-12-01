@@ -10458,60 +10458,73 @@ namespace
 		 * not reach the axis, and where a source does, checkAxisSource() is the
 		 * question that owns it.
 		 */
-		mfem::Array< int > dofs;
-		for ( int e = 0; e < mesh.GetNE(); ++e )
+		/*
+		 * EACH ELEMENT'S PEAK IN PARALLEL, THE PEAKS REDUCED IN ELEMENT ORDER:
+		 * the serial walk's answer, its first of equals included, at any thread
+		 * count. It was the whole of a mirror's axis checks, on one core of
+		 * eight (MEASUREMENTS.md M-600). A local transformation per element:
+		 * GetElementTransformation( int ) is shared scratch.
+		 */
+		struct Peak
 		{
-			if ( !elementInPlasma( e ) )
-				continue;
-
-			potentialFes->GetElementDofs( e, dofs );
-			mfem::IntegrationRule const &nodes = potentialFes->GetFE( e )->GetNodes();
-
-			// A LOCAL transformation: GetElementTransformation( int ) is shared
-			// scratch.
-			mfem::IsoparametricTransformation transformation;
-			mesh.GetElementTransformation( e, &transformation );
-
-			for ( int i = 0; i < dofs.Size() && i < nodes.GetNPoints(); ++i )
+			double density = 0.0;
+			double radius = 0.0;
+			double z = 0.0;
+		};
+		int const elementTotal = mesh.GetNE();
+		std::vector< Peak > peaks( static_cast< std::size_t >( elementTotal ) );
+		std::exception_ptr failure;
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
+		{
+			try
 			{
-				mfem::Vector point;
-				transformation.Transform( nodes.IntPoint( i ), point );
-				double const radius = point( 0 );
-				if ( !( radius > 0.0 ) )
+				if ( !elementInPlasma( e ) )
 					continue;
 
-				int const dof = dofs[ i ] >= 0 ? dofs[ i ] : -1 - dofs[ i ];
-				double const density = std::abs(
-					normalisedSource->scaledF( radius, point( 1 ), total( dof ) ) )
-					/radius;
-				if ( density > result.peak )
+				mfem::Array< int > dofs;
+				potentialFes->GetElementDofs( e, dofs );
+				mfem::IntegrationRule const &nodes = potentialFes->GetFE( e )->GetNodes();
+
+				mfem::IsoparametricTransformation transformation;
+				mesh.GetElementTransformation( e, &transformation );
+
+				Peak &peak = peaks[ static_cast< std::size_t >( e ) ];
+				for ( int i = 0; i < dofs.Size() && i < nodes.GetNPoints(); ++i )
 				{
-					result.peak = density;
-					result.peakR = radius;
-					result.peakZ = point( 1 );
+					mfem::Vector point;
+					transformation.Transform( nodes.IntPoint( i ), point );
+					double const radius = point( 0 );
+					if ( !( radius > 0.0 ) )
+						continue;
+
+					int const dof = dofs[ i ] >= 0 ? dofs[ i ] : -1 - dofs[ i ];
+					double const density = std::abs(
+						normalisedSource->scaledF( radius, point( 1 ), total( dof ) ) )
+						/radius;
+					if ( density > peak.density )
+						peak = Peak{ density, radius, point( 1 ) };
+				}
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqAxialCutoff ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
 				}
 			}
 		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		for ( Peak const &peak : peaks )
+			if ( peak.density > result.peak )
+			{
+				result.peak = peak.density;
+				result.peakR = peak.radius;
+				result.peakZ = peak.z;
+			}
 
-		/*
-		 * THE CUTOFF, ON THE TWO LINES z = -z_edge AND z = +z_edge.
-		 *
-		 * A two-row meq::GridSampler is exactly those two lines: its rows sit
-		 * at zMin and zMax, and its location is an inverted element loop
-		 * rather than a search. Nodes do not lie on the cutoff, so the field
-		 * is interpolated there -- which is what the cutoff IS, a line through
-		 * elements.
-		 *
-		 * `z` is handed to the source as `+-z_edge` itself rather than read
-		 * back from the sampler's row coordinate, so the evaluation is at the
-		 * box's closed edge -- the interior limit of the jump -- and not one
-		 * rounding either side of it.
-		 */
-		/*
-		 * ENDS FITTED TO THE FIELD ARE THE MESH'S FACES, not the plane: the
-		 * cutoff is read on them, from the box's side, as checkThroatSource()
-		 * reads its ratio.
-		 */
 		if ( normalisedSource->axialBoundByElement() )
 		{
 			ThroatSourceCheck const ends = checkThroatSource( potentialGf, fluxGf, 1.0 );
@@ -14063,11 +14076,16 @@ namespace
 		conductorNodalPsi.assign(
 			static_cast< std::size_t >( potentialFes->GetNDofs() ), 0.0 );
 
-		mfem::Array< int > dofs;
-		thread_local mfem::IsoparametricTransformation transformation;
-
-		for ( int e = 0; e < mesh.GetNE(); ++e )
+		// THREADED: an element writes its own L2 dofs and no other's, so the
+		// values are the serial loop's at any thread count; the filaments'
+		// elliptic integrals at every node were a quarter of a second of a
+		// mirror's makeSolver on one core of eight (MEASUREMENTS.md M-600).
+		int const elementTotal = mesh.GetNE();
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
 		{
+			mfem::Array< int > dofs;
+			thread_local mfem::IsoparametricTransformation transformation;
 			potentialFes->GetElementDofs( e, dofs );
 			mfem::FiniteElement const *elementFe = potentialFes->GetFE( e );
 			mfem::IntegrationRule const &nodes = elementFe->GetNodes();
@@ -17821,9 +17839,14 @@ namespace
 				if ( !( faceCut ? normalisedSource->crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime )
 				                : normalisedSource->crossingDerivatives( radius, z, psi, dFdW, dFdWPrime ) ) )
 					return false;
-				basis.basis( ( psi - boundary )/span, phi.data(), phiPrime.data(), nullptr );
+				// Per thread: addReactionFaceColumns() calls this from its
+				// threaded face loop.
+				thread_local std::vector<double> phiAt, phiPrimeAt;
+				phiAt.resize( knots );
+				phiPrimeAt.resize( knots );
+				basis.basis( ( psi - boundary )/span, phiAt.data(), phiPrimeAt.data(), nullptr );
 				for ( std::size_t k = 0; k < knots; ++k )
-					g[ k ] = ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*crossings[ k ];
+					g[ k ] = ( dFdW*phiAt[ k ] + dFdWPrime*phiPrimeAt[ k ] )*crossings[ k ];
 				return true;
 			}, columns );
 	}
@@ -17843,105 +17866,153 @@ namespace
 		int const traceStart = blockOffsets[ 2 ];
 
 		/*
-		 * THE FACE TERM OF dR/dp_j, HDGDiffusionIntegrator::
-		 * AssembleHDGFaceVector()'s own sum with tau replaced by d tau/d p_j:
-		 * per side of a face, w = |J_f| w_ip d tau, and the side's element rows
-		 * take w ( u - uhat ) phi_i, the face's trace rows w ( u - uhat ) mu_i.
-		 * Linear in tau, so this IS the derivative. d tau/d p_j =
-		 * followScale() d c/d p_j, and c = ( 1/R ) dF/dpsi, so by the symmetry
-		 * of the mixed derivative
-		 *
-		 *     d c/d p_j = ( 1/R ) d/dpsi[ dF/dp_j ],
-		 *
-		 * the domain column's own integrand differentiated in psi -- by a
-		 * central difference at the point, which costs two calls of it rather
-		 * than two residuals per column. BorderColumn::Differenced is the
-		 * standing control (MEASUREMENTS.md M-349). Serial: the trace
-		 * rows are shared between a face's two sides. Where the cut rule
-		 * applies the point's total is the level set's and followScale()
-		 * gates by the cut rule's classification, so @a derivative is the
-		 * caller's inside value there (ReactionFollowingStabilization::
-		 * cutReading()).
+		 * THREADED BY FACE, SUMMED IN THE FACES' ORDER. Each face side's
+		 * contribution -- the source's derivative at its points, the expensive
+		 * part -- is taken in parallel into its own piece, and the pieces are
+		 * added to the columns serially in the walk's face order, so the sums
+		 * are the same at any thread count: two faces share an element's dofs,
+		 * and a threaded scatter would race on them or reorder their sums.
+		 * This loop ran on one core of eight on a mirror (MEASUREMENTS.md
+		 * M-600). @a derivative is called from several threads at once.
 		 */
-		std::vector<double> gPlus( count ), gMinus( count );
-		mfem::FaceElementTransformations faceTr;
-		mfem::IsoparametricTransformation elem1, elem2;
-		mfem::Array<int> elementDofs, traceDofs;
-		mfem::Vector elementShape, traceShape, normal( mesh.SpaceDimension() ), point;
-		bool refused = false;
-
-		auto side = [ & ]( int face, bool second )
+		struct Side
 		{
-			mfem::ElementTransformation &tr = second ? *faceTr.Elem2 : *faceTr.Elem1;
-			int const element = second ? faceTr.Elem2No : faceTr.Elem1No;
-			mfem::FiniteElement const &el = *potentialFes->GetFE( element );
-			mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( face );
-			potentialFes->GetElementDofs( element, elementDofs );
-			traceFes->GetFaceDofs( face, traceDofs );
-			elementShape.SetSize( el.GetDof() );
-			traceShape.SetSize( traceEl.GetDof() );
-			// AssembleHDGFaceVector()'s default rule; the integrators carry none.
-			mfem::IntegrationRule const &ir = mfem::IntRules.Get(
-				faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
-			for ( int p = 0; p < ir.GetNPoints(); ++p )
-			{
-				mfem::IntegrationPoint const &ip = ir.IntPoint( p );
-				faceTr.SetAllIntPoints( &ip );
-				mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
-				                                           : faceTr.GetElement1IntPoint();
-				el.CalcShape( eip, elementShape );
-				traceEl.CalcShape( ip, traceShape );
-				double u = 0.0, uhat = 0.0;
-				for ( int j = 0; j < elementDofs.Size(); ++j )
-					u += elementShape( j )*state( potentialStart + elementDofs[ j ] );
-				for ( int j = 0; j < traceDofs.Size(); ++j )
-					uhat += traceShape( j )*state( traceStart + traceDofs[ j ] );
-				double const scale = following.followScale( tr, u, uhat );
-				if ( scale == 0.0 || u == uhat )
-					continue;
-				tr.Transform( eip, point );
-				double const radius = point( 0 ), z = point( 1 );
-				double const total = u + following.shiftAt( tr );
-				double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
-				if ( !derivative( radius, z, total + h, gPlus.data() )
-				     || !derivative( radius, z, total - h, gMinus.data() ) )
-				{
-					refused = true;
-					return;
-				}
-				mfem::CalcOrtho( faceTr.Jacobian(), normal );
-				double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/( radius*2.0*h );
-				for ( std::size_t k = 0; k < count; ++k )
-				{
-					double const factor = weight*( gPlus[ k ] - gMinus[ k ] );
-					if ( factor == 0.0 )
-						continue;
-					mfem::Vector &column = *out[ k ];
-					for ( int j = 0; j < elementDofs.Size(); ++j )
-						column( potentialStart + elementDofs[ j ] ) += factor*elementShape( j );
-					for ( int j = 0; j < traceDofs.Size(); ++j )
-						column( traceStart + traceDofs[ j ] ) += factor*traceShape( j );
-				}
-			}
+			int face = -1;
+			bool second = false;
 		};
-
-		for ( int f = 0; f < mesh.GetNumFaces() && !refused; ++f )
+		std::vector< Side > sides;
+		for ( int f = 0; f < mesh.GetNumFaces(); ++f )
 		{
 			if ( !mesh.FaceIsInterior( f ) )
 				continue;
-			mesh.GetFaceElementTransformations( f, faceTr, elem1, elem2 );
-			side( f, false );
-			side( f, true );
+			sides.push_back( { f, false } );
+			sides.push_back( { f, true } );
 		}
 		// The boundary integrator's faces: fittedMarker, as buildForms() adds it.
-		for ( int be = 0; be < mesh.GetNBE() && !refused; ++be )
+		std::vector< int > boundaryOf( sides.size(), -1 );
+		for ( int be = 0; be < mesh.GetNBE(); ++be )
 		{
 			if ( !fittedMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
 				continue;
-			mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
-			side( mesh.GetBdrElementFaceIndex( be ), false );
+			sides.push_back( { mesh.GetBdrElementFaceIndex( be ), false } );
+			boundaryOf.push_back( be );
 		}
-		return !refused;
+
+		struct Piece
+		{
+			std::vector< int > rows;     // element then trace, global
+			std::vector< double > values; // count x rows, column k's first
+		};
+		std::vector< Piece > pieces( sides.size() );
+		int refused = 0;
+		std::exception_ptr failure;
+		int const sideTotal = static_cast< int >( sides.size() );
+
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( int t = 0; t < sideTotal; ++t )
+		{
+			try
+			{
+				Side const side = sides[ static_cast< std::size_t >( t ) ];
+				mfem::FaceElementTransformations faceTr;
+				mfem::IsoparametricTransformation elem1, elem2;
+				if ( boundaryOf[ static_cast< std::size_t >( t ) ] >= 0 )
+					mesh.GetBdrFaceTransformations( boundaryOf[ static_cast< std::size_t >( t ) ], faceTr, elem1,
+					                                elem2 );
+				else
+					mesh.GetFaceElementTransformations( side.face, faceTr, elem1, elem2 );
+				mfem::ElementTransformation &tr = side.second ? *faceTr.Elem2 : *faceTr.Elem1;
+				int const element = side.second ? faceTr.Elem2No : faceTr.Elem1No;
+				mfem::FiniteElement const &el = *potentialFes->GetFE( element );
+				mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( side.face );
+				mfem::Array<int> elementDofs, traceDofs;
+				potentialFes->GetElementDofs( element, elementDofs );
+				traceFes->GetFaceDofs( side.face, traceDofs );
+				mfem::Vector elementShape( el.GetDof() ), traceShape( traceEl.GetDof() );
+				mfem::Vector normal( mesh.SpaceDimension() ), point;
+				std::vector<double> gPlus( count ), gMinus( count );
+				int const rowsHere = elementDofs.Size() + traceDofs.Size();
+				Piece &piece = pieces[ static_cast< std::size_t >( t ) ];
+				// AssembleHDGFaceVector()'s default rule; the integrators carry none.
+				mfem::IntegrationRule const &ir = mfem::IntRules.Get(
+					faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
+				for ( int p = 0; p < ir.GetNPoints(); ++p )
+				{
+					mfem::IntegrationPoint const &ip = ir.IntPoint( p );
+					faceTr.SetAllIntPoints( &ip );
+					mfem::IntegrationPoint const &eip = side.second ? faceTr.GetElement2IntPoint()
+					                                                : faceTr.GetElement1IntPoint();
+					el.CalcShape( eip, elementShape );
+					traceEl.CalcShape( ip, traceShape );
+					double u = 0.0, uhat = 0.0;
+					for ( int j = 0; j < elementDofs.Size(); ++j )
+						u += elementShape( j )*state( potentialStart + elementDofs[ j ] );
+					for ( int j = 0; j < traceDofs.Size(); ++j )
+						uhat += traceShape( j )*state( traceStart + traceDofs[ j ] );
+					double const scale = following.followScale( tr, u, uhat );
+					if ( scale == 0.0 || u == uhat )
+						continue;
+					tr.Transform( eip, point );
+					double const radius = point( 0 ), z = point( 1 );
+					double const total = u + following.shiftAt( tr );
+					double const h = 1.0e-6*( std::abs( total ) + 1.0e-3 );
+					if ( !derivative( radius, z, total + h, gPlus.data() )
+					     || !derivative( radius, z, total - h, gMinus.data() ) )
+					{
+						MEQ_OMP( atomic write )
+						refused = 1;
+						break;
+					}
+					mfem::CalcOrtho( faceTr.Jacobian(), normal );
+					double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/( radius*2.0*h );
+					if ( piece.rows.empty() )
+					{
+						piece.rows.reserve( static_cast< std::size_t >( rowsHere ) );
+						for ( int j = 0; j < elementDofs.Size(); ++j )
+							piece.rows.push_back( potentialStart + elementDofs[ j ] );
+						for ( int j = 0; j < traceDofs.Size(); ++j )
+							piece.rows.push_back( traceStart + traceDofs[ j ] );
+						piece.values.assign( count*static_cast< std::size_t >( rowsHere ), 0.0 );
+					}
+					for ( std::size_t k = 0; k < count; ++k )
+					{
+						double const factor = weight*( gPlus[ k ] - gMinus[ k ] );
+						if ( factor == 0.0 )
+							continue;
+						double *values = piece.values.data() + k*static_cast< std::size_t >( rowsHere );
+						for ( int j = 0; j < elementDofs.Size(); ++j )
+							values[ j ] += factor*elementShape( j );
+						for ( int j = 0; j < traceDofs.Size(); ++j )
+							values[ elementDofs.Size() + j ] += factor*traceShape( j );
+					}
+				}
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqReactionFaces ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		if ( refused )
+			return false;
+
+		for ( Piece const &piece : pieces )
+		{
+			std::size_t const rows = piece.rows.size();
+			for ( std::size_t k = 0; k < count && rows > 0; ++k )
+			{
+				mfem::Vector &column = *out[ k ];
+				double const *values = piece.values.data() + k*rows;
+				for ( std::size_t j = 0; j < rows; ++j )
+					column( piece.rows[ j ] ) += values[ j ];
+			}
+		}
+		return true;
 	}
 
 	void GradShafranovSolver::addReactionFaceExcess( mfem::Vector const &state, mfem::Vector const *along,
