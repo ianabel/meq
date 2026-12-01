@@ -26850,10 +26850,16 @@ direction has one inside 1e-3 of it, which a tenth keeps outside.
   slot barely moves along `T_e` and `T_i` (the lines' lengths, `Z_j` and
   `B_throat`, responses of 1e-7 to 1e-6 of themselves), or carries more than
   round-off, the guard carries it: `V′` from the band's family scatters
-  between resolves by about 3e-14 of itself (its central difference along the
+  between resolves by about 2e-14 of itself (its central difference along the
   `T_i` tables misses by 6e-12 at 4e-3 and by 4e-11 to 2.4e-10 below, with no
-  order), and against the `T_i` tables' response, 2.7e-4, it misses by 1.2e-6
-  of it beside a rungs' spread of 1.1e-6.
+  order). That scatter is each resolve's landing, which moves with the start
+  and with the thread count (PARDISO's factorisation threaded), so the guard
+  is measured at the count the test runs at: the base resolved again from
+  each direction's differenced states at `±2ε`, ten samples, `1.5/ε` times
+  the worst departure. `V′` along `T_e`, the slot nearest its bound, misses
+  by 3.2e-11, 4.0e-10 and 2.0e-10 at OMP 1, 2 and 8 against a target plus
+  guard of 4.6e-10, 8.0e-10 and 6.7e-10; its measured noise 1.2e-13, 2.3e-13
+  and 1.9e-13.
 - **The module against the C++ call** (`PythonResponse`): to the bit, with
   `MKL_CBWR=COMPATIBLE` in both processes. Without it the module's static
   MKL and the probe's shared one part in the last bits on this case — the
@@ -27455,10 +27461,12 @@ temperatures, and an empty `Scalars` entry.
 - **`applyResponse` against the adapter's solves differenced** along a
   direction moving every variable by a tenth of a sine or cosine (Richardson
   at 1e-3 and 2e-3): every slot within MEQ's 5e-7 of its scale beside its
-  guard. The worst are `φ` at the nodes beside `s = 0`, 1.0e-6 to 1.4e-6
-  against a rungs' spread of 0.7e-6 to 1.3e-6: the quasineutrality root's
-  own noise over the step, their misses 2.8e-6 at a step of 5e-4 and 5.8e-6
-  at 2.5e-4, doubling as the step halves.
+  guard. The worst are `φ` at the nodes beside `s = 0`, 1.9e-6 to 2.1e-6
+  at OMP 1, 2 and 8 against a guard of 3.0e-6 to 3.4e-6: the
+  quasineutrality root's own noise over the step, their misses doubling as
+  the step halves, the guard the solves' noise measured at the run's thread
+  count (the base solved again from each differenced answer, `1.5/ε` times
+  the worst departure).
 - **The star nodes**: `star_points()` equal to MaNTA's `getPhysicsNodes(…,
   Superconvergent = true)` to the bit, at the degree the first `Solve`'s
   points fix; the scheme and the degree read from MaNTA's `[configuration]`
