@@ -93,6 +93,27 @@ def _band_table(knots, entries):
     return BandTable(list(knots), entries[0::2], entries[1::2])
 
 
+_ABSENT = object()
+
+
+def _get(table, key, default=None):
+    """table[ key ], or ``default`` where it is absent: a dict, or MaNTA's
+    TomlValue, which has __getitem__ only. Indexed one table at a time, never
+    on the whole config: a TomlValue missing a key at its top level searches
+    its subtables for it."""
+    if isinstance(table, dict):
+        return table.get(key, default)
+    try:
+        return table[key]
+    except (KeyError, IndexError, ValueError, TypeError, RuntimeError):
+        return default
+
+
+#: MaNTA's own keys, which the coupling reads from its [configuration] and
+#: which [MEQEquilibrium] does not repeat.
+_MANTAS_KEYS = ("Superconvergent", "TransportDegree")
+
+
 class MirrorCoupling:
     """The model's work, without MaNTA.
 
@@ -109,53 +130,57 @@ class MirrorCoupling:
     * ``Charges`` -- {ion: Z};
     * ``ContentScale``, ``EnergyScale`` (J), ``MomentumScale``: MaNTA's units
       into MEQ's SI, 1 by default;
-    * ``MirrorBandEdge`` (alpha, MEQ's default), ``PolynomialDegree`` (3),
-      ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it sets
-      one, else required here).
+    * ``MirrorBandEdge`` (alpha, MEQ's default), ``PolynomialDegree`` (MEQ's,
+      3), ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it
+      sets one, else required here).
 
-    * ``Superconvergent``: MaNTA's scheme, false by default. Under it MaNTA's
-      physics, and tier 1's response, read the geometry at each cell's
-      k + 2 star nodes beside the k + 1 basis nodes every Solve is handed, so
-      the star nodes are frozen among the lines at the first solve
-      (star_points()). A registered model is handed its own table only, so
-      the scheme is stated here on a Runner dict's path; from a config file
-      MaNTA's own keys are read (coupling_from()). The degree k is not
-      stated: the first Solve's points, k + 1 a cell, fix it, and a
-      ``TransportDegree`` or MaNTA's PolynomialDegree, where given, is
-      checked against them there.
+    MaNTA's scheme and degree are MaNTA's own keys, read from its
+    [configuration] (coupling_from()) and handed here: ``superconvergent``
+    (under it MaNTA's physics and tier 1's response read the geometry at
+    each cell's k + 2 star nodes beside the k + 1 basis nodes every Solve is
+    handed, so the star nodes are frozen among the lines at the first solve,
+    star_points()), and ``transport_degree``, checked against the first
+    Solve's points, which fix k (None on a restart, whose order is the
+    file's). A [MEQEquilibrium] that repeats them is refused.
 
     ``faces``: MaNTA's faces in x, from 0 to 1.
     """
 
-    def __init__(self, config, faces, mesh_ready=False, superconvergent=None, transport_degree=None):
+    def __init__(self, config, faces, mesh_ready=False, superconvergent=False, transport_degree=None):
         self.mesh_ready = mesh_ready
-        self.config = dict(config)
-        base = self.config.get("BaseDirectory", ".")
+        for key in _MANTAS_KEYS:
+            if _get(config, key, _ABSENT) is not _ABSENT:
+                raise ValueError(f"meq.manta: [MEQEquilibrium] {key} is MaNTA's own key, read from its "
+                                 "[configuration]: delete it from [MEQEquilibrium]")
+        get = lambda key, default=None: _get(config, key, default)  # noqa: E731
+        self.config = {"Config": get("Config")}
+        base = get("BaseDirectory", ".")
         path = os.path.join(base, self.config["Config"])
         with open(path, "rb") as f:
             self.meq_config = tomllib.load(f)
         self.base_dir = os.path.dirname(os.path.abspath(path))
         output = self.meq_config.setdefault("output", {})
-        self.alpha = float(self.config.get("MirrorBandEdge", output.get("MirrorBandEdge", BAND_EDGE_DEFAULT)))
+        self.alpha = float(get("MirrorBandEdge", output.get("MirrorBandEdge", BAND_EDGE_DEFAULT)))
         output["MirrorBandEdge"] = self.alpha
-        nodes = self.config.get("MirrorNodeCount", output.get("MirrorNodeCount"))
+        nodes = get("MirrorNodeCount", output.get("MirrorNodeCount"))
         if nodes is None:
             raise ValueError("meq.manta: the nodes per line are fixed for the run, so MirrorNodeCount is stated, "
                              "in [MEQEquilibrium] or in MEQ's [output]")
         self.nodes = int(nodes)
         output["MirrorNodeCount"] = self.nodes
         self.meq_config.setdefault("discretisation", {})["PolynomialDegree"] = int(
-            self.config.get("PolynomialDegree", DEGREE_DEFAULT))
-        self.ions = list(self.config["Ions"])
-        self.electron = self.config["Electron"]
-        self.charges = {name: float(self.config["Charges"][name]) for name in self.ions}
-        self.columns = {name: int(self.config["Contents"][name]) for name in self.ions}
-        self.ion_energy = int(self.config["IonEnergy"])
-        self.electron_energy = int(self.config["ElectronEnergy"])
-        self.momentum = int(self.config["AngularMomentum"])
-        self.content_scale = float(self.config.get("ContentScale", 1.0))
-        self.energy_scale = float(self.config.get("EnergyScale", 1.0))
-        self.momentum_scale = float(self.config.get("MomentumScale", 1.0))
+            get("PolynomialDegree", DEGREE_DEFAULT))
+        self.ions = [str(name) for name in get("Ions")]
+        self.electron = str(get("Electron"))
+        charges, contents = get("Charges"), get("Contents")
+        self.charges = {name: float(_get(charges, name)) for name in self.ions}
+        self.columns = {name: int(_get(contents, name)) for name in self.ions}
+        self.ion_energy = int(get("IonEnergy"))
+        self.electron_energy = int(get("ElectronEnergy"))
+        self.momentum = int(get("AngularMomentum"))
+        self.content_scale = float(get("ContentScale", 1.0))
+        self.energy_scale = float(get("EnergyScale", 1.0))
+        self.momentum_scale = float(get("MomentumScale", 1.0))
         self.faces = numpy.asarray(faces, dtype=float)
         if self.faces.ndim != 1 or self.faces.size < 2 or numpy.any(numpy.diff(self.faces) <= 0.0):
             raise ValueError("meq.manta: the faces are increasing, at least two")
@@ -163,11 +188,7 @@ class MirrorCoupling:
             raise ValueError("meq.manta: the faces run from x = 0 to x = 1")
         self.knots = self.psi_n(self.faces)
         self.knots[0], self.knots[-1] = self.alpha, 1.0 - self.alpha
-        if superconvergent is None:
-            superconvergent = bool(self.config.get("Superconvergent", False))
-        if transport_degree is None and "TransportDegree" in self.config:
-            transport_degree = int(self.config["TransportDegree"])
-        self.superconvergent = superconvergent
+        self.superconvergent = bool(superconvergent)
         self.stated_degree = transport_degree
         self.star = numpy.empty(0)
         self.session = None
@@ -263,8 +284,8 @@ class MirrorCoupling:
     # ---- the solve ------------------------------------------------------
     def transport_degree(self, points):
         """MaNTA's degree k, fixed by the first Solve's points: its k + 1
-        basis nodes in every cell. A stated TransportDegree that disagrees is
-        refused here, naming both."""
+        basis nodes in every cell. A [configuration] PolynomialDegree that
+        disagrees is refused here, naming both."""
         cells = self.faces.size - 1
         count = numpy.asarray(points).size
         if count % cells != 0 or count // cells < 2:
@@ -272,8 +293,8 @@ class MirrorCoupling:
                              "k + 1 basis nodes of each cell MaNTA hands it")
         degree = count // cells - 1
         if self.stated_degree is not None and self.stated_degree != degree:
-            raise ValueError(f"meq.manta: [MEQEquilibrium] TransportDegree = {self.stated_degree}, but MaNTA's "
-                             f"first Solve hands {degree + 1} basis nodes a cell, its PolynomialDegree = {degree}")
+            raise ValueError(f"meq.manta: MaNTA's [configuration] PolynomialDegree = {self.stated_degree}, but its "
+                             f"first Solve hands {degree + 1} basis nodes a cell, degree {degree}")
         return degree
 
     def lines_for(self, points):
@@ -342,8 +363,8 @@ class MirrorCoupling:
             near = min((j for j in (i - 1, i) if 0 <= j < self.lines_x.size), key=lambda j: abs(self.lines_x[j] - p))
             if abs(self.lines_x[near] - p) > 1e-12:
                 hint = "" if self.superconvergent else (
-                    "; if MaNTA runs Superconvergent = true, its star nodes are asked for, and [MEQEquilibrium] "
-                    "says so (Superconvergent = true)")
+                    "; a star node, if MaNTA runs Superconvergent = true, which the coupling reads from the "
+                    "[configuration] its factory is handed")
                 raise ValueError(f"meq.manta: x = {p} is not one of the session's lines -- MaNTA's faces, the "
                                  "basis nodes of its first solve and, under its superconvergent scheme, the star "
                                  f"nodes -- and MEQ's geometry is served there only{hint}")
@@ -409,46 +430,36 @@ def response(coupling, answer, states, dp, points, weights, geometry_points):
 
 
 def coupling_from(config, faces, mesh_ready=False, table="MEQEquilibrium"):
-    """The coupling from what MaNTA's factory is handed, which depends on the
-    run's path. From a config file (runManta) it is the whole file: the
-    model's own table under ``table``, and ``configuration``, MaNTA's solver
-    keys, whose ``Superconvergent`` and ``PolynomialDegree`` (or its alias
-    ``Polynomial_degree``) are then the scheme and the degree -- a
-    [MEQEquilibrium] ``Superconvergent`` or ``TransportDegree`` that
-    disagrees is refused here, naming both. A restart's degree is the
-    file's, which the key need not state, so on a restart the key's degree
-    is not read and the first Solve's points fix k, as they do everywhere.
-    From a Runner dict it is the physics table with no solver keys: the
-    scheme is the model's own key, the degree the first Solve's points'."""
-    config = dict(config)
-    own = dict(config[table]) if table in config else config
-    solver = config.get("configuration")
-    superconvergent = transport_degree = None
-    if solver is not None:
-        superconvergent = bool(solver.get("Superconvergent", False))
-        if "Superconvergent" in own and bool(own["Superconvergent"]) != superconvergent:
-            raise ValueError(f"meq.manta: [{table}] Superconvergent = {str(bool(own['Superconvergent'])).lower()}, "
-                             f"but MaNTA's [configuration] Superconvergent = {str(superconvergent).lower()}")
-        # PolynomialDegree or its alias Polynomial_degree (MaNTA refuses both).
-        # A restart runs at the file's order (restartRunOrder()), which may
-        # differ from the key as written, so there the key states nothing and
-        # the first Solve's points alone fix k.
-        restart = bool(solver.get("restart", solver.get("Restart", False)))
-        degree = solver.get("PolynomialDegree", solver.get("Polynomial_degree"))
-        if degree is not None and not restart:
-            transport_degree = int(degree)
-            if "TransportDegree" in own and int(own["TransportDegree"]) != transport_degree:
-                raise ValueError(f"meq.manta: [{table}] TransportDegree = {int(own['TransportDegree'])}, but "
-                                 f"MaNTA's [configuration] PolynomialDegree = {transport_degree}")
-    return MirrorCoupling(own, faces, mesh_ready, superconvergent, transport_degree)
+    """The coupling from the config MaNTA hands a registered factory: the
+    whole config on both of its run paths, the model's own table under
+    ``table`` and every solver key under ``configuration`` (a Runner dict's
+    non-table entries put there by physicsConfigFromDict()). The scheme is
+    [configuration]'s ``Superconvergent``, false where absent; the degree
+    its ``PolynomialDegree`` (or the alias ``Polynomial_degree``), required
+    except on a restart, whose order is the file's (restartRunOrder()) and
+    which the first Solve's points alone fix."""
+    solver = _get(config, "configuration")
+    own = _get(config, table)
+    if solver is None or own is None:
+        raise ValueError(f"meq.manta: the factory is handed MaNTA's whole config, its [configuration] and the "
+                         f"model's [{table}]: pass the config factory( config, grid ) is given, not a table of it")
+    superconvergent = bool(_get(solver, "Superconvergent", False))
+    restart = bool(_get(solver, "restart", _get(solver, "Restart", False)))
+    degree = _get(solver, "PolynomialDegree", _get(solver, "Polynomial_degree"))
+    if restart:
+        degree = None
+    elif degree is None:
+        raise ValueError("meq.manta: MaNTA's [configuration] states no PolynomialDegree, which the coupling "
+                         "checks the first Solve's points against")
+    return MirrorCoupling(own, faces, mesh_ready, superconvergent, None if degree is None else int(degree))
 
 
 def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
     """A ``manta.EquilibriumModel`` over MirrorCoupling, ``response =
     Model``: what ``manta.registerEquilibriumModel("MEQ", factory)``'s
-    factory returns from ``factory(config, grid)``, ``config`` as MaNTA hands
-    it (coupling_from()) and ``grid`` a ``manta.Grid`` or its faces. Imports
-    manta here, so meq needs none otherwise."""
+    factory returns from ``factory(config, grid)``, ``config`` the whole
+    config MaNTA hands it (coupling_from()) and ``grid`` a ``manta.Grid`` or
+    its faces. Imports manta here, so meq needs none otherwise."""
     import manta
 
     faces = grid.cellBoundaries() if hasattr(grid, "cellBoundaries") else grid

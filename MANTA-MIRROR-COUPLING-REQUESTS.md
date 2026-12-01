@@ -24,13 +24,18 @@ What MEQ asks of the mirror case:
 ```python
 import meq                      # first: it binds OpenMP and MKL at import
 from meq import manta as meq_manta
-manta.registerEquilibriumModel(
-    "MEQ", lambda config, grid: meq_manta.model(config["MEQEquilibrium"], grid_faces(grid)))
+manta.registerEquilibriumModel("MEQ", lambda config, grid: meq_manta.model(config, grid))
 ```
+
+**The factory passes on the whole config it is handed**, on both run paths:
+the model reads its own `[MEQEquilibrium]` table and MaNTA's solver keys
+under `[configuration]` from it, each table indexed by name (a `TomlValue`
+missing a key at its top level searches its subtables, so no solver key is
+indexed on the whole config).
 
 with `EquilibriumModel = "MEQ"` and `FieldCoupling = "consistent"` (tier 0)
 or `"reduced"` (tier 1; the model declares `response = Model`). The model's
-`[MEQEquilibrium]` table:
+`[MEQEquilibrium]` table, which states nothing MaNTA's own keys state:
 
 | key | meaning |
 |---|---|
@@ -42,7 +47,14 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 | `ContentScale`, `EnergyScale`, `MomentumScale` | the case's units into SI (1 by default) |
 | `MirrorNodeCount` | the nodes per line, odd, fixed for the run |
 | `MirrorBandEdge`, `PolynomialDegree` | `α` (MEQ's 0.08 by default) and MEQ's degree (3, D8) |
-| `Superconvergent` | the run's scheme, on a Runner dict's path only. From a config file the factory is handed the whole file and the model reads `[configuration]`'s `Superconvergent` and `PolynomialDegree` (or `Polynomial_degree`), refusing a `[MEQEquilibrium]` value that disagrees at construction, naming both; on a restart the degree is the file's and the key's is not read. From a dict, which carries no solver keys, the scheme is this key (false by default). The degree `k` is never needed: the first `Solve`'s `k + 1` basis nodes a cell fix it, and any degree stated is checked against them there |
+
+**From MaNTA's `[configuration]`**, one source of truth: `Superconvergent`
+(false where absent) is the scheme, and `PolynomialDegree` (or its alias
+`Polynomial_degree`) the degree, required except on a restart, whose order is
+the restart file's (`restartRunOrder()`). The first `Solve`'s `k + 1` basis
+nodes a cell fix `k` on every path, and a `PolynomialDegree` that disagrees
+with them is refused there, naming both. A `[MEQEquilibrium]` that still sets
+`Superconvergent` or `TransportDegree` is refused, saying to delete them.
 
 ## 2. The label and the points
 
@@ -52,9 +64,7 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
   `Superconvergent`, at each cell's `k + 2` star nodes**
   (`Postprocessor::starPointsOn()`), where the transport physics and tier 1's
   `A_g` read it; the model places the star nodes from the grid and the degree
-  at its first `Solve`, exactly as MaNTA does. A model told `Superconvergent =
-  false` in a run that is superconvergent meets its first star node at
-  `Geometry` and refuses it with the key that fixes it. All of them are frozen for the run with the
+  at its first `Solve`, exactly as MaNTA does. All of them are frozen for the run with the
   rest of MEQ's extraction decisions, so the scalars' second `Geometry` call on
   the cached equilibrium and tier 1's one `applyResponse` at the star and basis
   nodes together are served; a call at any other point is refused by name.

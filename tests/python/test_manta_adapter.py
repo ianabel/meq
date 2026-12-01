@@ -53,7 +53,33 @@ TRANSPORT_DEGREE = 3
 CONFIG = {"Config": str(GF1), "Ions": ["deuterium", "carbon"], "Electron": "electron",
           "Charges": {"deuterium": 1.0, "carbon": 6.0},
           "Contents": {"deuterium": 0, "carbon": 1}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 4,
-          "MirrorNodeCount": NODES, "Superconvergent": True}
+          "MirrorNodeCount": NODES}
+
+#: The whole config, as MaNTA hands a registered factory on both run paths:
+#: its solver keys under [configuration], the model's own table beside them.
+WHOLE = {"configuration": {"PolynomialDegree": TRANSPORT_DEGREE, "Superconvergent": True},
+         "MEQEquilibrium": CONFIG}
+
+
+class TomlLike:
+    """MaNTA's TomlValue: __getitem__ only, and a key missing at a table's top
+    level searched for in its subtables -- why the coupling never indexes a
+    solver key on the whole config."""
+
+    def __init__(self, table):
+        self.table = table
+
+    def __getitem__(self, key):
+        if key in self.table:
+            value = self.table[key]
+            return TomlLike(value) if isinstance(value, dict) else value
+        for value in self.table.values():
+            if isinstance(value, dict):
+                try:
+                    return TomlLike(value)[key]
+                except KeyError:
+                    pass
+        raise KeyError(key)
 
 
 def faces():
@@ -98,7 +124,7 @@ def coupled():
     old = os.getcwd()
     os.chdir(here)
     try:
-        coupling = adapter.MirrorCoupling(CONFIG, faces(), mesh_ready=True)
+        coupling = adapter.coupling_from(WHOLE, faces(), mesh_ready=True)
         points, weights = nodes_and_weights()
         coupling.open(points)
         table = coupling.session.snapshot()
@@ -150,7 +176,7 @@ def test_the_adapter_is_a_fresh_session(coupled):
     """The adapter's solve is a fresh session's resolve on the adapter's
     inputs, opened the same way: the same state to the bit."""
     coupling, states, points, weights, answer, here = coupled
-    fresh_coupling = adapter.MirrorCoupling(CONFIG, faces(), mesh_ready=True)
+    fresh_coupling = adapter.coupling_from(WHOLE, faces(), mesh_ready=True)
     fresh_coupling.open(points)
     species, momentum = fresh_coupling.inputs(states, points, weights)
     fresh_coupling.session.resolve(species=species, angular_momentum=momentum)
@@ -186,81 +212,70 @@ def test_the_lines_are_the_faces_nodes_and_star_nodes():
     nodes (MaNTA's Postprocessor::starPointsOn()); without it the star
     nodes are not served."""
     points, weights = nodes_and_weights()
-    plain = adapter.MirrorCoupling({**CONFIG, "Superconvergent": False}, faces())
+    plain = adapter.MirrorCoupling(CONFIG, faces())
     expected = numpy.unique(numpy.concatenate([faces(), points]))
     assert numpy.array_equal(plain.lines_for(points), expected)
     star = adapter.star_points(faces(), TRANSPORT_DEGREE)
     assert star.size == CELLS * (TRANSPORT_DEGREE + 2)
-    superconvergent = adapter.MirrorCoupling(CONFIG, faces())
+    superconvergent = adapter.MirrorCoupling(CONFIG, faces(), superconvergent=True)
     assert numpy.array_equal(superconvergent.lines_for(points), numpy.unique(numpy.concatenate([expected, star])))
     # The degree is the first Solve's points', k + 1 a cell; a stated one
     # that disagrees is refused there, both named.
     assert superconvergent.transport_degree(points) == TRANSPORT_DEGREE
-    stated = adapter.MirrorCoupling({**CONFIG, "TransportDegree": TRANSPORT_DEGREE}, faces())
+    stated = adapter.MirrorCoupling(CONFIG, faces(), superconvergent=True, transport_degree=TRANSPORT_DEGREE)
     assert numpy.array_equal(stated.lines_for(points), superconvergent.lines_for(points))
     for scheme in (True, False):
-        wrong = adapter.MirrorCoupling({**CONFIG, "Superconvergent": scheme, "TransportDegree": 2}, faces())
-        with pytest.raises(ValueError, match="TransportDegree = 2, but .* PolynomialDegree = 3"):
+        wrong = adapter.MirrorCoupling(CONFIG, faces(), superconvergent=scheme, transport_degree=2)
+        with pytest.raises(ValueError, match=r"PolynomialDegree = 2, but its first Solve hands 4 basis nodes a "
+                                             r"cell, degree 3"):
             wrong.lines_for(points)
-    # A scheme stated off where MaNTA runs it on meets its first star node
-    # at Geometry, refused there with the key that fixes it.
+    # A scheme off where MaNTA asks for a star node is refused at Geometry,
+    # naming where the scheme is read.
     with pytest.raises(ValueError, match="Superconvergent = true"):
         plain.lines_x = plain.lines_for(points)
         plain.line_index(star[:1])
 
 
-def test_what_the_factory_is_handed_on_either_path():
-    """From a config file MaNTA hands the factory the whole file: the scheme
-    and the degree are its [configuration]'s (PolynomialDegree or its alias),
-    a [MEQEquilibrium] value that disagrees refused at construction, naming
-    both -- the degree not on a restart, whose order is the file's, the first
-    Solve's points fixing k there. From a Runner dict it hands the physics
-    table with no solver keys: the model's own key and the first Solve's
-    points."""
+def test_what_the_factory_is_handed():
+    """MaNTA hands a registered factory the whole config on both run paths,
+    its solver keys under [configuration]: the scheme is its Superconvergent
+    (false where absent) and the degree its PolynomialDegree or the alias
+    Polynomial_degree, required except on a restart, whose order is the
+    file's and which the first Solve's points fix. [MEQEquilibrium] does not
+    repeat them: a table that does is refused, saying to delete them. Read
+    one table at a time, as a TomlValue must be."""
     points, weights = nodes_and_weights()
-    own = {k: v for k, v in CONFIG.items() if k != "Superconvergent"}
     star = adapter.star_points(faces(), TRANSPORT_DEGREE)
-    whole = {"configuration": {"PolynomialDegree": TRANSPORT_DEGREE, "Superconvergent": True},
-             "MEQEquilibrium": own}
-    from_file = adapter.coupling_from(whole, faces())
-    assert from_file.superconvergent and from_file.stated_degree == TRANSPORT_DEGREE
-    assert numpy.array_equal(from_file.lines_for(points),
-                             numpy.unique(numpy.concatenate([faces(), points, star])))
-    off = adapter.coupling_from({"configuration": {"PolynomialDegree": TRANSPORT_DEGREE}, "MEQEquilibrium": own},
-                                faces())
-    assert not off.superconvergent
-    with pytest.raises(ValueError, match=r"Superconvergent = false, but MaNTA's \[configuration\] "
-                                         r"Superconvergent = true"):
-        adapter.coupling_from({**whole, "MEQEquilibrium": {**own, "Superconvergent": False}}, faces())
-    with pytest.raises(ValueError, match=r"TransportDegree = 2, but MaNTA's \[configuration\] "
-                                         r"PolynomialDegree = 3"):
-        adapter.coupling_from({**whole, "MEQEquilibrium": {**own, "TransportDegree": 2}}, faces())
-    # The file's degree, where the first Solve's points disagree with it.
-    wrong = adapter.coupling_from({**whole, "configuration": {"PolynomialDegree": 2, "Superconvergent": True}},
-                                  faces())
-    with pytest.raises(ValueError, match="TransportDegree = 2, but .* PolynomialDegree = 3"):
-        wrong.lines_for(points)
-    # The alias Polynomial_degree reads as PolynomialDegree.
-    alias = adapter.coupling_from({"configuration": {"Polynomial_degree": TRANSPORT_DEGREE, "Superconvergent": True},
-                                   "MEQEquilibrium": own}, faces())
-    assert alias.stated_degree == TRANSPORT_DEGREE
-    # A restart runs at the file's order: a [configuration] degree that
-    # differs is not refused at construction, and the first Solve's points
-    # fix k.
-    for key in ("restart", "Restart"):
-        restarted = adapter.coupling_from({"configuration": {"PolynomialDegree": 2, "Superconvergent": True,
-                                                             key: True},
-                                           "MEQEquilibrium": {**own, "TransportDegree": 3}}, faces())
-        assert restarted.stated_degree == 3
-        restarted = adapter.coupling_from({"configuration": {"PolynomialDegree": 2, "Superconvergent": True,
-                                                             key: True}, "MEQEquilibrium": own}, faces())
-        assert restarted.stated_degree is None
-        assert restarted.transport_degree(points) == TRANSPORT_DEGREE
-        assert numpy.array_equal(restarted.lines_for(points), from_file.lines_for(points))
-    # The dict's path: no [configuration], the model's own table.
-    from_dict = adapter.coupling_from(CONFIG, faces())
-    assert from_dict.superconvergent and from_dict.stated_degree is None
-    assert numpy.array_equal(from_dict.lines_for(points), from_file.lines_for(points))
+    for shape in (lambda c: c, TomlLike):
+        on = adapter.coupling_from(shape(WHOLE), faces())
+        assert on.superconvergent and on.stated_degree == TRANSPORT_DEGREE
+        assert numpy.array_equal(on.lines_for(points), numpy.unique(numpy.concatenate([faces(), points, star])))
+        off = adapter.coupling_from(shape({**WHOLE, "configuration": {"PolynomialDegree": TRANSPORT_DEGREE}}),
+                                    faces())
+        assert not off.superconvergent
+        alias = adapter.coupling_from(shape({**WHOLE, "configuration": {"Polynomial_degree": TRANSPORT_DEGREE}}),
+                                      faces())
+        assert alias.stated_degree == TRANSPORT_DEGREE
+        with pytest.raises(ValueError, match="no PolynomialDegree"):
+            adapter.coupling_from(shape({**WHOLE, "configuration": {"Superconvergent": True}}), faces())
+        for key in ("Superconvergent", "TransportDegree"):
+            with pytest.raises(ValueError, match=rf"\[MEQEquilibrium\] {key} is MaNTA's own key.*delete it"):
+                adapter.coupling_from(shape({**WHOLE, "MEQEquilibrium": {**CONFIG, key: 3}}), faces())
+        with pytest.raises(ValueError, match="whole config"):
+            adapter.coupling_from(shape(CONFIG), faces())
+        # A restart runs at the file's order: a [configuration] degree that
+        # differs is not refused at construction, and the first Solve's
+        # points fix k.
+        for restart in ("restart", "Restart"):
+            restarted = adapter.coupling_from(shape({**WHOLE, "configuration": {
+                "PolynomialDegree": 2, "Superconvergent": True, restart: True}}), faces())
+            assert restarted.stated_degree is None
+            assert restarted.transport_degree(points) == TRANSPORT_DEGREE
+            assert numpy.array_equal(restarted.lines_for(points), on.lines_for(points))
+        # A fresh run's degree that disagrees with the first Solve's points.
+        wrong = adapter.coupling_from(shape({**WHOLE, "configuration": {"PolynomialDegree": 2}}), faces())
+        with pytest.raises(ValueError, match="PolynomialDegree = 2"):
+            wrong.lines_for(points)
 
 
 def test_geometry_and_the_response_at_every_set_in_one_call(coupled):
@@ -397,8 +412,8 @@ def test_the_model_registers_with_manta(coupled):
     coupling, states, points, weights, answer, here = coupled
     theirs = numpy.asarray(manta.getPhysicsNodes(list(faces()), TRANSPORT_DEGREE, True))
     assert numpy.array_equal(adapter.star_points(faces(), TRANSPORT_DEGREE), theirs)
-    made = adapter.model(CONFIG, manta.Grid(list(faces())), mesh_ready=True)
+    made = adapter.model(WHOLE, manta.Grid(list(faces())), mesh_ready=True)
     assert isinstance(made, manta.EquilibriumModel)
-    manta.registerEquilibriumModel("MEQ", lambda config, grid: adapter.model(CONFIG, faces(), mesh_ready=True))
+    manta.registerEquilibriumModel("MEQ", lambda config, grid: adapter.model(config, grid, mesh_ready=True))
     equilibrium = made.Solve(states, points, weights, 0.0, None)
     assert numpy.array_equal(made.Geometry(equilibrium, points), answer.geometry(points))
