@@ -594,7 +594,12 @@ namespace
 		}
 #endif
 #ifdef MFEM_USE_MKL_PARDISO
-		if ( auto const *par = dynamic_cast<mfem::PardisoSolver const *>( &solver ) )
+		mfem::PardisoSolver const *par = dynamic_cast<mfem::PardisoSolver const *>( &solver );
+		// PARDISO on its thread count (setTraceSolverThreads()), the counts
+		// its own.
+		if ( auto const *held = dynamic_cast<ThreadedPardiso const *>( &solver ) )
+			par = &held->pardiso();
+		if ( par )
 		{
 			symbolic = par->GetNumSymbolicFactorizations();
 			numeric = par->GetNumNumericFactorizations();
