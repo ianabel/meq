@@ -26989,3 +26989,35 @@ only, as before. The cut rule's orders (2k + 4) are unchanged. The tests'
 mutation sensitivity was not measured. `CutBorderJacobian`'s cold diverted
 solves fail on 1747526 too (the X-point relocation cap, 0.100014 m against
 0.1 m, the same on `main`'s build).
+
+### M-601
+
+**MC-8, MEQ'S HALF: THE ADAPTER (`meq.manta`) IS A FRESH SESSION TO THE BIT,
+ITS `Π` MEQ'S BASIS TO ROUND-OFF, ITS RESPONSE ITS SOLVES DIFFERENCED.** Branch
+`manta/adapter`, double, `PythonMantaAdapter`: GF1 (e, D, C⁶⁺) at `k = 3`,
+MaNTA's mesh stood in for by 16 uniform cells in `x` with four Gauss–Legendre
+nodes a cell (81 lines: the 17 faces and 64 nodes), its state the table
+state's own contents and `L` at the nodes, `W = (3/2) T Ñ` from the files'
+temperatures.
+
+- **`Π` against MEQ's basis**: the moments of a Hermite content through
+  MaNTA's quadrature against `meq.content_moments`, 1.7e-15 of their scale;
+  the L2 projection of a Hermite function against itself, 1.8e-12.
+- **The adapter against a fresh session** resolved on its inputs: the state
+  equal to the bit. The adapter's solve takes 2 Newton steps from the table
+  state.
+- **`Π′` against `Π` differenced** (Richardson at 2e-3 and 4e-3): the
+  contents and `L` 6e-13 to 1.2e-12 of their scale, `T_i` 1.2e-9 and `T_e`
+  5.6e-10 beside a rungs' spread of 1.2e-7.
+- **`applyResponse` against the adapter's solves differenced** along a
+  direction moving every variable by a tenth of a sine or cosine (Richardson
+  at 1e-3 and 2e-3): every slot within MEQ's 5e-7 of its scale beside its
+  guard. The worst are `φ` at the nodes beside `s = 0`, 1.0e-6 to 1.4e-6
+  against a rungs' spread of 0.7e-6 to 1.3e-6: the quasineutrality root's
+  own noise over the step, their misses 2.8e-6 at a step of 5e-4 and 5.8e-6
+  at 2.5e-4, doubling as the step halves.
+- **With MaNTA's python on the path** (`MEQ_MANTA_PYTHONPATH`,
+  `../manta/build/release/python`), the model is a `manta.EquilibriumModel`,
+  registers by name, and its `Solve` and `Geometry` through MaNTA's base are
+  the adapter's to the bit.
+

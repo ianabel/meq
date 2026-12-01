@@ -1244,11 +1244,17 @@ PYBIND11_MODULE( _meq, m )
 		                  values.insert( values.end(), ( line.*column.member ).begin(), ( line.*column.member ).end() );
 		              out[ py::str( column.name ) ] = numbers( values, { count, nodes } );
 		          }
+		          // dR_mid/dpsi, which DM4's dR_mid/dx is ( 1 - 2 alpha ) span times.
+		          std::vector<double> slope;
+		          for ( meq::MirrorFieldLine const &line : family.lines )
+		              slope.push_back( line.rMidplanePrime );
+		          out[ "dR_midplane_dpsi" ] = numbers( slope, { count } );
 		          return out;
 		      },
 		      "A box mirror's open field lines at the session's own labels, under "
 		      "the _surfaces.nc's names: each per-line column shaped (lines,), R, Z, "
-		      "B and dR_dV shaped (lines, s), and s. No interpolation: the lines are "
+		      "B and dR_dV shaped (lines, s), and s; beside them dR_midplane_dpsi, "
+		      "R_midplane's psi-derivative, shaped (lines,). No interpolation: the lines are "
 		      "at the psi_n the session was given (mirror_lines), or the ones its "
 		      "first state decided." )
 		.def( "decisions", []( Snapshot const &s )

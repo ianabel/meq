@@ -1,0 +1,291 @@
+"""PythonMantaAdapter: meq.manta, MaNTA's EquilibriumModel over a
+content-driven meq.Session (MC-8, MEQ's half; MANTA-EQUILIBRIUM-PLAN.md
+section 4.7 and MC-8's row).
+
+On GF1 (tests/data/mirror-three-species.toml: electrons, deuterons and fully
+stripped carbon) at k = 3, the adapter's default, with MaNTA's mesh stood in
+for by 16 uniform cells in x and four Gauss-Legendre nodes a cell, and its
+state by the table state's own: each ion's content and L per unit x at the
+nodes (Snapshot.delivered_contents), W_s = ( 3/2 ) T_s N_s from the files'
+temperatures. Asserted:
+- the face-knot basis is meq::ContentBasis's: the moments of a Hermite
+  content by MaNTA's quadrature are meq.content_moments' to round-off, and
+  the L2 projection of a Hermite temperature returns it;
+- the adapter's solve is a fresh session's resolve on the same inputs, to
+  the bit (the theta pinch's pattern, MaNTA's python/Tests);
+- the geometry at the nodes and faces is the snapshot's lines', by DM4's and
+  route A's slot names, and a point that is no line is refused;
+- Pi' against central differences of Pi;
+- applyResponse against Richardson's extrapolation of the adapter's solves;
+- a content that is not positive is refused by name;
+- where `manta` imports (MaNTA's python on the path), the model registers
+  with MaNTA and answers through its EquilibriumModel base.
+In this process, which imports meq first (meq/__init__.py).
+"""
+
+import importlib.util
+import os
+import shutil
+
+import meq
+from meq import manta as adapter
+
+import numpy
+import pytest
+
+from harness import FIXTURES, fresh, run_binary
+
+GF1 = FIXTURES / "mirror-three-species.toml"
+TARGET = meq.DEFAULT_ACCURACY_TARGET
+EV = 1.602176634e-19
+CELLS = 16
+NODES = 65
+
+CONFIG = {"Config": str(GF1), "Ions": ["deuterium", "carbon"], "Electron": "electron",
+          "Charges": {"deuterium": 1.0, "carbon": 6.0},
+          "Contents": {"deuterium": 0, "carbon": 1}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 4,
+          "MirrorNodeCount": NODES}
+
+
+def faces():
+    return numpy.linspace(0.0, 1.0, CELLS + 1)
+
+
+def nodes_and_weights():
+    """Four Gauss-Legendre nodes a cell and their weights in x."""
+    g, w = numpy.polynomial.legendre.leggauss(4)
+    f = faces()
+    points, weights = [], []
+    for a, b in zip(f[:-1], f[1:]):
+        points += list(0.5 * (a + b) + 0.5 * (b - a) * g)
+        weights += list(0.5 * (b - a) * w)
+    return numpy.array(points), numpy.array(weights)
+
+
+def file_temperature(name, psi_n):
+    """A file's temperature in J at psi_n, its own cubic Hermite in Psi."""
+    rows = numpy.array([[float(t) for t in line.split()[:3]]
+                        for line in open(FIXTURES.parent.parent / "examples" / name)
+                        if line.strip() and not line.startswith("#")])
+    psi = 1.0 - numpy.asarray(psi_n)
+    i = numpy.clip(numpy.searchsorted(rows[:, 0], psi) - 1, 0, len(rows) - 2)
+    h = rows[i + 1, 0] - rows[i, 0]
+    t = (psi - rows[i, 0]) / h
+    value = ((2 * t**3 - 3 * t**2 + 1) * rows[i, 1] + h * (t**3 - 2 * t**2 + t) * rows[i, 2]
+             + (-2 * t**3 + 3 * t**2) * rows[i + 1, 1] + h * (t**3 - t**2) * rows[i + 1, 2])
+    return EV * value
+
+
+@pytest.fixture(scope="module")
+def coupled():
+    """The adapter opened on GF1 at MaNTA's faces and nodes, the table
+    state's contents as MaNTA's state, and one solve."""
+    mesh = fresh("manta/mesh")
+    assert run_binary(GF1, mesh, wrapper=True) == 0
+    here = fresh("manta/run")
+    for one in mesh.iterdir():
+        if one.suffix in (".msh", ".meq-mesh"):
+            shutil.copy(one, here / one.name)
+    old = os.getcwd()
+    os.chdir(here)
+    try:
+        coupling = adapter.MirrorCoupling(CONFIG, faces(), mesh_ready=True)
+        points, weights = nodes_and_weights()
+        coupling.open(points)
+        table = coupling.session.snapshot()
+        index = coupling.line_index(points)
+        scale = 1.0 - 2.0 * coupling.alpha
+        nd = scale * numpy.asarray(table.delivered_contents["deuterium"])[index]
+        nc = scale * numpy.asarray(table.delivered_contents["carbon"])[index]
+        momentum = scale * numpy.asarray(table.delivered_angular_momentum)[index]
+        psi = coupling.psi_n(points)
+        ti = file_temperature("mirror-three-species-T-ion.dat", psi)
+        te = file_temperature("mirror-three-species-T-electron.dat", psi)
+        variables = numpy.column_stack([nd, nc, 1.5 * ti * (nd + nc), 1.5 * te * (nd + 6.0 * nc), momentum])
+        states = {"Variable": variables}
+        answer = coupling.solve(states, points, weights)
+        yield coupling, states, points, weights, answer, here
+    finally:
+        os.chdir(old)
+
+
+def test_the_basis_is_meqs():
+    """The moments of a Hermite content per unit psi_n, read through MaNTA's
+    quadrature of its content per unit x, are meq.content_moments' to
+    round-off; and the L2 projection of a Hermite function returns its
+    values and slopes at the faces."""
+    coupling = adapter.MirrorCoupling(CONFIG, faces())
+    points, weights = nodes_and_weights()
+    knots = coupling.knots
+    value = 2.0 + numpy.sin(3.0 * knots)
+    slope = 3.0 * numpy.cos(3.0 * knots)
+    entries = numpy.empty(2 * knots.size)
+    entries[0::2], entries[1::2] = value, slope
+    at = adapter.hermite_basis(knots, coupling.psi_n(points)) @ entries
+    mine = coupling.moments((1.0 - 2.0 * coupling.alpha) * at, points, weights)
+    theirs = meq.content_moments(meq.BandTable(list(knots), value, slope), coupling.alpha)
+    reference = numpy.empty_like(mine)
+    reference[0::2], reference[1::2] = theirs.value, theirs.derivative
+    miss = numpy.max(numpy.abs(mine - reference)) / numpy.max(numpy.abs(reference))
+    print(f"  the moments against meq.content_moments: {miss:.3e}")
+    assert miss <= 64 * numpy.finfo(float).eps
+    back = coupling.projection(at, points, weights)
+    miss = numpy.max(numpy.abs(back - entries)) / numpy.max(numpy.abs(entries))
+    print(f"  the projection of a Hermite function against itself: {miss:.3e}")
+    assert miss <= 1.0e4 * numpy.finfo(float).eps
+
+
+def test_the_adapter_is_a_fresh_session(coupled):
+    """The adapter's solve is a fresh session's resolve on the adapter's
+    inputs, opened the same way: the same state to the bit."""
+    coupling, states, points, weights, answer, here = coupled
+    fresh_coupling = adapter.MirrorCoupling(CONFIG, faces(), mesh_ready=True)
+    fresh_coupling.open(points)
+    species, momentum = fresh_coupling.inputs(states, points, weights)
+    fresh_coupling.session.resolve(species=species, angular_momentum=momentum)
+    theirs = fresh_coupling.session.snapshot()
+    print(f"  {answer.snapshot.newton_iterations} Newton steps from the table state")
+    assert numpy.array_equal(answer.snapshot.state, theirs.state)
+
+
+def test_the_geometry_is_the_lines(coupled):
+    """At the nodes and the faces the geometry is the snapshot's lines, by
+    slot name; elsewhere it is refused."""
+    coupling, states, points, weights, answer, here = coupled
+    at = numpy.concatenate([points, faces()])
+    g = answer.geometry(at)
+    names = coupling.slot_names()
+    assert g.shape == (len(names), at.size)
+    lines = answer.snapshot.lines()
+    index = coupling.line_index(at)
+    row = {name: k for k, name in enumerate(names)}
+    assert numpy.array_equal(g[row["Vprime"]], lines["V_prime"][index])
+    assert numpy.array_equal(g[row["B_j_0"]], lines["B"][index, 0])
+    assert numpy.array_equal(g[row[f"R_j_{NODES - 1}"]], lines["R"][index, -1])
+    content = answer.snapshot.content_lines
+    assert numpy.array_equal(g[row["omega"]], content["omega"][index])
+    assert numpy.array_equal(g[row["n_j_carbon_32"]], content["n_j"]["carbon"][index, 32])
+    with pytest.raises(ValueError, match="not one of the session's lines"):
+        answer.geometry([0.5 * (points[0] + points[1])])
+
+
+def direction_of(coupling, points):
+    """A direction of MaNTA's state: each content and L shaped by a tenth of
+    a sine, the energies by a tenth of a cosine."""
+    x = numpy.asarray(points)
+    return lambda states: {"Variable": numpy.column_stack([
+        0.1 * numpy.sin(3.0 * x) * states["Variable"][:, 0], -0.1 * numpy.sin(2.0 * x) * states["Variable"][:, 1],
+        0.1 * numpy.cos(2.5 * x) * states["Variable"][:, 2], 0.1 * numpy.cos(3.5 * x) * states["Variable"][:, 3],
+        0.1 * numpy.sin(2.0 * x) * states["Variable"][:, 4]])}
+
+
+def test_pi_prime_is_pi_differenced(coupled):
+    """Pi' dp against Richardson's extrapolation of central differences of
+    Pi: the moments exact (linear), the temperatures' projections to
+    round-off over the step."""
+    coupling, states, points, weights, answer, here = coupled
+    dp = direction_of(coupling, points)(states)
+    exact = coupling.direction(states, dp, points, weights)
+
+    def flat(species, momentum):
+        out = []
+        for name in coupling.ions:
+            m = species[name]["maxwellians"][0]
+            out.append(numpy.concatenate([m["content"].value, m["content"].derivative]))
+        out.append(numpy.concatenate([momentum.value, momentum.derivative]))
+        ti = species[coupling.ions[0]]["maxwellians"][0]["temperature"]
+        te = species[coupling.electron]["maxwellians"][0]["temperature"]
+        out.append(numpy.concatenate([ti.value, ti.derivative]))
+        out.append(numpy.concatenate([te.value, te.derivative]))
+        return out
+
+    def at(h):
+        moved = {"Variable": states["Variable"] + h * dp["Variable"]}
+        return flat(*coupling.inputs(moved, points, weights))
+
+    e = 2.0e-3
+    rungs = [at(2 * e), at(-2 * e), at(e), at(-e)]
+    mine = [numpy.concatenate([exact["contents"][n].value, exact["contents"][n].derivative]) for n in coupling.ions]
+    mine.append(numpy.concatenate([exact["angular_momentum"].value, exact["angular_momentum"].derivative]))
+    mine.append(numpy.concatenate([exact["ion_temperature"].value, exact["ion_temperature"].derivative]))
+    mine.append(numpy.concatenate([exact["electron_temperature"].value, exact["electron_temperature"].derivative]))
+    for k, name in enumerate(coupling.ions + ["L", "T_i", "T_e"]):
+        a2, b2, a1, b1 = (r[k] for r in rungs)
+        richardson = (4.0 * (a1 - b1) / (2 * e) - (a2 - b2) / (4 * e)) / 3.0
+        scale = numpy.max(numpy.abs(mine[k]))
+        miss = numpy.max(numpy.abs(richardson - mine[k]))
+        # The ladder's own spread, and each rung's rounding over the step.
+        spread = numpy.max(numpy.abs((a1 - b1) / (2 * e) - (a2 - b2) / (4 * e)))
+        guard = 16 * numpy.finfo(float).eps * max(numpy.max(numpy.abs(r[k])) for r in rungs) / e
+        print(f"  Pi' {name}: {miss / scale:.3e} of its scale, the spread {spread / scale:.3e}, "
+              f"the rounding {guard / scale:.3e}")
+        assert miss <= spread + guard, name
+
+
+def test_the_response_is_the_solves_differenced(coupled):
+    """applyResponse's G' dp against Richardson's extrapolation of the
+    adapter's solves at -+ 1e-3 and -+ 2e-3 of dp, each slot to MEQ's
+    accuracy target of its own scale beside its ladder's spread and a
+    round-off guard (ContentResponse's bound, MEASUREMENTS.md M-597). phi at
+    the nodes beside s = 0 carries the quasineutrality root's own noise,
+    which the difference carries over its step, doubling as it halves
+    (MEASUREMENTS.md M-601)."""
+    coupling, states, points, weights, answer, here = coupled
+    dp = direction_of(coupling, points)(states)
+    exact = adapter.response(coupling, answer, states, dp, points, weights, points)
+    eps = 1.0e-3
+    served = []
+    for e in (2 * eps, -2 * eps, eps, -eps):
+        moved = {"Variable": states["Variable"] + e * dp["Variable"]}
+        served.append(coupling.solve(moved, points, weights, answer).geometry(points))
+    a2, b2, a1, b1 = served
+    richardson = (4.0 * (a1 - b1) / (2 * eps) - (a2 - b2) / (4 * eps)) / 3.0
+    spread = numpy.abs((a1 - b1) / (2 * eps) - (a2 - b2) / (4 * eps))
+    size = numpy.max(numpy.abs(numpy.stack(served)), axis=0)
+    over = []
+    worst = []
+    for k, name in enumerate(coupling.slot_names()):
+        scale = numpy.max(numpy.abs(exact[k]))
+        if scale == 0.0:
+            continue
+        miss = numpy.max(numpy.abs(richardson[k] - exact[k]))
+        guard = max(16 * numpy.finfo(float).eps * numpy.max(size[k]) / eps, numpy.max(spread[k]))
+        worst.append((miss / scale, name, guard / scale))
+        if miss > TARGET * scale + guard:
+            over.append(f"{name} {miss / scale:.3e} (guard {guard / scale:.3e})")
+    worst.sort(reverse=True)
+    print("  G' dp against the solves differenced, the worst slots:",
+          ", ".join(f"{n} {m:.2e} (guard {g:.1e})" for m, n, g in worst[:10]))
+    assert not over, "over MEQ's target beside the guard: " + ", ".join(over)
+
+
+def test_a_content_that_is_not_positive_is_refused(coupled):
+    coupling, states, points, weights, answer, here = coupled
+    bad = {"Variable": states["Variable"].copy()}
+    bad["Variable"][3, 1] = 0.0
+    with pytest.raises(ValueError, match="'carbon'"):
+        coupling.inputs(bad, points, weights)
+
+
+def _manta_with_models():
+    """MaNTA's python, where it is on the path and has EquilibriumModel."""
+    if importlib.util.find_spec("manta") is None:
+        return False
+    import manta
+    return hasattr(manta, "EquilibriumModel")
+
+
+@pytest.mark.skipif(not _manta_with_models(),
+                    reason="no manta with EquilibriumModel imports here: MaNTA's build/release/python is not on "
+                           "the path")
+def test_the_model_registers_with_manta(coupled):
+    """The model is a manta.EquilibriumModel: it registers by name, declares
+    its slots, and answers Solve and Geometry through MaNTA's base."""
+    import manta
+
+    coupling, states, points, weights, answer, here = coupled
+    made = adapter.model(CONFIG, faces(), mesh_ready=True)
+    assert isinstance(made, manta.EquilibriumModel)
+    manta.registerEquilibriumModel("MEQ", lambda config, grid: adapter.model(CONFIG, faces(), mesh_ready=True))
+    equilibrium = made.Solve(states, points, weights, 0.0, None)
+    assert numpy.array_equal(made.Geometry(equilibrium, points), answer.geometry(points))

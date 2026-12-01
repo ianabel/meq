@@ -687,6 +687,22 @@ node on `(value, slope)`, and its transpose the same blocks transposed. A node
 with `Ñ_s ≤ 0` is a throw, never a clamped temperature. The contents `Ñ_s`, `L`,
 `q` pass through unchanged as the right-hand sides of §4.8's rows.
 
+**Built, MEQ's half** (`python/meq/manta.py`, `PythonMantaAdapter`): `meq.manta.model( config, faces )`
+is a `manta.EquilibriumModel` with `response = Model` over `MirrorCoupling`,
+which holds one content-driven `meq.Session` at `k = 3`. Its lines are
+MaNTA's faces and the basis nodes of its first `Solve`, frozen for the run,
+so `Geometry` reads the snapshot at those points exactly and refuses any
+other by name. Its slots are DM4's and route A's outputs by name, the node
+slots one a node (`R_j_<i>`, `B_j_<i>`, `phi_j_<i>`, `n_j_<s>_<i>`). `Π` takes
+each ion's content and `L` per unit `x` to their moments against MEQ's
+face-knot basis with MaNTA's own quadrature (the face values through
+`meq.content_moments` the fallback), and `T_s = (2/3) W_s/Ñ_s` at the nodes to
+its L2 projection on the same space, one `T_i` (Q6); a content that is not
+positive is refused. `Π′` is the same maps linearised, and `applyResponse`
+re-poses the session at the equilibrium asked about before reading its
+response. MaNTA's half, the mirror case reading the slots, is requested in
+`MANTA-MIRROR-COUPLING-REQUESTS.md`.
+
 ### 4.8 `manta/content-solve` — the equilibrium that reproduces MaNTA's contents
 
 **The problem.** Given MaNTA's contents on its label grid — `Ñ_s = V'⟨n_s⟩`,
@@ -1096,7 +1112,7 @@ to MC-4; MaNTA's run as a function of its state needs MC-7.
 | **MC-5** | **`∂R/∂T` and `J^{-1}` on the box**: `requireTableDerivative()` reads cut elements through a `CutReading` with no edge term; §4.3's session half | `TableDerivative`'s differenced columns on the mirror box at `j = 0` and `j ≥ 1` on the cut rule, the transpose to round-off; a `LinearisedSolve` box case, the retained tangent with both label rows against two converged session solves at `ψ`'s rates (M-373, M-375's pattern); `linearisedInverseNorm()` along GF1's density ramp (DM5) |
 | **MC-6** | **`E'` on the open lines** (`manta/shape-derivative`): the derivative of `extractMirrorGeometry()` with MC-1's decisions frozen — the samples' roots along their frozen normals, each node's position and `B_j` through `δψ̃`, `δq̃`, the halves' lengths, `V′`, and each end's clip along its fitted polygon | `E'` against a central difference of a frozen extraction to its truncation; `E'^T` by the dot-product test; frozen equal to free where no decision changes; `G′ dp` composed with MC-5 against MC-2's differenced `G`. `ψ̃` and `q̃` are linear in `( ψ*, q*, ψ̂ )`, and `ψ*`, `q*` in the state only at fixed `τ`: under the following `τ` the reconstruction's `dτ/dψ` is owed first |
 | **MC-7** | **The content-driven solve on the mirror, route A** (`manta/route-a`, §8.5): MEQ runs the line solve inside its one Newton — each ion's `n̂_s` and `ω` on MaNTA's face-knot basis as border unknowns, `φ` the quasineutrality root at every point, `n̂_e` quasineutrality's — from MaNTA's content and angular-momentum moments and `T_e`, `T_i`; the rows Galerkin on MaNTA's band | the contents reproduced from the vacuum, Newton quadratic, on both rules and under the following `τ`; quasineutrality at every point to round-off and `φ = 0` on the gauge's crossing; the step's pieces and the point reading against their ladders; `linearise()` against differenced solves; through a session; the gate against mirror-physics' `solve_line` to round-off (§8.5.8). **Met**, the gate's numbers in §8.5.8 (→ **[M-597](MEASUREMENTS.md#m-597)**) |
-| **MC-8** | **The adapter on `MirrorPlasma`** (`manta/adapter`): the Python `EquilibriumModel` with DM4's slots and route A's outputs; on MaNTA's side the case declares its slots, takes DM1's `x` and hands its contents as moments (requests to its owner) | §6's coupled acceptance on DM5's point: tier 0, tier 1 differenced and tier 1 MEQ's own reach one steady state to the integration error, with the equilibrium-solve counts; the loose loop's fixed point (PY-6) the reference where it converges. **MEQ's half of tier 1 is built** in route A's inputs: `G′ dp` on a content-driven session (`Run::applyResponse()`, `meq.Session.apply_response()`) along `δÑ_s`, `δL̃`, `δT_e` and `δT_i`, returning DM4's slots and route A's outputs, every direction through one factorisation, against differenced resolves at MEQ's accuracy target and the module against the C++ call to the bit (→ **[M-597](MEASUREMENTS.md#m-597)**); at the held state, not yet at a snapshot (§4.3, `TODO`) |
+| **MC-8** | **The adapter on `MirrorPlasma`** (`manta/adapter`): the Python `EquilibriumModel` with DM4's slots and route A's outputs; on MaNTA's side the case declares its slots, takes DM1's `x` and hands its contents as moments (requests to its owner) | §6's coupled acceptance on DM5's point: tier 0, tier 1 differenced and tier 1 MEQ's own reach one steady state to the integration error, with the equilibrium-solve counts; the loose loop's fixed point (PY-6) the reference where it converges. **MEQ's half of tier 1 is built** in route A's inputs: `G′ dp` on a content-driven session (`Run::applyResponse()`, `meq.Session.apply_response()`) along `δÑ_s`, `δL̃`, `δT_e` and `δT_i`, returning DM4's slots and route A's outputs, every direction through one factorisation, against differenced resolves at MEQ's accuracy target and the module against the C++ call to the bit (→ **[M-597](MEASUREMENTS.md#m-597)**); at the held state, the adapter re-posing it at the equilibrium asked about (§4.3, `TODO`). **MEQ's adapter is built** (§4.7, `PythonMantaAdapter`): the model against a fresh session to the bit, its geometry the snapshot's lines by slot name, `Π′` against `Π` differenced, `applyResponse` against its own solves differenced at MEQ's accuracy target, and the model registered with MaNTA's `EquilibriumModel`. **Open: MaNTA's half** (`MANTA-MIRROR-COUPLING-REQUESTS.md`) and then §6's coupled acceptance |
 
 **Deferred under the mirror focus**, being the tokamak's: CE-2 to CE-5 and
 CE-7 (the limited and diverted machines, the X-point, the sweeps, the

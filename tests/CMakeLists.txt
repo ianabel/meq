@@ -1421,6 +1421,23 @@ if(TARGET _meq)
 			"${CMAKE_SOURCE_DIR}/tests/python/test_session.py")
 	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandEdge PythonSession PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
+	# PythonMantaAdapter: meq.manta, MaNTA's EquilibriumModel over a
+	# content-driven session (MC-8, MEQ's half). Its registration case runs
+	# where MaNTA's python is on the path -- MEQ_MANTA_PYTHONPATH, a MaNTA
+	# build's python/ (../../manta/build/release/python here) -- and skips
+	# loudly elsewhere.
+	set(MEQ_MANTA_PYTHONPATH "" CACHE PATH
+		"A MaNTA build's python/ directory, for PythonMantaAdapter's registration case; empty skips it")
+	set(_meq_manta_path "")
+	if(MEQ_MANTA_PYTHONPATH)
+		set(_meq_manta_path ":${MEQ_MANTA_PYTHONPATH}")
+	endif()
+	add_test(NAME PythonMantaAdapter
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider
+			"${CMAKE_SOURCE_DIR}/tests/python/test_manta_adapter.py")
+	set_tests_properties(PythonMantaAdapter PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python${_meq_manta_path};PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
+
 	# PythonResponse: meq.Session.apply_response(), MC-8's tier-1 response,
 	# against the C++ call to the bit (ContentResponse's probe, run by name)
 	# and against differenced resolves. MKL_CBWR=COMPATIBLE in both
