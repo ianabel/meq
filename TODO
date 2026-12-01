@@ -133,6 +133,26 @@ Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-6).
   single-precision round's (M-479, M-481): the fix belongs there.
 
 ================================================================================
+Single precision: MC-5's table derivative and the mirror's table response are red in single
+Raised 2026-12-01, the merge gate on main fa57c96 (manta/table-derivative's
+TableDerivative and manta/shape-derivative's MirrorTableResponse).
+================================================================================
+
+  POSTPONED WITH THE REST OF THE SINGLE-PRECISION WORK (the user's parking of
+  2026-11-25). Both are built and measured in double only. In the single
+  build:
+  - TableDerivative's everyColumnIsTheDifferenceOfTheResidualWithoutABorder
+    (the rotating source, tables in psi): every assembled column misses its
+    central difference, the difference of a float residual over the step;
+  - MirrorTableResponse's onTheCutRuleUnderTheSessionsTau: the adjoint pair
+    < w, (dR/dT) d > against < (dR/dT)^T w, d > misses 4096 eps of its sum,
+    1e-9 to 4e-9 against 1e-14 to 2e-14 -- the bound is double's epsilon,
+    which in single is not the format's.
+  What they owe there, with the same cases and the format's own bounds: the
+  columns against a difference whose step and rounding are single's, and the
+  pair at the format's epsilon.
+
+================================================================================
 Single precision: MC-7's content-driven solve, route A, has not been run in single
 Raised 2026-11-30, on manta/route-a (MEASUREMENTS.md M-597).
 ================================================================================

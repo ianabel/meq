@@ -392,6 +392,9 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 		double error, scale, guard;
 	};
 	std::vector<SlotMiss> slotMisses;
+	// Each direction's differenced states at -+ 2 eps: the warm starts the
+	// noise is sampled from.
+	std::vector<std::shared_ptr<meq::EquilibriumSnapshot const>> moved;
 	auto richardson = [ & ]( double a2, double b2, double a1, double b1 )
 	{
 		return ( 4.0*( a1 - b1 )/( 2.0*eps ) - ( a2 - b2 )/( 4.0*eps ) )/3.0;
@@ -407,6 +410,8 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 			std::shared_ptr<meq::EquilibriumSnapshot const> const s = run->snapshot();
 			states.push_back( s->state );
 			served.push_back( servedSlots( *s, alpha ) );
+			if ( std::abs( e ) > 1.5*eps )
+				moved.push_back( s );
 		}
 
 		// The state's response.
@@ -464,32 +469,37 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 	 * THE BOUNDS: MEQ's accuracy target of each response's scale, beside the
 	 * resolves' own noise over the difference's step. Each resolve lands on
 	 * the discrete answer to its conditioning times round-off, not to the
-	 * bit, and Richardson's combination carries a quantity's noise times
-	 * 1.5/eps into the difference. The noise is measured: the base resolved
-	 * again from the last differenced state (the last direction at -eps),
-	 * against the base resolved from the table state -- the state's, and each
-	 * served slot's, whose line extraction carries its own.
+	 * bit -- by a different amount from each start, and at each thread
+	 * count, PARDISO threading its factorisation -- and Richardson's
+	 * combination carries a quantity's noise times 1.5/eps into the
+	 * difference, its four coefficients' magnitudes summed. The noise is
+	 * measured at the thread count the test runs at: the base resolved again
+	 * from each direction's differenced states at -+ 2 eps, its worst departure
+	 * from the base resolved from the table state, the state's and each
+	 * served slot's (whose line extraction carries its own).
 	 */
-	BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved );
-	std::vector<double> const again = run->snapshot()->state;
-	std::vector<std::vector<double>> const servedAgain = servedSlots( *run->snapshot(), alpha );
 	std::vector<std::vector<double>> const servedBase = servedSlots( *at, alpha );
 	double noise = 0.0;
-	for ( std::size_t i = 0; i < again.size(); ++i )
-		noise = std::max( noise, std::abs( again[ i ] - at->state[ i ] ) );
+	std::vector<double> slotNoise( slotCount, 0.0 );
+	for ( std::shared_ptr<meq::EquilibriumSnapshot const> const &start : moved )
+	{
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), start ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const again = run->snapshot();
+		for ( std::size_t i = 0; i < again->state.size(); ++i )
+			noise = std::max( noise, std::abs( again->state[ i ] - at->state[ i ] ) );
+		std::vector<std::vector<double>> const servedAgain = servedSlots( *again, alpha );
+		for ( std::size_t k = 0; k < slotCount; ++k )
+			for ( std::size_t m = 0; m < servedBase[ k ].size(); ++m )
+				slotNoise[ k ] = std::max( slotNoise[ k ], std::abs( servedAgain[ k ][ m ] - servedBase[ k ][ m ] ) );
+	}
 	double const guard = 1.5*noise/eps;
-	std::printf( "  the base resolved from a differenced state against the base: %.3e, dx's noise guard %.3e\n", noise,
-	             guard );
+	std::printf( "  the base resolved from %zu differenced states against the base: %.3e, dx's noise guard %.3e\n",
+	             moved.size(), noise, guard );
 	for ( std::size_t d = 0; d < dxMisses.size(); ++d )
 		BOOST_TEST( dxMisses[ d ].first <= meq::defaultAccuracyTarget*dxMisses[ d ].second + guard,
 		            directions[ d ].name << ": dx, " << dxMisses[ d ].first/dxMisses[ d ].second << " of its scale" );
-	std::vector<double> slotNoise( slotCount, 0.0 );
 	for ( std::size_t k = 0; k < slotCount; ++k )
-	{
-		for ( std::size_t m = 0; m < servedBase[ k ].size(); ++m )
-			slotNoise[ k ] = std::max( slotNoise[ k ], std::abs( servedAgain[ k ][ m ] - servedBase[ k ][ m ] ) );
 		std::printf( "    %-24s noise %.3e, its guard %.3e\n", slotName[ k ], slotNoise[ k ], 1.5*slotNoise[ k ]/eps );
-	}
 	for ( SlotMiss const &miss : slotMisses )
 		BOOST_TEST( miss.error <= meq::defaultAccuracyTarget*miss.scale
 		                          + std::max( miss.guard, 1.5*slotNoise[ miss.kind ]/eps ),

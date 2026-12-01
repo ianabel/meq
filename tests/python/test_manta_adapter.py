@@ -352,22 +352,37 @@ def test_the_response_is_the_solves_differenced(coupled):
     """applyResponse's G' dp against Richardson's extrapolation of the
     adapter's solves at -+ 1e-3 and -+ 2e-3 of dp, each slot to MEQ's
     accuracy target of its own scale beside its ladder's spread and a
-    round-off guard (ContentResponse's bound, MEASUREMENTS.md M-597). phi at
-    the nodes beside s = 0 carries the quasineutrality root's own noise,
+    round-off guard (ContentResponse's bound, MEASUREMENTS.md M-597) and the
+    solves' own noise, measured at the thread count the test runs at. phi at
+    the nodes beside s = 0 carries the quasineutrality root's stopping noise,
     which the difference carries over its step, doubling as it halves
     (MEASUREMENTS.md M-601)."""
     coupling, states, points, weights, answer, here = coupled
     dp = direction_of(coupling, points)(states)
     exact = adapter.response(coupling, answer, states, dp, points, weights, points)
     eps = 1.0e-3
-    served = []
+    served, answers = [], []
     for e in (2 * eps, -2 * eps, eps, -eps):
         moved = {"Variable": states["Variable"] + e * dp["Variable"]}
-        served.append(coupling.solve(moved, points, weights, answer).geometry(points))
+        answers.append(coupling.solve(moved, points, weights, answer))
+        served.append(answers[-1].geometry(points))
     a2, b2, a1, b1 = served
     richardson = (4.0 * (a1 - b1) / (2 * eps) - (a2 - b2) / (4 * eps)) / 3.0
     spread = numpy.abs((a1 - b1) / (2 * eps) - (a2 - b2) / (4 * eps))
     size = numpy.max(numpy.abs(numpy.stack(served)), axis=0)
+    # The solves' own noise at this thread count: the base solved again from
+    # each differenced answer, its worst departure from the base's slots,
+    # which Richardson's combination carries times 1.5/eps (its four
+    # coefficients' magnitudes summed). Each solve lands on the discrete
+    # answer to its conditioning times round-off -- phi beside s = 0 to the
+    # quasineutrality root's stopping test -- differently from each start
+    # and at each thread count.
+    base = answer.geometry(points)
+    noise = numpy.zeros(base.shape[0])
+    for start in answers:
+        again = coupling.solve(states, points, weights, start).geometry(points)
+        noise = numpy.maximum(noise, numpy.max(numpy.abs(again - base), axis=1))
+    coupling.solve(states, points, weights, answer)
     over = []
     worst = []
     for k, name in enumerate(coupling.slot_names()):
@@ -375,7 +390,8 @@ def test_the_response_is_the_solves_differenced(coupled):
         if scale == 0.0:
             continue
         miss = numpy.max(numpy.abs(richardson[k] - exact[k]))
-        guard = max(16 * numpy.finfo(float).eps * numpy.max(size[k]) / eps, numpy.max(spread[k]))
+        guard = max(16 * numpy.finfo(float).eps * numpy.max(size[k]) / eps, numpy.max(spread[k]),
+                    1.5 * noise[k] / eps)
         worst.append((miss / scale, name, guard / scale))
         if miss > TARGET * scale + guard:
             over.append(f"{name} {miss / scale:.3e} (guard {guard / scale:.3e})")
