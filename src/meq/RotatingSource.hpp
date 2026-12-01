@@ -655,6 +655,26 @@ namespace meq
 			 */
 			void fSlopes( double radius, double z, double psi, double &dFdR, double &dFdZ ) const;
 
+			/// f(), dFdPsi() and fSlopes() at one point: evaluate()'s answer.
+			struct PointEvaluation
+			{
+				double f = 0.0;
+				double dFdPsi = 0.0;
+				double dFdR = 0.0;
+				double dFdZ = 0.0;
+			};
+
+			/**
+			 * f(), dFdPsi() AND, WITH @a slopes, fSlopes() AT ONE POINT, FROM ONE
+			 * READ OF THE PROFILES, ONE CLOSURE AND ONE PRESSURE -- each equal to
+			 * the separate call's to the bit, since those three are this. What a
+			 * caller reading F and its derivatives at the same point calls (the
+			 * cut rule's inside points, NormalisedRotatingSource::
+			 * evaluateInsidePlasma()): the separate calls would each read every
+			 * profile, solve the closure and sum the pressure again.
+			 */
+			void evaluate( double radius, double z, double psi, PointEvaluation &out, bool slopes = true ) const;
+
 			/// Every species' temperature and density, omega and g g'.
 			void tableReach( double psiLow, double psiHigh, TableReach &out ) const override;
 
@@ -743,10 +763,17 @@ namespace meq
 			Samples<double> sampleAt( double psi ) const;
 
 			State stateAt( double radius, double psi ) const;
+			// The closure on @a x, the profiles' samples at psi, and
+			// requireBoltzmannFinite(): what stateAt() and evaluate() read.
+			State stateFrom( Samples<double> const & x, double radius, double psi ) const;
 			// Refuses an exponent past maxBoltzmannExponent, by name.
 			void requireBoltzmannFinite( State const & state, double radius, double psi ) const;
-			State closedFormState( double radius, double psi ) const;
-			State rootFindState( double radius, double psi ) const;
+			// The closure alone, no refusal: what the diagnostics read that
+			// form no F -- the potential, its slope, an exponent, a density,
+			// which reads infinite where e^A passes a double's range.
+			State closureAt( Samples<double> const & x, double radius, double psi ) const;
+			State closedFormState( Samples<double> const & x, double radius, double psi ) const;
+			State rootFindState( Samples<double> const & x, double radius, double psi ) const;
 
 			template <typename T>
 			StateOf<T> closedFormFrom( Samples<T> const & x, double radius, double psi ) const;
@@ -989,6 +1016,10 @@ namespace meq
 			/// RotatingSource::fSlopes() at Psi, scaled as f() is.
 			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
 			                          double &dFdZ ) const override;
+			/// The four above from one RotatingSource::evaluate() at Psi,
+			/// each to the bit.
+			void evaluateInsidePlasma( double radius, double z, double psi, unsigned parts,
+			                           InsideEvaluation &out ) const override;
 
 			/// @throws std::invalid_argument if psi_ax is not finite or is zero:
 			///         Psi = psi/psi_ax is undefined there, and a solver that has

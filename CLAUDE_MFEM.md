@@ -107,6 +107,13 @@ the dev tree deliberately when testing a fix; otherwise leave it alone.
 
 ## `meq-integration`: the branch MEQ builds from, and why it is local only
 
+**The branch is local; a flattened snapshot of it is public.** Users build
+against [`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration),
+branch `main`: the whole tree as one commit, with no MFEM history, its
+`PROVENANCE.md` naming the `meq-integration` commit and the merged branches.
+Re-publishing it after a refresh is the publisher's step, and `INSTALL.md`
+points users at it. The local branch itself is still never pushed.
+
 MEQ needs work from **twenty branches**, all fetched from `hdgdev`. Several
 are fixes branched off MFEM master rather than the HDG line, and two are merged
 under their local names rather than as `hdgdev/<name>`. See the warning under the

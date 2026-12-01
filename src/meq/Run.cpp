@@ -1322,6 +1322,8 @@ struct meq::Run::Impl
 	std::unique_ptr<meq::Configuration> config;
 	std::shared_ptr<meq::Source const> source;
 	std::shared_ptr<meq::NormalisedSource> normalised;
+	/// `[source.anisotropy]`'s Delta, or null; every solver borrows it.
+	std::unique_ptr<meq::SeparableAnisotropy const> anisotropy;
 	std::shared_ptr<meq::Source const> plasmaSource;
 	std::shared_ptr<meq::CoilSet> coils;
 	std::vector<meq::FreeCircuit> freeCircuits;
@@ -3427,6 +3429,32 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// EVERY ANISOTROPY IS REFUSED UNDER A DEVICE (DEVICE-PLAN.md section
+		// 10, M-470): its flux mass is a host coefficient or a flux law whose
+		// residual and gradient run in MFEM's host element loop. Refused here,
+		// before a mesh exists, where the solver would refuse it at the first
+		// solve; `cpu` included, whose defaults (batched assembly) the law is
+		// not measured on.
+		if ( deviceGiven && config->getSource().anisotropy.given )
+		{
+			std::fprintf( stderr,
+				"MEQ: [source.anisotropy] is not solved under --device: an\n"
+				"     anisotropy's flux mass is a host coefficient or a flux law\n"
+				"     whose residual and gradient run in MFEM's host element\n"
+				"     loop (DEVICE-PLAN.md section 10). Run it on the host.\n" );
+			return ConfigurationError;
+		}
+		// --vtk on the command line, which [output] VTK's refusal cannot see.
+		if ( wantVtk && config->getSource().anisotropy.given )
+		{
+			std::fprintf( stderr,
+				"MEQ: --vtk draws B as a relabelling of the solved flux q, and\n"
+				"     under [source.anisotropy] q is ( 1 - Delta )/R grad psi;\n"
+				"     not built beside an anisotropy. The .nc's B divides\n"
+				"     1 - Delta out.\n" );
+			return ConfigurationError;
+		}
+
 		// A tau THAT FOLLOWS THE REACTION is state dependent, which puts the
 		// face constraint on MFEM's live non-linear slot. Its residual and
 		// gradient take upstream's device seam where the device integrand
@@ -3585,6 +3613,52 @@ int meq::Run::Impl::configure()
 					"     will be taken off it as it is read.\n" );
 
 			std::fflush( stdout );
+		}
+
+		/*
+		 * `[source.anisotropy]`: Delta( Psi, z ) = A f( Psi ) h( z ), its two
+		 * tables read as every profile table is. BORROWED by every solver
+		 * makeSolver() builds, so built once and kept: a re-solve's
+		 * configuration is the same file, and a solver may outlive this call.
+		 *
+		 * h's support must lie inside the box, |z| < AxialEdge: Delta is
+		 * mu0 sum_s ( p_par - p_perp )/B^2, zero where there is no plasma,
+		 * and the throat's report reads B as |q| on the box's ends. Ends
+		 * fitted to the field are checked on the answer, where the report
+		 * reads the largest |Delta| on them.
+		 */
+		if ( config->getSource().anisotropy.given && !anisotropy )
+		{
+			meq::AnisotropyConfig const &posed = config->getSource().anisotropy;
+			auto table = [ this ]( std::string const &file, std::string const &key )
+			{
+				try
+				{
+					return meq::SplineProfile::fromFile( file );
+				}
+				catch ( std::exception const &error )
+				{
+					throw meq::ConfigError( argument, "source.anisotropy." + key,
+					                        "could not read the profile file '" + file + "': "
+					                        + error.what() );
+				}
+			};
+			meq::SplineProfile flux = table( posed.fluxShapeFile, "FluxShapeFile" );
+			meq::SplineProfile axial = table( posed.axialShapeFile, "AxialShapeFile" );
+			double const edge = config->getSource().axialEdge;
+			std::pair<double, double> const zSupport = axial.domain();
+			if ( !( zSupport.first >= -edge && zSupport.second <= edge ) )
+				throw meq::ConfigError( argument, "source.anisotropy.AxialShapeFile",
+					"spans z = " + std::to_string( zSupport.first ) + " to " + std::to_string( zSupport.second )
+					+ ", and the box ends at |z| = AxialEdge = " + std::to_string( edge ) + ": Delta is "
+					"mu0 sum_s ( p_par - p_perp )/B^2, zero where there is no plasma. Tabulate h( z ) "
+					"inside the box; it is zero outside its first and last knot" );
+			anisotropy = std::make_unique<meq::SeparableAnisotropy const>( posed.amplitude,
+				std::move( flux ), std::move( axial ) );
+			std::printf( "MEQ: [source.anisotropy] Delta( Psi, z ) = %.6g f( Psi ) h( z ), f on Psi in "
+			             "( %g, %g ) and h on z in ( %g, %g ), zero outside\n", posed.amplitude,
+			             anisotropy->psiSupport().first, anisotropy->psiSupport().second,
+			             anisotropy->zSupport().first, anisotropy->zSupport().second );
 		}
 
 		buildSources();
@@ -4940,6 +5014,11 @@ int meq::Run::Impl::setUp()
 		fresh->setContentSystem( contentSystem );
 		if ( contentSystem && contentUnknownsWarm.size() == contentSystem->size() )
 			fresh->setContentUnknowns( contentUnknownsWarm );
+		// On every solver, the unbordered one included, which the library
+		// then refuses: a Delta in Psi has no labels to read without the
+		// bordered Newton.
+		if ( anisotropy )
+			fresh->setAnisotropy( *anisotropy );
 
 		/*
 		 * THE OTHER TWO BORDERS. Both are unknowns of the SAME bordered Newton
@@ -8458,6 +8537,17 @@ int meq::Run::Impl::solve()
 							"     the answer near the throat with that in mind.\n",
 							throat.ratio, throat.warningRatio );
 					}
+					// The ratio reads B as |q| and the isotropic operator's
+					// current: true where Delta vanishes. The angle holds.
+					if ( throat.largestAnisotropy > 0.0 )
+					{
+						std::fflush( stdout );
+						std::fprintf( stderr,
+							"MEQ: warning: [source.anisotropy]'s Delta reaches the box's ends, abs( Delta )\n"
+							"     up to %.3e on them, where the throat's ratio reads B as abs( q ), which\n"
+							"     it is only where Delta = 0. Tabulate h( z ) to vanish before the ends.\n",
+							throat.largestAnisotropy );
+					}
 				}
 				else
 					std::printf( "     the throat's source: no mesh faces on abs( z ) = %g\n", throat.axialEdge );
@@ -8724,8 +8814,9 @@ void meq::Run::Impl::ensurePostProcessed()
 
 /*
  * psi, B_R AND B_Z AT A SAMPLER'S NODES, AS THE .nc HAS THEM: the band between
- * Gamma_h and Gamma continued, psi* with its flux and B with its gradient, and
- * psi_c added back under [conductors]. The write phase's lattice and
+ * Gamma_h and Gamma continued, psi* with its flux and B with its gradient,
+ * psi_c added back under [conductors], and 1 - Delta divided out of B under
+ * [source.anisotropy]. The write phase's lattice and
  * Run::sampleAt()'s point set both come through here, so a point at a
  * lattice node's coordinates reads that node's values. @return how many nodes
  * extendOutward() filled.
@@ -8865,6 +8956,30 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 				bZ[ node ] += dbZ;
 			}
 	}
+
+	/*
+	 * AND 1 - Delta DIVIDED OUT, under [source.anisotropy] (ANISOTROPY-PLAN.md
+	 * AN-6f). q is ( 1 - Delta )/R grad psi there, and beside the split the
+	 * remainder's q_p and the conductors' exact q_c sum to the total's, so
+	 * what is sampled above is ( 1 - Delta ) B, Delta read at the node's own
+	 * total psi. Nothing changes where Delta is zero, which is everywhere
+	 * outside the plasma.
+	 */
+	if ( solver->anisotropy() != nullptr )
+		for ( int j = 0; j < sampler.nodesZ(); ++j )
+			for ( int i = 0; i < sampler.nodesR(); ++i )
+			{
+				if ( !sampler.located( i, j ) )
+					continue;
+				std::size_t const node =
+					static_cast<std::size_t>( j )
+					*static_cast<std::size_t>( sampler.nodesR() )
+					+ static_cast<std::size_t>( i );
+				double const delta = solver->anisotropyDelta( sampler.nodeR( i, j ),
+				                                              sampler.nodeZ( i, j ), psi[ node ] );
+				bR[ node ] /= 1.0 - delta;
+				bZ[ node ] /= 1.0 - delta;
+			}
 	return extended;
 }
 
@@ -10473,6 +10588,25 @@ int meq::Run::Impl::write()
 		std::vector<double> psi, bR, bZ;
 		double const outside = std::numeric_limits<double>::quiet_NaN();
 		int const extended = sampleAnswer( sampler, field, psi, bR, bZ );
+		// `delta`, under [source.anisotropy]: Delta at each node, at its
+		// total psi, as sampleAnswer() divided it out of B. NaN outside.
+		std::vector<double> deltaGrid;
+		if ( solver->anisotropy() != nullptr )
+		{
+			deltaGrid.assign( psi.size(), outside );
+			for ( int j = 0; j < sampler.nodesZ(); ++j )
+				for ( int i = 0; i < sampler.nodesR(); ++i )
+				{
+					if ( !sampler.located( i, j ) )
+						continue;
+					std::size_t const node =
+						static_cast<std::size_t>( j )
+						*static_cast<std::size_t>( sampler.nodesR() )
+						+ static_cast<std::size_t>( i );
+					deltaGrid[ node ] = solver->anisotropyDelta( sampler.nodeR( i, j ),
+					                                             sampler.nodeZ( i, j ), psi[ node ] );
+				}
+		}
 
 		/*
 		 * WHAT EACH NODE IS MADE OF: `node_material`, ER-3, and MR-5's
@@ -10699,6 +10833,13 @@ int meq::Run::Impl::write()
 		// produced files that were identical in every attribute. The variables
 		// and attributes are documented in docs/output.rst.
 		writer.attribute( "source_type", sourceTypeName( config->getSource().type ) );
+		// [source.anisotropy]: what the operator carried, and so what q is.
+		// meq-convert reads it to refuse the VTK, whose B is q relabelled.
+		if ( config->getSource().anisotropy.given )
+		{
+			writer.attribute( "anisotropy", "prescribed" );
+			writer.attribute( "anisotropy_amplitude", config->getSource().anisotropy.amplitude );
+		}
 		writer.attribute( "polynomial_degree",
 		                  config->getDiscretisation().polynomialDegree );
 		/*
@@ -11094,6 +11235,11 @@ int meq::Run::Impl::write()
 		writer.field( "psi", psi, "poloidal flux function", "Wb/rad" );
 		writer.field( "B_R", bR, "poloidal field, R component", "T" );
 		writer.field( "B_Z", bZ, "poloidal field, Z component", "T" );
+		if ( !deltaGrid.empty() )
+			writer.field( "delta", deltaGrid,
+			              "the pressure anisotropy Delta = mu0 sum_s ( p_par - p_perp )/B^2 of "
+			              "[source.anisotropy], at psi; B_R and B_Z have 1 - Delta divided out of q",
+			              "1" );
 
 		if ( !ePhi.empty() )
 		{
@@ -11236,9 +11382,13 @@ int meq::Run::Impl::write()
 				fluxField.GetData(),
 				fluxField.GetData() + fluxField.Size() );
 			writer.vector( "flux_dof", "flux_coefficients", fluxCoefficients,
-			               "every coefficient of the solved flux q, vdim 2 in "
-			               "the ordering named by flux_ordering; grad_bar psi "
-			               "= R q",
+			               config->getSource().anisotropy.given
+			               ? "every coefficient of the solved flux q, vdim 2 in "
+			                 "the ordering named by flux_ordering; under the "
+			                 "anisotropy ( 1 - Delta ) grad_bar psi = R q"
+			               : "every coefficient of the solved flux q, vdim 2 in "
+			                 "the ordering named by flux_ordering; grad_bar psi "
+			                 "= R q",
 			               "Wb/rad/m^2" );
 
 			// THE SPACE, so the coefficients mean something. MFEM's collection

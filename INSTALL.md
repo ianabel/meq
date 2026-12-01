@@ -1,8 +1,11 @@
 # Installing MEQ
 
-**MEQ needs a development branch of MFEM that is not published anywhere.** That
-is the single thing standing between a fresh clone and a working solver, and it
-is why this file exists separately from `README.md`.
+**MEQ needs a development build of MFEM, published as
+[`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration) (branch `main`).** It is MFEM 4.10.1
+with the HDG development branches MEQ builds against merged in, flattened to one
+commit; its `PROVENANCE.md` names the branches and the integration commit it
+was taken from. With it and your distribution's packages, MEQ builds from
+public sources alone.
 
 Everything else — toml11, Boost, Eigen, netCDF — is either vendored or a package
 your distribution has.
@@ -11,8 +14,20 @@ your distribution has.
 
 ```sh
 mkdir meq && cd meq                       # the project directory
-git clone --recursive github:ianabel/meq.git source
-cmake -S source -B builds/double -DMFEM_DIR=/path/to/mfem/install
+
+# MFEM, the published integration build (see "Building MFEM" for the options)
+git clone https://github.com/ianabel/mfem-meq-integration.git mfem/src
+make -C mfem/src config PREFIX=$PWD/mfem/install \
+     MFEM_USE_SUITESPARSE=YES SUITESPARSE_DIR=/path/to/suitesparse \
+     MFEM_USE_LAPACK=YES MFEM_USE_EXCEPTIONS=YES MFEM_USE_OPENMP=YES MFEM_THREAD_SAFE=YES
+make -C mfem/src -j4 && make -C mfem/src install
+# (MFEM's own INSTALL documents SUITESPARSE_DIR and the other library paths;
+#  MFEM_USE_MKL_PARDISO=YES may replace SuiteSparse. Add MFEM_USE_SUNDIALS for
+#  the Picard globalisations, and CXXFLAGS="-O3 -fPIC" for the Python module.)
+
+# MEQ
+git clone --recursive https://github.com/ianabel/meq.git source
+cmake -S source -B builds/double -DMFEM_DIR=$PWD/mfem/install
 cmake --build builds/double -j4
 cmake --install builds/double             # -> install/double/bin/meq, meq-convert, meq-run
 cd builds/double && ctest --output-on-failure
@@ -66,10 +81,14 @@ that catches it; if that test is green, your MFEM has the fix.
 
 ### The integration branch
 
-They are combined into a local branch called `meq-integration`, which
-exists **only to be built against**. It is not a development branch, it is
-published on no remote, and it must never be pushed: it is re-created whenever
-any of its branches moves, so anything committed directly to it is lost.
+They are combined into a branch called `meq-integration`, which exists **only
+to be built against**. It is not a development branch. The branch itself lives
+in a local MFEM working tree and is never pushed: it is re-created whenever any
+of its branches moves, so anything committed directly to it is lost. **What is
+published is a flattened snapshot of it**, [`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration),
+branch `main`: the whole tree as one commit, with no MFEM history, its
+`PROVENANCE.md` naming the integration commit and the branches merged. That
+repository is what a user clones; it is not a fork and not for upstream.
 
 The recipe, the current merge topology and the conflict resolutions are in
 **`CLAUDE_MFEM.md`**, under *`meq-integration`*. Read that before rebuilding.
@@ -221,34 +240,24 @@ it left out.
 cmake -S source -B builds/nomfem -DMFEM_DIR=/nonexistent
 ```
 
-This is not a convenience. It is what makes continuous integration possible at
-all, since the branch above cannot be fetched by a hosted runner. **Read a green
-CI badge as evidence about the configuration and profile layers and about
-nothing else**: the HDG assembly, Newton, the extension technique, the estimator
-and every convergence claim are exercised only by a local build.
+This is not a convenience: it is what continuous integration builds. The
+workflow's full job, which would build against the published MFEM snapshot, is
+disabled, so **read a green CI badge as evidence about the configuration and
+profile layers and about nothing else**: the HDG assembly, Newton, the extension
+technique, the estimator and every convergence claim are exercised only by a
+local build.
 
-## Where the MFEM branch should live — unresolved
+## Where the MFEM build lives
 
-**Today, an outside user cannot build MEQ's solver at all.** `meq-integration`
-is a local merge of seventeen branches from a working tree on one machine. There is
-nothing to clone, so caching does not help and neither does a submodule: there
-is nothing to point one at.
+**MEQ builds from public sources.** The MFEM it needs is published as
+[`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration), branch `main`: `meq-integration`
+flattened to one commit, with `PROVENANCE.md` naming the integration commit and
+every branch merged into it. It is re-published when the integration branch
+moves, so pull it again when MEQ's documentation or `PROVENANCE.md` says the
+integration commit has changed.
 
-That is a real limitation rather than an oversight waiting to be tidied, and it
-is the reason `find_package(MFEM)` is optional and the reason CI covers what it
-covers. The options, none of which has been chosen:
-
-* **Publish the merge**, as a tag or branch on a fork of MFEM, and pin MEQ to
-  the commit. Cheapest to consume; the cost is that it must be re-published
-  whenever any of them moves, and a stale pin is worse than none.
-* **Upstream the branches**, which is the real fix and is not MEQ's to do.
-* **Ship a build script** that fetches them and performs the merge, with the
-  conflict resolutions encoded. Honest about the situation, but it bakes in a
-  topology that belongs to somebody else's tree and has already changed once.
-* **A container or binary MFEM install** published alongside MEQ.
-
-Until one is chosen, the practical answer for a new machine is to follow
-`CLAUDE.md`'s recipe by hand and check the install afterwards.
+Upstreaming the branches into MFEM itself remains the real fix, and is not
+MEQ's to do.
 
 ---
 

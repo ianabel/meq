@@ -26881,3 +26881,107 @@ The motion was a serial element loop calling `ruleMotion()` once a moment
 point and summing `dof + 1` rows where the moments read one;
 `ruleMotionTotals()` takes the geometry and the integrands once a point for
 all of them. Threading alone, each point read once, gave 131 s.
+
+### M-598
+
+**THE MIRROR'S SOURCE PASSES: ONE FUSED EVALUATION PER CUT-RULE POINT, ONE
+INTERVAL SEARCH PER PROFILE, AND NO REPEATED PASS IN THE BORDERED NEWTON MAKE
+geq's MIRRORS 1.5 TO 2.1 TIMES FASTER; THE ANSWER IS THE SAME TO THE BIT
+(FUSED EVALUATION) AND TO 3.9e-16 OF ψ (NO REPEATED PASS).** Branch
+`perf/mirror-source` (036fd30, 8738a93) against `main` 1747526, double, each
+binary built from its own commit in one build directory. Ryzen 7 3800X, WSL2,
+`runs/perf-mirror/fix/batch.sh`: each case through `meq --mesh-ready
+--profile` on the raced `meq.toml` (`runs/race-tiers/<case>/runs/<config>`),
+pinned to one core (CPU 8) or four (8, 10, 12, 14), the median of three
+takes. The machine was shared: the 1-minute load average beside the runs
+reads 3.5 to 9.9.
+
+- **The fused evaluation** (036fd30). `Profile::valueAndDerivatives()` reads
+  value, slope and curvature at one ψ from one interval search, found on
+  equally spaced knots from one multiply corrected to `std::upper_bound`'s
+  answer, with no `HermiteCubicSpline` built. `RotatingSource::evaluate()`
+  reads every profile once, solves the closure once, sums the pressure once,
+  and returns F, ∂F/∂ψ and the slopes; `NormalisedSource::
+  evaluateInsidePlasma()` gives the cut rule all four quantities and both
+  label derivatives in one call. Profile knot counts are unchanged.
+- **No repeated pass** (8738a93). The residual's rule motion on each cut
+  element is summed once per iterate and shared by the gradient's J^Γ and
+  both normalisation columns (`CutPlasmaEdge::shareRuleMotion`). As measured
+  here it also took γ and the first step's column from the assembled
+  normalisation column, saving two of nine residual evaluations; 39d3d30
+  differences them again, since the changed first step moves every bordered
+  solve's path at round-off and an unchanged re-solve then reads
+  `psi_ax - max psi_h` off by 8e-17 (`PythonResolve`). The "Fix 2" and
+  "both" columns below include that saving.
+
+**1. Wall clock, seconds (speedup over 1747526).** "Fix 1" is the fused
+evaluation alone, "Fix 2" the bordered Newton's passes alone, built on
+1747526. Every run converges in the same number of Newton steps as before
+(1 at k = 1, 2 at k = 2).
+
+| case | rung | cores | 1747526 | Fix 1 | Fix 2 | both |
+|---|---|---|---|---|---|---|
+| skew | 0.1, k = 1 | 1 | 3.03 | 1.83 (1.66) | 2.85 (1.06) | 1.76 (1.72) |
+| skew | 0.1, k = 1 | 4 | 1.16 | 0.86 (1.35) | 1.04 (1.11) | 0.75 (1.53) |
+| skew | 0.05, k = 1 | 1 | 6.07 | 3.84 (1.58) | 5.38 (1.13) | 3.44 (1.76) |
+| skew | 0.05, k = 1 | 4 | 2.30 | 1.49 (1.55) | 1.99 (1.15) | 1.40 (1.64) |
+| skew | 0.025, k = 2 | 1 | 54.3 | 32.3 (1.68) | 46.5 (1.17) | 28.4 (1.91) |
+| skew | 0.025, k = 2 | 4 | 16.9 | 10.9 (1.56) | 15.8 (1.07) | 9.35 (1.81) |
+| three | 0.1, k = 1 | 1 | 5.67 | 3.01 (1.88) | 5.28 (1.07) | 2.75 (2.06) |
+| three | 0.1, k = 1 | 4 | 1.89 | 1.16 (1.63) | 1.96 (0.96) | 1.06 (1.79) |
+| three | 0.05, k = 1 | 1 | 11.5 | 6.16 (1.86) | 10.5 (1.09) | 5.51 (2.08) |
+| three | 0.05, k = 1 | 4 | 3.70 | 2.39 (1.55) | 3.48 (1.06) | 1.96 (1.89) |
+| three | 0.025, k = 2 | 1 | 84.5 | 45.2 (1.87) | 71.5 (1.18) | 39.4 (2.14) |
+| three | 0.025, k = 2 | 4 | 26.8 | 15.7 (1.71) | 22.8 (1.18) | 13.0 (2.07) |
+| skew, `CutRule = false` | 0.025, k = 2 | 4 | 4.93 | — | — | 4.45 (1.11) |
+| three, `CutRule = false` | 0.025, k = 2 | 4 | 5.64 | — | — | 4.76 (1.19) |
+
+The cut rule still costs 2.1 times (skew) and 2.7 times (three) the fixed
+rule's wall clock at 0.025, k = 2, 4 cores, against 3.4 and 4.8 before.
+
+**2. The race error** (`score.py` against `meq-0.025-1-4-tol0-t4-ref0`):
+skew 5.122e-04, 2.218e-05, 3.468e-07 and three 5.089e-04, 7.544e-06,
+1.400e-07 at 0.1, 0.05 and 0.025, the same to the printed digit for all four
+binaries at both core counts. Fix 1's `meq.nc` is 1747526's to the bit
+(every variable and attribute, every rung and core count). Fix 2 as measured
+moved ψ on the output grid by at most 3.9e-16 (max |ψ| 0.88), the labels by
+about 1e-17 relative, and `final_residual` in its eighth digit, all from the
+assembled first column that 39d3d30 removes; the shared motion is the same
+solve to the bit (`theSharedRuleMotionIsTheSameSolveToTheBit`).
+
+**3. Where the time goes now: skew 0.025, k = 2, one core.** The leg table,
+seconds (calls), 1747526 → both changes: residual 15.2 (9) → 7.49 (7);
+gradient 11.2 (2) → 4.19 (2); border assembly 21.2 (14) → 10.5 (16); trace
+factorisation 0.31 → 0.29; trace backsolves 0.50 → 0.46; wall 54.3 → 28.4.
+The new rule motion is summed once per iterate and reused 400 times a
+solve on the test box (`theSharedRuleMotionIsTheSameSolveToTheBit`). A
+callgrind of the same run on the final binary (2.45e11 instructions), by
+inclusive share:
+
+| | share |
+|---|---|
+| the cut rule's construction, `CutRule::build()`, rebuilt by every pass | 17.6% |
+| `L2_TriangleElement::CalcShape` | 19.3% |
+| `ElementTransformation::EvalWeight` | 13.5% |
+| MFEM's element gradient, `DarcyHybridization::ConstructGrad` (small DGEMMs) | 15.0% |
+| MKL small LU solves, `LUFactors::Solve` | 11.5% |
+| `RotatingSource::evaluate()` (`sampleAt()` 8.9%) | 12.8% |
+| `SourceIntegrator::ruleMotion()` | 12.7% |
+| `assembleGaugeColumns()` (crossing derivatives at every inside point) | 10.6% |
+
+The spline lookup's own self time is now 7.0% (`intervalValues` 4.1%,
+`findInterval` 1.6%, `valueAndDerivatives` 1.3%), down from 32% plus 5.7%
+for `intervalAt()` in the profile of the coarse skew rung on 1747526.
+
+**4. The tokamak** (`runs/perf-mirror/fix/runtokbin.sh`, DIII-D filament,
+k = 2, one refinement, 6134 elements, 2 Newton steps, load 3.9 to 5.1):
+7.64 → 7.29 s at four cores and 20.6 → 19.1 s at one, median of three. The
+answer moved by at most 6.8e-15 in ψ (max 0.61), from the assembled first
+column that 39d3d30 removes; the tokamak does not use the cut rule.
+
+**What this does not cover.** Single precision was not built or run. The
+rotating source has no device form, so the loops changed here run on the host
+only, as before. The cut rule's orders (2k + 4) are unchanged. The tests'
+mutation sensitivity was not measured. `CutBorderJacobian`'s cold diverted
+solves fail on 1747526 too (the X-point relocation cap, 0.100014 m against
+0.1 m, the same on `main`'s build).

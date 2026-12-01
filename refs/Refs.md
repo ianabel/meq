@@ -119,6 +119,18 @@ it against `ψ_h`.
 | Mathematics of Computation 85 (2015) 1113–1141 | https://doi.org/10.1090/mcom/3014 | Cockburn, Nochetto & Zhang, the contraction property of adaptive HDG — the convergence proof for the solve→estimate→mark→refine loop, **assuming Dörfler marking**. Worth knowing because HDG-GS-2 actually used *maximum* marking with `γ = 0.3` in its experiments, for which the analysis is acknowledged as still open, so MEQ should be able to run both. Open access | AHDG-Contraction.pdf |
 | Stenberg, ESAIM M2AN 25 (1991) 151–167 | https://doi.org/10.1051/m2an/1991250101511 | The local post-processing idea both GS papers use: solve a small problem per element in `P_(k+1)` and gain an order. The `ψ*_h` that `η₁`, `η₂` and `η₅` above depend on. Open access | Stenberg-Postprocessing.pdf |
 
+## Averaging quasi-interpolation (the continuous pair)
+
+`docs/continuous_pair.rst`. All five dois were checked against Crossref by title, authors, volume and pages; abstracts read where Crossref has them. Pairs with the Stenberg row above, which is the local-solve contrast.
+
+| Reference | URL (doi or arxiv) | Short Description | File Name |
+| --- | --- | --- | --- |
+| Computing 51 (1993) 125–133 | https://doi.org/10.1007/BF02243847 | Oswald, *On a BPX-preconditioner for P1 elements*. The averaging operator for P1: nodal values the mean over adjacent elements. **Abstract not available from Crossref; that this paper is the origin of the operator is the standard attribution in later papers, not read here.** Paywalled | Oswald-BPX.pdf |
+| SIAM Journal on Numerical Analysis 41 (2003) 2374–2399 | https://doi.org/10.1137/S0036142902405217 | Karakashian & Pascal, *A posteriori error estimates for a discontinuous Galerkin approximation of second-order elliptic problems*. The averaging operator applied to a DG function, with its stability bound (Theorem 2.2 per secondary sources); **the abstract does not mention it and the paper itself was not read**. Paywalled | KarakashianPascal-APosteriori.pdf |
+| Mathematics of Computation 54 (1990) 483–493 | https://doi.org/10.1090/S0025-5718-1990-1011446-7 | Scott & Zhang, *Finite element interpolation of nonsmooth functions satisfying boundary conditions*. Abstract confirms: nodal values by averaging on simplices, the combination is a projection, optimal error estimates. Access not checked | ScottZhang.pdf |
+| ESAIM: M2AN 51 (2017) 1367–1385 | https://doi.org/10.1051/m2an/2016066 | Ern & Guermond, *Finite element quasi-interpolation and best approximation*. Abstract confirms: a quasi-interpolation operator for scalar and vector spaces with continuity across interfaces, H1, H(curl), H(div), invariant on the space. Access not checked | ErnGuermond-QuasiInterpolation.pdf |
+| Mathematics of Computation 79 (2010) 1351–1367 | https://doi.org/10.1090/S0025-5718-10-02334-3 | Cockburn, Gopalakrishnan & Sayas, *A projection-based error analysis of HDG methods*. Abstract confirms the HDG projection whose design follows the numerical traces; that it takes face moments is from memory of the paper, not the abstract. Access not checked | HDG-Projection.pdf |
+
 ## The nonlinearity — where MEQ leaves the papers
 
 **MEQ uses Newton. Both papers use Anderson-accelerated Picard.** This is a

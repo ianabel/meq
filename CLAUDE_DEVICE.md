@@ -63,8 +63,10 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   coefficient in the flux mass's weight, which upstream's batched element mass
   weighs per point on the host; a `Δ` that reads `ψ`, `Ψ` or `B` is a flux law
   on `LocalOpType::FullNL`, whose residual and gradient run in MFEM's host
-  element loop. The driver has no anisotropy keys, so only the library reaches it;
-  `AnisotropicConvergence`'s `debug` and `cuda` arms assert the refusal.
+  element loop. The driver's `[source.anisotropy]` is refused under any
+  `--device`, `cpu` included, at configuration (exit 1), before the library
+  would refuse it; `AnisotropicConvergence`'s `debug` and `cuda` arms assert
+  the library's refusal.
   `DEVICE-PLAN.md` §10 has the port, blocked on two upstream seams.
 * **Residency is built and gated on the data.** The iterate's readers, the axis
   search and the bordered columns have device routes that open by themselves

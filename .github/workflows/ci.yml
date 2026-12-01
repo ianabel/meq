@@ -3,11 +3,11 @@ name: CI
 # WHAT THIS CAN AND CANNOT TEST, because the limit is unusual and worth stating
 # once rather than rediscovering.
 #
-# meq's solver is built on a *local* branch of MFEM -- gf-hdg-subdomains-dev in
-# a sibling checkout -- which is not published on any remote. A hosted runner
-# therefore cannot obtain it, and no amount of caching helps: there is nothing
-# to fetch. That is why the jobs below build only the half of the library that
-# is free of MFEM, which is Config, Profiles, Source and SourceFactory.
+# meq's solver is built on a development build of MFEM, published as
+# github.com/ianabel/mfem-meq-integration (branch main). The jobs below that run
+# build only the half of the library that is free of MFEM, which is Config,
+# Profiles, Source and SourceFactory; the full job, which would build that MFEM
+# first, is disabled.
 #
 # That split is not a workaround invented for CI. It is a deliberate layering --
 # those four units take plain doubles and know nothing about finite elements,
@@ -18,7 +18,7 @@ name: CI
 #   the HDG assembly, Newton, the extension technique, the error estimator,
 #   and every convergence test -- which is to say every claim about rates.
 # See CLAUDE.md; those are the acceptance criteria for stages 2 to 6 and they
-# stay a local responsibility until the MFEM branch is published.
+# stay a local responsibility while the full job is disabled.
 #
 # AND NOTHING THAT COMPARES AGAINST geq'S ANSWER. GeqSourceComparison is
 # MFEM-free and builds here, but geq's answers are regenerated from ../geq and
@@ -138,10 +138,10 @@ jobs:
             coverage*.html
           if-no-files-found: warn
 
-  # The full build, for a runner that has the MFEM branch. Disabled by default
-  # because no such runner exists yet -- `if: false` rather than deletion, so
-  # that turning it on is a one-line change once the branch is published or a
-  # self-hosted runner is registered.
+  # The full build, against the published MFEM build
+  # (github.com/ianabel/mfem-meq-integration). Disabled -- `if: false` rather
+  # than deletion, so that turning it on is a one-line change once the runner
+  # builds or caches that MFEM.
   #
   # This is the job that would test the claims that matter: k+1 convergence for
   # the HDG assembly, quadratic Newton, the extension technique's optimal order

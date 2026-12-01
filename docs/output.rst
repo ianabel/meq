@@ -131,7 +131,9 @@ written at full precision. ``_psi.gf``
 is the solved potential :math:`\psi_h`; ``_psistar.gf`` is the post-processed
 :math:`\psi^\star`; ``_grad_psi.gf`` is the HDG flux
 :math:`q = \gradbar\psi / R` — the solved unknown, **not** the magnetic field,
-which is a relabelling of it (see :ref:`output-field`).
+which is a relabelling of it (see :ref:`output-field`). Under
+``[source.anisotropy]`` it is :math:`q = (1 - \Delta)\gradbar\psi / R`
+(:ref:`rotation-anisotropy`).
 
 .. code-block:: sh
 
@@ -266,7 +268,11 @@ Variables: the grid coordinates; ``psi`` (which is :math:`\psi^\star` — see
 byte mask ``extrapolated``; ``node_material``, what each node is made of (see
 :ref:`output-node-material`); and the boundary curve as a pair of coordinate
 arrays. A rotating run additionally carries a density for each species
-and the electrostatic potential. Nodes outside the plasma are ``NaN`` *and*
+and the electrostatic potential. A run with ``[source.anisotropy]`` carries
+``delta``, :math:`\Delta` at each node, and the attribute
+``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` have
+:math:`1 - \Delta` divided out of the solved flux
+(:ref:`rotation-anisotropy`). Nodes outside the plasma are ``NaN`` *and*
 carry ``inside = 0``, so a reader that checks either one is safe.
 
 The global attributes carry the run's provenance — the configuration file name,

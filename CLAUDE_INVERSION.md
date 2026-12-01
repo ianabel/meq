@@ -661,6 +661,8 @@ each stage reading only what the stage before it wrote:
   degree `p − 3` (triangles) or degree `p − 2` in each variable (quadrilaterals),
   every boundary dof known.
 
+**WHAT KIND OF THING IT IS.** An averaging (Oswald-type) quasi-interpolant with moment dofs, not a reconstruction by local solve (that is Stenberg's post-processing, which makes `ψ*`); citations in `docs/continuous_pair.rst`.
+
 Quadrature is Gauss of order `2p + 2` per entity, the measure the isoparametric
 Jacobian's (not `R`-weighted), each moment system solved in double. The map is
 unisolvent and reproduces polynomials of its degree (`theInterpolantReproducesItsDegree`),

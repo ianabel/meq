@@ -3262,3 +3262,114 @@ BOOST_AUTO_TEST_CASE( theSecondLevelVanishesOutsideAndRefusesWhatItCannotRead )
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+/*
+ * ONE EVALUATION FOR F, dF/dpsi, ITS SLOPES AND ITS LABEL DERIVATIVES, AND
+ * THE SAME DOUBLES AS THE SEPARATE CALLS. The cut rule reads all of them at
+ * each inside point through NormalisedSource::evaluateInsidePlasma(); the
+ * rotating source answers from one read of its profiles, one closure and one
+ * pressure, and must be, to the bit, what the base class's default -- the
+ * separate calls -- gives, in both closures, both gauges, with a current
+ * scale and with each part asked for alone.
+ */
+BOOST_AUTO_TEST_CASE( theFusedEvaluationIsTheSeparateCallsToTheBit )
+{
+	struct Case
+	{
+		char const *name;
+		std::vector<meq::Species> species;
+		meq::RotatingSource::Gauge gauge;
+	};
+	std::vector<Case> const cases = {
+		{ "two species, fixed radius", hydrogenicSpecies(), meq::RotatingSource::Gauge::FixedRadius },
+		{ "three species, fixed radius", impuritySpecies(), meq::RotatingSource::Gauge::FixedRadius },
+		{ "two species, midplane", hydrogenicSpecies(), meq::RotatingSource::Gauge::Midplane },
+		{ "three species, midplane", impuritySpecies(), meq::RotatingSource::Gauge::Midplane } };
+	unsigned const all = meq::NormalisedSource::InsideValue | meq::NormalisedSource::InsideReaction
+	                     | meq::NormalisedSource::InsideSlopes | meq::NormalisedSource::InsideLabels;
+	for ( Case const &c : cases )
+	{
+		bool const midplane = c.gauge == meq::RotatingSource::Gauge::Midplane;
+		meq::NormalisedRotatingSource source( c.species, rotationProfile(), ggPrimeProfile(),
+		                                      midplane ? 0.0 : referenceRadius, 0.35, meq::vacuumPermeability,
+		                                      meq::RotatingSource::Closure::Automatic, c.gauge );
+		source.setNormalisation( 0.35, -0.05 );
+		if ( midplane )
+			source.setMidplaneCrossing( crossingProfile() );
+		source.setCurrentScale( 1.7 );
+		std::size_t mismatches = 0, points = 0;
+		for ( double radius : testRadii )
+			for ( double psiN : testFluxes )
+			{
+				double const psi = -0.05 + psiN*0.4;
+				// The inner source: evaluate() against f(), dFdPsi(), fSlopes().
+				meq::RotatingSource::PointEvaluation inner;
+				source.unnormalised().evaluate( radius, 0.0, psiN, inner );
+				double dR = 0.0, dZ = 0.0;
+				source.unnormalised().fSlopes( radius, 0.0, psiN, dR, dZ );
+				if ( !( inner.f == source.unnormalised().f( radius, 0.0, psiN )
+				        && inner.dFdPsi == source.unnormalised().dFdPsi( radius, 0.0, psiN ) && inner.dFdR == dR
+				        && inner.dFdZ == dZ ) )
+					++mismatches;
+				// The wrapper's override against the base class's default.
+				meq::NormalisedSource::InsideEvaluation fused, separate;
+				source.evaluateInsidePlasma( radius, 0.0, psi, all, fused );
+				source.meq::NormalisedSource::evaluateInsidePlasma( radius, 0.0, psi, all, separate );
+				if ( !( fused.f == separate.f && fused.dFdPsi == separate.dFdPsi && fused.dFdR == separate.dFdR
+				        && fused.dFdZ == separate.dFdZ && fused.dFdAxis == separate.dFdAxis
+				        && fused.dFdBoundary == separate.dFdBoundary ) )
+					++mismatches;
+				// Each part alone, the rest untouched.
+				for ( unsigned part : { meq::NormalisedSource::InsideValue, meq::NormalisedSource::InsideReaction,
+				                        meq::NormalisedSource::InsideSlopes, meq::NormalisedSource::InsideLabels } )
+				{
+					meq::NormalisedSource::InsideEvaluation one;
+					one.f = one.dFdPsi = one.dFdR = one.dFdZ = one.dFdAxis = one.dFdBoundary = -7.0;
+					source.evaluateInsidePlasma( radius, 0.0, psi, part, one );
+					bool const value = part == meq::NormalisedSource::InsideValue;
+					bool const reaction = part == meq::NormalisedSource::InsideReaction;
+					bool const slopes = part == meq::NormalisedSource::InsideSlopes;
+					bool const labels = part == meq::NormalisedSource::InsideLabels;
+					if ( !( ( value ? one.f == separate.f : one.f == -7.0 )
+					        && ( reaction ? one.dFdPsi == separate.dFdPsi : one.dFdPsi == -7.0 )
+					        && ( slopes ? one.dFdR == separate.dFdR && one.dFdZ == separate.dFdZ
+					                    : one.dFdR == -7.0 && one.dFdZ == -7.0 )
+					        && ( labels ? one.dFdAxis == separate.dFdAxis && one.dFdBoundary == separate.dFdBoundary
+					                    : one.dFdAxis == -7.0 && one.dFdBoundary == -7.0 ) ) )
+						++mismatches;
+				}
+				++points;
+			}
+		BOOST_TEST_MESSAGE( c.name << ": " << points << " points" );
+		BOOST_CHECK_MESSAGE( mismatches == 0u, c.name << ": " << mismatches << " points where the fused evaluation "
+		                                              "is not the separate calls to the bit" );
+	}
+}
+
+/// The two profiles this source builds for itself -- a neutralising density
+/// and the bordered gauge's crossing -- read all three levels at once
+/// (Profile::valueAndDerivatives()) as their separate calls do, to the bit.
+BOOST_AUTO_TEST_CASE( theSourcesOwnProfilesReadAllThreeLevelsAsTheirSeparateCalls )
+{
+	auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, std::size_t( 12 ) );
+	std::vector<double> radii( basis->size() );
+	for ( std::size_t k = 0; k < radii.size(); ++k )
+		radii[ k ] = crossing( basis->knot( k ) );
+	std::vector<std::shared_ptr<meq::Profile const>> const profiles = {
+		meq::crossingThroughKnots( basis, radii ),
+		impuritySpecies()[ 2 ].density,
+		hydrogenicSpecies()[ 1 ].density };
+	std::size_t mismatches = 0, points = 0;
+	for ( auto const &profile : profiles )
+		for ( double x = -0.3; x <= 1.3; x += 0.00731 )
+		{
+			double v = 0.0, s = 0.0, c = 0.0;
+			profile->valueAndDerivatives( x, v, s, c );
+			if ( !( v == ( *profile )( x ) && s == profile->prime( x ) && c == profile->doublePrime( x ) ) )
+				++mismatches;
+			++points;
+		}
+	BOOST_TEST( points > 600u );
+	BOOST_TEST( mismatches == 0u );
+}
+

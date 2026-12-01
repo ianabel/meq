@@ -119,6 +119,22 @@ namespace
 					part->tables( out );
 			}
 
+			// The three sums above, in their order, each part read once.
+			void valueAndDerivatives( double psi, double &value, double &slope, double &curvature ) const override
+			{
+				value = 0.0;
+				slope = 0.0;
+				curvature = 0.0;
+				for ( std::size_t i = 0; i < partData.size(); ++i )
+				{
+					double v = 0.0, s = 0.0, c = 0.0;
+					partData[ i ]->valueAndDerivatives( psi, v, s, c );
+					value += weightData[ i ]*v;
+					slope += weightData[ i ]*s;
+					curvature += weightData[ i ]*c;
+				}
+			}
+
 			void tableReach( double low, double high, meq::TableReach &out ) const override
 			{
 				for ( auto const &part : partData )
@@ -164,6 +180,16 @@ namespace
 				double const slope = halfSquare.prime( psi )/r;
 				double const curvature = ( halfSquare.doublePrime( psi ) - slope*slope )/r;
 				return ( halfSquare.thirdPrime( psi ) - 3.0*slope*curvature )/r;
+			}
+
+			// The three above from one read of the half square.
+			void valueAndDerivatives( double psi, double &value, double &slope, double &curvature ) const override
+			{
+				double half = 0.0, halfSlope = 0.0, halfCurvature = 0.0;
+				halfSquare.valueAndDerivatives( psi, half, halfSlope, halfCurvature );
+				value = std::sqrt( 2.0*half );
+				slope = halfSlope/value;
+				curvature = ( halfCurvature - slope*slope )/value;
 			}
 
 		private:
@@ -513,27 +539,25 @@ namespace meq
 
 	RotatingSource::Samples<double> RotatingSource::sampleAt( double psi ) const
 	{
+		// Every profile's three levels through one valueAndDerivatives()
+		// each: one interval search a table, each level the separate call's
+		// to the bit.
 		Samples<double> x{};
 		for ( std::size_t s = 0; s < speciesData.size(); ++s )
 		{
-			x.t[ s ] = ( *speciesData[ s ].temperature )( psi );
-			x.tPrime[ s ] = speciesData[ s ].temperature->prime( psi );
-			x.tDoublePrime[ s ] = speciesData[ s ].temperature->doublePrime( psi );
-			x.n[ s ] = ( *speciesData[ s ].density )( psi );
-			x.nPrime[ s ] = speciesData[ s ].density->prime( psi );
-			x.nDoublePrime[ s ] = speciesData[ s ].density->doublePrime( psi );
+			speciesData[ s ].temperature->valueAndDerivatives( psi, x.t[ s ], x.tPrime[ s ], x.tDoublePrime[ s ] );
+			speciesData[ s ].density->valueAndDerivatives( psi, x.n[ s ], x.nPrime[ s ], x.nDoublePrime[ s ] );
 		}
-		x.w0 = omegaProfile ? ( *omegaProfile )( psi ) : 0.0;
-		x.wPrime0 = omegaProfile ? omegaProfile->prime( psi ) : 0.0;
-		x.wDoublePrime0 = omegaProfile ? omegaProfile->doublePrime( psi ) : 0.0;
+		if ( omegaProfile )
+			omegaProfile->valueAndDerivatives( psi, x.w0, x.wPrime0, x.wDoublePrime0 );
 		return x;
 	}
 
-	RotatingSource::State RotatingSource::closedFormState( double radius, double psi ) const
+	RotatingSource::State RotatingSource::closedFormState( Samples<double> const & x, double radius,
+	                                                       double psi ) const
 	{
 		// rootFindSamples()' temperature test: a cold point carries no plasma
 		// where both densities vanish, and is refused where not.
-		Samples<double> const x = sampleAt( psi );
 		bool const cold = !( x.t[ 0 ] > 0.0 ) || !( x.t[ 1 ] > 0.0 );
 		if ( cold && x.n[ 0 ] == 0.0 && x.n[ 1 ] == 0.0 )
 			return State{};
@@ -768,12 +792,14 @@ namespace meq
 		}
 	}
 
-	RotatingSource::State RotatingSource::rootFindState( double radius, double psi ) const
+	RotatingSource::State RotatingSource::rootFindState( Samples<double> const & samples, double radius,
+	                                                     double psi ) const
 	{
 		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 		halfDelta( radius, psi, h, hPrime, hDoublePrime );
 
-		Samples<double> x = sampleAt( psi );
+		// rootFindSamples() may take the leading coefficients in place.
+		Samples<double> x = samples;
 		if ( !rootFindSamples( speciesData, x, psi ) )
 		{
 			// EVERY DENSITY ZERO AT ONCE, vanishing to third order or more,
@@ -1061,9 +1087,8 @@ namespace meq
 		if ( !midplaneTable )
 			throw std::logic_error( "meq::RotatingSource: Gauge::Midplane has no midplane crossing R_0( psi ) yet. GradShafranovSolver supplies it at every residual of the bordered solve, as the interpolant through its crossings' knots, so a midplane-gauged source is solved as a meq::NormalisedRotatingSource; elsewhere call setMidplaneCrossing() first" );
 
-		double const r0 = ( *midplaneTable )( psi );
-		double const r0Prime = midplaneTable->prime( psi );
-		double const r0DoublePrime = midplaneTable->doublePrime( psi );
+		double r0 = 0.0, r0Prime = 0.0, r0DoublePrime = 0.0;
+		midplaneTable->valueAndDerivatives( psi, r0, r0Prime, r0DoublePrime );
 
 		value = ( radius*radius - r0*r0 )/2.0;
 		prime = -r0*r0Prime;
@@ -1192,12 +1217,13 @@ namespace meq
 		 * and the closures differ only in alpha_s, dA_s'/dh and dA_s'/dh'.
 		 * W = R_0^2/2 enters as -h, so both derivatives change sign at the end.
 		 */
-		State const state = stateAt( radius, psi );
+		Samples<double> const x = sampleAt( psi );
+		State const state = stateFrom( x, radius, psi );
 		std::size_t const n = speciesData.size();
 		std::array<double, maxSpecies> alpha{}, lH{}, lHPrime{};
 
-		double const w0 = ( *omegaProfile )( psi );
-		double const wPrime0 = omegaProfile->prime( psi );
+		double const w0 = x.w0;
+		double const wPrime0 = x.wPrime0;
 		double const w = w0*w0;
 		double const wPrime = 2.0*w0*wPrime0;
 
@@ -1208,8 +1234,8 @@ namespace meq
 			Species const & one = speciesData[ 0 ];
 			Species const & two = speciesData[ 1 ];
 			double const k = one.charge*two.mass - two.charge*one.mass;
-			double const d = one.charge*( *two.temperature )( psi ) - two.charge*( *one.temperature )( psi );
-			double const dPrime = one.charge*two.temperature->prime( psi ) - two.charge*one.temperature->prime( psi );
+			double const d = one.charge*x.t[ 1 ] - two.charge*x.t[ 0 ];
+			double const dPrime = one.charge*x.tPrime[ 1 ] - two.charge*x.tPrime[ 0 ];
 			double const c = k*w/d;
 			double const cPrime = k*( wPrime/d - w*dPrime/( d*d ) );
 			for ( std::size_t s = 0; s < 2; ++s )
@@ -1238,8 +1264,8 @@ namespace meq
 			std::array<double, maxSpecies> e{}, b{}, nRef{}, nRefPrime{}, t{}, tPrime{}, beta{};
 			for ( std::size_t s = 0; s < n; ++s )
 			{
-				nRef[ s ] = ( *speciesData[ s ].density )( psi );
-				nRefPrime[ s ] = speciesData[ s ].density->prime( psi );
+				nRef[ s ] = x.n[ s ];
+				nRefPrime[ s ] = x.nPrime[ s ];
 			}
 			// EVERY DENSITY ZERO AT ONCE, rootFindState()'s limit: every ratio
 			// below is taken on the leading Taylor coefficients, n_s0/t^q, and
@@ -1252,7 +1278,7 @@ namespace meq
 			{
 				std::array<double, maxSpecies> second{};
 				for ( std::size_t s = 0; s < n; ++s )
-					second[ s ] = speciesData[ s ].density->doublePrime( psi );
+					second[ s ] = x.nDoublePrime[ s ];
 				if ( !leadingCoefficients( speciesData, nRef, nRefPrime, second ) )
 				{
 					dFdW = 0.0;
@@ -1265,8 +1291,8 @@ namespace meq
 			{
 				double const z = speciesData[ s ].charge;
 				double const m = speciesData[ s ].mass;
-				t[ s ] = ( *speciesData[ s ].temperature )( psi );
-				tPrime[ s ] = speciesData[ s ].temperature->prime( psi );
+				t[ s ] = x.t[ s ];
+				tPrime[ s ] = x.tPrime[ s ];
 				e[ s ] = std::exp( state.exponent[ s ] );
 				beta[ s ] = wPrime/t[ s ] - w*tPrime[ s ]/( t[ s ]*t[ s ] );
 				b[ s ] = state.exponentPrime[ s ] + z*state.potentialPrime/t[ s ];
@@ -1301,10 +1327,10 @@ namespace meq
 		double pH = 0.0, pHPrime = 0.0;
 		for ( std::size_t s = 0; s < n; ++s )
 		{
-			double const nRef = ( *speciesData[ s ].density )( psi );
-			double const nRefPrime = speciesData[ s ].density->prime( psi );
-			double const t = ( *speciesData[ s ].temperature )( psi );
-			double const tPrime = speciesData[ s ].temperature->prime( psi );
+			double const nRef = x.n[ s ];
+			double const nRefPrime = x.nPrime[ s ];
+			double const t = x.t[ s ];
+			double const tPrime = x.tPrime[ s ];
 			double const e = std::exp( state.exponent[ s ] );
 			double const l = state.exponentPrime[ s ];
 
@@ -1318,10 +1344,20 @@ namespace meq
 
 	RotatingSource::State RotatingSource::stateAt( double radius, double psi ) const
 	{
-		State const state = closureChoice == Closure::ClosedForm ? closedFormState( radius, psi )
-		                                                         : rootFindState( radius, psi );
+		return stateFrom( sampleAt( psi ), radius, psi );
+	}
+
+	RotatingSource::State RotatingSource::stateFrom( Samples<double> const & x, double radius, double psi ) const
+	{
+		State const state = closureAt( x, radius, psi );
 		requireBoltzmannFinite( state, radius, psi );
 		return state;
+	}
+
+	RotatingSource::State RotatingSource::closureAt( Samples<double> const & x, double radius, double psi ) const
+	{
+		return closureChoice == Closure::ClosedForm ? closedFormState( x, radius, psi )
+		                                            : rootFindState( x, radius, psi );
 	}
 
 	void RotatingSource::requireBoltzmannFinite( State const & state, double radius, double psi ) const
@@ -1818,17 +1854,17 @@ namespace meq
 		if ( index >= speciesData.size() )
 			throw std::out_of_range( "meq::RotatingSource::densityExponent: no such species" );
 
-		return stateAt( radius, psi ).exponent[ index ];
+		return closureAt( sampleAt( psi ), radius, psi ).exponent[ index ];
 	}
 
 	double RotatingSource::potential( double radius, double psi ) const
 	{
-		return stateAt( radius, psi ).potential;
+		return closureAt( sampleAt( psi ), radius, psi ).potential;
 	}
 
 	double RotatingSource::dPotentialDPsi( double radius, double psi ) const
 	{
-		return stateAt( radius, psi ).potentialPrime;
+		return closureAt( sampleAt( psi ), radius, psi ).potentialPrime;
 	}
 
 	double RotatingSource::density( std::size_t index, double radius, double psi ) const
@@ -1836,7 +1872,10 @@ namespace meq
 		if ( index >= speciesData.size() )
 			throw std::out_of_range( "meq::RotatingSource::density: no such species" );
 
-		return ( *speciesData[ index ].density )( psi )*std::exp( stateAt( radius, psi ).exponent[ index ] );
+		// A diagnostic: where e^A passes a double's range the density reads
+		// infinite rather than refusing, as F refuses (requireBoltzmannFinite()).
+		return ( *speciesData[ index ].density )( psi )*std::exp( closureAt( sampleAt( psi ), radius, psi )
+		                                                              .exponent[ index ] );
 	}
 
 	void RotatingSource::densityDerivatives( std::size_t index, double radius, double psi,
@@ -1900,50 +1939,68 @@ namespace meq
 		return pPrime;
 	}
 
-	double RotatingSource::f( double radius, double, double psi ) const
-	{
-		double p = 0.0, pPrime = 0.0, pDoublePrime = 0.0;
-		pressureFrom( stateAt( radius, psi ), psi, p, pPrime, pDoublePrime );
-
-		return permeability*radius*radius*pPrime + ( *ggPrimeProfile )( psi );
-	}
-
-	double RotatingSource::dFdPsi( double radius, double, double psi ) const
-	{
-		double p = 0.0, pPrime = 0.0, pDoublePrime = 0.0;
-		pressureFrom( stateAt( radius, psi ), psi, p, pPrime, pDoublePrime );
-
-		return permeability*radius*radius*pDoublePrime + ggPrimeProfile->prime( psi );
-	}
-
-	void RotatingSource::fSlopes( double radius, double, double psi, double &dFdR, double &dFdZ ) const
+	void RotatingSource::evaluate( double radius, double, double psi, PointEvaluation &out, bool slopes ) const
 	{
 		/*
-		 * dp/dR = R omega^2 rho at fixed psi, so dp'/dR = R ( W' rho + W rho' ),
-		 * W = omega^2, rho' = Sum_s m_s n_s' with n_s' = ( n_s0' + n_s0 A_s' ) e^A_s
-		 * at fixed R -- pressureFrom()'s own n_s'. Beside every density zero
-		 * at once the state is the leading coefficients', on which (97) holds
-		 * as it does here, so the same identity reads it.
+		 * f(), dFdPsi() and fSlopes() from one Samples, one closure and one
+		 * pressure; those three delegate here, so each is this to the bit.
+		 *
+		 * THE SLOPES: dp/dR = R omega^2 rho at fixed psi, so
+		 * dp'/dR = R ( W' rho + W rho' ), W = omega^2, rho' = Sum_s m_s n_s'
+		 * with n_s' = ( n_s0' + n_s0 A_s' ) e^A_s at fixed R -- pressureFrom()'s
+		 * own n_s'. Beside every density zero at once the state is the
+		 * leading coefficients', on which (97) holds as it does here, so the
+		 * same identity reads it.
 		 */
-		State const state = stateAt( radius, psi );
+		Samples<double> const x = sampleAt( psi );
+		State const state = stateFrom( x, radius, psi );
 		double p = 0.0, pPrime = 0.0, pDoublePrime = 0.0;
-		pressureFrom( state, psi, p, pPrime, pDoublePrime );
+		pressureFromSamples( state, x, p, pPrime, pDoublePrime );
+		double gg = 0.0, ggSlope = 0.0, ggCurvature = 0.0;
+		ggPrimeProfile->valueAndDerivatives( psi, gg, ggSlope, ggCurvature );
+		out.f = permeability*radius*radius*pPrime + gg;
+		out.dFdPsi = permeability*radius*radius*pDoublePrime + ggSlope;
+		out.dFdR = 0.0;
+		out.dFdZ = 0.0;
+		if ( !slopes )
+			return;
 		double rho = 0.0, rhoPrime = 0.0;
 		for ( std::size_t s = 0; s < speciesData.size(); ++s )
 		{
-			double const nRef = ( *speciesData[ s ].density )( psi );
-			double const nRefPrime = speciesData[ s ].density->prime( psi );
+			double const nRef = x.n[ s ];
+			double const nRefPrime = x.nPrime[ s ];
 			double const e = std::exp( state.exponent[ s ] );
 			rho += speciesData[ s ].mass*nRef*e;
 			rhoPrime += speciesData[ s ].mass*( nRefPrime + nRef*state.exponentPrime[ s ] )*e;
 		}
-		double const w0 = omegaProfile ? ( *omegaProfile )( psi ) : 0.0;
-		double const wPrime0 = omegaProfile ? omegaProfile->prime( psi ) : 0.0;
+		double const w0 = x.w0;
+		double const wPrime0 = x.wPrime0;
 		double const w = w0*w0;
 		double const wPrime = 2.0*w0*wPrime0;
 		double const pPrimeR = radius*( wPrime*rho + w*rhoPrime );
-		dFdR = permeability*( 2.0*radius*pPrime + radius*radius*pPrimeR );
-		dFdZ = 0.0;
+		out.dFdR = permeability*( 2.0*radius*pPrime + radius*radius*pPrimeR );
+	}
+
+	double RotatingSource::f( double radius, double z, double psi ) const
+	{
+		PointEvaluation out;
+		evaluate( radius, z, psi, out, false );
+		return out.f;
+	}
+
+	double RotatingSource::dFdPsi( double radius, double z, double psi ) const
+	{
+		PointEvaluation out;
+		evaluate( radius, z, psi, out, false );
+		return out.dFdPsi;
+	}
+
+	void RotatingSource::fSlopes( double radius, double z, double psi, double &dFdR, double &dFdZ ) const
+	{
+		PointEvaluation out;
+		evaluate( radius, z, psi, out, true );
+		dFdR = out.dFdR;
+		dFdZ = out.dFdZ;
 	}
 
 	void RotatingSource::tableReach( double psiLow, double psiHigh, TableReach &out ) const
@@ -2184,8 +2241,10 @@ namespace meq
 		 */
 		double const span = psiAxisValue - psiBoundaryValue;
 		double const psiN = ( psi - psiBoundaryValue )/span;
-		double const h = inner.f( radius, z, psiN );
-		double const hPrime = inner.dFdPsi( radius, z, psiN );
+		RotatingSource::PointEvaluation inside;
+		inner.evaluate( radius, z, psiN, inside, false );
+		double const h = inside.f;
+		double const hPrime = inside.dFdPsi;
 
 		dFdAxis = -currentScale()*( hPrime*psiN + h )/( span*span );
 		dFdBoundary = currentScale()*( hPrime*( psiN - 1.0 ) + h )/( span*span );
@@ -2249,6 +2308,46 @@ namespace meq
 		dAxis = -currentScale()*( hDouble*psiN + 2.0*hPrime )/cube;
 		dBoundary = currentScale()*( hDouble*( psiN - 1.0 ) + 2.0*hPrime )/cube;
 		return true;
+	}
+
+	void NormalisedRotatingSource::evaluateInsidePlasma( double radius, double z, double psi, unsigned parts,
+	                                                     InsideEvaluation &out ) const
+	{
+		/*
+		 * fInsidePlasma(), dFdPsiInsidePlasma(), fInsidePlasmaSlopes() and
+		 * normalisationDerivativesInsidePlasma(), expression for expression,
+		 * on one RotatingSource::evaluate() at Psi: each of those reads
+		 * inner.f(), inner.dFdPsi() or inner.fSlopes() there, and those three
+		 * are that evaluation's.
+		 */
+		double const span = psiAxisValue - psiBoundaryValue;
+		double const psiN = ( psi - psiBoundaryValue )/span;
+		RotatingSource::PointEvaluation inside;
+		inner.evaluate( radius, z, psiN, inside, ( parts & InsideSlopes ) != 0u );
+		if ( parts & InsideValue )
+			out.f = currentScale()*inside.f/span;
+		if ( parts & InsideReaction )
+			out.dFdPsi = currentScale()*inside.dFdPsi/( span*span );
+		if ( parts & InsideSlopes )
+		{
+			out.dFdR = inside.dFdR*( currentScale()/span );
+			out.dFdZ = inside.dFdZ*( currentScale()/span );
+		}
+		if ( parts & InsideLabels )
+		{
+			if ( fluxLabels )
+			{
+				out.dFdAxis = 0.0;
+				out.dFdBoundary = 0.0;
+			}
+			else
+			{
+				double const h = inside.f;
+				double const hPrime = inside.dFdPsi;
+				out.dFdAxis = -currentScale()*( hPrime*psiN + h )/( span*span );
+				out.dFdBoundary = currentScale()*( hPrime*( psiN - 1.0 ) + h )/( span*span );
+			}
+		}
 	}
 
 	double NormalisedRotatingSource::potential( double radius, double psi ) const

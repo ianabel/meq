@@ -110,10 +110,10 @@ Two things follow, and the second is what makes it worth the discipline:
 
 * Both layers are **unit-testable without the library**, and they are tested
   that way, exhaustively.
-* **Continuous integration can build them.** The MFEM branch MEQ needs is
-  published nowhere a hosted runner can fetch it, so ``find_package`` is
-  deliberately not ``REQUIRED`` and CI builds this half. See :doc:`testing` for
-  what that does and does not establish.
+* **Continuous integration can build them** without MFEM. ``find_package`` is
+  deliberately not ``REQUIRED``, and CI builds this half; its full job, against
+  the published MFEM build, is disabled. See :doc:`testing` for what that does
+  and does not establish.
 
 The data flow of a run
 ----------------------

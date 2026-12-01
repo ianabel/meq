@@ -159,6 +159,22 @@ no physics. Every edge and cell system is solved in double precision, by Gaussia
 elimination with pivoting, on a Gauss rule of order :math:`2p+2`; each is at most
 :math:`(p-1)\times(p-1)`.
 
+**Where this sits in the literature.** The construction is an *averaging*
+quasi-interpolant with *moment* degrees of freedom. Its vertex stage, the mean
+over the neighbouring elements of each one's value, is the averaging operator
+that :cite:t:`Oswald1993` introduced for :math:`P_1` and that
+:cite:t:`KarakashianPascal2003` use to map a discontinuous Galerkin field to a
+continuous one; :cite:t:`ScottZhang1990` average to nodal values in the same
+spirit, and :cite:t:`ErnGuermond2017` give the general quasi-interpolation
+theory for spaces with continuity across faces. Its edge and cell stages fix
+the remaining degrees of freedom by moments, as in the face moments of the HDG
+projection of :cite:t:`CockburnGopalakrishnanSayas2010`. It is **not** a
+reconstruction by local solve: no element or edge problem is solved for a
+field. The local-solve reconstruction in this method is the post-processing of
+:cite:t:`Stenberg1991` that produces :math:`\psi^\star` itself
+(:doc:`postprocessing`); the pair here is an interpolation of
+:math:`\psi^\star`, :math:`q^\star` and :math:`\hat\psi`, and does not replace it.
+
 **What the stages are not.** :math:`\tilde\psi`'s gradient is still discontinuous
 across a face, so the level set :math:`\{\tilde\psi = c\}` is one connected
 curve that bends where it crosses one. The cubic Hermite interpolant the tracer

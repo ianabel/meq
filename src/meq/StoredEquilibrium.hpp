@@ -69,6 +69,11 @@ namespace meq
 			bool holdsTotal() const { return total; }
 			std::string const &content() const { return contentText; }
 
+			/// Whether the run carried `[source.anisotropy]` (the `anisotropy`
+			/// attribute): then q is ( 1 - Delta )/R grad psi, and a relabelling
+			/// of it is not B.
+			bool anisotropic() const { return anisotropicRun; }
+
 			/**
 			 * THE SOLVER'S WHOLE ITERATE, ( q, psi, psihat ) as
 			 * GradShafranovSolver::state() lays it out -- the flux block being
@@ -159,6 +164,7 @@ namespace meq
 
 			std::unique_ptr<BoundaryShape> curve;
 			bool total = true;
+			bool anisotropicRun = false;
 			std::vector<double> trace, exterior;
 			bool xPointGiven = false, scaleGiven = false, boundaryGiven = false;
 			bool axisPointGiven = false;

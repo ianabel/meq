@@ -956,6 +956,53 @@ namespace meq
 				dFdZ = 0.0;
 			}
 
+			/// What evaluateInsidePlasma() answers; the parts not asked for
+			/// are left as they were.
+			struct InsideEvaluation
+			{
+				double f = 0.0;
+				double dFdPsi = 0.0;
+				double dFdR = 0.0;
+				double dFdZ = 0.0;
+				double dFdAxis = 0.0;
+				double dFdBoundary = 0.0;
+			};
+
+			/// Which parts evaluateInsidePlasma() is asked for, or-ed.
+			enum InsidePart : unsigned
+			{
+				InsideValue = 1u,        ///< f
+				InsideReaction = 2u,     ///< dFdPsi
+				InsideSlopes = 4u,       ///< dFdR, dFdZ
+				InsideLabels = 8u        ///< dFdAxis, dFdBoundary
+			};
+
+			/**
+			 * fInsidePlasma(), dFdPsiInsidePlasma(), fInsidePlasmaSlopes() AND
+			 * normalisationDerivativesInsidePlasma() AT ONE POINT, those of
+			 * @a parts, each equal to the separate call's to the bit: what the
+			 * cut rule reads at each of its inside points. The default makes
+			 * the separate calls; a source whose quantities share one closure
+			 * answers from one evaluation of it
+			 * (meq::NormalisedRotatingSource), and a class deriving from one
+			 * that overrides any of the four separate calls must override
+			 * this too, or the cut rule reads the base's.
+			 *
+			 * @throws std::logic_error unless admitsCutEdge().
+			 */
+			virtual void evaluateInsidePlasma( double radius, double z, double psi, unsigned parts,
+			                                   InsideEvaluation &out ) const
+			{
+				if ( parts & InsideValue )
+					out.f = fInsidePlasma( radius, z, psi );
+				if ( parts & InsideReaction )
+					out.dFdPsi = dFdPsiInsidePlasma( radius, z, psi );
+				if ( parts & InsideSlopes )
+					fInsidePlasmaSlopes( radius, z, psi, out.dFdR, out.dFdZ );
+				if ( parts & InsideLabels )
+					normalisationDerivativesInsidePlasma( radius, z, psi, out.dFdAxis, out.dFdBoundary );
+			}
+
 			/**
 			 * dF/d(psi_ax) and dF/d(psi_bnd) AT FIXED psi, analytically.
 			 *

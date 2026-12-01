@@ -684,6 +684,66 @@ ten times the example's density.
 In the vacuum-midplane gauge the posed problem has a fold of its own, near
 eight times the shipped density, which no stabilisation or mesh moves.
 
+.. _rotation-anisotropy:
+
+A pressure anisotropy
+~~~~~~~~~~~~~~~~~~~~~
+
+A mirror's fast ions carry more pressure across the field than along it, or
+the reverse, and that anisotropy enters the **operator**, not the source:
+
+.. math::
+
+   -\gradbar\cdot\left(\frac{1 - \Delta}{R}\,\gradbar\psi\right) = \frac{F}{R},
+   \qquad
+   \Delta = \mu_0 \sum_s \frac{p_{\parallel s} - p_{\perp s}}{B^2},
+
+with :math:`F` the rotating source above. :math:`\Delta = 0` is the isotropic
+equation exactly; :math:`\Delta \to 1` is the firehose limit, where the
+operator stops being elliptic, and MEQ refuses an answer at or past it rather
+than clipping :math:`\Delta` as geq does. The solved flux becomes
+:math:`q = (1 - \Delta)/R\,\gradbar\psi`, so the field is
+:math:`q/(1 - \Delta)` relabelled, which is what the ``.nc`` writes.
+
+**From a file, a prescribed** :math:`\Delta` **is posed** as
+:math:`\Delta(\Psi, z) = A\, f(\Psi)\, h(z)`, two tables beside the mirror's
+other profiles (:ref:`configuration-anisotropy` has the keys and what is
+refused beside them):
+
+.. code-block:: toml
+
+   [source.anisotropy]
+   Type = "prescribed"
+   Amplitude = -0.3
+   FluxShapeFile = "delta-psi.dat"    # Psi, f, df/dPsi: Psi = 1 at the inner label
+   AxialShapeFile = "delta-z.dat"     # z, h, dh/dz, inside |z| < AxialEdge
+
+That is the form geq's ``PrescribedAnisotropy`` takes with a shape in the
+labels and a cut in :math:`z`, and the one MEQ is benchmarked against geq on:
+:math:`f = (4\Psi(1-\Psi))^3` and :math:`h = (1 - (z/z_{\mathrm{cut}})^2)^3`,
+each vanishing to third order at its ends. Two conventions to carry over:
+geq's :math:`\psi_n` is :math:`1 - \Psi`, so a shape written in it is mirrored
+and its slope negated; and geq's ``dp_par_dpsin`` and ``fast_fraction`` — a
+fast population's own source term, and its share of a bulk density — have no
+MEQ counterpart yet, so they are accepted only at zero, which is the
+prescribed :math:`\Delta` alone.
+
+**Every gauge takes it.** The midplane gauge reads each surface's crossing
+off the solved flux, which under :math:`\Delta` is :math:`(1 - \Delta)` times
+the field's; it divides that out along :math:`z = 0`, and its Newton carries
+the division's derivatives exactly.
+
+**Choose a negative** :math:`\Delta` **to compare with geq**: geq lags
+:math:`\Delta` a Picard step behind the flux, and at :math:`\Delta > 0` that
+lag has been seen to cycle rather than converge. MEQ carries :math:`\Delta` in
+its Newton Jacobian, and solves either sign.
+
+**What a prescribed** :math:`\Delta` **is.** Parallel force balance ties
+:math:`p_\parallel` and :math:`p_\perp` to :math:`B` along each line, so a
+:math:`\Delta` written independently of :math:`B` states a coefficient, not a
+distribution: enough to compare two codes on one equation, and not a
+self-consistent plasma.
+
 Output
 ------
 

@@ -804,6 +804,34 @@ namespace meq
 		double z = 0.0;
 	};
 
+	/**
+	 * `[source.anisotropy]` -- A PRESCRIBED PRESSURE ANISOTROPY
+	 * Delta = mu0 sum_s ( p_par,s - p_perp,s )/B^2 in the operator,
+	 * -div_bar( ( 1 - Delta )/R grad_bar psi ) = F/R (ANISOTROPY-PLAN.md, AN-6f;
+	 * docs/rotation.rst, *A pressure anisotropy*).
+	 *
+	 * `Type = "prescribed"` is the one type: Delta( Psi, z ) =
+	 * Amplitude f( Psi ) h( z ), f read from `FluxShapeFile` as (Psi, f,
+	 * df/dPsi) in MEQ's normalised flux, 1 at the inner label, and h from
+	 * `AxialShapeFile` as (z, h, dh/dz), z in metres, both in the format of
+	 * every profile table, each zero outside the open interval between its
+	 * first and last knot (meq::SeparableAnisotropy). `Amplitude` defaults to 1.
+	 *
+	 * A box mirror's only, on a normalised source with SupportShape = "box".
+	 * `DpParDpsin` and `FastFraction`, geq's [physics.anisotropy] dp_par_dpsin
+	 * and fast_fraction, are read and refused unless zero: MEQ has no
+	 * counterpart for a fast species' source term yet (AN-6e).
+	 *
+	 * Absent (`given` false) is the isotropic operator, exactly as without it.
+	 */
+	struct AnisotropyConfig
+	{
+		bool given = false;
+		double amplitude = 1.0;
+		std::string fluxShapeFile;
+		std::string axialShapeFile;
+	};
+
 	struct SourceConfig
 	{
 		SourceType type = SourceType::Soloviev;
@@ -867,6 +895,9 @@ namespace meq
 		 * the edge ratio above which the run warns; absent is
 		 * meq::bandEdgeWarningRatioDefault's.
 		 */
+		/// `[source.anisotropy]`; see AnisotropyConfig.
+		AnisotropyConfig anisotropy;
+
 		std::optional< int > bandEdgeOrder;
 		/**
 		 * THE HELD PROFILES' VANISHING ORDERS: `BandEdgeIonTemperatureOrder`

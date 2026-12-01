@@ -725,6 +725,136 @@ BOOST_AUTO_TEST_CASE( resamplingAUniformProfileIsAlreadyExactAtItsOwnSpacing )
 // the chain rule through its cardinal basis.
 // ---------------------------------------------------------------------------
 
+/*
+ * ONE INTERVAL SEARCH FOR ALL THREE LEVELS, AND THE SAME DOUBLES AS BEFORE.
+ * Profile::valueAndDerivatives() must be operator(), prime() and
+ * doublePrime() to the bit on every profile that overrides it, and a
+ * SplineProfile's interval -- found from one multiply on equally spaced
+ * knots -- must be std::upper_bound's, so that every value is the
+ * HermiteCubicSpline's that intervalAt() builds: at the knots, at their
+ * neighbouring doubles, at the ends, past them and between.
+ */
+namespace
+{
+	std::vector< double > probePoints( std::vector< meq::Knot > const &knots )
+	{
+		std::vector< double > out;
+		double const lower = knots.front().psi, upper = knots.back().psi, span = upper - lower;
+		for ( meq::Knot const &k : knots )
+		{
+			out.push_back( k.psi );
+			out.push_back( std::nextafter( k.psi, -1.0e300 ) );
+			out.push_back( std::nextafter( k.psi, 1.0e300 ) );
+		}
+		for ( int i = -400; i <= 1400; ++i )
+			out.push_back( lower + span*i/1000.0 );
+		for ( int i = 0; i < 997; ++i )
+			out.push_back( lower + span*( 0.5 + i )/997.0 );
+		out.push_back( lower - 5.0*span );
+		out.push_back( upper + 5.0*span );
+		return out;
+	}
+
+	void checkFused( meq::Profile const &profile, std::vector< double > const &points )
+	{
+		std::size_t mismatches = 0;
+		for ( double psi : points )
+		{
+			double v = 0.0, s = 0.0, c = 0.0;
+			profile.valueAndDerivatives( psi, v, s, c );
+			if ( !( v == profile( psi ) && s == profile.prime( psi ) && c == profile.doublePrime( psi ) ) )
+				++mismatches;
+		}
+		BOOST_TEST( mismatches == 0u );
+	}
+
+	// The interval by a linear scan, upper_bound's answer clamped as
+	// findInterval() documents it.
+	std::size_t scanInterval( std::vector< meq::Knot > const &knots, double psi )
+	{
+		std::size_t i = 0;
+		while ( i + 1 < knots.size() && knots[ i + 1 ].psi <= psi )
+			++i;
+		return std::min( i, knots.size() - 2 );
+	}
+
+	void checkAgainstCubics( meq::SplineProfile const &profile )
+	{
+		std::vector< meq::Knot > const &knots = profile.knots();
+		std::size_t mismatches = 0, checked = 0;
+		for ( double psi : probePoints( knots ) )
+		{
+			if ( psi < knots.front().psi || psi > knots.back().psi )
+				continue;
+			meq::HermiteCubicSpline const cubic = profile.intervalAt( scanInterval( knots, psi ) );
+			bool const valueFromCubic = psi > knots.front().psi && psi < knots.back().psi;
+			++checked;
+			if ( ( valueFromCubic && !( profile( psi ) == cubic( psi ) ) ) || !( profile.prime( psi ) == cubic.prime( psi ) )
+			     || !( profile.doublePrime( psi ) == cubic.doublePrime( psi ) ) )
+				++mismatches;
+		}
+		BOOST_TEST( checked > 1000u );
+		BOOST_TEST( mismatches == 0u );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theThreeLevelsComeFromOneSearchAndAreTheCubicsToTheBit )
+{
+	// Equally spaced, as every shipped profile is, at a spacing a third that
+	// rounds: the multiply's guess lands beside a knot and is corrected.
+	auto f = []( double x ) { return std::exp( -3.0*x )*std::sin( 7.0*x ) + x*x*x; };
+	auto fp = []( double x ) { return std::exp( -3.0*x )*( 7.0*std::cos( 7.0*x ) - 3.0*std::sin( 7.0*x ) ) + 3.0*x*x; };
+	meq::SplineProfile const uniform( f, fp, 33 );
+	BOOST_TEST( uniform.uniformKnots() );
+	checkAgainstCubics( uniform );
+	checkFused( uniform, probePoints( uniform.knots() ) );
+
+	// Off [ 0, 1 ], and resampled: the same answer from a shifted range.
+	std::vector< meq::Knot > shifted;
+	for ( int i = 0; i <= 50; ++i )
+	{
+		double const x = -0.37 + 1.91*i/50.0;
+		shifted.push_back( meq::Knot{ x, f( x ), fp( x ) } );
+	}
+	meq::SplineProfile const offset( shifted );
+	checkAgainstCubics( offset );
+	checkFused( offset, probePoints( offset.knots() ) );
+
+	// Unequally spaced: the binary search, unchanged.
+	std::vector< meq::Knot > ragged;
+	for ( int i = 0; i <= 40; ++i )
+	{
+		double const x = std::pow( i/40.0, 1.7 );
+		ragged.push_back( meq::Knot{ x, f( x ), fp( x ) } );
+	}
+	meq::SplineProfile const unequal( ragged );
+	BOOST_TEST( !unequal.uniformKnots() );
+	checkAgainstCubics( unequal );
+	checkFused( unequal, probePoints( unequal.knots() ) );
+
+	// Two knots, one interval.
+	meq::SplineProfile const single( std::vector< meq::Knot >{ { 0.0, 1.0, -2.0 }, { 1.0, 0.5, 3.0 } } );
+	checkAgainstCubics( single );
+	checkFused( single, probePoints( single.knots() ) );
+
+	// The overrides that forward or carry on past an end.
+	meq::ScaledProfile const scaled( std::make_shared< meq::SplineProfile const >( uniform ), -1.7e19 );
+	checkFused( scaled, probePoints( uniform.knots() ) );
+	meq::EndPieceSplineProfile const endPiece( uniform.knots(), 1.25 );
+	checkFused( endPiece, probePoints( uniform.knots() ) );
+	meq::EndPieceSplineProfile const endless( ragged );
+	checkFused( endless, probePoints( ragged ) );
+	auto basis = std::make_shared< meq::CardinalSpline const >( 0.0, 1.0, 9 );
+	std::vector< double > values;
+	for ( std::size_t k = 0; k < 9; ++k )
+		values.push_back( f( basis->knot( k ) ) );
+	meq::CardinalSplineProfile const cardinal( basis, values );
+	checkFused( cardinal, probePoints( uniform.knots() ) );
+	// And the default, through a profile that does not override it.
+	meq::ConstantProfile const constant( 2.5 );
+	checkFused( constant, probePoints( uniform.knots() ) );
+}
+
 BOOST_AUTO_TEST_SUITE( cardinal_spline )
 
 /*

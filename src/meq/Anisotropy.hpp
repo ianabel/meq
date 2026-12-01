@@ -2,7 +2,10 @@
 #define MEQ_ANISOTROPY_HPP
 
 #include <cmath>
+#include <memory>
 #include <stdexcept>
+
+#include "Profiles.hpp"
 
 namespace meq
 {
@@ -89,6 +92,86 @@ namespace meq
 			{
 				return Argument::Position;
 			}
+	};
+
+	/**
+	 * A PRESCRIBED, SEPARABLE Delta in the mirror's labels, the driver's
+	 * `[source.anisotropy] Type = "prescribed"` (ANISOTROPY-PLAN.md AN-6f):
+	 *
+	 *     Delta( Psi, z ) = A f( Psi ) h( z ),
+	 *
+	 * Psi MEQ's normalised flux, 1 at the inner label and 0 at the outer, and
+	 * f and h two tables in MEQ's three-column format, each a C^1 Hermite
+	 * cubic (meq::SplineProfile). geq's PrescribedAnisotropy shapes and AN-4's
+	 * delta0 ( 4 Psi ( 1 - Psi ) )^3 ( 1 - ( z/z_cut )^2 )^3 are of this form.
+	 *
+	 * ZERO OUTSIDE EACH TABLE'S SUPPORT, the open interval between its first
+	 * and last knot, as the closed forms are zero outside 0 < Psi < 1 and
+	 * |z| < z_cut -- and NOT continued, which is what a SplineProfile does
+	 * past its knots. A table whose end value is not zero puts a jump in
+	 * Delta there, which costs the order the way a stepped source does
+	 * (ANISOTROPY-PLAN.md, *Refusals*); that is the caller's to avoid.
+	 *
+	 * dDeltaDPsi() is A f'( Psi ) h( z ), the exact derivative of delta()
+	 * inside the support, since SplineProfile::prime() is its interpolant's.
+	 * Reentrant: two immutable tables.
+	 */
+	class SeparableAnisotropy : public Anisotropy
+	{
+		public:
+			/// @throws std::invalid_argument for a non-finite amplitude.
+			SeparableAnisotropy( double amplitudeIn, SplineProfile fluxShapeIn,
+			                     SplineProfile axialShapeIn )
+				: amplitude( amplitudeIn ), fluxShape( std::move( fluxShapeIn ) ),
+				  axialShape( std::move( axialShapeIn ) ),
+				  fluxSupport( fluxShape.domain() ), axialSupport( axialShape.domain() )
+			{
+				if ( !std::isfinite( amplitude ) )
+					throw std::invalid_argument( "meq::SeparableAnisotropy: the amplitude must be finite" );
+			}
+
+			double delta( double, double z, double psi ) const override
+			{
+				if ( !inside( z, psi ) )
+					return 0.0;
+				return amplitude*fluxShape( psi )*axialShape( z );
+			}
+
+			double dDeltaDPsi( double, double z, double psi ) const override
+			{
+				if ( !inside( z, psi ) )
+					return 0.0;
+				return amplitude*fluxShape.prime( psi )*axialShape( z );
+			}
+
+			Argument argument() const override
+			{
+				return Argument::NormalisedFlux;
+			}
+
+			/// The open intervals outside which Delta is zero: the first and
+			/// last knots of f, in Psi, and of h, in z.
+			std::pair<double, double> const &psiSupport() const
+			{
+				return fluxSupport;
+			}
+			std::pair<double, double> const &zSupport() const
+			{
+				return axialSupport;
+			}
+
+		private:
+			bool inside( double z, double psi ) const
+			{
+				return psi > fluxSupport.first && psi < fluxSupport.second
+				       && z > axialSupport.first && z < axialSupport.second;
+			}
+
+			double amplitude;
+			SplineProfile fluxShape;
+			SplineProfile axialShape;
+			std::pair<double, double> fluxSupport;
+			std::pair<double, double> axialSupport;
 	};
 
 	/**

@@ -133,6 +133,21 @@ route (→ **[M-470](MEASUREMENTS.md#m-470)**, `DEVICE-PLAN.md` §10).
 problem. `CLAUDE_DEVICE.md` is the record. **This machine's GPU is for
 correctness, not timing** — consumer FP64 is 1/32 to 1/64 of FP32.
 
+**Anything that only works in serial is a bug; design multi-threading in from
+the beginning.**
+- Every per-point, per-element, per-dof or per-column loop is threaded when it
+  is written: `thread_local` or per-thread scratch, no shared mutable state, and
+  reductions in a fixed order (fixed chunks summed in sequence), so the bits do
+  not change with the thread count.
+- Each such loop also has its device route, or a refusal under a Device.
+- A design or plan states its parallel width: the unit of work, how many
+  independent units there are, the cost per unit and the memory.
+- A profile leg whose busy cores sit well below its thread count is a defect,
+  fixed when found, never accepted as tuning. `--profile` prints busy cores per
+  leg.
+- Holding a library serial for bit-reproducibility (PARDISO's factorisation,
+  say) is an option that tests switch on, never the default.
+
 **The warm start is MEQ's own `meq::PointLocator`**, so `MFEM_USE_GSLIB` is
 optional; it carries a stored guess across meshes and each adaptive cycle into
 the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
@@ -406,11 +421,11 @@ gated on `MFEM_DEBUG`, which the install sets `NO`, and MEQ has no `assert()`
 (`CLAUDE_MFEM.md`). `gcovr` is not installed here — use a venv, with
 `--merge-mode-functions=separate`, from `source/`.
 
-**CI CANNOT BUILD THE SOLVER, AND THIS IS STRUCTURAL.** `meq-integration` is a
-local merge published nowhere, so `find_package(MFEM)` is not `REQUIRED` and CI
+**CI DOES NOT BUILD THE SOLVER.** `find_package(MFEM)` is not `REQUIRED` and CI
 builds the MFEM-free half: its unit suites, the `naming` tests and a 90% `gcovr` line
 gate. **A green CI badge is evidence about the configuration and profile layers
-and nothing else.** The `full` job is `if: false` until the branch is published.
+and nothing else.** The `full` job is `if: false`; the MFEM it needs is public
+(`ianabel/mfem-meq-integration`, below), so enabling it is a runner-time question.
 **Every local tree has MFEM, so nothing local compiles that half as CI does**:
 `MfemFreeIncludes` preprocesses each of its files with its own compile command
 and fails on the first MFEM header reached, naming the include chain. It cannot
@@ -466,7 +481,10 @@ the zero axis spread must not move.
 **`meq-integration`** in `../../mfem/mfem-src`, a local merge of twenty branches
 that exists only to be built against — never pushed, refreshed by merging the
 upstream tips (the upstream session merges into it too), tagged before a
-re-creation. `mfem/master` will not do.
+re-creation. `mfem/master` will not do. **Users get it as
+[`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration), branch `main`**: `meq-integration`
+flattened to one commit, its `PROVENANCE.md` naming the integration commit;
+`INSTALL.md` builds MEQ from it and public packages alone.
 `CLAUDE_MFEM.md` has the options, the CUDA obstacles, the branch table, the
 recipe with its conflict resolutions, and the checks.
 

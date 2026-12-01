@@ -116,10 +116,11 @@ curved-boundary extension machinery, the NPC nonlinear ordering and the batched
 element and face kernels the device path runs on.
 `mfem/master` will not work: it does not carry `DarcyForm`'s HDG API.
 
-**That branch is published on no remote**, so an outside user cannot currently
-build the solver, only the MFEM-free half. [INSTALL.md](INSTALL.md) is the whole
-story: which branches, why each is needed, what happens without them, and the
-unresolved question of where the merge should live.
+**It is published** as [`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration) (branch `main`):
+the integration branch flattened to one commit, with `PROVENANCE.md` naming the
+branches merged. Clone and build it, point `MFEM_DIR` at its install, and MEQ
+builds from public sources. [INSTALL.md](INSTALL.md) has the MFEM options MEQ
+reads, the commands, and which branches the build carries and why.
 
 The checkout is one of four directories in a *project directory*, and nothing
 is built, tested or run inside it:
@@ -148,7 +149,8 @@ machine is not the same thing as the memory behind it.
 
 toml11 is a pinned submodule, so `--recursive` is not optional. MFEM is not a
 submodule — its history is very large and it needs its own out-of-tree build —
-so point `MFEM_DIR` at a checkout you have built yourself.
+so point `MFEM_DIR` at an install of
+[`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration) you have built yourself.
 
 `MFEM_DIR` defaults to `mfem/install` beside the project directory
 (`../../mfem/install` from `source/`) and also reads the environment, so on a
@@ -159,9 +161,9 @@ build — and reads the enabled features out of MFEM's own `config.mk`.
 `find_package(MFEM)` is deliberately **not** `REQUIRED`. Without it CMake builds
 the MFEM-free half of the library — the configuration parser, the profiles, the
 sources, the boundary shapes — and skips every test that needs a solver. That is
-what continuous integration builds, since the MFEM branch MEQ needs is published
-nowhere a hosted runner can fetch it; **read a green CI badge as evidence about
-those layers and nothing else.**
+what continuous integration builds (its full job, against the published MFEM
+build, is disabled); **read a green CI badge as evidence about those layers and
+nothing else.**
 
 ## Running
 

@@ -84,11 +84,13 @@ it.
 
 .. important::
 
-   **What MEQ needs is a local merge of seventeen MFEM development branches, and it
-   is published on no remote.** This page assumes you already have it. If you do
-   not, ``INSTALL.md`` in the source tree is the account of which branches they
-   are, what each one contributes, what breaks silently if one is missing, and
-   the unresolved question of where that merge ought to live.
+   **What MEQ needs is a merge of MFEM's HDG development branches, published as**
+   `ianabel/mfem-meq-integration <https://github.com/ianabel/mfem-meq-integration>`_ **(branch** ``main``\ **)**: MFEM
+   4.10.1 with those branches merged in, flattened to one commit, its
+   ``PROVENANCE.md`` naming the branches. Clone it, configure it with the
+   options below, install it, and point ``MFEM_DIR`` at the install.
+   ``INSTALL.md`` in the source tree has the commands, which branches the build
+   carries, and what breaks silently if one is missing.
 
    The most easily lost of the four is the one carrying the post-processing
    fix, because it currently arrives as an *ancestor* of two of the others

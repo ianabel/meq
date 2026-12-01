@@ -1801,8 +1801,10 @@ Raised 2026-08-25.
   flux law is FullNL, whose residual and gradient run in MFEM's host element
   loop.
   The port waits on two upstream seams (mfem-hdg-dev's
-  HDG-FLUX-LAW-DEVICE-FROM-MEQ.md) and on Delta as device data, which waits
-  on the library having Delta models of its own (AN-6f). Under --device
+  HDG-FLUX-LAW-DEVICE-FROM-MEQ.md) and on Delta as device data: the
+  library's one Delta model is meq::SeparableAnisotropy (AN-6f), two
+  Hermite tables a device view could carry; every other Delta is a host
+  callable. Under --device
   debug the Delta( B ) law's solved-flux read in postProcess() faults on the
   page the batched Reconstruct() protected; it goes with the port.
 
@@ -3371,3 +3373,33 @@ touching numerics that decide a converged answer or the solver's robustness.
     reaches SurfaceFit.
   Closes: each row either on the target with a test off the default, or a
   note beside it saying why it is not an accuracy.
+
+
+================================================================================
+THE NEXT MIRROR RACE: geq also delivers flux surfaces
+Raised 2026-11-30, the user. The tier race (M-596, races/mirror-tiers) times
+each code to ψ on a grid alone, which is geq's native output. MEQ's
+mirror product is the flux surfaces (the band's field lines), so a race that
+stops at ψ leaves out what a coupled run needs from either code.
+================================================================================
+
+  WHAT TO ADD. A separate geq script per case, through geq's own front end
+  (the per-case script, never a patched import), that runs the equilibrium
+  and then extracts a nominal set of flux surfaces: 8 or 16 labels evenly
+  spaced in ψ_N between the electrode and the limiter, each as (R, z) along
+  the line from midplane to throat, with B along it. It uses whatever geq or
+  freegs4e offers a user (contouring ψ on the grid, or a field-line trace),
+  timed inside the same process as the solve.
+
+  MEQ'S SIDE. The same labels from MEQ's front end: the session's band
+  (inverse equilibrium) at those ψ_N, through the driver or Python, timed the
+  same way.
+
+  THE MEASURE. Beside ψ's error, each code's surfaces against the reference's:
+  the largest normal distance of a surface from the reference's at the same
+  label, over the label spacing or the plasma width, and B along it. The
+  reference is MEQ's band at the reference rung, cross-checked as ψ's is. The
+  surface count (8 against 16) is a column, so the cost of more surfaces shows.
+
+  OPEN: whether geq's surfaces count for a tier by their own accuracy alone or
+  also by ψ's; what geq offers for B along a line.

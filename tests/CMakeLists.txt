@@ -1215,9 +1215,13 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	# ANISOTROPY-PLAN.md AN-5: MR-4d's matrix with AN-4's Delta in both codes,
 	# against geq's untracked answer, which export_anisotropic.py writes.
 	add_test(NAME RotatingMirrorAnisotropic COMMAND RotatingMirror --run_test=anisotropic)
+	# The bordered midplane gauge under a prescribed Delta: its rows against
+	# their own derivatives, the solve quadratic, Delta = 0 the isotropic
+	# gauge, and a Delta that reads B refused beside it.
+	add_test(NAME RotatingMirrorAnisotropicMidplane COMMAND RotatingMirror --run_test=anisotropic_midplane)
 	set_tests_properties(RotatingMirror RotatingMirrorResolution RotatingMirrorMidplane
 		RotatingMirrorVacuumGauge RotatingMirrorBorder RotatingMirrorRoute
-		RotatingMirrorAnisotropic PROPERTIES
+		RotatingMirrorAnisotropic RotatingMirrorAnisotropicMidplane PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 	# MR-5's acceptance: examples/mirror-rotating.toml through the shipped
 	# binary, against the library on geq's problem. It needs the driver and its
