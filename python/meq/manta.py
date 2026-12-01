@@ -72,6 +72,21 @@ def hermite_basis(knots, psi):
     return out
 
 
+def star_points(faces, degree):
+    """MaNTA's k + 2 star nodes in every cell, cell-major, as
+    Postprocessor::starPointsOn() places them for transport degree
+    ``degree``: the degree-( k + 1 ) nodal basis's Chebyshev nodes
+    cos( ( i + 1/2 ) pi/( k + 2 ) ), ascending, mapped by Interval::fromRef(),
+    ( xi + 1 )( x_u - x_l )/2 + x_l, in the same operations."""
+    count = degree + 2
+    nodes = [0.0] * count
+    for i in range(count):
+        nodes[count - 1 - i] = math.cos((i + 0.5) * math.pi / count)
+    faces = [float(f) for f in faces]
+    return numpy.array([(xi + 1.0) * (upper - lower) / 2.0 + lower
+                        for lower, upper in zip(faces[:-1], faces[1:]) for xi in nodes])
+
+
 def _band_table(knots, entries):
     """A BandTable from basis entries, value and slope interleaved."""
     entries = numpy.asarray(entries, dtype=float)
@@ -98,10 +113,16 @@ class MirrorCoupling:
       ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it sets
       one, else required here).
 
+    * ``Superconvergent`` and ``TransportDegree``: MaNTA's scheme and its
+      degree k. Under the superconvergent scheme MaNTA's physics, and tier
+      1's response, read the geometry at each cell's k + 2 star nodes beside
+      the k + 1 basis nodes every Solve is handed, so the star nodes are
+      frozen among the lines up front (star_points()).
+
     ``faces``: MaNTA's faces in x, from 0 to 1.
     """
 
-    def __init__(self, config, faces, mesh_ready=False):
+    def __init__(self, config, faces, mesh_ready=False, superconvergent=None, transport_degree=None):
         self.mesh_ready = mesh_ready
         self.config = dict(config)
         base = self.config.get("BaseDirectory", ".")
@@ -137,6 +158,16 @@ class MirrorCoupling:
             raise ValueError("meq.manta: the faces run from x = 0 to x = 1")
         self.knots = self.psi_n(self.faces)
         self.knots[0], self.knots[-1] = self.alpha, 1.0 - self.alpha
+        if superconvergent is None:
+            superconvergent = bool(self.config.get("Superconvergent", False))
+        if transport_degree is None and "TransportDegree" in self.config:
+            transport_degree = int(self.config["TransportDegree"])
+        self.star = numpy.empty(0)
+        if superconvergent:
+            if transport_degree is None:
+                raise ValueError("meq.manta: under the superconvergent scheme the star nodes are served, so "
+                                 "MaNTA's TransportDegree is stated")
+            self.star = star_points(self.faces, transport_degree)
         self.session = None
         self.lines_x = None
 
@@ -228,10 +259,15 @@ class MirrorCoupling:
         }
 
     # ---- the solve ------------------------------------------------------
+    def lines_for(self, points):
+        """The lines frozen at the first solve: the faces, the basis nodes it
+        is handed, and the star nodes under the superconvergent scheme."""
+        return numpy.unique(numpy.concatenate([self.faces, numpy.asarray(points, dtype=float), self.star]))
+
     def open(self, points):
-        """The session, at the first solve: its lines at MaNTA's faces and
-        basis nodes, frozen for the run."""
-        lines = numpy.unique(numpy.concatenate([self.faces, numpy.asarray(points, dtype=float)]))
+        """The session, at the first solve: its lines (lines_for()) frozen for
+        the run."""
+        lines = self.lines_for(points)
         self.lines_x = lines
         psi = self.psi_n(lines)
         psi[0], psi[-1] = self.alpha, 1.0 - self.alpha
@@ -346,13 +382,15 @@ def response(coupling, answer, states, dp, points, weights, geometry_points):
     return table[:, coupling.line_index(geometry_points)]
 
 
-def model(config, grid_faces, mesh_ready=False):
+def model(config, grid, mesh_ready=False, superconvergent=None, transport_degree=None):
     """A ``manta.EquilibriumModel`` over MirrorCoupling, ``response =
     Model``: what ``manta.registerEquilibriumModel("MEQ", factory)``'s
-    factory returns. Imports manta here, so meq needs none otherwise."""
+    factory returns, ``grid`` a ``manta.Grid`` or its faces. Imports manta
+    here, so meq needs none otherwise."""
     import manta
 
-    coupling = MirrorCoupling(config, grid_faces, mesh_ready)
+    faces = grid.cellBoundaries() if hasattr(grid, "cellBoundaries") else grid
+    coupling = MirrorCoupling(config, faces, mesh_ready, superconvergent, transport_degree)
 
     class MirrorEquilibrium(manta.EquilibriumModel):
         def __init__(self):

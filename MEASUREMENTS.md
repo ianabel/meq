@@ -26998,9 +26998,10 @@ solves fail on 1747526 too (the X-point relocation cap, 0.100014 m against
 ITS `Π` MEQ'S BASIS TO ROUND-OFF, ITS RESPONSE ITS SOLVES DIFFERENCED.** Branch
 `manta/adapter`, double, `PythonMantaAdapter`: GF1 (e, D, C⁶⁺) at `k = 3`,
 MaNTA's mesh stood in for by 16 uniform cells in `x` with four Gauss–Legendre
-nodes a cell (81 lines: the 17 faces and 64 nodes), its state the table
+nodes a cell, under its superconvergent scheme at transport degree 3 (161
+lines: the 17 faces, the 64 nodes and the 80 star nodes), its state the table
 state's own contents and `L` at the nodes, `W = (3/2) T Ñ` from the files'
-temperatures.
+temperatures, and an empty `Scalars` entry.
 
 - **`Π` against MEQ's basis**: the moments of a Hermite content through
   MaNTA's quadrature against `meq.content_moments`, 1.7e-15 of their scale;
@@ -27018,6 +27019,10 @@ temperatures.
   against a rungs' spread of 0.7e-6 to 1.3e-6: the quasineutrality root's
   own noise over the step, their misses 2.8e-6 at a step of 5e-4 and 5.8e-6
   at 2.5e-4, doubling as the step halves.
+- **The star nodes**: `star_points()` equal to MaNTA's `getPhysicsNodes(…,
+  Superconvergent = true)` to the bit; `Geometry` served there, and
+  `applyResponse` at the star and basis nodes in one call, its basis columns
+  the basis nodes' own call's to the bit.
 - **With MaNTA's python on the path** (`MEQ_MANTA_PYTHONPATH`,
   `../manta/build/release/python`), the model is a `manta.EquilibriumModel`,
   registers by name, and its `Solve` and `Geometry` through MaNTA's base are

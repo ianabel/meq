@@ -13,8 +13,12 @@ temperatures. Asserted:
   the L2 projection of a Hermite temperature returns it;
 - the adapter's solve is a fresh session's resolve on the same inputs, to
   the bit (the theta pinch's pattern, MaNTA's python/Tests);
-- the geometry at the nodes and faces is the snapshot's lines', by DM4's and
-  route A's slot names, and a point that is no line is refused;
+- the lines are MaNTA's faces, the basis nodes of the first solve and, under
+  its superconvergent scheme, each cell's k + 2 star nodes, placed as MaNTA
+  places them; the geometry there is the snapshot's lines', by DM4's and
+  route A's slot names, a point that is no line refused, and the response is
+  served at the star and basis nodes together in one call;
+- the scalars are never read (an empty Scalars entry in the state);
 - Pi' against central differences of Pi;
 - applyResponse against Richardson's extrapolation of the adapter's solves;
 - a content that is not positive is refused by name;
@@ -41,10 +45,14 @@ EV = 1.602176634e-19
 CELLS = 16
 NODES = 65
 
+#: MaNTA's transport degree, under its superconvergent scheme: the star nodes,
+#: k + 2 a cell, served beside the faces and the basis nodes.
+TRANSPORT_DEGREE = 3
+
 CONFIG = {"Config": str(GF1), "Ions": ["deuterium", "carbon"], "Electron": "electron",
           "Charges": {"deuterium": 1.0, "carbon": 6.0},
           "Contents": {"deuterium": 0, "carbon": 1}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 4,
-          "MirrorNodeCount": NODES}
+          "MirrorNodeCount": NODES, "Superconvergent": True, "TransportDegree": TRANSPORT_DEGREE}
 
 
 def faces():
@@ -102,7 +110,9 @@ def coupled():
         ti = file_temperature("mirror-three-species-T-ion.dat", psi)
         te = file_temperature("mirror-three-species-T-electron.dat", psi)
         variables = numpy.column_stack([nd, nc, 1.5 * ti * (nd + nc), 1.5 * te * (nd + 6.0 * nc), momentum])
-        states = {"Variable": variables}
+        # A source of geometry is never handed the scalars (MaNTA's
+        # fix/scalars-with-geometry): an empty Scalars entry is read past.
+        states = {"Variable": variables, "Scalars": numpy.zeros(0)}
         answer = coupling.solve(states, points, weights)
         yield coupling, states, points, weights, answer, here
     finally:
@@ -167,6 +177,40 @@ def test_the_geometry_is_the_lines(coupled):
     assert numpy.array_equal(g[row["n_j_carbon_32"]], content["n_j"]["carbon"][index, 32])
     with pytest.raises(ValueError, match="not one of the session's lines"):
         answer.geometry([0.5 * (points[0] + points[1])])
+
+
+def test_the_lines_are_the_faces_nodes_and_star_nodes():
+    """The lines frozen at the first solve: the faces and the basis nodes it
+    is handed, and under the superconvergent scheme each cell's k + 2 star
+    nodes (MaNTA's Postprocessor::starPointsOn()); without it the star
+    nodes are not served."""
+    points, weights = nodes_and_weights()
+    plain = adapter.MirrorCoupling({**CONFIG, "Superconvergent": False}, faces())
+    expected = numpy.unique(numpy.concatenate([faces(), points]))
+    assert numpy.array_equal(plain.lines_for(points), expected)
+    star = adapter.star_points(faces(), TRANSPORT_DEGREE)
+    assert star.size == CELLS * (TRANSPORT_DEGREE + 2)
+    superconvergent = adapter.MirrorCoupling(CONFIG, faces())
+    assert numpy.array_equal(superconvergent.lines_for(points), numpy.unique(numpy.concatenate([expected, star])))
+    with pytest.raises(ValueError, match="TransportDegree"):
+        adapter.MirrorCoupling({k: v for k, v in CONFIG.items() if k != "TransportDegree"}, faces())
+
+
+def test_geometry_and_the_response_at_every_set_in_one_call(coupled):
+    """Geometry at the star nodes; applyResponse at the star nodes and the
+    basis nodes together, in one call, MaNTA's tier 1 under the
+    superconvergent scheme: each column the one at its own line."""
+    coupling, states, points, weights, answer, here = coupled
+    star = adapter.star_points(faces(), TRANSPORT_DEGREE)
+    g = answer.geometry(star)
+    assert g.shape == (len(coupling.slot_names()), star.size)
+    assert numpy.array_equal(g, answer.slots[:, coupling.line_index(star)])
+    dp = direction_of(coupling, points)(states)
+    both = numpy.concatenate([star, points])
+    together = adapter.response(coupling, answer, states, dp, points, weights, both)
+    apart = adapter.response(coupling, answer, states, dp, points, weights, points)
+    assert together.shape == (len(coupling.slot_names()), both.size)
+    assert numpy.array_equal(together[:, star.size:], apart)
 
 
 def direction_of(coupling, points):
@@ -284,7 +328,9 @@ def test_the_model_registers_with_manta(coupled):
     import manta
 
     coupling, states, points, weights, answer, here = coupled
-    made = adapter.model(CONFIG, faces(), mesh_ready=True)
+    theirs = numpy.asarray(manta.getPhysicsNodes(list(faces()), TRANSPORT_DEGREE, True))
+    assert numpy.array_equal(adapter.star_points(faces(), TRANSPORT_DEGREE), theirs)
+    made = adapter.model(CONFIG, manta.Grid(list(faces())), mesh_ready=True)
     assert isinstance(made, manta.EquilibriumModel)
     manta.registerEquilibriumModel("MEQ", lambda config, grid: adapter.model(CONFIG, faces(), mesh_ready=True))
     equilibrium = made.Solve(states, points, weights, 0.0, None)

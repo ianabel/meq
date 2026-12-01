@@ -42,14 +42,22 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 | `ContentScale`, `EnergyScale`, `MomentumScale` | the case's units into SI (1 by default) |
 | `MirrorNodeCount` | the nodes per line, odd, fixed for the run |
 | `MirrorBandEdge`, `PolynomialDegree` | `α` (MEQ's 0.08 by default) and MEQ's degree (3, D8) |
+| `Superconvergent`, `TransportDegree` | the case's scheme and its degree `k`: under `Superconvergent` the model serves each cell's `k + 2` star nodes too |
 
 ## 2. The label and the points
 
 - **`x = (ψ_N − α)/(1 − 2α)`** on `[0, 1]` (DM1), the case's own label.
-- **The geometry is served at the grid's faces and at the basis nodes of the
-  first `Solve`**, frozen for the run with the rest of MEQ's extraction
-  decisions; a `Geometry` call at any other point is refused by name. A case
-  that evaluates its physics elsewhere asks MEQ for those points as well.
+- **The geometry is served at the grid's faces, at the `k + 1` basis nodes
+  every `Solve` is handed (`Y.getPoints()`, in both schemes), and, under
+  `Superconvergent`, at each cell's `k + 2` star nodes**
+  (`Postprocessor::starPointsOn()`), where the transport physics and tier 1's
+  `A_g` read it; the model places the star nodes from the grid and the degree
+  up front, exactly as MaNTA does. All of them are frozen for the run with the
+  rest of MEQ's extraction decisions, so the scalars' second `Geometry` call on
+  the cached equilibrium and tier 1's one `applyResponse` at the star and basis
+  nodes together are served; a call at any other point is refused by name.
+- **The scalars are not read**: a geometry source is never handed them, and
+  an empty `Scalars` entry in the state is passed over.
 - **The contents, `L̃` and the energies are read at the basis nodes with the
   run's own `weights`**: the adapter takes their moments against MEQ's
   face-knot basis with MaNTA's quadrature, as the answers file has it

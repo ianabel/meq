@@ -690,9 +690,11 @@ with `Ñ_s ≤ 0` is a throw, never a clamped temperature. The contents `Ñ_s`, 
 **Built, MEQ's half** (`python/meq/manta.py`, `PythonMantaAdapter`): `meq.manta.model( config, faces )`
 is a `manta.EquilibriumModel` with `response = Model` over `MirrorCoupling`,
 which holds one content-driven `meq.Session` at `k = 3`. Its lines are
-MaNTA's faces and the basis nodes of its first `Solve`, frozen for the run,
-so `Geometry` reads the snapshot at those points exactly and refuses any
-other by name. Its slots are DM4's and route A's outputs by name, the node
+MaNTA's faces, the basis nodes every `Solve` is handed and, under MaNTA's
+`Superconvergent`, each cell's `k + 2` star nodes, placed from the grid as
+MaNTA places them, all frozen at the first solve, so `Geometry` and
+`applyResponse` read the snapshot at those points exactly — the star and basis
+nodes in one call — and refuse any other by name. Its slots are DM4's and route A's outputs by name, the node
 slots one a node (`R_j_<i>`, `B_j_<i>`, `phi_j_<i>`, `n_j_<s>_<i>`). `Π` takes
 each ion's content and `L` per unit `x` to their moments against MEQ's
 face-knot basis with MaNTA's own quadrature (the face values through
